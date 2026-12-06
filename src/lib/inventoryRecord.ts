@@ -404,8 +404,8 @@ export function deltaFromInventory(inv: Inventory): InventoryDelta {
 
 /**
  * The inventory as the record says: each block kind's count and the charges
- * from the totals (0 shown for a debt), the Compiler in slot 1 once any device
- * made it. The hotbar and the chosen slot stay this device's own: a kind newly
+ * from the totals (0 shown for a debt), the Compiler yours once any device
+ * made it (joining the bar in slot 1 the first time, terrainDb.ts withCompiler). The hotbar and the chosen slot stay this device's own: a kind newly
  * held takes the first empty slot (as carrying one does), and one gone keeps
  * its slot (as placing the last one does). The same inventory back when
  * nothing changes.
@@ -431,7 +431,7 @@ export function inventoryFrom(inv: Inventory, r: InventoryRecord): Inventory {
   const sameCounts = Object.keys(counts).length === Object.keys(inv.counts).length && Object.entries(counts).every(([k, n]) => inv.counts[Number(k)] === n)
   let out: Inventory = sameCounts && hotbar === inv.hotbar ? inv : { ...inv, counts: sameCounts ? inv.counts : counts, hotbar }
   if (r.tools[COMPILER] !== undefined && out.compiler !== 'made') out = withCompiler(out, 'made')
-  // The charges once any device had any, or this one shows them: their slot is theirs for good (terrainDb.ts withCharges).
+  // The charges once any device had any, or this one shows them: on the bar the first time, then only the count (terrainDb.ts withCharges).
   if (out.charges !== undefined || knowsItem(r, CHARGE)) out = withCharges(out, heldOf(totals, CHARGE))
   return out
 }

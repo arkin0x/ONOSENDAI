@@ -14,9 +14,9 @@
  * - With a mouse: a number key with the pointer over a tile sends it to that
  *   slot (useSlotKeys), and a tile dragged onto a slot of the strip, or of the
  *   hotbar itself, goes there (slotDragProps, readSlotDrag).
- * - Things picked up fill from the left (hotbarSlots.ts carriedHeld); the
- *   Compiler keeps slot 1 and its charges the slot after (their slots are
- *   never offered here).
+ * - Things picked up fill from the left (hotbarSlots.ts carriedHeld). Any
+ *   slot takes anything, the Compiler's and the charges' too (owner,
+ *   2026-12-05): the tool leaves the bar and stays yours.
  * - A long press on a hotbar slot offers EMPTY SLOT and MOVE (TerrainView's
  *   Hotbar); the thing stays where it is kept, nothing is lost.
  *
@@ -32,9 +32,11 @@ import { fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
 import { useInventory } from '../store/useInventory'
 import { isCompiler, isQuarry, type Inventory } from '../lib/terrain/terrainDb'
-import { freeSlot, heldAt, slotOf, tidyHeldEntry, toolSlot, type HeldEntry } from '../lib/terrain/hotbarSlots'
+import { freeSlot, heldAt, slotOf, tidyHeldEntry, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { heldShard, resolveHeld } from '../store/hotbarPlace'
 import { slotKey } from './terrainInput'
+import { useSlotArt } from './bagPanels'
+import { fitStyle, useSlotFit } from './slotFit'
 import { Swatch } from './Swatch'
 import { ShardThumb } from '../hud/ShardThumb'
 import { ItemIcon } from '../hud/ItemIcon'
@@ -62,11 +64,11 @@ export function suggestSlot(inv: Pick<Inventory, 'hotbar' | 'held' | 'slot'>, e?
   return freeSlot(inv)
 }
 
-/** The receiving slot for `e`: the one tapped on the strip (when it is not a tool's), else suggestSlot; -1 when the bar is full and none was tapped. */
+/** The receiving slot for `e`: the one tapped on the strip (any slot), else suggestSlot; -1 when the bar is full and none was tapped. */
 export function useReceivingSlot(e?: Pick<HeldEntry, 'kind' | 'id'>): number {
   const inv = useTerrain((s) => s.inventory)
   const picked = useSlotPick((s) => s.slot)
-  return picked !== null && !toolSlot(inv, picked) ? picked : suggestSlot(inv, e)
+  return picked !== null ? picked : suggestSlot(inv, e)
 }
 
 /** The kind an ITEMS row's icon is drawn as. */
@@ -74,21 +76,38 @@ function itemType(id: string): HiddenType {
   return (useInventory.getState().items[id]?.type ?? 'key') as HiddenType
 }
 
-/** A typed slot's picture: the shard's own thumbnail, else the kind's icon (lucide, never an emoji). */
-export function HeldFace({ e, size = 22 }: { e: HeldEntry; size?: number }): JSX.Element {
+/** The side, in CSS pixels, a typed slot's picture is drawn at (sharp in the largest slot on a 2x screen); the stylesheet fits it to the slot's art area. */
+export const SLOT_ART_PX = 64
+
+/**
+ * A typed slot's picture, the one its row shows (owner, 2026-12-05): a shard's own thumbnail; an item's or a
+ * blueprint's picture as its ITEMS or BLUEPRINTS row draws it, lent by that row's module (terrain/bagPanels.ts
+ * lendSlotArt), so the hotbar loads no renderer of its own; a seed, or anything before its picture is lent, the kind's
+ * icon (lucide, never an emoji). Drawn inside .terrain-slot__art, the block tile's box (styles.css).
+ */
+export function HeldFace({ e, size = SLOT_ART_PX }: { e: HeldEntry; size?: number }): JSX.Element {
   // One shard looked up by id for its picture (never a list of them, which draws through ShardFolders).
   const shard = useWorkshop((s) => (e.kind === 'shard' ? heldShard(s, e.id) : null))
-  if (shard) return <ShardThumb shard={shard} size={size} className="terrain-slot__thumb" />
+  const Art = useSlotArt((s) => (e.kind === 'item' || e.kind === 'blueprint' ? s[e.kind] : undefined))
   const type: HiddenType = e.kind === 'item' ? itemType(e.id) : e.kind === 'seed' ? 'seed' : e.kind === 'blueprint' ? 'blueprint' : 'shard'
-  // A message: the world's sealed letter (small, so the letter alone), as ITEMS' rows show it (hud/MessageThumb.tsx).
-  if (type === 'message') return <MessageFace size={size} className="terrain-slot__thumb" />
-  return <ItemIcon type={type} size={Math.round(size * 0.72)} className="terrain-slot__icon" />
+  // A shard's picture is fitted by the shape's longest side once its picture is in (slotFit.ts).
+  const box = useRef<HTMLSpanElement>(null)
+  const fit = useSlotFit(box, shard)
+  // A message: the world's sealed letter, the small one (the letter alone: a slot is small whatever size it is drawn
+  // at), as ITEMS' rows show it (hud/MessageThumb.tsx, #1156); a coin is drawn by the lent picture, as its row is.
+  const icon = type === 'message' ? <MessageFace size={size} small className="terrain-slot__thumb" /> : <ItemIcon type={type} size={size} className="terrain-slot__icon" />
+  const face = shard ? <ShardThumb shard={shard} size={size} className="terrain-slot__thumb" />
+    : Art ? <Art id={e.id} size={size} fallback={icon} />
+      : icon
+  return <span ref={box} className={fit ? 'terrain-slot__art is-fitted' : 'terrain-slot__art'} data-art={e.kind} style={fitStyle(fit)}>{face}</span>
 }
 
 /** What slot `i` shows: a block's swatch, the Compiler's hammer, the charges, a typed thing's face, or nothing. */
-export function SlotFace({ inv, i, size = 22 }: { inv: Inventory; i: number; size?: number }): JSX.Element | null {
+export function SlotFace({ inv, i, size }: { inv: Inventory; i: number; size?: number }): JSX.Element | null {
   const id = inv.hotbar[i]
-  if (isCompiler(id)) return <Hammer size={Math.round(size * 0.8)} strokeWidth={2} aria-hidden />
+  // The hammer in the same art box as a block's tile and a shard's picture, its line heavier (review of #1157: it read
+  // thin and small beside them).
+  if (isCompiler(id)) return <span className="terrain-slot__art" data-art="compiler"><Hammer size={size ?? SLOT_ART_PX} strokeWidth={2.4} aria-hidden /></span>
   if (isQuarry(id)) return <img className="terrain-slot__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />
   if (id) return <Swatch id={id} />
   const e = heldAt(inv, i)
@@ -186,8 +205,8 @@ export function useHotbarReady(): boolean {
 
 /**
  * The nine slots, small: the receiving slot lit; a tap on another changes it
- * (useSlotPick); a tile dragged onto one goes there. The Compiler's and the
- * charges' slots are drawn but never offered.
+ * (useSlotPick); a tile dragged onto one goes there. Every slot is offered, the
+ * Compiler's and the charges' too.
  */
 export function SlotStrip({ entry }: { entry?: HeldEntry }): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
@@ -198,16 +217,14 @@ export function SlotStrip({ entry }: { entry?: HeldEntry }): JSX.Element {
   return (
     <div className="slotstrip" role="group" aria-label="Hotbar slots: tap one to send it there">
       {inv.hotbar.map((_, i) => {
-        const tool = toolSlot(inv, i)
         return (
           <button
             key={i}
             type="button"
-            className={`slotstrip__slot${i === at ? ' is-on' : ''}${tool ? ' is-tool' : ''}${over === i ? ' is-over' : ''}`}
-            disabled={tool}
+            className={`slotstrip__slot${i === at ? ' is-on' : ''}${over === i ? ' is-over' : ''}`}
             aria-pressed={i === at}
             aria-label={`Slot ${i + 1}: ${slotWords(inv, i)}`}
-            title={tool ? `Slot ${i + 1} keeps ${slotWords(inv, i)}` : `Slot ${i + 1}: ${slotWords(inv, i)}`}
+            title={`Slot ${i + 1}: ${slotWords(inv, i)}`}
             onClick={(ev) => { ev?.currentTarget?.blur?.(); useSlotPick.setState({ slot: i }) }}
             {...slotDropProps(i, (o) => setOver(o ? i : null))}
           >

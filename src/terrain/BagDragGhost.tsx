@@ -7,6 +7,7 @@
 
 import { createPortal } from 'react-dom'
 import type { CSSProperties } from 'react'
+import { Hammer } from 'lucide-react'
 import quarryIcon from '../assets/quarry-charge.png'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { HeldFace } from './SlotStrip'
@@ -22,16 +23,23 @@ export const GHOST_LIFT_MOUSE_PX = 44
 /** The gap kept between the ghost's bottom edge and the top edge of the slot under the drag, CSS pixels. */
 export const GHOST_CLEAR_PX = 6
 
-/** Where the ghost's middle stands: over the point by the lift, and never lower than clear above the slot under it. */
-export function ghostCentre(x: number, y: number, touch: boolean, overTop: number | null): { x: number; y: number } {
+/**
+ * Where the ghost's middle stands: over the point by the lift, and never lower than clear above the slot under it;
+ * across, never closer than half its width to either edge of a screen `width` wide, so it is whole over slot 1 or 9 on
+ * a phone (review of #1157).
+ */
+export function ghostCentre(x: number, y: number, touch: boolean, overTop: number | null, width = Infinity): { x: number; y: number } {
   const lifted = y - (touch ? GHOST_LIFT_TOUCH_PX : GHOST_LIFT_MOUSE_PX)
-  return { x, y: overTop === null ? lifted : Math.min(lifted, overTop - GHOST_CLEAR_PX - GHOST_PX / 2) }
+  const half = GHOST_PX / 2
+  const across = width >= GHOST_PX ? Math.min(Math.max(x, half), width - half) : x
+  return { x: across, y: overTop === null ? lifted : Math.min(lifted, overTop - GHOST_CLEAR_PX - half) }
 }
 
-/** The face a load shows: a block's swatch, the charges' picture, a shard's thumbnail (or its kind's icon). */
+/** The face a load shows: a block's swatch, the charges' picture, the Compiler's hammer, a shard's thumbnail (or its kind's icon). */
 function Face({ load }: { load: BagLoad }): JSX.Element {
   if (load.kind === 'block') return <Swatch id={load.id} size={34} />
   if (load.kind === 'charges') return <img className="terrain-kind__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />
+  if (load.kind === 'compiler') return <Hammer className="terrain-kind__tool" size={30} strokeWidth={1.75} aria-hidden />
   return <HeldFace e={load.entry} size={GHOST_PX - 8} />
 }
 
@@ -43,7 +51,7 @@ export function BagDragGhost(): JSX.Element | null {
   const touch = useBagDrag((d) => d.touch)
   const overTop = useBagDrag((d) => d.overTop)
   if (!up || !load || typeof document === 'undefined' || !document.body) return null
-  const at = ghostCentre(x, y, touch, overTop)
+  const at = ghostCentre(x, y, touch, overTop, typeof window !== 'undefined' ? window.innerWidth : Infinity)
   const style = { transform: `translate3d(${Math.round(at.x - GHOST_PX / 2)}px, ${Math.round(at.y - GHOST_PX / 2)}px, 0)` } as CSSProperties
   return createPortal(
     <div className="bagdrag-ghost" style={style} aria-hidden>

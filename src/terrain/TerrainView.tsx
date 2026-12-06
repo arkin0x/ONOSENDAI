@@ -50,6 +50,7 @@ import { usePad } from '../store/usePad'
 import { resetTerrainInput, slotKey, terrainInput } from './terrainInput'
 import { blockKind, blockName } from '../lib/terrain/blocks'
 import { tileUrl } from '../lib/terrain/tiles'
+import { tapTarget } from '../lib/terrain/hotbarSlots'
 import { ModalClose } from '../hud/ui/ModalClose'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { noCallout } from '../hooks/useRepeatable'
@@ -58,7 +59,7 @@ import { keepHintPlaced } from './hintRoom'
 import { ShareLine } from './ShareLine'
 import { TerrainCrew, crewChipAsking } from './TerrainCrew'
 import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
-import { isCompiler, isQuarry } from '../lib/terrain/terrainDb'
+import { COMPILER_ID, QUARRY_ID, isCompiler, isQuarry } from '../lib/terrain/terrainDb'
 import { inventorySyncLine, localFor as inventoryLocalFor, nudgeInventory, useInventorySync } from '../store/inventorySync'
 import { useCyberspace } from '../store/useCyberspace'
 import { HeldCompiler } from './HeldCompiler'
@@ -97,7 +98,7 @@ import { bagClosed, noteFilled, noteRefused, showTab, useBagOpen, type BagTab, t
 import { pulseSlot } from './slotPulse'
 import { buildKey, closeBagByHand } from './openBag'
 import { useBagPanels, type LentTab } from './bagPanels'
-import { forgetSlotPick } from './SlotStrip'
+import { forgetSlotPick, useSlotPick } from './SlotStrip'
 import { useLeftWith } from '../hud/modalStack'
 
 /** Space then G within this many ms, Space still down, is the G + Space chord (terrainKeys). */
@@ -341,15 +342,17 @@ export const MINING_BLOCKS = 'BLOCKS'
  * MINING (owner, 2026-12-05 evening: "RESOURCES should be renamed MINING"; "The Compiler and Quarry Charge should
  * always be at the top of the RESOURCES tab so you can put them into your hotbar again later"; "could use a nice
  * separation between TOOLS and BLOCKS"): TOOLS, the Compiler and the Quarry Charges, always shown, on the hotbar or
- * not; then BLOCKS, the blocks you carry; then where they are kept. A tap on a tool chooses the slot it keeps, a tap on
- * a block puts it in the bag's slot, and the slot's outline closes in on it (terrain/SlotPulse.tsx). A block or the
- * charges held (or dragged with a mouse) and let go over a hotbar slot goes there, by the same function
+ * not; then BLOCKS, the blocks you carry; then where they are kept. A tap on a tool on the bar chooses its slot, on a
+ * tool off the bar puts it back on (the charges at 0 too), a tap on a block puts it in the bag's slot, never pushing a
+ * tool off the bar by surprise (tileToSlot), and the slot's outline closes in on it (terrain/SlotPulse.tsx). A block
+ * or a tool held (or dragged with a mouse) and let go over a hotbar slot goes there, by the same function
  * (terrain/bagDrag.ts).
  */
 function BagResources(): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
   const kinds = Object.entries(inv.counts).map(([id, n]) => [Number(id), n] as const).filter(([, n]) => n > 0).sort((a, b) => a[0] - b[0])
   const chargesUp = useLifted((l) => l.kind === 'charges')
+  const compilerUp = useLifted((l) => l.kind === 'compiler')
   const liftedBlock = useBagDrag((d) => (d.phase === 'dragging' && d.load?.kind === 'block' ? d.load.id : null))
   const refusal = useBagOpen((s) => s.refusal)
   const compiler = !!inv.compiler
@@ -362,14 +365,14 @@ function BagResources(): JSX.Element {
           <BagSection word={MINING_TOOLS} status={refusal} />
           <div className="terrain-sheet__grid terrain-sheet__grid--tools">
             {compiler && (
-              <button className={`terrain-kind terrain-kind--compiler${isCompiler(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => chooseCompiler()} aria-label="The Compiler: choose it">
+              <button className={`terrain-kind terrain-kind--compiler${isCompiler(inv.hotbar[inv.slot]) ? ' is-on' : ''}${compilerUp ? ' is-lifted' : ''}`} onClick={() => chooseCompiler()} {...bagDragProps(COMPILER, chooseCompiler, () => chooseCompiler())} aria-label={inv.hotbar.some(isCompiler) ? 'The Compiler: choose it' : 'The Compiler: equip it'}>
                 <Chamfer size={64}><Hammer className="terrain-kind__tool" size={30} strokeWidth={1.75} aria-hidden /></Chamfer>
                 <span className="terrain-kind__name">Compiler</span>
                 <span className="terrain-kind__count" aria-hidden="true">{'\u00a0'}</span>
               </button>
             )}
             {charges && (
-              <button className={`terrain-kind terrain-kind--quarry${inv.charges === 0 ? ' is-out' : ''}${isQuarry(inv.hotbar[inv.slot]) ? ' is-on' : ''}${chargesUp ? ' is-lifted' : ''}`} disabled={inv.charges === 0} onClick={() => chooseCharges()} {...bagDragProps(inv.charges === 0 ? null : CHARGES, chooseCharges, () => chooseCharges())} aria-label={`Quarry Charges, ${inv.charges}: choose them`}>
+              <button className={`terrain-kind terrain-kind--quarry${inv.charges === 0 ? ' is-out' : ''}${isQuarry(inv.hotbar[inv.slot]) ? ' is-on' : ''}${chargesUp ? ' is-lifted' : ''}`} onClick={() => chooseCharges()} {...bagDragProps(CHARGES, chooseCharges, () => chooseCharges())} aria-label={`Quarry Charges, ${inv.charges}: ${inv.hotbar.some(isQuarry) ? 'choose them' : 'equip them'}`}>
                 <Chamfer size={64}><img className="terrain-kind__charge" src={quarryIcon} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Quarry Charge</span>
                 <span className="terrain-kind__count">{inv.charges}</span>
@@ -442,37 +445,48 @@ export function InventorySheet(): JSX.Element | null {
  * that took it remembers MINING as the tab that fills (terrain/bagOpen.ts).
  */
 function blockToSlot(id: number, slot?: number): void {
+  tileToSlot(id, slot)
+}
+
+/**
+ * A MINING tile (a block kind, the Compiler, the Quarry Charges) into the slot it was dropped on, or for a tap where
+ * lib/terrain/hotbarSlots.ts tapTarget sends it: the slot asked for (the bag opened for it, or a slot tapped while it
+ * is open), else never pushing a tool off the bar (a tool on the bar is only chosen). A slot that took it remembers
+ * MINING (its id is still 'resources') as the tab that fills (terrain/bagOpen.ts); a refusal is said in the bag's line.
+ */
+function tileToSlot(id: number, slot?: number): void {
   const st = useTerrain.getState()
-  st.assignSlot(id, slot)
+  const picked = useSlotPick.getState().slot
+  const asked = slot ?? (picked ?? (useBagOpen.getState().forSlot ? st.inventory.slot : null))
+  const go = tapTarget(st.inventory, id, asked)
+  // A slot only chosen gets its outline here; one that takes it gets it from the store (useTerrain assignSlot).
+  if (go.select) { st.selectSlot(go.at); pulseSlot(go.at) } else st.assignSlot(id, go.at)
   const inv = useTerrain.getState().inventory
-  if (inv.hotbar[slot ?? inv.slot] === id) { noteFilled('resources'); noteRefused(null) } else noteRefused(useTerrain.getState().message)
+  if (inv.hotbar[go.at] === id) {
+    noteFilled('resources')
+    noteRefused(null)
+    if (slot === undefined) forgetSlotPick()
+  } else noteRefused(useTerrain.getState().message)
 }
 
 /** What the Quarry Charges' tile carries when it is picked up. */
 const CHARGES: BagLoad = { kind: 'charges' }
+/** What the Compiler's tile carries when it is picked up. */
+const COMPILER: BagLoad = { kind: 'compiler' }
 
 /**
- * The Quarry Charges' tile: their own slot is chosen (they keep it), and its outline closes in on it. Dropped on
- * another slot (terrain/bagDrag.ts), MINING's heading says they keep theirs, and nothing changes.
+  * The Quarry Charges' tile, as a block's (tileToSlot): dropped on a slot, into it (owner, 2026-12-05: "we should be
+ * able to put anything in hotbar slot 1 and 2"), the slot they were in left empty; tapped while on the bar, their slot
+ * is chosen and nothing moves; tapped while off it, into the chosen slot when empty, else the first empty one. At 0
+ * charges they can still go back on the bar (shown greyed, at 0). Either way the slot's outline closes in on it.
  */
 function chooseCharges(slot?: number): void {
-  const st = useTerrain.getState()
-  const at = st.inventory.hotbar.findIndex(isQuarry)
-  if (at < 0) return
-  if (slot !== undefined && slot !== at) { noteRefused(`The Quarry Charges keep slot ${at + 1}.`); return }
-  st.selectSlot(at)
-  noteRefused(null)
-  pulseSlot(at)
+  tileToSlot(QUARRY_ID, slot)
 }
 
-/** The Compiler's tile: the slot it keeps is chosen, and its outline closes in on it. */
-function chooseCompiler(): void {
-  const st = useTerrain.getState()
-  const at = st.inventory.hotbar.findIndex(isCompiler)
-  if (at < 0) return
-  st.selectSlot(at)
-  noteRefused(null)
-  pulseSlot(at)
+/** The Compiler's tile, the same way (tileToSlot): its slot chosen while on the bar, back on the bar while off it. */
+function chooseCompiler(slot?: number): void {
+  tileToSlot(COMPILER_ID, slot)
 }
 
 /**

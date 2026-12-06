@@ -23,7 +23,7 @@ vi.mock('../../lib/contacts', async (importOriginal) => ({
 }))
 
 import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
-import { setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
+import { HOTBAR_LOADING, setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useShardFolders } from '../../store/useShardFolders'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -36,6 +36,7 @@ import { DockBag } from '../TerrainDock'
 import { SHARDS_PAGE, shardEntry, shardsShown } from '../BagShards'
 import { bagClosed, useBagOpen } from '../bagOpen'
 import { useCrewLayer } from '../CrewPanel'
+import { useSlotPick } from '../SlotStrip'
 import { escapeTop, topEscape } from '../../hooks/useEscape'
 
 const shard = (id: string, name: string, at: number, empty = false): ShardModel => ({ id, name, vertices: empty ? [] : [[0, 0, 0]], faces: [], updatedAt: at } as unknown as ShardModel)
@@ -199,14 +200,31 @@ describe('SHARDS', () => {
     } finally { setTouring(false); await m.unmount() }
   })
 
-  it('a refusal (a tool\'s slot) is said in the line over the tiles, where the slot is named', async () => {
+  it('a refusal (the hotbar still loading) is said in the line over the tiles; EQUIP never pushes the Compiler off unasked, a slot tapped for it does', async () => {
     useBagOpen.setState({ forSlot: true })
     useTerrain.setState({ sheet: true, inventory: bar([5], { compiler: 'made', slot: 0, hotbar: [COMPILER_ID, 5, 0, 0, 0, 0, 0, 0, 0] } as Partial<Inventory>) })
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press('SHARDS')
+      // The chosen slot holds the Compiler (just made, say): the shard goes into the first empty slot (review of #1157).
       await m.press('Torch')
-      expect(m.says('Slot 1 holds the Compiler.')).toBe(true)
+      expect(useTerrain.getState().inventory.hotbar[0]).toBe(COMPILER_ID)
+      expect(heldAt(useTerrain.getState().inventory, 2)?.id).toBe('torch')
+      expect(useTerrain.getState().inventory.slot).toBe(2)
+      // Slot 1 tapped while the bag is open: it takes the shard, the Compiler staying yours, off the bar.
+      useTerrain.getState().selectSlot(0)
+      useSlotPick.setState({ slot: 0 })
+      await m.press('Torch')
+      expect(useTerrain.getState().inventory.hotbar[0]).toBe(0)
+      expect(useTerrain.getState().inventory.compiler).toBe('made')
+      expect(heldAt(useTerrain.getState().inventory, 0)?.id).toBe('torch')
+      useSlotPick.setState({ slot: null })
+      // Still loading: refused, and said in the line.
+      const cs = useCyberspace.getState()
+      setTerrainSession({ owner: cs.identity.pubkey || 'local', plane: cs.plane, kept: 'loading', db: null, pending: new Map(), ready: new Promise(() => {}), world: { origin: { ...cs.position } } } as unknown as TerrainSession)
+      useTerrain.setState({ message: null })
+      await m.press('Lantern')
+      expect(m.says(HOTBAR_LOADING)).toBe(true)
       // Only refusals: another message of the line under the cross never shows here.
       useTerrain.setState({ message: 'You are standing on the edge.' })
       await settled()

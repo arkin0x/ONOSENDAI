@@ -31,6 +31,17 @@ type Db = typeof import('../../lib/shardFoldersDb')
 
 const booted: Mod[] = []
 
+/**
+ * Every store's BroadcastChannel, closed after each test. Left open, a store
+ * from an earlier test hears this test's saves and reads again, opening the
+ * database while this test counts its connections.
+ */
+const channels: BroadcastChannel[] = []
+const RealChannel = globalThis.BroadcastChannel
+globalThis.BroadcastChannel = class extends RealChannel {
+  constructor(name: string) { super(name); channels.push(this) }
+}
+
 /** The store module fresh (a page load), not yet loaded. */
 async function fresh(): Promise<Mod> {
   vi.resetModules()
@@ -114,6 +125,43 @@ function flakyIndexedDb(): { fail: (on: boolean) => void; opens: () => number } 
   return { fail: (on) => { failing = on }, opens: () => tries }
 }
 
+/**
+ * The same database, through an IndexedDB whose opens connect but do not
+ * answer until `release()`: the success event is held, then handed to the
+ * caller's onsuccess. A timeout set for such an open always fires first,
+ * whatever the load, so the late connection is a fact, not a race.
+ */
+function heldIndexedDb(): { release: () => void; opens: () => number; closed: () => number } {
+  const real = (globalThis as { indexedDB?: IDBFactory }).indexedDB!
+  let released = false
+  let opens = 0
+  let closed = 0
+  const waiting: Array<() => void> = []
+  ;(globalThis as { indexedDB?: unknown }).indexedDB = {
+    open: (name: string, version?: number) => {
+      opens += 1
+      const req = real.open(name, version)
+      let handler: ((ev: Event) => void) | null = null
+      // The caller's onsuccess is kept here, not on the request, so the
+      // database does not call it; the listener below does, once released.
+      Object.defineProperty(req, 'onsuccess', { configurable: true, get: () => null, set: (fn) => { handler = fn } })
+      req.addEventListener('success', (ev) => {
+        const db = req.result
+        const close = db.close.bind(db)
+        db.close = () => { closed += 1; close() }
+        const answer = (): void => handler?.call(req, ev)
+        if (released) answer(); else waiting.push(answer)
+      })
+      return req
+    },
+  }
+  return {
+    release: () => { released = true; for (const answer of waiting.splice(0)) answer() },
+    opens: () => opens,
+    closed: () => closed,
+  }
+}
+
 const names = (t: FolderTree): string[] => Object.values(t.folders).map((f) => f.name).sort()
 
 beforeEach(() => {
@@ -121,8 +169,15 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => { /* the tests check what happened */ })
 })
 
-afterEach(() => {
-  for (const m of booted.splice(0)) m.stopFolderRetries()
+afterEach(async () => {
+  // A read already going when the retries stop schedules the next one when it
+  // fails, so a store would go on opening the database in later tests. Stop,
+  // let what is going finish (each read and peek has its own deadline), stop again.
+  const mods = booted.splice(0)
+  for (const m of mods) m.stopFolderRetries()
+  await Promise.all(mods.map((m) => m.useShardFolders.getState().flush()))
+  for (const m of mods) m.stopFolderRetries()
+  for (const c of channels.splice(0)) c.close()
   vi.doUnmock('../../lib/shardFoldersDb')
   vi.restoreAllMocks()
 })
@@ -331,9 +386,16 @@ describe('a read that hangs', () => {
     await seedDevice()
     const { peekStored } = await dbMod()
     expect(names(await peekStored(500))).toEqual(['forest', 'kit', 'props'])
-    // A peek that times out (nothing can answer in 0 ms) closes its connection when it arrives.
+    // A peek that times out closes its connection when it arrives. The open
+    // is held until after the timeout, so the connection always arrives late.
+    const realIdb = (globalThis as { indexedDB?: IDBFactory }).indexedDB!
+    const held = heldIndexedDb()
     await expect(peekStored(0)).rejects.toThrow()
-    await new Promise((r) => setTimeout(r, 50))
+    expect(held.opens()).toBe(1)
+    expect(held.closed()).toBe(0)
+    held.release()
+    await vi.waitFor(() => expect(held.closed()).toBe(1))
+    ;(globalThis as { indexedDB?: unknown }).indexedDB = realIdb
     // A newer version opens with nothing blocking it: neither peek left a connection open.
     const upgrade = (version: number): Promise<'opened' | 'blocked'> => new Promise((resolve, reject) => {
       const req = indexedDB.open('sno:shard-folders', version)

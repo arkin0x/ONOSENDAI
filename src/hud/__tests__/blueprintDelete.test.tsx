@@ -109,11 +109,11 @@ function hold(cards: BlueprintCard[]): void {
   useBlueprints.setState({ owner: me, cards, gone: new Map(), toys: [], fresh: new Set() })
 }
 
-/** A field for `owner` with its saved hotbar read, `entry` in slot 2 and slot 0 chosen. */
-function hotbarWith(owner: string, entry: HeldEntry | null): void {
+/** A field for `owner` with its saved hotbar read, `entry` in slot `at` (2 unless given) and slot 0 chosen. */
+function hotbarWith(owner: string, entry: HeldEntry | null, at = 2): void {
   setTerrainSession({ owner, plane: 0, kept: 'ready', db: null, pending: new Map(), ready: Promise.resolve(), world: { origin: { x: 0n, y: 0n, z: 0n } } } as unknown as TerrainSession)
   const held = new Array<HeldEntry | null>(9).fill(null)
-  held[2] = entry
+  held[at] = entry
   useTerrain.setState({ inventory: { ...emptyInventory(), hotbar: new Array(9).fill(0), held, slot: 0 } })
 }
 
@@ -471,6 +471,18 @@ describe('DELETE FOREVER', () => {
     expect(B().restore(out)).toBe(true)
     expect(useTerrain.getState().inventory.held?.[2]).toMatchObject({ kind: 'blueprint', id: filed.rowKey })
     expect(useTerrain.getState().inventory.slot).toBe(0)
+  })
+
+  it('the same in slot 1, which takes anything now (typed slots, #1157): emptied by the delete, refilled by UNDO', () => {
+    const filed = made('Watchtower', SEEN_SINCE + 4, { archived: ARCHIVED_AT })
+    hold([filed])
+    hotbarWith(me, { kind: 'blueprint', id: filed.rowKey, name: 'Watchtower' }, 0)
+    const out = B().remove(filed.rowKey)
+    if ('refused' in out) throw new Error(out.refused)
+    expect(out.slot).toBe(0)
+    expect(useTerrain.getState().inventory.held?.[0] ?? null).toBeNull()
+    expect(B().restore(out)).toBe(true)
+    expect(useTerrain.getState().inventory.held?.[0]).toMatchObject({ kind: 'blueprint', id: filed.rowKey })
   })
 
   it('a field still loading at the delete empties the slot once its hotbar is read, unless UNDO came first', async () => {

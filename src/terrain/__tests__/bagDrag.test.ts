@@ -39,6 +39,7 @@ import {
   type BagLoad, type DragState,
 } from '../bagDrag'
 import { COMPILER_ID, QUARRY_ID } from '../../lib/terrain/terrainDb'
+import { GHOST_CLEAR_PX, GHOST_LIFT_TOUCH_PX, GHOST_PX, ghostCentre } from '../BagDragGhost'
 
 const BLOCK: BagLoad = { kind: 'block', id: 3 }
 const SHARD: BagLoad = { kind: 'held', entry: { kind: 'shard', id: 'abc', name: 'Lantern' } }
@@ -116,11 +117,14 @@ describe('the step', () => {
 })
 
 describe('which slot lights', () => {
-  it('a block or a shard lights any slot but a tool\'s; the charges only their own', () => {
+  it('any slot lights for anything, the tools\' slots too (owner, 2026-12-05: "we should be able to put anything in hotbar slot 1 and 2"); none out of range', () => {
     const inv = { hotbar: [COMPILER_ID, QUARRY_ID, 0, 5, 0, 0, 0, 0, 0] }
-    expect(inv.hotbar.map((_, i) => bagDropTakes(BLOCK, inv, i))).toEqual([false, false, true, true, true, true, true, true, true])
-    expect(inv.hotbar.map((_, i) => bagDropTakes(SHARD, inv, i))).toEqual([false, false, true, true, true, true, true, true, true])
-    expect(inv.hotbar.map((_, i) => bagDropTakes({ kind: 'charges' }, inv, i))).toEqual([false, true, false, false, false, false, false, false, false])
+    const all = new Array(9).fill(true)
+    expect(inv.hotbar.map((_, i) => bagDropTakes(BLOCK, inv, i))).toEqual(all)
+    expect(inv.hotbar.map((_, i) => bagDropTakes(SHARD, inv, i))).toEqual(all)
+    expect(inv.hotbar.map((_, i) => bagDropTakes({ kind: 'charges' }, inv, i))).toEqual(all)
+    expect(bagDropTakes(BLOCK, inv, -1)).toBe(false)
+    expect(bagDropTakes(BLOCK, inv, 9)).toBe(false)
   })
 })
 
@@ -284,5 +288,18 @@ describe('the wiring', () => {
     expect(fire('contextmenu', {}).defaultPrevented).toBe(true)
     cancelBagDrag()
     expect(fire('contextmenu', {}).defaultPrevented).toBe(false)
+  })
+})
+
+describe('the ghost across a phone\'s screen (review of #1157: cut off over slot 1)', () => {
+  it('never closer than half its width to either edge; anywhere between, right over the finger', () => {
+    expect(ghostCentre(10, 900, true, null, 360).x).toBe(GHOST_PX / 2)
+    expect(ghostCentre(355, 900, true, null, 360).x).toBe(360 - GHOST_PX / 2)
+    expect(ghostCentre(180, 900, true, null, 360)).toEqual({ x: 180, y: 900 - GHOST_LIFT_TOUCH_PX })
+    // Over a slot it still stands clear above it.
+    expect(ghostCentre(10, 900, true, 860, 360)).toEqual({ x: GHOST_PX / 2, y: 860 - GHOST_CLEAR_PX - GHOST_PX / 2 })
+    // No width known: kept off the left edge only.
+    expect(ghostCentre(10, 900, false, null).x).toBe(GHOST_PX / 2)
+    expect(ghostCentre(5000, 900, false, null).x).toBe(5000)
   })
 })

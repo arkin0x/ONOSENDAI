@@ -34,7 +34,7 @@ import { readItem, SHARD_KIND } from '../hidden'
 import { heldFromEntry } from '../inventory'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, compiles, dropStep, missLine, relayAsker, smashGroup, type Found, type SmashDeps } from './smash'
 import { readRecord, toolCount, type Prize, type RecordEvent } from './format'
-import { isQuarry } from '../terrain/terrainDb'
+import { isCompiler, isQuarry } from '../terrain/terrainDb'
 import type { ToyRow } from './blueprintDb'
 import { noteMining } from '../../store/miningStats'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from '../../store/tourBuilds'
@@ -43,6 +43,9 @@ import { askBeforeSmash, dropSmashAsk, smashAsk, smashAsking, smashAskingFor } f
 
 // Whether the Compiler is the chosen slot (otherwise the hand is bare): with the terrain store, where the preview asks it too.
 export { compilerInHand } from '../../store/useTerrain'
+
+/** ": slot n" for a tool on the bar at index `at`, nothing for one off it. */
+const slotWord = (at: number): string => (at >= 0 ? `: slot ${at + 1}` : '')
 
 /** Start the smash hold at the block under the cross: COMPILER_HOLD_MS with the Compiler, BARE_HOLD_MS bare (lib/blueprint/smash.ts). */
 export function holdSmash(): void {
@@ -247,15 +250,16 @@ export function takeToy(rowKey: string): boolean {
   // With no storage here the inventory is this visit's alone: said once the tool is in it.
   const memoryOnly = toy.prize.type === 'tool' && field?.kept === 'memory'
   if (toy.prize.type === 'tool' && toy.prize.tool === 'quarry-charge') {
-    // No cap: each compile adds its count (DECK-0010 §8.6), beside the Compiler for good.
+    // No cap: each compile adds its count (DECK-0010 §8.6). The line names the slot they are in, wherever it is (any
+    // slot takes anything: owner, 2026-12-05), or none when every slot is full and they are off the bar.
     const n = toolCount(toy.prize)
     useTerrain.getState().gainCharges(n)
-    const inv = useTerrain.getState().inventory
-    useTerrain.getState().say(`+${n} Quarry Charges: slot ${inv.hotbar.findIndex(isQuarry) + 1}.`)
+    useTerrain.getState().say(`+${n} Quarry Charges${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isQuarry))}.`)
   } else if (toy.prize.type === 'tool') {
     const had = useTerrain.getState().inventory.compiler === 'made'
     useTerrain.getState().gainCompiler()
-    useTerrain.getState().say(had ? 'You already have the Compiler.' : 'The Compiler: slot 1.')
+    const at = useTerrain.getState().inventory.hotbar.findIndex(isCompiler)
+    useTerrain.getState().say(had ? `You already have the Compiler${slotWord(at)}.` : `The Compiler${slotWord(at)}.`)
     if (!had) noteMining({ type: 'compiler' })
   } else {
     const event = prizeEvent(toy.prize, toy.record, toy.maker)

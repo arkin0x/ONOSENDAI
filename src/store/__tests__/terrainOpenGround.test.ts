@@ -24,6 +24,8 @@
  * - A home owner at revision 3 and a visitor at revision 2 who publishes
  *   again from a new key: the new layer keeps revision 2, readers who count
  *   the owner see the same blocks, and with the owner muted the base stays 2.
+ * - MINING's time in TERRAIN counts in the chunk you stand in only once it is
+ *   surveyed or developed (store/miningStatsLive.ts terrainTimeOwner).
  */
 
 import 'fake-indexeddb/auto'
@@ -54,6 +56,7 @@ import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
 import { DEVELOPED_WORDS, DEVELOP_TAKEN, SURVEY_WAITS, surveyWaits, cardChunkHere, developOffered, hereSurveyedBy, setTerrainSession, surveyTarget, terrainSession, terrainShareHost, useTerrain } from '../useTerrain'
 import { miningRecordFor } from '../miningStats'
+import { terrainTimeOwner } from '../miningStatsLive'
 import { INVENTORY_PREFIX, resetInventorySync } from '../inventorySync'
 import { resetKvForTests } from '../../lib/kvStore'
 import {
@@ -1044,5 +1047,72 @@ describe('a chunk drawn from the device\'s copy alone (review of #1086)', () => 
     expect(surveyWaits(key)).toBe(false)
     await T().survey(key)
     expect(terrainSession!.revisions.get(key)!.revision).toBe(3)
+  })
+})
+
+describe('MINING\'s time in TERRAIN (owner, 2026-12-06: only in a surveyed or developed chunk)', () => {
+  it('does not count in an unsurveyed chunk, and counts once it is surveyed', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    expect(T().active).toBe(true)
+    expect(terrainSession!.surveyedKeys.has(key)).toBe(false)
+    expect(terrainTimeOwner()).toBe('')
+    await readChunks([base])
+    await T().survey(key)
+    expect(terrainSession!.surveyedKeys.has(key)).toBe(true)
+    expect(terrainTimeOwner()).toBe(me())
+    // Out of TERRAIN it counts for nobody, surveyed or not.
+    await T().exit()
+    expect(terrainTimeOwner()).toBe('')
+  })
+
+  it('counts in a developed chunk', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    await readChunks([base])
+    expect(terrainTimeOwner()).toBe('')
+    await T().develop(key)
+    expect(terrainSession!.revisions.get(key)!.revision).toBe(0)
+    expect(terrainTimeOwner()).toBe(me())
+  })
+
+  it('walking from your surveyed chunk into an unsurveyed one stops it, and walking back starts it again', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    await readChunks([base])
+    await T().survey(key)
+    expect(terrainTimeOwner()).toBe(me())
+    // The walk moves the cursor (TERRAIN is WALK); one chunk over (32 gibsons), never surveyed.
+    const walkTo = (x: bigint): void => { useCyberspace.setState({ cursor: { x, y: HEAD.y, z: HEAD.z }, position: { x, y: HEAD.y, z: HEAD.z } }) }
+    walkTo(HEAD.x + 32n)
+    expect(T().active).toBe(true)
+    // Loaded round you and in cyberspace, but unsurveyed: no blocks of its own, not claimed, nobody's survey shown.
+    const next = chunkKey(chunkOf(HEAD.x + 32n, HEAD.y, HEAD.z, HEAD.plane))
+    const slot = terrainSession!.world.slotByKey(next)
+    expect(slot).toBeTruthy()
+    expect(slot!.inSpace).toBe(true)
+    expect(slot!.own).toBeFalsy()
+    expect(terrainSession!.surveyedKeys.has(next)).toBe(false)
+    expect(surveyedForYou(next)).toBe(false)
+    expect(hereSurveyedBy()).toBeNull()
+    expect(terrainTimeOwner()).toBe('')
+    walkTo(HEAD.x)
+    expect(terrainTimeOwner()).toBe(me())
+  })
+
+  it('never counts from a field that is not the one on screen (another plane, another identity)', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    await readChunks([base])
+    await T().survey(key)
+    expect(terrainTimeOwner()).toBe(me())
+    const s = terrainSession!
+    s.plane = s.plane === 0 ? 1 : 0
+    expect(terrainTimeOwner()).toBe('')
+    s.plane = HEAD.plane
+    s.owner = 'b'.repeat(64)
+    expect(terrainTimeOwner()).toBe('')
+    s.owner = me()
+    expect(terrainTimeOwner()).toBe(me())
   })
 })

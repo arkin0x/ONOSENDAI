@@ -5,11 +5,11 @@
  * chain trail toggle, not buttons. Each on its own row, each with a title and
  * short subtitle in gray", then moved together into a View panel).
  *
- * Fifteen Field rows with a Switch each, in five groups under subheadings
+ * Twenty-three Field rows with a Switch each, in five groups under subheadings
  * with a rule between them (arkinox, 2026-11-22): Protocol visualization
- * (Chain trail, Terrain dots, hX boxes, Region keys, Spatial Audio), Movement
+ * (Chain trail, Chain settling, Terrain dots, hX boxes, Region keys, Spatial Audio), Movement
  * (Gravity in WALK, Hard Mode Gravity, Fluid WALK, Optimize chain), Interface
- * (Look sphere in WALK), Effects (Headlamp, Glow, Hide avatar in WALK, Sound
+ * (Look sphere in WALK, Ask before a wasted smash, People pointers, No HUD), Effects (Headlamp, Glow, Hide avatar in WALK, Sound
  * effects, kept per identity in IndexedDB; owner, 2026-11-24) and
  * Sync (Sync hidden list). Each drives the flag its old control drove and is
  * remembered the same way. The old controls are gone: no chips under Movement proof, no
@@ -64,6 +64,9 @@ import { HARD_GRAVITY_HINT, HARD_GRAVITY_TITLE, SPATIAL_AUDIO_HINT, SPATIAL_AUDI
 import { FLUID_KEY, useFluidWalk } from '../../store/fluidSwitch'
 import { SFX_PREFIX, forgetSfxSwitch, sfxOn } from '../../store/sfxSwitch'
 import { kvGet, movesToKv } from '../../lib/kvStore'
+import { CHAIN_SETTLE_PREFIX, chainSettleShown, forgetChainSettleSwitch } from '../../store/chainSettleSwitch'
+import { CHAIN_SETTLE_HINT, CHAIN_SETTLE_TITLE } from '../ViewPanel'
+import { NO_HUD_PREFIX, PEOPLE_POINTERS_PREFIX, XOR_BITS_PREFIX, noHud, peoplePointers, xorBits } from '../../store/hudSwitches'
 
 type SwitchEl = ReactElement<{ id: string; checked: boolean; onCheckedChange: (v: boolean) => void }>
 
@@ -102,11 +105,15 @@ const ROWS: Array<[string, string, string]> = [
   ['view-walk-avatar', 'Hide avatar in WALK', 'Walk without your own avatar around the camera.'],
   ['view-walk-look', 'Look sphere in WALK', 'A ball in the bottom right to drag and look around.'],
   ['view-smash-ask', 'Ask before a wasted smash', 'Wrong recipes and placed rare blocks.'],
+  ['view-people-pointers', 'People pointers', 'Markers that point to other people.'],
+  ['view-no-hud', 'No HUD', 'Only the scene while the menu is closed. A key or a tap in its corner shows the menu button.'],
+  ['view-xor-bits', 'XOR BITS', 'Shows what the move you are lining up costs, in bits.'],
   ['view-walk-gravity', 'Gravity in WALK', 'Fall, land and jump.'],
   ['view-walk-gravity-hard', 'Hard Mode Gravity', 'Gravity will not turn off if there is nothing to catch your fall.'],
   ['view-walk-fluid', 'Fluid WALK', 'Hold to glide. Moves still land on whole gibsons.'],
   ['view-walk-limits', 'Optimize chain', WALK_LIMITS_HINT],
   ['view-chain-trail', 'Chain trail', 'The red line of your movement history.'],
+  ['view-chain-settle', 'Chain settling', 'An outline and a box as each move lands on your chain.'],
   ['view-region-keys', 'Region keys', 'Green cages on the regions you hold keys for.'],
   ['view-headlamp', 'Headlamp', 'Light shards and nearby blocks from your view.'],
   ['view-spatial-audio', 'Spatial Audio', 'See spatial audio sources and fade perimeters.'],
@@ -115,16 +122,17 @@ const ROWS: Array<[string, string, string]> = [
   ['view-sfx', 'Sound effects', 'Short game sounds, like the boing when you bounce.'],
   ['view-hides-sync', 'Sync hidden list', 'Your hidden things on every device signed in as you.'],
   ['view-mining-sync', 'Sync mining stats', 'Your MINING stats on every device signed in as you.'],
+  ['view-inventory-sync', 'Sync inventory', 'Your TERRAIN blocks, Compiler and Quarry Charges on every device signed in as you.'],
   ['view-starred-sync', 'Sync starred chunks', 'Your saved chunks on every device signed in as you.'],
 ]
 
 /** The owner's groups (arkinox, 2026-11-22; Hide avatar moved to Effects the same day): [subheading, switch ids in order]. */
 const GROUPS: Array<[string, string[]]> = [
-  ['Protocol visualization', ['view-chain-trail', 'view-terrain-dots', 'view-hx-boxes', 'view-region-keys', 'view-spatial-audio']],
+  ['Protocol visualization', ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', 'view-region-keys', 'view-spatial-audio']],
   ['Movement', ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', 'view-walk-limits']],
-  ['Interface', ['view-walk-look', 'view-smash-ask']],
+  ['Interface', ['view-walk-look', 'view-smash-ask', 'view-people-pointers', 'view-no-hud', 'view-xor-bits']],
   ['Effects', ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx']],
-  ['Sync', ['view-hides-sync', 'view-mining-sync', 'view-starred-sync']],
+  ['Sync', ['view-hides-sync', 'view-mining-sync', 'view-inventory-sync', 'view-starred-sync']],
 ]
 
 /** ROWS above in the panel's order since the grouping: group by group, row by row. */
@@ -346,6 +354,59 @@ describe('the Settings panel', () => {
     viewSwitch('view-sfx').props.onCheckedChange(true)
     expect(sfxOn()).toBe(true)
     expect(kvGet(SFX_PREFIX + me.pubkey)).toBe('1')
+  })
+
+  it('Chain settling starts off for everyone, turns on and off, and is kept for each identity on its own (owner, 2026-12-02)', () => {
+    expect([CHAIN_SETTLE_TITLE, CHAIN_SETTLE_HINT]).toEqual(['Chain settling', 'An outline and a box as each move lands on your chain.'])
+    const me = useCyberspace.getState().identity
+    const other = { pubkey: 'c4'.repeat(32), npub: 'npub-other' }
+    expect(movesToKv(CHAIN_SETTLE_PREFIX + me.pubkey)).toBe(true)
+    expect(chainSettleShown()).toBe(false)
+    expect(switchTag(view(), 'view-chain-settle')).toContain('aria-checked="false"')
+    viewSwitch('view-chain-settle').props.onCheckedChange(true)
+    expect(chainSettleShown()).toBe(true)
+    expect(kvGet(CHAIN_SETTLE_PREFIX + me.pubkey)).toBe('1')
+    expect(switchTag(view(), 'view-chain-settle')).toContain('aria-checked="true"')
+    // Another identity has its own switch, off by default; switching back finds yours as you left it.
+    useCyberspace.setState({ identity: other })
+    try {
+      expect(switchTag(view(), 'view-chain-settle')).toContain('aria-checked="false"')
+      expect(kvGet(CHAIN_SETTLE_PREFIX + other.pubkey)).toBeNull()
+    } finally {
+      useCyberspace.setState({ identity: me })
+    }
+    // Read again from storage, as a fresh load does.
+    forgetChainSettleSwitch()
+    expect(switchTag(view(), 'view-chain-settle')).toContain('aria-checked="true"')
+    viewSwitch('view-chain-settle').props.onCheckedChange(false)
+    expect(chainSettleShown()).toBe(false)
+    expect(kvGet(CHAIN_SETTLE_PREFIX + me.pubkey)).toBe('0')
+  })
+
+  it('People pointers starts on, No HUD and XOR BITS off, each turns and is kept for each identity on its own (owner, 2026-12-03)', () => {
+    const me = useCyberspace.getState().identity
+    const other = { pubkey: 'c5'.repeat(32), npub: 'npub-other' }
+    for (const [id, sw, prefix, byDefault] of [['view-people-pointers', peoplePointers, PEOPLE_POINTERS_PREFIX, true], ['view-no-hud', noHud, NO_HUD_PREFIX, false], ['view-xor-bits', xorBits, XOR_BITS_PREFIX, false]] as const) {
+      expect(movesToKv(prefix + me.pubkey)).toBe(true)
+      expect(sw.on()).toBe(byDefault)
+      expect(switchTag(view(), id)).toContain(`aria-checked="${byDefault}"`)
+      viewSwitch(id).props.onCheckedChange(!byDefault)
+      expect(sw.on()).toBe(!byDefault)
+      expect(kvGet(prefix + me.pubkey)).toBe(byDefault ? '0' : '1')
+      expect(switchTag(view(), id)).toContain(`aria-checked="${!byDefault}"`)
+      useCyberspace.setState({ identity: other })
+      try {
+        expect(switchTag(view(), id)).toContain(`aria-checked="${byDefault}"`)
+        expect(kvGet(prefix + other.pubkey)).toBeNull()
+      } finally {
+        useCyberspace.setState({ identity: me })
+      }
+      // Read again from storage, as a fresh load does.
+      sw.forget()
+      expect(switchTag(view(), id)).toContain(`aria-checked="${!byDefault}"`)
+      viewSwitch(id).props.onCheckedChange(byDefault)
+      expect(sw.on()).toBe(byDefault)
+    }
   })
 
   it('touches no other flag: each switch changes only its own', () => {

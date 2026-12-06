@@ -33,6 +33,21 @@ export interface CyberTarget {
   radius?: bigint
   /** Someone in the sector you have not targeted: the same marker, dimmer. */
   presence?: boolean
+  /**
+   * Another person, targeted or only nearby: what Settings > Interface >
+   * People pointers hides (withoutPeople). Earth, a saved chunk and YOU are
+   * not people here: YOU is the way back to yourself, not someone else.
+   */
+  person?: boolean
+}
+
+/**
+ * The targets the HUD marks with People pointers off (owner, 2026-12-03:
+ * "an option to turn off the user hud pointers"): every one but another
+ * person's. With it on (`people`), all of them, the same list.
+ */
+export function withoutPeople(targets: CyberTarget[], people: boolean): CyberTarget[] {
+  return people ? targets : targets.filter((t) => !t.person)
 }
 
 export interface TargetScreen {
@@ -41,6 +56,16 @@ export interface TargetScreen {
   y: number
   /** False when behind the camera or outside the frustum. */
   onScreen: boolean
+  /** Behind the camera's side, this frame, with nothing held (the HUD holds it: lib/behindMarker backMode). */
+  behind: boolean
+  /**
+   * The unit vector toward the target in the camera's own frame (x right, y
+   * up, the camera looking down -z): which way round to turn to face it
+   * (lib/behindMarker).
+   */
+  vx: number
+  vy: number
+  vz: number
   /** Distance from the avatar, in gibsons. */
   distance: bigint
   /** On-screen radius in pixels, 0 when the target has no extent to show. */
@@ -65,6 +90,14 @@ export const targetScreens: Record<string, TargetScreen> = {}
  * middle of the window.
  */
 export const viewAxis = { x: 0, y: 0 }
+
+/**
+ * The projection's x and y scale (its matrix's elements 0 and 5), written
+ * with targetScreens, so a marker for a target behind you points at the
+ * same slope as the chevron would at the camera's side (lib/behindMarker
+ * backDirection).
+ */
+export const viewLens = { x: 1, y: 1 }
 
 /**
  * The avatars of other people drawn in the scene right now, by pubkey: the

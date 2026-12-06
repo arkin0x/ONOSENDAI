@@ -7,7 +7,6 @@
  */
 
 import type { TutorialScript, TutorialStep } from './types'
-import { TUTORIAL_BUD_PICTURE, TUTORIAL_DNA } from './dna'
 
 /**
  * arkinox's pubkey (npub1arkn0x...), the owner: offered as a friend to add and
@@ -15,9 +14,6 @@ import { TUTORIAL_BUD_PICTURE, TUTORIAL_DNA } from './dna'
  * decoded hex, the same key demo/script.ts curates under.
  */
 export const OWNER_PUBKEY = 'e8ed3798c6ffebffa08501ac39e271662bfd160f688f94c45d692d8767dd345a'
-
-/** The tutorial tree's name as the SEED composer shows it. */
-const TREE = TUTORIAL_DNA.name.toUpperCase()
 
 /**
  * The COMMIT button alone (feedback items 5 and 14): the mode button beside it
@@ -76,44 +72,132 @@ export const TAKE: TutorialStep = {
   explain: 'What you take goes in your ITEMS, in the menu. A shard you take can be placed in the world, built with, or changed in the workshop.',
   effect: 'chest-shot',
   wait: 'take',
-  // No SKIP: the moon blossom's DNA must be claimed here, or the plant step has nothing to plant (feedback 2026-11-12, item 8).
+  // No SKIP: the chest's moon blossom DNA is taken here (feedback 2026-11-12, item 8); TAKE ALL takes it with the rest.
   gate: true,
 }
 
-/** To the dirt plot (A5): one COMMIT, the cursor already on it. */
-export const TO_PLOT: TutorialStep = {
-  id: 'to-plot',
-  title: 'Planting seeds',
-  caption: "Let's plant code that grows into something beautiful. Go stand on that platform.",
+/** How many blocks the mine and place steps ask for (tutorial/terrainRoute.ts counts them). */
+export const TERRAIN_BLOCKS = 3
+
+/**
+ * The blocks steps (owner, 2026-12-01: "replace planting a moon blossom with
+ * hopping out a chunk and surveying and mining a few blocks, placing them,
+ * then going to the WALK section. the end tutorial followup can teach them
+ * how to place a shard"). One thing per card, each done by the real thing
+ * (tutorial/terrainRoute.ts). First a hop out to the dig chunk, a chunk the
+ * course never reaches (tutorial/layout.ts digChunk), lined up so one COMMIT
+ * gets there (tutorial/director.ts aim-chunk). Copy names actions, not
+ * modes, where the UI allows (owner, 2026-12-01: the modes are being
+ * redesigned).
+ */
+export const TO_CHUNK: TutorialStep = {
+  id: 'to-chunk',
+  title: 'Find some blocks',
+  caption: 'Cyberspace is made of blocks you can dig up and build with. Hop out to a chunk of open space to find some.',
   hint: 'Tap COMMIT to move there.',
-  // COMMIT glows, as on the box step (owner, 2026-11-13); the course step glows it once the cursor is on its target.
+  explain: 'A chunk is a cube of space 32 gibsons on a side. This one is clear of the course, so dig all you like.',
+  // COMMIT glows, as on the box step.
+  scene: { target: 'self', highlight: COMMIT, pad: true },
+  wait: 'at-chunk',
+  effect: 'aim-chunk',
+  // SKIP passes every blocks card: digging anywhere else could reach the course.
+  skipTo: 'back-to-course',
+}
+
+/**
+ * The block tools: TERRAIN, by the card's own button (the newcomer view has
+ * no mode ring yet), T or the mode button (store/modeOrder.ts
+ * TERRAIN_TEACHING_MODES). TERRAIN is off in the teaching list, so these
+ * cards let it through (`allows`).
+ */
+export const OPEN_TERRAIN: TutorialStep = {
+  id: 'open-terrain',
+  title: 'Block tools',
+  caption: 'Get your block tools out. You can still walk while you hold them.',
+  captionDone: 'Ready to dig.',
+  hint: 'Tap BLOCK TOOLS (T).',
+  action: { label: 'BLOCK TOOLS (T)', effect: 'open-terrain' },
+  scene: { target: 'keep', highlight: '.tutorial__action' },
+  // Opening them goes back to where the cards were, after a reload or a T mid-way.
+  effect: 'terrain-open-step',
+  wait: 'terrain-open',
+  // SKIP passes every blocks card, as on the hop: each later one needs the tools out, and they may not open
+  // (something lined up to place, a ride, a look at the scene), so this card is never a wall.
+  skipTo: 'back-to-course',
+  allows: ['terrain'],
+}
+
+export const SURVEY: TutorialStep = {
+  id: 'survey',
+  title: 'Survey',
+  caption: 'Hold SURVEY (G) for 5 seconds to reveal the ground. Everyone who comes here sees the same ground.',
+  captionDone: 'The ground here is surveyed.',
+  hint: 'Hold SURVEY (G) until the bar fills.',
+  explain: 'The ground in a chunk is worked out from where the chunk is in cyberspace, so every player computes the same blocks. Once anyone surveys a chunk, everyone can build in it.',
+  scene: { target: 'keep', highlight: '.terrain-act--survey' },
+  // Ground someone surveyed already counts at once (tutorial/terrainRoute.ts), and the next card says so.
+  effect: 'terrain-step',
+  wait: 'terrain-survey',
+  allows: ['terrain'],
+  resumes: true,
+}
+
+export const MINE: TutorialStep = {
+  id: 'mine',
+  title: 'Mine',
+  caption: `Tap or click a block to mine it (Q). Mine ${TERRAIN_BLOCKS}.`,
+  captionDone: 'They are in your hotbar at the bottom.',
+  hint: 'Tap or click blocks near you (Q).',
+  scene: { target: 'keep', highlight: '.terrain-crosshair' },
+  // How many so far (tutorial/terrainRoute.ts).
+  effect: 'terrain-step',
+  wait: 'terrain-mine',
+  allows: ['terrain'],
+  resumes: true,
+}
+
+export const PLACE_BLOCKS: TutorialStep = {
+  id: 'place-blocks',
+  title: 'Place them',
+  caption: `Place your ${TERRAIN_BLOCKS} blocks with PLACE (E), or right click. Make a step, a wall or a tower.`,
+  captionDone: 'You built something!',
+  hint: 'Aim at a block or open air, then PLACE (E).',
+  scene: { target: 'keep', highlight: '.terrain-act--place' },
+  // How many so far, and the slot to pick or a word to mine more when the hand is empty (tutorial/terrainRoute.ts).
+  effect: 'terrain-step',
+  wait: 'terrain-place',
+  allows: ['terrain'],
+  resumes: true,
+}
+
+/** Back by the course: one COMMIT to the plot beside it (tutorial/director.ts aim-plot), the tools put away as the card comes up. */
+export const BACK_TO_COURSE: TutorialStep = {
+  id: 'back-to-course',
+  title: 'Back to the course',
+  caption: 'Your blocks stay where you put them. Now hop back to the course.',
+  hint: 'Tap COMMIT to move there.',
   scene: { target: 'self', highlight: COMMIT, pad: true },
   wait: 'at-plot',
   effect: 'aim-plot',
 }
 
 /**
- * Plant it: PLANT THE SEED lines the tutorial tree up in BUILD, where the
- * player stands on the dirt, and HIDE plants it. Planting is the player's,
- * mined on their device.
+ * Steps a saved run may name that are gone, and where such a run picks up
+ * (store/useTutorial.ts start): the moon blossom's (planted or not, the next
+ * thing was ITEMS), and the old SURVEY AND BUILD route's, whose players had
+ * done the basics (the choices card).
  */
-export const PLANT: TutorialStep = {
-  id: 'plant',
-  title: 'Plant it',
-  caption: `Plant the ${TREE} on the dirt.`,
-  hint: 'PLANT THE SEED, then HIDE.',
-  action: { label: 'PLANT THE SEED', effect: 'plant-tutorial-seed' },
-  explain: 'A seed is yours. You sign it and do a little work for it on this device, and it stays where you plant it. Everyone who finds it grows the same tree, a little more every day.',
-  wait: 'plant',
-}
-
-/** The bud preview: a reason to come back. */
-export const BUD: TutorialStep = {
-  id: 'bud',
-  title: 'It grows!',
-  caption: 'Seeds grow over time. Check back tomorrow.',
-  effect: 'leave-build',
-  image: { src: TUTORIAL_BUD_PICTURE, alt: `The ${TUTORIAL_DNA.name} as it starts to bud` },
+export const RETIRED_STEPS: Readonly<Record<string, string>> = {
+  'to-plot': 'inventory',
+  plant: 'inventory',
+  bud: 'inventory',
+  'terrain-open': 'choice',
+  'terrain-survey': 'choice',
+  'terrain-mine': 'choice',
+  'terrain-pick': 'choice',
+  'terrain-place': 'choice',
+  'terrain-build': 'choice',
+  'terrain-done': 'choice',
 }
 
 /**
@@ -126,7 +210,7 @@ export const INVENTORY: TutorialStep = {
   title: 'Your items',
   caption: "Whatever you take from chests appears in ITEMS in the menu. That's your stuff.",
   hint: 'Look in ITEMS in the menu: KEY ITEMS and OTHER LOOT.',
-  explain: 'A shard in ITEMS can be placed in the world, built with, or changed in the workshop.',
+  explain: 'Tap KEY ITEMS or OTHER LOOT and your BAG opens on them: tap a thing there to PLACE it in the world or EQUIP it on your hotbar.',
   // The ITEMS panel by its slot id (its two buttons, KEY ITEMS and OTHER LOOT): DISCOVERED shares the .panel--loot class.
   scene: { target: 'keep', highlight: '[data-panel-id="items"]' },
   effect: 'teach-inventory',
@@ -173,8 +257,9 @@ export const GRAVITY: TutorialStep = {
   id: 'gravity',
   title: 'Gravity',
   caption: 'Now turn GRAVITY on.',
-  hint: 'Tap GRAVITY (or press Z).',
-  scene: { target: 'keep', highlight: '.touchpad__key--gravity' },
+  // DOWN doubles as GRAVITY (store/downGravity.ts): with gravity off the button reads DOWN, and a double tap turns it on.
+  hint: 'Double tap DOWN to turn GRAVITY on (or press Z).',
+  scene: { target: 'keep', highlight: '.touchpad__key--down' },
   wait: 'gravity',
   needsWalk: 'walk',
 }
@@ -238,8 +323,6 @@ export const CHOICE: TutorialStep = {
     { id: 'agents', label: 'BRING YOUR AI', about: 'Add your AI to cyberspace and talk to it here.', step: 'agents' },
     { id: 'friend', label: 'SEE A FRIEND', about: 'Add a friend and watch where they have been.', step: 'friend' },
     { id: 'build', label: 'BUILD SOMETHING', about: 'Place a shard from your ITEMS in the world.', step: 'build-place' },
-    // Last (owner, 2026-11-26: "add surveying as an optional tutorial item"; "it needs to walk them through mining and building too").
-    { id: 'terrain', label: 'SURVEY AND BUILD', about: 'Reveal the ground in TERRAIN (T), then mine it and build with blocks.', step: 'terrain-open' },
   ],
 }
 
@@ -364,14 +447,14 @@ export const FRIEND: TutorialStep = {
   branch: true,
 }
 
-/** BUILD: move a shard from ITEMS to the workshop, then place it with BUILD's OBJECT (feedback item 11b). */
+/** BUILD: move a shard from ITEMS to the workshop, then place it from the bag: PLACE IT, or SHARDS and PLACE (feedback item 11b; tutorial/buildRoute.ts). */
 export const BUILD_PLACE: TutorialStep = {
   id: 'build-place',
   title: 'Build something',
-  caption: 'Move a shard from ITEMS to your workshop, then place it in BUILD.',
+  caption: 'Move a shard from your BAG to your workshop, then place it in the world.',
   captionDone: 'It stands in the world now, for everyone who finds it.',
   hint: 'Open the menu.',
-  explain: 'BUILD puts what you hold into the world where the cursor is. The workshop is where you change or make a shard; it will not interrupt this.',
+  explain: 'OTHER LOOT in the menu opens your BAG on ITEMS. PLACE IT puts the shard into the world where the cursor is. The workshop is where you change or make a shard; it will not interrupt this.',
   // One press at a time (owner, 2026-11-23): each press's line and its pulsing control, worked out from what the player has done (tutorial/buildRoute.ts).
   scene: { target: 'keep', highlight: MENU_SHUT },
   effect: 'teach-build',
@@ -417,137 +500,6 @@ export const STRAYLIGHT_OPEN: TutorialStep = {
   branch: true,
 }
 
-/**
- * SURVEY AND BUILD (owner, 2026-11-26): TERRAIN one thing per panel, each
- * done by the real thing (tutorial/terrainRoute.ts): open it, survey the
- * ground, mine a block, pick it, place it, build a little, and what it all
- * means. Every key is said beside its button for the desktop. TERRAIN is off
- * in the teaching list, so these steps let it through (`allows`); the steps
- * after the first need it open, and go back to the first while it is shut,
- * then on to where they were once it opens. They resume on themselves after a
- * reload (`resumes`). The route back at the choices shuts TERRAIN again. The
- * item is ticked off only once three blocks were placed on the build step.
- */
-export const TERRAIN_OPEN: TutorialStep = {
-  id: 'terrain-open',
-  title: 'Open TERRAIN',
-  caption: 'TERRAIN is WALK with block tools. Survey the ground, mine it and build with it. LOCAL keeps your blocks to yourself while you practice.',
-  captionDone: "You're in TERRAIN.",
-  hint: 'Tap TERRAIN (T) to open it.',
-  // No EXPLAIN here: the card's row keeps TERRAIN (T) on one line at 375px beside BACK and SKIP.
-  action: { label: 'TERRAIN (T)', effect: 'open-terrain' },
-  // The card's own TERRAIN (T) glows: the newcomer view has no mode ring yet (newcomer/reveal.ts pad.modes),
-  // so the button is the one way in on a phone; T and the mode button (store/modeOrder.ts TERRAIN_TEACHING_MODES) work too.
-  scene: { target: 'keep', highlight: '.tutorial__action' },
-  // A LIVE player hears that LOCAL keeps the blocks on the device; TERRAIN opening goes back to where the route was.
-  effect: 'terrain-open-step',
-  wait: 'terrain-open',
-  // No SKIP: every later step needs TERRAIN open. BACK returns to the choices, and the ✕ closes the tutorial.
-  gate: true,
-  allows: ['terrain'],
-  branch: true,
-  then: 'terrain-survey',
-}
-
-export const TERRAIN_SURVEY: TutorialStep = {
-  id: 'terrain-survey',
-  title: 'Survey the ground',
-  caption: "Hold SURVEY (G) for 5 seconds to reveal the ground. It comes from cyberspace's own structure, so everyone sees the same ground.",
-  captionDone: 'The ground here is surveyed.',
-  hint: 'Hold SURVEY (G) until the bar fills.',
-  explain: 'The ground in a chunk is worked out from where the chunk is in cyberspace, so every player computes the same blocks. Once anyone surveys a chunk, everyone can build in it.',
-  scene: { target: 'keep', highlight: '.terrain-act--survey' },
-  // Ground someone surveyed already counts at once (tutorial/terrainRoute.ts), and the next step says so.
-  effect: 'terrain-step',
-  wait: 'terrain-survey',
-  allows: ['terrain'],
-  resumes: true,
-  branch: true,
-  then: 'terrain-mine',
-}
-
-export const TERRAIN_MINE: TutorialStep = {
-  id: 'terrain-mine',
-  title: 'Mine a block',
-  caption: 'Tap or click a block to mine it (Q). It goes into your hotbar at the bottom.',
-  captionDone: "It's in your hotbar now.",
-  hint: 'Tap or click a block near you (Q).',
-  scene: { target: 'keep', highlight: '.terrain-crosshair' },
-  effect: 'terrain-step',
-  wait: 'terrain-mine',
-  allows: ['terrain'],
-  resumes: true,
-  branch: true,
-  then: 'terrain-pick',
-}
-
-export const TERRAIN_PICK: TutorialStep = {
-  id: 'terrain-pick',
-  title: 'Pick it',
-  caption: 'Tap the slot with your block, press 1 to 9, or turn the wheel.',
-  captionDone: 'That block is in your hand.',
-  hint: 'Tap the glowing slot (1 to 9).',
-  // The slot holding a block glows (tutorial/terrainRoute.ts).
-  effect: 'terrain-step',
-  wait: 'terrain-pick',
-  allows: ['terrain'],
-  resumes: true,
-  branch: true,
-  then: 'terrain-place',
-}
-
-export const TERRAIN_PLACE: TutorialStep = {
-  id: 'terrain-place',
-  title: 'Place it',
-  caption: 'Tap PLACE (E), or right click, to put your block on the face at the cross.',
-  captionDone: 'Placed!',
-  hint: 'Aim at a block, then PLACE (E).',
-  scene: { target: 'keep', highlight: '.terrain-act--place' },
-  effect: 'terrain-step',
-  wait: 'terrain-place',
-  allows: ['terrain'],
-  resumes: true,
-  branch: true,
-  then: 'terrain-build',
-}
-
-export const TERRAIN_BUILD: TutorialStep = {
-  id: 'terrain-build',
-  title: 'Build a little',
-  caption: 'Place 3 blocks to make something: a step, a wall or a tower. The block in your hand shows in the corner.',
-  captionDone: 'You built something!',
-  hint: 'Place 3 blocks with PLACE (E). Mine more with Q.',
-  scene: { target: 'keep', highlight: '.terrain-act--place' },
-  // How many are placed so far, and a word when the blocks run out (tutorial/terrainRoute.ts).
-  effect: 'terrain-step',
-  wait: 'terrain-build',
-  allows: ['terrain'],
-  resumes: true,
-  branch: true,
-  then: 'terrain-done',
-}
-
-export const TERRAIN_DONE: TutorialStep = {
-  id: 'terrain-done',
-  title: 'Your blocks',
-  caption: 'Your blocks are part of cyberspace, like shards. In LIVE everyone sees them. Crew in your bag (I) lets friends build with you.',
-  captionDone: 'Your blocks are part of cyberspace, like shards. In LIVE everyone sees them. Crew in your bag (I) lets friends build with you. FINISH leaves TERRAIN.',
-  // Only seen when the build step was skipped (the card then waits, and its button reads SKIP).
-  hint: 'Go BACK and place 3 blocks to tick this off.',
-  explain: 'The bag is the last slot of the hotbar (I). It holds every block you carry, and Crew is at the bottom of it.',
-  scene: { target: 'keep', highlight: '.terrain-slot--bag' },
-  // Resumed with TERRAIN shut: open it first (tutorial/terrainRoute.ts).
-  effect: 'terrain-step',
-  // Done, and the item ticked off, only when the build step really happened this route; skipped to, the button reads SKIP and ticks nothing.
-  wait: 'terrain-built',
-  stay: true,
-  // The bag keeps pulsing once the card is done: it says where Crew is.
-  keepPulse: true,
-  allows: ['terrain'],
-  resumes: true,
-  branch: true,
-}
-
 /** The last word: how to open the tutorial again (feedback items 10 and 17). */
 export const FAREWELL: TutorialStep = {
   id: 'done',
@@ -558,5 +510,5 @@ export const FAREWELL: TutorialStep = {
 }
 
 export const TUTORIAL_SCRIPT: TutorialScript = {
-  steps: [WELCOME, BOX, OPEN, TAKE, TO_PLOT, PLANT, BUD, INVENTORY, TO_COURSE, WALK, GRAVITY, RUN, FINISH, WORKSHOP, CHOICE, STRAYLIGHT, STRAYLIGHT_IDENTITY, STRAYLIGHT_OPEN, EARTH, EARTH_PICK, EARTH_BOARD, EARTH_RIDE, EARTH_LOOK, AGENTS, FRIEND, BUILD_PLACE, TERRAIN_OPEN, TERRAIN_SURVEY, TERRAIN_MINE, TERRAIN_PICK, TERRAIN_PLACE, TERRAIN_BUILD, TERRAIN_DONE, FAREWELL],
+  steps: [WELCOME, BOX, OPEN, TAKE, INVENTORY, TO_CHUNK, OPEN_TERRAIN, SURVEY, MINE, PLACE_BLOCKS, BACK_TO_COURSE, TO_COURSE, WALK, GRAVITY, RUN, FINISH, WORKSHOP, CHOICE, STRAYLIGHT, STRAYLIGHT_IDENTITY, STRAYLIGHT_OPEN, EARTH, EARTH_PICK, EARTH_BOARD, EARTH_RIDE, EARTH_LOOK, AGENTS, FRIEND, BUILD_PLACE, FAREWELL],
 }

@@ -52,13 +52,15 @@ import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { nip19 } from 'nostr-tools'
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { setTerrainSession, surveyTarget, terrainSession, useTerrain } from '../useTerrain'
+import { NO_BROADCAST, holdBroadcastWhile } from '../../lib/noBroadcast'
+import { setTerrainSession, surveyTarget, syncTerrain, terrainSession, useTerrain } from '../useTerrain'
 import {
-  AIM_COLORS, BATCH_NEAR, LAYER_CONTENT, RATE_BACKOFF_MS, addCrew, aimAt, chunkRegionKey, confirmTags, flush, liveChanged, readChunks,
+  AIM_COLORS, BATCH_NEAR, LAYER_CONTENT, RATE_BACKOFF_MS, READ_EVERY_MS, addCrew, aimAt, chunkRegionKey, confirmTags, flush, liveChanged, readChunks,
   removeCrew, resetShare, retireDeviceKey, sceneDraws, setShareDeps, shownRevision, useShare,
 } from '../terrainShare'
 import { groundFor, groundRevisionFor } from '../useTerrain'
-import { explicitCells } from '../terrainShare'
+import { chunksAround, drawLook, explicitCells, sharedKeys, lookBases, readNear, READ_GAP_MS } from '../terrainShare'
+import { LOOK_REST_MS, noteLook, resetLook } from '../../terrain/lookCentre'
 import { setGroundWriteRevisionForTests } from '../../lib/terrain/groundRevision'
 import { SURVEYED, foldChunk, openTerrainDb, readOwner } from '../../lib/terrain/terrainDb'
 import { encodeLayer } from '../../lib/terrain/layer'
@@ -70,7 +72,7 @@ import { chunkKey, chunkOf, type ChunkBase } from '../../lib/terrain/coords'
 import { generate, type GroundRevision } from '../../lib/terrain/generate'
 import { EMPTY, kindId } from '../../lib/terrain/blocks'
 import { readLayer, type KeyStatus } from '../../lib/terrain/layerReader'
-import { keyStatusOn } from '../../lib/terrain/builderStatus'
+import { IN_GAME_KEY_CHECKS, KeyChecks, keyStatusOn, type KeyHints } from '../../lib/terrain/builderStatus'
 import { wallItems } from '../walkWalls'
 import { LAYER_KIND, builderKeyValid, encodePlane, inHome, resolveStack, expandRuns, freeTextWithinBounds, layerTags, nextPlaintext, parsePlaintext, plaintextJson } from '../../lib/terrain/blockLayer'
 import { encryptForRegion, decryptForRegion } from '../../lib/shardCrypto'
@@ -389,6 +391,28 @@ describe('the cadence (DECK-0009 §5.7)', () => {
     await settle(300)
     expect(published).toHaveLength(1)
   })
+
+  it('blocks changed while the tutorial holds your events go out tagged, even when the layer goes after the hold ends; the next one does not', async () => {
+    await named()
+    const off = holdBroadcastWhile((signer) => signer === me())
+    await surveyHere()
+    mineSome(2)
+    await settle(50)
+    off()
+    // The card is gone before the layer goes (15 seconds idle, a retry, a key to be named): the layer is held all the same.
+    await T().exit()
+    await settle(300)
+    expect(published).toHaveLength(1)
+    expect(published[0].tags).toContainEqual([NO_BROADCAST])
+    // Changes made after the run: an ordinary layer.
+    await T().enter()
+    await settle(100)
+    mineSome(1)
+    await T().exit()
+    await settle(300)
+    expect(published).toHaveLength(2)
+    expect(published[1].tags.some((t) => t[0] === NO_BROADCAST)).toBe(false)
+  })
 })
 
 describe('pacing for the relay\'s rate limit', () => {
@@ -701,6 +725,150 @@ describe('reading by the Stack', () => {
     expect(T().message).toMatch(/Survey this chunk/)
     expect(surveyTarget()).toBe(chunkKey(base))
   })
+
+  /** The keys each builder-key lookup asked, in order. The first `room` keys are looked for: valid when named, else left unknown (a long history searched to its end); the rest are told back skipped. */
+  function lookups(room: (call: number) => number) {
+    const calls: string[][] = []
+    setShareDeps({
+      keyStatus: async (author, keys, _hints, skipped) => {
+        const n = room(calls.length)
+        calls.push([...keys])
+        const out = new Map<string, KeyStatus>()
+        for (const [i, k] of keys.entries()) {
+          if (i >= n) { skipped?.add(k); continue }
+          if (builderKeyValid(k, held.filter((e) => e.pubkey === author && e.kind === 3333))) out.set(k, 'valid')
+        }
+        return out
+      },
+    })
+    return calls
+  }
+
+  it('an author\'s key with the most layers round you is asked first, before throwaway keys claiming them (the lookup looks near first use for the first keys while it has room)', async () => {
+    const { base, at, air, s } = await atHead()
+    const who = stranger()
+    const beside = [{ ...base, x: base.x + 32n }, { ...base, z: base.z + 32n }]
+    // Three throwaway keys claim the author here, read first; the author's own key built here and in two chunks beside.
+    const junk = [generateSecretKey(), generateSecretKey(), generateSecretKey()]
+    for (const [i, sk] of junk.entries()) await layerBy({ pubkey: who.pubkey, builder: sk }, base, {}, 1_790_000_100 + i)
+    await layerBy(who, base, { [air]: 8 }, 1_790_000_200)
+    for (const b of beside) await layerBy(who, b, {}, 1_790_000_200)
+    // Room for one key a lookup.
+    const calls = lookups(() => 1)
+    await readChunks([base, ...beside])
+    await settle(300)
+    expect(calls[0][0]).toBe(getPublicKey(who.builder))
+    expect(calls[0]).toHaveLength(4)
+    expect(s.world.blockCs(...at(air))).toBe(8)
+  })
+
+  it('a key the lookup had no room for is asked again on a later read once READ_EVERY_MS has passed, not kept unknown for 30 s nor asked on every read; one whose search ran to its end waits', async () => {
+    const { base, at, air, s } = await atHead()
+    const who = stranger()
+    // A key claiming the author that is never named: its search runs to the end and finds nothing.
+    const gone = generateSecretKey()
+    await layerBy({ pubkey: who.pubkey, builder: gone }, base, {}, 1_790_000_100)
+    await layerBy(who, base, { [air]: 8 }, 1_790_000_200)
+    const real = getPublicKey(who.builder)
+    // The first lookup: room for the never-named key alone (others took the rest); after that, room for every key.
+    const calls = lookups((call) => (call === 0 ? 1 : 99))
+    let now = Date.now()
+    setShareDeps({ now: () => now })
+    await readChunks([base])
+    await settle(300)
+    expect(s.world.blockCs(...at(air))).toBe(EMPTY)
+    // Within that read, the chunk's own stacking did not ask again: one lookup a read.
+    expect(calls).toHaveLength(1)
+    expect(calls[0][1]).toBe(real)
+    // The next read two seconds on (reads come every 2 s while you move): not asked again yet.
+    now += 2_000
+    await readChunks([base])
+    await settle(300)
+    expect(calls).toHaveLength(1)
+    // A read READ_EVERY_MS after the lookup: asked again, and drawn. The key whose search ran to its end is not asked again yet.
+    now += READ_EVERY_MS - 2_000
+    await readChunks([base])
+    await settle(300)
+    expect(calls).toHaveLength(2)
+    expect(calls[1]).toEqual([real])
+    expect(s.world.blockCs(...at(air))).toBe(8)
+  })
+
+  it('a lookup that ends during a later read holds the keys it had no room for from the read it began in', async () => {
+    const { base, at, air, s } = await atHead()
+    const who = stranger()
+    await layerBy(who, base, { [air]: 8 }, 1_790_000_200)
+    const elsewhere = { ...base, x: base.x + 32n }
+    // The first lookup waits until let go, and has no room for the key; the ones after answer.
+    let letGo: () => void = () => {}
+    const gate = new Promise<void>((r) => { letGo = r })
+    const calls: string[][] = []
+    setShareDeps({
+      keyStatus: async (author, keys, _hints, skipped) => {
+        calls.push([...keys])
+        if (calls.length === 1) { await gate; for (const k of keys) skipped?.add(k); return new Map() }
+        return new Map<string, KeyStatus>(keys.map((k) => [k, builderKeyValid(k, held.filter((e) => e.pubkey === author && e.kind === 3333)) ? 'valid' : 'void']))
+      },
+    })
+    let now = Date.now()
+    setShareDeps({ now: () => now })
+    const first = readChunks([base])
+    await settle(50)
+    // Another read starts and ends meanwhile (nothing of the author's there), and READ_EVERY_MS passes.
+    await readChunks([elsewhere])
+    now += READ_EVERY_MS
+    letGo()
+    await first
+    await settle(300)
+    // The first read's own stacking is in a later read than its lookup began in, READ_EVERY_MS on: it asks again, and draws.
+    expect(calls).toHaveLength(2)
+    expect(s.world.blockCs(...at(air))).toBe(8)
+  })
+
+  it('a key found valid before is asked first, before throwaway keys claiming its author over more chunks', async () => {
+    const { base, at, air, s } = await atHead()
+    const who = stranger()
+    const real = getPublicKey(who.builder)
+    await layerBy(who, base, { [air]: 8 }, 1_790_000_200)
+    let now = Date.now()
+    setShareDeps({ now: () => now })
+    lookups(() => 99)
+    await readChunks([base])
+    await settle(300)
+    expect(s.world.blockCs(...at(air))).toBe(8)
+    // Then throwaway keys claim the author here and in two chunks beside: more layers than the author's own key.
+    const beside = [{ ...base, x: base.x + 32n }, { ...base, z: base.z + 32n }]
+    for (let j = 0; j < 3; j++) {
+      const sk = generateSecretKey()
+      for (const b of [base, ...beside]) await layerBy({ pubkey: who.pubkey, builder: sk }, b, {}, 1_790_000_300 + j)
+    }
+    // Its status grown old, the next lookup has room for one key: the author's.
+    now += 120_000
+    const calls = lookups(() => 1)
+    await readChunks([base, ...beside])
+    await settle(300)
+    expect(calls[0]).toHaveLength(4)
+    expect(calls[0][0]).toBe(real)
+    expect(s.world.blockCs(...at(air))).toBe(8)
+  })
+
+  it('a key\'s first use is the earliest survey date among its layers opened, though that layer\'s created_at is later (a chunk rebuilt since)', async () => {
+    const { base } = await atHead()
+    const who = stranger()
+    const rebuilt = { ...base, x: base.x + 32n }
+    // Built here first, never rebuilt; the chunk beside surveyed earlier still, rebuilt since (a late created_at).
+    await layerBy(who, base, {}, 1_790_000_200, [], 2, 1_790_000_200)
+    await layerBy(who, rebuilt, {}, 1_790_000_500, [], 2, 1_790_000_100)
+    const hinted: Array<ReadonlyMap<string, number>> = []
+    setShareDeps({
+      keyStatus: async (author, keys, hints) => {
+        if (typeof hints === 'function') hinted.push(await hints(keys))
+        return new Map<string, KeyStatus>(keys.map((k) => [k, builderKeyValid(k, held.filter((e) => e.pubkey === author && e.kind === 3333)) ? 'valid' : 'void']))
+      },
+    })
+    await readChunks([base, rebuilt])
+    expect(hinted[0].get(getPublicKey(who.builder))).toBe(1_790_000_100)
+  })
 })
 
 describe('two identities: A publishes, B reads and draws in every mode', () => {
@@ -773,6 +941,104 @@ describe('two identities: A publishes, B reads and draws in every mode', () => {
     const o = s.world.origin
     return s.world.blockCs(Number(p[0] - o.x), Number(p[1] - o.y), Number(p[2] - o.z))
   }
+
+  it('a builder with a long history (named more than 10,000 moves back, as the owner on 2026-12-02): B sees A\'s builds in the game', async () => {
+    const { a, mined, rock } = await aPublishes()
+    const spawn = held.find((e) => e.kind === 3333 && e.pubkey === a && e.tags.some((t) => t[0] === 'builder'))!
+    // 10,500 more moves after the naming (unsigned stand-ins: signing them would take the suite minutes; they name nothing).
+    for (let i = 1; i <= 10_500; i++) held.push({ id: `f${i.toString(16).padStart(63, '0')}`, pubkey: a, kind: 3333, created_at: spawn.created_at + i, tags: [['A', 'hop']], content: '', sig: '' } as unknown as NostrEvent)
+    const verify = (e: NostrEvent): boolean => verifyEvent(e as never)
+    // As the game asked before: the pages from the newest only. The naming is past them, so A's key stays unknown and A's chunk is not drawn.
+    const here = chunkKey(chunkOf(PLACE.x, PLACE.y, PLACE.z, 0))
+    setShareDeps({ keyStatus: (author, keys) => keyStatusOn(ask, author, keys, verify) })
+    await bArrives()
+    expect(sharedKeys().has(here)).toBe(false)
+    // As the game asks now (store/terrainShareLive.ts): near the key's first use too, with the hints the read gives.
+    resetShare()
+    sceneDraws(true)
+    const hinted: Array<ReadonlyMap<string, number>> = []
+    const asked: Array<{ author: string; keys: string[]; hints: KeyHints | undefined }> = []
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify })
+    setShareDeps({
+      keyStatus: (author, keys, hints, skipped) => {
+        asked.push({ author, keys, hints })
+        // Worked out when the lookup looks near first use (KeyHints), and seen here then.
+        const seen = typeof hints === 'function' ? async (ks: string[]) => { const m = await hints(ks); hinted.push(m); return m } : hints
+        return checks.status(ask, author, keys, seen, skipped)
+      },
+    })
+    await bArrives()
+    expect(sharedKeys().has(here)).toBe(true)
+    for (const m of mined) expect(blockAt(m)).toBe(EMPTY)
+    expect(blockAt(rock)).not.toBe(EMPTY)
+    expect(hinted.some((h) => h.size > 0)).toBe(true)
+    // Every ask after A's key carried where it was first used, the read's first ask for all the chunks round you
+    // (readChunks, before any is stacked) as much as a chunk's own: one asked without would be kept as unknown.
+    const ofA = asked.filter((c) => c.author === a)
+    expect(ofA.length).toBeGreaterThan(0)
+    for (const c of ofA) {
+      expect(typeof c.hints).toBe('function')
+      const m = await (c.hints as (ks: string[]) => Promise<ReadonlyMap<string, number>>)(c.keys)
+      for (const k of c.keys) expect(m.has(k)).toBe(true)
+    }
+  })
+
+  it('throwaway keys claiming a builder with a long history never hold back the builder\'s key: a key the lookup had no room for is asked again on a later read, and found', async () => {
+    const { a } = await aPublishes()
+    const spawn = held.find((e) => e.kind === 3333 && e.pubkey === a && e.tags.some((t) => t[0] === 'builder'))!
+    for (let i = 1; i <= 10_500; i++) held.push({ id: `f${i.toString(16).padStart(63, '0')}`, pubkey: a, kind: 3333, created_at: spawn.created_at + i, tags: [['A', 'hop']], content: '' } as unknown as NostrEvent)
+    const base = chunkOf(PLACE.x, PLACE.y, PLACE.z, 0)
+    const here = chunkKey(base)
+    // Four keys never named claim A, each with a layer in three chunks round PLACE (more than A's own key has: two), dated after
+    // most of A's moves: each one's search near first use reads back NEAR_FAR_PAGES, so two fill a lookup's budget.
+    const late = spawn.created_at + 10_400
+    const round = [{ ...base, x: base.x - 32n }, { ...base, y: base.y - 32n }, { ...base, y: base.y + 32n }]
+    const real = published.find((e) => e.kind === LAYER_KIND)!.pubkey
+    for (let j = 0; j < 4; j++) {
+      const sk = generateSecretKey()
+      for (const b of round) {
+        const g = generate(b).blocks
+        const plain = nextPlaintext(null, 0, g, g, { revision: 2, surveyed: late })!
+        const { key, lookupId } = chunkRegionKey(b)
+        hold(finalizeEvent({ kind: LAYER_KIND, created_at: late, tags: layerTags({ lookupId, author: a, encrypted: await encryptForRegion(key, plaintextJson(plain)) }), content: '' }, sk) as unknown as NostrEvent)
+      }
+    }
+    // B on this device first, with lookups that answer nothing, then everything forgotten: B's read below is the first of anything.
+    setShareDeps({ keyStatus: async () => new Map<string, KeyStatus>() })
+    await bArrives()
+    resetShare()
+    sceneDraws(true)
+    const verify = (e: NostrEvent): boolean => verifyEvent(e as never)
+    // B reads after all of it, READ_EVERY_MS between reads, all within 30 s: a key kept unknown for 30 s stays so for every read below.
+    let now = (spawn.created_at + 11_000) * 1000
+    // A's moves are dated up to three hours past this machine's clock: the lookup holds them to B's (FUTURE_ALLOWANCE_S).
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify, nowS: () => Math.floor(now / 1000) })
+    const lookups: Array<{ keys: string[]; skipped: string[] }> = []
+    setShareDeps({
+      now: () => now,
+      keyStatus: async (author, keys, hints, skipped) => {
+        const got = await checks.status(ask, author, keys, hints, skipped)
+        if (author === a) lookups.push({ keys: [...keys], skipped: [...(skipped ?? [])] })
+        return got
+      },
+    })
+    await bArrives()
+    // B's first read (on arrival) asks once; then two reads of the chunks round B, READ_EVERY_MS apart.
+    for (let i = 0; i < 200 && lookups.length === 0; i++) await settle(50)
+    await settle(1_000)
+    const ring = chunksAround({ x: PLACE.x, y: PLACE.y, z: PLACE.z + 40n }, 0)
+    for (let pass = 0; pass < 2 && !sharedKeys().has(here); pass++) {
+      now += READ_EVERY_MS
+      await readChunks(ring)
+    }
+    // The first lookup had room for two throwaway keys alone (they have more layers here, so they went first): A's own key was
+    // left out of it, and asked again after.
+    expect(lookups[0].keys).toHaveLength(5)
+    expect(lookups[0].keys[4]).toBe(real)
+    expect(lookups[0].skipped).toContain(real)
+    expect(sharedKeys().has(here)).toBe(true)
+    // About 5 s alone on this machine before and after #1080 (10,500 moves paged several times): past the default 5 s under load.
+  }, 30_000)
 
   it('in HOP, WALK and TERRAIN, LIVE: A\'s holes and A\'s surveyed ground show for B, and B walks on them', async () => {
     const { mined, rock, beside } = await aPublishes()
@@ -1265,5 +1531,72 @@ describe('the ground\'s revision (DECK-0009 revision 3: a chunk keeps the revisi
     let other = 0
     for (let o = 0; o < 32768; o++) if (blocks[o] !== g2[o]) other++
     expect(other).toBe(1)
+  })
+})
+
+describe('the chunks round where a third-person camera looks (owner, 2026-12-03)', () => {
+  afterEach(() => { resetLook(); useCyberspace.setState({ walking: false }) })
+
+  it('are held in the field only while far and in third person: let go in first-person WALK', async () => {
+    const p = spawnPlace()
+    standAt(p)
+    await syncTerrain()
+    await settle(300)
+    const s = terrainSession!
+    const hc = chunkOf(p.x, p.y, p.z, p.plane)
+    const keyAt = (dx: number): string => chunkKey({ x: hc.x + 32n * BigInt(dx), y: hc.y, z: hc.z, plane: p.plane })
+    // Surveyed chunks along +x from 3 to 7 chunks off: past the ring round you.
+    for (let dx = 3; dx <= 7; dx++) s.surveyedKeys.add(keyAt(dx))
+    await syncTerrain()
+    const held = (dx: number): boolean => !!s.world.slotByKey(keyAt(dx))?.blocks
+    expect([3, 4, 5, 6, 7].some(held)).toBe(false)
+    // The camera looks one chunk off: no look centre, nothing more held.
+    const restLook = (dx: number): void => {
+      const l = { x: p.x + 32n * BigInt(dx), y: p.y, z: p.z }
+      noteLook(l, p, p.plane, 0)
+      noteLook(l, p, p.plane, LOOK_REST_MS)
+    }
+    restLook(1)
+    await syncTerrain()
+    expect([3, 4, 5, 6, 7].some(held)).toBe(false)
+    // Five chunks off: the ring round it (3 to 7) held too.
+    restLook(5)
+    await syncTerrain()
+    expect([3, 4, 5, 6, 7].every(held)).toBe(true)
+    // First-person WALK: the look ring and the ones kept for it go at once.
+    useCyberspace.setState({ walking: true })
+    await syncTerrain()
+    expect([3, 4, 5, 6, 7].some(held)).toBe(false)
+  })
+
+  it('never ask the relay: the reads round you are as they were, wherever the camera looks', async () => {
+    const p = spawnPlace()
+    standAt(p)
+    await syncTerrain()
+    await settle(300)
+    let now = Date.now() + 60_000
+    const asks: string[][] = []
+    setShareDeps({
+      now: () => now,
+      query: async (f) => { if (f.kinds?.includes(LAYER_KIND)) asks.push([...((f as Record<string, string[]>)['#d'] ?? [])]); return held.filter((e) => matches(f, e)) },
+    })
+    const idsOf = (bases: ChunkBase[]): Set<string> => new Set(bases.map((b) => chunkRegionKey(b).lookupId))
+    const asked = (): Set<string> => new Set(asks.flat())
+    const mine = idsOf(chunksAround(p, p.plane))
+    // The camera's target rests five chunks off, then six: the reads ask for your chunks alone.
+    for (const dx of [5n, 6n]) {
+      const look = { x: p.x + dx * 32n, y: p.y, z: p.z }
+      noteLook(look, p, p.plane, 0)
+      noteLook(look, p, p.plane, LOOK_REST_MS)
+      const round = idsOf(lookBases(look, p, p.plane))
+      expect(round.size).toBeGreaterThan(0)
+      now += READ_GAP_MS + 1
+      asks.length = 0
+      await readNear(true)
+      await drawLook()
+      expect(asks.length).toBeGreaterThan(0)
+      expect([...asked()].every((id) => mine.has(id))).toBe(true)
+      expect([...asked()].some((id) => round.has(id))).toBe(false)
+    }
   })
 })

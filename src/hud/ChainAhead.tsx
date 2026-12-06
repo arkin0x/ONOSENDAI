@@ -27,7 +27,7 @@
  * | 21 and past | Fluid WALK is paused: every tick red, the brackets red, the chip's border red, and the bar breathes slowly. The bar stays full however far past 20 the count goes. |
  *
  * A new move's tick lights white and tall, then settles. A move landing on
- * your chain folds the end tick away while the CHAIN total glints white.
+ * your chain folds the end tick away (the words stay as they are: no glint).
  * Moves dropped together (a wall, STOP) go out together, with no fold: they
  * did not land.
  *
@@ -52,7 +52,7 @@
  * the research is in the design plan. All hand-written CSS.
  */
 
-import { memo, useLayoutEffect, useMemo, useReducer, useRef, type ButtonHTMLAttributes, type CSSProperties } from 'react'
+import { memo, useLayoutEffect, useMemo, useReducer, useRef, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
 import { FLUID_HOLD_AT, FLUID_PAUSE_AT } from '../lib/fluidWalk'
 import { useCyberspace } from '../store/useCyberspace'
 import { SYNC_WARN_AT } from '../store/useWalk'
@@ -243,12 +243,16 @@ export interface AheadChipProps extends Omit<ButtonHTMLAttributes<HTMLButtonElem
    * same pixels as ever.
    */
   words: ChipWords
+  /** Drawn before the words (the compact chip's link icon), compared by `marksKey`, not by identity. */
+  lead?: ReactNode
+  /** Drawn after the words (the compact chip's progress bar, LIVE dot and chevron), compared by `marksKey`. */
+  trail?: ReactNode
+  /** What `lead` and `trail` show, as one string: the button renders again only when it changes. */
+  marksKey?: string
 }
 
 /** The chip's words: a string, or the parts of one. */
 export type ChipWords = string | ReadonlyArray<string | number>
-
-const wordsText = (words: ChipWords): string => (typeof words === 'string' ? words : words.join(''))
 
 /** The same words, part for part: an explorer render that rebuilds the parts does not render the button. */
 function sameWords(a: ChipWords, b: ChipWords): boolean {
@@ -264,7 +268,7 @@ function sameWords(a: ChipWords, b: ChipWords): boolean {
  * explorer for its own reasons (a clock, a comment count) does not render
  * the button.
  */
-export const AheadChip = memo(function AheadChip({ own, className, label, sep = '', words, ...button }: AheadChipProps): JSX.Element {
+export const AheadChip = memo(function AheadChip({ own, className, label, sep = '', words, lead, trail, marksKey: _marksKey, ...button }: AheadChipProps): JSX.Element {
   // The chain's length, to see a move land, read from the store here rather
   // than handed down: a landing changes it and the count in one store change,
   // and whichever of the two this renders for first, it sees both.
@@ -272,33 +276,33 @@ export const AheadChip = memo(function AheadChip({ own, className, label, sep = 
   const ahead = useChainAhead(own, total)
   return (
     <button className={`${className}${ahead.cls}`} aria-label={`${label}${ahead.label ? `${sep}${ahead.label}` : ''}`} {...button}>
+      {lead}
       <AheadWords ahead={ahead} words={words} />
+      {trail}
       <AheadMarks ahead={ahead} />
     </button>
   )
 }, (was, now) => {
   const keys = new Set([...Object.keys(was), ...Object.keys(now)]) as Set<keyof AheadChipProps>
-  for (const k of keys) if (k === 'words' ? !sameWords(was.words, now.words) : was[k] !== now[k]) return false
+  for (const k of keys) {
+    // The lead and the trail are new elements each render: what they show is in marksKey.
+    if (k === 'lead' || k === 'trail') continue
+    if (k === 'words' ? !sameWords(was.words, now.words) : was[k] !== now[k]) return false
+  }
   return true
 })
 
 /**
  * The chip's words. With nothing drawn they are the bare words, as the chip
- * always had them. While the bar is drawn they sit above it, and a move
- * landing on the chain glints them white once: a white copy of the words
- * (in its data-words, drawn by the stylesheet, so the page's text is the
- * words once) laid over them and faded in and out, a new one per landing so
- * the glint plays again.
+ * always had them. While the bar is drawn they sit above its glow. A move
+ * landing no longer glints a white copy of them: on the status row's chip
+ * the copy sat at the chip's top edge, so a second CHAIN flashed above the
+ * chip while moves were processing (owner, 2026-12-03: "This is unnecessary
+ * and should be removed"). The bar's own ticks still show each landing.
  */
 export function AheadWords({ ahead, words }: { ahead: ChainAhead; words: ChipWords }): JSX.Element {
   if (!ahead.drawn) return <>{words}</>
-  const landed = ahead.track.landed
-  return (
-    <>
-      <span className="aheadtxt">{words}</span>
-      {landed > 0 && <span key={landed} className="aheadglint is-glint" aria-hidden="true" data-words={wordsText(words)} />}
-    </>
-  )
+  return <span className="aheadtxt">{words}</span>
 }
 
 /** The bar and the corner brackets, inside the chip's button; nothing with nothing drawn. */

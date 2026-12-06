@@ -67,8 +67,8 @@ function groundAt(c: ChunkBase, r: GroundRevision): Uint8Array {
 /**
  * A layer as a reader reads it: each plane decoded against its own ground. A
  * reader that implements only `reads` (an older one: [2, 3]) sets aside a
- * surveyed plane at any other ground, as §3.10 says; this client reads 0, 2
- * and 3 through decodePlane itself.
+ * surveyed plane at any other ground, as §3.10 says; this client reads 0, 2,
+ * 3 and 4 through decodePlane itself.
  */
 function readAs(l: VLayer, chunk: ReadonlyArray<string | number>, reads: readonly number[]): { layer: StackLayer; aside: Set<number> } {
   const planes: DecodedPlane[] = []
@@ -128,7 +128,7 @@ describe('a layer that only develops (§5.4, §3.10a)', () => {
     const pl = p.planes[0]
     expect(planeGround(pl)).toBe(0)
     expect(planeGroundRevision(pl)).toBeNull()
-    expect(isBaseGround(0) && isBaseGround(2) && isBaseGround(3) && !isBaseGround(1) && !isBaseGround(4)).toBe(true)
+    expect(isBaseGround(0) && isBaseGround(2) && isBaseGround(3) && isBaseGround(4) && !isBaseGround(1) && !isBaseGround(5)).toBe(true)
     const d = decodePlane(pl, null, 1_900_000_000)
     if (!d || d === 'aside') throw new Error('plane')
     expect(d).toMatchObject({ survey: true, ground: 0, surveyed: 1_800_000_000 })
@@ -243,7 +243,9 @@ describe('writer checks (§3.10a rules 1 and 2): mayDevelop and firstClaimGround
     it(c.name, () => {
       const o = { view: c.view, authorClaims: c.author_claims, inOwnHome: c.in_own_home === true }
       expect(mayDevelop(o)).toBe(c.may_develop)
-      expect(firstClaimGround({ ...o, choice: c.choice, newest: 3 })).toBe(c.first_claim_ground)
+      // The DECK's newest revision is 4 (cyberspace, ground revision 4); this release still passes 3, its write revision
+      // (groundWriteRevision), which the vectors cannot know, so the check uses the DECK's newest.
+      expect(firstClaimGround({ ...o, choice: c.choice, newest: 4 })).toBe(c.first_claim_ground)
     })
   }
 })

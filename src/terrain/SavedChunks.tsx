@@ -1,5 +1,14 @@
 /**
- * SavedChunks.tsx - SAVED CHUNKS: the chunks you starred, and each one's
+ * SavedChunks.tsx - SAVED: the chunks and the places you starred, one sheet
+ * from either star (owner, 2026-12-03: "maybe it brings up the saved chunks
+ * model and this model does double duty as a saved coordinate model as
+ * well"). On top, SAVE THIS CHUNK and SAVE THIS COORD side by side for where
+ * you are, and the two tabs, CHUNKS and PLACES; it opens on PLACES when you
+ * are on a saved place, else on CHUNKS (terrain/savedChunksUi.ts). T opens
+ * and closes it, as G + Space and MAIN's star do. PLACES and the two saves
+ * are terrain/SavedPlaces.tsx. Below, CHUNKS:
+ *
+ * SAVED CHUNKS: the chunks you starred, and each one's
  * card and whereabouts (owner, 2026-11-28: "you can star a survey card and
  * keep it in the mining panel in a button that triggers a modal that shows all
  * your saved chunks and then you can view the chunk and it'll show you where
@@ -15,23 +24,31 @@
  * CameraShare, lib/cameraPose.ts), so turning the view turns the arrows
  * with nothing else moved (owner, 2026-12-01: the arrow "seems to be
  * assuming I'm facing the black sun and doesnt account for where im
- * actually looking"). The chunk being guided to wears a gold beacon.
- * A row just removed stays where it was, as one line with UNDO, for a while.
+ * actually looking"). The chunk being guided to wears a gold beacon; the
+ * chunk you are in wears the gold outline (owner, 2026-12-03). A row just
+ * removed stays where it was, as one line with UNDO, for a while. Each row
+ * carries TARGET and VIEW on its right, in that order, the same two as in its
+ * view, with the same words and icons (owner, 2026-12-03; PLOT gone,
+ * 2026-12-06: VIEW, then hold HOP HERE, is the way there; terrain/savedActs.ts
+ * says what each does). On a phone they stand in a short row of their own
+ * under the row, equally wide, one piece with it (owner, 2026-12-06;
+ * styles.css, the 480px query).
  *
  * THE VIEW, a tap on a row. Where it is: the distance in chunks and gibsons,
  * the way from where you look, the height above or below you, and a small
  * top-down locator with the way you look at the top, you in the middle, the
  * chunk as a gold star (at the rim, pointing out, when it is further than
- * the map) and the black sun on the rim where it lies. Then the
- * actions, half-width pairs as the CREATE panel's:
- *   - NAVIGATE plans the trip there with GOAL (store/useGoal.ts planTo), as
- *     GOAL beside the star does: nothing is signed or paid by planning, and
- *     SET on the GOAL chip lines up the walk or the ride with its usual
- *     confirmation.
- *   - SET WAYPOINT: the gold beacon over the chunk in the world
- *     (scene/StarredChunkMarks.tsx).
- *   - HUD TARGET: the marker on screen with the distance, pinned to the
- *     screen's edge when the chunk is off screen (hud/Targets.tsx).
+ * the map) and the black sun on the rim where it lies. Then the actions
+ * (owner, 2026-12-03: the detail screen's buttons brought to "the
+ * TARGET/VIEW/PLOT convention"; PLOT gone, 2026-12-06):
+ *   - TARGET and VIEW, in that order, one row, as on the list's rows:
+ *     TARGET is the marker on screen with the distance, pinned to the
+ *     screen's edge when the chunk is off screen (hud/Targets.tsx; it was HUD
+ *     TARGET); VIEW is VIEW there with the cursor on the chunk's centre and
+ *     HOP HERE ready, held to go there. Nothing is signed or paid.
+ *   - SET WAYPOINT, below them: the gold beacon over the chunk in the world
+ *     (scene/StarredChunkMarks.tsx), a thing of its own (owner, 2026-12-03:
+ *     "the Set Waypoint feature is cool for a chunk").
  *     The waypoint and the target are each on or off by themselves, for one
  *     saved chunk at a time: picking another moves them to it.
  *   - RENAME: your note, in place of the name, in a field of the same height.
@@ -50,14 +67,13 @@
  */
 
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
-import { ChevronLeft, Check, Crosshair, MapPin, Navigation, Navigation2, Pencil, RadioTower, ScrollText, Star, Trash2, Undo2, X } from 'lucide-react'
+import { ChevronLeft, Check, Crosshair, Eye, MapPin, Navigation2, Pencil, RadioTower, ScrollText, Star, Trash2, Undo2, X } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import type { Plane } from 'cyberspace-core'
 import { ModalClose } from '../hud/ui/ModalClose'
 import { Chamfer } from '../hud/ui/Chamfer'
-import { Stacked, leaveModals, useModalStack } from '../hud/modalStack'
+import { Stacked, useModalStack } from '../hud/modalStack'
 import { useCyberspace } from '../store/useCyberspace'
-import { useGoal } from '../store/useGoal'
-import { BRIEF_TOAST_MS, useToast } from '../store/useToast'
 import {
   expireUndo, nudgeStarred, renameChunk, setHudTarget, setWaypoint, undoRemove, unstarChunk, useStarredChunks, type ChunkGuide,
 } from '../store/starredChunks'
@@ -72,7 +88,11 @@ import { cameraPose } from '../lib/cameraPose'
 import { stampDate } from './surveyCard'
 import { Core, Row, Section, tallyLine } from './SurveyCard'
 import { Swatch } from './Swatch'
-import { backToList, closeSavedChunks, useSavedChunksUi } from './savedChunksUi'
+import { backToList, closeSavedChunks, showSavedTab, useSavedChunksUi, type SavedTab } from './savedChunksUi'
+import { PlacesList, SaveHere } from './SavedPlaces'
+import { useHere } from './savedHere'
+import { viewThere } from './savedActs'
+import { useStarred } from '../store/useStarred'
 
 const PLANE_NAME = ['dataspace', 'ideaspace'] as const
 
@@ -99,7 +119,7 @@ function rowSwatch(e: StarEntry): number | null {
   return groundOf(e.s?.g ?? null)?.rock ?? null
 }
 
-function Arrow({ w, size = 16 }: { w: Where | null; size?: number }): JSX.Element {
+export function Arrow({ w, size = 16 }: { w: Where | null; size?: number }): JSX.Element {
   // No way on the level (inside, the other plane, straight above or below): a pin, never an arrow pointing nowhere.
   const flat = !w || !w.samePlane || w.inside || !(w.level > 0)
   return (
@@ -147,12 +167,39 @@ function useHead(): { head: { x: bigint; y: bigint; z: bigint }; plane: number }
   return { head, plane }
 }
 
-function ListRow({ e, w, guide, onOpen }: { e: StarEntry; w: Where | null; guide: ChunkGuide | null; onOpen: () => void }): JSX.Element {
+/** One of SAVED's actions: on a row, a 44px column, its icon over its word (on a phone, a short share of a row under it, its icon beside its word); in a chunk's view, half the row. */
+function Act({ icon: Icon, word, label, title, row, on, onPress }: { icon: LucideIcon; word: string; label: string; title: string; row?: boolean; on?: boolean; onPress: () => void }): JSX.Element {
+  return (
+    <button
+      type="button"
+      className={`cham-btn saved-act ${row ? 'saved-act--row' : 'saved-act--main'}${on ? ' is-on' : ''}`}
+      onClick={onPress}
+      aria-pressed={on === undefined ? undefined : on}
+      aria-label={label}
+      title={title}
+    >
+      <Icon size={row ? 16 : 18} strokeWidth={2.25} aria-hidden /><span className="saved-act__word">{word}</span>
+    </button>
+  )
+}
+
+/** TARGET, the reticle: the marker on screen with the distance, on and off (chunks only). */
+export function TargetAct({ name, on, row, onPress }: { name: string; on: boolean; row?: boolean; onPress: () => void }): JSX.Element {
+  return <Act icon={Crosshair} word="TARGET" row={row} on={on} onPress={onPress} label={`${on ? 'Take the target off' : 'Target'} ${name}`} title="TARGET: the marker on screen with the distance" />
+}
+
+/** VIEW, the eye: VIEW there, the cursor on it and HOP HERE ready. */
+export function ViewAct({ name, row, onPress }: { name: string; row?: boolean; onPress: () => void }): JSX.Element {
+  return <Act icon={Eye} word="VIEW" row={row} onPress={onPress} label={`View ${name}`} title="VIEW there, the cursor on it: hold HOP HERE or Enter to hop there" />
+}
+
+function ListRow({ e, w, guide, here, onOpen }: { e: StarEntry; w: Where | null; guide: ChunkGuide | null; here: boolean; onOpen: () => void }): JSX.Element {
   const sw = rowSwatch(e)
   const guided = guide?.key === e.c
+  const targeted = guided && guide.hud
   return (
-    <li>
-      <button type="button" className={`saved-row${guided ? ' is-guided' : ''}`} onClick={onOpen} aria-label={`${chunkName(e)}: ${rowDistance(w)}. Open`}>
+    <li className="saved-item">
+      <button type="button" className={`saved-row${guided ? ' is-guided' : ''}${here ? ' is-here' : ''}`} onClick={onOpen} aria-label={`${chunkName(e)}: ${rowDistance(w)}. Open`}>
         <Chamfer size={44}>{sw ? <Swatch id={sw} size={30} /> : <ScrollText size={20} strokeWidth={1.75} aria-hidden />}</Chamfer>
         <span className="saved-row__text">
           <span className="saved-row__name">
@@ -168,8 +215,19 @@ function ListRow({ e, w, guide, onOpen }: { e: StarEntry; w: Where | null; guide
           <span className="saved-row__dist">{rowDistance(w)}</span>
         </span>
       </button>
+      {/* TARGET and VIEW on the row itself, in that order, as in its view (owner, 2026-12-03; PLOT gone, 2026-12-06). */}
+      <span className="saved-acts saved-acts--two">
+        <TargetAct name={chunkName(e)} row on={!!targeted} onPress={() => setHudTarget(e.c, !targeted)} />
+        <ViewAct name={chunkName(e)} row onPress={() => viewChunk(e)} />
+      </span>
     </li>
   )
+}
+
+/** VIEW on a saved chunk: VIEW with the cursor on its centre and HOP HERE ready (terrain/savedActs.ts viewThere). */
+function viewChunk(e: StarEntry): void {
+  const c = parseChunkKey(e.c)
+  if (c) viewThere(chunkCentre(c), c.plane as Plane, chunkName(e))
 }
 
 function RemovedRow({ e }: { e: StarEntry }): JSX.Element {
@@ -261,14 +319,6 @@ function ChunkView({ e, w, plane, guide, sun }: { e: StarEntry; w: Where | null;
   const on = guide?.key === e.c ? guide : null
   const card = e.s ? cardOfSnapshot(e.s) : null
   const h = card?.hardness ?? null
-  const navigate = (): void => {
-    const c = parseChunkKey(e.c)
-    if (!c) return
-    useGoal.getState().planTo(chunkCentre(c), c.plane as Plane, name)
-    closeSavedChunks()
-    leaveModals()
-    useToast.getState().show({ label: `Trip planned to ${name}`, meta: 'SET on the GOAL chip lines it up. Nothing moves until you go.', mark: 'goal', ms: BRIEF_TOAST_MS })
-  }
   const save = (): void => { renameChunk(e.c, draft); setEditing(false) }
   return (
     <>
@@ -300,10 +350,13 @@ function ChunkView({ e, w, plane, guide, sun }: { e: StarEntry; w: Where | null;
       </div>
       <h3 className="survey-card__section"><span>WHERE IT IS</span><span className="survey-card__rule" aria-hidden /></h3>
       <WhereItIs w={w} plane={plane} sun={sun} />
-      <div className="saved-actions" role="group" aria-label="Go there">
-        <button type="button" className="cham-btn saved-act saved-act--go" onClick={navigate}><Navigation size={14} strokeWidth={2.25} aria-hidden />NAVIGATE</button>
-        <button type="button" className={`cham-btn saved-act${on?.waypoint ? ' is-on' : ''}`} aria-pressed={!!on?.waypoint} onClick={() => setWaypoint(e.c, !on?.waypoint)}><RadioTower size={14} strokeWidth={2.25} aria-hidden />{on?.waypoint ? 'WAYPOINT ON' : 'SET WAYPOINT'}</button>
-        <button type="button" className={`cham-btn saved-act${on?.hud ? ' is-on' : ''}`} aria-pressed={!!on?.hud} onClick={() => setHudTarget(e.c, !on?.hud)}><Crosshair size={14} strokeWidth={2.25} aria-hidden />{on?.hud ? 'HUD TARGET ON' : 'HUD TARGET'}</button>
+      {/* TARGET and VIEW, in that order, the same words and icons as the rows (owner, 2026-12-03; PLOT gone, 2026-12-06). */}
+      <div className="saved-actions saved-actions--main" role="group" aria-label="Target or view it">
+        <TargetAct name={name} on={!!on?.hud} onPress={() => setHudTarget(e.c, !on?.hud)} />
+        <ViewAct name={name} onPress={() => viewChunk(e)} />
+      </div>
+      <div className="saved-actions" role="group" aria-label="More">
+        <button type="button" className={`cham-btn saved-act saved-act--wide${on?.waypoint ? ' is-on' : ''}`} aria-pressed={!!on?.waypoint} onClick={() => setWaypoint(e.c, !on?.waypoint)} title="The gold beacon over the chunk in the world"><RadioTower size={14} strokeWidth={2.25} aria-hidden />{on?.waypoint ? 'WAYPOINT ON' : 'SET WAYPOINT'}</button>
         <button type="button" className="cham-btn saved-act" onClick={() => { setDraft(e.n ?? ''); setEditing(true) }} disabled={editing}><Pencil size={14} strokeWidth={2.25} aria-hidden />RENAME</button>
         <button type="button" className="cham-btn saved-act saved-act--remove" onClick={() => { unstarChunk(e.c); backToList() }}><Trash2 size={14} strokeWidth={2.25} aria-hidden />REMOVE</button>
       </div>
@@ -351,23 +404,30 @@ function ChunkView({ e, w, plane, guide, sun }: { e: StarEntry; w: Where | null;
 export function SavedChunks(): JSX.Element | null {
   const open = useSavedChunksUi((s) => s.open)
   const view = useSavedChunksUi((s) => s.view)
+  const tab = useSavedChunksUi((s) => s.tab)
   const entries = useStarredChunks((s) => s.entries)
   const guide = useStarredChunks((s) => s.guide)
   const removed = useStarredChunks((s) => s.removed)
+  const places = useStarred((s) => s.places)
   const { head, plane } = useHead()
+  // The chunk where you are, outlined in gold on its row (owner, 2026-12-03).
+  const hereChunk = useHere().chunk
+  // The place just saved with SAVE THIS COORD, its row asking for a nickname.
+  const [naming, setNaming] = useState<string | null>(null)
   // The ways are told from where the camera looks, live while open.
   const facing = useFacing(open)
   // Esc from a chunk's view goes back to the list; from the list, it closes.
   useModalStack(open, () => (useSavedChunksUi.getState().view ? backToList() : closeSavedChunks()))
   // Open: read the other devices' list (never a write), at most once a minute.
   useEffect(() => { if (open) nudgeStarred('panel') }, [open])
+  useEffect(() => { if (!open) setNaming(null) }, [open])
   // UNDO goes once its time is up; the removal holds.
   useEffect(() => {
     if (!removed) return
     const t = setTimeout(() => expireUndo(), Math.max(0, removed.until - Date.now()))
     return () => clearTimeout(t)
   }, [removed])
-  const viewed = view ? entries.find((e) => e.c === view) ?? null : null
+  const viewed = view && tab === 'chunks' ? entries.find((e) => e.c === view) ?? null : null
   // A chunk removed while it was viewed (here or on another device): back to the list.
   useEffect(() => { if (open && view && !viewed) backToList() }, [open, view, viewed])
   if (!open) return null
@@ -376,9 +436,18 @@ export function SavedChunks(): JSX.Element | null {
     rows.push({ e: removed.entry, gone: true })
     rows.sort((p, q) => q.e.a - p.e.a || (p.e.c < q.e.c ? -1 : 1))
   }
+  const tabBtn = (t: SavedTab, word: string, n: number): JSX.Element => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={tab === t}
+      className={`saved-tab${tab === t ? ' is-on' : ''}`}
+      onClick={() => showSavedTab(t)}
+    >{word}{n > 0 ? ` (${n})` : ''}</button>
+  )
   return (
     <Stacked>
-      <div className="modal survey-modal saved-modal" role="dialog" aria-modal="true" aria-label={viewed ? `Saved chunk: ${chunkName(viewed)}` : 'Saved chunks'} onPointerDown={closeSavedChunks}>
+      <div className="modal survey-modal saved-modal" role="dialog" aria-modal="true" aria-label={viewed ? `Saved chunk: ${chunkName(viewed)}` : 'Saved'} onPointerDown={closeSavedChunks}>
         <div className="survey-card saved-card" onPointerDown={(ev) => ev.stopPropagation()}>
           <div className="survey-card__head">
             {viewed ? (
@@ -386,21 +455,33 @@ export function SavedChunks(): JSX.Element | null {
             ) : (
               <>
                 <Star size={16} strokeWidth={2} aria-hidden />
-                <h2>SAVED CHUNKS</h2>
+                <h2>SAVED</h2>
               </>
             )}
-            <ModalClose onClose={closeSavedChunks} title="Close (Esc)" />
+            <ModalClose onClose={closeSavedChunks} title="Close (T or Esc)" />
           </div>
+          {!viewed && (
+            <div className="saved-top">
+              {/* SAVE THIS CHUNK and SAVE THIS COORD, side by side, for where you are (SavedPlaces.tsx). */}
+              <SaveHere onAdded={setNaming} />
+              <div className="saved-tabs" role="tablist" aria-label="Saved">
+                {tabBtn('chunks', 'CHUNKS', entries.length)}
+                {tabBtn('places', 'PLACES', places.length)}
+              </div>
+            </div>
+          )}
           <div className="survey-card__body">
             {viewed ? (
               <ChunkView key={viewed.c} e={viewed} w={whereIs(head, plane, viewed.c, facing)} plane={plane} guide={guide} sun={sunBearing(facing)} />
+            ) : tab === 'places' ? (
+              <PlacesList head={head} plane={plane} facing={facing} naming={naming} onNamed={() => setNaming(null)} />
             ) : rows.length === 0 ? (
-              <p className="saved-empty">No saved chunks yet. Open a chunk's survey card and tap its star to keep it here.</p>
+              <p className="saved-empty">No saved chunks yet. Press SAVE THIS CHUNK where you stand, or open a chunk's survey card and tap its star.</p>
             ) : (
               <ul className="saved-list">
                 {rows.map(({ e, gone }) => gone
                   ? <RemovedRow key={e.c} e={e} />
-                  : <ListRow key={e.c} e={e} w={whereIs(head, plane, e.c, facing)} guide={guide} onOpen={() => useSavedChunksUi.setState({ view: e.c })} />)}
+                  : <ListRow key={e.c} e={e} w={whereIs(head, plane, e.c, facing)} guide={guide} here={e.c === hereChunk} onOpen={() => useSavedChunksUi.setState({ view: e.c })} />)}
               </ul>
             )}
           </div>

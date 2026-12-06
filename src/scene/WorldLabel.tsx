@@ -6,13 +6,16 @@
  * to nothing as you pull the camera out, which is exactly when you most want to
  * read it.
  *
+ * Where it meets the HUD on screen (the hotbar, the chips, the rows, the chat, the tutorial's step box) it fades out,
+ * and back once clear (lib/labelClear.ts; owner, 2026-12-05): a scene label never stands under or against a control.
+ *
  * `follow` exists because some labels are attached to things driven per frame
  * rather than by React. The cursor is the case that matters: it moves on the
  * frame you press the key, and a label that waited for a render would visibly
  * lag behind the cube it is supposed to be stuck to.
  */
 
-import { useMemo, useRef, type MutableRefObject } from 'react'
+import { useEffect, useMemo, useRef, type MutableRefObject } from 'react'
 import { Text } from '@react-three/drei'
 import { useFrame, type RootState } from '@react-three/fiber'
 import { Group, Quaternion, Vector3, type Object3D } from 'three'
@@ -20,6 +23,84 @@ import { WORLD_FONT } from '../lib/font'
 import { CREDIT_FADE, LABEL_GAP_PX, MARK_RECEDE_FLOOR, NAME_FADE, fadeShare, labelLiftPx, projScaleOf, recedeShare, shapeTopPx, type LabelShape } from '../lib/markerSize'
 import { bearingDepth } from '../lib/bearing'
 import { headlampUniforms } from './headlamp'
+import { readGuards, setCoverWatch } from '../hooks/useCover'
+import { LABEL_HUD_AIR, LABEL_HUD_BACK_AIR, easeShare, farFromHud, meetsHud } from '../lib/labelClear'
+import type { Box } from '../lib/coverBand'
+
+/** How many labels are drawn: while any is, the HUD's boxes are measured for them (hooks/useCover 'labels'). */
+let labelsUp = 0
+function labelUp(): () => void {
+  // No window (a test drawing the scene in node): nothing to measure.
+  if (typeof window === 'undefined' || typeof window.setInterval !== 'function') return () => {}
+  if (labelsUp++ === 0) setCoverWatch(true, 'labels')
+  return () => { if (--labelsUp === 0) setCoverWatch(false, 'labels') }
+}
+
+/** A troika text mesh's laid-out block, in its own units ([minX, minY, maxX, maxY]), once it has been laid out. */
+type LaidOut = Object3D & { textRenderInfo?: { blockBounds?: ArrayLike<number> } | null }
+const cornerScratch = new Vector3()
+
+/**
+ * The box on screen, CSS pixels from the viewport's corner, of the text meshes given (those laid out), from where
+ * they were last drawn; null when none is laid out or every corner is behind the eye. Written into `out` when one is
+ * given, so a label measured every frame makes no garbage (review of #1140).
+ */
+export function screenBoxOf(meshes: ArrayLike<Object3D | null>, camera: import('three').Camera, size: { width: number; height: number; left?: number; top?: number }, out?: Box): Box | null {
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
+  for (let i = 0; i < meshes.length; i++) {
+    const m = meshes[i]
+    const b = (m as LaidOut | null)?.textRenderInfo?.blockBounds
+    // Measured faded out too (a faded line is hidden), so a label that gave way can tell when it is clear again.
+    if (!m || !b) continue
+    // Its four corners: bit 0 picks the right edge, bit 1 the top.
+    for (let c = 0; c < 4; c++) {
+      cornerScratch.set(c & 1 ? b[2] : b[0], c & 2 ? b[3] : b[1], 0).applyMatrix4(m.matrixWorld).project(camera)
+      if (cornerScratch.z > 1) continue
+      const sx = (size.left ?? 0) + ((cornerScratch.x + 1) / 2) * size.width
+      const sy = (size.top ?? 0) + ((1 - cornerScratch.y) / 2) * size.height
+      if (sx < left) left = sx
+      if (sx > right) right = sx
+      if (sy < top) top = sy
+      if (sy > bottom) bottom = sy
+    }
+  }
+  if (!(left <= right && top <= bottom)) return null
+  if (!out) return { left, top, right, bottom }
+  out.left = left; out.top = top; out.right = right; out.bottom = bottom
+  return out
+}
+
+/** One label's box, measured into each frame (labels draw one at a time). */
+const boxScratch: Box = { left: 0, top: 0, right: 0, bottom: 0 }
+/** Where a label's anchor stands on screen, each frame. */
+const spotScratch = new Vector3()
+/** How much a label may grow between two measures, CSS pixels, in its reach round its anchor (a zoom, a lift). */
+const REACH_SLACK = 48
+
+/**
+ * Whether the label `g` with lines `meshes` stands against the HUD now (lib/labelClear.ts), `was` whether it did last
+ * frame (it needs more air to come back than to give way). `reach` holds how far from its anchor it last reached on
+ * screen: a label whose anchor is farther than that from every HUD box is not measured at all.
+ */
+function againstHud(g: Object3D, meshes: ArrayLike<Object3D | null>, state: RootState, was: boolean, reach: { current: number }): boolean {
+  const hud = readGuards()
+  if (hud.length === 0) return false
+  const camera = state.camera as unknown as import('three').Camera
+  const size = state.size
+  spotScratch.setFromMatrixPosition(g.matrixWorld).project(camera)
+  const air = was ? LABEL_HUD_BACK_AIR : LABEL_HUD_AIR
+  if (spotScratch.z <= 1) {
+    const x = size.left + ((spotScratch.x + 1) / 2) * size.width
+    const y = size.top + ((1 - spotScratch.y) / 2) * size.height
+    if (farFromHud(x, y, reach.current + air + REACH_SLACK, hud)) return false
+    const box = screenBoxOf(meshes, camera, size, boxScratch)
+    if (!box) return false
+    reach.current = Math.max(x - box.left, box.right - x, y - box.top, box.bottom - y)
+    return meetsHud(box, hud, air)
+  }
+  const box = screenBoxOf(meshes, camera, size, boxScratch)
+  return !!box && meetsHud(box, hud, air)
+}
 
 /**
  * When in the frame a label turns to the camera and sizes itself: after the
@@ -197,8 +278,18 @@ export function WorldLabel({
   const caption = useRef<FadingText>(null)
   const scratch = useMemo(() => new Vector3(), [])
   const parentTurn = useMemo(() => new Quaternion(), [])
+  // How much of it shows where it stands against the HUD: 1 clear, 0 against a control, eased between.
+  const hud = useRef(1)
+  /** Whether it stood against the HUD last frame, and how far it reached round its anchor on screen when last measured. */
+  const against = useRef(false)
+  const reachOnScreen = useRef(Infinity)
+  /** Its lines, in one array for the measure (filled each frame, never made again). */
+  const lines = useMemo<Array<Object3D | null>>(() => [null, null, null], [])
+  /** The HUD share last put on its lines, so a label clear of the HUD costs nothing frame to frame. */
+  const hudShown = useRef(1)
+  useEffect(labelUp, [])
 
-  useFrame((state: RootState) => {
+  useFrame((state: RootState, dt: number) => {
     const g = group.current
     if (!g) return
 
@@ -248,13 +339,29 @@ export function WorldLabel({
       inner.current.position.set((offsetPx[0] / px) * near, (offsetPx[1] / px) * near, 0)
     }
     // Far off a name fades, its credit line first (lib/markerSize.ts fadeShare).
-    if (recede === 'name' || recede === 'credit') {
-      const own = recede === 'name' ? fadeShare(depth, reach, NAME_FADE[0], NAME_FADE[1]) : fadeShare(depth, reach, CREDIT_FADE[0], CREDIT_FADE[1])
-      const level = fade?.current ?? 1
+    const receding = recede === 'name' || recede === 'credit'
+    const own = !receding ? 1 : recede === 'name' ? fadeShare(depth, reach, NAME_FADE[0], NAME_FADE[1]) : fadeShare(depth, reach, CREDIT_FADE[0], CREDIT_FADE[1])
+    // Against the HUD on screen it gives way (lib/labelClear.ts), measured where it was last drawn: a frame behind,
+    // which an ease of a tenth of a second hides. One hidden for its own reasons (put away, faded with distance) is
+    // not measured: it keeps what it last knew.
+    if (g.visible && own * (fade?.current ?? 1) > 0) {
+      lines[0] = line.current; lines[1] = second.current; lines[2] = caption.current
+      against.current = againstHud(g, lines, state, against.current, reachOnScreen)
+    }
+    hud.current = easeShare(hud.current, against.current ? 0 : 1, dt)
+    const away = hud.current
+    if (receding) {
+      const level = (fade?.current ?? 1) * away
       fadeTo(line.current, opacity, own * level)
       fadeTo(second.current, opacity, own * level)
       fadeTo(caption.current, opacity * subOpacity, Math.min(own, fadeShare(depth, reach, CREDIT_FADE[0], CREDIT_FADE[1])) * level)
+    } else if (away !== hudShown.current) {
+      // Every other label at its own opacity, times what the HUD leaves of it; set only while that changes.
+      fadeTo(line.current, opacity, away)
+      fadeTo(second.current, opacity, away)
+      fadeTo(caption.current, opacity * subOpacity, away)
     }
+    hudShown.current = away
     // Face the camera exactly as it is drawn: the camera's own turn, undone
     // by whatever turns the label's parents. drei's Billboard did this at
     // the start of the frame, before the camera rig moved the camera, so on

@@ -1,0 +1,374 @@
+/**
+ * viewRowLayout.test.tsx - VIEW's bottom on MAIN's frame (owner, 2026-12-03: "The VIEW mode menu button and
+ * everything else is still a totally different layout and totally inconsistent with what I view to be the correct
+ * layout in MAIN"), measured in a real browser: VIEW's row (MENU, CHAT and the star's plates, HOP HERE, RECALL, MAIN's
+ * BAG, the lit VIEW), NUDGE and SCAN over it, and the hotbar with PLACE HERE, as TouchControls and ViewHotbar draw them with the
+ * app's own stylesheet, in headless Chromium at a phone and at desktop widths, with the menu's columns shut and open.
+ * Nothing overlaps anything else, and the hotbar stands on the row's columns (at 1280 with the menu open the hotbar sat
+ * 10px off the row and PLACE HERE ran toward HOP HERE).
+ *
+ * The whole bottom is drawn: MENU (App.tsx's button), CHAT, the star and GOAL (ChatDock.tsx, the cursor off your
+ * avatar) and the fly buttons (ViewFlyButtons.tsx) as well, at phones upright and on their side, with a finger and with
+ * a mouse (a key pressed on a phone, a narrow window), and at 844 to 1920 wide with both menu columns open. MENU, CHAT
+ * and the star stand on their own plates (columns 1 to 3); nothing stands under a menu column or off the screen
+ * (review of #1109: the fly buttons over NUDGE and slots 1 and 2 at 360 and 412 wide with a mouse, CHAT on MENU's
+ * slot at 844x390, PLACE HERE 20px under the right column at 1280 with the menu open). The menu's columns are stood
+ * in for as desktopTouchLayout.test.ts does: a .hud__col in the page and --hud-cover-l / --hud-cover-r on the root.
+ * Nothing is fetched: the page is set from a string.
+ *
+ * Skipped, saying so, where Playwright's Chromium is not installed (set PLAYWRIGHT_BROWSERS_PATH to where it is).
+ */
+
+import 'fake-indexeddb/auto'
+import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { createElement } from 'react'
+import { renderToString } from 'react-dom/server'
+import { chromium, type Browser } from 'playwright'
+
+vi.hoisted(() => {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage ??= {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) },
+    clear: () => { mem.clear() },
+  }
+  ;(globalThis as { WebSocket?: unknown }).WebSocket = class {
+    static OPEN = 1
+    readyState = 0
+    onopen = null; onclose = null; onerror = null; onmessage = null
+    send(): void {}
+    close(): void {}
+    addEventListener(): void {}
+    removeEventListener(): void {}
+  }
+  ;(globalThis as { window?: unknown }).window ??= globalThis
+})
+vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
+vi.mock('../../lib/relay', async (orig) => ({
+  ...(await orig() as object),
+  publishMany: vi.fn(async () => ({ ok: true })),
+  query: vi.fn(async () => []),
+  relaySet: () => ['wss://relay.test'],
+}))
+vi.mock('../../lib/chains', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/chains')>()),
+  fetchChainEvents: vi.fn(async () => []),
+  confirmChainEvents: vi.fn(async () => []),
+  watchAuthor: vi.fn(() => () => {}),
+}))
+// A server render reads a zustand store's initial state; here each hook reads the live state.
+vi.mock('zustand', async (importOriginal) => {
+  const real = await importOriginal<typeof import('zustand')>()
+  const live = (init: Parameters<typeof real.create>[0]) => {
+    const hook = real.create(init)
+    return Object.assign((sel: (s: unknown) => unknown = (x) => x) => sel(hook.getState()), hook)
+  }
+  return { ...real, create: (init?: Parameters<typeof real.create>[0]) => (init === undefined ? live : live(init)) }
+})
+
+import { TouchControls } from '../TouchControls'
+import { ViewFlyButtons } from '../ViewFlyButtons'
+import { ChatDock } from '../ChatDock'
+import { ViewHotbar } from '../../terrain/Hotbar'
+import { DeployBar } from '../DeployBar'
+import { useShards } from '../../store/useShards'
+import { useBuilder } from '../../store/useBuilder'
+import { useNewcomer } from '../../newcomer/useNewcomer'
+import { useCyberspace } from '../../store/useCyberspace'
+import { useViewToggle } from '../../store/viewToggle'
+import { placeSpawn } from '../../store/fixtures/placeSpawn'
+
+const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
+const CHAMFER = readFileSync(fileURLToPath(new URL('../ui/chamfer.css', import.meta.url)), 'utf8')
+const HAVE_CHROMIUM = (() => { try { return existsSync(chromium.executablePath()) } catch { return false } })()
+if (!HAVE_CHROMIUM) console.warn('viewRowLayout: Playwright Chromium is not installed here; the VIEW row layout test is skipped')
+
+/** The menu's columns while open (hooks/useMenuInset.ts sets these on the root), as desktopTouchLayout.test.ts has them. */
+const COVER_L = 336
+const COVER_R = 316
+
+/** VIEW's bottom as the app draws it, with the menu's columns open or shut. */
+function page(markup: string, menu: boolean): string {
+  const root = menu ? `--hud-cover-l: ${COVER_L}px; --hud-cover-r: ${COVER_R}px;` : ''
+  return `<!doctype html><html style="${root}"><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${CHAMFER}\n${CSS}</style></head>`
+    + '<body><div class="app">'
+    + (menu ? '<div class="hud hud--menu" style="display:none"><div class="hud__col hud__col--left"></div><div class="hud__col hud__col--right"></div></div>' : '')
+    + '<button type="button" class="hamburger-menu" aria-label="Show panels"><span class="hamburger-menu__bars"></span></button>'
+    + `${markup}</div></body></html>`
+}
+
+type Box = { name: string; l: number; t: number; r: number; b: number }
+
+let browser: Browser | null = null
+let markup = ''
+/** The same VIEW while placing (#1105's quiet session, store/placeSession.ts): the cards up, the hotbar down. */
+let placingMarkup = ''
+
+beforeAll(async () => {
+  await placeSpawn()
+  useCyberspace.getState().cancel()
+  useCyberspace.getState().viewHere()
+  useViewToggle.setState({ fromMain: true })
+  // The cursor off your avatar: HOP HERE and RECALL both up, and the star and GOAL beside CHAT.
+  const s = useCyberspace.getState()
+  useCyberspace.setState({ cursor: { ...s.cursor, x: s.cursor.x + 4n } })
+  // Past the tour, so a placement is VIEW's quiet session (store/placeSession.ts buildRetired), not BUILD.
+  useNewcomer.setState({ record: { seen: [] } })
+  markup = [TouchControls, ViewHotbar, ChatDock, ViewFlyButtons].map((c) => renderToString(createElement(c))).join('')
+  // Not live: the hide stays on this device, so the cards carry LOCAL (the case with the most to show).
+  useCyberspace.setState({ live: false })
+  useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
+  if (!useBuilder.getState().active || !useBuilder.getState().quiet) throw new Error('the placement is not a quiet session')
+  // As App.tsx draws it while placing: no ChatDock (`!deploying`), the cards up.
+  placingMarkup = [TouchControls, ViewHotbar, ViewFlyButtons].map((c) => renderToString(createElement(c))).join('')
+    + renderToString(createElement(DeployBar, { pad: true }))
+  useShards.setState({ pending: null })
+  if (HAVE_CHROMIUM) browser = await chromium.launch()
+}, 60_000)
+afterAll(async () => { await browser?.close() })
+
+type Measured = { boxes: Box[]; rowLeft: number; barLeft: number; plates: Record<string, Box | undefined>; cards: { act: Box[]; steps: Box[]; moves: Array<Box & { inCard: boolean }>; eye: Box | null; local: Array<Box & { shown: boolean }>; faces: Array<{ name: string; spill: number; controls: boolean }>; spill: [number, number] } | null }
+
+/** Every part of VIEW's bottom on screen, the row's plates, and the row's and the hotbar's left edges. */
+async function measure(width: number, height: number, touch: boolean, menu: boolean, html: string = markup): Promise<Measured> {
+  const ctx = await browser!.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch })
+  const tab = await ctx.newPage()
+  // Nothing leaves the page: it is set from a string.
+  await tab.route('**/*', (r) => r.abort())
+  await tab.setContent(page(html, menu))
+  const out = await tab.evaluate(() => {
+    const box = (e: Element, name: string): Box => { const r = e.getBoundingClientRect(); return { name, l: r.left, t: r.top, r: r.right, b: r.bottom } }
+    const shown = (e: Element): boolean => getComputedStyle(e).visibility !== 'hidden'
+    const pick = (sel: string, name: (e: Element, i: number) => string): Box[] => [...document.querySelectorAll(sel)].filter(shown).map((e, i) => box(e, name(e, i)))
+      .filter((x) => x.r > x.l && x.b > x.t)
+    const boxes = [
+      ...pick('.terrain-viewbar .terrain-slot', (_e, i) => `slot ${i + 1}`),
+      ...pick('.terrain-placehere', () => 'PLACE HERE'),
+      ...pick('.touchops > button', (e) => String(e.className).split(' ')[0]),
+      ...pick('.terraindock__btn--bag', () => 'BAG'),
+      ...pick('.nudgebtn', () => 'NUDGE'),
+      ...pick('.scanvisor', () => 'SCAN'),
+      ...pick('.flyorb', (e) => String(e.className).split(' ')[1]),
+      ...pick('.hamburger-menu', () => 'MENU'),
+      ...pick('.chatdock__chip:not(.goalgroup, .starchip, .goalchip)', () => 'CHAT'),
+      ...pick('.starchip, .viewstar', () => 'star'),
+      ...pick('.goalchip', () => 'GOAL'),
+      ...pick('.deploybar', () => 'the cards'),
+    ]
+    const plates: Record<string, Box | undefined> = {}
+    for (const k of ['menu', 'chat', 'star']) {
+      const e = document.querySelector(`.terraindock__plate--${k}`)
+      plates[k] = e && shown(e) ? box(e, k) : undefined
+    }
+    const row = document.querySelector('.terraindock--view')!.getBoundingClientRect()
+    // No hotbar while placing: its left edge is the row's then, as nothing stands there.
+    const bar = document.querySelector('.terrain-viewbar .terrain-slot')?.getBoundingClientRect() ?? row
+    // The cards' own buttons (PLACE / HIDE, CANCEL) and how far their content spills past the cards' box (clipped).
+    const deck = document.querySelector('.deploybar')
+    const cards = deck ? {
+      act: [...deck.querySelectorAll('.deploybar__deploy, .deploybar__cancel')].map((e) => box(e, String(e.className).split(' ')[0])),
+      steps: [...deck.querySelectorAll('.dcard__step')].map((e) => box(e, 'a step key')),
+      // The MOVE card's six arrows (NUDGE's, while it stands down), each in its own card's box.
+      moves: [...deck.querySelectorAll('.dmove__key')].map((e) => {
+        const c = e.closest('.dcard')!.getBoundingClientRect()
+        return { ...box(e, `arrow ${(e as HTMLElement).dataset.cell}`), inCard: e.getBoundingClientRect().left >= c.left - 0.5 && e.getBoundingClientRect().right <= c.right + 0.5 && e.getBoundingClientRect().top >= c.top - 0.5 && e.getBoundingClientRect().bottom <= c.bottom + 0.5 }
+      }),
+      // What is being placed, and LOCAL (nothing published) when it is: drawn, whatever the room (review of #1109, round 8).
+      eye: (() => { const e = deck.querySelector('.deploybar__eye'); return e ? box(e, 'the item\'s icon') : null })(),
+      local: [...deck.querySelectorAll('.deploybar__local')].map((e) => ({ ...box(e, 'LOCAL'), shown: getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden' })),
+      // Each card: how far its parts run past its own clipped box (down; its padding may be short a pixel or two, its
+      // parts may not), and whether its controls stand inside it.
+      faces: [...deck.querySelectorAll('.dcard')].map((c) => {
+        const r = c.getBoundingClientRect()
+        const ctl = c.querySelector('.dcard__controls')?.getBoundingClientRect()
+        return {
+          name: c.getAttribute('aria-label') ?? 'a card',
+          spill: Math.max(0, ...[...c.children].filter((k) => k.getBoundingClientRect().height > 0).map((k) => k.getBoundingClientRect().bottom - r.bottom)),
+          // A card with nothing to press (BAG says where the hide goes) has no controls row.
+          controls: !ctl || (ctl.height > 0 && ctl.top >= r.top - 0.5 && ctl.bottom <= r.bottom + 0.5),
+        }
+      }),
+      spill: [deck.scrollWidth - deck.clientWidth, deck.scrollHeight - deck.clientHeight] as [number, number],
+    } : null
+    return { boxes, rowLeft: row.left, barLeft: bar.left, plates, cards }
+  })
+  await ctx.close()
+  return out
+}
+
+/** Each pair of parts that overlap by more than a hairline. */
+function overlaps(boxes: Box[]): string[] {
+  const out: string[] = []
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i], b = boxes[j]
+      const w = Math.min(a.r, b.r) - Math.max(a.l, b.l), h = Math.min(a.b, b.b) - Math.max(a.t, b.t)
+      if (w > 0.5 && h > 0.5) out.push(`${a.name} x ${b.name}`)
+    }
+  }
+  return out
+}
+
+/** Each part off the screen or under an open menu column (the columns stand 16px in, App's --hud-shift). */
+function outside(boxes: Box[], width: number, menu: boolean): string[] {
+  const covered = menu && width >= 1101
+  const left = covered ? COVER_L : 0
+  const right = covered ? width - COVER_R : width
+  return boxes.filter((b) => b.l < left - 0.5 || b.r > right + 0.5).map((b) => `${b.name} (${Math.round(b.l)} to ${Math.round(b.r)})`)
+}
+
+/**
+ * The top while placing, as the app has it: the stack at the top left steps aside but for its toast (App.tsx, while
+ * `deploying`: no CHAIN, no notices, no tour reminder, no back key), and the compass with its plane button stands at
+ * the top right, down to 120px (measured at 844x390 and 412x915). The toast, two lines at most from 12px down, stays
+ * inside 80px.
+ */
+function topCorners(width: number): Box[] {
+  return [
+    { name: 'the toast', l: 0, t: 0, r: Math.min(490, width), b: 80 },
+    { name: 'the compass', l: width - 120, t: 0, r: width, b: 120 },
+  ]
+}
+
+const centre = (b: Box): [number, number] => [(b.l + b.r) / 2, (b.t + b.b) / 2]
+const inside = (b: Box, p: Box | undefined): boolean => { if (!p) return false; const [x, y] = centre(b); return x >= p.l && x <= p.r && y >= p.t && y <= p.b }
+
+describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s frame', () => {
+  // [name, width, height, a finger (touch screen), the menu's columns open, the fly buttons shown]
+  const cases: Array<[string, number, number, boolean, boolean, boolean]> = [
+    ['a 412 phone', 412, 915, true, false, false],
+    ['a 360 phone', 360, 800, true, false, false],
+    ['a 412 mouse window', 412, 915, false, false, false],
+    ['a 360 window', 360, 800, false, false, false],
+    ['a phone on its side, 844x390', 844, 390, true, false, false],
+    ['844x390 with a mouse', 844, 390, false, false, true],
+    ['1024 desktop', 1024, 768, false, false, true],
+    ['1280 desktop', 1280, 800, false, false, true],
+    ['1280 desktop, menu open', 1280, 800, false, true, true],
+    ['1440 desktop, menu open', 1440, 771, false, true, true],
+    ['1920 desktop', 1920, 1080, false, false, true],
+    ['1920 desktop, menu open', 1920, 1080, false, true, true],
+  ]
+  for (const [name, w, h, touch, menu, fly] of cases) {
+    it(`${name}: nothing overlaps or stands under the menu, MENU, CHAT and the star on their plates, the hotbar on the row's columns`, async () => {
+      const { boxes, rowLeft, barLeft, plates } = await measure(w, h, touch, menu)
+      const named = (n: string): Box | undefined => boxes.find((b) => b.name === n)
+      expect(named('PLACE HERE')).toBeDefined()
+      expect(named('touchops__back')).toBeDefined()
+      expect(named('GOAL')).toBeDefined()
+      // MAIN's BAG in VIEW's row, in MAIN's column 7 (owner, 2026-12-05), RECALL beside it in column 6.
+      expect(named('BAG')).toBeDefined()
+      expect(Math.abs(centre(named('BAG')!)[0] - centre(named('slot 7')!)[0])).toBeLessThanOrEqual(1)
+      expect(Math.abs(centre(named('touchops__cancel')!)[0] - centre(named('slot 6')!)[0])).toBeLessThanOrEqual(1)
+      expect(boxes.some((b) => b.name.startsWith('flyorb--'))).toBe(fly)
+      expect(overlaps(boxes)).toEqual([])
+      expect(outside(boxes, w, menu)).toEqual([])
+      expect(inside(named('MENU')!, plates.menu)).toBe(true)
+      expect(inside(named('CHAT')!, plates.chat)).toBe(true)
+      expect(inside(named('star')!, plates.star)).toBe(true)
+      expect(Math.abs(barLeft - rowLeft)).toBeLessThanOrEqual(1)
+    }, 30_000)
+  }
+
+  // Placing in VIEW (review of #1109, rounds 3 to 5): the hotbar stands down, and the row and MENU stay exactly where
+  // they stood; NUDGE and SCAN stand down (owner, 2026-12-05), and the cards stand just over the row, on nothing, clear
+  // of the top, whole, the MOVE card's six arrows with them. A grid of phones on
+  // their side (640 to 932 wide, 360 to 430 tall) with a finger and a mouse, phones upright, and desktops short and
+  // tall with the menu's columns shut and open.
+  const placingCases: Array<[string, number, number, boolean, boolean]> = []
+  for (const w of [640, 667, 740, 844, 932]) {
+    for (const h of [360, 375, 390, 430]) {
+      placingCases.push([`${w}x${h}, a finger`, w, h, true, false], [`${w}x${h}, a mouse`, w, h, false, false])
+    }
+  }
+  // Landscape phones with the browser's bars (Safari on an iPhone SE: 325 to 330px; a 360px Android in Chrome: 300 to
+  // 310px; review of #1109, round 7).
+  for (const w of [640, 667, 740]) {
+    for (const h of [300, 320, 340]) {
+      placingCases.push([`${w}x${h}, a finger`, w, h, true, false], [`${w}x${h}, a mouse`, w, h, false, false])
+    }
+  }
+  placingCases.push(
+    ['a 412 phone', 412, 915, true, false],
+    ['a 360 phone', 360, 800, true, false],
+    ['a 360x640 phone', 360, 640, true, false],
+    ['a 412 mouse window', 412, 915, false, false],
+    ['1280x500', 1280, 500, false, false],
+    ['1280x500, menu open', 1280, 500, false, true],
+    ['1280x530', 1280, 530, false, false],
+    ['1280x530, menu open', 1280, 530, false, true],
+    ['1440x500', 1440, 500, false, false],
+    ['1440x500, menu open', 1440, 500, false, true],
+    ['1280 desktop', 1280, 800, false, false],
+    ['1280 desktop, menu open', 1280, 800, false, true],
+    ['1920 desktop', 1920, 1080, false, false],
+  )
+  for (const [name, w, h, touch, menu] of placingCases) {
+    it(`placing, ${name}: the row does not move, the cards on nothing and clear of the top, PLACE, CANCEL and the steps whole`, async () => {
+      const before = await measure(w, h, touch, menu)
+      const { boxes, cards } = await measure(w, h, touch, menu, placingMarkup)
+      const named = (bs: Box[], n: string): Box | undefined => bs.find((b) => b.name === n)
+      const deck = named(boxes, 'the cards')!
+      expect(deck).toBeDefined()
+      expect(named(boxes, 'slot 1')).toBeUndefined()
+      for (const n of ['touchops__cancel', 'touchops__commit', 'MENU', 'star']) {
+        const a = named(before.boxes, n), b = named(boxes, n)
+        expect(b, n).toBeDefined()
+        expect(Math.abs(b!.t - a!.t), `${n} moved`).toBeLessThanOrEqual(0.5)
+        expect(Math.abs(b!.l - a!.l), `${n} moved`).toBeLessThanOrEqual(0.5)
+      }
+      // NUDGE and SCAN stand down while the cards are up (owner, 2026-12-05: "scan goes away during hide overlay"; the MOVE
+      // card holds NUDGE's arrows), and the cards stand the house 8px over the row, the row's width.
+      expect(named(boxes, 'NUDGE')).toBeUndefined()
+      expect(named(boxes, 'SCAN')).toBeUndefined()
+      const rowTop = Math.min(...['touchops__cancel', 'touchops__commit', 'MENU', 'star'].map((n) => named(boxes, n)!.t))
+      expect(rowTop - deck.b, 'the gap under the cards').toBeGreaterThanOrEqual(4)
+      expect(rowTop - deck.b, 'the gap under the cards').toBeLessThanOrEqual(12)
+      expect(overlaps(boxes)).toEqual([])
+      expect(outside(boxes, w, menu)).toEqual([])
+      for (const corner of topCorners(w)) expect(overlaps([deck, corner])).toEqual([])
+      // Wide enough for the cards (PLACE / HIDE and CANCEL side by side, the steps 3 across), and whole: PLACE and
+      // CANCEL inside the cards at full size, the step keys tap-sized, nothing spilling out of the cards' box.
+      expect(deck.r - deck.l, 'the cards\' width').toBeGreaterThanOrEqual(200)
+      expect(cards!.act.length).toBe(2)
+      for (const b of cards!.act) {
+        expect(b.l >= deck.l - 0.5 && b.r <= deck.r + 0.5 && b.t >= deck.t - 0.5 && b.b <= deck.b + 0.5, `${b.name} inside the cards`).toBe(true)
+        expect(b.r - b.l, `${b.name} wide`).toBeGreaterThanOrEqual(44)
+        expect(b.b - b.t, `${b.name} tall`).toBeGreaterThanOrEqual(40)
+      }
+      expect(cards!.steps.length).toBeGreaterThan(0)
+      for (const b of cards!.steps) {
+        expect(b.r - b.l, 'a step key wide').toBeGreaterThanOrEqual(36)
+        expect(b.b - b.t, 'a step key tall').toBeGreaterThanOrEqual(36)
+      }
+      expect(cards!.moves.map((m) => m.name)).toEqual(['away', 'up', 'toward', 'left', 'down', 'right'].map((c) => `arrow ${c}`))
+      for (const m of cards!.moves) {
+        expect(m.inCard, `${m.name} inside its card`).toBe(true)
+        expect(m.r - m.l, `${m.name} wide`).toBeGreaterThanOrEqual(36)
+        expect(m.b - m.t, `${m.name} tall`).toBeGreaterThanOrEqual(36)
+      }
+      expect(overlaps(cards!.moves), 'the arrows apart').toEqual([])
+      // One 3 by 2 pad where there are two rows (re-review of #1149): the rows as far apart as the columns, within 2px.
+      const [ma, mu, , ml] = cards!.moves
+      if (ml.t > ma.b) expect(Math.abs((ml.t - ma.b) - (mu.l - ma.r)), 'the arrows\' rows as far apart as their columns').toBeLessThanOrEqual(2)
+      expect(cards!.spill[0], 'nothing clipped across').toBeLessThanOrEqual(1)
+      expect(cards!.spill[1], 'nothing clipped down').toBeLessThanOrEqual(1)
+      // The item's icon and LOCAL in view in the cards, at every size (review of #1109, round 8: under 202px of cards
+      // the line naming the item had gone, LOCAL with it).
+      const within = (b: Box): boolean => b.r - b.l > 0.5 && b.b - b.t > 0.5 && b.l >= deck.l - 0.5 && b.r <= deck.r + 0.5 && b.t >= deck.t - 0.5 && b.b <= deck.b + 0.5
+      expect(cards!.eye && within(cards!.eye), 'the item\'s icon in view').toBe(true)
+      expect(cards!.local.length, 'the test\'s message stays local').toBe(1)
+      for (const l of cards!.local) expect(l.shown && within(l), 'LOCAL in view').toBe(true)
+      // Every card whole (review of #1109, round 6: at 667x375 HEIGHT's - / + / AUTO were cut off under the card, and
+      // nothing scrolled to them): nothing runs past a card's box, and its controls stand inside it, no scroll needed.
+      expect(cards!.faces.length).toBeGreaterThan(0)
+      for (const f of cards!.faces) {
+        expect(f.spill, `${f.name}: nothing clipped`).toBeLessThanOrEqual(1)
+        expect(f.controls, `${f.name}: its controls in view`).toBe(true)
+      }
+    }, 30_000)
+  }
+})

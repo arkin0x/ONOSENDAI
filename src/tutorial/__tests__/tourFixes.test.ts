@@ -62,10 +62,11 @@ function partOf(selector: string): RevealId | null {
   if (panel) return `panel.${panel[1]}` as RevealId
   if (selector.includes('.items-modal')) return 'panel.items'
   if (selector.includes('.hamburger-menu')) return 'menu'
-  if (selector.includes('.touchpad__key--gravity')) return 'pad.gravity'
   if (/\.touchpad__key--zoom(in|out)/.test(selector)) return 'pad.zoom'
   if (selector.includes('.touchpad__key--')) return 'pad.arrows'
   if (selector.includes('.touchops__walk')) return 'pad.recall'
+  // MAIN's VIEW on the bottom row stands in the mode block's place, and arrives with it (terrain/TerrainDock.tsx).
+  if (selector.includes('.terraindock__btn--view')) return 'pad.modes'
   if (/\.touchops__commit\.is-(hop|view|scan|build)\b/.test(selector)) return 'pad.modes'
   if (selector.includes('.touchops__commit')) return 'pad.go'
   return null
@@ -92,7 +93,8 @@ describe('every control the tour points at is on screen and pulses (owner: "grav
     ...steps.filter((s) => s.scene?.highlight).map((s) => [s.id, s.scene!.highlight!] as [string, string]),
     ['to-course', PAD_ARROWS], ['to-course', COMMIT], ['to-course', FINER_KEY],
     ['earth-board', BOARD_PICK_FIRST_GLOW], ['earth-board', TRIPS_GLOW], ['earth-ride', TRIPS_GLOW],
-    ...Object.values(BUILD_STAGES).map((b) => ['build-place', b.glow] as [string, string]),
+    // A stage that glows nothing (glow null: TERRAIN's 'Press B to build.') points at nothing to check.
+    ...Object.values(BUILD_STAGES).filter((b) => b.glow !== null).map((b) => ['build-place', b.glow] as [string, string]),
   ]
 
   it.each(pointed)('%s points at %s, which the newcomer view shows then', (id, highlight) => {
@@ -250,28 +252,47 @@ describe('the tour steps that wait on a press', () => {
     expect(usePanelLayout.getState()).toMatchObject({ front: null, frontOnly: false })
   })
 
-  it('works out the next press from what the player has really done, in any order', () => {
-    const base: BuildFacts = { menuOpen: false, itemsOpen: null, shardActionsOpen: false, inWorkshop: false, building: false, armed: false, picking: false, lined: false }
+  it('works out the next press from what the player has really done, in any order (MAIN and VIEW only: PLACE IT, no mode button)', () => {
+    const base: BuildFacts = { menuOpen: false, itemsOpen: null, shardActionsOpen: false, inWorkshop: false, building: false, lined: false }
     const walk: Array<[Partial<BuildFacts>, string]> = [
       [{}, 'menu'],
       [{ menuOpen: true }, 'loot'],
       [{ menuOpen: true, itemsOpen: 'loot' }, 'actions'],
       [{ menuOpen: true, itemsOpen: 'loot', shardActionsOpen: true }, 'move'],
-      [{ menuOpen: true, itemsOpen: 'loot', inWorkshop: true }, 'close'],
-      [{ menuOpen: true, inWorkshop: true }, 'close'],
-      [{ inWorkshop: true }, 'build'],
-      [{ inWorkshop: true, building: true }, 'object'],
-      [{ inWorkshop: true, building: true, picking: true }, 'pick'],
-      [{ inWorkshop: true, building: true, lined: true }, 'place'],
+      [{ menuOpen: true, itemsOpen: 'loot', inWorkshop: true, placeIt: true }, 'placeit'],
+      [{ inWorkshop: true, lined: true }, 'place'],
     ]
     for (const [f, stage] of walk) expect(buildStage({ ...base, ...f })).toBe(stage)
     // Off script: the menu shut before OTHER LOOT points back at the menu; KEY ITEMS opened by mistake points at its ✕.
     expect(buildStage({ ...base, menuOpen: false })).toBe('menu')
     expect(buildStage({ ...base, menuOpen: true, itemsOpen: 'keys' })).toBe('keys')
-    // The cursor off the avatar: the slot is COMMIT, so RECALL first, then the mode button.
-    expect(buildStage({ ...base, inWorkshop: true, armed: true })).toBe('recall')
-    // Straight into BUILD with a shard already in the workshop: OBJECT.
-    expect(buildStage({ ...base, building: true })).toBe('object')
+    // The shard in the workshop and no PLACE IT row, all through the bag (unified BAG plan, PR 6): SHARDS, MINE, the
+    // shard, PLACE; the bag shut, the menu, CREATE's BUILD, the BUILD bar's BUILD (the bag on MAKE), then SHARDS.
+    expect(buildStage({ ...base, menuOpen: true, itemsOpen: 'loot', inWorkshop: true })).toBe('shards')
+    expect(buildStage({ ...base, inWorkshop: true, bagTab: 'make' })).toBe('shards')
+    expect(buildStage({ ...base, inWorkshop: true, bagTab: 'feed' })).toBe('mine')
+    expect(buildStage({ ...base, inWorkshop: true, bagTab: 'shards' })).toBe('pick')
+    expect(buildStage({ ...base, inWorkshop: true, bagTab: 'shards', shardPicked: true })).toBe('placeshard')
+    expect(buildStage({ ...base, inWorkshop: true })).toBe('reopen')
+    expect(buildStage({ ...base, menuOpen: true, inWorkshop: true })).toBe('build')
+    expect(buildStage({ ...base, inWorkshop: true, building: true })).toBe('make')
+    expect(buildStage({ ...base, inWorkshop: true, building: true, bagTab: 'make' })).toBe('shards')
+    // Before the move, the bag on another tab: ITEMS.
+    expect(buildStage({ ...base, bagTab: 'make' })).toBe('items')
+  })
+
+  it('every stage glows a real button (a phone has no B key), none of them a mode button', () => {
+    for (const [name, s] of Object.entries(BUILD_STAGES)) {
+      expect(s.glow, name).not.toBeNull()
+      expect(s.glow, name).not.toMatch(/touchops__commit|touchops__onward|terraindock__btn--back/)
+      expect(s.note, name).not.toMatch(/Press B|mode button/)
+    }
+    expect(BUILD_STAGES.placeit.glow).toContain('.held__place')
+    expect(BUILD_STAGES.build.glow).toContain('[data-panel-id="create"] .shards__build')
+    // None points at what PR 6 took away: the PLACE HERE chooser, Place an object, its rows.
+    for (const s of Object.values(BUILD_STAGES)) expect(s.glow ?? '').not.toMatch(/objpick|Place object|buildbar__act\[/)
+    expect(BUILD_STAGES.make.glow).toBe('.buildbar__make')
+    expect(BUILD_STAGES.placeshard.glow).toContain('.bagpick__place')
   })
 })
 

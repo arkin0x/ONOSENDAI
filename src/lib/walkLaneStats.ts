@@ -14,6 +14,11 @@
  * |---|---|---|
  * | proof | the proof asked of the worker | its answer handled on the page (the worker's own time, plus the wait for the page to take it) |
  * | proof:worker | the worker starting the proof | the worker done (its own time) |
+ * | proof:start | the proof asked of the worker | the worker starting it (a worker still loading, or busy, waits here) |
+ * | proof:back | the worker done | its answer handled on the page (a busy page waits here) |
+ * | proof:h | (not a time) the step's tallest axis height: n steps, ms their sum, max the tallest |
+ * | proof:K | (not a time) the step's K at its destination, the same way |
+ * | proof:slow:hH:KK | a step whose proof took the worker SLOW_PROOF_MS or more, by its height and K | its worker time |
  * | check | the look at this device's saved chain before a proof (headCheckedHere) | its answer |
  * | turn | a proved step ready for its look at the relays | the step before it done with its own look (one at a time) |
  * | look | its look at the relays (confirmHead) | the answer |
@@ -24,6 +29,11 @@
  *
  * Nothing is kept until a capture asks (countLanes), and then only counts
  * and sums: never a coordinate, an id or a key.
+ *
+ * 2026-12-06 (his phone at block 101, ?diag=1): one step's proof took the
+ * worker 16,456 ms where they take 10 to 30. The step crossed a 2^17 line on
+ * one axis, so its hop was an h17 one. The height, K and the wait before the
+ * worker took it are counted now, so the next capture says which it was.
  */
 
 export interface LaneStat { n: number; ms: number; max: number }
@@ -60,4 +70,36 @@ export function laneNow(): number {
 export function laneSince(label: string, t0: number): void {
   if (t0 === 0 || !stats) return
   laneRecord(label, performance.now() - t0)
+}
+
+/** A step's proof at least this long to the worker is listed on its own, by its height and K. */
+export const SLOW_PROOF_MS = 1000
+
+/** What a local proof's answer says of itself (workers/proof.worker.ts ProofResponse 'done'). */
+export interface LaneProofDone {
+  elapsedMs: number
+  /** performance.timeOrigin + performance.now() in the worker as it began. */
+  startedAt?: number
+  lca: { x: number; y: number; z: number }
+  terrainK: number
+}
+
+/**
+ * A WALK step's proof answered: the worker's own time, the wait before it
+ * began and the wait after it ended, its height and its K. `askedAt` is the
+ * laneNow() the proof was asked at (0 when nothing counted then), `now` the
+ * page's performance.now() as the answer is handled.
+ */
+export function laneProofDone(done: LaneProofDone, askedAt: number, now: number = performance.now()): void {
+  if (askedAt === 0 || !stats) return
+  laneRecord('proof:worker', done.elapsedMs)
+  const h = Math.max(done.lca.x, done.lca.y, done.lca.z)
+  laneRecord('proof:h', h)
+  laneRecord('proof:K', done.terrainK)
+  if (done.elapsedMs >= SLOW_PROOF_MS) laneRecord(`proof:slow:h${h}:K${done.terrainK}`, done.elapsedMs)
+  if (done.startedAt === undefined || !Number.isFinite(done.startedAt)) return
+  // Both clocks as times since the epoch: the worker's time origin is its own.
+  const origin = performance.timeOrigin
+  laneRecord('proof:start', Math.max(0, done.startedAt - (origin + askedAt)))
+  laneRecord('proof:back', Math.max(0, origin + now - (done.startedAt + done.elapsedMs)))
 }

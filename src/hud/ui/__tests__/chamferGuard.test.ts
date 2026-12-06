@@ -52,10 +52,17 @@ interface Rule { selectors: string[]; body: string; line: number }
 function rules(css: string): Rule[] {
   const text = stripComments(css)
   const out: Rule[] = []
+  // Line numbers counted as the scan goes (counting from the top for every rule made the walk quadratic in the
+  // stylesheet's size: seconds on styles.css, and timeouts in loaded full suites).
+  let at = 0
+  let line = 1
   for (const m of text.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+    const end = (m.index ?? 0) + m[1].length
+    for (let i = at; i < end; i++) if (text.charCodeAt(i) === 10) line++
+    at = end
     const sel = m[1].replace(/\s+/g, ' ').trim()
     if (!sel || sel.startsWith('@') || /^(from|to|[\d.]+%)(\s*,\s*(from|to|[\d.]+%))*$/.test(sel)) continue
-    out.push({ selectors: splitTop(sel), body: m[2], line: text.slice(0, m.index + m[1].length).split('\n').length })
+    out.push({ selectors: splitTop(sel), body: m[2], line })
   }
   return out
 }
@@ -127,7 +134,9 @@ interface Problem { where: string; why: string }
 /** Every problem in a set of stylesheets, given the utility's own text (exempt from rule 1, the source of rule 3's lists). */
 function checkCss(files: Array<{ name: string; css: string }>, utility: { name: string; css: string }): Problem[] {
   const problems: Problem[] = []
-  const all = files.flatMap((f) => rules(f.css).map((r) => ({ ...r, file: f.name })))
+  // Each rule read once: its selectors' elements, the line it draws and whether it zeroes a border (the cross check
+  // below compares every clipped element with every rule, so nothing in it parses again).
+  const all = files.flatMap((f) => rules(f.css).map((r) => ({ ...r, file: f.name, els: r.selectors.map(compound), drawn: lineDrawn(r.body), zero: zeroesBorder(r.body) })))
   // The elements the utility clips: its own list, read from its :where(...) groups.
   const listed = rules(utility.css).flatMap((r) => r.selectors)
     .flatMap((s) => { const m = /^:where\(([\s\S]*)\)$/.exec(s); return m ? splitTop(m[1]) : [] })
@@ -145,19 +154,20 @@ function checkCss(files: Array<{ name: string; css: string }>, utility: { name: 
   for (const c of clipped) {
     const el = compound(c.sel)
     if (el.pseudoElement || el.classes.length === 0) continue
-    const ownZero = all.some((r) => r.selectors.some((s) => compound(s).classes.join(' ') === el.classes.join(' ') && !compound(s).pseudoElement) && zeroesBorder(r.body))
+    const key = el.classes.join(' ')
+    const ownZero = all.some((r) => r.zero && r.els.some((o) => o.classes.join(' ') === key && !o.pseudoElement))
     for (const r of all) {
-      if (r === c.own) continue
-      for (const s of r.selectors) {
-        const other = compound(s)
+      if (r === c.own || !r.drawn) continue
+      for (let k = 0; k < r.selectors.length; k++) {
+        const s = r.selectors[k]
+        const other = r.els[k]
         if (other.pseudoElement) continue
         // The same element only where the places agree: a clip with no place of its own is clipped everywhere.
         if (el.context && other.context && other.context !== el.context) continue
         const state = subset(el.classes, other.classes)
         const base = !state && subset(other.classes, el.classes)
         if (!state && !base) continue
-        const line = lineDrawn(r.body)
-        if (!line) continue
+        const line = r.drawn
         if (base && ownZero && !/^outline|^box-shadow/.test(line)) continue
         problems.push({ where: `${r.file}:${r.line} ${s}`, why: `${line} on ${c.sel}, which is clipped (${c.where}): the cut corners lose their line` })
       }
@@ -211,6 +221,12 @@ describe('the chamfer guard itself', () => {
     expect(checkCss([{ name: 'is.css', css: is }], utility)).toEqual([])
   })
 
+  it('takes a browser\'s own border off everything it outlines: no grey outset bevel under the ring (owner, 2026-12-05)', () => {
+    const ring = utility.css.slice(utility.css.indexOf('/* ---- RING'), utility.css.indexOf(')::before {'))
+    const body = ring.slice(ring.lastIndexOf('{'))
+    expect(body).toMatch(/\n\s*border: 0;/)
+  })
+
   it('keeps the diagonal as thick as the sides: the inset is the line width x (sqrt 2 - 1), and (2 - sqrt 2) in the inner box', () => {
     const k = /var\(--_b\) \* ([\d.]+)/.exec(utility.css)
     const inner = /var\(--border-w, 1px\) \* ([\d.]+)/.exec(utility.css)
@@ -228,5 +244,6 @@ describe('every chamfer in the app', () => {
       ...walk(SRC, ['.tsx', '.ts']).flatMap((p) => checkTsx(relative(SRC, p), readFileSync(p, 'utf8'))),
     ]
     expect(show(problems)).toBe('')
-  })
+    // Every stylesheet and component in the app: well under a second alone now, headroom for a loaded full suite.
+  }, 20_000)
 })

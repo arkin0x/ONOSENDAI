@@ -22,7 +22,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Square, SquareMinus,
 import { CAPTION_LINKS, splitCaption } from '../demo/captionTokens'
 import { getEventHash, verifyEvent } from 'nostr-tools/pure'
 import type { NostrEvent } from 'nostr-tools'
-import { gateHeld, tourKeyNeedsSpawn, useDemo } from '../store/useDemo'
+import { gateHeld, hintFor, tourKeyNeedsSpawn, useDemo } from '../store/useDemo'
 import { useCyberspace } from '../store/useCyberspace'
 import { useAvatars } from '../store/useAvatars'
 import { currentRelays } from '../store/useRelays'
@@ -35,6 +35,7 @@ import { ConfirmModal } from './ConfirmModal'
 import { ChainStatusStrip, useChainStatus } from './ChainStatus'
 import { GO_LIVE_BODY } from './TouchControls'
 import { useCover } from '../hooks/useCover'
+import { useFingerInput } from '../hooks/useFingerInput'
 import { startTvInPlace } from '../store/useTv'
 import { ModalClose } from './ui/ModalClose'
 import { CopyValue } from './ui/CopyValue'
@@ -110,7 +111,7 @@ function Verify({ waiting }: { waiting: boolean }): JSX.Element {
     const copy = JSON.parse(JSON.stringify(event)) as NostrEvent
     return { idOk: getEventHash(copy) === copy.id, sigOk: verifyEvent(copy), id: copy.id, sig: copy.sig }
   }, [event, signed])
-  if (waiting) return <div className="demo__panel"><div className="demo__note">No hop yet: press COMMIT.</div></div>
+  if (waiting) return <div className="demo__panel"><div className="demo__note">No hop yet: hold HOP HERE.</div></div>
   if (!check) return <div className="demo__panel"><div className="demo__note">No signed event yet.</div></div>
   return (
     <div className="demo__panel demo__checks">
@@ -273,6 +274,8 @@ export function DemoCoach(): JSX.Element | null {
   const hasChain = useCyberspace((s) => s.events.length > 0)
   // An avatar of your own rather than the default shape (useAvatars).
   const ownAvatar = useAvatars((s) => !!s.shards[useCyberspace.getState().identity.pubkey]?.vertices.length)
+  // A finger reads the step's touch words, a mouse and keys its keys (DemoStep hintFinger).
+  const finger = useFingerInput()
   const [speaking, setSpeaking] = useState(false)
   const [spawning, setSpawning] = useState<'idle' | 'signing' | 'failed'>('idle')
   const ref = useRef<HTMLDivElement | null>(null)
@@ -340,6 +343,7 @@ export function DemoCoach(): JSX.Element | null {
   const caption = captionFor(step, hasChain, done, ownAvatar)
   const d = useDemo.getState()
   const held = gateHeld(step, done)
+  const hint = hintFor(step, finger)
   const offerSpawn = step.wait === 'spawn' && !done
   const onSpawn = (): void => {
     // Asked again at the press, not only when the button was drawn: SPAWN
@@ -395,7 +399,7 @@ export function DemoCoach(): JSX.Element | null {
       </div>
       {step.wait && (
         <div className={`demo__wait ${done ? 'is-done' : ''}`}>
-          <span>{done ? (empty && step.emptyHint ? step.emptyHint : '✓ Done') : spawning === 'failed' ? 'Not signed. Try SPAWN again.' : step.hint ?? 'Your turn.'}</span>
+          <span>{done ? (empty && step.emptyHint ? step.emptyHint : '✓ Done') : spawning === 'failed' ? 'Not signed. Try SPAWN again.' : hint ?? 'Your turn.'}</span>
           {offerSpawn && (
             <button className="demo__btn demo__btn--spawn" onClick={onSpawn} disabled={spawning === 'signing'}>
               {spawning === 'signing' ? 'SIGNING' : 'SPAWN'}
@@ -410,7 +414,7 @@ export function DemoCoach(): JSX.Element | null {
             {speaking ? <Square size={12} aria-hidden /> : <Volume2 size={12} aria-hidden />} {speaking ? 'STOP' : 'SPEAK'}
           </button>
         )}
-        <button className={`demo__btn demo__btn--next ${step.wait && !done && !held ? 'is-skip' : ''}`} onClick={last ? d.exit : d.next} disabled={held} title={held ? step.hint : undefined}>
+        <button className={`demo__btn demo__btn--next ${step.wait && !done && !held ? 'is-skip' : ''}`} onClick={last ? d.exit : d.next} disabled={held} title={held ? hint : undefined}>
           {last ? 'FINISH' : step.wait && !done && !held ? 'SKIP' : 'NEXT'} <ChevronRight size={14} aria-hidden />
         </button>
       </div>

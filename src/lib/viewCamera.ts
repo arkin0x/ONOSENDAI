@@ -21,7 +21,11 @@
  *   box glides (LAND_LERP_MS) there, and only when it gets there does the
  *   cursor itself (what BUILD, DEPLOY and the coordinates read) move.
  * - PANNED: a two-finger drag (PanGesture), or a right or Shift drag of the
- *   mouse. It never moves the cursor and never lands.
+ *   mouse. It never moves the cursor and never lands, and it stays: the
+ *   cursor moving, a fly, a hop landing all keep it (arkinox, 2026-12-03:
+ *   "id like to keep my pan, be able to move, and maybe have a button to
+ *   return the view back to the default"). Only recentre (the button and the
+ *   0 key), WALK, TV, a zoom and a cut take it away.
  * - KEPT: what a fly's own landing left over, the view's centre less the
  *   cell the cursor landed in (keep). Held like a pan, so the camera stays
  *   where the flight stopped; the next fly folds it back into FLOWN, so short
@@ -30,13 +34,13 @@
  *   to nothing over EASE_BACK_MS, so the camera goes back to its orbit about
  *   the cursor smoothly rather than jumping.
  *
- * Any move of the cursor (a pad press, a tap, a jump, a hop) turns the whole
- * offset into EASING, re-expressed against the moved cursor so the camera
- * does not jump on the frame it moves (rebase). A new fly folds a pan into
- * EASING too: FAR and NEAR count as moving the cursor (the brief), so a fly
- * starts back on the line through the cursor. The fly's own landing is the
- * one move that does not ease: what is left over is KEPT, so the camera stays
- * exactly where the flight stopped.
+ * Any move of the cursor (a pad press, a tap, a jump, a hop) turns what is
+ * flown, kept or still easing into EASING, re-expressed against the moved
+ * cursor so the camera does not jump on the frame it moves (rebase); the pan
+ * is left as it is, and the camera follows the cursor with it, keeping the
+ * user's view (2026-12-03). The fly's own landing is the one move that does
+ * not ease: what is left over is KEPT, so the camera stays exactly where the
+ * flight stopped.
  *
  * Plain numbers, no three.js, nothing allocated per frame; the scene feeds it
  * render-space vectors and reads the sum back (offset).
@@ -64,6 +68,25 @@ export const EASE_BACK_MS = 400
 export const OFFSET_EPS = 1e-6
 /** How far two fingers' midpoint must travel, in CSS pixels, before their drag is a pan and not yet a pinch. */
 export const PAN_SLOP_PX = 10
+/** A finger that has moved less than this, in CSS pixels, since the pair formed is standing still. */
+export const PAIR_STILL_PX = 4
+/**
+ * How far the spread must change, in CSS pixels, before one finger moving
+ * while the other stands still is a pinch (a thumb held down and a finger
+ * drawn toward it). Larger than PINCH_SLOP_PX: the first finger of a pan is
+ * often still drifting from its own drag when the second lands, and that
+ * drift alone used to read as a pinch, so a pan only worked when both
+ * fingers landed and moved at the same instant (arkinox, 2026-12-03).
+ */
+export const LONE_PINCH_PX = 24
+/**
+ * A second finger landing within this many ms of the first takes back what
+ * the first finger's orbit did meanwhile (PanGesture.takeUndo): the two
+ * fingers meant a pan or a pinch, never a turn.
+ */
+export const STAGGER_UNDO_MS = 500
+/** A pan smaller than this, in render cells, is no pan: the view is centred (useViewPan). */
+export const PANNED_EPS = 0.05
 
 /**
  * The flight's speed envelope (arkinox, 2026-11-11): from a standstill it eases
@@ -120,6 +143,11 @@ export class ViewOffset {
     return this.flown || this.kept || Math.abs(this.px) > OFFSET_EPS || Math.abs(this.py) > OFFSET_EPS || Math.abs(this.pz) > OFFSET_EPS
   }
 
+  /** Whether a pan holds the camera off its orbit about the cursor (PANNED_EPS): the view is not the default one. */
+  get panned(): boolean {
+    return Math.hypot(this.px, this.py, this.pz) > PANNED_EPS
+  }
+
   /** Whether a fly's landing left a remainder held (KEPT). */
   get kept(): boolean {
     return Math.abs(this.kx) > OFFSET_EPS || Math.abs(this.ky) > OFFSET_EPS || Math.abs(this.kz) > OFFSET_EPS
@@ -162,8 +190,7 @@ export class ViewOffset {
   fly(ux: number, uy: number, uz: number, sign: 1 | -1, dt: number): void {
     if (!this.flying) {
       this.flying = true
-      // FAR and NEAR count as moving the cursor: a pan eases out as the fly begins.
-      this.foldPan()
+      // A pan stays through a fly, as it stays through any move of the cursor (2026-12-03).
       // The last landing's remainder goes on as flown, the camera staying put:
       // taps too short to leave the cursor's cell add up (review of #690, 1).
       this.fx += this.kx; this.fy += this.ky; this.fz += this.kz
@@ -206,29 +233,57 @@ export class ViewOffset {
   }
 
   /**
-   * The cursor moved by `(dx, dy, dz)` in render space: the whole offset,
-   * less that move, eases out from here, so the camera starts exactly where
-   * it is and goes back to its orbit about the moved cursor. The landing it
-   * might have made is moot.
+   * The cursor moved by `(dx, dy, dz)` in render space. A pan stays as it is
+   * (arkinox, 2026-12-03: "if I pan the camera to get a better look at
+   * something, it snaps back to the center view if i nudge anything one
+   * unit"): the camera follows the cursor with the pan kept, so nothing here
+   * changes for it. What is flown, kept or still easing, less that move,
+   * eases out from here, so the camera starts exactly where it is and goes
+   * back to its orbit (plus the pan) about the moved cursor; the landing it
+   * might have made is moot. Returns whether it took the move, which is
+   * whether the rig owes the camera that move back (ViewFly.ts apply).
    */
-  rebase(dx: number, dy: number, dz: number): void {
+  rebase(dx: number, dy: number, dz: number): boolean {
     const t = this.share()
-    this.rx = this.fx + this.px + this.kx + this.rx * t - dx
-    this.ry = this.fy + this.py + this.ky + this.ry * t - dy
-    this.rz = this.fz + this.pz + this.kz + this.rz * t - dz
+    const easing = this.easeMs < EASE_BACK_MS && (Math.abs(this.rx) > OFFSET_EPS || Math.abs(this.ry) > OFFSET_EPS || Math.abs(this.rz) > OFFSET_EPS)
+    if (!this.flown && !this.kept && !easing) return false
+    this.rx = this.fx + this.kx + this.rx * t - dx
+    this.ry = this.fy + this.ky + this.ry * t - dy
+    this.rz = this.fz + this.kz + this.rz * t - dz
     this.fx = this.fy = this.fz = 0
-    this.px = this.py = this.pz = 0
     this.kx = this.ky = this.kz = 0
     this.easeMs = 0
     this.glideAt = 0
     this.glideTo = 0
     this.vel = 0
     this.rampT = 0
+    return true
   }
 
-  /** Ease the whole offset back from where it is (WALK began, a fly that may no longer land). */
+  /** Ease the whole offset back from where it is, the pan too: WALK began, or TV, both first person or watching. */
   release(): void {
+    this.foldPan()
     this.rebase(0, 0, 0)
+  }
+
+  /** Ease what is flown or kept back from where it is, the pan left alone: a fly that may no longer land. */
+  releaseFly(): void {
+    this.rebase(0, 0, 0)
+  }
+
+  /**
+   * Back to the default view (the recentre button, the 0 key): the pan, and
+   * what a fly's landing kept, ease out over EASE_BACK_MS, so the camera
+   * glides back onto its orbit about the cursor. The orbit's angle and
+   * distance stay. Returns whether there was anything to take back.
+   */
+  recentre(): boolean {
+    const off = this.panned || this.kept
+    this.bakeEasing()
+    this.px += this.kx; this.py += this.ky; this.pz += this.kz
+    this.kx = this.ky = this.kz = 0
+    this.foldPan()
+    return off
   }
 
   /**
@@ -276,6 +331,22 @@ export class ViewOffset {
     this.flying = false
     this.vel = 0
     this.rampT = 0
+  }
+
+  /**
+   * A zoom (the rig framed the camera itself on the new zoom): everything
+   * back on the orbit at once but the pan, which stays as it was in render
+   * cells, so the cursor keeps its place off the centre of the screen and
+   * the view does not snap back to it (2026-12-03); and an ease back under
+   * way (a recentre's glide), which goes on from where it is rather than
+   * finishing in one frame.
+   */
+  clearKeepPan(): void {
+    const { px, py, pz, rx, ry, rz, easeMs } = this
+    this.clear()
+    this.px = px; this.py = py; this.pz = pz
+    this.rx = rx; this.ry = ry; this.rz = rz
+    this.easeMs = easeMs
   }
 
   /** A landing the scene cannot make now (the view is no longer one that flies): the box goes back. */
@@ -484,19 +555,62 @@ export function setViewCentre(right: number, up: number, out: number): void {
 }
 
 /**
+ * Whether the view is off its default, centred on the cursor: a pan holds it
+ * (ViewOffset.panned). The recentre button shows only then (hud/RecentreButton.tsx).
+ * Written only when it changes, so nothing re-renders per frame.
+ */
+interface ViewPanState { panned: boolean }
+export const useViewPan = create<ViewPanState>(() => ({ panned: false }))
+export function setViewPanned(panned: boolean): void {
+  if (useViewPan.getState().panned !== panned) useViewPan.setState({ panned })
+}
+
+/**
+ * A touch on the scene that has had two fingers on it since its first
+ * finger landed: none of its fingers is a tap (scene/sceneEvents.ts drops the
+ * scene's clicks), whichever lifts first. Set when the second finger lands,
+ * cleared when the first finger of the next touch (or a mouse press) lands
+ * (scene/ViewFly.ts installFlyTouches).
+ */
+export const sceneTouch = { multi: false }
+
+/**
  * Two fingers on the scene: a pinch (their spread changes) is the camera's
  * zoom, which OrbitControls already does; a drag (their midpoint moves) is
- * a pan. Which one is decided by whichever shows itself first, past
- * PINCH_SLOP_PX (or PINCH_SLOP_SHARE of the spread) or PAN_SLOP_PX, and holds
- * for the rest of that pair's touch, so a pan's fingers drifting apart never
- * zoom and a pinch's midpoint drifting never pans. One finger is the orbit,
- * three or more are nothing. A mouse drags a pan too (`drag`), with the right
- * button or with Shift held.
+ * a pan. Which one is decided from how each finger has moved since the pair
+ * formed, and holds for the rest of that pair's touch, so a pan's fingers
+ * drifting apart never zoom and a pinch's midpoint drifting never pans:
+ *
+ * - Both fingers moving (each at least PAIR_STILL_PX): the same way, a pan
+ *   once the midpoint has gone PAN_SLOP_PX; otherwise a pinch once the
+ *   spread has changed by PINCH_SLOP_PX (or PINCH_SLOP_SHARE of it). When the
+ *   second begins well behind the first, the pair is judged afresh from that
+ *   moment, once, so the first finger's earlier drift counts for nothing.
+ * - One moving, the other still: a pinch only once the spread has changed by
+ *   LONE_PINCH_PX, and never a pan. The first finger of a pan is often still
+ *   moving from its own drag when the second lands, a beat later; that drift
+ *   used to decide a pinch at 8 px, so the pan only came when both fingers
+ *   landed and moved at the same instant (arkinox, 2026-12-03: "its so hard
+ *   to perfectly time a two finger touch to pan the camera, it always takes
+ *   multiple tries"). Now the second finger may land any time while the
+ *   first is down.
+ *
+ * Until it is decided the pair neither pans nor zooms (`undecided`; the rig
+ * holds OrbitControls' zoom off), so nothing is done that a pan would have to
+ * take back; a pinch, once decided, catches up with the spread since the pair
+ * formed. A second finger that lands within STAGGER_UNDO_MS of the first asks
+ * the rig to take back the first finger's orbit (takeUndo). One finger is
+ * the orbit, three or more are nothing. A mouse drags a pan too (`drag`),
+ * with the right button or with Shift held.
  *
  * The drag gathers in CSS pixels until the rig takes it (take), once a frame.
  */
 export class PanGesture {
   private points = new Map<number, { x: number; y: number }>()
+  /** Where each finger of the pair was when the pair formed (or was judged afresh: judge). */
+  private starts = new Map<number, { x: number; y: number }>()
+  /** Whether the pair has been judged afresh once already (judge). */
+  private rebased = false
   private mode: 'idle' | 'open' | 'pan' | 'pinch' = 'idle'
   private spread0 = 0
   private cx0 = 0
@@ -508,10 +622,27 @@ export class PanGesture {
   private mouse = false
   /** The finger that has moved since the pair was last judged, if one has. */
   private fresh: number | null = null
+  /** When the touch's first finger landed (ms), for a second that comes a beat later. */
+  private firstAt = 0
+  /** A second finger came within STAGGER_UNDO_MS: the first finger's orbit is to be taken back. */
+  private undoOwed = false
+  /** Asked once this touch already: a finger lifted and put back is not a second finger a beat late. */
+  private undoAsked = false
 
-  down(id: number, x: number, y: number): void {
+  /** A finger lands at (x, y), at `now` ms (only compared with the touch's other landings). */
+  down(id: number, x: number, y: number, now = 0): void {
+    const was = this.points.size
     this.points.set(id, { x, y })
+    if (was === 0) { this.firstAt = now; this.undoOwed = false; this.undoAsked = false }
+    else if (was === 1 && this.points.size === 2 && !this.undoAsked && now - this.firstAt <= STAGGER_UNDO_MS) { this.undoOwed = true; this.undoAsked = true }
     this.reopen()
+  }
+
+  /** Whether a second finger has just come soon after the first (STAGGER_UNDO_MS): true once, then forgotten. */
+  takeUndo(): boolean {
+    const owed = this.undoOwed
+    this.undoOwed = false
+    return owed
   }
 
   move(id: number, x: number, y: number): void {
@@ -529,9 +660,9 @@ export class PanGesture {
     const mx = (a.x + b.x) / 2
     const my = (a.y + b.y) / 2
     if (this.mode === 'open') {
-      const spread = Math.hypot(a.x - b.x, a.y - b.y)
-      if (Math.abs(spread - this.spread0) > Math.max(PINCH_SLOP_PX, this.spread0 * PINCH_SLOP_SHARE)) { this.mode = 'pinch'; return }
-      if (Math.hypot(mx - this.cx0, my - this.cy0) <= PAN_SLOP_PX) return
+      const judged = this.judge(a, b, mx, my)
+      if (judged === 'pinch') { this.mode = 'pinch'; return }
+      if (judged !== 'pan') return
       // A pan from where the fingers landed: the slop is not lost, so the
       // world stays under them.
       this.mode = 'pan'
@@ -552,9 +683,11 @@ export class PanGesture {
   /** Every finger gone at once (the page lost focus, a lost lift). */
   clear(): void {
     this.points.clear()
+    this.starts.clear()
     this.mode = 'idle'
     this.dx = this.dy = 0
     this.mouse = false
+    this.undoOwed = false
   }
 
   /** The page says this many fingers are still down after a lift: fewer than counted means a lift was lost. */
@@ -589,6 +722,11 @@ export class PanGesture {
     return this.mode === 'pinch'
   }
 
+  /** Two fingers down that have not yet shown a pan or a pinch: the zoom waits. */
+  get undecided(): boolean {
+    return this.mode === 'open'
+  }
+
   /** The pan gathered since the last take, in CSS pixels, into `out`; true if there was any. */
   take(out: { x: number; y: number }): boolean {
     out.x = this.dx
@@ -600,45 +738,49 @@ export class PanGesture {
   /** A pair landing (or what is left after a lift) starts undecided; anything but two fingers is nothing. */
   private reopen(): void {
     this.fresh = null
+    this.starts.clear()
+    this.rebased = false
     if (this.points.size !== 2) { this.mode = 'idle'; return }
     const [a, b] = this.pair()
     this.spread0 = Math.hypot(a.x - b.x, a.y - b.y)
     this.cx0 = (a.x + b.x) / 2
     this.cy0 = (a.y + b.y) / 2
+    for (const [id, p] of this.points) this.starts.set(id, { x: p.x, y: p.y })
     this.mode = 'open'
+  }
+
+  /** The undecided pair `a`, `b` (midpoint mx, my) as it stands: a pan, a pinch, or not yet (see the class). */
+  private judge(a: { x: number; y: number }, b: { x: number; y: number }, mx: number, my: number): 'pan' | 'pinch' | null {
+    const [sa, sb] = [...this.starts.values()]
+    if (!sa || !sb) return null
+    const ax = a.x - sa.x, ay = a.y - sa.y
+    const bx = b.x - sb.x, by = b.y - sb.y
+    const ta = Math.hypot(ax, ay)
+    const tb = Math.hypot(bx, by)
+    const change = Math.abs(Math.hypot(a.x - b.x, a.y - b.y) - this.spread0)
+    const slow = Math.min(ta, tb)
+    const fast = Math.max(ta, tb)
+    if (slow < PAIR_STILL_PX) return change > LONE_PINCH_PX ? 'pinch' : null
+    // The still finger has just begun to move, well behind the other: what
+    // the other did alone (the first finger's drift from its own drag) is
+    // forgotten, once, and the pair is judged from here. Nothing was done
+    // meanwhile (undecided), so there is nothing to take back.
+    if (!this.rebased && fast > 2 * slow) {
+      this.rebased = true
+      this.spread0 = Math.hypot(a.x - b.x, a.y - b.y)
+      this.cx0 = mx
+      this.cy0 = my
+      this.starts.clear()
+      for (const [id, p] of this.points) this.starts.set(id, { x: p.x, y: p.y })
+      return null
+    }
+    // Both moving: the same way is a pan, apart or together a pinch.
+    if (ax * bx + ay * by > 0) return Math.hypot(mx - this.cx0, my - this.cy0) > PAN_SLOP_PX ? 'pan' : null
+    return change > Math.max(PINCH_SLOP_PX, this.spread0 * PINCH_SLOP_SHARE) ? 'pinch' : null
   }
 
   private pair(): [{ x: number; y: number }, { x: number; y: number }] {
     const it = this.points.values()
     return [it.next().value!, it.next().value!]
-  }
-}
-
-/**
- * When OrbitControls' start (Scene.tsx onStart) unlocks the camera from
- * following the cursor. The start comes the moment a finger or button lands,
- * before anyone knows what the press is: the first finger of a two-finger pan
- * starts it alone. So a start only arms the unlock; it happens once the press
- * shows itself as an orbit (a lone finger or the mouse dragged past the slop)
- * or a pinch, and never for a pan, which leaves the follow as it was. A start
- * with nothing pressed is the wheel's zoom, a pinch by another name: it
- * unlocks at once. The same rule for the mouse and for touch.
- */
-export class StartLock {
-  private pending = false
-
-  /** OrbitControls started with `pressed` fingers and buttons on the scene; true: unlock now. */
-  start(pressed: number): boolean {
-    if (pressed === 0) { this.pending = false; return true }
-    this.pending = true
-    return false
-  }
-
-  /** A frame of the press: true when it has just shown itself as an orbit or a pinch (unlock now). */
-  frame(pinching: boolean, dragged: boolean, pressed: number): boolean {
-    if (!this.pending) return false
-    if (pinching || dragged) { this.pending = false; return true }
-    if (pressed === 0) this.pending = false
-    return false
   }
 }

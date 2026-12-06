@@ -366,7 +366,10 @@ describe('Cyberspace TV moves on after a minute of one pubkey', () => {
     load([...crawl, ...arrivals, ...visitors(2100, 2400, 60)])
     useTv.getState().start()
     const seen: Seen[] = []
-    await watch(120_000, seen)
+    // Up to the last visitor's trip: at 111 s the tape ends, and the next
+    // tape's first shot waits on TUNING for its bags (store/useTv.ts
+    // firstShotReady), with the ticker cleared for it.
+    await watch(110_000, seen)
     const onA = seen.filter((x) => x.pk === A)
     expect(onA[onA.length - 1].t - onA[0].t).toBeLessThanOrEqual(DWELL_MAX_S * 1000 + 100)
     // On to a visitor straight after the minute, the arrivals on the ticker on the way.

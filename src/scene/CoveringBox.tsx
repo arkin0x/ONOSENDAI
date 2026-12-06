@@ -13,8 +13,9 @@
  * chosen by the two positions rather than by a constant, which means it grows
  * the instant you line up an expensive crossing and stays tight when you do not.
  *
- * The same box flashes on commit (see CrossingFlash), so the thing you were
- * shown and the thing you paid for are visibly the same object.
+ * The same box flashes on commit (see CrossingFlash) when Settings > Chain
+ * settling is on (store/chainSettleSwitch.ts), so the thing you were shown and
+ * the thing you paid for are visibly the same object.
  */
 
 import { useEffect, useMemo } from 'react'

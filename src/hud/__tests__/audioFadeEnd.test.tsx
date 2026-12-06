@@ -163,20 +163,46 @@ describe('FADE START and FADE END on the deploy bar (owner, 2026-11-29)', () => 
     S().cancelDeploy()
   })
 
-  it('FADE START stops at the nearest wall; FADE END is never held inside the region', async () => {
+  it('both go past the nearest wall, up to their caps from anywhere (owner, 2026-12-03)', async () => {
     S().startDeployAudio({ ...audio, fade: 1, fadeEnd: 3 })
     S().setDeployHeight(HEIGHT)
     useShards.setState({ deployHeightAuto: false })
     const bar = await mount(<DeployBar />)
-    // FADE START stops at the nearest wall, 2.5 gibsons away.
+    // FADE START stops one short of FADE END.
     await tap(bar, 'Larger sphere')
     expect(pendingAudio().fade).toBe(2)
     expect(stepper(bar, 'Larger sphere').props.disabled).toBe(true)
-    // FADE END goes on past the 16-gibson region, a gibson a tap.
-    for (let i = 0; i < 20; i++) await tap(bar, 'Larger fade end')
-    expect(pendingAudio().fadeEnd).toBe(23)
-    expect(valueOf(bar, 'Type fade end')).toBe('23')
-    expect(pendingAudio().fade).toBe(2)
+    // FADE END goes on past the wall 2.5 gibsons away, a gibson a tap, and
+    // stops at its cap at height 4: 14 (FADE START's is 13).
+    expect(stepper(bar, 'Larger fade end').props.title).toBeUndefined()
+    for (let i = 0; i < 20; i++) if (!stepper(bar, 'Larger fade end').props.disabled) await tap(bar, 'Larger fade end')
+    expect(pendingAudio().fadeEnd).toBe(14)
+    expect(valueOf(bar, 'Type fade end')).toBe('14')
+    expect(stepper(bar, 'Larger fade end').props.disabled).toBe(true)
+    expect(stepper(bar, 'Larger fade end').props.title).toBe('As far as it goes at this height')
+    // The typing tip names the cap.
+    expect(bar.all().find((h) => h.props['aria-label'] === 'Type fade end')!.props.title).toBe('Tap to type, 3 to 14')
+    // FADE START now goes past the wall too, to its cap, 13.
+    for (let i = 0; i < 20; i++) if (!stepper(bar, 'Larger sphere').props.disabled) await tap(bar, 'Larger sphere')
+    expect(pendingAudio().fade).toBe(13)
+    expect(pendingAudio().fadeEnd).toBe(14)
+    // A number typed past the cap is held at it.
+    await typeInto(bar, 'Type fade end', 'Fade end', '999')
+    expect(pendingAudio().fadeEnd).toBe(14)
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+
+  it('a FADE END past the cap (set elsewhere) shows and deploys at the cap', async () => {
+    S().startDeployAudio({ ...audio, fade: 1, fadeEnd: 500 })
+    S().setDeployHeight(HEIGHT)
+    useShards.setState({ deployHeightAuto: false })
+    const bar = await mount(<DeployBar />)
+    expect(valueOf(bar, 'Type fade end')).toBe('14')
+    expect(stepper(bar, 'Larger fade end').props.disabled).toBe(true)
+    // One tap down steps from what is shown, not from the 500 behind it.
+    await tap(bar, 'Smaller fade end')
+    expect(pendingAudio().fadeEnd).toBe(13)
     await bar.unmount()
     S().cancelDeploy()
   })
@@ -243,13 +269,13 @@ describe('FADE START and FADE END on the deploy bar (owner, 2026-11-29)', () => 
     await typeInto(bar, 'Type fade start', 'Fade start', '173')
     expect(pendingAudio().fade).toBe(173)
     expect(pendingAudio().fadeEnd).toBe(300)
-    // Past the room (200.5 gibsons to the nearest wall): held at 200.
+    // Past the nearest wall (200.5 gibsons away) is fine now: held one short of FADE END, 299.
     await typeInto(bar, 'Type fade start', 'Fade start', '999')
-    expect(pendingAudio().fade).toBe(200)
+    expect(pendingAudio().fade).toBe(299)
     // Under FADE START: held at one past it.
     await typeInto(bar, 'Type fade end', 'Fade end', '5')
-    expect(pendingAudio().fadeEnd).toBe(201)
-    expect(pendingAudio().fade).toBe(200)
+    expect(pendingAudio().fadeEnd).toBe(300)
+    expect(pendingAudio().fade).toBe(299)
     await bar.unmount()
     S().cancelDeploy()
   })
@@ -325,9 +351,10 @@ describe('FADE START and FADE END on the deploy bar (owner, 2026-11-29)', () => 
     S().setDeployHeight(HEIGHT)
     const bar = await mount(<DeployBar />)
     expect(bar.says('North Door')).toBe(true)
-    await bar.press('OUTSIDE')
-    const outside = (): Host | undefined => bar.buttons('OUTSIDE')[0]
-    expect(outside()?.props['aria-pressed']).toBe(true)
+    // The ROOM card's switch reads its state: a tap on SEALED IN ROOM leaves it outside.
+    await bar.press('SEALED IN ROOM')
+    const outside = (): Host | undefined => bar.buttons('NOT SEALED - OUTSIDE')[0]
+    expect(outside()).toBeTruthy()
     // The height chosen before the room (HEIGHT) is not the room's (HEIGHT + 2): it comes back as it was, not one up.
     expect(S().deployHeight).toBe(HEIGHT)
     S().setDeployBag({ riddle: 'kept' })
@@ -335,7 +362,7 @@ describe('FADE START and FADE END on the deploy bar (owner, 2026-11-29)', () => 
     await tap(bar, 'Larger sphere')
     expect(pendingAudio().fade).toBe(2)
     expect(pendingAudio().fadeEnd).toBe(3)
-    expect(outside()?.props['aria-pressed']).toBe(true)
+    expect(outside()).toBeTruthy()
     expect(S().deployRoomSnap).toBeNull()
     expect(S().deployHeight).toBe(HEIGHT)
     expect(S().deployBag.riddle).toBe('kept')

@@ -88,6 +88,8 @@ export const MOVED_KEYS: readonly string[] = [
   'onosendai:seen',
   'onosendai:published',
   'onosendai:cloudRegionKeys',
+  // Everyone who has spawned, as public keys (lib/presenceScan.ts knownActors): about 55 KB, written only here, never to localStorage.
+  'onosendai:presence-actors',
   // The old region key list, only ever read since the keys moved to their own database (lib/secrets/db.ts).
   'onosendai:secrets',
 ]
@@ -102,7 +104,7 @@ export const MOVED_PREFIXES: readonly string[] = [
   'onosendai:tutorial:stage:',
   // The tutorial's progress per player (tutorial/gate.ts): the step, how it ended, the routes checked off.
   'onosendai:tutorial:progress:',
-  // The tutorial's TERRAIN route per player (tutorial/terrainRoute.ts): the build step done this route.
+  // The tutorial's old SURVEY AND BUILD route per player (retired 2026-12-01): kept so records already written still move.
   'onosendai:tutorial:terrain-built:',
   // The newcomer view's record per player (newcomer/useNewcomer.ts): stage, steps seen, Settings choice.
   'onosendai:newcomer:',
@@ -118,10 +120,20 @@ export const MOVED_PREFIXES: readonly string[] = [
   'onosendai:mining:',
   // TERRAIN's air placing (the ghost block) on or off per player (store/airSwitch.ts).
   'onosendai:air-place:',
+  // TERRAIN's inventory record per player (store/inventorySync.ts): this device's id, every device's counts, the migration mark.
+  'onosendai:inventory:',
   // The chunks you starred per player (store/starredChunks.ts): the list, with each one's saved card.
   'onosendai:starred-chunks:',
   // TERRAIN's "Don't ask again" for a smash that would waste recipe materials, per player (lib/blueprint/smashConfirm.ts).
   'onosendai:smash-ask-off:',
+  // Settings > Chain settling per player (store/chainSettleSwitch.ts): on or off, off when unset.
+  'onosendai:chain-settle:',
+  // Settings > Interface > People pointers and No HUD per player (store/hudSwitches.ts): on or off.
+  'onosendai:people-pointers:',
+  'onosendai:no-hud:',
+  'onosendai:xor-bits:',
+  // Settings > Interface > Field of view (portrait) per player (store/portraitFov.ts): degrees across, or default.
+  'onosendai:portrait-fov:',
 ]
 
 /**
@@ -134,7 +146,7 @@ export const STAYS_IN_LOCAL_STORAGE: readonly string[] = [
   'onosendai:secrets:bought', 'onosendai:secrets:refused', 'onosendai:secrets:fallback',
   'onosendai:nsec', 'onosendai:mintedKey', 'onosendai:signer', 'onosendai:live', 'onosendai:live:', 'onosendai:live-moved', 'onosendai:outbound:', 'onosendai:moveMode',
   'onosendai:showSecrets', 'onosendai:showTrail', 'onosendai:chain-mark:', 'onosendai:chain-rows:',
-  'onosendai:chain-unsaved:', 'onosendai:shards:moved', 'onosendai:calibration', 'onosendai:menu-open', 'onosendai:mining-sync', 'onosendai:starred-sync', MOVED_MARK,
+  'onosendai:chain-unsaved:', 'onosendai:shards:moved', 'onosendai:calibration', 'onosendai:menu-open', 'onosendai:mining-sync', 'onosendai:inventory-sync', 'onosendai:starred-sync', MOVED_MARK,
 ]
 
 /** Whether this record lives in the database (when there is one). */

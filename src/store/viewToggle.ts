@@ -1,0 +1,200 @@
+/**
+ * viewToggle.ts - VIEW, one button at the bottom right of MAIN (owner,
+ * 2026-12-01 and the decluttered layout of 2026-12-03: "TAB, or a VIEW button
+ * at the bottom right that toggles on and off"). MAIN is TERRAIN: the VIEW
+ * button there takes the place of TERRAIN's mode block on the pad
+ * (terrain/TerrainDock.tsx), and pressing it opens VIEW at your avatar.
+ *
+ * In a VIEW opened that way the lit VIEW button goes back to MAIN, one press,
+ * every time, on touch and with V (owner, 2026-12-03: "pressing the view
+ * button doesn't go back to main mode. But it should"; pressView). No mode
+ * button stands beside it (owner, 2026-12-03: "There is only MAIN and VIEW
+ * and every mode folds into these"): the slot where MAIN's HOP and VIEW's
+ * TERRAIN buttons stood is held empty for HOP HERE (hud/TouchControls.tsx).
+ * The lit VIEW is the way back.
+ *
+ * VIEW opened from MAIN by its keys (V or Tab) counts the same (viewKey). A
+ * VIEW opened any other way (the ring, the menu, from another mode) is the
+ * ring's: its pad button goes on round the ring, but V, Tab and Escape go back
+ * to MAIN there too, wherever MAIN opens (pressView).
+ * Leaving VIEW for anything but MAIN forgets where it was opened from, so a
+ * later VIEW from the ring never claims to go back to MAIN. Going back to
+ * MAIN keeps the mode TERRAIN was entered from (useTerrain `from`): a VIEW in
+ * between is not where TERRAIN came from.
+ */
+
+import { create } from 'zustand'
+import { buildHeld, currentPadMode, enterTerrainMode, switchMode, type PadMode } from './padMode'
+import { useBuilder } from './useBuilder'
+import { customModesApply, terrainTaught, type ModeId } from './modeOrder'
+import { useTerrain } from './useTerrain'
+import { useScan } from './useScan'
+import { useCyberspace, VIEW_FOCUS_LABEL, type ViewHow } from './useCyberspace'
+import type { Position } from '../lib/space'
+import type { Plane } from 'cyberspace-core'
+import { BRIEF_TOAST_MS, useToast } from './useToast'
+import { setDemoPadHooks } from './useDemo'
+
+interface ViewToggle {
+  /** True while the VIEW on screen was opened from MAIN's VIEW button (or V there). */
+  fromMain: boolean
+  /** The mode TERRAIN had been entered from when VIEW opened from it, kept for the way back. */
+  terrainFrom: PadMode | null
+}
+
+export const useViewToggle = create<ViewToggle>(() => ({ fromMain: false, terrainFrom: null }))
+
+/** Into a VIEW opened from MAIN: remembered, with where TERRAIN came from. */
+function rememberMain(): void {
+  useViewToggle.setState({ fromMain: true, terrainFrom: useTerrain.getState().from })
+}
+
+/** Back in MAIN from a VIEW opened there: TERRAIN's own way back as it was, the VIEW forgotten. */
+function backInMain(): void {
+  const { terrainFrom } = useViewToggle.getState()
+  if (terrainFrom && terrainFrom !== 'view') useTerrain.setState({ from: terrainFrom })
+  useViewToggle.setState({ fromMain: false, terrainFrom: null })
+}
+
+/**
+ * The VIEW button, MAIN's and the lit one in VIEW, and V: from MAIN into VIEW
+ * (remembering MAIN), from a VIEW opened that way back to MAIN. Returns the mode the pad is in
+ * afterwards. Where TERRAIN will not open again (the teaching list off a
+ * blocks step), the VIEW is just a VIEW: its BACK goes.
+ */
+export function pressView(): string {
+  // A placing session (store/placeSession.ts) is VIEW to the player: VIEW again ends it and goes on as from VIEW, but
+  // never while something is lined up (CANCEL, or Escape, ends that first).
+  const b = useBuilder.getState()
+  if (b.active && b.quiet) {
+    if (buildHeld()) return currentPadMode()
+    b.exit()
+    if (useBuilder.getState().active) return currentPadMode()
+  }
+  // SCAN is VIEW's visor (PROPOSAL-v2.md 2.2): VIEW again turns it off with VIEW, and a scan under way keeps running.
+  if (currentPadMode() === 'scan') useScan.getState().exit(true)
+  const cur = currentPadMode()
+  if (cur === 'terrain') {
+    const from = useTerrain.getState().from
+    switchMode('view')
+    if (currentPadMode() === 'view') useViewToggle.setState({ fromMain: true, terrainFrom: from })
+    return currentPadMode()
+  }
+  if (cur === 'view' && useViewToggle.getState().fromMain) {
+    if (enterTerrainMode()) backInMain()
+    else if (currentPadMode() === 'view') useViewToggle.setState({ fromMain: false, terrainFrom: null })
+    return currentPadMode()
+  }
+  // A VIEW reached another way (the ring, a saved place): VIEW again is MAIN too, wherever MAIN opens (owner,
+  // 2026-12-03: "pressing VIEW again always returns to MAIN"). Where it will not (the teaching list), nothing changes.
+  if (cur === 'view') {
+    if (enterTerrainMode()) useViewToggle.setState({ fromMain: false, terrainFrom: null })
+    return currentPadMode()
+  }
+  return cur
+}
+
+/** Whether VIEW again goes to MAIN from here: past the tour, or on a tour step that teaches TERRAIN (enterTerrainMode). */
+export function mainReachable(): boolean {
+  return customModesApply() || terrainTaught()
+}
+
+/**
+ * The pad went from `was` to `mode`: straight from MAIN into VIEW (the button
+ * or V) remembers MAIN; back into MAIN by another way (T) keeps TERRAIN's way
+ * back; anything but VIEW or MAIN forgets it.
+ */
+export function notePadMode(was: string | null, mode: string): void {
+  const { fromMain } = useViewToggle.getState()
+  const inView = (m: string | null): boolean => m === 'view' || m === 'scan'
+  if (was === 'terrain' && inView(mode)) { if (!fromMain) rememberMain(); return }
+  if (inView(was) && mode === 'terrain' && fromMain) { backInMain(); return }
+  if (!inView(mode) && mode !== 'terrain' && fromMain) useViewToggle.setState({ fromMain: false, terrainFrom: null })
+}
+
+/**
+ * V and Tab, VIEW's keys (hooks/useKeyboard.ts): in any VIEW, back to MAIN,
+ * as the lit VIEW goes (pressView); from MAIN, into VIEW as any mode's key goes
+ * (padMode hotkeyMode, its guards and all), remembered as opened from MAIN
+ * whether or not the pad is mounted to see it. Elsewhere, the key as it was.
+ */
+export function viewKey(hotkey: (to: ModeId) => boolean): void {
+  const cur = currentPadMode()
+  if (cur === 'view' || cur === 'scan') { pressView(); return }
+  hotkey('view')
+  if (cur === 'terrain' && currentPadMode() === 'view') notePadMode('terrain', 'view')
+}
+
+/**
+ * SCAN, VIEW's visor (owner, 2026-12-03; PROPOSAL-v2.md 2.2): the SCAN button in VIEW and N. In VIEW it turns SCAN on
+ * or off and VIEW stays (useScan `enter` rides the view up, `exit(true)` keeps it). From MAIN, N opens VIEW, remembered
+ * as opened from MAIN so VIEW again goes back, with SCAN on. Elsewhere (the old modes), SCAN as its key always went.
+ * Returns whether SCAN is on afterwards.
+ */
+export function toggleScanVisor(): boolean {
+  const scan = useScan.getState()
+  if (scan.active) { scan.exit(true); return useScan.getState().active }
+  const cur = currentPadMode()
+  if (cur === 'terrain') {
+    if (pressView() !== 'view') return false
+  }
+  useScan.getState().enter()
+  return useScan.getState().active
+}
+
+/**
+ * The old mode keys, answered once a press with where the thing went (owner, 2026-12-03: only MAIN and VIEW;
+ * PROPOSAL-v2.md 6, the drafts there are his to edit): a short toast in the line toasts use, never a mode change. B is
+ * no old key any more: it opens BUILD, the BAG on MAKE (terrain/openBag.ts buildKey; unified BAG plan, PR 6).
+ */
+export const OLD_KEY_ANSWERS: Readonly<Record<string, { label: string; meta: string }>> = {
+  KeyH: { label: 'HOP: HOLD ENTER IN VIEW', meta: 'Or hold HOP HERE. TAB or V opens VIEW.' },
+  KeyY: { label: 'YOU ARE WALKING', meta: 'MAIN walks. TAB or V for VIEW.' },
+}
+
+export function oldKeyAnswer(code: string): void {
+  const a = OLD_KEY_ANSWERS[code]
+  if (a) useToast.getState().show({ label: a.label, meta: a.meta, mark: 'place', ms: BRIEF_TOAST_MS })
+}
+
+/**
+ * Past the tour, where the old HOP would be left standing (a RETURN, the ride's look ended, a goal lined up): VIEW on
+ * the cursor when it is off your avatar, so HOP HERE is ready there, and MAIN when it is on you (owner, 2026-12-03:
+ * only MAIN and VIEW). Nothing while spectating, riding, walking or exploring history, which own the screen, and
+ * nothing on the teaching list, whose HOP is a mode. Returns the pad's mode after, or null when it did nothing.
+ */
+export function viewOrMain(): PadMode | null {
+  if (!customModesApply() || currentPadMode() !== 'hop') return null
+  const cs = useCyberspace.getState()
+  if (cs.spectate !== null || cs.transit !== null || cs.walking || cs.exploreIndex !== null) return null
+  const home = cs.cursor.x === cs.position.x && cs.cursor.y === cs.position.y && cs.cursor.z === cs.position.z && cs.plane === cs.headPlane
+  if (home) enterTerrainMode()
+  else cs.viewAt({ ...cs.cursor }, cs.plane, VIEW_FOCUS_LABEL)
+  return currentPadMode()
+}
+
+/**
+ * The cursor onto `target` for a hop there: past the tour VIEW opens on it (from MAIN as the bottom row's VIEW does),
+ * so holding HOP HERE or Enter hops there; on the teaching list the cursor moves at your head, HOP's way. Returns
+ * whether VIEW holds it.
+ */
+export function lineUpHop(target: Position, plane: Plane): boolean {
+  if (!customModesApply()) return false
+  const mode = currentPadMode()
+  if (mode !== 'terrain' && mode !== 'view' && mode !== 'scan' && mode !== 'hop') return false
+  openViewAt({ ...target }, plane, VIEW_FOCUS_LABEL)
+  return useCyberspace.getState().viewing()
+}
+
+/**
+ * VIEW there, the cursor on it and HOP HERE ready (owner, 2026-12-03: only MAIN and VIEW; a saved chunk, a GOAL or a
+ * place you go to opens VIEW with the cursor set, and holding HOP HERE or Enter hops there). From MAIN, VIEW opens as
+ * the bottom row's VIEW does, so VIEW again comes back. Nothing is signed.
+ */
+export function openViewAt(position: Position, plane: Plane, label: string, scaleExp?: number, how?: ViewHow): void {
+  if (currentPadMode() === 'terrain') pressView()
+  useCyberspace.getState().viewAt(position, plane, label, scaleExp, how)
+}
+
+// The tour's pad (store/useDemo.ts setDemoPadHooks): handed in from here, so useDemo never loads padMode.
+setDemoPadHooks({ mode: currentPadMode, pressView: () => { pressView() } })

@@ -18,7 +18,7 @@ import { localOnly, nextStep, routeFeasible, routeNeedsCloud, type Ceilings, typ
 import { cloudHopsSold } from '../lib/hosaka'
 import { offerVerdict, type OfferVerdict } from '../lib/offer'
 import type { Position } from '../lib/space'
-import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
+import { hopHome, hopPlane, MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
 
 interface OfferState {
   dismissedFor: string | null
@@ -55,17 +55,19 @@ const cursorKeyOf = (c: { x: bigint; y: bigint; z: bigint }, plane: number): str
 /** What the lined-up move needs, or null when this machine can do it. Not a hook: for the keyboard. */
 export function offerNeed(): OfferView | null {
   const s = useCyberspace.getState()
-  // Only a move from your head is anyone's to make; a free view plans nothing.
-  if (!s.atHead()) return null
+  // Only a move from your head or your own VIEW is anyone's to make (hopHome).
+  if (!hopHome(s)) return null
   const cal = useCalibration.getState()
   const machineCeiling = Math.min(MAX_COMPUTE_HEIGHT, cal.hopHeight)
-  const verdict = offerVerdict(s.position, s.cursor, s.plane, {
+  // The plane the hop lands in: in a VIEW of the other plane, that one (hopPlane).
+  const plane = hopPlane(s)
+  const verdict = offerVerdict(s.position, s.cursor, plane, {
     hop: machineCeiling,
     sidestep: cal.sidestepHeight,
     cloudHop: cloudHopsSold(s.cloud.limits),
     cloudSidestep: s.cloud.limits?.max_sidestep_height ?? 0,
   }, s.cloud.limits !== null)
-  return verdict ? { verdict, cursorKey: cursorKeyOf(s.cursor, s.plane), machineCeiling, localFeasible: localFeasibleFor(s.position, s.cursor, machineCeiling, cal.sidestepHeight) } : null
+  return verdict ? { verdict, cursorKey: cursorKeyOf(s.cursor, plane), machineCeiling, localFeasible: localFeasibleFor(s.position, s.cursor, machineCeiling, cal.sidestepHeight) } : null
 }
 
 /**
@@ -75,10 +77,10 @@ export function offerNeed(): OfferView | null {
  * every cursor move (useOfferView).
  */
 export function useOfferNeed(on = true): OfferView | null {
-  const home = useCyberspace((s) => on && s.atHead())
+  const home = useCyberspace((s) => on && hopHome(s))
   const position = useCyberspace((s) => (on ? s.position : null))
   const cursor = useCyberspace((s) => (on ? s.cursor : null))
-  const plane = useCyberspace((s) => (on ? s.plane : 0))
+  const plane = useCyberspace((s) => (on ? hopPlane(s) : 0))
   const limits = useCyberspace((s) => (on ? s.cloud.limits : null))
   const hopCeil = useCalibration((s) => (on ? s.hopHeight : 0))
   const sidestepCeil = useCalibration((s) => (on ? s.sidestepHeight : 0))
@@ -117,10 +119,15 @@ export interface NextActionView {
   cursorKey: string
 }
 
-export function nextActionFor(position: Position, cursor: Position, plane: number, hopCeil: number, sidestepCeil: number, limits: { max_hop_height: number; max_sidestep_height: number; hop_proof_version?: number } | null, offloadFromHeight: number = Infinity): NextActionView | null {
-  if (position.x === cursor.x && position.y === cursor.y && position.z === cursor.z) return null
-  const machineCeiling = Math.min(MAX_COMPUTE_HEIGHT, hopCeil)
+export function nextActionFor(position: Position, cursor: Position, plane: number, hopCeil: number, sidestepCeil: number, limits: { max_hop_height: number; max_sidestep_height: number; hop_proof_version?: number } | null, offloadFromHeight: number = Infinity, headPlane: number = plane): NextActionView | null {
   const cursorKey = cursorKeyOf(cursor, plane)
+  if (position.x === cursor.x && position.y === cursor.y && position.z === cursor.z) {
+    // The cursor on your avatar in the other plane: a plane switch, one hop of height 0 on every axis, whose only work is
+    // the destination's temporal tree (CYBERSPACE_V2 8.7.1; K from the destination's plane bit). Always this machine's.
+    if (plane === headPlane) return null
+    return { action: 'hop', step: { kind: 'hop', from: position, to: { ...cursor }, maxHeight: 0, heights: { x: 0, y: 0, z: 0 }, source: 'local' }, cursorKey }
+  }
+  const machineCeiling = Math.min(MAX_COMPUTE_HEIGHT, hopCeil)
   // Local first, per step (lib/movePlan.ts): the next step is this machine's
   // whenever it has one. HOSAKA enters only at a boundary this machine cannot
   // cross, which is when it is actually needed; a route with such a boundary
@@ -143,23 +150,25 @@ export function nextActionFor(position: Position, cursor: Position, plane: numbe
 /** The next action, read from the stores. Not a hook: for the keyboard. */
 export function nextAction(): NextActionView | null {
   const s = useCyberspace.getState()
-  if (!s.atHead()) return null
+  if (!hopHome(s)) return null
   const cal = useCalibration.getState()
   const from = offloadFrom(s.cloudPrefs.profile, {
     hopCeiling: cal.hopHeight, sidestepCeiling: cal.sidestepHeight,
     cloudHop: cloudHopsSold(s.cloud.limits), provider: s.cloud.provider ?? null,
     signerKind: s.signerKind, cantorMsByHeight: cal.cantorMsByHeight, sha256PerSec: cal.sha256PerSec,
   })
-  return nextActionFor(s.position, s.cursor, s.plane, cal.hopHeight, cal.sidestepHeight, s.cloud.limits, from)
+  return nextActionFor(s.position, s.cursor, hopPlane(s), cal.hopHeight, cal.sidestepHeight, s.cloud.limits, from, s.headPlane)
 }
 
 /** The same, for a component. */
 export function useNextAction(): NextActionView | null {
-  // A move is yours to make only from your head; a free view plans nothing.
-  const home = useCyberspace((s) => s.atHead())
+  // A move is yours to make only from your head or your own VIEW, where HOP goes to the view's cursor (hopHome).
+  const home = useCyberspace((s) => hopHome(s))
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)
-  const plane = useCyberspace((s) => s.plane)
+  // The plane the hop lands in: in a VIEW of the other plane, that one (hopPlane).
+  const plane = useCyberspace(hopPlane)
+  const headPlane = useCyberspace((s) => s.headPlane)
   const limits = useCyberspace((s) => s.cloud.limits)
   const hopCeil = useCalibration((s) => s.hopHeight)
   const sidestepCeil = useCalibration((s) => s.sidestepHeight)
@@ -169,7 +178,7 @@ export function useNextAction(): NextActionView | null {
   const cantorMsByHeight = useCalibration((s) => s.cantorMsByHeight)
   const sha256PerSec = useCalibration((s) => s.sha256PerSec)
   const from = offloadFrom(profile, { hopCeiling: hopCeil, sidestepCeiling: sidestepCeil, cloudHop: cloudHopsSold(limits), provider: provider ?? null, signerKind, cantorMsByHeight, sha256PerSec })
-  return home ? nextActionFor(position, cursor, plane, hopCeil, sidestepCeil, limits, from) : null
+  return home ? nextActionFor(position, cursor, plane, hopCeil, sidestepCeil, limits, from, headPlane) : null
 }
 
 /** What the COMMIT button says for each next action. */
@@ -183,7 +192,8 @@ export const ACTION_LABEL: Record<NextAction, string> = {
 
 /** The offer to show right now, or null. `hidden` is the caller's veto (a menu, a secret). */
 export function useOfferView(hidden: boolean): OfferView | null {
-  const atHead = useCyberspace((s) => s.atHead())
+  // At your head or in your own VIEW, where HOP's OFFLOAD asks for the card too (hopHome).
+  const atHead = useCyberspace((s) => hopHome(s))
   // A route being quoted or funded keeps the card up (its ESTIMATE is what started it);
   // anything running takes the screen.
   const busy = useCyberspace((s) => (s.plan !== null && s.plan.status !== 'funding') || (s.plan === null && s.cloud.status !== 'idle') || s.proof.status === 'computing')
@@ -194,7 +204,7 @@ export function useOfferView(hidden: boolean): OfferView | null {
   // anywhere else (a WALK, about nine times a second) re-renders nothing
   // here. Only this flag follows the cursor; it changes when the cursor
   // arrives at or leaves the asked-for one.
-  const asked = useCyberspace((s) => requestedFor !== null && requestedFor === cursorKeyOf(s.cursor, s.plane))
+  const asked = useCyberspace((s) => requestedFor !== null && requestedFor === cursorKeyOf(s.cursor, hopPlane(s)))
   const need = useOfferNeed(asked)
 
   // The cloud mode is not a veto here: the card appears only when asked for,

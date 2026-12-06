@@ -1,6 +1,7 @@
 import { signerWaiting } from '../lib/authOpen'
 import { hopLanding, yieldTask } from '../lib/hopStage'
-import { laneNow, laneRecord, laneSince } from '../lib/walkLaneStats'
+import { statusMap, statusReader, withStatus, withStatuses } from '../lib/publishMap'
+import { laneNow, laneProofDone, laneSince } from '../lib/walkLaneStats'
 import { flyLanding } from '../lib/viewFly'
 import { chainHolders } from '../lib/chainHolders'
 import { bigintBitLimit, movementCapabilityIssue, rideCapabilityIssue } from '../lib/proofCapability'
@@ -109,7 +110,7 @@ import { eventDbAvailable } from '../lib/eventDb/client'
 import type { ChainRead, ChainSource } from '../lib/eventDb/chainRows'
 import { checkSignatures } from '../lib/sigCheck'
 import { checkedElsewhere, signedHere } from '../lib/verifiedSigs'
-import { isSlim, slimOf, slimmedChain, wantedWhole } from '../lib/slimEvent'
+import { isSlim, slimOf, slimSettled, slimmedChain, wantedWhole } from '../lib/slimEvent'
 import type { RelayAnswer } from '../lib/relayOutcome'
 import { auditCanonical, canonicalHolds, noteCanonicalHolds, setCanonicalWritable } from '../lib/canonicalHeld'
 import {
@@ -121,7 +122,7 @@ import {
   type SelfCheck,
 } from '../lib/chainHold'
 import { findDivergence, foldBranchConflict, relayVersion, type BranchConflict } from '../lib/branchConflict'
-import { idsOf, sortIncoming } from '../lib/chainOrphans'
+import { idsOf, sortIncoming, withoutLosingSpawns } from '../lib/chainOrphans'
 import {
   ACTION_KIND,
   actionLink,
@@ -576,6 +577,14 @@ export interface MovePlan {
   startedAt: number
   /** A WALK step's route (commitToward): a head that moves under it stops the walk instead of computing the step again (headMovedUnder). */
   walk?: true
+  /**
+   * The plane the route lands in, taken at commit time (hopPlane): from your own VIEW, the plane the view showed, which
+   * may be the other one. Every step's proof, HOSAKA's quote and submit, and the signing read it, never the lined-up
+   * `plane`, which changes only when a step lands (review of #1163). Absent on a route from before it: `plane`.
+   */
+  plane?: Plane
+  /** Started from your own VIEW (HOP HERE): P in that VIEW waits for it, as at your head (togglePlane). */
+  view?: true
 }
 
 export interface ChainStats {
@@ -837,6 +846,12 @@ export interface CyberspaceState {
   cursor: Position
   /** Destination of the in-flight proof; null when nothing is computing. */
   pendingTarget: Position | null
+  /**
+   * The plane of `pendingTarget`, set with it wherever it is set: the plane the proof is made for and the hop is
+   * signed in. A hop aimed from a VIEW of the other plane carries that plane here, and the lined-up `plane` follows
+   * only when it lands, so a refused, declined or set-aside move leaves `plane` as it was (review of #1163).
+   */
+  pendingPlane: Plane | null
   /** The route a commit beyond the ceiling is executing; null otherwise. */
   plan: MovePlan | null
   /**
@@ -977,6 +992,13 @@ export interface CyberspaceState {
    * Cleared with the deploy and with BUILD mode, as the STEP is.
    */
   buildExact: boolean
+  /**
+   * Placing in MAIN (store/mainPlace.ts; owner, 2026-12-05: "view mode is for VIEWING"): the gibson MAIN's crosshair
+   * points at, standing in for the build cursor while the cards are up there. In MAIN the cursor is the walker, which
+   * the camera follows, so a placement cannot move it: everything that reads the build cursor reads this first
+   * (lib/buildCursor.ts buildAt). Null whenever nothing is being placed from MAIN.
+   */
+  placeAim: Position | null
   /** Current view quaternion (camera snaps instantly to this). */
   view: Quaternion
   viewHistory: Quaternion[]
@@ -1077,6 +1099,14 @@ export interface CyberspaceState {
    * to `target` whatever the move mode is.
    */
   walkTo: (target: Position, stillAimed: () => boolean) => Promise<void>
+  /**
+   * A PORTAL's hop (store/usePortals.ts; DECK-0003 §3.6): the cursor to
+   * `target` in `plane`, and COMMIT, the whole route whatever the move mode,
+   * as AUTOMATIC runs it. Every check, proof, signature and HOSAKA quote is
+   * COMMIT's own: a portal saves the aiming, never the work. Only at your
+   * head, outside WALK (usePortals leaves WALK first).
+   */
+  hopTo: (target: Position, plane: Plane) => Promise<void>
   /**
    * WALK's next queued step down the lanes (see `lanes`): proved ahead,
    * signed alongside the steps before it, landed in order. 'taken', 'full'
@@ -1924,6 +1954,10 @@ export function adoptMayReadMarks(s: { chainConflict: unknown; held: boolean; ev
   }
   return false
 }
+/** The spawn of the chain in hand, its first event, when it is there (adoptChain's old-spawn filter). */
+function spawnInHand(s: { genesisId: string; events: NostrEvent[] }): NostrEvent | undefined {
+  return s.genesisId && s.events[0]?.id === s.genesisId ? s.events[0] : undefined
+}
 export function setMarkFlusher(fn: (() => void) | null): void { markFlusher = fn }
 function flushPublishMarksNow(): void { markFlusher?.() }
 
@@ -1940,8 +1974,10 @@ function saveChain(events: NostrEvent[], published: Record<string, PublishStatus
   if (foldingStored.has(pubkey)) return
   // The rows hold this chain and cannot be read. Nothing goes over the frozen
   // copy or the rows; what no relay holds is kept until they can.
+  // Read without the shared map's trap on each id (lib/publishMap.ts): this may pass over the whole chain.
+  const status = statusReader(published)
   if (rowsDown.has(pubkey)) {
-    const unsent = events.filter((e) => published[e.id] !== 'ok')
+    const unsent = events.filter((e) => status(e.id) !== 'ok')
     const inHand = new Set(unsent.map((e) => e.id))
     writeTail(pubkey, readTail(pubkey).filter((e) => !inHand.has(e?.id)).concat(unsent))
     return
@@ -1956,15 +1992,15 @@ function saveChain(events: NostrEvent[], published: Record<string, PublishStatus
     // used to leave exactly that (2026-11-30). Unmarked, that load reads the
     // rows anyway, and the relays bring back what did not land.
     const marked = rowsMarked(pubkey)
-    tailOnSave(pubkey, () => events.filter((e) => published[e.id] !== 'ok'))
-    saveRows(pubkey, { events, isPublished: (id) => published[id] === 'ok', nip01Of: (e) => (verifiedSigs.has(sigKey(e)) ? 1 : 0), canonicalHeld: canonicalHolds, held: held ?? heldNow(pubkey), stats: { ...stats }, savedAt, ...(marked ? {} : { onCommitted: () => { if (!rowsMarked(pubkey)) setMarker(pubkey, storedMark(pubkey)); if (events.length >= PERSIST_FROM) askToKeepStorage() } }) })
+    tailOnSave(pubkey, () => events.filter((e) => status(e.id) !== 'ok'))
+    saveRows(pubkey, { events, isPublished: (id) => status(id) === 'ok', nip01Of: (e) => (verifiedSigs.has(sigKey(e)) ? 1 : 0), canonicalHeld: canonicalHolds, held: held ?? heldNow(pubkey), stats: { ...stats }, savedAt, ...(marked ? {} : { onCommitted: () => { if (!rowsMarked(pubkey)) setMarker(pubkey, storedMark(pubkey)); if (events.length >= PERSIST_FROM) askToKeepStorage() } }) })
     markForOldTabs(pubkey, events)
     return
   }
   const data: PersistedChain = {
     version: 2,
     events,
-    published: events.map((e) => e.id).filter((id) => published[id] === 'ok'),
+    published: events.map((e) => e.id).filter((id) => status(id) === 'ok'),
     stats,
     ...((held ?? heldNow(pubkey)) ? { held: true } : {}),
     savedAt,
@@ -2847,6 +2883,19 @@ export function busyLabel(proof: { progress: number; message: string | null }): 
   if (proof.message === CHECKING_RELAYS_MESSAGE || proof.message === HEAD_RETRYING_MESSAGE) return 'RELAYS'
   return `${Math.round(proof.progress * 100)}%`
 }
+/**
+ * A WALK step's proof running this long shows how far it has got, on the
+ * WALK button (hud/TouchControls.tsx walkBusyLabel). Most steps prove in 10
+ * to 30 ms and say nothing, or the button would flicker at every step. A step
+ * across a tall grid line is a tall hop: on the owner's phone at block 101
+ * one crossed a 2^17 line and took 16 s, with nothing on screen to say why
+ * the walk had stopped (?diag=1, 2026-12-06).
+ */
+export const WALK_LONG_STEP_MS = 1000
+/** The WALK button's words while a long step proves, as HOP's button says them while a hop proves; null otherwise. */
+export function walkBusyLabel(proof: { status: ProofStatus; progress: number; elapsedMs: number; message: string | null }): string | null {
+  return proof.status === 'computing' && proof.elapsedMs >= WALK_LONG_STEP_MS ? busyLabel(proof) : null
+}
 /** A worker could not run on a tab an update has left behind: its file may be gone from the server. */
 export const NEW_VERSION_RELOAD_MESSAGE = 'A new version of ONOSENDAI is out. RELOAD to move again.'
 /** Said when the relays still could not confirm it, and the move is refused. */
@@ -3044,8 +3093,7 @@ function takeInStored(pubkey: string, stored: { events: NostrEvent[]; published:
   try { foldNow(extra) } finally { foldingStored.delete(pubkey) }
   const now = useCyberspace.getState()
   const queued = extra.filter((e) => !onRelays.has(e.id) && now.published[e.id] === 'ok')
-  const published = queued.length === 0 ? now.published : { ...now.published }
-  for (const e of queued) published[e.id] = 'queued'
+  const published = queued.length === 0 ? now.published : withStatuses(now.published, queued.map((e) => [e.id, 'queued'] as const))
   // What no relay has goes back to 'queued' here: the kept unsent list must be read again (lib/unsent.ts).
   forgetUnsent()
   if (queued.length > 0) useCyberspace.setState({ published })
@@ -3433,7 +3481,8 @@ export function newestOnRelays(events: NostrEvent[], published: Record<string, P
  */
 export function newestEventOnRelays(events: NostrEvent[], published: Record<string, PublishStatus>): NostrEvent | undefined {
   let newest: NostrEvent | undefined
-  for (const e of events) if (published[e.id] === 'ok' && (newest === undefined || e.created_at > newest.created_at)) newest = e
+  const status = statusReader(published)
+  for (const e of events) if ((newest === undefined || e.created_at > newest.created_at) && status(e.id) === 'ok') newest = e
   return newest
 }
 
@@ -4069,8 +4118,8 @@ function putInHand(pubkey: string, fromDb: LoadedChain, have: Set<string>): void
   const inHand = new Map(s.events.map((e) => [e.id, e]))
   const d = derive(fromDb)
   // Acknowledged here since the load stays acknowledged.
-  const published = { ...d.published }
-  for (const id of Object.keys(published)) if (s.published[id] === 'ok') published[id] = 'ok'
+  const okHere = statusReader(s.published)
+  const published = withStatuses(d.published, Object.keys(d.published).filter((id) => okHere(id) === 'ok').map((id) => [id, 'ok'] as const))
   // A hold is only ever lifted on a chain, never put back, so on the same
   // chain the one in hand decides; a hold the self-check already lifted
   // (the relays answered "none" after the record was written) stays lifted.
@@ -4478,12 +4527,12 @@ function derive(saved: PersistedChain): {
   const actions = parsedChain(saved.events)
   const head = actions[actions.length - 1]
   const { position, plane, positionHistory } = standingOf(actions)
-  const published: Record<string, PublishStatus> = {}
   // A Set: an array's includes for each event was a pass over the list per
   // event, 400 million comparisons on a 20,000-move chain, 4.3 s of every load
   // and every catch-up's adoption with nothing drawn (2026-11-30, profiled).
+  // A shared map (lib/publishMap.ts), so each move after this changes one entry, not a copy of all.
   const ok = new Set(saved.published)
-  for (const e of saved.events) published[e.id] = ok.has(e.id) ? 'ok' : 'queued'
+  const published: Record<string, PublishStatus> = statusMap(saved.events.map((e) => [e.id, ok.has(e.id) ? 'ok' : 'queued'] as const))
   return {
     events: saved.events,
     genesisId: actions[0].id,
@@ -4882,7 +4931,7 @@ async function signGameEvent(
   }
   // The chain may have moved on while a remote signer thought about it.
   if (get().prevEventId !== prevEventId || get().identity.pubkey !== before.identity.pubkey) return { refused: GAME_MOVED_MESSAGE }
-  const published: Record<string, PublishStatus> = { ...get().published, [event.id]: 'queued' }
+  const published: Record<string, PublishStatus> = withStatus(get().published, event.id, 'queued')
   const nextEvents = [...get().events, event]
   set({
     events: nextEvents,
@@ -5187,8 +5236,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
    * them up, and either ask for PAY or fund straight away within the budget.
    */
   const quoteRoute = async (id: number): Promise<void> => {
-    const { position, plane, cloudPrefs, plan } = get()
+    const { position, cloudPrefs, plan } = get()
     if (!plan) return
+    // The route's own plane (MovePlan.plane), not the lined-up one.
+    const plane = plan.plane ?? get().plane
     set({
       cloud: { ...get().cloud, status: 'quoting', quote: null, invoice: null, invoiceOpen: false, job: null, progress: null, message: 'Asking HOSAKA for a quote.', startedAt: Date.now() },
     })
@@ -5385,7 +5436,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
    * job the first attempt made rather than buying a second.
    */
   const startCloudStep = async (step: PlanStep, id: number): Promise<void> => {
-    const { plane, prevEventId, identity, cloudPrefs } = get()
+    const { prevEventId, identity, cloudPrefs } = get()
+    // The route's own plane (MovePlan.plane), not the lined-up one.
+    const plane = get().plan?.plane ?? get().plane
     const issue = movementCapabilityIssue(step.kind, step.from, step.to, plane, 'cloud')
     if (issue) { routeFail(issue); return }
     // The record this step writes would replace a kept one, which is paid
@@ -5409,6 +5462,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const client = cloudClient(cloudPrefs.apiUrl)
     set({
       pendingTarget: step.to,
+      pendingPlane: plane,
       proof: { ...IDLE_PROOF, status: 'computing', mode: step.kind, source: 'cloud' },
       cloud: {
         ...get().cloud,
@@ -6097,7 +6151,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
    * share every check below; WALK differs only in what it aims at, what
    * counts as still aimed, and that it never asks HOSAKA for a quote.
    */
-  const commitToward = async (walk: { target: Position; stillAimed: () => boolean } | null): Promise<void> => {
+  const commitToward = async (walk: { target: Position; stillAimed: () => boolean } | null, whole = false): Promise<void> => {
     // Is a newer deploy requiring newer chain rules (lib/versionGate.ts)?
     // Asked now, alongside the head checks below, and waited for
     // before any proof is computed or any HOSAKA sats are spent; whyNoMove
@@ -6105,8 +6159,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const versionLook = lookBeforeMove()
     // One proof at a time. X cancels a commit you regret.
     if (get().proof.status === 'computing') return
-    // Looking at history: nothing here is a place you can move from.
-    if (!get().atHead()) return
+    // Looking at history: nothing here is a place you can move from. Your own VIEW is (hopHome): a hop from it goes to
+    // the view's cursor and VIEW stays (owner, 2026-12-03).
+    if (!hopHome(get())) return
 
     // A held chain that met a chain on the relays waits for its answer: a
     // move now would only lengthen one side of a choice not yet made.
@@ -6140,11 +6195,13 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // then is out at the last step queued; it stays aimed while the walk
     // still has it next.
     const aimedCursor = { ...(walk ? walk.target : get().cursor) }
-    const aimedPlane = get().plane
+    // The plane too: from your own VIEW, the plane the view shows, which may be the other one (hopPlane). A VIEW turned
+    // back while the commit waits is an aim changed, as a moved cursor is.
+    const aimedPlane = hopPlane(get())
     const lostAim = (): boolean => {
       const now = get()
-      if (now.atHead() && (walk ? walk.stillAimed() : samePosition(now.cursor, aimedCursor)) && now.plane === aimedPlane) return false
-      set({ pendingTarget: null, proof: { ...IDLE_PROOF, status: 'infeasible', message: now.atHead() ? AIM_CHANGED_MESSAGE : LEFT_HEAD_MESSAGE } })
+      if (hopHome(now) && (walk ? walk.stillAimed() : samePosition(now.cursor, aimedCursor)) && hopPlane(now) === aimedPlane) return false
+      set({ pendingTarget: null, proof: { ...IDLE_PROOF, status: 'infeasible', message: hopHome(now) ? AIM_CHANGED_MESSAGE : LEFT_HEAD_MESSAGE } })
       return true
     }
 
@@ -6214,11 +6271,16 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // | unknown, or no answer in time | sign the spawn, and HOLD the chain on this device |
     if (get().events.length === 0) {
       // Nothing lined up is no reason to sign a spawn.
-      if (samePosition(get().position, aimedCursor) && get().plane === get().headPlane) return
+      if (samePosition(get().position, aimedCursor) && aimedPlane === get().headPlane) return
       if (!(await signFirstSpawn(lostAim))) return
     }
 
-    const { position, plane, headPlane, prevEventId, proof } = get()
+    // The hop lands in the plane it was aimed in. From a VIEW of the other plane that is the plane the view shows: it
+    // goes with the request (pendingPlane, the route's plane), never into the lined-up `plane`, which follows only when
+    // the hop lands, so a move refused, declined or set aside leaves MAIN as it was (review of #1163).
+    const plane = aimedPlane
+    const fromView = !get().atHead()
+    const { position, headPlane, prevEventId, proof } = get()
     const cursor = aimedCursor
     if (proof.status === 'computing') return
     // Nothing lined up: same cell, same plane.
@@ -6256,6 +6318,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       if (walk) walkHopId = id
       set({
         pendingTarget: to,
+        pendingPlane: plane,
         plan: null,
         proof: { ...IDLE_PROOF, status: 'computing', mode: 'hop' },
       })
@@ -6305,7 +6368,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // declined signature or a step that fails. A long walk is dozens of
     // identical presses otherwise, which is what this is for.
     // A WALK step is one press, so its route is the whole of it.
-    const target = walk || get().moveMode === 'auto' ? { ...cursor } : { ...step.to }
+    const target = walk || whole || get().moveMode === 'auto' ? { ...cursor } : { ...step.to }
     const one = planSummary(position, target, ceilings)
     const funded = one.cloudSteps === 0
     // WALK never pays on its own: a step HOSAKA would have to sell stops the
@@ -6332,6 +6395,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         awaiting: null,
         startedAt: Date.now(),
         ...(walk ? { walk: true as const } : {}),
+        plane,
+        ...(fromView ? { view: true as const } : {}),
       },
     })
     if (funded) startPlanStep()
@@ -6394,7 +6459,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const now = get()
     const stats: ChainStats = { ...now.chain, hops: now.chain.hops + 1, totalOps: now.chain.totalOps + msg.totalOps, totalMs: now.chain.totalMs + msg.elapsedMs }
     const nextEvents = [...now.events, event]
-    const nextPublished = { ...now.published, [event.id]: 'queued' as const }
+    const nextPublished = withStatus(now.published, event.id, 'queued')
     set({
       position: lane.to,
       headPlane: plane,
@@ -6434,17 +6499,25 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
    * folded first, and a head that is not the one the lane was proved from, a
    * game, or a chain choice stops the walk (`fail`) with nothing landed.
    */
-  const landLanes = (fail = true): void => {
+  const landLanes = (fail = true, spread = false): void => {
+    let landed = false
     while (lanes.list.length > 0 && lanes.list[0].state === 'signed') {
       if (!lanesAlive()) return
       const lane = lanes.list[0]
       if (lane.event) {
+        // One step per task when spread: signatures that come back together
+        // (a remote signer answering several at once, or the front one
+        // answering last) land one after another with the thread given back
+        // between, so the chain counts up 1, 2, 3 across frames instead of
+        // jumping by several inside one long frame (owner, 2026-12-03).
+        if (spread && landed) { landSoon(); return }
         foldDeferred()
         const refusal = laneRefusal() ?? (get().prevEventId !== lane.prevId ? headMovedWords(get().events, 'Re-aim from where you are now.') : null)
         if (refusal) { if (fail) failLanes(refusal, false); return }
         const epoch = lanes.epoch
         laneSince('wait', lane.provedAt)
         landLane(lane)
+        landed = true
         // The landing's own store change can stop the walk (its subscribers run inside set).
         if (epoch !== lanes.epoch) return
       }
@@ -6452,6 +6525,18 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       if (lanes.list.length === 0 && get().proof.status === 'computing') set({ pendingTarget: null, proof: lanes.lastDone ? doneProof(lanes.lastDone) : IDLE_PROOF })
       laneHooks?.landed()
     }
+  }
+
+  /** The rest of the signed lanes at the front, in a task of their own (landLanes spread). */
+  let landing: number | null = null
+  const landSoon = (): void => {
+    if (landing === lanes.epoch) return
+    const epoch = lanes.epoch
+    landing = epoch
+    void yieldTask('land').then(() => {
+      if (landing === epoch) landing = null
+      if (epoch === lanes.epoch) landLanes(true, true)
+    })
   }
 
   /** Ask the signer for the proved lanes, front first, up to WALK_SIGNS_OUT at once. */
@@ -6521,7 +6606,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       if (failed.length > 0) { failLanes(`${LOCAL_CHECK_FAILED_MESSAGE} (${failed.join(', ')})`); return }
       lane.event = event
       lane.state = 'signed'
-      landLanes()
+      landLanes(true, true)
     } finally {
       if (epoch === lanes.epoch) {
         lanes.signsOut--
@@ -6575,7 +6660,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       lane.createdAt = lane.prevCreatedAt
       lane.state = 'signed'
       lanes.proving = false
-      landLanes()
+      landLanes(true, true)
       void proveNext()
       return
     }
@@ -6584,7 +6669,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     lane.proofId = id
     lane.state = 'proving'
     lane.askedAt = laneNow()
-    set({ pendingTarget: { ...lane.to } })
+    set({ pendingTarget: { ...lane.to }, pendingPlane: lanes.plane })
     postProof({ id, mode: 'hop', from: lane.from, to: lane.to, plane: lanes.plane, prevEventId: lane.prevId!, maxComputeHeight: Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight()) })
   }
 
@@ -6603,8 +6688,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const settled = Promise.resolve()
     if (!lanesAlive()) return settled
     laneSince('proof', lane.askedAt)
-    if (msg.type === 'done' && lane.askedAt !== 0) laneRecord('proof:worker', msg.elapsedMs)
+    if (msg.type === 'done') laneProofDone(msg, lane.askedAt)
     lanes.proving = false
+    // A long step's bar (applyProofMessage) is done with: the WALK button says WALK again, and the next step starts from nothing.
+    if (get().proof.elapsedMs !== 0) set({ proof: { ...get().proof, progress: 0, elapsedMs: 0 } })
     // A walk never pays: a HOSAKA result is never a lane's to sign.
     if (msg.type === 'done' && msg.source === 'cloud') { failLanes(WALK_NEEDS_HOSAKA_MESSAGE, false); return settled }
     if (msg.type === 'error') {
@@ -6708,6 +6795,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   targets: {},
   cursor: initial.position,
   pendingTarget: null,
+  pendingPlane: null,
   plan: null,
   spentMsats: loadSpent(initial.genesisId),
   respawns: loadRespawns(pubkeyHex),
@@ -6715,6 +6803,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   buildStep: null,
   buildSettle: null,
   buildExact: false,
+  placeAim: null,
   // Facing the black sun, the section 11.3 canonical orientation, the same
   // one the SUN button restores. The spec's left/right/above/below language
   // is defined against it, so it is what a first look should agree with; the
@@ -6809,6 +6898,14 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
 
   walkTo: (target, stillAimed) => commitToward({ target, stillAimed }),
 
+  hopTo: async (target, plane) => {
+    if (get().walking || !get().atHead() || get().spectate !== null) return
+    if (get().plane !== plane) get().setPlane(plane)
+    if (get().plane !== plane) return
+    set({ cursor: { ...target } })
+    await commitToward(null, true)
+  },
+
   walkLane: (target) => walkLane(target),
 
   walking: false,
@@ -6870,7 +6967,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       set({
         plan: { ...plan, status: 'running', message: null, awaiting: null },
         pendingTarget: plan.step.to,
-        // A kept cloud proof goes in its job's plane (finishProof signs it there either way).
+        // A kept cloud proof goes in its job's plane (finishProof signs it there either way); a local one in the route's.
+        pendingPlane: msg.type === 'done' && msg.move ? coordToXyz(hexToCoord(msg.move.toHex)).plane : plan.plane ?? get().plane,
         ...(msg.type === 'done' && msg.move ? { plane: coordToXyz(hexToCoord(msg.move.toHex)).plane } : {}),
       })
       void get().finishProof(msg).then(() => {
@@ -7002,7 +7100,13 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       return
     }
     // Held (a move on its way in the plane on screen): it says why, briefly, rather than doing nothing.
-    const held = s.focus?.drive ? (s.proof.status === 'computing' ? PLANE_WAITS_MOVE : null) : s.atHead() ? planeSwitchHold(s) : null
+    // Your own VIEW: a proof computing holds it, as in any driven view, and so does a route HOP HERE started from this
+    // VIEW (MovePlan.view) while its signature is asked or HOSAKA has its job, as your head's routes hold your head: the
+    // plane on screen is the plane it lands in. A route from your head does not: it carries its own plane
+    // (MovePlan.plane, pendingPlane), so turning the view changes nothing it signs.
+    const held = s.atHead() ? planeSwitchHold(s)
+      : s.focus?.drive ? (s.proof.status === 'computing' ? PLANE_WAITS_MOVE : hopHome(s) && s.plan?.view ? planeSwitchHold(s) : null)
+      : null
     if (held) {
       // Never over a toast that waits for a tap, and once per press, not per key repeat.
       if (!opts?.quiet && !useToast.getState().toast?.sticky) useToast.getState().show({ label: 'PLANE', meta: held, mark: 'place', ms: BRIEF_TOAST_MS })
@@ -7020,6 +7124,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (lane) { await lane; return }
 
     if (msg.type === 'progress') {
+      // A WALK step's proof says nothing until it runs long (WALK_LONG_STEP_MS):
+      // one store update per step, re-rendering the pad, for a bar nobody sees.
+      if (msg.elapsedMs < WALK_LONG_STEP_MS && lanes.list.some((l) => l.proofId === msg.id && l.state === 'proving')) return
       set({
         proof: { ...get().proof, status: 'computing', progress: msg.fraction, elapsedMs: msg.elapsedMs },
       })
@@ -7089,7 +7196,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // A cloud proof is for its job's move, in the job's plane, whatever plane
     // is lined up now (a reload, or a flip between a declined signature and
     // RESUME, leaves the head's): it is signed there (review of #539).
-    const plane: Plane = msg.move ? coordToXyz(hexToCoord(msg.move.toHex)).plane : get().plane
+    // A local proof is for its request's plane (pendingPlane, set with pendingTarget), which a hop aimed from a VIEW
+    // of the other plane carries; `plane` only for a request from before it.
+    const plane: Plane = msg.move ? coordToXyz(hexToCoord(msg.move.toHex)).plane : get().pendingPlane ?? get().plane
     // A proof is for one move, from here to its pending target. With none
     // (a cut or a cancel cleared it), nothing says where this proof goes, and
     // signing it at the current position would name a C its proof was never
@@ -7207,7 +7316,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       totalMs: now.chain.totalMs + (msg.source === 'cloud' ? 0 : msg.elapsedMs),
     }
     const nextEvents = [...now.events, event]
-    const nextPublished = { ...now.published, [event.id]: 'queued' as const }
+    const nextPublished = withStatus(now.published, event.id, 'queued')
 
     const following = now.atHead()
     // What can wait for the avatar's glide (discovery's scan, the tutorial's
@@ -7219,8 +7328,11 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       position: newPosition,
       headPlane: plane,
       // The plane lined up goes with the plane landed in: a HOSAKA proof lands
-      // in its job's plane, which the chip (the plane lined up) has to read.
-      ...(following ? { anchor: newPosition, anchorPlane: plane, plane } : {}),
+      // in its job's plane, which the chip (the plane lined up) has to read,
+      // and a hop from your own VIEW in the plane the view showed, which MAIN
+      // then opens in. Only a landing moves it (review of #1163).
+      plane,
+      ...(following ? { anchor: newPosition, anchorPlane: plane } : {}),
       pendingTarget: null,
       proof: {
         status: 'done',
@@ -7862,7 +7974,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // The chain may have advanced while a remote signer thought about it.
     if (get().identity.pubkey !== pubkey) return null
     if (get().prevEventId !== prevEventId) return headMovedWords(get().events, 'Board again from where you are now.')
-    const published: Record<string, PublishStatus> = { ...get().published, [event.id]: 'queued' }
+    const published: Record<string, PublishStatus> = withStatus(get().published, event.id, 'queued')
     const nextEvents = [...get().events, event]
     set({
       events: nextEvents,
@@ -7970,7 +8082,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (get().prevEventId !== prevEventId) return
     const dest = coordToXyz(hexToCoord(ride.toCoordHex))
     const newPosition: Position = { x: dest.x, y: dest.y, z: dest.z }
-    const published: Record<string, PublishStatus> = { ...get().published, [event.id]: 'queued' }
+    const published: Record<string, PublishStatus> = withStatus(get().published, event.id, 'queued')
     const nextEvents = [...get().events, event]
     const chain: ChainStats = { ...get().chain, ...rideStatsOf(buildChain(nextEvents)) }
     set({
@@ -8027,7 +8139,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // back a move already in hand (every step's own echo) decides nothing with
     // them, and writing them there would put the publish window back inside
     // that relay's message.
-    if (adoptMayReadMarks(get(), incoming)) flushPublishMarksNow()
+    // Not the old spawns every relay-asked head look carries (withoutLosingSpawns
+    // below): never in hand, each made this look through the whole chain and
+    // write the marks inside that relay's message, for an answer that changes nothing.
+    if (adoptMayReadMarks(get(), withoutLosingSpawns(incoming, spawnInHand(get())))) flushPublishMarksNow()
     const cur = get()
     const me = cur.identity.pubkey
     let mine = incoming.filter((e) => e.pubkey === me)
@@ -8062,6 +8177,16 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       const conflict = foldBranchConflict(cur.chainConflict, mine, cur.events, cur.published, Date.now())
       if (conflict && conflict !== cur.chainConflict) set({ chainConflict: conflict })
       return
+    }
+    // A spawn older than the chain in hand's own cannot change it (newest
+    // spawn wins), and every head look asked of the relays brings back every
+    // spawn this identity ever signed: taken out here, an answer of moves
+    // already in hand ends at the early return below instead of building the
+    // whole chain (lib/chainOrphans.ts withoutLosingSpawns).
+    const spawn = spawnInHand(cur)
+    if (spawn) {
+      mine = withoutLosingSpawns(mine, spawn)
+      if (mine.length === 0) return
     }
     // A local commit owns the head while it computes; a relay echo must not
     // race it. What arrives is held back, not dropped (foldDeferred). But a
@@ -8271,6 +8396,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       label: (t.name ?? `${t.npub.slice(0, 12)}…${t.npub.slice(-4)}`).toUpperCase(),
       color: targetColor(t.pubkey),
       at: t.position,
+      person: true,
     })),
 
   signEvent: (template, patienceMs, late) => signEvent(template, patienceMs, undefined, late),
@@ -9054,6 +9180,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // The job's plane, with its destination: a plane-change job resumed
       // after a reload must sign C in the plane it was bought for.
       plane: record.plane,
+      pendingPlane: record.plane,
       proof: { ...IDLE_PROOF, status: 'computing', mode: moveAction(record.action), source: 'cloud' },
       cloud: {
         ...get().cloud,
@@ -9112,7 +9239,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (!(id in published)) return
     // Never back from 'ok', as setPublishStatuses: a relay's echo or another send may have marked it first, and the backlog (lib/unsent.ts) counts on an 'ok' staying so.
     if (published[id] === 'ok' && status !== 'ok') return
-    const next = { ...published, [id]: status }
+    const next = withStatus(published, id, status)
     set({ published: next, publishError: status === 'failed' ? reason ?? 'relay refused' : null })
     if (status === 'ok') saveChain(events, next, chain)
   },
@@ -9122,8 +9249,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // Never back from 'ok' (a relay's own echo may have marked it first), and only ids still in the chain.
     const known = updates.filter(([id, status]) => id in published && !(published[id] === 'ok' && status !== 'ok'))
     if (known.length === 0) return
-    const next = { ...published }
-    for (const [id, status] of known) next[id] = status
+    const next = withStatuses(published, known)
     // A send or a take clears an earlier failure's words, as one status at a time did.
     set({ published: next, ...(known.some(([, status]) => status !== 'failed') ? { publishError: null } : {}) })
     // Saved at once, as one status was: a commit that later loses must know these went out (lib/chainStore.ts run).
@@ -9329,7 +9455,7 @@ function unCompactSoon(pubkey: string): void {
   const away = (typeof document !== 'undefined' && document.visibilityState === 'hidden') || (typeof navigator !== 'undefined' && navigator.onLine === false)
   if (away) return
   const now = Date.now()
-  const compact = useCyberspace.getState().events.filter((e) => isSlim(e))
+  const compact = compactOf(useCyberspace.getState().events)
   if (compact.length === 0) return
   if (now >= unCompactAt) {
     const due = compact.filter((e) => !((unfound.get(e.id)?.at ?? 0) > now)).slice(0, UNCOMPACT_BATCH).map((e) => e.id)
@@ -9343,6 +9469,25 @@ function unCompactSoon(pubkey: string): void {
   for (const e of compact) { const at = unfound.get(e.id)?.at ?? now; if (at < soonest) soonest = at }
   const next = Math.max(unCompactAt, soonest)
   unCompactTimer = setTimeout(() => { unCompactTimer = null; dietSoon() }, Math.max(1_000, next - now))
+}
+
+/**
+ * The compact actions of `events`, in order. Kept between passes: a chain that
+ * only grew is looked at from where the last pass stopped, not every action
+ * again every couple of seconds of a walk (owner's frame drops, 2026-12-03).
+ * A changed action is a new object, so a chain that is not the last one plus
+ * new actions at the end is looked at whole.
+ */
+let compactKept: { events: readonly NostrEvent[]; compact: NostrEvent[] } | null = null
+function compactOf(events: readonly NostrEvent[]): NostrEvent[] {
+  const k = compactKept
+  if (k && k.events === events) return k.compact
+  let grown = !!k && events.length >= k.events.length
+  for (let i = 0; grown && i < k!.events.length; i++) if (events[i] !== k!.events[i]) grown = false
+  const compact = grown ? k!.compact.slice() : []
+  for (let i = grown ? k!.events.length : 0; i < events.length; i++) if (isSlim(events[i])) compact.push(events[i])
+  compactKept = { events, compact }
+  return compact
 }
 
 /** Compact actions the relays did not have when asked for whole, and when each is asked again (repairCompact). */
@@ -9415,26 +9560,32 @@ async function dietOnce(): Promise<void> {
   if (dietWaits(pubkey, s)) { dietSoon(); return }
   // Due: a relay took it, nothing here may still send it, this page checked
   // it, and the canonical relay is known to hold it (lib/canonicalHeld.ts).
-  const sent = (id: string): boolean => s.published[id] === 'ok' && !wantedWhole(id)
+  const status = statusReader(s.published)
+  const sent = (id: string): boolean => status(id) === 'ok' && !wantedWhole(id)
   const checked = (e: NostrEvent): boolean => verifiedSigs.has(sigKey(e))
   const { events, ids } = slimmedChain(s.events, (id) => sent(id) && canonicalHolds(id), checked, FULL_TAIL)
   // Due but for the canonical relay's word: asked by COUNT, and the diet comes back for what it holds.
   const unproven: string[] = []
   for (let i = 0; i < s.events.length - FULL_TAIL && unproven.length < AUDIT_MAX; i++) {
     const e = s.events[i]
-    if (sent(e.id) && !canonicalHolds(e.id) && checked(e) && slimOf(e) !== e) unproven.push(e.id)
+    if (!slimSettled(e) && sent(e.id) && !canonicalHolds(e.id) && checked(e) && slimOf(e) !== e) unproven.push(e.id)
   }
   if (unproven.length >= (dieted.has(pubkey) ? DIET_BATCH : 1)) void auditCanonical(pubkey, unproven).then((n) => { if (n > 0) dietSoon() })
   if (ids.length === 0 || (ids.length < DIET_BATCH && dieted.has(pubkey))) return
   dieted.add(pubkey)
   // The chain's parse, as it was, with the openings it no longer holds let go:
   // the rules read every slim action as they read it whole (slimEvent.ts).
+  // Only the actions this pass slimmed (`ids`): one already slim was parsed, and is covered, as it is. Asking isSlim of
+  // every action instead hashed the whole chain on each pass that slimmed anything, about 31,000 hashes for the
+  // owner's chain: the 1,023 ms diet task at load in his diag of 2026-12-04 (a session's newest moves still whole).
+  const fresh = new Set(ids)
+  const slimNow = events.filter((e) => fresh.has(e.id))
   if (actionsFor && actionsFor.events === s.events) {
     const slimMp = new Map<string, string | undefined>()
-    for (const e of events) if (isSlim(e)) slimMp.set(e.id, e.tags.find((t) => t[0] === 'mp')?.[1])
+    for (const e of slimNow) slimMp.set(e.id, e.tags.find((t) => t[0] === 'mp')?.[1])
     builtAlready.set(events, actionsFor.actions.map((a) => ('mp' in a && slimMp.has(a.id) ? { ...a, mp: slimMp.get(a.id) } : a)))
   }
-  if (coveredFor === pubkey) for (const e of events) if (coveredByRows.has(e.id) && isSlim(e)) coveredByRows.set(e.id, e)
+  if (coveredFor === pubkey) for (const e of slimNow) if (coveredByRows.has(e.id)) coveredByRows.set(e.id, e)
   useCyberspace.setState({ events })
   void slimRows(pubkey, ids)
 }
@@ -9496,6 +9647,37 @@ onV1HopList(() => {
 /** The spawn coordinate of this identity: where every chain of its starts. */
 export { SPAWN }
 
+/**
+ * Where a hop can be made from: your head, or your own VIEW (owner, 2026-12-03: "Hop mode shouldn't be a separate mode.
+ * It should just be the current view mode, but there's a commit button to travel to where that view cursor is"). A VIEW
+ * counts when it is a free view of your own chain's present (VIEW mode's focus, driven, not history, not someone
+ * else's, not mid-ride). It counts in either plane: a VIEW turned to the other plane hops there (hopPlane), because
+ * plane changes are valid hops (CYBERSPACE_V2 8.7.1 step 2; owner, 2026-12-06: "how would we ever switch planes if we
+ * cant hop between them?").
+ */
+export function hopHome(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit'>): boolean {
+  if (s.atHead()) return true
+  return s.focus?.view === true && s.focus.drive === true && s.exploreIndex === null && s.spectate === null && s.transit === null
+}
+
+/**
+ * The plane the next hop lands in. At your head, the plane lined up (`plane`, which the scene shows there). In your own
+ * VIEW, the plane the view shows (`anchorPlane`): P there turns only the view, and HOP HERE goes to the view's cursor
+ * in the plane on screen, so a view of the other plane lines up a cross-plane hop, priced and proved for that plane
+ * (its K comes from the destination's plane bit, CYBERSPACE_V2 5.2). The commit lines it up as `plane` when it goes.
+ */
+export function hopPlane(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit' | 'anchorPlane' | 'plane'>): Plane {
+  return !s.atHead() && hopHome(s) ? s.anchorPlane : s.plane
+}
+
+/**
+ * A hop is lined up: the cursor is off your avatar, or on it in the other plane (the same X, Y and Z in the other plane
+ * is a plane switch, a hop in its own right).
+ */
+export function hopLinedUp(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit' | 'anchorPlane' | 'plane' | 'headPlane' | 'cursor' | 'position'>): boolean {
+  return !samePosition(s.cursor, s.position) || hopPlane(s) !== s.headPlane
+}
+
 /** Positions are equal when all three axes match. */
 export function samePosition(a: Position, b: Position): boolean {
   return a.x === b.x && a.y === b.y && a.z === b.z
@@ -9531,7 +9713,9 @@ function startPlanStep(): void {
     stepReplanner?.(plan.walk === true, ROUTE_MOVED_MESSAGE)
     return
   }
-  const issue = movementCapabilityIssue(plan.step.kind, plan.step.from, plan.step.to, s.plane, plan.step.source === 'cloud' ? 'cloud' : 'local')
+  // The route's own plane (MovePlan.plane), not the lined-up one.
+  const plane = plan.plane ?? s.plane
+  const issue = movementCapabilityIssue(plan.step.kind, plan.step.from, plan.step.to, plane, plan.step.source === 'cloud' ? 'cloud' : 'local')
   if (issue) {
     useCyberspace.setState({
       plan: { ...plan, status: 'failed', message: issue, awaiting: null },
@@ -9547,6 +9731,7 @@ function startPlanStep(): void {
   }
   useCyberspace.setState({
     pendingTarget: plan.step.to,
+    pendingPlane: plane,
     proof: { ...IDLE_PROOF, status: 'computing', mode: plan.step.kind, source: 'local' },
   })
   postProof({
@@ -9554,7 +9739,7 @@ function startPlanStep(): void {
     mode: plan.step.kind,
     from: plan.step.from,
     to: plan.step.to,
-    plane: s.plane,
+    plane,
     prevEventId: s.prevEventId,
     maxComputeHeight: plan.ceilings.hop,
   })

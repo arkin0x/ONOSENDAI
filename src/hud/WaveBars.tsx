@@ -19,7 +19,7 @@ import { useRef, type KeyboardEvent, type PointerEvent } from 'react'
 import type { AudioItem } from '../lib/audioItem'
 import { clockWords, hashWave, playedBars, scrubFraction, shrinkPeaks, THUMB_BARS, WAVE_BARS } from '../lib/waveform'
 import { useWaveforms } from '../store/useWaveforms'
-import { Chamfer, THUMB_PX } from './ui/Chamfer'
+import { Chamfer, THUMB_PX, type ChamferHandle } from './ui/Chamfer'
 
 /** A file's shape as far as it is known: its own peaks, or the stand-in, and its length (0 unknown). */
 export function useWave(audio: Pick<AudioItem, 'hash'>, bars: number = WAVE_BARS): { peaks: number[]; real: boolean; duration: number } {
@@ -99,10 +99,10 @@ export function WaveScrubber({ peaks, real, time, duration, onSeek, label }: {
 }
 
 /** A sound's waveform as a row's picture. */
-export function WaveThumb({ audio, size = THUMB_PX }: { audio: Pick<AudioItem, 'hash'>; size?: number }): JSX.Element {
+export function WaveThumb({ audio, size = THUMB_PX, className, handle }: { audio: Pick<AudioItem, 'hash'>; size?: number; className?: string; handle?: ChamferHandle }): JSX.Element {
   const { peaks, real } = useWave(audio, THUMB_BARS)
   return (
-    <Chamfer className={`itemthumb wavethumb${real ? '' : ' wavethumb--standin'}`} size={size}>
+    <Chamfer {...handle} className={`itemthumb wavethumb${real ? '' : ' wavethumb--standin'}${className ? ` ${className}` : ''}`} size={size}>
       <Bars peaks={peaks} played={0} className="wavethumb__bars" />
     </Chamfer>
   )

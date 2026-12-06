@@ -24,7 +24,8 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Hash, X } from 'lucide-react'
+import { Hash, X, Zap } from 'lucide-react'
+import { setNotice } from './NoticeLine'
 import { xyzToCoord } from 'cyberspace-core'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { useCyberspace } from '../store/useCyberspace'
@@ -32,6 +33,7 @@ import { closeScrubber, getStopByHeight, getStopIndex, useHyperspace } from '../
 import { findStation } from '../lib/hyperspace/station'
 import { formatLatLon, viewStop } from './HyperspacePanel'
 import { useEscape } from '../hooks/useEscape'
+import { usePanelTop } from './statusPanels'
 import { clearRideDestination, setRideDestination } from '../store/destination'
 import { ChipRide } from './ChipRide'
 
@@ -57,6 +59,51 @@ export function syncChipLabel(status: string, loaded: number, total: number, rea
   if (status === 'error') return 'HYPERSPACE RETRYING'
   const pct = syncPercentOf(loaded, total)
   return status === 'loading-cache' ? `HYPERSPACE LOADING ${pct}%` : `HYPERSPACE SYNCING ${pct}%`
+}
+
+/** How long HYPERSPACE READY stays as a notice after the line turns ready (owner, 2026-12-03: "for a few seconds"). */
+export const READY_NOTICE_MS = 6000
+
+/**
+ * Whether the scrubber's own chip shows (owner, 2026-12-03: the decluttered
+ * status row, where steady states stay quiet): while the scrubber is open,
+ * and while a destination is set (HYPERSPACE 105 is a choice the player
+ * made). HYPERSPACE READY and RETRYING are notices on the notice line
+ * (hud/NoticeLine.tsx); the scrubber opens from the compass's view menu
+ * (HYPERSPACE) at any time.
+ */
+export function scrubChipShown(open: boolean, destination: number | null): boolean {
+  return open || destination !== null
+}
+
+/** The line's last state seen on this page, and when it last turned ready: kept here, so a remount neither forgets nor repeats it. */
+let lineWasReady = false
+let lineReadyAt: number | null = null
+
+/**
+ * Hear the line's state; when it last turned ready (ms), or null while it is
+ * not. HYPERSPACE READY shows for READY_NOTICE_MS from then, once per turn
+ * to ready, however often the chip's part of the page mounts.
+ */
+export function noteLineReady(ready: boolean, now: number): number | null {
+  if (ready && !lineWasReady) lineReadyAt = now
+  if (!ready) lineReadyAt = null
+  lineWasReady = ready
+  return lineReadyAt
+}
+
+/** For the tests: as on a fresh page. */
+export function resetLineReady(): void {
+  lineWasReady = false
+  lineReadyAt = null
+}
+
+/** Open the scrubber, or close it: the chip, the view menu's HYPERSPACE. Only once the line is ready. */
+export function toggleScrubber(): void {
+  const hs = useHyperspace.getState()
+  if (hs.sync.status !== 'ready' || hs.tipHeight === null) return
+  if (hs.scrubHeight === null) hs.setScrubHeight(hs.viewedStop ?? hs.destination ?? hs.tipHeight ?? 0)
+  else closeScrubber()
 }
 
 /** The coarse step (« and »): a hundred blocks, with # for going anywhere at once (arkinox, 2026-09-28). */
@@ -102,6 +149,7 @@ export function LineScrubber(): JSX.Element {
 
   const ready = syncStatus === 'ready' && tipHeight !== null
   const open = scrubHeight !== null
+  const panelTop = usePanelTop()
   // Open, the scrubber is a chip on the Escape stack, closed the way H and
   // the chip close it (arkinox, 2026-10-01). The # box's own Escape, in the
   // field, still only closes the box.
@@ -137,11 +185,30 @@ export function LineScrubber(): JSX.Element {
     if (stop) viewStop(stop)
   }, [scrubHeight, indexVersion])
 
-  const toggle = (): void => {
-    const hs = useHyperspace.getState()
-    if (hs.scrubHeight === null) hs.setScrubHeight(hs.viewedStop ?? hs.destination ?? hs.tipHeight ?? 0)
-    else closeScrubber()
-  }
+  const toggle = toggleScrubber
+
+  // HYPERSPACE READY: a notice for a few seconds once per turn of the line to ready (readyNoticeAt), not again when this
+  // remounts (an unfold, BUILD's end, the tour's end); HYPERSPACE RETRYING while the line's sync is retrying.
+  const [, tick] = useState(0)
+  const readyAt = noteLineReady(ready, Date.now())
+  const readyShown = readyAt !== null && Date.now() - readyAt < READY_NOTICE_MS
+  useEffect(() => {
+    if (!readyShown || readyAt === null) return
+    const t = window.setTimeout(() => tick((n) => n + 1), readyAt + READY_NOTICE_MS + 50 - Date.now())
+    return () => window.clearTimeout(t)
+  }, [readyShown, readyAt])
+  const retrying = syncStatus === 'error'
+  const [retryHidden, setRetryHidden] = useState(false)
+  useEffect(() => { if (!retrying) setRetryHidden(false) }, [retrying])
+  useEffect(() => {
+    setNotice('hyperspace', readyShown && !open && destination === null
+      ? { words: 'HYPERSPACE READY', label: 'The hyperspace line is ready. Tap to open the line scrubber.', tone: 'info', Icon: Zap, press: toggleScrubber, rank: 21, kind: 'line-ready' }
+      : retrying && !retryHidden
+        ? { words: 'HYPERSPACE RETRYING', label: 'The hyperspace line could not be read and is trying again. Tap to hide this.', tone: 'warn', Icon: Zap, press: () => setRetryHidden(true), rank: 15, kind: 'line-retry' }
+        : null)
+  }, [readyShown, open, destination, retrying, retryHidden])
+  useEffect(() => () => setNotice('hyperspace', null), [])
+  const chipShown = scrubChipShown(open, destination)
 
   const step = (d: number) => (): void => {
     const hs = useHyperspace.getState()
@@ -172,20 +239,24 @@ export function LineScrubber(): JSX.Element {
   const stop = scrubHeight !== null ? getStopByHeight(scrubHeight) : undefined
 
   return (
-    <div className="explorer linescrub">
-      <button
-        className="chip explorer__toggle"
-        {...noCallout}
-        disabled={!ready}
-        onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (ready) toggle() }}
-        aria-label={open ? 'Hide line scrubber' : 'Show line scrubber'}
-        aria-pressed={open}
-      >
-        {syncChipLabel(syncStatus, syncPercent, 100, ready, destination)}
-      </button>
+    <div className={`explorer linescrub${chipShown ? '' : ' is-quiet'}`}>
+      {chipShown && (
+        <button
+          className="hudnotice hudnotice--info chamfered linescrub__chip"
+          {...noCallout}
+          disabled={!ready}
+          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (ready) toggle() }}
+          aria-label={open ? 'Hide line scrubber' : 'Show line scrubber'}
+          aria-pressed={open}
+        >
+          <Zap className="hudnotice__icon" size={12} strokeWidth={2.25} aria-hidden />
+          {syncChipLabel(syncStatus, syncPercent, 100, ready, destination)}
+        </button>
+      )}
 
+      {/* Laid over what is under it (styles.css .hudpanel), capped above the bottom controls: nothing moves as it opens. */}
       {open && ready && (
-        <div className="explorer__body">
+        <div ref={panelTop} className="explorer__body hudplate hudpanel chamfered">
           <span className="linescrub__headline">{spectating ? 'THEIR STATION' : 'FROM YOUR STATION'}</span>
           <div className="linescrub__fromrow">
             <span className="explorer__type">{station ? `BLOCK ${station.height}` : 'NO BLOCKS YET'}</span>

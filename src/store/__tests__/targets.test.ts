@@ -26,6 +26,8 @@ describe('targets', () => {
     expect(t.name).toBe('bob')
     expect(t.position).toEqual({ x: at.x, y: at.y, z: at.z })
     expect(useCyberspace.getState().targetList().map((x) => x.label)).toEqual(['BOB'])
+    // A person: Settings > Interface > People pointers off leaves the marker out (lib/targets.ts withoutPeople).
+    expect(useCyberspace.getState().targetList()[0].person).toBe(true)
   })
 
   it('moves to the chain head once the chain arrives', () => {

@@ -97,4 +97,23 @@ describe('the finish step waits for the walker to come down on the deck', () => 
     expect(useTutorial.getState().done).toBe(true)
     expect(useTutorial.getState().script.steps[useTutorial.getState().index].id).toBe('run')
   })
+
+  it('landing on the deck is the finish before the chest is found: "You made it!" comes up and waits for it with a spinner (owner\'s iPad, 2026-12-02)', async () => {
+    useTutorial.getState().start({ restart: true })
+    await staged()
+    const { stage, layout } = useTutorialStage.getState()
+    useCyberspace.setState({ walking: true })
+    useWalk.setState({ gravity: true })
+    useTutorial.getState().start({ at: 'run' })
+    await staged()
+    expect(useTutorial.getState().script.steps[useTutorial.getState().index].id).toBe('run')
+    useCyberspace.setState({ walking: false })
+    // The chest not found yet (the deck region's key and its bag still on the way).
+    const { [stage!.ids.finishChest]: _, ...rest } = useShards.getState().discovered
+    useShards.setState({ discovered: rest })
+    useWalk.setState({ falling: false, behind: 0, running: null, open: null })
+    useCyberspace.setState({ events: [{ id: 'e', tags: [] } as never], position: courseToWorld(layout!.frame, [0, 10, 31]), headPlane: layout!.plane, focus: null, transit: null, spectate: null, exploreIndex: null })
+    expect(useShards.getState().discovered[stage!.ids.finishChest]).toBeUndefined()
+    expect(useTutorial.getState().done).toBe(true)
+  })
 })

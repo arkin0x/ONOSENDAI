@@ -8,6 +8,9 @@
  * same 29px height, a 12px mark. Not in BUILD mode (arkinox, 2026-11-02: the
  * Nearby and Chain chips hidden while building).
  *
+ * In the status row since 2026-12-03 (owner: the decluttered phone), compact:
+ * the gem and the count, NEARBY in its label only.
+ *
  * NEARBY 168 +12: the orange +12 is how many of those were found since the
  * list was last opened (store/nearbyNew.ts). It took the place of the FOUND
  * HERE chip (owner, 2026-11-26: "the found here chip is always too long...
@@ -30,15 +33,18 @@ export function NearbyChip(): JSX.Element | null {
   const count = items.length
   if (count === 0 || open || building) return null
   const title = fresh > 0 ? `What your keys open where you stand: ${fresh} new since you last looked` : 'What your keys open where you stand'
+  // Compact, in the status row (owner, 2026-12-03): the gem and the count, the new finds in orange (+N).
   return (
-    <div className="hyperbar presence hyperbar--found nearby__chip" role="status">
-      <button className="presence__head" onClick={() => useShards.getState().setNearbyOpen(true)} title={title} aria-label={fresh > 0 ? `Nearby, ${count}, ${fresh} new` : `Nearby, ${count}`}>
-        <Gem size={12} strokeWidth={2.25} aria-hidden />
-        <span className="hyperbar__label">
-          NEARBY <span className="nearby__total">{count}</span>
-          {fresh > 0 && <span className="nearby__new">+{fresh}</span>}
-        </span>
-      </button>
-    </div>
+    <button
+      type="button"
+      className={`statchip statchip--nearby chamfered${fresh > 0 ? ' is-fresh' : ''}`}
+      onClick={() => useShards.getState().setNearbyOpen(true)}
+      title={title}
+      aria-label={fresh > 0 ? `Nearby, ${count}, ${fresh} new` : `Nearby, ${count}`}
+    >
+      <Gem size={13} strokeWidth={2.25} aria-hidden />
+      <span className="statchip__n">{count}</span>
+      {fresh > 0 && <span className="statchip__plus">+{fresh}</span>}
+    </button>
   )
 }

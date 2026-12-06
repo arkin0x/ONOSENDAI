@@ -26,6 +26,11 @@ vi.mock('../../lib/relay', () => ({
 
 import { SeedCompose } from '../SeedCompose'
 import { DNA_GROUPS, SEED_DNAS } from '../../lib/seeds/seedDnas'
+import { useTerrain } from '../../store/useTerrain'
+import { emptyInventory } from '../../lib/terrain/terrainDb'
+import { useSlotPick } from '../../terrain/SlotStrip'
+import { createElement } from 'react'
+import { mount, settled, type Host, type Mounted } from '../../test/elementRoot'
 
 describe('SEED\'s DNA list', () => {
   const html = renderToStaticMarkup(<SeedCompose onDone={() => {}} />)
@@ -60,5 +65,34 @@ describe('SEED\'s DNA list', () => {
 
   it('its preview runs to the DNA\'s last day, its generations cap plus one: day 41 for the original DNAs (owner ruling "A")', () => {
     expect(html).toMatch(/<input type="range" min="0" max="41"[^>]*value="41"\/>/)
+  })
+})
+
+describe('SEED\'s EQUIP with every hotbar slot full (review of #1145)', () => {
+  it('shows the nine slots under PICK A SLOT, so the slot to replace can be chosen; a tap on one makes it EQUIP (never naming the slot)', async () => {
+    const before = useTerrain.getState().inventory
+    const slots = (m: Mounted): Host[] => m.all().filter((h) => String(h.props.className ?? '').startsWith('slotstrip__slot'))
+    try {
+      useTerrain.setState({ inventory: { ...emptyInventory(), counts: { 1: 9 }, hotbar: [1, 1, 1, 1, 1, 1, 1, 1, 1] } })
+      const m = await mount(createElement(SeedCompose, { onDone: () => {} }))
+      expect(m.buttons('PICK A SLOT')).toHaveLength(1)
+      expect(slots(m)).toHaveLength(9)
+      ;(slots(m)[3]!.props.onClick as (ev: unknown) => void)({ currentTarget: null })
+      await settled()
+      expect(m.buttons('EQUIP')).toHaveLength(1)
+      expect(m.buttons('EQUIP 4')).toHaveLength(0)
+      expect(slots(m)[3]!.props['aria-pressed']).toBe(true)
+      await m.unmount()
+      // A free slot: EQUIP goes straight there, and no row of slots is drawn.
+      useSlotPick.setState({ slot: null })
+      useTerrain.setState({ inventory: { ...emptyInventory(), counts: { 1: 9 }, hotbar: [1, 1, 0, 1, 1, 1, 1, 1, 1] } })
+      const free = await mount(createElement(SeedCompose, { onDone: () => {} }))
+      expect(free.buttons('EQUIP')).toHaveLength(1)
+      expect(slots(free)).toHaveLength(0)
+      await free.unmount()
+    } finally {
+      useSlotPick.setState({ slot: null })
+      useTerrain.setState({ inventory: before })
+    }
   })
 })

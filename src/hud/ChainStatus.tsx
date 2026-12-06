@@ -28,6 +28,8 @@ import { chainStatusLabel, chainStatusOf, refusalText, type ChainStatus, type Se
 import { useCyberspace } from '../store/useCyberspace'
 import { useChainUi } from '../store/useChainUi'
 import { DEFAULT_RELAY, useRelays } from '../store/useRelays'
+import { CloudOff, RefreshCw, TriangleAlert } from 'lucide-react'
+import { setNotice } from './NoticeLine'
 
 /** How often the pool is asked whether a relay is connected; it has no event to listen to. */
 const POLL_MS = 2000
@@ -106,6 +108,40 @@ export function useChainStatus(): ChainStatus | null {
 }
 
 /** The strip itself. Rendered by TouchControls directly under the switch. */
+/**
+ * The strip as a notice under the status row (owner, 2026-12-03): it stood
+ * under the LIVE/LOCAL switch on the pad, which moved into the chain chip,
+ * so what is happening to publishing is said where every notice is.
+ */
+export function ChainStatusNotice(): null {
+  const status = useChainStatus()
+  const check = useCyberspace((s) => s.selfCheck)
+  const words = status ? plainStatusWords(chainStatusLabel(status, check)) : null
+  const kind = status?.kind ?? null
+  useEffect(() => {
+    if (!words || !kind) { setNotice('publish', null); return }
+    setNotice('publish', {
+      words,
+      label: `${words}. Tap for the explanation.`,
+      tone: kind === 'canonical' || kind === 'waiting' ? 'warn' : 'bad',
+      Icon: kind === 'canonical' ? RefreshCw : kind === 'waiting' ? CloudOff : TriangleAlert,
+      press: () => useChainUi.getState().setExplaining(true),
+      rank: STATUS_RANK[kind],
+      kind,
+    })
+  }, [words, kind])
+  useEffect(() => () => setNotice('publish', null), [])
+  return null
+}
+
+/** The notice line's order for publishing's notices (hud/NoticeLine.tsx; the chain's sit between). */
+const STATUS_RANK: Record<ChainStatus['kind'], number> = { conflict: 2, diverged: 2, held: 3, waiting: 6, canonical: 9 }
+
+/** The strip's words for the notice line, without the word HELD (owner: jargon): "MOVES PAUSED" says what it means. */
+export function plainStatusWords(label: string): string {
+  return label.replace(/^HELD\b/, 'MOVES PAUSED')
+}
+
 export function ChainStatusStrip({ status }: { status: ChainStatus }): JSX.Element {
   const check = useCyberspace((s) => s.selfCheck)
   const label = chainStatusLabel(status, check)

@@ -32,6 +32,13 @@ vi.mock('../../lib/relay', async (importOriginal) => ({
   relaySet: () => ['wss://relay.test'],
 }))
 
+// Leaving BUILD past the tour lands in MAIN (store/hotbarPlace.ts), whose shared field asks your follows' relays.
+vi.mock('../../lib/contacts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/contacts')>()),
+  followsOf: async () => [],
+  fetchContacts: async () => [],
+}))
+
 // A server render reads a zustand store's server snapshot, which is its
 // initial state. Here every store's hook reads the live state instead, so a
 // render shows what the store holds now; everything else about the stores
@@ -85,7 +92,7 @@ describe('the View panel in BUILD mode', () => {
   it('is in its own place, in the right column under Position and Scale, while the mode is off', () => {
     const { left, right } = columns()
     expect(left).not.toContain('ViewAtPanel')
-    expect(right.slice(2, 5)).toEqual(['PositionPanel', 'ScalePanel', 'ViewAtPanel'])
+    expect(right.slice(1, 4)).toEqual(['PositionPanel', 'ScalePanel', 'ViewAtPanel'])
   })
 
   it('is the first panel, under the brand, while the mode is on, and only there; Position stays put', () => {
@@ -237,7 +244,7 @@ describe('the saved panel layout (arkinox, 2026-10-10)', () => {
     const { left, right } = columns()
     expect(left).toEqual(['Brand', 'RelaysPanel', 'IdentityPanel', 'InventoryPanel', 'GamesPanel', 'AgentsPanel', 'AvatarsPanel', 'ShardsPanel', 'MiningPanel', 'DiscoveredPanel', 'TargetsPanel', 'LinksPanel'])
     // TUTORIAL is drawn for everyone since the tutorial went on by default (2026-11-13).
-    expect(right).toEqual(['ModesPanel', 'TutorialPanel', 'PositionPanel', 'ScalePanel', 'ViewAtPanel', 'ProofPanel', 'CloudPanel', 'ChainPanel', 'HyperspacePanel', 'ViewPanel', 'Legend', 'Controls', 'DerezzPanel', 'HiddenPanel'])
+    expect(right).toEqual(['TutorialPanel', 'PositionPanel', 'ScalePanel', 'ViewAtPanel', 'ProofPanel', 'CloudPanel', 'ChainPanel', 'HyperspacePanel', 'ViewPanel', 'Legend', 'Controls', 'DerezzPanel', 'HiddenPanel'])
   })
 
   it('GAMES is drawn for everyone, right under ITEMS, found games or not (owner, 2026-11-13)', () => {

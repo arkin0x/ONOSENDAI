@@ -1,7 +1,7 @@
 /**
  * TutorialToast.tsx: the tutorial toast (tutorial/toast.ts), in the
  * instrument stack's toast group: the words, START and LATER, on the
- * Builder's toast chip with two buttons as GOAL's chip has. On screen only
+ * Builder's toast chip with two buttons. On screen only
  * while its offer stands and START could resume or start the tutorial
  * (toastFits): it steps aside under the tutorial, TV, the tour, a ride or a
  * game, and comes back after. Each time it is on screen for an offer counts

@@ -6,10 +6,10 @@
  * facing the camera, the note's blue, following the ghost and resized every
  * frame from the stores: the FADE START and FADE END steppers, the height and
  * the zoom (one scene unit is 2^scaleExp gibsons, so the spheres stay the
- * same size in gibsons). The inner one never reaches past the region's
- * nearest wall from where it lands (lib/audioItem fadeRadius), which is where
- * the deploy clamps it too; the outer one may (fadeEndRadius). Explained in
- * the legend.
+ * same size in gibsons). Each is held at its cap wherever it lands (owner,
+ * 2026-12-03: lib/audioItem fadeCap, about the distance from the region's
+ * centre to a corner, and fadeEndCap, a tenth more), so either may reach past
+ * the walls. Explained in the legend.
  */
 
 import { useEffect, useMemo, useRef, type Ref } from 'react'
@@ -17,7 +17,7 @@ import { useFrame } from '@react-three/fiber'
 import { BufferGeometry, Float32BufferAttribute, type Group } from 'three'
 import { placingSpheres } from '../lib/audioItem'
 import { deployPoint } from '../lib/space'
-import { buildStepOf } from '../lib/buildCursor'
+import { buildAt, buildStepOf } from '../lib/buildCursor'
 import { useCyberspace } from '../store/useCyberspace'
 import { useShards } from '../store/useShards'
 
@@ -57,9 +57,9 @@ export function pendingRadii(): { inner: number; outer: number } {
   const cs = useCyberspace.getState()
   const step = buildStepOf(cs)
   const c = placing
-  if (c && c.pending === pending && c.cursor === cs.cursor && c.step === step && c.height === height) return c.radii
-  const radii = placingSpheres(pending.audio, deployPoint(cs.cursor, step, height), height, step)
-  placing = { pending, cursor: cs.cursor, step, height, radii }
+  if (c && c.pending === pending && c.cursor === buildAt(cs) && c.step === step && c.height === height) return c.radii
+  const radii = placingSpheres(pending.audio, deployPoint(buildAt(cs), step, height), height, step)
+  placing = { pending, cursor: buildAt(cs), step, height, radii }
   return radii
 }
 

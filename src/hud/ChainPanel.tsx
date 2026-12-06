@@ -45,6 +45,7 @@ import { useBuilder, walkChain } from '../store/useBuilder'
 import { CYBERSPACE_RELAY } from '../lib/relay'
 import { Explanation } from './Explanation'
 import { useChainStatus } from './ChainStatus'
+import { statusReader } from '../lib/publishMap'
 import { holdReason } from '../lib/chainHold'
 import { useChainUi } from '../store/useChainUi'
 import { CopyValue } from './ui/CopyValue'
@@ -111,7 +112,8 @@ export function ChainPanel(): JSX.Element {
   }, [events.length])
 
   const from = firstShownRow(events.length)
-  const statuses = events.map((e) => published[e.id])
+  const statusOf = statusReader(published)
+  const statuses = events.map((e) => statusOf(e.id))
   const sent = statuses.filter((st) => st === 'ok').length
   // HELD first: whatever LIVE says, a held chain is going nowhere until the
   // relays answer. Then the two ways a LIVE queue can be stuck, which used to

@@ -159,7 +159,7 @@ function useAmberHint(): void {
     void hintOnce(author).then((show) => {
       if (!show) return
       const n = crewName(author)
-      useTerrain.getState().say(`${n}'s build. Your changes show for you. Ask ${n} to add you to their crew.`)
+      useTerrain.getState().say(`${n}'s build. Only you see your changes until ${n} adds you to their crew.`)
     })
   }), [])
 }

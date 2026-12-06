@@ -215,8 +215,11 @@ async function runDevice(device) {
     const g = page.locator('.goalchip')
     if (!await g.count()) return 'no GOAL button while viewing a port'
     await g.first().click(); await sleep(1500)
-    const t = await page.locator('.goalbar').first().innerText().catch(() => '')
-    return /Board at|ride|Walk there|Finding/i.test(t) || `goal chip said: ${t.slice(0, 120)}`
+    // One press sets the destination; there is no GOAL chip (owner, 2026-12-01).
+    const kind = await mod('/src/store/useGoal.ts', 'm.useGoal.getState().goal?.plan.kind ?? null')
+    // Forget it (and the ride destination it set) so later flows start clear.
+    await mod('/src/store/useGoal.ts', 'm.useGoal.getState().clear()')
+    return ['ride', 'direct', 'loading'].includes(kind) || `goal plan: ${kind}`
   })
 
   await flow('C-landfall', async () => {
@@ -224,6 +227,8 @@ async function runDevice(device) {
     if (!await waitFor(async () => /900,?000 · landfall/i.test(await text()), 140_000, 1000)) return 'no "Block 900,000 · landfall" within 140 s'
     const g = page.locator('.goalchip')
     if (await g.count()) { await g.first().click(); await sleep(1500) }
+    // Forget the goal (and the ride destination it set) so later flows start clear.
+    await mod('/src/store/useGoal.ts', 'm.useGoal.getState().clear()')
     return true
   })
 
@@ -243,12 +248,12 @@ async function runDevice(device) {
     const g = page.locator('.goalchip')
     if (!await g.count()) return 'no GOAL button with the cursor moved off the avatar'
     await g.first().click()
-    let t = ''
+    let kind = null
     // Planned once the line has loaded (a reload restarts the sync).
-    await waitFor(async () => /Walk there|Board at/i.test(t = await page.locator('.goalbar').first().innerText().catch(() => '')), 180_000, 1000)
-    const clear = page.locator('.goalbar__clear'); if (await clear.count()) await clear.first().click()
+    await waitFor(async () => ['direct', 'ride'].includes(kind = await mod('/src/store/useGoal.ts', 'm.useGoal.getState().goal?.plan.kind ?? null')), 180_000, 1000)
+    await mod('/src/store/useGoal.ts', 'm.useGoal.getState().clear()')
     await press('.touchops__cancel'); await sleep(500)
-    return /Walk there/i.test(t) || `near goal said: ${t.replace(/\s+/g, ' ').slice(0, 160)}`
+    return kind === 'direct' || `near goal plan: ${kind}`
   }, 300_000)
 
   await flow('spectate', async () => {
@@ -306,9 +311,9 @@ async function runDevice(device) {
     await openMenu()
     await page.locator('.shards__feed').first().click(); await sleep(2500)
     const t = await text()
-    const has = /DEPLOY AN INSTANCE/.test(t)
+    const has = /PLACE A COPY/.test(t)
     await page.keyboard.press('Escape'); await sleep(500)
-    return has || 'feed shows no DEPLOY AN INSTANCE (no objects listed?)'
+    return has || 'feed shows no PLACE A COPY (no objects listed?)'
   })
 
   await flow('deploy-shard-and-modal', async () => {
@@ -317,13 +322,13 @@ async function runDevice(device) {
     const before = await shardsHere()
     await openMenu()
     await page.locator('.shards__feed').first().click(); await sleep(2500)
-    const dep = page.locator('button', { hasText: 'DEPLOY AN INSTANCE' })
-    if (!await dep.count()) return 'no DEPLOY AN INSTANCE in the feed'
+    const dep = page.locator('button', { hasText: 'PLACE A COPY' })
+    if (!await dep.count()) return 'no PLACE A COPY in the feed'
     await dep.first().click(); await sleep(1500)
     await closeMenu()
     // The deploy bar's action says HIDE; LOCAL is a tag on its title line (the deploy cards).
     const place = page.locator('.deploybar__deploy', { hasText: /^HIDE$/ })
-    if (!await place.count()) return 'no HIDE on the deploy bar after DEPLOY AN INSTANCE'
+    if (!await place.count()) return 'no HIDE on the placing cards after PLACE A COPY'
     await place.first().click()
     if (!await waitFor(async () => (await shardsHere()) > before, 90_000, 500)) return 'the shard was not placed'
     await sleep(1500)

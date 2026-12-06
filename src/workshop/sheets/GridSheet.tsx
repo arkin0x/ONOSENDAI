@@ -67,12 +67,12 @@ export function GridBody(): JSX.Element | null {
   return (
     <>
       <div className="workshop__row">
-        <span className="workshop__label">DEPLOY SCALE MULTIPLIER</span>
+        <span className="workshop__label">PLACE SCALE MULTIPLIER</span>
         <span className="workshop__value">2^</span>
         <button className="workshop__btn" {...bind(() => w().setUnit((w().current()?.unit ?? 0) - 1))} disabled={shard.unit <= 0} aria-label="Smaller unit">−</button>
         <span className="workshop__value">{shard.unit}</span>
         <button className="workshop__btn" {...bind(() => w().setUnit((w().current()?.unit ?? 0) + 1))} disabled={shard.unit >= MAX_UNIT} aria-label="Larger unit">+</button>
-        <span className="workshop__unit-size" title="What one grid unit is in the world. DEPLOY shows the object at this size.">one unit = {formatCellSize(shard.unit)}</span>
+        <span className="workshop__unit-size" title="What one grid unit is in the world. PLACE shows the object at this size.">one unit = {formatCellSize(shard.unit)}</span>
       </div>
       {/* A stepper like the rows around it (arkinox, 2026-10-15): fifteen
           divisions down to a single tick no longer fit as a row of buttons. */}

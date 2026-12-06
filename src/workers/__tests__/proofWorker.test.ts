@@ -49,6 +49,12 @@ describe('the proof worker, for a hop', () => {
     expect(posts[0]).toMatchObject({ type: 'started' })
   })
 
+  it('says when it began, on a clock the page can compare with its own, for ?diag=1\'s wait before the proof', () => {
+    expect(typeof done.startedAt).toBe('number')
+    expect(done.startedAt!).toBeGreaterThanOrEqual(performance.timeOrigin)
+    expect(done.startedAt!).toBeLessThanOrEqual(performance.timeOrigin + performance.now())
+  })
+
   it('answers with the seal as proof and the three tags of 8.4', () => {
     expect(done).toBeDefined()
     expect(done.mode).toBe('hop')

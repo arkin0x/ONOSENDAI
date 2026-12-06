@@ -10,7 +10,8 @@
  * THREE.PositionalAudio placed at the item in the scene, its distance
  * fading turned off (rolloff 0), because how loud it is comes from the
  * region's fade (lib/audioWorld), set on its gain. The listener is three's
- * AudioListener, moved to the camera every frame (scene/HiddenAudio).
+ * AudioListener, put where the camera is (scene/HiddenAudio), told only what
+ * moved and never by ramps (lib/audioPlace).
  *
  * A voice the browser will not let play waits (phase `waiting`): the
  * context is still held back, or (Safari, iOS above all) the element may
@@ -26,7 +27,8 @@
  */
 
 import { create } from 'zustand'
-import { Audio as ThreeAudio, AudioContext as ThreeAudioContext, AudioListener, PositionalAudio, type Camera } from 'three'
+import { Audio as ThreeAudio, AudioContext as ThreeAudioContext, AudioListener, PositionalAudio, Vector3, type Camera } from 'three'
+import { sendListener, sendSource, sentRecord, type ListenerLike, type PannerLike, type Sent } from '../lib/audioPlace'
 import { openAudio } from '../lib/audioFile'
 import { audioFileName, type AudioItem } from '../lib/audioItem'
 import { audioContext, audioRunning, onAudioContext, resumeAudio, setAudioSession, wantSound } from '../lib/audioContext'
@@ -80,6 +82,10 @@ interface Voice {
   pause: () => void
   /** What NOW PLAYING mutes it by (AudioEntry trackId). */
   trackId?: string
+  /** Where its panner was last told it is (lib/audioPlace sendSource); a world voice's. */
+  placed?: Sent
+  /** The level its gain was last eased toward: the same level is not scheduled again (setWorldGain). */
+  aimed?: number
 }
 
 const voices = new Map<string, Voice>()
@@ -130,8 +136,10 @@ function voiceLevel(key: string, v: Voice): number {
 
 function applyMute(key: string, v: Voice): void {
   const ctx = audioContext()
-  if (v.node && ctx) v.node.gain.gain.setTargetAtTime(voiceLevel(key, v), ctx.currentTime, 0.08)
-  else if (v.el && !v.node) v.el.muted = trackSilenced(v.trackId)
+  if (v.node && ctx) {
+    v.aimed = voiceLevel(key, v)
+    v.node.gain.gain.setTargetAtTime(v.aimed, ctx.currentTime, 0.08)
+  } else if (v.el && !v.node) v.el.muted = trackSilenced(v.trackId)
 }
 
 /** A voice's first level, set at once rather than eased from full: a muted one never sounds for a moment. */
@@ -296,13 +304,24 @@ export function audioListener(): AudioListener | null {
   return listener
 }
 
-/** Put the ears where the camera is, facing where it faces: every frame (scene/HiddenAudio). */
+/** What the ears were last told (lib/audioPlace), for the listener made with it. */
+let heard: { of: AudioListener; sent: Sent } | null = null
+const fwd = new Vector3()
+const upward = new Vector3()
+
+/**
+ * Put the ears where the camera is, facing where it faces: asked every frame
+ * (scene/HiddenAudio), sent only when it moved, as plain values, never three's
+ * per-frame ramps (lib/audioPlace, why).
+ */
 export function moveListener(camera: Camera): void {
   const l = listener
   if (!l) return
-  l.position.copy(camera.position)
-  l.quaternion.copy(camera.quaternion)
-  l.updateMatrixWorld(true)
+  if (heard?.of !== l) heard = { of: l, sent: sentRecord(9) }
+  fwd.set(0, 0, -1).applyQuaternion(camera.quaternion)
+  upward.set(0, 1, 0).applyQuaternion(camera.quaternion)
+  const p = camera.position
+  sendListener(l.context.listener as unknown as ListenerLike, heard.sent, [p.x, p.y, p.z], [fwd.x, fwd.y, fwd.z], [upward.x, upward.y, upward.z])
 }
 
 function release(key: string): void {
@@ -341,7 +360,7 @@ export function stopVoice(key: string): void {
   sessions.set(key, (sessions.get(key) ?? 0) + 1)
   subjects.delete(key)
   startAt.delete(key)
-  if (key.startsWith('world:')) pendingGain.delete(key)
+  if (key.startsWith('world:')) { pendingGain.delete(key); pendingPlace.delete(key) }
   release(key)
   setEntry(key, null)
 }
@@ -541,7 +560,7 @@ export async function startWorld(itemKey: string, audio: AudioItem, onStarted?: 
         failures.delete(itemKey)
         if (!started) { started = true; onStarted?.() }
       }
-      voices.set(key, { node, play, pause: () => { if (node.isPlaying) node.pause() }, trackId })
+      voices.set(key, { node, play, pause: () => { if (node.isPlaying) node.pause() }, trackId, placed: placedAt(key, node) })
       if (audioRunning()) play()
       else waitForTap(key)
       return
@@ -562,7 +581,7 @@ export async function startWorld(itemKey: string, audio: AudioItem, onStarted?: 
     }
     const entry = { title: audio.title, mode: 'world' as const, itemKey, trackId }
     const play = playerOf(key, mine, el, entry, true, onStarted, (err) => worldFailure(itemKey, err))
-    voices.set(key, { el, url, node, play, pause: () => el.pause(), trackId })
+    voices.set(key, { el, url, node, play, pause: () => el.pause(), trackId, placed: placedAt(key, node) })
     if (audioRunning()) play()
     else waitForTap(key)
   } catch (err) {
@@ -756,8 +775,13 @@ export function setWorldGain(itemKey: string, gain: number): void {
   const v = voices.get(key)
   const ctx = audioContext()
   if (!v?.node || !ctx) return
-  // Times its mute: a muted track keeps its fade, unheard (applyMute).
-  v.node.gain.gain.setTargetAtTime(voiceLevel(key, v), ctx.currentTime, 0.08)
+  // Times its mute: a muted track keeps its fade, unheard (applyMute). Asked
+  // ten times a second (scene/HiddenAudio); scheduled only when the level
+  // changed, so a steady sound leaves its gain with nothing to work out.
+  const level = voiceLevel(key, v)
+  if (v.aimed !== undefined && Math.abs(level - v.aimed) < 1e-4) return
+  v.aimed = level
+  v.node.gain.gain.setTargetAtTime(level, ctx.currentTime, 0.08)
 }
 
 /** How loud a world voice was last asked to be, or null when it has none (tests and the browser check). */
@@ -765,12 +789,36 @@ export function worldGainOf(itemKey: string): number | null {
   return pendingGain.get(worldKey(itemKey)) ?? null
 }
 
-/** Where a world voice is in the scene. */
+/**
+ * Where each world voice was last placed, kept from before it exists (as
+ * pendingGain is): a voice is placed as it is made, so a short loop that
+ * starts at once never sounds from the scene's origin for a frame.
+ */
+const pendingPlace = new Map<string, readonly [number, number, number]>()
+
+/** A new world voice's panner, sent its place if the scene has given one (pendingPlace); its record for sendSource. */
+function placedAt(key: string, node: PositionalAudio): Sent {
+  const sent = sentRecord(3)
+  const at = pendingPlace.get(key)
+  if (at) sendSource(node.panner as unknown as PannerLike, sent, at)
+  return sent
+}
+
+/**
+ * Where a world voice is in the scene. Only its position is sent: the
+ * panner's orientation stays the browser's default, which nothing hears,
+ * since no source has a directional cone (a cone would need it sent).
+ */
 export function placeWorld(itemKey: string, at: readonly [number, number, number]): void {
-  const v = voices.get(worldKey(itemKey))
+  const key = worldKey(itemKey)
+  pendingPlace.set(key, at)
+  const v = voices.get(key)
   if (!v?.node) return
-  v.node.position.set(at[0], at[1], at[2])
-  v.node.updateMatrixWorld(true)
+  // Sent only when it moved, as plain values (lib/audioPlace): never three's per-frame ramps.
+  const panner = (v.node as { panner?: PannerNode }).panner
+  if (!panner) return
+  v.placed ??= sentRecord(3)
+  sendSource(panner as unknown as PannerLike, v.placed, at)
 }
 
 /** Stop an item sounding in the world. */

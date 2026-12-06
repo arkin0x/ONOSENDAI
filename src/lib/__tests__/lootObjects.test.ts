@@ -75,6 +75,17 @@ describe('loot from a chest', () => {
     expect(lootOf([m1, m2, sword, plain], (e) => held.has(e.id))).toEqual([])
   })
 
+  it('a blueprint card floats out as a blueprint sheet of its own, with its record, never the messages’ scroll (arkinox, 2026-12-04)', () => {
+    const record = { id: '9'.repeat(64), pubkey: 'a'.repeat(64), created_at: 1, kind: 30000, tags: [], content: '', sig: '' }
+    const card = entry({ type: 'blueprint', blueprint: { record, title: 'Santa Hat' } })
+    const loot = lootOf([card, m1, sword], nothingHeld)
+    expect(loot.map((l) => l.kind)).toEqual(['scroll', 'blueprint', 'item'])
+    expect(loot[1]).toMatchObject({ ids: [card.id], record })
+    expect(loot[0].ids).toEqual([m1.id])
+    // Held (a copy in BLUEPRINTS): gone from the chest.
+    expect(lootOf([card, m1], (e) => e.id === card.id).map((l) => l.kind)).toEqual(['scroll'])
+  })
+
   it('an empty chest lets nothing out', () => {
     expect(lootOf([], nothingHeld)).toEqual([])
   })

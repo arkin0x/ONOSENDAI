@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   EXPLAINER_IN_MS, EXPLAINER_MAX_MS, EXPLAINER_OUT_MS, cueAt, explainerLayout, explainerMix, fileHash, forcedExplainer,
-  guardMs, lerpRect, nextExplainer, parseVtt, playableFiles, type Explainer,
+  filesFor, guardMs, lerpRect, nextExplainer, parseVtt, playableFiles, uprightFrame, type Explainer,
 } from '../explainer'
 import { EXPLAINERS } from '../explainerLineup'
 import { MARGIN_X, MARGIN_Y } from '../../../scene/tvPainter'
@@ -28,7 +28,7 @@ describe('explainer lineup', () => {
       expect(e.duration).toBeGreaterThan(0)
       expect(guardMs(e)).toBeLessThan(EXPLAINER_MAX_MS)
       expect(e.files.length).toBeGreaterThan(0)
-      for (const f of e.files) {
+      for (const f of [...e.files, ...(e.portraitFiles ?? [])]) {
         expect(f.url).toMatch(/^https:\/\//)
         expect(fileHash(f)).toMatch(/^[0-9a-f]{64}$/)
         expect(f.type).toMatch(/^video\/(mp4|webm); codecs="/)
@@ -206,5 +206,35 @@ skipped
     expect(cueAt(cues, 1)).toBe('Welcome to cyberspace.')
     expect(cueAt(cues, 2)).toBe('Every move is a proof of work.')
     expect(cueAt(cues, 9)).toBeNull()
+  })
+})
+
+describe('a portrait cut (arkinox, 2026-11-27: the Compiler commercial)', () => {
+  const wide = { url: 'https://b.example/wide.mp4', type: 'video/mp4' }
+  const tall = { url: 'https://b.example/tall.mp4', type: 'video/mp4' }
+
+  it('is tried first where TV is upright, the wide cut after it; elsewhere only the wide cut', () => {
+    expect(filesFor({ files: [wide], portraitFiles: [tall] }, true)).toEqual([tall, wide])
+    expect(filesFor({ files: [wide], portraitFiles: [tall] }, false)).toEqual([wide])
+    expect(filesFor({ files: [wide] }, true)).toEqual([wide])
+    expect(filesFor({ files: [wide], portraitFiles: [] }, true)).toEqual([wide])
+  })
+
+  it('sorts each cut on its own: a "maybe" portrait file still comes before a "probably" wide one', () => {
+    const webm = { url: 'https://b.example/tall.webm', type: 'video/webm' }
+    const can = (t: string): string => (t === 'video/webm' ? 'maybe' : t === 'video/mp4' ? 'probably' : '')
+    expect(filesFor({ files: [wide], portraitFiles: [webm, tall] }, true, can)).toEqual([tall, webm, wide])
+    expect(filesFor({ files: [wide, { url: 'x', type: 'video/x' }] }, false, can)).toEqual([wide])
+  })
+
+  it('TV is upright on the upright stream, or on the site in a window taller than wide', () => {
+    expect(uprightFrame(true, true, 720, 1280)).toBe(true)
+    expect(uprightFrame(false, true, 1920, 1080)).toBe(false)
+    // The wide stream stays wide, whatever its window.
+    expect(uprightFrame(false, true, 720, 1280)).toBe(false)
+    expect(uprightFrame(false, false, 390, 844)).toBe(true)
+    expect(uprightFrame(false, false, 844, 390)).toBe(false)
+    expect(uprightFrame(false, false, 800, 800)).toBe(false)
+    expect(uprightFrame(false, false, NaN, NaN)).toBe(false)
   })
 })

@@ -23,6 +23,8 @@ import { getPool, getSignerPool } from './relay'
 import { countVerifies } from './verifiedSigs'
 import { countTasks } from './taskStats'
 import { countLanes } from './walkLaneStats'
+import { mouseLookGuard, takeLookSpikeStats } from './lookSpike'
+import { countChunkCache } from './terrain/chunkCacheStats'
 import { useCalibration } from './calibration'
 import { modalUp } from '../hooks/useEscape'
 import { useCyberspace } from '../store/useCyberspace'
@@ -59,6 +61,7 @@ interface ThreeLike {
   isScene?: boolean
   domElement?: HTMLCanvasElement
   getPixelRatio?: () => number
+  getContext?: () => WebGLRenderingContext
   info?: { memory: { geometries: number; textures: number }; programs: unknown[] | null }
   traverse?: (f: (o: Record<string, unknown>) => void) => void
 }
@@ -91,6 +94,9 @@ export function startDiag(): void {
   const contexts: Array<WeakRef<WebGL2RenderingContext>> = []
   let contextsMade = 0
   let contextsLostEver = 0
+  // A canvas taken off the page and then let go of: R3F's unmount calls three's forceContextLoss, which fires the same
+  // event as a loss to the GPU. Told apart (2026-12-06: two "lost" contexts in a phone's report were held canvases unmounted).
+  let contextsLetGo = 0
   const events = new Ring<unknown[]>(EVENT_ROWS)
   const slow = new Ring<unknown[]>(SLOW_ROWS)
   const note = (...e: unknown[]): void => events.push([Math.round(performance.now() / 1000), ...e])
@@ -102,7 +108,11 @@ export function startDiag(): void {
       ;(this as unknown as { __diagGl?: boolean }).__diagGl = true
       contextsMade++
       contexts.push(new WeakRef(c as WebGL2RenderingContext))
-      this.addEventListener('webglcontextlost', () => { contextsLostEver++; note('ctx-lost', this.width, this.height) })
+      this.addEventListener('webglcontextlost', () => {
+        if (!this.isConnected) { contextsLetGo++; note('ctx-gone', this.width, this.height); return }
+        contextsLostEver++
+        note('ctx-lost', this.width, this.height)
+      })
       note('ctx-new', this.width, this.height)
     }
     return c
@@ -281,12 +291,15 @@ export function startDiag(): void {
   // Each relay event's check, by kind (lib/verifiedSigs countVerifies): counted only while the capture runs.
   const verifies = countVerifies()
   const verify = new Ring<unknown[]>(LOAF_ROWS)
-  // What ran after each IndexedDB answer and each yielded task, by database and store or by what yielded (lib/taskStats.ts).
+  // What ran after each IndexedDB answer, each yielded task and each relay frame, by database and store, by what yielded, or by the shape of the subscription answered (lib/taskStats.ts).
   const tasks = countTasks()
   const task = new Ring<unknown[]>(LOAF_ROWS)
   // Where each WALK step's time went on its way to the chain, by stage (lib/walkLaneStats.ts): counted only while the capture runs.
   const lanes = countLanes()
   const lane = new Ring<unknown[]>(LOAF_ROWS)
+  // Others' TERRAIN layers kept on the device: hits, misses, time to first draw (lib/terrain/chunkCacheStats.ts names the rows).
+  const chunkCaches = countChunkCache()
+  const chunkCache = new Ring<unknown[]>(LOAF_ROWS)
   const loafs = new LoafLedger()
   const loaf = new Ring<unknown[]>(LOAF_ROWS)
   observe('long-animation-frame', (e) => {
@@ -436,10 +449,17 @@ export function startDiag(): void {
     if (vr) verify.push(vr)
     const tr = taskRow(row.t as number, tasks.take())
     if (tr) task.push(tr)
-    const lr = taskRow(row.t as number, lanes.take())
+    // Every stage, not the top 8: a step's height, K and the waits around its proof are small beside the times (lib/walkLaneStats.ts).
+    const lr = taskRow(row.t as number, lanes.take(), Infinity)
     if (lr) lane.push(lr)
+    // Every row, not the top 8 of taskRow: there are nine, the counts small beside the times.
+    const cc = chunkCaches.take()
+    if (cc.size) chunkCache.push([row.t, [...cc].map(([label, k]) => [safeLabel(label), k.n, Math.round(k.ms * 10) / 10, Math.round(k.max * 10) / 10])])
     row.workersMade = workers.made; row.workersLive = workers.made - workers.ended
     row.timeouts = timers.timeouts; row.intervals = timers.intervals
+    // The spike theory of the owner's look jumps (lib/lookSpike.ts), confirmed or ruled out by his next capture.
+    const look = takeLookSpikeStats(mouseLookGuard)
+    row.lookDrop = look.dropped; row.lookMaxPx = look.maxPx
     timers.timeouts = 0; timers.intervals = 0
 
     row.dom = document.getElementsByTagName('*').length
@@ -518,9 +538,10 @@ export function startDiag(): void {
       boot: bootTimes(),
       // The test conditions: HUD pieces taken off the page (?nochip=1, ?nosyncwarn=1).
       hud: hudFlags(),
-      contexts: { made: contextsMade, lostEver: contextsLostEver },
+      contexts: { made: contextsMade, lostEver: contextsLostEver, letGo: contextsLetGo },
       workers: { made: workers.made, ended: workers.ended },
-      renderers: alive(renderers).map((r) => ({ w: r.domElement?.width, h: r.domElement?.height, pr: r.getPixelRatio?.(), geoms: r.info?.memory.geometries, textures: r.info?.memory.textures, programs: r.info?.programs?.length ?? 0 })),
+      // `gone`: its context lost or let go of (a renderer unmounted and not yet collected), so not one the page draws with.
+      renderers: alive(renderers).map((r) => ({ w: r.domElement?.width, h: r.domElement?.height, pr: r.getPixelRatio?.(), geoms: r.info?.memory.geometries, textures: r.info?.memory.textures, programs: r.info?.programs?.length ?? 0, gone: r.getContext?.()?.isContextLost?.() ?? false })),
       largest: ledger.largest(ctxs, isLost),
       storage: { ...storage, localStorageKeys: lsKeys, localStorageChars: lsBytes, localStorageTop: largestKeys(lsSizes) },
       peak,
@@ -546,6 +567,8 @@ export function startDiag(): void {
       task: task.all(),
       // WALK's steps by stage, per window, the same row shape as `task` (lib/walkLaneStats.ts names the stages).
       walk: lane.all(),
+      // Others' TERRAIN layers kept on the device, per window, the same row shape as `task` (lib/terrain/chunkCacheStats.ts names the rows).
+      chunkCache: chunkCache.all(),
       // What this machine's proofs were measured at (lib/calibration.ts): the hop ceiling and ms per axis by height.
       calibration: { status: useCalibration.getState().status, hop: useCalibration.getState().hopHeight, ms: useCalibration.getState().cantorMsByHeight ?? null },
       events: events.all(),

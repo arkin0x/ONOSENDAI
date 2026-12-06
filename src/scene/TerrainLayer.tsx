@@ -38,7 +38,8 @@
  * block cursor on what the cross (or the mouse, or a tap) points at within
  * CURSOR_REACH (a plain outline, no glow), what a smash there would take
  * (SmashPreview.tsx), the chunks in reach and the chunk SURVEY would fill
- * (lit while SURVEY is held: SurveyGlow.tsx);
+ * (lit while SURVEY is held: SurveyGlow.tsx), the edge of the chunk you
+ * stand in as you near it (ChunkWall.tsx);
  * and a press waiting from the HUD is done here, where the camera is.
  */
 
@@ -48,18 +49,21 @@ import {
   BoxGeometry, BufferAttribute, BufferGeometry, Color, DoubleSide, EdgesGeometry, Group, InterleavedBuffer, InterleavedBufferAttribute, LineBasicMaterial, Matrix4, Mesh,
   MeshBasicMaterial, Raycaster, Vector2, Vector3, type Data3DTexture, type LineSegments, type Object3D, type Ray, type ShaderMaterial,
 } from 'three'
-import { airRefusal, cellInReach, slotInReach, surveyTarget, terrainSession, useTerrain, type AirAim, type TerrainSession } from '../store/useTerrain'
+import { airRefusal, cellInReach, headNow, lookGone, lookingBack, lookMoved, offsetOf, slotInReach, surveyTarget, terrainSession, useTerrain, type AirAim, type TerrainSession } from '../store/useTerrain'
+import { cursorLeads, lookCentre, lookPending, noteLook, resetLook } from '../terrain/lookCentre'
 import { AIM_COLORS, aimAt, sceneDraws, sharedKeys } from '../store/terrainShare'
 import { useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { aimTest, raycast, type RayHit } from '../lib/terrain/raycast'
+import { mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
 import { CURSOR_REACH, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import { borderSlab, FLOATS_PER_VERTEX, type Borders } from '../lib/terrain/mesh'
 import { lightChunkAsync, meshChunkAsync } from '../lib/terrain/blocksClient'
 import { blockKind, solid as isSolid } from '../lib/terrain/blocks'
 import { lightTables, shadedColumns } from '../lib/terrain/light'
 import { terrainInput } from '../terrain/terrainInput'
-import { lightTexture, makeTerrainMaterial } from '../terrain/terrainMaterial'
+import { blockDropped, chunkDrawn, lightTexture, makeTerrainMaterial, type FieldReach } from '../terrain/terrainMaterial'
+import { headlampUniforms } from './headlamp'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { alignedOrigin } from '../store/useCyberspace'
 import type { Position, ViewAxes } from '../lib/space'
@@ -75,10 +79,13 @@ import { usePrizePick } from '../store/usePrizePick'
 import { useAirPlace } from '../store/useAirPlace'
 import { airPlacing } from '../store/airSwitch'
 import { SurveyGlow } from './SurveyGlow'
+import { ChunkWall } from './ChunkWall'
 import { StarredChunkMarks } from './StarredChunkMarks'
 import { PlotOutline } from './PlotOutline'
-import { airCellInto, type Cell } from '../lib/terrain/airPlace'
+import { airCellInto, bodyCells, type Cell } from '../lib/terrain/airPlace'
 import { isQuarry, placeable } from '../lib/terrain/terrainDb'
+import { placeHeldFromMain } from '../store/hotbarPlace'
+import { aimFollows, followCross } from '../store/mainPlace'
 import { ITEM_ORANGE } from '../lib/blueprint/itemMark'
 import { useSurveyHold } from '../terrain/surveyHold'
 import { edgeSegments, outlineLines, outlineMaterial as sharedOutline, sizeOutline } from './hiddenParts'
@@ -113,6 +120,26 @@ function neighbourPending(s: TerrainSession, slot: ChunkSlot, shared: ReadonlySe
 
 /** The eye in the field's frame, for the light's order. */
 const eyeField = new Matrix4()
+/** The field's frame inverted, for the camera's target (lookCell); worked out again when the frame is. */
+const lookInverse = new Matrix4()
+const lookAt = new Vector3()
+
+/**
+ * The look centre's gibson's centre in cs offsets (terrain/lookCentre.ts), or
+ * null: none, or one too far from the field's origin to be held as numbers
+ * (the field starts again only round your head).
+ */
+export function lookCell(s: Pick<TerrainSession, 'world' | 'plane'>): [number, number, number] | null {
+  const look = lookCentre(s.plane)
+  if (!look) return null
+  // Worked out again only when the centre or the field changes (every frame asks).
+  if (lookMemo.look === look && lookMemo.world === s.world) return lookMemo.cell
+  const o = offsetOf(s, look)
+  const cell: [number, number, number] | null = o.some((v) => !Number.isFinite(v) || Math.abs(v) > 2 ** 30) ? null : [o[0] + 0.5, o[1] + 0.5, o[2] + 0.5]
+  lookMemo.look = look; lookMemo.world = s.world; lookMemo.cell = cell
+  return cell
+}
+const lookMemo: { look: Position | null; world: unknown; cell: [number, number, number] | null } = { look: null, world: null, cell: null }
 
 /** A chunk's light on the GPU, and its two materials reading it. */
 interface ChunkLight { tex: Data3DTexture; material: ShaderMaterial; clearMaterial: ShaderMaterial }
@@ -125,7 +152,7 @@ export const MAX_SCALE = 6
  * act on it); with no block in reach, the ghost at arm's length PLACE would
  * fill (`air`, lib/terrain/airPlace.ts), while a block is in hand.
  */
-export const terrainCursor: { hit: RayHit | null; air: AirAim | null } = { hit: null, air: null }
+export { terrainCursor } from '../lib/terrain/terrainCursor'
 
 /**
  * The field's frame in the scene: a cs offset from the field's origin
@@ -206,9 +233,27 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   const lightFlight = useRef(new Set<ChunkSlot>())
   /** Chunks drawn for the first time while Block shading is on, hidden until their light comes. */
   const waiting = useRef(new Set<ChunkSlot>())
+  /** You, in cs offsets (your gibson's centre), as the edge of the blocks held is measured from. */
+  const youAt = useRef<[number, number, number]>([0, 0, 0])
+  /** The look centre likewise (terrain/lookCentre.ts), or null: the edge is measured from the nearer of the two. */
+  const lookAtCell = useRef<[number, number, number] | null>(null)
+  const reach = useRef<FieldReach>({ fogNear: 0, fogFar: 0, fogColor: new Color(0, 0, 0), lampReach: null, youCell: youAt.current, lookCell: null })
+  /** The gibson the camera's target was last in (cs offsets) and the position made for it: a new one only when it moves to another. */
+  const targetWas = useRef<{ cell: [number, number, number]; at: Position | null; field: unknown }>({ cell: [NaN, NaN, NaN], at: null, field: null })
+  /** The cursor and head last measured, and whether the cursor was out of your chunk then. */
+  const cursorWas = useRef<{ at: Position | null; head: Position | null; away: boolean }>({ at: null, head: null, away: false })
+  /** What noteLook was last told: asked again only when one of them changes, or a change waits on the target's rest. */
+  const lookTold = useRef<{ target: Position | null; head: Position | null; plane: number }>({ target: null, head: null, plane: -1 })
+  /** The head `youAt` was last worked out from, and in which field: worked out again only when either changes. */
+  const youFrom = useRef<{ head: unknown; field: unknown }>({ head: null, field: null })
+  /** A chunk's meshes shown unless it waits for its light or lies wholly past the edge of the blocks held round you (all background there). */
+  const showChunk = (slot: ChunkSlot, ms: readonly Mesh[] = meshes.current.get(slot) ?? []): void => {
+    const on = !waiting.current.has(slot) && chunkDrawn(slot.off, youAt.current, lookAtCell.current)
+    for (const m of ms) m.visible = on
+  }
   const reveal = (slot: ChunkSlot): void => {
     if (!waiting.current.delete(slot)) return
-    for (const m of meshes.current.get(slot) ?? []) m.visible = true
+    showChunk(slot)
   }
   const shaded = useRef(new WeakMap<ChunkSlot, { version: number; cols: Uint8Array }>())
   /** When a chunk's light was first held back for neighbours still to come. */
@@ -238,10 +283,35 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     l.tex.dispose(); l.material.dispose(); l.clearMaterial.dispose()
     lights.current.delete(slot)
   }
+  /**
+   * A chunk's materials with no light of its own (full light: Block shading
+   * off, or before its light comes): its own pair all the same, so the shader
+   * knows where the chunk is and can drop its blocks at the edge
+   * (terrain/terrainMaterial.ts). One program with every other chunk's.
+   */
+  const plain = useRef(new Map<ChunkSlot, { material: ShaderMaterial; clearMaterial: ShaderMaterial }>())
+  const dropPlain = (slot: ChunkSlot): void => {
+    const p = plain.current.get(slot)
+    if (!p) return
+    p.material.dispose(); p.clearMaterial.dispose()
+    plain.current.delete(slot)
+  }
+  /** The materials a chunk draws with now: its light's, or its plain pair. */
+  const matsFor = (slot: ChunkSlot): { material: ShaderMaterial; clearMaterial: ShaderMaterial } => {
+    const lit = lights.current.get(slot)
+    if (lit) return lit
+    let p = plain.current.get(slot)
+    if (!p) { p = made.forChunk(null, slot.off); plain.current.set(slot, p) }
+    return p
+  }
+  // No look centre once the field is gone from the scene: the chunks held for it go (one sync, only if there was one;
+  // none waits on a timer, which would land on whatever field is there by then).
+  useEffect(() => () => { lookGone(resetLook()) }, [])
   useEffect(() => () => {
     for (const ms of meshes.current.values()) for (const m of ms) m.geometry.dispose()
     meshes.current.clear()
     for (const slot of [...lights.current.keys()]) dropLight(slot)
+    for (const slot of [...plain.current.keys()]) dropPlain(slot)
     made.dispose()
   }, [made])
   useFrame((state) => {
@@ -254,6 +324,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       for (const ms of meshes.current.values()) for (const m of ms) { g.remove(m); m.geometry.dispose() }
       meshes.current.clear()
       for (const slot of [...lights.current.keys()]) dropLight(slot)
+      for (const slot of [...plain.current.keys()]) dropPlain(slot)
       waiting.current.clear()
       field.current = s
       seen.current = -1
@@ -262,10 +333,15 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     const zoom = drawnScale()
     const show = fieldVisible(s, cs.plane, zoom, tvIsOn())
     g.visible = show
-    if (!s || !show) return
+    if (!s || !show) {
+      if ((lookCentre(cs.plane) || lookPending()) && noteLook(null, headNow(), cs.plane, performance.now())) lookMoved()
+      lookTold.current.target = null
+      return
+    }
     const layers = useLayers.getState()
     const shading = layers.blockShading
-    made.setView(2 ** -zoom, layers.glow, shading, layers.headlamp)
+    const unit = 2 ** -zoom
+    made.setView(unit, layers.glow, shading, layers.headlamp)
     if (shading !== shadingWas.current) {
       shadingWas.current = shading
       seen.current = -1
@@ -273,7 +349,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         // Off: nothing waits, and no light is kept; on again, every chunk's light is worked out afresh.
         for (const slot of [...waiting.current]) reveal(slot)
         for (const slot of [...lights.current.keys()]) dropLight(slot)
-        for (const ms of meshes.current.values()) for (const m of ms) m.material = m.renderOrder ? made.clearMaterial : made.material
+        for (const [slot, ms] of meshes.current) { const p = matsFor(slot); for (const m of ms) m.material = m.renderOrder ? p.clearMaterial : p.material }
         for (const slot of s.world.slots) if (slot.blocks) slot.lightDirty = true
       }
     }
@@ -290,8 +366,63 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       waiting.current.delete(slot)
     }
     for (const slot of [...lights.current.keys()]) if (s.world.chunks.get(slot.off.join(',')) !== slot || !slot.blocks) dropLight(slot)
+    for (const slot of [...plain.current.keys()]) if (!meshes.current.has(slot) && !inFlight.current.has(slot)) dropPlain(slot)
     if (replace) for (const [slot, ms] of meshes.current) for (const m of ms) { fieldMatrix(s, axes, zoom, m.matrix, [32 * slot.off[0], 32 * slot.off[1], 32 * slot.off[2]]); m.matrixWorldNeedsUpdate = true }
-    if (replace) fieldMatrix(s, axes, zoom, heldField.current)
+    if (replace) { fieldMatrix(s, axes, zoom, heldField.current); lookInverse.copy(heldField.current).invert() }
+    // How far the blocks are seen: the scene's fog and the shards' headlamp (what every shard wears), and the edge of the blocks held round you.
+    const head = headNow()
+    const at = youAt.current
+    let moved = false
+    if (head !== youFrom.current.head || s !== youFrom.current.field) {
+      youFrom.current.head = head; youFrom.current.field = s
+      const you = offsetOf(s, head)
+      moved = you[0] + 0.5 !== at[0] || you[1] + 0.5 !== at[1] || you[2] + 0.5 !== at[2]
+      at[0] = you[0] + 0.5; at[1] = you[1] + 0.5; at[2] = you[2] + 0.5
+    }
+    // Where you look: the cursor (VIEW's, what HOP HERE goes to) when it is out of your chunk, else the orbit's target.
+    // Never in first-person WALK, where the camera is your eye. A second centre for the field when it is far from you
+    // (terrain/lookCentre.ts).
+    const controls = state.controls as unknown as { target?: Vector3 } | null
+    let target: Position | null = null
+    const cur = cs.walking ? null : cs.cursor
+    const cw = cursorWas.current
+    if (cur && (cur !== cw.at || head !== cw.head)) { cw.at = cur; cw.head = head; cw.away = cursorLeads(cur, head) }
+    if (cur && cw.away) target = cur
+    else if (!cs.walking && controls?.target) {
+      lookAt.copy(controls.target).applyMatrix4(lookInverse)
+      const tw = targetWas.current
+      const cx = Math.floor(lookAt.x), cy = Math.floor(lookAt.y), cz = Math.floor(lookAt.z)
+      if (Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(cz) && Math.abs(cx) <= 2 ** 30 && Math.abs(cy) <= 2 ** 30 && Math.abs(cz) <= 2 ** 30) {
+        if (cx !== tw.cell[0] || cy !== tw.cell[1] || cz !== tw.cell[2] || tw.field !== s) {
+          const o = s.world.origin
+          tw.cell = [cx, cy, cz]; tw.field = s
+          tw.at = { x: o.x + BigInt(cx), y: o.y + BigInt(cy), z: o.z + BigInt(cz) }
+        }
+        target = tw.at
+      }
+    }
+    const told = lookTold.current
+    if (target !== told.target || head !== told.head || s.plane !== told.plane || lookPending()) {
+      told.target = target; told.head = head; told.plane = s.plane
+      if (noteLook(target, head, s.plane, performance.now())) lookMoved()
+    }
+    const lc = lookCell(s)
+    const lw = lookAtCell.current
+    if ((lc === null) !== (lw === null) || (lc && lw && (lc[0] !== lw[0] || lc[1] !== lw[1] || lc[2] !== lw[2]))) { lookAtCell.current = lc; moved = true }
+    const r = reach.current
+    r.lookCell = lookAtCell.current
+    const fog = state.scene.fog as { near?: number; far?: number; color?: Color } | null
+    if (fog && typeof fog.near === 'number' && typeof fog.far === 'number' && fog.far > fog.near) {
+      r.fogNear = fog.near / unit
+      r.fogFar = fog.far / unit
+      if (fog.color) r.fogColor.copy(fog.color)
+    } else {
+      // No fog in the scene: none on the blocks either, as none on the shards.
+      r.fogNear = 1e9; r.fogFar = 2e9
+    }
+    r.lampReach = headlampUniforms.uHeadlamp.value > 0.5 ? headlampUniforms.uHeadlampReach.value : null
+    made.setReach(r)
+    if (moved) for (const [slot, ms] of meshes.current) showChunk(slot, ms)
     const st = useTerrain.getState()
     const ask = heldAsk.current
     ask.world = st.active ? s.world : null
@@ -322,7 +453,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         // First drawn with Block shading on: hidden until its light comes (a chunk meshed again while it waits keeps waiting).
         if (useLayers.getState().blockShading && !lit && (!old || waiting.current.has(slot))) waiting.current.add(slot)
         // The solid blocks, then the see-through ones (drawn after, blended over what is behind).
-        for (const [vertices, indices, material, order] of [[m.vertices, m.indices, lit?.material ?? made.material, 0], [m.clearVertices, m.clearIndices, lit?.clearMaterial ?? made.clearMaterial, 1]] as const) {
+        for (const [vertices, indices, material, order] of [[m.vertices, m.indices, matsFor(slot).material, 0], [m.clearVertices, m.clearIndices, matsFor(slot).clearMaterial, 1]] as const) {
           if (indices.length === 0) continue
           const geo = new BufferGeometry()
           const ib = new InterleavedBuffer(vertices, FLOATS_PER_VERTEX)
@@ -336,10 +467,10 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
           mesh.renderOrder = order
           fieldMatrix(s, axes, drawnScale(), mesh.matrix, [32 * slot.off[0], 32 * slot.off[1], 32 * slot.off[2]])
           mesh.name = `terrain-chunk-${slot.key}${order ? '-clear' : ''}`
-          mesh.visible = !waiting.current.has(slot)
           g.add(mesh)
           made2.push(mesh)
         }
+        showChunk(slot, made2)
         meshes.current.set(slot, made2)
       }, () => { inFlight.current.delete(slot); slot.dirty = true; seen.current = -1 })
     }
@@ -395,6 +526,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         const mats = made.forChunk(tex, slot.off)
         lights.current.set(slot, { tex, ...mats })
         for (const m of meshes.current.get(slot) ?? []) m.material = m.renderOrder ? mats.clearMaterial : mats.material
+        dropPlain(slot)
         reveal(slot)
       }, () => { lightFlight.current.delete(slot); slot.lightDirty = true; seen.current = -1 })
     }
@@ -411,6 +543,25 @@ const occInverse = new Matrix4()
 const occFrom = new Vector3()
 const occDir = new Vector3()
 const occPoint = new Vector3()
+
+/**
+ * `test` (a cell test for raycast.ts) narrowed to the blocks drawn: a block
+ * dropped at the edge of the blocks held round you (the shader's own rule,
+ * terrain/terrainMaterial.ts blockDropped, from the head as it stands now
+ * and the look centre, terrain/lookCentre.ts) is
+ * not drawn, so it takes no tap and hides nothing; every one drawn does. The
+ * cell is asked of `test` first, every time: the cursor's rule remembers what
+ * it has passed (raycast.ts aimTest). What blockOcclusion and VIEW's tap
+ * (ViewTapLayer.tsx) walk the blocks with.
+ */
+export function drawnOnly(s: Pick<TerrainSession, 'world' | 'plane'>, test: (i: number, j: number, k: number) => boolean): (i: number, j: number, k: number) => boolean {
+  const h = offsetOf(s, headNow())
+  const you: [number, number, number] = [h[0] + 0.5, h[1] + 0.5, h[2] + 0.5]
+  // The look centre too, when there is one: the shader measures from the nearer of the two (terrain/terrainMaterial.ts).
+  const look = lookCell(s)
+  const cell: [number, number, number] = [0, 0, 0]
+  return (i, j, k) => { if (!test(i, j, k)) return false; cell[0] = i; cell[1] = j; cell[2] = k; return !blockDropped(cell, you, look) }
+}
 
 /**
  * How far along `ray` (render space, the scene's) the first block that hides
@@ -455,7 +606,8 @@ export function blockOcclusion(s: TerrainSession | null, axes: ViewAxes, ray: Ra
   // In TERRAIN, the cursor's own rule (aimTest), so a liquid in front hides a shard from taps exactly as it takes the
   // cursor's press: the nearest thing takes the tap, never both. Elsewhere only solid blocks hide (a shard in see-through water is tapped).
   const read = cellReaders(s)
-  const hides = useTerrain.getState().active ? aimTest(read.blockAt, start > 0) : read.solid
+  const test = useTerrain.getState().active ? aimTest(read.blockAt, start > 0) : read.solid
+  const hides = drawnOnly(s, test)
   const at: [number, number, number] = [o[0] + d[0] * start - 0.5, o[1] + d[1] * start - 0.5, o[2] + d[2] * start - 0.5]
   const hit = raycast(at, d as [number, number, number], leave - start, hides, start > 0 ? 'hit' : 'skip')
   if (!hit) return null
@@ -464,9 +616,9 @@ export function blockOcclusion(s: TerrainSession | null, axes: ViewAxes, ray: Ra
   return occPoint.distanceTo(ray.origin)
 }
 
-/** One field's cell lookups, made once per field, not per ray (the cursor casts every frame). */
+/** One field's cell lookups, made once per field, not per ray (the cursor casts every frame; VIEW's tap too, scene/ViewTapLayer.tsx). */
 const readers = new WeakMap<TerrainSession, { blockAt: (i: number, j: number, k: number) => number; solid: (i: number, j: number, k: number) => boolean }>()
-function cellReaders(s: TerrainSession): { blockAt: (i: number, j: number, k: number) => number; solid: (i: number, j: number, k: number) => boolean } {
+export function cellReaders(s: TerrainSession): { blockAt: (i: number, j: number, k: number) => number; solid: (i: number, j: number, k: number) => boolean } {
   let r = readers.get(s)
   if (!r) {
     const blockAt = (i: number, j: number, k: number): number => s.world.blockCs(i, j, k)
@@ -529,6 +681,11 @@ function heldPlaceable(): number | null {
 interface AirScratch { cell: Cell; eye: [number, number, number] }
 const hoverAir: AirScratch = { cell: [0, 0, 0], eye: [0, 0, 0] }
 const pressAir: AirScratch = { cell: [0, 0, 0], eye: [0, 0, 0] }
+/** The cell as far along the look as the ghost would stand, whatever is in hand (terrainCursor `ahead`), and the cross's own while placing in MAIN. */
+const aheadCell: Cell = [0, 0, 0]
+/** The eye in the field's cells, for the body MAIN's placing never aims into (store/mainPlace.ts bodyNow). */
+const eyeNow: [number, number, number] = [0, 0, 0]
+const followCell: Cell = [0, 0, 0]
 
 /**
  * The ghost along a ray in the field's frame (`from`, `toward`, as Marks
@@ -539,6 +696,22 @@ function airAimInto(out: AirScratch, hit: RayHit | null, origin: Vector3, dir: V
   if (hit || heldPlaceable() === null || !airPlacing()) return null
   out.eye[0] = origin.x - 0.5; out.eye[1] = origin.y - 0.5; out.eye[2] = origin.z - 0.5
   return airCellInto(out.cell, out.eye[0], out.eye[1], out.eye[2], dir.x, dir.y, dir.z, distance) ? out : null
+}
+
+/**
+ * The placement from MAIN onto what the cross points at now (lib/terrain/terrainCursor.ts mainCell: the cell on the
+ * face it looks at, else as far along as the ghost would stand), written only when it changes (mainPlace followCross,
+ * which holds an aim the MOVE card stepped until the look settles elsewhere). Never past
+ * the block it looks at: when that cell is one your body takes (looking down at your feet), the aim stays where it was.
+ */
+function followAim(s: TerrainSession, aim: (p: null) => RayHit | null, airDistance: number): void {
+  const hit = aim(null)
+  const eye: [number, number, number] = [from.x - 0.5, from.y - 0.5, from.z - 0.5]
+  const ahead = !hit && airCellInto(followCell, eye[0], eye[1], eye[2], toward.x, toward.y, toward.z, airDistance) ? followCell : null
+  const m = mainCell({ hit, air: null, ahead }, bodyCells(offsetOf(s, headNow()), eye))
+  if (!m || !('cell' in m)) return
+  const o = s.world.origin
+  followCross({ x: o.x + BigInt(m.cell[0]), y: o.y + BigInt(m.cell[1]), z: o.z + BigInt(m.cell[2]) })
 }
 
 const ray = new Raycaster()
@@ -584,7 +757,13 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     if (!f || !o || !sv || !rg || !gg) return
     const st = useTerrain.getState()
     const cs = useCyberspace.getState()
-    const on = !!s && st.active && s.plane === cs.plane
+    // Looking back along your chain from MAIN (store/mainHistory.ts), the eye is out of your head: no outline, no ghost,
+    // and a press that reached here is dropped, never made from the past position or later at your head.
+    const lookingBackNow = st.active && !cs.walking && lookingBack(cs)
+    // The look-ahead cell a placement from MAIN falls back on goes too (store/mainPlace.ts mainAim): it was cast from
+    // your head before you looked back, and nothing may be aimed by it until the eye is home and casts again.
+    if (lookingBackNow) { terrainInput.action = null; terrainCursor.ahead = null }
+    const on = !!s && st.active && s.plane === cs.plane && !lookingBackNow
     f.visible = on
     if (!s || !on) { terrainCursor.hit = null; terrainCursor.air = null; useAirPlace.getState().setGhost('off'); return }
     fieldMatrix(s, axes, drawnScale(), f.matrix)
@@ -609,6 +788,10 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     const airDistance = useAirPlace.getState().distance
     terrainCursor.hit = aim(terrainInput.hover)
     terrainCursor.air = airAimInto(hoverAir, terrainCursor.hit, from, toward, airDistance)
+    // Where a placement from MAIN lands with no block met and no ghost (a shard in hand): as far along as the ghost would stand.
+    terrainCursor.ahead = airCellInto(aheadCell, from.x - 0.5, from.y - 0.5, from.z - 0.5, toward.x, toward.y, toward.z, airDistance) ? aheadCell : null
+    eyeNow[0] = from.x - 0.5; eyeNow[1] = from.y - 0.5; eyeNow[2] = from.z - 0.5
+    terrainCursor.eye = eyeNow
     const act = terrainInput.action
     const now = performance.now()
     if (act) {
@@ -624,7 +807,8 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       const toy = pickToy(from, toward, hit ? hit.distance + 0.5 : air ? airDistance + 0.5 : CURSOR_REACH + 1)
       if (toy) { usePrizePick.getState().select(toy); hidden.current = false; return }
       if (act.kind === 'mine') st.mine(hit)
-      else st.place(hit, air)
+      // A typed slot's PLACE opens its cards over MAIN, and with them up PLACE presses theirs (store/hotbarPlace.ts); a block's places as ever.
+      else if (!placeHeldFromMain(act.at !== null)) st.place(hit, air)
       if (act.at) { terrainCursor.hit = hit; terrainCursor.air = air }
       hidden.current = false
     } else if (terrainCursor.hit && now - looked.current >= SHARD_LOOK_MS) {
@@ -673,6 +857,9 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       const at = s.world.locate(hit.cell[0], hit.cell[1], hit.cell[2])
       ;(o.material as LineBasicMaterial).color.set(cellInReach(s, hit.cell) ? AIM_COLORS[aimAt(at.slot?.key ?? null, at.cell)] : OUTLINE_FAR)
     }
+    // The cards up over MAIN (store/mainPlace.ts): the placement follows the cross as you look round, never the mouse
+    // resting on the cards. Last, as the cross's ray is cast again here.
+    if (cs.placeAim !== null && aimFollows()) followAim(s, aim, airDistance)
     if (now - last.current < 200) return
     last.current = now
     // The chunks in reach of where the walk has taken you, and the one SURVEY would fill.
@@ -715,6 +902,8 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       </lineSegments>
       {/* The chunk a SURVEY hold will fill, lit while it is held, flashing as it completes. */}
       <SurveyGlow />
+      {/* The edge of the chunk you stand in, glowing as you near it, solid while STAY IN THIS CHUNK is on (ChunkWall.tsx). */}
+      <ChunkWall />
       {/* Every developed plot near you keeps a blue outline (DECK-0009 §3.10a). */}
       <PlotOutline />
     </group>

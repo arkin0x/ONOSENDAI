@@ -39,7 +39,8 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useInventory } from '../../store/useInventory'
 import { useShards, type MyDeployment } from '../../store/useShards'
 import { SecretModal } from '../SecretModal'
-import { DeleteItem, InventoryPanel } from '../InventoryPanel'
+import { DeleteItem } from '../InventoryPanel'
+import { mountItemsAndBag } from '../../test/bagMount'
 
 const at = { x: 1n, y: 2n, z: 3n }
 const where = { at: { x: '1', y: '2', z: '3' }, plane: 0 as const, height: 4, lookupId: 'lookup', keyHex: 'aa'.repeat(32), relays: [], published: false }
@@ -119,7 +120,7 @@ describe('ITEMS', () => {
     const { me, key, lock, restore } = setup()
     const row = heldFromForged(me, key.inner as NostrEvent, lock, { lookupId: 'l', bagId: 'b', at: where.at, plane: 0, height: 4 }, 1)
     useInventory.setState({ items: { [row.id]: row } })
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag()
     await m.press(/^KEY ITEMS · 1$/)
     expect(m.buttons(/^ARCHIVED/)).toHaveLength(0)
     expect(m.says('Wind Key')).toBe(true)
@@ -127,8 +128,8 @@ describe('ITEMS', () => {
     await m.press(/^ARCHIVE$/)
     expect(m.buttons(/^MINE 0$/)).toHaveLength(1)
     expect(m.buttons(/^ARCHIVED 1$/)).toHaveLength(1)
-    // Not counted on the panel's button, as the old chip never counted it.
-    expect(m.buttons(/^KEY ITEMS · 0$/)).toHaveLength(1)
+    // Not counted on the panel's button nor the bag's chip, as the old chip never counted it.
+    expect(m.buttons(/^KEY ITEMS · 0$/)).toHaveLength(2)
     expect(m.says('Wind Key')).toBe(false)
     await m.press(/^ARCHIVED 1$/)
     expect(m.says('Wind Key')).toBe(true)

@@ -22,7 +22,6 @@ export type ScreenPart =
   | 'pad.go' // COMMIT (GO), the slot right of RECALL
   | 'pad.arrows' // the six cursor keys, and WALK's four
   | 'pad.recall' // RECALL (BACK TO ME), and WALK in its slot
-  | 'pad.gravity' // GRAVITY in WALK
   | 'pad.zoom' // + and - and the 2^ readout
   | 'pad.jumps' // the globe and the cube: one-press zooms
   | 'pad.modes' // the HOP / VIEW / BUILD / SCAN ring in the commit slot
@@ -41,11 +40,10 @@ export type RevealAt = string
 export const REVEAL: Readonly<Record<RevealId, RevealAt>> = {
   // The green box: one button to press.
   'pad.go': 'box',
-  // The course: the player moves the cursor themselves, and can bring it back.
-  'pad.arrows': 'to-course',
+  // The blocks steps walk with the tools (the stick in TERRAIN), before the course, where the player moves the cursor themselves and can bring it back.
+  'pad.arrows': 'open-terrain',
   'pad.recall': 'to-course',
   compass: 'to-course',
-  'pad.gravity': 'gravity',
   // Your items: the menu opens on ITEMS (with the tour's own panel and Settings, the way out).
   menu: 'inventory',
   'panel.items': 'inventory',
@@ -85,8 +83,6 @@ export const REVEAL: Readonly<Record<RevealId, RevealAt>> = {
   'panel.legend': 'never',
   'panel.derezz': 'never',
   'panel.relays': 'never',
-  // MODES: the newcomer view's pad is the default one (store/modeOrder.ts).
-  'panel.modes': 'never',
 }
 
 /** How the newcomer view stands for the identity on screen. */

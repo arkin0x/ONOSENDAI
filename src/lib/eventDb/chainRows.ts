@@ -303,6 +303,120 @@ export async function readChain(db: IDBDatabase, pubkey: string, canonical?: str
   return { events: rows.map(eventOf), published, checked, ruled, canonical: held, stats: record.stats, held: record.held, savedAt: record.savedAt, generation: record.generation, headId: record.headId }
 }
 
+/** How many rows one read of chainBuilderTags takes at a time: a compact row is about a kilobyte, so a couple of megabytes. */
+const TAG_SCAN_BATCH = 2_000
+
+/** The META entry naming the spawn found to begin an identity's history on the canonical relay (chainBuilderTags `spawnKnownFirst`). */
+export const firstSpawnKey = (pubkey: string): string => `firstSpawn:${pubkey}`
+
+/**
+ * The actions of a chain that name or retire a builder key (DECK-0009 §4.4),
+ * up to its newest action the canonical relay is known to hold: what
+ * lib/terrain/builderStatus.ts reads of its own author's moves (OwnChain).
+ * Only those actions leave the worker: the owner's 20,000 moves hold about 25
+ * (2026-12-06).
+ */
+export interface ChainBuilderTags {
+  /** Each action with a `builder` or `builder-retire` tag, up to the confirmed one, in chain order, as kept (a compact one keeps every tag but its openings); `checked`: its signature was checked (NIP-01 flag 1) or it is compact, which only this store vouches for. */
+  tagged: Array<{ event: NostrEvent; checked: boolean }>
+  /** How many actions from the spawn up to the confirmed one. */
+  confirmedLength: number
+  /** The newest action confirmed on the canonical relay (acked, and its `seen` names it), with no unconfirmed tagged action before it. */
+  confirmedId: string
+  confirmedAt: number
+  spawnId: string
+  spawnAt: number
+  /** The spawn was found before to begin the identity's history on the relay (noteFirstSpawn). */
+  spawnKnownFirst: boolean
+}
+
+/**
+ * The chain's actions that name or retire a key, scanned here in batches, up to
+ * its newest action confirmed on the canonical relay (`canonical`): a relay
+ * acknowledged it and its `seen` names the canonical relay. A tagged action
+ * not confirmed so (made while LOCAL, held, in conflict, or not sent yet) ends
+ * what is taken before it: a naming or retirement only this device holds must
+ * count for nobody here either, and the relay is asked for everything after.
+ *
+ * Null when the chain is not whole back to its spawn as rows (no record, rows
+ * that do not match it, a first row that is no spawn, a link that does not
+ * join, an action not the identity's own movement, a tagged one whose bytes no
+ * longer hash to its id) or when nothing of it is confirmed. Read only.
+ */
+export async function chainBuilderTags(db: IDBDatabase, pubkey: string, canonical: string): Promise<ChainBuilderTags | null> {
+  const first = db.transaction([CHAINS, META], 'readonly')
+  const record0 = await request(first.objectStore(CHAINS).get(pubkey)) as ChainRecord | undefined
+  if (!record0 || record0.length < 1) return null
+  /** The chain's length and head as the latest batch's record says. */
+  let length = record0.length
+  let headId = record0.headId
+  const firstNote = await request(first.objectStore(META).get(firstSpawnKey(pubkey))) as { value?: unknown } | undefined
+  const tagged: Array<{ event: NostrEvent; checked: boolean; n: number }> = []
+  let spawn: NostrEvent | null = null
+  let prev: NostrEvent | null = null
+  let seen = 0
+  /** The newest confirmed action so far, while no unconfirmed tagged one came before it. */
+  let confirmed: { n: number; e: NostrEvent } | null = null
+  let blocked = false
+  // Each batch its own short read-only transaction, with the record read again beside its rows: a WALK step's commit
+  // (a read-write transaction) waits for none but the batch in hand, never the whole scan. A move committed meanwhile
+  // only adds places, read in their turn; a take-back or a fold rewrites the chain from some place to its end, so the
+  // first row read after it no longer names the last one read before it as its `previous`, and the scan is null.
+  for (let from = 0; from < length; from += TAG_SCAN_BATCH) {
+    const tx = db.transaction([CHAINS, EVENTS], 'readonly')
+    const record = await request(tx.objectStore(CHAINS).get(pubkey)) as ChainRecord | undefined
+    if (!record || record.length <= from || (spawn && record.spawnId !== spawn.id)) return null
+    const to = Math.min(from + TAG_SCAN_BATCH, record.length) - 1
+    const rows = await request(tx.objectStore(EVENTS).index('byChain').getAll(IDBKeyRange.bound([pubkey, from], [pubkey, to]))) as EventRow[]
+    if (rows.length !== to - from + 1) return null
+    length = record.length
+    headId = record.headId
+    for (const row of rows) {
+      const e = eventOf(row)
+      if (e.pubkey !== pubkey || e.kind !== 3333 || !Array.isArray(e.tags)) return null
+      if (!spawn) {
+        if (row.id !== record.spawnId || actionLink(e) !== null || !e.tags.some((t) => t[0] === 'A' && t[1] === 'spawn')) return null
+        spawn = e
+      } else {
+        const link = actionLink(e)
+        if (!link || link.previousId !== prev!.id || link.genesisId !== spawn.id) return null
+      }
+      prev = e
+      const n = seen++
+      const onRelay = row.acked === 1 && row.seen?.includes(canonical) === true
+      const named = e.tags.some((t) => t[0] === 'builder' || t[0] === 'builder-retire')
+      if (named && !onRelay) blocked = true
+      if (onRelay && !blocked) confirmed = { n, e }
+      if (!named || blocked) continue
+      // A compact action vouches for its own bytes (isSlim); a whole one must still hash to its id.
+      const slim = isSlim(e)
+      if (!slim) {
+        let sound = false
+        try { sound = getEventHash(e) === e.id } catch { sound = false }
+        if (!sound) return null
+      }
+      tagged.push({ event: e, checked: slim || row.nip01 === 1, n })
+    }
+  }
+  if (!spawn || !prev || seen !== length || prev.id !== headId || !confirmed) return null
+  const upTo = confirmed.n
+  return {
+    tagged: tagged.filter((t) => t.n <= upTo).map(({ event, checked }) => ({ event, checked })),
+    confirmedLength: upTo + 1,
+    confirmedId: confirmed.e.id,
+    confirmedAt: confirmed.e.created_at,
+    spawnId: spawn.id,
+    spawnAt: spawn.created_at,
+    spawnKnownFirst: firstNote?.value === spawn.id,
+  }
+}
+
+/** Note that `spawnId` was found to begin `pubkey`'s history on the canonical relay: chainBuilderTags says so from then on. */
+export async function noteFirstSpawn(db: IDBDatabase, pubkey: string, spawnId: string): Promise<void> {
+  const tx = db.transaction(META, 'readwrite')
+  await inTransaction(tx, async () => { tx.objectStore(META).put({ key: firstSpawnKey(pubkey), value: spawnId }) })
+}
+
 /** A branch of this device set aside: never written over, read by nothing that reads the chain. */
 export interface PartedBranch { pubkey: string; at: number; headId: string; ids: string[]; published: string[]; stats: Record<string, unknown>; held: boolean; savedAt: number }
 

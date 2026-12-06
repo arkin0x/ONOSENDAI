@@ -47,18 +47,36 @@
  * bar of ticks in its bottom padding, on whichever face the chip has
  * (ChainAhead.tsx; arkinox, 2026-11-17). Only on your own chain at its
  * head, and the chip is the same size with it and without.
+ *
+ * THE STEPS (owner, 2026-12-05: "chain scrubber buttons are broken"). The
+ * four buttons were 26px glyph boxes that shrank beside the rail on a phone
+ * (19px at 412 wide, the |◀ wrapping into a bar over a triangle), dimmed
+ * whole at the ends, and the rail's thumb hung 6px past its ends over ◀ at
+ * the spawn and over ▶ at the head, so a tap there scrubbed instead. Now each
+ * is a 44px chamfered plate that never shrinks, with a lucide chevron (its
+ * key printed under it with a mouse: Home, [, ], End), the thumb rides a
+ * track inset inside the rail so it never leaves it, and a disabled end keeps
+ * its plate and dims only its icon. On a panel too narrow for the rail
+ * between them the rail takes its own line above the four (styles.css
+ * .explorer__scrub).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { MessageCircle, TriangleAlert } from 'lucide-react'
+// One status-row panel open at a time: the explorer's flag is wired to the others there.
+import './statusPanels'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ChevronDown, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, GitMerge, Link2, MessageCircle, RefreshCw, TriangleAlert, Upload, type LucideIcon } from 'lucide-react'
+import { LiveChip, LiveSwitch } from './LiveSwitch'
+import { setNotice } from './NoticeLine'
+import { useRevealClass } from '../newcomer/useNewcomer'
 import { ItemIcon } from './ItemIcon'
 import { findLcaHeight } from 'cyberspace-core'
 import { keyStateForAction, useSecrets } from '../store/useSecrets'
-import { noCallout, useRepeatable } from '../hooks/useRepeatable'
+import { keyPress, noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { CopyValue } from './ui/CopyValue'
 import { formatAgo, formatStamp, shortHex } from '../lib/time'
 import { useCyberspace, type CyberspaceState } from '../store/useCyberspace'
 import { useReleaseGate } from '../lib/release'
+import { unsentOf } from '../lib/unsent'
 import { actionKind, actionLabel } from '../lib/events'
 import { nip19 } from 'nostr-tools'
 import { ConfirmModal } from './ConfirmModal'
@@ -105,23 +123,107 @@ const ADOPTED_MS = 8000
  * Not at all with ?nochip=1 (lib/hudFlags.ts): nothing below runs, the edge
  * bar's hooks included.
  */
-export function ChainExplorer(): JSX.Element | null {
-  return hudFlags().nochip ? null : <ChainExplorerUnlessBuilding />
+export function ChainExplorer({ beside = null }: { beside?: ReactNode }): JSX.Element | null {
+  // LOCAL and LIVE stay reachable where the chain chip is not drawn: the dot alone (LiveChip).
+  if (hudFlags().nochip) return <div className="statusrow"><LiveChip />{beside}</div>
+  return <ChainExplorerUnlessBuilding beside={beside} />
 }
 
-function ChainExplorerUnlessBuilding(): JSX.Element | null {
+function ChainExplorerUnlessBuilding({ beside }: { beside: ReactNode }): JSX.Element | null {
   const building = useBuilder((s) => s.active)
-  return building ? null : <ChainExplorerChip />
+  if (building) return <div className="statusrow"><LiveChip />{beside}</div>
+  return <ChainExplorerChip beside={beside} />
 }
 
-/** Unpublished events of the chain in hand, counted once per change of the chain or its publish states. */
-let keptMemo: { events: unknown; published: unknown; count: number } | null = null
+/** The closed chip's face: how full its bar is, 0 to 1, and its colour. */
+export interface ChipFace {
+  fill: number
+  /** ok: cyan; history: amber, a place you are not at; sync: amber, the chain read or caught up; bad: red, the chain could not be checked. (Dropped work is a red notice under the row; the chip keeps its face.) */
+  tone: 'ok' | 'history' | 'sync' | 'bad'
+}
+
+/**
+ * The closed chip's face from the chip state (chainChipState) and the mark's
+ * place on the chain (`fraction`, 0 to 1, 1 at the head): cyan and full when
+ * up to date; amber while the chain is being read, checked or caught up
+ * (filled as far as the catch-up has got, when the relay could count); red
+ * when it could not be checked; amber and part full in history.
+ */
+export function chipFace(chipState: string, own: boolean, fraction: number, loadingFirst = false): ChipFace {
+  if (loadingFirst) return { fill: 0.15, tone: 'sync' }
+  if (own && chipState.startsWith('catching:')) {
+    const [, got, total] = chipState.split(':')
+    const n = Number(got), t = Number(total)
+    return { fill: total && t > 0 ? Math.max(0.04, Math.min(1, n / t)) : 0.5, tone: 'sync' }
+  }
+  if (own && (chipState.startsWith('loading:') || chipState === 'verifying' || chipState === 'checking')) return { fill: chipState.startsWith('loading:') ? 0.15 : 1, tone: 'sync' }
+  if (own && chipState === 'unchecked') return { fill: 1, tone: 'bad' }
+  const f = Math.max(0, Math.min(1, fraction))
+  return { fill: f, tone: f < 1 ? 'history' : 'ok' }
+}
+
+/** A notice under the status row, in the chain's words: what it says, its colour and icon, and what a tap does. */
+export interface ChainNotice {
+  words: string
+  label: string
+  tone: 'warn' | 'info' | 'bad'
+  Icon: LucideIcon
+  /** A tap: opens the explorer (chip), publishes what is kept (publish), or explains a fold (fork). */
+  press: 'chip' | 'publish' | 'fork'
+  /** What it is, for the notice line's order and to show two that say the same thing once (hud/NoticeLine.tsx). */
+  kind: 'replaced' | 'dropped' | 'adopted' | 'catching' | 'loading' | 'unchecked' | 'kept'
+}
+
+/** The notice line's order for the chain's notices: lower first (hud/NoticeLine.tsx; publishing's sit between). */
+export const CHAIN_NOTICE_RANK: Record<ChainNotice['kind'], number> = { replaced: 0, dropped: 1, unchecked: 4, kept: 5, catching: 7, loading: 8, adopted: 20 }
+
+/**
+ * The chain's notice, or null when there is nothing to say (owner,
+ * 2026-12-03: "steady states stay quiet; what needs you shows as one notice
+ * line under the row"). The same words the chip said before, each in its
+ * colour: what a fold from another device did (red for dropped or replaced
+ * work, cyan for an adoption, for a while), the chain being read, checked
+ * or caught up (amber), a chain that could not be checked (red), and moves
+ * kept while LIVE with the gate shut (amber, a tap publishes them). LOCAL's
+ * kept moves are not a notice: LOCAL is a choice, the dot says it, and the
+ * open chip counts them.
+ */
+export function chainNotice({ fork, fresh, own, chipState }: { fork: CyberspaceState['forkNotice']; fresh: boolean; own: boolean; chipState: string }): ChainNotice | null {
+  if (fork && fork.replaced) return { words: 'CHAIN REPLACED BY A NEW SPAWN', label: 'Your chain was replaced by a new spawn from another device. Tap to read why.', tone: 'bad', Icon: TriangleAlert, press: 'fork', kind: 'replaced' }
+  if (fork && fork.dropped > 0) return { words: `${fork.dropped} ACTION${fork.dropped === 1 ? '' : 'S'} DROPPED`, label: `${fork.dropped} actions from this device were dropped. Tap to read why.`, tone: 'bad', Icon: TriangleAlert, press: 'fork', kind: 'dropped' }
+  if (fork && fork.adopted > 0 && fresh) return { words: `CAUGHT UP: ${fork.adopted} ${fork.adopted === 1 ? 'MOVE' : 'MOVES'} FROM ANOTHER DEVICE`, label: `Caught up: ${fork.adopted} ${fork.adopted === 1 ? 'move' : 'moves'} from another device. Tap to read why.`, tone: 'info', Icon: GitMerge, press: 'fork', kind: 'adopted' }
+  if (!own) return null
+  if (chipState.startsWith('catching:')) return { words: `CATCHING UP ${catchingUpWords(chipState)}`, label: `Catching up with another device: ${catchingUpLabel(chipState)}. A move waits until this is done.`, tone: 'warn', Icon: RefreshCw, press: 'chip', kind: 'catching' }
+  if (chipState.startsWith('loading:')) return { words: loadingWords(chipState.length > 8 ? Number(chipState.slice(8)) : null), label: 'Loading the saved chain from this device. A move waits until it is here and checked.', tone: 'warn', Icon: RefreshCw, press: 'chip', kind: 'loading' }
+  if (chipState === 'verifying') return { words: 'CHECKING SIGNATURES', label: "Checking the saved chain's signatures. A move waits until this is done.", tone: 'warn', Icon: RefreshCw, press: 'chip', kind: 'loading' }
+  if (chipState === 'checking') return { words: 'COMPARING WITH RELAYS', label: 'Comparing the chain with the relays. A move waits until this is done.', tone: 'warn', Icon: RefreshCw, press: 'chip', kind: 'loading' }
+  if (chipState === 'unchecked') return { words: 'CHAIN NOT CHECKED', label: 'The relays did not answer, so this device could not check for moves made elsewhere. Nothing is signed until they answer.', tone: 'bad', Icon: TriangleAlert, press: 'chip', kind: 'unchecked' }
+  if (chipState.startsWith('kept:')) {
+    const n = chipState.slice(5)
+    return { words: `${n} KEPT HERE: PUBLISH`, label: `${n} ${n === '1' ? 'move' : 'moves'} kept on this device. Tap to publish, or they go with your next move.`, tone: 'warn', Icon: Upload, press: 'publish', kind: 'kept' }
+  }
+  return null
+}
+
+/**
+ * The closed chip's trail: the bar (its fill as a transform, so a change
+ * paints nothing), the LIVE dot and the chevron. The dot says its state by
+ * shape as well as colour: green and lit for LIVE, grey with a slash for
+ * LOCAL (ruled 2026-12-03), so it reads for colour-blind players too.
+ */
+export function ChainChipMarks({ fill, live, veil = '' }: { fill: number; live: boolean; veil?: string }): JSX.Element {
+  return (
+    <>
+      <span className="explorer__bar" aria-hidden><i style={{ transform: `scaleX(${Math.max(0, Math.min(1, fill))})` }} /></span>
+      <span className={`livedot ${live ? 'livedot--live' : 'livedot--local'}${veil}`} role="img" aria-label={live ? 'LIVE' : 'LOCAL'} />
+      <ChevronDown className="explorer__chev" size={11} strokeWidth={2} aria-hidden />
+    </>
+  )
+}
+
+/** Unpublished events of the chain in hand: the backlog as it is kept while the chain grows (lib/unsent.ts), not a count over the whole chain at every step. */
 function keptHere(events: CyberspaceState['events'], published: CyberspaceState['published']): number {
-  if (keptMemo && keptMemo.events === events && keptMemo.published === published) return keptMemo.count
-  let count = 0
-  for (const e of events) if (published[e.id] !== 'ok') count++
-  keptMemo = { events, published, count }
-  return count
+  return unsentOf(events, published).length
 }
 
 /**
@@ -195,7 +297,51 @@ export function timeLeftWords(seconds: number): string {
   return seconds < 60 ? `${Math.max(5, Math.ceil(seconds / 5) * 5)} S LEFT` : `${Math.ceil(seconds / 60)} MIN LEFT`
 }
 
-function ChainExplorerChip(): JSX.Element {
+/** What a step button does when pressed: a pointer press (held to repeat for the single steps) and Enter or Space on it. */
+interface StepPress {
+  onPointerDown: (e: React.PointerEvent) => void
+  onPointerUp?: () => void
+  onPointerCancel?: () => void
+  onPointerLeave?: () => void
+  onClick: (e: React.MouseEvent) => void
+}
+
+/**
+ * One of the scrubber's four steps: a 44px chamfered plate, its lucide
+ * chevron, and with a mouse its key printed under it (styles.css
+ * .explorer__stepkey). Disabled, the plate stays and only the icon dims.
+ */
+export function StepButton({ slot, label, title, keyName, keyShown, Icon, disabled, press }: {
+  slot: 'first' | 'back' | 'fwd' | 'last'
+  label: string
+  title: string
+  keyName: string
+  keyShown: string
+  Icon: LucideIcon
+  disabled: boolean
+  press: StepPress
+}): JSX.Element {
+  return (
+    <button
+      type="button"
+      className={`explorer__step explorer__step--${slot} chamfered`}
+      title={title}
+      aria-label={label}
+      aria-keyshortcuts={keyName}
+      disabled={disabled}
+      {...noCallout}
+      {...press}
+    >
+      <Icon className="explorer__stepicon" size={16} strokeWidth={2.25} aria-hidden />
+      <span className="explorer__stepkey" aria-hidden>{keyShown}</span>
+    </button>
+  )
+}
+
+function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
+  // LOCAL or LIVE, for the dot on the chip.
+  const live = useCyberspace((s) => s.live)
+  const veil = useRevealClass()
   const events = useCyberspace((s) => s.events)
   const fork = useCyberspace((s) => s.forkNotice)
   const gateOpen = useReleaseGate((g) => g.open)
@@ -274,17 +420,16 @@ function ChainExplorerChip(): JSX.Element {
   // The chip's presses, made once: the chip's button (AheadChip) is memoized,
   // so a render of all this for its own reasons (a clock, a comment count)
   // leaves the button alone.
-  const pressForkChip = useCallback((e: React.PointerEvent) => { e.preventDefault(); e.stopPropagation(); setShowFork(true) }, [])
-  // A deliberate tap: what was kept goes out, after the publisher's look at the relays (lib/publisher.ts).
-  const pressPublish = useCallback((e: React.PointerEvent) => { e.preventDefault(); e.stopPropagation(); useCyberspace.getState().publishNow() }, [])
   const pressChip = useCallback((e: React.PointerEvent) => {
     e.preventDefault(); e.stopPropagation()
     const ui = useChainUi.getState()
     ui.setExplorerOpen(!ui.explorerOpen)
   }, [])
+  // Enter or Space on the focused chip (a press already went on pointerdown). Made once, as the presses above.
+  const keyChip = useCallback((e: React.MouseEvent) => { if (e.detail === 0) { const ui = useChainUi.getState(); ui.setExplorerOpen(!ui.explorerOpen) } }, [])
   // The open body is a chip on the Escape stack (arkinox, 2026-10-01). Not
   // while there are no actions: then nothing but the chip is drawn.
-  useEscape('chip', open && actions.length > 0, () => setOpen(false))
+  useEscape('chip', open, () => setOpen(false))
   // Spectating opens it, and what you had it set to comes back when the
   // spectation ends: kept at module scope (below the imports), so a remount
   // of the instrument stack (a deploy, the phone's menu) neither forgets nor
@@ -300,7 +445,7 @@ function ChainExplorerChip(): JSX.Element {
   const step = (d: number) => () => stepChain(d)
 
   // The rail: press or drag anywhere on it to land on the nearest action.
-  const rail = useRef<HTMLDivElement>(null)
+  const rail = useRef<HTMLSpanElement>(null)
   const dragging = useRef(false)
   const scrubTo = (clientX: number): void => {
     const r = rail.current?.getBoundingClientRect()
@@ -312,140 +457,57 @@ function ChainExplorerChip(): JSX.Element {
   const fraction = last <= 0 ? 1 : index / last
   const ticks = last + 1 <= MAX_TICKS ? actions.map((_, i) => (last === 0 ? 1 : i / last)) : []
 
-  // Your own chain on its way in from this device's store: said from the first moment, never a blank.
-  if (actions.length === 0 && own && loading !== null) {
-    return (
-      <div className="explorer">
-        <div className="explorer__chiprow">
-          <AheadChip
-            own={own}
-            className="chip explorer__toggle explorer__toggle--syncing"
-            {...noCallout}
-            onPointerDown={pressChip}
-            label="Loading the saved chain from this device. A move waits until it is here and checked."
-            words={loadingWords(loading < 0 ? null : loading)}
-          />
-        </div>
-      </div>
-    )
-  }
-  // A spectated pubkey with nothing on the relay has no chain to walk.
-  if (actions.length === 0) return <></>
+  // The chip's face (owner, 2026-12-03: the status row): CHAIN, a short bar for how far along the chain the
+  // mark is (cyan and full at the head; amber while the chain is being read or caught up), the LIVE dot
+  // (green LIVE, grey with a slash LOCAL) and the chevron. Every other word the chip used to carry is a notice
+  // under the row (chainNotice), so the row keeps one size in every state and nothing beside it moves.
+  const loadingFirst = actions.length === 0 && own && loading !== null
+  const notice = chainNotice({ fork, fresh, own, chipState: loadingFirst ? `loading:${loading < 0 ? '' : loading}` : chipState })
+  const face = chipFace(chipState, own, loadingFirst ? 0 : fraction, loadingFirst)
+  // The LIVE dot waits for the newcomer tour to reach publishing, with the switch it stands for.
+  const dotVeil = veil('pad.publish')
+  // What the chip used to say in words goes on the notice line under the row (hud/NoticeLine.tsx), by its words, so a
+  // render of all this for its own reasons puts nothing new there.
+  const nWords = notice?.words ?? null
+  useEffect(() => {
+    if (!notice) { setNotice('chain', null); return }
+    const press = notice.press === 'fork' ? () => setShowFork(true)
+      : notice.press === 'publish' ? () => useCyberspace.getState().publishNow()
+      : () => { const ui = useChainUi.getState(); ui.setExplorerOpen(!ui.explorerOpen) }
+    setNotice('chain', { words: notice.words, label: notice.label, tone: notice.tone, Icon: notice.Icon, press, rank: CHAIN_NOTICE_RANK[notice.kind], kind: notice.kind })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nWords, notice?.label, notice?.tone, notice?.kind])
+  useEffect(() => () => setNotice('chain', null), [])
+  // A spectated pubkey with nothing on the relay has no chain to walk: the row keeps NEARBY and who is here.
+  if (actions.length === 0 && !own) return <div className="statusrow">{beside}</div>
+  // The words the closed chip no longer prints, for a screen reader: in history, where on the chain the mark is.
+  const history = !atHead && !building && actions.length > 0 ? ` History, action ${(index + 1).toLocaleString('en-US')} of ${actions.length.toLocaleString('en-US')}.` : ''
+  const base = notice ? `Chain: ${notice.label}` : open ? 'Hide chain explorer' : 'Show chain explorer'
+  const chipLabel = history ? `${base}${base.endsWith('.') ? '' : '.'}${history}` : base
 
   return (
     <div className="explorer">
-      {/* The chip and, beside it, the fluid pause's word (hud/FluidPauseNotice.tsx):
-          a row the chip's own size, the word absolutely placed, so nothing moves. */}
-      <div className="explorer__chiprow">
-      {/* The chain is the thing that forks, so the chain's own chip is where a
-          fork is reported: what another device added, and what it cost. */}
-      {fork && fork.replaced ? (
-        // The case the generic counts used to hide: the whole chain
-        // superseded by a newer spawn (arkinox, 2026-10-01). It stays on the
-        // chip until read, like any drop.
+      {/* The status row: the chain's chip, then NEARBY and who is here (App hands those in as beside). */}
+      <div className="explorer__chiprow statusrow">
         <AheadChip
           own={own}
-          className="chip explorer__toggle explorer__toggle--dropped"
-          {...noCallout}
-          onPointerDown={pressForkChip}
-          label="Your chain was replaced by a new spawn from another device. Tap to read why."
-          words="CHAIN REPLACED BY A NEW SPAWN"
-        />
-      ) : fork && fork.dropped > 0 ? (
-        <AheadChip
-          own={own}
-          className="chip explorer__toggle explorer__toggle--dropped"
-          {...noCallout}
-          onPointerDown={pressForkChip}
-          label={`${fork.dropped} actions from this device were dropped. Tap to read why.`}
-          words={[fork.dropped, ' ACTION', fork.dropped === 1 ? '' : 'S', ' DROPPED']}
-        />
-      ) : fork && fork.adopted > 0 && fresh ? (
-        <AheadChip
-          own={own}
-          className="chip explorer__toggle explorer__toggle--adopted"
-          {...noCallout}
-          onPointerDown={pressForkChip}
-          label={`Caught up: ${fork.adopted} ${fork.adopted === 1 ? 'move' : 'moves'} from another device. Tap to read why.`}
-          words={['CAUGHT UP: ', fork.adopted, fork.adopted === 1 ? ' MOVE' : ' MOVES', ' FROM ANOTHER DEVICE']}
-        />
-      ) : own && chipState.startsWith('catching:') ? (
-        <AheadChip
-          own={own}
-          className="chip explorer__toggle explorer__toggle--syncing"
+          className={`explorer__toggle explorer__toggle--compact chamfered is-${face.tone}${open ? ' is-open' : ''}`}
           {...noCallout}
           onPointerDown={pressChip}
-          label={`Catching up with another device: ${catchingUpLabel(chipState)}. A move waits until this is done.`}
-          words={['CATCHING UP ', catchingUpWords(chipState)]}
-        />
-      ) : own && chipState.startsWith('loading:') ? (
-        <AheadChip
-          own={own}
-          className="chip explorer__toggle explorer__toggle--syncing"
-          {...noCallout}
-          onPointerDown={pressChip}
-          label="Loading the saved chain from this device. A move waits until it is here and checked."
-          words={loadingWords(chipState.length > 8 ? Number(chipState.slice(8)) : null)}
-        />
-      ) : own && chipState === 'verifying' ? (
-        <AheadChip
-          own={own}
-          className="chip explorer__toggle explorer__toggle--syncing"
-          {...noCallout}
-          onPointerDown={pressChip}
-          label="Checking the saved chain's signatures. A move waits until this is done."
-          words="CHECKING SIGNATURES"
-        />
-      ) : own && chipState === 'checking' ? (
-        <AheadChip
-          own={own}
-          className="chip explorer__toggle explorer__toggle--syncing"
-          {...noCallout}
-          onPointerDown={pressChip}
-          label="Comparing the chain with the relays. A move waits until this is done."
-          words="COMPARING WITH RELAYS"
-        />
-      ) : own && chipState === 'unchecked' ? (
-        <AheadChip
-          own={own}
-          className="chip explorer__toggle explorer__toggle--unchecked"
-          {...noCallout}
-          onPointerDown={pressChip}
-          label="The relays did not answer, so this device could not check for moves made elsewhere. Nothing is signed until they answer."
-          words="CHAIN NOT CHECKED"
-        />
-      ) : own && chipState.startsWith('local:') ? (
-        <AheadChip
-          own={own}
-          className="chip explorer__toggle explorer__toggle--local"
-          {...noCallout}
-          onPointerDown={pressChip}
-          label={`LOCAL: ${chipState.slice(6)} ${chipState.slice(6) === '1' ? 'move' : 'moves'} kept on this device. Switch to LIVE, then move or tap PUBLISH, to publish.`}
-          words={['LOCAL: ', chipState.slice(6), ' KEPT HERE']}
-        />
-      ) : own && chipState.startsWith('kept:') ? (
-        <AheadChip
-          own={own}
-          className="chip explorer__toggle explorer__toggle--local"
-          {...noCallout}
-          onPointerDown={pressPublish}
-          label={`${chipState.slice(5)} ${chipState.slice(5) === '1' ? 'move' : 'moves'} kept on this device. Tap to publish, or they go with your next move.`}
-          words={[chipState.slice(5), ' KEPT HERE: PUBLISH']}
-        />
-      ) : (
-        <AheadChip
-          own={own}
-          className="chip explorer__toggle"
-          {...noCallout}
-          onPointerDown={pressChip}
-          label={open ? 'Hide chain explorer' : 'Show chain explorer'}
-          sep="."
+          onClick={keyChip}
+          label={chipLabel}
+          sep={chipLabel.endsWith('.') ? '' : '.'}
           aria-pressed={open}
-          words={['CHAIN ', index + 1, '/', actions.length, atHead || building ? '' : ' HISTORY']}
+          aria-expanded={open}
+          words="CHAIN"
+          lead={<Link2 className="explorer__icon" size={13} strokeWidth={2} aria-hidden />}
+          trail={<ChainChipMarks fill={face.fill} live={live} veil={dotVeil} />}
+          marksKey={`${face.fill.toFixed(3)}|${live ? 1 : 0}|${dotVeil}`}
         />
-      )}
-      <FluidPauseNotice own={own} />
+        {beside}
       </div>
+      {/* The fluid pause's word, laid over the space under the chip (absolutely placed, no pointer), so nothing moves when it comes and goes. */}
+      <FluidPauseNotice own={own} />
 
       {showFork && fork && (fork.replaced ? (
         <ConfirmModal
@@ -490,16 +552,28 @@ function ChainExplorerChip(): JSX.Element {
         />
       ))}
 
+      {open && !action && (
+        <div className="explorer__body hudplate hudpanel chamfered">
+          <LiveSwitch kept={chipState.startsWith('local:') ? Number(chipState.slice(6)) : 0} />
+        </div>
+      )}
       {open && action && (
-        <div className={`explorer__body ${atHead || building ? '' : 'is-history'}`}>
-          <div className="explorer__row">
-            <button className="explorer__btn" title="Spawn (Home)" aria-label="Go to spawn" disabled={index === 0} {...noCallout}
-              onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); go(0) }}>|◀</button>
-            <button className="explorer__btn" title="Back (hold to repeat, [ key)" aria-label="Back one action" disabled={index === 0} {...bind(step(-1))}>◀</button>
+        <div className={`explorer__body hudplate hudpanel chamfered${atHead || building ? '' : ' is-history'}`}>
+          {/* The counts the closed chip no longer prints, first, as mocked. */}
+          <div className="explorer__count">
+            <b>{(index + 1).toLocaleString('en-US')} / {actions.length.toLocaleString('en-US')}</b> EVENTS
+            {atHead || building ? (spectate ? ' THEIR CHAIN' : '') : ' HISTORY'}
+          </div>
+          {/* LOCAL and LIVE, in the open chip (owner, 2026-12-02), for your own chain only. */}
+          {spectate === null && <LiveSwitch kept={chipState.startsWith('local:') ? Number(chipState.slice(6)) : 0} />}
+          <div className="explorer__scrub">
+            <StepButton slot="first" label="Go to spawn" title="Spawn (Home)" keyName="Home" keyShown="HOME" Icon={ChevronFirst} disabled={index === 0}
+              press={{ onPointerDown: (e) => { e.preventDefault(); e.stopPropagation(); go(0) }, onClick: keyPress(() => go(0)) }} />
+            <StepButton slot="back" label="Back one action" title="Back (hold to repeat, [ key)" keyName="[" keyShown="[" Icon={ChevronLeft} disabled={index === 0}
+              press={{ ...bind(step(-1)), onClick: keyPress(step(-1)) }} />
 
             <div
               className="explorer__rail"
-              ref={rail}
               role="slider"
               aria-label="Chain position"
               aria-valuemin={1}
@@ -516,21 +590,25 @@ function ChainExplorerChip(): JSX.Element {
               onPointerUp={() => { dragging.current = false }}
               onPointerCancel={() => { dragging.current = false }}
             >
-              <span className="explorer__line" />
-              <span className="explorer__walked" style={{ width: `${fraction * 100}%` }} />
-              {ticks.map((t, i) => {
-                const role = actions[i]?.role
-                const kind = i === 0 ? 'explorer__tick--spawn'
-                  : role === 'enter' || role === 'virtual' || role === 'exit' ? 'explorer__tick--game'
-                  : role === 'skipped' || role === 'broken' || actions[i]?.breaks !== undefined ? 'explorer__tick--quiet' : ''
-                return <span key={i} className={`explorer__tick ${kind}`} style={{ left: `${t * 100}%` }} />
-              })}
-              <span className="explorer__mark" style={{ left: `${fraction * 100}%` }} />
+              {/* The track, inset by half the thumb and a margin: the thumb stays inside the rail at both ends. */}
+              <span className="explorer__track" ref={rail}>
+                <span className="explorer__line" />
+                <span className="explorer__walked" style={{ width: `${fraction * 100}%` }} />
+                {ticks.map((t, i) => {
+                  const role = actions[i]?.role
+                  const kind = i === 0 ? 'explorer__tick--spawn'
+                    : role === 'enter' || role === 'virtual' || role === 'exit' ? 'explorer__tick--game'
+                    : role === 'skipped' || role === 'broken' || actions[i]?.breaks !== undefined ? 'explorer__tick--quiet' : ''
+                  return <span key={i} className={`explorer__tick ${kind}`} style={{ left: `${t * 100}%` }} />
+                })}
+                <span className="explorer__mark" style={{ left: `${fraction * 100}%` }} />
+              </span>
             </div>
 
-            <button className="explorer__btn" title="Forward (hold to repeat, ] key)" aria-label="Forward one action" disabled={index >= last} {...bind(step(1))}>▶</button>
-            <button className="explorer__btn" title="Head (End)" aria-label="Go to head" disabled={index >= last} {...noCallout}
-              onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); go(null) }}>▶|</button>
+            <StepButton slot="fwd" label="Forward one action" title="Forward (hold to repeat, ] key)" keyName="]" keyShown="]" Icon={ChevronRight} disabled={index >= last}
+              press={{ ...bind(step(1)), onClick: keyPress(step(1)) }} />
+            <StepButton slot="last" label="Go to head" title="Head (End)" keyName="End" keyShown="END" Icon={ChevronLast} disabled={index >= last}
+              press={{ onPointerDown: (e) => { e.preventDefault(); e.stopPropagation(); go(null) }, onClick: keyPress(() => go(null)) }} />
           </div>
 
           <div className="explorer__meta">

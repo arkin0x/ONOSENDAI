@@ -99,7 +99,7 @@ describe('a listing in the Shard Feed', () => {
   it('cannot be picked or placed: no button on the card but the link', () => {
     const html = render()
     expect(html).not.toContain('<button')
-    expect(html).not.toContain('DEPLOY')
+    expect(html).not.toContain('PLACE A COPY')
     expect(html).not.toContain('REMIX')
   })
 

@@ -23,9 +23,14 @@ let reach = true
 /** The aim for the fake field, with reach as the test says. */
 const aim = (o: PreviewAim, now: number): PreviewAim | null => previewAim(o, now, field, () => reach)
 const out = (): PreviewAim => ({ field: {}, x: 0, y: 0, z: 0, bare: false, version: 0 })
+/**
+ * TERRAIN opens first, then the hand is chosen, as in the game: opening TERRAIN makes the first field, which
+ * starts the inventory empty before its read (useTerrain.ts makeField), so a hotbar set in the same step is lost.
+ */
 const hand = (compiler: boolean): void => {
+  useTerrain.setState({ active: true, sheet: false })
   const inv = useTerrain.getState().inventory
-  useTerrain.setState({ active: true, sheet: false, inventory: { ...inv, hotbar: [compiler ? COMPILER_ID : 8, ...inv.hotbar.slice(1)], slot: 0 } })
+  useTerrain.setState({ inventory: { ...inv, hotbar: [compiler ? COMPILER_ID : 8, ...inv.hotbar.slice(1)], slot: 0 } })
 }
 
 describe('when the smash preview shows', () => {

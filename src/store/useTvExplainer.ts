@@ -11,6 +11,9 @@
  * throughout, ducked (store/useTvMusic duckMusicForExplainer), and comes
  * back to its own level when the picture does (arkinox, 2026-10-24: "can
  * you play the music during my explainer, just dim the volume by 50%").
+ * A spot with music of its own (Explainer.holdMusic) has TV's music step
+ * out instead, and come back where it was after (arkinox, 2026-11-27).
+ * Where TV is upright, an entry's portrait cut plays (filesFor).
  * The tube draws all of it (scene/TvScreenEffect, scene/tvPainter).
  *
  * Fail-safe: nothing on screen changes until the video is ready. A video
@@ -25,12 +28,12 @@ import { bytesToHex } from '../lib/events'
 import {
   EXPLAINER_AD_GAP_MS, EXPLAINER_EVERY_MS, EXPLAINER_FAIL_OUT_MS, EXPLAINER_FIRST_MS, EXPLAINER_FORCED_MS, EXPLAINER_IN_MS,
   EXPLAINER_LOAD_MS, EXPLAINER_MAX_BYTES, EXPLAINER_OUT_MS, EXPLAINER_RETRY_MS, EXPLAINER_STALL_MS,
-  cueAt, fileHash, forcedExplainer, guardMs, nextExplainer, parseVtt, playableFiles,
-  type Cue, type Explainer, type ExplainerPhase,
+  cueAt, fileHash, filesFor, forcedExplainer, guardMs, nextExplainer, parseVtt, uprightFrame,
+  type Cue, type Explainer, type ExplainerFile, type ExplainerPhase,
 } from '../lib/tv/explainer'
 import { EXPLAINERS } from '../lib/tv/explainerLineup'
-import { duckMusicForExplainer, useTvMusic } from './useTvMusic'
-import { isBroadcast } from '../lib/tv/broadcast'
+import { duckMusicForExplainer, holdMusicForAd, useTvMusic } from './useTvMusic'
+import { isBroadcast, isPortraitBroadcast } from '../lib/tv/broadcast'
 
 /** The explainer on screen. */
 export interface ExplainerShowing {
@@ -68,6 +71,8 @@ interface Pending {
   /** The video would not load: given up on at the next tick. */
   failed: boolean
   abort: AbortController | null
+  /** The files load has fetched so far (a portrait cut, a wide one): the ones a too-slow load blocks. */
+  tried: ExplainerFile[] | null
 }
 
 let lineup: Explainer[] = EXPLAINERS
@@ -100,6 +105,25 @@ let policyMuted = false
 let ownPause = false
 /** Which load the captions arriving belong to: a late file from an earlier one is dropped. */
 let captionsFor: object | null = null
+/** TV's music stepped out for the one on screen (Explainer.holdMusic): given back when it goes, whatever ended it. */
+let musicHeld = false
+
+/** The music down for the one on screen, or back up: stepped out for a spot with its own music, else ducked. */
+function quietMusic(ex: Explainer): void {
+  if (ex.holdMusic) { musicHeld = true; holdMusicForAd(true); return }
+  duckMusicForExplainer(true)
+}
+
+/**
+ * The music back, as it was before the one on screen. Always unducked too, even
+ * after a hold: an upgrade announcement during the spot ducks the music and
+ * leaves it to the explainer to bring back (useTvAnnounce), and unducking
+ * music that is not ducked does nothing.
+ */
+function musicBack(): void {
+  if (musicHeld) { musicHeld = false; holdMusicForAd(false) }
+  duckMusicForExplainer(false)
+}
 
 /** The video playing, for the tube to draw; null when none is on screen. */
 export function explainerVideo(): HTMLVideoElement | null {
@@ -157,6 +181,8 @@ export function stopExplainers(): void {
   due = Infinity
   guardAt = Infinity
   dropVideo()
+  // Music stepped out for a spot is given back: TV's own stop (store/useTv) is then the music's to make.
+  if (musicHeld) { musicHeld = false; holdMusicForAd(false) }
   if (useTvExplainer.getState().showing) useTvExplainer.setState({ showing: null })
 }
 
@@ -174,7 +200,7 @@ export function explainerTick(now: number, tv: TvSide): void {
   if (!ex) return
   forced = null
   last = ex.id
-  pending = { ex, began: now, readyAt: null, failed: false, abort: null }
+  pending = { ex, began: now, readyAt: null, failed: false, abort: null, tried: null }
   void load(pending, gen)
 }
 
@@ -185,7 +211,7 @@ function getReady(p: Pending, now: number): void {
     // Too slow to come on this connection: on the site, not tried again this
     // visit, so a phone on a slow link does not fetch most of it every few
     // minutes for nothing. The stream tries again (review of #471, round 2).
-    if (!isBroadcast()) for (const f of p.ex.files) unplayable.add(f.url)
+    if (!isBroadcast()) for (const f of p.tried ?? p.ex.files) unplayable.add(f.url)
     skip(now)
     return
   }
@@ -215,8 +241,8 @@ function show(ex: Explainer, now: number): void {
   // A mute or a volume the viewer sets meanwhile is the video's too (review of #471).
   follow?.()
   follow = useTvMusic.subscribe((st, prev) => { if (video === v && (st.volume !== prev.volume || st.muted !== prev.muted)) setSound(v) })
-  // The music plays on, ducked rather than paused or waited for (arkinox, 2026-10-24).
-  duckMusicForExplainer(true)
+  // The music plays on, ducked rather than paused or waited for (arkinox, 2026-10-24); a spot with its own steps it out.
+  quietMusic(ex)
   useTvExplainer.setState({ showing: { id: ex.id, title: ex.title, phase: 'in', at: now, outMs: EXPLAINER_OUT_MS } })
   const mine = gen
   v.play().catch((e: unknown) => {
@@ -281,7 +307,8 @@ function goOut(now: number, ms: number): void {
   follow = null
   // The music was never paused for it, so there is nothing to resume: only
   // step the duck back up, whatever ended the explainer (arkinox, 2026-10-24).
-  duckMusicForExplainer(false)
+  // A spot that stepped it out gives it back where it was.
+  musicBack()
   useTvExplainer.setState({ showing: { ...s, phase: 'out', at: now, outMs: ms } })
 }
 
@@ -462,13 +489,17 @@ async function load(p: Pending, mine: number): Promise<void> {
   v.muted = true
   v.addEventListener('pause', () => onPause(v))
   // Only a file with a hash plays: the one in the lineup, byte for byte, or none.
-  const files = playableFiles(p.ex.files, (t) => v.canPlayType(t)).filter((f) => fileHash(f) !== null && !unplayable.has(f.url))
+  // Where TV is upright, the portrait cut first (lib/tv/explainer filesFor).
+  const upright = uprightFrame(isPortraitBroadcast(), isBroadcast(), typeof window !== 'undefined' ? window.innerWidth : NaN, typeof window !== 'undefined' ? window.innerHeight : NaN)
+  const files = filesFor(p.ex, upright, (t) => v.canPlayType(t)).filter((f) => fileHash(f) !== null && !unplayable.has(f.url))
+  p.tried = []
   cues = []
   const token = {}
   captionsFor = token
   if (p.ex.captions && files.length > 0) void loadCaptions(p.ex.captions, signal, token)
   for (const f of files) {
     let arrived = false
+    p.tried.push(f)
     try {
       const bytes = await fetchBytes(f.url, signal)
       arrived = true

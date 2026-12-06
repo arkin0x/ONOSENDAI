@@ -24,7 +24,7 @@ import {
 import { clearRunQueue } from '../lib/workers'
 import { UNKNOWN } from '../lib/terrainUnknown'
 import { settleWait } from './useViewWindow'
-import { flyDir } from '../lib/viewFly'
+import { flyAsked } from '../lib/viewFly'
 import type { Position } from '../lib/space'
 import type { ViewWindow } from './useViewWindow'
 import type { Plane } from 'cyberspace-core'
@@ -263,7 +263,7 @@ export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = fals
     let lastFlush = -Infinity
     const fire = (): void => {
       const now = performance.now()
-      const wait = settleWait(now - lastMove, now - lastFlush, flyDir() !== 0)
+      const wait = settleWait(now - lastMove, now - lastFlush, flyAsked())
       if (wait > 0) {
         flushHandle.current = window.setTimeout(fire, wait)
         return

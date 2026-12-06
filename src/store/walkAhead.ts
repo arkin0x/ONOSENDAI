@@ -17,6 +17,7 @@
  * | `behind`: closed segments not yet proven onto your chain, the one in flight included | one each |
  * | the open segment, still being walked | one |
  * | a fall or jump in the air: its mid-air hops and its landing | one each |
+ * | a long ride's waypoints, held until contact ends (store/useWalk.ts, the ride) | one each |
  *
  * A long straight walk is one open segment, so it is one ahead however far
  * it goes; every turn faster than the proofs adds one.
@@ -25,8 +26,8 @@
 import { fallState, useWalk, type WalkState } from './useWalk'
 
 /** The events ahead from the walk's parts (see the table above). */
-export function aheadOf(behind: number, open: boolean, fallHops: number | null): number {
-  return behind + (open ? 1 : 0) + (fallHops === null ? 0 : fallHops + 1)
+export function aheadOf(behind: number, open: boolean, fallHops: number | null, rideHops = 0): number {
+  return behind + (open ? 1 : 0) + (fallHops === null ? 0 : fallHops + 1) + rideHops
 }
 
 /** How many events WALK is ahead of the chain now. */
@@ -48,7 +49,7 @@ export function useAheadSelect<T>(pick: (ahead: number) => T): T {
 }
 
 /** The events ahead from the walk store's state, for a selector: a number, so a store change that leaves it alone renders nothing. */
-export function aheadOfState(s: Pick<WalkState, 'behind' | 'open'>): number {
+export function aheadOfState(s: Pick<WalkState, 'behind' | 'open' | 'rideHops'>): number {
   const f = fallState()
-  return aheadOf(s.behind, s.open !== null, f ? f.waypoints.length : null)
+  return aheadOf(s.behind, s.open !== null, f ? f.waypoints.length : null, s.rideHops)
 }

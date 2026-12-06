@@ -26,7 +26,7 @@
  * tinted.
  */
 
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { nip19 } from 'nostr-tools'
 import { MessageSquare, SendHorizontal, Trash2, Volume2, VolumeX, ChevronDown, Bot, AtSign } from 'lucide-react'
 import { linesInPlane, listeningPlane, useChat, sendKey, type ChatLine } from '../store/useChat'
@@ -38,8 +38,11 @@ import { useProfile } from '../hooks/useProfile'
 import { formatCellSize } from 'sno-core/scale'
 import { MAX_CHAT_LENGTH } from '../lib/hidden'
 import { useEscape } from '../hooks/useEscape'
+import { useGuard } from '../hooks/useCover'
+import { useViewDock } from '../hooks/useViewTouch'
 import { bottomChip } from '../lib/starred'
 import { StarGoalGroup } from './GoalButton'
+import { useMainHistory } from '../store/mainHistory'
 import { useBuilder } from '../store/useBuilder'
 import { usePresence } from '../store/usePresence'
 import { useProfiles, profileLabel } from '../store/useProfiles'
@@ -132,6 +135,13 @@ function PickRow({ c, active, onPick }: { c: Candidate; active: boolean; onPick:
 
 export function ChatDock(): JSX.Element {
   const open = useChat((s) => s.open)
+  // A target marker on the screen's edge stands clear of the chat, open or folded to its chip (hooks/useCover useGuard).
+  const guardRef = useGuard()
+  // VIEW with a finger keeps CHAT on its plate and puts the star and GOAL beside it (styles.css, VIEW on a touch screen).
+  const viewDock = useViewDock()
+  const starGuard = useGuard()
+  const goalGuard = useGuard()
+  const partGuards = useMemo(() => ({ star: starGuard, goal: goalGuard }), [starGuard, goalGuard])
   const lines = useChat((s) => s.lines)
   const unread = useChat((s) => s.unread)
   const mentionsUnread = useChat((s) => s.mentionsUnread)
@@ -145,7 +155,10 @@ export function ChatDock(): JSX.Element {
   const sendError = useChat((s) => s.sendError)
   const current = useSecrets((s) => s.current)
   const atHead = useCyberspace((s) => s.atHead())
-  const chip = useCyberspace((s) => bottomChip(s))
+  // MAIN looking back along your chain (store/mainHistory.ts) keeps MAIN's row as it was: CHAT on its plate, never the
+  // lone star the spot on screen being elsewhere would put there (MAIN's own star stays in its column).
+  const mainBack = useMainHistory()
+  const chip = useCyberspace((s) => (mainBack ? 'chat' : bottomChip(s)))
   // BUILD mode is off your avatar by design, but the star is not what that
   // spot is for while building: the Builder's overlay and its PLACE buttons
   // own the moment, so the plain CHAT chip stays instead (useBuilder).
@@ -246,7 +259,8 @@ export function ChatDock(): JSX.Element {
   // Folded, the chip drops its word to the bubble alone wherever the bottom row has no room for it (owner, 2026-11-24:
   // "at this size, Chat chip should lose 'chat' and just have the conversation bubble"): measured against what the
   // row keeps clear of it ([data-chat-avoid], TERRAIN's hotbar), never a breakpoint.
-  const chipRef = useRef<HTMLButtonElement>(null)
+  const chipRef = useRef<HTMLButtonElement | null>(null)
+  const chipAndGuard = useCallback((el: HTMLButtonElement | null) => { chipRef.current = el; guardRef(el) }, [guardRef])
   const fullWidth = useRef(0)
   const [tight, setTight] = useState(false)
   useEffect(() => {
@@ -265,12 +279,13 @@ export function ChatDock(): JSX.Element {
   }, [open, tight])
 
   // The star and GOAL beside it, one centered group (arkinox, 2026-10-14).
-  if (!open && chip === 'star' && !building) return <StarGoalGroup />
+  const starHere = !open && chip === 'star' && !building
+  if (starHere && !viewDock) return <StarGoalGroup guardRef={guardRef} />
   if (!open) {
-    return (
+    const chatChip = (
       <button
-        ref={chipRef}
-        className={`chip chatdock__chip${tight ? ' is-tight' : ''}`}
+        ref={chipAndGuard}
+        className={`chip chatdock__chip chamfered${tight ? ' is-tight' : ''}`}
         onPointerDown={(e) => chipPress.press(e.timeStamp)}
         onClick={(e) => { if (chipPress.real(e.detail, e.timeStamp)) useChat.setState({ open: true, unread: 0, mentionsUnread: 0, focusOnOpen: false }) }}
         aria-label={mentionsUnread > 0 ? `Open chat, ${mentionsUnread} ${mentionsUnread === 1 ? 'line tags' : 'lines tag'} you` : unread > 0 ? `Open chat, ${unread} new` : 'Open chat'}
@@ -283,6 +298,8 @@ export function ChatDock(): JSX.Element {
           : unread > 0 && <span className="chatdock__dot" aria-hidden="true" />}
       </button>
     )
+    // VIEW (owner: the star sits right of CHAT), a finger or a mouse: CHAT stays, the star and GOAL stand beside it.
+    return starHere ? <>{chatChip}<StarGoalGroup partGuards={partGuards} /></> : chatChip
   }
 
   const busy = sendStatus === 'signing' || sendStatus === 'sending'
@@ -305,7 +322,7 @@ export function ChatDock(): JSX.Element {
   return (
     // is-picking: while the @ list is open the log gives up its height to it,
     // never the list to the log (styles.css, .chatdock.is-picking).
-    <section className={`chatdock ${picking ? 'is-picking' : ''}`} aria-label="Chat">
+    <section ref={guardRef} className={`chatdock chamfered${picking ? ' is-picking' : ''}`} aria-label="Chat">
       <header className="chatdock__head">
         <span className="chatdock__title">
           <MessageSquare size={12} strokeWidth={2.25} aria-hidden /> CHAT
@@ -318,7 +335,7 @@ export function ChatDock(): JSX.Element {
           <button className="chatdock__act" onClick={() => { if (lines.length === 0 || window.confirm('Forget every line on this device?')) useChat.getState().clear() }} title="Clear the chat on this device" aria-label="Clear chat">
             <Trash2 size={12} strokeWidth={2.25} aria-hidden />
           </button>
-          <button className="chatdock__act" onClick={() => useChat.getState().setOpen(false)} title="Fold the chat away (Esc)" aria-label="Collapse chat">
+          <button className="chatdock__act chatdock__act--fold" onClick={() => useChat.getState().setOpen(false)} title="Fold the chat away (Esc)" aria-label="Collapse chat">
             <ChevronDown size={13} strokeWidth={2.25} aria-hidden />
           </button>
         </span>
@@ -353,6 +370,8 @@ export function ChatDock(): JSX.Element {
         className="chat__compose"
         onSubmit={(e) => { e.preventDefault(); void useChat.getState().send() }}
       >
+        {/* The field's plate (styles.css "hud-style-3"): an input draws no ::before, so the line is its wrapper's. */}
+        <span className="chat__field chamfered">
         <input
           ref={input}
           className="chat__input"
@@ -384,7 +403,8 @@ export function ChatDock(): JSX.Element {
           aria-expanded={picking}
           aria-autocomplete="list"
         />
-        <button className="chat__send" type="submit" disabled={busy || !atHead || draft.trim() === '' || !key} aria-label="Send" title={busy ? 'Sending' : 'Send (Enter)'}>
+        </span>
+        <button className="chat__send chamfered" type="submit" disabled={busy || !atHead || draft.trim() === '' || !key} aria-label="Send" title={busy ? 'Sending' : 'Send (Enter)'}>
           <SendHorizontal size={15} strokeWidth={2.25} aria-hidden />
         </button>
       </form>

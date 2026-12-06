@@ -29,6 +29,7 @@ describe('terrain block invariant', () => {
 
   it('holds K constant across every offset within a block', () => {
     const size = Number(BLOCK_SIZE)
+    const wrong: string[] = []
 
     for (const plane of [PLANE_DATASPACE, PLANE_IDEASPACE] as const) {
       for (let t = 0; t < 12; t++) {
@@ -40,14 +41,17 @@ describe('terrain block invariant', () => {
         for (let dx = 0; dx < size; dx++) {
           for (let dy = 0; dy < size; dy++) {
             for (let dz = 0; dz < size; dz++) {
-              expect(terrainK(bx + BigInt(dx), by + BigInt(dy), bz + BigInt(dz), plane))
-                .toBe(expected)
+              const k = terrainK(bx + BigInt(dx), by + BigInt(dy), bz + BigInt(dz), plane)
+              if (k !== expected) wrong.push(`plane ${plane} block ${t} +(${dx},${dy},${dz}): ${k} != ${expected}`)
             }
           }
         }
       }
     }
-  })
+    // Every offset of every block still checked; one assertion over them all, not thousands of expect calls.
+    expect(wrong).toEqual([])
+    // A pure CPU sweep: headroom for a loaded full suite (it timed out at the 5 s default).
+  }, 30_000)
 
   it('holds at the universe boundaries', () => {
     const top = ((AXIS_MAX >> BLOCK_BITS) << BLOCK_BITS)

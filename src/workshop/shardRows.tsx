@@ -13,6 +13,7 @@ import { OPACITY_MIN, clampOpacity, opacityAt, opacityFraction, opacityPercent, 
 import { BOUNCE_MAX, BOUNCE_MIN, BOUNCE_PRESETS, BOUNCE_REFLECT, BOUNCE_START, bounceChip, bounceChipTip, bounceOf, clampBounce, springboardOf } from '../lib/walkBounce'
 import { useWorkshop } from '../store/useWorkshop'
 import { RailRow } from './railRow'
+import { isPortal } from '../lib/portal'
 
 /**
  * BOUNCE (lib/walkBounce.ts; arkinox, 2026-11-10: "can i make bounce surfaces
@@ -67,6 +68,32 @@ export function BounceRow(): JSX.Element {
         </>
       )}
       {bounce !== 0 && <div className="ws__explain">Walkers with gravity on bounce off its top.</div>}
+    </>
+  )
+}
+
+/**
+ * PORTAL (owner, 2026-11-30: "a way to designate a shard as a portal in the
+ * workshop - then the whole shard is a see-through object, and you'd likely
+ * import it as a sub-shard so you could put a non see-through frame around
+ * it"): OFF or ON, as BOUNCE's buttons. ON writes `portal: true` (DECK-0003
+ * §1.20): its faces draw as a window and never stop a walker. Where it leads
+ * is set when it is placed (the deploy bar's PORTAL row), never here.
+ */
+export function PortalRow(): JSX.Element {
+  const on = useWorkshop((s) => isPortal(s.current()))
+  const w = useWorkshop.getState
+  return (
+    <>
+      <div className="workshop__row">
+        <span className="workshop__label">PORTAL</span>
+        <div className="workshop__modes" role="group" aria-label="Portal">
+          <button className={`workshop__mode ${!on ? 'is-on' : ''}`} aria-pressed={!on} title="An ordinary shard" onClick={() => w().setPortal(false)}>OFF</button>
+          <button className={`workshop__mode ${on ? 'is-on' : ''}`} aria-pressed={on} title="The whole shard is a window to where it leads" onClick={() => w().setPortal(true)}>ON</button>
+        </div>
+      </div>
+      {/* Always in place, shown only with ON, so the switch never moves what is under it. */}
+      <div className="ws__explain" style={{ visibility: on ? 'visible' : 'hidden' }} aria-hidden={!on}>Window: no floor. Frame it.</div>
     </>
   )
 }

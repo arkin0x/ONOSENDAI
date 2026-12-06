@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import { BlueprintTool } from './hud/blueprint/BlueprintTool'
 import { useBlueprints } from './store/useBlueprints'
 import { startCompilerGrant } from './lib/blueprint/gameBlueprint'
@@ -6,8 +6,10 @@ import { useRevealClass, watchNewcomer } from './newcomer/useNewcomer'
 import { BitReadout } from './hud/BitReadout'
 import { CrashNote } from './hud/CrashNote'
 import { ChainExplorer } from './hud/ChainExplorer'
+import { LiveChip } from './hud/LiveSwitch'
+import { NoticeLine, useNotices } from './hud/NoticeLine'
 import { HyperspaceBar, HyperspaceViewBar } from './hud/HyperspaceBar'
-import { InstrumentStack } from './hud/InstrumentStack'
+import { InstrumentStack, useStatusRowHeight } from './hud/InstrumentStack'
 import { LineScrubber } from './hud/LineScrubber'
 import { SpectateBar } from './hud/SpectateBar'
 import { Workshop } from './workshop/Workshop'
@@ -17,8 +19,10 @@ import { ThumbHost } from './scene/ThumbStage'
 import { PublicShardModal, SecretModal } from './hud/SecretModal'
 import { FocusBar } from './hud/FocusBar'
 import { BuildBar } from './hud/BuildBar'
-import { ChipFold, useChipFoldPhase } from './hud/ChipFold'
-import { setChipsFolded, useChipsFolded, useChipsFoldOffered } from './store/chipsFold'
+import { ChipFold, useChipFoldPhase, useChipStops } from './hud/ChipFold'
+import { RoomChip } from './hud/RoomChip'
+import { ChunkLockChip } from './terrain/ChunkLockChip'
+import { useChipsFolded, useChipsFoldOffered } from './store/chipsFold'
 import { watchNearbyOpen } from './store/nearbyNew'
 import { useReducedMotion } from './hooks/useReducedMotion'
 import { ActionModal } from './hud/ActionModal'
@@ -26,11 +30,14 @@ import { NotificationsModal, NotificationsToast, useNotificationsLoop } from './
 import { AgentTalkHost } from './hud/AgentTalk'
 import { useAgentDmWatch } from './hooks/useAgentDmWatch'
 import { NearbyChip } from './hud/NearbyChip'
+import { ShardOfferLine, useShardOfferWatch } from './hud/ShardOfferChip'
+import { useShardOffer } from './hud/shardOffer'
 import { NowPlayingChip, SoundChip } from './hud/NowPlaying'
-import { GoalChip } from './hud/GoalChip'
 import { watchNearbyReturn } from './lib/nearbyReturn'
 import { watchDoorReturn } from './lib/doorReturn'
 import { startCoordRoute, watchCoordRouteHistory } from './store/useCoordRoute'
+import { watchPortals } from './store/usePortals'
+import { PortalChip } from './hud/PortalChip'
 import { DemoCoach } from './hud/DemoCoach'
 import { TutorialCoach } from './hud/TutorialCoach'
 import { useTutorial, watchFirstArrival } from './store/useTutorial'
@@ -38,18 +45,27 @@ import { watchArrivalMode } from './store/arrivalMode'
 import { startModes } from './store/modeOrder'
 import { watchLastRing } from './store/padMode'
 import { watchStartMode } from './store/startMode'
+import { useOldPadHeld, watchMainOrView } from './store/mainOrView'
+import { watchWhatChanged } from './store/whatChanged'
+import { WhatChangedCard } from './hud/WhatChangedCard'
 // The tutorial's staged things and the waits on them (registered on load; stages only while it runs).
 import './tutorial/director'
 // The Earth route's waits: a stop picked, BOARD, RIDE.
 import './tutorial/earthRoute'
 import './tutorial/buildRoute'
 import './tutorial/terrainRoute'
+// The tour's pieces for MAIN and VIEW: its waits, homes, VIEW aim and the box's facing (used by no step yet).
+import './tutorial/mainView'
 // The Straylight route's OPEN STRAYLIGHT CAFE: the invite in a new tab.
 import './tutorial/straylight'
 // The final card's DUNGEON, when games are on for this device.
 import './tutorial/dungeon'
 import { GameView } from './game/GameView'
-import { TerrainView } from './terrain/TerrainView'
+import { useGuard } from './hooks/useCover'
+import { InventorySheet, TerrainView } from './terrain/TerrainView'
+import { ViewHotbar } from './terrain/Hotbar'
+import { SlotPulse } from './terrain/SlotPulse'
+import { useViewBag } from './terrain/TerrainDock'
 import { useTerrain } from './store/useTerrain'
 import { useWorkshop } from './store/useWorkshop'
 import { useGame } from './store/useGame'
@@ -65,14 +81,14 @@ import { SignerStuckChip, SignerUiHost } from './hud/SignerControls'
 import { TutorialToast } from './hud/TutorialToast'
 import { watchTutorialToast } from './tutorial/toast'
 import { watchDeployToast } from './store/deployToast'
-import { StarNickname } from './hud/StarNickname'
 import { StarredPlaceCard } from './hud/StarredPlaceCard'
 import { LootDetail } from './hud/LootDetail'
 import { NearbyLootModal } from './hud/NearbyLootModal'
 import { CloudApproval, CreditedModal, InvoiceModal, PaidModal } from './hud/InvoiceModal'
 import { HosakaOffer } from './hud/HosakaOffer'
+import { HopHoldPanel } from './hud/HopHoldPanel'
 import { ChainConflictPrompt } from './hud/ChainConflict'
-import { ChainStatusModal } from './hud/ChainStatus'
+import { ChainStatusModal, ChainStatusNotice } from './hud/ChainStatus'
 import { ChainStoreTrial } from './hud/ChainStoreTrial'
 import { BrokenChainChip, BrokenChainModal } from './hud/BrokenChain'
 import { VersionChip } from './hud/VersionChip'
@@ -98,18 +114,23 @@ import { ScanControls } from './hud/ScanControls'
 import { SyncWarning } from './hud/SyncWarning'
 import { RouteOverlay } from './hud/RouteOverlay'
 import { ViewMenu } from './hud/ViewMenu'
+import { MenuButton } from './hud/MenuButton'
 import { Compass3D } from './scene/Compass3D'
+import { RecentreButton } from './hud/RecentreButton'
 import { PlaneChip } from './hud/PlaneChip'
 import { PresenceChip } from './hud/PresenceChip'
 import { startPresence } from './store/usePresence'
 import { hydrateRoster } from './store/useRoster'
 import { ChatDock } from './hud/ChatDock'
 import { useChatFeed } from './hooks/useChatFeed'
+import { useChat } from './store/useChat'
 import { watchConnectivity, watchTabReturn } from './lib/relay'
 import { Scene } from './scene/Scene'
 import { useCanvasTap } from './hooks/useCanvasTap'
+import { placeViewCursor, viewTouchNow } from './hooks/useViewTouch'
+import { takeViewTap } from './lib/viewTap'
 import { setMenuCovering, useKeyboard } from './hooks/useKeyboard'
-import { useEscape, useModalUp } from './hooks/useEscape'
+import { useModalUp } from './hooks/useEscape'
 import { useProofListener } from './hooks/useProofListener'
 import { useIsMobile } from './hooks/useIsMobile'
 import { useMenuIsOpen, useMenuOpen } from './hooks/useMenuOpen'
@@ -121,6 +142,7 @@ import { startSelfSync } from './lib/selfSync'
 import { startMutes } from './store/useMutes'
 import { startHidesSync } from './store/hidesSyncLive'
 import { startMiningStats } from './store/miningStatsLive'
+import { startInventorySync } from './store/inventorySyncLive'
 import { startStarredChunks } from './store/starredChunksLive'
 import { SavedChunks } from './terrain/SavedChunks'
 import { watchBlockedSpectation } from './lib/spectator'
@@ -139,6 +161,10 @@ import { setSyncPriority } from './lib/hyperspace/anchors'
 const SYNC_PRIORITY_DELAY_MS = 1500
 import { useShards } from './store/useShards'
 import { useBuilder } from './store/useBuilder'
+import { useNoHud, usePeoplePointers, useXorBits } from './store/hudSwitches'
+import { useFingerInput } from './hooks/useFingerInput'
+import { badNoticeUp, noHudApplies, useMenuReveal, useNoHudKeys } from './hud/noHud'
+import { withoutPeople } from './lib/targets'
 import { CHAT_COVERS_PAD, linkChatAndPad, tapScene, usePad } from './store/usePad'
 
 /** A stable empty list for a step that keeps no chips, so the selector never churns. */
@@ -162,7 +188,7 @@ export default function App(): JSX.Element {
   useProofListener()
   // The chain drains to the relay from here on, whenever Live is on, and the
   // targets' positions are kept current.
-  useEffect(() => { startVersionGate(); startPublisher(); startTracker(); startPresence(); startSelfSync(); startMutes(); startHidesSync(); startMiningStats(); startStarredChunks(); watchBlockedSpectation(); startCalibration(); void useCyberspace.getState().initSigner(); useHyperspace.getState().startSync(); watchMyAvatar(); void useSecrets.getState().load(); void useInventory.getState().load(); void useBlueprints.getState().load(); startCompilerGrant(); void useShardFolders.getState().load(); void useFound.getState().load(); startPersonalLists(); watchFocus(); watchNearbyReturn(); watchDoorReturn(); watchNearbyOpen() }, [])
+  useEffect(() => { startVersionGate(); startPublisher(); startTracker(); startPresence(); startSelfSync(); startMutes(); startHidesSync(); startMiningStats(); startStarredChunks(); startInventorySync(); watchBlockedSpectation(); startCalibration(); void useCyberspace.getState().initSigner(); useHyperspace.getState().startSync(); watchMyAvatar(); void useSecrets.getState().load(); void useInventory.getState().load(); void useBlueprints.getState().load(); startCompilerGrant(); void useShardFolders.getState().load(); void useFound.getState().load(); startPersonalLists(); watchFocus(); watchNearbyReturn(); watchDoorReturn(); watchNearbyOpen() }, [])
   // onosendai.tech/C/<hex>: a place or a region to open on, and Back and
   // Forward over the ones the View box opens (store/useCoordRoute.ts).
   useEffect(() => {
@@ -205,10 +231,16 @@ export default function App(): JSX.Element {
   useEffect(() => { startModes() }, [])
   useEffect(() => watchLastRing(), [])
   useEffect(() => watchStartMode(), [])
+  // Past the tour the old HOP is never left standing empty: MAIN, or VIEW where a flow set the cursor (store/mainOrView.ts).
+  useEffect(() => watchMainOrView(), [])
+  // WHAT CHANGED once per returning identity, then the in-place hints (store/whatChanged.ts).
+  useEffect(() => watchWhatChanged(), [])
   // The tutorial toast for a returning player who has not finished it (tutorial/toast.ts).
   useEffect(() => watchTutorialToast(), [])
   // How a hide is going, in the toast rather than on the deploy bar's button (store/deployToast.ts).
   useEffect(() => watchDeployToast(), [])
+  // Portals around you: ENTER when you step into one (store/usePortals.ts).
+  useEffect(() => watchPortals(), [])
   // onosendai.tech/tv: Cyberspace TV (store/useTv.ts). Back off /tv turns
   // it off, Forward onto /tv turns it on, as loading that address would.
   useEffect(() => {
@@ -298,6 +330,8 @@ export default function App(): JSX.Element {
   // scene, so the view they asked for closes them; RETURN is on the bar.
   const driving = useCyberspace((s) => s.focus?.drive === true)
   const stationView = useHyperspace((s) => s.viewOwned)
+  // The line scrubber open (H, the view menu's HYPERSPACE): it shows while the chips are folded too.
+  const scrubOpen = useHyperspace((s) => s.scrubHeight !== null)
   // A region tapped in the Secrets list is the same kind of asking: the panels
   // are what you were reading, and the region is what you asked to see.
   const viewingSecret = useSecrets((s) => s.focused !== null)
@@ -308,6 +342,8 @@ export default function App(): JSX.Element {
   // BUILD from the Stash panel, even from a view already driven: the scene is
   // where building happens, so on a phone the panels fold away.
   const building = useBuilder((s) => s.active)
+  // WALK, and TERRAIN which walks under it: first person, no pending move to cost (XOR BITS steps aside).
+  const walkingNow = useCyberspace((s) => s.walking)
   const touring = useDemo((s) => s.active)
   // The first-arrival tutorial hides the top-left chips to cut clutter, save
   // the few a step teaches with by name (feedback item 3). They all come back
@@ -326,11 +362,8 @@ export default function App(): JSX.Element {
   const foldOffered = useChipsFoldOffered()
   const chipsFolded = useChipsFolded() && foldOffered
   const chipPhase = useChipFoldPhase(chipsFolded, useReducedMotion())
-  // A view you can leave keeps Escape as its way out while its RETURN chip
-  // is put away: the first Escape brings the chips back, RETURN with them,
-  // and the next is RETURN's own (hud/FocusBar.tsx, hud/HyperspaceBar.tsx).
-  // BUILD keeps its own Escape in its store (useBuilder), so not for BUILD.
-  useEscape('chip', chipsFolded && (viewing || stationView || regionOn), () => setChipsFolded(false))
+  // XOR BITS, off unless turned on in Settings > Interface (owner, 2026-12-03; store/hudSwitches.ts).
+  const xorBitsOn = useXorBits()
   // The question bubble lives in the menu; on a phone the menu covers the
   // scene, so starting the tour from it closes it. Only on the start:
   // opening the menu during the tour (its menu step) leaves it open.
@@ -348,17 +381,24 @@ export default function App(): JSX.Element {
   // Only a phone has to choose between reading the panels and driving. On a
   // desktop there is room for both at once.
   const menuCrowded = isMobile && showPanels
-  // TERRAIN's bag covers a phone as the menu does: the pad, LOOK, JUMP, the
-  // instruments and the tutorial card step aside under it and come back when
-  // it closes (terrain/TerrainView.tsx hides its own hotbar, PLACE and SURVEY).
-  const bagOpen = useTerrain((s) => s.active && s.sheet)
   // TERRAIN's compass has the chunk you are in at its centre, your cell a red dot in it (scene/Compass3D).
   const terrainOn = useTerrain((s) => s.active)
-  const crowded = menuCrowded || (isMobile && bagOpen)
-  // The menu, the workshop or a game opening puts the bag away, so it never comes back over them.
+  // The BAG, in MAIN or in a VIEW opened from MAIN (terrain/Hotbar.tsx ViewHotbar), at every size: nothing of the HUD
+  // shows behind it but the hotbar (owner, 2026-12-05). What is drawn over the scene steps aside (crowded) and comes
+  // back when it closes; the pad, the rows and the hotbar stay mounted, hidden in place (styles.css .app--bag), so
+  // nothing moves.
+  // Opened anywhere else (the menu's ITEMS past a VIEW of a far place, the newcomer's modes), it stands in a room of its
+  // own (bagAlone), so the menu's ITEMS buttons always open it and no mode is changed to show it.
+  const viewBag = useViewBag()
+  const sheetOpen = useTerrain((s) => s.sheet)
+  const bagAlone = sheetOpen && !terrainOn && !viewBag
+  const bagOpen = sheetOpen && (terrainOn || viewBag || bagAlone)
+  const crowded = menuCrowded || bagOpen
+  // The menu, the workshop, a game, the tour (/demo) or TV starting puts the bag away, so it never comes back over them.
   const workshopOpen = useWorkshop((s) => s.open)
   const inGame = useGame((s) => !!s.session)
-  const coveredByMore = showPanels || workshopOpen || inGame
+  const tvOn = useTv((s) => s.on)
+  const coveredByMore = showPanels || workshopOpen || inGame || touring || tvOn
   useEffect(() => { if (coveredByMore && useTerrain.getState().sheet) useTerrain.getState().setSheet(false) }, [coveredByMore])
   // The keys stand down with the pad while the menu covers the scene.
   useEffect(() => { setMenuCovering(crowded) }, [crowded])
@@ -371,7 +411,7 @@ export default function App(): JSX.Element {
   // and modal host) on every WALK press and every landing (arkinox,
   // 2026-10-30: walking stuttered).
   const [offerUp, setOfferUp] = useState(false)
-  // The compass and the plane chip under it go out of the way together.
+  // The compass and the plane letter on it go out of the way together.
   const compassHidden = crowded || offerUp || deploying || !shows('compass')
 
   // Escape closes the menu after any modal and before any chip (arkinox,
@@ -379,8 +419,7 @@ export default function App(): JSX.Element {
   // overlay chips"). On a desktop too, where the panels start open beside
   // the scene: one order everywhere, and the hamburger puts them back. Only
   // while they are on screen, so the HOSAKA card standing them aside, or
-  // spectating locking them, leaves Escape for what is showing instead.
-  useEscape('menu', showPanels && !offerUp, () => setPanelsOpen(false))
+  // spectating locking them, leaves Escape for what is showing instead. The menu button keeps it (hud/MenuButton.tsx).
 
   // The anchor backfill runs full tilt while the panels are open (the sync
   // numbers are being watched) and breathes between batches while they are
@@ -395,6 +434,18 @@ export default function App(): JSX.Element {
   }, [showPanels])
 
   const padOpen = usePad((s) => s.open)
+  // Read again on every change of the query (a phone turned on its side), not once per render.
+  const [chatCoversNow, setChatCoversNow] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.(CHAT_COVERS_PAD).matches)
+  useEffect(() => {
+    const mq = typeof window !== 'undefined' ? window.matchMedia?.(CHAT_COVERS_PAD) : undefined
+    if (!mq) return
+    const on = (): void => setChatCoversNow(mq.matches)
+    on()
+    mq.addEventListener?.('change', on)
+    return () => mq.removeEventListener?.('change', on)
+  }, [])
+  // The open chat dock where it covers the controls' column (usePad CHAT_COVERS_PAD): no CONTROLS chip over it.
+  const chatHasColumn = useChat((s) => s.open) && chatCoversNow
   // On a phone the open chat dock runs through the controls' column, so the
   // two take turns there: whichever was opened last wins (usePad).
   useEffect(() => linkChatAndPad(() => window.matchMedia(CHAT_COVERS_PAD).matches), [])
@@ -410,7 +461,10 @@ export default function App(): JSX.Element {
   // body, so a hidden pad still shows it; the pad's open state is kept, so
   // it is back the moment the last modal closes.
   const modalUp = useModalUp()
-  const showPad = padOpen && !crowded
+  // Past the tour the old pad never shows: not while MAIN or VIEW is about to open (a load, a switch, MAIN closing into
+  // HOP), and so not when the menu closes over it either (store/mainOrView.ts oldPadHeld; owner, 2026-12-05).
+  const oldPadHeld = useOldPadHeld()
+  const showPad = padOpen && !menuCrowded && !oldPadHeld
 
   const onSceneTap = useCallback(() => {
     // WALK on a desktop: a tap on open scene takes the mouse again for looking (hooks/useMouseLock.ts), and folds nothing.
@@ -418,6 +472,9 @@ export default function App(): JSX.Element {
     // A tap while the view menu is up dismisses that first, so one gesture never
     // has two meanings.
     if (viewMenuOpen) { setViewMenuOpen(false); return }
+    // VIEW with a finger: a tap puts the cursor where it landed (lib/viewTap.ts), and folds nothing. No shard or other
+    // thing claimed the click, so the cell the tap pointed at is the cursor's (scene/ViewTapLayer.tsx).
+    if (viewTouchNow()) { const p = takeViewTap(); if (p) placeViewCursor(p); return }
     // While the tutorial runs the controls stay out, so a stray tap never
     // folds them and COMMIT is always there to press (feedback item 5).
     if (useTutorial.getState().active && usePad.getState().open) return
@@ -429,6 +486,42 @@ export default function App(): JSX.Element {
   // does nothing (it used to fold the hidden pad: review of #370).
   const tv = useTv((s) => s.on)
   useCanvasTap(onSceneTap, !crowded && !tv)
+  // A tap on a shard offers its card on the OPEN chip; any other tap on the scene, a switch of mode, identity or TV takes
+  // that away (hud/shardOffer.ts, hud/ShardOfferChip.tsx).
+  useShardOfferWatch()
+  const shardOffered = useShardOffer((s) => s.offer !== null)
+  // A target marker on the screen's edge stands clear of the chips, the compass while it shows, and the menu button (hooks/useCover useGuard).
+  const chipsGuard = useGuard()
+  // The status row's real height for the panels it opens (it wraps on a narrow phone; hud/InstrumentStack.tsx).
+  const rowHeight = useStatusRowHeight()
+  const chipsRef = useCallback((el: HTMLElement | null) => { chipsGuard(el); rowHeight(el) }, [chipsGuard, rowHeight])
+  const compassGuard = useGuard(!compassHidden)
+  const menuGuard = useGuard()
+  // Settings > Interface > No HUD (hud/noHud.ts; owner, 2026-12-03): with the
+  // menu closed, the 3D view alone, the menu button shown for a few seconds
+  // by a key or a tap in its corner. Every part of the screen below but the
+  // view, the menu button and a dialog is hidden by styles.css (.app--nohud),
+  // so nothing is unmounted and all of it is back the moment the menu opens.
+  const chipStops = useChipStops()
+  const noticeUp = useNotices((s) => badNoticeUp(s.items))
+  const finger = useFingerInput()
+  const noHudNow = noHudApplies({
+    on: useNoHud(),
+    menuOpen: showPanels,
+    menuReachable: menuToggleable,
+    guided: tutorialActive || touring,
+    task: building || deploying || secretOpen || offerUp,
+    elsewhere: workshopOpen || inGame || tv || tvLanding,
+    // A chip that stops you or a red notice: hidden, a phone could never see it (the open menu covers the chips). The
+    // OPEN chip a tap on a shard shows too: the HUD comes back with it, so the shard's card is one tap away, and goes
+    // again once the chip is gone (hud/ShardOfferChip.tsx).
+    waiting: chipStops || noticeUp || shardOffered,
+    // Away from your head with the way back on the HUD; with a finger there is no Escape to leave by.
+    away: viewing || driving || stationView || viewingSecret || regionOn || terrainOn,
+    finger,
+  })
+  useNoHudKeys(noHudNow)
+  const menuShown = useMenuReveal((s) => s.shown)
 
   if (tv || tvLanding) {
     return (
@@ -441,7 +534,7 @@ export default function App(): JSX.Element {
   }
 
   return (
-    <div className="app">
+    <div className={`app${bagOpen ? ' app--bag' : ''}${noHudNow ? ' app--nohud' : ''}${noHudNow && menuShown ? ' app--nohud-shown' : ''}`}>
       <WorldScans />
       <OfferWatch hidden={crowded || secretOpen} onChange={setOfferUp} />
       {/* A 3D view that cannot start (no WebGL 2 context on an old iPad, say)
@@ -449,12 +542,24 @@ export default function App(): JSX.Element {
       <SceneGuard />
       {!crowded && !offerUp && <TargetsHere />}
       {!crowded && !secretOpen && !offerUp && !deploying && (
-        <div className={`instruments instruments--${chipPhase}`}>
+        <div ref={chipsRef} className={`instruments instruments--${chipPhase}`}>
           {/* Grouped, not ordered by hand (InstrumentStack.tsx): chips with a
               RETURN on top, what is true right now in the middle, toasts at
-              the bottom (arkinox, 2026-10-14). Unmounted while put away
-              (hud/ChipFold.tsx). */}
-          {chipPhase !== 'hidden' && <InstrumentStack groups={{
+              the bottom (arkinox, 2026-10-14). */}
+          {/* Folded, only the status row, its notices and the toasts go (owner, 2026-12-03: "if the fold arrow is folded,
+              the entire BUILD interface is hidden - I think it needs to be shown no matter what"; PROPOSAL-v2.1
+              decision 2). The return group, the working bars of a mode (BUILD's, a view's RETURN, region's), stays. */}
+          <InstrumentStack folded={chipPhase === 'hidden'} groups={{
+            // The status row, one line at the top (owner, 2026-12-03: the decluttered phone): the chain chip, which
+            // carries LOCAL / LIVE as a dot and opens the explorer under the row, then NEARBY and who is here, each a
+            // small count chip. During the tutorial only the chips a step names (feedback item 3).
+            row: tutorialActive
+              ? (keepsChip('chain') ? <ChainExplorer beside={keepsChip('nearby') ? <NearbyChip /> : null} /> : <div className="statusrow"><LiveChip />{keepsChip('nearby') ? <NearbyChip /> : null}</div>)
+              : <>
+                <ChainExplorer beside={<><NearbyChip /><PresenceChip /></>} />
+                {/* What needs you, one notice at a time under the row, +N for the rest (hud/NoticeLine.tsx). */}
+                <NoticeLine />
+              </>,
             return: <>
               <HyperspaceViewBar />
               <FocusBar />
@@ -463,17 +568,18 @@ export default function App(): JSX.Element {
               {/* Region mode's readout, under RETURN (hud/RegionChip.tsx):
                   null unless region mode is on (arkinox, 2026-11-11). */}
               <RegionChip />
+              {/* Folded, the line scrubber the player opened (H, the view menu's HYPERSPACE) still shows, here,
+                  with its Escape; unfolded it is drawn in its place among the statuses below. */}
+              {chipPhase === 'hidden' && scrubOpen && !building && !touring && !regionOn && <LineScrubber />}
             </>,
+            // Under the row, one line each, what needs you now: the notices.
             status: tutorialActive ? <>
               {/* During the tutorial only what is needed shows (feedback item
                   3): RELOAD TO MOVE (or TO SAVE), a broken chain and a game you are in,
-                  which each stop you; then the chips a step names, NEARBY
-                  while opening a chest, the chain chip while spectating a friend. */}
+                  which each stop you. */}
               {versionBlocked && <VersionChip />}
               <BrokenChainChip stopsOnly />
               <GameChip />
-              {keepsChip('nearby') && <NearbyChip />}
-              {keepsChip('chain') && <ChainExplorer />}
             </> : <>
               {/* A newer deploy, first of all when it requires a RELOAD to move (lib/versionGate.ts). */}
               <VersionChip />
@@ -482,24 +588,28 @@ export default function App(): JSX.Element {
               <BrokenChainChip />
               {/* Your head is inside a game ONOSENDAI plays, off screen: tap to go back in (DECK-0002 §7). */}
               <GameChip />
-              {/* The trip GOAL planned, until it is cleared (useGoal.ts). */}
-              <GoalChip />
+              {/* A portal near you, its ENTER, or the RETURN PORTAL offer after arriving (store/usePortals.ts). */}
+              <PortalChip />
+              {/* The room you stand in, if you opened it: SHOW breathes its outline again (hud/RoomChip.tsx). */}
+              <RoomChip />
+              {/* TERRAIN's STAY IN THIS CHUNK on: CHUNK LOCK, with UNLOCK (J) (terrain/ChunkLockChip.tsx). */}
+              <ChunkLockChip />
+              {/* Publishing paused, a conflict waiting for a choice, or LIVE with nothing reachable: said on the notice
+                  line under the row (it stood under the LIVE switch on the pad, which moved into the chain chip). */}
+              <ChainStatusNotice />
               {/* BUILD mode keeps the stack to what building needs (arkinox,
                   2026-10-08): the line and XOR BITS step aside and come back
                   on exit. Region mode does the same (arkinox, 2026-11-11). */}
-              {/* Not during the /demo tour (arkinox, 2026-10-15). */}
+              {/* Not during the /demo tour (arkinox, 2026-10-15). The chip is a notice now: HYPERSPACE READY for a
+                  few seconds when the line turns ready, a destination while one is set, and the scrubber while open
+                  (it opens from the compass's view menu too). */}
               {!building && !touring && !regionOn && <LineScrubber />}
               <HyperspaceBar />
-              {/* Not in BUILD mode, and neither is NEARBY (arkinox,
-                  2026-11-02); each chip stands down itself. [ ] Home End
-                  still aim the build cursor along a chain (useBuilder walkChain). */}
-              <ChainExplorer />
-              {!building && !regionOn && <BitReadout />}
+              {/* XOR BITS is the cost of a pending move: TERRAIN and WALK have none (owner, 2026-12-03). Off unless
+                  turned on in Settings > Interface (store/hudSwitches.ts xorBits). */}
+              {xorBitsOn && !building && !regionOn && !walkingNow && <BitReadout />}
               {/* Under XOR BITS while anything is unread (arkinox, 2026-09-28). */}
               <NotificationsToast />
-              {/* What is open to you here, with what is new in orange (+N), then the scan. */}
-              <NearbyChip />
-              <PresenceChip />
               {/* Hidden audio held back until a tap, then what cyberspace is playing (DECK-0007). */}
               <SoundChip />
               <NowPlayingChip />
@@ -511,9 +621,12 @@ export default function App(): JSX.Element {
               {/* Haven't finished the tutorial yet? START or LATER (tutorial/toast.ts). */}
               <TutorialToast />
             </>,
-          }} />}
+          }} />
           {/* Under the last chip, or alone in the corner while they are away. */}
           {foldOffered && <ChipFold phase={chipPhase} folded={chipsFolded} />}
+          {/* OPEN and a shard's name after a tap on it (hud/ShardOfferChip.tsx): the stack's last line, under the arrow,
+              folded or not, where its coming and going moves nothing. */}
+          <ShardOfferLine />
         </div>
       )}
       {/* While placing, the stack steps aside for the scene, all but its toast:
@@ -527,18 +640,19 @@ export default function App(): JSX.Element {
       {showPanels && !offerUp && <CrashNote where="the menu"><Hud menuOpen={menuCrowded} /></CrashNote>}
       <SpectateBar />
       {/* Hidden, never unmounted, while out of the way: each mount is a new WebGL context (scene/Compass3D). */}
-      {/* The compass and, flowing directly under it, the plane chip (styles.css .compassdock). */}
-      <div className="compassdock">
-        <Compass3D chunk={terrainOn} hidden={compassHidden} onTap={() => setViewMenuOpen((open) => !open)} />
-        {/* D-SPACE | I-SPACE under the compass, out of the way with it (hud/PlaneChip). */}
-        <PlaneChip hidden={compassHidden} />
+      {/* The compass, the plane letter on its corner (styles.css .compassdock). */}
+      <div ref={compassGuard} className="compassdock">
+        {/* No HUD hides it too, so it draws nothing while out of sight (hud/noHud.ts). */}
+        <Compass3D chunk={terrainOn} hidden={compassHidden || noHudNow} onTap={() => setViewMenuOpen((open) => !open)} />
+        {/* D or I, the plane, on the compass's corner, out of the way with it (hud/PlaneChip). */}
+        <PlaneChip hidden={compassHidden || noHudNow} />
       </div>
+      {/* Back to the default view while a pan holds it off the cursor: under the compass, in the view menu's place (hud/RecentreButton). */}
+      {!crowded && !offerUp && !modalUp && !viewMenuOpen && <RecentreButton high={compassHidden} />}
       {/* Not while spectating: the spectate bar owns the bottom of the screen,
           and on a foldable's wide screen the folded CHAT chip sat on top of
           it. You cannot speak from someone else's head anyway. */}
       {!crowded && !offerUp && !deploying && !secretOpen && !spectating && shows('chat') && <ChatDock />}
-      {/* The nickname field for a place just starred, over the star (StarNickname.tsx). */}
-      <StarNickname />
       {!crowded && !offerUp && !deploying && viewMenuOpen && <ViewMenu onClose={() => setViewMenuOpen(false)} />}
       <div hidden={modalUp}>
         {showPad && !offerUp && <TouchControls />}
@@ -553,12 +667,16 @@ export default function App(): JSX.Element {
         {/* VIEW's fly, forward and back, in the dock above the menu button
             (ViewFlyButtons.tsx). */}
         {!crowded && !offerUp && !deploying && <ViewFlyButtons />}
-        {/* SCAN's height and SCAN button, in the fly buttons' place (ScanControls.tsx). */}
+        {/* SCAN's height and SCAN button, on VIEW's row in the hotbar's band (ScanControls.tsx). */}
         {!crowded && !offerUp && !deploying && <ScanControls />}
       </div>
       {/* Off-head too: tapping a block hides the pad like any scene tap, and
-          without this there was no way to bring it back while viewing. */}
-      {!crowded && !padOpen && !offerUp && !modalUp && (
+          without this there was no way to bring it back while viewing. Not
+          while the open chat has the controls' column (usePad): folding the
+          chat brings them back, and the chip sat over the bottom row's right
+          end (owner, 2026-12-03: "a controls chip pops up in the right corner
+          over things. That shouldn't be there"). */}
+      {!crowded && !padOpen && !offerUp && !modalUp && !chatHasColumn && (
         <button
           className="chip touchhint"
           onContextMenu={(e) => e.preventDefault()}
@@ -574,13 +692,19 @@ export default function App(): JSX.Element {
       <Guard where="the tutorial" onClose={() => useTutorial.getState().pause()}><TutorialCoach /></Guard>
       {/* WALK's lag, centered over everything and touching nothing. */}
       <SyncWarning />
-      {crowded && <div className="mobile-overlay" />}
+      {menuCrowded && <div className="mobile-overlay" />}
       <Workshop />
       {/* In-game mode: the game's world over everything, while you play one (DECK-0002 §2.3). */}
       <GameView />
       {/* TERRAIN's controls over the scene while it is on (store/useTerrain.ts); its blocks are drawn in the scene (scene/TerrainLayer.tsx). */}
       {/* Hidden under the open menu on a phone, as WALK's pad is (crowded); the carried block stays under everything. */}
       <TerrainView covered={menuCrowded} />
+      {/* The hotbar stays in a VIEW opened from MAIN: a typed slot places at the cursor (terrain/Hotbar.tsx ViewHotbar). */}
+      {!menuCrowded && <ViewHotbar />}
+      {/* The outline that closes in on a hotbar slot as it takes something (terrain/SlotPulse.tsx), over whichever bar is drawn. */}
+      <SlotPulse />
+      {/* The bag anywhere MAIN and VIEW's hotbar are not (bagAlone above): the same card, in a room of its own. */}
+      {bagAlone && !menuCrowded && <div className="terrain-bagroom terrain-bagroom--alone"><InventorySheet /></div>}
       {/* WALK captures the mouse on a desktop, as TERRAIN does, with no cross: only a calm line that fades (WalkMouseLock.tsx). */}
       <WalkMouseLock />
       {/* The one hidden canvas that draws every list's shard pictures, there only while it has some to draw. */}
@@ -598,6 +722,7 @@ export default function App(): JSX.Element {
         <SecretModal />
         <PublicShardModal />
         <ActionModal />
+        <WhatChangedCard />
         <NotificationsModal />
         <AgentTalkHost />
         <LootDetail />
@@ -610,6 +735,8 @@ export default function App(): JSX.Element {
         <ProfileView />
         <ProfileEditor />
       </CrashNote>
+      {/* HOP HERE's panel while it is held in VIEW (store/hopHold.ts). */}
+      <HopHoldPanel />
       <HosakaOffer hidden={crowded || secretOpen} />
       {/* While the panels are open the job is on screen in Cloud compute; the pulse is for when it is not. */}
       {!showPanels && <HosakaPulse />}
@@ -626,24 +753,20 @@ export default function App(): JSX.Element {
       <BrokenChainModal />
       {/* A brought key that needs its password, over everything: nothing signs until it is answered (hud/KeyLock.tsx). */}
       <KeyLockGate />
-      <button
-        className={`hamburger-menu${veil('menu')}`}
-        onContextMenu={(e) => e.preventDefault()}
-        onClick={() => setPanelsOpen((open) => !open)}
-        disabled={spectating}
-        aria-expanded={showPanels}
-        aria-label={spectating ? 'Panels locked while spectating' : panelsOpen ? 'Hide panels' : 'Show panels'}
-        aria-keyshortcuts="M"
-        title={panelsOpen ? 'Hide panels (M)' : 'Show panels (M)'}
-      >
-        {/* M opens and shuts it (hooks/useKeyboard.ts), shown with a mouse only (styles.css). */}
-        <kbd className="hamburger-key" aria-hidden>M</kbd>
-        <span className={`hamburger-icon ${panelsOpen ? 'hamburger-icon--open' : ''}`}>
-          <span></span>
-          <span></span>
-          <span></span>
-        </span>
-      </button>
+      {/* The menu button, its ✕ while the menu is open (hud/MenuButton.tsx): in the bottom-left corner on its own plate
+          where the open menu covers the scene, in the row's MENU slot where the row stays beside it. */}
+      <MenuButton
+        open={showPanels}
+        panelsOpen={panelsOpen}
+        setPanelsOpen={setPanelsOpen}
+        covering={menuCrowded}
+        terrainOn={terrainOn}
+        noHudNow={noHudNow}
+        offerUp={offerUp}
+        spectating={spectating}
+        veil={veil('menu')}
+        guard={menuGuard}
+      />
     </div>
   )
 }
@@ -675,9 +798,16 @@ function WorldScans(): null {
   return null
 }
 
-/** The targets' markers, positioned from where you stand; read here so a move re-renders only them. */
+/**
+ * The targets' markers, positioned from where you stand; read here so a move
+ * re-renders only them. Settings > Interface > People pointers off leaves out
+ * every other person's (lib/targets.ts withoutPeople).
+ */
 function TargetsHere(): JSX.Element {
-  return <Targets targets={useTargets()} />
+  const targets = useTargets()
+  const people = usePeoplePointers()
+  const shown = useMemo(() => withoutPeople(targets, people), [targets, people])
+  return <Targets targets={shown} />
 }
 
 /**

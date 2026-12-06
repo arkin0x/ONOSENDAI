@@ -8,7 +8,8 @@
  *
  * Your own blueprint's tile shows every block, as you made it; a found one
  * shows what a finder sees. An item blueprint wears the orange mark (an
- * orange outline and a hammer tab). A tap opens BLUEPRINTS at that row.
+ * orange outline and a hammer tab). A tap opens the BAG on BLUEPRINTS at that
+ * row, picked for EQUIP and PLACE (terrain/openBag.ts openBagOn).
  */
 
 import { GRID_SLOTS, gridOf, isNewBlueprint } from '../../lib/itemsSeen'
@@ -17,7 +18,8 @@ import { useItemsSeen } from '../../store/useItemsSeen'
 import { NEW_MARK, TILE_PX } from '../ItemsGrid'
 import { Chamfer } from '../ui/Chamfer'
 import { BlueprintModel } from './BlueprintModel'
-import { ITEM_STYLE, ItemTab, NO_BLUEPRINTS, itemChamfer, useBlueprintsModal, useListedCards } from './BlueprintsModal'
+import { ITEM_STYLE, ItemTab, NO_BLUEPRINTS, itemChamfer, useListedCards } from './BlueprintsModal'
+import { openBagOn } from '../../terrain/openBag'
 
 export function BlueprintsGrid(): JSX.Element {
   const owner = useBlueprints((s) => s.owner)
@@ -26,7 +28,7 @@ export function BlueprintsGrid(): JSX.Element {
   const seen = useItemsSeen((s) => (s.ready && !!owner && s.owner === owner ? s.seen : null))
   const { shown, more, empty: blanks } = gridOf(listed, GRID_SLOTS)
   const newBehind = more > 0 && !!seen && listed.slice(shown.length).some((l) => isNewBlueprint(seen, l.card))
-  const open = (focus: string | null): void => useBlueprintsModal.setState({ open: true, focus })
+  const open = (focus: string | null): void => openBagOn('blueprints', { focus })
   return (
     <div className={`items-grid items-grid--blueprints${listed.length === 0 ? ' is-empty' : ''}`} role="group" aria-label="Your newest blueprints" data-grid="blueprints">
       {shown.map(({ card, views }) => {
@@ -44,7 +46,7 @@ export function BlueprintsGrid(): JSX.Element {
         )
       })}
       {more > 0 && (
-        <button type="button" className={`items-tile items-tile--more${newBehind ? ' is-new' : ''}`} data-tile="more" onClick={() => open(null)} title="Open BLUEPRINTS" aria-label={`${more} more${newBehind ? ', some new' : ''}: open blueprints`}>
+        <button type="button" className={`items-tile items-tile--more${newBehind ? ' is-new' : ''}`} data-tile="more" onClick={() => open(null)} title="Open BLUEPRINTS in your bag" aria-label={`${more} more${newBehind ? ', some new' : ''}: open blueprints`}>
           <Chamfer size={TILE_PX}>
             <span className="items-tile__count">+{more}</span>
             <span className="items-tile__word">MORE</span>

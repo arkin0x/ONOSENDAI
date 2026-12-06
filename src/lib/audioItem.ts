@@ -18,7 +18,9 @@
  * flags `autoplay`, `loop` and `walk`, `retrigger` for a one-shot, `fade`,
  * the radius in gibsons of the full-volume sphere, and `fade-end`, the radius
  * in gibsons of the sphere where the sound reaches silence (owner,
- * 2026-11-29: two spheres).
+ * 2026-11-29: two spheres), each held at its cap (owner, 2026-12-03:
+ * fadeCap, about the distance from the region's centre to a corner, and
+ * fadeEndCap, a tenth more).
  *
  * The item is written as a rumor, never signed (DECK-0007 §3): kind 1063 is
  * a kind other clients show in a feed, so a signed copy lifted out of the bag
@@ -301,14 +303,17 @@ export function inscribedRadius(p: Local, side: number): number {
 }
 
 /**
- * The full-volume sphere's radius (DECK-0007 §4.1): the hider's `fade`,
- * never past the region's nearest wall from the source; without one, half
- * the way to that wall. This is also a one-shot's trigger zone (§5.2). The
- * fade runs from here out to the silent sphere (fadeEndRadius).
+ * The full-volume sphere's radius (DECK-0007 §4.1): the hider's `fade`, held
+ * at its cap (fadeCap, about the distance from the region's centre to a
+ * corner; owner, 2026-12-03: no longer held to the region's nearest wall, so
+ * it may reach past the walls and fill the region from its centre); without one,
+ * half the way to the nearest wall, as before. This is also a one-shot's
+ * trigger zone (§5.2). The fade runs from here out to the silent sphere
+ * (fadeEndRadius).
  */
 export function fadeRadius(fade: number | undefined, source: Local, height: number): number {
-  const fits = inscribedRadius(source, 2 ** height)
-  return fade === undefined ? fits / 2 : Math.min(Math.max(0, fade), fits)
+  if (fade === undefined) return inscribedRadius(source, 2 ** height) / 2
+  return Math.min(Math.max(0, fade), fadeCap(height))
 }
 
 /** Whether a point is inside the region, its walls included. */
@@ -327,15 +332,85 @@ export function placedStepGibsons(at: Position, height: number): number {
 }
 
 /**
+ * The integer square root of a non-negative bigint: the largest r with
+ * r * r <= n, exact at any size. Newton's method from a power of two at or
+ * above the root, falling every step until it settles (a float guess is no
+ * good start past 2^106, where it can be off by far more than one).
+ */
+export function isqrt(n: bigint): bigint {
+  if (n < 2n) return n
+  let x = 1n << BigInt(Math.ceil(n.toString(2).length / 2))
+  for (;;) {
+    const y = (x + n / x) >> 1n
+    if (y >= x) return x
+    x = y
+  }
+}
+
+const startCaps = new Map<number, number>()
+const endCaps = new Map<number, number>()
+
+/**
+ * The largest FADE START radius, in whole gibsons (owner, 2026-12-03: "fade
+ * start maximum radius is the distance from the center of the region to one
+ * of its corners. this means that the entire region and some outside area
+ * will be able to potentially hear the full volume"): half the region's space
+ * diagonal, sqrt(3) * 2^(height - 1), rounded down, the same wherever in the
+ * region the source is. Computed exactly as isqrt(3 * 4^height) >> 1
+ * (DECK-0007 §4.1), so every client gets the same whole number at any height.
+ * 27 at height 5; 14,878,203,147 at height 34.
+ */
+export function fadeCap(height: number): number {
+  const h = Math.max(0, Math.floor(height))
+  let c = startCaps.get(h)
+  if (c === undefined) {
+    c = Number(fadeCapExact(h))
+    startCaps.set(h, c)
+  }
+  return c
+}
+
+/** fadeCap as the spec defines it, exact past 2^53 (heights from 54 up), for the vectors: isqrt(3 * 4^height) >> 1. */
+export function fadeCapExact(height: number): bigint {
+  return isqrt(3n * (1n << BigInt(2 * Math.max(0, Math.floor(height))))) >> 1n
+}
+
+/** fadeEndCap, exact: max(F + 1, floor(11 F / 10)) with F = fadeCapExact. */
+export function fadeEndCapExact(height: number): bigint {
+  const f = fadeCapExact(height)
+  const t = (11n * f) / 10n
+  return t > f + 1n ? t : f + 1n
+}
+
+/**
+ * The largest FADE END radius, in whole gibsons (owner, 2026-12-03: "fade end
+ * maximum should be fade start maximum + a reasonable percentage.. 10%"): a
+ * tenth past FADE START's (fadeCap), rounded down, and always at least one
+ * gibson past it, so a sphere at FADE START's largest still has a fade at
+ * small heights: max(cap + 1, floor(11 * cap / 10)). 29 at height 5;
+ * 16,366,023,461 at height 34.
+ */
+export function fadeEndCap(height: number): number {
+  const h = Math.max(0, Math.floor(height))
+  let c = endCaps.get(h)
+  if (c === undefined) {
+    c = Number(fadeEndCapExact(h))
+    endCaps.set(h, c)
+  }
+  return c
+}
+
+/**
  * The silent sphere's radius (owner, 2026-11-29: "one for when the fade is
  * zero ... always larger, default 1 step"): the hider's `fade-end` when it is
  * larger than the full-volume sphere `radius`, and otherwise, an old item
  * without one included, `radius` plus one step where the item was placed
- * (placedStepGibsons). Never clamped to the region: the fade may reach past
- * its walls.
+ * (placedStepGibsons). Either way held at `cap` (fadeEndCap), so an old or
+ * foreign item with a huge `fade-end` cannot blanket the map.
  */
-export function fadeEndRadius(fadeEnd: number | undefined, radius: number, step: number): number {
-  return fadeEnd !== undefined && fadeEnd > radius ? fadeEnd : radius + Math.max(1, step)
+export function fadeEndRadius(fadeEnd: number | undefined, radius: number, step: number, cap: number): number {
+  const wanted = fadeEnd !== undefined && fadeEnd > radius ? fadeEnd : radius + Math.max(1, step)
+  return Math.min(wanted, cap)
 }
 
 /** Stevens' power law for loudness: perceived loudness goes as amplitude^0.6, so amplitude goes as loudness^(5/3). */
@@ -353,8 +428,9 @@ const LOUDNESS_TO_AMPLITUDE = 5 / 3
  * the way: clearly heard almost to the end.
  *
  * The region does not cut it: whoever has opened the bag hears it wherever
- * the spheres reach, past the region's walls too. Nobody else can, since the
- * file opens only with the key inside the bag.
+ * the spheres reach, past the region's walls too (never past their caps,
+ * fadeCap and fadeEndCap). Nobody else can, since the file opens only with
+ * the key inside the bag.
  */
 export function audioGain(source: Local, listener: Local, radius: number, end: number): number {
   const d = Math.hypot(listener[0] - source[0], listener[1] - source[1], listener[2] - source[2])
@@ -370,14 +446,14 @@ export interface WholeRange { min: number; max: number }
 
 /**
  * FADE START's range on the deploy bar, in whole gibsons (owner, 2026-11-29:
- * "These just need to be adjustable by units of one"): from 1 up to the
- * room the sphere has where it lands (`room`, the distance to the region's
- * nearest wall, DECK-0007 §4.1), and one short of FADE END as the bar shows
+ * "These just need to be adjustable by units of one"): from 1 up to the cap
+ * (`cap`, fadeCap; owner, 2026-12-03: no longer the room to the nearest
+ * wall), and one short of FADE END as the bar shows
  * it (`outer`), so the two never meet. Null when there is no room for a
  * sphere at all.
  */
-export function fadeStartRange(room: number, outer: number): WholeRange | null {
-  const top = Math.floor(room)
+export function fadeStartRange(cap: number, outer: number): WholeRange | null {
+  const top = Math.floor(cap)
   if (top < 1) return null
   return { min: 1, max: Math.max(1, Math.min(top, Math.round(outer) - 1)) }
 }
@@ -385,11 +461,12 @@ export function fadeStartRange(room: number, outer: number): WholeRange | null {
 /**
  * FADE END's range on the deploy bar, in whole gibsons: from one past FADE
  * START as the bar shows it (`inner`, rounded, so always past the sphere
- * itself) up to the stepper's top (fadeEndMax).
+ * itself) up to the cap (`cap`, fadeEndCap), rounded down so the top is never
+ * past the cap.
  */
-export function fadeEndRange(inner: number, height: number): WholeRange {
+export function fadeEndRange(inner: number, cap: number): WholeRange {
   const min = Math.round(inner) + 1
-  return { min, max: Math.max(min, fadeEndMax(height)) }
+  return { min, max: Math.max(min, Math.floor(cap)) }
 }
 
 /** `v` rounded to a whole gibson and held inside `range`. */
@@ -416,37 +493,44 @@ export function fadeEndChosen(fadeEnd: number | undefined, inner: number): boole
   return fadeEnd !== undefined && Math.ceil(fadeEnd) > inner
 }
 
-/** The FADE END stepper's top: sixteen region sides, so the sphere stays on screen. Not a rule of the spec. */
-export function fadeEndMax(height: number): number {
-  return 2 ** (height + 4)
-}
-
-/** The `fade` a deploy writes at its landing point: whole gibsons, clamped to the room it has there; absent stays absent. */
-export function fadeAt(fade: number | undefined, at: Position, height: number): number | undefined {
+/**
+ * The `fade` a deploy writes: whole gibsons, at most the cap (fadeCap), which
+ * always leaves FADE END a gibson or more past it (fadeEndCap); absent stays
+ * absent. The same wherever it lands (owner, 2026-12-03).
+ */
+export function fadeAt(fade: number | undefined, height: number): number | undefined {
   if (fade === undefined) return undefined
-  return Math.max(0, Math.min(Math.floor(fade), Math.floor(inscribedRadius(sourceLocal(at, height), 2 ** height))))
+  return Math.max(0, Math.min(Math.floor(fade), fadeCap(height)))
 }
 
 /**
- * The `fade-end` a deploy writes at its landing point, in whole gibsons,
- * never clamped to the region: the hider's when it is past the full-volume
- * sphere there; otherwise, placed on an exact gibson (`stepExp` 0, the STEP
- * the placement snaps to, as an exponent), the default written out, the
- * full-volume sphere plus one gibson, since that coordinate may read back as
- * the centre of a larger cell (placedStepGibsons) and a reader would then
- * give it a larger step than the ghost showed; and otherwise nothing, the
- * reader's default being the very step placed at.
+ * The `fade-end` a deploy writes at its landing point, in whole gibsons, held
+ * at the cap (fadeEndCap), and only when past the
+ * full-volume sphere there: the hider's when it is past that sphere;
+ * otherwise, placed on an exact gibson (`stepExp` 0, the STEP the placement
+ * snaps to, as an exponent), the default written out, the full-volume sphere
+ * plus one gibson, since that coordinate may read back as the centre of a
+ * larger cell (placedStepGibsons) and a reader would then give it a larger
+ * step than the ghost showed; where that default (one step past the
+ * full-volume sphere) would pass the cap, the cap; and otherwise
+ * nothing, the reader's default being the very step placed at.
  */
 export function deployFadeEnd(fadeEnd: number | undefined, fade: number | undefined, at: Position, height: number, stepExp?: number): number | undefined {
-  const inner = fadeRadius(fade, sourceLocal(at, height), height)
-  if (fadeEnd !== undefined && Math.ceil(fadeEnd) > inner) return Math.ceil(fadeEnd)
-  if (stepExp !== undefined && Math.min(stepExp, height) <= 0) return Math.ceil(inner + 1)
+  const source = sourceLocal(at, height)
+  const inner = fadeRadius(fade, source, height)
+  const cap = fadeEndCap(height)
+  const past = (v: number): number | undefined => (v > inner ? v : undefined)
+  if (fadeEnd !== undefined && Math.ceil(fadeEnd) > inner) return past(Math.min(Math.ceil(fadeEnd), cap))
+  if (stepExp !== undefined && Math.min(stepExp, height) <= 0) return past(Math.min(Math.ceil(inner + 1), cap))
+  // The reader's default would pass the cap and be held at it: written out at
+  // the cap instead, so the bar, the ghost, the deploy and every reader agree.
+  if (inner + placedStepGibsons(at, height) > cap) return past(cap)
   return undefined
 }
 
 /** Both spheres of audio being placed, in gibsons, as the deploy will write them and a reader will read them: what the ghost and the deploy bar show. */
 export function placingSpheres(a: Pick<AudioItem, 'fade' | 'fadeEnd'>, at: Position, height: number, stepExp: number): { inner: number; outer: number } {
-  const fade = fadeAt(a.fade, at, height)
+  const fade = fadeAt(a.fade, height)
   const inner = fadeRadius(fade, sourceLocal(at, height), height)
-  return { inner, outer: fadeEndRadius(deployFadeEnd(a.fadeEnd, fade, at, height, stepExp), inner, placedStepGibsons(at, height)) }
+  return { inner, outer: fadeEndRadius(deployFadeEnd(a.fadeEnd, fade, at, height, stepExp), inner, placedStepGibsons(at, height), fadeEndCap(height)) }
 }

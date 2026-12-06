@@ -543,7 +543,7 @@ export function modelPrint(shard: ShardModel): string {
 /**
  * Whether this identity holds a copy of a blueprint record, by its event id:
  * a card is taken into BLUEPRINTS (store/useBlueprints), never into ITEMS, so
- * the HUD that knows that store says so here (hud/ItemRows setCardHeld).
+ * that store says so here as it is made (store/useBlueprints setCardHeld).
  * Nothing is held until it is set.
  */
 let cardHeld: (recordId: string) => boolean = () => false

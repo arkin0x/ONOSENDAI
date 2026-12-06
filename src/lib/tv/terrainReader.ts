@@ -68,14 +68,20 @@ import {
   type StackLayer, type StackView,
 } from '../terrain/blockLayer'
 import { readLayer, type KeyStatus } from '../terrain/layerReader'
+import { layerFirstUse } from '../terrain/builderStatus'
 import { OPEN_GROUND, type BaseGround, type GroundRevision } from '../terrain/groundRevision'
 
 /** What the reader talks to: the canonical relay, the builder keys' status, the ground, and whom the viewer blocked. */
 export interface TvTerrainDeps {
   /** Read from the canonical relay alone; throws when it could not be heard (never taken for "none"). */
   query: (filter: Filter) => Promise<NostrEvent[]>
-  /** What an author's movement actions say of some of their builder keys (lib/terrain/builderStatus.ts). */
-  keyStatus: (author: string, keys: string[]) => Promise<Map<string, KeyStatus>>
+  /**
+   * What an author's movement actions say of some of their builder keys
+   * (lib/terrain/builderStatus.ts), with where each was in use (`hints`: the
+   * earliest layer this reader has seen it sign, unix s), so the naming is
+   * looked for there first.
+   */
+  keyStatus: (author: string, keys: string[], hints?: ReadonlyMap<string, number>) => Promise<Map<string, KeyStatus>>
   /** A chunk's generated ground at a revision (the blocks worker's generateChunk). */
   ground: (base: ChunkBase, revision: GroundRevision) => Promise<Uint8Array>
   verify: (ev: NostrEvent) => boolean
@@ -118,6 +124,14 @@ export const NB_LOOKBACK_S = 15 * 60
  * the layer too.
  */
 export const NB_SKEW_S = 2 * 60
+/** Builder keys whose first use (the hint keyStatus looks from) one reader keeps. */
+export const TV_FIRST_USE_KEPT = 4096
+/** Layers opened for their survey dates in one batch at most (noteFirstUse). */
+export const TV_FIRST_USE_OPENS = 16
+/** Pages of an author's actions read for one no-broadcast window, at most (TV_RELAY_CAP each). */
+export const NB_WINDOW_PAGES = 4
+/** The longest span (s) of layers whose windows are merged into one question: a building session. */
+export const NB_GROUP_MAX_S = 30 * 60
 /** Region keys kept by one reader: one a chunk, 32 bytes and a lookup id. */
 export const TV_KEYS_KEPT = 512
 
@@ -247,6 +261,10 @@ export class TvTerrainReader {
   private failedAt = new Map<string, number>()
   private inFlight = new Map<string, Promise<void>>()
   private statuses = new Map<string, { s: KeyStatus; at: number }>()
+  /** The earliest `created_at` among the layers each builder key signed, as read (the hint keyStatus looks from). */
+  private firstUse = new Map<string, number>()
+  /** The `created_at` of the layer opened for each key's first use (noteFirstUse). */
+  private firstUseOpened = new Map<string, number>()
   /** Layers by event id: shown (true) or in a no-broadcast stretch (false). */
   private broadcastable = new Map<string, boolean>()
   private blocks = new Map<string, { xyz: string; p: Promise<Uint8Array | null> }>()
@@ -265,6 +283,8 @@ export class TvTerrainReader {
     this.failedAt.clear()
     this.inFlight.clear()
     this.statuses.clear()
+    this.firstUse.clear()
+    this.firstUseOpened.clear()
     this.broadcastable.clear()
     this.blocks.clear()
     this.grounds.clear()
@@ -374,6 +394,17 @@ export class TvTerrainReader {
     const d = this.deps
     const cheap = new Map<string, NostrEvent[]>()
     for (const [lookupId, list] of seen) cheap.set(lookupId, [...list.values()].filter((ev) => d.verify(ev) && serializedBytes(ev) <= LAYER_MAX_BYTES && freeTextWithinBounds(ev)))
+    // Each key's earliest layer here, for its first use (noteFirstUse): one opened a key at most, and few a batch.
+    const earliest = new Map<string, { ev: NostrEvent; base: ChunkBase }>()
+    for (const [lookupId, list] of cheap) for (const ev of list) {
+      const was = earliest.get(ev.pubkey)
+      if (!was || ev.created_at < was.ev.created_at) earliest.set(ev.pubkey, { ev, base: byLookup.get(lookupId)! })
+    }
+    let opens = 0
+    for (const { ev, base } of earliest.values()) if (await this.noteFirstUse(ev, base, opens < TV_FIRST_USE_OPENS)) opens++
+    this.alive()
+    trim(this.firstUse, TV_FIRST_USE_KEPT)
+    trim(this.firstUseOpened, TV_FIRST_USE_KEPT)
     // The no-broadcast verdicts of the whole batch, asked once per author.
     await this.judgeBroadcast([...cheap.values()].flat())
     for (const [lookupId, base] of byLookup) {
@@ -388,6 +419,34 @@ export class TvTerrainReader {
       this.evictChunks(k)
     }
     this.version++
+  }
+
+  /**
+   * The earliest time a layer says its builder key was in use, kept as the
+   * key's hint (TvTerrainDeps keyStatus): its own `created_at`, or a plane's
+   * first survey (`surveyed`), which is earlier. A layer keeps only its
+   * newest version, so its `created_at` can be days after the key was named,
+   * thousands of the author's actions later; a survey's date stays where the
+   * build began. Opened only for a key whose status is not known yet, and
+   * only its earliest layer, TV_FIRST_USE_OPENS a batch at most: a flood of
+   * layers under throwaway keys opens a few, never all. A
+   * date is only where to look: the key counts only on a naming the author
+   * signed (lib/terrain/builderStatus.ts).
+   */
+  private async noteFirstUse(ev: NostrEvent, base: ChunkBase, mayOpen: boolean): Promise<boolean> {
+    let at = ev.created_at
+    const author = layerShape(ev)?.author
+    const st = author ? this.statuses.get(`${author}|${ev.pubkey}`) : undefined
+    // Opened once a key, unless an earlier layer of it comes: a key past this batch's opens is opened in a later one.
+    const openedAt = this.firstUseOpened.get(ev.pubkey)
+    const open = mayOpen && (!st || st.s === 'unknown') && (openedAt === undefined || ev.created_at < openedAt)
+    if (open) {
+      touch(this.firstUseOpened, ev.pubkey, ev.created_at)
+      at = await layerFirstUse(ev, this.regionKey(base).key)
+    }
+    const was = this.firstUse.get(ev.pubkey)
+    if (was === undefined || at < was) touch(this.firstUse, ev.pubkey, at)
+    return open
   }
 
   /** Let the least lately used chunks go past the caps, never a pinned one or the one just read. */
@@ -433,17 +492,20 @@ export class TvTerrainReader {
   /**
    * Judge whether layers may be shown on TV (spec §8.13: not published during
    * the tutorial), into `broadcastable`. A layer is hidden when ANY movement
-   * action fetched for it carries the tag. Per author, one question for the
-   * actions in each layer's window: the NB_LOOKBACK_S before its publish to
-   * NB_SKEW_S after it (clocks differ, so a tagged action dated just after
-   * the publish hides it too).
-   * When that answer may be cut off (it filled the limit asked), it is not
-   * trusted: each layer is asked about with its own window, the
-   * same window, and a window that is cut off too leaves
-   * the layer undecided. A layer with no action in its window (a long build
-   * held still) is judged by the newest few before its publish. No action at
-   * all, or no answer, leaves it undecided (left out, the chunk read again
-   * later).
+   * action of its author in its window carries the tag: the NB_LOOKBACK_S
+   * before its publish to NB_SKEW_S after it (clocks differ, so a tagged
+   * action dated just after the publish hides it too).
+   *
+   * Per author, the windows that overlap are merged (a building session's
+   * layers, NB_GROUP_MAX_S at most) and asked as one, paged back while an
+   * answer fills the relay's limit (windowOf): a busy walker's 17 minutes
+   * ran past 500 actions (701 for the owner on 2026-12-01), and one cut-off
+   * answer used to leave the layer undecided for good, asked again every
+   * read. A merged window that cannot be read whole is asked layer by
+   * layer; one that still cannot leaves its layer undecided. A layer with no
+   * action in its window (a long build held still) is judged by the newest
+   * few before its publish. No action at all, or no answer, leaves it
+   * undecided (left out, the chunk read again later).
    */
   private async judgeBroadcast(events: NostrEvent[]): Promise<void> {
     const byAuthor = new Map<string, NostrEvent[]>()
@@ -465,27 +527,55 @@ export class TvTerrainReader {
         return null
       }
     }
+    /**
+     * Every action of `author` from `since` to `until`, paged back
+     * NB_WINDOW_PAGES at most; 'dense' when there is more than that (or a
+     * whole page from one second), 'trouble' when the relay did not answer.
+     */
+    const windowOf = async (author: string, since: number, until: number): Promise<NostrEvent[] | 'dense' | 'trouble'> => {
+      const seen = new Map<string, NostrEvent>()
+      let top = until
+      for (let page = 0; page < NB_WINDOW_PAGES; page++) {
+        const f = { kinds: [ACTION_KIND], authors: [author], since, until: top, limit: TV_RELAY_CAP }
+        const got = await tryAsk(f)
+        if (got === null) return 'trouble'
+        let fresh = 0
+        for (const e of got) if (!seen.has(e.id)) { seen.set(e.id, e); fresh++ }
+        if (!cutOff(got, f.limit)) return own(author, [...seen.values()])
+        // A whole page from one second: no filter reaches past it.
+        if (fresh === 0) return 'dense'
+        // `until` keeps its own second: what was left of it comes in the next page.
+        top = Math.min(...got.map((e) => e.created_at))
+      }
+      return 'dense'
+    }
     const inWindow = (ev: NostrEvent) => (m: NostrEvent): boolean => m.created_at <= ev.created_at + NB_SKEW_S && m.created_at >= ev.created_at - NB_LOOKBACK_S
+    const judge = async (author: string, ev: NostrEvent, moves: NostrEvent[]): Promise<void> => {
+      const near = moves.filter(inWindow(ev))
+      if (near.length) { decide(ev, near); return }
+      const last = await tryAsk({ kinds: [ACTION_KIND], authors: [author], until: ev.created_at + NB_SKEW_S, limit: 5 })
+      if (last) decide(ev, own(author, last).filter((m) => m.created_at <= ev.created_at + NB_SKEW_S))
+    }
     for (const [author, layers] of byAuthor) {
-      const since = Math.min(...layers.map((l) => l.created_at)) - NB_LOOKBACK_S
-      const until = Math.max(...layers.map((l) => l.created_at)) + NB_SKEW_S
-      const batch = { kinds: [ACTION_KIND], authors: [author], since, until, limit: TV_RELAY_CAP }
-      const moves = await tryAsk(batch)
-      if (moves === null) continue
-      const trusted = cutOff(moves, batch.limit) ? null : own(author, moves)
-      for (const ev of layers) {
-        let near: NostrEvent[]
-        if (trusted) near = trusted.filter(inWindow(ev))
-        else {
-          // Cut off: this layer's own window, asked whole or not at all.
-          const own1 = { kinds: [ACTION_KIND], authors: [author], since: ev.created_at - NB_LOOKBACK_S, until: ev.created_at + NB_SKEW_S, limit: TV_RELAY_CAP }
-          const got = await tryAsk(own1)
-          if (got === null || cutOff(got, own1.limit)) continue
-          near = own(author, got).filter(inWindow(ev))
+      const groups: NostrEvent[][] = []
+      for (const ev of [...layers].sort((a, b) => a.created_at - b.created_at)) {
+        const g = groups[groups.length - 1]
+        const overlaps = g && ev.created_at - NB_LOOKBACK_S <= g[g.length - 1].created_at + NB_SKEW_S && ev.created_at - g[0].created_at <= NB_GROUP_MAX_S
+        if (overlaps) g.push(ev)
+        else groups.push([ev])
+      }
+      // A relay that did not answer is not asked again for this author's other layers: they stay undecided, read again later.
+      groups: for (const g of groups) {
+        const moves = await windowOf(author, g[0].created_at - NB_LOOKBACK_S, g[g.length - 1].created_at + NB_SKEW_S)
+        if (moves === 'trouble') break
+        if (moves !== 'dense') { for (const ev of g) await judge(author, ev, moves); continue }
+        if (g.length === 1) continue
+        // The merged window had too many actions to read whole: each layer's own, read whole or not at all.
+        for (const ev of g) {
+          const own1 = await windowOf(author, ev.created_at - NB_LOOKBACK_S, ev.created_at + NB_SKEW_S)
+          if (own1 === 'trouble') break groups
+          if (own1 !== 'dense') await judge(author, ev, own1)
         }
-        if (near.length) { decide(ev, near); continue }
-        const last = await tryAsk({ kinds: [ACTION_KIND], authors: [author], until: ev.created_at + NB_SKEW_S, limit: 5 })
-        if (last) decide(ev, own(author, last).filter((m) => m.created_at <= ev.created_at + NB_SKEW_S))
       }
     }
   }
@@ -503,7 +593,9 @@ export class TvTerrainReader {
     if (ask.length) {
       this.alive()
       let got: Map<string, KeyStatus>
-      try { got = await this.deps.keyStatus(author, ask) } catch { got = new Map() }
+      const hints = new Map<string, number>()
+      for (const k of ask) { const t = this.firstUse.get(k); if (t !== undefined) hints.set(k, t) }
+      try { got = await this.deps.keyStatus(author, ask, hints) } catch { got = new Map() }
       this.alive()
       for (const k of ask) {
         const st = got.get(k) ?? 'unknown'

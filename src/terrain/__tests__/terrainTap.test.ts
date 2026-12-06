@@ -12,6 +12,7 @@ import { useTerrain } from '../../store/useTerrain'
 import { tapScene, usePad } from '../../store/usePad'
 import { terrainPointer } from '../TerrainView'
 import { terrainInput } from '../terrainInput'
+import { useCyberspace } from '../../store/useCyberspace'
 
 /** A stand-in for the scene's canvas: what the handler reads of an event's target. */
 class FakeCanvas extends EventTarget {
@@ -54,6 +55,28 @@ describe('a tap on the scene', () => {
       expect(usePad.getState().open).toBe(true)
     } finally {
       stop()
+      useTerrain.setState({ active: false })
+    }
+  })
+
+  it('with the placing cards up over MAIN does nothing (review of #1135: it mined, and in LIVE a mine publishes)', () => {
+    useTerrain.setState({ active: true, sheet: false })
+    useCyberspace.setState({ placeAim: { x: 1n, y: 2n, z: 3n } })
+    const canvas = new FakeCanvas()
+    const stop = terrainPointer(canvas)
+    try {
+      tap(canvas)
+      expect(terrainInput.action).toBeNull()
+      // Nor does it open a shard under it (scene/TerrainLayer.tsx tapSwallowed).
+      expect(terrainInput.swallowTap).toBe(true)
+      expect(usePad.getState().open).toBe(true)
+      // The cards gone, a tap mines again.
+      useCyberspace.setState({ placeAim: null })
+      tap(canvas)
+      expect(terrainInput.action?.kind).toBe('mine')
+    } finally {
+      stop()
+      useCyberspace.setState({ placeAim: null })
       useTerrain.setState({ active: false })
     }
   })

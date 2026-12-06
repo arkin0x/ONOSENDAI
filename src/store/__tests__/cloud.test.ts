@@ -56,6 +56,7 @@ import type { Position } from '../../lib/space'
 import { postProof } from '../../lib/workers'
 import { useCyberspace } from '../useCyberspace'
 import { placeSpawn } from '../fixtures/placeSpawn'
+import { switchMode } from '../padMode'
 import { useToast } from '../useToast'
 import { useSecrets } from '../useSecrets'
 
@@ -890,5 +891,64 @@ describe('cloud routes', () => {
     expect(S().proof.message).toContain('h31, above the h30 this client can check before signing')
     expect(fake.quote).not.toHaveBeenCalled()
     expect(fake.submitHop).not.toHaveBeenCalled()
+  })
+
+  // HOP HERE from a VIEW turned to the other plane (#1163): the route carries the viewed plane to HOSAKA and to the
+  // signing; the lined-up plane moves only when the hop lands, so a quote set aside leaves MAIN as it was.
+  describe('a paid hop from a VIEW of the other plane', () => {
+    afterEach(() => { S().clearFocus() })
+
+    it('a quote set aside leaves the lined-up plane as it was, and MAIN opens in the plane you stand in', async () => {
+      useCyberspace.setState({ cloudPrefs: { ...S().cloudPrefs, mode: 'ask' } })
+      const to = await lineUpH13()
+      const from = S().position
+      const head = S().headPlane
+      const other = head === 0 ? 1 : 0
+      switchMode('view')
+      useCyberspace.setState({ cursor: { ...to } })
+      S().togglePlane()
+      expect(S().anchorPlane).toBe(other)
+      fake.quote.mockResolvedValue(quote('hop', 2500))
+      await S().commit()
+      expect(S().cloud.status).toBe('confirm')
+      expect(S().plan).toMatchObject({ status: 'funding', plane: other, view: true })
+      expect(fake.quote).toHaveBeenCalledWith('hop', { ...from, plane: other }, { ...to, plane: other }, undefined, undefined)
+      // P waits while the quote this VIEW asked for is up.
+      S().togglePlane({ quiet: true })
+      expect(S().anchorPlane).toBe(other)
+      S().declineCloud()
+      expect(S().plan).toBeNull()
+      expect(S().plane).toBe(head)
+      S().togglePlane()
+      expect(S().anchorPlane).toBe(head)
+      S().clearFocus()
+      expect(S().plane).toBe(head)
+      expect(S().anchorPlane).toBe(head)
+      expect(fake.submitHop).not.toHaveBeenCalled()
+    })
+
+    it('a funded one is bought, signed and landed in the viewed plane; the lined-up plane follows the landing', async () => {
+      const to = await lineUpH13()
+      const prev = S().prevEventId
+      const from = S().position
+      const other = S().headPlane === 0 ? 1 : 0
+      switchMode('view')
+      useCyberspace.setState({ cursor: { ...to } })
+      S().togglePlane()
+      fake.quote.mockResolvedValue(quote('hop'))
+      fake.submitHop.mockResolvedValue(funded())
+      fake.waitForJob.mockResolvedValue(completed(hopResult(from, to, other, prev)))
+      await S().commit()
+      await idle()
+      expect(fake.submitHop).toHaveBeenCalledWith({ ...from, plane: other }, { ...to, plane: other }, prev, expect.any(AbortSignal), undefined)
+      expect(S().position).toEqual(to)
+      expect(S().headPlane).toBe(other)
+      expect(S().plane).toBe(other)
+      expect(S().anchorPlane).toBe(other)
+      const event = parseAction(S().events[S().events.length - 1])!
+      expect(event.type).toBe('hop')
+      expect(event.plane).toBe(other)
+      expect(event.previousId).toBe(prev)
+    })
   })
 })

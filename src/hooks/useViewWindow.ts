@@ -14,7 +14,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { originShift, type Position } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
-import { flyDir } from '../lib/viewFly'
+import { flyAsked } from '../lib/viewFly'
 import { useViewCentre } from '../lib/viewCamera'
 
 export interface ViewWindow {
@@ -157,7 +157,7 @@ export function watchCursorSettle(fire: () => void, clock: () => number = () => 
   }
   const schedule = (): void => {
     if (handle !== null) clearTimeout(handle)
-    handle = setTimeout(run, settleWait(0, clock() - lastFire, flyDir() !== 0))
+    handle = setTimeout(run, settleWait(0, clock() - lastFire, flyAsked()))
   }
   const unsubscribe = useCyberspace.subscribe((s, prev) => {
     if (

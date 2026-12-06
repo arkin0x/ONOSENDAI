@@ -56,12 +56,12 @@ import { useShards } from '../useShards'
 import { useWalk } from '../useWalk'
 import { useScan } from '../useScan'
 import { useRegion } from '../useRegion'
-import { commitSettling, currentPadMode, cycleMode, HOP_COMMIT_SETTLE_MS, recall, switchMode, type PadMode } from '../padMode'
+import { commitSettling, currentPadMode, HOP_COMMIT_SETTLE_MS, recall, switchMode, type PadMode } from '../padMode'
 import { escapeTop } from '../../hooks/useEscape'
 import { stopSpectating } from '../../lib/spectator'
 import { buildStage, type BuildFacts } from '../../tutorial/buildRoute'
-import { leavePlanting } from '../../tutorial/director'
 import { placeSpawn } from '../fixtures/placeSpawn'
+import { useNewcomer } from '../../newcomer/useNewcomer'
 
 const S = () => useCyberspace.getState()
 const B = () => useBuilder.getState()
@@ -89,6 +89,9 @@ function expectHopAt(cursor: { x: bigint; y: bigint; z: bigint }, plane: number)
 
 beforeEach(async () => {
   stopSpectating()
+  // BUILD as a mode, with its old ways out, is the teaching list's (the newcomer view): past the tour, leaving BUILD
+  // lands in MAIN (store/hotbarPlace.ts).
+  useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
   useShards.setState({ pending: null, placedLast: null, deployStatus: 'idle', deployError: null, deployInto: null })
   useWalk.getState().exit()
   B().exit()
@@ -117,16 +120,6 @@ describe('a switch into HOP keeps the cursor', () => {
     })
   }
 
-  it('round the ring with the mode button, from SCAN back to HOP', () => {
-    cycleMode() // VIEW
-    cycleMode() // BUILD
-    cycleMode() // SCAN
-    expect(currentPadMode()).toBe('scan')
-    for (let i = 0; i < 2; i++) S().moveCursor({ axis: 'y', dir: 1 })
-    const at = { ...S().cursor }
-    cycleMode()
-    expectHopAt(at, S().plane)
-  })
 
   it('N out of SCAN and B out of BUILD, the keys that switch by name', () => {
     inModeAway('scan')
@@ -209,27 +202,19 @@ describe('COMMIT in the mode button’s slot', () => {
 })
 
 describe('the tour', () => {
-  /** The facts BUILD SOMETHING reads at its 'build' stage: the shard moved, the menu shut. */
+  /** The facts BUILD SOMETHING reads with the shard moved and the menu shut. */
   const facts = (): BuildFacts => ({
     menuOpen: false, itemsOpen: null, shardActionsOpen: false, inWorkshop: true,
-    building: B().active, armed: !samePosition(S().cursor, S().position), picking: false, lined: false,
+    building: B().active, lined: false,
   })
 
-  it('BUILD SOMETHING: round the ring into HOP with the cursor kept, the tour asks for RECALL, then the mode button', () => {
+  it('BUILD SOMETHING: a cursor kept off the avatar asks for no RECALL (no mode button now); into BUILD, the BUILD bar BUILD, the bag on MAKE', () => {
     inModeAway('scan')
     switchMode('hop')
-    expect(buildStage(facts())).toBe('recall')
-    recall()
-    expect(buildStage(facts())).toBe('build')
-    cycleMode() // VIEW
-    cycleMode() // BUILD
-    expect(buildStage(facts())).toBe('object')
-  })
-
-  it('the bud still leaves BUILD for HOP at your avatar', () => {
-    inModeAway('build')
-    leavePlanting()
-    expect(currentPadMode()).toBe('hop')
-    expect(S().cursor).toEqual(S().position)
+    expect(samePosition(S().cursor, S().position)).toBe(false)
+    expect(buildStage(facts())).toBe('reopen')
+    B().enter('build')
+    expect(buildStage(facts())).toBe('make')
+    B().exit()
   })
 })

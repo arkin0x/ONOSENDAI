@@ -13,7 +13,7 @@
 
 import { useEffect, useState } from 'react'
 import { bytesToHex, sha256 } from 'cyberspace-core'
-import { checkCashuState, decodeCashuToken, mintHost, readCashuToken, type CashuState, type CashuToken } from '../lib/cashu'
+import { cashuLabel, checkCashuState, decodeCashuToken, mintHost, readCashuToken, type CashuState, type CashuToken } from '../lib/cashu'
 
 const RECHECK_MS = 60_000
 const cache = new Map<string, { state: CashuState; at: number; pending: Promise<CashuState> | null }>()
@@ -107,19 +107,51 @@ export function useCashu(text: string | null | undefined): CashuView {
   const { raw, token } = readCashuToken(text)
   // A coin this device already knows is spent is spent from the first frame,
   // not orange until the mint is asked.
-  const [state, setState] = useState<CashuState | 'checking'>(() => priorState(raw))
+  // The answer is kept with the token it was asked for (review of #1158): in the render where the text has just become
+  // another token, before the effect below has run, the last token's answer must not stand for the new one (a compose
+  // box's PLACE was on for that frame). Any other token is what is known of it already, else still checking.
+  const [answer, setAnswer] = useState<{ raw: string | null; state: CashuState | 'checking' }>(() => ({ raw, state: priorState(raw) }))
   useEffect(() => {
     if (!raw) return
     const token = decodeCashuToken(raw)
     if (!token) return
     let live = true
-    // A new token starts from what is known of it, not from the last token's answer.
-    setState(priorState(raw))
-    void stateOf(raw, token).then((s) => { if (live) setState(s) })
+    setAnswer({ raw, state: priorState(raw) })
+    void stateOf(raw, token).then((s) => { if (live) setAnswer({ raw, state: s }) })
     return () => { live = false }
   }, [raw])
   if (!raw) return { found: false, token: null, state: 'unknown' }
+  const state = answer.raw === raw ? answer.state : priorState(raw)
   return { found: true, token, state: token ? state : 'unreadable' }
+}
+
+/** How long PLACE waits for the mint when it asks again before placing: past this the mint counts as unreachable. */
+export const RECHECK_LIMIT_MS = 8_000
+
+/**
+ * Ask the mint about a token now, whatever was asked a moment ago: what a compose box asks as PLACE is pressed, so a
+ * token spent since the box last asked is not published (review of #1158). Shares a request already on its way; the
+ * answer is kept as any other (a spent one remembered), and `unknown` when the mint cannot be reached.
+ *
+ * Never longer than `limitMs` (review of #1158: a mint that answered once and then stalls held PLACE for minutes):
+ * past it the answer is `unknown`, and the stalled request is let go, so the next ask starts a fresh one rather than
+ * joining it.
+ */
+export function recheckCashu(raw: string, token: CashuToken, limitMs = RECHECK_LIMIT_MS): Promise<CashuState> {
+  const c = cache.get(raw)
+  if (c && !c.pending) {
+    if (c.state === 'redeemed') return Promise.resolve('redeemed')
+    c.at = 0
+  }
+  const asking = stateOf(raw, token)
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      const now = cache.get(raw)
+      if (now?.pending === asking) cache.set(raw, { ...now, at: 0, pending: null })
+      resolve('unknown')
+    }, limitMs)
+    void asking.then((s) => { clearTimeout(timer); resolve(s) })
+  })
 }
 
 /** UNCLAIMED, REDEEMED, PENDING, CHECKING, UNREADABLE, or nothing to say. */
@@ -154,7 +186,7 @@ export function composeVerdict(settled: boolean, view: CashuView): ComposeVerdic
   if (!settled) return { ready: false, note: null, tone: 'dim' }
   if (!view.found) return { ready: true, note: null, tone: 'dim' }
   if (!view.token) return { ready: false, tone: 'warn', note: 'This cashu token will not decode: it is cut short or malformed. Fix it or take it out before placing.' }
-  const sats = `${view.token.amount.toLocaleString()} ${view.token.unit}`
+  const sats = cashuLabel(view.token)
   const host = mintHost(view.token.mint)
   switch (view.state) {
     case 'checking': return { ready: false, tone: 'dim', note: `Asking ${host} about this ${sats} token…` }

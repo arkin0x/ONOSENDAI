@@ -29,6 +29,7 @@ import { useCyberspace } from '../useCyberspace'
 import { PREV_LIVE_KEY, STEP_ALIASES, tourCamera, tourHeads, useDemo } from '../useDemo'
 import { useHyperspace } from '../useHyperspace'
 import { usePad } from '../usePad'
+import { useNudge } from '../nudge'
 import { BLOCK_101_ROOT, DEMO_DISTRICT, DEMO_SCRIPT, XOR_PUBKEY } from '../../demo/script'
 import { markdownCaption, splitCaption, spokenText } from '../../demo/captionTokens'
 import { CaptionText, Finish, watchTvFromTour } from '../../hud/DemoCoach'
@@ -56,15 +57,28 @@ afterEach(() => {
 })
 
 describe('the scale chapter (3/10)', () => {
-  it('1/4 reads as arkinox wrote it, two paragraphs, and opens the Controls pad', () => {
+  it('1/4 reads as arkinox wrote it, two paragraphs, and opens NUDGE (VIEW\'s pad, where the Controls pad was)', () => {
     const gibson = at('gibson')
-    expect(gibson.caption).toBe('Cyberspace is three axes of 85 bits each. One step along an axis is a gibson, the smallest unit in cyberspace, which is roughly the size of a hydrogen atom.\nThe Controls panel shows your current zoom, which is 1:1 gibson scale at zoom 2^0. As you zoom out, the number of gibsons per cell increases by 2^zoom.')
+    expect(gibson.caption).toBe('Cyberspace is three axes of 85 bits each. One step along an axis is a gibson, the smallest unit in cyberspace, which is roughly the size of a hydrogen atom.\nNUDGE shows your current zoom, which is 1:1 gibson scale at zoom 2^0. As you zoom out, the number of gibsons per cell increases by 2^zoom.')
     expect(gibson.scene).toMatchObject({ target: 'self', scale: 0, pad: true })
     usePad.getState().setOpen(false)
+    useNudge.setState({ open: false })
     useDemo.getState().start('gibson')
+    expect(useCyberspace.getState().viewing()).toBe(true)
     expect(usePad.getState().open).toBe(true)
+    expect(useNudge.getState().open).toBe(true)
     // The paragraph break is kept for the panel to show (.demo__caption pre-line).
-    expect(renderToStaticMarkup(<CaptionText caption={gibson.caption} />)).toContain('hydrogen atom.\nThe Controls panel')
+    expect(renderToStaticMarkup(<CaptionText caption={gibson.caption} />)).toContain('hydrogen atom.\nNUDGE shows')
+  })
+
+  it('3/4 names NUDGE\'s scale keys with their keys, and opens NUDGE too', () => {
+    const cube = at('cube')
+    expect(cube.caption).toMatch(/^The \{icon:plus\} and \{icon:minus\} buttons in NUDGE \(Q and E\) change your zoom by powers of 2\./)
+    expect(cube.caption).toMatch(/The 2\^X button shows your zoom/)
+    expect(cube.scene).toMatchObject({ target: 'self', scale: 84, plane: 1, pad: true })
+    useNudge.setState({ open: false })
+    useDemo.getState().start('cube')
+    expect(useNudge.getState().open).toBe(true)
   })
 
   it('2/4 makes no claim in meters, and frames closer', () => {
@@ -187,11 +201,14 @@ describe('XOR where it stands (9/10 2/2)', () => {
     expect(useCyberspace.getState().focus?.position).toEqual(XOR_AT.position)
   })
 
-  it('stays where it was when XOR\'s chain cannot be read', async () => {
+  it('stays where it was when XOR\'s chain cannot be read: started there, VIEW at your avatar, never the old HOP', async () => {
     tourHeads.read = async () => { throw new Error('no relay') }
     useDemo.getState().start('xor')
     await Promise.resolve(); await Promise.resolve()
-    expect(useCyberspace.getState().focus).toBeNull()
+    const cs = useCyberspace.getState()
+    expect(cs.focus?.label).not.toBe('XOR')
+    expect(cs.viewing()).toBe(true)
+    expect(cs.focus?.position).toEqual(cs.position)
   })
 
   it('a chain that arrives after the step has gone moves nothing', async () => {

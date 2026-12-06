@@ -10,7 +10,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { itemCentre, type Position, type ViewAxes } from '../space'
-import { sourceLocal, type AudioItem } from '../audioItem'
+import { audioInnerTemplate, audioItemOf, fadeCap, fadeEndCap, sourceLocal, type AudioItem } from '../audioItem'
 import { DUCKED, QUIET_MS, freshMemory, hearSource, listenerLocal, planWorld, shouldDuck, sourceSpheres, type WorldSource } from '../audioWorld'
 
 const FRONT: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
@@ -66,6 +66,47 @@ describe('how one source is heard', () => {
     // 20.5 gibsons from the low x wall: a gibson past it is heard.
     expect(hearSource(wide, at, H, [-1, src[1], src[2]], false).gain).toBeGreaterThan(0)
     expect(hearSource(wide, at, H, [src[0] - 40, src[1], src[2]], false).gain).toBe(0)
+  })
+  it('both spheres stop at their caps, the same anywhere in the region (owner, 2026-12-03)', () => {
+    // Height 6: FADE START at most 55, FADE END at most 60.
+    expect([fadeCap(H), fadeEndCap(H)]).toEqual([55, 60])
+    const wide = { ...loop, fade: 1000, fadeEnd: 1000 }
+    expect(sourceSpheres(wide, at, H)).toEqual({ inner: 55, outer: 60 })
+    // 20.5 from the low x wall: full volume 34 past it, faintly heard 39 past it, silent at 60 from the source.
+    expect(hearSource(wide, at, H, [src[0] - 54, src[1], src[2]], false)).toEqual({ gain: 1, inSphere: true })
+    expect(hearSource(wide, at, H, [src[0] - 59, src[1], src[2]], false).gain).toBeGreaterThan(0)
+    expect(hearSource(wide, at, H, [src[0] - 60, src[1], src[2]], false).gain).toBe(0)
+  })
+  it('from the centre, the largest spheres reach every corner of the region: the whole region hears it', () => {
+    const centre: Position = { x: base.x + 32n, y: base.y + 32n, z: base.z + 32n }
+    const c = sourceLocal(centre, H)
+    const wide = { ...loop, fade: 1e9, fadeEnd: 1e9 }
+    for (const corner of [[0, 0, 0], [64, 0, 0], [0, 64, 64], [64, 64, 64]] as const) {
+      const g = hearSource(wide, centre, H, corner, false).gain
+      expect(g).toBeGreaterThan(0)
+    }
+    // The near corner (31.5 * sqrt(3), 54.6 away) is inside FADE START: full volume.
+    expect(hearSource(wide, centre, H, [64, 64, 64], false).gain).toBe(1)
+    expect(c).toEqual([32.5, 32.5, 32.5])
+  })
+  it('someone else\u2019s published item with a fade-end past the cap (old or foreign) is clamped, so it cannot blanket the map', () => {
+    const t = audioInnerTemplate({ ...loop }, at, 0, 1)
+    // As another client might have written it: a fade-end of a hundred million gibsons.
+    const ev = { ...t, tags: [...t.tags.filter((x) => x[0] !== 'fade-end'), ['fade-end', '100000000']] }
+    const foreign = audioItemOf(ev)!
+    expect(foreign.fadeEnd).toBe(100_000_000)
+    expect(sourceSpheres(foreign, at, H).outer).toBe(60)
+    // A foreign FADE START past its cap is held too.
+    const bigStart = audioItemOf({ ...t, tags: [...t.tags.filter((x) => x[0] !== 'fade'), ['fade', '100000000']] })!
+    expect(sourceSpheres(bigStart, at, H).inner).toBe(55)
+    // A million gibsons away, or one region over: nothing, and nothing starts, so its file is never fetched.
+    for (const far of [[src[0] + 1e6, src[1], src[2]], [src[0], src[1] + 64, src[2]]] as const) {
+      const heard = hearSource(foreign, at, H, far, false)
+      expect(heard.gain).toBe(0)
+      expect(planWorld([{ key: 'f', lineage: 'Lf', audio: foreign, heard }], new Set(), () => false, 0, freshMemory()).start).toEqual([])
+    }
+    // Inside the cap it plays as usual.
+    expect(hearSource(foreign, at, H, [src[0] + 20, src[1], src[2]], false).gain).toBeGreaterThan(0)
   })
   it('walk only: nothing at all outside first person, in the sphere or not', () => {
     const walkOnly = { ...loop, walkOnly: true }

@@ -28,6 +28,8 @@ const net = vi.hoisted(() => ({
 }))
 vi.mock('../relay', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../relay')>()),
+  // Offline under these stand-ins (src/test/offlineRelay.ts): nothing they leave out ever opens a real socket, however a retry's timing falls under load.
+  ...(await import('../../test/offlineRelay')).offlineRelay,
   subscribe: (f: Filter) => { net.filters.push(f); return () => {} },
   // A catch-up of a stretch counts it first (selfSync.ts startCount): no relay here can.
   countRelay: async () => null,
@@ -79,7 +81,18 @@ function movesAfter(n: number, from: NostrEvent = S().events[S().events.length -
   return out
 }
 
-const { startSelfSync, catchUp, forgetCatchUp, CATCH_UP_GAP_MS } = await import('../selfSync')
+const { startSelfSync, catchUp, forgetCatchUp, selfSyncBusy, CATCH_UP_GAP_MS } = await import('../selfSync')
+
+/**
+ * Until `done`, or about twenty seconds: what a case waits on before it checks, never a fixed wait a loaded machine
+ * can outrun (a settle alone stays only where nothing is meant to happen).
+ */
+async function until(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 2_000 && !done(); i++) await new Promise((r) => setTimeout(r, 10))
+}
+
+// Above the waits' twenty seconds: a loaded machine does not end a case at the 5 s default while it still waits.
+vi.setConfig({ testTimeout: 30_000 })
 let clock = Date.now()
 
 beforeEach(async () => {
@@ -109,6 +122,8 @@ describe('the watch on your own chain', () => {
     const [late] = movesAfter(1)
     late.created_at = 1000 // signed while LOCAL, hours before it reached the relay
     net.onEvent!(late)
+    await until(() => S().prevEventId === late.id)
+    // A fetch that would follow the adoption (after a read of the event database) has had its turn before the no-fetch check.
     await settle()
     expect(S().prevEventId).toBe(late.id)
     expect(net.fetches).toHaveLength(0)
@@ -120,7 +135,7 @@ describe('the watch on your own chain', () => {
     const missed = movesAfter(5)
     net.fetchAnswer = missed
     net.onEvent!(missed[4])
-    await settle()
+    await until(() => S().prevEventId === missed[4].id)
     expect(net.fetches).toEqual([{ since: newestHeld }])
     expect(S().prevEventId).toBe(missed[4].id)
   })
@@ -140,10 +155,12 @@ describe('catching up on a return to the tab', () => {
     const other = movesAfter(3)
     net.fetchAnswer = []
     for (const ev of other.slice(1)) net.onEvent!(ev)
+    await until(() => net.fetches.length >= 1 && !selfSyncBusy())
     await settle()
     net.onEvent!(other[2])
     net.onEvent!(other[1])
     await settle()
+    await until(() => !selfSyncBusy())
     expect(net.fetches).toHaveLength(1)
   })
 
@@ -152,15 +169,16 @@ describe('catching up on a return to the tab', () => {
     net.fetchAnswer = moves
     catchUp('focus')
     catchUp('focus')
-    await settle()
+    await until(() => S().prevEventId === moves[2].id && !selfSyncBusy())
     catchUp('focus')
     await settle()
+    await until(() => !selfSyncBusy())
     expect(net.fetches).toHaveLength(1)
     expect(S().prevEventId).toBe(moves[2].id)
     clock += CATCH_UP_GAP_MS + 1
     vi.setSystemTime(clock)
     catchUp('focus')
-    await settle()
+    await until(() => net.fetches.length >= 2)
     expect(net.fetches).toHaveLength(2)
   })
 
@@ -171,7 +189,7 @@ describe('catching up on a return to the tab', () => {
     useCyberspace.setState({ published: { ...S().published, [mineHere[0].id]: 'queued' as const } })
     net.fetchAnswer = movesAfter(2, base)
     catchUp('resume')
-    await settle()
+    await until(() => S().chainConflict?.kind === 'branch')
     expect(S().chainConflict?.kind).toBe('branch')
     expect(S().prevEventId).toBe(mineHere[0].id)
   })
@@ -186,9 +204,9 @@ describe('the page\'s first look at the relays, as the HUD reads it', () => {
     recheckNow()
     expect(S().chainSync).toEqual({ pubkey: S().identity.pubkey, status: 'checking' })
     // The check first reads back what an earlier catch-up kept (lib/ownBacklog.ts), then asks.
-    await settle()
+    await until(() => typeof answer === 'function')
     answer([{ url: DEFAULT_RELAY, outcome: 'answered', events: S().events }])
-    await settle()
+    await until(() => S().chainSync?.status === 'done')
     expect(S().chainSync).toEqual({ pubkey: S().identity.pubkey, status: 'done' })
   })
 
@@ -196,19 +214,22 @@ describe('the page\'s first look at the relays, as the HUD reads it', () => {
     net.check = async () => [{ url: DEFAULT_RELAY, outcome: 'unreachable', reason: 'no answer in time', events: [] }]
     const { recheckNow } = await import('../selfSync')
     recheckNow()
-    await settle()
+    await until(() => S().chainSync?.status === 'unreachable' && !selfSyncBusy())
     expect(S().chainSync).toEqual({ pubkey: S().identity.pubkey, status: 'unreachable' })
     // A recheck while they stay silent does not flip the HUD back to CHECKING, or hold moves again.
     let answer!: (a: unknown[]) => void
     net.check = () => new Promise((r) => { answer = r })
     recheckNow()
     expect(S().chainSync).toEqual({ pubkey: S().identity.pubkey, status: 'unreachable' })
-    await settle()
+    await until(() => typeof answer === 'function')
     answer([{ url: DEFAULT_RELAY, outcome: 'unreachable', reason: 'no answer in time', events: [] }])
+    await until(() => !selfSyncBusy())
     await settle()
     // A catch-up that hears nothing leaves it up: silence is not an answer.
     net.fetchAnswer = []
+    const asked = net.fetches.length
     catchUp('resume')
+    await until(() => net.fetches.length > asked && !selfSyncBusy())
     await settle()
     expect(S().chainSync).toEqual({ pubkey: S().identity.pubkey, status: 'unreachable' })
     // One that hears the chain back takes the warning down.
@@ -216,7 +237,7 @@ describe('the page\'s first look at the relays, as the HUD reads it', () => {
     vi.setSystemTime(clock)
     net.fetchAnswer = S().events.slice(-1)
     catchUp('resume')
-    await settle()
+    await until(() => S().chainSync?.status === 'done')
     expect(S().chainSync).toEqual({ pubkey: S().identity.pubkey, status: 'done' })
   })
 })

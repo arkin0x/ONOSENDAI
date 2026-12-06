@@ -233,6 +233,16 @@ describe('first arrival', () => {
     expect(useTutorial.getState().index).toBe(0)
     stop()
   })
+
+  it('picks a run saved on a retired step up where it now would: the moon blossom\'s at ITEMS, the old SURVEY AND BUILD route\'s at the choices', async () => {
+    const at = (): string | undefined => useTutorial.getState().script.steps[useTutorial.getState().index]?.id
+    for (const [old, now] of [['to-plot', 'inventory'], ['plant', 'inventory'], ['bud', 'inventory'], ['terrain-open', 'choice'], ['terrain-pick', 'choice'], ['terrain-done', 'choice']]) {
+      writeProgress(pubkey(), { step: old })
+      useTutorial.getState().start({ at: old })
+      expect(at(), old).toBe(now)
+      useTutorial.getState().pause()
+    }
+  })
 })
 
 describe('the script', () => {
@@ -244,7 +254,7 @@ describe('the script', () => {
   })
 
   it('glows COMMIT alone, never the mode button beside it, and opens CONTROLS for it (items 5 and 14)', () => {
-    for (const id of ['box', 'to-plot']) {
+    for (const id of ['box', 'to-chunk', 'back-to-course']) {
       const step = TUTORIAL_SCRIPT.steps.find((s) => s.id === id)!
       expect(step.scene?.highlight, id).toBe('.touchops__commit:not(.is-hop):not(.is-view):not(.is-walk):not(.is-build):not(.is-scan)')
       expect(step.scene?.pad, id).toBe(true)
@@ -260,7 +270,7 @@ describe('the script', () => {
     for (const cell of ['away', 'up', 'toward', 'left', 'right', 'down']) expect(PAD_ARROWS.split(', ')).toContain(`.touchpad__key--${cell}`)
     expect(course.caption).toMatch(/CONTROLS[\s\S]*target/)
     expect(course.hint).toMatch(/arrows[\s\S]*COMMIT/)
-    // Every step that says to tap COMMIT glows it (owner, 2026-11-13: the planting step's did not),
+    // Every step that says to tap COMMIT glows it (owner, 2026-11-13: the old planting step's did not),
     // in any case; the course step glows it once the cursor is on the target (above).
     for (const s of TUTORIAL_SCRIPT.steps) {
       if (s.id === 'to-course') continue
@@ -276,7 +286,7 @@ describe('the script', () => {
     const { BUILD_STAGES } = await import('../../tutorial/buildRoute')
     const said = Object.values(BUILD_STAGES).map((b) => b.note).join(' ')
     expect(said).not.toMatch(/HOLD/)
-    expect(said).toMatch(/ACTIONS[\s\S]*MOVE TO WORKSHOP[\s\S]*BUILD[\s\S]*OBJECT[\s\S]*HIDE to place it/)
+    expect(said).toMatch(/ACTIONS[\s\S]*MOVE TO WORKSHOP[\s\S]*PLACE IT[\s\S]*HIDE to place it/)
   })
 
   it('has no em dash in any line the player reads', () => {
@@ -537,9 +547,10 @@ describe('the engine', () => {
     expect(useTutorial.getState().index).toBe(0)
   })
 
-  it('the script offers STRAYLIGHT first, HYPERSPACE and AGENTS, SURVEY AND BUILD last, and the dungeon only once Track C registers it', () => {
+  it('the script offers STRAYLIGHT first, HYPERSPACE and AGENTS, BUILD SOMETHING last, and the dungeon only once Track C registers it', () => {
     const choice = TUTORIAL_SCRIPT.steps.find((st) => st.id === 'choice')!
-    expect(choice.choices!.filter(choiceOffered).map((c) => c.id)).toEqual(['straylight', 'hyperspace', 'agents', 'friend', 'build', 'terrain'])
+    // SURVEY AND BUILD left the list on 2026-12-01: the run itself teaches the blocks now; placing a shard is BUILD SOMETHING.
+    expect(choice.choices!.filter(choiceOffered).map((c) => c.id)).toEqual(['straylight', 'hyperspace', 'agents', 'friend', 'build'])
     for (const c of choice.choices!) if (c.step) expect(TUTORIAL_SCRIPT.steps.find((st) => st.id === c.step)?.branch, c.id).toBe(true)
   })
 
@@ -567,15 +578,12 @@ describe('the engine', () => {
     expect(useTutorial.getState().script.steps[useTutorial.getState().index].id).toBe('after')
   })
 
-  it('plants the tutorial tree, MOON BLOSSOM v2: the owner\'s DNA template, the free caps, the owner\'s published id, its plant button and its bud picture', async () => {
-    const { TUTORIAL_DNA, TUTORIAL_BUD_PICTURE } = await import('../../tutorial/dna')
+  it('teaches the blocks between ITEMS and the course, in place of the moon blossom, whose DNA is still the welcome chest\'s: MOON BLOSSOM v2, the owner\'s template, the free caps, the owner\'s published id', async () => {
+    const { TUTORIAL_DNA } = await import('../../tutorial/dna')
     const ids = TUTORIAL_SCRIPT.steps.map((st) => st.id)
-    // ITEMS is taught right before the course (feedback 2026-11-11, item 2), after the seed.
-    expect(ids.slice(ids.indexOf('take'), ids.indexOf('to-course') + 1)).toEqual(['take', 'to-plot', 'plant', 'bud', 'inventory', 'to-course'])
-    const plant = TUTORIAL_SCRIPT.steps.find((st) => st.id === 'plant')!
-    expect(plant.caption).toContain('MOON BLOSSOM')
-    expect(plant.action?.effect).toBe('plant-tutorial-seed')
-    expect(TUTORIAL_SCRIPT.steps.find((st) => st.id === 'bud')!.image?.src).toBe(TUTORIAL_BUD_PICTURE)
+    // Owner, 2026-12-01: "replace planting a moon blossom with hopping out a chunk and surveying and mining a few blocks, placing them, then going to the WALK section".
+    expect(ids.slice(ids.indexOf('take'), ids.indexOf('walk') + 1)).toEqual(['take', 'inventory', 'to-chunk', 'open-terrain', 'survey', 'mine', 'place-blocks', 'back-to-course', 'to-course', 'walk'])
+    for (const gone of ['to-plot', 'plant', 'bud']) expect(ids).not.toContain(gone)
     // The DNA is the owner's event template, byte for byte; its caps are the free caps (16 bits a seed).
     const template = (await import('../../tutorial/moon-blossom-v2-event.json')).default as { kind: number; content: string; tags: string[][] }
     const { BASE_CAPS, capsPrice } = await import('sno-core/seeds')
@@ -591,12 +599,12 @@ describe('the engine', () => {
     const { dnaTextRefusal, readDnaText } = await import('../../lib/seeds/plant')
     expect(dnaTextRefusal(TUTORIAL_DNA.text)).toBe(null)
     expect(readDnaText(TUTORIAL_DNA.text)).toEqual({ ok: true, name: 'moon blossom' })
-    // Published: the seed names the owner's event. With no id, the seed is a copy the player's SEED signs.
-    const { TUTORIAL_DNA_ID, tutorialDnaId, tutorialSeedDraft } = await import('../../tutorial/dna')
+    // Published: the owner's event.
+    const { TUTORIAL_DNA_ID, tutorialDnaId } = await import('../../tutorial/dna')
     expect(TUTORIAL_DNA_ID).toBe('75156b56dda84154f42581a097dd14691c60550088cafa9a8639db9c305de264')
     expect(tutorialDnaId()).toBe(TUTORIAL_DNA_ID)
     expect(tutorialDnaId('')).toBe(null)
-    // The app ships that event, signed (the plant step needs no relay for it): the template byte for byte.
+    // The app ships that event, signed (the welcome chest holds it): the template byte for byte.
     const { TUTORIAL_DNA_EVENT } = await import('../../tutorial/dna')
     const { verifyEvent } = await import('nostr-tools/pure')
     expect(TUTORIAL_DNA_EVENT.id).toBe(TUTORIAL_DNA_ID)
@@ -605,17 +613,7 @@ describe('the engine', () => {
     expect({ kind: TUTORIAL_DNA_EVENT.kind, content: TUTORIAL_DNA_EVENT.content, tags: TUTORIAL_DNA_EVENT.tags }).toEqual({ kind: template.kind, content: template.content, tags: template.tags })
     expect(tutorialDnaId('nope')).toBe(null)
     expect(tutorialDnaId('A'.repeat(64))).toBe(null)
-    expect(tutorialSeedDraft(null)).toEqual({ text: TUTORIAL_DNA.text, caps: BASE_CAPS, scale: 0, title: '' })
-    const id = 'a'.repeat(64)
-    const owned = { vertices: 2048, symbols: 2048, generations: 32 }
-    expect(tutorialDnaId(id)).toBe(id)
-    expect(tutorialSeedDraft(id, owned)).toEqual({ text: TUTORIAL_DNA.text, caps: owned, scale: 0, title: '', dnaId: id })
-    // The tree is not one of the DNAs SEED lists (the composer offers those); the plant button lines it up instead.
-    const { SEED_DNAS } = await import('../../lib/seeds/seedDnas')
-    expect(SEED_DNAS.some((d) => d.text === TUTORIAL_DNA.text)).toBe(false)
-    const { existsSync } = await import('node:fs')
-    const { join } = await import('node:path')
-    expect(existsSync(join(__dirname, '../../../public', TUTORIAL_BUD_PICTURE))).toBe(true)
+    expect(tutorialDnaId('a'.repeat(64))).toBe('a'.repeat(64))
   })
 
   it('choice seams: a run with a step runs first then goes there; a run that fails leaves the card; a missing step changes nothing; a gate holds; a double tap does nothing twice', async () => {

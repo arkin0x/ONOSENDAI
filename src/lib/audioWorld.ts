@@ -16,7 +16,7 @@
  * the loudness of where you are; nothing without autoplay sounds here at all.
  */
 
-import { audioGain, fadeEndRadius, fadeRadius, placedStepGibsons, sourceLocal, type AudioItem, type Local } from './audioItem'
+import { audioGain, fadeEndCap, fadeEndRadius, fadeRadius, placedStepGibsons, sourceLocal, type AudioItem, type Local } from './audioItem'
 import { hasTrigger, stepTrigger, TRIGGER_START, type TriggerState } from './audioTrigger'
 import type { Position, ViewAxes } from './space'
 
@@ -47,23 +47,27 @@ const spheresOf = new WeakMap<object, { at: Position; height: number; fade: numb
 
 /**
  * The two spheres of a source, in gibsons: full volume inside `inner`, silent
- * from `outer` out. Kept per item (by its audio object), since the world asks
- * for every source ten times a second and the step is read off the coordinate.
+ * from `outer` out, each held at its cap (owner, 2026-12-03: fadeCap,
+ * fadeEndCap), however large the item's `fade` and `fade-end`.
+ * Kept per item (by its audio object), since the world asks for every source
+ * ten times a second and the step is read off the coordinate.
  */
 export function sourceSpheres(a: Pick<AudioItem, 'fade' | 'fadeEnd'>, at: Position, height: number): { inner: number; outer: number } {
   const c = spheresOf.get(a)
   if (c && c.height === height && c.fade === a.fade && c.fadeEnd === a.fadeEnd && c.at.x === at.x && c.at.y === at.y && c.at.z === at.z) return c.spheres
-  const inner = fadeRadius(a.fade, sourceLocal(at, height), height)
-  const spheres = { inner, outer: fadeEndRadius(a.fadeEnd, inner, placedStepGibsons(at, height)) }
+  const source = sourceLocal(at, height)
+  const inner = fadeRadius(a.fade, source, height)
+  // Both held at their caps (fadeCap inside fadeRadius, fadeEndCap here), whoever wrote them: an old or foreign item cannot blanket the map.
+  const spheres = { inner, outer: fadeEndRadius(a.fadeEnd, inner, placedStepGibsons(at, height), fadeEndCap(height)) }
   spheresOf.set(a, { at, height, fade: a.fade, fadeEnd: a.fadeEnd, spheres })
   return spheres
 }
 
 /**
  * How one source sounds at a listener, its walk-only gate applied: outside
- * first person it is not heard at all (§4.5). The full-volume sphere, the
- * trigger zone, always fits in the region (fadeRadius), so being in it is
- * being in the region.
+ * first person it is not heard at all (§4.5). The full-volume sphere is the
+ * trigger zone; since 2026-12-03 it may reach past the region's walls (up to
+ * its cap, fadeRadius), and entering it there counts too.
  */
 export function hearSource(a: Pick<AudioItem, 'fade' | 'fadeEnd' | 'walkOnly'>, at: Position, height: number, listener: Local, walking: boolean): Heard {
   if (a.walkOnly && !walking) return { gain: 0, inSphere: false }

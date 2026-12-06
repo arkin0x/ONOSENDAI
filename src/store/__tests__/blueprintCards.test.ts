@@ -211,7 +211,7 @@ describe('placing a card, blueprints live (cyberspace-relay #52, 2026-11-27)', (
     expect(contents.map((c) => c.body.type)).toEqual(['blueprint', 'message'])
     expect(contents[0].verified).toBe(true)
     expect(contents[0].body.blueprint?.record).toEqual(record)
-    expect(lootOf(contents, () => false).map((o) => [o.kind, o.ids])).toEqual([['scroll', [contents[0].id]], ['scroll', [contents[1].id]]])
+    expect(lootOf(contents, () => false).map((o) => [o.kind, o.ids])).toEqual([['scroll', [contents[1].id]], ['blueprint', [contents[0].id]]])
   })
 
   it('LIVE: an EDIT of a chest holding a card goes LIVE too, never flipped to LOCAL, and a later DELETE still reaches the relay', async () => {

@@ -29,6 +29,7 @@ import {
 } from '../lib/fluidWalk'
 import { moveDirection } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
+import { walkNow } from '../lib/stallDt'
 import { walkFacing, walkFall, walkFallUp, walkGlide, walkRise } from '../lib/walkEye'
 import { WORLD_DOWN, heightOf, raised, upOf } from '../lib/walkDown'
 import { useCyberspace } from './useCyberspace'
@@ -49,7 +50,7 @@ export const GLIDE_TAU_S = 0.09
 /** Past this many steps the anchor jumped too far to glide (a respawn, a hyperjump): the eye cuts. */
 const GLIDE_MAX = 64
 
-/** The longest frame walked, in seconds; a longer gap (a hidden tab) is cut to it. */
+/** The longest frame walked, in seconds; a longer gap (a hidden tab) is cut to it. A stall is cut further: the walk runs on walkNow (lib/stallDt.ts). */
 const MAX_DT = 0.25
 
 /** A frame is walked in steps of at most this, in seconds. */
@@ -83,8 +84,10 @@ const st = {
   anchor: null as Position | null,
   /** The zoom the steps were measured at. */
   scaleExp: 0,
-  /** The last frame, ms. */
+  /** The last frame, ms, on the walk's clock (lib/stallDt.ts walkNow). */
   last: null as number | null,
+  /** The last frame, ms, on real time (performance.now): what the stillness check reads (setWalkerMoving). */
+  lastReal: null as number | null,
   /** A fall was in the air at the last frame: its landing's change of height is the fall's, not a jump of the anchor. */
   wasFalling: false,
   /** Faces and edges that held a crossing from this anchor, by `axis` and sign. */
@@ -105,7 +108,11 @@ const MOVING_FRAME_MS = 2500
 
 // The open segment's stillness timer (store/useWalk.ts armSettle) waits while
 // the walker moves: a held walk is not still, however far apart its frames.
-setWalkerMoving(() => st.anchor !== null && st.last !== null && performance.now() - st.last <= MOVING_FRAME_MS && len(st.v) > 0 && fluidWalking())
+// Real time, never the walk's clock: with no frames (a hidden tab, a locked
+// phone) the walk's clock stops at its stall cut, so the last frame would never
+// grow old, the timer would wait forever, and the segment would not close and
+// go out until the tab came back (review of #1121).
+setWalkerMoving(() => st.anchor !== null && st.lastReal !== null && performance.now() - st.lastReal <= MOVING_FRAME_MS && len(st.v) > 0 && fluidWalking())
 
 /** How the crossings went, for the headless recording and tests: plain counters. */
 export const fluidCounts = { moved: 0, held: 0, wait: 0 }
@@ -153,6 +160,7 @@ export function resetFluid(): void {
   st.glide = zero()
   st.anchor = null
   st.last = null
+  st.lastReal = null
   st.wasFalling = false
   clearAsked()
   writeEye(false)
@@ -198,13 +206,15 @@ function stepsBetween(a: Position, b: Position, length: bigint): Vec {
  * walk keeps real time on a slow device, as the fall does. True while it is
  * running.
  */
-export function tickFluid(now: number = performance.now()): boolean {
+export function tickFluid(now: number = walkNow()): boolean {
   const cs = useCyberspace.getState()
   const dt = st.last === null ? 0 : Math.min(MAX_DT, Math.max(0, (now - st.last) / 1000))
   st.last = now
+  const real = performance.now()
+  st.lastReal = real
   // The fluid pause, every frame too: a fall's mid-air hops are module
-  // state, which no store change reports.
-  fluidPauseCheck(eventsAhead(), walkLimitsOn(), now, cs.walking)
+  // state, which no store change reports. Real time, as its other callers.
+  fluidPauseCheck(eventsAhead(), walkLimitsOn(), real, cs.walking)
   if (!fluidWalking()) {
     // Just left (leaving WALK, the switch, a VIEW taking the head): the
     // smooth position glides onto wherever the anchor is now.
@@ -394,7 +404,7 @@ export function footHeight(): number | null {
  * It adds to walkGlide along up only, so the rig draws it with no change.
  * Leaving fluid WALK, what it added glides off with the rest (GLIDE_TAU_S).
  */
-export function groundFluid(now: number = performance.now()): void {
+export function groundFluid(now: number = walkNow()): void {
   const dt = foot.last === null ? 0 : Math.min(MAX_DT, Math.max(0, (now - foot.last) / 1000))
   foot.last = now
   const cs = useCyberspace.getState()
@@ -608,7 +618,7 @@ const stepKeep = { key: '', at: -Infinity, items: [] as WallItem[], lift: 0, las
  * fluid WALK's riser is (lib/walkEye.ts walkRise). Display only: nothing
  * moves and nothing is published.
  */
-export function stepFloor(lead: readonly [number, number, number], now: number = performance.now()): number {
+export function stepFloor(lead: readonly [number, number, number], now: number = walkNow()): number {
   const dt = stepKeep.last === null ? 0 : Math.min(MAX_DT, Math.max(0, (now - stepKeep.last) / 1000))
   stepKeep.last = now
   const cs = useCyberspace.getState()
@@ -911,7 +921,9 @@ function wallLimit(d: AxisDirection, length: bigint): number {
   const items = fall ? fall.items : wallItemsAt(cs.plane, cs.cursor)
   // In the air, measured at the height the eye is at, not where the hop began.
   const from = fall && walkFall.active ? raised(cs.cursor, fall.down, BigInt(Math.round(walkFall.offset))) : cs.cursor
-  const face = faceDistance(from, d.axis, d.dir, items, length)
+  // Measured with the walker's width, as its steps are (store/walkWalls.ts WALKER_HALF_WIDTH): the smooth position stops at the face the step would.
+  const up = upOf(useWalk.getState().gravity ? walkDown() : WORLD_DOWN)
+  const face = faceDistance(from, d.axis, d.dir, items, length, up)
   const n = Number(length)
   // The face is measured from the anchor, where the eye is at the middle.
   if (face === null) return FLUID_WALL_REACH

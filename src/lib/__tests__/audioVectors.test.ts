@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { getEventHash } from 'nostr-tools/pure'
-import { audioGain, audioItemOf, decryptAudioFile, fadeEndRadius, inscribedRadius, placedStepGibsons, type Local } from '../audioItem'
+import { audioGain, audioItemOf, decryptAudioFile, fadeCap, fadeCapExact, fadeEndCap, fadeEndCapExact, fadeEndRadius, fadeRadius, placedStepGibsons, type Local } from '../audioItem'
 import { sha256Hex } from '../blossom'
 import { hexToBytes } from '../events'
 import { innerAuthentic } from '../hidden'
@@ -218,8 +218,131 @@ const V = {
           "gain": 0
         }
       ]
+    },
+    "capped": {
+      "fade": 100,
+      "fade_end": 100,
+      "radius": 27,
+      "outer": 29,
+      "samples": [
+        {
+          "listener": [
+            37.5,
+            16.5,
+            16.5
+          ],
+          "gain": 1,
+          "unclamped_gain": 1
+        },
+        {
+          "listener": [
+            38,
+            16.5,
+            16.5
+          ],
+          "gain": 0.753395421149,
+          "unclamped_gain": 1
+        },
+        {
+          "listener": [
+            39,
+            16.5,
+            16.5
+          ],
+          "gain": 0.045328015953,
+          "unclamped_gain": 1
+        },
+        {
+          "listener": [
+            39.5,
+            16.5,
+            16.5
+          ],
+          "gain": 0,
+          "unclamped_gain": 1
+        },
+        {
+          "listener": [
+            -16.5,
+            16.5,
+            16.5
+          ],
+          "gain": 1,
+          "unclamped_gain": 1
+        },
+        {
+          "listener": [
+            -20,
+            16.5,
+            16.5
+          ],
+          "gain": 0,
+          "unclamped_gain": 1
+        },
+        {
+          "listener": [
+            10.5,
+            16.5,
+            46
+          ],
+          "gain": 0,
+          "unclamped_gain": 1
+        }
+      ]
     }
   },
+  "caps": [
+    {
+      "height": 0,
+      "fade_cap": "0",
+      "fade_end_cap": "1"
+    },
+    {
+      "height": 1,
+      "fade_cap": "1",
+      "fade_end_cap": "2"
+    },
+    {
+      "height": 2,
+      "fade_cap": "3",
+      "fade_end_cap": "4"
+    },
+    {
+      "height": 3,
+      "fade_cap": "6",
+      "fade_end_cap": "7"
+    },
+    {
+      "height": 4,
+      "fade_cap": "13",
+      "fade_end_cap": "14"
+    },
+    {
+      "height": 5,
+      "fade_cap": "27",
+      "fade_end_cap": "29"
+    },
+    {
+      "height": 6,
+      "fade_cap": "55",
+      "fade_end_cap": "60"
+    },
+    {
+      "height": 9,
+      "fade_cap": "443",
+      "fade_end_cap": "487"
+    },
+    {
+      "height": 34,
+      "fade_cap": "14878203147",
+      "fade_end_cap": "16366023461"
+    },
+    {
+      "height": 85,
+      "fade_cap": "33502735074470165430294338",
+      "fade_end_cap": "36853008581917181973323771"
+    }
+  ],
   "steps": [
     {
       "name": "an exact gibson: step 1",
@@ -325,17 +448,44 @@ describe('DECK-0007 vectors', () => {
 
   it('gives the vectors\' loudness at every listener, with fade-end and without', () => {
     const src = V.gain.source as unknown as Local
-    const r = Math.min(V.gain.fade, inscribedRadius(src, V.gain.side))
+    const r = fadeRadius(V.gain.fade, src, V.gain.region_height)
     expect(r).toBe(V.gain.radius)
-    const R = fadeEndRadius(V.gain.fade_end, r, 1)
+    const cap = fadeEndCap(V.gain.region_height)
+    const R = fadeEndRadius(V.gain.fade_end, r, 1, cap)
     expect(R).toBe(V.gain.outer)
     for (const s of V.gain.samples) expect(audioGain(src, s.listener as unknown as Local, r, R)).toBeCloseTo(s.gain, 12)
     // Without fade-end: the step read back from the coordinate the source would carry.
     const step = placedStepGibsons(positionOf(V.gain.no_fade_end.coordinate), V.gain.region_height)
     expect(step).toBe(V.gain.no_fade_end.step)
-    const D = fadeEndRadius(undefined, r, step)
+    const D = fadeEndRadius(undefined, r, step, cap)
     expect(D).toBe(V.gain.no_fade_end.outer)
     for (const s of V.gain.no_fade_end.samples) expect(audioGain(src, s.listener as unknown as Local, r, D)).toBeCloseTo(s.gain, 12)
+  })
+
+  it('gives the vectors\u2019 caps at every height, exactly, past 2^53 too (§4.1)', () => {
+    expect(V.caps.length).toBeGreaterThanOrEqual(10)
+    for (const c of V.caps) {
+      expect(String(fadeCapExact(c.height))).toBe(c.fade_cap)
+      expect(String(fadeEndCapExact(c.height))).toBe(c.fade_end_cap)
+      if (c.height < 50) {
+        expect(fadeCap(c.height)).toBe(Number(c.fade_cap))
+        expect(fadeEndCap(c.height)).toBe(Number(c.fade_end_cap))
+      }
+    }
+  })
+
+  it('clamps a fade and a fade-end past their caps, as the vectors do (§4.1)', () => {
+    const src = V.gain.source as unknown as Local
+    const c = V.gain.capped
+    const r = fadeRadius(c.fade, src, V.gain.region_height)
+    expect(r).toBe(c.radius)
+    const R = fadeEndRadius(c.fade_end, r, 1, fadeEndCap(V.gain.region_height))
+    expect(R).toBe(c.outer)
+    for (const s of c.samples) {
+      expect(audioGain(src, s.listener as unknown as Local, r, R)).toBeCloseTo(s.gain, 12)
+      // Unclamped (100, and one step past it): what a reader that did not clamp would wrongly hear.
+      expect(audioGain(src, s.listener as unknown as Local, 100, 101)).toBeCloseTo(s.unclamped_gain, 12)
+    }
   })
 
   it('reads the step back from a coordinate as the vectors do (§4.1)', () => {

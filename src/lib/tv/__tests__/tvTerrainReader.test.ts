@@ -32,7 +32,7 @@ import { encryptForRegion, regionKeyAt } from '../../shardCrypto'
 import { NO_BROADCAST } from '../../noBroadcast'
 import type { NostrEvent } from '../../events'
 import type { KeyStatus } from '../../terrain/layerReader'
-import { NB_LOOKBACK_S, TV_READ_AGAIN_MS, TV_RELAY_CAP, TvTerrainReader, chunkRegionKeyOf, cutOff, layerBytes, layersAsOf, tvStackView, type TvTerrainDeps } from '../terrainReader'
+import { NB_LOOKBACK_S, NB_WINDOW_PAGES, TV_FIRST_USE_OPENS, TV_READ_AGAIN_MS, TV_RELAY_CAP, TV_UNKNOWN_FRESH_MS, TvTerrainReader, chunkRegionKeyOf, cutOff, layerBytes, layersAsOf, tvStackView, type TvTerrainDeps } from '../terrainReader'
 import { flagTerrainBeats, isTerrainShot, neighbourhood, terrainStep, TERRAIN_STEP_GIBSONS } from '../terrainShot'
 import type { Beat, Shot } from '../director'
 
@@ -376,6 +376,24 @@ describe('per-chunk caching', () => {
   })
 })
 
+describe('ground revision 4 (release 1 reads it)', () => {
+  it('draws a chunk first surveyed at revision 4 on revision 4\'s ground, never setting it aside', async () => {
+    const a = who()
+    const g4 = generate(BASE, null, 4).blocks
+    const r = relay([await layerOf(a, { createdAt: 1000, revision: 4, set: [[airCells[0], 8]] }), moveOf(a, 900)])
+    r.valid.add(a.builderPk)
+    const reader = new TvTerrainReader(r.deps)
+    await reader.prepare([BASE])
+    const at = reader.asOf(BASE, 2000)!
+    expect(at.surveyed).toBe(true)
+    expect(at.baseRevision).toBe(4)
+    const blocks = (await reader.blocksAsOf(BASE, 2000))!
+    expect(blocks[airCells[0]]).toBe(8)
+    expect(blocks[solidCells[0]]).toBe(g4[solidCells[0]])
+    expect(r.grounds).toContain(`${chunkKey(BASE)}|4`)
+  })
+})
+
 describe('the relay\'s 500-event cap', () => {
   it('takes an answer for cut off when it fills the limit asked, or the relay\'s 500', () => {
     expect(cutOff(new Array(500))).toBe(true)
@@ -405,17 +423,64 @@ describe('the relay\'s 500-event cap', () => {
     expect(reader.asOf(other, T + 2 * day)!.layers.map((l) => l.id)).toEqual([L2.id])
   }, 60_000)
 
-  it('leaves a layer undecided when even its own window is cut off', async () => {
+  it('leaves a layer undecided when its window cannot be read whole (a full page from one second)', async () => {
     const a = who()
     const T = 1_790_000_000
     const L = await layerOf(a, { createdAt: T })
-    const moves = Array.from({ length: TV_RELAY_CAP }, (_, i) => moveOf(a, T - 1 - (i % 800)))
+    const moves = Array.from({ length: TV_RELAY_CAP + 1 }, () => moveOf(a, T - 1))
     const r = relay([L, ...moves])
     r.valid.add(a.builderPk)
     const reader = new TvTerrainReader(r.deps)
     await reader.prepare([BASE])
     expect(reader.surveyedAsOf(BASE, T + 10)).toBe(false)
   }, 60_000)
+
+  it('reads a busy walker\'s window whole, page by page (701 moves for the owner on 2026-12-01), and decides', async () => {
+    const a = who(), b = who()
+    const T = 1_790_000_000
+    const A = await layerOf(a, { createdAt: T, set: [[airCells[0], 8]] })
+    const B = await layerOf(b, { createdAt: T, survey: false, set: [[airCells[1], 9]] })
+    // 700 untagged moves in A's window; B's has a tagged one far back in its window, under 600 newer ones.
+    const moves = [...Array.from({ length: 700 }, (_, i) => moveOf(a, T + 100 - i)), moveOf(b, T - 850, true), ...Array.from({ length: 600 }, (_, i) => moveOf(b, T + 100 - i))]
+    const r = relay([A, B, ...moves])
+    r.valid.add(a.builderPk).add(b.builderPk)
+    const reader = new TvTerrainReader(r.deps)
+    await reader.prepare([BASE])
+    expect(reader.asOf(BASE, T + 10)!.layers.map((l) => l.author)).toEqual([a.pk])
+    // Paged with until, never more than NB_WINDOW_PAGES a window.
+    expect(r.asked.filter((f) => f.kinds?.[0] === 3333 && f.authors?.[0] === a.pk).length).toBeLessThanOrEqual(NB_WINDOW_PAGES)
+  }, 120_000)
+
+  it('asks one window for a building session\'s layers, not one each', async () => {
+    const a = who()
+    const T = 1_790_000_000
+    const chunks = [0, 1, 2, 3].map((i) => ({ ...BASE, x: BASE.x + 32n * BigInt(i) }))
+    const layers = await Promise.all(chunks.map((base, i) => layerOf(a, { createdAt: T + 120 * i, base })))
+    const r = relay([...layers, moveOf(a, T - 10), moveOf(a, T + 200)])
+    r.valid.add(a.builderPk)
+    const reader = new TvTerrainReader(r.deps)
+    await reader.prepare(chunks)
+    for (const c of chunks) expect(reader.surveyedAsOf(c, T + 1000)).toBe(true)
+    expect(r.asked.filter((f) => f.kinds?.[0] === 3333)).toHaveLength(1)
+  })
+
+  it('a relay that does not answer a session\'s window is not asked again for each of its layers', async () => {
+    const a = who()
+    const T = 1_790_000_000
+    const chunks = [0, 1, 2, 3].map((i) => ({ ...BASE, x: BASE.x + 32n * BigInt(i) }))
+    const layers = await Promise.all(chunks.map((base, i) => layerOf(a, { createdAt: T + 120 * i, base })))
+    const r = relay([...layers, moveOf(a, T - 10)])
+    r.valid.add(a.builderPk)
+    let windows = 0
+    const reader = new TvTerrainReader({ ...r.deps, query: async (f) => {
+      if (f.kinds?.[0] === 3333 && f.since !== undefined) { windows++; throw new Error('not heard') }
+      return r.deps.query(f)
+    } })
+    await reader.prepare(chunks)
+    // Undecided (left out), and one question, not one a layer.
+    for (const c of chunks) expect(reader.surveyedAsOf(c, T + 1000)).toBe(false)
+    expect(windows).toBe(1)
+  })
 
   it('asks a batch that may be cut off again in halves, and keeps a single chunk that still is as partial', async () => {
     const a = who()
@@ -485,5 +550,49 @@ describe('privacy: only public data', () => {
       const code = readFileSync(f, 'utf8').split('\n').filter((l) => !/^\s*(\*|\/\/|\/\*)/.test(l)).join('\n')
       expect(code, f).not.toMatch(/publish|signEvent|finalizeEvent|localSigner|putMany|localStorage|indexedDB/)
     }
+  })
+})
+
+describe('where a builder key was in use (the hint keyStatus looks from)', () => {
+  it('hands keyStatus the earliest survey date its layers carry, not the date of their newest version', async () => {
+    const a = who()
+    // Surveyed on day one, edited a week later: the relay keeps only the edit's version.
+    const L = await layerOf(a, { createdAt: 1_795_906_028, surveyed: 1_795_588_700, set: [[airCells[0], 8]] })
+    const r = relay([L, moveOf(a, 1_795_906_000)])
+    const hinted: Array<ReadonlyMap<string, number> | undefined> = []
+    r.deps.keyStatus = async (_author, keys, hints) => { hinted.push(hints); return new Map(keys.map((k): [string, KeyStatus] => [k, 'valid'])) }
+    const reader = new TvTerrainReader(r.deps)
+    await reader.prepare([BASE])
+    expect(hinted).toHaveLength(1)
+    expect(hinted[0]?.get(a.builderPk)).toBe(1_795_588_700)
+    expect(reader.asOf(BASE, 1_795_906_100)!.layers.map((l) => l.id)).toEqual([L.id])
+  })
+
+  it('opens TV_FIRST_USE_OPENS layers a batch at most, and a key it had no room for in a later read', async () => {
+    const authors = Array.from({ length: TV_FIRST_USE_OPENS + 1 }, () => who())
+    const layers = await Promise.all(authors.map((a) => layerOf(a, { createdAt: 1_795_906_028, surveyed: 1_795_588_700, set: [[airCells[0], 8]] })))
+    const r = relay([...layers, ...authors.map((a) => moveOf(a, 1_795_906_000))])
+    let now = 1_800_000_000_000
+    const hinted = new Map<string, number>()
+    const reader = new TvTerrainReader({ ...r.deps, now: () => now, keyStatus: async (_author, keys, hints) => {
+      for (const [k, t] of hints ?? []) hinted.set(k, t)
+      return new Map(keys.map((k): [string, KeyStatus] => [k, 'unknown']))
+    } })
+    await reader.prepare([BASE])
+    expect([...hinted.values()].filter((t) => t === 1_795_588_700)).toHaveLength(TV_FIRST_USE_OPENS)
+    // Read again once the unknown statuses are due: the one left out is opened now.
+    now += Math.max(TV_READ_AGAIN_MS, TV_UNKNOWN_FRESH_MS)
+    await reader.prepare([BASE])
+    for (const a of authors) expect(hinted.get(a.builderPk)).toBe(1_795_588_700)
+  }, 60_000)
+
+  it('takes the newest version\'s date where no plane says an earlier survey', async () => {
+    const a = who()
+    const L = await layerOf(a, { createdAt: 1_795_906_028, survey: false, set: [[airCells[0], 8]] })
+    const r = relay([L, moveOf(a, 1_795_906_000)])
+    const hinted: Array<ReadonlyMap<string, number> | undefined> = []
+    r.deps.keyStatus = async (_author, keys, hints) => { hinted.push(hints); return new Map(keys.map((k): [string, KeyStatus] => [k, 'valid'])) }
+    await new TvTerrainReader(r.deps).prepare([BASE])
+    expect(hinted[0]?.get(a.builderPk)).toBe(1_795_906_028)
   })
 })

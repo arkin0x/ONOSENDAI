@@ -487,10 +487,16 @@ export interface ChainWant {
 }
 
 interface Track {
-  /** The ids by place, as last committed or read. */
+  /** The ids by place, as last committed or read. This track's own array: a commit that only adds rows adds their ids to it (run). */
   committed: string[]
   committedIds: Set<string>
   acked: Set<string>
+  /**
+   * The committed ids not yet acked, each with its place in `committed`: what
+   * a commit asks about for acks (commitFor), rather than every committed id.
+   * Usually the few newest moves the relays have not taken yet.
+   */
+  unacked: Map<string, number>
   wanted: ChainWant | null
   running: Promise<void> | null
   /** The newest want handed to a commit in flight or waiting: what has not landed yet. */
@@ -531,7 +537,7 @@ const tracks = new Map<string, Track>()
 function trackOf(pubkey: string): Track {
   let t = tracks.get(pubkey)
   if (!t) {
-    t = { committed: [], committedIds: new Set(), acked: new Set(), wanted: null, running: null, latest: null, landers: new Map(), retry: null, refusedSaid: false, lost: new Set(), takingBack: false, blind: new Set(), held: false, lookBlind: false, mustLand: new Set(), stuckTimer: null, stuckSaid: false }
+    t = { committed: [], committedIds: new Set(), acked: new Set(), unacked: new Map(), wanted: null, running: null, latest: null, landers: new Map(), retry: null, refusedSaid: false, lost: new Set(), takingBack: false, blind: new Set(), held: false, lookBlind: false, mustLand: new Set(), stuckTimer: null, stuckSaid: false }
     tracks.set(pubkey, t)
   }
   return t
@@ -545,9 +551,11 @@ export function inRows(pubkey: string): boolean {
 /** The rows say this: what this tab now takes as committed, whatever it thought before. */
 export function noteCommitted(pubkey: string, ids: string[], published: string[]): void {
   const t = trackOf(pubkey)
-  t.committed = ids
+  // A copy: a later commit adds its ids to this array in place (run), never to the caller's.
+  t.committed = ids.slice()
   t.committedIds = new Set(ids)
   t.acked = new Set(published)
+  t.unacked = unackedOf(t.committed, t.acked)
   for (const id of ids) t.lost.delete(id)
 }
 
@@ -587,10 +595,19 @@ export function chainLost(pubkey: string, id: string): boolean {
 
 /** Every action of `events` from the first that lost: none of it may leave or be kept as the chain. */
 function markAfterLost(t: Track, events: NostrEvent[]): boolean {
+  // Nothing lost (all but always): no pass over the chain at every save.
+  if (t.lost.size === 0) return false
   const from = events.findIndex((e) => t.lost.has(e.id))
   if (from < 0) return false
   for (let i = from; i < events.length; i++) if (!t.committedIds.has(events[i].id)) t.lost.add(events[i].id)
   return true
+}
+
+/** The committed ids not in `acked`, each with its place: Track.unacked built afresh. */
+function unackedOf(committed: readonly string[], acked: ReadonlySet<string>): Map<string, number> {
+  const out = new Map<string, number>()
+  for (let i = 0; i < committed.length; i++) if (!acked.has(committed[i])) out.set(committed[i], i)
+  return out
 }
 
 /** The head this tab last committed or read, or null. */
@@ -680,14 +697,22 @@ let refusedHandler: ((pubkey: string, quota: boolean) => void) | null = null
 export function onChainRefused(handler: (pubkey: string, quota: boolean) => void): void { refusedHandler = handler }
 
 /** What differs from what has committed. */
-export function commitFor(pubkey: string, t: Pick<Track, 'committed' | 'acked'>, w: ChainWant): ChainCommit {
+export function commitFor(pubkey: string, t: Pick<Track, 'committed' | 'acked'> & Partial<Pick<Track, 'unacked'>>, w: ChainWant): ChainCommit {
   let keep = 0
   const n = Math.min(t.committed.length, w.events.length)
   while (keep < n && t.committed[keep] === w.events[keep].id) keep++
   const acks: string[] = []
-  for (let i = 0; i < keep; i++) {
-    const id = w.events[i].id
-    if (w.isPublished(id) && !t.acked.has(id)) acks.push(id)
+  if (t.unacked) {
+    // Only what is committed and not acked can become an ack: the few newest
+    // moves, not a look at every id of the chain twice a WALK step (a pass
+    // over the owner's 39,000 ids each commit, 2026-12-03). In chain order.
+    for (const [id, at] of t.unacked) if (at < keep && w.isPublished(id)) acks.push(id)
+    if (acks.length > 1) acks.sort((a, b) => t.unacked!.get(a)! - t.unacked!.get(b)!)
+  } else {
+    for (let i = 0; i < keep; i++) {
+      const id = w.events[i].id
+      if (w.isPublished(id) && !t.acked.has(id)) acks.push(id)
+    }
   }
   return {
     pubkey,
@@ -724,6 +749,7 @@ async function run(pubkey: string, t: Track): Promise<void> {
     // is under way) still holds what lost: never written, whatever head it names.
     if (t.takingBack || markAfterLost(t, w.events)) continue
     const commit = commitFor(pubkey, t, w)
+    const committedBefore = t.committed
     const commitFrom = laneNow()
     try {
       const result = await callEventDb('commitChain', [TAB_ID, commit], commitPatienceMs(commit.rows.length))
@@ -745,13 +771,30 @@ async function run(pubkey: string, t: Track): Promise<void> {
         lostHandler?.(pubkey, out)
         return
       }
-      t.committed = w.events.map((e) => e.id)
-      t.committedIds = new Set(t.committed)
+      // A WALK step's commit only adds its row (twice a step: as it lands, and as the relays take it): its ids are
+      // added to what was committed. Built again from the whole chain each time, the list and the set of the
+      // owner's 39,048 ids were about 1.6 MB and 7 ms a commit, held until the next one: a good part of the heap
+      // that grew 45 MB/s while he walked, and of the ~2.7 GB collection that skipped a frame (2026-12-03). Built
+      // again when the commit replaced anything, or when what was committed changed while it ran.
+      const added = t.committed === committedBefore && commit.keep === committedBefore.length
+      if (added) {
+        for (const r of commit.rows) {
+          if (!r.acked && !t.acked.has(r.event.id)) t.unacked.set(r.event.id, t.committed.length)
+          t.committed.push(r.event.id)
+          t.committedIds.add(r.event.id)
+        }
+      } else {
+        t.committed = w.events.map((e) => e.id)
+        t.committedIds = new Set(t.committed)
+      }
       for (const r of commit.rows) if (r.acked) t.acked.add(r.event.id)
-      for (const id of commit.acks) t.acked.add(id)
+      for (const id of commit.acks) { t.acked.add(id); t.unacked.delete(id) }
+      if (!added) t.unacked = unackedOf(t.committed, t.acked)
       t.refusedSaid = false
       if (t.retry) { clearTimeout(t.retry); t.retry = null }
-      for (const id of t.committedIds) { t.blind.delete(id); t.mustLand.delete(id) }
+      // The few let go early or held for their commit, not every id of the chain.
+      for (const id of t.blind) if (t.committedIds.has(id)) t.blind.delete(id)
+      for (const id of t.mustLand) if (t.committedIds.has(id)) t.mustLand.delete(id)
       clearTail(pubkey)
       w.onCommitted?.()
       settleLanders(t, (id) => (t.committedIds.has(id) ? true : null))

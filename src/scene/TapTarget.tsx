@@ -70,11 +70,12 @@
 import { useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 import { useThree, type ThreeEvent } from '@react-three/fiber'
 import { BackSide, Box3, FrontSide, Mesh, PerspectiveCamera, Raycaster, Vector3, type Camera, type Intersection, type Material, type Object3D, type Ray } from 'three'
-import { CAMERA_NEAR, FOV } from './camera'
+import { CAMERA_NEAR, FOV_VERTICAL_MIN } from './camera'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { tapsPassThrough } from './BuildOccluders'
 import { hitDepth, isSoftHit } from './softPick'
 import { blockedNearer, idleOccluder } from './TapOccluder'
+import type { Position } from '../lib/space'
 
 /** Below this many pixels across, an object is a speck and takes no taps. */
 export const MIN_VISIBLE_PX = 4
@@ -147,7 +148,10 @@ export const CULL_EXTENT_MIN = 64
  * placed objects. Worked out from the worst case rather than chosen: a model
  * `extent` each side of the origin (2 x extent + 1 units per axis, measured
  * along the diagonal), as close to the camera as anything is drawn
- * (CAMERA_NEAR), on a MAX_VIEWPORT_PX tall screen. At the usual size it is 22:
+ * (CAMERA_NEAR), on a MAX_VIEWPORT_PX tall screen, under the narrowest vertical
+ * angle the camera is ever given (FOV_VERTICAL_MIN: Settings' portrait field
+ * of view can narrow it, and a narrower angle draws things bigger). At the
+ * usual size it is 22, as it was at FOV:
  * a shard of up to 64 units at unit 2^X is never visible from 2^(X + 22) out.
  * A larger shard (the bound is 4,096 units since 2026-11-23, DECK-0003 §1.8)
  * earns its own bound, a doubling per doubling of its size, and only for
@@ -158,7 +162,7 @@ export const CULL_EXTENT_MIN = 64
  */
 export function farCullDoublings(extent: number = CULL_EXTENT_MIN): number {
   const span = Math.sqrt(3) * (2 * Math.max(CULL_EXTENT_MIN, extent) + 1)
-  return Math.ceil(Math.log2((span * pxPerUnit(FOV, MAX_VIEWPORT_PX, CAMERA_NEAR)) / MIN_VISIBLE_PX))
+  return Math.ceil(Math.log2((span * pxPerUnit(FOV_VERTICAL_MIN, MAX_VIEWPORT_PX, CAMERA_NEAR)) / MIN_VISIBLE_PX))
 }
 
 /** Pixels per world unit at `distance` from a perspective camera. */
@@ -180,7 +184,8 @@ export function targetSpan(drawn: [number, number, number], pxPerWorld: number, 
 }
 
 interface Props {
-  onTap: () => void
+  /** What the tap does; it is handed the tap's ray (render space) and camera, for a target that puts the cursor where it was hit. */
+  onTap: (ray: Ray, camera: Camera) => void
   /** The drawn object to measure (a shard). */
   measure?: RefObject<Object3D>
   /** A fixed on-screen size instead, in pixels, centred at `at` (a message's mark). */
@@ -217,6 +222,11 @@ interface Props {
    * absent, a shard's rules (what surrounds you is not a thing to tap).
    */
   upClose?: number
+  /**
+   * Where a finger in VIEW puts the cursor, for the tap's ray (scene/ViewTapLayer.tsx nearestTapClaim, and the tap's
+   * own handler): the cell the ray meets a shard's surface in (WorldShards placedAimAt).
+   */
+  aimAt?: (ray: Ray, camera?: Camera) => Position | null
 }
 
 /**
@@ -330,6 +340,27 @@ export function tapClaimNearer(raycaster: Raycaster, objects: ReadonlyArray<Obje
   }
   claimHits.length = 0
   return false
+}
+
+/**
+ * The nearest tap target along `raycaster`'s ray that would claim a tap, and
+ * how far (render units), or null: what a finger held in VIEW shows and aims
+ * at (scene/ViewTapLayer.tsx), the same targets and judges tapClaimNearer asks.
+ */
+export function nearestTapClaim(raycaster: Raycaster, objects: ReadonlyArray<Object3D>): { object: Object3D; distance: number } | null {
+  let best: { object: Object3D; distance: number } | null = null
+  for (const o of objects) {
+    const judge = o.userData?.tapJudge as TapJudge | undefined
+    if (!judge) continue
+    claimHits.length = 0
+    o.raycast(raycaster, claimHits)
+    for (const h of claimHits) {
+      const claim = judge(raycaster.ray, h.distance)
+      if (claim && (!best || claim.distance < best.distance)) best = { object: o, distance: claim.distance }
+    }
+  }
+  claimHits.length = 0
+  return best
 }
 
 /** A yielding target's claim to another target: none. */
@@ -496,7 +527,7 @@ export function tapRaycast(view: () => TapView, spec: { current: TapSpec }, out:
   }
 }
 
-export function TapTarget({ onTap, measure, px, side, minVisible, at, yields = false, occluder, upClose }: Props): JSX.Element {
+export function TapTarget({ onTap, measure, px, side, minVisible, at, yields = false, occluder, upClose, aimAt }: Props): JSX.Element {
   const hit = useRef<Mesh>(null)
   const get = useThree((s) => s.get)
   const precise = useRef(new Raycaster())
@@ -544,6 +575,7 @@ export function TapTarget({ onTap, measure, px, side, minVisible, at, yields = f
   // What another target under the same tap reads (softYields). One that yields never takes a tap from another, so it claims nothing there.
   useLayoutEffect(() => {
     if (hit.current) hit.current.userData.tapJudge = yields ? noClaim : judge
+    if (hit.current) hit.current.userData.aimAt = aimAt
   })
 
   const tap = (e: ThreeEvent<MouseEvent>): void => {
@@ -566,7 +598,7 @@ export function TapTarget({ onTap, measure, px, side, minVisible, at, yields = f
     if (claim.soft ? softYields(e.intersections, hit.current, e.ray, claim.distance) : solidYields(e.intersections, hit.current, e.ray, claim.distance)) return
     e.stopPropagation()
     markSceneTapHandled()
-    onTap()
+    onTap(e.ray, e.camera)
   }
 
   return (

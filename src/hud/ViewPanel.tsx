@@ -9,12 +9,13 @@
  * The rows sit under five subheadings with a thin rule between them, in the
  * owner's order (arkinox, 2026-11-22: "let's group the settings in the
  * Settings panel with subheadings and HRs"; SETTINGS_GROUPS below):
- * Protocol visualization (chain trail, terrain dots, hX boxes, region keys,
- * spatial audio), Movement (gravity, hard mode gravity, fluid walk, optimize
- * chain), Interface (look sphere), Effects (headlamp, glow, hide avatar,
+ * Protocol visualization (chain trail, chain settling, terrain dots, hX
+ * boxes, region keys, spatial audio), Movement (gravity, hard mode
+ * gravity, fluid walk, optimize chain), Interface (look sphere, ask before a wasted smash, people pointers, no HUD), Effects (headlamp, glow, hide avatar,
  * sound effects) and Sync (sync hidden list). Interface also holds the
  * screen's two ways, SHOW EVERYTHING and NEWCOMER VIEW
- * (hud/NewcomerSetting.tsx); in the newcomer view only Interface shows. Each row is a title and a gray line under it, in
+ * (hud/NewcomerSetting.tsx), and last the portrait field of view slider
+ * (hud/PortraitFovSetting.tsx); in the newcomer view only Interface shows. Each row is a title and a gray line under it, in
  * the style the trail switch had; its switch keeps the id it always had, so a
  * link that opens Settings at a row (hud/settingsLink.ts) still finds it.
  *
@@ -53,13 +54,17 @@ import { useWalk } from '../store/useWalk'
 import { useFluidWalk } from '../store/fluidSwitch'
 import { useHidesSync } from '../store/hidesSync'
 import { useMiningStats } from '../store/miningStats'
+import { useInventorySync } from '../store/inventorySync'
 import { useStarredChunks } from '../store/starredChunks'
 import { setSfxOn, useSfxOn } from '../store/sfxSwitch'
+import { setChainSettleShown, useChainSettleShown } from '../store/chainSettleSwitch'
 import { setSmashAsking, useSmashAsking } from '../lib/blueprint/smashConfirm'
+import { noHud, peoplePointers, useNoHud, usePeoplePointers, useXorBits, xorBits } from '../store/hudSwitches'
 import { Field, Switch } from './ui/Switch'
 import { Explanation } from './Explanation'
 import { WALK_LIMITS_ROW } from './settingsLink'
 import { NewcomerSetting } from './NewcomerSetting'
+import { PortraitFovSetting } from './PortraitFovSetting'
 import { useNewcomerView } from '../newcomer/useNewcomer'
 
 interface ViewRow {
@@ -87,6 +92,10 @@ export const SPATIAL_AUDIO_HINT = 'See spatial audio sources and fade perimeters
 export const SFX_TITLE = 'Sound effects'
 export const SFX_HINT = 'Short game sounds, like the boing when you bounce.'
 
+/** The Chain settling row (owner, 2026-12-02): the outline and boxes drawn as your moves land on your chain, off by default. */
+export const CHAIN_SETTLE_TITLE = 'Chain settling'
+export const CHAIN_SETTLE_HINT = 'An outline and a box as each move lands on your chain.'
+
 /** Hard Mode Gravity's row, in the owner's words (arkinox, 2026-11-22): his dash parts the title from its line. */
 export const HARD_GRAVITY_TITLE = 'Hard Mode Gravity'
 export const HARD_GRAVITY_HINT = 'Gravity will not turn off if there is nothing to catch your fall.'
@@ -101,12 +110,24 @@ export const HARD_GRAVITY_HINT = 'Gravity will not turn off if there is nothing 
 export const SMASH_ASK_TITLE_ROW = 'Ask before a wasted smash'
 export const SMASH_ASK_HINT = 'Wrong recipes and placed rare blocks.'
 
+/** The People pointers row (owner, 2026-12-03: "an option to turn off the user hud pointers"; store/hudSwitches.ts). */
+export const PEOPLE_POINTERS_TITLE = 'People pointers'
+export const PEOPLE_POINTERS_HINT = 'Markers that point to other people.'
+
+/** The No HUD row (owner, 2026-12-03: "an NO HUD option that hides everything while the menu is closed"; hud/noHud.ts). */
+export const NO_HUD_TITLE = 'No HUD'
+export const NO_HUD_HINT = 'Only the scene while the menu is closed. A key or a tap in its corner shows the menu button.'
+
+/** The XOR BITS row (owner, 2026-12-03: "turn XOR BITS off by default and have a setting to turn it on"; store/hudSwitches.ts). */
+export const XOR_BITS_TITLE = 'XOR BITS'
+export const XOR_BITS_HINT = 'Shows what the move you are lining up costs, in bits.'
+
 export const SETTINGS_GROUPS: ReadonlyArray<{ id: string; title: string; rows: readonly string[] }> = [
-  { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', 'view-terrain-dots', 'view-hx-boxes', 'view-region-keys', 'view-spatial-audio'] },
+  { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', 'view-region-keys', 'view-spatial-audio'] },
   { id: 'movement', title: 'Movement', rows: ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', WALK_LIMITS_ROW] },
-  { id: 'interface', title: 'Interface', rows: ['view-walk-look', 'view-smash-ask'] },
+  { id: 'interface', title: 'Interface', rows: ['view-walk-look', 'view-smash-ask', 'view-people-pointers', 'view-no-hud', 'view-xor-bits'] },
   { id: 'effects', title: 'Effects', rows: ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx'] },
-  { id: 'sync', title: 'Sync', rows: ['view-hides-sync', 'view-mining-sync', 'view-starred-sync'] },
+  { id: 'sync', title: 'Sync', rows: ['view-hides-sync', 'view-mining-sync', 'view-inventory-sync', 'view-starred-sync'] },
 ]
 
 export function ViewPanel(): JSX.Element {
@@ -129,11 +150,16 @@ export function ViewPanel(): JSX.Element {
   const hidesStatus = useHidesSync((s) => s.status)
   const hidesNote = useHidesSync((s) => s.note)
   const miningSync = useMiningStats((s) => s.enabled)
+  const inventorySync = useInventorySync((s) => s.enabled)
   const starredSync = useStarredChunks((s) => s.enabled)
   const starredStatus = useStarredChunks((s) => s.status)
   const starredNote = useStarredChunks((s) => s.note)
   const sfxOn = useSfxOn()
+  const chainSettle = useChainSettleShown()
   const smashAsk = useSmashAsking()
+  const peopleOn = usePeoplePointers()
+  const noHudOn = useNoHud()
+  const xorBitsOn = useXorBits()
   // The newcomer view shows Interface only: the screen's two ways and the look sphere (newcomer/reveal.ts).
   const plain = useNewcomerView()
 
@@ -227,6 +253,17 @@ export function ViewPanel(): JSX.Element {
       on: showTrail,
       set: (v) => useCyberspace.getState().setShowTrail(v),
     },
+    // The outline of you at your chain's proven head while WALK runs ahead,
+    // and the box lit round each move as it lands (scene/Avatar.tsx,
+    // scene/CrossingFlash.tsx). Off by default (owner, 2026-12-02), kept per
+    // identity in IndexedDB (store/chainSettleSwitch.ts); drawing only.
+    {
+      id: 'view-chain-settle',
+      title: CHAIN_SETTLE_TITLE,
+      hint: CHAIN_SETTLE_HINT,
+      on: chainSettle,
+      set: (v) => setChainSettleShown(v),
+    },
     // Off by default (arkinox, 2026-11-12); a saved ON is kept (useCyberspace loadShowSecrets).
     {
       id: 'view-region-keys',
@@ -299,6 +336,35 @@ export function ViewPanel(): JSX.Element {
       on: smashAsk,
       set: (v) => setSmashAsking(v),
     },
+    // The HUD's markers for other people, targeted or nearby (hud/Targets.tsx;
+    // owner, 2026-12-03). On by default; off keeps Earth's, a saved chunk's
+    // and YOU's. Kept per identity in IndexedDB (store/hudSwitches.ts).
+    {
+      id: 'view-people-pointers',
+      title: PEOPLE_POINTERS_TITLE,
+      hint: PEOPLE_POINTERS_HINT,
+      on: peopleOn,
+      set: (v) => peoplePointers.set(v),
+    },
+    // The 3D view alone while the menu is closed; a key or a tap where the
+    // menu button sits shows that button for a few seconds (hud/noHud.ts;
+    // owner, 2026-12-03). Off by default, kept per identity in IndexedDB.
+    {
+      id: 'view-no-hud',
+      title: NO_HUD_TITLE,
+      hint: NO_HUD_HINT,
+      on: noHudOn,
+      set: (v) => noHud.set(v),
+    },
+    // XOR BITS under the status row: the pending move's cost in bits (hud/BitReadout.tsx; owner, 2026-12-03). Off by
+    // default, kept per identity in IndexedDB under a key of its own, so an older choice is never read as this one.
+    {
+      id: 'view-xor-bits',
+      title: XOR_BITS_TITLE,
+      hint: XOR_BITS_HINT,
+      on: xorBitsOn,
+      set: (v) => xorBits.set(v),
+    },
     // Your list of hidden things, saved to the relay encrypted to you, so every
     // device signed in as you lists it (store/hidesSync.ts; owner ruling,
     // 2026-11-15). On by default; off keeps the list on this device.
@@ -318,6 +384,16 @@ export function ViewPanel(): JSX.Element {
       hint: 'Your MINING stats on every device signed in as you.',
       on: miningSync,
       set: (v) => useMiningStats.getState().setEnabled(v),
+    },
+    // Your TERRAIN inventory, saved to the relay encrypted to you, so every
+    // device signed in as you holds the same (store/inventorySync.ts; owner,
+    // 2026-11-28). On by default; off keeps it on this device.
+    {
+      id: 'view-inventory-sync',
+      title: 'Sync inventory',
+      hint: 'Your TERRAIN blocks, Compiler and Quarry Charges on every device signed in as you.',
+      on: inventorySync,
+      set: (v) => useInventorySync.getState().setEnabled(v),
     },
     // The chunks you starred on a survey card, saved to the relay encrypted to
     // you, so every device signed in as you lists them (store/starredChunks.ts;
@@ -353,6 +429,7 @@ export function ViewPanel(): JSX.Element {
                 <Switch id={r.id} checked={r.on} onCheckedChange={r.set} />
               </Field>
             ))}
+            {g.id === 'interface' && <PortraitFovSetting />}
           </div>
         </Fragment>
       ))}
@@ -361,7 +438,11 @@ export function ViewPanel(): JSX.Element {
         device. Protocol visualization draws what the protocol is doing around
         you. It changes only what this device draws: nothing there moves you
         or your cursor, or changes a proof or your chain. Chain trail draws
-        your movement history as a red line. Terrain dots color each cell by
+        your movement history as a red line. Chain settling shows your moves
+        landing on your chain: while you walk ahead of it, a faint outline of
+        you stands where your chain is, and each move that lands lights
+        the box its proof covered. It is off unless you turn it on, and kept
+        for each identity you sign in as. Terrain dots color each cell by
         its terrain K, how much work a hop there has to compute, from navy for
         the least through teal, green and amber to hot pink for the most;
         turning them off also stops the terrain scan. hX boxes are the nested
@@ -391,6 +472,20 @@ export function ViewPanel(): JSX.Element {
         the newcomer view, which shows only what the tour has reached, with
         plain names on the buttons. Look sphere in WALK puts a ball in the bottom right while
         you walk: drag it to look around, as a drag on the scene does.
+        People pointers draws the markers that point to other people, at the
+        edge of the screen or on them; off, only Earth, a saved chunk and the
+        way back to you keep a marker. No HUD hides everything but the scene
+        while the menu is closed. Press any key, or tap where the menu button
+        sits, and the menu button shows for a few seconds; press it then to
+        open the menu, where everything is back. Both are kept for each
+        identity you sign in as. Field of view (portrait) sets how wide the
+        view is while the screen is taller than wide, in degrees across:
+        higher shows more around you and makes things smaller, lower shows
+        less and makes them bigger. The slider goes only as far as your
+        screen can show, and the number is the angle you really get, with
+        how tall the view is under it. Held sideways, on a computer and on Cyberspace TV the view keeps
+        its usual angle. RESET goes back to the usual view. It is kept for
+        each identity you sign in as.
         In Effects, Headlamp lights shards from your view, as a flashlight would:
         a face turned away from you, or far off, is darker, so shapes of one
         color show their depth; off, every face is exactly its own color.

@@ -917,9 +917,11 @@ export class TvPainter {
    * at the video's top left, where ADVERTISEMENT stands over a spot. The
    * stream, which has no sound to tap for, shows none.
    *
-   * On the upright stream the video is the frame's width with room above and
+   * On the upright stream a wide video is the frame's width with room above and
    * below it, so the captions go under it, in that room, larger and on up to
-   * PORTRAIT_CAPTION_LINES lines, rather than over the video's foot.
+   * PORTRAIT_CAPTION_LINES lines, rather than over the video's foot. A
+   * portrait cut fills the frame, leaving no room: its captions go over its
+   * foot.
    */
   private explainerParts(ex: TvExplainer, muted: boolean, W: number, scale: number, s: number, narrow: boolean, MX: number, MY: number, floor: number, portrait = false): void {
     const ctx = this.ctx
@@ -958,16 +960,20 @@ export class TvPainter {
       ctx.fillStyle = 'rgba(242, 251, 255, 0.9)'
       ctx.fillText(label, x + 7 * s, y + 12.5 * s)
     }
-    if (ex.caption && portrait) {
+    // Under the video only where there is a line's room under it: a portrait cut (lib/tv/explainer portraitFiles)
+    // fills the tall frame, and its captions go over its foot as the wide frame's do.
+    const pSize = PORTRAIT_CAPTION_PX * s
+    const first = (ex.video.y + ex.video.h) * scale + 16 * s + pSize
+    const linesUnder = Math.floor((floor - 12 * s - first + pSize * 1.02) / (pSize * 1.3))
+    if (ex.caption && portrait && linesUnder >= 1) {
       ctx.globalAlpha = clamp01((ex.mix - 0.8) / 0.2)
-      const size = PORTRAIT_CAPTION_PX * s
+      const size = pSize
       ctx.font = `700 ${size}px ${TV_FONT}`
       ctx.textAlign = 'center'
       const lineH = size * 1.3
       const lines = wrap(ctx, ex.caption, W - 2 * MX - 16 * s)
       // Under the video, and above the marquee's band: as many lines as fit there, the last cut with an ellipsis.
-      const first = (ex.video.y + ex.video.h) * scale + 16 * s + size
-      const room = Math.max(1, Math.min(PORTRAIT_CAPTION_LINES, Math.floor((floor - 12 * s - first + size * 1.02) / lineH)))
+      const room = Math.min(PORTRAIT_CAPTION_LINES, linesUnder)
       const shown = lines.length > room ? [...lines.slice(0, room - 1), fit(ctx, `${lines.slice(room - 1).join(' ')}`, W - 2 * MX - 16 * s)] : lines
       shown.forEach((line, i) => {
         const base = first + i * lineH
@@ -980,11 +986,12 @@ export class TvPainter {
     } else if (ex.caption) {
       // In as the video comes up, as they always were.
       ctx.globalAlpha = clamp01((ex.mix - 0.8) / 0.2)
-      const size = (narrow ? 13 : 18) * s
+      // On the upright stream (a portrait cut's foot) at the upright size, as under a wide one.
+      const size = portrait ? pSize : (narrow ? 13 : 18) * s
       ctx.font = `700 ${size}px ${TV_FONT}`
       ctx.textAlign = 'center'
       const cx = (ex.video.x + ex.video.w / 2) * scale
-      const lines = wrap(ctx, ex.caption, Math.min(ex.video.w * scale, W) * 0.84).slice(0, 3)
+      const lines = wrap(ctx, ex.caption, Math.min(ex.video.w * scale, W) * 0.84).slice(0, portrait ? PORTRAIT_CAPTION_LINES : 3)
       const lineH = size * 1.3
       const bottom = Math.min((ex.video.y + ex.video.h) * scale - 12 * s, floor - 12 * s)
       lines.forEach((line, i) => {

@@ -192,3 +192,21 @@ describe('mintHost', () => {
     expect(mintHost('not a url')).toBe('not a url')
   })
 })
+
+describe('cashuLabel and mints (review of #1158)', () => {
+  const v3 = (unit: string, amount: number, mints: string[] = ['https://mint.example']): string => 'cashuA' + b64url(new TextEncoder().encode(JSON.stringify({ token: mints.map((m, i) => ({ mint: m, proofs: [{ id: '00ad', amount: i === 0 ? amount : 1, secret: `u${i}`, C: '02aa' }] })), unit })))
+  it('says an amount in the token\'s own unit: sats, whole sats of msat, cents as dollars or euros', () => {
+    expect(cashuLabel(decodeCashuToken(v3('sat', 1))!)).toBe('1 sat')
+    expect(cashuLabel(decodeCashuToken(v3('sat', 2100))!)).toBe('2,100 sats')
+    expect(cashuLabel(decodeCashuToken(v3('msat', 21000))!)).toBe('21 sats')
+    expect(cashuLabel(decodeCashuToken(v3('msat', 1500))!)).toBe('1,500 msat')
+    expect(cashuLabel(decodeCashuToken(v3('usd', 100))!)).toBe('$1.00')
+    expect(cashuLabel(decodeCashuToken(v3('eur', 5))!)).toBe('€0.05')
+    expect(cashuLabel(decodeCashuToken(v3('points', 7))!)).toBe('7 points')
+  })
+  it('names every mint a token draws on', () => {
+    expect(decodeCashuToken(v3('sat', 21))!.mints).toEqual(['https://mint.example'])
+    expect(decodeCashuToken(v3('sat', 21, ['https://mint.example', 'https://other.example/']))!.mints).toEqual(['https://mint.example', 'https://other.example'])
+    expect(decodeCashuToken(V4)!.mints).toEqual(['https://mint.example'])
+  })
+})

@@ -123,8 +123,8 @@ describe('the FADE stepper (step 3)', () => {
     expect(S().mine.find((x) => x.type === 'audio')!.audio!.fade).toBe(shown)
     expect(S().deployError).toBeNull()
     const d = S().mine.find((x) => x.type === 'audio')!
-    // Never past the nearest wall of a 64-gibson region.
-    expect(d.audio!.fade).toBeLessThanOrEqual(32)
+    // Held at its cap at height 6, 55, wherever it lands (owner, 2026-12-03).
+    expect(d.audio!.fade).toBe(55)
     expect(d.inner.tags.find((t) => t[0] === 'fade')?.[1]).toBe(String(d.audio!.fade))
   })
 })
@@ -135,13 +135,30 @@ describe('the FADE END stepper (owner, 2026-11-29: two spheres)', () => {
     S().setDeployFade(4)
     useShards.setState({ deployHeight: 6, deployHeightAuto: false })
     expect(pendingFadeEndRadius()).toBeGreaterThan(pendingSphereRadius())
-    S().setDeployFadeEnd(1000)
-    expect(pendingFadeEndRadius()).toBe(1000)
+    // Wherever the cursor is: past the nearest wall of the 64-gibson region
+    // (at most 31.5 away) and under the cap (60 at height 6).
+    S().setDeployFadeEnd(32)
+    expect(pendingFadeEndRadius()).toBe(32)
     await S().deploy()
     expect(S().deployError).toBeNull()
     const d = S().mine.find((x) => x.type === 'audio')!
-    expect(d.audio!.fadeEnd).toBe(1000)
-    expect(d.inner.tags.find((t) => t[0] === 'fade-end')?.[1]).toBe('1000')
+    expect(d.audio!.fadeEnd).toBe(32)
+    expect(d.inner.tags.find((t) => t[0] === 'fade-end')?.[1]).toBe('32')
+  })
+
+  it('a chosen one past the cap is shown and written at the cap, the same anywhere (owner, 2026-12-03)', async () => {
+    S().startDeployAudio(audio)
+    S().setDeployFade(4)
+    useShards.setState({ deployHeight: 6, deployHeightAuto: false })
+    S().setDeployFadeEnd(1000)
+    const shown = pendingFadeEndRadius()
+    // FADE END's cap at height 6: 60, wherever the cursor is.
+    expect(shown).toBe(60)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    const d = S().mine.find((x) => x.type === 'audio')!
+    expect(d.audio!.fadeEnd).toBe(shown)
+    expect(d.inner.tags.find((t) => t[0] === 'fade-end')?.[1]).toBe(String(shown))
   })
 
   it('snapped to a cell, a fade end not past the inner sphere is left out and AUTO writes none; at an exact gibson the default is written', async () => {

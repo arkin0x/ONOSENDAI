@@ -139,8 +139,10 @@ export interface DemoStep {
   captionReturning?: string
   /** Shown instead of `caption` while the step's `wait` has not happened. */
   captionWaiting?: string
-  /** The one-line instruction shown while waiting. */
+  /** The one-line instruction shown while waiting, with its keys printed (a mouse and keys). */
   hint?: string
+  /** The same on a touch screen, naming the buttons and taps instead of keys (hooks/useFingerInput.ts); `hint` when left out. */
+  hintFinger?: string
   /**
    * For an 'open-item' wait: shown instead when the scan has finished and
    * there is nothing here to open, and the step counts as done, so it never

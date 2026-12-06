@@ -107,6 +107,11 @@ describe('a first arrival is a newcomer, and the screen comes in step by step', 
     expect(shows('pad.arrows')).toBe(false)
     expect(shows('panel.identity')).toBe(false)
 
+    // The block tools walk: the stick comes in with them (owner, 2026-12-01: the blocks before the course).
+    await reach('open-terrain')
+    expect(shows('pad.arrows')).toBe(true)
+    expect(shows('pad.recall')).toBe(false)
+
     await reach('to-course')
     expect(shows('pad.arrows')).toBe(true)
     expect(shows('pad.recall')).toBe(true)

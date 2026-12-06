@@ -5,7 +5,11 @@
  *
  * - cards: one row per blueprint an identity holds: the ones it made (with
  *   the whole arrangement and the key, which only the maker has) and the
- *   ones it found (the maker's signed record, and who left it there).
+ *   ones it found (the maker's signed record, and who left it there). A card
+ *   deleted from ARCHIVED leaves a tombstone row under the same key in its
+ *   place (CardTombstone: no record, so readCards and every older build pass
+ *   over it), kept per identity: the card stays gone after a reload, and a
+ *   later sync can tell a delete from a card never held.
  * - records: every blueprint record this device has seen, by lookup (its
  *   own, found cards', and later the relay's), so a smash finds prizes
  *   without asking anything (lib/blueprint/smash.ts).
@@ -43,9 +47,15 @@ export interface BlueprintCard {
   leftBy?: string
   /** The maker's own: the whole arrangement (its box, its block ids in scan order as base64 of 16-bit cells) and the key, hex. */
   secret?: { cells: string; key: string; size: [number, number, number] }
+  /**
+   * The maker's own (MINE): whether its record went to the relays when it was sealed (make.ts publishRecord): true
+   * when a relay took it, false when it was kept here (LOCAL, or no relay took it). Absent on cards sealed before this
+   * was kept, and on cards found.
+   */
+  published?: boolean
   /** Times this identity compiled it. */
   built?: number
-  /** Archived out of the lists (never deleted by a tap). */
+  /** Archived out of the lists. Only an archived card can be deleted, behind a confirmation (BlueprintsModal BlueprintDelete). */
   archived?: number
   /**
    * What its prize is, where this device knows it: the maker knows (MINE), and the game knows its own. A found card's
@@ -58,6 +68,27 @@ export interface BlueprintCard {
    * absent not checked yet (knownBuilds.ts). Only a checked card is a known build.
    */
   verified?: boolean
+}
+
+/**
+ * A card deleted: the row left in the card's place, under its key, so the
+ * delete is kept for this identity alone. It has no record and no lookup, so
+ * readCards (and every build before this one) never reads it as a card.
+ */
+export interface CardTombstone {
+  /** The deleted card's `${owner}/${record id}`. */
+  rowKey: string
+  owner: string
+  /** The deleted card's record id. */
+  id: string
+  /** Unix seconds when it was deleted. */
+  deleted: number
+}
+
+/** Whether a row of the cards store is a tombstone. */
+function isTombstone(r: unknown): r is CardTombstone {
+  const t = r as Partial<CardTombstone> | null
+  return !!t && typeof t.rowKey === 'string' && typeof t.deleted === 'number' && !(t as { record?: unknown }).record
 }
 
 /** A record seen on this device, by lookup. */
@@ -100,6 +131,17 @@ export async function readCards(db: IDBDatabase, owner: string): Promise<Bluepri
 }
 
 export function writeCards(db: IDBDatabase, rows: BlueprintCard[]): Promise<void> {
+  return rows.length ? putMany(db, CARDS, rows) : Promise.resolve()
+}
+
+/** This identity's deleted cards (their tombstones), never another identity's. */
+export async function readTombstones(db: IDBDatabase, owner: string): Promise<CardTombstone[]> {
+  const rows = await request(db.transaction(CARDS, 'readonly').objectStore(CARDS).index(BY_OWNER).getAll(owner)) as unknown[]
+  return rows.filter(isTombstone)
+}
+
+/** Delete cards: each card row replaced by its tombstone, in one transaction. */
+export function writeTombstones(db: IDBDatabase, rows: CardTombstone[]): Promise<void> {
   return rows.length ? putMany(db, CARDS, rows) : Promise.resolve()
 }
 

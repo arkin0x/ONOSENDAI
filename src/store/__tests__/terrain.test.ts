@@ -31,8 +31,7 @@ import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
 import { useTutorial } from '../useTutorial'
 import { OUT_OF_REACH, airRefusal, setTerrainSession, syncTerrain, terrainSession, useTerrain } from '../useTerrain'
-import { switchMode, currentPadMode, enterTerrainMode, leaveTerrain, pressSecond, backOf, watchLastRing } from '../padMode'
-import { DEFAULT_MODES, modeRoles, resetModes, updateModes, useModes, type ModeId, type ModeSettings } from '../modeOrder'
+import { switchMode, currentPadMode, enterTerrainMode, leaveTerrain} from '../padMode'
 import { chunkKey, chunkOf, CELLS } from '../../lib/terrain/coords'
 import { COMPILER_ID, FOLD_AT, openTerrainDb, readKept, withCompiler } from '../../lib/terrain/terrainDb'
 import { applyLayer } from '../../lib/terrain/layer'
@@ -252,6 +251,24 @@ describe('mining and placing', () => {
     expect(T().hint).toBe(2)
   })
 
+  it('PLACE with the Compiler in hand places the first block you carry and chooses its slot; with none, says so', async () => {
+    await openSurveyed()
+    const s = terrainSession!
+    const [x, y, z] = solidCells(4000).find(([cx, cy, cz]) => cy > 0 && s.world.blockCs(cx, cy - 1, cz) !== EMPTY && !(cx === 16 && cy === 16 && cz === 16))!
+    useTerrain.setState({ inventory: { ...withCompiler(T().inventory, 'made'), slot: 0 }, message: null })
+    expect(T().place({ cell: [x, y - 1, z], normal: [0, 1, 0], distance: 1 })).toBe(false)
+    expect(T().message).toBe('Nothing to place: mine a block.')
+    const id = s.world.blockCs(x, y, z)
+    expect(T().mine(hitAt(x, y, z))).toBe(true)
+    T().selectSlot(0)
+    expect(T().inventory.hotbar[0]).toBe(COMPILER_ID)
+    useTerrain.setState({ message: null })
+    expect(T().place({ cell: [x, y - 1, z], normal: [0, 1, 0], distance: 1 })).toBe(true)
+    expect(s.world.blockCs(x, y, z)).toBe(id)
+    expect(T().inventory.hotbar[T().inventory.slot]).toBe(id)
+    expect(T().message).toBeNull()
+  })
+
   it('Tidewater and Magmaflow mine into the inventory and place back like any block (owner, 2026-11-28)', async () => {
     await openSurveyed()
     const s = terrainSession!
@@ -447,44 +464,3 @@ describe('kept on the device, per identity, by chunk coordinate', () => {
   })
 })
 
-describe('TERRAIN as the second button', () => {
-  // Owner, 2026-11-24: "when I put terrain as the second mode and press it, the main mode button turns to hop even
-  // when it wasnt hop before. it should remain what it was before."
-  for (const start of ['walk', 'view', 'build'] as const) {
-    it(`with the ring on ${start.toUpperCase()}: in and out by the second button, EXIT, T or Esc, back to ${start.toUpperCase()}, the ring's place kept`, async () => {
-      // TERRAIN in the Toggle Mode slot, `start` the Default Mode, the rest of the ring after it.
-      const order: ModeId[] = ['terrain', start, ...DEFAULT_MODES.order.filter((m) => m !== start && m !== 'terrain')]
-      updateModes((): ModeSettings => ({ order, off: [] }))
-      const stop = watchLastRing()
-      try {
-        expect(modeRoles().second).toBe('terrain')
-        switchMode(start)
-        await settle(50)
-        expect(currentPadMode()).toBe(start)
-        useModes.setState({ back: null, lastRing: start })
-        // In by the second button: the way back, and the last ring mode, stay the mode it was pressed from.
-        pressSecond()
-        await settle(50)
-        expect(currentPadMode()).toBe('terrain')
-        expect(backOf('terrain')).toBe(start)
-        expect(useModes.getState().lastRing).toBe(start)
-        // Out by the lit second button.
-        pressSecond()
-        await settle(50)
-        expect(currentPadMode()).toBe(start)
-        // In again, out by EXIT, T or Esc (all leaveTerrain).
-        pressSecond()
-        await settle(50)
-        expect(currentPadMode()).toBe('terrain')
-        leaveTerrain()
-        await settle(50)
-        expect(currentPadMode()).toBe(start)
-        expect(useModes.getState().lastRing).toBe(start)
-      } finally {
-        stop()
-        switchMode('hop')
-        resetModes()
-      }
-    })
-  }
-})

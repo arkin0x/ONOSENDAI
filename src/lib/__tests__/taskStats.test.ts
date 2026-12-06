@@ -66,6 +66,18 @@ describe('labelled tasks', () => {
     expect(got.get('a')!.ms).toBeLessThan(5)
   })
 
+  it('`since`: the time runs from a moment taken before the label was known (a worker\'s answer, copied here when first read)', async () => {
+    const tasks = countTasks()
+    await nextTask()
+    tasks.take()
+    const t0 = performance.now()
+    const busy = Date.now() + 20
+    while (Date.now() < busy) { /* reading the message, before its call is known */ }
+    timeRestOfTask('eventdb:readChain', t0)
+    await nextTask()
+    expect(tasks.take().get('eventdb:readChain')!.max).toBeGreaterThanOrEqual(15)
+  })
+
   it('a yield is told by what yielded', async () => {
     const tasks = countTasks()
     tasks.take()

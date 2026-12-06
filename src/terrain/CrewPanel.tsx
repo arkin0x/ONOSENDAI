@@ -40,6 +40,7 @@ import { targetColor } from '../lib/targets'
 import { COBUILDERS_MAX } from '../lib/terrain/blockLayer'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { ModalClose } from '../hud/ui/ModalClose'
+import { useEscape } from '../hooks/useEscape'
 
 /** Every face in a Crew row, CSS pixels: one size for every row, the picker's too. */
 export const CREW_FACE_PX = 40
@@ -395,6 +396,8 @@ export function CrewLayer(): JSX.Element | null {
   // Whether the press began on the dark itself: a drag from the search box let go over the dark is no tap outside.
   const pressedDark = useRef(false)
   useEffect(() => () => { useCrewLayer.setState({ open: null }) }, [])
+  // An open window over the bag: Esc, from its own search box too, closes it before the bag (hooks/useEscape.ts).
+  useEscape('modal', !!open, closeCrewLayer)
   if (!open) return null
   return (
     // On the click, not the press: closing on the press would hand a phone's click to whatever of the bag is under the finger then.

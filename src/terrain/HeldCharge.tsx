@@ -24,6 +24,7 @@
 
 import { Canvas, useThree } from '@react-three/fiber'
 import { heldDpr } from '../scene/renderBudget'
+import { useCanvasKept } from '../scene/canvasKeep'
 import { useEffect, useRef, useState } from 'react'
 import type { ShardModel } from 'sno-core/shards'
 import { ShardMesh } from '../scene/ShardMesh'
@@ -99,6 +100,8 @@ export function HeldCharge({ shown = true }: { shown?: boolean }): JSX.Element |
   const still = useReducedMotion()
   const shard = useQuarryModel(true)
   const on = shown && left > 0
+  // Its canvas only while it shows, and a while after (scene/canvasKeep.ts): hidden, it held a WebGL context for nothing.
+  const kept = useCanvasKept(on)
   // The armed look is read now, so a charge placed draws it at once (scene/QuarryFx.tsx).
   useEffect(() => { void quarryArmedModel() }, [])
   // A dip each time one is placed (the count goes down): the carried block's dip, its two names taking turns so it
@@ -115,11 +118,13 @@ export function HeldCharge({ shown = true }: { shown?: boolean }): JSX.Element |
       <div className={`terrain-held-charge__dip${dip ? (dip % 2 ? ' is-dip-a' : ' is-dip-b') : ''}`}>
         <div className="terrain-held-charge__sway">
           <div className="terrain-held-charge__view">
+            {kept && (
             <Canvas dpr={heldDpr()} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={{ fov: FOV, near: 0.05, far: 40, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
               <Pacer shown={on} still={still} />
               <ShardLights />
               <Held shard={shard} still={still} />
             </Canvas>
+            )}
           </div>
         </div>
       </div>

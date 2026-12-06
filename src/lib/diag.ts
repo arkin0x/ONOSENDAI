@@ -61,6 +61,7 @@ interface ThreeLike {
   isScene?: boolean
   domElement?: HTMLCanvasElement
   getPixelRatio?: () => number
+  getContext?: () => WebGLRenderingContext
   info?: { memory: { geometries: number; textures: number }; programs: unknown[] | null }
   traverse?: (f: (o: Record<string, unknown>) => void) => void
 }
@@ -93,6 +94,9 @@ export function startDiag(): void {
   const contexts: Array<WeakRef<WebGL2RenderingContext>> = []
   let contextsMade = 0
   let contextsLostEver = 0
+  // A canvas taken off the page and then let go of: R3F's unmount calls three's forceContextLoss, which fires the same
+  // event as a loss to the GPU. Told apart (2026-12-06: two "lost" contexts in a phone's report were held canvases unmounted).
+  let contextsLetGo = 0
   const events = new Ring<unknown[]>(EVENT_ROWS)
   const slow = new Ring<unknown[]>(SLOW_ROWS)
   const note = (...e: unknown[]): void => events.push([Math.round(performance.now() / 1000), ...e])
@@ -104,7 +108,11 @@ export function startDiag(): void {
       ;(this as unknown as { __diagGl?: boolean }).__diagGl = true
       contextsMade++
       contexts.push(new WeakRef(c as WebGL2RenderingContext))
-      this.addEventListener('webglcontextlost', () => { contextsLostEver++; note('ctx-lost', this.width, this.height) })
+      this.addEventListener('webglcontextlost', () => {
+        if (!this.isConnected) { contextsLetGo++; note('ctx-gone', this.width, this.height); return }
+        contextsLostEver++
+        note('ctx-lost', this.width, this.height)
+      })
       note('ctx-new', this.width, this.height)
     }
     return c
@@ -530,9 +538,10 @@ export function startDiag(): void {
       boot: bootTimes(),
       // The test conditions: HUD pieces taken off the page (?nochip=1, ?nosyncwarn=1).
       hud: hudFlags(),
-      contexts: { made: contextsMade, lostEver: contextsLostEver },
+      contexts: { made: contextsMade, lostEver: contextsLostEver, letGo: contextsLetGo },
       workers: { made: workers.made, ended: workers.ended },
-      renderers: alive(renderers).map((r) => ({ w: r.domElement?.width, h: r.domElement?.height, pr: r.getPixelRatio?.(), geoms: r.info?.memory.geometries, textures: r.info?.memory.textures, programs: r.info?.programs?.length ?? 0 })),
+      // `gone`: its context lost or let go of (a renderer unmounted and not yet collected), so not one the page draws with.
+      renderers: alive(renderers).map((r) => ({ w: r.domElement?.width, h: r.domElement?.height, pr: r.getPixelRatio?.(), geoms: r.info?.memory.geometries, textures: r.info?.memory.textures, programs: r.info?.programs?.length ?? 0, gone: r.getContext?.()?.isContextLost?.() ?? false })),
       largest: ledger.largest(ctxs, isLost),
       storage: { ...storage, localStorageKeys: lsKeys, localStorageChars: lsBytes, localStorageTop: largestKeys(lsSizes) },
       peak,

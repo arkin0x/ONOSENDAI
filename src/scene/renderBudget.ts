@@ -83,11 +83,31 @@ export function touchStartDpr(device: number): number {
 }
 
 /**
- * The held Compiler's and Quarry Charge's canvases (terrain/HeldCompiler.tsx, HeldCharge.tsx): a touch screen's at
- * no more than the view's most. The Compiler's reaches past every edge of the screen, so at a ratio of 2 it was a
- * second canvas larger than the view itself (801 by 1497 on the owner's phone), composited over it every frame.
+ * The held Compiler's, Quarry Charge's and shard's canvases (terrain/HeldCompiler.tsx, HeldCharge.tsx,
+ * HeldShard.tsx): a touch screen's at a ratio of 1. The Compiler's reaches past every edge of the screen, so at a
+ * ratio of 2 it was a second canvas larger than the view itself (801 by 1497 on the owner's phone), composited over it
+ * every frame; at 1.5 it was still 601 by 1123, more pixels than the view's own 460 by 896 (?diag=1, 2026-12-06).
  */
-export function heldDpr(touch: boolean = touchScreen()): [number, number] {
+export function heldDpr(touch: boolean = touchScreen()): number | [number, number] {
+  return touch ? TOUCH_MIN_DPR : [1, 2]
+}
+
+/**
+ * The working previews, asked for by name at their own canvas: the forge's item model (scene/ItemModelPreview.tsx)
+ * and the workshop's eye (workshop/EyePreview.tsx). A touch screen's at a ratio of 1, a desktop's 1 to 2 as ever.
+ * Never a card's turning shard (scene/ShardSpin.tsx, through CardSpin): bloom cards, chests, prizes and key items
+ * are showcase art, and keep the ratio they had.
+ */
+export function previewDpr(touch: boolean = touchScreen()): number | [number, number] {
+  return touch ? TOUCH_MIN_DPR : [1, 2]
+}
+
+/**
+ * The compass (scene/Compass3D.tsx), a HUD plate on screen the whole time: a touch screen's at no more than the
+ * view's most, 1.5, not its own 2 or more. It drew 256 by 256 at the phone's ratio of 2 for a 128 px plate
+ * (?diag=1, 2026-12-06); at 1.5, 192 by 192.
+ */
+export function compassDpr(touch: boolean = touchScreen()): number | [number, number] {
   return touch ? [TOUCH_MIN_DPR, TOUCH_MAX_DPR] : [1, 2]
 }
 

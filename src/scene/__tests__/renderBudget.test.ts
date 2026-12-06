@@ -29,10 +29,10 @@ describe('the touch screen budget', () => {
     expect(touchStartDpr(0)).toBe(1)
   })
 
-  it('leaves a desktop at 1 to 2, and gives the held tools a touch screen\'s range', () => {
+  it('leaves a desktop at 1 to 2, and draws the held tools on a touch screen at 1 (2026-12-06)', () => {
     expect(viewDpr(false)).toEqual([1, 2])
     expect(heldDpr(false)).toEqual([1, 2])
-    expect(heldDpr(true)).toEqual([TOUCH_MIN_DPR, TOUCH_MAX_DPR])
+    expect(heldDpr(true)).toBe(TOUCH_MIN_DPR)
   })
 
   it('cuts the owner\'s phone view buffer from 63 MB to 21 MB (737 by 1433 at 4 samples, then 552 by 1076 at 2)', () => {

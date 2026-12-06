@@ -35,11 +35,14 @@ import { useWorkshop } from '../store/useWorkshop'
 import { DIAG_FOUND_KEY, DIAG_LAST_KEY, diagForget } from './diagGate'
 import { bootTimes } from './bootMarks'
 import { hudFlags } from './hudFlags'
+import { DRAW_KIND_COLUMNS, countNextRender, type RendererLike } from './drawKinds'
 import { DIAG_COLUMNS, GlLedger, LOAF_COLUMNS, LOAF_SCRIPT_COLUMNS, LoafLedger, Ring, TASK_COLUMNS, TASK_LABEL_COLUMNS, VERIFY_COLUMNS, taskRow, VERIFY_KIND_COLUMNS, type LoafFrame, frameVerb, rxVerb, scriptFile, verifyRow, framePercentiles, heapReading, invokerLabel, largestKeys, safeDescription, safeLabel, toRow, uploadedBytes, type DiagRow } from './diagCore'
 
 /** Seconds between samples, and how long each ring reaches back. */
 const SAMPLE_MS = 5_000
 const COARSE_MS = 60_000
+/** How often one render of the scene is counted by kind (lib/drawKinds.ts). */
+const DRAW_KINDS_EVERY_S = 10
 const FINE_ROWS = 360
 const COARSE_ROWS = 720
 /** Long frames kept with what ran in them. */
@@ -294,6 +297,10 @@ export function startDiag(): void {
   // What ran after each IndexedDB answer, each yielded task and each relay frame, by database and store, by what yielded, or by the shape of the subscription answered (lib/taskStats.ts).
   const tasks = countTasks()
   const task = new Ring<unknown[]>(LOAF_ROWS)
+  // What one render of the scene drew, by kind, every DRAW_KINDS_EVERY_S (lib/drawKinds.ts).
+  const drawKinds = new Ring<unknown[]>(LOAF_ROWS)
+  let lastKinds = -Infinity
+  let stopKinds: (() => void) | null = null
   // Where each WALK step's time went on its way to the chain, by stage (lib/walkLaneStats.ts): counted only while the capture runs.
   const lanes = countLanes()
   const lane = new Ring<unknown[]>(LOAF_ROWS)
@@ -414,6 +421,13 @@ export function startDiag(): void {
     if (renderer?.info) {
       row.riGeoms = renderer.info.memory.geometries; row.riTextures = renderer.info.memory.textures
       row.riPrograms = renderer.info.programs?.length ?? 0
+    }
+    // One render of the scene now and then, by what drew (lib/drawKinds.ts): the row is pushed when that render comes.
+    if (scene && renderer && !hidden && (row.t as number) - lastKinds >= DRAW_KINDS_EVERY_S) {
+      lastKinds = row.t as number
+      const at = row.t
+      stopKinds?.()
+      stopKinds = countNextRender(renderer as unknown as RendererLike, scene, (kinds) => { stopKinds = null; drawKinds.push([at, kinds]) })
     }
     if (scene) {
       let objects = 0, meshes = 0, visible = 0, faces = 0, points = 0, lines = 0, instanced = 0, geoms = 0, verts = 0
@@ -565,6 +579,9 @@ export function startDiag(): void {
       taskColumns: TASK_COLUMNS,
       taskLabelColumns: TASK_LABEL_COLUMNS,
       task: task.all(),
+      // What one render of the scene drew, by the object's nearest name (or the scene's child it hangs under), kind, geometry and material, the most first.
+      drawKindColumns: DRAW_KIND_COLUMNS,
+      drawKinds: drawKinds.all(),
       // WALK's steps by stage, per window, the same row shape as `task` (lib/walkLaneStats.ts names the stages).
       walk: lane.all(),
       // Others' TERRAIN layers kept on the device, per window, the same row shape as `task` (lib/terrain/chunkCacheStats.ts names the rows).

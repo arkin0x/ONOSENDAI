@@ -104,8 +104,14 @@ export function hxLabel(height: number): string {
   return `h${height}`
 }
 
-/** No label within this angle of the line of sight (radians, about 12.6 degrees): never near the reticle, straight on or at a slant. */
-export const LABEL_CLEAR_ANGLE = 0.22
+/**
+ * No label within LABEL_CLEAR_ANGLE of the line of sight (radians, about 11.5
+ * degrees), never near the reticle, straight on or at a slant; a label fades
+ * in as a whole from there to fully shown at LABEL_FADE_TO (about 14.9
+ * degrees), so one at the edge eases in and out rather than blinking.
+ */
+export const LABEL_CLEAR_ANGLE = 0.2
+export const LABEL_FADE_TO = 0.26
 
 /** A point in the wall's frame. */
 export type V3 = readonly [number, number, number]
@@ -128,19 +134,36 @@ export function aimOnPlane(eye: V3, look: V3, axis: number, plane: number, ua: n
 }
 
 /**
- * Whether a label (its box centred at `centre` in the plane's (u, v), `box`
- * across and up) stands clear of the reticle: the box's point nearest the aim
- * point (aimOnPlane) is more than LABEL_CLEAR_ANGLE off the line of sight.
- * The shader decides each label this way, for the whole label at once
- * (scene/HxWall.tsx FRAGMENT), so a label is shown whole or not at all.
+ * The angle (radians) between the line of sight and a label's point nearest
+ * it: of the box's point nearest the aim point (aimOnPlane), its four corners,
+ * four edge middles and middle, the one nearest by angle. The shader works
+ * the same for each label (scene/HxWall.tsx FRAGMENT) and fades the label as
+ * a whole by it (labelFade), so a label is never cut and never near the
+ * reticle, even seen nearly edge on.
  */
-export function labelOffReticle(eye: V3, look: V3, axis: number, plane: number, ua: number, va: number, centre: readonly [number, number], box: readonly [number, number], aim: readonly [number, number], clearAngle = LABEL_CLEAR_ANGLE): boolean {
-  const qu = Math.min(Math.max(aim[0], centre[0] - box[0] / 2), centre[0] + box[0] / 2)
-  const qv = Math.min(Math.max(aim[1], centre[1] - box[1] / 2), centre[1] + box[1] / 2)
-  const q = [0, 0, 0]
-  q[axis] = plane; q[ua] = qu; q[va] = qv
-  const dx = q[0] - eye[0], dy = q[1] - eye[1], dz = q[2] - eye[2]
-  const len = Math.hypot(dx, dy, dz), ll = Math.hypot(look[0], look[1], look[2])
-  if (len < 1e-9 || ll < 1e-9) return false
-  return (dx * look[0] + dy * look[1] + dz * look[2]) / (len * ll) < Math.cos(clearAngle)
+export function labelAngle(eye: V3, look: V3, axis: number, plane: number, ua: number, va: number, centre: readonly [number, number], box: readonly [number, number], aim: readonly [number, number]): number {
+  const ll = Math.hypot(look[0], look[1], look[2])
+  if (ll < 1e-9) return 0
+  let best = -1
+  const at = (pu: number, pv: number): void => {
+    const q = [0, 0, 0]
+    q[axis] = plane; q[ua] = pu; q[va] = pv
+    const dx = q[0] - eye[0], dy = q[1] - eye[1], dz = q[2] - eye[2]
+    const len = Math.hypot(dx, dy, dz)
+    best = Math.max(best, len < 1e-9 ? 1 : (dx * look[0] + dy * look[1] + dz * look[2]) / (len * ll))
+  }
+  at(Math.min(Math.max(aim[0], centre[0] - box[0] / 2), centre[0] + box[0] / 2), Math.min(Math.max(aim[1], centre[1] - box[1] / 2), centre[1] + box[1] / 2))
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) at(centre[0] + (i * box[0]) / 2, centre[1] + (j * box[1]) / 2)
+  return Math.acos(Math.min(1, Math.max(-1, best)))
+}
+
+/** How much of a label shows for its angle (labelAngle): nothing inside LABEL_CLEAR_ANGLE, all past LABEL_FADE_TO, smooth between (GLSL smoothstep). */
+export function labelFade(angle: number): number {
+  const t = Math.min(1, Math.max(0, (angle - LABEL_CLEAR_ANGLE) / (LABEL_FADE_TO - LABEL_CLEAR_ANGLE)))
+  return t * t * (3 - 2 * t)
+}
+
+/** Whether a label stands clear of the reticle at all: any of it shows (labelFade above 0). */
+export function labelOffReticle(eye: V3, look: V3, axis: number, plane: number, ua: number, va: number, centre: readonly [number, number], box: readonly [number, number], aim: readonly [number, number]): boolean {
+  return labelFade(labelAngle(eye, look, axis, plane, ua, va, centre, box, aim)) > 0
 }

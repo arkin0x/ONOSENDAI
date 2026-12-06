@@ -21,7 +21,7 @@ import { Quaternion, Vector3 as V3c } from 'three'
 import type { BufferGeometry, Color, Mesh, ShaderMaterial, Vector3 } from 'three'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import { HxWall } from '../HxWall'
-import { HX_FAR, HX_MIN, HX_NEAR, LABEL_CLEAR_ANGLE, aimOnPlane, hxColour, hxLabel, hxStrength, labelOffReticle, lineHeight, makeHxFaces, nearHxFaces } from '../../lib/hxWall'
+import { HX_FAR, HX_MIN, HX_NEAR, LABEL_CLEAR_ANGLE, LABEL_FADE_TO, aimOnPlane, labelAngle, labelFade, hxColour, hxLabel, hxStrength, labelOffReticle, lineHeight, makeHxFaces, nearHxFaces } from '../../lib/hxWall'
 import { LABEL_BOX } from '../HxWall'
 import { boundaryColor, latticeShade } from '../../lib/palette'
 import { DEFAULT_LAYERS, loadLayers, useLayers } from '../../store/useLayers'
@@ -121,6 +121,39 @@ describe('no label near the reticle', () => {
     // Every label whose box comes within the clear angle is hidden; one far along the wall is shown.
     expect(shown(look, [aim[0] + box[0] / 2 + 8, aim[1]])).toBe(true)
     expect(LABEL_CLEAR_ANGLE).toBeGreaterThan(0.17)
+  })
+
+  it('a label at the edge eases in and out as a whole: nothing inside the clear angle, all past the fade, smooth between', () => {
+    expect(labelFade(0)).toBe(0)
+    expect(labelFade(LABEL_CLEAR_ANGLE)).toBe(0)
+    expect(labelFade(LABEL_FADE_TO)).toBe(1)
+    const mid = labelFade((LABEL_CLEAR_ANGLE + LABEL_FADE_TO) / 2)
+    expect(mid).toBeGreaterThan(0.3)
+    expect(mid).toBeLessThan(0.7)
+    // A tiny wobble of the look at the edge moves the label's alpha a tiny amount, never from 0 to 1.
+    const a = labelFade(0.23), b = labelFade(0.2305)
+    expect(Math.abs(a - b)).toBeLessThan(0.05)
+  })
+
+  it('nearly edge on and close to the wall, no part of a label comes near the reticle', () => {
+    // The eye 1.5 gibsons from the wall, looking along it at 8 degrees.
+    const near = [4.5, 0, 0] as const
+    const look = [Math.sin(0.14), 0, Math.cos(0.14)] as const
+    const aim = aimOnPlane(near, look, 0, 6, 2, 1, [0, 0])
+    for (let cu = -20; cu <= 40; cu += 0.5) {
+      for (const cv of [-2.6, 0, 2.6]) {
+        const ang = labelAngle(near, look, 0, 6, 2, 1, [cu, cv], box, aim)
+        if (labelFade(ang) > 0) {
+          // Every sampled point of a shown label is clear of the line of sight.
+          for (let k = -10; k <= 10; k++) {
+            const pu = cu + (k / 20) * box[0]
+            const d = [6 - near[0], cv - near[1], pu - near[2]]
+            const cos = (d[0] * look[0] + d[1] * look[1] + d[2] * look[2]) / Math.hypot(d[0], d[1], d[2])
+            expect(Math.acos(Math.min(1, cos))).toBeGreaterThan(LABEL_CLEAR_ANGLE - 0.02)
+          }
+        }
+      }
+    }
   })
 })
 

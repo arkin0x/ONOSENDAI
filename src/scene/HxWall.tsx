@@ -17,9 +17,10 @@
  * Krypton, lib/font.ts) with the HUD's letter spacing, in the wall's own hue
  * at full brightness with a soft glow of the same hue. It repeats in a
  * staggered grid on the wall so one reads near or far, and never near the
- * reticle: a label is shown whole or not at all, and not when any of it is
- * within LABEL_CLEAR_ANGLE of the line of sight (lib/hxWall.ts
- * labelOffReticle), straight on or at a slant, nor on the patch's middle.
+ * reticle: each label fades as a whole, from nothing when any of it is within
+ * LABEL_CLEAR_ANGLE of the line of sight to full past LABEL_FADE_TO
+ * (lib/hxWall.ts labelAngle), straight on or at a slant, and none sits on
+ * the patch's middle.
  * The words turn to read left to right and upright from whichever side you
  * look, decided for each wall (with a little hysteresis), never per pixel.
  *
@@ -43,7 +44,7 @@ import { useReducedMotion } from '../hooks/useReducedMotion'
 import { WORLD_FONT } from '../lib/font'
 import { ADD_NO_BLOOM, FACE_AXES, wallGeometry } from './ChunkWall'
 import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
-import { HX_PATCH_RADIUS, HX_PATCH_SOFT_FROM, LABEL_CLEAR_ANGLE, aimOnPlane, hxColour, makeHxFaces, nearHxFaces } from '../lib/hxWall'
+import { HX_PATCH_RADIUS, HX_PATCH_SOFT_FROM, LABEL_CLEAR_ANGLE, LABEL_FADE_TO, aimOnPlane, hxColour, makeHxFaces, nearHxFaces } from '../lib/hxWall'
 import type { Position, ViewAxes } from '../lib/space'
 
 /** The patch's fill and grid at full strength: stronger than the chunk wall's (0.05, 0.5), so a deep blue or violet reads over the scene's blue. */
@@ -72,6 +73,9 @@ export const LABEL_CLEAR = 1.8
 const GLOW_PX = 9
 /** The in-world typeface's family, as styles.css names it for WORLD_FONT. */
 const WORLD_FAMILY = 'Monaspace Krypton'
+/** The stand-in when the typeface cannot be had (styles.css --mono), and how long to wait for the typeface before using it, ms. */
+const FALLBACK_FAMILY = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace'
+export const FONT_WAIT_MS = 3000
 /** Which way a wall's words read turns over only past this much (the dot of its axis with the screen's): no flicker seen edge on. */
 const FLIP_HYSTERESIS = 0.08
 /** How quickly the patch follows a step, seconds, and the jump that is a cut, not a step (ChunkWall's). */
@@ -136,7 +140,8 @@ const FRAGMENT = /* glsl */ `
   uniform float uClear;
   uniform vec3 uEye;
   uniform vec3 uLook;
-  uniform float uClearCos;
+  uniform float uFadeFrom;
+  uniform float uFadeTo;
   uniform sampler2D uGlyphs;
   varying vec3 vPos;
   varying vec3 vU;
@@ -161,12 +166,20 @@ const FRAGMENT = /* glsl */ `
     t.y = mix(t.y, 1.0 - t.y, vFlip.y);
     float inside = step(0.0, t.x) * step(t.x, 1.0) * step(0.0, t.y) * step(t.y, 1.0);
     // Not on the patch's middle (vGrid - vLocal), straight ahead as you face the wall.
-    inside *= step(uClear, length(centre - (vGrid - vLocal))) * uLabel;
-    // Never near the reticle: the box's point nearest where you look (vAim) is more than the clear angle off the line
-    // of sight (lib/hxWall.ts labelOffReticle). The same point for every pixel of a label: shown whole or not at all.
+    inside *= smoothstep(uClear - 0.3, uClear + 0.3, length(centre - (vGrid - vLocal))) * uLabel;
+    // Never near the reticle: the label's point nearest the line of sight, by angle (lib/hxWall.ts labelAngle: the
+    // box's point nearest where you look, its corners, edge middles and middle), fades the whole label from nothing
+    // inside uFadeFrom to full past uFadeTo. The same for every pixel of a label, so it eases in and out whole.
+    vec3 base = vPos - vU * vGrid.x - vV * vGrid.y - uEye;
     vec2 q = clamp(vAim, centre - 0.5 * uBox, centre + 0.5 * uBox);
-    vec3 toQ = vPos + vU * (q.x - vGrid.x) + vV * (q.y - vGrid.y) - uEye;
-    inside *= step(dot(normalize(toQ), uLook), uClearCos);
+    float best = dot(normalize(base + vU * q.x + vV * q.y), uLook);
+    for (int i = 0; i < 3; i++) {
+      for (int j = 0; j < 3; j++) {
+        vec2 c = centre + (vec2(float(i), float(j)) - 1.0) * 0.5 * uBox;
+        best = max(best, dot(normalize(base + vU * c.x + vV * c.y), uLook));
+      }
+    }
+    inside *= smoothstep(uFadeFrom, uFadeTo, acos(clamp(best, -1.0, 1.0)));
     // h, the height's two digits, a space, BOUNDARY.
     float slot = clamp(floor(t.x * ${LABEL_CHARS}.0), 0.0, ${LABEL_CHARS - 1}.0);
     float tens = floor(vHeight / 10.0 + 0.001);
@@ -204,7 +217,8 @@ export function glyphsDrawn(): boolean { return glyphsReady }
  * Monaspace Krypton, the one every scene label is drawn in), one texture for
  * every wall: the strokes in red, a soft glow round them in green, on black,
  * so the shader tints both with the wall's colour. Made at once and drawn as
- * soon as the typeface has loaded (the labels stay hidden until then); null
+ * soon as the typeface has loaded (in a monospace stand-in if it fails or is
+ * slow, redrawn once when it comes); null
  * where there is no canvas.
  */
 let glyphMap: Texture | null | undefined
@@ -223,8 +237,13 @@ export function glyphTexture(): Texture | null {
     tex.minFilter = LinearMipmapLinearFilter
     tex.magFilter = LinearFilter
     glyphMap = tex
-    const draw = (): void => {
-      const font = `400 ${GLYPH_PX}px "${WORLD_FAMILY}"`
+    // Drawn in the in-world typeface once it has loaded; in a monospace stand-in if it fails or is not in within
+    // FONT_WAIT_MS (offline, blocked), so the labels never stay hidden, and again once if the typeface comes later.
+    let drawnReal = false
+    const draw = (real: boolean): void => {
+      if (drawnReal) return
+      drawnReal = real
+      const font = real ? `400 ${GLYPH_PX}px "${WORLD_FAMILY}"` : `400 ${GLYPH_PX}px ${FALLBACK_FAMILY}`
       g.globalCompositeOperation = 'source-over'
       g.shadowBlur = 0
       g.fillStyle = '#000'
@@ -247,15 +266,17 @@ export function glyphTexture(): Texture | null {
     }
     const fonts = (document as Document & { fonts?: FontFaceSet }).fonts
     const face = `400 ${GLYPH_PX}px "${WORLD_FAMILY}"`
-    if (!fonts) draw()
-    else if (fonts.check(face)) draw()
+    if (!fonts) draw(false)
+    else if (fonts.check(face) && [...fonts].some((f) => f.family.replace(/["']/g, '') === WORLD_FAMILY && f.status === 'loaded')) draw(true)
     else {
+      const stand = (): void => { if (!glyphsReady) draw(false) }
+      const timer = setTimeout(stand, FONT_WAIT_MS)
       // styles.css's @font-face for the family, or the file itself when the sheet has none (lib/font.ts).
       fonts.load(face).then((got) => {
-        if (got.length) return draw()
+        if (got.length) return draw(true)
         const ff = new FontFace(WORLD_FAMILY, `url(${WORLD_FONT})`)
-        return ff.load().then((f) => { fonts.add(f); draw() })
-      }).catch(() => { /* the typeface failed: no labels rather than a stand-in font */ })
+        return ff.load().then((f) => { fonts.add(f); draw(true) })
+      }).then(() => clearTimeout(timer), () => { clearTimeout(timer); stand() })
     }
   } catch { glyphMap = null }
   return glyphMap
@@ -287,7 +308,8 @@ export function makeHxMaterial(): ShaderMaterial {
       uFlip: { value: [new Vector2(), new Vector2(), new Vector2()] },
       uEye: { value: new Vector3() },
       uLook: { value: new Vector3(0, 0, -1) },
-      uClearCos: { value: Math.cos(LABEL_CLEAR_ANGLE) },
+      uFadeFrom: { value: LABEL_CLEAR_ANGLE },
+      uFadeTo: { value: LABEL_FADE_TO },
       uGlyphs: { value: glyphs },
     },
     vertexShader: VERTEX,

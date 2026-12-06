@@ -53,7 +53,7 @@ import { snapOffered, wrapSpin } from '../lib/pose'
 import { create } from 'zustand'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
 import { publishMany as relayPublishMany, query, queryChecked, queryEach, relaySet } from '../lib/relay'
-import { forgetRegionAsks } from '../lib/regionAsks'
+import { forgetRegionAsks, freshRescan, noteRescan } from '../lib/regionAsks'
 import { forgetReference, resolveReference } from '../lib/references'
 import { unbagRemembered } from '../lib/foundCache'
 import { bagAddressOf, bagsToOpen, retractedAt, staleFinds } from '../lib/bagVersions'
@@ -2143,7 +2143,13 @@ interface ShardsState {
    * canonical relay refused or was not heard from, and no other relay's bag
    * opened anything).
    */
-  rescan: (lookupId: string, keyHex: string) => Promise<number>
+  /**
+   * `reuseFresh`: for the asks a hop makes on its own (the region it crossed, the LOOT profile's destination cubes),
+   * a question about the same region still running, or answered whole by every relay in the last few minutes, is
+   * reused instead of asked again, resolving to 0 for the latter (lib/regionAsks.ts RESCAN_FRESH_MS). Anything a
+   * person asks for asks the relays every time.
+   */
+  rescan: (lookupId: string, keyHex: string, opts?: { reuseFresh?: boolean }) => Promise<number>
   selectSecret: (eventId: string | null) => void
   /** File what a scan opened. A find this identity wrote joins `mine` as well, whichever device placed it. */
   /**
@@ -2788,6 +2794,52 @@ let editingPending = false
 
 export const useShards = create<ShardsState>((set, get) => {
   const cyber = () => useCyberspace.getState()
+
+  /** One region asked now, its bags opened and filed (rescan): how many items it opened (-1: the relays could not be read), and whether every relay answered. */
+  async function rescanNow(lookupId: string, keyHex: string): Promise<{ found: number; whole: boolean }> {
+    set({ scanning: true })
+    try {
+      // The canonical relay refused (no AUTH) or was not heard from: that is
+      // not "nothing there". What another relay sent is opened, as before;
+      // with nothing opened it reads FAILED, not NONE, and nothing is dropped.
+      const asked = await queryChecked({ kinds: [HIDDEN_KIND], '#d': [lookupId] })
+      // Newer than any question a discovery scan shares about this region: one sharing an older answer would
+      // open the bag as it was and file it again over what is filed below (lib/regionAsks.ts).
+      forgetRegionAsks([lookupId])
+      if (asked.trouble && asked.events.length === 0) return { found: -1, whole: false }
+      // One version per bag, the newest, none its author deleted (lib/bagVersions.ts).
+      const { bags: events, deletions } = await bagsToOpen(asked.events, query, get().ownDoorAddresses([lookupId]))
+      // The region's height, so a bag without `H` reads at its true size: a
+      // held cube's height, or your own deployment's. A box key (one height
+      // per axis) is not a cube and says nothing here; `H` then decides.
+      const held = useSecrets.getState().keys[lookupId]
+      const cube = held && (!held.heights || (held.heights.x === held.heights.y && held.heights.y === held.heights.z)) ? held.height : undefined
+      const height = cube ?? get().mine.find((d) => d.lookupId === lookupId)?.height
+      const found: Hidden[] = []
+      // A bag that does not open with this key is not current: what an older
+      // version of it gave stays, and the rest still open (lib/hidden.ts BagUnreadable).
+      const read: NostrEvent[] = []
+      for (const ev of events) {
+        try { found.push(...await unbagRemembered(ev, hexToBytes(keyHex), resolveReference, undefined, height)) } catch { continue }
+        read.push(ev)
+      }
+      // What this scan opened for the first time gets the ceremony: the
+      // decode in the scene and the chip that says how many.
+      const fresh = get().freshOf(found)
+      // What is gone from the bag is known only from the canonical relay's answer.
+      if (!asked.trouble) get().dropStale(read, deletions, found)
+      if (found.length > 0) get().addDiscovered(found)
+      get().honorRetractions([lookupId], events, deletions)
+      if (fresh.length > 0) useCeremony.getState().mark(fresh)
+      // Whole: no relay refused or went unheard, so a hop may take this as the region's answer for a while.
+      return { found: asked.trouble && found.length === 0 ? -1 : found.length, whole: !asked.trouble && asked.whole === true }
+    } catch {
+      return { found: -1, whole: false }
+    } finally {
+      set({ scanning: false })
+    }
+  }
+
 
   /**
    * Take down an object hidden by reference (NIP-09), once no bag names it. The same deletion RETRACT sends for a public object (lib/published.ts).
@@ -6278,47 +6330,14 @@ export const useShards = create<ShardsState>((set, get) => {
      * stand in; this asks about a region you hold the key to but are nowhere
      * near, which is what the Secrets list is for.
      */
-    rescan: async (lookupId, keyHex) => {
-      set({ scanning: true })
-      try {
-        // The canonical relay refused (no AUTH) or was not heard from: that is
-        // not "nothing there". What another relay sent is opened, as before;
-        // with nothing opened it reads FAILED, not NONE, and nothing is dropped.
-        const asked = await queryChecked({ kinds: [HIDDEN_KIND], '#d': [lookupId] })
-        // Newer than any question a discovery scan shares about this region: one sharing an older answer would
-        // open the bag as it was and file it again over what is filed below (lib/regionAsks.ts).
-        forgetRegionAsks([lookupId])
-        if (asked.trouble && asked.events.length === 0) return -1
-        // One version per bag, the newest, none its author deleted (lib/bagVersions.ts).
-        const { bags: events, deletions } = await bagsToOpen(asked.events, query, get().ownDoorAddresses([lookupId]))
-        // The region's height, so a bag without `H` reads at its true size: a
-        // held cube's height, or your own deployment's. A box key (one height
-        // per axis) is not a cube and says nothing here; `H` then decides.
-        const held = useSecrets.getState().keys[lookupId]
-        const cube = held && (!held.heights || (held.heights.x === held.heights.y && held.heights.y === held.heights.z)) ? held.height : undefined
-        const height = cube ?? get().mine.find((d) => d.lookupId === lookupId)?.height
-        const found: Hidden[] = []
-        // A bag that does not open with this key is not current: what an older
-        // version of it gave stays, and the rest still open (lib/hidden.ts BagUnreadable).
-        const read: NostrEvent[] = []
-        for (const ev of events) {
-          try { found.push(...await unbagRemembered(ev, hexToBytes(keyHex), resolveReference, undefined, height)) } catch { continue }
-          read.push(ev)
-        }
-        // What this scan opened for the first time gets the ceremony: the
-        // decode in the scene and the chip that says how many.
-        const fresh = get().freshOf(found)
-        // What is gone from the bag is known only from the canonical relay's answer.
-        if (!asked.trouble) get().dropStale(read, deletions, found)
-        if (found.length > 0) get().addDiscovered(found)
-        get().honorRetractions([lookupId], events, deletions)
-        if (fresh.length > 0) useCeremony.getState().mark(fresh)
-        return asked.trouble && found.length === 0 ? -1 : found.length
-      } catch {
-        return -1
-      } finally {
-        set({ scanning: false })
+    rescan: (lookupId, keyHex, opts) => {
+      // Per identity and set of relays: another of either has asked nothing yet (lib/regionAsks.ts).
+      const scope = `${cyber().identity?.pubkey ?? ''}|${relaySet().join(',')}`
+      if (opts?.reuseFresh) {
+        const fresh = freshRescan(scope, lookupId, keyHex, Date.now())
+        if (fresh) return fresh
       }
+      return noteRescan(scope, lookupId, keyHex, rescanNow(lookupId, keyHex))
     },
 
     ownDoorAddresses: (lookupIds) => {

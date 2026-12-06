@@ -38,7 +38,7 @@ export function sharedAsksFor(relays: string): Map<string, SharedAsk> {
 
 /** Let go of the shared questions about these regions, or of all of them: the next scan asks the relays again. */
 export function forgetRegionAsks(lookupIds?: Iterable<string>): void {
-  if (!lookupIds) { shared.clear(); return }
+  if (!lookupIds) { shared.clear(); forgetRescans(); return }
   for (const id of lookupIds) shared.delete(id)
 }
 
@@ -82,4 +82,68 @@ export function askShared(map: Map<string, SharedAsk>, regions: readonly string[
     asks.add(q)
   }
   return Promise.all([...asks].map((q) => q.answers)).then((each) => ({ answers: each.flat(), heard: each.every((a) => troubleOf(a) === null), atOf }))
+}
+
+/**
+ * How long a single region asked for by name after a hop (store/useShards.ts rescan with `reuseFresh`) stays answered.
+ * Every landed hop asks about the region it crossed, and with the LOOT profile about each cube at its destination,
+ * one question per key: on the owner's phone at block 101 that was 13 to 61 of them in every 5 s of walking
+ * (`k33330-#d1`, diag of 2026-12-06), mostly the same regions again, since a walk stays among a few small regions
+ * and every destination cube above the scan's height is the same one for step after step.
+ *
+ * Three minutes, three times the discovery scan's ANSWER_FRESH_MS. A region a hop crossed is asked again only for a
+ * bag someone else hid there since the last answer, and nothing opens such a bag with a held key in between (the
+ * LOOT list's live subscription only lists it). Three minutes bounds that wait well inside a visit, while a walk that
+ * goes to and fro over the same ground (most of a session at a build site) asks about each region about once in
+ * that time instead of at every pass. An answer that was not whole is never reused.
+ */
+export const RESCAN_FRESH_MS = 3 * 60_000
+
+/** A region asked for by name: the question while it runs, then when a whole answer came back. */
+interface Rescan { keyHex: string; running: Promise<number> | null; answeredAt: number }
+const rescans = new Map<string, Rescan>()
+let rescansFor = ''
+
+function rescansOf(scope: string): Map<string, Rescan> {
+  if (scope !== rescansFor) { rescans.clear(); rescansFor = scope }
+  return rescans
+}
+
+/**
+ * A question about this region already running, or answered whole within RESCAN_FRESH_MS, for this identity and
+ * set of relays (`scope`), with the same key: what to give back instead of asking again. Null: ask.
+ */
+export function freshRescan(scope: string, lookupId: string, keyHex: string, now: number): Promise<number> | null {
+  const r = rescansOf(scope).get(lookupId)
+  if (!r || r.keyHex !== keyHex) return null
+  if (r.running) return r.running
+  // Nothing new to say: the region was read whole a moment ago, and what it held was filed then.
+  if (now - r.answeredAt < RESCAN_FRESH_MS) return Promise.resolve(0)
+  rescans.delete(lookupId)
+  return null
+}
+
+/**
+ * A question about this region, asked now: shared while it runs, kept as answered once `whole` says so, and let go
+ * otherwise (a refusal, a relay not heard from, an error), so the next hop asks again.
+ */
+export function noteRescan(scope: string, lookupId: string, keyHex: string, asked: Promise<{ found: number; whole: boolean }>, now: () => number = Date.now): Promise<number> {
+  const map = rescansOf(scope)
+  const entry: Rescan = { keyHex, running: null, answeredAt: 0 }
+  entry.running = asked.then((r) => {
+    if (map.get(lookupId) === entry) {
+      if (r.whole) { entry.running = null; entry.answeredAt = now() } else map.delete(lookupId)
+    }
+    return r.found
+  }, (err: unknown) => {
+    if (map.get(lookupId) === entry) map.delete(lookupId)
+    throw err
+  })
+  map.set(lookupId, entry)
+  return entry.running
+}
+
+/** Let go of every region asked for by name: the next hop asks again (an identity switched, the relays changed, a reset). */
+export function forgetRescans(): void {
+  rescans.clear()
 }

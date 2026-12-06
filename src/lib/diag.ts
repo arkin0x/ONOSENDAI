@@ -441,7 +441,8 @@ export function startDiag(): void {
     if (vr) verify.push(vr)
     const tr = taskRow(row.t as number, tasks.take())
     if (tr) task.push(tr)
-    const lr = taskRow(row.t as number, lanes.take())
+    // Every stage, not the top 8: a step's height, K and the waits around its proof are small beside the times (lib/walkLaneStats.ts).
+    const lr = taskRow(row.t as number, lanes.take(), Infinity)
     if (lr) lane.push(lr)
     // Every row, not the top 8 of taskRow: there are nine, the counts small beside the times.
     const cc = chunkCaches.take()

@@ -363,10 +363,10 @@ export const TASK_LABEL_COLUMNS = ['label', 'n', 'ms', 'maxMs'] as const
 /** Labels kept per window. */
 export const TASK_TOP = 8
 
-/** A window's labelled tasks as a row (TASK_COLUMNS), or null when none ran. */
-export function taskRow(t: number, byLabel: ReadonlyMap<string, { n: number; ms: number; max: number }>): Array<number | Array<Array<string | number>>> | null {
+/** A window's labelled tasks as a row (TASK_COLUMNS), the `keep` slowest (TASK_TOP unless said), or null when none ran. */
+export function taskRow(t: number, byLabel: ReadonlyMap<string, { n: number; ms: number; max: number }>, keep: number = TASK_TOP): Array<number | Array<Array<string | number>>> | null {
   if (byLabel.size === 0) return null
-  const top = [...byLabel.entries()].sort((a, b) => b[1].ms - a[1].ms).slice(0, TASK_TOP)
+  const top = [...byLabel.entries()].sort((a, b) => b[1].ms - a[1].ms).slice(0, keep)
     .map(([label, k]) => [safeLabel(label), k.n, Math.round(k.ms * 10) / 10, Math.round(k.max * 10) / 10])
   return [t, top]
 }

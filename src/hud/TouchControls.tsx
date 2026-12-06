@@ -97,7 +97,7 @@ import { shutNudge, toggleNudge, useNudge } from '../store/nudge'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
 import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle } from '../store/viewToggle'
 import { releaseHopHold, startHopHold, useHopHold } from '../store/hopHold'
-import { busyLabel, hopLinedUp, samePosition, useCyberspace } from '../store/useCyberspace'
+import { busyLabel, hopLinedUp, samePosition, useCyberspace, walkBusyLabel } from '../store/useCyberspace'
 import type { MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
 import { EARTH_SCALE_EXP } from '../lib/hyperspace/interest'
@@ -551,7 +551,10 @@ export function TouchControls(): JSX.Element {
   const modeButton = (m: PadMode, on: boolean): JSX.Element => {
     const wait = building && held
     const next = nextInRing(modes, m)
-    const title = !on ? `Leave ${MODE_WORD[mode]} and go back to ${MODE_WORD[m]}`
+    // A WALK step that takes long to prove (a tall grid line crossed) says how far it has got, as HOP's button does.
+    const stepBusy = m === 'walk' && on && walking ? walkBusyLabel(proof) : null
+    const title = stepBusy !== null ? 'A long step is being proved: the walk goes on when it is done'
+      : !on ? `Leave ${MODE_WORD[mode]} and go back to ${MODE_WORD[m]}`
       : wait ? 'Place or cancel what is lined up first'
       : next === m ? `${MODE_TITLE[m]}. Only this mode takes turns on this button`
       : next === nextInRing(DEFAULT_MODES, m) && DEFAULT_RING_TITLE[m] ? DEFAULT_RING_TITLE[m]
@@ -566,7 +569,7 @@ export function TouchControls(): JSX.Element {
         {...noCallout}
         onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (wait) return; if (on) cycleMode(); else goBack() }}
         {...(on ? {} : modeKey(m))}
-      >{m === roles.start ? <>{say(MODE_WORD[m], plain)}<span className="touchops__sub">(MODES)</span></> : say(MODE_WORD[m], plain)}</button>
+      >{stepBusy !== null ? stepBusy : m === roles.start ? <>{say(MODE_WORD[m], plain)}<span className="touchops__sub">(MODES)</span></> : say(MODE_WORD[m], plain)}</button>
     )
   }
 

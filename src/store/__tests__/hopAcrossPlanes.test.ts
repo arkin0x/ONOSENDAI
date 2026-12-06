@@ -47,7 +47,8 @@ import { currentPadMode, switchMode } from '../padMode'
 import { nextAction, nextActionFor, offerNeed } from '../useOffer'
 import { HOP_HOLD_MS, HOP_REFUSAL_WORDS, hopRefusal, resetHopHold, startHopHold, useHopHold } from '../hopHold'
 import { placeSpawn } from '../fixtures/placeSpawn'
-import { provedHop } from '../fixtures/provedHop'
+import { provedFor } from '../fixtures/provedHop'
+import * as proofCapability from '../../lib/proofCapability'
 import { moveDirection } from '../../lib/moves'
 import { useCalibration } from '../../lib/calibration'
 import { planeOnShow } from '../../hooks/usePlaneToggle'
@@ -106,8 +107,9 @@ describe('HOP HERE with the view on the other plane', () => {
     await fillBar()
     expect(posted).toHaveLength(1)
     expect(posted[0]).toMatchObject({ mode: 'hop', to: aimed, plane: other })
-    // Lined up for the commit, so the landing and HOSAKA read the same plane; VIEW stays, still on that plane.
-    expect(S().plane).toBe(other)
+    // The plane goes with the request; the lined-up plane waits for the landing. VIEW stays, still on that plane.
+    expect(S().pendingPlane).toBe(other)
+    expect(S().plane).toBe(S().headPlane)
     expect(S().anchorPlane).toBe(other)
     expect(currentPadMode()).toBe('view')
   })
@@ -125,12 +127,15 @@ describe('HOP HERE with the view on the other plane', () => {
     const need = offerNeed()
     expect(need?.cursorKey).toBe(`${far.x}:${far.y}:${far.z}:${other}`)
     expect(nextAction()?.cursorKey).toBe(`${far.x}:${far.y}:${far.z}:${other}`)
-    // The route's first step (local, cloud off) is proved in the viewed plane.
+    // The route's first step (local, cloud off) is proved in the viewed plane, which the route carries.
     useCyberspace.setState({ cloudPrefs: { ...S().cloudPrefs, mode: 'off' } })
     await S().commit()
     for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0))
     expect(posted.length).toBeGreaterThan(0)
     expect(posted[0].plane).toBe(other)
+    expect(S().plan).toMatchObject({ plane: other, view: true })
+    expect(S().pendingPlane).toBe(other)
+    expect(S().plane).toBe(S().headPlane)
   })
 
   it('the same X, Y and Z in the other plane is a plane switch, not "move the cursor off your avatar"', async () => {
@@ -157,7 +162,7 @@ describe('HOP HERE with the view on the other plane', () => {
     await fillBar()
     expect(posted).toHaveLength(1)
     const req = posted[0]
-    await S().applyProofMessage({ type: 'done', id: req.id, mode: 'hop', elapsedMs: 1, ...provedHop(S()), terrainK: 8, lca: { x: 1, y: 0, z: 0 }, totalOps: 1, prevEventId: S().prevEventId })
+    await S().applyProofMessage({ type: 'done', id: req.id, mode: 'hop', elapsedMs: 1, ...provedFor(req, S().events), terrainK: 8, lca: { x: 1, y: 0, z: 0 }, totalOps: 1, prevEventId: S().prevEventId })
     expect(S().proof.status).toBe('done')
     expect(S().position).toEqual(aimed)
     expect(S().headPlane).toBe(other)
@@ -184,15 +189,73 @@ describe('HOP HERE with the view on the other plane', () => {
     expect(posted).toEqual([])
   })
 
-  it('a HOSAKA job on its way holds P in VIEW, as at your head: the plane on screen is the plane it lands in', () => {
+  it('P in VIEW waits for a HOSAKA job HOP HERE started from this VIEW, not for one from your head', () => {
     switchMode('view')
     const head = S().headPlane
-    useCyberspace.setState({ cloud: { ...S().cloud, status: 'quoting', quote: {} as never } })
-    S().togglePlane({ quiet: true })
-    expect(S().anchorPlane).toBe(head)
-    useCyberspace.setState({ cloud: { ...S().cloud, status: 'idle', quote: null } })
+    const job = { ...S().cloud, status: 'quoting' as const, quote: {} as never }
+    // A job from your head: its route carries its own plane, so the view turns freely.
+    useCyberspace.setState({ cloud: job, plan: { status: 'funding', awaiting: null, plane: head } as never })
     S().togglePlane({ quiet: true })
     expect(S().anchorPlane).toBe(otherOf(head))
+    S().togglePlane({ quiet: true })
+    expect(S().anchorPlane).toBe(head)
+    // A route started from this VIEW: the plane on screen is the plane it lands in, so P waits.
+    useCyberspace.setState({ plan: { status: 'funding', awaiting: null, plane: head, view: true } as never })
+    S().togglePlane({ quiet: true })
+    expect(S().anchorPlane).toBe(head)
+    useCyberspace.setState({ cloud: { ...S().cloud, status: 'idle', quote: null }, plan: null })
+    S().togglePlane({ quiet: true })
+    expect(S().anchorPlane).toBe(otherOf(head))
+  })
+
+  describe('a refused move from VIEW leaves the lined-up plane as it was (review of #1163)', () => {
+    /** VIEW turned to the other plane, a hop sent; then `refuse` ends it; then P back and MAIN. */
+    async function refusedThenMain(refuse: (req: Posted | undefined) => Promise<void> | void, sent = true): Promise<void> {
+      const head = S().headPlane
+      viewOtherPlane()
+      await S().commit()
+      for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0))
+      expect(posted.length).toBe(sent ? 1 : 0)
+      await refuse(posted[0])
+      // Nothing landed, and nothing was lined up meanwhile.
+      expect(S().headPlane).toBe(head)
+      expect(S().plane).toBe(head)
+      S().togglePlane()
+      expect(S().anchorPlane).toBe(head)
+      S().clearFocus()
+      expect(S().atHead()).toBe(true)
+      expect(S().plane).toBe(head)
+      expect(S().anchorPlane).toBe(head)
+      expect(planeOnShow(S())).toBe(head)
+      // MAIN's next move is in the plane you stand in: nothing cross-plane lined up.
+      useCyberspace.setState({ cursor: { ...S().position, x: S().position.x + 1n } })
+      expect(nextAction()?.cursorKey.endsWith(`:${head}`)).toBe(true)
+    }
+
+    it('the proof fails', async () => {
+      await refusedThenMain(async (req) => {
+        await S().applyProofMessage({ type: 'error', id: req!.id, message: 'boom', elapsedMs: 1 } as never)
+        expect(S().proof.status).not.toBe('computing')
+      })
+    })
+
+    it('the signed hop is refused (its proof does not verify)', async () => {
+      await refusedThenMain(async (req) => {
+        await S().applyProofMessage({ type: 'done', id: req!.id, mode: 'hop', elapsedMs: 1, proofHash: 'dd'.repeat(32), terrainK: 8, lca: { x: 1, y: 0, z: 0 }, totalOps: 1, prevEventId: S().prevEventId })
+        expect(S().events.some((e) => e.tags.some((t) => t[0] === 'proof' && t[1] === 'dd'.repeat(32)))).toBe(false)
+      })
+    })
+
+    it('the move is stopped (X)', async () => {
+      await refusedThenMain(() => { S().cancel() })
+    })
+
+    it('this browser cannot compute the proof (capability refusal)', async () => {
+      const issue = vi.spyOn(proofCapability, 'movementCapabilityIssue').mockReturnValue('This browser cannot compute this proof (BigInt limit): try a nearer cursor, or Chrome.')
+      try {
+        await refusedThenMain(() => { expect(S().proof.status).toBe('infeasible') }, false)
+      } finally { issue.mockRestore() }
+    })
   })
 
   it('history and someone else\'s view still refuse', () => {

@@ -104,6 +104,33 @@ async function run(form) {
       && after.commits.length === 1 && after.commits[0].hopPlane === turned && after.commits[0].cursorKey?.endsWith(`:${turned}`)
     results.push({ tag, ok, head, turned, before, mid, after })
   }
+  // The paid bar (HOSAKA's) for a cross-plane hop: INTO <plane> on the title's row, the same height held and done.
+  {
+    const tag = `${form}-paid-panel`
+    await page.evaluate(async () => {
+      const s = window.__store.getState(); s.clearFocus()
+      window.__store.setState({ cursor: { ...s.position }, plane: s.headPlane, anchorPlane: s.headPlane })
+    })
+    if (phone) await page.locator('.terraindock__btn--view').first().tap()
+    else await page.keyboard.press('v')
+    await page.waitForFunction(() => window.__store.getState().viewing(), null, { timeout: 10_000 })
+    await page.evaluate(async () => {
+      const s = window.__store.getState()
+      window.__store.setState({ cursor: { ...s.position, x: s.position.x + 1n } })
+      window.__store.getState().togglePlane()
+      const hold = await import('/src/store/hopHold.ts')
+      hold.useHopHold.setState({ phase: 'holding', route: 'paid', refusal: null, startedAt: Date.now(), cursorKey: 'probe', message: null, via: 'pointer' })
+    })
+    await sleep(400)
+    // Less SHIFT+ENTER's line, which a keyboard's hold shows until the bar is full (as before this change).
+    const held = await page.evaluate(() => { const p = document.querySelector('.hophold'); const e = document.querySelector('.hophold__enter'); return { h: (p?.getBoundingClientRect().height ?? 0) - (e ? e.getBoundingClientRect().height + 6 : 0), into: document.querySelector('.hophold__into')?.textContent ?? '', title: document.querySelector('.hophold__title')?.getBoundingClientRect().height ?? 0 } })
+    await page.screenshot({ path: path.join(out, `${tag}-holding.png`) })
+    await page.evaluate(async () => { const hold = await import('/src/store/hopHold.ts'); hold.useHopHold.setState({ phase: 'done' }) })
+    await sleep(300)
+    const done = await page.evaluate(() => { const p = document.querySelector('.hophold'); return { h: p?.getBoundingClientRect().height ?? 0, into: document.querySelector('.hophold__into')?.textContent ?? '' } })
+    await page.evaluate(async () => { const hold = await import('/src/store/hopHold.ts'); hold.resetHopHold() })
+    results.push({ tag, ok: /^INTO (DATASPACE|IDEASPACE)$/.test(held.into) && held.into === done.into && Math.abs(held.h - done.h) < 0.5 && held.title < 20, held, done })
+  }
   results.push({ tag: `${form}-errors`, ok: errors.length === 0, errors: errors.slice(0, 5) })
   await browser.close()
 }

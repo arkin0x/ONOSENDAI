@@ -43,6 +43,7 @@ import { lensFov, usePortraitAcross } from '../store/portraitFov'
 import { ShardLights } from '../scene/shardLight'
 import { ShardMesh } from '../scene/ShardMesh'
 import { useWorkshop } from '../store/useWorkshop'
+import { previewDpr } from '../scene/renderBudget'
 
 /** The picture's width, CSS pixels, small and tapped bigger; its height follows the screen's shape. */
 export const PREVIEW_WIDTH = { small: 90, big: 180 }
@@ -157,7 +158,7 @@ export function EyePreview(): JSX.Element | null {
       {!folded && (
         <div className="ws__eyeview-pic" style={{ width: size.width, height: size.height }}>
           <Canvas
-            dpr={[1, 2]}
+            dpr={previewDpr()}
             frameloop="demand"
             gl={{ antialias: true }}
             camera={{ fov: FOV, near: CAMERA_NEAR, far: 200 }}

@@ -27,6 +27,7 @@
 
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { heldDpr } from '../scene/renderBudget'
+import { useCanvasKept } from '../scene/canvasKeep'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AddEquation, BoxGeometry, BufferAttribute, BufferGeometry, CustomBlending, DoubleSide, DynamicDrawUsage, OneFactor, PlaneGeometry, ShaderMaterial, TorusGeometry,
@@ -421,9 +422,11 @@ function Pacer({ shown }: { shown: boolean }): null {
 }
 
 /**
- * The held Compiler's canvas. Kept mounted while you own the Compiler in
- * TERRAIN and only hidden when another slot is chosen, so its WebGL context
- * is made once per visit, not on every change of slot.
+ * The held Compiler's canvas. Mounted while you own the Compiler in TERRAIN;
+ * its canvas only while the Compiler is the chosen slot and a while after
+ * (scene/canvasKeep.ts), so a change of slot and back keeps its WebGL context,
+ * and a Compiler left in the bag does not hold one (a 601 by 1123 canvas on
+ * the owner's phone, 2026-12-06).
  */
 export function HeldCompiler({ shown = true }: { shown?: boolean }): JSX.Element | null {
   const [shard, setShard] = useState<ShardModel | null>(null)
@@ -437,15 +440,18 @@ export function HeldCompiler({ shown = true }: { shown?: boolean }): JSX.Element
   }, [])
   // The smash's sounds are fetched the first time the Compiler is in hand, so the first swing has them.
   useEffect(() => { if (shown) preloadSmashSounds() }, [shown])
+  const kept = useCanvasKept(shown)
   if (!shard) return null
   return (
     <div className={`terrain-compiler${holding ? ' is-holding' : ''}${walking ? ' is-walking' : ''}`} aria-hidden style={shown ? undefined : { visibility: 'hidden' }}>
       <div className="terrain-compiler__sway">
+        {kept && (
         <Canvas dpr={heldDpr()} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={{ fov: FOV, near: 0.05, far: 60, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
           <Pacer shown={shown} />
           <ShardLights />
           <Held shard={shard} calm={calm} />
         </Canvas>
+        )}
       </div>
     </div>
   )

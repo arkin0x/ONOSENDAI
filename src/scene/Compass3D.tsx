@@ -72,6 +72,7 @@ import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
 import { outlineMaterial, sizeOutline } from './hiddenParts'
 import { N } from '../lib/terrain/coords'
+import { previewDpr } from './renderBudget'
 
 export interface LabelPosition {
   axis: 'x' | 'y' | 'z'
@@ -807,6 +808,8 @@ export function Compass3D({ onTap, pose = cameraPose, dirs, bench = false, hidde
       {onTap && !bench && <span className="compass-3d__plate hudplate chamfered" aria-hidden="true" />}
       <Canvas
         frameloop={hidden ? 'never' : 'always'}
+        // A 128 px plate: a phone's at a ratio of 1, not its own 2 or more (renderBudget.ts previewDpr).
+        dpr={previewDpr()}
         camera={{ position: [0, 0, CAMERA_DISTANCE], fov: 40 }}
         gl={{ antialias: true, alpha: true }}
         style={{ background: 'transparent' }}

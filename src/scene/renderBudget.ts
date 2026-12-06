@@ -83,12 +83,22 @@ export function touchStartDpr(device: number): number {
 }
 
 /**
- * The held Compiler's and Quarry Charge's canvases (terrain/HeldCompiler.tsx, HeldCharge.tsx): a touch screen's at
- * no more than the view's most. The Compiler's reaches past every edge of the screen, so at a ratio of 2 it was a
- * second canvas larger than the view itself (801 by 1497 on the owner's phone), composited over it every frame.
+ * The held Compiler's, Quarry Charge's and shard's canvases (terrain/HeldCompiler.tsx, HeldCharge.tsx,
+ * HeldShard.tsx): a touch screen's at a ratio of 1. The Compiler's reaches past every edge of the screen, so at a
+ * ratio of 2 it was a second canvas larger than the view itself (801 by 1497 on the owner's phone), composited over it
+ * every frame; at 1.5 it was still 601 by 1123, more pixels than the view's own 460 by 896 (?diag=1, 2026-12-06).
  */
-export function heldDpr(touch: boolean = touchScreen()): [number, number] {
-  return touch ? [TOUCH_MIN_DPR, TOUCH_MAX_DPR] : [1, 2]
+export function heldDpr(touch: boolean = touchScreen()): number | [number, number] {
+  return touch ? TOUCH_MIN_DPR : [1, 2]
+}
+
+/**
+ * Every small canvas beside the view (the compass, a card's turning shard, an item's model in the forge, the
+ * workshop's eye): a touch screen's at a ratio of 1, a desktop's 1 to 2 as ever. The compass alone drew 256 by 256
+ * at the phone's ratio of 2 (?diag=1, 2026-12-06), four times the pixels for a 128 px plate.
+ */
+export function previewDpr(touch: boolean = touchScreen()): number | [number, number] {
+  return touch ? TOUCH_MIN_DPR : [1, 2]
 }
 
 /** The touch screen's ratio as last set by the governor (frameDriver.tsx), so a new render of the canvas keeps it. */

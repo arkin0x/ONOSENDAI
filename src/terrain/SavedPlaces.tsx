@@ -20,12 +20,13 @@
  * plane, the name (nickname, else the label it was starred under), when, and
  * on the right the arrow and how many chunks away (lib/terrain/starredChunk.ts
  * whereAt, from the live camera). The place where you are wears the gold
- * outline. Two actions on the right, VIEW and PLOT in that order (owner,
- * 2026-12-03; terrain/savedActs.ts): VIEW there, at the zoom it was starred
- * at, the cursor on it and HOP HERE ready (from MAIN, VIEW opens as the bottom
- * row's VIEW does, so the lit VIEW comes back); PLOT, the destination there,
- * MAIN and VIEW staying as they are. A tap on the row renames it in
- * place, as a chunk's row opens its view with RENAME; in the rename row,
+ * outline. One action on the right, VIEW (owner, 2026-12-03; PLOT gone,
+ * 2026-12-06: "Pressing the view button is what I wanted anyway and all you
+ * have to do is hold hop to get there"; terrain/savedActs.ts): VIEW there, at
+ * the zoom it was starred at, the cursor on it and HOP HERE ready (from MAIN,
+ * VIEW opens as the bottom row's VIEW does, so the lit VIEW comes back). A
+ * tap on the row renames it in place, as a chunk's row opens its view with
+ * RENAME; in the rename row,
  * REMOVE (first, away from keep and cancel) takes it off the list, and its row
  * stays as one line with UNDO for a while, as a removed chunk's does. REMOVE
  * THIS COORD does the same. VIEW also puts the place at the top of RECENT and in
@@ -34,7 +35,6 @@
 
 import { useEffect, useState } from 'react'
 import { Check, MapPin, Star, Trash2, Undo2, X } from 'lucide-react'
-import type { Plane } from 'cyberspace-core'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { useCyberspace } from '../store/useCyberspace'
 import { useStarred } from '../store/useStarred'
@@ -47,9 +47,9 @@ import { chunkOf } from '../lib/terrain/coords'
 import { snapshotOf, whereAt, type Facing, type Where } from '../lib/terrain/starredChunk'
 import { cardFor } from './surveyCard'
 import { showSavedTab } from './savedChunksUi'
-import { plotTo, viewThere } from './savedActs'
+import { viewThere } from './savedActs'
 import { hereOf, useHere } from './savedHere'
-import { Arrow, PlotAct, ViewAct, rowDistance } from './SavedChunks'
+import { Arrow, ViewAct, rowDistance } from './SavedChunks'
 
 type Head = { x: bigint; y: bigint; z: bigint }
 
@@ -74,14 +74,6 @@ export function goToPlace(p: StarredPlace): boolean {
   viewThere(t.position, t.plane, name, p.scaleExp ?? t.scaleExp, name !== t.label)
   useViewDraft.getState().setText(p.input)
   addRecentView({ input: canonicalViewAt(p.input), label: name, plane: t.plane })
-  return true
-}
-
-/** PLOT: the destination there, signing nothing, MAIN and VIEW staying as they are (terrain/savedActs.ts plotTo). */
-export function plotPlace(p: StarredPlace): boolean {
-  const t = parseViewAt(p.input, p.plane)
-  if (!t) return false
-  plotTo(t.position, p.plane as Plane, placeName(p))
   return true
 }
 
@@ -235,10 +227,9 @@ export function PlacesList({ head, plane, facing, naming, onNamed }: { head: Hea
                 <span className="saved-row__dist">{rowDistance(w)}</span>
               </span>
             </button>
-            {/* VIEW and PLOT, in that order, as on a chunk's row (owner, 2026-12-03). */}
+            {/* VIEW, as on a chunk's row (owner, 2026-12-03; PLOT gone, 2026-12-06). */}
             <span className="saved-acts">
               <ViewAct name={name} row onPress={() => { settleNaming(); goToPlace(p) }} />
-              <PlotAct name={name} row onPress={() => { settleNaming(); plotPlace(p) }} />
             </span>
           </li>
         )

@@ -77,7 +77,7 @@ import { useInventory } from '../../store/useInventory'
 import { itemsSeenList, useItemsSeen } from '../../store/useItemsSeen'
 import { miningRecordFor, resetMiningStats, setMiningDeps } from '../../store/miningStats'
 import { useShards } from '../../store/useShards'
-import { setTerrainSession, terrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
+import { setTerrainSession, syncTerrain, terrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { useOpenActions } from '../InventoryPanel'
 import { UNDO_MS, blueprintDeleteWarning } from '../blueprint/BlueprintsModal'
 import { mountItemsAndBag, shutBag } from '../../test/bagMount'
@@ -170,6 +170,11 @@ beforeEach(async () => {
   miningStore.clear()
   resetMiningStats()
   useCyberspace.setState({ identity: { ...was, pubkey: me }, live: false })
+  // The new identity makes the store follow it: a field is made and read in the background (store/useTerrain.ts follow ->
+  // syncTerrain). Let it finish before the tests lay down their own, or it lands mid-test and replaces the field and hotbar
+  // they set (the "still loading" test failed about half the time on exactly that).
+  await syncTerrain()
+  await settled()
   useShards.setState({ mine: [], discovered: {}, deleted: {} })
   useInventory.setState({ owner: me, items: {}, storage: 'memory' })
   setTerrainSession(null)

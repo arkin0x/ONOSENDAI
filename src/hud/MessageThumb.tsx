@@ -12,7 +12,7 @@
 
 import picture from '../assets/message-picture.png'
 import pictureSmall from '../assets/message-picture-small.png'
-import { Chamfer, THUMB_PX } from './ui/Chamfer'
+import { Chamfer, THUMB_PX, type ChamferHandle } from './ui/Chamfer'
 
 /** The picture, letter and ring; and the letter alone, for small frames. */
 export const MESSAGE_PICTURE: string = picture
@@ -26,16 +26,19 @@ export function messagePictureFor(size: number): string {
   return size < SMALL_PX ? MESSAGE_PICTURE_SMALL : MESSAGE_PICTURE
 }
 
-/** A message's row picture, in the 80px chamfered frame (or `size`). */
-export function MessageThumb({ size = THUMB_PX }: { size?: number }): JSX.Element {
+/** A message's row picture, in the 80px chamfered frame (or `size`); `className` and `handle` on the frame (a row's picture as its drag handle: terrain/bagPlace.ts useRowGrab). */
+export function MessageThumb({ size = THUMB_PX, className, handle }: { size?: number; className?: string; handle?: ChamferHandle }): JSX.Element {
   return (
-    <Chamfer className="itemthumb messagethumb" size={size}>
+    <Chamfer className={className ? `itemthumb messagethumb ${className}` : 'itemthumb messagethumb'} size={size} {...handle}>
       <img className="messagethumb__pic" src={messagePictureFor(size)} alt="" width={size} height={size} draggable={false} />
     </Chamfer>
   )
 }
 
-/** The picture alone, no frame, for a hotbar slot's face. */
-export function MessageFace({ size, className }: { size: number; className?: string }): JSX.Element {
-  return <img className={className ? `messageface ${className}` : 'messageface'} src={messagePictureFor(size)} alt="" width={size} height={size} draggable={false} aria-hidden="true" />
+/**
+ * The picture alone, no frame, for a hotbar slot's face. `small`: the letter alone whatever `size` it is drawn at (a
+ * slot draws its picture at SLOT_ART_PX for a sharp 2x screen, but shows it far smaller than the ring reads at).
+ */
+export function MessageFace({ size, className, small = false }: { size: number; className?: string; small?: boolean }): JSX.Element {
+  return <img className={className ? `messageface ${className}` : 'messageface'} src={small ? MESSAGE_PICTURE_SMALL : messagePictureFor(size)} alt="" width={size} height={size} draggable={false} aria-hidden="true" />
 }

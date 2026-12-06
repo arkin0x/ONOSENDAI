@@ -20,7 +20,7 @@
  * Pure functions; the store (store/useTerrain.ts) calls them.
  */
 
-import { HOTBAR_SLOTS, isCompiler, isQuarry, type Inventory } from './terrainDb'
+import { COMPILER_ID, HOTBAR_SLOTS, QUARRY_ID, isCompiler, isQuarry, type Inventory } from './terrainDb'
 
 /**
  * What a typed slot points at:
@@ -125,10 +125,91 @@ export function slotOf(inv: Pick<Inventory, 'hotbar' | 'held'>, e: Pick<HeldEntr
   return -1
 }
 
-/** Whether slot `i` is a tool's for good: the Compiler's (slot 1 once made) or the Quarry Charges' (the slot after it). */
-export function toolSlot(inv: Pick<Inventory, 'hotbar'>, i: number): boolean {
-  const id = inv.hotbar[i]
+/**
+ * Whether `id` is one of the two tools (the Compiler, the Quarry Charges). A tool's slot is a slot like any other
+ * (owner, 2026-12-05: "we should be able to put anything in hotbar slot 1 and 2"): it can be emptied, moved, filled
+ * with something else, and the tool put back in any slot from the bag.
+ */
+export function isTool(id: number): boolean {
   return isCompiler(id) || isQuarry(id)
+}
+
+/** Whether this inventory owns the tool `id`: the Compiler once made (or granted), the charges once any were compiled. */
+export function ownsTool(inv: Pick<Inventory, 'compiler' | 'charges'>, id: number): boolean {
+  return isCompiler(id) ? inv.compiler === 'made' || inv.compiler === 'granted' : isQuarry(id) ? inv.charges !== undefined : false
+}
+
+/**
+ * The tools in an old-shape list as read back (terrainDb.ts tidyInventory): each kept where it was saved, the first of
+ * each only, and only while the inventory owns it. Every build before the tools were unpinned saved the Compiler in
+ * slot 1 and the charges after it, so a bar saved by one reads exactly as it was; nothing is moved or pushed off the
+ * bar on reading, so no block or typed thing ever leaves it here. A tool the inventory owns but the list does not hold
+ * was taken off the bar by hand: it stays yours, off the bar, until it is equipped again from the bag.
+ */
+export function keptTools(raw: readonly unknown[], owns: { compiler: boolean; charges: boolean }): number[] {
+  let compiler = false
+  let charges = false
+  return new Array<number>(HOTBAR_SLOTS).fill(0).map((_, i) => {
+    const id = raw[i]
+    if (id === COMPILER_ID && owns.compiler && !compiler) { compiler = true; return id }
+    if (id === QUARRY_ID && owns.charges && !charges) { charges = true; return id }
+    return Number.isInteger(id) && (id as number) > 0 && (id as number) < 256 ? id as number : 0
+  })
+}
+
+/**
+ * Something the old list holds into slot `at`: a block kind you carry, or a tool you own (the Compiler, the charges),
+ * from RESOURCES' tile (a tap or a drop). One slot per thing, so it leaves any other slot it was in; what `at` held
+ * leaves the bar (a block stays in the bag, a typed thing where it is kept, a tool stays yours): nothing is lost. The
+ * chosen slot follows it. Unchanged when `at` is out of range or `id` is neither a block kind nor a tool you own.
+ */
+export function withSlotId(inv: Inventory, id: number, at: number = inv.slot): Inventory {
+  if (at < 0 || at >= HOTBAR_SLOTS) return inv
+  if (isTool(id) ? !ownsTool(inv, id) : !(Number.isInteger(id) && id > 0 && id < 256)) return inv
+  if (inv.hotbar[at] === id && !heldAt(inv, at)) return inv.slot === at ? inv : { ...inv, slot: at }
+  const hotbar = inv.hotbar.map((h) => (h === id ? 0 : h))
+  hotbar[at] = id
+  return settle({ ...inv, hotbar, slot: at }, inv.held ?? blank())
+}
+
+/**
+ * Where a tap on a RESOURCES tile (a block kind, the Compiler, the Quarry Charges) sends it, so a tap never pushes a
+ * tool off the bar by surprise (review of #1157):
+ * - A slot asked for (the bag opened for that slot, or a slot tapped while it is open): that slot, whatever it holds.
+ * - A tool already on the bar: its slot is chosen, and nothing moves.
+ * - A tool off the bar: the chosen slot when it holds nothing, else the first slot holding nothing; with the bar full,
+ *   the chosen slot (what it held stays where it is kept).
+ * - A block with a tool in the chosen slot: the block's own slot is chosen when it is on the bar already; else the first
+ *   slot holding nothing; with the bar full, the chosen slot (the tool stays yours, to equip again from the bag).
+ * - Any other block: the chosen slot, as a tap always put it.
+ * `select`: only choose `at`, nothing moves.
+ */
+export function tapTarget(inv: Pick<Inventory, 'hotbar' | 'held' | 'slot'>, id: number, asked: number | null): { at: number; select: boolean } {
+  if (asked !== null) return { at: asked, select: false }
+  const on = inv.hotbar.indexOf(id)
+  const free = freeSlot(inv)
+  if (isTool(id)) {
+    if (on >= 0) return { at: on, select: true }
+    return { at: slotEmpty(inv, inv.slot) ? inv.slot : free >= 0 ? free : inv.slot, select: false }
+  }
+  if (!isTool(inv.hotbar[inv.slot])) return { at: inv.slot, select: false }
+  if (on >= 0) return { at: on, select: true }
+  return { at: free >= 0 ? free : inv.slot, select: false }
+}
+
+/**
+ * Where EQUIP from the bag sends `e` when no slot was dropped on (review of #1157): a slot asked for (tapped while the
+ * bag is open) takes it, whatever it holds. Otherwise the chosen slot, unless a tool is in it (the Compiler just made,
+ * say): then `e`'s own slot when it is on the bar already, else the first slot holding nothing, else (a full bar) the
+ * chosen slot, the tool staying yours.
+ */
+export function equipTarget(inv: Pick<Inventory, 'hotbar' | 'held' | 'slot'>, e: Pick<HeldEntry, 'kind' | 'id'>, asked: number | null): number {
+  if (asked !== null) return asked
+  if (!isTool(inv.hotbar[inv.slot])) return inv.slot
+  const on = slotOf(inv, e)
+  if (on >= 0) return on
+  const free = freeSlot(inv)
+  return free >= 0 ? free : inv.slot
 }
 
 /** The typed list with nine places, every place null. */
@@ -146,12 +227,12 @@ function settle(inv: Inventory, held: Array<HeldEntry | null>): Inventory {
 /**
  * TO SLOT: `e` into slot `at` (the chosen slot when not given), and that slot
  * chosen. One slot per thing, so it leaves any other slot it was in. A block
- * that was in the slot leaves the bar (its blocks stay in the bag, as when
- * another block takes its slot today). Unchanged when `at` is a tool's slot
- * (the Compiler keeps slot 1 and its charges the slot after) or out of range.
+ * or a tool that was in the slot leaves the bar (its blocks stay in the bag, a
+ * tool stays yours, to equip again from the bag). Unchanged when `at` is out
+ * of range.
  */
 export function withHeld(inv: Inventory, e: HeldEntry, at: number = inv.slot): Inventory {
-  if (at < 0 || at >= HOTBAR_SLOTS || toolSlot(inv, at)) return inv
+  if (at < 0 || at >= HOTBAR_SLOTS) return inv
   const held = (inv.held ?? blank()).map((h) => (sameEntry(h, e) ? null : h))
   held[at] = { ...e }
   const hotbar = inv.hotbar[at] ? inv.hotbar.map((h, i) => (i === at ? 0 : h)) : inv.hotbar
@@ -160,11 +241,11 @@ export function withHeld(inv: Inventory, e: HeldEntry, at: number = inv.slot): I
 
 /**
  * EMPTY SLOT: slot `i` holds nothing. The thing stays where it is kept (a
- * block in the bag, a shard in the workshop, an item in ITEMS): nothing is
- * lost. Unchanged for a tool's slot.
+ * block in the bag, a shard in the workshop, an item in ITEMS, a tool yours,
+ * at the top of the bag's first tab): nothing is lost.
  */
 export function emptiedSlot(inv: Inventory, i: number): Inventory {
-  if (i < 0 || i >= HOTBAR_SLOTS || toolSlot(inv, i)) return inv
+  if (i < 0 || i >= HOTBAR_SLOTS) return inv
   if (inv.hotbar[i]) return { ...inv, hotbar: inv.hotbar.map((h, j) => (j === i ? 0 : h)) }
   if (!inv.held?.[i]) return inv
   const held = [...inv.held]
@@ -175,11 +256,10 @@ export function emptiedSlot(inv: Inventory, i: number): Inventory {
 /**
  * MOVE: what slot `from` holds goes to slot `to`, and what `to` held comes
  * back to `from` (a swap, so nothing leaves the bar). The chosen slot follows
- * what it held. Unchanged when either is a tool's slot.
+ * what it held. A tool moves as anything else does.
  */
 export function movedSlot(inv: Inventory, from: number, to: number): Inventory {
   if (from === to || from < 0 || to < 0 || from >= HOTBAR_SLOTS || to >= HOTBAR_SLOTS) return inv
-  if (toolSlot(inv, from) || toolSlot(inv, to)) return inv
   const hotbar = [...inv.hotbar]
   ;[hotbar[from], hotbar[to]] = [hotbar[to], hotbar[from]]
   const held = [...(inv.held ?? blank())]
@@ -218,8 +298,9 @@ export function attachHeld(inv: Inventory, held: Array<HeldEntry | null> | null)
 const SENTINEL = 1_000_000
 
 /**
- * A shift of the old list's slots (the Compiler joining slot 1, the charges
- * the slot after, the Compiler leaving) run with the typed entries riding
+ * A shift of the old list's slots (the Compiler joining slot 1 when first
+ * made, the charges the slot after it when first compiled, a preview's
+ * Compiler leaving) run with the typed entries riding
  * along: each typed slot stands in the list as a number of its own while
  * `shift` runs, so the entries move exactly as blocks do, and one pushed off
  * the end leaves the bar as a block would (the thing stays where it is kept).

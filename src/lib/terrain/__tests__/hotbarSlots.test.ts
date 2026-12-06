@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import {
   COMPILER_ID, QUARRY_ID, carriedInto, emptyInventory, keptInventory, META, openTerrainDb, readOwner, slotsFromNewer, slotsKey, withCharges, withCompiler, withoutCompiler, writeInventory, type Inventory,
 } from '../terrainDb'
-import { carriedHeld, emptiedSlot, freeSlot, heldAt, heldInHand, movedSlot, slotOf, tidyHeld, withHeld, type HeldEntry } from '../hotbarSlots'
+import { carriedHeld, emptiedSlot, freeSlot, heldAt, heldInHand, keptTools, movedSlot, ownsTool, slotOf, equipTarget, tapTarget, tidyHeld, withHeld, withSlotId, type HeldEntry } from '../hotbarSlots'
 import { inventoryFrom } from '../../inventoryRecord'
 import { request } from '../../idb'
 
@@ -38,16 +38,30 @@ describe('typed slots', () => {
     expect(heldInHand(a)).toEqual(key)
   })
 
-  it('refuses the Compiler slot and the charges slot', () => {
+  it('slots 1 and 2 take anything (owner, 2026-12-05): TO SLOT, EMPTY SLOT and MOVE on the tools\' slots, the tools staying yours', () => {
     const tools = withCharges(withCompiler(inv([5]), 'made'), 4)
     expect(tools.hotbar.slice(0, 3)).toEqual([COMPILER_ID, QUARRY_ID, 5])
-    expect(withHeld(tools, shard, 0)).toBe(tools)
-    expect(withHeld(tools, shard, 1)).toBe(tools)
-    expect(emptiedSlot(tools, 0)).toBe(tools)
-    expect(movedSlot(tools, 1, 4)).toBe(tools)
+    // A shard over the Compiler: the Compiler leaves the bar and stays yours.
+    const a = withHeld(tools, shard, 0)
+    expect(heldAt(a, 0)).toEqual(shard)
+    expect(a.hotbar[0]).toBe(0)
+    expect(a.compiler).toBe('made')
+    // A key over the charges: they leave the bar, their count kept.
+    const b = withHeld(a, key, 1)
+    expect(heldAt(b, 1)).toEqual(key)
+    expect(b.hotbar.includes(QUARRY_ID)).toBe(false)
+    expect(b.charges).toBe(4)
+    // EMPTY SLOT on a tool's slot; MOVE a tool anywhere.
+    const c = emptiedSlot(tools, 0)
+    expect(c.hotbar[0]).toBe(0)
+    expect(c.compiler).toBe('made')
+    const d = movedSlot(tools, 1, 4)
+    expect(d.hotbar[4]).toBe(QUARRY_ID)
+    expect(d.hotbar[1]).toBe(0)
+    expect(d.charges).toBe(4)
   })
 
-  it('EMPTY SLOT clears a typed slot or a block slot, never a tool', () => {
+  it('EMPTY SLOT clears a typed slot or a block slot', () => {
     const a = withHeld(inv([5]), seed, 2)
     const b = emptiedSlot(a, 2)
     expect(heldAt(b, 2)).toBeNull()
@@ -175,5 +189,139 @@ describe('reading what was kept', () => {
     expect(theirs.inventory.held).toBeUndefined()
     expect(theirs.inventory.hotbar[0]).toBe(7)
     db.close()
+  })
+})
+
+describe('slots 1 and 2 take anything (owner, 2026-12-05: "we should be able to put anything in hotbar slot 1 and 2")', () => {
+  const OLD_ROW = { counts: { 5: 2, 7: 3, 9: 1 }, hotbar: [COMPILER_ID, QUARRY_ID, 5, 7, 0, 0, 0, 0, 9], slot: 2, compiler: 'made', charges: 4 }
+
+  it('a bar saved by an older build (the Compiler pinned in slot 1, the charges in 2) reads exactly as it was: nothing moved, nothing lost', () => {
+    const k = keptInventory(OLD_ROW, { v: 1, slots: [null, null, null, null, shard, key, null, null, null] })
+    expect(k.hotbar).toEqual([COMPILER_ID, QUARRY_ID, 5, 7, 0, 0, 0, 0, 9])
+    expect(k.slot).toBe(2)
+    expect(k.compiler).toBe('made')
+    expect(k.charges).toBe(4)
+    expect(k.counts).toEqual({ 5: 2, 7: 3, 9: 1 })
+    expect(heldAt(k, 4)).toEqual(shard)
+    expect(heldAt(k, 5)).toEqual(key)
+  })
+
+  it('round trip through the terrain database: an old pinned row, then the tools moved and one emptied, each read back as saved', async () => {
+    const db = await openTerrainDb()
+    const me = 'd'.repeat(64)
+    await request(db.transaction(META, 'readwrite').objectStore(META).put({ key: `${me}|inventory`, value: OLD_ROW }))
+    const first = (await readOwner(db, me)).inventory
+    expect(first.hotbar).toEqual(OLD_ROW.hotbar)
+    // Move the Compiler to slot 7, a shard into slot 1, the charges taken off the bar.
+    const moved = emptiedSlot(withHeld(movedSlot(first, 0, 6), shard, 0), 1)
+    expect(moved.hotbar).toEqual([0, 0, 5, 7, 0, 0, COMPILER_ID, 0, 9])
+    await writeInventory(db, me, moved)
+    const back = (await readOwner(db, me)).inventory
+    expect(back.hotbar).toEqual([0, 0, 5, 7, 0, 0, COMPILER_ID, 0, 9])
+    expect(heldAt(back, 0)).toEqual(shard)
+    // Off the bar, still yours: the flag and the count are kept.
+    expect(back.compiler).toBe('made')
+    expect(back.charges).toBe(4)
+    // The old row keeps its shape: numbers only, the typed list under its own key.
+    const row = await request(db.transaction(META, 'readonly').objectStore(META).get(`${me}|inventory`)) as { value: Record<string, unknown> }
+    expect(row.value.hotbar).toEqual([0, 0, 5, 7, 0, 0, COMPILER_ID, 0, 9])
+    expect(row.value.held).toBeUndefined()
+    db.close()
+  })
+
+  it('reading keeps each tool you own where it was saved, the first of each only; a tool you do not own, or junk, is no tool', () => {
+    expect(keptTools([5, COMPILER_ID, 0, QUARRY_ID, COMPILER_ID, QUARRY_ID, 300, -1, 'x'], { compiler: true, charges: true })).toEqual([5, COMPILER_ID, 0, QUARRY_ID, 0, 0, 0, 0, 0])
+    expect(keptTools([COMPILER_ID, QUARRY_ID, 5], { compiler: false, charges: false })).toEqual([0, 0, 5, 0, 0, 0, 0, 0, 0])
+    expect(ownsTool({ compiler: 'granted' }, COMPILER_ID)).toBe(true)
+    expect(ownsTool({}, COMPILER_ID)).toBe(false)
+    expect(ownsTool({ charges: 0 }, QUARRY_ID)).toBe(true)
+    expect(ownsTool({}, QUARRY_ID)).toBe(false)
+  })
+
+  it('a block or a tool you own goes into any slot; it leaves its old slot, what the slot held leaves the bar, nothing lost', () => {
+    const a = keptInventory(OLD_ROW, undefined)
+    const b = withSlotId(a, 7, 0)
+    expect(b.hotbar).toEqual([7, QUARRY_ID, 5, 0, 0, 0, 0, 0, 9])
+    expect(b.slot).toBe(0)
+    expect(b.counts).toEqual(a.counts)
+    expect(b.compiler).toBe('made')
+    const c = withSlotId(b, COMPILER_ID, 4)
+    expect(c.hotbar).toEqual([7, QUARRY_ID, 5, 0, COMPILER_ID, 0, 0, 0, 9])
+    const d = withSlotId(withHeld(c, shard, 5), QUARRY_ID, 5)
+    expect(d.hotbar).toEqual([7, 0, 5, 0, COMPILER_ID, QUARRY_ID, 0, 0, 9])
+    expect(slotOf(d, shard)).toBe(-1)
+    // A tool you do not own, or no kind at all: unchanged.
+    expect(withSlotId(inv([5]), COMPILER_ID, 2)).toEqual(inv([5]))
+    const e = inv([5])
+    expect(withSlotId(e, 0, 2)).toBe(e)
+    expect(withSlotId(e, 7, 9)).toBe(e)
+  })
+
+  it('made again, or compiled again, the tools only change their flag or count: a tool taken off the bar stays off', () => {
+    const off = emptiedSlot(emptiedSlot(keptInventory(OLD_ROW, undefined), 0), 1)
+    expect(off.hotbar.slice(0, 2)).toEqual([0, 0])
+    const granted = withCompiler({ ...off, compiler: 'granted' }, 'made')
+    expect(granted.compiler).toBe('made')
+    expect(granted.hotbar).toEqual(off.hotbar)
+    expect(withCompiler(off, 'granted')).toBe(off)
+    const more = withCharges(off, 11)
+    expect(more.charges).toBe(11)
+    expect(more.hotbar).toEqual(off.hotbar)
+    // Moved elsewhere: left there.
+    const moved = movedSlot(keptInventory(OLD_ROW, undefined), 1, 7)
+    expect(withCharges(moved, 2).hotbar).toEqual(moved.hotbar)
+  })
+
+  it('the first time they join, a full bar shifts and the last slot that is not a tool is pushed off; a tool never is', () => {
+    const full = inv([1, 2, 3, 4, 5, 6, 7, 8, QUARRY_ID], { charges: 3 })
+    const a = withCompiler(full, 'made')
+    expect(a.hotbar).toEqual([COMPILER_ID, 1, 2, 3, 4, 5, 6, 7, QUARRY_ID])
+    // Their blocks stay in the bag.
+    expect(a.counts).toEqual(full.counts)
+    const b = withCharges(inv([COMPILER_ID, 1, 2, 3, 4, 5, 6, 7, 8], { compiler: 'made' }), 7)
+    expect(b.hotbar).toEqual([COMPILER_ID, QUARRY_ID, 1, 2, 3, 4, 5, 6, 7])
+    expect(b.charges).toBe(7)
+  })
+})
+
+describe('where a RESOURCES tile\'s tap sends it (tapTarget; review of #1157)', () => {
+  const T = (hotbar: number[], slot: number, held?: Array<HeldEntry | null>) => ({ ...inv(hotbar, { slot }), ...(held ? { held } : {}) })
+  it('a slot asked for: that slot, whatever it holds', () => {
+    expect(tapTarget(T([COMPILER_ID, QUARRY_ID, 5], 2), QUARRY_ID, 0)).toEqual({ at: 0, select: false })
+    expect(tapTarget(T([COMPILER_ID, 5], 1), 7, 0)).toEqual({ at: 0, select: false })
+  })
+  it('a tool on the bar: its slot chosen, nothing moves', () => {
+    expect(tapTarget(T([COMPILER_ID, QUARRY_ID, 5], 2), QUARRY_ID, null)).toEqual({ at: 1, select: true })
+    expect(tapTarget(T([5, 0, COMPILER_ID], 0), COMPILER_ID, null)).toEqual({ at: 2, select: true })
+  })
+  it('a tool off the bar: the chosen slot when empty, else the first empty (a typed slot is not empty), else the chosen', () => {
+    expect(tapTarget(T([COMPILER_ID, 0, 5], 1), QUARRY_ID, null)).toEqual({ at: 1, select: false })
+    expect(tapTarget(T([COMPILER_ID, 0, 5], 0, [null, shard, null, null, null, null, null, null, null]), QUARRY_ID, null)).toEqual({ at: 3, select: false })
+    expect(tapTarget(T([1, 2, 3, 4, 5, 6, 7, 8, 9], 3), COMPILER_ID, null)).toEqual({ at: 3, select: false })
+  })
+  it('a block with a tool chosen: its own slot when on the bar, else the first empty, else the chosen', () => {
+    expect(tapTarget(T([COMPILER_ID, 5, 7], 0), 7, null)).toEqual({ at: 2, select: true })
+    expect(tapTarget(T([COMPILER_ID, 5], 0), 7, null)).toEqual({ at: 2, select: false })
+    expect(tapTarget(T([COMPILER_ID, 1, 2, 3, 4, 5, 6, 8, 9], 0), 7, null)).toEqual({ at: 0, select: false })
+  })
+  it('any other block: the chosen slot, as always', () => {
+    expect(tapTarget(T([5, 0], 0), 7, null)).toEqual({ at: 0, select: false })
+    expect(tapTarget(T([5, 7], 0), 7, null)).toEqual({ at: 0, select: false })
+  })
+})
+
+describe('where EQUIP from the bag sends a thing with no slot dropped on (equipTarget; review of #1157)', () => {
+  const T = (hotbar: number[], slot: number, held?: Array<HeldEntry | null>) => ({ ...inv(hotbar, { slot }), ...(held ? { held } : {}) })
+  it('a slot asked for: that one, a tool\'s too', () => {
+    expect(equipTarget(T([COMPILER_ID, 5], 1), shard, 0)).toBe(0)
+  })
+  it('the chosen slot when no tool is in it, as before', () => {
+    expect(equipTarget(T([5, 0], 0), shard, null)).toBe(0)
+    expect(equipTarget(T([5, 0], 1), shard, null)).toBe(1)
+  })
+  it('a tool chosen (the Compiler just made): its own slot when on the bar, else the first empty, else the chosen', () => {
+    expect(equipTarget(T([COMPILER_ID, 5], 0), shard, null)).toBe(2)
+    expect(equipTarget(T([COMPILER_ID, QUARRY_ID, 5], 1, [null, null, null, shard, null, null, null, null, null]), shard, null)).toBe(3)
+    expect(equipTarget(T([COMPILER_ID, 1, 2, 3, 4, 5, 6, 7, 8], 0), shard, null)).toBe(0)
   })
 })

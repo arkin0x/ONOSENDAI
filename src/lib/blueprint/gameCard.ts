@@ -38,7 +38,7 @@ export const isQuarryPrize = (p: { type: string; tool?: string }): boolean => p.
 export const toolName = (p: { type: string; tool?: string }): string => (isQuarryPrize(p) ? QUARRY_NAME : 'The Compiler')
 /** What a tool prize is, in one line where it waits to be taken. */
 export function toolWhat(p: { type: string; tool?: string; count?: number }): string {
-  if (!isQuarryPrize(p)) return 'A tool. It sits in slot 1 for good.'
+  if (!isQuarryPrize(p)) return 'A tool. It joins your hotbar: hold SMASH with it.'
   const n = p.count ?? 1
-  return `${n === 7 ? 'Seven' : n} Quarry Charges. They sit beside the Compiler: PLACE one and it clears the blocks round it.`
+  return `${n === 7 ? 'Seven' : n} Quarry Charges. They join your hotbar: PLACE one and it clears the blocks round it.`
 }

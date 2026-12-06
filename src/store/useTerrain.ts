@@ -66,10 +66,10 @@ import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
 import { EMPTY, blockName, kindId, solid as isSolid } from '../lib/terrain/blocks'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  FOLD_AT, HOTBAR_SLOTS, carriedInto, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeHint, writeInventory, writeOps, writeSurveyed,
+  COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, QUARRY_ID, carriedInto, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeHint, writeInventory, writeOps, writeSurveyed,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
-import { attachHeld, emptiedSlot, movedSlot, toolSlot, withHeld, type HeldEntry } from '../lib/terrain/hotbarSlots'
+import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { compilerGranted } from '../lib/blueprint/devGrant'
 import type { Position, ViewAxes } from '../lib/space'
 import type { RayHit } from '../lib/terrain/raycast'
@@ -211,21 +211,21 @@ export interface TerrainState {
    */
   place: (hit: RayHit | null, air?: AirAim | null) => boolean
   selectSlot: (slot: number) => void
-  /** Put a block kind in a hotbar slot (the chosen one when absent). */
+  /** Put a block kind, or a tool you own (COMPILER_ID, QUARRY_ID), in a hotbar slot (the chosen one when absent): any slot. */
   assignSlot: (id: number, slot?: number) => void
   /**
    * TO SLOT: a shard, an item, a seed or a blueprint into a hotbar slot (the
    * chosen one when absent), and that slot chosen (lib/terrain/hotbarSlots.ts
-   * withHeld). Refused, with a word, on a tool's slot. True when it went in.
+   * withHeld): any slot, a tool's too (the tool stays yours). True when it went in.
    */
   toSlot: (entry: HeldEntry, slot?: number) => boolean
   /** EMPTY SLOT: slot `i` holds nothing; the thing stays where it is kept. */
   emptySlot: (i: number) => void
   /** MOVE: slot `from`'s thing to slot `to`, `to`'s back to `from`. */
   moveSlot: (from: number, to: number) => void
-  /** The Compiler joins the bar in slot 1, kept for good (made from its recipe: lib/blueprint/smash.ts). */
+  /** The Compiler is yours: made the first time, it joins the bar in slot 1; made again while off the bar, it takes the first empty slot (made from its recipe: lib/blueprint/smash.ts). */
   gainCompiler: () => void
-  /** `n` more Quarry Charges (a compile of its recipe gives 7: lib/blueprint/smash.ts); they join the bar after the Compiler, kept for good. */
+  /** `n` more Quarry Charges (a compile of its recipe gives 7: lib/blueprint/smash.ts); the first compile puts them on the bar after the Compiler, a later one while they are off the bar in the first empty slot. */
   gainCharges: (n: number) => void
   /** `n` more blocks of kind `id` carried (a drop picked up: store/useQuarry.ts), as mining carries them. */
   carry: (id: number, n?: number) => void
@@ -256,6 +256,15 @@ let messageTimer: ReturnType<typeof setTimeout> | undefined
 /** Persist quietly: a failed write keeps the session going in memory. */
 function keep(p: Promise<void> | undefined): void {
   void p?.catch(() => { /* kept in memory for this session */ })
+}
+
+/** A tool you own back on the bar in the first empty slot, chosen when the chosen slot is empty; unchanged with no slot empty. */
+function backOnBar(inv: Inventory, id: number): Inventory {
+  const free = freeSlot(inv)
+  if (free < 0) return inv
+  const hotbar = [...inv.hotbar]
+  hotbar[free] = id
+  return { ...inv, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
 }
 
 /** Whether the Compiler is the chosen slot (otherwise the hand is bare: lib/blueprint/smash.ts). */
@@ -736,13 +745,11 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // was), and not over typed slots a later build kept (a block in one would push its typed thing off the bar).
     if (!fieldLoaded(terrainSession)) { get().say(HOTBAR_LOADING); return }
     if (terrainSession && slotsFromNewer(terrainSession.owner)) { get().say(HOTBAR_NEWER); return }
-    // Slot 1 holds the Compiler for good once it is made (owner, 2026-11-27), and the charges keep theirs.
-    if (isCompiler(inv.hotbar[at])) { get().say('Slot 1 holds the Compiler.'); return }
-    if (isQuarry(inv.hotbar[at])) { get().say(`Slot ${at + 1} holds the Quarry Charges.`); return }
-    const hotbar = inv.hotbar.map((h) => (h === id ? 0 : h))
-    hotbar[at] = id
-    // A typed thing in that slot leaves the bar (it stays where it is kept): saveInventory settles the typed list.
-    saveInventory({ ...inv, hotbar, slot: at })
+    // Any slot takes anything (owner, 2026-12-05): a block, or a tool you own (the Compiler, the charges), goes in; what
+    // the slot held leaves the bar and stays where it is kept (lib/terrain/hotbarSlots.ts withSlotId).
+    const next = withSlotId(inv, id, at)
+    if (next === inv) return
+    saveInventory(next)
     count('picked')
     // The slot's outline closes in on it (terrain/slotPulse.ts): where it went, in place of words saying so.
     pulseSlot(at)
@@ -756,7 +763,6 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (!fieldLoaded(terrainSession)) { get().say(HOTBAR_LOADING); return false }
     // A later build kept the typed slots: they are left as it kept them (terrainDb slotsFromNewer).
     if (terrainSession && slotsFromNewer(terrainSession.owner)) { get().say(HOTBAR_NEWER); return false }
-    if (toolSlot(inv, at)) { get().say(isCompiler(inv.hotbar[at]) ? 'Slot 1 holds the Compiler.' : `Slot ${at + 1} holds the Quarry Charges.`); return false }
     const next = withHeld(inv, entry, at)
     if (next === inv) return false
     saveInventory(next)
@@ -775,18 +781,27 @@ export const useTerrain = create<TerrainState>((set, get) => ({
   moveSlot: (from, to) => {
     if (!fieldLoaded(terrainSession)) return
     const inv = get().inventory
-    if (toolSlot(inv, from) || toolSlot(inv, to)) { get().say('The Compiler and its charges keep their slots.'); return }
     const next = movedSlot(inv, from, to)
     if (next !== inv) saveInventory(next)
   },
 
   gainCompiler: () => {
-    saveInventory(withCompiler(get().inventory, 'made'))
+    const inv = get().inventory
+    // Made again while yours but off the bar (taken off by hand): back on, in the first empty slot, as a block newly
+    // carried comes back (terrainDb.ts carriedInto). Never over anything: with every slot full it stays off.
+    const had = inv.compiler === 'made' || inv.compiler === 'granted'
+    let next = withCompiler(inv, 'made')
+    if (had && !next.hotbar.some(isCompiler)) next = backOnBar(next, COMPILER_ID)
+    if (next !== inv) saveInventory(next)
   },
 
   gainCharges: (n) => {
     const inv = get().inventory
-    saveInventory(withCharges(inv, (inv.charges ?? 0) + Math.max(0, Math.floor(n))))
+    const had = inv.charges !== undefined
+    let next = withCharges(inv, (inv.charges ?? 0) + Math.max(0, Math.floor(n)))
+    // Compiled again while off the bar: back on, in the first empty slot (as the Compiler, above).
+    if (had && n > 0 && !next.hotbar.some(isQuarry)) next = backOnBar(next, QUARRY_ID)
+    if (next !== inv) saveInventory(next)
   },
 
   blast: (cells, from) => {

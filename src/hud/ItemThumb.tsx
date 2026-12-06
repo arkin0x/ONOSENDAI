@@ -28,12 +28,13 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ShardModel } from 'sno-core/shards'
 import type { HiddenType } from '../lib/hidden'
+import type { HeldItem } from '../lib/inventory'
 import type { ItemModelRef } from '../lib/itemModel'
 import { isPictureUri } from '../lib/itemPicture'
 import { useItemModel } from '../hooks/useItemModel'
 import { ItemIcon } from './ItemIcon'
 import { ShardThumb, scrollRootOf, watchNear } from './ShardThumb'
-import { Chamfer, THUMB_PX } from './ui/Chamfer'
+import { Chamfer, THUMB_PX, type ChamferHandle } from './ui/Chamfer'
 import { LetterThumb } from './LetterSeal'
 import { WaveThumb } from './WaveBars'
 import { MessageThumb } from './MessageThumb'
@@ -63,6 +64,21 @@ interface Props {
   audio?: { hash: string }
   /** For a message that is not a coin: the world's sealed letter as a picture, rather than the line icon. */
   picture?: boolean
+  /** Added to the frame's classes (a hotbar slot's picture, a row's picture lifted). */
+  className?: string
+  /** Handlers on the frame: a row's picture as its drag handle onto the hotbar (terrain/bagPlace.ts useRowGrab). */
+  handle?: ChamferHandle
+}
+
+/**
+ * What a held item's picture is drawn from, the one place a row of ITEMS and a hotbar slot both read (owner,
+ * 2026-12-05: the slot shows "the same picture its ITEMS row shows"): a key item its own picture or model; anything
+ * else its kind, a shard's model, a sound's file; a message carrying a Cashu token is the coin (`coin`, as the row
+ * reads it), any other message the world's sealed letter (`picture`, #1156).
+ */
+export function heldThumbProps(item: Pick<HeldItem, 'type' | 'key' | 'shard' | 'audio'>, coin = false): Pick<Props, 'type' | 'coin' | 'shard' | 'image' | 'model' | 'audio' | 'picture'> {
+  if (item.type === 'key') return { type: 'key', image: item.key?.image, model: item.key?.model }
+  return { type: item.type, coin, shard: item.type === 'shard' ? item.shard : undefined, audio: item.type === 'audio' ? item.audio : undefined, picture: item.type === 'message' && !coin }
 }
 
 function ModelThumb({ model, size, fallback }: { model: ItemModelRef; size: number; fallback: JSX.Element }): JSX.Element {
@@ -84,11 +100,11 @@ function NearModelThumb({ model, size, fallback }: { model: ItemModelRef; size: 
   return <span ref={box} className="itemthumb__wait">{fallback}</span>
 }
 
-export function ItemThumb({ type, coin = false, shard, image, model, size = THUMB_PX, lazy = false, letter, audio, picture = false }: Props): JSX.Element {
-  if (type === 'message' && !coin && letter) return <LetterThumb colour={letter.colour} initial={letter.initial} broken={letter.broken} size={size} />
-  if (type === 'audio' && audio?.hash) return <WaveThumb audio={audio} size={size} />
+export function ItemThumb({ type, coin = false, shard, image, model, size = THUMB_PX, lazy = false, letter, audio, picture = false, className, handle }: Props): JSX.Element {
+  if (type === 'message' && !coin && letter) return <LetterThumb colour={letter.colour} initial={letter.initial} broken={letter.broken} size={size} className={className} handle={handle} />
+  if (type === 'audio' && audio?.hash) return <WaveThumb audio={audio} size={size} className={className} handle={handle} />
   // A message (not a coin) where its picture is asked for: the world's sealed letter, the same picture for every one.
-  if (type === 'message' && !coin && picture) return <MessageThumb size={size} />
+  if (type === 'message' && !coin && picture) return <MessageThumb size={size} className={className} handle={handle} />
   const kind = coin ? 'cashu' : type
   const icon = <ItemIcon className={`itemthumb__icon itemthumb__icon--${kind}`} type={type} coin={coin} size={Math.round(size * (THUMB_ICON_PX / THUMB_PX))} strokeWidth={1.75} />
   const own = image && isPictureUri(image) ? <img className="itemthumb__pic" src={image} alt="" width={size} height={size} draggable={false} /> : null
@@ -97,5 +113,5 @@ export function ItemThumb({ type, coin = false, shard, image, model, size = THUM
     : model
       ? lazy ? <NearModelThumb model={model} size={size} fallback={own ?? icon} /> : <ModelThumb model={model} size={size} fallback={own ?? icon} />
       : own ?? icon
-  return <Chamfer className="itemthumb" size={size}>{inner}</Chamfer>
+  return <Chamfer {...handle} className={className ? `itemthumb ${className}` : 'itemthumb'} size={size}>{inner}</Chamfer>
 }

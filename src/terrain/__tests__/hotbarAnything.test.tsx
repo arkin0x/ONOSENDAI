@@ -149,11 +149,13 @@ describe('getting things into slots', () => {
     expect(useSlotMenu.getState().moving).toBeNull()
   })
 
-  it('the Compiler keeps slot 1: TO SLOT never offers it, and a drop there is refused with a word', () => {
+  it('the Compiler\'s slot takes anything (owner, 2026-12-05): TO SLOT never suggests it (it is not empty), but a slot tapped or dropped on takes the shard, the Compiler staying yours', () => {
     useTerrain.setState({ inventory: bar([1000, 5], { compiler: 'made', slot: 0 }) })
     expect(suggestSlot(useTerrain.getState().inventory, shardEntry)).toBe(2)
-    expect(useTerrain.getState().toSlot(shardEntry, 0)).toBe(false)
-    expect(useTerrain.getState().message).toContain('Compiler')
+    expect(useTerrain.getState().toSlot(shardEntry, 0)).toBe(true)
+    expect(heldAt(useTerrain.getState().inventory, 0)).toEqual(shardEntry)
+    expect(useTerrain.getState().inventory.hotbar.includes(1000)).toBe(false)
+    expect(useTerrain.getState().inventory.compiler).toBe('made')
   })
 
   it('a long press on a slot opens EMPTY SLOT and MOVE; EMPTY SLOT takes it off the bar, MOVE swaps it with the next slot tapped', async () => {

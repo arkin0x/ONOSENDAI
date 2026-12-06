@@ -44,7 +44,7 @@ import { openDatabase, putMany, request } from '../idb'
 import { isLayer, type Layer } from './layer'
 import { OPEN_GROUND, storedRevision, type BaseGround } from './groundRevision'
 import type { KeptCharge } from './quarry'
-import { attachHeld, freeSlot, heldFromNewer, heldRow, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
+import { attachHeld, freeSlot, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
 
 export const TERRAIN_DB = 'onosendai:terrain'
 export const DB_VERSION = 1
@@ -128,14 +128,17 @@ function developOf(v: unknown): DevelopRow | null {
  * hotbar slots (a block id, COMPILER_ID, QUARRY_ID, or 0), and the chosen slot.
  * `compiler`: 'made' when this identity made the Compiler from its recipe,
  * 'granted' when a preview build handed it one to test with
- * (lib/blueprint/devGrant.ts; production never does). Once it has, the Compiler
- * always sits in slot 1 (owner, 2026-11-27), and the block slots shift one
- * along: the ninth block slot is pushed off the bar (its blocks stay in the
- * bag).
+ * (lib/blueprint/devGrant.ts; production never does). When it is first
+ * made it joins the bar in slot 1, and the block slots shift one along (owner,
+ * 2026-11-27): the ninth block slot is pushed off the bar (its blocks stay in
+ * the bag). From then on its slot is a slot like any other (owner, 2026-12-05:
+ * "we should be able to put anything in hotbar slot 1 and 2"): it can be moved,
+ * emptied or filled with something else, and the Compiler stays yours, off the
+ * bar, until it is equipped again from the bag.
  * `charges`: how many Quarry Charges it holds, once it has compiled any
- * (DECK-0010 §8.6, owner 2026-11-27): no cap, 7 a compile, 1 a placing. From
- * the first compile on, the charges have the slot after the Compiler for good,
- * shown at 0 and disabled when none are left.
+ * (DECK-0010 §8.6, owner 2026-11-27): no cap, 7 a compile, 1 a placing. They
+ * join the bar the slot after the Compiler on the first compile, shown at 0
+ * when none are left, and then move, leave and come back as the Compiler does.
  */
 export interface Inventory {
   counts: Record<number, number>
@@ -224,27 +227,54 @@ export function emptyInventory(): Inventory {
   return { counts: {}, hotbar: new Array(HOTBAR_SLOTS).fill(0), slot: 0 }
 }
 
+/** A slot's id in a shift, with the slot it came from (-1 for one joining), so the chosen slot follows what it held. */
+type Shifted = { id: number; from: number }
+
 /**
- * The Compiler joins the bar: slot 1, with the block slots shifted one along
- * and the chosen slot following its block. Unchanged when it is already there.
+ * A shift's slots back to nine: what is pushed off the end is the last slot that is not a tool, so a shift never takes
+ * the Compiler or the charges off the bar (a block pushed off stays in the bag); short, filled with empty slots.
+ */
+function fitBar(list: Shifted[]): Shifted[] {
+  const out = [...list]
+  while (out.length > HOTBAR_SLOTS) {
+    let k = out.length - 1
+    while (k >= 0 && (isCompiler(out[k].id) || isQuarry(out[k].id))) k--
+    out.splice(k < 0 ? out.length - 1 : k, 1)
+  }
+  while (out.length < HOTBAR_SLOTS) out.push({ id: 0, from: -1 })
+  return out
+}
+
+/** The shifted slots as an inventory's: their ids, and the chosen slot where what it held went (the last slot when it was pushed off). */
+function settleShift(inv: Inventory, list: Shifted[], chosen: number): Pick<Inventory, 'hotbar' | 'slot'> {
+  const out = fitBar(list)
+  const at = chosen >= 0 ? out.findIndex((x) => x.from === chosen) : -1
+  return { hotbar: out.map((x) => x.id), slot: at >= 0 ? at : chosen >= 0 ? HOTBAR_SLOTS - 1 : inv.slot }
+}
+
+/**
+ * The Compiler is yours. Made (or granted) for the first time it joins the bar: slot 1, with the block slots shifted
+ * one along and the chosen slot following its block. Already yours, only how it came changes (made beats granted):
+ * its slot, wherever it is, or none (taken off by hand), is left as it is.
  */
 export function withCompiler(inv: Inventory, how: 'made' | 'granted' = 'made'): Inventory {
-  // The typed slots ride along with the block slots (hotbarSlots.ts shiftWithHeld).
-  return shiftWithHeld(inv, (i) => withCompilerIds(i, how))
-}
-
-function withCompilerIds(inv: Inventory, how: 'made' | 'granted'): Inventory {
   // Made beats granted: a Compiler made by hand is kept whatever the preview switch says.
   const compiler = inv.compiler === 'made' ? 'made' : how
-  if (isCompiler(inv.hotbar[0]) && !inv.hotbar.slice(1).some(isCompiler)) return inv.compiler === compiler ? inv : { ...inv, compiler }
-  const blocks = inv.hotbar.filter((id) => !isCompiler(id))
-  const hotbar = [COMPILER_ID, ...blocks].slice(0, HOTBAR_SLOTS)
-  const had = inv.hotbar.indexOf(COMPILER_ID)
-  const slot = isCompiler(inv.hotbar[inv.slot]) ? 0 : Math.min(HOTBAR_SLOTS - 1, inv.slot + (had >= 0 && had < inv.slot ? 0 : 1))
-  return { ...inv, compiler, hotbar, slot }
+  if (inv.compiler === 'made' || inv.compiler === 'granted') return inv.compiler === compiler ? inv : { ...inv, compiler }
+  // The typed slots ride along with the block slots (hotbarSlots.ts shiftWithHeld).
+  return shiftWithHeld(inv, (i) => withCompilerIds(i, compiler))
 }
 
-/** The Compiler off the bar (a preview's grant switched off): the block slots shift back. */
+function withCompilerIds(inv: Inventory, compiler: 'made' | 'granted'): Inventory {
+  if (isCompiler(inv.hotbar[0]) && !inv.hotbar.slice(1).some(isCompiler)) return { ...inv, compiler }
+  const rest = inv.hotbar.map((id, from) => ({ id, from })).filter((x) => !isCompiler(x.id))
+  // The chosen slot follows its block; with the Compiler in hand, slot 1.
+  const chosen = isCompiler(inv.hotbar[inv.slot]) ? -1 : inv.slot
+  const { hotbar, slot } = settleShift(inv, [{ id: COMPILER_ID, from: -1 }, ...rest], chosen)
+  return { ...inv, compiler, hotbar, slot: chosen < 0 ? 0 : slot }
+}
+
+/** The Compiler off the bar (a preview's grant switched off): the block slots after it shift back. */
 export function withoutCompiler(inv: Inventory): Inventory {
   return shiftWithHeld(inv, withoutCompilerIds)
 }
@@ -261,34 +291,28 @@ function withoutCompilerIds(inv: Inventory): Inventory {
 }
 
 /**
- * The charges in the bar, `charges` of them: in the slot after the Compiler
- * (slot 1 with none), the block slots from there shifted one along, the last
- * pushed off the bar (its blocks stay in the bag), and the chosen slot
- * following what it held. Unchanged but for the count when already there.
+ * The charges, `charges` of them. The first compile puts them on the bar: in the slot after the Compiler (slot 1 with
+ * the Compiler off the bar), the slots from there shifted one along, the last that is not a tool pushed off the bar
+ * (its blocks stay in the bag), the chosen slot following what it held. After that only the count changes: their slot,
+ * wherever it is, or none (taken off by hand), is left as it is.
  */
 export function withCharges(inv: Inventory, charges: number): Inventory {
-  return shiftWithHeld(inv, (i) => withChargesIds(i, charges))
+  const n = Math.max(0, Math.floor(charges))
+  if (inv.charges !== undefined) return inv.charges === n ? inv : { ...inv, charges: n }
+  return shiftWithHeld(inv, (i) => withChargesIds(i, n))
 }
 
-function withChargesIds(inv: Inventory, charges: number): Inventory {
-  const n = Math.max(0, Math.floor(charges))
-  const at = isCompiler(inv.hotbar[0]) ? 1 : 0
-  if (inv.hotbar[at] === QUARRY_ID && inv.hotbar.indexOf(QUARRY_ID) === at && inv.hotbar.lastIndexOf(QUARRY_ID) === at) return inv.charges === n ? inv : { ...inv, charges: n }
-  const hotbar: number[] = inv.hotbar.slice(0, at)
-  hotbar.push(QUARRY_ID)
-  // Where each old slot lands, so the chosen one follows what it held.
-  const moved = new Array<number>(inv.hotbar.length).fill(-1)
-  for (let i = 0; i < at; i++) moved[i] = i
-  for (let i = at; i < inv.hotbar.length; i++) {
-    if (isQuarry(inv.hotbar[i])) { moved[i] = at; continue }
-    if (hotbar.length >= HOTBAR_SLOTS) continue
-    moved[i] = hotbar.length
-    hotbar.push(inv.hotbar[i])
-  }
-  while (hotbar.length < HOTBAR_SLOTS) hotbar.push(0)
-  const to = moved[inv.slot] ?? -1
-  const slot = to >= 0 ? to : HOTBAR_SLOTS - 1
-  return { ...inv, hotbar, slot, charges: n }
+function withChargesIds(inv: Inventory, n: number): Inventory {
+  const c = inv.hotbar.indexOf(COMPILER_ID)
+  const at = c >= 0 && c < HOTBAR_SLOTS - 1 ? c + 1 : 0
+  if (inv.hotbar[at] === QUARRY_ID && inv.hotbar.indexOf(QUARRY_ID) === at && inv.hotbar.lastIndexOf(QUARRY_ID) === at) return { ...inv, charges: n }
+  const slots = inv.hotbar.map((id, from) => ({ id, from }))
+  const before = slots.slice(0, at).map((x) => (isQuarry(x.id) ? { id: 0, from: -1 } : x))
+  const after = slots.slice(at).filter((x) => !isQuarry(x.id))
+  // The chosen slot follows what it held; with the charges in hand, their new slot.
+  const chosen = isQuarry(inv.hotbar[inv.slot]) ? -1 : inv.slot
+  const { hotbar, slot } = settleShift(inv, [...before, { id: QUARRY_ID, from: -1 }, ...after], chosen)
+  return { ...inv, hotbar, slot: chosen < 0 ? at : slot, charges: n }
 }
 
 /** Everything one identity has kept. */
@@ -340,17 +364,15 @@ export function tidyInventory(v: unknown): Inventory {
   }
   // The charges, once any were compiled: a whole count, 0 or more (DECK-0010 §8.6).
   const charges = Number.isInteger(v.charges) && (v.charges as number) >= 0 ? v.charges as number : null
-  const hotbar = new Array(HOTBAR_SLOTS).fill(0).map((_, i) => {
-    const id = v.hotbar[i]
-    return Number.isInteger(id) && ((id > 0 && id < 256) || (charges !== null && isQuarry(id))) ? id : 0
-  })
+  const compiler = v.compiler === 'made' || v.compiler === 'granted' ? v.compiler : null
+  // Blocks, and each tool you own kept where it was saved (hotbarSlots.ts keptTools): every build before the tools were
+  // unpinned saved the Compiler in slot 1 and the charges after it, so an old bar reads exactly as it was, and nothing
+  // is moved or pushed off the bar on reading.
+  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null })
   const slot = Number.isInteger(v.slot) && v.slot >= 0 && v.slot < HOTBAR_SLOTS ? v.slot : 0
-  const tidy: Inventory = { counts, hotbar, slot }
-  // The Compiler, once made, is always in slot 1 (withCompiler), whatever was stored.
-  const kept = v.compiler !== 'made' && v.compiler !== 'granted' ? tidy
-    : withCompiler({ ...tidy, hotbar: v.hotbar.slice(0, HOTBAR_SLOTS).map((id, i) => (i === 0 && isCompiler(id) ? id : hotbar[i])) }, v.compiler)
-  // And the charges after it (withCharges).
-  const out = charges === null ? kept : withCharges(kept, charges)
+  const out: Inventory = { counts, hotbar, slot }
+  if (compiler) out.compiler = compiler
+  if (charges !== null) out.charges = charges
   // The synced inventory's entry for this device, when kept.
   const own = tidyOwn(v.own)
   return own ? { ...out, own } : out

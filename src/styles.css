@@ -17171,6 +17171,10 @@ body:has(.deploybar--main) .terrain-held { visibility: hidden; }
 .terrain-kind,
 .bagshard__hit { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .terrain-kind.is-lifted { opacity: 0.4; }
+/* A row's picture in ITEMS and BLUEPRINTS is its drag handle (terrain/bagPlace.ts useRowGrab), only for what you made:
+   the grab cursor, no long press menu and no selection on it; the picture up is dimmed in place. */
+.held__grab { cursor: grab; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.held__grab.is-lifted { opacity: 0.4; }
 .bagdrag-ghost {
   --terrain-slot: 84px;
   position: fixed;
@@ -17604,15 +17608,15 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-act--smash .terrain-act__bar::after { background: linear-gradient(90deg, #ff5a1a, #ffd27a, #fff); }
 .terrain-act--smash.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 3s) linear forwards; }
 .terrain-act--smash:active { --terrain-face: rgba(255, 154, 60, 0.2); }
-/* The Compiler's slot: always slot 1 once made, an orange line, the hammer drawn in it. */
+/* The Compiler's slot, whichever slot it is in: an orange line, the hammer drawn in it. */
 .terrain-slot--compiler { --terrain-line: rgba(255, 154, 60, 0.75); color: #ffb36b; }
 .terrain-slot--compiler.is-on { --terrain-line: #ff9a3c; }
 .terrain-slot--compiler svg { filter: drop-shadow(0 0 4px rgba(255, 140, 40, 0.8)); }
-/* The Quarry Charges' slot: beside the Compiler for good once compiled, the same orange; at 0 greyed out and disabled
-   (DECK-0010 §8.6), its place and its count kept so nothing moves. */
+/* The Quarry Charges' slot, whichever slot it is in: the same orange; at 0 greyed out (DECK-0010 §8.6), its place and
+   its count kept so nothing moves, and still a slot to choose, empty or move (owner, 2026-12-05). */
 .terrain-slot--quarry { --terrain-line: rgba(255, 154, 60, 0.75); color: #ffb36b; }
 .terrain-slot--quarry.is-on { --terrain-line: #ff9a3c; }
-.terrain-slot--quarry.is-out { --terrain-line: rgba(255, 255, 255, 0.22); color: rgba(255, 255, 255, 0.38); cursor: default; filter: none; }
+.terrain-slot--quarry.is-out { --terrain-line: rgba(255, 255, 255, 0.22); color: rgba(255, 255, 255, 0.38); filter: none; }
 .terrain-kind--quarry { color: #ffb36b; }
 .terrain-kind--quarry .chamfer { --chamfer-line: rgba(255, 154, 60, 0.7); }
 .terrain-kind--quarry.is-out { color: rgba(255, 255, 255, 0.4); cursor: default; }
@@ -20430,11 +20434,39 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    as BUILD names what it places. A long press opens EMPTY SLOT and MOVE over the bar. In VIEW a block slot is greyed with
    a thin amber slash, in place. Past 16 the cross rings amber and PLACE dims, in place. */
 .terrain-slot--held { color: #ffd27d; }
-.terrain-slot__thumb { width: calc(var(--terrain-slot) * 0.66); height: calc(var(--terrain-slot) * 0.66); pointer-events: none; }
-.terrain-slot__thumb img { width: 100%; height: 100%; }
+/* A typed slot's picture (terrain/SlotStrip.tsx HeldFace; owner, 2026-12-05: "can we make the shard image area inside
+   the hotbar larger?"): the block tile's box (.terrain-slot .terrain-swatch, 56% of the slot), centred as the tile is,
+   and the picture fills it: a shard's or a model's own picture drawn a quarter larger, so its frame's empty margin
+   goes past the edges and the shape itself reaches them as a tile does; a key's pixel art, a blueprint's model, a
+   sound's waveform as their rows draw them, with no frame of their own inside the slot's (the row's chamfer line and
+   fill are dropped). Under the slot's number and count, which stay on top. */
+.terrain-slot__art {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--terrain-slot, 40px) * 0.56);
+  height: calc(var(--terrain-slot, 40px) * 0.56);
+  pointer-events: none;
+}
+.terrain-slot__art > * { width: 100% !important; height: 100% !important; flex: none; }
+.terrain-slot__art .shardthumb { background: none; border-radius: 0; overflow: visible; }
+/* A shard's picture frames the shape with room round it: until the shape's own box is read it is shown a little
+   larger; once read (terrain/slotFit.ts), scaled until the shape's longest side spans the art box, centred. */
+.terrain-slot__art .shardthumb img { transform: scale(1.25); }
+.terrain-slot__art.is-fitted .shardthumb img { transform: scale(var(--fit, 1.25)) translate(var(--fit-x, 0), var(--fit-y, 0)); }
+.terrain-slot__art .slotart__frame { --chamfer-line-w: 0px; --chamfer-line: transparent; --chamfer-fill: transparent; --chamfer-cut: 0px; }
+.terrain-slot__art .slotart__frame .chamfer__in { inset: 0; overflow: visible; clip-path: none; }
+.terrain-slot__art .slotart__frame .chamfer__in > .shardthumb,
+.terrain-slot__art .slotart__frame .chamfer__in > .itemthumb__wait,
+.terrain-slot__art .slotart__frame .bp-model { width: 100% !important; height: 100% !important; }
+.terrain-slot__art .slotart__frame .itemthumb__icon { width: 80%; height: 80%; }
+.terrain-slot__art .slotart__frame .wavethumb__bars { width: 100%; height: 70%; gap: 1px; }
 .terrain-slot__icon { color: #ffd27d; filter: drop-shadow(0 0 3px rgba(255, 190, 90, 0.55)); }
-.terrain-slot--held.is-out .terrain-slot__thumb,
-.terrain-slot--held.is-out .terrain-slot__icon { opacity: 0.35; }
+.terrain-slot--held.is-out .terrain-slot__art { opacity: 0.35; }
+/* The number and the count over the picture, white (owner: white text), never under it. */
+.terrain-slot__num, .terrain-slot__count { z-index: 1; color: #fff; text-shadow: 0 1px 2px #000; }
 .terrain-slot.is-view-off { --terrain-line: rgba(255, 255, 255, 0.2); }
 .terrain-slot.is-view-off > :not(.terrain-slot__num):not(.terrain-slot__slash) { opacity: 0.32; filter: grayscale(1); }
 .terrain-slot__slash {
@@ -20538,11 +20570,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .slotstrip__slot.is-on .slotstrip__face { --border-c: #ffd27d; --fill: rgba(255, 210, 125, 0.22); }
 .slotstrip__slot.is-over .slotstrip__face { --border-c: #ffd27d; --fill: rgba(255, 210, 125, 0.32); }
 .slotstrip__slot:focus-visible .slotstrip__face { --border-w: 2px; --border-c: #fff; }
-.slotstrip__slot.is-tool { color: #ffb36b; cursor: default; opacity: 0.6; }
 .slotstrip__num { position: absolute; top: 0; left: 2px; font-size: 7px; opacity: 0.75; }
 .slotstrip__slot .terrain-swatch { width: 13px !important; height: 13px !important; }
 .slotstrip__slot .terrain-slot__charge { width: 16px; height: 16px; margin: 0; }
-.slotstrip__slot .terrain-slot__thumb { width: 16px; height: 16px; }
+.slotstrip__slot .terrain-slot__art { width: 16px; height: 16px; }
 
 /* The hotbar in a VIEW opened from MAIN: the same slots, over the bottom row, and PLACE HERE beside it. */
 .terrain-viewbar {

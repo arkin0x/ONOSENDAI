@@ -2,12 +2,15 @@
  * Hotbar.tsx - the nine slots, in MAIN and in a VIEW opened from MAIN (the
  * hotbar takes anything: lib/terrain/hotbarSlots.ts).
  *
- * Each slot holds a block, a tool (the Compiler in slot 1 once made, its
- * charges after it) or a typed thing: a shard you made, an item of your own
- * make, a seed's DNA, a blueprint card. 1 to 9, the wheel or a tap choose a
- * slot. A long press (or a right click) on a slot that is not a tool's opens
- * its two actions over the bar: EMPTY SLOT (the thing stays where it is kept,
- * nothing is lost) and MOVE (then tap the slot it goes to; the two swap). A
+ * Each slot holds a block, a tool (the Compiler, the Quarry Charges) or a
+ * typed thing: a shard you made, an item of your own make, a seed's DNA, a
+ * blueprint card. Any slot takes anything (owner, 2026-12-05: "we should be
+ * able to put anything in hotbar slot 1 and 2"): the tools join slots 1 and 2
+ * when first made, and from then on move, leave and come back as anything
+ * else. 1 to 9, the wheel or a tap choose a slot. A long press (or a right
+ * click) on a slot holding something opens its two actions over the bar:
+ * EMPTY SLOT (the thing stays where it is kept, a tool yours: nothing is
+ * lost) and MOVE (then tap the slot it goes to; the two swap). A
  * tile dragged here from a list goes into the slot it is dropped on
  * (terrain/SlotStrip.tsx), and so does a BAG tile held and dragged here
  * (terrain/bagDrag.ts): the slot under it lights when it would take it.
@@ -25,7 +28,7 @@ import { create } from 'zustand'
 import { ArrowLeftRight, Eraser } from 'lucide-react'
 import { useTerrain } from '../store/useTerrain'
 import { isCompiler, isQuarry } from '../lib/terrain/terrainDb'
-import { heldAt, slotEmpty, toolSlot } from '../lib/terrain/hotbarSlots'
+import { heldAt, isTool, slotEmpty } from '../lib/terrain/hotbarSlots'
 import { blockName } from '../lib/terrain/blocks'
 import { resolveHeld, placeHeldFromView } from '../store/hotbarPlace'
 import { useWorkshop } from '../store/useWorkshop'
@@ -84,7 +87,7 @@ export function pressSlot(i: number, view = false): void {
   const opens = !moving && slotEmpty(st.inventory, i)
   tapSlot(i, view)
   if (st.sheet) {
-    if (!moving && !toolSlot(st.inventory, i)) useSlotPick.setState({ slot: i })
+    if (!moving) useSlotPick.setState({ slot: i })
     if (opens) aimOpenBagAtEmpty()
     return
   }
@@ -105,21 +108,21 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   useEffect(() => () => { if (press.current) clearTimeout(press.current.timer) }, [])
   const id = inv.hotbar[i]
   const e = heldAt(inv, i)
-  const tool = toolSlot(inv, i)
+  const tool = isTool(id)
   const n = id && !tool ? inv.counts[id] ?? 0 : null
   const left = isQuarry(id) ? inv.charges ?? 0 : null
   const thing = e ? resolveHeld(e) : null
   // Blocks place and tools work in first person only: in VIEW their slots are greyed with the slash, in place.
   const offInView = view && !!id
-  // Only a slot holding something has the menu: an empty one has nothing to empty or move.
-  const menuable = !tool && (!!id || !!e)
+  // Only a slot holding something has the menu: an empty one has nothing to empty or move. A tool's has it too.
+  const menuable = !!id || !!e
   const label = isCompiler(id) ? `The Compiler, slot ${i + 1}`
     : isQuarry(id) ? `Quarry Charges, ${left} left, slot ${i + 1}`
       : id ? `${blockName(id)}, ${n} carried, slot ${i + 1}`
         : thing ? `${thing.name}, slot ${i + 1}` : `Empty slot ${i + 1}: open the bag to equip something`
   const title = offInView && tool ? `${isCompiler(id) ? 'The Compiler' : 'Quarry Charges'}: works in MAIN (${i + 1})`
-    : isCompiler(id) ? `The Compiler: hold SMASH (${i + 1})`
-    : isQuarry(id) ? (left ? `Quarry Charges: ${left}. PLACE one to loosen a 7x7x7 area (${i + 1})` : `No Quarry Charges left: compile more (${i + 1})`)
+    : isCompiler(id) ? `The Compiler: hold SMASH (${i + 1}). Hold for EMPTY SLOT or MOVE`
+    : isQuarry(id) ? (left ? `Quarry Charges: ${left}. PLACE one to loosen a 7x7x7 area (${i + 1}). Hold for EMPTY SLOT or MOVE` : `No Quarry Charges left: compile more (${i + 1}). Hold for EMPTY SLOT or MOVE`)
       : offInView ? `${blockName(id)}: places in MAIN, PLACE HERE takes you there (${i + 1})`
         : id ? `${blockName(id)}: ${n} (${i + 1})`
           : thing ? `${thing.name}${thing.missing ? ': gone from where it was kept' : ''}. PLACE puts it where you aim (${i + 1}). Hold for EMPTY SLOT or MOVE`
@@ -148,7 +151,6 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
     <button
       className={cls.join(' ')}
       {...noCallout}
-      disabled={isQuarry(id) && left === 0 && moving === null}
       onPointerDown={startPress}
       onPointerMove={movePress}
       onPointerUp={endPress}

@@ -19071,9 +19071,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .saved-locator__path { stroke: rgba(255, 207, 74, 0.55); stroke-width: 1; stroke-dasharray: 3 3; }
 .saved-locator__star { fill: var(--sv-gold); stroke: #fff6d6; stroke-width: 0.8; filter: drop-shadow(0 0 3px rgba(255, 207, 74, 0.8)); }
 .saved-locator__star.is-past { opacity: 0.85; }
-/* A chunk's view: TARGET, VIEW and PLOT a third each, as on its row; then SET WAYPOINT, then RENAME and REMOVE (red). */
+/* A chunk's view: TARGET and VIEW half each, as on its row; then SET WAYPOINT, then RENAME and REMOVE (red). */
 .saved-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 12px; }
-.saved-actions--main { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.saved-actions--main { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .saved-actions--main + .saved-actions { margin-top: 6px; }
 .saved-act {
   --cham-cut: 7px;
@@ -19143,27 +19143,43 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   cursor: pointer;
 }
 .saved-tab.is-on { color: var(--sv-gold); background: rgba(255, 207, 74, 0.08); border-bottom-color: var(--sv-gold); }
-/* A row with its actions on the right: GO and TARGET for a chunk, PLOT and EDIT for a place, each 44px square. */
+/* A row with its actions on the right, each a 44px column of the row's height: TARGET and VIEW for a chunk, VIEW for a
+   place (PLOT gone, owner, 2026-12-06). */
 .saved-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; gap: 6px; }
-.saved-acts { display: grid; grid-template-columns: 44px 44px; gap: 4px; align-items: center; }
-.saved-acts--three { grid-template-columns: 44px 44px 44px; }
+.saved-acts { display: grid; grid-template-columns: 44px; gap: 4px; align-items: center; }
+.saved-acts--two { grid-template-columns: 44px 44px; }
 .saved-act--row { flex-direction: column; gap: 2px; width: 44px; height: 64px; padding: 0; font-size: 8px; letter-spacing: 0.08em; }
 .saved-act__word { line-height: 1; }
 /* REMOVE first, a gap, the name, then keep and cancel: the trash is never beside cancel (review of #1095). */
 .saved-row--edit { grid-template-columns: 44px minmax(0, 1fr) 44px 44px; gap: 4px; cursor: default; padding: 0 6px; }
 .saved-row--edit .saved-rename__input { margin-left: 8px; }
 .saved-row--edit .saved-act--row { height: 44px; }
-/* A narrow phone: the row's picture gives way to its name, so the name, its finds and the distance still read beside
-   TARGET, VIEW and PLOT. The name may take two lines, in place of the saved date, inside the row's same 64px (review of
-   #1113: "Glowcore…" at 360). */
-@media (max-width: 400px) {
-  .saved-item .saved-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; padding: 0 6px 0 10px; }
-  .saved-item .saved-row > :first-child { display: none; }
-  .saved-item .saved-row__where { min-width: 0; }
+/* A phone (owner, 2026-12-06: "on this narrow media query, lets move the 3 buttons down to their own row just under the
+   button and make them very short but equally wide, looking like part of the same group as the wide chunk button above
+   it"; PLOT then went, leaving TARGET and VIEW): each saved item is one piece. The row's button takes the full width,
+   with its best find's block and its name back in it, the name taking two lines in place of the saved date inside the
+   row's same 64px. Under it, 2px below, TARGET and VIEW (VIEW alone for a place) in one row, equally wide, 34px tall
+   with the icon beside the word, edge to edge with the button. The group's two cuts are its own: the button keeps its
+   top-left, the last action takes the bottom-right, and every corner between is square (hud/ui/chamfer.css
+   --chamfer-tl, --chamfer-br), all in the row's line colour. 10px between groups, and a line with UNDO or a rename
+   stands exactly a group's height, so nothing moves. At 412 and 430 the actions beside the row squeezed its name to
+   "Pris…" as 360 did (review of #1113: "Glowcore…" at 360), so this reaches 480. */
+@media (max-width: 480px) {
+  .saved-list { gap: 10px; }
+  .saved-item { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .saved-item .saved-row { --chamfer-br: 0px; }
   .saved-item .saved-row__name { align-items: flex-start; line-height: 1.15; }
   .saved-item .saved-row__name > svg, .saved-item .saved-row__name > .plane { margin-top: 1px; }
   .saved-item .saved-row__name-text { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   .saved-item .saved-row__date { display: none; }
+  .saved-acts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .saved-acts--two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .saved-acts .saved-act--row { flex-direction: row; gap: 6px; width: auto; height: 34px; font-size: 9.5px; letter-spacing: 0.1em; --chamfer-tl: 0px; --chamfer-br: 0px; }
+  .saved-acts .saved-act--row:last-child { --chamfer-br: 8px; }
+  /* The row's own line, so the group reads as one piece; a lit TARGET keeps its gold. */
+  .saved-acts .saved-act--row:not(.is-on) { --cham-line: rgba(211, 154, 60, 0.28); }
+  .saved-acts .saved-act--row > svg { width: 14px; height: 14px; }
+  .saved-row--removed, .saved-row--edit { height: 100px; }
 }
 
 /* CARD's small gold star while you are in a chunk you starred (terrain/TerrainView.tsx). */

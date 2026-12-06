@@ -15,7 +15,13 @@
  *                  --border-c  the line's colour (default the house cyan)
  *                  --fill      the fill, any background (or just set the
  *                              element's own background)
- *                Hover, active, disabled and focus states change those four
+ *                and, only where one corner differs, --chamfer-tl or
+ *                --chamfer-br: that corner's cut alone (0px for a square
+ *                corner), the other keeping --chamfer. So a group of
+ *                pieces reads as one, its two cuts at its own two ends
+ *                (SAVED's rows on a phone: the row's top-left cut, the last
+ *                action's bottom-right).
+ *                Hover, active, disabled and focus states change those
  *                and nothing else. No border, no outline, no inset ring.
  *   - solid, no line (chips, wells, swatches): class "chamfer-clip" (or the
  *                CLIP list below), with --chamfer.
@@ -53,6 +59,9 @@
 @property --border-w { syntax: '<length>'; inherits: false; initial-value: 1px; }
 @property --border-c { syntax: '<color>'; inherits: false; initial-value: rgba(0, 229, 255, 0.45); }
 @property --fill { syntax: '*'; inherits: false; }
+/* One corner's own cut; unset (the guaranteed-invalid initial value), the corner takes --chamfer. */
+@property --chamfer-tl { syntax: '*'; inherits: false; }
+@property --chamfer-br { syntax: '*'; inherits: false; }
 
 /* ---- RING: outlined. One selector a line, so a new one rebases cleanly. ---- */
 :where(
@@ -127,13 +136,15 @@
   --border-w: 1px;
   --border-c: rgba(0, 229, 255, 0.45);
   --fill: initial;
+  --chamfer-tl: initial;
+  --chamfer-br: initial;
   /* No browser's own border under the ring: a button's grey outset bevel, an input's inset (owner, 2026-12-05, of
      the recentre button: "this target button has weird edges"). A stylesheet beats the browser's whatever the
      specificity, so this holds at none; a rule of the element's own never sets a border here anyway (THE RULE). */
   border: 0;
   position: relative;
   background: var(--fill);
-  clip-path: polygon(var(--chamfer, 8px) 0, 100% 0, 100% calc(100% - var(--chamfer, 8px)), calc(100% - var(--chamfer, 8px)) 100%, 0 100%, 0 var(--chamfer, 8px));
+  clip-path: polygon(var(--chamfer-tl, var(--chamfer, 8px)) 0, 100% 0, 100% calc(100% - var(--chamfer-br, var(--chamfer, 8px))), calc(100% - var(--chamfer-br, var(--chamfer, 8px))) 100%, 0 100%, 0 var(--chamfer-tl, var(--chamfer, 8px)));
 }
 :where(
   .chamfered,
@@ -205,10 +216,15 @@
   --chamfer: inherit;
   --border-w: inherit;
   --border-c: inherit;
-  /* The cut, the line's width, and where the inner diagonal meets the inner sides (--chamfer + --border-w x (sqrt 2 - 1)). */
-  --_c: var(--chamfer, 8px);
+  --chamfer-tl: inherit;
+  --chamfer-br: inherit;
+  /* Each corner's cut, the line's width, and where each inner diagonal meets the inner sides (the cut + --border-w x
+     (sqrt 2 - 1); a square corner, cut 0, meets them at --border-w). */
   --_b: var(--border-w, 1px);
-  --_i: calc(var(--_c) + var(--_b) * 0.41421356);
+  --_t: var(--chamfer-tl, var(--chamfer, 8px));
+  --_r: var(--chamfer-br, var(--chamfer, 8px));
+  --_it: max(var(--_b), calc(var(--_t) + var(--_b) * 0.41421356));
+  --_ir: max(var(--_b), calc(var(--_r) + var(--_b) * 0.41421356));
   content: '';
   position: absolute;
   inset: 0;
@@ -216,8 +232,8 @@
   pointer-events: none;
   background: var(--border-c, rgba(0, 229, 255, 0.45));
   clip-path: polygon(evenodd,
-    var(--_c) 0, 100% 0, 100% calc(100% - var(--_c)), calc(100% - var(--_c)) 100%, 0 100%, 0 var(--_c), var(--_c) 0,
-    var(--_i) var(--_b), calc(100% - var(--_b)) var(--_b), calc(100% - var(--_b)) calc(100% - var(--_i)), calc(100% - var(--_i)) calc(100% - var(--_b)), var(--_b) calc(100% - var(--_b)), var(--_b) var(--_i), var(--_i) var(--_b));
+    var(--_t) 0, 100% 0, 100% calc(100% - var(--_r)), calc(100% - var(--_r)) 100%, 0 100%, 0 var(--_t), var(--_t) 0,
+    var(--_it) var(--_b), calc(100% - var(--_b)) var(--_b), calc(100% - var(--_b)) calc(100% - var(--_ir)), calc(100% - var(--_ir)) calc(100% - var(--_b)), var(--_b) calc(100% - var(--_b)), var(--_b) var(--_it), var(--_it) var(--_b));
   transition: inherit;
 }
 

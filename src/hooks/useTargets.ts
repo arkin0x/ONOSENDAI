@@ -11,10 +11,9 @@ import { useMemo } from 'react'
 import { EARTH } from '../lib/palette'
 import { targetColor, type CyberTarget } from '../lib/targets'
 import { usePresence } from '../store/usePresence'
-import { samePosition, useCyberspace } from '../store/useCyberspace'
+import { useCyberspace } from '../store/useCyberspace'
 import { useMutes } from '../store/useMutes'
 import { useStarredChunks } from '../store/starredChunks'
-import { plotReached, useGoal } from '../store/useGoal'
 import { parseChunkKey } from '../lib/terrain/coords'
 import { STAR_GOLD, chunkCentre, chunkName } from '../lib/terrain/starredChunk'
 import { AVATAR_REACH, avatarDrawnInView } from '../scene/avatarInView'
@@ -67,8 +66,6 @@ export function useTargets(): CyberTarget[] {
     const e = s.guide?.hud ? s.entries.find((x) => x.c === s.guide!.key) : undefined
     return e ? chunkName(e) : ''
   })
-  // A spot PLOT set from SAVED (terrain/savedActs.ts plotTo): marked until you reach its chunk or the goal goes.
-  const plotted = useGoal((s) => (s.goal?.plotted ? s.goal : null))
 
   return useMemo(() => {
     const out: CyberTarget[] = []
@@ -98,10 +95,6 @@ export function useTargets(): CyberTarget[] {
     // The saved chunk you set as the HUD TARGET: its centre, in gold, in its own plane only.
     const chunk = chunkTarget ? parseChunkKey(chunkTarget) : null
     if (chunk && chunk.plane === plane) out.push({ id: 'starred-chunk', label: (chunkLabel || 'SAVED CHUNK').toUpperCase(), color: STAR_GOLD, at: chunkCentre(chunk) })
-    // The spot PLOT marked, in gold, in its own plane, gone once you stand in its chunk; not again where the chunk's TARGET is.
-    if (plotted && plotted.plane === plane && !plotReached(plotted.target, plotted.plane, position, headPlane) && !(chunk && chunk.plane === plotted.plane && samePosition(chunkCentre(chunk), plotted.target))) {
-      out.push({ id: 'plot', label: plotted.label.toUpperCase(), color: STAR_GOLD, at: plotted.target })
-    }
     // Ideaspace has no physical mapping, so there is no planet in it to point at.
     if (plane === 0) {
       out.push({
@@ -115,5 +108,5 @@ export function useTargets(): CyberTarget[] {
     return out
     // tracked is what targetList reads; listed so the memo follows it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plane, headPlane, spectating, focused, youDrawn, position, tracked, focus, people, me, viewingEarth, blocked, chunkTarget, chunkLabel, plotted])
+  }, [plane, headPlane, spectating, focused, youDrawn, position, tracked, focus, people, me, viewingEarth, blocked, chunkTarget, chunkLabel])
 }

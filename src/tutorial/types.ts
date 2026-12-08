@@ -31,7 +31,7 @@ export type TutorialWait = Exclude<DemoAction, 'spawn'> | TutorialAction
  * course's start reached, gravity on in WALK, the finish chest found and
  * something in it taken; the workshop opened and closed again.
  */
-export type TutorialAction = 'see-chest' | 'open-chest' | 'take' | 'at-chunk' | 'at-target' | 'gravity' | 'see-finish' | 'take-finish' | 'workshop' | 'at-plot' | 'agent-copy' | 'placed' | EarthRouteAction | TerrainRouteAction | MainViewAction
+export type TutorialAction = 'see-chest' | 'open-chest' | 'take' | 'at-chunk' | 'at-target' | 'gravity' | 'see-finish' | 'take-finish' | 'workshop' | 'at-plot' | 'agent-copy' | 'spectate-friend' | 'placed' | EarthRouteAction | TerrainRouteAction | MainViewAction
 
 /**
  * The waits of the tour on MAIN and VIEW (tutorial/mainView.ts; plan

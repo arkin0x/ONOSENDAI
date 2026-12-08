@@ -78,7 +78,7 @@ import { notePadMode, pressView, useViewToggle, viewKey } from '../../store/view
 import { TerrainDock } from '../../terrain/TerrainDock'
 import { FocusBar } from '../FocusBar'
 import { useNewcomer } from '../../newcomer/useNewcomer'
-import { BUILD_STAGES, buildStage, type BuildFacts } from '../../tutorial/buildRoute'
+import { buildPointer, buildStage, type BuildFacts } from '../../tutorial/buildRoute'
 
 const S = () => useCyberspace.getState()
 
@@ -417,14 +417,14 @@ describe('MAIN by touch alone (owner, 2026-12-03: "There is only MAIN and VIEW")
 })
 
 describe('the tour\'s build step from TERRAIN (review of #1084 and #1092: no mode button to tap, no B on a phone)', () => {
-  const facts: BuildFacts = { menuOpen: false, itemsOpen: null, shardActionsOpen: false, inWorkshop: true, building: false, lined: false }
+  const facts: BuildFacts = { menuOpen: false, bagOpen: false, slot: 1, chosen: 1, main: true, view: false, lined: false }
 
-  it('the shard moved: PLACE IT on its row, or off script the menu and CREATE\'s BUILD; a real button glows every time', () => {
+  it('the shard on the hotbar: PLACE in MAIN, PLACE HERE in VIEW; never a mode button', () => {
     switchMode('terrain')
-    expect(buildStage({ ...facts, menuOpen: true, itemsOpen: 'loot', placeIt: true })).toBe('placeit')
-    expect(BUILD_STAGES.placeit.glow).toBe('.terrain-sheet .items-modal--loot .held__place')
-    expect(buildStage(facts)).toBe('reopen')
-    expect(buildStage({ ...facts, menuOpen: true })).toBe('build')
-    for (const s of Object.values(BUILD_STAGES)) expect(s.glow).not.toBeNull()
+    expect(buildStage(facts)).toBe('place')
+    expect(buildPointer('place', 'Trampoline', 1, true).glow).toBe('.terrain-act--place')
+    expect(buildStage({ ...facts, main: false, view: true })).toBe('placehere')
+    expect(buildPointer('placehere', 'Trampoline', 1, true).glow).toBe('.terrain-placehere')
+    for (const st of ['place', 'placehere', 'slot', 'confirm'] as const) expect(buildPointer(st, 'Trampoline', 1, true).glow ?? '').not.toMatch(/touchops__commit|terraindock__btn--back|modebtn/)
   })
 })

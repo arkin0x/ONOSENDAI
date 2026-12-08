@@ -106,12 +106,14 @@ afterEach(() => {
 })
 
 describe('the old script', () => {
-  it('uses none of it: no needsMain, home or holdsGravity, none of the new waits or effects', () => {
+  it('uses none of it: no needsMain, home or holdsGravity, none of the new waits or effects; past the basics only, the choices and BUILD SOMETHING stand in MAIN', () => {
     const NEW_WAITS = ['main', 'view', 'saved-chunk', 'scan-on']
     const NEW_EFFECTS = ['view-aim-chunk', 'view-aim-plot', 'face-box']
+    // Owner, 2026-12-08: the routes after the basics run on MAIN, where the hotbar is (tutorial/buildRoute.ts).
+    const HOMES: Record<string, string> = { choice: 'main', 'build-place': 'main' }
     for (const s of TUTORIAL_SCRIPT.steps) {
       expect(s.needsMain, s.id).toBeUndefined()
-      expect(s.home, s.id).toBeUndefined()
+      expect(s.home, s.id).toBe(HOMES[s.id])
       expect(s.holdsGravity, s.id).toBeUndefined()
       expect(NEW_WAITS, s.id).not.toContain(s.wait)
       expect(NEW_WAITS, s.id).not.toContain(s.advanceOn)

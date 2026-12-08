@@ -32,7 +32,9 @@ vi.hoisted(() => {
     setItem: (k: string, v: string) => { m.set(k, String(v)) },
   }
 })
-vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publish: vi.fn(async () => ({ ok: true, accepted: [] })), publishMany: vi.fn(async () => ({ ok: true, accepted: [] })), query: vi.fn(async () => []) }))
+vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publish: vi.fn(async () => ({ ok: true, accepted: [] })), publishMany: vi.fn(async () => ({ ok: true, accepted: [] })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []), queryEach: vi.fn(async () => []) }))
+// The choices stand the player in MAIN (2026-12-08), and TERRAIN opening reads your follows off the general relays (store/terrainShare.ts loadFollows): none here.
+vi.mock('../../lib/contacts', async (orig) => ({ ...(await orig() as object), fetchContacts: vi.fn(async () => []), followsOf: vi.fn(async () => []) }))
 const menu = vi.hoisted(() => ({ calls: [] as boolean[] }))
 vi.mock('../../hooks/useMenuOpen', async (orig) => ({ ...(await orig() as object), setMenuOpen: (o: boolean) => { menu.calls.push(o) } }))
 
@@ -48,7 +50,7 @@ import { stepsThrough, NEWCOMER_DEFAULT, newcomerViewOf } from '../../newcomer/u
 import { AGENTS, BUILD_PLACE, COMMIT, FINISH, PAD_ARROWS, TUTORIAL_SCRIPT } from '../script'
 import { TARGET, TARGET_SIDE, TARGET_ZONE, courseToWorld, onTarget, targetAt } from '../course'
 import { tutorialLayout } from '../layout'
-import { BUILD_STAGES, buildStage, type BuildFacts } from '../buildRoute'
+import { BUILD_STAGE_IDS, buildPointer, buildStage, type BuildFacts } from '../buildRoute'
 import { BOARD_PICK_FIRST_GLOW, TRIPS_GLOW } from '../earthRoute'
 import { FINER_KEY } from '../director'
 
@@ -93,8 +95,8 @@ describe('every control the tour points at is on screen and pulses (owner: "grav
     ...steps.filter((s) => s.scene?.highlight).map((s) => [s.id, s.scene!.highlight!] as [string, string]),
     ['to-course', PAD_ARROWS], ['to-course', COMMIT], ['to-course', FINER_KEY],
     ['earth-board', BOARD_PICK_FIRST_GLOW], ['earth-board', TRIPS_GLOW], ['earth-ride', TRIPS_GLOW],
-    // A stage that glows nothing (glow null: TERRAIN's 'Press B to build.') points at nothing to check.
-    ...Object.values(BUILD_STAGES).filter((b) => b.glow !== null).map((b) => ['build-place', b.glow] as [string, string]),
+    // A stage that glows nothing (the hotbar still being read; E with a mouse) points at nothing to check.
+    ...BUILD_STAGE_IDS.map((st) => buildPointer(st, 'Trampoline', 1, true).glow).filter((g): g is string => g !== null).map((g) => ['build-place', g] as [string, string]),
   ]
 
   it.each(pointed)('%s points at %s, which the newcomer view shows then', (id, highlight) => {
@@ -231,16 +233,18 @@ describe('the tour steps that wait on a press', () => {
     expect(usePanelLayout.getState().front).toBe(null)
   })
 
-  it('Build something follows each press, shows ITEMS alone, and has FINISH only once something is placed', async () => {
+  it('Build something stands in MAIN, points at a press, and has FINISH only once something is placed', async () => {
     await import('../buildRoute')
     expect(BUILD_PLACE.wait).toBe('placed')
     expect(BUILD_PLACE.stay).toBe(true)
+    expect(BUILD_PLACE.home).toBe('main')
+    expect(BUILD_PLACE.allows).toEqual(['terrain'])
     useTutorial.getState().start({ at: 'choice' })
     useTutorial.getState().choose('build')
     expect(id()).toBe('build-place')
-    expect(usePanelLayout.getState()).toMatchObject({ front: 'items', frontOnly: true })
-    expect(useTutorial.getState().stepNote).toBe(BUILD_STAGES.menu.note)
-    expect(useTutorial.getState().stepHighlight).toBe(BUILD_STAGES.menu.glow)
+    // No ITEMS alone in the menu any more: the menu is not used.
+    expect(usePanelLayout.getState()).toMatchObject({ front: null, frontOnly: false })
+    expect(useTutorial.getState().stepNote).not.toBeNull()
     expect(useTutorial.getState().done).toBe(false)
     // Placed: done, and it stays for FINISH.
     useShards.setState({ placedLast: { pending: null, spot: 'x', count: 1 } as never })
@@ -249,50 +253,41 @@ describe('the tour steps that wait on a press', () => {
     expect(id()).toBe('build-place')
     useTutorial.getState().next()
     expect(id()).toBe('choice')
-    expect(usePanelLayout.getState()).toMatchObject({ front: null, frontOnly: false })
   })
 
-  it('works out the next press from what the player has really done, in any order (MAIN and VIEW only: PLACE IT, no mode button)', () => {
-    const base: BuildFacts = { menuOpen: false, itemsOpen: null, shardActionsOpen: false, inWorkshop: false, building: false, lined: false }
+  it('works out the next press from what the player has really done, in any order (MAIN and VIEW only, from the hotbar)', () => {
+    const base: BuildFacts = { menuOpen: false, bagOpen: false, slot: 2, chosen: 2, main: true, view: false, lined: false }
     const walk: Array<[Partial<BuildFacts>, string]> = [
-      [{}, 'menu'],
-      [{ menuOpen: true }, 'loot'],
-      [{ menuOpen: true, itemsOpen: 'loot' }, 'actions'],
-      [{ menuOpen: true, itemsOpen: 'loot', shardActionsOpen: true }, 'move'],
-      [{ menuOpen: true, itemsOpen: 'loot', inWorkshop: true, placeIt: true }, 'placeit'],
-      [{ inWorkshop: true, lined: true }, 'place'],
+      [{ slot: null }, 'ready'],
+      [{ chosen: 0 }, 'slot'],
+      [{}, 'place'],
+      [{ lined: true }, 'confirm'],
+      [{ main: false, view: true }, 'placehere'],
+      [{ main: false, view: true, lined: true }, 'confirm'],
+      [{ menuOpen: true }, 'menu'],
+      [{ bagOpen: true }, 'bag'],
+      [{ menuOpen: true, bagOpen: true }, 'menu'],
+      [{ main: false }, 'main'],
+      // The cards up win over a menu opened over them: their PLACE is still the next press.
+      [{ lined: true, menuOpen: true }, 'confirm'],
     ]
-    for (const [f, stage] of walk) expect(buildStage({ ...base, ...f })).toBe(stage)
-    // Off script: the menu shut before OTHER LOOT points back at the menu; KEY ITEMS opened by mistake points at its ✕.
-    expect(buildStage({ ...base, menuOpen: false })).toBe('menu')
-    expect(buildStage({ ...base, menuOpen: true, itemsOpen: 'keys' })).toBe('keys')
-    // The shard in the workshop and no PLACE IT row, all through the bag (unified BAG plan, PR 6): SHARDS, MINE, the
-    // shard, PLACE; the bag shut, the menu, CREATE's BUILD, the BUILD bar's BUILD (the bag on MAKE), then SHARDS.
-    expect(buildStage({ ...base, menuOpen: true, itemsOpen: 'loot', inWorkshop: true })).toBe('shards')
-    expect(buildStage({ ...base, inWorkshop: true, bagTab: 'make' })).toBe('shards')
-    expect(buildStage({ ...base, inWorkshop: true, bagTab: 'feed' })).toBe('mine')
-    expect(buildStage({ ...base, inWorkshop: true, bagTab: 'shards' })).toBe('pick')
-    expect(buildStage({ ...base, inWorkshop: true, bagTab: 'shards', shardPicked: true })).toBe('placeshard')
-    expect(buildStage({ ...base, inWorkshop: true })).toBe('reopen')
-    expect(buildStage({ ...base, menuOpen: true, inWorkshop: true })).toBe('build')
-    expect(buildStage({ ...base, inWorkshop: true, building: true })).toBe('make')
-    expect(buildStage({ ...base, inWorkshop: true, building: true, bagTab: 'make' })).toBe('shards')
-    // Before the move, the bag on another tab: ITEMS.
-    expect(buildStage({ ...base, bagTab: 'make' })).toBe('items')
+    for (const [f, stage] of walk) expect(buildStage({ ...base, ...f }), JSON.stringify(f)).toBe(stage)
   })
 
-  it('every stage glows a real button (a phone has no B key), none of them a mode button', () => {
-    for (const [name, s] of Object.entries(BUILD_STAGES)) {
-      expect(s.glow, name).not.toBeNull()
-      expect(s.glow, name).not.toMatch(/touchops__commit|touchops__onward|terraindock__btn--back/)
-      expect(s.note, name).not.toMatch(/Press B|mode button/)
+  it('every stage that glows glows a real button (a phone has no B key), none of them a mode button; the slot glow names its slot', () => {
+    for (const st of BUILD_STAGE_IDS) {
+      for (const touch of [true, false]) {
+        const p = buildPointer(st, 'Trampoline', 4, touch)
+        expect(p.glow ?? '', st).not.toMatch(/touchops__commit|touchops__onward|terraindock__btn--back|objpick|buildbar__/)
+        expect(p.note, st).not.toMatch(/Press B|mode button|\u2014/)
+      }
     }
-    expect(BUILD_STAGES.placeit.glow).toContain('.held__place')
-    expect(BUILD_STAGES.build.glow).toContain('[data-panel-id="create"] .shards__build')
-    // None points at what PR 6 took away: the PLACE HERE chooser, Place an object, its rows.
-    for (const s of Object.values(BUILD_STAGES)) expect(s.glow ?? '').not.toMatch(/objpick|Place object|buildbar__act\[/)
-    expect(BUILD_STAGES.make.glow).toBe('.buildbar__make')
-    expect(BUILD_STAGES.placeshard.glow).toContain('.bagpick__place')
+    expect(buildPointer('slot', 'Trampoline', 4).glow).toBe('.terrain-hotbar [data-hotbar-slot="4"]')
+    expect(buildPointer('slot', 'Trampoline', 4).note).toMatch(/slot 5/)
+    expect(buildPointer('place', 'Trampoline', 4, true).glow).toBe('.terrain-act--place')
+    // With a mouse MAIN has no PLACE button: E, nothing glowing.
+    expect(buildPointer('place', 'Trampoline', 4, false).glow).toBeNull()
+    expect(buildPointer('confirm', 'Trampoline', 4).glow).toBe('.deploybar__deploy:not(.deploybar__decline)')
   })
 })
 

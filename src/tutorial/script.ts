@@ -315,7 +315,7 @@ export const CHOICE: TutorialStep = {
   // Every route starts from MAIN at your own head, the layout the player keeps after the tour (owner, 2026-12-08): out
   // of the course's WALK, an Earth view, a friend watched (tutorial/mainView.ts standInMain).
   home: 'main',
-  allows: ['terrain'],
+  onMain: true,
   // On a browser that cannot ride (Firefox, Safari: tutorial/earthRoute.ts 'ride-check'), Earth is offered to look at instead of to ride to.
   effect: 'ride-check',
   choices: [
@@ -347,8 +347,8 @@ export const EARTH: TutorialStep = {
   title: 'Earth',
   caption: "This is Earth! Hyperspace is a train line with stops all over the planet. Let's ride it somewhere.",
   effect: 'view-earth',
-  // Past the basics the routes stand on MAIN, where the player will be after the tour (owner, 2026-12-08).
-  allows: ['terrain'],
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
   then: 'earth-pick',
 }
@@ -365,8 +365,8 @@ export const EARTH_LOOK: TutorialStep = {
   caption: "This is Earth! Hyperspace is a train line with stops all over the planet. Riding it needs Chrome, Edge or Brave on a computer or an Android phone, so here you can look but not ride.",
   hint: 'Drag to look around. FINISH when you are done.',
   effect: 'view-earth',
-  // Past the basics the routes stand on MAIN, where the player will be after the tour (owner, 2026-12-08).
-  allows: ['terrain'],
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
 }
 
@@ -384,8 +384,8 @@ export const EARTH_PICK: TutorialStep = {
   panel: 'earth-trips',
   effect: 'pick-stop',
   wait: 'pick-stop',
-  // Past the basics the routes stand on MAIN, where the player will be after the tour (owner, 2026-12-08).
-  allows: ['terrain'],
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
   then: 'earth-board',
 }
@@ -400,8 +400,8 @@ export const EARTH_BOARD: TutorialStep = {
   effect: 'board-step',
   panel: 'earth-trips',
   wait: 'board',
-  // Past the basics the routes stand on MAIN, where the player will be after the tour (owner, 2026-12-08).
-  allows: ['terrain'],
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
   then: 'earth-ride',
 }
@@ -425,8 +425,8 @@ export const EARTH_RIDE: TutorialStep = {
   panel: 'earth-trips',
   wait: 'ride',
   advanceOn: 'ride-over',
-  // Past the basics the routes stand on MAIN, where the player will be after the tour (owner, 2026-12-08).
-  allows: ['terrain'],
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
 }
 
@@ -443,8 +443,8 @@ export const AGENTS: TutorialStep = {
   // Done on the press; FINISH only then, and the step waits for it.
   wait: 'agent-copy',
   stay: true,
-  // Past the basics the routes stand on MAIN, where the player will be after the tour (owner, 2026-12-08).
-  allows: ['terrain'],
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
 }
 
@@ -465,8 +465,8 @@ export const FRIEND: TutorialStep = {
   // Done on the press; FINISH only then, and the step waits for it (as the AI step does).
   wait: 'spectate-friend',
   stay: true,
-  // Past the basics the routes stand on MAIN, where the player will be after the tour (owner, 2026-12-08).
-  allows: ['terrain'],
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
 }
 
@@ -482,7 +482,7 @@ export const BUILD_PLACE: TutorialStep = {
   hint: 'Tap PLACE.',
   explain: 'Your hotbar holds anything you can place: blocks, shards, items and blueprints. EQUIP puts one there from your BAG. PLACE puts what is in your hand where you look; in VIEW, PLACE HERE puts it at the cursor. The workshop is where you change a shard or make a new one.',
   home: 'main',
-  allows: ['terrain'],
+  onMain: true,
   // One press at a time (owner, 2026-11-23): each press's line and its pulsing control, worked out from what the player has done (tutorial/buildRoute.ts).
   effect: 'teach-build',
   // FINISH only once something is placed; the step waits for it.
@@ -503,8 +503,8 @@ export const STRAYLIGHT: TutorialStep = {
   title: 'Straylight Cafe',
   caption: 'Straylight Cafe is the cyberspace community hub. Hang out, ask questions, and show off what you make.',
   explain: 'It is a community on Armada, a chat app built on nostr, the same network cyberspace runs on. One identity works in both.',
-  // Past the basics the routes stand on MAIN, where the player will be after the tour (owner, 2026-12-08).
-  allows: ['terrain'],
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
   then: 'straylight-identity',
 }
@@ -516,8 +516,8 @@ export const STRAYLIGHT_IDENTITY: TutorialStep = {
   caption: 'Copy your identity from this app to sign into Armada.',
   explain: 'On nostr, your identity is a key. An app signs with it through a signer that holds the key, or with a copy of the key itself.',
   panel: 'straylight-identity',
-  // Past the basics the routes stand on MAIN, where the player will be after the tour (owner, 2026-12-08).
-  allows: ['terrain'],
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
   then: 'straylight-open',
 }
@@ -528,8 +528,8 @@ export const STRAYLIGHT_OPEN: TutorialStep = {
   title: 'Open Straylight Cafe',
   caption: 'The invite opens in a new tab. Log in, accept it, and say hi!',
   action: { label: 'OPEN STRAYLIGHT CAFE', effect: 'open-straylight' },
-  // Past the basics the routes stand on MAIN, where the player will be after the tour (owner, 2026-12-08).
-  allows: ['terrain'],
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
 }
 
@@ -539,7 +539,7 @@ export const FAREWELL: TutorialStep = {
   title: "That's the tour",
   caption: 'Want it again? Open the menu and tap TUTORIAL.',
   modal: true,
-  allows: ['terrain'],
+  onMain: true,
   go: 'FINISH',
 }
 

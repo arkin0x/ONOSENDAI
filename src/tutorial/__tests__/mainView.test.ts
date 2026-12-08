@@ -122,6 +122,23 @@ describe('the old script', () => {
   })
 })
 
+describe('past the basics (2026-12-08): MAIN let through, never the blocks cards\' rules', () => {
+  it('the choices, every route and the last word are onMain, hold no gravity and are no blocks card', async () => {
+    const { holdsGravity, inTerrainRoute } = await import('../terrainRoute')
+    const { terrainTaught } = await import('../../store/modeOrder')
+    const past = TUTORIAL_SCRIPT.steps.filter((s) => s.choices || s.branch || s.id === 'done')
+    expect(past.map((s) => s.id)).toContain('build-place')
+    for (const s of past) {
+      expect(s.onMain, s.id).toBe(true)
+      expect(s.allows, s.id).toBeUndefined()
+      expect(holdsGravity(s), s.id).toBe(false)
+      expect(inTerrainRoute(s), s.id).toBe(false)
+      const index = TUTORIAL_SCRIPT.steps.indexOf(s)
+      expect(terrainTaught({ active: true, index, script: TUTORIAL_SCRIPT }), s.id).toBe(true)
+    }
+  })
+})
+
 describe('the waits', () => {
   const waiting = (wait: TutorialStep['wait']): TutorialStep[] => [
     { id: 'w', title: 'W', caption: 'w', wait },
@@ -279,6 +296,16 @@ describe('the homes', () => {
     } finally {
       registerTutorialHome('view', () => { standInView() })
     }
+  })
+
+  it('the real MAIN home waits out a ride rather than be refused, then stands in MAIN (review, 2026-12-08)', async () => {
+    useCyberspace.setState({ transit: {} as never })
+    runOf([{ id: 'main', title: 'M', caption: 'm', home: 'main', onMain: true }])
+    await settle(40)
+    expect(inMain()).toBe(false)
+    useCyberspace.setState({ transit: null })
+    await settle(40)
+    expect(inMain()).toBe(true)
   })
 
   it('the real VIEW home, through the engine', () => {

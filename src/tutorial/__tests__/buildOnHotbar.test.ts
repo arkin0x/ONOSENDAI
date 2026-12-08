@@ -94,10 +94,9 @@ describe('BUILD SOMETHING on the hotbar', () => {
     expect(heldAt(inv, 2)).toMatchObject({ kind: 'shard', id: 'lantern-1' })
     expect(inv.slot).toBe(2)
     expect(inv.hotbar.slice(0, 2)).toEqual([5, 6])
-    expect(T().stepNote).toMatch(/Lantern is in your hotbar/)
-    // No mouse or finger here (touchCapable false): E, nothing glowing.
-    expect(T().stepNote).toMatch(/press E/)
-    expect(T().stepHighlight).toBeNull()
+    // No finger here (touchCapable false): E, the shard's slot glowing.
+    expect(T().stepNote).toBe('Your Lantern is in slot 3. Look where it should go, then press E (or right click).')
+    expect(T().stepHighlight).toBe('.terrain-hotbar [data-hotbar-slot="2"]')
   })
 
   it('another slot chosen points back at the shard\'s slot; the cards up point at their PLACE; placed is done and stays for FINISH', async () => {
@@ -165,7 +164,7 @@ describe('BUILD SOMETHING on the hotbar', () => {
     session('memory')
     vi.advanceTimersByTime(500)
     expect(heldAt(useTerrain.getState().inventory, 2)).toMatchObject({ kind: 'shard', id: 'lantern-1' })
-    expect(T().stepNote).toMatch(/Lantern is in your hotbar/)
+    expect(T().stepNote).toMatch(/Lantern is in slot 3/)
   })
 
   it('a shard in hand already is the one placed: nothing is moved', async () => {
@@ -175,6 +174,45 @@ describe('BUILD SOMETHING on the hotbar', () => {
     T().start({ at: 'choice' })
     T().choose('build')
     expect(useTerrain.getState().inventory).toBe(before)
-    expect(T().stepNote).toMatch(/Lantern is in your hotbar/)
+    expect(T().stepNote).toMatch(/Lantern is in slot 8/)
+  })
+
+  it('an item in hand (a key from ITEMS) is never the one placed: the shard goes on the bar and is chosen', async () => {
+    await import('../buildRoute')
+    const { useInventory } = await import('../../store/useInventory')
+    useInventory.setState((s) => ({ items: { ...s.items, 'key-1': { id: 'key-1', type: 'message', name: 'Door key', text: 'k' } as never } }))
+    useTerrain.setState({ inventory: withHeld(bar([5, 6]), { kind: 'item', id: 'key-1', name: 'Door key' }, 4) })
+    T().start({ at: 'choice' })
+    T().choose('build')
+    const inv = useTerrain.getState().inventory
+    expect(heldAt(inv, 4)).toMatchObject({ kind: 'item', id: 'key-1' })
+    expect(heldAt(inv, inv.slot)).toMatchObject({ kind: 'shard', id: 'lantern-1' })
+    expect(T().stepNote).toMatch(/Lantern/)
+  })
+
+  it('no shard at all once the workshop is read: the line says to make one, nothing glows', async () => {
+    await import('../buildRoute')
+    const storage = await import('../../store/workshopStorage')
+    vi.spyOn(storage, 'workshopRead').mockResolvedValue('memory' as never)
+    useWorkshop.setState({ shards: [] })
+    T().start({ at: 'choice' })
+    T().choose('build')
+    await vi.waitFor(() => expect(T().stepNote).toMatch(/Make one in the workshop/))
+    expect(T().stepHighlight).toBeNull()
+  })
+
+  it('FINISH after a placement from the bag never opens the bag again over the choices', async () => {
+    await import('../buildRoute')
+    const { useStash } = await import('../../hud/stash')
+    T().start({ at: 'choice' })
+    T().choose('build')
+    useShards.getState().startDeployShard('lantern-1')
+    useStash.setState({ doneTo: { to: 'bag', view: {} } as never })
+    useShards.setState({ placedLast: { pending: useShards.getState().pending, spot: 'x', count: 1 } as never })
+    T().next()
+    expect(id()).toBe('choice')
+    expect(useShards.getState().pending).toBeNull()
+    expect(useStash.getState().doneTo).toBeNull()
+    expect(useTerrain.getState().sheet).toBe(false)
   })
 })

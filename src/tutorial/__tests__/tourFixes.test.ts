@@ -40,6 +40,7 @@ vi.mock('../../hooks/useMenuOpen', async (orig) => ({ ...(await orig() as object
 
 import { ADVANCE_MS, useTutorial } from '../../store/useTutorial'
 import { usePanelLayout } from '../../store/usePanelLayout'
+import { useCyberspace } from '../../store/useCyberspace'
 import { useShards } from '../../store/useShards'
 import { useTutorialCam, setTutorialShot, type TutorialShot } from '../../store/useTutorialCam'
 import { useAgentInviteCopies } from '../../store/agentInvite'
@@ -47,7 +48,7 @@ import { markPulse } from '../../hud/TutorialCoach'
 import { chestShotDir, fitInBand } from '../../lib/hopFraming'
 import { REVEAL, revealed, type RevealId } from '../../newcomer/reveal'
 import { stepsThrough, NEWCOMER_DEFAULT, newcomerViewOf } from '../../newcomer/useNewcomer'
-import { AGENTS, BUILD_PLACE, COMMIT, FINISH, PAD_ARROWS, TUTORIAL_SCRIPT } from '../script'
+import { AGENTS, BUILD_PLACE, COMMIT, FINISH, FRIEND, OWNER_PUBKEY, PAD_ARROWS, TUTORIAL_SCRIPT } from '../script'
 import { TARGET, TARGET_SIDE, TARGET_ZONE, courseToWorld, onTarget, targetAt } from '../course'
 import { tutorialLayout } from '../layout'
 import { BUILD_STAGE_IDS, buildPointer, buildStage, type BuildFacts } from '../buildRoute'
@@ -204,7 +205,7 @@ describe('the tour steps that wait on a press', () => {
     vi.useFakeTimers()
     menu.calls.length = 0
     useTutorial.setState({ script: TUTORIAL_SCRIPT, doneChoices: [] })
-    usePanelLayout.setState({ front: null, frontOnly: false })
+    usePanelLayout.setState({ front: null })
   })
   afterEach(() => {
     useTutorial.getState().pause()
@@ -233,17 +234,44 @@ describe('the tour steps that wait on a press', () => {
     expect(usePanelLayout.getState().front).toBe(null)
   })
 
+  it('See a friend opens the menu on TARGETS, pulses SPECTATE on arkinox\'s row, has FINISH only once he is watched, and shuts the menu then', async () => {
+    await import('../director')
+    expect(FRIEND.scene?.highlight).toContain(`[data-panel-id="targets"] .targets__row[data-pubkey="${OWNER_PUBKEY}"] .targets__spectate`)
+    useCyberspace.setState({ spectate: null })
+    useTutorial.getState().start({ at: 'choice' })
+    useTutorial.getState().choose('friend')
+    expect(id()).toBe('friend')
+    expect(menu.calls).toContain(true)
+    expect(usePanelLayout.getState().front).toBe('targets')
+    expect(useCyberspace.getState().targets[OWNER_PUBKEY]).toBeDefined()
+    expect(useTutorial.getState().done).toBe(false)
+    // Someone else watched is not him.
+    useCyberspace.setState({ spectate: { pubkey: 'f'.repeat(64) } as never })
+    expect(useTutorial.getState().done).toBe(false)
+    menu.calls.length = 0
+    useCyberspace.setState({ spectate: { pubkey: OWNER_PUBKEY } as never })
+    expect(useTutorial.getState().done).toBe(true)
+    expect(menu.calls).toEqual([false])
+    vi.advanceTimersByTime(ADVANCE_MS * 4)
+    expect(id()).toBe('friend')
+    useCyberspace.setState({ spectate: null })
+    useTutorial.getState().next()
+    expect(id()).toBe('choice')
+    expect(usePanelLayout.getState().front).toBe(null)
+  })
+
   it('Build something stands in MAIN, points at a press, and has FINISH only once something is placed', async () => {
     await import('../buildRoute')
     expect(BUILD_PLACE.wait).toBe('placed')
     expect(BUILD_PLACE.stay).toBe(true)
     expect(BUILD_PLACE.home).toBe('main')
-    expect(BUILD_PLACE.allows).toEqual(['terrain'])
+    expect(BUILD_PLACE.onMain).toBe(true)
+    expect(BUILD_PLACE.allows).toBeUndefined()
     useTutorial.getState().start({ at: 'choice' })
     useTutorial.getState().choose('build')
     expect(id()).toBe('build-place')
     // No ITEMS alone in the menu any more: the menu is not used.
-    expect(usePanelLayout.getState()).toMatchObject({ front: null, frontOnly: false })
+    expect(usePanelLayout.getState().front).toBeNull()
     expect(useTutorial.getState().stepNote).not.toBeNull()
     expect(useTutorial.getState().done).toBe(false)
     // Placed: done, and it stays for FINISH.
@@ -285,8 +313,8 @@ describe('the tour steps that wait on a press', () => {
     expect(buildPointer('slot', 'Trampoline', 4).glow).toBe('.terrain-hotbar [data-hotbar-slot="4"]')
     expect(buildPointer('slot', 'Trampoline', 4).note).toMatch(/slot 5/)
     expect(buildPointer('place', 'Trampoline', 4, true).glow).toBe('.terrain-act--place')
-    // With a mouse MAIN has no PLACE button: E, nothing glowing.
-    expect(buildPointer('place', 'Trampoline', 4, false).glow).toBeNull()
+    // With a mouse MAIN has no PLACE button: E, the shard's slot glowing.
+    expect(buildPointer('place', 'Trampoline', 4, false).glow).toBe('.terrain-hotbar [data-hotbar-slot="4"]')
     expect(buildPointer('confirm', 'Trampoline', 4).glow).toBe('.deploybar__deploy:not(.deploybar__decline)')
   })
 })

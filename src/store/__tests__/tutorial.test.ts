@@ -287,7 +287,7 @@ describe('the script', () => {
     const said = (touch: boolean): string => BUILD_STAGE_IDS.map((st) => buildPointer(st, 'Trampoline', 1, touch).note).join(' ')
     for (const touch of [true, false]) {
       expect(said(touch)).not.toMatch(/HOLD|\u2014|OTHER LOOT|MOVE TO WORKSHOP/)
-      expect(said(touch)).toMatch(/Trampoline is in your hotbar/)
+      expect(said(touch)).toMatch(/Your Trampoline is in (your hotbar|slot 2)\./)
     }
     expect(said(true)).toMatch(/tap PLACE\./)
     expect(said(false)).toMatch(/press E \(or right click\)/)

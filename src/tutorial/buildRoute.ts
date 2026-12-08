@@ -18,10 +18,11 @@
  *   menu      the menu open over the scene: its ✕;
  *   bag       the BAG open over the hotbar: its ✕;
  *   ready     the shard not on the hotbar yet (the saved hotbar still being read): nothing to press, a moment;
+ *   none      no shard at all (an empty workshop), or the hotbar refused it: the workshop, in words;
  *   slot      another slot chosen: the shard's slot;
  *   place     the shard in hand in MAIN: PLACE on a touch screen; E or a right click with a mouse (no button there);
  *   placehere the shard in hand in VIEW: PLACE HERE (E);
- *   main      neither MAIN nor VIEW (watching someone, a ride): nothing to press, the way back is the player's;
+ *   main      neither MAIN nor VIEW: back to MAIN as soon as nothing keeps it shut (a ride, the cards up);
  *   confirm   the cards up: their main button (HIDE; LEAVE for a blueprint), aimed with the arrows.
  *
  * Placed, the same thing is lined up again (AGAIN, useShards `placedLast`): leaving the step stands that copy down as
@@ -33,9 +34,9 @@
 
 import { registerTutorialEffect, registerTutorialWatcher, useTutorial } from '../store/useTutorial'
 import { copyLinedUp, useShards } from '../store/useShards'
-import { donePlacing } from '../hud/stash'
+import { useStash } from '../hud/stash'
 import { useWorkshop } from '../store/useWorkshop'
-import { needWorkshop } from '../store/workshopStorage'
+import { needWorkshop, workshopRead } from '../store/workshopStorage'
 import { useMenuIsOpen } from '../hooks/useMenuOpen'
 import { fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
 import { useCyberspace } from '../store/useCyberspace'
@@ -43,14 +44,14 @@ import { resolveHeld } from '../store/hotbarPlace'
 import { equipTarget, freeSlot, heldAt, heldInHand, slotOf, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import type { Inventory } from '../lib/terrain/terrainDb'
 import { copyTutorialShards } from './director'
-import { inMain, inView } from './mainView'
+import { inMain, inView, standInMain } from './mainView'
 import { touchCapable } from '../terrain/TerrainDock'
 
 /** Where the player is in placing the shard. */
-export type BuildStage = 'menu' | 'bag' | 'ready' | 'slot' | 'place' | 'placehere' | 'main' | 'confirm'
+export type BuildStage = 'menu' | 'bag' | 'ready' | 'none' | 'slot' | 'place' | 'placehere' | 'main' | 'confirm'
 
 /** Every stage, in the order a run on script meets them. */
-export const BUILD_STAGE_IDS: readonly BuildStage[] = ['ready', 'slot', 'place', 'confirm', 'placehere', 'menu', 'bag', 'main']
+export const BUILD_STAGE_IDS: readonly BuildStage[] = ['ready', 'slot', 'place', 'confirm', 'placehere', 'menu', 'bag', 'main', 'none']
 
 /** What buildStage reads: the player's real state, nothing the tour keeps. */
 export interface BuildFacts {
@@ -59,6 +60,8 @@ export interface BuildFacts {
   bagOpen: boolean
   /** The slot the step's shard is in, or null while it is not on the hotbar yet. */
   slot: number | null
+  /** No shard to put there: none in the workshop once it is read, or the hotbar refused it (useTerrain toSlot). */
+  none?: boolean
   /** The slot chosen now. */
   chosen: number
   /** In MAIN, at your own head; or in VIEW. */
@@ -74,7 +77,7 @@ export function buildStage(f: BuildFacts): BuildStage {
   if (f.menuOpen) return 'menu'
   if (f.bagOpen) return 'bag'
   if (!f.main && !f.view) return 'main'
-  if (f.slot === null) return 'ready'
+  if (f.slot === null) return f.none ? 'none' : 'ready'
   if (f.chosen !== f.slot) return 'slot'
   return f.view ? 'placehere' : 'place'
 }
@@ -92,37 +95,39 @@ export function buildPointer(stage: BuildStage, name: string, slot: number | nul
     case 'menu': return { note: 'Close the menu.', glow: '.hamburger-menu[aria-expanded="true"]' }
     case 'bag': return { note: 'Close the bag.', glow: '.terrain-sheet .modal-close' }
     case 'ready': return { note: 'Putting a shard in your hotbar.', glow: null }
+    case 'none': return { note: 'No shard to place yet. Make one in the workshop, then come back here.', glow: null }
     case 'main': return { note: 'Back to your avatar to place it.', glow: null }
     case 'slot': return { note: `Your ${name} is in slot ${(slot ?? 0) + 1}. Tap it.`, glow: slot === null ? null : `.terrain-hotbar [data-hotbar-slot="${slot}"]` }
-    // With a mouse MAIN has no PLACE button: E, or a right click, where the cross looks (store/hotbarPlace.ts placeHeldFromMain).
+    // With a mouse MAIN has no PLACE button: E, or a right click, where the cross looks (store/hotbarPlace.ts
+    // placeHeldFromMain); the shard's slot glows, so something on screen says which it is (owner, 2026-11-23: "this
+    // step doesnt pulse anything").
     case 'place': return touch
       ? { note: `Your ${name} is in your hotbar. Look where it should go, then tap PLACE.`, glow: '.terrain-act--place' }
-      : { note: `Your ${name} is in your hotbar. Look where it should go, then press E (or right click).`, glow: null }
+      : { note: `Your ${name} is in slot ${(slot ?? 0) + 1}. Look where it should go, then press E (or right click).`, glow: slot === null ? null : `.terrain-hotbar [data-hotbar-slot="${slot}"]` }
     case 'placehere': return { note: `Your ${name} is in your hotbar. Tap PLACE HERE to put it at the cursor.`, glow: '.terrain-placehere' }
     case 'confirm': return { note: `Move it with the arrows if you like, then tap ${verb}.`, glow: CARDS_PLACE }
   }
 }
 
-/** A typed entry PLACE can put in the world now: there, and not a seed (whose composer comes first). */
+/** A shard PLACE can put in the world now: still in the workshop. Never an item in hand (a key, a letter): hiding it would give it away. */
 function placeable(e: HeldEntry | null): e is HeldEntry {
-  return e !== null && e.kind !== 'seed' && !resolveHeld(e).missing
+  return e !== null && e.kind === 'shard' && !resolveHeld(e).missing
 }
 
 /**
- * The shard the step places, and the slot it goes to: one in hand already; else one on the hotbar; else the course
- * piece the workshop step opened on (copied in now if it is not yet); else the workshop's first. Null when there is
- * none at all. Pure but for the copy.
+ * The shard the step places, and the slot it goes to: a shard in hand already; else one on the hotbar; else `tour`
+ * (the course piece the workshop step opened on, copied once as the step comes up); else the workshop's first. Null
+ * when there is none at all. Pure.
  */
-export function shardToPlace(inv: Inventory): { entry: HeldEntry; slot: number } | null {
+export function shardToPlace(inv: Inventory, tour: string | null): { entry: HeldEntry; slot: number } | null {
   const inHand = heldInHand(inv)
   if (placeable(inHand)) return { entry: inHand, slot: inv.slot }
   for (let i = 0; i < inv.hotbar.length; i++) {
     const e = heldAt(inv, i)
-    if (e?.kind === 'shard' && placeable(e)) return { entry: e, slot: i }
+    if (placeable(e)) return { entry: e, slot: i }
   }
   const shards = useWorkshop.getState().shards
-  const id = copyTutorialShards() ?? shards[0]?.id ?? null
-  const shard = id ? useWorkshop.getState().shards.find((s) => s.id === id) : undefined
+  const shard = (tour ? shards.find((s) => s.id === tour) : undefined) ?? shards[0]
   if (!shard) return null
   const entry: HeldEntry = { kind: 'shard', id: shard.id, name: shard.name }
   const on = slotOf(inv, entry)
@@ -138,19 +143,28 @@ registerTutorialEffect('teach-build', () => {
   const index = useTutorial.getState().index
   // The workshop's shards are read when something needs them (#1180): this step may.
   needWorkshop()
+  // The course piece to place, copied in once (a copy deleted during the step is not brought back).
+  const tour = copyTutorialShards()
+  // Whether the workshop has been read, so an empty one means no shard; and whether the hotbar refused the shard.
+  let read = false
+  let refused = false
+  // Tried MAIN again since the player was last in MAIN or VIEW (a refusal is said once, not on every change).
+  let triedMain = false
   // The step's own shard once it is on the hotbar: its slot is looked up again on every change (MOVE can carry it).
   let mine: HeldEntry | null = null
   const equip = (): void => {
-    if (mine !== null) return
+    if (mine !== null || refused) return
     const t = useTerrain.getState()
-    // Not before the saved hotbar is read: the read would put it back as it was (useTerrain toSlot).
-    if (!t.active || !fieldLoaded(terrainSession)) return
-    const pick = shardToPlace(t.inventory)
+    // Not before the saved hotbar is read: the read would put it back as it was (useTerrain toSlot). The field follows
+    // you in every mode, so a player gone to VIEW first is equipped too.
+    if (!fieldLoaded(terrainSession)) return
+    const pick = shardToPlace(t.inventory, tour)
     if (!pick) return
     const on = slotOf(t.inventory, pick.entry)
     if (on !== pick.slot || t.inventory.slot !== pick.slot) {
       if (on === pick.slot) t.selectSlot(pick.slot)
-      else if (!t.toSlot(pick.entry, pick.slot)) return
+      // Refused (a later build kept this hotbar): said once in MAIN's line by toSlot, and not asked again.
+      else if (!t.toSlot(pick.entry, pick.slot)) { refused = true; return }
     }
     mine = pick.entry
   }
@@ -162,6 +176,7 @@ registerTutorialEffect('teach-build', () => {
       menuOpen: useMenuIsOpen.getState().open,
       bagOpen: t.sheet,
       slot: slot >= 0 ? slot : null,
+      none: refused || (read && useWorkshop.getState().shards.length === 0),
       chosen: t.inventory.slot,
       main: inMain(),
       view: inView(),
@@ -170,11 +185,21 @@ registerTutorialEffect('teach-build', () => {
     // Taken off the hotbar by hand: put back on the next change.
     if (mine && slot < 0) mine = null
     const name = mine ? resolveHeld(mine).name : 'shard'
-    const at = buildPointer(buildStage(facts), name, facts.slot, touchCapable(), mine?.kind === 'blueprint' ? 'LEAVE' : 'HIDE')
+    const stage = buildStage(facts)
+    // Out of MAIN and VIEW with nothing keeping MAIN shut (a ride landed, the cards cancelled): back to MAIN, once.
+    if (facts.main || facts.view) triedMain = false
+    else if (stage === 'main' && !triedMain && useCyberspace.getState().transit === null && useShards.getState().pending === null) {
+      triedMain = true
+      standInMain()
+    }
+    // The cards' own word (hud/DeployBar.tsx): LEAVE for a blueprint, HIDE for the rest this step lines up.
+    const verb = useShards.getState().pending?.type === 'blueprint' ? 'LEAVE' : 'HIDE'
+    const at = buildPointer(stage, name, facts.slot, touchCapable(), verb)
     useTutorial.getState().noteStep(index, at.note)
     useTutorial.getState().highlightStep(index, at.glow)
   }
   point()
+  void workshopRead().then(() => { read = true; if (useTutorial.getState().index === index) point() }, () => {})
   const offs = [
     useMenuIsOpen.subscribe(point),
     useTerrain.subscribe((s, prev) => { if (s.active !== prev.active || s.inventory !== prev.inventory || s.sheet !== prev.sheet) point() }),
@@ -187,7 +212,12 @@ registerTutorialEffect('teach-build', () => {
   return () => {
     clearInterval(poll)
     for (const off of offs) off()
-    if (copyLinedUp(useShards.getState())) donePlacing()
+    // The copy the cards keep docked after a placement stands down, as DONE does, but never back into the bag or the
+    // workshop it came from: the choices come up next (review, 2026-12-08).
+    if (copyLinedUp(useShards.getState())) {
+      useStash.setState({ doneTo: null })
+      useShards.getState().cancelDeploy()
+    }
   }
 })
 

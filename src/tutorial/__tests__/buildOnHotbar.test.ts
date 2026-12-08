@@ -242,13 +242,20 @@ describe('BUILD SOMETHING on the hotbar', () => {
     const { useStash } = await import('../../hud/stash')
     T().start({ at: 'choice' })
     T().choose('build')
+    const { useBagOpen } = await import('../../terrain/bagOpen')
+    // The bag's way back, lent as it loads in the app.
+    await import('../../terrain/openBag')
+    // Lined up from the BAG's SHARDS (its way back kept), then placed: the AGAIN copy stays docked, DONE goes to the bag.
+    useBagOpen.setState({ returnTo: { tab: 'shards' } as never })
     useShards.getState().startDeployShard('lantern-1')
-    useStash.setState({ doneTo: { to: 'bag', view: {} } as never })
-    useShards.setState({ placedLast: { pending: useShards.getState().pending, spot: 'x', count: 1 } as never })
+    const pending = useShards.getState().pending
+    useShards.setState({ deployStatus: 'done', placedLast: { pending, spot: 'x', count: 1 } as never })
+    expect(useStash.getState().doneTo).toMatchObject({ to: 'bag' })
     T().next()
     expect(id()).toBe('choice')
     expect(useShards.getState().pending).toBeNull()
     expect(useStash.getState().doneTo).toBeNull()
+    vi.advanceTimersByTime(2000)
     expect(useTerrain.getState().sheet).toBe(false)
   })
 })

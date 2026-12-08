@@ -23,7 +23,7 @@
  *   slot      another slot chosen: the shard's slot;
  *   place     the shard in hand in MAIN: PLACE on a touch screen; E or a right click with a mouse (no button there);
  *   placehere the shard in hand in VIEW: PLACE HERE (E);
- *   main      neither MAIN nor VIEW (the player's own doing: a ride, a friend watched): said, never undone;
+ *   main      neither MAIN nor VIEW from MAIN (the player's own doing): the way back to the hotbar, said, never done;
  *   confirm   the cards up: their main button (HIDE; LEAVE for a blueprint), aimed with the arrows.
  *
  * Placed, the same thing is lined up again (AGAIN, useShards `placedLast`): leaving the step stands that copy down as
@@ -41,6 +41,9 @@ import { needWorkshop, workshopRead } from '../store/workshopStorage'
 import { useMenuIsOpen } from '../hooks/useMenuOpen'
 import { fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
 import { useCyberspace } from '../store/useCyberspace'
+import { useViewToggle } from '../store/viewToggle'
+import { useBuilder } from '../store/useBuilder'
+import { useScan } from '../store/useScan'
 import { resolveHeld } from '../store/hotbarPlace'
 import { equipTarget, freeSlot, heldAt, heldInHand, slotOf, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import type { Inventory } from '../lib/terrain/terrainDb'
@@ -100,7 +103,7 @@ export function buildPointer(stage: BuildStage, name: string, slot: number | nul
     case 'ready': return { note: 'Putting a shard in your hotbar.', glow: null }
     case 'none': return { note: 'No shard to place yet. Make one in the workshop, then come back here.', glow: null }
     case 'refused': return { note: 'Your hotbar was saved by a newer version. Reload, then come back here.', glow: null }
-    case 'main': return { note: 'Back to your avatar to place it.', glow: null }
+    case 'main': return { note: 'Your hotbar is in TERRAIN. Switch back to it (T) to place it.', glow: null }
     case 'slot': return { note: `Your ${name} is in slot ${(slot ?? 0) + 1}. Tap it.`, glow: slot === null ? null : `.terrain-hotbar [data-hotbar-slot="${slot}"]` }
     // With a mouse MAIN has no PLACE button: E, or a right click, where the cross looks (store/hotbarPlace.ts
     // placeHeldFromMain); the shard's slot glows, so something on screen says which it is (owner, 2026-11-23: "this
@@ -147,8 +150,8 @@ registerTutorialEffect('teach-build', () => {
   const index = useTutorial.getState().index
   // The workshop's shards are read when something needs them (#1180): this step may.
   needWorkshop()
-  // The course piece to place, copied in once the tour's stage is set (a moment after a reload onto this step); a copy
-  // deleted during the step is not brought back.
+  // The course piece to place, copied in once the tour's stage is set (a moment after a reload onto this step), as the
+  // workshop step copies it each time it comes up; a copy deleted during the step is not brought back.
   let tour: string | null = copyTutorialShards()
   // Set by the cleanup: a late read or tick finds the step gone and does nothing.
   let stopped = false
@@ -195,7 +198,8 @@ registerTutorialEffect('teach-build', () => {
       refused,
       chosen: t.inventory.slot,
       main: inMain(),
-      view: inView(),
+      // Only the VIEW that shows PLACE HERE and the hotbar: opened from MAIN, SCAN and BUILD off (TerrainDock useViewBag).
+      view: inView() && useViewToggle.getState().fromMain && !useBuilder.getState().active && !useScan.getState().active,
       lined: useShards.getState().pending !== null,
     }
     // Taken off the hotbar by hand: put back on the next change.
@@ -215,8 +219,11 @@ registerTutorialEffect('teach-build', () => {
   const offs = [
     useMenuIsOpen.subscribe(point),
     useTerrain.subscribe((s, prev) => { if (s.active !== prev.active || s.inventory !== prev.inventory || s.sheet !== prev.sheet) point() }),
-    useCyberspace.subscribe((s, prev) => { if (s.walking !== prev.walking || s.spectate !== prev.spectate || s.transit !== prev.transit || s.focus !== prev.focus) point() }),
+    useCyberspace.subscribe((s, prev) => { if (s.walking !== prev.walking || s.spectate !== prev.spectate || s.transit !== prev.transit || s.focus !== prev.focus || s.exploreIndex !== prev.exploreIndex) point() }),
     useShards.subscribe((s, prev) => { if (s.pending !== prev.pending) point() }),
+    useViewToggle.subscribe((s, prev) => { if (s.fromMain !== prev.fromMain) point() }),
+    useScan.subscribe((s, prev) => { if (s.active !== prev.active) point() }),
+    useBuilder.subscribe((s, prev) => { if (s.active !== prev.active) point() }),
     useWorkshop.subscribe((s, prev) => { if (s.shards !== prev.shards) point() }),
   ]
   // The saved hotbar is read a moment after MAIN opens, with no change of its own to hear: looked at again until then.

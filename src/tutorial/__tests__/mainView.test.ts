@@ -342,6 +342,31 @@ describe('the homes', () => {
     expect(inMain()).toBe(true)
   })
 
+  it('the MAIN home waiting on a ride does nothing once the tour has ended', async () => {
+    useCyberspace.setState({ transit: {} as never })
+    runOf([{ id: 'main', title: 'M', caption: 'm', home: 'main', onMain: true }])
+    await settle(40)
+    tut().pause()
+    useCyberspace.setState({ transit: null })
+    await settle(40)
+    expect(inMain()).toBe(false)
+    expect(useTerrain.getState().active).toBe(false)
+  })
+
+  it('the MAIN home waits again when a ride starts before it runs, then stands in MAIN', async () => {
+    useCyberspace.setState({ transit: {} as never })
+    runOf([{ id: 'main', title: 'M', caption: 'm', home: 'main', onMain: true }])
+    await settle(40)
+    // Cleared, then a new ride in the same tick, before the deferred stand runs.
+    useCyberspace.setState({ transit: null })
+    useCyberspace.setState({ transit: {} as never })
+    await settle(40)
+    expect(inMain()).toBe(false)
+    useCyberspace.setState({ transit: null })
+    await settle(40)
+    expect(inMain()).toBe(true)
+  })
+
   it('the real VIEW home, through the engine', () => {
     runOf([{ id: 'look', title: 'L', caption: 'l', home: 'view' }])
     expect(inView()).toBe(true)

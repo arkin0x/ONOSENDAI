@@ -507,7 +507,7 @@ export const useTutorial = create<TutorialState>((set, get) => {
     choosing: null,
     choiceNote: null,
     stepNote: null,
-    noteStep: (index, note) => { if (get().active && get().index === index) set({ stepNote: note }) },
+    noteStep: (index, note) => { if (get().active && get().index === index && get().stepNote !== note) set({ stepNote: note }) },
     stepHighlight: null,
     highlightStep: (index, selector) => { if (get().active && get().index === index && get().stepHighlight !== selector) set({ stepHighlight: selector }) },
     script: TUTORIAL_SCRIPT,

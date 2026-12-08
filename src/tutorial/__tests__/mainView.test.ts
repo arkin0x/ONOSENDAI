@@ -36,7 +36,7 @@ import { ADVANCE_MS, registerTutorialHome, useTutorial } from '../../store/useTu
 import { setTerrainSession, useTerrain } from '../../store/useTerrain'
 import { useScan } from '../../store/useScan'
 import { currentPadMode, enterTerrainMode } from '../../store/padMode'
-import { useViewToggle } from '../../store/viewToggle'
+import { pressView, useViewToggle } from '../../store/viewToggle'
 import { useStarredChunks } from '../../store/starredChunks'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
@@ -136,6 +136,40 @@ describe('past the basics (2026-12-08): MAIN let through, never the blocks cards
       const index = TUTORIAL_SCRIPT.steps.indexOf(s)
       expect(terrainTaught({ active: true, index, script: TUTORIAL_SCRIPT }), s.id).toBe(true)
     }
+  })
+})
+
+describe('past the basics, through the real pad (review, 2026-12-08)', () => {
+  it('the routes stand on the MAIN and VIEW pad', async () => {
+    const { effectiveModes, MAIN_VIEW_MODES } = await import('../../store/modeOrder')
+    tut().start({ at: 'choice' })
+    expect(effectiveModes()).toEqual(MAIN_VIEW_MODES)
+  })
+
+  it('on BUILD SOMETHING, VIEW pressed in MAIN stays VIEW: the step never pulls the player back', async () => {
+    await import('../buildRoute')
+    tut().start({ at: 'choice' })
+    await settle(40)
+    tut().choose('build')
+    await settle(40)
+    expect(stepId()).toBe('build-place')
+    expect(inMain()).toBe(true)
+    const from = useTerrain.getState().from
+    pressView()
+    await settle(60)
+    expect(inView()).toBe(true)
+    expect(useTerrain.getState().active).toBe(false)
+    expect(useTerrain.getState().from).toBe(from)
+  })
+
+  it('BACK from the choices to the workshop card shuts TERRAIN', async () => {
+    tut().start({ at: 'choice' })
+    await settle(40)
+    expect(useTerrain.getState().active).toBe(true)
+    tut().back()
+    await settle(40)
+    expect(stepId()).toBe('workshop')
+    expect(useTerrain.getState().active).toBe(false)
   })
 })
 

@@ -381,6 +381,11 @@ export function customModesApply(): boolean {
   return true
 }
 
+/** Whether the tour step on screen stands past the basics, on MAIN and VIEW (TutorialStep `onMain`). */
+export function tourOnMain(s: Pick<ReturnType<typeof useTutorial.getState>, 'active' | 'index' | 'script'> = useTutorial.getState()): boolean {
+  return s.active && s.script.steps[s.index]?.onMain === true
+}
+
 /** Whether the tour step on screen lets TERRAIN through the teaching list (TutorialStep `allows`, or `onMain` past the basics). */
 export function terrainTaught(s: Pick<ReturnType<typeof useTutorial.getState>, 'active' | 'index' | 'script'> = useTutorial.getState()): boolean {
   const step = s.active ? s.script.steps[s.index] : undefined
@@ -398,7 +403,8 @@ export const MAIN_VIEW_MODES: ModeSettings = { order: ['view', 'terrain', 'hop',
 
 /** The list the pad follows now (customModesApply). */
 export function effectiveModes(): ModeSettings {
-  return customModesApply() ? MAIN_VIEW_MODES : terrainTaught() ? TERRAIN_TEACHING_MODES : TEACHING_MODES
+  // Past the basics the tour stands on the pad the player keeps after it (TutorialStep `onMain`).
+  return customModesApply() || tourOnMain() ? MAIN_VIEW_MODES : terrainTaught() ? TERRAIN_TEACHING_MODES : TEACHING_MODES
 }
 
 /** What the pad follows now. */
@@ -415,10 +421,13 @@ export function useEffectiveModes(): ModeSettings {
   const tourSwitch = useTutorialSwitch((s) => s.value)
   const touring = useTutorial((s) => s.active)
   const taught = useTutorial((s) => terrainTaught(s))
+  const onMain = useTutorial((s) => tourOnMain(s))
   const demo = useDemo((s) => s.active)
   return useMemo(() => {
     // /demo stands on MAIN and VIEW for everyone while it runs, the newcomer view included (customModesApply).
     if (demo) return MAIN_VIEW_MODES
+    // Past the basics the tour stands on the pad the player keeps after it (TutorialStep `onMain`).
+    if (onMain) return MAIN_VIEW_MODES
     // The tour (and only a run going) lets TERRAIN through on a step that teaches it. TV draws no pad (App.tsx), and
     // /demo stands on MAIN and VIEW as a player past the tour does.
     if (taught) return TERRAIN_TEACHING_MODES
@@ -426,7 +435,7 @@ export function useEffectiveModes(): ModeSettings {
     return MAIN_VIEW_MODES
     // tourSwitch: newcomerViewOf reads the tutorial's switch. me, pubkey and saved: the list kept in MODES, no longer read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [me, pubkey, saved, record, touring, taught, demo, tourSwitch])
+  }, [me, pubkey, saved, record, touring, taught, onMain, demo, tourSwitch])
 }
 
 /** A render that saw a new identity before the store did: read its list without writing state mid-render. */

@@ -18,11 +18,12 @@
  *   menu      the menu open over the scene: its ✕;
  *   bag       the BAG open over the hotbar: its ✕;
  *   ready     the shard not on the hotbar yet (the saved hotbar still being read): nothing to press, a moment;
- *   none      no shard at all (an empty workshop), or the hotbar refused it: the workshop, in words;
+ *   none      no shard at all (an empty workshop): the workshop, in words;
+ *   refused   the hotbar refused it (saved by a newer version): reload, in words;
  *   slot      another slot chosen: the shard's slot;
  *   place     the shard in hand in MAIN: PLACE on a touch screen; E or a right click with a mouse (no button there);
  *   placehere the shard in hand in VIEW: PLACE HERE (E);
- *   main      neither MAIN nor VIEW: back to MAIN as soon as nothing keeps it shut (a ride, the cards up);
+ *   main      neither MAIN nor VIEW (the player's own doing: a ride, a friend watched): said, never undone;
  *   confirm   the cards up: their main button (HIDE; LEAVE for a blueprint), aimed with the arrows.
  *
  * Placed, the same thing is lined up again (AGAIN, useShards `placedLast`): leaving the step stands that copy down as
@@ -44,14 +45,14 @@ import { resolveHeld } from '../store/hotbarPlace'
 import { equipTarget, freeSlot, heldAt, heldInHand, slotOf, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import type { Inventory } from '../lib/terrain/terrainDb'
 import { copyTutorialShards } from './director'
-import { inMain, inView, standInMain } from './mainView'
+import { inMain, inView } from './mainView'
 import { touchCapable } from '../terrain/TerrainDock'
 
 /** Where the player is in placing the shard. */
-export type BuildStage = 'menu' | 'bag' | 'ready' | 'none' | 'slot' | 'place' | 'placehere' | 'main' | 'confirm'
+export type BuildStage = 'menu' | 'bag' | 'ready' | 'none' | 'refused' | 'slot' | 'place' | 'placehere' | 'main' | 'confirm'
 
 /** Every stage, in the order a run on script meets them. */
-export const BUILD_STAGE_IDS: readonly BuildStage[] = ['ready', 'slot', 'place', 'confirm', 'placehere', 'menu', 'bag', 'main', 'none']
+export const BUILD_STAGE_IDS: readonly BuildStage[] = ['ready', 'slot', 'place', 'confirm', 'placehere', 'menu', 'bag', 'main', 'none', 'refused']
 
 /** What buildStage reads: the player's real state, nothing the tour keeps. */
 export interface BuildFacts {
@@ -60,8 +61,10 @@ export interface BuildFacts {
   bagOpen: boolean
   /** The slot the step's shard is in, or null while it is not on the hotbar yet. */
   slot: number | null
-  /** No shard to put there: none in the workshop once it is read, or the hotbar refused it (useTerrain toSlot). */
+  /** No shard to put there: none in the workshop once it is read. */
   none?: boolean
+  /** The hotbar refused the shard (useTerrain toSlot: a later build kept it). */
+  refused?: boolean
   /** The slot chosen now. */
   chosen: number
   /** In MAIN, at your own head; or in VIEW. */
@@ -77,7 +80,7 @@ export function buildStage(f: BuildFacts): BuildStage {
   if (f.menuOpen) return 'menu'
   if (f.bagOpen) return 'bag'
   if (!f.main && !f.view) return 'main'
-  if (f.slot === null) return f.none ? 'none' : 'ready'
+  if (f.slot === null) return f.refused ? 'refused' : f.none ? 'none' : 'ready'
   if (f.chosen !== f.slot) return 'slot'
   return f.view ? 'placehere' : 'place'
 }
@@ -96,6 +99,7 @@ export function buildPointer(stage: BuildStage, name: string, slot: number | nul
     case 'bag': return { note: 'Close the bag.', glow: '.terrain-sheet .modal-close' }
     case 'ready': return { note: 'Putting a shard in your hotbar.', glow: null }
     case 'none': return { note: 'No shard to place yet. Make one in the workshop, then come back here.', glow: null }
+    case 'refused': return { note: 'Your hotbar was saved by a newer version. Reload, then come back here.', glow: null }
     case 'main': return { note: 'Back to your avatar to place it.', glow: null }
     case 'slot': return { note: `Your ${name} is in slot ${(slot ?? 0) + 1}. Tap it.`, glow: slot === null ? null : `.terrain-hotbar [data-hotbar-slot="${slot}"]` }
     // With a mouse MAIN has no PLACE button: E, or a right click, where the cross looks (store/hotbarPlace.ts
@@ -143,13 +147,14 @@ registerTutorialEffect('teach-build', () => {
   const index = useTutorial.getState().index
   // The workshop's shards are read when something needs them (#1180): this step may.
   needWorkshop()
-  // The course piece to place, copied in once (a copy deleted during the step is not brought back).
-  const tour = copyTutorialShards()
+  // The course piece to place, copied in once the tour's stage is set (a moment after a reload onto this step); a copy
+  // deleted during the step is not brought back.
+  let tour: string | null = copyTutorialShards()
+  // Set by the cleanup: a late read or tick finds the step gone and does nothing.
+  let stopped = false
   // Whether the workshop has been read, so an empty one means no shard; and whether the hotbar refused the shard.
   let read = false
   let refused = false
-  // Tried MAIN again since the player was last in MAIN or VIEW (a refusal is said once, not on every change).
-  let triedMain = false
   // The step's own shard once it is on the hotbar: its slot is looked up again on every change (MOVE can carry it).
   let mine: HeldEntry | null = null
   const equip = (): void => {
@@ -158,6 +163,7 @@ registerTutorialEffect('teach-build', () => {
     // Not before the saved hotbar is read: the read would put it back as it was (useTerrain toSlot). The field follows
     // you in every mode, so a player gone to VIEW first is equipped too.
     if (!fieldLoaded(terrainSession)) return
+    if (tour === null) tour = copyTutorialShards()
     const pick = shardToPlace(t.inventory, tour)
     if (!pick) return
     const on = slotOf(t.inventory, pick.entry)
@@ -169,6 +175,7 @@ registerTutorialEffect('teach-build', () => {
     mine = pick.entry
   }
   const point = (): void => {
+    if (stopped) return
     equip()
     const t = useTerrain.getState()
     const slot = mine ? slotOf(t.inventory, mine) : -1
@@ -176,7 +183,8 @@ registerTutorialEffect('teach-build', () => {
       menuOpen: useMenuIsOpen.getState().open,
       bagOpen: t.sheet,
       slot: slot >= 0 ? slot : null,
-      none: refused || (read && useWorkshop.getState().shards.length === 0),
+      none: read && useWorkshop.getState().shards.length === 0,
+      refused,
       chosen: t.inventory.slot,
       main: inMain(),
       view: inView(),
@@ -185,13 +193,9 @@ registerTutorialEffect('teach-build', () => {
     // Taken off the hotbar by hand: put back on the next change.
     if (mine && slot < 0) mine = null
     const name = mine ? resolveHeld(mine).name : 'shard'
+    // Out of MAIN and VIEW is the player's own doing (a ride, a friend watched, Earth): said, never undone here; the
+    // step's MAIN home stood them in MAIN as it came up (tutorial/mainView.ts homeInMain).
     const stage = buildStage(facts)
-    // Out of MAIN and VIEW with nothing keeping MAIN shut (a ride landed, the cards cancelled): back to MAIN, once.
-    if (facts.main || facts.view) triedMain = false
-    else if (stage === 'main' && !triedMain && useCyberspace.getState().transit === null && useShards.getState().pending === null) {
-      triedMain = true
-      standInMain()
-    }
     // The cards' own word (hud/DeployBar.tsx): LEAVE for a blueprint, HIDE for the rest this step lines up.
     const verb = useShards.getState().pending?.type === 'blueprint' ? 'LEAVE' : 'HIDE'
     const at = buildPointer(stage, name, facts.slot, touchCapable(), verb)
@@ -199,7 +203,7 @@ registerTutorialEffect('teach-build', () => {
     useTutorial.getState().highlightStep(index, at.glow)
   }
   point()
-  void workshopRead().then(() => { read = true; if (useTutorial.getState().index === index) point() }, () => {})
+  void workshopRead().then(() => { read = true; point() }, () => {})
   const offs = [
     useMenuIsOpen.subscribe(point),
     useTerrain.subscribe((s, prev) => { if (s.active !== prev.active || s.inventory !== prev.inventory || s.sheet !== prev.sheet) point() }),
@@ -208,8 +212,9 @@ registerTutorialEffect('teach-build', () => {
     useWorkshop.subscribe((s, prev) => { if (s.shards !== prev.shards) point() }),
   ]
   // The saved hotbar is read a moment after MAIN opens, with no change of its own to hear: looked at again until then.
-  const poll = setInterval(() => { if (mine === null) point() }, 400)
+  const poll = setInterval(() => { if (mine === null && !refused) point() }, 400)
   return () => {
+    stopped = true
     clearInterval(poll)
     for (const off of offs) off()
     // The copy the cards keep docked after a placement stands down, as DONE does, but never back into the bag or the

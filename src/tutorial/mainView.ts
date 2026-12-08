@@ -171,7 +171,12 @@ function homeInMain(): void {
     if (!t.active || t.index !== index || inMain() || inView()) { stop(); return }
     if (mainWaits()) return
     stop()
-    standInMain()
+    // After the change that cleared it has run its course (a landing, a placement), never inside it; and only if the
+    // step is still up and the player went nowhere meanwhile.
+    queueMicrotask(() => {
+      const now = useTutorial.getState()
+      if (now.active && now.index === index && !inMain() && !inView() && !mainWaits()) standInMain()
+    })
   }
   offs.push(
     useTutorial.subscribe((s, prev) => { if (s.index !== prev.index || s.active !== prev.active) check() }),

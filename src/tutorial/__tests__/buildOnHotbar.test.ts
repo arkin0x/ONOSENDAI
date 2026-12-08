@@ -154,6 +154,42 @@ describe('BUILD SOMETHING on the hotbar', () => {
     expect(T().stepHighlight).toBe('.terrain-sheet .modal-close')
   })
 
+  it('a hotbar a newer version saved refuses the shard once: its own line, and it is not asked again', async () => {
+    await import('../buildRoute')
+    const real = useTerrain.getState().toSlot
+    const toSlot = vi.fn(() => false)
+    useTerrain.setState({ toSlot })
+    try {
+      T().start({ at: 'choice' })
+      T().choose('build')
+      expect(toSlot).toHaveBeenCalledTimes(1)
+      expect(T().stepNote).toMatch(/saved by a newer version/)
+      vi.advanceTimersByTime(2000)
+      useMenuIsOpen.setState({ open: true })
+      useMenuIsOpen.setState({ open: false })
+      expect(toSlot).toHaveBeenCalledTimes(1)
+    } finally {
+      useTerrain.setState({ toSlot: real })
+    }
+  })
+
+  it('a workshop read landing after the step is left writes nothing', async () => {
+    await import('../buildRoute')
+    const storage = await import('../../store/workshopStorage')
+    let land: (m: never) => void = () => {}
+    vi.spyOn(storage, 'workshopRead').mockReturnValue(new Promise((r) => { land = r as never }))
+    T().start({ at: 'choice' })
+    T().choose('build')
+    T().back()
+    expect(id()).toBe('choice')
+    const before = useTerrain.getState().inventory
+    useWorkshop.setState({ shards: [] })
+    land('memory' as never)
+    await Promise.resolve(); await Promise.resolve()
+    expect(T().stepNote ?? '').not.toMatch(/Make one in the workshop/)
+    expect(useTerrain.getState().inventory).toBe(before)
+  })
+
   it('waits for the saved hotbar before it equips (the read would put it back), then equips', async () => {
     await import('../buildRoute')
     session('loading')

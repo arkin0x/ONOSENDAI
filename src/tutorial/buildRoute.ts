@@ -157,17 +157,25 @@ registerTutorialEffect('teach-build', () => {
   let refused = false
   // The step's own shard once it is on the hotbar: its slot is looked up again on every change (MOVE can carry it).
   let mine: HeldEntry | null = null
+  let copying = false
   const equip = (): void => {
     if (mine !== null || refused) return
     const t = useTerrain.getState()
     // Not before the saved hotbar is read: the read would put it back as it was (useTerrain toSlot). The field follows
     // you in every mode, so a player gone to VIEW first is equipped too.
     if (!fieldLoaded(terrainSession)) return
-    if (tour === null) tour = copyTutorialShards()
-    const pick = shardToPlace(t.inventory, tour)
+    if (tour === null) {
+      // The copy's own workshop change runs this step again: that run waits for the copy, never copies twice.
+      if (copying) return
+      copying = true
+      try { tour = copyTutorialShards() } finally { copying = false }
+      if (mine !== null || refused || stopped) return
+    }
+    const pick = shardToPlace(useTerrain.getState().inventory, tour)
     if (!pick) return
-    const on = slotOf(t.inventory, pick.entry)
-    if (on !== pick.slot || t.inventory.slot !== pick.slot) {
+    const inv = useTerrain.getState().inventory
+    const on = slotOf(inv, pick.entry)
+    if (on !== pick.slot || inv.slot !== pick.slot) {
       if (on === pick.slot) t.selectSlot(pick.slot)
       // Refused (a later build kept this hotbar): said once in MAIN's line by toSlot, and not asked again.
       else if (!t.toSlot(pick.entry, pick.slot)) { refused = true; return }

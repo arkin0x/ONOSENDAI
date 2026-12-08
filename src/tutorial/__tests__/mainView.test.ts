@@ -140,10 +140,10 @@ describe('past the basics (2026-12-08): MAIN let through, never the blocks cards
 })
 
 describe('past the basics, through the real pad (review, 2026-12-08)', () => {
-  it('the routes stand on the MAIN and VIEW pad', async () => {
-    const { effectiveModes, MAIN_VIEW_MODES } = await import('../../store/modeOrder')
+  it('the routes keep the tour\'s pad, TERRAIN let through, until the tour ends', async () => {
+    const { effectiveModes, TERRAIN_TEACHING_MODES } = await import('../../store/modeOrder')
     tut().start({ at: 'choice' })
-    expect(effectiveModes()).toEqual(MAIN_VIEW_MODES)
+    expect(effectiveModes()).toEqual(TERRAIN_TEACHING_MODES)
   })
 
   it('on BUILD SOMETHING, VIEW pressed in MAIN stays VIEW: the step never pulls the player back', async () => {

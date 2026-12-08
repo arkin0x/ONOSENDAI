@@ -175,7 +175,10 @@ function homeInMain(): void {
     // step is still up and the player went nowhere meanwhile.
     queueMicrotask(() => {
       const now = useTutorial.getState()
-      if (now.active && now.index === index && !inMain() && !inView() && !mainWaits()) standInMain()
+      if (!now.active || now.index !== index || inMain() || inView()) return
+      // Shut again meanwhile (a copy lined up anew, another ride): waited out again.
+      if (mainWaits()) homeInMain()
+      else standInMain()
     })
   }
   offs.push(

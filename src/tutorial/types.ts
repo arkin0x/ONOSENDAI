@@ -132,8 +132,9 @@ export interface TutorialStep {
    */
   allows?: Array<'terrain'>
   /**
-   * Past the basics (the choices, every route, the last word; owner, 2026-12-08): the pad is MAIN and VIEW
-   * (store/modeOrder.ts MAIN_VIEW_MODES), the layout the player keeps after the tour. Not a blocks card: no
+   * Past the basics (the choices, every route, the last word; owner, 2026-12-08): MAIN (TERRAIN, with the hotbar and
+   * PLACE) is let through as `allows` lets it, and kept. The pad stays the tour's (TERRAIN_TEACHING_MODES): the whole
+   * MAIN and VIEW layout, keys and watchers with it, comes with the tour's move onto MAIN and VIEW (plan tour-main-view). Not a blocks card: no
    * gravity held, no DEVELOP refused (tutorial/terrainRoute.ts inTerrainRoute reads `allows` only). Leaving for a
    * step with neither (BACK to the workshop) shuts TERRAIN, as leaving the blocks cards does.
    */

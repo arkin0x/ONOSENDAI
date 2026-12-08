@@ -60,4 +60,5 @@ export const PLAYLIST: Track[] = [
   { url: 'https://media.basspistol.com/eardiod/isocyanates/5-mushroom-hunting-v11.mp3' },
   { url: 'https://media.basspistol.com/sakrecoer.com/unsorted/2012-sakrecoer-anonymous_drummers-drummer_drama.mp3' },
   { url: 'https://media.basspistol.com/sakrecoer.com/unsorted/2011-reset_sakrecoer-unreleased-that_day_on_your_pillow.mp3' },
+  { url: 'https://media.basspistol.com/basspistol.com/the-house-of-set/3-mossos-de-chicago.mp3' },
 ]

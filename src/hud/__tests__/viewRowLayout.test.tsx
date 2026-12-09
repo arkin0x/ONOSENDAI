@@ -176,8 +176,9 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
     const cards = deck ? {
       act: [...deck.querySelectorAll('.deploybar__deploy, .deploybar__cancel')].map((e) => box(e, String(e.className).split(' ')[0])),
       steps: [...deck.querySelectorAll('.dcard__step')].map((e) => box(e, 'a step key')),
-      // The MOVE card's six arrows (NUDGE's, while it stands down), each in its own card's box.
-      moves: [...deck.querySelectorAll('.dmove__key')].map((e) => {
+      // The MOVE card's six arrows (NUDGE's, while it stands down), each in its own card's box: the keys that name a
+      // direction, not the zoom's keys under them (#1194).
+      moves: [...deck.querySelectorAll('.dmove__key[data-cell]')].map((e) => {
         const c = e.closest('.dcard')!.getBoundingClientRect()
         return { ...box(e, `arrow ${(e as HTMLElement).dataset.cell}`), inCard: e.getBoundingClientRect().left >= c.left - 0.5 && e.getBoundingClientRect().right <= c.right + 0.5 && e.getBoundingClientRect().top >= c.top - 0.5 && e.getBoundingClientRect().bottom <= c.bottom + 0.5 }
       }),
@@ -319,7 +320,9 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       const deck = named(boxes, 'the cards')!
       expect(deck).toBeDefined()
       expect(named(boxes, 'slot 1')).toBeUndefined()
-      for (const n of ['touchops__cancel', 'touchops__commit', 'MENU', 'star']) {
+      // VIEW stands down in its place while a placement is lined up (#1194: hidden, its box kept, so nothing moves).
+      expect(named(boxes, 'touchops__commit'), 'VIEW hidden in place while placing').toBeUndefined()
+      for (const n of ['touchops__cancel', 'MENU', 'star']) {
         const a = named(before.boxes, n), b = named(boxes, n)
         expect(b, n).toBeDefined()
         expect(Math.abs(b!.t - a!.t), `${n} moved`).toBeLessThanOrEqual(0.5)
@@ -329,7 +332,7 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       // card holds NUDGE's arrows), and the cards stand the house 8px over the row, the row's width.
       expect(named(boxes, 'NUDGE')).toBeUndefined()
       expect(named(boxes, 'SCAN')).toBeUndefined()
-      const rowTop = Math.min(...['touchops__cancel', 'touchops__commit', 'MENU', 'star'].map((n) => named(boxes, n)!.t))
+      const rowTop = Math.min(...['touchops__cancel', 'MENU', 'star'].map((n) => named(boxes, n)!.t))
       expect(rowTop - deck.b, 'the gap under the cards').toBeGreaterThanOrEqual(4)
       expect(rowTop - deck.b, 'the gap under the cards').toBeLessThanOrEqual(12)
       expect(overlaps(boxes)).toEqual([])

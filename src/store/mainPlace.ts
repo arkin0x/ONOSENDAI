@@ -11,9 +11,9 @@
  * rides, so the placement never moves it: the aim is useCyberspace `placeAim`, which everything that reads the build
  * cursor reads first (lib/buildCursor.ts buildAt). While the cards are up it follows the cross as you look round
  * (scene/TerrainLayer.tsx followAim), except while it is being sent, or for a seed, whose height SEED measured for
- * the spot it was composed at, or once the MOVE card's six arrows stepped it: it stays where they
- * put it until the cross settles on another cell, AGAIN or another thing is lined up, or the cards close
- * (store/cursorStep.ts). The arrows step it only where the cross could aim: never into you or a solid block.
+ * the spot it was composed at. The MOVE card's six arrows set where it stands from the cross, in your own frame: it
+ * follows the look at that offset until the cards close (store/cursorStep.ts aimFrom; owner, 2026-12-09). The arrows
+ * step it only where the cross could aim: never into you or a solid block.
  *
  * With a mouse the capture is let go while the cards are up, so they can be used, and taken back when they close
  * (closing them was a press, the gesture a browser asks for). PLACE (E, or the PLACE button) while they are up
@@ -38,7 +38,7 @@ import { cellAt, mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
 import { airProblem, bodyCells } from '../lib/terrain/airPlace'
 import { solid as isSolid } from '../lib/terrain/blocks'
 import { freeMouse, mouseLocked, recapture, recaptureSoon } from '../hooks/useMouseLock'
-import { crossAt, releaseAim, setStepGuard } from './cursorStep'
+import { aimFrom, releaseAim, setStepGuard } from './cursorStep'
 import { backToLatest, inMainHistory } from './mainHistory'
 
 /** Whether the cards are up over MAIN now (or SEED's composer, opened from MAIN's PLACE, before them). */
@@ -172,7 +172,7 @@ export function pressPlaced(): void {
 
 /**
  * Whether the aim may follow the cross now: not while it is being sent, nor for a seed (its height was measured for
- * its spot). Once the MOVE card's arrows stepped it, followCross holds it until the look settles elsewhere.
+ * its spot). Once the MOVE card's arrows stepped it, followCross keeps it at that offset from the cross.
  */
 export function aimFollows(): boolean {
   const sh = useShards.getState()
@@ -180,11 +180,11 @@ export function aimFollows(): boolean {
 }
 
 /**
- * The cross points at `at` now (scene/TerrainLayer.tsx followAim): the aim follows it, unless an arrow stepped the aim
- * and the cross has not yet settled on another cell (store/cursorStep.ts crossAt).
+ * The cross points at `at` now (scene/TerrainLayer.tsx followAim): the aim follows it, at the offset the MOVE card's
+ * arrows set (store/cursorStep.ts aimFrom), pulled back toward the cross where that cell is refused.
  */
-export function followCross(at: Position, now: number = performance.now()): void {
-  if (crossAt(at, now)) moveAim(at)
+export function followCross(at: Position): void {
+  moveAim(aimFrom(at))
 }
 
 /** The aim onto `at`, when it moved. */
@@ -194,19 +194,12 @@ export function moveAim(at: Position): void {
   useCyberspace.setState({ placeAim: at })
 }
 
-/** What is lined up, as one word: its kind and which one, so an edit of its settings is not another thing. */
-function lineupOf(p: { type: string } | null): string {
-  if (p === null) return ''
-  const q = p as { type: string; shardId?: string; key?: { id?: string }; card?: { id?: string }; seed?: { id?: string }; audio?: { id?: string }; door?: boolean }
-  return `${q.type}:${q.shardId ?? q.key?.id ?? q.card?.id ?? q.seed?.id ?? q.audio?.id ?? (q.door ? 'door' : '')}`
-}
-
+// What was lined up is gone (placed, canceled): the cards close, and MAIN is back as it was. AGAIN (a copy lined up
+// after a placement) keeps the offset the MOVE card set: the next copy goes the same distance off the cross (owner,
+// 2026-12-09: "this allowed move to set a relative distance"). Another thing in hand comes up from the cross (acrossSwap).
 useShards.subscribe((s, prev) => {
   if (useCyberspace.getState().placeAim === null) return
-  // What was lined up is gone (placed, canceled): the cards close, and MAIN is back as it was.
-  if (s.pending === null) { if (prev.pending !== null) endMainPlacing(); return }
-  // AGAIN (a copy lined up after a placement) or another thing lined up in its place: the aim follows the cross again.
-  if (s.placedLast !== prev.placedLast || (prev.pending !== null && lineupOf(s.pending) !== lineupOf(prev.pending))) releaseAim()
+  if (s.pending === null && prev.pending !== null) endMainPlacing()
 })
 
 // A send under way when MAIN looked back was left to finish (standDownForHistory): when it ends with MAIN still looking

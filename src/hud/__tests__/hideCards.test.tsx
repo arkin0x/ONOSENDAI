@@ -311,8 +311,7 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
     expect(S().cursor).toEqual(you)
     expect(aimHeld()).toBe(true)
     // The cross where it was does not take it back (the cross letting go is store/mainPlace.ts's: mainPlace.test.tsx).
-    followCross(aim, 1)
-    followCross(aim, 10_000)
+    followCross(aim)
     expect(S().placeAim).toEqual(now)
     // The distance reads the aim over MAIN too.
     expect(cursorDistance()).toBeGreaterThan(0)

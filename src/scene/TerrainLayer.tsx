@@ -744,7 +744,7 @@ function airAimInto(out: AirScratch, hit: RayHit | null, origin: Vector3, dir: V
 /**
  * The placement from MAIN onto what the cross points at now (lib/terrain/terrainCursor.ts mainCell: the cell on the
  * face it looks at, else as far along as the ghost would stand), written only when it changes (mainPlace followCross,
- * which holds an aim the MOVE card stepped until the look settles elsewhere). Never past
+ * at the offset the MOVE card's arrows set, store/cursorStep.ts aimFrom). Never past
  * the block it looks at: when that cell is one your body takes (looking down at your feet), the aim stays where it was.
  */
 function followAim(s: TerrainSession, aim: (p: null) => RayHit | null, airDistance: number): void {

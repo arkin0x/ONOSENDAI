@@ -9,9 +9,12 @@
  *
  * What a step moves is the build cursor (lib/buildCursor.ts buildAt): VIEW's cursor, one STEP (useCyberspace
  * moveCursor); or, while the cards are up over MAIN (store/mainPlace.ts), the aim, one cell of MAIN's STEP. MAIN's aim
- * follows the cross as you look round; a step of it by hand holds it where it was put (aimHeld), so the next frame's
- * look does not take it back, until you look somewhere else (crossAt), line up something else, or the cards close.
- * Over MAIN a step goes only where the crosshair could aim: never into you, never into a solid block (setStepGuard).
+ * follows the cross as you look round. A step of it by hand sets where it stands from the cross, in your own frame (so
+ * many cells farther, to the right, up): the aim then follows the look at that offset, never snapping back to the cross
+ * (owner, 2026-12-09: "when i look around the shard should not immediately snap back to near me but should maintain
+ * its position relative to me and my look movement ... this allowed move to set a relative distance"). The offset lasts
+ * until the cards close. Over MAIN a step goes only where the crosshair could aim: never into you, never into a solid
+ * block (setStepGuard); a look that would put the offset aim there leaves it where it was.
  *
  * Light: the cyberspace store and pure helpers only, so the touch controls may import it.
  */
@@ -20,6 +23,7 @@ import { useCyberspace } from './useCyberspace'
 import { moveDirection, type MoveName } from '../lib/moves'
 import { clampAxis, stepFor, type AxisDirection, type Position } from '../lib/space'
 import { moveStepOf } from '../lib/buildCursor'
+import { walkFacing, walkFallUp } from '../lib/walkEye'
 
 /**
  * Whether a cell may take MAIN's placement: the crosshair's own checks (store/mainPlace.ts registers them: never a cell
@@ -32,43 +36,96 @@ export function setStepGuard(fn: (at: Position) => boolean): void {
   allowed = fn
 }
 
-/** Whether MAIN's aim was stepped by hand: it no longer follows the cross, until the cross settles somewhere else. */
-let held = false
-/** The cell the cross was on when the hold began. */
-let heldFrom: Position | null = null
-/** Another cell the cross has stood on since (and from when), while held. */
-let settling: { at: Position; since: number } | null = null
+/**
+ * MAIN's aim from the cross, in gibsons along your level frame: farther (+) along where you face, right (+), up (+)
+ * against gravity. Level whatever the pitch, and turned with you continuously (review: the screen's snapped axes
+ * swapped at 45 degrees, and "farther" went into the floor looking down).
+ */
+const offset = { away: 0, right: 0, up: 0 }
 
-/** How long the cross must rest on another cell before the aim follows it again, in ms. */
-export const CROSS_SETTLE_MS = 250
+/** The farthest the offset goes, in steps: far past any reach, and a bound on aimFrom's pull back (review). */
+const MAX_OFFSET = 64
 
-const same = (a: Position, b: Position): boolean => a.x === b.x && a.y === b.y && a.z === b.z
+/** The cross aimFrom last followed: a step starts from the aim shown there (review: a pulled-back aim ate presses). */
+let lastCross: Position | null = null
 
-/** Whether MAIN's aim is held where a step put it. */
+/**
+ * The sign that makes up × right your level heading: read from each frame with a level heading, kept for a look straight
+ * down or up, where the heading is gone but the right still holds (review: no jump to screen axes). Cyberspace's axes
+ * are left-handed as WALK reads them (facing +z, right +x, up +y), so -1 before any frame is read.
+ */
+let handed = -1
+
+/** Whether MAIN's aim stands off the cross, where steps put it. */
 export function aimHeld(): boolean {
-  return held
+  return offset.away !== 0 || offset.right !== 0 || offset.up !== 0
 }
 
-/** MAIN's aim follows the cross again: the cards came up, closed, or lined up something else (or AGAIN). */
+/** MAIN's aim on the cross again: the cards came up, or closed. */
 export function releaseAim(): void {
-  held = false
-  heldFrom = null
-  settling = null
+  offset.away = 0
+  offset.right = 0
+  offset.up = 0
+  lastCross = null
+}
+
+type Vec = { x: number; y: number; z: number }
+
+/**
+ * Your level frame now, in cyberspace axes: `up` against gravity (lib/walkEye.ts walkFallUp), `away` where WALK's camera
+ * faces with its pitch taken out, `right` its right, all unit vectors. Outside WALK, or looking straight up or down (no
+ * level heading), the screen's own axes.
+ */
+function levelFrame(s: ReturnType<typeof useCyberspace.getState>): { away: Vec; right: Vec; up: Vec } {
+  const unit = (d: AxisDirection): Vec => { const v = { x: 0, y: 0, z: 0 }; v[d.axis] = d.dir; return v }
+  const up = { x: 0, y: 0, z: 0 }
+  up[walkFallUp.axis] = walkFallUp.dir
+  if (walkFacing.valid) {
+    const level = (v: Vec): Vec | null => {
+      const k = v.x * up.x + v.y * up.y + v.z * up.z
+      const w = { x: v.x - k * up.x, y: v.y - k * up.y, z: v.z - k * up.z }
+      const n = Math.hypot(w.x, w.y, w.z)
+      return n > 1e-3 ? { x: w.x / n, y: w.y / n, z: w.z / n } : null
+    }
+    const right = level(walkFacing.right)
+    const crossed = right && { x: up.y * right.z - up.z * right.y, y: up.z * right.x - up.x * right.z, z: up.x * right.y - up.y * right.x }
+    const away = level(walkFacing.forward)
+    if (away && right && crossed) {
+      handed = crossed.x * away.x + crossed.y * away.y + crossed.z * away.z < 0 ? -1 : 1
+      return { away, right, up }
+    }
+    if (right && crossed) return { away: { x: handed * crossed.x, y: handed * crossed.y, z: handed * crossed.z }, right, up }
+  }
+  const axes = s.screenAxes ?? s.axes()
+  return { away: unit(moveDirection(axes, 'away')), right: unit(moveDirection(axes, 'right')), up: unit(moveDirection(axes, 'up')) }
+}
+
+/** The offset times `k`, in whole cells of `step` from `at`, along `frame`. */
+function offsetCell(at: Position, frame: { away: Vec; right: Vec; up: Vec }, k: number, step: bigint): Position {
+  const next = { ...at }
+  for (const axis of ['x', 'y', 'z'] as const) {
+    const d = Math.round(k * (offset.away * frame.away[axis] + offset.right * frame.right[axis] + offset.up * frame.up[axis]))
+    if (d !== 0) next[axis] = clampAxis(next[axis] + step * BigInt(d))
+  }
+  return next
 }
 
 /**
- * The cross now points at `at` (scene/TerrainLayer.tsx followAim, each frame): whether the aim should follow it. Always
- * when not held. While held, once the cross has rested on a cell other than the one it was on when the hold began for
- * CROSS_SETTLE_MS: you looked somewhere else, so the hold ends and the aim follows the look again (review of #1149: one
- * press froze the aim for the whole session).
+ * Where MAIN's aim stands with the cross at `at` (scene/TerrainLayer.tsx followAim, each frame): the cross itself, or
+ * the cross with the offset steps set, along your level frame as it is now. Where that cell is refused (inside you, a
+ * solid block), the nearest cell back toward the cross that is not: never a spot you are not looking toward.
  */
-export function crossAt(at: Position, now: number): boolean {
-  if (!held) return true
-  if (heldFrom === null || same(at, heldFrom)) { settling = null; return false }
-  if (settling === null || !same(settling.at, at)) { settling = { at: { ...at }, since: now }; return false }
-  if (now - settling.since < CROSS_SETTLE_MS) return false
-  releaseAim()
-  return true
+export function aimFrom(at: Position, s = useCyberspace.getState()): Position {
+  lastCross = at
+  if (!aimHeld()) return at
+  const frame = levelFrame(s)
+  const step = stepFor(moveStepOf(s))
+  const n = Math.max(1, Math.ceil(Math.hypot(offset.away, offset.right, offset.up)))
+  for (let i = n; i > 0; i--) {
+    const next = offsetCell(at, frame, i / n, step)
+    if (allowed(next)) return next
+  }
+  return at
 }
 
 /**
@@ -93,7 +150,7 @@ export function canStepCursor(name: MoveName, s = useCyberspace.getState()): boo
 }
 
 /**
- * The build cursor one step along `dir`: MAIN's aim while the cards are up over MAIN (held there from now on), else
+ * The build cursor one step along `dir`: MAIN's aim while the cards are up over MAIN (that far off the cross from now on), else
  * the cursor (useCyberspace moveCursor, which knows VIEW's fly and STEP). A step MAIN's checks refuse moves nothing,
  * and says nothing: the arrow is dimmed (hud/DeployBar.tsx).
  */
@@ -103,7 +160,22 @@ export function stepBuildCursor(dir: AxisDirection): void {
   if (aim === null) { s.moveCursor(dir); return }
   const next = nextAim(aim, dir, moveStepOf(s))
   if (next === null) return
-  if (!held) { held = true; heldFrom = { ...aim }; settling = null }
+  // Counted in your level frame, so the look carries it round (aimFrom): from the aim as shown (pulled back toward the
+  // cross or not), the step, as that frame reads it now.
+  const frame = levelFrame(s)
+  const step = stepFor(moveStepOf(s))
+  const d = { x: 0, y: 0, z: 0 }
+  if (lastCross) for (const axis of ['x', 'y', 'z'] as const) d[axis] = Number((aim[axis] - lastCross[axis]) / step)
+  d[dir.axis] += dir.dir
+  const dot = (v: Vec): number => d.x * v.x + d.y * v.y + d.z * v.z
+  const o = { away: dot(frame.away), right: dot(frame.right), up: dot(frame.up) }
+  if (!lastCross) { o.away += offset.away; o.right += offset.right; o.up += offset.up }
+  const len = Math.hypot(o.away, o.right, o.up)
+  // The whole offset capped, whichever way it was counted.
+  const k = len > MAX_OFFSET ? MAX_OFFSET / len : 1
+  offset.away = o.away * k
+  offset.right = o.right * k
+  offset.up = o.up * k
   useCyberspace.setState({ placeAim: next })
 }
 

@@ -40,9 +40,9 @@
  * a fogged block stayed in sight as a grey shape where a shard is gone. Now
  * they fade into the scene fog's own colour.
  *
- * What does end is the blocks held round you (store/useTerrain.ts
- * DRAW_RING): past their edge there are none. So between EDGE_NEAR and
- * EDGE_FAR blocks from you, the nearest the held blocks ever end, the blocks
+ * What does end is the blocks held round you (terrain/fieldRing.ts
+ * fieldRing): past their edge there are none. So across the band (fieldEdge:
+ * EDGE_BAND blocks, ending where the held blocks ever end), the blocks
  * drop out a few at a time: each DROP_GROUP cube of blocks (lib/terrain/mesh.ts)
  * has its own distance in that band, from a hash of where it is (edgeHash),
  * and past it the vertex shader folds its rectangles away, so it is simply
@@ -54,7 +54,21 @@
  * discard (a tiled GPU, iPad, draws that fastest) and nothing more to compile
  * mid-play. A tap meets exactly the blocks drawn (blockDropped, the same
  * hash). Cyberspace TV's blocks (scene/TvTerrain.tsx) keep their own fog
- * distances and lamp, and never drop.
+ * distances and lamp, and never drop. Past the band a chunk with blocks keeps a
+ * dark grey box that fades in across it (scene/ChunkFarCubes.tsx).
+ *
+ * The band was EDGE_NEAR to EDGE_FAR for every device; since 2026-12-09 it is
+ * further on most (owner: "id like to make chunks visible at a greater
+ * distance"), by the ring the device holds (terrain/fieldRing.ts).
+ *
+ * A chunk drawn for the first time comes in the same way, over APPEAR_MS
+ * (TerrainLayer.tsx): its `appear` share rises from 0 to 1, and a group whose
+ * hash is at or over it is dropped as one past the band is. With the field's
+ * ring wider (terrain/fieldRing.ts), a chunk can arrive well inside it (others'
+ * layers read from the relay once you come within two chunks, a build the
+ * worker is still making); it dissolves in rather than popping. At 1, the
+ * resting value, nothing is dropped by it (a hash is always under 1). Taps take
+ * no notice of it: a block coming in is tappable a moment early.
  *
  * Two centres (owner, 2026-12-03): while a third-person camera looks far
  * from you, the chunks round where it looks are held too
@@ -74,26 +88,29 @@ import { SHADE } from '../lib/terrain/mesh'
 import { DITHER_GLSL } from '../game/occlusion'
 import { DISTANCE_FLOOR, FALL_SHARE, NEAR_SHARE } from '../scene/headlamp'
 import { DROP_GROUP, GROUPS_PER_SIDE, SEAM_FACE } from '../lib/terrain/mesh'
+import { BASE_RING, edgeFarOf, edgeNearOf, fieldEdge } from './fieldRing'
 
 /** Where the fog starts and is whole, in blocks from the eye, for Cyberspace TV's blocks; your own field takes the scene's fog (setReach). */
 export const FOG_NEAR = 24
 export const FOG_FAR = 60
 
 /**
- * Where the blocks held round you begin to drop out, and where the last are
- * gone, in blocks from you (your gibson, Chebyshev, as the chunks are held):
- * the last 16 blocks before EDGE_FAR. EDGE_FAR is the nearest the held blocks
- * ever end: two chunks out from yours (store/useTerrain.ts DRAW_RING), so 64
- * blocks or more on every side.
+ * Where the blocks held round you began to drop out, and where the last were
+ * gone, in blocks from you (your gibson, Chebyshev, as the chunks are held),
+ * with the field's old ring of two chunks (terrain/fieldRing.ts BASE_RING):
+ * the last 16 blocks before EDGE_FAR, the nearest those held blocks ever end.
+ * The band now is the device's ring's (fieldEdge), these where it is still
+ * two: in tests, and before the app sets the ring.
  */
-export const EDGE_NEAR = 48
-export const EDGE_FAR = 64
+export const EDGE_NEAR = edgeNearOf(BASE_RING)
+export const EDGE_FAR = edgeFarOf(BASE_RING)
 /** The most a block dims toward the fog's colour across the band before it drops: never so dark that it reads as a black shape. */
 export const EDGE_DIM = 0.6
 
-/** How much toward the fog's colour a block `blocks` from you (Chebyshev) has dimmed: EDGE_DIM times three's smoothstep from EDGE_NEAR to EDGE_FAR. Mirrors the shader. */
+/** How much toward the fog's colour a block `blocks` from you (Chebyshev) has dimmed: EDGE_DIM times three's smoothstep across the band (fieldEdge). Mirrors the shader. */
 export function edgeShare(blocks: number): number {
-  const t = Math.min(1, Math.max(0, (blocks - EDGE_NEAR) / (EDGE_FAR - EDGE_NEAR)))
+  const [near, far] = fieldEdge()
+  const t = Math.min(1, Math.max(0, (blocks - near) / (far - near)))
   return EDGE_DIM * t * t * (3 - 2 * t)
 }
 
@@ -165,12 +182,13 @@ function groupDistance(g: Cell3, c: Cell3): number {
  * Whether the drop group at `g` (its index in groups, cs offsets) is dropped:
  * its centre further from `you` (your gibson's centre, cs offsets), and from
  * `look` (the look centre's, terrain/lookCentre.ts) when there is one, than
- * its own distance in the band, EDGE_NEAR plus its hash's share of the band.
- * Mirrors the vertex shader.
+ * its own distance in the band (fieldEdge), the band's start plus its hash's
+ * share of the band. Mirrors the vertex shader.
  */
 export function groupDropped(g: Cell3, you: Cell3, look: Cell3 | null = null): boolean {
   const d = look ? Math.min(groupDistance(g, you), groupDistance(g, look)) : groupDistance(g, you)
-  return d > EDGE_NEAR + (EDGE_FAR - EDGE_NEAR) * edgeHash(g[0], g[1], g[2])
+  const [near, far] = fieldEdge()
+  return d > near + (far - near) * edgeHash(g[0], g[1], g[2])
 }
 
 /** Whether the block in `cell` (cs offsets) is dropped, so not drawn and never in a tap's way: its group's verdict. */
@@ -191,12 +209,13 @@ function chunkNear(off: Cell3, at: Cell3): number {
 
 /**
  * Whether a chunk is drawn at all: some of it nearer you, or the look centre
- * when there is one, than EDGE_FAR (Chebyshev, as the chunks are held,
- * store/useTerrain.ts), `at` and `look` gibsons' centres in cs offsets. A
- * chunk wholly past it from both has every group dropped.
+ * when there is one, than the band's end (fieldEdge; Chebyshev, as the
+ * chunks are held, store/useTerrain.ts), `at` and `look` gibsons' centres in
+ * cs offsets. A chunk wholly past it from both has every group dropped.
  */
 export function chunkDrawn(off: Cell3, at: Cell3, look: Cell3 | null = null): boolean {
-  return chunkNear(off, at) < EDGE_FAR || (look !== null && chunkNear(off, look) < EDGE_FAR)
+  const far = fieldEdge()[1]
+  return chunkNear(off, at) < far || (look !== null && chunkNear(off, look) < far)
 }
 
 /**
@@ -249,6 +268,8 @@ uniform vec3 chunkFold;
 /** Where the band of drops begins and ends, in blocks from you. */
 uniform float edgeNear;
 uniform float edgeFar;
+/** How much of a chunk drawn for the first time is in yet, 0 to 1 (1 at rest): a group whose hash is at or over it is dropped. */
+uniform float appear;
 /** The point less you, and less the look centre, in blocks, for the dimming across the band. */
 varying vec3 vRel;
 varying vec3 vLookRel;
@@ -263,7 +284,7 @@ void main() {
   // Hashed on the folded place (chunkFold): the same share as the group's own place, in small numbers.
   vec3 g = chunkFold + inChunk;
   // The nearer of you and the look centre (groupDropped).
-  if (min(max(gd.x, max(gd.y, gd.z)), max(gl.x, max(gl.y, gl.z))) > edgeNear + (edgeFar - edgeNear) * edgeHash(g)) {
+  if (min(max(gd.x, max(gd.y, gd.z)), max(gl.x, max(gl.y, gl.z))) > edgeNear + (edgeFar - edgeNear) * edgeHash(g) || edgeHash(g) >= appear) {
     // Dropped (terrain/terrainMaterial.ts groupDropped): all four corners of the rectangle off past the clip box, so nothing of it is drawn.
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
@@ -442,8 +463,12 @@ export interface TerrainMaterial {
   setView: (unit: number, glow: boolean, shading?: boolean, headlamp?: boolean) => void
   /** Your own field's fog, lamp and edge (FieldReach), each frame; without it (Cyberspace TV) the blocks keep FOG_NEAR, FOG_FAR, their old lamp and no edge. */
   setReach: (r: FieldReach) => void
-  /** A chunk's two materials (solid and see-through) reading its own light (null: full light, as before it is worked out or with Block shading off), the chunk at `off` (chunk offsets); dispose them with the chunk. The texture is the caller's. */
-  forChunk: (light: Data3DTexture | null, off?: readonly [number, number, number]) => { material: ShaderMaterial; clearMaterial: ShaderMaterial }
+  /**
+   * A chunk's two materials (solid and see-through) reading its own light (null: full light, as before it is worked out
+   * or with Block shading off), the chunk at `off` (chunk offsets), and how much of it is in (`appear`, the chunk's own,
+   * shared by every pair it is given: all of it when absent); dispose them with the chunk. The texture is the caller's.
+   */
+  forChunk: (light: Data3DTexture | null, off?: readonly [number, number, number], appear?: { value: number }) => { material: ShaderMaterial; clearMaterial: ShaderMaterial }
   /** The light of a glowing block in hand (lib/terrain/heldLight.ts computeHeldLight's bytes), its cube's lowest corner in cells of the field; null puts it out. */
   setHeld: (bytes: Uint8Array | null, corner?: readonly [number, number, number]) => void
   dispose: () => void
@@ -532,6 +557,8 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
       // No edge until setReach gives one (TV never does).
       edgeNear: { value: 1e9 },
       edgeFar: { value: 2e9 },
+      // Every chunk in, unless its own (forChunk) says otherwise.
+      appear: { value: 1 },
     },
   })
   // Rock is a face to the bloom (tagged with alpha 0, or alpha 1 where it
@@ -562,9 +589,9 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
   const relOf = (at: readonly [number, number, number], out: Vector3, from: readonly [number, number, number] = you): Vector3 => out.set(at[0] - from[0], at[1] - from[1], at[2] - from[2])
   const placeHeld = (): void => { (material.uniforms.heldRel.value as Vector3).set(heldCorner[0] - you[0], heldCorner[1] - you[1], heldCorner[2] - you[2]) }
   // A clone shares the program; its uniforms are put back to the shared ones (a clone copies the atlas texture, which would upload again).
-  const see = (m: ShaderMaterial, light: Data3DTexture, rel: { value: Vector3 } = material.uniforms.chunkRel, folded: { value: Vector3 } = material.uniforms.chunkFold, lookRel: { value: Vector3 } = material.uniforms.lookRel): ShaderMaterial => {
+  const see = (m: ShaderMaterial, light: Data3DTexture, rel: { value: Vector3 } = material.uniforms.chunkRel, folded: { value: Vector3 } = material.uniforms.chunkFold, lookRel: { value: Vector3 } = material.uniforms.lookRel, appear: { value: number } = material.uniforms.appear): ShaderMaterial => {
     const c = m.clone()
-    c.uniforms = { ...material.uniforms, seeThrough: { value: 1 }, light: { value: light }, chunkRel: rel, chunkFold: folded, lookRel }
+    c.uniforms = { ...material.uniforms, seeThrough: { value: 1 }, light: { value: light }, chunkRel: rel, chunkFold: folded, lookRel, appear }
     c.transparent = true
     c.depthWrite = false
     c.blending = CustomBlending
@@ -589,7 +616,8 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
       u.fogNear.value = r.fogNear; u.fogFar.value = r.fogFar
       ;(u.bg.value as Color).copy(r.fogColor)
       u.lampReach.value = r.lampReach === null ? -1 : Math.max(1e-3, r.lampReach)
-      u.edgeNear.value = EDGE_NEAR; u.edgeFar.value = EDGE_FAR
+      const [edgeNear, edgeFar] = fieldEdge()
+      u.edgeNear.value = edgeNear; u.edgeFar.value = edgeFar
       const youMoved = r.youCell[0] !== you[0] || r.youCell[1] !== you[1] || r.youCell[2] !== you[2]
       if (youMoved) { you[0] = r.youCell[0]; you[1] = r.youCell[1]; you[2] = r.youCell[2] }
       const l = r.lookCell ?? you
@@ -600,7 +628,7 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
         if (youMoved) placeHeld()
       }
     },
-    forChunk: (lit, off) => {
+    forChunk: (lit, off, appear = material.uniforms.appear as { value: number }) => {
       const rel = { value: new Vector3(NO_CHUNK, NO_CHUNK, NO_CHUNK) }
       const lookRel = { value: new Vector3(NO_CHUNK, NO_CHUNK, NO_CHUNK) }
       const entry = off ? { at: [32 * off[0], 32 * off[1], 32 * off[2]] as const, rel, lookRel } : null
@@ -608,8 +636,8 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
       const folded = { value: new Vector3(...(off ? chunkFold(off) : [0, 0, 0])) }
       const light = lit ?? full
       const solid = material.clone()
-      solid.uniforms = { ...material.uniforms, light: { value: light }, chunkRel: rel, chunkFold: folded, lookRel }
-      const clear = see(material, light, rel, folded, lookRel)
+      solid.uniforms = { ...material.uniforms, light: { value: light }, chunkRel: rel, chunkFold: folded, lookRel, appear }
+      const clear = see(material, light, rel, folded, lookRel, appear)
       if (entry) {
         // Let go with the chunk's materials (either of the two).
         const forget = (): void => { chunks.delete(entry) }

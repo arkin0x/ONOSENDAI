@@ -62,7 +62,7 @@
 import { NO_BROADCAST, holdingBroadcast, withNoBroadcast } from '../lib/noBroadcast'
 import { create } from 'zustand'
 import { CELLS, chunkKey, chunkOf, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
-import { LOOK_RING } from '../terrain/lookCentre'
+import { fieldRing } from '../terrain/fieldRing'
 import { regionKeyAt, encryptForRegion } from '../lib/shardCrypto'
 import { reachDistance } from '../lib/terrain/world'
 import {
@@ -497,8 +497,9 @@ export function chunkRegionKey(base: ChunkBase): { key: Uint8Array; lookupId: st
     const rk = regionKeyAt(base, 5, 5)
     v = { key: rk.key, lookupId: rk.lookupId }
     keys.set(k, v)
-    // Room for the chunks round you and round the look centre (terrain/lookCentre.ts), 125 each.
-    while (keys.size > 512) keys.delete(keys.keys().next().value as string)
+    // Room for the chunks round you and round the look centre (terrain/lookCentre.ts), up to 405 each with the field's
+    // ring at its widest (terrain/fieldRing.ts), and the ones just passed: a key worked out again costs a hash.
+    while (keys.size > 2048) keys.delete(keys.keys().next().value as string)
   }
   return v
 }
@@ -1731,18 +1732,25 @@ function pacedPublish(ev: NostrEvent, still: () => boolean): Promise<{ ok: boole
 /** Chunks asked about in one filter. */
 export const READ_BATCH = 25
 
-/** How many chunks out from yours others' layers are read: the same ring the field draws (store/useTerrain.ts DRAW_RING). */
+/**
+ * How many chunks out from yours others' layers are read from the relay: the
+ * ring the field drew until 2026-12-09 (store/useTerrain.ts DRAW_RING). The
+ * field holds more round you now (terrain/fieldRing.ts); past this ring what
+ * it draws of others' layers comes from what this page holds or the device
+ * kept (drawCached), never a read of the relay.
+ */
 export const READ_RING = 2
 
 /**
  * The chunks round a place, in its plane, out to READ_RING on each axis (5 by
  * 5 by 5): the ones whose layers are read, in every mode, LIVE or LOCAL, as
- * shards are read wherever you stand (hooks/useDiscovery.ts).
+ * shards are read wherever you stand (hooks/useDiscovery.ts). Another `ring`
+ * goes that far across, and `rise` (the ring, unless given) that far up and down.
  */
-export function chunksAround(at: Position, plane: number, ring = READ_RING): ChunkBase[] {
+export function chunksAround(at: Position, plane: number, ring = READ_RING, rise = ring): ChunkBase[] {
   const c = chunkOf(at.x, at.y, at.z, plane)
   const out: ChunkBase[] = []
-  for (let dy = -ring; dy <= ring; dy++) for (let dz = -ring; dz <= ring; dz++) for (let dx = -ring; dx <= ring; dx++) {
+  for (let dy = -rise; dy <= rise; dy++) for (let dz = -ring; dz <= ring; dz++) for (let dx = -ring; dx <= ring; dx++) {
     const b = { x: c.x + 32n * BigInt(dx), y: c.y + 32n * BigInt(dy), z: c.z + 32n * BigInt(dz), plane }
     if (b.x < 0n || b.y < 0n || b.z < 0n) continue
     out.push(b)
@@ -1828,7 +1836,11 @@ export function readNear(force = false): Promise<void> {
   const bases = chunksAround(at, s.plane).sort((a, b) => away(a) - away(b))
   // What this device kept of these chunks is drawn now, nearest first, before the relay is asked and whatever read is
   // under way: a read of the last ring (its key lookups can take a while) never holds back the chunks you came to.
-  void drawCached(s, bases)
+  // Out to the field's whole ring across (terrain/fieldRing.ts), READ_RING up and down: the chunks past READ_RING are
+  // drawn from the device alone. Up and down it stays as it was, which keeps the ids worked out on arriving (each a
+  // region key) at 405 with a ring of four, not 729.
+  const ring = fieldRing()
+  void drawCached(s, ring > READ_RING ? chunksAround(at, s.plane, ring, READ_RING).sort((a, b) => away(a) - away(b)) : bases)
   const now = current().now()
   if (!force && now - lastRead < READ_GAP_MS) {
     trailing ??= setTimeout(() => { trailing = null; void readNear() }, READ_GAP_MS)
@@ -1859,7 +1871,9 @@ export function lookBases(look: Position | null, head: Position, plane: number):
     Math.abs(Number((b.y - c.y) / 32n)),
     Math.abs(Number((b.z - c.z) / 32n)),
   )
-  return chunksAround(look, plane, LOOK_RING).filter((b) => apart(b, hc) > READ_RING).sort((a, b) => apart(a, lc) - apart(b, lc))
+  // The ring round the look centre is as wide as yours (and as shallow), and the chunks round you are drawn already (readNear).
+  const ring = fieldRing()
+  return chunksAround(look, plane, ring, READ_RING).filter((b) => apart(b, hc) > ring).sort((a, b) => apart(a, lc) - apart(b, lc))
 }
 
 /**

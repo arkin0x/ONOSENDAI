@@ -42,9 +42,10 @@ vi.mock('../../lib/relay', () => ({
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { LOOK_FOLLOW_MS, lookMoved, setTerrainSession, terrainSession, terrainShareHost, useTerrain } from '../useTerrain'
+import { LOOK_FOLLOW_MS, lookMoved, setTerrainSession, syncTerrain, terrainSession, terrainShareHost, useTerrain } from '../useTerrain'
+import { BASE_RING, MOUSE_RING, setFieldRing } from '../../terrain/fieldRing'
 import { LOOK_REST_MS, noteLook, resetLook } from '../../terrain/lookCentre'
-import { FULL_EVERY_S, SINCE_OVERLAP_S, authorClaims, cacheSettled, chunkRead, chunkRegionKey, confirmTags, drawCachedChunks, lookBases, readChunks, resetShare, sceneDraws, setShareDeps, surveyedForYou } from '../terrainShare'
+import { FULL_EVERY_S, READ_RING, SINCE_OVERLAP_S, authorClaims, cacheSettled, chunkRead, chunkRegionKey, chunksAround, confirmTags, drawCachedChunks, lookBases, readChunks, readNear, resetShare, sceneDraws, setShareDeps, surveyedForYou } from '../terrainShare'
 import { builderRecord, deviceKeys, forgetBuilderRecords } from '../../lib/terrain/builderKey'
 import { hexToBytes } from '../../lib/events'
 import { chunkKey, chunkOf, type ChunkBase } from '../../lib/terrain/coords'
@@ -268,6 +269,49 @@ describe('the chunks round where a third-person camera looks load from the devic
     // The one it never kept is not: nothing is known of it until the chunks round you reach it.
     expect(S.world.slotByKey(chunkKey(unkept))?.blocks ?? null).toBeNull()
     // Yours: drawn over its generated ground.
+    const slot = S.world.slotByKey(chunkKey(yours))
+    expect(slot?.blocks).toBeTruthy()
+    expect([...slot!.generated!]).toEqual([...generate(yours, null, (slot!.revision ?? 2) as GroundRevision).blocks])
+  })
+})
+
+describe('the wider ring round you (terrain/fieldRing.ts, owner 2026-12-09: "id like to make chunks visible at a greater distance")', () => {
+  afterEach(() => setFieldRing(BASE_RING))
+
+  it('loads the chunks past the relay ring from the device alone: kept builds drawn, yours over generated ground, the relay asked only as far as ever', async () => {
+    setFieldRing(MOUSE_RING)
+    const { base, airs, s } = await atHead()
+    const off = (dx: number): ChunkBase => ({ ...base, x: base.x + 32n * BigInt(dx) })
+    const cell = (b: ChunkBase, c: number): [number, number, number] => [Number(b.x - s.world.origin.x) + (c & 31), Number(b.y - s.world.origin.y) + (c >> 10), Number(b.z - s.world.origin.z) + ((c >> 5) & 31)]
+    // Three chunks off: someone's build, read once before (so the device kept it). Four off: someone's build the
+    // device never kept. Three the other way: a chunk you surveyed.
+    const kept = off(3), unkept = off(4), yours = off(-3)
+    const who = stranger()
+    await layerBy(who, kept, { [airs[0]]: 8 }, nowS() - 60)
+    await readChunks([kept])
+    await cacheSettled()
+    await layerBy(who, unkept, { [airs[1]]: 42 }, nowS() - 30)
+    s.surveyedKeys.add(chunkKey(yours))
+
+    // A reload: the page forgets what it read; the read round you goes on.
+    reload()
+    await readNear(true)
+    await settle(300)
+    await syncTerrain()
+    await settle(300)
+    const S = terrainSession!
+
+    // The relay is asked for the chunks within READ_RING of you, as ever, and for none past it.
+    const head = { x: HEAD.x, y: HEAD.y, z: HEAD.z }
+    const inner = new Set(chunksAround(head, 0, READ_RING).map((b) => chunkRegionKey(b).lookupId))
+    const outer = new Set(chunksAround(head, 0, MOUSE_RING).map((b) => chunkRegionKey(b).lookupId).filter((id) => !inner.has(id)))
+    const ids = asked.filter((f) => f.kinds?.includes(LAYER_KIND)).flatMap((f) => (f as Record<string, string[]>)['#d'] ?? [])
+    expect(ids.length).toBeGreaterThan(0)
+    expect(ids.some((id) => outer.has(id))).toBe(false)
+
+    // The build the device kept is drawn; the one it never kept is not yet; yours is, over its generated ground.
+    expect(S.world.blockCs(...cell(kept, airs[0]))).toBe(8)
+    expect(S.world.slotByKey(chunkKey(unkept))?.blocks ?? null).toBeNull()
     const slot = S.world.slotByKey(chunkKey(yours))
     expect(slot?.blocks).toBeTruthy()
     expect([...slot!.generated!]).toEqual([...generate(yours, null, (slot!.revision ?? 2) as GroundRevision).blocks])

@@ -121,6 +121,99 @@ function skipHung(urls: string[]): string[] {
 
 const pingsCounted = new WeakSet<object>()
 
+/** A relay frame's type and, where it has one, its subscription id. */
+const FRAME_HEAD = /^\["(\w+)",\s*"([^"]*)"/
+
+/**
+ * Per socket, the reads the relay itself has finished (sent their EOSE or
+ * CLOSED), by subscription id. Not nostr-tools' own `eosed`: it calls a read
+ * finished after 4.4 s (baseEoseTimeout) whether the relay said so or not,
+ * which is exactly the read still arriving on a busy socket.
+ */
+const finishedReads = new WeakMap<object, Set<string>>()
+
+/** Keep `ws`'s finishedReads: a REQ (re)opens its id, an EOSE or CLOSED finishes it, a CLOSE forgets it. */
+function trackReads(ws: WebSocket | undefined): void {
+  if (!ws || finishedReads.has(ws) || typeof ws.addEventListener !== 'function') return
+  const done = new Set<string>()
+  finishedReads.set(ws, done)
+  const send = ws.send.bind(ws)
+  ws.send = (data) => {
+    const m = typeof data === 'string' ? FRAME_HEAD.exec(data) : null
+    if (m && (m[1] === 'REQ' || m[1] === 'CLOSE')) done.delete(m[2])
+    send(data)
+  }
+  ws.addEventListener('message', (ev) => {
+    const m = typeof ev?.data === 'string' ? FRAME_HEAD.exec(ev.data) : null
+    if (m && (m[1] === 'EOSE' || m[1] === 'CLOSED')) done.add(m[2])
+  })
+}
+
+/**
+ * Whether this frame shows the socket's reads moving: an answer (EOSE,
+ * CLOSED, OK, COUNT) or an event for a read the relay has not finished. A live
+ * event on a finished read says nothing of the reads queued behind it: a
+ * socket whose reads are stuck while live moves still arrive is not busy, it
+ * is stuck. A socket not tracked (trackReads) counts every event, as before.
+ */
+function movesReads(data: unknown, ws: object): boolean {
+  if (typeof data !== 'string') return false
+  const m = FRAME_HEAD.exec(data)
+  if (!m) return false
+  if (m[1] === 'EVENT') return !finishedReads.get(ws)?.has(m[2])
+  return m[1] === 'EOSE' || m[1] === 'CLOSED' || m[1] === 'OK' || m[1] === 'COUNT'
+}
+
+const pingsPatient = new WeakSet<object>()
+
+/**
+ * nostr-tools' keep-alive (2.24.1, pingpong) sends a dummy REQ every 29 s and
+ * closes the socket when no EOSE comes back within 20 s. A relay answers one
+ * socket's REQs in order, so the ping waits behind every page already asked
+ * for: a friend's chain is pages of 500 moves, about 4 MB each, and on a slow
+ * home link the ping's EOSE came after the 20 s while the pages were still
+ * arriving. The socket was closed mid-read, the reads began again on a new
+ * one, and the next ping closed that too (the owner, 2026-12-09: "after my
+ * chain settles, i cant spectate my friend and get his latest events").
+ * Closed now only when nothing came back while the ping waited that shows
+ * the reads moving (movesReads): busy is not dead. A half-open socket sends
+ * nothing, and a stuck one only live events, so both are still closed.
+ */
+function patientPings(relay: AbstractRelay): void {
+  if (pingsPatient.has(relay)) return
+  const r = relay as unknown as {
+    pingpong?: () => Promise<void>
+    pingTimeout: number
+    ws?: WebSocket
+    waitForDummyReq: () => Promise<boolean>
+  }
+  if (typeof r.pingpong !== 'function' || typeof r.waitForDummyReq !== 'function') return
+  pingsPatient.add(relay)
+  const own = r.pingpong.bind(relay)
+  r.pingpong = async () => {
+    const ws = r.ws
+    // A socket with a real ping (Node's ws) is answered by the socket itself, never behind the relay's pages;
+    // one that cannot be listened to is pinged as nostr-tools always did.
+    if (ws && ('ping' in ws || typeof ws.addEventListener !== 'function')) return own()
+    if (!ws || ws.readyState !== 1) return
+    let heard = false
+    const hear = (ev: MessageEvent): void => { if (movesReads(ev?.data, ws)) heard = true }
+    ws.addEventListener('message', hear)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      // Never rejects: the timer always settles it.
+      const answered = await Promise.any([
+        r.waitForDummyReq(),
+        new Promise<boolean>((res) => { timer = setTimeout(() => res(false), r.pingTimeout) }),
+      ])
+      if (!answered && !heard && r.ws === ws && ws.readyState === 1) ws.close()
+    } finally {
+      clearTimeout(timer)
+      ws.removeEventListener('message', hear)
+    }
+  }
+}
+
 /**
  * nostr-tools (2.24.1) does not count its keep-alive ping's subscription as
  * an ongoing operation when it opens, but takes one away when it closes. So
@@ -292,9 +385,10 @@ class Pool extends AbstractSimplePool {
     const pending = super.ensureRelay(url, { ...params, connectionTimeout: params?.connectionTimeout ?? (norm === normalizeURL(CYBERSPACE_RELAY) ? MAX_WAIT_MS : CONNECT_MS) })
     // Registered before the connect's first await, and gone from the pool by the time it fails.
     const relay = this.relays?.get(norm)
-    if (relay) { countPings(relay); guardAuth(relay); guardSend(relay); guardForget(this.relays, norm, relay); if (this.tracksHung) hearAuthDemands(norm, relay) }
+    if (relay) { countPings(relay); patientPings(relay); guardAuth(relay); guardSend(relay); guardForget(this.relays, norm, relay); if (this.tracksHung) hearAuthDemands(norm, relay) }
     try {
       const ready = await pending
+      trackReads((ready as unknown as { ws?: WebSocket }).ws)
       // The app's own pool only: the signer's pool (getSignerPool) has sockets
       // to the same URLs, and their frames say nothing of the app's socket.
       if (this.tracksHung) stampFrames(norm, ready)
@@ -324,6 +418,8 @@ const lastFrame = new Map<string, number>()
 const framedSocket = new Map<string, WebSocket>()
 /** Sockets already wrapped: never twice, whatever the map says. */
 const wrapped = new WeakSet<object>()
+/** When each relay's socket last sent a frame showing its reads moving (movesReads), by normalized URL: the probe's "busy, not dead". */
+const lastMoved = new Map<string, number>()
 
 function stampFrames(url: string, relay: unknown): void {
   const ws = (relay as { ws?: WebSocket } | undefined)?.ws
@@ -341,8 +437,14 @@ function stampFrames(url: string, relay: unknown): void {
     if (framedSocket.get(url) === ws && typeof data === 'string' && /^\["(REQ|EVENT|AUTH)"/.test(data) && !unanswered.has(url)) unanswered.set(url, Date.now())
     send(data)
   }
-  ws.addEventListener('message', () => { if (framedSocket.get(url) === ws) { lastFrame.set(url, Date.now()); unanswered.delete(url) } })
-  ws.addEventListener('close', () => { if (framedSocket.get(url) === ws) { framedSocket.delete(url); lastFrame.delete(url); unanswered.delete(url) } })
+  lastMoved.delete(url)
+  ws.addEventListener('message', (ev) => {
+    if (framedSocket.get(url) !== ws) return
+    lastFrame.set(url, Date.now())
+    unanswered.delete(url)
+    if (movesReads(ev?.data, ws)) lastMoved.set(url, Date.now())
+  })
+  ws.addEventListener('close', () => { if (framedSocket.get(url) === ws) { framedSocket.delete(url); lastFrame.delete(url); lastMoved.delete(url); unanswered.delete(url) } })
 }
 
 /** Since when each relay's socket has owed a frame back with none received, by normalized URL. */
@@ -2433,11 +2535,26 @@ export async function probeLiveness(): Promise<'alive' | 'dead' | 'skipped'> {
   return probeNow(PROBE_TIMEOUT_MS)
 }
 
-/** Ask the relays in use for nothing; 'dead' (and the feeds reissued) when they do not say so within `ms`. */
+/**
+ * Whether every one of `relays` with an open socket has shown its reads moving since `since` (lastMoved): busy,
+ * not dead. One with no open socket (refused, or closed under the probe) is the pool's to handle, not a verdict. A relay answers one
+ * socket's REQs one at a time, so a probe sent behind a chain's pages (500 moves, about 4 MB each) waits for all of
+ * them, and on a home link that is longer than the probe's wait. Taken for dead, the socket was replaced, the reads
+ * began again, and the next probe waited behind them too: a new socket every 20 s, and a friend's chain read and
+ * live watch never finished (the owner, 2026-12-09: "after my chain settles, i cant spectate my friend and get his
+ * latest events"). A half-open socket sends nothing and a stuck one only live events, so both are still found.
+ */
+function heardSince(relays: string[], since: number): boolean {
+  const open = relays.map((u) => normalizeURL(u)).filter((u) => framedSocket.get(u)?.readyState === 1)
+  return open.length > 0 && open.every((u) => (lastMoved.get(u) ?? -Infinity) >= since)
+}
+
+/** Ask the relays in use for nothing; 'dead' (and the feeds reissued) when they neither say so within `ms` nor send anything at all. */
 async function probeNow(ms: number): Promise<'alive' | 'dead'> {
   probing = true
   try {
     const relays = skipHung(relaySet())
+    const sent = Date.now()
     const answered = await new Promise<boolean>((resolve) => {
       let settled = false
       const done = (ok: boolean): void => { if (!settled) { settled = true; resolve(ok) } }
@@ -2451,6 +2568,9 @@ async function probeNow(ms: number): Promise<'alive' | 'dead'> {
       })
     })
     if (answered) return 'alive'
+    // Frames already queued behind a busy main thread get their turn before the verdict.
+    await new Promise<void>((r) => setTimeout(r, 0))
+    if (heardSince(relays, sent)) return 'alive'
     resumeLive()
     return 'dead'
   } finally {

@@ -152,23 +152,27 @@ export function fillHopHold(): void {
     downLater()
     return
   }
-  useHopHold.setState({ phase: 'done' })
-  if (next.action === 'offload') useOffer.getState().request(next.cursorKey)
-  else {
-    // The commit says no in its own words (proof 'infeasible'), at once or after its look at the relays: the panel
-    // shows that instead of HOP COMMITTED and PROVING (review of #1093), even if it had already gone down.
-    const before = useCyberspace.getState().proof
-    const said = (): void => {
-      const p = useCyberspace.getState().proof
-      if (p === before || p.status !== 'infeasible' || !p.message) return
-      if (useHopHold.getState().phase === 'holding') return
-      useHopHold.setState({ ...IDLE, phase: 'refused', message: p.message })
-      downLater(HOP_REFUSED_MS)
-    }
-    const run = useCyberspace.getState().commit()
-    said()
-    void run.then(said, () => {})
+  // A paid route: today's HOSAKA card is what a full bar opens, and the panel goes down at once, never over the card
+  // (owner, 2026-12-07: "HOSAKA OPENED" stayed over the HOSAKA modal).
+  if (next.action === 'offload') {
+    useHopHold.setState({ ...IDLE })
+    useOffer.getState().request(next.cursorKey)
+    return
   }
+  useHopHold.setState({ phase: 'done' })
+  // The commit says no in its own words (proof 'infeasible'), at once or after its look at the relays: the panel
+  // shows that instead of HOP COMMITTED and PROVING (review of #1093), even if it had already gone down.
+  const before = useCyberspace.getState().proof
+  const said = (): void => {
+    const p = useCyberspace.getState().proof
+    if (p === before || p.status !== 'infeasible' || !p.message) return
+    if (useHopHold.getState().phase === 'holding') return
+    useHopHold.setState({ ...IDLE, phase: 'refused', message: p.message })
+    downLater(HOP_REFUSED_MS)
+  }
+  const run = useCyberspace.getState().commit()
+  said()
+  void run.then(said, () => {})
   if (useHopHold.getState().phase === 'done') downLater()
 }
 

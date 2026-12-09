@@ -31,6 +31,7 @@ import { withConstrain, type Constrain } from '../../lib/walkConstrain'
 import type { AxisName, Position } from '../../lib/space'
 import { clearWalls, stepLimit, type WallItem } from '../walkWalls'
 import { standing, walkStep } from '../walkStep'
+import { bodyOf } from '../walkBody'
 
 /** The shards' origin, in the middle of a region so no clip cuts them. */
 const AT: Position = { x: (1n << 50n) + (1n << 39n), y: (1n << 50n) + (1n << 39n), z: (1n << 50n) + (1n << 39n) }
@@ -137,6 +138,14 @@ describe('something lying a little above the ground is climbed onto, never walke
     expect(off(walkStep(rel(0, 0, 1), 'z', 1, 3n, items, false).to)).toEqual([0, 0, 1])
     // A body lower than the 0.46 under it flies in under it and out, as the point did.
     expect(off(walkStep(rel(0, 0, 1), 'z', 1, 3n, items, false, undefined, 0.4).to)).toEqual([0, 0, 4])
+  })
+
+  it('a flat avatar (0 tall) still needs a gibson of room: held at the log, never in under it with its eye inside (review of #1207)', () => {
+    const items = [item(boxes('Ground', 'all', [GROUND])), item(boxes('Log', 'all', [[[-10, 0.4, 2], [10, 3.5, 3]]]))]
+    const flat = bodyOf({ ...newShard('Flat'), vertices: [{ p: [0, 0, 0], c: [1, 1, 1] }, { p: [1, 0, 0], c: [1, 1, 1] }, { p: [0, 0, 1], c: [1, 1, 1] }] })
+    expect(flat).toBe(1)
+    expect(off(walkStep(rel(0, 0, 1), 'z', 1, 1n, items, true, undefined, flat).to)).toEqual([0, 0, 1])
+    expect(off(walkStep(rel(0, 0, 1), 'z', 1, 1n, items, false, undefined, flat).to)).toEqual([0, 0, 1])
   })
 
   it('ground whose top is on a whole gibson, the walker standing on it: the room is counted from there, the log climbed', () => {

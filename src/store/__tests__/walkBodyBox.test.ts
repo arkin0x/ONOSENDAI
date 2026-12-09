@@ -37,7 +37,7 @@ import type { Position } from '../../lib/space'
 import { clearWalls, type WallItem } from '../walkWalls'
 import { standing, walkStep } from '../walkStep'
 import { jumpRise, JUMP_HEIGHT } from '../walkGravity'
-import { setTriedAvatar, walkerBody } from '../walkBody'
+import { BODY_MIN, bodyOf, setTriedAvatar, walkerBody } from '../walkBody'
 
 const AXES = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } } as const
 const STONE = 1
@@ -244,6 +244,19 @@ describe('the avatar\'s box (lib/avatar.ts avatarBodyHeight, store/walkBody.ts)'
   it('no avatar, or a shape with no vertices: the icosahedron, a gibson tall', () => {
     expect(avatarBodyHeight(null)).toBe(1)
     expect(avatarBodyHeight(shape([]))).toBe(1)
+  })
+
+  it('the body is never less than a gibson, nor than the eye: a flat avatar, or one wholly under its origin, still needs room', () => {
+    expect(BODY_MIN).toBe(1)
+    expect(bodyOf(shape([0, 0.1]))).toBe(1)
+    expect(bodyOf(shape([-2, -1]))).toBe(1)
+    expect(bodyOf(null)).toBe(1)
+    expect(bodyOf(shape([0, 1.4]))).toBeCloseTo(1.4, 9)
+    // An eye chosen above the box (2.5 gibsons): the body reaches it.
+    expect(bodyOf({ ...shape([0, 1]), extra: { eye: [0, 300, 0] } })).toBeCloseTo(2.5, 9)
+    setTriedAvatar(() => shape([-2, -1]))
+    expect(walkerBody()).toBe(1)
+    setTriedAvatar(() => null)
   })
 
   it('walkerBody reads the avatar worn, or the one TRY WALK walks as', () => {

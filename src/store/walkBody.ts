@@ -13,6 +13,7 @@
 
 import type { ShardModel } from 'sno-core/shards'
 import { avatarBodyHeight } from '../lib/avatar'
+import { walkEyeLocal } from '../lib/avatarEye'
 import { useAvatars } from './useAvatars'
 import { useCyberspace } from './useCyberspace'
 
@@ -24,15 +25,34 @@ export function setTriedAvatar(read: (pubkey: string) => ShardModel | null): voi
   tried = read
 }
 
-/** Each avatar's height, measured once per shard object (it is asked at every step and every fluid crossing). */
+/**
+ * The least body a walker has, in gibsons: a gibson. An avatar that measures
+ * less (flat, or built wholly under its origin) would otherwise need no room
+ * at all, and walk in under a log lying a little above the ground with its
+ * eye inside it (arkinox, 2026-12-02: "spots where I still fall into the
+ * surface oddly"; review of #1207). Its eye counts too, when it is higher.
+ */
+export const BODY_MIN = 1
+
+/**
+ * The body WALK holds clear of walls for an avatar (null: none worn), in
+ * gibsons: the top of its box (lib/avatar.ts avatarBodyHeight), never less
+ * than BODY_MIN, nor than the height of the eye WALK looks from
+ * (lib/avatarEye.ts walkEyeLocal, at true scale).
+ */
+export function bodyOf(shard: ShardModel | null): number {
+  return Math.max(BODY_MIN, avatarBodyHeight(shard), walkEyeLocal(shard, 0, 1)[1])
+}
+
+/** Each avatar's body, measured once per shard object (it is asked at every step and every fluid crossing). */
 const heights = new WeakMap<ShardModel, number>()
 
-/** The walker's body height in gibsons: the avatar worn (or tried) by whoever WALK follows, the icosahedron's 1 with none. */
+/** The walker's body height in gibsons (bodyOf): the avatar worn (or tried) by whoever WALK follows, the icosahedron's 1 with none. */
 export function walkerBody(): number {
   const pubkey = useCyberspace.getState().focusPubkey()
   const shard = tried(pubkey) ?? useAvatars.getState().shards[pubkey] ?? null
-  if (!shard) return avatarBodyHeight(null)
+  if (!shard) return bodyOf(null)
   let h = heights.get(shard)
-  if (h === undefined) heights.set(shard, (h = avatarBodyHeight(shard)))
+  if (h === undefined) heights.set(shard, (h = bodyOf(shard)))
   return h
 }

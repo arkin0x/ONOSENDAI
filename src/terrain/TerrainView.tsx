@@ -34,6 +34,7 @@ import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Radar, Scro
 import { HeldCharge } from './HeldCharge'
 import { HeldShard } from './HeldShard'
 import quarryIcon from '../assets/quarry-charge.png'
+import compilerHead from '../assets/compiler-head.png'
 import { HINT_DONE, SURVEY_WAITS, cardChunkHere, developOffered, headNow, offsetOf, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
 import { backToLatest, inMainHistory } from '../store/mainHistory'
 import { useWalk } from '../store/useWalk'
@@ -366,7 +367,7 @@ function BagResources(): JSX.Element {
           <div className="terrain-sheet__grid terrain-sheet__grid--tools">
             {compiler && (
               <button className={`terrain-kind terrain-kind--compiler${isCompiler(inv.hotbar[inv.slot]) ? ' is-on' : ''}${compilerUp ? ' is-lifted' : ''}`} onClick={() => chooseCompiler()} {...bagDragProps(COMPILER, chooseCompiler, () => chooseCompiler())} aria-label={inv.hotbar.some(isCompiler) ? 'The Compiler: choose it' : 'The Compiler: equip it'}>
-                <Chamfer size={64}><Hammer className="terrain-kind__tool" size={30} strokeWidth={1.75} aria-hidden /></Chamfer>
+                <Chamfer size={64}><img className="compiler-art" src={compilerHead} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Compiler</span>
                 <span className="terrain-kind__count" aria-hidden="true">{'\u00a0'}</span>
               </button>

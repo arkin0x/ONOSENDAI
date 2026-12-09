@@ -54,7 +54,6 @@ import { useBagOpen } from '../bagOpen'
 import { IDLE, useBagDrag } from '../bagDrag'
 import { GHOST_CLEAR_PX, GHOST_PX } from '../BagDragGhost'
 import { Chamfer } from '../../hud/ui/Chamfer'
-import { Hammer } from 'lucide-react'
 // Imported for what they lend (terrain/bagPanels.ts): the bag's tabs, and the pictures a slot borrows.
 import '../../hud/InventoryPanel'
 import '../../hud/blueprint/BlueprintsModal'
@@ -203,7 +202,7 @@ beforeAll(async () => {
   useTerrain.setState({ sheet: true, inventory: { ...useTerrain.getState().inventory, hotbar: [0, QUARRY_ID, 1, 5, 0, 0, 0, 0, 0], slot: 2 } })
   useBagOpen.setState({ tab: 'resources', forSlot: false, pick: null })
   useBagDrag.setState({ ...IDLE, phase: 'dragging', load: { kind: 'compiler' }, moved: true, over: 0 }, true)
-  const ghost = renderToString(createElement('div', { className: 'bagdrag-ghost', 'data-ghost': '' }, createElement(Chamfer, { size: GHOST_PX, children: createElement(Hammer, { className: 'terrain-kind__tool', size: 30, strokeWidth: 1.75 }) })))
+  const ghost = renderToString(createElement('div', { className: 'bagdrag-ghost', 'data-ghost': '' }, createElement(Chamfer, { size: GHOST_PX, children: createElement('img', { className: 'compiler-art', src: '/src/assets/compiler-head.png', alt: '' }) })))
   mining = `<div class="terrainview is-bag">${renderToString(createElement(HotbarSlots))}${renderToString(createElement(TerrainDock))}${renderToString(createElement(InventorySheet))}${ghost}</div>`
   useBagDrag.setState(IDLE, true)
   useTerrain.setState({ sheet: false, inventory: { ...useTerrain.getState().inventory, hotbar: [COMPILER_ID, QUARRY_ID, 1, 5, 0, 0, 0, 0, 0] } })

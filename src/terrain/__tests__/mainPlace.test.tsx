@@ -64,7 +64,6 @@ import { buildCursorOf } from '../../lib/buildCursor'
 import { placeHeldFromMain } from '../../store/hotbarPlace'
 import { followCross, mainPlacing } from '../../store/mainPlace'
 import { CROSS_SETTLE_MS, aimHeld, canStepCursor, canStepDir, stepBuildCursor } from '../../store/cursorStep'
-import { canNudge, nudgeAway } from '../../store/hotbarPlace'
 import { solid } from '../../lib/terrain/blocks'
 import type { Position } from '../../lib/space'
 import '../../store/placeSession'
@@ -427,15 +426,13 @@ describe('the MOVE card\'s arrows over MAIN (review of #1149)', () => {
   })
   afterEach(() => { terrainCursor.eye = null })
 
-  it('never into you: NEAR stops a cell short of your own, the aim stays, and NEAR is dimmed', () => {
+  it('never into you: the step toward you stops a cell short of your own, the aim stays, and its arrow is dimmed', () => {
     placeHeldFromMain()
     expect(useCyberspace.getState().placeAim).toEqual(at([1, 3, 3]))
-    expect(canNudge(-1)).toBe(true)
-    nudgeAway(-1)
+    expect(canStepDir({ axis: 'z', dir: -1 })).toBe(true)
+    stepBuildCursor({ axis: 'z', dir: -1 })
     expect(useCyberspace.getState().placeAim).toEqual(at([1, 3, 2]))
     // The next is your own cell: refused, nothing moves, nothing is said.
-    expect(canNudge(-1)).toBe(false)
-    nudgeAway(-1)
     stepBuildCursor({ axis: 'z', dir: -1 })
     expect(useCyberspace.getState().placeAim).toEqual(at([1, 3, 2]))
     expect(canStepDir({ axis: 'z', dir: -1 })).toBe(false)

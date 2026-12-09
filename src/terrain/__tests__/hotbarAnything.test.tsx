@@ -4,7 +4,7 @@
  * number key over a tile, a drag onto a slot, the long press's EMPTY SLOT and
  * MOVE, PLACE in MAIN leaving TERRAIN be, PLACE HERE in VIEW opening the
  * right deploy, the cards staying for AGAIN, VIEW's greyed block slots and its
- * keys stepping aside for the workshop, and the MOVE card's NEAR and FAR.
+ * keys stepping aside for the workshop, and the MOVE card's distance.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -29,9 +29,8 @@ import { heldAt, slotOf, withHeld, type HeldEntry } from '../../lib/terrain/hotb
 import { HotbarSlots, ViewHotbar, pressSlot, tapSlot, useSlotMenu } from '../Hotbar'
 import { bagClosed, useBagOpen } from '../bagOpen'
 import { SLOT_DRAG_TYPE, SlotStrip, ToSlotButton, sendByKey, slotDropProps, suggestSlot, useSlotPick } from '../SlotStrip'
-import { backToMain, canNudge, distanceWords, placeHeldFromMain, placeHeldFromView, useHotbarReturn } from '../../store/hotbarPlace'
+import { backToMain, distanceWords, placeHeldFromMain, placeHeldFromView, useHotbarReturn } from '../../store/hotbarPlace'
 import { useViewToggle } from '../../store/viewToggle'
-import { AXIS_MAX } from 'cyberspace-core'
 import { LONG_PRESS_MS } from '../TerrainView'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useShards } from '../../store/useShards'
@@ -325,23 +324,9 @@ describe('PLACE from a typed slot', () => {
 })
 
 describe('the MOVE card', () => {
-  const at = (cursor: Partial<Record<'x' | 'y' | 'z', bigint>>, position: Partial<Record<'x' | 'y' | 'z', bigint>> = {}) => ({
-    cursor: { x: 100n, y: 100n, z: 100n, ...cursor },
-    position: { x: 100n, y: 100n, z: 100n, ...position },
-  })
-
   it('shows the distance with no cap: exact, then as a power of two far off', () => {
     expect(distanceWords(4382)).toBe('4382')
     expect(distanceWords(2 ** 31)).toBe('2^31')
-  })
-
-  it('FAR stops at the edge of space along the axis; NEAR does not; neither on your avatar', () => {
-    expect(canNudge(1, at({ x: 120n }))).toBe(true)
-    expect(canNudge(1, at({ x: AXIS_MAX }))).toBe(false)
-    expect(canNudge(-1, at({ x: AXIS_MAX }))).toBe(true)
-    expect(canNudge(1, at({ z: 0n }))).toBe(false)
-    expect(canNudge(1, at({}))).toBe(false)
-    expect(canNudge(-1, at({}))).toBe(false)
   })
 })
 

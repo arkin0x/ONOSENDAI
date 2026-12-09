@@ -29,7 +29,6 @@
  */
 
 import { create } from 'zustand'
-import { AXIS_MAX } from 'cyberspace-core'
 import { useTerrain } from './useTerrain'
 import { TOUR_BUILDS_NOTHING, onTourStandDown, tourBuildsNothing } from './tourBuilds'
 import { useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
@@ -50,7 +49,6 @@ import { heldInHand, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import type { Inventory } from '../lib/terrain/terrainDb'
 import type { Position } from '../lib/space'
 import { acrossSwap, beginMainPlacing, endMainPlacing, mainPlacing, pressPlaced } from './mainPlace'
-import { canStepDir, stepBuildCursor } from './cursorStep'
 
 
 /** What a typed slot points at, resolved: its name, and whether it is still there to place. */
@@ -298,45 +296,6 @@ export function cursorDistance(cs: Reach = useCyberspace.getState()): number {
 /** The MOVE card's number: exact up to a million gibsons, then as a power of two (a VIEW can look very far off). */
 export function distanceWords(n: number): string {
   return n < 1_000_000 ? String(n) : `2^${Math.round(Math.log2(n))}`
-}
-
-/** The axis NEAR and FAR move along: the one the cursor is farthest from your avatar on, and which way is away. Null with the cursor on your avatar. */
-function awayAxis(cs: Reach): { axis: 'x' | 'y' | 'z'; sign: 1 | -1 } | null {
-  const axes = ['x', 'y', 'z'] as const
-  const at = buildAt(cs)
-  const d = axes.map((a) => at[a] - cs.position[a])
-  const abs = d.map((v) => (v < 0n ? -v : v))
-  const i = abs[0] >= abs[1] && abs[0] >= abs[2] ? 0 : abs[1] >= abs[2] ? 1 : 2
-  if (d[i] === 0n) return null
-  return { axis: axes[i], sign: d[i] > 0n ? 1 : -1 }
-}
-
-/**
- * Whether NEAR (-1) or FAR (1) can move the cursor: not with it on your
- * avatar, and FAR not with it against the wall at the axis's end (0 or
- * AXIS_MAX), where moveCursor's clamp would leave it where it is.
- */
-export function canNudge(dir: 1 | -1, cs: Reach = useCyberspace.getState()): boolean {
-  const way = awayAxis(cs)
-  if (!way) return false
-  // Over MAIN, only where the crosshair could aim (store/cursorStep.ts canStepDir: never into you or a solid block).
-  if (cs.placeAim && !canStepDir({ axis: way.axis, dir: (way.sign * dir) as 1 | -1 }, cs as Parameters<typeof canStepDir>[1])) return false
-  if (dir === -1) return true
-  const at = buildAt(cs)[way.axis]
-  return way.sign > 0 ? at < AXIS_MAX : at > 0n
-}
-
-/**
- * NEAR and FAR on the MOVE card: the build cursor one STEP toward your avatar
- * or away from it, along the axis it is farthest along (the cursor moves on
- * the grid, as every other move of it does: store/cursorStep.ts, MAIN's aim
- * over MAIN). Nothing where canNudge says no.
- */
-export function nudgeAway(dir: 1 | -1): void {
-  const cs = useCyberspace.getState()
-  const way = awayAxis(cs)
-  if (!way || !canNudge(dir, cs)) return
-  stepBuildCursor({ axis: way.axis, dir: (way.sign * dir) as 1 | -1 })
 }
 
 /** What is in hand now, as one word: the block's id and the typed thing's kind and id in the chosen slot. */

@@ -135,7 +135,12 @@ describe('a refused sector read is not lost to a backfill that began before it',
     const held = new Promise<void>((r) => { release = r })
     const { queryChecked } = await import('../../lib/relay')
     const real = vi.mocked(queryChecked).getMockImplementation()!
-    vi.mocked(queryChecked).mockImplementationOnce(async (f) => { await held; return real(f) })
+    // The newest bags' read, by its filter: it waits for the device's sync marks, so the sector read is asked first.
+    let heldOnce = false
+    vi.mocked(queryChecked).mockImplementation(async (f) => {
+      if (!heldOnce && !('#S' in f) && (f.kinds ?? []).includes(HIDDEN_KIND)) { heldOnce = true; await held }
+      return real(f)
+    })
     ensureLoot([`wss://r${n}`])
     setLootSector('2-2-2')
     await vi.waitFor(() => { expect(useLootStore.getState().trouble).toBe('auth') })
@@ -149,6 +154,7 @@ describe('a refused sector read is not lost to a backfill that began before it',
     for (const fn of relay.signIn) fn()
     await vi.waitFor(() => { expect(keys()).toContain('here') })
     await vi.waitFor(() => { expect(useLootStore.getState().trouble).toBe(null) })
+    vi.mocked(queryChecked).mockImplementation(real)
   })
 
   it('a late refusal for a sector already left is no trouble', async () => {

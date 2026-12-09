@@ -2792,6 +2792,11 @@ export function noteBagAt(lookupId: string, createdAt: number): void {
 /** True while the deploy lined up is edited in place: still the same deploy, so its STEP stays (the subscription at the bottom). */
 let editingPending = false
 
+/** Whether the change being written is the cards editing what is lined up (a new object, the same deploy): for subscribers. */
+export function pendingEdited(): boolean {
+  return editingPending
+}
+
 export const useShards = create<ShardsState>((set, get) => {
   const cyber = () => useCyberspace.getState()
 

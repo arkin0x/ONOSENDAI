@@ -542,6 +542,17 @@ describe('the MOVE card\'s arrows over MAIN (review of #1149)', () => {
     useShards.getState().startDeployShard('another-shard')
     expect(mainPlacing()).toBe(true)
     expect(placeToggleWay()).toBeNull()
+    // Another shard put straight over the hand's AGAIN copy, with no cancel between (FEED's PLACE A COPY, the
+    // workshop's PLACE): the mark does not carry to it.
+    useShards.getState().cancelDeploy()
+    await settled()
+    placeHeldFromMain()
+    const copy = { ...useShards.getState().pending! }
+    useShards.setState({ pending: copy, deployStatus: 'done', placedLast: { pending: copy, settings: {}, step: 0, spot: 'x', count: 1 } as never })
+    await settled()
+    expect(placeToggleWay()).toBe('view')
+    useShards.getState().startDeployShard('from-the-feed')
+    expect(placeToggleWay()).toBeNull()
   })
 
   it('AGAIN keeps the offset: the next copy goes the same distance off the cross', async () => {

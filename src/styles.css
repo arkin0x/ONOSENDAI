@@ -21492,10 +21492,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    the cards centred over it at its width, 8px up, and over their top right corner BAG and VIEW (PlacingTop). MAIN keeps
    the stick on the left and JUMP and DOWN on the right where they always stand, beside the cards when the screen is
    wide enough; SMASH, SURVEY and PLACE stand down. VIEW has no stick. */
-/* The sizes on the app whether or not anything is placing, so the cards and the row over them need no :has() (an older
-   iPad's Safari has none); only what stands down while placing goes by :has(), as it did before. */
+/* The hotbar drops into the row's place while placing: beats the terrain's own .app:has() rules by coming last. */
+.app:has(.deploybar--placing) { --hotbar-bottom: var(--dock-bottom); }
+/* The cards' sizes on the app whether or not anything is placing, so the cards and the row over them need no :has() (an
+   older iPad's Safari has none; there the hotbar keeps its own place and the cards stand over it). */
 .app {
-  --hotbar-bottom: var(--dock-bottom);
   --place-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + 8px);
   /* Shorter than before (294px): never above 84px from the top, under BAG and VIEW's row and its 6px gap. */
   --place-h: min(212px, calc(100dvh - var(--place-bottom) - var(--dock-row) - 6px - 84px));

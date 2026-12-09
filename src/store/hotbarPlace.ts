@@ -35,7 +35,7 @@ import { useTerrain } from './useTerrain'
 import { TOUR_BUILDS_NOTHING, onTourStandDown, tourBuildsNothing } from './tourBuilds'
 import { useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
 import { useBuilder } from './useBuilder'
-import { copyLinedUp, useShards } from './useShards'
+import { copyLinedUp, pendingEdited, useShards, type DeployPending } from './useShards'
 import { useWorkshop } from './useWorkshop'
 import { useInventory } from './useInventory'
 import { useBlueprints } from './useBlueprints'
@@ -108,15 +108,11 @@ export function missingWords(e: HeldEntry): string {
 }
 
 /**
- * Line the entry up on the deploy cards at the build cursor (BUILD mode is
- * already on, aimed). Null when it went, else why not.
- */
-/**
  * The placement the hotbar's PLACE lined up, and the slot's entry it came from: only that one crosses between GO and
  * VIEW (store/placeToggle.ts), never a message, key or chest lined up from MAKE, the workshop or ITEMS (review of the
  * layout PR: the toggle cancelled those and put the hand's piece up). AGAIN's copy of it carries the mark on.
  */
-let heldLined: { key: string; pending: unknown } | null = null
+let heldLined: { key: string; pending: DeployPending } | null = null
 
 /** A slot entry as one string, to tell whether the hand still holds what was lined up. */
 export function heldKey(e: HeldEntry): string {
@@ -132,14 +128,17 @@ export function linedUpFromHand(e: HeldEntry): boolean {
 useShards.subscribe((s, prev) => {
   if (heldLined === null || s.pending === prev.pending) return
   // AGAIN (the placement went out and the same thing is lined up again, useShards copyLinedUp), or the cards editing it
-  // (a setting written into a new object of the same type): still the hand's. Anything new is lined up only after
-  // nothing was (startHeld and MAKE refuse over a placement), which lets the mark go.
-  const kept = s.pending !== null && prev.pending !== null && heldLined.pending === prev.pending
-    && (copyLinedUp(s) || s.pending.type === prev.pending.type)
-  if (kept) heldLined = { key: heldLined.key, pending: s.pending }
+  // in place (useShards pendingEdited): still the hand's. Anything else that takes its place (FEED's PLACE A COPY or
+  // the workshop's PLACE over AGAIN's copy) lets the mark go (review of the layout PR).
+  const kept = s.pending !== null && prev.pending !== null && heldLined.pending === prev.pending && (copyLinedUp(s) || pendingEdited())
+  if (kept && s.pending) heldLined = { key: heldLined.key, pending: s.pending }
   else if (s.pending !== heldLined.pending) heldLined = null
 })
 
+/**
+ * Line the entry up on the deploy cards at the build cursor (BUILD mode is
+ * already on, aimed). Null when it went, else why not.
+ */
 export function startHeld(e: HeldEntry): string | null {
   if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
   const thing = resolveHeld(e)

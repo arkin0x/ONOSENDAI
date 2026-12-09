@@ -18,6 +18,7 @@ import { useTerrain } from './useTerrain'
 import { useBuilder } from './useBuilder'
 import { currentPadMode } from './padMode'
 import { pressView } from './viewToggle'
+import { tourBuildsNothing } from './tourBuilds'
 import { mainPlacing } from './mainPlace'
 import { linedUpFromHand, placeHeldFromMain, placeHeldFromView, resolveHeld, useHotbarReturn } from './hotbarPlace'
 import { heldInHand } from '../lib/terrain/hotbarSlots'
@@ -25,7 +26,7 @@ import { heldInHand } from '../lib/terrain/hotbarSlots'
 /** Which way the toggle goes now: to VIEW (from MAIN's cards), to GO (from VIEW's hotbar cards), or nowhere. */
 export function placeToggleWay(): 'view' | 'go' | null {
   const sh = useShards.getState()
-  if (sh.pending === null || sh.deployStatus === 'working') return null
+  if (sh.pending === null || sh.deployStatus === 'working' || tourBuildsNothing()) return null
   const e = heldInHand(useTerrain.getState().inventory)
   // The hotbar's own placement of the piece in hand, nothing else lined up (hotbarPlace.ts linedUpFromHand).
   if (!e || resolveHeld(e).missing || !linedUpFromHand(e)) return null

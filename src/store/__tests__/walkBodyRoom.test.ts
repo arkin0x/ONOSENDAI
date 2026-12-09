@@ -7,8 +7,10 @@
  * more than a gibson up, was inside it or pulled down to the ground. Now
  * under GRAVITY such a place is held as a face is: climbed onto when it can
  * be, else not entered. A way a gibson and a half tall and an overhang
- * higher than that still walk, and with gravity off you fly in under
- * anything, as before. The shapes are boxes made here: no kit piece is a fixture.
+ * higher than that still walk. With gravity off the body holds you too
+ * (arkinox, 2026-12-08: the avatar collides with its bounding box), so you
+ * fly in under only what your body fits under. The shapes are boxes made
+ * here: no kit piece is a fixture.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -129,9 +131,12 @@ describe('something lying a little above the ground is climbed onto, never walke
     expect(off(walkStep(rel(0, 0, 1), 'z', 1, 1n, items, true, down).to)).toEqual([1, 0, 2])
   })
 
-  it('with gravity off you fly at your height, in under the log as before', () => {
+  it('with gravity off you fly at your height: held at the log as walking is, in under it only with a body that fits', () => {
     const items = [item(boxes('Ground', 'all', [GROUND])), item(boxes('Log', 'all', [[[-10, 0.4, 2], [10, 0.8, 3]]]))]
-    expect(off(walkStep(rel(0, 0, 1), 'z', 1, 3n, items, false).to)).toEqual([0, 0, 4])
+    // Never lifted onto it in flight: held at its near side.
+    expect(off(walkStep(rel(0, 0, 1), 'z', 1, 3n, items, false).to)).toEqual([0, 0, 1])
+    // A body lower than the 0.46 under it flies in under it and out, as the point did.
+    expect(off(walkStep(rel(0, 0, 1), 'z', 1, 3n, items, false, undefined, 0.4).to)).toEqual([0, 0, 4])
   })
 
   it('ground whose top is on a whole gibson, the walker standing on it: the room is counted from there, the log climbed', () => {

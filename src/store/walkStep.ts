@@ -21,7 +21,7 @@
  * | the way ahead is clear | the same step as before |
  * | a blocking face is in the way | the same step lifted by 1 gibson, else by 2: the lift must be clear (headroom), the step at the lifted height must be clear, and you must stand where it lands (on top of what was in the way); the smallest lift whose step is clear is taken |
  * | no lift up to 2 works | the step stops short, as before: a wall, a riser of 3 or more, a ceiling in the way, or a parapet or a rail with nothing to stand on beyond it |
- * | the way ahead is clear, but where it lands has less than BODY_ROOM between the ground and a face over it (a log or a rock lying a little above the ground) | it is held as a blocking face is: lifted onto it, else stopped short, never walked in under it; a walker already in less room than that (flown, fallen or jumped in) is never held by it, and walks on and out |
+ * | the way ahead is clear, but where it lands the body (the avatar's height, `body`) has less room than it needs between the ground and a face over it (a block at head height, a gap lower than the avatar, a log lying a little above the ground) | it is held as a blocking face is: lifted onto it, else stopped short, never walked in under it; a walker already short of room (flown, fallen or jumped in) is never held going somewhere with as much room, more, or a little less (TIGHTER), and walks on and out, but never into a gap a block lower |
  * | after the step a blocking floor is 1 or 2 gibsons further down than standing height | it settles onto it, so you are standing again |
  * | no blocking floor within that | you stay at your height, as before |
  *
@@ -34,6 +34,16 @@
  * and Up (Space) takes you over it: a lift you did not ask for is a change of
  * height in flight, the same surprise as a settle, and with Up a key away it
  * saves nothing. Floors and walls still hold, as every face does.
+ *
+ * The walker is a point with a body over it (arkinox, 2026-12-08: the
+ * avatar collides with its bounding box, not its feet alone): its feet on
+ * the ground, or on its gibson's floor in the air, and its head the avatar's
+ * height over them (store/walkBody.ts walkerBody). Up to a tile, the body is
+ * held as the point is, flying or walking: a level step never takes it in
+ * under a face lower than its head, and a step up (a flight up, a jump,
+ * store/walkGravity.ts jumpRise) stops with its head under a ceiling. The
+ * point alone still stands on floors, climbs stairs and settles, exactly as
+ * before; the body only ever holds a step short.
  *
  * A press of 2 to 16 gibsons (zoom 2^1 to 2^4, up to one tile) is walked
  * here as 1-gibson substeps, each with its step-up and step-down, so a coarse
@@ -67,7 +77,7 @@
 
 import { clampAxis, type AxisDirection, type AxisName, type Position } from '../lib/space'
 import { WORLD_DOWN, raised, upOf } from '../lib/walkDown'
-import { bodyWalls, faceDistance, stepLimit, underSolid, type WallItem, type WallStop } from './walkWalls'
+import { REST_FLOOR, bodyWalls, faceDistance, stepLimit, underSolid, type WallItem, type WallStop } from './walkWalls'
 
 /** The highest a press lifts you over what is in its way, in gibsons: the Maze Kit's stairs need 2. */
 export const STEP_UP_MAX = 2n
@@ -103,50 +113,139 @@ export function standing(at: Position, items: readonly WallItem[], gravity = fal
 }
 
 /**
- * The least room, in gibsons, a walker needs between the ground it stands
- * on and a face over it: the eye's height (the Ship's is 1.33) and a little
- * over it. The walker is a point, so a level step went in under anything
- * whose underside was over that point: a fallen log or a rock lying a
- * little above the ground. The eye was then inside it, or pulled down under
- * it (arkinox, 2026-12-02: "spots where I still fall
- * into the surface oddly"). A way a gibson and a half tall still walks.
+ * The body a walker has when no avatar is given (a caller that does not know
+ * it, and the tests written before bodies): the room it needs between the
+ * ground it stands on and a face over it, in gibsons. It was every walker's,
+ * the eye's height (the Ship's is 1.33) and a little over it: the walker is
+ * a point, so a level step went in under anything whose underside was over
+ * that point, a fallen log or a rock lying a little above the ground, and
+ * the eye was then inside it, or pulled down under it (arkinox, 2026-12-02:
+ * "spots where I still fall into the surface oddly"). WALK now gives the
+ * avatar's own height (store/walkBody.ts walkerBody, lib/avatar.ts
+ * avatarBodyHeight; arkinox, 2026-12-08: the avatar collides with its
+ * bounding box), so a block at any height the avatar fills holds it, and a
+ * gap lower than the avatar is never squeezed through.
  */
 export const BODY_ROOM = 1.5
 
-/** How far under BODY_ROOM still counts as it: a way exactly BODY_ROOM tall, measured, can be a hair less. */
+/** How far under the body still counts as it: a way exactly as tall as the body, measured, can be a hair less. */
 const ROOM_SLACK = 1e-3
 
 /**
- * The room at `at`: how far it is from the ground under it to a face over it
- * (both within two gibsons), or Infinity when that is BODY_ROOM or more, or
- * there is nothing over it, or no ground under it. Ground whose top is in
- * `at`'s own plane (on a whole gibson, as a walker stands on it) is met at 0,
- * not measured past to the slab's underside.
+ * How far under the walker's point the body's feet are, in gibsons: on the
+ * ground when there is ground within a gibson under the point, else on the
+ * point's gibson's floor (REST_FLOOR), which is where the avatar is drawn
+ * standing (store/walkWalls.ts restDrop). Ground whose top is in `at`'s own
+ * plane (on a whole gibson, as a walker stands on it) is met at 0.
  */
-function roomAt(at: Position, items: readonly WallItem[], down: AxisDirection): number {
+function feetUnder(at: Position, items: readonly WallItem[], down: AxisDirection): number {
+  const under = faceDistance(at, down.axis, down.dir, items, 2n, null, down)
+  return under === null || under > 1 ? REST_FLOOR : under
+}
+
+/** How far over the walker's point a face over the body is looked for, in whole gibsons: past the body's top. */
+function bodySpan(body: number): bigint {
+  return BigInt(Math.ceil(body)) + 1n
+}
+
+/**
+ * The room at `at`: how far it is from the body's feet (feetUnder) to a face
+ * over the point, or Infinity when that is `body` or more, or there is
+ * nothing over it within the body's reach. A body of 0 always fits.
+ */
+function roomAt(at: Position, items: readonly WallItem[], down: AxisDirection, body: number): number {
   const rise = upOf(down)
   // Over the feet is the body's: a wall that holds only the feet (STAY IN THIS CHUNK's top) is never in its way.
-  const over = faceDistance(at, rise.axis, rise.dir, bodyWalls(items), 2n)
-  if (over === null || over >= BODY_ROOM) return Infinity
-  const under = faceDistance(at, down.axis, down.dir, items, 2n, null, down)
-  if (under === null || over + under >= BODY_ROOM - ROOM_SLACK) return Infinity
+  const over = faceDistance(at, rise.axis, rise.dir, bodyWalls(items), bodySpan(body))
+  if (over === null || over >= body) return Infinity
+  const under = feetUnder(at, items, down)
+  if (over + under >= body - ROOM_SLACK) return Infinity
   return over + under
 }
 
 /**
- * Whether going to `to` would put you in less room than BODY_ROOM (`stop`,
- * the face over `to`, or null), and the room at `to` (roomAt), so the next
- * substep, starting there, need not measure it again. `fromRoom` gives the
- * room where you stand, asked only when `to` is low: a walker who already
- * has less than BODY_ROOM could only be there by flying, falling or jumping
- * in, and is never held by it, so it walks on and out, never trapped.
+ * How much less room than it already has, in gibsons, a walker short of room
+ * may still walk into: anything short of a block lower. Floors and roofs
+ * that slope, or boulders a little lower on every side of a crack, leave it
+ * a little less room at each step, and it walks on and out of them; a
+ * ceiling a whole block lower (a gap lower than the one it is in) holds it.
  */
-function lowOver(fromRoom: () => number, to: Position, items: readonly WallItem[], down: AxisDirection): { stop: WallStop | null; room: number } {
-  const room = roomAt(to, items, down)
-  if (room === Infinity || fromRoom() !== Infinity) return { stop: null, room }
+const TIGHTER = 0.5
+
+/**
+ * Whether going to `to` would put the body in less room than it needs
+ * (`stop`, the face over `to`, or null), and the room at `to` (roomAt), so
+ * the next substep, starting there, need not measure it again. `fromRoom`
+ * gives the room where you stand, asked only when `to` is low: a walker that
+ * already has less room than its body could only be there by flying,
+ * falling, jumping or being HOPped in, and is never held going somewhere with
+ * as much room, more, or less by under TIGHTER, so it walks on and out, never
+ * trapped; it is held going into a gap a block lower than the one it is in,
+ * so a body that is short of room never squeezes through a lower one either.
+ */
+function lowOver(fromRoom: () => number, to: Position, items: readonly WallItem[], down: AxisDirection, body: number): { stop: WallStop | null; room: number } {
+  const room = roomAt(to, items, down, body)
+  if (room === Infinity) return { stop: null, room }
+  const was = fromRoom()
+  if (was !== Infinity && room > was - TIGHTER) return { stop: null, room }
+  return { stop: overBody(to, items, down, body), room }
+}
+
+/** The face over the body at `at` that leaves it too little room, as a stop (the WALL chip names it), or null when none is named. */
+function overBody(at: Position, items: readonly WallItem[], down: AxisDirection, body: number): WallStop | null {
   const rise = upOf(down)
-  const over = stepLimit(to, rise.axis, rise.dir, 2n, bodyWalls(items))
-  return { stop: over.by ? over : null, room }
+  const over = stepLimit(at, rise.axis, rise.dir, bodySpan(body), bodyWalls(items))
+  return over.by ? over : null
+}
+
+/**
+ * How far a rise of up to `reach` gibsons from `from`, straight up against
+ * `down` (a jump, a flight up, what is left of an arc), may go with the body
+ * still clear of what is over it: the most whole gibsons, 0 to `reach`, at
+ * which the body has the room it needs (roomAt), and the face that held it
+ * when that is short of `reach`. The point's own way up is the caller's to
+ * clear (stepLimit): this only keeps the head out of the ceiling. A body
+ * already short of room where it stands does not rise at all, since rising
+ * only leaves it less.
+ */
+export function bodyRise(from: Position, reach: bigint, items: readonly WallItem[], down: AxisDirection, body: number): { rise: bigint; by: WallStop | null } {
+  if (body <= 0 || reach <= 0n) return { rise: reach, by: null }
+  for (let k = 1n; k <= reach; k++) {
+    if (roomAt(raised(from, down, k), items, down, body) !== Infinity) {
+      return { rise: k - 1n, by: overBody(raised(from, down, k - 1n), items, down, body) }
+    }
+  }
+  return { rise: reach, by: null }
+}
+
+/**
+ * The body along a step the walls have already cleared for the walker's
+ * point (stepLimit: `reach` gibsons from `from` along `axis` and `dir`),
+ * for the plain step (gravity off, in the air, a press along gravity): the
+ * step held on the last gibson before one where the body would have less
+ * room than it needs and less than where it was (lowOver), with the face over
+ * it; a step up against `down` held where the head would meet what is over
+ * it (bodyRise); a step down, the feet first, is never held by it. Null when
+ * the body goes the whole way.
+ */
+function bodyAlong(from: Position, axis: AxisName, dir: 1 | -1, reach: bigint, items: readonly WallItem[], down: AxisDirection, body: number): WalkStep | null {
+  if (body <= 0 || reach <= 0n) return null
+  if (axis === down.axis) {
+    if (dir === down.dir) return null
+    const up = bodyRise(from, reach, items, down, body)
+    return up.rise < reach ? stopOf(raised(from, down, up.rise), up.by ?? { by: null }) : null
+  }
+  let at = from
+  let room: number | null = null
+  for (let k = 1n; k <= reach; k++) {
+    const here = at
+    const next = moved(from, axis, dir, k)
+    const low = lowOver(() => (room ??= roomAt(here, items, down, body)), next, items, down, body)
+    if (low.stop) return stopOf(at, low.stop)
+    room = low.room
+    at = next
+  }
+  return null
 }
 
 /** Whether `a` and `b` are the same gibson. */
@@ -171,7 +270,7 @@ function moved(at: Position, axis: AxisName, dir: 1 | -1, n: bigint): Position {
  * stop said), so the WALL chip names it and not the riser. `room` gives the
  * room where you stand (lowOver); the room where it lands comes back with it.
  */
-function lifted(at: Position, room: () => number, axis: AxisName, dir: 1 | -1, items: readonly WallItem[], down: AxisDirection): { on: Position | null; lid: { by: WallItem; unseen?: boolean } | null; room?: number } {
+function lifted(at: Position, room: () => number, axis: AxisName, dir: 1 | -1, items: readonly WallItem[], down: AxisDirection, body: number): { on: Position | null; lid: { by: WallItem; unseen?: boolean } | null; room?: number } {
   // A solid whose underside is in your own plane: no lift at all goes into it.
   const lid = underSolid(at, items, down)
   if (lid) return { on: null, lid: { by: lid } }
@@ -184,8 +283,8 @@ function lifted(at: Position, room: () => number, axis: AxisName, dir: 1 | -1, i
     if (stepLimit(up, axis, dir, 1n, items, false, null, rise).reach !== 1n) continue
     const on = moved(up, axis, dir, 1n)
     if (!standing(on, items, true, down)) return { on: null, lid: null }
-    // With room to stand in (BODY_ROOM): never lifted in under something either, and the face over it is named.
-    const low = lowOver(room, on, items, down)
+    // With room for the body: never lifted in under something either, and the face over it is named.
+    const low = lowOver(room, on, items, down, body)
     return low.stop?.by ? { on: null, lid: low.stop as { by: WallItem; unseen?: boolean } } : { on, lid: null, room: low.room }
   }
   return { on: null, lid: null }
@@ -214,26 +313,28 @@ function settled(at: Position, items: readonly WallItem[], down: AxisDirection):
  * height. `down` is the walker's gravity: a press along its axis is the
  * plain step.
  */
-export function walkStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint, items: readonly WallItem[], gravity = false, down: AxisDirection = WORLD_DOWN): WalkStep {
+export function walkStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint, items: readonly WallItem[], gravity = false, down: AxisDirection = WORLD_DOWN, body: number = BODY_ROOM): WalkStep {
   if (!gravity || axis === down.axis || length > STEP_SUBSTEP_MAX || !standing(from, items, true, down)) {
     const wall = stepLimit(from, axis, dir, length, items, false, null, upOf(down))
-    return stopOf(moved(from, axis, dir, wall.reach), wall)
+    // Up to a tile, the body too (bodyAlong): past it the avatar is drawn smaller than a step, and the step is the point's.
+    const held = length <= STEP_SUBSTEP_MAX ? bodyAlong(from, axis, dir, wall.reach, items, down, body) : null
+    return held ?? stopOf(moved(from, axis, dir, wall.reach), wall)
   }
   let at = from
   // The room where the walker stands (roomAt): carried from the substep that measured it, else measured when first asked.
   let room: number | null = null
-  const roomHere = (): number => (room ??= roomAt(at, items, down))
+  const roomHere = (): number => (room ??= roomAt(at, items, down, body))
   for (let n = 0n; n < length; n++) {
     let ahead: WallStop = stepLimit(at, axis, dir, 1n, items, false, null, upOf(down))
-    // Clear ahead, but too low to stand in (BODY_ROOM): held as by a face, so lifted onto it or stopped.
+    // Clear ahead, but too low for the body: held as by a face, so lifted onto it or stopped.
     let landed: { at: Position; standing: boolean } | null = null
     let nextRoom: number | null = null
     if (ahead.reach === 1n) {
       landed = settled(moved(at, axis, dir, 1n), items, down)
-      const low = lowOver(roomHere, landed.at, items, down)
+      const low = lowOver(roomHere, landed.at, items, down, body)
       if (low.stop) { ahead = { ...low.stop, reach: 0n }; landed = null } else nextRoom = low.room
     }
-    const lift = ahead.reach === 1n ? null : lifted(at, roomHere, axis, dir, items, down)
+    const lift = ahead.reach === 1n ? null : lifted(at, roomHere, axis, dir, items, down, body)
     const next = lift ? lift.on : moved(at, axis, dir, 1n)
     // Held: the press stops on the last gibson it reached.
     // A lid overhead says nothing of its faces' owner (judged by the shard), a face over the landing what the walls said; else the stop ahead.

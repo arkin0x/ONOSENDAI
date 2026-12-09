@@ -33,6 +33,7 @@ import { SearchField, Highlight } from '../hud/ui/SearchField'
 import { ItemThumb } from '../hud/ItemThumb'
 import { scrollRootOf } from '../hud/ShardThumb'
 import { matches, searchKey } from '../lib/shardSearch'
+import { folderOf, pathOf } from '../lib/shardFolders'
 import { slotOf, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { noteShardOrder, pickInBag, showSource, useBagOpen, type ShardsSource } from './bagOpen'
 import { equipFromBag } from './bagPlace'
@@ -72,10 +73,14 @@ export function tapShard(s: ShardModel, entry: HeldEntry): void {
   pickInBag({ tab: 'shards', key: s.id, name: s.name || 'Shard', entry })
 }
 
-/** The shards that show for a search and a folder, in the order given. */
-export function shardsShown(list: readonly ShardModel[], query: string, inside: (s: ShardModel) => boolean): ShardModel[] {
+/**
+ * The shards that show for a search and a folder, in the order given. A shard matches by its name, or by the name of
+ * any folder it is in (`folders`: its folders' names from the top down), as the workshop's search shows everything in a
+ * folder whose name matches (lib/shardSearch.ts; owner, 2026-12-07: "temple" found nothing in temple-kit).
+ */
+export function shardsShown(list: readonly ShardModel[], query: string, inside: (s: ShardModel) => boolean, folders: (s: ShardModel) => readonly string[] = () => []): ShardModel[] {
   const key = searchKey(query)
-  return list.filter((s) => inside(s) && matches(s.name || '', key))
+  return list.filter((s) => inside(s) && (matches(s.name || '', key) || folders(s).some((name) => matches(name, key))))
 }
 
 export function BagShards(): JSX.Element {
@@ -92,7 +97,7 @@ export function BagShards(): JSX.Element {
   const folder = chipWhileRead(useShardFolders((s) => s.storage), useBagOpen((s) => s.folder))
   const source = useBagOpen((s) => s.source)
   const Feed = useBagPanels((s) => s.feed)
-  const shown = useMemo(() => shardsShown(list, query, (s) => inFolder(tree, modelRef(s), folder)), [list, query, tree, folder])
+  const shown = useMemo(() => shardsShown(list, query, (s) => inFolder(tree, modelRef(s), folder), (s) => pathOf(tree, folderOf(tree, modelRef(s)))), [list, query, tree, folder])
   const shownIds = useMemo(() => new Set(shown.map((s) => s.id)), [shown])
   const feed = source === 'feed'
   return (

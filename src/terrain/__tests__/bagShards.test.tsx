@@ -101,6 +101,20 @@ describe('SHARDS', () => {
     } finally { await m.unmount() }
   })
 
+  it('the search finds a folder by name: everything in it shows (owner, 2026-12-07: "temple" found nothing in temple-kit)', async () => {
+    useTerrain.setState({ sheet: true })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await m.press('SHARDS')
+      await type(m, 'ligh')
+      expect(tileNames(m).sort()).toEqual(['Lantern', 'Torch'])
+      // A folder inside a matching one: its shards show too.
+      useShardFolders.setState({ tree: { folders: { f1: { id: 'f1', name: 'temple-kit', parent: null, at: 1 }, f2: { id: 'f2', name: 'shell', parent: 'f1', at: 2 } }, assign: { torch: 'f2', lamp: 'f1' }, collapsed: {}, alias: {} } })
+      await type(m, 'temple')
+      expect(tileNames(m).sort()).toEqual(['Lantern', 'Torch'])
+    } finally { await m.unmount() }
+  })
+
   it('the blueprint tool\'s folder chips: ALL, then each folder; a chip shows only what is in it', async () => {
     useTerrain.setState({ sheet: true })
     const m = await mount(createElement(InventorySheet))

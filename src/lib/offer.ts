@@ -59,8 +59,8 @@ export const OFFER_LEAD_BEYOND = "Your machine does not have the capacity to cal
  */
 export function offerLead(localSteps: number | null, capped = false): string {
   if (localSteps === null) return OFFER_LEAD_BEYOND
-  const n = capped ? `over ${localSteps}` : String(localSteps)
-  return `Your machine can make this move itself in ${n} steps, walking to the wall and sidestepping across. HOSAKA can hop it directly in seconds to minutes. Paid via bitcoin lightning.`
+  const steps = capped ? `over ${localSteps} steps` : localSteps === 1 ? '1 step' : `${localSteps} steps`
+  return `Your machine can make this move itself in ${steps}. HOSAKA can do it faster, in seconds to minutes. Paid via bitcoin lightning.`
 }
 
 /** "1 of 1 action", "1 of 3 actions": the count the card and the invoice give, singular when the total is one. */

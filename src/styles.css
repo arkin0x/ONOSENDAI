@@ -20492,8 +20492,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The HOP HERE button: its word and HOLD under it, in the slot MAIN's HOP stood in; dim where no hop can go. */
 .touchops__hop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
 .touchops__hop-sub { font-size: 8px; letter-spacing: 0.18em; opacity: 0.7; }
-/* With a mouse the key rides the line (HOLD ENTER): tighter, so it fits the 62px plate inside its chamfers. */
-.touchops__hop-sub--key { letter-spacing: 0.06em; white-space: nowrap; }
 .touchops__hop.is-dim { opacity: 0.55; }
 .touchops__hop.is-holding { --border-c: var(--accent, #00e5ff); background: rgba(0, 229, 255, 0.14); }
 .touchops__hop.is-holding.is-offload { --border-c: var(--cloud, #ffd27d); background: rgba(255, 210, 125, 0.14); }
@@ -21030,7 +21028,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   color: #fff;
   opacity: 0.85;
 }
-:is(.touchops--viewdock > .touchops__cancel, .nudgebtn, .scanvisor, .viewstar, .scanorbs) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
+:is(.touchops--viewdock > .touchops__cancel, .touchops--viewdock > .touchops__hop, .nudgebtn, .scanvisor, .viewstar, .scanorbs) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
+/* HOP HERE's ↵ takes the button's own colour, so it reads on the lit fill as on the dark one. */
+.touchops--viewdock > .touchops__hop .terrain-key { color: currentColor; border-color: currentColor; opacity: 0.7; }
 .app .touchops.touchops--viewdock > .touchops__commit.is-view { display: flex; align-items: center; justify-content: center; gap: 7px; }
 @media (hover: none), (pointer: coarse) {
   :is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewstar, .terraindock--view, .scanorbs) .terrain-key--desktop { display: none; }

@@ -162,7 +162,7 @@ const SYNC_PRIORITY_DELAY_MS = 1500
 import { useShards } from './store/useShards'
 import { useBuilder } from './store/useBuilder'
 import { useNoHud, usePeoplePointers, useXorBits } from './store/hudSwitches'
-import { useFingerInput } from './hooks/useFingerInput'
+import { fingerInput, useFingerInput } from './hooks/useFingerInput'
 import { badNoticeUp, noHudApplies, useMenuReveal, useNoHudKeys } from './hud/noHud'
 import { withoutPeople } from './lib/targets'
 import { CHAT_COVERS_PAD, linkChatAndPad, tapScene, usePad } from './store/usePad'
@@ -478,8 +478,10 @@ export default function App(): JSX.Element {
     // While the tutorial runs the controls stay out, so a stray tap never
     // folds them and COMMIT is always there to press (feedback item 5).
     if (useTutorial.getState().active && usePad.getState().open) return
-    // With the chat open over the controls, this folds the chat (usePad).
-    tapScene()
+    // With the chat open over the controls, this folds the chat (usePad). A click from a mouse or trackpad folds
+    // nothing else: the controls stay out (usePad tapScene; owner, 2026-12-07). The last input decides, read live, so a
+    // touch laptop or an iPad used with its trackpad counts as a mouse until a finger lands (hooks/useFingerInput.ts).
+    tapScene(!fingerInput())
   }, [viewMenuOpen])
   // Cyberspace TV has the screen to itself: the panels, chips, pad and
   // modals are about you, and the picture is not. A tap on the picture

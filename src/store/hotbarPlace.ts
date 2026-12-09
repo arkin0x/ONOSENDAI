@@ -180,7 +180,10 @@ export function backFromPlacing(where?: { at: Position; plane: Plane }): void {
   if (useBuilder.getState().active) useBuilder.getState().exit()
   queueMicrotask(() => {
     const now = useCyberspace.getState()
-    // Something else took over meanwhile (a spectate, a hyperspace transit, BUILD or SCAN again): left to it.
+    // Something else took over meanwhile (MAIN again: VIEW pressed with the copy docked, the tutorial's next step; a
+    // spectate, a hyperspace transit, BUILD or SCAN again): left to it. Never a view over MAIN, whose cursor is the walker
+    // (review of the placing PR).
+    if (currentPadMode() === 'terrain' || useTerrain.getState().active || now.walking) return
     if (now.spectate !== null || now.transit !== null || useBuilder.getState().active || currentPadMode() === 'scan') return
     if (!now.viewing()) now.viewAt(at, plane, VIEW_FOCUS_LABEL)
     if (useCyberspace.getState().viewing()) useViewToggle.setState({ fromMain: true, terrainFrom: r.terrainFrom })
@@ -275,7 +278,10 @@ useBuilder.subscribe((b, prev) => {
     const cs = useCyberspace.getState()
     const where = { at: { ...placedCursor(cs) }, plane: buildPlane(cs) }
     queueMicrotask(() => {
-      if (currentPadMode() === 'hop') backFromPlacing(where)
+      // A quiet session's end leaves VIEW standing (pad 'view'), an older BUILD's leaves HOP: either way nothing else
+      // took over, so the way back runs here, whichever of this and the useShards subscriber above runs first.
+      const mode = currentPadMode()
+      if (mode === 'hop' || mode === 'view') backFromPlacing(where)
       else useHotbarReturn.setState({ on: false, terrainFrom: null })
     })
     return

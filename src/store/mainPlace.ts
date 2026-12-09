@@ -172,7 +172,7 @@ export function pressPlaced(): void {
 
 /**
  * Whether the aim may follow the cross now: not while it is being sent, nor for a seed (its height was measured for
- * its spot). Once the MOVE card's arrows stepped it, followCross holds it until the look settles elsewhere.
+ * its spot). Once the MOVE card's arrows stepped it, followCross keeps it at that offset from the cross.
  */
 export function aimFollows(): boolean {
   const sh = useShards.getState()
@@ -181,11 +181,10 @@ export function aimFollows(): boolean {
 
 /**
  * The cross points at `at` now (scene/TerrainLayer.tsx followAim): the aim follows it, at the offset the MOVE card's
- * arrows set (store/cursorStep.ts aimFrom), or stays where it was when that cell is refused.
+ * arrows set (store/cursorStep.ts aimFrom), pulled back toward the cross where that cell is refused.
  */
 export function followCross(at: Position): void {
-  const to = aimFrom(at)
-  if (to) moveAim(to)
+  moveAim(aimFrom(at))
 }
 
 /** The aim onto `at`, when it moved. */
@@ -196,8 +195,8 @@ export function moveAim(at: Position): void {
 }
 
 // What was lined up is gone (placed, canceled): the cards close, and MAIN is back as it was. AGAIN (a copy lined up
-// after a placement) or another thing lined up in its place keeps the offset the MOVE card set: the next piece goes the
-// same distance off the cross (owner, 2026-12-09: "this allowed move to set a relative distance").
+// after a placement) keeps the offset the MOVE card set: the next copy goes the same distance off the cross (owner,
+// 2026-12-09: "this allowed move to set a relative distance"). Another thing in hand comes up from the cross (acrossSwap).
 useShards.subscribe((s, prev) => {
   if (useCyberspace.getState().placeAim === null) return
   if (s.pending === null && prev.pending !== null) endMainPlacing()

@@ -460,7 +460,7 @@ describe('the MOVE card\'s arrows over MAIN (review of #1149)', () => {
     expect(useCyberspace.getState().placeAim).toEqual(at([0, 3, 3]))
   })
 
-  it('a step sets the aim off the cross, in your own frame: it follows the look at that offset and never snaps back (owner, 2026-12-09)', () => {
+  it('a step sets the aim off the cross, in your level frame: it follows the look at that offset and never snaps back (owner, 2026-12-09)', () => {
     placeHeldFromMain()
     const start = at([1, 3, 3])
     stepBuildCursor({ axis: 'x', dir: 1 })
@@ -472,10 +472,10 @@ describe('the MOVE card\'s arrows over MAIN (review of #1149)', () => {
     followCross(at([4, 3, 6]))
     expect(useCyberspace.getState().placeAim).toEqual(at([5, 3, 6]))
     expect(aimHeld()).toBe(true)
-    // A cell the offset would put inside a block: the aim stays where it was.
+    // A cell the offset would put inside a block: pulled back toward the cross, never left behind where you looked before.
     blocks.add('6,3,8')
     followCross(at([5, 3, 8]))
-    expect(useCyberspace.getState().placeAim).toEqual(at([5, 3, 6]))
+    expect(useCyberspace.getState().placeAim).toEqual(at([5, 3, 8]))
     // Turned round, the offset turns with you: the same arrow's way on the new axes.
     const cs = useCyberspace.getState()
     const axes = cs.screenAxes ?? cs.axes()

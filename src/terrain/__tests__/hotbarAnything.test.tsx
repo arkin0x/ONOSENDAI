@@ -38,9 +38,6 @@ import { useBuilder } from '../../store/useBuilder'
 import { useStash } from '../../hud/stash'
 import { useCyberspace } from '../../store/useCyberspace'
 
-/** The store's own `viewing`, before a test stands in for it. */
-const realViewing = useCyberspace.getState().viewing
-
 const shardEntry: HeldEntry = { kind: 'shard', id: 'lantern-1', name: 'Lantern' }
 const blueprintEntry: HeldEntry = { kind: 'blueprint', id: 'bp-1', name: 'Arch' }
 const seedEntry: HeldEntry = { kind: 'seed', id: 'winter star' }
@@ -315,6 +312,25 @@ describe('PLACE from a typed slot', () => {
     expect(cs.focus?.position).toEqual(cursor)
     expect(useViewToggle.getState()).toMatchObject({ fromMain: true, terrainFrom: 'hop' })
     expect(useHotbarReturn.getState().on).toBe(false)
+  })
+
+  it('MAIN back first (VIEW pressed with the copy docked, the tutorial\'s next step): no view is put over MAIN (review of the placing PR)', async () => {
+    useTerrain.setState({ inventory: withHeld(bar([5]), shardEntry, 1), from: 'hop' })
+    useCyberspace.setState({ viewing: realViewing })
+    const cs0 = useCyberspace.getState()
+    cs0.viewAt({ ...cs0.cursor }, cs0.plane, 'VIEW')
+    pad.mode = 'view'
+    placeHeldFromView(() => {})
+    const lined = useShards.getState().pending
+    useShards.setState({ pending: lined ? { ...lined } : null })
+    await settled()
+    // MAIN comes back, then the copy stands down.
+    pad.mode = 'terrain'
+    useCyberspace.setState({ focus: null })
+    useShards.setState({ pending: null })
+    await settled()
+    expect(useCyberspace.getState().focus).toBeNull()
+    expect(useCyberspace.getState().viewing()).toBe(false)
   })
 
   it('a copy stood down and a new deploy lined up in its place: still in BUILD with the cards, and DONE still comes home', async () => {

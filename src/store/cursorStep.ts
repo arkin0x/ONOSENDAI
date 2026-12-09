@@ -23,6 +23,7 @@ import { useCyberspace } from './useCyberspace'
 import { moveDirection, type MoveName } from '../lib/moves'
 import { clampAxis, stepFor, type AxisDirection, type Position } from '../lib/space'
 import { moveStepOf } from '../lib/buildCursor'
+import { walkFacing, walkFallUp } from '../lib/walkEye'
 
 /**
  * Whether a cell may take MAIN's placement: the crosshair's own checks (store/mainPlace.ts registers them: never a cell
@@ -35,7 +36,11 @@ export function setStepGuard(fn: (at: Position) => boolean): void {
   allowed = fn
 }
 
-/** MAIN's aim from the cross, in steps along your own frame: farther (+) or nearer, right (+) or left, up (+) or down. */
+/**
+ * MAIN's aim from the cross, in gibsons along your level frame: farther (+) along where you face, right (+), up (+)
+ * against gravity. Level whatever the pitch, and turned with you continuously (review: the screen's snapped axes
+ * swapped at 45 degrees, and "farther" went into the floor looking down).
+ */
 const offset = { away: 0, right: 0, up: 0 }
 
 /** Whether MAIN's aim stands off the cross, where steps put it. */
@@ -50,37 +55,57 @@ export function releaseAim(): void {
   offset.up = 0
 }
 
-/** The three pairs of arrows, each as the name its plus side goes by. */
-const PAIRS = [['away', 'toward', 'away'], ['right', 'left', 'right'], ['up', 'down', 'up']] as const
+type Vec = { x: number; y: number; z: number }
 
-/** Which of the six arrows `dir` is on these axes, as its pair and sign, or null. */
-function arrowOf(dir: AxisDirection, axes: ReturnType<typeof useCyberspace.getState>['screenAxes'] & object): { key: keyof typeof offset; sign: 1 | -1 } | null {
-  for (const [plus, minus, key] of PAIRS) {
-    const p = moveDirection(axes, plus)
-    if (p.axis === dir.axis && p.dir === dir.dir) return { key, sign: 1 }
-    const m = moveDirection(axes, minus)
-    if (m.axis === dir.axis && m.dir === dir.dir) return { key, sign: -1 }
+/**
+ * Your level frame now, in cyberspace axes: `up` against gravity (lib/walkEye.ts walkFallUp), `away` where WALK's camera
+ * faces with its pitch taken out, `right` its right, all unit vectors. Outside WALK, or looking straight up or down (no
+ * level heading), the screen's own axes.
+ */
+function levelFrame(s: ReturnType<typeof useCyberspace.getState>): { away: Vec; right: Vec; up: Vec } {
+  const unit = (d: AxisDirection): Vec => { const v = { x: 0, y: 0, z: 0 }; v[d.axis] = d.dir; return v }
+  const up = { x: 0, y: 0, z: 0 }
+  up[walkFallUp.axis] = walkFallUp.dir
+  if (walkFacing.valid) {
+    const level = (v: Vec): Vec | null => {
+      const k = v.x * up.x + v.y * up.y + v.z * up.z
+      const w = { x: v.x - k * up.x, y: v.y - k * up.y, z: v.z - k * up.z }
+      const n = Math.hypot(w.x, w.y, w.z)
+      return n > 1e-3 ? { x: w.x / n, y: w.y / n, z: w.z / n } : null
+    }
+    const away = level(walkFacing.forward)
+    const right = level(walkFacing.right)
+    if (away && right) return { away, right, up }
   }
-  return null
+  const axes = s.screenAxes ?? s.axes()
+  return { away: unit(moveDirection(axes, 'away')), right: unit(moveDirection(axes, 'right')), up: unit(moveDirection(axes, 'up')) }
+}
+
+/** The offset times `k`, in whole cells of `step` from `at`, along `frame`. */
+function offsetCell(at: Position, frame: { away: Vec; right: Vec; up: Vec }, k: number, step: bigint): Position {
+  const next = { ...at }
+  for (const axis of ['x', 'y', 'z'] as const) {
+    const d = Math.round(k * (offset.away * frame.away[axis] + offset.right * frame.right[axis] + offset.up * frame.up[axis]))
+    if (d !== 0) next[axis] = clampAxis(next[axis] + step * BigInt(d))
+  }
+  return next
 }
 
 /**
  * Where MAIN's aim stands with the cross at `at` (scene/TerrainLayer.tsx followAim, each frame): the cross itself, or
- * the cross with the offset steps put it at, along your frame as it is now. Null when that cell is one the crosshair
- * would refuse (inside you, a solid block): the aim stays where it was.
+ * the cross with the offset steps set, along your level frame as it is now. Where that cell is refused (inside you, a
+ * solid block), the nearest cell back toward the cross that is not: never a spot you are not looking toward.
  */
-export function aimFrom(at: Position, s = useCyberspace.getState()): Position | null {
+export function aimFrom(at: Position, s = useCyberspace.getState()): Position {
   if (!aimHeld()) return at
-  const axes = s.screenAxes ?? s.axes()
+  const frame = levelFrame(s)
   const step = stepFor(moveStepOf(s))
-  const next = { ...at }
-  for (const [plus, , key] of PAIRS) {
-    const n = offset[key]
-    if (n === 0) continue
-    const d = moveDirection(axes, plus)
-    next[d.axis] = clampAxis(next[d.axis] + step * BigInt(n * d.dir))
+  const n = Math.max(1, Math.ceil(Math.hypot(offset.away, offset.right, offset.up)))
+  for (let i = n; i > 0; i--) {
+    const next = offsetCell(at, frame, i / n, step)
+    if (allowed(next)) return next
   }
-  return allowed(next) ? next : null
+  return at
 }
 
 /**
@@ -115,9 +140,14 @@ export function stepBuildCursor(dir: AxisDirection): void {
   if (aim === null) { s.moveCursor(dir); return }
   const next = nextAim(aim, dir, moveStepOf(s))
   if (next === null) return
-  // Counted in your own frame, so the look carries it round (aimFrom).
-  const arrow = arrowOf(dir, s.screenAxes ?? s.axes())
-  if (arrow) offset[arrow.key] += arrow.sign
+  // Counted in your level frame, so the look carries it round (aimFrom): the step, as that frame reads it now.
+  const frame = levelFrame(s)
+  const d = { x: 0, y: 0, z: 0 }
+  d[dir.axis] = dir.dir
+  const dot = (v: Vec): number => d.x * v.x + d.y * v.y + d.z * v.z
+  offset.away += dot(frame.away)
+  offset.right += dot(frame.right)
+  offset.up += dot(frame.up)
   useCyberspace.setState({ placeAim: next })
 }
 

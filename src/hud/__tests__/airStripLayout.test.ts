@@ -76,9 +76,17 @@ const at = (b: Box | null): number[] => (b ? [b.left, b.top, b.right, b.bottom].
 const V2: Record<string, { jump: number[]; down: number[]; strip?: number[] }> = {
   '412x915': { jump: [276, 655, 340, 719], down: [346, 683, 398, 735], strip: [271, 764, 403, 808] },
   '360x800': { jump: [224, 542, 288, 606], down: [294, 570, 346, 622], strip: [219, 649, 351, 693] },
-  '928x969': { jump: [792, 753, 856, 817], down: [862, 781, 914, 833] },
-  '1280x800': { jump: [1142, 584, 1206, 648], down: [1212, 612, 1264, 664] },
   '844x390': { jump: [708, 174, 772, 238], down: [778, 202, 830, 254] },
+}
+/**
+ * A big touch screen (a tablet; owner, 2026-12-09: "note the button positions when the menu is closed"): the right
+ * thumb's cluster stands beside the hotbar, as on a phone, DOWN's right edge 140px right of the hotbar's (room for the
+ * strip's 132px and its 8px gap), not at the screen's edge. JUMP and DOWN keep v2's height (top, bottom).
+ */
+const BIG: Record<string, { jumpY: number[]; downY: number[] }> = {
+  '928x969': { jumpY: [753, 817], downY: [781, 833] },
+  '1280x800': { jumpY: [584, 648], downY: [612, 664] },
+  '1920x1080': { jumpY: [864, 928], downY: [892, 944] },
 }
 
 describe.skipIf(!HAVE_CHROMIUM)('the ghost block\'s distance in MAIN, in a real browser', () => {
@@ -98,7 +106,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the ghost block\'s distance in MAIN, in a real 
     }
   }
 
-  for (const [w, h] of [[412, 915], [360, 800], [928, 969], [1280, 800], [844, 390]] as const) {
+  for (const [w, h] of [[412, 915], [360, 800], [844, 390]] as const) {
     it(`a finger at ${w}x${h}: on nothing; on the hotbar's row exactly when it fits there; JUMP and DOWN v2's`, async () => {
       const seen = await look(w, h, true)
       const { strip, jump, down, hotbar } = seen
@@ -120,13 +128,41 @@ describe.skipIf(!HAVE_CHROMIUM)('the ghost block\'s distance in MAIN, in a real 
     }
   }, 60_000)
 
-  it('the menu\'s columns open on a 1280x800 touch screen: the strip stays at the edge, JUMP and DOWN slide inboard and never rise (as on v2)', async () => {
+  for (const [w, h] of [[928, 969], [1280, 800], [1920, 1080]] as const) {
+    it(`a finger at ${w}x${h}: the cluster beside the hotbar, the strip on the hotbar's row, JUMP and DOWN at v2's height`, async () => {
+      const seen = await look(w, h, true)
+      const { strip, jump, down, hotbar } = seen
+      expect(seen.others.filter((b) => meet(strip, b)).map((b) => b.name)).toEqual([])
+      expect(down!.right - hotbar.right).toBeCloseTo(140, 0)
+      expect(strip.bottom).toBeCloseTo(hotbar.bottom, 0)
+      expect(strip.right).toBeCloseTo(down!.right, 0)
+      expect(strip.left - hotbar.right).toBeGreaterThanOrEqual(8 - 0.5)
+      const big = BIG[`${w}x${h}`]
+      expect([jump!.top, jump!.bottom].map(Math.round)).toEqual(big.jumpY)
+      expect([down!.top, down!.bottom].map(Math.round)).toEqual(big.downY)
+    }, 30_000)
+  }
+
+  // The stand-in columns: 336px of the left, 316px of the right (as the app measures them), each 16px from its edge.
+  it('the menu\'s columns open on a 1920x1080 touch screen: the cluster rides with the hotbar, the strip still on its row, nothing rises', async () => {
+    const seen = await look(1920, 1080, true, true)
+    const shut = await look(1920, 1080, true, false)
+    expect(seen.others.filter((b) => meet(seen.strip, b)).map((b) => b.name)).toEqual([])
+    expect(seen.down!.right - seen.hotbar.right).toBeCloseTo(140, 0)
+    expect(seen.strip.bottom).toBeCloseTo(seen.hotbar.bottom, 0)
+    expect(seen.jump!.top).toBeCloseTo(shut.jump!.top, 0)
+    expect(seen.down!.right).toBeLessThanOrEqual(1920 - 316 - 16 + 0.5)
+  }, 30_000)
+
+  it('the menu\'s columns open on a 1280x800 touch screen: the cluster stops 16px short of the right column, the strip under JUMP and DOWN, on nothing', async () => {
     const seen = await look(1280, 800, true, true)
     const shut = await look(1280, 800, true, false)
     expect(seen.others.filter((b) => meet(seen.strip, b)).map((b) => b.name)).toEqual([])
-    expect(seen.jump!.top).toBeCloseTo(shut.jump!.top, 0)
-    expect(seen.down!.top).toBeCloseTo(shut.down!.top, 0)
-    expect(seen.down!.right).toBeLessThan(seen.strip.left)
+    expect(seen.down!.right).toBeCloseTo(1280 - 316 - 16, 0)
+    // No room on the hotbar's row: the strip under JUMP and DOWN, which rise just enough, as on a phone held upright.
+    expect(seen.strip.bottom).toBeLessThan(seen.hotbar.top)
+    expect(seen.strip.top).toBeGreaterThanOrEqual(Math.max(seen.jump!.bottom, seen.down!.bottom) - 0.5)
+    expect(seen.jump!.top).toBeLessThan(shut.jump!.top)
   }, 30_000)
 
   it('a mouse at 1280x800: the distance beside PLACE\'s cell as on v2, on nothing', async () => {

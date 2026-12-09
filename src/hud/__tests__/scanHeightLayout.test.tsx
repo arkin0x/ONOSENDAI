@@ -578,24 +578,29 @@ const V2_CSS = ((): string | null => {
 })()
 
 describe.skipIf(!HAVE_CHROMIUM || V2_CSS === null)('MAIN as v2 left it, the HOSAKA mark up (review of #1132: this change is VIEW\'s only)', () => {
-  const where = async (css: string, w: number, h: number, touch: boolean, menu: boolean): Promise<string[]> => {
+  // On a big touch screen the right thumb's cluster (JUMP and DOWN, SMASH, SURVEY, PLACE and the ghost block's distance)
+  // stands beside the hotbar, not at the screen's edge (owner, 2026-12-09; airStripLayout.test.ts measures it there):
+  // where it moved, everything else is compared. A phone's cluster is compared too.
+  const where = async (css: string, w: number, h: number, touch: boolean, menu: boolean, skipCluster = false): Promise<string[]> => {
     const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
     try {
       const tab = await ctx.newPage()
       await tab.route('**/*', (r) => r.abort())
       await tab.setContent(mainPage(css, touch, menu))
-      return await tab.evaluate(() => [...document.querySelectorAll('.app *')].map((e) => {
+      return await tab.evaluate((skip) => [...document.querySelectorAll('.app *')].filter((e) => !skip || !e.closest('.walkside, .terrain-tools')).map((e) => {
         const r = e.getBoundingClientRect(), cs = getComputedStyle(e)
         return `${String(e.className)} ${cs.display} ${cs.visibility} ${r.left},${r.top},${r.width}x${r.height}`
-      }))
+      }), skipCluster)
     } finally {
       await ctx.close()
     }
   }
   for (const [w, h, touch, menu] of [[360, 800, true, false], [412, 915, true, false], [768, 1024, true, false], [840, 1000, true, false], [844, 390, true, false], [1000, 800, false, false], [1280, 800, true, false], [1280, 800, false, true], [1920, 1080, true, true]] as const) {
     it(`${w}x${h}${touch ? ', a finger' : ', a mouse'}${menu ? ', the menu open' : ''}: every box in MAIN, the mark and the stick included, where v2 drew it`, async () => {
-      const now = await where(CSS, w, h, touch, menu)
-      const then = await where(V2_CSS!, w, h, touch, menu)
+      // The cluster moves where the hotbar's half-width (197px) and the 140px right of it leave the screen's edge behind.
+      const moved = touch && h >= 521 && w / 2 - 197 - 140 > 16
+      const now = await where(CSS, w, h, touch, menu, moved)
+      const then = await where(V2_CSS!, w, h, touch, menu, moved)
       expect(now.some((x) => x.startsWith('hosaka-pulse '))).toBe(true)
       expect(now).toEqual(then)
     }, 30_000)

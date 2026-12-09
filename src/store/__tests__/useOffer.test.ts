@@ -7,14 +7,14 @@ import { describe, expect, it } from 'vitest'
 
 ;(globalThis as { window?: unknown }).window ??= globalThis
 
-import { nextAction, nextActionFor, offerNeed, offerViewFor, routeCeilings, useOffer } from '../useOffer'
+import { nextAction, nextActionFor, offerNeed, offerViewFor, offloadFromFor, routeCeilings, useOffer } from '../useOffer'
 import { useCyberspace } from '../useCyberspace'
 import { useCalibration } from '../../lib/calibration'
-import { offloadFrom } from '../../lib/crossover'
-import { experienceRatio } from '../../lib/experience'
+import { PAYMENT_SECONDS, offloadFrom, walkSeconds } from '../../lib/crossover'
+import { experienceRatio, useExperience } from '../../lib/experience'
 import { cloudHopsSold } from '../../lib/hosaka'
 import { planSummary } from '../../lib/movePlan'
-import { OFFER_LEAD_BEYOND, offerLead } from '../../lib/offer'
+import { OFFER_LEAD_BEYOND, actionsOf, offerLead } from '../../lib/offer'
 
 const at = (x: bigint): { x: bigint; y: bigint; z: bigint } => ({ x, y: 0n, z: 0n })
 const CAPS = { max_hop_height: 27, max_sidestep_height: 29 }
@@ -121,5 +121,75 @@ describe('the HOSAKA card plans the route the button named', () => {
     })
     const invoice = planSummary(HIS_FROM, HIS_TO, { hop: Math.min(20, cal.hopHeight), sidestep: cal.sidestepHeight, cloudHop: cloudHopsSold(HIS_CAPS), cloudSidestep: 31, offloadFrom: storeFrom })
     expect(need?.verdict).toMatchObject({ cloudSteps: invoice.cloudSteps, steps: invoice.steps })
+  })
+})
+
+describe('the take-over height under TIME', () => {
+  // A machine whose sidestep is slow (10k hashes a second), so crossing an h20 wall on foot takes a while; HOSAKA
+  // says every hop takes half that walk less the payment. Taken at its word, the paid hop is quicker and OFFLOAD
+  // buys it. Once this identity's jobs have run four times over HOSAKA's estimates, the walk is quicker after all.
+  const HIS_LIMITS = { ...HIS_CAPS, hop_min_msats: 0, deposit_min_msats: 0, deposit_max_msats: 0, invoice_ttl_seconds: 600 }
+  const setUp = (ratio: number | null) => {
+    useCalibration.setState({ hopHeight: 18, sidestepHeight: 24, sha256PerSec: 10_000, cantorMsByHeight: undefined })
+    const walk = walkSeconds(20, { hopCeiling: 18, sidestepCeiling: 24, cloudHop: 30, cantorMsByHeight: null, sha256PerSec: 10_000, ladder: null, signerKind: 'local' })
+    expect(walk).toBeGreaterThan(PAYMENT_SECONDS)
+    const ladder = [{ max_height: 30, est_seconds: (walk - PAYMENT_SECONDS) / 2 }]
+    useCyberspace.setState({
+      position: HIS_FROM, cursor: HIS_TO, plane: 0, headPlane: 0, exploreIndex: null, spectate: null, focus: null, transit: null, signerKind: 'local',
+      cloud: { ...useCyberspace.getState().cloud, limits: HIS_LIMITS, provider: { pricing: { hop: ladder } } as never },
+      cloudPrefs: { ...useCyberspace.getState().cloudPrefs, mode: 'auto', profile: 'time' },
+    })
+    const sample = (actual: number) => ({ estimated: 10, actual, height: 20, action: 'hop', at: 1 })
+    useExperience.setState({ samples: ratio === null ? [] : [sample(10 * ratio), sample(10 * ratio)] })
+  }
+  // The commit's own offloadFrom (useCyberspace cloudCeilings), with the experience it passes.
+  const storeFrom = () => {
+    const cal = useCalibration.getState()
+    const s = useCyberspace.getState()
+    return offloadFrom(s.cloudPrefs.profile, {
+      hopCeiling: Math.min(20, cal.hopHeight), sidestepCeiling: cal.sidestepHeight, cloudHop: cloudHopsSold(HIS_LIMITS),
+      provider: s.cloud.provider ?? null, signerKind: s.signerKind, cantorMsByHeight: cal.cantorMsByHeight, sha256PerSec: cal.sha256PerSec, experience: experienceRatio(),
+    })
+  }
+  const shared = () => {
+    const cal = useCalibration.getState()
+    const s = useCyberspace.getState()
+    return offloadFromFor(s.cloudPrefs.profile, cal.hopHeight, cal.sidestepHeight, HIS_LIMITS, {
+      provider: s.cloud.provider ?? null, signerKind: s.signerKind, cantorMsByHeight: cal.cantorMsByHeight, sha256PerSec: cal.sha256PerSec, experience: experienceRatio(),
+    })
+  }
+  const storeRoute = () => {
+    const cal = useCalibration.getState()
+    return planSummary(HIS_FROM, HIS_TO, { hop: Math.min(20, cal.hopHeight), sidestep: cal.sidestepHeight, cloudHop: cloudHopsSold(HIS_LIMITS), cloudSidestep: 31, offloadFrom: storeFrom() })
+  }
+
+  it('buys the hop on HOSAKA\'s word, and the button, the card and the commit agree', () => {
+    setUp(null)
+    expect(shared()).toBe(storeFrom())
+    expect(storeFrom()).toBeLessThanOrEqual(20)
+    expect(nextAction()?.action).toBe('offload')
+    expect(offerNeed()?.verdict).toMatchObject({ cloudSteps: 1, steps: 1 })
+    expect(offerNeed()?.verdict).toMatchObject({ cloudSteps: storeRoute().cloudSteps, steps: storeRoute().steps })
+  })
+
+  it('walks once HOSAKA\'s jobs have run slower than it says, and all three still agree', () => {
+    setUp(4)
+    expect(experienceRatio()).toBe(4)
+    expect(shared()).toBe(storeFrom())
+    expect(storeFrom()).toBeGreaterThan(20)
+    expect(nextAction()?.action).not.toBe('offload')
+    expect(storeRoute().cloudSteps).toBe(0)
+    // The card is not offered for a walk the button takes itself; its count, if read, is the commit's.
+    const need = offerNeed()
+    expect(need?.verdict).toMatchObject({ cloudSteps: storeRoute().cloudSteps, steps: storeRoute().steps })
+    useExperience.setState({ samples: [] })
+  })
+})
+
+describe('the count', () => {
+  it('is singular when the total is one', () => {
+    expect(actionsOf(1, 1)).toBe('1 of 1 action')
+    expect(actionsOf(0, 3)).toBe('0 of 3 actions')
+    expect(actionsOf(2, 2)).toBe('2 of 2 actions')
   })
 })

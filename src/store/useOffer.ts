@@ -14,6 +14,7 @@
 import { create } from 'zustand'
 import { useCalibration } from '../lib/calibration'
 import { offloadFrom } from '../lib/crossover'
+import { ratioOf, useExperience } from '../lib/experience'
 import { localOnly, nextStep, planSummary, routeFeasible, routeNeedsCloud, type Ceilings, type PlanStep, type RouteProfile } from '../lib/movePlan'
 import { cloudHopsSold } from '../lib/hosaka'
 import { offerVerdict, type OfferVerdict } from '../lib/offer'
@@ -64,15 +65,20 @@ export function routeCeilings(hopCeil: number, sidestepCeil: number, limits: Clo
   return { hop: Math.min(MAX_COMPUTE_HEIGHT, hopCeil), sidestep: sidestepCeil, cloudHop: cloudHopsSold(limits), cloudSidestep: limits?.max_sidestep_height ?? 0, offloadFrom: offloadFromHeight }
 }
 
-/** Where HOSAKA takes over for the button and the card, from the same inputs (lib/crossover.ts). */
-function offloadFromFor(
+/**
+ * Where HOSAKA takes over for the button and the card, from the same inputs
+ * the commit uses (useCyberspace cloudCeilings, lib/crossover.ts): the hop
+ * ceiling capped at MAX_COMPUTE_HEIGHT, and this identity's experience of
+ * HOSAKA's estimates, which moves the TIME crossover.
+ */
+export function offloadFromFor(
   profile: RouteProfile,
   hopCeil: number,
   sidestepCeil: number,
   limits: CloudLimits,
-  rest: Pick<Parameters<typeof offloadFrom>[1], 'provider' | 'signerKind' | 'cantorMsByHeight' | 'sha256PerSec'>,
+  rest: Pick<Parameters<typeof offloadFrom>[1], 'provider' | 'signerKind' | 'cantorMsByHeight' | 'sha256PerSec' | 'experience'>,
 ): number {
-  return offloadFrom(profile, { hopCeiling: hopCeil, sidestepCeiling: sidestepCeil, cloudHop: cloudHopsSold(limits), ...rest })
+  return offloadFrom(profile, { hopCeiling: Math.min(MAX_COMPUTE_HEIGHT, hopCeil), sidestepCeiling: sidestepCeil, cloudHop: cloudHopsSold(limits), ...rest })
 }
 
 const cursorKeyOf = (c: { x: bigint; y: bigint; z: bigint }, plane: number): string => `${c.x}:${c.y}:${c.z}:${plane}`
@@ -102,6 +108,7 @@ export function offerNeed(): OfferView | null {
   const cal = useCalibration.getState()
   const from = offloadFromFor(s.cloudPrefs.profile, cal.hopHeight, cal.sidestepHeight, s.cloud.limits, {
     provider: s.cloud.provider ?? null, signerKind: s.signerKind, cantorMsByHeight: cal.cantorMsByHeight, sha256PerSec: cal.sha256PerSec,
+    experience: ratioOf(useExperience.getState().samples),
   })
   // The plane the hop lands in: in a VIEW of the other plane, that one (hopPlane).
   return offerViewFor(s.position, s.cursor, hopPlane(s), cal.hopHeight, cal.sidestepHeight, s.cloud.limits, from)
@@ -126,8 +133,9 @@ export function useOfferNeed(on = true): OfferView | null {
   const sidestepCeil = useCalibration((s) => (on ? s.sidestepHeight : 0))
   const cantorMsByHeight = useCalibration((s) => (on ? s.cantorMsByHeight : null))
   const sha256PerSec = useCalibration((s) => (on ? s.sha256PerSec : null))
+  const experience = useExperience((s) => (on ? ratioOf(s.samples) : 1))
   if (!home || !position || !cursor || profile === null || signerKind === null) return null
-  const from = offloadFromFor(profile, hopCeil, sidestepCeil, limits, { provider: provider ?? null, signerKind, cantorMsByHeight, sha256PerSec })
+  const from = offloadFromFor(profile, hopCeil, sidestepCeil, limits, { provider: provider ?? null, signerKind, cantorMsByHeight, sha256PerSec, experience })
   return offerViewFor(position, cursor, plane, hopCeil, sidestepCeil, limits, from)
 }
 
@@ -189,6 +197,7 @@ export function nextAction(): NextActionView | null {
   const cal = useCalibration.getState()
   const from = offloadFromFor(s.cloudPrefs.profile, cal.hopHeight, cal.sidestepHeight, s.cloud.limits, {
     provider: s.cloud.provider ?? null, signerKind: s.signerKind, cantorMsByHeight: cal.cantorMsByHeight, sha256PerSec: cal.sha256PerSec,
+    experience: ratioOf(useExperience.getState().samples),
   })
   return nextActionFor(s.position, s.cursor, hopPlane(s), cal.hopHeight, cal.sidestepHeight, s.cloud.limits, from, s.headPlane)
 }
@@ -210,7 +219,8 @@ export function useNextAction(): NextActionView | null {
   const signerKind = useCyberspace((s) => s.signerKind)
   const cantorMsByHeight = useCalibration((s) => s.cantorMsByHeight)
   const sha256PerSec = useCalibration((s) => s.sha256PerSec)
-  const from = offloadFromFor(profile, hopCeil, sidestepCeil, limits, { provider: provider ?? null, signerKind, cantorMsByHeight, sha256PerSec })
+  const experience = useExperience((s) => ratioOf(s.samples))
+  const from = offloadFromFor(profile, hopCeil, sidestepCeil, limits, { provider: provider ?? null, signerKind, cantorMsByHeight, sha256PerSec, experience })
   return home ? nextActionFor(position, cursor, plane, hopCeil, sidestepCeil, limits, from, headPlane) : null
 }
 

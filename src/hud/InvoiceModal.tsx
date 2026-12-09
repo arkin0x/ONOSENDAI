@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { depositSettled, formatClock, formatWait, satsLabel } from '../lib/cloud'
 import { useNow } from '../hooks/useNow'
+import { actionsOf } from '../lib/offer'
 import { useCyberspace } from '../store/useCyberspace'
 import { ConfirmModal } from './ConfirmModal'
 import { useEscape } from '../hooks/useEscape'
@@ -40,7 +41,7 @@ export function CloudApproval(): JSX.Element | null {
   const body = q.route
     ? (
       <>
-        {`HOSAKA will calculate ${steps.cloudSteps} of ${steps.steps} actions. Estimate wait is ${q.estTime ?? 'unknown'}.`}
+        {`HOSAKA will calculate ${actionsOf(steps.cloudSteps, steps.steps)}. Estimate wait is ${q.estTime ?? 'unknown'}.`}
         <br />
         Your payment will apply to your HOSAKA balance and leftover funds may be used for future jobs.
       </>

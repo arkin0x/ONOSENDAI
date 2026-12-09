@@ -62,3 +62,8 @@ export function offerLead(localSteps: number | null, capped = false): string {
   const n = capped ? `over ${localSteps}` : String(localSteps)
   return `Your machine can make this move itself in ${n} steps, walking to the wall and sidestepping across. HOSAKA can hop it directly in seconds to minutes. Paid via bitcoin lightning.`
 }
+
+/** "1 of 1 action", "1 of 3 actions": the count the card and the invoice give, singular when the total is one. */
+export function actionsOf(part: number, total: number): string {
+  return `${part} of ${total} ${total === 1 ? 'action' : 'actions'}`
+}

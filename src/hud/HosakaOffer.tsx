@@ -16,7 +16,7 @@ import { useEffect } from 'react'
 import { type CloudMode } from '../lib/cloud'
 import { useCyberspace } from '../store/useCyberspace'
 import { useOffer, useOfferView } from '../store/useOffer'
-import { offerLead } from '../lib/offer'
+import { actionsOf, offerLead } from '../lib/offer'
 import { CheckPaymentButton } from './InvoiceModal'
 import { PayTerms } from './ui/PayTerms'
 import { useEscape } from '../hooks/useEscape'
@@ -97,7 +97,7 @@ export function HosakaOffer({ hidden = false }: { hidden?: boolean }): JSX.Eleme
           <p className="notice">Beyond HOSAKA too: no one computes a boundary this high yet. Line up a nearer cursor.</p>
         )}
         {verdict.tier === 'cloud' && (
-          <p className="legend__note">{`${verdict.cloudSteps} of ${verdict.steps} actions would offload to HOSAKA.`}</p>
+          <p className="legend__note">{`${actionsOf(verdict.cloudSteps, verdict.steps)} would offload to HOSAKA.`}</p>
         )}
         <div className="offer__controls">
           <div className="offer__modes" role="radiogroup" aria-label="Cloud mode">

@@ -97,7 +97,8 @@ describe('a publish that times out behind a long answer', () => {
     await vi.advanceTimersByTimeAsync(20_000)
     expect((await sent).ok).toBe(true)
     stop()
-    // Not dropped: the feed's answer came whole over the one socket, and the event was taken once.
+    // Not dropped: the feed's answer came whole over the one socket. The event was sent twice over it, the
+    // same signed event both times, so a real relay stores it once (the fake records every send).
     expect(net.canon.sockets).toBe(1)
     expect(got.size).toBe(80)
     expect(net.canon.taken.filter((id) => id === ev.id).length).toBeGreaterThanOrEqual(1)

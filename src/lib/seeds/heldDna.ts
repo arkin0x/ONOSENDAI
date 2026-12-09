@@ -19,6 +19,7 @@ import type { HeldItem } from '../inventory'
 import { DNA_KIND } from './seedItem'
 import { readDnaText } from './plant'
 import { SEED_DNAS, seedDnaId } from './seedDnas'
+import { TUTORIAL_DNA_ID } from '../../tutorial/dna'
 
 /** A DNA held in ITEMS, ready to plant: its event id, its `dna` name, its text and its own size limit. */
 export interface HeldDna {
@@ -53,6 +54,14 @@ const LISTED = new Map(SEED_DNAS.flatMap((d) => { const id = seedDnaId(d.name); 
 /** The listed DNA (SEED_DNAS) published as event `id`, by name, or null. Every client ships these. */
 export function listedDnaName(id: string): string | null {
   return LISTED.get(id) ?? null
+}
+
+/**
+ * Whether the app knows `id` is published: a listed DNA, or the welcome chest's moon blossom (tutorial/dna.ts, which
+ * the owner published and the app ships). No relay is asked about these before they are planted.
+ */
+export function knownPublicDna(id: string): boolean {
+  return LISTED.has(id) || id === TUTORIAL_DNA_ID
 }
 
 /** The held DNAs SEED lists under YOUR DNA: one a DNA (by id), none SEED already lists, by name. */

@@ -85,7 +85,7 @@ export function resolveHeld(e: HeldEntry): HeldThing {
       const i = seedIndex(e.id)
       if (i >= 0) return { name: SEED_DNAS[i].name, missing: false }
       const held = heldDnaById(useInventory.getState().items, e.id)
-      return { name: held?.name || e.name || 'DNA', missing: !held }
+      return { name: held?.name || e.name || (isDnaId(e.id) ? 'DNA' : e.id), missing: !held }
     }
     case 'blueprint': {
       const c = useBlueprints.getState().cards.find((x) => x.rowKey === e.id)

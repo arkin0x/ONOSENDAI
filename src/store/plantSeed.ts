@@ -29,7 +29,7 @@ import { checkDna, idbDnaCache } from '../lib/seeds/dnaStore'
 import { dnaResolver, nthTipThisVisit, refreshTrustedTip } from '../lib/seeds/seedSources'
 import { clockAtAnchor } from '../lib/seeds/seedClock'
 import { DNA_KIND, type SeedStand } from '../lib/seeds/seedItem'
-import { listedDnaName } from '../lib/seeds/heldDna'
+import { knownPublicDna, listedDnaName } from '../lib/seeds/heldDna'
 
 /** The name a seed draft goes by: its DNA's, or its title. Parsed once per text (plant.ts readDnaText). */
 export function seedDraftName(draft: SeedDraft): string {
@@ -97,7 +97,7 @@ export async function dnaFor(draft: SeedDraft, owner: string, live: boolean, cre
     // A held DNA (one out of a chest) only when a relay holds it, LOCAL or not: a finder fetches it there. One hidden
     // in a chest is protected (§8.1 `-`), so no relay takes it from anyone but its author; carrying it in the seed's
     // bag instead is the owner's to rule (handoff, 2026-12-09).
-    if (!(await onRelays(v.event.id))) throw new Error(HELD_DNA_PRIVATE)
+    if (!knownPublicDna(v.event.id) && !(await onRelays(v.event.id))) throw new Error(HELD_DNA_PRIVATE)
     // Kept here, so this device grows its seed after a reload as well.
     void idbDnaCache.save(v.event)
     return { event: v.event, hint: '' }
@@ -130,7 +130,8 @@ export async function dnaFor(draft: SeedDraft, owner: string, live: boolean, cre
 
 /** Whether a relay of yours holds event `id`. A read that fails counts as no. */
 export async function onRelays(id: string): Promise<boolean> {
-  const there = await query({ ids: [id] }).catch(() => [] as NostrEvent[])
+  // Every relay, hung ones too, as the DNA resolver asks (lib/seeds/seedSources.ts).
+  const there = await query({ ids: [id], kinds: [DNA_KIND] }, { evenHung: true }).catch(() => [] as NostrEvent[])
   return there.some((e) => e.id === id)
 }
 

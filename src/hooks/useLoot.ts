@@ -175,18 +175,26 @@ export const LOOT_SYNC_KEY = 'lootSync'
 interface SyncMark { answeredAt: number; fullAt: number }
 let marks: Record<string, SyncMark> = {}
 
-function keptMarks(data: unknown): Record<string, SyncMark> {
+export function keptMarks(data: unknown): Record<string, SyncMark> {
   if (!data || typeof data !== 'object') return {}
   const out: Record<string, SyncMark> = {}
+  // A mark dated ahead of this clock (written while it ran fast) would ask from the future and hold off every whole read: none.
+  const now = Date.now()
   for (const [k, v] of Object.entries(data as Record<string, unknown>)) {
     const m = v as Partial<SyncMark> | null
-    if (m && typeof m.answeredAt === 'number' && typeof m.fullAt === 'number') out[k] = { answeredAt: m.answeredAt, fullAt: m.fullAt }
+    if (m && typeof m.answeredAt === 'number' && typeof m.fullAt === 'number' && m.fullAt <= now + 60_000 && m.answeredAt * 1000 <= now + 60_000) out[k] = { answeredAt: m.answeredAt, fullAt: m.fullAt }
   }
   return out
 }
 
-/** The marks kept on the device, read before the first backfill decides what to ask. Never rejects. */
-const marksRead: Promise<void> = readCached(LOOT_SYNC_KEY).then((data) => { marks = { ...keptMarks(data), ...marks } }, () => undefined)
+/** How long the first backfill waits for the kept marks: a device database that never opens must not hold the bag list's read up. */
+const MARKS_WAIT_MS = 1_500
+
+/** The marks kept on the device, read before the first backfill decides what to ask (MARKS_WAIT_MS at most). Never rejects. */
+const marksRead: Promise<void> = Promise.race([
+  readCached(LOOT_SYNC_KEY).then((data) => { marks = { ...keptMarks(data), ...marks } }, () => undefined),
+  new Promise<void>((r) => setTimeout(r, MARKS_WAIT_MS)),
+])
 
 function setMark(source: string, mark: SyncMark | null): void {
   if (mark) marks = { ...marks, [source]: mark }
@@ -294,6 +302,8 @@ const summarize = (events: Parameters<typeof summarizeBag>[0][]): LootItem[] => 
  */
 /** The next backfill reads every bag, whatever the mark says (an idle whole read). */
 let wholeNext = false
+/** When an idle whole read was last tried (ms), answered or not: tried at most every LOOT_IDLE_FULL_EVERY_MS. */
+let idleTriedAt = 0
 
 function backfill(source: string): void {
   if (reading) { again = true; return }
@@ -313,6 +323,7 @@ function read(source: string, sector: string | null, done: () => void): void {
   const mark = marks[source]
   const askedAt = Math.floor(Date.now() / 1000)
   // Only what changed since the last answer, once a whole read for this relay set is in and fresh.
+  const idle = wholeNext
   const since = !wholeNext && mark && Date.now() - mark.fullAt < LOOT_FULL_EVERY_MS ? mark.answeredAt - LOOT_SINCE_MARGIN_S : undefined
   wholeNext = false
   const newestAsk = since === undefined ? queryChecked({ kinds: [HIDDEN_KIND], limit: LOOT_BACKFILL }) : queryChecked({ kinds: [HIDDEN_KIND], since, limit: LOOT_BACKFILL })
@@ -324,12 +335,15 @@ function read(source: string, sector: string | null, done: () => void): void {
       // A read of what changed is answered only when its deletions were too: a bag taken down must not stay listed.
       const newest = newestTrouble ?? deletions.trouble
       if (!newest) {
-        if (since === undefined) setMark(source, { answeredAt: askedAt, fullAt: Date.now() })
+        // A whole read that filled its page was cut short: what it left out is not known, so it is not a whole answer.
+        if (since === undefined) setMark(source, { answeredAt: askedAt, fullAt: events.length >= LOOT_BACKFILL ? (mark?.fullAt ?? 0) : Date.now() })
         // So much changed that the page is full: what is missing below it is not known, so the next read is whole.
         else if (events.length >= LOOT_BACKFILL || deletions.events.length >= LOOT_BACKFILL) { setMark(source, { answeredAt: askedAt, fullAt: 0 }); again = true }
         else setMark(source, { answeredAt: askedAt, fullAt: mark.fullAt })
       }
       if (sector !== null) noteSectorRead(sector, near.trouble)
+      // An idle whole read that was not answered leaves the list as it was: the rows in hand are fine, and it is tried again within the hour.
+      if (idle && newest && mark) { useLootStore.setState((s) => ({ items: standing(mergeLoot(s.items, found)) })); return }
       // The newest bags' trouble, else your sector's: a backfill that began
       // before you were known to be where you are now did not ask about it,
       // so a refusal setLootSector heard meanwhile stands, and so does its retry.
@@ -453,9 +467,12 @@ export function lootIdleCheck(): void {
   const { source, trouble } = useLootStore.getState()
   const mark = source ? marks[source] : undefined
   if (!mark || trouble || reading) return
+  // A tab out of sight is not a player at rest: an open tab left overnight would read every bag every hour.
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
   const now = Date.now()
-  if (now - mark.fullAt < LOOT_IDLE_FULL_EVERY_MS || now - lastInput < LOOT_IDLE_AFTER_MS) return
+  if (now - mark.fullAt < LOOT_IDLE_FULL_EVERY_MS || now - idleTriedAt < LOOT_IDLE_FULL_EVERY_MS || now - lastInput < LOOT_IDLE_AFTER_MS) return
   if (unansweredFor(CYBERSPACE_RELAY) > 0) return
+  idleTriedAt = now
   wholeNext = true
   backfill(source)
 }

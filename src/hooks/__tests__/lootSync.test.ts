@@ -34,6 +34,8 @@ const held: { bags: Ev[]; deletions: Ev[] } = { bags: [], deletions: [] }
 /** Every filter asked, in order. */
 const asked: Array<Record<string, unknown>> = []
 let owes = 0
+/** The next bag reads fail as unreachable while set. */
+let failBags = false
 
 vi.mock('../../lib/relay', () => ({
   CYBERSPACE_RELAY: 'wss://relay.onosendai.tech/',
@@ -43,6 +45,7 @@ vi.mock('../../lib/relay', () => ({
     const kinds = (f.kinds as number[]) ?? []
     const since = typeof f.since === 'number' ? f.since : -Infinity
     const from = kinds.includes(5) ? held.deletions : held.bags
+    if (failBags && !kinds.includes(5)) return { events: [], trouble: 'unreachable' }
     return { events: from.filter((e) => e.created_at >= since), trouble: null }
   }),
   subscribe: vi.fn(() => () => {}),
@@ -56,7 +59,7 @@ vi.mock('../../lib/loot', async () => {
   return { ...actual, summarizeBag: (ev: Ev) => ({ key: `${ev.pubkey}:${ev.d}`, bagId: ev.id, author: ev.pubkey, lookupId: ev.d, createdAt: ev.created_at, bytes: 10, sector: null } as never) }
 })
 
-import { deletedKeys, ensureLoot, lootIdleCheck, LOOT_IDLE_AFTER_MS, LOOT_IDLE_FULL_EVERY_MS, LOOT_SINCE_MARGIN_S, LOOT_SYNC_KEY, refreshLoot, useLootStore } from '../useLoot'
+import { deletedKeys, ensureLoot, keptMarks, lootIdleCheck, LOOT_IDLE_AFTER_MS, LOOT_IDLE_FULL_EVERY_MS, LOOT_SINCE_MARGIN_S, LOOT_SYNC_KEY, refreshLoot, useLootStore } from '../useLoot'
 import { HIDDEN_KIND } from '../../lib/hidden'
 import { readCached, WRITE_DELAY_MS } from '../../lib/deviceCache'
 
@@ -75,6 +78,7 @@ beforeEach(() => {
   held.deletions.length = 0
   asked.length = 0
   owes = 0
+  failBags = false
   n++
   useLootStore.setState({ items: [], status: 'loading', source: '', trouble: null, sector: null })
 })
@@ -166,6 +170,78 @@ describe('a whole read while idle (an old bag made live late)', () => {
     } finally {
       vi.useRealTimers()
     }
+    await vi.waitFor(() => { expect(bagReads().length).toBe(2) })
+    expect(bagReads()[1].since).toBeUndefined()
+  })
+})
+
+describe('a whole read while idle, held in check', () => {
+  it('is tried at most hourly, answered or not, and one that fails leaves the list and its trouble alone', async () => {
+    const now = Math.floor(Date.now() / 1000)
+    held.bags.push(bag('b1', 'alice', 'a1', now - 100))
+    await firstVisit()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      // Hours past the earlier idle read's try (module state, as on a real page).
+      vi.setSystemTime(Date.now() + 4 * LOOT_IDLE_FULL_EVERY_MS)
+      failBags = true
+      lootIdleCheck()
+    } finally {
+      vi.useRealTimers()
+    }
+    await vi.waitFor(() => { expect(bagReads().length).toBe(2) })
+    await new Promise((r) => setTimeout(r, 20))
+    // Failed: the rows stay, no "Could not reach".
+    expect(keys()).toEqual(['alice:a1'])
+    expect(useLootStore.getState().trouble).toBe(null)
+    // And not again within the hour, though the mark is still old.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 4 * LOOT_IDLE_FULL_EVERY_MS + 5 * 60_000)
+      lootIdleCheck()
+    } finally {
+      vi.useRealTimers()
+    }
+    await new Promise((r) => setTimeout(r, 20))
+    expect(bagReads().length).toBe(2)
+  })
+
+  it('never counts a tab out of sight as a player at rest', async () => {
+    await firstVisit()
+    const g = globalThis as { document?: unknown }
+    const had = g.document
+    g.document = { visibilityState: 'hidden' }
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 10 * LOOT_IDLE_FULL_EVERY_MS)
+      lootIdleCheck()
+    } finally {
+      vi.useRealTimers()
+      g.document = had
+    }
+    await new Promise((r) => setTimeout(r, 20))
+    expect(bagReads().length).toBe(1)
+  })
+})
+
+describe('the kept marks', () => {
+  it('ignores a mark dated ahead of this clock (written while it ran fast)', () => {
+    const now = Date.now()
+    const kept = keptMarks({
+      ok: { answeredAt: Math.floor(now / 1000) - 60, fullAt: now - 60_000 },
+      ahead: { answeredAt: Math.floor(now / 1000) + 86400, fullAt: now + 86_400_000 },
+      junk: { answeredAt: 'x' },
+    })
+    expect(Object.keys(kept)).toEqual(['ok'])
+  })
+})
+
+describe('a whole read that fills its page', () => {
+  it('is not taken for a whole answer: the next read is whole again', async () => {
+    const now = Math.floor(Date.now() / 1000)
+    for (let i = 0; i < 500; i++) held.bags.push(bag(`m${i}`, 'many', `d${i}`, now - 100))
+    await firstVisit()
+    refreshLoot()
     await vi.waitFor(() => { expect(bagReads().length).toBe(2) })
     expect(bagReads()[1].since).toBeUndefined()
   })

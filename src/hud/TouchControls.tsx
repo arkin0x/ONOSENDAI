@@ -605,8 +605,10 @@ export function TouchControls(): JSX.Element {
   // full bar hops to the view's cursor and VIEW stays, before, during and after (store/useCyberspace.ts hopHome), or for
   // a route with a HOSAKA step opens today's HOSAKA card; let go early and nothing happens. Never disabled: a press where
   // no hop can go shows why in the panel. The proof's progress while it runs (RECALL beside it is STOP then).
-  // With a finger HOLD sits under the word. With a mouse its key is the corner mark every button on the row prints (↵,
-  // as RECALL's X and VIEW's V), not a HOLD ENTER line: an instruction inside the button (owner, 2026-12-09).
+  // With a finger HOLD sits under the word. With a mouse or a trackpad its key is the corner mark every button on the
+  // row prints (↵, as RECALL's X and VIEW's V), not a HOLD ENTER line: an instruction inside the button (owner,
+  // 2026-12-09). One signal picks between them (the last input, hooks/useFingerInput.ts), never a media query, so an
+  // iPad with a trackpad shows the ↵ and exactly one of the two always shows.
   const hopInView = viewing && !building && !scanning && !spectating
   // Lined up: the cursor off your avatar, or on it in the other plane (a plane switch: the view turned with P hops to
   // the plane it shows, store/useCyberspace.ts hopPlane).
@@ -634,7 +636,7 @@ export function TouchControls(): JSX.Element {
       onPointerUp={() => releaseHopHold()}
       onPointerCancel={() => releaseHopHold()}
       onLostPointerCapture={() => releaseHopHold()}
-    >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span>{finger ? <span className="touchops__hop-sub" aria-hidden>HOLD</span> : <Key desktop>↵</Key>}</>}</button>
+    >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span>{finger ? <span className="touchops__hop-sub" aria-hidden>HOLD</span> : <Key>↵</Key>}</>}</button>
   ) : null
 
   // SCAN, VIEW's visor (owner, 2026-12-03: "SCAN UI is missing in VIEW", then "I still don't see scan controls": N was a

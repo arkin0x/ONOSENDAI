@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { useChat } from '../useChat'
 import { linkChatAndPad, tapScene, usePad } from '../usePad'
+import { fingerInput, noteInput } from '../../hooks/useFingerInput'
 
 // The chat dock and the touch controls, where the open dock runs through the
 // controls' column (a phone) and where it does not (a desktop).
@@ -96,9 +97,10 @@ describe('the chat and the controls take turns', () => {
     expect(usePad.getState().open).toBe(false)
   })
 
-  // Owner, 2026-12-07 (item 25): a click on the scene in VIEW on a mouse desktop folded the controls, leaving the old
-  // layout with no HOP HERE, no VIEW to go back and the star and route over CHAT.
-  it('on a mouse desktop a scene click never folds the controls', () => {
+  // Owner, 2026-12-07 (item 25): a click on the scene in VIEW with a mouse folded the controls, leaving the old
+  // layout with no HOP HERE, no VIEW to go back and the star and route over CHAT. App passes !fingerInput(), the last
+  // input, read at the tap.
+  it('a click from a mouse or trackpad never folds the controls', () => {
     overlap = false
     tapScene(true)
     tapScene(true)
@@ -109,10 +111,26 @@ describe('the chat and the controls take turns', () => {
     expect(usePad.getState().open).toBe(true)
   })
 
-  it('on a mouse desktop in a narrow window a scene click still folds a chat over the controls', () => {
+  it('a mouse click in a narrow window still folds a chat over the controls', () => {
     useChat.getState().setOpen(true)
     tapScene(true)
     expect(useChat.getState().open).toBe(false)
+    expect(usePad.getState().open).toBe(true)
+  })
+
+  // The signal is the last input, live: a touch laptop or an iPad clicked with its trackpad is a mouse, and the same
+  // device tapped with a finger folds as a phone does (review of #1206).
+  it('the last input decides: a trackpad click keeps the controls out, a finger tap folds them', () => {
+    overlap = false
+    const tap = (pointerType: 'mouse' | 'touch'): void => { noteInput({ type: 'pointerdown', pointerType }); tapScene(!fingerInput()) }
+    tap('mouse')
+    expect(usePad.getState().open).toBe(true)
+    tap('touch')
+    expect(usePad.getState().open).toBe(false)
+    tap('touch')
+    expect(usePad.getState().open).toBe(true)
+    tap('mouse')
+    tap('mouse')
     expect(usePad.getState().open).toBe(true)
   })
 

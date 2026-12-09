@@ -54,10 +54,11 @@ export function takeSceneTaps(when: () => boolean): void {
 }
 
 /**
- * `mouseOnly`: a desktop with a mouse and no touch screen at all (terrain/TerrainDock.tsx touchCapable). There a click
- * on the scene folds nothing: the screen has room for the controls, a click is how a mouse aims, and the fold left VIEW
- * on the old layout, with no HOP HERE, no VIEW to go back and the star and route over CHAT (owner, 2026-12-07, item
- * 25). An open chat over the controls (a narrow window) still folds, as a click outside it.
+ * `mouseOnly`: the tap came from a mouse or a trackpad, not a finger (hooks/useFingerInput.ts fingerInput, the last
+ * input: a desktop, a touch laptop or an iPad used with its trackpad). Then a click on the scene folds nothing: a
+ * click is how a mouse aims, and the fold left VIEW on the old layout, with no HOP HERE, no VIEW to go back and the
+ * star and route over CHAT (owner, 2026-12-07, item 25). An open chat over the controls (a narrow window) still
+ * folds, as a click outside it.
  */
 export function tapScene(mouseOnly = false): void {
   if (tapTaken()) return

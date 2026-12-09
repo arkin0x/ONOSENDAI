@@ -210,7 +210,9 @@ export function readLine(doc: Document, win: Window, self: Element | null, measu
     // The compass, upright and on a desktop: never covered.
     if (el.matches('.compass-3d') && win.innerHeight <= 520) continue
     if (deckEl && deckEl.contains(el)) continue
-    if (!shown(el)) continue
+    // PLACE HERE hidden in its place (nothing placeable in hand; terrain/Hotbar.tsx PlaceHere) keeps its spot: the line
+    // never stands there, so choosing a slot that shows it moves nothing.
+    if (el.matches('.terrain-placehere') ? !laid(el) : !shown(el)) continue
     under.push(boxOf(el))
   }
   if (bar) under.push(boxOf(bar))

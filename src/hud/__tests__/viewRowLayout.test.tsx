@@ -176,8 +176,8 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
     const cards = deck ? {
       act: [...deck.querySelectorAll('.deploybar__deploy, .deploybar__cancel')].map((e) => box(e, String(e.className).split(' ')[0])),
       steps: [...deck.querySelectorAll('.dcard__step')].map((e) => box(e, 'a step key')),
-      // The MOVE card's six arrows (NUDGE's, while it stands down), each in its own card's box.
-      // The six arrows (each names its direction); the zoom's keys under them (#1194) are not moves.
+      // The MOVE card's six arrows (NUDGE's, while it stands down), each in its own card's box: the keys that name a
+      // direction, not the zoom's keys under them (#1194).
       moves: [...deck.querySelectorAll('.dmove__key[data-cell]')].map((e) => {
         const c = e.closest('.dcard')!.getBoundingClientRect()
         return { ...box(e, `arrow ${(e as HTMLElement).dataset.cell}`), inCard: e.getBoundingClientRect().left >= c.left - 0.5 && e.getBoundingClientRect().right <= c.right + 0.5 && e.getBoundingClientRect().top >= c.top - 0.5 && e.getBoundingClientRect().bottom <= c.bottom + 0.5 }

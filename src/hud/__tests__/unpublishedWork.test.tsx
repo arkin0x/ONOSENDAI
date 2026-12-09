@@ -28,8 +28,8 @@ vi.mock('react-dom', async (importOriginal) => ({ ...(await importOriginal<typeo
 
 import { createElement } from 'react'
 import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
-import { ChainExplorer, STUCK_AFTER_S, chainNotice, stuckMoves, unpublishedOf, unpublishedWords } from '../ChainExplorer'
-import { buildsLine, unpublishedLine } from '../LiveSwitch'
+import { ChainExplorer, STUCK_AFTER_S, WAKE_GAP_S, chainNotice, stuckMoves, unpublishedOf, unpublishedWords, watchDrain, type DrainWatch } from '../ChainExplorer'
+import { BUILDS_LINE, unpublishedLine } from '../LiveSwitch'
 import { NoticeLine, noticesShown, useNotices, type Notice } from '../NoticeLine'
 import { useCyberspace, type PublishStatus } from '../../store/useCyberspace'
 import { useChainUi } from '../../store/useChainUi'
@@ -85,10 +85,12 @@ describe('what counts as unpublished', () => {
     expect(unpublishedOf({ live: true, quiet: true, chipState: 'kept:12', builds: true })).toBeNull()
   })
 
-  it('moves waiting with the gate open count once the oldest has waited a minute, and never over a more pressing chip state', () => {
-    expect(stuckMoves(3, now - 5, now)).toBe(0)
-    expect(stuckMoves(3, now - STUCK_AFTER_S, now)).toBe(3)
-    expect(stuckMoves(0, null, now)).toBe(0)
+  it('moves waiting with the gate open count once the relay has taken none for a minute, and never over a more pressing chip state', () => {
+    const w = watchDrain(null, 'a', true, now)
+    expect(stuckMoves(3, w, now + 5)).toBe(0)
+    const later = [20, 40, STUCK_AFTER_S].reduce((x, dt) => watchDrain(x, 'a', true, now + dt), w)
+    expect(stuckMoves(3, later, now + STUCK_AFTER_S)).toBe(3)
+    expect(stuckMoves(0, watchDrain(null, null, true, now), now + 999)).toBe(0)
     expect(unpublishedOf({ live: true, chipState: '', stuck: 3 })).toEqual({ moves: 3, canPublish: false, builds: false })
     expect(unpublishedOf({ live: true, chipState: 'catching:1:4:', stuck: 3 })).toBeNull()
     expect(unpublishedOf({ live: true, chipState: 'unchecked', stuck: 3 })).toBeNull()
@@ -100,6 +102,50 @@ describe('what counts as unpublished', () => {
   })
 })
 
+describe('no false alarm while the queue drains (review of #1208)', () => {
+  /** The watch through looks every 10 s from `from` to `to`, the oldest unsent at each look from `head(t)`, the gate from `gate(t)`. */
+  function run(w: DrainWatch | null, from: number, to: number, head: (t: number) => string | null, gate: (t: number) => boolean = () => true): { w: DrainWatch; stuckAt: number | null } {
+    let stuckAt: number | null = null
+    for (let t = from; t <= to; t += 10) {
+      w = watchDrain(w, head(t), gate(t), t)
+      if (stuckAt === null && stuckMoves(5, w, t) > 0) stuckAt = t
+    }
+    return { w: w!, stuckAt }
+  }
+
+  it('after PUBLISH, moves signed long ago get their minute from the press, and a drain that keeps taking them never turns amber', () => {
+    // Kept for an hour behind the shut gate: the watch was running, gate shut.
+    const kept = run(null, now - 3600, now, () => 'old-1', () => false)
+    expect(kept.stuckAt).toBeNull()
+    // PUBLISH opens the gate; the relay takes one every look for three minutes.
+    const drain = run(kept.w, now + 10, now + 190, (t) => `m-${t}`)
+    expect(drain.stuckAt).toBeNull()
+    // Opened and then nothing taken: amber a minute after the press, not at once.
+    const none = run(kept.w, now + 10, now + 120, () => 'old-1')
+    expect(none.stuckAt).toBe(now + 10 + STUCK_AFTER_S)
+  })
+
+  it('a long fluid walk outrunning the relay: the backlog never empties, but the relay keeps taking moves, so it is never stuck', () => {
+    // Five minutes of walking: there is always a backlog, its oldest move taken every 10 s.
+    expect(run(null, now, now + 300, (t) => `walk-${Math.floor((t - now) / 10)}`).stuckAt).toBeNull()
+    // The same walk, the relay taking one only every 50 s: still progress inside each minute.
+    expect(run(null, now, now + 300, (t) => `walk-${Math.floor((t - now) / 50)}`).stuckAt).toBeNull()
+    // The relay stops taking any: amber a minute after its last.
+    expect(run(null, now, now + 300, (t) => (t < now + 100 ? `walk-${t}` : 'walk-stuck')).stuckAt).toBe(now + 100 + STUCK_AFTER_S)
+  })
+
+  it('a phone waking with an old move unconfirmed gets a fresh minute, on a load and after a sleep', () => {
+    // A load: the watch starts at the first look, whatever the move's age.
+    const loaded = run(null, now, now + 50, () => 'signed-yesterday')
+    expect(loaded.stuckAt).toBeNull()
+    // Asleep for an hour (no ticks), then awake: a fresh minute, not amber at once.
+    const awake = watchDrain(loaded.w, 'signed-yesterday', true, now + 3650)
+    expect(now + 3650 - (loaded.w.tick) > WAKE_GAP_S).toBe(true)
+    expect(stuckMoves(1, awake, now + 3650)).toBe(0)
+    expect(run(awake, now + 3660, now + 3800, () => 'signed-yesterday').stuckAt).toBe(now + 3650 + STUCK_AFTER_S)
+  })
+})
+
 describe('the words', () => {
   const base = { fork: null, fresh: true, own: true, chipState: '' }
   it('state the fact, then the one action; no hint words', () => {
@@ -108,9 +154,8 @@ describe('the words', () => {
     expect(unpublishedWords(1200)).toBe('1,200 MOVES NOT PUBLISHED')
     expect(unpublishedLine(12)).toBe('Nobody else can see your last 12 moves.')
     expect(unpublishedLine(1)).toBe('Nobody else can see your last move.')
-    expect(buildsLine(true)).toBe("Your builds here are only on this device. Your builder key isn't on the relay yet.")
-    expect(buildsLine(false)).toBe("Your builds here are only on this device. Your builder key isn't on the relay yet. It goes out with your next move.")
-    for (const w of [unpublishedWords(3), unpublishedLine(3), buildsLine(false)]) { expect(w).not.toMatch(/TAP|—/i) }
+    expect(BUILDS_LINE).toBe('Your builds here are only on this device. They go out with your next move.')
+    for (const w of [unpublishedWords(3), unpublishedLine(3), BUILDS_LINE]) { expect(w).not.toMatch(/TAP|—|relay|builder key/i) }
   })
 
   it('kept moves: PUBLISH; moves a relay has not taken: no action, a tap opens the chip; blocks: the cause', () => {
@@ -160,11 +205,18 @@ describe('on the chip, its notice and its panel', () => {
     await m.unmount()
   })
 
-  it('moves the relay has not taken for a minute, with the gate open: amber, counted, no PUBLISH; clears when they land', async () => {
-    chainOf(5, 3, STUCK_AFTER_S + 5)
+  it('moves the relay has not taken for a minute, with the gate open: quiet at first however old, then amber, counted, no PUBLISH; clears when they land', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    try {
+    chainOf(5, 3, 3600)
     useCyberspace.setState({ live: true })
     useReleaseGate.setState({ open: true })
     const m = await mount(row())
+    // Signed an hour ago, but the relay has had no minute yet on this page: nothing said.
+    expect(amber(m)).toBe(false)
+    expect(notices(m)).toEqual([])
+    // A minute and more with none taken (the chip's clock ticks every 10 s).
+    vi.advanceTimersByTime((STUCK_AFTER_S + 10) * 1000); await settled()
     expect(amber(m)).toBe(true)
     expect(notices(m)).toEqual(['3 MOVES NOT PUBLISHED'])
     tap(chip(m)); await settled()
@@ -174,6 +226,7 @@ describe('on the chip, its notice and its panel', () => {
     expect(amber(m)).toBe(false)
     expect(notices(m)).toEqual([])
     await m.unmount()
+    } finally { vi.useRealTimers() }
   })
 
   it('a move on its way (the gate open, signed a moment ago) says nothing: no flicker on every hop', async () => {
@@ -194,7 +247,7 @@ describe('on the chip, its notice and its panel', () => {
     expect(amber(m)).toBe(true)
     expect(notices(m)).toEqual(['BUILDS ONLY ON THIS DEVICE'])
     tap(chip(m)); await settled()
-    expect(m.says(buildsLine(false))).toBe(true)
+    expect(m.says(BUILDS_LINE)).toBe(true)
     expect(byClass(m, 'liveswitch__publish')).toHaveLength(0)
     useShare.setState({ unnamed: null }); await settled()
     expect(amber(m)).toBe(false)
@@ -221,7 +274,7 @@ describe('on the chip, its notice and its panel', () => {
     expect(notices(m)).toEqual(['2 MOVES NOT PUBLISHEDPUBLISH'])
     tap(chip(m)); await settled()
     expect(m.says('Nobody else can see your last 2 moves.')).toBe(true)
-    expect(m.says(buildsLine(true))).toBe(true)
+    expect(m.says(BUILDS_LINE)).toBe(true)
     expect(byClass(m, 'liveswitch__publish')).toHaveLength(1)
     await m.unmount()
   })

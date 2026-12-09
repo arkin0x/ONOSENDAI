@@ -73,7 +73,7 @@ export function keptLine(kept: number): string {
  * open chip says it in a sentence with PUBLISH when a tap can send it.
  */
 export interface Unpublished {
-  /** Your moves not on a relay: kept behind the shut gate, or still waiting STUCK_AFTER_S (ChainExplorer.tsx) after the oldest was signed. 0 for none. */
+  /** Your moves not on a relay: kept behind the shut gate, or once the relay has taken none for STUCK_AFTER_S (ChainExplorer.tsx). 0 for none. */
   moves: number
   /** They are kept behind the shut release gate, so PUBLISH sends them (store publishNow). */
   canPublish: boolean
@@ -86,10 +86,12 @@ export function unpublishedLine(moves: number): string {
   return moves === 1 ? 'Nobody else can see your last move.' : `Nobody else can see your last ${moves.toLocaleString('en-US')} moves.`
 }
 
-/** The open chip's sentence for the blocks, with how it clears when no PUBLISH can (the key is named on your next move). */
-export function buildsLine(canPublish: boolean): string {
-  return `Your builds here are only on this device. Your builder key isn't on the relay yet.${canPublish ? '' : ' It goes out with your next move.'}`
-}
+/**
+ * The open chip's sentence for the blocks, in plain words (no key, no relay):
+ * they go out once your next move names this device's builder key, which
+ * PUBLISH alone may not carry, so it is said beside PUBLISH too.
+ */
+export const BUILDS_LINE = 'Your builds here are only on this device. They go out with your next move.'
 
 export function LiveSwitch({ kept = 0, unpub = null }: { kept?: number; unpub?: Unpublished | null }): JSX.Element {
   const live = useCyberspace((s) => s.live)
@@ -188,7 +190,7 @@ export function UnpublishedLines({ unpub }: { unpub: Unpublished }): JSX.Element
         <span className="liveswitch__line liveswitch__line--unpub"><CloudOff size={11} strokeWidth={2.25} aria-hidden />{unpublishedLine(unpub.moves)}</span>
       )}
       {unpub.builds && (
-        <span className="liveswitch__line liveswitch__line--unpub"><HardDrive size={11} strokeWidth={2.25} aria-hidden />{buildsLine(unpub.canPublish)}</span>
+        <span className="liveswitch__line liveswitch__line--unpub"><HardDrive size={11} strokeWidth={2.25} aria-hidden />{BUILDS_LINE}</span>
       )}
       {unpub.canPublish && unpub.moves > 0 && (
         <button

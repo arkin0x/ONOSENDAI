@@ -63,9 +63,9 @@
 
 // One status-row panel open at a time: the explorer's flag is wired to the others there.
 import './statusPanels'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, CloudOff, GitMerge, HardDrive, Link2, MessageCircle, RefreshCw, TriangleAlert, Upload, type LucideIcon } from 'lucide-react'
-import { LiveChip, LiveSwitch, buildsLine, unpublishedLine, type Unpublished } from './LiveSwitch'
+import { BUILDS_LINE, LiveChip, LiveSwitch, unpublishedLine, type Unpublished } from './LiveSwitch'
 import { setNotice } from './NoticeLine'
 import { useRevealClass } from '../newcomer/useNewcomer'
 import { ItemIcon } from './ItemIcon'
@@ -181,18 +181,44 @@ export interface ChainNotice {
 export const CHAIN_NOTICE_RANK: Record<ChainNotice['kind'], number> = { replaced: 0, dropped: 1, unchecked: 4, kept: 5, stuck: 5, builds: 6, catching: 7, loading: 8, adopted: 20 }
 
 /**
- * How long a move signed while LIVE may wait for a relay with the gate open
- * before the chip calls it not published, in seconds. A hop is on the relay
- * within a second or two; past a minute something is keeping it here (no
- * relay, a refusal tried again and again, a deploy holding sends).
+ * How long the relay may go without taking any of your moves, while some
+ * wait with the gate open, before the chip calls them not published, in
+ * seconds. A draining queue takes one every fraction of a second; a minute
+ * with none taken means something is keeping them here (no relay, a refusal
+ * tried again and again, a deploy holding sends).
  */
 export const STUCK_AFTER_S = 60
 
+/** A gap this long between two ticks of the chip's clock (s) is the page waking (a phone, a hidden tab): the relay gets a fresh minute. */
+export const WAKE_GAP_S = 30
+
 export type { Unpublished }
 
-/** Moves waiting for a relay with the gate open that count as not published: all of them once the oldest has waited STUCK_AFTER_S, else none. */
-export function stuckMoves(unsent: number, oldestAt: number | null, now: number): number {
-  return unsent > 0 && oldestAt !== null && now - oldestAt >= STUCK_AFTER_S ? unsent : 0
+/**
+ * What the chip watches of the queue with the gate open: the oldest move not
+ * on a relay (`head`; the publisher sends oldest first, so it changes exactly
+ * when the relay takes one), since when the relay has taken none (`since`, s),
+ * whether the gate was open, and the clock's last tick (s).
+ */
+export interface DrainWatch { head: string | null; since: number; gate: boolean; tick: number }
+
+/**
+ * The watch after one look (owner item 24, review of #1208: no false alarm
+ * while the queue drains). The relay's minute starts again when it takes a
+ * move (the oldest unsent changes, or none is left), when a queue starts,
+ * when the gate opens (PUBLISH: moves signed long ago get their minute from
+ * the press), and when the page wakes (a phone with an old move unconfirmed).
+ * It never goes by a move's own age.
+ */
+export function watchDrain(was: DrainWatch | null, head: string | null, gate: boolean, now: number): DrainWatch {
+  if (!was) return { head, since: now, gate, tick: now }
+  const progressed = head !== was.head || (gate && !was.gate) || now - was.tick > WAKE_GAP_S
+  return { head, since: progressed ? now : was.since, gate, tick: now }
+}
+
+/** Moves waiting with the gate open that count as not published: all of them once the relay has taken none for STUCK_AFTER_S, else none. */
+export function stuckMoves(unsent: number, watch: DrainWatch, now: number): number {
+  return unsent > 0 && watch.head !== null && watch.gate && now - watch.since >= STUCK_AFTER_S ? unsent : 0
 }
 
 /**
@@ -221,7 +247,7 @@ function unpublishedNotice(u: Unpublished | null): ChainNotice | null {
   if (!u) return null
   if (u.moves > 0 && u.canPublish) return { words: unpublishedWords(u.moves), act: 'PUBLISH', label: `${unpublishedLine(u.moves)} Tap to publish ${u.moves === 1 ? 'it' : 'them'}.`, tone: 'warn', Icon: Upload, press: 'publish', kind: 'kept' }
   if (u.moves > 0) return { words: unpublishedWords(u.moves), label: `${unpublishedLine(u.moves)} The relay has not taken ${u.moves === 1 ? 'it' : 'them'} yet.`, tone: 'warn', Icon: CloudOff, press: 'chip', kind: 'stuck' }
-  if (u.builds) return { words: 'BUILDS ONLY ON THIS DEVICE', label: buildsLine(false), tone: 'warn', Icon: HardDrive, press: 'chip', kind: 'builds' }
+  if (u.builds) return { words: 'BUILDS ONLY ON THIS DEVICE', label: BUILDS_LINE, tone: 'warn', Icon: HardDrive, press: 'chip', kind: 'builds' }
   return null
 }
 
@@ -394,12 +420,13 @@ function ChainExplorerChip({ beside, quiet }: { beside: ReactNode; quiet: boolea
   const fork = useCyberspace((s) => s.forkNotice)
   const gateOpen = useReleaseGate((g) => g.open)
   const chipState = useCyberspace((s) => chainChipState(s, gateOpen))
-  // Moves waiting for a relay with the gate open (counted as not published once the oldest has waited STUCK_AFTER_S):
+  // Moves waiting for a relay with the gate open (counted as not published once the relay has taken none for STUCK_AFTER_S):
   // how many, and when the oldest was signed. The backlog as kept (lib/unsent.ts), not a pass over the chain.
   const waitingOpen = useCyberspace((s) => (s.live && gateOpen && !s.held && !s.chainConflict ? unsentOf(s.events, s.published).length : 0))
-  const oldestOpen = useCyberspace((s) => (s.live && gateOpen && !s.held && !s.chainConflict ? unsentOf(s.events, s.published)[0]?.created_at ?? null : null))
+  const headOpen = useCyberspace((s) => (s.live && gateOpen && !s.held && !s.chainConflict ? unsentOf(s.events, s.published)[0]?.id ?? null : null))
   // Blocks here waiting only for this device's builder key to be named on the relay (store/terrainShare.ts).
   const buildsLocal = useShare((s) => s.unnamed) === useCyberspace((s) => s.identity.pubkey)
+  const drainRef = useRef<DrainWatch | null>(null)
   const loading = useCyberspace((s) => (s.chainLoad?.pubkey === s.identity.pubkey && s.chainLoad.phase === 'reading' ? s.chainLoad.total ?? -1 : null))
   const [showFork, setShowFork] = useState(false)
   // An adoption explains itself and goes; a drop is work that vanished and
@@ -517,7 +544,10 @@ function ChainExplorerChip({ beside, quiet }: { beside: ReactNode; quiet: boolea
   // under the row (chainNotice), so the row keeps one size in every state and nothing beside it moves.
   const loadingFirst = actions.length === 0 && own && loading !== null
   // Your work nobody else can see (owner item 24): your own chain, in history too; not someone else's.
-  const unpub = unpublishedOf({ live, quiet: quiet || spectate !== null, chipState: loadingFirst ? 'loading:' : chipState, stuck: stuckMoves(waitingOpen, oldestOpen, now), builds: buildsLocal })
+  // The relay's progress on the queue: derived from the last committed watch, written after commit (no state set in a render).
+  const drain = watchDrain(drainRef.current, headOpen, gateOpen, now)
+  useLayoutEffect(() => { drainRef.current = drain })
+  const unpub = unpublishedOf({ live, quiet: quiet || spectate !== null, chipState: loadingFirst ? 'loading:' : chipState, stuck: stuckMoves(waitingOpen, drain, now), builds: buildsLocal })
   const notice = chainNotice({ fork, fresh, own, unpub, chipState: loadingFirst ? `loading:${loading < 0 ? '' : loading}` : chipState })
   const face = chipFace(chipState, own, loadingFirst ? 0 : fraction, loadingFirst)
   // The LIVE dot waits for the newcomer tour to reach publishing, with the switch it stands for.

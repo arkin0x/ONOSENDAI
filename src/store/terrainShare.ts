@@ -1080,7 +1080,8 @@ function say(s: Session | null): void {
     v = { state: 'sharing', words: 'Sharing your blocks.' }
   }
   // Blocks changed here wait for the builder key's naming alone (not a retirement's republish: what was shared still counts until then).
-  const unnamed = live && !named && waitingTotal(s) > 0 ? s.owner : null
+  // Only once this device's record is in hand with a key: before the database has answered, "not named" is not known yet.
+  const unnamed = live && !named && waitingTotal(s) > 0 && !!builderRecord(s.owner)?.current ? s.owner : null
   const was = useShare.getState()
   if (was.state !== v.state || was.words !== v.words || was.unnamed !== unnamed) useShare.setState({ ...v, unnamed })
 }

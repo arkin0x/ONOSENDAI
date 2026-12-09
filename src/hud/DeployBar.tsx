@@ -64,7 +64,7 @@
  *     axis, with its X, Y, Z and S sector tags (spec §7.7, §10). A hint must
  *     be at least the bag's height, so it is off above height 30, and comes
  *     back on at 30 or lower (useShards `deployHintHeld`).
- *   - CONTENTS: what is inside, by kind and count, money and NFTs left out.
+ *   - CONTENTS HINT: what is inside, by kind and count, money and NFTs left out.
  *   - MONEY: shown whenever a cashu token or an NFT claim link is inside,
  *     with contents on or off. They are said only with it on: counted beside
  *     the rest with contents on, alone without (lib/hidden.ts
@@ -110,7 +110,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { Archive, AudioWaveform, Blocks, BrickWall, Cloud, Coins, Compass, Cpu, DoorClosedLocked, Eye, Globe, Grid3x3, Hash, Link, LoaderCircle, MapPin, Maximize2, MessageSquareText, Move, MoveHorizontal, Package, Play, Repeat, RotateCcw, Rotate3d, Scaling, Scan, Scissors, Shapes, TriangleAlert, Users, Volume2, type LucideIcon } from 'lucide-react'
+import { Archive, AudioWaveform, Blocks, BrickWall, Cloud, Coins, Compass, Cpu, DoorClosedLocked, Eye, Globe, Grid3x3, Hash, Link, LoaderCircle, MapPin, Maximize2, MessageSquareText, Move, Package, Play, Repeat, RotateCcw, Rotate3d, RulerDimensionLine, Scaling, Scan, Scissors, Shapes, TriangleAlert, Users, Volume2, type LucideIcon } from 'lucide-react'
 import { inRoom, roomOf } from '../lib/doors'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
@@ -975,7 +975,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     </button>
   )
   const moveCard: DeployCardSpec | null = reachOn ? {
-    id: 'reach', label: 'MOVE', icon: MoveHorizontal, art: 'step', className: 'dcard--moves',
+    id: 'reach', label: 'MOVE', icon: Move, art: 'step', className: 'dcard--moves',
     body: (
       <>
         <CardValue tip={`${away.toLocaleString('en-US')} gibsons from your avatar`}>{distanceWords(away)}</CardValue>
@@ -1002,7 +1002,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   } : null
 
   const stepCard: DeployCardSpec = {
-    id: 'step', label: 'STEP', icon: Move, art: 'step',
+    id: 'step', label: 'STEP', icon: RulerDimensionLine, art: 'step',
     body: (
       <>
         {/* Finer placement than the zoom, the camera left where it is (arkinox, 2026-10-08). Comma and period on a keyboard. */}
@@ -1503,7 +1503,7 @@ function Pow({ e }: { e: number }): JSX.Element {
 /**
  * The bag's cards (lib/hidden.ts BagSettings), for every kind of thing, after
  * the pager's BAG divider: BAG (what is already there, and for a shard the
- * meter, BagMeterRow), HEIGHT HINT, SECTOR HINT, CONTENTS, MONEY (only with
+ * meter, BagMeterRow), HEIGHT HINT, SECTOR HINT, CONTENTS HINT, MONEY (only with
  * cashu or an NFT inside) and HINT MESSAGE. `existing` is how many of your
  * things the cursor's region already holds: the settings are that bag's, and
  * BAG says so. In a room (`room`) the bag says nothing in public (§3.7.2):
@@ -1569,7 +1569,7 @@ export function bagCards({ height, bag, existing, claimable, room = false, meter
       ),
     },
     {
-      id: 'contents', label: 'CONTENTS', icon: Blocks, art: 'contents', group: 'BAG', dim: room,
+      id: 'contents', label: 'CONTENTS HINT', icon: Blocks, art: 'contents', group: 'BAG', dim: room,
       body: (
         <>
           <CardValue small>{room ? 'NONE' : bag.contents ? 'ON' : 'OFF'}</CardValue>

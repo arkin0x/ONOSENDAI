@@ -9,9 +9,12 @@
  *
  * What a step moves is the build cursor (lib/buildCursor.ts buildAt): VIEW's cursor, one STEP (useCyberspace
  * moveCursor); or, while the cards are up over MAIN (store/mainPlace.ts), the aim, one cell of MAIN's STEP. MAIN's aim
- * follows the cross as you look round; a step of it by hand holds it where it was put (aimHeld), so the next frame's
- * look does not take it back, until you look somewhere else (crossAt), line up something else, or the cards close.
- * Over MAIN a step goes only where the crosshair could aim: never into you, never into a solid block (setStepGuard).
+ * follows the cross as you look round. A step of it by hand sets where it stands from the cross, in your own frame (so
+ * many cells farther, to the right, up): the aim then follows the look at that offset, never snapping back to the cross
+ * (owner, 2026-12-09: "when i look around the shard should not immediately snap back to near me but should maintain
+ * its position relative to me and my look movement ... this allowed move to set a relative distance"). The offset lasts
+ * until the cards close. Over MAIN a step goes only where the crosshair could aim: never into you, never into a solid
+ * block (setStepGuard); a look that would put the offset aim there leaves it where it was.
  *
  * Light: the cyberspace store and pure helpers only, so the touch controls may import it.
  */
@@ -32,43 +35,52 @@ export function setStepGuard(fn: (at: Position) => boolean): void {
   allowed = fn
 }
 
-/** Whether MAIN's aim was stepped by hand: it no longer follows the cross, until the cross settles somewhere else. */
-let held = false
-/** The cell the cross was on when the hold began. */
-let heldFrom: Position | null = null
-/** Another cell the cross has stood on since (and from when), while held. */
-let settling: { at: Position; since: number } | null = null
+/** MAIN's aim from the cross, in steps along your own frame: farther (+) or nearer, right (+) or left, up (+) or down. */
+const offset = { away: 0, right: 0, up: 0 }
 
-/** How long the cross must rest on another cell before the aim follows it again, in ms. */
-export const CROSS_SETTLE_MS = 250
-
-const same = (a: Position, b: Position): boolean => a.x === b.x && a.y === b.y && a.z === b.z
-
-/** Whether MAIN's aim is held where a step put it. */
+/** Whether MAIN's aim stands off the cross, where steps put it. */
 export function aimHeld(): boolean {
-  return held
+  return offset.away !== 0 || offset.right !== 0 || offset.up !== 0
 }
 
-/** MAIN's aim follows the cross again: the cards came up, closed, or lined up something else (or AGAIN). */
+/** MAIN's aim on the cross again: the cards came up, or closed. */
 export function releaseAim(): void {
-  held = false
-  heldFrom = null
-  settling = null
+  offset.away = 0
+  offset.right = 0
+  offset.up = 0
+}
+
+/** The three pairs of arrows, each as the name its plus side goes by. */
+const PAIRS = [['away', 'toward', 'away'], ['right', 'left', 'right'], ['up', 'down', 'up']] as const
+
+/** Which of the six arrows `dir` is on these axes, as its pair and sign, or null. */
+function arrowOf(dir: AxisDirection, axes: ReturnType<typeof useCyberspace.getState>['screenAxes'] & object): { key: keyof typeof offset; sign: 1 | -1 } | null {
+  for (const [plus, minus, key] of PAIRS) {
+    const p = moveDirection(axes, plus)
+    if (p.axis === dir.axis && p.dir === dir.dir) return { key, sign: 1 }
+    const m = moveDirection(axes, minus)
+    if (m.axis === dir.axis && m.dir === dir.dir) return { key, sign: -1 }
+  }
+  return null
 }
 
 /**
- * The cross now points at `at` (scene/TerrainLayer.tsx followAim, each frame): whether the aim should follow it. Always
- * when not held. While held, once the cross has rested on a cell other than the one it was on when the hold began for
- * CROSS_SETTLE_MS: you looked somewhere else, so the hold ends and the aim follows the look again (review of #1149: one
- * press froze the aim for the whole session).
+ * Where MAIN's aim stands with the cross at `at` (scene/TerrainLayer.tsx followAim, each frame): the cross itself, or
+ * the cross with the offset steps put it at, along your frame as it is now. Null when that cell is one the crosshair
+ * would refuse (inside you, a solid block): the aim stays where it was.
  */
-export function crossAt(at: Position, now: number): boolean {
-  if (!held) return true
-  if (heldFrom === null || same(at, heldFrom)) { settling = null; return false }
-  if (settling === null || !same(settling.at, at)) { settling = { at: { ...at }, since: now }; return false }
-  if (now - settling.since < CROSS_SETTLE_MS) return false
-  releaseAim()
-  return true
+export function aimFrom(at: Position, s = useCyberspace.getState()): Position | null {
+  if (!aimHeld()) return at
+  const axes = s.screenAxes ?? s.axes()
+  const step = stepFor(moveStepOf(s))
+  const next = { ...at }
+  for (const [plus, , key] of PAIRS) {
+    const n = offset[key]
+    if (n === 0) continue
+    const d = moveDirection(axes, plus)
+    next[d.axis] = clampAxis(next[d.axis] + step * BigInt(n * d.dir))
+  }
+  return allowed(next) ? next : null
 }
 
 /**
@@ -93,7 +105,7 @@ export function canStepCursor(name: MoveName, s = useCyberspace.getState()): boo
 }
 
 /**
- * The build cursor one step along `dir`: MAIN's aim while the cards are up over MAIN (held there from now on), else
+ * The build cursor one step along `dir`: MAIN's aim while the cards are up over MAIN (that far off the cross from now on), else
  * the cursor (useCyberspace moveCursor, which knows VIEW's fly and STEP). A step MAIN's checks refuse moves nothing,
  * and says nothing: the arrow is dimmed (hud/DeployBar.tsx).
  */
@@ -103,7 +115,9 @@ export function stepBuildCursor(dir: AxisDirection): void {
   if (aim === null) { s.moveCursor(dir); return }
   const next = nextAim(aim, dir, moveStepOf(s))
   if (next === null) return
-  if (!held) { held = true; heldFrom = { ...aim }; settling = null }
+  // Counted in your own frame, so the look carries it round (aimFrom).
+  const arrow = arrowOf(dir, s.screenAxes ?? s.axes())
+  if (arrow) offset[arrow.key] += arrow.sign
   useCyberspace.setState({ placeAim: next })
 }
 

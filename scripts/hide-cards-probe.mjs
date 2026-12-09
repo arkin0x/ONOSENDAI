@@ -10,7 +10,7 @@
  *   2. VIEW only: each of the MOVE card's six moves pressed once, the ghost's move set beside NUDGE's pad's move for the
  *      same key (NUDGE pressed first where it still shows);
  *   3. the return button pressed (where it shows): whether the same cards and layout stay;
- *   4. CANCEL.
+ *   4. CANCEL: VIEW stays at the cursor, its hotbar up (owner, 2026-12-09); MAIN as it was.
  *
  * Nothing reaches a relay: every non-localhost request is refused, every socket is answered here, LOCAL is set before
  * load, and nothing is placed (CANCEL only).
@@ -159,6 +159,8 @@ for (const screen of SCREENS) {
       return {
         mode: pad.currentPadMode(),
         viewing: cs.viewing(),
+        viewHotbar: shown('.terrain-viewbar .terrain-hotbar'),
+        cursor: `${cs.cursor.x - cs.position.x},${cs.cursor.y - cs.position.y},${cs.cursor.z - cs.position.z}`,
         viewDock: !!document.querySelector('.terraindock--view'),
         oldPad: !!document.querySelector('.touchpad') && !document.querySelector('.touchpad--nudge'),
         lined: sh.pending ? sh.pending.type : null,
@@ -242,10 +244,12 @@ for (const screen of SCREENS) {
     }
     const cancel = page.locator('.deploybar__cancel')
     if (await cancel.count()) {
+      row.beforeCancel = (await state()).cursor
       await tap(cancel)
       await page.waitForTimeout(1500)
       const s4 = await state()
-      console.log(`[${tag}] 4 cancel`, JSON.stringify({ mode: s4.mode, lined: s4.lined, cards: s4.cards, scan: s4.scan, nudge: s4.nudge }))
+      console.log(`[${tag}] 4 cancel`, JSON.stringify({ mode: s4.mode, viewing: s4.viewing, viewHotbar: s4.viewHotbar, cursor: s4.cursor, cursorBefore: row.beforeCancel, lined: s4.lined, cards: s4.cards, scan: s4.scan, nudge: s4.nudge }))
+      await shot('4-cancel')
       row.afterCancel = s4
     }
     results.push(row)

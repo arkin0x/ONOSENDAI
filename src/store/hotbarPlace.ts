@@ -21,7 +21,9 @@
  * (store/placeSession.ts; padMode viewToBuild); after a placement the same
  * thing is lined up again with ×N (useShards `placedLast`): that is AGAIN,
  * the cards stay docked. DONE, CANCEL or Esc end it, and you are back in
- * MAIN, TERRAIN's own way back kept.
+ * VIEW where the cursor stands, its hotbar up, to place the next piece
+ * (owner, 2026-12-09; backFromPlacing); VIEW's button goes back to MAIN,
+ * TERRAIN's own way back kept.
  *
  * In that VIEW (store/viewToggle.ts) the hotbar stays; a block slot is
  * greyed with an amber slash; VIEW goes back to MAIN, where blocks place
@@ -49,6 +51,7 @@ import { heldDnaById, isDnaId } from '../lib/seeds/heldDna'
 import { heldInHand, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import type { Inventory } from '../lib/terrain/terrainDb'
 import type { Position } from '../lib/space'
+import type { Plane } from 'cyberspace-core'
 import { acrossSwap, beginMainPlacing, endMainPlacing, mainPlacing, pressPlaced } from './mainPlace'
 
 
@@ -131,7 +134,7 @@ export function startHeld(e: HeldEntry): string | null {
   }
 }
 
-/** Where to go back to once a placement from the hotbar ends: MAIN, with TERRAIN's own way back as it was. */
+/** Where to go back to once a placement from VIEW's hotbar ends: VIEW at the cursor, with TERRAIN's own way back as it was (backFromPlacing). */
 interface HotbarReturn {
   /** True while a BUILD session that PLACE from the hotbar began is on. */
   on: boolean
@@ -158,16 +161,30 @@ export function busy(): string | null {
   return null
 }
 
-/** Back to MAIN after a placement from the hotbar ended: TERRAIN again, its way back as it was. */
-export function backToMain(): void {
+/**
+ * Back to VIEW after a placement from VIEW's hotbar ended (DONE, CANCEL, Esc, SEED closed): the view where the build
+ * cursor stands, the cursor where it was, VIEW's hotbar up and its VIEW button still the way back to MAIN, with
+ * TERRAIN's way back as it was (owner, 2026-12-09: "when you exit hide overlay with DONE, your cursor should not move
+ * and it should not automatically go back to first person. this will make it easier to continue building with other
+ * pieces"). `where`: the cursor read while BUILD's view still stood, when BUILD ended first.
+ */
+export function backFromPlacing(where?: { at: Position; plane: Plane }): void {
   const r = useHotbarReturn.getState()
   if (!r.on) return
   // Something lined up again since (a copy stood down, then a new deploy): its cards are up, and DONE or CANCEL still comes home.
   if (useShards.getState().pending !== null) return
   useHotbarReturn.setState({ on: false, terrainFrom: null })
-  if (currentPadMode() === 'terrain') return
-  if (!enterTerrainMode()) return
-  if (r.terrainFrom && r.terrainFrom !== 'build') useTerrain.setState({ from: r.terrainFrom })
+  const cs = useCyberspace.getState()
+  const at = where?.at ?? { ...placedCursor(cs) }
+  const plane = where?.plane ?? buildPlane(cs)
+  if (useBuilder.getState().active) useBuilder.getState().exit()
+  queueMicrotask(() => {
+    const now = useCyberspace.getState()
+    // Something else took over meanwhile (a spectate, a hyperspace transit, BUILD or SCAN again): left to it.
+    if (now.spectate !== null || now.transit !== null || useBuilder.getState().active || currentPadMode() === 'scan') return
+    if (!now.viewing()) now.viewAt(at, plane, VIEW_FOCUS_LABEL)
+    if (useCyberspace.getState().viewing()) useViewToggle.setState({ fromMain: true, terrainFrom: r.terrainFrom })
+  })
 }
 
 /**
@@ -222,21 +239,20 @@ export function placeHeldFromView(say: (words: string) => void): boolean {
   const refused = startHeld(e)
   if (refused) {
     useShards.getState().cancelDeploy()
-    useBuilder.getState().exit()
-    backToMain()
+    backFromPlacing()
     say(refused)
   }
   return true
 }
 
-// A placement from the hotbar ends (DONE, CANCEL, Esc: nothing lined up any more, nothing hiding): back to MAIN. A
+// A placement from the hotbar ends (DONE, CANCEL, Esc: nothing lined up any more, nothing hiding): back to VIEW. A
 // placement that hid lines the same thing up again (placedLast), so `pending` stays and the cards stay docked: AGAIN.
 useShards.subscribe((s, prev) => {
   if (!useHotbarReturn.getState().on) return
   if (s.pending !== null || prev.pending === null || s.deployStatus === 'working') return
   // SEED's composer is up on its DNA: the deploy has not begun yet.
   if (useStash.getState().seed) return
-  queueMicrotask(backToMain)
+  queueMicrotask(() => backFromPlacing())
 })
 
 /** Whether the BUILD session on now began in a VIEW (its view kept: useBuilder `enter`), for the way out below. */
@@ -255,8 +271,11 @@ useBuilder.subscribe((b, prev) => {
   const fromView = buildFromView
   buildFromView = false
   if (useHotbarReturn.getState().on) {
+    // Read now, while BUILD's view still stands: VIEW comes back where the cursor is.
+    const cs = useCyberspace.getState()
+    const where = { at: { ...placedCursor(cs) }, plane: buildPlane(cs) }
     queueMicrotask(() => {
-      if (currentPadMode() === 'hop') backToMain()
+      if (currentPadMode() === 'hop') backFromPlacing(where)
       else useHotbarReturn.setState({ on: false, terrainFrom: null })
     })
     return
@@ -280,10 +299,10 @@ useStash.subscribe((s, prev) => {
   queueMicrotask(() => { if (useShards.getState().pending === null) endMainPlacing() })
 })
 
-// SEED's composer closed without planting (its ✕): nothing was lined up, so back to MAIN.
+// SEED's composer closed without planting (its ✕): nothing was lined up, so back to VIEW.
 useStash.subscribe((s, prev) => {
   if (!useHotbarReturn.getState().on || s.seed || !prev.seed) return
-  queueMicrotask(() => { if (useShards.getState().pending === null) { useBuilder.getState().exit(); backToMain() } })
+  queueMicrotask(() => { if (useShards.getState().pending === null) backFromPlacing() })
 })
 
 /** The slice of the cyberspace store the MOVE card reads: the build cursor (MAIN's aim while placing there) and you. */

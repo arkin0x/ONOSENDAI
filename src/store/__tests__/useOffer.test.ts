@@ -4,7 +4,17 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { nextActionFor, useOffer } from '../useOffer'
+
+;(globalThis as { window?: unknown }).window ??= globalThis
+
+import { nextAction, nextActionFor, offerNeed, offerViewFor, routeCeilings, useOffer } from '../useOffer'
+import { useCyberspace } from '../useCyberspace'
+import { useCalibration } from '../../lib/calibration'
+import { offloadFrom } from '../../lib/crossover'
+import { experienceRatio } from '../../lib/experience'
+import { cloudHopsSold } from '../../lib/hosaka'
+import { planSummary } from '../../lib/movePlan'
+import { OFFER_LEAD_BEYOND, offerLead } from '../../lib/offer'
 
 const at = (x: bigint): { x: bigint; y: bigint; z: bigint } => ({ x, y: 0n, z: 0n })
 const CAPS = { max_hop_height: 27, max_sidestep_height: 29 }
@@ -50,5 +60,66 @@ describe('the request', () => {
     useOffer.getState().dismiss('a:b:c:0')
     expect(useOffer.getState().requestedFor).toBeNull()
     expect(useOffer.getState().dismissedFor).toBe('a:b:c:0')
+  })
+})
+
+// The owner's phone, 2026-12-09: this machine hops to 2^18 and sidesteps to 2^24, HOSAKA hops to 2^30 and sidesteps to
+// 2^31, and the move crosses one h20 wall. Locally that is hop to the wall, sidestep, hop on (3 steps); under LOOT
+// (the default profile) HOSAKA takes over one above this machine's hop ceiling and hops it outright (1 step).
+const HIS_CAPS = { max_hop_height: 30, max_sidestep_height: 31, hop_proof_version: 2 }
+const HIS_FROM = at(1n << 18n)
+const HIS_TO = at((1n << 19n) + 5n)
+const lootFrom = (hop: number, sidestep: number, limits: typeof HIS_CAPS) =>
+  offloadFrom('loot', { hopCeiling: hop, sidestepCeiling: sidestep, cloudHop: cloudHopsSold(limits), provider: null, signerKind: 'local' })
+
+describe('the HOSAKA card plans the route the button named', () => {
+  it('counts the paid hop when OFFLOAD comes from the profile, and says this machine could walk it', () => {
+    const from = lootFrom(18, 24, HIS_CAPS)
+    expect(nextActionFor(HIS_FROM, HIS_TO, 0, 18, 24, HIS_CAPS, from)?.action).toBe('offload')
+    // Without the profile's take-over height (the card before the fix): the slow local walk, nothing for HOSAKA.
+    const before = offerViewFor(HIS_FROM, HIS_TO, 0, 18, 24, HIS_CAPS)
+    expect(before?.verdict).toMatchObject({ tier: 'cloud', tallestWall: 20, cloudSteps: 0, steps: 3 })
+    // With it, as the button: HOSAKA hops it, 1 of 1, which is what the invoice says after ESTIMATE.
+    const view = offerViewFor(HIS_FROM, HIS_TO, 0, 18, 24, HIS_CAPS, from)
+    expect(view?.verdict).toMatchObject({ tier: 'cloud', tallestWall: 20, cloudSteps: 1, steps: 1 })
+    const route = planSummary(HIS_FROM, HIS_TO, routeCeilings(18, 24, HIS_CAPS, from))
+    expect(view?.verdict).toMatchObject({ cloudSteps: route.cloudSteps, steps: route.steps })
+    // This machine can make it itself, only slower: the lead says so, with the local walk's length.
+    expect(view?.localFeasible).toBe(true)
+    expect(view?.localSteps).toBe(3)
+    const lead = offerLead(view!.localFeasible ? view!.localSteps : null, view!.localStepsCapped)
+    expect(lead).toBe('Your machine can make this move itself in 3 steps, walking to the wall and sidestepping across. HOSAKA can hop it directly in seconds to minutes. Paid via bitcoin lightning.')
+    expect(lead).not.toMatch(/capacity/)
+    expect(lead).not.toMatch(/\u2014/)
+  })
+
+  it('keeps the old lead when no local route exists', () => {
+    // An h26 wall: above this machine's h24 sidestep, so nothing local crosses it.
+    const view = offerViewFor(at(0n), at(1n << 25n), 0, 17, 24, HIS_CAPS, lootFrom(17, 24, HIS_CAPS))
+    expect(view?.localFeasible).toBe(false)
+    expect(view?.localSteps).toBeNull()
+    expect(view?.verdict.cloudSteps).toBeGreaterThan(0)
+    expect(offerLead(view!.localFeasible ? view!.localSteps : null, view!.localStepsCapped)).toBe(OFFER_LEAD_BEYOND)
+  })
+
+  it('reads the same from the stores as the store\'s own route does for the same ceilings', () => {
+    useCalibration.setState({ hopHeight: 18, sidestepHeight: 24 })
+    useCyberspace.setState({
+      position: HIS_FROM, cursor: HIS_TO, plane: 0, headPlane: 0, exploreIndex: null, spectate: null, focus: null, transit: null,
+      cloud: { ...useCyberspace.getState().cloud, limits: { ...HIS_CAPS, hop_min_msats: 0, deposit_min_msats: 0, deposit_max_msats: 0, invoice_ttl_seconds: 600 }, provider: null },
+      cloudPrefs: { ...useCyberspace.getState().cloudPrefs, mode: 'auto', profile: 'loot' },
+    })
+    expect(nextAction()?.action).toBe('offload')
+    const need = offerNeed()
+    expect(need?.verdict).toMatchObject({ cloudSteps: 1, steps: 1 })
+    // The commit's ceilings (useCyberspace cloudCeilings): the route the invoice counts.
+    const cal = useCalibration.getState()
+    const s = useCyberspace.getState()
+    const storeFrom = offloadFrom(s.cloudPrefs.profile, {
+      hopCeiling: Math.min(20, cal.hopHeight), sidestepCeiling: cal.sidestepHeight, cloudHop: cloudHopsSold(HIS_CAPS),
+      provider: null, signerKind: s.signerKind, cantorMsByHeight: cal.cantorMsByHeight, sha256PerSec: cal.sha256PerSec, experience: experienceRatio(),
+    })
+    const invoice = planSummary(HIS_FROM, HIS_TO, { hop: Math.min(20, cal.hopHeight), sidestep: cal.sidestepHeight, cloudHop: cloudHopsSold(HIS_CAPS), cloudSidestep: 31, offloadFrom: storeFrom })
+    expect(need?.verdict).toMatchObject({ cloudSteps: invoice.cloudSteps, steps: invoice.steps })
   })
 })

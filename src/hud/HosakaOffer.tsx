@@ -16,6 +16,7 @@ import { useEffect } from 'react'
 import { type CloudMode } from '../lib/cloud'
 import { useCyberspace } from '../store/useCyberspace'
 import { useOffer, useOfferView } from '../store/useOffer'
+import { offerLead } from '../lib/offer'
 import { CheckPaymentButton } from './InvoiceModal'
 import { PayTerms } from './ui/PayTerms'
 import { useEscape } from '../hooks/useEscape'
@@ -85,10 +86,8 @@ export function HosakaOffer({ hidden = false }: { hidden?: boolean }): JSX.Eleme
           {!paying && <ModalClose onClose={() => dismiss(cursorKey)} label="Not now" disabled={!settled} />}
         </div>
         <p className="offer__tagline">High-availability Offload Service for Advanced Kinematic Actions</p>
-        <p className="offer__lead">
-          Your machine does not have the capacity to calculate this action. HOSAKA can help.
-          Offload your work to HOSAKA's compute and get the result in seconds to minutes. Paid via bitcoin lightning.
-        </p>
+        {/* Says the machine cannot only when no local route exists (useOffer's localFeasible). */}
+        <p className="offer__lead">{offerLead(view.localFeasible ? view.localSteps : null, view.localStepsCapped)}</p>
         <dl className="offer__reach">
           <div><dt>This action</dt><dd>{`2^${verdict.tallestWall} calculations`}</dd></div>
           <div><dt>Your machine</dt><dd>{`up to 2^${machine} calculations`}</dd></div>

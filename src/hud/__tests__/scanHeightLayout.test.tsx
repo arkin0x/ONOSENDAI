@@ -79,6 +79,8 @@ import { HosakaPulse } from '../HosakaPulse'
 import { ViewHotbar } from '../../terrain/Hotbar'
 import { HUD_LINE_DECK, HUD_LINE_UNDER, planLine, readLine } from '../../terrain/HudLine'
 import { useTerrain } from '../../store/useTerrain'
+import { emptyInventory } from '../../lib/terrain/terrainDb'
+import { withHeld } from '../../lib/terrain/hotbarSlots'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useScan } from '../../store/useScan'
@@ -155,6 +157,8 @@ beforeAll(async () => {
   const s = useCyberspace.getState()
   useCyberspace.setState({ cursor: { ...s.cursor, x: s.cursor.x + 4n } })
   useNewcomer.setState({ record: { seen: [] } })
+  // Something VIEW places in the slot chosen, so PLACE HERE shows (it hides with nothing placeable in hand).
+  useTerrain.setState({ inventory: withHeld({ ...emptyInventory(), slot: 0 }, { kind: 'item', id: 'k', name: 'Key' }, 0) })
   viewMarkup = draw()
   useTerrain.setState({ message: 'TOOLS AND BLOCKS WORK IN FIRST PERSON' })
   viewLineMarkup = draw()

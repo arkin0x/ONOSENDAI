@@ -24,8 +24,8 @@
  * MAIN, TERRAIN's own way back kept.
  *
  * In that VIEW (store/viewToggle.ts) the hotbar stays; a block slot is
- * greyed with an amber slash, and choosing it, or PLACE HERE with a block in
- * hand, goes back to MAIN, where blocks place.
+ * greyed with an amber slash; VIEW goes back to MAIN, where blocks place
+ * (placeHeldFromView still takes a block or a tool back there when called).
  */
 
 import { create } from 'zustand'

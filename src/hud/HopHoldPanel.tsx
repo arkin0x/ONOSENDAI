@@ -105,7 +105,8 @@ export function HopHoldPanel(): JSX.Element | null {
         {paid
           ? <img className="hophold__mark" src={provider?.logo ?? '/hosaka-mark.png'} alt="" width={308} height={334} decoding="async" />
           : <Crosshair size={14} strokeWidth={2.25} aria-hidden />}
-        {done ? (paid ? 'HOSAKA OPENED' : 'HOP COMMITTED') : paid ? 'HOP HERE WITH HOSAKA' : 'HOP HERE'}
+        {/* A paid bar never shows done: the HOSAKA card takes its place at once (store/hopHold.ts fillHopHold). */}
+        {done ? 'HOP COMMITTED' : paid ? 'HOP HERE WITH HOSAKA' : 'HOP HERE'}
         {/* Into the other plane, free or paid, held and done alike: on the title's own row, right, so nothing moves. */}
         {crossing && <span className="hophold__into">{`INTO ${plane === 0 ? 'DATASPACE' : 'IDEASPACE'}`}</span>}
       </p>
@@ -120,7 +121,7 @@ export function HopHoldPanel(): JSX.Element | null {
         <span key={startedAt} className="hophold__fill" style={{ animationDuration: `${HOP_HOLD_MS}ms` }} />
       </div>
       <p className="hophold__line">
-        {done ? (paid ? 'SEE THE HOSAKA CARD' : 'PROVING') : paid ? <><CloudUpload size={12} strokeWidth={2.25} aria-hidden />A FULL BAR OPENS HOSAKA · NOTHING IS PAID YET</> : 'LET GO TO CANCEL'}
+        {done ? 'PROVING' : paid ? <><CloudUpload size={12} strokeWidth={2.25} aria-hidden />A FULL BAR OPENS HOSAKA · NOTHING IS PAID YET</> : 'LET GO TO CANCEL'}
       </p>
       {/* XOR BITS while held: the XOR of your avatar and the cursor per axis; its highest set bit is the wall, h. */}
       <div className="hophold__xor" aria-label="XOR bits">

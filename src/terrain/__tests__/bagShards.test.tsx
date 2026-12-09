@@ -95,9 +95,26 @@ describe('SHARDS', () => {
       expect(tileNames(m)).toEqual(['Lantern'])
       await type(m, 'zzz')
       expect(tiles(m)).toHaveLength(0)
-      expect(m.says('No shard by that name here.')).toBe(true)
+      expect(m.says('No shard or folder by that name here.')).toBe(true)
       await type(m, '')
       expect(tileNames(m)).toHaveLength(4)
+    } finally { await m.unmount() }
+  })
+
+  it('the search finds a folder by name: everything in it shows (owner, 2026-12-07: "temple" found nothing in temple-kit)', async () => {
+    useTerrain.setState({ sheet: true })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await m.press('SHARDS')
+      await type(m, 'ligh')
+      expect(tileNames(m).sort()).toEqual(['Lantern', 'Torch'])
+      // A folder inside a matching one: its shards show too.
+      useShardFolders.setState({ tree: { folders: { f1: { id: 'f1', name: 'temple-kit', parent: null, at: 1 }, f2: { id: 'f2', name: 'shell', parent: 'f1', at: 2 } }, assign: { torch: 'f2', lamp: 'f1' }, collapsed: {}, alias: {} } })
+      await type(m, 'temple')
+      expect(tileNames(m).sort()).toEqual(['Lantern', 'Torch'])
+      // The inner folder's name: only what is in it, never its parent's shards.
+      await type(m, 'shell')
+      expect(tileNames(m)).toEqual(['Torch'])
     } finally { await m.unmount() }
   })
 

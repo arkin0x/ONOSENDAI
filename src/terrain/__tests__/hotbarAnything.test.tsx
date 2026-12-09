@@ -346,7 +346,7 @@ describe('the MOVE card', () => {
 })
 
 describe('the hotbar in VIEW', () => {
-  it('a block slot is greyed with its slash in place; choosing it stays in VIEW, says nothing; PLACE HERE with it goes back to MAIN', async () => {
+  it('a block slot is greyed with its slash in place; choosing it stays in VIEW, says nothing; placeHeldFromView with it goes back to MAIN (PLACE HERE itself hides)', async () => {
     pad.mode = 'view'
     useViewToggle.setState({ fromMain: true, terrainFrom: null })
     useTerrain.setState({ message: null })
@@ -417,5 +417,28 @@ describe('the hotbar in VIEW', () => {
     await m.unmount()
     useCyberspace.setState({ viewing: realViewing })
     useViewToggle.setState({ fromMain: false, terrainFrom: null })
+  })
+})
+
+describe('the slot menu and the bag', () => {
+  it('opening the bag puts the menu away, and a MOVE waiting with it (review, 2026-12-09)', async () => {
+    useTerrain.setState({ sheet: false })
+    const m = await mount(createElement(HotbarSlots, { view: true }))
+    try {
+      useSlotMenu.setState({ open: 3, moving: null })
+      await settled()
+      useTerrain.setState({ sheet: true })
+      await settled()
+      expect(useSlotMenu.getState()).toMatchObject({ open: null, moving: null })
+      useTerrain.setState({ sheet: false })
+      useSlotMenu.setState({ open: null, moving: 2 })
+      await settled()
+      useTerrain.setState({ sheet: true })
+      await settled()
+      expect(useSlotMenu.getState()).toMatchObject({ open: null, moving: null })
+    } finally {
+      useTerrain.setState({ sheet: false })
+      await m.unmount()
+    }
   })
 })

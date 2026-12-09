@@ -11,8 +11,7 @@
  * The in-place hints, each once per npub, fading after first use, in the line over the hotbar (useTerrain's message
  * slot, so a hint never moves anything):
  *   - after the card, in MAIN: TAB · VIEW (keys), TAP VIEW TO LOOK AROUND (a finger); seen once VIEW opens;
- *   - the first time VIEW's cursor is off your avatar: HOLD ENTER · HOP (keys), HOLD HOP HERE TO HOP (a finger); seen
- *     once a hop is held;
+ *   - (no HOP hint: removed by the owner, 2026-12-09);
  *   - the old keys (H, B, T, Y) answer once already (store/viewToggle.ts oldKeyAnswer), the "past 16" line's job.
  * The words are drafts for the owner to edit.
  */
@@ -119,11 +118,8 @@ export function offerHints(): void {
   const seen = seenHints(pubkey)
   const mode = currentPadMode()
   const st = useTerrain.getState()
+  // No HOP hint in VIEW: the owner removed it (2026-12-09, "cartoony"); HOP HERE says what it does.
   if (mode === 'terrain' && !seen.includes('view') && st.message === null) st.say(hintWords('view'))
-  else if (mode === 'view' && !seen.includes('hop') && st.message === null) {
-    const off = cs.cursor.x !== cs.position.x || cs.cursor.y !== cs.position.y || cs.cursor.z !== cs.position.z
-    if (off) st.say(hintWords('hop'))
-  }
 }
 
 /**

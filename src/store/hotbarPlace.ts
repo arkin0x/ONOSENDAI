@@ -29,7 +29,6 @@
  */
 
 import { create } from 'zustand'
-import { AXIS_MAX } from 'cyberspace-core'
 import { useTerrain } from './useTerrain'
 import { TOUR_BUILDS_NOTHING, onTourStandDown, tourBuildsNothing } from './tourBuilds'
 import { useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
@@ -50,7 +49,6 @@ import { heldInHand, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import type { Inventory } from '../lib/terrain/terrainDb'
 import type { Position } from '../lib/space'
 import { acrossSwap, beginMainPlacing, endMainPlacing, mainPlacing, pressPlaced } from './mainPlace'
-import { canStepDir, stepBuildCursor } from './cursorStep'
 
 
 /** What a typed slot points at, resolved: its name, and whether it is still there to place. */

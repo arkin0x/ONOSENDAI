@@ -9,9 +9,9 @@
  * placement snaps, by 2^STEP (useCyberspace `buildStep`, read through
  * lib/buildCursor.ts moveStepOf and buildStepOf).
  *
- * At the zoom, STEP's + zooms out (review of #1149: NUDGE's + and −, the only
- * touch route to the zoom in VIEW, stand down while placing), so a bigger
- * cell is always one + away.
+ * At the zoom, STEP's + zooms out (review of #1149: NUDGE's + and − stand
+ * down while placing; the MOVE card's zoom is the other way, in VIEW), so a
+ * bigger cell is always one + away.
  *
  * STEP only ever moves the build cursor: it does nothing unless BUILD mode is
  * on and its free view can be driven, never at your head, where the cursor is

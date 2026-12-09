@@ -11,7 +11,7 @@
  * rides, so the placement never moves it: the aim is useCyberspace `placeAim`, which everything that reads the build
  * cursor reads first (lib/buildCursor.ts buildAt). While the cards are up it follows the cross as you look round
  * (scene/TerrainLayer.tsx followAim), except while it is being sent, or for a seed, whose height SEED measured for
- * the spot it was composed at, or once the MOVE card's six arrows (or NEAR and FAR) stepped it: it stays where they
+ * the spot it was composed at, or once the MOVE card's six arrows stepped it: it stays where they
  * put it until the cross settles on another cell, AGAIN or another thing is lined up, or the cards close
  * (store/cursorStep.ts). The arrows step it only where the cross could aim: never into you or a solid block.
  *
@@ -64,8 +64,8 @@ export function mainStepRefused(at: Position): string | null {
   return airProblem(cell, (c) => isSolid(s.world.blockCs(c[0], c[1], c[2])), bodyNow() as Parameters<typeof airProblem>[2])
 }
 
-// The MOVE card's arrows and NEAR / FAR step the aim only where the crosshair could put it (review of #1149: NEAR
-// stepped it into your own cell): a refused step leaves it where it was (store/cursorStep.ts).
+// The MOVE card's arrows step the aim only where the crosshair could put it (review of #1149: a step toward you
+// went into your own cell): a refused step leaves it where it was (store/cursorStep.ts).
 setStepGuard((at) => mainStepRefused(at) === null)
 
 /** Where a placement from MAIN lands now (lib/terrain/terrainCursor.ts mainCell), or the word why not. */

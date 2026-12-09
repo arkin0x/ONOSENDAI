@@ -582,7 +582,7 @@ export function TouchControls(): JSX.Element {
   const viewGone = placing && held
   // RECALL over the cards with the cursor on you has nothing to bring back: hidden in its place too (owner, 2026-12-07).
   const cursorOnYou = useCyberspace((s) => samePosition(s.cursor, s.position))
-  const recallAway = cardsUp && cursorOnYou && !computing && !stopping
+  const recallAway = cardsUp && cursorOnYou && resting && !computing && !stopping && !viewAway && !(regionActive && regionGrown)
   const viewOnButton = (
     <button
       key="mode-view"

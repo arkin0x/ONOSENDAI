@@ -118,8 +118,8 @@ afterAll(async () => { await browser?.close() })
 type Box = { name: string; l: number; t: number; r: number; b: number }
 type Measured = {
   scan: boolean; nudge: boolean; cards: Box | null; under: Box | null; recallIcon: string | null; first: string | null
-  moves: Array<Box & { inCard: boolean }>; near: boolean; far: boolean; away: boolean; spill: number[]; layout: Box[]
-  nearFar: Box[]; moveCard: Box | null; covers: Cover[]
+  moves: Array<Box & { inCard: boolean }>; zoom: Array<Box & { inCard: boolean }>; zoomShown: boolean; nearFar: boolean; viewShown: boolean
+  away: boolean; spill: number[]; layout: Box[]; moveCard: Box | null; covers: Cover[]
 }
 
 async function measure(scene: keyof typeof scenes, w: number, h: number, touch: boolean, shot: string | null): Promise<Measured> {
@@ -165,6 +165,7 @@ async function measure(scene: keyof typeof scenes, w: number, h: number, touch: 
       first: first?.getAttribute('aria-label') ?? null,
       moves,
       zoom,
+      zoomShown: shown(reach?.querySelector('.dmove__zoom') ?? null),
       nearFar: !!reach?.querySelector('.dmove__near, .dmove__far'),
       viewShown: shown(document.querySelector('.touchops__commit.is-view')),
       away: (reach?.textContent ?? '').includes('GIBSONS AWAY'),
@@ -256,6 +257,8 @@ describe.skipIf(!HAVE_CHROMIUM)('the placing cards in a real browser, in MAIN an
         }
         expect(overlaps([...m.moves, ...m.zoom])).toEqual([])
         if (scene === 'view') expect(m.viewShown, 'VIEW hidden over the cards').toBe(false)
+        // Over MAIN, which stays at 2^0, the zoom keeps its place, hidden (review: + there changed MAIN's scale).
+        expect(m.zoomShown, 'the zoom shown').toBe(scene === 'view')
         for (const s of m.spill) expect(s, 'nothing clipped under a card').toBeLessThanOrEqual(1)
         if (scene === 'view') expect(m.recallIcon ?? '', 'the return button wears the undo arrow').toContain('lucide-undo')
         // The MOVE card whole inside the cards.

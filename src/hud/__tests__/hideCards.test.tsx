@@ -80,7 +80,7 @@ import { aimHeld, stepCursor } from '../../store/cursorStep'
 import { endMainPlacing, followCross } from '../../store/mainPlace'
 import { usePortalDraft } from '../../store/portalDraft'
 import { useWorkshop } from '../../store/useWorkshop'
-import { cursorDistance } from '../../store/hotbarPlace'
+import { cursorDistance, useHotbarReturn } from '../../store/hotbarPlace'
 import { setFingerInput } from '../../hooks/useFingerInput'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import type { Position } from '../../lib/space'
@@ -270,6 +270,36 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
     expect(zoom().map((k) => !!k.props.disabled)).toEqual([true, true, false])
   })
 
+  it('the − key prints E only where E zooms: not while a placement from the hotbar is up, where E is HIDE', () => {
+    setFingerInput(false)
+    lineUp()
+    const hint = (): unknown => under(all(tree(() => DeployBar({ pad: true })), 'dmove__zoom')[0]).find((c) => has(c, 'dmove__keyhint'))?.props.children
+    expect(hint()).toBe('E')
+    useHotbarReturn.setState({ on: true })
+    try {
+      expect(hint()).toBeUndefined()
+    } finally {
+      useHotbarReturn.setState({ on: false, terrainFrom: null })
+    }
+  })
+
+  it('over MAIN, which stays at 2^0, the zoom stands hidden in its place and does nothing (review)', () => {
+    const you = { ...S().position }
+    useCyberspace.setState({ placeAim: { x: you.x + 3n, y: you.y, z: you.z }, cursor: { ...you } })
+    useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
+    S().adjustScale(-S().scaleExp)
+    try {
+      const els = tree(() => DeployBar({ pad: true }))
+      expect(has(find(els, 'dmove--zoom')!, 'dmove--away')).toBe(true)
+      const keys = all(els, 'dmove__zoom')
+      expect(keys.every((k) => k.props.disabled === true)).toBe(true)
+      for (const k of keys) tap(k)
+      expect(S().scaleExp).toBe(0)
+    } finally {
+      endMainPlacing()
+    }
+  })
+
   it('over MAIN they step the aim, never the walker, and the aim then stays where they put it until the cards close', () => {
     const you = { ...S().position }
     const aim = { x: you.x + 3n, y: you.y, z: you.z }
@@ -293,7 +323,7 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
   })
 })
 
-describe('STEP is the one size control while placing (review of #1149: NUDGE\'s + and − were the only touch route to the zoom)', () => {
+describe('STEP zooms out at the zoom while placing (review of #1149: NUDGE\'s + and − stand down under the cards)', () => {
   it('on a phone, STEP\'s + at the zoom zooms out, so a bigger step is one tap away; below the zoom it coarsens the step', () => {
     setFingerInput(true)
     useCyberspace.setState({ scaleExp: 3 })

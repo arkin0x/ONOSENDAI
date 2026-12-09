@@ -963,6 +963,11 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const moves = cursorMoveKeys((_letter, arrow) => arrow)
   // E zooms in VIEW, except while a placement from the hotbar is up, when it presses HIDE (usePlaceKey, above).
   const zoomInKey = !overMain && !fromHotbar
+  // Never over MAIN, which stays at 2^0 (the row is hidden there too).
+  const zoomBy = (d: 1 | -1 | 'reset') => (): void => {
+    const cs = useCyberspace.getState()
+    if (!mainPlacing(cs)) cs.adjustScale(d === 'reset' ? -cs.scaleExp : d)
+  }
   const moveKey = (k: CursorMoveKey): JSX.Element => (
     <button key={k.cell} type="button" className={`dcard__btn dmove__key dmove__key--${k.cell} chamfered`} data-cell={k.cell} {...bind(() => stepCursor(k.cell))} disabled={stuck.split(' ').includes(k.cell)} title={overMain ? k.title.replace(/ \(.*\)$/, '') : k.title} aria-label={k.title.replace(/ \(.*\)$/, '')}>
       {k.glyph}
@@ -979,14 +984,15 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
         <CardControls label="Move it">
           <span className="dmove dmove--top">{moves.slice(0, 3).map(moveKey)}</span>
           <span className="dmove dmove--low">{moves.slice(3).map(moveKey)}</span>
-          <span className="dmove dmove--zoom">
-            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--in chamfered" {...bind(() => useCyberspace.getState().adjustScale(-1))} disabled={scaleExp <= 0} title={zoomInKey ? 'Finer scale (E)' : 'Finer scale'} aria-label="Finer scale">
+          {/* Not over MAIN, which stays at 2^0 (store/useTerrain.ts enter): hidden in its place there. */}
+          <span className={`dmove dmove--zoom${overMain ? ' dmove--away' : ''}`} aria-hidden={overMain || undefined}>
+            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--in chamfered" {...bind(zoomBy(-1))} disabled={overMain || scaleExp <= 0} title={zoomInKey ? 'Finer scale (E)' : 'Finer scale'} aria-label="Finer scale">
               −{zoomInKey && <span className="dmove__keyhint" aria-hidden>E</span>}
             </button>
-            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--reset chamfered" {...bind(() => { const cs = useCyberspace.getState(); cs.adjustScale(-cs.scaleExp) })} disabled={scaleExp <= 0} title="Reset scale to 2^0" aria-label={`Scale 2^${scaleExp}. Reset to 2^0`}>
+            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--reset chamfered" {...bind(zoomBy('reset'))} disabled={overMain || scaleExp <= 0} title="Reset scale to 2^0" aria-label={`Scale 2^${scaleExp}. Reset to 2^0`}>
               2<sup>{scaleExp}</sup>
             </button>
-            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--out chamfered" {...bind(() => useCyberspace.getState().adjustScale(1))} disabled={scaleExp >= MAX_SCALE_EXP} title={overMain ? 'Coarser scale' : 'Coarser scale (Q)'} aria-label="Coarser scale">
+            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--out chamfered" {...bind(zoomBy(1))} disabled={overMain || scaleExp >= MAX_SCALE_EXP} title={overMain ? 'Coarser scale' : 'Coarser scale (Q)'} aria-label="Coarser scale">
               +{!overMain && <span className="dmove__keyhint" aria-hidden>Q</span>}
             </button>
           </span>

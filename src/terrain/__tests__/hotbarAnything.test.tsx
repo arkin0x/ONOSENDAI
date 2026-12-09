@@ -4,7 +4,7 @@
  * number key over a tile, a drag onto a slot, the long press's EMPTY SLOT and
  * MOVE, PLACE in MAIN leaving TERRAIN be, PLACE HERE in VIEW opening the
  * right deploy, the cards staying for AGAIN, VIEW's greyed block slots and its
- * keys stepping aside for the workshop, and the MOVE card's NEAR and FAR.
+ * keys stepping aside for the workshop, and the MOVE card's distance.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

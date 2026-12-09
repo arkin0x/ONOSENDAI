@@ -6131,7 +6131,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
    2026-12-07: "remove near and far, they are useless", "add zoom -, zoom reset (2^x), and zoom + under the 6 direction
    buttons"; hud/DeployBar.tsx): NUDGE's six arrows in NUDGE's own order and the zoom under them, one 3 by 3 pad in the
    house chamfer where the card's picture stands on the others, the card no taller than the others, so flipping to or
-   from it moves nothing. Its keys are 40px wide and up to 40px tall, the rows sharing the card's height.
+   from it moves nothing. Its keys are 40px wide and 36 to 40px tall, the rows sharing the card's height.
    - a phone's card: the pad down the left, standing on the card's foot; the name and the distance beside it;
    - a narrow card (the pager's column beside it, from 900px wide): the name across the top, the pad and the distance
      under it;
@@ -6152,7 +6152,8 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   align-content: end;
   display: grid;
   grid-template-columns: var(--dmove-w);
-  grid-template-rows: repeat(3, minmax(0, var(--dmove-key)));
+  /* 36px at the least: on a card just over the compact face's 124px the pad reaches into the card's top padding. */
+  grid-template-rows: repeat(3, minmax(36px, var(--dmove-key)));
   gap: var(--dmove-gap);
   height: auto;
   margin: 0;
@@ -6164,12 +6165,15 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .dmove__zoom { font-size: 18px; }
 .dmove__zoom--reset { font-size: 13px; letter-spacing: 0.02em; }
 .dmove__zoom--reset sup { font-size: 0.7em; line-height: 0; vertical-align: super; }
+.dmove--away { visibility: hidden; pointer-events: none; }
 /* The key under each arrow, as the pad prints it, with a mouse only (hud/DeployBar.tsx prints none over MAIN). */
 .dmove__keyhint { display: none; position: absolute; left: 0; right: 0; bottom: 2px; font-size: 9px; line-height: 9px; letter-spacing: 0.04em; text-align: center; color: #fff; opacity: 0.75; }
 @media (hover: hover) and (pointer: fine) {
   .dmove__keyhint { display: block; }
   .dmove__key:has(.dmove__keyhint) { padding-bottom: 10px; }
   .dmove__key:has(.dmove__keyhint) svg { width: 18px; height: 18px; }
+  /* The zoom's glyphs on one line, whichever of them prints a key. */
+  .dmove--zoom .dmove__key { padding-bottom: 10px; }
 }
 @container dmove (max-width: 259px) {
   .dcard.dcard--moves > .dcard__head { grid-column: 1 / -1; }

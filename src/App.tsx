@@ -65,7 +65,7 @@ import { useGuard } from './hooks/useCover'
 import { InventorySheet, TerrainView } from './terrain/TerrainView'
 import { ViewHotbar } from './terrain/Hotbar'
 import { SlotPulse } from './terrain/SlotPulse'
-import { useViewBag } from './terrain/TerrainDock'
+import { touchCapable, useViewBag } from './terrain/TerrainDock'
 import { useTerrain } from './store/useTerrain'
 import { useWorkshop } from './store/useWorkshop'
 import { useGame } from './store/useGame'
@@ -166,6 +166,9 @@ import { useFingerInput } from './hooks/useFingerInput'
 import { badNoticeUp, noHudApplies, useMenuReveal, useNoHudKeys } from './hud/noHud'
 import { withoutPeople } from './lib/targets'
 import { CHAT_COVERS_PAD, linkChatAndPad, tapScene, usePad } from './store/usePad'
+
+/** A desktop with a mouse and no touch screen (read once, as TerrainDock does): a click on the scene folds no controls. */
+const MOUSE_ONLY = !touchCapable()
 
 /** A stable empty list for a step that keeps no chips, so the selector never churns. */
 const EMPTY_KEEP: ReadonlyArray<'nearby' | 'chain'> = []
@@ -478,8 +481,9 @@ export default function App(): JSX.Element {
     // While the tutorial runs the controls stay out, so a stray tap never
     // folds them and COMMIT is always there to press (feedback item 5).
     if (useTutorial.getState().active && usePad.getState().open) return
-    // With the chat open over the controls, this folds the chat (usePad).
-    tapScene()
+    // With the chat open over the controls, this folds the chat (usePad). On a mouse desktop nothing else folds:
+    // the controls stay out (usePad tapScene mouseOnly; owner, 2026-12-07).
+    tapScene(MOUSE_ONLY)
   }, [viewMenuOpen])
   // Cyberspace TV has the screen to itself: the panels, chips, pad and
   // modals are about you, and the picture is not. A tap on the picture

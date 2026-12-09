@@ -96,6 +96,26 @@ describe('the chat and the controls take turns', () => {
     expect(usePad.getState().open).toBe(false)
   })
 
+  // Owner, 2026-12-07 (item 25): a click on the scene in VIEW on a mouse desktop folded the controls, leaving the old
+  // layout with no HOP HERE, no VIEW to go back and the star and route over CHAT.
+  it('on a mouse desktop a scene click never folds the controls', () => {
+    overlap = false
+    tapScene(true)
+    tapScene(true)
+    expect(usePad.getState().open).toBe(true)
+    useChat.getState().setOpen(true)
+    tapScene(true)
+    expect(useChat.getState().open).toBe(true)
+    expect(usePad.getState().open).toBe(true)
+  })
+
+  it('on a mouse desktop in a narrow window a scene click still folds a chat over the controls', () => {
+    useChat.getState().setOpen(true)
+    tapScene(true)
+    expect(useChat.getState().open).toBe(false)
+    expect(usePad.getState().open).toBe(true)
+  })
+
   it('the controls owe nothing to a chat that was folded by bringing them back', () => {
     useChat.getState().setOpen(true)
     usePad.getState().setOpen(true)

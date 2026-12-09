@@ -233,5 +233,8 @@ describe('Earth\'s hyperjump dots take a fingertip (owner, 2026-12-07: "Earth hy
     expect(hits(2000, 2, true, globe, [3, 0, -99.9])).toHaveLength(0)
     // The same spot on the near crust is seen.
     expect(hits(2000, 2, true, globe, [3, 0, 99.9])).toHaveLength(1)
+    // And a near-crust dot further out from the centre than the tap's ray (re-review: the ray's own point there lies
+    // inside the globe, the dot does not).
+    expect(hits(2000, 7, true, globe, [30, 0, 95.4])).toHaveLength(1)
   })
 })

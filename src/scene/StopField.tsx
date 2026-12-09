@@ -175,13 +175,17 @@ export function fingerPick(screenHeight: number, finger: () => boolean, globe: (
       raycaster.params.Points.threshold = prev
     }
     const earth = globe()
+    const at = geometry.getAttribute('position')
     for (const h of found) {
       if ((h.distanceToRay ?? 0) > Math.max(PICK_THRESHOLD, PICK_MIN_PX * perPx * h.distance)) continue
-      if (earth && hiddenBy(earth, o, h.point)) continue
+      // The dot itself, in the world (h.point is the ray's point nearest it, not the dot).
+      if (earth && h.index !== undefined && hiddenBy(earth, o, dotAt.fromBufferAttribute(at, h.index).applyMatrix4(this.matrixWorld))) continue
       hits.push(h)
     }
   }
 }
+
+const dotAt = new Vector3()
 
 /** Whether the line from the eye `o` to `p` passes inside the globe (a hair under its radius, so a dot on the near crust stays seen). */
 function hiddenBy(g: Globe, o: Vector3, p: Vector3): boolean {

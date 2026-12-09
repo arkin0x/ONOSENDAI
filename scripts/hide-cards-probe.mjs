@@ -201,6 +201,19 @@ for (const screen of SCREENS) {
     }
     const row = { tag, opened, cards: s1 }
 
+    // The GO/VIEW toggle over the cards, tapped as a finger taps it: across and back, the piece lined up each time.
+    if (process.env.TOGGLE) {
+      const tg = page.locator('.deploybar__over .terraindock__btn--view')
+      for (const step of ['t1', 't2']) {
+        if (!(await tg.count())) { console.log(`[${tag}] ${step} no toggle`); break }
+        await tap(tg)
+        await page.waitForTimeout(2500)
+        const st = await state()
+        console.log(`[${tag}] ${step} toggled`, JSON.stringify({ mode: st.mode, viewing: st.viewing, lined: st.lined, placing: !!(await page.locator('.deploybar--placing').count()), toggle: await tg.count(), viewHotbar: st.viewHotbar }))
+        await shot(`${step}-toggled`)
+      }
+    }
+
     // The six moves on the MOVE card, each against NUDGE's pad's move for the same key, from the same spot.
     if (s1.moves.length > 0) {
       const cmp = await page.evaluate(async () => {

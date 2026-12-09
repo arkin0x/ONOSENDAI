@@ -25,6 +25,7 @@
  * count or a gravity change renders only the part it changes, never the row.
  */
 
+import { useSyncExternalStore } from 'react'
 import { Backpack, Eye, Octagon, Star } from 'lucide-react'
 import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
@@ -113,9 +114,11 @@ export function useViewBag(): boolean {
   const viewing = useCyberspace((s) => s.viewing())
   const building = useBuilder((b) => b.active)
   const scanning = useScan((s) => s.active)
+  const layout = usePlacingLayout()
   // Placing from VIEW's hotbar, its cards up: the hotbar stays under them, as MAIN's does (owner, 2026-12-09: "can we
-  // show the hotbar in VIEW hide mode?"); another slot chosen swaps what is lined up (store/hotbarPlace.ts).
-  const placingFromBar = useHotbarReturn((r) => r.on) && building
+  // show the hotbar in VIEW hide mode?"); another slot chosen swaps what is lined up (store/hotbarPlace.ts). A touch
+  // screen's one placing layout only (hud/DeployBar.tsx deploybar--placing): a desktop keeps its keys and its row.
+  const placingFromBar = useHotbarReturn((r) => r.on) && building && layout
   return (fromMain && viewing && !building && !scanning) || placingFromBar
 }
 
@@ -177,6 +180,30 @@ export function touchCapable(): boolean {
   } catch { return false }
 }
 const TOUCH = touchCapable()
+
+/** A phone on its side, short: the old placing dock at the left, clear of the crosshair at the centre (styles.css). */
+const SHORT_SIDEWAYS = '(max-height: 522px) and (orientation: landscape)'
+
+function sidewaysNow(): boolean {
+  try { return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(SHORT_SIDEWAYS).matches } catch { return false }
+}
+
+function onSideways(change: () => void): () => void {
+  let mq: MediaQueryList | null = null
+  try { mq = typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(SHORT_SIDEWAYS) : null } catch { mq = null }
+  mq?.addEventListener?.('change', change)
+  return () => mq?.removeEventListener?.('change', change)
+}
+
+/**
+ * Whether the one placing layout applies (owner, 2026-12-09: GO and VIEW alike, the menu row gone, BAG and GO/VIEW over
+ * the cards, the hotbar under them; hud/DeployBar.tsx deploybar--placing): a touch screen, not a short one on its
+ * side, where the centred cards would cover the crosshair (review of the layout PR) and the old left dock stays.
+ */
+export function usePlacingLayout(): boolean {
+  const sideways = useSyncExternalStore(onSideways, sidewaysNow, () => false)
+  return TOUCH && !sideways
+}
 
 /** MAIN's bottom row (see the file's head). */
 export function TerrainDock(): JSX.Element {

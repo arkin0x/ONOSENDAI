@@ -1,15 +1,15 @@
 /**
  * placeToggle.ts - GO and VIEW while the placing cards are up (owner, 2026-12-09: "both GO and VIEW mode should look
  * the same ... put the GO/VIEW toggle button top right-aligned above the hide panel"). The toggle over the cards
- * (hud/DeployBar.tsx PlacingTop) takes what is lined up across:
+ * (hud/DeployBar.tsx PlacingTop) lines the piece in hand up again on the other side, the same way both ways, so either
+ * side is the one placing layout, with its hotbar and its toggle back (review of the layout PR: carrying MAIN's
+ * placement into VIEW, store/placeSession.ts, left the layout and had no way back):
  *
- *   - GO (MAIN) to VIEW: MAIN left with its cards up already carries what is lined up into VIEW
- *     (store/placeSession.ts); VIEW then looks where MAIN was aiming, so the piece stays where it was.
- *   - VIEW to GO: a placement begun from VIEW's hotbar is lined up again over MAIN at its crosshair, the same hotbar
- *     piece (the Builder under VIEW's cards cannot hand its session to MAIN, which has none): CANCEL, MAIN, PLACE.
- *     Anything else lined up in VIEW (the workshop's PLACE IT, MOVE or EDIT of a placed thing) keeps the toggle off.
+ *   - GO (MAIN) to VIEW: CANCEL over MAIN, VIEW, looking where MAIN aimed, then the hotbar's PLACE in VIEW.
+ *   - VIEW to GO: CANCEL in VIEW (its way home keeps VIEW), MAIN, then PLACE at the crosshair once TERRAIN stands.
  *
- * Never while it is being sent.
+ * What the cards were set to (a name, a setting, MOVE's offset) starts over on the other side. Only for the piece in
+ * hand on the hotbar, and never while it is being sent: anything else lined up keeps the toggle off.
  */
 
 import { useCyberspace } from './useCyberspace'
@@ -19,42 +19,61 @@ import { useBuilder } from './useBuilder'
 import { currentPadMode } from './padMode'
 import { pressView } from './viewToggle'
 import { mainPlacing } from './mainPlace'
-import { placeHeldFromMain, resolveHeld, useHotbarReturn } from './hotbarPlace'
+import { placeHeldFromMain, placeHeldFromView, resolveHeld, useHotbarReturn } from './hotbarPlace'
 import { heldInHand } from '../lib/terrain/hotbarSlots'
 
 /** Which way the toggle goes now: to VIEW (from MAIN's cards), to GO (from VIEW's hotbar cards), or nowhere. */
 export function placeToggleWay(): 'view' | 'go' | null {
   const sh = useShards.getState()
   if (sh.pending === null || sh.deployStatus === 'working') return null
-  if (mainPlacing()) return 'view'
-  if (!useHotbarReturn.getState().on || !useBuilder.getState().active) return null
   const e = heldInHand(useTerrain.getState().inventory)
-  return e && !resolveHeld(e).missing ? 'go' : null
+  if (!e || resolveHeld(e).missing) return null
+  if (mainPlacing()) return 'view'
+  return useHotbarReturn.getState().on && useBuilder.getState().active ? 'go' : null
 }
 
 /** Let what the press set off settle (mode switches finish on the next tasks). */
 const tick = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
-/** The toggle pressed: across to the other mode with the same thing lined up (see the file's head). */
+/** The next frame drawn, or a moment where none are (a test). */
+const frame = (): Promise<void> => new Promise((r) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => r()) : setTimeout(r, 16)))
+
+/** Until `ok`, a frame at a time, for `ms` at most: whether it came. */
+async function until(ok: () => boolean, ms: number): Promise<boolean> {
+  const end = Date.now() + ms
+  while (!ok()) {
+    if (Date.now() > end) return false
+    await frame()
+  }
+  return true
+}
+
+/** The toggle pressed: across to the other mode with the piece in hand lined up again (see the file's head). */
 export async function togglePlacing(): Promise<void> {
   const way = placeToggleWay()
   if (way === 'view') {
     const cs = useCyberspace.getState()
-    const aim = cs.placeAim
+    const aim = cs.placeAim ? { ...cs.placeAim } : null
     const plane = cs.plane
-    pressView()
-    // placeSession carries the placement into VIEW on the next microtask; then VIEW looks where MAIN aimed.
+    useShards.getState().cancelDeploy()
     await tick()
-    const now = useCyberspace.getState()
-    if (aim && now.viewing() && useShards.getState().pending !== null) now.aimView(aim, plane)
+    if (currentPadMode() !== 'terrain') return
+    pressView()
+    if (!(await until(() => useCyberspace.getState().viewing(), 1500))) return
+    if (aim) useCyberspace.getState().aimView(aim, plane)
+    await frame()
+    if (useCyberspace.getState().viewing() && useShards.getState().pending === null) placeHeldFromView((w) => useTerrain.getState().say(w))
     return
   }
   if (way === 'go') {
     useShards.getState().cancelDeploy()
-    // CANCEL's way home (store/hotbarPlace.ts backFromPlacing) settles into VIEW first; then MAIN, then PLACE there.
+    // CANCEL's way home (store/hotbarPlace.ts backFromPlacing) settles into VIEW first; then MAIN, then PLACE there
+    // once TERRAIN stands and its crosshair has looked (two frames), so the aim starts at the cross, not your head.
     await tick()
     if (currentPadMode() === 'view' || currentPadMode() === 'scan') pressView()
-    await tick(50)
+    if (!(await until(() => currentPadMode() === 'terrain' && useTerrain.getState().active, 3000))) return
+    await frame()
+    await frame()
     if (currentPadMode() === 'terrain' && useShards.getState().pending === null) placeHeldFromMain()
   }
 }

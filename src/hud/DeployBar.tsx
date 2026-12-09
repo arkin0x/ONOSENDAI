@@ -136,7 +136,7 @@ import '../store/placeSession'
 import { useBuilder } from '../store/useBuilder'
 import { mainPlacing } from '../store/mainPlace'
 import { placeToggleWay, togglePlacing } from '../store/placeToggle'
-import { DockBag, touchCapable } from '../terrain/TerrainDock'
+import { DockBag, usePlacingLayout } from '../terrain/TerrainDock'
 import { canStepCursor, stepCursor } from '../store/cursorStep'
 import type { MoveName } from '../lib/moves'
 import { cursorMoveKeys, type CursorMoveKey } from './cursorMoves'
@@ -190,9 +190,6 @@ export function deployBarClass(pad: boolean, main = false): string {
   return main ? 'deploybar deploybar--main' : pad ? 'deploybar deploybar--pad' : 'deploybar'
 }
 
-/** A screen fingers reach (terrain/TerrainDock.tsx touchCapable), read once. */
-const FINGERS = touchCapable()
-
 /**
  * Over the cards' top right while placing from MAIN or VIEW's hotbar on a touch screen (owner, 2026-12-09: "lets
  * eliminate the whole menu row altogether while placing. put the GO/VIEW toggle button top right-aligned above the hide
@@ -213,7 +210,9 @@ function PlacingTop({ inView }: { inView: boolean }): JSX.Element {
         aria-label={inView ? 'Back to GO' : 'View'}
         aria-pressed={inView}
         {...noCallout}
-        onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); void togglePlacing() }}
+        // On click, never pointerdown: the other side's cards come up under the finger, and the tap's click would land on
+        // what is there (review: VIEW's CANCEL, which ended the placement).
+        onClick={(e) => { e.stopPropagation(); e.currentTarget.blur(); void togglePlacing() }}
       >
         <Eye size={16} strokeWidth={2} aria-hidden />
         <span className="terraindock__word">VIEW</span>
@@ -833,8 +832,10 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // Up over MAIN (store/mainPlace.ts): PLACE's E presses the main button, and it says so.
   const overMain = useCyberspace(mainPlacing)
   const mainDock = useMainDock(overMain)
-  // One layout for placing in MAIN and in VIEW on a touch screen (PlacingTop; styles.css "One placing layout").
-  const placingLayout = FINGERS && (overMain || fromHotbar)
+  // One layout for placing in MAIN and in VIEW on a touch screen (PlacingTop; styles.css "One placing layout"), not on a
+  // short one on its side (terrain/TerrainDock.tsx usePlacingLayout).
+  const layoutFits = usePlacingLayout()
+  const placingLayout = layoutFits && (overMain || fromHotbar)
   // Lined up from the hotbar in VIEW (PLACE HERE, store/hotbarPlace.ts): the same flow as from MAIN (owner, 2026-12-05:
   // "as uniform and good-ux and intuitive as possible"), so E presses the main button there too and says so.
   const placeKey = overMain || fromHotbar

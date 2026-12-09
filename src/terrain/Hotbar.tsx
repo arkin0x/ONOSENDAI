@@ -31,7 +31,7 @@ import { useTerrain } from '../store/useTerrain'
 import { isCompiler, isQuarry } from '../lib/terrain/terrainDb'
 import { heldAt, isTool, slotEmpty } from '../lib/terrain/hotbarSlots'
 import { blockName } from '../lib/terrain/blocks'
-import { resolveHeld, placeHeldFromView } from '../store/hotbarPlace'
+import { resolveHeld, placeHeldFromView, useHotbarReturn } from '../store/hotbarPlace'
 import { useWorkshop } from '../store/useWorkshop'
 import { slotKey } from './terrainInput'
 import { Key } from './TerrainKey'
@@ -286,7 +286,8 @@ export function ViewHotbar(): JSX.Element | null {
       const i = slotKey(ev.code)
       if (i !== null) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!ev.repeat) tapSlot(i, true); return }
       // E places a typed slot at the cursor; with a block or nothing in hand it is left to VIEW's zoom, as before.
-      if (ev.code === 'KeyE' && heldAt(useTerrain.getState().inventory, useTerrain.getState().inventory.slot)) {
+      // With cards up, E is theirs (hud/DeployBar.tsx usePlaceKey presses HIDE).
+      if (ev.code === 'KeyE' && !useHotbarReturn.getState().on && heldAt(useTerrain.getState().inventory, useTerrain.getState().inventory.slot)) {
         ev.preventDefault(); ev.stopImmediatePropagation()
         if (!ev.repeat) placeHeldFromView(sayInView)
       }

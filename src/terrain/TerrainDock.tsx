@@ -32,6 +32,7 @@ import { useCyberspace } from '../store/useCyberspace'
 import { pressView, useViewToggle } from '../store/viewToggle'
 import { useBuilder } from '../store/useBuilder'
 import { useScan } from '../store/useScan'
+import { useHotbarReturn } from '../store/hotbarPlace'
 import { toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
 import { useHereSaved } from './savedHere'
 import { useRevealClass } from '../newcomer/useNewcomer'
@@ -112,7 +113,10 @@ export function useViewBag(): boolean {
   const viewing = useCyberspace((s) => s.viewing())
   const building = useBuilder((b) => b.active)
   const scanning = useScan((s) => s.active)
-  return fromMain && viewing && !building && !scanning
+  // Placing from VIEW's hotbar, its cards up: the hotbar stays under them, as MAIN's does (owner, 2026-12-09: "can we
+  // show the hotbar in VIEW hide mode?"); another slot chosen swaps what is lined up (store/hotbarPlace.ts).
+  const placingFromBar = useHotbarReturn((r) => r.on) && building
+  return (fromMain && viewing && !building && !scanning) || placingFromBar
 }
 
 /** Whether VIEW from MAIN says things on the one line (terrain/HudLine.tsx): with its hotbar, and in SCAN too, where the

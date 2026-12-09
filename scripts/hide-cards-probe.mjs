@@ -32,6 +32,8 @@ const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=sw
 const TOUCH = { hasTouch: true, isMobile: true, deviceScaleFactor: 2 }
 const SCREENS = [
   { name: '412x915-touch', viewport: { width: 412, height: 915 }, ...TOUCH },
+  // A foldable open (the owner's phone, 2026-12-09 shots: about 688 by 800).
+  { name: '688x800-touch', viewport: { width: 688, height: 800 }, ...TOUCH },
   { name: '360x800-touch', viewport: { width: 360, height: 800 }, ...TOUCH },
   { name: '390x844-touch', viewport: { width: 390, height: 844 }, ...TOUCH },
   { name: '844x390-touch', viewport: { width: 844, height: 390 }, ...TOUCH },
@@ -190,6 +192,13 @@ for (const screen of SCREENS) {
     const s1 = await state()
     console.log(`[${tag}] 1 cards (opened ${opened})`, JSON.stringify(s1))
     await shot('1-cards')
+    if (process.env.SIZES) {
+      const sizes = await page.evaluate(() => Object.fromEntries(['.deploybar', '.dcards', '.dcards__track', '.dcard.dcard--moves', '.dcard--moves > .dcard__controls', '.deploybar__actions'].map((q) => {
+        const el = document.querySelector(q); if (!el) return [q, null]
+        const r = el.getBoundingClientRect(); return [q, `${Math.round(r.width)}x${Math.round(r.height)}`]
+      })))
+      console.log(`[${tag}] sizes`, JSON.stringify(sizes))
+    }
     const row = { tag, opened, cards: s1 }
 
     // The six moves on the MOVE card, each against NUDGE's pad's move for the same key, from the same spot.

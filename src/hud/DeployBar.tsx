@@ -135,6 +135,8 @@ import { cursorDistance, distanceWords, useHotbarReturn } from '../store/hotbarP
 import '../store/placeSession'
 import { useBuilder } from '../store/useBuilder'
 import { mainPlacing } from '../store/mainPlace'
+import { placeToggleWay, togglePlacing } from '../store/placeToggle'
+import { DockBag, touchCapable } from '../terrain/TerrainDock'
 import { canStepCursor, stepCursor } from '../store/cursorStep'
 import type { MoveName } from '../lib/moves'
 import { cursorMoveKeys, type CursorMoveKey } from './cursorMoves'
@@ -186,6 +188,38 @@ export function clearOf(h: number, avoid: ReadonlySet<number>, ceiling: number):
  */
 export function deployBarClass(pad: boolean, main = false): string {
   return main ? 'deploybar deploybar--main' : pad ? 'deploybar deploybar--pad' : 'deploybar'
+}
+
+/** A screen fingers reach (terrain/TerrainDock.tsx touchCapable), read once. */
+const FINGERS = touchCapable()
+
+/**
+ * Over the cards' top right while placing from MAIN or VIEW's hotbar on a touch screen (owner, 2026-12-09: "lets
+ * eliminate the whole menu row altogether while placing. put the GO/VIEW toggle button top right-aligned above the hide
+ * panel ... the bag button [can] go left of the VIEW toggle button"): BAG, then VIEW, lit in VIEW, which takes what is
+ * lined up across (store/placeToggle.ts). The bottom row stands down meanwhile (styles.css "One placing layout").
+ */
+function PlacingTop({ inView }: { inView: boolean }): JSX.Element {
+  // Read on every render of the bar, which re-renders with what is lined up and how it is going.
+  const way = placeToggleWay()
+  return (
+    <div className="deploybar__over" role="toolbar" aria-label="Bag and view">
+      <DockBag />
+      <button
+        type="button"
+        className={`terraindock__btn terraindock__btn--view chamfered${inView ? ' is-on' : ''}`}
+        disabled={way === null}
+        title={way === 'view' ? 'View: the same piece, where you aimed (V)' : way === 'go' ? 'Back to GO: the same piece, at your crosshair (V)' : 'Place or cancel what is lined up first'}
+        aria-label={inView ? 'Back to GO' : 'View'}
+        aria-pressed={inView}
+        {...noCallout}
+        onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); void togglePlacing() }}
+      >
+        <Eye size={16} strokeWidth={2} aria-hidden />
+        <span className="terraindock__word">VIEW</span>
+      </button>
+    </div>
+  )
 }
 
 /**
@@ -799,6 +833,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // Up over MAIN (store/mainPlace.ts): PLACE's E presses the main button, and it says so.
   const overMain = useCyberspace(mainPlacing)
   const mainDock = useMainDock(overMain)
+  // One layout for placing in MAIN and in VIEW on a touch screen (PlacingTop; styles.css "One placing layout").
+  const placingLayout = FINGERS && (overMain || fromHotbar)
   // Lined up from the hotbar in VIEW (PLACE HERE, store/hotbarPlace.ts): the same flow as from MAIN (owner, 2026-12-05:
   // "as uniform and good-ux and intuitive as possible"), so E presses the main button there too and says so.
   const placeKey = overMain || fromHotbar
@@ -1216,7 +1252,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const cards = selecting && portalCards.length > 0 ? [...lead, portalCards[0]] : [...lead, ...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
 
   return (
-    <div ref={coverRef} className={`${deployBarClass(pad, overMain)} chamfered`} style={mainDock !== null ? ({ bottom: mainDock, '--main-dock': `${mainDock}px` } as CSSProperties) : undefined} role="dialog" aria-label={intoChest ? 'Aim shard for chest' : pending.type === 'shard' ? 'Place shard' : door ? 'Hide door' : `Hide ${pending.type}`}>
+    <>
+    <div ref={coverRef} className={`${deployBarClass(pad, overMain)}${placingLayout ? ' deploybar--placing' : ''} chamfered`} style={mainDock !== null && !placingLayout ? ({ bottom: mainDock, '--main-dock': `${mainDock}px` } as CSSProperties) : undefined} role="dialog" aria-label={intoChest ? 'Aim shard for chest' : pending.type === 'shard' ? 'Place shard' : door ? 'Hide door' : `Hide ${pending.type}`}>
       {/* The name and the icon on the first line, the buttons on the second
           (owner, 2026-11-29). The action is one short word at one width;
           what the hide is doing, and why it did not happen, is said in the
@@ -1261,6 +1298,9 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
       </div>
       <DeployCards cards={cards} locked={working} jump={jump} onHide={() => { pressMain(mainRef.current) }} keysOff={deckKeysOff} />
     </div>
+    {/* Outside the bar, which clips what overflows it: over its top right corner (styles.css "One placing layout"). */}
+    {placingLayout && <PlacingTop inView={!overMain} />}
+    </>
   )
 }
 

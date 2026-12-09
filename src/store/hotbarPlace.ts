@@ -282,7 +282,8 @@ useBuilder.subscribe((b, prev) => {
       // took over, so the way back runs here, whichever of this and the useShards subscriber above runs first.
       const mode = currentPadMode()
       if (mode === 'hop' || mode === 'view') backFromPlacing(where)
-      else useHotbarReturn.setState({ on: false, terrainFrom: null })
+      // Lined up again at once (another slot chosen under VIEW's cards, above): that session's way home stays.
+      else if (!useBuilder.getState().active) useHotbarReturn.setState({ on: false, terrainFrom: null })
     })
     return
   }
@@ -345,4 +346,16 @@ useTerrain.subscribe((s, prev) => {
     sh.cancelDeploy()
     if (heldInHand(s.inventory)) placeHeldFromMain()
   })
+})
+
+// The same under VIEW's cards from its hotbar, which stays up under them (terrain/TerrainDock.tsx useViewBag; owner,
+// 2026-12-09): what was lined up goes, and a typed thing now in hand is lined up at the same cursor. A block or nothing
+// in hand ends the placement, VIEW staying where it is (backFromPlacing). Never while it is being sent.
+useTerrain.subscribe((s, prev) => {
+  if (s.inventory === prev.inventory || !useHotbarReturn.getState().on || !useBuilder.getState().active || inHandKey(s.inventory) === inHandKey(prev.inventory)) return
+  const sh = useShards.getState()
+  if (sh.pending === null || sh.deployStatus === 'working') return
+  sh.cancelDeploy()
+  const e = heldInHand(s.inventory)
+  if (e && useCyberspace.getState().viewing()) placeHeldFromView((w) => useTerrain.getState().say(w))
 })

@@ -8147,18 +8147,19 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // From a boarding, or chained from the stop the last ride reached (§4.3):
     // either way the head is on the line, and `c` is its coordinate.
     const line = lineStateOf(parsedChain(events))
+    // Every leaf was seeded by the head the ride started from (§5.3). Signed
+    // under any other `previous` it would be a ride whose every leaf is wrong,
+    // so a head that moved while the proof ran (a fork adopted from another
+    // device, or a respawn there that also ended the boarding) refuses the ride
+    // instead of publishing it, and says so before the no-boarding return below.
+    if (ride.previousId !== prevEventId) {
+      throw new Error('Your chain moved while the ride was computing, and the proof is bound to where it started. Ride again from here.')
+    }
     if (!transit && !line) return
     // Never a zero-length ride (arkinox, 2026-10-07): the backstop behind
     // startRide, which refuses one before any work is done.
     const zero = zeroLengthRideRefusal(ride.fromHeight, ride.toHeight, line?.fromHeight != null)
     if (zero) throw new Error(zero)
-    // Every leaf was seeded by the head the ride started from (§5.3). Signed
-    // under any other `previous` it would be a ride whose every leaf is wrong,
-    // so a head that moved while the proof ran (a fork adopted from another
-    // device) refuses the ride instead of publishing it.
-    if (ride.previousId !== prevEventId) {
-      throw new Error('Your chain moved while the ride was computing, and the proof is bound to where it started. Ride again from here.')
-    }
     // Where the identity stands: the last recognized action's C, so a skipped
     // action between the boarding and the ride does not move `c` (spec §8.9).
     const prevCoordHex = chainHead(parsedChain(events))?.coordHex ?? transit?.enterCoordHex ?? line?.coordHex

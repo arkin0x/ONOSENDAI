@@ -43,6 +43,18 @@ export function setStepGuard(fn: (at: Position) => boolean): void {
  */
 const offset = { away: 0, right: 0, up: 0 }
 
+/** The farthest the offset goes, in steps: far past any reach, and a bound on aimFrom's pull back (review). */
+const MAX_OFFSET = 64
+
+/** The cross aimFrom last followed: a step starts from the aim shown there (review: a pulled-back aim ate presses). */
+let lastCross: Position | null = null
+
+/**
+ * Whether your frame turns as a right-handed one (away = up × right): read from each frame with a level heading, kept for
+ * a look straight down or up, where the heading is gone but the right still holds (review: no jump to screen axes).
+ */
+let handed = 1
+
 /** Whether MAIN's aim stands off the cross, where steps put it. */
 export function aimHeld(): boolean {
   return offset.away !== 0 || offset.right !== 0 || offset.up !== 0
@@ -53,6 +65,7 @@ export function releaseAim(): void {
   offset.away = 0
   offset.right = 0
   offset.up = 0
+  lastCross = null
 }
 
 type Vec = { x: number; y: number; z: number }
@@ -73,9 +86,14 @@ function levelFrame(s: ReturnType<typeof useCyberspace.getState>): { away: Vec; 
       const n = Math.hypot(w.x, w.y, w.z)
       return n > 1e-3 ? { x: w.x / n, y: w.y / n, z: w.z / n } : null
     }
-    const away = level(walkFacing.forward)
     const right = level(walkFacing.right)
-    if (away && right) return { away, right, up }
+    const crossed = right && { x: up.y * right.z - up.z * right.y, y: up.z * right.x - up.x * right.z, z: up.x * right.y - up.y * right.x }
+    const away = level(walkFacing.forward)
+    if (away && right && crossed) {
+      handed = crossed.x * away.x + crossed.y * away.y + crossed.z * away.z < 0 ? -1 : 1
+      return { away, right, up }
+    }
+    if (right && crossed) return { away: { x: handed * crossed.x, y: handed * crossed.y, z: handed * crossed.z }, right, up }
   }
   const axes = s.screenAxes ?? s.axes()
   return { away: unit(moveDirection(axes, 'away')), right: unit(moveDirection(axes, 'right')), up: unit(moveDirection(axes, 'up')) }
@@ -97,6 +115,7 @@ function offsetCell(at: Position, frame: { away: Vec; right: Vec; up: Vec }, k: 
  * solid block), the nearest cell back toward the cross that is not: never a spot you are not looking toward.
  */
 export function aimFrom(at: Position, s = useCyberspace.getState()): Position {
+  lastCross = at
   if (!aimHeld()) return at
   const frame = levelFrame(s)
   const step = stepFor(moveStepOf(s))
@@ -140,14 +159,19 @@ export function stepBuildCursor(dir: AxisDirection): void {
   if (aim === null) { s.moveCursor(dir); return }
   const next = nextAim(aim, dir, moveStepOf(s))
   if (next === null) return
-  // Counted in your level frame, so the look carries it round (aimFrom): the step, as that frame reads it now.
+  // Counted in your level frame, so the look carries it round (aimFrom): from the aim as shown (pulled back toward the
+  // cross or not), the step, as that frame reads it now.
   const frame = levelFrame(s)
+  const step = stepFor(moveStepOf(s))
   const d = { x: 0, y: 0, z: 0 }
-  d[dir.axis] = dir.dir
+  if (lastCross) for (const axis of ['x', 'y', 'z'] as const) d[axis] = Number((aim[axis] - lastCross[axis]) / step)
+  d[dir.axis] += dir.dir
   const dot = (v: Vec): number => d.x * v.x + d.y * v.y + d.z * v.z
-  offset.away += dot(frame.away)
-  offset.right += dot(frame.right)
-  offset.up += dot(frame.up)
+  const o = { away: dot(frame.away), right: dot(frame.right), up: dot(frame.up) }
+  const len = Math.hypot(o.away, o.right, o.up)
+  const k = len > MAX_OFFSET ? MAX_OFFSET / len : 1
+  if (lastCross) { offset.away = o.away * k; offset.right = o.right * k; offset.up = o.up * k }
+  else { offset.away += o.away * k; offset.right += o.right * k; offset.up += o.up * k }
   useCyberspace.setState({ placeAim: next })
 }
 

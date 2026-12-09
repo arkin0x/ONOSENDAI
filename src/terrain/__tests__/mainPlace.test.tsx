@@ -64,6 +64,7 @@ import { buildCursorOf } from '../../lib/buildCursor'
 import { placeHeldFromMain } from '../../store/hotbarPlace'
 import { followCross, mainPlacing } from '../../store/mainPlace'
 import { aimHeld, canStepCursor, canStepDir, stepBuildCursor } from '../../store/cursorStep'
+import { walkFacing } from '../../lib/walkEye'
 import { solid } from '../../lib/terrain/blocks'
 import type { Position } from '../../lib/space'
 import '../../store/placeSession'
@@ -487,6 +488,42 @@ describe('the MOVE card\'s arrows over MAIN (review of #1149)', () => {
     // The cards closing let it go.
     useShards.getState().cancelDeploy()
     expect(aimHeld()).toBe(false)
+  })
+
+  it('in WALK the offset turns with your heading, level, and a press after a pull back starts from the aim shown (review)', () => {
+    const was = { valid: walkFacing.valid, forward: { ...walkFacing.forward }, right: { ...walkFacing.right } }
+    try {
+      // Facing -z, right +x, up +y (gravity down y).
+      Object.assign(walkFacing, { valid: true, forward: { x: 0, y: 0, z: -1 }, right: { x: 1, y: 0, z: 0 } })
+      placeHeldFromMain()
+      followCross(at([4, 3, 4]))
+      stepBuildCursor({ axis: 'z', dir: -1 })
+      stepBuildCursor({ axis: 'z', dir: -1 })
+      expect(useCyberspace.getState().placeAim).toEqual(at([4, 3, 2]))
+      // A quarter turn to the right: facing +x. Two farther is now two along +x.
+      Object.assign(walkFacing, { forward: { x: 1, y: 0, z: 0 }, right: { x: 0, y: 0, z: 1 } })
+      followCross(at([4, 3, 4]))
+      expect(useCyberspace.getState().placeAim).toEqual(at([6, 3, 4]))
+      // Looking down (pitched): still level, never into the floor.
+      Object.assign(walkFacing, { forward: { x: 0.6, y: -0.8, z: 0 } })
+      followCross(at([4, 3, 4]))
+      expect(useCyberspace.getState().placeAim).toEqual(at([6, 3, 4]))
+      // Straight down: the heading is gone but the right holds, so no jump.
+      Object.assign(walkFacing, { forward: { x: 0, y: -1, z: 0 } })
+      followCross(at([4, 3, 4]))
+      expect(useCyberspace.getState().placeAim).toEqual(at([6, 3, 4]))
+      // A block pulls the aim back to 5; one more farther goes on from there, to 6, not to a hidden 3 still in the block.
+      Object.assign(walkFacing, { forward: { x: 1, y: 0, z: 0 } })
+      blocks.add('6,3,4')
+      followCross(at([4, 3, 4]))
+      expect(useCyberspace.getState().placeAim).toEqual(at([5, 3, 4]))
+      blocks.delete('6,3,4')
+      stepBuildCursor({ axis: 'x', dir: 1 })
+      followCross(at([4, 3, 4]))
+      expect(useCyberspace.getState().placeAim).toEqual(at([6, 3, 4]))
+    } finally {
+      Object.assign(walkFacing, was)
+    }
   })
 
   it('AGAIN keeps the offset: the next copy goes the same distance off the cross', async () => {

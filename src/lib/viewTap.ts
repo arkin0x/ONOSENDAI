@@ -237,7 +237,11 @@ export class ViewTapGesture {
   up(id: number, x: number, y: number, now: number, cancel = false): ViewTapEnd {
     if (id !== this.id) return null
     this.tick(now)
-    const was = this.phase
+    // Held long enough by the events' own times: the frames tick on the page's clock, which a stall leaves behind the
+    // lift, so a quick tap could read as an aim and its click be dropped (owner, 2026-12-07: a star tapped only moved
+    // the cursor). An aim the frames saw on a quick press is a tap.
+    const held = now - this.t0 >= AIM_HOLD_MS
+    const was = this.phase === 'aim' && !held ? 'press' : this.phase
     this.phase = 'idle'
     this.id = -1
     if (cancel) return null

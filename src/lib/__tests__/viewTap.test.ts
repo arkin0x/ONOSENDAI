@@ -140,6 +140,16 @@ describe('a tap, a drag and an aim', () => {
     expect(g.up(1, 100, 200, AIM_HOLD_MS + 200)).toBeNull()
   })
 
+  it('a quick tap a late frame took for an aim is still a tap, by the lift\'s own time (owner, 2026-12-07: a star tapped only moved the cursor)', () => {
+    const g = new ViewTapGesture()
+    g.down(1, 100, 100, 0)
+    // The page stalled: the first frame after the press runs well past the hold...
+    g.tick(AIM_HOLD_MS + 50)
+    expect(g.aiming).toBe(true)
+    // ...but the lift was stamped 100ms after the press.
+    expect(g.up(1, 100, 100, 100)).toBe('tap')
+  })
+
   it('held still, it aims: then a slide moves the ghost, and the lift places', () => {
     const g = new ViewTapGesture()
     g.down(1, 100, 100, 0)

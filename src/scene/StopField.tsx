@@ -44,7 +44,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
-import { BufferGeometry, Color, Float32BufferAttribute, Vector3, type Mesh, type PerspectiveCamera } from 'three'
+import { BufferGeometry, Color, Float32BufferAttribute, Points, Vector3, type Intersection, type Mesh, type PerspectiveCamera, type Raycaster } from 'three'
 import { GRID_RADIUS, OCCUPANCY_SCALE_MAX, cellCentre, cellDelta, originShift, pointCentre, type Position, type ViewAxes } from '../lib/space'
 import { ACCENT, SIDESTEP } from '../lib/palette'
 import { heightAt, kindIsPort, stopAt, xyzAt } from '../lib/hyperspace/compactIndex'
@@ -131,6 +131,45 @@ const MAX_LANDFALL_POINTS = 5_000
  * "I clicked that dot" without making neighbours ambiguous.
  */
 const PICK_THRESHOLD = 0.35
+
+/**
+ * The least a dot takes a tap within, on screen, CSS pixels: a fingertip (owner, 2026-12-07: "Earth hyperjump anchors
+ * can't be tapped"; PICK_THRESHOLD alone was about 5px across at VIEW's distance from Earth, so most taps fell through
+ * to the globe or the cursor). Within this a dot nearest the ray still wins (StopField `pick`), so a neighbour is not
+ * taken for it.
+ */
+export const PICK_MIN_PX = 14
+
+/**
+ * The dots' own raycast: Points' within PICK_THRESHOLD of the ray, or within PICK_MIN_PX on screen at the dot's depth,
+ * whichever is wider. `screenHeight` is the canvas's CSS height; an orthographic camera keeps the plain threshold.
+ */
+export function fingerPick(screenHeight: number): (this: Points, raycaster: Raycaster, hits: Intersection[]) => void {
+  return function raycast(this: Points, raycaster: Raycaster, hits: Intersection[]): void {
+    const cam = raycaster.camera as PerspectiveCamera | undefined
+    if (!cam || !(cam as { isPerspectiveCamera?: boolean }).isPerspectiveCamera || !(screenHeight > 0)) {
+      Points.prototype.raycast.call(this, raycaster, hits)
+      return
+    }
+    // Render units per CSS pixel at distance 1.
+    const perPx = (2 * Math.tan((cam.fov * Math.PI) / 360)) / screenHeight
+    const geometry = this.geometry
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere()
+    const sphere = geometry.boundingSphere!
+    const far = raycaster.ray.origin.distanceTo(this.localToWorld(sphere.center.clone())) + sphere.radius
+    const prev = raycaster.params.Points.threshold
+    const found: Intersection[] = []
+    raycaster.params.Points.threshold = Math.max(PICK_THRESHOLD, PICK_MIN_PX * perPx * far)
+    try {
+      Points.prototype.raycast.call(this, raycaster, found)
+    } finally {
+      raycaster.params.Points.threshold = prev
+    }
+    for (const h of found) {
+      if ((h.distanceToRay ?? 0) <= Math.max(PICK_THRESHOLD, PICK_MIN_PX * perPx * h.distance)) hits.push(h)
+    }
+  }
+}
 
 /**
  * Main-thread budget per build slice, in milliseconds. The scan chips away
@@ -676,6 +715,8 @@ export function StopField({ axes }: Props): JSX.Element | null {
   // component's lifetime and restored on unmount, because the raycaster is
   // shared by everything clickable in the Canvas.
   const raycaster = useThree((s) => s.raycaster)
+  const screenHeight = useThree((s) => s.size.height)
+  const dotRaycast = useMemo(() => fingerPick(screenHeight), [screenHeight])
   useEffect(() => {
     const prev = raycaster.params.Points.threshold
     raycaster.params.Points.threshold = PICK_THRESHOLD
@@ -780,7 +821,7 @@ export function StopField({ axes }: Props): JSX.Element | null {
   return (
     <>
     <group position={rebase}>
-      <points geometry={built.geometry} onClick={pick} frustumCulled={false}>
+      <points geometry={built.geometry} onClick={pick} raycast={dotRaycast} frustumCulled={false}>
         {/*
           Ports: pixel-sized like the terrain dust (sizeAttenuation off), so
           the cloud reads at every zoom instead of vanishing with distance.
@@ -849,7 +890,7 @@ export function StopField({ axes }: Props): JSX.Element | null {
     {portNear && portNearAt && (
       <>
         {portNearDot && (
-          <points geometry={portNearDot} onClick={pickNearest} frustumCulled={false}>
+          <points geometry={portNearDot} onClick={pickNearest} raycast={dotRaycast} frustumCulled={false}>
             <pointsMaterial color={PORT_COLOR} size={3 * dpr} sizeAttenuation={false} transparent opacity={0.95} depthWrite={false} toneMapped={false} fog={false} />
           </points>
         )}

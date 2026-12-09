@@ -8,8 +8,9 @@
  * shardOcclusion.test.tsx builds it) and a real camera; no renderer.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Object3D, PerspectiveCamera, Vector3, type Intersection, type Ray, type Raycaster } from 'three'
-import { aimViewTap } from '../ViewTapLayer'
+import { BufferGeometry, Float32BufferAttribute, Object3D, PerspectiveCamera, Points, Raycaster as ThreeRaycaster, Vector2, Vector3, type Intersection, type Ray, type Raycaster } from 'three'
+import { PICK_MIN_PX, fingerPick } from '../StopField'
+import { aimViewTap, opensUnder } from '../ViewTapLayer'
 import { useCyberspace } from '../../store/useCyberspace'
 import { setTerrainSession, type TerrainSession } from '../../store/useTerrain'
 import { commitAnchor, commitScale } from '../../lib/renderFrame'
@@ -177,9 +178,52 @@ describe('a finger on a shard', () => {
     expect(off(behind.position)).toEqual([0, 0, 0])
   })
 
-  it('a tap target that is no shard (no cell of its own) leaves the plane to it', () => {
+  it('a tap target that opens something (a star, a coin, a message: no cell of its own) has the finger: no cell, no ghost (owner, 2026-12-07: stars could not be tapped)', () => {
     const t = shardTarget(5, shardAt)
     t.userData.aimAt = undefined
-    expect(aimViewTap(camera([0, 0, 12]), canvas, SIZE / 2 + 150, SIZE / 2 - 80, [t])!.plane).toBe(2)
+    const cam = camera([0, 0, 12])
+    expect(aimViewTap(cam, canvas, SIZE / 2 + 150, SIZE / 2 - 80, [t])).toBeNull()
+    expect(opensUnder(cam, canvas, SIZE / 2 + 150, SIZE / 2 - 80, [t])).toBe(true)
+    // A shard is no such target, and nothing under the finger is none either.
+    expect(opensUnder(cam, canvas, SIZE / 2, SIZE / 2, [shardTarget(5, shardAt)])).toBe(false)
+    expect(opensUnder(cam, canvas, SIZE / 2, SIZE / 2, [])).toBe(false)
+  })
+
+  it('such a target behind a block leaves the finger to the block\'s face', () => {
+    setTerrainSession(session())
+    const side = axes.out.axis === 'z' ? axes.out.dir : 1
+    const cam = camera([0, 0, 10 * side], [0, 0, -5 * side])
+    const t = shardTarget(30, shardAt)
+    t.userData.aimAt = undefined
+    expect(off(aimViewTap(cam, canvas, SIZE / 2, SIZE / 2, [t])!.position)).toEqual([0, 0, 0])
+    const near = shardTarget(4, shardAt)
+    near.userData.aimAt = undefined
+    expect(aimViewTap(cam, canvas, SIZE / 2, SIZE / 2, [near])).toBeNull()
+  })
+})
+
+describe('Earth\'s hyperjump dots take a fingertip (owner, 2026-12-07: "Earth hyperjump anchors can\'t be tapped")', () => {
+  /** One dot at the origin, seen from `away` along z, the tap `px` CSS pixels to its side on an 800px-high canvas. */
+  function hits(away: number, px: number): Intersection[] {
+    const geometry = new BufferGeometry()
+    geometry.setAttribute('position', new Float32BufferAttribute([0, 0, 0], 3))
+    const dots = new Points(geometry)
+    dots.updateMatrixWorld()
+    const cam = camera([0, 0, away])
+    const ray = new ThreeRaycaster()
+    ray.params.Points.threshold = 0.35
+    // The pixel's NDC: px to the right of the middle.
+    ray.setFromCamera(new Vector2((px / SIZE) * 2, 0), cam)
+    const out: Intersection[] = []
+    fingerPick(SIZE).call(dots, ray, out)
+    return out
+  }
+
+  it('within PICK_MIN_PX on screen at any distance, and never wider than that far off', () => {
+    // Far off (VIEW of Earth): 0.35 units is a few pixels; 10px still takes it, 20px does not.
+    expect(hits(2000, 10)).toHaveLength(1)
+    expect(hits(2000, PICK_MIN_PX + 6)).toHaveLength(0)
+    // Close by, the old 0.35 units is wider than a fingertip and stays.
+    expect(hits(2, 40)).toHaveLength(1)
   })
 })

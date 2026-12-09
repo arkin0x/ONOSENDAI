@@ -1357,7 +1357,16 @@ async function paceSends(listed: string[], kind: number): Promise<void> {
  * maxWait for an OK that never comes. Also forgets their auth, since a new
  * connection brings a new challenge.
  */
-export function dropRelays(relays: string[]): void {
+export function dropRelays(listed: string[], opts: { unlessBusySince?: number } = {}): void {
+  // `unlessBusySince`: a socket that has shown its reads moving since then is
+  // kept (busySince). A publish or a head check that timed out behind a long
+  // answer is not a dead socket, and dropping it threw away every read on it:
+  // they all began again, the next publish timed out behind them, and the
+  // socket was dropped every few seconds (the owner's desktop, 2026-12-09,
+  // after #1203: a new socket every 5 to 30 s while 43 moves were waiting).
+  const since = opts.unlessBusySince
+  const relays = since === undefined ? listed : listed.filter((url) => !busySince(url, since))
+  if (relays.length === 0) return
   try { getPool().close(relays) } catch { /* nothing open */ }
   for (const url of relays) {
     const key = normalizeURL(url)
@@ -1447,6 +1456,7 @@ async function publishOnce(listed: string[], event: NostrEvent, onAccept?: (url:
  */
 export async function publishMany(relays: string[], event: NostrEvent, onAccept?: (url: string) => void): Promise<PublishResult> {
   if (relays.length === 0) return { ok: false, reason: 'no relays configured' }
+  const started = Date.now()
   const first = await publishOnce(relays, event, onAccept)
   if (first.ok) return plain(first)
   // Only the others are asked again, over fresh sockets, as on v2, a relay
@@ -1462,7 +1472,11 @@ export async function publishMany(relays: string[], event: NostrEvent, onAccept?
   const kept = (url: string): boolean => refused(own(url)) || RATE_LIMITED.test(own(url))
   const again = relays.filter((url) => !signerHolds(url) && !kept(url))
   if (again.length === 0) return { ok: false, reason: first.reason, ...(relays.every(kept) ? { refused: true } : {}) }
-  dropRelays(again)
+  // A socket busy behind a long answer since the event was sent is kept, and
+  // the event sent again over it: the relay's late OK for the first send
+  // settles the second (nostr-tools waits on the event's id), so nothing is
+  // published twice and no read on it is lost.
+  dropRelays(again, { unlessBusySince: started })
   const second = await publishOnce(again, event, onAccept)
   if (second.ok) return plain(second)
   const ownAgain = (url: string): string => second.byRelay?.get(url) ?? (again.length === 1 ? second.reason : '')
@@ -2546,7 +2560,13 @@ export async function probeLiveness(): Promise<'alive' | 'dead' | 'skipped'> {
  */
 function heardSince(relays: string[], since: number): boolean {
   const open = relays.map((u) => normalizeURL(u)).filter((u) => framedSocket.get(u)?.readyState === 1)
-  return open.length > 0 && open.every((u) => (lastMoved.get(u) ?? -Infinity) >= since)
+  return open.length > 0 && open.every((u) => busySince(u, since))
+}
+
+/** Whether this relay's socket is open and has shown its reads moving (lastMoved) since `since`: busy behind a long answer, not dead. */
+function busySince(url: string, since: number): boolean {
+  const u = normalizeURL(url)
+  return framedSocket.get(u)?.readyState === 1 && (lastMoved.get(u) ?? -Infinity) >= since
 }
 
 /** Ask the relays in use for nothing; 'dead' (and the feeds reissued) when they neither say so within `ms` nor send anything at all. */

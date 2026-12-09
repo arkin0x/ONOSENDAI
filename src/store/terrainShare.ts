@@ -258,9 +258,16 @@ export interface ShareView {
   crew: string[]
   /** Builders whose layers you have read that list you: you build on theirs. */
   crewOf: string[]
+  /**
+   * The identity whose blocks wait on this device, LIVE, only because this
+   * device's builder key is not named on the relay yet (no move carrying its
+   * `builder` tag has landed); null otherwise. The CHAIN chip says so
+   * (hud/ChainExplorer.tsx unpublishedOf; owner item 24, 2026-12-07).
+   */
+  unnamed: string | null
 }
 
-export const useShare = create<ShareView>(() => ({ state: 'saved', words: 'Saved on this device.', crew: [], crewOf: [] }))
+export const useShare = create<ShareView>(() => ({ state: 'saved', words: 'Saved on this device.', crew: [], crewOf: [], unnamed: null }))
 
 // ---------------------------------------------------------------------------------------------------------------
 // Per chunk, kept on the device beside its layer (the terrain database's meta store).
@@ -453,7 +460,7 @@ function sessionFor(): Session | null {
       cacheLoads: new Map(), readAt: new Map(), fullAt: new Map(), visited: new Map(), cached: new Map(), verdicts: new Map(), stacked: new Set(), arrived: new Map(),
     }
     // Another identity (or plane): its own Crew, read from the device, never the one before's.
-    useShare.setState({ crew: [], crewOf: [] })
+    useShare.setState({ crew: [], crewOf: [], unnamed: null })
     void loadCrew(session)
   }
   return session
@@ -484,7 +491,7 @@ export function resetShare(): void {
   hinted.clear()
   lastRead = 0
   nextSendAt = 0
-  useShare.setState({ state: 'saved', words: 'Saved on this device.', crew: [], crewOf: [] })
+  useShare.setState({ state: 'saved', words: 'Saved on this device.', crew: [], crewOf: [], unnamed: null })
 }
 
 /** The chunk's h5 region key and lookup id (DECK-0009 §2.2), the same for both planes. */
@@ -1072,8 +1079,11 @@ function say(s: Session | null): void {
   } else {
     v = { state: 'sharing', words: 'Sharing your blocks.' }
   }
+  // Blocks changed here wait for the builder key's naming alone (not a retirement's republish: what was shared still counts until then).
+  // Only once this device's record is in hand with a key: before the database has answered, "not named" is not known yet.
+  const unnamed = live && !named && waitingTotal(s) > 0 && !!builderRecord(s.owner)?.current ? s.owner : null
   const was = useShare.getState()
-  if (was.state !== v.state || was.words !== v.words) useShare.setState(v)
+  if (was.state !== v.state || was.words !== v.words || was.unnamed !== unnamed) useShare.setState({ ...v, unnamed })
 }
 
 /** Why a chunk still waiting last held (Session.held), or null: the same words at every retry, never "Sharing" in between. */
@@ -1201,6 +1211,8 @@ export async function terrainClosed(): Promise<void> {
 export function fieldClosing(): void {
   if (session) closeSession(session)
   session = null
+  // What waits stays on the device for that field's next visit; the chip no longer speaks for it.
+  if (useShare.getState().unnamed !== null) useShare.setState({ unnamed: null })
 }
 
 /** LIVE again: what waited while LOCAL goes out. */

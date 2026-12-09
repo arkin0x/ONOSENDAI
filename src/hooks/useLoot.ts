@@ -343,7 +343,10 @@ function read(source: string, sector: string | null, done: () => void): void {
       }
       if (sector !== null) noteSectorRead(sector, near.trouble)
       // An idle whole read that was not answered leaves the list as it was: the rows in hand are fine, and it is tried again within the hour.
-      if (idle && newest && mark) { useLootStore.setState((s) => ({ items: standing(mergeLoot(s.items, found)) })); return }
+      if (idle && newest && mark) {
+        useLootStore.setState((s) => { const items = standing(mergeLoot(s.items, found)); writeCache(items); return { items } })
+        return
+      }
       // The newest bags' trouble, else your sector's: a backfill that began
       // before you were known to be where you are now did not ask about it,
       // so a refusal setLootSector heard meanwhile stands, and so does its retry.
@@ -367,6 +370,8 @@ function read(source: string, sector: string | null, done: () => void): void {
     },
     () => {
       if (useLootStore.getState().source !== source) return
+      // An idle whole read that failed is no one's trouble: the rows in hand are fine, and it is tried again within the hour.
+      if (idle && mark) return
       // A failed read leaves whatever is already known standing.
       useLootStore.setState((s) => ({ status: s.items.length > 0 ? 'ready' : 'error', trouble: 'unreachable' }))
       scheduleRetry(true)
@@ -459,6 +464,8 @@ function watchIdle(): void {
   if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
   const touched = (): void => { lastInput = Date.now() }
   for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart']) window.addEventListener(type, touched, { passive: true, capture: true })
+  // Back in sight counts as a touch: a tab hidden for hours does not start a whole read the moment it returns.
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') touched() })
   setInterval(lootIdleCheck, IDLE_CHECK_MS)
 }
 

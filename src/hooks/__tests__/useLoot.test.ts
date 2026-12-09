@@ -23,7 +23,8 @@ const heard: { signIn: Array<() => void>; resume: Array<() => void> } = { signIn
 vi.mock('../../lib/relay', () => ({
   // What a merged read gives for the same answers: a refusal is an empty list (how v2 read it).
   query: vi.fn(async () => { queryCalls++; return trouble ? [] : [...events] }),
-  queryChecked: vi.fn(async () => { queryCalls++; return trouble ? { events: [], trouble } : { events: [...events], trouble: null } }),
+  // Bag reads only: a read of what changed asks for bag deletions (kind 5) beside the bags.
+  queryChecked: vi.fn(async (f?: { kinds?: number[] }) => { if (!f?.kinds?.includes(5)) queryCalls++; return trouble ? { events: [], trouble } : { events: [...events], trouble: null } }),
   subscribe: vi.fn(() => { subscribeCalls++; return () => { closed++ } }),
   onCanonicalSignIn: vi.fn((fn: () => void) => { heard.signIn.push(fn); return () => {} }),
   onResume: vi.fn((fn: () => void) => { heard.resume.push(fn); return () => {} }),

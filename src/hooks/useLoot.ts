@@ -30,6 +30,21 @@
  * bag), and the panel shows the bags of your sector first. It is read again
  * whenever your sector changes, and with every backfill, so the same
  * trouble, retries and AUTH answer it as the newest bags.
+ *
+ * Only what changed (owner, 2026-12-09: bags "should also be stored locally
+ * in a durable indexeddb so we arent constantly fetching them"). Every bag
+ * in full was read again at every visit, and on a slow link again at every
+ * retry: 325 bags, 5.7 MB, each time, and an answer slow to come read as
+ * "Could not reach" and was asked again within seconds. Now every row is
+ * kept on the device, and once the canonical relay has answered a whole read
+ * for this relay set, a backfill asks only for the bags signed since that
+ * answer (a day before it, LOOT_SINCE_MARGIN_S, for stragglers) and the
+ * deletions of bags since then (NIP-09, `k` 33330), which take their rows
+ * down. A whole read again when the player is idle and the connection has
+ * nothing outstanding, at most hourly (LOOT_IDLE_FULL_EVERY_MS): a bag signed
+ * long ago and only now made live carries its old date, and only a whole read
+ * finds it (owner, 2026-12-09). Whole regardless once a day
+ * (LOOT_FULL_EVERY_MS), and when what changed fills a whole page.
  */
 
 import { useEffect } from 'react'
@@ -37,7 +52,7 @@ import { create } from 'zustand'
 import { xyzToSectorId } from 'cyberspace-core'
 import { HIDDEN_KIND } from '../lib/hidden'
 import { afterBackfill, mergeLoot, summarizeBag, type LootItem } from '../lib/loot'
-import { onCanonicalSignIn, onResume, queryChecked, subscribe, type ReadTrouble } from '../lib/relay'
+import { CYBERSPACE_RELAY, onCanonicalSignIn, onResume, queryChecked, subscribe, unansweredFor, type ReadTrouble } from '../lib/relay'
 import { useRelays } from '../store/useRelays'
 import { useShards } from '../store/useShards'
 import { useCyberspace } from '../store/useCyberspace'
@@ -92,8 +107,11 @@ interface LootState extends Loot {
 }
 
 const CACHE_KEY = 'onosendai:loot'
-/** How many rows are kept for the next visit. The panel shows a handful. */
-const CACHE_MAX = 120
+/**
+ * How many rows are kept for the next visit: every bag, so a visit asks only
+ * for what changed (a row is a summary, a few hundred bytes, never the bag).
+ */
+const CACHE_MAX = 5_000
 /** The device cache's record for the list. */
 export const LOOT_CACHE_KEY = 'loot'
 
@@ -135,6 +153,64 @@ export const useLootStore = create<LootState>(() => ({
 
 /** Set once a backfill has answered this visit. */
 let backfilled = false
+
+/** A whole read of every bag at most this often for a relay set; between them, only what changed. */
+export const LOOT_FULL_EVERY_MS = 24 * 60 * 60_000
+/** What changed is asked from a day before the last answer: stragglers (a bag signed on a clock behind, or published late) are not missed (owner, 2026-12-09). */
+export const LOOT_SINCE_MARGIN_S = 24 * 60 * 60
+/** A whole read while the player is idle, at most this often: an old bag made live late is found within the hour. */
+export const LOOT_IDLE_FULL_EVERY_MS = 60 * 60_000
+/** Idle: no pointer, key, wheel or touch for this long. */
+export const LOOT_IDLE_AFTER_MS = 2 * 60_000
+/** How often idleness is looked for. */
+const IDLE_CHECK_MS = 60_000
+/** The device cache's record of when each relay set was last answered. */
+export const LOOT_SYNC_KEY = 'lootSync'
+
+/**
+ * For one relay set: when the canonical relay last answered a read of it
+ * (seconds, the time the read was asked), and when it last answered a whole
+ * one (ms). Without one, the next backfill reads every bag.
+ */
+interface SyncMark { answeredAt: number; fullAt: number }
+let marks: Record<string, SyncMark> = {}
+
+function keptMarks(data: unknown): Record<string, SyncMark> {
+  if (!data || typeof data !== 'object') return {}
+  const out: Record<string, SyncMark> = {}
+  for (const [k, v] of Object.entries(data as Record<string, unknown>)) {
+    const m = v as Partial<SyncMark> | null
+    if (m && typeof m.answeredAt === 'number' && typeof m.fullAt === 'number') out[k] = { answeredAt: m.answeredAt, fullAt: m.fullAt }
+  }
+  return out
+}
+
+/** The marks kept on the device, read before the first backfill decides what to ask. Never rejects. */
+const marksRead: Promise<void> = readCached(LOOT_SYNC_KEY).then((data) => { marks = { ...keptMarks(data), ...marks } }, () => undefined)
+
+function setMark(source: string, mark: SyncMark | null): void {
+  if (mark) marks = { ...marks, [source]: mark }
+  else { const { [source]: _gone, ...rest } = marks; marks = rest }
+  writeCachedSoon(LOOT_SYNC_KEY, marks)
+}
+
+/** The bags `deletions` take down (NIP-09 by address, by their own author, signed at or after the bag): their keys. */
+export function deletedKeys(deletions: Parameters<typeof summarizeBag>[0][], items: LootItem[]): Set<string> {
+  const at = new Map<string, number>()
+  for (const d of deletions) {
+    if (d.kind !== 5) continue
+    for (const t of d.tags) {
+      if (t[0] !== 'a' || typeof t[1] !== 'string') continue
+      const [kind, author, lookupId] = t[1].split(':')
+      if (kind !== String(HIDDEN_KIND) || author !== d.pubkey || !lookupId) continue
+      const key = `${author}:${lookupId.toLowerCase()}`
+      at.set(key, Math.max(at.get(key) ?? -Infinity, d.created_at))
+    }
+  }
+  const gone = new Set<string>()
+  for (const it of items) { const when = at.get(it.key); if (when !== undefined && it.createdAt <= when) gone.add(it.key) }
+  return gone
+}
 
 /**
  * The list kept on the device, merged in once at start (mergeLoot: the newest
@@ -216,6 +292,9 @@ const summarize = (events: Parameters<typeof summarizeBag>[0][]): LootItem[] => 
  * sector's are added to them, and a read of them the canonical relay did not
  * answer is trouble too, asked again like any.
  */
+/** The next backfill reads every bag, whatever the mark says (an idle whole read). */
+let wholeNext = false
+
 function backfill(source: string): void {
   if (reading) { again = true; return }
   reading = true
@@ -223,12 +302,33 @@ function backfill(source: string): void {
     reading = false
     if (again) { again = false; backfill(useLootStore.getState().source) }
   }
+  // The sector as it is now: one learned while the marks are read is read by setLootSector, not twice.
   const sector = useLootStore.getState().sector
+  // The marks kept on the device first: read before them, every visit was a whole read again.
+  void marksRead.then(() => read(source, sector, done))
+}
+
+function read(source: string, sector: string | null, done: () => void): void {
   const none = Promise.resolve({ events: [], trouble: null })
-  Promise.all([queryChecked({ kinds: [HIDDEN_KIND], limit: LOOT_BACKFILL }), sector ? queryChecked(sectorFilter(sector)) : none]).then(
-    ([{ events, trouble: newest }, near]) => {
+  const mark = marks[source]
+  const askedAt = Math.floor(Date.now() / 1000)
+  // Only what changed since the last answer, once a whole read for this relay set is in and fresh.
+  const since = !wholeNext && mark && Date.now() - mark.fullAt < LOOT_FULL_EVERY_MS ? mark.answeredAt - LOOT_SINCE_MARGIN_S : undefined
+  wholeNext = false
+  const newestAsk = since === undefined ? queryChecked({ kinds: [HIDDEN_KIND], limit: LOOT_BACKFILL }) : queryChecked({ kinds: [HIDDEN_KIND], since, limit: LOOT_BACKFILL })
+  const deletionsAsk = since === undefined ? none : queryChecked({ kinds: [5], '#k': [String(HIDDEN_KIND)], since, limit: LOOT_BACKFILL })
+  Promise.all([newestAsk, sector ? queryChecked(sectorFilter(sector)) : none, deletionsAsk]).then(
+    ([{ events, trouble: newestTrouble }, near, deletions]) => {
       if (useLootStore.getState().source !== source) return
       const found = summarize(events)
+      // A read of what changed is answered only when its deletions were too: a bag taken down must not stay listed.
+      const newest = newestTrouble ?? deletions.trouble
+      if (!newest) {
+        if (since === undefined) setMark(source, { answeredAt: askedAt, fullAt: Date.now() })
+        // So much changed that the page is full: what is missing below it is not known, so the next read is whole.
+        else if (events.length >= LOOT_BACKFILL || deletions.events.length >= LOOT_BACKFILL) { setMark(source, { answeredAt: askedAt, fullAt: 0 }); again = true }
+        else setMark(source, { answeredAt: askedAt, fullAt: mark.fullAt })
+      }
       if (sector !== null) noteSectorRead(sector, near.trouble)
       // The newest bags' trouble, else your sector's: a backfill that began
       // before you were known to be where you are now did not ask about it,
@@ -240,7 +340,10 @@ function backfill(source: string): void {
         // them on its own), which an answer about the newest bags never drops.
         const here = sector !== null && sector === s.sector && !near.trouble ? summarize(near.events) : s.items.filter((it) => s.sector !== null && it.sector === s.sector)
         // Without the canonical relay's answer nothing is known to be gone: keep every row, add what came.
-        const items = standing(mergeLoot(newest ? mergeLoot(s.items, found) : afterBackfill(s.items, found, LOOT_BACKFILL), here))
+        // A read of what changed adds it, and takes down what its deletions name; only a whole read drops what it did not bring.
+        const merged = mergeLoot(newest || since !== undefined ? mergeLoot(s.items, found) : afterBackfill(s.items, found, LOOT_BACKFILL), here)
+        const gone = deletedKeys(deletions.events, merged)
+        const items = standing(gone.size > 0 ? merged.filter((it) => !gone.has(it.key)) : merged)
         writeCache(items)
         // Only the canonical relay's answer says what is gone; a refused read keeps every row, kept ones included.
         if (!newest) backfilled = true
@@ -326,6 +429,35 @@ function watchForAnswers(): void {
   watching = true
   onCanonicalSignIn(askAgainIfRefused)
   onResume(askAgainIfRefused)
+  watchIdle()
+}
+
+/** When the player last touched anything (ms). */
+let lastInput = Date.now()
+
+/**
+ * A whole read of every bag when the player is idle (LOOT_IDLE_AFTER_MS) and
+ * the canonical socket owes nothing (unansweredFor), at most every
+ * LOOT_IDLE_FULL_EVERY_MS: the read that finds an old bag made live late,
+ * kept out of the way of anything the player is doing.
+ */
+function watchIdle(): void {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
+  const touched = (): void => { lastInput = Date.now() }
+  for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart']) window.addEventListener(type, touched, { passive: true, capture: true })
+  setInterval(lootIdleCheck, IDLE_CHECK_MS)
+}
+
+/** One look for idleness (every IDLE_CHECK_MS): a whole read when it has been an hour, the player is idle and the socket owes nothing. Exported for tests. */
+export function lootIdleCheck(): void {
+  const { source, trouble } = useLootStore.getState()
+  const mark = source ? marks[source] : undefined
+  if (!mark || trouble || reading) return
+  const now = Date.now()
+  if (now - mark.fullAt < LOOT_IDLE_FULL_EVERY_MS || now - lastInput < LOOT_IDLE_AFTER_MS) return
+  if (unansweredFor(CYBERSPACE_RELAY) > 0) return
+  wholeNext = true
+  backfill(source)
 }
 
 export function useLoot(): Loot {

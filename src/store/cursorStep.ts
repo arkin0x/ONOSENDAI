@@ -50,10 +50,11 @@ const MAX_OFFSET = 64
 let lastCross: Position | null = null
 
 /**
- * Whether your frame turns as a right-handed one (away = up × right): read from each frame with a level heading, kept for
- * a look straight down or up, where the heading is gone but the right still holds (review: no jump to screen axes).
+ * The sign that makes up × right your level heading: read from each frame with a level heading, kept for a look straight
+ * down or up, where the heading is gone but the right still holds (review: no jump to screen axes). Cyberspace's axes
+ * are left-handed as WALK reads them (facing +z, right +x, up +y), so -1 before any frame is read.
  */
-let handed = 1
+let handed = -1
 
 /** Whether MAIN's aim stands off the cross, where steps put it. */
 export function aimHeld(): boolean {
@@ -168,10 +169,13 @@ export function stepBuildCursor(dir: AxisDirection): void {
   d[dir.axis] += dir.dir
   const dot = (v: Vec): number => d.x * v.x + d.y * v.y + d.z * v.z
   const o = { away: dot(frame.away), right: dot(frame.right), up: dot(frame.up) }
+  if (!lastCross) { o.away += offset.away; o.right += offset.right; o.up += offset.up }
   const len = Math.hypot(o.away, o.right, o.up)
+  // The whole offset capped, whichever way it was counted.
   const k = len > MAX_OFFSET ? MAX_OFFSET / len : 1
-  if (lastCross) { offset.away = o.away * k; offset.right = o.right * k; offset.up = o.up * k }
-  else { offset.away += o.away * k; offset.right += o.right * k; offset.up += o.up * k }
+  offset.away = o.away * k
+  offset.right = o.right * k
+  offset.up = o.up * k
   useCyberspace.setState({ placeAim: next })
 }
 

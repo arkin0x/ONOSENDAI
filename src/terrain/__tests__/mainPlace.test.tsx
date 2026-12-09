@@ -493,15 +493,15 @@ describe('the MOVE card\'s arrows over MAIN (review of #1149)', () => {
   it('in WALK the offset turns with your heading, level, and a press after a pull back starts from the aim shown (review)', () => {
     const was = { valid: walkFacing.valid, forward: { ...walkFacing.forward }, right: { ...walkFacing.right } }
     try {
-      // Facing -z, right +x, up +y (gravity down y).
-      Object.assign(walkFacing, { valid: true, forward: { x: 0, y: 0, z: -1 }, right: { x: 1, y: 0, z: 0 } })
+      // As WALK reads cyberspace: facing +z, right +x, up +y (gravity down y).
+      Object.assign(walkFacing, { valid: true, forward: { x: 0, y: 0, z: 1 }, right: { x: 1, y: 0, z: 0 } })
       placeHeldFromMain()
       followCross(at([4, 3, 4]))
-      stepBuildCursor({ axis: 'z', dir: -1 })
-      stepBuildCursor({ axis: 'z', dir: -1 })
-      expect(useCyberspace.getState().placeAim).toEqual(at([4, 3, 2]))
-      // A quarter turn to the right: facing +x. Two farther is now two along +x.
-      Object.assign(walkFacing, { forward: { x: 1, y: 0, z: 0 }, right: { x: 0, y: 0, z: 1 } })
+      stepBuildCursor({ axis: 'z', dir: 1 })
+      stepBuildCursor({ axis: 'z', dir: 1 })
+      expect(useCyberspace.getState().placeAim).toEqual(at([4, 3, 6]))
+      // A quarter turn to the right: facing +x, right -z. Two farther is now two along +x.
+      Object.assign(walkFacing, { forward: { x: 1, y: 0, z: 0 }, right: { x: 0, y: 0, z: -1 } })
       followCross(at([4, 3, 4]))
       expect(useCyberspace.getState().placeAim).toEqual(at([6, 3, 4]))
       // Looking down (pitched): still level, never into the floor.

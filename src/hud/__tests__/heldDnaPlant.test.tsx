@@ -14,12 +14,17 @@ if (typeof localStorage === 'undefined') {
     clear: () => { mem.clear() },
   }
 }
+const { TUTORIAL_EVENT_ID, moonEvent } = await vi.hoisted(async () => {
+  const { TUTORIAL_DNA_EVENT } = await import('../../tutorial/dna')
+  return { TUTORIAL_EVENT_ID: TUTORIAL_DNA_EVENT.id, moonEvent: TUTORIAL_DNA_EVENT }
+})
 vi.mock('../../scene/CardSpin', () => ({ CardSpin: () => null }))
 vi.mock('../../lib/relay', () => ({
   onAuthChange: () => () => {},
   signInFailed: () => false,
   publishMany: vi.fn(async () => ({ ok: true })),
-  query: vi.fn(async () => []),
+  // The relays hold the moon blossom (the owner published it), and nothing else.
+  query: vi.fn(async (f: { ids?: string[] }) => (f.ids?.includes(TUTORIAL_EVENT_ID) ? [JSON.parse(JSON.stringify(moonEvent))] : [])),
   queryAny: vi.fn(async () => []),
   relaySet: () => ['wss://relay.test'],
 }))
@@ -106,6 +111,20 @@ describe('a DNA held in ITEMS', () => {
         await m.press(/PLANT/)
         expect(start).toHaveBeenCalledWith(expect.objectContaining({ text: ev.content, dnaId: ev.id, caps: { vertices: 2048, symbols: 2048, generations: 32 } }))
       } finally { start.mockRestore() }
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  it('one no relay holds (a chest\'s, protected): SEED says nobody else could grow it, and PLANT stays off', async () => {
+    const priv = { ...ev, id: 'f'.repeat(64) }
+    useInventory.setState({ items: { [priv.id]: { ...row, id: priv.id, event: priv } } })
+    useStash.setState({ seedPick: priv.id })
+    const m = await mount(createElement(SeedCompose, { onDone: () => {} }))
+    try {
+      await settled()
+      expect(m.says('THIS DNA IS NOT ON THE RELAYS, SO NOBODY ELSE COULD GROW IT')).toBe(true)
+      expect(m.buttons(/PLANT/)[0]!.props.disabled).toBe(true)
     } finally {
       await m.unmount()
     }

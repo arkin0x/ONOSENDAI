@@ -37,6 +37,7 @@ import { CardSpin } from '../scene/CardSpin'
 import { Explanation } from './Explanation'
 import { useCyberspace } from '../store/useCyberspace'
 import { useShards } from '../store/useShards'
+import { onRelays } from '../store/plantSeed'
 import { useHyperspace, getStopByHeight } from '../store/useHyperspace'
 import { buildAt, buildPlane, buildStepOf } from '../lib/buildCursor'
 import { deployPoint } from '../lib/space'
@@ -143,6 +144,18 @@ function useOwnerDna(id: string | null): { state: 'none' | 'fetching' | 'missing
   return got.caps ? { state: 'ok', caps: got.caps } : { state: 'missing' }
 }
 
+/** Whether a relay of yours holds event `id` (store/plantSeed.ts onRelays), asked once per id. */
+function useOnRelays(id: string | null): 'asking' | 'yes' | 'no' {
+  const [got, setGot] = useState<{ id: string; on: boolean } | null>(null)
+  useEffect(() => {
+    if (!id) return
+    let stale = false
+    void onRelays(id).then((on) => { if (!stale) setGot({ id, on }) })
+    return () => { stale = true }
+  }, [id])
+  return !id || !got || got.id !== id ? 'asking' : got.on ? 'yes' : 'no'
+}
+
 export function SeedCompose({ onDone }: { onDone: () => void }): JSX.Element {
   // A listed DNA by index (SEED_DNAS), a held one by its event id (`dna:<id>`), or the pasted text. A seed slot's PLACE
   // (or a DNA row's in the BAG) opens on its DNA (store/hotbarPlace.ts).
@@ -178,9 +191,11 @@ export function SeedCompose({ onDone }: { onDone: () => void }): JSX.Element {
   // A listed DNA the owner has published is planted as that event, at its own size limit (owner ruling 2026-11-10); a
   // held DNA as its own event, at its own.
   const ownerId = pick === 'paste' ? null : heldId ?? seedDnaId(listed!.name)
-  // A held DNA is here already, read and checked (heldDna): its own size limit, no fetching. A listed one resolves.
+  // A held DNA is here already, read (heldDna): its own size limit, once a relay is seen to hold it, so finders can
+  // grow its seeds (store/plantSeed.ts dnaFor). A listed one resolves.
   const resolved = useOwnerDna(heldId ? null : ownerId)
-  const owned: ReturnType<typeof useOwnerDna> = heldId ? (heldPick ? { state: 'ok', caps: heldPick.caps } : { state: 'missing' }) : resolved
+  const pub = useOnRelays(heldPick?.id ?? null)
+  const owned: ReturnType<typeof useOwnerDna> = heldId ? (heldPick && pub === 'yes' ? { state: 'ok', caps: heldPick.caps } : heldPick && pub === 'asking' ? { state: 'fetching' } : { state: 'missing' }) : resolved
   const own: Caps = pick === 'paste' ? ORIGINAL_CAPS : heldPick?.caps ?? listed?.caps ?? ORIGINAL_CAPS
   const chosen: Caps = (capsPick ?? (pick === 'paste' ? 'small' : 'large')) === 'small' ? BASE_CAPS : own
   const caps: Caps = ownerId && owned.state === 'ok' ? owned.caps : chosen
@@ -260,7 +275,7 @@ export function SeedCompose({ onDone }: { onDone: () => void }): JSX.Element {
         <button className="seedc__step" onClick={() => setScale((u) => Math.min(MAX_SCALE, u + 1))} disabled={scale === MAX_SCALE} aria-label="Larger scale">+</button>
       </div>
       {ownerId ? (
-        <p className="seedc__price">{owned.state === 'ok' ? 'SIZE LIMIT SET BY THIS DNA' : owned.state === 'missing' ? (heldId ? 'THIS DNA IS NO LONGER IN YOUR ITEMS' : 'THIS DNA IS NOT ON YOUR RELAYS YET') : 'FETCHING THIS DNA…'}</p>
+        <p className="seedc__price">{owned.state === 'ok' ? 'SIZE LIMIT SET BY THIS DNA' : owned.state === 'missing' ? (heldId ? (heldPick ? 'THIS DNA IS NOT ON THE RELAYS, SO NOBODY ELSE COULD GROW IT' : 'THIS DNA IS NO LONGER IN YOUR ITEMS') : 'THIS DNA IS NOT ON YOUR RELAYS YET') : 'FETCHING THIS DNA…'}</p>
       ) : (
       <div className="seedc__row" role="group" aria-label="Size limit">
         <span className="secret__label seedc__label--wide">SIZE LIMIT</span>

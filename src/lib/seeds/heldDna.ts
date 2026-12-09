@@ -9,9 +9,8 @@
  * Only a DNA whose text and caps read (an empty, mixed DNA is not grown yet), not archived, not cleared; the item's
  * event is the signed DNA the chest held.
  *
- * A DNA hidden in a chest is protected (§8.1 `-`): no relay takes it from anyone but its author. A seed planted of one
- * not on your relays carries it, unchanged, in the seed's own bag, where a finder looks first (§8.1, §8.2; plantSeed
- * dnaFor, useShards deploy and BROADCAST).
+ * Planted only when a relay holds it (store/plantSeed.ts dnaFor): a finder fetches it there (§8.2). A DNA hidden in a
+ * chest is protected (§8.1 `-`), so no relay takes it from anyone but its author; SEED says so, and PLANT stays off.
  */
 
 import { capsFromTags, type Caps } from 'sno-core/seeds'
@@ -51,7 +50,7 @@ export function heldDnaOf(it: Pick<HeldItem, 'type' | 'event' | 'archived' | 'cl
 /** The listed DNAs' published ids, to their names: a held copy of one is the listed one, never listed twice. */
 const LISTED = new Map(SEED_DNAS.flatMap((d) => { const id = seedDnaId(d.name); return id ? [[id, d.name] as const] : [] }))
 
-/** The listed DNA (SEED_DNAS) published as event `id`, by name, or null. Every client ships these, so none is carried. */
+/** The listed DNA (SEED_DNAS) published as event `id`, by name, or null. Every client ships these. */
 export function listedDnaName(id: string): string | null {
   return LISTED.get(id) ?? null
 }

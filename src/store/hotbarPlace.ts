@@ -45,7 +45,7 @@ import { useStash } from '../hud/stash'
 import { startPlaceBlueprint } from '../lib/blueprint/place'
 import { readRecord } from '../lib/blueprint/format'
 import { SEED_DNAS } from '../lib/seeds/seedDnas'
-import { heldDnaById } from '../lib/seeds/heldDna'
+import { heldDnaById, isDnaId } from '../lib/seeds/heldDna'
 import { heldInHand, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import type { Inventory } from '../lib/terrain/terrainDb'
 import type { Position } from '../lib/space'
@@ -99,7 +99,7 @@ export function missingWords(e: HeldEntry): string {
   switch (e.kind) {
     case 'shard': return 'That shard is no longer in your workshop.'
     case 'item': return 'That is no longer in your ITEMS.'
-    case 'seed': return 'That DNA is no longer in your ITEMS.'
+    case 'seed': return isDnaId(e.id) ? 'That DNA is no longer in your ITEMS.' : 'That DNA is not listed here.'
     case 'blueprint': return 'That blueprint is no longer held.'
   }
 }

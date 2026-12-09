@@ -28,7 +28,8 @@ import { createElement } from 'react'
 import type { HeldItem } from '../../lib/inventory'
 import { TUTORIAL_DNA_EVENT } from '../../tutorial/dna'
 import { heldDnaById, heldDnaOf, heldDnas, isDnaId } from '../../lib/seeds/heldDna'
-import { SEED_DNAS } from '../../lib/seeds/seedDnas'
+import { SEED_DNAS, seedDnaId } from '../../lib/seeds/seedDnas'
+import { useShards } from '../../store/useShards'
 import { itemEntry } from '../../terrain/bagPlace'
 import { resolveHeld, startHeld } from '../../store/hotbarPlace'
 import { useInventory } from '../../store/useInventory'
@@ -59,11 +60,16 @@ describe('a DNA held in ITEMS', () => {
     expect(heldDnas({ a: row, b: { ...row } }).map((x) => x.id)).toEqual([ev.id])
     expect(heldDnaById({ a: row }, ev.id)?.name).toBe('moon blossom')
     expect(isDnaId(SEED_DNAS[0].name)).toBe(false)
+    expect(isDnaId(ev.id)).toBe(true)
   })
 
   it('its row in the BAG EQUIPs as a seed slot by its event id, though someone else wrote it', () => {
     expect(itemEntry(row, 'someone-else')).toEqual({ entry: { kind: 'seed', id: ev.id, name: 'moon blossom' } })
     expect(itemEntry({ ...row, archived: 1 }, 'me').entry).toBeNull()
+    // A held copy of a DNA SEED lists is that one, by its name: one slot, and SEED opens on it (review).
+    const listedId = seedDnaId(SEED_DNAS[0].name)!
+    const listedRow = { ...row, id: listedId, event: { ...ev, id: listedId } }
+    expect(itemEntry(listedRow, 'me')).toEqual({ entry: { kind: 'seed', id: SEED_DNAS[0].name } })
   })
 
   it('a seed slot naming it is found, by name; gone from ITEMS, the slot says so', () => {
@@ -92,6 +98,14 @@ describe('a DNA held in ITEMS', () => {
       expect(m.says('MOON BLOSSOM')).toBe(true)
       expect(m.says('SIZE LIMIT SET BY THIS DNA')).toBe(true)
       expect(m.says('PRICE 16 BITS')).toBe(true)
+      // PLANT lines the seed up naming the DNA's own event, at the size limit it sets.
+      const start = vi.spyOn(useShards.getState(), 'startDeploySeed').mockImplementation(() => {})
+      try {
+        // SEED measures where the bloom lands first (useSeedFit, after 120ms): PLANT waits for it.
+        for (let i = 0; i < 150 && m.buttons(/PLANT/)[0]?.props.disabled; i++) await new Promise((r) => setTimeout(r, 20))
+        await m.press(/PLANT/)
+        expect(start).toHaveBeenCalledWith(expect.objectContaining({ text: ev.content, dnaId: ev.id, caps: { vertices: 2048, symbols: 2048, generations: 32 } }))
+      } finally { start.mockRestore() }
     } finally {
       await m.unmount()
     }

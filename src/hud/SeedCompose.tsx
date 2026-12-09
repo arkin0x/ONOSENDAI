@@ -154,7 +154,7 @@ export function SeedCompose({ onDone }: { onDone: () => void }): JSX.Element {
   })
   const items = useInventory((s) => s.items)
   const held = useMemo(() => heldDnas(items), [items])
-  // The resolver holds each held DNA, checked, so planting one needs no relay for it.
+  // The resolver holds each held DNA, checked, so planting one needs no relay for it (store/plantSeed.ts dnaFor).
   useEffect(() => { for (const d of held) dnaResolver.note(d.event) }, [held])
   const heldId = typeof pick === 'string' && pick.startsWith('dna:') ? pick.slice(4) : null
   const heldPick: HeldDna | null = heldId ? held.find((d) => d.id === heldId) ?? null : null
@@ -178,7 +178,9 @@ export function SeedCompose({ onDone }: { onDone: () => void }): JSX.Element {
   // A listed DNA the owner has published is planted as that event, at its own size limit (owner ruling 2026-11-10); a
   // held DNA as its own event, at its own.
   const ownerId = pick === 'paste' ? null : heldId ?? seedDnaId(listed!.name)
-  const owned = useOwnerDna(ownerId)
+  // A held DNA is here already, read and checked (heldDna): its own size limit, no fetching. A listed one resolves.
+  const resolved = useOwnerDna(heldId ? null : ownerId)
+  const owned: ReturnType<typeof useOwnerDna> = heldId ? (heldPick ? { state: 'ok', caps: heldPick.caps } : { state: 'missing' }) : resolved
   const own: Caps = pick === 'paste' ? ORIGINAL_CAPS : heldPick?.caps ?? listed?.caps ?? ORIGINAL_CAPS
   const chosen: Caps = (capsPick ?? (pick === 'paste' ? 'small' : 'large')) === 'small' ? BASE_CAPS : own
   const caps: Caps = ownerId && owned.state === 'ok' ? owned.caps : chosen
@@ -207,6 +209,7 @@ export function SeedCompose({ onDone }: { onDone: () => void }): JSX.Element {
   const plant = (): void => {
     if (!ok) return
     if (ownerId && owned.state !== 'ok') return
+    if (heldPick) dnaResolver.note(heldPick.event)
     useShards.getState().startDeploySeed({ text, caps, scale, title: '', ...(ownerId ? { dnaId: ownerId } : {}), ...(seedFit.fit ? { fit: seedFit.fit } : {}) })
     onDone()
   }
@@ -257,7 +260,7 @@ export function SeedCompose({ onDone }: { onDone: () => void }): JSX.Element {
         <button className="seedc__step" onClick={() => setScale((u) => Math.min(MAX_SCALE, u + 1))} disabled={scale === MAX_SCALE} aria-label="Larger scale">+</button>
       </div>
       {ownerId ? (
-        <p className="seedc__price">{owned.state === 'ok' ? 'SIZE LIMIT SET BY THIS DNA' : owned.state === 'missing' ? 'THIS DNA IS NOT ON YOUR RELAYS YET' : 'FETCHING THIS DNA…'}</p>
+        <p className="seedc__price">{owned.state === 'ok' ? 'SIZE LIMIT SET BY THIS DNA' : owned.state === 'missing' ? (heldId ? 'THIS DNA IS NO LONGER IN YOUR ITEMS' : 'THIS DNA IS NOT ON YOUR RELAYS YET') : 'FETCHING THIS DNA…'}</p>
       ) : (
       <div className="seedc__row" role="group" aria-label="Size limit">
         <span className="secret__label seedc__label--wide">SIZE LIMIT</span>

@@ -53,6 +53,8 @@ import { dnaResolver } from '../../lib/seeds/seedSources'
 import { ORIGINAL_DNAS } from '../../lib/seeds/originalDnas'
 import { BASE_CAPS } from 'sno-core/seeds'
 import { deployPoint } from '../../lib/space'
+import { bagEntries, HIDDEN_KIND } from '../../lib/hidden'
+import { hexToBytes, type NostrEvent } from '../../lib/events'
 import { positionHex } from '../../lib/events'
 
 /** The NIP-13 loop, inline. */
@@ -126,8 +128,58 @@ describe('an original DNA the owner has published', () => {
     published.push(other)
     useShards.getState().startDeploySeed({ ...draft, dnaId: other.id })
     await useShards.getState().deploy()
-    expect(useShards.getState().deployError).toMatch(/original DNA/)
+    expect(useShards.getState().deployError).toMatch(/That DNA is not on your relays/)
     expect(useShards.getState().mine.some((d) => d.type === 'seed')).toBe(false)
+  })
+})
+
+describe('a DNA held in ITEMS, another author\'s, out of a chest (owner, 2026-12-09)', () => {
+  /** A stranger's DNA hidden in a chest: protected (§8.1 `-`), so no relay takes it from the planter. */
+  const stranger = (): NostrEvent => finalizeEvent({ kind: 3350, created_at: 1794000001 + Math.floor(Math.random() * 1000), tags: [['-']], content: draft.text }, generateSecretKey()) as NostrEvent
+  /** The DNA entries in the newest bag sent, read with the seed row's key. */
+  const dnasInBag = async (): Promise<string[]> => {
+    const row = useShards.getState().mine.find((d) => d.type === 'seed')!
+    const bag = sent.filter((e) => e.kind === HIDDEN_KIND).at(-1) as NostrEvent | undefined
+    if (!bag) return []
+    const entries = await bagEntries(bag, hexToBytes(row.keyHex))
+    return entries.flatMap((e) => (!Array.isArray(e) && e.kind === 3350 ? [e.id] : []))
+  }
+
+  it('LIVE, on no relay: the seed names it, and its bag carries it unchanged beside the seed; it is never published on its own', async () => {
+    const dna = stranger()
+    dnaResolver.note(dna)
+    useCyberspace.setState({ live: true })
+    useShards.getState().startDeploySeed({ ...draft, dnaId: dna.id })
+    await useShards.getState().deploy()
+    expect(useShards.getState().deployError).toBeNull()
+    expect(seedItemOf(useShards.getState().mine.find((d) => d.type === 'seed')!.inner)!.dnaId).toBe(dna.id)
+    expect(sent.some((e) => e.kind === 3350)).toBe(false)
+    expect(await dnasInBag()).toEqual([dna.id])
+  })
+
+  it('LIVE, on a relay of yours already (the welcome chest\'s moon blossom is): named by id, not carried', async () => {
+    const dna = stranger()
+    published.push(dna as (typeof published)[number])
+    dnaResolver.note(dna)
+    useCyberspace.setState({ live: true })
+    useShards.getState().startDeploySeed({ ...draft, dnaId: dna.id })
+    await useShards.getState().deploy()
+    expect(useShards.getState().deployError).toBeNull()
+    expect(await dnasInBag()).toEqual([])
+  })
+
+  it('LOCAL, then BROADCAST: the bag carries it when it goes out', async () => {
+    const dna = stranger()
+    dnaResolver.note(dna)
+    useShards.getState().startDeploySeed({ ...draft, dnaId: dna.id })
+    await useShards.getState().deploy()
+    expect(useShards.getState().deployError).toBeNull()
+    expect(sent).toHaveLength(0)
+    const row = useShards.getState().mine.find((d) => d.type === 'seed')!
+    useCyberspace.setState({ live: true })
+    expect(await useShards.getState().broadcast(row.lookupId)).toBe(true)
+    expect(sent.some((e) => e.kind === 3350)).toBe(false)
+    expect(await dnasInBag()).toEqual([dna.id])
   })
 })
 

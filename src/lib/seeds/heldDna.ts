@@ -6,8 +6,12 @@
  * author is credited wherever it grows. A seed slot names a held DNA by that id, a listed DNA by its name
  * (store/hotbarPlace.ts resolveHeld).
  *
- * Only a written DNA whose caps price (a mixed DNA is not grown yet), not archived, not cleared; the item's event is
- * the signed DNA the chest held (lib/chests.ts checks its signature before it is taken).
+ * Only a DNA whose text and caps read (an empty, mixed DNA is not grown yet), not archived, not cleared; the item's
+ * event is the signed DNA the chest held.
+ *
+ * A DNA hidden in a chest is protected (§8.1 `-`): no relay takes it from anyone but its author. A seed planted of one
+ * not on your relays carries it, unchanged, in the seed's own bag, where a finder looks first (§8.1, §8.2; plantSeed
+ * dnaFor, useShards deploy and BROADCAST).
  */
 
 import { capsFromTags, type Caps } from 'sno-core/seeds'
@@ -44,15 +48,20 @@ export function heldDnaOf(it: Pick<HeldItem, 'type' | 'event' | 'archived' | 'cl
   return read.ok ? { id: ev.id, name: read.name, text: ev.content, caps, event: ev } : null
 }
 
-/** The listed DNAs' published ids: a held copy of one is the listed one, never listed twice. */
-const LISTED_IDS = new Set(SEED_DNAS.map((d) => seedDnaId(d.name)).filter((id): id is string => id !== null))
+/** The listed DNAs' published ids, to their names: a held copy of one is the listed one, never listed twice. */
+const LISTED = new Map(SEED_DNAS.flatMap((d) => { const id = seedDnaId(d.name); return id ? [[id, d.name] as const] : [] }))
+
+/** The listed DNA (SEED_DNAS) published as event `id`, by name, or null. Every client ships these, so none is carried. */
+export function listedDnaName(id: string): string | null {
+  return LISTED.get(id) ?? null
+}
 
 /** The held DNAs SEED lists under YOUR DNA: one a DNA (by id), none SEED already lists, by name. */
 export function heldDnas(items: Readonly<Record<string, Pick<HeldItem, 'type' | 'event' | 'archived' | 'cleared'>>>): HeldDna[] {
   const out = new Map<string, HeldDna>()
   for (const it of Object.values(items)) {
     const d = heldDnaOf(it)
-    if (d && !LISTED_IDS.has(d.id) && !out.has(d.id)) out.set(d.id, d)
+    if (d && !LISTED.has(d.id) && !out.has(d.id)) out.set(d.id, d)
   }
   return [...out.values()].sort((a, b) => a.name.localeCompare(b.name))
 }

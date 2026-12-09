@@ -29,6 +29,7 @@ import { checkDna, idbDnaCache } from '../lib/seeds/dnaStore'
 import { dnaResolver, nthTipThisVisit, refreshTrustedTip } from '../lib/seeds/seedSources'
 import { clockAtAnchor } from '../lib/seeds/seedClock'
 import { DNA_KIND, type SeedStand } from '../lib/seeds/seedItem'
+import { listedDnaName } from '../lib/seeds/heldDna'
 
 /** The name a seed draft goes by: its DNA's, or its title. Parsed once per text (plant.ts readDnaText). */
 export function seedDraftName(draft: SeedDraft): string {
@@ -81,14 +82,24 @@ async function publishTo(ev: NostrEvent): Promise<string | null> {
   return sent.ok ? sent.accepted?.[0] ?? urls[0] : null
 }
 
-/** The DNA this seed plants, on the relays when live, and the relay hint its `dna` tag names. */
-export async function dnaFor(draft: SeedDraft, owner: string, live: boolean, createdAt: number, sign: (t: EventTemplate) => Promise<NostrEvent>): Promise<{ event: NostrEvent; hint: string }> {
-  // An original DNA the owner has published: that event, by id, for every seed of it (owner ruling 2026-11-10).
+/**
+ * The DNA this seed plants, on the relays when live, and the relay hint its `dna` tag names. `carry`: a DNA no relay of
+ * yours holds that is not yours to publish (one held in ITEMS, out of a chest), which goes in the seed's own bag,
+ * unchanged, where a finder looks first (DECK-0008 §8.1, §8.2).
+ */
+export async function dnaFor(draft: SeedDraft, owner: string, live: boolean, createdAt: number, sign: (t: EventTemplate) => Promise<NostrEvent>): Promise<{ event: NostrEvent; hint: string; carry: boolean }> {
+  // A DNA by id: an original DNA the owner has published, that event for every seed of it (owner ruling 2026-11-10),
+  // or one held in ITEMS (lib/seeds/heldDna.ts).
   if (draft.dnaId) {
     const v = await dnaResolver.resolve(draft.dnaId)
-    if (v.state !== 'ok' || !dnaMatches(v.event, draft.text, draft.caps)) throw new Error('The original DNA is not on your relays yet. Try again in a moment.')
-    // No relay named that this client has not seen take it: the hint MAY be empty (§8.2).
-    return { event: v.event, hint: '' }
+    if (v.state !== 'ok' || !dnaMatches(v.event, draft.text, draft.caps)) throw new Error('That DNA is not on your relays yet. Try again in a moment.')
+    // No relay named that this client has not seen take it: the hint MAY be empty (§8.2). Every client ships the listed DNAs.
+    if (listedDnaName(v.event.id) !== null) return { event: v.event, hint: '', carry: false }
+    // A held DNA: kept here, so this device grows its seed after a reload as well.
+    void idbDnaCache.save(v.event)
+    // LOCAL: BROADCAST carries it in the bag then, if no relay has it by that time.
+    if (!live) return { event: v.event, hint: '', carry: false }
+    return { event: v.event, hint: '', carry: !(await onRelays(v.event.id)) }
   }
   const key = keyOf(owner, draft)
   let ev: NostrEvent | undefined = kept.get(key)
@@ -107,13 +118,19 @@ export async function dnaFor(draft: SeedDraft, owner: string, live: boolean, cre
   // Grown here at once, and after a reload, LOCAL or not.
   dnaResolver.note(ev)
   void idbDnaCache.save(ev)
-  if (!live) return { event: ev, hint: '' }
+  if (!live) return { event: ev, hint: '', carry: false }
   const there = await query({ ids: [ev.id] }).catch(() => [] as NostrEvent[])
   // Already out there, on some relay of yours; which one is not known, so no hint (§8.2 lets it be empty).
-  if (there.some((e) => e.id === ev!.id)) return { event: ev, hint: '' }
+  if (there.some((e) => e.id === ev!.id)) return { event: ev, hint: '', carry: false }
   const took = await publishTo(ev)
   if (!took) throw new Error('No relay took the DNA. Try again when one is reachable.')
-  return { event: ev, hint: took }
+  return { event: ev, hint: took, carry: false }
+}
+
+/** Whether a relay of yours holds event `id`. A read that fails counts as no: the DNA is carried, which costs only bytes. */
+export async function onRelays(id: string): Promise<boolean> {
+  const there = await query({ ids: [id] }).catch(() => [] as NostrEvent[])
+  return there.some((e) => e.id === id)
 }
 
 /** What the deploy passes in. */
@@ -130,6 +147,8 @@ export interface PlantContext {
   stand?: SeedStand
   note: (n: string) => void
   mining: (on: boolean) => void
+  /** The DNA to carry in the seed's bag, when no relay of yours holds it (dnaFor `carry`). */
+  carry?: (dna: NostrEvent) => void
 }
 
 /**
@@ -143,6 +162,7 @@ export async function plantedTemplate(pending: { type: 'seed'; seed: SeedDraft }
   if (refusal || price === null) throw new Error(refusal ?? 'Its size limit is out of range.')
   o.note('Getting the DNA ready')
   const dna = await dnaFor(draft, o.owner, o.live, o.createdAt, o.sign)
+  if (dna.carry) o.carry?.(dna.event)
   // The writer's clock block (§4.2): the tip this client trusts, NTH's newest verified anchor, asked
   // for now (a tab left idle may hold an old one). NTH publishes a block only once it is 6 deep, so
   // that anchor is the clock block itself (seedClock clockAtAnchor, §4.1), not 6 more below it.

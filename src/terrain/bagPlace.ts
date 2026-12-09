@@ -14,7 +14,7 @@
  * DONE or CANCEL brings the bag back (hud/stash.ts).
  */
 
-import { heldDnaOf } from '../lib/seeds/heldDna'
+import { heldDnaOf, listedDnaName } from '../lib/seeds/heldDna'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { useEffect } from 'react'
 import { useTerrain } from '../store/useTerrain'
@@ -111,7 +111,10 @@ export function itemEntry(item: HeldItem, me: string): { entry: HeldEntry | null
   if (item.archived) return { entry: null, why: BAG_ARCHIVED }
   if (item.type === 'dna') {
     const dna = heldDnaOf(item)
-    return dna ? { entry: { kind: 'seed', id: dna.id, name: dna.name } } : { entry: null, why: "This DNA can't grow yet." }
+    if (!dna) return { entry: null, why: "This DNA can't grow yet." }
+    // A copy of a DNA SEED lists is that one, by its name: one slot for it, and SEED opens on it.
+    const listed = listedDnaName(dna.id)
+    return { entry: listed ? { kind: 'seed', id: listed } : { kind: 'seed', id: dna.id, name: dna.name } }
   }
   const p = placeCopyOf(item, me)
   return typeof p === 'string' ? { entry: null, why: bagWhy(p) } : { entry: { kind: 'item', id: item.id, name: item.name } }

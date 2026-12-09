@@ -123,7 +123,8 @@ import { noteMining } from './miningStats'
 import { useBlueprints } from './useBlueprints'
 import { dnaTextRefusal, draftPrice, seedWorkHolds, type SeedDraft } from '../lib/seeds/plant'
 import { MineCancelled } from '../lib/avatarWorker'
-import { cancelMining, isMining, plantedTemplate, seedDraftName } from './plantSeed'
+import { cancelMining, isMining, onRelays, plantedTemplate, seedDraftName } from './plantSeed'
+import { listedDnaName } from '../lib/seeds/heldDna'
 import { dnaResolver } from '../lib/seeds/seedSources'
 import { seedSnapOffered } from '../lib/seeds/orientation'
 import { seedItemOf } from '../lib/seeds/seedItem'
@@ -4474,8 +4475,12 @@ export const useShards = create<ShardsState>((set, get) => {
       }
       // A seed planted while LOCAL kept its DNA here: it goes out before the
       // bag, or no finder could grow the seed (DECK-0008 §8.2). A DNA this
-      // device does not have was on the relays already.
+      // device does not have was on the relays already. One of another
+      // author's that no relay holds (out of a chest) goes in the bag instead,
+      // unchanged (§8.1): a LOCAL bag is written from its rows alone, so it is
+      // carried now.
       const sentDnas = new Set<string>()
+      const carriedDnas: NostrEvent[] = []
       for (const d of items) {
         const seed = d.type === 'seed' && d.inner ? seedItemOf(d.inner) : null
         const dnaId = seed?.dnaId
@@ -4483,7 +4488,10 @@ export const useShards = create<ShardsState>((set, get) => {
         if (!dnaId || sentDnas.has(dnaId)) continue
         sentDnas.add(dnaId)
         const v = await dnaResolver.resolve(dnaId)
-        if (v.state === 'ok' && v.author !== owner) continue
+        if (v.state === 'ok' && v.author !== owner) {
+          if (listedDnaName(dnaId) === null && !(await onRelays(dnaId))) carriedDnas.push(v.event)
+          continue
+        }
         if (v.state !== 'ok' && v.state !== 'mixed') continue
         const took = await republish(v.event)
         if (!took) {
@@ -4515,7 +4523,7 @@ export const useShards = create<ShardsState>((set, get) => {
       const fresh = items.filter((d) => !gone.has(d.eventId)).map((d) => (hinted.has(d.eventId) ? { ...d, ref: hinted.get(d.eventId) } : rehinted.has(d.eventId) ? { ...d, sealedRef: rehinted.get(d.eventId) } : d))
       // The re-hinted entries replace the bag's older ones for the same placement.
       const keep = existing.entries.filter((e) => !fresh.some((d) => (d.ref && entryKey(e) === entryKey(d.ref)) || (d.sealedRef && entryKey(e) === entryKey(d.sealedRef))))
-      const allInners = mergeEntries(keep, fresh.map(entryOf))
+      const allInners = mergeEntries(keep, [...fresh.map(entryOf), ...carriedDnas])
       const settings = existing.settings ?? DEFAULT_BAG_SETTINGS
       const { event, published } = await publishBag(allInners, key, lookupId, items[0].height, true, settings, { at: positionOf(items[0]), plane: items[0].plane }, undefined, existing.entries, owner)
       if (!published) {
@@ -5789,13 +5797,16 @@ export const useShards = create<ShardsState>((set, get) => {
         // it while it mines: nothing is signed until the work is done, and a
         // deploy lined up in its place stops it too (plantSeed `current`).
         let seedPrice: number | null = null
+        // A DNA no relay of yours holds that is not yours to publish (one out of a chest): it goes in this bag beside the
+        // seed, unchanged, where a finder looks first (DECK-0008 §8.1, §8.2; plantSeed dnaFor).
+        let carriedDna: NostrEvent | null = null
         if (pending.type === 'seed') {
           seedPrice = draftPrice(pending.seed)
           const current = (): boolean => get().pending === pending
           // TURN, SNAP TO EARTH and FINE ROTATION, as the seed's tags write them (§5.7): turns in Cyberspace's axes, as the bar
           // turns a shard, so as they are; standing on Earth only in dataspace.
           const stand = { turn: [...deployTurn] as Turns, up: deployUp && seedSnapOffered(plane), spin: wrapSpin(deploySpin) }
-          const planted = await plantedTemplate(pending, { at, plane, createdAt, owner, live: cs.live, sign: signAsOwner, current, stand, note: (n) => { if (current()) set({ deployNote: n }) }, mining: (on) => { if (current()) set({ deployMining: on }) } })
+          const planted = await plantedTemplate(pending, { at, plane, createdAt, owner, live: cs.live, sign: signAsOwner, current, stand, note: (n) => { if (current()) set({ deployNote: n }) }, mining: (on) => { if (current()) set({ deployMining: on }) }, carry: (dna) => { carriedDna = dna } })
           if (!current()) return
           innerTemplate = planted
           still()
@@ -6065,7 +6076,7 @@ export const useShards = create<ShardsState>((set, get) => {
           settings = settingsOf(latest.settings)
           if (!link) {
             const entry: BagEntry = ref ?? inner
-            const fit = fitByReference(mergeEntries(now, [entry]), ref ? [] : [entry], rk.lookupId, deployHeight, settings, { at, plane }, latest.entries, owner)
+            const fit = fitByReference(mergeEntries(now, carriedDna ? [entry, carriedDna] : [entry]), ref ? [] : [entry], rk.lookupId, deployHeight, settings, { at, plane }, latest.entries, owner)
             if (fit.refusal) throw new Error(fit.refusal)
             const late = ref ? undefined : fit.refs.get(inner.id)
             if (late && pending.type === 'shard' && shard) {
@@ -6075,7 +6086,7 @@ export const useShards = create<ShardsState>((set, get) => {
               inner = await sealObject(shard)
             }
           }
-          const allInners = mergeEntries(now, [ref ?? inner])
+          const allInners = mergeEntries(now, carriedDna ? [ref ?? inner, carriedDna] : [ref ?? inner])
           const sendObject = was && rollback && live
             ? async () => {
               still()

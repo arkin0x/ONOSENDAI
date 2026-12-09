@@ -36,7 +36,7 @@ import { ADVANCE_MS, registerTutorialHome, useTutorial } from '../../store/useTu
 import { setTerrainSession, useTerrain } from '../../store/useTerrain'
 import { useScan } from '../../store/useScan'
 import { currentPadMode, enterTerrainMode } from '../../store/padMode'
-import { useViewToggle } from '../../store/viewToggle'
+import { pressView, useViewToggle } from '../../store/viewToggle'
 import { useStarredChunks } from '../../store/starredChunks'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
@@ -106,17 +106,70 @@ afterEach(() => {
 })
 
 describe('the old script', () => {
-  it('uses none of it: no needsMain, home or holdsGravity, none of the new waits or effects', () => {
+  it('uses none of it: no needsMain, home or holdsGravity, none of the new waits or effects; past the basics only, the choices and BUILD SOMETHING stand in MAIN', () => {
     const NEW_WAITS = ['main', 'view', 'saved-chunk', 'scan-on']
     const NEW_EFFECTS = ['view-aim-chunk', 'view-aim-plot', 'face-box']
+    // Owner, 2026-12-08: the routes after the basics run on MAIN, where the hotbar is (tutorial/buildRoute.ts).
+    const HOMES: Record<string, string> = { choice: 'main', 'build-place': 'main' }
     for (const s of TUTORIAL_SCRIPT.steps) {
       expect(s.needsMain, s.id).toBeUndefined()
-      expect(s.home, s.id).toBeUndefined()
+      expect(s.home, s.id).toBe(HOMES[s.id])
       expect(s.holdsGravity, s.id).toBeUndefined()
       expect(NEW_WAITS, s.id).not.toContain(s.wait)
       expect(NEW_WAITS, s.id).not.toContain(s.advanceOn)
       expect(NEW_EFFECTS, s.id).not.toContain(s.effect)
     }
+  })
+})
+
+describe('past the basics (2026-12-08): MAIN let through, never the blocks cards\' rules', () => {
+  it('the choices, every route and the last word are onMain, hold no gravity and are no blocks card', async () => {
+    const { holdsGravity, inTerrainRoute } = await import('../terrainRoute')
+    const { terrainTaught } = await import('../../store/modeOrder')
+    const past = TUTORIAL_SCRIPT.steps.filter((s) => s.choices || s.branch || s.id === 'done')
+    expect(past.map((s) => s.id)).toContain('build-place')
+    for (const s of past) {
+      expect(s.onMain, s.id).toBe(true)
+      expect(s.allows, s.id).toBeUndefined()
+      expect(holdsGravity(s), s.id).toBe(false)
+      expect(inTerrainRoute(s), s.id).toBe(false)
+      const index = TUTORIAL_SCRIPT.steps.indexOf(s)
+      expect(terrainTaught({ active: true, index, script: TUTORIAL_SCRIPT }), s.id).toBe(true)
+    }
+  })
+})
+
+describe('past the basics, through the real pad (review, 2026-12-08)', () => {
+  it('the routes keep the tour\'s pad, TERRAIN let through, until the tour ends', async () => {
+    const { effectiveModes, TERRAIN_TEACHING_MODES } = await import('../../store/modeOrder')
+    tut().start({ at: 'choice' })
+    expect(effectiveModes()).toEqual(TERRAIN_TEACHING_MODES)
+  })
+
+  it('on BUILD SOMETHING, VIEW pressed in MAIN stays VIEW: the step never pulls the player back', async () => {
+    await import('../buildRoute')
+    tut().start({ at: 'choice' })
+    await settle(40)
+    tut().choose('build')
+    await settle(40)
+    expect(stepId()).toBe('build-place')
+    expect(inMain()).toBe(true)
+    const from = useTerrain.getState().from
+    pressView()
+    await settle(60)
+    expect(inView()).toBe(true)
+    expect(useTerrain.getState().active).toBe(false)
+    expect(useTerrain.getState().from).toBe(from)
+  })
+
+  it('BACK from the choices to the workshop card shuts TERRAIN', async () => {
+    tut().start({ at: 'choice' })
+    await settle(40)
+    expect(useTerrain.getState().active).toBe(true)
+    tut().back()
+    await settle(40)
+    expect(stepId()).toBe('workshop')
+    expect(useTerrain.getState().active).toBe(false)
   })
 })
 
@@ -277,6 +330,41 @@ describe('the homes', () => {
     } finally {
       registerTutorialHome('view', () => { standInView() })
     }
+  })
+
+  it('the real MAIN home waits out a ride rather than be refused, then stands in MAIN (review, 2026-12-08)', async () => {
+    useCyberspace.setState({ transit: {} as never })
+    runOf([{ id: 'main', title: 'M', caption: 'm', home: 'main', onMain: true }])
+    await settle(40)
+    expect(inMain()).toBe(false)
+    useCyberspace.setState({ transit: null })
+    await settle(40)
+    expect(inMain()).toBe(true)
+  })
+
+  it('the MAIN home waiting on a ride does nothing once the tour has ended', async () => {
+    useCyberspace.setState({ transit: {} as never })
+    runOf([{ id: 'main', title: 'M', caption: 'm', home: 'main', onMain: true }])
+    await settle(40)
+    tut().pause()
+    useCyberspace.setState({ transit: null })
+    await settle(40)
+    expect(inMain()).toBe(false)
+    expect(useTerrain.getState().active).toBe(false)
+  })
+
+  it('the MAIN home waits again when a ride starts before it runs, then stands in MAIN', async () => {
+    useCyberspace.setState({ transit: {} as never })
+    runOf([{ id: 'main', title: 'M', caption: 'm', home: 'main', onMain: true }])
+    await settle(40)
+    // Cleared, then a new ride in the same tick, before the deferred stand runs.
+    useCyberspace.setState({ transit: null })
+    useCyberspace.setState({ transit: {} as never })
+    await settle(40)
+    expect(inMain()).toBe(false)
+    useCyberspace.setState({ transit: null })
+    await settle(40)
+    expect(inMain()).toBe(true)
   })
 
   it('the real VIEW home, through the engine', () => {

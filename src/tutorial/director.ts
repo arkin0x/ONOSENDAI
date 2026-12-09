@@ -625,13 +625,31 @@ registerTutorialWatcher('agent-copy', (onDone) => {
 /** NEXT on the inventory step closes the menu again, as the hamburger does (feedback 2026-11-12, item 15). */
 registerTutorialEffect('close-menu', () => { setMenuOpen(false) })
 
-/** The friend step adds the owner as a TARGET and opens the menu (feedback item 11a). */
+/**
+ * The friend step adds the owner as a TARGET and opens the menu with TARGETS first in it (usePanelLayout front, never
+ * written to the saved order), so SPECTATE on his row is in view (feedback item 11a; owner, 2026-12-08: the panel sat
+ * far down the menu). Once his moves are being watched the menu shuts, so they can be seen. Taken away as the step goes;
+ * the choices stand the player back in MAIN, which ends the watching (tutorial/mainView.ts standInMain).
+ */
 registerTutorialEffect('add-friend', () => {
   setMenuOpen(true)
+  usePanelLayout.getState().setFront('targets')
   try { useCyberspace.getState().addTarget(OWNER_PUBKEY, 'arkinox') } catch (err) { console.warn('[tutorial] add friend failed:', err) }
+  const off = useCyberspace.subscribe((s, prev) => { if (s.spectate?.pubkey === OWNER_PUBKEY && prev.spectate?.pubkey !== OWNER_PUBKEY) setMenuOpen(false) })
+  return () => {
+    off()
+    if (usePanelLayout.getState().front === 'targets') usePanelLayout.getState().setFront(null)
+  }
 })
 
-/** The build step opens the menu, ITEMS in it to place a shard from (feedback item 11b); the order is the player's. */
+/** SPECTATE on the owner's row pressed since the step came up: his moves are being watched. */
+registerTutorialWatcher('spectate-friend', (onDone) => {
+  let fired = false
+  const check = (): void => { if (!fired && useCyberspace.getState().spectate?.pubkey === OWNER_PUBKEY) { fired = true; onDone() } }
+  const off = useCyberspace.subscribe((s, prev) => { if (s.spectate !== prev.spectate) check() })
+  check()
+  return off
+})
 
 /**
  * The workshop opened, and closed again: the player has been in it (the next

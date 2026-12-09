@@ -381,9 +381,10 @@ export function customModesApply(): boolean {
   return true
 }
 
-/** Whether the tour step on screen lets TERRAIN through the teaching list (TutorialStep `allows`). */
+/** Whether the tour step on screen lets TERRAIN through the teaching list (TutorialStep `allows`, or `onMain` past the basics). */
 export function terrainTaught(s: Pick<ReturnType<typeof useTutorial.getState>, 'active' | 'index' | 'script'> = useTutorial.getState()): boolean {
-  return s.active && (s.script.steps[s.index]?.allows?.includes('terrain') ?? false)
+  const step = s.active ? s.script.steps[s.index] : undefined
+  return (step?.allows?.includes('terrain') ?? false) || step?.onMain === true
 }
 
 /**

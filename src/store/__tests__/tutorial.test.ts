@@ -282,11 +282,15 @@ describe('the script', () => {
     expect(TUTORIAL_SCRIPT.steps.find((s) => s.id === 'box')?.gate).toBe(true)
   })
 
-  it('teaches the real build flow, one press at a time, with no HOLD button (item 11b; owner, 2026-11-23)', async () => {
-    const { BUILD_STAGES } = await import('../../tutorial/buildRoute')
-    const said = Object.values(BUILD_STAGES).map((b) => b.note).join(' ')
-    expect(said).not.toMatch(/HOLD/)
-    expect(said).toMatch(/ACTIONS[\s\S]*MOVE TO WORKSHOP[\s\S]*PLACE IT[\s\S]*HIDE to place it/)
+  it('teaches the real build flow, one press at a time, with no HOLD button (item 11b; owner, 2026-11-23 and 2026-12-08: from the hotbar)', async () => {
+    const { BUILD_STAGE_IDS, buildPointer } = await import('../../tutorial/buildRoute')
+    const said = (touch: boolean): string => BUILD_STAGE_IDS.map((st) => buildPointer(st, 'Trampoline', 1, touch).note).join(' ')
+    for (const touch of [true, false]) {
+      expect(said(touch)).not.toMatch(/HOLD|\u2014|OTHER LOOT|MOVE TO WORKSHOP/)
+      expect(said(touch)).toMatch(/Your Trampoline is in (your hotbar|slot 2)\./)
+    }
+    expect(said(true)).toMatch(/tap PLACE\./)
+    expect(said(false)).toMatch(/press E \(or right click\)/)
   })
 
   it('has no em dash in any line the player reads', () => {

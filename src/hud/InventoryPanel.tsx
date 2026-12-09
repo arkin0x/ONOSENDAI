@@ -458,7 +458,7 @@ export function kindLabel(label: string, count: number): string {
   return `${label} · ${count}`
 }
 
-/** How many rows show PLACE IT, ready (TakenRow): the tour's build step points at it (tutorial/buildRoute.ts). */
+/** How many rows show PLACE IT, ready (TakenRow). */
 export const usePlaceIt = create<{ ready: number }>(() => ({ ready: 0 }))
 
 /** How long MOVED INTO WORKSHOP stays in a row's place before the row leaves the list (arkinox, 2026-10-11). */
@@ -550,7 +550,7 @@ export function TakenRow({ item, fresh = false, focused = false }: { item: HeldI
     if (!movedId) return
     setRefusal(placeFromBag('items', () => startHeld({ kind: 'shard', id: movedId, name: item.name })))
   }
-  // Counted while this row's PLACE IT is ready, for the tour (usePlaceIt).
+  // Counted while this row's PLACE IT is ready (usePlaceIt).
   useEffect(() => {
     if (!movedId) return
     usePlaceIt.setState((p) => ({ ready: p.ready + 1 }))

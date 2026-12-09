@@ -59,7 +59,7 @@ import { useRegion } from '../useRegion'
 import { commitSettling, currentPadMode, HOP_COMMIT_SETTLE_MS, recall, switchMode, type PadMode } from '../padMode'
 import { escapeTop } from '../../hooks/useEscape'
 import { stopSpectating } from '../../lib/spectator'
-import { buildStage, type BuildFacts } from '../../tutorial/buildRoute'
+import { buildPointer, buildStage, type BuildFacts } from '../../tutorial/buildRoute'
 import { placeSpawn } from '../fixtures/placeSpawn'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 
@@ -202,19 +202,12 @@ describe('COMMIT in the mode button’s slot', () => {
 })
 
 describe('the tour', () => {
-  /** The facts BUILD SOMETHING reads with the shard moved and the menu shut. */
-  const facts = (): BuildFacts => ({
-    menuOpen: false, itemsOpen: null, shardActionsOpen: false, inWorkshop: true,
-    building: B().active, lined: false,
-  })
-
-  it('BUILD SOMETHING: a cursor kept off the avatar asks for no RECALL (no mode button now); into BUILD, the BUILD bar BUILD, the bag on MAKE', () => {
+  it('BUILD SOMETHING: a cursor kept off the avatar asks for no RECALL (no mode button now); out of MAIN and VIEW the step points nowhere', () => {
     inModeAway('scan')
     switchMode('hop')
     expect(samePosition(S().cursor, S().position)).toBe(false)
-    expect(buildStage(facts())).toBe('reopen')
-    B().enter('build')
-    expect(buildStage(facts())).toBe('make')
-    B().exit()
+    const facts: BuildFacts = { menuOpen: false, bagOpen: false, slot: 1, chosen: 1, main: false, view: false, lined: false }
+    expect(buildStage(facts)).toBe('main')
+    expect(buildPointer('main', 'Trampoline', 1, true).glow).toBeNull()
   })
 })

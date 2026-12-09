@@ -45,6 +45,7 @@ import { useStash } from '../hud/stash'
 import { startPlaceBlueprint } from '../lib/blueprint/place'
 import { readRecord } from '../lib/blueprint/format'
 import { SEED_DNAS } from '../lib/seeds/seedDnas'
+import { heldDnaById } from '../lib/seeds/heldDna'
 import { heldInHand, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import type { Inventory } from '../lib/terrain/terrainDb'
 import type { Position } from '../lib/space'
@@ -80,8 +81,11 @@ export function resolveHeld(e: HeldEntry): HeldThing {
       return { name: it?.name?.trim() || e.name || 'Item', missing: !it }
     }
     case 'seed': {
+      // A listed DNA by its name, or a DNA held in ITEMS by its event id (lib/seeds/heldDna.ts).
       const i = seedIndex(e.id)
-      return { name: i >= 0 ? SEED_DNAS[i].name : e.name || e.id, missing: i < 0 }
+      if (i >= 0) return { name: SEED_DNAS[i].name, missing: false }
+      const held = heldDnaById(useInventory.getState().items, e.id)
+      return { name: held?.name || e.name || 'DNA', missing: !held }
     }
     case 'blueprint': {
       const c = useBlueprints.getState().cards.find((x) => x.rowKey === e.id)
@@ -95,7 +99,7 @@ export function missingWords(e: HeldEntry): string {
   switch (e.kind) {
     case 'shard': return 'That shard is no longer in your workshop.'
     case 'item': return 'That is no longer in your ITEMS.'
-    case 'seed': return 'That DNA is not listed here.'
+    case 'seed': return 'That DNA is no longer in your ITEMS.'
     case 'blueprint': return 'That blueprint is no longer held.'
   }
 }

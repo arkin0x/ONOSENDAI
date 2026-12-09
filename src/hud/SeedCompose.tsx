@@ -4,7 +4,9 @@
  *
  * A DNA is one SEED lists (lib/seeds/seedDnas: the six original DNAs, then
  * the owner's designed DNAs, in the Seed Garden's groups, picked from one
- * grouped list that fits a phone) or one pasted or imported as text,
+ * grouped list that fits a phone), one held in ITEMS (YOUR DNA, first: a DNA
+ * taken out of a chest, planted as its own event; lib/seeds/heldDna.ts), or
+ * one pasted or imported as text,
  * checked as it is typed (sno-core
  * tryParseDna; the engine's words under the box). The preview grows the bloom
  * in the seeds worker at the build cursor's terroir, at a block age from day
@@ -44,6 +46,8 @@ import { minerCount } from '../lib/avatarWorker'
 import { describeDuration } from '../lib/avatarMine'
 import { ORIGINAL_CAPS } from '../lib/seeds/originalDnas'
 import { DNA_GROUPS, SEED_DNAS, seedDnaId } from '../lib/seeds/seedDnas'
+import { heldDnas, isDnaId, type HeldDna } from '../lib/seeds/heldDna'
+import { useInventory } from '../store/useInventory'
 import { dnaTextRefusal, miningSeconds, previewLastDay, previewRequest, readDnaText, sameCaps, seedFitFor, seedHideFor, SEED_HIDE_MAX, type SeedFit } from '../lib/seeds/plant'
 import type { Position } from '../lib/space'
 import type { Plane } from 'cyberspace-core'
@@ -140,8 +144,21 @@ function useOwnerDna(id: string | null): { state: 'none' | 'fetching' | 'missing
 }
 
 export function SeedCompose({ onDone }: { onDone: () => void }): JSX.Element {
-  // A listed DNA by index (SEED_DNAS), or the pasted text. A seed slot's PLACE opens on its DNA (store/hotbarPlace.ts).
-  const [pick, setPick] = useState<number | 'paste'>(() => { const named = useStash.getState().seedPick; const i = named ? SEED_DNAS.findIndex((d) => d.name === named) : -1; return i >= 0 ? i : 0 })
+  // A listed DNA by index (SEED_DNAS), a held one by its event id (`dna:<id>`), or the pasted text. A seed slot's PLACE
+  // (or a DNA row's in the BAG) opens on its DNA (store/hotbarPlace.ts).
+  const [pick, setPick] = useState<number | 'paste' | `dna:${string}`>(() => {
+    const named = useStash.getState().seedPick
+    if (named && isDnaId(named)) return `dna:${named}`
+    const i = named ? SEED_DNAS.findIndex((d) => d.name === named) : -1
+    return i >= 0 ? i : 0
+  })
+  const items = useInventory((s) => s.items)
+  const held = useMemo(() => heldDnas(items), [items])
+  // The resolver holds each held DNA, checked, so planting one needs no relay for it.
+  useEffect(() => { for (const d of held) dnaResolver.note(d.event) }, [held])
+  const heldId = typeof pick === 'string' && pick.startsWith('dna:') ? pick.slice(4) : null
+  const heldPick: HeldDna | null = heldId ? held.find((d) => d.id === heldId) ?? null : null
+  const listed = typeof pick === 'number' ? SEED_DNAS[pick] : null
   const [pasted, setPasted] = useState('')
   const [importError, setImportError] = useState<string | null>(null)
   // The preview's day: null follows the DNA's last day, whatever DNA and size limit are picked.
@@ -155,13 +172,14 @@ export function SeedCompose({ onDone }: { onDone: () => void }): JSX.Element {
   const step = useCyberspace(buildStepOf)
   const sha256PerSec = useCalibration((s) => s.sha256PerSec)
 
-  const text = pick === 'paste' ? pasted : SEED_DNAS[pick].text
+  const text = pick === 'paste' ? pasted : heldId ? heldPick?.text ?? '' : listed!.text
   const refusal = pick === 'paste' && !pasted.trim() ? null : dnaTextRefusal(text)
   const ok = refusal === null && text.trim() !== ''
-  // A listed DNA the owner has published is planted as that event, at its own size limit (owner ruling 2026-11-10).
-  const ownerId = pick === 'paste' ? null : seedDnaId(SEED_DNAS[pick].name)
+  // A listed DNA the owner has published is planted as that event, at its own size limit (owner ruling 2026-11-10); a
+  // held DNA as its own event, at its own.
+  const ownerId = pick === 'paste' ? null : heldId ?? seedDnaId(listed!.name)
   const owned = useOwnerDna(ownerId)
-  const own: Caps = pick === 'paste' ? ORIGINAL_CAPS : SEED_DNAS[pick].caps
+  const own: Caps = pick === 'paste' ? ORIGINAL_CAPS : heldPick?.caps ?? listed?.caps ?? ORIGINAL_CAPS
   const chosen: Caps = (capsPick ?? (pick === 'paste' ? 'small' : 'large')) === 'small' ? BASE_CAPS : own
   const caps: Caps = ownerId && owned.state === 'ok' ? owned.caps : chosen
   const lastDay = previewLastDay(caps)
@@ -196,7 +214,13 @@ export function SeedCompose({ onDone }: { onDone: () => void }): JSX.Element {
   return (
     <div className="shards__compose seedc">
       <div className="seedc__row">
-        <select className="avatars__input seedc__select" value={String(pick)} onChange={(e) => { setPick(e.target.value === 'paste' ? 'paste' : Number(e.target.value)); setCapsPick(null); setDay(null) }} aria-label="DNA">
+        <select className="avatars__input seedc__select" value={String(pick)} onChange={(e) => { const v = e.target.value; setPick(v === 'paste' ? 'paste' : v.startsWith('dna:') ? v as `dna:${string}` : Number(v)); setCapsPick(null); setDay(null) }} aria-label="DNA">
+          {held.length > 0 && (
+            <optgroup label="YOUR DNA">
+              {held.map((d) => <option key={d.id} value={`dna:${d.id}`}>{d.name.toUpperCase()}</option>)}
+            </optgroup>
+          )}
+          {heldId && !heldPick && <option value={pick}>DNA NOT IN YOUR ITEMS</option>}
           {DNA_GROUPS.map((g) => (
             <optgroup key={g} label={g.toUpperCase()}>
               {SEED_DNAS.map((d, i) => d.group === g && <option key={d.name} value={i}>{d.name.toUpperCase()}</option>)}
@@ -249,7 +273,8 @@ export function SeedCompose({ onDone }: { onDone: () => void }): JSX.Element {
       </p>
 
       {/* A listed DNA can sit on the hotbar: EQUIP puts it in the first free slot (or the one it is in), and PLACE from that slot opens this composer on it where you aim (store/hotbarPlace.ts). */}
-      {pick !== 'paste' && <SeedEquip entry={{ kind: 'seed', id: SEED_DNAS[pick].name }} />}
+      {listed && <SeedEquip entry={{ kind: 'seed', id: listed.name }} />}
+      {heldPick && <SeedEquip entry={{ kind: 'seed', id: heldPick.id, name: heldPick.name }} />}
       <div className="shards__actions">
         <button className="avatars__go" onClick={onDone}>CANCEL</button>
         <button className="avatars__go" disabled={!ok || seedFit.state === 'pending' || (ownerId !== null && owned.state !== 'ok')} onClick={plant} title="Aim it at the build cursor; its work is mined when you hide it">PLANT<GoArrow /></button>

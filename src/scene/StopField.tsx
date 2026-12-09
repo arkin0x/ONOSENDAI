@@ -44,7 +44,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
-import { BufferGeometry, Color, Float32BufferAttribute, Vector3, type Mesh, type PerspectiveCamera } from 'three'
+import { BufferGeometry, Color, Float32BufferAttribute, Points, Vector3, type Intersection, type Mesh, type PerspectiveCamera, type Raycaster } from 'three'
 import { GRID_RADIUS, OCCUPANCY_SCALE_MAX, cellCentre, cellDelta, originShift, pointCentre, type Position, type ViewAxes } from '../lib/space'
 import { ACCENT, SIDESTEP } from '../lib/palette'
 import { heightAt, kindIsPort, stopAt, xyzAt } from '../lib/hyperspace/compactIndex'
@@ -60,6 +60,8 @@ import { getStopIndex, useHyperspace } from '../store/useHyperspace'
 import { selectStopInScene } from '../hud/HyperspacePanel'
 import { LANDFALL_DETAIL_SCALE_MAX, stopCoordExact, stopsDrawn } from '../lib/hyperspace/stops'
 import { coordToXyz } from 'cyberspace-core'
+import { fingerInput } from '../hooks/useFingerInput'
+import { earthInRender } from './Earth'
 
 /** Same tap-vs-drag slop as every other clickable thing in the scene. */
 const TAP_SLOP = 8
@@ -131,6 +133,71 @@ const MAX_LANDFALL_POINTS = 5_000
  * "I clicked that dot" without making neighbours ambiguous.
  */
 const PICK_THRESHOLD = 0.35
+
+/**
+ * The least a dot takes a tap within, on screen, CSS pixels: a fingertip (owner, 2026-12-07: "Earth hyperjump anchors
+ * can't be tapped"; PICK_THRESHOLD alone was about 5px across at VIEW's distance from Earth, so most taps fell through
+ * to the globe or the cursor). Within this a dot nearest the ray still wins (StopField `pick`), so a neighbour is not
+ * taken for it.
+ */
+export const PICK_MIN_PX = 14
+
+/** Earth in render space, for fingerPick: its centre and radius in cells. */
+export interface Globe { centre: [number, number, number]; radius: number }
+
+/**
+ * The dots' own raycast. With a finger (hooks/useFingerInput.ts), a dot takes a tap within PICK_THRESHOLD of the ray
+ * or PICK_MIN_PX on screen at its depth, whichever is wider, and never one the planet hides: the wider net would
+ * otherwise reach a dot on Earth's far side past the limb (review of the fix: the globe's own hit, drawn on its back
+ * faces, comes after such a dot). With a mouse, Points' own raycast, as before. `screenHeight` is the canvas's CSS
+ * height; an orthographic camera keeps Points' own.
+ */
+export function fingerPick(screenHeight: number, finger: () => boolean, globe: () => Globe | null): (this: Points, raycaster: Raycaster, hits: Intersection[]) => void {
+  return function raycast(this: Points, raycaster: Raycaster, hits: Intersection[]): void {
+    const cam = raycaster.camera as PerspectiveCamera | undefined
+    if (!finger() || !cam || !(cam as { isPerspectiveCamera?: boolean }).isPerspectiveCamera || !(screenHeight > 0)) {
+      Points.prototype.raycast.call(this, raycaster, hits)
+      return
+    }
+    // Render units per CSS pixel at distance 1.
+    const perPx = (2 * Math.tan((cam.fov * Math.PI) / 360)) / screenHeight
+    const geometry = this.geometry
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere()
+    const sphere = geometry.boundingSphere!
+    const o = raycaster.ray.origin
+    const far = o.distanceTo(this.localToWorld(sphere.center.clone())) + sphere.radius
+    const prev = raycaster.params.Points.threshold
+    const found: Intersection[] = []
+    raycaster.params.Points.threshold = Math.max(PICK_THRESHOLD, PICK_MIN_PX * perPx * far)
+    try {
+      Points.prototype.raycast.call(this, raycaster, found)
+    } finally {
+      raycaster.params.Points.threshold = prev
+    }
+    const earth = globe()
+    const at = geometry.getAttribute('position')
+    for (const h of found) {
+      if ((h.distanceToRay ?? 0) > Math.max(PICK_THRESHOLD, PICK_MIN_PX * perPx * h.distance)) continue
+      // The dot itself, in the world (h.point is the ray's point nearest it, not the dot).
+      if (earth && h.index !== undefined && hiddenBy(earth, o, dotAt.fromBufferAttribute(at, h.index).applyMatrix4(this.matrixWorld))) continue
+      hits.push(h)
+    }
+  }
+}
+
+const dotAt = new Vector3()
+
+/** Whether the line from the eye `o` to `p` passes inside the globe (a hair under its radius, so a dot on the near crust stays seen). */
+function hiddenBy(g: Globe, o: Vector3, p: Vector3): boolean {
+  const [cx, cy, cz] = g.centre
+  const dx = p.x - o.x, dy = p.y - o.y, dz = p.z - o.z
+  const len2 = dx * dx + dy * dy + dz * dz
+  if (!(len2 > 0)) return false
+  const t = Math.max(0, Math.min(1, ((cx - o.x) * dx + (cy - o.y) * dy + (cz - o.z) * dz) / len2))
+  const qx = o.x + dx * t - cx, qy = o.y + dy * t - cy, qz = o.z + dz * t - cz
+  const r = g.radius * 0.99
+  return qx * qx + qy * qy + qz * qz < r * r
+}
 
 /**
  * Main-thread budget per build slice, in milliseconds. The scan chips away
@@ -676,6 +743,11 @@ export function StopField({ axes }: Props): JSX.Element | null {
   // component's lifetime and restored on unmount, because the raycaster is
   // shared by everything clickable in the Canvas.
   const raycaster = useThree((s) => s.raycaster)
+  const screenHeight = useThree((s) => s.size.height)
+  const dotRaycast = useMemo(() => fingerPick(screenHeight, fingerInput, () => {
+    const cs = useCyberspace.getState()
+    return earthInRender(cs.anchor, cs.scaleExp, cs.anchorPlane, cs.axes())
+  }), [screenHeight])
   useEffect(() => {
     const prev = raycaster.params.Points.threshold
     raycaster.params.Points.threshold = PICK_THRESHOLD
@@ -780,7 +852,7 @@ export function StopField({ axes }: Props): JSX.Element | null {
   return (
     <>
     <group position={rebase}>
-      <points geometry={built.geometry} onClick={pick} frustumCulled={false}>
+      <points geometry={built.geometry} onClick={pick} raycast={dotRaycast} frustumCulled={false}>
         {/*
           Ports: pixel-sized like the terrain dust (sizeAttenuation off), so
           the cloud reads at every zoom instead of vanishing with distance.
@@ -849,7 +921,7 @@ export function StopField({ axes }: Props): JSX.Element | null {
     {portNear && portNearAt && (
       <>
         {portNearDot && (
-          <points geometry={portNearDot} onClick={pickNearest} frustumCulled={false}>
+          <points geometry={portNearDot} onClick={pickNearest} raycast={dotRaycast} frustumCulled={false}>
             <pointsMaterial color={PORT_COLOR} size={3 * dpr} sizeAttenuation={false} transparent opacity={0.95} depthWrite={false} toneMapped={false} fog={false} />
           </points>
         )}

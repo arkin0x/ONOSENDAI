@@ -228,6 +228,11 @@ export class ViewTapGesture {
     if (this.phase === 'press' && far) this.phase = 'orbit'
   }
 
+  /** Whether the finger is (or lifted) within the slop of where it landed. */
+  get still(): boolean {
+    return Math.hypot(this.x - this.x0, this.y - this.y0) <= TAP_SLOP_PX
+  }
+
   /** Time passing with the finger still: a press held AIM_HOLD_MS aims. */
   tick(now: number): void {
     if (this.phase === 'press' && now - this.t0 >= AIM_HOLD_MS) this.phase = 'aim'
@@ -237,7 +242,11 @@ export class ViewTapGesture {
   up(id: number, x: number, y: number, now: number, cancel = false): ViewTapEnd {
     if (id !== this.id) return null
     this.tick(now)
-    const was = this.phase
+    // Held long enough by the events' own times: the frames tick on the page's clock, which a stall leaves behind the
+    // lift, so a quick tap could read as an aim and its click be dropped (owner, 2026-12-07: a star tapped only moved
+    // the cursor). An aim the frames saw on a quick press is a tap.
+    const held = now - this.t0 >= AIM_HOLD_MS
+    const was = this.phase === 'aim' && !held ? 'press' : this.phase
     this.phase = 'idle'
     this.id = -1
     if (cancel) return null

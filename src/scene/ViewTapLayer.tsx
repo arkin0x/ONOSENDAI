@@ -132,6 +132,22 @@ export function aimViewTap(camera: Camera, canvas: HTMLElement, clientX: number,
   }
 }
 
+/**
+ * Whether the finger at (clientX, clientY) is on a tap target that opens something (a star, a coin, a message: one
+ * with no `aimAt`), as its click would judge it. A press there that stays still, held or not, is a press on it: no
+ * ghost, and the lift places no cursor (owner, 2026-12-07: "stars on starred coordinates can't be tapped"). An aim that
+ * slid away, or points at one from 64px above the finger, places as any aim does.
+ */
+export function opensUnder(camera: Camera, canvas: HTMLElement, clientX: number, clientY: number, targets: ReadonlyArray<Object3D>): boolean {
+  if (targets.length === 0) return false
+  const rect = canvas.getBoundingClientRect()
+  if (!(rect.width > 0 && rect.height > 0)) return false
+  ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1)
+  ray.setFromCamera(ndc, camera)
+  const claim = nearestTapClaim(ray, targets)
+  return claim !== null && !claim.object.userData.aimAt
+}
+
 /** A grid patch of (2R + 1) cells a side on the plane square to `axis`, centred on 0, lines on the cells' edges. */
 function gridGeometry(axis: RenderAxis, r: number): BufferGeometry {
   const pts: number[] = []
@@ -213,6 +229,8 @@ export function ViewTapLayer(): JSX.Element {
         if (aim) viewTap.pending = aim.position
         return
       }
+      // A held press that stayed on a star, a coin or a message is a press on it: its click opens it, no cursor moves.
+      if (g.still && opensUnder(st.camera, surface, e.clientX, e.clientY, st.internal.interaction)) return
       // A held aim places where it pointed, over the finger (aimPoint), not under it.
       const lifted = aimPoint(e.clientX, e.clientY, true, surface.getBoundingClientRect().top)
       const held = aimViewTap(st.camera, surface, lifted.x, lifted.y, st.internal.interaction)
@@ -273,7 +291,8 @@ export function ViewTapLayer(): JSX.Element {
   useFrame((state) => {
     const g = viewTap.gesture
     g.tick(performance.now())
-    const on = g.showing && viewTouchNow()
+    // A finger still on a star, a coin or a message aims nowhere: no ghost, no cross (the lift opens it, above).
+    const on = g.showing && viewTouchNow() && !(g.still && opensUnder(state.camera, gl.domElement, g.x, g.y, state.internal.interaction))
     const top = on && g.aiming ? gl.domElement.getBoundingClientRect().top : 0
     const p = aimPoint(g.x, g.y, on && g.aiming, top)
     const aim = on ? aimViewTap(state.camera, gl.domElement, p.x, p.y, state.internal.interaction) : null

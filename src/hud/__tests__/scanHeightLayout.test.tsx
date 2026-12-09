@@ -578,16 +578,28 @@ const V2_CSS = ((): string | null => {
 })()
 
 describe.skipIf(!HAVE_CHROMIUM || V2_CSS === null)('MAIN as v2 left it, the HOSAKA mark up (review of #1132: this change is VIEW\'s only)', () => {
+  // With the menu's columns open beside the scene on a touch screen the right thumb's cluster (JUMP and DOWN, SMASH,
+  // SURVEY, PLACE and the ghost block's distance) slides inboard as one group (owner, 2026-12-09; airStripLayout.test.ts
+  // measures it). There everything else is compared; a closed menu and a phone compare the cluster too.
   const where = async (css: string, w: number, h: number, touch: boolean, menu: boolean): Promise<string[]> => {
     const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
     try {
       const tab = await ctx.newPage()
       await tab.route('**/*', (r) => r.abort())
       await tab.setContent(mainPage(css, touch, menu))
-      return await tab.evaluate(() => [...document.querySelectorAll('.app *')].map((e) => {
+      // The columns are beside the scene exactly when the app has turned the right one into a shift.
+      const slid = await tab.evaluate(() => {
+        const probe = document.createElement('div')
+        probe.style.cssText = 'position: absolute; width: var(--hud-shift-r); height: 1px'
+        document.body.append(probe)
+        const w = probe.getBoundingClientRect().width
+        probe.remove()
+        return w > 0
+      })
+      return await tab.evaluate((skip) => [...document.querySelectorAll('.app *')].filter((e) => !skip || !e.closest('.walkside, .terrain-tools')).map((e) => {
         const r = e.getBoundingClientRect(), cs = getComputedStyle(e)
         return `${String(e.className)} ${cs.display} ${cs.visibility} ${r.left},${r.top},${r.width}x${r.height}`
-      }))
+      }), touch && slid)
     } finally {
       await ctx.close()
     }

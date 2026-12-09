@@ -20134,6 +20134,23 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .app:has(.terrainview) .terrain-tools .terrain-tools__slot .terrain-act { height: 44px; }
 .app:has(.terrainview) .terrain-tools .terrain-act .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; padding: 0 3px; font-size: 8px; }
+/* A touch screen with the menu's columns open beside the scene (a tablet on its side, 1101px and up; owner, 2026-12-09:
+   "the buttons being in the wrong spot while the menu is open on a large screen? this is my galaxy tablet"): the whole
+   right thumb's cluster slides inboard by the right column's width as one group, the column (SMASH, SURVEY, PLACE) and
+   the ghost block's distance with JUMP and DOWN (or GRAVITY) and the LOOK ball, which already did, so none of it stands
+   on the column. Closed, all of it keeps the screen's right edge, as on v2 (the right thumb's place, as MOVE keeps the
+   left edge). Where the scene then has no room right of the hotbar for the distance (under about 1360px wide), it
+   takes its phone place under JUMP and DOWN and they rise just enough for it (--air-raise, as on a phone held upright);
+   that move eases with the slide (left and bottom, JUMP and DOWN's own 160ms), never a snap. A desktop with a touch
+   screen as well keeps its own block (hover and a fine pointer, above); a phone never has the columns beside the scene.
+   Measured by scripts/tablet-controls-shots.mjs and src/hud/__tests__/airStripLayout.test.ts. */
+@media (min-width: 1101px) and (hover: none), (min-width: 1101px) and (pointer: coarse) {
+  .app:has(.terrainview) .terrain-tools { translate: calc(-1 * var(--hud-shift-r)) 0; }
+  .app:has(.terrainview):has(.hud__col) {
+    --air-raise: clamp(0px, -1000 * var(--air-room), var(--tools-bottom) + 44px + 8px - var(--walkside-bottom) - var(--walkside-lift) - var(--gravity-h) - var(--arc-gap));
+  }
+  :root[data-hud-slide] .app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air { transition: left 160ms ease, bottom 160ms ease; }
+}
 /* The first visit's steps over the column, upright (150px of column, a gap); on its side the earlier rules keep them
    beside the cross. The distance is under JUMP and DOWN now, never over the column, so they never rise for it. */
 @media (min-height: 521px) {

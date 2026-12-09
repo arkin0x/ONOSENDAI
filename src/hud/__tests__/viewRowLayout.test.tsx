@@ -80,6 +80,9 @@ import { useNewcomer } from '../../newcomer/useNewcomer'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useViewToggle } from '../../store/viewToggle'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
+import { useTerrain } from '../../store/useTerrain'
+import { emptyInventory } from '../../lib/terrain/terrainDb'
+import { withHeld } from '../../lib/terrain/hotbarSlots'
 
 const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
 const CHAMFER = readFileSync(fileURLToPath(new URL('../ui/chamfer.css', import.meta.url)), 'utf8')
@@ -117,6 +120,8 @@ beforeAll(async () => {
   useCyberspace.setState({ cursor: { ...s.cursor, x: s.cursor.x + 4n } })
   // Past the tour, so a placement is VIEW's quiet session (store/placeSession.ts buildRetired), not BUILD.
   useNewcomer.setState({ record: { seen: [] } })
+  // Something VIEW places in the slot chosen, so PLACE HERE shows (it hides with nothing placeable in hand).
+  useTerrain.setState({ inventory: withHeld({ ...emptyInventory(), slot: 0 }, { kind: 'item', id: 'k', name: 'Key' }, 0) })
   markup = [TouchControls, ViewHotbar, ChatDock, ViewFlyButtons].map((c) => renderToString(createElement(c))).join('')
   // Not live: the hide stays on this device, so the cards carry LOCAL (the case with the most to show).
   useCyberspace.setState({ live: false })
@@ -371,4 +376,18 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       }
     }, 30_000)
   }
+})
+
+describe('PLACE HERE only when placeable (owner, 2026-12-07)', () => {
+  it('hidden in its place with nothing, a block or a tool chosen; shown with something VIEW places', () => {
+    const draw = (): string => renderToString(createElement(ViewHotbar))
+    const placeHere = (html: string): string => /<button[^>]*terrain-placehere[^>]*>/.exec(html)?.[0] ?? ''
+    useTerrain.setState({ inventory: { ...emptyInventory(), slot: 0 } })
+    expect(placeHere(draw())).toContain('is-hidden')
+    useTerrain.setState({ inventory: { ...emptyInventory(), hotbar: [5, 0, 0, 0, 0, 0, 0, 0, 0], counts: { 5: 3 }, slot: 0 } })
+    expect(placeHere(draw())).toContain('is-hidden')
+    useTerrain.setState({ inventory: withHeld({ ...emptyInventory(), slot: 0 }, { kind: 'item', id: 'k', name: 'Key' }, 0) })
+    expect(placeHere(draw())).not.toContain('is-hidden')
+    expect(placeHere(draw())).not.toBe('')
+  })
 })

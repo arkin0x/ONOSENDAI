@@ -186,6 +186,10 @@ function SlotMenu(): JSX.Element | null {
   const inv = useTerrain((s) => s.inventory)
   const shown = open !== null || moving !== null
   useEscape('chip', shown, () => useSlotMenu.setState({ open: null, moving: null }))
+  // The bag opening puts the menu (or a MOVE waiting) away: it is hidden under the bag, and in VIEW it would hold the
+  // bar's layer at the menu's height, under the bag (styles.css .terrain-viewbar:has(.slotmenu)).
+  const bag = useTerrain((s) => s.sheet)
+  useEffect(() => { if (bag && shown) useSlotMenu.setState({ open: null, moving: null }) }, [bag, shown])
   if (moving !== null) {
     return (
       <div className="slotmenu chamfered" role="status">
@@ -225,7 +229,11 @@ export function HotbarSlots({ view = false, after }: { view?: boolean; after?: J
   )
 }
 
-/** PLACE HERE beside the bar in VIEW: a typed slot at the view's cursor, at any distance (E); a block back in MAIN, where blocks place. Dim with nothing in hand. */
+/**
+ * PLACE HERE beside the bar in VIEW: a typed slot at the view's cursor, at any distance (E). Shown only while the slot
+ * chosen holds something it places (owner, 2026-12-07: "PLACE HERE only when placeable"): with nothing, a block or a
+ * tool in hand it is hidden in its place, so nothing beside it moves (E still takes a block or a tool back to MAIN).
+ */
 function PlaceHere(): JSX.Element {
   const typed = useTerrain((s) => heldAt(s.inventory, s.inventory.slot) !== null)
   const block = useTerrain((s) => !!s.inventory.hotbar[s.inventory.slot])
@@ -234,7 +242,9 @@ function PlaceHere(): JSX.Element {
   return (
     <button
       type="button"
-      className={`terrain-placehere chamfered${typed || block ? '' : ' is-dim'}`}
+      className={`terrain-placehere chamfered${typed ? '' : ' is-hidden'}`}
+      aria-hidden={typed ? undefined : true}
+      tabIndex={typed ? undefined : -1}
       aria-keyshortcuts="E"
       title={typed ? 'Place it at the cursor: the cards open there (E)'
         : tool === 'compiler' ? 'The Compiler smashes in MAIN: back to MAIN with it in hand'

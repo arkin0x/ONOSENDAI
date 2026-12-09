@@ -51,8 +51,8 @@ export function stepOpen(): boolean {
 
 /**
  * STEP down (-1) or up (+1), between 2^0 and the zoom. Only while stepOpen. STEP up at the zoom raises the zoom itself
- * (review of #1149): NUDGE's pad, the only touch route to + and − in VIEW, stands down while the cards are up, so STEP
- * is the one size control there, and a phone can still go up to a bigger cell while placing. The step follows the zoom.
+ * (review of #1149): NUDGE's pad stands down while the cards are up, so a phone can still go up to a bigger cell from
+ * STEP while placing, as from MOVE's + (hud/DeployBar.tsx). The step follows the zoom.
  */
 export function stepBuild(delta: 1 | -1): void {
   if (!stepOpen()) return

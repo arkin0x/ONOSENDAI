@@ -130,7 +130,7 @@ import { AXIS_BITS, SECTOR_HEIGHT, SECTOR_HINT, isSectorHint, searchExponent } f
 import { MAX_SCALE_EXP, deployPoint, type Position } from '../lib/space'
 import { buildAt, buildPlane, buildStepOf, moveStepOf } from '../lib/buildCursor'
 import { stepBuild } from '../store/buildStep'
-import { canNudge, cursorDistance, distanceWords, nudgeAway, useHotbarReturn } from '../store/hotbarPlace'
+import { cursorDistance, distanceWords, useHotbarReturn } from '../store/hotbarPlace'
 // Placing past the tour opens VIEW, not BUILD: its subscriptions live there (loaded with the bar, always mounted).
 import '../store/placeSession'
 import { useBuilder } from '../store/useBuilder'
@@ -631,8 +631,6 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const quietSession = useBuilder((s) => s.active && s.quiet)
   const reachOn = useCyberspace((s) => fromHotbar || quietSession || mainPlacing(s))
   const away = useCyberspace((s) => (reachOn ? cursorDistance(s) : 0))
-  const farOk = useCyberspace((s) => reachOn && canNudge(1, s))
-  const nearOk = useCyberspace((s) => reachOn && canNudge(-1, s))
   // Over MAIN an arrow that would put it into you or into a block is dimmed (store/cursorStep.ts canStepCursor): it
   // moves nothing, and nothing is said. One word, so the bar draws again only when that changes.
   const stuck = useCyberspace((s) => (reachOn && s.placeAim !== null ? MOVE_NAMES.filter((m) => !canStepCursor(m, s)).join(' ') : ''))
@@ -955,12 +953,16 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
 
   // MOVE, first, while placing (above, reachOn): how far it is from you, the six arrows NUDGE's pad has, the same
   // arrows in the same places (FAR, up, NEAR over left, down, right) stepping it the same way (hud/cursorMoves.tsx,
-  // store/cursorStep.ts stepCursor), and NEAR and FAR to bring it in or send it out a STEP along the way you placed it.
-  // A VIEW places at any distance, so the number has no cap and no warning colour. The arrows stand where the card's
-  // picture stands on the others, the three below them on the controls' row, so the card is no taller than any other.
-  // Their keys are printed with a mouse in VIEW (the arrow keys, R and F step the cursor there); over MAIN those keys
-  // walk, so nothing is printed.
+  // store/cursorStep.ts stepCursor), and the zoom under them: −, the scale (a press goes back to 2^0, as NUDGE's hub
+  // does) and + (owner, 2026-12-07: "remove near and far, they are useless", "add zoom -, zoom reset (2^x), and zoom +
+  // under the 6 direction buttons"). NUDGE's pad, its + and − with it, stands down while the cards are up.
+  // A VIEW places at any distance, so the number has no cap and no warning colour. The nine keys stand as one 3 by 3 pad
+  // where the card's picture stands on the others, so the card is no taller than any other.
+  // Their keys are printed with a mouse in VIEW (the arrow keys, R, F, Q and E); over MAIN those keys walk, so nothing
+  // is printed.
   const moves = cursorMoveKeys((_letter, arrow) => arrow)
+  // E zooms in VIEW, except while a placement from the hotbar is up, when it presses HIDE (usePlaceKey, above).
+  const zoomInKey = !overMain && !fromHotbar
   const moveKey = (k: CursorMoveKey): JSX.Element => (
     <button key={k.cell} type="button" className={`dcard__btn dmove__key dmove__key--${k.cell} chamfered`} data-cell={k.cell} {...bind(() => stepCursor(k.cell))} disabled={stuck.split(' ').includes(k.cell)} title={overMain ? k.title.replace(/ \(.*\)$/, '') : k.title} aria-label={k.title.replace(/ \(.*\)$/, '')}>
       {k.glyph}
@@ -973,12 +975,21 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
       <>
         <CardValue tip={`${away.toLocaleString('en-US')} gibsons from your avatar`}>{distanceWords(away)}</CardValue>
         <CardFoot>{away === 1 ? '1 GIBSON AWAY' : 'GIBSONS AWAY'}</CardFoot>
-        {/* The arrows and NEAR / FAR in one group, laid out by the card's width (styles.css "MOVE while placing"). */}
+        {/* The arrows and the zoom in one group, laid out by the card's size (styles.css "MOVE while placing"). */}
         <CardControls label="Move it">
           <span className="dmove dmove--top">{moves.slice(0, 3).map(moveKey)}</span>
           <span className="dmove dmove--low">{moves.slice(3).map(moveKey)}</span>
-          <button className="dcard__btn dmove__near chamfered" {...bind(() => nudgeAway(-1))} disabled={!nearOk} aria-label="Nearer to you" title="Bring it a step nearer">NEAR</button>
-          <button className="dcard__btn dmove__far chamfered" {...bind(() => nudgeAway(1))} disabled={!farOk} aria-label="Farther from you" title={away !== 0 && !farOk ? 'At the edge of space this way' : 'Send it a step farther'}>FAR</button>
+          <span className="dmove dmove--zoom">
+            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--in chamfered" {...bind(() => useCyberspace.getState().adjustScale(-1))} disabled={scaleExp <= 0} title={zoomInKey ? 'Finer scale (E)' : 'Finer scale'} aria-label="Finer scale">
+              −{zoomInKey && <span className="dmove__keyhint" aria-hidden>E</span>}
+            </button>
+            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--reset chamfered" {...bind(() => { const cs = useCyberspace.getState(); cs.adjustScale(-cs.scaleExp) })} disabled={scaleExp <= 0} title="Reset scale to 2^0" aria-label={`Scale 2^${scaleExp}. Reset to 2^0`}>
+              2<sup>{scaleExp}</sup>
+            </button>
+            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--out chamfered" {...bind(() => useCyberspace.getState().adjustScale(1))} disabled={scaleExp >= MAX_SCALE_EXP} title={overMain ? 'Coarser scale' : 'Coarser scale (Q)'} aria-label="Coarser scale">
+              +{!overMain && <span className="dmove__keyhint" aria-hidden>Q</span>}
+            </button>
+          </span>
         </CardControls>
       </>
     ),
@@ -993,7 +1004,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
         <CardFoot>KEYS , AND .</CardFoot>
         <CardControls>
           <button className="dcard__btn dcard__step chamfered" {...bind(() => stepBuild(-1))} disabled={!stepOpen || moveStep <= 0} aria-label="Finer step (comma)" title="Finer step (,)">−</button>
-          {/* At the zoom, + zooms out (store/buildStep.ts): the one size control while placing. */}
+          {/* At the zoom, + zooms out (store/buildStep.ts), as MOVE's + does. */}
           <button className="dcard__btn dcard__step chamfered" {...bind(() => stepBuild(1))} disabled={!stepOpen || (moveStep >= scaleExp && scaleExp >= MAX_SCALE_EXP)} aria-label={moveStep >= scaleExp ? 'Bigger steps (period)' : 'Coarser step (period)'} title={moveStep >= scaleExp ? 'Bigger steps: zooms out (.)' : 'Coarser step (.)'}>+</button>
         </CardControls>
       </>

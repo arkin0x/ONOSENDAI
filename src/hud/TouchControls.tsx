@@ -577,10 +577,18 @@ export function TouchControls(): JSX.Element {
   // terrain/TerrainDock.tsx). The VIEW button stays VIEW, lit, in the very slot of MAIN's VIEW, and one press goes back
   // to MAIN, every time (owner, 2026-12-03: "All you do is you press View again to go back"). HOP stands where MAIN's
   // HOP stood (hopButton, below); BUILD and SCAN are in the view menu (hud/ViewMenu.tsx) and on B and N.
+  // With a placement lined up VIEW cannot go back (place or cancel it first), so it stands hidden in its place (owner,
+  // 2026-12-07: "remove view from the hide overlay. It doesn't work there"), nothing beside it moving.
+  const viewGone = placing && held
+  // RECALL over the cards with the cursor on you has nothing to bring back: hidden in its place too (owner, 2026-12-07).
+  const cursorOnYou = useCyberspace((s) => samePosition(s.cursor, s.position))
+  const recallAway = cardsUp && cursorOnYou && !computing && !stopping
   const viewOnButton = (
     <button
       key="mode-view"
-      className={`touchops__commit is-view is-on is-back${cham}`}
+      className={`touchops__commit is-view is-on is-back${viewGone ? ' touchops__away' : ''}${cham}`}
+      aria-hidden={viewGone || undefined}
+      tabIndex={viewGone ? -1 : undefined}
       aria-pressed
       title={placing && held ? 'Place or cancel what is lined up first' : 'View. Press to go back to MAIN (V or Tab)'}
       aria-label="View. Press to go back to MAIN"
@@ -838,7 +846,9 @@ export function TouchControls(): JSX.Element {
           >{say(MODE_WORD[second], plain)}</button>
         ) : <button
           key="cancel"
-          className={`touchops__cancel${veil('pad.recall')}${cham}`}
+          className={`touchops__cancel${veil('pad.recall')}${recallAway ? ' touchops__away' : ''}${cham}`}
+          aria-hidden={recallAway || undefined}
+          tabIndex={recallAway ? -1 : undefined}
           title={walking && riding ? 'Stop the ride and go back to where you got on (X)'
             : walking ? 'Stop the walk where the chain is now (X)'
             : computing ? 'Cancel proof (X)'

@@ -8402,7 +8402,17 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       if (slim.events !== d.events) carryParse(d.events, slim.events, slim.ids)
       d.events = slim.events
     }
-    const following = cur.atHead()
+    // A different genesis is a newer spawn taking over.
+    const replaced = cur.events.length > 0 && d.genesisId !== cur.genesisId
+    // A respawn from another device ends the chain in hand, and with it a
+    // place in its history (exploreIndex) and a boarding of it (transit):
+    // both name the chain that is gone. Kept, the index pointed past the new
+    // chain's end, so the CHAIN chip read full as at the head while CHAT
+    // said "Come back to your head to talk" (owner, 2026-12-09: "i respawned
+    // and caught up on another device. now i cant chat"). A view or a
+    // spectation is about a place or a person, not the chain, and stays.
+    const stale = replaced && !forked
+    const following = cur.atHead() || (stale && cur.spectate === null && cur.focus === null)
     // What this fold cost and what it brought. Dropped actions are this
     // device's own work the fold left out of the chain (a newer spawn took
     // over); adopted ones are another device's, and are why the avatar just
@@ -8411,8 +8421,6 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const lost = cur.events.filter((e) => !kept.has(e.id))
     const dropped = lost.length
     const adopted = chainEvents.filter((e) => !seen.has(e.id)).length
-    // A different genesis is a newer spawn taking over.
-    const replaced = cur.events.length > 0 && d.genesisId !== cur.genesisId
     // A loss stays reported until it is read. The other device's events
     // arrive one fold at a time, so the fold that replaced your chain is
     // usually followed at once by one that only brings the rest of it; that
@@ -8437,6 +8445,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       plane: d.plane,
       headPlane: d.headPlane,
       positionHistory: d.positionHistory,
+      // History and a boarding of a chain a respawn replaced (`stale` above).
+      // Spectating, the history on show is theirs, and stays.
+      ...(stale ? { transit: null, ...(cur.spectate === null ? { exploreIndex: null } : {}) } : {}),
       // Follow to the new head only if you were living at it; browsing history
       // or spectating keeps its view while the chain updates underneath.
       // In WALK the cursor is the walk's predicted head (store/useWalk.ts),

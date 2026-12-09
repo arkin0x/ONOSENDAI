@@ -88,9 +88,6 @@ export function aimViewTap(camera: Camera, canvas: HTMLElement, clientX: number,
   // tapped for the cursor not to the shard's origin"; scene/WorldShards.tsx shardAimAt).
   const claim = targets.length > 0 ? nearestTapClaim(ray, targets) : null
   const shardAt = claim ? (claim.object.userData.aimAt as ((r: Ray, c: Camera) => Position | null) | undefined)?.(ray.ray, camera) ?? null : null
-  // A target that opens something (a star, a coin, a message: no aimAt) under the finger has the tap: no cell, no ghost,
-  // nothing waiting for the click (owner, 2026-12-07: "stars on starred coordinates can't be tapped").
-  const opens = claim !== null && !claim.object.userData.aimAt
   const onShard = (): ViewTapAim => ({ position: shardAt!, render: aimCentres(shardAt!, origin, scale, axes).cell, plane: null })
 
   // A block of your field under the finger, within reach of the cursor: the face's cell.
@@ -115,13 +112,11 @@ export function aimViewTap(camera: Camera, canvas: HTMLElement, clientX: number,
       // The block itself, how far from the eye: a shard nearer than it has the finger.
       const solid = aimCentres({ x: w.x + BigInt(hit.cell[0]), y: w.y + BigInt(hit.cell[1]), z: w.z + BigInt(hit.cell[2]) }, origin, scale, axes).cell
       const blockDistance = Math.hypot(solid[0] - o[0], solid[1] - o[1], solid[2] - o[2]) - 0.5
-      if (opens && claim!.distance <= blockDistance) return null
       if (shardAt && claim!.distance <= blockDistance) return onShard()
       behindBlock = true
       if (Math.hypot(render[0] - centre[0], render[1] - centre[1], render[2] - centre[2]) <= MAX_TAP_CELLS) return { position, render, plane: null }
     }
   }
-  if (opens && !behindBlock) return null
   if (shardAt && !behindBlock) return onShard()
 
   // Open space: the work plane through the cursor.
@@ -139,7 +134,9 @@ export function aimViewTap(camera: Camera, canvas: HTMLElement, clientX: number,
 
 /**
  * Whether the finger at (clientX, clientY) is on a tap target that opens something (a star, a coin, a message: one
- * with no `aimAt`), as its click would judge it. A press there, held or not, is a tap on it: the lift moves no cursor.
+ * with no `aimAt`), as its click would judge it. A press there that stays still, held or not, is a press on it: no
+ * ghost, and the lift places no cursor (owner, 2026-12-07: "stars on starred coordinates can't be tapped"). An aim that
+ * slid away, or points at one from 64px above the finger, places as any aim does.
  */
 export function opensUnder(camera: Camera, canvas: HTMLElement, clientX: number, clientY: number, targets: ReadonlyArray<Object3D>): boolean {
   if (targets.length === 0) return false
@@ -232,8 +229,8 @@ export function ViewTapLayer(): JSX.Element {
         if (aim) viewTap.pending = aim.position
         return
       }
-      // A held press on a star, a coin or a message is a press on it: its click opens it, and no cursor moves.
-      if (opensUnder(st.camera, surface, e.clientX, e.clientY, st.internal.interaction)) return
+      // A held press that stayed on a star, a coin or a message is a press on it: its click opens it, no cursor moves.
+      if (g.still && opensUnder(st.camera, surface, e.clientX, e.clientY, st.internal.interaction)) return
       // A held aim places where it pointed, over the finger (aimPoint), not under it.
       const lifted = aimPoint(e.clientX, e.clientY, true, surface.getBoundingClientRect().top)
       const held = aimViewTap(st.camera, surface, lifted.x, lifted.y, st.internal.interaction)
@@ -294,8 +291,8 @@ export function ViewTapLayer(): JSX.Element {
   useFrame((state) => {
     const g = viewTap.gesture
     g.tick(performance.now())
-    // A finger on a star, a coin or a message aims nowhere: no ghost, no cross (the lift opens it, above).
-    const on = g.showing && viewTouchNow() && !opensUnder(state.camera, gl.domElement, g.x, g.y, state.internal.interaction)
+    // A finger still on a star, a coin or a message aims nowhere: no ghost, no cross (the lift opens it, above).
+    const on = g.showing && viewTouchNow() && !(g.still && opensUnder(state.camera, gl.domElement, g.x, g.y, state.internal.interaction))
     const top = on && g.aiming ? gl.domElement.getBoundingClientRect().top : 0
     const p = aimPoint(g.x, g.y, on && g.aiming, top)
     const aim = on ? aimViewTap(state.camera, gl.domElement, p.x, p.y, state.internal.interaction) : null

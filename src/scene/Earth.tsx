@@ -25,7 +25,7 @@ import { useEffect, useMemo } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { BackSide, BufferGeometry, Float32BufferAttribute } from 'three'
 import { COAST, EARTH, MERIDIAN } from '../lib/palette'
-import { GRID_RADIUS, cellDelta, stepFor, type ViewAxes } from '../lib/space'
+import { GRID_RADIUS, cellDelta, stepFor, type Position, type ViewAxes } from '../lib/space'
 import { EARTH_RADIUS_KM, formatLatLonDeg, originCsMetres, surfaceHit, surfaceVertex } from '../lib/earthSurface'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { viewHyperspace } from '../store/useHyperspace'
@@ -59,6 +59,21 @@ function inCells(value: bigint, step: bigint): number {
   return Number((value * 10_000n) / step) / 10_000
 }
 
+/** Earth's globe in render space for a view (its centre and radius in cells, as Earth draws it); null off plane 0. */
+export function earthInRender(position: Position, scaleExp: number, plane: number, axes: ViewAxes): { centre: [number, number, number]; radius: number } | null {
+  // Ideaspace has no physical mapping at all (§9.1), so there is no planet in it.
+  if (plane !== 0) return null
+  const radius = inCells(RADIUS_GIBSONS, stepFor(scaleExp))
+  const origin = alignedOrigin(position, scaleExp)
+  // Minus one half: the continuous family's cell-cube convention, the same
+  // shift pointCentre applies, so the globe and its landfall shell stay
+  // glued to each other AND to the cell-drawn world around them.
+  const centre = [axes.right, axes.up, axes.out].map(
+    (a) => (cellDelta(CENTRE, origin[a.axis], scaleExp) - 0.5) * a.dir,
+  ) as [number, number, number]
+  return { centre, radius }
+}
+
 export function Earth({ axes }: Props): JSX.Element | null {
   const position = useCyberspace((s) => s.anchor)
   const scaleExp = useCyberspace((s) => s.scaleExp)
@@ -69,24 +84,13 @@ export function Earth({ axes }: Props): JSX.Element | null {
   const drawReach = useDrawReach((s) => Math.max(GRID_RADIUS * 8, s.reach))
 
   const globe = useMemo(() => {
-    // Ideaspace has no physical mapping at all (§9.1), so there is no planet in
-    // it to draw.
-    if (plane !== 0) return null
-
-    const step = stepFor(scaleExp)
-    const radius = inCells(RADIUS_GIBSONS, step)
+    const at = earthInRender(position, scaleExp, plane, axes)
+    if (!at) return null
+    const { centre, radius } = at
 
     // Too big to read as a sphere, or smaller than the unit you move in. Both
     // ends are the same cutoff the sector cage uses, for the same reason.
     if (radius * 2 > GRID_RADIUS * 8 || radius * 2 < 1) return null
-
-    const origin = alignedOrigin(position, scaleExp)
-    // Minus one half: the continuous family's cell-cube convention, the same
-    // shift pointCentre applies, so the globe and its landfall shell stay
-    // glued to each other AND to the cell-drawn world around them.
-    const centre = [axes.right, axes.up, axes.out].map(
-      (a) => (cellDelta(CENTRE, origin[a.axis], scaleExp) - 0.5) * a.dir,
-    ) as [number, number, number]
 
     // Off in the dark somewhere. Building a sphere nobody can see is wasted
     // work, and at a random spawn this is the overwhelmingly common case.

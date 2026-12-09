@@ -228,6 +228,11 @@ export class ViewTapGesture {
     if (this.phase === 'press' && far) this.phase = 'orbit'
   }
 
+  /** Whether the finger is (or lifted) within the slop of where it landed. */
+  get still(): boolean {
+    return Math.hypot(this.x - this.x0, this.y - this.y0) <= TAP_SLOP_PX
+  }
+
   /** Time passing with the finger still: a press held AIM_HOLD_MS aims. */
   tick(now: number): void {
     if (this.phase === 'press' && now - this.t0 >= AIM_HOLD_MS) this.phase = 'aim'

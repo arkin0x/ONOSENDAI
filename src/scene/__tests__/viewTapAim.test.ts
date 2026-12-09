@@ -9,7 +9,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BufferGeometry, Float32BufferAttribute, Object3D, PerspectiveCamera, Points, Raycaster as ThreeRaycaster, Vector2, Vector3, type Intersection, type Ray, type Raycaster } from 'three'
-import { PICK_MIN_PX, fingerPick } from '../StopField'
+import { PICK_MIN_PX, fingerPick, type Globe } from '../StopField'
 import { aimViewTap, opensUnder } from '../ViewTapLayer'
 import { useCyberspace } from '../../store/useCyberspace'
 import { setTerrainSession, type TerrainSession } from '../../store/useTerrain'
@@ -178,35 +178,27 @@ describe('a finger on a shard', () => {
     expect(off(behind.position)).toEqual([0, 0, 0])
   })
 
-  it('a tap target that opens something (a star, a coin, a message: no cell of its own) has the finger: no cell, no ghost (owner, 2026-12-07: stars could not be tapped)', () => {
+  it('a tap target that is no shard (no cell of its own) leaves the plane to the aim; opensUnder finds it (a still press on it opens it)', () => {
     const t = shardTarget(5, shardAt)
     t.userData.aimAt = undefined
     const cam = camera([0, 0, 12])
-    expect(aimViewTap(cam, canvas, SIZE / 2 + 150, SIZE / 2 - 80, [t])).toBeNull()
+    expect(aimViewTap(cam, canvas, SIZE / 2 + 150, SIZE / 2 - 80, [t])!.plane).toBe(2)
     expect(opensUnder(cam, canvas, SIZE / 2 + 150, SIZE / 2 - 80, [t])).toBe(true)
     // A shard is no such target, and nothing under the finger is none either.
     expect(opensUnder(cam, canvas, SIZE / 2, SIZE / 2, [shardTarget(5, shardAt)])).toBe(false)
     expect(opensUnder(cam, canvas, SIZE / 2, SIZE / 2, [])).toBe(false)
   })
 
-  it('such a target behind a block leaves the finger to the block\'s face', () => {
-    setTerrainSession(session())
-    const side = axes.out.axis === 'z' ? axes.out.dir : 1
-    const cam = camera([0, 0, 10 * side], [0, 0, -5 * side])
-    const t = shardTarget(30, shardAt)
-    t.userData.aimAt = undefined
-    expect(off(aimViewTap(cam, canvas, SIZE / 2, SIZE / 2, [t])!.position)).toEqual([0, 0, 0])
-    const near = shardTarget(4, shardAt)
-    near.userData.aimAt = undefined
-    expect(aimViewTap(cam, canvas, SIZE / 2, SIZE / 2, [near])).toBeNull()
-  })
 })
 
 describe('Earth\'s hyperjump dots take a fingertip (owner, 2026-12-07: "Earth hyperjump anchors can\'t be tapped")', () => {
-  /** One dot at the origin, seen from `away` along z, the tap `px` CSS pixels to its side on an 800px-high canvas. */
-  function hits(away: number, px: number): Intersection[] {
+  /**
+   * One dot at `dot`, seen from `away` along z, the tap `px` CSS pixels to its side on an 800px-high canvas, with a
+   * finger (or a mouse), a globe or none.
+   */
+  function hits(away: number, px: number, finger = true, globe: Globe | null = null, dot: [number, number, number] = [0, 0, 0]): Intersection[] {
     const geometry = new BufferGeometry()
-    geometry.setAttribute('position', new Float32BufferAttribute([0, 0, 0], 3))
+    geometry.setAttribute('position', new Float32BufferAttribute(dot, 3))
     const dots = new Points(geometry)
     dots.updateMatrixWorld()
     const cam = camera([0, 0, away])
@@ -215,15 +207,31 @@ describe('Earth\'s hyperjump dots take a fingertip (owner, 2026-12-07: "Earth hy
     // The pixel's NDC: px to the right of the middle.
     ray.setFromCamera(new Vector2((px / SIZE) * 2, 0), cam)
     const out: Intersection[] = []
-    fingerPick(SIZE).call(dots, ray, out)
+    fingerPick(SIZE, () => finger, () => globe).call(dots, ray, out)
+    // The shared raycaster's threshold is left as it was.
+    expect(ray.params.Points.threshold).toBe(0.35)
     return out
   }
 
-  it('within PICK_MIN_PX on screen at any distance, and never wider than that far off', () => {
+  it('with a finger, within PICK_MIN_PX on screen at any distance, and never wider than that far off', () => {
     // Far off (VIEW of Earth): 0.35 units is a few pixels; 10px still takes it, 20px does not.
     expect(hits(2000, 10)).toHaveLength(1)
     expect(hits(2000, PICK_MIN_PX + 6)).toHaveLength(0)
     // Close by, the old 0.35 units is wider than a fingertip and stays.
     expect(hits(2, 40)).toHaveLength(1)
+  })
+
+  it('with a mouse, as before: 0.35 units only', () => {
+    expect(hits(2000, 10, false)).toHaveLength(0)
+    expect(hits(2, 40, false)).toHaveLength(1)
+  })
+
+  it('never a dot the planet hides: one on the far side, past the limb, is not taken; one on the near crust is', () => {
+    // A globe of radius 100 at the origin; the eye 2000 off along z.
+    const globe: Globe = { centre: [0, 0, 0], radius: 100 }
+    // On the far crust, a little off the line of sight: within the finger's net, but behind the planet.
+    expect(hits(2000, 2, true, globe, [3, 0, -99.9])).toHaveLength(0)
+    // The same spot on the near crust is seen.
+    expect(hits(2000, 2, true, globe, [3, 0, 99.9])).toHaveLength(1)
   })
 })

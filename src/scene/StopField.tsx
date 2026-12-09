@@ -60,6 +60,8 @@ import { getStopIndex, useHyperspace } from '../store/useHyperspace'
 import { selectStopInScene } from '../hud/HyperspacePanel'
 import { LANDFALL_DETAIL_SCALE_MAX, stopCoordExact, stopsDrawn } from '../lib/hyperspace/stops'
 import { coordToXyz } from 'cyberspace-core'
+import { fingerInput } from '../hooks/useFingerInput'
+import { earthInRender } from './Earth'
 
 /** Same tap-vs-drag slop as every other clickable thing in the scene. */
 const TAP_SLOP = 8
@@ -140,14 +142,20 @@ const PICK_THRESHOLD = 0.35
  */
 export const PICK_MIN_PX = 14
 
+/** Earth in render space, for fingerPick: its centre and radius in cells. */
+export interface Globe { centre: [number, number, number]; radius: number }
+
 /**
- * The dots' own raycast: Points' within PICK_THRESHOLD of the ray, or within PICK_MIN_PX on screen at the dot's depth,
- * whichever is wider. `screenHeight` is the canvas's CSS height; an orthographic camera keeps the plain threshold.
+ * The dots' own raycast. With a finger (hooks/useFingerInput.ts), a dot takes a tap within PICK_THRESHOLD of the ray
+ * or PICK_MIN_PX on screen at its depth, whichever is wider, and never one the planet hides: the wider net would
+ * otherwise reach a dot on Earth's far side past the limb (review of the fix: the globe's own hit, drawn on its back
+ * faces, comes after such a dot). With a mouse, Points' own raycast, as before. `screenHeight` is the canvas's CSS
+ * height; an orthographic camera keeps Points' own.
  */
-export function fingerPick(screenHeight: number): (this: Points, raycaster: Raycaster, hits: Intersection[]) => void {
+export function fingerPick(screenHeight: number, finger: () => boolean, globe: () => Globe | null): (this: Points, raycaster: Raycaster, hits: Intersection[]) => void {
   return function raycast(this: Points, raycaster: Raycaster, hits: Intersection[]): void {
     const cam = raycaster.camera as PerspectiveCamera | undefined
-    if (!cam || !(cam as { isPerspectiveCamera?: boolean }).isPerspectiveCamera || !(screenHeight > 0)) {
+    if (!finger() || !cam || !(cam as { isPerspectiveCamera?: boolean }).isPerspectiveCamera || !(screenHeight > 0)) {
       Points.prototype.raycast.call(this, raycaster, hits)
       return
     }
@@ -156,7 +164,8 @@ export function fingerPick(screenHeight: number): (this: Points, raycaster: Rayc
     const geometry = this.geometry
     if (!geometry.boundingSphere) geometry.computeBoundingSphere()
     const sphere = geometry.boundingSphere!
-    const far = raycaster.ray.origin.distanceTo(this.localToWorld(sphere.center.clone())) + sphere.radius
+    const o = raycaster.ray.origin
+    const far = o.distanceTo(this.localToWorld(sphere.center.clone())) + sphere.radius
     const prev = raycaster.params.Points.threshold
     const found: Intersection[] = []
     raycaster.params.Points.threshold = Math.max(PICK_THRESHOLD, PICK_MIN_PX * perPx * far)
@@ -165,10 +174,25 @@ export function fingerPick(screenHeight: number): (this: Points, raycaster: Rayc
     } finally {
       raycaster.params.Points.threshold = prev
     }
+    const earth = globe()
     for (const h of found) {
-      if ((h.distanceToRay ?? 0) <= Math.max(PICK_THRESHOLD, PICK_MIN_PX * perPx * h.distance)) hits.push(h)
+      if ((h.distanceToRay ?? 0) > Math.max(PICK_THRESHOLD, PICK_MIN_PX * perPx * h.distance)) continue
+      if (earth && hiddenBy(earth, o, h.point)) continue
+      hits.push(h)
     }
   }
+}
+
+/** Whether the line from the eye `o` to `p` passes inside the globe (a hair under its radius, so a dot on the near crust stays seen). */
+function hiddenBy(g: Globe, o: Vector3, p: Vector3): boolean {
+  const [cx, cy, cz] = g.centre
+  const dx = p.x - o.x, dy = p.y - o.y, dz = p.z - o.z
+  const len2 = dx * dx + dy * dy + dz * dz
+  if (!(len2 > 0)) return false
+  const t = Math.max(0, Math.min(1, ((cx - o.x) * dx + (cy - o.y) * dy + (cz - o.z) * dz) / len2))
+  const qx = o.x + dx * t - cx, qy = o.y + dy * t - cy, qz = o.z + dz * t - cz
+  const r = g.radius * 0.99
+  return qx * qx + qy * qy + qz * qz < r * r
 }
 
 /**
@@ -716,7 +740,10 @@ export function StopField({ axes }: Props): JSX.Element | null {
   // shared by everything clickable in the Canvas.
   const raycaster = useThree((s) => s.raycaster)
   const screenHeight = useThree((s) => s.size.height)
-  const dotRaycast = useMemo(() => fingerPick(screenHeight), [screenHeight])
+  const dotRaycast = useMemo(() => fingerPick(screenHeight, fingerInput, () => {
+    const cs = useCyberspace.getState()
+    return earthInRender(cs.anchor, cs.scaleExp, cs.anchorPlane, cs.axes())
+  }), [screenHeight])
   useEffect(() => {
     const prev = raycaster.params.Points.threshold
     raycaster.params.Points.threshold = PICK_THRESHOLD

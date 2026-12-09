@@ -150,6 +150,18 @@ describe('a tap, a drag and an aim', () => {
     expect(g.up(1, 100, 100, 100)).toBe('tap')
   })
 
+  it('still while within the slop of where it landed, held or not; not once it slid away, even when it lifts there', () => {
+    const g = new ViewTapGesture()
+    g.down(1, 100, 100, 0)
+    g.tick(AIM_HOLD_MS + 10)
+    g.move(1, 100 + TAP_SLOP_PX - 1, 100, AIM_HOLD_MS + 20)
+    expect(g.still).toBe(true)
+    g.move(1, 160, 100, AIM_HOLD_MS + 40)
+    expect(g.still).toBe(false)
+    expect(g.up(1, 160, 100, AIM_HOLD_MS + 60)).toBe('aim')
+    expect(g.still).toBe(false)
+  })
+
   it('held still, it aims: then a slide moves the ghost, and the lift places', () => {
     const g = new ViewTapGesture()
     g.down(1, 100, 100, 0)

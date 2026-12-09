@@ -17167,7 +17167,7 @@ body:has(.deploybar--main) .terrain-held { visibility: hidden; }
 .app--bag :is(
   .hamburger-menu, .touchpad, .touchops, .walkside, .walkstick, .terraindock, .nudgebtn, .scanvisor, .viewstar, .flyorbs,
   .scanorbs, .terrain-viewline, .hudline, .terrain-placehere, .terrain-gravity, .chatdock__chip, .goalgroup, .deploybar, .routeov,
-  .viewaim, .slotmenu
+  .viewaim, .slotmenu, .deploybar__over
 ) {
   visibility: hidden !important;
   pointer-events: none !important;
@@ -21492,7 +21492,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    the cards centred over it at its width, 8px up, and over their top right corner BAG and VIEW (PlacingTop). MAIN keeps
    the stick on the left and JUMP and DOWN on the right where they always stand, beside the cards when the screen is
    wide enough; SMASH, SURVEY and PLACE stand down. VIEW has no stick. */
-.app:has(.deploybar--placing) {
+/* The sizes on the app whether or not anything is placing, so the cards and the row over them need no :has() (an older
+   iPad's Safari has none); only what stands down while placing goes by :has(), as it did before. */
+.app {
   --hotbar-bottom: var(--dock-bottom);
   --place-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + 8px);
   /* Shorter than before (294px): never above 84px from the top, under BAG and VIEW's row and its 6px gap. */

@@ -111,6 +111,35 @@ export function missingWords(e: HeldEntry): string {
  * Line the entry up on the deploy cards at the build cursor (BUILD mode is
  * already on, aimed). Null when it went, else why not.
  */
+/**
+ * The placement the hotbar's PLACE lined up, and the slot's entry it came from: only that one crosses between GO and
+ * VIEW (store/placeToggle.ts), never a message, key or chest lined up from MAKE, the workshop or ITEMS (review of the
+ * layout PR: the toggle cancelled those and put the hand's piece up). AGAIN's copy of it carries the mark on.
+ */
+let heldLined: { key: string; pending: unknown } | null = null
+
+/** A slot entry as one string, to tell whether the hand still holds what was lined up. */
+export function heldKey(e: HeldEntry): string {
+  return `${e.kind}:${e.id}`
+}
+
+/** Whether what is lined up now is the hotbar's own placement of `e` (the piece in hand), or AGAIN's copy of it. */
+export function linedUpFromHand(e: HeldEntry): boolean {
+  const p = useShards.getState().pending
+  return p !== null && heldLined !== null && heldLined.pending === p && heldLined.key === heldKey(e)
+}
+
+useShards.subscribe((s, prev) => {
+  if (heldLined === null || s.pending === prev.pending) return
+  // AGAIN (the placement went out and the same thing is lined up again, useShards copyLinedUp), or the cards editing it
+  // (a setting written into a new object of the same type): still the hand's. Anything new is lined up only after
+  // nothing was (startHeld and MAKE refuse over a placement), which lets the mark go.
+  const kept = s.pending !== null && prev.pending !== null && heldLined.pending === prev.pending
+    && (copyLinedUp(s) || s.pending.type === prev.pending.type)
+  if (kept) heldLined = { key: heldLined.key, pending: s.pending }
+  else if (s.pending !== heldLined.pending) heldLined = null
+})
+
 export function startHeld(e: HeldEntry): string | null {
   if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
   const thing = resolveHeld(e)
@@ -119,12 +148,17 @@ export function startHeld(e: HeldEntry): string | null {
   // The last placement lined up again is no work of yours to lose: it stands down, as CANCEL would.
   if (copyLinedUp(shards)) { shards.cancelDeploy(); shards = useShards.getState() }
   if (shards.pending || shards.deployStatus === 'working') return 'Finish or cancel what is lined up first.'
+  const mark = (refused: string | null): string | null => {
+    const p = useShards.getState().pending
+    if (!refused && p !== null) heldLined = { key: heldKey(e), pending: p }
+    return refused
+  }
   switch (e.kind) {
-    case 'shard': shards.startDeployShard(e.id); return null
-    case 'item': return shards.placeFromItems(e.id)
+    case 'shard': shards.startDeployShard(e.id); return mark(null)
+    case 'item': return mark(shards.placeFromItems(e.id))
     case 'blueprint': {
       const card = useBlueprints.getState().cards.find((x) => x.rowKey === e.id)
-      return card ? startPlaceBlueprint(card, 'here') : missingWords(e)
+      return card ? mark(startPlaceBlueprint(card, 'here')) : missingWords(e)
     }
     case 'seed': {
       // A seed's size and how far its bloom reaches are worked out in SEED's composer (its preview): it opens on this DNA.

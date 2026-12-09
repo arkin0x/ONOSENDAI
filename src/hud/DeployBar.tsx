@@ -206,7 +206,7 @@ function PlacingTop({ inView }: { inView: boolean }): JSX.Element {
         type="button"
         className={`terraindock__btn terraindock__btn--view chamfered${inView ? ' is-on' : ''}`}
         disabled={way === null}
-        title={way === 'view' ? 'View: the same piece, where you aimed (V)' : way === 'go' ? 'Back to GO: the same piece, at your crosshair (V)' : 'Place or cancel what is lined up first'}
+        title={way === 'view' ? 'View: the same piece, where you aimed' : way === 'go' ? 'Back to GO: the same piece, at your crosshair' : 'Place or cancel what is lined up first'}
         aria-label={inView ? 'Back to GO' : 'View'}
         aria-pressed={inView}
         {...noCallout}
@@ -250,7 +250,7 @@ export const MAIN_DOCK_GAP = 8
  * from the hotbar itself, which sits differently on every screen and with the menu open (also as --main-dock, for the
  * height a short screen gives them). Null away from MAIN.
  */
-function useMainDock(on: boolean): number | null {
+function useMainDock(on: boolean, layout = false): number | null {
   const [bottom, setBottom] = useState<number | null>(null)
   useEffect(() => {
     if (!on || typeof window === 'undefined') { setBottom(null); return }
@@ -260,9 +260,12 @@ function useMainDock(on: boolean): number | null {
       setBottom(r && r.height > 0 ? Math.max(0, Math.round(window.innerHeight - r.top + MAIN_DOCK_GAP)) : null)
     }
     measure()
+    // Again a frame later: a phone turned while the cards are up switches the placing layout after the resize, and the
+    // hotbar moves with it (review of the layout PR: the old dock stood over slots 1 and 2).
+    const raf = requestAnimationFrame(measure)
     window.addEventListener('resize', measure)
-    return () => window.removeEventListener('resize', measure)
-  }, [on])
+    return () => { cancelAnimationFrame(raf); window.removeEventListener('resize', measure) }
+  }, [on, layout])
   return bottom
 }
 
@@ -831,10 +834,10 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const building = useBuilder((s) => s.active)
   // Up over MAIN (store/mainPlace.ts): PLACE's E presses the main button, and it says so.
   const overMain = useCyberspace(mainPlacing)
-  const mainDock = useMainDock(overMain)
   // One layout for placing in MAIN and in VIEW on a touch screen (PlacingTop; styles.css "One placing layout"), not on a
   // short one on its side (terrain/TerrainDock.tsx usePlacingLayout).
   const layoutFits = usePlacingLayout()
+  const mainDock = useMainDock(overMain, layoutFits)
   const placingLayout = layoutFits && (overMain || fromHotbar)
   // Lined up from the hotbar in VIEW (PLACE HERE, store/hotbarPlace.ts): the same flow as from MAIN (owner, 2026-12-05:
   // "as uniform and good-ux and intuitive as possible"), so E presses the main button there too and says so.

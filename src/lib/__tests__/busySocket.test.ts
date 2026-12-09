@@ -87,8 +87,9 @@ describe('a socket busy with a long answer', () => {
 
 describe('a publish that times out behind a long answer', () => {
   it('keeps the busy socket, and the relay\'s late OK settles the send', async () => {
-    // 150 moves at 100 ms: 15 s of answer, past the publish's first 8 s wait, inside its second.
-    const { net, relay, got, stop } = await visit(150)
+    // 80 moves at 100 ms: 8 s of answer. The publish, sent at 2 s, waits 4.4 s a try (nostr-tools'
+    // publishTimeout): past its first try, inside its second.
+    const { net, relay, got, stop } = await visit(80)
     await vi.advanceTimersByTimeAsync(2_000)
     const sk = generateSecretKey()
     const ev = finalizeEvent({ kind: 1, created_at: Math.floor(Date.now() / 1000), tags: [], content: 'a move' }, sk)
@@ -98,7 +99,7 @@ describe('a publish that times out behind a long answer', () => {
     stop()
     // Not dropped: the feed's answer came whole over the one socket, and the event was taken once.
     expect(net.canon.sockets).toBe(1)
-    expect(got.size).toBe(150)
+    expect(got.size).toBe(80)
     expect(net.canon.taken.filter((id) => id === ev.id).length).toBeGreaterThanOrEqual(1)
   }, 60_000)
 })

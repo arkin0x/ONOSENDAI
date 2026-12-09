@@ -556,10 +556,11 @@ export default function App(): JSX.Element {
             // carries LOCAL / LIVE as a dot and opens the explorer under the row, then NEARBY and who is here, each a
             // small count chip. During the tutorial only the chips a step names (feedback item 3).
             row: tutorialActive
-              ? (keepsChip('chain') ? <ChainExplorer beside={keepsChip('nearby') ? <NearbyChip /> : null} /> : <div className="statusrow"><LiveChip />{keepsChip('nearby') ? <NearbyChip /> : null}</div>)
+              ? (keepsChip('chain') ? <ChainExplorer quiet beside={keepsChip('nearby') ? <NearbyChip /> : null} /> : <div className="statusrow"><LiveChip />{keepsChip('nearby') ? <NearbyChip /> : null}</div>)
               : <>
                 {/* NOW PLAYING last, so its coming and going moves no chip before it (owner, 2026-12-06: one row, one size). */}
-                <ChainExplorer beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /></>} />
+                {/* Unpublished work is not said in the /demo tour or on TV (quiet; owner item 24), nor in the tutorial above. */}
+                <ChainExplorer quiet={touring || tvOn} beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /></>} />
                 {/* What needs you, one notice at a time under the row, +N for the rest (hud/NoticeLine.tsx). */}
                 <NoticeLine />
               </>,

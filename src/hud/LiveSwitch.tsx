@@ -14,12 +14,17 @@
  * a tap on the backdrop, or the chip closing under the card all leave the
  * identity on LOCAL. Moves kept on this device while LOCAL are counted in
  * the line under it, which the closed chip used to say.
+ *
+ * While LIVE, work nobody else can see is said under the line in amber
+ * (owner item 24, 2026-12-07; ChainExplorer.tsx unpublishedOf): your last
+ * moves not on a relay, your blocks here waiting for this device's builder
+ * key, and PUBLISH when a tap sends them. Gone the moment they are out.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useEscape } from '../hooks/useEscape'
 import { setStatusPanel, useCloseOnOutsideTap, useStatusPanelOpen } from './statusPanels'
-import { CircleOff, Radio } from 'lucide-react'
+import { CircleOff, CloudOff, HardDrive, Radio, Upload } from 'lucide-react'
 import { ConfirmModal } from './ConfirmModal'
 import { useCyberspace } from '../store/useCyberspace'
 import { DEFAULT_RELAY } from '../store/useRelays'
@@ -59,7 +64,34 @@ export function keptLine(kept: number): string {
   return kept > 0 ? `${kept.toLocaleString('en-US')} ${kept === 1 ? 'move' : 'moves'} kept on this device` : ''
 }
 
-export function LiveSwitch({ kept = 0 }: { kept?: number }): JSX.Element {
+/**
+ * What of your own work nobody else can see while you are LIVE (owner item
+ * 24, 2026-12-07: a player sat in LIVE for days with his moves kept behind
+ * the shut gate and his blocks saved only on his device, and never knew).
+ * The CHAIN chip (hud/ChainExplorer.tsx unpublishedOf) wears it in amber
+ * for as long as it lasts, the notice line says it with a count, and the
+ * open chip says it in a sentence with PUBLISH when a tap can send it.
+ */
+export interface Unpublished {
+  /** Your moves not on a relay: kept behind the shut gate, or still waiting STUCK_AFTER_S (ChainExplorer.tsx) after the oldest was signed. 0 for none. */
+  moves: number
+  /** They are kept behind the shut release gate, so PUBLISH sends them (store publishNow). */
+  canPublish: boolean
+  /** Your blocks here wait only because this device's builder key is not named on the relay yet (store/terrainShare.ts `unnamed`). */
+  builds: boolean
+}
+
+/** The open chip's sentence for the moves: "Nobody else can see your last 12 moves." */
+export function unpublishedLine(moves: number): string {
+  return moves === 1 ? 'Nobody else can see your last move.' : `Nobody else can see your last ${moves.toLocaleString('en-US')} moves.`
+}
+
+/** The open chip's sentence for the blocks, with how it clears when no PUBLISH can (the key is named on your next move). */
+export function buildsLine(canPublish: boolean): string {
+  return `Your builds here are only on this device. Your builder key isn't on the relay yet.${canPublish ? '' : ' It goes out with your next move.'}`
+}
+
+export function LiveSwitch({ kept = 0, unpub = null }: { kept?: number; unpub?: Unpublished | null }): JSX.Element {
   const live = useCyberspace((s) => s.live)
   const plain = useNewcomerView()
   const veil = useRevealClass()
@@ -90,6 +122,7 @@ export function LiveSwitch({ kept = 0 }: { kept?: number }): JSX.Element {
       </div>
       <span className="liveswitch__line">{liveLine(live, plain)}</span>
       {extra && <span className="liveswitch__line liveswitch__line--kept">{extra}</span>}
+      {live && unpub && <UnpublishedLines unpub={unpub} />}
       {goLive && (
         <ConfirmModal
           title="Publishing"
@@ -137,6 +170,35 @@ export function LiveChip(): JSX.Element {
         onClick={(e) => { if (e.detail === 0) toggle() }}
       ><span className={`livedot ${live ? 'livedot--live' : 'livedot--local'}`} aria-hidden /></button>
       {open && <div className="explorer__body livechip__drop hudplate hudpanel chamfered"><LiveSwitch /></div>}
+    </div>
+  )
+}
+
+/**
+ * Your work nobody else can see, in the open chip while LIVE: one amber line
+ * for the moves, one for the blocks, and PUBLISH when the moves are kept
+ * behind the shut gate (publishNow, the notice's own tap). No hint words:
+ * the fact, then the one action.
+ */
+export function UnpublishedLines({ unpub }: { unpub: Unpublished }): JSX.Element {
+  const publish = (): void => useCyberspace.getState().publishNow()
+  return (
+    <div className="liveswitch__unpub" role="status">
+      {unpub.moves > 0 && (
+        <span className="liveswitch__line liveswitch__line--unpub"><CloudOff size={11} strokeWidth={2.25} aria-hidden />{unpublishedLine(unpub.moves)}</span>
+      )}
+      {unpub.builds && (
+        <span className="liveswitch__line liveswitch__line--unpub"><HardDrive size={11} strokeWidth={2.25} aria-hidden />{buildsLine(unpub.canPublish)}</span>
+      )}
+      {unpub.canPublish && unpub.moves > 0 && (
+        <button
+          type="button"
+          className="liveswitch__publish chamfered"
+          {...noCallout}
+          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); publish() }}
+          onClick={(e) => { if (e.detail === 0) publish() }}
+        ><Upload size={13} strokeWidth={2} aria-hidden />PUBLISH</button>
+      )}
     </div>
   )
 }

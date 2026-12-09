@@ -19504,6 +19504,13 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   --fill: var(--hudplate-fill);
   backdrop-filter: blur(6px);
 }
+/* Your work nobody else can see while LIVE (owner item 24; ChainExplorer.tsx unpublishedOf): the chip's line, its link
+   icon and, at the head, its bar go amber for as long as it lasts. Colour only: the chip keeps its size. Open, red at the
+   walk's limit, or pressed, those lines win (the rules after this one). */
+.explorer__toggle--compact.is-unpub { --border-c: rgba(255, 176, 32, 0.9); }
+.explorer__toggle--compact.is-unpub .explorer__icon { color: var(--warn); }
+.explorer__toggle--compact.is-unpub.is-ok .explorer__bar { background: rgba(255, 176, 32, 0.18); }
+.explorer__toggle--compact.is-unpub.is-ok .explorer__bar i { background: var(--warn); }
 .explorer__toggle--compact.is-open { --border-c: var(--accent, #00e5ff); }
 .explorer__toggle--compact:active { --fill: var(--hudplate-press); }
 .explorer__toggle--compact:focus-visible { --border-w: 2px; --border-c: #fff; }
@@ -19694,6 +19701,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .hudnotice:disabled { cursor: default; }
 .hudnotice__icon { color: var(--notice-c); flex: none; }
 .hudnotice__words { overflow: hidden; text-overflow: ellipsis; }
+/* The one action a tap takes (PUBLISH), set apart after the fact by a short rule in the notice's colour. */
+.hudnotice__act { flex: none; display: inline-flex; align-items: center; gap: 7px; font-weight: 700; color: var(--notice-c); }
+.hudnotice__act::before { content: ''; width: 1px; height: 14px; background: var(--notice-c); opacity: 0.55; }
 .hudnotice--warn { --notice-c: var(--warn); }
 .hudnotice--bad { --notice-c: var(--danger); }
 .hudnotice--info { --notice-c: var(--accent, #00e5ff); }
@@ -19789,6 +19799,32 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .liveswitch__opt:focus-visible { --border-w: 2px; --border-c: #fff; }
 .liveswitch__line { font-size: 9px; letter-spacing: 0.06em; line-height: 1.45; color: #cfefff; white-space: normal; max-width: 300px; }
 .liveswitch__line--kept { color: var(--warn); }
+/* LIVE, work nobody else can see (owner item 24): amber lines, each with its lucide mark, then PUBLISH when a tap sends it. */
+.liveswitch__unpub { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-top: 2px; }
+.liveswitch__line--unpub { display: flex; align-items: flex-start; gap: 6px; color: var(--warn); }
+.liveswitch__line--unpub svg { flex: none; margin-top: 1px; }
+.liveswitch__publish {
+  border: 0;
+  height: 44px;
+  min-width: 132px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--warn);
+  cursor: pointer;
+  touch-action: manipulation;
+  --chamfer: 7px;
+  --border-c: rgba(255, 176, 32, 0.85);
+  --fill: rgba(6, 14, 22, 0.9);
+}
+.liveswitch__publish:active { --fill: rgba(255, 176, 32, 0.18); }
+.liveswitch__publish:focus-visible { --border-w: 2px; --border-c: #fff; }
 .explorer__count { font-size: 9px; letter-spacing: 0.16em; color: #9fc3d3; }
 .explorer__count b { color: #fff; font-size: 11px; letter-spacing: 0.08em; }
 /* The plane: a letter on the compass's corner in every mode (hud/PlaneChip.tsx); the view menu's first button flips it. */

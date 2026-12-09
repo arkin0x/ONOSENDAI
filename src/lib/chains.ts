@@ -658,7 +658,8 @@ export async function confirmChainEvents(
   const holders = chainHolders(pubkey)
   const waitFor = relays.filter((url) => holders.has(url))
   const maxWait = opts.maxWait ?? HEAD_CONFIRM_MS
-  if (opts.reconnect) dropRelays(relays.filter((url) => !authPending(url)))
+  // A socket busy behind a long answer through the last attempt is kept (relay.ts dropRelays): dropped, every read on it began again.
+  if (opts.reconnect) dropRelays(relays.filter((url) => !authPending(url)), { unlessBusySince: Date.now() - maxWait })
   // One deadline over the whole attempt, armed when the first REQ is
   // actually written rather than when this was called: a main thread busy
   // for seconds in between (a long chain just loaded) used to spend it all

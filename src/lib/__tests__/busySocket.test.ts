@@ -36,7 +36,7 @@ vi.mock('../workers', async (o) => ({ ...(await o<typeof import('../workers')>()
 vi.mock('../chains', async (o) => ({ ...(await o<typeof import('../chains')>()), fetchChainEvents: vi.fn(async () => []), confirmChainEvents: vi.fn(async () => []) }))
 
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
-import { authGatedNet, type AuthGatedNet } from './authGatedNet'
+import { authGatedNet, CANON, type AuthGatedNet } from './authGatedNet'
 
 afterEach(() => { vi.useRealTimers() })
 
@@ -82,6 +82,24 @@ describe('a socket busy with a long answer', () => {
     expect(await outcome).toBe('alive')
     stop()
     expect(net.canon.sockets).toBe(1)
+  }, 60_000)
+})
+
+describe('a publish that times out behind a long answer', () => {
+  it('keeps the busy socket, and the relay\'s late OK settles the send', async () => {
+    // 150 moves at 100 ms: 15 s of answer, past the publish's first 8 s wait, inside its second.
+    const { net, relay, got, stop } = await visit(150)
+    await vi.advanceTimersByTimeAsync(2_000)
+    const sk = generateSecretKey()
+    const ev = finalizeEvent({ kind: 1, created_at: Math.floor(Date.now() / 1000), tags: [], content: 'a move' }, sk)
+    const sent = relay.publishMany([CANON], ev as never)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect((await sent).ok).toBe(true)
+    stop()
+    // Not dropped: the feed's answer came whole over the one socket, and the event was taken once.
+    expect(net.canon.sockets).toBe(1)
+    expect(got.size).toBe(150)
+    expect(net.canon.taken.filter((id) => id === ev.id).length).toBeGreaterThanOrEqual(1)
   }, 60_000)
 })
 

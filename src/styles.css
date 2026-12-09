@@ -20134,33 +20134,22 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .app:has(.terrainview) .terrain-tools .terrain-tools__slot .terrain-act { height: 44px; }
 .app:has(.terrainview) .terrain-tools .terrain-act .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; padding: 0 3px; font-size: 8px; }
-/* A big touch screen (a tablet either way up; owner, 2026-12-09: "the buttons being in the wrong spot while the menu is
-   open on a large screen? this is my galaxy tablet" and "note the button positions when the menu is closed"): the right
-   thumb's cluster (SMASH, SURVEY and PLACE, JUMP and DOWN or GRAVITY, the LOOK ball, the ghost block's distance) is one
-   group beside the hotbar, as on a phone, not pinned to the screen's right edge. DOWN's right edge stands 140px right of
-   the hotbar's (--cluster-r, from the screen's right), so the distance lies on the hotbar's row just right of it (the
-   owner's rule of 2026-12-05) and JUMP and DOWN keep v2's height. Where the screen is narrower than that (a phone held
-   upright) it is the edge, as before, so nothing on a phone moves; a phone on its side (under 521px tall) and a desktop
-   with a touch screen as well keep their own blocks.
-   The cluster slides with the hotbar when the menu opens (--hud-skew, a transitioned translate: no jump), but never past
-   16px inside the right column (--cluster-t). Where the scene is too narrow for that (1280x800 with the menu open) the
-   cluster stops short of the column, over the hotbar's right end, and the distance takes its phone place under JUMP and
-   DOWN, which rise for it (--air-room below 0, --air-raise). Nothing stands on a column at any width
-   (scripts/tablet-controls-shots.mjs; src/hud/__tests__/airStripLayout.test.ts). */
-@media (min-height: 521px) and (hover: none), (min-height: 521px) and (pointer: coarse) {
-  .app:has(.terrainview) {
-    --cluster-r: max(var(--controls-right), calc(50vw - var(--dock-w) / 2 - 140px));
-    --cluster-t: min(var(--hud-skew), calc(var(--cluster-r) - var(--controls-right) - var(--hud-shift-r)));
-    /* The room right of the hotbar for the distance (132px and an 8px gap) up to DOWN's right edge, as it now stands. */
-    --air-room: calc(50vw - var(--cluster-r) + var(--cluster-t) - var(--dock-w) / 2 - var(--hud-skew) - 140px + 0.5px);
-  }
-  /* JUMP and DOWN move with the column here, so they rise for the distance with the menu open too. */
+/* A touch screen with the menu's columns open beside the scene (a tablet on its side, 1101px and up; owner, 2026-12-09:
+   "the buttons being in the wrong spot while the menu is open on a large screen? this is my galaxy tablet"): the whole
+   right thumb's cluster slides inboard by the right column's width as one group, the column (SMASH, SURVEY, PLACE) and
+   the ghost block's distance with JUMP and DOWN (or GRAVITY) and the LOOK ball, which already did, so none of it stands
+   on the column. Closed, all of it keeps the screen's right edge, as on v2 (the right thumb's place, as MOVE keeps the
+   left edge). Where the scene then has no room right of the hotbar for the distance (under about 1360px wide), it
+   takes its phone place under JUMP and DOWN and they rise just enough for it (--air-raise, as on a phone held upright);
+   that move eases with the slide (left and bottom, JUMP and DOWN's own 160ms), never a snap. A desktop with a touch
+   screen as well keeps its own block (hover and a fine pointer, above); a phone never has the columns beside the scene.
+   Measured by scripts/tablet-controls-shots.mjs and src/hud/__tests__/airStripLayout.test.ts. */
+@media (min-width: 1101px) and (hover: none), (min-width: 1101px) and (pointer: coarse) {
+  .app:has(.terrainview) .terrain-tools { translate: calc(-1 * var(--hud-shift-r)) 0; }
   .app:has(.terrainview):has(.hud__col) {
     --air-raise: clamp(0px, -1000 * var(--air-room), var(--tools-bottom) + 44px + 8px - var(--walkside-bottom) - var(--walkside-lift) - var(--gravity-h) - var(--arc-gap));
   }
-  .app:has(.terrainview) .walkside,
-  .app:has(.terrainview) .orbsquare.walklook { right: var(--cluster-r); translate: var(--cluster-t) 0; }
-  .app:has(.terrainview) .terrain-tools { right: calc(var(--cluster-r) + var(--walkside-width) + 8px); translate: var(--cluster-t) 0; }
+  :root[data-hud-slide] .app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air { transition: left 160ms ease, bottom 160ms ease; }
 }
 /* The first visit's steps over the column, upright (150px of column, a gap); on its side the earlier rules keep them
    beside the cross. The distance is under JUMP and DOWN now, never over the column, so they never rise for it. */

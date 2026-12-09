@@ -64,6 +64,7 @@ import { buildCursorOf } from '../../lib/buildCursor'
 import { placeHeldFromMain } from '../../store/hotbarPlace'
 import { beginMainPlacing, followCross, mainPlacing } from '../../store/mainPlace'
 import { placeToggleWay } from '../../store/placeToggle'
+import { setTouring } from '../../store/tourBuilds'
 import { aimHeld, canStepCursor, canStepDir, stepBuildCursor } from '../../store/cursorStep'
 import { walkFacing } from '../../lib/walkEye'
 import { solid } from '../../lib/terrain/blocks'
@@ -529,6 +530,10 @@ describe('the MOVE card\'s arrows over MAIN (review of #1149)', () => {
 
   it('the GO/VIEW toggle crosses only the hand\'s own placement, and AGAIN\'s copy of it (review of the layout PR)', async () => {
     placeHeldFromMain()
+    expect(placeToggleWay()).toBe('view')
+    // The tour builds nothing: the toggle is off while it runs.
+    setTouring(true)
+    try { expect(placeToggleWay()).toBeNull() } finally { setTouring(false) }
     expect(placeToggleWay()).toBe('view')
     // AGAIN: the copy is still the hand's.
     const again = { ...useShards.getState().pending! }

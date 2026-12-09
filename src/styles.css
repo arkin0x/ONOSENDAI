@@ -21494,8 +21494,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    wide enough; SMASH, SURVEY and PLACE stand down. VIEW has no stick. */
 /* The hotbar drops into the row's place while placing: beats the terrain's own .app:has() rules by coming last. */
 .app:has(.deploybar--placing) { --hotbar-bottom: var(--dock-bottom); }
-/* The cards' sizes on the app whether or not anything is placing, so the cards and the row over them need no :has() (an
-   older iPad's Safari has none; there the hotbar keeps its own place and the cards stand over it). */
+/* The cards' sizes, read by .deploybar--placing and the row over it alone. They rest on the dock's sizes, which the
+   terrain sets with :has() rules, so a browser without :has() (Safari before 15.4) gets neither, as it gets none of
+   the dock's own layout. */
 .app {
   --place-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + 8px);
   /* Shorter than before (294px): never above 84px from the top, under BAG and VIEW's row and its 6px gap. */

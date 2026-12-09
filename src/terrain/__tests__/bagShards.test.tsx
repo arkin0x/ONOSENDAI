@@ -95,7 +95,7 @@ describe('SHARDS', () => {
       expect(tileNames(m)).toEqual(['Lantern'])
       await type(m, 'zzz')
       expect(tiles(m)).toHaveLength(0)
-      expect(m.says('No shard by that name here.')).toBe(true)
+      expect(m.says('No shard or folder by that name here.')).toBe(true)
       await type(m, '')
       expect(tileNames(m)).toHaveLength(4)
     } finally { await m.unmount() }
@@ -112,6 +112,9 @@ describe('SHARDS', () => {
       useShardFolders.setState({ tree: { folders: { f1: { id: 'f1', name: 'temple-kit', parent: null, at: 1 }, f2: { id: 'f2', name: 'shell', parent: 'f1', at: 2 } }, assign: { torch: 'f2', lamp: 'f1' }, collapsed: {}, alias: {} } })
       await type(m, 'temple')
       expect(tileNames(m).sort()).toEqual(['Lantern', 'Torch'])
+      // The inner folder's name: only what is in it, never its parent's shards.
+      await type(m, 'shell')
+      expect(tileNames(m)).toEqual(['Torch'])
     } finally { await m.unmount() }
   })
 

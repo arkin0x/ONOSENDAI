@@ -124,7 +124,7 @@ export function BagShards(): JSX.Element {
           : list.length === 0
             ? <p className="terrain-sheet__empty">No shards yet: make one in the WORKSHOP, or place one from the FEED.</p>
             : shown.length === 0
-              ? <p className="terrain-sheet__empty">{query.trim() ? 'No shard by that name here.' : 'Nothing in this folder.'}</p>
+              ? <p className="terrain-sheet__empty">{query.trim() ? 'No shard or folder by that name here.' : 'Nothing in this folder.'}</p>
               // Keyed on what is asked, so a new search or folder starts again from the first page, at the top.
               : <ShardTiles key={`${folder ?? ''}\u0000${searchKey(query)}`} shown={shown} query={query} />}
       </div>

@@ -26,7 +26,7 @@ import { COMPILER_ID, HOTBAR_SLOTS, QUARRY_ID, isCompiler, isQuarry, type Invent
  * What a typed slot points at:
  * - `shard`: a design in your workshop (store/useWorkshop.ts), by its id;
  * - `item`: a row of ITEMS of your own make (a key, a letter, a sound), by its id (store/useInventory.ts);
- * - `seed`: one of SEED's listed DNAs, by its name (lib/seeds/seedDnas.ts);
+ * - `seed`: one of SEED's listed DNAs, by its name (lib/seeds/seedDnas.ts), or a DNA held in ITEMS, by its event id (lib/seeds/heldDna.ts);
  * - `blueprint`: a blueprint card you hold, by its id (store/useBlueprints.ts).
  */
 export type HeldKind = 'shard' | 'item' | 'seed' | 'blueprint'

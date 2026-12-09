@@ -14,6 +14,7 @@
  * DONE or CANCEL brings the bag back (hud/stash.ts).
  */
 
+import { heldDnaOf, listedDnaName } from '../lib/seeds/heldDna'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { useEffect } from 'react'
 import { useTerrain } from '../store/useTerrain'
@@ -101,9 +102,20 @@ export function equipFromBag(tab: FillTab, entry: HeldEntry, slot?: number): boo
   return ok
 }
 
-/** What an ITEMS row puts in a slot and places, or why it cannot: only what you made (placeCopyOf), never archived. */
+/**
+ * What an ITEMS row puts in a slot and places, or why it cannot: only what you made (placeCopyOf), never archived. A
+ * DNA is a seed's DNA, whoever wrote it: a seed slot, whose PLACE opens SEED on it (lib/seeds/heldDna.ts; owner,
+ * 2026-12-09: "how do i use my moon blossom dna?").
+ */
 export function itemEntry(item: HeldItem, me: string): { entry: HeldEntry | null; why?: string } {
   if (item.archived) return { entry: null, why: BAG_ARCHIVED }
+  if (item.type === 'dna') {
+    const dna = heldDnaOf(item)
+    if (!dna) return { entry: null, why: "This DNA can't grow yet." }
+    // A copy of a DNA SEED lists is that one, by its name: one slot for it, and SEED opens on it.
+    const listed = listedDnaName(dna.id)
+    return { entry: listed ? { kind: 'seed', id: listed } : { kind: 'seed', id: dna.id, name: dna.name } }
+  }
   const p = placeCopyOf(item, me)
   return typeof p === 'string' ? { entry: null, why: bagWhy(p) } : { entry: { kind: 'item', id: item.id, name: item.name } }
 }

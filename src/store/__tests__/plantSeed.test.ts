@@ -45,7 +45,7 @@ import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure'
 import { useCyberspace } from '../useCyberspace'
 import { useShards } from '../useShards'
 import { useToast } from '../useToast'
-import { forgetKeptDnas, setSeedMiner } from '../plantSeed'
+import { HELD_DNA_PRIVATE, forgetKeptDnas, setSeedMiner } from '../plantSeed'
 import { mineChunk } from '../../lib/avatarMine'
 import { MineCancelled, type AvatarMiner } from '../../lib/avatarWorker'
 import { seedItemOf } from '../../lib/seeds/seedItem'
@@ -53,6 +53,7 @@ import { dnaResolver } from '../../lib/seeds/seedSources'
 import { ORIGINAL_DNAS } from '../../lib/seeds/originalDnas'
 import { BASE_CAPS } from 'sno-core/seeds'
 import { deployPoint } from '../../lib/space'
+import type { NostrEvent } from '../../lib/events'
 import { positionHex } from '../../lib/events'
 
 /** The NIP-13 loop, inline. */
@@ -126,8 +127,38 @@ describe('an original DNA the owner has published', () => {
     published.push(other)
     useShards.getState().startDeploySeed({ ...draft, dnaId: other.id })
     await useShards.getState().deploy()
-    expect(useShards.getState().deployError).toMatch(/original DNA/)
+    expect(useShards.getState().deployError).toMatch(/That DNA is not on your relays/)
     expect(useShards.getState().mine.some((d) => d.type === 'seed')).toBe(false)
+  })
+})
+
+describe('a DNA held in ITEMS, another author\'s, out of a chest (owner, 2026-12-09)', () => {
+  const stranger = (tags: string[][] = []): NostrEvent => finalizeEvent({ kind: 3350, created_at: 1794000001 + Math.floor(Math.random() * 1000), tags, content: draft.text }, generateSecretKey()) as NostrEvent
+
+  it('on a relay (the welcome chest\'s moon blossom is): the seed names it by id, LIVE or LOCAL, and nothing is republished', async () => {
+    for (const live of [true, false]) {
+      const dna = stranger()
+      published.push(dna as (typeof published)[number])
+      dnaResolver.note(dna)
+      useShards.setState({ mine: [] })
+      useCyberspace.setState({ live })
+      useShards.getState().startDeploySeed({ ...draft, dnaId: dna.id })
+      await useShards.getState().deploy()
+      expect(useShards.getState().deployError, String(live)).toBeNull()
+      expect(seedItemOf(useShards.getState().mine.find((d) => d.type === 'seed')!.inner)!.dnaId).toBe(dna.id)
+      expect(sent.some((e) => e.kind === 3350)).toBe(false)
+    }
+  })
+
+  it('on no relay (a chest\'s DNA is protected, `-`): refused in words, nothing planted, nothing sent', async () => {
+    const dna = stranger([['-']])
+    dnaResolver.note(dna)
+    useCyberspace.setState({ live: true })
+    useShards.getState().startDeploySeed({ ...draft, dnaId: dna.id })
+    await useShards.getState().deploy()
+    expect(useShards.getState().deployError).toBe(HELD_DNA_PRIVATE)
+    expect(useShards.getState().mine.some((d) => d.type === 'seed')).toBe(false)
+    expect(sent).toHaveLength(0)
   })
 })
 

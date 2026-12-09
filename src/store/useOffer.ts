@@ -14,9 +14,11 @@
 import { create } from 'zustand'
 import { useCalibration } from '../lib/calibration'
 import { offloadFrom } from '../lib/crossover'
-import { localOnly, nextStep, routeFeasible, routeNeedsCloud, type Ceilings, type PlanStep } from '../lib/movePlan'
+import { ratioOf, useExperience } from '../lib/experience'
+import { localOnly, nextStep, planSummary, routeFeasible, routeNeedsCloud, type Ceilings, type PlanStep, type RouteProfile } from '../lib/movePlan'
 import { cloudHopsSold } from '../lib/hosaka'
 import { offerVerdict, type OfferVerdict } from '../lib/offer'
+import type { Plane } from 'cyberspace-core'
 import type { Position } from '../lib/space'
 import { hopHome, hopPlane, MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
 
@@ -45,12 +47,58 @@ export interface OfferView {
    * machine's sidestep ceiling, which is the one case nothing local crosses.
    */
   localFeasible: boolean
+  /** That local walk's step count when `localFeasible`, else null; a floor when `localStepsCapped`. */
+  localSteps: number | null
+  localStepsCapped: boolean
 }
 
-const localFeasibleFor = (position: Position, cursor: Position, hop: number, sidestep: number): boolean =>
-  routeFeasible(position, cursor, localOnly(hop, sidestep))
+type CloudLimits = { max_hop_height: number; max_sidestep_height: number; hop_proof_version?: number } | null
+
+/**
+ * The ceilings the COMMIT button and the HOSAKA card both plan with, so the
+ * card's count is the route the button named (owner, 2026-12-09: OFFLOAD,
+ * then a card reading "0 of 3 actions would offload to HOSAKA", because the
+ * card planned without `offloadFrom` and so walked the slow local way).
+ * HOSAKA's caps are used whatever the cloud mode, as nextActionFor says.
+ */
+export function routeCeilings(hopCeil: number, sidestepCeil: number, limits: CloudLimits, offloadFromHeight: number = Infinity): Ceilings {
+  return { hop: Math.min(MAX_COMPUTE_HEIGHT, hopCeil), sidestep: sidestepCeil, cloudHop: cloudHopsSold(limits), cloudSidestep: limits?.max_sidestep_height ?? 0, offloadFrom: offloadFromHeight }
+}
+
+/**
+ * Where HOSAKA takes over for the button and the card, from the same inputs
+ * the commit uses (useCyberspace cloudCeilings, lib/crossover.ts): the hop
+ * ceiling capped at MAX_COMPUTE_HEIGHT, and this identity's experience of
+ * HOSAKA's estimates, which moves the TIME crossover.
+ */
+export function offloadFromFor(
+  profile: RouteProfile,
+  hopCeil: number,
+  sidestepCeil: number,
+  limits: CloudLimits,
+  rest: Pick<Parameters<typeof offloadFrom>[1], 'provider' | 'signerKind' | 'cantorMsByHeight' | 'sha256PerSec' | 'experience'>,
+): number {
+  return offloadFrom(profile, { hopCeiling: Math.min(MAX_COMPUTE_HEIGHT, hopCeil), sidestepCeiling: sidestepCeil, cloudHop: cloudHopsSold(limits), ...rest })
+}
 
 const cursorKeyOf = (c: { x: bigint; y: bigint; z: bigint }, plane: number): string => `${c.x}:${c.y}:${c.z}:${plane}`
+
+/** The local walk's length is counted this far and no further, as the card's route is. */
+const OFFER_STEPS_CAP = 20_000
+
+/**
+ * The card's view of a lined-up move, or null when this machine hops there
+ * itself. Pure: planned with routeCeilings, as nextActionFor is.
+ */
+export function offerViewFor(position: Position, cursor: Position, plane: Plane, hopCeil: number, sidestepCeil: number, limits: CloudLimits, offloadFromHeight: number = Infinity): OfferView | null {
+  const ceilings = routeCeilings(hopCeil, sidestepCeil, limits, offloadFromHeight)
+  const verdict = offerVerdict(position, cursor, plane, ceilings, limits !== null)
+  if (!verdict) return null
+  const local = localOnly(ceilings.hop, sidestepCeil)
+  const localFeasible = routeFeasible(position, cursor, local)
+  const walk = localFeasible ? planSummary(position, cursor, local, OFFER_STEPS_CAP) : null
+  return { verdict, cursorKey: cursorKeyOf(cursor, plane), machineCeiling: ceilings.hop, localFeasible, localSteps: walk ? walk.steps : null, localStepsCapped: walk ? walk.capped : false }
+}
 
 /** What the lined-up move needs, or null when this machine can do it. Not a hook: for the keyboard. */
 export function offerNeed(): OfferView | null {
@@ -58,16 +106,12 @@ export function offerNeed(): OfferView | null {
   // Only a move from your head or your own VIEW is anyone's to make (hopHome).
   if (!hopHome(s)) return null
   const cal = useCalibration.getState()
-  const machineCeiling = Math.min(MAX_COMPUTE_HEIGHT, cal.hopHeight)
+  const from = offloadFromFor(s.cloudPrefs.profile, cal.hopHeight, cal.sidestepHeight, s.cloud.limits, {
+    provider: s.cloud.provider ?? null, signerKind: s.signerKind, cantorMsByHeight: cal.cantorMsByHeight, sha256PerSec: cal.sha256PerSec,
+    experience: ratioOf(useExperience.getState().samples),
+  })
   // The plane the hop lands in: in a VIEW of the other plane, that one (hopPlane).
-  const plane = hopPlane(s)
-  const verdict = offerVerdict(s.position, s.cursor, plane, {
-    hop: machineCeiling,
-    sidestep: cal.sidestepHeight,
-    cloudHop: cloudHopsSold(s.cloud.limits),
-    cloudSidestep: s.cloud.limits?.max_sidestep_height ?? 0,
-  }, s.cloud.limits !== null)
-  return verdict ? { verdict, cursorKey: cursorKeyOf(s.cursor, plane), machineCeiling, localFeasible: localFeasibleFor(s.position, s.cursor, machineCeiling, cal.sidestepHeight) } : null
+  return offerViewFor(s.position, s.cursor, hopPlane(s), cal.hopHeight, cal.sidestepHeight, s.cloud.limits, from)
 }
 
 /**
@@ -82,17 +126,17 @@ export function useOfferNeed(on = true): OfferView | null {
   const cursor = useCyberspace((s) => (on ? s.cursor : null))
   const plane = useCyberspace((s) => (on ? hopPlane(s) : 0))
   const limits = useCyberspace((s) => (on ? s.cloud.limits : null))
+  const profile = useCyberspace((s) => (on ? s.cloudPrefs.profile : null))
+  const provider = useCyberspace((s) => (on ? s.cloud.provider : null))
+  const signerKind = useCyberspace((s) => (on ? s.signerKind : null))
   const hopCeil = useCalibration((s) => (on ? s.hopHeight : 0))
   const sidestepCeil = useCalibration((s) => (on ? s.sidestepHeight : 0))
-  const machineCeiling = Math.min(MAX_COMPUTE_HEIGHT, hopCeil)
-  if (!home || !position || !cursor) return null
-  const verdict = offerVerdict(position, cursor, plane, {
-    hop: machineCeiling,
-    sidestep: sidestepCeil,
-    cloudHop: cloudHopsSold(limits),
-    cloudSidestep: limits?.max_sidestep_height ?? 0,
-  }, limits !== null)
-  return verdict ? { verdict, cursorKey: cursorKeyOf(cursor, plane), machineCeiling, localFeasible: localFeasibleFor(position, cursor, machineCeiling, sidestepCeil) } : null
+  const cantorMsByHeight = useCalibration((s) => (on ? s.cantorMsByHeight : null))
+  const sha256PerSec = useCalibration((s) => (on ? s.sha256PerSec : null))
+  const experience = useExperience((s) => (on ? ratioOf(s.samples) : 1))
+  if (!home || !position || !cursor || profile === null || signerKind === null) return null
+  const from = offloadFromFor(profile, hopCeil, sidestepCeil, limits, { provider: provider ?? null, signerKind, cantorMsByHeight, sha256PerSec, experience })
+  return offerViewFor(position, cursor, plane, hopCeil, sidestepCeil, limits, from)
 }
 
 /**
@@ -119,7 +163,7 @@ export interface NextActionView {
   cursorKey: string
 }
 
-export function nextActionFor(position: Position, cursor: Position, plane: number, hopCeil: number, sidestepCeil: number, limits: { max_hop_height: number; max_sidestep_height: number; hop_proof_version?: number } | null, offloadFromHeight: number = Infinity, headPlane: number = plane): NextActionView | null {
+export function nextActionFor(position: Position, cursor: Position, plane: number, hopCeil: number, sidestepCeil: number, limits: CloudLimits, offloadFromHeight: number = Infinity, headPlane: number = plane): NextActionView | null {
   const cursorKey = cursorKeyOf(cursor, plane)
   if (position.x === cursor.x && position.y === cursor.y && position.z === cursor.z) {
     // The cursor on your avatar in the other plane: a plane switch, one hop of height 0 on every axis, whose only work is
@@ -127,13 +171,12 @@ export function nextActionFor(position: Position, cursor: Position, plane: numbe
     if (plane === headPlane) return null
     return { action: 'hop', step: { kind: 'hop', from: position, to: { ...cursor }, maxHeight: 0, heights: { x: 0, y: 0, z: 0 }, source: 'local' }, cursorKey }
   }
-  const machineCeiling = Math.min(MAX_COMPUTE_HEIGHT, hopCeil)
   // Local first, per step (lib/movePlan.ts): the next step is this machine's
   // whenever it has one. HOSAKA enters only at a boundary this machine cannot
   // cross, which is when it is actually needed; a route with such a boundary
   // anywhere on it reads OFFLOAD from the start. A cursor no one reaches is
   // TOO FAR as soon as HOSAKA's caps are known; until they are, OFFLOAD asks.
-  const ceilings: Ceilings = { hop: machineCeiling, sidestep: sidestepCeil, cloudHop: cloudHopsSold(limits), cloudSidestep: limits?.max_sidestep_height ?? 0, offloadFrom: offloadFromHeight }
+  const ceilings = routeCeilings(hopCeil, sidestepCeil, limits, offloadFromHeight)
   if (limits !== null && !routeFeasible(position, cursor, ceilings)) return { action: 'too-far', step: null, cursorKey }
   const step = nextStep(position, cursor, ceilings)
   if (!step) return null
@@ -152,10 +195,9 @@ export function nextAction(): NextActionView | null {
   const s = useCyberspace.getState()
   if (!hopHome(s)) return null
   const cal = useCalibration.getState()
-  const from = offloadFrom(s.cloudPrefs.profile, {
-    hopCeiling: cal.hopHeight, sidestepCeiling: cal.sidestepHeight,
-    cloudHop: cloudHopsSold(s.cloud.limits), provider: s.cloud.provider ?? null,
-    signerKind: s.signerKind, cantorMsByHeight: cal.cantorMsByHeight, sha256PerSec: cal.sha256PerSec,
+  const from = offloadFromFor(s.cloudPrefs.profile, cal.hopHeight, cal.sidestepHeight, s.cloud.limits, {
+    provider: s.cloud.provider ?? null, signerKind: s.signerKind, cantorMsByHeight: cal.cantorMsByHeight, sha256PerSec: cal.sha256PerSec,
+    experience: ratioOf(useExperience.getState().samples),
   })
   return nextActionFor(s.position, s.cursor, hopPlane(s), cal.hopHeight, cal.sidestepHeight, s.cloud.limits, from, s.headPlane)
 }
@@ -177,7 +219,8 @@ export function useNextAction(): NextActionView | null {
   const signerKind = useCyberspace((s) => s.signerKind)
   const cantorMsByHeight = useCalibration((s) => s.cantorMsByHeight)
   const sha256PerSec = useCalibration((s) => s.sha256PerSec)
-  const from = offloadFrom(profile, { hopCeiling: hopCeil, sidestepCeiling: sidestepCeil, cloudHop: cloudHopsSold(limits), provider: provider ?? null, signerKind, cantorMsByHeight, sha256PerSec })
+  const experience = useExperience((s) => ratioOf(s.samples))
+  const from = offloadFromFor(profile, hopCeil, sidestepCeil, limits, { provider: provider ?? null, signerKind, cantorMsByHeight, sha256PerSec, experience })
   return home ? nextActionFor(position, cursor, plane, hopCeil, sidestepCeil, limits, from, headPlane) : null
 }
 

@@ -144,10 +144,11 @@ export function viewKey(hotkey: (to: ModeId) => boolean): void {
   // RECALL in VIEW's slot (the cursor or the view off your avatar): V and Tab press it, an instant recall, as the button
   // does; VIEW, and MAIN, come after it (owner, 2026-12-07: "You must recall first; VIEW then returns you to GO"; review
   // of #1212). While a hop is proved, a route runs or HOSAKA works, the slot is STOP, and V and Tab do nothing: a reflex
-  // key never ends a long proof; STOP is the button's own press, or X (review 2 of #1212).
+  // key never ends a long proof; STOP is the button's own press, or X (review 2 of #1212). Mid-fly (W and the rest held)
+  // is no move under way: V and Tab leave VIEW as before and the fly goes with it (hooks/useKeyboard.ts).
   if ((cur === 'view' || cur === 'scan') && viewSlotRecalls()) {
-    if (!viewSlotStops()) recall()
-    return
+    if (viewSlotStops()) return
+    if (!flyAsked(useViewFly.getState())) { recall(); return }
   }
   if (cur === 'view' || cur === 'scan') { pressView(); return }
   hotkey('view')

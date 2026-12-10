@@ -45,7 +45,10 @@ import type { Position, ViewAxes } from '../../lib/space'
 import { setTutorialSwitch } from '../gate'
 import { TUTORIAL_SCRIPT } from '../script'
 import type { TutorialStep } from '../types'
-import { CITY_HEIGHT, CITY_SCALE_EXP, cityPlace, useTutorialStage } from '../director'
+import { CITY_HEIGHT, CITY_SCALE_EXP, cityPlace, cityPort, cityViewUp, useTutorialStage } from '../director'
+import { useShards } from '../../store/useShards'
+import { useBuilder } from '../../store/useBuilder'
+import { buildCursorOf } from '../../lib/buildCursor'
 import { useHyperspace } from '../../store/useHyperspace'
 import { holdsGravity } from '../terrainRoute'
 import { aimInView, digChunkKey, inMain, inView, standInMain, standInView } from '../mainView'
@@ -83,6 +86,7 @@ function runOf(steps: TutorialStep[], at?: string, staged: TutorialLayout | null
 
 beforeEach(async () => {
   if (tut().active) tut().pause()
+  useShards.setState({ pending: null })
   if (useTerrain.getState().active) await useTerrain.getState().exit()
   setTerrainSession(null)
   useTerrain.setState({ active: false, loading: false })
@@ -176,6 +180,10 @@ describe('past the basics, through the real pad (review, 2026-12-08)', () => {
     await settle(40)
     expect(stepId()).toBe('workshop')
     expect(useTerrain.getState().active).toBe(false)
+    // The city's view went with its card (review of #1218): the workshop's PLACE aims at your head, not at the city.
+    expect(useCyberspace.getState().viewing()).toBe(false)
+    expect(useHyperspace.getState().viewOwned).toBe(false)
+    expect(useCyberspace.getState().cursor).toEqual(HEAD)
   })
 
   it('the Cyber City (owner, 2026-12-10): a free look at the port of block 500,000, and the choices card after it brings the player home', async () => {
@@ -201,6 +209,58 @@ describe('past the basics, through the real pad (review, 2026-12-08)', () => {
     expect(stepId()).toBe('choice')
     expect(useHyperspace.getState().viewOwned).toBe(false)
     expect(inMain()).toBe(true)
+  })
+
+  it('the Cyber City: its place is the port of block 500,000 as the city was laid out on it (cyber-city-kit deploy, 2026-12-10)', () => {
+    // From the city's deploy record, not from the merkle root the code reads: the two agree.
+    expect(cityPort()).toEqual({
+      position: { x: 10436878108191043394653125n, y: 6482171450978586118754129n, z: 26980298092821694634499123n },
+      plane: 1,
+    })
+    expect(cityPlace().position.y - cityPort().position.y).toBe(32n)
+  })
+
+  it('the Cyber City: the ✕ (SKIP TUTORIAL) or a pause on its card ends its view, the player back at their head', async () => {
+    for (const close of [() => tut().end('skipped'), () => tut().pause()]) {
+      tut().start({ at: 'city' })
+      await settle(40)
+      expect(stepId()).toBe('city')
+      expect(cityViewUp()).toBe(true)
+      close()
+      await settle(40)
+      expect(tut().active).toBe(false)
+      expect(useCyberspace.getState().viewing()).toBe(false)
+      expect(useHyperspace.getState().viewOwned).toBe(false)
+      expect(useCyberspace.getState().cursor).toEqual(HEAD)
+    }
+  })
+
+  it('the Cyber City: a placement lined up never goes to the city; the view waits for it, or ends for it, and cancels nothing', async () => {
+    // Lined up before the card (PLACE in the workshop, then NEXT): no view until it is placed or cancelled.
+    const pending = { type: 'message', text: 'hold' } as const
+    useShards.setState({ pending })
+    tut().start({ at: 'city' })
+    await settle(40)
+    expect(stepId()).toBe('city')
+    expect(useCyberspace.getState().viewing()).toBe(false)
+    expect(useCyberspace.getState().cursor).toEqual(HEAD)
+    expect(useShards.getState().pending).toBe(pending)
+    useShards.setState({ pending: null })
+    await settle(40)
+    expect(cityViewUp()).toBe(true)
+    // Lined up while the view is up (PLACE from ITEMS): BUILD starts where the view looks, and the build cursor is
+    // brought home at once, the placement kept.
+    try {
+      useShards.setState({ pending })
+      await settle(40)
+      expect(cityViewUp()).toBe(false)
+      expect(buildCursorOf(useCyberspace.getState())).toEqual({ position: HEAD, plane: useCyberspace.getState().plane })
+      expect(useShards.getState().pending).toBe(pending)
+    } finally {
+      useShards.setState({ pending: null })
+      if (useBuilder.getState().active) useBuilder.getState().exit()
+    }
+    tut().pause()
   })
 })
 

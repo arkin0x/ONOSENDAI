@@ -34,13 +34,15 @@ import { onTutorialLifecycle, registerTutorialEffect, registerTutorialWatcher, u
 import { MAX_COMPUTE_HEIGHT, samePosition, useCyberspace } from '../store/useCyberspace'
 import { spawnPlace } from '../store/useDemo'
 import { useShards } from '../store/useShards'
+import { useBuilder } from '../store/useBuilder'
+import { buildCursorOf } from '../lib/buildCursor'
 import { useOpenedChests, openedKey } from '../store/useOpenedChests'
 import { useInventory } from '../store/useInventory'
 import { useWalk } from '../store/useWalk'
 import { useWorkshop } from '../store/useWorkshop'
 import { TUTORIAL_DNA_EVENT } from './dna'
 import type { NostrEvent } from '../lib/events'
-import { viewHyperspace } from '../store/useHyperspace'
+import { exitHyperspaceView, useHyperspace, viewHyperspace } from '../store/useHyperspace'
 import { EARTH_SCALE_EXP, earthFrameDistance } from '../lib/hyperspace/interest'
 import { sceneFov } from '../store/portraitFov'
 import { FINISH_CHEST, PLOT_STAND, atStart, courseToFrame, onDeck, onPlot, onTarget, targetAt } from './course'
@@ -824,11 +826,65 @@ export function cityPlace(): { position: Position; plane: Plane } {
   return { position: { ...position, y: position.y + CITY_LOOK_UP }, plane }
 }
 
+/** The city's view is up: the hyperspace view this card opened, on block 500,000. */
+export function cityViewUp(): boolean {
+  const hs = useHyperspace.getState()
+  return hs.viewOwned && hs.viewedStop === CITY_HEIGHT
+}
+
+/**
+ * The card's look, and its undo. A free view carries the cursor, and a
+ * placement aims at the cursor (lib/buildCursor.ts buildCursorOf), so the
+ * view is never up while something is lined up to place (review of #1218: a
+ * newcomer's shard would land in XOR's city). With a placement lined up as
+ * the card comes up (PLACE in the workshop, then on), the view waits until
+ * it is placed or cancelled; one lined up while the view is up (PLACE from
+ * ITEMS) ends the view, which brings the cursor home, so the shard goes
+ * where the player stands. Nothing lined up is cancelled. Whatever takes the
+ * card away (NEXT, BACK, the ✕, a pause) ends the view it opened.
+ */
 registerTutorialEffect('view-city', () => {
-  const { position, plane } = cityPlace()
-  viewHyperspace(position, plane, `BLOCK ${CITY_HEIGHT} · PORT`, CITY_SCALE_EXP, CITY_HEIGHT)
-  // The camera's angle now: a portrait field of view chosen in Settings changes it (store/portraitFov.ts).
-  setTutorialZoom(cityFrameDistance(sceneFov(), screenAspect()), { ...CITY_FROM })
+  let asked = false
+  // Held off for a placement (waiting, or ended by one): shown once it is placed or cancelled. A view the player
+  // left by hand (RETURN) is not put back.
+  let held = false
+  const show = (): void => {
+    if (useShards.getState().pending !== null) { held = true; return }
+    held = false
+    const { position, plane } = cityPlace()
+    viewHyperspace(position, plane, `BLOCK ${CITY_HEIGHT} · PORT`, CITY_SCALE_EXP, CITY_HEIGHT)
+    // The camera's angle now: a portrait field of view chosen in Settings changes it (store/portraitFov.ts).
+    setTutorialZoom(cityFrameDistance(sceneFov(), screenAspect()), { ...CITY_FROM })
+    asked = true
+  }
+  const leave = (): void => {
+    if (!cityViewUp()) return
+    exitHyperspaceView()
+    if (asked) setTutorialZoom(null)
+    asked = false
+  }
+  const off = useShards.subscribe((st, prev) => {
+    if (st.pending === prev.pending) return
+    if (st.pending === null) {
+      if (held && !cityViewUp()) show()
+      return
+    }
+    // A placement lined up from the view starts BUILD where the view looks (useBuilder enter), which takes the view's
+    // ownership first: so the build cursor is asked, not only the view. Brought home either way, the placement kept.
+    const cs = useCyberspace.getState()
+    const city = cityPlace()
+    const build = buildCursorOf(cs)
+    const aimed = samePosition(build.position, city.position) && build.plane === city.plane
+    if (!cityViewUp() && !aimed) return
+    held = true
+    if (useBuilder.getState().active) {
+      useBuilder.getState().toAvatar()
+      if (asked) setTutorialZoom(null)
+      asked = false
+    } else leave()
+  })
+  show()
+  return () => { off(); leave() }
 })
 
 /** About how much of the screen's height the coach's card covers at its top (a fifth on a desktop, a quarter on a phone). */

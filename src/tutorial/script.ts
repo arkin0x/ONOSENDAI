@@ -185,7 +185,9 @@ export const BACK_TO_COURSE: TutorialStep = {
  * Steps a saved run may name that are gone, and where such a run picks up
  * (store/useTutorial.ts start): the moon blossom's (planted or not, the next
  * thing was ITEMS), and the old SURVEY AND BUILD route's, whose players had
- * done the basics (the choices card).
+ * done the basics (the choices card). A card taken out later goes here too,
+ * mapped to where its run should pick up (the Cyber City's would be
+ * `city: 'choice'`).
  */
 export const RETIRED_STEPS: Readonly<Record<string, string>> = {
   'to-plot': 'inventory',
@@ -306,7 +308,8 @@ export const WORKSHOP: TutorialStep = {
  * to behold. make sure its in the tutorial"): the last card of the basics,
  * so everyone who gets through the workshop sees it before the choices. A
  * free look through the view (tutorial/director.ts 'view-city'); the choices
- * card after it brings the player home.
+ * card after it brings the player home. If this card is ever taken out, add
+ * `city: 'choice'` to RETIRED_STEPS, so a run saved on it picks up there.
  */
 export const CITY: TutorialStep = {
   id: 'city',

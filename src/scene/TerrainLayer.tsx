@@ -63,7 +63,7 @@ import { lightChunkAsync, meshChunkAsync } from '../lib/terrain/blocksClient'
 import { blockKind, solid as isSolid } from '../lib/terrain/blocks'
 import { lightTables, shadedColumns } from '../lib/terrain/light'
 import { terrainInput } from '../terrain/terrainInput'
-import { blockDropped, chunkDrawn, lightTexture, makeTerrainMaterial, type FieldReach } from '../terrain/terrainMaterial'
+import { blockDropped, chunkDrawn, lightTexture, makeTerrainMaterial, seamsHeld, type FieldReach, type SeamWatch } from '../terrain/terrainMaterial'
 import { comesIn } from '../terrain/fieldRing'
 import { headlampUniforms } from './headlamp'
 import { NO_BLOOM_BLEND } from './shardFaces'
@@ -246,6 +246,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   const lookAtCell = useRef<[number, number, number] | null>(null)
   /** The camera in cs offsets, filled in place each frame (eyeAtV). */
   const eyeAt = useRef<[number, number, number]>([0, 0, 0])
+  /** What seamsHeld is told each frame, filled in place. */
+  const seamWatch = useRef<SeamWatch>({ hidden: 0, meshing: 0, appearing: 0, eyeInRock: false })
   const reach = useRef<FieldReach>({ fogNear: 0, fogFar: 0, fogColor: new Color(0, 0, 0), lampReach: null, youCell: youAt.current, lookCell: null })
   /** The gibson the camera's target was last in (cs offsets) and the position made for it: a new one only when it moves to another. */
   const targetWas = useRef<{ cell: [number, number, number]; at: Position | null; field: unknown }>({ cell: [NaN, NaN, NaN], at: null, field: null })
@@ -435,8 +437,14 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     r.lookCell = lookAtCell.current
     eyeAtV.copy(state.camera.position).applyMatrix4(lookInverse)
     r.eyeAt = Number.isFinite(eyeAtV.x) && Number.isFinite(eyeAtV.y) && Number.isFinite(eyeAtV.z) ? eyeAtV.toArray(eyeAt.current) : null
-    // Chunks coming in drop groups anywhere in them: fewer seams folded away meanwhile (terrain/terrainMaterial.ts seamCut).
-    r.appearing = appearing.current.size > 0
+    // Every seam drawn while the blocks are not at rest, or from inside the rock (terrain/terrainMaterial.ts seamsHeld).
+    const watch = seamWatch.current
+    watch.hidden = waiting.current.size
+    watch.meshing = inFlight.current.size
+    if (watch.meshing === 0) for (const sl of s.world.slots) if (sl.dirty && sl.blocks) { watch.meshing = 1; break }
+    watch.appearing = appearing.current.size
+    watch.eyeInRock = r.eyeAt !== null && cellReaders(s).solid(Math.floor(eyeAtV.x), Math.floor(eyeAtV.y), Math.floor(eyeAtV.z))
+    r.seamsHeld = seamsHeld(watch)
     const fog = state.scene.fog as { near?: number; far?: number; color?: Color } | null
     if (fog && typeof fog.near === 'number' && typeof fog.far === 'number' && fog.far > fog.near) {
       r.fogNear = fog.near / unit

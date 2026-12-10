@@ -22,7 +22,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Color } from 'three'
 import { DROP_GROUP, FLOATS_PER_VERTEX, meshChunk } from '../../lib/terrain/mesh'
 import { tileTable } from '../../lib/terrain/blocks'
-import { EDGE_NEAR, SEAM_EYE_SLACK, UP_SEAM, edgeHash, groupDropped, makeTerrainMaterial, seamCut, seamDrawn, type Cell3 } from '../terrainMaterial'
+import { EDGE_NEAR, SEAM_EYE_SLACK, UP_SEAM, edgeHash, groupDropped, makeTerrainMaterial, seamCut, seamDrawn, seamsHeld, withEverySeam, type Cell3 } from '../terrainMaterial'
 import { BASE_RING, MOUSE_RING, edgeNearOf, setFieldRing } from '../fieldRing'
 
 const f32 = Math.fround
@@ -34,7 +34,8 @@ function rng(seed: number): () => number {
   return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 2 ** 32 }
 }
 
-describe('which seams are folded away', () => {
+// The ray walks take a few seconds each on a loaded machine: a minute's room.
+describe('which seams are folded away', { timeout: 60_000 }, () => {
   it('only round a centre the camera is near: within EDGE_NEAR - DROP_GROUP of it for the group above, the camera within EDGE_NEAR - DROP_GROUP / 2, less a block of slack', () => {
     const you: Cell3 = [0.5, 0.5, 0.5]
     expect(seamCut(you, you)).toEqual([EDGE_NEAR - DROP_GROUP, EDGE_NEAR - DROP_GROUP])
@@ -151,7 +152,7 @@ function compare(you: Cell3, look: Cell3 | null, eyes: Cell3[], after: (eye: Cel
   return { differ, seams, rays }
 }
 
-describe('the picture', () => {
+describe('the picture', { timeout: 60_000 }, () => {
   const you: Cell3 = [3.5, 0.5, -6.5]
   const r = rng(11)
   // Cameras as TERRAIN's orbit puts them: above the ground, near you and out to a long zoom.
@@ -197,64 +198,90 @@ describe('the picture', () => {
   })
 })
 
-describe('a chunk coming in (appear, #1209)', () => {
+describe('not at rest: every seam drawn (seamsHeld, withEverySeam)', { timeout: 60_000 }, () => {
   afterEach(() => setFieldRing(BASE_RING))
   const you: Cell3 = [3.5, 0.5, -6.5]
-  // The chunk you are in, in chunks; a chunk comes in only past the old ring of two from it (fieldRing.ts comesIn).
   const chunkOf = (g: Cell3): Cell3 => [Math.floor(g[0] / 8), Math.floor(g[1] / 8), Math.floor(g[2] / 8)]
   const mine = chunkOf([Math.floor(you[0] / DROP_GROUP), Math.floor(you[1] / DROP_GROUP), Math.floor(you[2] / DROP_GROUP)])
-  // Coming in, partly: the chunks three out along -x in the ground's two layers, one column of them (you are near that side:
-  // their blocks from 67.5 blocks off). The chunks beside them, three out too, are in.
-  const coming = (c: Cell3): boolean => c[0] - mine[0] === -3 && c[2] === mine[2] && c[1] < 0
-  // Rays at the ground round them.
-  const aim = (r: () => number): Cell3 => [-110 + r() * 60, -r() * 6, you[2] - 60 + r() * 120]
-  const appearOf = (g: Cell3): number => (coming(chunkOf(g)) ? 0.4 : 1)
-  // A group of a chunk coming in drops when its hash is at or over the chunk's appear (terrainMaterial.ts, the shader's drop test).
-  const appearDrop = (g: Cell3): boolean => edgeHash(g[0], g[1], g[2]) >= appearOf(g)
+  const nearEyes = (seed: number, reach: number): Cell3[] => {
+    const r = rng(seed)
+    return Array.from({ length: 24 }, () => {
+      const dist = 4 + r() * reach, yaw = r() * 2 * Math.PI, pitch = 0.08 + r() * 1.2
+      return [you[0] + dist * Math.cos(pitch) * Math.cos(yaw), you[1] + 1 + dist * Math.sin(pitch), you[2] + dist * Math.cos(pitch) * Math.sin(yaw)]
+    })
+  }
+  const atRest = (look: Cell3 | null = null, edgeNear = EDGE_NEAR) => (eye: Cell3) => { const cut = seamCut(eye, you, look, edgeNear); return (g: Cell3) => seamDrawn(g, cut, you, look) }
+  const quiet = { hidden: 0, meshing: 0, appearing: 0, eyeInRock: false }
 
-  it('keeps its own seams (the shader asks its appear) and folds fewer round you, none round the look centre, while one comes in', () => {
-    expect(seamDrawn([10, -1, 0], [44, 44], you, null, 0.5)).toBe(true)
-    expect(seamDrawn([10, -1, 0], [44, 44], you, null, 1)).toBe(false)
-    // A phone: the band is nearer than any chunk coming in, so round you nothing changes.
-    expect(seamCut(you, you, null, edgeNearOf(BASE_RING), [0, 0], true)).toEqual([44, -1])
-    // With a mouse: the band 80 to 96 blocks off, but a chunk coming in can be 64 blocks off.
-    expect(seamCut(you, you, null, edgeNearOf(MOUSE_RING))).toEqual([76, 76])
-    expect(seamCut(you, you, null, edgeNearOf(MOUSE_RING), [0, 0], true)).toEqual([62, -1])
-    expect(seamCut([you[0] + 63, you[1], you[2]], you, null, edgeNearOf(MOUSE_RING), [0, 0], true)).toEqual([62, -1])
-    expect(seamCut([you[0] + 63.5, you[1], you[2]], you, null, edgeNearOf(MOUSE_RING), [0, 0], true)).toEqual([-1, -1])
+  it('holds for a chunk hidden or a mesh on its way, a chunk coming in, or the camera in the rock; and setReach then tells the shader no cut', () => {
+    expect(seamsHeld(quiet)).toBe(false)
+    expect(seamsHeld({ ...quiet, hidden: 1 })).toBe(true)
+    expect(seamsHeld({ ...quiet, meshing: 1 })).toBe(true)
+    expect(seamsHeld({ ...quiet, appearing: 2 })).toBe(true)
+    expect(seamsHeld({ ...quiet, eyeInRock: true })).toBe(true)
     const made = makeTerrainMaterial()
-    expect(made.material.vertexShader).toContain(`if (appear >= 1.0 && abs(face - ${UP_SEAM.toFixed(1)}) < 0.5) {`)
     const reach = { fogNear: 79, fogFar: 251, fogColor: new Color(0, 0, 0), lampReach: 26, youCell: you, eyeAt: [you[0], you[1] + 20, you[2]] as const }
-    made.setReach({ ...reach, appearing: true })
-    expect(made.material.uniforms.seamCut.value.toArray()).toEqual([44, -1])
     made.setReach(reach)
+    expect(made.material.uniforms.seamCut.value.toArray()).toEqual([44, 44])
+    made.setReach({ ...reach, seamsHeld: true })
+    expect(made.material.uniforms.seamCut.value.toArray()).toEqual([-1, -1])
+    made.setReach({ ...reach, seamsHeld: false })
     expect(made.material.uniforms.seamCut.value.toArray()).toEqual([44, 44])
     made.dispose()
   })
 
-  it('leaves the picture the same while it comes in, with three rings: every ray meets the same face', () => {
-    setFieldRing(MOUSE_RING)
-    const r = rng(5)
-    const eyes: Cell3[] = Array.from({ length: 24 }, (_, k) => {
-      const dist = 4 + r() * (k < 16 ? 58 : 100), yaw = r() * 2 * Math.PI, pitch = 0.08 + r() * 1.2
-      return [you[0] + dist * Math.cos(pitch) * Math.cos(yaw), you[1] + 1 + dist * Math.sin(pitch), you[2] + dist * Math.cos(pitch) * Math.sin(yaw)]
-    })
-    const ruled = (eye: Cell3) => { const cut = seamCut(eye, you, null, edgeNearOf(MOUSE_RING), [0, 0], true); return (g: Cell3) => seamDrawn(g, cut, you, null, appearOf(g)) }
-    const out = compare(you, null, eyes, ruled, 800, 9, 128, appearDrop, aim)
-    expect(out.differ).toBe(0)
-    // Seams were seen: through its pits, and the band's.
-    expect(out.seams).toBeGreaterThan(50)
+  it('a chunk hidden for its light (or its mesh behind its blocks): its blocks hide the faces beside it, so the fold would show through the ground', () => {
+    // The chunk beside yours along +x, hidden: nothing of it drawn, but its blocks still there for its neighbours' meshes.
+    const hidden = (g: Cell3): boolean => { const c = chunkOf(g); return c[0] === mine[0] + 1 && c[2] === mine[2] }
+    const aim = (r: () => number): Cell3 => [20 + r() * 50, -r() * 6, you[2] - 40 + r() * 80]
+    const eyes = nearEyes(21, 40)
+    expect(compare(you, null, eyes, atRest(), 600, 4, 100, hidden, aim).differ).toBeGreaterThan(0)
+    expect(compare(you, null, eyes, () => () => true, 600, 4, 100, hidden, aim).differ).toBe(0)
   })
 
-  it('would not be the same with only its own appear asked: through its pits the seams of the chunk beside it show', () => {
+  it('a chunk coming in (#1209\'s appear): its groups drop anywhere in it, so the fold would show the seams beside its pits; the shader keeps its own too', () => {
     setFieldRing(MOUSE_RING)
-    const r = rng(5)
-    const eyes: Cell3[] = Array.from({ length: 24 }, () => {
-      const dist = 4 + r() * 58, yaw = r() * 2 * Math.PI, pitch = 0.08 + r() * 1.2
-      return [you[0] + dist * Math.cos(pitch) * Math.cos(yaw), you[1] + 1 + dist * Math.sin(pitch), you[2] + dist * Math.cos(pitch) * Math.sin(yaw)]
-    })
-    const ownOnly = (eye: Cell3) => { const cut = seamCut(eye, you, null, edgeNearOf(MOUSE_RING)); return (g: Cell3) => seamDrawn(g, cut, you, null, appearOf(g)) }
-    expect(compare(you, null, eyes, ownOnly, 800, 9, 128, appearDrop, aim).differ).toBeGreaterThan(0)
+    // A column three chunks out along -x, halfway in; the chunks beside it are in.
+    const coming = (c: Cell3): boolean => c[0] - mine[0] === -3 && c[2] === mine[2] && c[1] < 0
+    const appearOf = (g: Cell3): number => (coming(chunkOf(g)) ? 0.4 : 1)
+    const appearDrop = (g: Cell3): boolean => edgeHash(g[0], g[1], g[2]) >= appearOf(g)
+    const aim = (r: () => number): Cell3 => [-110 + r() * 60, -r() * 6, you[2] - 60 + r() * 120]
+    const eyes = nearEyes(5, 58)
+    expect(compare(you, null, eyes, atRest(null, edgeNearOf(MOUSE_RING)), 800, 9, 128, appearDrop, aim).differ).toBeGreaterThan(0)
+    expect(compare(you, null, eyes, () => () => true, 800, 9, 128, appearDrop, aim).differ).toBe(0)
+    // The shader keeps a chunk's own seams while it comes in, whatever it is told.
+    expect(seamDrawn([10, -1, 0], [44, 44], you, null, 0.5)).toBe(true)
+    expect(seamDrawn([10, -1, 0], [44, 44], you, null, 1)).toBe(false)
+    const made = makeTerrainMaterial()
+    expect(made.material.vertexShader).toContain(`if (appear >= 1.0 && abs(face - ${UP_SEAM.toFixed(1)}) < 0.5) {`)
+    made.dispose()
+  })
+
+  it('the camera in the rock: it sees past every face, so the fold would show deeper; held, the same', () => {
+    // Cameras a few blocks down in the ground (their cells solid), looking down and across.
+    const r = rng(31)
+    const eyes: Cell3[] = Array.from({ length: 16 }, () => [you[0] + r() * 40 - 20, -2.5 - r() * 10, you[2] + r() * 40 - 20])
+    const aim = (q: () => number): Cell3 => [you[0] + q() * 60 - 30, -20 - q() * 20, you[2] + q() * 60 - 30]
+    expect(compare(you, null, eyes, atRest(), 300, 6, 100, undefined, aim).differ).toBeGreaterThan(0)
+    expect(compare(you, null, eyes, () => () => true, 300, 6, 100, undefined, aim).differ).toBe(0)
+  })
+
+  it('a render from another camera (a portal window) draws every seam, and every material\'s cut comes back after, even if it throws', () => {
+    const a = makeTerrainMaterial(), b = makeTerrainMaterial()
+    const reach = { fogNear: 79, fogFar: 251, fogColor: new Color(0, 0, 0), lampReach: 26, youCell: you, eyeAt: [you[0], you[1] + 20, you[2]] as const }
+    a.setReach(reach); b.setReach({ ...reach, lookCell: [you[0] + 100, you[1], you[2]] })
+    const seen: number[][] = []
+    const out = withEverySeam(() => { seen.push(a.material.uniforms.seamCut.value.toArray(), b.material.uniforms.seamCut.value.toArray()); return 7 })
+    expect(out).toBe(7)
+    expect(seen).toEqual([[-1, -1], [-1, -1]])
+    expect(a.material.uniforms.seamCut.value.toArray()).toEqual([44, 44])
+    expect(b.material.uniforms.seamCut.value.toArray()).toEqual([44, -1])
+    expect(() => withEverySeam(() => { throw new Error('lost context') })).toThrow('lost context')
+    expect(a.material.uniforms.seamCut.value.toArray()).toEqual([44, 44])
+    // A disposed material is let go.
+    b.dispose()
+    withEverySeam(() => expect(a.material.uniforms.seamCut.value.toArray()).toEqual([-1, -1]))
+    a.dispose()
   })
 })
 

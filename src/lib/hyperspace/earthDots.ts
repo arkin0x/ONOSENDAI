@@ -31,7 +31,8 @@
  */
 
 import { hashHeight } from './sample'
-import { sphereDotScale } from './interest'
+import { SPHERE_SCALE_MAX, sphereDotScale } from './interest'
+import { DEST_CUBE_PX } from '../markerSize'
 
 /** A dot's width as a share of the planet's radius on screen. */
 export const EARTH_DOT_SHARE = 1 / 60
@@ -145,6 +146,16 @@ export function capToPlanet(px: number, radiusPx: number): number {
 /** The width of the cube over a chosen dot `dotPx` wide, CSS pixels: twice the dot, held to the planet's radius. */
 export function markCubePx(dotPx: number, radiusPx: number): number {
   return capToPlanet(MARK_CUBE_SHARE * dotPx, radiusPx)
+}
+
+/**
+ * The yellow destination cube's width on Earth's shell, CSS pixels. Twice the dot it marks, held to the planet's
+ * radius, only where the planet is framed whole (coarser than the sphere of interest's 2^49), where the dots are
+ * sized by the planet on screen; at 2^49 and finer, the 16 px every other destination cube is (review of #1216: the
+ * rule was meant for a planet small on screen, not for every zoom with a cube).
+ */
+export function destCubePx(scaleExp: number, radiusPx: number): number {
+  return scaleExp > SPHERE_SCALE_MAX ? markCubePx(earthDotPx(radiusPx), radiusPx) : DEST_CUBE_PX
 }
 
 /**

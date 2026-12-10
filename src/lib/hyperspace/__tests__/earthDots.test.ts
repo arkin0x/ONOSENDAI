@@ -5,10 +5,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   EARTH_DOT_MAX_PX, EARTH_DOT_MIN_PX, FINGER_REACH_PX, MARK_DOT_PX, MOUSE_SLACK_PX, TAP_SPACING_MIN_PX, SPHERE_FINGER_REACH_PX,
-  capToPlanet, earthDotPx, earthDotSpacingPx, earthDotsDrawn, earthDotsStandDown, landfallDotPx, landfallFingerReachPx, landfallMouseReachPx, markCubePx,
+  capToPlanet, destCubePx, earthDotPx, earthDotSpacingPx, earthDotsDrawn, earthDotsStandDown, landfallDotPx, landfallFingerReachPx, landfallMouseReachPx, markCubePx,
   planetRadiusPx, priorityOrder,
 } from '../earthDots'
 import { drawnSet, hashHeight } from '../sample'
+import { DEST_CUBE_PX } from '../../markerSize'
 
 /** Pixels per render unit at unit depth: a phone held upright (120 degrees over 915 CSS px) and a desktop (55 over 900). */
 const PHONE = 915 / (2 * Math.tan(Math.PI / 3))
@@ -187,5 +188,19 @@ describe('marks over a chosen dot', () => {
     expect(markCubePx(3, 2.5)).toBe(2.5)
     // No planet measured: the mark as it is.
     expect(capToPlanet(MARK_DOT_PX, 0)).toBe(MARK_DOT_PX)
+  })
+
+  it('the destination cube is twice the dot only with Earth framed whole; at 2^49 and finer, 16 px as anywhere (review of #1216)', () => {
+    // Phone, Earth view: 2^52 (planet 139.6 px in radius) and 2^53 (63.5 px).
+    expect(destCubePx(52, 139.6)).toBeCloseTo(4.65, 2)
+    expect(destCubePx(53, 63.5)).toBeCloseTo(2.12, 2)
+    // Desktop at 2^52: the dot at its 3 px most, the cube 6.
+    expect(destCubePx(52, 457)).toBe(6)
+    // A planet a few pixels across: the cube never wider than its radius.
+    expect(destCubePx(53, 1.5)).toBe(1.5)
+    // The sphere of interest and every finer zoom with a cube: DEST_CUBE_PX, however large the planet.
+    expect(destCubePx(49, 338.6)).toBe(DEST_CUBE_PX)
+    expect(destCubePx(40, 1e6)).toBe(DEST_CUBE_PX)
+    expect(destCubePx(30, Infinity)).toBe(16)
   })
 })

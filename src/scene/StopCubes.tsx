@@ -7,9 +7,10 @@
  * honestly visible near gibson scale; smaller than that it is held at a fixed
  * size ON SCREEN (lib/markerSize.ts), so a stop you have flown to never
  * vanishes into a subpixel and never swells into a billboard at 2^84, where a
- * floor in cells used to fill the view (arkinox, 2026-10-15). On Earth that
- * size is twice the hyperjump dot it marks, never wider than the planet's
- * radius on screen (lib/hyperspace/earthDots.ts; owner, 2026-12-10).
+ * floor in cells used to fill the view (arkinox, 2026-10-15). With Earth
+ * framed whole (coarser than 2^49) the destination's size is twice the
+ * hyperjump dot it marks, never wider than the planet's radius on screen
+ * (lib/hyperspace/earthDots.ts destCubePx; owner, 2026-12-10).
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
@@ -24,8 +25,7 @@ import { LANDFALL_DETAIL_SCALE_MAX, stopsDrawn, type Stop } from '../lib/hypersp
 import { selectStopInScene, stopPlane, stopPosition } from '../hud/HyperspacePanel'
 import { WorldLabel } from './WorldLabel'
 import { DEST_CUBE_PX, FLEET_CUBE_PX, markerSide, projScaleOf } from '../lib/markerSize'
-import { landfallDotPx, markCubePx, planetRadiusPx } from '../lib/hyperspace/earthDots'
-import { interestSphere } from '../lib/hyperspace/interest'
+import { destCubePx, planetRadiusPx } from '../lib/hyperspace/earthDots'
 import { earthInRender } from './Earth'
 import { useStopMarks } from '../store/useStopMarks'
 import { useDrawReach } from './buildZoom'
@@ -65,10 +65,8 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const destination = useHyperspace((s) => s.destination)
   // StopField's NEAREST cube stands where that stop is; the fleet leaves it be.
   const nearestMarked = useStopMarks((s) => s.nearest)
-  const focus = useCyberspace((s) => s.focus)
-  // On Earth the selected cube is twice the hyperjump dot it marks (StopField: the sphere of interest's ladder, or
-  // 1/60 of the planet's radius on screen on the open globe), never wider than that radius (owner, 2026-12-10).
-  const inSphere = anchorPlane === 0 && interestSphere(focus, scaleExp) !== null
+  // With Earth framed whole the selected cube is twice the hyperjump dot it marks (1/60 of the planet's radius on
+  // screen), never wider than that radius (owner, 2026-12-10); at 2^49 and finer, DEST_CUBE_PX as everywhere else.
   const globe = useMemo(() => earthInRender(anchor, scaleExp, anchorPlane, axes), [anchor, scaleExp, anchorPlane, axes])
 
   // As far as the fog's end needs (buildZoom.ts).
@@ -154,7 +152,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
       if (globe) {
         const [cx, cy, cz] = globe.centre
         const radiusPx = planetRadiusPx(globe.radius, Math.hypot(camera.position.x - cx, camera.position.y - cy, camera.position.z - cz), projScale)
-        destPx = markCubePx(landfallDotPx(inSphere, scaleExp, radiusPx), radiusPx)
+        destPx = destCubePx(scaleExp, radiusPx)
       }
       for (const child of g.children) {
         child.rotation.y += dt * 0.9
@@ -270,7 +268,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
             text={`BLOCK ${stop.height}`}
             color={DEST_COLOR}
             at={centre}
-            clear={{ trueSide: gibson, minPx: globe ? markCubePx(landfallDotPx(inSphere, scaleExp, Infinity), Infinity) : DEST_CUBE_PX }}
+            clear={{ trueSide: gibson, minPx: globe ? destCubePx(scaleExp, Infinity) : DEST_CUBE_PX }}
             align="center"
             px={11}
             opacity={0.95}

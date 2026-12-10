@@ -1198,6 +1198,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
 
   return (
     <div className={`terrainview${covered ? ' is-covered' : ''}${bag ? ' is-bag' : ''}${folded ? ' is-folded' : ''}`} role="group" aria-label="TERRAIN: block tools" aria-hidden={covered || undefined}>
+      {/* The reticle: the yellow triangle, the mouse's own cursor, its lower point on the aim (owner, 2026-12-10; styles.css .terrain-crosshair). */}
       <span className="terrain-crosshair" aria-hidden />
       {/* A SMASH or SURVEY hold's progress round the cross, where you look, not under your thumb (owner, 2026-11-27). */}
       <HoldRing />

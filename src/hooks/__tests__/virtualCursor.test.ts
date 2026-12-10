@@ -15,13 +15,15 @@
  * - a range input follows a drag; an element that takes the pointer keeps it;
  * - the page's :hover looks are mirrored onto [data-vhover];
  * - the real cursor is the same triangle everywhere in the app (styles.css),
- *   at the same size and hotspot, never on the TV stream.
+ *   at the same size and hotspot, never on the TV stream;
+ * - the centre reticle is the same triangle, its point on the aim, and hides
+ *   while the drawn one shows (owner, 2026-12-10).
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  CURSOR_ART, CURSOR_HOTSPOT, CURSOR_SIZE, HOVER_ATTR, armVirtualCursor, mirrorHoverRules, resetVirtualCursorForTests,
+  CURSOR_ART, CURSOR_HOTSPOT, CURSOR_SIZE, HOVER_ATTR, ON_ATTR, armVirtualCursor, mirrorHoverRules, resetVirtualCursorForTests,
   setVirtualCursorFreeMouse, startVirtualCursor, stopVirtualCursor, virtualCursorAt, virtualCursorOn, virtualCursorShown,
 } from '../virtualCursor'
 
@@ -199,6 +201,18 @@ describe('where it is', () => {
     stopVirtualCursor()
     expect(node.style.display).toBe('none')
     page.createElement = (tag: string) => new El(tag)
+  })
+
+  it('marks the page\'s root while on, so the centre reticle (the same triangle) hides and there are never two', () => {
+    expect(root.hasAttribute(ON_ATTR)).toBe(false)
+    startVirtualCursor()
+    expect(root.hasAttribute(ON_ATTR)).toBe(true)
+    // A touch hides the drawn triangle but the card is still up: the reticle stays hidden.
+    real('pointermove', { pointerType: 'touch', movementX: 0, movementY: 0 })
+    expect(virtualCursorShown()).toBe(false)
+    expect(root.hasAttribute(ON_ATTR)).toBe(true)
+    stopVirtualCursor()
+    expect(root.hasAttribute(ON_ATTR)).toBe(false)
   })
 })
 
@@ -484,5 +498,29 @@ describe('the real cursor (owner, 2026-12-03: "keep it the yellow arrow always")
 
   it('the TV stream\'s no-pointer rule still wins (more specific, also important)', () => {
     expect(css).toContain('html.tv-broadcast * { cursor: none !important; }')
+  })
+})
+
+describe('the centre reticle (owner, 2026-12-10: "replace the + reticle with it")', () => {
+  const css = readFileSync(resolve(__dirname, '../../styles.css'), 'utf8')
+  const rule = /\n\.terrain-crosshair \{([^}]*)\}/.exec(css)?.[1] ?? ''
+  it('is the cursor\'s triangle: the same art at the same size', () => {
+    expect(rule).toContain(`width: ${CURSOR_SIZE}px;`)
+    expect(rule).toContain(`height: ${CURSOR_SIZE}px;`)
+    expect(rule).toContain(`url('${CURSOR_ART[0]}') 0 0 / ${CURSOR_SIZE}px ${CURSOR_SIZE}px no-repeat`)
+    expect(rule).toContain(`image-set(url('${CURSOR_ART[0]}') 1x, url('${CURSOR_ART[1]}') 2x, url('${CURSOR_ART[2]}') 4x)`)
+    expect(rule).toContain('pointer-events: none;')
+    // The + is gone: no bars drawn round it.
+    expect(css).not.toMatch(/\.terrain-crosshair::(before|after)/)
+  })
+
+  it('stands its hotspot (the lower point) on the screen\'s middle, where the + crossed', () => {
+    expect(rule).toContain('left: 50%;')
+    expect(rule).toContain('top: 50%;')
+    expect(rule).toContain(`transform: translate(-${CURSOR_HOTSPOT.x}px, -${CURSOR_HOTSPOT.y}px);`)
+  })
+
+  it('hides while the drawn triangle stands in for the mouse over a card', () => {
+    expect(css).toContain(`:root[${ON_ATTR}] .terrain-crosshair { visibility: hidden; }`)
   })
 })

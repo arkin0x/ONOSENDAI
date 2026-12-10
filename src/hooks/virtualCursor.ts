@@ -157,6 +157,7 @@ export function startVirtualCursor(): void {
   patchCapture()
   hearWheel(true)
   shown = lastPointer === 'mouse'
+  markOn(true)
   draw()
   if (shown) hover(targetAt())
 }
@@ -172,7 +173,19 @@ export function stopVirtualCursor(): void {
   mouseQuiet = false
   unpatchCapture()
   hearWheel(false)
+  markOn(false)
   draw()
+}
+
+/** The attribute on the page's root while the triangle stands in for the mouse: the centre reticle (the same triangle) hides for it (styles.css). */
+export const ON_ATTR = 'data-vcursor'
+
+/** Mark the page's root while the triangle is on, so the reticle never shows beside it. */
+function markOn(yes: boolean): void {
+  const root = typeof document !== 'undefined' ? document.documentElement : null
+  if (!root || typeof root.setAttribute !== 'function') return
+  if (yes) root.setAttribute(ON_ATTR, '')
+  else root.removeAttribute(ON_ATTR)
 }
 
 /** The one element that draws the triangle, made on first use. */

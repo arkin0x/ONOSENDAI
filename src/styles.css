@@ -15759,24 +15759,27 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   letter-spacing: 0.04em;
   text-align: center;
 }
+/* The reticle is the yellow triangle, the mouse's own cursor (owner, 2026-12-10: "ship the yellow triangle as the
+   permanent cursor for the mouse in onosendai, and replace the + reticle with it"). The same picture, size and
+   hotspot as the cursor (the triangle cursor at the top of this file, .vcursor; hooks/virtualCursor.ts CURSOR_SIZE and
+   CURSOR_HOTSPOT): its lower point, 16 px in and 29 px down, stands on the screen's middle where the + crossed, so the
+   aim is where it always was. Touch and mouse alike, as the + was. A dark shadow keeps it clear on a bright scene.
+   While the triangle stands in for a captured mouse over a card (:root[data-vcursor]) it is hidden, so there are
+   never two. */
 .terrain-crosshair {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 18px;
-  height: 18px;
-  transform: translate(-50%, -50%);
+  width: 32px;
+  height: 32px;
+  transform: translate(-16px, -29px);
+  background: url('/cursor/triangle-32.png') 0 0 / 32px 32px no-repeat;
+  background-image: -webkit-image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x);
+  background-image: image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x);
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.85));
   pointer-events: none;
 }
-.terrain-crosshair::before,
-.terrain-crosshair::after {
-  content: "";
-  position: absolute;
-  background: rgba(255, 255, 255, 0.85);
-  box-shadow: 0 0 3px #000;
-}
-.terrain-crosshair::before { left: 8px; top: 0; width: 2px; height: 18px; }
-.terrain-crosshair::after { top: 8px; left: 0; height: 2px; width: 18px; }
+:root[data-vcursor] .terrain-crosshair { visibility: hidden; }
 
 /* A hold's progress at the cross (terrain/HoldRing.tsx; owner, 2026-11-27: "my thumb covers the bar"): a thin ring round
    the cross, filling clockwise from the top over the hold in the action's colour (--hold-colour), four short ticks

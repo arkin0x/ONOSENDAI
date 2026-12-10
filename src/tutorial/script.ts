@@ -314,7 +314,7 @@ export const WORKSHOP: TutorialStep = {
 export const CITY: TutorialStep = {
   id: 'city',
   title: 'The Cyber City',
-  caption: 'This is the Cyber City, at block 500,000 in the middle of hyperspace. Every piece of it is a shard like the ones you just found.',
+  caption: 'This is the Cyber City, at block 500,000 in the middle of hyperspace. Every piece of it is a shard like the ones you just found. You can travel here through hyperspace someday.',
   explain: 'Hyperspace is a train line with a stop for every bitcoin block, and block 500,000 is near its middle. Looking is free. Riding here takes work, or sats if HOSAKA does it for you.',
   effect: 'view-city',
 }

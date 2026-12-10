@@ -38,7 +38,7 @@ import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { useMutes } from '../store/useMutes'
 import { useShards, type DeployPending, type WorldItem } from '../store/useShards'
-import { FadeRings, RING_OPACITY, RING_PX } from './AudioSphereGhost'
+import { FadeRings, RING_PX, type FadeSphere } from './AudioSphereGhost'
 import { useDrawReach } from './buildZoom'
 
 /**
@@ -84,8 +84,14 @@ export function useSoundSpot(): SoundSpot {
 /** As far out as the notes are drawn (WorldMessages REACH). */
 const REACH = GRID_RADIUS * 8
 
-/** The world's rings are dimmer than the ghost's, which is the one being worked on. */
-export const WORLD_OPACITY = RING_OPACITY * 0.6
+/**
+ * The world's rings are much dimmer than the ghost's, which is the one being
+ * worked on, and never glow (FadeRings `glow` off): near what they were before
+ * the colours (review of #1221), so a view full of sounds stays quiet. FADE
+ * START stronger than FADE END, and both still plainly blue and red over
+ * blocks.
+ */
+export const WORLD_OPACITY: Record<FadeSphere, number> = { start: 0.4, end: 0.25 }
 /** And thinner. */
 export const WORLD_RING_PX = RING_PX * 0.75
 
@@ -156,8 +162,8 @@ export function AudioSpheres({ axes }: { axes: ViewAxes }): JSX.Element | null {
     <>
       {spheres.map((s) => (
         <group key={s.key} position={s.centre}>
-          {s.radius > 0 && <group scale={s.radius}><FadeRings sphere="start" opacity={WORLD_OPACITY} px={WORLD_RING_PX} /></group>}
-          <group scale={s.outer}><FadeRings sphere="end" opacity={WORLD_OPACITY} px={WORLD_RING_PX} /></group>
+          {s.radius > 0 && <group scale={s.radius}><FadeRings sphere="start" opacity={WORLD_OPACITY.start} px={WORLD_RING_PX} glow={false} /></group>}
+          <group scale={s.outer}><FadeRings sphere="end" opacity={WORLD_OPACITY.end} px={WORLD_RING_PX} glow={false} /></group>
         </group>
       ))}
     </>

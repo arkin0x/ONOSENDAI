@@ -41,6 +41,8 @@ for (const size of SIZES.filter((s) => !ONLY || ONLY.split(',').includes(s.name)
   await ctx.routeWebSocket(/.*/, (ws) => { ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, true, ''])) }) })
   const page = await ctx.newPage()
   page.on('pageerror', (e) => console.log(`${size.name} page error: ${e.message}`))
+  page.on('crash', () => console.log(`${size.name} PAGE CRASHED`))
+  page.on('framenavigated', (f) => { if (f === page.mainFrame()) console.log(`${size.name} navigated ${f.url()}`) })
   if (process.env.CONSOLE) page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log('console', m.type(), m.text().slice(0, 300)) })
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
@@ -108,6 +110,53 @@ for (const size of SIZES.filter((s) => !ONLY || ONLY.split(',').includes(s.name)
   if (process.env.HOP) {
     await page.evaluate(async () => { (await import('/src/store/padMode.ts')).leaveTerrain() })
     await page.waitForTimeout(4000)
+  }
+  // PLACED=1: no placing; five hidden sounds already in the world round you, Spatial Audio on (scene/AudioSpheres.tsx),
+  // first on the ground among the blocks, then forty gibsons up in open space.
+  if (process.env.PLACED) {
+    // Out of the newcomer's tour: its prompt and step line are not what is being looked at.
+    await page.getByRole('button', { name: 'LATER' }).click({ timeout: 2000 }).catch(() => {})
+    await page.waitForTimeout(1500)
+    for (const [name, lift, elev, dist] of [['placed-terrain', 3, 35, 46], ['placed-space', 40, -14, 44]]) {
+      await page.evaluate(async (lift) => {
+        const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
+        const me = cs.identity.pubkey
+        const at = cs.cursor
+        const hex = (n) => n.toString(16).padStart(64, '0')
+        const spots = [[0, 0, 0, 3, 6], [11, 1, 5, 2, 5], [-9, 0, 10, 4, 7], [6, 2, -11, 2, 4], [-13, 1, -7, 3, 8]]
+        const rows = {}
+        spots.forEach(([dx, dy, dz, fade, fadeEnd], i) => {
+          const id = hex(0xa0d10 + i)
+          rows[id] = {
+            eventId: id, inner: { id, pubkey: me, tags: [], kind: 1, created_at: 5, content: '' }, keyHex: hex(0xb0 + i), bagId: hex(0xc0 + i), lookupId: hex(0xd0 + i),
+            author: hex(0xe0 + i), at: { x: at.x + BigInt(dx), y: at.y + BigInt(dy + lift), z: at.z + BigInt(dz) }, plane: cs.anchorPlane, height: 4, createdAt: 5, type: 'audio',
+            audio: { title: `Sound ${i + 1}`, url: 'https://blossom.invalid/' + hex(i), mime: 'audio/mpeg', autoplay: true, loop: true, fade, fadeEnd },
+          }
+        })
+        ;(await import('/src/store/useShards.ts')).useShards.setState({ discovered: rows })
+        ;(await import('/src/store/useLayers.ts')).useLayers.getState().setLayer('spatialAudio', true)
+      }, lift)
+      await page.waitForTimeout(1500)
+      await page.evaluate(([elev, dist]) => {
+        // Aimed at the middle of the sounds' rings.
+        const scene = window.__scene
+        scene.onBeforeRender = (_r, _s, cam) => {
+          const ps = []
+          scene.traverse((o) => { if (o.name === 'fade-end-rings') ps.push(o.getWorldPosition(new o.position.constructor())) })
+          if (!ps.length) return
+          const at = ps.reduce((a, p) => a.add(p), new ps[0].constructor()).multiplyScalar(1 / ps.length)
+          const e = elev * Math.PI / 180, a = 35 * Math.PI / 180
+          cam.position.set(at.x + Math.cos(e) * Math.sin(a) * dist, at.y + Math.sin(e) * dist, at.z + Math.cos(e) * Math.cos(a) * dist)
+          cam.lookAt(at.x, at.y, at.z)
+          cam.updateMatrixWorld()
+        }
+      }, [elev, dist])
+      await page.waitForTimeout(2500)
+      console.log(size.name, name, 'ring groups', await page.evaluate(() => { let n = 0; window.__scene.traverse((o) => { if (/^fade-(start|end)-rings$/.test(o.name)) n++ }); return n }))
+      await page.screenshot({ path: `${OUT}/${PREFIX}${name}-${size.name}.png`, timeout: 120000 })
+    }
+    await ctx.close()
+    continue
   }
   if (process.env.HOP) await page.evaluate(async () => { const b = (await import('/src/store/useBuilder.ts')).useBuilder; if (!b.getState().active) b.getState().enter('build') })
   await page.waitForTimeout(800)

@@ -17,7 +17,7 @@
 
 import { useEffect, useMemo, useRef, type Ref } from 'react'
 import { useFrame } from '@react-three/fiber'
-import type { Group } from 'three'
+import { Vector3, type Camera, type Group } from 'three'
 import { placingSpheres } from '../lib/audioItem'
 import { FADE_END, FADE_START } from '../lib/palette'
 import { deployPoint } from '../lib/space'
@@ -25,6 +25,7 @@ import { buildAt, buildStepOf } from '../lib/buildCursor'
 import { useCyberspace } from '../store/useCyberspace'
 import { useShards } from '../store/useShards'
 import { outlineLines, outlineMaterial, sizeOutline } from './hiddenParts'
+import { NO_BLOOM_BLEND } from './shardFaces'
 
 /** Segments round each ring. */
 export const RING_SEGMENTS = 96
@@ -90,8 +91,13 @@ export function pendingFadeEndRadius(): number {
   return pendingRadii().outer
 }
 
-/** The rings' opacity on the sound being placed; the world's are dimmer (AudioSpheres WORLD_OPACITY). */
-export const RING_OPACITY = 0.85
+/**
+ * The rings' opacity on the sound being placed, FADE START's and FADE END's;
+ * the world's are dimmer (AudioSpheres WORLD_OPACITY). The red a touch under
+ * the blue, so over bright blocks it reads as a line and not a glow (review
+ * of #1221).
+ */
+export const GHOST_OPACITY: Record<FadeSphere, number> = { start: 0.85, end: 0.65 }
 
 /**
  * The rings' width on screen, CSS pixels at any distance: wide enough that
@@ -110,13 +116,18 @@ export const SPHERE_COLOUR: Record<FadeSphere, string> = { start: FADE_START, en
 /**
  * A unit sphere drawn as three rings on the axes, in its sphere's colour
  * (`sphere`), `px` CSS pixels wide on screen (hiddenParts outlineLines, as
- * every outline). One object, one draw. The caller places and scales the
+ * every outline), glowing unless `glow` is off. One object, one draw. The caller places and scales the
  * group, by the radius in scene units. Also the world's spheres
  * (AudioSpheres.tsx). Named for its sphere (`fade-start-rings`,
  * `fade-end-rings`), so a probe or a test can find it.
  */
-export function FadeRings({ group, sphere, opacity = RING_OPACITY, px = RING_PX }: { group?: Ref<Group>; sphere: FadeSphere; opacity?: number; px?: number }): JSX.Element {
-  const lines = useMemo(() => outlineLines(RINGS, outlineMaterial({ color: SPHERE_COLOUR[sphere], opacity, px })), [sphere, opacity, px])
+export function FadeRings({ group, sphere, opacity = GHOST_OPACITY[sphere], px = RING_PX, glow = true }: { group?: Ref<Group>; sphere: FadeSphere; opacity?: number; px?: number; glow?: boolean }): JSX.Element {
+  const lines = useMemo(() => {
+    const material = outlineMaterial({ color: SPHERE_COLOUR[sphere], opacity, px })
+    // `glow` off: blended so the bloom passes the line by (shardFaces NO_BLOOM_BLEND), a plain line in its colour.
+    if (!glow) Object.assign(material, NO_BLOOM_BLEND)
+    return outlineLines(RINGS, material)
+  }, [sphere, opacity, px, glow])
   useEffect(() => () => { lines.geometry.dispose(); lines.material.dispose() }, [lines])
   // The width is in CSS pixels: the material is told the canvas's size (a no-op while it holds).
   useFrame((state) => sizeOutline(lines.material, state.size))
@@ -135,15 +146,39 @@ export function placeSphere(g: Group | null, at: readonly [number, number, numbe
   g.scale.setScalar(Math.max(1e-6, radius))
 }
 
+/** Rings under this many CSS pixels across are not drawn: zoomed far out they would be a speck on the landing point. */
+export const MIN_RING_PX = 2
+
+const centre = new Vector3()
+const scale = new Vector3()
+
+/**
+ * How many CSS pixels across a sphere's rings are on screen: its group's
+ * radius in the scene, seen from `camera` on a canvas `height` CSS pixels
+ * tall (perspective by its distance and field of view; orthographic by its
+ * zoom and frustum).
+ */
+export function ringsAcrossPx(g: Group, camera: Camera, height: number): number {
+  g.getWorldPosition(centre)
+  g.getWorldScale(scale)
+  const r = scale.x
+  const cam = camera as Camera & { isPerspectiveCamera?: boolean; isOrthographicCamera?: boolean; fov: number; zoom: number; top: number; bottom: number }
+  if (cam.isOrthographicCamera) return (2 * r * cam.zoom * height) / Math.max(1e-9, cam.top - cam.bottom)
+  const dist = Math.max(1e-9, camera.getWorldPosition(new Vector3()).distanceTo(centre))
+  return (2 * r * height) / (2 * dist * Math.tan(((cam.fov ?? 50) * Math.PI) / 360))
+}
+
 export function AudioSphereGhost({ landingAt }: { landingAt: () => [number, number, number] }): JSX.Element {
   const inner = useRef<Group>(null)
   const outer = useRef<Group>(null)
-  useFrame(() => {
+  useFrame(({ camera, size }) => {
     const at = landingAt()
     const unit = 2 ** useCyberspace.getState().scaleExp
     const radii = pendingRadii()
     placeSphere(inner.current, at, radii.inner / unit)
     placeSphere(outer.current, at, radii.outer / unit)
+    // Zoomed far out, a sphere under MIN_RING_PX across stands down, as the world's do past the zooms their notes show at.
+    for (const g of [inner.current, outer.current]) if (g?.visible && ringsAcrossPx(g, camera, size.height) < MIN_RING_PX) g.visible = false
   })
   return (
     <>

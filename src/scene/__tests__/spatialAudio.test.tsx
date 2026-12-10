@@ -68,7 +68,12 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useLayers } from '../../store/useLayers'
 import { useShards } from '../../store/useShards'
 import { WorldMessages } from '../WorldMessages'
-import { AudioSpheres, NO_SPOT, spatialAudioShown, spotlit } from '../AudioSpheres'
+import { AudioSpheres, NO_SPOT, WORLD_OPACITY, spatialAudioShown, spotlit } from '../AudioSpheres'
+import { GHOST_OPACITY, RING_SEGMENTS } from '../AudioSphereGhost'
+import { FADE_END, FADE_START } from '../../lib/palette'
+import { Color } from 'three'
+import type { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
+import type { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { HiddenAudio } from '../HiddenAudio'
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: -1 } }
@@ -129,6 +134,32 @@ describe('Spatial Audio', () => {
     const m = await world()
     expect(boxes(m)).toBe(0)
     expect(rings(m)).toBe(0)
+    await m.unmount()
+  })
+
+  it('draws each placed sound\'s rings with points, FADE START blue over FADE END red, both quiet, the blue the stronger (review of #1221)', async () => {
+    useLayers.getState().setLayer('spatialAudio', true)
+    const m = await world()
+    const lines = of(m, 'primitive').map((h) => h.props.object as LineSegments2).filter((o) => (o as { isLineSegments2?: boolean }).isLineSegments2)
+    // Inside each sound's two ring groups: one line object a sphere.
+    const groups = of(m, 'group').filter((h) => /^fade-(start|end)-rings$/.test(String(h.props.name)))
+    expect(groups.map((h) => h.props.name).sort()).toEqual(['fade-end-rings', 'fade-start-rings'])
+    const drawn = lines.filter((o) => (o.material as LineMaterial).color.equals(new Color(FADE_START)) || (o.material as LineMaterial).color.equals(new Color(FADE_END)))
+    expect(drawn).toHaveLength(2)
+    for (const o of drawn) {
+      // Three rings of RING_SEGMENTS segments, every point one unit out (the group scales them to the radius).
+      const data = (o.geometry.getAttribute('instanceStart') as unknown as { data: { array: Float32Array } }).data.array
+      expect(data.length).toBe(3 * RING_SEGMENTS * 6)
+      for (let i = 0; i < data.length; i += 3) expect(Math.hypot(data[i], data[i + 1], data[i + 2])).toBeCloseTo(1, 5)
+    }
+    const blue = drawn.find((o) => (o.material as LineMaterial).color.equals(new Color(FADE_START)))!
+    const red = drawn.find((o) => (o.material as LineMaterial).color.equals(new Color(FADE_END)))!
+    expect((blue.material as LineMaterial).opacity).toBe(WORLD_OPACITY.start)
+    expect((red.material as LineMaterial).opacity).toBe(WORLD_OPACITY.end)
+    expect(WORLD_OPACITY.start).toBeGreaterThan(WORLD_OPACITY.end)
+    // Quieter than the ghost's, the sound being placed.
+    expect(WORLD_OPACITY.start).toBeLessThan(GHOST_OPACITY.start)
+    expect(WORLD_OPACITY.end).toBeLessThan(GHOST_OPACITY.end)
     await m.unmount()
   })
 

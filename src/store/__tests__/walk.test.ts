@@ -30,7 +30,7 @@ vi.mock('../../lib/calibration', async (orig) => {
   return { ...mod, recommendedHopHeight: () => 20 }
 })
 
-import { useCyberspace } from '../useCyberspace'
+import { useCyberspace, walkBusyLabel, WALK_LONG_STEP_MS } from '../useCyberspace'
 import { losingSync, segmentAffordable, SYNC_WARN_AT, WALK_SETTLE_MS, useWalk } from '../useWalk'
 import { eventsAhead } from '../walkAhead'
 import { useCalibration } from '../../lib/calibration'
@@ -206,6 +206,33 @@ describe('WALK', () => {
     // And the reason is on screen, not only in the menu.
     expect(useToast.getState().toast).toMatchObject({ label: 'WALK STOPPED', mark: 'walk' })
     expect(useToast.getState().toast?.meta).toContain('declined')
+  })
+
+  it('a step whose proof runs long says how far it has got on the WALK button; a short one says nothing (2026-12-06: a 16 s step at block 101)', async () => {
+    // A turn: the first segment goes to be proved, the second waits behind it.
+    useWalk.getState().press('right')
+    useWalk.getState().press('up')
+    useWalk.getState().settle()
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    const req = posted[0]
+    const progress = (fraction: number, elapsedMs: number) => ({ type: 'progress' as const, id: req.id, fraction, elapsedMs })
+    // The worker's first word comes at once: under WALK_LONG_STEP_MS nothing changes in the store.
+    const before = useCyberspace.getState().proof
+    await useCyberspace.getState().applyProofMessage(progress(0.01, 5))
+    expect(useCyberspace.getState().proof).toBe(before)
+    expect(walkBusyLabel(useCyberspace.getState().proof)).toBeNull()
+    // Past it, the bar is the store's, and the WALK button reads it.
+    await useCyberspace.getState().applyProofMessage(progress(0.42, WALK_LONG_STEP_MS + 500))
+    expect(useCyberspace.getState().proof.status).toBe('computing')
+    expect(walkBusyLabel(useCyberspace.getState().proof)).toBe('42%')
+    // Answered: WALK again while the next step proves, and the step lands as ever.
+    await land()
+    expect(posted).toHaveLength(2)
+    expect(useCyberspace.getState().proof.status).toBe('computing')
+    expect(useCyberspace.getState().proof.elapsedMs).toBe(0)
+    expect(walkBusyLabel(useCyberspace.getState().proof)).toBeNull()
+    await land()
+    expect(useCyberspace.getState().events).toHaveLength(3)
   })
 
   it('STOP drops the queue and the open segment and cancels the move in flight', async () => {

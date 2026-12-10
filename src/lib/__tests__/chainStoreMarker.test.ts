@@ -107,6 +107,44 @@ describe('a WALK step\'s commit adds its row to what is committed (owner\'s diag
   })
 })
 
+describe('acks a commit carries: only from what is committed and not acked (owner\'s frame drops, 2026-12-03)', () => {
+  it('each commit acks exactly what the whole-chain pass would, in chain order, and the rows read back acked', async () => {
+    const cs = await import('../chainStore')
+    const client = await import('../eventDb/client')
+    const calls = vi.spyOn(client, 'callEventDb')
+    cs.noteCommitted(pk, [], [])
+    const a = Array.from({ length: 8 }, (_, i) => action(i))
+    const ok = new Set<string>()
+    const want = (events: NostrEvent[]): Parameters<typeof cs.saveRows>[1] => ({ events, isPublished: (id: string) => ok.has(id), nip01Of: () => 1, held: false, stats: {}, savedAt: 1 })
+    /** What the old pass over every committed id would ack now, given the acks so far. */
+    const acked = new Set<string>()
+    const commitsSeen = (): Array<{ acks: string[]; rows: Array<{ event: { id: string }; acked: boolean }> }> => calls.mock.calls.filter((c) => c[0] === 'commitChain').map((c) => (c[1] as unknown as [string, { acks: string[]; rows: Array<{ event: { id: string }; acked: boolean }> }])[1])
+    const step = async (events: NostrEvent[], nowOk: string[]): Promise<void> => {
+      for (const id of nowOk) ok.add(id)
+      const committed = commitsSeen().flatMap((c) => c.rows.map((r) => r.event.id))
+      const expected = committed.filter((id) => events.some((e) => e.id === id) && ok.has(id) && !acked.has(id))
+      cs.saveRows(pk, want(events))
+      await cs.chainRowsSettled()
+      const last = commitsSeen().at(-1)!
+      expect(last.acks).toEqual(expected)
+      for (const id of last.acks) acked.add(id)
+      for (const r of last.rows) if (r.acked) acked.add(r.event.id)
+    }
+    await step(a.slice(0, 3), [a[0].id])
+    await step(a.slice(0, 4), [a[2].id, a[1].id])
+    await step(a.slice(0, 5), [])
+    await step(a.slice(0, 6), [a[4].id, a[3].id])
+    // A replacing commit (the head swapped): the list is built again, and acks still come right after it.
+    const b6 = action(60)
+    await step([...a.slice(0, 5), b6], [])
+    await step([...a.slice(0, 5), b6, a[7]], [b6.id, a[5].id, a[7].id])
+    await step([...a.slice(0, 5), b6, a[7]], [])
+    expect(commitsSeen().at(-1)!.acks).toEqual([])
+    const read = await cs.readRows(pk)
+    expect(read && read !== 'unreadable' && read !== 'timeout' ? read.published.sort() : null).toEqual([...a.slice(0, 5), b6, a[7]].map((e) => e.id).filter((id) => ok.has(id)).sort())
+  })
+})
+
 describe('a move while the first whole-chain commit runs', () => {
   it('its look reads the record anyway, and it is not held as a store that stopped answering', async () => {
     const cs = await import('../chainStore')

@@ -37,7 +37,7 @@ vi.mock('../../lib/relay', async (importOriginal) => ({
 
 import { flyGesture, panGesture, takeFlyReanchor, viewOffset, viewRig, type RigCamera } from '../ViewFly'
 import { readFileSync } from 'node:fs'
-import { FLY_CELLS_PER_SECOND, renderToCyber, useViewFly } from '../../lib/viewFly'
+import { FLY_CELLS_PER_SECOND, flySight, renderToCyber, useViewFly } from '../../lib/viewFly'
 import { cursorGlide, EASE_BACK_MS, LAND_IDLE_MS, LAND_LERP_MS, useViewPan } from '../../lib/viewCamera'
 import { ORBIT_MIN_DISTANCE } from '../camera'
 import { alignedOrigin, useCyberspace } from '../../store/useCyberspace'
@@ -114,7 +114,7 @@ const ahead = (): { x: number; y: number; z: number } => renderToCyber([0, 0, -1
 let h: Harness
 beforeEach(() => {
   useCyberspace.setState({ scaleExp: 0 })
-  useViewFly.setState({ button: 0, pad: 0, key: 0, touch: 0 })
+  useViewFly.setState({ button: 0, pad: 0, key: 0, touch: 0, strafe: 0, vert: 0 })
   flyGesture.clear()
   panGesture.clear()
   viewRig.reset()
@@ -153,6 +153,56 @@ describe('VIEW\'s fly moves the camera, not the cursor', () => {
     expect(steps[59]).toBeCloseTo(FLY_CELLS_PER_SECOND * DT, 6)
     // The orbit's distance and angle are untouched.
     expect(h.orbit().distanceTo(orbit)).toBeLessThan(1e-9)
+  })
+
+  it('keyboard and mouse fly level, touch along the line of sight (owner, 2026-12-04, revised on #1118): with the camera pitched down, a mouse-pressed fly button and W go along the ground, a finger-pressed button and a touch fly descend, D goes along the right, Space straight up', () => {
+    cs().viewHere()
+    // Pitched: 8 cells up and 6 back, looking down at what it orbits.
+    h.cam.position.set(0, 8, 6)
+    h.frame()
+    const fly = (set: () => void): Vector3 => {
+      viewRig.reset()
+      h = Object.assign(new Harness(), { cam: { ...h.cam, position: new Vector3(0, 8, 6), target: new Vector3() } })
+      h.frame()
+      const start = h.cam.target.clone()
+      set()
+      for (let i = 0; i < 30; i++) h.frame()
+      useViewFly.setState({ button: 0, buttonTouch: false, pad: 0, key: 0, touch: 0, strafe: 0, vert: 0 })
+      return h.cam.target.clone().sub(start)
+    }
+    // A mouse's press (pointerType 'mouse' or 'pen'): level.
+    const button = fly(() => useViewFly.getState().setButton(1, false))
+    expect(button.z).toBeLessThan(0)
+    expect(Math.abs(button.y)).toBeLessThan(1e-9)
+    expect(Math.abs(button.x)).toBeLessThan(1e-9)
+    const w = fly(() => useViewFly.getState().setKeys(1, 0, 0))
+    expect(w.z).toBeLessThan(0)
+    expect(Math.abs(w.y)).toBeLessThan(1e-9)
+    // The orb and the key go the same way, as far.
+    expect(w.distanceTo(button)).toBeLessThan(1e-9)
+    // A finger's press (pointerType 'touch'): along the line of sight, so looking down it descends, 8 down for 6 on.
+    const finger = fly(() => useViewFly.getState().setButton(1, true))
+    expect(finger.y).toBeLessThan(0)
+    expect(finger.z).toBeLessThan(0)
+    expect(Math.abs(finger.x)).toBeLessThan(1e-9)
+    expect(finger.y / finger.z).toBeCloseTo(8 / 6, 3)
+    // The same press, as far, as the mouse's, only tipped down.
+    expect(finger.length()).toBeCloseTo(button.length(), 6)
+    // The pad's FAR and NEAR held fly the line of sight too.
+    const pad = fly(() => useViewFly.getState().setPad(-1))
+    expect(pad.y).toBeGreaterThan(0)
+    expect(pad.distanceTo(finger.clone().negate())).toBeLessThan(1e-9)
+    // So does a two- or three-finger fly (the gesture sets `touch` each frame from the fingers, its flies off for now:
+    // lib/viewFly.ts TOUCH_FLY_FORWARD), and W and S never do, whatever else is held.
+    expect(flySight({ button: 0, touch: 1 })).toBe(true)
+    expect(flySight({ button: 0, touch: 0, key: 1 })).toBe(false)
+    expect(flySight({ button: 1, buttonTouch: false, touch: 1 })).toBe(false)
+    const d = fly(() => useViewFly.getState().setKeys(0, 1, 0))
+    expect(d.x).toBeGreaterThan(0)
+    expect(Math.abs(d.y) + Math.abs(d.z)).toBeLessThan(1e-9)
+    const up = fly(() => useViewFly.getState().setKeys(0, 0, 1))
+    expect(up.y).toBeGreaterThan(0)
+    expect(Math.abs(up.x) + Math.abs(up.z)).toBeLessThan(1e-9)
   })
 
   it('the same number of cells at 2^0 and 2^12, and the landing 4,096 times the gibsons', () => {

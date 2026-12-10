@@ -27,9 +27,18 @@ import { useLayers } from '../store/useLayers'
 import { usePad } from '../store/usePad'
 import { walkLookSphereBy } from '../lib/walkLook'
 import { OrbitSphere } from './ui/OrbitSphere'
+import { backToLatest, useMainHistory } from '../store/mainHistory'
+
+/** A turn of the ball: in MAIN's history it first comes back to the latest (store/mainHistory.ts), then turns as ever. */
+function lookTurn(dx: number, dy: number, ballPx: number): void {
+  backToLatest()
+  walkLookSphereBy(dx, dy, ballPx)
+}
 
 export function WalkLookSphere(): JSX.Element | null {
-  const walking = useCyberspace((s) => s.walking)
+  // MAIN looking back along your chain keeps LOOK where it stood (store/mainHistory.ts).
+  const mainBack = useMainHistory()
+  const walking = useCyberspace((s) => s.walking) || mainBack
   const on = useLayers((s) => s.walkLookSphere)
   const padOpen = usePad((s) => s.open)
   if (!walking || !on || !padOpen) return null
@@ -37,7 +46,7 @@ export function WalkLookSphere(): JSX.Element | null {
     <OrbitSphere
       className="walklook"
       square
-      onTurn={walkLookSphereBy}
+      onTurn={mainBack ? lookTurn : walkLookSphereBy}
       label="LOOK"
       title="Drag to look around; keep dragging past the ball."
       ariaLabel="Look around. Drag to turn your view."

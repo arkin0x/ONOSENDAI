@@ -81,9 +81,14 @@ export function terrainRouteMemory(): { returnTo: string | null; alreadyBy: 'you
   return { returnTo, alreadyBy }
 }
 
-/** Whether a step is one of the cards that let TERRAIN through. */
+/** Whether a step is one of the blocks cards (TutorialStep `allows`); past the basics `onMain` lets TERRAIN through without their rules. */
 export function inTerrainRoute(step: TutorialStep | undefined): boolean {
   return step?.allows?.includes('terrain') ?? false
+}
+
+/** Whether a step lets TERRAIN through at all: a blocks card, or MAIN past the basics (TutorialStep `onMain`). */
+function letsTerrain(step: TutorialStep | undefined): boolean {
+  return inTerrainRoute(step) || step?.onMain === true
 }
 
 /** The hotbar slot to pick: the one in hand when it holds a block, else the first that does; -1 for none. */
@@ -297,16 +302,24 @@ useTutorial.subscribe((s, prev) => {
   if (was === now) return
   // The hop out, sent to from a card (awayFromDig), keeps where the cards were.
   if (!inTerrainRoute(now) && !(now?.id === TO_CHUNK.id && inTerrainRoute(was))) { returnTo = null; alreadyBy = null }
-  if (s.active && inTerrainRoute(was) && !inTerrainRoute(now) && useTerrain.getState().active) leaveTerrain()
-  holdGravity(inTerrainRoute(now))
+  // Off the cards that let TERRAIN through (the blocks cards, or MAIN past the basics) onto one that does not: TERRAIN shuts.
+  if (s.active && letsTerrain(was) && !letsTerrain(now) && useTerrain.getState().active) leaveTerrain()
+  holdGravity(holdsGravity(now))
 })
+
+/** Whether gravity is held off while `step` is up: the blocks cards, and any step that says so (TutorialStep `holdsGravity`). */
+export function holdsGravity(step: TutorialStep | undefined): boolean {
+  return inTerrainRoute(step) || step?.holdsGravity === true
+}
 
 /**
  * Gravity off on the cards, without touching the device's choice: the dig
  * chunk has no ground until it is surveyed, so WALK there would fall (and
  * switch gravity off with a toast, or fall for good in Hard Mode). Off the
  * cards, it is the device's choice again (store/walkGravity.ts), which the
- * player may have changed meanwhile.
+ * player may have changed meanwhile. A step flagged `holdsGravity` holds it
+ * the same (holdsGravity): the tour on MAIN walks from the first card, with
+ * no ground until the course. From one holding step to the next it stays held.
  */
 let gravityHeld = false
 function holdGravity(on: boolean): void {

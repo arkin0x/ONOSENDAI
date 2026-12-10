@@ -136,7 +136,7 @@ export function TargetsPanel(): JSX.Element {
 
       <ul className="avatars__list targets__list">
         {list.map((t) => (
-          <li key={t.pubkey} className="targets__row">
+          <li key={t.pubkey} className="targets__row" data-pubkey={t.pubkey}>
             <span className="targets__dot" style={{ background: targetColor(t.pubkey), boxShadow: `0 0 6px ${targetColor(t.pubkey)}` }} />
             <ProfileBadge pubkey={t.pubkey} fallbackName={t.name} tappable />
             <span className={`targets__status targets__status--${t.status}`} title={t.status === 'partial' ? 'The relays are missing part of their chain, so they are placed where it reaches before the gap, which may not be where they are.' : t.lastActive ? formatStamp(t.lastActive) : undefined}>
@@ -147,7 +147,7 @@ export function TargetsPanel(): JSX.Element {
                     : 'RELAY?'}
             </span>
             <button className="avatars__spectate" onClick={() => useCyberspace.getState().viewAt(t.position, t.plane, t.name ?? `${t.npub.slice(0, 12)}…`)} title="Look at where they are, without walking there">VIEW</button>
-            <button className="avatars__spectate" onClick={() => void spectate(t.pubkey)} title="Spectate">SPECTATE</button>
+            <button className="avatars__spectate targets__spectate" onClick={() => void spectate(t.pubkey)} title="Spectate">SPECTATE</button>
             <button className="targets__remove" onClick={() => useCyberspace.getState().removeTarget(t.pubkey)} aria-label="Remove target" title="Remove target">✕</button>
           </li>
         ))}

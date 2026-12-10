@@ -23,6 +23,7 @@
 import { markSceneCanvas } from './sceneCanvas'
 import { Canvas, useThree } from '@react-three/fiber'
 import { sceneEvents } from './sceneEvents'
+import { ViewTapLayer, viewTapAiming } from './ViewTapLayer'
 import { GlowWorldCanvas } from './PointBillboards'
 import { OrbitControls } from '@react-three/drei'
 import { EffectComposer } from '@react-three/postprocessing'
@@ -44,11 +45,13 @@ import { WORLD_DOWN, upOf } from '../lib/walkDown'
 import { csDirection } from '../lib/pose'
 import { carryOrbit } from '../lib/zoomOrbit'
 import { AVATAR_LERP_MS, lerpRemaining } from '../lib/avatarLerp'
+import { takeCameraSnap } from '../lib/cameraSnap'
 import { setWalkFacing, walkBody, walkEye, walkFacing, walkFall, walkFallUp, walkGlide, walkRise } from '../lib/walkEye'
 import { WalkEyeRig } from './walkEyeRig'
 import { useAvatars } from '../store/useAvatars'
 import { tryEyeFor } from '../store/tryEye'
-import { clearWalkLook, lookRadPerPx, takeWalkLook, takeWalkLookRad, walkLookBy } from '../lib/walkLook'
+import { clearWalkLook, lookRadPerPx, takeWalkFace, takeWalkLook, takeWalkLookRad, walkLookBy } from '../lib/walkLook'
+import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
 import { STEP_UP_MAX } from '../store/walkStep'
@@ -80,7 +83,7 @@ import { StopCubes } from './StopCubes'
 import { StopBurst } from './StopBurst'
 import { TourLine } from './TourLine'
 import { useDemo } from '../store/useDemo'
-import { HOP_FRAME_MS, clearTutorialZoom, endShotEase, setTutorialFrame, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
+import { HOP_FRAME_MS, clearTutorialZoom, endShotEase, noteZoomFrom, setTutorialFrame, setTutorialRestore, takeTutorialRestore, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
 import { chestShotDir, easeOrbit, fitInBand, frameHop, liftSide, smooth01, type Orbit } from '../lib/hopFraming'
 import { TourCameraState } from '../demo/tourDistance'
 import { TransitAvatar } from './TransitAvatar'
@@ -100,6 +103,7 @@ import { PresenceAvatars } from './PresenceAvatars'
 import { PortalMirrors } from './PortalMirrors'
 import { WorldShards } from './WorldShards'
 import { TerrainLayer } from './TerrainLayer'
+import { HxWall } from './HxWall'
 import { PrizeToys } from './PrizeToys'
 import { WorldSeeds } from './WorldSeeds'
 import { FarShardDots } from './FarShardDots'
@@ -121,10 +125,12 @@ import { Travel } from './Travel'
 import { TvLayer } from './TvLayer'
 import { TvScreenEffect } from './TvScreenEffect'
 import { useTv } from '../store/useTv'
+import { PortraitFovLens } from './PortraitFovLens'
 import { CAMERA_FAR, CAMERA_NEAR, FOV, ORBIT_MAX_DISTANCE, ORBIT_MIN_DISTANCE } from './camera'
 import { headlampReach, headlampUniforms } from './headlamp'
 import { lineFade } from './nearFade'
 import { COMPOSER_SAMPLES, useComposerBufferType } from './composerBudget'
+import { viewDpr } from './renderBudget'
 import './radialFog'
 import { fogFar, fogNear, stepFog, type FogState, type FogView } from './fog'
 import { cameraNear, nextReach, orbitMaxDistance, stepOrbitLimit, useDrawReach } from './buildZoom'
@@ -145,9 +151,9 @@ const START_DISTANCE = 26
  * Clamped to the orbit's own limit so the camera never starts somewhere it
  * cannot be dollied back to.
  */
-function startDistance(hasSphere: boolean): number {
+function startDistance(hasSphere: boolean, fov: number = FOV): number {
   if (!hasSphere) return START_DISTANCE
-  return Math.min(ORBIT_MAX_DISTANCE, sphereFrameDistance(FOV))
+  return Math.min(ORBIT_MAX_DISTANCE, sphereFrameDistance(fov))
 }
 
 /**
@@ -284,6 +290,8 @@ export function World(): JSX.Element {
       <PortalMirrors axes={axes} />
       {/* The blocks of the chunks you surveyed, in every mode, and TERRAIN's marks (TerrainLayer). */}
       <TerrainLayer axes={axes} />
+      {/* In first person, a wall at each nearby 2^X line above h12, in its hX box's colour and named by its height (Settings > hX boundaries). */}
+      <HxWall axes={axes} />
       {/* What a smash compiled, waiting where the build stood (PrizeToys). */}
       <PrizeToys axes={axes} />
       {/* Each seed's bloom, grown here from its DNA and the blocks since it was planted (DECK-0008). */}
@@ -308,6 +316,8 @@ export function World(): JSX.Element {
       <ChatRoomBox axes={axes} />
       <SecretRegions axes={axes} />
       <Cursor axes={axes} />
+      {/* VIEW's tap on a touch screen: the grid patch and the ghost cursor while a finger is down (ViewTapLayer). */}
+      <ViewTapLayer />
       <Avatar />
       {import.meta.env.DEV && <WalkProbe axes={axes} />}
     </group>
@@ -493,7 +503,9 @@ const NO_SHIFT = { x: 0, y: 0 }
  * across as the 16:9 stream's camera is from top to bottom (portraitFov), so
  * a shot frames its subject across the narrow frame as it does on the wide
  * one and the tall frame fills with the world above and below. Mounted on
- * that stream alone; everywhere else the camera keeps FOV.
+ * that stream alone; everywhere else PortraitFovLens sets the camera's angle
+ * (FOV while the screen is as wide as tall or wider; taller than wide, the
+ * Settings choice, or the widest the screen allows with none).
  */
 function PortraitLens(): null {
   const camera = useThree((s) => s.camera) as PerspectiveCamera
@@ -762,7 +774,7 @@ function Rig(): JSX.Element {
   // the wheel alike): the tutorial's shots stand down and leave it with them.
   useEffect(() => {
     const c = controls.current as unknown as { addEventListener?: (t: string, f: () => void) => void; removeEventListener?: (t: string, f: () => void) => void } | null
-    const standDown = (): void => { clearTutorialZoom(); setTutorialFrame(null) }
+    const standDown = (): void => { clearTutorialZoom(); setTutorialFrame(null); setTutorialRestore(null) }
     c?.addEventListener?.('start', standDown)
     return () => c?.removeEventListener?.('start', standDown)
   }, [])
@@ -772,7 +784,10 @@ function Rig(): JSX.Element {
   // the far side of Earth from it (arkinox, 2026-10-27); but a stop tapped
   // elsewhere, or a reframe while the view was already there, keeps the
   // visitor's own pinch and angle (review of #523).
-  const reposeTour = (arrived: boolean): void => { tourCam.reframed(arrived, useCyberspace.getState().focus?.position ?? null) }
+  const reposeTour = (arrived: boolean): void => {
+    const s = useCyberspace.getState()
+    tourCam.reframed(arrived, s.focus?.position ?? null, s.position)
+  }
 
   // Re-framed on an axis snap and on a respawn. A respawn moves the render
   // origin home in one step, and the per-frame shift below would faithfully
@@ -899,7 +914,7 @@ function Rig(): JSX.Element {
     const [x, y, z] = s.cursorOffset()
     smooth.current.set(x, y, z)
     c.target.copy(smooth.current)
-    c.object.position.set(x, y, z + startDistance(interestSphere(s.focus, s.scaleExp) !== null))
+    c.object.position.set(x, y, z + startDistance(interestSphere(s.focus, s.scaleExp) !== null, (c.object as { fov?: number }).fov))
     prevOrigin.current = null
     c.update()
     reposeTour(arrived)
@@ -977,6 +992,12 @@ function Rig(): JSX.Element {
   useFrame((state, dt) => {
     const c = controls.current
     if (!c) return
+    // What the look and the follow may spend this frame: after a stall, a few
+    // frames' worth, so the turn the mouse made meanwhile and the catch-up
+    // to where you are go in over the next frames, not in one. The same tick
+    // moves the walk's clock (walkNow), which the walk, the fall and a jump
+    // read below (lib/stallDt.ts). Once a frame, first.
+    const handDt = dt > 0 ? tickWalkClock() : 0
     // Drag-to-steer: a drag on a held Forward or Back fly button orbits the
     // camera about its target by the drag (lib/viewFly.ts), the way a drag on
     // open scene would. Applied before anything reads the orbit, so the frame
@@ -1031,6 +1052,9 @@ function Rig(): JSX.Element {
     // shows, catches up with the spread (lib/viewCamera.ts PanGesture).
     const zoomWas = c.enableZoom
     c.enableZoom = !s.walking && !panGesture.panning && !panGesture.undecided
+    // A finger held still in VIEW aims the tap (ViewTapLayer): the camera stands still while it slides the ghost.
+    const rotate = !s.walking && !viewTapAiming()
+    if (c.enableRotate !== rotate) c.enableRotate = rotate
     // A pinch decided late: its first move carries the whole spread since the
     // fingers landed, which goes in over a few frames (lib/cameraFollow.ts DollyEase).
     if (!zoomWas && c.enableZoom && panGesture.pinching) dollyEase.arm()
@@ -1147,6 +1171,18 @@ function Rig(): JSX.Element {
       }
     }
 
+    // VIEW's RECALL (lib/cameraSnap.ts; owner, 2026-12-07: "Recall is instant, with no lerp"): a cut onto the avatar
+    // this frame, the orbit's angle and distance kept, the cut a jump too far to glide gets (above). With no path
+    // (continuous null) the offset below goes too, a pan or what a fly kept, at once. Nothing else asks for it, so a
+    // hop's glide, a cursor step's follow and a recentre still ease.
+    const snapped = takeCameraSnap()
+    if (snapped) {
+      continuous = null
+      glideLeft.current = 0
+      smooth.current.set(tx, ty, tz)
+      c.object.position.copy(smooth.current).add(keptOffset())
+    }
+
     // The camera's offset from its orbit (a pan, a fly not yet landed, or the
     // ease back from either): the camera and the follow point take its
     // change straight, locked or not, and the target comes back with it.
@@ -1232,13 +1268,13 @@ function Rig(): JSX.Element {
     // than a fixed fraction so the rate does not change with frame rate. A
     // hyperspace fly-to stretches the time constant so the camera sails to
     // the selected stop instead of flicking.
-    if (glideLeft.current > 0) glideLeft.current = Math.max(0, glideLeft.current - dt)
+    if (glideLeft.current > 0) glideLeft.current = Math.max(0, glideLeft.current - handDt)
     // The follow's own time constant grows with how far it has to go
     // (lib/cameraFollow.ts followTau): a step of a cell or two is crisp, a
     // jump of tens or hundreds of cells that came without a fly (a portal, a
     // far tap) glides there instead of whipping across in a third of a second.
     const tau = glideLeft.current > 0 ? GLIDE_TAU : followTau(Math.hypot(tx - smooth.current.x, ty - smooth.current.y, tz - smooth.current.z))
-    const k = 1 - Math.exp(-dt / tau)
+    const k = 1 - Math.exp(-handDt / tau)
     let dx = (tx - smooth.current.x) * k
     let dy = (ty - smooth.current.y) * k
     let dz = (tz - smooth.current.z) * k
@@ -1310,10 +1346,13 @@ function Rig(): JSX.Element {
       const along = s.walking && walkLook.current ? walkDir.copy(walkLook.current) : walkDir.copy(c.object.position).sub(smooth.current).sub(eyeShift.current)
       if (along.lengthSq() === 0) along.set(0, 0, 1)
       if (s.walking && walkLook.current) {
-        const [lx, ly] = takeWalkLook(dt)
+        // A facing asked by the scene's stager (lib/walkLook.ts faceWalkToward: the tour's green box), once, before this frame's own turning.
+        const face = takeWalkFace(s.axes())
+        if (face) along.set(face[0], face[1], face[2])
+        const [lx, ly] = takeWalkLook(handDt)
         if (lx !== 0 || ly !== 0) along.copy(orbitOffset(along, lx, ly, lookRadPerPx(state.size.width)))
         // LOOK's drags (hud/WalkLookSphere.tsx), already in radians.
-        const [rx, ry] = takeWalkLookRad(dt)
+        const [rx, ry] = takeWalkLookRad(handDt)
         if (rx !== 0 || ry !== 0) along.copy(orbitOffset(along, rx, ry, 1))
       }
       // The camera looks from the avatar's eye (lib/avatarEye.ts), not its
@@ -1382,12 +1421,16 @@ function Rig(): JSX.Element {
     // shoulder. A framed hop eases the camera to its shot over HOP_FRAME_MS,
     // the time the avatar is held for it (lib/hopStage.ts holdGlide).
     const cam = useTutorialCam.getState()
-    const tutorialZoom = cam.zoom
+    // The orbit from before a card's zoom, put back as the tutorial is skipped or paused on it (useTutorialCam
+    // `restore`): out of WALK eased to as a zoom is; in WALK taken below as where leaving WALK goes back out to.
+    const restoring = cam.zoom === null && !s.walking && cam.restore !== null
+    const tutorialZoom = restoring ? cam.restore : cam.zoom
     // The chest shot's ease ends as the player takes the camera; its centre stays (above).
     if (cam.shot?.ease && (s.walking || pressed() > 0)) endShotEase()
     if ((tutorialZoom !== null || cam.frame !== null) && (s.walking || pressed() > 0)) {
       clearTutorialZoom()
       setTutorialFrame(null)
+      if (pressed() > 0) setTutorialRestore(null)
     } else if (want === null && !eye.current) {
       if (frame !== null && hopEnds !== null) {
         let shot = frameShot.current
@@ -1430,10 +1473,12 @@ function Rig(): JSX.Element {
         if (cur < 1e-4) off.set(0, 0, 1)
         off.normalize()
         const target = Math.min(ORBIT_MAX_DISTANCE, Math.max(ORBIT_MIN_DISTANCE, tutorialZoom))
+        // Where the ask found the camera, so a card can put it back (useTutorialCam noteZoomFrom).
+        if (!restoring && cur >= 1e-4) noteZoomFrom(cur)
         const k = 1 - Math.exp(-dt / 0.4)
         const nd = cur < 1e-4 ? target : cur + (target - cur) * k
         let turned = true
-        if (cam.from) {
+        if (cam.from && !restoring) {
           // Cyberspace x, y, z put into the view's render axes, as the tour's side is.
           const axes = s.axes()
           const comp = cam.from
@@ -1444,7 +1489,10 @@ function Rig(): JSX.Element {
         }
         c.object.position.copy(c.target).addScaledVector(off, nd)
         lastOffset.current.copy(c.object.position).sub(c.target)
-        if (Math.abs(nd - target) < 0.05 && turned) clearTutorialZoom()
+        if (Math.abs(nd - target) < 0.05 && turned) {
+          if (restoring) setTutorialRestore(null)
+          else clearTutorialZoom()
+        }
       }
     }
     // A VIEW fly brought the orbit in, and RECALL or VIEW's end asks for it
@@ -1455,8 +1503,11 @@ function Rig(): JSX.Element {
     if (s.walking) {
       const back = viewRig.takeRestore()
       if (back !== null) outTo.current = back
+      const tutorialBack = takeTutorialRestore()
+      if (tutorialBack !== null) outTo.current = tutorialBack
     }
-    if (viewRig.restoreOrbit(c.object.position, c.target, dt, s.walking || pressed() > 0 || tutorialZoom !== null || frame !== null || cam.shot?.ease === true || want !== null || eye.current !== null)) {
+    // RECALL's cut (snapped, above) takes the orbit's way back out at once too: one frame long enough to finish it.
+    if (viewRig.restoreOrbit(c.object.position, c.target, snapped ? 60 : dt, s.walking || pressed() > 0 || tutorialZoom !== null || frame !== null || cam.shot?.ease === true || want !== null || eye.current !== null)) {
       lastOffset.current.copy(c.object.position).sub(c.target)
     }
     // How far the orbit pulls back: 96 cells, or in BUILD BUILD_MAX_GIBSONS at
@@ -1522,7 +1573,8 @@ export const Scene = memo(function Scene(): JSX.Element {
       className="scene-view"
       camera={{ fov: FOV, position: [0, 0, START_DISTANCE], near: CAMERA_NEAR, far: CAMERA_FAR }}
       // The stream draws at the capture's ratio, 1 to 1.5 (lib/tv/broadcast): a predictable picture and cost.
-      dpr={isBroadcast() ? broadcastDpr() : [1, 2]}
+      // A touch screen at 1 to 1.5, as its frames allow (renderBudget.ts, frameDriver.tsx); a desktop at 1 to 2.
+      dpr={isBroadcast() ? broadcastDpr() : viewDpr()}
       // high-performance: ask for the discrete GPU and against power-save
       // clocking, so a visually quiet frame still ships on time.
       // No antialias on the canvas itself: every frame is drawn by the
@@ -1548,7 +1600,7 @@ export const Scene = memo(function Scene(): JSX.Element {
       <Rig />
       <HeadlampRig />
       <LensShift />
-      {isPortraitBroadcast() && <PortraitLens />}
+      {isPortraitBroadcast() ? <PortraitLens /> : <PortraitFovLens />}
       <CameraShare />
       <ScreenAxes />
       {/* Glow halos here keep the bloom's tag, follow the Settings switch, and are strangers' unless a shard is trusted (scene/PointBillboards.tsx). */}

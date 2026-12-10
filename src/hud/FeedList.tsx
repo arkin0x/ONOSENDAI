@@ -3,10 +3,10 @@
  * newest first, a picture of each, who made it, and a page more as the end
  * scrolls into view.
  *
- * Shared by the two places the feed is shown: the FEED tab of PLACE OBJECT,
- * where a tap lines the object up at the build cursor, and the SHARD FEED
- * window, where each tile carries DEPLOY AN INSTANCE and REMIX, and a tap on
- * the tile opens the shard's card (usePublicShard, arkinox 2026-11-14). The data is
+ * Shown in the bag's SHARDS › FEED (hud/StashModals.tsx BagFeed; the SHARD
+ * FEED window and PLACE OBJECT's FEED tab are gone, unified BAG plan PR 6),
+ * where each tile carries PLACE A COPY and REMIX, and a tap on the tile
+ * opens the shard's card (usePublicShard, arkinox 2026-11-14). The data is
  * useFeed's (sno-core's read); the pictures are ShardThumb's, as in every
  * other list of shards.
  *

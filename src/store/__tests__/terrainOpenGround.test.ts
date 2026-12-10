@@ -24,6 +24,8 @@
  * - A home owner at revision 3 and a visitor at revision 2 who publishes
  *   again from a new key: the new layer keeps revision 2, readers who count
  *   the owner see the same blocks, and with the owner muted the base stays 2.
+ * - MINING's time in TERRAIN counts in the chunk you stand in only once it is
+ *   surveyed or developed (store/miningStatsLive.ts terrainTimeOwner).
  */
 
 import 'fake-indexeddb/auto'
@@ -52,16 +54,18 @@ import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nos
 import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { DEVELOPED_WORDS, DEVELOP_TAKEN, cardChunkHere, developOffered, hereSurveyedBy, setTerrainSession, surveyTarget, terrainSession, terrainShareHost, useTerrain } from '../useTerrain'
+import { DEVELOPED_WORDS, DEVELOP_TAKEN, SURVEY_WAITS, surveyWaits, cardChunkHere, developOffered, hereSurveyedBy, setTerrainSession, surveyTarget, terrainSession, terrainShareHost, useTerrain } from '../useTerrain'
 import { miningRecordFor } from '../miningStats'
+import { terrainTimeOwner } from '../miningStatsLive'
 import { INVENTORY_PREFIX, resetInventorySync } from '../inventorySync'
 import { resetKvForTests } from '../../lib/kvStore'
 import {
-  CLAIM_MOVING, HOLD_OTHER_KEYS, NEWER_NEEDED, chunkRead, chunkRegionKey, composeView, confirmTags, flush, planeLocked, prepareChunk, readChunks, resetShare, sceneDraws, setShareDeps, shownRevision, surveyedForYou, useShare,
+  CLAIM_MOVING, HOLD_OTHER_KEYS, NEWER_NEEDED, drawCachedChunks, shownFromCopy, chunkRead, chunkRegionKey, composeView, confirmTags, flush, planeLocked, prepareChunk, readChunks, resetShare, sceneDraws, setShareDeps, shownRevision, surveyedForYou, useShare,
 } from '../terrainShare'
 import { cardFor } from '../../terrain/surveyCard'
 import { META, SURVEYED, developKey, readOwner } from '../../lib/terrain/terrainDb'
 import { putMany, request } from '../../lib/idb'
+import { LayerCache, type LayerCacheLike } from '../../lib/terrain/layerCache'
 import { builderRecord, forgetBuilderRecords } from '../../lib/terrain/builderKey'
 import { CELLS, chunkKey, chunkOf, type ChunkBase } from '../../lib/terrain/coords'
 import { generate } from '../../lib/terrain/generate'
@@ -511,6 +515,25 @@ async function keptRows(key: string): Promise<{ surveyed: unknown; develop: unkn
 }
 
 describe('DEVELOP: the write (§3.10a)', () => {
+  // The owner, 2026-12-06: DEVELOP missing on a SURVEY hold until a reload. DEVELOP waits on a relay read of the
+  // chunk this session (chunkRead), so a canonical relay that does not answer (lib/relay.ts queryAnyChecked throws
+  // through store/terrainShareLive.ts query) holds it off; the first read it answers offers it again. The relay side,
+  // that one missed connect no longer leaves the canonical relay unasked for minutes, is lib/__tests__/relayHang.test.ts.
+  it('stays off while the canonical relay does not answer the read, and is offered on the first read it answers', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    let down = true
+    setShareDeps({ query: async (f) => { if (down) throw new Error('canonical relay: unreachable'); return held.filter((e) => matches(f, e)) } })
+    resetShare()
+    sceneDraws(true)
+    await expect(readChunks([base])).rejects.toThrow(/unreachable/)
+    expect(chunkRead(key)).toBe(false)
+    expect(developOffered(key)).toBe(false)
+    down = false
+    await readChunks([base])
+    expect(developOffered(key)).toBe(true)
+  })
+
   it('is offered on a chunk nobody claimed once its layers are read; it makes an open plot, kept where earlier builds do not look, published as the DECK\'s develop-only plane', async () => {
     const { base } = await named(HEAD)
     const key = chunkKey(base)
@@ -741,6 +764,28 @@ function changesOfPlane(pl: PlaneObject): Array<[number, number]> {
   return [...d.cells].sort((a, b) => a[0] - b[0])
 }
 
+describe('a chunk drawn only because the camera looks there (terrain/lookCentre.ts)', () => {
+  it('never has the changes kept in it published from there; once the chunks round you reach it, they are', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    const { at, rocks } = cellsOf(base)
+    // You surveyed and mined here: it waits on the device (nothing is flushed yet).
+    await T().survey(key)
+    expect(T().mine({ cell: at(rocks[rocks.length - 1]), normal: [0, 1, 0], distance: 1 })).toBe(true)
+    await settle(100)
+    // A reload; the chunk is then drawn for the look centre alone.
+    resetShare()
+    sceneDraws(true)
+    await prepareChunk(key, false)
+    await flush('test')
+    expect(published.filter((e) => e.kind === LAYER_KIND)).toHaveLength(0)
+    // Drawn as one round you: its kept change waits again and goes out.
+    await prepareChunk(key)
+    await flush('test')
+    expect(published.filter((e) => e.kind === LAYER_KIND)).toHaveLength(1)
+  })
+})
+
 describe('the bag\'s line while a chunk holds (release 1\'s follow-up 6)', () => {
   it('stays on why it holds, even as another chunk goes out: never "Sharing your blocks." between two retries', async () => {
     // Standing on chunk A's floor, so chunk B under it is in reach too.
@@ -970,5 +1015,123 @@ describe('the same-key publish waits only where open ground is involved (re-revi
     expect(asked.every((h) => h?.get(otherPub) === 1_790_000_000)).toBe(true)
     expect(published.filter((e) => e.kind === LAYER_KIND)).toHaveLength(2)
     expect(useShare.getState().words).not.toContain(HOLD_OTHER_KEYS)
+  })
+})
+
+describe('a chunk drawn from the device\'s copy alone (review of #1086)', () => {
+  afterEach(() => { setShareDeps({ cache: new LayerCache() }) })
+
+  it('SURVEY waits for the relay: a first survey never takes its base from a kept layer whose key may be retired since; once the relay has answered it takes the relay\'s', async () => {
+    const who = stranger()
+    const base = chunkOf(HEAD.x, HEAD.y, HEAD.z, HEAD.plane)
+    const key = chunkKey(base)
+    const { key: rkey, lookupId } = chunkRegionKey(base)
+    const nowS = Math.floor(Date.now() / 1000)
+    // A stranger's survey at revision 2, kept on this device with a 'valid' verdict; the relay no longer holds it (the key retired since).
+    const kept = finalizeEvent({ kind: LAYER_KIND, created_at: nowS - 500, tags: layerTags({ lookupId, author: who.pubkey, encrypted: await encryptForRegion(rkey, plaintextJson({ planes: [surveyOnly(base, 2, 1_790_000_000)], cobuilders: [] })) }), content: '' }, who.builder) as unknown as NostrEvent
+    const copy: LayerCacheLike = {
+      load: async (_o, ids) => ({
+        chunks: new Map(ids.includes(lookupId) ? [[lookupId, { events: [kept], readAt: nowS - 100, fullAt: nowS - 100, visited: Date.now() }]] : []),
+        verdicts: new Map([[`${who.pubkey}|${getPublicKey(who.builder)}`, { status: 'valid' as const, at: Date.now() }]]),
+      }),
+      save: async () => ({ missing: [] }),
+    }
+    // The relay's layer reads wait until let go: the copy is all there is meanwhile.
+    const waiting: Array<() => void> = []
+    let gate = true
+    const relay = (f: Filter): Promise<NostrEvent[]> => (gate && f.kinds?.includes(LAYER_KIND) ? new Promise((r) => waiting.push(() => r(held.filter((e) => matches(f, e))))) : Promise.resolve(held.filter((e) => matches(f, e))))
+    // The relay's lookup finds the key retired (void).
+    const retired = getPublicKey(who.builder)
+    setShareDeps({ cache: copy, query: relay, keyStatus: async (_a, keys) => new Map<string, KeyStatus>(keys.map((k) => [k, k === retired ? 'void' : 'valid'])) })
+    standAt(HEAD)
+    await T().enter()
+    await drawCachedChunks([base])
+    await settle(200)
+    expect(shownFromCopy(key)).toBe(true)
+    expect(chunkRead(key)).toBe(false)
+    // Shown, never claimed from: SURVEY is offered but waits, and a survey asked now takes nothing.
+    expect(surveyTarget()).toBe(key)
+    expect(surveyWaits(key)).toBe(true)
+    await T().survey(key)
+    expect(T().message).toBe(SURVEY_WAITS)
+    expect(terrainSession!.surveyedKeys.has(key)).toBe(false)
+    expect(terrainSession!.revisions.has(key)).toBe(false)
+    expect(published.filter((e) => e.kind === LAYER_KIND)).toHaveLength(0)
+    // The relay answers and the key is found retired: the copy's layer goes, and SURVEY takes the newest revision, never the kept 2.
+    gate = false
+    for (const go of waiting.splice(0)) go()
+    await readChunks([base])
+    await settle(200)
+    expect(shownFromCopy(key)).toBe(false)
+    expect(surveyWaits(key)).toBe(false)
+    await T().survey(key)
+    expect(terrainSession!.revisions.get(key)!.revision).toBe(3)
+  })
+})
+
+describe('MINING\'s time in TERRAIN (owner, 2026-12-06: only in a surveyed or developed chunk)', () => {
+  it('does not count in an unsurveyed chunk, and counts once it is surveyed', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    expect(T().active).toBe(true)
+    expect(terrainSession!.surveyedKeys.has(key)).toBe(false)
+    expect(terrainTimeOwner()).toBe('')
+    await readChunks([base])
+    await T().survey(key)
+    expect(terrainSession!.surveyedKeys.has(key)).toBe(true)
+    expect(terrainTimeOwner()).toBe(me())
+    // Out of TERRAIN it counts for nobody, surveyed or not.
+    await T().exit()
+    expect(terrainTimeOwner()).toBe('')
+  })
+
+  it('counts in a developed chunk', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    await readChunks([base])
+    expect(terrainTimeOwner()).toBe('')
+    await T().develop(key)
+    expect(terrainSession!.revisions.get(key)!.revision).toBe(0)
+    expect(terrainTimeOwner()).toBe(me())
+  })
+
+  it('walking from your surveyed chunk into an unsurveyed one stops it, and walking back starts it again', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    await readChunks([base])
+    await T().survey(key)
+    expect(terrainTimeOwner()).toBe(me())
+    // The walk moves the cursor (TERRAIN is WALK); one chunk over (32 gibsons), never surveyed.
+    const walkTo = (x: bigint): void => { useCyberspace.setState({ cursor: { x, y: HEAD.y, z: HEAD.z }, position: { x, y: HEAD.y, z: HEAD.z } }) }
+    walkTo(HEAD.x + 32n)
+    expect(T().active).toBe(true)
+    // Loaded round you and in cyberspace, but unsurveyed: no blocks of its own, not claimed, nobody's survey shown.
+    const next = chunkKey(chunkOf(HEAD.x + 32n, HEAD.y, HEAD.z, HEAD.plane))
+    const slot = terrainSession!.world.slotByKey(next)
+    expect(slot).toBeTruthy()
+    expect(slot!.inSpace).toBe(true)
+    expect(slot!.own).toBeFalsy()
+    expect(terrainSession!.surveyedKeys.has(next)).toBe(false)
+    expect(surveyedForYou(next)).toBe(false)
+    expect(hereSurveyedBy()).toBeNull()
+    expect(terrainTimeOwner()).toBe('')
+    walkTo(HEAD.x)
+    expect(terrainTimeOwner()).toBe(me())
+  })
+
+  it('never counts from a field that is not the one on screen (another plane, another identity)', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    await readChunks([base])
+    await T().survey(key)
+    expect(terrainTimeOwner()).toBe(me())
+    const s = terrainSession!
+    s.plane = s.plane === 0 ? 1 : 0
+    expect(terrainTimeOwner()).toBe('')
+    s.plane = HEAD.plane
+    s.owner = 'b'.repeat(64)
+    expect(terrainTimeOwner()).toBe('')
+    s.owner = me()
+    expect(terrainTimeOwner()).toBe(me())
   })
 })

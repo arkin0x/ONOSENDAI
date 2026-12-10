@@ -145,11 +145,12 @@ describe('interestSphere', () => {
 })
 
 describe('the dot size inside the sphere', () => {
-  it('is full from 2^46 down, half where the sphere begins at 2^49, and a straight slope between', () => {
+  it('is full from 2^46 down, 3 px of 5 where the sphere begins at 2^49, and the 09-24 slope between', () => {
     expect(sphereDotScale(46)).toBe(1)
     expect(sphereDotScale(45)).toBe(1)
     expect(sphereDotScale(32)).toBe(1)
-    expect(sphereDotScale(49)).toBeCloseTo(0.5, 10)
+    // 3 px of 5 at 2^49, the open globe's cap (owner, 2026-12-10); the 09-24 ramp from 2^48 in.
+    expect(sphereDotScale(49)).toBeCloseTo(0.6, 10)
     expect(sphereDotScale(48)).toBeCloseTo(2 / 3, 10)
     expect(sphereDotScale(47)).toBeCloseTo(5 / 6, 10)
   })

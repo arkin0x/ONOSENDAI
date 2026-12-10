@@ -29,7 +29,7 @@
  */
 
 import type { Filter } from 'nostr-tools/filter'
-import { RECOGNIZED_ACTIONS, actionLink, buildChain, chainGap, newestSpawn, parseAction, type ActionEvent, type NostrEvent } from './events'
+import { ChainGapIndex, RECOGNIZED_ACTIONS, actionLink, buildChain, chainGap, newestSpawn, parseAction, type ActionEvent, type NostrEvent } from './events'
 import { nip19 } from 'nostr-tools'
 import { CYBERSPACE_RELAY, signInOwed, authPending, dropRelays, query, queryEach, queryEachSettled, readRelaySet, subscribe, type ReadOptions, type UntilSilent } from './relay'
 import { normalizeURL } from 'nostr-tools/utils'
@@ -37,6 +37,7 @@ import { PARTIAL_CHAIN_REASON, mergeAnswers, type RelayAnswer, AUTH_STALLED } fr
 import { chainHolders, noteHoldersFrom } from './chainHolders'
 import { noteCanonicalAnswers } from './canonicalHeld'
 import { isReadFallbackRelay } from '../store/useRelays'
+import { frameBudget, yieldTask } from './hopStage'
 
 export { PARTIAL_CHAIN_REASON }
 
@@ -115,6 +116,9 @@ export function newestSpawnId(events: NostrEvent[], pubkey?: string): string | n
   // the identity's own spawns count.
   return newestSpawn(events, pubkey)?.id ?? null
 }
+
+/** How many events of the chain in hand gatherChain reads into its hole index between looks at the frame budget. */
+const HAVE_SLICE = 1_000
 
 /** The most extra questions one chain fetch asks to fill holes (chainGap). */
 export const MAX_CHAIN_PAGES = 60
@@ -371,7 +375,16 @@ async function gatherChain<T>(
   }
   if (!spawnId) return { got, whole: true }
   const genesis = spawnId
-  const hole = (): ReturnType<typeof chainGap> => chainGap([...have, ...eventsOf(got)], genesis)
+  // `have` read once (ChainGapIndex), a slice at a time with a frame drawn
+  // between (lib/hopStage.ts frameBudget), not whole after every answer inside
+  // the relay frame that brought it.
+  const index = new ChainGapIndex(genesis)
+  const pause = frameBudget(8, () => yieldTask('chainGap'))
+  for (let i = 0; i < have.length; i += HAVE_SLICE) {
+    await pause()
+    index.add(have.slice(i, i + HAVE_SLICE))
+  }
+  const hole = (): ReturnType<typeof chainGap> => index.gap(eventsOf(got))
   // The pages after the first answer: a catch-up's own way of asking when given (ChainPageOptions).
   const page = paging ? async (f: Filter): Promise<T> => byAuthor(await paging.ask(f), pubkey) : ask
   const maxPages = paging?.maxPages ?? MAX_CHAIN_PAGES
@@ -645,7 +658,8 @@ export async function confirmChainEvents(
   const holders = chainHolders(pubkey)
   const waitFor = relays.filter((url) => holders.has(url))
   const maxWait = opts.maxWait ?? HEAD_CONFIRM_MS
-  if (opts.reconnect) dropRelays(relays.filter((url) => !authPending(url)))
+  // A socket busy behind a long answer through the last attempt is kept (relay.ts dropRelays): dropped, every read on it began again.
+  if (opts.reconnect) dropRelays(relays.filter((url) => !authPending(url)), { unlessBusySince: Date.now() - maxWait })
   // One deadline over the whole attempt, armed when the first REQ is
   // actually written rather than when this was called: a main thread busy
   // for seconds in between (a long chain just loaded) used to spend it all

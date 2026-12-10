@@ -31,6 +31,13 @@ vi.mock('../../store/useCyberspace', () => ({
 }))
 vi.mock('../../hooks/useProfile', () => ({ useProfile: () => null }))
 vi.mock('../ShardThumb', () => ({ ShardThumb: () => <span className="shardthumb" /> }))
+// TO SLOT and its strip read the hotbar (store/useTerrain), whose stores want the real cyberspace store: here only the list is tested.
+vi.mock('../../terrain/SlotStrip', () => ({
+  SlotStrip: () => null,
+  ToSlotButton: () => null,
+  slotDragProps: (_e: unknown, extra?: (ev: unknown) => void) => ({ draggable: true, onDragStart: (ev: unknown) => extra?.(ev) }),
+  useSlotKeys: () => ({}),
+}))
 // The modal goes through a portal to document.body; there is no document here, so a server render draws it in place.
 vi.mock('react-dom', async (importOriginal) => ({ ...(await importOriginal<typeof import('react-dom')>()), createPortal: (children: unknown) => children }))
 
@@ -39,9 +46,6 @@ const { SearchField } = await import('../ui/SearchField')
 const { FeedList } = await import('../FeedList')
 const { useShardFolders } = await import('../../store/useShardFolders')
 const { useFeed } = await import('../../store/useFeed')
-const { StashModals } = await import('../StashModals')
-const { useStash } = await import('../stash')
-const { useWorkshop } = await import('../../store/useWorkshop')
 const { visualBox } = await import('../../hooks/useVisualViewport')
 const { escapeTop, useEscape } = await import('../../hooks/useEscape')
 const { mount, textOf } = await import('../../test/elementRoot')
@@ -215,28 +219,6 @@ describe('searching FEED', () => {
 
 describe('the modal', () => {
   const src = (p: string): string => readFileSync(join(__dirname, '..', p), 'utf8')
-  const css = readFileSync(join(__dirname, '..', '..', 'styles.css'), 'utf8')
-
-  it('is PLACE OBJECT, drawn full height with the search under the list', () => {
-    useWorkshop.setState({ shards: ITEMS.map((i) => ({ ...i, vertices: [[0, 0, 0]], faces: [] })) as never })
-    Object.assign(useWorkshop.getInitialState(), useWorkshop.getState())
-    useStash.setState({ models: true, pickTab: 'mine' } as never)
-    Object.assign(useStash.getInitialState(), useStash.getState())
-    const hadDocument = 'document' in globalThis
-    if (!hadDocument) (globalThis as { document?: unknown }).document = { body: {} }
-    let html: string
-    try { html = renderToStaticMarkup(<StashModals />) } finally { if (!hadDocument) delete (globalThis as { document?: unknown }).document }
-    expect(html).toContain('Place an object')
-    expect(html).toMatch(/class="modal modal--fill"/)
-    expect(html).toMatch(/class="modal__card login stash-modal stash-modal--fill"/)
-    // Title row, then the body: the tabs, the list, and the search last.
-    expect(html.indexOf('class="objpick__body"')).toBeGreaterThan(html.indexOf('class="login__head"'))
-    expect(html.indexOf('class="searchfield objpick__search"')).toBeGreaterThan(html.indexOf('class="objpick__list"'))
-    // The card is a column capped at the overlay, inside the safe area, and only the list scrolls.
-    expect(css).toMatch(/\.modal__card\.stash-modal--fill \{ display: flex; flex-direction: column; max-height: 100%; overflow: hidden; \}/)
-    expect(css).toMatch(/\.stash-modal--fill \.objpick__body > \.objpick__list \{[^}]*min-height: 0; max-height: none; overflow-y: auto;/)
-    expect(css).toMatch(/\.modal\.modal--fill \{[^}]*safe-area-inset-bottom/)
-  })
 
   it('sits above a phone keyboard: the overlay goes on the visual viewport only while it is shorter', () => {
     // iPhone 375x812 with the keyboard up, the page scrolled 40px under it.
@@ -248,13 +230,8 @@ describe('the modal', () => {
     expect(visualBox(812, null)).toBeNull()
   })
 
-  it('has its search under the list', () => {
-    const s = src('PlaceObjectPicker.tsx')
-    expect(s.indexOf('<SearchField')).toBeGreaterThan(s.indexOf("source === 'feed' && ("))
-  })
-
   it('has no em dash in what was added', () => {
-    const files = ['PlaceObjectPicker.tsx', 'ui/SearchField.tsx', 'ShardFolders.tsx', 'FeedList.tsx', 'LookPicker.tsx', 'ChestCompose.tsx', '../workshop/sheets/MenuSheet.tsx', '../workshop/ObjectPicker.tsx', '../workshop/StampLibrary.tsx', '../hooks/useVisualViewport.ts', '../lib/shardSearch.ts']
+    const files = ['BagMake.tsx', '../terrain/BagShards.tsx', 'ui/SearchField.tsx', 'ShardFolders.tsx', 'FeedList.tsx', 'LookPicker.tsx', 'ChestCompose.tsx', '../workshop/sheets/MenuSheet.tsx', '../workshop/ObjectPicker.tsx', '../workshop/StampLibrary.tsx', '../hooks/useVisualViewport.ts', '../lib/shardSearch.ts']
     for (const p of files) expect(src(p)).not.toContain('\u2014')
   })
 })

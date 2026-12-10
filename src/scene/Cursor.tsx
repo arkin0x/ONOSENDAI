@@ -44,9 +44,15 @@ const CLOUD = '#ffd27d'
 import { aimCentres, placeCentre, type Position, type ViewAxes } from '../lib/space'
 import {
   alignedOrigin,
+  hopHome,
+  hopPlane,
   samePosition,
   useCyberspace,
 } from '../store/useCyberspace'
+import { useScan } from '../store/useScan'
+import { useHopHold } from '../store/hopHold'
+import { AVATAR_REACH, avatarDrawnInView } from './avatarInView'
+import { useDrawReach } from './buildZoom'
 
 /** Steps drawn in full; past this the tether ends in one red leg. */
 
@@ -181,15 +187,27 @@ export function Cursor({ axes }: Props): JSX.Element | null {
   // In BUILD mode the cube is the build cursor, never a pending move's target
   // (lib/buildCursor.ts cubeAt).
   const target = cubeAt({ cursor, anchor, pendingTarget, canDrive: () => atHead }, building)
-  // A plan, and its legs, only from your own head: in a free view the avatar
-  // is astronomically far from the anchor and a leg to it would be nonsense.
-  const active = home && !samePosition(position, target)
+  // A plan, and its legs, only from your own head or your own VIEW: in a view
+  // of history or someone else there is no move of yours to line up.
+  // Your own VIEW is a place to hop from too (HOP HERE, store/hopHold.ts; owner, 2026-12-03: "when I hold space or the
+  // HOP button, I don't see the arrow from my current position to the new position"): the same legs and ghost as at
+  // your head, from your avatar to the view's cursor, while your avatar is drawn in the view (scene/avatarInView.ts),
+  // and from anywhere while HOP HERE is held or its hop is being proved. Not with SCAN's visor on (Space scans there),
+  // nor over a grown region or something being placed, which are not hops.
+  const reach = useDrawReach((s) => Math.max(AVATAR_REACH, s.reach))
+  const avatarNear = useCyberspace((s) => avatarDrawnInView(s, reach))
+  const viewHome = useCyberspace((s) => !s.atHead() && hopHome(s))
+  const holding = useHopHold((h) => h.phase === 'holding' || h.phase === 'done')
+  const scanning = useScan((s) => s.active)
+  const viewLegs = viewHome && !building && !scanning && !regionActive && !placing && (avatarNear || holding || pendingTarget !== null)
+  const active = (home || viewLegs) && !samePosition(position, target)
 
   // The one action the next commit takes, exactly as the button names it
   // (useOffer): where it lands is where the ghost stands and where the tether
   // ends. The cursor may sit far beyond; the ghost says how far this commit
   // actually goes.
-  const plane = useCyberspace((s) => s.plane)
+  // The plane the hop lands in: in a VIEW of the other plane, that one (hopPlane).
+  const plane = useCyberspace(hopPlane)
   const hopCeil = useCalibration((s) => s.hopHeight)
   const sidestepCeil = useCalibration((s) => s.sidestepHeight)
   const limits = useCyberspace((s) => s.cloud.limits)

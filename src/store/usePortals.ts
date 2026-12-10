@@ -38,6 +38,7 @@ import { putBackSelect, useShards, type WorldItem } from './useShards'
 import { SHARD_KIND } from '../lib/hidden'
 import { poseAt } from '../lib/pose'
 import { useWalk } from './useWalk'
+import { moveInFlight, walkIdle } from './walkIdle'
 import { useBuilder } from './useBuilder'
 import { cancelSelect, dropPortalPrefill, endPortalDraft, portalPlaced, usePortalDraft } from './portalDraft'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
@@ -336,13 +337,6 @@ export async function indexPortals(force = false): Promise<void> {
   checkPortals()
 }
 
-/** Whether WALK has nothing left to land: no queue, no open segment, no fall or ride, nothing proving. */
-export function walkIdle(): boolean {
-  const wk = useWalk.getState()
-  const cs = useCyberspace.getState()
-  return wk.queue.length === 0 && wk.open === null && wk.running === null && !wk.falling && !wk.riding && !moveInFlight(cs)
-}
-
 /** How often a wait looks again with no change to wake it (waitFor). */
 export const WAIT_LOOK_MS = 1_000
 
@@ -360,24 +354,19 @@ function waitFor(done: () => boolean, ms: number): Promise<boolean> {
   })
 }
 
-/**
- * A move on its way: a proof computing, a route running, paused for a
- * signature or being paid for, or a HOSAKA movement job. Not a route that
- * failed or a HOSAKA error, which wait on screen until X and move nothing,
- * and not a balance top-up's invoice (as useCyberspace planeSwitchHold reads
- * HOSAKA): either would leave portals off for good after one failed route
- * (review of #1013).
- */
-export function moveInFlight(cs = useCyberspace.getState()): boolean {
-  if (cs.proof.status === 'computing') return true
-  if (cs.plan !== null && cs.plan.status !== 'failed') return true
-  return cs.cloud.status !== 'idle' && cs.cloud.status !== 'error' && (cs.cloud.job !== null || cs.cloud.quote !== null)
-}
+// moveInFlight and walkIdle live in store/walkIdle.ts (Cyberspace TV reads them too), exported here as before.
+export { moveInFlight, walkIdle }
 
-/** What WALK is re-entered with after a portal's hop, so the scene opens in WALK as it was left. Replaced in tests. */
-let rewalk: () => void = () => {
-  void import('./padMode').then((m) => m.enterWalk({ noFall: true }))
+/**
+ * What WALK is re-entered with after a portal's hop, so the scene opens in WALK as it was left; past the tour MAIN, which
+ * walks, never WALK as a mode of its own (owner, 2026-12-03: only MAIN and VIEW). Replaced in tests.
+ */
+export async function walkAgainAfterPortal(): Promise<void> {
+  const [m, o] = await Promise.all([import('./padMode'), import('./modeOrder')])
+  if (o.customModesApply()) m.enterTerrainMode()
+  else m.enterWalk({ noFall: true })
 }
+let rewalk: () => void = () => { void walkAgainAfterPortal() }
 export function setRewalk(fn: () => void): void { rewalk = fn }
 
 /**

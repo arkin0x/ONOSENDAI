@@ -157,13 +157,15 @@ export const DEMO_SCRIPT: DemoScript = {
     {
       id: 'verify', chapter: 'nostr', title: 'Checked, not trusted',
       caption: 'An event\'s ID is the SHA-256 hash of its fields, and its signature is a Schnorr signature by your private key over that ID. Your browser just checked both: only your key could have made this event.',
-      captionWaiting: 'An event\'s ID is the SHA-256 hash of its fields, and its signature is a Schnorr signature by your private key over that ID. Your cursor is set 3 gibsons up, right and forward: press COMMIT (Controls, bottom right) to sign a hop, and the tour will check it.',
+      // HOP HERE held in VIEW, where the step stands you (tour-main-view PLAN.md 3.1): the cursor is set for you.
+      captionWaiting: 'An event\'s ID is the SHA-256 hash of its fields, and its signature is a Schnorr signature by your private key over that ID. Your cursor is set 3 gibsons up, right and forward: hold HOP HERE (or Enter) to sign a hop, and the tour will check it.',
       scene: { target: 'keep', scale: 0 },
       panel: 'verify',
       wait: 'own-hop',
       gate: true,
       aim: { up: 3, right: 3, forward: 3, scale: 0 },
-      hint: 'Press COMMIT to make the hop.',
+      hint: 'Hold HOP HERE (or Enter) to make the hop.',
+      hintFinger: 'Hold HOP HERE to make the hop.',
     },
     {
       id: 'relays', chapter: 'nostr', title: 'Relays',
@@ -179,13 +181,14 @@ export const DEMO_SCRIPT: DemoScript = {
     },
     {
       id: 'chain', chapter: 'nostr', title: 'A hash-linked chain',
-      caption: 'Every movement event names the one before it by ID. Your history is a hash-linked chain that anyone can fetch and verify, with no server to trust. Use the Controls panel in the bottom right to choose a new coordinate to move to and COMMIT.',
+      caption: 'Every movement event names the one before it by ID. Your history is a hash-linked chain that anyone can fetch and verify, with no server to trust. Move your cursor somewhere new and hold HOP HERE.',
       scene: { target: 'keep', scale: 0 },
       panel: 'chain',
       wait: 'hop',
       gate: true,
       gateUnlessHadHops: true,
-      hint: 'Choose a new coordinate, then press COMMIT.',
+      hint: 'Move the cursor (W A S D), then hold HOP HERE (or Enter).',
+      hintFinger: 'Tap where to go, or use NUDGE. Then hold HOP HERE.',
     },
     {
       id: 'portable', chapter: 'nostr', title: 'Yours, not ours',
@@ -197,9 +200,9 @@ export const DEMO_SCRIPT: DemoScript = {
     {
       id: 'gibson', chapter: 'scale', title: 'The gibson',
       // Two paragraphs, in arkinox's words (2026-10-27); the line break shows
-      // (.demo__caption pre-line). The Controls pad opens on the step: its
+      // (.demo__caption pre-line). NUDGE opens on the step (VIEW's pad): its
       // 2^X button is the zoom the caption talks about.
-      caption: 'Cyberspace is three axes of 85 bits each. One step along an axis is a gibson, the smallest unit in cyberspace, which is roughly the size of a hydrogen atom.\nThe Controls panel shows your current zoom, which is 1:1 gibson scale at zoom 2^0. As you zoom out, the number of gibsons per cell increases by 2^zoom.',
+      caption: 'Cyberspace is three axes of 85 bits each. One step along an axis is a gibson, the smallest unit in cyberspace, which is roughly the size of a hydrogen atom.\nNUDGE shows your current zoom, which is 1:1 gibson scale at zoom 2^0. As you zoom out, the number of gibsons per cell increases by 2^zoom.',
       scene: { target: 'self', scale: 0, pad: true },
     },
     {
@@ -211,9 +214,10 @@ export const DEMO_SCRIPT: DemoScript = {
     {
       id: 'cube', chapter: 'scale', title: 'Scaling up and down',
       // {icon:plus} and {icon:minus} draw lucide's SquarePlus and SquareMinus
-      // inline (demo/captionTokens.ts); SPEAK reads them as words.
-      caption: 'The {icon:plus} and {icon:minus} buttons change your zoom by powers of 2. The 2^X button shows your zoom and resets it to 2^0, where 1 cell is 1 gibson. Each zoom out increases the gibsons per cell: 2, 4, 8, 16, etc. The globe button zooms to Earth scale and the cube button zooms all the way out to cyberspace scale.',
-      scene: { target: 'self', scale: 84, plane: 1 },
+      // inline (demo/captionTokens.ts); SPEAK reads them as words. They are
+      // NUDGE's keys in VIEW, so the step opens NUDGE as the gibson step does.
+      caption: 'The {icon:plus} and {icon:minus} buttons in NUDGE (Q and E) change your zoom by powers of 2. The 2^X button shows your zoom and resets it to 2^0, where 1 cell is 1 gibson. Each zoom out increases the gibsons per cell: 2, 4, 8, 16, etc. The globe button zooms to Earth scale and the cube button zooms all the way out to cyberspace scale.',
+      scene: { target: 'self', scale: 84, plane: 1, pad: true },
     },
     {
       id: 'planes', chapter: 'scale', title: 'Two planes',
@@ -224,7 +228,7 @@ export const DEMO_SCRIPT: DemoScript = {
     // 4. Distance costs work
     {
       id: 'cantor', chapter: 'work', title: 'Moving is work',
-      caption: 'Moving is not free. To hop, you compute a Cantor pairing tree over the region you cross, and that computation is the proof. The blue area is the region you\'ll compute when you press COMMIT.',
+      caption: 'Moving is not free. To hop, you compute a Cantor pairing tree over the region you cross, and that computation is the proof. The blue area is the region you\'ll compute when you hop.',
       scene: { target: 'self', scale: 0, layers: { boxes: true } },
       // A preview only: the cursor 5 gibsons up shows the region a hop there
       // would cover (CoveringBox), and the next step brings it home.
@@ -242,10 +246,12 @@ export const DEMO_SCRIPT: DemoScript = {
     },
     {
       id: 'walk', chapter: 'work', title: 'Walk',
-      caption: 'Press WALK under the pad. You move first person, and the grid on the walls shows how hard each boundary is to cross.',
+      // MAIN walks (tour-main-view PLAN.md 3.1): the step stands you in VIEW, and VIEW again is MAIN.
+      caption: 'Tap VIEW to walk. You move first person, and the grid on the walls shows how hard each boundary is to cross.',
       scene: { target: 'self', scale: 0, layers: { boxes: true } },
       wait: 'walk',
-      hint: 'Tap WALK under the pad.',
+      hint: 'Tap VIEW (V or Tab).',
+      hintFinger: 'Tap VIEW.',
     },
 
     // 5. Hidden in place

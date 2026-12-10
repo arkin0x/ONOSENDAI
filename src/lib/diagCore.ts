@@ -358,15 +358,15 @@ export function verifyRow(t: number, byKind: ReadonlyMap<number, { n: number; sc
 
 /** One row per window with labelled tasks timed (lib/taskStats.ts): the top labels by time. */
 export const TASK_COLUMNS = ['t', 'top'] as const
-/** One entry of a task row's `top`: an IndexedDB read's database and store, or what yielded. */
+/** One entry of a task row's `top`: an IndexedDB read's database and store, what yielded, or a relay frame's type and subscription shape. */
 export const TASK_LABEL_COLUMNS = ['label', 'n', 'ms', 'maxMs'] as const
 /** Labels kept per window. */
 export const TASK_TOP = 8
 
-/** A window's labelled tasks as a row (TASK_COLUMNS), or null when none ran. */
-export function taskRow(t: number, byLabel: ReadonlyMap<string, { n: number; ms: number; max: number }>): Array<number | Array<Array<string | number>>> | null {
+/** A window's labelled tasks as a row (TASK_COLUMNS), the `keep` slowest (TASK_TOP unless said), or null when none ran. */
+export function taskRow(t: number, byLabel: ReadonlyMap<string, { n: number; ms: number; max: number }>, keep: number = TASK_TOP): Array<number | Array<Array<string | number>>> | null {
   if (byLabel.size === 0) return null
-  const top = [...byLabel.entries()].sort((a, b) => b[1].ms - a[1].ms).slice(0, TASK_TOP)
+  const top = [...byLabel.entries()].sort((a, b) => b[1].ms - a[1].ms).slice(0, keep)
     .map(([label, k]) => [safeLabel(label), k.n, Math.round(k.ms * 10) / 10, Math.round(k.max * 10) / 10])
   return [t, top]
 }
@@ -383,6 +383,8 @@ export const DIAG_COLUMNS = [
   'workersMade', 'workersLive', 'timeouts', 'intervals', 'resN', 'resB', 'dom', 'canvases', 'idbB', 'storeB', 'thumbs', 'thumbQueue', 'selfMs', 'ui',
   // Added 2026-11-21, at the end so a reader by position still reads the columns before them.
   'rxEv', 'rxOk', 'rxEose',
+  // Added 2026-12-04: the captured mouse's moves let go as spikes, and its largest raw move in CSS px (lib/lookSpike.ts).
+  'lookDrop', 'lookMaxPx',
 ] as const
 
 export type DiagColumn = (typeof DIAG_COLUMNS)[number]

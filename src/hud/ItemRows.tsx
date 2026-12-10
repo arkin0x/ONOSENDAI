@@ -27,6 +27,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
+import { DraftingCompass } from 'lucide-react'
 import { useProfile } from '../hooks/useProfile'
 import { nameLabel } from '../lib/nameLabel'
 import { isGuideAuthor } from '../tutorial/guideBags'
@@ -36,7 +37,7 @@ import { positionOf, useShards } from '../store/useShards'
 import { BagUnreadable, hiddenLabel, itemLineage, keyItemOf, type ChestItem, type Hidden } from '../lib/hidden'
 import { ItemThumb } from './ItemThumb'
 import { OpensWith } from './KeyListingRow'
-import { holdsEntry, holdsItem, openingKeys, setCardHeld, type HeldFrom, type HeldItem, type HeldPlace } from '../lib/inventory'
+import { holdsEntry, holdsItem, openingKeys, type HeldFrom, type HeldItem, type HeldPlace } from '../lib/inventory'
 import { carriedLabel } from '../lib/keyringLocks'
 import { useKeyringLookup } from '../store/useKeyring'
 import { useCyberspace } from '../store/useCyberspace'
@@ -66,9 +67,6 @@ import { BlueprintModel } from './blueprint/BlueprintModel'
 import { Chamfer, THUMB_PX } from './ui/Chamfer'
 import { ItemIcon } from './ItemIcon'
 
-// A chest's contents say a card is held when it is in BLUEPRINTS (lib/inventory.ts holdsEntry).
-setCardHeld((id) => useBlueprints.getState().cards.some((c) => c.record.id === id))
-
 /** Whether this identity holds a copy of this blueprint record, in BLUEPRINTS. */
 export function useHoldsCard(recordId: string | undefined): boolean {
   return useBlueprints((s) => !!recordId && s.cards.some((c) => c.record.id === recordId))
@@ -84,14 +82,36 @@ export function BlueprintThumb({ record, size = THUMB_PX }: { record: NostrEvent
   )
 }
 
-/** A card's words: its title, who made it, and who left it here when that is someone else (DECK-0010 §7.2). */
+/**
+ * What a blueprint row says it is, before who made it: "BLUEPRINT · by you"
+ * (arkinox, 2026-12-04: "this should show that these are blueprints but it
+ * doesnst say anything about it"). The drafting compass the BLUEPRINT tool
+ * wears, and the word.
+ */
+export function BlueprintKind(): JSX.Element {
+  return <span className="bp-kind"><DraftingCompass size={11} strokeWidth={2.25} aria-hidden="true" />BLUEPRINT</span>
+}
+
+/**
+ * The drafting grid under a blueprint's row: cyanotype blue with a fine and a
+ * strong grid and a ruler's ticks along its top, strongest under the picture
+ * and fading out toward the buttons so the words stay easy to read (arkinox,
+ * 2026-12-04: "maybe their background row in the modal is the blueprint grid
+ * too witha slight fade out on one end"). Behind everything in the row, out
+ * of its layout, so the row is laid out exactly as any other.
+ */
+export function BlueprintGrid(): JSX.Element {
+  return <span className="bp-row__grid chamfer-clip" aria-hidden="true" />
+}
+
+/** A card's words: its title, BLUEPRINT, who made it, and who left it here when that is someone else (DECK-0010 §7.2). */
 export function BlueprintLine({ title, maker, placer }: { title?: string; maker: string; placer?: string | null }): JSX.Element {
   const by = useWho(maker)
   const left = useWho(placer ?? '')
   return (
     <span className="item__line">
       {title && <span className="item__name" title={title}>{title}</span>}
-      <span className="item__meta">by {by}{placer && placer !== maker && <> · left here by {left}</>}</span>
+      <span className="item__meta"><BlueprintKind />{' · '}by {by}{placer && placer !== maker && <> · left here by {left}</>}</span>
     </span>
   )
 }
@@ -546,16 +566,17 @@ function ContentRow({ entry, from, place, size }: { entry: ChestEntry; from: Hel
   const card = type === 'blueprint' ? entry.body.blueprint : undefined
   if (card) {
     return (
-      <li className="chest__row chest__row--thumb" style={size ? ({ '--chamfer-size': `${size}px` } as CSSProperties) : undefined}>
+      <li className="chest__row chest__row--thumb bp-row" style={size ? ({ '--chamfer-size': `${size}px` } as CSSProperties) : undefined}>
         <BlueprintThumb record={card.record} size={size} />
         <span className="held__line"><BlueprintLine title={card.title} maker={card.record.pubkey} placer={cardPlacer(entry, place)} /></span>
         <span className="chest__row-acts"><TakeCopy record={card.record} placer={cardPlacer(entry, place)} /></span>
+        <BlueprintGrid />
       </li>
     )
   }
   return (
     <li className="chest__row chest__row--thumb" style={size ? ({ '--chamfer-size': `${size}px` } as CSSProperties) : undefined}>
-      <ItemThumb type={type} coin={coin} shard={type === 'shard' ? entry.body.shard : undefined} image={entry.body.key?.image} model={entry.body.key?.model} size={size} audio={type === 'audio' ? entry.body.audio : undefined} />
+      <ItemThumb type={type} coin={coin} shard={type === 'shard' ? entry.body.shard : undefined} image={entry.body.key?.image} model={entry.body.key?.model} size={size} audio={type === 'audio' ? entry.body.audio : undefined} picture />
       {type === 'chest' && entry.body.chest
         ? <ChestBlock id={entry.id} chest={entry.body.chest} author={entry.event.pubkey} verified={entry.verified} place={place} sealer={entry.verified ? entry.event.pubkey : undefined} inChest />
         : (

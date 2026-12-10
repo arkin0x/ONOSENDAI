@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { AIM_MS, DECK_KEYS, aimMs, pointerBlur, DECK_KEYS_TIP, cardIndex, deckKey, deckKeyDown, flipTo, nextFocus, settledCard, type DeckEnv } from '../deploy/DeployCards'
+import { AIM_MS, DECK_KEYS, OPTION_KEYS, aimMs, pointerBlur, DECK_KEYS_TIP, cardIndex, deckKey, deckKeyDown, flipTo, nextFocus, settledCard, type DeckEnv } from '../deploy/DeployCards'
 import { stripFor, type StripInput } from '../deploy/strip'
 import { CARD_ART } from '../deploy/cardArt'
 import { keyPress } from '../../hooks/useRepeatable'
@@ -81,22 +81,22 @@ describe('a flip slides once (owner, 2026-12-03: the current and next card "both
   })
 })
 
-describe('the deck\'s keys (owner, 2026-12-03: in place of PageUp and PageDown)', () => {
+describe('the deck\'s keys (paging without Shift, review of #1109)', () => {
   const key = (code: string, mods: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean } = {}) => ({ code, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, ...mods })
-  it('Shift+W / Shift+S the card before / after; Shift+A / Shift+D the option before / after; Ctrl+Enter the main button', () => {
-    expect(deckKey(key('KeyW', { shiftKey: true }))).toEqual({ kind: 'flip', by: -1 })
-    expect(deckKey(key('KeyS', { shiftKey: true }))).toEqual({ kind: 'flip', by: 1 })
-    expect(deckKey(key('KeyA', { shiftKey: true }))).toEqual({ kind: 'focus', by: -1 })
-    expect(deckKey(key('KeyD', { shiftKey: true }))).toEqual({ kind: 'focus', by: 1 })
+  it('PageUp / PageDown the card before / after; - / = the option before / after (Shift has no use in VIEW, owner 2026-12-04); Ctrl+Enter the main button', () => {
+    expect(deckKey(key('PageUp'))).toEqual({ kind: 'flip', by: -1 })
+    expect(deckKey(key('PageDown'))).toEqual({ kind: 'flip', by: 1 })
+    expect(deckKey(key('Minus'))).toEqual({ kind: 'focus', by: -1 })
+    expect(deckKey(key('Equal'))).toEqual({ kind: 'focus', by: 1 })
+    expect(deckKey(key('NumpadSubtract'))).toEqual({ kind: 'focus', by: -1 })
+    expect(deckKey(key('NumpadAdd'))).toEqual({ kind: 'focus', by: 1 })
     expect(deckKey(key('Enter', { ctrlKey: true }))).toEqual({ kind: 'hide' })
     expect(deckKey(key('NumpadEnter', { ctrlKey: true }))).toEqual({ kind: 'hide' })
     expect(deckKey(key('Enter', { metaKey: true }))).toEqual({ kind: 'hide' })
   })
 
-  it('PageUp and PageDown are no longer the deck\'s; nor W A S D without Shift, Enter alone, or with Alt', () => {
-    for (const k of [key('PageUp'), key('PageDown'), key('KeyW'), key('KeyD'), key('Enter'), key('Space', { shiftKey: true }), key('KeyW', { shiftKey: true, altKey: true }), key('KeyS', { shiftKey: true, ctrlKey: true }), key('Enter', { ctrlKey: true, shiftKey: true })]) expect(deckKey(k)).toBeNull()
-    const DECK = readFileSync(join(SRC, 'hud', 'deploy', 'DeployCards.tsx'), 'utf8')
-    expect(DECK).not.toMatch(/'PageUp'|'PageDown'|PgUp|PgDn/)
+  it('no Shift key is the deck\'s any more (Shift+W A S D fly as W A S D in VIEW), nor [ and ] (the chain\'s), nor W A S D, Enter alone, or with Alt', () => {
+    for (const k of [key('KeyW', { shiftKey: true }), key('KeyS', { shiftKey: true }), key('KeyA', { shiftKey: true }), key('KeyD', { shiftKey: true }), key('Minus', { shiftKey: true }), key('Equal', { shiftKey: true }), key('PageUp', { shiftKey: true }), key('BracketLeft'), key('BracketRight'), key('KeyW'), key('KeyD'), key('Enter'), key('Space', { shiftKey: true }), key('PageDown', { altKey: true }), key('PageDown', { ctrlKey: true }), key('Enter', { ctrlKey: true, shiftKey: true })]) expect(deckKey(k)).toBeNull()
   })
 
   it('the focus ring goes round the card\'s options, starting at the first going forward and the last going back', () => {
@@ -116,25 +116,27 @@ describe('the deck\'s keys (owner, 2026-12-03: in place of PageUp and PageDown)'
 
   it('acts and takes the key from everything else', () => {
     const v = env()
-    const s = down('KeyS', { shiftKey: true })
+    const s = down('PageDown')
     expect(deckKeyDown(s as never, v)).toBe(true)
     expect(s.defaultPrevented).toBe(true)
     expect(v.flip).toHaveBeenCalledWith(1)
-    deckKeyDown(down('KeyD', { shiftKey: true }) as never, v)
+    deckKeyDown(down('Equal') as never, v)
     expect(v.focus).toHaveBeenCalledWith(1)
+    deckKeyDown(down('Minus') as never, v)
+    expect(v.focus).toHaveBeenCalledWith(-1)
     deckKeyDown(down('Enter', { ctrlKey: true }) as never, v)
     expect(v.hide).toHaveBeenCalledTimes(1)
-    // A held Ctrl+Enter presses once; a held Shift+S flips on.
+    // A held Ctrl+Enter presses once; a held PageDown flips on.
     deckKeyDown(down('Enter', { ctrlKey: true, repeat: true }) as never, v)
     expect(v.hide).toHaveBeenCalledTimes(1)
-    deckKeyDown(down('KeyS', { shiftKey: true, repeat: true }) as never, v)
+    deckKeyDown(down('PageDown', { repeat: true }) as never, v)
     expect(v.flip).toHaveBeenCalledTimes(2)
   })
 
   it('nothing while typing in a field, with a modal over the bar, or when the keys are not the bar\'s', () => {
     for (const tagName of ['INPUT', 'TEXTAREA', 'SELECT']) {
       const v = env()
-      for (const [code, mods] of [['KeyS', { shiftKey: true }], ['KeyD', { shiftKey: true }], ['Enter', { ctrlKey: true }]] as const) {
+      for (const [code, mods] of [['PageDown', {}], ['Equal', {}], ['Enter', { ctrlKey: true }]] as const) {
         const e = down(code, mods, { tagName })
         expect(deckKeyDown(e as never, v)).toBe(false)
         expect(e.defaultPrevented).toBe(false)
@@ -143,10 +145,10 @@ describe('the deck\'s keys (owner, 2026-12-03: in place of PageUp and PageDown)'
       expect(v.focus).not.toHaveBeenCalled()
       expect(v.hide).not.toHaveBeenCalled()
     }
-    expect(deckKeyDown(down('KeyS', { shiftKey: true }, { tagName: 'DIV', isContentEditable: true }) as never, env())).toBe(false)
-    expect(deckKeyDown(down('KeyS', { shiftKey: true }) as never, env({ modalUp: () => true }))).toBe(false)
+    expect(deckKeyDown(down('PageDown', {}, { tagName: 'DIV', isContentEditable: true }) as never, env())).toBe(false)
+    expect(deckKeyDown(down('PageDown') as never, env({ modalUp: () => true }))).toBe(false)
     const off = env({ off: () => true })
-    expect(deckKeyDown(down('KeyW', { shiftKey: true }) as never, off)).toBe(false)
+    expect(deckKeyDown(down('PageUp') as never, off)).toBe(false)
     expect(off.flip).not.toHaveBeenCalled()
     // With no main button (HOSAKA's ask has its row), Ctrl+Enter is left alone.
     const e = down('Enter', { ctrlKey: true })
@@ -187,12 +189,22 @@ describe('the deck\'s keys (owner, 2026-12-03: in place of PageUp and PageDown)'
   })
 
   it('printed beside the card\'s place on a wide screen, spelled out in its tooltip', () => {
-    expect(DECK_KEYS).toBe('SHIFT WASD')
-    expect(DECK_KEYS_TIP).toContain('Shift+W / Shift+S')
-    expect(DECK_KEYS_TIP).toContain('Shift+A / Shift+D')
+    expect(DECK_KEYS).toBe('PGUP PGDN')
+    expect(DECK_KEYS_TIP).toContain('PageUp / PageDown')
+    expect(DECK_KEYS_TIP).toContain('- / =: pick an option')
+    expect(DECK_KEYS_TIP).not.toMatch(/Shift/)
+    expect(OPTION_KEYS).toBe('- =')
     expect(DECK_KEYS_TIP).toContain('Space')
     expect(DECK_KEYS_TIP).toContain('Ctrl+Enter: HIDE')
     expect(DECK_KEYS_TIP).not.toMatch(/\u2014/)
+  })
+
+  it('not printed over MAIN, whose own keys hold them (review of #1135: dead prints)', () => {
+    const cards = readFileSync(join(SRC, 'hud', 'deploy', 'DeployCards.tsx'), 'utf8')
+    expect(cards).toContain('const overMain = useCyberspace((s) => s.placeAim !== null)')
+    expect(cards).toContain('{!overMain && <span className="dcard__keys"')
+    // MAIN walks, and walking the deck's keys are off: the prints would promise nothing.
+    expect(BAR).toContain('return useCyberspace.getState().walking || useWorkshop.getState().open')
   })
 
   it('the focus ring is the house one: a white 2px chamfer line, shown for the keyboard only', () => {

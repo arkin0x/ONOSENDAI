@@ -58,6 +58,7 @@ import { fluidNudge, fluidOn, noteNudge } from './fluidSwitch'
 import { FLUID_NUDGE_MS } from '../lib/fluidWalk'
 import type { HeldDir } from '../lib/walkKeys'
 import { stickPeriod, type Dir8 } from '../lib/walkStick'
+import { walkNow } from '../lib/stallDt'
 
 export type { HeldDir }
 
@@ -219,7 +220,7 @@ export function holdStart(source: string, dir: HeldDir): void {
     // still a jump and Down, pressed as they were.
     const gravity = useWalk.getState().gravity
     if (gravity && dir.vert !== 0 && !doubled) verticalPress(now.vert, now.view)
-    if (dir.fwd !== 0 || dir.strafe !== 0 || (!gravity && dir.vert !== 0)) noteNudge(dir, performance.now() + FLUID_NUDGE_MS)
+    if (dir.fwd !== 0 || dir.strafe !== 0 || (!gravity && dir.vert !== 0)) noteNudge(dir, walkNow() + FLUID_NUDGE_MS)
     restart()
     return
   }

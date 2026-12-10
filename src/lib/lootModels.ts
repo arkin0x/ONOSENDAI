@@ -1,5 +1,5 @@
 /**
- * lootModels.ts: the two built-in models loot floats out of a chest as when
+ * lootModels.ts: the built-in models loot floats out of a chest as when
  * a content has no model of its own (arkinox, 2026-10-30: "if there is one or
  * more messages, a scroll object comes out ... if not, have a generic item
  * object float out").
@@ -9,6 +9,13 @@
  *           scroll-text) made solid.
  *   ITEM    a key with a round bow, a shaft and two teeth, in gold: the app's
  *           item icon (lucide key-round) made solid.
+ *   SHEET   a blueprint: a flat cyanotype sheet unrolling from a roll on its
+ *           left, white paper showing at its edges and the roll's ends
+ *           (arkinox, 2026-12-04: "I'd like blueprints to have a blueprint
+ *           appearance"; a scroll is a message). Its white grid and the
+ *           drawing of what it builds are lines laid over the front by the
+ *           scene (scene/BlueprintSheet.tsx), never faces, so the sheet stays
+ *           a few points like the other two.
  *
  * Low-poly SNO shards in the house style: flat coloured faces, colours from
  * the owner's treasure chest palette (wood, iron, gold, the ribbon's red)
@@ -29,6 +36,9 @@ export const LOOT_PALETTE: RGB[] = [
   rgb(176, 120, 66), rgb(112, 70, 38), rgb(70, 44, 26), rgb(72, 72, 80), rgb(150, 156, 164), rgb(206, 210, 216),
   rgb(232, 184, 52), rgb(252, 226, 128), rgb(168, 118, 30), rgb(255, 168, 40), rgb(208, 104, 24), rgb(118, 26, 42),
   rgb(28, 24, 30), rgb(236, 222, 184), rgb(214, 196, 150),
+  // A blueprint's cyanotype: the sheet's blue, its back a shade deeper, the roll a shade lighter, and the paper's white.
+  // Written low: the world draws a colour brighter than its numbers (a face shows #1f4f94 for the first).
+  rgb(4, 20, 75), rgb(3, 13, 52), rgb(6, 32, 110), rgb(200, 218, 244),
 ]
 const WOOD_DARK = LOOT_PALETTE[2]
 const GOLD = LOOT_PALETTE[6]
@@ -36,6 +46,10 @@ const GOLD_DEEP = LOOT_PALETTE[8]
 const RED = LOOT_PALETTE[11]
 const PARCHMENT = LOOT_PALETTE[13]
 const PARCHMENT_SHADE = LOOT_PALETTE[14]
+const CYAN_BLUE = LOOT_PALETTE[15]
+const CYAN_DEEP = LOOT_PALETTE[16]
+const CYAN_LIGHT = LOOT_PALETTE[17]
+const PAPER_WHITE = LOOT_PALETTE[18]
 
 /** A mesh being built: points, triangles and a colour per triangle. */
 interface Build { v: Array<[number, number, number]>; c: RGB[]; f: Array<[number, number, number]>; fc: RGB[] }
@@ -81,6 +95,35 @@ function box(b: Build, lo: [number, number, number], hi: [number, number, number
   quad(b, v[3], v[7], v[6], v[2], col) // +y
   quad(b, v[0], v[4], v[7], v[3], col) // -x
   quad(b, v[1], v[2], v[6], v[5], col) // +x
+}
+
+/** A box from `lo` to `hi` with a colour per side: front (+z), back (-z), and the four edges; its corners' points in `dot`. */
+function slab(b: Build, lo: [number, number, number], hi: [number, number, number], front: RGB, back: RGB, edge: RGB, dot: RGB = edge): void {
+  const p = (x: number, y: number, z: number): number => point(b, [x ? hi[0] : lo[0], y ? hi[1] : lo[1], z ? hi[2] : lo[2]], dot)
+  const v = [p(0, 0, 0), p(1, 0, 0), p(1, 1, 0), p(0, 1, 0), p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1)]
+  quad(b, v[0], v[3], v[2], v[1], back) // -z
+  quad(b, v[4], v[5], v[6], v[7], front) // +z
+  quad(b, v[0], v[1], v[5], v[4], edge) // -y
+  quad(b, v[3], v[7], v[6], v[2], edge) // +y
+  quad(b, v[0], v[4], v[7], v[3], edge) // -x
+  quad(b, v[1], v[2], v[6], v[5], edge) // +x
+}
+
+/** A prism along Y from y0 to y1 about (cx, cz), `sides` round at `radius`, capped: a blueprint's roll. Its points in `dot`. */
+function prismY(b: Build, cx: number, cz: number, y0: number, y1: number, radius: number, sides: number, side: (i: number) => RGB, cap: RGB, dot: RGB = cap): void {
+  const ring = (y: number): number[] => Array.from({ length: sides }, (_, i) => {
+    const a = (i / sides) * Math.PI * 2 + Math.PI / sides
+    return point(b, [cx + radius * Math.cos(a), y, cz + radius * Math.sin(a)], dot)
+  })
+  const r0 = ring(y0), r1 = ring(y1)
+  for (let i = 0; i < sides; i++) {
+    const j = (i + 1) % sides
+    quad(b, r0[i], r1[i], r1[j], r0[j], side(i))
+  }
+  for (let i = 1; i + 1 < sides; i++) {
+    b.f.push([r0[0], r0[i], r0[i + 1]]); b.fc.push(cap)
+    b.f.push([r1[0], r1[i + 1], r1[i]]); b.fc.push(cap)
+  }
 }
 
 /** A flat ring in the XY plane about (cx, cy): a key's round bow, `sides` round, `depth` thick in Z. */
@@ -137,9 +180,27 @@ export function itemModel(): ShardModel {
   return shardOf(b, 'loot:item', 'Item')
 }
 
-let made: { scroll: ShardModel; item: ShardModel } | null = null
+/**
+ * Where a blueprint sheet's flat face is, in its model units: what
+ * scene/BlueprintSheet.tsx draws its grid and drawing on. Facing +Z, the
+ * row's front (scene/ChestLoot), the roll on its left.
+ */
+export const SHEET = { x0: -0.36, x1: 0.46, y0: -0.3, y1: 0.3, front: 0.008, rollX: -0.4, rollR: 0.07 } as const
 
-/** The two, made once and shared. */
-export function lootModels(): { scroll: ShardModel; item: ShardModel } {
-  return (made ??= { scroll: scrollModel(), item: itemModel() })
+/** A blueprint: a cyanotype sheet unrolled from a roll on its left, white paper at its edges and the roll's ends. */
+export function blueprintModel(): ShardModel {
+  const b = build()
+  // Its points (the dots every object wears, which glow) in the roll's blue, never white: white dots bloomed the
+  // whole sheet pale (review of #1126).
+  slab(b, [SHEET.x0 - 0.02, SHEET.y0, -SHEET.front], [SHEET.x1, SHEET.y1, SHEET.front], CYAN_BLUE, CYAN_DEEP, PAPER_WHITE, CYAN_LIGHT)
+  // The roll stands a little proud of the sheet's ends, so it reads as paper still wound up.
+  prismY(b, SHEET.rollX, 0, SHEET.y0 - 0.015, SHEET.y1 + 0.015, SHEET.rollR, 8, (i) => (i % 2 ? CYAN_LIGHT : CYAN_BLUE), PAPER_WHITE, CYAN_LIGHT)
+  return shardOf(b, 'loot:blueprint', 'Blueprint')
+}
+
+let made: { scroll: ShardModel; item: ShardModel; blueprint: ShardModel } | null = null
+
+/** The three, made once and shared. */
+export function lootModels(): { scroll: ShardModel; item: ShardModel; blueprint: ShardModel } {
+  return (made ??= { scroll: scrollModel(), item: itemModel(), blueprint: blueprintModel() })
 }

@@ -72,6 +72,13 @@ export function modalUp(): boolean {
   return false
 }
 
+/** How many are open on the modal layer (terrain/savedActs.ts savedByKey: anything besides SAVED). */
+export function modalCount(): number {
+  let n = 0
+  for (const e of entries) if (e.layer === 'modal') n++
+  return n
+}
+
 /** Hear every change of the stack, until the returned function stops it. */
 export function subscribeEscape(listener: () => void): () => void {
   listeners.add(listener)

@@ -85,7 +85,7 @@ describe('the chain\'s notices under the row', () => {
     const catching = chainNotice({ ...base, chipState: 'catching:168:400:60' })!
     expect(catching).toMatchObject({ words: 'CATCHING UP 168 / 400 · 1 MIN LEFT', tone: 'warn', press: 'chip' })
     expect(chainNotice({ ...base, chipState: 'unchecked' })).toMatchObject({ words: 'CHAIN NOT CHECKED', tone: 'bad' })
-    expect(chainNotice({ ...base, chipState: 'kept:2' })).toMatchObject({ words: '2 KEPT HERE: PUBLISH', press: 'publish' })
+    expect(chainNotice({ ...base, chipState: 'kept:2', unpub: { moves: 2, canPublish: true, builds: false } })).toMatchObject({ words: '2 MOVES NOT PUBLISHED', act: 'PUBLISH', press: 'publish' })
     const dropped = chainNotice({ ...base, fork: { adopted: 0, dropped: 2, replaced: false, at: 1 } as never, chipState: '' })!
     expect(dropped).toMatchObject({ words: '2 ACTIONS DROPPED', tone: 'bad', press: 'fork' })
     // An adoption is said for a while, then it goes (fresh).
@@ -144,8 +144,9 @@ describe('the chip in the row: one size in every state', () => {
     const m = await mount(createElement(ChainExplorer))
     tap(byClass(m, 'explorer__toggle--compact')[0])
     await settled()
-    expect(m.says('WHO SEES WHAT YOU DO')).toBe(true)
     expect(m.says('3 / 3')).toBe(true)
+    expect(m.says('EVENTS')).toBe(true)
+    expect(m.says('WHO SEES WHAT YOU DO')).toBe(false)
     await m.unmount()
   })
 
@@ -270,12 +271,12 @@ describe('the notice line: one at a time, +N for the rest', () => {
 
   it('stays out of the way of Fluid WALK: its paused note is placed over the line, moving nothing', () => {
     const css = readFileSync(resolve(__dirname, '../../styles.css'), 'utf8')
-    expect(css).toContain('.explorer > .fluidnote { left: 0; top: calc(var(--row-h) + 6px); transform: none; z-index: 4;')
+    expect(css).toContain('.explorer > .fluidnote { left: 0; top: calc(100% + 6px); transform: none; z-index: 4;')
     // Over the notice line: while the note shows, the line is out of sight and takes no tap, its place kept.
     expect(css).toContain('.explorer:has(> .fluidnote.is-on) ~ .hudnotices { visibility: hidden; pointer-events: none; }')
     // The note and the line are siblings in the row group, the note's explorer first, as the selector needs.
     const app = readFileSync(resolve(__dirname, '../../App.tsx'), 'utf8')
-    const row = app.indexOf('<ChainExplorer beside={<><NearbyChip /><PresenceChip /></>} />')
+    const row = app.indexOf('<ChainExplorer quiet={touring || tvOn} beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /></>} />')
     expect(row).toBeGreaterThan(-1)
     expect(app.indexOf('<NoticeLine />', row)).toBeGreaterThan(row)
     expect(app.slice(row, app.indexOf('<NoticeLine />', row))).not.toContain('</div>')
@@ -305,7 +306,14 @@ describe('LOCAL and LIVE where the chain chip is not drawn', () => {
     const m = await mount(createElement(LiveChip))
     ;(byClass(m, 'statchip--live')[0].props.onClick as (e: unknown) => void)({ detail: 0 })
     await settled()
-    expect(m.says('WHO SEES WHAT YOU DO')).toBe(true)
+    expect(byClass(m, 'liveswitch')).toHaveLength(1)
+    await m.unmount()
+  })
+
+  it('the switch has no head: the line under it says what LIVE and LOCAL mean', async () => {
+    const m = await mount(createElement(LiveSwitch))
+    expect(byClass(m, 'liveswitch__head')).toHaveLength(0)
+    expect(m.says('WHO SEES WHAT YOU DO')).toBe(false)
     await m.unmount()
   })
 
@@ -319,7 +327,8 @@ describe('LOCAL and LIVE where the chain chip is not drawn', () => {
 describe('the fold takes the row, the notices and the toasts, and stays under everything', () => {
   const app = readFileSync(resolve(__dirname, '../../App.tsx'), 'utf8')
   it('renders the row inside the stack the fold unmounts, and the arrow after it, on its own line', () => {
-    const stack = app.indexOf("{chipPhase !== 'hidden' && <InstrumentStack groups={{")
+    // Folded, the stack unmounts the row, the statuses and the toasts, never the return group (InstrumentStack KEPT_FOLDED).
+    const stack = app.indexOf("<InstrumentStack folded={chipPhase === 'hidden'} groups={{")
     const row = app.indexOf('row: tutorialActive', stack)
     const status = app.indexOf('status: tutorialActive', stack)
     const toast = app.indexOf('toast: <>', stack)
@@ -330,5 +339,14 @@ describe('the fold takes the row, the notices and the toasts, and stays under ev
     // The row's chip and its neighbours are the stack's, not drawn anywhere else.
     expect(app.match(/<NearbyChip \/>/g)?.length).toBe(3)
     expect(app.match(/<PresenceChip \/>/g)?.length).toBe(1)
+  })
+
+  it('folded, an open line scrubber (H, the view menu\'s HYPERSPACE) still shows, in the return group the fold keeps', () => {
+    const stack = app.indexOf("<InstrumentStack folded={chipPhase === 'hidden'} groups={{")
+    const ret = app.indexOf('return: <>', stack)
+    const status = app.indexOf('status: tutorialActive', stack)
+    const kept = app.indexOf("{chipPhase === 'hidden' && scrubOpen && !building && !touring && !regionOn && <LineScrubber />}", ret)
+    expect(kept).toBeGreaterThan(ret)
+    expect(kept).toBeLessThan(status)
   })
 })

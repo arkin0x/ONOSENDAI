@@ -108,7 +108,8 @@ export function layerRevision(l: Pick<Layer, 'ground'>): BaseGround | null {
  * Your blocks moved from one revision's ground to another's: a cell you never
  * changed (it holds `from`'s ground, and is not in `explicit`) takes `to`'s
  * ground; every cell you changed keeps its value. The rock and caves of
- * revisions 2 and 3 are the same, so only vein and rare cells can move.
+ * revisions 2, 3 and 4 are the same, so only vein and rare cells can move
+ * (between 3 and 4, only rare cells).
  */
 export function rebaseBlocks(values: Uint8Array, from: Uint8Array, to: Uint8Array, explicit: ReadonlySet<number> = new Set()): Uint8Array {
   const out = new Uint8Array(CELLS)

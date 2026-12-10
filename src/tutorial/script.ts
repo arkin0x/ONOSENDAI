@@ -52,10 +52,12 @@ export const OPEN: TutorialStep = {
   id: 'open',
   title: 'Open it',
   caption: 'Tap the chest, then OPEN.',
-  hint: 'Tap the chest (or NEARBY), then OPEN.',
   explain: "Nothing opens by itself. This chest is locked to the box's region, and standing in the box gave you its key.",
-  keepChips: ['nearby'],
-  scene: { target: 'keep', highlight: '.nearby__chip' },
+  // No NEARBY chip on the chest cards (owner item #53, 2026-12-10: "in tutorial, the found nearby chip looks out of
+  // place. should be hidden"): the chest itself is the thing to tap. It comes back as the tutorial ends. With NEARBY
+  // gone the hint ("Tap the chest (or NEARBY), then OPEN.") would only say the caption again, so the line is the
+  // coach's own "Your turn.".
+  scene: { target: 'keep' },
   // The chest, its loot and the avatar framed clear of this card (owner, 2026-11-23).
   effect: 'chest-shot',
   wait: 'open-chest',
@@ -67,8 +69,7 @@ export const TAKE: TutorialStep = {
   title: 'Take it',
   caption: "What's in the chest is yours, but you must claim each item.",
   hint: 'Tap the chest again, then TAKE ALL.',
-  keepChips: ['nearby'],
-  scene: { target: 'keep', highlight: '.nearby__chip' },
+  scene: { target: 'keep' },
   explain: 'What you take goes in your ITEMS, in the menu. A shard you take can be placed in the world, built with, or changed in the workshop.',
   effect: 'chest-shot',
   wait: 'take',
@@ -185,7 +186,9 @@ export const BACK_TO_COURSE: TutorialStep = {
  * Steps a saved run may name that are gone, and where such a run picks up
  * (store/useTutorial.ts start): the moon blossom's (planted or not, the next
  * thing was ITEMS), and the old SURVEY AND BUILD route's, whose players had
- * done the basics (the choices card).
+ * done the basics (the choices card). A card taken out later goes here too,
+ * mapped to where its run should pick up (the Cyber City's would be
+ * `city: 'choice'`).
  */
 export const RETIRED_STEPS: Readonly<Record<string, string>> = {
   'to-plot': 'inventory',
@@ -210,7 +213,7 @@ export const INVENTORY: TutorialStep = {
   title: 'Your items',
   caption: "Whatever you take from chests appears in ITEMS in the menu. That's your stuff.",
   hint: 'Look in ITEMS in the menu: KEY ITEMS and OTHER LOOT.',
-  explain: 'A shard in ITEMS can be placed in the world, built with, or changed in the workshop.',
+  explain: 'Tap KEY ITEMS or OTHER LOOT and your BAG opens on them: tap a thing there to PLACE it in the world or EQUIP it on your hotbar.',
   // The ITEMS panel by its slot id (its two buttons, KEY ITEMS and OTHER LOOT): DISCOVERED shares the .panel--loot class.
   scene: { target: 'keep', highlight: '[data-panel-id="items"]' },
   effect: 'teach-inventory',
@@ -256,7 +259,7 @@ export const WALK: TutorialStep = {
 export const GRAVITY: TutorialStep = {
   id: 'gravity',
   title: 'Gravity',
-  caption: 'Now turn GRAVITY on.',
+  caption: 'Now double tap DOWN (or press Z) to turn GRAVITY on.',
   // DOWN doubles as GRAVITY (store/downGravity.ts): with gravity off the button reads DOWN, and a double tap turns it on.
   hint: 'Double tap DOWN to turn GRAVITY on (or press Z).',
   scene: { target: 'keep', highlight: '.touchpad__key--down' },
@@ -281,8 +284,7 @@ export const FINISH: TutorialStep = {
   title: 'You made it!',
   caption: 'Another chest, with pieces to build a course of your own. OPEN it and TAKE them.',
   hint: 'Tap the chest to OPEN it, then again to TAKE ALL.',
-  keepChips: ['nearby'],
-  scene: { target: 'keep', highlight: '.nearby__chip' },
+  scene: { target: 'keep' },
   // Framed as the welcome chest is, once the player is out of WALK (in WALK the eye is theirs).
   effect: 'finish-shot',
   wait: 'take-finish',
@@ -302,6 +304,22 @@ export const WORKSHOP: TutorialStep = {
 }
 
 /**
+ * The Cyber City (owner, 2026-12-10: "the cyber city is an incredible sight
+ * to behold. make sure its in the tutorial"): the last card of the basics,
+ * so everyone who gets through the workshop sees it before the choices. A
+ * free look through the view (tutorial/director.ts 'view-city'); the choices
+ * card after it brings the player home. If this card is ever taken out, add
+ * `city: 'choice'` to RETIRED_STEPS, so a run saved on it picks up there.
+ */
+export const CITY: TutorialStep = {
+  id: 'city',
+  title: 'The Cyber City',
+  caption: 'This is the Cyber City, at block 500,000 in the middle of hyperspace. Every piece of it is a shard like the ones you just found. You can travel here through hyperspace someday.',
+  explain: 'Hyperspace is a train line with a stop for every bitcoin block, and block 500,000 is near its middle. Looking is free. Riding here takes work, or sats if HOSAKA does it for you.',
+  effect: 'view-city',
+}
+
+/**
  * Where next (T9). Each choice is the player's; nothing here costs work or
  * sats. After a route they come back here with it checked off, so they can do
  * the rest (feedback item 10); DONE ends the run.
@@ -312,6 +330,10 @@ export const CHOICE: TutorialStep = {
   caption: 'That was the basics. Try as many as you like.',
   modal: true,
   go: 'DONE',
+  // Every route starts from MAIN at your own head, the layout the player keeps after the tour (owner, 2026-12-08): out
+  // of the course's WALK, an Earth view, a friend watched (tutorial/mainView.ts standInMain).
+  home: 'main',
+  onMain: true,
   // On a browser that cannot ride (Firefox, Safari: tutorial/earthRoute.ts 'ride-check'), Earth is offered to look at instead of to ride to.
   effect: 'ride-check',
   choices: [
@@ -322,7 +344,7 @@ export const CHOICE: TutorialStep = {
     { id: 'dungeon', label: 'PLAY THE DUNGEON', about: 'A game inside cyberspace, with its own rules.', when: 'dungeon' },
     { id: 'agents', label: 'BRING YOUR AI', about: 'Add your AI to cyberspace and talk to it here.', step: 'agents' },
     { id: 'friend', label: 'SEE A FRIEND', about: 'Add a friend and watch where they have been.', step: 'friend' },
-    { id: 'build', label: 'BUILD SOMETHING', about: 'Place a shard from your ITEMS in the world.', step: 'build-place' },
+    { id: 'build', label: 'BUILD SOMETHING', about: 'Place a shard from your hotbar in the world.', step: 'build-place' },
   ],
 }
 
@@ -343,6 +365,8 @@ export const EARTH: TutorialStep = {
   title: 'Earth',
   caption: "This is Earth! Hyperspace is a train line with stops all over the planet. Let's ride it somewhere.",
   effect: 'view-earth',
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
   then: 'earth-pick',
 }
@@ -359,6 +383,8 @@ export const EARTH_LOOK: TutorialStep = {
   caption: "This is Earth! Hyperspace is a train line with stops all over the planet. Riding it needs Chrome, Edge or Brave on a computer or an Android phone, so here you can look but not ride.",
   hint: 'Drag to look around. FINISH when you are done.',
   effect: 'view-earth',
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
 }
 
@@ -376,6 +402,8 @@ export const EARTH_PICK: TutorialStep = {
   panel: 'earth-trips',
   effect: 'pick-stop',
   wait: 'pick-stop',
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
   then: 'earth-board',
 }
@@ -390,6 +418,8 @@ export const EARTH_BOARD: TutorialStep = {
   effect: 'board-step',
   panel: 'earth-trips',
   wait: 'board',
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
   then: 'earth-ride',
 }
@@ -413,6 +443,8 @@ export const EARTH_RIDE: TutorialStep = {
   panel: 'earth-trips',
   wait: 'ride',
   advanceOn: 'ride-over',
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
 }
 
@@ -429,34 +461,47 @@ export const AGENTS: TutorialStep = {
   // Done on the press; FINISH only then, and the step waits for it.
   wait: 'agent-copy',
   stay: true,
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
 }
 
-/** A friend in cyberspace: add the owner as a TARGET, spectate his chain (feedback item 11a). */
+/** A friend in cyberspace: the owner added as a TARGET, then SPECTATE on his row (feedback item 11a; owner, 2026-12-08). */
 export const FRIEND: TutorialStep = {
   id: 'friend',
   title: 'See a friend',
-  caption: "I'm arkinox, the creator of cyberspace. I'm in cyberspace too. I added myself to your TARGET panel. Watch where I have been.",
+  caption: "I'm arkinox, the creator of cyberspace. I'm in cyberspace too. I added myself to your TARGETS. Watch where I have been.",
+  captionDone: 'You are watching my moves, oldest to newest. FINISH when you are done.',
   // The owner's picture to the left of the caption (feedback 2026-11-12, item 11).
   speaker: OWNER_PUBKEY,
-  hint: 'Open TARGET, then tap the chain chip to SPECTATE me.',
-  explain: 'A TARGET is anyone you want to keep an eye on. The chain chip walks their moves, oldest to newest. SPECTATE rides along from your own head.',
+  hint: 'Tap SPECTATE next to my name.',
+  explain: 'A TARGET is anyone you want to keep an eye on: a marker points at them wherever they are. SPECTATE rides along with them, walking their moves from oldest to newest.',
   keepChips: ['chain'],
-  scene: { target: 'keep', highlight: '.hamburger-menu' },
+  // The menu opens with TARGETS first in it, and SPECTATE on the owner's row pulses (director.ts 'add-friend').
+  scene: { target: 'keep', highlight: `${MENU_SHUT}, [data-panel-id="targets"] .targets__row[data-pubkey="${OWNER_PUBKEY}"] .targets__spectate` },
   effect: 'add-friend',
+  // Done on the press; FINISH only then, and the step waits for it (as the AI step does).
+  wait: 'spectate-friend',
+  stay: true,
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
 }
 
-/** BUILD: move a shard from ITEMS to the workshop, then place it with BUILD's OBJECT (feedback item 11b). */
+/**
+ * BUILD: a shard of yours on the hotbar, placed where you look (owner, 2026-12-08: "putting an owned shard into the
+ * hotbar to place, and showing the right interface"; tutorial/buildRoute.ts). In MAIN, where the hotbar is.
+ */
 export const BUILD_PLACE: TutorialStep = {
   id: 'build-place',
   title: 'Build something',
-  caption: 'Move a shard from ITEMS to your workshop, then place it in BUILD.',
+  caption: 'Put a shard in the world. One of yours is in your hotbar.',
   captionDone: 'It stands in the world now, for everyone who finds it.',
-  hint: 'Open the menu.',
-  explain: 'BUILD puts what you hold into the world where the cursor is. The workshop is where you change or make a shard; it will not interrupt this.',
+  hint: 'Tap PLACE.',
+  explain: 'Your hotbar holds anything you can place: blocks, shards, items and blueprints. EQUIP puts one there from your BAG. PLACE puts what is in your hand where you look; in VIEW, PLACE HERE puts it at the cursor. The workshop is where you change a shard or make a new one.',
+  home: 'main',
+  onMain: true,
   // One press at a time (owner, 2026-11-23): each press's line and its pulsing control, worked out from what the player has done (tutorial/buildRoute.ts).
-  scene: { target: 'keep', highlight: MENU_SHUT },
   effect: 'teach-build',
   // FINISH only once something is placed; the step waits for it.
   wait: 'placed',
@@ -476,6 +521,8 @@ export const STRAYLIGHT: TutorialStep = {
   title: 'Straylight Cafe',
   caption: 'Straylight Cafe is the cyberspace community hub. Hang out, ask questions, and show off what you make.',
   explain: 'It is a community on Armada, a chat app built on nostr, the same network cyberspace runs on. One identity works in both.',
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
   then: 'straylight-identity',
 }
@@ -487,6 +534,8 @@ export const STRAYLIGHT_IDENTITY: TutorialStep = {
   caption: 'Copy your identity from this app to sign into Armada.',
   explain: 'On nostr, your identity is a key. An app signs with it through a signer that holds the key, or with a copy of the key itself.',
   panel: 'straylight-identity',
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
   then: 'straylight-open',
 }
@@ -497,6 +546,8 @@ export const STRAYLIGHT_OPEN: TutorialStep = {
   title: 'Open Straylight Cafe',
   caption: 'The invite opens in a new tab. Log in, accept it, and say hi!',
   action: { label: 'OPEN STRAYLIGHT CAFE', effect: 'open-straylight' },
+  // Past the basics the routes stand on MAIN (onMain), where the player will be after the tour (owner, 2026-12-08).
+  onMain: true,
   branch: true,
 }
 
@@ -506,9 +557,10 @@ export const FAREWELL: TutorialStep = {
   title: "That's the tour",
   caption: 'Want it again? Open the menu and tap TUTORIAL.',
   modal: true,
+  onMain: true,
   go: 'FINISH',
 }
 
 export const TUTORIAL_SCRIPT: TutorialScript = {
-  steps: [WELCOME, BOX, OPEN, TAKE, INVENTORY, TO_CHUNK, OPEN_TERRAIN, SURVEY, MINE, PLACE_BLOCKS, BACK_TO_COURSE, TO_COURSE, WALK, GRAVITY, RUN, FINISH, WORKSHOP, CHOICE, STRAYLIGHT, STRAYLIGHT_IDENTITY, STRAYLIGHT_OPEN, EARTH, EARTH_PICK, EARTH_BOARD, EARTH_RIDE, EARTH_LOOK, AGENTS, FRIEND, BUILD_PLACE, FAREWELL],
+  steps: [WELCOME, BOX, OPEN, TAKE, INVENTORY, TO_CHUNK, OPEN_TERRAIN, SURVEY, MINE, PLACE_BLOCKS, BACK_TO_COURSE, TO_COURSE, WALK, GRAVITY, RUN, FINISH, WORKSHOP, CITY, CHOICE, STRAYLIGHT, STRAYLIGHT_IDENTITY, STRAYLIGHT_OPEN, EARTH, EARTH_PICK, EARTH_BOARD, EARTH_RIDE, EARTH_LOOK, AGENTS, FRIEND, BUILD_PLACE, FAREWELL],
 }

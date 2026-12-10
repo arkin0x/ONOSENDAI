@@ -194,7 +194,7 @@ export function MiningPanel(): JSX.Element {
           <Tile value={num(c.bpFound)} label="Found" />
         </Group>
         <Group icon={<Timer {...icon} />} title="Time" pairs>
-          <Tile value={timeWords(c.terrainSec)} label="In TERRAIN" />
+          <Tile value={timeWords(c.terrainSec)} label="Mining" />
           <Tile value={num(daysActive(rec))} label="Days active" />
           <Tile value={num(currentStreak(rec, today))} label="Day streak" />
           <Tile value={num(longestStreak(rec))} label="Longest streak" />

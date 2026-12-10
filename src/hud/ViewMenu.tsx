@@ -5,10 +5,10 @@
  * Shift+WASD to snap the axes ninety degrees, Tab for the previous view, TOP for
  * top-down (a button only since Escape stopped doing it, arkinox 2026-10-01), C
  * for the canonical orientation facing the black sun. The plane (P) is the
- * button under the compass (hud/PlaneChip.tsx) in the views with a cursor, so
- * it has no seat here there (owner, 2026-11-29); in first person (WALK and
- * TERRAIN) the compass carries only its letter, and the flip is the first
- * thing here (owner, 2026-12-03). HYPERSPACE opens the block line's scrubber
+ * first thing here in every mode: the compass carries only its letter
+ * (hud/PlaneChip.tsx; owner, 2026-12-03 in first person, and 2026-12-05 in
+ * VIEW and every view that does not walk, where a plate under the compass
+ * held it before). HYPERSPACE opens the block line's scrubber
  * (hud/LineScrubber.tsx), whose chip is a notice that comes and goes now. On a
  * phone they have no home, and they do not deserve permanent screen space
  * either, because you reach for them once and then navigate for a while.
@@ -19,7 +19,7 @@
  * needs no label.
  */
 
-import { Box, Earth, Zap } from 'lucide-react'
+import { Box, Earth, Hammer, PackagePlus, Scan, Zap } from 'lucide-react'
 import { useCyberspace } from '../store/useCyberspace'
 import { useHyperspace } from '../store/useHyperspace'
 import { syncChipLabel, syncPercentOf, toggleScrubber } from './LineScrubber'
@@ -28,6 +28,11 @@ import { usePlaneToggle } from '../hooks/usePlaneToggle'
 import { viewCyberspace, viewEarth } from './HyperspacePanel'
 import type { RotateDirection } from '../lib/space'
 import { useEscape } from '../hooks/useEscape'
+import { useBuilder } from '../store/useBuilder'
+import { useScan } from '../store/useScan'
+import { hotkeyMode } from '../store/padMode'
+import { MAIN_VIEW_MODES, useEffectiveModes } from '../store/modeOrder'
+import { openBagOnMake } from '../terrain/openBag'
 
 interface Props {
   onClose: () => void
@@ -35,8 +40,16 @@ interface Props {
 
 export function ViewMenu({ onClose }: Props): JSX.Element {
   const canGoBack = useCyberspace((s) => s.viewHistory.length > 0)
-  // First person: the plane button is only a letter on the compass, so its flip is here, first.
-  const firstPerson = useCyberspace((s) => s.walking)
+  // BUILD and SCAN from VIEW by touch (owner, 2026-12-03: VIEW's row is MENU, CHAT, the star, HOP and VIEW, so no mode
+  // button there): here until they fold into VIEW too, as B and N go (padMode hotkeyMode, its guards and all).
+  const viewingNow = useCyberspace((s) => s.viewing())
+  const buildingNow = useBuilder((b) => b.active)
+  const scanningNow = useScan((n) => n.active)
+  const inView = viewingNow && !buildingNow && !scanningNow
+  // Past the tour BUILD is no mode (owner, 2026-12-03: "there should only be 2 modes"): the menu's BUILD opens the BAG on
+  // MAKE, VIEW staying under it, as CREATE's BUILD and B do (unified BAG plan, PR 6). What MAKE makes is placed at
+  // VIEW's cursor. Its word stayed BUILD (owner, 2026-12-05: "you renamed BUILD to PLACE. I think BUILD was better.").
+  const buildRetired = useEffectiveModes() === MAIN_VIEW_MODES
   const { plane, toggle: togglePlane } = usePlaneToggle()
   const lineReady = useHyperspace((s) => s.sync.status === 'ready' && s.tipHeight !== null)
   // Greyed until the line is ready: why, in the line's own words (SYNCING 42%, RETRYING), under the word.
@@ -56,15 +69,14 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
 
   return (
     <div className="viewmenu" role="dialog" aria-label="View controls">
-      {firstPerson && (
-        <button
-          className={`planechip planechip--${plane === 1 ? 1 : 0} chamfered viewmenu__plane`}
-          aria-label={`Plane: ${PLANE_WORDS[plane === 1 ? 1 : 0]}. Press for ${PLANE_WORDS[plane === 1 ? 0 : 1]}.`}
-          aria-keyshortcuts="P"
-          onContextMenu={noCallout.onContextMenu}
-          onPointerDown={press(togglePlane)}
-        >{PLANE_WORDS[plane === 1 ? 1 : 0]}<span className="planechip__key" aria-hidden>P</span></button>
-      )}
+      {/* The plane, first: the compass carries only its letter, in every mode. */}
+      <button
+        className={`planechip planechip--${plane === 1 ? 1 : 0} chamfered viewmenu__plane`}
+        aria-label={`Plane: ${PLANE_WORDS[plane === 1 ? 1 : 0]}. Press for ${PLANE_WORDS[plane === 1 ? 0 : 1]}.`}
+        aria-keyshortcuts="P"
+        onContextMenu={noCallout.onContextMenu}
+        onPointerDown={press(togglePlane)}
+      ><span className="planechip__word">{PLANE_WORDS[plane === 1 ? 1 : 0]}</span><span className="planechip__key" aria-hidden>P</span></button>
       {/* Each arrow fires the OPPOSITE rotation: the pad steers the scene,
           not the camera. Pressing right should bring the world's right side
           around to face you, which is what dragging the camera LEFT does;
@@ -108,6 +120,31 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
         onContextMenu={noCallout.onContextMenu}
         onPointerDown={press(() => { onClose(); viewCyberspace() })}
       ><Box size={12} strokeWidth={2.25} aria-hidden /> CYBERSPACE</button>
+      {inView && (
+        <>
+          {buildRetired ? (
+            <button
+              className="hyper__btn hyper__btn--build"
+              title="Build: what you have and what you can make, placed at the view's cursor (B)"
+              onContextMenu={noCallout.onContextMenu}
+              onPointerDown={press(() => { onClose(); openBagOnMake() })}
+            ><PackagePlus size={12} strokeWidth={2.25} aria-hidden /> BUILD</button>
+          ) : (
+            <button
+              className="hyper__btn hyper__btn--build"
+              title="Build: place things at a build cursor (B)"
+              onContextMenu={noCallout.onContextMenu}
+              onPointerDown={press(() => { onClose(); hotkeyMode('build') })}
+            ><Hammer size={12} strokeWidth={2.25} aria-hidden /> BUILD</button>
+          )}
+          <button
+            className="hyper__btn hyper__btn--scan"
+            title="Scan: look for hidden things (N)"
+            onContextMenu={noCallout.onContextMenu}
+            onPointerDown={press(() => { onClose(); hotkeyMode('scan') })}
+          ><Scan size={12} strokeWidth={2.25} aria-hidden /> SCAN</button>
+        </>
+      )}
       {/* The block line's scrubber: its chip shows only for a few seconds once the line is ready, so it opens here too. */}
       <button
         className="hyper__btn hyper__btn--line"

@@ -37,9 +37,9 @@ export function markSceneTapHandled(): void {
 }
 
 /** How far a press may wander and still count as a tap, in CSS pixels. */
-const SLOP = 12
+export const SLOP = 12
 /** How long it may last, in milliseconds. */
-const MAX_MS = 400
+export const MAX_MS = 400
 /**
  * Canvases that are not the scene: the compass, the workshop's bench, the
  * thumbnail stage, a card's turning shard. A press on one is that control's
@@ -47,6 +47,12 @@ const MAX_MS = 400
  * workshop's compass flipped the hidden pad).
  */
 const NOT_SCENE = '.compass-3d, .workshop, .thumbstage, .shardspin, .modal'
+
+/** Whether a press landed on the scene itself (its canvas, not a control drawn on one). */
+export function isSceneTarget(target: EventTarget | null): boolean {
+  const t = target as HTMLElement | null
+  return isSceneCanvas(t) && !t!.closest?.(NOT_SCENE)
+}
 
 /** How long after the lift its click may come and still be the tap's, in milliseconds. */
 const CLICK_WITHIN_MS = 1000
@@ -77,10 +83,7 @@ export function installCanvasTap(
 
   // A scene's canvas only (scene/sceneCanvas.ts): a tap on a blueprint's drawing in a menu, or any other canvas on the
   // page, is that control's business and never folds the controls (owner, 2026-11-28, the same rule as TERRAIN's taps).
-  const onCanvas = (e: Event): boolean => {
-    const t = e.target as HTMLElement | null
-    return isSceneCanvas(t) && !t!.closest?.(NOT_SCENE)
-  }
+  const onCanvas = (e: Event): boolean => isSceneTarget(e.target)
 
   // Every press, even one a control stops on its way (the compass, a modal's
   // card), clears what an earlier lift left: heard in the capture phase. It

@@ -28,6 +28,8 @@ vi.mock('../../relay', () => ({
   queryEach: vi.fn(async () => [{ url: 'wss://relay.test', outcome: 'answered', events: relay.bags }]),
   queryChecked: vi.fn(async () => ({ events: relay.bags, trouble: false })),
   relaySet: () => ['wss://relay.test'],
+  // The relays a read asks: what a region's lookup is kept under (store/useShards.ts rescan).
+  readRelaySet: () => ['wss://relay.test'],
 }))
 
 const { rescanBatches } = await import('../rescan')

@@ -1,13 +1,13 @@
 /**
- * hudSwitches.test.ts - Settings > Interface > People pointers and No HUD
- * (store/hudSwitches.ts; owner, 2026-12-03): People pointers on and No HUD
- * off by default, each kept per identity under its own pubkey in IndexedDB
+ * hudSwitches.test.ts - Settings > Interface > No HUD and XOR BITS
+ * (store/hudSwitches.ts; owner, 2026-12-03): both off by default; Chunk
+ * outlines and Chunk walls up close (owner, item #49): both on by default; each kept per identity under its own pubkey in IndexedDB
  * (kvStore's moved prefixes), another identity's choice its own, a switch
  * deleting nothing, and a choice that cannot be stored kept for the page.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { NO_HUD_PREFIX, PEOPLE_POINTERS_PREFIX, noHud, peoplePointers } from '../hudSwitches'
+import { CHUNK_OUTLINES_PREFIX, CHUNK_WALLS_PREFIX, NO_HUD_PREFIX, XOR_BITS_PREFIX, chunkOutlines, chunkWalls, noHud, xorBits } from '../hudSwitches'
 import { kvGet, movesToKv } from '../../lib/kvStore'
 import { useCyberspace } from '../useCyberspace'
 
@@ -26,8 +26,12 @@ const BOB = 'b'.repeat(64)
 const asWho = (pubkey: string): void => useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey } })
 
 const SWITCHES = [
-  { name: 'People pointers', sw: peoplePointers, prefix: PEOPLE_POINTERS_PREFIX, byDefault: true },
   { name: 'No HUD', sw: noHud, prefix: NO_HUD_PREFIX, byDefault: false },
+  // Off for everyone, those who used it before included: a key of its own, no older record read as it (owner, 2026-12-03).
+  { name: 'XOR BITS', sw: xorBits, prefix: XOR_BITS_PREFIX, byDefault: false },
+  // On for everyone until they turn one off, so nothing changes on its own (owner, item #49, 2026-12-10).
+  { name: 'Chunk outlines', sw: chunkOutlines, prefix: CHUNK_OUTLINES_PREFIX, byDefault: true },
+  { name: 'Chunk walls up close', sw: chunkWalls, prefix: CHUNK_WALLS_PREFIX, byDefault: true },
 ]
 
 const clear = (): void => {
@@ -83,12 +87,22 @@ describe.each(SWITCHES)('$name, kept per identity', ({ sw, prefix, byDefault }) 
   })
 })
 
-describe('the two switches', () => {
+describe('the switches together', () => {
   it('are separate records: flipping one leaves the other as it was', () => {
     noHud.set(true)
-    expect(peoplePointers.on()).toBe(true)
-    expect(kvGet(PEOPLE_POINTERS_PREFIX + ALICE)).toBeNull()
-    peoplePointers.set(false)
+    expect(xorBits.on()).toBe(false)
+    expect(kvGet(XOR_BITS_PREFIX + ALICE)).toBeNull()
+    xorBits.set(true)
     expect(noHud.on()).toBe(true)
+  })
+
+  it('the chunk switches are separate records too: turning outlines off leaves the walls on', () => {
+    chunkOutlines.set(false)
+    expect(chunkWalls.on()).toBe(true)
+    expect(kvGet(CHUNK_WALLS_PREFIX + ALICE)).toBeNull()
+    chunkWalls.set(false)
+    expect(chunkOutlines.on()).toBe(false)
+    chunkOutlines.set(true)
+    expect(chunkWalls.on()).toBe(false)
   })
 })

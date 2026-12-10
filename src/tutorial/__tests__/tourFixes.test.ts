@@ -32,12 +32,15 @@ vi.hoisted(() => {
     setItem: (k: string, v: string) => { m.set(k, String(v)) },
   }
 })
-vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publish: vi.fn(async () => ({ ok: true, accepted: [] })), publishMany: vi.fn(async () => ({ ok: true, accepted: [] })), query: vi.fn(async () => []) }))
+vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publish: vi.fn(async () => ({ ok: true, accepted: [] })), publishMany: vi.fn(async () => ({ ok: true, accepted: [] })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []), queryEach: vi.fn(async () => []) }))
+// The choices stand the player in MAIN (2026-12-08), and TERRAIN opening reads your follows off the general relays (store/terrainShare.ts loadFollows): none here.
+vi.mock('../../lib/contacts', async (orig) => ({ ...(await orig() as object), fetchContacts: vi.fn(async () => []), followsOf: vi.fn(async () => []) }))
 const menu = vi.hoisted(() => ({ calls: [] as boolean[] }))
 vi.mock('../../hooks/useMenuOpen', async (orig) => ({ ...(await orig() as object), setMenuOpen: (o: boolean) => { menu.calls.push(o) } }))
 
 import { ADVANCE_MS, useTutorial } from '../../store/useTutorial'
 import { usePanelLayout } from '../../store/usePanelLayout'
+import { useCyberspace } from '../../store/useCyberspace'
 import { useShards } from '../../store/useShards'
 import { useTutorialCam, setTutorialShot, type TutorialShot } from '../../store/useTutorialCam'
 import { useAgentInviteCopies } from '../../store/agentInvite'
@@ -45,10 +48,10 @@ import { markPulse } from '../../hud/TutorialCoach'
 import { chestShotDir, fitInBand } from '../../lib/hopFraming'
 import { REVEAL, revealed, type RevealId } from '../../newcomer/reveal'
 import { stepsThrough, NEWCOMER_DEFAULT, newcomerViewOf } from '../../newcomer/useNewcomer'
-import { AGENTS, BUILD_PLACE, COMMIT, FINISH, PAD_ARROWS, TUTORIAL_SCRIPT } from '../script'
+import { AGENTS, BUILD_PLACE, COMMIT, FINISH, FRIEND, OWNER_PUBKEY, PAD_ARROWS, TUTORIAL_SCRIPT } from '../script'
 import { TARGET, TARGET_SIDE, TARGET_ZONE, courseToWorld, onTarget, targetAt } from '../course'
 import { tutorialLayout } from '../layout'
-import { BUILD_STAGES, buildStage, type BuildFacts } from '../buildRoute'
+import { BUILD_STAGE_IDS, buildPointer, buildStage, type BuildFacts } from '../buildRoute'
 import { BOARD_PICK_FIRST_GLOW, TRIPS_GLOW } from '../earthRoute'
 import { FINER_KEY } from '../director'
 
@@ -93,7 +96,8 @@ describe('every control the tour points at is on screen and pulses (owner: "grav
     ...steps.filter((s) => s.scene?.highlight).map((s) => [s.id, s.scene!.highlight!] as [string, string]),
     ['to-course', PAD_ARROWS], ['to-course', COMMIT], ['to-course', FINER_KEY],
     ['earth-board', BOARD_PICK_FIRST_GLOW], ['earth-board', TRIPS_GLOW], ['earth-ride', TRIPS_GLOW],
-    ...Object.values(BUILD_STAGES).map((b) => ['build-place', b.glow] as [string, string]),
+    // A stage that glows nothing (the hotbar still being read; E with a mouse) points at nothing to check.
+    ...BUILD_STAGE_IDS.map((st) => buildPointer(st, 'Trampoline', 1, true).glow).filter((g): g is string => g !== null).map((g) => ['build-place', g] as [string, string]),
   ]
 
   it.each(pointed)('%s points at %s, which the newcomer view shows then', (id, highlight) => {
@@ -201,7 +205,7 @@ describe('the tour steps that wait on a press', () => {
     vi.useFakeTimers()
     menu.calls.length = 0
     useTutorial.setState({ script: TUTORIAL_SCRIPT, doneChoices: [] })
-    usePanelLayout.setState({ front: null, frontOnly: false })
+    usePanelLayout.setState({ front: null })
   })
   afterEach(() => {
     useTutorial.getState().pause()
@@ -230,16 +234,45 @@ describe('the tour steps that wait on a press', () => {
     expect(usePanelLayout.getState().front).toBe(null)
   })
 
-  it('Build something follows each press, shows ITEMS alone, and has FINISH only once something is placed', async () => {
+  it('See a friend opens the menu on TARGETS, pulses SPECTATE on arkinox\'s row, has FINISH only once he is watched, and shuts the menu then', async () => {
+    await import('../director')
+    expect(FRIEND.scene?.highlight).toContain(`[data-panel-id="targets"] .targets__row[data-pubkey="${OWNER_PUBKEY}"] .targets__spectate`)
+    useCyberspace.setState({ spectate: null })
+    useTutorial.getState().start({ at: 'choice' })
+    useTutorial.getState().choose('friend')
+    expect(id()).toBe('friend')
+    expect(menu.calls).toContain(true)
+    expect(usePanelLayout.getState().front).toBe('targets')
+    expect(useCyberspace.getState().targets[OWNER_PUBKEY]).toBeDefined()
+    expect(useTutorial.getState().done).toBe(false)
+    // Someone else watched is not him.
+    useCyberspace.setState({ spectate: { pubkey: 'f'.repeat(64) } as never })
+    expect(useTutorial.getState().done).toBe(false)
+    menu.calls.length = 0
+    useCyberspace.setState({ spectate: { pubkey: OWNER_PUBKEY } as never })
+    expect(useTutorial.getState().done).toBe(true)
+    expect(menu.calls).toEqual([false])
+    vi.advanceTimersByTime(ADVANCE_MS * 4)
+    expect(id()).toBe('friend')
+    useCyberspace.setState({ spectate: null })
+    useTutorial.getState().next()
+    expect(id()).toBe('choice')
+    expect(usePanelLayout.getState().front).toBe(null)
+  })
+
+  it('Build something stands in MAIN, points at a press, and has FINISH only once something is placed', async () => {
     await import('../buildRoute')
     expect(BUILD_PLACE.wait).toBe('placed')
     expect(BUILD_PLACE.stay).toBe(true)
+    expect(BUILD_PLACE.home).toBe('main')
+    expect(BUILD_PLACE.onMain).toBe(true)
+    expect(BUILD_PLACE.allows).toBeUndefined()
     useTutorial.getState().start({ at: 'choice' })
     useTutorial.getState().choose('build')
     expect(id()).toBe('build-place')
-    expect(usePanelLayout.getState()).toMatchObject({ front: 'items', frontOnly: true })
-    expect(useTutorial.getState().stepNote).toBe(BUILD_STAGES.menu.note)
-    expect(useTutorial.getState().stepHighlight).toBe(BUILD_STAGES.menu.glow)
+    // No ITEMS alone in the menu any more: the menu is not used.
+    expect(usePanelLayout.getState().front).toBeNull()
+    expect(useTutorial.getState().stepNote).not.toBeNull()
     expect(useTutorial.getState().done).toBe(false)
     // Placed: done, and it stays for FINISH.
     useShards.setState({ placedLast: { pending: null, spot: 'x', count: 1 } as never })
@@ -248,31 +281,41 @@ describe('the tour steps that wait on a press', () => {
     expect(id()).toBe('build-place')
     useTutorial.getState().next()
     expect(id()).toBe('choice')
-    expect(usePanelLayout.getState()).toMatchObject({ front: null, frontOnly: false })
   })
 
-  it('works out the next press from what the player has really done, in any order', () => {
-    const base: BuildFacts = { menuOpen: false, itemsOpen: null, shardActionsOpen: false, inWorkshop: false, building: false, armed: false, picking: false, lined: false }
+  it('works out the next press from what the player has really done, in any order (MAIN and VIEW only, from the hotbar)', () => {
+    const base: BuildFacts = { menuOpen: false, bagOpen: false, slot: 2, chosen: 2, main: true, view: false, lined: false }
     const walk: Array<[Partial<BuildFacts>, string]> = [
-      [{}, 'menu'],
-      [{ menuOpen: true }, 'loot'],
-      [{ menuOpen: true, itemsOpen: 'loot' }, 'actions'],
-      [{ menuOpen: true, itemsOpen: 'loot', shardActionsOpen: true }, 'move'],
-      [{ menuOpen: true, itemsOpen: 'loot', inWorkshop: true }, 'close'],
-      [{ menuOpen: true, inWorkshop: true }, 'close'],
-      [{ inWorkshop: true }, 'build'],
-      [{ inWorkshop: true, building: true }, 'object'],
-      [{ inWorkshop: true, building: true, picking: true }, 'pick'],
-      [{ inWorkshop: true, building: true, lined: true }, 'place'],
+      [{ slot: null }, 'ready'],
+      [{ chosen: 0 }, 'slot'],
+      [{}, 'place'],
+      [{ lined: true }, 'confirm'],
+      [{ main: false, view: true }, 'placehere'],
+      [{ main: false, view: true, lined: true }, 'confirm'],
+      [{ menuOpen: true }, 'menu'],
+      [{ bagOpen: true }, 'bag'],
+      [{ menuOpen: true, bagOpen: true }, 'menu'],
+      [{ main: false }, 'main'],
+      // The cards up win over a menu opened over them: their PLACE is still the next press.
+      [{ lined: true, menuOpen: true }, 'confirm'],
     ]
-    for (const [f, stage] of walk) expect(buildStage({ ...base, ...f })).toBe(stage)
-    // Off script: the menu shut before OTHER LOOT points back at the menu; KEY ITEMS opened by mistake points at its ✕.
-    expect(buildStage({ ...base, menuOpen: false })).toBe('menu')
-    expect(buildStage({ ...base, menuOpen: true, itemsOpen: 'keys' })).toBe('keys')
-    // The cursor off the avatar: the slot is COMMIT, so RECALL first, then the mode button.
-    expect(buildStage({ ...base, inWorkshop: true, armed: true })).toBe('recall')
-    // Straight into BUILD with a shard already in the workshop: OBJECT.
-    expect(buildStage({ ...base, building: true })).toBe('object')
+    for (const [f, stage] of walk) expect(buildStage({ ...base, ...f }), JSON.stringify(f)).toBe(stage)
+  })
+
+  it('every stage that glows glows a real button (a phone has no B key), none of them a mode button; the slot glow names its slot', () => {
+    for (const st of BUILD_STAGE_IDS) {
+      for (const touch of [true, false]) {
+        const p = buildPointer(st, 'Trampoline', 4, touch)
+        expect(p.glow ?? '', st).not.toMatch(/touchops__commit|touchops__onward|terraindock__btn--back|objpick|buildbar__/)
+        expect(p.note, st).not.toMatch(/Press B|mode button|\u2014/)
+      }
+    }
+    expect(buildPointer('slot', 'Trampoline', 4).glow).toBe('.terrain-hotbar [data-hotbar-slot="4"]')
+    expect(buildPointer('slot', 'Trampoline', 4).note).toMatch(/slot 5/)
+    expect(buildPointer('place', 'Trampoline', 4, true).glow).toBe('.terrain-act--place')
+    // With a mouse MAIN has no PLACE button: E, the shard's slot glowing.
+    expect(buildPointer('place', 'Trampoline', 4, false).glow).toBe('.terrain-hotbar [data-hotbar-slot="4"]')
+    expect(buildPointer('confirm', 'Trampoline', 4).glow).toBe('.deploybar__deploy:not(.deploybar__decline)')
   })
 })
 

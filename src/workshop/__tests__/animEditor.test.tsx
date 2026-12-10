@@ -147,6 +147,48 @@ describe('the MOTION panel', () => {
     await m.unmount()
   })
 
+  it('FOLLOW PATH\'s FACING: UPRIGHT is greyed until ALIGN TO PATH is on, and ALIGN off clears it', async () => {
+    const m = await mount(<AnimEditor />)
+    await m.press('FOLLOW PATH')
+    const PATH = ['path', 1, 60, 0, [600, 0, 0, 1], [0, 0, 0, 1]]
+    expect(m.buttons('UPRIGHT')[0].props.disabled).toBe(true)
+    expect(m.buttons('ALIGN TO PATH')[0].props['aria-pressed']).toBe(false)
+    await m.press('ALIGN TO PATH')
+    expect(anim()).toEqual([PATH, ['face', 'path']])
+    expect(m.buttons('ALIGN TO PATH')[0].props['aria-pressed']).toBe(true)
+    expect(m.buttons('UPRIGHT')[0].props.disabled).toBe(false)
+    await m.press('UPRIGHT')
+    expect(anim()).toEqual([PATH, ['face', 'upright']])
+    expect(m.buttons('UPRIGHT')[0].props['aria-pressed']).toBe(true)
+    await m.press('ALIGN TO PATH')
+    expect(anim()).toEqual([PATH])
+    expect(m.buttons('UPRIGHT')[0].props.disabled).toBe(true)
+    expect(m.buttons('UPRIGHT')[0].props['aria-pressed']).toBe(false)
+    // Nothing reads as skipped: the face entry is used, not ignored.
+    await m.press('ALIGN TO PATH')
+    expect(m.says('skipped')).toBe(false)
+    // Only a path has them.
+    await m.press('SPIN')
+    expect(m.buttons('ALIGN TO PATH')).toHaveLength(1)
+    // The facing takes one of the four: two more presets and the list is full.
+    await m.press('BOB')
+    expect(m.buttons('PENDULUM')[0].props.disabled).toBe(true)
+    expect(m.says('Up to 4 motions, and facing a path takes one')).toBe(true)
+    // ALIGN on a path stays pressable to turn it off; it never greys while on.
+    expect(m.buttons('ALIGN TO PATH')[0].props.disabled).toBe(false)
+    await m.unmount()
+  })
+
+  it('ALIGN TO PATH greys like the presets when the four entries are full, and wakes when one goes', async () => {
+    const m = await mount(<AnimEditor />)
+    for (const p of ['FOLLOW PATH', 'SPIN', 'BOB', 'PENDULUM']) await m.press(p)
+    expect(m.buttons('ALIGN TO PATH')[0].props.disabled).toBe(true)
+    expect(m.buttons('SPIN')[0].props.disabled).toBe(true)
+    await click(m, 'Remove PENDULUM')
+    expect(m.buttons('ALIGN TO PATH')[0].props.disabled).toBe(false)
+    await m.unmount()
+  })
+
   it('every press is one undoable edit, and removing the last motion removes the field', async () => {
     const m = await mount(<AnimEditor />)
     await m.press('SPIN')

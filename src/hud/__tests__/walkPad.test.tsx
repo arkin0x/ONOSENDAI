@@ -21,8 +21,7 @@
  */
 
 import { DOUBLE_PRESS_MS, pressDown, resetDownPresses } from '../../store/downGravity'
-import { setModeOn, updateModes } from '../../store/modeOrder'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToString } from 'react-dom/server'
 import { readFileSync } from 'node:fs'
@@ -83,15 +82,16 @@ import { useBuilder } from '../../store/useBuilder'
 import { useScan } from '../../store/useScan'
 import { useWalk } from '../../store/useWalk'
 import { useShards } from '../../store/useShards'
-import { useViewFly } from '../../lib/viewFly'
 import { walkKeyDown, walkKeysReleased } from '../../hooks/useKeyboard'
 import { setFingerInput } from '../../hooks/useFingerInput'
-import { currentPadMode } from '../../store/padMode'
 import { viewEarth } from '../HyperspacePanel'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { spectate, stopSpectating } from '../../lib/spectator'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { useTutorialSwitch } from '../../tutorial/gate'
+import { useNewcomer } from '../../newcomer/useNewcomer'
+import { useViewFly } from '../../lib/viewFly'
+import { currentPadMode, recall } from '../../store/padMode'
 
 const S = () => useCyberspace.getState()
 
@@ -418,7 +418,8 @@ describe('JUMP and DOWN on the right (arkinox, 2026-11-10; owner, 2026-11-14, 20
     // The right cluster: the controls' edge and width, lifted over the commit block.
     expect(rule('.walkside')).toContain('right: var(--controls-right);')
     expect(rule('.walkside')).not.toContain('left:')
-    expect(rule('.walkside')).toContain('bottom: calc(var(--walkside-bottom) + var(--walkside-lift));')
+    // --air-raise: MAIN lifts them clear of the ghost block's distance where it must, 0 elsewhere (airStripLayout.test.ts).
+    expect(rule('.walkside')).toContain('bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px));')
     expect(rule('.walkside')).toContain('width: var(--walkside-width);')
     expect(css).toContain('--walkside-bottom: 92px;')
     expect(rule('.touchpad')).toContain('bottom: 92px;')
@@ -453,14 +454,16 @@ describe('JUMP and DOWN on the right (arkinox, 2026-11-10; owner, 2026-11-14, 20
     // height kept, so JUMP and DOWN never moved.
     expect(css).not.toContain('.touchpad__key--gravity')
     // With a mouse in TERRAIN the hotbar's chip is the one gravity control: DOWN's GRAVITY face gives way, its place kept.
-    expect(css).toContain('@media (hover: hover) and (pointer: fine) {\n  .app:has(.touchpad--terrain) .walkside .touchpad__key--down.is-gravity { visibility: hidden; pointer-events: none; }')
+    // A desktop with a touch screen as well (MAIN's dock .terraindock--touch) keeps the face, as any touch screen, and draws no chip.
+    expect(css).toContain('@media (hover: hover) and (pointer: fine) {\n  .app:has(.touchpad--terrain):not(:has(.terrainview .terraindock--touch)) .walkside .touchpad__key--down.is-gravity { visibility: hidden; pointer-events: none; }')
+    expect(css).toContain('  .app:has(.terrainview .terraindock--touch) .terrain-gravity { display: none; }')
     expect(css).toContain('--walkside-h: calc(var(--gravity-h) + var(--arc-gap) + var(--jump-rise) + var(--jump-size));')
     // SPACE and C printed with a mouse only.
     expect(css).toContain('@media (hover: hover) and (pointer: fine) {\n  .walkside .touchpad__key--jump .touchpad__keyhint,')
     // The LOOK ball a gap above the cluster; beside it on a short screen.
     expect(rule('.orbsquare.walklook')).toContain('right: var(--controls-right);')
-    expect(rule('.orbsquare.walklook')).toContain('bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--walkside-h) + var(--routeov-gap));')
-    expect(css).toContain('@media (max-height: 520px) {\n  .orbsquare.walklook {\n    right: calc(var(--controls-right) + var(--walkside-width) + var(--routeov-gap));\n    bottom: max(calc(50% + 18px), calc(var(--walkside-bottom) + var(--walkside-lift)));')
+    expect(rule('.orbsquare.walklook')).toContain('bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px) + var(--walkside-h) + var(--routeov-gap));')
+    expect(css).toContain('@media (max-height: 520px) {\n  .orbsquare.walklook {\n    right: calc(var(--controls-right) + var(--walkside-width) + var(--routeov-gap));\n    bottom: max(calc(50% + 18px), calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px)));')
     expect(css).not.toContain('.app:has(.hosaka-pulse) .walklook')
     expect(css).toContain('.app:has(.touchpad--mode-walk) .chatdock {\n    left: calc(var(--walkpad-left) + var(--controls-width) + var(--routeov-gap) + var(--hud-mid));')
     // Reduced motion: nothing of the stick fades.
@@ -481,229 +484,25 @@ describe('HOP and VIEW keep their pad', () => {
     expect(cells()).toEqual(expect.arrayContaining(['region', 'earth', 'cube', 'away', 'up', 'toward', 'left', 'right']))
     expect(cells()).not.toContain('pin')
     expect(keys().some((b) => (b.props.className ?? '').includes('is-standdown'))).toBe(false)
-    expect(find('is-view').props.children).toBe('VIEW')
+    // The cursor on EARTH, off your avatar: RECALL stands in VIEW's slot (owner, 2026-12-07, item 20).
+    expect(find('touchops__recall')).toBeDefined()
     // BUILD from the view keeps it, but region mode is VIEW's: no Region key there.
     useBuilder.getState().enter('build')
     expect(cells()).not.toContain('region')
     useBuilder.getState().exit()
+    // Home again, MAIN's VIEW button, lit: the eye, the word and the boxed V (terrain/TerrainDock.tsx DockView).
+    recall()
+    expect(renderToString(createElement('b', null, find('is-view').props.children))).toMatch(/<svg[^]*>VIEW<\/span><kbd class="terrain-key terrain-key--desktop">V<\/kbd>/)
     S().clearFocus()
   })
 })
 
-describe('the commit slot on screen', () => {
-  it('VIEW goes to BUILD, BUILD is lit white and goes to SCAN, lit purple, then HOP, and BUILD has RECALL off your avatar', () => {
-    S().viewHere()
-    press(find('is-view'))
-    expect(currentPadMode()).toBe('build')
-
-    expect(find('touchpad').props.className).toContain('touchpad--mode-build')
-    expect(find('touchops').props.className).toContain('touchops--mode-build')
-    const build = find('is-build')
-    expect(build.props.className).toContain('is-on')
-    expect(build.props.children).toBe('BUILD')
-    S().moveCursor({ axis: 'x', dir: 1 })
-    expect(find('touchops__cancel').props.children).toBe('RECALL')
-    press(build)
-    expect(currentPadMode()).toBe('scan')
-    expect(find('touchpad').props.className).toContain('touchpad--mode-scan')
-    expect(find('touchops').props.className).toContain('touchops--mode-scan')
-    const scan = find('is-scan')
-    expect(scan.props.className).toContain('is-on')
-    expect(scan.props.children).toBe('SCAN')
-    // SCAN is not VIEW: no Region key.
-    expect(cells()).not.toContain('region')
-    press(scan)
-    expect(currentPadMode()).toBe('hop')
-  })
-
-  it('HOP is lit at rest, COMMIT takes its place with a move lined up, and HOP comes back lit', () => {
-    const hop = find('is-hop')
-    expect(hop.props.className).toContain('is-on')
-    expect((hop.props as { 'aria-pressed'?: boolean })['aria-pressed']).toBe(true)
-    S().moveCursor({ axis: 'x', dir: 1 })
-    expect(drawn().some((b) => b.props.className?.split(' ').includes('is-hop'))).toBe(false)
-    // The next action's own name: COMMIT, or a step of the way.
-    expect(find('touchops__commit').props.disabled).toBe(false)
-    S().cancel()
-    expect(find('is-hop').props.className).toContain('is-on')
-  })
-
-  it('RECALL in BUILD brings the build cursor home and stays in BUILD; BUILD and WALK wait while a deploy is lined up, RECALL does not', () => {
-    const home = { ...S().position }
-    useBuilder.getState().enter('build')
-    S().moveCursor({ axis: 'x', dir: 1 })
-    useShards.setState({ pending: { type: 'message', text: 'hi' } })
-    expect(find('is-build').props.disabled).toBe(true)
-    press(find('is-build'))
-    expect(useBuilder.getState().active).toBe(true)
-    // RECALL never leaves BUILD now, so a lined-up deploy does not hold it.
-    expect(find('touchops__cancel').props.disabled).toBeFalsy()
-    press(find('touchops__cancel'))
-    expect(useBuilder.getState().active).toBe(true)
-    expect(S().cursor).toEqual(home)
-    expect(useShards.getState().pending).not.toBeNull()
-    // On your avatar the slot is WALK, held by the deploy: no walk, the deploy kept.
-    const walk = find('touchops__walk')
-    expect(walk.props.disabled).toBe(true)
-    expect(walk.props.title).toBe('Place or cancel what is lined up first')
-    press(walk)
-    expect(S().walking).toBe(false)
-    expect(currentPadMode()).toBe('build')
-    expect(useShards.getState().pending).not.toBeNull()
-    useShards.getState().cancelDeploy()
-    useBuilder.getState().enter('build')
-    expect(find('touchops__walk').props.disabled).toBe(false)
-  })
-})
 
 /** WALK, a toggle in RECALL's slot (arkinox, 2026-11-12; store/padMode.ts). */
 describe('the WALK toggle', () => {
-  const cls = (b: Btn): string[] => (b.props.className ?? '').split(' ')
-  const has = (c: string): boolean => drawn().some((b) => cls(b).includes(c))
-  const pressed = (b: Btn): boolean | undefined => (b.props as { 'aria-pressed'?: boolean })['aria-pressed']
-
-  it('is there in HOP at rest, dim and with no icon, beside HOP lit, and enters WALK', () => {
-    const walk = find('touchops__walk')
-    expect(cls(walk)).toEqual(expect.arrayContaining(['touchops__cancel', 'is-dim']))
-    expect(cls(walk)).not.toContain('is-on')
-    expect(walk.props.children).toBe('WALK')
-    expect(pressed(walk)).toBe(false)
-    expect(walk.props.title).toBe('Walk: first person, every press a step')
-    expect((walk.props as { 'aria-label'?: string })['aria-label']).toBe('Walk: first person, every press a step')
-    expect(cls(find('is-hop'))).toContain('is-on')
-    press(walk)
-    expect(currentPadMode()).toBe('walk')
-  })
-
-  it('in WALK is lit beside HOP dim, keyed the same so both ease; either goes back to HOP lit', () => {
-    const before = { walk: find('touchops__walk').key, hop: find('is-hop').key }
-    press(find('touchops__walk'))
-    const walk = find('touchops__walk')
-    expect(cls(walk)).toContain('is-on')
-    expect(cls(walk)).not.toContain('is-dim')
-    expect(pressed(walk)).toBe(true)
-    const hop = find('is-hop')
-    expect(cls(hop)).not.toContain('is-on')
-    expect(pressed(hop)).toBe(false)
-    expect(hop.props.title).toBe('Leave WALK and go back to HOP')
-    // The same elements, dim to lit and lit to dim: the 400 ms ease runs on them.
-    expect(walk.key).toBe(before.walk)
-    expect(hop.key).toBe(before.hop)
-    expect(has('is-walk')).toBe(false)
-
-    press(hop)
-    expect(currentPadMode()).toBe('hop')
-    expect(cls(find('is-hop'))).toContain('is-on')
-    expect(cls(find('touchops__walk'))).toContain('is-dim')
-
-    press(find('touchops__walk'))
-    press(find('touchops__walk'))
-    expect(currentPadMode()).toBe('hop')
-  })
-
-  it('is RECALL in HOP with the cursor off your avatar, a move planned, or a job running', () => {
-    S().moveCursor({ axis: 'x', dir: 1 })
-    expect(has('touchops__walk')).toBe(false)
-    expect(find('touchops__cancel').props.children).toBe('RECALL')
-    S().cancel()
-    expect(find('touchops__walk')).toBeTruthy()
-    useCyberspace.setState({ plan: { status: 'paused' } as never })
-    expect(has('touchops__walk')).toBe(false)
-    useCyberspace.setState({ plan: null })
-    // A proof computing or a cloud job: STOP or RECALL, never WALK.
-    useCyberspace.setState({ proof: { ...S().proof, status: 'computing' } })
-    expect(find('touchops__cancel').props.children).toBe('STOP')
-    useCyberspace.setState({ proof: { ...S().proof, status: 'idle' }, cloud: { ...S().cloud, status: 'error' } })
-    expect(find('touchops__cancel').props.children).toBe('RECALL')
-    useCyberspace.setState({ cloud: { ...S().cloud, status: 'idle' } })
-    expect(find('touchops__walk')).toBeTruthy()
-  })
-
-  it('in VIEW is WALK on your avatar and RECALL off it; RECALL comes home and stays in VIEW', () => {
-    const home = { ...S().position }
-    S().viewHere()
-    expect(cls(find('is-view'))).toContain('is-on')
-    expect(cls(find('touchops__walk'))).toContain('is-dim')
-    S().moveCursor({ axis: 'x', dir: 1 })
-    S().moveCursor({ axis: 'y', dir: 1 })
-    expect(has('touchops__walk')).toBe(false)
-    const recall = find('touchops__cancel')
-    expect(recall.props.children).toBe('RECALL')
-    expect(recall.props.title).toBe('Recall the cursor and the view to your avatar, still in VIEW (X)')
-    press(recall)
-    expect(currentPadMode()).toBe('view')
-    expect(S().viewing()).toBe(true)
-    expect(S().cursor).toEqual(home)
-    expect(S().focus?.position).toEqual(home)
-    expect(cls(find('touchops__walk'))).toContain('is-dim')
-  })
-
-  it('in VIEW is RECALL while a fly is under way or not yet landed, the cursor still home (review of #683)', () => {
-    S().viewHere()
-    expect(has('touchops__walk')).toBe(true)
-    useViewFly.setState({ flown: true })
-    expect(has('touchops__walk')).toBe(false)
-    expect(find('touchops__cancel').props.children).toBe('RECALL')
-    useViewFly.setState({ flown: false, pad: 1 })
-    expect(has('touchops__walk')).toBe(false)
-    useViewFly.setState({ pad: 0 })
-    expect(has('touchops__walk')).toBe(true)
-  })
-
-  it('entered from VIEW keeps VIEW, dim, and goes back to VIEW at your avatar', () => {
-    const home = { ...S().position }
-    S().viewHere()
-    press(find('touchops__walk'))
-    expect(currentPadMode()).toBe('walk')
-    expect(S().atHead()).toBe(true)
-    const view = find('is-view')
-    expect(cls(view)).not.toContain('is-on')
-    expect(view.props.title).toBe('Leave WALK and go back to VIEW')
-    expect(has('is-hop')).toBe(false)
-    press(view)
-    expect(currentPadMode()).toBe('view')
-    expect(S().cursor).toEqual(home)
-    // And by the lit WALK.
-    press(find('touchops__walk'))
-    press(find('touchops__walk'))
-    expect(currentPadMode()).toBe('view')
-  })
-
-  it('entered from BUILD keeps BUILD, dim, and goes back to BUILD at your avatar', () => {
-    const home = { ...S().position }
-    useBuilder.getState().enter('build')
-    expect(cls(find('touchops__walk'))).toContain('is-dim')
-    press(find('touchops__walk'))
-    expect(currentPadMode()).toBe('walk')
-    expect(useBuilder.getState().active).toBe(false)
-    const build = find('is-build')
-    expect(cls(build)).not.toContain('is-on')
-    expect(build.props.children).toBe('BUILD')
-    expect(build.props.title).toBe('Leave WALK and go back to BUILD')
-    press(find('touchops__walk'))
-    expect(currentPadMode()).toBe('build')
-    expect(S().cursor).toEqual(home)
-    expect(cls(find('is-build'))).toContain('is-on')
-  })
-
-  // Must not regress (owner, 2026-11-11): steps ahead of their proofs make the slot STOP, which drops them back to the last proved step, still walking.
-  it('in WALK with steps not yet proved, the slot is STOP and drops them back to the last proved step', () => {
-    const start = { ...S().position }
-    useWalk.getState().enter()
-    useWalk.getState().press('up')
-    useWalk.getState().press('right')
-    expect(find('touchops__cancel').props.children).toBe('STOP')
-    expect(has('touchops__walk')).toBe(false)
-    press(find('touchops__cancel'))
-    expect(S().walking).toBe(true)
-    expect(useWalk.getState().queue).toEqual([])
-    expect(useWalk.getState().open).toBeNull()
-    expect(S().proof.status).not.toBe('computing')
-    expect(S().position).toEqual(start)
-    expect(S().cursor).toEqual(start)
-    // All proved: the lit WALK is back in STOP's place.
-    expect(cls(find('touchops__walk'))).toContain('is-on')
-  })
+  // Its presses (in and out of WALK beside HOP, RECALL in its place, STOP with steps ahead of their proofs) were tests here
+  // until only MAIN and VIEW stood (owner, 2026-12-03): WALK is MAIN's walking, and MAIN's STOP is the bottom row's
+  // (terrain/TerrainDock.tsx; terrain/__tests__/terrainDock.test.ts).
 
   it('the stylesheet eases WALK and the mode button over 400 ms (not under reduced motion), and dims WALK in RECALL-in-WALK colors', () => {
     const css = readFileSync(resolve(__dirname, '../../styles.css'), 'utf8')
@@ -721,31 +520,95 @@ describe('the WALK toggle', () => {
 })
 
 describe('the pad with the chain status strip up (it is a notice under the status row since 2026-12-03)', () => {
-  it('never lifts the pad and never grows the commit block: the strip is not on the pad any more', () => {
-    updateModes((m) => setModeOn(m, 'terrain', false))
-    useCyberspace.setState({ held: true })
-    for (const mode of ['hop', 'view', 'build', 'scan', 'hop'] as const) {
-      expect(currentPadMode()).toBe(mode)
-      expect(find('touchpad').props.className ?? '').not.toContain('is-lifted')
-      expect(find('touchops').props.className).not.toContain('touchops--status')
-      expect(drawn().some((b) => String(b.props.className ?? '').includes('chainstatus'))).toBe(false)
-      press(find('touchops__commit'))
-    }
-    useCyberspace.setState({ held: false, chainConflict: null, canonicalLate: 0, live: false })
-    updateModes((m) => setModeOn(m, 'terrain', true))
-  })
 
   it('draws no commit block in BUILD while spectating, and so lifts nothing', async () => {
-    useCyberspace.setState({ held: true })
-    useBuilder.getState().enter('build')
-    await spectate(getPublicKey(generateSecretKey()))
-    expect(useBuilder.getState().active).toBe(true)
-    expect(drawn().some((b) => b.props.className?.split(' ').includes('touchops'))).toBe(false)
-    expect(find('touchpad').props.className ?? '').not.toContain('is-lifted')
-    useCyberspace.setState({ held: false })
+    // BUILD as a mode is the teaching list's (the newcomer view, the tour): past the tour a session is VIEW's PLACE HERE.
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    try {
+      useCyberspace.setState({ held: true })
+      useBuilder.getState().enter('build')
+      await spectate(getPublicKey(generateSecretKey()))
+      expect(useBuilder.getState().active).toBe(true)
+      expect(drawn().some((b) => b.props.className?.split(' ').includes('touchops'))).toBe(false)
+      expect(find('touchpad').props.className ?? '').not.toContain('is-lifted')
+    } finally {
+      useCyberspace.setState({ held: false })
+      useNewcomer.setState({ record: { seen: [] } })
+    }
   })
 
   it('has no LOCAL / LIVE switch: it is in the chain chip (hud/LiveSwitch.tsx)', () => {
     expect(drawn().some((b) => String(b.props.className ?? '').includes('touchmode'))).toBe(false)
+  })
+})
+
+/**
+ * The teaching list (the newcomer view, the tour, /demo, TV) keeps the commit slot's old ways: rewritten from the
+ * tests the default pad had before MAIN and VIEW (review of #1093), with the newcomer view on so the list applies.
+ */
+describe('the teaching list keeps the commit slot\'s ways', () => {
+  const cls = (b: Btn): string[] => (b.props.className ?? '').split(' ')
+  const has = (c: string): boolean => drawn().some((b) => cls(b).includes(c))
+  // The slot's words without its key hint (X): the first text it draws.
+  const words = (b: Btn): string => {
+    const first = (n: unknown): string => typeof n === 'string' ? n : Array.isArray(n) ? first(n[0]) : n && typeof n === 'object' && 'props' in n ? first((n as { props: { children?: unknown } }).props.children) : ''
+    return first(b.props.children)
+  }
+  beforeEach(() => { useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }) })
+  afterEach(() => { useNewcomer.setState({ record: { seen: [] } }); useViewFly.setState({ flown: false, pad: 0 }) })
+
+  it('in VIEW, RECALL stands in WALK\'s place while a fly is under way or not yet landed, the cursor still home (review of #683)', () => {
+    S().viewHere()
+    expect(has('touchops__walk')).toBe(true)
+    useViewFly.setState({ flown: true })
+    expect(has('touchops__walk')).toBe(false)
+    // The newcomer's plain words name RECALL BACK TO ME.
+    expect(words(find('touchops__cancel'))).toBe('BACK TO ME')
+    useViewFly.setState({ flown: false, pad: 1 })
+    expect(has('touchops__walk')).toBe(false)
+    useViewFly.setState({ pad: 0 })
+    expect(has('touchops__walk')).toBe(true)
+  })
+
+  it('in WALK with steps not yet proved, the slot is STOP and drops them back to the last proved step (owner, 2026-11-11)', () => {
+    const start = { ...S().position }
+    useWalk.getState().enter()
+    useWalk.getState().press('up')
+    useWalk.getState().press('right')
+    expect(words(find('touchops__cancel'))).toBe('STOP')
+    expect(has('touchops__walk')).toBe(false)
+    press(find('touchops__cancel'))
+    expect(S().walking).toBe(true)
+    expect(useWalk.getState().queue).toEqual([])
+    expect(useWalk.getState().open).toBeNull()
+    expect(S().proof.status).not.toBe('computing')
+    expect(S().position).toEqual(start)
+    expect(S().cursor).toEqual(start)
+    expect(cls(find('touchops__walk'))).toContain('is-on')
+  })
+
+  it('RECALL in BUILD brings the build cursor home and stays in BUILD; BUILD and WALK wait while a deploy is lined up, RECALL does not', () => {
+    const home = { ...S().position }
+    useBuilder.getState().enter('build')
+    S().moveCursor({ axis: 'x', dir: 1 })
+    useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
+    expect(find('is-build').props.disabled).toBe(true)
+    press(find('is-build'))
+    expect(useBuilder.getState().active).toBe(true)
+    expect(find('touchops__cancel').props.disabled).toBeFalsy()
+    press(find('touchops__cancel'))
+    expect(useBuilder.getState().active).toBe(true)
+    expect(S().cursor).toEqual(home)
+    expect(useShards.getState().pending).not.toBeNull()
+    const walk = find('touchops__walk')
+    expect(walk.props.disabled).toBe(true)
+    expect(walk.props.title).toBe('Place or cancel what is lined up first')
+    press(walk)
+    expect(S().walking).toBe(false)
+    expect(currentPadMode()).toBe('build')
+    expect(useShards.getState().pending).not.toBeNull()
+    useShards.getState().cancelDeploy()
+    useBuilder.getState().enter('build')
+    expect(find('touchops__walk').props.disabled).toBe(false)
   })
 })

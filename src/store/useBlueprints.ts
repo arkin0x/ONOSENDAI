@@ -17,24 +17,36 @@
  *   (owner, 2026-11-27: "you choose which shards you take"): a toy waits in
  *   its orbit until it is taken, put away, or left behind, and stays in
  *   BUILT on this device until taken.
+ *
+ * A card is never deleted except from ARCHIVED, behind a confirmation
+ * (owner, 2026-12-03: "a proper way to delete a blueprint out of the
+ * archive"; hud/blueprint/BlueprintsModal.tsx BlueprintDelete). `remove`
+ * takes it out of this identity's lists on this device and leaves a
+ * tombstone in its row (blueprintDb.ts CardTombstone), so it stays gone after
+ * a reload; `restore` is the UNDO line's way back, exactly as it was. Nothing
+ * is published or retracted, nothing in the world moves, and the game's own
+ * cards are never deleted (they would only come back from the inventory).
  */
 
 import { create } from 'zustand'
 import { useCyberspace } from './useCyberspace'
 import {
-  deleteToys, openBlueprintDb, readCards, readRecords, readToys, writeCards, writeRecords, writeToys,
-  type BlueprintCard, type RecordRow, type ToyRow,
+  deleteToys, openBlueprintDb, readCards, readRecords, readTombstones, readToys, writeCards, writeRecords, writeTombstones, writeToys,
+  type BlueprintCard, type CardTombstone, type RecordRow, type ToyRow,
 } from '../lib/blueprint/blueprintDb'
 import { readRecord, recordLookup } from '../lib/blueprint/format'
 import { needsVerify, verifyCard } from '../lib/blueprint/knownBuilds'
 import type { NostrEvent } from '../lib/events'
 import { noteMining } from './miningStats'
+import { setCardHeld } from '../lib/inventory'
 
 interface BlueprintsState {
   owner: string
   /** The identity whose cards have been read from this device (load finished), or ''. */
   loadedFor: string
   cards: BlueprintCard[]
+  /** This identity's deleted cards, by row key: when each was deleted (blueprintDb.ts CardTombstone). */
+  gone: ReadonlyMap<string, CardTombstone>
   /** Prizes waiting to be taken (BUILT). */
   toys: ToyRow[]
   /** Toys put away from the scene this session (still in BUILT). */
@@ -59,8 +71,60 @@ interface BlueprintsState {
   /** One more build of a held blueprint. */
   noteBuilt: (lookup: string) => void
   archive: (rowKey: string, archived: boolean) => void
+  /** Whether a card you made went to the relays when it was sealed (BlueprintTool after publishRecord). */
+  markPublished: (rowKey: string, published: boolean) => void
+  /**
+   * DELETE from ARCHIVED: the card leaves this identity's lists on this
+   * device, a tombstone kept in its row, and a hotbar slot pointing at it
+   * empties. Refused (a sentence why) unless it is this identity's, archived,
+   * and not the game's own. What went, for UNDO.
+   */
+  remove: (rowKey: string) => Removed | { refused: string }
+  /** UNDO of a delete: the card back exactly as it was, and its hotbar slot if that is still empty. False once anything else holds its place. */
+  restore: (removed: Removed) => boolean
   /** A game card's record drawn again (a newer look of its prize): everything else about the card stays, archived or not. */
   redrawGame: (rowKey: string, record: NostrEvent) => void
+}
+
+/** A card deleted, as UNDO needs it: the card exactly as it was, and the hotbar slot it was in (-1 for none). */
+export interface Removed { card: BlueprintCard; slot: number }
+
+/** DELETE on a card no longer archived: refused, never done. */
+export const NOT_ARCHIVED = 'Archive it first. Only an archived blueprint can be deleted.'
+/** DELETE on the game's own card: everyone has it, and the inventory would only give it back. */
+export const GAME_NOT_DELETED = "Everyone has this one, so it can't be deleted. It would only come back."
+/** DELETE on a card this identity does not hold (gone already, or another identity's). */
+export const NOT_HELD = 'That blueprint is no longer held.'
+
+/**
+ * The hotbar's side of a delete (store/useTerrain.ts sets it: TERRAIN already
+ * reads this store, so this store never imports TERRAIN). Slots are per device
+ * and per identity; a slot only points at a card, so emptying it loses nothing.
+ */
+export interface CardSlots {
+  forget: (rowKey: string, owner: string) => number
+  /** UNDO: any emptying still waiting is called off, and the card goes back in slot `at` (-1: none) if that is still empty. */
+  putBack: (rowKey: string, name: string, at: number, owner: string) => boolean
+}
+let slots: CardSlots = { forget: () => -1, putBack: () => false }
+export function setCardSlots(s: CardSlots): void { slots = s }
+
+/**
+ * Whether `card` stands deleted under `gone`: a tombstone from when it was
+ * held or later. Finding it again clears the tombstone (addFound), so a card
+ * found after its delete comes back.
+ */
+function deletedBy(gone: ReadonlyMap<string, CardTombstone>, card: Pick<BlueprintCard, 'rowKey' | 'at'>): boolean {
+  const t = gone.get(card.rowKey)
+  return !!t && t.deleted >= card.at
+}
+
+/** `gone` without `rowKey`, or `gone` itself when it has none. */
+function without(gone: ReadonlyMap<string, CardTombstone>, rowKey: string): ReadonlyMap<string, CardTombstone> {
+  if (!gone.has(rowKey)) return gone
+  const next = new Map(gone)
+  next.delete(rowKey)
+  return next
 }
 
 let db: Promise<IDBDatabase | null> | null = null
@@ -84,6 +148,7 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
   owner: '',
   loadedFor: '',
   cards: [],
+  gone: new Map(),
   toys: [],
   fresh: new Set(),
 
@@ -93,16 +158,22 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
       useCyberspace.subscribe((s, prev) => { if (s.identity.pubkey !== prev.identity.pubkey) void get().load(s.identity.pubkey) })
     }
     const who = owner ?? useCyberspace.getState().identity.pubkey
-    if (who !== get().owner) set({ owner: who, loadedFor: '', cards: [], toys: [], fresh: new Set() })
+    if (who !== get().owner) set({ owner: who, loadedFor: '', cards: [], gone: new Map(), toys: [], fresh: new Set() })
     const d = await database()
     if (!d || get().owner !== who) return
-    const [cards, toys] = await Promise.all([readCards(d, who).catch(() => []), readToys(d, who).catch(() => [])])
+    const [cards, tombs, toys] = await Promise.all([
+      readCards(d, who).catch(() => []), readTombstones(d, who).catch(() => [] as CardTombstone[]), readToys(d, who).catch(() => []),
+    ])
     if (get().owner !== who) return
+    // This identity's deletes: what was read, and what was deleted or put back while it was read (memory wins).
+    const gone = new Map(tombs.map((t) => [t.rowKey, t]))
+    for (const [k, t] of get().gone) gone.set(k, t)
     const byKey = new Map(cards.map((c) => [c.rowKey, c]))
-    for (const c of get().cards) byKey.set(c.rowKey, c)
+    for (const c of get().cards) { byKey.set(c.rowKey, c); if (!get().gone.has(c.rowKey)) gone.delete(c.rowKey) }
+    for (const [k, c] of byKey) if (deletedBy(gone, c)) byKey.delete(k)
     const toyKeys = new Map(toys.map((t) => [t.rowKey, t]))
     for (const t of get().toys) toyKeys.set(t.rowKey, t)
-    set({ cards: [...byKey.values()].sort((a, b) => b.at - a.at), toys: [...toyKeys.values()], loadedFor: who })
+    set({ cards: [...byKey.values()].sort((a, b) => b.at - a.at), gone, toys: [...toyKeys.values()], loadedFor: who })
     // Held cards from before the check, checked in the background, one at a time (knownBuilds.ts verifyCard).
     scheduleVerify()
   },
@@ -110,7 +181,7 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
   addGame: (c) => {
     const owner = get().owner || useCyberspace.getState().identity.pubkey
     const card: BlueprintCard = { prizeKind: 'tool', ...c, rowKey: `${owner}/${c.record.id}`, owner, source: 'game', at: now() }
-    set({ owner, cards: [card, ...get().cards.filter((x) => x.rowKey !== card.rowKey)], fresh: new Set([...get().fresh, card.rowKey]) })
+    set({ owner, cards: [card, ...get().cards.filter((x) => x.rowKey !== card.rowKey)], gone: without(get().gone, card.rowKey), fresh: new Set([...get().fresh, card.rowKey]) })
     void persist((d) => writeCards(d, [card]))
     return card
   },
@@ -118,7 +189,7 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
   addMade: (c) => {
     const owner = get().owner || useCyberspace.getState().identity.pubkey
     const card: BlueprintCard = { ...c, rowKey: `${owner}/${c.record.id}`, owner, source: 'made', at: now() }
-    set({ owner, cards: [card, ...get().cards.filter((x) => x.rowKey !== card.rowKey)], fresh: new Set([...get().fresh, card.rowKey]) })
+    set({ owner, cards: [card, ...get().cards.filter((x) => x.rowKey !== card.rowKey)], gone: without(get().gone, card.rowKey), fresh: new Set([...get().fresh, card.rowKey]) })
     get().remember([card.record])
     void persist((d) => writeCards(d, [card]))
     noteMining({ type: 'blueprint', what: 'made' }, owner)
@@ -132,10 +203,12 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     const rowKey = `${owner}/${record.id}`
     if (get().cards.some((c) => c.rowKey === rowKey)) return null
     const card: BlueprintCard = { rowKey, owner, lookup, record, source: 'found', at: now(), ...(leftBy && leftBy !== record.pubkey ? { leftBy } : {}) }
-    set({ owner, cards: [card, ...get().cards], fresh: new Set([...get().fresh, rowKey]) })
+    // Found again after it was deleted: it comes back (its row replaces the tombstone), but MINING counted it once already.
+    const again = owner === get().owner && get().gone.has(rowKey)
+    set({ owner, cards: [card, ...get().cards], gone: without(get().gone, rowKey), fresh: new Set([...get().fresh, rowKey]) })
     get().remember([record])
     void persist((d) => writeCards(d, [card]))
-    noteMining({ type: 'blueprint', what: 'found' }, owner)
+    if (!again) noteMining({ type: 'blueprint', what: 'found' }, owner)
     scheduleVerify()
     return card
   },
@@ -143,9 +216,11 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
   recordsFor: async (lookup) => {
     const out = new Map<string, NostrEvent>()
     for (const c of get().cards) if (c.lookup === lookup && !c.archived) out.set(c.record.id, c.record)
-    for (const r of seenMemory.values()) if (recordLookup(r) === lookup) out.set(r.id, r)
+    // A card this identity deleted is not found through this device's own copies (a smash still asks the relays, as anyone's would).
+    const deleted = new Set([...get().gone.values()].map((t) => t.id))
+    for (const r of seenMemory.values()) if (recordLookup(r) === lookup && !deleted.has(r.id)) out.set(r.id, r)
     const d = await database()
-    if (d) for (const r of await readRecords(d, lookup).catch(() => [] as RecordRow[])) out.set(r.record.id, r.record)
+    if (d) for (const r of await readRecords(d, lookup).catch(() => [] as RecordRow[])) if (!deleted.has(r.record.id)) out.set(r.record.id, r.record)
     return [...out.values()]
   },
 
@@ -213,7 +288,52 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     set({ cards })
     void persist((d) => writeCards(d, changed))
   },
+
+  markPublished: (rowKey, published) => {
+    const changed: BlueprintCard[] = []
+    const cards = get().cards.map((c) => {
+      if (c.rowKey !== rowKey || c.source !== 'made') return c
+      const n = { ...c, published }
+      changed.push(n)
+      return n
+    })
+    if (changed.length) { set({ cards }); void persist((d) => writeCards(d, changed)) }
+  },
+
+  remove: (rowKey) => {
+    const owner = get().owner
+    const card = get().cards.find((c) => c.rowKey === rowKey)
+    // Checked here as well as by the button: a card unarchived meanwhile, or another identity's, is refused, never deleted.
+    if (!card || !owner || card.owner !== owner) return { refused: NOT_HELD }
+    if (card.source === 'game') return { refused: GAME_NOT_DELETED }
+    if (!card.archived) return { refused: NOT_ARCHIVED }
+    const tomb: CardTombstone = { rowKey, owner, id: card.record.id, deleted: now() }
+    const gone = new Map(get().gone)
+    gone.set(rowKey, tomb)
+    const fresh = new Set(get().fresh)
+    fresh.delete(rowKey)
+    set({ cards: get().cards.filter((c) => c.rowKey !== rowKey), gone, fresh })
+    // The card's row becomes its tombstone at once, so a reload during UNDO's few seconds does not bring it back.
+    void persist((d) => writeTombstones(d, [tomb]))
+    return { card, slot: slots.forget(rowKey, owner) }
+  },
+
+  restore: ({ card, slot }) => {
+    const owner = get().owner
+    if (!owner || card.owner !== owner || !get().gone.has(card.rowKey) || get().cards.some((c) => c.rowKey === card.rowKey)) return false
+    set({ cards: [...get().cards, card].sort((a, b) => b.at - a.at), gone: without(get().gone, card.rowKey) })
+    void persist((d) => writeCards(d, [card]))
+    // Always told, even with no slot to put back: a slot still waiting to be emptied (a field that was loading) stays as it is.
+    slots.putBack(card.rowKey, readRecord(card.record)?.title ?? '', slot, owner)
+    return true
+  },
 }))
+
+// A chest's contents say a card is held when a copy is in BLUEPRINTS (lib/inventory.ts holdsEntry): its
+// rows and the loot over it in the world alike. Said here, where the store is made, so the world reads the
+// same answer the card does whichever loads first (arkinox, 2026-12-04: "taking the blueprints didnt cause
+// the floating scrolls to disappear").
+setCardHeld((id) => useBlueprints.getState().cards.some((c) => c.record.id === id))
 
 /** The pause between two card checks: each makes a key (PBKDF2, in the worker), so they never come in a burst. */
 export const VERIFY_GAP_MS = 400

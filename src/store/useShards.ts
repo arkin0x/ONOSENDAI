@@ -35,6 +35,16 @@
 import { beginSelect, confirmSelect, draftDestination, holdsNoPortal, leadsToItself, pasteRefused, placesPortal, portalDraftKey, selectEndpoint, selectWaits, usePortalDraft, type PortalSelecting } from './portalDraft'
 import { readPortalTag, withPortalTag, type PortalTo } from '../lib/portal'
 import { findCashuToken } from '../lib/cashu'
+import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
+
+/**
+ * Every publish this store makes, the tour's refusal under it (store/tourBuilds.ts): /demo publishes nothing, take-downs
+ * included. Each action that signs and sends outside deploy refuses first, in words; this catches any path that does not.
+ */
+function publishMany(...args: Parameters<typeof relayPublishMany>): ReturnType<typeof relayPublishMany> {
+  if (tourBuildsNothing()) return Promise.reject(new Error(TOUR_BUILDS_NOTHING))
+  return relayPublishMany(...args)
+}
 import { hasNftLink } from '../lib/nftLink'
 import { clampUnit, normalizeStored, toPayload } from 'sno-core/shards'
 import { forOlderReaders } from './olderReaders'
@@ -42,7 +52,8 @@ import { parseAddress } from 'sno-core/parts'
 import { snapOffered, wrapSpin } from '../lib/pose'
 import { create } from 'zustand'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
-import { publishMany, query, queryChecked, queryEach, relaySet } from '../lib/relay'
+import { publishMany as relayPublishMany, query, queryChecked, queryEach, readRelaySet, relaySet } from '../lib/relay'
+import { forgetRegionAsks, freshRescan, noteRescan } from '../lib/regionAsks'
 import { forgetReference, resolveReference } from '../lib/references'
 import { unbagRemembered } from '../lib/foundCache'
 import { bagAddressOf, bagsToOpen, retractedAt, staleFinds } from '../lib/bagVersions'
@@ -144,7 +155,7 @@ import { useToast } from './useToast'
 import type { ShardModel } from 'sno-core/shards'
 import type { Plane } from 'cyberspace-core'
 import { deployPoint, type Position } from '../lib/space'
-import { buildCursorOf, buildPlane, buildStepOf } from '../lib/buildCursor'
+import { buildAt, buildCursorOf, buildPlane, buildStepOf } from '../lib/buildCursor'
 import type { NearbyReturn } from '../lib/nearbyReturn'
 import { turnShard, type Turns } from '../lib/turn'
 import { SECTOR_HINT, alignedBase, hintFits, type HintHeights } from '../lib/hint'
@@ -341,6 +352,16 @@ export interface WorldItem {
  * object a LIVE LINK places, or the author a chest's entry claims, or by its
  * own id or the lineage a moved item keeps. Never one of yours.
  */
+/**
+ * A refusal deploy() asks first, set from outside this store (store/mainPlace.ts: MAIN looking back along your chain
+ * comes back to the latest and sends nothing). True when it took the press, so nothing is signed or sent.
+ */
+let deployHeld: (() => boolean) | null = null
+/** Set the refusal deploy() asks first (deployHeld). */
+export function holdDeployWhen(held: (() => boolean) | null): void {
+  deployHeld = held
+}
+
 export function worldItemHidden(w: Pick<WorldItem, 'mine' | 'author' | 'event' | 'target' | 'key' | 'lineage'>, muted: Muted, me: string): boolean {
   return hidesThing(muted, muteSubject(w), me)
 }
@@ -711,7 +732,12 @@ export type DeployPending =
    * (lib/hidden.ts movedTemplate), so its reactions, mutes, once-triggers
    * and notifications follow it as an EDIT's do.
    */
-  | { type: 'message'; text: string; move?: { eventId: string }; copy?: NostrEvent }
+  /**
+   * `cashu`: lined up from HIDE CASHU (hud/CashuCompose.tsx), so a placement stood down hands its text back to that
+   * composer's draft (useBuilder `cashuDraft`), not MESSAGE's. It is never published: the event is built from `text`
+   * alone, so it is the message MESSAGE would publish for the same text.
+   */
+  | { type: 'message'; text: string; move?: { eventId: string }; copy?: NostrEvent; cashu?: true }
   /**
    * A key forged in the composer: the keypair is made there, so its public key can be shown and sealed to before it is hidden.
    *
@@ -1625,6 +1651,13 @@ export function sentModel(model: ShardModel | null, pending: DeployPending | nul
  */
 export function putBackSelect(held: PortalSelecting): boolean {
   const cs = useCyberspace.getState()
+  // Over MAIN the build cursor is the aim (store/mainPlace.ts): it goes back, and the walker, which the camera rides,
+  // stays where you are; nor is MAIN's plane switched under you.
+  if (cs.placeAim !== null) {
+    useCyberspace.setState({ placeAim: { ...held.cursor }, buildStep: held.buildStep })
+    useShards.setState({ deployHeight: held.height, deployHeightAuto: held.heightAuto })
+    return true
+  }
   if (buildPlane(cs) !== held.plane) cs.setPlane(held.plane)
   if (buildPlane(useCyberspace.getState()) !== held.plane) return false
   useCyberspace.setState({ cursor: { ...held.cursor }, buildStep: held.buildStep })
@@ -1914,7 +1947,8 @@ interface ShardsState {
   startDeployShard: (shardId: string, from?: 'workshop') => void
   /** Move a shard you hid (EDIT): the deploy starts at its place, height, size and pose. */
   startEditShard: (eventId: string) => void
-  startDeployMessage: (text: string) => void
+  /** `from` 'cashu': lined up by HIDE CASHU, whose draft it goes back to if it is stood down. */
+  startDeployMessage: (text: string, from?: 'cashu') => void
   /** Hide a key the composer forged (B1 §3.1). */
   startDeployKey: (key: KeyItem) => void
   /** Leave a card of a blueprint you hold at the build cursor (DECK-0010 §7.3, §7.5). LOCAL only until blueprints go live. */
@@ -2109,7 +2143,13 @@ interface ShardsState {
    * canonical relay refused or was not heard from, and no other relay's bag
    * opened anything).
    */
-  rescan: (lookupId: string, keyHex: string) => Promise<number>
+  /**
+   * `reuseFresh`: for the asks a hop makes on its own (the region it crossed, the LOOT profile's destination cubes),
+   * a question about the same region still running, or answered whole by every relay in the last few minutes, is
+   * reused instead of asked again, resolving to 0 for the latter (lib/regionAsks.ts RESCAN_FRESH_MS). Anything a
+   * person asks for asks the relays every time.
+   */
+  rescan: (lookupId: string, keyHex: string, opts?: { reuseFresh?: boolean }) => Promise<number>
   selectSecret: (eventId: string | null) => void
   /** File what a scan opened. A find this identity wrote joins `mine` as well, whichever device placed it. */
   /**
@@ -2268,6 +2308,14 @@ export function storedMine(mine: readonly MyDeployment[]): string {
 
 const BAG_NOT_READ = 'No relay answered, so this bag could not be read. Nothing was changed. Try again when one answers.'
 const SWITCHED = 'You switched identity while this was on its way, so it was not sent.'
+
+/**
+ * Where a placement refused because the identity switched while it was on its way goes: back to the identity that
+ * lined it up (useBuilder files it as that identity's draft), never to the one signed in now. useBuilder registers
+ * this: it imports this store, so this store cannot import it.
+ */
+let handBackOnSwitch: ((owner: string, pending: DeployPending) => void) | null = null
+export function onSwitchHandBack(fn: (owner: string, pending: DeployPending) => void): void { handBackOnSwitch = fn }
 /** The room's newest bag does not open with its key (lib/hidden.ts BagUnreadable): its rows are left as they are. */
 const ROOM_UNREADABLE = 'The room behind this door does not open with its key. Nothing has changed.'
 /** The deploy bar's note while a hide waits for a HIDE AGAIN or BROADCAST to land (holdBags). */
@@ -2746,6 +2794,52 @@ let editingPending = false
 
 export const useShards = create<ShardsState>((set, get) => {
   const cyber = () => useCyberspace.getState()
+
+  /** One region asked now, its bags opened and filed (rescan): how many items it opened (-1: the relays could not be read), and whether every relay answered. */
+  async function rescanNow(lookupId: string, keyHex: string): Promise<{ found: number; whole: boolean }> {
+    set({ scanning: true })
+    try {
+      // The canonical relay refused (no AUTH) or was not heard from: that is
+      // not "nothing there". What another relay sent is opened, as before;
+      // with nothing opened it reads FAILED, not NONE, and nothing is dropped.
+      const asked = await queryChecked({ kinds: [HIDDEN_KIND], '#d': [lookupId] })
+      // Newer than any question a discovery scan shares about this region: one sharing an older answer would
+      // open the bag as it was and file it again over what is filed below (lib/regionAsks.ts).
+      forgetRegionAsks([lookupId])
+      if (asked.trouble && asked.events.length === 0) return { found: -1, whole: false }
+      // One version per bag, the newest, none its author deleted (lib/bagVersions.ts).
+      const { bags: events, deletions } = await bagsToOpen(asked.events, query, get().ownDoorAddresses([lookupId]))
+      // The region's height, so a bag without `H` reads at its true size: a
+      // held cube's height, or your own deployment's. A box key (one height
+      // per axis) is not a cube and says nothing here; `H` then decides.
+      const held = useSecrets.getState().keys[lookupId]
+      const cube = held && (!held.heights || (held.heights.x === held.heights.y && held.heights.y === held.heights.z)) ? held.height : undefined
+      const height = cube ?? get().mine.find((d) => d.lookupId === lookupId)?.height
+      const found: Hidden[] = []
+      // A bag that does not open with this key is not current: what an older
+      // version of it gave stays, and the rest still open (lib/hidden.ts BagUnreadable).
+      const read: NostrEvent[] = []
+      for (const ev of events) {
+        try { found.push(...await unbagRemembered(ev, hexToBytes(keyHex), resolveReference, undefined, height)) } catch { continue }
+        read.push(ev)
+      }
+      // What this scan opened for the first time gets the ceremony: the
+      // decode in the scene and the chip that says how many.
+      const fresh = get().freshOf(found)
+      // What is gone from the bag is known only from the canonical relay's answer.
+      if (!asked.trouble) get().dropStale(read, deletions, found)
+      if (found.length > 0) get().addDiscovered(found)
+      get().honorRetractions([lookupId], events, deletions)
+      if (fresh.length > 0) useCeremony.getState().mark(fresh)
+      // Whole: no relay refused or went unheard, so a hop may take this as the region's answer for a while.
+      return { found: asked.trouble && found.length === 0 ? -1 : found.length, whole: !asked.trouble && asked.whole === true }
+    } catch {
+      return { found: -1, whole: false }
+    } finally {
+      set({ scanning: false })
+    }
+  }
+
 
   /**
    * Take down an object hidden by reference (NIP-09), once no bag names it. The same deletion RETRACT sends for a public object (lib/published.ts).
@@ -4584,7 +4678,7 @@ export const useShards = create<ShardsState>((set, get) => {
       deployStatus: 'idle',
       deployError: null,
     }),
-    startDeployMessage: (text) => set({ pending: { type: 'message', text }, ...freshDeploy() }),
+    startDeployMessage: (text, from) => set({ pending: from === 'cashu' ? { type: 'message', text, cashu: true } : { type: 'message', text }, ...freshDeploy() }),
     startDeployKey: (key) => set({ pending: { type: 'key', key }, ...freshDeploy() }),
     startDeployBlueprint: (card) => set({ pending: { type: 'blueprint', card }, ...freshDeploy() }),
     // Its height fits the largest bloom its scale allows (DeployBar seedReach), until + or - is pressed.
@@ -4714,6 +4808,7 @@ export const useShards = create<ShardsState>((set, get) => {
       return null
     },
     hideAgain: async (eventId) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       const cs = cyber()
       const owner = cs.identity.pubkey
       const d = rowsOf(owner).find((m) => m.eventId === eventId)
@@ -4752,6 +4847,7 @@ export const useShards = create<ShardsState>((set, get) => {
       }
     },
     resealChest: async (eventId, draft) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       const d = get().mine.find((m) => m.eventId === eventId)
       if (!d?.chest || d.inner.pubkey !== cyber().identity.pubkey) return 'Only the chest’s hider can change it.'
       if (!draft.name.trim()) return 'Name the chest.'
@@ -4787,6 +4883,7 @@ export const useShards = create<ShardsState>((set, get) => {
       }
     },
     sealIntoRoom: async (doorId, eventIds) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       const cs = cyber()
       const me = cs.identity.pubkey
       const door = get().mine.find((d) => d.eventId === doorId)
@@ -4804,6 +4901,7 @@ export const useShards = create<ShardsState>((set, get) => {
       }
     },
     resealDoor: async (eventId, draft) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       const cs = cyber()
       const me = cs.identity.pubkey
       const d = get().mine.find((m) => m.eventId === eventId)
@@ -4930,6 +5028,7 @@ export const useShards = create<ShardsState>((set, get) => {
       }
     },
     deleteDoor: async (eventId, contents) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       const me = cyber().identity.pubkey
       const d = get().mine.find((m) => m.eventId === eventId)
       if (!d?.chest || d.chest.door === undefined || d.inner.pubkey !== me) return 'Only the door\u2019s hider can remove it.'
@@ -4975,6 +5074,7 @@ export const useShards = create<ShardsState>((set, get) => {
       }
     },
     convertToDoor: async (eventId) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       const cs = cyber()
       const me = cs.identity.pubkey
       const d = get().mine.find((m) => m.eventId === eventId)
@@ -5227,6 +5327,10 @@ export const useShards = create<ShardsState>((set, get) => {
     declineDeploy: () => set({ deployAsk: null }),
 
     deploy: async (confirmed = false) => {
+      // Held from outside (deployHeld): MAIN's history comes back to the latest, and nothing is signed or sent.
+      if (deployHeld?.()) return
+      // The tour builds nothing (store/tourBuilds.ts): nothing is signed or sent while it runs.
+      if (tourBuildsNothing()) { if (get().pending) get().cancelDeploy(); return }
       // The room under the placement, joined now, whatever the subscriptions saw last.
       // During SELECT the cursor is at the endpoint, not the portal: CONFIRM below puts it back first.
       if (!selectingNow()) get().syncRoomSnap()
@@ -5279,7 +5383,9 @@ export const useShards = create<ShardsState>((set, get) => {
         // (PLACED HERE, below), before SELECT, not silently after its endpoint is picked.
         if (atLastSpot(get(), cs)) return
         const built = buildCursorOf(cs)
-        beginSelect({ at: deployPoint(built.position, buildStepOf(cs), deployHeight), plane: built.plane, cursor: { ...cs.cursor }, buildStep: cs.buildStep, height: deployHeight, heightAuto: get().deployHeightAuto })
+        // The build cursor as it stands (lib/buildCursor.ts buildAt): over MAIN that is the aim, never the walker, which
+        // SELECT's putting back would otherwise snap home from wherever you walked (review of #1135).
+        beginSelect({ at: deployPoint(built.position, buildStepOf(cs), deployHeight), plane: built.plane, cursor: { ...buildAt(cs) }, buildStep: cs.buildStep, height: deployHeight, heightAuto: get().deployHeightAuto })
         return
       }
       // The center of the build cursor's cell at the zoom you are building in
@@ -6128,7 +6234,10 @@ export const useShards = create<ShardsState>((set, get) => {
           // started, as its spot was; the bar itself is left as it stands.
           // The bag controls are the bag's just written here, so moving into
           // a region with no bag of yours resets them (seedDeployBag).
-          const again = repeatable(pending) ? againOf(pending) : null
+          // Another identity since it set out: it lands, but nothing of the old identity is lined up again or kept
+          // for AGAIN (review of #1147: an item's copy carries its forged keypair).
+          const switched = cyber().identity.pubkey !== owner
+          const again = !switched && repeatable(pending) ? againOf(pending) : null
           const s = get()
           const placedLast: PlacedLast | null = again
             ? {
@@ -6136,7 +6245,7 @@ export const useShards = create<ShardsState>((set, get) => {
               settings: { deployHeight: chosen, deployHeightAuto: s.deployHeightAuto, deployUnit, deployUp, deploySpin, deployTurn: [...deployTurn] as Turns, deployFollow: s.deployFollow, deployLink },
               step: cs.buildStep, spot, count: s.placedLast?.pending === pending ? s.placedLast.count + 1 : 1,
             }
-            : s.placedLast
+            : switched ? null : s.placedLast
           // A room's settings are the room's: left out of it, the next placement starts as any other.
           // Fresh controls name no bag, so the bar seeds them from your bag under the cursor, if any (seedDeployBag).
           const bag = again ? (into ? { ...freshBag(deployHeight), deployBagFrom: null } : { ...bagStart(settings, deployHeight), deployBagFrom: ownBagIn(s.mine, regionOf(at, plane, deployHeight)) }) : {}
@@ -6171,6 +6280,14 @@ export const useShards = create<ShardsState>((set, get) => {
         // CANCEL while a seed's work was mining: nothing was signed or placed, and nothing failed.
         if (err instanceof MineCancelled) return
         const reason = err instanceof Error ? err.message : String(err)
+        // Refused because another identity is signed in now (review of #1147): the old identity's placement and its
+        // error stand down, so the new identity never sees either; the placement goes back to whoever lined it up.
+        if (cyber().identity.pubkey !== owner) {
+          // Not through cancelDeploy: a chest it was aimed into would come back as the new identity's draft (chestBack).
+          if (get().pending === pending) set({ pending: null, deployStatus: 'idle', deployNote: null, deployMining: false, deployError: null, deployAsk: null })
+          handBackOnSwitch?.(owner, pending)
+          return
+        }
         if (get().pending === pending) set({ deployStatus: 'error', deployNote: null, deployMining: false, deployError: reason })
         else useToast.getState().show({ label: 'AN EARLIER HIDE FAILED', meta: `${reason} Nothing from it was placed.`, mark: 'build' })
       }
@@ -6213,44 +6330,15 @@ export const useShards = create<ShardsState>((set, get) => {
      * stand in; this asks about a region you hold the key to but are nowhere
      * near, which is what the Secrets list is for.
      */
-    rescan: async (lookupId, keyHex) => {
-      set({ scanning: true })
-      try {
-        // The canonical relay refused (no AUTH) or was not heard from: that is
-        // not "nothing there". What another relay sent is opened, as before;
-        // with nothing opened it reads FAILED, not NONE, and nothing is dropped.
-        const asked = await queryChecked({ kinds: [HIDDEN_KIND], '#d': [lookupId] })
-        if (asked.trouble && asked.events.length === 0) return -1
-        // One version per bag, the newest, none its author deleted (lib/bagVersions.ts).
-        const { bags: events, deletions } = await bagsToOpen(asked.events, query, get().ownDoorAddresses([lookupId]))
-        // The region's height, so a bag without `H` reads at its true size: a
-        // held cube's height, or your own deployment's. A box key (one height
-        // per axis) is not a cube and says nothing here; `H` then decides.
-        const held = useSecrets.getState().keys[lookupId]
-        const cube = held && (!held.heights || (held.heights.x === held.heights.y && held.heights.y === held.heights.z)) ? held.height : undefined
-        const height = cube ?? get().mine.find((d) => d.lookupId === lookupId)?.height
-        const found: Hidden[] = []
-        // A bag that does not open with this key is not current: what an older
-        // version of it gave stays, and the rest still open (lib/hidden.ts BagUnreadable).
-        const read: NostrEvent[] = []
-        for (const ev of events) {
-          try { found.push(...await unbagRemembered(ev, hexToBytes(keyHex), resolveReference, undefined, height)) } catch { continue }
-          read.push(ev)
-        }
-        // What this scan opened for the first time gets the ceremony: the
-        // decode in the scene and the chip that says how many.
-        const fresh = get().freshOf(found)
-        // What is gone from the bag is known only from the canonical relay's answer.
-        if (!asked.trouble) get().dropStale(read, deletions, found)
-        if (found.length > 0) get().addDiscovered(found)
-        get().honorRetractions([lookupId], events, deletions)
-        if (fresh.length > 0) useCeremony.getState().mark(fresh)
-        return asked.trouble && found.length === 0 ? -1 : found.length
-      } catch {
-        return -1
-      } finally {
-        set({ scanning: false })
+    rescan: (lookupId, keyHex, opts) => {
+      // Per identity and set of relays: another of either has asked nothing yet (lib/regionAsks.ts).
+      // The relays a read asks (readRelaySet: the player's, and the former canonical relay while it is retired), as queryChecked does.
+      const scope = `${cyber().identity?.pubkey ?? ''}|${readRelaySet().join(',')}`
+      if (opts?.reuseFresh) {
+        const fresh = freshRescan(scope, lookupId, keyHex, Date.now())
+        if (fresh) return fresh
       }
+      return noteRescan(scope, lookupId, keyHex, rescanNow(lookupId, keyHex))
     },
 
     ownDoorAddresses: (lookupIds) => {
@@ -6280,6 +6368,8 @@ export const useShards = create<ShardsState>((set, get) => {
     },
 
     deleteInstance: async (eventId, opts) => {
+      // The tour publishes nothing, take-downs included (store/tourBuilds.ts).
+      if (tourBuildsNothing()) { useToast.getState().show({ label: 'NOT DELETED', meta: TOUR_BUILDS_NOTHING, mark: 'build' }); return }
       // A failed move's old version goes back first, so the retraction
       // below is judged against what the relays really hold.
       if (get().mine.find((d) => d.eventId === eventId)?.putBack) {
@@ -6393,6 +6483,7 @@ export const useShards = create<ShardsState>((set, get) => {
     },
 
     removeFromChest: async (eventId) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       // A thing revealed from a chest is not a bag entry but part of the
       // chest's sealed contents, so DELETE's rewrite of the bag's entries
       // could never reach it (arkinox, 2026-10-10: "delete just does
@@ -6785,7 +6876,7 @@ useShards.subscribe((s, prev) => {
   const cs = useCyberspace.getState()
   const again = s.pending !== null && s.pending === s.placedLast?.pending
   const fit = s.pending?.type === 'seed' ? s.pending.seed.fit : undefined
-  const measured = fit !== undefined && fit.step === buildStepOf(cs) && fit.cursor === positionHex(cs.cursor, buildPlane(cs))
+  const measured = fit !== undefined && fit.step === buildStepOf(cs) && fit.cursor === positionHex(buildAt(cs), buildPlane(cs))
   if (s.pending === prev.pending || again || editingPending || measured) return
   if (cs.buildExact) useCyberspace.setState({ buildExact: false })
   if (cs.buildStep !== null || cs.buildSettle !== null) cs.setBuildStep(null)
@@ -6822,10 +6913,17 @@ function followIdentity(tries = 0): void {
     const closes = selectedSecret !== null && left.some((d) => d.eventId === selectedSecret) && !mine.some((d) => d.eventId === selectedSecret)
     useShards.setState(closes ? { mine, selectedSecret: null } : { mine })
     claim(owner)
+    // What AGAIN would place, and the room a sealed door holds the next placement to, were the old identity's: an
+    // item's copy carries its forged keypair, so the next identity could hide the old one's item (review of #1147).
+    // Both go with a switch, a session on or not, MAIN or VIEW; a copy of it lined up stands down quietly first
+    // (asked before placedLast goes, which is how a copy is told). A placement already on its way finishes.
+    const sh = useShards.getState()
+    if (copyLinedUp(sh)) sh.cancelDeploy()
+    if (useShards.getState().placedLast !== null || useShards.getState().deployInto !== null) useShards.setState({ placedLast: null, deployInto: null })
   })
   // The room a placement joins follows the build cursor (syncRoomSnap).
   useCyberspace.subscribe((s, prev) => {
-    if (s.cursor === prev.cursor && s.plane === prev.plane && s.anchorPlane === prev.anchorPlane && s.focus === prev.focus && s.identity.pubkey === prev.identity.pubkey) return
+    if (s.cursor === prev.cursor && s.placeAim === prev.placeAim && s.plane === prev.plane && s.anchorPlane === prev.anchorPlane && s.focus === prev.focus && s.identity.pubkey === prev.identity.pubkey) return
     if (useShards.getState().pending) useShards.getState().syncRoomSnap()
   })
   // Stored rows changed under this list: the move finished, or another tab wrote.
@@ -6867,4 +6965,11 @@ useShards.subscribe((s, prev) => {
 useShards.subscribe((s, prev) => {
   if (s.pending === prev.pending && s.mine === prev.mine && s.deployHeight === prev.deployHeight && s.deploySealMove === prev.deploySealMove && s.deployLeaveOut === prev.deployLeaveOut && s.deployDoorHeight === prev.deployDoorHeight && s.deployRoomSnap === prev.deployRoomSnap && s.deployStatus === prev.deployStatus) return
   s.syncRoomSnap()
+})
+
+// The tour builds nothing (store/tourBuilds.ts): a deploy lined up while it runs, from wherever it came (the
+// workshop's DEPLOY, the inventory's PLACE, a chest's AIM, SEED), stands down at once, before anything is signed.
+useShards.subscribe((s) => {
+  if (!tourBuildsNothing() || s.pending === null || s.deployStatus === 'working') return
+  s.cancelDeploy()
 })

@@ -27,7 +27,8 @@
  *
  * The goal goes when its ride destination is cleared (CLEAR DESTINATION) or
  * replaced, when a set is refused, when X recalls the cursor from it, and
- * when the identity changes.
+ * when the identity changes. (SAVED's PLOT, which kept a goal with a marker of
+ * its own, is gone: owner, 2026-12-06. A saved chunk's marker is TARGET's.)
  */
 
 import { create } from 'zustand'
@@ -40,6 +41,10 @@ import { exitHyperspaceView, getStopIndex, useHyperspace } from './useHyperspace
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { setRideDestination } from './destination'
 import { useWalk } from './useWalk'
+import { customModesApply } from './modeOrder'
+import { currentPadMode } from './padMode'
+import { lineUpHop } from './viewToggle'
+import { useTv } from './useTv'
 
 export interface Goal {
   target: Position
@@ -70,9 +75,17 @@ interface GoalState {
   clear: () => void
 }
 
-/** At your avatar with nothing else going on: not walking, spectating, exploring, in a view or landing. */
+/** At your avatar with nothing else going on: not walking, spectating, exploring, in a view, landing or watching TV. */
 function quietAtAvatar(): boolean {
+  // Cyberspace TV, tuning or on: VIEW opened on the goal would end it (store/useTv.ts, "any other view taking over").
+  if (useTv.getState().on) return false
   const cs = useCyberspace.getState()
+  // Past the tour MAIN walks (TERRAIN under WALK) and VIEW is where a goal is aimed: both are quiet at your avatar
+  // while nothing is moving you.
+  if (customModesApply() && cs.exploreIndex === null && cs.spectate === null && cs.transit === null && !useHyperspace.getState().viewOwned) {
+    const mode = currentPadMode()
+    if (mode === 'terrain' || mode === 'view' || mode === 'scan' || mode === 'hop') return cs.proof.status !== 'computing' && cs.plan === null
+  }
   return cs.atHead() && !cs.walking && !useHyperspace.getState().viewOwned
 }
 
@@ -154,6 +167,11 @@ function aimAt(goal: Goal): void {
   if (useHyperspace.getState().viewOwned) exitHyperspaceView()
   const cs = useCyberspace.getState()
   if (cs.spectate !== null) cs.endSpectate()
+  // Past the tour there is no HOP to line it up in: VIEW stays, on the goal, and HOP HERE hops there (owner,
+  // 2026-12-03: only MAIN and VIEW). History and a ride own the screen; they end first, as below.
+  if (customModesApply() && useCyberspace.getState().exploreIndex === null && useCyberspace.getState().transit === null) {
+    if (lineUpHop(goal.target, goal.plane)) return
+  }
   if (useCyberspace.getState().focus !== null) useCyberspace.getState().clearFocus()
   // WALK's cursor is its predicted head, never a plan's.
   if (useCyberspace.getState().walking) useWalk.getState().exit()
@@ -182,8 +200,9 @@ function setRide(goal: Goal, height: number, later: boolean): void {
   useGoal.setState({ goal: ok ? { ...goal, rideSet: height } : null })
 }
 
-/** The cursor onto the goal, nothing else touched. */
+/** The cursor onto the goal, nothing else touched; past the tour, VIEW on the goal with HOP HERE ready (viewToggle lineUpHop). */
 function lineUp(goal: Goal): void {
+  if (lineUpHop(goal.target, goal.plane)) return
   useCyberspace.setState({ cursor: { ...goal.target }, plane: goal.plane, anchorPlane: goal.plane })
 }
 

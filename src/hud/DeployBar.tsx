@@ -33,7 +33,7 @@
  * costs to find.
  *
  * A shard also has a size of its own, its `unit`, which the workshop sets as
- * DEPLOY SCALE MULTIPLIER. SCALE here is the same quantity for this one
+ * PLACE SCALE MULTIPLIER. SCALE here is the same quantity for this one
  * deployment: it starts at the shard's own unit and changing it places the
  * shard at that size without editing the model on the bench, so the same shard
  * goes out as a trinket in one place and a monument in another. A message has
@@ -64,7 +64,7 @@
  *     axis, with its X, Y, Z and S sector tags (spec §7.7, §10). A hint must
  *     be at least the bag's height, so it is off above height 30, and comes
  *     back on at 30 or lower (useShards `deployHintHeld`).
- *   - CONTENTS: what is inside, by kind and count, money and NFTs left out.
+ *   - CONTENTS HINT: what is inside, by kind and count, money and NFTs left out.
  *   - MONEY: shown whenever a cashu token or an NFT claim link is inside,
  *     with contents on or off. They are said only with it on: counted beside
  *     the rest with contents on, alone without (lib/hidden.ts
@@ -109,8 +109,8 @@
  * takes it out (owner, 2026-12-02: a move may leave its room).
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Archive, AudioWaveform, Blocks, BrickWall, Cloud, Coins, Compass, Cpu, DoorClosedLocked, Eye, Globe, Grid3x3, Hash, Link, LoaderCircle, MapPin, Maximize2, MessageSquareText, Move, Package, Play, Repeat, RotateCcw, Rotate3d, Scaling, Scan, Scissors, Shapes, TriangleAlert, Users, Volume2, type LucideIcon } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { Archive, AudioWaveform, Blocks, BrickWall, Cloud, Coins, Compass, Cpu, DoorClosedLocked, Eye, Globe, Grid3x3, Hash, Link, LoaderCircle, MapPin, Maximize2, MessageSquareText, Move, Package, Play, Repeat, RotateCcw, Rotate3d, RulerDimensionLine, Scaling, Scan, Scissors, Shapes, TriangleAlert, Users, Volume2, type LucideIcon } from 'lucide-react'
 import { inRoom, roomOf } from '../lib/doors'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
@@ -127,10 +127,18 @@ import { BAG_SAFE_BYTES } from '../lib/bagSize'
 import { lookTagsSize, sealedLookLimit } from '../lib/sealedLooks'
 import { findCashuToken } from '../lib/cashu'
 import { AXIS_BITS, SECTOR_HEIGHT, SECTOR_HINT, isSectorHint, searchExponent } from '../lib/hint'
-import { deployPoint, type Position } from '../lib/space'
-import { buildPlane, buildStepOf, moveStepOf } from '../lib/buildCursor'
+import { MAX_SCALE_EXP, deployPoint, type Position } from '../lib/space'
+import { buildAt, buildPlane, buildStepOf, moveStepOf } from '../lib/buildCursor'
 import { stepBuild } from '../store/buildStep'
+import { cursorDistance, distanceWords, useHotbarReturn } from '../store/hotbarPlace'
+// Placing past the tour opens VIEW, not BUILD: its subscriptions live there (loaded with the bar, always mounted).
+import '../store/placeSession'
 import { useBuilder } from '../store/useBuilder'
+import { mainPlacing } from '../store/mainPlace'
+import { canStepCursor, stepCursor } from '../store/cursorStep'
+import type { MoveName } from '../lib/moves'
+import { cursorMoveKeys, type CursorMoveKey } from './cursorMoves'
+import { Key } from '../terrain/TerrainKey'
 import { useWorkshop } from '../store/useWorkshop'
 import { ItemIcon } from './ItemIcon'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from '../store/useCyberspace'
@@ -176,8 +184,53 @@ export function clearOf(h: number, avoid: ReadonlySet<number>, ceiling: number):
  * it closed, the bar has the bottom left up to the screen's right gutter
  * (styles.css, "Route overlay") (arkinox, 2026-10-12).
  */
-export function deployBarClass(pad: boolean): string {
-  return pad ? 'deploybar deploybar--pad' : 'deploybar'
+export function deployBarClass(pad: boolean, main = false): string {
+  return main ? 'deploybar deploybar--main' : pad ? 'deploybar deploybar--pad' : 'deploybar'
+}
+
+/**
+ * E presses the main button while a placement lined up from the hotbar in VIEW is up (PLACE HERE's E), as it does over
+ * MAIN (terrain/TerrainLayer.tsx placeHeldFromMain). Ahead of VIEW's own E (zoom, hooks/useKeyboard.ts), never while
+ * typing or with a modifier.
+ */
+export function usePlaceKey(on: boolean, main: { current: HTMLButtonElement | null }): void {
+  useEffect(() => {
+    if (!on || typeof window === 'undefined') return
+    const down = (ev: KeyboardEvent): void => {
+      if (ev.code !== 'KeyE' || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return
+      const t = ev.target as HTMLElement | null
+      if (t?.closest?.('input, textarea, select, [contenteditable="true"]')) return
+      ev.preventDefault(); ev.stopImmediatePropagation()
+      if (!ev.repeat) pressMain(main.current)
+    }
+    window.addEventListener('keydown', down, true)
+    return () => window.removeEventListener('keydown', down, true)
+  }, [on, main])
+}
+
+/** The gap between MAIN's hotbar and the cards docked over it, CSS pixels. */
+export const MAIN_DOCK_GAP = 8
+
+/**
+ * Up over MAIN (store/mainPlace.ts), the cards dock just over the hotbar, where MAIN's controls stood (they step
+ * aside while the cards are up: styles.css .deploybar--main), so no slot is covered: the bar's `bottom`, measured
+ * from the hotbar itself, which sits differently on every screen and with the menu open (also as --main-dock, for the
+ * height a short screen gives them). Null away from MAIN.
+ */
+function useMainDock(on: boolean): number | null {
+  const [bottom, setBottom] = useState<number | null>(null)
+  useEffect(() => {
+    if (!on || typeof window === 'undefined') { setBottom(null); return }
+    const measure = (): void => {
+      const bar = document.querySelector('.terrainview .terrain-hotbar')
+      const r = bar?.getBoundingClientRect()
+      setBottom(r && r.height > 0 ? Math.max(0, Math.round(window.innerHeight - r.top + MAIN_DOCK_GAP)) : null)
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [on])
+  return bottom
 }
 
 
@@ -189,6 +242,9 @@ export function deployBarClass(pad: boolean): string {
  * knows this spot.
  */
 export const PAST_HEIGHT_LINE = `Past height ${SCAN_MAX_HEIGHT}, discovery will not surface this automatically, not even on your other devices. Only someone who already knows this spot and height can compute the region and open it.`
+
+/** The six arrows' moves, in the MOVE card's order (hud/cursorMoves.tsx). */
+const MOVE_NAMES: readonly MoveName[] = ['away', 'up', 'toward', 'left', 'down', 'right']
 
 /** The lucide icon for each status line (deploy/strip.ts). */
 const STRIP_ICONS: Record<StripIcon, LucideIcon> = { alert: TriangleAlert, door: DoorClosedLocked, users: Users, eye: Eye, device: Cpu, chest: Archive, comments: MessageSquareText, cut: Scissors, pin: MapPin }
@@ -239,7 +295,7 @@ export function cancelLabel(placed: boolean, mining: boolean): 'DONE' | 'CANCEL'
 
 /** DONE's tooltip: where it goes back to. */
 export function doneTitle(back: DoneTo | null): string {
-  const to = back === null ? 'Stop placing copies' : back.to === 'models' ? 'Back to Place an object' : back.to === 'feed' ? 'Back to the Shard Feed' : 'Back to the workshop'
+  const to = back === null ? 'Stop placing copies' : back.to === 'bag' ? (back.view.tab === 'make' ? 'Back to MAKE' : 'Back to your bag') : 'Back to the workshop'
   return `${to}. Esc does the same`
 }
 
@@ -426,11 +482,35 @@ export function pressMain(button: HTMLButtonElement | null): boolean {
 /** The deploy bar narrows as the pad folds: kept at its widest (hooks/useCover). */
 const WIDEST: GuardFolds = { kind: 'widest' }
 
+/**
+ * A short screen on its side (styles.css "Placing on a phone on its side"): the cards dock at the left, MAIN's place,
+ * in VIEW as over MAIN, one flow (review of #1149: across the screen they left VIEW under 30% of the height, and the
+ * ghost sat under them). Not where the menu's columns open over the screen's edges (from 1101px). The same query as
+ * the stylesheet's.
+ */
+export const SIDE_DOCK_QUERY = '(max-height: 522px) and (orientation: landscape) and (max-width: 1100px)'
+
+/** Whether SIDE_DOCK_QUERY matches now, kept up to date. */
+function useSideDock(): boolean {
+  return useSyncExternalStore(
+    (on) => {
+      if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {}
+      const m = window.matchMedia(SIDE_DOCK_QUERY)
+      m.addEventListener('change', on)
+      return () => m.removeEventListener('change', on)
+    },
+    () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(SIDE_DOCK_QUERY).matches,
+    () => false,
+  )
+}
+
 function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
-  // Covers the scene from below: BUILD frames the cursor above it (hooks/useCover).
+  // Covers the scene from below: BUILD frames the cursor above it (hooks/useCover); docked at the left on a short
+  // screen on its side, from the left, so the framing puts the ghost in the scene beside it.
   // The target markers do not dodge it: it narrows as the pad folds, and they would jump.
   // A target marker behind you stands clear of it at its widest, so the pad folding never moves it (hooks/useCover GuardFolds).
-  const coverRef = useCover('bottom', true, { markers: false, guard: true, folds: WIDEST })
+  const sideDock = useSideDock()
+  const coverRef = useCover(sideDock ? 'left' : 'bottom', true, { markers: false, guard: true, folds: WIDEST })
   // The main button, for Ctrl+Enter (pressMain); none while HOSAKA's ask has its row.
   const mainRef = useRef<HTMLButtonElement | null>(null)
   const pending = useShards((s) => s.pending)
@@ -505,12 +585,12 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   }, [look, unit, turn, constrain])
   // The region the deploy would land in, as a string, so the bar re-renders
   // when the cursor crosses into another region and not on every step.
-  const region = useCyberspace((s) => (held ? regionOf(held.at, held.plane, height) : regionOf(deployPoint(s.cursor, buildStepOf(s), height), buildPlane(s), height)))
+  const region = useCyberspace((s) => (held ? regionOf(held.at, held.plane, height) : regionOf(deployPoint(buildAt(s), buildStepOf(s), height), buildPlane(s), height)))
   const existing = useMemo(() => ownBagIn(mine, region), [mine, region])
   // Hidden audio (DECK-0007 §4.1): the distance to the region's nearest wall
   // where it would land, half of which is FADE START's AUTO. Both spheres
   // may reach past that wall, up to their caps (fadeCap, fadeEndCap).
-  const fadeRoom = useCyberspace((s) => inscribedRadius(sourceLocal(held ? held.at : deployPoint(s.cursor, buildStepOf(s), height), height), 2 ** height))
+  const fadeRoom = useCyberspace((s) => inscribedRadius(sourceLocal(held ? held.at : deployPoint(buildAt(s), buildStepOf(s), height), height), 2 ** height))
   // Hooks stay above the early return below. The controls take this region's
   // bag settings when the cursor's region changes (seedDeployBag decides).
   useEffect(() => {
@@ -533,7 +613,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // height is still automatic: a new deploy starts there, and it follows the
   // cursor, zoom and scale until + or - is pressed (arkinox, 2026-10-01).
   const heightAuto = useShards((s) => s.deployHeightAuto)
-  const liveCursor = useCyberspace((s) => s.cursor)
+  const liveCursor = useCyberspace(buildAt)
   const cursor = held?.cursor ?? liveCursor
   const scaleExp = useCyberspace((s) => s.scaleExp)
   // The cell the placement snaps to (store/buildStep.ts): the zoom until STEP
@@ -542,6 +622,18 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // How far a move goes, which the row shows: the STEP, even once a zoom has
   // put the placement on the cursor itself and it snaps no more (buildExact).
   const moveStep = useCyberspace(moveStepOf)
+  // Placed from the hotbar: the MOVE card says how far it is from you (store/hotbarPlace.ts).
+  const fromHotbar = useHotbarReturn((r) => r.on)
+  // The MOVE card, with the six arrows NUDGE's pad has (owner, 2026-12-05: "the 'move' card should have all 6 degrees
+  // of movement like the nudge buttons. then we can get rid of the NUDGE button altogether during hide"): wherever the
+  // cards are up past the tour, VIEW's placing session (NUDGE stands down then: hud/TouchControls.tsx) and over MAIN
+  // alike, one flow; and from the hotbar, as before.
+  const quietSession = useBuilder((s) => s.active && s.quiet)
+  const reachOn = useCyberspace((s) => fromHotbar || quietSession || mainPlacing(s))
+  const away = useCyberspace((s) => (reachOn ? cursorDistance(s) : 0))
+  // Over MAIN an arrow that would put it into you or into a block is dimmed (store/cursorStep.ts canStepCursor): it
+  // moves nothing, and nothing is said. One word, so the bar draws again only when that changes.
+  const stuck = useCyberspace((s) => (reachOn && s.placeAim !== null ? MOVE_NAMES.filter((m) => !canStepCursor(m, s)).join(' ') : ''))
   // A door being placed or moved: its own rows.
   const door = useShards((s) => s.pending?.type === 'chest' && !!s.pending.door)
   // The door what is being placed seals to, at exactly its height (4.3): the
@@ -606,7 +698,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const meter: BagMeter | null = useMemo(() => {
     if (!planned) return null
     const s = useCyberspace.getState()
-    const place = bagRows[0] ? { at: positionOf(bagRows[0]), plane: bagRows[0].plane } : { at: held ? held.at : deployPoint(s.cursor, buildStepOf(s), height), plane }
+    const place = bagRows[0] ? { at: positionOf(bagRows[0]), plane: bagRows[0].plane } : { at: held ? held.at : deployPoint(buildAt(s), buildStepOf(s), height), plane }
     return deployBagMeter(bagRows, planned, { height, settings: bag, owner: me, room: sealingId !== null, place, edit: editRow ?? undefined })
   }, [planned, bagRows, height, bag, me, sealingId, editRow, plane, held])
   // Too big for its bag even with entries moved out: the deploy would refuse it, so the button is off and the BAG row says what to do.
@@ -704,6 +796,13 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // STEP changes only the build cursor: in BUILD mode, its view drivable, not
   // at your head, and not while hiding (store/buildStep.ts stepOpen).
   const building = useBuilder((s) => s.active)
+  // Up over MAIN (store/mainPlace.ts): PLACE's E presses the main button, and it says so.
+  const overMain = useCyberspace(mainPlacing)
+  const mainDock = useMainDock(overMain)
+  // Lined up from the hotbar in VIEW (PLACE HERE, store/hotbarPlace.ts): the same flow as from MAIN (owner, 2026-12-05:
+  // "as uniform and good-ux and intuitive as possible"), so E presses the main button there too and says so.
+  const placeKey = overMain || fromHotbar
+  usePlaceKey(fromHotbar && !overMain, mainRef)
   const drivable = useCyberspace((s) => s.canDrive() && !s.atHead())
   // A placement lined up again (useShards `placedLast`): how many are placed,
   // and the spot the last one landed on, where an identical copy is refused.
@@ -742,7 +841,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // dataspace (DECK-0008 §5.7; owner ruling 2026-11-10). Its scale is set in SEED.
   const seedStands = pending.type === 'seed'
   const snapHere = seedStands ? seedSnapOffered(plane) : !isMessage && !link && snapOffered(plane, height)
-  const title = intoChest ? 'AIM' : moving ? (pending.type === 'shard' ? 'EDIT' : 'MOVE') : pending.type === 'shard' ? 'DEPLOY' : door ? 'HIDE DOOR' : pending.type === 'blueprint' ? 'LEAVE BLUEPRINT' : `HIDE ${pending.type.toUpperCase()}`
+  const title = intoChest ? 'AIM' : moving ? (pending.type === 'shard' ? 'EDIT' : 'MOVE') : pending.type === 'shard' ? 'PLACE' : door ? 'HIDE DOOR' : pending.type === 'blueprint' ? 'LEAVE BLUEPRINT' : `HIDE ${pending.type.toUpperCase()}`
   // A blueprint card, or a chest with one inside, stays on this device until blueprints go live (useShards cardsStayLocal).
   const cardsLocal = cardsStayLocal(pending)
   const name = pendingName(pending, shard)
@@ -852,8 +951,58 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     ),
   } : null
 
+  // MOVE, first, while placing (above, reachOn): how far it is from you, the six arrows NUDGE's pad has, the same
+  // arrows in the same places (FAR, up, NEAR over left, down, right) stepping it the same way (hud/cursorMoves.tsx,
+  // store/cursorStep.ts stepCursor), and the zoom under them: −, the scale (a press goes back to 2^0, as NUDGE's hub
+  // does) and + (owner, 2026-12-07: "remove near and far, they are useless", "add zoom -, zoom reset (2^x), and zoom +
+  // under the 6 direction buttons"). NUDGE's pad, its + and − with it, stands down while the cards are up.
+  // A VIEW places at any distance, so the number has no cap and no warning colour. The nine keys stand as one 3 by 3 pad
+  // where the card's picture stands on the others, so the card is no taller than any other.
+  // Their keys are printed with a mouse in VIEW (the arrow keys, R, F, Q and E); over MAIN those keys walk, so nothing
+  // is printed.
+  const moves = cursorMoveKeys((_letter, arrow) => arrow)
+  // E zooms in VIEW, except while a placement from the hotbar is up, when it presses HIDE (usePlaceKey, above).
+  const zoomInKey = !overMain && !fromHotbar
+  // Never over MAIN, which stays at 2^0 (the row is hidden there too).
+  const zoomBy = (d: 1 | -1 | 'reset') => (): void => {
+    const cs = useCyberspace.getState()
+    if (!mainPlacing(cs)) cs.adjustScale(d === 'reset' ? -cs.scaleExp : d)
+  }
+  const moveKey = (k: CursorMoveKey): JSX.Element => (
+    <button key={k.cell} type="button" className={`dcard__btn dmove__key dmove__key--${k.cell} chamfered`} data-cell={k.cell} {...bind(() => stepCursor(k.cell))} disabled={stuck.split(' ').includes(k.cell)} title={overMain ? k.title.replace(/ \(.*\)$/, '') : k.title} aria-label={k.title.replace(/ \(.*\)$/, '')}>
+      {k.glyph}
+      {!overMain && <span className="dmove__keyhint" aria-hidden>{k.keyHint}</span>}
+    </button>
+  )
+  const moveCard: DeployCardSpec | null = reachOn ? {
+    id: 'reach', label: 'MOVE', icon: Move, art: 'step', className: 'dcard--moves',
+    body: (
+      <>
+        <CardValue tip={`${away.toLocaleString('en-US')} gibsons from your avatar`}>{distanceWords(away)}</CardValue>
+        <CardFoot>{away === 1 ? '1 GIBSON AWAY' : 'GIBSONS AWAY'}</CardFoot>
+        {/* The arrows and the zoom in one group, laid out by the card's size (styles.css "MOVE while placing"). */}
+        <CardControls label="Move it">
+          <span className="dmove dmove--top">{moves.slice(0, 3).map(moveKey)}</span>
+          <span className="dmove dmove--low">{moves.slice(3).map(moveKey)}</span>
+          {/* Not over MAIN, which stays at 2^0 (store/useTerrain.ts enter): hidden in its place there. */}
+          <span className={`dmove dmove--zoom${overMain ? ' dmove--away' : ''}`} aria-hidden={overMain || undefined}>
+            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--in chamfered" {...bind(zoomBy(-1))} disabled={overMain || scaleExp <= 0} title={zoomInKey ? 'Finer scale (E)' : 'Finer scale'} aria-label="Finer scale">
+              −{zoomInKey && <span className="dmove__keyhint" aria-hidden>E</span>}
+            </button>
+            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--reset chamfered" {...bind(zoomBy('reset'))} disabled={overMain || scaleExp <= 0} title="Reset scale to 2^0" aria-label={`Scale 2^${scaleExp}. Reset to 2^0`}>
+              2<sup>{scaleExp}</sup>
+            </button>
+            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--out chamfered" {...bind(zoomBy(1))} disabled={overMain || scaleExp >= MAX_SCALE_EXP} title={overMain ? 'Coarser scale' : 'Coarser scale (Q)'} aria-label="Coarser scale">
+              +{!overMain && <span className="dmove__keyhint" aria-hidden>Q</span>}
+            </button>
+          </span>
+        </CardControls>
+      </>
+    ),
+  } : null
+
   const stepCard: DeployCardSpec = {
-    id: 'step', label: 'STEP', icon: Move, art: 'step',
+    id: 'step', label: 'STEP', icon: RulerDimensionLine, art: 'step',
     body: (
       <>
         {/* Finer placement than the zoom, the camera left where it is (arkinox, 2026-10-08). Comma and period on a keyboard. */}
@@ -861,7 +1010,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
         <CardFoot>KEYS , AND .</CardFoot>
         <CardControls>
           <button className="dcard__btn dcard__step chamfered" {...bind(() => stepBuild(-1))} disabled={!stepOpen || moveStep <= 0} aria-label="Finer step (comma)" title="Finer step (,)">−</button>
-          <button className="dcard__btn dcard__step chamfered" {...bind(() => stepBuild(1))} disabled={!stepOpen || moveStep >= scaleExp} aria-label="Coarser step (period)" title="Coarser step (.)">+</button>
+          {/* At the zoom, + zooms out (store/buildStep.ts), as MOVE's + does. */}
+          <button className="dcard__btn dcard__step chamfered" {...bind(() => stepBuild(1))} disabled={!stepOpen || (moveStep >= scaleExp && scaleExp >= MAX_SCALE_EXP)} aria-label={moveStep >= scaleExp ? 'Bigger steps (period)' : 'Coarser step (period)'} title={moveStep >= scaleExp ? 'Bigger steps: zooms out (.)' : 'Coarser step (.)'}>+</button>
         </CardControls>
       </>
     ),
@@ -1058,11 +1208,15 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
               : pending.type === 'seed'
                 ? [turnCard, heightCard, stepCard, roomCard, earthCard, spinCard]
                 : [heightCard, stepCard, roomCard]
-  // While SELECT picks the endpoint, the other cards read the cursor, which is not where the portal goes: PORTAL alone.
-  const cards = selecting && portalCards.length > 0 ? [portalCards[0]] : [...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
+  // While SELECT picks the endpoint, the other cards read the cursor, which is not where the portal goes: PORTAL alone,
+  // after MOVE, which steps that cursor.
+  // MOVE leads in every one of them, AIM into a chest and SELECT included (review of #1149): with NUDGE down while the
+  // cards are up, its arrows are the only way to step the cursor on a phone.
+  const lead = moveCard ? [moveCard] : []
+  const cards = selecting && portalCards.length > 0 ? [...lead, portalCards[0]] : [...lead, ...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
 
   return (
-    <div ref={coverRef} className={`${deployBarClass(pad)} chamfered`} role="dialog" aria-label={intoChest ? 'Aim shard for chest' : pending.type === 'shard' ? 'Deploy shard' : door ? 'Hide door' : `Hide ${pending.type}`}>
+    <div ref={coverRef} className={`${deployBarClass(pad, overMain)} chamfered`} style={mainDock !== null ? ({ bottom: mainDock, '--main-dock': `${mainDock}px` } as CSSProperties) : undefined} role="dialog" aria-label={intoChest ? 'Aim shard for chest' : pending.type === 'shard' ? 'Place shard' : door ? 'Hide door' : `Hide ${pending.type}`}>
       {/* The name and the icon on the first line, the buttons on the second
           (owner, 2026-11-29). The action is one short word at one width;
           what the hide is doing, and why it did not happen, is said in the
@@ -1080,7 +1234,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
             <button
               ref={mainRef}
               className="deploybar__deploy chamfered"
-              aria-keyshortcuts="Control+Enter"
+              aria-keyshortcuts={placeKey ? 'E' : 'Control+Enter'}
               disabled={selecting ? working || selfLoop : empty || working || here || !!lookRefusal || tooBig || portalTooBig || pasteBad}
               aria-busy={working || undefined}
               title={selecting ? (selfLoop ? 'Move the cursor off the portal to pick where it leads' : 'Lead the portal here') : pasteBad ? 'Not a coordinate: paste its 64 hex or a /C/ link' : portalTooBig ? PORTAL_TOO_BIG : lookRefusal ?? (meter?.objectRefusal ? OBJECT_TOO_BIG_LINE : tooBig ? bagTooBigLine(bagRows.length > 0, sealingId !== null) : placing ? 'Place it here, then fill it' : here ? 'The last one is here. Move, or change how it goes out, to place another' : route === 'cloud' ? 'Its key is computed by HOSAKA' : localEst)}
@@ -1089,6 +1243,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
             >
               {working && <LoaderCircle className="deploybar__spin" size={12} strokeWidth={2.5} aria-hidden />}
               {selecting ? 'CONFIRM' : placing ? <>{verb}<GoArrow /></> : empty ? `${pending.type.toUpperCase()} IS EMPTY` : here && !working ? 'PLACED HERE' : verb}
+              {placeKey && !working && <Key desktop>E</Key>}
             </button>
             {/* Once hiding, it finishes where it was placed: CANCEL would only pretend. Except while a seed's work is mining (DECK-0008 §7).
                 After a placement it is DONE (owner, 2026-12-02), at the same width: back where the deploy came from. */}
@@ -1122,7 +1277,7 @@ function audioNow(): { a: AudioItem; inner: number; outer: number; room: number;
   if (s.pending?.type !== 'audio') return null
   const cs = useCyberspace.getState()
   const step = buildStepOf(cs)
-  const at = deployPoint(cs.cursor, step, s.deployHeight)
+  const at = deployPoint(buildAt(cs), step, s.deployHeight)
   const { inner, outer } = placingSpheres(s.pending.audio, at, s.deployHeight, step)
   const source = sourceLocal(at, s.deployHeight)
   return { a: s.pending.audio, inner, outer, room: inscribedRadius(source, 2 ** s.deployHeight), cap: fadeCap(s.deployHeight), endCap: fadeEndCap(s.deployHeight), height: s.deployHeight }
@@ -1193,7 +1348,9 @@ export function setFadeEnd(next: (shown: number) => number): void {
  * while a value is automatic (FADE START half the way to the nearest wall,
  * FADE END one step past FADE START) and a tap on it goes back to that;
  * nothing else changes a value set by hand. The ghost shows FADE START as blue
- * rings and FADE END as fainter ones.
+ * rings and FADE END as red ones, each the radius on its card in gibsons, and
+ * the two cards carry the same blue and red (`tint`: their pager tiles' icons,
+ * their art and the line under their numbers).
  *
  * START (BY ITSELF or ON TAP: AUTOPLAY), REPEAT (LOOP, ONCE, or a one-shot's
  * EVERY ENTRY) and WALK ONLY are the item's play settings, set here rather
@@ -1216,7 +1373,7 @@ function fadeCards({ audio: a, height, fadeRoom, cursor, step, bind }: { audio: 
   const repeat = a.loop ? 'LOOP' : a.retrigger === 'auto' ? 'EVERY ENTRY' : 'ONCE'
   return [
     {
-      id: 'fade', label: oneShot ? 'TRIGGER ZONE' : 'FADE START', icon: Volume2, art: oneShot ? 'trigger' : 'fade-start',
+      id: 'fade', label: oneShot ? 'TRIGGER ZONE' : 'FADE START', icon: Volume2, art: oneShot ? 'trigger' : 'fade-start', tint: 'fade-start',
       body: (
         <>
           <CardValue tip={radius(r)}>
@@ -1233,7 +1390,7 @@ function fadeCards({ audio: a, height, fadeRoom, cursor, step, bind }: { audio: 
       ),
     },
     {
-      id: 'fadeend', label: 'FADE END', icon: AudioWaveform, art: 'fade-end',
+      id: 'fadeend', label: 'FADE END', icon: AudioWaveform, art: 'fade-end', tint: 'fade-end',
       body: (
         <>
           <CardValue tip={radius(end)}>
@@ -1348,7 +1505,7 @@ function Pow({ e }: { e: number }): JSX.Element {
 /**
  * The bag's cards (lib/hidden.ts BagSettings), for every kind of thing, after
  * the pager's BAG divider: BAG (what is already there, and for a shard the
- * meter, BagMeterRow), HEIGHT HINT, SECTOR HINT, CONTENTS, MONEY (only with
+ * meter, BagMeterRow), HEIGHT HINT, SECTOR HINT, CONTENTS HINT, MONEY (only with
  * cashu or an NFT inside) and HINT MESSAGE. `existing` is how many of your
  * things the cursor's region already holds: the settings are that bag's, and
  * BAG says so. In a room (`room`) the bag says nothing in public (§3.7.2):
@@ -1414,7 +1571,7 @@ export function bagCards({ height, bag, existing, claimable, room = false, meter
       ),
     },
     {
-      id: 'contents', label: 'CONTENTS', icon: Blocks, art: 'contents', group: 'BAG', dim: room,
+      id: 'contents', label: 'CONTENTS HINT', icon: Blocks, art: 'contents', group: 'BAG', dim: room,
       body: (
         <>
           <CardValue small>{room ? 'NONE' : bag.contents ? 'ON' : 'OFF'}</CardValue>

@@ -201,43 +201,50 @@ describe('Starred Places', () => {
     expect((await load()).getState().places.map((p) => p.nickname)).toEqual(['home'])
   })
 
-  it('says "Added" only when the nickname field closes, under the nickname when one was saved', async () => {
+  it('REMOVE with UNDO keeps the place whole for UNDO_MS: UNDO brings it back as it was, in its place by date', async () => {
     const S = await load()
-    const { useToast } = await import('../useToast')
-    useToast.getState().dismiss()
+    const { UNDO_MS } = await import('../starredChunks')
+    S.getState().add(spot(6n), 9)
+    S.getState().add(spot(7n))
+    S.getState().rename({ input: '6, 2, 3', plane: 0 }, 'Rooftop')
+    const was = S.getState().places.find((p) => p.input === '6, 2, 3')!
+    expect(S.getState().removeUndoable({ input: '6, 2, 3', plane: 0 }, 1000)).toBe(true)
+    expect(S.getState().places.map((p) => p.input)).toEqual(['7, 2, 3'])
+    expect(S.getState().removed).toEqual({ place: was, until: 1000 + UNDO_MS })
+    expect(S.getState().undoRemove()).toBe(true)
+    expect(S.getState().places.find((p) => p.input === '6, 2, 3')).toEqual(was)
+    expect(S.getState().removed).toBeNull()
+    // Its time up: the removal holds, and a second UNDO does nothing.
+    S.getState().removeUndoable({ input: '6, 2, 3', plane: 0 }, 1000)
+    S.getState().expireUndo(1000 + UNDO_MS - 1)
+    expect(S.getState().removed).not.toBeNull()
+    S.getState().expireUndo(1000 + UNDO_MS)
+    expect(S.getState().removed).toBeNull()
+    expect(S.getState().undoRemove()).toBe(false)
+    expect(S.getState().places.map((p) => p.input)).toEqual(['7, 2, 3'])
+    // Nothing there to remove: nothing offered.
+    expect(S.getState().removeUndoable({ input: '9, 9, 9', plane: 0 })).toBe(false)
+  })
+
+  it('UNDO lasts across a re-read of the same identity\'s list (another tab saving), and goes with a switch', async () => {
+    const S = await load()
     S.getState().add(spot(6n))
-    S.getState().beginNaming({ input: '6, 2, 3', plane: 0 })
-    expect(S.getState().naming).toEqual({ input: '6, 2, 3', plane: 0 })
-    expect(useToast.getState().toast).toBeNull()
-    S.getState().finishNaming('  Rooftop ')
-    expect(S.getState().naming).toBeNull()
-    expect(S.getState().places[0].nickname).toBe('Rooftop')
-    expect(useToast.getState().toast).toMatchObject({ label: 'Added to your Starred Places in the View panel', meta: 'Rooftop', mark: 'star' })
+    S.getState().add(spot(7n))
+    S.getState().removeUndoable({ input: '6, 2, 3', plane: 0 })
+    await current!.starredList.flush()
+    await current!.starredList.reread()
+    expect(S.getState().removed?.place.input).toBe('6, 2, 3')
+    expect(S.getState().undoRemove()).toBe(true)
+    S.getState().removeUndoable({ input: '6, 2, 3', plane: 0 })
+    await current!.starredList.setOwner(OTHER)
+    expect(S.getState().removed).toBeNull()
   })
 
-  it('keeps the place starred under its own label when the nickname is skipped', async () => {
-    const S = await load()
-    const { useToast } = await import('../useToast')
-    S.getState().add(spot(8n, 0, 'PARIS'))
-    S.getState().beginNaming({ input: '8, 2, 3', plane: 0 })
-    S.getState().finishNaming(null)
-    expect(S.getState().places).toHaveLength(1)
-    expect(S.getState().places[0].nickname).toBeUndefined()
-    expect(useToast.getState().toast).toMatchObject({ meta: 'PARIS' })
-    // A second close does nothing: the field is already gone.
-    useToast.getState().dismiss()
-    S.getState().finishNaming('late')
-    expect(useToast.getState().toast).toBeNull()
-    expect(S.getState().places[0].nickname).toBeUndefined()
-  })
-
-  it('closes the field and the card of a place that is removed', async () => {
+  it('closes the card of a place that is removed', async () => {
     const S = await load()
     S.getState().add(spot(3n))
-    S.getState().beginNaming({ input: '3, 2, 3', plane: 0 })
     S.getState().select({ input: '3, 2, 3', plane: 0 })
     S.getState().remove({ input: '3, 2, 3', plane: 0 })
-    expect(S.getState().naming).toBeNull()
     expect(S.getState().selected).toBeNull()
   })
 

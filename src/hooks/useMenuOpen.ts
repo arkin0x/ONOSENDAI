@@ -16,7 +16,7 @@
  */
 
 import { create } from 'zustand'
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 
 export const MENU_OPEN_KEY = 'onosendai:menu-open'
 
@@ -73,7 +73,47 @@ export function toggleMenuOpen(): void {
   if (!external || !useMenuIsOpen.getState().toggleable) return
   // A dialog over everything keeps the keys: the menu behind it stays as it is.
   if (typeof document !== 'undefined' && document.querySelector?.('[aria-modal="true"]')) return
+  menuFocusFollows('key')
   external((open) => !open)
+}
+
+/** What opened or closed the menu: a pointer's click on the menu button, or a key (M, Escape, or Enter or Space on the
+ * focused button, which the browser turns into a click with no pointer: `detail` 0). */
+export type MenuFocusCause = 'click' | 'key'
+
+/**
+ * What the next open or close of the menu's own controls was (the menu button, M, Escape): keyboard focus follows it
+ * then (useMenuFocus). Anything else that opens or folds the menu (the tutorial, a PLACE, a hidden thing opening)
+ * leaves it null, and focus where it is, so a modal's field never loses it.
+ */
+let focusFollows: MenuFocusCause | null = null
+
+/** The open or close about to happen is the menu's own control's, by `cause`: focus follows it (useMenuFocus). */
+export function menuFocusFollows(cause: MenuFocusCause): void {
+  focusFollows = cause
+}
+
+/**
+ * Keyboard focus across the menu's open and close (reviews of #1130 and #1134). The menu button is the ✕ while the
+ * menu is open (hud/MenuButton.tsx), so: opened by the button or M, focus goes to it. Closed by a key (M, Escape, or
+ * Enter or Space on the focused ✕), focus leaves it and the keys go back to the game, so the next Enter is HOP HERE
+ * and never opens the menu again (held, it no longer opens and shuts it over and over). Closed by a pointer's click,
+ * focus stays on the button, where the click put it. Returns the ref the button takes.
+ */
+export function useMenuFocus(open: boolean): (el: HTMLElement | null) => void {
+  const el = useRef<HTMLElement | null>(null)
+  const seen = useRef(open)
+  useEffect(() => {
+    if (seen.current === open) return
+    seen.current = open
+    const cause = focusFollows
+    focusFollows = null
+    const node = el.current
+    if (!cause || !node) return
+    if (open || cause === 'click') node.focus()
+    else node.blur()
+  }, [open])
+  return useCallback((node: HTMLElement | null) => { el.current = node }, [])
 }
 
 /** useState for the menu's open state, starting where it was last left and saving every change. */

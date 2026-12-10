@@ -53,13 +53,14 @@ import { nip19 } from 'nostr-tools'
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
 import { NO_BROADCAST, holdBroadcastWhile } from '../../lib/noBroadcast'
-import { setTerrainSession, surveyTarget, terrainSession, useTerrain } from '../useTerrain'
+import { setTerrainSession, surveyTarget, syncTerrain, terrainSession, useTerrain } from '../useTerrain'
 import {
   AIM_COLORS, BATCH_NEAR, LAYER_CONTENT, RATE_BACKOFF_MS, READ_EVERY_MS, addCrew, aimAt, chunkRegionKey, confirmTags, flush, liveChanged, readChunks,
   removeCrew, resetShare, retireDeviceKey, sceneDraws, setShareDeps, shownRevision, useShare,
 } from '../terrainShare'
 import { groundFor, groundRevisionFor } from '../useTerrain'
-import { chunksAround, explicitCells, sharedKeys } from '../terrainShare'
+import { chunksAround, drawLook, explicitCells, sharedKeys, lookBases, readNear, READ_GAP_MS } from '../terrainShare'
+import { LOOK_REST_MS, noteLook, resetLook } from '../../terrain/lookCentre'
 import { setGroundWriteRevisionForTests } from '../../lib/terrain/groundRevision'
 import { SURVEYED, foldChunk, openTerrainDb, readOwner } from '../../lib/terrain/terrainDb'
 import { encodeLayer } from '../../lib/terrain/layer'
@@ -214,6 +215,13 @@ describe('the builder key is named on the next move you sign anyway', () => {
       await flush('test')
       expect(published).toHaveLength(0)
       expect(useShare.getState().words).toMatch(/next move/)
+      // The CHAIN chip says the blocks are only on this device, for this identity (owner item 24).
+      expect(useShare.getState().unnamed).toBe(me())
+      // LOCAL is a choice: nothing is said, and LIVE again says it again.
+      setShareDeps({ live: () => false }); liveChanged(false)
+      expect(useShare.getState().unnamed).toBeNull()
+      setShareDeps({ live: () => true }); liveChanged(true)
+      expect(useShare.getState().unnamed).toBe(me())
       const again = await sign({ kind: 3333, created_at: Math.floor(Date.now() / 1000), tags: [['A', 'hop']], content: '' })
       expect(again.tags).toContainEqual(['builder', key])
       const fixed = await sign(fixTags({ kind: 3333, created_at: Math.floor(Date.now() / 1000), tags: [['A', 'hop']], content: '' }))
@@ -221,9 +229,25 @@ describe('the builder key is named on the next move you sign anyway', () => {
       hold(spawn)
       await confirmTags()
       expect(namedKey(me())?.named).toBe(spawn.id)
+      // Named: the blocks are on their way, and the chip says nothing more of them.
+      expect(useShare.getState().unnamed).toBeNull()
       const after = await sign({ kind: 3333, created_at: Math.floor(Date.now() / 1000), tags: [['A', 'hop']], content: '' })
       expect(after.tags.some((t) => t[0] === 'builder')).toBe(false)
     } finally { off() }
+  })
+})
+
+describe('the CHAIN chip\'s word on blocks waiting for the key (owner item 24)', () => {
+  it('is not said before this device\'s builder record is in hand: "not named" is not known yet', async () => {
+    await named(false)
+    await surveyHere()
+    mineSome(3)
+    await flush('test')
+    expect(useShare.getState().unnamed).toBe(me())
+    // The record not in hand (as before the database answers on a load): nothing is said.
+    forgetBuilderRecords()
+    liveChanged(true)
+    expect(useShare.getState().unnamed).toBeNull()
   })
 })
 
@@ -1530,5 +1554,72 @@ describe('the ground\'s revision (DECK-0009 revision 3: a chunk keeps the revisi
     let other = 0
     for (let o = 0; o < 32768; o++) if (blocks[o] !== g2[o]) other++
     expect(other).toBe(1)
+  })
+})
+
+describe('the chunks round where a third-person camera looks (owner, 2026-12-03)', () => {
+  afterEach(() => { resetLook(); useCyberspace.setState({ walking: false }) })
+
+  it('are held in the field only while far and in third person: let go in first-person WALK', async () => {
+    const p = spawnPlace()
+    standAt(p)
+    await syncTerrain()
+    await settle(300)
+    const s = terrainSession!
+    const hc = chunkOf(p.x, p.y, p.z, p.plane)
+    const keyAt = (dx: number): string => chunkKey({ x: hc.x + 32n * BigInt(dx), y: hc.y, z: hc.z, plane: p.plane })
+    // Surveyed chunks along +x from 3 to 7 chunks off: past the ring round you.
+    for (let dx = 3; dx <= 7; dx++) s.surveyedKeys.add(keyAt(dx))
+    await syncTerrain()
+    const held = (dx: number): boolean => !!s.world.slotByKey(keyAt(dx))?.blocks
+    expect([3, 4, 5, 6, 7].some(held)).toBe(false)
+    // The camera looks one chunk off: no look centre, nothing more held.
+    const restLook = (dx: number): void => {
+      const l = { x: p.x + 32n * BigInt(dx), y: p.y, z: p.z }
+      noteLook(l, p, p.plane, 0)
+      noteLook(l, p, p.plane, LOOK_REST_MS)
+    }
+    restLook(1)
+    await syncTerrain()
+    expect([3, 4, 5, 6, 7].some(held)).toBe(false)
+    // Five chunks off: the ring round it (3 to 7) held too.
+    restLook(5)
+    await syncTerrain()
+    expect([3, 4, 5, 6, 7].every(held)).toBe(true)
+    // First-person WALK: the look ring and the ones kept for it go at once.
+    useCyberspace.setState({ walking: true })
+    await syncTerrain()
+    expect([3, 4, 5, 6, 7].some(held)).toBe(false)
+  })
+
+  it('never ask the relay: the reads round you are as they were, wherever the camera looks', async () => {
+    const p = spawnPlace()
+    standAt(p)
+    await syncTerrain()
+    await settle(300)
+    let now = Date.now() + 60_000
+    const asks: string[][] = []
+    setShareDeps({
+      now: () => now,
+      query: async (f) => { if (f.kinds?.includes(LAYER_KIND)) asks.push([...((f as Record<string, string[]>)['#d'] ?? [])]); return held.filter((e) => matches(f, e)) },
+    })
+    const idsOf = (bases: ChunkBase[]): Set<string> => new Set(bases.map((b) => chunkRegionKey(b).lookupId))
+    const asked = (): Set<string> => new Set(asks.flat())
+    const mine = idsOf(chunksAround(p, p.plane))
+    // The camera's target rests five chunks off, then six: the reads ask for your chunks alone.
+    for (const dx of [5n, 6n]) {
+      const look = { x: p.x + dx * 32n, y: p.y, z: p.z }
+      noteLook(look, p, p.plane, 0)
+      noteLook(look, p, p.plane, LOOK_REST_MS)
+      const round = idsOf(lookBases(look, p, p.plane))
+      expect(round.size).toBeGreaterThan(0)
+      now += READ_GAP_MS + 1
+      asks.length = 0
+      await readNear(true)
+      await drawLook()
+      expect(asks.length).toBeGreaterThan(0)
+      expect([...asked()].every((id) => mine.has(id))).toBe(true)
+      expect([...asked()].some((id) => round.has(id))).toBe(false)
+    }
   })
 })

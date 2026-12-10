@@ -50,6 +50,7 @@ import { flushSync } from 'react-dom'
 import { create } from 'zustand'
 import { topEscape } from './useEscape'
 import { walkLookBy } from '../lib/walkLook'
+import { guardLookMove, mouseLookGuard, noteLookFrame, resetLookSpikeGuard } from '../lib/lookSpike'
 import { SCENE_CANVAS } from '../scene/sceneCanvas'
 import { armVirtualCursor, startVirtualCursor, stopVirtualCursor, virtualCursorOn, virtualEventSending } from './virtualCursor'
 
@@ -76,6 +77,8 @@ export const useMouseLock = create<{ wanted: boolean; locked: boolean }>(() => (
 const claims: MouseLockClaim[] = []
 /** When the lock last went away, for Esc: the press that freed the mouse does nothing else. */
 let lockLostAt = -Infinity
+/** Whether the page let the mouse go itself (freeMouse): that is no Esc, so no Esc after it is swallowed. */
+let freeing = false
 /** Whether the page's first capture has been said: shared by both modes, so the hint is said once, in whichever mode captures first. */
 let hinted = false
 /** The press that freed or took the mouse: nothing in the scene answers it (scene/TerrainLayer.tsx, App's scene tap). */
@@ -104,6 +107,17 @@ export function lockWanted(): boolean {
 }
 
 /** True when an Esc now is the one that just freed the mouse (the mode stays, nothing closes). */
+/**
+ * Let the mouse go from the page, for something that needs the pointer at once (MAIN's placing cards,
+ * store/mainPlace.ts): no Esc freed it, so an Esc pressed right after is heard (review of #1135: it was taken
+ * for the press that freed the mouse, and the cards stayed).
+ */
+export function freeMouse(): void {
+  if (!mouseLocked()) return
+  freeing = true
+  try { document.exitPointerLock() } catch { freeing = false }
+}
+
 export function escFreedMouse(now: number = performance.now()): boolean {
   return now - lockLostAt < 400
 }
@@ -250,20 +264,34 @@ export function recaptureOnTap(): boolean {
   return recapture()
 }
 
+/** The captured mouse's recent moves, for telling a lone impossible jump from a turn (lib/lookSpike.ts). */
+const spikes = mouseLookGuard
+
 function install(): () => void {
   const sync = (): void => { useMouseLock.setState({ wanted: claims.length > 0, locked: mouseLocked() }) }
   // Whether the mouse was captured at the last change: only a capture that ends is a loss (Esc's window, escFreedMouse).
   let held = mouseLocked()
+  // While captured, when each frame is drawn: how the guard tells a stall (moves heaped into one) from a pause (lib/lookSpike.ts).
+  let raf = 0
+  const frame = (t: number): void => {
+    noteLookFrame(spikes, t)
+    raf = mouseLocked() ? requestAnimationFrame(frame) : 0
+  }
+  if (held && typeof requestAnimationFrame === 'function') raf = requestAnimationFrame(frame)
   const change = (): void => {
+    // A capture begun or ended: the moves before it are no run to judge by.
+    resetLookSpikeGuard(spikes)
     if (mouseLocked()) {
+      if (!raf && typeof requestAnimationFrame === 'function') raf = requestAnimationFrame(frame)
       held = true
       const first = !hinted
       hinted = true
       for (const c of [...claims]) c.onLocked?.(first)
     } else if (held) {
       held = false
-      lockLostAt = performance.now()
+      if (!freeing) lockLostAt = performance.now()
     }
+    freeing = false
     sync()
   }
   // A refused capture loses nothing: no Esc is swallowed for it.
@@ -273,7 +301,9 @@ function install(): () => void {
     const e = ev as PointerEvent
     if (e.pointerType && e.pointerType !== 'mouse') return
     if (!mouseLocked() || virtualCursorOn() || virtualEventSending() || cardOpen()) return
-    walkLookBy(e.movementX ?? 0, e.movementY ?? 0)
+    // A lone impossible jump (Chromium on Windows) is held, not turned (lib/lookSpike.ts).
+    const [dx, dy] = guardLookMove(spikes, e.movementX ?? 0, e.movementY ?? 0, e.timeStamp)
+    if (dx !== 0 || dy !== 0) walkLookBy(dx, dy)
   }
   // Every press starts unswallowed; in WALK a click while captured frees the mouse and is swallowed.
   const down = (ev: Event): void => {
@@ -293,15 +323,17 @@ function install(): () => void {
   document.addEventListener('pointermove', move, true)
   window.addEventListener('pointerdown', down, true)
   // Every frame: a card opening or closing shows or hides the triangle within the frame; a mode's reason to free the mouse frees it.
-  const frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f: () => void) => setTimeout(f, 16) as unknown as number
-  const unframe = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : (id: number) => clearTimeout(id)
-  let raf = 0
-  const tick = (): void => { syncCursor(); raf = frame(tick) }
-  raf = frame(tick)
+  const nextFrame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f: () => void) => setTimeout(f, 16) as unknown as number
+  const cancelFrame = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : (id: number) => clearTimeout(id)
+  let syncRaf = 0
+  const tick = (): void => { syncCursor(); syncRaf = nextFrame(tick) }
+  syncRaf = nextFrame(tick)
   return () => {
-    unframe(raf)
+    cancelFrame(syncRaf)
     stopVirtualCursor()
     document.removeEventListener('pointerlockchange', syncCursor)
+    if (raf) cancelAnimationFrame(raf)
+    raf = 0
     document.removeEventListener('pointerlockchange', change)
     document.removeEventListener('pointerlockerror', refused)
     document.removeEventListener('pointermove', move, true)
@@ -354,6 +386,7 @@ export function resetMouseLockForTests(): void {
   uninstall = null
   releasing = false
   lockLostAt = -Infinity
+  freeing = false
   hinted = false
   swallowed = false
   lastPointer = ''

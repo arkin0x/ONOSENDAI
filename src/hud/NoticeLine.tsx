@@ -20,7 +20,8 @@
  * does what its words say.
  */
 
-import { memo, useCallback, useState } from 'react'
+import { setStatusPanel, useStatusPanelOpen } from './statusPanels'
+import { memo, useCallback, useEffect } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { create } from 'zustand'
 import { noCallout } from '../hooks/useRepeatable'
@@ -38,6 +39,8 @@ export interface Notice {
   rank: number
   /** What it is, so two that say the same thing show once (noticesShown). */
   kind: string
+  /** The action a tap takes, set apart after the words (PUBLISH): the fact, then its one action. */
+  act?: string
 }
 
 interface NoticeBoard {
@@ -57,7 +60,7 @@ export function setNotice(id: string, notice: Notice | null): void {
     useNotices.setState({ items: next })
     return
   }
-  if (was && was.words === notice.words && was.label === notice.label && was.tone === notice.tone && was.rank === notice.rank && was.kind === notice.kind && was.Icon === notice.Icon) {
+  if (was && was.words === notice.words && was.label === notice.label && was.tone === notice.tone && was.rank === notice.rank && was.kind === notice.kind && was.Icon === notice.Icon && was.act === notice.act) {
     // The same words: keep the newest press (it may close over newer state) without a render.
     was.press = notice.press
     return
@@ -68,13 +71,15 @@ export function setNotice(id: string, notice: Notice | null): void {
 /**
  * The notices to show, most important first, with the ones another already
  * says taken out: "not checked" while publishing says its moves are paused for
- * no answer, and "catching up" while Fluid WALK's paused note says so.
+ * no answer, "catching up" while Fluid WALK's paused note says so, and moves
+ * not published while publishing says they wait for a relay (with why).
  */
 export function noticesShown(items: Record<string, Notice>, fluidPaused: boolean): Notice[] {
   const all = Object.values(items)
   const kinds = new Set(all.map((n) => n.kind))
   return all
     .filter((n) => !(n.kind === 'unchecked' && kinds.has('held')))
+    .filter((n) => !(n.kind === 'stuck' && kinds.has('waiting')))
     .filter((n) => !(n.kind === 'catching' && fluidPaused))
     .sort((a, b) => a.rank - b.rank)
 }
@@ -93,6 +98,7 @@ const NoticeButton = memo(function NoticeButton({ n, after }: { n: Notice; after
     >
       <n.Icon className="hudnotice__icon" size={12} strokeWidth={2.25} aria-hidden />
       <span className="hudnotice__words">{n.words}</span>
+      {n.act && <span className="hudnotice__act">{n.act}</span>}
     </button>
   )
 })
@@ -102,12 +108,18 @@ export function NoticeLine(): JSX.Element | null {
   const paused = useFluidWalk((s) => s.paused)
   const walking = useCyberspace((s) => s.walking)
   const fluidPaused = paused && walking
-  const [open, setOpen] = useState(false)
-  const fold = useCallback(() => setOpen(false), [])
+  // One status-row panel open at a time (hud/statusPanels.ts): the +N list counts as one.
+  const open = useStatusPanelOpen('notices')
+  const fold = useCallback(() => setStatusPanel('notices', false), [])
   const shown = noticesShown(items, fluidPaused)
+  // The list gone (nothing more to show): it is no longer the open panel.
+  const listed = shown.length > 1
+  useEffect(() => { if (!listed && open) setStatusPanel('notices', false) }, [listed, open])
+  // Unmounted (the chips folded away), the list is closed, as it was when it lived in the line.
+  useEffect(() => () => setStatusPanel('notices', false), [])
   if (shown.length === 0) return null
   const more = shown.length - 1
-  const toggle = (): void => setOpen((o) => !o)
+  const toggle = (): void => setStatusPanel('notices', !open)
   return (
     <div className={`hudnotices${open && more > 0 ? ' is-open' : ''}`} role="status" aria-live="polite">
       <div className="hudnotices__first">
@@ -124,7 +136,12 @@ export function NoticeLine(): JSX.Element | null {
           >{open ? '-' : `+${more}`}</button>
         )}
       </div>
-      {open && shown.slice(1).map((n) => <NoticeButton key={n.kind + n.words} n={n} after={fold} />)}
+      {/* The rest, laid over what is under the line (styles.css .hudpanel), so nothing moves as the list opens. */}
+      {open && more > 0 && (
+        <div className="hudnotices__rest hudplate hudpanel chamfered">
+          {shown.slice(1).map((n) => <NoticeButton key={n.kind + n.words} n={n} after={fold} />)}
+        </div>
+      )}
     </div>
   )
 }

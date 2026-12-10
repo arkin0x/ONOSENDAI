@@ -32,6 +32,8 @@ const { clearRideDestination } = await import('../destination')
 const idle = { ...useHyperspace.getState().sync }
 const home = { ...useCyberspace.getState().position }
 afterEach(() => {
+  // Past the tour a goal lined up opens VIEW on it (viewToggle lineUpHop): no view is left for the next test.
+  if (useCyberspace.getState().focus !== null) useCyberspace.getState().clearFocus()
   useGoal.setState({ goal: null })
   useHyperspace.setState({ sync: { ...idle }, tipHeight: null })
   useHyperspace.getState().setDestination(null)
@@ -41,6 +43,9 @@ afterEach(() => {
 })
 const me = { ...useCyberspace.getState().identity }
 
+/** The store as it stands, read as VIEW (GOAL shows only there; the store's own VIEW needs a whole focus). */
+const inView = () => ({ ...useCyberspace.getState(), viewing: () => true })
+
 /** The line synced with no stops on it: every trip is a walk. */
 const synced = (): void => { useHyperspace.setState({ sync: { ...idle, status: 'ready' }, tipHeight: 0 }) }
 
@@ -48,10 +53,20 @@ describe('GOAL beside the star', () => {
   it('is hidden while the spot on screen is your avatar, and shown once it is not', () => {
     const s = useCyberspace.getState()
     useCyberspace.setState({ cursor: { ...s.position } })
-    expect(goalButtonState(useCyberspace.getState(), null)).toBeNull()
+    expect(goalButtonState(inView(), null)).toBeNull()
     useCyberspace.setState({ cursor: { ...s.position, x: s.position.x + 3n } })
-    expect(goalButtonState(useCyberspace.getState(), null)).toEqual({ label: expect.any(String), set: false })
+    expect(goalButtonState(inView(), null)).toEqual({ label: expect.any(String), set: false })
     useCyberspace.setState({ cursor: { ...s.position } })
+  })
+
+  it('shows only in VIEW (owner, 2026-12-03): the cursor off your avatar outside VIEW is no GOAL', () => {
+    const s = useCyberspace.getState()
+    useCyberspace.setState({ cursor: { ...s.position, x: s.position.x + 3n } })
+    expect(goalButtonState({ ...useCyberspace.getState(), viewing: () => false }, null)).toBeNull()
+    expect(goalButtonState(inView(), null)).not.toBeNull()
+    // In VIEW with the cursor back on your avatar: hidden again.
+    useCyberspace.setState({ cursor: { ...s.position } })
+    expect(goalButtonState(inView(), null)).toBeNull()
   })
 
   it('stands right of the star, the two as one centered group', () => {
@@ -72,7 +87,7 @@ describe('GOAL beside the star', () => {
     expect(useCyberspace.getState().events.length).toBe(events)
     expect(useHyperspace.getState().destination).toBeNull()
     // Lit while the spot on screen is the goal.
-    expect(goalButtonState(useCyberspace.getState(), goal)?.set).toBe(true)
+    expect(goalButtonState(inView(), goal)?.set).toBe(true)
     useGoal.getState().clear()
     expect(useGoal.getState().goal).toBeNull()
     useCyberspace.setState({ cursor: { ...s.position } })
@@ -91,6 +106,21 @@ describe('one press sets the destination', () => {
     expect(useCyberspace.getState().position).toEqual(home)
     expect(useCyberspace.getState().events.length).toBe(events)
     expect(useToast.getState().toast).toBeNull()
+    // Past the tour there is no HOP to line it up in: VIEW on the goal, HOP HERE ready (owner, 2026-12-03).
+    expect(useCyberspace.getState().viewing()).toBe(true)
+  })
+
+  it('on the teaching list the cursor lines up at your head, HOP\'s way, as before', async () => {
+    const { useNewcomer } = await import('../../newcomer/useNewcomer')
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    try {
+      synced()
+      useGoal.getState().planTo(target(), 0, 'There')
+      expect(useCyberspace.getState().cursor).toEqual(target())
+      expect(useCyberspace.getState().focus).toBeNull()
+    } finally {
+      useNewcomer.setState({ record: { seen: [] } })
+    }
   })
 
   it('a plan made while the line syncs is set once the sync is done', () => {
@@ -142,6 +172,22 @@ describe('what happens later, by itself', () => {
     expect(useHyperspace.getState().viewOwned).toBe(true)
     expect(useCyberspace.getState().cursor).toEqual(home)
     expect(useGoal.getState().goal).toBeNull()
+  })
+
+  it('watching TV when the sync finishes: no VIEW opened under TV (which would end it), and the goal goes', async () => {
+    const { useTv } = await import('../useTv')
+    useGoal.getState().planTo(target(), 0, 'There')
+    expect(useGoal.getState().goal?.plan.kind).toBe('loading')
+    useTv.setState({ on: true })
+    try {
+      synced()
+      expect(useTv.getState().on).toBe(true)
+      expect(useCyberspace.getState().focus).toBeNull()
+      expect(useCyberspace.getState().cursor).toEqual(home)
+      expect(useGoal.getState().goal).toBeNull()
+    } finally {
+      useTv.setState({ on: false })
+    }
   })
 
   it('a sync that finishes after LATER_MS sets nothing', () => {

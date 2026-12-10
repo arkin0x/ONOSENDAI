@@ -38,7 +38,7 @@
 
 import { create } from 'zustand'
 import { RETIRED_STEPS, TUTORIAL_SCRIPT } from '../tutorial/script'
-import type { TutorialScript, TutorialStep, TutorialWait } from '../tutorial/types'
+import type { TutorialHome, TutorialScript, TutorialStep, TutorialWait } from '../tutorial/types'
 import type { DemoAction } from '../demo/types'
 import { applyTutorialRoute, arrivalModeAsked, isTutorialPath, landedPath, readProgress, takeTutorialAsk, tutorialAsked, tutorialOn, writeProgress, type TutorialAnchor, type TutorialProgress } from '../tutorial/gate'
 import { aimCursor, applyScene, useDemo, watchAction } from './useDemo'
@@ -75,6 +75,40 @@ const TUTORIAL_EFFECTS = new Map<string, TutorialEffect>()
 
 export function registerTutorialEffect(name: string, effect: TutorialEffect): void {
   TUTORIAL_EFFECTS.set(name, effect)
+}
+
+/**
+ * Where a step stands the player (TutorialStep `home`): MAIN at your head, or
+ * VIEW at your avatar. Registered by tutorial/mainView.ts, which knows the
+ * mode stores; this engine imports none of them, since they read it.
+ */
+const TUTORIAL_HOMES = new Map<TutorialHome, () => void>()
+
+export function registerTutorialHome(home: TutorialHome, stand: () => void): void {
+  TUTORIAL_HOMES.set(home, stand)
+}
+
+/**
+ * MAIN as the engine reads it for a step that needs it (TutorialStep
+ * `needsMain`): whether the player stands in MAIN at their own head now, and
+ * a subscription that calls back whenever that may have changed. Set by
+ * tutorial/mainView.ts, for the same reason as the homes; unset, nobody is
+ * ever in MAIN.
+ */
+export interface TutorialMainSense {
+  inMain: () => boolean
+  subscribe: (onChange: () => void) => () => void
+}
+
+let mainSense: TutorialMainSense | null = null
+
+export function senseTutorialMain(sense: TutorialMainSense | null): void {
+  mainSense = sense
+}
+
+/** Whether the player stands in MAIN at their own head, as the registered sense says. */
+function inMainNow(): boolean {
+  return mainSense?.inMain() ?? false
 }
 
 /** Run a registered effect once, for a coach button (TutorialStep `action`); what it returns to undo is not kept. */
@@ -359,9 +393,27 @@ export const useTutorial = create<TutorialState>((set, get) => {
       get().end('skipped')
       return
     }
+    // A step that needs MAIN, come to anywhere else: the same, with the step
+    // that asks for MAIN (the tour on MAIN and VIEW: plan 2.3).
+    if (step.needsMain && !inMainNow()) {
+      const back = steps.findIndex((s) => s.id === step.needsMain)
+      if (back >= 0 && from !== back) { enter(back); return }
+      let past = index
+      while (past < steps.length && (steps[past].needsMain || steps[past].branch)) past++
+      if (past < steps.length) { enter(past); return }
+      get().end('skipped')
+      return
+    }
     set({ index, done: !step.wait, explaining: false, choosing: null, choiceNote: null, stepNote: null, stepHighlight: null })
     writeProgress(pubkey, progress(step.id))
-    if (step.scene) applyScene(step.scene, step.wait === 'walk', (c) => { stepCleanups.push(c) })
+    // A step that waits for WALK or MAIN, or needs MAIN, keeps the walk its scene would otherwise end (MAIN walks).
+    const keepsWalk = step.wait === 'walk' || step.wait === 'main' || step.needsMain !== undefined
+    // A step with a home stands the player there itself: its scene's target is read as 'keep'.
+    if (step.scene) applyScene(step.home ? { ...step.scene, target: 'keep' } : step.scene, keepsWalk, (c) => { stepCleanups.push(c) })
+    const home = step.home ? TUTORIAL_HOMES.get(step.home) : undefined
+    if (home) {
+      try { home() } catch (err) { console.warn('[tutorial] step home failed:', err) }
+    }
     // Leaving WALK while such a step is up goes back to the step that asks for it.
     if (step.needsWalk) {
       stepCleanups.push(useCyberspace.subscribe((s, prev) => {
@@ -369,6 +421,20 @@ export const useTutorial = create<TutorialState>((set, get) => {
           const back = get().script.steps.findIndex((st) => st.id === step.needsWalk)
           if (back >= 0) queueMicrotask(() => { if (get().active && get().index === index) enter(back) })
         }
+      }))
+    }
+    // Leaving MAIN while a step that needs it is up goes back to the step that asks for it.
+    const sense = mainSense
+    if (step.needsMain && sense) {
+      let was = sense.inMain()
+      stepCleanups.push(sense.subscribe(() => {
+        const now = sense.inMain()
+        const left = was && !now
+        was = now
+        if (!left || !get().active || get().index !== index) return
+        const back = get().script.steps.findIndex((st) => st.id === step.needsMain)
+        // Looked at again a moment later: a pass through another state on the way back into MAIN is not leaving it.
+        if (back >= 0) queueMicrotask(() => { if (get().active && get().index === index && !sense.inMain()) enter(back) })
       }))
     }
     if (step.wait) {
@@ -441,7 +507,7 @@ export const useTutorial = create<TutorialState>((set, get) => {
     choosing: null,
     choiceNote: null,
     stepNote: null,
-    noteStep: (index, note) => { if (get().active && get().index === index) set({ stepNote: note }) },
+    noteStep: (index, note) => { if (get().active && get().index === index && get().stepNote !== note) set({ stepNote: note }) },
     stepHighlight: null,
     highlightStep: (index, selector) => { if (get().active && get().index === index && get().stepHighlight !== selector) set({ stepHighlight: selector }) },
     script: TUTORIAL_SCRIPT,

@@ -7,8 +7,8 @@
 
 import { describe, expect, it } from 'vitest'
 import { CELLS, idx } from '../terrain/coords'
-import { borderSlab, meshChunk, slabIndex, FLOATS_PER_VERTEX, type Borders } from '../terrain/mesh'
-import { tileTable } from '../terrain/blocks'
+import { borderSlab, meshChunk, slabIndex, DROP_GROUP, FLOATS_PER_VERTEX, SEAM_FACE, type Borders } from '../terrain/mesh'
+import { clearTable, seeThroughTable, tileTable } from '../terrain/blocks'
 
 const SLATE = 2
 const CHROME = 6
@@ -28,9 +28,62 @@ describe('the greedy mesh', () => {
     expect(m.indices.length).toBe(36)
   })
 
-  it('merges a solid chunk into one rectangle a face', () => {
+  it('merges a solid chunk into one rectangle a face, or one a drop group of each face (mesh.ts DROP_GROUP)', () => {
     const b = new Uint8Array(CELLS).fill(SLATE)
-    expect(meshChunk(b, NONE, colours).quads).toBe(6)
+    expect(meshChunk(b, NONE, colours, undefined, undefined, 32, 'none').quads).toBe(6)
+    expect(meshChunk(b, NONE, colours, undefined, undefined, DROP_GROUP, 'none').quads).toBe(6 * (32 / DROP_GROUP) ** 2)
+    // And by default the floors a dropped group leaves (mesh.ts Seams): one up-facing layer on each of the 7 group lines inside.
+    expect(meshChunk(b, NONE, colours).quads).toBe(6 * (32 / DROP_GROUP) ** 2 + 7 * (32 / DROP_GROUP) ** 2)
+  })
+
+  it('marks seam faces (mesh.ts SEAM_FACE) and draws them only between two opaque blocks', () => {
+    const b = new Uint8Array(CELLS).fill(SLATE)
+    const m = meshChunk(b, NONE, colours)
+    const seamFaces = new Set<number>()
+    for (let v = 0; v < m.vertices.length / FLOATS_PER_VERTEX; v++) {
+      const f = m.vertices[v * FLOATS_PER_VERTEX + 4]
+      if (f >= SEAM_FACE) seamFaces.add(f)
+    }
+    // Up only (+y, 3), marked.
+    expect([...seamFaces]).toEqual([3 + SEAM_FACE])
+  })
+
+  // The tables the blocks worker meshes with (blocksJob.ts), the game's and TV's alike.
+  const clears = clearTable(), seen = seeThroughTable()
+  const TIDEWATER = 11, MAGMAFLOW = 12
+  const column = (id: number, under = 0): Uint8Array => {
+    const b = new Uint8Array(CELLS)
+    for (let y = 0; y < 8; y++) b[idx(5, y + 2, 7)] = id
+    if (under) b[idx(5, 1, 7)] = under
+    return b
+  }
+  const same = (a: ReturnType<typeof meshChunk>, b: ReturnType<typeof meshChunk>): void => {
+    expect([...a.vertices]).toEqual([...b.vertices])
+    expect([...a.indices]).toEqual([...b.indices])
+    expect([...a.clearVertices]).toEqual([...b.clearVertices])
+    expect([...a.clearIndices]).toEqual([...b.clearIndices])
+  }
+
+  it('puts no sheet inside an 8-tall Tidewater column: the same faces with seams on and off', () => {
+    for (const under of [0, SLATE]) {
+      const b = column(TIDEWATER, under)
+      same(meshChunk(b, NONE, colours, clears, seen), meshChunk(b, NONE, colours, clears, seen, DROP_GROUP, 'none'))
+    }
+  })
+
+  it('puts no sheet inside Magmaflow either (walked through, so clear)', () => {
+    const b = column(MAGMAFLOW, SLATE)
+    same(meshChunk(b, NONE, colours, clears, seen), meshChunk(b, NONE, colours, clears, seen, DROP_GROUP, 'none'))
+  })
+
+  it('still seams a stone column, and never between stone and the water on it', () => {
+    const stone = column(SLATE)
+    // Stone from y 2 to 9 crosses the group lines at 4 and 8: two seam faces.
+    expect(meshChunk(stone, NONE, colours, clears, seen).quads).toBe(meshChunk(stone, NONE, colours, clears, seen, DROP_GROUP, 'none').quads + 2)
+    // Stone up to y 3, water on top from y 4 across the group line: no seam at y 4.
+    const b = new Uint8Array(CELLS)
+    for (let y = 0; y < 8; y++) b[idx(5, y, 7)] = y < 4 ? SLATE : TIDEWATER
+    same(meshChunk(b, NONE, colours, clears, seen), meshChunk(b, NONE, colours, clears, seen, DROP_GROUP, 'none'))
   })
 
   it('keeps kinds apart: two kinds side by side are not one rectangle', () => {
@@ -45,9 +98,10 @@ describe('the greedy mesh', () => {
     const b = new Uint8Array(CELLS).fill(SLATE)
     const solid = new Uint8Array(1024).fill(CHROME)
     const all: Borders = [solid, solid, solid, solid, solid, solid]
-    expect(meshChunk(b, all, colours).quads).toBe(0)
+    expect(meshChunk(b, all, colours, undefined, undefined, DROP_GROUP, 'none').quads).toBe(0)
     const open = new Uint8Array(1024)
-    expect(meshChunk(b, [open, solid, solid, solid, solid, solid], colours).quads).toBe(1)
+    expect(meshChunk(b, [open, solid, solid, solid, solid, solid], colours, undefined, undefined, 32, 'none').quads).toBe(1)
+    expect(meshChunk(b, [open, solid, solid, solid, solid, solid], colours, undefined, undefined, DROP_GROUP, 'none').quads).toBe((32 / DROP_GROUP) ** 2)
   })
 
   it('reads a neighbour\'s border layer from the face that touches', () => {

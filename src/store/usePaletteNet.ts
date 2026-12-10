@@ -14,6 +14,7 @@ import { create } from 'zustand'
 import { nip19, type Event as NostrEvent } from 'nostr-tools'
 import { hexAt, parsePaletteEvent, type Palette } from 'sno-core/snoPalette'
 import { publishMany, queryAny, relaySet } from '../lib/relay'
+import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { readRelays } from './useRelays'
 import { useCyberspace } from './useCyberspace'
 import type { PublishedPalette } from './useWorkshop'
@@ -105,6 +106,8 @@ export const usePaletteNet = create<PaletteNetState>((set) => ({
   notice: null,
 
   publishPalette: async (name, colors, prev) => {
+    // The tour publishes nothing (store/tourBuilds.ts).
+    if (tourBuildsNothing()) { set({ notice: TOUR_BUILDS_NOTHING }); return null }
     const relays = relaySet()
     if (colors.length < 2 || colors.length > 256) { set({ notice: 'A palette is 2 to 256 colors.' }); return null }
     set({ publishing: true, notice: null })

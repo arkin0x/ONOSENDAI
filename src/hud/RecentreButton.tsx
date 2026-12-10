@@ -8,11 +8,19 @@
  * again, its angle and distance kept (ViewFly.ts viewRig.recentre). The 0 key
  * does the same on a desktop (hooks/useKeyboard.ts).
  *
- * Shown only while a pan holds the view off the cursor (useViewPan), under
- * the compass and its plane chip, where the view menu opens (it steps aside
+ * Shown only while a pan holds the view off the cursor (useViewPan), 6px
+ * under the compass, where the view menu opens (it steps aside
  * while that is open); at the top right corner itself when the compass is
  * hidden (placing a shard). Fixed in place, so nothing moves when it comes
- * and goes. A white crosshair in the house chamfer (hud/ui/chamfer.css).
+ * and goes.
+ *
+ * A plate like the view menu's plane button (owner, 2026-12-05: "this target
+ * button has weird edges and no explanation. unacceptable"): the compass's
+ * width and that button's 44px height, the house chamfer's line
+ * (hud/ui/chamfer.css) and never a button's own bevelled border, the crosshair
+ * over the word RECENTER, and with a mouse its key (0) printed under the word.
+ * The plane is a letter on the compass in every mode (hud/PlaneChip.tsx), so
+ * no chip stands between them.
  */
 
 import { LocateFixed } from 'lucide-react'
@@ -31,15 +39,17 @@ export function RecentreButton({ high = false }: { high?: boolean }): JSX.Elemen
     <button
       type="button"
       className={high ? 'recentre chamfered recentre--high' : 'recentre chamfered'}
-      title="Centre the view on the cursor again (0)"
-      aria-label="Centre the view on the cursor again"
+      title="Recenter: back to the default view on the cursor (0)"
+      aria-label="Recenter: back to the default view on the cursor"
       aria-keyshortcuts="0"
       onContextMenu={(e) => e.preventDefault()}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); recentreView() }}
       // Enter or Space on the focused button (a press already went on pointerdown).
       onClick={(e) => { if (e.detail === 0) recentreView() }}
     >
-      <LocateFixed size={20} strokeWidth={1.75} aria-hidden="true" />
+      <LocateFixed className="recentre__icon" size={14} strokeWidth={2} aria-hidden="true" />
+      <span className="recentre__word" aria-hidden>RECENTER</span>
+      <span className="recentre__key" aria-hidden>0</span>
     </button>
   )
 }

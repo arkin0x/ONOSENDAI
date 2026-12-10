@@ -17,6 +17,8 @@
  * one pixel turns the same up and down as across.
  */
 
+import type { ViewAxes } from './space'
+
 /** A drag across the whole screen turns your head this far. The one number to tune. */
 export const WALK_LOOK_DEG_PER_WIDTH = 360
 
@@ -117,4 +119,42 @@ export function clearWalkLook(): void {
   scenePending.y = 0
   spherePending.x = 0
   spherePending.y = 0
+}
+
+/**
+ * A way to face, asked for by something that stages the scene (the tour's
+ * green box: tutorial/mainView.ts face-box), in cyberspace axes, any length:
+ * the next frame of WALK turns your head that way at once (scene/Scene.tsx
+ * Rig takes it with takeWalkFace), and from then on the look is yours again.
+ * Kept until a frame of WALK takes it or it is asked away (null), so one asked
+ * a moment before WALK opens (MAIN opening) is not lost to the walk's own
+ * start, which forgets drags (clearWalkLook) but not this.
+ */
+let faceAsk: { x: number; y: number; z: number } | null = null
+
+/** Face along `dir` (cyberspace x, y, z) on the next frame of WALK; null asks nothing. A zero or non-finite direction asks nothing. */
+export function faceWalkToward(dir: { x: number; y: number; z: number } | null): void {
+  if (dir === null) { faceAsk = null; return }
+  const len = Math.hypot(dir.x, dir.y, dir.z)
+  faceAsk = Number.isFinite(len) && len > 0 ? { x: dir.x / len, y: dir.y / len, z: dir.z / len } : null
+}
+
+/** Whether a facing is asked and not yet taken. */
+export function walkFacePending(): boolean {
+  return faceAsk !== null
+}
+
+/**
+ * The asked facing, once, as the rig's line of sight wants it: render space
+ * through `axes` (the view's right, up and out), pointing from the eye back
+ * to the camera (the camera looks along its negation). Null when nothing is asked.
+ */
+export function takeWalkFace(axes: ViewAxes): [number, number, number] | null {
+  const f = faceAsk
+  if (!f) return null
+  faceAsk = null
+  const out: [number, number, number] = [0, 0, 0]
+  const basis = [axes.right, axes.up, axes.out]
+  for (let i = 0; i < 3; i++) out[i] = -basis[i].dir * f[basis[i].axis] || 0
+  return out
 }

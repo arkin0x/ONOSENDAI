@@ -10,11 +10,15 @@
  * owner's order (arkinox, 2026-11-22: "let's group the settings in the
  * Settings panel with subheadings and HRs"; SETTINGS_GROUPS below):
  * Protocol visualization (chain trail, chain settling, terrain dots, hX
- * boxes, region keys, spatial audio), Movement (gravity, hard mode
- * gravity, fluid walk, optimize chain), Interface (look sphere, ask before a wasted smash, people pointers, no HUD), Effects (headlamp, glow, hide avatar,
+ * boxes, hX boundaries, chunk outlines, chunk walls up close, region keys,
+ * spatial audio), Movement (gravity, hard mode gravity, fluid walk, optimize
+ * chain), Interface (look sphere, ask before a wasted smash, no HUD, XOR
+ * BITS), Effects (headlamp, glow, hide avatar,
  * sound effects) and Sync (sync hidden list). Interface also holds the
  * screen's two ways, SHOW EVERYTHING and NEWCOMER VIEW
- * (hud/NewcomerSetting.tsx); in the newcomer view only Interface shows. Each row is a title and a gray line under it, in
+ * (hud/NewcomerSetting.tsx), and last the portrait field of view slider
+ * (hud/PortraitFovSetting.tsx), then Open cyberspace links here
+ * (hud/CyberspaceLinksSetting.tsx; not in the newcomer view); in the newcomer view only Interface shows. Each row is a title and a gray line under it, in
  * the style the trail switch had; its switch keeps the id it always had, so a
  * link that opens Settings at a row (hud/settingsLink.ts) still finds it.
  *
@@ -58,17 +62,20 @@ import { useStarredChunks } from '../store/starredChunks'
 import { setSfxOn, useSfxOn } from '../store/sfxSwitch'
 import { setChainSettleShown, useChainSettleShown } from '../store/chainSettleSwitch'
 import { setSmashAsking, useSmashAsking } from '../lib/blueprint/smashConfirm'
-import { noHud, peoplePointers, useNoHud, usePeoplePointers } from '../store/hudSwitches'
+import { chunkOutlines, chunkWalls, noHud, useChunkOutlines, useChunkWalls, useNoHud, useXorBits, xorBits } from '../store/hudSwitches'
 import { Field, Switch } from './ui/Switch'
 import { Explanation } from './Explanation'
 import { WALK_LIMITS_ROW } from './settingsLink'
 import { NewcomerSetting } from './NewcomerSetting'
+import { PortraitFovSetting } from './PortraitFovSetting'
+import { CyberspaceLinksSetting } from './CyberspaceLinksSetting'
 import { useNewcomerView } from '../newcomer/useNewcomer'
 
 interface ViewRow {
   id: string
   title: ReactNode
-  hint: string
+  /** The gray line under the title; none for a row whose title says it all. */
+  hint?: string
   on: boolean
   set: (on: boolean) => void
 }
@@ -108,18 +115,33 @@ export const HARD_GRAVITY_HINT = 'Gravity will not turn off if there is nothing 
 export const SMASH_ASK_TITLE_ROW = 'Ask before a wasted smash'
 export const SMASH_ASK_HINT = 'Wrong recipes and placed rare blocks.'
 
-/** The People pointers row (owner, 2026-12-03: "an option to turn off the user hud pointers"; store/hudSwitches.ts). */
-export const PEOPLE_POINTERS_TITLE = 'People pointers'
-export const PEOPLE_POINTERS_HINT = 'Markers that point to other people.'
-
 /** The No HUD row (owner, 2026-12-03: "an NO HUD option that hides everything while the menu is closed"; hud/noHud.ts). */
 export const NO_HUD_TITLE = 'No HUD'
-export const NO_HUD_HINT = 'Only the scene while the menu is closed. A key or a tap in its corner shows the menu button.'
+export const NO_HUD_HINT = 'Only the scene while the menu is closed. A tap where the menu button sits brings the HUD back for a few seconds. A key shows the menu button.'
+
+/** The XOR BITS row (owner, 2026-12-03: "turn XOR BITS off by default and have a setting to turn it on"; store/hudSwitches.ts). */
+export const XOR_BITS_TITLE = 'XOR BITS'
+export const XOR_BITS_HINT = 'Shows what the move you are lining up costs, in bits.'
+
+/** The hX boundaries row (owner, 2026-12-06: "show an hX wall whenever it's above h12 in first person"; scene/HxWall.tsx). */
+export const HX_WALLS_ROW = 'view-hx-walls'
+export const HX_WALLS_HINT = 'In first person, walls on the faces of h13 and larger boxes.'
+
+/**
+ * The chunk rows (owner, item #49, 2026-12-10: "we need a setting to turn off the chunk outlines and another setting for
+ * chunk walls when you get near them"; store/hudSwitches.ts). No gray line: the titles say it. In Protocol visualization
+ * since item #49b (owner, 2026-12-10: "the chunk visualization settings should be in the visualization category, not the
+ * interface category"); the records are the same, so nobody's choice resets.
+ */
+export const CHUNK_OUTLINES_ROW = 'view-chunk-outlines'
+export const CHUNK_OUTLINES_TITLE = 'Chunk outlines'
+export const CHUNK_WALLS_ROW = 'view-chunk-walls'
+export const CHUNK_WALLS_TITLE = 'Chunk walls up close'
 
 export const SETTINGS_GROUPS: ReadonlyArray<{ id: string; title: string; rows: readonly string[] }> = [
-  { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', 'view-region-keys', 'view-spatial-audio'] },
+  { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', HX_WALLS_ROW, CHUNK_OUTLINES_ROW, CHUNK_WALLS_ROW, 'view-region-keys', 'view-spatial-audio'] },
   { id: 'movement', title: 'Movement', rows: ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', WALK_LIMITS_ROW] },
-  { id: 'interface', title: 'Interface', rows: ['view-walk-look', 'view-smash-ask', 'view-people-pointers', 'view-no-hud'] },
+  { id: 'interface', title: 'Interface', rows: ['view-walk-look', 'view-smash-ask', 'view-no-hud', 'view-xor-bits'] },
   { id: 'effects', title: 'Effects', rows: ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx'] },
   { id: 'sync', title: 'Sync', rows: ['view-hides-sync', 'view-mining-sync', 'view-inventory-sync', 'view-starred-sync'] },
 ]
@@ -133,6 +155,7 @@ export function ViewPanel(): JSX.Element {
   const spatialAudio = useLayers((s) => s.spatialAudio)
   const glow = useLayers((s) => s.glow)
   const blockShading = useLayers((s) => s.blockShading)
+  const hxWalls = useLayers((s) => s.hxWalls)
   const walkLimits = useLayers((s) => s.walkLimits)
   const gravity = useWalk((s) => s.gravity)
   const hardGravity = useWalk((s) => s.hardGravity)
@@ -151,8 +174,10 @@ export function ViewPanel(): JSX.Element {
   const sfxOn = useSfxOn()
   const chainSettle = useChainSettleShown()
   const smashAsk = useSmashAsking()
-  const peopleOn = usePeoplePointers()
   const noHudOn = useNoHud()
+  const xorBitsOn = useXorBits()
+  const chunkOutlinesOn = useChunkOutlines()
+  const chunkWallsOn = useChunkWalls()
   // The newcomer view shows Interface only: the screen's two ways and the look sphere (newcomer/reveal.ts).
   const plain = useNewcomerView()
 
@@ -176,6 +201,14 @@ export function ViewPanel(): JSX.Element {
       hint: 'The math barriers where moving costs increase.',
       on: boxes,
       set: (v) => useLayers.getState().setLayer('boxes', v),
+    },
+    // The wall in first person at each nearby 2^X line above h12, in its hX box's colour and named by its height (scene/HxWall.tsx).
+    {
+      id: HX_WALLS_ROW,
+      title: <><span className="view__hx">h</span>X boundaries</>,
+      hint: HX_WALLS_HINT,
+      on: hxWalls,
+      set: (v) => useLayers.getState().setLayer('hxWalls', v),
     },
     // On means hidden: the camera is inside your avatar in WALK, and some
     // shapes are more in the way than they are worth seeing.
@@ -276,10 +309,11 @@ export function ViewPanel(): JSX.Element {
       on: headlamp,
       set: (v) => useLayers.getState().setLayer('headlamp', v),
     },
-    // Each hidden sound and the blue rings where it plays at full
-    // volume (DECK-0007 `fade`; scene/AudioSpheres.tsx). Sound spheres until
-    // arkinox renamed it, off by default (2026-11-22); drawing only, every
-    // sound still plays. Both show while audio is placed in BUILD.
+    // Each hidden sound and its rings: blue where it plays at full volume,
+    // red where it falls silent (DECK-0007 `fade`, `fade-end`;
+    // scene/AudioSpheres.tsx). Sound spheres until arkinox renamed it, off by
+    // default (2026-11-22); drawing only, every sound still plays. Both show
+    // while audio is placed in BUILD.
     {
       id: 'view-spatial-audio',
       title: SPATIAL_AUDIO_TITLE,
@@ -329,25 +363,42 @@ export function ViewPanel(): JSX.Element {
       on: smashAsk,
       set: (v) => setSmashAsking(v),
     },
-    // The HUD's markers for other people, targeted or nearby (hud/Targets.tsx;
-    // owner, 2026-12-03). On by default; off keeps Earth's, a saved chunk's
-    // and YOU's. Kept per identity in IndexedDB (store/hudSwitches.ts).
-    {
-      id: 'view-people-pointers',
-      title: PEOPLE_POINTERS_TITLE,
-      hint: PEOPLE_POINTERS_HINT,
-      on: peopleOn,
-      set: (v) => peoplePointers.set(v),
-    },
-    // The 3D view alone while the menu is closed; a key or a tap where the
-    // menu button sits shows that button for a few seconds (hud/noHud.ts;
-    // owner, 2026-12-03). Off by default, kept per identity in IndexedDB.
+    // People pointers lived here until 2026-12-10: the sector chip's eyes replaced it (owner, item #14; store/avatarHide.ts).
+    // The 3D view alone while the menu is closed; a tap where the menu button
+    // sits brings the whole HUD back for a few seconds, a key that button
+    // (hud/noHud.ts; owner, 2026-12-03 and 2026-12-10). Off by default, kept
+    // per identity in IndexedDB.
     {
       id: 'view-no-hud',
       title: NO_HUD_TITLE,
       hint: NO_HUD_HINT,
       on: noHudOn,
       set: (v) => noHud.set(v),
+    },
+    // XOR BITS under the status row: the pending move's cost in bits (hud/BitReadout.tsx; owner, 2026-12-03). Off by
+    // default, kept per identity in IndexedDB under a key of its own, so an older choice is never read as this one.
+    {
+      id: 'view-xor-bits',
+      title: XOR_BITS_TITLE,
+      hint: XOR_BITS_HINT,
+      on: xorBitsOn,
+      set: (v) => xorBits.set(v),
+    },
+    // Every chunk outline (scene/ChunkOutlines.tsx: the boxes in reach, SURVEY's box, the blue plots, the gold saved
+    // chunks), and the glow wall at the edge of the chunk you stand in (scene/ChunkWall.tsx). Both on by default, kept per
+    // identity in IndexedDB; drawing only: reach, SURVEY, DEVELOP and STAY IN THIS CHUNK work the same either way, and
+    // STAY's locked wall shows either way.
+    {
+      id: CHUNK_OUTLINES_ROW,
+      title: CHUNK_OUTLINES_TITLE,
+      on: chunkOutlinesOn,
+      set: (v) => chunkOutlines.set(v),
+    },
+    {
+      id: CHUNK_WALLS_ROW,
+      title: CHUNK_WALLS_TITLE,
+      on: chunkWallsOn,
+      set: (v) => chunkWalls.set(v),
     },
     // Your list of hidden things, saved to the relay encrypted to you, so every
     // device signed in as you lists it (store/hidesSync.ts; owner ruling,
@@ -413,6 +464,8 @@ export function ViewPanel(): JSX.Element {
                 <Switch id={r.id} checked={r.on} onCheckedChange={r.set} />
               </Field>
             ))}
+            {g.id === 'interface' && <PortraitFovSetting />}
+            {g.id === 'interface' && <CyberspaceLinksSetting />}
           </div>
         </Fragment>
       ))}
@@ -430,11 +483,23 @@ export function ViewPanel(): JSX.Element {
         the least through teal, green and amber to hot pink for the most;
         turning them off also stops the terrain scan. hX boxes are the nested
         power-of-two boundaries around you, named by their heights (h3, h4, h5
-        and up); a move that crosses a higher one costs more work. Region keys
+        and up); a move that crosses a higher one costs more work. hX
+        boundaries shows walls in first person on the faces of h13 and larger
+        boxes near you, in the color of that box and labelled with its height.
+        Chunk outlines draws the edges of chunks: the faint boxes around the
+        chunks you can reach, the brighter box on the chunk SURVEY would fill,
+        the blue outline of each developed plot and the gold outline of each
+        chunk you saved. Chunk walls up close draws the glowing wall at the
+        edge of the chunk you stand in as you get near it. Turned off, they
+        are only hidden: what you can reach, SURVEY and DEVELOP work the same,
+        a chunk still lights up while you hold SURVEY or DEVELOP on it, and
+        while STAY IN THIS CHUNK is on its locked wall still shows. Both are
+        kept for each identity you sign in as.
+        Region keys
         draws a green cage around each region you hold the key for. Spatial
         Audio shows each hidden sound you have found or placed, its box and
-        the blue rings around it: inside the bright rings it plays at full
-        volume, and it fades to silence at the faint ones. It is off unless you
+        the rings around it: inside the blue rings it plays at full volume,
+        and it fades to silence at the red ones. It is off unless you
         turn it on, and shows while you place a sound in BUILD; a sound whose
         card you open, or that you VIEW, shows until you close it or look
         away. Either way every sound still plays.
@@ -455,13 +520,22 @@ export function ViewPanel(): JSX.Element {
         the newcomer view, which shows only what the tour has reached, with
         plain names on the buttons. Look sphere in WALK puts a ball in the bottom right while
         you walk: drag it to look around, as a drag on the scene does.
-        People pointers draws the markers that point to other people, at the
-        edge of the screen or on them; off, only Earth, a saved chunk and the
-        way back to you keep a marker. No HUD hides everything but the scene
+        No HUD hides everything but the scene
         while the menu is closed. Press any key, or tap where the menu button
         sits, and the menu button shows for a few seconds; press it then to
-        open the menu, where everything is back. Both are kept for each
-        identity you sign in as.
+        open the menu, where everything is back. It is kept for each
+        identity you sign in as. Field of view (portrait) sets how wide the
+        view is while the screen is taller than wide, in degrees across:
+        higher shows more around you and makes things smaller, lower shows
+        less and makes them bigger. The slider goes only as far as your
+        screen can show, and the number is the angle you really get, with
+        how tall the view is under it. Held sideways, on a computer and on Cyberspace TV the view keeps
+        its usual angle. RESET goes back to the usual view. It is kept for
+        each identity you sign in as. Open cyberspace links here asks your
+        browser to open web+cyberspace: links in ONOSENDAI: tap one in
+        another app or page and the place opens here, as a /C/ link would.
+        Your browser asks you first, and only browsers that can do it show
+        the row. An installed ONOSENDAI takes these links without it.
         In Effects, Headlamp lights shards from your view, as a flashlight would:
         a face turned away from you, or far off, is darker, so shapes of one
         color show their depth; off, every face is exactly its own color.

@@ -260,10 +260,22 @@ async function ask(f: Filter): Promise<RelayAnswer[]> {
     .slice(0, f.limit ?? Infinity) }]
 }
 
+/**
+ * The wall clock these tests run at. The tape reads its windows up to now
+ * (lib/tv/tape.ts Tape.read): past the fixtures' last event, empty windows
+ * of at most MAX_WINDOW_S, one relay lag each, until it catches up and the
+ * tape can end. On the real clock that took one more read every fortnight,
+ * so a test that was right when written held the picture at the tape's end
+ * once enough days had passed (the slow-relay test failed from December
+ * 2026: 2.8 s held, 300 ms allowed). Pinned here, as in October 2026, when
+ * they were written.
+ */
+const CLOCK = Date.UTC(2026, 9, 22, 12)
+
 beforeEach(() => {
   down = 0
   lag = 0
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'performance'] })
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'performance', 'Date'], now: CLOCK })
   // The random start lands on the tape's first event (as tv.test.ts).
   let calls = 0
   vi.spyOn(Math, 'random').mockImplementation(() => (calls++ % 2 === 0 ? 0 : 0.999))

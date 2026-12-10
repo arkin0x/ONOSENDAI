@@ -7,7 +7,7 @@
  * | a portal is near (within APPROACH gibsons) | PORTAL · its name, the hop's time here and how far it leads |
  * | you stepped into it | its name alone (ENTER says what it is), the same second line, with ENTER: one press starts the ordinary HOP there (its proof, signature and any HOSAKA price are the HOP's own, shown by its own panel) |
  * | ENTER pressed | nothing: the HOP's own progress says how it goes |
- * | you arrived through one | RETURN PORTAL with MAKE, which opens PLACE OBJECT with the next portal leading back; ✕ skips it |
+ * | you arrived through one | RETURN PORTAL with MAKE, which opens the BAG on SHARDS › MINE with the next portal leading back; ✕ skips it |
  *
  * The chip keeps one height in every state, so nothing below it jumps, and
  * each line is cut short rather than wrapped: the time leads the second line
@@ -18,9 +18,11 @@ import { Orbit, Undo2 } from 'lucide-react'
 import { formatDistance } from 'sno-core/scale'
 import { etaLabel, type PortalEta } from '../lib/portal'
 import { usePortals } from '../store/usePortals'
-import { usePortalDraft } from '../store/portalDraft'
-import { useBuilder } from '../store/useBuilder'
-import { useStash } from './stash'
+import { dropPortalPrefill, usePortalDraft } from '../store/portalDraft'
+import { useShards } from '../store/useShards'
+import { useTerrain } from '../store/useTerrain'
+import { openBagOn } from '../terrain/openBag'
+import { useBagOpen } from '../terrain/bagOpen'
 import { ModalClose } from './ui/ModalClose'
 
 /** The chip's second line: the hop's time on this machine (or ROUTE) first, then how far the destination is. */
@@ -41,15 +43,29 @@ export function portalTitle(label: string, entering = false): string {
   return entering ? label : `PORTAL · ${label}`
 }
 
-/** MAKE on RETURN PORTAL: the next portal placed leads back, and PLACE OBJECT opens in BUILD. */
+/**
+ * MAKE on RETURN PORTAL: the next portal placed leads back, and the BAG opens on SHARDS › MINE (unified BAG plan,
+ * PR 6), where a portal shard's PLACE puts it where every PLACE does: at the spot MAIN's crosshair points at, at VIEW's
+ * cursor, or at the build cursor in the teaching BUILD mode. The bag closed without placing anything forgets the way
+ * back (below), as BUILD ending did.
+ */
 export function makeReturnPortal(): void {
   const r = usePortals.getState().returnOffer
   if (!r) return
   usePortalDraft.setState({ prefill: { to: r.to, label: '' } })
   usePortals.getState().dismissReturn()
-  if (!useBuilder.getState().active) useBuilder.getState().enter('build')
-  useStash.getState().openModels()
+  openBagOn('shards', { source: 'mine' })
 }
+
+// The bag closed with nothing lined up from it (✕, Esc, I, the menu or the workshop opening): a RETURN not placed is
+// not carried into the next portal placed some other time. A placement under way from the bag has taken it already.
+useTerrain.subscribe((s, prev) => {
+  if (s.sheet || !prev.sheet || !usePortalDraft.getState().prefill) return
+  queueMicrotask(() => {
+    if (useTerrain.getState().sheet || useBagOpen.getState().returnTo !== null || useShards.getState().pending !== null) return
+    dropPortalPrefill()
+  })
+})
 
 export function PortalChip(): JSX.Element | null {
   const near = usePortals((s) => s.near)

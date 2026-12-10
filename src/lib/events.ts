@@ -23,6 +23,7 @@ import {
   xyzToSectorId,
   type Plane,
 } from 'cyberspace-core'
+import { xyzOfHex } from './coordFast'
 import type { Position } from './space'
 import { CLIENT_NAME } from './client'
 
@@ -373,7 +374,8 @@ const DECODED_MAX = 50_000
 function decodeCoord(coordHex: string): DecodedCoord {
   let d = decoded.get(coordHex)
   if (d === undefined) {
-    const { x, y, z, plane } = coordToXyz(hexToCoord(coordHex))
+    // Read a character at a time (lib/coordFast.ts): the same answer, without coordToXyz's 255 BigInt shifts.
+    const { x, y, z, plane } = xyzOfHex(coordHex) ?? coordToXyz(hexToCoord(coordHex))
     d = Object.freeze({ x, y, z, plane })
     if (decoded.size >= DECODED_MAX) decoded.clear()
     decoded.set(coordHex, d)
@@ -990,7 +992,7 @@ function readLink(ev: NostrEvent): ActionLink | null {
   return { id: ev.id, pubkey: ev.pubkey, createdAt: ev.created_at, name, genesisId, previousId }
 }
 
-/** Newest first, ties broken by id, the NIP-01 ordering. */
+/** Newest first, and of two in the same second the larger id first (CYBERSPACE_V2.md §8.7.3 rule 1). Not NIP-01's order, which keeps the lowest id. */
 function newer(a: { createdAt: number; id: string }, b: { createdAt: number; id: string }): number {
   if (a.createdAt !== b.createdAt) return b.createdAt - a.createdAt
   return a.id < b.id ? 1 : a.id > b.id ? -1 : 0
@@ -1000,7 +1002,7 @@ function newer(a: { createdAt: number; id: string }, b: { createdAt: number; id:
  * The newest spawn among `events` (§8.7.3 rule 1), valid or not: every
  * kind:3333 event carrying `["A", "spawn"]`, even beside another `A` tag
  * (which then makes it invalid, §8.8), newest first, ties to the larger id
- * (NIP-01). An invalid newest spawn still wins, and there is no
+ * (CYBERSPACE_V2.md §8.7.3 rule 1). An invalid newest spawn still wins, and there is no
  * fallback to an older one (arkinox, 2026-10-07, Q7): its chain is dead from
  * the spawn, and buildChain says so rather than quietly reading an older
  * chain the identity has already left. `pubkey`, when given, is whose
@@ -1479,6 +1481,51 @@ function placeByName(ev: NostrEvent, link: ActionLink, before: ActionEvent, open
 export function firstBreak(chain: ActionEvent[]): { index: number; action: ActionEvent; lastValid: ActionEvent | null } | null {
   const index = chain.findIndex((a) => a.breaks !== undefined)
   return index < 0 ? null : { index, action: chain[index], lastValid: index > 0 ? chain[index - 1] : null }
+}
+
+/**
+ * chainGap([...have, ...more], spawnId), for one `have` asked about with many
+ * `more` in turn (chains.ts gatherChain, after each answer): `have` is read
+ * once, as it is added (in as many parts as the caller likes, so it can let
+ * the page draw between them), and each gap() reads only `more` and the few of
+ * `have`'s events whose previous event `have` lacks. The same answer, the same
+ * event winning a tie: `have`'s candidates are weighed first, in their order,
+ * then `more`'s. Why: `have` is the whole chain in hand, 20,000 moves for the
+ * owner, and was read whole inside the relay frame that ended a catch-up's
+ * question (perf findings of 2026-12-06).
+ */
+export class ChainGapIndex {
+  private readonly ids = new Set<string>()
+  private readonly links: Readonly<ActionLink>[] = []
+  private open: Readonly<ActionLink>[] | null = null
+  constructor(readonly spawnId: string) {}
+
+  /** More of `have`, in order. */
+  add(events: readonly NostrEvent[]): void {
+    for (const ev of events) {
+      this.ids.add(ev.id)
+      const l = actionLink(ev)
+      if (l && l.genesisId === this.spawnId && l.previousId !== this.spawnId) this.links.push(l)
+    }
+    this.open = null
+  }
+
+  /** chainGap of everything added and `more`. */
+  gap(more: readonly NostrEvent[]): { until: number; missingId: string } | null {
+    this.open ??= this.links.filter((l) => !this.ids.has(l.previousId))
+    const moreIds = new Set(more.map((e) => e.id))
+    let gap: Readonly<ActionLink> | null = null
+    for (const l of this.open) {
+      if (moreIds.has(l.previousId)) continue
+      if (!gap || l.createdAt > gap.createdAt || (l.createdAt === gap.createdAt && l.id > gap.id)) gap = l
+    }
+    for (const ev of more) {
+      const l = actionLink(ev)
+      if (!l || l.genesisId !== this.spawnId || l.previousId === this.spawnId || this.ids.has(l.previousId) || moreIds.has(l.previousId)) continue
+      if (!gap || l.createdAt > gap.createdAt || (l.createdAt === gap.createdAt && l.id > gap.id)) gap = l
+    }
+    return gap ? { until: gap.createdAt, missingId: gap.previousId } : null
+  }
 }
 
 /**

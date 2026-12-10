@@ -23,9 +23,11 @@
  * lanes (useCyberspace walkLane, 2026-11-18): the next is proved while the
  * ones before it wait on the relays and the signer, several signatures are
  * out at once, and they land on the chain, and go to the relays, strictly in
- * order. Each is checked and signed exactly like a COMMIT. One past this
- * machine's ceiling, or a first move, waits for the lanes to empty and goes
- * through the store's own commit (walkTo), a route run as one move.
+ * order. Each is checked and signed exactly like a COMMIT. A step that would
+ * need a hop above h12 signs a sidestep instead (lib/walkSidestep.ts; arkinox,
+ * RULED 2026-12-06), down the lanes when one sidestep is the whole step. One
+ * that needs several events, or a first move, waits for the lanes to empty
+ * and goes through the store's own commit (walkTo), a route run as one move.
  *
  * The walk stops, all of it, the moment a step does not land: refused,
  * infeasible, a signature declined, a step only HOSAKA could sell (a walk
@@ -137,6 +139,7 @@
 import { create } from 'zustand'
 import { estimateHopCost } from 'cyberspace-core'
 import { HOP_AXIS_BUDGET_MS, projectCantorMs, recommendedHopHeight, useCalibration } from '../lib/calibration'
+import { withinWalkHop } from '../lib/walkSidestep'
 import { moveDirection, type MoveName } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
 import { clampAxis, stepFor, type AxisDirection, type AxisName, type Position } from '../lib/space'
@@ -157,6 +160,7 @@ import { noteWallContact } from './wallHint'
 import { noteHeldAtEdge } from '../terrain/stayLock'
 import { FLUID_EASE_FROM, FLUID_LINE_SLACK, onLine } from '../lib/fluidWalk'
 import { countingLanes, laneRecord } from '../lib/walkLaneStats'
+import { walkNow } from '../lib/stallDt'
 
 /**
  * The first count of events ahead (store/walkAhead.ts) at which the LOSING
@@ -515,7 +519,9 @@ export const useWalk = create<WalkState>((set, get) => ({
     // a flight is one hop (the same work per axis as its steps, in fewer
     // events). A diagonal heading is two axes, still one hop; a slide along a
     // wall is a heading of its own, so a long slide is one hop too.
-    if (open && sameHeading(open, move.along, side) && segmentAffordable(open.from, next, cs.plane)) {
+    // A segment never grows across a line above h12: the press that crosses it is a step of its own, which a
+    // 1-gibson step signs as one sidestep down the lanes (lib/walkSidestep.ts; arkinox, RULED 2026-12-06).
+    if (open && sameHeading(open, move.along, side) && segmentAffordable(open.from, next, cs.plane) && withinWalkHop(open.from, next)) {
       // On the same way: the open segment grows.
       set({ open: { ...open, end: next } })
     } else {
@@ -617,7 +623,8 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
     if (gravity && !fall && !ride) padLaunch(next, heightOf(next, g) > heightOf(from, g), items)
     return { kind: 'moved', from, to: next }
   }
-  const budget = open !== null && segmentAffordable(open.from, next, cs.plane)
+  // Never across a line above h12, as for a press (lib/walkSidestep.ts).
+  const budget = open !== null && segmentAffordable(open.from, next, cs.plane) && withinWalkHop(open.from, next)
   if (open && open.cells && budget && onLine(open.from, open.cells, next)) {
     setOpen({ ...open, end: next, cells: [...open.cells, next] })
   } else {
@@ -801,7 +808,8 @@ function refreshDown(): boolean {
   return true
 }
 
-const nowMs = (): number => performance.now()
+/** The walk's time (lib/stallDt.ts walkNow): a stall cuts a fall and a jump as it cuts the walk across. */
+const nowMs = (): number => walkNow()
 
 /** When Up was last pressed in the air (ms), or null: within BOUNCE_BOOST_MS before a bounce's landing it adds JUMP_HEIGHT. */
 let upInAirAt: number | null = null

@@ -104,13 +104,14 @@ describe('on and off as the slot changes', () => {
     expect(u.heldOn.value).toBe(0)
     m.setHeld(new Uint8Array(HELD_BYTES), [-15, 2, -15])
     expect(u.heldOn.value).toBe(1)
-    expect((u.heldAt.value as Vector3).toArray()).toEqual([-15, 2, -15])
+    // Less you (at the field's origin until a frame says otherwise): the GPU is given only small differences (terrainMaterial.ts chunkRel, heldRel).
+    expect((u.heldRel.value as Vector3).toArray()).toEqual([-15, 2, -15])
     // Every chunk's materials share it, each placed by its own corner.
     const c = m.forChunk(m.material.uniforms.light.value, [1, 0, -2])
     expect(c.material.uniforms.heldOn).toBe(u.heldOn)
     expect(c.clearMaterial.uniforms.held).toBe(u.held)
-    expect((c.material.uniforms.chunkAt.value as Vector3).toArray()).toEqual([32, 0, -64])
-    expect(c.clearMaterial.uniforms.chunkAt).toBe(c.material.uniforms.chunkAt)
+    expect((c.material.uniforms.chunkRel.value as Vector3).toArray()).toEqual([32, 0, -64])
+    expect(c.clearMaterial.uniforms.chunkRel).toBe(c.material.uniforms.chunkRel)
     m.setHeld(null)
     expect(u.heldOn.value).toBe(0)
     c.material.dispose(); c.clearMaterial.dispose(); m.dispose()

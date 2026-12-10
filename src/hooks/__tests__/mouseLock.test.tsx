@@ -43,7 +43,7 @@ vi.mock('../../store/useWorkshop', () => ({ useWorkshop: (stores.workshop = crea
 vi.mock('../../store/useGame', () => ({ useGame: (stores.game = create(() => ({ session: null }))) }))
 
 import {
-  FREED_HINT, LOCKED_HINT, claimMouseLock, closeAndRecapture, escFreedMouse, lockSwallowedPress, lockWanted, mouseLocked,
+  FREED_HINT, LOCKED_HINT, claimMouseLock, closeAndRecapture, escFreedMouse, freeMouse, lockSwallowedPress, lockWanted, mouseLocked,
   lateCaptureAllowed, recapture, recaptureOnTap, recaptureSoon, resetMouseLockForTests, useMouseLock,
 } from '../useMouseLock'
 import { registerEscape } from '../useEscape'
@@ -57,7 +57,7 @@ class Bus {
   private on = new Map<string, Set<Listener>>()
   addEventListener(t: string, f: Listener): void { (this.on.get(t) ?? this.on.set(t, new Set()).get(t)!).add(f) }
   removeEventListener(t: string, f: Listener): void { this.on.get(t)?.delete(f) }
-  fire(t: string, props: Record<string, unknown> = {}): void { const e = Object.assign(new Event(t), props); for (const f of [...(this.on.get(t) ?? [])]) f(e) }
+  fire(t: string, props: Record<string, unknown> = {}): void { const e = new Event(t); for (const [k, v] of Object.entries(props)) Object.defineProperty(e, k, { value: v }); for (const f of [...(this.on.get(t) ?? [])]) f(e) }
   count(t: string): number { return this.on.get(t)?.size ?? 0 }
 }
 
@@ -159,6 +159,17 @@ describe('a claim', () => {
     doc.exitPointerLock()
     doc.fire('pointermove', { pointerType: 'mouse', movementX: 30, movementY: 0 })
     expect(takeWalkLook(10)).toEqual([0, 0])
+  })
+
+  it('captured, a lone impossible jump in a steady turn is not turned (lib/lookSpike.ts; owner, 2026-12-04)', () => {
+    claimMouseLock()
+    let t = 5000
+    const move = (x: number): void => { t += 16; doc.fire('pointermove', { pointerType: 'mouse', movementX: x, movementY: 0, timeStamp: t }) }
+    for (let i = 0; i < 10; i++) move(12)
+    move(-1200)
+    for (let i = 0; i < 10; i++) move(12)
+    expect(takeWalkLook(10)[0]).toBeCloseTo(240)
+    doc.exitPointerLock()
   })
 
   it('a menu, a dialog or the mode\'s card opening keeps the mouse captured and shows the triangle, within a frame', () => {
@@ -272,6 +283,18 @@ describe('a claim', () => {
     doc.exitPointerLock()
     expect(escFreedMouse()).toBe(true)
     expect(escFreedMouse(performance.now() + 1000)).toBe(false)
+  })
+
+  it('a mouse the page lets go itself (MAIN\'s placing cards) is no Esc: the Esc right after is heard (review of #1135)', () => {
+    claimMouseLock()
+    expect(mouseLocked()).toBe(true)
+    freeMouse()
+    expect(mouseLocked()).toBe(false)
+    expect(escFreedMouse()).toBe(false)
+    // A real Esc afterwards is still remembered.
+    canvas.requestPointerLock()
+    doc.exitPointerLock()
+    expect(escFreedMouse()).toBe(true)
   })
 })
 

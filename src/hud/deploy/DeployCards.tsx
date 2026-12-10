@@ -5,13 +5,16 @@
  *
  * Every card is in the DOM, side by side in a track that scroll-snaps one
  * card at a time, so a swipe sideways, a wheel turn over the bar (either
- * way), a tap on the pager, Shift+W / Shift+S while something is lined up
+ * way), a tap on the pager, PageUp / PageDown while something is lined up
  * and the arrow keys with focus in the bar all flip it. The next card's edge
  * shows at the right.
  *
- * The keys (owner, 2026-12-03, in place of PageUp and PageDown): Shift+W and
- * Shift+S the card before and after; Shift+A and Shift+D move a focus ring
- * between the options on the card in view; Space presses the option in the
+ * The keys: PageUp and PageDown the card before and after (review of #1109:
+ * paging takes no Shift, which VIEW's fly and the owner's later rulings use;
+ * [ and ] step the chain, and aim the cursor while placing, so they are not
+ * free; owner, 2026-12-03, had Shift+W / Shift+S); - and = move a focus ring between the options
+ * on the card in view (they were Shift+A and Shift+D until Shift lost every use in VIEW: owner, 2026-12-04, "SHIFT
+ * doesnt have a purpose in VIEW mode anymore"); Space presses the option in the
  * ring (the browser's own press of a focused button; hooks/useKeyboard.ts
  * leaves Space alone there); Ctrl+Enter is the bar's main button (HIDE, EDIT,
  * MOVE, CONFIRM; `onHide`). None of them while typing in a field.
@@ -36,6 +39,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import type { LucideIcon } from 'lucide-react'
 import { CARD_ART, type ArtName } from './cardArt'
 import { noCallout } from '../../hooks/useRepeatable'
+import { useCyberspace } from '../../store/useCyberspace'
 
 /** One card: what the pager and the card show, and its controls (`body`). */
 export interface DeployCardSpec {
@@ -45,12 +49,20 @@ export interface DeployCardSpec {
   art: ArtName
   /** The room's red: ROOM and ROOM SIZE. */
   room?: boolean
+  /**
+   * The colour of the rings this card sets, as a hint (owner, 2026-12-10): FADE
+   * START's blue, FADE END's red (lib/palette, styles.css --fade-start,
+   * --fade-end), on the pager tile's icon and the line under the card's number.
+   */
+  tint?: 'fade-start' | 'fade-end'
   /** Does not apply here: kept in its place, dimmed, its reason in its foot. */
   dim?: boolean
   /** A warning this card fixes: a dot on its pager tile. */
   warn?: 'amber' | 'red' | null
   /** The pager's divider before the first card of a group. */
   group?: 'BAG'
+  /** A class of its own on the card, for a card laid out its own way (MOVE's arrows: `dcard--moves`). */
+  className?: string
   body: ReactNode
 }
 
@@ -90,19 +102,19 @@ export function flipTo(index: number, by: number, count: number): number {
 export type DeckKey = { kind: 'flip'; by: 1 | -1 } | { kind: 'focus'; by: 1 | -1 } | { kind: 'hide' }
 
 /**
- * The deck's keys (owner, 2026-12-03): Shift+W / Shift+S the card before and
- * after, Shift+A / Shift+D the option before and after on the card in view,
+ * The deck's keys: PageUp / PageDown the card before and after (no Shift;
+ * review of #1109), - / = the option before and after on the card in view (no Shift: VIEW's Shift has no use),
  * Ctrl+Enter (Cmd+Enter on a Mac too) the main button. Anything else is not the deck's.
  */
 export function deckKey(e: Pick<KeyboardEvent, 'code' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'altKey'>): DeckKey | null {
   if (e.altKey) return null
   if (e.ctrlKey || e.metaKey) return !e.shiftKey && (e.code === 'Enter' || e.code === 'NumpadEnter') ? { kind: 'hide' } : null
-  if (!e.shiftKey) return null
+  if (e.shiftKey) return null
   switch (e.code) {
-    case 'KeyW': return { kind: 'flip', by: -1 }
-    case 'KeyS': return { kind: 'flip', by: 1 }
-    case 'KeyA': return { kind: 'focus', by: -1 }
-    case 'KeyD': return { kind: 'focus', by: 1 }
+    case 'PageUp': return { kind: 'flip', by: -1 }
+    case 'PageDown': return { kind: 'flip', by: 1 }
+    case 'Minus': case 'NumpadSubtract': return { kind: 'focus', by: -1 }
+    case 'Equal': case 'NumpadAdd': return { kind: 'focus', by: 1 }
     default: return null
   }
 }
@@ -135,7 +147,7 @@ export function aimMs(cards: number): number {
  * A pointer let go over the deck (a mouse click or a tap on a stepper, a
  * choice or a tile): the button it left focused is let go, so a later Space
  * places as it should instead of pressing that button out of sight. Only a
- * button Shift+A or Shift+D focused (with its ring) is pressed by Space.
+ * button - or = focused (with its ring) is pressed by Space.
  * True when it let go.
  */
 export function pointerBlur(e: { pointerType?: string }, active: Element | null, inDeck: (el: Element) => boolean): boolean {
@@ -319,7 +331,7 @@ export function DeployCards({ cards, locked = false, jump = null, onHide, keysOf
       off: () => offRef.current?.() === true,
       get hide() { return hideRef.current },
       flip: (by) => {
-        // The ring stays on no card left behind: Space places again until Shift+A or Shift+D picks an option on the new one.
+        // The ring stays on no card left behind: Space places again until - or = picks an option on the new one.
         const r = root.current
         const a = active()
         if (isEl(r) && isEl(a) && r.contains(a)) a.blur()
@@ -390,7 +402,7 @@ function PagerTile({ card, on, first, onPick }: { card: DeployCardSpec; on: bool
         aria-label={card.label}
         title={card.label}
         data-card={card.id}
-        className={`dcards__tile${on ? ' is-on' : ''}${card.dim ? ' is-dim' : ''}${card.room ? ' is-room' : ''}`}
+        className={`dcards__tile${on ? ' is-on' : ''}${card.dim ? ' is-dim' : ''}${card.room ? ' is-room' : ''}${card.tint ? ` is-${card.tint}` : ''}`}
         onClick={onPick}
         {...noCallout}
       >
@@ -406,14 +418,18 @@ function PagerTile({ card, on, first, onPick }: { card: DeployCardSpec; on: bool
 }
 
 /** The deck's keys, printed on a wide screen beside the card's place, and spelled out in its tooltip. */
-export const DECK_KEYS = 'SHIFT WASD'
-export const DECK_KEYS_TIP = 'Shift+W / Shift+S: card before / after. Shift+A / Shift+D: pick an option. Space: press it. Ctrl+Enter: HIDE'
+export const DECK_KEYS = 'PGUP PGDN'
+/** The option keys, printed the same way after the paging keys (on a card of one, alone). */
+export const OPTION_KEYS = '- ='
+export const DECK_KEYS_TIP = 'PageUp / PageDown: card before / after. - / =: pick an option. Space: press it. Ctrl+Enter: HIDE'
 
 function Card({ card, i, n, current }: { card: DeployCardSpec; i: number; n: number; current: boolean }): JSX.Element {
   const Art = CARD_ART[card.art]
+  // Over MAIN (store/mainPlace.ts) MAIN's own keys hold PageUp, PageDown, - and =: their prints would promise nothing.
+  const overMain = useCyberspace((s) => s.placeAim !== null)
   return (
     <section
-      className={`dcard chamfered${current ? ' is-current' : ''}${card.dim ? ' is-dim' : ''}${card.room ? ' is-room' : ''}`}
+      className={`dcard chamfered${card.className ? ` ${card.className}` : ''}${current ? ' is-current' : ''}${card.dim ? ' is-dim' : ''}${card.room ? ' is-room' : ''}${card.tint ? ` is-${card.tint}` : ''}`}
       data-card-i={i}
       role="group"
       aria-roledescription="card"
@@ -423,7 +439,10 @@ function Card({ card, i, n, current }: { card: DeployCardSpec; i: number; n: num
       <div className="dcard__head">
         <span className="dcard__label">{card.label}</span>
         {/* A deck of one card (SELECT picking the endpoint, or any mode with a single card) has nowhere to page to: no count, no keys. */}
-        {n > 1 && <span className="dcard__n">{i + 1}/{n}<span className="dcard__keys" title={DECK_KEYS_TIP}> · {DECK_KEYS}</span></span>}
+        {/* The paging keys boxed, as every printed key is (terrain/TerrainKey.tsx), with a mouse only (styles.css). */}
+        {n > 1 && <span className="dcard__n">{i + 1}/{n}</span>}
+        {/* The option keys (- =) after them, on every card: a card of one still has options to pick. */}
+        {!overMain && <span className="dcard__keys" title={DECK_KEYS_TIP}>{(n > 1 ? `${DECK_KEYS} ${OPTION_KEYS}` : OPTION_KEYS).split(' ').map((k) => <kbd key={k} className="dcard__key">{k}</kbd>)}</span>}
       </div>
       {card.body}
     </section>

@@ -124,7 +124,7 @@ export function sceneBounds(zone: { left: number }): StickBounds {
  * The zone and the live ring. `onHeld` hears the stick taken and let go
  * (the rest ring steps back meanwhile).
  */
-export function WalkStickZone({ terrain, onHeld, veil = '' }: { terrain: boolean; onHeld: (held: boolean) => void; veil?: string }): JSX.Element {
+export function WalkStickZone({ terrain, onHeld, veil = '', onLand }: { terrain: boolean; onHeld: (held: boolean) => void; veil?: string; onLand?: () => boolean }): JSX.Element {
   const zone = useRef<HTMLDivElement>(null)
   const base = useRef<HTMLDivElement>(null)
   const knob = useRef<HTMLDivElement>(null)
@@ -202,6 +202,9 @@ export function WalkStickZone({ terrain, onHeld, veil = '' }: { terrain: boolean
   const onDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
     // A mouse walks with WASD; only a finger or a pen takes the stick.
     if (e.pointerType === 'mouse') return
+    // A finger that lands to do something else first (`onLand` true: MAIN's history comes back to the latest,
+    // store/mainHistory.ts) is taken, and holds nothing.
+    if (!tracker.state && onLand?.()) { e.preventDefault(); e.stopPropagation(); return }
     // A second finger while one holds the stick is not taken, and goes on as if the zone were not there.
     if (!tracker.down(e.pointerId, e.clientX, e.clientY)) return
     e.preventDefault()

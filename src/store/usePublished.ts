@@ -28,6 +28,7 @@ import { create } from 'zustand'
 import type { ShardModel } from 'sno-core/shards'
 import { SNO_KIND, objectAddress } from 'sno-core/feed'
 import { publishMany, relaySet } from '../lib/relay'
+import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { shardRefusal } from '../lib/hidden'
 import { forgetRef } from '../lib/parts'
 import { forgetItemModel } from '../hooks/useItemModel'
@@ -152,6 +153,8 @@ export const usePublished = create<PublishedState>((set, get) => ({
     // the format refuses would be listed by the feed and open as nothing.
     const refusal = shardRefusal(shard)
     if (refusal) return { ok: false, message: refusal, detail: refusal }
+    // The tour publishes nothing (store/tourBuilds.ts).
+    if (tourBuildsNothing()) return { ok: false, message: TOUR_BUILDS_NOTHING, detail: TOUR_BUILDS_NOTHING }
     const cs = useCyberspace.getState()
     const relays = relaySet()
     try {
@@ -185,6 +188,8 @@ export const usePublished = create<PublishedState>((set, get) => ({
 
   retract: async (shard) => {
     if (get().retracting) return false
+    // The tour publishes nothing, take-downs included (store/tourBuilds.ts).
+    if (tourBuildsNothing()) { say(TOUR_BUILDS_NOTHING); return false }
     const cs = useCyberspace.getState()
     const me = cs.identity.pubkey
     const rec = get().ledger[shard.id]

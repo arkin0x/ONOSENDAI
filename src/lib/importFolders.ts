@@ -21,12 +21,22 @@ export interface FolderApi {
   folderPathOf?: (shardId: string) => string[]
   /** Resolves once the filing has reached storage. */
   flush?: () => Promise<void>
+  /**
+   * Resolves once the folders are read: true when they may be changed. The
+   * import holds its filing until then, and files nothing when they could not
+   * be read (a later import files what is still at the top: fileLoose).
+   */
+  ready?: () => Promise<boolean>
+  /** File the shard at this path only if it sits at the top; one already filed is never moved. */
+  fileLoose?: (shardId: string, folder: readonly string[]) => void
 }
 
 /** The shapes of #449's modules that are read here, all optional, since they may be absent or change. */
 interface FoldersStoreModule {
   createFolderPath?: unknown
   assignToFolder?: unknown
+  fileLoose?: unknown
+  whenFoldersLoaded?: unknown
   useShardFolders?: { getState?: () => { tree?: unknown; flush?: unknown } }
 }
 interface FoldersLibModule {
@@ -59,6 +69,10 @@ export function folderApi(mods: FolderModules = found()): FolderApi | null {
   }
   const getState = store?.useShardFolders?.getState
   if (typeof getState === 'function' && typeof getState().flush === 'function') api.flush = () => (getState().flush as () => Promise<void>)()
+  const ready = store?.whenFoldersLoaded
+  if (typeof ready === 'function') api.ready = () => (ready as () => Promise<boolean>)()
+  const loose = store?.fileLoose
+  if (typeof loose === 'function') api.fileLoose = (shardId, folder) => (loose as (p: Array<{ ref: string; path: readonly string[] }>) => void)([{ ref: shardId, path: folder }])
   const folderOf = lib?.folderOf
   const pathOf = lib?.pathOf
   if (typeof getState === 'function' && typeof folderOf === 'function' && typeof pathOf === 'function') {
@@ -70,6 +84,18 @@ export function folderApi(mods: FolderModules = found()): FolderApi | null {
     }
   }
   return api
+}
+
+/**
+ * File a shard you already have (an import's SKIP or UPDATE) in its zip
+ * folder, but only when it sits at the top: one you filed is left where you
+ * put it. Through the store's fileLoose, which checks the stored tree; a
+ * folders module without it is asked where the shard is first.
+ */
+export function refileLoose(api: FolderApi | null, shardId: string, folder: readonly string[], made: Map<string, string | null> = new Map()): void {
+  if (!api || folder.length === 0) return
+  if (api.fileLoose) { api.fileLoose(shardId, folder); return }
+  if (api.folderPathOf && api.folderPathOf(shardId).length === 0) placeInFolders(api, [{ shardId, folder }], made)
 }
 
 /**

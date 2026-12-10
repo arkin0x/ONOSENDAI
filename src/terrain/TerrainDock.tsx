@@ -10,10 +10,10 @@
  * |---|---|---|
  * | 1 | MENU | App's own menu button, moved here in TERRAIN by styles.css; this row draws its plate |
  * | 2 | CHAT | ChatDock's folded chip, moved here likewise; this row draws its plate |
- * | 3 | the star: SAVED CHUNKS | terrain/savedChunksUi.ts (G + Space) |
- * | 4 and 5 | the way back, dim, only while TERRAIN is not in the ring (switched off, or the toggle's mode) | the pad's dim mode button (store/padMode.ts goBack, wayBack) |
+ * | 3 | the star: SAVED (T), gold while where you are is saved | terrain/savedChunksUi.ts (T, G + Space) |
+ * | 4 and 5 | empty, kept so nothing moves: VIEW is MAIN's only mode button (owner, 2026-12-03); in VIEW the mode button stands here | hud/TouchControls.tsx |
  * | 6 | STOP, only while the walk is still being proved | the pad's STOP (store/useWalk.ts stopPressed) |
- * | 7 | BAG (I), out of the hotbar | the inventory sheet (useTerrain setSheet) |
+ * | 7 | BAG (I), out of the hotbar; VIEW's row has it in the same column | the inventory sheet (useTerrain setSheet) |
  * | 8 and 9 | VIEW | store/viewToggle.ts: the pad's TERRAIN mode block is gone from MAIN |
  *
  * MENU and CHAT stay the elements they always were (the tour, the newcomer
@@ -25,21 +25,19 @@
  * count or a gravity change renders only the part it changes, never the row.
  */
 
-import { useLayoutEffect, useRef } from 'react'
 import { Backpack, Eye, Octagon, Star } from 'lucide-react'
 import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
 import { useCyberspace } from '../store/useCyberspace'
-import { useSurveyHold } from './surveyHold'
-import { pressView } from '../store/viewToggle'
-import { goBack, wayBack } from '../store/padMode'
-import { modeInfo, useModeRoles, useModes } from '../store/modeOrder'
-import { say } from '../newcomer/names'
+import { pressView, useViewToggle } from '../store/viewToggle'
+import { useBuilder } from '../store/useBuilder'
+import { useScan } from '../store/useScan'
 import { toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
-import { isCompiler } from '../lib/terrain/terrainDb'
-import { useNewcomerView, useRevealClass } from '../newcomer/useNewcomer'
+import { useHereSaved } from './savedHere'
+import { useRevealClass } from '../newcomer/useNewcomer'
 import { noCallout } from '../hooks/useRepeatable'
 import { Key } from './TerrainKey'
+import { useGuard } from '../hooks/useCover'
 
 /** STOP's slot: the walk still being proved (the pad's own rule, hud/TouchControls.tsx `stopping`). */
 function useStopping(): boolean {
@@ -71,59 +69,63 @@ function DockStop(): JSX.Element {
 }
 
 /**
- * The way back, dim, in the columns between the star and STOP, only while TERRAIN is not in the ring (switched off in
- * MODES and opened by name: the build bar's TERRAIN, T; or the toggle's mode): the pad's dim mode button, which the
- * mode block took with it, naming where it goes (padMode wayBack, the one rule its press follows). In the ring the
- * slot stays empty, so nothing moves.
+ * Columns 4 and 5, kept empty so nothing moves (owner, 2026-12-03: "there's a hop button at the bottom of the screen in
+ * main mode. We don't need this. The view button is all we need"). The dim way back to the ring that stood here went:
+ * VIEW is MAIN's only mode button. In VIEW these same columns are held empty too, for HOP HERE (hud/TouchControls.tsx
+ * reservedSlot).
  */
 function DockBack(): JSX.Element {
-  const roles = useModeRoles()
-  const terrainFrom = useTerrain((t) => t.from)
-  const walkFrom = useWalk((w) => w.from)
-  const back = useModes((m) => m.back)
-  const lastRing = useModes((m) => m.lastRing)
-  const plain = useNewcomerView()
-  const visiting = !roles.ring.includes('terrain')
-  const to = visiting ? wayBack('terrain', { walkFrom, terrainFrom, back, lastRing, roles }) : null
-  const key = to ? modeInfo(to).key : undefined
-  return (
-    <span className="terraindock__cell terraindock__cell--back">
-      {to && (
-        <button
-          type="button"
-          className={`terraindock__btn terraindock__btn--back is-${to} chamfered`}
-          title={`Leave TERRAIN and go back to ${modeInfo(to).word}${key ? ` (${key})` : ''}`}
-          aria-label={`Back to ${modeInfo(to).word}`}
-          {...noCallout}
-          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); goBack() }}
-        >
-          <span className="terraindock__word">{say(modeInfo(to).word, plain)}</span>
-          {key && <Key desktop>{key}</Key>}
-        </button>
-      )}
-    </span>
-  )
+  return <span className="terraindock__cell terraindock__cell--back" aria-hidden />
 }
 
-/** The star: SAVED CHUNKS open or shut, lit while open. */
-function DockStar(): JSX.Element {
+/**
+ * The star: SAVED open or shut (T), outlined while open (terrain/SavedChunks.tsx). Gold only while the chunk you are
+ * in or the gibson you stand on is saved (owner, 2026-12-03: "The STAR button in MAIN should only be yellow if the
+ * chunk you are in or the coordinate you are on is saved"; terrain/savedHere.ts useHereSaved).
+ */
+export function DockStar(): JSX.Element {
   const open = useSavedChunksUi((s) => s.open)
+  // Again whenever where you are moves, or a chunk or place is saved or removed (one rule for every star).
+  const { saved } = useHereSaved()
   return (
     <button
       type="button"
-      className={`terraindock__btn terraindock__btn--star chamfered${open ? ' is-on' : ''}`}
+      className={`terraindock__btn terraindock__btn--star chamfered${open ? ' is-on' : ''}${saved ? ' is-saved' : ''}`}
       aria-pressed={open}
-      title="Saved chunks (G + Space)"
-      aria-label="Saved chunks"
+      title={saved ? 'Saved: where you are is saved. Saved chunks and places (T)' : 'Saved chunks and places (T)'}
+      aria-label={saved ? 'Saved, where you are is saved (T)' : 'Saved (T)'}
       onClick={(e) => { e.currentTarget.blur(); toggleSavedChunks() }}
     >
-      <Star size={18} strokeWidth={2} aria-hidden />
+      <Star size={18} strokeWidth={2} fill={saved ? 'currentColor' : 'none'} aria-hidden />
+      <Key desktop>T</Key>
     </button>
   )
 }
 
-/** BAG, the inventory (I), lit while it is open. */
-function DockBag(): JSX.Element {
+/**
+ * Whether a VIEW opened from MAIN is up with its hotbar (terrain/Hotbar.tsx ViewHotbar): the hotbar, the BAG button in
+ * the row and the bag itself go together (owner, 2026-12-05: "view mode needs the bag button too"). Not while placing
+ * or with SCAN on, where the hotbar stands down.
+ */
+export function useViewBag(): boolean {
+  const fromMain = useViewToggle((v) => v.fromMain)
+  const viewing = useCyberspace((s) => s.viewing())
+  const building = useBuilder((b) => b.active)
+  const scanning = useScan((s) => s.active)
+  return fromMain && viewing && !building && !scanning
+}
+
+/** Whether VIEW from MAIN says things on the one line (terrain/HudLine.tsx): with its hotbar, and in SCAN too, where the
+ * line stands clear of SCAN's controls (review of #1137 against #1132). Not while placing (the Builder's own HUD). */
+export function useViewSays(): boolean {
+  const fromMain = useViewToggle((v) => v.fromMain)
+  const viewing = useCyberspace((s) => s.viewing())
+  const building = useBuilder((b) => b.active)
+  return fromMain && viewing && !building
+}
+
+/** BAG, the inventory (I), lit while it is open: MAIN's row, and VIEW's in the same column (hud/TouchControls.tsx). */
+export function DockBag(): JSX.Element {
   const open = useTerrain((s) => s.sheet)
   return (
     <button
@@ -175,8 +177,11 @@ const TOUCH = touchCapable()
 /** MAIN's bottom row (see the file's head). */
 export function TerrainDock(): JSX.Element {
   const veil = useRevealClass()
+  // HUD that a marker on the screen's edge and a scene label keep clear of (hooks/useCover useGuard, scene/WorldLabel.tsx):
+  // each cell, not the empty columns between them, where the tutorial's step box may stand on a short screen.
+  const guardRef = useGuard(true, true)
   return (
-    <div className={`terraindock${TOUCH ? ' terraindock--touch' : ''}`} role="toolbar" aria-label="Menu, chat, saved chunks, bag and view">
+    <div ref={guardRef} className={`terraindock${TOUCH ? ' terraindock--touch' : ''}`} role="toolbar" aria-label="Menu, chat, saved chunks, bag and view">
       <span className={`terraindock__plate terraindock__plate--menu chamfered${veil('menu')}`} aria-hidden />
       <span className="terraindock__plate terraindock__plate--chat chamfered" aria-hidden />
       <DockStar />
@@ -185,49 +190,5 @@ export function TerrainDock(): JSX.Element {
       <DockBag />
       <DockView veil={veil('pad.modes')} />
     </div>
-  )
-}
-
-/**
- * A desktop's keys, printed once in a line under the hotbar, only the ones
- * that do something now (the decluttered layout's desktop): a mouse has no
- * thumb buttons, so this is where the keys are learnt. Shown with a mouse
- * only (styles.css).
- */
-export function TerrainKeyLine({ target, card }: { target: boolean; card: boolean }): JSX.Element {
-  const compiler = useTerrain((s) => isCompiler(s.inventory.hotbar[s.inventory.slot]))
-  const gravity = useWalk((s) => s.gravity)
-  const developing = useSurveyHold((s) => s.since !== null && s.offer)
-  const keys: Array<[string, string]> = [
-    ['WASD', 'MOVE'],
-    ['SPACE', 'JUMP'],
-    ...(gravity ? [] : [['C', 'DOWN'] as [string, string]]),
-    ['Q', 'MINE'],
-    ['HOLD F', 'SMASH'],
-    ...(compiler ? [] : [['E', 'PLACE'] as [string, string]]),
-    ...(developing ? [['⇧', 'DEVELOP'] as [string, string]] : card ? [['G', 'CARD'] as [string, string]] : target ? [['HOLD G', 'SURVEY'] as [string, string]] : []),
-    ['Z', 'GRAVITY'],
-    ['1-9', 'SLOT'],
-    ['I', 'BAG'],
-    ['V', 'VIEW'],
-    ['T / ESC', 'EXIT'],
-  ]
-  // The line wraps to the scene's width (a narrow window, the menu's columns open): its height, as --terrain-keys-h on
-  // the page, lifts the hotbar over it by exactly that (styles.css), so the two never overlap.
-  const line = useRef<HTMLParagraphElement | null>(null)
-  useLayoutEffect(() => {
-    const el = line.current
-    const root = typeof document !== 'undefined' ? document.documentElement : null
-    if (!el || !root) return
-    const note = (): void => { root.style.setProperty('--terrain-keys-h', `${Math.ceil(el.getBoundingClientRect().height)}px`) }
-    note()
-    const watch = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(note) : null
-    watch?.observe(el)
-    return () => { watch?.disconnect(); root.style.removeProperty('--terrain-keys-h') }
-  }, [])
-  return (
-    <p ref={line} className="terrainkeys" aria-label="Keys">
-      {keys.map(([k, w]) => <span key={w} className="terrainkeys__item"><kbd className="terrainkeys__key">{k}</kbd>{w}</span>)}
-    </p>
   )
 }

@@ -6,7 +6,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { FrameGate, WAKE_EVENTS, WAKE_HOLD_MS, sceneStamp } from '../../lib/frameGate'
+import { FrameGate, TOUCH_IDLE_FRAME_MS, WAKE_EVENTS, WAKE_HOLD_MS, sceneStamp } from '../../lib/frameGate'
 
 vi.mock('@react-three/fiber', () => ({ advance: () => {}, useThree: () => ({}), useFrame: () => {} }))
 
@@ -23,8 +23,8 @@ import { useViewFly } from '../../lib/viewFly'
 
 const frames = (hz: number, ms: number): number[] => Array.from({ length: Math.floor((ms * hz) / 1000) }, (_, i) => 5000 + (i * 1000) / hz)
 /** How many of these display frames an idle gate draws. */
-function idleDraws(hz: number, ms = 2000): number {
-  const gate = new FrameGate()
+function idleDraws(hz: number, ms = 2000, idleMs?: number): number {
+  const gate = new FrameGate(idleMs)
   gate.wake(0)
   return frames(hz, ms).filter((t) => gate.shouldDraw(t, false)).length
 }
@@ -46,6 +46,30 @@ describe('the rate', () => {
       expect(idleDraws(hz)).toBeLessThanOrEqual(121)
       expect(idleDraws(hz)).toBeGreaterThan(70)
     }
+  })
+
+  it('holds a touch screen to 30 a second when idle: every other frame of its 60 Hz display', () => {
+    const n = idleDraws(60, 2000, TOUCH_IDLE_FRAME_MS)
+    expect(n).toBeLessThanOrEqual(61)
+    expect(n).toBeGreaterThanOrEqual(59)
+    // Evenly: never two display frames in a row, never a gap of three.
+    const gate = new FrameGate(TOUCH_IDLE_FRAME_MS)
+    gate.wake(0)
+    const drawn = frames(60, 2000).filter((t) => gate.shouldDraw(t, false))
+    for (let i = 1; i < drawn.length; i++) expect(Math.round(drawn[i] - drawn[i - 1])).toBe(33)
+    // A 120 Hz touch screen: 30 too.
+    expect(idleDraws(120, 2000, TOUCH_IDLE_FRAME_MS)).toBeLessThanOrEqual(61)
+  })
+
+  it('a touch screen still draws every frame while anything moves', () => {
+    const gate = new FrameGate(TOUCH_IDLE_FRAME_MS)
+    gate.wake(0)
+    expect(frames(60, 1000).filter((t) => gate.shouldDraw(t, true)).length).toBe(60)
+  })
+
+  it('the driver idles a touch screen at its own rate', () => {
+    const driver = fs.readFileSync(path.resolve(__dirname, '../frameDriver.tsx'), 'utf8')
+    expect(driver).toMatch(/new FrameGate\(touchScreen\(\) \? TOUCH_IDLE_FRAME_MS : IDLE_FRAME_MS\)/)
   })
 
   it('starts awake', () => {
@@ -96,7 +120,7 @@ describe('waking', () => {
     const text = fs.readFileSync(path.resolve(__dirname, '../frameDriver.tsx'), 'utf8')
     expect(text).toMatch(/for \(const name of WAKE_EVENTS\) window\.addEventListener\(name, wake, \{ capture: true, passive: true \}\)/)
     expect(text).toMatch(/document\.addEventListener\('visibilitychange', wake\)/)
-    expect(text).toMatch(/if \(!gate\.shouldDraw\(t, viewBusy\(\)\)\) return/)
+    expect(text).toMatch(/const busy = viewBusy\(\)\s*\n\s*if \(!gate\.shouldDraw\(t, busy\)\) return/)
     expect(text).toMatch(/advance\(elapsed\.current, false, state\)/)
     expect(text).toMatch(/if \(now !== stamp\) gate\.wake\(t\)/)
     expect(text).toMatch(/STORES\.map/)
@@ -194,10 +218,10 @@ describe('what counts as the view changing', () => {
     expect(field).toMatch(/userData: \{ ambient: true \}/)
   })
 
-  it('only the terrain is marked ambient', () => {
+  it('only the terrain\'s pulse, the walls\' breath and the waypoint\'s beams and flow are marked ambient', () => {
     const dir = path.resolve(__dirname, '..')
     const marked = fs.readdirSync(dir).filter((f) => /\.tsx?$/.test(f) && /ambient: true/.test(fs.readFileSync(path.join(dir, f), 'utf8')))
-    expect(marked).toEqual(['ShaderPointField.tsx'])
+    expect(marked.sort()).toEqual(['Rooms.tsx', 'ShaderPointField.tsx', 'StarredChunkMarks.tsx'])
   })
 })
 
@@ -226,8 +250,15 @@ describe('modes that are never idle', () => {
     expect(viewBusy()).toBe(false)
   })
 
+  it('standing still in WALK (and TERRAIN, which walks under it) is idle: a step moves the camera, which the stamp sees', () => {
+    useCyberspace.setState({ walking: true })
+    expect(viewBusy()).toBe(false)
+    const driver = fs.readFileSync(path.resolve(__dirname, '../frameDriver.tsx'), 'utf8')
+    // WALK's queue and TERRAIN's field wake the view on a change, as the other stores do.
+    expect(driver).toMatch(/const STORES = \[[^\]]*\buseWalk\b[^\]]*\buseTerrain\b[^\]]*\]/)
+  })
+
   const modes: Array<[string, () => void]> = [
-    ['walking', () => useCyberspace.setState({ walking: true })],
     ['riding', () => useCyberspace.setState({ transit: {} as never })],
     ['TV', () => useTv.setState({ on: true } as never)],
     ['the tour', () => useDemo.setState({ active: true } as never)],

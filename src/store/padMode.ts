@@ -51,6 +51,7 @@ import { copyLinedUp, useShards } from './useShards'
 import { useWalk } from './useWalk'
 import { regionAtOriginalSize, useRegion } from './useRegion'
 import { landFly } from '../lib/viewFly'
+import { askCameraSnap } from '../lib/cameraSnap'
 import { buildPlane, placedCursor } from '../lib/buildCursor'
 import { SCAN_FOCUS_LABEL, scanBuying, useScan } from './useScan'
 import { customModesApply, effectiveModes, terrainTaught, modeInfo, modeRoles, nextInRing, useModes, type ModeId, type ModeRoles } from './modeOrder'
@@ -76,7 +77,9 @@ export function padMode(walking: boolean, building: boolean, viewing: boolean, s
 /** The pad's mode now, read from the stores. */
 export function currentPadMode(): PadMode {
   const cs = useCyberspace.getState()
-  return padMode(cs.walking, useBuilder.getState().active, cs.viewing(), useScan.getState().active, useTerrain.getState().active)
+  // A placing session past the tour is VIEW to the player (store/placeSession.ts): the Builder works, no BUILD mode shows.
+  const b = useBuilder.getState()
+  return padMode(cs.walking, b.active && !b.quiet, cs.viewing(), useScan.getState().active, useTerrain.getState().active)
 }
 
 /**
@@ -403,9 +406,10 @@ export const MODE_HOTKEYS: Readonly<Record<string, ModeId>> = { KeyH: 'hop', Key
  * Whether a key may open `to` by name now. A mode the player switched off in
  * MODES is only out of the turns (owner, 2026-11-24: "so they aren't part of
  * the rotation"), so its key still opens it, as B and N always have. Only
- * where the player's list does not apply (the newcomer view, a tour run,
- * /demo) does the list taught there decide: a mode off in it is not yet
- * allowed. TV hears no keys at all.
+ * where the player's list does not apply (the newcomer view, a tour run) does
+ * the list taught there decide: a mode off in it is not yet allowed. /demo is
+ * not one of them (store/modeOrder.ts customModesApply): it runs on MAIN and
+ * VIEW. TV hears no keys at all.
  */
 export function modeKeyAllowed(to: ModeId): boolean {
   return customModesApply() || !effectiveModes().off.includes(to)
@@ -530,6 +534,8 @@ export function leaveWalk(): void {
  */
 export function viewToAvatar(): void {
   if (!useCyberspace.getState().viewing()) return
+  // Instant: the next frame cuts the camera home, no glide from where the cursor was (lib/cameraSnap.ts; owner, item 20).
+  askCameraSnap()
   landFly(true)
   leaveViewForMode()
   const cs = useCyberspace.getState()
@@ -585,8 +591,8 @@ function openTerrain(from: PadMode): void {
 export function enterTerrainMode(): boolean {
   const from = currentPadMode()
   if (from === 'terrain') return true
-  // Newcomers, the tour, /demo and TV keep to the teaching list, which has TERRAIN off: not by its key or button either,
-  // except on a tour step that teaches it (the blocks steps, tutorial/terrainRoute.ts).
+  // The newcomer view and a tour run keep to the teaching list, which has TERRAIN off: not by its key or button either,
+  // except on a tour step that teaches it (the blocks steps, tutorial/terrainRoute.ts). /demo and TV are off the list.
   if (!customModesApply() && !terrainTaught()) return false
   const why = terrainRefusal()
   if (why) { refuseTerrain(why); return false }

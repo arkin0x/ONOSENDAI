@@ -17,8 +17,8 @@
  *    BLUEPRINTS › MINE until it is placed.
  */
 
-import { useEffect, useLayoutEffect, useMemo, useState, type CSSProperties } from 'react'
-import { ArrowLeft, ArrowRight, Boxes, Check, DraftingCompass, Eye, EyeOff, Lock, MapPin, Minus, Plus, Radar, RotateCcw, ScanSearch, Stamp } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { ArrowLeft, ArrowRight, Boxes, Check, DraftingCompass, Eraser, Eye, EyeOff, Lock, MapPin, Minus, Plus, Radar, RotateCcw, ScanSearch, Stamp, Undo2 } from 'lucide-react'
 import { toPayload, type ShardModel } from 'sno-core/shards'
 import { useBlueprintTool, partsList, revealSummary, shownCell, type ToolStep } from '../../store/useBlueprintTool'
 import { useBlueprints } from '../../store/useBlueprints'
@@ -46,13 +46,15 @@ import { shardRefusal } from '../../lib/hidden'
 import { usePublished } from '../../store/usePublished'
 import { modelEditedAt, modelRef, useNewestFirst } from '../ShardFolders'
 import { useShardFolders } from '../../store/useShardFolders'
-import { flatFolders, folderOf, isWithin, pathOf } from '../../lib/shardFolders'
+import { FolderChips, chipWhileRead, inFolder } from '../FolderChips'
 import { Stacked, useModalStack } from '../modalStack'
 import { BlueprintModel } from './BlueprintModel'
 import { BlueprintLanding } from './BlueprintLanding'
 import { ExamineSheet, constructionWords, materialsWords, prizeShort } from './ExamineSheet'
 import type { Position } from '../../lib/space'
 import type { NostrEvent } from '../../lib/events'
+import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from '../../store/tourBuilds'
+import { needWorkshop } from '../../store/workshopStorage'
 
 const STEPS = ['ARRANGEMENT', 'PRIZE', 'SETTINGS', 'SEAL'] as const
 const VIEW_WORDS: Record<PrizeView, string> = { x: 'FROM +X', y: 'FROM ABOVE', z: 'FACING THE SUN', iso: 'ISOMETRIC' }
@@ -137,6 +139,64 @@ function usePixelSnap(): (el: HTMLElement | null) => void {
   return setEl
 }
 
+/** How long CLEAR ALL's UNDO stays: six seconds, as the BLUEPRINTS list's ARCHIVE and DELETE (BlueprintsModal UNDO_MS). */
+export const CLEAR_UNDO_MS = 6000
+/** A second tap this soon after CLEAR ALL turns to UNDO (or back) is the same double tap, not a new press. */
+export const CLEAR_TAP_GUARD_MS = 400
+
+/**
+ * CLEAR ALL on the compose grid (owner, 2026-12-06: "the blueprint arrangement
+ * screen where you place your blocks needs a clear all button"): every block
+ * off the grid at once, no confirm; then UNDO in its place for six seconds,
+ * which puts back the grid exactly as it was. Any edit to the grid in that
+ * time lets UNDO go, so it never drops a block placed since. Off while the
+ * grid is empty. One slot of one size whatever it says, so nothing moves; on
+ * a phone with the big preview on, the icon alone (styles.css .bpt-clear).
+ */
+export function ClearAll(): JSX.Element {
+  const cage = useBlueprintTool((s) => s.cage)
+  // The grid as it was, and the empty grid CLEAR ALL left: once the store holds any other grid, it was edited.
+  const [kept, setKept] = useState<{ was: Uint16Array; cleared: Uint16Array } | null>(null)
+  const swapped = useRef(0)
+  useEffect(() => {
+    if (!kept) return
+    const t = setTimeout(() => setKept((k) => (k === kept ? null : k)), CLEAR_UNDO_MS)
+    return () => clearTimeout(t)
+  }, [kept])
+  useEffect(() => { setKept((k) => (k && k.cleared !== cage ? null : k)) }, [cage])
+  const live = kept && kept.cleared === cage ? kept : null
+  const tap = (go: () => void): void => {
+    const now = Date.now()
+    if (now - swapped.current < CLEAR_TAP_GUARD_MS) return
+    swapped.current = now
+    go()
+  }
+  if (live) {
+    return (
+      <button
+        className="bpt-mini bpt-clear is-undo"
+        style={{ '--undo-ms': `${CLEAR_UNDO_MS}ms` } as CSSProperties}
+        onClick={() => tap(() => { useBlueprintTool.getState().set({ cage: live.was }); setKept(null) })}
+        aria-label="Undo"
+        title="Put every block back as it was"
+      >
+        <Undo2 size={14} aria-hidden /><span className="bpt-clear__words">UNDO</span>
+      </button>
+    )
+  }
+  return (
+    <button
+      className="bpt-mini bpt-clear"
+      disabled={!cage.some((id) => id !== 0)}
+      onClick={() => tap(() => { const was = useBlueprintTool.getState().clearCage(); setKept({ was, cleared: useBlueprintTool.getState().cage }) })}
+      aria-label="Clear all"
+      title="Take every block off the grid"
+    >
+      <Eraser size={14} aria-hidden /><span className="bpt-clear__words">CLEAR ALL</span>
+    </button>
+  )
+}
+
 function Compose(): JSX.Element {
   const st = useBlueprintTool()
   const cageRef = usePixelSnap()
@@ -174,11 +234,14 @@ function Compose(): JSX.Element {
       {/* The preview and the block in hand in a column left of the grid on wider screens, a row over it on a phone; the
           grid takes the rest, its cells sized to fit (usePixelSnap), so nothing needs a scroll. */}
       <div className="bpt-compose__main">
-        <div className="bpt-compose__side">
+        <div className={`bpt-compose__side${big ? ' has-big' : ''}`}>
           {preview
             ? <button type="button" className={`bpt-compose__preview${big ? ' is-big' : ''}`} onClick={() => setBig((b) => !b)} aria-label={big ? 'Make the preview small' : 'Make the preview bigger'} aria-pressed={big}><BlueprintModel view={preview} size={200} /></button>
-            : <span className="bpt-compose__preview is-empty" aria-hidden />}
+            // The empty slot keeps the size chosen (big or not), so the row never shrinks when the grid empties: CLEAR
+            // ALL's UNDO stays under the finger that cleared.
+            : <span className={`bpt-compose__preview is-empty${big ? ' is-big' : ''}`} aria-hidden />}
           <span className="bpt-layer__brush">{st.brush ? blockName(st.brush) : 'Erase'}</span>
+          <ClearAll />
         </div>
         <div className="bpt-cage-wrap">
           <span className="bpt-cage__axis bpt-cage__axis--x">+X →</span>
@@ -255,29 +318,24 @@ function PrizeTile({ shard, chosen, status, note, choose }: { shard: ShardModel;
 function PrizeStep(): JSX.Element {
   const st = useBlueprintTool()
   const workshop = useWorkshop((s) => s.shards)
+  // The library is read when something shows it (boot.tsx).
+  useEffect(() => { needWorkshop() }, [])
   const newest: ShardModel[] = useNewestFirst(workshop, modelRef, modelEditedAt)
   const items = useInventory((s) => s.items)
   const ledger = usePublished((s) => s.ledger)
   const tree = useShardFolders((s) => s.tree)
-  const [folder, setFolder] = useState<string | null>(null)
-  useEffect(() => { if (useShardFolders.getState().storage === 'loading') void useShardFolders.getState().load() }, [])
+  const [chosenFolder, setFolder] = useState<string | null>(null)
+  // A chip filters nothing while the folders are not read (hud/FolderChips.tsx).
+  const folder = chipWhileRead(useShardFolders((s) => s.storage), chosenFolder)
   const loot = useMemo(() => Object.values(items).filter((i) => i.type === 'shard' && i.shard && !i.cleared && !i.archived && !isKeyItem(i)), [items])
   const me = useCyberspace((s) => s.identity.pubkey)
-  // A read-only filter by the workshop's folders: no folder is made, renamed, moved or deleted here.
-  const folders = useMemo(() => flatFolders(tree), [tree])
-  const shown = folder ? newest.filter((s) => isWithin(tree, folderOf(tree, modelRef(s)), folder)) : newest
+  // A read-only filter by the workshop's folders (hud/FolderChips.tsx): no folder is made, renamed, moved or deleted here.
+  const shown = folder ? newest.filter((s) => inFolder(tree, modelRef(s), folder)) : newest
   const choose = (shard: ShardModel, from: 'workshop' | 'items'): void => st.set({ prize: { name: shard.name || 'object', shard, from }, title: st.title || '' })
   return (
     <div className="bpt-body">
       <h3 className="bpt-h">FROM THE WORKSHOP</h3>
-      {folders.length > 0 && (
-        <div className="bpt-chips" role="tablist" aria-label="Folders">
-          <button role="tab" aria-selected={folder === null} className={`bpt-chip${folder === null ? ' is-on' : ''}`} onClick={() => setFolder(null)}>ALL</button>
-          {folders.map(({ folder: f }) => (
-            <button key={f.id} role="tab" aria-selected={folder === f.id} className={`bpt-chip${folder === f.id ? ' is-on' : ''}`} onClick={() => setFolder(f.id)}>{pathOf(tree, f.id).join(' / ')}</button>
-          ))}
-        </div>
-      )}
+      <FolderChips value={chosenFolder} onChange={setFolder} />
       {shown.length ? (
         <ul className="bpt-tiles">
           {shown.map((s) => {
@@ -386,6 +444,8 @@ function SealStep(): JSX.Element {
   const missing = useMemo(() => { try { return st.prize ? prizeModelOf(st.prize.shard, me).missing : 0 } catch { return 0 } }, [st.prize, me])
   const seal = async (): Promise<void> => {
     if (!st.prize || st.sealing) return
+    // The tour builds nothing (store/tourBuilds.ts).
+    if (tourBuildsNothing()) { st.set({ error: TOUR_BUILDS_NOTHING }); return }
     // The pieces it places from your workshop go inside it, as a chest carries them, so a finder gets the whole object;
     // then the format's own check, as a chest's (useShards chestShardRefusal). The record's size is make.ts's.
     let whole: ShardModel
@@ -411,6 +471,8 @@ function SealStep(): JSX.Element {
       const card = useBlueprints.getState().addMade({ lookup: made.lookup, record: made.record as NostrEvent, secret: makerSecret(a, made.key), prizeKind: 'sno' })
       // LIVE, the record goes to the relays too, so a smash anywhere finds it.
       const went = await publishRecord(made.record, useCyberspace.getState().live)
+      // Kept on the card, so its DELETE can say whether this is the only copy (BlueprintsModal blueprintDeleteWarning).
+      useBlueprints.getState().markPublished(card.rowKey, went === 'sent')
       st.set({ sealing: false })
       useToast.getState().show({ label: 'BLUEPRINT', meta: SEALED_WORDS[went], mark: 'build', ms: BRIEF_TOAST_MS })
       // Back to the list, the new one first and marked NEW, so DEPLOY is one tap away (owner, 2026-11-27).

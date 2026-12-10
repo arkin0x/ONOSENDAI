@@ -44,7 +44,7 @@ afterEach(async () => {
   await m?.unmount()
   m = null
   useShards.setState({ pending: null })
-  useBuilder.setState({ active: false })
+  useBuilder.setState({ active: false, quiet: false })
 })
 
 describe('placing a message in BUILD', () => {
@@ -76,5 +76,13 @@ describe('the BUILD cube’s label', () => {
     useShards.setState({ pending: null })
     await settled()
     expect(labels(m)).toContain('BUILD · 2^0')
+  })
+
+  it('says BUILD in a placing session past the tour too, as the BUILD chooser over it does (owner, 2026-12-05: "I think BUILD was better")', async () => {
+    useCyberspace.setState({ cursor: CURSOR, anchor: CURSOR, position: CURSOR, scaleExp: 0 })
+    useBuilder.setState({ active: true, quiet: true })
+    m = await mount(createElement(Cursor, { axes: AXES }))
+    expect(labels(m)).toContain('BUILD · 2^0')
+    expect(labels(m).some((t) => t.startsWith('PLACE'))).toBe(false)
   })
 })

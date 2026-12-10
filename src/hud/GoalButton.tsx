@@ -7,6 +7,12 @@
  * where the folded CHAT chip sits. Lit while the spot on screen is the goal.
  * Hidden while the /demo tour runs (arkinox, 2026-10-15: planning a route
  * there froze the tab).
+ *
+ * Only in VIEW, and only while the cursor is off your avatar (owner,
+ * 2026-12-03: "The plot course button (GOAL) shows only in VIEW, and only when
+ * the cursor is not on your avatar"): plotting a course is a thing you aim
+ * with VIEW's cursor, and outside VIEW the button was one more thing on a
+ * crowded screen.
  */
 
 import type { ComponentType } from 'react'
@@ -17,20 +23,28 @@ import { useGoal, type Goal as GoalT } from '../store/useGoal'
 import { useDemo } from '../store/useDemo'
 import { StarChip } from './StarChip'
 
-/** What GOAL shows for the state on screen: nothing at your avatar, else the spot and whether it is already the goal. */
-export function goalButtonState(s: StarSource, goal: GoalT | null): { label: string; set: boolean } | null {
+/** What GOAL shows for the state on screen: nothing outside VIEW or at your avatar, else the spot and whether it is already the goal. */
+export function goalButtonState(s: StarSource & { viewing: () => boolean }, goal: GoalT | null): { label: string; set: boolean } | null {
+  if (!s.viewing()) return null
   const spot = starSpot(s)
   if (!spot) return null
   return { label: spot.label, set: goal !== null && goal.plane === spot.plane && samePosition(goal.target, spot.position) }
 }
 
 /** The star and GOAL, one centered group where the folded CHAT chip sits; `guardRef` for a marker on the screen's edge to keep clear of it (hooks/useCover useGuard). */
-export function StarGoalGroup({ Star = StarChip, GoalB = GoalButton, guardRef }: { Star?: ComponentType; GoalB?: ComponentType; guardRef?: (el: HTMLElement | null) => void }): JSX.Element {
-  return <div ref={guardRef} className="chatdock__chip goalgroup"><Star /><GoalB /></div>
+/**
+ * `partGuards` registers the star and GOAL themselves instead of the group:
+ * in VIEW with a finger the group draws no box of its own (styles.css
+ * display: contents), so a guard on it would measure nothing.
+ */
+export function StarGoalGroup({ Star = StarChip, GoalB = GoalButton, guardRef, partGuards }: { Star?: ComponentType<{ guardRef?: GuardRef }>; GoalB?: ComponentType<{ guardRef?: GuardRef }>; guardRef?: GuardRef; partGuards?: { star: GuardRef; goal: GuardRef } }): JSX.Element {
+  return <div ref={partGuards ? undefined : guardRef} className="chatdock__chip goalgroup"><Star guardRef={partGuards?.star} /><GoalB guardRef={partGuards?.goal} /></div>
 }
 
-export function GoalButton(): JSX.Element | null {
-  const spotKey = useCyberspace((s) => { const sp = starSpot(s); return sp ? `${sp.plane}|${sp.input}` : '' })
+type GuardRef = (el: HTMLElement | null) => void
+
+export function GoalButton({ guardRef }: { guardRef?: GuardRef } = {}): JSX.Element | null {
+  const spotKey = useCyberspace((s) => { if (!s.viewing()) return ''; const sp = starSpot(s); return sp ? `${sp.plane}|${sp.input}` : '' })
   const goal = useGoal((s) => s.goal)
   const touring = useDemo((s) => s.active)
   if (!spotKey || touring) return null
@@ -40,7 +54,8 @@ export function GoalButton(): JSX.Element | null {
   const spot = state
   return (
     <button
-      className={`chip chatdock__chip goalchip ${set ? 'is-set' : ''}`}
+      ref={guardRef}
+      className={`chip chatdock__chip goalchip chamfered ${set ? 'is-set' : ''}`}
       onClick={() => useGoal.getState().plan()}
       aria-pressed={set}
       aria-label={set ? `Set the trip to ${spot.label} again` : `Set the destination to ${spot.label}`}

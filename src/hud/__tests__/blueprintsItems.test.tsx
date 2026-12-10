@@ -2,13 +2,15 @@
  * blueprintsItems.test.tsx: ITEMS › BLUEPRINTS (design page
  * craft-design/block-uses 4). The panel has three kinds side by side, OTHER
  * LOOT, KEY ITEMS and BLUEPRINTS, BLUEPRINTS a well of six smoke-model tiles
- * with NEW on unseen cards. Its modal lists MINE (made) and HELD (found)
+ * with NEW on unseen cards. A button or a tile opens the BAG on its BLUEPRINTS
+ * tab (unified BAG plan, PR 5: the window went), which lists MINE (made) and HELD (found)
  * from the store with each row's three settings in a line, who made it and
  * who left it there; BUILT has the prizes waiting with TAKE and the
- * blueprints built; ARCHIVED holds what was filed away. A row's actions,
- * EXAMINE, PLACE HERE, PUT IN A CHEST and ARCHIVE, sit on the row on a wide
- * screen and behind one ACTIONS button on a phone, never both; ARCHIVE
- * leaves UNDO in the row's place. Mounted with no DOM; the canvas model and
+ * blueprints built; ARCHIVED holds what was filed away. A row tapped is
+ * picked: the bag's line has its EQUIP and PLACE. A row's own actions,
+ * EXAMINE, PUT IN A CHEST and ARCHIVE, sit on the row on a wide screen and
+ * behind one ACTIONS button on a phone, never both; ARCHIVE leaves UNDO in
+ * the row's place. Mounted with no DOM; the canvas model and
  * the sheet are stand-ins.
  */
 import 'fake-indexeddb/auto'
@@ -73,8 +75,12 @@ import { useInventory } from '../../store/useInventory'
 import { itemsSeenList, useItemsSeen } from '../../store/useItemsSeen'
 import { useShards } from '../../store/useShards'
 import { NEW_MARK } from '../ItemsGrid'
-import { InventoryPanel, useItemsModal, useOpenActions } from '../InventoryPanel'
-import { NO_BLUEPRINTS, NO_HELD, cardViews, settingsLine, useBlueprintsModal } from '../blueprint/BlueprintsModal'
+import { InventoryPanel, useOpenActions } from '../InventoryPanel'
+import { NO_BLUEPRINTS, NO_HELD, cardViews, settingsLine } from '../blueprint/BlueprintsModal'
+import { mountItemsAndBag, shutBag, tapRow } from '../../test/bagMount'
+import { openBagOn } from '../../terrain/openBag'
+import { useBagOpen } from '../../terrain/bagOpen'
+import { useTerrain } from '../../store/useTerrain'
 import { COMPILER_LOOKUP, GAME_NO_DEPLOY, compilerRecord } from '../../lib/blueprint/gameBlueprint'
 
 /** Two blocks side by side: a Gridstone and a Glowcore. */
@@ -133,15 +139,13 @@ beforeEach(async () => {
   useCyberspace.setState({ identity: { ...was, pubkey: me }, live: false })
   useShards.setState({ mine: [], discovered: {}, deleted: {} })
   useInventory.setState({ owner: me, items: {}, storage: 'memory' })
-  useItemsModal.setState({ open: null, focus: null })
-  useBlueprintsModal.setState({ open: false, focus: null })
+  shutBag()
   await itemsSeenList.setOwner(me)
   for (let i = 0; i < 200 && !(useItemsSeen.getState().ready && useItemsSeen.getState().owner === me); i++) await new Promise((r) => setTimeout(r, 1))
   expect(useItemsSeen.getState()).toMatchObject({ owner: me, ready: true })
 })
 afterEach(() => {
-  useItemsModal.setState({ open: null, focus: null })
-  useBlueprintsModal.setState({ open: false, focus: null })
+  shutBag()
   useOpenActions.setState({ open: null })
   useBlueprints.setState({ cards: [], toys: [] })
   useCyberspace.setState({ identity: was })
@@ -163,7 +167,7 @@ describe('the ITEMS panel with BLUEPRINTS', () => {
     holdBlueprints([old, shrine, cipher, filed])
     const m = await mount(createElement(InventoryPanel))
     const buttons = m.all().filter((h) => h.type === 'button' && h.props['data-tile'] === undefined).map(textOf)
-    expect(buttons.filter((b) => !/^EXPLAIN|^HIDE/i.test(b))).toEqual(['OTHER LOOT · 0', 'KEY ITEMS · 0', 'BLUEPRINTS · 3'])
+    expect(buttons.filter((b) => !/^EXPLAIN|^HIDE|^MINING$/i.test(b))).toEqual(['OTHER LOOT · 0', 'KEY ITEMS · 0', 'BLUEPRINTS · 3'])
     const g = grids(m)
     expect(g.map((x) => x.props['data-grid'])).toEqual(['loot', 'keys', 'blueprints'])
     const bp = g[2]!
@@ -186,16 +190,26 @@ describe('the ITEMS panel with BLUEPRINTS', () => {
   })
 })
 
-describe('the BLUEPRINTS modal', () => {
+/** The panel and the bag, the bag opened on BLUEPRINTS (`focus` as a tile would). */
+async function openBlueprints(focus: string | null = null): Promise<Awaited<ReturnType<typeof mountItemsAndBag>>> {
+  const m = await mountItemsAndBag()
+  openBagOn('blueprints', { focus })
+  await settled()
+  return m
+}
+
+describe('the bag\'s BLUEPRINTS', () => {
   it('lists MINE and HELD from the store, each row with its maker, who left it, and its three settings; opening it sees every card', async () => {
     const maker = generateSecretKey()
     const placer = getPublicKey(generateSecretKey())
     const shrine = made('Sky Shrine', SEEN_SINCE + 5)
     const cipher = found('Pocket Cipher', SEEN_SINCE + 9, maker, placer)
     holdBlueprints([shrine, cipher])
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag()
     await m.press(/^BLUEPRINTS · 2$/)
-    expect(m.all().find((h) => h.props.role === 'dialog')?.props['aria-label']).toBe('Blueprints')
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState().tab).toBe('blueprints')
+    expect(m.all().find((h) => String(h.props.className ?? '').includes('bagitems--blueprints'))?.props['aria-label']).toBe('Blueprints')
     expect(m.buttons(/^(MINE|HELD|BUILT|ARCHIVED) \d+$/).map(textOf)).toEqual(['MINE 1', 'HELD 1', 'BUILT 0'])
     expect(m.buttons('✕')).toHaveLength(1)
     // MINE: yours, by you, its settings as a finder sees them, NEW while the list is open.
@@ -210,30 +224,43 @@ describe('the BLUEPRINTS modal', () => {
     // HELD: found, its maker named, and who left it there.
     await m.press(/^HELD 1$/)
     const held = rowOf(m, cipher.rowKey)
-    expect(textOf(held)).toMatch(/^Pocket Cipherby npub1/)
+    expect(textOf(held)).toMatch(/^Pocket CipherBLUEPRINT · by npub1/)
     expect(textOf(held)).toContain('left here by npub1')
     expect(textOf(held)).toContain('MATERIALS 1 known / 1 unknown · CONSTRUCTION Must be built in a specific h4 region · PRIZE Hints only')
     await m.press(/^✕$/)
-    expect(useBlueprintsModal.getState().open).toBe(false)
+    expect(useTerrain.getState().sheet).toBe(false)
     await m.unmount()
   })
 
-  it('a tile opens it at that row with its ACTIONS open: EXAMINE, PLACE HERE, PUT IN A CHEST and ARCHIVE, and no DELETE', async () => {
+  it('a tile opens the bag at that row, lit and picked, its ACTIONS open: EXAMINE, PUT IN A CHEST and ARCHIVE, no DELETE; PLACE and EQUIP over the list', async () => {
     const cipher = found('Pocket Cipher', SEEN_SINCE + 9, generateSecretKey())
     holdBlueprints([made('Sky Shrine', SEEN_SINCE + 5), cipher])
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag()
     await press(tiles(grids(m)[2]!).find((t) => t.props['data-tile'] === cipher.rowKey)!)
-    expect(useBlueprintsModal.getState()).toMatchObject({ open: true, focus: cipher.rowKey })
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState()).toMatchObject({ tab: 'blueprints', focus: null })
+    expect(useBagOpen.getState().pick).toMatchObject({ tab: 'blueprints', key: cipher.rowKey })
     expect(useOpenActions.getState().open).toBe(cipher.rowKey)
     const row = rowOf(m, cipher.rowKey)
     expect(String(row.props.className)).toContain('held__row--focus')
+    expect(String(row.props.className)).toContain('is-picked')
     const acts = under(row, (n) => n.props.role === 'group').map((g) => under(g, (n) => n.type === 'button').map(textOf))[0]
-    expect(acts).toEqual(['EXAMINE', 'PLACE HERE', 'PUT IN A CHEST', 'ARCHIVE'])
+    expect(acts).toEqual(['EXAMINE', 'PUT IN A CHEST', 'ARCHIVE'])
     // On a wide screen the actions are on the row: no ACTIONS button over them.
     expect(under(row, (n) => n.type === 'button' && textOf(n) === 'ACTIONS')).toHaveLength(0)
-    await press(buttonIn(row, 'PLACE HERE'))
+    // The bag's line: EQUIP then PLACE, EQUIP never naming a slot.
+    expect(m.buttons(/^EQUIP$/)).toHaveLength(1)
+    expect(m.buttons(/^EQUIP \d$/)).toHaveLength(0)
+    await m.press(/^PLACE$/)
+    expect(useTerrain.getState().sheet).toBe(false)
+    expect(useBagOpen.getState().returnTo).toMatchObject({ tab: 'blueprints' })
+    openBagOn('blueprints', { focus: cipher.rowKey })
+    await settled()
     await press(buttonIn(rowOf(m, cipher.rowKey), 'PUT IN A CHEST'))
     expect(placed).toEqual([[cipher.rowKey, 'here'], [cipher.rowKey, 'chest']])
+    useBagOpen.setState({ returnTo: null })
+    openBagOn('blueprints', { focus: cipher.rowKey })
+    await settled()
     await press(buttonIn(rowOf(m, cipher.rowKey), 'EXAMINE'))
     expect(m.all().find((h) => h.props['aria-label'] === 'Examine blueprint Pocket Cipher')).toBeTruthy()
     await m.unmount()
@@ -243,20 +270,52 @@ describe('the BLUEPRINTS modal', () => {
     onAPhone()
     const shrine = made('Sky Shrine', SEEN_SINCE + 5)
     holdBlueprints([shrine])
-    useBlueprintsModal.setState({ open: true, focus: null })
-    const m = await mount(createElement(InventoryPanel))
-    const groups = (): Host[] => under(rowOf(m, shrine.rowKey), (n) => n.props.role === 'group')
+    const m = await openBlueprints()
+    const groups = (): Host[] => under(rowOf(m, shrine.rowKey), (n) => n.props.role === 'group' && String(n.props['aria-label'] ?? '').startsWith('Actions for'))
     expect(groups()).toHaveLength(0)
     await press(buttonIn(rowOf(m, shrine.rowKey), 'ACTIONS'))
-    expect(groups().map((g) => under(g, (n) => n.type === 'button').map(textOf))).toEqual([['EXAMINE', 'PLACE HERE', 'PUT IN A CHEST', 'ARCHIVE']])
+    expect(groups().map((g) => under(g, (n) => n.type === 'button').map(textOf))).toEqual([['EXAMINE', 'PUT IN A CHEST', 'ARCHIVE']])
+    await m.unmount()
+  })
+
+  it('a row tapped is picked for EQUIP and PLACE; tapped again, let go; opened for an empty slot, a tap equips into it and the bag stays open', async () => {
+    const shrine = made('Sky Shrine', SEEN_SINCE + 5)
+    holdBlueprints([shrine])
+    const m = await openBlueprints()
+    // No line of words: EQUIP and PLACE stand there, off, until a row is picked.
+    expect(m.says('Tap a blueprint')).toBe(false)
+    const live = (re: RegExp): boolean => m.buttons(re).some((b) => !b.props.disabled)
+    expect(m.buttons(/^PLACE$/)).toHaveLength(1)
+    expect(live(/^PLACE$/)).toBe(false)
+    expect(live(/^EQUIP$/)).toBe(false)
+    await tapRow(rowOf(m, shrine.rowKey))
+    expect(live(/^PLACE$/)).toBe(true)
+    expect(live(/^EQUIP$/)).toBe(true)
+    expect(String(rowOf(m, shrine.rowKey).props.className)).toContain('is-picked')
+    await tapRow(rowOf(m, shrine.rowKey))
+    expect(live(/^PLACE$/)).toBe(false)
+    // For a slot: the line names it, and a tap equips with the hotbar's own entry.
+    const toSlot = vi.fn(() => true)
+    const was = useTerrain.getState().toSlot
+    useTerrain.setState({ toSlot })
+    try {
+      useBagOpen.setState({ forSlot: true })
+      await settled()
+      expect(m.says('to equip it in slot')).toBe(false)
+      await tapRow(rowOf(m, shrine.rowKey))
+      expect(toSlot).toHaveBeenCalledWith({ kind: 'blueprint', id: shrine.rowKey, name: 'Sky Shrine' }, useTerrain.getState().inventory.slot)
+      expect(useTerrain.getState().sheet).toBe(true)
+      expect(useBagOpen.getState().lastFill).toBe('blueprints')
+    } finally {
+      useTerrain.setState({ toSlot: was })
+    }
     await m.unmount()
   })
 
   it('MINE shows every block; there is no SEE AS A FINDER, and EXAMINE opens on the finder view with the maker view to switch to', async () => {
     const shrine = made('Sky Shrine', SEEN_SINCE + 5)
     holdBlueprints([shrine])
-    useBlueprintsModal.setState({ open: true, focus: shrine.rowKey })
-    const m = await mount(createElement(InventoryPanel))
+    const m = await openBlueprints(shrine.rowKey)
     const model = (): Host => under(rowOf(m, shrine.rowKey), (n) => n.type === 'i')[0]!
     expect(model().props['data-shown']).toBe(2)
     expect(m.buttons(/SEE AS A FINDER/)).toHaveLength(0)
@@ -274,8 +333,7 @@ describe('the BLUEPRINTS modal', () => {
   it('a found card examines as a finder only: no maker view to switch to', async () => {
     const cipher = found('Pocket Cipher', SEEN_SINCE + 9, generateSecretKey())
     holdBlueprints([cipher])
-    useBlueprintsModal.setState({ open: true, focus: cipher.rowKey })
-    const m = await mount(createElement(InventoryPanel))
+    const m = await openBlueprints(cipher.rowKey)
     await press(buttonIn(rowOf(m, cipher.rowKey), 'EXAMINE'))
     const sheet = m.all().find((h) => h.props['aria-label'] === 'Examine blueprint Pocket Cipher')!
     expect(sheet.props['data-maker-shown']).toBe(-1)
@@ -286,8 +344,7 @@ describe('the BLUEPRINTS modal', () => {
     const shrine = made('Sky Shrine', SEEN_SINCE + 5)
     const other = made('Low Gate', SEEN_SINCE + 4)
     holdBlueprints([shrine, other])
-    useBlueprintsModal.setState({ open: true, focus: null })
-    const m = await mount(createElement(InventoryPanel))
+    const m = await openBlueprints(null)
     const list = (): string[] => m.all().filter((h) => h.type === 'li' && (h.props['data-blueprint'] !== undefined || h.props['data-undo'] !== undefined)).map((h) => (h.props['data-undo'] ? `undo:${String(h.props['data-undo'])}` : String(h.props['data-blueprint'])))
     expect(list()).toEqual([shrine.rowKey, other.rowKey])
     await press(buttonIn(rowOf(m, shrine.rowKey), 'ARCHIVE'))
@@ -305,8 +362,7 @@ describe('the BLUEPRINTS modal', () => {
   it('ARCHIVE files a card under ARCHIVED, where UNARCHIVE brings it back', async () => {
     const shrine = made('Sky Shrine', SEEN_SINCE + 5)
     holdBlueprints([shrine])
-    useBlueprintsModal.setState({ open: true, focus: shrine.rowKey })
-    const m = await mount(createElement(InventoryPanel))
+    const m = await openBlueprints(shrine.rowKey)
     await press(buttonIn(rowOf(m, shrine.rowKey), 'ARCHIVE'))
     expect(useBlueprints.getState().cards[0]!.archived).toBeTypeOf('number')
     expect(m.buttons(/^(MINE|HELD|BUILT|ARCHIVED) \d+$/).map(textOf)).toEqual(['MINE 0', 'HELD 0', 'BUILT 0', 'ARCHIVED 1'])
@@ -315,7 +371,8 @@ describe('the BLUEPRINTS modal', () => {
     expect(m.buttons(/^BLUEPRINTS · 0$/)).toHaveLength(1)
     await m.press(/^ARCHIVED 1$/)
     expect(textOf(rowOf(m, shrine.rowKey))).toContain('ARCHIVED')
-    expect(m.buttons(/^DELETE/)).toHaveLength(0)
+    // DELETE only here, on the archived row (blueprintDelete.test.tsx has the rest of it).
+    expect(m.buttons(/^DELETE$/)).toHaveLength(1)
     await press(buttonIn(rowOf(m, shrine.rowKey), 'UNARCHIVE'))
     expect(useBlueprints.getState().cards[0]!.archived).toBeUndefined()
     expect(m.buttons(/^MINE 1$/)).toHaveLength(1)
@@ -325,7 +382,7 @@ describe('the BLUEPRINTS modal', () => {
   it('BUILT lists the prizes waiting, each with TAKE, then the blueprints built and how often', async () => {
     const shrine = made('Sky Shrine', SEEN_SINCE + 5, { built: 2 })
     holdBlueprints([shrine], [toy('Compiler')])
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag()
     await m.press(/^BLUEPRINTS · 1$/)
     await m.press(/^BUILT 2$/)
     expect(m.says('WAITING TO BE TAKEN')).toBe(true)
@@ -343,8 +400,7 @@ describe('the BLUEPRINTS modal', () => {
     const compiler: BlueprintCard = { rowKey: `${me}/${record.id}`, owner: me, lookup: COMPILER_LOOKUP, record: record as NostrEvent, source: 'game', prizeKind: 'tool', at: SEEN_SINCE + 30 }
     const shrine = made('Sky Shrine', SEEN_SINCE + 5, { prizeKind: 'sno' })
     holdBlueprints([compiler, shrine])
-    useBlueprintsModal.setState({ open: true, focus: compiler.rowKey })
-    const m = await mount(createElement(InventoryPanel))
+    const m = await openBlueprints(compiler.rowKey)
     const row = rowOf(m, compiler.rowKey)
     expect(textOf(row)).toContain('by ONOSENDAI')
     expect(textOf(row)).toContain(GAME_NO_DEPLOY)
@@ -366,8 +422,7 @@ describe('the BLUEPRINTS modal', () => {
 
   it('an empty HELD says where blueprints are found', async () => {
     holdBlueprints([])
-    useBlueprintsModal.setState({ open: true, focus: null })
-    const m = await mount(createElement(InventoryPanel))
+    const m = await openBlueprints(null)
     await m.press(/^HELD 0$/)
     expect(m.says(NO_HELD)).toBe(true)
     await m.unmount()

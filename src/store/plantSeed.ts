@@ -19,6 +19,7 @@
 import { describeDuration, expectedTries, nonceTagged, type MineTemplate } from '../lib/avatarMine'
 import { MineCancelled, mineInWorker, type AvatarMiner, type MineProgress } from '../lib/avatarWorker'
 import { publishMany, query, relaySet } from '../lib/relay'
+import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { attributed } from '../lib/client'
 import type { EventTemplate, NostrEvent } from '../lib/events'
 import type { Plane } from 'cyberspace-core'
@@ -28,6 +29,7 @@ import { checkDna, idbDnaCache } from '../lib/seeds/dnaStore'
 import { dnaResolver, nthTipThisVisit, refreshTrustedTip } from '../lib/seeds/seedSources'
 import { clockAtAnchor } from '../lib/seeds/seedClock'
 import { DNA_KIND, type SeedStand } from '../lib/seeds/seedItem'
+import { knownPublicDna, listedDnaName } from '../lib/seeds/heldDna'
 
 /** The name a seed draft goes by: its DNA's, or its title. Parsed once per text (plant.ts readDnaText). */
 export function seedDraftName(draft: SeedDraft): string {
@@ -72,19 +74,32 @@ const keyOf = (owner: string, d: SeedDraft): string => `${owner}|${d.caps.vertic
 
 /** The first relay that takes an event, or null. */
 async function publishTo(ev: NostrEvent): Promise<string | null> {
+  // The tour publishes nothing (store/tourBuilds.ts): a seed's deploy is refused before this; nothing gets past it.
+  if (tourBuildsNothing()) throw new Error(TOUR_BUILDS_NOTHING)
   const urls = relaySet()
   if (urls.length === 0) return null
   const sent = await publishMany(urls, ev)
   return sent.ok ? sent.accepted?.[0] ?? urls[0] : null
 }
 
+/** Why a held DNA no relay holds is not planted: a finder could not grow its seeds (DECK-0008 §8.2). */
+export const HELD_DNA_PRIVATE = "This DNA isn't on the relays, so nobody else could grow its seeds."
+
 /** The DNA this seed plants, on the relays when live, and the relay hint its `dna` tag names. */
 export async function dnaFor(draft: SeedDraft, owner: string, live: boolean, createdAt: number, sign: (t: EventTemplate) => Promise<NostrEvent>): Promise<{ event: NostrEvent; hint: string }> {
-  // An original DNA the owner has published: that event, by id, for every seed of it (owner ruling 2026-11-10).
+  // A DNA by id: an original DNA the owner has published, that event for every seed of it (owner ruling 2026-11-10),
+  // or one held in ITEMS (lib/seeds/heldDna.ts).
   if (draft.dnaId) {
     const v = await dnaResolver.resolve(draft.dnaId)
-    if (v.state !== 'ok' || !dnaMatches(v.event, draft.text, draft.caps)) throw new Error('The original DNA is not on your relays yet. Try again in a moment.')
-    // No relay named that this client has not seen take it: the hint MAY be empty (§8.2).
+    if (v.state !== 'ok' || !dnaMatches(v.event, draft.text, draft.caps)) throw new Error('That DNA is not on your relays yet. Try again in a moment.')
+    // No relay named that this client has not seen take it: the hint MAY be empty (§8.2). Every client ships the listed DNAs.
+    if (listedDnaName(v.event.id) !== null) return { event: v.event, hint: '' }
+    // A held DNA (one out of a chest) only when a relay holds it, LOCAL or not: a finder fetches it there. One hidden
+    // in a chest is protected (§8.1 `-`), so no relay takes it from anyone but its author; carrying it in the seed's
+    // bag instead is the owner's to rule (handoff, 2026-12-09).
+    if (!knownPublicDna(v.event.id) && !(await onRelays(v.event.id))) throw new Error(HELD_DNA_PRIVATE)
+    // Kept here, so this device grows its seed after a reload as well.
+    void idbDnaCache.save(v.event)
     return { event: v.event, hint: '' }
   }
   const key = keyOf(owner, draft)
@@ -111,6 +126,13 @@ export async function dnaFor(draft: SeedDraft, owner: string, live: boolean, cre
   const took = await publishTo(ev)
   if (!took) throw new Error('No relay took the DNA. Try again when one is reachable.')
   return { event: ev, hint: took }
+}
+
+/** Whether a relay of yours holds event `id`. A read that fails counts as no. */
+export async function onRelays(id: string): Promise<boolean> {
+  // Every relay, hung ones too, as the DNA resolver asks (lib/seeds/seedSources.ts).
+  const there = await query({ ids: [id], kinds: [DNA_KIND] }, { evenHung: true }).catch(() => [] as NostrEvent[])
+  return there.some((e) => e.id === id)
 }
 
 /** What the deploy passes in. */

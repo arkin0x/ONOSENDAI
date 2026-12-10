@@ -1,8 +1,13 @@
 /**
- * StashModals.tsx - the Stash's Models, Bags and Bag Contents modals, the
- * Builder's Hide a Message composer, the Forge a Key and Seal a Chest
- * composers (Keys and Chests B1 §3.1), and Place Audio (DECK-0007).
- * State in hud/stash.ts; mounted once at the app root.
+ * StashModals.tsx - the Stash's Bags and Bag Contents modals, the Hide a
+ * Message composer, Hide Cashu, the Forge a Key and Seal a Chest composers (Keys and
+ * Chests B1 §3.1), Place Audio (DECK-0007) and Plant a Seed: the composers the
+ * BAG's MAKE opens (hud/BagMake.tsx), over the bag. State in hud/stash.ts;
+ * mounted once at the app root.
+ *
+ * It lends the BAG its SHARDS › FEED body (BagFeed: everyone's published
+ * shards, the SHARD FEED window's body before the window went), as the menu
+ * lends ITEMS and BLUEPRINTS (terrain/bagPanels.ts).
  */
 
 import { useRef, useState } from 'react'
@@ -15,14 +20,14 @@ import { useCashu, cashuStateLabel } from './useCashu'
 import { bagsOf, depName, goToDeployment, openFeedObjectInWorkshop, useStash, type Bag } from './stash'
 import { PublishSwitch } from './PublishSwitch'
 import { useEscape } from '../hooks/useEscape'
-import { useVisualViewport } from '../hooks/useVisualViewport'
 import { MessageCompose } from './MessageCompose'
+import { CashuCompose } from './CashuCompose'
+import { useVisualViewport } from '../hooks/useVisualViewport'
 import { KeyCompose } from './KeyCompose'
 import { SeedCompose } from './SeedCompose'
 import { ChestCompose } from './ChestCompose'
 import { AudioCompose } from './AudioCompose'
 import { ItemIcon, distinctKinds } from './ItemIcon'
-import { PlaceObjectPicker } from './PlaceObjectPicker'
 import { FeedList } from './FeedList'
 import { Explanation } from './Explanation'
 import { ShardThumb } from './ShardThumb'
@@ -32,25 +37,28 @@ import { useCyberspace } from '../store/useCyberspace'
 import { usePublicShard } from '../store/usePublicShard'
 import { GoArrow } from './ui/GoArrow'
 import { ModalClose } from './ui/ModalClose'
+import { lendBagPanel } from '../terrain/bagPanels'
+import { noteRefused, useBagOpen } from '../terrain/bagOpen'
+import { placeFromBag } from '../terrain/bagPlace'
+import './BagMake'
 
 export const BAG_EXPLAINER =
   'A bag is a collection of one or more messages, objects, or cashu tokens encrypted to (hidden at) a location. All users can see a bag exists but they have no information about where to find it. Bags are opened automatically by attempting decryption with all your collected Region Keys.'
 
 /**
- * `fill`: a list that grows to the full height of the screen as it needs,
- * inside the safe area and above a phone's keyboard, with only the list
- * scrolling (PLACE OBJECT; arkinox, 2026-11-16: "this modal needs to expand
- * to full screen height (as needed)"). A short list keeps it compact.
+ * The stash's windows over the bag (the Stashed bags list, a bag, a deployment): one card, Esc closing it.
+ * `fitKeyboard`: the window keeps to the part of the screen that shows, above a phone's keyboard
+ * (hooks/useVisualViewport), with `cardClass` laying it out to fit (HIDE CASHU: its PLACE row stays in sight).
  */
-function Shell({ title, onClose, children, fill = false }: { title: string; onClose: () => void; children: React.ReactNode; fill?: boolean }): JSX.Element {
+function Shell({ title, onClose, children, cardClass, fitKeyboard = false }: { title: string; onClose: () => void; children: React.ReactNode; cardClass?: string; fitKeyboard?: boolean }): JSX.Element {
   // Escape closes it as a tap outside does (arkinox, 2026-10-01). One Shell
   // serves all three views, so moving between them keeps its place.
   useEscape('modal', true, onClose)
   const overlay = useRef<HTMLDivElement>(null)
-  useVisualViewport(overlay, fill)
+  useVisualViewport(overlay, fitKeyboard)
   return createPortal(
-    <div ref={overlay} className={`modal ${fill ? 'modal--fill' : ''}`} role="dialog" aria-modal="true" aria-label={title} onPointerDown={onClose}>
-      <div className={`modal__card login stash-modal ${fill ? 'stash-modal--fill' : ''}`} onPointerDown={(e) => e.stopPropagation()}>
+    <div ref={overlay} className="modal" role="dialog" aria-modal="true" aria-label={title} onPointerDown={onClose}>
+      <div className={cardClass ? `modal__card login stash-modal ${cardClass}` : 'modal__card login stash-modal'} onPointerDown={(e) => e.stopPropagation()}>
         <div className="login__head">
           <h2 className="modal__title">{title}</h2>
           <ModalClose onClose={onClose} />
@@ -154,26 +162,56 @@ function ItemRow({ d, onGo, onMove }: { d: MyDeployment; onGo: () => void; onMov
 const ICON = 12
 
 /**
- * DEPLOY AN INSTANCE and OPEN IN WORKSHOP (REMIX on someone else's) on a feed tile. ADD TO LIST arrives with SNO
+ * PLACE A COPY from SHARDS › FEED: the object lined up as a copy where you aim (at the look target in MAIN, VIEW's
+ * cursor in VIEW), through the bag's own PLACE (terrain/bagPlace.ts), so the bag closes for the cards and DONE or
+ * CANCEL brings it back on FEED as it was. Why not, or null.
+ */
+export function placeCopyFromFeed(object: FeedObject): string | null {
+  return placeFromBag('shards', () => {
+    useShards.getState().startDeployObject(object)
+    return useShards.getState().pending !== null ? null : 'That could not be placed.'
+  })
+}
+
+/**
+ * PLACE A COPY and OPEN IN WORKSHOP (REMIX on someone else's) on a feed tile. ADD TO LIST arrives with SNO
  * lists (PR 4); a disabled button until then would only be noise.
  */
 function FeedActions({ object }: { object: FeedObject }): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
   const own = object.pubkey === me
-  // BUILD starts where you are looking (ruling A), the object lined up as a
-  // copy; a cancel comes back to this window.
-  const use = (): void => useStash.getState().useFromFeed(object)
+  // Why not is said in the bag's line over the list, for a moment.
+  const use = (): void => noteRefused(placeCopyFromFeed(object))
   const remix = (): void => openFeedObjectInWorkshop(object, me)
   return (
     <>
-      <button className="feed__act" onClick={use} title="Place it at the build cursor, as a copy that credits its author"><Sparkles size={ICON} strokeWidth={2.25} aria-hidden />DEPLOY AN INSTANCE</button>
+      <button className="feed__act" onClick={use} title="Place it where you aim, as a copy that credits its author"><Sparkles size={ICON} strokeWidth={2.25} aria-hidden />PLACE A COPY</button>
       <button className="feed__act" onClick={remix} title={own ? 'Open it in your workshop under its own address, so PUBLISH edits it in place' : 'Copy it into your workshop as your own, still credited'}>{own ? <Pencil size={ICON} strokeWidth={2.25} aria-hidden /> : <GitFork size={ICON} strokeWidth={2.25} aria-hidden />}{own ? 'OPEN IN WORKSHOP' : 'REMIX'}</button>
     </>
   )
 }
 
+/**
+ * SHARDS › FEED in the BAG: everyone's published shards, newest first, searched by the bag's own search
+ * (terrain/BagShards.tsx). A tap opens a shard's card; PLACE A COPY and REMIX on each tile.
+ */
+export function BagFeed(): JSX.Element {
+  const query = useBagOpen((s) => s.query)
+  return (
+    <div className="bagfeed">
+      <FeedList onOpen={(o) => usePublicShard.getState().open(o)} actions={(o) => <FeedActions object={o} />} query={query} scrollName="shard-feed" />
+      {/* EXPLAIN in the bag's chamfered look, as its chips (styles.css .bagfeed .explain__pill). */}
+      <Explanation pillClassName="chamfered">
+        Everyone&apos;s published objects, newest first. Tap one to open its card: who made it, its reactions and comments. PLACE A COPY puts one where you aim as a copy that credits its author (LIVE LINK on the placing cards follows their edits instead). REMIX copies it into your workshop as your own, still credited. A tile with a price is for sale by its author through a key service: its shape stays sealed until someone buys it, so it cannot be placed or remixed here. BUY opens the seller&apos;s page in a new tab, and the domain beside it is where that page is.
+      </Explanation>
+    </div>
+  )
+}
+
+lendBagPanel('feed', BagFeed)
+
 export function StashModals(): JSX.Element | null {
-  const { models, bags, bag, message, key, chest, chestEdit, audio, seed, feed } = useStash()
+  const { bags, bag, message, cashu, key, chest, chestEdit, audio, seed } = useStash()
   const mine = useShards((s) => s.mine)
   const close = useStash.getState().close
   const all = bagsOf(mine)
@@ -207,21 +245,18 @@ export function StashModals(): JSX.Element | null {
       </Shell>
     )
   }
-  if (feed) {
-    return (
-      <Shell title="Shard Feed" onClose={close}>
-        <FeedList onOpen={(o) => usePublicShard.getState().open(o)} actions={(o) => <FeedActions object={o} />} scrollName="shard-feed" />
-        <Explanation>
-          Everyone&apos;s published objects, newest first. Tap one to open its card: who made it, its reactions and comments. DEPLOY AN INSTANCE puts one at the build cursor as a copy that credits its author (LIVE LINK on the deploy bar follows their edits instead). REMIX copies it into your workshop as your own, still credited. A tile with a price is for sale by its author through a key service: its shape stays sealed until someone buys it, so it cannot be deployed or remixed here. BUY opens the seller's page in a new tab, and the domain beside it is where that page is.
-        </Explanation>
-      </Shell>
-    )
-  }
   if (message) {
     return (
       <Shell title="Hide a message" onClose={close}>
-        <p className="login__note">Write the message, then aim it: it lands at the build cursor, and the bar that comes next sets how far away someone can be and still find it. Building does not move your avatar.</p>
+        <p className="login__note">Write the message, then aim it: it lands where you aim, and the cards that come next set how far away someone can be and still find it. Placing does not move your avatar.</p>
         <MessageCompose onDone={close} />
+      </Shell>
+    )
+  }
+  if (cashu) {
+    return (
+      <Shell title="Hide cashu" onClose={close} cardClass="stash-modal--cashu" fitKeyboard>
+        <CashuCompose onDone={close} />
       </Shell>
     )
   }
@@ -260,13 +295,6 @@ export function StashModals(): JSX.Element | null {
     return (
       <Shell title="Plant a seed" onClose={close}>
         <SeedCompose onDone={close} />
-      </Shell>
-    )
-  }
-  if (models) {
-    return (
-      <Shell title="Place an object" onClose={close} fill>
-        <PlaceObjectPicker />
       </Shell>
     )
   }

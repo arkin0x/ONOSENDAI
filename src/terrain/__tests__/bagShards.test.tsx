@@ -172,10 +172,13 @@ describe('SHARDS', () => {
       expect(useSlotPulse.getState()).toMatchObject({ slot: 0, n: 1 })
       expect(useBagOpen.getState().lastFill).toBe('shards')
       expect(textOf(tiles(m)[1])).toContain('In slot 1')
-      // Picked for PLACE, and a second tap keeps it so.
+      // Picked for PLACE, and a second tap keeps it so; already in the chosen slot, the second tap saves nothing and
+      // plays no outline again.
       expect(cls(tiles(m)[1])).toContain('is-picked')
       await m.press('Lantern')
       expect(m.buttons(/^PLACE$/)[0]?.props.disabled).toBe(false)
+      expect(useTerrain.getState().inventory).toBe(inv)
+      expect(useSlotPulse.getState().n).toBe(1)
       // The line: NEW and PLACE, no EQUIP and no PICK A SLOT (MINING has neither).
       expect(m.buttons(/^EQUIP|^EQUIPPED$|^PICK A SLOT$/)).toHaveLength(0)
       expect(m.all().filter((h) => h.type === 'button' && cls(h).includes('bagpick__btn')).map(textOf)).toEqual(['NEW', 'PLACE'])
@@ -326,7 +329,7 @@ describe('SHARDS', () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press('SHARDS')
-      expect(m.says('No shards yet: make one in the WORKSHOP')).toBe(true)
+      expect(m.says('No shards yet: NEW makes one, or place one from the FEED.')).toBe(true)
     } finally { await m.unmount() }
   })
 })

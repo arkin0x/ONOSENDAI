@@ -16256,18 +16256,19 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
    after the last tile, across what is left of its row, or the whole next row when the last tile ends one. The grid fills
    as many 84px columns as fit (auto-fill, 6px apart), so its width says how many there are: c columns from
    c x 84 + (c - 1) x 6 wide. The button is the (n + 1)th cell after n tiles (8 on the teaching list, 9, 10 with AGAIN),
-   so it spans c - n mod c columns, or c. Where container queries are not known it takes a row of its own. */
+   so it spans c - n mod c columns; where that is one column only (too narrow for its words), or none is left, it takes
+   the whole next row. Where container queries are not known it takes a row of its own. */
 .bagmake__grid { container: makegrid / inline-size; }
 .bagmake__ws { --make-cols: 1; grid-column: 1 / -1; display: flex; }
 @container makegrid (174px <= width < 264px) {
   .bagmake__ws { --make-cols: 2; }
   .bagmake__ws:nth-child(9) { grid-column: span 2; }
-  .bagmake__ws:nth-child(10) { grid-column: span 1; }
+  .bagmake__ws:nth-child(10) { grid-column: 1 / -1; }
   .bagmake__ws:nth-child(11) { grid-column: span 2; }
 }
 @container makegrid (264px <= width < 354px) {
   .bagmake__ws { --make-cols: 3; }
-  .bagmake__ws:nth-child(9) { grid-column: span 1; }
+  .bagmake__ws:nth-child(9) { grid-column: 1 / -1; }
   .bagmake__ws:nth-child(10) { grid-column: span 3; }
   .bagmake__ws:nth-child(11) { grid-column: span 2; }
 }
@@ -16280,7 +16281,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 @container makegrid (444px <= width < 534px) {
   .bagmake__ws { --make-cols: 5; }
   .bagmake__ws:nth-child(9) { grid-column: span 2; }
-  .bagmake__ws:nth-child(10) { grid-column: span 1; }
+  .bagmake__ws:nth-child(10) { grid-column: 1 / -1; }
   .bagmake__ws:nth-child(11) { grid-column: span 5; }
 }
 @container makegrid (534px <= width < 624px) {
@@ -16303,14 +16304,14 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 }
 @container makegrid (804px <= width < 894px) {
   .bagmake__ws { --make-cols: 9; }
-  .bagmake__ws:nth-child(9) { grid-column: span 1; }
+  .bagmake__ws:nth-child(9) { grid-column: 1 / -1; }
   .bagmake__ws:nth-child(10) { grid-column: span 9; }
   .bagmake__ws:nth-child(11) { grid-column: span 8; }
 }
 @container makegrid (894px <= width < 984px) {
   .bagmake__ws { --make-cols: 10; }
   .bagmake__ws:nth-child(9) { grid-column: span 2; }
-  .bagmake__ws:nth-child(10) { grid-column: span 1; }
+  .bagmake__ws:nth-child(10) { grid-column: 1 / -1; }
   .bagmake__ws:nth-child(11) { grid-column: span 10; }
 }
 /* Filled white, as PLACE is filled green and GO cyan: dark icon and word, the house chamfer cut as a tile's picture is (14px), as tall as a tile's picture
@@ -16329,17 +16330,10 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   color: #05070d;
   font: inherit;
   cursor: pointer;
-  container: makews / inline-size;
 }
 .bagmake__wsin { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 100%; }
 .bagmake__wsicon { flex: none; color: #05070d; }
 .bagmake__wsword { min-width: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* One column wide: the icon over the word, the word on two lines, as a tile has its word under its picture. */
-@container makews (width < 150px) {
-  .bagmake__wsin { flex-direction: column; gap: 4px; }
-  .bagmake__wsicon { width: 28px; height: 28px; }
-  .bagmake__wsword { white-space: normal; text-align: center; line-height: 1.25; }
-}
 @media (hover: hover) and (pointer: fine) {
   .bagmake__wsbtn:hover { --fill: #d8fff0; --border-c: #d8fff0; }
 }

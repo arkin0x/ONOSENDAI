@@ -183,6 +183,9 @@ async function open(html: string, w: number, h: number, touch: boolean, shot: st
 }
 
 let makeBag = ''
+/** MAKE with nine tiles (no AGAIN), and with the teaching list's eight (no BLUEPRINT, no AGAIN). */
+let makeNine = ''
+let makeTeach = ''
 let resourcesBag = ''
 let feedBag = ''
 let viewMake = ''
@@ -203,6 +206,13 @@ beforeAll(async () => {
   const main = (): string => `<div class="terrainview is-bag">${renderToString(createElement(HotbarSlots))}${renderToString(createElement(TerrainDock))}${renderToString(createElement(InventorySheet))}</div>`
   useBagOpen.setState({ tab: 'make', forSlot: false })
   makeBag = main()
+  const placedLast = useShards.getState().placedLast
+  useShards.setState({ placedLast: null })
+  makeNine = main()
+  useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+  makeTeach = main()
+  useNewcomer.setState({ record: { seen: [] } })
+  useShards.setState({ placedLast })
   useBagOpen.setState({ tab: 'resources', forSlot: false })
   resourcesBag = main()
   useBagOpen.setState({ tab: 'shards', source: 'feed', forSlot: false })
@@ -343,6 +353,34 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with MAKE in a real browser', () => {
       expect(hb[0]).toBeGreaterThanOrEqual(l)
       expect(hb[2]).toBeLessThanOrEqual(r)
       expect(hb[0] >= withHome.bar!.build![2] || hb[3] <= withHome.bar!.build![1]).toBe(true)
+    }, 30_000)
+  }
+})
+
+/** Where MAKE's shots for the owner go (MAKEWS_SHOTS=1), else none. */
+const WS_SHOTS = process.env.MAKEWS_SHOTS === '1' ? '/data/Sync/agents/claude/onosendai/screenshots-makews' : null
+
+describe.skipIf(!HAVE_CHROMIUM)('OPEN WORKSHOP on every MAKE grid', () => {
+  const sizes: Array<[string, number, number, boolean]> = [['390x844', 390, 844, true], ...SIZES]
+  for (const [name, w, h, touch] of sizes) {
+    it(`${name}: nine tiles and the teaching list's eight: never one column wide, its words whole, white, level with the last picture or under it`, async () => {
+      for (const [what, html, count] of [['nine', makeNine, 9], ['teaching', makeTeach, 8]] as const) {
+        const m = await open(html, w, h, touch, WS_SHOTS && name === '390x844' ? `${WS_SHOTS}/after-390x844-make-${what}-tiles.png` : null)
+        expect(m.tiles.length, what).toBe(count)
+        const ws = m.ws!
+        expect(ws.word).toBe('OPEN WORKSHOP')
+        expect(ws.whole, `${what}: words whole`).toBe(true)
+        expect(ws.fill).toBe('#fff')
+        expect(ws.box[3] - ws.box[1]).toBeCloseTo(80, 0)
+        expect(ws.box[2]).toBeCloseTo(ws.rightmost, 0)
+        // At least two pictures wide: beside the last tile over two columns or more, or the whole next row.
+        expect(ws.box[2] - ws.box[0], `${what}: wider than one column`).toBeGreaterThan(160)
+        if (ws.box[1] < ws.lastThumb[3]) {
+          expect(ws.box[1]).toBeCloseTo(ws.lastThumb[1], 0)
+          expect(ws.box[0]).toBeGreaterThan(ws.lastThumb[2])
+        } else expect(ws.box[0]).toBeLessThanOrEqual(Math.min(...m.tiles.map((t) => t.box[0])) + 40)
+        expect(ws.box[2]).toBeLessThanOrEqual(m.card[2] + 0.5)
+      }
     }, 30_000)
   }
 })

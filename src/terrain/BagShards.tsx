@@ -35,9 +35,9 @@ import { ItemThumb } from '../hud/ItemThumb'
 import { scrollRootOf } from '../hud/ShardThumb'
 import { matches, searchKey } from '../lib/shardSearch'
 import { folderOf, pathOf } from '../lib/shardFolders'
-import { slotOf, type HeldEntry } from '../lib/terrain/hotbarSlots'
+import { equipTarget, slotOf, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { noteShardOrder, showSource, useBagOpen, type ShardsSource } from './bagOpen'
-import { forgetSlotPick } from './SlotStrip'
+import { forgetSlotPick, useSlotPick } from './SlotStrip'
 import { equipFromBag } from './bagPlace'
 import { useBagPanels } from './bagPanels'
 import { bagDragProps, useLifted } from './bagDrag'
@@ -85,16 +85,21 @@ export function shardToSlot(entry: HeldEntry, slot?: number): boolean {
 /**
  * A tap on a tile: EQUIP into the chosen slot, as a tap on a block in MINING puts it there (owner, 2026-12-10: "clicking
  * on a shard should automatically put it into my selected hotbar slot and do the equip animation; blocks already behave
- * this way"), by the bag's one EQUIP (equipFromBag: the slot tapped while the bag is open, else the chosen one, never
- * pushing a tool off the bar by surprise; what the slot held stays in the bag; the slot's outline closes in on it).
- * Opened any other way than for a slot, it is picked too, so PLACE puts it in the world (terrain/BagPick.tsx); a
- * second tap keeps it picked.
+ * this way"), by the bag's one EQUIP (equipFromBag), with the same slot rules as a block's tap
+ * (lib/terrain/hotbarSlots.ts equipTarget): the slot tapped while the bag is open, else the chosen one; a tool in the
+ * chosen slot sends it to the shard's own slot or the first empty one instead, and gives way only when the bar is full
+ * (it stays yours, to equip again from the bag). What the slot held stays in the bag; the slot's outline closes in on
+ * it. Already in that slot, nothing happens (no save, no outline again). Opened any other way than for a slot, it is
+ * picked too, so PLACE puts it in the world (terrain/BagPick.tsx); a second tap keeps it picked.
  */
 export function tapShard(s: ShardModel, entry: HeldEntry): void {
   const forSlot = useBagOpen.getState().forSlot
   if (forSlot) useBagOpen.setState({ pick: null })
-  if (shardToSlot(entry)) forgetSlotPick()
-  if (!forSlot) useBagOpen.setState({ pick: { tab: 'shards', key: s.id, name: s.name || 'Shard', entry } })
+  const inv = useTerrain.getState().inventory
+  const at = equipTarget(inv, entry, useSlotPick.getState().slot)
+  if (slotOf(inv, entry) !== at && shardToSlot(entry)) forgetSlotPick()
+  const was = useBagOpen.getState().pick
+  if (!forSlot && !(was?.tab === 'shards' && was.key === s.id)) useBagOpen.setState({ pick: { tab: 'shards', key: s.id, name: s.name || 'Shard', entry } })
 }
 
 /**
@@ -146,7 +151,7 @@ export function BagShards(): JSX.Element {
         {feed
           ? Feed ? <Feed /> : null
           : list.length === 0
-            ? <p className="terrain-sheet__empty">No shards yet: make one in the WORKSHOP, or place one from the FEED.</p>
+            ? <p className="terrain-sheet__empty">No shards yet: NEW makes one, or place one from the FEED.</p>
             : shown.length === 0
               ? <p className="terrain-sheet__empty">{query.trim() ? 'No shard or folder by that name here.' : 'Nothing in this folder.'}</p>
               // Keyed on what is asked, so a new search or folder starts again from the first page, at the top.

@@ -14,6 +14,12 @@
  * still. It never collides: WALK's walls never read it. While STAY IN THIS
  * CHUNK is on it shows solid, a lock (lucide's) in every other gibson.
  *
+ * Settings > Interface > Chunk walls up close (store/hudSwitches.ts; owner,
+ * item #49, 2026-12-10) turns off the wall that fades in as you near the
+ * edge. The lock wall still shows while STAY IN THIS CHUNK is on, so a wall
+ * that holds you is never invisible (STAY's hold is one of WALK's walls,
+ * terrain/chunkStay.ts; this mesh only shows it).
+ *
  * Drawn in TerrainLayer's Marks frame (a gibson q spans q to q + 1) after the
  * blocks, depth tested and pulled a hair toward the eye, so solid blocks in
  * front of it hide it and it shows exactly where the space is open, the
@@ -32,6 +38,7 @@ import { terrainSession, useTerrain, type TerrainSession } from '../store/useTer
 import { useCyberspace } from '../store/useCyberspace'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { useChunkStay } from '../terrain/chunkStay'
+import { useChunkWalls } from '../store/hudSwitches'
 import { useStayLock } from '../terrain/stayLock'
 import { parseChunkKey } from '../lib/terrain/coords'
 import { CHUNK_SIDE, PATCH_RADIUS, PATCH_SOFT_FROM, makeFaces, nearFaces } from '../lib/terrain/chunkWall'
@@ -216,6 +223,10 @@ export function ChunkWall({ session = () => terrainSession }: ChunkWallProps): J
   const reduced = useReducedMotion()
   const calm = useRef(reduced)
   calm.current = reduced
+  // Settings > Interface > Chunk walls up close, read through its store: a frame looks at this boolean only.
+  const wallsOn = useChunkWalls()
+  const wallsShown = useRef(wallsOn)
+  wallsShown.current = wallsOn
   const mesh = useRef<Mesh>(null)
   const geometry = useMemo(() => wallGeometry(), [])
   const material = useMemo(() => makeWallMaterial(), [])
@@ -236,6 +247,8 @@ export function ChunkWall({ session = () => terrainSession }: ChunkWallProps): J
     const here = useChunkStay.getState().here
     const cs = useCyberspace.getState()
     const lockKey = useStayLock.getState().locks[cs.identity.pubkey || 'local'] ?? null
+    // Chunk walls up close off: no wall fading in as you near the edge; the lock wall still shows while you stay in the chunk.
+    if (!wallsShown.current && (!here || lockKey !== here)) { m.visible = false; k.placed = false; return }
     if (!s || !here || !useTerrain.getState().active || s.plane !== cs.plane) { m.visible = false; k.placed = false; return }
     const now = performance.now()
     if (here !== k.key || s !== k.field) {

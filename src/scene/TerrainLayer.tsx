@@ -96,6 +96,8 @@ import { HeldLightDriver, eyeCell, type HeldFrame } from './heldLight'
 import { heldLightSource } from '../lib/terrain/heldLight'
 import { tvIsOn } from '../store/tvOn'
 import { lockSwallowedPress } from '../hooks/useMouseLock'
+import { useChunkOutlines } from '../store/hudSwitches'
+import type { ReactNode } from 'react'
 
 /** Chunks meshing at once. */
 const MESH_IN_FLIGHT = 2
@@ -962,10 +964,12 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
         <mesh geometry={GHOST_BOX} material={ghost.fill} renderOrder={4} raycast={() => {}} />
         <primitive object={ghost.lines} renderOrder={5} />
       </group>
-      {/* Every chunk in reach in one line set: one draw, not one a chunk. */}
-      <lineSegments ref={reachGroup} geometry={reachBoxes} visible={false}>
-        <lineBasicMaterial color="#7cffc4" transparent opacity={0.18} {...NO_BLOOM_BLEND} />
-      </lineSegments>
+      {/* Every chunk in reach in one line set: one draw, not one a chunk. Settings > Chunk outlines hides them. */}
+      <ChunkOutlines>
+        <lineSegments ref={reachGroup} geometry={reachBoxes} visible={false}>
+          <lineBasicMaterial color="#7cffc4" transparent opacity={0.18} {...NO_BLOOM_BLEND} />
+        </lineSegments>
+      </ChunkOutlines>
       <lineSegments ref={survey} geometry={UNIT_EDGES} scale={32} visible={false}>
         <lineBasicMaterial color="#7cffc4" transparent opacity={0.5} {...NO_BLOOM_BLEND} />
       </lineSegments>
@@ -977,6 +981,19 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       <PlotOutline />
     </group>
   )
+}
+
+/**
+ * The chunks-in-reach boxes, shown or not by Settings > Interface > Chunk
+ * outlines (store/hudSwitches.ts; owner, item #49, 2026-12-10: "we need a
+ * setting to turn off the chunk outlines"). Only the look: reach is the
+ * same either way (the block cursor turns red out of it), and the box on the
+ * chunk SURVEY would fill stays, as it is the only sign of which chunk that
+ * is. A hidden group, so no frame looks at the switch at all.
+ */
+export function ChunkOutlines({ children }: { children: ReactNode }): JSX.Element {
+  const on = useChunkOutlines()
+  return <group name="terrain-chunk-outlines" visible={on}>{children}</group>
 }
 
 /** A tap on the blocks means something while TERRAIN is on (it mines), or while a press is TERRAIN's alone. */

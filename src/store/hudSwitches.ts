@@ -8,16 +8,24 @@
  * |---|---|---|
  * | No HUD | off | On, while the menu is closed, the screen is the 3D scene alone; a key press or a tap in the menu button's corner shows the menu button for a few seconds (hud/noHud.ts). |
  * | XOR BITS | off | On, the XOR BITS chip shows under the status row where a move is pending (hud/BitReadout.tsx): the cost of the move in bits. A new record, so everyone starts with it off. |
+ * | Chunk outlines | on | Off, TERRAIN's faint mint boxes round the chunks in reach are not drawn (scene/TerrainLayer.tsx ChunkOutlines). Reach is unchanged: the block cursor still turns red out of reach. |
+ * | Chunk walls up close | on | Off, the glow wall that fades in as you near the edge of the chunk you stand in is not drawn (scene/ChunkWall.tsx). The lock wall of STAY IN THIS CHUNK still shows while STAY is on, so a wall that holds you is never invisible. |
  *
  * People pointers lived here too until 2026-12-10, when the sector chip's
  * per-avatar eyes replaced it (owner, item #14; store/avatarHide.ts). Its
  * `onosendai:people-pointers:<pubkey>` records are kept and no longer read.
  *
- * Both change only what this device draws: never a move, a proof or the chain.
+ * The two chunk switches are the owner's item #49 (2026-12-10: "we need a
+ * setting to turn off the chunk outlines and another setting for chunk walls
+ * when you get near them"). Both on by default, so nothing changes until
+ * someone turns one off.
+ *
+ * Every switch here changes only what this device draws: never a move, a proof or the chain.
  *
  * KEPT PER IDENTITY IN INDEXEDDB (owner, 2026-11-19: "all local data per
  * npub, in IndexedDB"): one record per pubkey and switch,
- * `onosendai:no-hud:<pubkey>` and `onosendai:xor-bits:<pubkey>`, through lib/kvStore.ts (the prefixes are in its MOVED_PREFIXES), read
+ * `onosendai:no-hud:<pubkey>`, `onosendai:xor-bits:<pubkey>`, `onosendai:chunk-outlines:<pubkey>` and
+ * `onosendai:chunk-walls:<pubkey>`, through lib/kvStore.ts (the prefixes are in its MOVED_PREFIXES), read
  * synchronously from memory. `1` is on and `0` is off; anything else, or no
  * record, is the switch's default. Switching identity reads that identity's
  * own record and deletes nothing. The same shape as store/chainSettleSwitch.ts
@@ -33,6 +41,12 @@ export const NO_HUD_PREFIX = 'onosendai:no-hud:'
 
 /** XOR BITS' record prefix; the pubkey follows. */
 export const XOR_BITS_PREFIX = 'onosendai:xor-bits:'
+
+/** Chunk outlines' record prefix; the pubkey follows. */
+export const CHUNK_OUTLINES_PREFIX = 'onosendai:chunk-outlines:'
+
+/** Chunk walls up close's record prefix; the pubkey follows. */
+export const CHUNK_WALLS_PREFIX = 'onosendai:chunk-walls:'
 
 /** One switch kept per identity: its reads, its write and its hook. */
 export interface IdentitySwitch {
@@ -104,3 +118,15 @@ export const useNoHud = noHud.use
 
 /** The XOR BITS switch for the identity on screen, for the app and the Settings row. */
 export const useXorBits = xorBits.use
+
+/** Chunk outlines: TERRAIN's boxes round the chunks in reach. On by default (owner, item #49). */
+export const chunkOutlines = identitySwitch(CHUNK_OUTLINES_PREFIX, true)
+
+/** Chunk walls up close: the glow wall at the edge of the chunk you stand in. On by default (owner, item #49). */
+export const chunkWalls = identitySwitch(CHUNK_WALLS_PREFIX, true)
+
+/** The Chunk outlines switch for the identity on screen, for the scene and the Settings row. */
+export const useChunkOutlines = chunkOutlines.use
+
+/** The Chunk walls up close switch for the identity on screen, for the scene and the Settings row. */
+export const useChunkWalls = chunkWalls.use

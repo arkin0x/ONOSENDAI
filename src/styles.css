@@ -10305,8 +10305,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .presence__who { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
 .presence__name { font-size: 11px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .presence__meta { font-size: 9px; color: var(--dim); letter-spacing: 0.08em; }
-/* The TARGET / TARGETED toggle of TARGETS (.targets__toggle), a size smaller. */
-.presence__target { padding: 2px 8px; font-size: 8px; }
+/* The TARGET / TARGETED toggle of TARGETS (.targets__toggle), a size smaller. As wide as TARGETED either way, so the
+   eye after it never moves when someone is targeted. */
+.presence__target { padding: 2px 8px; font-size: 8px; min-width: 64px; text-align: center; }
 
 /* Someone in the sector you have not targeted: the target marker, dimmer. */
 .target--presence { opacity: 0.55; }
@@ -19671,6 +19672,15 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    never grows or shrinks as the search ends or gives up (#1099's strings). */
 .presence--drop .presence__explain { box-sizing: border-box; min-height: calc(3 * 1.45em + 9px); }
 .presence__droptop { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 8px 2px 12px; }
+/* The title line's eye (hide everyone) beside the ✕, and each row's eye after TARGET (store/avatarHide.ts): 26px squares
+   like the ✕, the icon swapping in place, so nothing moves when one is pressed. A 44px fingertip, as the ✕ has. */
+.presence__dropacts { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.presence__dropacts > .modal-close { margin-left: 0; }
+.presence__eye { position: relative; flex: none; display: inline-grid; place-items: center; }
+.presence__eye::before { content: ''; position: absolute; inset: -9px -3px; }
+.presence__eye[aria-pressed="true"] { color: var(--fg); border-color: rgba(200, 245, 255, 0.45); }
+/* A hidden avatar stays listed, dimmed: its eye stays bright enough to show it again. */
+.presence__row.is-hidden > :not(.presence__eye) { opacity: 0.45; }
 /* A notice: one line under the row, in its colour, a tap does what the words say. */
 .hudnotice {
   border: 0;

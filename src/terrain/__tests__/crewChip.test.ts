@@ -23,6 +23,7 @@ if (typeof localStorage === 'undefined') {
 }
 
 import { CREW_NEAR, crewChipAsking, crewChipKeys, nearbyToAsk, resetCrewOffers } from '../TerrainCrew'
+import { SHOW_ALL, setHideChoice, withAll, withOne } from '../../store/avatarHide'
 import { useTerrain } from '../../store/useTerrain'
 import { useCyberspace } from '../../store/useCyberspace'
 import { usePresence } from '../../store/usePresence'
@@ -140,5 +141,24 @@ describe('whom the chip asks', () => {
     usePresence.setState({ people: { [near]: person(near, 3n), [far]: person(far, BigInt(CREW_NEAR + 1)), [crew]: person(crew, 1n), [me]: person(me, 0n) } } as never)
     useShare.setState({ crew: [crew] })
     expect(nearbyToAsk()).toBe(near)
+  })
+
+  it('never someone hidden from view in the sector chip (store/avatarHide.ts)', () => {
+    const me = useCyberspace.getState().identity.pubkey
+    const at = { x: 1_000_000n, y: 1_000_000n, z: 1_000_000n }
+    useCyberspace.setState({ position: { ...at }, cursor: { ...at }, walking: false, plane: 0 })
+    const hidden = 'd'.repeat(64), next = 'e'.repeat(64)
+    const now = Math.floor(Date.now() / 1000)
+    const person = (pk: string, d: bigint) => ({ pubkey: pk, position: { x: at.x + d, y: at.y, z: at.z }, plane: 0 as const, lastActive: now, type: 'hop' as const, checkedAt: now, actionId: 'f'.repeat(64) })
+    usePresence.setState({ people: { [hidden]: person(hidden, 1n), [next]: person(next, 4n) } } as never)
+    useShare.setState({ crew: [] })
+    try {
+      setHideChoice(withOne(SHOW_ALL, hidden, true), me)
+      expect(nearbyToAsk()).toBe(next)
+      setHideChoice(withAll(true), me)
+      expect(nearbyToAsk()).toBeNull()
+    } finally {
+      setHideChoice(SHOW_ALL, me)
+    }
   })
 })

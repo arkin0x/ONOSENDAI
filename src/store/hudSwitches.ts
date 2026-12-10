@@ -6,16 +6,18 @@
  *
  * | Switch | Default | What it does |
  * |---|---|---|
- * | People pointers | on | Off, the HUD draws no marker for another person, targeted or only nearby (hud/Targets.tsx via lib/targets.ts withoutPeople). Earth, a saved chunk and the way back to YOU keep theirs. |
  * | No HUD | off | On, while the menu is closed, the screen is the 3D scene alone; a key press or a tap in the menu button's corner shows the menu button for a few seconds (hud/noHud.ts). |
  * | XOR BITS | off | On, the XOR BITS chip shows under the status row where a move is pending (hud/BitReadout.tsx): the cost of the move in bits. A new record, so everyone starts with it off. |
  *
- * All three change only what this device draws: never a move, a proof or the chain.
+ * People pointers lived here too until 2026-12-10, when the sector chip's
+ * per-avatar eyes replaced it (owner, item #14; store/avatarHide.ts). Its
+ * `onosendai:people-pointers:<pubkey>` records are kept and no longer read.
+ *
+ * Both change only what this device draws: never a move, a proof or the chain.
  *
  * KEPT PER IDENTITY IN INDEXEDDB (owner, 2026-11-19: "all local data per
  * npub, in IndexedDB"): one record per pubkey and switch,
- * `onosendai:people-pointers:<pubkey>`, `onosendai:no-hud:<pubkey>` and
- * `onosendai:xor-bits:<pubkey>`, through lib/kvStore.ts (the prefixes are in its MOVED_PREFIXES), read
+ * `onosendai:no-hud:<pubkey>` and `onosendai:xor-bits:<pubkey>`, through lib/kvStore.ts (the prefixes are in its MOVED_PREFIXES), read
  * synchronously from memory. `1` is on and `0` is off; anything else, or no
  * record, is the switch's default. Switching identity reads that identity's
  * own record and deletes nothing. The same shape as store/chainSettleSwitch.ts
@@ -25,9 +27,6 @@
 import { create } from 'zustand'
 import { kvGet, kvSet } from '../lib/kvStore'
 import { useCyberspace } from './useCyberspace'
-
-/** People pointers' record prefix; the pubkey follows. */
-export const PEOPLE_POINTERS_PREFIX = 'onosendai:people-pointers:'
 
 /** No HUD's record prefix; the pubkey follows. */
 export const NO_HUD_PREFIX = 'onosendai:no-hud:'
@@ -94,17 +93,11 @@ function identitySwitch(prefix: string, byDefault: boolean): IdentitySwitch {
   }
 }
 
-/** People pointers: the HUD's markers for other people. On by default. */
-export const peoplePointers = identitySwitch(PEOPLE_POINTERS_PREFIX, true)
-
 /** No HUD: the scene alone while the menu is closed. Off by default. */
 export const noHud = identitySwitch(NO_HUD_PREFIX, false)
 
 /** XOR BITS: the move's cost in bits under the status row. Off by default (owner, 2026-12-03). */
 export const xorBits = identitySwitch(XOR_BITS_PREFIX, false)
-
-/** The People pointers switch for the identity on screen, for the HUD and the Settings row. */
-export const usePeoplePointers = peoplePointers.use
 
 /** The No HUD switch for the identity on screen, for the app and the Settings row. */
 export const useNoHud = noHud.use

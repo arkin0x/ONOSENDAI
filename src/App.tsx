@@ -161,10 +161,11 @@ import { setSyncPriority } from './lib/hyperspace/anchors'
 const SYNC_PRIORITY_DELAY_MS = 1500
 import { useShards } from './store/useShards'
 import { useBuilder } from './store/useBuilder'
-import { useNoHud, usePeoplePointers, useXorBits } from './store/hudSwitches'
+import { useNoHud, useXorBits } from './store/hudSwitches'
+import { hiddenIn, hidesAny, useHideChoice } from './store/avatarHide'
 import { fingerInput, useFingerInput } from './hooks/useFingerInput'
 import { badNoticeUp, noHudApplies, useMenuReveal, useNoHudKeys } from './hud/noHud'
-import { withoutPeople } from './lib/targets'
+import { withoutHidden } from './lib/targets'
 import { CHAT_COVERS_PAD, linkChatAndPad, tapScene, usePad } from './store/usePad'
 
 /** A stable empty list for a step that keeps no chips, so the selector never churns. */
@@ -803,13 +804,13 @@ function WorldScans(): null {
 
 /**
  * The targets' markers, positioned from where you stand; read here so a move
- * re-renders only them. Settings > Interface > People pointers off leaves out
- * every other person's (lib/targets.ts withoutPeople).
+ * re-renders only them. An avatar hidden in the sector chip has none, unless
+ * it is a target (lib/targets.ts withoutHidden, store/avatarHide.ts).
  */
 function TargetsHere(): JSX.Element {
   const targets = useTargets()
-  const people = usePeoplePointers()
-  const shown = useMemo(() => withoutPeople(targets, people), [targets, people])
+  const hide = useHideChoice()
+  const shown = useMemo(() => withoutHidden(targets, (pk) => hiddenIn(hide, pk), hidesAny(hide)), [targets, hide])
   return <Targets targets={shown} />
 }
 

@@ -22,6 +22,7 @@ import { Users, UserPlus } from 'lucide-react'
 import { addCrew, hintOnce, useAim, useShare } from '../store/terrainShare'
 import { useCyberspace } from '../store/useCyberspace'
 import { usePresence } from '../store/usePresence'
+import { hiddenIn, hideChoiceFor } from '../store/avatarHide'
 import { useTerrain } from '../store/useTerrain'
 import { useProfile } from '../hooks/useProfile'
 import { useProfiles } from '../store/useProfiles'
@@ -63,16 +64,17 @@ export function resetCrewOffers(): void {
   asking = null
 }
 
-/** The nearest player within CREW_NEAR gibsons, not you, not in your Crew, not asked this visit; null when none. */
+/** The nearest player within CREW_NEAR gibsons, not you, not in your Crew, not asked this visit, not hidden from view in the sector chip (store/avatarHide.ts); null when none. */
 export function nearbyToAsk(): string | null {
   const cs = useCyberspace.getState()
   const at = cs.walking ? cs.cursor : cs.position
   const crew = useShare.getState().crew
+  const hide = hideChoiceFor(cs.identity.pubkey)
   const far = BigInt(CREW_NEAR)
   const abs = (v: bigint): bigint => (v < 0n ? -v : v)
   let best: { pk: string; d: bigint } | null = null
   for (const p of usePresence.getState().others()) {
-    if (p.pubkey === cs.identity.pubkey || p.plane !== cs.plane || crew.includes(p.pubkey) || offered.has(p.pubkey)) continue
+    if (p.pubkey === cs.identity.pubkey || p.plane !== cs.plane || crew.includes(p.pubkey) || offered.has(p.pubkey) || hiddenIn(hide, p.pubkey)) continue
     const d = [p.position.x - at.x, p.position.y - at.y, p.position.z - at.z].map(abs).reduce((a, b) => (a > b ? a : b))
     if (d <= far && (!best || d < best.d)) best = { pk: p.pubkey, d }
   }

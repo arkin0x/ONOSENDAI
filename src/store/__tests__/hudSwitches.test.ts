@@ -1,13 +1,12 @@
 /**
- * hudSwitches.test.ts - Settings > Interface > People pointers and No HUD
- * (store/hudSwitches.ts; owner, 2026-12-03): People pointers on and No HUD
- * off by default, each kept per identity under its own pubkey in IndexedDB
+ * hudSwitches.test.ts - Settings > Interface > No HUD and XOR BITS
+ * (store/hudSwitches.ts; owner, 2026-12-03): both off by default, each kept per identity under its own pubkey in IndexedDB
  * (kvStore's moved prefixes), another identity's choice its own, a switch
  * deleting nothing, and a choice that cannot be stored kept for the page.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { NO_HUD_PREFIX, PEOPLE_POINTERS_PREFIX, XOR_BITS_PREFIX, noHud, peoplePointers, xorBits } from '../hudSwitches'
+import { NO_HUD_PREFIX, XOR_BITS_PREFIX, noHud, xorBits } from '../hudSwitches'
 import { kvGet, movesToKv } from '../../lib/kvStore'
 import { useCyberspace } from '../useCyberspace'
 
@@ -26,7 +25,6 @@ const BOB = 'b'.repeat(64)
 const asWho = (pubkey: string): void => useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey } })
 
 const SWITCHES = [
-  { name: 'People pointers', sw: peoplePointers, prefix: PEOPLE_POINTERS_PREFIX, byDefault: true },
   { name: 'No HUD', sw: noHud, prefix: NO_HUD_PREFIX, byDefault: false },
   // Off for everyone, those who used it before included: a key of its own, no older record read as it (owner, 2026-12-03).
   { name: 'XOR BITS', sw: xorBits, prefix: XOR_BITS_PREFIX, byDefault: false },
@@ -88,9 +86,9 @@ describe.each(SWITCHES)('$name, kept per identity', ({ sw, prefix, byDefault }) 
 describe('the two switches', () => {
   it('are separate records: flipping one leaves the other as it was', () => {
     noHud.set(true)
-    expect(peoplePointers.on()).toBe(true)
-    expect(kvGet(PEOPLE_POINTERS_PREFIX + ALICE)).toBeNull()
-    peoplePointers.set(false)
+    expect(xorBits.on()).toBe(false)
+    expect(kvGet(XOR_BITS_PREFIX + ALICE)).toBeNull()
+    xorBits.set(true)
     expect(noHud.on()).toBe(true)
   })
 })

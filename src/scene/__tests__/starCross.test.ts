@@ -14,7 +14,7 @@ import type { Position, ViewAxes } from '../../lib/space'
 import { alignedOrigin } from '../../store/useCyberspace'
 import { gpsToDataspaceXyz } from '../../lib/hyperspace/landfall'
 import { pinPoint, starNamesPin } from '../EarthPin'
-import { GLOW_BASE, GLOW_REST, GLOW_SWING, STAR_REACH } from '../StarredMarks'
+import { GLOW_BASE, GLOW_REST, GLOW_SWING, STAR_REACH, starKey } from '../StarredMarks'
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } } as ViewAxes
 /** Looking from behind: two axes flipped, as the view menu can leave them. */
@@ -76,6 +76,13 @@ describe("the pin's label beside a starred place", () => {
   it('stays beside a bare star, which has no words of its own', () => {
     const bare = star(MOSCONE, { nickname: undefined, label: '19342…76661, 19342…57376, 19342…11837' })
     expect(starNamesPin(MOSCONE, [bare], origin, 0, 0, AXES)).toBe(false)
+  })
+
+  it('stays when the star is in reach but faded out in the fog: only a star shown names the pin (review of #1215)', () => {
+    const s = star(MOSCONE)
+    expect(starNamesPin(MOSCONE, [s], origin, 0, 0, AXES, STAR_REACH, new Set())).toBe(false)
+    expect(starNamesPin(MOSCONE, [s], origin, 0, 0, AXES, STAR_REACH, new Set(['1:other']))).toBe(false)
+    expect(starNamesPin(MOSCONE, [s], origin, 0, 0, AXES, STAR_REACH, new Set([starKey(s)]))).toBe(true)
   })
 
   it('stays when the star is past the reach the scene draws stars to', () => {

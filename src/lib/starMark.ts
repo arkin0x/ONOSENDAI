@@ -26,8 +26,9 @@
  *     at 190, about 22 nm at 2^0, so one 25 nm off is not drawn; in VIEW with
  *     the orbit pulled all the way back (96 cells) it is whole to 184 and gone
  *     at 340. Its name fades with it.
- *   - While it is drawn its tap target is a fingertip at least (TAP_PX), or
- *     the star itself once that is larger; once it is gone it takes no taps.
+ *   - While it shows clearly (STAR_SHOWN_ON) its tap target is a fingertip at
+ *     least (TAP_PX), or the star itself once that is larger; faint in the
+ *     fog, or a speck under a few pixels, it takes no taps.
  */
 
 /** How wide the star stands, in render cells (the cursor is one): one gibson at 2^0. */
@@ -38,6 +39,22 @@ export const STAR_GONE = 0.5
 
 /** A fingertip over the star, in CSS pixels, however small it is drawn. */
 export const TAP_PX = 44
+
+/**
+ * The share of the star that must show before it counts as shown, and the
+ * share it must fall under before it stops (review of #1215). Counted as
+ * shown, it takes taps with its fingertip, which wins over a shard's box,
+ * and its name stands in for the Earth pin's. A star nearly gone in the fog
+ * did both: in WALK one 180 cells off behind a shard took the tap meant for
+ * the shard. Two lines, so a star held at the edge does not flicker in and out.
+ */
+export const STAR_SHOWN_ON = 0.25
+export const STAR_SHOWN_OFF = 0.15
+
+/** Whether the star counts as shown this frame, from its `share` and whether it did last frame. */
+export function starShownNext(was: boolean, share: number): boolean {
+  return was ? share >= STAR_SHOWN_OFF : share >= STAR_SHOWN_ON
+}
 
 /**
  * How much of the star shows `depth` render cells from the camera, from 1 to

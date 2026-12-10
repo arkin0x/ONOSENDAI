@@ -29,7 +29,7 @@ vi.mock('../WorldLabel', async (real) => ({
   WorldLabel: (p: { text: string; fade?: MutableRefObject<number> }) => { labels.push(p); return null },
 }))
 
-import { StarredMarks } from '../StarredMarks'
+import { StarredMarks, starKey, useStarsShown } from '../StarredMarks'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useStarred } from '../../store/useStarred'
 import { useDrawReach } from '../buildZoom'
@@ -53,6 +53,17 @@ function starGroup(root: R3fRoot): Object3D {
   if (!found) throw new Error('no star drawn')
   return found
 }
+
+/** Puts the camera `cells` straight back from the star along +Z, looking at it, and runs a few frames. */
+async function standBack(root: R3fRoot, cells: number): Promise<void> {
+  const g = starGroup(root)
+  root.state().camera.position.set(g.position.x, g.position.y, g.position.z + cells)
+  root.state().camera.lookAt(g.position.x, g.position.y, g.position.z - 10)
+  for (let i = 0; i < 3; i++) await root.frame()
+}
+
+const shownNow = (): boolean => useStarsShown.getState().shown.has(starKey(firstPlace()))
+const firstPlace = () => useStarred.getState().places[0]
 
 /** A star `cells` straight ahead of the camera at 2^`scaleExp` (the star's place is `cells` * 2^scaleExp gibsons off), after a few frames. */
 async function starAhead(gibsons: number, scaleExp = 0): Promise<R3fRoot> {
@@ -113,6 +124,54 @@ describe('a starred place in WALK at 2^0', () => {
     expect(k).toBeGreaterThan(0.3)
     expect(k).toBeLessThan(0.7)
     expect(labels.at(-1)?.fade?.current).toBe(k)
+  })
+})
+
+describe('faint, far or up close (review of #1215)', () => {
+  it('180 cells off in WALK: drawn faintly but takes no tap, so a shard behind keeps it, and does not count as shown', async () => {
+    const root = await starAhead(180)
+    const g = starGroup(root)
+    expect(g.visible).toBe(true)
+    expect(g.userData.starShare).toBeGreaterThan(0)
+    expect(g.userData.starShare).toBeLessThan(0.15)
+    expect(shownNow()).toBe(false)
+    await root.tap(195, 422)
+    expect(useStarred.getState().selected).toBeNull()
+  })
+
+  it('held near the edge it keeps its tap (hysteresis): shown at 150 cells, still at 158, not from fresh at 158', async () => {
+    const root = await starAhead(150)
+    expect(shownNow()).toBe(true)
+    await standBack(root, 158)
+    expect(starGroup(root).userData.starShare).toBeLessThan(0.25)
+    expect(shownNow()).toBe(true)
+    await root.tap(195, 422)
+    expect(useStarred.getState().selected).not.toBeNull()
+    await root.unmount()
+    r = null
+    useStarsShown.setState({ shown: new Set() })
+    useStarred.setState({ selected: null })
+    const fresh = await starAhead(158)
+    expect(shownNow()).toBe(false)
+    await fresh.tap(195, 422)
+    expect(useStarred.getState().selected).toBeNull()
+  })
+
+  it('standing inside the starred cell: a tap on it still opens it', async () => {
+    const root = await starAhead(1 * NM)
+    // The eye a third of a cell from the star's middle, inside its one-cell box, looking down -Z.
+    await standBack(root, 0.3)
+    expect(shownNow()).toBe(true)
+    await root.tap(195, 422)
+    expect(useStarred.getState().selected?.input).toBe(firstPlace().input)
+  })
+
+  it('leaves the shown set when it goes', async () => {
+    const root = await starAhead(1 * NM)
+    expect(shownNow()).toBe(true)
+    await root.unmount()
+    r = null
+    expect(useStarsShown.getState().shown.size).toBe(0)
   })
 })
 

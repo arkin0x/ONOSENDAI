@@ -14,8 +14,10 @@
  * cell across, the cursor's size at every zoom, so it shrinks with distance
  * as everything round it does, and it fades out with the fog, gone half way
  * from the fog's start to its end, its name with it (lib/starMark.ts has the
- * rule). While it shows its tap target is a fingertip at least, the star
- * itself once that is larger; once it is gone it takes no taps. What stands
+ * rule). While it shows clearly its tap target is a fingertip at least, the
+ * star itself once that is larger, and takes taps from inside its cell too
+ * (TapTarget); faint in the fog, or a speck, it takes no taps, and the Earth
+ * pin keeps its own name (useStarsShown, EarthPin starNamesPin). What stands
  * there is a small filled star with a soft glow behind it, both facing you,
  * breathing slowly (a gentle pulse and a little twinkle of the glow, each star
  * at its own phase so a field of them does not throb in step). Under
@@ -31,7 +33,8 @@
  * look at dataspace, as with every hidden item.
  */
 
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { create } from 'zustand'
 import { useFrame } from '@react-three/fiber'
 import { Billboard } from '@react-three/drei'
 import { BufferGeometry, CanvasTexture, Float32BufferAttribute, Shape, ShapeGeometry, type Fog, type Group, type LineBasicMaterial, type Mesh, type MeshBasicMaterial } from 'three'
@@ -44,11 +47,31 @@ import { TapTarget } from './TapTarget'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { useDrawReach } from './buildZoom'
 import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES } from './shardFaces'
-import { STAR_CELLS, TAP_PX, starShare } from '../lib/starMark'
+import { STAR_CELLS, TAP_PX, starShare, starShownNext } from '../lib/starMark'
 
 /** The reach the hidden messages are drawn to, in cells. The pin reads it
  * to know whether a star stands under it (EarthPin.tsx starNamesPin). */
 export const STAR_REACH = GRID_RADIUS * 8
+/** How a place is told apart among the stars: its plane and its text. */
+export function starKey(place: Pick<StarredPlace, 'plane' | 'input'>): string {
+  return `${place.plane}:${place.input}`
+}
+
+/**
+ * The stars that count as shown right now (lib/starMark.ts starShownNext), by
+ * starKey: the Earth pin defers its name only to one of these (EarthPin
+ * starNamesPin). Written only as a star comes into sight or leaves it.
+ */
+export const useStarsShown = create<{ shown: ReadonlySet<string> }>(() => ({ shown: new Set() }))
+
+function markShown(key: string, on: boolean): void {
+  const was = useStarsShown.getState().shown
+  if (was.has(key) === on) return
+  const next = new Set(was)
+  if (on) next.add(key); else next.delete(key)
+  useStarsShown.setState({ shown: next })
+}
+
 /** The star's yellow: the chip's, lit. */
 export const STAR_YELLOW = '#ffd84d'
 /** The glow behind it, as a multiple of the star. */
@@ -131,7 +154,7 @@ interface MarkProps {
   still: boolean
   /** How much of it shows this frame, written here for its name to read (WorldLabel `fade`). */
   share: { current: number }
-  /** Called when it comes into sight or goes out of it: its tap target stands only while it shows. */
+  /** Called when it comes to count as shown or stops (lib/starMark.ts starShownNext): its tap target stands only while it does. */
   onShown: (shown: boolean) => void
 }
 
@@ -154,9 +177,10 @@ function StarMark({ at, phase, still, share, onShown }: MarkProps): JSX.Element 
     share.current = k
     g.userData.starShare = k
     g.visible = k > 0
-    if (shown.current !== k > 0) {
-      shown.current = k > 0
-      onShown(k > 0)
+    const now = starShownNext(shown.current, k)
+    if (shown.current !== now) {
+      shown.current = now
+      onShown(now)
     }
     if (k <= 0) return
     const t = state.clock.elapsedTime
@@ -202,11 +226,17 @@ function StarPlace({ place, at, phase, still }: { place: StarredPlace; at: [numb
   const share = useRef(0)
   const [shown, setShown] = useState(false)
   const words = sceneLabel(place)
+  const key = starKey(place)
+  useEffect(() => {
+    markShown(key, shown)
+    return () => markShown(key, false)
+  }, [key, shown])
   return (
     <group>
       <StarMark at={at} phase={phase} still={still} share={share} onShown={setShown} />
       {words && <WorldLabel text={words} color={STAR_YELLOW} at={at} align="center" px={11} clear={STAR_CLEAR} fade={share} />}
-      {shown && <TapTarget px={TAP_PX} side={STAR_CELLS} at={at} onTap={() => useStarred.getState().select(place)} />}
+      {/* A speck under a few pixels takes no taps either (`minVisible`), asked at the tap itself, so nothing flickers. */}
+      {shown && <TapTarget px={TAP_PX} side={STAR_CELLS} minVisible at={at} onTap={() => useStarred.getState().select(place)} />}
     </group>
   )
 }
@@ -229,7 +259,7 @@ export function StarredMarks({ axes }: { axes: ViewAxes }): JSX.Element | null {
   return (
     <>
       {placed.map(({ place, at }) => {
-        const key = `${place.plane}:${place.input}`
+        const key = starKey(place)
         return <StarPlace key={key} place={place} at={at} phase={phaseOf(key)} still={still} />
       })}
     </>

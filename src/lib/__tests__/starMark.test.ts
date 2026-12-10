@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { STAR_CELLS, STAR_GONE, starGoneAt, starPixels, starShare } from '../starMark'
+import { STAR_CELLS, STAR_GONE, STAR_SHOWN_OFF, STAR_SHOWN_ON, starGoneAt, starPixels, starShare, starShownNext } from '../starMark'
 import { fogFar, fogNear, WALK_FOG_FAR, WALK_FOG_NEAR } from '../../scene/fog'
 import { ORBIT_MAX_DISTANCE } from '../../scene/camera'
 
@@ -31,6 +31,25 @@ describe('the star is a size in the world', () => {
     expect(starPixels(26, 55, 844)).toBeGreaterThan(20)
     expect(starPixels(26, 55, 844)).toBeLessThan(40)
     expect(starPixels(25 * NM, 70, 844)).toBeLessThan(4)
+  })
+})
+
+describe('when the star counts as shown (its taps, the pin\'s name)', () => {
+  it('comes on at STAR_SHOWN_ON and goes off under STAR_SHOWN_OFF, so it does not flicker at the edge', () => {
+    expect(STAR_SHOWN_OFF).toBeLessThan(STAR_SHOWN_ON)
+    expect(starShownNext(false, 1)).toBe(true)
+    expect(starShownNext(false, STAR_SHOWN_ON)).toBe(true)
+    expect(starShownNext(false, (STAR_SHOWN_ON + STAR_SHOWN_OFF) / 2)).toBe(false)
+    expect(starShownNext(true, (STAR_SHOWN_ON + STAR_SHOWN_OFF) / 2)).toBe(true)
+    expect(starShownNext(true, STAR_SHOWN_OFF - 0.01)).toBe(false)
+    expect(starShownNext(true, 0)).toBe(false)
+  })
+
+  it('in WALK a star 180 cells off, faint in the fog, does not count', () => {
+    const k = starShare(180, fogNear('walk', 0), fogFar('walk', 0))
+    expect(k).toBeGreaterThan(0)
+    expect(starShownNext(false, k)).toBe(false)
+    expect(starShownNext(true, k)).toBe(false)
   })
 })
 

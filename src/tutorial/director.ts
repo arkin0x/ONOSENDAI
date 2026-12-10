@@ -43,7 +43,7 @@ import { TUTORIAL_DNA_EVENT } from './dna'
 import type { NostrEvent } from '../lib/events'
 import { exitHyperspaceView, useHyperspace, viewHyperspace } from '../store/useHyperspace'
 import { EARTH_SCALE_EXP, earthFrameDistance } from '../lib/hyperspace/interest'
-import { sceneFov } from '../store/portraitFov'
+import { sceneFov, useSceneSize } from '../store/portraitFov'
 import { currentPadMode } from '../store/padMode'
 import { pressView } from '../store/viewToggle'
 import { FINISH_CHEST, PLOT_STAND, atStart, courseToFrame, onDeck, onPlot, onTarget, targetAt } from './course'
@@ -54,7 +54,7 @@ import { readProgress, type TutorialAnchor } from './gate'
 import { COMMIT, OWNER_PUBKEY } from './script'
 import { arrivalCell, chestCell, digChunk, inDigChunk, inRegion, toWorld, type TutorialLayout } from './layout'
 import type { Stage } from './stage'
-import { HOP_FRAME_MS, setTutorialFrame, setTutorialShot, setTutorialSpin, setTutorialZoom, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
+import { HOP_FRAME_MS, setTutorialFrame, setTutorialRestore, setTutorialShot, setTutorialSpin, setTutorialZoom, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
 import { afterHop, holdGlide } from '../lib/hopStage'
 import { setMenuOpen } from '../hooks/useMenuOpen'
 import { usePanelLayout } from '../store/usePanelLayout'
@@ -267,6 +267,10 @@ onTutorialLifecycle({
   stop: (how) => {
     setTutorialSpin(false)
     setTutorialZoom(null)
+    // Skipped, paused or finished on the box card: the camera goes back out to where it was before that card's zoom
+    // (review of #1226), so play after the tutorial does not start close in.
+    setTutorialRestore(boxRestore)
+    boxRestore = null
     setTutorialFrame(null)
     setTutorialShot(null)
     if (how !== 'finished') unstage()
@@ -312,20 +316,38 @@ registerTutorialEffect('aim-box', () => {
   const onAim = (): void => { const layout = useTutorialStage.getState().layout; if (layout && samePosition(useCyberspace.getState().cursor, arrival(layout))) check() }
   offs.push(useTutorialStage.subscribe(check), useCyberspace.subscribe((st, prev) => { if (st.cursor !== prev.cursor) onAim() }))
   check()
-  // COMMIT: the first hop's frame takes the camera from here (showFirstHop), and the box's zoom never comes back after it.
-  const offFrame = useTutorialCam.subscribe((cam, prev) => { if (cam.frame !== null && prev.frame === null) { stopFraming(); dropZoom() } })
+  // Where the camera stood as the rig took up this card's first zoom: where a skip or a pause puts it back.
+  let before: number | null = null
+  // A phone turned while the card is up: the framing fitted again to the new shape (review of #1226).
+  let live = true
+  const offSize = useSceneSize.subscribe(() => { queueMicrotask(() => { if (live) frameBox() }) })
+  const offCam = useTutorialCam.subscribe((cam, prev) => {
+    if (before === null && asked !== null && cam.zoom === asked && cam.zoomFrom !== null) before = cam.zoomFrom
+    // COMMIT: the first hop's frame takes the camera from here (showFirstHop), and the box's zoom never comes back
+    // after it, nor is the old distance put back once the player has moved.
+    if (cam.frame !== null && prev.frame === null) { stopFraming(); offSize(); live = false; before = null; dropZoom() }
+  })
   // COMMIT frames the hop; the landing eases in over the shoulder toward the chest where the stage put it.
   const offHop = showFirstHop((layout) => { const c = chestCell(layout); return toWorld(layout.frame, c.f, c.r, c.u) })
   return () => {
     setTutorialSpin(false)
     stopFraming()
-    offFrame()
+    offSize()
+    live = false
+    offCam()
     // An ease still under way goes with the card; one that arrived is the player's camera now.
     dropZoom()
+    // Handed to the lifecycle's stop, which runs straight after when the card goes with the tutorial (a skip, a pause,
+    // a finish); on to another card, nothing takes it.
+    boxRestore = before
+    queueMicrotask(() => { boxRestore = null })
     if (off) off()
     offHop()
   }
 })
+
+/** The distance the box card found the camera at, for the stop that follows its cleanup (aim-box, onTutorialLifecycle). */
+let boxRestore: number | null = null
 
 /**
  * How far the box step's framing must reach from the cursor, the orbit's

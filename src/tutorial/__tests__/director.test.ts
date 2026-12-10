@@ -50,7 +50,7 @@ import { useOpenedChests, openedKey } from '../../store/useOpenedChests'
 import { useInventory } from '../../store/useInventory'
 import { FINER_KEY, boxFrameDistance, boxReach, courseFrame, cursorOnTarget, useTutorialStage } from '../director'
 import { FOV, FOV_VERTICAL_MAX } from '../../scene/camera'
-import { sceneFov } from '../../store/portraitFov'
+import { noteLensFov, noteSceneSize, sceneFov } from '../../store/portraitFov'
 import { guideBagsFor, setGuideBags } from '../guideBags'
 import { GUIDE_KEY } from '../guide'
 import { COMMIT, PAD_ARROWS, TUTORIAL_SCRIPT } from '../script'
@@ -58,9 +58,11 @@ import { PLOT_STAND, START_STAND, TARGET, courseToWorld, targetAt } from '../cou
 import { arrivalCell, chestCell, digChunk, holdsTutorial, inRegion, regionBase, toWorld } from '../layout'
 import { TUTORIAL_DNA_EVENT } from '../dna'
 import { useWalk } from '../../store/useWalk'
-import { useTutorialCam } from '../../store/useTutorialCam'
+import { clearTutorialZoom, noteZoomFrom, setTutorialFrame, setTutorialRestore, setTutorialZoom, takeTutorialRestore, useTutorialCam } from '../../store/useTutorialCam'
 
 const pubkey = (): string => useCyberspace.getState().identity.pubkey
+/** The window's width over its height, as the director reads it; 1 with no window. */
+const aspectNow = (): number => (typeof window === 'undefined' || !(window.innerHeight > 0) ? 1 : window.innerWidth / window.innerHeight)
 /** Until the stage is in (staging computes two region keys and signs a few events). */
 async function staged(): Promise<void> {
   for (let i = 0; i < 200 && !useTutorialStage.getState().stage; i++) await new Promise((r) => setTimeout(r, 10))
@@ -513,8 +515,7 @@ describe('the director', () => {
     await staged()
     expect(useTutorial.getState().script.steps[useTutorial.getState().index].id).toBe('box')
     expect(useCyberspace.getState().cursor).toEqual(lined)
-    const aspect = typeof window === 'undefined' || !(window.innerHeight > 0) ? 1 : window.innerWidth / window.innerHeight
-    expect(useTutorialCam.getState().zoom).toBeCloseTo(boxFrameDistance(sceneFov(), aspect, 0.2, boxReach(layout, lined, useCyberspace.getState().position)))
+    expect(useTutorialCam.getState().zoom).toBeCloseTo(boxFrameDistance(sceneFov(), aspectNow(), 0.2, boxReach(layout, lined, useCyberspace.getState().position)))
     expect(useTutorialCam.getState().from).toBe(null)
     expect(useCyberspace.getState().scaleExp).toBe(0)
     // The player's own cursor moves after that ask nothing more.
@@ -532,6 +533,78 @@ describe('the director', () => {
     expect(useTutorialCam.getState().zoom).toBe(null)
   })
 
+
+  it('the box card skipped, paused or finished puts the camera back where it was before its zoom; after the first hop, or on to the next card, nothing is put back (review of #1226)', async () => {
+    const lineUp = async (): Promise<void> => {
+      useTutorial.getState().start({ at: 'box' })
+      await staged()
+      expect(useTutorialCam.getState().zoom).not.toBe(null)
+      // The rig takes the ask up from 26 cells out, then gets there.
+      noteZoomFrom(26)
+      clearTutorialZoom()
+    }
+    useTutorial.getState().start({ restart: true })
+    await staged()
+    for (const close of [() => useTutorial.getState().end('skipped'), () => useTutorial.getState().pause(), () => useTutorial.getState().end('finished')]) {
+      setTutorialRestore(null)
+      await lineUp()
+      close()
+      expect(useTutorial.getState().active).toBe(false)
+      expect(useTutorialCam.getState().restore).toBe(26)
+      expect(useTutorialCam.getState().zoom).toBe(null)
+    }
+    // Taken once (WALK's way out), then gone; a new zoom ask drops one still waiting.
+    expect(takeTutorialRestore()).toBe(26)
+    expect(takeTutorialRestore()).toBe(null)
+    setTutorialRestore(30)
+    setTutorialZoom(12)
+    expect(useTutorialCam.getState().restore).toBe(null)
+    setTutorialZoom(null)
+    // The first hop framed: the player has moved, and a skip after it puts nothing back.
+    await lineUp()
+    const cs = useCyberspace.getState()
+    setTutorialFrame({ from: { ...cs.position }, to: { ...cs.cursor } })
+    useTutorial.getState().end('skipped')
+    expect(useTutorialCam.getState().restore).toBe(null)
+    setTutorialFrame(null)
+    // On to the next card (not a stop): nothing is put back, then or after.
+    await lineUp()
+    useTutorial.getState().goTo('open')
+    await new Promise((r) => setTimeout(r, 0))
+    useTutorial.getState().pause()
+    expect(useTutorialCam.getState().restore).toBe(null)
+  })
+
+  it('the box card fits its framing again when the screen changes shape while it is up (review of #1226)', async () => {
+    useTutorial.getState().start({ restart: true })
+    await staged()
+    const layout = useTutorialStage.getState().layout!
+    try {
+      noteLensFov(FOV)
+      useTutorial.getState().start({ at: 'box' })
+      await staged()
+      const wide = useTutorialCam.getState().zoom
+      const cs = useCyberspace.getState()
+      expect(wide).toBeCloseTo(boxFrameDistance(FOV, aspectNow(), 0.2, boxReach(layout, cs.cursor, cs.position)))
+      // Turned upright: the lens widens the angle, and the camera comes in to match.
+      noteLensFov(FOV_VERTICAL_MAX)
+      noteSceneSize(390, 844)
+      await new Promise((r) => setTimeout(r, 0))
+      const upright = useTutorialCam.getState().zoom!
+      expect(upright).toBeCloseTo(boxFrameDistance(FOV_VERTICAL_MAX, aspectNow(), 0.2, boxReach(layout, cs.cursor, cs.position)))
+      expect(upright).toBeLessThan(wide!)
+      // After the card, a turn asks nothing.
+      useTutorial.getState().pause()
+      setTutorialZoom(null)
+      noteSceneSize(844, 390)
+      await new Promise((r) => setTimeout(r, 0))
+      expect(useTutorialCam.getState().zoom).toBe(null)
+    } finally {
+      noteLensFov(FOV)
+      noteSceneSize(0, 0)
+      setTutorialRestore(null)
+    }
+  })
 })
 
 describe('a run laid out where the player stands (/tutorial and RESTART, owner 2026-11-13)', () => {

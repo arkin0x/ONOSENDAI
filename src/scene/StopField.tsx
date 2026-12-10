@@ -323,6 +323,36 @@ function NearestCube({ at, gibson }: { at: [number, number, number]; gibson: num
   )
 }
 
+/**
+ * The dot the tap means among a cloud's hits (StopField pick): the one nearest the ray itself, among the hits up to the
+ * first solid thing in front (the Earth occluder) or other tap target. A shard's tap target met first is not solid
+ * there: it has left the tap to the block it stands in (TapTarget yieldsToStops, stopTakesTap). Pure.
+ */
+export function nearestDot(intersections: ReadonlyArray<Pick<Intersection, 'object' | 'index' | 'distanceToRay'>>, self: unknown): number | undefined {
+  let bestIndex: number | undefined
+  let bestDist = Infinity
+  for (const hit of intersections) {
+    // The list is sorted by distance, so the first hit that is not a dot
+    // is something solid in front of the rest (the Earth occluder): dots
+    // beyond it are on the far side of the planet and not clickable, even
+    // when one of them lines up with the ray better than any near dot.
+    // A shard's tap target met first is not solid: it would have taken the tap, stopping it before it got here,
+    // and has left it to the block it stands in (TapTarget yieldsToStops; the Cyber City's plaza round block 500,000).
+    // Any other target (an avatar, a chest) still ends the dots, as before.
+    if (hit.object !== self) {
+      if (hit.object.userData?.yieldsToStops === true) continue
+      break
+    }
+    if (hit.index === undefined) continue
+    const d = hit.distanceToRay ?? 0
+    if (d < bestDist) {
+      bestDist = d
+      bestIndex = hit.index
+    }
+  }
+  return bestIndex
+}
+
 export function StopField({ axes }: Props): JSX.Element | null {
   // gl_PointSize is in drawing-buffer pixels, so a size meant as CSS pixels
   // has to carry the pixel ratio. Without this a 5px dot is 5 device pixels
@@ -814,26 +844,7 @@ export function StopField({ axes }: Props): JSX.Element | null {
     // qualifying dot sits closest to the CAMERA. On the crowded landfall
     // shell that is routinely a neighbour of the dot under the pointer; the
     // dot the user means is the one nearest the ray itself.
-    let bestIndex: number | undefined
-    let bestDist = Infinity
-    for (const hit of e.intersections) {
-      // The list is sorted by distance, so the first hit that is not a dot
-      // is something solid in front of the rest (the Earth occluder): dots
-      // beyond it are on the far side of the planet and not clickable, even
-      // when one of them lines up with the ray better than any near dot.
-      // A shard's tap target met first is not solid: it would have taken the tap, stopping it before it got here,
-      // and has left it to the block it stands in (TapTarget stopTakesTap; the Cyber City's plaza round block 500,000).
-      if (hit.object !== e.eventObject) {
-        if (hit.object.userData?.tapJudge) continue
-        break
-      }
-      if (hit.index === undefined) continue
-      const d = hit.distanceToRay ?? 0
-      if (d < bestDist) {
-        bestDist = d
-        bestIndex = hit.index
-      }
-    }
+    const bestIndex = nearestDot(e.intersections, e.eventObject)
     if (bestIndex === undefined) return
     const height = built.heights[bestIndex]
     if (height === undefined) return

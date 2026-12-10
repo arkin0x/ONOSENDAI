@@ -32,7 +32,8 @@ import { mount, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useHyperspace } from '../../store/useHyperspace'
 import { selectStopInScene } from '../HyperspacePanel'
-import { BlockHyperspaceLine, blockChipLabel, blockChipShown, selectedBlockOf } from '../LineScrubber'
+import { BlockHyperspaceLine, blockChipLabel, blockChipShown, selectedBlockOf, tappedViewHolds } from '../LineScrubber'
+import { useShardOffer } from '../shardOffer'
 
 ;(globalThis as { window?: unknown }).window ??= globalThis
 ;(globalThis as { document?: unknown }).document ??= { visibilityState: 'visible', addEventListener: () => undefined, removeEventListener: () => undefined }
@@ -74,6 +75,37 @@ describe('54: the HYPERSPACE chip while a block is selected', () => {
     expect(blockChipShown(false, null, null)).toBe(false)
     expect(blockChipShown(true, null, 5)).toBe(false)
     expect(blockChipShown(false, 9, 5)).toBe(false)
+  })
+
+  it("blockChipShown: not while a shard's OPEN chip is up, so nothing moves up when that goes", () => {
+    expect(blockChipShown(false, null, 5, true)).toBe(false)
+    expect(blockChipShown(false, null, 5, false)).toBe(true)
+  })
+
+  it('a shard offered after the block is selected: only the OPEN chip; the block chip back when it goes', async () => {
+    const m = await mount(createElement(BlockHyperspaceLine))
+    selectStopInScene(500000)
+    await settle()
+    expect(chip(m)).toBeDefined()
+    useShardOffer.setState({ offer: { label: 'plaza tile' } as never })
+    await settle()
+    expect(chip(m)).toBeUndefined()
+    useShardOffer.setState({ offer: null })
+    await settle()
+    expect(chip(m)).toBeDefined()
+    await m.unmount()
+  })
+
+  it('tappedViewHolds: the tap\'s view, while the cursor and the zoom it kept are unchanged', () => {
+    const at = { x: 1n, y: 2n, z: 3n }
+    const focus = { view: true, named: { position: at, plane: 1 as const } }
+    const tapped = { height: 7, scaleExp: 3 }
+    expect(tappedViewHolds(7, tapped, true, 7, focus, at, 1, 3)).toBe(true)
+    // A zoom since the tap, a NUDGE (the cursor off the block), another block, or no tap at all: the scrubber frames it.
+    expect(tappedViewHolds(7, tapped, true, 7, focus, at, 1, 5)).toBe(false)
+    expect(tappedViewHolds(7, tapped, true, 7, focus, { ...at, x: 2n }, 1, 3)).toBe(false)
+    expect(tappedViewHolds(8, tapped, true, 7, focus, at, 1, 3)).toBe(false)
+    expect(tappedViewHolds(7, null, true, 7, focus, at, 1, 3)).toBe(false)
   })
 
   it('says the block once the line is ready, the sync until then; no instruction words', () => {

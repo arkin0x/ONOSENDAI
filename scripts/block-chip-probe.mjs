@@ -143,7 +143,10 @@ async function run(size) {
   if (!size.touch) await open(page)
   const pose = await clearPose(page, size, ZOOM)
   await phase(page, size, ZOOM, 'tap', pose ?? undefined)
+  // RECALL again (the phase's deselect, with the mouse): back to the link.
+  if (!size.touch) await open(page)
   await pieceBeside(page, size, ZOOM)
+  if (MODE !== 'before') await avatarAtStation(page, size, ZOOM, pose ?? undefined)
   await ctx.close()
 }
 
@@ -269,6 +272,64 @@ async function pieceBeside(page, size, zoom) {
     }
   }
   check(false, `${name}: a tap on the city beside the block opened a piece`)
+}
+
+/**
+ * Another player standing at the station (players arrive at the block's coordinate), staged on this page only (the
+ * presence store; nothing is sent): a tap on the block where they stand never selects the block past them, and goes
+ * as on v2 (their card, or the piece they stand in). Only a city piece leaves a block the tap (TapTarget yieldsToStops).
+ */
+async function avatarAtStation(page, size, zoom, pose) {
+  const name = `${size.name}-2^${zoom}`
+  await freeView(page, zoom, pose)
+  // The tap targets on the page before they arrive: theirs is the one that comes.
+  const targets = () => page.evaluate(() => { const out = []; window.__scene.traverse((o) => { if (o.userData?.tapJudge) out.push(o.uuid) }); return out })
+  const before = new Set(await targets())
+  const pk = await page.evaluate(async () => {
+    const hp = await import('/src/hud/HyperspacePanel.tsx')
+    const s = window.__store.getState()
+    const at = hp.stopPosition(window.__hyper.getStopByHeight(500000))
+    const pk = 'ab'.repeat(32)
+    const now = Math.floor(Date.now() / 1000)
+    const p = window.__presence
+    p.setState({ people: { ...p.getState().people, [pk]: { pubkey: pk, position: at, plane: s.anchorPlane, lastActive: now, type: 'move', checkedAt: now, actionId: 'probe' } } })
+    return pk
+  })
+  await settle(page, 4000)
+  const fresh = (await targets()).filter((u) => !before.has(u))
+  const [block] = await cubes(page)
+  // Where their avatar's tap box is on screen, and whether the block's tap target is under it.
+  const spot = await page.evaluate(async ([uuid, bx, by]) => {
+    const T = await import('/node_modules/.vite/deps/three.js')
+    const o = window.__scene.getObjectByProperty('uuid', uuid)
+    if (!o) return null
+    const box = new T.Box3().setFromObject(o)
+    const c = box.getCenter(new T.Vector3()).project(window.__camera)
+    const x = (c.x + 1) / 2 * innerWidth
+    const y = (1 - c.y) / 2 * innerHeight
+    const lo = box.min.clone().project(window.__camera)
+    const hi = box.max.clone().project(window.__camera)
+    const px = Math.abs(hi.x - lo.x) / 2 * innerWidth
+    return { x, y, px, blockInside: bx !== undefined && Math.hypot(bx - x, by - y) < px / 2 }
+  }, [fresh[0], block?.x, block?.y])
+  console.log(`${name}: avatar at the station: ${fresh.length} new tap target(s), box ${spot ? `${Math.round(spot.x)},${Math.round(spot.y)} ~${Math.round(spot.px)}px` : 'none'}, block ${block ? `${block.x},${block.y}` : 'off screen'}`)
+  if (!spot) { check(false, `${name}: their avatar drawn at the station`); return }
+  // On the block where it is under them; else on them.
+  const at = block && spot.blockInside ? block : spot
+  await tap(page, size, at.x, at.y)
+  const card = await page.evaluate(async () => (await import('/src/store/usePersonCard.ts')).usePersonCard.getState().pubkey)
+  const h = await hyper(page)
+  await page.screenshot({ path: `${OUT}/${TAG}-${name}-6-avatar-at-station.png` })
+  const offer = await page.evaluate(() => document.querySelector('.statchip--offer')?.textContent ?? null)
+  // As on v2: their card, or the city piece they stand in (which on v2 kept the tap from them as from the block).
+  check(h.viewedStop === null && (card === pk || offer !== null), `${name}: a tap on another player standing at the station (${at === block ? 'on the block under them' : 'on them'}) selects no block (${h.viewedStop}) and goes as on v2 (${card === pk ? 'their card' : offer ?? 'nothing'})`)
+  await page.evaluate(async (pk) => {
+    ;(await import('/src/store/usePersonCard.ts')).usePersonCard.getState().close()
+    const p = window.__presence
+    const people = { ...p.getState().people }
+    delete people[pk]
+    p.setState({ people })
+  }, pk)
 }
 
 for (const size of SIZES) {

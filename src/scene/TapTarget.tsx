@@ -210,6 +210,12 @@ interface Props {
    */
   yields?: boolean
   /**
+   * A city piece or placed shard (WorldShards): it leaves the tap to a hyperjump block it stands round, when it draws
+   * nothing solid in front of the block (stopTakesTap; owner, 2026-12-10, the Cyber City at block 500,000). Opt-in:
+   * an avatar, a chest, an item or a look mark keeps every tap it had, a person standing at a station included.
+   */
+  yieldsToStops?: boolean
+  /**
    * The key its drawn object is registered under among what may block the
    * build cursor (BuildOccluders): while that is dimmed, the target takes no
    * rays, and a tap reaches what is behind it.
@@ -324,33 +330,38 @@ export const STOP_TAP = 'stop'
  * target among R3F's intersections, not hidden by blocks nearer), and only when the shard draws nothing solid in front
  * of it: `drawnBefore(d)` says whether the ray meets a solid face of the shard nearer than `d`. A shard whose box (or
  * fog's pick volume) merely holds the block is air, lights or haze there, and leaves the tap to it; a wall or tile the
- * ray meets before the block still takes it. Pure.
+ * ray meets before the block still takes it, and so does anything but a shard met first (an avatar at the station:
+ * the tap is as it was on v2). The nearest block decides: blocks and faces nearer than it are nearer than every
+ * block behind it too, so `drawnBefore` is asked once. Pure.
  */
 export function stopTakesTap(intersections: ReadonlyArray<TapHit>, drawnBefore: (distance: number) => boolean): boolean {
-  for (const i of intersections) {
-    if (i.object.userData?.tapPriority !== STOP_TAP) continue
-    if (blockedNearer(intersections as ReadonlyArray<{ object: { userData?: Record<string, unknown> }; distance: number }>, i.distance)) continue
-    if (!drawnBefore(i.distance)) return true
-  }
-  return false
+  const block = intersections.find((i) => i.object.userData?.tapPriority === STOP_TAP)
+  if (!block) return false
+  if (blockedNearer(intersections as ReadonlyArray<{ object: { userData?: Record<string, unknown> }; distance: number }>, block.distance)) return false
+  // Another tap target met before the block that is not a shard (an avatar standing at the station, a chest, an
+  // item): the tap goes on as on v2, the shard keeping it from them as it always has, never to the block past them.
+  if (intersections.some((i) => i.distance < block.distance && i.object.userData?.tapJudge !== undefined && i.object.userData?.yieldsToStops !== true)) return false
+  return !drawnBefore(block.distance)
 }
 
 /**
  * Whether `drawn` (a shard as drawn) stands clearly in front of a block `distance` along `ray`: the ray meets a solid
  * face of it nearer. Its box holding the block is not enough (the plaza's tile and haze round block 500,000), and
  * points, lines and fog are not in front (a city's window lights, the haze the block glows in): they are hit within a
- * finger's slop of the ray, and would take every tap on the block they surround. `raycaster` is the caller's to
- * reuse; it is left as it was found but for its ray.
+ * finger's slop of the ray, and would take every tap on the block they surround. `from`, when given, is where the
+ * ray is cast from along its direction (a chest stood in casts from `inner`, as TapTarget's judge does); distances are
+ * still measured from the eye. `raycaster` is the caller's to reuse; it is left as it was found but for its ray.
  */
-export function solidInFront(drawn: Object3D, ray: Ray, distance: number, raycaster: Raycaster): boolean {
+export function solidInFront(drawn: Object3D, ray: Ray, distance: number, raycaster: Raycaster, from?: Vector3): boolean {
   const { Points, Line } = raycaster.params
   const far = raycaster.far
-  raycaster.set(ray.origin, ray.direction)
+  const origin = from ?? ray.origin
+  raycaster.set(origin, ray.direction)
   raycaster.params.Points = { threshold: 0 }
   raycaster.params.Line = { threshold: 0 }
-  raycaster.far = distance
+  raycaster.far = distance + origin.distanceTo(ray.origin)
   try {
-    return raycaster.intersectObject(drawn, true).some((h) => h.distance < distance && (h.object as Mesh).isMesh === true && !isSoftHit(h.object))
+    return raycaster.intersectObject(drawn, true).some((h) => h.point.distanceTo(ray.origin) < distance && (h.object as Mesh).isMesh === true && !isSoftHit(h.object))
   } finally {
     raycaster.params.Points = Points
     raycaster.params.Line = Line
@@ -570,7 +581,7 @@ export function tapRaycast(view: () => TapView, spec: { current: TapSpec }, out:
   }
 }
 
-export function TapTarget({ onTap, measure, px, side, minVisible, at, yields = false, occluder, upClose, aimAt }: Props): JSX.Element {
+export function TapTarget({ onTap, measure, px, side, minVisible, at, yields = false, yieldsToStops = false, occluder, upClose, aimAt }: Props): JSX.Element {
   const hit = useRef<Mesh>(null)
   const get = useThree((s) => s.get)
   const precise = useRef(new Raycaster())
@@ -615,12 +626,21 @@ export function TapTarget({ onTap, measure, px, side, minVisible, at, yields = f
     // Measured from the eye (the ray from `inner`, a chest stood in, starts nearer).
     return isSoftHit(first.object) ? { distance: hitDepth(first, ray.origin), soft: true } : { distance: first.point.distanceTo(ray.origin), soft: false }
   }
-  /** Whether what this target draws stands in front of a block `distance` along the ray (stopTakesTap, solidInFront). */
-  const drawnBefore = (ray: Ray, distance: number): boolean => !!measure?.current && solidInFront(measure.current, ray, distance, precise.current)
+  /**
+   * Whether what this target draws stands in front of a block `distance` along the ray (stopTakesTap, solidInFront),
+   * cast from where the judge casts: `inner` when the eye stands in its box.
+   */
+  const drawnBefore = (ray: Ray, distance: number): boolean => {
+    if (!measure?.current) return false
+    const { around, inner } = measured.current
+    return solidInFront(measure.current, ray, distance, precise.current, around && inner ? inner : undefined)
+  }
   // What another target under the same tap reads (softYields). One that yields never takes a tap from another, so it claims nothing there.
   useLayoutEffect(() => {
     if (hit.current) hit.current.userData.tapJudge = yields ? noClaim : judge
     if (hit.current) hit.current.userData.aimAt = aimAt
+    // Read by the stop field's dot pick: a shard's target leaves it a block it stands round (StopField nearestDot).
+    if (hit.current) hit.current.userData.yieldsToStops = yieldsToStops
   })
 
   const tap = (e: ThreeEvent<MouseEvent>): void => {
@@ -632,8 +652,9 @@ export function TapTarget({ onTap, measure, px, side, minVisible, at, yields = f
     // travel on to it (not stopping propagation is how R3F does that).
     // One the blocks hide is not under it at all (TapOccluder.tsx).
     if (measure && e.intersections.some((i) => i.object.userData?.tapPriority === 'mark' && !blockedNearer(e.intersections, i.distance))) return
-    // A hyperjump block the ray hit, with nothing this shard draws in front of it, takes the tap (stopTakesTap).
-    if (measure && stopTakesTap(e.intersections, (d) => drawnBefore(e.ray, d))) return
+    // A hyperjump block the ray hit, with nothing this shard draws in front of it, takes the tap (stopTakesTap). Shards
+    // only: an avatar, a chest, an item or a look mark keeps the tap (yieldsToStops).
+    if (yieldsToStops && measure && stopTakesTap(e.intersections, (d) => drawnBefore(e.ray, d))) return
     const claim = judge(e.ray, e.distance)
     if (!claim) return
     // A message's box met before what this target draws takes the tap: leave it to travel on to the box.

@@ -32,11 +32,12 @@ import { samePosition, useCyberspace, type CyberFocus } from '../store/useCybers
 import type { Position } from '../lib/space'
 import { closeScrubber, getStopByHeight, getStopIndex, useHyperspace } from '../store/useHyperspace'
 import { findStation } from '../lib/hyperspace/station'
-import { formatLatLon, viewStop } from './HyperspacePanel'
+import { formatLatLon, lastTappedView, viewStop } from './HyperspacePanel'
 import { useEscape } from '../hooks/useEscape'
 import { usePanelTop } from './statusPanels'
 import { clearRideDestination, setRideDestination } from '../store/destination'
 import { ChipRide } from './ChipRide'
+import { useShardOffer } from './shardOffer'
 
 /**
  * The whole percent the chip shows, floored and held at 99. Multiplied before
@@ -95,12 +96,25 @@ export function selectedBlockOf(
 }
 
 /**
+ * Whether the view a tap in the scene left on block `height` still holds (LineScrubber's fly): the block is the
+ * selected one, the cursor still on it (no NUDGE since), at the zoom the tap kept (`tapped`, selectStopInScene). Pure.
+ */
+export function tappedViewHolds(
+  height: number, tapped: { height: number; scaleExp: number } | null,
+  viewOwned: boolean, viewedStop: number | null,
+  focus: Pick<CyberFocus, 'view' | 'named'> | null, cursor: Position, plane: number, scaleExp: number,
+): boolean {
+  if (tapped === null || tapped.height !== height || tapped.scaleExp !== scaleExp) return false
+  return selectedBlockOf(viewOwned, viewedStop, focus, cursor, plane) === height
+}
+
+/**
  * Whether the selected block's chip shows at the foot of the stack: a block is selected and the scrubber's own chip
  * is not up (it shows while the scrubber is open and while a destination is set, and opens on the selected block
- * then too: toggleScrubber). Pure.
+ * then too: toggleScrubber), and no shard's OPEN chip is (`offered`: it alone, so nothing moves up when it goes). Pure.
  */
-export function blockChipShown(open: boolean, destination: number | null, selected: number | null): boolean {
-  return selected !== null && !scrubChipShown(open, destination)
+export function blockChipShown(open: boolean, destination: number | null, selected: number | null, offered = false): boolean {
+  return selected !== null && !offered && !scrubChipShown(open, destination)
 }
 
 /** The selected block's chip's words: the block once the line is ready, the line's sync until then. Pure. */
@@ -211,10 +225,12 @@ export function LineScrubber(): JSX.Element {
     if (was === null) return
     if (was !== scrubHeight) armed.current = true
     if (!armed.current) return
-    // A block already in view (a tap on it in the scene, HyperspacePanel selectStopInScene) is not flown to again: the
-    // tap keeps the player's zoom, and a fly here would put it back to stopScale.
+    // A block a tap in the scene has just put in view (HyperspacePanel selectStopInScene) is not flown to again: the
+    // tap keeps the player's zoom, and a fly here would put it back to stopScale. Only while that view still holds: a
+    // NUDGE or a zoom since then and the scrubber frames the block as it always has.
     const hs = useHyperspace.getState()
-    if (hs.viewOwned && hs.viewedStop === scrubHeight) return
+    const cs = useCyberspace.getState()
+    if (tappedViewHolds(scrubHeight, lastTappedView(), hs.viewOwned, hs.viewedStop, cs.focus, cs.cursor, cs.anchorPlane, cs.scaleExp)) return
     // A landfall is a place on Earth: the globe with the landfall's side
     // toward the camera instead of standing on the surface grid (stopScale).
     const stop = getStopByHeight(scrubHeight)
@@ -447,7 +463,9 @@ export function BlockHyperspaceLine(): JSX.Element | null {
   const syncStatus = useHyperspace((s) => s.sync.status)
   const syncPercent = useHyperspace((s) => syncPercentOf(s.sync.loaded, s.sync.total))
   const ready = useHyperspace((s) => s.sync.status === 'ready' && s.tipHeight !== null)
-  if (!blockChipShown(open, destination, onBlock) || onBlock === null) return null
+  // A shard's OPEN chip up too: it alone, so nothing moves up when it goes (ShardOfferLine).
+  const offered = useShardOffer((s) => s.offer !== null)
+  if (!blockChipShown(open, destination, onBlock, offered) || onBlock === null) return null
   return (
     <div className="blockchip-line">
       <button

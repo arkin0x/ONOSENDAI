@@ -7,13 +7,15 @@
  * blocks (STOP_TAP), and blocks nearer than the block hide it as they hide everything (TapOccluder.tsx).
  */
 import { describe, expect, it } from 'vitest'
-import { BoxGeometry, BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, PlaneGeometry, Points, PointsMaterial, Ray, Raycaster, Vector3, type Object3D } from 'three'
+import { BoxGeometry, BufferGeometry, EdgesGeometry, Float32BufferAttribute, Group, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, PlaneGeometry, Points, PointsMaterial, Ray, Raycaster, Vector3, type Object3D } from 'three'
 import { STOP_TAP, solidInFront, stopTakesTap, type TapHit } from '../TapTarget'
 import { BLOCKS_TAPS } from '../TapOccluder'
 
 const obj = (userData: Record<string, unknown> = {}): Object3D => ({ userData } as unknown as Object3D)
 const stop = (distance: number): TapHit => ({ object: obj({ tapPriority: STOP_TAP, height: 500000 }), distance })
-const shardBox = (distance: number): TapHit => ({ object: obj({ tapJudge: () => null }), distance })
+const shardBox = (distance: number): TapHit => ({ object: obj({ tapJudge: () => null, yieldsToStops: true }), distance })
+/** Another player's avatar (lines only) or a chest: a tap target that is not a shard's. */
+const avatarBox = (distance: number): TapHit => ({ object: obj({ tapJudge: () => null, yieldsToStops: false }), distance })
 
 describe('stopTakesTap', () => {
   it('a block the ray hit, with nothing the shard draws in front of it, takes the tap', () => {
@@ -31,6 +33,18 @@ describe('stopTakesTap', () => {
 
   it('a block hidden behind blocks nearer is not under the tap', () => {
     expect(stopTakesTap([{ object: obj({ [BLOCKS_TAPS]: true }), distance: 6 }, stop(10)], () => false)).toBe(false)
+  })
+
+  it('an avatar standing at the station (any tap target not a shard\'s) met before the block: no yield, as on v2', () => {
+    expect(stopTakesTap([shardBox(2), avatarBox(9), stop(10)], () => false)).toBe(false)
+    // One behind the block changes nothing.
+    expect(stopTakesTap([shardBox(2), stop(10), avatarBox(12)], () => false)).toBe(true)
+  })
+
+  it('asks what the shard draws once, up to the nearest block, however many blocks the ray hit', () => {
+    const asked: number[] = []
+    expect(stopTakesTap([shardBox(2), stop(10), stop(14), stop(20)], (d) => { asked.push(d); return false })).toBe(true)
+    expect(asked).toEqual([10])
   })
 
   describe('solidInFront: what a shard draws, against a block 20 along the ray', () => {
@@ -51,6 +65,21 @@ describe('stopTakesTap', () => {
     it('a wall between the eye and the block is', () => {
       expect(solidInFront(shard(tile(), wall()), ray, d, r)).toBe(true)
       expect(stopTakesTap([shardBox(1), stop(d)], (x) => solidInFront(shard(tile(), wall()), ray, x, r))).toBe(false)
+    })
+
+    it('a lines-only thing round the block (an avatar\'s marker edges) is not solid', () => {
+      const edges = new LineSegments(new EdgesGeometry(new BoxGeometry(3, 3, 3)), new LineBasicMaterial())
+      expect(solidInFront(shard(edges), ray, d, r)).toBe(false)
+    })
+
+    it('cast from `inner` (a chest stood in): a face behind that point but in front of the block is still met', () => {
+      // The eye stands inside a box whose near face is behind it; `inner` lies a little ahead of the eye.
+      const room = new Mesh(new BoxGeometry(30, 30, 30), new MeshBasicMaterial())
+      room.position.z = 10
+      const wallAhead = wall()
+      const from = eye.clone().addScaledVector(ray.direction, 3)
+      expect(solidInFront(shard(room, wallAhead), ray, d, r, from)).toBe(true)
+      expect(solidInFront(shard(room), ray, d, r, from)).toBe(false)
     })
 
     it('lights in front of the block (points) are not', () => {

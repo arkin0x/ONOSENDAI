@@ -24,11 +24,11 @@ import { lockOf } from '../../lib/locks'
 import { openWithSecret, plaintextBytes, readContents } from '../../lib/chests'
 import { BAG_SAFE_BYTES } from '../../lib/bagSize'
 import { CLIENT_TAG } from '../../lib/client'
-import { BOX_HEIGHT, COVER_MAX, FOOTPRINT, arrivalCell, chestCell, inRegion, regionBase, toFrame, toWorld, tutorialLayout } from '../layout'
+import { BOX_HEIGHT, CHUNK_HEIGHT, COVER_MAX, DIG_INSET, FOOTPRINT, arrivalCell, chestCell, digChunk, holdsTutorial, inDigChunk, inRegion, regionBase, toFrame, toWorld, tutorialLayout } from '../layout'
 import { TUTORIAL_DNA_EVENT } from '../dna'
 import { STAGE_TEXT, WELCOME_ITEM, boxModel, buildStage, readStage, stageKey, writeStage, type KeyAt } from '../stage'
 import { guideBagsFor, isGuideAuthor, isGuideBag, onGuideBags, passesTaps, setGuideBags } from '../guideBags'
-import { COURSE, FINISH_CHEST, PLOT_AT, PLOT_STAND, START_STAND, TARGET, atStart, courseToFrame, courseToWorld, inPlot, onPlot, onTarget, plantCell, targetAt } from '../course'
+import { COURSE, COURSE_F, COURSE_R, FINISH_CHEST, PLOT_AT, PLOT_STAND, START_STAND, TARGET, atStart, courseToFrame, courseToWorld, onPlot, onTarget, targetAt } from '../course'
 import type { Position } from '../../lib/space'
 
 const MAX_COMPUTE = 20
@@ -321,42 +321,73 @@ describe('the first move lands level with the chest, two gibsons in front of it,
   })
 })
 
-describe('the plant cursor goes on the dirt beside the player (feedback 2026-11-12, item 6)', () => {
+describe('the plot by the course, where the way back from the dig chunk lands', () => {
   const frames = [{ fwd: 1, side: 1 }, { fwd: -1, side: -1 }] as const
-  it('to one side, the other at the plot\'s edge, in the dirt, never on the player; none off the plot', () => {
-    for (const f of frames) {
-      const frame = { ...f, boxBase: { x: 800n, y: 800n, z: 800n } }
-      const u = PLOT_STAND.u
-      // In the dirt: the dirt's own height, one gibson below where the player
-      // stands (owner, 2026-11-13: "the cursor needs to be 1g lower so the
-      // seed is in the dirt").
-      const d = PLOT_AT.u
-      expect(d).toBe(u - 1)
-      expect(plantCell(frame, toWorld(frame, 14, 4, u))).toEqual(toWorld(frame, 14, 5, d))
-      // At the side edge (r 6), the other side.
-      expect(plantCell(frame, toWorld(frame, 14, 6, u))).toEqual(toWorld(frame, 14, 5, d))
-      // Standing a gibson up, still in the dirt.
-      const up = plantCell(frame, toWorld(frame, 13, 3, u + 1))!
-      expect(inPlot(frame, up)).toBe(true)
-      expect(up).toEqual(toWorld(frame, 13, 4, d))
-      expect(plantCell(frame, toWorld(frame, 30, 4, u))).toBe(null)
-    }
-  })
-
-  it('the plot is the dirt and the two cells above it; standing on it is still only those two', () => {
+  it('standing on it is one or two cells above the dirt, never in it, never off its 5 by 5', () => {
     for (const f of frames) {
       const frame = { ...f, boxBase: { x: 800n, y: 800n, z: 800n } }
       for (const [ff, r] of [[12, 2], [16, 6], [14, 4]] as const) {
-        expect(inPlot(frame, toWorld(frame, ff, r, PLOT_AT.u))).toBe(true)
-        expect(inPlot(frame, toWorld(frame, ff, r, PLOT_AT.u + 2))).toBe(true)
-        expect(inPlot(frame, toWorld(frame, ff, r, PLOT_AT.u - 1))).toBe(false)
-        expect(inPlot(frame, toWorld(frame, ff, r, PLOT_AT.u + 3))).toBe(false)
-        // Standing (the at-plot wait) is unchanged: one or two above the dirt, never in it.
         expect(onPlot(frame, toWorld(frame, ff, r, PLOT_AT.u))).toBe(false)
         expect(onPlot(frame, toWorld(frame, ff, r, PLOT_STAND.u))).toBe(true)
+        expect(onPlot(frame, toWorld(frame, ff, r, PLOT_STAND.u + 1))).toBe(true)
+        expect(onPlot(frame, toWorld(frame, ff, r, PLOT_STAND.u + 2))).toBe(false)
       }
-      expect(inPlot(frame, toWorld(frame, 11, 4, PLOT_AT.u))).toBe(false)
-      expect(inPlot(frame, toWorld(frame, 14, 7, PLOT_AT.u))).toBe(false)
+      expect(onPlot(frame, toWorld(frame, 11, 4, PLOT_STAND.u))).toBe(false)
+      expect(onPlot(frame, toWorld(frame, 14, 7, PLOT_STAND.u))).toBe(false)
     }
+  })
+})
+
+describe('the dig chunk (owner, 2026-12-01: "hopping out a chunk")', () => {
+  /** Spawns spread over space, near big boundaries too, in both planes. */
+  function spawns(): Array<{ at: { x: bigint; y: bigint; z: bigint }; plane: 0 | 1 }> {
+    const out: Array<{ at: { x: bigint; y: bigint; z: bigint }; plane: 0 | 1 }> = []
+    let seed = 12345n
+    const next = (): bigint => { seed = (seed * 6364136223846793005n + 1442695040888963407n) & ((1n << 64n) - 1n); return seed }
+    for (let i = 0; i < 300; i++) {
+      const v = (): bigint => {
+        const n = next() & ((1n << 84n) - 1n)
+        // A third of them a few gibsons either side of a big aligned boundary.
+        const p = i % 3 === 0 ? ((n >> 12n) << 12n) + (next() % 9n) - 4n : n
+        return p < 0n ? 5n : p
+      }
+      out.push({ at: { x: v(), y: v(), z: v() }, plane: (i % 2) as 0 | 1 })
+    }
+    return out
+  }
+
+  it('is always found, never holds the footprint, lies in the covering region, and the landing is in it', () => {
+    for (const { at, plane } of spawns()) {
+      const layout = tutorialLayout(at, plane)
+      const dig = digChunk(layout)
+      expect(dig, `spawn ${at.x},${at.y},${at.z}`).not.toBe(null)
+      const { base, stand } = dig!
+      for (const k of ['x', 'y', 'z'] as const) expect(base[k] % 32n).toBe(0n)
+      expect(holdsTutorial(layout.frame, base)).toBe(false)
+      expect(inRegion(base, layout.cover.base, layout.cover.height)).toBe(true)
+      expect(inRegion({ x: base.x + 31n, y: base.y + 31n, z: base.z + 31n }, layout.cover.base, layout.cover.height)).toBe(true)
+      expect(inDigChunk(dig!, stand)).toBe(true)
+      // DIG_INSET in from every face.
+      for (const k of ['x', 'y', 'z'] as const) {
+        expect(stand[k] - base[k] >= BigInt(DIG_INSET)).toBe(true)
+        expect(base[k] + 31n - stand[k] >= BigInt(DIG_INSET)).toBe(true)
+      }
+      // Pure: the same layout, the same chunk.
+      expect(digChunk(tutorialLayout(at, plane))).toEqual(dig)
+    }
+  })
+
+  it('the chunks the course, the box and the chests stand in all hold the footprint', () => {
+    const layout = tutorialLayout({ x: 1000n, y: 1000n, z: 1000n }, 0)
+    for (const [f, r, u] of [[0, 0, 0], [4, 4, 4], [COURSE_F, COURSE_R, 0], [50, 20, 10], [95, 39, 15]]) {
+      const p = toWorld(layout.frame, f, r, u)
+      expect(holdsTutorial(layout.frame, regionBase(p, CHUNK_HEIGHT)), `f ${f} r ${r} u ${u}`).toBe(true)
+    }
+  })
+
+  it('prefers a chunk level with the box', () => {
+    const layout = tutorialLayout({ x: 1000n, y: 1000n, z: 1000n }, 0)
+    const dig = digChunk(layout)!
+    expect(regionBase(toWorld(layout.frame, 4, 4, 4), CHUNK_HEIGHT).y).toBe(dig.base.y)
   })
 })

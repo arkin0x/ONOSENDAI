@@ -1,14 +1,17 @@
 /**
  * The deploy bar docked in the lower left (arkinox, 2026-10-12): at the top of
  * the screen it covered the model being placed. It docks where the route
- * overlay docks, from the same rules, and each row's green note moves to its
- * own line under the row's controls so the controls get the docked width.
+ * overlay docks, from the same rules. Its settings are cards, one in view
+ * (owner, 2026-11-30), and the small green unit notes are gone: a value held
+ * shows its size instead (DeployCards CardValue).
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
-import { DeployRow, deployBarClass } from '../DeployBar'
+import { describe, expect, it, vi } from 'vitest'
+import { deployBarClass, usePlaceKey } from '../DeployBar'
+import { mountHook, settle } from '../../test/hookRoot'
+import { CardValue } from '../deploy/DeployCards'
 
 const BAR = readFileSync(join(__dirname, '..', 'DeployBar.tsx'), 'utf8')
 const APP = readFileSync(join(__dirname, '..', '..', 'App.tsx'), 'utf8')
@@ -26,44 +29,33 @@ describe('deployBarClass', () => {
     expect(deployBarClass(true)).toBe('deploybar deploybar--pad')
     expect(deployBarClass(false)).toBe('deploybar')
   })
+
+  it('up over MAIN, docks over the hotbar and MAIN\'s controls step aside in their places (store/mainPlace.ts)', () => {
+    expect(deployBarClass(true, true)).toBe('deploybar deploybar--main')
+    expect(deployBarClass(false, true)).toBe('deploybar deploybar--main')
+    expect(CSS).toContain('.app:has(.deploybar--main) :is(.terrain-tools, .walkstick, .walkstick-home, .walkside, .touchpad--mode-walk) { visibility: hidden; pointer-events: none; }')
+  })
 })
 
-describe('DeployRow', () => {
-  it('puts the green note on its own line after the row, not inside it', () => {
-    const html = renderToStaticMarkup(
-      <DeployRow kind="step" label="STEP" hint="116 pm"><button>+</button></DeployRow>,
-    )
-    const row = html.indexOf('deploybar__row deploybar__row--step')
-    const rowEnd = html.indexOf('</div>', row)
-    const hint = html.indexOf('deploybar__hint')
-    expect(row).toBeGreaterThan(-1)
-    // The row closes before the note opens: the note is the row's next sibling.
-    expect(hint).toBeGreaterThan(rowEnd)
-    expect(html.slice(row, rowEnd)).toContain('STEP')
-    expect(html.slice(row, rowEnd)).toContain('<button>+</button>')
-    expect(html.slice(row, rowEnd)).not.toContain('116 pm')
-    expect(html.slice(hint)).toContain('116 pm')
+describe('the green unit notes (owner, 2026-11-30: "not really helpful for users, not even for me")', () => {
+  it('are gone from the bar: no note line, no unit words beside a value', () => {
+    expect(BAR).not.toContain('deploybar__hint')
+    expect(BAR).not.toContain('deploybar__radius')
+    expect(BAR).not.toContain('DeployRow')
   })
 
-  it('draws no note line when the row has none', () => {
-    const html = renderToStaticMarkup(<DeployRow kind="turn" label="TURN" hint={null}><button>RESET</button></DeployRow>)
-    expect(html).not.toContain('deploybar__hint')
+  it('the size is the value held: STEP, HEIGHT, SCALE and ROOM SIZE carry it as the value\'s tip', () => {
+    for (const tip of ['tip={formatCellSize(moveStep)}', "found within ${formatCellSize(height)}", 'one unit = ${formatCellSize(unit)}', 'a ${formatCellSize(doorHeight)} cube']) expect(BAR).toContain(tip)
   })
 
-  it('keeps the tooltip on the note', () => {
-    const html = renderToStaticMarkup(<DeployRow kind="height" label="HIDE AT HEIGHT" hint="found within 29.8 nm" hintTitle="Raised because">x</DeployRow>)
-    expect(html).toMatch(/deploybar__hint[^>]*title="Raised because"/)
+  it('a value with a tip says it on hover, and shows no words until held', () => {
+    const html = renderToStaticMarkup(<CardValue tip="116 pm">2<sup>0</sup></CardValue>)
+    expect(html).toContain('title="116 pm"')
+    expect(html.replace(/title="[^"]*"/, '')).not.toContain('116 pm')
   })
 })
 
 describe('the deploy bar source', () => {
-  it('has no note left inline in a row: every one goes through DeployRow', () => {
-    expect(BAR).not.toContain('<span className="deploybar__radius"')
-    for (const kind of ['step', 'height', 'link', 'unit', 'turn', 'snap', 'spin']) {
-      expect(BAR).toContain(`kind="${kind}"`)
-    }
-  })
-
   it('is told by App whether the pad is on screen, and the route overlay steps out of the corner while placing', () => {
     expect(APP).toMatch(/<DeployBar pad=\{showPad && !offerUp && !modalUp\} \/>/)
     expect(APP).toMatch(/showPad && !offerUp && !deploying && <RouteOverlay \/>/)
@@ -86,5 +78,49 @@ describe('the dock rules', () => {
     expect(base).toContain('right: calc(var(--controls-right) + var(--hud-shift-l) + var(--hud-shift-r))')
     expect(CSS).not.toMatch(/\.deploybar \{\s*left: 332px/)
     expect(CSS).not.toMatch(/\.deploybar \{\s*max-height: 30vh/)
+  })
+})
+
+describe('one placing flow from MAIN and from VIEW (owner, 2026-12-05: "as uniform and good-ux and intuitive as possible")', () => {
+  it('E presses the main button, with its E printed, whether the cards came up over MAIN or from PLACE HERE in VIEW', () => {
+    expect(BAR).toContain('const placeKey = overMain || fromHotbar')
+    expect(BAR).toContain("aria-keyshortcuts={placeKey ? 'E' : 'Control+Enter'}")
+    expect(BAR).toContain('{placeKey && !working && <Key desktop>E</Key>}')
+    // VIEW's own E (zoom) gives way only while a hotbar placement is up; over MAIN, MAIN's E already presses it.
+    expect(BAR).toContain('usePlaceKey(fromHotbar && !overMain, mainRef)')
+    expect(BAR).toMatch(/window\.addEventListener\('keydown', down, true\)/)
+  })
+
+  it('usePlaceKey: E clicks the main button, ahead of VIEW\'s zoom; not with a modifier, not while typing, not a repeat, and only while on', async () => {
+    const keys: Array<(e: unknown) => void> = []
+    vi.stubGlobal('window', { addEventListener: (t: string, f: (e: unknown) => void, cap?: boolean) => { if (t === 'keydown' && cap) keys.push(f) }, removeEventListener: (_t: string, f: (e: unknown) => void) => { const i = keys.indexOf(f); if (i >= 0) keys.splice(i, 1) } })
+    let clicks = 0
+    const button = { disabled: false, click: () => { clicks++ } } as unknown as HTMLButtonElement
+    const main = { current: button }
+    let stopped = 0
+    const press = (more: Record<string, unknown> = {}): void => { for (const f of [...keys]) f({ code: 'KeyE', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, repeat: false, target: null, preventDefault: () => {}, stopImmediatePropagation: () => { stopped++ }, ...more }) }
+    try {
+      const h = mountHook((on: boolean) => usePlaceKey(on, main), true as boolean)
+      await settle()
+      press()
+      expect(clicks).toBe(1)
+      expect(stopped).toBe(1)
+      press({ ctrlKey: true })
+      press({ repeat: true })
+      press({ target: { closest: () => ({}) } })
+      press({ code: 'KeyQ' })
+      expect(clicks).toBe(1)
+      ;(button as unknown as { disabled: boolean }).disabled = true
+      press()
+      expect(clicks).toBe(1)
+      ;(button as unknown as { disabled: boolean }).disabled = false
+      await h.render(false)
+      press()
+      expect(clicks).toBe(1)
+      expect(keys).toHaveLength(0)
+      await h.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

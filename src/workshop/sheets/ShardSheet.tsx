@@ -18,7 +18,7 @@ import { CONSTRAINS, CONSTRAIN_TIPS, authoredConstrainOf, withAuthoredConstrain 
 import { useCyberspace } from '../../store/useCyberspace'
 import { usePublished } from '../../store/usePublished'
 import { useWorkshop } from '../../store/useWorkshop'
-import { BounceChip, BounceRow, LineUpRow, OpacityRow } from '../shardRows'
+import { BounceChip, BounceRow, LineUpRow, PortalRow, OpacityRow } from '../shardRows'
 import { PointGlowRows } from '../glowRows'
 import { FullnessBar } from '../FullnessBar'
 import { placedApart } from '../../lib/shardFullness'
@@ -171,6 +171,9 @@ export function ShardBody(): JSX.Element | null {
           block's corner for a new shard, as an old one says otherwise
           (owner, 2026-11-30). */}
       <LineUpRow />
+      {/* A window that leads where its placement says (DECK-0003 §1.20):
+          frame it by placing it inside another shard. */}
+      <PortalRow />
     </>
   )
 }

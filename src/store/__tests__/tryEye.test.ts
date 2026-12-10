@@ -57,6 +57,7 @@ import { startTryWalk, tryEyeFor, useTryEye } from '../tryEye'
 import { walkCancel } from '../../hooks/useKeyboard'
 import { spectate, stopSpectating } from '../../lib/spectator'
 import { placeSpawn } from '../fixtures/placeSpawn'
+import { useNewcomer } from '../../newcomer/useNewcomer'
 
 const S = () => useCyberspace.getState()
 const W = () => useWorkshop.getState()
@@ -81,6 +82,9 @@ function holdEye(): string {
 }
 
 beforeEach(async () => {
+  // BUILD as a mode, with its old ways out, is the teaching list's (the newcomer view): past the tour, leaving BUILD
+  // lands in MAIN (store/hotbarPlace.ts).
+  useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
   stopSpectating()
   useShards.setState({ pending: null, placedLast: null, deployStatus: 'idle', deployError: null })
   useWalk.getState().exit()

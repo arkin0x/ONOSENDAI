@@ -1,16 +1,16 @@
 /**
- * ResourcesSection.tsx: RESOURCES in ITEMS, what you carry in TERRAIN (owner,
+ * ResourcesSection.tsx: MINING in ITEMS (once called RESOURCES), what you carry in TERRAIN (owner,
  * 2026-11-30: "Can we add a resources section to the items panel in the menu
  * that shows the blocks that you've mined in terrain mode? People are
  * confused that there's two different inventories, and I think they're
  * right").
  *
- * The same inventory TERRAIN's bag and hotbar draw (store/useTerrain.ts
+ * The same inventory the BAG and the hotbar draw (store/useTerrain.ts
  * `inventory`), read here and never changed: the Compiler, the Quarry
  * Charges, then every block kind you hold with its count, in the bag's order
- * (by DECK id) and with the bag's swatches (terrain/Swatch.tsx). Placing stays
- * in TERRAIN. A tap on a tile says what it is and where it is used, on one
- * line kept under the well, so nothing moves.
+ * (by DECK id) and with the bag's swatches (terrain/Swatch.tsx). A preview:
+ * a tap on a tile, or on the heading, opens the BAG on MINING, where they
+ * are equipped (unified BAG plan, PR 5: the lists live only in the bag).
  *
  * It follows the store, so a mine, a place, a compile or a synced record
  * (store/inventorySync.ts, once it lands: it writes the same `inventory`)
@@ -29,17 +29,19 @@
  */
 
 import { useEffect, useMemo, useState } from 'react'
-import { Hammer, Pickaxe } from 'lucide-react'
+import { Pickaxe } from 'lucide-react'
 import quarryIcon from '../assets/quarry-charge.png'
+import compilerHead from '../assets/compiler-head.png'
 import { blockName } from '../lib/terrain/blocks'
 import type { Inventory } from '../lib/terrain/terrainDb'
 import { Swatch } from '../terrain/Swatch'
 import { useCyberspace } from '../store/useCyberspace'
 import { NO_CHARGES, fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
+import { openBagOn } from '../terrain/openBag'
 import { Chamfer } from './ui/Chamfer'
 
-/** The section's title. */
-export const RESOURCES_LABEL = 'RESOURCES'
+/** The section's title: the bag's tab it opens (owner, 2026-12-05 evening: "RESOURCES should be renamed MINING"). */
+export const RESOURCES_LABEL = 'MINING'
 /** Nothing carried yet. */
 export const NO_RESOURCES = 'No blocks yet. Mine in TERRAIN.'
 /** Tiles across the well; blank slots fill out the last row. */
@@ -61,10 +63,10 @@ export interface Resource {
   out?: boolean
 }
 
-/** What a tap says of a block: its name, its count and where it is used. */
-export const blockNote = (name: string, n: number): string => `${name}: ${n}. Place in TERRAIN.`
-/** What a tap says of the Compiler. */
-export const COMPILER_NOTE = 'Compiler: hold SMASH in TERRAIN.'
+/** What a tile says of a block, for its title: its name, its count and where it is used. */
+export const blockNote = (name: string, n: number): string => `${name}: ${n}. Equip it in your BAG.`
+/** What a tile says of the Compiler. */
+export const COMPILER_NOTE = 'Compiler: hold SMASH in MAIN.'
 
 /** The tiles for an inventory, in TERRAIN's order: the Compiler, the Quarry Charges, then the blocks held by DECK id (the bag's). */
 export function resourcesOf(inv: Inventory): Resource[] {
@@ -72,7 +74,7 @@ export function resourcesOf(inv: Inventory): Resource[] {
   if (inv.compiler) out.push({ key: 'compiler', id: null, name: 'Compiler', count: null, note: COMPILER_NOTE })
   if (inv.charges !== undefined) {
     const n = inv.charges
-    out.push({ key: 'quarry', id: null, name: 'Quarry Charges', count: n, note: n > 0 ? `Quarry Charges: ${n}. Place in TERRAIN.` : NO_CHARGES, out: n === 0 })
+    out.push({ key: 'quarry', id: null, name: 'Quarry Charges', count: n, note: n > 0 ? `Quarry Charges: ${n}. Equip them in your BAG.` : NO_CHARGES, out: n === 0 })
   }
   const kinds = Object.entries(inv.counts).map(([id, n]) => [Number(id), n] as const).filter(([, n]) => n > 0).sort((a, b) => a[0] - b[0])
   for (const [id, n] of kinds) out.push({ key: `b${id}`, id, name: blockName(id), count: n, note: blockNote(blockName(id), n) })
@@ -98,23 +100,22 @@ export function useOwnTerrainInventory(): Inventory | null {
   return own ? inv : null
 }
 
-function ResourceTile({ r, on, onTap }: { r: Resource; on: boolean; onTap: (key: string) => void }): JSX.Element {
+function ResourceTile({ r }: { r: Resource }): JSX.Element {
   const label = r.count === null ? r.name : `${r.name}, ${r.count}`
   return (
     <button
       type="button"
-      className={`items-tile items-res__tile${on ? ' is-on' : ''}${r.out ? ' is-out' : ''}`}
+      className={`items-tile items-res__tile${r.out ? ' is-out' : ''}`}
       data-res={r.key}
-      onClick={() => onTap(r.key)}
-      aria-pressed={on}
-      aria-label={label}
-      title={label}
+      onClick={() => openBagOn('resources')}
+      aria-label={`${label}: open MINING in your bag`}
+      title={r.note}
     >
       <Chamfer size={40}>
         {r.id !== null
           ? <Swatch id={r.id} />
           : r.key === 'compiler'
-            ? <Hammer className="items-res__tool" size={18} strokeWidth={2} aria-hidden />
+            ? <img className="compiler-art" src={compilerHead} alt="" aria-hidden draggable={false} />
             : <img className="items-res__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />}
       </Chamfer>
       {r.count !== null && <span className="items-res__count" aria-hidden="true">{r.count}</span>}
@@ -125,19 +126,19 @@ function ResourceTile({ r, on, onTap }: { r: Resource; on: boolean; onTap: (key:
 export function ResourcesSection(): JSX.Element {
   const inv = useOwnTerrainInventory()
   const list = useMemo(() => (inv ? resourcesOf(inv) : []), [inv])
-  const [picked, setPicked] = useState<string | null>(null)
-  // The picked tile's line follows its count; it goes when the tile does (all of a block placed).
   const blanks = Math.max(RESOURCE_COLUMNS, Math.ceil(list.length / RESOURCE_COLUMNS) * RESOURCE_COLUMNS) - list.length
   // Nothing at all: the line over the blank slots, as the grids above say theirs. Tools but no blocks (a Compiler made or
   // granted): the same line in the slot under the well, so it never covers a tile.
   const empty = inv !== null && list.length === 0
   const noBlocks = inv !== null && !list.some((r) => r.id !== null)
-  const note = list.find((r) => r.key === picked)?.note ?? (noBlocks && !empty ? NO_RESOURCES : '')
+  const note = noBlocks && !empty ? NO_RESOURCES : ''
   return (
     <div className="items-res" data-section="resources">
-      <h3 className="items-res__head"><Pickaxe size={12} strokeWidth={2.5} aria-hidden />{RESOURCES_LABEL}</h3>
-      <div className={`items-grid items-res__grid${empty ? ' is-empty' : ''}`} role="group" aria-label="What you carry in TERRAIN">
-        {list.map((r) => <ResourceTile key={r.key} r={r} on={r.key === picked} onTap={(k) => setPicked((p) => (p === k ? null : k))} />)}
+      <h3 className="items-res__head">
+        <button type="button" className="items-res__open" onClick={() => openBagOn('resources')} title="Open MINING in your bag"><Pickaxe size={12} strokeWidth={2.5} aria-hidden />{RESOURCES_LABEL}</button>
+      </h3>
+      <div className={`items-grid items-res__grid${empty ? ' is-empty' : ''}`} role="group" aria-label="What you carry">
+        {list.map((r) => <ResourceTile key={r.key} r={r} />)}
         {Array.from({ length: blanks }, (_, i) => (
           <span key={`blank-${i}`} className="items-tile items-tile--blank" aria-hidden="true">
             <Chamfer size={40}><span className="items-tile__scan" /></Chamfer>

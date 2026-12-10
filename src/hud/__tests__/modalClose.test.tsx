@@ -75,13 +75,14 @@ const read = (rel: string): string => readFileSync(new URL(rel, src), 'utf8')
 const cls = (h: Host): string => String(h.props.className ?? '')
 const closes = (hosts: Host[]): Host[] => hosts.filter((h) => h.type === 'button' && cls(h).split(' ').includes('modal-close'))
 
-/** Every modal and sheet this change gave the shared ✕, by its source under src/. */
+/** Every modal and sheet this change gave the shared ✕, by its source under src/. (ITEMS' and BLUEPRINTS' own windows
+ * went into the BAG, terrain/TerrainView.tsx, whose ✕ it is: unified BAG plan, PR 5.) */
 const TOUCHED = [
   'hud/blueprint/BlueprintTool.tsx',
-  'hud/blueprint/BlueprintsModal.tsx',
   'hud/blueprint/ExamineSheet.tsx',
   'terrain/PrizePanel.tsx',
   'terrain/SurveyCard.tsx',
+  'terrain/SavedChunks.tsx',
   'terrain/TerrainView.tsx',
   'terrain/CrewPanel.tsx',
   'hud/ActionModal.tsx',
@@ -92,12 +93,12 @@ const TOUCHED = [
   'hud/DemoCoach.tsx',
   'hud/DiscoveredPanel.tsx',
   'hud/HosakaOffer.tsx',
-  'hud/InventoryPanel.tsx',
   'hud/InvoiceModal.tsx',
   'hud/ItemFeedPicker.tsx',
   'hud/KeyItemInfo.tsx',
   'hud/LoginModal.tsx',
   'hud/LookPicker.tsx',
+  'hud/deploy/portalCards.tsx',
   'hud/LootDetail.tsx',
   'hud/MuteListModal.tsx',
   'hud/NearbyLootModal.tsx',
@@ -110,6 +111,7 @@ const TOUCHED = [
   'hud/ShardFolders.tsx',
   'hud/StashModals.tsx',
   'hud/TutorialCoach.tsx',
+  'hud/WhatChangedCard.tsx',
   'workshop/PaletteModal.tsx',
   'workshop/ZipImport.tsx',
   'workshop/shell/Sheet.tsx',

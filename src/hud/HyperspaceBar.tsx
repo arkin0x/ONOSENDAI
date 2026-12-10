@@ -16,6 +16,16 @@ import { exitHyperspaceView, useHyperspace } from '../store/useHyperspace'
 import { rideFraction } from '../lib/hyperspace/ridePool'
 import { abortRide, useRideRun } from './HyperspacePanel'
 import { useEscape } from '../hooks/useEscape'
+import { viewOrMain } from '../store/viewToggle'
+
+/**
+ * RETURN from the ride's look: the look ends, and past the tour you land in MAIN, or in VIEW with HOP HERE ready when
+ * the cursor was left off you (a goal's last mile lined up on landing: store/useGoal.ts; viewToggle viewOrMain).
+ */
+function returnFromRide(): void {
+  exitHyperspaceView()
+  viewOrMain()
+}
 
 /** A HOSAKA ride is being computed or paid for: the bar shows it, and owns the slot. */
 function useHosakaRiding(): boolean {
@@ -46,7 +56,7 @@ export function HyperspaceViewBar(): JSX.Element | null {
   // Viewing a stop, EARTH or your station: Escape is RETURN, a chip on the
   // Escape stack (arkinox, 2026-10-01). Boarding and riding are chain states,
   // not views, and Escape never touched them; it still does not.
-  useEscape('chip', viewOwned, exitHyperspaceView)
+  useEscape('chip', viewOwned, returnFromRide)
   if (riding || transit !== null || progress !== null || !viewOwned) return null
   return (
     <div className="hyperbar" role="status">
@@ -55,7 +65,7 @@ export function HyperspaceViewBar(): JSX.Element | null {
         <span className="hyperbar__label">VIEWING</span>
         <span className="hyperbar__meta">{focusLabel ?? 'HYPERSPACE'}</span>
       </span>
-      <button className="hyperbar__end" onClick={() => exitHyperspaceView()}>RETURN</button>
+      <button className="hyperbar__end" onClick={returnFromRide}>RETURN</button>
     </div>
   )
 }

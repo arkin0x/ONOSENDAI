@@ -18,44 +18,44 @@
  *   - 'at-target': the player stands on the hop target over the course's
  *     start square (where they stand, as their chain's head says);
  *   - 'gravity': WALK with GRAVITY on;
- *   - 'see-finish' and 'take-finish': the finish chest found (the scan does
- *     it as they land on the deck), and something from it taken;
+ *   - 'see-finish': landed on the finish deck; 'take-finish': something
+ *     from the finish chest taken (the scan finds the chest as they land,
+ *     and the card waits with a spinner until it is drawn: finishChestWaiting);
  *   - 'workshop': the workshop opened and closed again;
- *   - 'at-plot' and 'plant': at the dirt plot, and the tutorial tree, a seed
- *     of their own, hidden in the tutorial's region.
+ *   - 'at-chunk' and 'at-plot': in the dig chunk (tutorial/layout.ts
+ *     digChunk), where the blocks steps survey, mine and place
+ *     (tutorial/terrainRoute.ts), and back on the plot by the course.
  * Nothing here opens or takes anything (owner, 2026-10-26).
  */
 
 import { create } from 'zustand'
-import type { Plane } from 'cyberspace-core'
+import { coordToXyz, hexToCoord, type Plane } from 'cyberspace-core'
 import { onTutorialLifecycle, registerTutorialEffect, registerTutorialWatcher, useTutorial } from '../store/useTutorial'
 import { MAX_COMPUTE_HEIGHT, samePosition, useCyberspace } from '../store/useCyberspace'
-import { spawnPlace } from '../store/useDemo'
-import { copyLinedUp, positionOf, useShards } from '../store/useShards'
+import { spawnPlace, useDemo } from '../store/useDemo'
+import { useTv } from '../store/useTv'
+import { useShards } from '../store/useShards'
+import { useBuilder } from '../store/useBuilder'
 import { useOpenedChests, openedKey } from '../store/useOpenedChests'
 import { useInventory } from '../store/useInventory'
 import { useWalk } from '../store/useWalk'
 import { useWorkshop } from '../store/useWorkshop'
-import { BUILD_FOCUS_LABEL, useBuilder } from '../store/useBuilder'
-import { seedItemOf } from '../lib/seeds/seedItem'
-import { dnaResolver } from '../lib/seeds/seedSources'
-import { TUTORIAL_DNA, TUTORIAL_DNA_EVENT, tutorialDnaId, tutorialSeedDraft } from './dna'
-import { SEED_HIDE_MAX, dnaMatches, seedHideFor } from '../lib/seeds/plant'
-import { bloomReachAt } from '../lib/seeds/bloomReach'
-import { positionHex, type NostrEvent } from '../lib/events'
-import { buildPlane, buildStepOf } from '../lib/buildCursor'
-import { viewHyperspace } from '../store/useHyperspace'
+import { TUTORIAL_DNA_EVENT } from './dna'
+import type { NostrEvent } from '../lib/events'
+import { exitHyperspaceView, useHyperspace, viewHyperspace } from '../store/useHyperspace'
 import { EARTH_SCALE_EXP, earthFrameDistance } from '../lib/hyperspace/interest'
-import { FOV } from '../scene/camera'
-import { FINISH_CHEST, PLOT_STAND, atStart, courseToFrame, inPlot, onDeck, onPlot, onTarget, plantCell, targetAt } from './course'
+import { sceneFov, useSceneSize } from '../store/portraitFov'
+import { currentPadMode } from '../store/padMode'
+import { pressView } from '../store/viewToggle'
+import { FINISH_CHEST, PLOT_STAND, atStart, courseToFrame, onDeck, onPlot, onTarget, targetAt } from './course'
 import { regionKeyOffThread } from '../lib/regionKeyOffThread'
-import { deployPoint, type Position } from '../lib/space'
+import type { Position } from '../lib/space'
 import { setGuideBags } from './guideBags'
 import { readProgress, type TutorialAnchor } from './gate'
 import { COMMIT, OWNER_PUBKEY } from './script'
-import { arrivalCell, chestCell, inRegion, toWorld, type TutorialLayout } from './layout'
+import { arrivalCell, chestCell, digChunk, inDigChunk, inRegion, toWorld, type TutorialLayout } from './layout'
 import type { Stage } from './stage'
-import { HOP_FRAME_MS, setTutorialFrame, setTutorialShot, setTutorialSpin, setTutorialZoom, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
+import { HOP_FRAME_MS, setTutorialFrame, setTutorialRestore, setTutorialShot, setTutorialSpin, setTutorialZoom, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
 import { afterHop, holdGlide } from '../lib/hopStage'
 import { setMenuOpen } from '../hooks/useMenuOpen'
 import { usePanelLayout } from '../store/usePanelLayout'
@@ -253,7 +253,7 @@ export function heldTutorialDna(): NostrEvent | null {
   return it && !it.cleared && it.type === 'dna' ? it.event : null
 }
 
-/** Taken: the moon blossom's DNA, the thing the plant step plants, is in ITEMS (item 8). */
+/** Taken: the moon blossom's DNA from the welcome chest is in ITEMS (item 8; TAKE ALL takes it with the rest). */
 registerTutorialWatcher('take', (onDone) => watchUntil(
   () => heldTutorialDna() !== null,
   onDone,
@@ -268,6 +268,12 @@ onTutorialLifecycle({
   stop: (how) => {
     setTutorialSpin(false)
     setTutorialZoom(null)
+    // Skipped, paused or finished on the box card: the camera goes back out to where it was before that card's zoom
+    // (review of #1226), so play after the tutorial does not start close in. Not when the /demo tour or Cyberspace TV
+    // paused it: their own camera has the screen, and an ease back would run over it.
+    const camTaken = useDemo.getState().active || useTv.getState().on
+    setTutorialRestore(camTaken ? null : boxRestore)
+    boxRestore = null
     setTutorialFrame(null)
     setTutorialShot(null)
     if (how !== 'finished') unstage()
@@ -288,11 +294,95 @@ onTutorialLifecycle({
  */
 registerTutorialEffect('aim-box', () => {
   setTutorialSpin(true)
-  const off = aimOnce((layout) => { const a = arrivalCell(layout, useCyberspace.getState().position); return toWorld(layout.frame, a.f, a.r, a.u) })()
+  const arrival = (layout: TutorialLayout): Position => { const a = arrivalCell(layout, useCyberspace.getState().position); return toWorld(layout.frame, a.f, a.r, a.u) }
+  const off = aimOnce(arrival)()
+  // In close enough that the box and the chest fill the screen below the card (owner item #53, 2026-12-10: "the first
+  // step of the tutorial is too zoomed out"): asked as the stage comes in, and again once the first move is lined up
+  // (the orbit turns about the cursor, so the box is then nearer the middle). Eased, as the course's zoom is; the
+  // player's own zoom (2^0) is untouched.
+  let asked: number | null = null
+  const frameBox = (): boolean => {
+    const layout = useTutorialStage.getState().layout
+    if (!layout) return false
+    const cs = useCyberspace.getState()
+    const d = boxFrameDistance(sceneFov(), screenAspect(), COACH_COVER, boxReach(layout, cs.cursor, cs.position))
+    if (asked === null || Math.abs(d - asked) >= 0.5) { asked = d; setTutorialZoom(d) }
+    return samePosition(cs.cursor, arrival(layout))
+  }
+  const offs: Array<() => void> = []
+  const stopFraming = (): void => { for (const o of offs.splice(0)) o() }
+  const check = (): void => { if (frameBox()) stopFraming() }
+  /** The zoom this card asked, if the rig has not eased to it yet: gone. */
+  const dropZoom = (): void => { const cam = useTutorialCam.getState(); if (asked !== null && cam.zoom === asked && cam.from === null) setTutorialZoom(null) }
+  // A cursor move asks again only as the aim lines the first move up: the player's own moves (a player who wandered
+  // off is never aimed) leave the camera alone.
+  const onAim = (): void => { const layout = useTutorialStage.getState().layout; if (layout && samePosition(useCyberspace.getState().cursor, arrival(layout))) check() }
+  offs.push(useTutorialStage.subscribe(check), useCyberspace.subscribe((st, prev) => { if (st.cursor !== prev.cursor) onAim() }))
+  check()
+  // Where the camera stood as the rig took up this card's first zoom: where a skip or a pause puts it back.
+  let before: number | null = null
+  // A phone turned while the card is up: the framing fitted again to the new shape (review of #1226).
+  let live = true
+  const offSize = useSceneSize.subscribe(() => { queueMicrotask(() => { if (live) frameBox() }) })
+  const offCam = useTutorialCam.subscribe((cam, prev) => {
+    if (before === null && asked !== null && cam.zoom === asked && cam.zoomFrom !== null) before = cam.zoomFrom
+    // COMMIT: the first hop's frame takes the camera from here (showFirstHop), and the box's zoom never comes back
+    // after it, nor is the old distance put back once the player has moved.
+    if (cam.frame !== null && prev.frame === null) { stopFraming(); offSize(); live = false; before = null; dropZoom() }
+  })
   // COMMIT frames the hop; the landing eases in over the shoulder toward the chest where the stage put it.
   const offHop = showFirstHop((layout) => { const c = chestCell(layout); return toWorld(layout.frame, c.f, c.r, c.u) })
-  return () => { setTutorialSpin(false); if (off) off(); offHop() }
+  return () => {
+    setTutorialSpin(false)
+    stopFraming()
+    offSize()
+    live = false
+    offCam()
+    // An ease still under way goes with the card; one that arrived is the player's camera now.
+    dropZoom()
+    // Handed to the lifecycle's stop, which runs straight after when the card goes with the tutorial (a skip, a pause,
+    // a finish); on to another card, nothing takes it.
+    boxRestore = before
+    queueMicrotask(() => { boxRestore = null })
+    if (off) off()
+    offHop()
+  }
 })
+
+/** The distance the box card found the camera at, for the stop that follows its cleanup (aim-box, onTutorialLifecycle). */
+let boxRestore: number | null = null
+
+/**
+ * How far the box step's framing must reach from the cursor, the orbit's
+ * centre, in cells: to the green box's farthest corner (8 gibsons on a side)
+ * and to the player. The chest is inside the box. About 10 once the first
+ * move is lined up (the cursor just inside the box's near side), about 15
+ * before (the cursor on the player beside the box).
+ */
+export function boxReach(layout: Pick<TutorialLayout, 'frame'>, cursor: Position, avatar: Position): number {
+  // A gibson's outer edge, `pad` past its centre on each axis, away from the cursor.
+  const far = (p: Position, pad: number): number => Math.hypot(...[p.x - cursor.x, p.y - cursor.y, p.z - cursor.z].map((d) => Number(d) + (d < 0n ? -pad : pad)))
+  let reach = far(avatar, 0)
+  for (const f of [0, 7]) for (const r of [0, 7]) for (const u of [0, 7]) reach = Math.max(reach, far(toWorld(layout.frame, f, r, u), 0.5))
+  return reach
+}
+
+/**
+ * How far out the camera stands on the box step, in cells (owner item #53):
+ * `reach` (boxReach) fits the narrower half of what the card leaves
+ * (earthFrameDistance's rule), never farther than the scene's usual 26. On a
+ * phone held upright the wide portrait angle made those 26 cells show the box
+ * as a speck; a wide screen keeps them.
+ */
+export function boxFrameDistance(fovDeg: number, aspect: number, cover: number, reach: number): number {
+  const tall = Math.tan((fovDeg * Math.PI) / 360)
+  const free = Math.max(0.1, 1 - 2 * Math.min(0.45, Math.max(0, cover)))
+  const half = Math.atan(Math.min(tall * free, tall * (aspect > 0 ? aspect : 1)))
+  return Math.min(BOX_START, reach / Math.sin(half))
+}
+
+/** The scene's own starting distance (scene/Scene.tsx START_DISTANCE): the box step never stands farther out than it did. */
+const BOX_START = 26
 
 /**
  * The first hop, shown so a newcomer sees it (owner, 2026-11-12: "when they
@@ -442,8 +532,13 @@ registerTutorialWatcher('gravity', (onDone) => watchUntil(
 ))
 
 /**
- * The finish (T7): standing on the deck, and the finish chest found. Both:
- * a boosted bounce can fly through the deck's region and come down past it,
+ * The finish (T7): standing on the deck. Not the finish chest found as well,
+ * as it was until 2026-12-03: on the owner's old iPad finding the chest (the
+ * deck region's key, the bag opened) and drawing it took long enough that the
+ * player stood on the deck under "Run it" with no chest. "You made it!" now
+ * comes up as they land, with a spinner in place of its words until the chest
+ * is found and drawn (finishChestWaiting). Found alone was never enough: a
+ * boosted bounce can fly through the deck's region and come down past it,
  * which reveals the chest to a player who did not finish.
  *
  * Standing, too: the walk has landed, stopped, and has nothing left to
@@ -457,11 +552,34 @@ registerTutorialWatcher('gravity', (onDone) => watchUntil(
  */
 registerTutorialWatcher('see-finish', (onDone) => watchUntil(() => {
   const { stage, layout } = useTutorialStage.getState()
-  const cs = useCyberspace.getState()
   const walk = useWalk.getState()
   const landed = !walk.falling && walk.behind === 0 && walk.running === null && walk.open === null
-  return !!stage && !!layout && landed && !!useShards.getState().discovered[stage.ids.finishChest] && cs.events.length > 0 && cs.headPlane === layout.plane && onDeck(layout.frame, cs.position)
-}, onDone, [onStage, (l) => useShards.subscribe((s, prev) => { if (s.discovered !== prev.discovered) l() }), (l) => useCyberspace.subscribe((s, prev) => { if (s.position !== prev.position || s.headPlane !== prev.headPlane) l() }), (l) => useWalk.subscribe((s, prev) => { if (s.falling !== prev.falling || s.behind !== prev.behind || s.running !== prev.running || s.open !== prev.open) l() })]))
+  return !!stage && landed && headOnDeck(useCyberspace.getState(), layout)
+}, onDone, [onStage, (l) => useCyberspace.subscribe((s, prev) => { if (s.position !== prev.position || s.headPlane !== prev.headPlane) l() }), (l) => useWalk.subscribe((s, prev) => { if (s.falling !== prev.falling || s.behind !== prev.behind || s.running !== prev.running || s.open !== prev.open) l() })]))
+
+/** Whether the player's head stands on the finish deck, in the layout's plane: pure, so a store selector can use it. */
+export function headOnDeck(cs: { events: readonly unknown[]; headPlane: Plane; position: Position }, layout: TutorialLayout | null): boolean {
+  return !!layout && cs.events.length > 0 && cs.headPlane === layout.plane && onDeck(layout.frame, cs.position)
+}
+
+/**
+ * How long the finish card waits for its chest before it shows its words
+ * anyway, ms: a chest that never comes (a scan that failed) must never leave
+ * the player with a spinner and nothing to read.
+ */
+export const FINISH_WAIT_MAX_MS = 20_000
+
+/**
+ * Whether the finish card ("You made it!") shows a spinner in place of its
+ * words: its step up and not yet done, the player on the deck, the finish
+ * chest not yet both found (the scan opened the deck region's bag) and drawn
+ * (scene/ChestLooks draws it as its look: store/useOpenCeremony lookDrawn),
+ * and not yet FINISH_WAIT_MAX_MS since the step came up. Off the deck (a run
+ * resumed somewhere else) the words show at once: nothing would come.
+ */
+export function finishChestWaiting(s: { step: string | undefined; done: boolean; staged: boolean; onDeck: boolean; found: boolean; drawn: boolean; waitedMs: number }): boolean {
+  return s.step === 'finish' && !s.done && s.staged && s.onDeck && !(s.found && s.drawn) && s.waitedMs < FINISH_WAIT_MAX_MS
+}
 
 registerTutorialWatcher('take-finish', (onDone) => watchUntil(() => {
   const ids = useTutorialStage.getState().stage?.ids.finishContents ?? []
@@ -601,13 +719,31 @@ registerTutorialWatcher('agent-copy', (onDone) => {
 /** NEXT on the inventory step closes the menu again, as the hamburger does (feedback 2026-11-12, item 15). */
 registerTutorialEffect('close-menu', () => { setMenuOpen(false) })
 
-/** The friend step adds the owner as a TARGET and opens the menu (feedback item 11a). */
+/**
+ * The friend step adds the owner as a TARGET and opens the menu with TARGETS first in it (usePanelLayout front, never
+ * written to the saved order), so SPECTATE on his row is in view (feedback item 11a; owner, 2026-12-08: the panel sat
+ * far down the menu). Once his moves are being watched the menu shuts, so they can be seen. Taken away as the step goes;
+ * the choices stand the player back in MAIN, which ends the watching (tutorial/mainView.ts standInMain).
+ */
 registerTutorialEffect('add-friend', () => {
   setMenuOpen(true)
+  usePanelLayout.getState().setFront('targets')
   try { useCyberspace.getState().addTarget(OWNER_PUBKEY, 'arkinox') } catch (err) { console.warn('[tutorial] add friend failed:', err) }
+  const off = useCyberspace.subscribe((s, prev) => { if (s.spectate?.pubkey === OWNER_PUBKEY && prev.spectate?.pubkey !== OWNER_PUBKEY) setMenuOpen(false) })
+  return () => {
+    off()
+    if (usePanelLayout.getState().front === 'targets') usePanelLayout.getState().setFront(null)
+  }
 })
 
-/** The build step opens the menu, ITEMS in it to place a shard from (feedback item 11b); the order is the player's. */
+/** SPECTATE on the owner's row pressed since the step came up: his moves are being watched. */
+registerTutorialWatcher('spectate-friend', (onDone) => {
+  let fired = false
+  const check = (): void => { if (!fired && useCyberspace.getState().spectate?.pubkey === OWNER_PUBKEY) { fired = true; onDone() } }
+  const off = useCyberspace.subscribe((s, prev) => { if (s.spectate !== prev.spectate) check() })
+  check()
+  return off
+})
 
 /**
  * The workshop opened, and closed again: the player has been in it (the next
@@ -711,6 +847,18 @@ registerTutorialEffect('workshop-step', () => {
 })
 
 /**
+ * Out of MAIN before a card opens a look, as the pad's VIEW leaves it
+ * (store/viewToggle.ts openViewAt), so VIEW again comes back to MAIN. The
+ * choices card stands the player in MAIN, which walks at 2^0; a look opened
+ * on top of it ended the walk, and MAIN closing then gave back the zoom from
+ * before it, 2^0, over the look's own: TRAVEL TO EARTH opened at Earth's
+ * core, the planet out of sight (owner item #53, 2026-12-10).
+ */
+function outOfMain(): void {
+  if (currentPadMode() === 'terrain') pressView()
+}
+
+/**
  * Earth through the free view, as the view menu's EARTH shows it, but in the
  * player's own plane: EARTH lines up dataspace for the next move (it is a
  * dataspace place), and a newcomer in ideaspace would come back from the
@@ -719,10 +867,146 @@ registerTutorialEffect('workshop-step', () => {
  * Looking costs nothing; only a ride does (T9).
  */
 registerTutorialEffect('view-earth', () => {
+  outOfMain()
   viewHyperspace({ x: 1n << 84n, y: 1n << 84n, z: 1n << 84n }, 0, 'EARTH', EARTH_SCALE_EXP, null)
   // Out far enough for the whole planet, on a phone held upright too: the
   // orbit was left where the course or the workshop had it (owner, 2026-11-13).
-  setTutorialZoom(earthFrameDistance(FOV, screenAspect(), COACH_COVER))
+  // The camera's angle now: a portrait field of view chosen in Settings changes it (store/portraitFov.ts).
+  setTutorialZoom(earthFrameDistance(sceneFov(), screenAspect(), COACH_COVER))
+})
+
+/**
+ * The Cyber City (owner, 2026-12-10: "the cyber city is an incredible sight
+ * to behold. make sure its in the tutorial"): 497 shards XOR placed at the
+ * port of block 500,000, the middle of hyperspace. A port is its block's
+ * merkle root read as a coordinate, so the city's place is fixed and needs no
+ * stops synced. Looked at through the free view, as Earth is: nothing moves
+ * and nothing is spent, and the choices card after it brings the player home
+ * (its MAIN home leaves the view).
+ */
+export const CITY_HEIGHT = 500_000
+/** Block 500,000's merkle root: its port, in ideaspace (the root's plane bit, its last, is 1). */
+export const CITY_COORD = '31951c69428a95a46b517ffb0de12fec1bd0b2392aec07b64573e03ded31621f'
+/** The view's zoom: one cell is 8 gibsons, so the city's 176 gibsons are 22 cells across. */
+export const CITY_SCALE_EXP = 3
+/** Where the camera stands from the city (cyberspace axes): out along the avenue that runs into the plaza, raised as the rig raises a side (about 29 degrees). */
+export const CITY_FROM = { x: 0, y: 0, z: -1 } as const
+/**
+ * How much room the framing gives the city, in cells each way from the
+ * screen's middle: across (its 176 gibsons seen corner to corner from 29
+ * degrees up) and up (the towers, under the tutorial's card). Tuned on
+ * screenshots at 390 by 844 and 1440 by 900.
+ */
+const CITY_HALF_ACROSS = 18
+const CITY_HALF_UP = 20
+
+/**
+ * How far out the camera stands, in cells, so the whole city is in view: on
+ * a wide screen its height decides, on a phone held upright (a wide angle
+ * across, CITY_HALF_ACROSS) its width does.
+ */
+export function cityFrameDistance(fovDeg: number, aspect: number): number {
+  const up = Math.tan((fovDeg * Math.PI) / 360)
+  const across = up * (aspect > 0 ? aspect : 1)
+  return Math.max(CITY_HALF_ACROSS / across, CITY_HALF_UP / up)
+}
+
+/**
+ * How far above the port the view looks, in gibsons: about the middle of the
+ * towers (they stand up to 96 above the street), so the skyline sits in the
+ * middle of the screen rather than above it. Inside the city's height-11
+ * region, so the scan there opens the city's bag as one at the port does.
+ */
+export const CITY_LOOK_UP = 32n
+
+/** The port of block 500,000, where a ride there lands (the arrival dais). */
+export function cityPort(): { position: Position; plane: Plane } {
+  const { x, y, z, plane } = coordToXyz(hexToCoord(CITY_COORD))
+  return { position: { x, y, z }, plane }
+}
+
+/** Where the city's view looks: CITY_LOOK_UP above the port. */
+export function cityPlace(): { position: Position; plane: Plane } {
+  const { position, plane } = cityPort()
+  return { position: { ...position, y: position.y + CITY_LOOK_UP }, plane }
+}
+
+/** The city's view is up: the hyperspace view this card opened, on block 500,000. */
+export function cityViewUp(): boolean {
+  const hs = useHyperspace.getState()
+  return hs.viewOwned && hs.viewedStop === CITY_HEIGHT
+}
+
+/** The label the city's view carries, which a BUILD started from it keeps. */
+export const CITY_LABEL = `BLOCK ${CITY_HEIGHT} · PORT`
+
+/**
+ * The card's look, and its undo. A free view carries the cursor, and BUILD
+ * and every placement aim where the view looks (lib/buildCursor.ts,
+ * useBuilder enter), so while this card is up nothing is ever built or
+ * placed from the city (reviews of #1218: a newcomer's shard would land in
+ * XOR's city). Not by where the cursor is, which NUDGE moves, but by what
+ * happens: whenever BUILD turns on (B, or a placement lined up from ITEMS)
+ * or a placement is lined up, the build cursor is sent home to the player
+ * (useBuilder toAvatar), wherever it was. BUILD is not refused: a placement
+ * lined up keeps BUILD on and cannot be stood down without cancelling it, so
+ * sending the cursor home is the one way that loses nothing. With BUILD on
+ * or a placement lined up as the card comes up, the view waits until both
+ * are done; the view comes back after one that took it away. Whatever takes
+ * the card away (NEXT, BACK, the ✕, a pause) ends the view it opened, and a
+ * BUILD look still on the city.
+ */
+registerTutorialEffect('view-city', () => {
+  // This card's view is up as it opened it: the effect's own word, not a position or an ownership BUILD clears.
+  let shown = false
+  // Held off for BUILD or a placement: shown again once neither is on. A view the player left by hand (RETURN) is not put back.
+  let held = false
+  const busy = (): boolean => useShards.getState().pending !== null || useBuilder.getState().active
+  const onCity = (): boolean => useCyberspace.getState().focus?.label === CITY_LABEL
+  const show = (): void => {
+    if (busy()) { held = true; return }
+    held = false
+    const { position, plane } = cityPlace()
+    viewHyperspace(position, plane, CITY_LABEL, CITY_SCALE_EXP, CITY_HEIGHT)
+    // The camera's angle now: a portrait field of view chosen in Settings changes it (store/portraitFov.ts).
+    setTutorialZoom(cityFrameDistance(sceneFov(), screenAspect()), { ...CITY_FROM })
+    shown = true
+  }
+  /** The city's look ended, BUILD's with it: BUILD stays on (a placement may be lined up), its cursor at the player. */
+  const endLook = (): void => {
+    if (useBuilder.getState().active) useBuilder.getState().toAvatar()
+    else if (cityViewUp()) exitHyperspaceView()
+    else if (onCity()) useCyberspace.getState().clearFocus()
+    if (shown) setTutorialZoom(null)
+  }
+  /** BUILD turned on, or a placement was lined up, while the card is up: home, wherever the cursor was. */
+  const sendHome = (): void => {
+    if (shown) held = true
+    endLook()
+    shown = false
+  }
+  let live = true
+  // After the change that ended BUILD or the placement has run its course (BUILD's exit brings its own look home
+  // after it turns off), never inside it; and only while the card is still up.
+  const again = (): void => { queueMicrotask(() => { if (live && held && !busy() && !cityViewUp()) show() }) }
+  const offShards = useShards.subscribe((st, prev) => {
+    if (st.pending === prev.pending) return
+    if (st.pending !== null) sendHome()
+    else again()
+  })
+  const offBuilder = useBuilder.subscribe((st, prev) => {
+    if (st.active === prev.active) return
+    if (st.active) sendHome()
+    else again()
+  })
+  show()
+  return () => {
+    live = false
+    offShards()
+    offBuilder()
+    if (shown || cityViewUp() || onCity()) endLook()
+    shown = false
+  }
 })
 
 /** About how much of the screen's height the coach's card covers at its top (a fifth on a desktop, a quarter on a phone). */
@@ -734,218 +1018,19 @@ function screenAspect(): number {
   return window.innerWidth / window.innerHeight
 }
 
-/** At the dirt plot (A5): standing on it, as the chain's head says. */
+/** At the dirt plot by the course: standing on it, as the chain's head says. */
 registerTutorialWatcher('at-plot', (onDone) => watchArrival((at, layout) => onPlot(layout.frame, at), onDone))
 
-/**
- * The tutorial tree planted (A5): a seed of the player's own in the
- * tutorial's region, growing the tutorial DNA (the owner's published event,
- * TUTORIAL_DNA_ID, or a copy of its text the player's SEED signed), and out
- * (published) unless they are LOCAL. Planting is theirs: PLANT THE SEED lines
- * it up in BUILD, and HIDE runs the deploy that mines its work (the Seeds
- * client, store/useShards), whose row appears only once the seed is mined and
- * its bag written. A state, not "since the step came up": a reload after
- * planting finds it planted.
- *
- * Where it was hidden counts anywhere inside the tutorial's covering region
- * (layout.cover, the aligned cube that holds the spawn, the box, the dirt and
- * the course), in the layout's plane. It used to count only on the plot's
- * standing cells (onPlot: the 5 by 5 cells one or two above the dirt), so a
- * player who moved the build cursor before HIDE was stuck on this step for
- * good (owner, 2026-11-13: "the tutorial window still says plant the seed, so
- * im stuck / oh im stuck because i moved the build cursor"; he had moved it
- * down into the dirt, where it belonged). What it is still has to be the
- * tutorial tree: any other seed, wherever it is, never counts.
- */
-export function tutorialTreePlanted(onUnknown?: () => void, ownerId: string | null = tutorialDnaId()): boolean {
-  const layout = useTutorialStage.getState().layout
-  if (!layout) return false
-  const live = useCyberspace.getState().live
-  return useShards.getState().mine.some((d) => {
-    if (d.type !== 'seed' || !d.inner || (live && !d.published)) return false
-    if (d.plane !== layout.plane || !inRegion(positionOf(d), layout.cover.base, layout.cover.height)) return false
-    const seed = seedItemOf(d.inner)
-    if (!seed) return false
-    if (ownerId !== null && seed.dnaId === ownerId) return true
-    const v = dnaResolver.verdict(seed.dnaId)
-    if (!v || v.state === 'fetching') { if (onUnknown) void dnaResolver.resolve(seed.dnaId).then(onUnknown, onUnknown); return false }
-    return v.state === 'ok' && v.text === TUTORIAL_DNA.text
-  })
-}
-
-registerTutorialWatcher('plant', (onDone) => {
-  let again: () => void = () => {}
-  const off = watchUntil(() => tutorialTreePlanted(() => again()), onDone, [onStage, (l) => { again = l; return useShards.subscribe((s, prev) => { if (s.mine !== prev.mine) l() }) }])
-  return () => { again = () => {}; off() }
-})
-
-/**
- * PLANT THE SEED (the plant step's button): BUILD on the player, where they
- * stand on the dirt, with the tutorial tree lined up to hide, as SEED's
- * PLANT lines one up (hud/SeedCompose; the composer offers the DNAs it
- * lists, not this tree). The seed names the owner's published event at its
- * own size limit; that event is in the welcome chest, and the player plants
- * the copy they took into ITEMS (heldTutorialDna), noted on this device
- * first, so no relay is needed for it; not taken, it says to take it. Another
- * id waits until its event is on this device's relays, as SEED does; with
- * no id the player's SEED signs a copy of the DNA. HIDE
- * is still the player's: nothing is mined or hidden here. `reachAt` measures
- * the bloom (SEED's measure by default); `stillHere` says whether the plant
- * step is still up, asked again after the measure's wait.
- */
-export async function lineUpTutorialSeed(id: string | null = tutorialDnaId(), reachAt?: (p: Position) => Promise<number | undefined>, stillHere: () => boolean = () => true): Promise<string | null> {
-  // What is lined up already: a copy AGAIN left lined up (stood down first),
-  // the tree itself (a second tap while it waits or mines does nothing), or
-  // anything else, which is the player's to finish or cancel first. The copy
-  // goes before the tree is looked for: after a HIDE the copy is the tree's
-  // own clone (useShards againOf), and taken for the tree a tap after a seed
-  // hidden outside the tutorial's region did nothing at all, the player stuck
-  // again (review of the owner's 2026-11-13 report).
-  const lined = (): string | null => {
-    const was = useShards.getState()
-    if (was.deployStatus !== 'working' && copyLinedUp(was)) was.cancelDeploy()
-    const sh = useShards.getState()
-    if (sh.pending?.type === 'seed' && sh.pending.seed.text === TUTORIAL_DNA.text) return ''
-    return sh.pending || sh.deployStatus === 'working' ? 'Finish or cancel what is lined up first.' : null
-  }
-  const first = lined()
-  if (first !== null) return first || null
-  let draft = tutorialSeedDraft(null)
-  if (id) {
-    // The tutorial tree comes from the welcome chest (item 8): planted from
-    // the DNA the player took, noted on this device (the resolver checks its
-    // signature), so no relay is needed for it.
-    if (id === TUTORIAL_DNA_EVENT.id) {
-      const held = heldTutorialDna()
-      if (!held) return TAKE_DNA_FIRST
-      dnaResolver.note(held)
-    }
-    const v = await dnaResolver.resolve(id)
-    if (v.state === 'ok' && !dnaMatches(v.event, TUTORIAL_DNA.text, v.caps)) return 'The tutorial tree on your relays is not this one. Tell the owner.'
-    if (v.state !== 'ok') return 'The tutorial tree is not on your relays yet. Try again soon.'
-    draft = tutorialSeedDraft(id, v.caps)
-    // Asked again after the wait: something may have been lined up meanwhile.
-    const again = lined()
-    if (again !== null) return again || null
-  }
-  // On the dirt, at zoom 2^0, with the build cursor in the dirt beside your
-  // avatar (course.ts plantCell; feedback 2026-11-12, item 6; one gibson
-  // below where you stand, owner 2026-11-13): the seed then lands exactly
-  // there (space.ts deployPoint at step 0), never on a cursor moved elsewhere
-  // or a view's cell.
-  const layout = useTutorialStage.getState().layout
-  const cs = useCyberspace.getState()
-  if (!layout) return 'The dirt is not placed yet.'
-  if (cs.spectate) return 'Stop watching, then PLANT THE SEED.'
-  const plantAt = plantCell(layout.frame, cs.position)
-  if (cs.walking || cs.events.length === 0 || cs.headPlane !== layout.plane || !plantAt) return 'Stand on the dirt first.'
-  if (useBuilder.getState().active) useBuilder.getState().exit()
-  if (useCyberspace.getState().focus) useCyberspace.getState().clearFocus(true)
-  if (useCyberspace.getState().scaleExp !== 0) useCyberspace.getState().adjustScale(-useCyberspace.getState().scaleExp)
-  useBuilder.getState().enter('build')
-  // BUILD starts its cursor, and its plane, where you look, which is not
-  // always the dirt (a cursor moved before, a view in the other plane): the
-  // cursor goes on the dirt beside you, and the plane is the one you stand
-  // in. In BUILD's driven view setPlane sets the plane you build in.
-  const here = useCyberspace.getState()
-  useCyberspace.setState({ cursor: { ...plantAt } })
-  useCyberspace.getState().setPlane(here.headPlane)
-  const s = useCyberspace.getState()
-  const point = deployPoint(s.cursor, buildStepOf(s), SEED_HIDE_MAX)
-  if (!useBuilder.getState().active || buildPlane(s) !== layout.plane || !inPlot(layout.frame, point)) {
-    if (useBuilder.getState().active) useBuilder.getState().exit()
-    return 'Stand on the dirt first.'
-  }
-  // Its hide height, as SEED finds it (owner ruling 2026-11-10): the smallest
-  // from 3 to 12 whose cube holds this DNA's bloom at its last day where it lands, 12
-  // when none does; carried as the draft's fit, which the deploy uses for
-  // this very cursor and step (plant.ts seedDraftHeight).
-  const cursor = { ...s.cursor }
-  const step = buildStepOf(s)
-  const found = await seedHideFor(cursor, layout.plane, step, MAX_COMPUTE_HEIGHT, reachAt ?? bloomReachAt(draft.text, draft.caps, layout.plane, draft.scale))
-  // Asked again after the measure, which waits: the tutorial moved on (then
-  // nothing is lined up, and BUILD this opened closes if it holds nothing),
-  // something was lined up, BUILD was left, or the cursor, step or plane moved.
-  if (!stillHere()) {
-    if (useBuilder.getState().active && useShards.getState().pending === null) useBuilder.getState().exit()
-    return null
-  }
-  const late = lined()
-  if (late !== null) return late || null
-  if (!useBuilder.getState().active) return 'BUILD was left. Tap PLANT THE SEED again.'
-  const now = useCyberspace.getState()
-  if (positionHex(now.cursor, layout.plane) !== positionHex(cursor, layout.plane) || buildStepOf(now) !== step || buildPlane(now) !== layout.plane) return 'The cursor moved. Tap PLANT THE SEED again.'
-  if (found.reach !== undefined) draft = { ...draft, fit: { height: found.height, reach: found.reach, cursor: positionHex(cursor, layout.plane), step } }
-  useShards.getState().startDeploySeed(draft)
-  return null
-}
-
-/** The plant step's note when the moon blossom was never taken from the welcome chest (item 8). */
-export const TAKE_DNA_FIRST = `Take the ${TUTORIAL_DNA.name.toUpperCase()} DNA from the welcome chest first.`
-
-/** Whether a PLANT THE SEED is measuring now: a second tap meanwhile does nothing. */
-let planting = false
-export function tutorialSeedMeasuring(): boolean {
-  return planting
-}
-
-registerTutorialEffect('plant-tutorial-seed', () => {
-  if (planting) return
-  // The answer is the plant step's own note, and only while that step is still up.
-  const t = useTutorial.getState()
-  const index = t.index
-  const pubkey = t.pubkey
-  const stillHere = (): boolean => { const n = useTutorial.getState(); return n.active && n.index === index && n.pubkey === pubkey }
-  planting = true
-  // Measuring the bloom takes a moment.
-  t.noteStep(index, 'One moment.')
-  void lineUpTutorialSeed(tutorialDnaId(), undefined, stillHere).then((why) => useTutorial.getState().noteStep(index, why), (err: unknown) => {
-    console.warn('[tutorial] could not line the seed up:', err)
-    useTutorial.getState().noteStep(index, 'The seed could not be lined up. Try PLANT THE SEED again.')
-  }).finally(() => { planting = false })
-})
-
-/**
- * The bud: the player backed out of planting for them, so the next step's
- * COMMIT is there to tap (owner, 2026-11-13: "after I hid the seed, I
- * shouldnt have to exit the hide overlay, exit build, return to avatar").
- * Three things stood after HIDE, each its own state:
- *   - the hide bar: HIDE leaves a copy of the seed lined up again (useShards
- *     placedLast), so the deploy bar stays up;
- *   - BUILD: on since PLANT THE SEED; leaving it stands that copy down
- *     (useBuilder exit), which closes the bar;
- *   - the build view: BUILD's driven view on the cursor, which PLANT THE SEED
- *     put in the dirt beside the avatar, not on it. Leaving BUILD now ends it
- *     too, back to HOP at the zoom you are at (useBuilder `exit`, arkinox
- *     2026-11-17); the check below stays as a backstop for a view of BUILD's
- *     still standing.
- * A hide still running as the bud comes up is waited for first (BUILD will
- * not leave under a deploy that is working), then the same. Something of the
- * player's own lined up (not the copy) is never dropped: BUILD stays for it,
- * as EXIT would. A view of BUILD's left behind by a player who left BUILD by
- * hand goes too; any other view (a look of their own) is theirs and stays.
- */
-export function leavePlanting(): void {
-  const b = useBuilder.getState()
-  if (b.active) b.exit()
-  if (useBuilder.getState().active) return
-  const cs = useCyberspace.getState()
-  if (cs.spectate === null && cs.focus?.drive && cs.focus.label === BUILD_FOCUS_LABEL) cs.clearFocus(true)
-}
-
-registerTutorialEffect('leave-build', () => {
-  if (useShards.getState().deployStatus !== 'working') { leavePlanting(); return }
-  // Out of the store's listener before leaving: leaving stands the copy down,
-  // another write to the store whose listeners are still being called. Only
-  // while the bud is still up (`live`, cleared as the step goes).
-  let live = true
-  const off = useShards.subscribe((s) => {
-    if (s.deployStatus === 'working') return
-    off()
-    queueMicrotask(() => { if (live) leavePlanting() })
-  })
-  return () => { live = false; off() }
-})
-
-/** The plot step lines the cursor up on the dirt, so one COMMIT moves you there. */
+/** Back to the course: the cursor lined up on the plot beside it, so one COMMIT moves you there. */
 registerTutorialEffect('aim-plot', aimOnce((layout) => toWorld(layout.frame, PLOT_STAND.f, PLOT_STAND.r, PLOT_STAND.u)))
+
+/**
+ * The hop out to the dig chunk (tutorial/layout.ts digChunk): the cursor
+ * lined up where the player lands in it, so one COMMIT gets there. A layout
+ * with no dig chunk (which its size rules out) lines nothing up, and SKIP
+ * passes the blocks cards.
+ */
+registerTutorialEffect('aim-chunk', aimOnce((layout) => digChunk(layout)?.stand ?? useCyberspace.getState().cursor))
+
+/** In the dig chunk: standing in it, as the chain's head says. */
+registerTutorialWatcher('at-chunk', (onDone) => watchArrival((at, layout) => { const dig = digChunk(layout); return !!dig && inDigChunk(dig, at) }, onDone))

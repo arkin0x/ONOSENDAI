@@ -207,17 +207,33 @@ describe('writing the canonical relay\'s marks (review of #1033, round 3)', () =
   it('a chain not in rows yet keeps its notes untried; 20,000 notes flush in about a tenth of a second (the old loop took 4.9 s)', async () => {
     resetCanonicalHeld()
     const ids = Array.from({ length: 20_000 }, (_, i) => ({ id: hex(64, i + 11), pubkey: pk }))
-    setCanonicalWritable(() => false)
+    setCanonicalWritable(() => 'wait')
     noteCanonicalHolds(ids)
     await flushCanonicalNotes()
     expect(pendingNotes()).toEqual({ waiting: 20_000, tried: 0 })
     // In rows now; no database here, so every write is refused and every note kept to try again: the bookkeeping is what is timed.
-    setCanonicalWritable(() => true)
+    setCanonicalWritable(() => 'write')
     const t0 = performance.now()
     await flushCanonicalNotes()
     const ms = performance.now() - t0
     expect(pendingNotes()).toEqual({ waiting: 20_000, tried: 20_000 })
     expect(ms).toBeLessThan(150)
+    resetCanonicalHeld()
+  })
+
+  it('a chain this page never keeps in rows notes nothing and keeps nothing', async () => {
+    resetCanonicalHeld()
+    setCanonicalWritable(() => 'drop')
+    const ids = Array.from({ length: 50 }, (_, i) => ({ id: hex(64, i + 99), pubkey: pk }))
+    noteCanonicalHolds(ids)
+    expect(canonicalHolds(ids[0].id)).toBe(false)
+    expect(pendingNotes()).toEqual({ waiting: 0, tried: 0 })
+    // Notes kept from before the rows were turned off are let go at the next flush.
+    setCanonicalWritable(() => 'wait')
+    noteCanonicalHolds(ids)
+    setCanonicalWritable(() => 'drop')
+    await flushCanonicalNotes()
+    expect(pendingNotes()).toEqual({ waiting: 0, tried: 0 })
     resetCanonicalHeld()
   })
 })

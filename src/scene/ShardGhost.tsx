@@ -48,11 +48,12 @@
  * faint, one gibson, in the world's axes, with its title.
  */
 
+import { usePortalDraft } from '../store/portalDraft'
 import { useFrame } from '@react-three/fiber'
 import { useMemo, useRef } from 'react'
 import { Group } from 'three'
 import { shardDeployPoint, shardOrigin, type ViewAxes } from '../lib/space'
-import { buildPlane, buildStepOf } from '../lib/buildCursor'
+import { buildAt, buildPlane, buildStepOf } from '../lib/buildCursor'
 import { bearingOf, csDirection, frameOf, placedPose, snapOffered, type V3 } from '../lib/pose'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { lookModelOf, sealingDoor, useShards } from '../store/useShards'
@@ -101,18 +102,23 @@ export function ShardGhost({ axes }: Props): JSX.Element | null {
   // Where the deploy will hide it, and the region it will be sealed to there:
   // the preview is cropped the way the placed shard will be, so what you see
   // is what lands.
-  const cursor = useCyberspace((s) => s.cursor)
+  const cursor = useCyberspace(buildAt)
   const deployHeight = useShards((s) => s.deployHeight)
   // The cell it snaps to is the build STEP's, the zoom's unless a finer one is set.
   const step = useCyberspace(buildStepOf)
   // A "corner" shard is hidden where it fills the cursor's cube at every step (lib/space.ts cornerDeployPoint), as the deploy hides it.
   // A chest or door whose custom look says corner snaps the same way (store/useShards.ts pendingCorner).
   const cornerShard = (pending?.type === 'shard' || pending?.type === 'chest') && originIsCorner(model)
-  const at = useMemo(() => shardDeployPoint(cursor, step, deployHeight, cornerShard), [cursor, step, deployHeight, cornerShard])
+  // A portal on SELECT stays where HIDE held it while the cursor picks its endpoint, and after
+  // CONFIRM until it is hidden or the cursor moves (store/portalDraft.ts `selecting`, `spot`).
+  const held = usePortalDraft((s) => s.selecting)
+  const spot = usePortalDraft((s) => s.spot)
+  const at = useMemo(() => held?.at ?? spot?.at ?? shardDeployPoint(cursor, step, deployHeight, cornerShard), [held, spot, cursor, step, deployHeight, cornerShard])
+  const clipHeight = held?.height ?? deployHeight
   // A shard or a look lands where its own origin field says (DECK-0003 §1.20): from its gibson's centre, or
   // from its low corner for "corner", which at 2^0 fills the cursor's cube as a block there would.
   const corner = originIsCorner(shard)
-  const clip = useMemo(() => (shard ? shardRegionBox(at, deployHeight, unit, axes, corner) : undefined), [shard, at, deployHeight, unit, axes, corner])
+  const clip = useMemo(() => (shard ? shardRegionBox(at, clipHeight, unit, axes, corner) : undefined), [shard, at, clipHeight, unit, axes, corner])
 
   // Standing on the ground where it lands, if that is what is being deployed.
   // The build view's plane, where the deploy lands (lib/buildCursor.ts).
@@ -148,7 +154,8 @@ export function ShardGhost({ axes }: Props): JSX.Element | null {
     // A chest placed first (R18) stays where PLACE CHEST put it while its modal is filled.
     const pd = useShards.getState().pending
     const spot = pd?.type === 'chest' ? pd.spot : undefined
-    const p = spot?.at ?? shardDeployPoint(st.cursor, buildStepOf(st), useShards.getState().deployHeight, cornerShard)
+    const draft = usePortalDraft.getState()
+    const p = spot?.at ?? draft.selecting?.at ?? draft.spot?.at ?? shardDeployPoint(buildAt(st), buildStepOf(st), useShards.getState().deployHeight, cornerShard)
     return shardOrigin(p, alignedOrigin(st.anchor, st.scaleExp), st.scaleExp, axes, drawsShard && corner)
   }
 

@@ -3,12 +3,14 @@
  * the fly's linear, frame-rate independent glide; the coast, then LAND_IDLE_MS
  * of rest, then the cursor box's LAND_LERP_MS glide and the landing; the
  * landing kept under the camera (keep); movement calling a
- * glide off; the pan staying until the cursor moves and then easing back over
- * EASE_BACK_MS; and two fingers told apart as a pinch or a pan.
+ * glide off; the pan staying through every move of the cursor until the
+ * recentre button or key takes it back over EASE_BACK_MS (arkinox,
+ * 2026-12-03); and two fingers told apart as a pinch or a pan, the second
+ * finger allowed to land a beat after the first.
  */
 
 import { describe, expect, it } from 'vitest'
-import { EASE_BACK_MS, FLY_RAMP_S, LAND_IDLE_MS, LAND_LERP_MS, nearShift, PAN_SLOP_PX, PanGesture, StartLock, ViewOffset, ease, type OffsetEvent } from '../viewCamera'
+import { EASE_BACK_MS, FLY_RAMP_S, LAND_IDLE_MS, LAND_LERP_MS, LONE_PINCH_PX, nearShift, PAN_SLOP_PX, PanGesture, STAGGER_UNDO_MS, ViewOffset, ease, type OffsetEvent } from '../viewCamera'
 import { FLY_CELLS_PER_SECOND, FLY_MAX_DT } from '../viewFly'
 
 const off = (v: ViewOffset): [number, number, number] => { const o = v.offset({ x: 0, y: 0, z: 0 }); return [o.x, o.y, o.z] }
@@ -153,8 +155,8 @@ describe('the landing: the coast, a short rest, then the box glides, then the cu
     expect(v.flown).toBe(false)
     expect(v.held).toBe(true)
     expect(off(v)).toEqual(flown)
-    // The rig takes the cursor's move off it (a pan the other way): what is left stays, however long.
-    v.pan(0, 0, -Math.round(flown[2]))
+    // The rig takes the cursor's move off it (keptMove): what is left stays, however long.
+    v.keptMove(0, 0, Math.round(flown[2]))
     const left = off(v)
     for (let i = 0; i < 300; i++) expect(v.step(16)).toBe('none')
     expect(off(v)).toEqual(left)
@@ -179,34 +181,68 @@ describe('the landing: the coast, a short rest, then the box glides, then the cu
   })
 })
 
-describe('the pan: it stays until the cursor moves, then eases back', () => {
+describe('the pan: it stays through every move until it is recentred (arkinox, 2026-12-03)', () => {
   it('stays put, frame after frame', () => {
     const v = new ViewOffset()
     v.pan(2, -1, 0.5)
     for (let i = 0; i < 300; i++) v.step(16)
     expect(off(v)).toEqual([2, -1, 0.5])
     expect(v.active).toBe(true)
+    expect(v.panned).toBe(true)
   })
 
-  it('the cursor moving re-expresses the offset against it (no jump), then eases to nothing over EASE_BACK_MS', () => {
+  it('the cursor moving leaves the pan as it is: the rebase takes no part, and the camera follows the cursor with the pan kept', () => {
     const v = new ViewOffset()
     v.pan(4, 0, 0)
-    // The cursor moved 1 cell right: the camera's target is the same place the frame it moves.
-    v.rebase(1, 0, 0)
+    // One nudge, then many: the offset never changes.
+    expect(v.rebase(1, 0, 0)).toBe(false)
+    for (let i = 0; i < 20; i++) { expect(v.rebase(0, 0, -1)).toBe(false); v.step(16) }
+    for (let t = 0; t < EASE_BACK_MS * 3; t += 16) v.step(16)
+    expect(off(v)).toEqual([4, 0, 0])
+    expect(v.panned).toBe(true)
+  })
+
+  it('what a fly left (flown) still eases out when the cursor moves, re-expressed against it so nothing jumps; the pan stays', () => {
+    const v = new ViewOffset()
+    v.pan(4, 0, 0)
+    v.fly(0, 0, -1, 1, 0.1)
+    v.rest()
+    const flownZ = off(v)[2]
+    expect(flownZ).toBeLessThan(0)
+    expect(v.rebase(1, 0, 0)).toBe(true)
+    // The frame it moves: the target the same place (the move taken off what eases).
     expect(off(v)[0]).toBeCloseTo(3, 12)
+    expect(off(v)[2]).toBeCloseTo(flownZ, 12)
+    for (let t = 0; t <= EASE_BACK_MS; t += 16) v.step(16)
+    expect(off(v)[0]).toBeCloseTo(4, 9)
+    expect(off(v)[2]).toBeCloseTo(0, 9)
+    expect(v.flown).toBe(false)
+  })
+
+  it('recentre takes the pan back smoothly over EASE_BACK_MS, never overshooting; nothing is left', () => {
+    const v = new ViewOffset()
+    v.pan(4, 0, 0)
+    expect(v.recentre()).toBe(true)
+    // No jump on the press.
+    expect(off(v)[0]).toBeCloseTo(4, 12)
+    expect(v.panned).toBe(false)
     const xs: number[] = []
     for (let t = 0; t < EASE_BACK_MS; t += 16) { v.step(16); xs.push(off(v)[0]) }
-    // Smoothly down, never overshooting.
-    for (let i = 1; i < xs.length; i++) expect(xs[i]).toBeLessThanOrEqual(xs[i - 1])
+    for (let i = 1; i < xs.length; i++) {
+      expect(xs[i]).toBeLessThanOrEqual(xs[i - 1])
+      expect(xs[i - 1] - xs[i]).toBeLessThan(0.5)
+    }
     v.step(16)
     expect(off(v)[0]).toBe(0)
     expect(v.active).toBe(false)
+    // Nothing to take back: says so.
+    expect(v.recentre()).toBe(false)
   })
 
-  it('a pan during the ease stops it where it is and goes on from there', () => {
+  it('a pan during a recentre stops it where it is and goes on from there', () => {
     const v = new ViewOffset()
     v.pan(4, 0, 0)
-    v.rebase(0, 0, 0)
+    v.recentre()
     v.step(EASE_BACK_MS / 2)
     const mid = off(v)[0]
     v.pan(1, 0, 0)
@@ -215,15 +251,46 @@ describe('the pan: it stays until the cursor moves, then eases back', () => {
     expect(off(v)[0]).toBeCloseTo(mid + 1, 12)
   })
 
-  it('a fly beginning eases a pan out: FAR and NEAR count as moving the cursor', () => {
+  it('a zoom during a recentre keeps the glide going from where it is (clearKeepPan)', () => {
+    const v = new ViewOffset()
+    v.pan(4, 0, 0)
+    v.recentre()
+    v.step(EASE_BACK_MS / 4)
+    const mid = off(v)[0]
+    v.clearKeepPan()
+    expect(off(v)[0]).toBeCloseTo(mid, 12)
+    let last = mid
+    for (let t = 0; t < EASE_BACK_MS; t += 16) {
+      v.step(16)
+      expect(off(v)[0]).toBeLessThanOrEqual(last)
+      expect(last - off(v)[0]).toBeLessThan(0.5)
+      last = off(v)[0]
+    }
+    expect(off(v)[0]).toBe(0)
+  })
+
+  it('a fly keeps the pan: FAR and NEAR move the view, not the pan', () => {
+    const v = new ViewOffset()
+    v.pan(3, 0, 0)
+    for (let t = 0; t <= EASE_BACK_MS; t += 16) { v.fly(0, 0, -1, 1, 0.016); v.step(16) }
+    expect(off(v)[0]).toBeCloseTo(3, 9)
+    expect(v.flown).toBe(true)
+  })
+
+  it('release (WALK, TV) eases the pan out too; releaseFly (a fly that cannot land) leaves it', () => {
     const v = new ViewOffset()
     v.pan(3, 0, 0)
     v.fly(0, 0, -1, 1, 0.1)
-    v.step(0)
-    expect(off(v)[0]).toBeCloseTo(3, 12)
-    for (let t = 0; t <= EASE_BACK_MS; t += 16) { v.fly(0, 0, -1, 1, 0.016); v.step(16) }
+    v.rest()
+    v.releaseFly()
+    for (let t = 0; t <= EASE_BACK_MS; t += 16) v.step(16)
+    expect(off(v)[0]).toBeCloseTo(3, 9)
+    expect(off(v)[2]).toBeCloseTo(0, 9)
+    v.release()
+    expect(off(v)[0]).toBeCloseTo(3, 9)
+    for (let t = 0; t <= EASE_BACK_MS; t += 16) v.step(16)
     expect(off(v)[0]).toBeCloseTo(0, 9)
-    expect(v.flown).toBe(true)
+    expect(v.active).toBe(false)
   })
 
   it('clear is back on the orbit at once', () => {
@@ -312,6 +379,95 @@ describe('PanGesture: two fingers, a pinch or a pan', () => {
     expect(g.fingers).toBe(0)
   })
 
+  /**
+   * A staggered pan: finger 1 lands and is already dragging (its own orbit),
+   * finger 2 lands `gapMs` later while finger 1 drifts on a little, then both
+   * drag together. Returns the gesture.
+   */
+  const staggered = (gapMs: number, drift: number, dir: { x: number; y: number }): PanGesture => {
+    const g = new PanGesture()
+    g.down(1, 100, 300, 0)
+    // Finger 1 alone: the orbit. Not a pair, nothing to judge.
+    for (let i = 1; i <= 5; i++) g.move(1, 100 + 6 * i, 300)
+    g.down(2, 300, 300, gapMs)
+    // Finger 1 drifts on along the line between the fingers (the worst case: it changes the spread), finger 2 still.
+    for (let i = 1; i <= 4; i++) g.move(1, 130 + (drift * i) / 4, 300)
+    expect(g.pinching).toBe(false)
+    expect(g.undecided).toBe(true)
+    // Then both drag the same way, together.
+    for (let i = 1; i <= 10; i++) {
+      g.move(1, 130 + drift + dir.x * i * 4, 300 + dir.y * i * 4)
+      g.move(2, 300 + dir.x * i * 4, 300 + dir.y * i * 4)
+    }
+    return g
+  }
+
+  it('the second finger may land a beat later (150 ms, 400 ms, 2 s) while the first still drifts: still a pan', () => {
+    for (const gap of [150, 400, 2000]) {
+      for (const dir of [{ x: 0, y: 1 }, { x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0.7, y: -0.7 }]) {
+        const g = staggered(gap, LONE_PINCH_PX - 4, dir)
+        expect(g.panning, `gap ${gap} dir ${dir.x},${dir.y}`).toBe(true)
+        expect(g.pinching).toBe(false)
+        const out = { x: 0, y: 0 }
+        expect(g.take(out)).toBe(true)
+        // The pan follows the drag's direction.
+        expect(out.x * dir.x + out.y * dir.y).toBeGreaterThan(0)
+      }
+    }
+  })
+
+  it('a second finger within STAGGER_UNDO_MS asks once for the first finger\'s orbit to be taken back; later, or a new touch, does not', () => {
+    for (const gap of [0, 150, 400, STAGGER_UNDO_MS]) {
+      const g = new PanGesture()
+      g.down(1, 100, 300, 1000)
+      expect(g.takeUndo()).toBe(false)
+      g.down(2, 300, 300, 1000 + gap)
+      expect(g.takeUndo(), `gap ${gap}`).toBe(true)
+      expect(g.takeUndo()).toBe(false)
+    }
+    const late = new PanGesture()
+    late.down(1, 100, 300, 0)
+    late.down(2, 300, 300, STAGGER_UNDO_MS + 1)
+    expect(late.takeUndo()).toBe(false)
+    // A third finger, or a finger back after a lift, is not a second finger a beat late.
+    const g = new PanGesture()
+    g.down(1, 100, 300, 0); g.down(2, 300, 300, 10)
+    g.takeUndo()
+    g.down(3, 500, 300, 20)
+    expect(g.takeUndo()).toBe(false)
+    g.up(3); g.up(2)
+    g.down(4, 300, 300, 40)
+    expect(g.takeUndo()).toBe(false)
+  })
+
+  it('still a pinch: both fingers apart or together, or a thumb held while a finger draws in past LONE_PINCH_PX', () => {
+    const apart = new PanGesture()
+    apart.down(1, 100, 300); apart.down(2, 300, 300)
+    apart.move(1, 97, 300); apart.move(2, 303, 300)
+    expect(apart.pinching).toBe(false)
+    apart.move(1, 93, 300); apart.move(2, 307, 300)
+    expect(apart.pinching).toBe(true)
+    const thumb = new PanGesture()
+    thumb.down(1, 100, 300); thumb.down(2, 300, 300)
+    thumb.move(2, 300 - LONE_PINCH_PX + 2, 300); thumb.move(2, 300 - LONE_PINCH_PX + 2, 300)
+    expect(thumb.pinching).toBe(false)
+    thumb.move(2, 300 - LONE_PINCH_PX - 2, 300); thumb.move(2, 300 - LONE_PINCH_PX - 4, 300)
+    expect(thumb.pinching).toBe(true)
+    expect(thumb.panning).toBe(false)
+  })
+
+  it('undecided until a pan or a pinch shows: the zoom waits (Scene.tsx enableZoom)', () => {
+    const g = new PanGesture()
+    expect(g.undecided).toBe(false)
+    g.down(1, 100, 300)
+    expect(g.undecided).toBe(false)
+    g.down(2, 300, 300)
+    expect(g.undecided).toBe(true)
+    g.move(1, 100, 320); g.move(2, 300, 320)
+    expect(g.undecided).toBe(false)
+    expect(g.panning).toBe(true)
+  })
+
   it('the mouse pans while its drag is on, and only then', () => {
     const g = new PanGesture()
     g.drag(5, 5)
@@ -324,39 +480,6 @@ describe('PanGesture: two fingers, a pinch or a pan', () => {
     expect(out).toEqual({ x: 5, y: -2 })
     g.setMouse(false)
     expect(g.panning).toBe(false)
-  })
-})
-
-describe('StartLock: when the camera stops following the cursor (review of #635, S1)', () => {
-  it('a two-finger pan never unlocks: the first finger\'s start alone only arms it', () => {
-    const l = new StartLock()
-    expect(l.start(1)).toBe(false) // the first finger lands: OrbitControls starts
-    expect(l.start(2)).toBe(false) // the second
-    for (let i = 0; i < 30; i++) expect(l.frame(false, false, 2)).toBe(false) // panning
-    expect(l.frame(false, false, 0)).toBe(false) // lifted
-    expect(l.frame(true, true, 2)).toBe(false) // nothing armed any more
-  })
-
-  it('a pinch unlocks once it shows itself', () => {
-    const l = new StartLock()
-    l.start(1); l.start(2)
-    expect(l.frame(false, false, 2)).toBe(false)
-    expect(l.frame(true, false, 2)).toBe(true)
-    expect(l.frame(true, false, 2)).toBe(false)
-  })
-
-  it('a real one-finger (or mouse) drag unlocks; a tap that never drags does not', () => {
-    const drag = new StartLock()
-    drag.start(1)
-    expect(drag.frame(false, true, 1)).toBe(true)
-    const tap = new StartLock()
-    tap.start(1)
-    expect(tap.frame(false, false, 1)).toBe(false)
-    expect(tap.frame(false, false, 0)).toBe(false)
-  })
-
-  it('the wheel (a start with nothing pressed) unlocks at once, as a pinch does', () => {
-    expect(new StartLock().start(0)).toBe(true)
   })
 })
 

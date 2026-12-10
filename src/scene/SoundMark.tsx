@@ -32,6 +32,7 @@ import { restLift } from '../lib/restLift'
 import { cardKey, useHiddenAudio, worldKey } from '../store/useHiddenAudio'
 import { drawSegments, faceMaterial, liveOutlineGeometry, liveOutlineLines, outlineMaterial, PULSE_GEOMETRY, pulseMaterial, segmentPositions, setFaceOpacity, sizeOutline } from './hiddenParts'
 import { LABEL_PRIORITY } from './WorldLabel'
+import { MARK_DEPTH, MARK_ORDER } from './shardFaces'
 
 /** How many sides each slice is drawn with, and its outline's segments per rim. */
 const SLICE_SIDES = 32
@@ -76,7 +77,7 @@ export function SoundMark({ id, at, side, state = 'unread', playing, opacity = 1
     face: faceMaterial(opacity),
     line: outlineMaterial({ color: look.outline, opacity }),
     // The bars' colour is set per bar (instance colour), so the wave can brighten each one.
-    bar: new MeshBasicMaterial({ color: '#ffffff', toneMapped: false, transparent: true, opacity: look.ringOpacity * opacity, depthWrite: false }),
+    bar: new MeshBasicMaterial({ color: '#ffffff', toneMapped: false, transparent: true, opacity: look.ringOpacity * opacity, ...MARK_DEPTH }),
     pulse: pulseMaterial(),
   // The outline's colour and the ring's opacity follow the state below, never by rebuilding.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -91,6 +92,9 @@ export function SoundMark({ id, at, side, state = 'unread', playing, opacity = 1
   const rimLines = useMemo(() => {
     const l = liveOutlineLines(rims, materials.line)
     l.name = 'sound-slice-lines'
+    // The rims, the level lines and the pulse write no depth: drawn after every face (shardFaces.ts MARK_ORDER),
+    // so no face behind them on screen paints over them, as the tutorial's course did the tour's green box.
+    l.renderOrder = MARK_ORDER
     return l
   }, [rims, materials])
   useEffect(() => () => rims.dispose(), [rims])
@@ -174,8 +178,8 @@ export function SoundMark({ id, at, side, state = 'unread', playing, opacity = 1
       <instancedMesh ref={slices} args={[SLICE_GEOMETRY, materials.face, SLICES]} frustumCulled={false} name="sound-slices" />
       <primitive object={rimLines} />
       <group ref={ring} name="level-ring">
-        <instancedMesh ref={bars} args={[BAR_GEOMETRY, materials.bar, LEVEL_LINES]} frustumCulled={false} name="level-lines" />
-        <mesh ref={pulse} geometry={PULSE_GEOMETRY} material={materials.pulse} visible={false} frustumCulled={false} name="sound-pulse" />
+        <instancedMesh ref={bars} args={[BAR_GEOMETRY, materials.bar, LEVEL_LINES]} frustumCulled={false} name="level-lines" renderOrder={MARK_ORDER} />
+        <mesh ref={pulse} geometry={PULSE_GEOMETRY} material={materials.pulse} visible={false} frustumCulled={false} name="sound-pulse" renderOrder={MARK_ORDER} />
       </group>
     </group>
   )

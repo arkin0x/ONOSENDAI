@@ -182,8 +182,8 @@ describe('placing a card stays LOCAL until blueprints go live', () => {
     expect(c.verified).toBe(true)
     expect(c.event.pubkey).toBe(useCyberspace.getState().identity.pubkey)
     expect(c.body.blueprint?.record).toEqual(record)
-    // Floats out of the opened chest as a scroll of its own.
-    expect(lootOf(contents, () => false).map((o) => [o.kind, o.ids])).toEqual([['scroll', [c.id]], ['scroll', [contents[1].id]]])
+    // Floats out of the opened chest as a blueprint sheet of its own, after the message's scroll (arkinox, 2026-12-04: "aren't messages shown as scrolls too?").
+    expect(lootOf(contents, () => false).map((o) => [o.kind, o.ids])).toEqual([['scroll', [contents[1].id]], ['blueprint', [c.id]]])
   })
 
   it('BROADCAST sends nothing for a bag holding a chest with a card, not even its sealed entries or looks', async () => {

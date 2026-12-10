@@ -2,7 +2,7 @@
  * fluidPauseNotice.test.tsx: the word beside the CHAIN chip while fluid WALK
  * is paused for the chain (hud/FluidPauseNotice.tsx; arkinox, 2026-11-22):
  *
- * - "Fluid paused while your chain catches up" for as long as the pause
+ * - "Fluid paused while the chain catches up" for as long as the pause
  *   lasts, set off by the walk's own count reaching 21;
  * - "Fluid back on" once it comes back by itself, briefly, then it leaves
  *   the page; a switch by hand says nothing;
@@ -78,7 +78,7 @@ describe('what it says', () => {
   })
 
   it('in plain words with no em dash', () => {
-    expect(FLUID_PAUSED_TEXT).toBe('Fluid paused while your chain catches up')
+    expect(FLUID_PAUSED_TEXT).toBe('Fluid paused while the chain catches up')
     expect(FLUID_RESUMED_TEXT).toBe('Fluid back on')
     for (const w of [FLUID_PAUSED_TEXT, FLUID_RESUMED_TEXT]) expect(w).not.toMatch(/\u2014/)
   })

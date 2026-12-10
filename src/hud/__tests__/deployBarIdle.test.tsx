@@ -42,7 +42,7 @@ vi.mock('../ui/Switch', () => ({ Field: () => null, Switch: () => null }))
 import { act } from 'react'
 import { newShard } from 'sno-core/shards'
 import { MESSAGE_KIND, rumorOf } from '../../lib/hidden'
-import { mount } from '../../test/elementRoot'
+import { mount, textOf } from '../../test/elementRoot'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useShards, type MyDeployment } from '../../store/useShards'
@@ -118,6 +118,32 @@ describe('the deploy bar with nothing placed', () => {
     expect(line).toHaveLength(1)
     const link = bar.all().find((h) => h.type === 'a' && h.props.href === 'https://www.onosendai.tech/terms')
     expect(link?.props.target).toBe('_blank')
+    await bar.unmount()
+    S().cancelDeploy?.()
+  })
+
+  it('a double tap on HIDE never pays: NOT NOW is where HIDE was, and the yes ignores taps for 600 ms (review of #1030)', async () => {
+    const model = { ...newShard('Block'), id: 'ask-double-tap' }
+    useWorkshop.setState({ shards: [model] })
+    S().startDeployShard(model.id)
+    const paid = vi.fn()
+    const real = S().confirmDeploy
+    useShards.setState({ confirmDeploy: paid })
+    const bar = await mount(<DeployBar />)
+    const row = (): string[] => bar.all().filter((h) => h.type === 'button' && /deploybar__(deploy|cancel)/.test(String(h.props.className))).map((h) => String(h.props.className))
+    expect(row()[0]).toContain('deploybar__deploy')
+    // The first tap lines up HOSAKA's ask; the second, 50 ms later, lands in the same place.
+    await act(async () => { useShards.setState({ deployAsk: { sats: 21, seconds: 30 } }) })
+    await new Promise((r) => setTimeout(r, 50))
+    const first = bar.all().find((h) => h.type === 'button' && String(h.props.className).includes('deploybar__deploy'))!
+    expect(textOf(first)).toBe('NOT NOW')
+    const yes = bar.buttons('21 SATS')[0]!
+    ;(yes.props.onClick as () => void)()
+    expect(paid).not.toHaveBeenCalled()
+    await new Promise((r) => setTimeout(r, 650))
+    ;(bar.buttons('21 SATS')[0]!.props.onClick as () => void)()
+    expect(paid).toHaveBeenCalledTimes(1)
+    useShards.setState({ confirmDeploy: real })
     await bar.unmount()
     S().cancelDeploy?.()
   })

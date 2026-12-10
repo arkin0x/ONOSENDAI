@@ -32,6 +32,24 @@
  * writer writes c/b in lowest terms and a path's weights with no common
  * factor (withAnim). Like `constrain` and `bounce`, the field rides in sno-core's
  * `extra` until sno-core learns it; a top-level `anim` is read first.
+ *
+ * FACING A PATH (owner item #55, 2026-12-10; spec draft "path facing"). A
+ * `["face", "path"]` or `["face", "upright"]` entry written right after a
+ * `path` turns the object to face the way it travels along that path, as an
+ * avatar turns along its moves (DECK-0003 §1.18): its front, the §2 frame's
+ * -Z (cyberspace +Z, the bench's blue Z arrow), along each leg; "path" tilts
+ * with the leg, "upright" turns about the object's own +Y only and keeps its
+ * heading on a leg straight up or down. Each corner is eased over the half
+ * second around its waypoint (PATH_TURN_SECONDS; min(¼ s, half the leg
+ * before, half the leg after) each side), as a pure function of the phase,
+ * so every reader whose clock agrees turns it alike. A corner between two
+ * exactly opposite legs (the default two-point path's) is a tie for the
+ * shorter way, decided on whole ticks: it turns left, about the object's top. The entry is not
+ * a motion: it is read onto the path before it (Motion.face) and costs one of
+ * the four entries. A reader that does not know it ignores it as an unknown
+ * word (§1.14 rule 3) and still plays the path, unturned, as today; a flag
+ * inside the path entry itself would have made every such reader drop the
+ * whole path, since rule 3 ignores a path with any extra element.
  */
 
 import { TICK_REACH, type ShardModel } from 'sno-core/shards'
@@ -56,6 +74,13 @@ export const PATH_MIN = 2
 export const PATH_MAX = 32
 /** A model unit in ticks (sno-core TICKS_PER_UNIT). */
 const TICKS = 120
+/** The facing entry's word: `["face", mode]` right after a `path` (see the header). */
+export const FACE_WORD = 'face'
+/** How a path's object faces its travel: tilting with each leg, or turning about its own up alone. */
+export type PathFace = 'path' | 'upright'
+export const PATH_FACES: readonly PathFace[] = ['path', 'upright']
+/** How long a facing path takes to turn through a corner, seconds, centred on the waypoint (less when a leg is shorter). */
+export const PATH_TURN_SECONDS = 0.5
 
 export type Axis = 'x' | 'y' | 'z'
 const AXES: readonly Axis[] = ['x', 'y', 'z']
@@ -80,17 +105,23 @@ export interface Motion extends Rate {
   p: number[]
   /** A path's waypoints, four integers each [x, y, z, w]; empty otherwise. */
   pts: number[]
+  /** A path's facing, from a `face` entry right after it; absent (the path moves without turning) otherwise. */
+  face?: PathFace
 }
 
 /**
  * Where a motion moves a point, in the model frame: a turn of `angle`
- * radians about axis `axis` (right-handed; -1 for no turn), then a
- * translation `t` in ticks. Written in place.
+ * radians about axis `axis` (right-handed; -1 for no turn), or, when `full`,
+ * the turn `r` (a 3x3, row-major: a facing path's), then a translation `t`
+ * in ticks. Written in place.
  */
 export interface MotionPose {
   axis: number
   angle: number
   t: [number, number, number]
+  /** Whether `r` is the turn (and `axis`/`angle` are not). */
+  full: boolean
+  r: number[]
 }
 
 const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v)
@@ -131,7 +162,7 @@ function axisShape(n: number, ok: (p: number[]) => boolean): MotionDef['read'] {
 }
 
 function still(out: MotionPose): void {
-  out.axis = -1; out.angle = 0; out.t[0] = 0; out.t[1] = 0; out.t[2] = 0
+  out.axis = -1; out.angle = 0; out.t[0] = 0; out.t[1] = 0; out.t[2] = 0; out.full = false
 }
 
 /**
@@ -220,12 +251,186 @@ export const MOTIONS: Readonly<Record<string, MotionDef>> = {
           const f = Math.min(1, Math.max(0, at / w))
           const from = ((i + n - 1) % n) * 4, to = i * 4
           for (let k = 0; k < 3; k++) out.t[k] = m.pts[from + k] + (m.pts[to + k] - m.pts[from + k]) * f
+          if (m.face) faceAt(m, i, at, out)
           return
         }
         at -= w
       }
     },
   },
+}
+
+// ---- facing a path ---------------------------------------------------------------
+
+/**
+ * A facing path's turns, worked out once per motion object: each leg's
+ * heading as a quaternion [x, y, z, w] (after a rest or, upright, a climb
+ * takes the heading before it in the direction of travel), each corner's
+ * half width in the path's weight units, and whether each corner is a half
+ * turn (its two legs exactly opposite), which turns left as it travels. `none` when no leg
+ * goes anywhere it can face.
+ */
+interface Facing { q: Float64Array; half: Float64Array; flip: Uint8Array; back: boolean; none: boolean }
+const facings = new WeakMap<Motion, Facing>()
+
+/** Below this share of a leg's length across up, an upright leg counts as straight up or down (as an avatar's thousandths). */
+const LEVEL_SHARE = 1e-3
+
+/** The quaternion of a row-major 3x3 turn, into q at `o`. */
+function quatOf(r0: number, r1: number, r2: number, r3: number, r4: number, r5: number, r6: number, r7: number, r8: number, q: Float64Array, o: number): void {
+  const tr = r0 + r4 + r8
+  let x: number, y: number, z: number, w: number
+  if (tr > 0) { const s = 2 * Math.sqrt(tr + 1); w = s / 4; x = (r7 - r5) / s; y = (r2 - r6) / s; z = (r3 - r1) / s }
+  else if (r0 > r4 && r0 > r8) { const s = 2 * Math.sqrt(1 + r0 - r4 - r8); w = (r7 - r5) / s; x = s / 4; y = (r1 + r3) / s; z = (r2 + r6) / s }
+  else if (r4 > r8) { const s = 2 * Math.sqrt(1 + r4 - r0 - r8); w = (r2 - r6) / s; x = (r1 + r3) / s; y = s / 4; z = (r5 + r7) / s }
+  else { const s = 2 * Math.sqrt(1 + r8 - r0 - r4); w = (r3 - r1) / s; x = (r2 + r6) / s; y = (r5 + r7) / s; z = s / 4 }
+  q[o] = x; q[o + 1] = y; q[o + 2] = z; q[o + 3] = w
+}
+
+/**
+ * A leg's heading, travelling along (dx, dy, dz) in the §2 frame, into q at
+ * `o`; false when it has none (a rest, or upright and straight up or down).
+ * The front is -Z (DECK-0003 §1.18) and the top +Y. "path" points the front
+ * along the leg with the top toward +Y as far as the leg allows, and on a
+ * leg within about eight degrees of straight up or down turns the top toward
+ * +Z (cyberspace -Z, away from the black sun), as lib/facing.ts facingPose
+ * turns an avatar. "upright" turns about +Y alone, to the leg's part across it.
+ */
+function legHeading(dx: number, dy: number, dz: number, face: PathFace, q: Float64Array, o: number): boolean {
+  const len = Math.hypot(dx, dy, dz)
+  if (len === 0) return false
+  if (face === 'upright') {
+    const across = Math.hypot(dx, dz)
+    if (across <= len * LEVEL_SHARE) return false
+    // A turn of θ about +Y takes -Z to (-sin θ, 0, -cos θ).
+    const th = Math.atan2(-dx, -dz)
+    q[o] = 0; q[o + 1] = Math.sin(th / 2); q[o + 2] = 0; q[o + 3] = Math.cos(th / 2)
+    return true
+  }
+  const fx = dx / len, fy = dy / len, fz = dz / len
+  const hx = 0, hy = Math.abs(fy) > 0.99 ? 0 : 1, hz = Math.abs(fy) > 0.99 ? 1 : 0
+  // Right r = f × h, up u = r × f; the columns are r, u and -f (model X, Y, Z).
+  let rx = fy * hz - fz * hy, ry = fz * hx - fx * hz, rz = fx * hy - fy * hx
+  const rn = Math.hypot(rx, ry, rz)
+  rx /= rn; ry /= rn; rz /= rn
+  const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx
+  quatOf(rx, ux, -fx, ry, uy, -fy, rz, uz, -fz, q, o)
+  return true
+}
+
+function facingOf(m: Motion): Facing {
+  const held = facings.get(m)
+  if (held) return held
+  const n = m.pts.length / 4
+  const face = m.face ?? 'path'
+  const back = m.c < 0
+  const q = new Float64Array(n * 4)
+  // Each leg's direction of travel in whole ticks, kept exact for the half-turn test below.
+  const dir = new Array<number>(n * 3)
+  const has = new Array<boolean>(n)
+  for (let i = 0; i < n; i++) {
+    const from = ((i + n - 1) % n) * 4, to = i * 4
+    // Run backward, the object travels each leg from its end to its start.
+    const s = back ? -1 : 1
+    for (let k = 0; k < 3; k++) dir[i * 3 + k] = s * (m.pts[to + k] - m.pts[from + k])
+    has[i] = legHeading(dir[i * 3], dir[i * 3 + 1], dir[i * 3 + 2], face, q, i * 4)
+  }
+  const none = !has.some(Boolean)
+  if (!none) {
+    // A leg with no heading keeps the one before it in the direction of travel, round the loop (its direction too).
+    const src = has.map((h, i) => (h ? i : -1))
+    for (let i = 0; i < n; i++) {
+      if (has[i]) continue
+      for (let k = 1; k < n; k++) {
+        const j = back ? (i + k) % n : (i - k + n) % n
+        if (has[j]) { for (let e = 0; e < 4; e++) q[i * 4 + e] = q[j * 4 + e]; src[i] = j; break }
+      }
+    }
+    for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) dir[i * 3 + k] = dir[src[i] * 3 + k]
+  }
+  // A half turn: the legs either side of corner i exactly opposite (upright: their parts across +Y),
+  // decided on whole ticks (every product stays under 2^53), so no rounding picks the way round.
+  const flip = new Uint8Array(n)
+  for (let i = 0; i < n && !none; i++) {
+    const a = ((i + n - 1) % n) * 3, b = i * 3
+    const ax = dir[a], ay = face === 'upright' ? 0 : dir[a + 1], az = dir[a + 2]
+    const bx = dir[b], by = face === 'upright' ? 0 : dir[b + 1], bz = dir[b + 2]
+    const parallel = ay * bz - az * by === 0 && az * bx - ax * bz === 0 && ax * by - ay * bx === 0
+    flip[i] = parallel && ax * bx + ay * by + az * bz < 0 ? 1 : 0
+  }
+  // Corner i is where leg i starts. It turns over min(a quarter second, half the leg before, half
+  // the leg after) on each side, the same on both sides.
+  let total = 0
+  for (let i = 0; i < n; i++) total += m.pts[i * 4 + 3]
+  const halfTurn = (PATH_TURN_SECONDS / 2) / (m.b / Math.abs(m.c)) * total
+  const half = new Float64Array(n)
+  for (let i = 0; i < n; i++) half[i] = Math.min(halfTurn, m.pts[((i + n - 1) % n) * 4 + 3] / 2, m.pts[i * 4 + 3] / 2)
+  const f = { q, half, flip, back, none }
+  facings.set(m, f)
+  return f
+}
+
+/**
+ * A half turn to the left from quaternion a (at `ao`), by k of it, into out.r:
+ * about a's own top (its +Y as turned), a positive turn of π·k, so the front
+ * (-Z) swings toward the object's left (-X), counter-clockwise seen from
+ * above. At k = 1 it is the heading of the exactly opposite leg.
+ */
+function halfTurnInto(q: Float64Array, ao: number, k: number, out: MotionPose): void {
+  const ax = q[ao], ay = q[ao + 1], az = q[ao + 2], aw = q[ao + 3]
+  // a's top: +Y turned by a.
+  const ux = 2 * (ax * ay - az * aw), uy = 1 - 2 * (ax * ax + az * az), uz = 2 * (ay * az + ax * aw)
+  const s = Math.sin((Math.PI * k) / 2), c = Math.cos((Math.PI * k) / 2)
+  const rx = ux * s, ry = uy * s, rz = uz * s, rw = c
+  // r ⊗ a: the turn about the top after a.
+  writeQuat(rw * ax + rx * aw + ry * az - rz * ay, rw * ay - rx * az + ry * aw + rz * ax, rw * az + rx * ay - ry * ax + rz * aw, rw * aw - rx * ax - ry * ay - rz * az, out)
+}
+
+/** A unit quaternion (made unit) into out.r as a row-major 3x3, and the pose marked turned. */
+function writeQuat(x: number, y: number, z: number, w: number, out: MotionPose): void {
+  const nq = Math.hypot(x, y, z, w)
+  x /= nq; y /= nq; z /= nq; w /= nq
+  const r = out.r
+  r[0] = 1 - 2 * (y * y + z * z); r[1] = 2 * (x * y - z * w); r[2] = 2 * (x * z + y * w)
+  r[3] = 2 * (x * y + z * w); r[4] = 1 - 2 * (x * x + z * z); r[5] = 2 * (y * z - x * w)
+  r[6] = 2 * (x * z - y * w); r[7] = 2 * (y * z + x * w); r[8] = 1 - 2 * (x * x + y * y)
+  out.full = true
+}
+
+/** Spherical blend from quaternion a (at `ao`) to b (at `bo`) by k, the shorter way, into out.r as a row-major 3x3. */
+function slerpInto(q: Float64Array, ao: number, bo: number, k: number, out: MotionPose): void {
+  let bx = q[bo], by = q[bo + 1], bz = q[bo + 2], bw = q[bo + 3]
+  const ax = q[ao], ay = q[ao + 1], az = q[ao + 2], aw = q[ao + 3]
+  let d = ax * bx + ay * by + az * bz + aw * bw
+  if (d < 0) { d = -d; bx = -bx; by = -by; bz = -bz; bw = -bw }
+  let wa = 1 - k, wb = k
+  if (d < 0.9995) {
+    const th = Math.acos(Math.min(1, d)), s = Math.sin(th)
+    wa = Math.sin((1 - k) * th) / s; wb = Math.sin(k * th) / s
+  }
+  writeQuat(wa * ax + wb * bx, wa * ay + wb * by, wa * az + wb * bz, wa * aw + wb * bw, out)
+}
+
+/**
+ * Corner `c`'s turn, from the heading at `ao` to the one at `bo`, by k: any
+ * turn the shorter way, but a half turn to the left as the object travels,
+ * from the heading it arrives with (run backward, it arrives on the leg after).
+ */
+function cornerInto(f: Facing, c: number, ao: number, bo: number, k: number, out: MotionPose): void {
+  if (f.flip[c]) { if (f.back) halfTurnInto(f.q, bo, 1 - k, out); else halfTurnInto(f.q, ao, k, out) }
+  else slerpInto(f.q, ao, bo, k, out)
+}
+
+/** A facing path's turn on leg i, `at` weight units into it, into `out` (its translation already written). */
+function faceAt(m: Motion, i: number, at: number, out: MotionPose): void {
+  const f = facingOf(m)
+  if (f.none) return
+  const n = m.pts.length / 4
+  const w = m.pts[i * 4 + 3]
+  const hs = f.half[i], he = f.half[(i + 1) % n]
+  if (at < hs) cornerInto(f, i, ((i + n - 1) % n) * 4, i * 4, smoothstep((at + hs) / (2 * hs)), out)
+  else if (w - at < he) cornerInto(f, (i + 1) % n, i * 4, ((i + 1) % n) * 4, smoothstep((at - (w - he)) / (2 * he)), out)
+  else slerpInto(f.q, i * 4, i * 4, 0, out)
 }
 
 /** Whether a word names a motion this reader knows. */
@@ -240,15 +445,41 @@ export function readMotion(raw: unknown): Motion | null {
   return read ? { ...read, word: raw[0] } : null
 }
 
-/** A payload's `anim`, as a reader keeps it: the first four entries, each read or ignored (§1.14). Never throws. */
+/** The facing an entry names, when it is exactly `["face", "path"]` or `["face", "upright"]`; null otherwise. */
+export function readFace(raw: unknown): PathFace | null {
+  if (!Array.isArray(raw) || raw.length !== 2 || raw[0] !== FACE_WORD) return null
+  return (PATH_FACES as readonly unknown[]).includes(raw[1]) ? (raw[1] as PathFace) : null
+}
+
+/**
+ * A payload's `anim`, as a reader keeps it: the first four entries, each read
+ * or ignored (§1.14), with a `face` entry read onto the path right before it
+ * (and ignored anywhere else: first, after another motion, after an ignored
+ * entry, after another `face`). Never throws.
+ */
 export function readAnim(raw: unknown): Motion[] {
   if (!Array.isArray(raw)) return []
   const out: Motion[] = []
+  let before: Motion | null = null
   for (const entry of raw.slice(0, MAX_MOTIONS)) {
+    const face = readFace(entry)
+    if (face) {
+      if (before && before.word === 'path') before.face = face
+      before = null
+      continue
+    }
     const m = readMotion(entry)
     if (m) out.push(m)
+    before = m
   }
   return out
+}
+
+/** How many entries a list of motions takes when written: one each, and one more for each facing path. */
+export function entryCount(list: readonly Pick<Motion, 'word' | 'face'>[]): number {
+  let n = list.length
+  for (const m of list) if (m.word === 'path' && m.face) n++
+  return n
 }
 
 /** The raw field, top level first (as walkConstrain's constrainOf). */
@@ -299,7 +530,7 @@ export function motionPose(m: Motion, u: number, out: MotionPose): MotionPose {
 }
 
 export function newPose(): MotionPose {
-  return { axis: -1, angle: 0, t: [0, 0, 0] }
+  return { axis: -1, angle: 0, t: [0, 0, 0], full: false, r: [1, 0, 0, 0, 1, 0, 0, 0, 1] }
 }
 
 /**
@@ -316,13 +547,16 @@ export function composeRender(poses: readonly MotionPose[], count: number, out: 
   for (let i = 0; i < count; i++) {
     const q = poses[i]
     // Apply the turn R to both (L, T): L <- R L, T <- R T.
-    if (q.axis >= 0 && q.angle !== 0) {
-      const c = Math.cos(q.angle), s = Math.sin(q.angle)
-      // Right-handed rotation about the axis, row-major r0..r8.
+    if (q.full || (q.axis >= 0 && q.angle !== 0)) {
+      // Right-handed rotation about the axis, row-major r0..r8; or a facing path's whole turn.
       let r0 = 1, r1 = 0, r2 = 0, r3 = 0, r4 = 1, r5 = 0, r6 = 0, r7 = 0, r8 = 1
-      if (q.axis === 0) { r4 = c; r5 = -s; r7 = s; r8 = c }
-      else if (q.axis === 1) { r0 = c; r2 = s; r6 = -s; r8 = c }
-      else { r0 = c; r1 = -s; r3 = s; r4 = c }
+      if (q.full) { const r = q.r; r0 = r[0]; r1 = r[1]; r2 = r[2]; r3 = r[3]; r4 = r[4]; r5 = r[5]; r6 = r[6]; r7 = r[7]; r8 = r[8] }
+      else {
+        const c = Math.cos(q.angle), s = Math.sin(q.angle)
+        if (q.axis === 0) { r4 = c; r5 = -s; r7 = s; r8 = c }
+        else if (q.axis === 1) { r0 = c; r2 = s; r6 = -s; r8 = c }
+        else { r0 = c; r1 = -s; r3 = s; r4 = c }
+      }
       const n0 = r0 * l0 + r1 * l3 + r2 * l6, n1 = r0 * l1 + r1 * l4 + r2 * l7, n2 = r0 * l2 + r1 * l5 + r2 * l8
       const n3 = r3 * l0 + r4 * l3 + r5 * l6, n4 = r3 * l1 + r4 * l4 + r5 * l7, n5 = r3 * l2 + r4 * l5 + r5 * l8
       const n6 = r6 * l0 + r7 * l3 + r8 * l6, n7 = r6 * l1 + r7 * l4 + r8 * l7, n8 = r6 * l2 + r7 * l5 + r8 * l8
@@ -372,6 +606,12 @@ export function writeMotion(m: Motion): unknown[] {
   return [m.word, ...axis, ...m.p, c, b, phi]
 }
 
+/** The entries a motion is written as: its own (writeMotion), and a facing path's `face` entry right after it. */
+export function writeEntries(m: Motion): unknown[][] {
+  const own = writeMotion(m)
+  return m.word === 'path' && m.face ? [own, [FACE_WORD, m.face]] : [own]
+}
+
 /**
  * `s` with `anim` set to `raw`, read as a reader would and written back
  * canonically; an empty result removes the field. The same object when it
@@ -380,7 +620,7 @@ export function writeMotion(m: Motion): unknown[] {
  */
 export function withAnim<T extends ShardModel>(s: T, raw: unknown): { shard: T; kept: Motion[] } {
   const kept = readAnim(raw)
-  const want = kept.length ? kept.map(writeMotion) : undefined
+  const want = kept.length ? kept.flatMap(writeEntries) : undefined
   const extra = s.extra ?? {}
   const top = (s as { anim?: unknown }).anim
   if (top === undefined && JSON.stringify(extra[ANIM_FIELD]) === JSON.stringify(want) && (want !== undefined) === Object.prototype.hasOwnProperty.call(extra, ANIM_FIELD)) return { shard: s, kept }

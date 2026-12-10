@@ -4,8 +4,8 @@
  * really uses (lib/viewPose).
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { PerspectiveCamera, Vector3 } from 'three'
-import { directionOf } from '../direction'
+import { Euler, PerspectiveCamera, Quaternion, Vector3 } from 'three'
+import { directionOf, levelBearing, turnBy, viewHeading } from '../direction'
 import { directionFromView, forgetViewPose, recordViewPose, toCameraFrame } from '../viewPose'
 
 afterEach(() => forgetViewPose())
@@ -59,5 +59,50 @@ describe('the view’s pose', () => {
     expect(directionFromView([0, 0, 0])!.words).toBe('Ahead')
     expect(directionFromView([-20, 0, 9])!.words).toBe('To the left')
     expect(directionFromView([0, 0, 30])!.words).toBe('Behind you')
+  })
+})
+
+describe('the way on the level from the live camera (saved chunks; owner, 2026-12-01)', () => {
+  const Y = new Vector3(0, 1, 0)
+  const turned = (yaw: number, pitch = 0): Quaternion => new Quaternion().setFromEuler(new Euler(pitch, yaw, 0, 'YXZ'))
+
+  it('turnBy turns a vector as three does', () => {
+    for (const q of [turned(0.7, -0.4), turned(-2.1, 1.2), new Quaternion().setFromAxisAngle(new Vector3(1, 2, 3).normalize(), 0.9)]) {
+      const want = new Vector3(0.3, -1.2, 2.5).applyQuaternion(q)
+      const got = turnBy([0.3, -1.2, 2.5], q)
+      expect(got[0]).toBeCloseTo(want.x, 9)
+      expect(got[1]).toBeCloseTo(want.y, 9)
+      expect(got[2]).toBeCloseTo(want.z, 9)
+    }
+    // A plain array quaternion reads the same.
+    const q = turned(1, 0.2)
+    expect(turnBy([1, 0, 0], [q.x, q.y, q.z, q.w])).toEqual(turnBy([1, 0, 0], q))
+  })
+
+  it('the heading is the line of sight laid flat, at any pitch, straight down and up included', () => {
+    const rest = viewHeading(new Quaternion())!
+    expect(rest[0]).toBeCloseTo(0)
+    expect(rest[1]).toBeCloseTo(-1)
+    for (const pitch of [-Math.PI / 2, -1, -0.2, 0.4, 1.3, Math.PI / 2]) {
+      const h = viewHeading(turned(Math.PI / 2, pitch))!
+      // A quarter turn left: looking down render -X.
+      expect(h[0]).toBeCloseTo(-1)
+      expect(h[1]).toBeCloseTo(0)
+    }
+  })
+
+  it('front, behind, left and right of a turned camera, never of the rest pose', () => {
+    const h = viewHeading(new Quaternion().setFromAxisAngle(Y, Math.PI))!
+    // Turned round: what is at render -Z (ahead at rest) is behind you.
+    expect(levelBearing([0, 0, -5], h)!.deg).toBeCloseTo(180)
+    expect(levelBearing([0, 0, 5], h)!.deg).toBeCloseTo(0)
+    expect(levelBearing([5, 0, 0], h)!.deg).toBeCloseTo(270)
+    expect(levelBearing([-5, 0, 0], h)!.deg).toBeCloseTo(90)
+    // Turned a quarter right, looking down: render +X is ahead, whatever the height.
+    const r = viewHeading(turned(-Math.PI / 2, -1.2))!
+    expect(levelBearing([3, 40, 0], r)!.deg).toBeCloseTo(0)
+    expect(levelBearing([0, 0, 3], r)!).toMatchObject({ right: expect.closeTo(1, 6), ahead: expect.closeTo(0, 6) })
+    // Straight above: no way on the level.
+    expect(levelBearing([0, 7, 0], r)).toBeNull()
   })
 })

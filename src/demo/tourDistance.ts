@@ -39,10 +39,18 @@ export interface TourPose {
   at: { x: bigint; y: bigint; z: bigint } | null
 }
 
-/** Whether the view on screen is a step's own place: the same point, or no view when the step is at your head. */
-export function atOwnPlace(at: TourPose['at'], focus: { x: bigint; y: bigint; z: bigint } | null): boolean {
-  if (at === null) return focus === null
-  return focus !== null && focus.x === at.x && focus.y === at.y && focus.z === at.z
+type Point = { x: bigint; y: bigint; z: bigint }
+
+const samePoint = (a: Point, b: Point): boolean => a.x === b.x && a.y === b.y && a.z === b.z
+
+/**
+ * Whether the view on screen is a step's own place: the same point, or, when the step is at your head, no view or a
+ * VIEW at your avatar (`head`: where you stand), which is where the /demo tour stands you now (tour-main-view PLAN.md
+ * 3.1).
+ */
+export function atOwnPlace(at: TourPose['at'], focus: Point | null, head: Point | null = null): boolean {
+  if (at === null) return focus === null || (head !== null && samePoint(focus, head))
+  return focus !== null && samePoint(focus, at)
 }
 
 /**
@@ -53,7 +61,7 @@ export function atOwnPlace(at: TourPose['at'], focus: { x: bigint; y: bigint; z:
  *   back, becomes the move to make.
  * - `reframed` when the rig re-framed on its own: the step's camera comes
  *   back only when the view has just arrived at the step's own place (block 1
- *   landing late, coming home to your head). A stop tapped somewhere else,
+ *   landing late, coming home to your head or to VIEW at your avatar). A stop tapped somewhere else,
  *   or a reframe while the view was already there, keeps the visitor's own
  *   pinch and angle.
  * - `take` each frame: the move, when the camera can make it now. In WALK,
@@ -73,9 +81,9 @@ export class TourCameraState {
     this.pending = r.set === null ? null : { distance: r.set, dir: pose?.dir ?? null }
   }
 
-  reframed(arrived: boolean, focus: { x: bigint; y: bigint; z: bigint } | null): void {
+  reframed(arrived: boolean, focus: Point | null, head: Point | null = null): void {
     const p = this.pose
-    if (p && arrived && atOwnPlace(p.at, focus)) this.pending = { distance: p.distance, dir: p.dir }
+    if (p && arrived && atOwnPlace(p.at, focus, head)) this.pending = { distance: p.distance, dir: p.dir }
   }
 
   take(canApply: boolean): Pick<TourPose, 'distance' | 'dir'> | null {

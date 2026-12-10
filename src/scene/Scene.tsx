@@ -23,6 +23,7 @@
 import { markSceneCanvas } from './sceneCanvas'
 import { Canvas, useThree } from '@react-three/fiber'
 import { sceneEvents } from './sceneEvents'
+import { ViewTapLayer, viewTapAiming } from './ViewTapLayer'
 import { GlowWorldCanvas } from './PointBillboards'
 import { OrbitControls } from '@react-three/drei'
 import { EffectComposer } from '@react-three/postprocessing'
@@ -44,11 +45,13 @@ import { WORLD_DOWN, upOf } from '../lib/walkDown'
 import { csDirection } from '../lib/pose'
 import { carryOrbit } from '../lib/zoomOrbit'
 import { AVATAR_LERP_MS, lerpRemaining } from '../lib/avatarLerp'
+import { takeCameraSnap } from '../lib/cameraSnap'
 import { setWalkFacing, walkBody, walkEye, walkFacing, walkFall, walkFallUp, walkGlide, walkRise } from '../lib/walkEye'
 import { WalkEyeRig } from './walkEyeRig'
 import { useAvatars } from '../store/useAvatars'
 import { tryEyeFor } from '../store/tryEye'
-import { clearWalkLook, lookRadPerPx, takeWalkLook, takeWalkLookRad, walkLookBy } from '../lib/walkLook'
+import { clearWalkLook, lookRadPerPx, takeWalkFace, takeWalkLook, takeWalkLookRad, walkLookBy } from '../lib/walkLook'
+import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
 import { STEP_UP_MAX } from '../store/walkStep'
@@ -80,7 +83,7 @@ import { StopCubes } from './StopCubes'
 import { StopBurst } from './StopBurst'
 import { TourLine } from './TourLine'
 import { useDemo } from '../store/useDemo'
-import { HOP_FRAME_MS, clearTutorialZoom, endShotEase, setTutorialFrame, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
+import { HOP_FRAME_MS, clearTutorialZoom, endShotEase, noteZoomFrom, setTutorialFrame, setTutorialRestore, takeTutorialRestore, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
 import { chestShotDir, easeOrbit, fitInBand, frameHop, liftSide, smooth01, type Orbit } from '../lib/hopFraming'
 import { TourCameraState } from '../demo/tourDistance'
 import { TransitAvatar } from './TransitAvatar'
@@ -97,10 +100,13 @@ import { SpawnMarker } from './SpawnMarker'
 import { TutorialBoxMark, TutorialTarget } from './TutorialTarget'
 import { TargetAvatars } from './TargetAvatars'
 import { PresenceAvatars } from './PresenceAvatars'
+import { PortalMirrors } from './PortalMirrors'
 import { WorldShards } from './WorldShards'
 import { TerrainLayer } from './TerrainLayer'
+import { HxWall } from './HxWall'
 import { PrizeToys } from './PrizeToys'
 import { WorldSeeds } from './WorldSeeds'
+import { FarShardDots } from './FarShardDots'
 import { WorldMessages } from './WorldMessages'
 import { ChestLooks } from './ChestLooks'
 import { BuildOccluders } from './BuildOccluders'
@@ -111,6 +117,7 @@ import { ShardGhost } from './ShardGhost'
 import { DeployRegionBox } from './DeployRegionBox'
 import { ScanRegionBox } from './ScanRegionBox'
 import { DoorRooms } from './DoorRooms'
+import { RoomOutline } from './RoomOutline'
 import { StepBox } from './StepBox'
 import { ChatRoomBox } from './ChatRoomBox'
 import { TargetProjector } from './TargetProjector'
@@ -118,15 +125,17 @@ import { Travel } from './Travel'
 import { TvLayer } from './TvLayer'
 import { TvScreenEffect } from './TvScreenEffect'
 import { useTv } from '../store/useTv'
+import { PortraitFovLens } from './PortraitFovLens'
 import { CAMERA_FAR, CAMERA_NEAR, FOV, ORBIT_MAX_DISTANCE, ORBIT_MIN_DISTANCE } from './camera'
 import { headlampReach, headlampUniforms } from './headlamp'
 import { lineFade } from './nearFade'
 import { COMPOSER_SAMPLES, useComposerBufferType } from './composerBudget'
+import { viewDpr } from './renderBudget'
 import './radialFog'
 import { fogFar, fogNear, stepFog, type FogState, type FogView } from './fog'
 import { cameraNear, nextReach, orbitMaxDistance, stepOrbitLimit, useDrawReach } from './buildZoom'
-import { flyGesture, panGesture, sceneMouse, steerToSpend, takeFlyReanchor, useFlyTouches, viewRig, type RigCamera } from './ViewFly'
-import { StartLock } from '../lib/viewCamera'
+import { panGesture, sceneMouse, steerToSpend, takeFlyReanchor, useFlyTouches, viewRig, type RigCamera } from './ViewFly'
+import { DollyEase, followBy, followTau, OrbitUndo, POLE_MARGIN } from '../lib/cameraFollow'
 
 /** Starting distance from the cursor, in cells. Orbit takes over from here. */
 const START_DISTANCE = 26
@@ -142,19 +151,10 @@ const START_DISTANCE = 26
  * Clamped to the orbit's own limit so the camera never starts somewhere it
  * cannot be dollied back to.
  */
-function startDistance(hasSphere: boolean): number {
+function startDistance(hasSphere: boolean, fov: number = FOV): number {
   if (!hasSphere) return START_DISTANCE
-  return Math.min(ORBIT_MAX_DISTANCE, sphereFrameDistance(FOV))
+  return Math.min(ORBIT_MAX_DISTANCE, sphereFrameDistance(fov))
 }
-
-/**
- * Time constant for the camera's follow, in seconds.
- *
- * Small enough that driving still feels direct, large enough that a keypress
- * glides rather than steps. Only real motion is eased; a change of render frame
- * is applied whole, see the rig.
- */
-const FOLLOW_TAU = 0.09
 
 /**
  * A click or scrub inside an owned hyperspace view is a move within one view
@@ -286,12 +286,18 @@ export function World(): JSX.Element {
       <TargetAvatars axes={axes} />
       <PresenceAvatars axes={axes} />
       <WorldShards axes={axes} />
+      {/* Portals: the live view through a window near you, the name as you come near, the ring where a portal lands you. */}
+      <PortalMirrors axes={axes} />
       {/* The blocks of the chunks you surveyed, in every mode, and TERRAIN's marks (TerrainLayer). */}
       <TerrainLayer axes={axes} />
+      {/* In first person, a wall at each nearby 2^X line above h12, in its hX box's colour and named by its height (Settings > hX boundaries). */}
+      <HxWall axes={axes} />
       {/* What a smash compiled, waiting where the build stood (PrizeToys). */}
       <PrizeToys axes={axes} />
       {/* Each seed's bloom, grown here from its DNA and the blocks since it was planted (DECK-0008). */}
       <WorldSeeds axes={axes} />
+      {/* The world shards and seeds too small on screen to draw, one dot each; also where their size cull runs (farCull.ts). */}
+      <FarShardDots />
       <WorldMessages axes={axes} />
       {/* Each hidden sound's full-volume sphere, behind the Settings switch (AudioSpheres). */}
       <AudioSpheres axes={axes} />
@@ -304,10 +310,14 @@ export function World(): JSX.Element {
       {/* SCAN mode's purple cube at the cursor (store/useScan.ts). */}
       <ScanRegionBox axes={axes} />
       <DoorRooms axes={axes} />
+      {/* A room you opened: one breath as its door opens or on SHOW, faint in VIEW while you stand in it. */}
+      <RoomOutline axes={axes} />
       <StepBox axes={axes} />
       <ChatRoomBox axes={axes} />
       <SecretRegions axes={axes} />
       <Cursor axes={axes} />
+      {/* VIEW's tap on a touch screen: the grid patch and the ghost cursor while a finger is down (ViewTapLayer). */}
+      <ViewTapLayer />
       <Avatar />
       {import.meta.env.DEV && <WalkProbe axes={axes} />}
     </group>
@@ -493,7 +503,9 @@ const NO_SHIFT = { x: 0, y: 0 }
  * across as the 16:9 stream's camera is from top to bottom (portraitFov), so
  * a shot frames its subject across the narrow frame as it does on the wide
  * one and the tall frame fills with the world above and below. Mounted on
- * that stream alone; everywhere else the camera keeps FOV.
+ * that stream alone; everywhere else PortraitFovLens sets the camera's angle
+ * (FOV while the screen is as wide as tall or wider; taller than wide, the
+ * Settings choice, or the widest the screen allows with none).
  */
 function PortraitLens(): null {
   const camera = useThree((s) => s.camera) as PerspectiveCamera
@@ -636,6 +648,22 @@ function glideAxes(view: Quaternion): typeof glideFor {
   return glideFor
 }
 
+/** OrbitControls as spendCoast needs it. */
+interface Coasting { enableDamping: boolean; update: () => void }
+
+/**
+ * Spend what is left of the controls' coast (their damping) at once: one
+ * update with no damping applies the rest of the turn and zeroes it, so the
+ * turn a touch's first finger began does not go on under OrbitUndo's way
+ * back (lib/cameraFollow.ts).
+ */
+function spendCoast(c: Coasting): void {
+  const damping = c.enableDamping
+  c.enableDamping = false
+  c.update()
+  c.enableDamping = damping
+}
+
 function Rig(): JSX.Element {
   const view = useCyberspace((s) => s.view)
   const genesisId = useCyberspace((s) => s.genesisId)
@@ -697,11 +725,11 @@ function Rig(): JSX.Element {
   const eyeVec = useMemo(() => new Vector3(), [])
   const eyeFwd = useMemo(() => new Vector3(), [])
 
-  // Locked means the camera travels with the cursor, so an axis-aligned view
-  // stays framed on it as you drive. Aligning with Shift+WASD re-locks; orbiting
-  // breaks the lock, because once you have chosen an angle you are looking at
-  // the space rather than following the cursor through it.
-  const locked = useRef(true)
+  // The camera always travels with the cursor (lib/cameraFollow.ts): it moves
+  // by exactly what the follow point moves, so the angle you chose stays and
+  // the keys keep their screen directions. It used to stop following once
+  // you orbited and only turn to watch the cursor, which near Y- spun the
+  // view half a turn (arkinox, 2026-12-03).
   const smooth = useRef(new Vector3())
   const prevOrigin = useRef<Position | null>(null)
   const prevScale = useRef(-1)
@@ -746,7 +774,7 @@ function Rig(): JSX.Element {
   // the wheel alike): the tutorial's shots stand down and leave it with them.
   useEffect(() => {
     const c = controls.current as unknown as { addEventListener?: (t: string, f: () => void) => void; removeEventListener?: (t: string, f: () => void) => void } | null
-    const standDown = (): void => { clearTutorialZoom(); setTutorialFrame(null) }
+    const standDown = (): void => { clearTutorialZoom(); setTutorialFrame(null); setTutorialRestore(null) }
     c?.addEventListener?.('start', standDown)
     return () => c?.removeEventListener?.('start', standDown)
   }, [])
@@ -756,7 +784,10 @@ function Rig(): JSX.Element {
   // the far side of Earth from it (arkinox, 2026-10-27); but a stop tapped
   // elsewhere, or a reframe while the view was already there, keeps the
   // visitor's own pinch and angle (review of #523).
-  const reposeTour = (arrived: boolean): void => { tourCam.reframed(arrived, useCyberspace.getState().focus?.position ?? null) }
+  const reposeTour = (arrived: boolean): void => {
+    const s = useCyberspace.getState()
+    tourCam.reframed(arrived, s.focus?.position ?? null, s.position)
+  }
 
   // Re-framed on an axis snap and on a respawn. A respawn moves the render
   // origin home in one step, and the per-frame shift below would faithfully
@@ -802,7 +833,6 @@ function Rig(): JSX.Element {
       if (cells === 0) return
       if (cells < GLIDE_MAX_CELLS) {
         glideLeft.current = GLIDE_SECONDS
-        locked.current = true
         return
       }
       const offset = keptOffset()
@@ -812,7 +842,6 @@ function Rig(): JSX.Element {
       smooth.current.set(x, y, z)
       c.target.copy(smooth.current)
       c.object.position.copy(smooth.current).add(offset)
-      locked.current = true
       prevOrigin.current = null
       c.update()
       reposeTour(arrived)
@@ -865,7 +894,6 @@ function Rig(): JSX.Element {
       if (cells === 0) return
       if (cells < GLIDE_MAX_CELLS) {
         glideLeft.current = GLIDE_SECONDS
-        locked.current = true
         return
       }
       const offset = keptOffset()
@@ -875,7 +903,6 @@ function Rig(): JSX.Element {
       smooth.current.set(x, y, z)
       c.target.copy(smooth.current)
       c.object.position.copy(smooth.current).add(offset)
-      locked.current = true
       prevOrigin.current = null
       c.update()
       reposeTour(arrived)
@@ -887,8 +914,7 @@ function Rig(): JSX.Element {
     const [x, y, z] = s.cursorOffset()
     smooth.current.set(x, y, z)
     c.target.copy(smooth.current)
-    c.object.position.set(x, y, z + startDistance(interestSphere(s.focus, s.scaleExp) !== null))
-    locked.current = true
+    c.object.position.set(x, y, z + startDistance(interestSphere(s.focus, s.scaleExp) !== null, (c.object as { fov?: number }).fov))
     prevOrigin.current = null
     c.update()
     reposeTour(arrived)
@@ -951,11 +977,11 @@ function Rig(): JSX.Element {
   useFlyTouches(surface)
   // The camera as the offset reads it, gathered once so the frame allocates nothing.
   const rigCam = useMemo<RigCamera>(() => ({ position: new Vector3(), target: new Vector3(), quaternion: new Quaternion(), fov: FOV, heightPx: 1 }), [])
-  // OrbitControls starts (onStart) the moment a finger or button lands,
-  // before anyone knows whether it orbits, pinches or pans: the unlock waits
-  // for an orbit or a pinch to show itself, and a pan leaves the follow as it
-  // was (lib/viewCamera.ts StartLock; review of #635, S1).
-  const startLock = useMemo(() => new StartLock(), [])
+  // A second finger a beat after the first takes back the first finger's
+  // turn (lib/cameraFollow.ts OrbitUndo; arkinox, 2026-12-03).
+  const orbitUndo = useMemo(() => new OrbitUndo(), [])
+  // A pinch decided late catches up over a few frames (lib/cameraFollow.ts DollyEase).
+  const dollyEase = useMemo(() => new DollyEase(), [])
   const pressed = (): number => panGesture.fingers + (sceneMouse.down ? 1 : 0)
   // The frame's target, with the offset added (viewRig.apply).
   const aimAt = useMemo(() => new Vector3(), [])
@@ -966,12 +992,17 @@ function Rig(): JSX.Element {
   useFrame((state, dt) => {
     const c = controls.current
     if (!c) return
+    // What the look and the follow may spend this frame: after a stall, a few
+    // frames' worth, so the turn the mouse made meanwhile and the catch-up
+    // to where you are go in over the next frames, not in one. The same tick
+    // moves the walk's clock (walkNow), which the walk, the fall and a jump
+    // read below (lib/stallDt.ts). Once a frame, first.
+    const handDt = dt > 0 ? tickWalkClock() : 0
     // Drag-to-steer: a drag on a held Forward or Back fly button orbits the
     // camera about its target by the drag (lib/viewFly.ts), the way a drag on
     // open scene would. Applied before anything reads the orbit, so the frame
     // keeps the new angle; OrbitControls.update at the end derives its spherical
-    // from the camera's position, so moving it here sticks. Breaks the lock,
-    // as any orbit does: once you have steered you are looking, not following.
+    // from the camera's position, so moving it here sticks.
     // Anything pressed on the scene is already turning the camera: the
     // button's drag (a resting thumb's wobble) is drained and not spent
     // (ViewFly.ts steerToSpend; arkinox, 2026-11-12).
@@ -985,7 +1016,6 @@ function Rig(): JSX.Element {
       steerSph.makeSafe()
       steerVec.setFromSpherical(steerSph)
       c.object.position.copy(c.target).add(steerVec)
-      locked.current = false
     }
     // In flight, a turn since the last frame (OrbitControls between frames,
     // the steer above) turns the camera in place, not about the view's
@@ -1016,11 +1046,40 @@ function Rig(): JSX.Element {
     viewRig.before(rigCam, dt)
     // A fly glides by the offset, not the follow: no stretched glide under it.
     if (viewRig.flying) glideLeft.current = 0
-    if (startLock.frame(panGesture.pinching, flyGesture.orbited || sceneMouse.dragged, pressed())) locked.current = false
     const s = useCyberspace.getState()
-    // A pan's fingers drifting apart never zoom (lib/viewCamera.ts PanGesture).
-    c.enableZoom = !s.walking && !panGesture.panning
+    // A pan's fingers drifting apart never zoom, and two fingers that have
+    // not yet shown a pan or a pinch do not zoom either: a pinch, once it
+    // shows, catches up with the spread (lib/viewCamera.ts PanGesture).
+    const zoomWas = c.enableZoom
+    c.enableZoom = !s.walking && !panGesture.panning && !panGesture.undecided
+    // A finger held still in VIEW aims the tap (ViewTapLayer): the camera stands still while it slides the ghost.
+    const rotate = !s.walking && !viewTapAiming()
+    if (c.enableRotate !== rotate) c.enableRotate = rotate
+    // A pinch decided late: its first move carries the whole spread since the
+    // fingers landed, which goes in over a few frames (lib/cameraFollow.ts DollyEase).
+    if (!zoomWas && c.enableZoom && panGesture.pinching) dollyEase.arm()
+    else if (!panGesture.pinching) dollyEase.disarm()
+    if (dollyEase.busy) {
+      const d = c.object.position.distanceTo(c.target)
+      const want = dollyEase.step(d, dt)
+      if (d > 0 && want !== d) c.object.position.sub(c.target).multiplyScalar(want / d).add(c.target)
+    }
+    // Two fingers on the scene, the second a beat after the first: the first
+    // finger's turn meanwhile is taken back (lib/cameraFollow.ts OrbitUndo).
+    // The controls' own coast from that turn is spent first (an update with
+    // no damping applies what is left of it and zeroes it), so it does not
+    // go on turning under the way back.
+    if (panGesture.takeUndo() && !s.walking) {
+      spendCoast(c as unknown as Coasting)
+      orbitUndo.begin(lastOffset.current.copy(c.object.position).sub(c.target))
+    }
+    if (orbitUndo.active && (s.walking || eye.current)) orbitUndo.cancel()
+    orbitUndo.step(c.object.position, c.target, dt)
     lastOffset.current.copy(c.object.position).sub(c.target)
+    // The turn to take back to, as it stood with no finger on the scene, and
+    // the turn a finger has made since, frame by frame.
+    if (panGesture.fingers === 0) orbitUndo.note(lastOffset.current)
+    else orbitUndo.track(lastOffset.current)
     // The anchor, not the position: in history the scene is drawn from the
     // action being looked at, and the camera has to ride that the same way it
     // rides a commit.
@@ -1102,7 +1161,6 @@ function Rig(): JSX.Element {
         glideLeft.current = 0
         smooth.current.set(tx, ty, tz)
         c.object.position.copy(smooth.current).add(keptOffset())
-        locked.current = true
       } else if (shift[0] !== 0 || shift[1] !== 0 || shift[2] !== 0) {
         c.object.position.x += shift[0]
         c.object.position.y += shift[1]
@@ -1113,11 +1171,24 @@ function Rig(): JSX.Element {
       }
     }
 
+    // VIEW's RECALL (lib/cameraSnap.ts; owner, 2026-12-07: "Recall is instant, with no lerp"): a cut onto the avatar
+    // this frame, the orbit's angle and distance kept, the cut a jump too far to glide gets (above). With no path
+    // (continuous null) the offset below goes too, a pan or what a fly kept, at once. Nothing else asks for it, so a
+    // hop's glide, a cursor step's follow and a recentre still ease.
+    const snapped = takeCameraSnap()
+    if (snapped) {
+      continuous = null
+      glideLeft.current = 0
+      smooth.current.set(tx, ty, tz)
+      c.object.position.copy(smooth.current).add(keptOffset())
+    }
+
     // The camera's offset from its orbit (a pan, a fly not yet landed, or the
     // ease back from either): the camera and the follow point take its
     // change straight, locked or not, and the target comes back with it.
     aimAt.set(tx, ty, tz)
-    viewRig.apply(aimAt, continuous, c.object.position, smooth.current)
+    // A zoom keeps a pan (in render cells); a cut or the first frame does not.
+    viewRig.apply(aimAt, continuous, c.object.position, smooth.current, prevScale.current >= 0 && prevScale.current !== s.scaleExp)
     tx = aimAt.x
     ty = aimAt.y
     tz = aimAt.z
@@ -1197,8 +1268,13 @@ function Rig(): JSX.Element {
     // than a fixed fraction so the rate does not change with frame rate. A
     // hyperspace fly-to stretches the time constant so the camera sails to
     // the selected stop instead of flicking.
-    if (glideLeft.current > 0) glideLeft.current = Math.max(0, glideLeft.current - dt)
-    const k = 1 - Math.exp(-dt / (glideLeft.current > 0 ? GLIDE_TAU : FOLLOW_TAU))
+    if (glideLeft.current > 0) glideLeft.current = Math.max(0, glideLeft.current - handDt)
+    // The follow's own time constant grows with how far it has to go
+    // (lib/cameraFollow.ts followTau): a step of a cell or two is crisp, a
+    // jump of tens or hundreds of cells that came without a fly (a portal, a
+    // far tap) glides there instead of whipping across in a third of a second.
+    const tau = glideLeft.current > 0 ? GLIDE_TAU : followTau(Math.hypot(tx - smooth.current.x, ty - smooth.current.y, tz - smooth.current.z))
+    const k = 1 - Math.exp(-handDt / tau)
     let dx = (tx - smooth.current.x) * k
     let dy = (ty - smooth.current.y) * k
     let dz = (tz - smooth.current.z) * k
@@ -1217,16 +1293,10 @@ function Rig(): JSX.Element {
       dz = tz - smooth.current.z
     }
 
-    // Locked, the camera moves with what it is framing, which preserves the
-    // orbit offset exactly. Unlocked it stays put and only re-aims.
-    if (locked.current) {
-      c.object.position.x += dx
-      c.object.position.y += dy
-      c.object.position.z += dz
-    }
-    smooth.current.x += dx
-    smooth.current.y += dy
-    smooth.current.z += dz
+    // The camera moves with what it is framing, by the same eased step, which
+    // keeps the orbit's angle and distance exactly (lib/cameraFollow.ts): it
+    // never stands still and turns to watch the cursor.
+    followBy(c.object.position, smooth.current, dx, dy, dz)
 
     // The step WALK eases the walker point along a straight line between
     // gibsons, which runs under a hill's crown or a stair's nosing: lifted
@@ -1239,10 +1309,7 @@ function Rig(): JSX.Element {
         // Along the walker's up: against its gravity, or cyberspace +Y with gravity off (store/walkFluid.ts groundFluid).
         const g = useWalk.getState().gravity ? walkDown() : WORLD_DOWN
         const u = renderUp(s.view, g.axis, g.dir < 0 ? 1 : -1)
-        smooth.current.x += u[0] * lift
-        smooth.current.y += u[1] * lift
-        smooth.current.z += u[2] * lift
-        if (locked.current) { c.object.position.x += u[0] * lift; c.object.position.y += u[1] * lift; c.object.position.z += u[2] * lift }
+        followBy(c.object.position, smooth.current, u[0] * lift, u[1] * lift, u[2] * lift)
       }
     } else stepFloor(NO_LEAD)
 
@@ -1279,10 +1346,13 @@ function Rig(): JSX.Element {
       const along = s.walking && walkLook.current ? walkDir.copy(walkLook.current) : walkDir.copy(c.object.position).sub(smooth.current).sub(eyeShift.current)
       if (along.lengthSq() === 0) along.set(0, 0, 1)
       if (s.walking && walkLook.current) {
-        const [lx, ly] = takeWalkLook(dt)
+        // A facing asked by the scene's stager (lib/walkLook.ts faceWalkToward: the tour's green box), once, before this frame's own turning.
+        const face = takeWalkFace(s.axes())
+        if (face) along.set(face[0], face[1], face[2])
+        const [lx, ly] = takeWalkLook(handDt)
         if (lx !== 0 || ly !== 0) along.copy(orbitOffset(along, lx, ly, lookRadPerPx(state.size.width)))
         // LOOK's drags (hud/WalkLookSphere.tsx), already in radians.
-        const [rx, ry] = takeWalkLookRad(dt)
+        const [rx, ry] = takeWalkLookRad(handDt)
         if (rx !== 0 || ry !== 0) along.copy(orbitOffset(along, rx, ry, 1))
       }
       // The camera looks from the avatar's eye (lib/avatarEye.ts), not its
@@ -1318,7 +1388,6 @@ function Rig(): JSX.Element {
       walkBody.copy(eyeRig.body)
       c.object.position.copy(smooth.current).add(eyeShift.current).addScaledVector(along.normalize(), d)
       c.minDistance = Math.min(ORBIT_MIN_DISTANCE, d * 0.5)
-      locked.current = true
       if (t >= 1 && !s.walking) { eye.current = null; c.minDistance = ORBIT_MIN_DISTANCE; eyeMix.current = 0; eyeShift.current.set(0, 0, 0) }
     }
     walkEye.copy(smooth.current)
@@ -1352,12 +1421,16 @@ function Rig(): JSX.Element {
     // shoulder. A framed hop eases the camera to its shot over HOP_FRAME_MS,
     // the time the avatar is held for it (lib/hopStage.ts holdGlide).
     const cam = useTutorialCam.getState()
-    const tutorialZoom = cam.zoom
+    // The orbit from before a card's zoom, put back as the tutorial is skipped or paused on it (useTutorialCam
+    // `restore`): out of WALK eased to as a zoom is; in WALK taken below as where leaving WALK goes back out to.
+    const restoring = cam.zoom === null && !s.walking && cam.restore !== null
+    const tutorialZoom = restoring ? cam.restore : cam.zoom
     // The chest shot's ease ends as the player takes the camera; its centre stays (above).
     if (cam.shot?.ease && (s.walking || pressed() > 0)) endShotEase()
     if ((tutorialZoom !== null || cam.frame !== null) && (s.walking || pressed() > 0)) {
       clearTutorialZoom()
       setTutorialFrame(null)
+      if (pressed() > 0) setTutorialRestore(null)
     } else if (want === null && !eye.current) {
       if (frame !== null && hopEnds !== null) {
         let shot = frameShot.current
@@ -1400,10 +1473,12 @@ function Rig(): JSX.Element {
         if (cur < 1e-4) off.set(0, 0, 1)
         off.normalize()
         const target = Math.min(ORBIT_MAX_DISTANCE, Math.max(ORBIT_MIN_DISTANCE, tutorialZoom))
+        // Where the ask found the camera, so a card can put it back (useTutorialCam noteZoomFrom).
+        if (!restoring && cur >= 1e-4) noteZoomFrom(cur)
         const k = 1 - Math.exp(-dt / 0.4)
         const nd = cur < 1e-4 ? target : cur + (target - cur) * k
         let turned = true
-        if (cam.from) {
+        if (cam.from && !restoring) {
           // Cyberspace x, y, z put into the view's render axes, as the tour's side is.
           const axes = s.axes()
           const comp = cam.from
@@ -1414,7 +1489,10 @@ function Rig(): JSX.Element {
         }
         c.object.position.copy(c.target).addScaledVector(off, nd)
         lastOffset.current.copy(c.object.position).sub(c.target)
-        if (Math.abs(nd - target) < 0.05 && turned) clearTutorialZoom()
+        if (Math.abs(nd - target) < 0.05 && turned) {
+          if (restoring) setTutorialRestore(null)
+          else clearTutorialZoom()
+        }
       }
     }
     // A VIEW fly brought the orbit in, and RECALL or VIEW's end asks for it
@@ -1425,8 +1503,11 @@ function Rig(): JSX.Element {
     if (s.walking) {
       const back = viewRig.takeRestore()
       if (back !== null) outTo.current = back
+      const tutorialBack = takeTutorialRestore()
+      if (tutorialBack !== null) outTo.current = tutorialBack
     }
-    if (viewRig.restoreOrbit(c.object.position, c.target, dt, s.walking || pressed() > 0 || tutorialZoom !== null || frame !== null || cam.shot?.ease === true || want !== null || eye.current !== null)) {
+    // RECALL's cut (snapped, above) takes the orbit's way back out at once too: one frame long enough to finish it.
+    if (viewRig.restoreOrbit(c.object.position, c.target, snapped ? 60 : dt, s.walking || pressed() > 0 || tutorialZoom !== null || frame !== null || cam.shot?.ease === true || want !== null || eye.current !== null)) {
       lastOffset.current.copy(c.object.position).sub(c.target)
     }
     // How far the orbit pulls back: 96 cells, or in BUILD BUILD_MAX_GIBSONS at
@@ -1450,6 +1531,7 @@ function Rig(): JSX.Element {
     viewRig.mark(c.object.position, c.target)
     c.update()
     viewRig.pivot(c.object.position, c.target, smooth.current, !c.autoRotate)
+    dollyEase.mark(c.object.position.distanceTo(c.target))
     if (s.walking) (walkLook.current ??= new Vector3()).copy(c.object.position).sub(c.target).normalize()
   })
 
@@ -1461,9 +1543,11 @@ function Rig(): JSX.Element {
       minDistance={ORBIT_MIN_DISTANCE}
       maxDistance={ORBIT_MAX_DISTANCE}
       dampingFactor={0.12}
+      // A hair short of straight down or up (lib/cameraFollow.ts POLE_MARGIN).
+      minPolarAngle={POLE_MARGIN}
+      maxPolarAngle={Math.PI - POLE_MARGIN}
       autoRotate={tutorialSpin}
       autoRotateSpeed={0.6}
-      onStart={() => { if (startLock.start(pressed())) locked.current = false }}
     />
   )
 }
@@ -1485,9 +1569,12 @@ export const Scene = memo(function Scene(): JSX.Element {
   const bloom = useMemo(() => <><WorldBloom /><TvScreenEffect /></>, [])
   return (
     <Canvas
+      // Named so No HUD can leave it alone while it hides the rest of the screen (styles.css .app--nohud).
+      className="scene-view"
       camera={{ fov: FOV, position: [0, 0, START_DISTANCE], near: CAMERA_NEAR, far: CAMERA_FAR }}
       // The stream draws at the capture's ratio, 1 to 1.5 (lib/tv/broadcast): a predictable picture and cost.
-      dpr={isBroadcast() ? broadcastDpr() : [1, 2]}
+      // A touch screen at 1 to 1.5, as its frames allow (renderBudget.ts, frameDriver.tsx); a desktop at 1 to 2.
+      dpr={isBroadcast() ? broadcastDpr() : viewDpr()}
       // high-performance: ask for the discrete GPU and against power-save
       // clocking, so a visually quiet frame still ships on time.
       // No antialias on the canvas itself: every frame is drawn by the
@@ -1513,7 +1600,7 @@ export const Scene = memo(function Scene(): JSX.Element {
       <Rig />
       <HeadlampRig />
       <LensShift />
-      {isPortraitBroadcast() && <PortraitLens />}
+      {isPortraitBroadcast() ? <PortraitLens /> : <PortraitFovLens />}
       <CameraShare />
       <ScreenAxes />
       {/* Glow halos here keep the bloom's tag, follow the Settings switch, and are strangers' unless a shard is trusted (scene/PointBillboards.tsx). */}

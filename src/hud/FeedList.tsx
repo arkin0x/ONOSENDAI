@@ -3,10 +3,10 @@
  * newest first, a picture of each, who made it, and a page more as the end
  * scrolls into view.
  *
- * Shared by the two places the feed is shown: the FEED tab of PLACE OBJECT,
- * where a tap lines the object up at the build cursor, and the SHARD FEED
- * window, where each tile carries DEPLOY AN INSTANCE and REMIX, and a tap on
- * the tile opens the shard's card (usePublicShard, arkinox 2026-11-14). The data is
+ * Shown in the bag's SHARDS › FEED (hud/StashModals.tsx BagFeed; the SHARD
+ * FEED window and PLACE OBJECT's FEED tab are gone, unified BAG plan PR 6),
+ * where each tile carries PLACE A COPY and REMIX, and a tap on the tile
+ * opens the shard's card (usePublicShard, arkinox 2026-11-14). The data is
  * useFeed's (sno-core's read); the pictures are ShardThumb's, as in every
  * other list of shards.
  *
@@ -17,13 +17,14 @@
  * like a profile picture (https only, no referrer), not drawn here.
  */
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { nip19 } from 'nostr-tools'
 import { ExternalLink, LockKeyhole, RefreshCw } from 'lucide-react'
 import { feedItems, isListing, type FeedListing, type FeedObject } from 'sno-core/feed'
 import { domainShown, listingPictures, satsLabel } from '../lib/listing'
 import { useSellerLink } from '../hooks/useSellerLink'
 import { useFeed } from '../store/useFeed'
+import { useScrollMemory } from '../hooks/useScrollMemory'
 import { useProfile } from '../hooks/useProfile'
 import { profileLabel } from '../store/useProfiles'
 import { ShardThumb } from './ShardThumb'
@@ -124,8 +125,14 @@ export function feedName(o: FeedObject | FeedListing): string {
  * Model): only entries whose name holds it are shown, the matched part
  * marked. Pages keep coming while the end of the list is in view, so a
  * search reaches past the first page.
+ *
+ * `scrollName` names the list for hooks/useScrollMemory: it comes back where
+ * it was scrolled to (PLACE OBJECT's FEED after CANCEL or DONE, owner
+ * 2026-12-02). The pages read stay in useFeed, so the rows are there again
+ * at once; while a page is still being read the place goes back only once
+ * the list can reach it.
  */
-export function FeedList({ onPick, onOpen, actions, query = '' }: { onPick?: (o: FeedObject) => void; onOpen?: (o: FeedObject) => void; actions?: (o: FeedObject) => ReactNode; query?: string }): JSX.Element {
+export function FeedList({ onPick, onOpen, actions, query = '', scrollName }: { onPick?: (o: FeedObject) => void; onOpen?: (o: FeedObject) => void; actions?: (o: FeedObject) => ReactNode; query?: string; scrollName?: string }): JSX.Element {
   const allObjects = useFeed((s) => s.objects)
   const allListings = useFeed((s) => s.listings)
   // Less what the mute list hides: someone blocked, or one muted by its id (store/useMutes).
@@ -142,6 +149,10 @@ export function FeedList({ onPick, onOpen, actions, query = '' }: { onPick?: (o:
   const end = useRef<HTMLLIElement>(null)
   // The list's own scroll box: the root every observer here measures against.
   const [list, setList] = useState<HTMLUListElement | null>(null)
+  // Ready once a read has started and finished: before the first, nothing is drawn yet.
+  const read = useFeed((s) => s.started && !s.loading)
+  const remember = useScrollMemory(scrollName ?? '', read)
+  const listRef = useCallback((el: HTMLUListElement | null) => { setList(el); if (scrollName) remember(el) }, [remember, scrollName])
 
   // The first page on first sight; the feed is kept after that (useFeed).
   useEffect(() => { useFeed.getState().start() }, [])
@@ -162,7 +173,7 @@ export function FeedList({ onPick, onOpen, actions, query = '' }: { onPick?: (o:
 
   return (
     <div className="feed">
-      <ul className="feed__list" ref={setList}>
+      <ul className="feed__list" ref={listRef}>
         {items.map((o) => isListing(o)
           ? <ListingTile key={o.address} listing={o} query={key} />
           : <Tile key={o.address} object={o} onPick={onPick} onOpen={onOpen} actions={actions} query={key} />)}

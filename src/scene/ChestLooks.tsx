@@ -33,6 +33,7 @@ import { ChestLoot, HOVER_Y, LOOT_SIDE } from './ChestLoot'
 import { ShardMesh } from './ShardMesh'
 import { chestLoot, type LootObject } from '../lib/lootObjects'
 import { holdsEntry } from '../lib/inventory'
+import { useBlueprints } from '../store/useBlueprints'
 import { hidesThing } from '../lib/muteList'
 import { useInventory } from '../store/useInventory'
 import { useReducedMotion } from '../hooks/useReducedMotion'
@@ -123,6 +124,10 @@ export function ChestLooks({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const opened = useOpenedChests((s) => s.opened)
   const playing = useOpenCeremony((s) => s.playing)
   const items = useInventory((s) => s.items)
+  // A blueprint is held in BLUEPRINTS, not ITEMS (lib/inventory.ts holdsEntry): a TAKE A COPY or TAKE ALL
+  // changes only this, and the loot must be read again for the sheet to leave the chest (arkinox,
+  // 2026-12-04: "taking the blueprints didnt cause the floating scrolls to disappear").
+  const cards = useBlueprints((s) => s.cards)
   // Whose ITEMS these are, and whether they are read: until then no loot, or
   // what you hold would float out for a moment after an identity switch.
   const itemsReady = useInventory((s) => s.owner === me && s.storage !== 'loading')
@@ -158,12 +163,20 @@ export function ChestLooks({ axes }: { axes: ViewAxes }): JSX.Element | null {
     }
     pruneLookFrames(frames.current, new Set(out.map((w) => w.key)))
     return out
-    // mine, discovered, curated and muted are what worldItems reads.
+    // mine, discovered, curated and muted are what worldItems reads; cards is what holdsEntry reads for a blueprint.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [anchor, anchorPlane, scaleExp, axes, me, mine, discovered, curated, muted, opened, items, itemsReady, follows, reach, sealed])
+  }, [anchor, anchorPlane, scaleExp, axes, me, mine, discovered, curated, muted, opened, items, cards, itemsReady, follows, reach, sealed])
 
-  // OPEN asks whether a chest is drawn, to know whether its ceremony can be seen (store/useOpenCeremony).
-  useEffect(() => { setDrawnLooks(placed.map((w) => w.key)) }, [placed])
+  // OPEN asks whether a chest is drawn, to know whether its ceremony can be seen, and the tour's
+  // finish card waits for its chest to be (store/useOpenCeremony). Said in the frame that draws
+  // them, not at React's commit: a chest is drawn when a frame draws it (owner's iPad, 2026-12-02).
+  const owed = useRef<string[] | null>(null)
+  useEffect(() => { owed.current = placed.map((w) => w.key) }, [placed])
+  useFrame(() => {
+    if (owed.current === null) return
+    setDrawnLooks(owed.current)
+    owed.current = null
+  })
   useEffect(() => () => setDrawnLooks([]), [])
 
   if (placed.length === 0) return null

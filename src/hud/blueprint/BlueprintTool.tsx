@@ -17,8 +17,8 @@
  *    BLUEPRINTS › MINE until it is placed.
  */
 
-import { useEffect, useLayoutEffect, useMemo, useState, type CSSProperties } from 'react'
-import { ArrowLeft, ArrowRight, Boxes, Check, DraftingCompass, Eye, EyeOff, Lock, MapPin, Minus, Plus, Radar, RotateCcw, ScanSearch, Stamp } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { ArrowLeft, ArrowRight, Boxes, Check, DraftingCompass, Eraser, Eye, EyeOff, Lock, MapPin, Minus, Plus, Radar, RotateCcw, ScanSearch, Stamp, Undo2 } from 'lucide-react'
 import { toPayload, type ShardModel } from 'sno-core/shards'
 import { useBlueprintTool, partsList, revealSummary, shownCell, type ToolStep } from '../../store/useBlueprintTool'
 import { useBlueprints } from '../../store/useBlueprints'
@@ -40,17 +40,21 @@ import { withAuthoredConstrain } from '../../lib/walkConstrain'
 import { isKeyItem } from '../../lib/inventory'
 import { ModalClose } from '../ui/ModalClose'
 import { ItemThumb } from '../ItemThumb'
-import { BAR_WORDS, backfillKitPrints, includedPrizes, kitPieces, prizeBar, setIncluded, type GuardInput } from '../../lib/blueprint/prizeGuard'
+import { MISSING_NOTE, UNPUBLISHED_LINES, publishedByMe } from '../../lib/blueprint/prizeGuard'
+import { prizeModelOf } from '../../store/useShards'
+import { shardRefusal } from '../../lib/hidden'
 import { usePublished } from '../../store/usePublished'
 import { modelEditedAt, modelRef, useNewestFirst } from '../ShardFolders'
 import { useShardFolders } from '../../store/useShardFolders'
-import { flatFolders, folderOf, isWithin, pathOf } from '../../lib/shardFolders'
+import { FolderChips, chipWhileRead, inFolder } from '../FolderChips'
 import { Stacked, useModalStack } from '../modalStack'
 import { BlueprintModel } from './BlueprintModel'
 import { BlueprintLanding } from './BlueprintLanding'
 import { ExamineSheet, constructionWords, materialsWords, prizeShort } from './ExamineSheet'
 import type { Position } from '../../lib/space'
 import type { NostrEvent } from '../../lib/events'
+import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from '../../store/tourBuilds'
+import { needWorkshop } from '../../store/workshopStorage'
 
 const STEPS = ['ARRANGEMENT', 'PRIZE', 'SETTINGS', 'SEAL'] as const
 const VIEW_WORDS: Record<PrizeView, string> = { x: 'FROM +X', y: 'FROM ABOVE', z: 'FACING THE SUN', iso: 'ISOMETRIC' }
@@ -135,6 +139,64 @@ function usePixelSnap(): (el: HTMLElement | null) => void {
   return setEl
 }
 
+/** How long CLEAR ALL's UNDO stays: six seconds, as the BLUEPRINTS list's ARCHIVE and DELETE (BlueprintsModal UNDO_MS). */
+export const CLEAR_UNDO_MS = 6000
+/** A second tap this soon after CLEAR ALL turns to UNDO (or back) is the same double tap, not a new press. */
+export const CLEAR_TAP_GUARD_MS = 400
+
+/**
+ * CLEAR ALL on the compose grid (owner, 2026-12-06: "the blueprint arrangement
+ * screen where you place your blocks needs a clear all button"): every block
+ * off the grid at once, no confirm; then UNDO in its place for six seconds,
+ * which puts back the grid exactly as it was. Any edit to the grid in that
+ * time lets UNDO go, so it never drops a block placed since. Off while the
+ * grid is empty. One slot of one size whatever it says, so nothing moves; on
+ * a phone with the big preview on, the icon alone (styles.css .bpt-clear).
+ */
+export function ClearAll(): JSX.Element {
+  const cage = useBlueprintTool((s) => s.cage)
+  // The grid as it was, and the empty grid CLEAR ALL left: once the store holds any other grid, it was edited.
+  const [kept, setKept] = useState<{ was: Uint16Array; cleared: Uint16Array } | null>(null)
+  const swapped = useRef(0)
+  useEffect(() => {
+    if (!kept) return
+    const t = setTimeout(() => setKept((k) => (k === kept ? null : k)), CLEAR_UNDO_MS)
+    return () => clearTimeout(t)
+  }, [kept])
+  useEffect(() => { setKept((k) => (k && k.cleared !== cage ? null : k)) }, [cage])
+  const live = kept && kept.cleared === cage ? kept : null
+  const tap = (go: () => void): void => {
+    const now = Date.now()
+    if (now - swapped.current < CLEAR_TAP_GUARD_MS) return
+    swapped.current = now
+    go()
+  }
+  if (live) {
+    return (
+      <button
+        className="bpt-mini bpt-clear is-undo"
+        style={{ '--undo-ms': `${CLEAR_UNDO_MS}ms` } as CSSProperties}
+        onClick={() => tap(() => { useBlueprintTool.getState().set({ cage: live.was }); setKept(null) })}
+        aria-label="Undo"
+        title="Put every block back as it was"
+      >
+        <Undo2 size={14} aria-hidden /><span className="bpt-clear__words">UNDO</span>
+      </button>
+    )
+  }
+  return (
+    <button
+      className="bpt-mini bpt-clear"
+      disabled={!cage.some((id) => id !== 0)}
+      onClick={() => tap(() => { const was = useBlueprintTool.getState().clearCage(); setKept({ was, cleared: useBlueprintTool.getState().cage }) })}
+      aria-label="Clear all"
+      title="Take every block off the grid"
+    >
+      <Eraser size={14} aria-hidden /><span className="bpt-clear__words">CLEAR ALL</span>
+    </button>
+  )
+}
+
 function Compose(): JSX.Element {
   const st = useBlueprintTool()
   const cageRef = usePixelSnap()
@@ -172,11 +234,14 @@ function Compose(): JSX.Element {
       {/* The preview and the block in hand in a column left of the grid on wider screens, a row over it on a phone; the
           grid takes the rest, its cells sized to fit (usePixelSnap), so nothing needs a scroll. */}
       <div className="bpt-compose__main">
-        <div className="bpt-compose__side">
+        <div className={`bpt-compose__side${big ? ' has-big' : ''}`}>
           {preview
             ? <button type="button" className={`bpt-compose__preview${big ? ' is-big' : ''}`} onClick={() => setBig((b) => !b)} aria-label={big ? 'Make the preview small' : 'Make the preview bigger'} aria-pressed={big}><BlueprintModel view={preview} size={200} /></button>
-            : <span className="bpt-compose__preview is-empty" aria-hidden />}
+            // The empty slot keeps the size chosen (big or not), so the row never shrinks when the grid empties: CLEAR
+            // ALL's UNDO stays under the finger that cleared.
+            : <span className={`bpt-compose__preview is-empty${big ? ' is-big' : ''}`} aria-hidden />}
           <span className="bpt-layer__brush">{st.brush ? blockName(st.brush) : 'Erase'}</span>
+          <ClearAll />
         </div>
         <div className="bpt-cage-wrap">
           <span className="bpt-cage__axis bpt-cage__axis--x">+X →</span>
@@ -225,42 +290,27 @@ function ArrangementStep(): JSX.Element {
   )
 }
 
-/** The guard's view of this device: who you are, what you published, the kit pieces, what you included. */
-function guardNow(): GuardInput {
-  // Kit pieces marked before fingerprints were kept get theirs now, from the workshop's models.
-  backfillKitPrints(useWorkshop.getState().shards)
-  return { me: useCyberspace.getState().identity.pubkey, ledger: usePublished.getState().ledger, kit: kitPieces(), included: includedPrizes() }
-}
-
 /**
- * Whether a shard may be sealed as a prize: a workshop object by the whole
- * guard (lib/blueprint/prizeGuard.ts), a shard from ITEMS by its kit marks
- * only (it came to you from a bag or a chest, so it is out there already).
+ * One prize tile: an 80px chamfered thumbnail, its name and status under it
+ * in a slot of fixed height (styles.css .bpt-tile__status), so every tile
+ * lines up and choosing one never grows it. The tile is itself the button:
+ * one tap makes it the prize. `note` shows under "Prize" once chosen, a line
+ * each (lib/blueprint/prizeGuard.ts UNPUBLISHED_LINES), and is read out with
+ * the tile's name whether chosen or not.
  */
-export function prizeAllowed(shard: ShardModel, from: 'workshop' | 'items', g: GuardInput = guardNow()): boolean {
-  const bar = prizeBar(shard, g)
-  return from === 'workshop' ? bar === null : bar !== 'kit' && bar !== 'carries'
-}
-
-/**
- * One prize tile: an 80px chamfered thumbnail, its name and status under it,
- * and one action in a slot of fixed height, so every tile lines up. A tile
- * you can choose is itself the button (`choose`): one tap makes it the prize.
- */
-function PrizeTile({ shard, chosen, barred, status, action, choose }: { shard: ShardModel; chosen: boolean; barred: boolean; status: string; action?: { label: string; run: () => void } | null; choose?: () => void }): JSX.Element {
-  const body = (
-    <>
-      <ItemThumb type="shard" shard={shard} size={80} lazy />
-      <span className="bpt-tile__name">{shard.name || 'object'}</span>
-      <span className="bpt-tile__status">{chosen ? <><Check size={11} strokeWidth={2.5} aria-hidden />Prize</> : status}</span>
-    </>
-  )
+function PrizeTile({ shard, chosen, status, note, choose }: { shard: ShardModel; chosen: boolean; status: string; note?: readonly string[]; choose: () => void }): JSX.Element {
+  const name = shard.name || 'object'
   return (
-    <li className={`bpt-tile${chosen ? ' is-on' : ''}${barred ? ' is-barred' : ''}`}>
-      {choose
-        ? <button className="bpt-tile__hit" onClick={choose} aria-pressed={chosen} aria-label={`${shard.name || 'object'}: use as prize`}>{body}</button>
-        : <div className="bpt-tile__hit">{body}</div>}
-      <span className="bpt-tile__act">{action && <button className="bpt-mini" onClick={action.run}>{action.label}</button>}</span>
+    <li className={`bpt-tile${chosen ? ' is-on' : ''}`}>
+      <button className="bpt-tile__hit" onClick={choose} aria-pressed={chosen} aria-label={note ? `${name}: use as prize. ${note.join(' ')}` : `${name}: use as prize`}>
+        <ItemThumb type="shard" shard={shard} size={80} lazy />
+        <span className="bpt-tile__name">{name}</span>
+        <span className="bpt-tile__status">
+          {chosen
+            ? <><span className="bpt-tile__line"><Check size={11} strokeWidth={2.5} aria-hidden />Prize</span>{note?.map((line) => <span key={line} className="bpt-tile__note">{line}</span>)}</>
+            : status}
+        </span>
+      </button>
     </li>
   )
 }
@@ -268,62 +318,37 @@ function PrizeTile({ shard, chosen, barred, status, action, choose }: { shard: S
 function PrizeStep(): JSX.Element {
   const st = useBlueprintTool()
   const workshop = useWorkshop((s) => s.shards)
+  // The library is read when something shows it (boot.tsx).
+  useEffect(() => { needWorkshop() }, [])
   const newest: ShardModel[] = useNewestFirst(workshop, modelRef, modelEditedAt)
   const items = useInventory((s) => s.items)
   const ledger = usePublished((s) => s.ledger)
   const tree = useShardFolders((s) => s.tree)
-  const [folder, setFolder] = useState<string | null>(null)
-  const [included, setIncludedState] = useState(() => includedPrizes())
-  useEffect(() => { if (useShardFolders.getState().storage === 'loading') void useShardFolders.getState().load() }, [])
+  const [chosenFolder, setFolder] = useState<string | null>(null)
+  // A chip filters nothing while the folders are not read (hud/FolderChips.tsx).
+  const folder = chipWhileRead(useShardFolders((s) => s.storage), chosenFolder)
   const loot = useMemo(() => Object.values(items).filter((i) => i.type === 'shard' && i.shard && !i.cleared && !i.archived && !isKeyItem(i)), [items])
-  const g: GuardInput = { me: useCyberspace.getState().identity.pubkey, ledger, kit: kitPieces(), included }
-  // A read-only filter by the workshop's folders: no folder is made, renamed, moved or deleted here.
-  const folders = useMemo(() => flatFolders(tree), [tree])
-  const shown = folder ? newest.filter((s) => isWithin(tree, folderOf(tree, modelRef(s)), folder)) : newest
+  const me = useCyberspace((s) => s.identity.pubkey)
+  // A read-only filter by the workshop's folders (hud/FolderChips.tsx): no folder is made, renamed, moved or deleted here.
+  const shown = folder ? newest.filter((s) => inFolder(tree, modelRef(s), folder)) : newest
   const choose = (shard: ShardModel, from: 'workshop' | 'items'): void => st.set({ prize: { name: shard.name || 'object', shard, from }, title: st.title || '' })
-  const setInc = (id: string, on: boolean): void => { setIncluded(id, on); setIncludedState(includedPrizes()) }
   return (
     <div className="bpt-body">
       <h3 className="bpt-h">FROM THE WORKSHOP</h3>
-      {folders.length > 0 && (
-        <div className="bpt-chips" role="tablist" aria-label="Folders">
-          <button role="tab" aria-selected={folder === null} className={`bpt-chip${folder === null ? ' is-on' : ''}`} onClick={() => setFolder(null)}>ALL</button>
-          {folders.map(({ folder: f }) => (
-            <button key={f.id} role="tab" aria-selected={folder === f.id} className={`bpt-chip${folder === f.id ? ' is-on' : ''}`} onClick={() => setFolder(f.id)}>{pathOf(tree, f.id).join(' / ')}</button>
-          ))}
-        </div>
-      )}
+      <FolderChips value={chosenFolder} onChange={setFolder} />
       {shown.length ? (
         <ul className="bpt-tiles">
           {shown.map((s) => {
-            const bar = prizeBar(s, g)
-            const chosen = st.prize?.shard === s
-            const published = g.ledger[s.id]?.pubkey === g.me
-            // One tap chooses: a published object by its tile, an unpublished one by USE AS PRIZE (included and chosen at once).
-            if (bar === 'kit' || bar === 'carries') return <PrizeTile key={s.id} shard={s} chosen={false} barred status={BAR_WORDS[bar]} action={null} />
-            if (published) return <PrizeTile key={s.id} shard={s} chosen={chosen} barred={false} status="Published" choose={() => choose(s, 'workshop')} />
-            return (
-              <PrizeTile
-                key={s.id}
-                shard={s}
-                chosen={chosen}
-                barred={false}
-                status="Not published"
-                action={chosen ? { label: 'LEAVE OUT', run: () => { setInc(s.id, false); st.set({ prize: null }) } } : { label: 'USE AS PRIZE', run: () => { setInc(s.id, true); choose(s, 'workshop') } }}
-              />
-            )
+            // Every object may be the prize, one tap (owner, 2026-11-30): one never published says so once chosen, and nothing more.
+            const published = publishedByMe(s, me, ledger)
+            return <PrizeTile key={s.id} shard={s} chosen={st.prize?.shard === s} status={published ? 'Published' : 'Not published'} note={published ? undefined : UNPUBLISHED_LINES} choose={() => choose(s, 'workshop')} />
           })}
         </ul>
       ) : <p className="bpt-empty">{newest.length ? 'Nothing in this folder.' : 'No models yet. Make one in the workshop.'}</p>}
       <h3 className="bpt-h">FROM ITEMS</h3>
       {loot.length ? (
         <ul className="bpt-tiles">
-          {loot.map((i) => {
-            const ok = prizeAllowed(i.shard!, 'items', g)
-            const chosen = st.prize?.shard === i.shard
-            if (!ok) return <PrizeTile key={i.rowKey} shard={i.shard!} chosen={false} barred status={BAR_WORDS.kit} action={null} />
-            return <PrizeTile key={i.rowKey} shard={i.shard!} chosen={chosen} barred={false} status="From ITEMS" choose={() => choose(i.shard!, 'items')} />
-          })}
+          {loot.map((i) => <PrizeTile key={i.rowKey} shard={i.shard!} chosen={st.prize?.shard === i.shard} status="From ITEMS" choose={() => choose(i.shard!, 'items')} />)}
         </ul>
       ) : <p className="bpt-empty">No shards in ITEMS yet.</p>}
       <button className="bpt-go" disabled={!st.prize} onClick={() => st.setStep(2)}>NEXT <ArrowRight size={14} aria-hidden /></button>
@@ -414,10 +439,19 @@ function SealStep(): JSX.Element {
   const st = useBlueprintTool()
   const a = st.arrangement!
   const parts = partsList(st)
+  const me = useCyberspace((s) => s.identity.pubkey)
+  // Placed pieces it can neither carry nor point finders to: said before SEAL, calmly; it seals anyway.
+  const missing = useMemo(() => { try { return st.prize ? prizeModelOf(st.prize.shard, me).missing : 0 } catch { return 0 } }, [st.prize, me])
   const seal = async (): Promise<void> => {
     if (!st.prize || st.sealing) return
-    // Checked again as it is sealed: a kit piece never goes into a record, however it was picked.
-    if (!prizeAllowed(st.prize.shard, st.prize.from)) { st.set({ error: 'Kit pieces and unpublished pieces cannot be prizes.' }); return }
+    // The tour builds nothing (store/tourBuilds.ts).
+    if (tourBuildsNothing()) { st.set({ error: TOUR_BUILDS_NOTHING }); return }
+    // The pieces it places from your workshop go inside it, as a chest carries them, so a finder gets the whole object;
+    // then the format's own check, as a chest's (useShards chestShardRefusal). The record's size is make.ts's.
+    let whole: ShardModel
+    try { whole = prizeModelOf(st.prize.shard, useCyberspace.getState().identity.pubkey).model } catch { st.set({ error: 'The prize could not be packed with its pieces.' }); return }
+    const bad = shardRefusal(whole)
+    if (bad) { st.set({ error: bad }); return }
     st.set({ sealing: true, error: null })
     // The pictures are drawn now, with every piece the prize places, and kept in the record (DECK-0010 §5.3).
     const flat = st.reveal === 'silhouette' || st.reveal === 'render'
@@ -430,13 +464,15 @@ function SealStep(): JSX.Element {
     st.set({ sealing: true, error: null })
     try {
       const made = await makeBlueprint({
-        arrangement: a, shown: (i) => shownCell(st, i), title: st.title, prize: { type: 'sno', payload: toPayload(withAuthoredConstrain(st.prize.shard)) as unknown as Record<string, unknown> },
+        arrangement: a, shown: (i) => shownCell(st, i), title: st.title, prize: { type: 'sno', payload: toPayload(withAuthoredConstrain(whole)) as unknown as Record<string, unknown> },
         reveal: st.reveal, text: st.text, views, lock: st.lock, height: st.height, regionKey, prizeName: st.showName ? st.prize.name : null,
       }, (t) => useCyberspace.getState().signEvent(t))
       if ('refused' in made) { st.set({ sealing: false, error: made.refused }); return }
       const card = useBlueprints.getState().addMade({ lookup: made.lookup, record: made.record as NostrEvent, secret: makerSecret(a, made.key), prizeKind: 'sno' })
       // LIVE, the record goes to the relays too, so a smash anywhere finds it.
       const went = await publishRecord(made.record, useCyberspace.getState().live)
+      // Kept on the card, so its DELETE can say whether this is the only copy (BlueprintsModal blueprintDeleteWarning).
+      useBlueprints.getState().markPublished(card.rowKey, went === 'sent')
       st.set({ sealing: false })
       useToast.getState().show({ label: 'BLUEPRINT', meta: SEALED_WORDS[went], mark: 'build', ms: BRIEF_TOAST_MS })
       // Back to the list, the new one first and marked NEW, so DEPLOY is one tap away (owner, 2026-11-27).
@@ -463,6 +499,7 @@ function SealStep(): JSX.Element {
           <span className="bpt-sum__k">TV</span> Can show on Cyberspace TV.
         </span>
       </div>
+      {missing > 0 && <p className="bpt-note">{MISSING_NOTE}</p>}
       <button className="bpt-go bpt-go--seal" disabled={st.sealing} onClick={() => { void seal() }}><Stamp size={15} aria-hidden />{st.sealing ? 'SEALING' : 'SEAL'}</button>
     </div>
   )

@@ -260,10 +260,22 @@ async function ask(f: Filter): Promise<RelayAnswer[]> {
     .slice(0, f.limit ?? Infinity) }]
 }
 
+/**
+ * The wall clock these tests run at. The tape reads its windows up to now
+ * (lib/tv/tape.ts Tape.read): past the fixtures' last event, empty windows
+ * of at most MAX_WINDOW_S, one relay lag each, until it catches up and the
+ * tape can end. On the real clock that took one more read every fortnight,
+ * so a test that was right when written held the picture at the tape's end
+ * once enough days had passed (the slow-relay test failed from December
+ * 2026: 2.8 s held, 300 ms allowed). Pinned here, as in October 2026, when
+ * they were written.
+ */
+const CLOCK = Date.UTC(2026, 9, 22, 12)
+
 beforeEach(() => {
   down = 0
   lag = 0
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'performance'] })
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'performance', 'Date'], now: CLOCK })
   // The random start lands on the tape's first event (as tv.test.ts).
   let calls = 0
   vi.spyOn(Math, 'random').mockImplementation(() => (calls++ % 2 === 0 ? 0 : 0.999))
@@ -366,7 +378,10 @@ describe('Cyberspace TV moves on after a minute of one pubkey', () => {
     load([...crawl, ...arrivals, ...visitors(2100, 2400, 60)])
     useTv.getState().start()
     const seen: Seen[] = []
-    await watch(120_000, seen)
+    // Up to the last visitor's trip: at 111 s the tape ends, and the next
+    // tape's first shot waits on TUNING for its bags (store/useTv.ts
+    // firstShotReady), with the ticker cleared for it.
+    await watch(110_000, seen)
     const onA = seen.filter((x) => x.pk === A)
     expect(onA[onA.length - 1].t - onA[0].t).toBeLessThanOrEqual(DWELL_MAX_S * 1000 + 100)
     // On to a visitor straight after the minute, the arrivals on the ticker on the way.

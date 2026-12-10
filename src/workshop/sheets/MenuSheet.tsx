@@ -62,7 +62,7 @@ export const ShardList = memo(function ShardList({ currentId, onOpen, query = ''
     <ul className="workshop__list">
       {/* Last edited first: updatedAt moves on every edit and never on opening (arkinox, 2026-09-26).
           A deploy counts as an edit here, inside its folder (arkinox, 2026-10-23). */}
-      <ShardFolders items={byRecent} refOf={modelRef} nameOf={modelName} deleteContents={DELETE_CONTENTS} query={query} row={(s, f) => (
+      <ShardFolders items={byRecent} refOf={modelRef} nameOf={modelName} deleteContents={DELETE_CONTENTS} query={query} rebuild row={(s, f) => (
         <li key={s.id} className={s.id === currentId ? 'is-current' : ''} {...f.drag}>
           <button className="workshop__pick" aria-pressed={f.selecting ? f.picked : undefined} onClick={() => { if (f.selecting) { f.toggle(); return } w().select(s.id); onOpen() }}>
             <ShardThumb shard={s} own />
@@ -178,8 +178,8 @@ export function MenuBody({ currentId, onOpen, onImport, importing, paste: box, s
           face's color. One finger turns the view, two pan and pinch; a two-finger tap undoes and a
           three-finger tap redoes. Stamps keep their own corners even where they touch, so a red block against a
           blue one keeps a crisp edge. The arrows on the left set LEVEL, the height the placing tools work at.
-          Under GRID, DEPLOY SCALE MULTIPLIER says how big one grid unit is in the world, from a picometre to
-          the width of a sector, and GRID SIZE is how far the grid reaches from the origin. DEPLOY shows
+          Under GRID, PLACE SCALE MULTIPLIER says how big one grid unit is in the world, from a picometre to
+          the width of a sector, and GRID SIZE is how far the grid reaches from the origin. PLACE shows
           the object at true size before you place it. IMPORT, at the top of this sheet, brings a 3D file
           ({IMPORT_FORMATS_LABEL}) into this shard, its longest side half of GRID SIZE, standing on the level;
           a .json SNO object or a zip of shards comes in as new shards, and a file dropped on the workshop comes

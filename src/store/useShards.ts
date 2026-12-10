@@ -32,7 +32,19 @@
  * sealed as it is.
  */
 
+import { beginSelect, confirmSelect, draftDestination, holdsNoPortal, leadsToItself, pasteRefused, placesPortal, portalDraftKey, selectEndpoint, selectWaits, usePortalDraft, type PortalSelecting } from './portalDraft'
+import { readPortalTag, withPortalTag, type PortalTo } from '../lib/portal'
 import { findCashuToken } from '../lib/cashu'
+import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
+
+/**
+ * Every publish this store makes, the tour's refusal under it (store/tourBuilds.ts): /demo publishes nothing, take-downs
+ * included. Each action that signs and sends outside deploy refuses first, in words; this catches any path that does not.
+ */
+function publishMany(...args: Parameters<typeof relayPublishMany>): ReturnType<typeof relayPublishMany> {
+  if (tourBuildsNothing()) return Promise.reject(new Error(TOUR_BUILDS_NOTHING))
+  return relayPublishMany(...args)
+}
 import { hasNftLink } from '../lib/nftLink'
 import { clampUnit, normalizeStored, toPayload } from 'sno-core/shards'
 import { forOlderReaders } from './olderReaders'
@@ -40,7 +52,8 @@ import { parseAddress } from 'sno-core/parts'
 import { snapOffered, wrapSpin } from '../lib/pose'
 import { create } from 'zustand'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
-import { publishMany, query, queryChecked, queryEach, relaySet } from '../lib/relay'
+import { publishMany as relayPublishMany, query, queryChecked, queryEach, readRelaySet, relaySet } from '../lib/relay'
+import { forgetRegionAsks, freshRescan, noteRescan } from '../lib/regionAsks'
 import { forgetReference, resolveReference } from '../lib/references'
 import { unbagRemembered } from '../lib/foundCache'
 import { bagAddressOf, bagsToOpen, retractedAt, staleFinds } from '../lib/bagVersions'
@@ -142,7 +155,7 @@ import { useToast } from './useToast'
 import type { ShardModel } from 'sno-core/shards'
 import type { Plane } from 'cyberspace-core'
 import { shardDeployPoint, type Position } from '../lib/space'
-import { buildCursorOf, buildPlane, buildStepOf } from '../lib/buildCursor'
+import { buildAt, buildCursorOf, buildPlane, buildStepOf } from '../lib/buildCursor'
 import type { NearbyReturn } from '../lib/nearbyReturn'
 import { turnForDeploy, type Turns } from '../lib/turn'
 import { originIsCorner } from '../lib/shardOrigin'
@@ -340,6 +353,16 @@ export interface WorldItem {
  * object a LIVE LINK places, or the author a chest's entry claims, or by its
  * own id or the lineage a moved item keeps. Never one of yours.
  */
+/**
+ * A refusal deploy() asks first, set from outside this store (store/mainPlace.ts: MAIN looking back along your chain
+ * comes back to the latest and sends nothing). True when it took the press, so nothing is signed or sent.
+ */
+let deployHeld: (() => boolean) | null = null
+/** Set the refusal deploy() asks first (deployHeld). */
+export function holdDeployWhen(held: (() => boolean) | null): void {
+  deployHeld = held
+}
+
 export function worldItemHidden(w: Pick<WorldItem, 'mine' | 'author' | 'event' | 'target' | 'key' | 'lineage'>, muted: Muted, me: string): boolean {
   return hidesThing(muted, muteSubject(w), me)
 }
@@ -415,6 +438,33 @@ export function chestModelOf(model: ShardModel, me: string | null | undefined): 
   if (!me) return model
   const ledger = loadLedger()
   return carryPiecesInline(model, me, (address) => workshopPiece(address, me, ledger))
+}
+
+/**
+ * A blueprint's prize as SEAL writes it: carried as a chest carries it
+ * (chestModelOf), and how many pieces under your key it still places that it
+ * neither carries nor you published (no workshop shard to carry, no public
+ * object to fetch). A finder gets the rest; the tool says so and seals anyway.
+ * A ref with a relay hint is a live link, and anyone else's object is theirs:
+ * neither is counted.
+ */
+export function prizeModelOf(model: ShardModel, me: string | null | undefined): { model: ShardModel; missing: number } {
+  const carried = chestModelOf(model, me)
+  if (!me) return { model: carried, missing: 0 }
+  const ledger = loadLedger()
+  const table = (carried.objects ?? {}) as Record<string, unknown>
+  const holders: unknown[] = [carried.refs, ...Object.values(table).map((p) => (p && typeof p === 'object' ? (p as { refs?: unknown }).refs : undefined))]
+  const gone = new Set<string>()
+  for (const refs of holders) {
+    if (!Array.isArray(refs)) continue
+    for (const r of refs) {
+      if (!Array.isArray(r) || r[0] !== 'a' || typeof r[1] !== 'string' || (typeof r[2] === 'string' && r[2].length > 0)) continue
+      if (Object.prototype.hasOwnProperty.call(table, r[1])) continue
+      const a = parseAddress(r[1])
+      if (a && a.kind === OBJECT_KIND && a.pubkey === me && ledger[a.d]?.pubkey !== me) gone.add(r[1])
+    }
+  }
+  return { model: carried, missing: gone.size }
 }
 
 /**
@@ -686,7 +736,12 @@ export type DeployPending =
    * (lib/hidden.ts movedTemplate), so its reactions, mutes, once-triggers
    * and notifications follow it as an EDIT's do.
    */
-  | { type: 'message'; text: string; move?: { eventId: string }; copy?: NostrEvent }
+  /**
+   * `cashu`: lined up from HIDE CASHU (hud/CashuCompose.tsx), so a placement stood down hands its text back to that
+   * composer's draft (useBuilder `cashuDraft`), not MESSAGE's. It is never published: the event is built from `text`
+   * alone, so it is the message MESSAGE would publish for the same text.
+   */
+  | { type: 'message'; text: string; move?: { eventId: string }; copy?: NostrEvent; cashu?: true }
   /**
    * A key forged in the composer: the keypair is made there, so its public key can be shown and sealed to before it is hidden.
    *
@@ -933,7 +988,20 @@ export function hereInRoom(mine: readonly MyDeployment[], door: MyDeployment): M
   return mine.filter((m) => (!m.room || around.has(m.room.doorId)) && inItsBag(m) && !m.putBack && m.eventId !== door.eventId && m.chest?.door === undefined && m.plane === door.plane && inRoom(at, h, positionOf(m)))
 }
 
-/** The height the hide bar's HIDE AT HEIGHT was set to: the one a room's height stands in for while the placement joins that room. */
+/**
+ * Where a placement left OUTSIDE a room goes when it would be at the room's
+ * own height, inside the room's region, which is the public bag beside the
+ * door (DECK-0004 §3.7.4; owner ruling 2026-11-30): one height up, or one
+ * down at `ceiling` (the device's limit for a tap, discovery's reach for the
+ * automatic height), or null when neither can be.
+ */
+export function outsideHeight(roomHeight: number, ceiling: number): number | null {
+  if (roomHeight + 1 <= ceiling) return roomHeight + 1
+  if (roomHeight - 1 >= 0) return roomHeight - 1
+  return null
+}
+
+/** The height the hide bar's HEIGHT was set to: the one a room's height is used in place of while the placement joins that room. */
 export function chosenHeight(s: Pick<ShardsState, 'deployHeight' | 'deployRoomSnap'>): number {
   return s.deployRoomSnap?.chosen ?? s.deployHeight
 }
@@ -1553,6 +1621,68 @@ function holdsClaimable(items: readonly Pick<NostrEvent, 'kind' | 'content'>[]):
   return items.some((e) => e.kind === MESSAGE_KIND && claimableText(e.content))
 }
 
+/** Why a portal that would go by reference is refused (DECK-0003 §3.6: its tag stays sealed). */
+export const PORTAL_INLINE_ONLY = 'A portal is hidden inline and this bag cannot hold it inline. Place it in another region or at another height.'
+
+/** Why a portal too big to go inline anywhere is refused, before any key is worked out or bought. */
+export const PORTAL_TOO_BIG = 'A portal is hidden inline, and this one is too big to go inline in any bag. Make it smaller, or move part of it into its own shard. Nothing was sent.'
+
+/** Why CONFIRM stops when the build view could not go back to the portal's plane. */
+export const PORTAL_PLANE_BACK = 'Could not go back to the plane the portal is aimed in. Nothing was hidden.'
+
+/**
+ * Whether a shard placed as it stands would go by reference (DECK-0003 §3.2):
+ * a large one, or a move of one hidden that way. A LIVE LINK is always a reference of its own kind.
+ */
+export function goesByReference(shard: ShardModel, was: { ref?: unknown } | undefined): boolean {
+  return was ? !!was.ref : wantsReference(shard)
+}
+
+/**
+ * Whether a portal's SELECT is under way (store/portalDraft.ts). False while
+ * the stores are still loading: portalDraft and this module import each other,
+ * and the cursor and identity subscriptions can run before it is in.
+ */
+function selectingNow(): boolean {
+  try {
+    return !!usePortalDraft.getState().selecting
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The model a shard deploy sends, of the one it lines up (pendingShard): a copy
+ * from the Shard Feed carries only what you signed (lib/carried.ts
+ * signedTableOnly), as the deploy writes it; a LIVE LINK, an EDIT and your
+ * own builds go as they are. What SELECT and the portal size check measure.
+ */
+export function sentModel(model: ShardModel | null, pending: DeployPending | null, link: boolean, me: string | null): ShardModel | null {
+  if (!model || pending?.type !== 'shard' || !pending.object || pending.edit || link) return model
+  return signedTableOnly(model, me)
+}
+
+/**
+ * Put back what SELECT held (store/portalDraft.ts): the build view's plane,
+ * the build cursor and its STEP, and the height, as when HIDE was pressed.
+ * False, with nothing changed, when the plane could not be switched back.
+ */
+export function putBackSelect(held: PortalSelecting): boolean {
+  const cs = useCyberspace.getState()
+  // Over MAIN the build cursor is the aim (store/mainPlace.ts): it goes back, and the walker, which the camera rides,
+  // stays where you are; nor is MAIN's plane switched under you.
+  if (cs.placeAim !== null) {
+    useCyberspace.setState({ placeAim: { ...held.cursor }, buildStep: held.buildStep })
+    useShards.setState({ deployHeight: held.height, deployHeightAuto: held.heightAuto })
+    return true
+  }
+  if (buildPlane(cs) !== held.plane) cs.setPlane(held.plane)
+  if (buildPlane(useCyberspace.getState()) !== held.plane) return false
+  useCyberspace.setState({ cursor: { ...held.cursor }, buildStep: held.buildStep })
+  useShards.setState({ deployHeight: held.height, deployHeightAuto: held.heightAuto })
+  return true
+}
+
 /** How long the upload of PLACE AGAIN's fresh audio copy waits on the signer: a person reads the prompt. */
 const AUDIO_SIGN_PATIENCE_MS = 60_000
 
@@ -1836,7 +1966,8 @@ interface ShardsState {
   startDeployShard: (shardId: string, from?: 'workshop') => void
   /** Move a shard you hid (EDIT): the deploy starts at its place, height, size and pose. */
   startEditShard: (eventId: string) => void
-  startDeployMessage: (text: string) => void
+  /** `from` 'cashu': lined up by HIDE CASHU, whose draft it goes back to if it is stood down. */
+  startDeployMessage: (text: string, from?: 'cashu') => void
   /** Hide a key the composer forged (B1 §3.1). */
   startDeployKey: (key: KeyItem) => void
   /** Leave a card of a blueprint you hold at the build cursor (DECK-0010 §7.3, §7.5). LOCAL only until blueprints go live. */
@@ -1849,6 +1980,13 @@ interface ShardsState {
   setDeployFade: (fade: number | undefined) => void
   /** The silent sphere's radius in gibsons for the audio being placed (DECK-0007 `fade-end`); undefined: the inner sphere plus one step. */
   setDeployFadeEnd: (fadeEnd: number | undefined) => void
+  /**
+   * Hidden audio's play settings, set on the deploy bar's START, REPEAT and
+   * WALK ONLY cards (owner ruling 2026-11-30: out of the compose modal, so
+   * they can be tried with the spheres on screen): AUTOPLAY, LOOP, the
+   * one-shot's EVERY ENTRY and WALK ONLY, edited in place as FADE is.
+   */
+  setDeployAudioPlay: (patch: Partial<Pick<AudioItem, 'autoplay' | 'loop' | 'retrigger' | 'walkOnly'>>) => void
   /** Hide a chest as the composer drafted it; its contents are signed (the aimed ones already are) and sealed when it is hidden. */
   startDeployChest: (draft: ChestDraft & { lock: ChestLock }) => void
   /** The hide bar's model row: what the chest being hidden wears. SCALE and WALK start from that model's own. */
@@ -1858,12 +1996,20 @@ interface ShardsState {
   /** Leave this placement out of one more room; null asks every room again. */
   setDeployLeaveOut: (room: string | null) => void
   /**
+   * The deploy bar's ROOM card on OUTSIDE (owner ruling 2026-11-30): this one
+   * placement left out of the room `room` (its roomOf key), and, when that
+   * leaves it at the room's own height, one height above it, so it never
+   * lands in the public bag beside the door inside the room's region
+   * (DECK-0004 §3.7.4). setDeployLeaveOut alone keeps the height as it was.
+   */
+  chooseRoomOutside: (room: string, roomHeight: number) => void
+  /**
    * The placement joining a room of yours on its own (autoRoomFor): that room,
    * and the height chosen before the room's took its place, which comes back
    * when the cursor leaves the room or the X leaves it out. Null when none.
    */
   deployRoomSnap: { room: string; chosen: number; kept: { up: boolean; follow: boolean; hint: BagSettings['hint'] } } | null
-  /** SEAL IN ROOM on a MOVE or EDIT: the thing moved joins the room under it, as a new placement would. Off until asked; every new deploy starts it off. */
+  /** IN ROOM on the ROOM card for a MOVE or EDIT (once SEAL IN ROOM): the thing moved joins the room under it, as a new placement would. Off until asked; every new deploy starts it off. */
   deploySealMove: boolean
   setDeploySealMove: (on: boolean) => void
   /** Join the room under the placement, or leave it, as autoRoomFor says now. Called on every change it depends on; safe to call again. */
@@ -1965,9 +2111,11 @@ interface ShardsState {
   /**
    * Stand the deploy down. `asked` is CANCEL (or Escape) itself, as opposed to
    * BUILD mode ending under it: only then does a deploy from the workshop go
-   * back to the workshop.
+   * back to the workshop. `workshop` sends it back to the workshop on that
+   * model in the same write (DONE on a copy, hud/stash.ts donePlacing, whose
+   * copy no longer says where it came from).
    */
-  cancelDeploy: (asked?: boolean) => void
+  cancelDeploy: (asked?: boolean, workshop?: string) => void
   /** Hide the pending thing at the cursor. `confirmed` is the yes to a HOSAKA ask. */
   deploy: (confirmed?: boolean) => Promise<void>
   /**
@@ -2014,7 +2162,13 @@ interface ShardsState {
    * canonical relay refused or was not heard from, and no other relay's bag
    * opened anything).
    */
-  rescan: (lookupId: string, keyHex: string) => Promise<number>
+  /**
+   * `reuseFresh`: for the asks a hop makes on its own (the region it crossed, the LOOT profile's destination cubes),
+   * a question about the same region still running, or answered whole by every relay in the last few minutes, is
+   * reused instead of asked again, resolving to 0 for the latter (lib/regionAsks.ts RESCAN_FRESH_MS). Anything a
+   * person asks for asks the relays every time.
+   */
+  rescan: (lookupId: string, keyHex: string, opts?: { reuseFresh?: boolean }) => Promise<number>
   selectSecret: (eventId: string | null) => void
   /** File what a scan opened. A find this identity wrote joins `mine` as well, whichever device placed it. */
   /**
@@ -2173,6 +2327,14 @@ export function storedMine(mine: readonly MyDeployment[]): string {
 
 const BAG_NOT_READ = 'No relay answered, so this bag could not be read. Nothing was changed. Try again when one answers.'
 const SWITCHED = 'You switched identity while this was on its way, so it was not sent.'
+
+/**
+ * Where a placement refused because the identity switched while it was on its way goes: back to the identity that
+ * lined it up (useBuilder files it as that identity's draft), never to the one signed in now. useBuilder registers
+ * this: it imports this store, so this store cannot import it.
+ */
+let handBackOnSwitch: ((owner: string, pending: DeployPending) => void) | null = null
+export function onSwitchHandBack(fn: (owner: string, pending: DeployPending) => void): void { handBackOnSwitch = fn }
 /** The room's newest bag does not open with its key (lib/hidden.ts BagUnreadable): its rows are left as they are. */
 const ROOM_UNREADABLE = 'The room behind this door does not open with its key. Nothing has changed.'
 /** The deploy bar's note while a hide waits for a HIDE AGAIN or BROADCAST to land (holdBags). */
@@ -2651,6 +2813,52 @@ let editingPending = false
 
 export const useShards = create<ShardsState>((set, get) => {
   const cyber = () => useCyberspace.getState()
+
+  /** One region asked now, its bags opened and filed (rescan): how many items it opened (-1: the relays could not be read), and whether every relay answered. */
+  async function rescanNow(lookupId: string, keyHex: string): Promise<{ found: number; whole: boolean }> {
+    set({ scanning: true })
+    try {
+      // The canonical relay refused (no AUTH) or was not heard from: that is
+      // not "nothing there". What another relay sent is opened, as before;
+      // with nothing opened it reads FAILED, not NONE, and nothing is dropped.
+      const asked = await queryChecked({ kinds: [HIDDEN_KIND], '#d': [lookupId] })
+      // Newer than any question a discovery scan shares about this region: one sharing an older answer would
+      // open the bag as it was and file it again over what is filed below (lib/regionAsks.ts).
+      forgetRegionAsks([lookupId])
+      if (asked.trouble && asked.events.length === 0) return { found: -1, whole: false }
+      // One version per bag, the newest, none its author deleted (lib/bagVersions.ts).
+      const { bags: events, deletions } = await bagsToOpen(asked.events, query, get().ownDoorAddresses([lookupId]))
+      // The region's height, so a bag without `H` reads at its true size: a
+      // held cube's height, or your own deployment's. A box key (one height
+      // per axis) is not a cube and says nothing here; `H` then decides.
+      const held = useSecrets.getState().keys[lookupId]
+      const cube = held && (!held.heights || (held.heights.x === held.heights.y && held.heights.y === held.heights.z)) ? held.height : undefined
+      const height = cube ?? get().mine.find((d) => d.lookupId === lookupId)?.height
+      const found: Hidden[] = []
+      // A bag that does not open with this key is not current: what an older
+      // version of it gave stays, and the rest still open (lib/hidden.ts BagUnreadable).
+      const read: NostrEvent[] = []
+      for (const ev of events) {
+        try { found.push(...await unbagRemembered(ev, hexToBytes(keyHex), resolveReference, undefined, height)) } catch { continue }
+        read.push(ev)
+      }
+      // What this scan opened for the first time gets the ceremony: the
+      // decode in the scene and the chip that says how many.
+      const fresh = get().freshOf(found)
+      // What is gone from the bag is known only from the canonical relay's answer.
+      if (!asked.trouble) get().dropStale(read, deletions, found)
+      if (found.length > 0) get().addDiscovered(found)
+      get().honorRetractions([lookupId], events, deletions)
+      if (fresh.length > 0) useCeremony.getState().mark(fresh)
+      // Whole: no relay refused or went unheard, so a hop may take this as the region's answer for a while.
+      return { found: asked.trouble && found.length === 0 ? -1 : found.length, whole: !asked.trouble && asked.whole === true }
+    } catch {
+      return { found: -1, whole: false }
+    } finally {
+      set({ scanning: false })
+    }
+  }
+
 
   /**
    * Take down an object hidden by reference (NIP-09), once no bag names it. The same deletion RETRACT sends for a public object (lib/published.ts).
@@ -4386,6 +4594,16 @@ export const useShards = create<ShardsState>((set, get) => {
     deployError: null,
     deployLeaveOut: [],
     setDeployLeaveOut: (room) => set({ deployLeaveOut: room === null ? [] : get().deployLeaveOut.includes(room) ? get().deployLeaveOut : [...get().deployLeaveOut, room] }),
+    chooseRoomOutside: (room, roomHeight) => {
+      // Left out, the room lets go of the height at once (syncRoomSnap, on this store's own change).
+      get().setDeployLeaveOut(room)
+      if (get().deployHeight !== roomHeight) return
+      // One up, or one down at the device's limit; neither, and the status line says so (DeployBar).
+      const off = outsideHeight(roomHeight, get().deployCeiling())
+      if (off === null) return
+      set({ deployHeightAuto: false })
+      get().setDeployHeight(off)
+    },
     deployRoomSnap: null,
     deploySealMove: false,
     setDeploySealMove: (on) => set({ deploySealMove: on }),
@@ -4479,7 +4697,7 @@ export const useShards = create<ShardsState>((set, get) => {
       deployStatus: 'idle',
       deployError: null,
     }),
-    startDeployMessage: (text) => set({ pending: { type: 'message', text }, ...freshDeploy() }),
+    startDeployMessage: (text, from) => set({ pending: from === 'cashu' ? { type: 'message', text, cashu: true } : { type: 'message', text }, ...freshDeploy() }),
     startDeployKey: (key) => set({ pending: { type: 'key', key }, ...freshDeploy() }),
     startDeployBlueprint: (card) => set({ pending: { type: 'blueprint', card }, ...freshDeploy() }),
     // Its height fits the largest bloom its scale allows (DeployBar seedReach), until + or - is pressed.
@@ -4490,6 +4708,12 @@ export const useShards = create<ShardsState>((set, get) => {
       const { fade: _drop, ...rest } = p.audio
       void _drop
       edit({ pending: { ...p, audio: fade === undefined ? rest : { ...rest, fade } } })
+    },
+    setDeployAudioPlay: (patch) => {
+      const p = get().pending
+      if (p?.type !== 'audio' || get().deployStatus === 'working') return
+      // One setting at a time: nothing here moves another (the bar disables a choice that cannot go with the rest).
+      edit({ pending: { ...p, audio: { ...p.audio, ...patch } } })
     },
     setDeployFadeEnd: (fadeEnd) => {
       const p = get().pending
@@ -4604,6 +4828,7 @@ export const useShards = create<ShardsState>((set, get) => {
       return null
     },
     hideAgain: async (eventId) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       const cs = cyber()
       const owner = cs.identity.pubkey
       const d = rowsOf(owner).find((m) => m.eventId === eventId)
@@ -4642,6 +4867,7 @@ export const useShards = create<ShardsState>((set, get) => {
       }
     },
     resealChest: async (eventId, draft) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       const d = get().mine.find((m) => m.eventId === eventId)
       if (!d?.chest || d.inner.pubkey !== cyber().identity.pubkey) return 'Only the chest’s hider can change it.'
       if (!draft.name.trim()) return 'Name the chest.'
@@ -4677,6 +4903,7 @@ export const useShards = create<ShardsState>((set, get) => {
       }
     },
     sealIntoRoom: async (doorId, eventIds) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       const cs = cyber()
       const me = cs.identity.pubkey
       const door = get().mine.find((d) => d.eventId === doorId)
@@ -4694,6 +4921,7 @@ export const useShards = create<ShardsState>((set, get) => {
       }
     },
     resealDoor: async (eventId, draft) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       const cs = cyber()
       const me = cs.identity.pubkey
       const d = get().mine.find((m) => m.eventId === eventId)
@@ -4820,6 +5048,7 @@ export const useShards = create<ShardsState>((set, get) => {
       }
     },
     deleteDoor: async (eventId, contents) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       const me = cyber().identity.pubkey
       const d = get().mine.find((m) => m.eventId === eventId)
       if (!d?.chest || d.chest.door === undefined || d.inner.pubkey !== me) return 'Only the door\u2019s hider can remove it.'
@@ -4865,6 +5094,7 @@ export const useShards = create<ShardsState>((set, get) => {
       }
     },
     convertToDoor: async (eventId) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       const cs = cyber()
       const me = cs.identity.pubkey
       const d = get().mine.find((m) => m.eventId === eventId)
@@ -5020,6 +5250,11 @@ export const useShards = create<ShardsState>((set, get) => {
       set({ deployBag: { ...get().deployBag, ...patch }, ...('hint' in patch ? { deployHintHeld: null } : {}) })
     },
     seedDeployBag: (bag) => {
+      // SELECT under way: the cursor is out picking a portal's endpoint, and the
+      // portal still goes into the bag it was held in. Another bag's riddle and
+      // switches never come in on the way, and edits made before HIDE stay
+      // (review of #1013, round 3).
+      if (selectingNow()) return
       const from = get().deployBagFrom
       if ((bag?.region ?? null) === (from?.region ?? null)) return
       // Leaving your bag's region for one with no bag: back to the defaults,
@@ -5045,6 +5280,10 @@ export const useShards = create<ShardsState>((set, get) => {
       const s = get()
       // Hiding, the height is the one it went out at, whatever the cursor does.
       if (s.deployStatus === 'working') return
+      // SELECT under way: the cursor is out picking a portal's endpoint, and the
+      // portal still goes where HIDE held it. A room of yours crossed on the way
+      // changes neither its height nor its pose and hint (review of #1013, round 4).
+      if (selectingNow()) return
       const snap = s.deployRoomSnap
       if (!s.pending) {
         if (snap) set(leaveRoom(snap))
@@ -5089,7 +5328,7 @@ export const useShards = create<ShardsState>((set, get) => {
       const cs = cyber()
       return deployCeiling({ localMax: localKeyCeiling(), cloudMode: cs.cloudPrefs.mode, cloudCap: cs.cloud.limits?.max_hop_height ?? null })
     },
-    cancelDeploy: (asked = false) => {
+    cancelDeploy: (asked = false, workshop) => {
       // Working, it is not stopped, except while it waits on the bag lock having signed nothing (review of #599).
       // Or while it mines a seed's work, which has signed nothing yet either (DECK-0008 §7).
       const mining = isMining(get().pending)
@@ -5101,15 +5340,36 @@ export const useShards = create<ShardsState>((set, get) => {
       const { pending } = get()
       const chestBack = pending?.type === 'shard' && pending.intoChest ? pending.intoChest.draft : null
       // From the workshop, CANCEL goes back to the workshop (useBuilder).
-      const workshopBack = asked && pending?.type === 'shard' && pending.from === 'workshop' ? pending.shardId : null
+      const workshopBack = workshop ?? (asked && pending?.type === 'shard' && pending.from === 'workshop' ? pending.shardId : null)
       set({ pending: null, deployStatus: 'idle', deployError: null, deployNote: null, deployMining: false, deployAsk: null, chestBack, ...(workshopBack ? { workshopBack } : {}) })
     },
     confirmDeploy: () => { set({ deployAsk: null }); void get().deploy(true) },
     declineDeploy: () => set({ deployAsk: null }),
 
     deploy: async (confirmed = false) => {
+      // Held from outside (deployHeld): MAIN's history comes back to the latest, and nothing is signed or sent.
+      if (deployHeld?.()) return
+      // The tour builds nothing (store/tourBuilds.ts): nothing is signed or sent while it runs.
+      if (tourBuildsNothing()) { if (get().pending) get().cancelDeploy(); return }
       // The room under the placement, joined now, whatever the subscriptions saw last.
-      get().syncRoomSnap()
+      // During SELECT the cursor is at the endpoint, not the portal: CONFIRM below puts it back first.
+      if (!selectingNow()) get().syncRoomSnap()
+      // SELECT under way (store/portalDraft.ts): this press is CONFIRM, whichever
+      // control made it (HIDE, Space, the pad's PLACE). The endpoint is set, the
+      // cursor, plane and height go back to where the portal was aimed, and the
+      // portal is hidden where HIDE held it. Nothing is signed before this.
+      if (usePortalDraft.getState().selecting && get().pending && get().deployStatus !== 'working') {
+        const held = usePortalDraft.getState().selecting!
+        const cs = cyber()
+        // A portal never leads to itself: CONFIRM waits for the cursor to move off it.
+        if (leadsToItself(cs, held)) return
+        const end = selectEndpoint(cs)
+        if (!putBackSelect(held)) { set({ deployStatus: 'error', deployError: PORTAL_PLANE_BACK }); return }
+        confirmSelect(end.point, end.plane)
+        usePortalDraft.setState({ spot: { at: { ...held.at }, plane: held.plane } })
+        // Back where the portal was held: the room there, as HIDE saw it.
+        get().syncRoomSnap()
+      }
       const { pending, deployHeight, deployUnit, deployUp, deploySpin, deployTurn, deployConstrain, deployBag, deployBagFrom, deployLink } = get()
       // What PLACE AGAIN starts from: the height chosen, which a room's stands in for while it holds the placement.
       const chosen = chosenHeight(get())
@@ -5122,6 +5382,33 @@ export const useShards = create<ShardsState>((set, get) => {
       // Each press starts clean: the last refusal goes, so the same refusal again is said again (store/deployToast.ts, review of #1010).
       if (get().deployError !== null) set({ deployStatus: 'idle', deployError: null })
       const cs = cyber()
+      // A portal on SELECT (store/portalDraft.ts): HIDE holds it where it is
+      // aimed and the cursor goes on to pick its endpoint; CONFIRM comes back here.
+      // Never for a LIVE LINK: the author's object goes by reference, and no tag of yours goes with it.
+      // Measured as the deploy sends it: a feed copy carries only what you signed (sentModel).
+      const sending = pending.type === 'shard' ? sentModel(get().pendingShard(), pending, deployLink, cs.identity.pubkey || null) : null
+      const portalGoes = pending.type === 'shard' && !pending.intoChest && !(pending.object && deployLink)
+      // PASTE holding text that is not a coordinate: nothing goes until it is fixed (the status line says NOT A COORDINATE).
+      // Only where the portal's tag is written: a LIVE LINK or a shard into a chest has no PORTAL card, and goes.
+      if (portalGoes && pasteRefused(portalDraftKey(pending)) && placesPortal(sending)) return
+      if (portalGoes && pending.type === 'shard' && selectWaits(portalDraftKey(pending), sending)) {
+        // One too big to go inline anywhere is refused now, not after its endpoint is picked (PORTAL_TOO_BIG, below).
+        const editRow = pending.edit ? get().mine.find((d) => d.eventId === pending.edit?.eventId) : undefined
+        const model = sending
+        if (model && goesByReference(posedForDeploy(model, false, { deployUp, deploySpin, deployTurn, deployUnit, deployConstrain }, buildCursorOf(cs).plane, deployHeight), editRow)) {
+          set({ deployStatus: 'error', deployError: PORTAL_TOO_BIG })
+          return
+        }
+        // A copy lined up again on the very spot of the last one waits for a move
+        // (PLACED HERE, below), before SELECT, not silently after its endpoint is picked.
+        if (atLastSpot(get(), cs)) return
+        const built = buildCursorOf(cs)
+        // The build cursor as it stands (lib/buildCursor.ts buildAt): over MAIN that is the aim, never the walker, which
+        // SELECT's putting back would otherwise snap home from wherever you walked (review of #1135).
+        // A "corner" portal is held where it fills the cursor's cube, where its ghost shows it and CONFIRM hides it (DECK-0003 §1.20).
+        beginSelect({ at: shardDeployPoint(built.position, buildStepOf(cs), deployHeight, pendingCorner(get())), plane: built.plane, cursor: { ...buildAt(cs) }, buildStep: cs.buildStep, height: deployHeight, heightAuto: get().deployHeightAuto })
+        return
+      }
       // The center of the build cursor's cell at the zoom you are building in
       // (or of the region, for a bag smaller than a cell), where the ghost
       // showed it: lib/space.ts deployPoint (arkinox, 2026-10-01). At 2^0 that
@@ -5132,8 +5419,11 @@ export const useShards = create<ShardsState>((set, get) => {
       // (lib/buildCursor.ts buildStepOf, arkinox 2026-10-08).
       // A chest placed first (R18) lands where PLACE CHEST fixed it, whatever
       // the cursor did while its modal was filled.
+      // A portal CONFIRMed lands where HIDE held it, whatever a zoom did to the
+      // cursor while its endpoint was picked (portalDraft `spot`).
       const built = buildCursorOf(cs)
-      const spotted = pending.type === 'chest' ? pending.spot : undefined
+      const portalHeld = usePortalDraft.getState()
+      const spotted = pending.type === 'chest' ? pending.spot : pending.type === 'shard' && portalHeld.spot && portalHeld.key === portalDraftKey(pending) ? portalHeld.spot : undefined
       const plane: Plane = spotted?.plane ?? built.plane
       // A "corner" shard is hidden where it fills the cursor's cube (lib/space.ts cornerDeployPoint; DECK-0003 §1.20), where its ghost showed it.
       const at: Position = spotted?.at ?? shardDeployPoint(built.position, buildStepOf(cs), deployHeight, pendingCorner(get()))
@@ -5191,7 +5481,7 @@ export const useShards = create<ShardsState>((set, get) => {
       // Which door's room this lands in, at exactly that door's height (R1). X left it out (R2).
       const into = sealingDoor(get(), cs.identity.pubkey, at, plane, deployHeight)
       if (into && !into.secret) {
-        set({ deployStatus: 'error', deployError: `${into.name} stands here, and this device does not know its secret. OPEN it first, or leave this one out with the ×.` })
+        set({ deployStatus: 'error', deployError: `${into.name} is here, and this device does not know its secret. OPEN it first, or tap SEALED IN ROOM on the ROOM card to leave it outside.` })
         return
       }
       // The room's key as this device already holds it: no key work, nothing bought (review of #633).
@@ -5270,6 +5560,10 @@ export const useShards = create<ShardsState>((set, get) => {
       let pieceObjects: NostrEvent[] = []
       let pieceAddrs: string[] = []
       let innerTemplate: EventTemplate | undefined
+      // A portal's placement carries its tag on the inline item (DECK-0003 §3.6):
+      // what the PORTAL row chose (null for NONE), or undefined when it is not this deploy's.
+      let portalChoice: PortalTo | null | undefined
+      const placePortal = (t: EventTemplate): EventTemplate => (portalChoice === undefined ? t : { ...t, tags: withPortalTag(t.tags as string[][], portalChoice) })
       // From the Shard Feed: the author's object, by reference (LIVE LINK) or
       // as a copy that credits it (DECK-0003 §3.2; ruling B1).
       const object = pending.type === 'shard' ? pending.object : undefined
@@ -5339,6 +5633,21 @@ export const useShards = create<ShardsState>((set, get) => {
         }
         // Moved, it names the pieces it named (sealed again below when the key changes).
         if (was?.pieces) pieceAddrs = [...was.pieces]
+        // A build holding a portal surface: where it leads is the item's own
+        // `portal` tag (DECK-0003 §3.6), sealed in the bag; NONE writes none,
+        // and an EDIT's old tag goes with it.
+        // A LIVE LINK writes none: its object is the author's, by reference.
+        // A move of a build that no longer holds a portal drops the tag it carried.
+        if (!intoChest && !link && innerTemplate && placesPortal(model) && usePortalDraft.getState().key === portalDraftKey(pending)) portalChoice = draftDestination()
+        else if (was && innerTemplate && readPortalTag(innerTemplate.tags) && holdsNoPortal(model)) portalChoice = null
+        if (portalChoice !== undefined && innerTemplate) innerTemplate = placePortal(innerTemplate)
+        // A portal goes inline, its destination sealed: one too big for that
+        // is refused now, before any key is worked out or bought. One that
+        // only this bag cannot hold inline is refused once the bag is read (below).
+        if (!link && innerTemplate && readPortalTag(innerTemplate.tags) && goesByReference(shard, was)) {
+          set({ deployStatus: 'error', deployError: PORTAL_TOO_BIG })
+          return
+        }
         // Hidden by reference, the shard is one sealed object of its own, held to
         // one event of BAG_SAFE_BYTES as signed, as every hidden object is: one
         // past it is refused here, in words, before any key is worked out or
@@ -5362,9 +5671,9 @@ export const useShards = create<ShardsState>((set, get) => {
         if (!movedChest && (!pending.name.trim() || (!pending.door && pending.contents.length === 0) || !pending.lock)) return
       } else if (pending.type === 'audio') {
         if (!pending.audio.url) return
-        // The sphere is set at the ghost; where it really lands it is clamped to the room it has there (never out of the hide region).
-        const fade = fadeAt(pending.audio.fade, at, deployHeight)
-        // The silent sphere may reach past the region (owner, 2026-11-29); one not past the inner sphere is left out, as a reader would read it.
+        // The sphere is set at the ghost, whole gibsons, held at its cap (owner, 2026-12-03: fadeCap), wherever it lands.
+        const fade = fadeAt(pending.audio.fade, deployHeight)
+        // The silent sphere may reach past the region (owner, 2026-11-29), up to its cap (owner, 2026-12-03: fadeEndCap); one not past the inner sphere is left out, as a reader would read it.
         const fadeEnd = deployFadeEnd(pending.audio.fadeEnd, fade, at, deployHeight, buildStepOf(cs))
         const { fade: _old, fadeEnd: _oldEnd, ...rest } = pending.audio
         void _old
@@ -5589,7 +5898,8 @@ export const useShards = create<ShardsState>((set, get) => {
           }, placementId, false)
           if (plan.pieces.length > 0) {
             shard = plan.parent
-            innerTemplate = editedTemplate(shardInnerTemplate(shard, at, plane, createdAt), was.inner)
+            // The PORTAL row's choice again: the old version's tags came back with editedTemplate.
+            innerTemplate = placePortal(editedTemplate(shardInnerTemplate(shard, at, plane, createdAt), was.inner))
             pieces = plan.pieces
             pieceAddrs = plan.pieces.map((p) => p.address)
           }
@@ -5642,7 +5952,7 @@ export const useShards = create<ShardsState>((set, get) => {
         // A large shard is hidden by reference (spec §7.6, DECK-0003 §3.2): it
         // becomes its own kind 33331 object sealed with the same key, and the
         // bag carries only a tag naming it. A move of one reseals it under its own `d`.
-        const large = pending.type === 'shard' && !!shard && !link && (was ? !!was.ref : wantsReference(shard))
+        const large = pending.type === 'shard' && !!shard && !link && goesByReference(shard, was)
         let objectD = large ? (was?.ref ? dOf(was.inner) : placementId()) : ''
         // A shard small enough to go inline goes by reference too when the bag
         // would not hold it inline (lib/bagFit.ts). Measured here, before
@@ -5660,6 +5970,10 @@ export const useShards = create<ShardsState>((set, get) => {
             set({ deployNote: 'This bag is full: storing it by reference' })
           }
         }
+        // By reference the item would be a kind 33331 whose tags anyone reads:
+        // a portal's destination stays sealed, so it goes inline or not at all.
+        // One too big for that was refused before the key (PORTAL_TOO_BIG).
+        if ((large || fitted) && innerTemplate && readPortalTag(innerTemplate.tags)) throw new Error(large ? PORTAL_TOO_BIG : PORTAL_INLINE_ONLY)
         // The object goes out first, so a published bag never names something
         // the relay does not have.
         let inner: NostrEvent
@@ -5942,7 +6256,10 @@ export const useShards = create<ShardsState>((set, get) => {
           // started, as its spot was; the bar itself is left as it stands.
           // The bag controls are the bag's just written here, so moving into
           // a region with no bag of yours resets them (seedDeployBag).
-          const again = repeatable(pending) ? againOf(pending) : null
+          // Another identity since it set out: it lands, but nothing of the old identity is lined up again or kept
+          // for AGAIN (review of #1147: an item's copy carries its forged keypair).
+          const switched = cyber().identity.pubkey !== owner
+          const again = !switched && repeatable(pending) ? againOf(pending) : null
           const s = get()
           const placedLast: PlacedLast | null = again
             ? {
@@ -5950,7 +6267,7 @@ export const useShards = create<ShardsState>((set, get) => {
               settings: { deployHeight: chosen, deployHeightAuto: s.deployHeightAuto, deployUnit, deployUp, deploySpin, deployTurn: [...deployTurn] as Turns, deployFollow: s.deployFollow, deployLink },
               step: cs.buildStep, spot, count: s.placedLast?.pending === pending ? s.placedLast.count + 1 : 1,
             }
-            : s.placedLast
+            : switched ? null : s.placedLast
           // A room's settings are the room's: left out of it, the next placement starts as any other.
           // Fresh controls name no bag, so the bar seeds them from your bag under the cursor, if any (seedDeployBag).
           const bag = again ? (into ? { ...freshBag(deployHeight), deployBagFrom: null } : { ...bagStart(settings, deployHeight), deployBagFrom: ownBagIn(s.mine, regionOf(at, plane, deployHeight)) }) : {}
@@ -5985,6 +6302,14 @@ export const useShards = create<ShardsState>((set, get) => {
         // CANCEL while a seed's work was mining: nothing was signed or placed, and nothing failed.
         if (err instanceof MineCancelled) return
         const reason = err instanceof Error ? err.message : String(err)
+        // Refused because another identity is signed in now (review of #1147): the old identity's placement and its
+        // error stand down, so the new identity never sees either; the placement goes back to whoever lined it up.
+        if (cyber().identity.pubkey !== owner) {
+          // Not through cancelDeploy: a chest it was aimed into would come back as the new identity's draft (chestBack).
+          if (get().pending === pending) set({ pending: null, deployStatus: 'idle', deployNote: null, deployMining: false, deployError: null, deployAsk: null })
+          handBackOnSwitch?.(owner, pending)
+          return
+        }
         if (get().pending === pending) set({ deployStatus: 'error', deployNote: null, deployMining: false, deployError: reason })
         else useToast.getState().show({ label: 'AN EARLIER HIDE FAILED', meta: `${reason} Nothing from it was placed.`, mark: 'build' })
       }
@@ -6027,44 +6352,15 @@ export const useShards = create<ShardsState>((set, get) => {
      * stand in; this asks about a region you hold the key to but are nowhere
      * near, which is what the Secrets list is for.
      */
-    rescan: async (lookupId, keyHex) => {
-      set({ scanning: true })
-      try {
-        // The canonical relay refused (no AUTH) or was not heard from: that is
-        // not "nothing there". What another relay sent is opened, as before;
-        // with nothing opened it reads FAILED, not NONE, and nothing is dropped.
-        const asked = await queryChecked({ kinds: [HIDDEN_KIND], '#d': [lookupId] })
-        if (asked.trouble && asked.events.length === 0) return -1
-        // One version per bag, the newest, none its author deleted (lib/bagVersions.ts).
-        const { bags: events, deletions } = await bagsToOpen(asked.events, query, get().ownDoorAddresses([lookupId]))
-        // The region's height, so a bag without `H` reads at its true size: a
-        // held cube's height, or your own deployment's. A box key (one height
-        // per axis) is not a cube and says nothing here; `H` then decides.
-        const held = useSecrets.getState().keys[lookupId]
-        const cube = held && (!held.heights || (held.heights.x === held.heights.y && held.heights.y === held.heights.z)) ? held.height : undefined
-        const height = cube ?? get().mine.find((d) => d.lookupId === lookupId)?.height
-        const found: Hidden[] = []
-        // A bag that does not open with this key is not current: what an older
-        // version of it gave stays, and the rest still open (lib/hidden.ts BagUnreadable).
-        const read: NostrEvent[] = []
-        for (const ev of events) {
-          try { found.push(...await unbagRemembered(ev, hexToBytes(keyHex), resolveReference, undefined, height)) } catch { continue }
-          read.push(ev)
-        }
-        // What this scan opened for the first time gets the ceremony: the
-        // decode in the scene and the chip that says how many.
-        const fresh = get().freshOf(found)
-        // What is gone from the bag is known only from the canonical relay's answer.
-        if (!asked.trouble) get().dropStale(read, deletions, found)
-        if (found.length > 0) get().addDiscovered(found)
-        get().honorRetractions([lookupId], events, deletions)
-        if (fresh.length > 0) useCeremony.getState().mark(fresh)
-        return asked.trouble && found.length === 0 ? -1 : found.length
-      } catch {
-        return -1
-      } finally {
-        set({ scanning: false })
+    rescan: (lookupId, keyHex, opts) => {
+      // Per identity and set of relays: another of either has asked nothing yet (lib/regionAsks.ts).
+      // The relays a read asks (readRelaySet: the player's, and the former canonical relay while it is retired), as queryChecked does.
+      const scope = `${cyber().identity?.pubkey ?? ''}|${readRelaySet().join(',')}`
+      if (opts?.reuseFresh) {
+        const fresh = freshRescan(scope, lookupId, keyHex, Date.now())
+        if (fresh) return fresh
       }
+      return noteRescan(scope, lookupId, keyHex, rescanNow(lookupId, keyHex))
     },
 
     ownDoorAddresses: (lookupIds) => {
@@ -6094,6 +6390,8 @@ export const useShards = create<ShardsState>((set, get) => {
     },
 
     deleteInstance: async (eventId, opts) => {
+      // The tour publishes nothing, take-downs included (store/tourBuilds.ts).
+      if (tourBuildsNothing()) { useToast.getState().show({ label: 'NOT DELETED', meta: TOUR_BUILDS_NOTHING, mark: 'build' }); return }
       // A failed move's old version goes back first, so the retraction
       // below is judged against what the relays really hold.
       if (get().mine.find((d) => d.eventId === eventId)?.putBack) {
@@ -6207,6 +6505,7 @@ export const useShards = create<ShardsState>((set, get) => {
     },
 
     removeFromChest: async (eventId) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       // A thing revealed from a chest is not a bag entry but part of the
       // chest's sealed contents, so DELETE's rewrite of the bag's entries
       // could never reach it (arkinox, 2026-10-10: "delete just does
@@ -6599,7 +6898,7 @@ useShards.subscribe((s, prev) => {
   const cs = useCyberspace.getState()
   const again = s.pending !== null && s.pending === s.placedLast?.pending
   const fit = s.pending?.type === 'seed' ? s.pending.seed.fit : undefined
-  const measured = fit !== undefined && fit.step === buildStepOf(cs) && fit.cursor === positionHex(cs.cursor, buildPlane(cs))
+  const measured = fit !== undefined && fit.step === buildStepOf(cs) && fit.cursor === positionHex(buildAt(cs), buildPlane(cs))
   if (s.pending === prev.pending || again || editingPending || measured) return
   if (cs.buildExact) useCyberspace.setState({ buildExact: false })
   if (cs.buildStep !== null || cs.buildSettle !== null) cs.setBuildStep(null)
@@ -6636,10 +6935,17 @@ function followIdentity(tries = 0): void {
     const closes = selectedSecret !== null && left.some((d) => d.eventId === selectedSecret) && !mine.some((d) => d.eventId === selectedSecret)
     useShards.setState(closes ? { mine, selectedSecret: null } : { mine })
     claim(owner)
+    // What AGAIN would place, and the room a sealed door holds the next placement to, were the old identity's: an
+    // item's copy carries its forged keypair, so the next identity could hide the old one's item (review of #1147).
+    // Both go with a switch, a session on or not, MAIN or VIEW; a copy of it lined up stands down quietly first
+    // (asked before placedLast goes, which is how a copy is told). A placement already on its way finishes.
+    const sh = useShards.getState()
+    if (copyLinedUp(sh)) sh.cancelDeploy()
+    if (useShards.getState().placedLast !== null || useShards.getState().deployInto !== null) useShards.setState({ placedLast: null, deployInto: null })
   })
   // The room a placement joins follows the build cursor (syncRoomSnap).
   useCyberspace.subscribe((s, prev) => {
-    if (s.cursor === prev.cursor && s.plane === prev.plane && s.anchorPlane === prev.anchorPlane && s.focus === prev.focus && s.identity.pubkey === prev.identity.pubkey) return
+    if (s.cursor === prev.cursor && s.placeAim === prev.placeAim && s.plane === prev.plane && s.anchorPlane === prev.anchorPlane && s.focus === prev.focus && s.identity.pubkey === prev.identity.pubkey) return
     if (useShards.getState().pending) useShards.getState().syncRoomSnap()
   })
   // Stored rows changed under this list: the move finished, or another tab wrote.
@@ -6663,13 +6969,15 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
   ;(window as unknown as { __shards?: unknown }).__shards = useShards
 }
 
-// The X on the door-name chip leaves one placement out (R2): whatever is
+// OUTSIDE on the ROOM card leaves one placement out (R2): whatever is
 // lined up next asks again. A chest being placed and then filled is one placement,
 // and so is anything edited in place (`edit`: a fade, a look, a chest's spot):
 // a new FADE inside a room used to put the room back ON, and the room's height
 // over the one chosen (owner, 2026-11-29).
 useShards.subscribe((s, prev) => {
   if (s.pending === prev.pending || editingPending || (s.deployLeaveOut.length === 0 && !s.deploySealMove)) return
+  // The copy lined up again after a placement keeps IN ROOM or OUTSIDE as it was (the deploy cards, owner 2026-11-30).
+  if (s.pending !== null && s.pending === s.placedLast?.pending) return
   if (s.pending?.type === 'chest' && prev.pending?.type === 'chest') return
   useShards.setState({ deployLeaveOut: [], deploySealMove: false })
 })
@@ -6679,4 +6987,11 @@ useShards.subscribe((s, prev) => {
 useShards.subscribe((s, prev) => {
   if (s.pending === prev.pending && s.mine === prev.mine && s.deployHeight === prev.deployHeight && s.deploySealMove === prev.deploySealMove && s.deployLeaveOut === prev.deployLeaveOut && s.deployDoorHeight === prev.deployDoorHeight && s.deployRoomSnap === prev.deployRoomSnap && s.deployStatus === prev.deployStatus) return
   s.syncRoomSnap()
+})
+
+// The tour builds nothing (store/tourBuilds.ts): a deploy lined up while it runs, from wherever it came (the
+// workshop's DEPLOY, the inventory's PLACE, a chest's AIM, SEED), stands down at once, before anything is signed.
+useShards.subscribe((s) => {
+  if (!tourBuildsNothing() || s.pending === null || s.deployStatus === 'working') return
+  s.cancelDeploy()
 })

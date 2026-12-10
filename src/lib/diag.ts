@@ -23,6 +23,8 @@ import { getPool, getSignerPool } from './relay'
 import { countVerifies } from './verifiedSigs'
 import { countTasks } from './taskStats'
 import { countLanes } from './walkLaneStats'
+import { mouseLookGuard, takeLookSpikeStats } from './lookSpike'
+import { countChunkCache } from './terrain/chunkCacheStats'
 import { useCalibration } from './calibration'
 import { modalUp } from '../hooks/useEscape'
 import { useCyberspace } from '../store/useCyberspace'
@@ -33,11 +35,14 @@ import { useWorkshop } from '../store/useWorkshop'
 import { DIAG_FOUND_KEY, DIAG_LAST_KEY, diagForget } from './diagGate'
 import { bootTimes } from './bootMarks'
 import { hudFlags } from './hudFlags'
+import { DRAW_KIND_COLUMNS, countNextRender, type RendererLike } from './drawKinds'
 import { DIAG_COLUMNS, GlLedger, LOAF_COLUMNS, LOAF_SCRIPT_COLUMNS, LoafLedger, Ring, TASK_COLUMNS, TASK_LABEL_COLUMNS, VERIFY_COLUMNS, taskRow, VERIFY_KIND_COLUMNS, type LoafFrame, frameVerb, rxVerb, scriptFile, verifyRow, framePercentiles, heapReading, invokerLabel, largestKeys, safeDescription, safeLabel, toRow, uploadedBytes, type DiagRow } from './diagCore'
 
 /** Seconds between samples, and how long each ring reaches back. */
 const SAMPLE_MS = 5_000
 const COARSE_MS = 60_000
+/** How often one render of the scene is counted by kind (lib/drawKinds.ts). */
+const DRAW_KINDS_EVERY_S = 10
 const FINE_ROWS = 360
 const COARSE_ROWS = 720
 /** Long frames kept with what ran in them. */
@@ -59,6 +64,7 @@ interface ThreeLike {
   isScene?: boolean
   domElement?: HTMLCanvasElement
   getPixelRatio?: () => number
+  getContext?: () => WebGLRenderingContext
   info?: { memory: { geometries: number; textures: number }; programs: unknown[] | null }
   traverse?: (f: (o: Record<string, unknown>) => void) => void
 }
@@ -91,6 +97,9 @@ export function startDiag(): void {
   const contexts: Array<WeakRef<WebGL2RenderingContext>> = []
   let contextsMade = 0
   let contextsLostEver = 0
+  // A canvas taken off the page and then let go of: R3F's unmount calls three's forceContextLoss, which fires the same
+  // event as a loss to the GPU. Told apart (2026-12-06: two "lost" contexts in a phone's report were held canvases unmounted).
+  let contextsLetGo = 0
   const events = new Ring<unknown[]>(EVENT_ROWS)
   const slow = new Ring<unknown[]>(SLOW_ROWS)
   const note = (...e: unknown[]): void => events.push([Math.round(performance.now() / 1000), ...e])
@@ -102,7 +111,11 @@ export function startDiag(): void {
       ;(this as unknown as { __diagGl?: boolean }).__diagGl = true
       contextsMade++
       contexts.push(new WeakRef(c as WebGL2RenderingContext))
-      this.addEventListener('webglcontextlost', () => { contextsLostEver++; note('ctx-lost', this.width, this.height) })
+      this.addEventListener('webglcontextlost', () => {
+        if (!this.isConnected) { contextsLetGo++; note('ctx-gone', this.width, this.height); return }
+        contextsLostEver++
+        note('ctx-lost', this.width, this.height)
+      })
       note('ctx-new', this.width, this.height)
     }
     return c
@@ -281,12 +294,19 @@ export function startDiag(): void {
   // Each relay event's check, by kind (lib/verifiedSigs countVerifies): counted only while the capture runs.
   const verifies = countVerifies()
   const verify = new Ring<unknown[]>(LOAF_ROWS)
-  // What ran after each IndexedDB answer and each yielded task, by database and store or by what yielded (lib/taskStats.ts).
+  // What ran after each IndexedDB answer, each yielded task and each relay frame, by database and store, by what yielded, or by the shape of the subscription answered (lib/taskStats.ts).
   const tasks = countTasks()
   const task = new Ring<unknown[]>(LOAF_ROWS)
+  // What one render of the scene drew, by kind, every DRAW_KINDS_EVERY_S (lib/drawKinds.ts).
+  const drawKinds = new Ring<unknown[]>(LOAF_ROWS)
+  let lastKinds = -Infinity
+  let stopKinds: (() => void) | null = null
   // Where each WALK step's time went on its way to the chain, by stage (lib/walkLaneStats.ts): counted only while the capture runs.
   const lanes = countLanes()
   const lane = new Ring<unknown[]>(LOAF_ROWS)
+  // Others' TERRAIN layers kept on the device: hits, misses, time to first draw (lib/terrain/chunkCacheStats.ts names the rows).
+  const chunkCaches = countChunkCache()
+  const chunkCache = new Ring<unknown[]>(LOAF_ROWS)
   const loafs = new LoafLedger()
   const loaf = new Ring<unknown[]>(LOAF_ROWS)
   observe('long-animation-frame', (e) => {
@@ -402,6 +422,13 @@ export function startDiag(): void {
       row.riGeoms = renderer.info.memory.geometries; row.riTextures = renderer.info.memory.textures
       row.riPrograms = renderer.info.programs?.length ?? 0
     }
+    // One render of the scene now and then, by what drew (lib/drawKinds.ts): the row is pushed when that render comes.
+    if (scene && renderer && !hidden && (row.t as number) - lastKinds >= DRAW_KINDS_EVERY_S) {
+      lastKinds = row.t as number
+      const at = row.t
+      stopKinds?.()
+      stopKinds = countNextRender(renderer as unknown as RendererLike, scene, (kinds) => { stopKinds = null; drawKinds.push([at, kinds]) })
+    }
     if (scene) {
       let objects = 0, meshes = 0, visible = 0, faces = 0, points = 0, lines = 0, instanced = 0, geoms = 0, verts = 0
       const seen = new Set<unknown>()
@@ -436,10 +463,17 @@ export function startDiag(): void {
     if (vr) verify.push(vr)
     const tr = taskRow(row.t as number, tasks.take())
     if (tr) task.push(tr)
-    const lr = taskRow(row.t as number, lanes.take())
+    // Every stage, not the top 8: a step's height, K and the waits around its proof are small beside the times (lib/walkLaneStats.ts).
+    const lr = taskRow(row.t as number, lanes.take(), Infinity)
     if (lr) lane.push(lr)
+    // Every row, not the top 8 of taskRow: there are nine, the counts small beside the times.
+    const cc = chunkCaches.take()
+    if (cc.size) chunkCache.push([row.t, [...cc].map(([label, k]) => [safeLabel(label), k.n, Math.round(k.ms * 10) / 10, Math.round(k.max * 10) / 10])])
     row.workersMade = workers.made; row.workersLive = workers.made - workers.ended
     row.timeouts = timers.timeouts; row.intervals = timers.intervals
+    // The spike theory of the owner's look jumps (lib/lookSpike.ts), confirmed or ruled out by his next capture.
+    const look = takeLookSpikeStats(mouseLookGuard)
+    row.lookDrop = look.dropped; row.lookMaxPx = look.maxPx
     timers.timeouts = 0; timers.intervals = 0
 
     row.dom = document.getElementsByTagName('*').length
@@ -518,9 +552,10 @@ export function startDiag(): void {
       boot: bootTimes(),
       // The test conditions: HUD pieces taken off the page (?nochip=1, ?nosyncwarn=1).
       hud: hudFlags(),
-      contexts: { made: contextsMade, lostEver: contextsLostEver },
+      contexts: { made: contextsMade, lostEver: contextsLostEver, letGo: contextsLetGo },
       workers: { made: workers.made, ended: workers.ended },
-      renderers: alive(renderers).map((r) => ({ w: r.domElement?.width, h: r.domElement?.height, pr: r.getPixelRatio?.(), geoms: r.info?.memory.geometries, textures: r.info?.memory.textures, programs: r.info?.programs?.length ?? 0 })),
+      // `gone`: its context lost or let go of (a renderer unmounted and not yet collected), so not one the page draws with.
+      renderers: alive(renderers).map((r) => ({ w: r.domElement?.width, h: r.domElement?.height, pr: r.getPixelRatio?.(), geoms: r.info?.memory.geometries, textures: r.info?.memory.textures, programs: r.info?.programs?.length ?? 0, gone: r.getContext?.()?.isContextLost?.() ?? false })),
       largest: ledger.largest(ctxs, isLost),
       storage: { ...storage, localStorageKeys: lsKeys, localStorageChars: lsBytes, localStorageTop: largestKeys(lsSizes) },
       peak,
@@ -544,8 +579,13 @@ export function startDiag(): void {
       taskColumns: TASK_COLUMNS,
       taskLabelColumns: TASK_LABEL_COLUMNS,
       task: task.all(),
+      // What one render of the scene drew, by the object's nearest name (or the scene's child it hangs under), kind, geometry and material, the most first.
+      drawKindColumns: DRAW_KIND_COLUMNS,
+      drawKinds: drawKinds.all(),
       // WALK's steps by stage, per window, the same row shape as `task` (lib/walkLaneStats.ts names the stages).
       walk: lane.all(),
+      // Others' TERRAIN layers kept on the device, per window, the same row shape as `task` (lib/terrain/chunkCacheStats.ts names the rows).
+      chunkCache: chunkCache.all(),
       // What this machine's proofs were measured at (lib/calibration.ts): the hop ceiling and ms per axis by height.
       calibration: { status: useCalibration.getState().status, hop: useCalibration.getState().hopHeight, ms: useCalibration.getState().cantorMsByHeight ?? null },
       events: events.all(),

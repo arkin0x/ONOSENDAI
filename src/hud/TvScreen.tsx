@@ -22,6 +22,12 @@ import { useCyberspace } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
 import { useShards } from '../store/useShards'
 import { useDemo } from '../store/useDemo'
+import { useTerrain } from '../store/useTerrain'
+import { useWalk } from '../store/useWalk'
+import { usePortals } from '../store/usePortals'
+import { useTutorial } from '../store/useTutorial'
+import { useNewcomer } from '../newcomer/useNewcomer'
+import { useTutorialSwitch } from '../tutorial/gate'
 import { TvSpinHost } from './TvSegments'
 import { isBroadcast } from '../lib/tv/broadcast'
 
@@ -56,8 +62,10 @@ export function TvScreen(): JSX.Element | null {
 
 /**
  * CYBERSPACE TV, at the right of the question under the wordmark (arkinox,
- * 2026-10-18). Not while something else owns the camera (WALK, BUILD, a
- * deploy, the tour, a ride): read on each render of the menu.
+ * 2026-10-18). From MAIN and VIEW; not while something else owns the camera
+ * or is still on its way (store/useTv.ts tvBlocked: steps landing, a hop
+ * being proved, placing, a deploy, the tour, a ride): read on each render of
+ * the menu.
  */
 export function TvButton(): JSX.Element {
   // Each of what can block it, subscribed, so the button is current while
@@ -65,12 +73,24 @@ export function TvButton(): JSX.Element {
   // render, and sat enabled through WALK doing nothing (review of #375).
   useCyberspace((s) => s.walking)
   useCyberspace((s) => s.transit !== null)
+  useCyberspace((s) => s.proof.status)
+  useCyberspace((s) => s.plan?.status ?? null)
+  useCyberspace((s) => s.cloud.status)
+  useCyberspace((s) => s.cloud.job !== null || s.cloud.quote !== null)
+  useTerrain((s) => s.active)
+  useWalk((s) => s.queue.length === 0 && s.open === null && s.running === null && !s.falling && !s.riding)
+  useBuilder((s) => s.active && s.quiet)
   useBuilder((s) => s.active)
-  useShards((s) => s.pending !== null)
+  useShards((s) => s.pending !== null || s.deployStatus === 'working')
+  usePortals((s) => s.entering)
   useDemo((s) => s.active)
+  // Past the tour or not (modeOrder customModesApply): whether MAIN's walk counts as WALK.
+  useTutorial((s) => s.active)
+  useNewcomer((s) => s.record)
+  useTutorialSwitch((s) => s.value)
   const not = tvBlocked()
   return (
-    <button className="ask-tv" disabled={not !== null} title={not !== null ? `Not during ${not}` : 'Everything that happened here, played back'} onClick={() => startTvInPlace()}>
+    <button className="ask-tv" disabled={not !== null} title={not ?? 'Everything that happened here, played back'} onClick={() => startTvInPlace()}>
       <Tv size={12} strokeWidth={2.25} aria-hidden /> TV
     </button>
   )

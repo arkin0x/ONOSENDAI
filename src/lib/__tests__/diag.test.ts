@@ -414,7 +414,7 @@ describe('relay frames and checks, counted by kind (owner\'s phone walk, 2026-11
 
 describe('columns added later', () => {
   it('come after every column a report already had, so a reader by position still reads those', () => {
-    expect(DIAG_COLUMNS.slice(-3)).toEqual(['rxEv', 'rxOk', 'rxEose'])
-    expect(DIAG_COLUMNS.indexOf('ui')).toBe(DIAG_COLUMNS.length - 4)
+    expect(DIAG_COLUMNS.slice(-5)).toEqual(['rxEv', 'rxOk', 'rxEose', 'lookDrop', 'lookMaxPx'])
+    expect(DIAG_COLUMNS.indexOf('ui')).toBe(DIAG_COLUMNS.length - 6)
   })
 })

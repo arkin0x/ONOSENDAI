@@ -9,8 +9,9 @@
  *   the cursor moves there when it arrives, the camera never moving.
  * - Movement calls a glide off; a pad press before the landing steps from
  *   where the view has flown.
- * - A pan moves the camera and its target, never the cursor, and stays until
- *   the cursor moves; then the camera eases back onto its orbit.
+ * - A pan moves the camera and its target, never the cursor, and stays while
+ *   the cursor moves (the camera goes with the cursor, the pan kept) until
+ *   recentre eases it back onto its orbit (arkinox, 2026-12-03).
  * - Neither happens in WALK; a zoom lands an unlanded fly at once.
  */
 
@@ -36,8 +37,8 @@ vi.mock('../../lib/relay', async (importOriginal) => ({
 
 import { flyGesture, panGesture, takeFlyReanchor, viewOffset, viewRig, type RigCamera } from '../ViewFly'
 import { readFileSync } from 'node:fs'
-import { FLY_CELLS_PER_SECOND, renderToCyber, useViewFly } from '../../lib/viewFly'
-import { cursorGlide, EASE_BACK_MS, LAND_IDLE_MS, LAND_LERP_MS } from '../../lib/viewCamera'
+import { FLY_CELLS_PER_SECOND, flySight, renderToCyber, useViewFly } from '../../lib/viewFly'
+import { cursorGlide, EASE_BACK_MS, LAND_IDLE_MS, LAND_LERP_MS, useViewPan } from '../../lib/viewCamera'
 import { ORBIT_MIN_DISTANCE } from '../camera'
 import { alignedOrigin, useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
@@ -71,11 +72,12 @@ class Harness {
       this.follow.x += shift[0]; this.follow.y += shift[1]; this.follow.z += shift[2]
     }
     const zoomed = this.scale !== s.scaleExp
+    const wasScale = this.scale
     this.origin = o
     this.scale = s.scaleExp
     const [x, y, z] = s.cursorOffset()
     this.aim.set(x, y, z)
-    viewRig.apply(this.aim, shift, this.cam.position, this.follow)
+    viewRig.apply(this.aim, shift, this.cam.position, this.follow, zoomed && wasScale >= 0)
     if (zoomed) {
       // A zoom: the camera keeps its offset from the target, as carryOrbit does.
       this.cam.position.add(this.aim).sub(this.follow)
@@ -112,7 +114,7 @@ const ahead = (): { x: number; y: number; z: number } => renderToCyber([0, 0, -1
 let h: Harness
 beforeEach(() => {
   useCyberspace.setState({ scaleExp: 0 })
-  useViewFly.setState({ button: 0, pad: 0, key: 0, touch: 0 })
+  useViewFly.setState({ button: 0, pad: 0, key: 0, touch: 0, strafe: 0, vert: 0 })
   flyGesture.clear()
   panGesture.clear()
   viewRig.reset()
@@ -151,6 +153,56 @@ describe('VIEW\'s fly moves the camera, not the cursor', () => {
     expect(steps[59]).toBeCloseTo(FLY_CELLS_PER_SECOND * DT, 6)
     // The orbit's distance and angle are untouched.
     expect(h.orbit().distanceTo(orbit)).toBeLessThan(1e-9)
+  })
+
+  it('keyboard and mouse fly level, touch along the line of sight (owner, 2026-12-04, revised on #1118): with the camera pitched down, a mouse-pressed fly button and W go along the ground, a finger-pressed button and a touch fly descend, D goes along the right, Space straight up', () => {
+    cs().viewHere()
+    // Pitched: 8 cells up and 6 back, looking down at what it orbits.
+    h.cam.position.set(0, 8, 6)
+    h.frame()
+    const fly = (set: () => void): Vector3 => {
+      viewRig.reset()
+      h = Object.assign(new Harness(), { cam: { ...h.cam, position: new Vector3(0, 8, 6), target: new Vector3() } })
+      h.frame()
+      const start = h.cam.target.clone()
+      set()
+      for (let i = 0; i < 30; i++) h.frame()
+      useViewFly.setState({ button: 0, buttonTouch: false, pad: 0, key: 0, touch: 0, strafe: 0, vert: 0 })
+      return h.cam.target.clone().sub(start)
+    }
+    // A mouse's press (pointerType 'mouse' or 'pen'): level.
+    const button = fly(() => useViewFly.getState().setButton(1, false))
+    expect(button.z).toBeLessThan(0)
+    expect(Math.abs(button.y)).toBeLessThan(1e-9)
+    expect(Math.abs(button.x)).toBeLessThan(1e-9)
+    const w = fly(() => useViewFly.getState().setKeys(1, 0, 0))
+    expect(w.z).toBeLessThan(0)
+    expect(Math.abs(w.y)).toBeLessThan(1e-9)
+    // The orb and the key go the same way, as far.
+    expect(w.distanceTo(button)).toBeLessThan(1e-9)
+    // A finger's press (pointerType 'touch'): along the line of sight, so looking down it descends, 8 down for 6 on.
+    const finger = fly(() => useViewFly.getState().setButton(1, true))
+    expect(finger.y).toBeLessThan(0)
+    expect(finger.z).toBeLessThan(0)
+    expect(Math.abs(finger.x)).toBeLessThan(1e-9)
+    expect(finger.y / finger.z).toBeCloseTo(8 / 6, 3)
+    // The same press, as far, as the mouse's, only tipped down.
+    expect(finger.length()).toBeCloseTo(button.length(), 6)
+    // The pad's FAR and NEAR held fly the line of sight too.
+    const pad = fly(() => useViewFly.getState().setPad(-1))
+    expect(pad.y).toBeGreaterThan(0)
+    expect(pad.distanceTo(finger.clone().negate())).toBeLessThan(1e-9)
+    // So does a two- or three-finger fly (the gesture sets `touch` each frame from the fingers, its flies off for now:
+    // lib/viewFly.ts TOUCH_FLY_FORWARD), and W and S never do, whatever else is held.
+    expect(flySight({ button: 0, touch: 1 })).toBe(true)
+    expect(flySight({ button: 0, touch: 0, key: 1 })).toBe(false)
+    expect(flySight({ button: 1, buttonTouch: false, touch: 1 })).toBe(false)
+    const d = fly(() => useViewFly.getState().setKeys(0, 1, 0))
+    expect(d.x).toBeGreaterThan(0)
+    expect(Math.abs(d.y) + Math.abs(d.z)).toBeLessThan(1e-9)
+    const up = fly(() => useViewFly.getState().setKeys(0, 0, 1))
+    expect(up.y).toBeGreaterThan(0)
+    expect(Math.abs(up.x) + Math.abs(up.z)).toBeLessThan(1e-9)
   })
 
   it('the same number of cells at 2^0 and 2^12, and the landing 4,096 times the gibsons', () => {
@@ -422,17 +474,38 @@ describe('the pan', () => {
     expect(cs().cursor).toBe(cursor)
   })
 
-  it('the cursor moving brings the camera back onto its orbit about it, smoothly, over EASE_BACK_MS', () => {
+  it('the cursor moving keeps the pan: the camera and its target go with the cursor, the pan and the orbit kept (arkinox, 2026-12-03)', () => {
+    cs().viewHere()
+    h.frame()
+    drag(160, 0)
+    h.frame()
+    lift()
+    const pan = h.cam.target.clone().sub(h.cursorAt())
+    expect(pan.length()).toBeGreaterThan(0.5)
+    const orbit = h.orbit()
+    const right = cs().axes().right
+    const up = cs().axes().up
+    // A nudge, then several more, every way.
+    for (const d of [right, right, up, right, up]) {
+      cs().moveCursor({ axis: d.axis, dir: d.dir as 1 | -1 })
+      h.frame()
+      expect(h.cam.target.clone().sub(h.cursorAt()).distanceTo(pan)).toBeLessThan(1e-9)
+      expect(h.orbit().distanceTo(orbit)).toBeLessThan(1e-9)
+    }
+    h.run(EASE_BACK_MS * 2)
+    expect(h.cam.target.clone().sub(h.cursorAt()).distanceTo(pan)).toBeLessThan(1e-9)
+  })
+
+  it('recentre (the button under the compass, the 0 key) eases the camera back onto its orbit about the cursor over EASE_BACK_MS, no jump', () => {
     cs().viewHere()
     h.frame()
     drag(160, 0)
     h.frame()
     lift()
     const panned = h.cam.target.clone()
-    const right = cs().axes().right
-    cs().moveCursor({ axis: right.axis, dir: right.dir as 1 | -1 })
+    const orbit = h.orbit()
+    expect(viewRig.recentre()).toBe(true)
     h.frame()
-    // No jump on the frame the cursor moves.
     expect(h.cam.target.distanceTo(panned)).toBeLessThan(0.05)
     let last = h.cam.target.clone()
     for (let t = 0; t < EASE_BACK_MS; t += DT * 1000) {
@@ -442,6 +515,68 @@ describe('the pan', () => {
     }
     h.frame()
     expect(h.cam.target.distanceTo(h.cursorAt())).toBeLessThan(1e-9)
+    expect(h.orbit().distanceTo(orbit)).toBeLessThan(1e-9)
+  })
+
+  it('the recentre button is told only while a pan holds the view off the cursor (useViewPan), and never in WALK', () => {
+    h.frame()
+    expect(useViewPan.getState().panned).toBe(false)
+    drag(160, 0)
+    h.frame()
+    lift()
+    expect(useViewPan.getState().panned).toBe(true)
+    viewRig.recentre()
+    h.frame()
+    expect(useViewPan.getState().panned).toBe(false)
+    drag(160, 0)
+    h.frame()
+    lift()
+    expect(useViewPan.getState().panned).toBe(true)
+    useCyberspace.setState({ walking: true })
+    h.frame()
+    expect(useViewPan.getState().panned).toBe(false)
+  })
+
+  it('a zoom keeps the pan, in render cells: the cursor stays where it was on screen, off the centre', () => {
+    h.frame()
+    drag(160, 0)
+    h.frame()
+    lift()
+    const pan = h.cam.target.clone().sub(h.cursorAt())
+    const orbit = h.orbit()
+    cs().adjustScale(1)
+    h.frame()
+    expect(h.cam.target.clone().sub(h.cursorAt()).distanceTo(pan)).toBeLessThan(1e-9)
+    expect(h.orbit().distanceTo(orbit)).toBeLessThan(1e-9)
+    expect(useViewPan.getState().panned).toBe(true)
+    cs().adjustScale(-1)
+  })
+
+  it('a zoom during the recentre glide lets the glide go on: no snap to the end (review of #1078, 5)', () => {
+    h.frame()
+    drag(160, 0)
+    h.frame()
+    lift()
+    expect(viewRig.recentre()).toBe(true)
+    for (let t = 0; t < EASE_BACK_MS / 3; t += DT * 1000) h.frame()
+    const before = h.cam.target.clone().sub(h.cursorAt())
+    expect(before.length()).toBeGreaterThan(0.1)
+    cs().adjustScale(1)
+    h.frame()
+    // The frame of the zoom moves the view no further than a glide's frame would.
+    const after = h.cam.target.clone().sub(h.cursorAt())
+    expect(after.length()).toBeGreaterThan(0.05)
+    expect(after.distanceTo(before)).toBeLessThan(0.25)
+    let last = after
+    for (let t = 0; t < EASE_BACK_MS; t += DT * 1000) {
+      h.frame()
+      const now = h.cam.target.clone().sub(h.cursorAt())
+      expect(now.distanceTo(last)).toBeLessThan(0.25)
+      last = now
+    }
+    h.frame()
+    expect(h.cam.target.distanceTo(h.cursorAt())).toBeLessThan(1e-9)
+    cs().adjustScale(-1)
   })
 
   it('works in any third-person view: at your head (HOP) too', () => {

@@ -40,6 +40,18 @@ import { useHyperspace } from '../useHyperspace'
 import { useToast } from '../useToast'
 import { useCeremony } from '../useCeremony'
 import { clearNearbyNew, nearbyNewFor } from '../nearbyNew'
+import { currentPadMode } from '../padMode'
+import { useTerrain } from '../useTerrain'
+import { samePosition } from '../useCyberspace'
+
+/** VIEW at your avatar, where the tour's steps at your own head stand you (tour-main-view PLAN.md 3.1). */
+function expectViewAtAvatar(plane?: number): void {
+  const cs = useCyberspace.getState()
+  expect(currentPadMode()).toBe('view')
+  expect(cs.focus?.drive).toBe(true)
+  expect(cs.focus?.position).toEqual(cs.position)
+  expect(cs.anchorPlane).toBe(plane ?? cs.headPlane)
+}
 
 /** How many finds NEARBY counts new (the orange +N) for the identity on screen. */
 const newFinds = (): number => nearbyNewFor(useCyberspace.getState().identity.pubkey).size
@@ -101,15 +113,16 @@ describe('the script', () => {
     expect(at('event').caption).toMatch(/^Everything in cyberspace is a Nostr event:/)
     expect(at('relays').caption).toMatch(/the union of all cyberspace events/)
     expect(at('kinds').caption).toMatch(/hyperspace block anchors/)
-    expect(at('chain').caption).toMatch(/Controls panel in the bottom right/)
+    // HOP HERE in VIEW now (tour-main-view PLAN.md 3.1), where the Controls panel's COMMIT was.
+    expect(at('chain').caption).toMatch(/Move your cursor somewhere new and hold HOP HERE\.$/)
   })
 
   it("keeps arkinox's 2026-10-27 wording", () => {
     const at = (id: string) => DEMO_SCRIPT.steps.find((s) => s.id === id)!
     // 1/10 2/4: all of cyberspace, closer in, with the pinch named.
     expect(at('everything').caption).toBe('This cubic area is all of cyberspace. It is 0.48 light years across and Earth is at the center. Note where your avatar is relative to the whole cube. Touch and drag to orbit the camera, and pinch to zoom.')
-    // 2/10 2/6: where COMMIT is.
-    expect(at('verify').captionWaiting).toBe('An event\'s ID is the SHA-256 hash of its fields, and its signature is a Schnorr signature by your private key over that ID. Your cursor is set 3 gibsons up, right and forward: press COMMIT (Controls, bottom right) to sign a hop, and the tour will check it.')
+    // 2/10 2/6: how to hop, HOP HERE held in VIEW (tour-main-view PLAN.md 3.1; it was COMMIT on the Controls panel).
+    expect(at('verify').captionWaiting).toBe('An event\'s ID is the SHA-256 hash of its fields, and its signature is a Schnorr signature by your private key over that ID. Your cursor is set 3 gibsons up, right and forward: hold HOP HERE (or Enter) to sign a hop, and the tour will check it.')
     // 2/10 6/6: the app and the game by name.
     expect(at('portable').caption).toBe('Your key and your events belong to you, not to ONOSENDAI. The events carry your unique verifiable signature and live on relays. Other apps can read them too: Ditto.pub already shows cyberspace objects as furniture in the Blobbi virtual pet minigame.')
     const nostr = DEMO_SCRIPT.steps.filter((s) => s.chapter === 'nostr').map((s) => s.id)
@@ -188,15 +201,18 @@ describe('the engine', () => {
     expect(DEMO_SCRIPT.steps.find((s) => s.id === 'no-cheat')!.caption).toMatch(/^The proof travels in each hop event's tags\. Many small steps/)
   })
 
-  it('previews the region of a hop 5 gibsons up on the cantor step, and brings the cursor home after', () => {
+  it('previews the region of a hop 5 gibsons up on the cantor step, VIEW\'s cursor, and brings the cursor home after', () => {
     const before = useCyberspace.getState().events.length
     useDemo.getState().start('cantor')
+    expectViewAtAvatar()
     const cs = useCyberspace.getState()
     const axes = cs.screenAxes ?? cs.axes()
+    // VIEW's cursor, the one HOP HERE would hop to: the region drawn is that hop's.
     expect(cs.cursor[axes.up.axis] - cs.position[axes.up.axis]).toBe(5n * BigInt(axes.up.dir))
     expect(cs.proof.status).not.toBe('computing') // a preview: nothing is proved or signed
     expect(cs.events.length).toBe(before)
-    useDemo.getState().next() // lca: your own position
+    useDemo.getState().next() // lca: your own position, VIEW still
+    expectViewAtAvatar()
     expect(useCyberspace.getState().cursor).toEqual(useCyberspace.getState().position)
   })
 
@@ -225,10 +241,11 @@ describe('leaving a step cleanly (rehearsal, 2026-10-15)', () => {
     useHyperspace.setState({ viewOwned: true })
     useCyberspace.getState().focusOn(far, cs.headPlane, 'BLOCK 900000 · LANDFALL')
     useCyberspace.setState({ cursor: far })
-    useDemo.getState().next() // avatars: your own position
+    useDemo.getState().next() // avatars: your own position, VIEW at your avatar
     expect(useHyperspace.getState().viewOwned).toBe(false)
     const after = useCyberspace.getState()
-    expect(after.focus).toBeNull()
+    expect(after.focus?.label).not.toBe('BLOCK 900000 · LANDFALL')
+    expectViewAtAvatar()
     expect(after.cursor).toEqual(after.position)
   })
 
@@ -243,13 +260,23 @@ describe('leaving a step cleanly (rehearsal, 2026-10-15)', () => {
     useToast.getState().dismiss()
   })
 
-  it('keeps WALK on the walk step only', () => {
+  it('keeps MAIN on the walk step only: the next step goes back to VIEW at your avatar, never the old HOP', () => {
     useDemo.getState().start('walk')
+    expectViewAtAvatar() // VIEW again walks (store/viewToggle.ts pressView)
+    expect(useDemo.getState().done).toBe(false)
+    // VIEW pressed: MAIN, TERRAIN on and walking under it (stood in for: the field is not in under test).
+    useCyberspace.getState().clearFocus()
     useCyberspace.setState({ walking: true })
-    useDemo.getState().goTo(useDemo.getState().index) // the walk step again: stays walking
+    useTerrain.setState({ active: true })
+    expect(currentPadMode()).toBe('terrain')
+    expect(useDemo.getState().done).toBe(true) // MAIN walks, so the walk counts
+    useDemo.getState().goTo(useDemo.getState().index) // the walk step again: stays in MAIN
+    expect(currentPadMode()).toBe('terrain')
     expect(useCyberspace.getState().walking).toBe(true)
-    useDemo.getState().next() // region-keys: your own position, out of first person
+    useDemo.getState().next() // region-keys: your own position, out of first person, into VIEW
     expect(useCyberspace.getState().walking).toBe(false)
+    expect(useTerrain.getState().active).toBe(false)
+    expectViewAtAvatar()
   })
 })
 
@@ -406,11 +433,15 @@ describe('the gates (arkinox, 2026-10-15)', () => {
     expect(useCyberspace.getState().events).toHaveLength(0)
   })
 
-  it('verify: with no hop, aims the cursor 3 gibsons up, right and forward and holds NEXT until a hop', () => {
+  it('verify: with no hop, aims VIEW\'s cursor 3 gibsons up, right and forward and holds NEXT until a hop', () => {
     useCyberspace.setState({ events: [fake('spawn', 1)] })
     useDemo.getState().start('verify')
     const cs = useCyberspace.getState()
     expect(useDemo.getState().done).toBe(false)
+    // In VIEW at your avatar, the cursor set off it: HOP HERE hops there (demoMainView.test.ts holds it).
+    expect(currentPadMode()).toBe('view')
+    expect(cs.focus?.position).toEqual(cs.position)
+    expect(samePosition(cs.cursor, cs.position)).toBe(false)
     expect(cs.scaleExp).toBe(0)
     const axes = cs.screenAxes ?? cs.axes()
     const off = (a: 'x' | 'y' | 'z') => cs.cursor[a] - cs.position[a]
@@ -425,11 +456,12 @@ describe('the gates (arkinox, 2026-10-15)', () => {
     expect(DEMO_SCRIPT.steps[useDemo.getState().index].id).toBe('relays')
   })
 
-  it('verify: a chain that already holds a hop is not held, and the cursor stays', () => {
+  it('verify: a chain that already holds a hop is not held, and the cursor stays on your avatar in VIEW', () => {
     useCyberspace.setState({ events: [fake('spawn', 1), fake('hop', 2)] })
     useDemo.getState().start('verify')
     const cs = useCyberspace.getState()
     expect(useDemo.getState().done).toBe(true)
+    expectViewAtAvatar()
     expect(cs.cursor).toEqual(cs.position)
   })
 
@@ -467,14 +499,18 @@ describe('the gates (arkinox, 2026-10-15)', () => {
   })
 
   it('shows ideaspace on the cube step and puts your own plane back after', () => {
+    const lined = useCyberspace.getState().plane
     useDemo.getState().start('cube')
-    expect(useCyberspace.getState().plane).toBe(1)
+    // VIEW at your avatar, looking at ideaspace: the view's plane alone, the plane lined up at your head untouched.
+    expectViewAtAvatar(1)
+    expect(useCyberspace.getState().focus?.plane).toBe(1)
+    expect(useCyberspace.getState().plane).toBe(lined)
     useDemo.getState().next() // planes: Earth, in dataspace
     expect(useCyberspace.getState().focus?.label).toBe('EARTH')
     expect(useCyberspace.getState().focus?.plane ?? useCyberspace.getState().anchorPlane).toBe(0)
-    useDemo.getState().next() // cantor: your own position and plane
+    useDemo.getState().next() // cantor: your own position and plane, in VIEW
     const cs = useCyberspace.getState()
-    expect(cs.focus).toBeNull()
+    expectViewAtAvatar()
     expect(cs.plane).toBe(cs.headPlane)
     expect(cs.anchorPlane).toBe(cs.headPlane)
   })
@@ -572,8 +608,10 @@ describe('the zoom (arkinox, 2026-10-15)', () => {
       expect(now.plane).toBe(plane)
       expect(now.anchorPlane).toBe(plane)
       expect(now.cursor).toEqual(now.position)
-      expect(now.focus).toBeNull()
+      // VIEW at your avatar, in your own plane (tour-main-view PLAN.md 3.1).
+      expectViewAtAvatar(plane)
       useDemo.getState().exit()
+      expect(useCyberspace.getState().focus).toBeNull()
       // EXIT puts the zoom back; the scene stays in the identity's own plane.
       expect(useCyberspace.getState().scaleExp).toBe(30)
       expect(useCyberspace.getState().anchorPlane).toBe(plane)

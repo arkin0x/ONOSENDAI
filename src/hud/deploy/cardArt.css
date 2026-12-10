@@ -1,0 +1,216 @@
+/* cardArt.css - each deploy card animation's motion (cardArt.tsx), scoped to its own SVG: .dcart--<name>, classes dc-, keyframes dc-<name>-. */
+/* Only the card in view moves (DeployCards marks it .is-current). */
+.dcard:not(.is-current) .dcart * { animation-play-state: paused !important; }
+/* bag */
+.dcart--bag .dc-f{transform-origin:50% 100%;animation:dc-bag-f 3s ease-in-out infinite}
+@keyframes dc-bag-f{0%{transform:scaleY(.2)}60%,100%{transform:scaleY(1)}}
+.dcart--bag *{transform-box:fill-box;transform-origin:center}
+.dcart--bag [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--bag *{animation:none!important}}
+/* contents */
+.dcart--contents .dc-u{opacity:0}
+.dcart--contents .dc-u1{animation:dc-contents-u 3s infinite}
+.dcart--contents .dc-u2{animation:dc-contents-u 3s .3s infinite}
+.dcart--contents .dc-u3{animation:dc-contents-u 3s .6s infinite}
+@keyframes dc-contents-u{0%{opacity:0;transform:translate(0,22px)}20%,80%{opacity:1;transform:translate(0,0)}100%{opacity:0}}
+.dcart--contents *{transform-box:fill-box;transform-origin:center}
+.dcart--contents [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--contents *{animation:none!important}.dcart--contents .dc-u{opacity:1}}
+/* earth */
+.dcart--earth .dc-m{transform-origin:48px 64px;transform-box:view-box;animation:dc-earth-e 3s infinite}
+@keyframes dc-earth-e{0%,15%{transform:rotate(-70deg)}55%,90%{transform:rotate(0)}100%{transform:rotate(-70deg)}}
+.dcart--earth *{transform-box:fill-box;transform-origin:center}
+.dcart--earth [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--earth *{animation:none!important}}
+/* fade-end */
+.dcart--fade-end .dc-out{animation:dc-fade-end-s 3s ease-in-out infinite}
+.dcart--fade-end .dc-wv{animation:dc-fade-end-w 1.5s infinite}
+@keyframes dc-fade-end-s{0%,100%{transform:scale(.75)}50%{transform:scale(1.15)}}
+@keyframes dc-fade-end-w{0%{opacity:1}100%{opacity:.1}}
+.dcart--fade-end *{transform-box:fill-box;transform-origin:center}
+.dcart--fade-end [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--fade-end *{animation:none!important}}
+/* fade-start */
+.dcart--fade-start .dc-in{animation:dc-fade-start-s 3s ease-in-out infinite}
+@keyframes dc-fade-start-s{0%,100%{transform:scale(.7)}50%{transform:scale(1.25)}}
+.dcart--fade-start *{transform-box:fill-box;transform-origin:center}
+.dcart--fade-start [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--fade-start *{animation:none!important}}
+/* height */
+.dcart--height .dc-r{opacity:.15}
+.dcart--height .dc-r1{animation:dc-height-a 3s infinite}
+.dcart--height .dc-r2{animation:dc-height-a 3s .75s infinite}
+.dcart--height .dc-r3{animation:dc-height-a 3s 1.5s infinite}
+.dcart--height .dc-fill{opacity:0;animation:dc-height-f 3s infinite}
+.dcart--height .dc-ping{animation:dc-height-p 1.5s infinite}
+@keyframes dc-height-a{0%{opacity:.15}10%,45%{opacity:1}60%,100%{opacity:.15}}
+@keyframes dc-height-f{0%,50%{opacity:0}65%{opacity:.12}100%{opacity:0}}
+@keyframes dc-height-p{0%{transform:scale(1);opacity:1}100%{transform:scale(4);opacity:0}}
+.dcart--height *{transform-box:fill-box;transform-origin:center}
+.dcart--height [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--height *{animation:none!important}}
+/* heighthint */
+.dcart--heighthint .dc-tg{animation:dc-heighthint-p 2.4s infinite}
+@keyframes dc-heighthint-p{0%{transform:translate(0,14px);opacity:0}25%,85%{transform:translate(0,0);opacity:1}100%{opacity:0}}
+.dcart--heighthint *{transform-box:fill-box;transform-origin:center}
+.dcart--heighthint [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--heighthint *{animation:none!important}}
+/* livelink */
+.dcart--livelink .dc-a{animation:dc-livelink-c 3s infinite}
+.dcart--livelink .dc-b{animation:dc-livelink-c 3s .6s infinite}
+.dcart--livelink .dc-ln{animation:dc-livelink-d 1s linear infinite}
+@keyframes dc-livelink-c{0%,30%{stroke:#00e5ff}40%,90%{stroke:#52e39f}100%{stroke:#00e5ff}}
+@keyframes dc-livelink-d{to{stroke-dashoffset:-12}}
+.dcart--livelink *{transform-box:fill-box;transform-origin:center}
+.dcart--livelink [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--livelink *{animation:none!important}}
+/* model */
+.dcart--model .dc-k{opacity:0}
+.dcart--model .dc-k1{animation:dc-model-k 4.5s infinite}
+.dcart--model .dc-k2{animation:dc-model-k 4.5s 1.5s infinite}
+.dcart--model .dc-k3{animation:dc-model-k 4.5s 3s infinite}
+@keyframes dc-model-k{0%{opacity:0}6%,30%{opacity:1}36%,100%{opacity:0}}
+.dcart--model *{transform-box:fill-box;transform-origin:center}
+.dcart--model [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--model *{animation:none!important}.dcart--model .dc-k2{opacity:1}}
+/* money */
+.dcart--money .dc-c{animation:dc-money-b 2.4s ease-in-out infinite}
+.dcart--money .dc-gl{animation:dc-money-g 2.4s infinite}
+@keyframes dc-money-b{0%,100%{transform:translate(0,0)}50%{transform:translate(0,-6px)}}
+@keyframes dc-money-g{0%,40%{opacity:0;transform:scale(.3)}55%{opacity:1;transform:scale(1)}75%,100%{opacity:0}}
+.dcart--money *{transform-box:fill-box;transform-origin:center}
+.dcart--money [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--money *{animation:none!important}}
+/* play-start */
+.dcart--play-start .dc-r{animation:dc-play-start-r 2s infinite}
+@keyframes dc-play-start-r{0%{transform:scale(1);opacity:1}100%{transform:scale(2);opacity:0}}
+.dcart--play-start *{transform-box:fill-box;transform-origin:center}
+.dcart--play-start [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--play-start *{animation:none!important}}
+/* portal */
+.dcart--portal .dc-glow{animation:dc-portal-g 2s infinite alternate}
+.dcart--portal .dc-beam{animation:dc-portal-b .8s linear infinite}
+@keyframes dc-portal-g{from{opacity:.1}to{opacity:.45}}
+@keyframes dc-portal-b{to{stroke-dashoffset:-11}}
+.dcart--portal *{transform-box:fill-box;transform-origin:center}
+.dcart--portal [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--portal *{animation:none!important}}
+/* portalname */
+.dcart--portalname .dc-t{transform-origin:left center;animation:dc-portalname-t 3s steps(8) infinite;width:40px}
+.dcart--portalname .dc-caret{animation:dc-portalname-c 3s steps(8) infinite}
+@keyframes dc-portalname-t{0%{transform:scaleX(0)}70%,100%{transform:scaleX(1)}}
+@keyframes dc-portalname-c{0%{transform:translate(0,0)}70%,100%{transform:translate(40px,0)}}
+.dcart--portalname *{transform-box:fill-box;transform-origin:center}
+.dcart--portalname [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--portalname *{animation:none!important}}
+/* repeat */
+.dcart--repeat .dc-dot{transform-origin:48px 48px;transform-box:view-box;animation:dc-repeat-r 2.4s linear infinite}
+@keyframes dc-repeat-r{to{transform:rotate(360deg)}}
+.dcart--repeat *{transform-box:fill-box;transform-origin:center}
+.dcart--repeat [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--repeat *{animation:none!important}}
+/* riddle */
+.dcart--riddle .dc-l1,.dcart--riddle .dc-l2,.dcart--riddle .dc-l3{transform-origin:left center}
+.dcart--riddle .dc-l1{animation:dc-riddle-t 3.6s infinite}
+.dcart--riddle .dc-l2{animation:dc-riddle-t2 3.6s infinite}
+.dcart--riddle .dc-l3{animation:dc-riddle-t3 3.6s infinite}
+@keyframes dc-riddle-t{0%{transform:scaleX(0)}20%,90%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+@keyframes dc-riddle-t2{0%,20%{transform:scaleX(0)}45%,90%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+@keyframes dc-riddle-t3{0%,45%{transform:scaleX(0)}60%,90%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+.dcart--riddle *{transform-box:fill-box;transform-origin:center}
+.dcart--riddle [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--riddle *{animation:none!important}}
+/* room-in */
+.dcart--room-in .dc-i{animation:dc-room-in-d 3s infinite}
+.dcart--room-in .dc-lk{opacity:0;animation:dc-room-in-l 3s infinite}
+@keyframes dc-room-in-d{0%{transform:translate(0,10px);opacity:0}10%{opacity:1}45%,100%{transform:translate(0,46px);opacity:1}}
+@keyframes dc-room-in-l{0%,50%{opacity:0}60%,95%{opacity:1}100%{opacity:0}}
+.dcart--room-in *{transform-box:fill-box;transform-origin:center}
+.dcart--room-in [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--room-in *{animation:none!important}.dcart--room-in .dc-lk{opacity:1}.dcart--room-in .dc-i{transform:translate(0,46px)}}
+/* room-out */
+.dcart--room-out .dc-i{animation:dc-room-out-d 3s infinite}
+.dcart--room-out .dc-u{animation:dc-room-out-u 3s infinite}
+@keyframes dc-room-out-d{0%{transform:translate(-36px,-62px);opacity:0}10%{opacity:1;transform:translate(-36px,-50px)}30%{transform:translate(-36px,-40px)}50%,100%{transform:translate(0,0);opacity:1}}
+@keyframes dc-room-out-u{0%,45%{opacity:0}55%,95%{opacity:1}100%{opacity:0}}
+.dcart--room-out *{transform-box:fill-box;transform-origin:center}
+.dcart--room-out [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--room-out *{animation:none!important}.dcart--room-out .dc-u{opacity:1}}
+/* roomsize */
+.dcart--roomsize .dc-cu{transform-origin:41px 67.5px;transform-box:view-box;animation:dc-roomsize-s 3s infinite}
+@keyframes dc-roomsize-s{0%,15%{transform:scale(.45)}30%,50%{transform:scale(.7)}65%,90%{transform:scale(1)}100%{transform:scale(.45)}}
+.dcart--roomsize *{transform-box:fill-box;transform-origin:center}
+.dcart--roomsize [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--roomsize *{animation:none!important}}
+/* scale */
+.dcart--scale .dc-obj{transform-origin:50% 100%;animation:dc-scale-g 3s infinite}
+@keyframes dc-scale-g{0%,15%{transform:scale(.45)}30%,50%{transform:scale(.8)}65%,85%{transform:scale(1.25)}100%{transform:scale(.45)}}
+.dcart--scale *{transform-box:fill-box;transform-origin:center}
+.dcart--scale [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--scale *{animation:none!important}}
+/* sectorhint */
+.dcart--sectorhint .dc-z{transform-box:view-box;transform-origin:54.6px 41.2px;animation:dc-sectorhint-z 3s infinite}
+@keyframes dc-sectorhint-z{0%,15%{transform:scale(1);stroke-width:2px;stroke:#00e5ff}60%,90%{transform:scale(.157);stroke-width:12.7px;stroke:#ffe14d}100%{transform:scale(1);stroke-width:2px;stroke:#00e5ff}}
+.dcart--sectorhint *{transform-box:fill-box;transform-origin:center}
+.dcart--sectorhint [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--sectorhint *{animation:none!important}.dcart--sectorhint .dc-z{transform:scale(.157);stroke-width:12.7px;stroke:#ffe14d}}
+/* spin */
+.dcart--spin .dc-s{transform-origin:48px 48px;transform-box:view-box;animation:dc-spin-r 5s ease-in-out infinite}
+@keyframes dc-spin-r{0%{transform:rotate(0)}40%{transform:rotate(55deg)}60%{transform:rotate(55deg)}100%{transform:rotate(0)}}
+.dcart--spin *{transform-box:fill-box;transform-origin:center}
+.dcart--spin [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--spin *{animation:none!important}}
+/* step */
+.dcart--step .dc-big{animation:dc-step-b 3.2s infinite}
+.dcart--step .dc-small{animation:dc-step-s 3.2s infinite}
+@keyframes dc-step-b{0%,10%{transform:translate(0,0);opacity:1}14%,24%{transform:translate(24px,0)}28%,40%{transform:translate(48px,0);opacity:1}44%,100%{opacity:0;transform:translate(48px,0)}}
+@keyframes dc-step-s{0%,46%{opacity:0;transform:translate(0,0)}50%,58%{opacity:1;transform:translate(0,0)}61%,69%{transform:translate(12px,0)}72%,80%{transform:translate(24px,0)}83%,94%{transform:translate(36px,0);opacity:1}100%{opacity:0;transform:translate(36px,0)}}
+.dcart--step *{transform-box:fill-box;transform-origin:center}
+.dcart--step [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--step *{animation:none!important}.dcart--step .dc-small{opacity:0}}
+/* trigger */
+.dcart--trigger .dc-p{animation:dc-trigger-m 3s infinite}
+.dcart--trigger .dc-z{animation:dc-trigger-z 3s infinite}
+@keyframes dc-trigger-m{0%{transform:translate(0,0)}50%,100%{transform:translate(28px,-22px)}}
+@keyframes dc-trigger-z{0%,45%{fill:none}50%,80%{fill:rgba(47,129,247,.3)}100%{fill:none}}
+.dcart--trigger *{transform-box:fill-box;transform-origin:center}
+.dcart--trigger [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--trigger *{animation:none!important}}
+/* turn */
+.dcart--turn .dc-l{transform-origin:48px 48px;transform-box:view-box;animation:dc-turn-t 4s infinite}
+.dcart--turn .dc-arc{animation:dc-turn-o 1s infinite alternate}
+@keyframes dc-turn-t{0%,15%{transform:rotate(0)}25%,40%{transform:rotate(90deg)}50%,65%{transform:rotate(180deg)}75%,90%{transform:rotate(270deg)}100%{transform:rotate(360deg)}}
+@keyframes dc-turn-o{from{opacity:.3}to{opacity:1}}
+.dcart--turn *{transform-box:fill-box;transform-origin:center}
+.dcart--turn [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--turn *{animation:none!important}}
+/* walk-all */
+.dcart--walk-all .dc-w{animation:dc-walk-all-m 3s infinite}
+.dcart--walk-all .dc-hit{opacity:0;animation:dc-walk-all-h 3s infinite}
+@keyframes dc-walk-all-m{0%{transform:translate(0,0)}45%{transform:translate(26px,0)}55%{transform:translate(18px,0)}100%{transform:translate(0,0)}}
+@keyframes dc-walk-all-h{0%,42%{opacity:0}46%,55%{opacity:1}62%,100%{opacity:0}}
+.dcart--walk-all *{transform-box:fill-box;transform-origin:center}
+.dcart--walk-all [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--walk-all *{animation:none!important}.dcart--walk-all .dc-hit{opacity:1}}
+/* walk-off */
+.dcart--walk-off .dc-w{animation:dc-walk-off-m 3s linear infinite}
+@keyframes dc-walk-off-m{0%{transform:translate(0,0);opacity:0}10%{opacity:1}85%{opacity:1}100%{transform:translate(62px,0);opacity:0}}
+.dcart--walk-off *{transform-box:fill-box;transform-origin:center}
+.dcart--walk-off [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--walk-off *{animation:none!important}}
+/* walk-opaque */
+.dcart--walk-opaque .dc-w{animation:dc-walk-opaque-m 4s infinite}
+@keyframes dc-walk-opaque-m{0%{transform:translate(0,0)}30%{transform:translate(12px,0)}38%{transform:translate(6px,0)}46%{transform:translate(6px,0);opacity:1}48%{opacity:0;transform:translate(36px,0)}52%{opacity:1;transform:translate(36px,0)}90%{transform:translate(64px,0);opacity:1}100%{transform:translate(64px,0);opacity:0}}
+.dcart--walk-opaque *{transform-box:fill-box;transform-origin:center}
+.dcart--walk-opaque [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--walk-opaque *{animation:none!important}}
+/* walkonly */
+.dcart--walkonly .dc-eye{transform-origin:center;animation:dc-walkonly-b 3s infinite}
+.dcart--walkonly .dc-n1{animation:dc-walkonly-n 3s infinite}
+.dcart--walkonly .dc-n2{animation:dc-walkonly-n 3s .5s infinite}
+.dcart--walkonly .dc-n3{animation:dc-walkonly-n 3s 1s infinite}
+@keyframes dc-walkonly-b{0%,8%{transform:scaleY(.1)}16%,100%{transform:scaleY(1)}}
+@keyframes dc-walkonly-n{0%,20%{opacity:0;transform:translate(0,5px)}40%,80%{opacity:1;transform:translate(0,0)}100%{opacity:0;transform:translate(0,-3px)}}
+.dcart--walkonly *{transform-box:fill-box;transform-origin:center}
+.dcart--walkonly [transform]{transform-box:view-box;transform-origin:0 0}
+@media (prefers-reduced-motion:reduce){.dcart--walkonly *{animation:none!important}}

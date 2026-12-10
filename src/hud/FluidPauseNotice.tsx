@@ -6,7 +6,7 @@
  *
  * | State (store/fluidSwitch.ts) | Shown |
  * |---|---|
- * | paused | "Fluid paused while your chain catches up", for as long as it is |
+ * | paused | "Fluid paused while the chain catches up", for as long as it is |
  * | back on by itself | "Fluid back on", for FLUID_RESUME_NOTICE_MS, then it fades |
  * | anything else, out of WALK, or a chain not yours to walk | nothing |
  *
@@ -29,7 +29,7 @@ import { memo, useEffect, useLayoutEffect, useReducer, useRef } from 'react'
 import { FLUID_RESUME_NOTICE_MS, useFluidWalk } from '../store/fluidSwitch'
 import { useCyberspace } from '../store/useCyberspace'
 
-export const FLUID_PAUSED_TEXT = 'Fluid paused while your chain catches up'
+export const FLUID_PAUSED_TEXT = 'Fluid paused while the chain catches up'
 export const FLUID_RESUMED_TEXT = 'Fluid back on'
 
 /** What the notice says now, or null for nothing: `now` in performance.now ms. */

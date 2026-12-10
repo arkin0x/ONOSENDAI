@@ -19,6 +19,11 @@ describe('the star spot', () => {
     expect(bottomChip(src())).toBe('chat')
   })
 
+  it('walking, the cursor ahead of the proven head is your avatar: CHAT, no second star (owner, 2026-12-05)', () => {
+    expect(bottomChip({ ...src({ cursor: P(4n, 2n, 3n) }), walking: true })).toBe('chat')
+    expect(bottomChip({ ...src({ cursor: P(4n, 2n, 3n) }), walking: false })).toBe('star')
+  })
+
   it('names the cursor in full and shortened, and follows each new place by value', () => {
     const big = (1n << 84n) + 12345n
     const a = starSpot(src({ cursor: P(big, 2n, 3n) }))!

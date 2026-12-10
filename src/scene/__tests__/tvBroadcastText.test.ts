@@ -336,6 +336,26 @@ describe('the upright stream (layout=portrait; arkinox, 2026-10-30)', () => {
     expect(lines.map((l) => l.text).join(' ').replace(/…$/u, '')).toBe(caption)
   })
 
+  it('puts a portrait cut\'s captions over its foot: it fills the frame, so there is no room under it', () => {
+    setBroadcastForTest(true, 'large', 'portrait')
+    const video = { x: 0, y: 0, w: W, h: H }
+    const caption = 'build it, smash it, collect it'
+    const explainer = { title: 'COMPILER!', mix: 1, pip: { x: 0, y: 0, w: 0, h: 0 }, video, caption, pipShown: false }
+    vi.spyOn(performance, 'now').mockReturnValue(1e12)
+    const rec = recording()
+    const painter = new TvPainter(rec.canvas)
+    painter.size(W, H, 1)
+    painter.paint(picture({ shot: trip as never }), { ...assets, explainer }, 1e12, 1, false)
+    vi.restoreAllMocks()
+    const lines = rec.texts.filter((t) => caption.includes(t.text.replace(/…$/u, '')))
+    expect(lines.length).toBeGreaterThan(0)
+    expect(lines.map((l) => l.text).join(' ')).toBe(caption)
+    for (const l of lines) {
+      expect(inside(l.box, frame), l.text).toBe(true)
+      expect(l.box.y1, l.text).toBeLessThanOrEqual(painter.marqueeTop!)
+    }
+  })
+
   it('the house spot, the address and all, is inside the frame and as large as it is at 16:9 on a phone', () => {
     for (const size of ['large', 'xl'] as BroadcastTextSize[]) {
       setBroadcastForTest(true, size, 'portrait')

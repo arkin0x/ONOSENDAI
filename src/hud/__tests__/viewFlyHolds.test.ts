@@ -26,8 +26,13 @@ vi.mock('../../lib/relay', async (importOriginal) => ({
 }))
 
 import { flyHold } from '../ViewFlyButtons'
-import { flyKeyUp } from '../../hooks/useKeyboard'
+import { tourFlyUp } from '../../hooks/useKeyboard'
 import { flyDir, takeSteer, useViewFly } from '../../lib/viewFly'
+import { isValidElement, type ReactElement } from 'react'
+import { cursorMoveKeys } from '../cursorMoves'
+import { ForwardArrow3D, ReverseArrow3D } from '../ui/FlyArrows'
+import { stepCursor } from '../../store/cursorStep'
+import { useCyberspace } from '../../store/useCyberspace'
 
 const press = (pointerId = 7, x = 100, y = 100) => ({ pointerType: 'touch', button: 0, pointerId, clientX: x, clientY: y, preventDefault: () => {}, stopPropagation: () => {}, currentTarget: { setPointerCapture: () => {} } })
 
@@ -61,44 +66,73 @@ describe('the fly buttons fly while held', () => {
   })
 })
 
-describe('Space and Shift fly the view in VIEW', () => {
-  it('Space\'s keyup ends the forward fly, Shift\'s the back one', () => {
+describe('the tour\'s Space and Shift fly the view in VIEW; past it W A S D, Space and C (hooks/useKeyboard.ts)', () => {
+  it('the tour\'s Space keyup ends the forward fly, Shift\'s the back one', () => {
     useViewFly.getState().setKey(1)
-    flyKeyUp(-1)
+    tourFlyUp(-1)
     expect(useViewFly.getState().key).toBe(1)
-    flyKeyUp(1)
+    tourFlyUp(1)
     expect(useViewFly.getState().key).toBe(0)
     useViewFly.getState().setKey(-1)
-    flyKeyUp(-1)
+    tourFlyUp(-1)
     expect(flyDir()).toBe(0)
   })
 
-  it('useKeyboard flies forward on Space and back on Shift in VIEW, moves the cursor on R and F, and lets go on keyup and blur', () => {
+  it('useKeyboard: the tour\'s Space forward and Shift back, past it Shift flies nothing; R and F move the cursor; keyup and blur let go', () => {
     const src = readFileSync('src/hooks/useKeyboard.ts', 'utf8')
-    // Space in a free view flies forward, never commits there.
     // SCAN rides VIEW's view and does not fly (store/useScan.ts): `flies` is canFly outside SCAN.
     expect(src).toMatch(/const flies = canFly\(store, building\) && !scanning/)
+    expect(src).toMatch(/const viewKeys = viewKeysApply\(\)/)
     expect(src).toMatch(/if \(flies\) \{ useViewFly\.getState\(\)\.setKey\(1\); return \}/)
-    // Shift flies back in a free view, but not while a rotate key is held.
-    expect(src).toMatch(/ShiftLeft' \|\| event\.code === 'ShiftRight'\) && flies && rotateHeld\.size === 0\) \{\s*event\.preventDefault\(\)\s*useViewFly\.getState\(\)\.setKey\(-1\)/)
-    // A rotate ends any backward fly, so steering by rotation does not drift.
-    expect(src).toMatch(/if \(event\.shiftKey\) \{[\s\S]*?useViewFly\.getState\(\)\.setKey\(0\)\s*store\.rotate\(rotation\)/)
+    // Shift flies back only in the tour, the first press only.
+    expect(src).toMatch(/ShiftLeft' \|\| event\.code === 'ShiftRight'\) && \(flies \|\| viewKeys\)\) \{\s*event\.preventDefault\(\)\s*if \(event\.repeat \|\| viewKeys \|\| customModesApply\(\) \|\| rotateHeld\.size > 0\) return\s*useViewFly\.getState\(\)\.setKey\(-1\)/)
     // R and F just move the cursor, no fly branch.
     expect(src).toMatch(/if \(event\.code === 'KeyR' \|\| event\.code === 'KeyF'\) \{[\s\S]*?store\.moveCursor\(moveDirection\(axes, MOVE_KEYS\[event\.code\]\)\)/)
     expect(src).not.toMatch(/canFly\(store, building\)\) \{\s*useViewFly\.getState\(\)\.setKey\(event\.code === 'KeyR'/)
-    // Keyup and blur release the key fly.
-    expect(src).toMatch(/if \(event\.code === 'Space'\) flyKeyUp\(1\)/)
+    // Keyup and blur release the key fly; HOP HERE's hold ends on Enter's keyup (store/hopHold.ts).
+    expect(src).toMatch(/flyKeyUp\(event\.code\)\n/)
+    expect(src).toMatch(/if \(event\.code === 'Space'\) tourFlyUp\(1\)\n/)
+    expect(src).toMatch(/event\.code === 'Enter'[^\n]*\) releaseHopHold\(\)/)
     expect(src).toMatch(/window\.addEventListener\('blur', flyKeysReleased\)/)
   })
 
   it('the pad no longer flies: FAR and NEAR bind their cursor step, arrow only, the word kept in the title', () => {
+    // The six arrows are one list, the pad's and the placing cards' MOVE card's (hud/cursorMoves.tsx).
+    const keys = cursorMoveKeys((letter) => letter)
+    const far = keys.find((k) => k.cell === 'away')!
+    const near = keys.find((k) => k.cell === 'toward')!
+    // Arrow only: the face is the 3D arrow at full size, no word on it; the word is in the title, with the key.
+    for (const [k, Arrow, word, key] of [[far, ForwardArrow3D, 'FAR', 'R'], [near, ReverseArrow3D, 'NEAR', 'F']] as const) {
+      expect(isValidElement(k.glyph)).toBe(true)
+      const g = k.glyph as ReactElement<{ size?: number }>
+      expect(g.type).toBe(Arrow)
+      expect(g.props.size).toBe(24)
+      expect(k.title.startsWith(`${word}: `)).toBe(true)
+      expect(k.title).toContain(`(${key})`)
+      expect(k.keyHint).toBe(key)
+    }
+    // Their press is a cursor step (store/cursorStep.ts stepCursor, which the pad's move and the MOVE card both call):
+    // the cursor moves a cell, opposite ways for FAR and NEAR, and nothing flies.
+    const cs = useCyberspace.getState()
+    const start = { ...cs.cursor }
+    stepCursor('away')
+    const a = useCyberspace.getState().cursor
+    const d1 = [a.x - start.x, a.y - start.y, a.z - start.z]
+    useCyberspace.setState({ cursor: start })
+    stepCursor('toward')
+    const b = useCyberspace.getState().cursor
+    const d2 = [b.x - start.x, b.y - start.y, b.z - start.z]
+    useCyberspace.setState({ cursor: start })
+    expect(d1.some((v) => v !== 0n)).toBe(true)
+    expect(d2).toEqual(d1.map((v) => -v))
+    expect(useViewFly.getState()).toMatchObject({ button: 0, pad: 0, key: 0, touch: 0 })
+    // The pad builds its six from that list, each bound to its own cursor step (hud/hideCards.test.tsx presses each and
+    // compares it with the MOVE card's); no fly hold on the pad, no FAR / NEAR words on its faces.
     const src = readFileSync('src/hud/TouchControls.tsx', 'utf8')
-    expect(src).toMatch(/glyph: <ForwardArrow3D size=\{24\} \/>, title: 'FAR: away from camera \(R\)', keyHint: 'R', act: move\('away'\)/)
-    expect(src).toMatch(/glyph: <ReverseArrow3D size=\{24\} \/>, title: 'NEAR: toward camera \(F\)', keyHint: 'F', act: move\('toward'\)/)
-    // No FAR/NEAR text on the face any more.
     expect(src).not.toMatch(/sub: 'FAR'/)
     expect(src).not.toMatch(/sub: 'NEAR'/)
     expect(src).not.toMatch(/flyHold\('pad'/)
-    expect(src).toMatch(/\{\.\.\.\(walking && b\.hold \? padHold\(b\) : bind\(b\.act\)\)\}/)
+    // A one-press key (DOWN's GRAVITY face, padTap) is the only other way; FAR and NEAR are neither single nor WALK's.
+    expect(src).toMatch(/\{\.\.\.\(b\.single \? padTap\(b\) : walking && b\.hold \? padHold\(b\) : bind\(b\.act\)\)\}/)
   })
 })

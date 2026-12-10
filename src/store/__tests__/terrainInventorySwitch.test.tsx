@@ -3,7 +3,7 @@
  * the identity on screen (data per npub). A new field for another identity
  * (store/useTerrain.ts makeField) starts the inventory empty before the read,
  * so when IndexedDB then fails (kept 'memory') neither the TERRAIN bag nor
- * ITEMS' RESOURCES shows the identity before's counts; the same identity's
+ * ITEMS' MINING shows the identity before's counts; the same identity's
  * new field (far away) keeps its in-memory inventory, its only copy with no
  * storage. The real sequence: syncTerrain, makeField, the read, nothing mocked
  * in the store.
@@ -70,7 +70,7 @@ afterEach(() => {
 })
 
 describe('the inventory in memory across an identity switch', () => {
-  it('starts empty for the next identity, so a failed read shows none of the one before\'s, in the bag or RESOURCES', async () => {
+  it('starts empty for the next identity, so a failed read shows none of the one before\'s, in the bag or MINING', async () => {
     await syncTerrain()
     await settle()
     expect(terrainSession!.owner).toBe(A)
@@ -92,7 +92,7 @@ describe('the inventory in memory across an identity switch', () => {
     // The bag reads this inventory: nothing of A's.
     expect(T().inventory.counts).toEqual({})
     expect(T().inventory.charges).toBeUndefined()
-    // RESOURCES, mounted on the real store: the empty line, no tile.
+    // MINING, mounted on the real store: the empty line, no tile.
     const m = await mount(createElement(ResourcesSection))
     expect(m.all().some((h) => h.props['data-res'] !== undefined)).toBe(false)
     expect(m.says('No blocks yet. Mine in TERRAIN.')).toBe(true)

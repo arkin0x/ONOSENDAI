@@ -13,15 +13,22 @@
  *
  * Only while a free view is up (canFly): VIEW, or a place looked at with the
  * cursor brought along, and never in BUILD, WALK or SCAN, which have their own.
+ * Not in VIEW with a finger either (owner, 2026-12-03, the touch cursor in
+ * VIEW: drag looks, pinch zooms, a tap puts the cursor; hooks/useViewTouch.ts):
+ * the screen is the scene's there. Each wears the key that does the same: past the tour W and S (owner,
+ * 2026-12-04: "WASD should move the camera forward left backward right respectively"; Shift flies nothing there),
+ * in the tour's VIEW Space and Shift, as before (hooks/useKeyboard.ts).
  */
 
 import { useEffect, type PointerEvent as ReactPointerEvent } from 'react'
 import { useCyberspace } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
+import { MAIN_VIEW_MODES, useEffectiveModes } from '../store/modeOrder'
 import { canFly, steerBy, useViewFly, type FlyDir } from '../lib/viewFly'
 import { noCallout } from '../hooks/useRepeatable'
 import { ForwardArrow3D, ReverseArrow3D } from './ui/FlyArrows'
 import { useScan } from '../store/useScan'
+import { useViewDock, useViewTouch } from '../hooks/useViewTouch'
 
 /** Which of the fly's holds a press is: so far only the fly buttons. */
 type FlyHold = 'button'
@@ -36,7 +43,8 @@ let dragging: { id: number; x: number; y: number } | null = null
  * the drag, the way a drag on open scene would (lib/viewFly.ts steerBy).
  */
 export function flyHold(source: FlyHold, dir: Exclude<FlyDir, 0>) {
-  const set = (d: FlyDir): void => { useViewFly.getState().setButton(d) }
+  // A finger's press flies along the line of sight, a mouse's or a pen's level (lib/viewFly.ts flySight), per press.
+  const set = (d: FlyDir, touch = false): void => { useViewFly.getState().setButton(d, touch) }
   const release = (e?: ReactPointerEvent<HTMLButtonElement>): void => {
     if (useViewFly.getState()[source] === dir) set(0)
     if (!e || (dragging && dragging.id === e.pointerId)) dragging = null
@@ -48,7 +56,7 @@ export function flyHold(source: FlyHold, dir: Exclude<FlyDir, 0>) {
       e.stopPropagation()
       try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* the press still counts */ }
       dragging = { id: e.pointerId, x: e.clientX, y: e.clientY }
-      set(dir)
+      set(dir, e.pointerType === 'touch')
     },
     onPointerMove: (e: ReactPointerEvent<HTMLButtonElement>) => {
       if (!dragging || dragging.id !== e.pointerId) return
@@ -65,28 +73,37 @@ export function flyHold(source: FlyHold, dir: Exclude<FlyDir, 0>) {
 
 export function ViewFlyButtons(): JSX.Element | null {
   const building = useBuilder((s) => s.active)
-  // SCAN's height and SCAN button stand here instead (ScanControls.tsx).
+  // Not in SCAN: W A S D still fly there (#1118), and SCAN's status line takes NUDGE's row between GOAL and the visor (ScanControls.tsx).
   const scanning = useScan((s) => s.active)
-  const shown = useCyberspace((s) => canFly(s, building)) && !scanning
+  // On VIEW's row (useViewDock) they are drawn whatever pressed last, and the stylesheet says where they show (a mouse's
+  // screen 700px wide or more; never on a touch screen, where a finger flies by dragging): a key pressed on a phone or
+  // a tap on a touch laptop moves nothing (review of #1109). Elsewhere a finger's input still hides them.
+  const viewTouch = useViewTouch()
+  const viewDock = useViewDock()
+  const shown = useCyberspace((s) => canFly(s, building)) && !scanning && (viewDock || !viewTouch)
   // Gone mid-press (RETURN, the mode ended): the fly stops with it.
   useEffect(() => { if (!shown) useViewFly.getState().setButton(0) }, [shown])
   useEffect(() => () => useViewFly.getState().setButton(0), [])
+  // The keys printed beside the two: VIEW's own past the tour (W, S), the tour's Space and Shift in it.
+  const pastTour = useEffectiveModes() === MAIN_VIEW_MODES
+  const [fwdKey, backKey] = pastTour ? ['W', 'S'] : ['SPACE', 'SHIFT']
   if (!shown) return null
 
   return (
     <div className="flyorbs" role="group" aria-label="Fly the view">
+      {/* On the HUD plate, VIEW's yellow line (owner, 2026-12-03), each with its key on it as the pad's keys have
+          theirs: W forward and S back past the tour, Space and Shift in the tour (fwdKey, backKey). */}
       <div className="flyorb__row">
-        <button className="flyorb flyorb--fwd" title="Hold to fly forward, the way the camera faces (Space)" aria-label="Fly forward" {...flyHold('button', 1)}>
+        <button className="flyorb flyorb--fwd chamfered" title={`Hold to fly forward, the way the camera faces (${pastTour ? 'W' : 'Space'})`} aria-label="Fly forward" {...flyHold('button', 1)}>
           <ForwardArrow3D size={24} />
+          <span className="flyorb__key" aria-hidden>{fwdKey}</span>
         </button>
-        {/* The key that does the same, in VIEW's yellow (arkinox, 2026-11-11). */}
-        <span className="flyorb__key" aria-hidden>SPACE</span>
       </div>
       <div className="flyorb__row">
-        <button className="flyorb flyorb--back" title="Hold to fly back (Shift)" aria-label="Fly back" {...flyHold('button', -1)}>
+        <button className="flyorb flyorb--back chamfered" title={`Hold to fly back (${pastTour ? 'S' : 'Shift'})`} aria-label="Fly back" {...flyHold('button', -1)}>
           <ReverseArrow3D size={24} />
+          <span className="flyorb__key" aria-hidden>{backKey}</span>
         </button>
-        <span className="flyorb__key" aria-hidden>SHIFT</span>
       </div>
     </div>
   )

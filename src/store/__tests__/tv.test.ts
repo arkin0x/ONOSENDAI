@@ -37,7 +37,7 @@ import type { RelayAnswer } from '../../lib/relayOutcome'
 import { positionHex, type NostrEvent } from '../../lib/events'
 import { coordToXyz } from 'cyberspace-core'
 import { START_LOOK_S, V2_EPOCH } from '../../lib/tv/tape'
-import { NEXT_START_KEY, READ_STUCK_MS, TV_FOCUS_LABEL, resetStatsReadsForTest, takeNextStart, adEndedAtForTest, fitScale, pathAfter, placeable, rideEnds, rideView, setTvAsk, shotOpening, useTv, type TvJump } from '../useTv'
+import { NEXT_START_KEY, READ_STUCK_MS, TV_FOCUS_LABEL, resetStatsReadsForTest, startFloor, takeNextStart, adEndedAtForTest, fitScale, pathAfter, placeable, rideEnds, rideView, setTvAsk, shotOpening, useTv, type TvJump } from '../useTv'
 import { useCyberspace } from '../useCyberspace'
 import { useBuilder } from '../useBuilder'
 import { usePersonCard } from '../usePersonCard'
@@ -194,6 +194,17 @@ describe('Cyberspace TV', () => {
       localStorage.setItem(NEXT_START_KEY, junk)
       expect(takeNextStart()).toBeNull()
     }
+  })
+
+  it('/tv?start= sets the floor: a start picked ahead from before it is not taken', () => {
+    const floor = startFloor('?start=2026112818')
+    expect(floor).toBe(Date.UTC(2026, 10, 28, 18) / 1000)
+    expect(startFloor('')).toBe(V2_EPOCH)
+    expect(startFloor('?start=nonsense')).toBe(V2_EPOCH)
+    localStorage.setItem(NEXT_START_KEY, String(floor - 1))
+    expect(takeNextStart(floor)).toBeNull()
+    localStorage.setItem(NEXT_START_KEY, String(floor + 60))
+    expect(takeNextStart(floor)).toBe(floor + 60)
   })
 
   it('ends the tape at now, says so, and tunes in again', async () => {

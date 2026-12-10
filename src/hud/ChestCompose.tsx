@@ -72,6 +72,7 @@ import { creditOf, useWorkshop } from '../store/useWorkshop'
 import { composeVerdict, SETTLE_MS, useCashu } from './useCashu'
 import { useSettled } from './useSettled'
 import { AudioUpload } from './AudioCompose'
+import { useAskArmed } from './deploy/askGuard'
 import { audioInnerTemplate } from '../lib/audioItem'
 import { useStash } from './stash'
 import { lockOfHex } from '../lib/locks'
@@ -86,6 +87,7 @@ import type { MyDeployment } from '../store/useShards'
 import { doorAsFound } from '../store/rooms'
 import { REGION_REQUIRES, RegionLockPicker } from './RegionLockPicker'
 import { RoomLockSelect } from './RoomLockSelect'
+import { needWorkshop } from '../store/workshopStorage'
 
 /** What opens it, as the LOCK block offers (arkinox, 2026-11-10): a key item, a person, a region, a room. */
 type LockMode = 'item' | 'person' | 'region' | 'room'
@@ -255,6 +257,8 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
   const mine = useShards((s) => s.mine)
   const keys = useMemo(() => sealableKeys(items, mine, me), [items, mine, me])
   const models = useWorkshop((s) => s.shards)
+  // The library is read when something shows it (boot.tsx).
+  useEffect(() => { needWorkshop() }, [])
   // + SHARD's list: last edited or deployed first, as the workshop's (Workshop.tsx).
   const byRecent = useNewestFirst(models, modelRef, modelEditedAt)
   const modelOf = (id: string): ShardModel | undefined => models.find((s) => s.id === id)
@@ -435,6 +439,8 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
   const deployNote = useShards((s) => s.deployNote)
   const deployError = useShards((s) => s.deployError)
   const ask = useShards((s) => s.deployAsk)
+  // HOSAKA's yes takes the place of a button just tapped: deaf for a moment, so a double tap never pays (review of #1030).
+  const askArmed = useAskArmed(ask !== null)
   const working = deployStatus === 'working' || saving
   const seal = (): void => {
     if (!ready || !lock) return
@@ -638,7 +644,7 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
       {editing && status && lostKeys && <button className="chest__act" onClick={() => { useShards.getState().archiveLost(); setStatus('ARCHIVED') }} title="File the key away in ITEMS under ARCHIVED, then seal again">ARCHIVE</button>}
       {!editing && ask ? (
         <div className="shards__actions">
-          <button className="avatars__go" onClick={() => useShards.getState().confirmDeploy()}>{ask.sats !== null ? `${ask.sats} SATS` : 'SEAL VIA HOSAKA'}</button>
+          <button className="avatars__go" onClick={() => { if (askArmed()) useShards.getState().confirmDeploy() }}>{ask.sats !== null ? `${ask.sats} SATS` : 'SEAL VIA HOSAKA'}</button>
           <button className="avatars__go" onClick={() => useShards.getState().declineDeploy()}>NOT NOW</button>
           <PayTerms className="shards__terms" />
         </div>

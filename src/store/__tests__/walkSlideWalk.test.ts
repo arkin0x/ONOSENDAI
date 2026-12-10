@@ -441,7 +441,7 @@ describe('review of #594', () => {
     expect(moved(start)).toEqual([1, 0, -1])
   })
 
-  it('known limit: a wall filling the shut side cell whose corner pokes into the square is passed, its drawn line up to about 0.7 gibson into the corner', () => {
+  it('a wall filling the shut side cell whose corner pokes into the square is passed round its open side, unless its corner is within the walker\'s width of the line (store/walkWalls.ts WALKER_HALF_WIDTH)', () => {
     // The wall fills x <= 0.9, z <= -0.1: the side cell (0, -1) is in it, its corner at (0.9, -0.1).
     world(start, floor(), boxes('Corner', 'all', [[[-5, -1, -5], [0.9, 3, -0.1]]]))
     walk()
@@ -451,13 +451,13 @@ describe('review of #594', () => {
     expect(moved(start)).toEqual([1, 0, -1])
     useWalk.getState().exit()
     useCyberspace.setState({ cursor: { ...start } })
-    // Its corner almost at the square's far edge (0.99, -0.01): 0.69 deep, still passed.
+    // Its corner almost at the square's far edge (0.99, -0.01): 0.01 beside the line along +X, inside the walker's width, so that side is not open and it holds.
     world(start, floor(), boxes('Corner', 'all', [[[-5, -1, -5], [0.99, 3, -0.01]]]))
     clearWalls()
     walk()
     face(45)
     forward(1)
-    expect(moved(start)).toEqual([1, 0, -1])
+    expect(moved(start)).toEqual([0, 0, 0])
   })
 
   it('at 2^3 a 2x2 pillar in the middle of the 8x8 square holds the diagonal short of it', () => {

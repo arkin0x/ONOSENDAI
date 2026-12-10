@@ -11,19 +11,43 @@
  * worker go.
  */
 
-import type { ChunkBase } from './coords'
+import { chunkKey, type ChunkBase } from './coords'
 import type { GroundRevision } from './generate'
 import type { Borders, ChunkMesh } from './mesh'
 import { makeBlocksClient, type GroundAnswer } from './makeBlocksClient'
 
 const field = makeBlocksClient()
 
+/** How many grounds are kept, about 32 KB each (5 MB): the field's 5 by 5 by 5 at one revision, and room for a second revision of some. */
+export const GROUNDS_KEPT = 160
+
+/**
+ * Grounds asked for, by chunk key and revision, the most recently asked last.
+ * A ground is the same every time it is made (public facts only), and both
+ * the field (store/useTerrain.ts) and the shared layers' reader
+ * (store/terrainShare.ts, through store/terrainShareLive.ts) ask for the same
+ * chunk's: made once, it is the worker's most costly job (about 30 to 70 ms).
+ */
+const grounds = new Map<string, Promise<GroundAnswer>>()
+
 /**
  * A chunk's generated ground at a revision (DECK-0009 §3.10; lib/terrain/groundRevision.ts), its family's top and rind
- * ids (DECK ids), and its family and terrain K for the survey card (lib/terrain/assay.ts).
+ * ids (DECK ids), and its family and terrain K for the survey card (lib/terrain/assay.ts). Made once and kept
+ * (GROUNDS_KEPT); every caller gets its own copy of the blocks, so a change to one never reaches another.
  */
 export function generateChunk(base: ChunkBase, revision: GroundRevision): Promise<GroundAnswer> {
-  return field.generateChunk(base, revision)
+  const k = `${chunkKey(base)}|${revision}`
+  let p = grounds.get(k)
+  if (p) grounds.delete(k)
+  else {
+    const made = field.generateChunk(base, revision)
+    // A ground that failed (the worker let go mid-job) is asked again next time.
+    made.catch(() => { if (grounds.get(k) === made) grounds.delete(k) })
+    p = made
+  }
+  grounds.set(k, p)
+  while (grounds.size > GROUNDS_KEPT) grounds.delete(grounds.keys().next().value as string)
+  return p.then((g) => ({ ...g, blocks: g.blocks.slice() }))
 }
 
 /** A chunk's mesh, from a copy of its blocks (the caller keeps its own). */

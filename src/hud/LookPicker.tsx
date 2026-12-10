@@ -17,7 +17,7 @@
  * as tall as the screen as the list needs, with the search pinned under it.
  */
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ShardModel } from 'sno-core/shards'
 import { parseAddress } from 'sno-core/parts'
@@ -32,6 +32,7 @@ import { ShardThumb } from './ShardThumb'
 import { ModalClose } from './ui/ModalClose'
 import { SearchField } from './ui/SearchField'
 import { useVisualViewport } from '../hooks/useVisualViewport'
+import { needWorkshop } from '../store/workshopStorage'
 
 /** Why a workshop model cannot be worn yet: it places a piece of yours that was never published. Null when it can. */
 export function unpublishedPieces(model: Pick<ShardModel, 'refs'>, me: string, published: (d: string) => boolean): string | null {
@@ -45,6 +46,8 @@ export function unpublishedPieces(model: Pick<ShardModel, 'refs'>, me: string, p
 
 export function LookPicker({ onPick, onClose }: { onPick: (look: LookChoice) => void; onClose: () => void }): JSX.Element {
   const shards = useWorkshop((s) => s.shards)
+  // The library is read when something shows it (boot.tsx).
+  useEffect(() => { needWorkshop() }, [])
   const ledger = usePublished((s) => s.ledger)
   const me = useCyberspace((s) => s.identity.pubkey)
   const list: ShardModel[] = useNewestFirst(shards, modelRef, modelEditedAt)

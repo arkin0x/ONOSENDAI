@@ -27,18 +27,33 @@ export type TutorialWait = Exclude<DemoAction, 'spawn'> | TutorialAction
 /**
  * The tutorial's own waits, one per staged thing (tutorial/director.ts):
  * the treasure chest found, opened by hand, and something in it taken; the
- * hop target over the course's start reached, gravity on in WALK, the finish chest found and
+ * dig chunk reached, and the plot by the course; the hop target over the
+ * course's start reached, gravity on in WALK, the finish chest found and
  * something in it taken; the workshop opened and closed again.
  */
-export type TutorialAction = 'see-chest' | 'open-chest' | 'take' | 'at-target' | 'gravity' | 'see-finish' | 'take-finish' | 'workshop' | 'at-plot' | 'plant' | 'agent-copy' | 'placed' | EarthRouteAction | TerrainRouteAction
+export type TutorialAction = 'see-chest' | 'open-chest' | 'take' | 'at-chunk' | 'at-target' | 'gravity' | 'see-finish' | 'take-finish' | 'workshop' | 'at-plot' | 'agent-copy' | 'spectate-friend' | 'placed' | EarthRouteAction | TerrainRouteAction | MainViewAction
 
 /**
- * The TERRAIN route's waits (tutorial/terrainRoute.ts): TERRAIN open, the
- * ground surveyed (or found surveyed already), a block mined, a block picked
- * on the hotbar, one placed, then three more; and the last card's, that the
- * three were placed this route (so skipping through never ticks it off).
+ * The waits of the tour on MAIN and VIEW (tutorial/mainView.ts; plan
+ * tour-main-view 2.3): in MAIN at your own head, in VIEW (SCAN, VIEW's visor,
+ * counts), the dig chunk saved (store/starredChunks.ts), SCAN's visor on.
+ * Each counts at once when it is true already as the step comes up.
  */
-export type TerrainRouteAction = 'terrain-open' | 'terrain-survey' | 'terrain-mine' | 'terrain-pick' | 'terrain-place' | 'terrain-build' | 'terrain-built'
+export type MainViewAction = 'main' | 'view' | 'saved-chunk' | 'scan-on'
+
+/**
+ * Where a step stands the player as it comes up (TutorialStep `home`):
+ * 'main' is MAIN at your head (a VIEW opened from MAIN goes back to it);
+ * 'view' is VIEW at your avatar (from MAIN as its VIEW button opens it, so
+ * VIEW again goes back).
+ */
+export type TutorialHome = 'main' | 'view'
+
+/**
+ * The blocks steps' waits (tutorial/terrainRoute.ts): TERRAIN open, the
+ * ground surveyed (or found surveyed already), blocks mined, blocks placed.
+ */
+export type TerrainRouteAction = 'terrain-open' | 'terrain-survey' | 'terrain-mine' | 'terrain-place'
 
 /**
  * The Earth route's waits (tutorial/earthRoute.ts): a stop picked as the
@@ -99,22 +114,31 @@ export interface TutorialStep {
   stay?: boolean
   /**
    * Picked up on this step itself after a reload (RESUME, a reload mid-run),
-   * not at its route's first step: the TERRAIN route's steps, where what was
-   * done (mined, placed) stays done (tutorial/terrainRoute.ts).
+   * not at its route's first step: the blocks steps, where what was done
+   * (mined, placed) stays done (tutorial/terrainRoute.ts).
    */
   resumes?: boolean
   /**
+   * SKIP on this step, while its wait is still to do, goes to the step with
+   * this id, passing the ones between: the hop to the dig chunk, whose blocks
+   * cards make no sense anywhere else, and the block tools, which every later
+   * blocks card needs (tutorial/script.ts TO_CHUNK, OPEN_TERRAIN).
+   */
+  skipTo?: string
+  /**
    * Modes the teaching list lets through while this step is up (it has
-   * TERRAIN off otherwise: store/modeOrder.ts TEACHING_MODES): the TERRAIN
-   * route opens TERRAIN by its key, the mode button and its own button.
+   * TERRAIN off otherwise: store/modeOrder.ts TEACHING_MODES): the blocks
+   * steps open TERRAIN by its key, the mode button and the card's button.
    */
   allows?: Array<'terrain'>
   /**
-   * The highlight stays on after the step's `wait` has happened (it goes off
-   * then otherwise): the TERRAIN route's last card, done as it comes up,
-   * keeps pointing at the bag where Crew is.
+   * Past the basics (the choices, every route, the last word; owner, 2026-12-08): MAIN (TERRAIN, with the hotbar and
+   * PLACE) is let through as `allows` lets it, and kept. The pad stays the tour's (TERRAIN_TEACHING_MODES): the whole
+   * MAIN and VIEW layout, keys and watchers with it, comes with the tour's move onto MAIN and VIEW (plan tour-main-view). Not a blocks card: no
+   * gravity held, no DEVELOP refused (tutorial/terrainRoute.ts inTerrainRoute reads `allows` only). Leaving for a
+   * step with neither (BACK to the workshop) shuts TERRAIN, as leaving the blocks cards does.
    */
-  keepPulse?: boolean
+  onMain?: true
   /** The one-line instruction shown while waiting. */
   hint?: string
   /** NEXT stays off until the `wait` has happened; otherwise NEXT reads SKIP while waiting. */
@@ -128,6 +152,28 @@ export interface TutorialStep {
    * need WALK are passed over too.
    */
   needsWalk?: string
+  /**
+   * The step needs MAIN, at your own head (tutorial/mainView.ts inMain): shown
+   * anywhere else (a reload, VIEW, a look, leaving MAIN mid-step), the
+   * tutorial goes back to the step with this id instead. Passed by SKIP on that
+   * step, the steps that need MAIN are passed over too. `needsWalk`'s twin for
+   * the tour on MAIN and VIEW.
+   */
+  needsMain?: string
+  /**
+   * Where the step stands the player as it comes up, in place of its scene's
+   * target (which is then read as 'keep'; its highlight, zoom and layers
+   * still apply): MAIN at your head or VIEW at your avatar (TutorialHome).
+   * Omitted, the scene's target says, as before.
+   */
+  home?: TutorialHome
+  /**
+   * Gravity held off while the step is up, without touching the device's
+   * choice (tutorial/terrainRoute.ts holdGravity, which the blocks cards
+   * hold already): a newcomer walks at the spawn and the dig chunk, where
+   * there is no ground, until the GRAVITY card.
+   */
+  holdsGravity?: boolean
   /** A registered effect run as the step comes up (store/useTutorial.ts registerTutorialEffect). */
   effect?: string
   /**

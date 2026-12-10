@@ -28,6 +28,16 @@ const REPEAT_MS = 110
 const SCROLL_SLOP = 8
 
 /**
+ * A press from the keyboard (Space or Enter on the focused button; the deploy
+ * bar's focus ring, owner 2026-12-03): one action. The browser's click for it
+ * says no pointer pressed (`detail` 0); a pointer's click comes after the
+ * pointer events above, which already acted, and is left alone.
+ */
+export function keyPress(action: () => void): (e: Pick<React.MouseEvent, 'detail'>) => void {
+  return (e) => { if (e.detail === 0) action() }
+}
+
+/**
  * Fire on press, then repeat while held.
  *
  * Crossing a lot of gibsons one tap at a time would be miserable, and holding
@@ -42,10 +52,13 @@ const SCROLL_SLOP = 8
  * `touch-action: pan-y`), fires a tap on release, starts repeating only after
  * the finger has stayed put for HOLD_DELAY, and does nothing at all once the
  * finger moves past SCROLL_SLOP or the browser takes the gesture for a scroll
- * (pointercancel).
+ * (pointercancel). A scroll-safe button also answers the keyboard (keyPress):
+ * the deploy bar's focus ring presses its steppers with Space. The movement
+ * pad and the explorers do not: Space there is still COMMIT's or nothing.
  */
 export function useRepeatable(options: { scrollSafe?: boolean } = {}): (action: () => void) => {
   onPointerDown: (e: React.PointerEvent) => void
+  onClick?: (e: React.MouseEvent) => void
   onPointerMove?: (e: React.PointerEvent) => void
   onPointerUp: () => void
   onPointerCancel: () => void
@@ -93,6 +106,7 @@ export function useRepeatable(options: { scrollSafe?: boolean } = {}): (action: 
     },
     onPointerCancel: () => { press.current = null; stop() },
     onPointerLeave: () => { if (press.current) press.current.live = false; stop() },
+    onClick: keyPress(action),
     ...noCallout,
   } : {
     onPointerDown: (e: React.PointerEvent) => {

@@ -13,6 +13,7 @@
 
 import { create } from 'zustand'
 import { onCanonicalSignIn, publishMany, queryChecked, relaySet, type ReadTrouble } from '../lib/relay'
+import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import type { KeyItem } from '../lib/hidden'
 import { ITEM_LISTING_KIND, feedListings, listingTemplate, type ItemListing } from '../lib/itemListing'
 import { useCyberspace } from './useCyberspace'
@@ -92,6 +93,8 @@ export const useItemFeed = create<ItemFeedState>((set, get) => ({
 
   publish: async (key) => {
     if (get().publishing) return 'Another listing is going out.'
+    // The tour publishes nothing (store/tourBuilds.ts).
+    if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
     const cs = useCyberspace.getState()
     const me = cs.identity.pubkey
     set({ publishing: key.itemPubkey })

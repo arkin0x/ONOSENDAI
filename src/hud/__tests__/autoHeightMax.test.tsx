@@ -9,13 +9,12 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { SCAN_MAX_HEIGHT } from '../../store/useShards'
 import { autoHeightMax } from '../../lib/shallowBag'
 import { fitHeight } from '../../lib/deployFit'
 import type { Position } from '../../lib/space'
-import { FitNote, HeightWarnings, autoFitHeight } from '../DeployBar'
+import { PAST_HEIGHT_LINE, autoFitHeight, fitNoteLine } from '../DeployBar'
 
 const BAR = readFileSync(join(__dirname, '..', 'DeployBar.tsx'), 'utf8')
 
@@ -64,24 +63,21 @@ describe('the automatic height of a shard', () => {
   })
 })
 
-describe('what the bar says', () => {
+describe('what the bar says (the status line\'s CUT OFF and FOUND BY tooltips)', () => {
   it('the fit note says the height stopped and that + goes higher, past every scan', () => {
-    const html = renderToStaticMarkup(<FitNote cause="edge" autoMax={SCAN_MAX_HEIGHT} ceiling={SCAN_MAX_HEIGHT + 8} />)
-    expect(html).toContain('Sits across a region edge, so part of it will be cut off; move it to fit.')
-    expect(html).toContain('Press + to hide it higher')
-    expect(html).toContain('not even on your other devices')
-    const size = renderToStaticMarkup(<FitNote cause="size" autoMax={SCAN_MAX_HEIGHT} ceiling={SCAN_MAX_HEIGHT + 8} />)
-    expect(size.replace(/<!-- -->/g, '')).toContain(`larger than any region up to 2^${SCAN_MAX_HEIGHT};`)
+    const edge = fitNoteLine('edge', SCAN_MAX_HEIGHT, SCAN_MAX_HEIGHT + 8)
+    expect(edge).toContain('Sits across a region edge, so part of it will be cut off; move it to fit.')
+    expect(edge).toContain('Press + to hide it higher')
+    expect(edge).toContain('not even on your other devices')
+    expect(fitNoteLine('size', SCAN_MAX_HEIGHT, SCAN_MAX_HEIGHT + 8)).toContain(`larger than any region up to 2^${SCAN_MAX_HEIGHT};`)
   })
 
   it('offers no + where the device cannot go higher', () => {
-    const html = renderToStaticMarkup(<FitNote cause="edge" autoMax={10} ceiling={10} />)
-    expect(html).not.toContain('Press +')
+    expect(fitNoteLine('edge', 10, 10)).not.toContain('Press +')
   })
 
   it('the past-height warning says your other devices will not find it either', () => {
-    const html = renderToStaticMarkup(<HeightWarnings height={SCAN_MAX_HEIGHT + 1} intoChest={false} localMax={SCAN_MAX_HEIGHT + 8} />)
-    expect(html).toContain(`Past height ${SCAN_MAX_HEIGHT}`)
-    expect(html).toContain('not even on your other devices')
+    expect(PAST_HEIGHT_LINE).toContain(`Past height ${SCAN_MAX_HEIGHT}`)
+    expect(PAST_HEIGHT_LINE).toContain('not even on your other devices')
   })
 })

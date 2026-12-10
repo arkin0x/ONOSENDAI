@@ -206,7 +206,7 @@ describe('TERRAIN counts for MINING', () => {
     expect(totals().placed ?? 0).toBe(placedBefore)
     const before = new Set<string>()
     for (let dy = -2; dy <= 4; dy++) for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) if (s.world.blockCs(6 + dx, g![1] + dy, 6 + dz) !== EMPTY) before.add(`${dx},${dy},${dz}`)
-    useQuarry.getState().detonate(useQuarry.getState().charges[0].id)
+    await useQuarry.getState().detonate(useQuarry.getState().charges[0].id)
     expect(totals().quarried).toBe(before.size)
     expect(before.size).toBeGreaterThan(0)
   })
@@ -217,7 +217,7 @@ describe('TERRAIN counts for MINING', () => {
     T().gainCharges(1)
     const s = terrainSession!
     expect(useQuarry.getState().arm([6, 10, 6])).toBe(true)
-    useQuarry.getState().detonate(useQuarry.getState().charges[0].id)
+    await useQuarry.getState().detonate(useQuarry.getState().charges[0].id)
     void s
     expect(totals().charges ?? 0).toBe(0)
     expect(totals().quarried ?? 0).toBe(0)

@@ -83,7 +83,7 @@ describe('the workshop top bar (workshop redesign, phase 1)', () => {
     expect([...at].sort((a, b) => a - b)).toEqual(at)
     const close = TOPBAR.indexOf('aria-label="Close the workshop"')
     const areas = TOPBAR.indexOf('{AREAS.map(')
-    const deploy = TOPBAR.indexOf('<span>DEPLOY</span>')
+    const deploy = TOPBAR.indexOf('<span>PLACE</span>')
     expect(close).toBeGreaterThan(-1)
     expect(close).toBeLessThan(areas)
     expect(areas).toBeLessThan(deploy)

@@ -20,7 +20,7 @@
  *   (how a layer removes a block another placed, or refills a hole another
  *   mined); in a `whole` a cell is changed when it differs from the base. A
  *   layer speaks only for the cells it changed (§5.4).
- * - A surveyed plane names its ground revision (`ground`, 2 or 3) and its
+ * - A surveyed plane names its ground revision (`ground`, 2, 3 or 4) and its
  *   first survey's date (`surveyed`); its cells are read against that
  *   revision's ground. The base a reader shows is the ground at the base
  *   revision (§7.5): the first counted survey by own rank, then the
@@ -337,13 +337,13 @@ export interface PlaneAt {
  * chunk's ground at `named.revision`, when it surveys), and `explicit` cells
  * written as changed at their base value (which only a diff can say), in the
  * shorter of the forms that can express them. A surveyed plane always names
- * `surveyed`. Revisions 2 and 3, and open ground (§3.10a): a developed
+ * `surveyed`. Revisions 2, 3 and 4, and open ground (§3.10a): a developed
  * plane's base is every cell empty (`ground` is not read), and it is always
  * a diff, as the DECK's develop vector writes it, so its explicit cells can
  * be said and an older reader sets it aside unread. Any other ground throws.
  */
 export function encodePlane(plane: 0 | 1, survey: boolean, values: ArrayLike<number>, ground: Uint8Array, named: PlaneAt, explicit: ReadonlySet<number> = new Set()): PlaneObject {
-  if (!isBaseGround(named.revision)) throw new Error(`encodePlane: this release writes revisions 2 and 3 and open ground only, not ${String(named.revision)}`)
+  if (!isBaseGround(named.revision)) throw new Error(`encodePlane: this release reads and carries revisions 2, 3 and 4 and open ground only, not ${String(named.revision)}`)
   const open = survey && named.revision === OPEN_GROUND
   const base = survey && !open ? ground : new Uint8Array(CELLS)
   const make = (form: 'diff' | 'whole'): PlaneObject => {
@@ -702,19 +702,44 @@ export function resolveStack(layers: readonly StackLayer[], plane: 0 | 1, v: Sta
   // Surveyed, and at which revision the base is (§7.5): open ground (0) when a develop comes first (§3.10a).
   const base = baseRevision(surveysOf(layers, plane, v))
   const surveyed = base !== null
-  // Per cell, the layers that changed it.
-  const touching = new Map<number, number[]>()
-  planes.forEach((pl, i) => { if (pl) for (const c of pl.changed) { const t = touching.get(c); if (t) t.push(i); else touching.set(c, [i]) } })
-  for (const [c, list] of touching) {
-    let best = -1
-    let bestRank = 9
-    for (const i of list) {
-      let r = own[i]
-      for (const j of list) {
-        const a = layers[j].author
-        if (a !== layers[i].author && own[j] < r && lists.get(a)?.has(layers[i].author)) r = own[j]
+  const n = layers.length
+  // What layer j's placer lifts layer i to where both changed a cell (9: nothing): j's own rank, when j's author is
+  // another who lists i's author and ranks above it. Worked out once per pair, not once per cell.
+  const lift = new Int8Array(n * n).fill(9)
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    const a = layers[j].author
+    if (a !== layers[i].author && own[j] < own[i] && lists.get(a)?.has(layers[i].author)) lift[i * n + j] = own[j]
+  }
+  // Each layer's place in the order within a rank (withinRank), so a cell compares two numbers.
+  const order = layers.map((_, i) => i).sort((a, b) => withinRank(layers[a], layers[b]) || a - b)
+  const place = new Int32Array(n)
+  order.forEach((i, k) => { place[i] = k })
+  // Per cell, the layers that changed it: a list per cell in flat arrays (head, then next), not a Map of arrays.
+  let total = 0
+  for (const pl of planes) if (pl) total += pl.changed.length
+  const head = new Int32Array(CELLS).fill(-1)
+  const next = new Int32Array(total)
+  const who = new Int32Array(total)
+  let at = 0
+  planes.forEach((pl, i) => {
+    if (!pl) return
+    for (const c of pl.changed) { who[at] = i; next[at] = head[c]; head[c] = at; at++ }
+  })
+  for (let c = 0; c < CELLS; c++) {
+    const h = head[c]
+    if (h < 0) continue
+    let best = who[h]
+    let bestRank = own[best]
+    // Two or more changed it: each takes the better of its own rank and a lift, and the first in Stack order wins.
+    if (next[h] >= 0) {
+      best = -1
+      bestRank = 9
+      for (let p = h; p >= 0; p = next[p]) {
+        const i = who[p]
+        let r = own[i]
+        for (let q = h; q >= 0; q = next[q]) { const l = lift[i * n + who[q]]; if (l < r) r = l }
+        if (best < 0 || r < bestRank || (r === bestRank && place[i] < place[best])) { best = i; bestRank = r }
       }
-      if (best < 0 || r < bestRank || (r === bestRank && withinRank(layers[i], layers[best]) < 0)) { best = i; bestRank = r }
     }
     values[c] = planes[best]!.values[c]
     from[c] = best

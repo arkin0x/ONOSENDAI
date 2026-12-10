@@ -453,6 +453,11 @@ export function forgetSealedLooks(budget: number = SEALED_LOOKS_KEPT_BYTES): num
   return n
 }
 
+/** One sealed look's state as held now, without asking for it (undefined when not held): for tests. */
+export function heldSealedLook(address: string, keyHex: string): SealedLookState | undefined {
+  return sealedLooks.get(`${address}|${keyHex}`)
+}
+
 /** What the sealed look cache holds now: for tests and the memory checks. */
 export function sealedLooksKept(): { count: number; bytes: number } {
   return { count: sealedLooks.size, bytes: sealedBytes }

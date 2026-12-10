@@ -23,10 +23,13 @@ import { connected } from './arrangement'
 import { bytesToHex, type NostrEvent } from '../events'
 import { BLUEPRINT_RELAY_READY } from './format'
 import { publishMany, relaySet } from '../relay'
+import { tourBuildsNothing } from '../../store/tourBuilds'
 
 /** A sealed record to the relays when blueprints are live and the app is LIVE: 'sent', 'kept' (LOCAL, or not live) or 'failed'. */
 export async function publishRecord(record: RecordEvent, live: boolean, send: (ev: NostrEvent) => Promise<{ ok: boolean }> = (ev) => publishMany(relaySet(), ev)): Promise<'sent' | 'kept' | 'failed'> {
   if (!BLUEPRINT_RELAY_READY || !live) return 'kept'
+  // The tour publishes nothing (store/tourBuilds.ts): SEAL is refused before this; nothing gets past it.
+  if (tourBuildsNothing()) return 'failed'
   try { return (await send(record as unknown as NostrEvent)).ok ? 'sent' : 'failed' } catch { return 'failed' }
 }
 
@@ -95,7 +98,9 @@ export async function makeBlueprint(m: MakeInput, sign: (t: ReturnType<typeof re
   const sheet: Sheet = { ...sheetShape(m.arrangement, m.shown), lock: m.lock, ...(m.lock === 'location' ? { height: m.height } : {}), prize }
   const template = recordTemplate({ lookup, sheet, sealed, title: m.title, createdAt: Math.floor(Date.now() / 1000), noBroadcast: m.noBroadcast })
   // The size limit (§5.2), measured before asking the signer: pictures are what usually push it over.
-  if (!recordFits(template)) return { refused: 'Too big to seal: choose fewer prize pictures, or a smaller prize.' }
+  // A prize carrying the pieces it places says so: those pieces are often what made it big.
+  const carries = m.prize.type === 'sno' && typeof m.prize.payload.objects === 'object' && m.prize.payload.objects !== null && Object.keys(m.prize.payload.objects).length > 0
+  if (!recordFits(template)) return { refused: carries ? 'Too big to seal with its pieces: choose fewer prize pictures, or a smaller prize.' : 'Too big to seal: choose fewer prize pictures, or a smaller prize.' }
   const record = await sign(template)
   const bad = recordRefusal(record)
   if (bad) return { refused: `This blueprint could not be sealed (${bad}).` }

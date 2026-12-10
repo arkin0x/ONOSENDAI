@@ -19,7 +19,8 @@ export function bigintBitLimit(): number {
 
 // Pairing multiplies (a+b)*(a+b+1) BEFORE dividing by two. Include that
 // temporary allocation, and conservatively carry its width into the next pair.
-const pairBits = (a: number, b: number): number => 2 * (Math.max(a, b) + 1)
+/** The bits of a Cantor pairing of numbers this many bits wide, counting the product before it is halved. */
+export const pairBits = (a: number, b: number): number => 2 * (Math.max(a, b) + 1)
 export function cantorTreeBits(height: number, leafBits = 85): number {
   let bits = leafBits
   for (let h = 0; h < height; h++) bits = pairBits(bits, bits)

@@ -61,6 +61,10 @@ import { useInventory } from '../../store/useInventory'
 import { resetOpenedChests } from '../../store/useOpenedChests'
 import { useShards } from '../../store/useShards'
 import { DeployBar } from '../DeployBar'
+import { Vector3, type Object3D } from 'three'
+import type { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
+import { AudioSphereGhost, pendingRadii } from '../../scene/AudioSphereGhost'
+import { r3fRoot } from '../../test/r3fRoot'
 import { useStash } from '../stash'
 
 const S = () => useShards.getState()
@@ -163,20 +167,46 @@ describe('FADE START and FADE END on the deploy bar (owner, 2026-11-29)', () => 
     S().cancelDeploy()
   })
 
-  it('FADE START stops at the nearest wall; FADE END is never held inside the region', async () => {
+  it('both go past the nearest wall, up to their caps from anywhere (owner, 2026-12-03)', async () => {
     S().startDeployAudio({ ...audio, fade: 1, fadeEnd: 3 })
     S().setDeployHeight(HEIGHT)
     useShards.setState({ deployHeightAuto: false })
     const bar = await mount(<DeployBar />)
-    // FADE START stops at the nearest wall, 2.5 gibsons away.
+    // FADE START stops one short of FADE END.
     await tap(bar, 'Larger sphere')
     expect(pendingAudio().fade).toBe(2)
     expect(stepper(bar, 'Larger sphere').props.disabled).toBe(true)
-    // FADE END goes on past the 16-gibson region, a gibson a tap.
-    for (let i = 0; i < 20; i++) await tap(bar, 'Larger fade end')
-    expect(pendingAudio().fadeEnd).toBe(23)
-    expect(valueOf(bar, 'Type fade end')).toBe('23')
-    expect(pendingAudio().fade).toBe(2)
+    // FADE END goes on past the wall 2.5 gibsons away, a gibson a tap, and
+    // stops at its cap at height 4: 14 (FADE START's is 13).
+    expect(stepper(bar, 'Larger fade end').props.title).toBeUndefined()
+    for (let i = 0; i < 20; i++) if (!stepper(bar, 'Larger fade end').props.disabled) await tap(bar, 'Larger fade end')
+    expect(pendingAudio().fadeEnd).toBe(14)
+    expect(valueOf(bar, 'Type fade end')).toBe('14')
+    expect(stepper(bar, 'Larger fade end').props.disabled).toBe(true)
+    expect(stepper(bar, 'Larger fade end').props.title).toBe('As far as it goes at this height')
+    // The typing tip names the cap.
+    expect(bar.all().find((h) => h.props['aria-label'] === 'Type fade end')!.props.title).toBe('Tap to type, 3 to 14')
+    // FADE START now goes past the wall too, to its cap, 13.
+    for (let i = 0; i < 20; i++) if (!stepper(bar, 'Larger sphere').props.disabled) await tap(bar, 'Larger sphere')
+    expect(pendingAudio().fade).toBe(13)
+    expect(pendingAudio().fadeEnd).toBe(14)
+    // A number typed past the cap is held at it.
+    await typeInto(bar, 'Type fade end', 'Fade end', '999')
+    expect(pendingAudio().fadeEnd).toBe(14)
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+
+  it('a FADE END past the cap (set elsewhere) shows and deploys at the cap', async () => {
+    S().startDeployAudio({ ...audio, fade: 1, fadeEnd: 500 })
+    S().setDeployHeight(HEIGHT)
+    useShards.setState({ deployHeightAuto: false })
+    const bar = await mount(<DeployBar />)
+    expect(valueOf(bar, 'Type fade end')).toBe('14')
+    expect(stepper(bar, 'Larger fade end').props.disabled).toBe(true)
+    // One tap down steps from what is shown, not from the 500 behind it.
+    await tap(bar, 'Smaller fade end')
+    expect(pendingAudio().fadeEnd).toBe(13)
     await bar.unmount()
     S().cancelDeploy()
   })
@@ -243,13 +273,13 @@ describe('FADE START and FADE END on the deploy bar (owner, 2026-11-29)', () => 
     await typeInto(bar, 'Type fade start', 'Fade start', '173')
     expect(pendingAudio().fade).toBe(173)
     expect(pendingAudio().fadeEnd).toBe(300)
-    // Past the room (200.5 gibsons to the nearest wall): held at 200.
+    // Past the nearest wall (200.5 gibsons away) is fine now: held one short of FADE END, 299.
     await typeInto(bar, 'Type fade start', 'Fade start', '999')
-    expect(pendingAudio().fade).toBe(200)
+    expect(pendingAudio().fade).toBe(299)
     // Under FADE START: held at one past it.
     await typeInto(bar, 'Type fade end', 'Fade end', '5')
-    expect(pendingAudio().fadeEnd).toBe(201)
-    expect(pendingAudio().fade).toBe(200)
+    expect(pendingAudio().fadeEnd).toBe(300)
+    expect(pendingAudio().fade).toBe(299)
     await bar.unmount()
     S().cancelDeploy()
   })
@@ -312,7 +342,7 @@ describe('FADE START and FADE END on the deploy bar (owner, 2026-11-29)', () => 
     S().cancelDeploy()
   })
 
-  it('in a room with the room turned off, the FADE steppers change only the spheres (owner, 2026-11-29)', async () => {
+  it('in a room left OUTSIDE, the FADE steppers change only the spheres (owner, 2026-11-29)', async () => {
     const lock = forgeKey('Silver Key')
     S().startPlaceDoor()
     S().setDeployHeight(HEIGHT + 2)
@@ -325,18 +355,207 @@ describe('FADE START and FADE END on the deploy bar (owner, 2026-11-29)', () => 
     S().setDeployHeight(HEIGHT)
     const bar = await mount(<DeployBar />)
     expect(bar.says('North Door')).toBe(true)
-    await bar.press('×')
-    expect(bar.says('North Door')).toBe(false)
+    // The ROOM card's switch reads its state: a tap on SEALED IN ROOM leaves it outside.
+    await bar.press('SEALED IN ROOM')
+    const outside = (): Host | undefined => bar.buttons('NOT SEALED - OUTSIDE')[0]
+    expect(outside()).toBeTruthy()
+    // The height chosen before the room (HEIGHT) is not the room's (HEIGHT + 2): it comes back as it was, not one up.
     expect(S().deployHeight).toBe(HEIGHT)
     S().setDeployBag({ riddle: 'kept' })
     await tap(bar, 'Larger fade end')
     await tap(bar, 'Larger sphere')
     expect(pendingAudio().fade).toBe(2)
     expect(pendingAudio().fadeEnd).toBe(3)
-    expect(bar.says('North Door')).toBe(false)
+    expect(outside()).toBeTruthy()
     expect(S().deployRoomSnap).toBeNull()
     expect(S().deployHeight).toBe(HEIGHT)
     expect(S().deployBag.riddle).toBe('kept')
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+})
+
+/** Press the button saying `words` inside the group labelled `group`. */
+async function pressIn(bar: Mounted, group: string, words: string): Promise<void> {
+  const g = bar.all().find((h) => h.props['aria-label'] === group)
+  if (!g) throw new Error(`no group ${group}`)
+  const find = (h: Host | string): Host | undefined => typeof h === 'string' ? undefined : h.type === 'button' && textOf(h) === words ? h : h.children.map(find).find(Boolean)
+  const b = find(g)
+  if (!b) throw new Error(`no ${words} in ${group}`)
+  if (b.props.disabled) throw new Error(`${words} in ${group} is disabled`)
+  ;(b.props.onClick as () => void)()
+  await new Promise((r) => setTimeout(r, 5))
+}
+
+describe('the FADE cards carry their rings’ colours (owner, 2026-12-10)', () => {
+  it('FADE START’s tile and card are tinted blue and FADE END’s red, with no new words; TRIGGER ZONE keeps the blue', async () => {
+    S().startDeployAudio({ ...audio, fade: 3, fadeEnd: 7 })
+    S().setDeployHeight(HEIGHT)
+    useShards.setState({ deployHeightAuto: false })
+    const bar = await mount(<DeployBar />)
+    const cls = (type: string, pick: (h: Host) => boolean): string => String(bar.all().find((h) => h.type === type && pick(h))?.props.className ?? '')
+    const tile = (id: string): string => cls('button', (h) => h.props['data-card'] === id)
+    const card = (label: string): string => cls('section', (h) => String(h.props['aria-label'] ?? '').startsWith(`${label},`))
+    expect(tile('fade')).toContain('is-fade-start')
+    expect(tile('fadeend')).toContain('is-fade-end')
+    expect(card('FADE START')).toContain('is-fade-start')
+    expect(card('FADE END')).toContain('is-fade-end')
+    // Only those two: START, REPEAT and the rest stay as they were.
+    expect(tile('start')).not.toMatch(/is-fade-/)
+    expect(tile('repeat')).not.toMatch(/is-fade-/)
+    // A one-shot's FADE START is its TRIGGER ZONE: the same sphere, the same blue.
+    await bar.press('ONCE')
+    expect(card('TRIGGER ZONE')).toContain('is-fade-start')
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+})
+
+describe('the rings are the size their cards say (owner, 2026-12-10)', () => {
+  /** A sphere's rings in the ghost: their radius in gibsons, measured off the drawn points (every one the same distance from the centre), times 2^scaleExp gibsons a scene unit. */
+  function measured(scene: Object3D, which: 'start' | 'end'): number {
+    const group = scene.getObjectByName(`fade-${which}-rings`)
+    if (!group) throw new Error(`no fade-${which}-rings`)
+    const lines = group.children[0] as LineSegments2
+    lines.updateWorldMatrix(true, false)
+    const centre = group.getWorldPosition(new Vector3())
+    const data = (lines.geometry.getAttribute('instanceStart') as unknown as { data: { array: Float32Array } }).data.array
+    const d: number[] = []
+    for (let i = 0; i < data.length; i += 3) d.push(new Vector3(data[i], data[i + 1], data[i + 2]).applyMatrix4(lines.matrixWorld).distanceTo(centre))
+    for (const x of d) expect(x).toBeCloseTo(d[0], 6)
+    return d[0] * 2 ** C().scaleExp
+  }
+
+  it('each ring’s radius, measured in the scene, is the number its card shows, through the steppers and at every zoom', async () => {
+    S().startDeployAudio({ ...audio, fade: 3, fadeEnd: 7 })
+    S().setDeployHeight(HEIGHT)
+    useShards.setState({ deployHeightAuto: false })
+    const bar = await mount(<DeployBar />)
+    const ghost = await r3fRoot()
+    await ghost.render(<AudioSphereGhost landingAt={() => [3, -2, 5]} />)
+    const scene = ghost.state().scene
+    const check = async (start: number, end: number): Promise<void> => {
+      for (const scaleExp of [0, 1, 3]) {
+        useCyberspace.setState({ scaleExp })
+        await ghost.frame()
+        // The cards render whole gibsons, whatever the zoom.
+        expect([valueOf(bar, 'Type fade start'), valueOf(bar, 'Type fade end')]).toEqual([String(start), String(end)])
+        expect(measured(scene, 'start')).toBeCloseTo(Number(valueOf(bar, 'Type fade start')), 6)
+        expect(measured(scene, 'end')).toBeCloseTo(Number(valueOf(bar, 'Type fade end')), 6)
+      }
+      useCyberspace.setState({ scaleExp: 0 })
+    }
+    await check(3, 7)
+    await tap(bar, 'Larger fade end')
+    await check(3, 8)
+    await tap(bar, 'Larger sphere')
+    await check(4, 8)
+    await typeInto(bar, 'Type fade end', 'Fade end', '14')
+    await check(4, 14)
+    await ghost.unmount()
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+
+  it('an AUTO FADE START is drawn at the exact sphere the ears use, and its card shows it to the nearest whole gibson', async () => {
+    S().startDeployAudio({ ...audio, fadeEnd: 9 })
+    S().setDeployHeight(HEIGHT)
+    useShards.setState({ deployHeightAuto: false })
+    const bar = await mount(<DeployBar />)
+    const ghost = await r3fRoot()
+    await ghost.render(<AudioSphereGhost landingAt={() => [0, 0, 0]} />)
+    await ghost.frame()
+    const shown = Number(valueOf(bar, 'Type fade start'))
+    expect(measured(ghost.state().scene, 'start')).toBeCloseTo(pendingRadii().inner, 6)
+    expect(Math.abs(measured(ghost.state().scene, 'start') - shown)).toBeLessThanOrEqual(0.5)
+    expect(measured(ghost.state().scene, 'end')).toBeCloseTo(Number(valueOf(bar, 'Type fade end')), 6)
+    await ghost.unmount()
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+})
+
+describe('START, REPEAT and WALK ONLY on the deploy bar (owner ruling 2026-11-30)', () => {
+  it('set the item\'s play settings in place, and EVERY ENTRY only for something that starts by itself', async () => {
+    S().startDeployAudio({ ...audio, autoplay: true, loop: true, retrigger: 'once', walkOnly: false })
+    S().setDeployHeight(HEIGHT)
+    const bar = await mount(<DeployBar />)
+    expect(bar.says('FADE START')).toBe(true)
+    await bar.press('ONCE')
+    expect(pendingAudio()).toMatchObject({ loop: false, retrigger: 'once' })
+    // A one-shot: its inner sphere is the trigger zone.
+    expect(bar.says('TRIGGER ZONE')).toBe(true)
+    await bar.press('EVERY ENTRY')
+    expect(pendingAudio()).toMatchObject({ loop: false, retrigger: 'auto' })
+    // ON TAP waits for ONCE or LOOP (nothing changes REPEAT for you).
+    expect(bar.buttons('ON TAP')[0]?.props.disabled).toBe(true)
+    await bar.press('ONCE')
+    await bar.press('ON TAP')
+    expect(pendingAudio().autoplay).toBe(false)
+    expect(bar.buttons('EVERY ENTRY')[0]?.props.disabled).toBe(true)
+    await bar.press('LOOP')
+    expect(pendingAudio().loop).toBe(true)
+    // WALK ONLY by its own buttons.
+    await pressIn(bar, 'Walk only', 'ON')
+    expect(pendingAudio().walkOnly).toBe(true)
+    await pressIn(bar, 'Walk only', 'OFF')
+    expect(pendingAudio().walkOnly).toBe(false)
+    // The spheres are untouched by any of it.
+    expect(pendingAudio().fade).toBeUndefined()
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+})
+
+describe('the cards, reviewed (#1030)', () => {
+  it('nothing changes REPEAT for you: with EVERY ENTRY, ON TAP is off with its reason until ONCE or LOOP is picked (owner\'s rule; review of #1030)', async () => {
+    S().startDeployAudio({ ...audio, autoplay: true, loop: false, retrigger: 'auto' })
+    S().setDeployHeight(HEIGHT)
+    const bar = await mount(<DeployBar />)
+    const g = bar.all().find((h) => h.props['aria-label'] === 'Start')!
+    const find = (h: Host | string): Host | undefined => typeof h === 'string' ? undefined : h.type === 'button' && textOf(h) === 'ON TAP' ? h : h.children.map(find).find(Boolean)
+    const onTap = find(g)!
+    expect(onTap.props.disabled).toBe(true)
+    expect(onTap.props.title).toBe('Only with ONCE or LOOP')
+    // Asked directly, the store moves nothing else either.
+    S().setDeployAudioPlay({ autoplay: false })
+    expect(pendingAudio()).toMatchObject({ autoplay: false, loop: false, retrigger: 'auto' })
+    S().setDeployAudioPlay({ autoplay: true })
+    await pressIn(bar, 'Repeat', 'ONCE')
+    await pressIn(bar, 'Start', 'ON TAP')
+    expect(pendingAudio()).toMatchObject({ autoplay: false, loop: false, retrigger: 'once' })
+    await pressIn(bar, 'Start', 'BY ITSELF')
+    await pressIn(bar, 'Repeat', 'LOOP')
+    await pressIn(bar, 'Start', 'ON TAP')
+    expect(pendingAudio()).toMatchObject({ autoplay: false, loop: true })
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+
+  it('a tap on the choice already lit does nothing at all', async () => {
+    S().startDeployAudio({ ...audio, autoplay: true, loop: true })
+    S().setDeployHeight(HEIGHT)
+    const bar = await mount(<DeployBar />)
+    const before = S().pending
+    await pressIn(bar, 'Repeat', 'LOOP')
+    await pressIn(bar, 'Start', 'BY ITSELF')
+    expect(S().pending).toBe(before)
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+
+  it('while it hides, the cards are disabled and a stepper changes nothing', async () => {
+    S().startDeployAudio({ ...audio, fade: 1 })
+    S().setDeployHeight(HEIGHT)
+    useShards.setState({ deployStatus: 'working' })
+    const bar = await mount(<DeployBar />)
+    const deck = bar.all().find((h) => h.type === 'fieldset')
+    expect(deck?.props.disabled).toBe(true)
+    const b = stepper(bar, 'Larger sphere')
+    ;(b.props.onPointerDown as (e: unknown) => void)({ clientX: 0, clientY: 0, stopPropagation: () => undefined, preventDefault: () => undefined })
+    ;(b.props.onPointerUp as () => void)()
+    expect(pendingAudio().fade).toBe(1)
+    useShards.setState({ deployStatus: 'idle' })
     await bar.unmount()
     S().cancelDeploy()
   })

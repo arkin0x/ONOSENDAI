@@ -114,8 +114,8 @@
  */
 
 import { create } from 'zustand'
-import { samePosition, useCyberspace } from './useCyberspace'
-import { copyLinedUp, movable, movingId, placingCopy, positionOf, useShards, type DeployPending } from './useShards'
+import { samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
+import { copyLinedUp, movable, movingId, onSwitchHandBack, placingCopy, positionOf, useShards, type DeployPending } from './useShards'
 import { useWorkshop } from './useWorkshop'
 import { deployPoint, placedStep, placedStepOf } from '../lib/space'
 import { originIsCorner } from '../lib/shardOrigin'
@@ -125,11 +125,34 @@ import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { depName, useStash } from '../hud/stash'
 import { registerEscape } from '../hooks/useEscape'
 import { buildPlane, buildStepOf, placedCursor } from '../lib/buildCursor'
+import type { Plane } from 'cyberspace-core'
+import type { Position } from '../lib/space'
 import { landFly } from '../lib/viewFly'
+import { askCameraSnap } from '../lib/cameraSnap'
 import { positionHex } from '../lib/events'
 import { useRegion } from './useRegion'
 import { useSecrets } from './useSecrets'
 import { resetDoorReturn } from '../lib/doorReturn'
+
+/**
+ * Whether BUILD is retired as a mode for the player on screen (past the tour: store/modeOrder.ts customModesApply),
+ * and how a placing session opens its VIEW on a place. Both are handed in by store/placeSession.ts, which can read the
+ * mode list and VIEW's toggle; this store cannot import them without a cycle. Until then, BUILD is a mode as before.
+ */
+let buildRetired: () => boolean = () => false
+let openPlaceView: ((at: Position, plane: Plane, label: string, scaleExp?: number) => void) | null = null
+let keepPlacingView: () => void = () => {}
+export function setPlacingHooks(h: { retired: () => boolean; openView: (at: Position, plane: Plane, label: string, scaleExp?: number) => void; ended: () => void }): void {
+  buildRetired = h.retired
+  openPlaceView = h.openView
+  keepPlacingView = h.ended
+}
+
+/** Look at a placed thing before moving or adding to it: VIEW on it past the tour (a placing session), else a plain look. */
+function lookAtPlaced(at: Position, plane: Plane, label: string, scaleExp: number): void {
+  if (buildRetired() && openPlaceView) openPlaceView(at, plane, label, scaleExp)
+  else useCyberspace.getState().focusItem(at, plane, label, scaleExp)
+}
 
 /** How a session of BUILD mode began: the BUILD control (or B), or a DEPLOY. */
 export type BuildEntry = 'build' | 'deploy'
@@ -140,6 +163,13 @@ export const BUILD_FOCUS_LABEL = 'BUILD'
 export interface BuilderState {
   /** BUILD mode is on: the free view is the build cursor and placements land there. */
   active: boolean
+  /**
+   * A placing session, not a mode (owner, 2026-12-03: only MAIN and VIEW; PROPOSAL-v2.md phase 5): past the tour the
+   * Builder still does the work under the deploy cards (the cursor, STEP, rooms, AGAIN), but nothing names it BUILD.
+   * It begins in VIEW (store/placeSession.ts opens one at MAIN's crosshair first), shows VIEW's pad and the PLACE
+   * chooser in place of the BUILD bar, ends when what it placed is done, and leaves VIEW standing.
+   */
+  quiet: boolean
   /** How this session began; null while the mode is off. */
   via: BuildEntry | null
   /**
@@ -154,6 +184,8 @@ export interface BuilderState {
    * is lost. Taken, and cleared, by the next composer that opens.
    */
   messageDraft: string | null
+  /** The same for HIDE CASHU (its message's text, note and token), apart from MESSAGE's so neither overwrites the other. */
+  cashuDraft: string | null
   /**
    * A key, a chest or hidden audio whose deploy BUILD mode had to end, kept
    * whole the way a message's text is: the composer that opens next starts
@@ -203,6 +235,8 @@ export interface BuilderState {
   toAvatar: () => void
   /** The composer took the kept message. */
   takeMessageDraft: () => string | null
+  /** HIDE CASHU took its kept text. */
+  takeCashuDraft: () => string | null
   /** The kept key, chest or audio draft of that type, taken: the composer owns it now. */
   takeItemDraft: (type: 'key' | 'chest' | 'audio') => DeployPending | null
 }
@@ -266,9 +300,11 @@ function settleView(scrub: number | null, home = false, keepCursor = false): voi
 
 export const useBuilder = create<BuilderState>((set, get) => ({
   active: false,
+  quiet: false,
   via: null,
   leftAvatar: false,
   messageDraft: null,
+  cashuDraft: null,
   itemDraft: null,
   scrub: null,
 
@@ -325,28 +361,35 @@ export const useBuilder = create<BuilderState>((set, get) => ({
     if (cs.spectate !== null || cs.exploreIndex !== null) {
       const scrub = cs.exploreIndex
       cs.driveHere(BUILD_FOCUS_LABEL)
-      set({ active: true, via, scrub, leftAvatar: !onAvatar(useCyberspace.getState()) })
+      set({ active: true, quiet: buildRetired(), via, scrub, leftAvatar: !onAvatar(useCyberspace.getState()) })
       return
     }
     const looking = cs.focus !== null && !wholeCube(cs)
-    if (!looking) cs.focusOn(cs.position, cs.plane, BUILD_FOCUS_LABEL, undefined, true)
-    else if (!cs.focus?.drive) cs.focusOn(cs.anchor, cs.anchorPlane, BUILD_FOCUS_LABEL, undefined, true)
+    // A placing session past the tour is VIEW to the player (store/placeSession.ts): what it starts on is a VIEW, so
+    // VIEW stands when it ends, never a plain look the old HOP would be left under.
+    const quiet = buildRetired()
+    if (!looking) { if (quiet) cs.viewAt({ ...cs.position }, cs.plane, VIEW_FOCUS_LABEL); else cs.focusOn(cs.position, cs.plane, BUILD_FOCUS_LABEL, undefined, true) }
+    else if (!cs.focus?.drive) { if (quiet) cs.viewAt({ ...cs.anchor }, cs.anchorPlane, VIEW_FOCUS_LABEL); else cs.focusOn(cs.anchor, cs.anchorPlane, BUILD_FOCUS_LABEL, undefined, true) }
+    else if (quiet && !cs.focus.view) useCyberspace.setState({ focus: { ...cs.focus, view: true } })
     // A VIEW framed on the thing frames the build cursor's cell, as BUILD always has.
     else if (cs.focus.fit || cs.focus.item) useCyberspace.setState({ focus: { ...cs.focus, fit: undefined, item: undefined } })
-    set({ active: true, via, scrub: null, leftAvatar: !onAvatar(useCyberspace.getState()) })
+    set({ active: true, quiet: buildRetired(), via, scrub: null, leftAvatar: !onAvatar(useCyberspace.getState()) })
   },
 
   exit: (opts) => {
     if (!get().active) return
     // A copy lined up after a placement is not a deploy to wait on: leaving
-    // stands it down, so B, Esc and EXIT end the mode right after a
-    // placement as they always did.
+    // stands it down, so B and EXIT end the mode right after a placement as
+    // they always did (Esc is DONE there, hud/stash.ts donePlacing).
     if (copyLinedUp(useShards.getState())) useShards.getState().cancelDeploy()
     if (!get().active || useShards.getState().pending) return
     const scrub = get().scrub
+    // A placing session leaves VIEW standing where it was: it was never a mode of its own.
+    const quiet = get().quiet
     // Off first, so the view change below is not read as the view ending
     // under a live build mode.
-    set({ active: false, via: null, leftAvatar: false, scrub: null })
+    set({ active: false, quiet: false, via: null, leftAvatar: false, scrub: null })
+    if (quiet) { keepPlacingView(); return }
     settleView(scrub, opts?.handoff !== true, opts?.keepCursor === true)
   },
 
@@ -362,12 +405,31 @@ export const useBuilder = create<BuilderState>((set, get) => ({
     // While spectating, aimed rather than re-focused, which would end the
     // spectation: you are still watching them.
     if (cs.spectate) cs.aimView(cs.position, cs.plane)
+    // A placing session (quiet) rides VIEW: home is VIEW's own RECALL (padMode viewToAvatar), a fly landed first, VIEW,
+    // its row and the cards staying (owner, 2026-12-05: "if i press the person button, the old controls and layout
+    // return. this should not happen"). A BUILD focus here ended VIEW, and the old HOP pad came back.
+    // As VIEW's RECALL does (padMode viewToAvatar), the queued RETURN views and the pin go too (review of #1149).
+    else if (get().quiet) {
+      // As VIEW's RECALL, instant (lib/cameraSnap.ts).
+      askCameraSnap()
+      landFly(true)
+      dropViewReturns()
+      const v = useCyberspace.getState()
+      v.clearPin()
+      v.focusOn(v.position, v.plane, VIEW_FOCUS_LABEL, undefined, true, false, { view: true })
+    }
     else cs.focusOn(cs.position, cs.plane, BUILD_FOCUS_LABEL, undefined, true)
   },
 
   takeMessageDraft: () => {
     const draft = get().messageDraft
     if (draft !== null) set({ messageDraft: null })
+    return draft
+  },
+
+  takeCashuDraft: () => {
+    const draft = get().cashuDraft
+    if (draft !== null) set({ cashuDraft: null })
     return draft
   },
 
@@ -388,6 +450,17 @@ export const useBuilder = create<BuilderState>((set, get) => ({
  * except when a placement already on its way still lands where it was aimed:
  * then one line says so, so nobody places it again and makes two.
  */
+/**
+ * What a placement stood down before it went out leaves for its composer: a message's text, or an item, a chest or
+ * hidden audio whole; nothing for a move, a copy, a door or a shard.
+ */
+function draftOf(pending: DeployPending): Pick<BuilderState, 'messageDraft'> | Pick<BuilderState, 'cashuDraft'> | Pick<BuilderState, 'itemDraft'> | null {
+  if (movingId(pending) !== null || placingCopy(pending)) return null
+  if (pending.type === 'message') return pending.cashu ? { cashuDraft: pending.text } : { messageDraft: pending.text }
+  if (pending.type === 'audio' || pending.type === 'key' || (pending.type === 'chest' && !pending.door)) return { itemDraft: pending }
+  return null
+}
+
 function endUnder(switched = false): void {
   // A copy lined up after a placement was placed already: asked before the
   // mode goes off, which forgets `placedLast`. It stands down quietly, with
@@ -411,11 +484,10 @@ function endUnder(switched = false): void {
     // A move of anything leaves it where it stood: it is placed already, and
     // a draft of it would hide a second copy. PLACE from ITEMS is the same:
     // the item is still in ITEMS, one tap from PLACE again.
-    const moving = movingId(pending) !== null || placingCopy(pending)
-    if (pending.type === 'message' && !moving) useBuilder.setState({ messageDraft: pending.text })
-    else if (!moving && (pending.type === 'audio' || pending.type === 'key' || (pending.type === 'chest' && !pending.door))) useBuilder.setState({ itemDraft: pending })
-    // Not back to the Models modal, or the chest composer: the view went somewhere on purpose.
-    useStash.setState({ returnToModels: false, returnToFeed: false, returnToChest: false })
+    const draft = draftOf(pending)
+    if (draft) useBuilder.setState(draft)
+    // Not back to the chest composer: the view went somewhere on purpose.
+    useStash.setState({ returnToChest: false })
     shards.cancelDeploy()
   }
   // A shard being signed into a chest publishes nothing: it goes back to the
@@ -462,6 +534,47 @@ useCyberspace.subscribe((s, prev) => {
   if (!b.leftAvatar && !onAvatar(s)) useBuilder.setState({ leftAvatar: true })
 })
 
+/**
+ * Each identity's composer drafts (`messageDraft`, `cashuDraft`, `itemDraft`), filed by pubkey (review of #1147: an item's draft
+ * holds its forged keypair, which must never reach another identity). They live in this tab's memory only, as they
+ * always did, so nothing stored is touched: a switch files the old identity's away and brings back the new one's, and
+ * switching back finds them again.
+ */
+type Drafts = Pick<BuilderState, 'messageDraft' | 'cashuDraft' | 'itemDraft'>
+const NO_DRAFTS: Drafts = { messageDraft: null, cashuDraft: null, itemDraft: null }
+const draftsByOwner = new Map<string, Drafts>()
+
+/** File `owner`'s draft of a placement stood down under another identity (useShards onSwitchHandBack). */
+function fileDraftFor(owner: string, pending: DeployPending): void {
+  // A shard aimed into a chest leaves the chest's draft, as its CANCEL does (useShards chestBack).
+  const draft = pending.type === 'shard' && pending.intoChest ? { itemDraft: { type: 'chest' as const, ...pending.intoChest.draft } } : draftOf(pending)
+  if (!draft || !owner) return
+  if (owner === useCyberspace.getState().identity.pubkey) { useBuilder.setState(draft); return }
+  draftsByOwner.set(owner, { ...(draftsByOwner.get(owner) ?? NO_DRAFTS), ...draft })
+}
+onSwitchHandBack(fileDraftFor)
+
+// After the session's own ending above (endUnder, which drafts what was lined up): a placement still lined up with no
+// session (over MAIN, or one refused earlier) is the old identity's too, drafted for it and stood down; a composer
+// open on it closes; then the drafts change hands. A placement on its way finishes, or is refused and handed back.
+useCyberspace.subscribe((s, prev) => {
+  const from = prev.identity.pubkey
+  const to = s.identity.pubkey
+  if (to === from) return
+  const sh = useShards.getState()
+  if (sh.pending !== null && sh.deployStatus !== 'working') {
+    const draft = draftOf(sh.pending)
+    if (draft) useBuilder.setState(draft)
+    sh.cancelDeploy()
+  }
+  useStash.getState().close()
+  const b = useBuilder.getState()
+  if (from && (b.messageDraft !== null || b.cashuDraft !== null || b.itemDraft !== null)) draftsByOwner.set(from, { messageDraft: b.messageDraft, cashuDraft: b.cashuDraft, itemDraft: b.itemDraft })
+  const back = draftsByOwner.get(to) ?? NO_DRAFTS
+  draftsByOwner.delete(to)
+  useBuilder.setState({ messageDraft: back.messageDraft, cashuDraft: back.cashuDraft, itemDraft: back.itemDraft })
+})
+
 useShards.subscribe((s, prev) => {
   // A chest handed back by a shard aimed into it (useShards `chestBack`,
   // set when PUT IN CHEST signs the shard and when the aim is canceled) is
@@ -488,7 +601,10 @@ useShards.subscribe((s, prev) => {
   // this reads that as the deploy ending.
   if (s.pending !== null && s.deployStatus === 'done' && prev.deployStatus === 'working') {
     const w = useBuilder.getState()
-    if (!w.active || (w.via === 'deploy' && !w.leftAvatar)) {
+    // Over MAIN no session runs (store/mainPlace.ts), and the copy stays under its cards as it does in VIEW: AGAIN
+    // is the deploy's own there, until DONE (found in review of #1147: a real HIDE over MAIN stood it down).
+    const overMain = useCyberspace.getState().placeAim !== null
+    if ((!w.active && !overMain) || (w.active && w.via === 'deploy' && !w.leftAvatar && !w.quiet)) {
       useShards.setState({ pending: null, placedLast: null })
       return
     }
@@ -499,7 +615,9 @@ useShards.subscribe((s, prev) => {
   // a move.
   // A new deploy, not only the first: one lined up while an earlier one is
   // still hiding after the mode ended starts the mode again too.
-  if (s.pending !== null && s.pending !== prev.pending && !useBuilder.getState().active) useBuilder.getState().enter('deploy')
+  // Past the tour the placing session opens VIEW first, at MAIN's crosshair when it starts there (store/placeSession.ts).
+  // Never under cards up over MAIN (store/mainPlace.ts `placeAim`): MAIN has no view for a session to ride.
+  if (s.pending !== null && s.pending !== prev.pending && !useBuilder.getState().active && !buildRetired() && useCyberspace.getState().placeAim === null) useBuilder.getState().enter('deploy')
   // CANCEL on a deploy from the workshop goes back to the workshop, not to
   // BUILD mode and then the view (arkinox, 2026-10-16): the mode the deploy
   // turned on ends with it, wherever the cursor went, and the bench reopens
@@ -563,7 +681,7 @@ export function movePlaced(eventId: string): void {
   const corner = d.type === 'shard' ? originIsCorner(d.shard) : !!look && look.name === 'custom' && originIsCorner(look.closed)
   const step = placedStepOf(at, d.height, corner)
   const zoom = Math.max(d.shard?.unit ?? 0, step)
-  useCyberspace.getState().focusItem(at, d.plane, d.type === 'shard' ? d.shard?.name || 'shard' : depName(d), zoom)
+  lookAtPlaced(at, d.plane, d.type === 'shard' ? d.shard?.name || 'shard' : depName(d), zoom)
   if (d.type === 'shard') shards.startEditShard(eventId)
   else if (d.type === 'chest') shards.startMoveChest(eventId)
   else shards.startMoveItem(eventId)
@@ -594,7 +712,10 @@ useBuilder.subscribe((s, prev) => {
   if (s.active === prev.active) return
   offEscape?.()
   offEscape = s.active ? registerEscape('chip', () => useBuilder.getState().exit()) : null
-  // What PLACE AGAIN would place belongs to one session: each starts fresh.
+  // What PLACE AGAIN would place belongs to one BUILD mode session: each starts fresh. A quiet placing session past
+  // the tour (store/placeSession.ts) is no mode: it starts and ends with each placement, and AGAIN outlives it, as it
+  // does in MAIN, where no session runs, so MAKE shows AGAIN in VIEW exactly as in MAIN (review of #1147).
+  if (s.quiet || prev.quiet) return
   if (useShards.getState().placedLast !== null) useShards.setState({ placedLast: null })
 })
 
@@ -616,7 +737,7 @@ export function addToRoom(eventId: string): void {
   const b = useBuilder.getState()
   if (b.active) b.exit({ handoff: true })
   const at = positionOf(d)
-  useCyberspace.getState().focusItem(at, d.plane, d.chest?.name || 'door', placedStep(at, height))
+  lookAtPlaced(at, d.plane, d.chest?.name || 'door', placedStep(at, height))
   useBuilder.getState().enter('build')
   useShards.setState({ deployInto: height })
 }

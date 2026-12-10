@@ -83,6 +83,10 @@ function keepBody(key: string, ev: NostrEvent): void {
   if (bodies.has(key)) return
   const b = bodyOf(ev)
   if (!b || b.chars > BODY_MAX_CHARS) return
+  keepBodyOf(key, b)
+}
+
+function keepBodyOf(key: string, b: Body): void {
   bodies.set(key, b)
   bodyChars += b.chars
   // Oldest first out: a map keeps insertion order.
@@ -219,12 +223,51 @@ export function signedHere(ev: NostrEvent): void {
   keepBody(key, ev)
 }
 
-/** A check made elsewhere (a worker) came back good: remembered and marked, as verifyEvent would here. */
-export function checkedElsewhere(ev: NostrEvent): void {
+/**
+ * The fields of `ev` as they are now, to hand checkedElsewhere once a worker has
+ * checked the copy posted to it in the same turn: postMessage copies an event
+ * the moment it is called, so these are the very fields the worker hashed.
+ * Null for an event whose fields are not all of their types, or too large to keep.
+ */
+export type BodySnapshot = Body
+export function snapshotBody(ev: NostrEvent): BodySnapshot | null {
+  const b = bodyOf(ev)
+  return b && b.chars <= BODY_MAX_CHARS ? b : null
+}
+
+/**
+ * A check made elsewhere (a worker) came back good: remembered and marked, as
+ * verifyEvent would here. With `body`, the fields the worker hashed
+ * (snapshotBody, taken as the event was posted): kept, so a later verifyOnce of
+ * this event is a comparison of fields, as after a check made here, rather than
+ * a hash of the whole event again on the main thread (perf, 2026-12-06).
+ */
+export function checkedElsewhere(ev: NostrEvent, body?: BodySnapshot | null): void {
   const key = keyOf(ev)
   if (key === null) return
   remember(key)
+  if (body && !bodies.has(key)) keepBodyOf(key, body)
   ;(ev as unknown as Record<symbol, boolean>)[verifiedSymbol] = true
+}
+
+/**
+ * A check made ahead in a worker came back good (lib/sigCheck.ts precheck):
+ * the signature and the fields the worker hashed are remembered, and nothing
+ * is marked on the object. verifyEvent trusts that mark, and an object the
+ * reader still holds may change before it is read; remembered by key and
+ * fields, a later verifyOnce compares the fields it then has.
+ */
+export function rememberChecked(ev: NostrEvent, body: BodySnapshot | null): void {
+  const key = keyOf(ev)
+  if (key === null) return
+  remember(key)
+  if (body && !bodies.has(key)) keepBodyOf(key, body)
+}
+
+/** Whether this exact signature (`id:sig`) was checked on this page: what is worth sending to a worker is what is not. */
+export function sigKnown(ev: NostrEvent): boolean {
+  const key = keyOf(ev)
+  return key !== null && verifiedSigs.has(key)
 }
 
 /**

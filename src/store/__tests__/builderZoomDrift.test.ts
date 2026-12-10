@@ -40,7 +40,6 @@ import { buildPlane, buildStepOf, moveStepOf } from '../../lib/buildCursor'
 import { BASE_CAPS } from 'sno-core/seeds'
 import { ORIGINAL_DNAS } from '../../lib/seeds/originalDnas'
 import { seedDraftHeight, seedFitFor } from '../../lib/seeds/plant'
-import { cycleMode } from '../padMode'
 import { deployPoint, type Position } from '../../lib/space'
 
 const S = () => useCyberspace.getState()
@@ -380,22 +379,6 @@ describe('a zoom never moves a lined-up placement', () => {
     zoom(3); expect(placed()).toEqual(want); expect(height()).toBe(10)
   })
 
-  it('BUILD entered from VIEW with the mode button, then a deploy and a zoom: nothing drifts', () => {
-    at(SPOT)
-    useCyberspace.setState({ scaleExp: 9 })
-    S().viewHere()
-    S().moveCursor({ axis: 'z', dir: 1 })
-    const aimed = { ...S().cursor }
-    cycleMode()
-    expect(useBuilder.getState().active).toBe(true)
-    expect(S().cursor).toEqual(aimed)
-    D().startDeployShard(benchShard().id)
-    useShards.setState({ deployHeight: 40, deployHeightAuto: false })
-    const want = placed()
-    zoom(4); expect(placed()).toEqual(want)
-    zoom(-7); expect(placed()).toEqual(want)
-    zoom(3); expect(placed()).toEqual(want)
-  })
 
   // Review of the v2 merge: re-keying the seed's fit made a new deploy object,
   // so a copy lined up again stopped being that copy.

@@ -103,9 +103,11 @@ interface Props {
    * green across what was being lined up (owner, 2026-11-16).
    */
   bloom?: boolean
+  /** A share of `opacity`, read every frame, for walls that come and go with something else (a visitor's room breathing, RoomOutline). 1 when not given. */
+  share?: { readonly current: number }
 }
 
-export function ClipWalls({ centre, size, faces, color, hideNear = false, opacity = WALL_OPACITY, label = 'ZOOM OUT', look = 'fill', bloom = true }: Props): JSX.Element | null {
+export function ClipWalls({ centre, size, faces, color, hideNear = false, opacity = WALL_OPACITY, label = 'ZOOM OUT', look = 'fill', bloom = true, share }: Props): JSX.Element | null {
   const walls = useMemo<Wall[]>(() => faces.map(({ slot, sign }) => {
     // PlaneGeometry faces +Z; rotate it to face the slot's render axis. Its
     // extents are the face's own two render axes, so the plane is exactly
@@ -158,7 +160,7 @@ export function ClipWalls({ centre, size, faces, color, hideNear = false, opacit
     // Ease-out: the wall departs briskly and decelerates as it fades, which
     // reads as emanating from the box rather than drifting off it.
     const eased = 1 - (1 - t) ** 3
-    for (const m of materials) m.opacity = opacity * (1 - eased)
+    for (const m of materials) m.opacity = opacity * (1 - eased) * (share?.current ?? 1)
     for (let i = 0; i < walls.length; i++) {
       const mesh = meshes.current[i]
       if (!mesh) continue

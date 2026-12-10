@@ -21,6 +21,7 @@
  * undo popped, and switching shards clears both. Renaming is not an edit.
  */
 
+import { withPortalFlag } from '../lib/portal'
 import { create } from 'zustand'
 import {
   DIVISIONS,
@@ -71,7 +72,6 @@ import { stampedIndices, type CopySource, type StampForm, type StampedRange } fr
 import { subdivide, subdivideNotice } from '../lib/subdivide'
 import { withCredit, type Credit } from 'sno-core/feed'
 import { newestFirst } from '../lib/shardFolders'
-import { carryKitMark } from '../lib/blueprint/prizeGuard'
 import { withImportMark, withoutImportMark } from '../lib/importKeep'
 import { originIsCorner, withOrigin } from '../lib/shardOrigin'
 import { attach, initialShards, persist, saveNow as saveStored, workshopReading } from './workshopStorage'
@@ -596,6 +596,8 @@ export interface WorkshopState {
    * is ever stored. Undoable like MODE.
    */
   setBounce: (b: Bounce, springboard?: boolean) => void
+  /** PORTAL (DECK-0003 §1.20): the whole shard a window, see-through to where its placement leads. */
+  setPortal: (on: boolean) => void
   /**
    * The shard's `anim` (lib/anim.ts): `raw` read as a reader reads it and
    * written back canonically, so a malformed entry or an unknown word is
@@ -1590,8 +1592,6 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
       // Beside its source, in the same folder; a source at the top keeps the copy there.
       // Filing is a nicety: a fault in it never costs the copy itself.
       try { fileCopy(copy.id, src.id) } catch (err) { console.warn('[workshop] could not file the copy in its folder', err) }
-      // A copy of a kit piece is a kit piece: never a blueprint's prize, edited or not (lib/blueprint/prizeGuard.ts).
-      try { carryKitMark(src.id, copy.id) } catch { /* the model fingerprint still bars an unedited copy */ }
       const list = [...get().shards, copy]
       set({ shards: list, currentId: copy.id, selection: [], partSel: [], selectedFaces: [], facePick: [], past: [], future: [], notice: null }); save(list)
       return copy.id
@@ -1653,6 +1653,7 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
     setLineUp: (on) => edit((s) => (originIsCorner(s) === on ? null : withOrigin(s, on))),
     // Already so: the same object back, so no edit and no empty undo step.
     setBounce: (b, springboard = false) => edit((s) => { const n = withBounce(s, b, springboard); return n === s ? null : n }),
+    setPortal: (on) => edit((s) => { const n = withPortalFlag(s, on); return n === s ? null : n }),
     setAnim: (raw) => edit((s) => { const n = withAnim(s, raw).shard; return n === s ? null : n }),
     setUnit: (unit) => edit((s) => ({ ...s, unit: clampUnit(unit) })),
     // FACE works on corners it picks itself, and its panel only appears with

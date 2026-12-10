@@ -1,7 +1,7 @@
 /**
  * itemsPanelCompact.test.tsx: the ITEMS panel as its buttons, KEY ITEMS and
- * OTHER LOOT (and BLUEPRINTS beside them, itemsGrid.test), each opening a stacked modal of that kind alone, KEY ITEMS
- * with MINE and FEED (owner, 2026-11-14). Then, inside them, the key item
+ * OTHER LOOT (and BLUEPRINTS beside them, itemsGrid.test), each opening the BAG on its ITEMS tab with that kind's chip
+ * (unified BAG plan, PR 5: the windows went), KEY ITEMS with MINE and FEED (owner, 2026-11-14). Then, inside it, the key item
  * buttons (arkinox, 2026-11-09: "the buttons on the Items are way too
  * large. Make them like the buttons below on the 'taken' things"), and the
  * OTHER LOOT rows wrapping as the key item rows do, so nothing runs off the
@@ -53,7 +53,9 @@ import { useShards } from '../../store/useShards'
 import { stackedOpen } from '../modalStack'
 import type { ItemListing } from '../../lib/itemListing'
 import { useMutes } from '../../store/useMutes'
-import { FEED_LINE, FEED_PAGE, InventoryPanel, KEY_ITEMS_LABEL, KEY_ITEMS_NOTE, NO_KEY_ITEMS, NO_OTHER_LOOT, OTHER_LOOT_LABEL, kindLabel, tapKeepsActions, useItemsModal } from '../InventoryPanel'
+import { FEED_LINE, FEED_PAGE, InventoryPanel, KEY_ITEMS_LABEL, KEY_ITEMS_NOTE, NO_KEY_ITEMS, NO_OTHER_LOOT, OTHER_LOOT_LABEL, kindLabel, tapKeepsActions } from '../InventoryPanel'
+import { BAG_DIALOG, mountItemsAndBag, shutBag, tapRow } from '../../test/bagMount'
+import { useTerrain } from '../../store/useTerrain'
 
 const at = { x: 1n, y: 2n, z: 3n }
 const place = { lookupId: 'l', bagId: 'b', at: { x: '1', y: '2', z: '3' }, plane: 0 as const, height: 4 }
@@ -76,11 +78,12 @@ function seed(): { me: string; silver: HeldItem; restore: () => void } {
   useShards.setState({ mine: [], discovered: {}, deleted: {} })
   useInventory.setState({ owner: me, items: { [key.id]: key, [goldKey.id]: goldKey, [note.id]: note }, storage: 'memory' })
   useBlueprints.setState({ owner: me, cards: [], toys: [] })
-  return { me, silver: key, restore: () => { useItemsModal.setState({ open: null }); useCyberspace.setState({ identity: was }) } }
+  return { me, silver: key, restore: () => { shutBag(); useCyberspace.setState({ identity: was }) } }
 }
 
 const cls = (h: Host): string => String(h.props.className ?? '')
 const rowsOf = (hosts: Host[], item: boolean): Host[] => hosts.filter((h) => h.type === 'li' && cls(h).split(' ').includes('held__row') && cls(h).includes('held__row--item') === item)
+/** A row's buttons. */
 function buttonsIn(h: Host): Host[] {
   const out: Host[] = []
   const walk = (n: Host | string): void => {
@@ -96,12 +99,14 @@ beforeEach(() => {
   useInventory.setState({ items: {} })
 })
 
-/** Mount the panel and open one of its modals with its button. */
+/** Mount the panel and the bag, and open the bag on that kind with its button (the first that says it: the menu's). */
 async function openKind(label: string): Promise<Awaited<ReturnType<typeof mount>>> {
-  const m = await mount(createElement(InventoryPanel))
+  const m = await mountItemsAndBag()
   await m.press(new RegExp(`^${label} · `))
   return m
 }
+/** The bag's ITEMS body for the kind shown. */
+const kindBody = (m: { all: () => Host[] }): Host => m.all().find((h) => cls(h).split(' ').includes('bagitems__kind'))!
 
 describe('the ITEMS panel', () => {
   it('shows only its buttons, OTHER LOOT, KEY ITEMS and BLUEPRINTS with their counts, a lucide icon each and no emoji, and no rows, headings, PASTE or CLEAR ALL', async () => {
@@ -111,7 +116,8 @@ describe('the ITEMS panel', () => {
     const m = await mount(createElement(InventoryPanel))
     // Beside the house EXPLAIN toggle and the grids' tiles (itemsGrid.test): OTHER LOOT on the left, KEY ITEMS on the right (owner, 2026-11-26).
     const buttons = m.all().filter((h) => h.type === 'button' && h.props['data-tile'] === undefined).map(textOf)
-    expect(buttons.filter((b) => !/^EXPLAIN|^HIDE/i.test(b))).toEqual(['OTHER LOOT · 1', 'KEY ITEMS · 2', 'BLUEPRINTS · 0'])
+    // MINING's heading under them is a button too, opening the bag on MINING (itemsResources.test).
+    expect(buttons.filter((b) => !/^EXPLAIN|^HIDE|^MINING$/i.test(b))).toEqual(['OTHER LOOT · 1', 'KEY ITEMS · 2', 'BLUEPRINTS · 0'])
     expect(m.all().filter((h) => h.type === 'li')).toHaveLength(0)
     expect(m.all().filter((h) => h.type === 'input' || h.type === 'form')).toHaveLength(0)
     expect(m.says('Silver Key')).toBe(false)
@@ -132,14 +138,16 @@ describe('the ITEMS panel', () => {
     restore()
   })
 
-  it('counts 0 for an empty kind, and that modal says so in a line', async () => {
+  it('counts 0 for an empty kind, and the bag says so in a line', async () => {
     const { restore } = seed()
     useInventory.setState({ items: {} })
     const m = await openKind(OTHER_LOOT_LABEL)
-    expect(m.buttons(/^OTHER LOOT · 0$/)).toHaveLength(1)
-    expect(m.buttons(/^KEY ITEMS · 0$/)).toHaveLength(1)
+    // The menu's button and the bag's chip both count it.
+    expect(m.buttons(/^OTHER LOOT · 0$/)).toHaveLength(2)
+    expect(m.buttons(/^KEY ITEMS · 0$/)).toHaveLength(2)
     expect(m.says(NO_OTHER_LOOT)).toBe(true)
     await m.press(/^✕$/)
+    expect(useTerrain.getState().sheet).toBe(false)
     await m.press(/^KEY ITEMS · 0$/)
     expect(m.says(NO_KEY_ITEMS)).toBe(true)
     await m.unmount()
@@ -147,16 +155,17 @@ describe('the ITEMS panel', () => {
   })
 })
 
-describe('the KEY ITEMS and OTHER LOOT modals', () => {
+describe('KEY ITEMS and OTHER LOOT in the bag', () => {
   it('KEY ITEMS lists only the key items, newest first, under MAY UNLOCK DOORS OR CHESTS, with PASTE; never the loot', async () => {
     const { restore } = seed()
     const m = await openKind(KEY_ITEMS_LABEL)
-    const dialog = m.all().find((h) => h.props.role === 'dialog')!
-    expect(dialog.props['aria-label']).toBe('Key items')
+    expect(m.all().some(BAG_DIALOG)).toBe(true)
+    expect(kindBody(m).props['aria-label']).toBe('Key items')
     expect(rowsOf(m.all(), false)).toHaveLength(0)
     expect(rowsOf(m.all(), true).map((r) => textOf(r))).toEqual([expect.stringContaining('Silver Key'), expect.stringContaining('Gold Key')])
     expect(m.says('A note')).toBe(false)
-    expect(m.all().filter((h) => cls(h) === 'legend__label').map(textOf)).toEqual([KEY_ITEMS_NOTE])
+    // Its line over the rows, white and never faded (items-modal__lead; owner, 2026-12-05 evening).
+    expect(m.all().filter((h) => cls(h) === 'items-modal__lead').map(textOf)).toEqual([KEY_ITEMS_NOTE])
     expect(m.buttons(/^PASTE$/)).toHaveLength(1)
     expect(m.buttons(/^CLEAR ALL$/)).toHaveLength(0)
     expect(m.buttons(/^MINE 2$/)).toHaveLength(1)
@@ -168,31 +177,32 @@ describe('the KEY ITEMS and OTHER LOOT modals', () => {
   it('OTHER LOOT lists only what is not a key item, with no X and no CLEAR ALL; never a key item, no PASTE, no FEED', async () => {
     const { restore } = seed()
     const m = await openKind(OTHER_LOOT_LABEL)
-    expect(m.all().find((h) => h.props.role === 'dialog')!.props['aria-label']).toBe('Other loot')
+    expect(kindBody(m).props['aria-label']).toBe('Other loot')
     expect(rowsOf(m.all(), true)).toHaveLength(0)
     expect(rowsOf(m.all(), false)).toHaveLength(1)
     expect(m.says('Silver Key')).toBe(false)
     expect(m.all().some((h) => cls(h).includes('held__clear'))).toBe(false)
     expect(m.buttons(/^CLEAR ALL$/)).toHaveLength(0)
-    // The title wears the Sparkles icon, not an emoji.
-    const title = m.all().find((h) => cls(h) === 'items-modal__title')!
-    expect(textOf(title)).toBe('OTHER LOOT')
-    expect((title.children[0] as { type: string }).type).toBe('svg')
+    // Its chip in the bag wears the Sparkles icon, not an emoji, and is the one chosen.
+    const chip = m.all().find((h) => h.props['data-chip'] === 'loot')!
+    expect(textOf(chip)).toBe('OTHER LOOT · 1')
+    expect((chip.children[0] as { type: string }).type).toBe('svg')
+    expect(chip.props['aria-selected']).toBe(true)
     expect(m.buttons(/^PASTE$/)).toHaveLength(0)
     expect(m.buttons(/^FEED$/)).toHaveLength(0)
     await m.unmount()
     restore()
   })
 
-  it('are stacked: open over the menu, closed by ✕ or by Escape back to the panel, nothing left on the stack', async () => {
+  it('open in the bag, which an action out into the world puts away; closed by ✕ or by Escape, the panel as it was, nothing left on the stack', async () => {
     const { restore } = seed()
     const m = await openKind(KEY_ITEMS_LABEL)
     expect(stackedOpen()).toBe(1)
     expect(topEscape()?.layer).toBe('modal')
     expect(escapeTop()).toBe(true)
     await new Promise((r) => setTimeout(r, 20))
-    expect(useItemsModal.getState().open).toBeNull()
-    expect(m.all().some((h) => h.props.role === 'dialog')).toBe(false)
+    expect(useTerrain.getState().sheet).toBe(false)
+    expect(m.all().some(BAG_DIALOG)).toBe(false)
     expect(stackedOpen()).toBe(0)
     expect(topEscape()).toBeNull()
     // The panel is there again, as it was.
@@ -278,7 +288,7 @@ describe('KEY ITEMS > FEED', () => {
 })
 
 describe('key item buttons', () => {
-  it('are one ACTIONS button a row, opening DETAILS, INFO, COPY, PLACE, PUBLISH and ARCHIVE in a labelled line under it, all chest__act; no DELETE under MINE', async () => {
+  it('are one ACTIONS button a row, opening DETAILS, INFO, COPY, PUBLISH and ARCHIVE in a labelled line under it, all chest__act; no DELETE under MINE (PLACE and EQUIP are the bag\'s, over the list)', async () => {
     const { restore } = seed()
     const m = await openKind(KEY_ITEMS_LABEL)
     const [held] = rowsOf(m.all(), true)
@@ -289,7 +299,7 @@ describe('key item buttons', () => {
     await m.press(/^ACTIONS$/)
     const [open] = rowsOf(m.all(), true)
     const heldButtons = buttonsIn(open)
-    expect(heldButtons.map(textOf)).toEqual(['ACTIONS', 'DETAILS', 'INFO', 'COPY', 'PLACE', 'PUBLISH', 'ARCHIVE'])
+    expect(heldButtons.map(textOf)).toEqual(['ACTIONS', 'DETAILS', 'INFO', 'COPY', 'PUBLISH', 'ARCHIVE'])
     expect(heldButtons[0].props['aria-expanded']).toBe(true)
     const group = m.all().find((h) => cls(h) === 'held__menu')!
     expect(group.props.role).toBe('group')
@@ -334,9 +344,9 @@ describe('key item buttons', () => {
     restore()
   })
 
-  it('close with Escape before the modal they are in, which the next Escape closes, leaving nothing on the Escape stack', async () => {
+  it('close with Escape before the bag they are in, which the next Escape closes, leaving nothing on the Escape stack', async () => {
     const { restore } = seed()
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag()
     expect(topEscape()).toBeNull()
     await m.press(/^KEY ITEMS/)
     await m.press(/^ACTIONS$/)
@@ -345,10 +355,10 @@ describe('key item buttons', () => {
     expect(escapeTop()).toBe(true)
     await new Promise((r) => setTimeout(r, 20))
     expect(m.all().filter((h) => cls(h) === 'held__menu')).toHaveLength(0)
-    expect(m.all().some((h) => h.props.role === 'dialog')).toBe(true)
+    expect(m.all().some(BAG_DIALOG)).toBe(true)
     expect(escapeTop()).toBe(true)
     await new Promise((r) => setTimeout(r, 20))
-    expect(m.all().some((h) => h.props.role === 'dialog')).toBe(false)
+    expect(m.all().some(BAG_DIALOG)).toBe(false)
     expect(topEscape()).toBeNull()
     await m.unmount()
     restore()
@@ -367,7 +377,7 @@ describe('key item buttons', () => {
       expect(chips.children.filter((c): c is Host => typeof c !== 'string' && c.type === 'span').map(textOf)).toContain('LISTED')
       await m.press(/^ACTIONS$/)
       const held = buttonsIn(rowsOf(m.all(), true)[0]).map(textOf)
-      expect(held).toEqual(['ACTIONS', 'DETAILS', 'INFO', 'COPY', 'PLACE', 'ARCHIVE'])
+      expect(held).toEqual(['ACTIONS', 'DETAILS', 'INFO', 'COPY', 'ARCHIVE'])
       expect(m.buttons(/LISTED|PUBLISH/)).toHaveLength(0)
       await m.unmount()
     } finally {
@@ -408,16 +418,12 @@ describe('key item buttons', () => {
 })
 
 describe('the tutorial', () => {
-  it('still finds ITEMS: the inventory step highlights the ITEMS slot, which holds this panel, and the build step names OTHER LOOT', async () => {
+  it('still finds ITEMS: the inventory step highlights the ITEMS slot, which holds this panel', async () => {
     const { INVENTORY, BUILD_PLACE } = await import('../../tutorial/script')
     expect(INVENTORY.scene?.highlight).toBe('[data-panel-id="items"]')
     expect(INVENTORY.hint).toMatch(/KEY ITEMS and OTHER LOOT/)
-    // The build step names each press as it comes (tutorial/buildRoute.ts): OTHER LOOT, then ACTIONS, then MOVE TO WORKSHOP.
+    // The build step places from the hotbar now (tutorial/buildRoute.ts; owner, 2026-12-08), not through ITEMS.
     expect(BUILD_PLACE.effect).toBe('teach-build')
-    const { BUILD_STAGES } = await import('../../tutorial/buildRoute')
-    expect(BUILD_STAGES.loot.note).toMatch(/OTHER LOOT/)
-    expect(BUILD_STAGES.actions.note).toMatch(/ACTIONS/)
-    expect(BUILD_STAGES.move.note).toMatch(/MOVE TO WORKSHOP/)
     const hud = readFileSync(new URL('../Hud.tsx', import.meta.url), 'utf8')
     expect(hud).toMatch(/\n\s*items: InventoryPanel,/)
     const slot = readFileSync(new URL('../PanelSlot.tsx', import.meta.url), 'utf8')
@@ -425,17 +431,20 @@ describe('the tutorial', () => {
   })
 })
 
-describe('leaving the modals for the world', () => {
-  it('a PLACE that lines up closes the stack, so the scene is in view', async () => {
+describe('leaving the bag for the world', () => {
+  it('a row tapped shows its EQUIP and PLACE over the list; a PLACE that lines up closes the bag, so the scene is in view', async () => {
     const { restore } = seed()
     useShards.setState({ pending: null, deployStatus: 'idle' })
     const m = await openKind(KEY_ITEMS_LABEL)
     expect(stackedOpen()).toBe(1)
-    await m.press(/^ACTIONS$/)
+    expect(m.says('Tap an item')).toBe(false)
+    await tapRow(rowsOf(m.all(), true)[0])
+    expect(m.buttons(/^PLACE$/)).toHaveLength(1)
+    expect(m.buttons(/^PLACE$/)[0]!.props.disabled).toBe(false)
+    expect(m.buttons(/^EQUIP$/)).toHaveLength(1)
     await m.press(/^PLACE$/)
     expect(useShards.getState().pending).not.toBeNull()
-    expect(stackedOpen()).toBe(0)
-    expect(useItemsModal.getState().open).toBeNull()
+    expect(useTerrain.getState().sheet).toBe(false)
     useShards.getState().cancelDeploy()
     await m.unmount()
     restore()
@@ -453,7 +462,7 @@ describe('leaving the modals for the world', () => {
       await m.press(/^VIEW$/)
       expect(viewAt).toHaveBeenCalled()
       expect(stackedOpen()).toBe(0)
-      expect(useItemsModal.getState().open).toBeNull()
+      expect(useTerrain.getState().sheet).toBe(false)
       await m.unmount()
     } finally {
       useCyberspace.setState({ viewAt: was })
@@ -461,12 +470,19 @@ describe('leaving the modals for the world', () => {
     }
   })
 
-  it('the modal closes with the panel: a menu hidden and shown again does not bring it back by itself', async () => {
+  it('the bag on ITEMS stands on its own: the menu shuts as it opens, and closing it by hand gives the menu back', async () => {
     const { restore } = seed()
-    const m = await openKind(OTHER_LOOT_LABEL)
-    expect(useItemsModal.getState().open).toBe('loot')
+    const { setMenuOpen, useMenuIsOpen } = await import('../../hooks/useMenuOpen')
+    const m = await mountItemsAndBag({ menu: true })
+    expect(useMenuIsOpen.getState().open).toBe(true)
+    await m.press(/^OTHER LOOT · /)
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useMenuIsOpen.getState().open).toBe(false)
+    await m.press(/^✕$/)
+    expect(useTerrain.getState().sheet).toBe(false)
+    expect(useMenuIsOpen.getState().open).toBe(true)
+    setMenuOpen(false)
     await m.unmount()
-    expect(useItemsModal.getState().open).toBeNull()
     expect(stackedOpen()).toBe(0)
     restore()
   })

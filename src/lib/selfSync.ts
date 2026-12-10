@@ -27,7 +27,7 @@
  *
  * | When | What is asked | Cost |
  * |---|---|---|
- * | load, identity switch | the self-check: spawns and the newest page of the chain, then every page down to what this device holds (chains.ts gatherChain); the HUD says CHECKING YOUR CHAIN meanwhile, and a move waits for it (useCyberspace confirmHead) | one check |
+ * | load, identity switch | the self-check: spawns and the newest page of the chain, then every page down to what this device holds (chains.ts gatherChain); the HUD says COMPARING WITH RELAYS meanwhile, and a move waits for it (useCyberspace confirmHead) | one check |
  * | the tab shown or focused, the network back, a dead socket replaced | the chain from the newest event the relays hold that this device has (the head check's question), paged the same way | one ask, at most every CATCH_UP_GAP_MS |
  * | another device publishes | the live watch delivers it (chains.ts watchOwnChain: no `since`, so moves signed hours ago while LOCAL and published now arrive too); one that does not link to the chain in hand asks the relays for what lies between | nothing per step |
  *
@@ -38,7 +38,8 @@
  * or fails costs a moment of a stale view, never a fork.
  */
 
-import { askChainEvents, fetchChainEvents, mergeEvents } from './chains'
+import { ChainGapError, askChainEvents, fetchChainEvents, mergeEvents } from './chains'
+import { countingLanes, laneRecord } from './walkLaneStats'
 import { outsideChain, reopenOwnWatch, retryWaitingOwnWatch, startOwnWatch } from './ownWatch'
 import { decideSelfCheck, type CheckVerdict } from './chainHold'
 import { onCanonicalSignIn, onResume, retryFailedAuth } from './relay'
@@ -48,6 +49,7 @@ import { actionLink, newestSpawn, type NostrEvent } from './events'
 import { idsOf, newestOrphan, sortIncoming } from './chainOrphans'
 import { backlogEvents, backlogSize, countBacklog, keepAnswers, keepEvents, resumeBacklog, settleBacklog } from './ownBacklog'
 import { verifyOnce } from './verifiedSigs'
+import { frameBudget, yieldTask } from './hopStage'
 import type { RelayAnswer } from './relayOutcome'
 import { requeueForCanonical } from './publisher'
 import { normalizeURL } from 'nostr-tools/utils'
@@ -105,7 +107,7 @@ async function check(pubkey: string): Promise<void> {
   checking = pubkey
   again = false
   useCyberspace.getState().applySelfCheck(pubkey, { status: 'checking' })
-  // Only the identity's first look on this page is CHECKING YOUR CHAIN and
+  // Only the identity's first look on this page is COMPARING WITH RELAYS and
   // holds a move: a recheck while the relays stay silent (every resume, every
   // dead probe) leaves CHAIN NOT CHECKED up until one answers.
   const first = useCyberspace.getState().chainSync?.pubkey !== pubkey
@@ -157,14 +159,19 @@ async function check(pubkey: string): Promise<void> {
       if (verdict.status !== 'unknown') closeBacklog(pubkey)
       setSync(pubkey, verdict.status === 'unknown' ? 'unreachable' : 'done')
     }
-    requeueMissingOnCanonical(pubkey, answers)
-  } catch {
+    void requeueMissingOnCanonical(pubkey, answers).catch(() => { /* the next check asks again */ })
+  } catch (err) {
     // The query reports rather than throws; anything that escapes is a
-    // relay we could not ask.
+    // relay we could not ask, or a fault on this page, named for the next diag.
+    noteThrow('check', err)
     if (useCyberspace.getState().identity.pubkey === pubkey) {
       useCyberspace.getState().applySelfCheck(pubkey, { status: 'unknown', cause: online() ? { kind: 'unreachable', reason: 'query failed' } : { kind: 'offline' } })
     }
     setSync(pubkey, 'unreachable')
+    // A catch-up this check opened (its pages began) is tried again after a
+    // wait, never left open with nothing out: CATCHING UP 0 / 0 with every move
+    // held until the tab was left and shown again (the owner, 2026-12-06).
+    strandedAfter(pubkey, () => { void check(pubkey) })
   } finally {
     if (checking === pubkey) checking = null
     // A check that was not taken in (an identity switch) leaves no CHECKING behind.
@@ -274,7 +281,9 @@ export function catchUp(reason: CatchUpReason = 'focus'): void {
       const sync = useCyberspace.getState().chainSync
       if (failures === 0 && sync?.pubkey === pubkey && sync.status === 'unreachable') setSync(pubkey, 'done')
     })
-    .catch(() => {
+    .catch((err) => {
+      // A hole is an answer; anything else that escapes is named for the next diag.
+      if (!(err instanceof ChainGapError)) noteThrow('catchUp', err)
       // Unreachable, or a hole: the head check before any signature asks
       // again, and a stretch being caught up is tried again after a wait.
       // One that brought moves before it ended on a hole made progress, and
@@ -352,6 +361,8 @@ interface Backlog {
   /** Events this attempt brought so far. */
   added: number
   retry: ReturnType<typeof setTimeout> | null
+  /** Since when nothing has been out for it and nothing scheduled (watchBacklog), or null. */
+  quietSince: number | null
   /** The other device's newest move, shown already. */
   headId: string | null
 }
@@ -376,10 +387,10 @@ function openBacklog(pubkey: string): Backlog | null {
   if (cur) return cur
   dropBacklog()
   const since = newestOnRelays(s.events, s.published)
-  const b: Backlog = { pubkey, genesisId: s.genesisId, since, total: null, counting: false, countedAt: -Infinity, countRetry: null, samples: [], etaTick: null, idle: 0, added: 0, retry: null, headId: null }
+  const b: Backlog = { pubkey, genesisId: s.genesisId, since, total: null, counting: false, countedAt: -Infinity, countRetry: null, samples: [], etaTick: null, idle: 0, added: 0, retry: null, headId: null, quietSince: null }
   backlog = b
   showBacklog(b)
-  b.etaTick = setInterval(() => showBacklog(b), ETA_TICK_MS)
+  b.etaTick = setInterval(() => { showBacklog(b); watchBacklog(b) }, ETA_TICK_MS)
   return b
 }
 
@@ -464,6 +475,71 @@ function showBacklog(b: Backlog): void {
   useCyberspace.getState().setChainCatchUp({ pubkey: b.pubkey, got, total, stuck: b.idle >= STUCK_AFTER, headId: b.headId, eta })
 }
 
+/**
+ * How long a catch-up may stay open with no attempt out and none scheduled before one is started (watchBacklog).
+ * Looked at on its ETA_TICK_MS tick, so an attempt starts 10 to 15 s after it went quiet.
+ */
+export const STRANDED_MS = 10_000
+
+/**
+ * The watchdog, every ETA_TICK_MS while a catch-up is open: open with no
+ * check or catch-up out, no retry waiting, not given up (STUCK_AFTER), and the
+ * device online (offline, the network coming back asks again: onResume), for
+ * STRANDED_MS (10 to 15 s, on the tick), an attempt is started; open for a chain no longer in hand, it
+ * is closed. Whatever path left it so (a throw, a race), the chip never sits
+ * on CATCHING UP holding every move until the tab is shown again.
+ */
+function watchBacklog(b: Backlog): void {
+  if (backlog !== b) return
+  if (!backlogFor(b.pubkey)) { closeBacklog(b.pubkey); return }
+  const out = checking === b.pubkey || catching || b.retry !== null || b.idle >= STUCK_AFTER || !online()
+  if (out) { b.quietSince = null; return }
+  const now = Date.now()
+  b.quietSince ??= now
+  if (now - b.quietSince < STRANDED_MS) return
+  b.quietSince = null
+  console.warn('[selfSync] catch-up open with nothing out: starting an attempt')
+  if (countingLanes()) laneRecord('selfsync:stranded', 0)
+  catchUp('retry')
+}
+
+/**
+ * A check or a catch-up ended on a throw: a catch-up left open for the chain in
+ * hand is tried again after its backoff (cutShort), unless a retry already
+ * waits; one for a chain no longer in hand is closed.
+ */
+function strandedAfter(pubkey: string, retry: () => void): void {
+  if (!backlog || backlog.pubkey !== pubkey) return
+  const b = backlogFor(pubkey)
+  if (!b) { closeBacklog(pubkey); return }
+  if (!b.retry) cutShort(pubkey, retry)
+}
+
+/**
+ * What threw where the self-check or a catch-up caught it, for the next
+ * diagnostics capture (?diag=1, lib/walkLaneStats.ts `selfsync:threw:...`) and
+ * the console: the error's name and message and the first line of its stack,
+ * cut short. Never an event's content: a SyntaxError (JSON.parse quotes what it
+ * could not read) and anything thrown that is not an Error give their name alone.
+ */
+function noteThrow(where: string, err: unknown): void {
+  const e = err instanceof Error ? err : null
+  const message = (e ? (e instanceof SyntaxError ? e.name : `${e.name}: ${e.message}`) : typeof err).replace(/\s+/g, ' ').slice(0, 120)
+  const at = (e?.stack ?? '').split('\n').map((l) => l.trim()).find((l) => l.startsWith('at ') || l.includes('@'))?.slice(0, 120) ?? ''
+  console.warn(`[selfSync] ${where} threw: ${message}${at ? ` (${at})` : ''}`)
+  if (countingLanes()) laneRecord(`selfsync:threw:${where}:${message}${at ? ` | ${at}` : ''}`, 0)
+}
+
+/** For tests: the retry a catch-up waits on is lost, as a path that forgot to set one leaves it (watchBacklog). */
+export function strandCatchUpForTests(): void {
+  if (backlog?.retry) { clearTimeout(backlog.retry); backlog.retry = null }
+}
+
+/** For tests: run the watchdog of the catch-up open now. */
+export function watchCatchUpForTests(): void {
+  if (backlog) watchBacklog(backlog)
+}
+
 /** Forget the catch-up without a word to the store (an identity switch resets it there). */
 function dropBacklog(): void {
   if (backlog?.retry) clearTimeout(backlog.retry)
@@ -478,8 +554,9 @@ function closeBacklog(pubkey: string): void {
   if (!b || b.pubkey !== pubkey) return
   dropBacklog()
   const s = useCyberspace.getState()
-  settleBacklog(pubkey, idsOf(s.events), s.genesisId)
+  // The chip and the hold on moves first: nothing after can leave them up.
   if (s.chainCatchUp?.pubkey === pubkey) s.setChainCatchUp(null)
+  settleBacklog(pubkey, idsOf(s.events), s.genesisId)
 }
 
 /** How many of a stretch's newest moves stay whole (store/useCyberspace.ts FULL_TAIL). */
@@ -597,8 +674,17 @@ function takeLive(pubkey: string, got: Array<{ ev: NostrEvent; url: string }>): 
  * Nothing is handed over when the canonical relay did not answer (a timeout,
  * a refusal, a hole: unknown, never missing), or when its newest spawn is
  * newer than this chain's (this chain is the old one then).
+ *
+ * Read a slice at a time, a frame drawn between (lib/hopStage.ts frameBudget),
+ * from the chain as it was when the answer came, and handed over only if that
+ * chain is still the one in hand. Whether each older action is compact is a
+ * hash of it the first time it is asked on a page, and the first check after a
+ * load asked it of the whole chain in one task, inside the relay frame that
+ * ended the check: about 300 ms of a 680 ms task on a server, for a 20,000-move
+ * chain, and the 2.5 s relay handler on the owner's phone (perf findings of
+ * 2026-12-06, `relay:EOSE:k3333-a1-#e1-s-u`). The same actions are handed over.
  */
-function requeueMissingOnCanonical(pubkey: string, answers: RelayAnswer[]): void {
+async function requeueMissingOnCanonical(pubkey: string, answers: RelayAnswer[]): Promise<void> {
   const canonical = normalizeURL(DEFAULT_RELAY)
   const answer = answers.find((a) => normalizeURL(a.url) === canonical && a.outcome === 'answered')
   if (!answer) return
@@ -612,11 +698,23 @@ function requeueMissingOnCanonical(pubkey: string, answers: RelayAnswer[]): void
   // hand, and never a compact one (lib/slimEvent.ts), which cannot be sent and
   // is only made of what the canonical relay holds (review of #1033, M1).
   const whole = new Map<string, NostrEvent>()
-  for (const a of answers) for (const e of a.events) if (!isSlim(e)) whole.set(e.id, e)
-  const missing = s.events
-    .filter((e) => s.published[e.id] === 'ok' && !held.has(e.id))
-    .map((e) => whole.get(e.id) ?? e)
-    .filter((e) => !isSlim(e))
+  const pause = frameBudget(8, () => yieldTask('requeue'))
+  for (const a of answers) {
+    for (const e of a.events) if (!isSlim(e)) whole.set(e.id, e)
+    await pause()
+  }
+  const { events, published, genesisId } = s
+  const missing: NostrEvent[] = []
+  for (let i = 0; i < events.length; i++) {
+    if ((i & 127) === 0) await pause()
+    const e = events[i]
+    if (published[e.id] !== 'ok' || held.has(e.id)) continue
+    const send = whole.get(e.id) ?? e
+    if (!isSlim(send)) missing.push(send)
+  }
+  // Another identity, or another chain (a respawn, a chain taken over) since: this one's suspects are not its.
+  const now = useCyberspace.getState()
+  if (now.identity.pubkey !== pubkey || now.genesisId !== genesisId) return
   if (missing.length > 0) requeueForCanonical(missing)
 }
 

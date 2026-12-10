@@ -8,6 +8,15 @@
  * Taking is the player's choice, three ways: walk into a toy, tap it and
  * TAKE, or TAKE ALL. Closing the picker or a card leaves the toys
  * orbiting; ITEMS › BLUEPRINTS › BUILT still has TAKE for any left behind.
+ *
+ * TAKE ALL has a key, K, printed on it with a mouse (owner, 2026-12-01:
+ * "take all needs a button because the mouse is captured on desktop"): a
+ * captured mouse mines at the cross, so the strip could not be clicked
+ * without Esc first. K is free in WALK and TERRAIN (E places, F smashes, R
+ * records, G surveys, Enter answers the Crew chip). It answers only while
+ * the strip would show: prizes here, no blueprint being recorded (RECORD
+ * holds the slot), no SMASH or SURVEY hold (the strip hides under its
+ * ring), no modal, bag or covering menu over the scene.
  */
 
 import { ITEM_ORANGE, isItemPrize } from '../lib/blueprint/itemMark'
@@ -19,7 +28,7 @@ import { fromPayload } from 'sno-core/shards'
 import { useBlueprints } from '../store/useBlueprints'
 import { prizeName, usePrizePick } from '../store/usePrizePick'
 import { useCyberspace } from '../store/useCyberspace'
-import { terrainSession, headNow, offsetOf } from '../store/useTerrain'
+import { terrainSession, headNow, offsetOf, useTerrain } from '../store/useTerrain'
 import { takeToy } from '../lib/blueprint/smashRun'
 import { RING_MAX } from '../lib/blueprint/smash'
 import { keepOwnTable } from '../lib/carried'
@@ -27,6 +36,12 @@ import { authorColour } from '../lib/authorColour'
 import { useProfile } from '../hooks/useProfile'
 import { shortNpub } from '../lib/nameLabel'
 import { ModalClose } from '../hud/ui/ModalClose'
+import { Key } from './TerrainKey'
+import { modalUp } from '../hooks/useEscape'
+import { walkMenuCovering } from '../store/walkInput'
+import { useBlueprintTool } from '../store/useBlueprintTool'
+import { useSmashHold } from './smashHold'
+import { useSurveyHold } from './surveyHold'
 import { ItemThumb } from '../hud/ItemThumb'
 import { CardSpin } from '../scene/CardSpin'
 import { Stacked, useModalStack } from '../hud/modalStack'
@@ -35,6 +50,42 @@ import type { ToyRow } from '../lib/blueprint/blueprintDb'
 /** How near (gibsons) prizes count as here, for the strip and TAKE ALL. */
 const HERE = 24
 
+/** TAKE ALL's key (KeyboardEvent.code), as printed on the button. */
+export const TAKE_ALL_CODE = 'KeyK'
+
+/** Of `toys`, those on `plane` within HERE gibsons of your head, in TERRAIN's field; none outside TERRAIN. */
+export function prizesNear(toys: ToyRow[], plane: number): ToyRow[] {
+  const s = terrainSession
+  if (!s) return []
+  const head = offsetOf(s, headNow())
+  return toys.filter((t) => {
+    if (t.at.plane !== plane) return false
+    const o = offsetOf(s, { x: BigInt(t.at.x), y: BigInt(t.at.y), z: BigInt(t.at.z) })
+    return Math.max(Math.abs(o[0] - head[0]), Math.abs(o[1] - head[1]), Math.abs(o[2] - head[2])) <= HERE
+  })
+}
+
+/** The prizes waiting near you now, as the strip counts them. */
+export function prizesHereNow(): ToyRow[] {
+  return prizesNear(useBlueprints.getState().toys, useCyberspace.getState().plane)
+}
+
+/**
+ * K: TAKE ALL, as the strip's button, while the strip would show (no
+ * blueprint being recorded, no SMASH or SURVEY hold, which hides the strip,
+ * prizes here) and nothing covers the scene (a modal, the bag, a phone's
+ * menu). True when it took them.
+ */
+export function takeAllByKey(): boolean {
+  if (useBlueprintTool.getState().capturing || useTerrain.getState().sheet || walkMenuCovering() || modalUp()) return false
+  if (useSmashHold.getState().since !== null || useSurveyHold.getState().since !== null) return false
+  if (typeof document !== 'undefined' && document.querySelector?.('[aria-modal="true"]')) return false
+  const here = prizesHereNow()
+  if (here.length === 0) return false
+  takeAllWithFlight(here)
+  return true
+}
+
 /** The prizes waiting near you, looked at a few times a second. */
 export function usePrizesHere(): ToyRow[] {
   const toys = useBlueprints((s) => s.toys)
@@ -42,14 +93,7 @@ export function usePrizesHere(): ToyRow[] {
   const [here, setHere] = useState<ToyRow[]>([])
   useEffect(() => {
     const look = (): void => {
-      const s = terrainSession
-      if (!s) { setHere([]); return }
-      const head = offsetOf(s, headNow())
-      const list = toys.filter((t) => {
-        if (t.at.plane !== plane) return false
-        const o = offsetOf(s, { x: BigInt(t.at.x), y: BigInt(t.at.y), z: BigInt(t.at.z) })
-        return Math.max(Math.abs(o[0] - head[0]), Math.abs(o[1] - head[1]), Math.abs(o[2] - head[2])) <= HERE
-      })
+      const list = prizesNear(toys, plane)
       setHere((was) => (was.length === list.length && was.every((t, i) => t === list[i]) ? was : list))
     }
     look()
@@ -89,7 +133,7 @@ export function PrizeStrip({ here }: { here: ToyRow[] }): JSX.Element | null {
       <Sparkles size={14} strokeWidth={2} aria-hidden />
       <span className="prize-strip__count">{here.length === 1 ? '1 prize' : `${here.length} prizes`}</span>
       {more > 0 && <button className="prize-strip__btn" onClick={() => usePrizePick.getState().setPicker(true)}>+{more} MORE</button>}
-      <button className="prize-strip__btn prize-strip__btn--go" onClick={() => { takeAllWithFlight(here) }}><PackageCheck size={13} strokeWidth={2.25} aria-hidden />TAKE ALL</button>
+      <button className="prize-strip__btn prize-strip__btn--go" onClick={() => { takeAllWithFlight(here) }} aria-keyshortcuts="K" title="Take every prize here (K)"><PackageCheck size={13} strokeWidth={2.25} aria-hidden />TAKE ALL<Key desktop>K</Key></button>
     </span>
   )
 }

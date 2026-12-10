@@ -66,6 +66,7 @@ export function regionKeyWorker(): RegionKeyWorker {
           const msg = e.data
           if (msg.id !== id) return
           if (msg.type === 'key') found.push(msg.key)
+          // A `skip` (a height this browser cannot compute) is left out on purpose: asked again, it fails the same way.
           if (msg.type === 'error') { end(); reject(new Error(msg.message)) }
           if (msg.type === 'done') { end(); resolve(found) }
         }
@@ -186,6 +187,8 @@ export function regionKeyOffThread(at: Position, height: number, maxComputeHeigh
   const timeout = queueEnds - now
   return new Promise((resolve, reject) => {
     let found: KeyAtHeight | null = null
+    // Why the worker could not make this height (its `skip`), said when it is done.
+    let skipped: string | null = null
     const end = (): void => {
       clearTimeout(timer)
       w.removeEventListener('message', onMessage)
@@ -196,11 +199,12 @@ export function regionKeyOffThread(at: Position, height: number, maxComputeHeigh
       const msg = e.data
       if (msg.id !== id) return
       if (msg.type === 'key' && msg.key.height === height) found = { key: hexToBytes(msg.key.keyHex), lookupId: msg.key.lookupId }
+      if (msg.type === 'skip' && msg.height === height) skipped = msg.message
       if (msg.type === 'error') { end(); reject(new Error(msg.message)) }
       if (msg.type === 'done') {
         end()
         if (found) resolve(found)
-        else reject(new Error(`The region worker gave no key at height ${height}.`))
+        else reject(new Error(skipped ?? `The region worker gave no key at height ${height}.`))
       }
     }
     // The clock this call is judged by: from when it was asked, or from the

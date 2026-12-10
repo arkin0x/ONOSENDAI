@@ -15,7 +15,8 @@
  */
 
 import { create } from 'zustand'
-import { countMost, queryEach } from '../lib/relay'
+import { CYBERSPACE_RELAY, countMost, queryEach } from '../lib/relay'
+import { normalizeURL } from 'nostr-tools/utils'
 import { AD_IN_MS, adById, adEveryMs, adLength, nextAd } from '../lib/tv/hosakaAd'
 import { EXPLAINER_AD_GAP_MS } from '../lib/tv/explainer'
 import { explainerBusy, explainerDue, explainerEndedAt, explainerTick, startExplainers, stopExplainers } from './useTvExplainer'
@@ -31,7 +32,7 @@ import { isBroadcast, reloadBroadcast } from '../lib/tv/broadcast'
 import { Dwell, dwellLimits, onAir } from '../lib/tv/dwell'
 import { Director, feedInOrder, pruneStays, shotOpensAt, JUMP_LINE_S, JUMP_S, JUMP_WARP_S, MAX_SHOT_S, isJump, shotFraming, type Beat, type Framing, type Shot, type TapeItem } from '../lib/tv/director'
 import type { HintBox } from '../lib/hint'
-import { TapeReader, V2_EPOCH, randomStart, type Ask, TapeUnanswered } from '../lib/tv/tape'
+import { TapeReader, V2_EPOCH, newestStart, parseStartFloor, randomStart, type Ask, TapeUnanswered } from '../lib/tv/tape'
 import { makeLayerNear } from '../lib/tv/terrainShot'
 import { loadCensus, type Census } from '../lib/tv/stats'
 import { SITE_TICKER_BUDGET, SITE_TICKER_CHAINS_KEPT, TICKER_BUDGET, TICKER_CHAINS_KEPT, answeredAt, askedAt, countChainAt, countDue, type ChainCounts } from '../lib/tv/tickerChain'
@@ -42,6 +43,8 @@ import { getStopByHeight } from './useHyperspace'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
 import { spectate, stopSpectating } from '../lib/spectator'
 import { useBuilder } from './useBuilder'
+import { useWalk } from './useWalk'
+import { moveInFlight, walkIdle } from './walkIdle'
 import { findHidden, useShards } from './useShards'
 import { useDemo } from './useDemo'
 import { useCoordRoute } from './useCoordRoute'
@@ -64,7 +67,7 @@ import { withoutMuted } from '../lib/muteList'
 import { setTvOn } from './tvOn'
 import { TERRAIN_SCALE_EXP, isTerrainShot, terrainFraming, type TerrainCamera } from '../lib/tv/terrainShot'
 import { terrainCameraFor } from '../lib/tv/terrainCamera'
-import { newTapeTvTerrain, setTvGhostRule, tvTerrainShotBegins, startTvTerrain, stopTvTerrain, terrainOn, tvTerrainOn, tvTerrainTick } from './useTvTerrain'
+import { newTapeTvTerrain, setTvGhostRule, tvTerrainShotBegins, tvTerrainPrepare, tvTerrainShotReady, startTvTerrain, stopTvTerrain, terrainOn, tvTerrainOn, tvTerrainTick } from './useTvTerrain'
 
 /** Where an avatar stands on the tape, and since when. */
 export interface TvAvatar {
@@ -323,6 +326,16 @@ let tickerList: ReadonlySet<string> | null = null
 let tickerListUsed: ReadonlySet<string> | null = null
 /** The ticker's asks, one after another. */
 let tickerQueue: Promise<void> = Promise.resolve()
+/** The ticker's census is owed, and waits for the scan to have nothing under way (censusWhenIdle). */
+let censusWanted = false
+
+/** Read the census owed once the scan of the shots on screen and queued has landed: their bags first, the census's megabytes after. */
+function censusWhenIdle(): void {
+  if (!censusWanted || tvScanBusy()) return
+  censusWanted = false
+  if (!useTv.getState().census) freshCensus(0).catch(() => {})
+}
+
 /** The census being read, if one is: a tape's first shot and a count share it. */
 let censusLoad: Promise<Census> | null = null
 /** The tape whose first shot asked for the census and the next start, so each tape asks once. */
@@ -350,6 +363,7 @@ export function resetStatsReadsForTest(): void {
   lastMeter = null
   snapshot = null
   censusLoad = null
+  censusWanted = false
   profilesAskedAt = -Infinity
   profilesAgainAt = -Infinity
 }
@@ -534,27 +548,75 @@ function newScanner(): TvScanner {
  * The bags under these lookup ids, as RESCAN asks: with a limit, and an
  * answer that may be a relay's silent cap (strfry's 500) asked again in
  * halves and paged back (lib/secrets/rescan askAll), so no bag is dropped.
- * When no relay answered at all it throws, so the scan asks again later
- * rather than taking silence for an empty region.
+ * When the canonical relay did not answer every question it was asked, it
+ * throws, so the scan asks again shortly (lib/tv/scan.ts) rather than taking
+ * silence for an empty region. The canonical relay holds what everyone
+ * places; another relay's quick empty answer used to stand for it while it
+ * was still busy sending the census (8 s and out), and the region was never
+ * asked about again: the shards of a whole stretch of a shot never came
+ * (owner, 2026-12-01).
  */
 async function askBags(ids: string[]): Promise<NostrEvent[]> {
-  let answered = false
+  let whole = true
   const ask: RescanAsk = async (some, opts) => {
-    const answers = await askRelays(some, opts)
-    if (answers.some((a) => a.outcome === 'answered')) answered = true
+    // A throw is no answer either (askAll counts it as every relay unreachable).
+    let answers: Awaited<ReturnType<RescanAsk>>
+    try { answers = await askRelays(some, opts) } catch (e) { whole = false; throw e }
+    if (!canonicalAnswered(answers)) whole = false
     return answers
   }
   const got = await askAll(ids, ask)
-  if (!answered) throw new Error('No relay answered.')
+  if (!whole) throw new Error('The canonical relay did not answer.')
   // A bag its publisher asked not to be broadcast (spec §8.13: a tutorial's
   // seed) is never opened on TV, wherever an avatar stands.
   return got.events.filter((e) => !noBroadcast(e))
+}
+
+/** Whether the canonical relay answered among these (a question it was not asked counts as answered: nothing was owed). */
+export function canonicalAnswered(answers: ReadonlyArray<{ url: string; outcome: string }>): boolean {
+  const canon = normalizeURL(CYBERSPACE_RELAY)
+  return answers.every((a) => normalizeURL(a.url) !== canon || a.outcome === 'answered')
 }
 
 /** Where a shot puts an avatar on screen: where it opens (where a ride boards), then every action's place. */
 function shotPlaces(shot: Shot): ScanPlace[] {
   const first = shot.prelude ? shot.beats[0].from : shotOpening(shot)
   return [first, ...shot.beats.map((b) => ({ position: b.action.position, plane: b.action.plane }))]
+}
+
+/** Shots whose bags have been asked about and opened (the scan's prepare landed), this tape. */
+const scanned = new Set<string>()
+/** How long a tape's first shot may wait on TUNING for its bags and its TERRAIN chunks (ms). */
+export const TUNE_HOLD_MS = 10_000
+/** When the first shot of this tape began to wait, or null. */
+let holdSince: number | null = null
+
+/**
+ * Whether a tape's first shot may begin: its bags opened (the scan) and its
+ * TERRAIN read-ahead done (store/useTvTerrain.ts tvTerrainShotReady), or
+ * TUNE_HOLD_MS gone. Later shots are read ahead while the one before plays;
+ * the first had nothing before it, so it began with its shards still out
+ * (the owner's "wandering around an empty place") and its TERRAIN flags not
+ * yet in, and so never as TERRAIN.
+ */
+function firstShotReady(shot: Shot, now: number): boolean {
+  if (holdSince === null) holdSince = now
+  if (now - holdSince >= TUNE_HOLD_MS) return true
+  // Its reads asked for now, if the read-ahead has not (ticker lines and a
+  // resting pubkey's shots ahead of it in the queue can put it past
+  // SCAN_AHEAD and TERRAIN_AHEAD).
+  if (scanner) scanAhead(scanner, shot)
+  tvTerrainPrepare(shot)
+  const bagsIn = !scanner || shot.item !== undefined || shot.beats.length === 0 || scanned.has(shot.id)
+  return bagsIn && tvTerrainShotReady(shot)
+}
+
+/** Hand a shot's places to the scanner, once a tape; `scanned` once its bags are asked about and opened. */
+function scanAhead(sc: TvScanner, shot: Shot): void {
+  if (shot.item || shot.beats.length === 0 || prepared.has(shot.id)) return
+  prepared.add(shot.id)
+  const id = shot.id
+  void sc.prepare(shotPlaces(shot)).finally(() => { if (scanner === sc) scanned.add(id) })
 }
 
 /**
@@ -567,13 +629,10 @@ function shotPlaces(shot: Shot): ScanPlace[] {
 function scanTick(s: TvState): void {
   const sc = scanner
   if (!sc || sealedSegment(s.shot)) return
-  const places: ScanPlace[] = []
-  for (const shot of [s.shot, ...queue.slice(0, SCAN_AHEAD)]) {
-    if (!shot || shot.item || shot.beats.length === 0 || prepared.has(shot.id)) continue
-    prepared.add(shot.id)
-    places.push(...shotPlaces(shot))
-  }
-  if (places.length > 0) void sc.prepare(places)
+  // One prepare a shot, the one on screen first: the worker derives in the
+  // order asked, and each shot's bags are asked for as soon as its own keys
+  // are in, not after every queued shot's.
+  for (const shot of [s.shot, ...queue.slice(0, SCAN_AHEAD)]) if (shot) scanAhead(sc, shot)
   if (s.tapeTime === null || s.jump?.phase === 'line') return
   const plane = useCyberspace.getState().anchorPlane
   if (looked && looked.scanner === sc && looked.avatars === s.avatars && looked.tapeTime === s.tapeTime && looked.version === sc.version && looked.plane === plane) return
@@ -1125,6 +1184,7 @@ function tick(id: number): void {
     s = useTv.getState()
   }
   scanTick(s)
+  censusWhenIdle()
   // TERRAIN: the blocks round the shots coming read ahead, and the chunks the TERRAIN shot on screen draws (store/useTvTerrain.ts).
   tvTerrainTick(useTv.getState(), queue)
   // A block made while TV is on takes that person off the air at once:
@@ -1153,7 +1213,7 @@ function tick(id: number): void {
       lastAd = spot.id
       // The music plays on under the spot (2026-10-20: "setto of basspistol
       // says we don't have to mute the music while my hosaka ad plays").
-      // holdMusicForAd is kept for a spot's own music, if one is ever made.
+      // holdMusicForAd is for a spot's own music (an explainer's holdMusic).
       useTv.setState({ ad: { at: now, id: spot.id }, shot: null, jump: null, played: 0, cutAt: now })
       dwell.onScreen(null, now)
       return
@@ -1164,6 +1224,8 @@ function tick(id: number): void {
     // ticker. A resting pubkey's shots are passed over (lib/tv/dwell), or,
     // with no one else queued, play on while the tape is read for someone.
     const pick = dwell.pick(queue, now)
+    // A tape's first shot waits on TUNING for what it shows (firstShotReady).
+    if ('play' in pick && s.status === 'tuning' && !firstShotReady(queue[pick.play], now)) return
     const taken = queue.splice(0, 'play' in pick ? pick.play + 1 : queue.length)
     const next = 'play' in pick ? taken.pop() : undefined
     for (const q of taken) { if (q.kind === 'arrival') arrive(q); else if (q.kind === 'reaction') react(q) }
@@ -1179,7 +1241,11 @@ function tick(id: number): void {
         censusTape = t
         pickNextStart()
         listenForAnnouncements()
-        if (!useTv.getState().census) freshCensus(0).catch(() => {})
+        // The census once the scan has nothing under way (censusWhenIdle):
+        // megabytes on the canonical relay's one socket, read while the
+        // first shot's bags were asked for, held those answers past their
+        // 8 s and the shards never came (measured 2026-12-02).
+        if (!useTv.getState().census) censusWanted = true
       }
       return
     }
@@ -1235,13 +1301,22 @@ function tick(id: number): void {
 /** Where the next tape starts, picked ahead (pickNextStart): kept on the device, so a return visit plays at once. */
 export const NEXT_START_KEY = 'onosendai:tvNextStart'
 
-/** The start picked ahead, used once: null when there is none (or no storage, or it is not a v2 second gone by), and a new random start is asked for. */
-export function takeNextStart(): number | null {
+/** The start picked ahead, used once: null when there is none (or no storage, or it is not a second gone by since the floor: V2_EPOCH, or the address's start), and a new random start is asked for. */
+export function takeNextStart(floor: number = startFloor()): number | null {
   try {
     const t = Number(localStorage.getItem(NEXT_START_KEY))
     localStorage.removeItem(NEXT_START_KEY)
-    return Number.isInteger(t) && t >= V2_EPOCH && t <= Date.now() / 1000 ? t : null
+    return Number.isInteger(t) && t >= floor && t <= Date.now() / 1000 ? t : null
   } catch { return null }
+}
+
+/**
+ * The earliest a tape may start: the address's /tv?start=YYYYMMDDHH (UTC) when
+ * it gives one (lib/tv/tape.ts parseStartFloor), else V2_EPOCH. Read each
+ * time, so every tape on the page keeps to it, not just the first.
+ */
+export function startFloor(search: string = typeof location === 'undefined' ? '' : location.search): number {
+  return parseStartFloor(search) ?? V2_EPOCH
 }
 
 /**
@@ -1250,7 +1325,7 @@ export function takeNextStart(): number | null {
  * relay answers leaves none, and the next tape asks as before.
  */
 function pickNextStart(): void {
-  randomStart(V2_EPOCH, askTapeWithin).then((t) => {
+  randomStart(startFloor(), askTapeWithin).then((t) => {
     try { if (t !== null) localStorage.setItem(NEXT_START_KEY, String(t)) } catch { /* no storage: asked for when needed */ }
   }, () => {})
 }
@@ -1275,12 +1350,14 @@ async function tune(id: number): Promise<void> {
   looked = null
   dwell.onScreen(null, performance.now())
   prepared.clear()
+  scanned.clear()
+  holdSince = null
   newTapeTvTerrain()
   useTv.setState({ status: 'tuning', shot: null, played: 0, tapeTime: null, avatars: {}, arrivals: [], reactions: [], boxes: [], jump: null, terrain: null, ad: null, stats: null, skipped: 0, cutAt: performance.now(), found: {}, finds: [] })
   let from = takeNextStart()
   for (let attempt = 0; from === null; attempt++) {
     try {
-      from = await randomStart(V2_EPOCH, askTapeWithin)
+      from = await randomStart(startFloor(), askTapeWithin)
       if (from === null) break
     } catch {
       // No relay answered: try again, and say so after a few.
@@ -1291,6 +1368,11 @@ async function tune(id: number): Promise<void> {
     }
   }
   if (!live(id, t)) return
+  // A floor (/tv?start=) can leave a stretch too quiet to pick from: play the newest move rather than say NO SIGNAL.
+  if (from === null && startFloor() > V2_EPOCH) {
+    try { from = await newestStart(askTapeWithin) } catch { /* no relay answered: NO SIGNAL, as before */ }
+    if (!live(id, t)) return
+  }
   if (from === null) { useTv.setState({ status: 'no-signal' }); return }
   useTv.setState({ status: 'tuning' })
   // From a shot's length before the event, so the trip it belongs to is
@@ -1318,14 +1400,61 @@ interface Before {
 type CyberspaceSnapshot = ReturnType<typeof useCyberspace.getState>
 let before: Before | null = null
 
-/** Why TV will not start now, or null when it can: each of these owns the camera or the screen. */
+/**
+ * What TV asks of MAIN and the pad, told by store/mainOrView.ts (the MAIN or VIEW watcher, which App loads): this
+ * module loads with the app's lightest ones (the newcomer view, the tutorial and the HUD import it), so it never loads
+ * TERRAIN, portals or HOP HERE, with their watchers, itself.
+ */
+export interface TvMainHooks {
+  /** MAIN past the tour (owner, 2026-12-03: only MAIN and VIEW): TERRAIN on, walking under it, not a tour step's TERRAIN. */
+  inMain: () => boolean
+  /** End MAIN quietly (TERRAIN off, the walk ended at your head, the zoom MAIN took given back). True when it ended. */
+  leaveMain: () => boolean
+  /** A portal is taking you. */
+  portalEntering: () => boolean
+  /** Let a held HOP HERE go, nothing sent. */
+  releaseHopHold: () => void
+}
+
+/** Until the watcher says, nothing is MAIN: walking blocks TV as WALK always did. */
+let hooks: TvMainHooks = { inMain: () => false, leaveMain: () => false, portalEntering: () => false, releaseHopHold: () => {} }
+
+/** store/mainOrView.ts's word on MAIN, portals and HOP HERE. */
+export function setTvMainHooks(h: TvMainHooks): void {
+  hooks = h
+}
+
+/**
+ * Why TV will not start now, or null when it can, in the words the menu's TV button shows (hud/TvScreen.tsx). Each
+ * of these owns the camera or the screen, or has something on its way that TV's start would drop:
+ *
+ * | What | Why |
+ * |---|---|
+ * | a ride on a moving object | its one hop is made when contact ends; leaving the walk cancels it |
+ * | MAIN with steps still landing (a closed segment, the open one, a fall) | MAIN ends as TV starts, and leaving the walk drops them |
+ * | WALK, or TERRAIN on a tour step | the teaching list's WALK, unchanged |
+ * | a hop being proved, a route running or paused, a HOSAKA job | TV would cover it, and its landing moves you under TV |
+ * | hyperspace | the ride owns the camera |
+ * | a placing session, or BUILD on the teaching list | the deploy cards own the screen |
+ * | a deploy lined up or being sent | PLACE or CANCEL settles it first |
+ * | a portal taking you | its hop and the walk it comes back to are its own |
+ * | the /demo tour | the tour ends first (hud/DemoCoach.tsx watchTvFromTour) |
+ */
 export function tvBlocked(): string | null {
   const cs = useCyberspace.getState()
-  if (cs.walking) return 'WALK'
-  if (cs.transit !== null) return 'hyperspace'
-  if (useBuilder.getState().active) return 'BUILD'
-  if (useShards.getState().pending) return 'deploying'
-  if (useDemo.getState().active) return 'the tour'
+  if (useWalk.getState().riding) return 'Not while riding'
+  if (cs.walking) {
+    if (!hooks.inMain()) return 'Not during WALK'
+    if (!walkIdle()) return 'Not while your last steps are landing'
+  }
+  if (moveInFlight(cs)) return 'Not while a hop is being proved'
+  if (cs.transit !== null) return 'Not during hyperspace'
+  const b = useBuilder.getState()
+  if (b.active) return b.quiet ? 'Not while placing' : 'Not during BUILD'
+  const sh = useShards.getState()
+  if (sh.pending || sh.deployStatus === 'working') return 'Not while deploying'
+  if (hooks.portalEntering()) return 'Not while a portal takes you'
+  if (useDemo.getState().active) return 'Not during the tour'
   return null
 }
 
@@ -1356,6 +1485,11 @@ export const useTv = create<TvState>((set, get) => ({
   start: () => {
     if (get().on) return true
     if (tvBlocked() !== null) return false
+    // A HOP HERE held: TV hears no keys, so the Enter let go would never reach it and a full bar would hop under TV.
+    hooks.releaseHopHold()
+    // From MAIN: MAIN ends quietly, as the VIEW key leaves it, so TV starts from your head and puts that back. TV off,
+    // the watcher opens MAIN again.
+    if (hooks.inMain() && !hooks.leaveMain()) return false
     const cs = useCyberspace.getState()
     before = {
       focus: cs.focus, anchor: { ...cs.anchor }, anchorPlane: cs.anchorPlane, cursor: { ...cs.cursor }, pin: cs.pin,
@@ -1408,12 +1542,16 @@ export const useTv = create<TvState>((set, get) => ({
     reader = null
     director = null
     queue = []
+    scanner?.stop()
+    censusWanted = false
     keyWorker?.close()
     keyWorker = null
     scanner = null
     stopTvTerrain()
     looked = null
     prepared.clear()
+    scanned.clear()
+    holdSince = null
     keptBags.clear()
     stopAnnouncements()
     stopExplainers()

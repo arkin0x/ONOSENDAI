@@ -114,7 +114,7 @@ describe('the wheel with air placing switched off (owner, 2026-11-27)', () => {
 describe('the chosen slot', () => {
   it('is clearly green: mint over its ground at about a third, a brighter mint edge, its number in mint', () => {
     const css = readFileSync(resolve(__dirname, '../../styles.css'), 'utf8')
-    expect(css).toContain('.terrain-slot.is-on::before { background: linear-gradient(rgba(124, 255, 196, 0.36), rgba(124, 255, 196, 0.36)), var(--terrain-fill); }')
+    expect(css).toContain('.terrain-slot.is-on { background: linear-gradient(rgba(124, 255, 196, 0.36), rgba(124, 255, 196, 0.36)), linear-gradient(var(--terrain-face), var(--terrain-face)), linear-gradient(var(--terrain-line), var(--terrain-line)); }')
     expect(css).toContain('.terrain-slot.is-on { --terrain-line: #b8ffe1; }')
     expect(css).toContain('.terrain-slot.is-on .terrain-slot__num { color: var(--terrain); opacity: 1; font-weight: 700; }')
   })

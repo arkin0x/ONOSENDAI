@@ -263,9 +263,10 @@ export function explainerMusicDuck(): number {
  * the page may set the volume, elsewhere (iOS) a plain pause and play.
  * The HOSAKA commercial no longer calls it: the music plays on under the
  * spot (2026-10-20: "setto of basspistol says we don't have to mute the
- * music while my hosaka ad plays"). Kept for a spot's own music, if one is
- * ever made ("maybe later I'll have my own music to add to the hosaka ad"),
- * which would start and stop here, on the same two calls.
+ * music while my hosaka ad plays"). An explainer with its own music
+ * (Explainer.holdMusic: the Compiler commercial, 2026-11-27) starts and stops
+ * here. One on/off switch, not a count: one holder at a time, so a second
+ * caller would need this to become a set of holders first.
  */
 export function holdMusicForAd(on: boolean): void {
   if (on === held) return

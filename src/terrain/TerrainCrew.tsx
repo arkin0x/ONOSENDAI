@@ -22,6 +22,7 @@ import { Users, UserPlus } from 'lucide-react'
 import { addCrew, hintOnce, useAim, useShare } from '../store/terrainShare'
 import { useCyberspace } from '../store/useCyberspace'
 import { usePresence } from '../store/usePresence'
+import { hideChoiceFor, outOfView, useHideChoice } from '../store/avatarHide'
 import { useTerrain } from '../store/useTerrain'
 import { useProfile } from '../hooks/useProfile'
 import { useProfiles } from '../store/useProfiles'
@@ -63,16 +64,18 @@ export function resetCrewOffers(): void {
   asking = null
 }
 
-/** The nearest player within CREW_NEAR gibsons, not you, not in your Crew, not asked this visit; null when none. */
+/** The nearest player within CREW_NEAR gibsons, not you, not in your Crew, not asked this visit, not out of view (hidden in the sector chip and not a target: store/avatarHide.ts outOfView); null when none. */
 export function nearbyToAsk(): string | null {
   const cs = useCyberspace.getState()
   const at = cs.walking ? cs.cursor : cs.position
   const crew = useShare.getState().crew
+  const hide = hideChoiceFor(cs.identity.pubkey)
+  const shown = { targets: cs.targets, focus: cs.focusPubkey() }
   const far = BigInt(CREW_NEAR)
   const abs = (v: bigint): bigint => (v < 0n ? -v : v)
   let best: { pk: string; d: bigint } | null = null
   for (const p of usePresence.getState().others()) {
-    if (p.pubkey === cs.identity.pubkey || p.plane !== cs.plane || crew.includes(p.pubkey) || offered.has(p.pubkey)) continue
+    if (p.pubkey === cs.identity.pubkey || p.plane !== cs.plane || crew.includes(p.pubkey) || offered.has(p.pubkey) || outOfView(hide, p.pubkey, shown)) continue
     const d = [p.position.x - at.x, p.position.y - at.y, p.position.z - at.z].map(abs).reduce((a, b) => (a > b ? a : b))
     if (d <= far && (!best || d < best.d)) best = { pk: p.pubkey, d }
   }
@@ -123,6 +126,12 @@ function CrewChip(): JSX.Element | null {
     const t = window.setInterval(() => { if (!who) setWho(nearbyToAsk()) }, 1000)
     return () => clearInterval(t)
   }, [who])
+  // Hidden in the sector chip while asked (and not a target): the question goes with them, unanswered, so showing
+  // them again can ask once more.
+  const hide = useHideChoice()
+  const targets = useCyberspace((s) => s.targets)
+  const focus = useCyberspace((s) => s.focusPubkey())
+  useEffect(() => { if (who && outOfView(hide, who, { targets, focus })) setWho(null) }, [who, hide, targets, focus])
   const done = (): void => { if (who) offered.add(who); setWho(null) }
   useEffect(() => { asking = who; return () => { if (asking === who) asking = null } }, [who])
   useEffect(() => (who ? crewChipKeys(window, () => { void addCrew(who); offered.add(who); setWho(null) }, () => { offered.add(who); setWho(null) }) : undefined), [who])
@@ -130,7 +139,7 @@ function CrewChip(): JSX.Element | null {
   const keys = finePointer()
   return (
     <div className="terrain-crew-chip" role="group" aria-label={`Build with ${name}?`}
-      style={{ position: 'absolute', left: '50%', top: 'calc(50% - 96px)', transform: 'translateX(-50%)', display: 'flex', alignItems: 'center', gap: 8, padding: '6px 6px 6px 12px', background: 'rgba(0,0,0,0.55)', color: '#fff', textShadow: '0 1px 2px #000', fontSize: 13, pointerEvents: 'auto', clipPath: 'polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px)' }}>
+      style={{ position: 'absolute', left: '50%', top: 'calc(50% - 96px)', transform: 'translateX(-50%)', display: 'flex', alignItems: 'center', gap: 8, padding: '6px 6px 6px 12px', background: 'rgba(0,0,0,0.55)', color: '#fff', textShadow: '0 1px 2px #000', fontSize: 13, pointerEvents: 'auto' }}>
       <UserPlus size={14} strokeWidth={2.25} aria-hidden />
       <span>Build with {name}?</span>
       <button type="button" className="terrain-key" style={{ cursor: 'pointer', background: 'transparent' }} onClick={() => { void addCrew(who); done() }} aria-keyshortcuts="Enter">ADD{keys ? ' (ENTER)' : ''}</button>
@@ -159,7 +168,7 @@ function useAmberHint(): void {
     void hintOnce(author).then((show) => {
       if (!show) return
       const n = crewName(author)
-      useTerrain.getState().say(`${n}'s build. Your changes show for you. Ask ${n} to add you to their crew.`)
+      useTerrain.getState().say(`${n}'s build. Only you see your changes until ${n} adds you to their crew.`)
     })
   }), [])
 }

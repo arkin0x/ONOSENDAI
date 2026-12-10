@@ -60,11 +60,10 @@ import {
   blockedRows, hasPlaceholders, offlinePicture, refTargets, resolveRefs, withoutPlaceholderHints,
   type Companion, type Dup, type DupMode, type PlannedRow, type SkippedFile, type ZipPlan,
 } from '../lib/shardZip'
-import { folderApi, placeInFolders } from '../lib/importFolders'
+import { folderApi, placeInFolders, refileLoose } from '../lib/importFolders'
 import { importBytes, tooLarge } from '../lib/meshImport'
 import { shardRefusal } from '../lib/hidden'
 import { publishState, shardFingerprint } from '../lib/published'
-import { markKitPieces } from '../lib/blueprint/prizeGuard'
 import { importPrint, lastImportOf, updateVerdict } from '../lib/importKeep'
 import { queryEach } from '../lib/relay'
 import { isRateLimited } from '../lib/rateLimit'
@@ -620,7 +619,16 @@ export const useShardImport = create<ShardImportState>((set, get) => {
     const endBulk = bulkWrites({ relaxed: !publish })
     let sliceFrom = performance.now()
     try {
-      const folders = folderApi()
+      // The filing waits for the folders to be read: filed against a tree not
+      // read yet, a shard could land beside folders it cannot see. Not read
+      // at all, nothing is filed this run (a later import files what is still
+      // at the top).
+      let folders = folderApi()
+      if (folders?.ready) {
+        const ok = await Promise.race([folders.ready().catch(() => false), stopped.then(() => false)])
+        if (g !== generation) return
+        if (!ok) folders = null
+      }
       const made = new Map<string, string | null>()
       let silent = 0
       let inBatch = 0
@@ -670,7 +678,11 @@ export const useShardImport = create<ShardImportState>((set, get) => {
           let keptWhy: ImportRow['kept'] = null
           /** Left as it is with your edits: nothing of it is sent. */
           let unsent = false
-          if (action.act === 'skip') { patch(key, { run: 'skipped', failure: dups[key]?.in === 'zip' ? `Same name in this ${get().noun}` : 'In your shards' }); inHand = null; continue }
+          if (action.act === 'skip') {
+            // Yours already, at the top (its folder lost, or filed before folders): it goes in the kit's folder.
+            if (dup?.in === 'same') refileLoose(folders, dup.id, r.folder, made)
+            patch(key, { run: 'skipped', failure: dups[key]?.in === 'zip' ? `Same name in this ${get().noun}` : 'In your shards' }); inHand = null; continue
+          }
           // What this import is, so the shard it makes knows what it last received (lib/importKeep.ts).
           const from = importPrint(model)
           let saved: Promise<boolean>
@@ -693,6 +705,8 @@ export const useShardImport = create<ShardImportState>((set, get) => {
               unsent = verdict.act === 'kept' || (!!mark && importPrint(local) !== mark.local)
             }
             id = action.id
+            // An update keeps the folder you put it in; one at the top goes in the kit's.
+            refileLoose(folders, id, r.folder, made)
           } else {
             const fresh = action.act === 'copy'
             // A new address goes out only once your relays said nothing of yours is there.
@@ -708,8 +722,6 @@ export const useShardImport = create<ShardImportState>((set, get) => {
           }
           // A kept row keeps no shard of its own, so a press (take) later still decides afresh.
           patch(key, { shardId: outcome === 'kept' ? null : id, outcome, kept: keptWhy })
-          // A zip brought in with PUBLISH off is a kit: its pieces never become a blueprint's prize (lib/blueprint/prizeGuard.ts).
-          if (get().noun === 'zip' && !publish) markKitPieces([{ ...model, id }], { later: true })
           const settled = track(key, saved, !publish || unsent)
           // PUBLISH off (or nothing to send): on to the next shard while this one is written (the
           // loop's top lets the page paint every SLICE_MS, not every shard).

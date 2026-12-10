@@ -8,19 +8,26 @@
  * the honest picture. Culled past the same reach as Earth and the spawn mark.
  */
 
-import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { followsVersion, onFollows, readFollows, trustedPlacement } from '../lib/trust'
 import { useFrame } from '@react-three/fiber'
-import type { Group, Material, Object3D } from 'three'
+import { Raycaster, type Camera, type Group, type Material, type Object3D, type Ray } from 'three'
 import { GRID_RADIUS, shardOrigin, type Position, type ViewAxes } from '../lib/space'
 import { originIsCorner } from '../lib/shardOrigin'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
+import { shardTapMovesCursor } from '../hooks/useViewTouch'
+import { offerShard, setDrawnShards } from '../hud/shardOffer'
+import { surfaceCell } from '../lib/viewTap'
+import { moveStepOf } from '../lib/buildCursor'
 import { useCeremony } from '../store/useCeremony'
 import { editingId, useShards, type WorldItem } from '../store/useShards'
 import { WALL_BREATH_SECONDS } from './Rooms'
 import { WalkContactHint } from './WalkContactHint'
-import { glowReachDoublings } from '../lib/pointLook'
+import { glowReachDoublings, pointLookOf } from '../lib/pointLook'
+import { farCull, farCullEntry, setForm, setShard, type FarCullEntry } from './farCull'
+import { FarLod } from './farLod'
 import { ShardMesh } from './ShardMesh'
+import { PortalItem } from './PortalWindow'
 import { GHOST_OPACITY } from './shardFaces'
 import { regionBox, shardRegionBox, type Box } from '../lib/clip'
 import { placedPose, type Pose } from '../lib/pose'
@@ -63,6 +70,22 @@ export function shardReach(shard: ShardModel, scale: number): number {
  */
 export function nearEdge(w: Pick<PlacedShardDraw, 'centre' | 'shard' | 'scale'>): number {
   return Math.max(0, Math.hypot(...w.centre) - shardReach(w.shard, w.scale))
+}
+
+/**
+ * How far a shard reaches from its centre for the size cull (scene/farCull.ts),
+ * in model units: its own reach, and past that the larger of its glow's radius
+ * (a glow reaches past its points, DECK-0003 §1.16) and half its POINT SIZE
+ * (§1.15). Placed objects are measured from what is drawn.
+ */
+const cullUnits = new WeakMap<ShardModel, number>()
+export function farCullUnits(shard: ShardModel): number {
+  let u = cullUnits.get(shard)
+  if (u === undefined) {
+    const look = pointLookOf(shard)
+    cullUnits.set(shard, (u = shardReach(shard, 1) + Math.max(look.glowRadius, (look.pointSize ?? 0) / 2)))
+  }
+  return u
 }
 
 /** The far cull for this shard: its own bound past the usual size (TapTarget farCullDoublings). */
@@ -293,12 +316,14 @@ export function WorldShards({ axes }: Props): JSX.Element | null {
   // A move keeps each shard's cut and GPU buffers: only its place changes (steadied).
   const placed = useSteadied(useMemo(() => keptWithin(fresh, reach, KEEP_HIDDEN_MAX, mounted.current), [fresh, reach]))
   useEffect(() => { mounted.current = new Set(placed.map((w) => w.key)) }, [placed])
+  // The shards drawn now, past the reach not among them: an OPEN chip for one no longer drawn goes (hud/shardOffer.ts).
+  useEffect(() => { setDrawnShards(placed.filter((w) => nearEdge(w) <= reach).map((w) => w.key)) }, [placed, reach])
 
   if (placed.length === 0) return null
 
   return (
     <>
-      {placed.map((w) => <PlacedShard key={w.key} w={w} birth={births[w.key]} moving={w.key === moving} occludes hidden={nearEdge(w) > reach} />)}
+      {placed.map((w) => <PlacedShard key={w.key} w={w} birth={births[w.key]} moving={w.key === moving} occludes hidden={nearEdge(w) > reach} cull />)}
     </>
   )
 }
@@ -370,7 +395,7 @@ export function keptWithin(placed: PlacedShardDraw[], reach: number, max: number
  * (BuildOccluders), except the one EDIT is moving, and take no taps while
  * dimmed, so a tap reaches what is behind them.
  */
-export function PlacedShard({ w, birth, moving = false, tappable = true, drawnRef, occludes = false, hidden: farHidden = false }: { w: PlacedShardDraw; birth: number | undefined; moving?: boolean; tappable?: boolean; drawnRef?: (g: Group | null) => void; occludes?: boolean; hidden?: boolean }): JSX.Element {
+export function PlacedShard({ w, birth, moving = false, tappable = true, drawnRef, occludes = false, hidden: farHidden = false, cull = false }: { w: PlacedShardDraw; birth: number | undefined; moving?: boolean; tappable?: boolean; drawnRef?: (g: Group | null) => void; occludes?: boolean; hidden?: boolean; cull?: boolean }): JSX.Element {
   // Step 1's green box is drawn by the tour's own mark in its place (scene/TutorialTarget.tsx).
   const hidden = farHidden || drawnByMark(w.key)
   // A landing moves the anchor, and with it every shard's centre: only this
@@ -380,12 +405,147 @@ export function PlacedShard({ w, birth, moving = false, tappable = true, drawnRe
   // that places nothing, and this render's centre for one that does.
   const told = useRef(w.centre)
   told.current = budgetCentre(told.current, w.centre, w.shard)
+  const far = useFarCull(cull, w, moving, birth, drawnRef)
   return (
     // Hidden: past the reach, kept mounted (WorldShards keptReach) and drawn nowhere, taking no taps.
-    <group position={w.centre} visible={!hidden}>
-      <PlacedShardBody shardKey={w.key} shard={w.shard} trusted={trustedPlacement(w.container, w.author)} scale={w.scale} clip={w.clip} pose={w.pose} centre={told.current} birth={birth} moving={moving} tappable={tappable && !hidden && !passesTaps(w.key)} drawnRef={drawnRef} occludes={occludes && !hidden} />
+    <group ref={far.at} position={w.centre} visible={!hidden}>
+      {/* Hidden and shown each frame by its size on screen (scene/farCull.ts), apart from the reach's own `visible` above. */}
+      <group ref={far.group}>
+        {/* Its form in the cull, for what it draws to ask without a render (scene/farLod.ts). */}
+        <FarLod.Provider value={far.entry}>
+          <PlacedShardBody shardKey={w.key} shard={w.shard} trusted={trustedPlacement(w.container, w.author)} scale={w.scale} clip={w.clip} pose={w.pose} centre={told.current} birth={birth} moving={moving} tappable={tappable && !hidden && !passesTaps(w.key)} drawnRef={far.drawn} occludes={occludes && !hidden} />
+        </FarLod.Provider>
+      </group>
     </group>
   )
+}
+
+/**
+ * A tap on a placed shard or seed in the scene (PlacedShardBody's target), in
+ * MAIN and VIEW, with a finger or the mouse. A shard is offered, not opened
+ * (owner, 2026-12-05): the OPEN chip in the top-left stack names it, and its
+ * tap opens the card (hud/shardOffer.ts). A seed, drawn here as a shard is,
+ * opens its card at once, as messages, chests, doors, sounds, blueprints and
+ * items do.
+ *
+ * VIEW with a finger keeps its cursor rule (hooks/useViewTouch.ts
+ * shardTapMovesCursor): the tap puts the cursor on a cell of the item. For a
+ * shard that is the cell the tap's `ray` met its surface in (`drawn`, what
+ * it draws), never its origin (owner, 2026-12-05: "tapping should always go
+ * to where you tapped for the cursor not to the shard's origin"), and the
+ * same tap offers it, since the chip, not a second tap, now stands between a
+ * stray tap and the card. A seed keeps its origin's cell, and a tap with the
+ * cursor already there opens it, as before.
+ */
+export function tapPlaced(key: string, ray?: Ray, drawn?: Object3D | null, camera?: Camera): void {
+  const s = useShards.getState()
+  const w = s.drawnItems().find((d) => d.key === key)
+  const moved = shardTapMovesCursor(w ? aimOf(w, ray, drawn, camera) : null)
+  if (w?.type === 'shard') { offerShard(key, w.shard?.name ?? ''); return }
+  if (moved) return
+  s.selectSecret(key)
+}
+
+/**
+ * How often a held finger over a shard measures its surface again (placedAimAt): the ghost follows a moving finger at
+ * this pace, and a finger held still measures nothing again at all.
+ */
+export const AIM_EVERY_MS = 50
+
+/** The last surface aim measured (placedAimAt): for which shard, ray and cursor, when, and the cell. */
+let lastAim: { drawn: Object3D; ray: string; cursor: unknown; at: number; cell: Position | null } | null = null
+
+/** A ray to a thousandth, for telling a finger held still from one that moved. */
+function rayKey(ray: Ray): string {
+  const o = ray.origin
+  const d = ray.direction
+  return [o.x, o.y, o.z, d.x, d.y, d.z].map((v) => v.toFixed(3)).join(',')
+}
+
+/**
+ * Where a finger in VIEW on the placed item `key` puts the cursor, for the tap's `ray` (TapTarget aimAt, asked every
+ * frame while a finger is held): see aimOf. A finger held still is not measured again, and a moving one at most every
+ * AIM_EVERY_MS (the ghost and the place a held aim lifts to are the same cell either way). The tap itself always
+ * measures afresh (tapPlaced).
+ */
+export function placedAimAt(key: string, ray: Ray | undefined, drawn: Object3D | null | undefined, camera?: Camera, now = performance.now()): Position | null {
+  const w = useShards.getState().drawnItems().find((d) => d.key === key)
+  if (!w) return null
+  if (w.type !== 'shard' || !ray || !drawn) return aimOf(w, ray, drawn, camera)
+  const c = useCyberspace.getState()
+  const cursor = [c.cursor, c.anchor, c.scaleExp, c.axes(), moveStepOf(c)]
+  const r = rayKey(ray)
+  const kept = lastAim && lastAim.drawn === drawn && lastAim.cursor !== null && sameList(lastAim.cursor as unknown[], cursor) ? lastAim : null
+  if (kept && (kept.ray === r || now - kept.at < AIM_EVERY_MS)) return kept.cell ?? w.at
+  const cell = shardHitCell(ray, drawn, camera)
+  lastAim = { drawn, ray: r, cursor, at: now, cell }
+  return cell ?? w.at
+}
+
+function sameList(a: unknown[], b: unknown[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i])
+}
+
+/** A shard: the cell `ray` meets what it draws in (shardHitCell), its origin's cell when the ray meets none of it (a fingertip's tap beside a speck). A seed: its origin's. */
+function aimOf(w: Pick<WorldItem, 'type' | 'at'>, ray: Ray | undefined, drawn: Object3D | null | undefined, camera?: Camera): Position {
+  return (w.type === 'shard' && ray && drawn ? shardHitCell(ray, drawn, camera) : null) ?? w.at
+}
+
+/** The ray for a shard's surface: a point or a line within half a cell counts as met. */
+const surfaceRay = new Raycaster()
+surfaceRay.params.Points = { threshold: 0.5 }
+surfaceRay.params.Line = { threshold: 0.5 }
+
+/**
+ * The cell the cursor would stand in where `ray` (render space) first meets
+ * what a shard draws in sight (`drawn`: its faces, points and lines, its
+ * placed objects; what is hidden is passed over), as the cursor stands now
+ * (lib/viewTap.ts surfaceCell); null when the ray meets none of it. `camera`:
+ * the view's, for what is drawn facing it (sprites, fat lines).
+ */
+export function shardHitCell(ray: Ray, drawn: Object3D, camera?: Camera): Position | null {
+  surfaceRay.set(ray.origin, ray.direction)
+  surfaceRay.camera = camera ?? (null as unknown as Camera)
+  const shown: Object3D[] = []
+  drawn.traverseVisible((o) => { shown.push(o) })
+  let hit
+  try { hit = surfaceRay.intersectObjects(shown, false)[0] } catch { return null }
+  if (!hit) return null
+  const c = useCyberspace.getState()
+  const p = hit.point
+  return surfaceCell([p.x, p.y, p.z], [ray.direction.x, ray.direction.y, ray.direction.z], c.cursor, c.anchor, c.scaleExp, c.axes(), moveStepOf(c))
+}
+
+/**
+ * A world shard's place in the size cull (scene/farCull.ts), while `on`: its
+ * entry kept current with what it draws, at what scale, and whether it is
+ * moving or being born, and the pose and cut its box is measured for. The
+ * refs go on its positioned group, the group the cull hides, and what it
+ * draws (handed on to `drawnRef` as well); `entry`, while `on`, is what
+ * FarLod hands down.
+ */
+function useFarCull(on: boolean, w: PlacedShardDraw, moving: boolean, birth: number | undefined, drawnRef: ((g: Group | null) => void) | undefined): { at: (g: Group | null) => void; group: (g: Group | null) => void; drawn: (g: Group | null) => void; entry: FarCullEntry | null } {
+  const entry = useRef<FarCullEntry | null>(null)
+  entry.current ??= farCullEntry(w.key)
+  const e = entry.current
+  useLayoutEffect(() => {
+    e.key = w.key
+    e.container = w.container
+    e.scale = w.scale
+    e.moving = moving
+    e.birth = birth
+    setShard(e, w.shard, farCullUnits(w.shard))
+    setForm(e, w.pose, w.clip)
+  })
+  useLayoutEffect(() => {
+    if (!on) return
+    farCull.add(e)
+    return () => farCull.remove(e)
+  }, [on, e])
+  const at = useCallback((g: Group | null) => { e.at = g }, [e])
+  const group = useCallback((g: Group | null) => { e.group = g }, [e])
+  const drawn = useCallback((g: Group | null) => { e.drawn = g; drawnRef?.(g) }, [e, drawnRef])
+  return { at, group, drawn, entry: on ? e : null }
 }
 
 /**
@@ -431,7 +591,10 @@ const PlacedShardBody = memo(function PlacedShardBody({ shardKey, shard, trusted
   const dim = useBuildDimmed(occludes && !moving ? shardKey : undefined, drawn)
   // Its placed objects are drawn within the scene's budget, by trust and nearest first (scene/meshBudget.ts).
   const budget = useMemo(() => ({ key: shardKey, trusted, centre, scale }), [shardKey, trusted, centre, scale])
-  const tap = useCallback(() => useShards.getState().selectSecret(shardKey), [shardKey])
+  // A finger held on it in VIEW aims at the cell its ray meets the surface in (scene/ViewTapLayer.tsx), and the ghost
+  // shows it while the finger is down; its tap puts the cursor there (tapPlaced).
+  const aimAt = useCallback((ray: Ray, camera?: Camera) => placedAimAt(shardKey, ray, drawn.current, camera), [shardKey])
+  const tap = useCallback((ray: Ray, camera?: Camera) => tapPlaced(shardKey, ray, drawn.current, camera), [shardKey])
   const softMoving = useMemo(() => moving && softModel(shard), [moving, shard])
   // Moving (EDIT): drawn as a ghost is, with ordinary blending, since a world
   // face writes its colour opaque whatever its opacity (ShardMesh TAG_BLEND),
@@ -446,14 +609,18 @@ const PlacedShardBody = memo(function PlacedShardBody({ shardKey, shard, trusted
       <group ref={setDrawn}>
         {/* Moving a shard that is only points, fog or glow: its glow always drawn and its box outlined over everything, as the placing ghost's (softPick.tsx). */}
         <GhostGlow always={moving && softMoving}>
-          <ShardMesh shard={shard} scale={scale} birth={birth} world ghost={moving} noBloom={moving} softOutline={moving} clip={clip} pose={pose} budget={budget} dim={moving ? 1 : dim} />
+          {/* Its portal windows, at any depth, know which item they were drawn for (scene/PortalWindow.tsx). */}
+          <PortalItem.Provider value={shardKey}>
+            <ShardMesh shard={shard} scale={scale} birth={birth} world ghost={moving} noBloom={moving} softOutline={moving} clip={clip} pose={pose} budget={budget} dim={moving ? 1 : dim} />
+          </PortalItem.Provider>
         </GhostGlow>
       </group>
       {/* A wall you cannot see, outlined for a moment after it stopped your walk (store/wallHint.ts). */}
       <WalkContactHint shardKey={shardKey} shard={shard} scale={scale} clip={clip} pose={pose} />
       {/* Not tappable while it moves: the ghost is the one being aimed. */}
       {/* Dimmed in build mode, a tap passes through it (BuildOccluders tapsPassThrough). */}
-      {!moving && tappable && <TapTarget measure={drawn} occluder={occludes ? shardKey : undefined} onTap={tap} />}
+      {/* A hyperjump block it stands round takes its own tap (TapTarget yieldsToStops). */}
+      {!moving && tappable && <TapTarget measure={drawn} occluder={occludes ? shardKey : undefined} onTap={tap} aimAt={aimAt} yieldsToStops />}
     </>
   )
 })

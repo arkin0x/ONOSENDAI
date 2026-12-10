@@ -200,8 +200,12 @@ describe('kept per identity in IndexedDB (store/chipsFold.ts)', () => {
 })
 
 describe('NEARBY 168 +12 (hud/NearbyChip.tsx, store/nearbyNew.ts)', () => {
-  const label = (m: Mounted): string => textOf(m.all().find((h) => h.props.className === 'hyperbar__label')!)
-  const fresh = (m: Mounted): Host | undefined => m.all().find((h) => h.props.className === 'nearby__new')
+  // Compact in the status row since 2026-12-03: the count and the +N, NEARBY in the label.
+  const label = (m: Mounted): string => {
+    const chip = m.all().find((h) => String(h.props.className ?? '').split(' ').includes('statchip--nearby'))!
+    return `${String(chip.props['aria-label']).split(',')[0].toUpperCase()} ${textOf(chip)}`
+  }
+  const fresh = (m: Mounted): Host | undefined => m.all().find((h) => h.props.className === 'statchip__plus')
 
   it('says how many are new, in its own orange span, among what NEARBY lists', async () => {
     loot.keys = ['a', 'b', 'c', 'd']
@@ -260,5 +264,26 @@ describe('NEARBY 168 +12 (hud/NearbyChip.tsx, store/nearbyNew.ts)', () => {
     expect(nearbyNewFor(me()).size).toBe(2)
     expect(freshAmong(['b', 'q'], nearbyNewFor(me()))).toBe(1)
     expect(freshAmong([], nearbyNewFor(me()))).toBe(0)
+  })
+})
+
+describe('the folded blade marks CHUNK LOCK', () => {
+  it('shows its amber diamond while STAY IN THIS CHUNK is on, so a lock put away with the chips is never a mystery', async () => {
+    const { setLock, resetStay } = await import('../../terrain/stayLock')
+    resetStay()
+    const pip = (m: Mounted): boolean => m.all().some((h) => String(h.props.className).includes('chipfold__pip'))
+    const m = await mount(<ChipFold phase="hidden" folded />)
+    try {
+      expect(pip(m)).toBe(false)
+      setLock(me() || 'local', '0:0:0:0')
+      await wait(10)
+      expect(pip(m)).toBe(true)
+      resetStay()
+      await wait(10)
+      expect(pip(m)).toBe(false)
+    } finally {
+      resetStay()
+      await m.unmount()
+    }
   })
 })

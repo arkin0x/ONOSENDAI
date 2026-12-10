@@ -83,11 +83,32 @@ export function isFoundBag(v: unknown): v is FoundBag {
     && typeof r.keyHex === 'string' && !!r.refs && typeof r.refs === 'object' && Array.isArray(r.itemIds) && typeof r.seenAt === 'number'
 }
 
-/** Every bag one identity has found, in one read. */
-export async function readFound(db: IDBDatabase, owner: string): Promise<FoundBag[]> {
-  const index = db.transaction(BAGS_STORE, 'readonly').objectStore(BAGS_STORE).index(BY_OWNER)
-  const rows = await request(index.getAll(owner)) as unknown[]
-  return rows.filter(isFoundBag)
+/**
+ * How many rows one read of readFound takes. A row is a signed bag and the
+ * events its references resolved to (a shard can be tens of kilobytes), and a
+ * read's rows are copied out of the database in the one task that answers it.
+ */
+export const READ_PAGE = 16
+
+/**
+ * Every bag one identity has found, READ_PAGE rows at a time, by key (every
+ * row's key starts with its owner and a slash, rowKeyOf): each page is copied
+ * out in a task of its own, so a long list never holds the page at once
+ * (owner's diag, 2026-12-04: the one read of all of them took 1,348 ms at load).
+ */
+export async function readFound(db: IDBDatabase, owner: string, page: number = READ_PAGE): Promise<FoundBag[]> {
+  const upper = `${owner}/\uffff`
+  const rows: FoundBag[] = []
+  let after: string | null = null
+  for (;;) {
+    const range: IDBKeyRange = after === null ? IDBKeyRange.bound(`${owner}/`, upper) : IDBKeyRange.bound(after, upper, true)
+    const got = await request(db.transaction(BAGS_STORE, 'readonly').objectStore(BAGS_STORE).getAll(range, page)) as unknown[]
+    for (const r of got) if (isFoundBag(r) && r.owner === owner) rows.push(r)
+    if (got.length < page) return rows
+    const last = got[got.length - 1] as { rowKey?: unknown }
+    if (typeof last?.rowKey !== 'string') return rows
+    after = last.rowKey
+  }
 }
 
 export function writeFound(db: IDBDatabase, rows: FoundBag[]): Promise<void> {

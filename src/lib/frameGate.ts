@@ -8,13 +8,27 @@
  * the scene and anything that animates brings back every frame the display offers,
  * on the very next one. The slow pulses of the terrain still run at 60.
  *
- * On a display of 60 Hz or less, every frame is drawn either way.
+ * On a display of 60 Hz or less, every frame is drawn either way, except on a
+ * touch screen, which idles at 30 (TOUCH_IDLE_FRAME_MS).
  *
  * No browser here, so a test can hold the rules. Scene/frameDriver.tsx applies them.
  */
 
 /** The most an idle view draws: a frame per this many ms. */
 export const IDLE_FRAME_MS = 1000 / 60
+/**
+ * A touch screen's idle rate: 30 a second. Its display runs at 60, so the 60 above
+ * was every frame, and on the owner's phone every frame of a still view cost as
+ * much as a moving one: 30 a second at best, often 9 to 20, the view standing
+ * still in WALK (diag 2026-12-03). What still moves when nothing else does (a
+ * wall's breath, the terrain's pulse) moves slowly, and reads the same at 30.
+ */
+export const TOUCH_IDLE_FRAME_MS = 1000 / 30
+
+/** Whether this is a touch-first screen (a phone or a tablet): its idle rate is TOUCH_IDLE_FRAME_MS. */
+export function touchFirst(): boolean {
+  try { return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches } catch { return false }
+}
 /** How long after anything happened the view stays at full rate. */
 export const WAKE_HOLD_MS = 1000
 /** How early an idle frame may land: a 60 Hz display's frame, a little early, must not be skipped. */
@@ -23,23 +37,34 @@ const IDLE_SLACK_MS = 2
 export class FrameGate {
   private awakeUntil = Infinity
   private nextIdle = 0
+  private readonly idleMs: number
+
+  /** `idleMs`: a frame per this many ms at most while idle (IDLE_FRAME_MS, or TOUCH_IDLE_FRAME_MS on a touch screen). */
+  constructor(idleMs: number = IDLE_FRAME_MS) {
+    this.idleMs = idleMs
+  }
 
   /** Something happened: every frame until WAKE_HOLD_MS after this. */
   wake(now: number): void {
     this.awakeUntil = now + WAKE_HOLD_MS
   }
 
+  /** Whether the view is at full rate now (inside the wake hold), as opposed to idling. Busy is the caller's to add. */
+  awake(now: number): boolean {
+    return now < this.awakeUntil
+  }
+
   /** Whether to draw this display frame. `busy`: something is animating that a stamp cannot see (viewBusy). */
   shouldDraw(now: number, busy: boolean): boolean {
     if (this.awakeUntil === Infinity) this.awakeUntil = now + WAKE_HOLD_MS
     if (busy || now < this.awakeUntil) {
-      this.nextIdle = now + IDLE_FRAME_MS
+      this.nextIdle = now + this.idleMs
       return true
     }
     if (now < this.nextIdle - IDLE_SLACK_MS) return false
-    // Kept on its own grid, so a display that does not divide 60 evenly still averages no more than it.
-    const next = this.nextIdle + IDLE_FRAME_MS
-    this.nextIdle = next > now ? next : now + IDLE_FRAME_MS
+    // Kept on its own grid, so a display that does not divide the idle rate evenly still averages no more than it.
+    const next = this.nextIdle + this.idleMs
+    this.nextIdle = next > now ? next : now + this.idleMs
     return true
   }
 }
@@ -90,7 +115,12 @@ function stampMaterial(m: StampMaterial): void {
  * display's full rate; anything else under it that changes still wakes it.
  */
 function visit(o: Stampable, moving = false): void {
-  mix(o.visible === false ? 1 : 2)
+  // Nothing under an invisible object is drawn, so nothing under it can change
+  // the picture: its subtree is not walked at all (a far shard hidden by
+  // scene/farCull.ts holds its whole mesh, points and glow). Only the flag
+  // itself is mixed in, so hiding or showing it still wakes the view.
+  if (o.visible === false) { mix(1); return }
+  mix(2)
   const under = moving || o.userData?.ambientMotion === true
   const e = under ? undefined : o.matrixWorld?.elements
   if (e) { mix(e[0]); mix(e[1]); mix(e[5]); mix(e[12]); mix(e[13]); mix(e[14]) }

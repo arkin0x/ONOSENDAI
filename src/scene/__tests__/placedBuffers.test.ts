@@ -20,7 +20,7 @@ function make(): PlacedBuffers<{ id: string }> {
   const inside = geometry()
   return {
     shard: { id: 'x' }, positions: new Float32Array(9), colors: new Float32Array(9), index: [0, 1, 2], faces: [[0, 1, 2]], drawn: [0],
-    plain, indexed, outline: null, inside: () => inside, geometries: () => [plain, indexed, inside],
+    plain, indexed, outline: null, inside: () => inside, dots: () => null, geometries: () => [plain, indexed, inside],
   }
 }
 

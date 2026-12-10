@@ -35,12 +35,33 @@ export interface CyberTarget {
   presence?: boolean
 }
 
+/**
+ * The targets the HUD marks, less the avatars hidden in the sector chip
+ * (store/avatarHide.ts; owner, 2026-12-09: "an avatar in your target panel
+ * still appears even if muted here"): only a `presence` marker, someone
+ * nearby you have not targeted, is ever left out. A target, Earth, a saved
+ * chunk and YOU always keep theirs. Nobody hidden, the same list.
+ */
+export function withoutHidden(targets: CyberTarget[], hidden: (pubkey: string) => boolean, any = true): CyberTarget[] {
+  return any ? targets.filter((t) => !t.presence || !hidden(t.id)) : targets
+}
+
 export interface TargetScreen {
   /** Normalised device coordinates, before the edge clamp. */
   x: number
   y: number
   /** False when behind the camera or outside the frustum. */
   onScreen: boolean
+  /** Behind the camera's side, this frame, with nothing held (the HUD holds it: lib/behindMarker backMode). */
+  behind: boolean
+  /**
+   * The unit vector toward the target in the camera's own frame (x right, y
+   * up, the camera looking down -z): which way round to turn to face it
+   * (lib/behindMarker).
+   */
+  vx: number
+  vy: number
+  vz: number
   /** Distance from the avatar, in gibsons. */
   distance: bigint
   /** On-screen radius in pixels, 0 when the target has no extent to show. */
@@ -65,6 +86,14 @@ export const targetScreens: Record<string, TargetScreen> = {}
  * middle of the window.
  */
 export const viewAxis = { x: 0, y: 0 }
+
+/**
+ * The projection's x and y scale (its matrix's elements 0 and 5), written
+ * with targetScreens, so a marker for a target behind you points at the
+ * same slope as the chevron would at the camera's side (lib/behindMarker
+ * backDirection).
+ */
+export const viewLens = { x: 1, y: 1 }
 
 /**
  * The avatars of other people drawn in the scene right now, by pubkey: the

@@ -1,0 +1,272 @@
+/*
+ * chamfer.css - THE house chamfer, the one place a cut corner is drawn.
+ *
+ * THE RULE (owner, 2026-11-30: "the WASD buttons are missing their top left
+ * and bottom right borders. I've pointed this out on at least 3 other
+ * elements now. Please just fix it before you ship anything with corners
+ * like this"): never put a clip-path chamfer on something that also has a
+ * border, an outline or an inset box-shadow ring. The clip cuts the line off
+ * at the two cut corners and the outline has gaps. Use this utility instead:
+ *
+ *   - outlined:  class "chamfered" (or add the selector to the RING list
+ *                below), then set
+ *                  --chamfer   the cut, along each side (default 8px)
+ *                  --border-w  the line's width (default 1px)
+ *                  --border-c  the line's colour (default the house cyan)
+ *                  --fill      the fill, any background (or just set the
+ *                              element's own background)
+ *                and, only where one corner differs, --chamfer-tl or
+ *                --chamfer-br: that corner's cut alone (0px for a square
+ *                corner), the other keeping --chamfer. So a group of
+ *                pieces reads as one, its two cuts at its own two ends
+ *                (SAVED's rows on a phone: the row's top-left cut, the last
+ *                action's bottom-right).
+ *                Hover, active, disabled and focus states change those
+ *                and nothing else. No border, no outline, no inset ring.
+ *   - solid, no line (chips, wells, swatches): class "chamfer-clip" (or the
+ *                CLIP list below), with --chamfer.
+ *
+ * src/hud/ui/__tests__/chamferGuard.test.ts fails the build's tests on a
+ * chamfer polygon written anywhere else, and on a clip-path polygon over a
+ * border, an outline or an inset ring.
+ *
+ * HOW IT DRAWS. The element is clipped to the chamfered shape, its own
+ * background the fill. Its ::before is the line: a ring, the outer shape with
+ * the inner shape taken out (one polygon, even-odd fill), laid over the fill.
+ * So the fill may be translucent or transparent (the line never shows through
+ * it), and the line runs along the two diagonals as thick as along the four
+ * sides. The inner shape is the outer one moved in by --border-w at right
+ * angles to every edge: on a straight side that is --border-w; on a 45 degree
+ * cut the inner diagonal meets the inner sides at --chamfer + --border-w x
+ * (sqrt 2 - 1) from the corner along each axis, which keeps the diagonal's
+ * thickness, measured square to it, --border-w exactly.
+ *
+ * clip-path also cuts an outer box-shadow and an outline away: a glow goes on
+ * a parent as filter: drop-shadow(), and focus brightens or thickens the line.
+ *
+ * The four properties do not inherit (registered below), so a chamfer inside
+ * a chamfer never picks up its parent's line; the ring reads its own
+ * element's with an explicit inherit. Every element on the lists also gets
+ * the defaults again at no specificity, for a browser without @property
+ * (Safari 15.4 to 16.3), where they would inherit. A colour change eases when
+ * the element says so: the ring copies the element's transition list.
+ *
+ * The ring sits under the element's content (z-index -1 in the stacking
+ * context the clip makes): over the fill, under every word and child. A zero
+ * width line also gets a transparent colour, so nothing is drawn at all.
+ */
+@property --chamfer { syntax: '<length-percentage>'; inherits: false; initial-value: 8px; }
+@property --border-w { syntax: '<length>'; inherits: false; initial-value: 1px; }
+@property --border-c { syntax: '<color>'; inherits: false; initial-value: rgba(0, 229, 255, 0.45); }
+@property --fill { syntax: '*'; inherits: false; }
+/* One corner's own cut; unset (the guaranteed-invalid initial value), the corner takes --chamfer. */
+@property --chamfer-tl { syntax: '*'; inherits: false; }
+@property --chamfer-br { syntax: '*'; inherits: false; }
+
+/* ---- RING: outlined. One selector a line, so a new one rebases cleanly. ---- */
+:where(
+  .chamfered,
+  .chamfer,
+  .cham-btn,
+  .ws-cut,
+  .ws__tuttip,
+  .ws__tuttip-back,
+  .ws__handle-hub.ws__bysize,
+  .ws__groups-mark,
+  .fluidnote,
+  .login__held-row,
+  .modal__card.keylock,
+  .fullbar__track,
+  .stamplib__form,
+  .stamplib__chip,
+  .stamplib__act,
+  .agentupd,
+  .agentupd__act,
+  .walkstick-home__cap,
+  .partform,
+  .terrain-bar__title,
+  .terrain-bar__exit,
+  .terrain-survey__btn,
+  .terrain-hint__box,
+  .terrain-act,
+  .terrain-slot,
+  .terrain-sheet__card,
+  .terrain-air,
+  .prize-strip,
+  .crew__badge,
+  .crew-btn,
+  .crew-group,
+  .crew-search,
+  .modes__row,
+  .modes__icon,
+  .voice__play,
+  .bpt .bpt-card,
+  .prize-modal .prize-card,
+  .bp-ex__card,
+  .bp-land__create,
+  .bp-land__go,
+  .bpt-step,
+  .bpt-choice,
+  .bpt-pal,
+  .bpt-mini,
+  .bpt-go,
+  .bpt-eye,
+  .bpt-seg button,
+  .bpt-chip,
+  .bpt-tile,
+  .mining__tile,
+  .survey-card,
+  .survey-card__tray,
+  .saved-row,
+  .walklock__hint,
+  .portalbar__enter,
+  .portalbar__make,
+  .roombar,
+  .roombar__show,
+  .chunklock,
+  .chunklock__unlock,
+  .survey-stay,
+  .survey-stay__icon,
+  .survey-stay__switch,
+  .hyperbar,
+  .regionchip
+) {
+  /* The defaults again, so nothing is inherited where @property is missing. */
+  --chamfer: 8px;
+  --border-w: 1px;
+  --border-c: rgba(0, 229, 255, 0.45);
+  --fill: initial;
+  --chamfer-tl: initial;
+  --chamfer-br: initial;
+  /* No browser's own border under the ring: a button's grey outset bevel, an input's inset (owner, 2026-12-05, of
+     the recentre button: "this target button has weird edges"). A stylesheet beats the browser's whatever the
+     specificity, so this holds at none; a rule of the element's own never sets a border here anyway (THE RULE). */
+  border: 0;
+  position: relative;
+  background: var(--fill);
+  clip-path: polygon(var(--chamfer-tl, var(--chamfer, 8px)) 0, 100% 0, 100% calc(100% - var(--chamfer-br, var(--chamfer, 8px))), calc(100% - var(--chamfer-br, var(--chamfer, 8px))) 100%, 0 100%, 0 var(--chamfer-tl, var(--chamfer, 8px)));
+}
+:where(
+  .chamfered,
+  .chamfer,
+  .cham-btn,
+  .ws-cut,
+  .ws__tuttip,
+  .ws__tuttip-back,
+  .ws__handle-hub.ws__bysize,
+  .ws__groups-mark,
+  .fluidnote,
+  .login__held-row,
+  .modal__card.keylock,
+  .fullbar__track,
+  .stamplib__form,
+  .stamplib__chip,
+  .stamplib__act,
+  .agentupd,
+  .agentupd__act,
+  .walkstick-home__cap,
+  .partform,
+  .terrain-bar__title,
+  .terrain-bar__exit,
+  .terrain-survey__btn,
+  .terrain-hint__box,
+  .terrain-act,
+  .terrain-slot,
+  .terrain-sheet__card,
+  .terrain-air,
+  .prize-strip,
+  .crew__badge,
+  .crew-btn,
+  .crew-group,
+  .crew-search,
+  .modes__row,
+  .modes__icon,
+  .voice__play,
+  .bpt .bpt-card,
+  .prize-modal .prize-card,
+  .bp-ex__card,
+  .bp-land__create,
+  .bp-land__go,
+  .bpt-step,
+  .bpt-choice,
+  .bpt-pal,
+  .bpt-mini,
+  .bpt-go,
+  .bpt-eye,
+  .bpt-seg button,
+  .bpt-chip,
+  .bpt-tile,
+  .mining__tile,
+  .survey-card,
+  .survey-card__tray,
+  .saved-row,
+  .walklock__hint,
+  .portalbar__enter,
+  .portalbar__make,
+  .roombar,
+  .roombar__show,
+  .chunklock,
+  .chunklock__unlock,
+  .survey-stay,
+  .survey-stay__icon,
+  .survey-stay__switch,
+  .hyperbar,
+  .regionchip
+)::before {
+  --chamfer: inherit;
+  --border-w: inherit;
+  --border-c: inherit;
+  --chamfer-tl: inherit;
+  --chamfer-br: inherit;
+  /* Each corner's cut, the line's width, and where each inner diagonal meets the inner sides (the cut + --border-w x
+     (sqrt 2 - 1); a square corner, cut 0, meets them at --border-w). */
+  --_b: var(--border-w, 1px);
+  --_t: var(--chamfer-tl, var(--chamfer, 8px));
+  --_r: var(--chamfer-br, var(--chamfer, 8px));
+  --_it: max(var(--_b), calc(var(--_t) + var(--_b) * 0.41421356));
+  --_ir: max(var(--_b), calc(var(--_r) + var(--_b) * 0.41421356));
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--border-c, rgba(0, 229, 255, 0.45));
+  clip-path: polygon(evenodd,
+    var(--_t) 0, 100% 0, 100% calc(100% - var(--_r)), calc(100% - var(--_r)) 100%, 0 100%, 0 var(--_t), var(--_t) 0,
+    var(--_it) var(--_b), calc(100% - var(--_b)) var(--_b), calc(100% - var(--_b)) calc(100% - var(--_ir)), calc(100% - var(--_ir)) calc(100% - var(--_b)), var(--_b) calc(100% - var(--_b)), var(--_b) var(--_it), var(--_it) var(--_b));
+  transition: inherit;
+}
+
+/* Content that must stay inside the line, cut corners included (Chamfer.tsx's
+   picture box): an absolutely placed box a line's width in, clipped to the
+   inner shape, in the inner box's own coordinates (--chamfer + --border-w x
+   (sqrt 2 - 1) - --border-w along each axis). */
+:where(.chamfer__in, .chamfered__in) {
+  --chamfer: inherit;
+  --border-w: inherit;
+  --_in: calc(var(--chamfer, 8px) - var(--border-w, 1px) * 0.58578644);
+  position: absolute;
+  inset: var(--border-w, 1px);
+  overflow: hidden;
+  clip-path: polygon(var(--_in) 0, 100% 0, 100% calc(100% - var(--_in)), calc(100% - var(--_in)) 100%, 0 100%, 0 var(--_in));
+}
+
+/* ---- CLIP: solid shapes with no line, the same cut. ---- */
+:where(
+  .chamfer-clip,
+  .items-grid,
+  .terrain-swatch,
+  .terrain-smash-preview__mark,
+  .hold-ring__label,
+  .crew-group__count,
+  .crew-mutual,
+  .item-chip,
+  .mining__mode,
+  .survey-meter__cell,
+  .terrain-crew-chip,
+  .saved-locator,
+  .survey-stay__knob
+) {
+  --chamfer: 8px;
+  clip-path: polygon(var(--chamfer, 8px) 0, 100% 0, 100% calc(100% - var(--chamfer, 8px)), calc(100% - var(--chamfer, 8px)) 100%, 0 100%, 0 var(--chamfer, 8px));
+}

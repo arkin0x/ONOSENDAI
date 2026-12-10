@@ -17,6 +17,7 @@ import { keepPrograms } from '../lib/keepPrograms'
 import { ShardLights } from './shardLight'
 import { framedDistance, holdInClip } from './ThumbStage'
 import { ModelInMotion, useItemBox } from './ItemModel'
+import { previewDpr } from './renderBudget'
 
 /** The camera's field of view, in degrees, as for the feed's pictures. */
 const FOV = 35
@@ -46,7 +47,7 @@ export function ItemModelPreview({ model, animation, size = 132 }: { model: Load
   return (
     <div className="itemmodel__preview" style={{ width: size, height: size }} role="img" aria-label={`${model.shard.name}, as the item shows it`}>
       <Canvas
-        dpr={[1, 2]}
+        dpr={previewDpr()}
         gl={{ alpha: true, antialias: true }}
         camera={{ fov: FOV, near: 0.001, far: 100000 }}
         style={{ width: size, height: size, pointerEvents: 'none' }}

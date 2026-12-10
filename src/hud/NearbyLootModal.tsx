@@ -41,7 +41,7 @@ import { useCyberspace } from '../store/useCyberspace'
 import { useShards } from '../store/useShards'
 import { rememberNearbyReturn } from '../lib/nearbyReturn'
 import { ProfileTap } from './ProfileBadge'
-import { BlueprintLine, BlueprintThumb, ChestBlock, KeyLine, TakeCopy, listedOnce, useChestOpen } from './ItemRows'
+import { BlueprintGrid, BlueprintLine, BlueprintThumb, ChestBlock, KeyLine, TakeCopy, listedOnce, useChestOpen } from './ItemRows'
 import { isGuideKey, subjectOfWorldItem } from '../lib/commentSubjects'
 import { KeyInfo, type KeyInfoSource } from './KeyItemInfo'
 import { useModalStack } from './modalStack'
@@ -277,7 +277,7 @@ export function BlueprintRow({ item, onView }: { item: NearbyItem; onView: (item
   if (!card) return null
   const when = whenOf(item, tip, 'left')
   return (
-    <li className="secrets__row nearby__row">
+    <li className="secrets__row nearby__row bp-row">
       <BlueprintThumb record={card.record} />
       <div className="nearby__body">
         <BlueprintLine title={card.title} maker={card.record.pubkey} placer={item.author} />
@@ -289,6 +289,7 @@ export function BlueprintRow({ item, onView }: { item: NearbyItem; onView: (item
         <CardButton item={item} />
         <button className="avatars__go nearby__view" onClick={() => onView(item)} title="Fly to it">VIEW<GoArrow /></button>
       </span>
+      <BlueprintGrid />
     </li>
   )
 }

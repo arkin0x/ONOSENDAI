@@ -19,14 +19,34 @@
  * starts at the cube's top, so it never crosses the cube's inside. Nothing
  * can be tapped (every raycast is off).
  *
+ * Every part draws after the world's shard faces (TARGET_BOX_ORDER), so the
+ * course under the cube never paints over it (owner's iPad, 2026-12-02: the
+ * start square hid the box). A shard's opaque face writes its colour over
+ * whatever was drawn before it wherever it is behind that thing on screen,
+ * because what was drawn first wrote no depth to stop it. The outline used
+ * to draw first of all (order -1), so it lost wherever the start square was
+ * behind it on screen, which is any view from above the square; and the ring,
+ * beam and ping drew at the faces' own order, where three sorts by each
+ * object's middle, so which drew first hung on where the camera stood. Drawn after,
+ * the depth the faces wrote decides, so the box hides only behind what is
+ * really in front of it. The beam and the ping need it too: their stencil
+ * split reads the faces' mark, which is there only once the faces are drawn.
+ *
  * Drawn in gibsons: the parent places it at the cube's middle, scaled so one
  * unit is a gibson, and turned so its up is cyberspace +Y.
  */
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { AdditiveBlending, BoxGeometry, EdgesGeometry, type Group, type Mesh, type MeshBasicMaterial, type Quaternion } from 'three'
+import { BoxGeometry, EdgesGeometry, type Group, type Mesh, type MeshBasicMaterial, type Quaternion } from 'three'
 import { OFF_FACES, OVER_FACES } from './ClipWalls'
+import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES, MARK_DEPTH, MARK_ORDER } from './shardFaces'
+
+/** Where every part of the box draws: with the other marks that must show over faces (shardFaces.ts MARK_ORDER), before the cursor. */
+export const TARGET_BOX_ORDER = MARK_ORDER
+
+/** Each part's depth: tested against what the faces wrote, never written (shardFaces.ts MARK_DEPTH). Spread onto every material below. */
+export const TARGET_BOX_DEPTH = MARK_DEPTH
 
 /** The ring, the beam and the cube's outline: spring green, apart from every colour already on the course. */
 export const TARGET_GREEN = '#2bff88'
@@ -88,28 +108,29 @@ export function GreenTargetBox({ centre, scale, turn, side, guiding, name }: Gre
   })
   return (
     <group ref={group} name={name} position={centre} scale={scale} quaternion={turn}>
-      {/* The region that counts: lines only, depth never written, drawn before the cursor so it never hides it. */}
-      <lineSegments geometry={edges} raycast={noRaycast} renderOrder={-1}>
-        <lineBasicMaterial color={TARGET_GREEN} toneMapped={false} transparent opacity={0.95} depthWrite={false} />
+      {/* The region that counts: lines only, depth never written, drawn after the course's faces and before the cursor. */}
+      <lineSegments geometry={edges} raycast={noRaycast} renderOrder={TARGET_BOX_ORDER}>
+        <lineBasicMaterial color={TARGET_GREEN} toneMapped={false} transparent opacity={0.95} {...TARGET_BOX_DEPTH} />
       </lineSegments>
       {guiding && (
         <>
-          <mesh rotation={[Math.PI / 2, 0, 0]} raycast={noRaycast}>
+          <mesh rotation={[Math.PI / 2, 0, 0]} raycast={noRaycast} renderOrder={TARGET_BOX_ORDER}>
             <torusGeometry args={[ring, tube * 1.5, 8, 64]} />
-            <meshBasicMaterial color={TARGET_GREEN} toneMapped={false} transparent opacity={0.9} depthWrite={false} />
+            <meshBasicMaterial color={TARGET_GREEN} toneMapped={false} transparent opacity={0.9} {...TARGET_BOX_DEPTH} />
           </mesh>
           {/* The beam and the ping, translucent, each twice split by the stencil (ClipWalls OFF_FACES / OVER_FACES):
-              over a shard face the face keeps its alpha tag, so the bloom never blows the course's slabs out behind them. */}
-          {[{ ...OFF_FACES, blending: AdditiveBlending }, OVER_FACES].map((split, i) => (
-            <mesh key={`beam-${i}`} position={[0, side / 2 + beam.length / 2, 0]} raycast={noRaycast}>
+              over a shard face or rock the face keeps its alpha tag, so the bloom never blows the course's slabs out behind them.
+              The beam is light: added off the faces and over them alike (shardFaces.ts ADDITIVE_OFF_FACES / ADDITIVE_OVER_FACES). */}
+          {[ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES].map((split, i) => (
+            <mesh key={`beam-${i}`} position={[0, side / 2 + beam.length / 2, 0]} raycast={noRaycast} renderOrder={TARGET_BOX_ORDER}>
               <cylinderGeometry args={[beam.radius, beam.radius, beam.length, 12, 1, true]} />
-              <meshBasicMaterial color={TARGET_GREEN} toneMapped={false} transparent opacity={0.6} depthWrite={false} {...split} />
+              <meshBasicMaterial color={TARGET_GREEN} toneMapped={false} transparent opacity={0.6} {...TARGET_BOX_DEPTH} {...split} />
             </mesh>
           ))}
           {[OFF_FACES, OVER_FACES].map((split, i) => (
-            <mesh key={`ping-${i}`} raycast={noRaycast} rotation={[Math.PI / 2, 0, 0]} ref={(m) => { pings.current[i] = m }}>
+            <mesh key={`ping-${i}`} raycast={noRaycast} renderOrder={TARGET_BOX_ORDER} rotation={[Math.PI / 2, 0, 0]} ref={(m) => { pings.current[i] = m }}>
               <torusGeometry args={[ring, tube, 6, 64]} />
-              <meshBasicMaterial color={TARGET_GREEN} toneMapped={false} transparent opacity={0.85} depthWrite={false} {...split} />
+              <meshBasicMaterial color={TARGET_GREEN} toneMapped={false} transparent opacity={0.85} {...TARGET_BOX_DEPTH} {...split} />
             </mesh>
           ))}
         </>

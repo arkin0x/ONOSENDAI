@@ -10,7 +10,7 @@
  * | only relays this device alone lists are current | no |
  * | only the read-only old relay is current (useRelays READ_FALLBACK_RELAY: watched, never pinned) | no |
  * | no relay current (dead, AUTH-held, reconnected and not caught up, socket silent) | no: the relays are asked, and the move holds without an answer |
- * | the page's first look (CHECKING YOUR CHAIN) not answered | no |
+ * | the page's first look (COMPARING WITH RELAYS) not answered | no |
  */
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'

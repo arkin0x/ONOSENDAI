@@ -22,7 +22,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { AdditiveBlending, CanvasTexture, Matrix4, Vector3, type Camera, type Group, type Sprite, type SpriteMaterial } from 'three'
+import { CanvasTexture, Matrix4, Vector3, type Camera, type Group, type Sprite, type SpriteMaterial } from 'three'
 import { fromPayload, type ShardModel } from 'sno-core/shards'
 import { ShardMesh } from './ShardMesh'
 import { WorldLabel } from './WorldLabel'
@@ -45,6 +45,7 @@ import { useReducedMotion } from '../hooks/useReducedMotion'
 import type { ToyRow } from '../lib/blueprint/blueprintDb'
 import type { ViewAxes } from '../lib/space'
 import { looks, spots, TOY_SIDE } from './toySpots'
+import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES } from './shardFaces'
 
 /** Between one toy's burst and the next's. */
 export const TOY_STAGGER_MS = 150
@@ -119,7 +120,9 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
   const shard = useToyModel(toy)
   const group = useRef<Group>(null)
   const spin = useRef<Group>(null)
+  // The glow, twice: over open space and over rock or a face, split by the stencil (shardFaces.ts ADDITIVE_OFF_FACES).
   const halo = useRef<Sprite>(null)
+  const haloOver = useRef<Sprite>(null)
   const [fit, setFit] = useState<{ scale: number; centre: [number, number, number] } | null>(null)
   const [name, setName] = useState('')
   const colour = toy.maker === 'game' ? '#ff9a3c' : authorColour(toy.maker)
@@ -171,10 +174,9 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
     g.scale.setScalar(Math.max(0.0001, pop) * field.scale)
     g.visible = e >= 0 || start === -Infinity
     if (spin.current && !calm) spin.current.rotation.y = now / 1000 * 0.9 + index
-    if (halo.current) {
-      const m = halo.current.material as SpriteMaterial
-      m.opacity = (calm ? 0.45 : 0.4 + 0.15 * Math.sin(now / 500 + index)) * (calm ? rise : 1) + (calm ? 0 : 0.6 * Math.max(0, 1 - e / 400) * (e > 0 ? 1 : 0))
-    }
+    const glowOpacity = (calm ? 0.45 : 0.4 + 0.15 * Math.sin(now / 500 + index)) * (calm ? rise : 1) + (calm ? 0 : 0.6 * Math.max(0, 1 - e / 400) * (e > 0 ? 1 : 0))
+    if (halo.current) (halo.current.material as SpriteMaterial).opacity = glowOpacity
+    if (haloOver.current) (haloOver.current.material as SpriteMaterial).opacity = glowOpacity
     looks.set(toy.rowKey, { colour, name: label })
   })
   useEffect(() => () => { spots.delete(toy.rowKey); looks.delete(toy.rowKey); born.delete(toy.rowKey); bornAt.delete(toy.rowKey) }, [toy.rowKey])
@@ -182,7 +184,10 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
   return (
     <group ref={group} visible={false}>
       <sprite ref={halo} scale={TOY_SIDE * 1.7}>
-        <spriteMaterial map={tex} color={colour} transparent opacity={0} blending={AdditiveBlending} depthWrite={false} />
+        <spriteMaterial map={tex} color={colour} transparent opacity={0} depthWrite={false} {...ADDITIVE_OFF_FACES} />
+      </sprite>
+      <sprite ref={haloOver} scale={TOY_SIDE * 1.7}>
+        <spriteMaterial map={tex} color={colour} transparent opacity={0} depthWrite={false} {...ADDITIVE_OVER_FACES} />
       </sprite>
       <group ref={spin}>
         {shard && fit && (

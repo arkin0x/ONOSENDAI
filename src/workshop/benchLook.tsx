@@ -38,6 +38,7 @@
 import { useLayoutEffect, useMemo } from 'react'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import type { Vector3 } from 'three'
+import { PortalItem } from '../scene/PortalWindow'
 import { ShardMesh } from '../scene/ShardMesh'
 import { DotScale, cellsPerUnit } from '../scene/dotScale'
 import { headlampUniforms } from '../scene/headlamp'
@@ -75,14 +76,17 @@ export function BenchShard({ onFace: onShardFace, onPart: onShardPart }: {
   const onPart = (e: ThreeEvent<MouseEvent>, part: number): void => onShardPart(e, view ? view.partOf[part] : part)
   return (
     <DotScale.Provider value={look ? lookDotScale(shard.unit, scaleExp) : 1}>
-      <ShardMesh
-        shard={view?.shard ?? shard}
-        {...benchShardLook(look)}
-        still={!look && !previewing}
-        onFaceClick={tool === 'paint' || (tool === 'select' && selectKind === 'faces') ? onFace : undefined}
-        onPartClick={tool === 'select' || tool === 'face' || tool === 'paint' || tool === 'view' ? onPart : undefined}
-        selectedParts={look ? undefined : drawnSel}
-      />
+      {/* LOOK previews a portal's window as the world draws it; the edit tools keep its faces (scene/PortalWindow.tsx PortalItem). */}
+      <PortalItem.Provider value={look ? '' : null}>
+        <ShardMesh
+          shard={view?.shard ?? shard}
+          {...benchShardLook(look)}
+          still={!look && !previewing}
+          onFaceClick={tool === 'paint' || (tool === 'select' && selectKind === 'faces') ? onFace : undefined}
+          onPartClick={tool === 'select' || tool === 'face' || tool === 'paint' || tool === 'view' ? onPart : undefined}
+          selectedParts={look ? undefined : drawnSel}
+        />
+      </PortalItem.Provider>
     </DotScale.Provider>
   )
 }

@@ -707,31 +707,35 @@ describe('the pad\'s DOWN under GRAVITY absorbs a bounce (review of #649)', () =
     vi.mocked(performance.now).mockRestore()
   })
 
-  it('DOWN is on under gravity', () => {
+  it('under gravity the pad\'s DOWN is GRAVITY (owner, 2026-12-03: store/downGravity.ts): one press, holding nothing', () => {
     expect(down().disabled).toBeFalsy()
+    expect(down().sub).toBe('GRAVITY')
+    expect(down().single).toBe(true)
+    expect(down().hold).toBeUndefined()
   })
 
-  it('DOWN held from early in the jump registers at the landing: it lands and stands, and nothing is made', () => {
+  // Absorbing a bounce is the keyboard's now (C, or F): the pad's DOWN reads GRAVITY under gravity.
+  it('C held from early in the jump registers at the landing: it lands and stands, and nothing is made', () => {
     useWalk.getState().press('up')
-    // The jump reaches the pad at about 775 ms; DOWN goes down at 100, far before the window.
+    // The jump reaches the pad at about 775 ms; C goes down at 100, far before the window.
     frames(100)
-    const h = padHold(down())
-    h.onPointerDown(pointer())
+    walkKeysReleased()
+    walkKeyDown(key('KeyC'))
     frames(800)
     expect(fallState()).toBeNull()
     expect(useWalk.getState().falling).toBe(false)
     expect(useCyberspace.getState().cursor).toEqual(start)
     expect(useWalk.getState()).toMatchObject({ queue: [], open: null, behind: 0 })
-    h.onPointerUp()
+    walkKeyUp('KeyC')
     expect(posted).toHaveLength(0)
   })
 
-  it('one early tap of DOWN does not: the landing bounces', () => {
+  it('one early tap of C does not: the landing bounces', () => {
     useWalk.getState().press('up')
     frames(100)
-    const h = padHold(down())
-    h.onPointerDown(pointer())
-    h.onPointerUp()
+    walkKeysReleased()
+    walkKeyDown(key('KeyC'))
+    walkKeyUp('KeyC')
     frames(800)
     expect(fallState()).not.toBeNull()
     expect(fallState()!.v0).toBeGreaterThan(0)
@@ -824,11 +828,12 @@ describe('GRAVITY with holds (review of #651)', () => {
     expect(fallState()).not.toBeNull()
   })
 
-  it('a held Down absorbs every landing while held, read from the hold itself (no beats)', () => {
+  it('a held C absorbs every landing while held, read from the hold itself (no beats)', () => {
     begin(8)
     useWalk.getState().press('up')
     fallFrames(100)
-    padHold(gpad('down')).onPointerDown(pointer())
+    walkKeysReleased()
+    walkKeyDown(key('KeyC'))
     fallFrames(700)
     expect(fallState()).toBeNull()
     expect(useCyberspace.getState().cursor).toEqual(start)
@@ -838,17 +843,18 @@ describe('GRAVITY with holds (review of #651)', () => {
     fallFrames(800)
     expect(fallState()).toBeNull()
     expect(useCyberspace.getState().cursor).toEqual(start)
+    walkKeyUp('KeyC')
   })
 
-  it('a held Down let go: the next landing bounces again', () => {
+  it('a held C let go: the next landing bounces again', () => {
     begin(8)
     useWalk.getState().press('up')
     fallFrames(100)
-    const down = padHold(gpad('down'))
-    down.onPointerDown(pointer())
+    walkKeysReleased()
+    walkKeyDown(key('KeyC'))
     fallFrames(700)
     expect(fallState()).toBeNull()
-    down.onPointerUp()
+    walkKeyUp('KeyC')
     expect(holding()).toBe(false)
     useWalk.getState().press('up')
     for (let t = 0; t < 2000 && fallState() && fallState()!.v0 <= JUMP_SPEED + 1e-9; t += 16) fallFrames(16)
@@ -867,12 +873,12 @@ describe('GRAVITY with holds (review of #651)', () => {
     expect(fallState()!.v0).toBeCloseTo(Math.sqrt(2 * WALK_GRAVITY * 13), 6)
   })
 
-  it('JUMP pressed while DOWN is held: the two cancel, and nothing jumps', () => {
+  it('JUMP pressed while C is held: the two cancel, and nothing jumps', () => {
     begin(null)
-    const down = padHold(gpad('down'))
-    down.onPointerDown(pointer())
+    walkKeysReleased()
+    walkKeyDown(key('KeyC'))
     padHold(gpad('jump')).onPointerDown(pointer())
     expect(fallState()).toBeNull()
-    down.onPointerUp()
+    walkKeyUp('KeyC')
   })
 })

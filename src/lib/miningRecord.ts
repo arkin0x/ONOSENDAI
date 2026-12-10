@@ -39,7 +39,7 @@
 import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import type { EventTemplate, NostrEvent } from './events'
 import { fromBase64, newRecordKey, openShard, sealShard, shardContent, toBase64 } from './hidesRecord'
-import { MAXK_AT_LEAST, RARE_TARGET, featuresOf } from './terrain/generate'
+import { MAXK_AT_LEAST, featuresOf, rareTargetOf } from './terrain/generate'
 import { groundWriteRevision } from './terrain/groundRevision'
 
 export { newRecordKey, openShard as openRecord, sealShard as sealRecord, shardContent as recordContent }
@@ -130,8 +130,8 @@ const MAX_UNKNOWN = 64
 const RECORD_FIELDS = new Set(['v', 'devices', 'first', 'best', 'days'])
 const DEVICE_FIELDS = new Set(['c', 'k', 'u'])
 
-/** The fields of `o` outside `known`, or undefined when there are none. */
-function extrasOf(o: Record<string, unknown>, known: ReadonlySet<string>): Extra | undefined {
+/** The fields of `o` outside `known`, or undefined when there are none (lib/inventoryRecord.ts carries them the same way). */
+export function extrasOf(o: Record<string, unknown>, known: ReadonlySet<string>): Extra | undefined {
   const out: Extra = {}
   let n = 0
   for (const [key, value] of Object.entries(o)) {
@@ -156,7 +156,7 @@ function numbersOf(o: unknown, ok: (n: unknown) => n is number, known: readonly 
 }
 
 /** Two sets of carried fields as one: the second's stand over the first's. */
-function mergeExtra(a: Extra | undefined, b: Extra | undefined): Extra | undefined {
+export function mergeExtra(a: Extra | undefined, b: Extra | undefined): Extra | undefined {
   return a || b ? { ...a, ...b } : undefined
 }
 
@@ -328,10 +328,11 @@ export function longestStreak(r: Pick<MiningRecord, 'days' | 'best'>): number {
  * null for the ground's own kinds, which every chunk has plenty of.
  */
 export function rarityOf(id: number): number | null {
-  const rare = RARE_TARGET[id]
+  // The rare band and the veins as the revision fresh chunks are surveyed at makes them (lib/terrain/groundRevision.ts).
+  const revision = groundWriteRevision()
+  const rare = rareTargetOf(revision)[id]
   if (rare !== undefined) return rare
-  // The veins as the revision fresh chunks are surveyed at makes them (lib/terrain/groundRevision.ts).
-  const f = featuresOf(groundWriteRevision())
+  const f = featuresOf(revision)
   const vein = ({ 40: f.ferrovein, 41: f.cobaltine, 8: f.prismite, 42: f.glowcore } as Record<number, { t: number; minK: number }>)[id]
   if (vein) return (vein.t / 2 ** 32) * MAXK_AT_LEAST[vein.minK]
   return null

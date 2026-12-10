@@ -60,11 +60,10 @@ import { useWalk } from '../useWalk'
 import { useScan } from '../useScan'
 import { useRegion } from '../useRegion'
 import { applyArrivalMode } from '../arrivalMode'
-import { buildToHop, currentPadMode, cycleMode, enterWalk, leaveWalk } from '../padMode'
+import { buildToHop, currentPadMode} from '../padMode'
 import { escapeTop, topEscape } from '../../hooks/useEscape'
 import { viewingLabel } from '../../hud/FocusBar'
 import { spectate, stopSpectating } from '../../lib/spectator'
-import { leavePlanting } from '../../tutorial/director'
 import { placeSpawn } from '../fixtures/placeSpawn'
 import type { Position } from '../../lib/space'
 
@@ -240,12 +239,6 @@ describe('every way out of BUILD goes back to HOP', () => {
     expectHop()
   })
 
-  it('the tutorial’s bud leaves BUILD to HOP', () => {
-    buildAway()
-    leavePlanting()
-    expectHop()
-  })
-
   it('BUILD entered from WALK leaves to HOP too; WALK is not brought back (the default; flagged for the owner)', () => {
     useWalk.getState().enter()
     expect(currentPadMode()).toBe('walk')
@@ -268,29 +261,7 @@ describe('what leaving BUILD does not change', () => {
     useShards.setState({ pending: null })
   })
 
-  it('the ring still goes BUILD to SCAN at the build cursor and zoom, handing the view on without ending it', () => {
-    buildAway()
-    const at = { ...S().cursor }
-    const zoom = S().scaleExp
-    // A hand-off never lets the view go to nothing, which would reopen what a view came from.
-    let emptied = false
-    const off = useCyberspace.subscribe((s, prev) => { if (prev.focus !== null && s.focus === null) emptied = true })
-    cycleMode()
-    off()
-    expect(emptied).toBe(false)
-    expect(currentPadMode()).toBe('scan')
-    expect(S().cursor).toEqual(at)
-    expect(S().scaleExp).toBe(zoom)
-    expect(S().viewing()).toBe(true)
-  })
 
-  it('WALK from BUILD and back still comes back to BUILD', () => {
-    B().enter('build')
-    enterWalk()
-    expect(currentPadMode()).toBe('walk')
-    leaveWalk()
-    expect(currentPadMode()).toBe('build')
-  })
 
   it('spectating, leaving BUILD goes back to watching them (there is no HOP there)', async () => {
     const them = getPublicKey(generateSecretKey())

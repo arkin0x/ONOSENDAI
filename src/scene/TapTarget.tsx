@@ -70,11 +70,12 @@
 import { useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 import { useThree, type ThreeEvent } from '@react-three/fiber'
 import { BackSide, Box3, FrontSide, Mesh, PerspectiveCamera, Raycaster, Vector3, type Camera, type Intersection, type Material, type Object3D, type Ray } from 'three'
-import { CAMERA_NEAR, FOV } from './camera'
+import { CAMERA_NEAR, FOV_VERTICAL_MIN } from './camera'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { tapsPassThrough } from './BuildOccluders'
 import { hitDepth, isSoftHit } from './softPick'
 import { blockedNearer, idleOccluder } from './TapOccluder'
+import type { Position } from '../lib/space'
 
 /** Below this many pixels across, an object is a speck and takes no taps. */
 export const MIN_VISIBLE_PX = 4
@@ -147,7 +148,10 @@ export const CULL_EXTENT_MIN = 64
  * placed objects. Worked out from the worst case rather than chosen: a model
  * `extent` each side of the origin (2 x extent + 1 units per axis, measured
  * along the diagonal), as close to the camera as anything is drawn
- * (CAMERA_NEAR), on a MAX_VIEWPORT_PX tall screen. At the usual size it is 22:
+ * (CAMERA_NEAR), on a MAX_VIEWPORT_PX tall screen, under the narrowest vertical
+ * angle the camera is ever given (FOV_VERTICAL_MIN: Settings' portrait field
+ * of view can narrow it, and a narrower angle draws things bigger). At the
+ * usual size it is 22, as it was at FOV:
  * a shard of up to 64 units at unit 2^X is never visible from 2^(X + 22) out.
  * A larger shard (the bound is 4,096 units since 2026-11-23, DECK-0003 §1.8)
  * earns its own bound, a doubling per doubling of its size, and only for
@@ -158,7 +162,7 @@ export const CULL_EXTENT_MIN = 64
  */
 export function farCullDoublings(extent: number = CULL_EXTENT_MIN): number {
   const span = Math.sqrt(3) * (2 * Math.max(CULL_EXTENT_MIN, extent) + 1)
-  return Math.ceil(Math.log2((span * pxPerUnit(FOV, MAX_VIEWPORT_PX, CAMERA_NEAR)) / MIN_VISIBLE_PX))
+  return Math.ceil(Math.log2((span * pxPerUnit(FOV_VERTICAL_MIN, MAX_VIEWPORT_PX, CAMERA_NEAR)) / MIN_VISIBLE_PX))
 }
 
 /** Pixels per world unit at `distance` from a perspective camera. */
@@ -180,7 +184,8 @@ export function targetSpan(drawn: [number, number, number], pxPerWorld: number, 
 }
 
 interface Props {
-  onTap: () => void
+  /** What the tap does; it is handed the tap's ray (render space) and camera, for a target that puts the cursor where it was hit. */
+  onTap: (ray: Ray, camera: Camera) => void
   /** The drawn object to measure (a shard). */
   measure?: RefObject<Object3D>
   /** A fixed on-screen size instead, in pixels, centred at `at` (a message's mark). */
@@ -205,6 +210,12 @@ interface Props {
    */
   yields?: boolean
   /**
+   * A city piece or placed shard (WorldShards): it leaves the tap to a hyperjump block it stands round, when it draws
+   * nothing solid in front of the block (stopTakesTap; owner, 2026-12-10, the Cyber City at block 500,000). Opt-in:
+   * an avatar, a chest, an item or a look mark keeps every tap it had, a person standing at a station included.
+   */
+  yieldsToStops?: boolean
+  /**
    * The key its drawn object is registered under among what may block the
    * build cursor (BuildOccluders): while that is dimmed, the target takes no
    * rays, and a tap reaches what is behind it.
@@ -217,6 +228,11 @@ interface Props {
    * absent, a shard's rules (what surrounds you is not a thing to tap).
    */
   upClose?: number
+  /**
+   * Where a finger in VIEW puts the cursor, for the tap's ray (scene/ViewTapLayer.tsx nearestTapClaim, and the tap's
+   * own handler): the cell the ray meets a shard's surface in (WorldShards placedAimAt).
+   */
+  aimAt?: (ray: Ray, camera?: Camera) => Position | null
 }
 
 /**
@@ -305,6 +321,54 @@ export function solidYields(intersections: ReadonlyArray<TapHit>, self: unknown,
   return false
 }
 
+/** The userData `tapPriority` of a hyperjump block's tap target (scene/StopCubes.tsx, StopField's nearest port). */
+export const STOP_TAP = 'stop'
+
+/**
+ * Whether a hyperjump block under the same tap takes it from a shard (owner, 2026-12-10: tapping the block in the Cyber
+ * City at block 500,000 opened the plaza tile or the haze it stands in). Only a block the ray really hit (its own
+ * target among R3F's intersections, not hidden by blocks nearer), and only when the shard draws nothing solid in front
+ * of it: `drawnBefore(d)` says whether the ray meets a solid face of the shard nearer than `d`. A shard whose box (or
+ * fog's pick volume) merely holds the block is air, lights or haze there, and leaves the tap to it; a wall or tile the
+ * ray meets before the block still takes it, and so does anything but a shard met first (an avatar at the station:
+ * the tap is as it was on v2). The nearest block decides: blocks and faces nearer than it are nearer than every
+ * block behind it too, so `drawnBefore` is asked once. Pure.
+ */
+export function stopTakesTap(intersections: ReadonlyArray<TapHit>, drawnBefore: (distance: number) => boolean): boolean {
+  const block = intersections.find((i) => i.object.userData?.tapPriority === STOP_TAP)
+  if (!block) return false
+  if (blockedNearer(intersections as ReadonlyArray<{ object: { userData?: Record<string, unknown> }; distance: number }>, block.distance)) return false
+  // Another tap target met before the block that is not a shard (an avatar standing at the station, a chest, an
+  // item): the tap goes on as on v2, the shard keeping it from them as it always has, never to the block past them.
+  if (intersections.some((i) => i.distance < block.distance && i.object.userData?.tapJudge !== undefined && i.object.userData?.yieldsToStops !== true)) return false
+  return !drawnBefore(block.distance)
+}
+
+/**
+ * Whether `drawn` (a shard as drawn) stands clearly in front of a block `distance` along `ray`: the ray meets a solid
+ * face of it nearer. Its box holding the block is not enough (the plaza's tile and haze round block 500,000), and
+ * points, lines and fog are not in front (a city's window lights, the haze the block glows in): they are hit within a
+ * finger's slop of the ray, and would take every tap on the block they surround. `from`, when given, is where the
+ * ray is cast from along its direction (a chest stood in casts from `inner`, as TapTarget's judge does); distances are
+ * still measured from the eye. `raycaster` is the caller's to reuse; it is left as it was found but for its ray.
+ */
+export function solidInFront(drawn: Object3D, ray: Ray, distance: number, raycaster: Raycaster, from?: Vector3): boolean {
+  const { Points, Line } = raycaster.params
+  const far = raycaster.far
+  const origin = from ?? ray.origin
+  raycaster.set(origin, ray.direction)
+  raycaster.params.Points = { threshold: 0 }
+  raycaster.params.Line = { threshold: 0 }
+  raycaster.far = distance + origin.distanceTo(ray.origin)
+  try {
+    return raycaster.intersectObject(drawn, true).some((h) => h.point.distanceTo(ray.origin) < distance && (h.object as Mesh).isMesh === true && !isSoftHit(h.object))
+  } finally {
+    raycaster.params.Points = Points
+    raycaster.params.Line = Line
+    raycaster.far = far
+  }
+}
+
 const claimHits: Intersection[] = []
 
 /**
@@ -330,6 +394,27 @@ export function tapClaimNearer(raycaster: Raycaster, objects: ReadonlyArray<Obje
   }
   claimHits.length = 0
   return false
+}
+
+/**
+ * The nearest tap target along `raycaster`'s ray that would claim a tap, and
+ * how far (render units), or null: what a finger held in VIEW shows and aims
+ * at (scene/ViewTapLayer.tsx), the same targets and judges tapClaimNearer asks.
+ */
+export function nearestTapClaim(raycaster: Raycaster, objects: ReadonlyArray<Object3D>): { object: Object3D; distance: number } | null {
+  let best: { object: Object3D; distance: number } | null = null
+  for (const o of objects) {
+    const judge = o.userData?.tapJudge as TapJudge | undefined
+    if (!judge) continue
+    claimHits.length = 0
+    o.raycast(raycaster, claimHits)
+    for (const h of claimHits) {
+      const claim = judge(raycaster.ray, h.distance)
+      if (claim && (!best || claim.distance < best.distance)) best = { object: o, distance: claim.distance }
+    }
+  }
+  claimHits.length = 0
+  return best
 }
 
 /** A yielding target's claim to another target: none. */
@@ -496,7 +581,7 @@ export function tapRaycast(view: () => TapView, spec: { current: TapSpec }, out:
   }
 }
 
-export function TapTarget({ onTap, measure, px, side, minVisible, at, yields = false, occluder, upClose }: Props): JSX.Element {
+export function TapTarget({ onTap, measure, px, side, minVisible, at, yields = false, yieldsToStops = false, occluder, upClose, aimAt }: Props): JSX.Element {
   const hit = useRef<Mesh>(null)
   const get = useThree((s) => s.get)
   const precise = useRef(new Raycaster())
@@ -541,9 +626,21 @@ export function TapTarget({ onTap, measure, px, side, minVisible, at, yields = f
     // Measured from the eye (the ray from `inner`, a chest stood in, starts nearer).
     return isSoftHit(first.object) ? { distance: hitDepth(first, ray.origin), soft: true } : { distance: first.point.distanceTo(ray.origin), soft: false }
   }
+  /**
+   * Whether what this target draws stands in front of a block `distance` along the ray (stopTakesTap, solidInFront),
+   * cast from where the judge casts: `inner` when the eye stands in its box.
+   */
+  const drawnBefore = (ray: Ray, distance: number): boolean => {
+    if (!measure?.current) return false
+    const { around, inner } = measured.current
+    return solidInFront(measure.current, ray, distance, precise.current, around && inner ? inner : undefined)
+  }
   // What another target under the same tap reads (softYields). One that yields never takes a tap from another, so it claims nothing there.
   useLayoutEffect(() => {
     if (hit.current) hit.current.userData.tapJudge = yields ? noClaim : judge
+    if (hit.current) hit.current.userData.aimAt = aimAt
+    // Read by the stop field's dot pick: a shard's target leaves it a block it stands round (StopField nearestDot).
+    if (hit.current) hit.current.userData.yieldsToStops = yieldsToStops
   })
 
   const tap = (e: ThreeEvent<MouseEvent>): void => {
@@ -555,6 +652,9 @@ export function TapTarget({ onTap, measure, px, side, minVisible, at, yields = f
     // travel on to it (not stopping propagation is how R3F does that).
     // One the blocks hide is not under it at all (TapOccluder.tsx).
     if (measure && e.intersections.some((i) => i.object.userData?.tapPriority === 'mark' && !blockedNearer(e.intersections, i.distance))) return
+    // A hyperjump block the ray hit, with nothing this shard draws in front of it, takes the tap (stopTakesTap). Shards
+    // only: an avatar, a chest, an item or a look mark keeps the tap (yieldsToStops).
+    if (yieldsToStops && measure && stopTakesTap(e.intersections, (d) => drawnBefore(e.ray, d))) return
     const claim = judge(e.ray, e.distance)
     if (!claim) return
     // A message's box met before what this target draws takes the tap: leave it to travel on to the box.
@@ -566,7 +666,7 @@ export function TapTarget({ onTap, measure, px, side, minVisible, at, yields = f
     if (claim.soft ? softYields(e.intersections, hit.current, e.ray, claim.distance) : solidYields(e.intersections, hit.current, e.ray, claim.distance)) return
     e.stopPropagation()
     markSceneTapHandled()
-    onTap()
+    onTap(e.ray, e.camera)
   }
 
   return (

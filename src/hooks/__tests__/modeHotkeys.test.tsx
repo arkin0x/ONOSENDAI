@@ -54,6 +54,7 @@ vi.mock('../../lib/chains', async (importOriginal) => ({
 
 import { mount, settled, type Mounted } from '../../test/elementRoot'
 import { useKeyboard } from '../useKeyboard'
+import { useViewToggle } from '../../store/viewToggle'
 import { useMenuIsOpen, useMenuOpen } from '../useMenuOpen'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
@@ -65,12 +66,19 @@ import { useTv } from '../../store/useTv'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useHyperspace } from '../../store/useHyperspace'
 import { useNewcomer } from '../../newcomer/useNewcomer'
-import { backOf, currentPadMode, cycleMode, leaveTerrain, modeKeyAllowed, switchMode, watchLastRing } from '../../store/padMode'
+import { currentPadMode, leaveTerrain, switchMode, watchLastRing } from '../../store/padMode'
+import { closeSavedChunks, useSavedChunksUi } from '../../terrain/savedChunksUi'
 import { useDemo } from '../../store/useDemo'
 import { MODES, resetModes, setModeOn, updateModes, useModes } from '../../store/modeOrder'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { chipsFolded, setChipsFolded } from '../../store/chipsFold'
 import { registerEscape } from '../useEscape'
+import { useTerrain } from '../../store/useTerrain'
+import { InventorySheet } from '../../terrain/TerrainView'
+import { useRegion } from '../../store/useRegion'
+import { useRoomOutline } from '../../store/useRoomOutline'
+import { rememberOpened, resetOpenedChests } from '../../store/useOpenedChests'
+import type { Hidden } from '../../lib/hidden'
 
 const S = () => useCyberspace.getState()
 
@@ -132,66 +140,21 @@ describe('H, V, Y', () => {
     expect(keys).toMatchObject({ hop: 'H', view: 'V', walk: 'Y', build: 'B', scan: 'N' })
   })
 
-  it('go straight into their mode, from any mode', () => {
-    press('KeyV')
-    expect(currentPadMode()).toBe('view')
-    press('KeyH')
-    expect(currentPadMode()).toBe('hop')
-    press('KeyY')
-    expect(currentPadMode()).toBe('walk')
-    press('KeyV')
-    expect(currentPadMode()).toBe('view')
-    press('KeyB')
-    expect(currentPadMode()).toBe('build')
-    press('KeyH')
-    expect(currentPadMode()).toBe('hop')
-    // In it already: nothing.
-    press('KeyH')
-    expect(currentPadMode()).toBe('hop')
-  })
+  // Into HOP, WALK and BUILD by H, Y and B, and the ring's turns past them, were these tests: only MAIN and VIEW now
+  // (owner, 2026-12-03); the keys answer once instead (hooks/__tests__/mainViewKeys.test.tsx).
 
-  it('move the ring and the toggle no more than B and N: out of WALK, back to the mode Y came from', () => {
-    switchMode('view')
-    press('KeyY')
-    expect(currentPadMode()).toBe('walk')
-    expect(useWalk.getState().from).toBe('view')
-    cycleMode()
-    expect(currentPadMode()).toBe('view')
-    // The toggle slot is BUILD, the ring on SCAN: V into VIEW, the dim button back to SCAN.
-    updateModes(() => ({ order: ['build', 'hop', 'view', 'scan', 'walk'], off: [] }))
-    switchMode('scan')
-    press('KeyV')
-    expect(currentPadMode()).toBe('view')
-    expect(useModes.getState().lastRing).toBe('view')
-    expect(backOf('build')).toBe('view')
-  })
-
-  it('open a mode turned off in MODES too, as B and N do: off is only out of the turns', () => {
-    updateModes((s) => setModeOn(setModeOn(setModeOn(setModeOn(s, 'view', false), 'walk', false), 'build', false), 'terrain', false))
-    expect(modeKeyAllowed('view')).toBe(true)
-    press('KeyV')
-    expect(currentPadMode()).toBe('view')
-    press('KeyH')
-    expect(currentPadMode()).toBe('hop')
-    press('KeyY')
-    expect(currentPadMode()).toBe('walk')
-    press('KeyH')
-    expect(currentPadMode()).toBe('hop')
-    press('KeyB')
-    expect(currentPadMode()).toBe('build')
-    press('KeyH')
-    expect(currentPadMode()).toBe('hop')
-    // Still out of the turns: the mode button passes over them.
-    cycleMode()
-    expect(currentPadMode()).toBe('scan')
-  })
-
-  it('T opens TERRAIN turned off in MODES too; the newcomer view, a tour run, /demo and TV keep it shut', async () => {
+  it('T opens TERRAIN turned off in MODES too, and in it T is SAVED; the newcomer view, a tour run and TV keep it shut, /demo does not', async () => {
     expect(Object.fromEntries(MODES.map((m) => [m.id, m.key])).terrain).toBe('T')
     updateModes((s) => setModeOn(s, 'terrain', false))
     press('KeyT')
     await settled()
     expect(currentPadMode()).toBe('terrain')
+    // Caught in the old HOP, T was MAIN and SAVED stays shut; in MAIN, T is SAVED (owner, 2026-12-03).
+    expect(useSavedChunksUi.getState().open).toBe(false)
+    press('KeyT')
+    expect(useSavedChunksUi.getState().open).toBe(true)
+    expect(currentPadMode()).toBe('terrain')
+    closeSavedChunks()
     leaveTerrain()
     await settled()
     expect(currentPadMode()).toBe('hop')
@@ -203,14 +166,18 @@ describe('H, V, Y', () => {
     press('KeyT')
     expect(currentPadMode()).toBe('hop')
     useTutorial.setState({ active: false })
-    useDemo.setState({ active: true })
-    press('KeyT')
-    expect(currentPadMode()).toBe('hop')
-    useDemo.setState({ active: false })
     useTv.setState({ on: true })
     press('KeyT')
     expect(currentPadMode()).toBe('hop')
     useTv.setState({ on: false })
+    // The /demo tour stands on MAIN and VIEW (tour-main-view PLAN.md 3.1): T is MAIN there, as past the tour.
+    useDemo.setState({ active: true })
+    press('KeyT')
+    await settled()
+    expect(currentPadMode()).toBe('terrain')
+    leaveTerrain()
+    await settled()
+    useDemo.setState({ active: false })
   })
 
   it('follow the default list in the newcomer view and a tour run, and nothing in TV', () => {
@@ -240,7 +207,9 @@ describe('H, V, Y', () => {
     expect(currentPadMode()).toBe('hop')
   })
 
-  it('go into VIEW or WALK only at rest, as the pad offers them: not with a hop lined up, a proof computing or a placement pending', () => {
+  // WALK by Y is the teaching list's now: past the tour Y answers from any mode (hooks/__tests__/mainViewKeys.test.tsx).
+  it('on the teaching list, go into VIEW or WALK only at rest, as the pad offers them: not with a hop lined up, a proof computing or a placement pending', () => {
+    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } })
     S().moveCursor({ axis: 'x', dir: 1 })
     press('KeyY')
     press('KeyV')
@@ -264,7 +233,8 @@ describe('H, V, Y', () => {
     expect(currentPadMode()).toBe('walk')
   })
 
-  it('out of WALK with steps still to prove: the first press stops them, the second leaves, as X does', () => {
+  it('on the teaching list, out of WALK with steps still to prove: the first press stops them, the second leaves, as X does', () => {
+    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } })
     press('KeyY')
     expect(currentPadMode()).toBe('walk')
     useWalk.setState({ behind: 2 })
@@ -282,6 +252,67 @@ describe('H, V, Y', () => {
     press('KeyV', { tagName: 'SELECT', closest: () => null })
     press('KeyV', { tagName: 'DIV', isContentEditable: true, closest: () => null })
     expect(currentPadMode()).toBe('hop')
+  })
+
+  it('Tab is VIEW\'s key with V (owner, 2026-12-03): MAIN into VIEW and back every time, a ring VIEW back to MAIN; elsewhere it steps the view back', async () => {
+    press('KeyT')
+    await settled()
+    expect(currentPadMode()).toBe('terrain')
+    for (let k = 0; k < 3; k++) {
+      press('Tab')
+      expect(currentPadMode()).toBe('view')
+      press('Tab')
+      await settled()
+      expect(currentPadMode()).toBe('terrain')
+    }
+    // V and Tab take turns: one opens, the other goes back.
+    press('KeyV')
+    expect(currentPadMode()).toBe('view')
+    press('Tab')
+    await settled()
+    expect(currentPadMode()).toBe('terrain')
+    // A VIEW reached another way: Tab is MAIN too.
+    leaveTerrain()
+    await settled()
+    switchMode('view')
+    press('Tab')
+    await settled()
+    expect(currentPadMode()).toBe('terrain')
+    // In HOP, Tab steps the view back as before and changes no mode.
+    leaveTerrain()
+    await settled()
+    switchMode('hop')
+    expect(currentPadMode()).toBe('hop')
+    S().rotate('left')
+    const before = S().viewHistory.length
+    press('Tab')
+    expect(currentPadMode()).toBe('hop')
+    expect(S().viewHistory.length).toBe(before - 1)
+  })
+
+  it('Tab with a sheet or dialog open (the BAG), or the focus in a dialog, menu or tab row: the browser\'s, no mode changes', async () => {
+    press('KeyT')
+    await settled()
+    expect(currentPadMode()).toBe('terrain')
+    // The real bag, open (terrain/TerrainView.tsx InventorySheet): it registers as an open window itself.
+    useTerrain.getState().setSheet(true)
+    const bag = await mount(createElement(InventorySheet))
+    try {
+      expect(bag.says('BAG')).toBe(true)
+      press('Tab')
+      await settled()
+      expect(currentPadMode()).toBe('terrain')
+    } finally {
+      useTerrain.getState().setSheet(false)
+      await bag.unmount()
+    }
+    for (const role of ['[role="dialog"]', '[role="menu"]', '[role="tablist"]']) {
+      press('Tab', { tagName: 'BUTTON', closest: (q: string) => (q.includes(role) ? {} : null) })
+      expect(currentPadMode()).toBe('terrain')
+    }
+    // Nothing open: Tab is VIEW's key again.
+    press('Tab')
+    expect(currentPadMode()).toBe('view')
   })
 
   it('in the workshop are the bench\'s, not ours', () => {
@@ -353,9 +384,12 @@ describe('M', () => {
   })
 })
 
-/** H inside TERRAIN: TERRAIN's own keys (terrain/TerrainView.tsx terrainKeys, in capture) leave it to HOP (review of #950). */
+/**
+ * H inside TERRAIN: TERRAIN's own keys (terrain/TerrainView.tsx terrainKeys, in capture) leave it to the main keymap
+ * (review of #950), which opens VIEW: HOP is VIEW's button now, not a mode to go to from MAIN (owner, 2026-12-03).
+ */
 describe('H from TERRAIN', () => {
-  it('still goes to HOP: TERRAIN\'s keys hear it first and neither take it nor stop it', async () => {
+  it('opens VIEW, remembered as opened from MAIN: TERRAIN\'s keys hear it first and neither take it nor stop it', async () => {
     const { terrainKeys } = await import('../../terrain/TerrainView')
     press('KeyT')
     await settled()
@@ -375,9 +409,29 @@ describe('H from TERRAIN', () => {
       expect(e.defaultPrevented).toBe(false)
       for (const f of listeners.get('keydown') ?? []) if (!stopped) f(e)
       await settled()
-      expect(currentPadMode()).toBe('hop')
+      expect(currentPadMode()).toBe('view')
+      expect(useViewToggle.getState().fromMain).toBe(true)
     } finally {
       stop()
+    }
+  })
+})
+
+/** Enter in VIEW no longer commits: HOP HERE is a hold (Space held, or the button), never one press (owner, 2026-12-03). */
+describe('Enter in VIEW', () => {
+  it('commits nothing, the cursor away or not, and VIEW stays', () => {
+    const commit = vi.fn(async () => {})
+    const real = useCyberspace.getState().commit
+    useCyberspace.setState({ commit })
+    try {
+      press('KeyV')
+      expect(currentPadMode()).toBe('view')
+      useCyberspace.getState().moveCursor({ axis: 'x', dir: 1 })
+      press('Enter')
+      expect(commit).not.toHaveBeenCalled()
+      expect(currentPadMode()).toBe('view')
+    } finally {
+      useCyberspace.setState({ commit: real })
     }
   })
 })
@@ -438,5 +492,47 @@ describe('U', () => {
     const src = readFileSync(resolve(__dirname, '../useKeyboard.ts'), 'utf8')
     expect(src.match(/'KeyU'/g)?.length ?? 0).toBe(1)
     expect(readFileSync(resolve(__dirname, '../../lib/walkKeys.ts'), 'utf8').includes('KeyU')).toBe(false)
+  })
+})
+
+describe('O', () => {
+  /** A door of someone else's at your avatar, its room of height 3 opened by you. */
+  function openRoomHere(): void {
+    const id = 'd'.repeat(64)
+    const signer = 'ab'.repeat(32)
+    const lock = 'cd'.repeat(32)
+    const door = { eventId: id, inner: { id, pubkey: signer, kind: 1, created_at: 1, content: '', tags: [['door', '3']] }, bagId: 'f'.repeat(64), lookupId: 'e'.repeat(64), author: signer, at: S().position, plane: S().headPlane, height: 3, createdAt: 1, type: 'chest', chest: { name: 'Vault', lockPubkey: lock } } as unknown as Hidden
+    useShards.setState({ discovered: { [id]: door } })
+    rememberOpened(S().identity.pubkey, id, lock, [])
+  }
+
+  beforeEach(() => {
+    localStorage.removeItem('onosendai:chests-opened')
+    resetOpenedChests()
+    useRoomOutline.setState({ breath: null })
+    useRegion.setState({ active: false })
+    useShards.setState({ discovered: {} })
+  })
+
+  it('breathes the outline of the room you stand in, as SHOW does', () => {
+    openRoomHere()
+    press('KeyO')
+    expect(useRoomOutline.getState().breath?.room.name).toBe('Vault')
+    const first = useRoomOutline.getState().breath!.seq
+    press('KeyO')
+    expect(useRoomOutline.getState().breath!.seq).toBe(first + 1)
+  })
+
+  it('does nothing outside a room you opened, in BUILD, or in region mode, where the chip is not offered', () => {
+    press('KeyO')
+    expect(useRoomOutline.getState().breath).toBeNull()
+    openRoomHere()
+    useBuilder.getState().enter('build')
+    press('KeyO')
+    expect(useRoomOutline.getState().breath).toBeNull()
+    useBuilder.getState().exit()
+    useRegion.setState({ active: true })
+    press('KeyO')
+    expect(useRoomOutline.getState().breath).toBeNull()
   })
 })

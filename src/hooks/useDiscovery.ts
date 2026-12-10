@@ -10,11 +10,19 @@
  * gibson: §7.5 says an aligned subtree of height h changes only when you cross
  * a boundary at that height, so a key stays valid until you do, and there is
  * nothing to recompute until then.
+ *
+ * A scan whose read was not whole (the canonical relay did not answer in time, or a bag's objects
+ * did not all come) asks again while the view stays in the same cube, with backoff
+ * (lib/readRetry.ts), and what a slow relay sends after the deadline is used when it lands: a view
+ * that stays put (the tutorial card, a /C/ link, VIEW) no longer stays empty until a reload
+ * (owner item #46, 2026-12-10).
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { query, queryEach, relaySet, troubleOf } from '../lib/relay'
-import { mergeAnswers } from '../lib/relayOutcome'
+import { CYBERSPACE_RELAY, query, queryEach, relaySet, troubleOf } from '../lib/relay'
+import { mergeAnswers, type RelayAnswer } from '../lib/relayOutcome'
+import { READ_RETRY_SLOW_MS, inPlaceOf, lateWindowFor, retryDelay, withLate } from '../lib/readRetry'
+import { ANSWER_FRESH_MS, askShared, forgetRegionAsks, sharedAsksFor } from '../lib/regionAsks'
 import { HIDDEN_KIND, unbag, type Hidden } from '../lib/hidden'
 import type { NostrEvent } from 'nostr-tools'
 import { unbagRemembered } from '../lib/foundCache'
@@ -23,7 +31,7 @@ import { hexToBytes } from '../lib/events'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from '../store/useCyberspace'
 import { useCeremony } from '../store/useCeremony'
 import { SCAN_MAX_HEIGHT, useShards } from '../store/useShards'
-import { resolveReference } from '../lib/references'
+import { tallyingResolver } from '../lib/references'
 import { useSecrets, type CurrentKey } from '../store/useSecrets'
 import { useTv } from '../store/useTv'
 import type { RegionRequest, RegionResponse } from '../workers/region.worker'
@@ -35,19 +43,7 @@ function base(v: bigint, h: number): bigint {
   return (v >> BigInt(h)) << BigInt(h)
 }
 
-/**
- * How long a region the relays answered for stays answered while you are
- * still in it. A scan runs at every crossing of the smallest cube, which in
- * WALK is every landed step, and it asked the relays again for every bag in
- * all thirteen cubes around you: the twelve larger ones unchanged, so the
- * same bags came back over and over (arkinox, 2026-11-21: WALK stutters on
- * his phone; his capture shows 200 questions and 5 to 7 MB in every 5 s).
- * Now a scan asks only about the cubes it has not had an answer for in
- * this long, whether you stayed in them or stepped out and back (forgetStale);
- * one you stay in is asked again after it, for what was hidden there
- * meanwhile.
- */
-export const ANSWER_FRESH_MS = 60_000
+export { ANSWER_FRESH_MS, askShared } from '../lib/regionAsks'
 
 /** The regions a scan should ask the relays about: those without an answer newer than ANSWER_FRESH_MS. */
 export function regionsToAsk(lookupIds: Iterable<string>, answered: ReadonlyMap<string, number>, now: number): string[] {
@@ -78,13 +74,18 @@ export function useDiscovery(): void {
   const worker = useRef<Worker | null>(null)
   const lastSig = useRef<string | null>(null)
   const reqId = useRef(0)
+  // The next try of a scan whose read was not whole (lib/readRetry.ts): let go when a new scan starts, TV starts, or the hook goes.
+  const retry = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const stopRetry = (): void => { if (retry.current !== null) { clearTimeout(retry.current); retry.current = null } }
   // When the relays last answered for each region you are in, and for which relays (regionsToAsk).
+  // The questions asked lately, running or answered, that a scan shares rather than asks again, are kept in
+  // lib/regionAsks.ts (askShared), and every reset here lets them go with the answers.
   const answered = useRef<{ relays: string; at: Map<string, number> }>({ relays: '', at: new Map() })
   // The tutorial guide's bags on this device (tutorial/guideBags.ts): when
   // they change, where you stand is scanned again, so a blue box staged
   // around you appears without a step.
   const [guideVersion, setGuideVersion] = useState(0)
-  useEffect(() => onGuideBags(() => { lastSig.current = null; answered.current.at.clear(); setGuideVersion((v) => v + 1) }), [])
+  useEffect(() => onGuideBags(() => { lastSig.current = null; answered.current.at.clear(); forgetRegionAsks(); setGuideVersion((v) => v + 1) }), [])
 
   useEffect(() => {
     worker.current = new Worker(new URL('../workers/region.worker.ts', import.meta.url), { type: 'module' })
@@ -98,6 +99,10 @@ export function useDiscovery(): void {
       // mid-scan and the second sat idle, so nothing was ever found.
       lastSig.current = null
       answered.current.at.clear()
+      forgetRegionAsks()
+      stopRetry()
+      // A try still in flight belongs to no scan now: it files nothing and schedules no other.
+      reqId.current++
       useShards.getState().setScanning(false)
     }
   }, [])
@@ -114,6 +119,8 @@ export function useDiscovery(): void {
     if (tvOn) {
       lastSig.current = null
       answered.current.at.clear()
+      forgetRegionAsks()
+      stopRetry()
       reqId.current++
       useShards.getState().setScanning(false)
       return
@@ -121,6 +128,8 @@ export function useDiscovery(): void {
     const sig = regionSignature(anchor.x, anchor.y, anchor.z)
     if (sig === lastSig.current) return
     lastSig.current = sig
+    // A new cube: the last one's tries end here.
+    stopRetry()
 
     const id = ++reqId.current
     const w = worker.current
@@ -137,6 +146,11 @@ export function useDiscovery(): void {
       if (msg.type === 'key') {
         keys.set(msg.key.lookupId, msg.key.keyHex)
         heights.set(msg.key.lookupId, msg.key.height)
+        return
+      }
+      // One height this browser could not compute: the scan goes on with the rest.
+      if (msg.type === 'skip') {
+        console.warn(`[discovery] no key at height ${msg.height}:`, msg.message)
         return
       }
       if (msg.type === 'error') {
@@ -173,10 +187,12 @@ export function useDiscovery(): void {
        * current, so what an older version of one gave stays: lib/hidden.ts
        * BagUnreadable).
        */
-      const openBags = async (events: readonly NostrEvent[], guideIds: ReadonlySet<string> = new Set()): Promise<{ found: Hidden[]; opened: string[]; unread: Set<string> }> => {
+      const openBags = async (events: readonly NostrEvent[], guideIds: ReadonlySet<string> = new Set()): Promise<{ found: Hidden[]; opened: string[]; unread: Set<string>; unsure: Set<string> }> => {
         const found: Hidden[] = []
         const opened: string[] = []
         const unread = new Set<string>()
+        // The regions with a bag missing objects that a relay did not send in time (lib/references.ts tallyingResolver).
+        const unsure = new Set<string>()
         // A frame between bags whenever the opening has held the thread for
         // 8 ms, so a full region never stalls the view while it opens.
         const pause = frameBudget()
@@ -197,19 +213,22 @@ export function useDiscovery(): void {
           const h = BigInt(height)
           const origin = { at: { x: (anchor.x >> h) << h, y: (anchor.y >> h) << h, z: (anchor.z >> h) << h }, plane }
           let items: Hidden[]
+          const tally = { unsure: 0 }
+          const resolve = tallyingResolver(tally)
           try {
             // A tutorial guide's bag is opened and forgotten: never kept in
             // the found bags, which outlive the tutorial and ask relays about
             // their authors (lib/foundCache.ts).
-            items = guideIds.has(ev.id) ? await unbag(ev, hexToBytes(keyHex), resolveReference, origin, height) : await unbagRemembered(ev, hexToBytes(keyHex), resolveReference, origin, height)
+            items = guideIds.has(ev.id) ? await unbag(ev, hexToBytes(keyHex), resolve, origin, height) : await unbagRemembered(ev, hexToBytes(keyHex), resolve, origin, height)
           } catch {
             unread.add(ev.id)
             continue
           }
+          if (tally.unsure > 0) unsure.add(region)
           if (items.length > 0) opened.push(region)
           found.push(...items)
         }
-        return { found, opened, unread }
+        return { found, opened, unread, unsure }
       }
 
       /*
@@ -268,50 +287,154 @@ export function useDiscovery(): void {
         useCeremony.getState().mark(fresh)
       }
 
-      // Only the regions not answered lately (regionsToAsk): the rest are on
-      // screen already, as the last answer for them left them. Another set of
-      // relays, or another identity, has had no answer yet.
-      const relays = `${useCyberspace.getState().identity?.pubkey ?? ''}|${relaySet().join(',')}`
+      // Another set of relays, or another identity, has had no answer yet.
+      const relaysNow = (): string => `${useCyberspace.getState().identity?.pubkey ?? ''}|${relaySet().join(',')}`
+      const relays = relaysNow()
       if (answered.current.relays !== relays) answered.current = { relays, at: new Map() }
       // A region left keeps its answer until it goes stale, as one stayed in
       // does: walking to and fro across a cube's side asked the relays again
       // at every crossing, and every relay sent the same bags back (owner's
       // phone diag, 2026-11-22). Only stale answers are let go.
       forgetStale(answered.current.at, Date.now())
-      const asking = regionsToAsk(keys.keys(), answered.current.at, Date.now())
-      if (asking.length === 0) {
-        if (id === reqId.current) useShards.getState().setScanning(false)
-        return
-      }
-      const askedAt = Date.now()
-      // A superseded scan must not write stale finds.
-      const answers = await queryEach({ kinds: [HIDDEN_KIND], '#d': asking })
-      const sent = mergeAnswers(answers)
-      // Only an answer from the canonical relay counts as an answer (relay.ts
-      // troubleOf): one it did not give (down, slow, waiting on the signer)
-      // is asked again at the next step, as every scan used to.
-      const heard = troubleOf(answers) === null
-      if (id !== reqId.current) return
-      // One version per bag, the newest, none its author deleted: relays hold
-      // different versions, and opening all of them drew what a DELETE took
-      // out (lib/bagVersions.ts; arkinox, 2026-11-03).
-      const { bags: relayBags, deletions } = await bagsToOpen(sent, query, useShards.getState().ownDoorAddresses(asking))
-      if (id !== reqId.current) return
-      const events = guided.length > 0 ? [...relayBags, ...guided] : relayBags
-      const { found, opened, unread } = await openBags(events, guideIds)
-      holdOpened(opened)
-      if (id === reqId.current) {
+
+      /**
+       * File one answer to a question about `asking`: open the bags, put what they hold in the
+       * world, and mark as answered the regions it answered whole. Whether the whole question was
+       * answered: the canonical relay answered (relay.ts troubleOf), and no bag is missing objects
+       * a relay did not send in time. A superseded scan files nothing, and counts as done.
+       */
+      const fileAnswers = async (asking: readonly string[], answers: RelayAnswer[], heard: boolean, atOf: ReadonlyMap<string, number>, askedAt: number): Promise<boolean> => {
+        const askingSet = new Set(asking)
+        const sent = mergeAnswers(answers).filter((e) => askingSet.has(e.tags.find((t) => t[0] === 'd')?.[1] ?? ''))
+        // Only an answer from the canonical relay counts as an answer (relay.ts
+        // troubleOf): one it did not give (down, slow, waiting on the signer)
+        // is asked again, below and at the next step.
+        if (id !== reqId.current) return true
+        // One version per bag, the newest, none its author deleted: relays hold
+        // different versions, and opening all of them drew what a DELETE took
+        // out (lib/bagVersions.ts; arkinox, 2026-11-03).
+        const { bags: relayBags, deletions } = await bagsToOpen(sent, query, useShards.getState().ownDoorAddresses([...asking]))
+        if (id !== reqId.current) return true
+        const events = guided.length > 0 ? [...relayBags, ...guided] : relayBags
+        const { found, opened, unread, unsure } = await openBags(events, guideIds)
+        holdOpened(opened)
+        if (id !== reqId.current) return true
         // Asked before addDiscovered, which records these as seen.
         const fresh = useShards.getState().freshOf(found)
         useShards.getState().dropStale(unread.size > 0 ? events.filter((e) => !unread.has(e.id)) : events, deletions, found)
         useShards.getState().addDiscovered(found)
         useShards.getState().honorRetractions(asking, events, deletions)
         useShards.getState().setScanning(false)
-        // Answered: not asked again while you stay in them, for a while.
-        if (heard) for (const k of asking) answered.current.at.set(k, askedAt)
+        // Answered: not asked again while you stay in them, for a while. A
+        // region with a bag missing objects is asked again (lib/references.ts
+        // keeps what did come, so only the missing ones are fetched).
+        if (heard) for (const k of asking) if (!unsure.has(k)) answered.current.at.set(k, atOf.get(k) ?? askedAt)
         // The ceremony: only for what this scan opened for the first time.
         useCeremony.getState().mark(fresh)
+        return heard && unsure.size === 0
       }
+
+      // Filings in order, one at a time: a late answer that lands while a try is still opening its
+      // bags is filed after it, so the two never interleave their writes.
+      let filing: Promise<unknown> = Promise.resolve()
+      const inTurn = <T,>(run: () => Promise<T>): Promise<T> => {
+        const next = filing.then(run, run)
+        filing = next.catch(() => undefined)
+        return next
+      }
+
+      /** The next try, `ms` from now, after `failures` tries in a row that were not whole. Not while the tab is hidden: then only a slow look. */
+      const scheduleTry = (failures: number, ms: number): void => {
+        stopRetry()
+        retry.current = setTimeout(() => {
+          retry.current = null
+          if (id !== reqId.current) return
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') { scheduleTry(failures, READ_RETRY_SLOW_MS[0]); return }
+          void tryAsk(failures).catch((err: unknown) => { console.warn('[discovery] a retry failed:', err) })
+        }, ms)
+      }
+
+      // What this scan stands on across its tries: the first try's answers from every relay, each
+      // retry's answer from the canonical relay in place of that relay's (inPlaceOf), and late ones
+      // in place of the answers they complete (withLate).
+      let standing: RelayAnswer[] = []
+      // The last try heard the canonical relay, and only objects by reference were missing: the
+      // next opens the same bags again (lib/references.ts fetches just the missing objects), with
+      // nothing downloaded again.
+      let reopen = false
+
+      /**
+       * One try: ask about the regions in view that have no answer lately (regionsToAsk), file
+       * what comes, and when that was not whole, try again after retryDelay while this scan stands
+       * (the canonical relay alone, lib/readRetry.ts), until the schedule runs out.
+       * A relay that runs out of time is listened to until the next try would start
+       * (lateWindowFor), and what it sends then is filed with the rest when it lands.
+       */
+      const tryAsk = async (failures: number): Promise<void> => {
+        // Another identity or set of relays since: the next scan asks for those.
+        if (id !== reqId.current || (failures > 0 && relaysNow() !== relays)) return
+        // Only the regions not answered lately (regionsToAsk): the rest are on
+        // screen already, as the last answer for them left them. Another set of
+        // relays, or another identity, has had no answer yet.
+        forgetStale(answered.current.at, Date.now())
+        const asking = regionsToAsk(keys.keys(), answered.current.at, Date.now())
+        if (asking.length === 0) {
+          if (id === reqId.current) useShards.getState().setScanning(false)
+          return
+        }
+        const askedAt = Date.now()
+        let asked = false
+        let done = false
+        const lateOnes: RelayAnswer[] = []
+        // Heard once every answer of the canonical relay's is in (troubleOf, one answer at a time).
+        const heardNow = (): boolean => standing.every((x) => troubleOf([x]) === null)
+        const fileLate = (a: RelayAnswer): Promise<void> => inTurn(async () => {
+          if (done || id !== reqId.current) return
+          standing = withLate(standing, a)
+          if (await fileAnswers(asking, standing, heardNow(), new Map(), askedAt)) { done = true; stopRetry() }
+        })
+        const onLate = (a: RelayAnswer | null): void => {
+          if (!a || done || id !== reqId.current) return
+          // Before this try's own answer is in, it waits for it; after, it is filed now.
+          if (asked) void fileLate(a)
+          else lateOnes.push(a)
+        }
+        const late = { ms: lateWindowFor(failures), onLate }
+        let heard: boolean
+        let atOf: ReadonlyMap<string, number> = new Map()
+        if (failures === 0) {
+          // A superseded scan must not write stale finds. A question still running for one of these regions, or
+          // answered lately, is shared, not asked again (askShared); a shared answer may hold other regions' bags too.
+          const shared = await askShared(sharedAsksFor(relays), asking, (ids) => queryEach({ kinds: [HIDDEN_KIND], '#d': ids }, undefined, { late }), askedAt)
+          if (id !== reqId.current) return
+          standing = shared.answers
+          heard = shared.heard
+          atOf = shared.atOf
+        } else if (reopen) {
+          heard = heardNow()
+        } else {
+          // A retry asks the canonical relay alone: its answer alone decides whether the read was
+          // whole (troubleOf), and every other relay's bags were filed from the first try. One that
+          // is down or refusing is not sent every bag again by every relay (review of #1222).
+          const canon = await queryEach({ kinds: [HIDDEN_KIND], '#d': asking }, undefined, { only: [CYBERSPACE_RELAY], late })
+          if (id !== reqId.current) return
+          for (const a of canon) standing = inPlaceOf(standing, a)
+          heard = heardNow()
+        }
+        asked = true
+        const whole = await inTurn(() => fileAnswers(asking, standing, heard, atOf, askedAt))
+        if (whole) { done = true; return }
+        reopen = heard
+        for (const a of lateOnes.splice(0)) void fileLate(a)
+        if (id !== reqId.current) return
+        // Not whole: asked again while this scan stands (a late answer that makes it whole stops
+        // this), until the schedule runs out; then not until the view moves.
+        await filing
+        const wait = retryDelay(failures + 1)
+        if (!done && id === reqId.current && wait !== null) scheduleTry(failures + 1, wait)
+      }
+
+      await tryAsk(0)
     }
 
     const request: RegionRequest = {

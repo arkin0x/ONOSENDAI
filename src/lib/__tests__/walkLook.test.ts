@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Vector3 } from 'three'
-import { WALK_LOOK_DEG_PER_WIDTH, clearWalkLook, lookRadPerPx, takeWalkLook, walkLookBy } from '../walkLook'
+import { WALK_LOOK_DEG_PER_WIDTH, clearWalkLook, faceWalkToward, lookRadPerPx, takeWalkFace, takeWalkLook, walkFacePending, walkLookBy } from '../walkLook'
+import type { ViewAxes } from '../space'
 import { orbitOffset } from '../../workshop/benchAxes'
 
 /** Spend everything pending at a steady frame time; returns the per-frame steps. */
@@ -87,5 +88,46 @@ describe('WALK look coast', () => {
     walkLookBy(Number.NaN, 5)
     walkLookBy(Infinity, 0)
     expect(takeWalkLook(1)).toEqual([0, 0])
+  })
+})
+
+/**
+ * The facing a stager asks for (faceWalkToward: the tour's green box on MAIN):
+ * taken once by the rig as its line of sight, in render space, from the eye
+ * back toward the camera, so the camera looks the way asked.
+ */
+describe('an asked facing', () => {
+  afterEach(() => faceWalkToward(null))
+  const plain: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
+  const turned: ViewAxes = { right: { axis: 'z', dir: -1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'x', dir: 1 } }
+
+  it('is taken once, unit length, pointing back from where to look', () => {
+    faceWalkToward({ x: 0, y: 0, z: -7 })
+    expect(walkFacePending()).toBe(true)
+    // Looking along cyberspace -z on plain axes is looking into the screen: the line from the eye to the camera is +z.
+    expect(takeWalkFace(plain)).toEqual([0, 0, 1])
+    expect(walkFacePending()).toBe(false)
+    expect(takeWalkFace(plain)).toBe(null)
+  })
+
+  it('goes through the view\'s axes', () => {
+    faceWalkToward({ x: 3, y: 0, z: 4 })
+    const v = takeWalkFace(turned)!
+    // render x is cyberspace -z, render z is cyberspace +x: looking along (0.6, 0, 0.8) is render (-0.8, 0, 0.6); the line back is its negation.
+    expect(v[0]).toBeCloseTo(0.8)
+    expect(v[1]).toBeCloseTo(0)
+    expect(v[2]).toBeCloseTo(-0.6)
+  })
+
+  it('asks nothing for null, a zero direction or one not finite, and outlives a walk\'s start (clearWalkLook)', () => {
+    faceWalkToward({ x: 0, y: 0, z: 0 })
+    expect(walkFacePending()).toBe(false)
+    faceWalkToward({ x: Number.NaN, y: 1, z: 0 })
+    expect(walkFacePending()).toBe(false)
+    faceWalkToward({ x: 1, y: 0, z: 0 })
+    clearWalkLook()
+    expect(walkFacePending()).toBe(true)
+    faceWalkToward(null)
+    expect(takeWalkFace(plain)).toBe(null)
   })
 })

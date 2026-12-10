@@ -56,7 +56,7 @@ const cdp = await ctx.newCDPSession(page)
 // owner's phone, where the bar's labels wrap beside the pad.
 if (process.env.TEXT) {
   await page.addInitScript((k) => {
-    const css = `.deploybar__label, .deploybar__value, .deploybar__hint, .deploybar__title, .deploybar__deploy, .deploybar__cancel, .deploybar__toggle, .deploybar__doorchip, .deploybar__warn, .deploybar__shallow, .deploybar__head .deploybar__deploy { zoom: ${k}; }`
+    const css = `.deploybar__title, .deploybar__deploy, .deploybar__cancel, .deploybar__local, .dstrip, .dcard__head, .dcard__value, .dcard__foot, .dcard__btn { zoom: ${k}; }`
     const add = () => { const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st) }
     if (document.head) add(); else document.addEventListener('DOMContentLoaded', add)
   }, process.env.TEXT)
@@ -102,6 +102,12 @@ async function lineUp(padOpen) {
 /** One real tap at the centre of the button labelled `label`, and what followed. */
 async function tap(label) {
   const sel = label.startsWith('css:') ? label.slice(4) : `.deploybar button[aria-label="${label}"]`
+  // The control's card into view first: one card is in view at a time (the deploy cards), so its pager tile is tapped.
+  await page.evaluate((q) => {
+    const card = document.querySelector(q)?.closest('[data-card-i]')
+    if (card) document.querySelectorAll('.dcards__tile')[Number(card.dataset.cardI)]?.click()
+  }, sel)
+  await sleep(500)
   const box = await page.locator(sel).first().boundingBox().catch(() => null)
   if (!box) return { label, missing: true }
   await page.evaluate(() => { window.__taps = [] })
@@ -120,7 +126,7 @@ async function tap(label) {
 
 /**
  * SCENARIO=room-move: a door of yours here, an audio hidden in its room, then
- * MOVE on that audio, the owner's case: SEAL IN ROOM offered, or the room on.
+ * MOVE on that audio, the owner's case: the ROOM card on OUTSIDE, or IN ROOM.
  */
 async function roomMove(padOpen) {
   if (!roomMove.id) {

@@ -51,7 +51,7 @@ import { FINGER_DEPTH, FINGER_SLOP, TerrainView, developHere, fingerZone, follow
 import { useTutorial } from '../../store/useTutorial'
 import { GLOW_BRIGHT_COLOUR, GLOW_BRIGHT_FACE, GLOW_BRIGHT_MS, GLOW_COLOUR, GLOW_FLASH_FACE, glowColour, glowLook, type GlowLook } from '../surveyGlow'
 import { PLOT_OUTLINES_MAX, plotsToOutline } from '../plotOutline'
-import { FACE_GLOW_BASE, FACE_GLOW_EDGE, makePlotFaces, makePlotOutlines, plotHere } from '../../scene/PlotOutline'
+import { FACE_GLOW_BASE, FACE_GLOW_EDGE, makePlotFaces, makePlotOutline, plotHere } from '../../scene/PlotOutline'
 import { useTerrain } from '../../store/useTerrain'
 import { useCyberspace } from '../../store/useCyberspace'
 import { emptyInventory } from '../../lib/terrain/terrainDb'
@@ -361,14 +361,16 @@ describe('the flash and the outline', () => {
     f.geometry.dispose(); f.material.dispose()
   })
 
-  it('the outline: one shared geometry and one blue material for a pool of 27 lines, hidden until a plot needs one, never taking a tap', () => {
-    const pool = makePlotOutlines()
-    expect(pool.lines).toHaveLength(PLOT_OUTLINES_MAX)
-    expect(pool.lines.every((l) => l.geometry === pool.geometry && l.material === pool.material && !l.visible)).toBe(true)
-    expect(`#${pool.material.color.getHexString()}`).toBe(DEVELOP_BLUE)
+  it('the outline: one line in a plot\'s blue for every plot near you, hidden until a plot needs it, never taking a tap', () => {
+    const o = makePlotOutline()
+    expect(o.line.visible).toBe(false)
+    expect(`#${o.material.color.getHexString()}`).toBe(DEVELOP_BLUE)
     const hits: unknown[] = []
-    pool.lines[0].raycast({} as never, hits as never)
+    o.line.raycast({} as never, hits as never)
+    o.faceMesh.raycast({} as never, hits as never)
     expect(hits).toHaveLength(0)
-    pool.geometry.dispose(); pool.material.dispose()
+    o.update([{ key: 'a', off: [0, 0, 0], blocks: {} }, { key: 'b', off: [1, 0, 0], blocks: {} }], [5, 5, 5])
+    expect(o.line.visible).toBe(true)
+    o.dispose()
   })
 })

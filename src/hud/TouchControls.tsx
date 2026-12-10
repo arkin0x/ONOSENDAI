@@ -14,12 +14,10 @@
  * screen, exactly as the keyboard does, so the pad obeys a free orbit the same
  * way WASD does and the two can never disagree about which way is up.
  *
- * The LOCAL/LIVE switch under COMMIT is the identity's only publishing
- * control, and going LIVE asks first. Only that direction: LOCAL takes
- * something back off the wire's path and needs no ceremony, while LIVE is the
- * decision that the next thing you do is seen, and it carries everything
- * already signed out with it (see lib/release.ts). Cancelling leaves the
- * switch exactly where it was, on LOCAL.
+ * The LOCAL/LIVE switch that stood under COMMIT is in the chain chip's open
+ * body now (hud/LiveSwitch.tsx; owner, 2026-12-02 and 2026-12-03), with its
+ * confirm, and the chain status strip under it is a notice under the status
+ * row (hud/ChainStatus.tsx ChainStatusNotice).
  *
  * The commit slot is also the pad's mode switch (arkinox, 2026-10-13,
  * 2026-11-02 and 2026-11-11; store/padMode.ts): HOP, the resting state,
@@ -65,63 +63,80 @@
  * were. The walk pad's box is its resting place (a faint ring with MOVE in
  * it), and a finger landing anywhere in the lower left takes it there and
  * then. With a mouse or keys the box prints W A S D instead
- * (hooks/useFingerInput.ts). The stick is level only: GRAVITY, JUMP and
- * DOWN are the right thumb's: GRAVITY directly over the commit block, then
- * a clear gap, then two round buttons set on a thumb's arc, JUMP higher and
- * inboard, DOWN lower and outboard (owner, 2026-11-28: "make them larger
- * and round, like a game controller, and angle them for comfort (down
- * button slightly lower than jump)"; "The gravity button should go
- * directly above the mode buttons and then have a gap between it and the
- * jump and down buttons").
+ * (hooks/useFingerInput.ts). The stick is level only: JUMP and DOWN are
+ * the right thumb's, two round buttons set on a thumb's arc over the commit
+ * block, JUMP higher and inboard, DOWN lower and outboard (owner,
+ * 2026-11-28: "make them larger and round, like a game controller, and
+ * angle them for comfort (down button slightly lower than jump)"). DOWN
+ * doubles as GRAVITY (owner, 2026-12-03: store/downGravity.ts), so the
+ * GRAVITY chip that stood over the commit block is gone and JUMP and DOWN
+ * keep their places.
+ *
+ * VIEW on a touch screen (owner, 2026-12-03, the touch cursor in VIEW;
+ * hooks/useViewTouch.ts): a tap on the scene puts the cursor where you tap
+ * (lib/viewTap.ts), so the 3 by 3 pad no longer stands open. NUDGE, at the
+ * left thumb over the bottom row, opens it (the same keys: the six arrows,
+ * the step and its reset, the region, Earth and cube jumps) and shuts it
+ * again. MAIN's BAG and the lit VIEW stand in the bottom row on MAIN's slot
+ * rhythm (BAG in BAG's column, STOP or RESET in STOP's while there is one; MAIN's HOP and the
+ * mode button are gone: owner, 2026-12-03, "VIEW is the only mode button
+ * there"), the lit VIEW in the very slot MAIN's VIEW button has
+ * (terrain/TerrainDock.tsx), with MENU and CHAT on their plates as in MAIN,
+ * so switching between MAIN and VIEW moves none of them. A mouse keeps VIEW
+ * as it was.
+ *
+ * VIEW's top bar and RECALL (owner, 2026-12-07, items 18 to 20): over the hotbar, left to right, NUDGE, PLACE HERE
+ * (terrain/Hotbar.tsx), SCAN, ROUTE (the route plan on or off: store/routePlan.ts, hud/RouteOverlay.tsx) and HOP HERE.
+ * ROUTE and HOP HERE show while a hop is lined up and are hidden in their places otherwise. With the cursor off your
+ * avatar RECALL stands in VIEW's slot, and VIEW is back once it is home, so VIEW always goes straight to MAIN. RECALL
+ * is instant: the camera cuts home (lib/cameraSnap.ts).
  */
 
-import { useEffect, useState, type ReactNode } from 'react'
-import { ArrowBigDownDash, ArrowBigUpDash, Box, Globe, Scan } from 'lucide-react'
-import { ConfirmModal } from './ConfirmModal'
-import { busyLabel, samePosition, useCyberspace } from '../store/useCyberspace'
-import { DEFAULT_RELAY } from '../store/useRelays'
-import { moveDirection, type MoveName } from '../lib/moves'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Eye, Fingerprint, Globe, Move, Octagon, RotateCcw, Route, Scan, ScanSearch, Star, Undo2 } from 'lucide-react'
+import { Key } from '../terrain/TerrainKey'
+import { toggleSavedChunks, useSavedChunksUi } from '../terrain/savedChunksUi'
+import { useHereSaved } from '../terrain/savedHere'
+import { useViewDock } from '../hooks/useViewTouch'
+import { DockBag, useViewBag } from '../terrain/TerrainDock'
+import { shutNudge, toggleNudge, useNudge } from '../store/nudge'
+import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
+import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle } from '../store/viewToggle'
+import { HOP_HOLD_EASE, HOP_HOLD_MS, releaseHopHold, startHopHold, useHopHold } from '../store/hopHold'
+import { toggleRoutePlan, useRoutePlan } from '../store/routePlan'
+import { busyLabel, hopLinedUp, samePosition, useCyberspace, walkBusyLabel } from '../store/useCyberspace'
+import type { MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
 import { EARTH_SCALE_EXP } from '../lib/hyperspace/interest'
 import { useShards } from '../store/useShards'
+import { leadsToItself, usePortalDraft } from '../store/portalDraft'
 import { useAtLastSpot } from './DeployBar'
 import { ACTION_LABEL, useNextAction, useOffer } from '../store/useOffer'
 import { useUiHints } from '../store/useUiHints'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
-import { ChainStatusStrip, useChainStatus } from './ChainStatus'
 import { moveUnderWay } from '../lib/buildCursor'
 import { useTerrain } from '../store/useTerrain'
+import { backToLatest, useMainHistory } from '../store/mainHistory'
 import { useWalk } from '../store/useWalk'
 import { onAvatar, useBuilder } from '../store/useBuilder'
 import { buildHeld, commitSettling, cycleMode, goBack, leaveWalk, padMode, pressSecond, recall, wayBack, type PadMode } from '../store/padMode'
-import { DEFAULT_MODES, modeInfo, nextInRing, useEffectiveModes, useModeRoles, useModes } from '../store/modeOrder'
-import { useCover } from '../hooks/useCover'
-import { ForwardArrow3D, ReverseArrow3D } from './ui/FlyArrows'
+import { DEFAULT_MODES, MAIN_VIEW_MODES, modeInfo, nextInRing, useEffectiveModes, useModeRoles, useModes } from '../store/modeOrder'
+import { useCover, useGuard, type GuardFolds } from '../hooks/useCover'
+import { cursorMoveKeys } from './cursorMoves'
+import { stepCursor } from '../store/cursorStep'
 import { WalkStickHome, WalkStickZone } from './WalkStick'
 import { useFingerInput } from '../hooks/useFingerInput'
 import { regionAtOriginalSize, toggleRegion, useRegion } from '../store/useRegion'
 import { holdEnd, holdEndAll, holdStart } from '../store/walkHold'
-import { flyDir, useViewFly } from '../lib/viewFly'
+import { flyAsked, useViewFly } from '../lib/viewFly'
 import { walkHeldDir, type HeldDir } from '../lib/walkKeys'
 import { scanBuying, useScan } from '../store/useScan'
 import { useNewcomerView, useRevealClass } from '../newcomer/useNewcomer'
 import { say } from '../newcomer/names'
 import type { RevealId } from '../newcomer/reveal'
 
-/**
- * arkinox's wording, kept exactly as he wrote it, bullet shapes and blank
- * lines included: `.modal__pre` is `white-space: pre-wrap` so the line
- * breaks and the leading space on the first bullet survive to the screen.
- */
-export const GO_LIVE_BODY = [
-  'LIVE means actions you take and things you hide in cyberspace are published to relays so others can see them. LOCAL holds your chain and what you hide on this device privately.',
-  '',
-  'If you switch to LIVE,',
-  ' - your next movement action will be published as well as your entire chain history',
-  '- hidden objects stay LOCAL until each one is published by clicking the LIVE button next to it',
-  '',
-  'Switch to LIVE now?',
-].join('\n')
+/** arkinox's go-LIVE words, with the switch in the chain chip now (hud/LiveSwitch.tsx); kept here for the tour's import. */
+export { GO_LIVE_BODY } from './LiveSwitch'
 
 /** The mode button's word for each mode it can name. */
 const MODE_WORD: Record<PadMode, string> = { hop: 'HOP', view: 'VIEW', walk: 'WALK', build: 'BUILD', scan: 'SCAN', terrain: 'TERRAIN' }
@@ -172,6 +187,14 @@ export interface PadKey {
   hold?: HeldDir
   /** The aria-label, when it says more than the title. */
   label?: string
+  /** A state class on the button, as `is-<tone>` (DOWN's GRAVITY face: 'gravity'). */
+  tone?: string
+  /** WALK: heard first on a press; true when it took the press, and the key then holds nothing (DOWN's double press). */
+  onPress?: () => boolean
+  /** One press, one act: never repeated while held (DOWN's GRAVITY face, padTap). */
+  single?: boolean
+  /** aria-pressed, for a key that is a switch (DOWN's GRAVITY face: true, gravity is on). */
+  pressed?: boolean
 }
 
 /**
@@ -185,13 +208,13 @@ export interface PadKey {
  * | JUMP | Space (R too under GRAVITY) |
  * | DOWN | C (F too under GRAVITY) |
  *
- * Under GRAVITY JUMP is a jump, and DOWN moves nothing but absorbs a bounce
- * pressed just before the landing, or every landing while held
- * (store/useWalk.ts (E), ruled D5),
- * so it stays on: on a phone it is the only way to absorb one (review of
- * #649). JUMP pressed again in the air is a double jump (store/useWalk.ts
- * (F)). With gravity off, JUMP and DOWN are one cell up and down. Both
- * stand on the right of the screen (.walkside), round, on a thumb's arc.
+ * Under GRAVITY JUMP is a jump, and DOWN's button is GRAVITY: a single tap
+ * (no repeat) turns gravity off (store/downGravity.ts). Absorbing a bounce is
+ * the keyboard's alone now (C or F, store/useWalk.ts (E), ruled D5). JUMP
+ * pressed again in the air is a double jump (store/useWalk.ts (F)). With
+ * gravity off, JUMP and DOWN are one cell up and down, and a quick double
+ * press of DOWN turns gravity on. Both stand on the right of the screen
+ * (.walkside), round, on a thumb's arc.
  *
  * Each key holds its direction while pressed (store/walkHold.ts).
  */
@@ -200,8 +223,44 @@ export function walkPad(gravity: boolean, move: (name: MoveName) => () => void):
   const key = (name: MoveName, view = false): Pick<PadKey, 'act' | 'hold'> => ({ act: move(name), hold: walkHeldDir(name, view) })
   return [
     { cell: 'jump', glyph: <ArrowBigUpDash size={24} strokeWidth={2} aria-hidden />, sub: 'JUMP', title: gravity ? 'Jump (Space or R). Press again in the air to double jump.' : 'Jump: up one cell (Space)', keyHint: 'SPACE', ...key('up', true) },
-    { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: gravity ? 'Down: hold to absorb a bounce (C or F)' : 'Down one cell (C)', keyHint: 'C', ...key('down', true) },
+    // DOWN doubles as GRAVITY (store/downGravity.ts, owner 2026-12-03): GRAVITY while gravity is on, a tap turns it
+    // off; DOWN while it is off, a quick double press turns it on.
+    downFace(gravity) === 'gravity'
+      ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'GRAVITY', title: 'Gravity is on. Tap to turn it off (Z)', label: 'Gravity is on. Tap to turn it off', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true }
+      : { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: 'Down one cell (C). Double press to turn gravity on (Z)', label: 'Down. Double press to turn gravity on', keyHint: 'C', onPress: () => pressDown() === 'gravity', ...key('down', true) },
   ]
+}
+
+/**
+ * A one-press key's handlers (PadKey.single): the act once on pointerdown and
+ * never again while held, so no timer runs that a face swap could strand
+ * (review of #1083: GRAVITY through the repeat re-fired every 110 ms). The
+ * lift also ends any hold of this cell, in case the face changed under the
+ * finger (Z turned gravity on while DOWN was held: DOWN's hold ends here).
+ */
+export function padTap(b: PadKey): {
+  onPointerDown: (e: React.PointerEvent) => void
+  onPointerUp: () => void
+  onPointerCancel: () => void
+  onPointerLeave: () => void
+  onLostPointerCapture: () => void
+  onContextMenu: (e: React.MouseEvent) => void
+} {
+  const end = (): void => holdEnd(`pad:${b.cell}`)
+  return {
+    onPointerDown: (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      // In MAIN's history a press comes back to the latest, and only that (store/mainHistory.ts).
+      if (backToLatest()) return
+      b.act()
+    },
+    onPointerUp: end,
+    onPointerCancel: end,
+    onPointerLeave: end,
+    onLostPointerCapture: end,
+    ...noCallout,
+  }
 }
 
 /**
@@ -224,6 +283,11 @@ export function padHold(b: PadKey): {
       // Keeps the press off the canvas, and off a scroll or a synthetic click.
       e.preventDefault()
       e.stopPropagation()
+      // In MAIN's history a press comes back to the latest, and only that (store/mainHistory.ts).
+      if (backToLatest()) return
+      // Any other key of the pad is no half of DOWN's double press (store/downGravity.ts).
+      if (b.cell !== 'down') otherPadPress()
+      if (b.onPress?.()) return
       holdStart(source, hold)
     },
     onPointerUp: end,
@@ -234,29 +298,47 @@ export function padHold(b: PadKey): {
   }
 }
 
+/** The pad and the block under it unmount as they fold: their unfolded boxes are kept under these names (hooks/useCover). */
+const PAD_FOLDS: GuardFolds = { kind: 'keep', slot: 'pad' }
+const OPS_FOLDS: GuardFolds = { kind: 'keep', slot: 'ops' }
+
+/** HOP HERE's foot bar fills over the hold, in the hold panel's own time and ease (store/hopHold.ts). */
+const HOLD_FILL = { '--hold-ms': `${HOP_HOLD_MS}ms`, '--hold-ease': HOP_HOLD_EASE } as CSSProperties
+
+/**
+ * Whether a click on NUDGE is the end of the press that already toggled it
+ * (`pressId`, that press's pointer, or null for none): after a press, the
+ * same pointer, or any pointer's click (detail over 0: iOS Safari's click
+ * after a tap carries the mouse's pointer id, not the touch's). A keyboard's
+ * or a screen reader's click (detail 0) is its own.
+ */
+export function nudgeOwnClick(pressId: number | null, click: { pointerId?: number }, detail: number): boolean {
+  if (pressId === null) return false
+  return click.pointerId === pressId || detail > 0
+}
+
 export function TouchControls(): JSX.Element {
   // The pad and the block under it cover the scene from below: BUILD frames
   // the cursor above them (hooks/useCover). The target markers do not dodge
   // them: they fold with a tap on the scene, and the markers would jump.
-  const padRef = useCover('bottom', true, { markers: false })
-  const opsRef = useCover('bottom', true, { markers: false })
+  // A target marker behind you stands clear of them at their unfolded size,
+  // kept while they are folded away, so a tap never moves it (hooks/useCover GuardFolds).
+  const padRef = useCover('bottom', true, { markers: false, guard: true, folds: PAD_FOLDS })
+  const opsRef = useCover('bottom', true, { markers: false, guard: true, folds: OPS_FOLDS })
+  // JUMP and DOWN, and VIEW's bottom row: HUD a scene label fades against and an edge marker keeps clear of (useGuard).
+  const sideGuard = useGuard()
+  const viewRowGuard = useGuard(true, true)
   const proof = useCyberspace((s) => s.proof)
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)
   const scaleExp = useCyberspace((s) => s.scaleExp)
-  const live = useCyberspace((s) => s.live)
-  // What the chain's publishing is doing when the switch alone cannot say:
-  // held, a conflict waiting for a choice, or LIVE with nothing reachable.
-  // Null, and not drawn, when there is nothing to report.
-  const chainStatus = useChainStatus()
   const deploying = useShards((s) => s.pending !== null)
   // A copy on the spot the last one landed on: PLACE is refused there.
   const placedHere = useAtLastSpot()
+  // A portal's SELECT (store/portalDraft.ts): PLACE is CONFIRM, off while the cursor is on the portal itself.
+  const selecting = usePortalDraft((s) => s.selecting !== null)
+  const selfLoop = useCyberspace((s) => { const held = usePortalDraft.getState().selecting; return held ? leadsToItself(s, held) : false })
   const bind = useRepeatable()
-  // Open only while going LOCAL to LIVE. The switch itself is not moved until
-  // the confirm, so a cancel, a tap on the backdrop, or the component going
-  // away all leave the identity on LOCAL.
-  const [goLive, setGoLive] = useState(false)
   // The scene's covering box reports when the region it draws is a clipped
   // stand-in; the zoom-out key is the remedy, so it echoes that (useUiHints).
   const coveringClipped = useUiHints((s) => s.coveringClipped)
@@ -266,12 +348,15 @@ export function TouchControls(): JSX.Element {
   // of the line the field draws and which regime owns the frame, so the pad
   // stays, at its own size and in its own place, with those cells emptied.
   // Hiding the whole pad instead left EARTH opening at 2^52 with no way down.
-  const atHead = useCyberspace((s) => s.canDrive())
+  // MAIN looking back along your chain (store/mainHistory.ts): the walk has stopped, but MAIN's controls stand exactly
+  // as at your head, and a press of one comes back to the latest first. So the layout below reads WALK and your head.
+  const mainBack = useMainHistory()
+  const atHead = useCyberspace((s) => s.canDrive()) || mainBack
   // The commit row is for a move of your own: only at your head, and while
   // the pad's VIEW is on, where it holds RECALL and the lit VIEW.
-  const home = useCyberspace((s) => s.atHead())
+  const home = useCyberspace((s) => s.atHead()) || mainBack
   const viewing = useCyberspace((s) => s.viewing())
-  const walking = useCyberspace((s) => s.walking)
+  const walking = useCyberspace((s) => s.walking) || mainBack
   // No move planned or under way, and no cloud job: with the cursor home, RECALL's slot is WALK.
   const resting = useCyberspace((s) => s.plan === null && !moveUnderWay(s) && s.cloud.status === 'idle')
   // Your own head is there to walk from once VIEW or BUILD's view lets go of it (padMode enterWalk).
@@ -282,23 +367,28 @@ export function TouchControls(): JSX.Element {
   // fly not yet landed (lib/viewFly.ts), or a long one that moved the view's
   // anchor. RECALL then, not WALK (review of #683).
   const viewAway = useCyberspace((s) => !samePosition(s.anchor, s.position))
-  const flown = useViewFly((s) => s.flown || flyDir(s) !== 0)
+  const flown = useViewFly((s) => s.flown || flyAsked(s))
   // A WALK key held as the pad goes away (the menu covers it, an offer comes
   // up) or WALK ends gets no pointerup: let go of it here.
-  useEffect(() => { if (!walking) holdEndAll('pad:') }, [walking])
+  useEffect(() => { if (!walking || mainBack) holdEndAll('pad:') }, [walking, mainBack])
   useEffect(() => () => holdEndAll('pad:'), [])
   // Steps pressed in WALK and not yet proven, queued or still being walked:
   // STOP has something to stop.
   const behind = useWalk((s) => s.behind + (s.open ? 1 : 0) + (s.falling ? 1 : 0) + (s.riding ? 1 : 0))
   // The mode WALK was entered from: the dim mode button names it (wayBack), and goes back to it.
   const walkFrom = useWalk((s) => s.from)
-  // GRAVITY in WALK (store/useWalk.ts): JUMP jumps, DOWN absorbs a bounce.
+  // Riding a moving object: STOP goes back to where you got on (store/useWalk.ts stopPressed).
+  const riding = useWalk((s) => s.riding)
+  // GRAVITY in WALK (store/useWalk.ts): JUMP jumps, and DOWN's button reads GRAVITY (store/downGravity.ts).
   const gravity = useWalk((s) => s.gravity)
   // A finger on a touch screen: the stick; a mouse or keys: W A S D printed in its place (hooks/useFingerInput.ts).
   const finger = useFingerInput()
   // The stick held: its resting ring steps back (hud/WalkStick.tsx).
   const [stickHeld, setStickHeld] = useState(false)
   const building = useBuilder((s) => s.active)
+  // A placing session past the tour (store/placeSession.ts): the Builder works under the cards, but the pad is VIEW's.
+  const placing = useBuilder((s) => s.active && s.quiet)
+  const buildMode = building && !placing
   // Region mode, a tool inside VIEW (store/useRegion.ts): the Region button
   // turns it on, RECALL becomes RESET once the region has grown, and the pad
   // grows the region instead of lining up a move.
@@ -313,8 +403,30 @@ export function TouchControls(): JSX.Element {
   const terrainOn = useTerrain((t) => t.active)
   // Where TERRAIN goes back to, which the dim mode button names (store/padMode.ts leaveTerrain).
   const terrainFrom = useTerrain((t) => t.from)
-  const mode = padMode(walking, building, viewing, scanning)
+  const mode = padMode(walking, buildMode, viewing, scanning)
+  // VIEW: the pad behind NUDGE, the row on MAIN's slots (see the file's head), with a finger and with a mouse alike
+  // (owner, 2026-12-03: VIEW's layout is MAIN's; hooks/useViewTouch.ts useViewDock).
+  const viewDock = useViewDock()
+  const viewBag = useViewBag()
+  const nudgeOpen = useNudge((n) => n.open)
+  // The pointer that last pressed NUDGE (and toggled it), so that press's own click is not a second toggle.
+  const nudgePressId = useRef<number | null>(null)
+  // While placing, the MOVE card holds the six arrows (hud/DeployBar.tsx; owner, 2026-12-05: "then we can get rid of the
+  // NUDGE button altogether during hide"), so NUDGE, its pad and SCAN's visor stand down until the cards close.
+  const cardsUp = placing && deploying
+  const nudgeShown = viewDock && !cardsUp
+  useEffect(() => { if (!nudgeShown) shutNudge() }, [nudgeShown])
+  // The row's buttons wear the house chamfer there, as MAIN's row does (styles.css "hud-style-3").
+  const plated = viewDock
+  const cham = plated ? ' chamfered' : ''
+  // Any VIEW whose VIEW again goes to MAIN (owner, 2026-12-03: "pressing VIEW again always returns to MAIN"), opened from
+  // MAIN or reached another way (a saved place); SCAN is a visor of VIEW's (PROPOSAL-v2.md 2.2), so a VIEW stays one with
+  // SCAN on. A newcomer's VIEW on the teaching list keeps its mode button.
+  const viewFromMain = (useViewToggle((v) => v.fromMain) || mainReachable()) && viewing && !buildMode
   const ringMode: PadMode = terrainOn ? 'terrain' : mode
+  // Out of VIEW and MAIN, a VIEW opened from MAIN is forgotten (store/viewToggle.ts).
+  const lastMode = useRef<PadMode | null>(null)
+  useEffect(() => { notePadMode(lastMode.current, ringMode); lastMode.current = ringMode }, [ringMode])
   // The commit block under the pad: at your head, in VIEW, and in BUILD, but
   // not while spectating, where the SPECTATING bar holds that corner (BUILD
   // is left there by EXIT, B or Esc, as before). Whenever it is drawn with
@@ -380,30 +492,31 @@ export function TouchControls(): JSX.Element {
   const tooFar = action === 'too-far'
 
   const move = (name: MoveName) => () => {
+    // In MAIN's history a press comes back to the latest, and only that (store/mainHistory.ts).
+    if (backToLatest()) return
     const s = useCyberspace.getState()
     // In WALK a press is a step, committed now (store/useWalk.ts).
     if (s.walking) { useWalk.getState().press(name); return }
-    s.moveCursor(moveDirection(s.screenAxes ?? s.axes(), name))
+    stepCursor(name)
   }
   const scale = (delta: number) => () => useCyberspace.getState().adjustScale(delta)
 
   // Six directions plus the two scale steps: exactly nine things, which is
   // exactly how many cells a 3x3 pad has. WALK's are its own (walkPad).
+  // VIEW past the tour, SCAN's visor and a placing session in it too: W A S D, Space and C fly the camera (with NUDGE
+  // open they step these same arrows), so the four screen arrows print the arrow keys that always step them
+  // (hooks/useKeyboard.ts VIEW_ARROW_KEYS); FAR and NEAR keep R and F. The tour's BUILD and SCAN, and /demo, keep the
+  // letters, which still step the cursor there.
+  const arrowKeys = modes === MAIN_VIEW_MODES && viewing && !buildMode
+  const padHint = (letter: string, arrow: string): string => (arrowKeys ? arrow : letter)
+  // The six arrows are the MOVE card's too (hud/cursorMoves.tsx): one list, one step (store/cursorStep.ts stepCursor).
+  const six = Object.fromEntries(cursorMoveKeys(padHint).map((k) => [k.cell, { ...k, act: move(k.cell) }])) as Record<MoveName, PadKey>
   const pad: PadKey[] = walking ? walkPad(gravity, move) : [
-    // The physics convention for a vector through the page: a tail seen from
-    // behind going in, an arrow tip seen head-on coming out. It is the right
-    // symbol and it is not enough on its own, because the two differ only by a
-    // small mark inside the circle and that mark is the first thing to go at
-    // this size. The word carries the meaning; the glyph carries the convention.
-    // FAR and NEAR wear the forward and reverse arrows VIEW's fly buttons and
-    // WALK's forward wear (hud/ui/FlyArrows.tsx; arkinox, 2026-11-11), full
-    // size and with no word on the face: the arrow says it, and FAR/NEAR stay
-    // in the title for a reader (arkinox, review, 2026-11-11).
-    { cell: 'away', glyph: <ForwardArrow3D size={24} />, title: 'FAR: away from camera (R)', keyHint: 'R', act: move('away') },
-    { cell: 'up', glyph: '▲', title: 'Up (W)', keyHint: 'W', act: move('up') },
-    { cell: 'toward', glyph: <ReverseArrow3D size={24} />, title: 'NEAR: toward camera (F)', keyHint: 'F', act: move('toward') },
-    { cell: 'left', glyph: '◀', title: 'Left (A)', keyHint: 'A', act: move('left') },
-    { cell: 'right', glyph: '▶', title: 'Right (D)', keyHint: 'D', act: move('right') },
+    six.away,
+    six.up,
+    six.toward,
+    six.left,
+    six.right,
     // Left is Q and right is E, matching where those keys sit on a keyboard.
     // Q raises the exponent and E lowers it, so the left button is the plus.
     // Putting the minus on the left made the pad and the keys disagree about
@@ -417,7 +530,7 @@ export function TouchControls(): JSX.Element {
     // would promise a remedy it cannot deliver.
     { cell: 'zoomout', glyph: '+', title: 'Coarser scale (Q)', keyHint: 'Q', act: scale(1), disabled: scaleExp >= MAX_SCALE_EXP,
       hint: coveringClipped && scaleExp < MAX_SCALE_EXP, scale: true },
-    { cell: 'down', glyph: '▼', title: 'Down (S)', keyHint: 'S', act: move('down') },
+    six.down,
     { cell: 'zoomin', glyph: '−', title: 'Finer scale (E)', keyHint: 'E', act: scale(-1), disabled: scaleExp <= 0, scale: true },
   ]
 
@@ -425,7 +538,7 @@ export function TouchControls(): JSX.Element {
     <button
       key={b.cell}
       className={
-        `touchpad__key touchpad__key--${b.cell}${b.hint ? ' is-zoomhint' : ''}` +
+        `touchpad__key touchpad__key--${b.cell}${b.hint ? ' is-zoomhint' : ''}${b.tone ? ` is-${b.tone}` : ''}${plated && !walking ? ' chamfered' : ''}` +
         // Emptied rather than removed: the cell keeps its place in the
         // grid, so the scale keys and the readout stay exactly where the
         // hand already knows to find them.
@@ -434,7 +547,8 @@ export function TouchControls(): JSX.Element {
       title={b.title}
       aria-label={b.label ?? b.title}
       disabled={b.disabled}
-      {...(walking && b.hold ? padHold(b) : bind(b.act))}
+      aria-pressed={b.pressed}
+      {...(b.single ? padTap(b) : walking && b.hold ? padHold(b) : bind(b.act))}
     >
       {b.glyph}
       {b.sub && <span className="touchpad__sub">{b.sub}</span>}
@@ -447,7 +561,10 @@ export function TouchControls(): JSX.Element {
   const modeButton = (m: PadMode, on: boolean): JSX.Element => {
     const wait = building && held
     const next = nextInRing(modes, m)
-    const title = !on ? `Leave ${MODE_WORD[mode]} and go back to ${MODE_WORD[m]}`
+    // A WALK step that takes long to prove (a tall grid line crossed) says how far it has got, as HOP's button does.
+    const stepBusy = m === 'walk' && on && walking ? walkBusyLabel(proof) : null
+    const title = stepBusy !== null ? 'A long step is being proved: the walk goes on when it is done'
+      : !on ? `Leave ${MODE_WORD[mode]} and go back to ${MODE_WORD[m]}`
       : wait ? 'Place or cancel what is lined up first'
       : next === m ? `${MODE_TITLE[m]}. Only this mode takes turns on this button`
       : next === nextInRing(DEFAULT_MODES, m) && DEFAULT_RING_TITLE[m] ? DEFAULT_RING_TITLE[m]
@@ -455,37 +572,217 @@ export function TouchControls(): JSX.Element {
     return (
       <button
         key={`mode-${m}`}
-        className={`touchops__commit is-${m}${on ? ' is-on' : ''}`}
+        className={`touchops__commit is-${m}${on ? ' is-on' : ''}${cham}`}
         aria-pressed={on}
         disabled={wait}
         title={title}
         {...noCallout}
         onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (wait) return; if (on) cycleMode(); else goBack() }}
         {...(on ? {} : modeKey(m))}
-      >{m === roles.start ? <>{say(MODE_WORD[m], plain)}<span className="touchops__sub">(MODES)</span></> : say(MODE_WORD[m], plain)}</button>
+      >{stepBusy !== null ? stepBusy : m === roles.start ? <>{say(MODE_WORD[m], plain)}<span className="touchops__sub">(MODES)</span></> : say(MODE_WORD[m], plain)}</button>
     )
   }
 
-  // WALK's JUMP and DOWN, on the right over the commit block, under GRAVITY.
-  // Not while placing, nor off your head, where the pad stands its
-  // direction keys down; GRAVITY stays, in its place.
+  // A VIEW opened from MAIN's VIEW button or V (store/viewToggle.ts; MAIN's own mode block is gone, styles.css and
+  // terrain/TerrainDock.tsx). The VIEW button stays VIEW, lit, in the very slot of MAIN's VIEW, and one press goes back
+  // to MAIN, every time (owner, 2026-12-03: "All you do is you press View again to go back"). HOP stands where MAIN's
+  // HOP stood (hopButton, below); BUILD and SCAN are in the view menu (hud/ViewMenu.tsx) and on B and N.
+  // With a placement lined up VIEW cannot go back (place or cancel it first), so it stands hidden in its place (owner,
+  // 2026-12-07: "remove view from the hide overlay. It doesn't work there"), nothing beside it moving.
+  const viewGone = placing && held
+  // RECALL over the cards with the cursor on you has nothing to bring back: hidden in its place too (owner, 2026-12-07).
+  const cursorOnYou = useCyberspace((s) => samePosition(s.cursor, s.position))
+  const recallAway = cardsUp && cursorOnYou && resting && !computing && !stopping && !viewAway && !(regionActive && regionGrown)
+  // A VIEW opened from MAIN: with the cursor (or the view) off your avatar, RECALL stands in VIEW's slot, and VIEW is
+  // back once the cursor is home (owner, 2026-12-07, item 20). While a hop is proved, a route runs or HOSAKA works, the
+  // same button there is STOP (RESET over a grown region), so the slot a thumb goes to for RECALL never turns into VIEW
+  // mid-hop (review of #1212). MAIN's STOP column holds STOP or RESET only with the cursor home, where VIEW's slot is
+  // VIEW's.
+  const cursorHome = !armed && !viewAway && !flown
+  const recallInViewSlot = viewFromMain && !walking && !cursorHome
+  const stopInView = !recallInViewSlot && (computing || stopping || !resting || (regionActive && regionGrown))
+  const viewOnButton = (
+    <button
+      key="mode-view"
+      className={`touchops__commit is-view is-on is-back${viewGone ? ' touchops__away' : ''}${cham}`}
+      aria-hidden={viewGone || undefined}
+      tabIndex={viewGone ? -1 : undefined}
+      aria-pressed
+      title={placing && held ? 'Place or cancel what is lined up first' : 'View. Press to go back to MAIN (V or Tab)'}
+      aria-label="View. Press to go back to MAIN"
+      aria-keyshortcuts="V"
+      disabled={placing && held}
+      {...noCallout}
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
+    >{/* MAIN's VIEW button, lit (terrain/TerrainDock.tsx DockView): the eye, the word, the boxed V. */}
+      {viewDock && !plain ? <><Eye size={16} strokeWidth={2} aria-hidden /><span className="touchops__word">VIEW</span><Key desktop>V</Key></> : say('VIEW', plain)}</button>
+  )
+  // HOP HERE (owner, 2026-12-03: "Hop mode shouldn't be a separate mode. It should just be the current view mode, but
+  // there's a commit button to travel to where that view cursor is"; PROPOSAL-v2.md 2.1, a press and hold): where
+  // MAIN's HOP stood. Held, the hop panel opens with its distance, cost and time and the bar fills (store/hopHold.ts); a
+  // full bar hops to the view's cursor and VIEW stays, before, during and after (store/useCyberspace.ts hopHome), or for
+  // a route with a HOSAKA step opens today's HOSAKA card; let go early and nothing happens. Never disabled: a press where
+  // no hop can go shows why in the panel. The proof's progress while it runs (RECALL beside it is STOP then).
+  // Its corner mark: with a mouse or a trackpad its key (↵, as RECALL's X and VIEW's V), with a finger a press glyph in
+  // the same spot and box (owner, 2026-12-10: no HOLD word under it; no instruction word anywhere). One signal picks
+  // between them (the last input, hooks/useFingerInput.ts), never a media query, so an iPad with a trackpad shows the ↵
+  // and exactly one of the two always shows. Held, a bar along its foot fills over the hold (HOP_HOLD_MS, the panel's
+  // own ease), as MAIN's SURVEY and SMASH fill theirs.
+  const hopInView = viewing && !building && !scanning && !spectating
+  // Lined up: the cursor off your avatar, or on it in the other plane (a plane switch: the view turned with P hops to
+  // the plane it shows, store/useCyberspace.ts hopPlane).
+  const hopArmed = useCyberspace(hopLinedUp)
+  const holding = useHopHold((h) => h.phase === 'holding')
+  const hopReady = hopArmed && !tooFar && !computing
+  // On VIEW's top bar, at its right end (owner, 2026-12-07, item 19: "HOP moves into the top bar when the cursor is off
+  // your position"; left to right NUDGE, PLACE HERE, SCAN, ROUTE, HOP): shown while a hop is lined up, or one is being
+  // proved (its progress), and hidden in its place otherwise, so nothing on the bar moves when it comes or goes.
+  const hopShown = hopArmed || computing
+  const hopButton = hopInView ? (
+    <button
+      key="view-hop"
+      type="button"
+      className={`viewhop touchops__hop is-hop${hopReady ? ' is-armed' : ' is-dim'}${tooFar ? ' is-too-far' : offload ? ' is-offload' : computing ? ' is-busy' : ''}${holding ? ' is-holding' : ''}${hopShown ? '' : ' touchops__away'}${veil('pad.modes')} chamfered`}
+      aria-hidden={hopShown ? undefined : true}
+      tabIndex={hopShown ? undefined : -1}
+      style={HOLD_FILL}
+      aria-label={computing ? 'A move is being proved' : 'Hop here: press and hold'}
+      aria-keyshortcuts="Enter"
+      title={computing ? 'A move is being proved: RECALL stops it (X)'
+        : tooFar ? 'Higher than anyone computes: bring the cursor nearer, or ride hyperspace'
+        : offload ? 'This route needs HOSAKA: hold, and a full bar opens its card (hold Enter)'
+        : 'Hold to hop to the cursor, still in VIEW (hold Enter, or Shift+Enter at once)'}
+      {...noCallout}
+      onPointerDown={(e) => {
+        e.preventDefault(); e.stopPropagation()
+        // The hold first: a capture the browser refuses (a pointer it no longer tracks) never stops the press.
+        startHopHold()
+        try { (e.currentTarget as Element & { setPointerCapture?: (id: number) => void }).setPointerCapture?.(e.pointerId) } catch { /* the hold goes on */ }
+      }}
+      onPointerUp={() => releaseHopHold()}
+      onPointerCancel={() => releaseHopHold()}
+      onLostPointerCapture={() => releaseHopHold()}
+    >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span>{finger ? <span className="viewhop__mark" aria-hidden><Fingerprint size={9} strokeWidth={2.25} /></span> : <Key>↵</Key>}<span className="viewhop__bar" aria-hidden /></>}</button>
+  ) : null
+
+  // ROUTE, left of HOP (owner, 2026-12-07, items 11 and 18; store/routePlan.ts): a toggle. On, the route plan stands
+  // over the bar (hud/RouteOverlay.tsx), every hop and sidestep to the cursor, as it used to come up by itself whenever
+  // the cursor moved. With HOP: shown while a hop is lined up, hidden in its place otherwise. Its icon the size of
+  // NUDGE's and SCAN's. Not in the newcomer view, which has no route plan (newcomer/reveal.ts 'route').
+  const routeOn = useRoutePlan((r) => r.on)
+  const routeShown = hopArmed && !computing
+  // Lit only while its plan is on screen: HOP HERE's hold and a HOSAKA job put the plan aside, and ROUTE goes dim with it
+  // (review of #1212; hud/RouteOverlay.tsx).
+  const holdUp = useHopHold((h) => h.phase !== null)
+  const cloudBusy = useCyberspace((s) => s.cloud.status !== 'idle')
+  const routeLit = routeOn && !holdUp && !cloudBusy
+  const routeButton = hopInView ? (
+    <button
+      key="route"
+      type="button"
+      className={`routebtn chamfered${routeLit ? ' is-on' : ''}${routeShown ? '' : ' touchops__away'}${veil('route')}`}
+      aria-pressed={routeOn}
+      aria-keyshortcuts="G"
+      aria-hidden={routeShown ? undefined : true}
+      tabIndex={routeShown ? undefined : -1}
+      title={routeOn ? 'Hide the route plan (G)' : 'Show the route plan: every hop and sidestep to the cursor (G)'}
+      aria-label={routeOn ? 'Route plan is on. Press to hide it' : 'Show the route plan'}
+      {...noCallout}
+      onClick={(e) => { e.currentTarget.blur(); toggleRoutePlan() }}
+    >
+      <Route size={16} strokeWidth={2} aria-hidden />
+      <Key desktop>G</Key>
+    </button>
+  ) : null
+
+  // RECALL's button (STOP while a proof runs or steps wait, RESET over a grown region). `inViewSlot`: in VIEW's own slot
+  // (owner, 2026-12-07, item 20: "While the cursor is not on your avatar, the recall button replaces VIEW. You must
+  // recall first; VIEW then returns you to GO"), its icon, its word and X, VIEW's size; otherwise in MAIN's STOP column,
+  // its icon and X.
+  const cancelButton = (inViewSlot: boolean): JSX.Element => (
+    <button
+      key={inViewSlot ? 'recall-view' : 'cancel'}
+      className={`touchops__cancel${inViewSlot ? ' touchops__recall' : ''}${veil('pad.recall')}${recallAway ? ' touchops__away' : ''}${cham}`}
+      aria-hidden={recallAway || undefined}
+      tabIndex={recallAway ? -1 : undefined}
+      title={walking && riding ? 'Stop the ride and go back to where you got on (X)'
+        : walking ? 'Stop the walk where the chain is now (X)'
+        : computing ? 'Cancel proof (X)'
+        : !resting && scanning && scanBuying() ? 'Recall the cursor and the view to your avatar, still in SCAN. HOSAKA keeps scanning (X)'
+        : !resting ? 'Cancel the route or the HOSAKA job (X)'
+        : regionActive && regionGrown ? 'Reset the region to its size when region mode started (RECALL)'
+        : building ? 'Bring the build cursor back to your avatar, still in BUILD (X)'
+        : regionActive ? 'Recall the cursor to where region mode started; there already, end region mode and recall it home, still in VIEW'
+        : scanning ? 'Recall the cursor and the view to your avatar, still in SCAN (X)'
+        : viewing ? 'Recall the cursor and the view to your avatar, still in VIEW (X)' : 'Recall cursor (X)'}
+      {...noCallout}
+      onPointerDown={(e) => {
+        e.preventDefault(); e.stopPropagation()
+        if (walking) {
+          // Mid-ride, STOP cancels the ride: back on the boarding spot (useWalk stopPressed).
+          if (computing || behind > 0) useWalk.getState().stopPressed()
+          // WALK in the ring (MODES) has nowhere to go back to: RECALL at home stays.
+          else if (!roles.ring.includes('walk')) leaveWalk()
+          return
+        }
+        recall()
+      }}
+    >
+      {viewDock && !plain && !walking
+        // On VIEW's row, one column wide (MAIN's STOP column): its icon and its key, as BAG and the star beside it
+        // show theirs; the word stays for a screen reader (review of #1133). In VIEW's slot, VIEW's face: the icon at
+        // the eye's size, the word and the key.
+        // RECALL brings the cursor back to you: an undo arrow (owner, 2026-12-05: "the return icon is a person. it should
+        // be like an undo arrow"), not LocateFixed, which the recentre button uses (review 2 of #1133).
+        ? <>{computing || stopping ? <Octagon size={17} strokeWidth={2} aria-hidden /> : regionActive && regionGrown ? <RotateCcw size={17} strokeWidth={2} aria-hidden /> : <Undo2 size={inViewSlot ? 16 : 17} strokeWidth={2} aria-hidden />}<span className={inViewSlot ? 'touchops__word' : 'touchops__sr'}>{computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : 'RECALL'}</span></>
+        : withKey(computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : say('RECALL', plain), 'X')}
+      {/* Its key boxed, as MAIN prints keys (terrain/TerrainKey.tsx), on VIEW's row with a mouse. */}
+      {viewDock && !plain && !walking && <Key desktop>X</Key>}
+    </button>
+  )
+
+  // SCAN, VIEW's visor (owner, 2026-12-03: "SCAN UI is missing in VIEW", then "I still don't see scan controls": N was a
+  // desktop's only way in; PROPOSAL-v2.1 "VIEW in the same slots": B becomes SCAN). It stands over the row's right end,
+  // across from NUDGE, with a finger and with a mouse alike (VIEW's layout is MAIN's for every pointer, hud-style-3).
+  // While on, SCAN's cube sits on the cursor, its height and SCAN button stand in the hotbar's band on the row's columns
+  // (hud/ScanControls.tsx), the SCAN button under this visor, and Space scans; VIEW stays up.
+  const scanVisor = viewFromMain ? (
+    <button
+      key="scan-visor"
+      type="button"
+      className={`scanvisor chamfered${scanning ? ' is-on' : ''}`}
+      aria-pressed={scanning}
+      title={scanning ? 'SCAN off: back to the cursor (N)' : 'SCAN: look for hidden things at the cursor (N)'}
+      aria-label={scanning ? 'Scan is on. Press to turn it off' : 'Scan: look for hidden things at the cursor'}
+      {...noCallout}
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); toggleScanVisor() }}
+    >
+      <ScanSearch size={16} strokeWidth={2} aria-hidden />
+      <span className="scanvisor__word">SCAN</span>
+      <Key desktop>N</Key>
+    </button>
+  ) : null
+
+  // WALK's JUMP and DOWN (DOWN doubles as GRAVITY), on the right over the
+  // commit block. Not while placing, nor off your head, where the pad stands
+  // its direction keys down.
   const sideKeys = walking && !deploying && atHead ? pad : []
   // The ring stays out of the newcomer view until the tour reaches BUILD:
   // its slot holds a resting GO instead, so the slot never empties or moves.
   const ringShown = veil('pad.modes') !== ' nc-veiled'
   // Only HOP's: in VIEW, BUILD or SCAN the mode button is the way back to HOP, so it always shows.
   const ringButton = (m: PadMode): JSX.Element => ringShown || m !== 'hop' ? modeButton(m, true) : (
-    <button key="commit" className={`touchops__commit${veil('pad.go')}`} disabled title="Move the cursor somewhere first">
+    <button key="commit" className={`touchops__commit${veil('pad.go')}${cham}`} disabled title="Move the cursor somewhere first">
       {withKey(say('COMMIT', plain), 'SPACE')}
     </button>
   )
   // The commit slot for the mode the pad is in: the ring's button, lit, or in
   // a mode not in the ring the dim way back (backMode).
-  const ring = (m: PadMode): JSX.Element => visiting ? modeButton(backMode, false) : ringButton(m)
+  const ring = (m: PadMode): JSX.Element => (m === 'view' || m === 'scan') && viewFromMain ? (recallInViewSlot ? cancelButton(true) : viewOnButton) : visiting ? modeButton(backMode, false) : ringButton(m)
 
   return (
     <>
-      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}${opsUp && chainStatus ? ' is-lifted' : ''}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
+      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}${viewDock ? ` touchpad--nudge${nudgeOpen && nudgeShown ? ' is-open' : ''}` : ''}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
         {/* The purple cube: the scale key taken to its end, 2^84, in one press.
             It changes the scale and nothing else, so whatever you are looking
             at stays what you are looking at, only seen from the top of the
@@ -513,7 +810,7 @@ export function TouchControls(): JSX.Element {
                 (useRegion toggleRegion; owner, 2026-11-13). */}
             {viewing && !building && !scanning && (
               <button
-                className={`touchpad__key touchpad__key--region${regionActive ? ' is-on' : ''}${veil('pad.modes')}`}
+                className={`touchpad__key touchpad__key--region${plated ? ' chamfered' : ''}${regionActive ? ' is-on' : ''}${veil('pad.modes')}`}
                 title="Region: pick a region for a private speakeasy"
                 aria-label="Region selector"
                 aria-pressed={regionActive}
@@ -523,10 +820,10 @@ export function TouchControls(): JSX.Element {
                 <Scan size={16} strokeWidth={2.25} aria-hidden />
               </button>
             )}
-            <button className={`touchpad__key touchpad__key--earth${veil('pad.jumps')}`} title="Zoom to Earth's scale (2^52)" aria-label="Zoom to 2^52" {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); const s = useCyberspace.getState(); s.adjustScale(EARTH_SCALE_EXP - s.scaleExp) }}>
+            <button className={`touchpad__key touchpad__key--earth${plated ? ' chamfered' : ''}${veil('pad.jumps')}`} title="Zoom to Earth's scale (2^52)" aria-label="Zoom to 2^52" {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); const s = useCyberspace.getState(); s.adjustScale(EARTH_SCALE_EXP - s.scaleExp) }}>
               <Globe size={16} strokeWidth={2.25} aria-hidden />
             </button>
-            <button className={`touchpad__key touchpad__key--cube${veil('pad.jumps')}`} title="Zoom all the way out (2^84)" aria-label="Zoom out to 2^84" {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useCyberspace.getState().adjustScale(MAX_SCALE_EXP) }}>
+            <button className={`touchpad__key touchpad__key--cube${plated ? ' chamfered' : ''}${veil('pad.jumps')}`} title="Zoom all the way out (2^84)" aria-label="Zoom out to 2^84" {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useCyberspace.getState().adjustScale(MAX_SCALE_EXP) }}>
               <Box size={16} strokeWidth={2.25} aria-hidden />
             </button>
           </>
@@ -539,7 +836,7 @@ export function TouchControls(): JSX.Element {
             where it always also lived, so nothing is lost to the reset.
             Not in WALK, where JUMP has its cell (walkPad). */}
         {!walking && <button
-          className={`touchpad__hub${veil('pad.zoom')}`}
+          className={`touchpad__hub${plated ? ' chamfered' : ''}${veil('pad.zoom')}`}
           aria-label={`Scale 2^${scaleExp}. Tap to reset scale to 2^0.`}
           title="Reset scale to 2^0"
           {...noCallout}
@@ -554,34 +851,84 @@ export function TouchControls(): JSX.Element {
       {/* The stick's zone: the lower left, under every button, a finger's only (hud/WalkStick.tsx). With the menu
           open on a wide screen it works too (owner, 2026-11-29: "the move joystick doesnt work with the menu open"),
           kept to the scene between the panels (styles.css .walkstick); on a phone the open menu hides the pad and this. */}
-      {walking && atHead && finger && <WalkStickZone terrain={terrainOn} onHeld={setStickHeld} veil={veil('pad.arrows')} />}
+      {walking && atHead && finger && <WalkStickZone terrain={terrainOn} onHeld={setStickHeld} veil={veil('pad.arrows')} onLand={backToLatest} />}
 
-      {/* WALK's right: GRAVITY over the commit block, a gap, then JUMP and DOWN, round, on a thumb's arc (owner, 2026-11-28). */}
+      {/* WALK's right: JUMP and DOWN, round, on a thumb's arc (owner, 2026-11-28), where they always stood. GRAVITY is
+          DOWN's other face now (owner, 2026-12-03: store/downGravity.ts), so the chip that stood under them is gone and
+          they keep their places. */}
       {walking && (
-        <div className="walkside" role="group" aria-label="Gravity, jump and down">
-          <button
-            className={`touchpad__key touchpad__key--gravity${gravity ? ' is-on' : ''}${veil('pad.gravity')}`}
-            aria-pressed={gravity}
-            title="Gravity (Z)"
-            aria-label="Gravity"
-            {...noCallout}
-            onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useWalk.getState().setGravity(!gravity) }}
-          >GRAVITY<span className="touchpad__keyhint" aria-hidden>Z</span></button>
+        <div ref={sideGuard} className="walkside" role="group" aria-label="Jump and down">
           {sideKeys.map(padKey)}
         </div>
       )}
 
-      {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${chainStatus ? ' touchops--status' : ''}${plain ? ' touchops--plain' : ''}`}>
+      {/* VIEW with a finger: MENU and CHAT's plates in the bottom row, as MAIN draws them (terrain/TerrainDock.tsx), and
+          NUDGE over the row's left end, which opens the pad above it (see the file's head). */}
+      {viewDock && (
+        <div ref={viewRowGuard} className={`terraindock terraindock--touch terraindock--view${cardsUp ? ' terraindock--placing' : ''}`}>
+          <span className={`terraindock__plate terraindock__plate--menu chamfered${veil('menu')}`} aria-hidden />
+          <span className="terraindock__plate terraindock__plate--chat chamfered" aria-hidden />
+          <span className="terraindock__plate terraindock__plate--star chamfered" aria-hidden />
+          {/* MAIN's BAG (I), in MAIN's column 7, while VIEW's hotbar is up (owner, 2026-12-05: "view mode needs the bag
+              button too"); RECALL beside it in column 6, where MAIN's STOP stands. */}
+          {viewBag && <DockBag />}
+        </div>
+      )}
+      {/* The star in column 3 at all times, as MAIN's row has it (no slot that comes and goes). Off your avatar the
+          bottom star (hud/StarChip.tsx, SAVE THIS COORD for the spot) stands in its place instead. */}
+      {viewDock && <ViewStar />}
+      {nudgeShown && (
+        <button
+          type="button"
+          className={`nudgebtn chamfered${nudgeOpen ? ' is-on' : ''}${veil('pad.arrows')}`}
+          aria-pressed={nudgeOpen}
+          aria-expanded={nudgeOpen}
+          title={nudgeOpen ? 'Shut the cursor arrows (Z)' : 'Nudge the cursor: the six arrows and the step (Z)'}
+          aria-label={nudgeOpen ? 'Shut the cursor arrows' : 'Nudge the cursor'}
+          aria-keyshortcuts="Z"
+          {...noCallout}
+          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); nudgePressId.current = e.pointerId; toggleNudge() }}
+          // A click of its own (a keyboard, TalkBack, Switch Access) toggles too; the click a press ends in, however long
+          // the press was held, does nothing: same pointer, or any pointer's click (nudgeOwnClick).
+          onClick={(e) => { if (!nudgeOwnClick(nudgePressId.current, e.nativeEvent as { pointerId?: number }, e.detail)) toggleNudge(); nudgePressId.current = null }}
+        >
+          <Move size={16} strokeWidth={2} aria-hidden />
+          <span className="nudgebtn__word">NUDGE</span>
+          {/* Its key, Z, boxed as every key on the row (owner, 2026-12-10). W A S D fly the camera with it shut (W and S
+              printed on the fly buttons); open, the six arrows print the keys that always step them. */}
+          <Key desktop>Z</Key>
+        </button>
+      )}
+
+      {/* SCAN, VIEW's visor (owner, 2026-12-03: "SCAN UI is missing in VIEW"; PROPOSAL-v2.1 "VIEW in the same slots": B
+          becomes SCAN): on and off over the row's right end, across from NUDGE. While on, SCAN's cube sits on the cursor,
+          its height and SCAN button stand in the hotbar's band under it (hud/ScanControls.tsx) and Space scans; VIEW stays up. With a
+          mouse too: VIEW's layout is MAIN's for every pointer (hud-style-3). */}
+      {nudgeShown && scanVisor}
+      {/* ROUTE and HOP HERE at the top bar's right end (owner, 2026-12-07, items 18 and 19). */}
+      {nudgeShown && routeButton}
+      {hopButton}
+
+      {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain ? ' touchops--plain' : ''}${viewDock ? ' touchops--viewdock' : ''}`}>
         {/* RECALL is RESET while a grown region is up (store/useRegion.ts): it
             returns the region to the size it had when region mode started.
             With the cursor on your avatar the slot is WALK, dim, and lit in
             WALK (arkinox, 2026-11-12): pressing it goes in, or back to the
             mode WALK came from. Keyed apart from RECALL and STOP, so only
             WALK's own dim to lit (and back) eases (.touchops__walk). */}
-        {walkSlot && second === 'walk' ? (
+        {viewFromMain && !walking ? (
+          // In a VIEW opened from MAIN, MAIN's STOP column holds STOP or RESET only, while there is one to press; RECALL
+          // stands in VIEW's slot (recallInViewSlot), and HOP HERE on the top bar.
+          stopInView ? cancelButton(false) : null
+        ) : walkSlot && viewFromMain ? (
+          // In a VIEW opened from MAIN the lit VIEW is the way back to TERRAIN: no second TERRAIN button beside it
+          // (owner, 2026-12-03: "there's two terrain buttons... Those can be eliminated"). The slot stays, empty, and
+          // holds RECALL while the cursor is off your avatar, which brings it home still in VIEW.
+          null
+        ) : walkSlot && second === 'walk' ? (
           <button
             key="walk"
-            className={`touchops__cancel touchops__walk ${walking && !terrainOn ? 'is-on' : 'is-dim'}${veil('pad.recall')}`}
+            className={`touchops__cancel touchops__walk ${walking && !terrainOn ? 'is-on' : 'is-dim'}${veil('pad.recall')}${cham}`}
             aria-pressed={walking && !terrainOn}
             title={walking
               ? `Walking: every press is a step, proved behind you. Keys: W forward, S back, A and D sideways, Space or R jump, C or F down. Press to go back to ${MODE_WORD[backMode]} (X)`
@@ -598,7 +945,7 @@ export function TouchControls(): JSX.Element {
           // go in and lit to go back, in that mode's own color.
           <button
             key={`second-${second}`}
-            className={`touchops__cancel touchops__second is-${second} ${inSecond ? 'is-on' : 'is-dim'}${veil('pad.recall')}`}
+            className={`touchops__cancel touchops__second is-${second} ${inSecond ? 'is-on' : 'is-dim'}${veil('pad.recall')}${cham}`}
             aria-pressed={inSecond}
             title={inSecond ? `${MODE_TITLE[second]}. Press to go back to ${MODE_WORD[backMode]}`
               : walkHeld ? 'Place or cancel what is lined up first'
@@ -609,32 +956,7 @@ export function TouchControls(): JSX.Element {
             onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (walkHeld) return; pressSecond() }}
             {...modeKey(second)}
           >{say(MODE_WORD[second], plain)}</button>
-        ) : <button
-          key="cancel"
-          className={`touchops__cancel${veil('pad.recall')}`}
-          title={walking ? 'Stop the walk where the chain is now (X)'
-            : computing ? 'Cancel proof (X)'
-            : !resting && scanning && scanBuying() ? 'Recall the cursor and the view to your avatar, still in SCAN. HOSAKA keeps scanning (X)'
-            : !resting ? 'Cancel the route or the HOSAKA job (X)'
-            : regionActive && regionGrown ? 'Reset the region to its size when region mode started (RECALL)'
-            : building ? 'Bring the build cursor back to your avatar, still in BUILD (X)'
-            : regionActive ? 'Recall the cursor to where region mode started; there already, end region mode and recall it home, still in VIEW'
-            : scanning ? 'Recall the cursor and the view to your avatar, still in SCAN (X)'
-            : viewing ? 'Recall the cursor and the view to your avatar, still in VIEW (X)' : 'Recall cursor (X)'}
-          {...noCallout}
-          onPointerDown={(e) => {
-            e.preventDefault(); e.stopPropagation()
-            if (walking) {
-              if (computing || behind > 0) useWalk.getState().stop()
-              // WALK in the ring (MODES) has nowhere to go back to: RECALL at home stays.
-              else if (!roles.ring.includes('walk')) leaveWalk()
-              return
-            }
-            recall()
-          }}
-        >
-          {withKey(computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : say('RECALL', plain), 'X')}
-        </button>}
+        ) : cancelButton(false)}
         {/* The mode switch, in the commit slot while there is nothing to
             commit: HOP to VIEW to BUILD to SCAN and back to HOP
             (store/padMode.ts, arkinox 2026-11-11 and 2026-11-14), lit, HOP as lit as COMMIT (2026-11-12). In
@@ -645,16 +967,17 @@ export function TouchControls(): JSX.Element {
             by the mode it names, so only its own dim to lit eases. */}
         {terrainOn ? ring('terrain')
           : walking ? ring('walk')
-          : building ? ring('build')
+          : buildMode ? ring('build')
           : viewing && scanning ? ring('scan')
           : viewing ? ring('view')
-          : (!armed && !deploying && !computing) ? ring('hop')
+          // Past the tour there is no one-tap COMMIT (review of #1093): the hop is HOP HERE's hold in VIEW.
+          : (!deploying && !computing && (!armed || modes === MAIN_VIEW_MODES)) ? ring('hop')
           : (
         <button
           key="commit"
-          className={`touchops__commit ${deploying ? 'is-armed' : computing ? 'is-busy' : tooFar ? 'is-too-far' : offload ? 'is-offload' : armed ? 'is-armed' : ''}${veil('pad.go')}`}
-          disabled={(!deploying && !armed && !computing) || tooFar || (deploying && placedHere)}
-          title={deploying ? (placedHere ? 'The last one stands here. Move to place another' : 'Place shard here') : tooFar ? 'Higher than anyone computes: bring the cursor nearer, or ride hyperspace' : offload ? 'This step needs HOSAKA: see the offer (Space)' : action === 'hop-to-boundary' ? 'Hop to the boundary on the way (Space)' : action === 'sidestep' ? 'Sidestep one gibson through the boundary (Space)' : 'Commit hop (Space)'}
+          className={`touchops__commit ${deploying ? 'is-armed' : computing ? 'is-busy' : tooFar ? 'is-too-far' : offload ? 'is-offload' : armed ? 'is-armed' : ''}${veil('pad.go')}${cham}`}
+          disabled={(!deploying && !armed && !computing) || tooFar || (deploying && (selecting ? selfLoop : placedHere))}
+          title={deploying && selecting ? (selfLoop ? 'Move the cursor off the portal to pick where it leads' : 'Lead the portal here') : deploying ? (placedHere ? 'The last one stands here. Move to place another' : 'Place shard here') : tooFar ? 'Higher than anyone computes: bring the cursor nearer, or ride hyperspace' : offload ? 'This step needs HOSAKA: see the offer (Space)' : action === 'hop-to-boundary' ? 'Hop to the boundary on the way (Space)' : action === 'sidestep' ? 'Sidestep one gibson through the boundary (Space)' : 'Commit hop (Space)'}
           {...noCallout}
           onPointerDown={(e) => {
             e.preventDefault(); e.stopPropagation()
@@ -666,47 +989,34 @@ export function TouchControls(): JSX.Element {
             else useCyberspace.getState().commit()
           }}
         >
-          {deploying ? (placedHere ? 'PLACED' : 'PLACE') : computing ? busyLabel(proof) : withKey(say(action ? ACTION_LABEL[action] : 'COMMIT', plain), 'SPACE')}
+          {deploying ? (selecting ? 'CONFIRM' : placedHere ? 'PLACED' : 'PLACE') : computing ? busyLabel(proof) : withKey(say(action ? ACTION_LABEL[action] : 'COMMIT', plain), 'SPACE')}
         </button>
         )}
-        {/* Whether a commit leaves the device. Under COMMIT because that is the
-            only control whose meaning it changes, and a switch rather than a
-            toggle so the current mode is always spelled out, not implied. */}
-        <div className={`touchmode${plain ? ' touchmode--plain' : ''}${veil('pad.publish')}`} role="group" aria-label="Publishing mode">
-          <button
-            className={`touchmode__opt ${live ? '' : 'is-on'}`}
-            aria-pressed={!live}
-            title="Local: sign actions but keep them on this device"
-            {...noCallout}
-            onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useCyberspace.getState().setLive(false) }}
-          >{say('LOCAL', plain)}</button>
-          <button
-            className={`touchmode__opt ${live ? 'is-on' : ''}`}
-            aria-pressed={live}
-            title={`Live: your next action publishes it and the whole chain behind it to ${DEFAULT_RELAY.replace(/^wss:\/\//, '')}`}
-            {...noCallout}
-            onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (!live) setGoLive(true) }}
-          >{say('LIVE', plain)}</button>
-        </div>
-        {/* Directly under the switch, which itself never changes: it says
-            what was chosen, this says what is happening (ChainStatus.tsx). */}
-        {chainStatus && <ChainStatusStrip status={chainStatus} />}
       </div>}
 
-      {/* Outside the commit block: once it is up it stays up until it is
-          answered, even if the avatar stops being somewhere you can act. */}
-      {goLive && (
-        <ConfirmModal
-          title="Publishing"
-          body={<span className="modal__pre">{GO_LIVE_BODY}</span>}
-          confirmLabel="SWITCH TO LIVE"
-          cancelLabel="CANCEL"
-          danger={false}
-          cardClassName="golive"
-          onConfirm={() => { setGoLive(false); useCyberspace.getState().setLive(true) }}
-          onCancel={() => setGoLive(false)}
-        />
-      )}
     </>
+  )
+}
+
+/**
+ * VIEW's star, MAIN's star's rule (terrain/TerrainDock.tsx DockStar; one rule for every star, terrain/savedHere.ts):
+ * SAVED open or shut, as T, on the tab for where you are; gold only while the chunk or the spot there is saved.
+ */
+export function ViewStar(): JSX.Element {
+  const open = useSavedChunksUi((s) => s.open)
+  const { saved } = useHereSaved()
+  return (
+    <button
+      type="button"
+      className={`viewstar${open ? ' is-on' : ''}${saved ? ' is-saved' : ''}`}
+      aria-pressed={open}
+      title={saved ? 'Saved: where you are is saved. Saved chunks and places (T)' : 'Saved chunks and places (T)'}
+      aria-label={saved ? 'Saved, where you are is saved (T)' : 'Saved (T)'}
+      {...noCallout}
+      onClick={(e) => { e.currentTarget.blur(); toggleSavedChunks() }}
+    >
+      <Star size={18} strokeWidth={2} fill={saved ? 'currentColor' : 'none'} aria-hidden />
+      <Key desktop>T</Key>
+    </button>
   )
 }

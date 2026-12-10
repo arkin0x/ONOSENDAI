@@ -111,6 +111,14 @@ export type WallItem = Pick<WorldItem, 'key' | 'at' | 'height' | 'plane'> & Part
   /** A cube of the field's blocks (lib/terrain/walls.ts), not a placed shard. */
   terrain?: boolean
   /**
+   * Holds only the walker's point, where it stands, never the body over it:
+   * STAY IN THIS CHUNK's wall (lib/terrain/chunkWall.ts stayWallItem). The
+   * room a walker needs over its feet (walkStep BODY_ROOM) and the eye
+   * (eyePlace, scene/walkEyeRig.ts) never meet it, so the chunk's top layer
+   * walks as any other and the head may stand above the chunk's top.
+   */
+  feet?: boolean
+  /**
    * A part that moves inside the shard keyed `host` (DECK-0003 §1.9 parts;
    * walkConstrain WallMover): what a step that meets that part's faces names
    * (WallStop `by`), so a ride knows its car. Its key is the host's and the
@@ -118,6 +126,20 @@ export type WallItem = Pick<WorldItem, 'key' | 'at' | 'height' | 'plane'> & Part
    * walls are its host's.
    */
   host?: string
+}
+
+const bodyLists = new WeakMap<readonly WallItem[], readonly WallItem[]>()
+
+/**
+ * The walls the walker's body and eye meet: `items` less those that hold only
+ * its feet (WallItem `feet`). The same list when there are none; otherwise
+ * kept per list, so asking again for the same walls makes nothing.
+ */
+export function bodyWalls(items: readonly WallItem[]): readonly WallItem[] {
+  if (!items.some((w) => w.feet)) return items
+  let body = bodyLists.get(items)
+  if (!body) { body = items.filter((w) => !w.feet); bodyLists.set(items, body) }
+  return body
 }
 
 /** No cut at all, for an uncut wall: wider than anything a wall mesh can reach. */
@@ -1044,6 +1066,30 @@ export interface WallStop {
 const ON_FACE = 1e-6
 
 /**
+ * The walker's width, as the walls see it: half of it, in gibsons. A level
+ * step (stepLimit with `up`) is measured along the walker's own line and
+ * along a line this far to each side of it, level and across the step, and
+ * the nearest face on any of the three holds it. The walker's point is a
+ * gibson, and alone it threaded any gap between two shards that its line
+ * passed through, however thin: hedge modules 3.9 across on a 4-gibson grid
+ * stand 0.1 apart, so at every joint the corridor's side had a slit centred
+ * on a whole gibson, which a step went through into the gap between two
+ * back-to-back hedges, and the walk went on inside the hedge (arkinox,
+ * 2026-12-02: "i made a hedge maze and I randomly get sucked into between
+ * the walls"). A gap narrower than twice this is now a wall. A face further
+ * than this beside the walker's line is passed as before: hedges whose
+ * faces come within 0.16 of a corridor's line still walk.
+ */
+export const WALKER_HALF_WIDTH = 1 / 16
+
+/**
+ * How much higher than the walker's point its width's side lines are
+ * measured: the most walkable ground (FOOT_SLOPE) rises across half the
+ * walker's width, so a slope across a level step never holds it.
+ */
+const WIDTH_LIFT = WALKER_HALF_WIDTH * 2
+
+/**
  * How far off, in gibsons, a measured distance to a face may be. A double
  * holds 53 bits, so once a shard's reach passes 2^53 gibsons (a monument at a
  * coarse unit) the measure is out by a gibson or more. Any step that gets past
@@ -1088,9 +1134,18 @@ function tolerance(e: Entry, g: number, length: bigint): number {
  * every moving one (WallSkip): a ride's car never holds its own rider, and a
  * catch from below is held only by still walls (store/useWalk.ts). A moving
  * part met is named as itself in `by` (WallItem `host`), not as its host.
+ *
+ * With `up` (the walker's up: against its gravity, or the world's with
+ * gravity off), a step across it is a level step and is measured with the walker's
+ * width (WALKER_HALF_WIDTH): it never goes through a slit narrower than the
+ * walker. A step along `up`, and every step asked without it, is measured
+ * along the walker's line alone, as always.
  */
-export function stepLimit(from: Position, axis: AxisName, dir: 1 | -1, length: bigint, items: readonly WallItem[], stand: boolean | AxisDirection = false, skip: WallSkip = null): WallStop {
-  const m = measureStep(from, axis, dir, length, items, stand, skip)
+export function stepLimit(from: Position, axis: AxisName, dir: 1 | -1, length: bigint, items: readonly WallItem[], stand: boolean | AxisDirection = false, skip: WallSkip = null, up: AxisDirection | null = null): WallStop {
+  // A walker already standing in a slit (come down into it, or HOPped there)
+  // steps along its line alone, as it always did, so it can walk out.
+  const level = up !== null && up.axis !== axis && slitAt(from, axis, items, up) === null ? up : null
+  const m = measureStep(from, axis, dir, length, items, stand, skip, level)
   // The last whole gibson at least `tol` short of the face: one short at a
   // fine zoom, further at a coarse one, where the measure is coarser too.
   if (m.wait) { waited = true; return { reach: 0n, by: null } }
@@ -1099,7 +1154,61 @@ export function stepLimit(from: Position, axis: AxisName, dir: 1 | -1, length: b
     const k = Math.max(0, Math.ceil(m.best - m.bestTol) - 1)
     stop = { reach: BigInt(k) < length ? BigInt(k) : length, by: m.by, ...(m.by ? { unseen: m.bestUnseen } : {}) }
   }
-  return m.middle && m.middle.reach < stop.reach ? m.middle : stop
+  const out = m.middle && m.middle.reach < stop.reach ? m.middle : stop
+  return level !== null && out.reach > 0n ? outOfSlits(from, axis, dir, out, items, level) : out
+}
+
+/**
+ * Across a level step, a space narrower than this is a slit, not a way: a
+ * quarter of a gibson, twice the walker's width. Hedges built of modules
+ * leave gaps of 0.1 to about 0.2 between them, whose faces are 0.05 to 0.1
+ * from the walker's point; no way anyone means to walk is this narrow.
+ */
+export const SLIT_WIDTH = 0.25
+
+/**
+ * A level step never ends in a slit (two faces closer together across it
+ * than SLIT_WIDTH, there and a gibson higher): the width's side lines can
+ * start inside a thin wall and pass behind it, or pass between two faces
+ * wider apart than the walker, so every gibson the step goes to is asked
+ * too, and it ends at the slit's mouth, held by the slit's wall. Folds in
+ * the ground (a valley's crease) are not slits: a gibson higher they are
+ * open. The first SLIT_SCAN gibsons of a step are asked, and its landing.
+ */
+function outOfSlits(from: Position, axis: AxisName, dir: 1 | -1, stop: WallStop, items: readonly WallItem[], up: AxisDirection): WallStop {
+  const ask = (k: bigint): WallStop | null => {
+    const by = slitAt({ ...from, [axis]: from[axis] + BigInt(dir) * k }, axis, items, up)
+    return by === null ? null : { reach: k - 1n, by }
+  }
+  const n = stop.reach < SLIT_SCAN ? stop.reach : SLIT_SCAN
+  for (let k = 1n; k <= n; k++) {
+    const held = ask(k)
+    if (held) return held
+  }
+  return (stop.reach > n ? ask(stop.reach) : null) ?? stop
+}
+
+/** How many gibsons of a level step outOfSlits asks one by one (a coarse zoom's long step: its landing is asked too). */
+const SLIT_SCAN = 64n
+
+/**
+ * Whether `at` is in a slit across a level step along `axis`: two faces
+ * nearer together across it, level, than SLIT_WIDTH, at its height and a
+ * gibson higher along `up`. The slit's shard when it is; null when not, or
+ * when a wall is still on its way (a question only: it never makes a step
+ * wait).
+ */
+function slitAt(at: Position, axis: AxisName, items: readonly WallItem[], up: AxisDirection): WallItem | null {
+  const side: AxisName = axis !== 'x' && up.axis !== 'x' ? 'x' : axis !== 'y' && up.axis !== 'y' ? 'y' : 'z'
+  const across = (p: Position): WallItem | null => {
+    const a = measureStep(p, side, 1, 1n, items, false)
+    if (a.wait || a.middle || a.best === null || a.best >= SLIT_WIDTH) return null
+    const b = measureStep(p, side, -1, 1n, items, false)
+    if (b.wait || b.middle || b.best === null || a.best + b.best >= SLIT_WIDTH) return null
+    return a.by ?? b.by
+  }
+  const by = across(at)
+  return by !== null && across({ ...at, [up.axis]: at[up.axis] + BigInt(up.dir) }) !== null ? by : null
 }
 
 /**
@@ -1108,11 +1217,15 @@ export function stepLimit(from: Position, axis: AxisName, dir: 1 | -1, length: b
  * stepLimit measures it, within a step of `length`; null when none is that
  * near, when a door slab holds the walker, or when a wall is still on its
  * way. The smooth position stops FLUID_FACE_GAP short of it, so the eye
- * never goes into a face nearer than its gibson's edge. A question only: it
- * moves nothing and never makes a step wait.
+ * never goes into a face nearer than its gibson's edge. With `up`, measured
+ * with the walker's width, as stepLimit's level step is. With `stand` (the
+ * walker's gravity, asked going down it), a floor in the walker's own plane
+ * with open space above it is met at 0, as stepLimit's `stand` meets it,
+ * rather than measured past. A question only: it moves nothing and never
+ * makes a step wait.
  */
-export function faceDistance(from: Position, axis: AxisName, dir: 1 | -1, items: readonly WallItem[], length = 1n): number | null {
-  const m = measureStep(from, axis, dir, length, items, false)
+export function faceDistance(from: Position, axis: AxisName, dir: 1 | -1, items: readonly WallItem[], length = 1n, up: AxisDirection | null = null, stand: AxisDirection | false = false): number | null {
+  const m = measureStep(from, axis, dir, length, items, stand, null, up)
   if (m.wait || m.middle) return null
   return m.best
 }
@@ -1127,8 +1240,39 @@ interface StepMeasure {
   middle: WallStop | null
 }
 
+/** What firstHit says of a face on one of the width's side lines (widthHit), copied to hitWho when that face is the nearest. */
+const sideWho: { bounce: Bounce; springboard?: boolean; unseen?: boolean; mover?: number } = { bounce: 0, unseen: false, mover: -1 }
+
+/**
+ * The nearest face a level step meets with the walker's width
+ * (WALKER_HALF_WIDTH): `t` is what its own line met (firstHit, which wrote
+ * hitWho), and the lines WALKER_HALF_WIDTH to either side of it along
+ * render axis `side` are asked too, in model units as firstHit's are. When a
+ * side line's face is nearer, it is the one returned and hitWho says whose
+ * it is. They are lifted against gravity by WIDTH_LIFT (`lift`, signed
+ * along render axis `ui`), so ground sloping across the step never meets
+ * them.
+ */
+function widthHit(mesh: WallMesh, o: readonly [number, number, number], i: 0 | 1 | 2, s: 1 | -1, side: number, ui: number, lift: number, maxT: number, g: number, clip: Box, skipPart: number, t: number | null): number | null {
+  const half = WALKER_HALF_WIDTH / g
+  for (const k of [-1, 1]) {
+    const p: [number, number, number] = [o[0], o[1], o[2]]
+    p[side] += k * half
+    p[ui] += lift / g
+    const h = firstHit(mesh, p, i, s, maxT, ON_FACE / g, clip, sideWho, skipPart)
+    if (h !== null && (t === null || h < t)) {
+      t = h
+      hitWho.bounce = sideWho.bounce
+      hitWho.springboard = sideWho.springboard
+      hitWho.unseen = sideWho.unseen
+      hitWho.mover = sideWho.mover
+    }
+  }
+  return t
+}
+
 /** stepLimit's measure, before it is turned into whole gibsons. */
-function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint, items: readonly WallItem[], stand: boolean | AxisDirection, skip: WallSkip = null): StepMeasure {
+function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint, items: readonly WallItem[], stand: boolean | AxisDirection, skip: WallSkip = null, up: AxisDirection | null = null): StepMeasure {
   const keep = new Set<string>()
   let best: number | null = null
   /** Whether the face that stops the step belongs to an object no one can see, the shard itself or a part it places. */
@@ -1143,6 +1287,11 @@ function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint
   /** Whose a face firstHit just found is: the shard's, or the moving part's inside it (WallItem `host`). */
   const owner = (w: WallItem, e: Entry): WallItem => (hitWho.mover !== undefined && hitWho.mover >= 0 ? e.movers[hitWho.mover]?.item ?? w : w)
   const i = axis === 'x' ? 0 : axis === 'y' ? 1 : 2
+  // A level step (across `up`): the walker's width is measured across it, level (WALKER_HALF_WIDTH), along the third axis.
+  const ui = up === null ? -1 : up.axis === 'x' ? 0 : up.axis === 'y' ? 1 : 2
+  const side = up !== null && up.axis !== axis ? 3 - i - ui : -1
+  // Its side lines a little higher (WIDTH_LIFT), in render axes, where z is cyberspace -z.
+  const lift = up === null ? 0 : WIDTH_LIFT * up.dir * (ui === 2 ? -1 : 1)
   const gravity = stand === true ? WORLD_DOWN : stand || null
   // GRAVITY's question: this step goes down.
   const down = gravity !== null && axis === gravity.axis && dir === gravity.dir
@@ -1204,6 +1353,7 @@ function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint
       }
     } else {
       t = firstHit(e.mesh, o, i, s, maxT, ON_FACE / g, clip, hitWho, skipPart)
+      if (side >= 0) t = widthHit(e.mesh, o, i, s, side, ui, lift, maxT, g, clip, skipPart, t)
     }
     if (t === null) continue
     const gib = t * g

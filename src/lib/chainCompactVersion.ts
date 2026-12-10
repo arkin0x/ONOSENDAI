@@ -9,12 +9,11 @@
  * the deploy says 1 (lib/chainStore.ts compactionAllowed), so switching it off
  * is a deploy of this constant set to 0, reaching tabs already open.
  *
- * Shipped 0 (#1033): every build from here reads compact rows and the deploy
- * turns compaction on later, in a one-line change, once the owner has tried it
- * on a preview with his real account (?compact=1 forces it on for one browser,
- * on a preview host only: lib/chainStore.ts compactionForced). While it
- * is off, compact rows found in a chain are put back whole from the relays
- * (store/useCyberspace.ts dietOnce), so a revert stays safe after a test.
+ * On since the owner's test on a preview with his real account (?compact=1,
+ * lib/chainStore.ts compactionForced). #1033 shipped it 0, so every build from
+ * then on reads compact rows before any is written. Set to 0 again, nothing
+ * more is compacted, and compact rows already in a chain go back whole from
+ * the relays (store/useCyberspace.ts dietOnce), so a revert after that stays safe.
  *
  * NEVER REVERT the compact form's code (#1033): switch it off here instead. A
  * build from before it cannot read a compact row: it would recompute the id,
@@ -26,4 +25,4 @@
  * the relays, which hold every compact action whole, give it back whole on any
  * read of the chain.
  */
-export const CHAIN_COMPACT: 0 | 1 = 0
+export const CHAIN_COMPACT: 0 | 1 = 1

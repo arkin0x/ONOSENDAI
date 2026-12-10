@@ -23,11 +23,13 @@
  * 33340 listing, lib/itemListing.ts): its name, picture and public key, never
  * its private key, so anyone can seal a chest to it (arkinox, 2026-10-13).
  * The confirmation says it cannot be taken back. PLACE puts a new instance
- * of something you made at the build cursor, with every setting it has: an
- * item (the same key), a message or a sound, never what was found or taken
- * from someone else (arkinox, 2026-11-06; useShards placeCopyOf). ARCHIVE
- * files a row away under ARCHIVED, the second view in the KEY ITEMS or
- * OTHER LOOT modal, beside MINE or INVENTORY, and UNARCHIVE brings it back (arkinox,
+ * of something you made where you aim, with every setting it has: an item
+ * (the same key), a message or a sound, never what was found or taken from
+ * someone else (arkinox, 2026-11-06; useShards placeCopyOf). It is the BAG's
+ * PLACE, beside EQUIP, on the line over the list once a row is tapped
+ * (terrain/BagPick.tsx). ARCHIVE
+ * files a row away under ARCHIVED, the second view in KEY ITEMS or OTHER
+ * LOOT, beside MINE or INVENTORY, and UNARCHIVE brings it back (arkinox,
  * 2026-11-06). An archived key still opens and seals what it did; DELETE of
  * the last copy of a key your chests or doors are sealed to is refused, and
  * offers ARCHIVE instead.
@@ -36,18 +38,23 @@
  * the row (arkinox, 2026-11-12: "make a single 'Actions' button per item that
  * reveals all these actions. Right now this is too much clutter"). One row's
  * actions are open at a time; Escape or a tap outside the row closes them.
+ * A tap on the row itself picks it for EQUIP and PLACE (or, in a bag opened
+ * for an empty hotbar slot, equips it there: terrain/bagPlace.ts).
  * LISTED is said on the row's line, not as a button: it is not an action.
  *
- * The panel itself is two buttons side by side, KEY ITEMS and OTHER LOOT,
- * each with its lucide icon and opening a modal of that kind alone (owner,
+ * The panel itself is three buttons side by side, OTHER LOOT, KEY ITEMS and
+ * BLUEPRINTS, each with its lucide icon over a grid of its newest (owner,
  * 2026-11-14: "My list of these items is getting too long and I think we
  * need to consolidate it just like we did with the other menu panels"). The
- * rows, their ACTIONS, ARCHIVED and PASTE are in those modals (ItemsModal),
- * and KEY ITEMS also has FEED, the published key items not yet found. A
- * third button, BLUEPRINTS, opens the blueprints held and the prizes built
- * (blueprint/BlueprintsModal.tsx; design page craft-design/block-uses 4). There
- * is no X on a row and no CLEAR ALL (owner, 2026-11-14: "I'm afraid to press
- * Clear All ... get rid of it").
+ * lists themselves live in the BAG (owner, 2026-12-05: "I want the Bag modal
+ * to replace the BUILD overlay. You should be able to see all of the things
+ * you have"; unified BAG plan, PR 5): a button or a tile opens the bag on its
+ * ITEMS tab (OTHER LOOT and KEY ITEMS are its chips: BagItems, ItemsBody) or
+ * its BLUEPRINTS tab (blueprint/BlueprintsModal.tsx; design page
+ * craft-design/block-uses 4). The rows, their ACTIONS, ARCHIVED and PASTE are
+ * there, and KEY ITEMS also has FEED, the published key items not yet found.
+ * There is no X on a row and no CLEAR ALL (owner, 2026-11-14: "I'm afraid to
+ * press Clear All ... get rid of it").
  */
 
 import { nameLabel } from '../lib/nameLabel'
@@ -61,18 +68,21 @@ import { Key, Sparkles, type LucideIcon } from 'lucide-react'
 import { useProfile } from '../hooks/useProfile'
 import { cashuLabel, readCashuToken } from '../lib/cashu'
 import { hasNftLink } from '../lib/nftLink'
-import { ItemThumb } from './ItemThumb'
+import { ItemThumb, heldThumbProps } from './ItemThumb'
+import { MessageFace } from './MessageThumb'
 import { Copyable, HeldRowLine } from './HeldRowLine'
 import { KeyListingRow } from './KeyListingRow'
-import { ModalClose } from './ui/ModalClose'
+import { TabStrip, type TabEntry } from './ui/TabStrip'
+import { inLootTab, lootTabs, type LootTab } from '../lib/lootTabs'
 import { chestsOpenedBy, heldKeypairs, isKeyItem, keyText, splitPanels, type HeldItem } from '../lib/inventory'
 import { regionLabel } from '../lib/loot'
 import { provenanceOf } from '../lib/provenance'
 import { safeNpub } from '../lib/npub'
 import { formatAgo, formatStamp } from '../lib/time'
 import { useCyberspace } from '../store/useCyberspace'
+import { useTutorial } from '../store/useTutorial'
 import { useInventory } from '../store/useInventory'
-import { itemStillNeeded, placeCopyOf, useShards } from '../store/useShards'
+import { itemStillNeeded, useShards } from '../store/useShards'
 import { useWorkshop } from '../store/useWorkshop'
 import { MessageText } from './CashuCard'
 import { AudioCard } from './AudioCard'
@@ -90,11 +100,18 @@ import { hidesThing } from '../lib/muteList'
 import { BlockButton, MuteItemButton } from './BlockButton'
 import { searchListings } from '../lib/itemListing'
 import { BackupTrouble, RelayTrouble } from './RelayTrouble'
-import { Stacked, leaveModals, useModalStack } from './modalStack'
-import { BLUEPRINTS_ICON, BLUEPRINTS_LABEL, BlueprintsModal, useBlueprintsModal } from './blueprint/BlueprintsModal'
+import { leaveModals } from './modalStack'
+import { BLUEPRINTS_ICON, BLUEPRINTS_LABEL } from './blueprint/BlueprintsModal'
 import { BlueprintsGrid } from './blueprint/BlueprintsGrid'
 import { ResourcesSection } from './ResourcesSection'
 import { useBlueprints } from '../store/useBlueprints'
+import { startHeld } from '../store/hotbarPlace'
+import { useBagOpen, type ItemsChip } from '../terrain/bagOpen'
+import { itemEntry, placeFromBag, useBagRow, useRowGrab } from '../terrain/bagPlace'
+import { openBagOn } from '../terrain/openBag'
+import { BagPick } from '../terrain/BagPick'
+import { lendBagPanel, lendSlotArt } from '../terrain/bagPanels'
+import { CyberspaceLinkText } from './CyberspaceLinkText'
 
 /** How a held item came to be held, in a word for the row. */
 const SOURCE: Record<HeldItem['source'], string> = { forged: 'forged by you', found: 'found', taken: 'taken', pasted: 'pasted' }
@@ -110,7 +127,7 @@ const SOURCE: Record<HeldItem['source'], string> = { forged: 'forged by you', fo
 export function Provenance({ item }: { item: HeldItem }): JSX.Element | null {
   const p = provenanceOf(item)
   if (!p) return null
-  // Out into the world: the ITEMS modal (and anything under it) closes, so it does not cover the place (modalStack).
+  // Out into the world: the BAG (and anything over it) closes, so it does not cover the place (modalStack).
   const view = (label: string): void => { leaveModals(); useCyberspace.getState().viewAt(p.at, p.plane, label.toUpperCase(), 0, { item: true }) }
   const where = `${regionLabel(p.height)} · ${p.plane === 0 ? 'dataspace' : 'ideaspace'}`
   return (
@@ -214,29 +231,13 @@ export function DeleteItem({ item, asking = false, coinState }: { item: Pick<Hel
   )
 }
 
-/**
- * PLACE on a row of your own make (useShards placeCopyOf): a new instance at
- * the build cursor, BUILD mode coming up on it. Nothing for anything else.
- */
-function PlaceButton({ item, onRefused }: { item: HeldItem; onRefused: (why: string | null) => void }): JSX.Element | null {
-  const me = useCyberspace((s) => s.identity.pubkey)
-  if (typeof placeCopyOf(item, me) === 'string') return null
-  const place = (): void => {
-    const why = useShards.getState().placeFromItems(item.id)
-    onRefused(why)
-    // Lined up at the build cursor: the modal goes, so the scene it is placed in is in view.
-    if (!why) leaveModals()
-  }
-  return <button className="chest__act" onClick={place} title="Place a new instance of it at the build cursor, with every setting it has">PLACE</button>
-}
-
 /** What tapKeepsActions reads of a tapped element. */
 interface Tapped { closest: (selector: string) => { classList: { contains: (name: string) => boolean } } | null }
 
 /**
  * Whether a tap leaves row `id`'s ACTIONS open: a tap in the row, or in a
  * confirmation it opened (a modal of its own). A tap anywhere else closes
- * them, the rest of the KEY ITEMS or OTHER LOOT modal around the row included.
+ * them, the rest of the BAG around the row included.
  */
 export function tapKeepsActions(target: Tapped | null, id: string): boolean {
   if (!target) return false
@@ -250,14 +251,14 @@ export const useOpenActions = create<{ open: string | null }>(() => ({ open: nul
 
 /**
  * A row's ACTIONS button and the labelled line of actions it opens under
- * the row. Closed again by its button, by Escape (before the KEY ITEMS or
- * OTHER LOOT modal it is in, being opened after it, focus going back to
- * ACTIONS), by a tap outside the row (a click, so a scroll on a phone leaves
- * it open), the rest of that modal included, never by a tap in a
+ * the row. Closed again by its button, by Escape (before the BAG it is in,
+ * being opened after it, focus going back to ACTIONS), by a tap outside the
+ * row (a click, so a scroll on a phone leaves it open), the rest of the bag
+ * included, never by a tap in a
  * confirmation it opened, and when the row leaves the list or stops being
  * drawn (`shown`).
  */
-export function useRowActions(id: string, name: string, shown = true): { button: JSX.Element; group: (acts: ReactNode) => JSX.Element | null; close: () => void } {
+export function useRowActions(id: string, name: string, shown = true): { button: JSX.Element; group: (acts: ReactNode) => JSX.Element | null; close: () => void; open: boolean } {
   const open = useOpenActions((s) => s.open === id) && shown
   const close = useCallback((): void => { if (useOpenActions.getState().open === id) useOpenActions.setState({ open: null }) }, [id])
   const gid = `held-actions-${id}`
@@ -279,6 +280,7 @@ export function useRowActions(id: string, name: string, shown = true): { button:
     button: <button id={`${gid}-toggle`} className={`chest__act ${open ? 'is-on' : ''}`} onClick={() => useOpenActions.setState({ open: open ? null : id })} aria-expanded={open} aria-controls={open ? gid : undefined} aria-label={`Actions for ${name}`} title={`What you can do with ${name}`}>ACTIONS</button>,
     group: (acts) => (open ? <span className="held__menu" id={gid} role="group" aria-label={`Actions for ${name}`}>{acts}</span> : null),
     close,
+    open,
   }
 }
 
@@ -332,9 +334,17 @@ function useFocusedRow(focused: boolean): RefObject<HTMLLIElement> {
   return ref
 }
 
-/** A held keypair item: its picture or the kind's icon, name, who forged it, where and when, what it opens, and ACTIONS: DETAILS, INFO, COPY, PLACE, PUBLISH, ARCHIVE, and DELETE once archived. */
+/**
+ * A held keypair item: its picture or the kind's icon, name, who forged it, where and when, what it opens, and ACTIONS:
+ * DETAILS, INFO, COPY, PUBLISH, ARCHIVE, and DELETE once archived. A tap on the row picks it for the BAG's PLACE and
+ * EQUIP, or equips it straight into the slot the bag was opened for (terrain/bagPlace.ts useBagRow).
+ */
 function KeyRow({ item, opens, fresh = false, focused = false }: { item: HeldItem; opens: number; fresh?: boolean; focused?: boolean }): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
+  const can = itemEntry(item, me)
+  const bag = useBagRow('items', item.id, item.name, can.entry, can.why, focused)
+  // Its picture is its drag handle onto the hotbar, only for what you made (terrain/bagPlace.ts useRowGrab).
+  const grab = useRowGrab('items', can.entry, bag.tap)
   const profile = useProfile(item.author || null)
   const who = nameLabel(item.author, me, profile?.name)
   const [open, setOpen] = useState(false)
@@ -368,8 +378,8 @@ function KeyRow({ item, opens, fresh = false, focused = false }: { item: HeldIte
     // Feed's size, the name on its own line, where and when under it, what
     // it opens and LISTED as chips, ACTIONS under the words on the right, so
     // it never squeezes the name (owner, 2026-11-15).
-    <li ref={focusRef} className={`secrets__row held__row held__row--item${focused ? ' held__row--focus' : ''}`} data-actions-row={item.id}>
-      <ItemThumb type="key" image={item.key?.image} model={item.key?.model} />
+    <li ref={focusRef} className={`secrets__row held__row held__row--item${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} data-actions-row={item.id} role="button" aria-pressed={bag.picked} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
+      <ItemThumb {...heldThumbProps(item)} className={grab.className || undefined} handle={grab.props} />
       <HeldRowLine
         name={item.name}
         source={item.source === 'forged' ? 'forged by you' : `forged by ${who}`}
@@ -389,7 +399,6 @@ function KeyRow({ item, opens, fresh = false, focused = false }: { item: HeldIte
           <button className={`chest__act ${open ? 'is-on' : ''}`} onClick={() => setOpen((o) => !o)} aria-expanded={open}>DETAILS</button>
           {info && <KeyInfo info={info} />}
           <button className={`chest__act ${copied ? 'is-on' : ''}`} onClick={copy} title="Copy the item as text, to paste into ITEMS on another device">{copied ? 'COPIED' : 'COPY'}</button>
-          <PlaceButton item={item} onRefused={setRefusal} />
           {mine && !listed && (
             <button className="chest__act" disabled={busy} onClick={() => setConfirming(true)} title="Publish this item to the ITEM FEED so anyone can seal a chest to it">{busy ? 'LISTING…' : 'PUBLISH'}</button>
           )}
@@ -450,8 +459,34 @@ export function kindLabel(label: string, count: number): string {
   return `${label} · ${count}`
 }
 
+/** How many rows show PLACE IT, ready (TakenRow). */
+export const usePlaceIt = create<{ ready: number }>(() => ({ ready: 0 }))
+
 /** How long MOVED INTO WORKSHOP stays in a row's place before the row leaves the list (arkinox, 2026-10-11). */
 export const MOVED_NOTICE_MS = 5000
+
+/**
+ * How long the row stays with PLACE IT once the move has finished (review of #1093: a flat five seconds from the
+ * press could end before the copy was even made). During the tour it stays until the tour's step moves on instead.
+ */
+export const PLACE_IT_MS = 30_000
+
+/**
+ * The row leaves the list once its move is done and PLACE IT has had its time: PLACE_IT_MS after the copy was made,
+ * or, while the tour is on, when its step moves on. A move that failed leaves after MOVED_NOTICE_MS. Held by the
+ * stores, not the row, so it happens even when the menu closes first.
+ */
+export function clearMovedLater(id: string, made: boolean): void {
+  const clear = (): void => useInventory.getState().clearTaken([id])
+  const t = useTutorial.getState()
+  if (!made || !t.active) { window.setTimeout(clear, made ? PLACE_IT_MS : MOVED_NOTICE_MS); return }
+  const step = t.index
+  const stop = useTutorial.subscribe((n) => {
+    if (n.active && n.index === step) return
+    stop()
+    clear()
+  })
+}
 
 /**
  * A taken audio's moderation row: MUTE THIS AUDIO always (its id is its own,
@@ -472,8 +507,8 @@ export function takenAudioModeration(item: Pick<HeldItem, 'id' | 'author' | 'ver
 /**
  * Something taken out of a chest: a coin, a shard, a message or a chest,
  * with what each can do. A shard MOVES into the workshop: the row turns
- * into MOVED INTO WORKSHOP for five seconds and then leaves the list
- * (arkinox, 2026-10-11). No X (owner, 2026-11-14): ARCHIVE is in its
+ * into MOVED INTO WORKSHOP with PLACE IT, and leaves the list once the move
+ * is done and PLACE IT has had its time (clearMovedLater; arkinox, 2026-10-11). No X (owner, 2026-11-14): ARCHIVE is in its
  * ACTIONS, and only an archived row has DELETE, which asks first and says
  * when a coin's sats would be lost.
  */
@@ -482,6 +517,7 @@ export function TakenRow({ item, fresh = false, focused = false }: { item: HeldI
   const focusRef = useFocusedRow(focused)
   const [details, setDetails] = useState(false)
   const me = useCyberspace((s) => s.identity.pubkey)
+  const can = itemEntry(item, me)
   const [moved, setMoved] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
   const { raw, token } = readCashuToken(item.type === 'message' ? item.text : null)
@@ -490,29 +526,50 @@ export function TakenRow({ item, fresh = false, focused = false }: { item: HeldI
   const label = coin ? (token ? cashuLabel(token) : 'cashu token') : item.name
   // Never open behind MOVED INTO WORKSHOP, so Escape is not spent on it.
   const actions = useRowActions(item.id, label, !moved)
+  const bag = useBagRow('items', item.id, label, can.entry, can.why, focused)
+  // Its picture is its drag handle onto the hotbar, only for what you made (terrain/bagPlace.ts useRowGrab).
+  const grab = useRowGrab('items', can.entry, bag.tap)
   // A chest's contents are listed across the whole row, under its words and ACTIONS, as DISCOVERED NEARBY lists them (ChestBlock contentsIn).
   const [contents, setContents] = useState<HTMLElement | null>(null)
+  // The workshop copy's id once the move has it, for PLACE IT.
+  const [movedId, setMovedId] = useState<string | null>(null)
   const moveToWorkshop = (): void => {
     if (!item.shard || moved) return
     actions.close()
     // Its carried parts keyed under you, so your copy keeps them when you hide it (R15).
     // A split build's sealed pieces come too, each a shard of yours (useWorkshop takeShard).
-    void useWorkshop.getState().takeShard(item.shard, fetchRef)
+    void useWorkshop.getState().takeShard(item.shard, fetchRef).then(
+      (r) => { setMovedId(r.id); clearMovedLater(item.id, true) },
+      () => clearMovedLater(item.id, false),
+    )
     setMoved(true)
-    // Held by the store, not this row: the row leaves the list even when the menu closes first.
-    window.setTimeout(() => useInventory.getState().clearTaken([item.id]), MOVED_NOTICE_MS)
   }
+  // PLACE IT (owner, 2026-12-03: only MAIN and VIEW, PLACE from the inventory; PROPOSAL-v2.md phase 5): the shard just
+  // moved, lined up at the cursor at once as the BAG's PLACE lines a shard up (terrain/bagPlace.ts: the tour's guard,
+  // the bag put away so the world is in view, and DONE or CANCEL back to ITEMS).
+  const placeMoved = (): void => {
+    if (!movedId) return
+    setRefusal(placeFromBag('items', () => startHeld({ kind: 'shard', id: movedId, name: item.name })))
+  }
+  // Counted while this row's PLACE IT is ready (usePlaceIt).
+  useEffect(() => {
+    if (!movedId) return
+    usePlaceIt.setState((p) => ({ ready: p.ready + 1 }))
+    return () => usePlaceIt.setState((p) => ({ ready: Math.max(0, p.ready - 1) }))
+  }, [movedId])
   if (moved) {
     return (
       <li className="secrets__row held__row held__row--moved" role="status">
         <span className="held__moved">MOVED INTO WORKSHOP</span>
+        <button className="chest__act held__place" disabled={!movedId} onClick={placeMoved} title="Place it in the world where you aim">PLACE IT</button>
+        {refusal && <span className="held__refusal" role="status">{refusal}</span>}
       </li>
     )
   }
   return (
     // Laid out as a key item row (HeldRowLine), the same picture size for every kind (owner, 2026-11-15).
-    <li ref={focusRef} className={`secrets__row held__row held__row--loot${focused ? ' held__row--focus' : ''}`} data-actions-row={item.id} data-kind={item.type}>
-      <ItemThumb type={item.type} coin={coin} shard={item.type === 'shard' ? item.shard : undefined} audio={item.type === 'audio' ? item.audio : undefined} />
+    <li ref={focusRef} className={`secrets__row held__row held__row--loot${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} data-actions-row={item.id} data-kind={item.type} role="button" aria-pressed={bag.picked} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
+      <ItemThumb {...heldThumbProps(item, coin)} className={grab.className || undefined} handle={grab.props} />
       {item.type === 'chest' && item.chest
         ? <ChestBlock id={item.id} chest={item.chest} author={item.author} verified={item.verified} place={item.place} sealer={item.verified ? item.event.pubkey : undefined} contentsIn={contents} />
         : (
@@ -535,7 +592,6 @@ export function TakenRow({ item, fresh = false, focused = false }: { item: HeldI
           {item.type === 'message' && <button className={`chest__act ${open ? 'is-on' : ''}`} onClick={() => setOpen((o) => !o)} aria-expanded={open}>{coin || hasNftLink(item.text) ? 'CARD' : 'READ'}</button>}
           {item.type === 'audio' && item.audio && <button className={`chest__act ${open ? 'is-on' : ''}`} onClick={() => setOpen((o) => !o)} aria-expanded={open} title="Play it or save it">LISTEN</button>}
           {item.place && <button className={`chest__act ${details ? 'is-on' : ''}`} onClick={() => setDetails((d) => !d)} aria-expanded={details}>DETAILS</button>}
-          <PlaceButton item={item} onRefused={setRefusal} />
           <ArchiveButton item={item} />
           {item.archived && <DeleteItem item={{ ...item, name: label }} coinState={coin ? cashu.state : undefined} />}
         </>,
@@ -559,7 +615,7 @@ export function TakenRow({ item, fresh = false, focused = false }: { item: HeldI
       )}
       {open && item.type === 'message' && (
         <div className="held__details">
-          <MessageText text={item.text ?? ''} tags={item.event?.tags} words={(t) => <blockquote className="secret__message">{t}</blockquote>} />
+          <MessageText text={item.text ?? ''} tags={item.event?.tags} words={(t) => <blockquote className="secret__message"><CyberspaceLinkText text={t} /></blockquote>} />
         </div>
       )}
       {item.type === 'chest' && item.chest && <div className="held__contents" ref={setContents} />}
@@ -567,13 +623,7 @@ export function TakenRow({ item, fresh = false, focused = false }: { item: HeldI
   )
 }
 
-/**
- * Which ITEMS modal is open: KEY ITEMS, OTHER LOOT, or neither. A store, so
- * the tutorial or a test can open one. `focus` is the row a grid tile was
- * tapped for, scrolled to with its ACTIONS open.
- */
 export type { ItemsKind }
-export const useItemsModal = create<{ open: ItemsKind | null; focus?: string | null }>(() => ({ open: null, focus: null }))
 
 /** How many FEED rows are drawn at first, and how many more each time the end scrolls into view. */
 export const FEED_PAGE = 100
@@ -627,27 +677,30 @@ function FeedList({ held, scroller }: { held: ReadonlySet<string>; scroller: Ref
 }
 
 /**
- * The modal a button of the panel opens, listing that kind alone
- * (lib/inventory.ts isKeyItem has the rule). Stacked (modalStack): over the
- * menu, which is there again when it closes by ✕, a tap outside or Escape;
- * a confirmation, a profile or anything else opened from a row stacks over
- * it, and Escape steps back one at a time. Its list scrolls inside it.
+ * The BAG's ITEMS, one kind at a time (lib/inventory.ts isKeyItem has the rule): what were the KEY ITEMS and OTHER
+ * LOOT windows, now the body of the bag's ITEMS tab (unified BAG plan, PR 5), under its two chips (BagItems). A
+ * confirmation, a profile or anything else opened from a row stacks over the bag, and Escape steps back one at a time.
+ * Its list scrolls inside the bag, under the chips, the kinds and the views, which stand still.
  *
- * KEY ITEMS has MINE, the key items you hold with their ACTIONS, PASTE
- * under them (an item copied as text is a key item), FEED, the published
- * key items you have not found (owner, 2026-11-14: "Put a mine and feed
- * button filters at the top of the key items modal"), and ARCHIVED once a
- * key item is filed away. OTHER LOOT has INVENTORY, the rest of what you
- * hold, and ARCHIVED likewise. No CLEAR ALL (owner, 2026-11-14).
+ * KEY ITEMS has MINE, the key items you hold with their ACTIONS, PASTE under them (an item copied as text is a key
+ * item), FEED, the published key items you have not found (owner, 2026-11-14: "Put a mine and feed button filters at
+ * the top of the key items modal"), and ARCHIVED once a key item is filed away. OTHER LOOT has INVENTORY, the rest of
+ * what you hold, and ARCHIVED likewise. No CLEAR ALL (owner, 2026-11-14).
+ *
+ * OTHER LOOT has a tab per kind along its top (owner, 2026-12-05: "other loot modal needs a tab for each item type to
+ * keep them separate. first tab should be ALL which has everything as is currently"): ALL, then each kind held with how
+ * many (lib/lootTabs.ts), over INVENTORY or ARCHIVED, whichever is shown. A kind with none has no tab. The tab chosen
+ * stays while it is shown; it opens on ALL. The bag's card keeps its height whatever is shown, so a short tab never
+ * pulls anything up the screen.
+ *
+ * A row a menu tile was tapped for (terrain/bagOpen.ts `focus`) is lit, scrolled to and picked, its ACTIONS open.
  */
-function ItemsModal({ kind }: { kind: ItemsKind }): JSX.Element {
+export function ItemsBody({ kind }: { kind: ItemsKind }): JSX.Element {
   const items = useInventory((s) => s.items)
   const discovered = useShards((s) => s.discovered)
   // Nothing by someone blocked, or muted by its id, is listed (store/useMutes); never what you forged.
   const muted = useMutes((s) => s.muted)
   const me = useCyberspace((s) => s.identity.pubkey)
-  const close = useCallback((): void => useItemsModal.setState({ open: null, focus: null }), [])
-  useModalStack(true, close)
   const { keys, taken, archived } = useMemo(
     () => splitPanels([], Object.values(items).filter((it) => !hidesThing(muted, { authors: [it.author], ids: [it.id, itemLineage(it.event)] }, me))).loot,
     [items, muted, me],
@@ -685,93 +738,172 @@ function ItemsModal({ kind }: { kind: ItemsKind }): JSX.Element {
     fresh.current = new Set(mineHere.filter((it) => isNewItem(seen, it)).map((it) => it.id))
   }
   useEffect(() => { if (seenReady && seenIsFor(holder)) useItemsSeen.getState().markKind(kind, mineHere) }, [seenReady, holder, kind, mineHere])
-  // A tile tapped for one row: that row lit, scrolled to, its ACTIONS open and their button focused.
-  const [focus] = useState(() => useItemsModal.getState().focus ?? null)
+  // A tile tapped for one row: that row lit, scrolled to, its ACTIONS open and their button focused; asked once.
+  const [focus] = useState(() => useBagOpen.getState().focus ?? null)
   useEffect(() => {
     if (!focus) return
+    useBagOpen.setState({ focus: null })
     useOpenActions.setState({ open: focus })
     if (typeof document !== 'undefined') document.getElementById?.(`held-actions-${focus}-toggle`)?.focus?.()
   }, [focus])
   const isFresh = (id: string): boolean => fresh.current?.has(id) ?? false
 
-  const rows = showing === 'archived' ? archivedHere : mineHere
+  const listed = showing === 'archived' ? archivedHere : mineHere
+  // OTHER LOOT's kinds: the tab chosen, or ALL once it has nothing left in it (its last row archived, or ARCHIVED shown).
+  const [kindTab, setKindTab] = useState<LootTab>('all')
+  const kindTabs = useMemo(() => (kind === 'loot' ? lootTabs(listed) : []), [kind, listed])
+  const kindShown: LootTab = kindTabs.some((t) => t.id === kindTab) ? kindTab : 'all'
+  // A fallback is remembered: SEEDS emptied then refilled (ARCHIVED shown) does not light again by itself.
+  if (kindShown !== kindTab) setKindTab(kindShown)
+  const rows = kind === 'loot' ? inLootTab(listed, kindShown) : listed
+  // A kind or a view that hides the row picked lets go of it: EQUIP and PLACE never act on a row not on screen.
+  const chooseKind = (id: LootTab): void => {
+    setKindTab(id)
+    useBagOpen.setState({ pick: null })
+    if (scroller.current) scroller.current.scrollTop = 0
+  }
   const row = (it: HeldItem): JSX.Element => (isKeyItem(it)
     ? <KeyRow key={it.id} item={it} opens={it.key ? chestsOpenedBy(it.key, chests).length : 0} fresh={isFresh(it.id)} focused={it.id === focus} />
     : <TakenRow key={it.id} item={it} fresh={isFresh(it.id)} focused={it.id === focus} />)
-  const tab = (id: typeof view, label: string): JSX.Element => (
-    <button className={`tag tag--tap ${showing === id ? 'is-on' : ''}`} role="tab" aria-selected={showing === id} onClick={() => setView(id)}>{label}</button>
-  )
-  const title = kind === 'keys' ? KEY_ITEMS_LABEL : OTHER_LOOT_LABEL
-  const Icon = KIND_ICON[kind]
+  // MINE, FEED and ARCHIVED (KEY ITEMS), or INVENTORY and ARCHIVED (OTHER LOOT, once something is archived): tabs as
+  // OTHER LOOT's kinds are, each as wide as its words (owner, 2026-12-05 evening: "the MINE and FEED filters should be
+  // tabs like under OTHER LOOT").
+  const views = useMemo((): Array<TabEntry<typeof view>> => {
+    const out: Array<TabEntry<typeof view>> = [kind === 'keys' ? { id: 'mine', label: 'MINE', count: keys.length } : { id: 'mine', label: 'INVENTORY', count: taken.length }]
+    if (kind === 'keys') out.push({ id: 'feed', label: 'FEED' })
+    if (archivedHere.length > 0) out.push({ id: 'archived', label: 'ARCHIVED', count: archivedHere.length })
+    return out
+  }, [kind, keys.length, taken.length, archivedHere.length])
+  const chooseView = (id: typeof view): void => {
+    setView(id)
+    useBagOpen.setState({ pick: null })
+    if (scroller.current) scroller.current.scrollTop = 0
+  }
+  // The list both rows of tabs show: named by the row nearest it.
+  const panelId = kind === 'loot' ? 'loot-kinds-panel' : 'items-views-panel'
+  const labelledBy = kind === 'loot' ? `loot-kinds-tab-${kindShown}` : `items-views-tab-${showing}`
   return (
-    <Stacked>
-      <div className={`modal items-modal items-modal--${kind}`} role="dialog" aria-modal="true" aria-label={kind === 'keys' ? 'Key items' : 'Other loot'} onPointerDown={close}>
-        <div className="modal__card secrets__box items-modal__card" onPointerDown={(e) => e.stopPropagation()}>
-          <header className="panel__head secrets__head">
-            <h2 className="items-modal__title"><Icon className="items-modal__icon" size={14} strokeWidth={2.5} aria-hidden />{title}</h2>
-            <ModalClose onClose={close} />
-          </header>
-          {(kind === 'keys' || archivedHere.length > 0) && (
-            <div className="held__views">
-              <span className="held__tabs" role="tablist">
-                {tab('mine', kind === 'keys' ? `MINE ${keys.length}` : `INVENTORY ${taken.length}`)}
-                {kind === 'keys' && tab('feed', 'FEED')}
-                {archivedHere.length > 0 && tab('archived', `ARCHIVED ${archivedHere.length}`)}
-              </span>
-            </div>
-          )}
-          <div className="items-modal__scroll" ref={scroller}>
-            {showing === 'feed' ? (
-              <>
-                <p className="items-modal__note">{FEED_LINE}</p>
-                <FeedList held={held} scroller={scroller} />
-              </>
-            ) : (
-              <>
-                {showing === 'mine' && kind === 'keys' && keys.length > 0 && <span className="legend__label">{KEY_ITEMS_NOTE}</span>}
-                <ul className="secrets__list held__list">
-                  {rows.length === 0 && <li className="secrets__empty">{kind === 'keys' ? NO_KEY_ITEMS : NO_OTHER_LOOT}</li>}
-                  {rows.map(row)}
-                </ul>
-              </>
-            )}
-          </div>
-          {kind === 'keys' && showing === 'mine' && (
-            <>
-              {/* An item from another device, as COPY wrote it. The prefix is the wire format and keeps its name. */}
-              <form className="loot__paste" onSubmit={(e) => { e.preventDefault(); doPaste() }}>
-                <input className="avatars__input" value={paste} onChange={(e) => { setPaste(e.target.value); setNote(null) }} placeholder="cyberspace-key:…" spellCheck={false} autoComplete="off" aria-label="An item as text" />
-                <button className="avatars__go" type="submit" disabled={!paste.trim()} title="Hold an item copied from ITEMS on another device">PASTE</button>
-              </form>
-              {note && <p className="notice" role="status">{note}</p>}
-            </>
-          )}
-        </div>
+    <div className={`bagitems__kind items-modal items-modal--${kind}`} aria-label={kind === 'keys' ? 'Key items' : 'Other loot'}>
+      {kind === 'loot' && <TabStrip tabs={kindTabs} value={kindShown} onChange={chooseKind} label="Kinds of loot" idBase="loot-kinds" className="items-modal__kinds" fit />}
+      {(kind === 'keys' || archivedHere.length > 0) && (
+        <TabStrip tabs={views} value={showing} onChange={chooseView} label={kind === 'keys' ? 'Key items to show' : 'Loot to show'} idBase="items-views" panelId={panelId} className="items-modal__views" fit />
+      )}
+      {/* EQUIP and PLACE for the row picked, right over the rows, while it is among them; FEED's rows are only
+          listings, so there only the line's place is kept, and the list stands where MINE's does. */}
+      <BagPick tab="items" feed={showing === 'feed'} shown={(id) => rows.some((r) => r.id === id)} />
+      <div className="items-modal__scroll" ref={scroller} id={panelId} role="tabpanel" aria-labelledby={labelledBy}>
+        {showing === 'feed' ? (
+          <>
+            <p className="items-modal__note">{FEED_LINE}</p>
+            <FeedList held={held} scroller={scroller} />
+          </>
+        ) : (
+          <>
+            {showing === 'mine' && kind === 'keys' && keys.length > 0 && <p className="items-modal__lead">{KEY_ITEMS_NOTE}</p>}
+            <ul className="secrets__list held__list">
+              {rows.length === 0 && <li className="secrets__empty">{kind === 'keys' ? NO_KEY_ITEMS : NO_OTHER_LOOT}</li>}
+              {rows.map(row)}
+            </ul>
+          </>
+        )}
       </div>
-    </Stacked>
+      {kind === 'keys' && showing === 'mine' && (
+        <>
+          {/* An item from another device, as COPY wrote it. The prefix is the wire format and keeps its name. */}
+          <form className="loot__paste" onSubmit={(e) => { e.preventDefault(); doPaste() }}>
+            <input className="avatars__input" value={paste} onChange={(e) => { setPaste(e.target.value); setNote(null) }} placeholder="cyberspace-key:…" spellCheck={false} autoComplete="off" aria-label="An item as text" />
+            <button className="avatars__go" type="submit" disabled={!paste.trim()} title="Hold an item copied from ITEMS on another device">PASTE</button>
+          </form>
+          {note && <p className="notice" role="status">{note}</p>}
+        </>
+      )}
+    </div>
   )
 }
 
+/** How many rows each chip of the BAG's ITEMS holds (archived not counted, as the menu's buttons count them). */
+function useItemCounts(): { keys: HeldItem[]; taken: HeldItem[] } {
+  const items = useInventory((s) => s.items)
+  const muted = useMutes((s) => s.muted)
+  const me = useCyberspace((s) => s.identity.pubkey)
+  return useMemo(
+    () => splitPanels([], Object.values(items).filter((it) => !hidesThing(muted, { authors: [it.author], ids: [it.id, itemLineage(it.event)] }, me))).loot,
+    [items, muted, me],
+  )
+}
+
+/** ITEMS' two chips: KEY ITEMS first, then OTHER LOOT (owner, 2026-12-05 evening: "key items should be first, then OTHER LOOT"). */
+const ITEMS_CHIPS: ReadonlyArray<{ id: ItemsChip; label: string }> = [{ id: 'keys', label: KEY_ITEMS_LABEL }, { id: 'loot', label: OTHER_LOOT_LABEL }]
+
 /**
- * ITEMS in the menu: buttons and nothing else (owner, 2026-11-14: "I
- * want to have everything replaced with two buttons ... My list of these
- * items is getting too long"), each with how many it holds, 0 included, each
- * opening its modal (ItemsModal). Side by side, half the width each, as
- * CREATE's row of buttons is and with its classes, a lucide icon before the
- * words (owner, 2026-11-14: "buttons should be 50/50 width, same relative
- * size as CREATE menu buttons. Dont use emojis"). Archived rows are not counted, as the old chip did
- * not count them. THIS SESSION stays in the head when storage could not be
- * opened, since then nothing held outlasts the page.
+ * The BAG's ITEMS tab (unified BAG plan, PR 5): two chips, KEY ITEMS and OTHER LOOT with how many each holds, in the
+ * chamfered look of SHARDS' MINE and FEED, right under the bag's tabs (owner, 2026-12-05 evening: "other loot and key
+ * items tabs should be directly at the top below the main tabs"), over that kind's list (ItemsBody). The chip chosen stays while the bag is
+ * open and comes back with it after a placement (terrain/bagOpen.ts). Lent to the bag (terrain/bagPanels.ts).
+ */
+export function BagItems(): JSX.Element {
+  const chip = useBagOpen((s) => s.itemsChip)
+  const { keys, taken } = useItemCounts()
+  const storage = useInventory((s) => s.storage)
+  return (
+    <div className="bagitems">
+      <div className="bagshards__bar bagitems__chiprow">
+        <div className="bagshards__chips bagitems__chips" role="tablist" aria-label="Kinds of items">
+          {ITEMS_CHIPS.map((c) => {
+            const Icon = KIND_ICON[c.id]
+            const on = c.id === chip
+            return (
+              <button key={c.id} type="button" role="tab" aria-selected={on} data-chip={c.id} className={`bagshards__chip bagitems__chip chamfered${on ? ' is-on' : ''}`} onClick={() => { if (!on) useBagOpen.setState({ itemsChip: c.id, pick: null }) }}>
+                <Icon size={12} strokeWidth={2.5} aria-hidden />{kindLabel(c.label, c.id === 'keys' ? keys.length : taken.length)}
+              </button>
+            )
+          })}
+        </div>
+        {/* Beside the chips, never one of them: what is held lasts this session only (IndexedDB could not be opened). */}
+        {storage === 'memory' && <span className="tag bagitems__session" title="IndexedDB could not be opened; what you hold lasts this session only">THIS SESSION</span>}
+      </div>
+      <ItemsBody key={chip} kind={chip} />
+    </div>
+  )
+}
+
+lendBagPanel('items', BagItems)
+
+/**
+ * An item's picture in a hotbar slot: the very picture its row of ITEMS shows (heldThumbProps; owner, 2026-12-05: a
+ * key item's artwork, a sound's waveform), drawn by the row's own renderer and its caches (a model fetched and measured
+ * once per address, a shard's picture drawn once per shape), nothing drawn every frame. Lent to the hotbar
+ * (terrain/bagPanels.ts lendSlotArt), so it never loads ITEMS itself. The fallback when the item is gone.
+ */
+function ItemSlotArt({ id, size, fallback }: { id: string; size: number; fallback: JSX.Element }): JSX.Element {
+  const item = useInventory((s) => s.items[id])
+  if (!item) return fallback
+  // A message holding a coin shows the coin, as its row does (TakenRow).
+  const coin = readCashuToken(item.type === 'message' ? item.text : null).raw !== null
+  // Any other message: the world's sealed letter, the small one (the letter alone), as #1156 drew it in a slot.
+  if (item.type === 'message' && !coin) return <MessageFace size={size} small className="terrain-slot__thumb" />
+  return <ItemThumb {...heldThumbProps(item, coin)} size={size} className="slotart__frame" />
+}
+
+lendSlotArt('item', ItemSlotArt)
+
+/**
+ * ITEMS in the menu: buttons over previews (owner, 2026-11-14: "I want to have everything replaced with two buttons
+ * ... My list of these items is getting too long"), each with how many it holds, 0 included. Each opens the BAG on its
+ * tab (unified BAG plan, PR 5: the lists live only in the bag): OTHER LOOT and KEY ITEMS on ITEMS with that chip,
+ * BLUEPRINTS on BLUEPRINTS. Side by side, a third of the width each, as CREATE's row of buttons is and with its
+ * classes, a lucide icon before the words (owner, 2026-11-14: "Dont use emojis"). Archived rows are not counted.
+ * THIS SESSION stays in the head when storage could not be opened, since then nothing held outlasts the page.
  */
 function KindButton({ kind, label }: { kind: ItemsKind | 'blueprints'; label: string }): JSX.Element {
   const Icon = kind === 'blueprints' ? BLUEPRINTS_ICON : KIND_ICON[kind]
   const [name, count] = label.split(' · ')
   const open = (): void => {
-    if (kind === 'blueprints') useBlueprintsModal.setState({ open: true, focus: null })
-    else useItemsModal.setState({ open: kind, focus: null })
+    if (kind === 'blueprints') openBagOn('blueprints')
+    else openBagOn('items', { chip: kind })
   }
   return (
-    <button className={`avatars__go shards__compose-open items-kinds__go items-kinds__go--${kind}`} onClick={open} aria-haspopup="dialog">
+    <button className={`avatars__go shards__compose-open items-kinds__go items-kinds__go--${kind}`} onClick={open} title={`Open ${name} in your bag`}>
       <Icon className="shards__build-icon" size={13} strokeWidth={2.5} aria-hidden />
       {/* The name over its count, always two lines, so three buttons side by side never cut the count off. */}
       <span className="items-kinds__label"><span className="items-kinds__name">{name}</span>{count !== undefined && <span className="items-kinds__count"><span className="items-kinds__dot"> · </span>{count}</span>}</span>
@@ -784,16 +916,12 @@ export function InventoryPanel(): JSX.Element {
   const storage = useInventory((s) => s.storage)
   const muted = useMutes((s) => s.muted)
   const self = useCyberspace((s) => s.identity.pubkey)
-  const open = useItemsModal((s) => s.open)
-  const blueprintsOpen = useBlueprintsModal((s) => s.open)
   const blueprints = useBlueprints((s) => s.cards.reduce((n, c) => n + (c.archived ? 0 : 1), 0))
-  // The menu unmounts this panel when it hides (an offer, a secret, a phone's BUILD): the modal goes with it, and does not come back by itself with the menu.
-  useEffect(() => () => { useItemsModal.setState({ open: null, focus: null }); useBlueprintsModal.setState({ open: false, focus: null }) }, [])
-  // A key item's tile opens its card (KeyItemModal) over the menu; a loot tile, its row in OTHER LOOT, which has no card of its own.
+  // A key item's tile opens its card (KeyItemModal) over the menu; a loot tile, its row in the BAG's OTHER LOOT, picked.
   const [card, setCard] = useState<HeldItem | null>(null)
   const openTile = useCallback((it: HeldItem): void => {
     if (isKeyItem(it) && it.key) setCard(it)
-    else useItemsModal.setState({ open: isKeyItem(it) ? 'keys' : 'loot', focus: it.id })
+    else openBagOn('items', { chip: isKeyItem(it) ? 'keys' : 'loot', focus: it.id })
   }, [])
   const { keys, taken } = useMemo(
     () => splitPanels([], Object.values(items).filter((it) => !hidesThing(muted, { authors: [it.author], ids: [it.id, itemLineage(it.event)] }, self))).loot,
@@ -813,16 +941,14 @@ export function InventoryPanel(): JSX.Element {
         <KindButton kind="blueprints" label={kindLabel(BLUEPRINTS_LABEL, blueprints)} />
       </div>
       <div className="items-grids">
-        <ItemsGrid kind="loot" items={taken} empty={NO_OTHER_LOOT} onOpen={openTile} onMore={() => useItemsModal.setState({ open: 'loot', focus: null })} />
-        <ItemsGrid kind="keys" items={keys} empty={NO_KEY_ITEMS} onOpen={openTile} onMore={() => useItemsModal.setState({ open: 'keys', focus: null })} />
+        <ItemsGrid kind="loot" items={taken} empty={NO_OTHER_LOOT} onOpen={openTile} onMore={() => openBagOn('items', { chip: 'loot' })} />
+        <ItemsGrid kind="keys" items={keys} empty={NO_KEY_ITEMS} onOpen={openTile} onMore={() => openBagOn('items', { chip: 'keys' })} />
         <BlueprintsGrid />
       </div>
-      {/* RESOURCES: what you carry in TERRAIN, read-only here (owner, 2026-11-30: "People are confused that there's two different inventories"). */}
+      {/* MINING: what you carry, a preview here whose tap opens the BAG's MINING (owner, 2026-11-30: "People are confused that there's two different inventories"). */}
       <ResourcesSection />
-      {open && <ItemsModal key={open} kind={open} />}
-      {blueprintsOpen && <BlueprintsModal />}
       {card && <HeldKeyCard item={card} onClose={() => setCard(null)} />}
-      <Explanation>Key items open doors and chests. Other loot is everything you've taken from chests. Blueprints: build one and smash it for its prize. Resources are your TERRAIN blocks and tools.</Explanation>
+      <Explanation>Everything here lives in your BAG: tap a button or a tile to open it there, where you can PLACE it in the world or EQUIP it on your hotbar. Key items open doors and chests. Other loot is everything you've taken from chests. Blueprints: build one and smash it for its prize. Mining holds your blocks and tools.</Explanation>
     </section>
   )
 }

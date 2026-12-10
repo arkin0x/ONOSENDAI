@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { create } from 'zustand'
+import { useViewDraft } from '../store/viewDraft'
 import { formatBig, formatStep } from '../lib/space'
 import { formatCellSizeLong } from 'sno-core/scale'
 import { geocode } from '../lib/geocode'
@@ -45,8 +45,7 @@ import { TargetsPanel } from './TargetsPanel'
 import { ShardsPanel } from './ShardsPanel'
 import { Legend } from './Legend'
 import { ViewPanel } from './ViewPanel'
-import { ModesPanel } from './ModesPanel'
-import { useModeRoles } from '../store/modeOrder'
+import { MAIN_VIEW_MODES, useEffectiveModes, useModeRoles } from '../store/modeOrder'
 import { ScaleLadder } from './ScaleLadder'
 import { ProofPanel } from './ProofPanel'
 import { CloudPanel } from './CloudPanel'
@@ -176,16 +175,8 @@ function IdentityPanel(): JSX.Element {
 const loadRecent = readRecentViews
 const saveRecent = saveRecentViews
 
-/**
- * What is typed into the View panel's VIEW field, kept outside the panel:
- * BUILD and VIEW move the panel to the top of the menu and back (Hud below),
- * which mounts it afresh, and a coordinate half typed when DEPLOY turned
- * BUILD on was lost with it (review of #235).
- */
-export const useViewDraft = create<{ text: string; setText: (text: string) => void }>((set) => ({
-  text: '',
-  setText: (text) => set({ text }),
-}))
+// What is typed into the View panel's VIEW field (store/viewDraft.ts), still exported from here for its callers.
+export { useViewDraft }
 
 /**
  * A place as Position and View both show it: X, Y, Z and the sector, each
@@ -512,10 +503,12 @@ function ScalePanel(): JSX.Element {
  * Shared keys (H, V, Y, M, Tab, Esc, P, L, the chain explorer) sit under every mode.
  */
 const SHARED_ROWS: Array<[string, string]> = [
-  ['H / V / Y', 'HOP / VIEW / WALK (turned off in MODES too)'],
+  ['Enter (VIEW)', 'hold: HOP HERE, to the cursor; Shift+Enter hops at once'],
+  ['N', 'SCAN on / off, in VIEW'],
   ['M', 'menu open / closed'],
-  ['Tab', 'previous view'],
+  ['V / Tab', 'VIEW open; again, back to MAIN (elsewhere Tab: previous view)'],
   ['C', 'canonical view (facing the black sun)'],
+  ['0', 'centre the view on the cursor again after a pan'],
   ['P', 'toggle plane'],
   ['L', 'hyperspace line scrubber'],
   ['[ / ]', 'chain explorer: back / forward one action'],
@@ -531,11 +524,20 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['Space', 'jump (you climb a block one higher by walking into it)'],
       ['Click / Q', 'mine'],
       ['Right click / E', 'place'],
+      ['F', 'smash (hold)'],
+      ['K', 'take every prize here (TAKE ALL)'],
+      ['R', 'record a blueprint at the cross (while recording one)'],
+      ['T (recording)', 'back to the blueprint tool'],
       ['Wheel click', 'air placement on or off'],
       ['1 to 9', 'choose a block'],
       ['I', 'inventory'],
-      ['G', 'survey the chunk here or ahead'],
-      ['T / Esc', 'back to the mode you came from'],
+      ['G', 'survey the chunk here or ahead; open or close its survey card'],
+      ['T or G + Space', 'SAVED: your saved chunks and places'],
+      ['J', 'unlock the chunk you stay in (UNLOCK on CHUNK LOCK), also with the mouse captured'],
+      ['Z', 'gravity on / off'],
+      ['C', 'down, with gravity off'],
+      ['V / Tab', 'VIEW'],
+      ['T / Esc', 'back (on the tour); Esc also closes the bag, a card or a dialog'],
     ],
     hint: 'TERRAIN walks the blocks of the chunks you surveyed: every step goes to your chain, as in WALK. Mine and place within 16 blocks of your avatar.',
   },
@@ -556,16 +558,19 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
   view: {
     title: 'Controls · VIEW',
     rows: [
-      ['W A S D', 'move cursor one step'],
+      ['W A S D', 'fly the view forward, left, back, right (hold)'],
+      ['Space / C', 'fly the view up / down (hold)'],
+      ['NUDGE open', 'W A S D, Space and C step the cursor one cell instead: FAR, left, NEAR, right, up, down'],
+      ['Arrow keys', 'move the cursor one cell on screen'],
       ['R / F', 'cursor FAR / NEAR along the depth axis'],
-      ['Space', 'fly the view forward (hold)'],
-      ['Shift', 'fly the view back (hold)'],
+      ['Enter', 'hold: HOP HERE, a full bar hops to the cursor'],
+      ['Shift + Enter', 'HOP HERE at once'],
       ['X', 'recall cursor and view to your avatar, still in VIEW (region mode: reset the cursor, collapse the region)'],
       ['Q / E', 'scale step out / in (zoom)'],
-      ['Shift + W A S D', 'rotate view 90°'],
-      ['N', 'scan mode in / out'],
+      ['N', 'SCAN on / off'],
+      ['T', 'SAVED: your saved chunks and places'],
     ],
-    hint: 'VIEW is a free look from your head: the cursor moves without lining up a hop. Space and Shift fly the view forward and back the way the camera faces; R and F are FAR and NEAR, a cell at a time. X, or RECALL on the pad, brings the cursor home and VIEW stays; Esc ends VIEW. The Region button picks a region for a private speakeasy.',
+    hint: 'VIEW is a free look from your head. W A S D fly the view level, the way the camera faces, Space flies it up and C down, as you move in MAIN; the cursor waits, and comes to the middle of the view once you stop. Open NUDGE and the same keys step the cursor a cell at a time; the arrow keys always do, and R and F are FAR and NEAR. Hold Enter (or HOP HERE) to hop to the cursor: let go before the bar is full and nothing happens, and Shift+Enter hops at once. X, or RECALL on the pad, brings the cursor home and VIEW stays; Esc, V or Tab go back to MAIN. The Region button picks a region for a private speakeasy.',
   },
   walk: {
     title: 'Controls · WALK',
@@ -584,13 +589,17 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['W A S D', 'move the build cursor'],
       ['R / F', 'build cursor FAR / NEAR'],
       [', / .', 'build step finer / coarser'],
-      ['Space', 'place what is lined up'],
+      ['Space', 'place what is lined up, or press the option in the focus ring'],
+      ['Z', 'turn what is lined up a quarter about Y'],
+      ['PageUp / PageDown', 'placing cards: card before / after'],
+      ['- / =', 'placing cards: focus ring to the option before / after'],
+      ['Ctrl + Enter', 'placing cards: HIDE (their main button)'],
       ['X', 'recall the build cursor to your avatar'],
       ['B', 'leave build mode'],
       ['N', 'scan mode, where the build cursor is'],
       ['T', 'TERRAIN: mine and place blocks near your avatar'],
     ],
-    hint: 'BUILD places things at a build cursor and never moves you. The movement keys and zoom move that cursor; , and . change the step it places at; Space places. X, or RECALL on the pad, brings the build cursor home and BUILD stays; B leaves. T opens TERRAIN, where you walk, mine and place blocks near your avatar; T or Esc comes back.',
+    hint: 'BUILD places things at a build cursor and never moves you. The movement keys and zoom move that cursor; , and . change the step it places at; Space places. With something lined up, Z turns it about Y, PageUp and PageDown flip the placing cards, - and = move a focus ring over the options on the card, Space presses the option in the ring, and Ctrl+Enter is HIDE. X, or RECALL on the pad, brings the build cursor home and BUILD stays; B leaves. T opens TERRAIN, where you walk, mine and place blocks near your avatar; T or Esc comes back.',
   },
   scan: {
     title: 'Controls · SCAN',
@@ -608,14 +617,55 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
   },
 }
 
+/** SCAN's keys past the tour: VIEW's, with Space kept for the scan (review of #1118). */
+const SCAN_PAST_ROWS: { title: string; rows: Array<[string, string]>; hint: string } = {
+  title: 'Controls · SCAN',
+  rows: [
+    ['W A S D', 'fly the view forward, left, back, right (hold)'],
+    ['C', 'fly the view down (hold)'],
+    ['NUDGE open', 'W A S D and C step the cursor one cell instead: FAR, left, NEAR, right, down'],
+    ['Arrow keys', 'move the cursor one cell on screen'],
+    ['R / F', 'cursor FAR / NEAR along the depth axis'],
+    [', / .', 'scan height down / up'],
+    ['Space', 'scan the purple cube'],
+    ['X', 'cancel the scan, or recall the cursor'],
+    ['Q / E', 'scale step out / in (zoom)'],
+    ['N', 'SCAN off, back to VIEW'],
+  ],
+  hint: 'SCAN looks for things hidden at the scan height in the purple cube at the cursor, with VIEW\'s keys to move about. Up to your device limit it is free; above it HOSAKA computes it for the price shown, and only the SCAN button pays.',
+}
+
+/** VIEW's keys in the tour and /demo, which keep the cursor keys and the Space and Shift flies they taught. */
+const VIEW_TOUR_ROWS: { title: string; rows: Array<[string, string]>; hint: string } = {
+  title: 'Controls · VIEW',
+  rows: [
+    ['W A S D', 'move cursor one step'],
+    ['R / F', 'cursor FAR / NEAR along the depth axis'],
+    ['Enter', 'hold: HOP HERE, a full bar hops to the cursor'],
+    ['Shift + Enter', 'HOP HERE at once'],
+    ['Space', 'fly the view forward (hold)'],
+    ['Shift', 'fly the view back (hold)'],
+    ['X', 'recall cursor and view to your avatar, still in VIEW (region mode: reset the cursor, collapse the region)'],
+    ['Q / E', 'scale step out / in (zoom)'],
+    ['Shift + W A S D', 'rotate view 90°'],
+    ['N', 'SCAN on / off'],
+  ],
+  hint: 'VIEW is a free look from your head: the cursor moves without lining up a hop. Hold Enter (or HOP HERE) to hop to the cursor: let go before the bar is full and nothing happens, and Shift+Enter hops at once. Space and the fly buttons fly the view forward the way the camera faces, and Shift flies it back; R and F are FAR and NEAR, a cell at a time. X, or RECALL on the pad, brings the cursor home and VIEW stays; Esc, V or Tab go back to MAIN. The Region button picks a region for a private speakeasy.',
+}
+
 function Controls(): JSX.Element {
   const walking = useCyberspace((s) => s.walking)
   const viewing = useCyberspace((s) => s.viewing())
-  const building = useBuilder((s) => s.active)
+  // A placing session past the tour shows VIEW's keys (store/placeSession.ts).
+  const building = useBuilder((s) => s.active && !s.quiet)
   const scanning = useScan((s) => s.active)
   const terrain = useTerrain((s) => s.active)
   const mode = padMode(walking, building, viewing, scanning, terrain)
-  const { title, rows: modeRows, hint } = MODE_ROWS[mode]
+  // VIEW's keys past the tour and in /demo (owner, 2026-12-04); a tour run and the newcomer view keep the ones they teach.
+  const pastTour = useEffectiveModes() === MAIN_VIEW_MODES
+  const { title, rows: modeRows, hint } = mode === 'view' && !pastTour ? VIEW_TOUR_ROWS : mode === 'scan' && pastTour ? SCAN_PAST_ROWS : MODE_ROWS[mode]
+  // Past the tour C flies down in VIEW and SCAN (their rows say so): the canonical view is C's elsewhere only.
+  const shared = pastTour && (mode === 'view' || mode === 'scan') ? SHARED_ROWS.filter((r) => r[0] !== 'C') : SHARED_ROWS
   // MODES can put WALK in the mode button's ring (store/modeOrder.ts): X then only stops the walk.
   const walkInRing = useModeRoles().ring.includes('walk')
   const rows = mode === 'walk' && walkInRing ? modeRows.map((r): [string, string] => (r[0] === 'X' ? ['X', 'stop the walk'] : r)) : modeRows
@@ -626,7 +676,7 @@ function Controls(): JSX.Element {
         <h2>{title}</h2>
       </header>
       <dl className="keys">
-        {[...rows, ...SHARED_ROWS].map(([key, description]) => (
+        {[...rows, ...shared].map(([key, description]) => (
           <div key={key}>
             <dt>
               <kbd>{key}</kbd>
@@ -640,7 +690,9 @@ function Controls(): JSX.Element {
         the same on a touch screen. {hint} Tab goes back to the view before, C
         faces the black sun, and P switches the plane. H opens the hyperspace
         line scrubber. [ and ] step through your chain, Home and End jump to its
-        spawn and live head. Esc closes the topmost thing: a dialog, then the
+        spawn and live head. A pan (two fingers, or a right or Shift drag)
+        stays while you move; 0, or the crosshair button by the compass (under
+        it, or beside it on a phone held sideways), centres the view again. Esc closes the topmost thing: a dialog, then the
         menu, then the latest chip.
       </Explanation>
     </section>
@@ -679,7 +731,6 @@ const PANELS: Record<PanelId, () => JSX.Element | null> = {
   chain: ChainPanel,
   hyperspace: HyperspacePanel,
   view: ViewPanel,
-  modes: ModesPanel,
   legend: Legend,
   controls: Controls,
   derezz: DerezzPanel,
@@ -774,10 +825,8 @@ export function Hud({ menuOpen = false }: { menuOpen?: boolean }): JSX.Element {
   const veil = useRevealClass()
   const shown = (id: PanelId): boolean => veil(`panel.${id}`) !== ' nc-veiled'
   const hidden = (id: PanelId): boolean => leads.includes(id) || !shown(id)
-  // The tour's build steps show ITEMS alone (usePanelLayout frontOnly).
-  const frontOnly = usePanelLayout((s) => s.frontOnly && s.front !== null)
-  const left = frontOnly && front ? [front] : [...leads.filter(shown), ...order.left.filter((id) => !hidden(id))]
-  const right = frontOnly ? [] : order.right.filter((id) => !hidden(id))
+  const left = [...leads.filter(shown), ...order.left.filter((id) => !hidden(id))]
+  const right = order.right.filter((id) => !hidden(id))
 
   // The drag. The pointer is captured by the drag surface (the .hud__grab
   // div), not by the grip it started on: a lifted panel moves in the DOM as

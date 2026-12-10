@@ -33,11 +33,14 @@ import { startCoordRoute, useCoordRoute } from './useCoordRoute'
 import { exitHyperspaceView, useHyperspace } from './useHyperspace'
 import { useToast } from './useToast'
 import { useChat } from './useChat'
-import { appMinted, keyMintedOnLoad, useCyberspace } from './useCyberspace'
+import { appMinted, hopHome, keyMintedOnLoad, samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
 import { DEFAULT_LAYERS, useLayers, type SceneLayer } from './useLayers'
 import { useShards } from './useShards'
 import { useWalk } from './useWalk'
 import { usePad } from './usePad'
+import { useNudge } from './nudge'
+import type { PadMode } from './padMode'
+import { setTouring, tourStandDown, TOUR_BUILDS_NOTHING } from './tourBuilds'
 
 interface DemoState {
   active: boolean
@@ -139,7 +142,7 @@ function takeSession(): TourSession {
   const l = useLayers.getState()
   return {
     scaleExp: cs.scaleExp,
-    layers: { dots: l.dots, boxes: l.boxes, walkAvatarHidden: l.walkAvatarHidden, walkLookSphere: l.walkLookSphere, headlamp: l.headlamp, spatialAudio: l.spatialAudio, glow: l.glow, walkLimits: l.walkLimits, blockShading: l.blockShading },
+    layers: { dots: l.dots, boxes: l.boxes, walkAvatarHidden: l.walkAvatarHidden, walkLookSphere: l.walkLookSphere, headlamp: l.headlamp, spatialAudio: l.spatialAudio, glow: l.glow, walkLimits: l.walkLimits, blockShading: l.blockShading, hxWalls: l.hxWalls },
     chatOpen: useChat.getState().open,
     hadHops: hasHop(cs.events),
     spectate: cs.spectate?.pubkey ?? null,
@@ -188,6 +191,11 @@ export function tourKeyNeedsSpawn(): boolean {
 /** Whether a chain holds a hop or a sidestep of its own. */
 function hasHop(events: ReadonlyArray<{ tags: string[][] }>): boolean {
   return events.some((e) => { const a = e.tags.find((t) => t[0] === 'A')?.[1]; return a === 'hop' || a === 'sidestep' })
+}
+
+/** The instruction a waiting step shows: its touch words on a touch screen, else its keys (DemoStep hintFinger). */
+export function hintFor(step: DemoStep, finger: boolean): string | undefined {
+  return finger && step.hintFinger ? step.hintFinger : step.hint
 }
 
 /** Whether a step's gate is open now: done, or a hop gate the identity came in past. */
@@ -308,53 +316,143 @@ function selectBlock(sel: NonNullable<DemoScene['select']>, scaleExp: number | u
 }
 
 /**
+ * Where a scene at your own head (`target: 'self'`) stands you. Left out, the old HOP at your head, as the first-arrival
+ * tutorial still teaches it (store/useTutorial.ts). 'view': VIEW at your avatar, the /demo tour's (tour-main-view
+ * PLAN.md 3.1), a driven view, so the zoom, the orbit and the scale steps work and HOP HERE hops from it.
+ */
+export interface SceneOptions {
+  home?: 'view'
+}
+
+/**
+ * What the tour asks of the pad (its mode, and VIEW pressed as the bottom row's VIEW is), handed in by
+ * store/viewToggle.ts, which loads padMode. useDemo never imports them: the newcomer view and the CHAIN chip read the
+ * tour, and padMode would drag TERRAIN and its always-on watchers in under them (the import trap of #1119).
+ */
+let padHooks: { mode: () => PadMode; pressView: () => void } | null = null
+
+/** Hand the tour the pad (store/viewToggle.ts). */
+export function setDemoPadHooks(h: { mode: () => PadMode; pressView: () => void }): void {
+  padHooks = h
+}
+
+/** The pad's mode now, or null before the pad is loaded (nothing in a mode yet). */
+function padModeNow(): PadMode | null {
+  return padHooks ? padHooks.mode() : null
+}
+
+/**
+ * The /demo tour's VIEW at your avatar, the one a player past the tour opens with VIEW from MAIN: out of MAIN (VIEW
+ * from it as the bottom row's VIEW opens, so VIEW again walks: store/viewToggle.ts pressView), out of a spectation, a
+ * chain's history or a look elsewhere, the cursor on your avatar, in `plane` (your own plane when left out; the cube
+ * and hyperspace steps look at ideaspace). Nothing is signed. A VIEW already standing there keeps its angle and only
+ * has the cursor brought home.
+ */
+function viewAtAvatar(plane?: Plane): void {
+  if (padModeNow() === 'terrain') padHooks?.pressView()
+  else if (useCyberspace.getState().walking) useWalk.getState().exit()
+  if (useCyberspace.getState().spectate) useCyberspace.getState().endSpectate()
+  if (useCyberspace.getState().exploreIndex !== null) useCyberspace.getState().explore(null)
+  const cs = useCyberspace.getState()
+  const want = plane ?? cs.headPlane
+  const f = cs.focus
+  const there = cs.viewing() && f?.drive === true && samePosition(f.position, cs.position) && cs.anchorPlane === want && cs.plane === cs.headPlane
+  if (there) {
+    if (!samePosition(cs.cursor, cs.position)) cs.aimView({ ...cs.position }, want)
+  } else {
+    if (cs.focus) cs.clearFocus(true)
+    homeCursor()
+    const now = useCyberspace.getState()
+    now.viewAt({ ...now.position }, want, VIEW_FOCUS_LABEL, undefined, { named: false })
+  }
+  homeView = useCyberspace.getState().viewing() ? { ...useCyberspace.getState().position } : null
+}
+
+/** Where the tour's own VIEW at your avatar was last opened (viewAtAvatar), for following your avatar there (followHome). */
+let homeView: Position | null = null
+
+/**
+ * Your avatar moved under the tour's VIEW at it while the cursor still sat on the old spot (the saved chain landing
+ * after a load on /demo, a chain read late): the VIEW goes with it, so it stays at your avatar as the old HOP did. A
+ * hop of your own leaves the VIEW where it was, the cursor on your new place, as HOP HERE leaves any VIEW.
+ */
+function followHome(s: ReturnType<typeof useCyberspace.getState>, prev: ReturnType<typeof useCyberspace.getState>): void {
+  if (!homeView || samePosition(s.position, prev.position)) return
+  const f = s.focus
+  if (!s.viewing() || !f?.drive || !samePosition(f.position, homeView) || !samePosition(s.cursor, homeView)) return
+  homeView = { ...s.position }
+  s.viewAt({ ...s.position }, s.anchorPlane, VIEW_FOCUS_LABEL, undefined, { named: false })
+}
+
+/**
+ * A step's own place, looked at: a coordinate, a block's hyperspace stop, or someone's present position. Each is a
+ * plain look, as GO TO IT is, with RETURN home.
+ */
+function lookAt(target: Exclude<DemoScene['target'], 'self' | 'keep'>, push: (c: () => void) => void): void {
+  const place = placeOf(target, useCyberspace.getState().identity.pubkey)
+  if (place) {
+    const { position, plane } = coordPlace(place.hex)
+    useCyberspace.getState().focusOn(position, plane, place.label)
+  } else if (typeof target === 'object' && 'block' in target) {
+    // The /C/ route's own machinery: a merkle root or block hash lands on
+    // its hyperspace stop, with the block's toast (useCoordRoute.ts).
+    push(startCoordRoute({ pathname: `/C/${target.block}`, search: '', hash: '' }, tourHistory, true))
+    // The block's toast waits for a tap; the tour takes its own toast with it.
+    push(dismissBlockToast)
+  } else if (typeof target === 'object' && 'head' in target) {
+    // Someone's present position: looked at once their chain arrives,
+    // and only while the step is still up. Nothing arriving leaves the
+    // view where it was.
+    let up = true
+    push(() => { up = false })
+    void tourHeads.read(target.head).then((at) => {
+      if (up && at) useCyberspace.getState().focusOn(at.position, at.plane, target.label)
+    }, () => {})
+  }
+}
+
+/**
  * Put the scene where a step says. Returns nothing; what undoes its watchers
  * goes to `push`: the tour's own step cleanups, or the caller's (the
- * first-arrival tutorial, store/useTutorial.ts, keeps its own).
+ * first-arrival tutorial, store/useTutorial.ts, keeps its own). With
+ * `opts.home` 'view' (the /demo tour), a step at your own head stands you in
+ * VIEW at your avatar, and any other step does too when it would otherwise
+ * leave the old HOP standing (a tour started on a step that keeps the scene,
+ * a look still on its way): never the old HOP. The walk step keeps MAIN once
+ * you walk.
  */
-export function applyScene(scene: DemoScene, walkStep = false, push: (c: () => void) => void = (c) => { stepCleanups.push(c) }): void {
+export function applyScene(scene: DemoScene, walkStep = false, push: (c: () => void) => void = (c) => { stepCleanups.push(c) }, opts: SceneOptions = {}): void {
   const cs = useCyberspace.getState()
   const target = scene.target
+  const viewHome = opts.home === 'view'
   // WALK is the walk step's alone: any later step that sets a scene ends it,
   // its own position included, or chapter 5 opened in first person on the
   // black sun alone (rehearsal, 2026-10-15). `walkStep` keeps it for the
-  // step that asks for it.
-  if (target !== 'keep' && cs.walking && !walkStep) useWalk.getState().exit()
+  // step that asks for it. With a VIEW home, a step at your own head goes
+  // from MAIN to VIEW instead (viewAtAvatar), as VIEW from MAIN goes.
+  if (target !== 'keep' && cs.walking && !walkStep && !(viewHome && target === 'self')) useWalk.getState().exit()
   // A block step leaves the scene in the hyperspace stop view, which is its
   // own state beside the focus: clearing the focus alone left VIEWING
   // HYPERSPACE and its RETURN on screen for the rest of the tour, with the
   // cursor still out at the stop (rehearsal, 2026-10-15).
   if (target !== 'keep' && useHyperspace.getState().viewOwned) exitHyperspaceView()
-  if (target === 'self') {
+  if (target === 'self' && viewHome) {
+    // The walk step, walking already (MAIN): it stays. Otherwise VIEW at your avatar, where VIEW again walks.
+    if (!(walkStep && useCyberspace.getState().walking)) viewAtAvatar(scene.plane)
+  } else if (target === 'self') {
     if (cs.spectate) cs.endSpectate()
     // Your own head: out of the chain's history if it was being browsed,
     // where the scene stands on an older action and in its plane.
     if (useCyberspace.getState().exploreIndex !== null) useCyberspace.getState().explore(null)
     if (useCyberspace.getState().focus) useCyberspace.getState().clearFocus(true)
     homeCursor()
-  } else if (target !== 'keep') {
-    const place = placeOf(target, cs.identity.pubkey)
-    if (place) {
-      const { position, plane } = coordPlace(place.hex)
-      useCyberspace.getState().focusOn(position, plane, place.label)
-    } else if (typeof target === 'object' && 'block' in target) {
-      // The /C/ route's own machinery: a merkle root or block hash lands on
-      // its hyperspace stop, with the block's toast (useCoordRoute.ts).
-      push(startCoordRoute({ pathname: `/C/${target.block}`, search: '', hash: '' }, tourHistory, true))
-      // The block's toast waits for a tap; the tour takes its own toast with it.
-      push(dismissBlockToast)
-    } else if (typeof target === 'object' && 'head' in target) {
-      // Someone's present position: looked at once their chain arrives,
-      // and only while the step is still up. Nothing arriving leaves the
-      // view where it was.
-      let up = true
-      push(() => { up = false })
-      void tourHeads.read(target.head).then((at) => {
-        if (up && at) useCyberspace.getState().focusOn(at.position, at.plane, target.label)
-      }, () => {})
-    }
+  } else {
+    // Never the old HOP: a tour started on a step that keeps the scene, or on a step whose place comes later (a
+    // block's stop, someone's chain still being read), stands in VIEW at your avatar meanwhile.
+    if (viewHome && oldHopStanding()) viewAtAvatar()
+    if (target !== 'keep') lookAt(target, push)
   }
-  if (scene.plane !== undefined && target === 'self') useCyberspace.getState().setPlane(scene.plane)
+  if (scene.plane !== undefined && target === 'self' && !viewHome) useCyberspace.getState().setPlane(scene.plane)
   if (scene.scale !== undefined) {
     const now = useCyberspace.getState()
     const want = Math.max(0, Math.min(MAX_SCALE_EXP, scene.scale))
@@ -362,8 +460,22 @@ export function applyScene(scene: DemoScene, walkStep = false, push: (c: () => v
   }
   if (scene.layers) for (const [layer, on] of Object.entries(scene.layers)) if (on !== undefined) useLayers.getState().setLayer(layer as SceneLayer, on)
   if (scene.chat) useChat.getState().setOpen(true)
-  if (scene.pad) usePad.getState().setOpen(true)
+  if (scene.pad) {
+    usePad.getState().setOpen(true)
+    // In VIEW the pad is behind NUDGE (hud/TouchControls.tsx): open, so its zoom and scale keys are there to see.
+    if (viewHome && useCyberspace.getState().viewing()) useNudge.setState({ open: true })
+  }
   if (scene.select) selectBlock(scene.select, scene.scale, push)
+}
+
+/**
+ * The old HOP standing: HOP at your own head with nothing under way (no look, no spectation, no history, no ride, no
+ * proof), the in-between state a player past the tour is never left in (store/mainOrView.ts).
+ */
+export function oldHopStanding(): boolean {
+  const cs = useCyberspace.getState()
+  if (padModeNow() !== 'hop') return false
+  return cs.focus === null && cs.spectate === null && cs.exploreIndex === null && cs.transit === null && !useHyperspace.getState().viewOwned && cs.proof.status !== 'computing'
 }
 
 /**
@@ -410,11 +522,14 @@ export function watchAction(action: DemoAction, onDone: () => void): () => void 
 /**
  * Put the cursor `aim` gibsons from where you stand, along the pad's own up,
  * right and forward (into the screen), as the pad would move it; with
- * `aim.scale`, at that zoom first. Only at your head, never mid-proof.
+ * `aim.scale`, at that zoom first. Only at your head, never mid-proof. With
+ * `opts.home` 'view' (the /demo tour), in your own VIEW too: VIEW's cursor,
+ * which HOP HERE hops to (store/hopHold.ts).
  */
-export function aimCursor(aim: NonNullable<DemoStep['aim']>): void {
+export function aimCursor(aim: NonNullable<DemoStep['aim']>, opts: SceneOptions = {}): void {
   const cs = useCyberspace.getState()
-  if (!cs.atHead() || cs.walking || cs.proof.status === 'computing') return
+  const from = opts.home === 'view' ? hopHome(cs) : cs.atHead()
+  if (!from || cs.walking || cs.proof.status === 'computing') return
   if (aim.scale !== undefined && aim.scale !== cs.scaleExp) cs.adjustScale(aim.scale - cs.scaleExp)
   const now = useCyberspace.getState()
   const axes = now.screenAxes ?? now.axes()
@@ -423,7 +538,8 @@ export function aimCursor(aim: NonNullable<DemoStep['aim']>): void {
     const d = moveDirection(axes, name)
     cursor[d.axis] = clampAxis(cursor[d.axis] + BigInt(n * d.dir))
   }
-  useCyberspace.setState({ cursor, plane: now.headPlane })
+  if (now.viewing()) now.aimView(cursor, now.headPlane)
+  else useCyberspace.setState({ cursor, plane: now.headPlane })
 }
 
 /** The coordinate a pubkey spawns at (spec §3.1), for tests and panels. */
@@ -494,6 +610,27 @@ export const STEP_ALIASES: Record<string, string> = { hop: 'no-cheat', 'hop-even
 /** Gated steps already done this tour: going BACK and on again does not ask twice. */
 const gatesPassed = new Set<string>()
 
+/** The tour's scenes stand you in VIEW at your avatar, never the old HOP (tour-main-view PLAN.md 3.1; SceneOptions). */
+const DEMO_SCENE: SceneOptions = { home: 'view' }
+
+/** What stops the tour's VIEW following your avatar (followHome), while the tour runs. */
+let stopFollow: (() => void) | null = null
+
+/**
+ * A placement under way as the tour starts or ends stands down: a deploy lined up (CANCEL, before anything is signed),
+ * the BUILD or placing session under it, and the way home a hotbar PLACE kept. The tour builds nothing
+ * (store/tourBuilds.ts), and a newcomer who started it with a BUILD deploy lined up kept that session after FINISH
+ * (review of #1128).
+ */
+function standDownPlacing(): boolean {
+  const sh = useShards.getState()
+  const lined = sh.pending !== null && sh.deployStatus !== 'working'
+  if (lined) sh.cancelDeploy()
+  // The hotbar's way home and the BUILD or placing session (store/hotbarPlace.ts, store/placeSession.ts).
+  const session = tourStandDown()
+  return lined || session
+}
+
 export const useDemo = create<DemoState>((set, get) => {
   const enter = (index: number): void => {
     cleanupStep()
@@ -503,7 +640,7 @@ export const useDemo = create<DemoState>((set, get) => {
     set({ index, empty: false, done: !step.wait || (step.gate === true && gatesPassed.has(step.id)), camera: tourCamera(step.scene, useCyberspace.getState().identity.pubkey) })
     // The district's steps show only the curators' things; every other step the whole world.
     useShards.getState().setCurated(step.scene.curated ? DEMO_CURATORS : null)
-    applyScene(step.scene, step.wait === 'walk')
+    applyScene(step.scene, step.wait === 'walk', undefined, DEMO_SCENE)
     if (step.wait && !get().done) {
       stepCleanups.push(watchAction(step.wait, () => {
         if (get().index !== index || !get().active) return
@@ -530,7 +667,7 @@ export const useDemo = create<DemoState>((set, get) => {
       stepCleanups.push(useShards.subscribe(check))
     }
     // A step with no wait aims as a preview; one with a wait, until it happens.
-    if (step.aim && (!step.wait || !get().done)) aimCursor(step.aim)
+    if (step.aim && (!step.wait || !get().done)) aimCursor(step.aim, DEMO_SCENE)
   }
 
   return {
@@ -566,9 +703,12 @@ export const useDemo = create<DemoState>((set, get) => {
         writePrevLive(prev)
         set({ prevLive: prev })
       }
+      // What stood down is said once, so the cancel is never silent (review of #1128).
+      if (!get().active && standDownPlacing()) useToast.getState().show({ label: 'NOT PLACED', meta: TOUR_BUILDS_NOTHING, mark: 'build' })
       const id = stepId ? STEP_ALIASES[stepId] ?? stepId : undefined
       const at = id ? get().script.steps.findIndex((s) => s.id === id) : 0
       set({ active: true, minimized: false })
+      if (!stopFollow) stopFollow = useCyberspace.subscribe(followHome)
       // Only once the tour is marked active: turning the switch off is a store
       // change that a waiting /tutorial ask reacts to, and with the tour not
       // yet active it would start the tutorial, which the tour then paused,
@@ -599,8 +739,12 @@ export const useDemo = create<DemoState>((set, get) => {
     exit: () => {
       if (!get().active) return
       cleanupStep()
+      stopFollow?.()
+      stopFollow = null
+      homeView = null
       // First, before anything below can throw: the whole world is back.
       useShards.getState().setCurated(null)
+      standDownPlacing()
       stopSpeaking()
       const cs = useCyberspace.getState()
       if (cs.walking) useWalk.getState().exit()
@@ -631,3 +775,7 @@ export const useDemo = create<DemoState>((set, get) => {
     wentLive: () => { writePrevLive(true); set({ prevLive: true }) },
   }
 })
+
+// The tour builds nothing while it runs (store/tourBuilds.ts): the terrain, smash, hotbar and deploy code ask there.
+setTouring(useDemo.getState().active)
+useDemo.subscribe((s, prev) => { if (s.active !== prev.active) setTouring(s.active) })

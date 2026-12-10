@@ -35,6 +35,14 @@ const open = new Set<{ close: () => void }>()
  */
 export function useModalStack(active: boolean, close: () => void): void {
   useEscape('modal', active, close)
+  useLeftWith(active, close)
+}
+
+/**
+ * Closed by leaveModals as a stacked modal is, without being one: the BAG (terrain/TerrainView.tsx), whose own Esc
+ * gives the menu back, and which an action going out into the world (VIEW on where an item was found, PLACE) puts away.
+ */
+export function useLeftWith(active: boolean, close: () => void): void {
   const latest = useRef(close)
   latest.current = close
   useEffect(() => {

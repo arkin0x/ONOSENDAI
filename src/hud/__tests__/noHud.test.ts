@@ -213,8 +213,8 @@ describe('a press on the menu button under No HUD', () => {
 describe('hidden avatars on the HUD', () => {
   const at = { x: 1n, y: 2n, z: 3n }
   const list: CyberTarget[] = [
-    { id: 'b'.repeat(64), label: 'BOB', color: '#fff', at, person: true },
-    { id: 'c'.repeat(64), label: 'CCCCCCCC…', color: '#fff', at, presence: true, person: true },
+    { id: 'b'.repeat(64), label: 'BOB', color: '#fff', at },
+    { id: 'c'.repeat(64), label: 'CCCCCCCC…', color: '#fff', at, presence: true },
     { id: 'you', label: 'YOU', color: '#f00', at },
     { id: 'starred-chunk', label: 'SAVED CHUNK', color: '#fc0', at },
     { id: 'earth', label: 'EARTH', color: '#00f', at, radius: 10n },

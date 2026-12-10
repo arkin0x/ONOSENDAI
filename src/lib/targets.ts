@@ -33,8 +33,6 @@ export interface CyberTarget {
   radius?: bigint
   /** Someone in the sector you have not targeted: the same marker, dimmer. */
   presence?: boolean
-  /** Another person, targeted or only nearby. Earth, a saved chunk and YOU are not people here: YOU is the way back to yourself. */
-  person?: boolean
 }
 
 /**

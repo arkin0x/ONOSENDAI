@@ -73,6 +73,15 @@ export function hiddenIn(c: HideChoice, pubkey: string): boolean {
   return c.all !== c.except.includes(pubkey)
 }
 
+/**
+ * Whether `pubkey` is really out of view under `c`: hidden, and neither a
+ * target nor the avatar you follow, which always show (owner, 2026-12-09:
+ * "an avatar in your target panel still appears even if muted here").
+ */
+export function outOfView(c: HideChoice, pubkey: string, shown: { targets: Record<string, unknown>; focus?: string | null }): boolean {
+  return hiddenIn(c, pubkey) && !shown.targets[pubkey] && shown.focus !== pubkey
+}
+
 /** `c` with `pubkey` hidden or shown, the newest kept when the list is full. */
 export function withOne(c: HideChoice, pubkey: string, hide: boolean): HideChoice {
   if (hiddenIn(c, pubkey) === hide) return c

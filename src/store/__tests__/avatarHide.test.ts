@@ -14,7 +14,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   AVATAR_HIDE_KEPT, AVATAR_HIDE_PREFIX, SHOW_ALL, forgetAvatarHide, hiddenIn, hideChoiceFor, hidesAny, parseHide,
-  serializeHide, setHideChoice, toggleAllHidden, toggleAvatarHidden, withAll, withOne, useAvatarHideTick,
+  serializeHide, setHideChoice, toggleAllHidden, toggleAvatarHidden, withAll, withOne, useAvatarHideTick, outOfView,
 } from '../avatarHide'
 import { kvGet, movesToKv } from '../../lib/kvStore'
 import { useCyberspace } from '../useCyberspace'
@@ -83,6 +83,14 @@ describe('the choice, worked out', () => {
     expect(butCarol.all).toBe(true)
     // Hiding her again takes her off the exceptions.
     expect(withOne(butCarol, CAROL, true).except).toEqual([])
+  })
+
+  it('a target or the avatar you follow is never out of view, hidden or not', () => {
+    const all = withAll(true)
+    expect(outOfView(all, CAROL, { targets: {} })).toBe(true)
+    expect(outOfView(all, CAROL, { targets: { [CAROL]: {} } })).toBe(false)
+    expect(outOfView(all, CAROL, { targets: {}, focus: CAROL })).toBe(false)
+    expect(outOfView(SHOW_ALL, CAROL, { targets: {} })).toBe(false)
   })
 
   it('flipping the master starts a clean list either way', () => {

@@ -114,9 +114,11 @@ function Row({ person, now, hide }: { person: Person; now: number; hide: HideCho
   const name = profile?.name ?? `${person.pubkey.slice(0, 12)}…`
   const far = farFrom(person, me)
   const hidden = hiddenIn(hide, person.pubkey)
-  // Dimmed only while it is really out of view: a target shows whatever its eye says.
+  // Out of view only while not a target: a target shows whatever its eye says, so its row is lit and its eye open.
+  // The choice is kept, and is back in force once they are no longer a target.
+  const out = hidden && !on
   return (
-    <li className={`presence__row${hidden && !on ? ' is-hidden' : ''}`}>
+    <li className={`presence__row${out ? ' is-hidden' : ''}`}>
       {/* The picture opens their profile over the list, which is there again when it closes (modalStack; owner, 2026-11-14). */}
       <ProfileTap pubkey={person.pubkey} title={name}><ProfilePic pubkey={person.pubkey} size={20} /></ProfileTap>
       <span className="presence__who">
@@ -132,12 +134,12 @@ function Row({ person, now, hide }: { person: Person; now: number; hide: HideCho
       >{on ? 'TARGETED' : 'TARGET'}</button>
       <button
         type="button"
-        className="targets__toggle targets__toggle--mini presence__eye"
+        className={`targets__toggle targets__toggle--mini presence__eye${out ? ' is-hidden' : ''}`}
         aria-pressed={hidden}
         aria-label={hidden ? `Show ${name}` : `Hide ${name}`}
         title={hidden ? 'Show' : 'Hide'}
         onClick={() => toggleAvatarHidden(person.pubkey)}
-      >{hidden ? <EyeOff size={EYE_PX} strokeWidth={2.25} aria-hidden /> : <Eye size={EYE_PX} strokeWidth={2.25} aria-hidden />}</button>
+      >{out ? <EyeOff size={EYE_PX} strokeWidth={2.25} aria-hidden /> : <Eye size={EYE_PX} strokeWidth={2.25} aria-hidden />}</button>
     </li>
   )
 }
@@ -251,7 +253,7 @@ export function PresenceChip(): JSX.Element | null {
             <span className="presence__dropacts">
               <button
                 type="button"
-                className="targets__toggle targets__toggle--mini presence__eye"
+                className={`targets__toggle targets__toggle--mini presence__eye${hide.all ? ' is-hidden' : ''}`}
                 aria-pressed={hide.all}
                 aria-label={hide.all ? 'Show everyone' : 'Hide everyone'}
                 title={hide.all ? 'Show everyone' : 'Hide everyone'}

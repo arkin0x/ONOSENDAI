@@ -19681,7 +19681,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .presence__dropacts > .modal-close { margin-left: 0; }
 .presence__eye { position: relative; flex: none; display: inline-grid; place-items: center; }
 .presence__eye::before { content: ''; position: absolute; inset: -9px -3px; }
-.presence__eye[aria-pressed="true"] { color: var(--fg); border-color: rgba(200, 245, 255, 0.45); }
+.presence__eye.is-hidden { color: var(--fg); border-color: rgba(200, 245, 255, 0.45); }
 /* A hidden avatar stays listed, dimmed: its eye stays bright enough to show it again. */
 .presence__row.is-hidden > :not(.presence__eye) { opacity: 0.45; }
 /* A notice: one line under the row, in its colour, a tap does what the words say. */

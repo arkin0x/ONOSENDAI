@@ -103,6 +103,9 @@ describe('hiding avatars in the sector chip', () => {
     expect(eyes(chip).map((b) => b.props['aria-pressed'])).toEqual([true, true, true])
     expect(String(rows(chip)[0].props.className)).toContain('is-hidden')
     expect(String(rows(chip)[1].props.className)).not.toContain('is-hidden')
+    // The target's eye is open, as they are in view; its choice is kept (pressed) for when they are not a target.
+    expect(String(eyes(chip)[2].props.className)).not.toContain('is-hidden')
+    expect(String(eyes(chip)[1].props.className)).toContain('is-hidden')
     // And back: everyone shown.
     press(eyes(chip)[0])
     await vi.waitFor(() => expect(eyes(chip!)[0].props['aria-pressed']).toBe(false))

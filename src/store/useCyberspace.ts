@@ -8532,7 +8532,6 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       label: (t.name ?? `${t.npub.slice(0, 12)}…${t.npub.slice(-4)}`).toUpperCase(),
       color: targetColor(t.pubkey),
       at: t.position,
-      person: true,
     })),
 
   signEvent: (template, patienceMs, late) => signEvent(template, patienceMs, undefined, late),

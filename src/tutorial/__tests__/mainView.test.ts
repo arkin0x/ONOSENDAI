@@ -45,7 +45,7 @@ import type { Position, ViewAxes } from '../../lib/space'
 import { setTutorialSwitch } from '../gate'
 import { TUTORIAL_SCRIPT } from '../script'
 import type { TutorialStep } from '../types'
-import { CITY_HEIGHT, CITY_SCALE_EXP, cityPlace, cityPort, cityViewUp, useTutorialStage } from '../director'
+import { CITY_HEIGHT, CITY_LABEL, CITY_SCALE_EXP, cityPlace, cityPort, cityViewUp, useTutorialStage } from '../director'
 import { useShards } from '../../store/useShards'
 import { useBuilder } from '../../store/useBuilder'
 import { buildCursorOf } from '../../lib/buildCursor'
@@ -239,29 +239,75 @@ describe('past the basics, through the real pad (review, 2026-12-08)', () => {
     // Lined up before the card (PLACE in the workshop, then NEXT): no view until it is placed or cancelled.
     const pending = { type: 'message', text: 'hold' } as const
     useShards.setState({ pending })
-    tut().start({ at: 'city' })
-    await settle(40)
-    expect(stepId()).toBe('city')
-    expect(useCyberspace.getState().viewing()).toBe(false)
-    expect(useCyberspace.getState().cursor).toEqual(HEAD)
-    expect(useShards.getState().pending).toBe(pending)
-    useShards.setState({ pending: null })
+    try {
+      tut().start({ at: 'city' })
+      await settle(40)
+      expect(stepId()).toBe('city')
+      expect(cityViewUp()).toBe(false)
+      expect(buildCursorOf(useCyberspace.getState()).position).toEqual(HEAD)
+      expect(useShards.getState().pending).toBe(pending)
+    } finally {
+      useShards.setState({ pending: null })
+      if (useBuilder.getState().active) useBuilder.getState().exit()
+    }
     await settle(40)
     expect(cityViewUp()).toBe(true)
-    // Lined up while the view is up (PLACE from ITEMS): BUILD starts where the view looks, and the build cursor is
-    // brought home at once, the placement kept.
+    tut().pause()
+  })
+
+  /** The build cursor, and the look BUILD stands on: never the city's. */
+  const aimedHome = (): void => {
+    const cs = useCyberspace.getState()
+    expect(buildCursorOf(cs).position).toEqual(HEAD)
+    expect(cs.focus?.label).not.toBe(CITY_LABEL)
+    expect(cityViewUp()).toBe(false)
+  }
+
+  it('the Cyber City: NUDGE on the card, then ITEMS and PLACE, aims the placement at the player, not the nudged city cursor', async () => {
+    tut().start({ at: 'city' })
+    await settle(40)
+    expect(cityViewUp()).toBe(true)
+    const city = cityPlace().position
+    useCyberspace.setState({ cursor: { ...city, x: city.x + 8n } })
     try {
-      useShards.setState({ pending })
+      useShards.setState({ pending: { type: 'message', text: 'hold' } })
       await settle(40)
-      expect(cityViewUp()).toBe(false)
-      expect(buildCursorOf(useCyberspace.getState())).toEqual({ position: HEAD, plane: useCyberspace.getState().plane })
-      expect(useShards.getState().pending).toBe(pending)
+      aimedHome()
+      expect(useShards.getState().pending).not.toBeNull()
     } finally {
       useShards.setState({ pending: null })
       if (useBuilder.getState().active) useBuilder.getState().exit()
     }
     tut().pause()
   })
+
+  it('the Cyber City: B on the card opens BUILD at the player; a cursor move and a line-up stay there; NEXT leaves no look on the city', async () => {
+    tut().start({ at: 'city' })
+    await settle(40)
+    expect(cityViewUp()).toBe(true)
+    try {
+      useBuilder.getState().enter('build')
+      await settle(40)
+      expect(useBuilder.getState().active).toBe(true)
+      aimedHome()
+      // A cursor moved in BUILD, then something lined up: sent home again, wherever it was.
+      const city = cityPlace().position
+      useCyberspace.setState({ cursor: { ...city, z: city.z + 16n } })
+      useShards.setState({ pending: { type: 'message', text: 'hold' } })
+      await settle(40)
+      aimedHome()
+      useShards.setState({ pending: null })
+      await settle(40)
+      tut().next()
+      await settle(40)
+      expect(stepId()).toBe('choice')
+      aimedHome()
+    } finally {
+      useShards.setState({ pending: null })
+      if (useBuilder.getState().active) useBuilder.getState().exit()
+    }
+  })
+
 })
 
 describe('the waits', () => {

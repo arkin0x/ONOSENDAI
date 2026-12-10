@@ -35,7 +35,6 @@ import { MAX_COMPUTE_HEIGHT, samePosition, useCyberspace } from '../store/useCyb
 import { spawnPlace } from '../store/useDemo'
 import { useShards } from '../store/useShards'
 import { useBuilder } from '../store/useBuilder'
-import { buildCursorOf } from '../lib/buildCursor'
 import { useOpenedChests, openedKey } from '../store/useOpenedChests'
 import { useInventory } from '../store/useInventory'
 import { useWalk } from '../store/useWalk'
@@ -832,59 +831,76 @@ export function cityViewUp(): boolean {
   return hs.viewOwned && hs.viewedStop === CITY_HEIGHT
 }
 
+/** The label the city's view carries, which a BUILD started from it keeps. */
+export const CITY_LABEL = `BLOCK ${CITY_HEIGHT} · PORT`
+
 /**
- * The card's look, and its undo. A free view carries the cursor, and a
- * placement aims at the cursor (lib/buildCursor.ts buildCursorOf), so the
- * view is never up while something is lined up to place (review of #1218: a
- * newcomer's shard would land in XOR's city). With a placement lined up as
- * the card comes up (PLACE in the workshop, then on), the view waits until
- * it is placed or cancelled; one lined up while the view is up (PLACE from
- * ITEMS) ends the view, which brings the cursor home, so the shard goes
- * where the player stands. Nothing lined up is cancelled. Whatever takes the
- * card away (NEXT, BACK, the ✕, a pause) ends the view it opened.
+ * The card's look, and its undo. A free view carries the cursor, and BUILD
+ * and every placement aim where the view looks (lib/buildCursor.ts,
+ * useBuilder enter), so while this card is up nothing is ever built or
+ * placed from the city (reviews of #1218: a newcomer's shard would land in
+ * XOR's city). Not by where the cursor is, which NUDGE moves, but by what
+ * happens: whenever BUILD turns on (B, or a placement lined up from ITEMS)
+ * or a placement is lined up, the build cursor is sent home to the player
+ * (useBuilder toAvatar), wherever it was. BUILD is not refused: a placement
+ * lined up keeps BUILD on and cannot be stood down without cancelling it, so
+ * sending the cursor home is the one way that loses nothing. With BUILD on
+ * or a placement lined up as the card comes up, the view waits until both
+ * are done; the view comes back after one that took it away. Whatever takes
+ * the card away (NEXT, BACK, the ✕, a pause) ends the view it opened, and a
+ * BUILD look still on the city.
  */
 registerTutorialEffect('view-city', () => {
-  let asked = false
-  // Held off for a placement (waiting, or ended by one): shown once it is placed or cancelled. A view the player
-  // left by hand (RETURN) is not put back.
+  // This card's view is up as it opened it: the effect's own word, not a position or an ownership BUILD clears.
+  let shown = false
+  // Held off for BUILD or a placement: shown again once neither is on. A view the player left by hand (RETURN) is not put back.
   let held = false
+  const busy = (): boolean => useShards.getState().pending !== null || useBuilder.getState().active
+  const onCity = (): boolean => useCyberspace.getState().focus?.label === CITY_LABEL
   const show = (): void => {
-    if (useShards.getState().pending !== null) { held = true; return }
+    if (busy()) { held = true; return }
     held = false
     const { position, plane } = cityPlace()
-    viewHyperspace(position, plane, `BLOCK ${CITY_HEIGHT} · PORT`, CITY_SCALE_EXP, CITY_HEIGHT)
+    viewHyperspace(position, plane, CITY_LABEL, CITY_SCALE_EXP, CITY_HEIGHT)
     // The camera's angle now: a portrait field of view chosen in Settings changes it (store/portraitFov.ts).
     setTutorialZoom(cityFrameDistance(sceneFov(), screenAspect()), { ...CITY_FROM })
-    asked = true
+    shown = true
   }
-  const leave = (): void => {
-    if (!cityViewUp()) return
-    exitHyperspaceView()
-    if (asked) setTutorialZoom(null)
-    asked = false
+  /** The city's look ended, BUILD's with it: BUILD stays on (a placement may be lined up), its cursor at the player. */
+  const endLook = (): void => {
+    if (useBuilder.getState().active) useBuilder.getState().toAvatar()
+    else if (cityViewUp()) exitHyperspaceView()
+    else if (onCity()) useCyberspace.getState().clearFocus()
+    if (shown) setTutorialZoom(null)
   }
-  const off = useShards.subscribe((st, prev) => {
+  /** BUILD turned on, or a placement was lined up, while the card is up: home, wherever the cursor was. */
+  const sendHome = (): void => {
+    if (shown) held = true
+    endLook()
+    shown = false
+  }
+  let live = true
+  // After the change that ended BUILD or the placement has run its course (BUILD's exit brings its own look home
+  // after it turns off), never inside it; and only while the card is still up.
+  const again = (): void => { queueMicrotask(() => { if (live && held && !busy() && !cityViewUp()) show() }) }
+  const offShards = useShards.subscribe((st, prev) => {
     if (st.pending === prev.pending) return
-    if (st.pending === null) {
-      if (held && !cityViewUp()) show()
-      return
-    }
-    // A placement lined up from the view starts BUILD where the view looks (useBuilder enter), which takes the view's
-    // ownership first: so the build cursor is asked, not only the view. Brought home either way, the placement kept.
-    const cs = useCyberspace.getState()
-    const city = cityPlace()
-    const build = buildCursorOf(cs)
-    const aimed = samePosition(build.position, city.position) && build.plane === city.plane
-    if (!cityViewUp() && !aimed) return
-    held = true
-    if (useBuilder.getState().active) {
-      useBuilder.getState().toAvatar()
-      if (asked) setTutorialZoom(null)
-      asked = false
-    } else leave()
+    if (st.pending !== null) sendHome()
+    else again()
+  })
+  const offBuilder = useBuilder.subscribe((st, prev) => {
+    if (st.active === prev.active) return
+    if (st.active) sendHome()
+    else again()
   })
   show()
-  return () => { off(); leave() }
+  return () => {
+    live = false
+    offShards()
+    offBuilder()
+    if (shown || cityViewUp() || onCity()) endLook()
+    shown = false
+  }
 })
 
 /** About how much of the screen's height the coach's card covers at its top (a fifth on a desktop, a quarter on a phone). */

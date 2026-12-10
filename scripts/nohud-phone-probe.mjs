@@ -11,7 +11,7 @@
  *   3. shoots flight (gravity off) with No HUD off and on;
  *   4. taps where the menu button sits: the whole HUD is back (shot), a touch of the HUD 2 s in keeps it back past
  *      MENU_REVEAL_MS from the first tap, and it goes MENU_REVEAL_MS after that touch;
- *   5. opens VIEW and shoots it with No HUD off and on.
+ *   5. opens VIEW and shoots it with No HUD off and on, then holds fly forward where it sits, unseen, and reads the camera.
  * It prints what it read at each step as JSON lines.
  *
  * Nothing reaches a relay: every non-localhost request is refused, every socket is answered here (EOSE only), LOCAL is
@@ -232,6 +232,23 @@ for (const screen of SCREENS) {
   log(name, '5-view-off', { view: !!view, ...(await state()) }); await shot('5-view-nohud-off')
   await noHud(true); await page.waitForTimeout(1500)
   log(name, '5-view-on', await state()); await shot('5-view-nohud-on')
+  // 5b. VIEW's fly forward held where it sits, unseen (owner: "you can still move"): the camera moves.
+  const fwd = await centre('.flyorb--fwd')
+  if (fwd) {
+    const cdp = opts.hasTouch ? await ctx.newCDPSession(page) : null
+    const rig = () => page.evaluate(() => window.__rig?.()?.position ?? null)
+    const before = await rig()
+    const hit = await hitAt(fwd)
+    if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: fwd.x, y: fwd.y, id: 9 }] })
+    else { await page.mouse.move(fwd.x, fwd.y); await page.mouse.down() }
+    await sleep(1200)
+    if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    else await page.mouse.up()
+    await sleep(400)
+    const after = await rig()
+    const moved = before && after ? Math.hypot(...[0, 1, 2].map((k) => after[k] - before[k])) : null
+    log(name, '5b-view-fly-hidden', { hit, opacity: await page.evaluate(() => getComputedStyle(document.querySelector('.hudpad')).opacity), cameraMoved: moved, appNoHud: (await state()).appNoHud })
+  } else log(name, '5b-view-fly-hidden', { fly: false, note: 'no fly buttons here (a touch screen flies by dragging the scene)' })
   await ctx.close()
 }
 await browser.close()

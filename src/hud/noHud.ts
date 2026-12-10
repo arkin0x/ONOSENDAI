@@ -25,8 +25,9 @@
  *   secret region, region mode and TERRAIN too. It used to step aside there
  *   with a finger, which is where a phone spends almost all its time.
  * - Hidden but live: WALK's stick and JUMP and DOWN (DOWN's other face is
- *   GRAVITY, store/downGravity.ts, the phone's one gravity control) still
- *   take a finger where they always sit, unseen (styles.css .hudpad). Every
+ *   GRAVITY, store/downGravity.ts, the phone's one gravity control), and
+ *   VIEW's fly forward and back (hud/ViewFlyButtons.tsx, how VIEW moves),
+ *   still take a finger where they always sit, unseen (styles.css .hudpad). Every
  *   other hidden part takes no touch, so a tap there is the scene's, and a
  *   tap on the scene folds nothing while hidden (App's onSceneTap): the
  *   unseen controls stay where the finger expects them.

@@ -3,8 +3,8 @@
  * "B, but you can still move and jump/down/gravity"), measured in a real browser.
  *
  * With .app--nohud on, everything on the HUD is out of sight, the movement controls too. But WALK's stick zone
- * (.walkstick) and JUMP and DOWN (.walkside; DOWN's GRAVITY face while gravity is on) still take a finger where they
- * always sit; every other control in their box takes none, so a tap there is the scene's; every other part of the screen
+ * (.walkstick) and JUMP and DOWN (.walkside; DOWN's GRAVITY face while gravity is on), and in VIEW the fly forward and
+ * back (.flyorbs, how VIEW moves), still take a finger where they always sit; every other control in their box takes none, so a tap there is the scene's; every other part of the screen
  * is gone. With No HUD off (or the whole HUD back, which takes .app--nohud off) all of it shows and works as always.
  *
  * The app's own stylesheet and the classes App and TouchControls render, in headless Chromium (playwright). Nothing is
@@ -42,6 +42,23 @@ function html(noHud: boolean): string {
     + '</div></body></html>'
 }
 
+/** App's screen in VIEW: the fly forward and back over the menu button (hud/ViewFlyButtons.tsx), NUDGE, in .hudpad. */
+function viewHtml(noHud: boolean): string {
+  return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${CSS}</style>`
+    + '<style>.scene-view { position: fixed; inset: 0; z-index: 0; }</style></head><body>'
+    + `<div class="app${noHud ? ' app--nohud' : ''}">`
+    + '<div class="scene-view" id="scene"></div>'
+    + '<div class="hudpad">'
+    + '<div class="flyorbs" role="group">'
+    + '<div class="flyorb__row"><button class="flyorb flyorb--fwd chamfered" id="fwd"><span class="flyorb__key">W</span></button></div>'
+    + '<div class="flyorb__row"><button class="flyorb flyorb--back chamfered" id="back"><span class="flyorb__key">S</span></button></div>'
+    + '</div>'
+    + '<button class="nudgebtn chamfered" id="other" style="position: fixed; right: 8px; top: 120px; width: 80px; height: 40px;">NUDGE</button>'
+    + '</div>'
+    + '<button class="hamburger-menu chamfered" id="menu"><div class="hamburger-icon"></div></button>'
+    + '</div></body></html>'
+}
+
 interface Seen { opacity: number; display: string; hit: string | null }
 
 /** Each control's effective opacity (its box's, multiplied up), display, and what a finger at its centre lands on. */
@@ -60,7 +77,7 @@ async function look(page: Page, ids: string[]): Promise<Record<string, Seen>> {
   }, ids)
 }
 
-describe.skipIf(!HAVE_CHROMIUM)('No HUD on a phone: the stick, JUMP and DOWN unseen but live (ruling B)', () => {
+describe.skipIf(!HAVE_CHROMIUM)('No HUD on a phone: the stick, JUMP, DOWN and VIEW\'s fly unseen but live (ruling B)', () => {
   let browser: Browser
   let page: Page
   beforeAll(async () => {
@@ -117,6 +134,31 @@ describe.skipIf(!HAVE_CHROMIUM)('No HUD on a phone: the stick, JUMP and DOWN uns
     expect(heard).toContain('stick pointermove')
     expect(heard.at(-1)).toBe('scene pointerdown')
     expect(heard.filter((h) => h.startsWith('other'))).toEqual([])
+  })
+
+  it('VIEW hidden: the fly forward and back take a touch where they sit, unseen (owner: "you can still move"); NUDGE does not', async () => {
+    await page.setContent(viewHtml(true))
+    const seen = await look(page, ['fwd', 'back', 'other'])
+    for (const id of ['fwd', 'back']) {
+      expect(seen[id].opacity, id).toBe(0)
+      expect(seen[id].display, id).not.toBe('none')
+      expect(seen[id].hit, id).toBe(id)
+    }
+    expect(seen.other.hit).toBe('scene')
+    await page.evaluate(() => {
+      const w = window as unknown as { heard: string[] }
+      w.heard = []
+      for (const id of ['fwd', 'back', 'scene']) document.getElementById(id)!.addEventListener('pointerdown', () => w.heard.push(id))
+    })
+    for (const id of ['fwd', 'back', 'other']) {
+      const b = (await page.locator(`#${id}`).boundingBox())!
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2)
+    }
+    expect(await page.evaluate(() => (window as unknown as { heard: string[] }).heard)).toEqual(['fwd', 'back', 'scene'])
+    // With No HUD off they show.
+    await page.setContent(viewHtml(false))
+    const shown = await look(page, ['fwd', 'back'])
+    for (const id of ['fwd', 'back']) { expect(shown[id].opacity, id).toBe(1); expect(shown[id].hit, id).toBe(id) }
   })
 
   it('without No HUD (or with the whole HUD back) every control shows and takes its own touches', async () => {

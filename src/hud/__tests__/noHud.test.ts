@@ -94,17 +94,19 @@ describe('what No HUD hides and what it leaves', () => {
     expect(MENU_BUTTON).toContain('if (menuPressOnlyReveals(noHudNow, useMenuReveal.getState().shown)) { revealHud(); return }')
   })
 
-  it('the stick, JUMP and DOWN (GRAVITY) stay live, unseen, and nothing else in their box takes a touch (ruling B)', () => {
+  it('the stick, JUMP and DOWN (GRAVITY) and VIEW\'s fly stay live, unseen, and nothing else in their box takes a touch (ruling B)', () => {
     // The controls' box is left out of the display: none, made unseen as a whole, and only the stick zone and the
     // JUMP and DOWN group keep their touches (noHudLiveControls.test.ts proves it in a browser).
     expect(CSS).toContain('.app--nohud > :not(.scene-view):not(.hamburger-menu):not(.hudpad):not([aria-modal="true"]):not(:has([aria-modal="true"])) {')
     expect(CSS).toContain('.app--nohud > .hudpad { opacity: 0; }')
-    expect(CSS).toContain('.app--nohud > .hudpad :not(.walkstick, .walkstick *, .walkside, .walkside *) { pointer-events: none !important; }')
+    expect(CSS).toContain('.app--nohud > .hudpad :not(.walkstick, .walkstick *, .walkside, .walkside *, .flyorbs, .flyorbs *) { pointer-events: none !important; }')
     expect(APP).toMatch(/<div className="hudpad" hidden=\{modalUp\}>\s*\{showPad && !offerUp && <TouchControls \/>\}/)
     // The stick zone and JUMP and DOWN are TouchControls' own; DOWN's other face is GRAVITY, the phone's one gravity control.
     expect(TOUCH).toContain('<WalkStickZone terrain={terrainOn}')
     expect(TOUCH).toContain('<div ref={sideGuard} className="walkside"')
     expect(TOUCH).toContain("sub: 'GRAVITY'")
+    // VIEW's fly forward and back are App's, in the same box: how VIEW moves, so live too (owner: "you can still move").
+    expect(APP).toMatch(/<div className="hudpad" hidden=\{modalUp\}>[\s\S]*?<ViewFlyButtons \/>[\s\S]*?<\/div>/)
   })
 
   it('a tap on the scene folds nothing while hidden, so the unseen controls stay where the finger expects them', () => {

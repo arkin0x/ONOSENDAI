@@ -667,7 +667,7 @@ export default function App(): JSX.Element {
           it. You cannot speak from someone else's head anyway. */}
       {!crowded && !offerUp && !deploying && !secretOpen && !spectating && shows('chat') && <ChatDock />}
       {!crowded && !offerUp && !deploying && viewMenuOpen && <ViewMenu onClose={() => setViewMenuOpen(false)} />}
-      {/* Under No HUD unseen, and only the stick, JUMP and DOWN (GRAVITY) still take a finger (styles.css .hudpad). */}
+      {/* Under No HUD unseen, and only the stick, JUMP and DOWN (GRAVITY) and VIEW's fly still take a finger (styles.css .hudpad). */}
       <div className="hudpad" hidden={modalUp}>
         {showPad && !offerUp && <TouchControls />}
         {/* Not while placing: the deploy bar docks in this same corner

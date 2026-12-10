@@ -1,10 +1,20 @@
 /**
- * FolderChips.tsx - a read-only filter by the workshop's folders: ALL, then one chip per folder, its path written out.
- * Nothing is made, renamed, moved or deleted here (that is ShardFolders' work, in the workshop's MENU).
+ * FolderChips.tsx - a read-only filter by the workshop's folders, walked one level at a time. Nothing is made, renamed,
+ * moved or deleted here (that is ShardFolders' work, in the workshop's MENU).
+ *
+ * At the top the row is ALL and the top folders only. A folder tapped is gone into: the row is then a back chevron, that
+ * folder's name (the chip on, so you always see where you are) and the folders directly in it, while the list shows
+ * everything in it and under it. Back is one level up, and from a top folder to ALL. A folder with nothing under it is
+ * the chevron and its name. The back chevron and the chip on stand still while the rest of the row scrolls (owner,
+ * 2026-12-10: "I have like 80 folders and it's useless at the moment").
+ *
+ * Where you are is the chip chosen itself (`value`): its level follows from the tree, so each caller remembers its
+ * place for as long as it keeps its value, and nothing else is stored.
  *
  * One component for every picker that filters by folder: the blueprint tool's prize (hud/blueprint/BlueprintTool.tsx)
  * and the BAG's SHARDS (terrain/BagShards.tsx; owner, 2026-12-05: "the folder tabs in the blueprint selector would be
- * handy"). Each caller keeps its own look through the class names.
+ * handy"). Each caller keeps its own look through the class names. The workshop's own lists (MENU, stamps, the chest,
+ * the look picker) draw the whole tree as folding rows (hud/ShardFolders.tsx), not chips.
  *
  * Folders not read are never drawn as none: when they take longer than
  * LOADING_SHOWN_AFTER_MS (hud/ShardFolders.tsx) to load the row says "Folders loading" (so it never
@@ -14,18 +24,52 @@
  */
 
 import { useEffect, useMemo } from 'react'
+import { ChevronLeft } from 'lucide-react'
 import { useShardFolders, type FolderStorage } from '../store/useShardFolders'
-import { flatFolders, folderOf, isWithin, pathOf, type FolderTree } from '../lib/shardFolders'
+import { childrenOf, folderOf, parentOf, pathOf, type FolderTree } from '../lib/shardFolders'
 import { FolderNotice, useSlowLoading } from './ShardFolders'
 
-/** Whether the shard `ref` shows under the chip `folder` (null: ALL, everything shows). */
+/** The folder a chip names while it is in the tree, else null (ALL): a chip kept from before its folder went shows everything. */
+export function folderHere(tree: FolderTree, folder: string | null): string | null {
+  return folder !== null && tree.folders[folder] ? folder : null
+}
+
+/**
+ * Whether a shard filed in a folder shows under the chip `folder`, as a test of the shard's folder (folderOf), worked
+ * out once for the chip and the tree: the folder and every folder under it, so a list of hundreds of shards asks a set,
+ * never the tree, per shard.
+ */
+export function folderFilter(tree: FolderTree, folder: string | null): (ref: string) => boolean {
+  const top = folderHere(tree, folder)
+  if (top === null) return () => true
+  const within = new Set<string>()
+  const walk = (id: string): void => {
+    if (within.has(id)) return
+    within.add(id)
+    for (const c of childrenOf(tree, id)) walk(c.id)
+  }
+  walk(top)
+  return (ref) => { const at = folderOf(tree, ref); return at !== null && within.has(at) }
+}
+
+/** Whether the shard `ref` shows under the chip `folder` (null, or a folder gone: ALL, everything shows). */
 export function inFolder(tree: FolderTree, ref: string, folder: string | null): boolean {
-  return folder === null || isWithin(tree, folderOf(tree, ref), folder)
+  return folderFilter(tree, folder)(ref)
 }
 
 /** The chip a list filters by: none while the folders are not read, so a chip kept from before never hides every shard. */
 export function chipWhileRead(storage: FolderStorage, folder: string | null): string | null {
   return storage === 'loading' || storage === 'failed' ? null : folder
+}
+
+/** What the row shows for the chip on: where back goes (undefined at the top, where there is no back), and the chips past the one on. */
+export function folderLevel(tree: FolderTree, folder: string | null): { here: string | null; up: string | null | undefined; inside: Array<{ id: string; name: string }> } {
+  const here = folderHere(tree, folder)
+  return {
+    here,
+    up: here === null ? undefined : parentOf(tree, here),
+    inside: childrenOf(tree, here).map((f) => ({ id: f.id, name: f.name })),
+  }
 }
 
 export function FolderChips({ value, onChange, rowClass = 'bpt-chips', chipClass = 'bpt-chip' }: {
@@ -38,23 +82,37 @@ export function FolderChips({ value, onChange, rowClass = 'bpt-chips', chipClass
   const tree = useShardFolders((s) => s.tree)
   const storage = useShardFolders((s) => s.storage)
   useEffect(() => { if (useShardFolders.getState().storage === 'loading') void useShardFolders.getState().load() }, [])
-  const folders = useMemo(() => flatFolders(tree), [tree])
+  const on = chipWhileRead(storage, value)
+  // Once per tree and chip: the children are indexed once per tree (lib/shardFolders.ts childIndex).
+  const level = useMemo(() => folderLevel(tree, on), [tree, on])
+  const any = Object.keys(tree.folders).length > 0
   // "Folders loading" only once the load has taken a while: most loads answer first, and nothing flashes.
   const slow = useSlowLoading(storage)
   const notRead = slow || storage === 'readonly' || storage === 'failed'
-  if (!notRead && (folders.length === 0 || storage === 'loading')) return null
-  const on = chipWhileRead(storage, value)
-  const chip = (id: string | null, word: string): JSX.Element => (
-    <button key={id ?? ''} type="button" role="tab" aria-selected={on === id} className={`${chipClass}${on === id ? ' is-on' : ''}`} onClick={() => onChange(id)}>{word}</button>
+  if (!notRead && (!any || storage === 'loading')) return null
+  if (storage === 'loading' || storage === 'failed' || !any) {
+    return <div className={rowClass} role="tablist" aria-label="Folders">{notRead && <FolderNotice storage={storage} className="sfold__status--chips" />}</div>
+  }
+  const chip = (id: string | null, word: string, extra = '', title?: string, key: string = id ?? ''): JSX.Element => (
+    <button key={key} type="button" role="tab" aria-selected={level.here === id} title={title} className={`${chipClass}${extra}${level.here === id ? ' is-on' : ''}`} onClick={() => onChange(id)}>{word}</button>
   )
+  const upName = level.up === undefined ? '' : level.up === null ? 'ALL' : tree.folders[level.up]?.name ?? 'ALL'
   return (
-    <div className={rowClass} role="tablist" aria-label="Folders">
+    <div className="folderchips" role="tablist" aria-label="Folders">
       {notRead && <FolderNotice storage={storage} className="sfold__status--chips" />}
-      {storage !== 'loading' && storage !== 'failed' && folders.length > 0 && (
-        <>
-          {chip(null, 'ALL')}
-          {folders.map(({ folder: f }) => chip(f.id, pathOf(tree, f.id).join(' / ')))}
-        </>
+      {/* Back and where you are stand still; only the folders past them scroll. */}
+      {level.up !== undefined && (
+        <button type="button" className={`${chipClass} folderchips__back`} aria-label={`Back to ${upName}`} title={`Back to ${upName}`} onClick={() => onChange(level.up ?? null)}>
+          <ChevronLeft size={16} strokeWidth={2.5} aria-hidden />
+        </button>
+      )}
+      {/* One chip in one place for where you are, ALL or a folder's name, so it never jumps. */}
+      {level.here === null ? chip(null, 'ALL', ' folderchips__here', undefined, 'here') : chip(level.here, tree.folders[level.here].name, ' folderchips__here', pathOf(tree, level.here).join(' / '), 'here')}
+      {/* Keyed on the level, so a new level starts scrolled to its first folder. */}
+      {level.inside.length > 0 && (
+        <div key={level.here ?? ''} className={`${rowClass} folderchips__inside`}>
+          {level.inside.map((f) => chip(f.id, f.name))}
+        </div>
       )}
     </div>
   )

@@ -28,7 +28,7 @@ import { useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
 import { useShardFolders } from '../store/useShardFolders'
 import { modelEditedAt, modelRef, useNewestFirst } from '../hud/ShardFolders'
-import { FolderChips, chipWhileRead, inFolder } from '../hud/FolderChips'
+import { FolderChips, chipWhileRead, folderFilter } from '../hud/FolderChips'
 import { SearchField, Highlight } from '../hud/ui/SearchField'
 import { ItemThumb } from '../hud/ItemThumb'
 import { scrollRootOf } from '../hud/ShardThumb'
@@ -97,7 +97,9 @@ export function BagShards(): JSX.Element {
   const folder = chipWhileRead(useShardFolders((s) => s.storage), useBagOpen((s) => s.folder))
   const source = useBagOpen((s) => s.source)
   const Feed = useBagPanels((s) => s.feed)
-  const shown = useMemo(() => shardsShown(list, query, (s) => inFolder(tree, modelRef(s), folder), (s) => pathOf(tree, folderOf(tree, modelRef(s)))), [list, query, tree, folder])
+  // The folder and every folder under it, once per tree and chip; the search looks inside the folder chosen.
+  const within = useMemo(() => folderFilter(tree, folder), [tree, folder])
+  const shown = useMemo(() => shardsShown(list, query, (s) => within(modelRef(s)), (s) => pathOf(tree, folderOf(tree, modelRef(s)))), [list, query, tree, within])
   const shownIds = useMemo(() => new Set(shown.map((s) => s.id)), [shown])
   const feed = source === 'feed'
   return (

@@ -48,7 +48,9 @@ import { PANEL_LAYOUT_KEY, defaultOrder, usePanelLayout, type PanelId } from '..
 import { useShards } from '../../store/useShards'
 import { useOpenedChests, openedKey } from '../../store/useOpenedChests'
 import { useInventory } from '../../store/useInventory'
-import { FINER_KEY, courseFrame, cursorOnTarget, useTutorialStage } from '../director'
+import { FINER_KEY, boxFrameDistance, boxReach, courseFrame, cursorOnTarget, useTutorialStage } from '../director'
+import { FOV, FOV_VERTICAL_MAX } from '../../scene/camera'
+import { sceneFov } from '../../store/portraitFov'
 import { guideBagsFor, setGuideBags } from '../guideBags'
 import { GUIDE_KEY } from '../guide'
 import { COMMIT, PAD_ARROWS, TUTORIAL_SCRIPT } from '../script'
@@ -483,6 +485,51 @@ describe('the director', () => {
     expect(useCyberspace.getState().headPlane).toBe(1)
     useCyberspace.getState().clearFocus(true)
     expect(useCyberspace.getState().plane).toBe(1)
+  })
+
+  it('the box step eases the camera in on the green box, close on a phone held upright (owner item #53a, 2026-12-10), and only while the card is up', async () => {
+    useTutorial.getState().start({ restart: true })
+    await staged()
+    const layout = useTutorialStage.getState().layout!
+    const me = useCyberspace.getState().position
+    const a = arrivalCell(layout)
+    const lined = toWorld(layout.frame, a.f, a.r, a.u)
+    // Lined up, the box reaches about 10 cells from the cursor; with the cursor still on the player, about 15.
+    const near = boxReach(layout, lined, me)
+    const before = boxReach(layout, me, me)
+    expect(near).toBeGreaterThan(8)
+    expect(near).toBeLessThan(11)
+    expect(before).toBeGreaterThan(near)
+    // A phone held upright at the widest portrait angle (120 degrees up): the usual 26 cells showed the box as a speck.
+    const phone = boxFrameDistance(FOV_VERTICAL_MAX, 390 / 844, 0.2, near)
+    expect(phone).toBeGreaterThan(12)
+    expect(phone).toBeLessThan(17)
+    // A wide screen at the scene's 55 degrees: the 26 it always had.
+    expect(boxFrameDistance(FOV, 1440 / 900, 0.2, near)).toBe(26)
+    // The card asks for it once the first move is lined up, at this screen's angle and shape; the player's zoom (2^0)
+    // is not touched.
+    useTutorialCam.setState({ zoom: null, from: null })
+    useTutorial.getState().start({ at: 'box' })
+    await staged()
+    expect(useTutorial.getState().script.steps[useTutorial.getState().index].id).toBe('box')
+    expect(useCyberspace.getState().cursor).toEqual(lined)
+    const aspect = typeof window === 'undefined' || !(window.innerHeight > 0) ? 1 : window.innerWidth / window.innerHeight
+    expect(useTutorialCam.getState().zoom).toBeCloseTo(boxFrameDistance(sceneFov(), aspect, 0.2, boxReach(layout, lined, useCyberspace.getState().position)))
+    expect(useTutorialCam.getState().from).toBe(null)
+    expect(useCyberspace.getState().scaleExp).toBe(0)
+    // The player's own cursor moves after that ask nothing more.
+    useTutorialCam.setState({ zoom: null })
+    useCyberspace.setState({ cursor: { ...lined, x: lined.x + 3n } })
+    expect(useTutorialCam.getState().zoom).toBe(null)
+    useCyberspace.setState({ cursor: lined })
+    // An ease not yet done goes with the card (BACK here: the box card's NEXT waits for the box); later cards ask their
+    // own (the first hop's frame, the chest shot, the course's zoom).
+    useTutorial.getState().start({ at: 'box' })
+    await staged()
+    expect(useTutorialCam.getState().zoom).not.toBe(null)
+    useTutorial.getState().back()
+    expect(useTutorial.getState().script.steps[useTutorial.getState().index].id).toBe('welcome')
+    expect(useTutorialCam.getState().zoom).toBe(null)
   })
 
 })

@@ -1021,9 +1021,13 @@ body {
 .instruments--entering .chipfold { transition: translate 320ms var(--fold-glide); }
 /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) never folds: it glides with the arrow, as the working bars do. */
 .instruments--leaving .shardoffer-line,
-.instruments--arriving .shardoffer-line { translate: 0 var(--fold-dy, 0px); }
-.instruments--leaving .shardoffer-line { transition: translate 300ms var(--fold-glide) 40ms; }
-.instruments--entering .shardoffer-line { transition: translate 320ms var(--fold-glide); }
+.instruments--leaving .blockchip-line,
+.instruments--arriving .shardoffer-line,
+.instruments--arriving .blockchip-line { translate: 0 var(--fold-dy, 0px); }
+.instruments--leaving .shardoffer-line,
+.instruments--leaving .blockchip-line { transition: translate 300ms var(--fold-glide) 40ms; }
+.instruments--entering .shardoffer-line,
+.instruments--entering .blockchip-line { transition: translate 320ms var(--fold-glide); }
 
 /* The plate: the status row's chip (the house chamfer, the HUD plate's line and fill: .hudplate), the chevron the way
    it goes (owner, 2026-12-03: "I want every hud element to have the same style"). */
@@ -1102,7 +1106,9 @@ body {
   .instruments--entering .chipfold { transition: opacity 180ms ease; }
   .chipfold__icon { transition: none; }
   .instruments--leaving .shardoffer-line,
-  .instruments--arriving .shardoffer-line { translate: none; }
+  .instruments--leaving .blockchip-line,
+  .instruments--arriving .shardoffer-line,
+  .instruments--arriving .blockchip-line { translate: none; }
 }
 /* A sticky toast's way out: the whole chip dismisses, the ✕ says so. */
 .toast__dismiss {
@@ -19671,7 +19677,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* Its line: 7px more than the stack's gap under the arrow, so it starts 4px under the arrow's taller tap area
    (.chipfold::after reaches 11px under the plate): a press just under the arrow folds, one just over the chip opens.
    The stack's own 8px alone would put the chip's top inside that tap area. */
-.shardoffer-line {
+.shardoffer-line,
+.blockchip-line {
   display: flex;
   margin-top: 7px;
   pointer-events: none;
@@ -20302,7 +20309,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   }
   /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) keeps the arrow's column, clear of the ring, while the arrow
      stands there; with the chips folded the arrow is back in the corner and the chip under it with it. */
-  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out)) > .shardoffer-line {
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out)) > .shardoffer-line,
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out)) > .blockchip-line {
     --offer-indent: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));
     margin-left: var(--offer-indent);
   }
@@ -20310,7 +20318,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* On its side the chip's line comes down level with the crosshair: it stops short of it, as the line scrubber's
    overlay does (#1152), from wherever the chip starts (its indent above). */
 @media (orientation: landscape) and (max-height: 520px) {
-  .app:has(.terrainview) .instruments > .shardoffer-line {
+  .app:has(.terrainview) .instruments > .shardoffer-line,
+  .app:has(.terrainview) .instruments > .blockchip-line {
     max-width: min(320px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)), calc(50vw - var(--instruments-x) - var(--hud-shift-l, 0px) - var(--offer-indent, 0px) - 24px));
   }
 }

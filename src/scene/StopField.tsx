@@ -43,6 +43,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
+// TAP_SLOP_PX: the same tap-vs-drag slop as TapTarget and the canvas (useCanvasTap), so a drifting tap a shard round
+// a block leaves it is the block's, not lost.
+import { STOP_TAP, TAP_SLOP_PX } from './TapTarget'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { BufferGeometry, Color, Float32BufferAttribute, Points, Vector3, type Intersection, type Mesh, type PerspectiveCamera, type PointsMaterial, type Ray, type Raycaster } from 'three'
 import { GRID_RADIUS, OCCUPANCY_SCALE_MAX, cellCentre, cellDelta, originShift, pointCentre, type Position, type ViewAxes } from '../lib/space'
@@ -69,8 +72,6 @@ import { coordToXyz } from 'cyberspace-core'
 import { fingerInput } from '../hooks/useFingerInput'
 import { earthInRender } from './Earth'
 
-/** Same tap-vs-drag slop as every other clickable thing in the scene. */
-const TAP_SLOP = 8
 
 /** Same reach as WorldMessages and the sector cage: beyond this a stop is off-grid at this scale. */
 const REACH = GRID_RADIUS * 8
@@ -361,6 +362,36 @@ function NearestCube({ at, gibson, px = () => FLEET_CUBE_PX }: { at: [number, nu
       <meshBasicMaterial color={ACCENT} transparent opacity={0.85} toneMapped={false} fog={false} />
     </mesh>
   )
+}
+
+/**
+ * The dot the tap means among a cloud's hits (StopField pick): the one nearest the ray itself, among the hits up to the
+ * first solid thing in front (the Earth occluder) or other tap target. A shard's tap target met first is not solid
+ * there: it has left the tap to the block it stands in (TapTarget yieldsToStops, stopTakesTap). Pure.
+ */
+export function nearestDot(intersections: ReadonlyArray<Pick<Intersection, 'object' | 'index' | 'distanceToRay'>>, self: unknown): number | undefined {
+  let bestIndex: number | undefined
+  let bestDist = Infinity
+  for (const hit of intersections) {
+    // The list is sorted by distance, so the first hit that is not a dot
+    // is something solid in front of the rest (the Earth occluder): dots
+    // beyond it are on the far side of the planet and not clickable, even
+    // when one of them lines up with the ray better than any near dot.
+    // A shard's tap target met first is not solid: it would have taken the tap, stopping it before it got here,
+    // and has left it to the block it stands in (TapTarget yieldsToStops; the Cyber City's plaza round block 500,000).
+    // Any other target (an avatar, a chest) still ends the dots, as before.
+    if (hit.object !== self) {
+      if (hit.object.userData?.yieldsToStops === true) continue
+      break
+    }
+    if (hit.index === undefined) continue
+    const d = hit.distanceToRay ?? 0
+    if (d < bestDist) {
+      bestDist = d
+      bestIndex = hit.index
+    }
+  }
+  return bestIndex
 }
 
 export function StopField({ axes }: Props): JSX.Element | null {
@@ -911,27 +942,13 @@ export function StopField({ axes }: Props): JSX.Element | null {
 
   const pick = (e: ThreeEvent<MouseEvent>): void => {
     // An orbit-drag that happens to end on a dot is not a tap.
-    if (e.delta > TAP_SLOP) return
+    if (e.delta > TAP_SLOP_PX) return
     // Points raycasting returns every dot within the threshold, sorted by
     // distance along the ray, so the event's own index is whichever
     // qualifying dot sits closest to the CAMERA. On the crowded landfall
     // shell that is routinely a neighbour of the dot under the pointer; the
     // dot the user means is the one nearest the ray itself.
-    let bestIndex: number | undefined
-    let bestDist = Infinity
-    for (const hit of e.intersections) {
-      // The list is sorted by distance, so the first hit that is not a dot
-      // is something solid in front of the rest (the Earth occluder): dots
-      // beyond it are on the far side of the planet and not clickable, even
-      // when one of them lines up with the ray better than any near dot.
-      if (hit.object !== e.eventObject) break
-      if (hit.index === undefined) continue
-      const d = hit.distanceToRay ?? 0
-      if (d < bestDist) {
-        bestDist = d
-        bestIndex = hit.index
-      }
-    }
+    const bestIndex = nearestDot(e.intersections, e.eventObject)
     if (bestIndex === undefined) return
     const height = built.heights[bestIndex]
     if (height === undefined) return
@@ -943,7 +960,7 @@ export function StopField({ axes }: Props): JSX.Element | null {
   }
 
   const pickNearest = (e: ThreeEvent<MouseEvent>): void => {
-    if (e.delta > TAP_SLOP || !portNear) return
+    if (e.delta > TAP_SLOP_PX || !portNear) return
     e.stopPropagation()
     markSceneTapHandled()
     selectStopInScene(portNear.stop.height)
@@ -952,7 +969,7 @@ export function StopField({ axes }: Props): JSX.Element | null {
   return (
     <>
     <group position={rebase}>
-      <points ref={fieldPoints} geometry={built.geometry} onClick={pick} raycast={portView ? dotRaycast : landfallRaycast} frustumCulled={false}>
+      <points ref={fieldPoints} geometry={built.geometry} onClick={pick} raycast={portView ? dotRaycast : landfallRaycast} frustumCulled={false} userData={{ tapPriority: STOP_TAP }}>
         {/*
           Every dot is sized on screen (sizeAttenuation off). Ports: 3 px,
           like the terrain dust, so the cloud reads at every zoom instead of
@@ -1022,7 +1039,8 @@ export function StopField({ axes }: Props): JSX.Element | null {
     {portNear && portNearAt && (
       <>
         {portNearDot && (
-          <points geometry={portNearDot} onClick={pickNearest} raycast={dotRaycast} frustumCulled={false}>
+          // STOP_TAP: a shard the port stands in leaves it the tap (TapTarget stopTakesTap).
+          <points geometry={portNearDot} onClick={pickNearest} raycast={dotRaycast} frustumCulled={false} userData={{ tapPriority: STOP_TAP }}>
             <pointsMaterial color={PORT_COLOR} size={3 * dpr} sizeAttenuation={false} transparent opacity={0.95} depthWrite={false} toneMapped={false} fog={false} />
           </points>
         )}

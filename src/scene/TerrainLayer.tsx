@@ -123,6 +123,8 @@ const eyeField = new Matrix4()
 /** The field's frame inverted, for the camera's target (lookCell); worked out again when the frame is. */
 const lookInverse = new Matrix4()
 const lookAt = new Vector3()
+/** The camera in the field's frame (cs offsets), each frame: seams inside the rock are folded away only while it is near enough (terrain/terrainMaterial.ts seamCut). */
+const eyeAtV = new Vector3()
 
 /**
  * The look centre's gibson's centre in cs offsets (terrain/lookCentre.ts), or
@@ -237,6 +239,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   const youAt = useRef<[number, number, number]>([0, 0, 0])
   /** The look centre likewise (terrain/lookCentre.ts), or null: the edge is measured from the nearer of the two. */
   const lookAtCell = useRef<[number, number, number] | null>(null)
+  /** The camera in cs offsets, filled in place each frame (eyeAtV). */
+  const eyeAt = useRef<[number, number, number]>([0, 0, 0])
   const reach = useRef<FieldReach>({ fogNear: 0, fogFar: 0, fogColor: new Color(0, 0, 0), lampReach: null, youCell: youAt.current, lookCell: null })
   /** The gibson the camera's target was last in (cs offsets) and the position made for it: a new one only when it moves to another. */
   const targetWas = useRef<{ cell: [number, number, number]; at: Position | null; field: unknown }>({ cell: [NaN, NaN, NaN], at: null, field: null })
@@ -411,6 +415,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     if ((lc === null) !== (lw === null) || (lc && lw && (lc[0] !== lw[0] || lc[1] !== lw[1] || lc[2] !== lw[2]))) { lookAtCell.current = lc; moved = true }
     const r = reach.current
     r.lookCell = lookAtCell.current
+    eyeAtV.copy(state.camera.position).applyMatrix4(lookInverse)
+    r.eyeAt = Number.isFinite(eyeAtV.x) && Number.isFinite(eyeAtV.y) && Number.isFinite(eyeAtV.z) ? eyeAtV.toArray(eyeAt.current) : null
     const fog = state.scene.fog as { near?: number; far?: number; color?: Color } | null
     if (fog && typeof fog.near === 'number' && typeof fog.far === 'number' && fog.far > fog.near) {
       r.fogNear = fog.near / unit

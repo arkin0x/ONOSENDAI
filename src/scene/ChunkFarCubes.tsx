@@ -10,7 +10,9 @@
  * the blocks drop in (terrain/fieldRing.ts fieldEdge), so blocks and box
  * cross over smoothly as you walk away, and a box never shows over blocks
  * still drawn in full. Past the boxes' reach (the fog's end) they are gone in
- * the fog, and fade away before it anyway.
+ * the fog, and fade away before it anyway. Near the camera they all but vanish
+ * too (terrain/farCubes.ts cubeShareSeen), so a third-person view never looks
+ * through a wall of them: past the band only, so the crossover is untouched.
  *
  * Subtle by design: one dark grey, a little see-through, each face shaded by
  * which way it looks as the blocks are (lib/terrain/mesh.ts SHADE), fogged
@@ -32,7 +34,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import {
   AddEquation, BoxGeometry, CustomBlending, DynamicDrawUsage, FrontSide, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, OneMinusSrcAlphaFactor, ShaderMaterial,
-  SrcAlphaFactor, UniformsLib, UniformsUtils, Vector3, Vector4, ZeroFactor,
+  SrcAlphaFactor, UniformsLib, UniformsUtils, Vector2, Vector3, Vector4, ZeroFactor,
 } from 'three'
 import { headNow, offsetOf, terrainSession, type TerrainSession } from '../store/useTerrain'
 import { othersRevision, sharedKeys } from '../store/terrainShare'
@@ -45,7 +47,7 @@ import type { ViewAxes } from '../lib/space'
 import { tvIsOn } from '../store/tvOn'
 import { fieldEdge } from '../terrain/fieldRing'
 import {
-  CUBE_APPEAR_MS, CUBE_FADE_OUT, CUBE_GREY, CUBE_OPACITY, ExtentMemory, boxFor, contentBox, cubeReach, pickCubes, smooth, type CellBox, type KnownChunk,
+  CUBE_APPEAR_MS, CUBE_CAM_BLEND, CUBE_CAM_CLEAR, CUBE_CAM_LOOK_CLEAR, CUBE_CAM_LOOK_FULL, CUBE_FADE_OUT, CUBE_GREY, CUBE_OPACITY, ExtentMemory, boxFor, contentBox, cubeReach, pickCubes, smooth, type CellBox, type KnownChunk,
 } from '../terrain/farCubes'
 import { drawnAnchor, drawnScale, fieldMatrix, fieldVisible, lookCell } from './TerrainLayer'
 
@@ -86,6 +88,10 @@ uniform vec3 uYou;
 uniform vec3 uLook;
 /** The band's start and end, the boxes' reach and their fade out there, in blocks (terrain/farCubes.ts cubeShare). */
 uniform vec4 uEdge;
+/** The camera, in the same frame; its fade: clear, blend past the band's end; and the shares of its distance from the look that clear and fill (terrain/farCubes.ts cubeShareSeen). */
+uniform vec3 uCam;
+uniform vec2 uCamFade;
+uniform vec2 uCamLook;
 uniform vec3 uGrey;
 uniform float uOpacity;
 varying vec3 vField;
@@ -98,6 +104,10 @@ void main() {
   // Chebyshev from the nearer of you and the look centre, as the blocks drop (terrain/terrainMaterial.ts groupDropped).
   float d = min(cheb(vField - uYou), cheb(vField - uLook));
   float share = uOpacity * smoothstep(uEdge.x, uEdge.y, d) * (1.0 - smoothstep(uEdge.z - uEdge.w, uEdge.z, d)) * vAppear;
+  // Near the camera, past the band: all but gone.
+  float camLook = length(uCam - uLook);
+  float cam = smoothstep(max(uCamFade.x, uCamLook.x * camLook), max(uEdge.y, uCamLook.y * camLook), length(vField - uCam));
+  share *= mix(1.0, cam, smoothstep(uEdge.y, uEdge.y + uCamFade.y, d));
   // Where nothing of it shows, nothing is drawn, and nothing behind it is hidden.
   if (share < 0.004) discard;
   gl_FragColor = vec4(uGrey * vShade, share);
@@ -118,6 +128,9 @@ export function makeFarCubeMaterial(): ShaderMaterial {
       uYou: { value: new Vector3() },
       uLook: { value: new Vector3() },
       uEdge: { value: new Vector4(1e9, 2e9, 3e9, CUBE_FADE_OUT) },
+      uCam: { value: new Vector3() },
+      uCamFade: { value: new Vector2(CUBE_CAM_CLEAR, CUBE_CAM_BLEND) },
+      uCamLook: { value: new Vector2(CUBE_CAM_LOOK_CLEAR, CUBE_CAM_LOOK_FULL) },
       uGrey: { value: new Vector3(...CUBE_GREY) },
       uOpacity: { value: CUBE_OPACITY },
     }]),
@@ -272,6 +285,7 @@ export function ChunkFarCubes({ axes }: { axes: ViewAxes }): JSX.Element {
     // Nearest the camera first, sorted again when it has moved a few blocks (or the boxes changed).
     inverse.copy(b.mesh.matrixWorld).invert()
     camField.copy(state.camera.position).applyMatrix4(inverse)
+    ;(u.uCam.value as Vector3).copy(camField)
     if (camField.distanceTo(sortedAt.current) > SORT_MOVE_BLOCKS) {
       sortedAt.current.copy(camField)
       writeSorted(b, picked.current, order.current, r, camField)

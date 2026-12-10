@@ -51,6 +51,26 @@ export const CUBES_MAX = 1024
 export const CUBE_APPEAR_MS = 450
 /** How many chunks the page remembers the box of after the field lets them go. */
 export const EXTENTS_KEPT = 4096
+/**
+ * Near the camera a box all but vanishes, so in VIEW the boxes never stand as
+ * walls in front of you: none of it within CUBE_CAM_CLEAR blocks of the camera
+ * (straight line), all of it from the band's end. A camera pulled back from
+ * what it looks at (the look centre, or you) clears more: none within
+ * CUBE_CAM_LOOK_CLEAR of that distance, all from CUBE_CAM_LOOK_FULL of it, so
+ * what lies between the camera and the place it looks at stays clear and what
+ * lies round and past that place is marked. In first person (the camera at
+ * you) every box past the band is past the band's end from the camera too, so
+ * it shows all of it, as before.
+ */
+export const CUBE_CAM_CLEAR = 24
+export const CUBE_CAM_LOOK_CLEAR = 0.5
+export const CUBE_CAM_LOOK_FULL = 1.5
+/**
+ * The camera's fade takes hold over this many blocks past the band's end: in
+ * the band itself it never applies, so blocks and box cross over exactly as
+ * they would without it.
+ */
+export const CUBE_CAM_BLEND = 8
 
 /** three's smoothstep. */
 export function smooth(a: number, b: number, x: number): number {
@@ -66,6 +86,20 @@ export function smooth(a: number, b: number, x: number): number {
  */
 export function cubeShare(d: number, near: number, far: number, reach: number): number {
   return CUBE_OPACITY * smooth(near, far, d) * (1 - smooth(reach - CUBE_FADE_OUT, reach, d))
+}
+
+/**
+ * How much of a box shows with the camera `dCam` blocks off (straight line) and
+ * `camLook` blocks from what it looks at: cubeShare, times the camera's fade
+ * (from the larger of CUBE_CAM_CLEAR and CUBE_CAM_LOOK_CLEAR of `camLook`, to
+ * the larger of `far` and CUBE_CAM_LOOK_FULL of `camLook`), which comes in over
+ * CUBE_CAM_BLEND blocks past the band's end and not at all inside it. Mirrors
+ * the shader.
+ */
+export function cubeShareSeen(d: number, dCam: number, near: number, far: number, reach: number, camLook = 0): number {
+  const cam = smooth(Math.max(CUBE_CAM_CLEAR, CUBE_CAM_LOOK_CLEAR * camLook), Math.max(far, CUBE_CAM_LOOK_FULL * camLook), dCam)
+  const t = smooth(far, far + CUBE_CAM_BLEND, d)
+  return cubeShare(d, near, far, reach) * (1 + (cam - 1) * t)
 }
 
 /**

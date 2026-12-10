@@ -36,6 +36,8 @@ const PHONE = process.env.PHONE === '1'
 const FIXTURE = process.env.FIXTURE ?? 'town'
 const RENDERS = Number(process.env.RENDERS ?? 9)
 const SHOTS = process.env.SHOTS !== '0'
+/** Another ring than the device's (terrain/fieldRing.ts), to compare: RING=3. */
+const RING = process.env.RING ? Number(process.env.RING) : null
 mkdirSync(OUT, { recursive: true })
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
@@ -70,6 +72,8 @@ await page.evaluate(async () => {
 })
 await page.getByRole('button', { name: 'LATER' }).click({ timeout: 1500 }).catch(() => {})
 
+if (RING !== null) await page.evaluate(async (r) => (await import('/src/terrain/fieldRing.ts')).setFieldRing(r), RING)
+
 // Block 101's port, two gibsons above the top of the chunk layer the field is laid in.
 const landed = await page.evaluate(async () => {
   const { coordPlace } = await import('/src/lib/coordRoute.ts')
@@ -103,7 +107,7 @@ const laid = await page.evaluate(async (fixture) => {
   for (const k of keys) s.surveyedKeys.add(k)
   s.version++
   await t.syncTerrain()
-  return { chunks: keys.length }
+  return { chunks: keys.length, ring: (await import('/src/terrain/fieldRing.ts')).fieldRing() }
 }, FIXTURE)
 console.log(`${LABEL}: landed ${JSON.stringify(landed)}, laid ${JSON.stringify(laid)}`)
 
@@ -141,6 +145,13 @@ async function measure(at = null) {
       cam.position.set(tx + Math.sin(b) * Math.cos(a) * d, ty + Math.sin(a) * d, tz + Math.cos(b) * Math.cos(a) * d)
       cam.lookAt(tx, ty, tz)
       cam.updateMatrixWorld()
+      // The far boxes fade near the camera (scene/ChunkFarCubes.tsx uCam, set in its frame from the app's camera): told
+      // of this one too, as their own frame would.
+      scene.traverse((o) => {
+        if (o.name !== 'terrain-far-cubes' || !o.isInstancedMesh) return
+        o.updateMatrixWorld()
+        o.material.uniforms.uCam?.value.copy(cam.position).applyMatrix4(o.matrixWorld.clone().invert())
+      })
     }
     // Two real frames first, so the field's own frame work (what is shown, the cubes) has run for this camera.
     for (let i = 0; i < 2; i++) { place(); await new Promise((r) => requestAnimationFrame(() => r())) }

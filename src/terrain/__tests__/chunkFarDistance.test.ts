@@ -17,7 +17,7 @@ import { Color, Vector3, Vector4, ZeroFactor } from 'three'
 import { BASE_RING, EDGE_BAND, MOUSE_RING, TOUCH_RING, edgeFarOf, edgeNearOf, fieldEdge, fieldRing, ringFor, setFieldRing } from '../fieldRing'
 import { EDGE_DIM, EDGE_FAR, EDGE_NEAR, EDGE_HASH, blockDropped, chunkDrawn, edgeHash, edgeShare, groupDropped, makeTerrainMaterial } from '../terrainMaterial'
 import {
-  CUBES_MAX, CUBE_FADE_OUT, CUBE_OPACITY, CUBE_REACH_MAX, CUBE_REACH_MIN, ExtentMemory, FULL_BOX, boxFor, boxFar, boxNear, contentBox, cubeReach, cubeShare, cubeWanted, fieldBox, pickCubes, type KnownChunk,
+  CUBES_MAX, CUBE_CAM_BLEND, CUBE_CAM_CLEAR, CUBE_CAM_LOOK_CLEAR, CUBE_CAM_LOOK_FULL, CUBE_FADE_OUT, CUBE_OPACITY, CUBE_REACH_MAX, CUBE_REACH_MIN, ExtentMemory, FULL_BOX, boxFor, boxFar, boxNear, contentBox, cubeReach, cubeShare, cubeShareSeen, cubeWanted, fieldBox, pickCubes, type KnownChunk,
 } from '../farCubes'
 import { makeFarCubeMaterial } from '../../scene/ChunkFarCubes'
 import { DRAW_RING } from '../../store/useTerrain'
@@ -245,6 +245,66 @@ describe('the far boxes', () => {
     expect(m.fragmentShader).toContain('gl_FragColor.a *= 1.0 - fogFactor')
     // The alpha written is never more than was there (the bloom's tag only dimmed): ZeroFactor for the source's.
     expect(m.blendSrcAlpha).toBe(ZeroFactor)
+    m.dispose()
+  })
+})
+
+describe('near the camera the boxes all but vanish, past the band only (coordinator, 2026-12-09: no walls in the foreground in VIEW)', () => {
+  const reach = 640
+  const rings = [BASE_RING, 3, MOUSE_RING]
+
+  it('leaves the crossover with the blocks exactly as it was, wherever the camera is', () => {
+    for (const r of rings) {
+      const near = edgeNearOf(r), far = edgeFarOf(r)
+      for (let d = near - 4; d <= far; d += 0.5) for (const dCam of [0, 10, 30, 60, 200]) for (const camLook of [0, 26, 96, 220]) {
+        expect(cubeShareSeen(d, dCam, near, far, reach, camLook)).toBe(cubeShare(d, near, far, reach))
+      }
+    }
+  })
+
+  it('in first person (the camera at you) every box shows exactly as before', () => {
+    for (const r of rings) {
+      const near = edgeNearOf(r), far = edgeFarOf(r)
+      // The camera is at you, so a point d blocks off (Chebyshev) is at least d off in a straight line.
+      for (let d = near - 4; d <= far + 300; d += 1) for (const extra of [0, 5, 40]) {
+        expect(cubeShareSeen(d, d + extra, near, far, reach, 1.6)).toBe(cubeShare(d, near, far, reach))
+      }
+    }
+  })
+
+  it('past the band, nearly nothing within a chunk of the camera, all of it from the band\'s end; rising smoothly', () => {
+    for (const r of rings) {
+      const near = edgeNearOf(r), far = edgeFarOf(r)
+      const d = far + CUBE_CAM_BLEND + 10
+      expect(cubeShareSeen(d, CUBE_CAM_CLEAR, near, far, reach, 26)).toBe(0)
+      expect(cubeShareSeen(d, 32, near, far, reach, 26)).toBeLessThan(0.11 * CUBE_OPACITY)
+      expect(cubeShareSeen(d, far, near, far, reach, 26)).toBeCloseTo(CUBE_OPACITY)
+      let last = -1
+      for (let dCam = 0; dCam <= 300; dCam += 1) {
+        const v = cubeShareSeen(d, dCam, near, far, reach, 26)
+        expect(v).toBeGreaterThanOrEqual(last)
+        expect(v - Math.max(last, 0)).toBeLessThan(0.05)
+        last = v
+      }
+    }
+  })
+
+  it('a camera pulled back keeps what lies between it and what it looks at clear, and marks what lies round and past that', () => {
+    const near = edgeNearOf(BASE_RING), far = edgeFarOf(BASE_RING)
+    const camLook = 96
+    const d = far + CUBE_CAM_BLEND + 10
+    expect(cubeShareSeen(d, CUBE_CAM_LOOK_CLEAR * camLook, near, far, reach, camLook)).toBe(0)
+    expect(cubeShareSeen(d, 66, near, far, reach, camLook)).toBeLessThan(0.1 * CUBE_OPACITY)
+    expect(cubeShareSeen(d, CUBE_CAM_LOOK_FULL * camLook, near, far, reach, camLook)).toBeCloseTo(CUBE_OPACITY)
+  })
+
+  it('the shader does the same with the camera in the boxes\' frame', () => {
+    const m = makeFarCubeMaterial()
+    expect(m.fragmentShader).toContain('length(vField - uCam)')
+    expect(m.fragmentShader).toContain('length(uCam - uLook)')
+    expect(m.fragmentShader).toContain('smoothstep(uEdge.y, uEdge.y + uCamFade.y, d)')
+    expect(m.uniforms.uCamFade.value.toArray()).toEqual([CUBE_CAM_CLEAR, CUBE_CAM_BLEND])
+    expect(m.uniforms.uCamLook.value.toArray()).toEqual([CUBE_CAM_LOOK_CLEAR, CUBE_CAM_LOOK_FULL])
     m.dispose()
   })
 })

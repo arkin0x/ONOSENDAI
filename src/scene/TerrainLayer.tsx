@@ -96,8 +96,7 @@ import { HeldLightDriver, eyeCell, type HeldFrame } from './heldLight'
 import { heldLightSource } from '../lib/terrain/heldLight'
 import { tvIsOn } from '../store/tvOn'
 import { lockSwallowedPress } from '../hooks/useMouseLock'
-import { useChunkOutlines } from '../store/hudSwitches'
-import type { ReactNode } from 'react'
+import { ChunkOutlines } from './ChunkOutlines'
 
 /** Chunks meshing at once. */
 const MESH_IN_FLIGHT = 2
@@ -803,9 +802,9 @@ const SHARD_LOOK_MS = 150
  * TERRAIN's marks, in the field's frame (fieldMatrix): the block cursor, the
  * chunks in reach, the chunk SURVEY would fill. None of them blooms.
  * Each frame the cross (or the mouse) is cast into the blocks from WALK's
- * camera, and a press waiting from the HUD is done.
+ * camera, and a press waiting from the HUD is done. Exported for tests.
  */
-function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
+export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
   const frame = useRef<Group>(null)
   const outline = useRef<LineSegments>(null)
   const survey = useRef<LineSegments>(null)
@@ -964,36 +963,26 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
         <mesh geometry={GHOST_BOX} material={ghost.fill} renderOrder={4} raycast={() => {}} />
         <primitive object={ghost.lines} renderOrder={5} />
       </group>
-      {/* Every chunk in reach in one line set: one draw, not one a chunk. Settings > Chunk outlines hides them. */}
+      {/* Settings > Chunk outlines hides both (ChunkOutlines.tsx). Every chunk in reach in one line set: one draw, not
+          one a chunk. Then the brighter box on the chunk SURVEY would fill. */}
       <ChunkOutlines>
-        <lineSegments ref={reachGroup} geometry={reachBoxes} visible={false}>
+        <lineSegments ref={reachGroup} name="terrain-reach-boxes" geometry={reachBoxes} visible={false}>
           <lineBasicMaterial color="#7cffc4" transparent opacity={0.18} {...NO_BLOOM_BLEND} />
         </lineSegments>
+        <lineSegments ref={survey} name="terrain-survey-box" geometry={UNIT_EDGES} scale={32} visible={false}>
+          <lineBasicMaterial color="#7cffc4" transparent opacity={0.5} {...NO_BLOOM_BLEND} />
+        </lineSegments>
       </ChunkOutlines>
-      <lineSegments ref={survey} geometry={UNIT_EDGES} scale={32} visible={false}>
-        <lineBasicMaterial color="#7cffc4" transparent opacity={0.5} {...NO_BLOOM_BLEND} />
-      </lineSegments>
       {/* The chunk a SURVEY hold will fill, lit while it is held, flashing as it completes. */}
       <SurveyGlow />
       {/* The edge of the chunk you stand in, glowing as you near it, solid while STAY IN THIS CHUNK is on (ChunkWall.tsx). */}
       <ChunkWall />
-      {/* Every developed plot near you keeps a blue outline (DECK-0009 §3.10a). */}
-      <PlotOutline />
+      {/* Every developed plot near you keeps a blue outline (DECK-0009 §3.10a); Settings > Chunk outlines hides it. */}
+      <ChunkOutlines name="plot-outlines-shown">
+        <PlotOutline />
+      </ChunkOutlines>
     </group>
   )
-}
-
-/**
- * The chunks-in-reach boxes, shown or not by Settings > Interface > Chunk
- * outlines (store/hudSwitches.ts; owner, item #49, 2026-12-10: "we need a
- * setting to turn off the chunk outlines"). Only the look: reach is the
- * same either way (the block cursor turns red out of it), and the box on the
- * chunk SURVEY would fill stays, as it is the only sign of which chunk that
- * is. A hidden group, so no frame looks at the switch at all.
- */
-export function ChunkOutlines({ children }: { children: ReactNode }): JSX.Element {
-  const on = useChunkOutlines()
-  return <group name="terrain-chunk-outlines" visible={on}>{children}</group>
 }
 
 /** A tap on the blocks means something while TERRAIN is on (it mines), or while a press is TERRAIN's alone. */

@@ -1,5 +1,6 @@
 /**
- * hudSwitches.ts: Settings > Interface switches (owner, 2026-12-03: "add
+ * hudSwitches.ts: Settings > Interface switches, and the two chunk switches
+ * that live in Settings > Protocol visualization (owner, 2026-12-03: "add
  * an option to turn off the user hud pointers, and an NO HUD option that
  * hides everything while the menu is closed"; later that day: "we should
  * turn XOR BITS off by default and have a setting to turn it on").
@@ -8,7 +9,7 @@
  * |---|---|---|
  * | No HUD | off | On, while the menu is closed, the screen is the 3D scene alone; a key press or a tap in the menu button's corner shows the menu button for a few seconds (hud/noHud.ts). |
  * | XOR BITS | off | On, the XOR BITS chip shows under the status row where a move is pending (hud/BitReadout.tsx): the cost of the move in bits. A new record, so everyone starts with it off. |
- * | Chunk outlines | on | Off, TERRAIN's faint mint boxes round the chunks in reach are not drawn (scene/TerrainLayer.tsx ChunkOutlines). Reach is unchanged: the block cursor still turns red out of reach. |
+ * | Chunk outlines | on | Off, no chunk outline is drawn (scene/ChunkOutlines.tsx): the faint mint boxes round the chunks in reach, the brighter mint box on the chunk SURVEY would fill, the blue outline (and the soft wall glow) of developed plots and the gold outlines of saved chunks. Reach, SURVEY and DEVELOP are unchanged: the block cursor still turns red out of reach, and a chunk still lights while a SURVEY or DEVELOP hold fills it. |
  * | Chunk walls up close | on | Off, the glow wall that fades in as you near the edge of the chunk you stand in is not drawn (scene/ChunkWall.tsx). The lock wall of STAY IN THIS CHUNK still shows while STAY is on, so a wall that holds you is never invisible. |
  *
  * People pointers lived here too until 2026-12-10, when the sector chip's
@@ -18,7 +19,12 @@
  * The two chunk switches are the owner's item #49 (2026-12-10: "we need a
  * setting to turn off the chunk outlines and another setting for chunk walls
  * when you get near them"). Both on by default, so nothing changes until
- * someone turns one off.
+ * someone turns one off. Item #49b (the same day: "I still see develop chunk
+ * outlines, which I should not see, and there's a persistent green chunk
+ * outline following me wherever I go. Also, I think the chunk visualization
+ * settings should be in the visualization category") widened Chunk outlines
+ * to every chunk outline and moved both rows to Protocol visualization. The
+ * records are the same, so nobody's choice reset.
  *
  * Every switch here changes only what this device draws: never a move, a proof or the chain.
  *
@@ -119,7 +125,7 @@ export const useNoHud = noHud.use
 /** The XOR BITS switch for the identity on screen, for the app and the Settings row. */
 export const useXorBits = xorBits.use
 
-/** Chunk outlines: TERRAIN's boxes round the chunks in reach. On by default (owner, item #49). */
+/** Chunk outlines: every chunk outline in the scene (scene/ChunkOutlines.tsx). On by default (owner, items #49 and #49b). */
 export const chunkOutlines = identitySwitch(CHUNK_OUTLINES_PREFIX, true)
 
 /** Chunk walls up close: the glow wall at the edge of the chunk you stand in. On by default (owner, item #49). */

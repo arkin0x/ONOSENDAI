@@ -131,9 +131,10 @@ const ROWS: Array<[string, string, string]> = [
 
 /** The owner's groups (arkinox, 2026-11-22; Hide avatar moved to Effects the same day): [subheading, switch ids in order]. */
 const GROUPS: Array<[string, string[]]> = [
-  ['Protocol visualization', ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', 'view-hx-walls', 'view-region-keys', 'view-spatial-audio']],
+  // The two chunk rows moved here from Interface (owner, item #49b, 2026-12-10: "the chunk visualization settings should be in the visualization category").
+  ['Protocol visualization', ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', 'view-hx-walls', 'view-chunk-outlines', 'view-chunk-walls', 'view-region-keys', 'view-spatial-audio']],
   ['Movement', ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', 'view-walk-limits']],
-  ['Interface', ['view-walk-look', 'view-smash-ask', 'view-no-hud', 'view-xor-bits', 'view-chunk-outlines', 'view-chunk-walls']],
+  ['Interface', ['view-walk-look', 'view-smash-ask', 'view-no-hud', 'view-xor-bits']],
   ['Effects', ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx']],
   ['Sync', ['view-hides-sync', 'view-mining-sync', 'view-inventory-sync', 'view-starred-sync']],
 ]
@@ -195,6 +196,25 @@ describe('the Settings panel', () => {
     const rows = SETTINGS_GROUPS[0].rows
     expect(rows.indexOf('view-hx-walls')).toBe(rows.indexOf('view-hx-boxes') + 1)
     expect(HX_WALLS_HINT).not.toMatch(/[\u2013\u2014]/)
+  })
+
+  it('the chunk rows sit in Protocol visualization after hX boundaries, under the records they always had (owner, item #49b)', () => {
+    const protocol = SETTINGS_GROUPS.find((g) => g.id === 'protocol')!.rows
+    const at = protocol.indexOf('view-hx-walls')
+    expect(protocol.slice(at + 1, at + 3)).toEqual(['view-chunk-outlines', 'view-chunk-walls'])
+    expect(SETTINGS_GROUPS.find((g) => g.id === 'interface')!.rows).not.toContain('view-chunk-outlines')
+    expect(SETTINGS_GROUPS.find((g) => g.id === 'interface')!.rows).not.toContain('view-chunk-walls')
+    // Rendered under the Protocol visualization heading, before Movement's.
+    const html = view()
+    const from = html.indexOf('>Protocol visualization</h3>'), to = html.indexOf('>Movement</h3>')
+    for (const id of ['view-chunk-outlines', 'view-chunk-walls']) {
+      const i = html.indexOf(`id="${id}"`)
+      expect(i).toBeGreaterThan(from)
+      expect(i).toBeLessThan(to)
+    }
+    // Nobody's choice resets: the same records as before the move.
+    expect(CHUNK_OUTLINES_PREFIX).toBe('onosendai:chunk-outlines:')
+    expect(CHUNK_WALLS_PREFIX).toBe('onosendai:chunk-walls:')
   })
 
   it('Hide avatar in WALK starts off and drives the layer store, remembered on this device', () => {

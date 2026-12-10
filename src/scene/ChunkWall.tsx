@@ -14,7 +14,7 @@
  * still. It never collides: WALK's walls never read it. While STAY IN THIS
  * CHUNK is on it shows solid, a lock (lucide's) in every other gibson.
  *
- * Settings > Interface > Chunk walls up close (store/hudSwitches.ts; owner,
+ * Settings > Protocol visualization > Chunk walls up close (store/hudSwitches.ts; owner,
  * item #49, 2026-12-10) turns off the wall that fades in as you near the
  * edge. The lock wall still shows while STAY IN THIS CHUNK is on, so a wall
  * that holds you is never invisible (STAY's hold is one of WALK's walls,
@@ -223,7 +223,7 @@ export function ChunkWall({ session = () => terrainSession }: ChunkWallProps): J
   const reduced = useReducedMotion()
   const calm = useRef(reduced)
   calm.current = reduced
-  // Settings > Interface > Chunk walls up close, read through its store: a frame looks at this boolean only.
+  // Settings > Protocol visualization > Chunk walls up close, read through its store: a frame looks at this boolean only.
   const wallsOn = useChunkWalls()
   const wallsShown = useRef(wallsOn)
   wallsShown.current = wallsOn

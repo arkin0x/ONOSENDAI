@@ -10,9 +10,10 @@
  * owner's order (arkinox, 2026-11-22: "let's group the settings in the
  * Settings panel with subheadings and HRs"; SETTINGS_GROUPS below):
  * Protocol visualization (chain trail, chain settling, terrain dots, hX
- * boxes, region keys, spatial audio), Movement (gravity, hard mode
- * gravity, fluid walk, optimize chain), Interface (look sphere, ask before a wasted smash, no HUD, XOR BITS, chunk outlines,
- * chunk walls up close), Effects (headlamp, glow, hide avatar,
+ * boxes, hX boundaries, chunk outlines, chunk walls up close, region keys,
+ * spatial audio), Movement (gravity, hard mode gravity, fluid walk, optimize
+ * chain), Interface (look sphere, ask before a wasted smash, no HUD, XOR
+ * BITS), Effects (headlamp, glow, hide avatar,
  * sound effects) and Sync (sync hidden list). Interface also holds the
  * screen's two ways, SHOW EVERYTHING and NEWCOMER VIEW
  * (hud/NewcomerSetting.tsx), and last the portrait field of view slider
@@ -124,16 +125,21 @@ export const XOR_BITS_HINT = 'Shows what the move you are lining up costs, in bi
 export const HX_WALLS_ROW = 'view-hx-walls'
 export const HX_WALLS_HINT = 'In first person, walls on the faces of h13 and larger boxes.'
 
-/** The chunk rows (owner, item #49, 2026-12-10: "we need a setting to turn off the chunk outlines and another setting for chunk walls when you get near them"; store/hudSwitches.ts). No gray line: the titles say it. */
+/**
+ * The chunk rows (owner, item #49, 2026-12-10: "we need a setting to turn off the chunk outlines and another setting for
+ * chunk walls when you get near them"; store/hudSwitches.ts). No gray line: the titles say it. In Protocol visualization
+ * since item #49b (owner, 2026-12-10: "the chunk visualization settings should be in the visualization category, not the
+ * interface category"); the records are the same, so nobody's choice resets.
+ */
 export const CHUNK_OUTLINES_ROW = 'view-chunk-outlines'
 export const CHUNK_OUTLINES_TITLE = 'Chunk outlines'
 export const CHUNK_WALLS_ROW = 'view-chunk-walls'
 export const CHUNK_WALLS_TITLE = 'Chunk walls up close'
 
 export const SETTINGS_GROUPS: ReadonlyArray<{ id: string; title: string; rows: readonly string[] }> = [
-  { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', HX_WALLS_ROW, 'view-region-keys', 'view-spatial-audio'] },
+  { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', HX_WALLS_ROW, CHUNK_OUTLINES_ROW, CHUNK_WALLS_ROW, 'view-region-keys', 'view-spatial-audio'] },
   { id: 'movement', title: 'Movement', rows: ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', WALK_LIMITS_ROW] },
-  { id: 'interface', title: 'Interface', rows: ['view-walk-look', 'view-smash-ask', 'view-no-hud', 'view-xor-bits', CHUNK_OUTLINES_ROW, CHUNK_WALLS_ROW] },
+  { id: 'interface', title: 'Interface', rows: ['view-walk-look', 'view-smash-ask', 'view-no-hud', 'view-xor-bits'] },
   { id: 'effects', title: 'Effects', rows: ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx'] },
   { id: 'sync', title: 'Sync', rows: ['view-hides-sync', 'view-mining-sync', 'view-inventory-sync', 'view-starred-sync'] },
 ]
@@ -374,9 +380,10 @@ export function ViewPanel(): JSX.Element {
       on: xorBitsOn,
       set: (v) => xorBits.set(v),
     },
-    // TERRAIN's faint boxes round the chunks in reach (scene/TerrainLayer.tsx ChunkOutlines), and the glow wall at the
-    // edge of the chunk you stand in (scene/ChunkWall.tsx). Both on by default, kept per identity in IndexedDB; drawing
-    // only: reach and STAY IN THIS CHUNK work the same either way, and STAY's locked wall shows either way.
+    // Every chunk outline (scene/ChunkOutlines.tsx: the boxes in reach, SURVEY's box, the blue plots, the gold saved
+    // chunks), and the glow wall at the edge of the chunk you stand in (scene/ChunkWall.tsx). Both on by default, kept per
+    // identity in IndexedDB; drawing only: reach, SURVEY, DEVELOP and STAY IN THIS CHUNK work the same either way, and
+    // STAY's locked wall shows either way.
     {
       id: CHUNK_OUTLINES_ROW,
       title: CHUNK_OUTLINES_TITLE,
@@ -474,6 +481,15 @@ export function ViewPanel(): JSX.Element {
         and up); a move that crosses a higher one costs more work. hX
         boundaries shows walls in first person on the faces of h13 and larger
         boxes near you, in the color of that box and labelled with its height.
+        Chunk outlines draws the edges of chunks: the faint boxes around the
+        chunks you can reach, the brighter box on the chunk SURVEY would fill,
+        the blue outline of each developed plot and the gold outline of each
+        chunk you saved. Chunk walls up close draws the glowing wall at the
+        edge of the chunk you stand in as you get near it. Turned off, they
+        are only hidden: what you can reach, SURVEY and DEVELOP work the same,
+        a chunk still lights up while you hold SURVEY or DEVELOP on it, and
+        while STAY IN THIS CHUNK is on its locked wall still shows. Both are
+        kept for each identity you sign in as.
         Region keys
         draws a green cage around each region you hold the key for. Spatial
         Audio shows each hidden sound you have found or placed, its box and
@@ -511,12 +527,6 @@ export function ViewPanel(): JSX.Element {
         how tall the view is under it. Held sideways, on a computer and on Cyberspace TV the view keeps
         its usual angle. RESET goes back to the usual view. It is kept for
         each identity you sign in as.
-        Chunk outlines draws the faint boxes around the chunks you can reach in
-        TERRAIN. Chunk walls up close draws the glowing wall at the edge of
-        the chunk you stand in as you get near it. Turned off, they are only
-        hidden: what you can reach is the same, and while STAY IN THIS CHUNK
-        is on its locked wall still shows. Both are kept for each identity
-        you sign in as.
         In Effects, Headlamp lights shards from your view, as a flashlight would:
         a face turned away from you, or far off, is darker, so shapes of one
         color show their depth; off, every face is exactly its own color.

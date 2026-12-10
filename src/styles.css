@@ -3144,7 +3144,7 @@ select.avatars__input option:checked {
 
 .workshop__btn:disabled,
 .workshop__tool:disabled,
-.workshop__mode:disabled {
+.ws__anim .workshop__mode:disabled {
   opacity: 0.3;
   cursor: default;
 }

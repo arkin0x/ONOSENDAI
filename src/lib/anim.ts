@@ -40,8 +40,11 @@
  * -Z (cyberspace +Z, the bench's blue Z arrow), along each leg; "path" tilts
  * with the leg, "upright" turns about the object's own +Y only and keeps its
  * heading on a leg straight up or down. Each corner is eased over the half
- * second around its waypoint (PATH_TURN_SECONDS), as a pure function of the
- * phase, so every reader whose clock agrees turns it alike. The entry is not
+ * second around its waypoint (PATH_TURN_SECONDS; min(¼ s, half the leg
+ * before, half the leg after) each side), as a pure function of the phase,
+ * so every reader whose clock agrees turns it alike. A corner between two
+ * exactly opposite legs (the default two-point path's) is a tie for the
+ * shorter way, decided on whole ticks: it turns left, about the object's top. The entry is not
  * a motion: it is read onto the path before it (Motion.face) and costs one of
  * the four entries. A reader that does not know it ignores it as an unknown
  * word (§1.14 rule 3) and still plays the path, unturned, as today; a flag
@@ -262,11 +265,12 @@ export const MOTIONS: Readonly<Record<string, MotionDef>> = {
 /**
  * A facing path's turns, worked out once per motion object: each leg's
  * heading as a quaternion [x, y, z, w] (after a rest or, upright, a climb
- * takes the heading before it in the direction of travel), and each corner's
- * half width in the path's weight units. `none` when no leg goes anywhere it
- * can face.
+ * takes the heading before it in the direction of travel), each corner's
+ * half width in the path's weight units, and whether each corner is a half
+ * turn (its two legs exactly opposite), which turns left as it travels. `none` when no leg
+ * goes anywhere it can face.
  */
-interface Facing { q: Float64Array; half: Float64Array; none: boolean }
+interface Facing { q: Float64Array; half: Float64Array; flip: Uint8Array; back: boolean; none: boolean }
 const facings = new WeakMap<Motion, Facing>()
 
 /** Below this share of a leg's length across up, an upright leg counts as straight up or down (as an avatar's thousandths). */
@@ -321,33 +325,76 @@ function facingOf(m: Motion): Facing {
   const face = m.face ?? 'path'
   const back = m.c < 0
   const q = new Float64Array(n * 4)
+  // Each leg's direction of travel in whole ticks, kept exact for the half-turn test below.
+  const dir = new Array<number>(n * 3)
   const has = new Array<boolean>(n)
   for (let i = 0; i < n; i++) {
     const from = ((i + n - 1) % n) * 4, to = i * 4
     // Run backward, the object travels each leg from its end to its start.
     const s = back ? -1 : 1
-    has[i] = legHeading(s * (m.pts[to] - m.pts[from]), s * (m.pts[to + 1] - m.pts[from + 1]), s * (m.pts[to + 2] - m.pts[from + 2]), face, q, i * 4)
+    for (let k = 0; k < 3; k++) dir[i * 3 + k] = s * (m.pts[to + k] - m.pts[from + k])
+    has[i] = legHeading(dir[i * 3], dir[i * 3 + 1], dir[i * 3 + 2], face, q, i * 4)
   }
   const none = !has.some(Boolean)
   if (!none) {
-    // A leg with no heading keeps the one before it in the direction of travel, round the loop.
+    // A leg with no heading keeps the one before it in the direction of travel, round the loop (its direction too).
+    const src = has.map((h, i) => (h ? i : -1))
     for (let i = 0; i < n; i++) {
       if (has[i]) continue
       for (let k = 1; k < n; k++) {
         const j = back ? (i + k) % n : (i - k + n) % n
-        if (has[j]) { for (let e = 0; e < 4; e++) q[i * 4 + e] = q[j * 4 + e]; break }
+        if (has[j]) { for (let e = 0; e < 4; e++) q[i * 4 + e] = q[j * 4 + e]; src[i] = j; break }
       }
     }
+    for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) dir[i * 3 + k] = dir[src[i] * 3 + k]
   }
-  // Corner i is where leg i starts: half the turn before it, half after, never more than half of either leg.
+  // A half turn: the legs either side of corner i exactly opposite (upright: their parts across +Y),
+  // decided on whole ticks (every product stays under 2^53), so no rounding picks the way round.
+  const flip = new Uint8Array(n)
+  for (let i = 0; i < n && !none; i++) {
+    const a = ((i + n - 1) % n) * 3, b = i * 3
+    const ax = dir[a], ay = face === 'upright' ? 0 : dir[a + 1], az = dir[a + 2]
+    const bx = dir[b], by = face === 'upright' ? 0 : dir[b + 1], bz = dir[b + 2]
+    const parallel = ay * bz - az * by === 0 && az * bx - ax * bz === 0 && ax * by - ay * bx === 0
+    flip[i] = parallel && ax * bx + ay * by + az * bz < 0 ? 1 : 0
+  }
+  // Corner i is where leg i starts. It turns over min(a quarter second, half the leg before, half
+  // the leg after) on each side, the same on both sides.
   let total = 0
   for (let i = 0; i < n; i++) total += m.pts[i * 4 + 3]
   const halfTurn = (PATH_TURN_SECONDS / 2) / (m.b / Math.abs(m.c)) * total
   const half = new Float64Array(n)
   for (let i = 0; i < n; i++) half[i] = Math.min(halfTurn, m.pts[((i + n - 1) % n) * 4 + 3] / 2, m.pts[i * 4 + 3] / 2)
-  const f = { q, half, none }
+  const f = { q, half, flip, back, none }
   facings.set(m, f)
   return f
+}
+
+/**
+ * A half turn to the left from quaternion a (at `ao`), by k of it, into out.r:
+ * about a's own top (its +Y as turned), a positive turn of π·k, so the front
+ * (-Z) swings toward the object's left (-X), counter-clockwise seen from
+ * above. At k = 1 it is the heading of the exactly opposite leg.
+ */
+function halfTurnInto(q: Float64Array, ao: number, k: number, out: MotionPose): void {
+  const ax = q[ao], ay = q[ao + 1], az = q[ao + 2], aw = q[ao + 3]
+  // a's top: +Y turned by a.
+  const ux = 2 * (ax * ay - az * aw), uy = 1 - 2 * (ax * ax + az * az), uz = 2 * (ay * az + ax * aw)
+  const s = Math.sin((Math.PI * k) / 2), c = Math.cos((Math.PI * k) / 2)
+  const rx = ux * s, ry = uy * s, rz = uz * s, rw = c
+  // r ⊗ a: the turn about the top after a.
+  writeQuat(rw * ax + rx * aw + ry * az - rz * ay, rw * ay - rx * az + ry * aw + rz * ax, rw * az + rx * ay - ry * ax + rz * aw, rw * aw - rx * ax - ry * ay - rz * az, out)
+}
+
+/** A unit quaternion (made unit) into out.r as a row-major 3x3, and the pose marked turned. */
+function writeQuat(x: number, y: number, z: number, w: number, out: MotionPose): void {
+  const nq = Math.hypot(x, y, z, w)
+  x /= nq; y /= nq; z /= nq; w /= nq
+  const r = out.r
+  r[0] = 1 - 2 * (y * y + z * z); r[1] = 2 * (x * y - z * w); r[2] = 2 * (x * z + y * w)
+  r[3] = 2 * (x * y + z * w); r[4] = 1 - 2 * (x * x + z * z); r[5] = 2 * (y * z - x * w)
+  r[6] = 2 * (x * z - y * w); r[7] = 2 * (y * z + x * w); r[8] = 1 - 2 * (x * x + y * y)
+  out.full = true
 }
 
 /** Spherical blend from quaternion a (at `ao`) to b (at `bo`) by k, the shorter way, into out.r as a row-major 3x3. */
@@ -361,14 +408,17 @@ function slerpInto(q: Float64Array, ao: number, bo: number, k: number, out: Moti
     const th = Math.acos(Math.min(1, d)), s = Math.sin(th)
     wa = Math.sin((1 - k) * th) / s; wb = Math.sin(k * th) / s
   }
-  let x = wa * ax + wb * bx, y = wa * ay + wb * by, z = wa * az + wb * bz, w = wa * aw + wb * bw
-  const nq = Math.hypot(x, y, z, w)
-  x /= nq; y /= nq; z /= nq; w /= nq
-  const r = out.r
-  r[0] = 1 - 2 * (y * y + z * z); r[1] = 2 * (x * y - z * w); r[2] = 2 * (x * z + y * w)
-  r[3] = 2 * (x * y + z * w); r[4] = 1 - 2 * (x * x + z * z); r[5] = 2 * (y * z - x * w)
-  r[6] = 2 * (x * z - y * w); r[7] = 2 * (y * z + x * w); r[8] = 1 - 2 * (x * x + y * y)
-  out.full = true
+  writeQuat(wa * ax + wb * bx, wa * ay + wb * by, wa * az + wb * bz, wa * aw + wb * bw, out)
+}
+
+/**
+ * Corner `c`'s turn, from the heading at `ao` to the one at `bo`, by k: any
+ * turn the shorter way, but a half turn to the left as the object travels,
+ * from the heading it arrives with (run backward, it arrives on the leg after).
+ */
+function cornerInto(f: Facing, c: number, ao: number, bo: number, k: number, out: MotionPose): void {
+  if (f.flip[c]) { if (f.back) halfTurnInto(f.q, bo, 1 - k, out); else halfTurnInto(f.q, ao, k, out) }
+  else slerpInto(f.q, ao, bo, k, out)
 }
 
 /** A facing path's turn on leg i, `at` weight units into it, into `out` (its translation already written). */
@@ -378,8 +428,8 @@ function faceAt(m: Motion, i: number, at: number, out: MotionPose): void {
   const n = m.pts.length / 4
   const w = m.pts[i * 4 + 3]
   const hs = f.half[i], he = f.half[(i + 1) % n]
-  if (at < hs) slerpInto(f.q, ((i + n - 1) % n) * 4, i * 4, smoothstep((at + hs) / (2 * hs)), out)
-  else if (w - at < he) slerpInto(f.q, i * 4, ((i + 1) % n) * 4, smoothstep((at - (w - he)) / (2 * he)), out)
+  if (at < hs) cornerInto(f, i, ((i + n - 1) % n) * 4, i * 4, smoothstep((at + hs) / (2 * hs)), out)
+  else if (w - at < he) cornerInto(f, (i + 1) % n, i * 4, ((i + 1) % n) * 4, smoothstep((at - (w - he)) / (2 * he)), out)
   else slerpInto(f.q, i * 4, i * 4, 0, out)
 }
 

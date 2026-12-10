@@ -174,6 +174,18 @@ describe('the MOTION panel', () => {
     await m.press('BOB')
     expect(m.buttons('PENDULUM')[0].props.disabled).toBe(true)
     expect(m.says('Up to 4 motions, and facing a path takes one')).toBe(true)
+    // ALIGN on a path stays pressable to turn it off; it never greys while on.
+    expect(m.buttons('ALIGN TO PATH')[0].props.disabled).toBe(false)
+    await m.unmount()
+  })
+
+  it('ALIGN TO PATH greys like the presets when the four entries are full, and wakes when one goes', async () => {
+    const m = await mount(<AnimEditor />)
+    for (const p of ['FOLLOW PATH', 'SPIN', 'BOB', 'PENDULUM']) await m.press(p)
+    expect(m.buttons('ALIGN TO PATH')[0].props.disabled).toBe(true)
+    expect(m.buttons('SPIN')[0].props.disabled).toBe(true)
+    await click(m, 'Remove PENDULUM')
+    expect(m.buttons('ALIGN TO PATH')[0].props.disabled).toBe(false)
     await m.unmount()
   })
 

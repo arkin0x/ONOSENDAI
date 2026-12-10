@@ -248,7 +248,11 @@ describe('the spec draft\'s vectors (cyberspace deck-0003-path-facing, sno-refer
   const back = ['path', -1, 20, 0, [1920, 0, 0, 1], [1920, 0, -1920, 1], [0, 0, -1920, 1], [0, 0, 0, 1]]
   const ramp = ['path', 1, 20, 0, [1920, 960, 0, 1], [0, 0, 0, 1]]
   const climb = ['path', 1, 20, 0, [1920, 0, 0, 1], [1920, 1920, 0, 1], [1920, 1920, 1920, 1], [0, 0, 0, 1]]
-  const rows: Array<[unknown[], number, [number, number, number], [number, number, number]]> = [
+  const short = ['path', 1, 4, 0, [1200, 0, 0, 8], [1200, 0, -1200, 1], [0, 0, 0, 1]]
+  const shuttle = ['path', 1, 60, 0, [600, 0, 0, 1], [0, 0, 0, 1]]
+  const backShuttle = ['path', -1, 60, 0, [600, 0, 0, 1], [0, 0, 0, 1]]
+  const tilted = ['path', 1, 60, 0, [600, 300, 0, 1], [0, 0, 0, 1]]
+    const rows: Array<[unknown[], number, [number, number, number], [number, number, number]]> = [
     [[car, ['face', 'path']], T0 + 2.5, [0, 0, -120], [1080, 0, 0]],
     [[car, ['face', 'path']], T0 + 7.5, [0, 0, -120], [1920, 0, -1080]],
     [[car, ['face', 'path']], T0 + 5, [0, 0, -120], [2004.852814, 0, -84.852814]],
@@ -258,6 +262,14 @@ describe('the spec draft\'s vectors (cyberspace deck-0003-path-facing, sno-refer
     [[ramp, ['face', 'path']], T0 + 5, [0, 0, -120], [1067.331263, 533.665631, 0]],
     [[climb, ['face', 'upright']], T0 + 7.5, [0, 0, -120], [2040, 960, 0]],
     [[climb, ['face', 'path']], T0 + 7.5, [0, 120, 0], [1920, 960, 120]],
+    // A short leg narrows its corner on both sides: 0.2 s each side here, not a quarter second.
+    [[short, ['face', 'upright']], T0 + 3.125, [0, 0, -120], [1283.998934, 0, -42.757730]],
+    // Half turns (the default two-point path) turn left as it travels.
+    [[shuttle, ['face', 'upright']], T0 + 30, [0, 0, -120], [600, 0, -120]],
+    [[shuttle, ['face', 'upright']], T0, [0, 0, -120], [0, 0, 120]],
+    [[shuttle, ['face', 'path']], T0 + 30, [0, 0, -120], [600, 0, -120]],
+    [[backShuttle, ['face', 'upright']], T0 + 30, [0, 0, -120], [600, 0, -120]],
+    [[tilted, ['face', 'path']], T0 + 30, [0, 0, -120], [600, 300, -120]],
   ]
   for (const [anim, t, p, want] of rows) {
     it(`${JSON.stringify(anim)} at T0 + ${t - T0}: ${JSON.stringify(p)} is drawn at ${JSON.stringify(want)}`, () => {
@@ -266,5 +278,39 @@ describe('the spec draft\'s vectors (cyberspace deck-0003-path-facing, sno-refer
       near(v, want, 5)
     })
   }
+})
+
+describe('a half turn is a tie for the shorter way, so it turns left as it travels', () => {
+  const SHUTTLE = ['path', 1, 60, 0, [600, 0, 0, 1], [0, 0, 0, 1]]
+  // A quarter second around u = 1/2 (60 s cycle): sample the window.
+  const window = (anim: unknown[], from: number, to: number): Vector3[] => {
+    const out: Vector3[] = []
+    for (let k = 0; k <= 20; k++) out.push(facing(anim, from + ((to - from) * k) / 20).front)
+    return out
+  }
+  for (const mode of ['path', 'upright'] as const) {
+    it(`"${mode}": through the corner the front swings by -Z (its left), never by +Z, and the top stays up`, () => {
+      const q = 0.25 / 60
+      const fronts = window([SHUTTLE, ['face', mode]], 0.5 - q, 0.5 + q)
+      near(fronts[0], [1, 0, 0], 9)
+      near(fronts[20], [-1, 0, 0], 9)
+      for (const f of fronts) expect(f.z).toBeLessThanOrEqual(1e-12)
+      for (let k = 0; k <= 20; k++) near(facing([SHUTTLE, ['face', mode]], 0.5 - q + (2 * q * k) / 20).top, [0, 1, 0], 9)
+    })
+  }
+  it('run backward it still turns left as it goes', () => {
+    // Backward, it arrives at u = 1/2 going +X (leg 1 run back) and leaves going -X: its left is -Z.
+    const back = ['path', -1, 60, 0, [600, 0, 0, 1], [0, 0, 0, 1]]
+    const q = 0.25 / 60
+    const fronts = window([back, ['face', 'upright']], 0.5 + q, 0.5 - q)
+    near(fronts[0], [1, 0, 0], 9)
+    near(fronts[20], [-1, 0, 0], 9)
+    for (const f of fronts) expect(f.z).toBeLessThanOrEqual(1e-12)
+  })
+  it('legs only nearly opposite are no tie: the shorter way, here by +Z, not the left', () => {
+    // +X, then back toward (1, 0, 1): a hair more than a half turn the left way, so it goes right.
+    const near180 = ['path', 1, 60, 0, [600, 0, 0, 1], [1, 0, 1, 1], [0, 0, 0, 1]]
+    expect(facing([near180, ['face', 'upright']], 1 / 3).front.z).toBeGreaterThan(0.99)
+  })
 })
 

@@ -173,7 +173,7 @@ export function AnimEditor(): JSX.Element {
       {!room && <div className="ws__explain">{fullNote(list)}</div>}
 
       {list.map((m, i) => (
-        <MotionCard key={keys.current[i]} m={m} i={i} count={list.length} unit={unit} bind={bind} apply={apply} now={now} />
+        <MotionCard key={keys.current[i]} m={m} i={i} count={list.length} unit={unit} room={room} bind={bind} apply={apply} now={now} />
       ))}
 
       {note && <div className="ws__explain ws__anim-note" role="status">{note}</div>}
@@ -187,7 +187,7 @@ type Bind = ReturnType<typeof useRepeatable>
 type Apply = (e: Edited, keyed?: (k: number[]) => number[]) => void
 const swap = (i: number, j: number) => (k: number[]): number[] => { if (j >= 0 && j < k.length) [k[i], k[j]] = [k[j], k[i]]; return k }
 
-function MotionCard({ m, i, count, unit, bind, apply, now }: { m: Motion; i: number; count: number; unit: number; bind: Bind; apply: Apply; now: () => Motion[] }): JSX.Element {
+function MotionCard({ m, i, count, unit, room, bind, apply, now }: { m: Motion; i: number; count: number; unit: number; room: boolean; bind: Bind; apply: Apply; now: () => Motion[] }): JSX.Element {
   const name = MOTION_NAMES[m.word] ?? m.word.toUpperCase()
   const speed = perMinute(m)
   const kind = amountKind(m)
@@ -253,7 +253,7 @@ function MotionCard({ m, i, count, unit, bind, apply, now }: { m: Motion; i: num
         <div className="workshop__row" role="group" aria-label="Facing">
           <span className="workshop__label">FACING</span>
           <div className="workshop__modes">
-            <button className={`workshop__mode ${m.face ? 'is-on' : ''}`} aria-pressed={!!m.face} title="Turn to face the way it travels" onClick={() => apply(toggleAlign(now(), i))}>ALIGN TO PATH</button>
+            <button className={`workshop__mode ${m.face ? 'is-on' : ''}`} aria-pressed={!!m.face} disabled={!m.face && !room} title="Turn to face the way it travels" onClick={() => apply(toggleAlign(now(), i))}>ALIGN TO PATH</button>
             <button className={`workshop__mode ${m.face === 'upright' ? 'is-on' : ''}`} aria-pressed={m.face === 'upright'} disabled={!m.face} title="Stay level, turning only left and right" onClick={() => apply(toggleUpright(now(), i))}>UPRIGHT</button>
           </div>
         </div>

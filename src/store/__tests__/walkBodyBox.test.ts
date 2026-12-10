@@ -63,6 +63,11 @@ let origin: { x: bigint; y: bigint; z: bigint }
  * z 25). At x 6 z 6 one block floats at head height, its top a step up.
  */
 function field(): WallItem[] {
+  return fieldWith(() => {})
+}
+
+/** The field, changed by `edit` before its walls are made. */
+function fieldWith(edit: (world: TerrainWorld) => void): WallItem[] {
   const base = chunkOf(0x1234560n, 0x2345670n, 0x3456780n, 0)
   origin = base
   const world = new TerrainWorld(base, AXES as never)
@@ -79,7 +84,18 @@ function field(): WallItem[] {
   world.setCs(6, S + 1, 6, STONE)
   world.setCs(8, S, 21, STONE)
   world.setCs(8, S + 3, 25, STONE)
+  edit(world)
   return terrainWallItems(world)
+}
+
+/** The field with the one-block gap's roof a single block thick at x 9 (its y 13 cells there taken away). */
+function thinRoof(): WallItem[] {
+  return fieldWith((world) => { for (let z = 10; z <= 11; z++) world.setCs(9, S + 2, z, 0) })
+}
+
+/** The field with a ceiling over z 20 at x 8, its underside 2.5 over the floor's top (y 13): two fits standing, not lifted a gibson. */
+function lowOverRiser(): WallItem[] {
+  return fieldWith((world) => world.setCs(8, S + 2, 20, STONE))
 }
 
 const cs = (x: number, y: number, z: number): Position => ({ x: origin.x + BigInt(x), y: origin.y + BigInt(y), z: origin.z + BigInt(z) })
@@ -118,13 +134,34 @@ describe('a block at head height holds the body', () => {
     expect(walk(cs(8, S, 3), 1, 4, items, true, ICO).to).toEqual(cs(8, S, 7))
   })
 
-  it('one block floating at head height, its top a riser of 2: climbed under gravity, the step-up as it was; flying, held', () => {
+  it('one block floating at head height, its top 2 over the feet: held, walking and flying, never stepped up onto (arkinox, 2026-12-10)', () => {
     const items = field()
     for (const body of [SHIP, TWO]) {
-      clearWalls()
-      expect(walkStep(cs(6, S, 5), 'z', 1, 1n, items, true, undefined, body).to).toEqual(cs(6, S + 2, 6))
-      expect(walkStep(cs(6, S, 5), 'z', 1, 1n, items, false, undefined, body).to).toEqual(cs(6, S, 5))
+      for (const gravity of [true, false]) {
+        clearWalls()
+        const s = walkStep(cs(6, S, 5), 'z', 1, 1n, items, gravity, undefined, body)
+        expect(s.to).toEqual(cs(6, S, 5))
+        expect(s.by?.terrain).toBe(true)
+      }
     }
+  })
+
+  it('a roof a block thick over a gap a block tall: held at its mouth, never stepped up onto its top', () => {
+    // At x 9 the one-block gap's roof (y 12 and 13, z 10 to 11) is thinned to one block: only y 12 is left there.
+    const thin = thinRoof()
+    for (const body of [SHIP, TWO]) {
+      clearWalls()
+      expect(walk(cs(9, S, 7), 1, 4, thin, true, body).to).toEqual(cs(9, S, 9))
+    }
+  })
+
+  it('the lift is clear for the whole body: a ceiling over where you stand holds the step up a riser would give', () => {
+    // A riser of 1 at z 21 (x 8), and a ceiling a body's height over the floor at z 20 only: the head would pass through it lifting.
+    const items = lowOverRiser()
+    expect(walkStep(cs(8, S, 20), 'z', 1, 1n, items, true, undefined, TWO).to).toEqual(cs(8, S, 20))
+    // With the head clear (the icosahedron, a gibson tall, fits the 2 under it lifted by 1) it climbs as before.
+    clearWalls()
+    expect(walkStep(cs(8, S, 20), 'z', 1, 1n, items, true, undefined, ICO).to).toEqual(cs(8, S + 1, 21))
   })
 
   it('a press of several gibsons at a coarser zoom stops there too', () => {

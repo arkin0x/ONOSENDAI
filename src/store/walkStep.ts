@@ -19,9 +19,9 @@
  * | Case | What the press does |
  * |---|---|
  * | the way ahead is clear | the same step as before |
- * | a blocking face is in the way | the same step lifted by 1 gibson, else by 2: the lift must be clear (headroom), the step at the lifted height must be clear, and you must stand where it lands (on top of what was in the way); the smallest lift whose step is clear is taken |
+ * | a blocking face is in the way | the same step lifted by 1 gibson, else by 2: the lift must be clear (headroom, for the whole body), the step at the lifted height must be clear, and you must stand where it lands (on top of what was in the way) with the body's whole height clear over you; the smallest lift whose step is clear is taken |
  * | no lift up to 2 works | the step stops short, as before: a wall, a riser of 3 or more, a ceiling in the way, or a parapet or a rail with nothing to stand on beyond it |
- * | the way ahead is clear, but where it lands the body (the avatar's height, `body`) has less room than it needs between the ground and a face over it (a block at head height, a gap lower than the avatar, a log lying a little above the ground) | it is held as a blocking face is: lifted onto it, else stopped short, never walked in under it; a walker already short of room (flown, fallen or jumped in) is never held going somewhere with as much room, more, or a little less (TIGHTER), and walks on and out, but never into a gap a block lower |
+ * | the way ahead is clear, but where it lands the body (the avatar's height, `body`) has less room than it needs between the ground and a face over it (a block at head height, a gap lower than the avatar, a log lying a little above the ground) | it is held as a blocking face is: lifted onto it by 1 at most (a log; never onto a block hanging at head height), else stopped short, never walked in under it; a walker already short of room (flown, fallen or jumped in) is never held going somewhere with as much room, more, or a little less (TIGHTER), and walks on and out, but never into a gap a block lower |
  * | after the step a blocking floor is 1 or 2 gibsons further down than standing height | it settles onto it, so you are standing again |
  * | no blocking floor within that | you stay at your height, as before |
  *
@@ -248,6 +248,11 @@ function bodyAlong(from: Position, axis: AxisName, dir: 1 | -1, reach: bigint, i
   return null
 }
 
+/** A stop's shard as a lift's `lid`, or null when it names none. */
+function named(stop: WallStop | null): { by: WallItem; unseen?: boolean } | null {
+  return stop?.by ? stop as { by: WallItem; unseen?: boolean } : null
+}
+
 /** Whether `a` and `b` are the same gibson. */
 function samePlace(a: Position, b: Position): boolean {
   return a.x === b.x && a.y === b.y && a.z === b.z
@@ -267,15 +272,25 @@ function moved(at: Position, axis: AxisName, dir: 1 | -1, n: bigint): Position {
  * over you (a solid whose underside is in your own plane included), nothing
  * clear at either height, or nothing to stand on. A solid over you that
  * refused it is named (`lid`, with whether it can be seen when the walls'
- * stop said), so the WALL chip names it and not the riser. `room` gives the
- * room where you stand (lowOver); the room where it lands comes back with it.
+ * stop said), so the WALL chip names it and not the riser. The room where
+ * it lands comes back with it.
+ *
+ * The body (arkinox, 2026-12-10: a single block or a lintel a block thick at
+ * head height holds you; the step up lifts you only where the body fits):
+ * the body must have its whole height clear over where it lands (roomAt),
+ * short of room or not where it stands, and the lift must be clear for it
+ * over where you stand: the head rises to the body's height over the feet
+ * where they land, never through a ceiling on its way. `most` is the highest lift tried: STEP_UP_MAX
+ * for a riser in the feet's way, 1 when only the body was held (a log lying a
+ * little above the ground is climbed; a block hanging at head height, whose
+ * top is 2 over the feet, is not).
  */
-function lifted(at: Position, room: () => number, axis: AxisName, dir: 1 | -1, items: readonly WallItem[], down: AxisDirection, body: number): { on: Position | null; lid: { by: WallItem; unseen?: boolean } | null; room?: number } {
+function lifted(at: Position, axis: AxisName, dir: 1 | -1, items: readonly WallItem[], down: AxisDirection, body: number, most: bigint = STEP_UP_MAX): { on: Position | null; lid: { by: WallItem; unseen?: boolean } | null; room?: number } {
   // A solid whose underside is in your own plane: no lift at all goes into it.
   const lid = underSolid(at, items, down)
   if (lid) return { on: null, lid: { by: lid } }
   const rise = upOf(down)
-  for (let lift = 1n; lift <= STEP_UP_MAX; lift++) {
+  for (let lift = 1n; lift <= most; lift++) {
     const up = raised(at, down, lift)
     if (clampAxis(up[rise.axis]) !== up[rise.axis]) return { on: null, lid: null }
     // Headroom: a face over you holds this lift and every higher one.
@@ -283,9 +298,16 @@ function lifted(at: Position, room: () => number, axis: AxisName, dir: 1 | -1, i
     if (stepLimit(up, axis, dir, 1n, items, false, null, rise).reach !== 1n) continue
     const on = moved(up, axis, dir, 1n)
     if (!standing(on, items, true, down)) return { on: null, lid: null }
-    // With room for the body: never lifted in under something either, and the face over it is named.
-    const low = lowOver(room, on, items, down, body)
-    return low.stop?.by ? { on: null, lid: low.stop as { by: WallItem; unseen?: boolean } } : { on, lid: null, room: low.room }
+    // The body's whole height clear where it lands, and the face over it named when it is not.
+    const room = roomAt(on, items, down, body)
+    if (room !== Infinity) return { on: null, lid: named(overBody(on, items, down, body)) }
+    // And on the way up, over where you stand: the head rises to the body's height over the feet where they land, never through a ceiling.
+    if (body > 0) {
+      const top = Number(lift) - feetUnder(on, items, down) + body
+      const over = faceDistance(at, rise.axis, rise.dir, bodyWalls(items), bodySpan(top))
+      if (over !== null && over < top - ROOM_SLACK) return { on: null, lid: named(overBody(at, items, down, top)) }
+    }
+    return { on, lid: null, room }
   }
   return { on: null, lid: null }
 }
@@ -329,12 +351,14 @@ export function walkStep(from: Position, axis: AxisName, dir: 1 | -1, length: bi
     // Clear ahead, but too low for the body: held as by a face, so lifted onto it or stopped.
     let landed: { at: Position; standing: boolean } | null = null
     let nextRoom: number | null = null
+    // Held by the body alone (the feet's way clear): lifted by 1 at most (lifted).
+    let byBody = false
     if (ahead.reach === 1n) {
       landed = settled(moved(at, axis, dir, 1n), items, down)
       const low = lowOver(roomHere, landed.at, items, down, body)
-      if (low.stop) { ahead = { ...low.stop, reach: 0n }; landed = null } else nextRoom = low.room
+      if (low.stop) { ahead = { ...low.stop, reach: 0n }; landed = null; byBody = true } else nextRoom = low.room
     }
-    const lift = ahead.reach === 1n ? null : lifted(at, roomHere, axis, dir, items, down, body)
+    const lift = ahead.reach === 1n ? null : lifted(at, axis, dir, items, down, body, byBody ? 1n : STEP_UP_MAX)
     const next = lift ? lift.on : moved(at, axis, dir, 1n)
     // Held: the press stops on the last gibson it reached.
     // A lid overhead says nothing of its faces' owner (judged by the shard), a face over the landing what the walls said; else the stop ahead.

@@ -20,6 +20,7 @@ import {
   CUBES_MAX, CUBE_CAM_BLEND, CUBE_CAM_CLEAR, CUBE_CAM_LOOK_CLEAR, CUBE_CAM_LOOK_FULL, CUBE_FADE_OUT, CUBE_OPACITY, CUBE_REACH_MAX, CUBE_REACH_MIN, ExtentMemory, FULL_BOX, boxFor, boxFar, boxNear, contentBox, cubeReach, cubeShare, cubeShareSeen, cubeWanted, fieldBox, pickCubes, type KnownChunk,
 } from '../farCubes'
 import { CUBE_ORDER, makeFarCubeMaterial } from '../../scene/ChunkFarCubes'
+import { FIELD_DOTS_ORDER } from '../../scene/ShaderPointField'
 import { DOTS_ORDER, MARK_ORDER, OVERLAY_ORDER, TRANSLUCENT_ORDER } from '../../scene/shardFaces'
 import { DRAW_RING } from '../../store/useTerrain'
 import { READ_RING } from '../../store/terrainShare'
@@ -220,6 +221,11 @@ describe('the far boxes', () => {
     expect(m.depthWrite).toBe(false)
     expect(m.transparent).toBe(true)
     m.dispose()
+  })
+
+  it('draw before the terrain K field\'s dots, so dots at eye level never dim crossing the band of boxes', () => {
+    expect(FIELD_DOTS_ORDER).toBeGreaterThan(CUBE_ORDER)
+    expect(FIELD_DOTS_ORDER).toBeLessThan(TRANSLUCENT_ORDER)
   })
 
   it('remember the boxes of chunks let go, the longest unmet forgotten first', () => {

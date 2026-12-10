@@ -38,6 +38,8 @@
  *   0.5   TERRAIN's far chunk boxes (scene/ChunkFarCubes.tsx CUBE_ORDER),
  *         writing no depth: they darken the solid faces behind them and
  *         never hide or cover anything drawn after them
+ *   0.75  the terrain K field's dots (scene/ShaderPointField.tsx
+ *         FIELD_DOTS_ORDER): after the far boxes, so the boxes never dim them
  *   1     see-through faces and BUILD's ghosts (TRANSLUCENT_ORDER); on the bench, the inside
  *         of a see-through lit face
  *   1.5   on the bench, the front of a see-through lit face, over its inside

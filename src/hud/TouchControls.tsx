@@ -92,8 +92,8 @@
  * is instant: the camera cuts home (lib/cameraSnap.ts).
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Eye, Globe, Move, Octagon, RotateCcw, Route, Scan, ScanSearch, Star, Undo2 } from 'lucide-react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Eye, Fingerprint, Globe, Move, Octagon, RotateCcw, Route, Scan, ScanSearch, Star, Undo2 } from 'lucide-react'
 import { Key } from '../terrain/TerrainKey'
 import { toggleSavedChunks, useSavedChunksUi } from '../terrain/savedChunksUi'
 import { useHereSaved } from '../terrain/savedHere'
@@ -102,7 +102,7 @@ import { DockBag, useViewBag } from '../terrain/TerrainDock'
 import { shutNudge, toggleNudge, useNudge } from '../store/nudge'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
 import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle } from '../store/viewToggle'
-import { releaseHopHold, startHopHold, useHopHold } from '../store/hopHold'
+import { HOP_HOLD_EASE, HOP_HOLD_MS, releaseHopHold, startHopHold, useHopHold } from '../store/hopHold'
 import { toggleRoutePlan, useRoutePlan } from '../store/routePlan'
 import { busyLabel, hopLinedUp, samePosition, useCyberspace, walkBusyLabel } from '../store/useCyberspace'
 import type { MoveName } from '../lib/moves'
@@ -301,6 +301,9 @@ export function padHold(b: PadKey): {
 /** The pad and the block under it unmount as they fold: their unfolded boxes are kept under these names (hooks/useCover). */
 const PAD_FOLDS: GuardFolds = { kind: 'keep', slot: 'pad' }
 const OPS_FOLDS: GuardFolds = { kind: 'keep', slot: 'ops' }
+
+/** HOP HERE's foot bar fills over the hold, in the hold panel's own time and ease (store/hopHold.ts). */
+const HOLD_FILL = { '--hold-ms': `${HOP_HOLD_MS}ms`, '--hold-ease': HOP_HOLD_EASE } as CSSProperties
 
 /**
  * Whether a click on NUDGE is the end of the press that already toggled it
@@ -590,12 +593,14 @@ export function TouchControls(): JSX.Element {
   // RECALL over the cards with the cursor on you has nothing to bring back: hidden in its place too (owner, 2026-12-07).
   const cursorOnYou = useCyberspace((s) => samePosition(s.cursor, s.position))
   const recallAway = cardsUp && cursorOnYou && resting && !computing && !stopping && !viewAway && !(regionActive && regionGrown)
-  // A VIEW opened from MAIN: with the cursor (or the view) off your avatar and nothing under way, RECALL stands in VIEW's
-  // slot, and VIEW is back once the cursor is home (owner, 2026-12-07, item 20). STOP and RESET keep MAIN's STOP column:
-  // a press meant to leave VIEW never stops a proof.
+  // A VIEW opened from MAIN: with the cursor (or the view) off your avatar, RECALL stands in VIEW's slot, and VIEW is
+  // back once the cursor is home (owner, 2026-12-07, item 20). While a hop is proved, a route runs or HOSAKA works, the
+  // same button there is STOP (RESET over a grown region), so the slot a thumb goes to for RECALL never turns into VIEW
+  // mid-hop (review of #1212). MAIN's STOP column holds STOP or RESET only with the cursor home, where VIEW's slot is
+  // VIEW's.
   const cursorHome = !armed && !viewAway && !flown
-  const recallInViewSlot = viewFromMain && !walking && resting && !computing && !stopping && !(regionActive && regionGrown) && !cursorHome
-  const stopInView = computing || stopping || !resting || (regionActive && regionGrown)
+  const recallInViewSlot = viewFromMain && !walking && !cursorHome
+  const stopInView = !recallInViewSlot && (computing || stopping || !resting || (regionActive && regionGrown))
   const viewOnButton = (
     <button
       key="mode-view"
@@ -618,10 +623,11 @@ export function TouchControls(): JSX.Element {
   // full bar hops to the view's cursor and VIEW stays, before, during and after (store/useCyberspace.ts hopHome), or for
   // a route with a HOSAKA step opens today's HOSAKA card; let go early and nothing happens. Never disabled: a press where
   // no hop can go shows why in the panel. The proof's progress while it runs (RECALL beside it is STOP then).
-  // With a finger HOLD sits under the word. With a mouse or a trackpad its key is the corner mark every button on the
-  // row prints (↵, as RECALL's X and VIEW's V), not a HOLD ENTER line: an instruction inside the button (owner,
-  // 2026-12-09). One signal picks between them (the last input, hooks/useFingerInput.ts), never a media query, so an
-  // iPad with a trackpad shows the ↵ and exactly one of the two always shows.
+  // Its corner mark: with a mouse or a trackpad its key (↵, as RECALL's X and VIEW's V), with a finger a press glyph in
+  // the same spot and box (owner, 2026-12-10: no HOLD word under it; no instruction word anywhere). One signal picks
+  // between them (the last input, hooks/useFingerInput.ts), never a media query, so an iPad with a trackpad shows the ↵
+  // and exactly one of the two always shows. Held, a bar along its foot fills over the hold (HOP_HOLD_MS, the panel's
+  // own ease), as MAIN's SURVEY and SMASH fill theirs.
   const hopInView = viewing && !building && !scanning && !spectating
   // Lined up: the cursor off your avatar, or on it in the other plane (a plane switch: the view turned with P hops to
   // the plane it shows, store/useCyberspace.ts hopPlane).
@@ -639,6 +645,7 @@ export function TouchControls(): JSX.Element {
       className={`viewhop touchops__hop is-hop${hopReady ? ' is-armed' : ' is-dim'}${tooFar ? ' is-too-far' : offload ? ' is-offload' : computing ? ' is-busy' : ''}${holding ? ' is-holding' : ''}${hopShown ? '' : ' touchops__away'}${veil('pad.modes')} chamfered`}
       aria-hidden={hopShown ? undefined : true}
       tabIndex={hopShown ? undefined : -1}
+      style={HOLD_FILL}
       aria-label={computing ? 'A move is being proved' : 'Hop here: press and hold'}
       aria-keyshortcuts="Enter"
       title={computing ? 'A move is being proved: RECALL stops it (X)'
@@ -655,7 +662,7 @@ export function TouchControls(): JSX.Element {
       onPointerUp={() => releaseHopHold()}
       onPointerCancel={() => releaseHopHold()}
       onLostPointerCapture={() => releaseHopHold()}
-    >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span>{finger ? <span className="touchops__hop-sub" aria-hidden>HOLD</span> : <Key>↵</Key>}</>}</button>
+    >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span>{finger ? <span className="viewhop__mark" aria-hidden><Fingerprint size={9} strokeWidth={2.25} /></span> : <Key>↵</Key>}<span className="viewhop__bar" aria-hidden /></>}</button>
   ) : null
 
   // ROUTE, left of HOP (owner, 2026-12-07, items 11 and 18; store/routePlan.ts): a toggle. On, the route plan stands
@@ -664,20 +671,27 @@ export function TouchControls(): JSX.Element {
   // NUDGE's and SCAN's. Not in the newcomer view, which has no route plan (newcomer/reveal.ts 'route').
   const routeOn = useRoutePlan((r) => r.on)
   const routeShown = hopArmed && !computing
+  // Lit only while its plan is on screen: HOP HERE's hold and a HOSAKA job put the plan aside, and ROUTE goes dim with it
+  // (review of #1212; hud/RouteOverlay.tsx).
+  const holdUp = useHopHold((h) => h.phase !== null)
+  const cloudBusy = useCyberspace((s) => s.cloud.status !== 'idle')
+  const routeLit = routeOn && !holdUp && !cloudBusy
   const routeButton = hopInView ? (
     <button
       key="route"
       type="button"
-      className={`routebtn chamfered${routeOn ? ' is-on' : ''}${routeShown ? '' : ' touchops__away'}${veil('route')}`}
+      className={`routebtn chamfered${routeLit ? ' is-on' : ''}${routeShown ? '' : ' touchops__away'}${veil('route')}`}
       aria-pressed={routeOn}
+      aria-keyshortcuts="G"
       aria-hidden={routeShown ? undefined : true}
       tabIndex={routeShown ? undefined : -1}
-      title={routeOn ? 'Hide the route plan' : 'Show the route plan: every hop and sidestep to the cursor'}
+      title={routeOn ? 'Hide the route plan (G)' : 'Show the route plan: every hop and sidestep to the cursor (G)'}
       aria-label={routeOn ? 'Route plan is on. Press to hide it' : 'Show the route plan'}
       {...noCallout}
       onClick={(e) => { e.currentTarget.blur(); toggleRoutePlan() }}
     >
       <Route size={16} strokeWidth={2} aria-hidden />
+      <Key desktop>G</Key>
     </button>
   ) : null
 
@@ -869,8 +883,9 @@ export function TouchControls(): JSX.Element {
           className={`nudgebtn chamfered${nudgeOpen ? ' is-on' : ''}${veil('pad.arrows')}`}
           aria-pressed={nudgeOpen}
           aria-expanded={nudgeOpen}
-          title={nudgeOpen ? 'Shut the cursor arrows' : 'Nudge the cursor: the six arrows and the step'}
+          title={nudgeOpen ? 'Shut the cursor arrows (Z)' : 'Nudge the cursor: the six arrows and the step (Z)'}
           aria-label={nudgeOpen ? 'Shut the cursor arrows' : 'Nudge the cursor'}
+          aria-keyshortcuts="Z"
           {...noCallout}
           onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); nudgePressId.current = e.pointerId; toggleNudge() }}
           // A click of its own (a keyboard, TalkBack, Switch Access) toggles too; the click a press ends in, however long
@@ -879,8 +894,9 @@ export function TouchControls(): JSX.Element {
         >
           <Move size={16} strokeWidth={2} aria-hidden />
           <span className="nudgebtn__word">NUDGE</span>
-          {/* With a mouse the keys do what NUDGE's arrows do: printed on it, so they are found (no key line). */}
-          <Key desktop>WASD</Key>
+          {/* Its key, Z, boxed as every key on the row (owner, 2026-12-10). W A S D fly the camera with it shut (W and S
+              printed on the fly buttons); open, the six arrows print the keys that always step them. */}
+          <Key desktop>Z</Key>
         </button>
       )}
 

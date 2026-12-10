@@ -52,18 +52,18 @@ export function useViewTouch(): boolean {
  * opening the pad's arrows and step, SCAN across from it. Only the tap that puts the cursor stays a finger's
  * (viewTouchNow); a mouse keeps its keys and its fly buttons.
  */
-/** useViewDock's answer from the stores as they stand (the page's tap, App.tsx). */
-export function viewDockNow(): boolean {
-  const s = useCyberspace.getState()
-  const b = useBuilder.getState()
-  return s.viewing() && !s.walking && !(b.active && !b.quiet)
-}
-
 export function useViewDock(): boolean {
   const viewing = useCyberspace((s) => s.viewing() && !s.walking)
   // Placing in VIEW (PLACE, DEPLOY, PLACE IT, MOVE, EDIT, AGAIN: the quiet session) keeps VIEW's row (review of #1109).
   const building = useBuilder((s) => s.active && !s.quiet)
   return viewing && !building
+}
+
+/** useViewDock's answer from the stores as they stand (the page's tap, App.tsx; Z and G, hooks/useKeyboard.ts). */
+export function viewDockNow(): boolean {
+  const s = useCyberspace.getState()
+  const b = useBuilder.getState()
+  return s.viewing() && !s.walking && !(b.active && !b.quiet)
 }
 
 /**

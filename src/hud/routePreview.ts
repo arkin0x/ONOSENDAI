@@ -9,7 +9,7 @@
  * summarised with a "+" and its list shows the first and last few.
  */
 
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { estimateHopCost } from 'cyberspace-core'
 import { useCalibration } from '../lib/calibration'
 import { offloadFrom } from '../lib/crossover'
@@ -20,6 +20,14 @@ import { useRoutePlan } from '../store/routePlan'
 
 /** The preview lists this many steps at most; beyond it, the first and last few with a gap. */
 export const PREVIEW_STEPS_MAX = 2_000
+/**
+ * In VIEW (ROUTE on) the walk is planned this far at most, and only once the cursor has been still for
+ * VIEW_SETTLE_MS: a far cursor (2^36 away) cost 14 to 60 ms per walk at 2,000 steps, and a held arrow key repeats
+ * every 33 ms, so the pad crawled (review of #1212). At 300 steps a walk is 3 to 13 ms, and a held key plans nothing
+ * until it lets go.
+ */
+export const VIEW_STEPS_MAX = 300
+export const VIEW_SETTLE_MS = 120
 const PREVIEW_HEAD = 6
 const PREVIEW_TAIL = 3
 
@@ -55,7 +63,10 @@ export function useRoutePreview(): RoutePreview | null {
   const routeOn = useRoutePlan((r) => r.on)
   const home = atHead || (viewing && routeOn)
   const position = useCyberspace((s) => s.position)
-  const cursor = useCyberspace((s) => s.cursor)
+  const liveCursor = useCyberspace((s) => s.cursor)
+  // In VIEW, the cursor once it is still (VIEW_SETTLE_MS); at your head, as it is.
+  const cursor = useSettled(liveCursor, atHead ? 0 : VIEW_SETTLE_MS)
+  const cap = atHead ? PREVIEW_STEPS_MAX : VIEW_STEPS_MAX
   // The plane the hop lands in: in a VIEW of the other plane that one, as HOP HERE prices it (useCyberspace hopPlane).
   const plane = useCyberspace(hopPlane)
   const limits = useCyberspace((s) => s.cloud.limits)
@@ -78,10 +89,21 @@ export function useRoutePreview(): RoutePreview | null {
     // depend on a setting, and the button (useOffer) reads it the same way.
     const ceilings: Ceilings = { hop: ceiling, sidestep: sidestepCeil, cloudHop, cloudSidestep, offloadFrom: from }
     let steps: PlanStep[] | null = null
-    try { steps = buildMovePlan(position, cursor, ceilings, PREVIEW_STEPS_MAX) } catch { steps = null }
-    const route = steps ? summaryOf(steps) : planSummary(position, cursor, ceilings, PREVIEW_STEPS_MAX)
+    try { steps = buildMovePlan(position, cursor, ceilings, cap) } catch { steps = null }
+    const route = steps ? summaryOf(steps) : planSummary(position, cursor, ceilings, cap)
     return { hop, route, steps, needsCloud: route.cloudSteps > 0 }
-  }, [home, position, cursor, plane, ceiling, sidestepCeil, cloudHop, cloudSidestep, from])
+  }, [home, position, cursor, plane, ceiling, sidestepCeil, cloudHop, cloudSidestep, from, cap])
+}
+
+/** `value`, once it has stayed the same for `ms` (no wait for 0): what a held key passes through is never planned. */
+export function useSettled<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    if (ms <= 0) return
+    const t = setTimeout(() => setSettled(value), ms)
+    return () => clearTimeout(t)
+  }, [value, ms])
+  return ms <= 0 ? value : settled
 }
 
 export interface PreviewRow { index: number; kind: string; height: string; state: string; label: string }

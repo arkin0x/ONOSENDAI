@@ -20514,9 +20514,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .hophold__axis { display: flex; gap: 6px; white-space: nowrap; overflow: hidden; }
 .hophold__axis-key { color: rgba(255, 255, 255, 0.6); min-width: 5.5em; }
 .hophold__enter { margin: 6px 0 0; font-size: 8px; letter-spacing: 0.14em; color: rgba(255, 255, 255, 0.6); }
-/* The HOP HERE button: its word and HOLD under it, in the slot MAIN's HOP stood in; dim where no hop can go. */
+/* The HOP HERE button: its word, its corner mark (↵, or a press glyph with a finger) and the hold's bar along its foot;
+   dim where no hop can go. */
 .touchops__hop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
-.touchops__hop-sub { font-size: 8px; letter-spacing: 0.18em; opacity: 0.7; }
 .touchops__hop.is-dim { opacity: 0.55; }
 .touchops__hop.is-holding { --border-c: var(--accent, #00e5ff); background: rgba(0, 229, 255, 0.14); }
 .touchops__hop.is-holding.is-offload { --border-c: var(--cloud, #ffd27d); background: rgba(255, 210, 125, 0.14); }
@@ -21012,8 +21012,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .app:has(.goalgroup > .starchip) .viewstar { visibility: hidden; pointer-events: none; }
 
 /* Keys printed as MAIN prints them (terrain/TerrainKey.tsx: a small box): VIEW's lit button the eye, the word and V as
-   MAIN's VIEW; RECALL's X, NUDGE's WASD and SCAN's N in the corner, as MAIN's row does. A touch screen shows none. */
-:is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewhop, .viewstar, .scanorbs) .terrain-key {
+   MAIN's VIEW; RECALL's X, NUDGE's Z, SCAN's N and ROUTE's G in the corner, as MAIN's row does. A touch screen shows none. */
+:is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewhop, .routebtn, .viewstar, .scanorbs) .terrain-key {
   display: inline-block;
   padding: 0 3px;
   border: 1px solid rgba(255, 255, 255, 0.45);
@@ -21025,12 +21025,12 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   color: #fff;
   opacity: 0.85;
 }
-:is(.touchops--viewdock > .touchops__cancel, .viewhop, .nudgebtn, .scanvisor, .viewstar, .scanorbs) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
+:is(.touchops--viewdock > .touchops__cancel, .viewhop, .routebtn, .nudgebtn, .scanvisor, .viewstar, .scanorbs) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
 /* HOP HERE's ↵ takes the button's own colour, so it reads on the lit fill as on the dark one. */
 .viewhop .terrain-key { color: currentColor; border-color: currentColor; opacity: 0.7; }
 .app .touchops.touchops--viewdock > .touchops__commit.is-view { display: flex; align-items: center; justify-content: center; gap: 7px; }
 @media (hover: none), (pointer: coarse) {
-  :is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewstar, .terraindock--view, .scanorbs) .terrain-key--desktop { display: none; }
+  :is(.touchops--viewdock, .nudgebtn, .scanvisor, .routebtn, .viewstar, .terraindock--view, .scanorbs) .terrain-key--desktop { display: none; }
 }
 /* On the row the star and CHAT are their columns' width, as every slot there is (at 360 wide a 44px least width ran
    the star onto CHAT and HOP HERE). MAIN's row too: CHAT kept the chip's 44px there, 2px over its 42px column on a
@@ -21123,6 +21123,43 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .viewhop:active { --fill: rgba(var(--onward-rgb), 0.3); }
 .viewhop.is-armed { --border-c: var(--accent, #00e5ff); }
 .viewhop.is-armed.is-offload { --border-c: #2f81f7; }
+/* HOP HERE with a finger: a press glyph in the corner, where a mouse sees ↵, in the same box (no word: owner,
+   2026-12-10). */
+.viewhop__mark {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  display: inline-flex;
+  padding: 1px 2px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  line-height: 0;
+  opacity: 0.7;
+}
+/* The hold, on the button: a bar along its foot fills over HOP_HOLD_MS in the panel's ease, as MAIN's SURVEY and SMASH
+   fill theirs (.terrain-act__bar); unseen until held, so nothing moves. */
+.viewhop__bar {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 5px;
+  height: 3px;
+  background: rgba(var(--onward-rgb), 0.18);
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.viewhop__bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: currentColor;
+}
+.viewhop.is-holding .viewhop__bar { opacity: 1; }
+.viewhop.is-holding .viewhop__bar::after { animation: terrain-hold var(--hold-ms, 2000ms) var(--hold-ease, linear) forwards; }
+@media (prefers-reduced-motion: reduce) { .viewhop.is-holding .viewhop__bar::after { animation-timing-function: steps(4, end); } }
 /* HOP HERE's hold panel a gap over the bar, wherever the bar stands (it sat on a desktop's bar's top edge). */
 .app:has(.terraindock--view) .hophold { bottom: calc(var(--nudge-bottom) + 44px + 8px); }
 /* RECALL in VIEW's slot: VIEW's size and face (the icon, the word, the key beside it), VIEW's amber, unlit. */
@@ -21153,6 +21190,35 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   --border-c: rgba(0, 229, 255, 0.38);
   --fill: rgba(6, 14, 22, 0.82);
 }
+/* GOAL's ride, ROUTE's now: one line, the stop nearest the cursor; a press makes it the HYPERSPACE destination. The only
+   part of the plan that takes a press, so the only part that takes the pointer. */
+.routeov__ride {
+  --chamfer: 6px;
+  --border-c: rgba(47, 129, 247, 0.65);
+  --fill: rgba(47, 129, 247, 0.12);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  font: inherit;
+  font-size: 0.62rem;
+  letter-spacing: 0.06em;
+  color: #fff;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+  white-space: nowrap;
+}
+.routeov__ride-kind { color: #6fa8ff; font-weight: 700; }
+.routeov__ride-state { margin-left: auto; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, 0.75); }
+.routeov__ride.is-set { --border-c: #6fa8ff; --fill: rgba(47, 129, 247, 0.24); }
+.routeov__ride.is-set .routeov__ride-state { color: #6fa8ff; }
+.routeov__ride:focus-visible { --border-c: #fff; }
+/* Nothing to list: why, one plain line. */
+.routeov__why { margin: 4px 0 0; font-size: 0.62rem; letter-spacing: 0.04em; color: rgba(255, 255, 255, 0.75); white-space: normal; }
 .app .routeov.routeov--view.routeov--cloud { --border-c: rgba(47, 129, 247, 0.6); }
 .app .routeov.routeov--view.routeov--blocked { --border-c: rgba(255, 59, 107, 0.6); }
 

@@ -76,6 +76,8 @@ import { ViewHotbar } from '../../terrain/Hotbar'
 import { DeployBar } from '../DeployBar'
 import { RouteOverlay } from '../RouteOverlay'
 import { toggleRoutePlan, useRoutePlan } from '../../store/routePlan'
+import { useHopHold } from '../../store/hopHold'
+import { setFingerInput } from '../../hooks/useFingerInput'
 import { useShards } from '../../store/useShards'
 import { useBuilder } from '../../store/useBuilder'
 import { useNewcomer } from '../../newcomer/useNewcomer'
@@ -483,5 +485,83 @@ describe('ROUTE, HOP HERE and RECALL on VIEW\'s bar (owner, 2026-12-07, items 18
     expect(button(homeMarkup, 'routebtn')).toContain('touchops__away')
     expect(button(homeMarkup, 'touchops__recall')).toBe('')
     expect(button(homeMarkup, 'is-view')).not.toBe('')
+  })
+})
+
+// Review of #1212: RECALL's slot never turns into VIEW mid-hop, ROUTE is lit only while its plan shows, and HOP HERE
+// carries no HOLD word (owner, 2026-12-10).
+describe('VIEW\'s slot mid-hop, ROUTE\'s light and HOP HERE\'s hold', () => {
+  const draw = (): string => renderToString(createElement(TouchControls))
+  const button = (html: string, cls: string): string => new RegExp(`<button[^>]*class="[^"]*${cls}[^"]*"[^>]*>[^]*?</button>`).exec(html)?.[0] ?? ''
+  const computing = (on: boolean): void => {
+    useCyberspace.setState({ proof: { ...useCyberspace.getState().proof, status: on ? 'computing' : 'idle' } })
+  }
+
+  it('with the cursor off your avatar a proof running makes VIEW\'s slot STOP, in place; home, STOP stands in MAIN\'s STOP column and VIEW is VIEW', () => {
+    useShards.setState({ pending: null })
+    useBuilder.getState().exit()
+    const s = useCyberspace.getState()
+    useCyberspace.setState({ cursor: { ...s.position, x: s.position.x + 4n } })
+    computing(true)
+    try {
+      let html = draw()
+      const slot = button(html, 'touchops__recall')
+      expect(slot).toContain('<span class="touchops__word">STOP</span>')
+      expect(html.match(/touchops__cancel/g)).toHaveLength(1)
+      expect(button(html, 'is-view')).toBe('')
+      useCyberspace.setState({ cursor: { ...s.position } })
+      html = draw()
+      expect(button(html, 'touchops__recall')).toBe('')
+      expect(button(html, 'touchops__cancel')).toContain('<span class="touchops__sr">STOP</span>')
+      expect(button(html, 'is-view')).not.toBe('')
+    } finally {
+      computing(false)
+      useCyberspace.setState({ cursor: { ...s.position, x: s.position.x + 4n } })
+    }
+  })
+
+  it('ROUTE lit with its plan on, dim while HOP HERE is held (the plan steps aside), and it prints G', () => {
+    useRoutePlan.setState({ on: true })
+    try {
+      expect(button(draw(), 'routebtn')).toMatch(/class="routebtn chamfered is-on/)
+      expect(button(draw(), 'routebtn')).toContain('<kbd class="terrain-key terrain-key--desktop">G</kbd>')
+      useHopHold.setState({ phase: 'holding' })
+      expect(button(draw(), 'routebtn')).not.toContain('is-on')
+      expect(renderToString(createElement(RouteOverlay))).toBe('')
+    } finally {
+      useHopHold.setState({ phase: null })
+      useRoutePlan.setState({ on: false })
+    }
+  })
+
+  it('a route nobody can prove says why in one line, under OUT OF REACH', () => {
+    const s = useCyberspace.getState()
+    useCyberspace.setState({ cursor: { ...s.position, x: s.position.x + (1n << 200n) } })
+    useRoutePlan.setState({ on: true })
+    try {
+      const html = renderToString(createElement(RouteOverlay))
+      expect(html).toMatch(/routeov__sum">(OUT OF REACH|[0-9]+\+ hops)/i)
+      expect(html).toMatch(/<p class="routeov__why">(Farther than this machine or HOSAKA can prove from here\.|More steps than the list can hold\.)<\/p>/)
+    } finally {
+      useRoutePlan.setState({ on: false })
+      useCyberspace.setState({ cursor: { ...s.position, x: s.position.x + 4n } })
+    }
+  })
+
+  it('HOP HERE with a finger: a press mark in the corner where a mouse sees ↵, no HOLD word, and a bar along its foot that fills over the hold', () => {
+    setFingerInput(true)
+    try {
+      const hop = button(draw(), 'viewhop')
+      expect(hop).not.toMatch(/HOLD/)
+      expect(hop).toMatch(/<span class="viewhop__mark" aria-hidden="true"><svg[^>]*lucide-fingerprint/)
+      expect(hop).toContain('<span class="viewhop__bar" aria-hidden="true"></span>')
+      expect(hop).toMatch(/style="--hold-ms:2000ms;--hold-ease:cubic-bezier/)
+    } finally {
+      setFingerInput(false)
+    }
+    const hop = button(draw(), 'viewhop')
+    expect(hop).toContain('<kbd class="terrain-key">↵</kbd>')
+    expect(hop).not.toContain('viewhop__mark')
+    expect(CSS).toContain('.viewhop.is-holding .viewhop__bar::after { animation: terrain-hold var(--hold-ms, 2000ms) var(--hold-ease, linear) forwards; }')
   })
 })

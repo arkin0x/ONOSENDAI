@@ -24,12 +24,13 @@
  */
 
 import { create } from 'zustand'
-import { buildHeld, currentPadMode, enterTerrainMode, switchMode, type PadMode } from './padMode'
+import { buildHeld, currentPadMode, enterTerrainMode, recall, switchMode, type PadMode } from './padMode'
 import { useBuilder } from './useBuilder'
 import { customModesApply, terrainTaught, type ModeId } from './modeOrder'
 import { useTerrain } from './useTerrain'
 import { useScan } from './useScan'
-import { useCyberspace, VIEW_FOCUS_LABEL, type ViewHow } from './useCyberspace'
+import { samePosition, useCyberspace, VIEW_FOCUS_LABEL, type ViewHow } from './useCyberspace'
+import { flyAsked, useViewFly } from '../lib/viewFly'
 import type { Position } from '../lib/space'
 import type { Plane } from 'cyberspace-core'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
@@ -100,6 +101,20 @@ export function mainReachable(): boolean {
 }
 
 /**
+ * Whether VIEW's slot holds RECALL rather than VIEW (hud/TouchControls.tsx recallInViewSlot): in a VIEW MAIN goes back
+ * from (a placing session in it included), not walking, with the cursor or the view off your avatar, or flown.
+ */
+export function viewSlotRecalls(): boolean {
+  const cs = useCyberspace.getState()
+  if (cs.walking || !cs.viewing()) return false
+  if (!useViewToggle.getState().fromMain && !mainReachable()) return false
+  const b = useBuilder.getState()
+  if (b.active && !b.quiet) return false
+  const f = useViewFly.getState()
+  return !samePosition(cs.cursor, cs.position) || !samePosition(cs.anchor, cs.position) || f.flown || flyAsked(f)
+}
+
+/**
  * The pad went from `was` to `mode`: straight from MAIN into VIEW (the button
  * or V) remembers MAIN; back into MAIN by another way (T) keeps TERRAIN's way
  * back; anything but VIEW or MAIN forgets it.
@@ -120,6 +135,10 @@ export function notePadMode(was: string | null, mode: string): void {
  */
 export function viewKey(hotkey: (to: ModeId) => boolean): void {
   const cur = currentPadMode()
+  // RECALL in VIEW's slot (the cursor or the view off your avatar): V and Tab press what stands there, an instant
+  // recall (or STOP mid-hop), as the button does; VIEW, and MAIN, come after it (owner, 2026-12-07: "You must recall
+  // first; VIEW then returns you to GO"; review of #1212).
+  if ((cur === 'view' || cur === 'scan') && viewSlotRecalls()) { recall(); return }
   if (cur === 'view' || cur === 'scan') { pressView(); return }
   hotkey('view')
   if (cur === 'terrain' && currentPadMode() === 'view') notePadMode('terrain', 'view')

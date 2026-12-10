@@ -14493,7 +14493,7 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 .items-res__grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 .items-res__tile > .chamfer { --chamfer-cut: 7px; }
 .items-res__tile .terrain-swatch { width: 58% !important; height: 58% !important; }
-.items-res__charge { width: 82%; height: 82%; mix-blend-mode: screen; pointer-events: none; }
+.items-res__charge { width: 82%; height: 82%; pointer-events: none; }
 .items-res__tile.is-out .items-res__charge { filter: grayscale(1) brightness(0.7); opacity: 0.45; }
 .items-res__count {
   position: absolute;
@@ -17827,9 +17827,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @media (prefers-reduced-motion: reduce) {
   .terrain-held.is-walking .terrain-held-card__sway { animation: none; }
 }
-/* The Tri-Pack's picture in the hotbar and the bag: its dark ground dropped into the slot's (screen), its light kept. */
-.terrain-slot__charge { width: 30px; height: 30px; margin: -4px 0 -2px; mix-blend-mode: screen; pointer-events: none; }
-.terrain-kind__charge { width: 58px; height: 58px; mix-blend-mode: screen; pointer-events: none; }
+/* The Tri-Pack's picture in the hotbar and the bag: its own transparent ground, so it is drawn over the slot's fill as the
+   Compiler's head is, the chosen slot's mint included (owner, 2026-12-10: "the pic of the quarry charge is behind the
+   green bg"). It was screened into the slot, which took its dark body out and let the mint through. */
+.terrain-slot__charge { width: 30px; height: 30px; margin: -4px 0 -2px; pointer-events: none; }
+.terrain-kind__charge { width: 58px; height: 58px; pointer-events: none; }
 .terrain-slot--quarry.is-out .terrain-slot__charge,
 .terrain-kind--quarry.is-out .terrain-kind__charge { filter: grayscale(1) brightness(0.7); opacity: 0.45; }
 /* COMPILING under the cross while the answer is late: an ember's colour, breathing. */
@@ -20652,6 +20654,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-slot__art .slotart__frame .bp-model { width: 100% !important; height: 100% !important; }
 .terrain-slot__art .slotart__frame .itemthumb__icon { width: 80%; height: 80%; }
 .terrain-slot__art .slotart__frame .wavethumb__bars { width: 100%; height: 70%; gap: 1px; }
+/* A sound not yet opened here shows its stand-in shape dimmer (hud/WaveBars.tsx): in a slot the dimness is the bars'
+   own colour, not see-through bars, so a chosen slot's mint stays under them (the stand-in's 55% over the slot's ground).
+   Lit in full on the chosen slot, where the dim blue would sink into the mint. */
+.terrain-slot__art .wavethumb--standin .wavethumb__bars i { opacity: 1; background: #5c7a97; }
+.terrain-slot.is-on .terrain-slot__art .wavethumb--standin .wavethumb__bars i { background: #9fd0ff; }
 .terrain-slot__icon { color: #ffd27d; filter: drop-shadow(0 0 3px rgba(255, 190, 90, 0.55)); }
 .terrain-slot--held.is-out .terrain-slot__art { opacity: 0.35; }
 /* The number and the count over the picture, white (owner: white text), never under it. */

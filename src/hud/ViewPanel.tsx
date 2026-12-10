@@ -376,7 +376,7 @@ export function ViewPanel(): JSX.Element {
     },
     // TERRAIN's faint boxes round the chunks in reach (scene/TerrainLayer.tsx ChunkOutlines), and the glow wall at the
     // edge of the chunk you stand in (scene/ChunkWall.tsx). Both on by default, kept per identity in IndexedDB; drawing
-    // only: reach and STAY IN THIS CHUNK work the same either way.
+    // only: reach and STAY IN THIS CHUNK work the same either way, and STAY's locked wall shows either way.
     {
       id: CHUNK_OUTLINES_ROW,
       title: CHUNK_OUTLINES_TITLE,
@@ -514,8 +514,9 @@ export function ViewPanel(): JSX.Element {
         Chunk outlines draws the faint boxes around the chunks you can reach in
         TERRAIN. Chunk walls up close draws the glowing wall at the edge of
         the chunk you stand in as you get near it. Turned off, they are only
-        hidden: what you can reach is the same, and STAY IN THIS CHUNK still
-        keeps you in. Both are kept for each identity you sign in as.
+        hidden: what you can reach is the same, and while STAY IN THIS CHUNK
+        is on its locked wall still shows. Both are kept for each identity
+        you sign in as.
         In Effects, Headlamp lights shards from your view, as a flashlight would:
         a face turned away from you, or far off, is darker, so shapes of one
         color show their depth; off, every face is exactly its own color.

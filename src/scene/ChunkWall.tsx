@@ -15,9 +15,10 @@
  * CHUNK is on it shows solid, a lock (lucide's) in every other gibson.
  *
  * Settings > Interface > Chunk walls up close (store/hudSwitches.ts; owner,
- * item #49, 2026-12-10) turns it off: never drawn, the lock wall included.
- * Only the look goes: STAY IN THIS CHUNK still holds you at the edge (that
- * wall is one of WALK's, terrain/chunkStay.ts), and its chip still says so.
+ * item #49, 2026-12-10) turns off the wall that fades in as you near the
+ * edge. The lock wall still shows while STAY IN THIS CHUNK is on, so a wall
+ * that holds you is never invisible (STAY's hold is one of WALK's walls,
+ * terrain/chunkStay.ts; this mesh only shows it).
  *
  * Drawn in TerrainLayer's Marks frame (a gibson q spans q to q + 1) after the
  * blocks, depth tested and pulled a hair toward the eye, so solid blocks in
@@ -241,12 +242,13 @@ export function ChunkWall({ session = () => terrainSession }: ChunkWallProps): J
   useFrame((_, delta) => {
     const m = mesh.current
     if (!m) return
-    if (!wallsShown.current) { m.visible = false; keep.placed = false; return }
     const s = session()
     const k = keep
     const here = useChunkStay.getState().here
     const cs = useCyberspace.getState()
     const lockKey = useStayLock.getState().locks[cs.identity.pubkey || 'local'] ?? null
+    // Chunk walls up close off: no wall fading in as you near the edge; the lock wall still shows while you stay in the chunk.
+    if (!wallsShown.current && (!here || lockKey !== here)) { m.visible = false; k.placed = false; return }
     if (!s || !here || !useTerrain.getState().active || s.plane !== cs.plane) { m.visible = false; k.placed = false; return }
     const now = performance.now()
     if (here !== k.key || s !== k.field) {

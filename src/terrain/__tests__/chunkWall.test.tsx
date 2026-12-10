@@ -6,7 +6,7 @@
  * corner, each the nearer of its axis's two; only in TERRAIN, for a chunk
  * drawn for you or the one you stay in; solid while the lock is on; still
  * with reduced motion; one mesh made once, a frame writing uniforms only;
- * never drawn with Settings > Chunk walls up close off (owner, item #49).
+ * with Settings > Chunk walls up close off, only the lock wall (owner, item #49).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
@@ -196,7 +196,7 @@ describe('the wall in the scene', () => {
     expect(g.index!.count).toBe(18)
   })
 
-  it('Settings > Chunk walls up close off: never drawn, near the edge or locked in; back on, as before (owner, item #49)', async () => {
+  it('Settings > Chunk walls up close off: no wall fading in near the edge, but the lock wall still shows while you stay (owner, item #49)', async () => {
     await stand(cell(0, 16, 16))
     expect(wall().visible).toBe(true)
     await act(async () => { chunkWalls.set(false) })
@@ -206,14 +206,19 @@ describe('the wall in the scene', () => {
       await stand(p)
       expect(wall().visible).toBe(false)
     }
-    // STAY IN THIS CHUNK on: still only the look goes (its hold is WALK's wall, not this mesh).
+    // STAY IN THIS CHUNK on: the wall that holds you is never invisible, solid as ever.
     setLock(useCyberspace.getState().identity.pubkey || 'local', KEY)
+    await stand(cell(0, 16, 16))
+    expect(wall().visible).toBe(true)
+    expect(u().uFill.value).toBe(WALL_FILL_LOCKED)
+    // Let go: hidden again.
+    resetStay()
     await root.frame()
     expect(wall().visible).toBe(false)
-    resetStay()
     await act(async () => { chunkWalls.set(true) })
     await stand(cell(0, 16, 16))
     expect(wall().visible).toBe(true)
     expect(strengths()).toEqual([1, 0, 0])
+    expect(u().uFill.value).toBe(WALL_FILL)
   })
 })

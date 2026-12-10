@@ -9,7 +9,7 @@
  * | No HUD | off | On, while the menu is closed, the screen is the 3D scene alone; a key press or a tap in the menu button's corner shows the menu button for a few seconds (hud/noHud.ts). |
  * | XOR BITS | off | On, the XOR BITS chip shows under the status row where a move is pending (hud/BitReadout.tsx): the cost of the move in bits. A new record, so everyone starts with it off. |
  * | Chunk outlines | on | Off, TERRAIN's faint mint boxes round the chunks in reach are not drawn (scene/TerrainLayer.tsx ChunkOutlines). Reach is unchanged: the block cursor still turns red out of reach. |
- * | Chunk walls up close | on | Off, the glow wall at the edge of the chunk you stand in is not drawn (scene/ChunkWall.tsx), the lock wall of STAY IN THIS CHUNK included. STAY still holds you at the edge (its wall is one of WALK's, terrain/chunkStay.ts), and its chip still shows it is on. |
+ * | Chunk walls up close | on | Off, the glow wall that fades in as you near the edge of the chunk you stand in is not drawn (scene/ChunkWall.tsx). The lock wall of STAY IN THIS CHUNK still shows while STAY is on, so a wall that holds you is never invisible. |
  *
  * People pointers lived here too until 2026-12-10, when the sector chip's
  * per-avatar eyes replaced it (owner, item #14; store/avatarHide.ts). Its

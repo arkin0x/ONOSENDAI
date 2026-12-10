@@ -62,11 +62,35 @@ export function parseCoordRoute(pathname: string): CoordRoute | null {
   return clean.length === 64 ? { kind: 'full', hex: clean } : { kind: 'prefix', hex: clean }
 }
 
+const LINK_SCHEME = /^(?:web\+)?cyberspace:/i
+
+/**
+ * A `cyberspace:<hex>` or `web+cyberspace:<hex>` link (CYBERSPACE_V2.md §2.6;
+ * lib/cyberspaceLink.ts): null when the text does not start with either
+ * scheme (any case), so it is not a link at all; otherwise the body, up to
+ * the first `?` or `#` (a query or a fragment, ignored), read exactly as a
+ * /C/ path is (parseCoordRoute, §2.5), `invalid` when that refuses it. Its
+ * only decoding is §2.5's, of the body: the handler's own layer of encoding
+ * is taken off before this (lib/cyberspaceLink.ts handlerTarget).
+ */
+export function parseCyberspaceLink(text: string): CoordRoute | null {
+  const t = text.trim()
+  const m = LINK_SCHEME.exec(t)
+  if (!m) return null
+  const body = t.slice(m[0].length).split(/[?#]/, 1)[0]
+  // parseCoordRoute reads the body as the text after /C/. A body that starts
+  // with / (cyberspace://...) has no authority form and is invalid, as a
+  // second / after /C/ is.
+  if (body.startsWith('/')) return { kind: 'invalid', raw: t }
+  return parseCoordRoute(`/C/${body}`) ?? { kind: 'invalid', raw: t }
+}
+
 /**
  * A /C/ link typed into the View panel's box (arkinox, 2026-11-12): the hex
  * alone, `C/<hex>`, `/C/<hex>`, or a whole link to one (http, https, a
- * speakeasy's ws or wss, or a host with no scheme). Read by parseCoordRoute,
- * so the box takes exactly what a link takes.
+ * speakeasy's ws or wss, or a host with no scheme), or a `cyberspace:` or
+ * `web+cyberspace:` link (parseCyberspaceLink). Read by parseCoordRoute, so
+ * the box takes exactly what a link takes.
  *
  * Hex alone counts only with both a digit and a letter in it: a place name
  * spelled in hex letters ("cafe", "dead") is still looked up by name, and a
@@ -79,6 +103,8 @@ export function parseCoordRoute(pathname: string): CoordRoute | null {
 export function typedCoordRoute(text: string): CoordRoute | null {
   const t = text.trim()
   const invalid: CoordRoute = { kind: 'invalid', raw: t }
+  const link = parseCyberspaceLink(t)
+  if (link) return link
   let path: string
   if (/^(https?|wss?):\/\//i.test(t) || /^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?\//i.test(t)) {
     try { path = new URL(/^[a-z]+:\/\//i.test(t) ? t : `https://${t}`).pathname } catch { return invalid }

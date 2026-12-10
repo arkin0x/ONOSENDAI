@@ -43,7 +43,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
-import { STOP_TAP } from './TapTarget'
+// TAP_SLOP_PX: the same tap-vs-drag slop as TapTarget and the canvas (useCanvasTap), so a drifting tap a shard round
+// a block leaves it is the block's, not lost.
+import { STOP_TAP, TAP_SLOP_PX } from './TapTarget'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { BufferGeometry, Color, Float32BufferAttribute, Points, Vector3, type Intersection, type Mesh, type PerspectiveCamera, type Raycaster } from 'three'
 import { GRID_RADIUS, OCCUPANCY_SCALE_MAX, cellCentre, cellDelta, originShift, pointCentre, type Position, type ViewAxes } from '../lib/space'
@@ -64,8 +66,6 @@ import { coordToXyz } from 'cyberspace-core'
 import { fingerInput } from '../hooks/useFingerInput'
 import { earthInRender } from './Earth'
 
-/** Same tap-vs-drag slop as every other clickable thing in the scene. */
-const TAP_SLOP = 8
 
 /** Same reach as WorldMessages and the sector cage: beyond this a stop is off-grid at this scale. */
 /**
@@ -838,7 +838,7 @@ export function StopField({ axes }: Props): JSX.Element | null {
 
   const pick = (e: ThreeEvent<MouseEvent>): void => {
     // An orbit-drag that happens to end on a dot is not a tap.
-    if (e.delta > TAP_SLOP) return
+    if (e.delta > TAP_SLOP_PX) return
     // Points raycasting returns every dot within the threshold, sorted by
     // distance along the ray, so the event's own index is whichever
     // qualifying dot sits closest to the CAMERA. On the crowded landfall
@@ -860,7 +860,7 @@ export function StopField({ axes }: Props): JSX.Element | null {
   const fine = !portView && sphere === null && scaleExp > LANDFALL_DETAIL_SCALE_MAX
 
   const pickNearest = (e: ThreeEvent<MouseEvent>): void => {
-    if (e.delta > TAP_SLOP || !portNear) return
+    if (e.delta > TAP_SLOP_PX || !portNear) return
     e.stopPropagation()
     markSceneTapHandled()
     selectStopInScene(portNear.stop.height)

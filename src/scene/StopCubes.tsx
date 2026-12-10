@@ -11,7 +11,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
-import { STOP_TAP } from './TapTarget'
+// TAP_SLOP_PX: a block keeps the tap a shard round it leaves it (TapTarget stopTakesTap), and the canvas's own.
+import { STOP_TAP, TAP_SLOP_PX } from './TapTarget'
 import { useFrame } from '@react-three/fiber'
 import { Group, Mesh, Vector3, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
 import { xyzToCoord } from 'cyberspace-core'
@@ -195,7 +196,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
               // the raycast hits its faces, so a click selects THIS stop and
               // never a neighbour within some threshold of the ray.
               onClick={(e) => {
-                if (e.delta > 8) return
+                if (e.delta > TAP_SLOP_PX) return
                 e.stopPropagation()
                 markSceneTapHandled()
                 selectStopInScene(stop.height)
@@ -237,7 +238,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
               position={centre}
               userData={{ height: stop.height, tapPriority: STOP_TAP }}
               onClick={(e) => {
-                if (e.delta > 8) return
+                if (e.delta > TAP_SLOP_PX) return
                 e.stopPropagation()
                 markSceneTapHandled()
                 selectStopInScene(stop.height)

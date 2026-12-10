@@ -8,7 +8,8 @@
  *
  * - A lines-only avatar round the block: the avatar takes the tap.
  * - The same lines as a shard (yieldsToStops): the block takes it.
- * - The player at the station inside a city piece: the tap goes as on v2 (never to the block past them).
+ * - The player at the station inside a city piece: their avatar takes it (never the block past them, nor the piece).
+ * - A tap that drifts 10 px (within TAP_SLOP_PX, which TapTarget and the stops share): still the block's.
  * - A shard's solid wall in front of the block: the wall takes it, yield or not.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,7 +17,7 @@ import { createElement, useRef, type RefObject } from 'react'
 import { BoxGeometry, EdgesGeometry, type Group } from 'three'
 import type { ThreeEvent } from '@react-three/fiber'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
-import { STOP_TAP, TapTarget } from '../TapTarget'
+import { STOP_TAP, TAP_SLOP_PX, TapTarget } from '../TapTarget'
 import { useCyberspace } from '../../store/useCyberspace'
 
 const taps = { block: vi.fn(), other: vi.fn(), avatar: vi.fn() }
@@ -28,7 +29,8 @@ function Block({ z }: { z: number }): JSX.Element {
   return createElement('mesh', {
     position: [0, 0, z],
     userData: { height: 500000, tapPriority: STOP_TAP },
-    onClick: (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); taps.block() },
+    // As StopCubes: a press that travelled past the tap slop is a drag, not a tap.
+    onClick: (e: ThreeEvent<MouseEvent>) => { if (e.delta > TAP_SLOP_PX) return; e.stopPropagation(); taps.block() },
   }, createElement('boxGeometry', { args: [0.3, 0.3, 0.3] }), createElement('meshBasicMaterial'))
 }
 
@@ -89,8 +91,18 @@ describe('a tap on a hyperjump block inside another tap box', () => {
       createElement(Lines, { key: 's', z: -10, big: true, yieldsToStops: true }),
     )
     await r.tap(CENTRE, CENTRE)
+    expect(taps.avatar).toHaveBeenCalledTimes(1)
+    expect(taps.other).not.toHaveBeenCalled()
     expect(taps.block).not.toHaveBeenCalled()
-    expect(taps.avatar.mock.calls.length + taps.other.mock.calls.length).toBe(1)
+  })
+
+  it('a tap that drifts 10 px on the block inside a city piece: the block is selected, nothing lost', async () => {
+    await scene(createElement(Block, { key: 'b', z: -10 }), createElement(Lines, { key: 's', z: -10, big: true, yieldsToStops: true }))
+    await r.pointer('pointerdown', CENTRE - 5, CENTRE)
+    await r.pointer('pointerup', CENTRE + 5, CENTRE)
+    await r.pointer('click', CENTRE + 5, CENTRE)
+    expect(taps.block).toHaveBeenCalledTimes(1)
+    expect(taps.other).not.toHaveBeenCalled()
   })
 
   it("a city piece's solid wall in front of the block keeps the tap", async () => {

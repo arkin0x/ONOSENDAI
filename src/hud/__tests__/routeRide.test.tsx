@@ -62,7 +62,7 @@ vi.mock('zustand', async (importOriginal) => {
   return { ...real, create: (init?: Parameters<typeof real.create>[0]) => (init === undefined ? live : live(init)) }
 })
 
-import { RouteOverlay } from '../RouteOverlay'
+import { RouteOverlay, pressRide } from '../RouteOverlay'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useHyperspace } from '../../store/useHyperspace'
 import { useRoutePlan } from '../../store/routePlan'
@@ -117,9 +117,21 @@ describe('the RIDE line on VIEW\'s route plan', () => {
     expect(draw()).toBe('')
   })
 
-  it('a press is GOAL\'s press, the one way the HYPERSPACE destination is set from a spot', () => {
+  it('a press is GOAL\'s press for the spot the line names (planTo), never while the cursor moves on', () => {
     const src = readFileSync(fileURLToPath(new URL('../RouteOverlay.tsx', import.meta.url)), 'utf8')
-    expect(src).toMatch(/className=\{`routeov__ride chamfered[^]*onClick=\{\(e\) => \{ e\.currentTarget\.blur\(\); useGoal\.getState\(\)\.plan\(\) \}\}/)
+    expect(src).toMatch(/className=\{`routeov__ride chamfered[^]*disabled=\{ride\.moving \|\| preview\.moving\}[^]*onClick=\{\(e\) => \{ e\.currentTarget\.blur\(\); pressRide\(ride\) \}\}/)
+    const planTo = vi.fn()
+    const real = useGoal.getState().planTo
+    useGoal.setState({ planTo })
+    try {
+      const line = { plan: { kind: 'ride' } as never, target: { x: 1n, y: 2n, z: 3n }, plane: 1 as const, label: 'THERE', moving: false }
+      pressRide({ ...line, moving: true })
+      expect(planTo).not.toHaveBeenCalled()
+      pressRide(line)
+      expect(planTo).toHaveBeenCalledWith({ x: 1n, y: 2n, z: 3n }, 1, 'THERE')
+    } finally {
+      useGoal.setState({ planTo: real })
+    }
     // It takes the pointer though the plan lets taps through to the scene.
     const css = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
     expect(/\.routeov__ride \{[^}]*pointer-events: auto;/.test(css)).toBe(true)

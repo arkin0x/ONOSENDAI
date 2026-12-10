@@ -21217,6 +21217,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .routeov__ride.is-set { --border-c: #6fa8ff; --fill: rgba(47, 129, 247, 0.24); }
 .routeov__ride.is-set .routeov__ride-state { color: #6fa8ff; }
 .routeov__ride:focus-visible { --border-c: #fff; }
+/* VIEW's cursor still moving: the plan is the last still spot's, dim, its RIDE not pressable, until the cursor stops. */
+.routeov--moving { opacity: 0.5; }
+.routeov__ride:disabled { cursor: default; pointer-events: none; }
 /* Nothing to list: why, one plain line. */
 .routeov__why { margin: 4px 0 0; font-size: 0.62rem; letter-spacing: 0.04em; color: rgba(255, 255, 255, 0.75); white-space: normal; }
 .app .routeov.routeov--view.routeov--cloud { --border-c: rgba(47, 129, 247, 0.6); }

@@ -100,6 +100,12 @@ export function mainReachable(): boolean {
   return customModesApply() || terrainTaught()
 }
 
+/** Whether something under way makes VIEW's slot STOP (hud/TouchControls.tsx): a proof, a route, a HOSAKA job. */
+export function viewSlotStops(): boolean {
+  const cs = useCyberspace.getState()
+  return cs.proof.status === 'computing' || cs.plan !== null || cs.cloud.status !== 'idle'
+}
+
 /**
  * Whether VIEW's slot holds RECALL rather than VIEW (hud/TouchControls.tsx recallInViewSlot): in a VIEW MAIN goes back
  * from (a placing session in it included), not walking, with the cursor or the view off your avatar, or flown.
@@ -135,10 +141,14 @@ export function notePadMode(was: string | null, mode: string): void {
  */
 export function viewKey(hotkey: (to: ModeId) => boolean): void {
   const cur = currentPadMode()
-  // RECALL in VIEW's slot (the cursor or the view off your avatar): V and Tab press what stands there, an instant
-  // recall (or STOP mid-hop), as the button does; VIEW, and MAIN, come after it (owner, 2026-12-07: "You must recall
-  // first; VIEW then returns you to GO"; review of #1212).
-  if ((cur === 'view' || cur === 'scan') && viewSlotRecalls()) { recall(); return }
+  // RECALL in VIEW's slot (the cursor or the view off your avatar): V and Tab press it, an instant recall, as the button
+  // does; VIEW, and MAIN, come after it (owner, 2026-12-07: "You must recall first; VIEW then returns you to GO"; review
+  // of #1212). While a hop is proved, a route runs or HOSAKA works, the slot is STOP, and V and Tab do nothing: a reflex
+  // key never ends a long proof; STOP is the button's own press, or X (review 2 of #1212).
+  if ((cur === 'view' || cur === 'scan') && viewSlotRecalls()) {
+    if (!viewSlotStops()) recall()
+    return
+  }
   if (cur === 'view' || cur === 'scan') { pressView(); return }
   hotkey('view')
   if (cur === 'terrain' && currentPadMode() === 'view') notePadMode('terrain', 'view')

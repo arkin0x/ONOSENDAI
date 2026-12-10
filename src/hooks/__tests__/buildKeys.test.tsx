@@ -280,6 +280,28 @@ describe('G, V and Tab in VIEW', () => {
     expect(route()).toBe(false)
   })
 
+  it('V and Tab mid-hop with the cursor away do nothing: STOP is the button\'s own press (review 2 of #1212)', () => {
+    for (const code of ['KeyV', 'Tab']) {
+      S().viewHere()
+      useViewToggle.setState({ fromMain: true })
+      away()
+      const cursor = { ...S().cursor }
+      useCyberspace.setState({ proof: { ...S().proof, status: 'computing' } })
+      const cancel = vi.fn()
+      const real = S().cancel
+      useCyberspace.setState({ cancel })
+      try {
+        press(code)
+        expect(cancel, code).not.toHaveBeenCalled()
+        expect(S().viewing(), code).toBe(true)
+        expect(S().cursor).toEqual(cursor)
+        expect(S().proof.status).toBe('computing')
+      } finally {
+        useCyberspace.setState({ cancel: real, proof: { ...S().proof, status: 'idle' } })
+      }
+    }
+  })
+
   it('V and Tab with the cursor off your avatar RECALL it, at once, and VIEW stays; home, they leave VIEW as before', () => {
     for (const code of ['KeyV', 'Tab']) {
       S().viewHere()

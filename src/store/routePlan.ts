@@ -7,7 +7,8 @@
  * It replaced GOAL in that slot. GOAL planned the trip to the spot on screen and, where riding hyperspace was the
  * shorter way, made that ride's exit stop the HYPERSPACE destination; for a walk it only lined up what HOP HERE already
  * hops to. The ride is ROUTE's now: where riding is quicker the plan shows a RIDE line naming the stop nearest the
- * cursor, and a press on it sets that destination exactly as GOAL's press did (store/useGoal.ts plan). G presses ROUTE
+ * cursor, and a press on it sets that destination exactly as GOAL's press did, for the spot the line names
+ * (store/useGoal.ts planTo). G presses ROUTE
  * (hooks/useKeyboard.ts).
  */
 

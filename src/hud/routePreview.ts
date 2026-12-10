@@ -38,6 +38,11 @@ export interface RoutePreview {
   steps: PlanStep[] | null
   /** Some step of the way is HOSAKA's. */
   needsCloud: boolean
+  /**
+   * In VIEW: the cursor has moved on since this route was planned (it waits for the cursor to be still,
+   * VIEW_SETTLE_MS), so the route is the last still spot's, not the cursor's. Shown dim, never as current.
+   */
+  moving: boolean
 }
 
 function summaryOf(steps: PlanStep[]): PlanSummary {
@@ -64,8 +69,12 @@ export function useRoutePreview(): RoutePreview | null {
   const home = atHead || (viewing && routeOn)
   const position = useCyberspace((s) => s.position)
   const liveCursor = useCyberspace((s) => s.cursor)
-  // In VIEW, the cursor once it is still (VIEW_SETTLE_MS); at your head, as it is.
-  const cursor = useSettled(liveCursor, atHead ? 0 : VIEW_SETTLE_MS)
+  // In VIEW, the cursor once it is still (VIEW_SETTLE_MS); at your head, as it is. Going between the two starts it over
+  // from the cursor as it stands, so nothing planned for an earlier spot is shown (review 2 of #1212).
+  const cursor = useSettled(liveCursor, atHead ? 0 : VIEW_SETTLE_MS, atHead ? 'head' : 'view')
+  // The live cursor home (a RECALL, a hop landed): nothing to show at once, whatever was planned a moment ago.
+  const liveHome = samePosition(position, liveCursor)
+  const moving = !samePosition(liveCursor, cursor)
   const cap = atHead ? PREVIEW_STEPS_MAX : VIEW_STEPS_MAX
   // The plane the hop lands in: in a VIEW of the other plane that one, as HOP HERE prices it (useCyberspace hopPlane).
   const plane = useCyberspace(hopPlane)
@@ -81,7 +90,7 @@ export function useRoutePreview(): RoutePreview | null {
   const cantorMsByHeight = useCalibration((st) => st.cantorMsByHeight)
   const sha256PerSec = useCalibration((st) => st.sha256PerSec)
   const from = offloadFrom(profile, { hopCeiling: ceiling, sidestepCeiling: sidestepCeil, cloudHop, provider: provider ?? null, signerKind, cantorMsByHeight, sha256PerSec })
-  return useMemo(() => {
+  const planned = useMemo((): Omit<RoutePreview, 'moving'> | null => {
     if (!home || samePosition(position, cursor)) return null
     const hop = estimateHopCost(position.x, position.y, position.z, cursor.x, cursor.y, cursor.z, plane, ceiling)
     if (!hop.exceedsLimit) return { hop, route: null, steps: null, needsCloud: false }
@@ -93,17 +102,24 @@ export function useRoutePreview(): RoutePreview | null {
     const route = steps ? summaryOf(steps) : planSummary(position, cursor, ceilings, cap)
     return { hop, route, steps, needsCloud: route.cloudSteps > 0 }
   }, [home, position, cursor, plane, ceiling, sidestepCeil, cloudHop, cloudSidestep, from, cap])
+  return useMemo(() => (planned === null || liveHome ? null : { ...planned, moving }), [planned, liveHome, moving])
 }
 
-/** `value`, once it has stayed the same for `ms` (no wait for 0): what a held key passes through is never planned. */
-export function useSettled<T>(value: T, ms: number): T {
-  const [settled, setSettled] = useState(value)
+/**
+ * `value`, once it has stayed the same for `ms` (as it is for 0): what a held key passes through is never planned. A
+ * new `reset` (your head to VIEW and back) starts over from `value` as it stands, so a value settled before the switch
+ * is never returned after it.
+ */
+export function useSettled<T>(value: T, ms: number, reset: string = ''): T {
+  const [settled, setSettled] = useState({ value, reset })
+  // A switch: start over now, in this render (React's state-from-props pattern), not a frame later.
+  if (settled.reset !== reset) setSettled({ value, reset })
   useEffect(() => {
     if (ms <= 0) return
-    const t = setTimeout(() => setSettled(value), ms)
+    const t = setTimeout(() => setSettled({ value, reset }), ms)
     return () => clearTimeout(t)
-  }, [value, ms])
-  return ms <= 0 ? value : settled
+  }, [value, ms, reset])
+  return ms <= 0 || settled.reset !== reset ? value : settled.value
 }
 
 export interface PreviewRow { index: number; kind: string; height: string; state: string; label: string }

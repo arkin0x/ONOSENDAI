@@ -57,6 +57,7 @@ import { parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
 import { STAR_GOLD } from '../lib/terrain/starredChunk'
 import type { ViewAxes } from '../lib/space'
 import { NO_BLOOM_BLEND } from './shardFaces'
+import { ChunkOutlines } from './ChunkOutlines'
 import { edgeSegments, outlineLines, outlineMaterial, sizeOutline } from './hiddenParts'
 import { drawnAnchor, drawnScale, fieldMatrix } from './TerrainLayer'
 
@@ -464,9 +465,12 @@ export function StarredChunkMarks({ axes }: { axes: ViewAxes }): JSX.Element {
 
   return (
     <>
-      <group ref={outlines} name="starred-chunk-outlines" visible={false} matrixAutoUpdate={false}>
-        {parts.slots.map((s, i) => <primitive key={i} object={s.group} />)}
-      </group>
+      {/* Settings > Chunk outlines hides the outlines, never the beacon (ChunkOutlines.tsx). */}
+      <ChunkOutlines name="starred-chunk-outlines-shown">
+        <group ref={outlines} name="starred-chunk-outlines" visible={false} matrixAutoUpdate={false}>
+          {parts.slots.map((s, i) => <primitive key={i} object={s.group} />)}
+        </group>
+      </ChunkOutlines>
       <primitive object={parts.beacon} name="starred-chunk-beacon" />
     </>
   )

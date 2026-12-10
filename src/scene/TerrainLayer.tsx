@@ -64,6 +64,7 @@ import { blockKind, solid as isSolid } from '../lib/terrain/blocks'
 import { lightTables, shadedColumns } from '../lib/terrain/light'
 import { terrainInput } from '../terrain/terrainInput'
 import { blockDropped, chunkDrawn, lightTexture, makeTerrainMaterial, type FieldReach } from '../terrain/terrainMaterial'
+import { comesIn } from '../terrain/fieldRing'
 import { headlampUniforms } from './headlamp'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { alignedOrigin } from '../store/useCyberspace'
@@ -120,11 +121,6 @@ function neighbourPending(s: TerrainSession, slot: ChunkSlot, shared: ReadonlySe
     if (n && !n.blocks && n.inSpace && (s.building.has(n.key) || s.surveyedKeys.has(n.key) || shared.has(n.key))) return true
   }
   return false
-}
-
-/** Whether the chunk at `off` holds the gibson centred at `at` (cs offsets). */
-function chunkHolds(off: readonly number[], at: readonly number[]): boolean {
-  return Math.floor(at[0] / 32) === off[0] && Math.floor(at[1] / 32) === off[1] && Math.floor(at[2] / 32) === off[2]
 }
 
 /** The eye in the field's frame, for the light's order. */
@@ -482,8 +478,9 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         if (m.quads === 0) return
         const made2: Mesh[] = []
         const lit = lights.current.get(slot)
-        // Drawn for the first time, and not the chunk you stand in: it comes in a few blocks at a time (terrain/terrainMaterial.ts `appear`).
-        if (!old && !chunkHolds(slot.off, youAt.current)) { appearFor(slot).value = 0; appearing.current.set(slot, null) }
+        // Drawn for the first time past the old ring of two: it comes in a few blocks at a time (terrain/terrainMaterial.ts
+        // `appear`, terrain/fieldRing.ts comesIn). Nearer, at once: your own edits show as they land.
+        if (!old && comesIn(slot.off, youAt.current)) { appearFor(slot).value = 0; appearing.current.set(slot, null) }
         // First drawn with Block shading on: hidden until its light comes (a chunk meshed again while it waits keeps waiting).
         if (useLayers.getState().blockShading && !lit && (!old || waiting.current.has(slot))) waiting.current.add(slot)
         // The solid blocks, then the see-through ones (drawn after, blended over what is behind).

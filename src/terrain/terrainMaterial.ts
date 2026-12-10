@@ -66,7 +66,9 @@
  * hash is at or over it is dropped as one past the band is. With the field's
  * ring wider (terrain/fieldRing.ts), a chunk can arrive well inside it (others'
  * layers read from the relay once you come within two chunks, a build the
- * worker is still making); it dissolves in rather than popping. At 1, the
+ * worker is still making); it dissolves in rather than popping. Only past the
+ * old ring of two (terrain/fieldRing.ts comesIn): nearer, a chunk is drawn at
+ * once, so a block you place into an empty chunk shows as it lands. At 1, the
  * resting value, nothing is dropped by it (a hash is always under 1). Taps take
  * no notice of it: a block coming in is tappable a moment early.
  *

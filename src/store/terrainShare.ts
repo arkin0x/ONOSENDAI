@@ -968,6 +968,12 @@ export function firstSurveyedAt(key: string): number | null {
 }
 
 /** Chunks that others built in near you: loaded and drawn even where you never surveyed. */
+/** How many times others' layers have come to or gone from a chunk (scene/ChunkFarCubes.tsx picks its boxes again on a change). */
+let othersChanges = 0
+export function othersVersion(): number {
+  return othersChanges
+}
+
 export function sharedKeys(): ReadonlySet<string> {
   const s = sessionFor()
   return new Set(s ? [...s.others.keys()] : [])
@@ -2420,11 +2426,12 @@ async function stackChunk(s: Session, base: ChunkBase, lookupId: string, from: '
   if (layers.length === 0) {
     // Nothing here to wait for (a draw from the device's copy with nothing counted still waits for the relay).
     if (from === 'relay') s.arrived.delete(key)
-    if (before) { s.others.delete(key); host?.redisplay(key) }
+    if (before) { s.others.delete(key); othersChanges++; host?.redisplay(key) }
     return
   }
   if (before && sameLayers(before, next)) return
   s.others.set(key, next)
+  if (!before) othersChanges++
   const came = s.arrived.get(key)
   if (came !== undefined) { s.arrived.delete(key); chunkCacheRecord(from === 'cache' ? 'first:cache' : 'first:relay', d.now() - came) }
   host?.redisplay(key)

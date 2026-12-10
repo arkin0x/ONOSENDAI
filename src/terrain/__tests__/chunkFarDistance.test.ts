@@ -14,12 +14,13 @@
 
 import { afterEach, describe, expect, it } from 'vitest'
 import { Color, Vector3, Vector4, ZeroFactor } from 'three'
-import { BASE_RING, EDGE_BAND, MOUSE_RING, TOUCH_RING, edgeFarOf, edgeNearOf, fieldEdge, fieldRing, ringFor, setFieldRing } from '../fieldRing'
+import { BASE_RING, EDGE_BAND, MOUSE_RING, TOUCH_RING, comesIn, edgeFarOf, edgeNearOf, fieldEdge, fieldRing, ringFor, setFieldRing } from '../fieldRing'
 import { EDGE_DIM, EDGE_FAR, EDGE_NEAR, EDGE_HASH, blockDropped, chunkDrawn, edgeHash, edgeShare, groupDropped, makeTerrainMaterial } from '../terrainMaterial'
 import {
   CUBES_MAX, CUBE_CAM_BLEND, CUBE_CAM_CLEAR, CUBE_CAM_LOOK_CLEAR, CUBE_CAM_LOOK_FULL, CUBE_FADE_OUT, CUBE_OPACITY, CUBE_REACH_MAX, CUBE_REACH_MIN, ExtentMemory, FULL_BOX, boxFor, boxFar, boxNear, contentBox, cubeReach, cubeShare, cubeShareSeen, cubeWanted, fieldBox, pickCubes, type KnownChunk,
 } from '../farCubes'
-import { makeFarCubeMaterial } from '../../scene/ChunkFarCubes'
+import { CUBE_ORDER, makeFarCubeMaterial } from '../../scene/ChunkFarCubes'
+import { MARK_ORDER } from '../../scene/shardFaces'
 import { DRAW_RING } from '../../store/useTerrain'
 import { READ_RING } from '../../store/terrainShare'
 import { LOOK_MAX_CHUNKS, LOOK_RING, lookKeptMax, lookMaxChunks, lookRing } from '../lookCentre'
@@ -184,15 +185,37 @@ describe('the far boxes', () => {
     expect(cubeShare(reach - CUBE_FADE_OUT / 2, 112, 128, reach)).toBeCloseTo(CUBE_OPACITY / 2)
   })
 
-  it('stand only for chunks known to hold blocks: held ones by their blocks, remembered ones as they were, surveyed ones whole, plots never held none', () => {
+  it('stand only for counted chunks known to hold blocks: held ones by their blocks, remembered ones as they were, surveyed ones whole, plots never held none', () => {
     const tight = [1, 2, 3, 4, 5, 6] as const
-    expect(boxFor(tight, undefined, false, false)).toBe(tight)
+    expect(boxFor(tight, undefined, true, false)).toBe(tight)
     expect(boxFor(null, tight, true, false)).toBeNull()
-    expect(boxFor(undefined, tight, false, false)).toBe(tight)
+    expect(boxFor(undefined, tight, true, false)).toBe(tight)
     expect(boxFor(undefined, null, true, false)).toBeNull()
     expect(boxFor(undefined, undefined, true, false)).toBe(FULL_BOX)
     expect(boxFor(undefined, undefined, true, true)).toBeNull()
+    // A chunk that lost its last counted layer (a builder key found void), held or remembered: no box.
+    expect(boxFor(tight, undefined, false, false)).toBeNull()
+    expect(boxFor(undefined, tight, false, false)).toBeNull()
     expect(boxFor(undefined, undefined, false, false)).toBeNull()
+  })
+
+  it('a chunk dissolves in only past the old ring of two: nearer (your own edits) it shows at once', () => {
+    const at: [number, number, number] = [40.5, 10.5, -5.5]
+    // You stand in chunk [1, 0, -1].
+    expect(comesIn([1, 0, -1], at)).toBe(false)
+    expect(comesIn([2, 0, -1], at)).toBe(false)
+    expect(comesIn([3, 2, -3], at)).toBe(false)
+    expect(comesIn([4, 0, -1], at)).toBe(true)
+    expect(comesIn([1, -2, -4], at)).toBe(true)
+  })
+
+  it('draw after every shard face, overlay and mark, so nothing behind a box is hidden by it; before the cursor and effects', () => {
+    expect(CUBE_ORDER).toBeGreaterThan(MARK_ORDER)
+    expect(CUBE_ORDER).toBeLessThan(10)
+    const m = makeFarCubeMaterial()
+    expect(m.depthTest).toBe(true)
+    expect(m.transparent).toBe(true)
+    m.dispose()
   })
 
   it('remember the boxes of chunks let go, the longest unmet forgotten first', () => {

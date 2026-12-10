@@ -18,11 +18,18 @@
  * which way it looks as the blocks are (lib/terrain/mesh.ts SHADE), fogged
  * with the scene's own fog (radial, as everything else, scene/radialFog.ts)
  * and gone with it. No outline, no label. It never blooms: the bloom's tag
- * under it is dimmed by as much as it hides (scene/worldBloom.tsx). Front faces
- * only, depth tested and written, the nearest drawn first (sorted by the
- * camera when it moves a few blocks), so where boxes stand in a row only the
- * front one shows, at one even shade, with no seams between them. A box
+ * under it is dimmed by as much as it hides (scene/worldBloom.tsx). A box
  * takes no tap.
+ *
+ * Nothing behind a box is ever hidden by it: shards, placed items, far dots,
+ * region outlines, see-through blocks behind one are darkened by it, as fog
+ * would, and still show. So the boxes draw after all of them (CUBE_ORDER, past
+ * scene/shardFaces.ts MARK_ORDER), depth tested against what they wrote, so
+ * anything solid in front of a box is untouched. Front faces only, the nearest
+ * drawn first (sorted by the camera when it moves a few blocks), and they write
+ * depth: where boxes stand in a row only the front one shows, at one even
+ * shade, with no seams; that depth hides only what draws after them (the
+ * cursor and passing effects, at your feet, never past the band).
  *
  * Nothing in a frame allocates: the boxes are picked again only when you or
  * the look centre change chunk, the field's blocks change (at most every
@@ -37,7 +44,7 @@ import {
   SrcAlphaFactor, UniformsLib, UniformsUtils, Vector2, Vector3, Vector4, ZeroFactor,
 } from 'three'
 import { headNow, offsetOf, terrainSession, type TerrainSession } from '../store/useTerrain'
-import { othersRevision, sharedKeys } from '../store/terrainShare'
+import { othersRevision, othersVersion, sharedKeys } from '../store/terrainShare'
 import { useCyberspace } from '../store/useCyberspace'
 import { parseChunkKey } from '../lib/terrain/coords'
 import { OPEN_GROUND } from '../lib/terrain/groundRevision'
@@ -57,6 +64,12 @@ export const PICK_EVERY_MS = 500
 export const SORT_MOVE_BLOCKS = 4
 /** Each box stands this far out from its blocks (blocks), so its faces never fight theirs across the band. */
 export const CUBE_PAD = 0.125
+/**
+ * The boxes' draw order: after every shard face, overlay and mark
+ * (scene/shardFaces.ts, up to MARK_ORDER 9), before the cursor and effects (10
+ * and up).
+ */
+export const CUBE_ORDER = 9.5
 /** The first number of boxes the buffers hold. */
 const FIRST_CAPACITY = 64
 
@@ -164,14 +177,14 @@ function cubeBuffers(capacity: number, material: ShaderMaterial): CubeBuffers {
   mesh.frustumCulled = false
   mesh.matrixAutoUpdate = false
   mesh.name = 'terrain-far-cubes'
-  // Drawn first of the see-through things: it hides most of what is behind it, so what is drawn after it there is hidden too.
-  mesh.renderOrder = -1
+  // Drawn after what may lie behind it, so it darkens it and never hides it (CUBE_ORDER).
+  mesh.renderOrder = CUBE_ORDER
   mesh.raycast = () => {}
   return { mesh, matrices: mesh.instanceMatrix.array as Float32Array, appear, capacity }
 }
 
 /** What the boxes were picked for: picked again when any of it changes. */
-interface Picked { field: TerrainSession | null; ref: string; look: string; version: number; reach: number; near: number; at: number }
+interface Picked { field: TerrainSession | null; ref: string; look: string; version: number; others: number; reach: number; near: number; at: number }
 
 export function ChunkFarCubes({ axes }: { axes: ViewAxes }): JSX.Element {
   const holder = useRef<Group>(null)
@@ -187,7 +200,7 @@ export function ChunkFarCubes({ axes }: { axes: ViewAxes }): JSX.Element {
   /** The boxes drawn, nearest first as picked, and the order they are drawn in (nearest the camera first). */
   const picked = useRef<KnownChunk[]>([])
   const order = useRef<number[]>([])
-  const pickedFor = useRef<Picked>({ field: null, ref: '', look: '', version: -1, reach: 0, near: 0, at: 0 })
+  const pickedFor = useRef<Picked>({ field: null, ref: '', look: '', version: -1, others: -1, reach: 0, near: 0, at: 0 })
   /** When each key first came into the set (its fade in), by key. */
   const born = useRef(new Map<string, number>())
   /** The chunk you stand in (its offset), what the boxes are placed from. */
@@ -242,9 +255,10 @@ export function ChunkFarCubes({ axes }: { axes: ViewAxes }): JSX.Element {
     const [near, far] = fieldEdge()
     const fog = state.scene.fog as { far?: number } | null
     const reach = cubeReach(fog && typeof fog.far === 'number' ? fog.far * 2 ** zoom : Infinity)
-    const changed = w.chunkKey !== p.ref || w.lookKey !== p.look || reach !== p.reach || near !== p.near || (s.version !== p.version && now - p.at >= PICK_EVERY_MS)
+    const others = othersVersion()
+    const changed = w.chunkKey !== p.ref || w.lookKey !== p.look || reach !== p.reach || near !== p.near || ((s.version !== p.version || others !== p.others) && now - p.at >= PICK_EVERY_MS)
     if (changed) {
-      p.ref = w.chunkKey; p.look = w.lookKey; p.reach = reach; p.near = near; p.version = s.version; p.at = now
+      p.ref = w.chunkKey; p.look = w.lookKey; p.reach = reach; p.near = near; p.version = s.version; p.others = others; p.at = now
       ref.current = c
       const before = new Set(picked.current.map((k) => k.key))
       pickCubes(known(s), you, look, near, reach, picked.current)
@@ -306,9 +320,10 @@ export function ChunkFarCubes({ axes }: { axes: ViewAxes }): JSX.Element {
     }
   })
 
-  /** Every chunk the boxes might stand for in this field (terrain/farCubes.ts boxFor). */
+  /** Every chunk the boxes might stand for in this field: counted ones only, surveyed by you or holding others' layers (terrain/farCubes.ts boxFor). */
   function* known(s: TerrainSession): Generator<KnownChunk> {
     const seen = new Set<string>()
+    const shared = sharedKeys()
     // Held now: from their blocks, remembered for when they are let go.
     for (const slot of s.world.chunks.values()) {
       if (!slot.blocks) continue
@@ -319,11 +334,11 @@ export function ChunkFarCubes({ axes }: { axes: ViewAxes }): JSX.Element {
         heldBoxes.current.set(slot, hb)
         extents.note(slot.key, hb.box)
       }
-      if (hb.box) yield { key: slot.key, off: slot.off, box: hb.box }
+      const box = boxFor(hb.box, undefined, s.surveyedKeys.has(slot.key) || shared.has(slot.key), false)
+      if (box) yield { key: slot.key, off: slot.off, box }
     }
-    // Held before, and known by a survey (yours) or a layer (others').
-    const shared = sharedKeys()
-    for (const keys of [extents.keys(), s.surveyedKeys.values(), shared.values()]) {
+    // Not held: known by a survey (yours) or a layer (others'), as remembered or whole.
+    for (const keys of [s.surveyedKeys.values(), shared.values()]) {
       for (const key of keys) {
         if (seen.has(key)) continue
         seen.add(key)
@@ -331,7 +346,7 @@ export function ChunkFarCubes({ axes }: { axes: ViewAxes }): JSX.Element {
         if (!off) continue
         const mine = s.surveyedKeys.has(key)
         const plot = mine ? s.revisions.get(key)?.revision === OPEN_GROUND : othersRevision(key) === OPEN_GROUND
-        const box = boxFor(undefined, extents.get(key), mine || shared.has(key), plot)
+        const box = boxFor(undefined, extents.get(key), true, plot)
         if (box) yield { key, off, box }
       }
     }

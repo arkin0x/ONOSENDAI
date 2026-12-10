@@ -67,6 +67,18 @@ export function setFieldRing(r: number): void {
   edge = [edgeNearOf(ring), edgeFarOf(ring)]
 }
 
+/**
+ * Whether a chunk drawn for the first time at `off` (chunk offsets) dissolves
+ * in (terrain/terrainMaterial.ts `appear`) with you at `at` (cs offsets): only
+ * past BASE_RING, the old ring, where it can arrive late. Within it a chunk is
+ * drawn at once, as before: the one you stand in, and a block you place into an
+ * empty chunk beside you shows the moment it lands.
+ */
+export function comesIn(off: readonly number[], at: readonly number[]): boolean {
+  const d = Math.max(Math.abs(off[0] - Math.floor(at[0] / CHUNK)), Math.abs(off[1] - Math.floor(at[1] / CHUNK)), Math.abs(off[2] - Math.floor(at[2] / CHUNK)))
+  return d > BASE_RING
+}
+
 /** The ring for a device: TOUCH_RING on a touch screen, else MOUSE_RING. */
 export function ringFor(touch: boolean): number {
   return touch ? TOUCH_RING : MOUSE_RING

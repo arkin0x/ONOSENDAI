@@ -46,6 +46,9 @@
  *   9     marks that write no depth and must never be painted over by a face
  *         behind them (MARK_ORDER): the tour's green box, an item's blue box,
  *         a sound's level lines, rims and pulse
+ *   9.5   TERRAIN's far chunk boxes (scene/ChunkFarCubes.tsx CUBE_ORDER):
+ *         after everything above, so they darken what lies behind them and
+ *         never hide it
  *
  * And it keeps one pass for both sides (forceSinglePass). three draws a
  * transparent DoubleSide material in two passes by flipping `side` with

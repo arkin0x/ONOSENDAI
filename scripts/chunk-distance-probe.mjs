@@ -233,9 +233,64 @@ await view('view-usual', [26, 25, 0])
 await view('view-back', [90, 30, 35])
 await view('view-far', [220, 35, 35])
 // Walking away along x: the chunks you leave behind, looked back at from behind and above you.
-for (const dx of [64, 96, 128, 160, 224]) {
+const ONLY = process.env.ONLY ? Number(process.env.ONLY) : null
+for (const dx of ONLY !== null ? [ONLY] : [64, 96, 128, 160, 224]) {
   await moveTo(dx)
   await view(`away-${dx}`, [40, 22, 75])
+}
+// A stand-in shard in a far chunk, behind its box: drawn as an opaque shard face is (scene/shardFaces.ts: three's
+// transparent list at opacity 1, renderOrder 0), a tall pillar standing up out of the box, with a region-outline-style
+// line box round it (renderOrder 9, no depth written). Nothing behind a box may vanish: it is darkened, and shows.
+// A stand-in, not a signed shard: the probe sends no events. Shot with the boxes, then with them hidden, to compare.
+if (process.env.SHARD !== '0') {
+  const at = [40, 22, 75]
+  await measure(at)
+  const placed = await page.evaluate(async () => {
+    // The app's own copy of three (the same module URL the page loaded).
+    const url = performance.getEntriesByType('resource').map((e) => e.name).find((n) => /\/deps\/three\.js/.test(n))
+    const THREE = url ? await import(url).catch(() => null) : null
+    const scene = window.__scene, cam = window.__camera
+    let cubes = null
+    scene.traverse((o) => { if (o.name === 'terrain-far-cubes' && o.isInstancedMesh && o.visible && o.count) cubes = o })
+    if (!cubes || !THREE) return { error: cubes ? 'no three' : 'no boxes' }
+    const m = new THREE.Matrix4(), p = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3()
+    let best = null
+    for (let i = 0; i < cubes.count; i++) {
+      cubes.getMatrixAt(i, m)
+      m.decompose(p, q, sc)
+      const w = p.clone().applyMatrix4(cubes.matrixWorld)
+      const ndc = w.clone().project(cam)
+      const d = w.distanceTo(cam.position)
+      if (Math.abs(ndc.x) > 0.75 || Math.abs(ndc.y) > 0.75 || ndc.z > 1 || sc.y < 20 || d < 60 || d > 200) continue
+      // The box that shows most: the furthest from you (Chebyshev, as the boxes fade in), so the pillar is well behind a solid face.
+      const you = cubes.material.uniforms.uYou.value
+      const score = -Math.max(Math.abs(p.x - you.x), Math.abs(p.y - you.y), Math.abs(p.z - you.z))
+      if (!best || score < best.score) best = { i, score, p: p.clone(), s: sc.clone(), d }
+    }
+    if (!best) return { error: 'no box in view' }
+    const g = new THREE.Group()
+    g.name = 'probe-standin'
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(6, best.s.y + 24, 6), new THREE.MeshBasicMaterial({ color: 0xff3fb4, transparent: true, opacity: 1 }))
+    pillar.position.set(best.p.x, best.p.y + 12, best.p.z)
+    pillar.renderOrder = 0
+    const lines = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(14, 14, 14)), new THREE.LineBasicMaterial({ color: 0x9a7bff, transparent: true, depthWrite: false }))
+    lines.position.set(best.p.x, best.p.y - best.s.y / 2 + 9, best.p.z)
+    lines.renderOrder = 9
+    g.add(pillar, lines)
+    cubes.add(g)
+    window.__probeStandin = g
+    return { box: best.i, distance: Math.round(best.d), boxHeight: best.s.y }
+  })
+  console.log(`${LABEL} shard stand-in: ${JSON.stringify(placed)}`)
+  if (!placed.error) {
+    await page.waitForTimeout(600)
+    await measure(at)
+    if (SHOTS) await page.screenshot({ path: `${OUT}/${LABEL}-shard-behind-box.png` })
+    await page.evaluate(() => { window.__scene.traverse((o) => { if (o.name === 'terrain-far-cubes' && o.isInstancedMesh) o.material.visible = false }) })
+    await measure(at)
+    if (SHOTS) await page.screenshot({ path: `${OUT}/${LABEL}-shard-behind-box-boxes-hidden.png` })
+    await page.evaluate(() => { window.__scene.traverse((o) => { if (o.name === 'terrain-far-cubes' && o.isInstancedMesh) o.material.visible = true }); window.__probeStandin?.removeFromParent() })
+  }
 }
 results.leaked = leaked
 writeFileSync(`${OUT}/${LABEL}-results.json`, JSON.stringify(results, null, 1))

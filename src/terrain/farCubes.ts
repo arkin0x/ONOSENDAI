@@ -205,15 +205,18 @@ export function cubeWanted(b: FieldBox, you: Cell3, look: Cell3 | null, near: nu
 export interface KnownChunk { key: string; off: Cell3; box: CellBox }
 
 /**
- * The box a chunk is drawn with, or null for none: the field's blocks while it
- * holds them (`held`: undefined when not held, null when it holds no blocks),
- * else the box remembered (`kept`), else the whole chunk for one known by its
- * survey (`surveyed`, and not a plot: `plot`).
+ * The box a chunk is drawn with, or null for none. None unless the chunk is
+ * counted: surveyed by you, or holding others' layers (`counted`); one that
+ * loses its last counted layer (a builder key found void) loses its box. Then
+ * the field's blocks while it holds them (`held`: undefined when not held, null
+ * when it holds no blocks), else the box remembered (`kept`), else the whole
+ * chunk, unless it is a plot (`plot`).
  */
-export function boxFor(held: CellBox | null | undefined, kept: CellBox | null | undefined, surveyed: boolean, plot: boolean): CellBox | null {
+export function boxFor(held: CellBox | null | undefined, kept: CellBox | null | undefined, counted: boolean, plot: boolean): CellBox | null {
+  if (!counted) return null
   if (held !== undefined) return held
   if (kept !== undefined) return kept
-  return surveyed && !plot ? FULL_BOX : null
+  return plot ? null : FULL_BOX
 }
 
 /**

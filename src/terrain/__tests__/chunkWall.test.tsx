@@ -5,7 +5,8 @@
  * one face per axis, so one on a face's middle, two at an edge and three at a
  * corner, each the nearer of its axis's two; only in TERRAIN, for a chunk
  * drawn for you or the one you stay in; solid while the lock is on; still
- * with reduced motion; one mesh made once, a frame writing uniforms only.
+ * with reduced motion; one mesh made once, a frame writing uniforms only;
+ * never drawn with Settings > Chunk walls up close off (owner, item #49).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
@@ -23,6 +24,8 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useChunkStay } from '../chunkStay'
 import { resetStay, setLock } from '../stayLock'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
+import { chunkWalls } from '../../store/hudSwitches'
+import { act } from '@react-three/fiber'
 import type { Position } from '../../lib/space'
 
 /** Where you are in the chunk, as the wall reads it: gibson n's middle is n + 0.5. */
@@ -106,6 +109,8 @@ describe('the wall in the scene', () => {
     useChunkStay.setState({ here: null })
     useTerrain.setState({ active: false })
     useCyberspace.setState({ walking: false })
+    chunkWalls.set(true)
+    chunkWalls.forget()
   })
 
   it('hidden in the chunk\'s middle; one step from a face it shows that face, clear, on the face\'s plane', async () => {
@@ -189,5 +194,26 @@ describe('the wall in the scene', () => {
     expect(u().uCentre.value).toBe(centre)
     // Three quads in one geometry.
     expect(g.index!.count).toBe(18)
+  })
+
+  it('Settings > Chunk walls up close off: never drawn, near the edge or locked in; back on, as before (owner, item #49)', async () => {
+    await stand(cell(0, 16, 16))
+    expect(wall().visible).toBe(true)
+    await act(async () => { chunkWalls.set(false) })
+    await root.frame()
+    expect(wall().visible).toBe(false)
+    for (const p of [cell(31, 0, 31), cell(0, 31, 0)]) {
+      await stand(p)
+      expect(wall().visible).toBe(false)
+    }
+    // STAY IN THIS CHUNK on: still only the look goes (its hold is WALK's wall, not this mesh).
+    setLock(useCyberspace.getState().identity.pubkey || 'local', KEY)
+    await root.frame()
+    expect(wall().visible).toBe(false)
+    resetStay()
+    await act(async () => { chunkWalls.set(true) })
+    await stand(cell(0, 16, 16))
+    expect(wall().visible).toBe(true)
+    expect(strengths()).toEqual([1, 0, 0])
   })
 })

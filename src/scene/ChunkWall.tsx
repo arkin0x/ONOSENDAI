@@ -14,6 +14,11 @@
  * still. It never collides: WALK's walls never read it. While STAY IN THIS
  * CHUNK is on it shows solid, a lock (lucide's) in every other gibson.
  *
+ * Settings > Interface > Chunk walls up close (store/hudSwitches.ts; owner,
+ * item #49, 2026-12-10) turns it off: never drawn, the lock wall included.
+ * Only the look goes: STAY IN THIS CHUNK still holds you at the edge (that
+ * wall is one of WALK's, terrain/chunkStay.ts), and its chip still says so.
+ *
  * Drawn in TerrainLayer's Marks frame (a gibson q spans q to q + 1) after the
  * blocks, depth tested and pulled a hair toward the eye, so solid blocks in
  * front of it hide it and it shows exactly where the space is open, the
@@ -32,6 +37,7 @@ import { terrainSession, useTerrain, type TerrainSession } from '../store/useTer
 import { useCyberspace } from '../store/useCyberspace'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { useChunkStay } from '../terrain/chunkStay'
+import { useChunkWalls } from '../store/hudSwitches'
 import { useStayLock } from '../terrain/stayLock'
 import { parseChunkKey } from '../lib/terrain/coords'
 import { CHUNK_SIDE, PATCH_RADIUS, PATCH_SOFT_FROM, makeFaces, nearFaces } from '../lib/terrain/chunkWall'
@@ -216,6 +222,10 @@ export function ChunkWall({ session = () => terrainSession }: ChunkWallProps): J
   const reduced = useReducedMotion()
   const calm = useRef(reduced)
   calm.current = reduced
+  // Settings > Interface > Chunk walls up close, read through its store: a frame looks at this boolean only.
+  const wallsOn = useChunkWalls()
+  const wallsShown = useRef(wallsOn)
+  wallsShown.current = wallsOn
   const mesh = useRef<Mesh>(null)
   const geometry = useMemo(() => wallGeometry(), [])
   const material = useMemo(() => makeWallMaterial(), [])
@@ -231,6 +241,7 @@ export function ChunkWall({ session = () => terrainSession }: ChunkWallProps): J
   useFrame((_, delta) => {
     const m = mesh.current
     if (!m) return
+    if (!wallsShown.current) { m.visible = false; keep.placed = false; return }
     const s = session()
     const k = keep
     const here = useChunkStay.getState().here

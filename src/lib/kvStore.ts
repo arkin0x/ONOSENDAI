@@ -133,6 +133,9 @@ export const MOVED_PREFIXES: readonly string[] = [
   'onosendai:people-pointers:',
   'onosendai:no-hud:',
   'onosendai:xor-bits:',
+  // Settings > Interface > Chunk outlines and Chunk walls up close per player (store/hudSwitches.ts): on or off, on when unset.
+  'onosendai:chunk-outlines:',
+  'onosendai:chunk-walls:',
   // The avatars hidden from view per player (store/avatarHide.ts): the master toggle and the list.
   'onosendai:avatar-hide:',
   // Settings > Interface > Field of view (portrait) per player (store/portraitFov.ts): degrees across, or default.

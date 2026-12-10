@@ -11,7 +11,8 @@
  * Settings panel with subheadings and HRs"; SETTINGS_GROUPS below):
  * Protocol visualization (chain trail, chain settling, terrain dots, hX
  * boxes, region keys, spatial audio), Movement (gravity, hard mode
- * gravity, fluid walk, optimize chain), Interface (look sphere, ask before a wasted smash, no HUD), Effects (headlamp, glow, hide avatar,
+ * gravity, fluid walk, optimize chain), Interface (look sphere, ask before a wasted smash, no HUD, XOR BITS, chunk outlines,
+ * chunk walls up close), Effects (headlamp, glow, hide avatar,
  * sound effects) and Sync (sync hidden list). Interface also holds the
  * screen's two ways, SHOW EVERYTHING and NEWCOMER VIEW
  * (hud/NewcomerSetting.tsx), and last the portrait field of view slider
@@ -59,7 +60,7 @@ import { useStarredChunks } from '../store/starredChunks'
 import { setSfxOn, useSfxOn } from '../store/sfxSwitch'
 import { setChainSettleShown, useChainSettleShown } from '../store/chainSettleSwitch'
 import { setSmashAsking, useSmashAsking } from '../lib/blueprint/smashConfirm'
-import { noHud, useNoHud, useXorBits, xorBits } from '../store/hudSwitches'
+import { chunkOutlines, chunkWalls, noHud, useChunkOutlines, useChunkWalls, useNoHud, useXorBits, xorBits } from '../store/hudSwitches'
 import { Field, Switch } from './ui/Switch'
 import { Explanation } from './Explanation'
 import { WALK_LIMITS_ROW } from './settingsLink'
@@ -70,7 +71,8 @@ import { useNewcomerView } from '../newcomer/useNewcomer'
 interface ViewRow {
   id: string
   title: ReactNode
-  hint: string
+  /** The gray line under the title; none for a row whose title says it all. */
+  hint?: string
   on: boolean
   set: (on: boolean) => void
 }
@@ -122,10 +124,16 @@ export const XOR_BITS_HINT = 'Shows what the move you are lining up costs, in bi
 export const HX_WALLS_ROW = 'view-hx-walls'
 export const HX_WALLS_HINT = 'In first person, walls on the faces of h13 and larger boxes.'
 
+/** The chunk rows (owner, item #49, 2026-12-10: "we need a setting to turn off the chunk outlines and another setting for chunk walls when you get near them"; store/hudSwitches.ts). No gray line: the titles say it. */
+export const CHUNK_OUTLINES_ROW = 'view-chunk-outlines'
+export const CHUNK_OUTLINES_TITLE = 'Chunk outlines'
+export const CHUNK_WALLS_ROW = 'view-chunk-walls'
+export const CHUNK_WALLS_TITLE = 'Chunk walls up close'
+
 export const SETTINGS_GROUPS: ReadonlyArray<{ id: string; title: string; rows: readonly string[] }> = [
   { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', HX_WALLS_ROW, 'view-region-keys', 'view-spatial-audio'] },
   { id: 'movement', title: 'Movement', rows: ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', WALK_LIMITS_ROW] },
-  { id: 'interface', title: 'Interface', rows: ['view-walk-look', 'view-smash-ask', 'view-no-hud', 'view-xor-bits'] },
+  { id: 'interface', title: 'Interface', rows: ['view-walk-look', 'view-smash-ask', 'view-no-hud', 'view-xor-bits', CHUNK_OUTLINES_ROW, CHUNK_WALLS_ROW] },
   { id: 'effects', title: 'Effects', rows: ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx'] },
   { id: 'sync', title: 'Sync', rows: ['view-hides-sync', 'view-mining-sync', 'view-inventory-sync', 'view-starred-sync'] },
 ]
@@ -160,6 +168,8 @@ export function ViewPanel(): JSX.Element {
   const smashAsk = useSmashAsking()
   const noHudOn = useNoHud()
   const xorBitsOn = useXorBits()
+  const chunkOutlinesOn = useChunkOutlines()
+  const chunkWallsOn = useChunkWalls()
   // The newcomer view shows Interface only: the screen's two ways and the look sphere (newcomer/reveal.ts).
   const plain = useNewcomerView()
 
@@ -364,6 +374,21 @@ export function ViewPanel(): JSX.Element {
       on: xorBitsOn,
       set: (v) => xorBits.set(v),
     },
+    // TERRAIN's faint boxes round the chunks in reach (scene/TerrainLayer.tsx ChunkOutlines), and the glow wall at the
+    // edge of the chunk you stand in (scene/ChunkWall.tsx). Both on by default, kept per identity in IndexedDB; drawing
+    // only: reach and STAY IN THIS CHUNK work the same either way.
+    {
+      id: CHUNK_OUTLINES_ROW,
+      title: CHUNK_OUTLINES_TITLE,
+      on: chunkOutlinesOn,
+      set: (v) => chunkOutlines.set(v),
+    },
+    {
+      id: CHUNK_WALLS_ROW,
+      title: CHUNK_WALLS_TITLE,
+      on: chunkWallsOn,
+      set: (v) => chunkWalls.set(v),
+    },
     // Your list of hidden things, saved to the relay encrypted to you, so every
     // device signed in as you lists it (store/hidesSync.ts; owner ruling,
     // 2026-11-15). On by default; off keeps the list on this device.
@@ -486,6 +511,11 @@ export function ViewPanel(): JSX.Element {
         how tall the view is under it. Held sideways, on a computer and on Cyberspace TV the view keeps
         its usual angle. RESET goes back to the usual view. It is kept for
         each identity you sign in as.
+        Chunk outlines draws the faint boxes around the chunks you can reach in
+        TERRAIN. Chunk walls up close draws the glowing wall at the edge of
+        the chunk you stand in as you get near it. Turned off, they are only
+        hidden: what you can reach is the same, and STAY IN THIS CHUNK still
+        keeps you in. Both are kept for each identity you sign in as.
         In Effects, Headlamp lights shards from your view, as a flashlight would:
         a face turned away from you, or far off, is darker, so shapes of one
         color show their depth; off, every face is exactly its own color.

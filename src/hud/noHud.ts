@@ -41,7 +41,10 @@
  *   (watchHudTouches), a touch of the scene does not. A finger still down on
  *   the HUD holds it back (SMASH's 4-7 s, SURVEY's and DEVELOP's 5-10 s
  *   holds: review of #1220), and its lift starts the time again; so does an
- *   open bag, chat or view menu (holdHud), until it closes. A key only ever shows
+ *   open bag or view menu (holdHud), until it closes, and the chat while it
+ *   is the player's (chatHeldNext: opened under No HUD, or focused). The chat
+ *   never opens itself under No HUD (store/useChat.ts quietUnfold), so other
+ *   players speaking cannot bring the HUD back. A key only ever shows
  *   the menu button: walking on keys would otherwise keep the whole HUD up.
  *   With the menu button shown, a press on it opens the menu as always
  *   (menuPressOnlyReveals).
@@ -106,6 +109,18 @@ export function holdHud(open: boolean): void {
   if (open === inUse) return
   inUse = open
   if (open) { stopTimer(); useMenuReveal.setState({ shown: true, all: true }) } else touchHud()
+}
+
+/**
+ * Whether the open chat holds the HUD back: only a chat the player opened.
+ * It opened while No HUD was on (the chat never opens itself then: someone
+ * pressed CHAT or its key during a reveal), and stays held until it folds or
+ * No HUD goes off. A chat already open when No HUD took over is not held
+ * (a focused one is, through App's focus watch).
+ */
+export function chatHeldNext(s: { wasOpen: boolean; open: boolean; noHudOn: boolean; held: boolean }): boolean {
+  if (!s.open || !s.noHudOn) return false
+  return s.held || !s.wasOpen
 }
 
 /** Put the menu button and the HUD away at once, as when No HUD stops applying. */

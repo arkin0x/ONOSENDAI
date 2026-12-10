@@ -123,7 +123,7 @@ import { startPresence } from './store/usePresence'
 import { hydrateRoster } from './store/useRoster'
 import { ChatDock } from './hud/ChatDock'
 import { useChatFeed } from './hooks/useChatFeed'
-import { useChat } from './store/useChat'
+import { setQuietUnfold, useChat } from './store/useChat'
 import { watchConnectivity, watchTabReturn } from './lib/relay'
 import { Scene } from './scene/Scene'
 import { useCanvasTap } from './hooks/useCanvasTap'
@@ -164,7 +164,7 @@ import { useBuilder } from './store/useBuilder'
 import { useNoHud, useXorBits } from './store/hudSwitches'
 import { hiddenIn, hidesAny, useHideChoice } from './store/avatarHide'
 import { fingerInput } from './hooks/useFingerInput'
-import { badNoticeUp, holdHud, noHudApplies, useMenuReveal, useNoHudKeys, useNoHudTouches } from './hud/noHud'
+import { badNoticeUp, chatHeldNext, holdHud, noHudApplies, useMenuReveal, useNoHudKeys, useNoHudTouches } from './hud/noHud'
 import { withoutHidden } from './lib/targets'
 import { CHAT_COVERS_PAD, linkChatAndPad, tapScene, usePad } from './store/usePad'
 
@@ -535,10 +535,28 @@ export default function App(): JSX.Element {
   useNoHudTouches(noHudNow && hudBack)
   const noHudHides = noHudNow && !hudBack
   useLayoutEffect(() => { noHudOnRef.current = noHudNow })
-  // An open bag, chat or view menu holds the whole HUD back while No HUD is on, and it goes a few seconds after it
-  // closes (hud/noHud.ts holdHud; review of #1220): nothing in use vanishes from under you.
+  // An open bag or view menu holds the whole HUD back while No HUD is on, and it goes a few seconds after it closes
+  // (hud/noHud.ts holdHud; review of #1220): nothing in use vanishes from under you. The chat only while it is the
+  // player's: opened under No HUD (it never opens itself then, store/useChat.ts quietUnfold) or focused, so other
+  // players speaking never bring the HUD back.
   const chatOpen = useChat((s) => s.open)
-  const hudInUse = sheetOpen || chatOpen || viewMenuOpen
+  const [chatHeld, setChatHeld] = useState(false)
+  const chatWasOpen = useRef(chatOpen)
+  useEffect(() => {
+    setChatHeld((held) => chatHeldNext({ wasOpen: chatWasOpen.current, open: chatOpen, noHudOn: noHudNow, held }))
+    chatWasOpen.current = chatOpen
+  }, [chatOpen, noHudNow])
+  const [chatFocused, setChatFocused] = useState(false)
+  useEffect(() => {
+    if (!noHudNow) { setChatFocused(false); return }
+    const read = (): void => setChatFocused(!!(document.activeElement as HTMLElement | null)?.closest?.('.chatdock'))
+    read()
+    document.addEventListener('focusin', read)
+    document.addEventListener('focusout', read)
+    return () => { document.removeEventListener('focusin', read); document.removeEventListener('focusout', read) }
+  }, [noHudNow])
+  useEffect(() => { setQuietUnfold(() => noHudOnRef.current); return () => setQuietUnfold(() => false) }, [])
+  const hudInUse = sheetOpen || viewMenuOpen || (chatOpen && (chatHeld || chatFocused))
   useEffect(() => { if (noHudNow) holdHud(hudInUse) }, [noHudNow, hudInUse])
   // "You can still move" (owner, ruling B): with a finger, the controls are out whenever No HUD is on, so the unseen
   // stick, JUMP and DOWN are always there; a pad folded before No HUD took over comes back. Not while the chat has the

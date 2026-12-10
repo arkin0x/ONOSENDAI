@@ -18,8 +18,9 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MENU_REVEAL_MS, badNoticeUp, endMenuReveal, holdHud, menuPressOnlyReveals, noHudApplies, revealHud, revealMenuButton, touchHud, useMenuReveal, watchHudTouches, watchRevealKeys, type NoHudScene } from '../noHud'
+import { MENU_REVEAL_MS, badNoticeUp, chatHeldNext, endMenuReveal, holdHud, menuPressOnlyReveals, noHudApplies, revealHud, revealMenuButton, touchHud, useMenuReveal, watchHudTouches, watchRevealKeys, type NoHudScene } from '../noHud'
 import { tapScene, usePad } from '../../store/usePad'
+import { chatUnfolds, setQuietUnfold } from '../../store/useChat'
 import { withoutHidden, type CyberTarget } from '../../lib/targets'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -366,7 +367,7 @@ describe('the HUD held back while in use (review of #1220)', () => {
     expect(useMenuReveal.getState().all).toBe(false)
   })
 
-  it('an open bag, chat or view menu holds the whole HUD back, and it goes 3 s after it closes', () => {
+  it('an open bag or view menu holds the whole HUD back, and it goes 3 s after it closes', () => {
     holdHud(true)
     expect(useMenuReveal.getState()).toEqual({ shown: true, all: true })
     vi.advanceTimersByTime(20_000)
@@ -376,9 +377,53 @@ describe('the HUD held back while in use (review of #1220)', () => {
     expect(useMenuReveal.getState().all).toBe(true)
     vi.advanceTimersByTime(1)
     expect(useMenuReveal.getState().all).toBe(false)
-    // App: the bag's sheet, the chat and the view menu, while No HUD is on.
-    expect(APP).toContain('const hudInUse = sheetOpen || chatOpen || viewMenuOpen')
+    // App: the bag's sheet, the view menu, and the chat only while it is the player's, while No HUD is on.
+    expect(APP).toContain('const hudInUse = sheetOpen || viewMenuOpen || (chatOpen && (chatHeld || chatFocused))')
     expect(APP).toContain('useEffect(() => { if (noHudNow) holdHud(hudInUse) }, [noHudNow, hudInUse])')
+  })
+
+  it('a message arriving while hidden never opens the chat, so it never brings the HUD back (re-review of #1220)', () => {
+    // App: the chat's own unfold is quiet whenever No HUD is on.
+    expect(APP).toContain('setQuietUnfold(() => noHudOnRef.current)')
+    try {
+      setQuietUnfold(() => true)
+      // Someone spoke with the dock folded: it stays folded (the line lands as unread, below).
+      expect(chatUnfolds(true, false)).toBe(false)
+      // A dock the player already has open stays open.
+      expect(chatUnfolds(true, true)).toBe(true)
+      setQuietUnfold(() => false)
+      // Without No HUD someone speaking unfolds it, as before.
+      expect(chatUnfolds(true, false)).toBe(true)
+      expect(chatUnfolds(false, false)).toBe(false)
+    } finally { setQuietUnfold(() => false) }
+    // The line still counts as unread: what is not seen (not open, not unfolded) adds to the dot as ever.
+    const CHAT = read('store', 'useChat.ts')
+    expect(CHAT).toContain('const unfold = chatUnfolds(fromOthers, get().open)')
+    expect(CHAT).toContain('unread: seen ? 0 : get().unread + theirs,')
+    // So nothing holds the HUD: a chat open before No HUD took over (an earlier unfold) is not the player's.
+    expect(chatHeldNext({ wasOpen: true, open: true, noHudOn: true, held: false })).toBe(false)
+  })
+
+  it('a chat the player opens during a reveal holds it, until it folds or No HUD goes off', () => {
+    // Opened while No HUD is on (CHAT pressed while the HUD is back): held.
+    let held = chatHeldNext({ wasOpen: false, open: true, noHudOn: true, held: false })
+    expect(held).toBe(true)
+    // Still open on the next render: still held.
+    held = chatHeldNext({ wasOpen: true, open: true, noHudOn: true, held })
+    expect(held).toBe(true)
+    // Folded: let go; No HUD off: let go.
+    expect(chatHeldNext({ wasOpen: true, open: false, noHudOn: true, held })).toBe(false)
+    expect(chatHeldNext({ wasOpen: true, open: true, noHudOn: false, held })).toBe(false)
+    // Held, the HUD stays back past its time and goes 3 s after the chat folds (App: hudInUse into holdHud).
+    revealHud()
+    holdHud(true)
+    vi.advanceTimersByTime(MENU_REVEAL_MS * 4)
+    expect(useMenuReveal.getState().all).toBe(true)
+    holdHud(false)
+    vi.advanceTimersByTime(MENU_REVEAL_MS)
+    expect(useMenuReveal.getState().all).toBe(false)
+    // A focused chat holds too (App's focus watch on the open dock).
+    expect(APP).toContain("setChatFocused(!!(document.activeElement as HTMLElement | null)?.closest?.('.chatdock'))")
   })
 
   it('No HUD stopping lets go of every hold and of the open sheet', () => {

@@ -23,7 +23,7 @@
  * (hud/ShardFolders.tsx FolderNotice), before the chips peeked at on disk, if any.
  */
 
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { ChevronLeft } from 'lucide-react'
 import { useShardFolders, type FolderStorage } from '../store/useShardFolders'
 import { childrenOf, folderOf, parentOf, pathOf, type FolderTree } from '../lib/shardFolders'
@@ -86,6 +86,25 @@ export function FolderChips({ value, onChange, rowClass = 'bpt-chips', chipClass
   // Once per tree and chip: the children are indexed once per tree (lib/shardFolders.ts childIndex).
   const level = useMemo(() => folderLevel(tree, on), [tree, on])
   const any = Object.keys(tree.folders).length > 0
+  const change = useRef(onChange)
+  change.current = onChange
+  // A folder chosen that is gone from the tree read (deleted, here or in another tab): the caller's chip goes back to
+  // ALL, not only the row, so nothing kept points at a folder that is not there.
+  const gone = value !== null && storage !== 'loading' && storage !== 'failed' && !tree.folders[value]
+  useEffect(() => { if (gone) change.current(null) }, [gone])
+  // A step in or out redraws the row: focus goes to back, or to ALL at the top, so a keyboard is never dropped to the page.
+  const backRef = useRef<HTMLButtonElement>(null)
+  const hereRef = useRef<HTMLButtonElement>(null)
+  const stepped = useRef(false)
+  useEffect(() => {
+    if (!stepped.current) return
+    stepped.current = false
+    ;(backRef.current ?? hereRef.current)?.focus?.()
+  }, [level.here])
+  const go = (id: string | null): void => {
+    if (id !== level.here) stepped.current = true
+    onChange(id)
+  }
   // "Folders loading" only once the load has taken a while: most loads answer first, and nothing flashes.
   const slow = useSlowLoading(storage)
   const notRead = slow || storage === 'readonly' || storage === 'failed'
@@ -94,26 +113,29 @@ export function FolderChips({ value, onChange, rowClass = 'bpt-chips', chipClass
     return <div className={rowClass} role="tablist" aria-label="Folders">{notRead && <FolderNotice storage={storage} className="sfold__status--chips" />}</div>
   }
   const chip = (id: string | null, word: string, extra = '', title?: string, key: string = id ?? ''): JSX.Element => (
-    <button key={key} type="button" role="tab" aria-selected={level.here === id} title={title} className={`${chipClass}${extra}${level.here === id ? ' is-on' : ''}`} onClick={() => onChange(id)}>{word}</button>
+    <button key={key} ref={key === 'here' ? hereRef : undefined} type="button" role="tab" aria-selected={level.here === id} title={title} className={`${chipClass}${extra}${level.here === id ? ' is-on' : ''}`} onClick={() => go(id)}>{word}</button>
   )
   const upName = level.up === undefined ? '' : level.up === null ? 'ALL' : tree.folders[level.up]?.name ?? 'ALL'
   return (
-    <div className="folderchips" role="tablist" aria-label="Folders">
+    <div className="folderchips">
       {notRead && <FolderNotice storage={storage} className="sfold__status--chips" />}
-      {/* Back and where you are stand still; only the folders past them scroll. */}
+      {/* Back and where you are stand still; only the folders past them scroll. Back is a way out of the tabs, not
+          one of them, so it stands just outside the tab list. */}
       {level.up !== undefined && (
-        <button type="button" className={`${chipClass} folderchips__back`} aria-label={`Back to ${upName}`} title={`Back to ${upName}`} onClick={() => onChange(level.up ?? null)}>
+        <button ref={backRef} type="button" className={`${chipClass} folderchips__back`} aria-label={`Back to ${upName}`} title={`Back to ${upName}`} onClick={() => go(level.up ?? null)}>
           <ChevronLeft size={16} strokeWidth={2.5} aria-hidden />
         </button>
       )}
-      {/* One chip in one place for where you are, ALL or a folder's name, so it never jumps. */}
-      {level.here === null ? chip(null, 'ALL', ' folderchips__here', undefined, 'here') : chip(level.here, tree.folders[level.here].name, ' folderchips__here', pathOf(tree, level.here).join(' / '), 'here')}
-      {/* Keyed on the level, so a new level starts scrolled to its first folder. */}
-      {level.inside.length > 0 && (
-        <div key={level.here ?? ''} className={`${rowClass} folderchips__inside`}>
-          {level.inside.map((f) => chip(f.id, f.name))}
-        </div>
-      )}
+      <div className="folderchips__tabs" role="tablist" aria-label="Folders">
+        {/* One chip in one place for where you are, ALL or a folder's name, so it never jumps. */}
+        {level.here === null ? chip(null, 'ALL', ' folderchips__here', undefined, 'here') : chip(level.here, tree.folders[level.here].name, ' folderchips__here', pathOf(tree, level.here).join(' / '), 'here')}
+        {/* Keyed on the level, so a new level starts scrolled to its first folder. */}
+        {level.inside.length > 0 && (
+          <div key={level.here ?? ''} className={`${rowClass} folderchips__inside`}>
+            {level.inside.map((f) => chip(f.id, f.name))}
+          </div>
+        )}
+      </div>
     </div>
   )
 }

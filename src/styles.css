@@ -16155,9 +16155,11 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
  * The folder chips walked a level at a time (hud/FolderChips.tsx): the back chevron and the chip on stand still at the
  * left, and only the folders past them scroll (the caller's row class, with its fade at the right edge).
  */
-.folderchips { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.folderchips__back { flex: none; display: inline-flex; align-items: center; justify-content: center; aspect-ratio: 1; padding: 0; }
-.folderchips__here { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.folderchips, .folderchips__tabs { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.folderchips__tabs { flex: 1 1 auto; }
+/* Square in every caller's look: the caller's chip class sets its own padding, so this one is the more specific. */
+.folderchips > .folderchips__back { flex: none; display: inline-flex; align-items: center; justify-content: center; aspect-ratio: 1; padding: 0; }
+.folderchips__tabs > .folderchips__here { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
 .folderchips__inside { flex: 1 1 auto; min-width: 0; }
 .bagshards__grid {
   list-style: none;

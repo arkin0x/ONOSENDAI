@@ -44,8 +44,10 @@ function bigTree(): { tree: FolderTree; refs: string[] } {
 const BIG = bigTree()
 
 /** A picker holding its chip as a caller does, the chips in the BAG's classes. */
+let chosen: string | null = null
 function Picker(): JSX.Element {
   const [folder, setFolder] = useState<string | null>(null)
+  chosen = folder
   const within = folderFilter(useShardFolders((s) => s.tree), folder)
   return createElement('div', null,
     createElement(FolderChips, { value: folder, onChange: setFolder, rowClass: 'bagshards__chips', chipClass: 'bagshards__chip chamfered' }),
@@ -133,11 +135,60 @@ describe('folder chips, a level at a time', () => {
     expect(inFolder(BIG.tree, 's-k5r2', 'k5')).toBe(true)
   })
 
-  it('stays quick with 80 folders and a thousand shards: one filter per chip, a set per shard', () => {
+  it('stays quick with 80 folders and a thousand shards: the tree is walked once per chip, never per shard', () => {
     const refs = Array.from({ length: 1000 }, (_, i) => BIG.refs[i % BIG.refs.length])
-    const t0 = performance.now()
-    for (const id of [null, 'k0', 'k0r1', 'k0r1n', 'k7']) { const within = folderFilter(BIG.tree, id); refs.filter(within) }
-    expect(performance.now() - t0).toBeLessThan(100)
+    // Counted, not timed: every folder read while filtering goes through tree.folders, so a proxy counts the reads.
+    let reads = 0
+    const counted: FolderTree = { ...BIG.tree, folders: new Proxy(BIG.tree.folders, { get: (t, k) => { reads += 1; return Reflect.get(t, k) } }) }
+    for (const id of [null, 'k0', 'k0r1', 'k0r1n', 'k7']) {
+      const within = folderFilter(counted, id)
+      const before = reads
+      refs.filter(within)
+      // Per shard: one look at its folder (folderOf) and a set; never a walk up the tree.
+      expect(reads - before).toBeLessThanOrEqual(refs.length)
+    }
+    expect(reads).toBeLessThan(refs.length * 5 + 1000)
+  })
+
+  it('back stands just outside the tab list, and a step in or out puts focus on back, or on ALL at the top', async () => {
+    useShardFolders.setState({ tree: BIG.tree, storage: 'memory' })
+    const m = await mount(createElement(Picker))
+    const focused: string[] = []
+    const watch = (): void => {
+      for (const b of chips(m)) (b as unknown as { focus: () => void }).focus = () => { focused.push((b.props['aria-label'] as string | undefined) ?? textOf(b)) }
+    }
+    try {
+      await tap(m, 'kit-02')
+      const list = m.all().find((h) => h.props.role === 'tablist')!
+      const back = chips(m).find((h) => String(h.props.className).includes('folderchips__back'))!
+      expect(isUnder(m, back, list)).toBe(false)
+      expect(chips(m).filter((h) => h.props.role === 'tab').every((h) => isUnder(m, h, list))).toBe(true)
+      watch()
+      await tap(m, 'room-1')
+      watch()
+      expect(focused.at(-1)).toBe('Back to kit-02')
+      await tap(m, 'Back to kit-02')
+      watch()
+      await tap(m, 'Back to ALL')
+      expect(focused.at(-1)).toBe('ALL')
+      // The chip already on moves nothing, and takes nothing.
+      const n = focused.length
+      await tap(m, 'ALL')
+      expect(focused.length).toBe(n)
+    } finally { await m.unmount() }
+  })
+
+  it('a folder chosen that is deleted puts the caller back on ALL', async () => {
+    useShardFolders.setState({ tree: BIG.tree, storage: 'memory' })
+    const m = await mount(createElement(Picker))
+    try {
+      await tap(m, 'kit-04')
+      expect(on(m)).toEqual(['kit-04'])
+      useShardFolders.setState({ tree: applyOps(BIG.tree, [{ op: 'delete', id: 'k4', confirmed: true }]) })
+      await settled()
+      expect(on(m)).toEqual(['ALL'])
+      expect(chosen).toBeNull()
+    } finally { await m.unmount() }
   })
 })
 

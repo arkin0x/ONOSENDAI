@@ -180,7 +180,7 @@ interface Props {
   /** Height in CSS pixels, held constant at any camera distance. */
   px?: number
   opacity?: number
-  /** A fade read each frame, for one driven per frame and not by React (scene/ItemVanish). Needs `recede`. */
+  /** A fade read each frame, for one driven per frame and not by React (scene/ItemVanish, a starred place's star fading with the fog). */
   fade?: MutableRefObject<number>
   /** Left for labels that hang off a point, centre for labels that cap a face. */
   align?: 'left' | 'center'
@@ -350,11 +350,11 @@ export function WorldLabel({
     }
     hud.current = easeShare(hud.current, against.current ? 0 : 1, dt)
     const away = hud.current
-    if (receding) {
+    if (receding || fade) {
       const level = (fade?.current ?? 1) * away
       fadeTo(line.current, opacity, own * level)
       fadeTo(second.current, opacity, own * level)
-      fadeTo(caption.current, opacity * subOpacity, Math.min(own, fadeShare(depth, reach, CREDIT_FADE[0], CREDIT_FADE[1])) * level)
+      fadeTo(caption.current, opacity * subOpacity, Math.min(own, receding ? fadeShare(depth, reach, CREDIT_FADE[0], CREDIT_FADE[1]) : 1) * level)
     } else if (away !== hudShown.current) {
       // Every other label at its own opacity, times what the HUD leaves of it; set only while that changes.
       fadeTo(line.current, opacity, away)

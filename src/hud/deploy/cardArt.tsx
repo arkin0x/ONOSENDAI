@@ -6,9 +6,12 @@
  * .dcart--<name>, its class names prefixed dc-; under reduced motion each
  * holds a still frame that still says what the card does. Decorative: the
  * card's own name and value say it in words. Nothing here is fetched.
+ * FADE START, TRIGGER ZONE and FADE END draw their spheres in the rings'
+ * own blue and red (lib/palette FADE_START, FADE_END), as the scene does.
  */
 
 import type { ComponentType } from 'react'
+import { FADE_END, FADE_START } from '../../lib/palette'
 
 function ArtBag(): JSX.Element {
   return <svg className="dcart dcart--bag" viewBox="0 0 96 96" fill="none" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" aria-hidden="true" focusable="false"><clipPath id="dc-bag-k"><path d="M42 34 C30 40 17 55 19 70 C21 82 33 87 48 87 C63 87 75 82 77 70 C79 55 66 40 54 34 Z" /></clipPath><g clipPath="url(#dc-bag-k)"><rect className="dc-f" x="14" y="52" width="68" height="36" fill="#52e39f" fillOpacity=".35" stroke="none" /></g><g stroke="#00e5ff" strokeWidth="2"><path d="M42 34 C30 40 17 55 19 70 C21 82 33 87 48 87 C63 87 75 82 77 70 C79 55 66 40 54 34 Z" /><path d="M42 34 L37 23 Q42 27 44.5 22 Q48 27 51.5 22 Q54 27 59 23 L54 34" /><path d="M39 34 H57" strokeWidth="3.2" /><path d="M55 35 q6 4 7 10 M53 35 q2 6 0 11" stroke="#ffffff" strokeWidth="1.5" /><path d="M43 40 Q35 52 33 66 M53 40 Q61 52 63 66" stroke="#5b7d8f" strokeWidth="1.2" /></g></svg>
@@ -23,11 +26,11 @@ function ArtEarth(): JSX.Element {
 }
 
 function ArtFadeEnd(): JSX.Element {
-  return <svg className="dcart dcart--fade-end" viewBox="0 0 96 96" fill="none" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" aria-hidden="true" focusable="false"><path d="M42 44 h5 l6 -5 v18 l-6 -5 h-5 Z" stroke="#ffffff" strokeWidth="2" /><circle cx="48" cy="48" r="16" stroke="#00e5ff" strokeWidth="2" fill="#00e5ff" fillOpacity=".12" /><circle className="dc-out" cx="48" cy="48" r="36" stroke="#00e5ff" strokeOpacity=".5" strokeDasharray="3 4" /><path className="dc-wv" d="M60 40 a10 10 0 0 1 0 16 M66 34 a18 18 0 0 1 0 28" stroke="#00e5ff" /></svg>
+  return <svg className="dcart dcart--fade-end" viewBox="0 0 96 96" fill="none" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" aria-hidden="true" focusable="false"><path d="M42 44 h5 l6 -5 v18 l-6 -5 h-5 Z" stroke="#ffffff" strokeWidth="2" /><circle cx="48" cy="48" r="16" stroke={FADE_START} strokeOpacity=".7" strokeWidth="1.5" fill={FADE_START} fillOpacity=".1" /><circle className="dc-out" cx="48" cy="48" r="36" stroke={FADE_END} strokeWidth="2" strokeDasharray="3 4" /><path className="dc-wv" d="M60 40 a10 10 0 0 1 0 16 M66 34 a18 18 0 0 1 0 28" stroke="#00e5ff" /></svg>
 }
 
 function ArtFadeStart(): JSX.Element {
-  return <svg className="dcart dcart--fade-start" viewBox="0 0 96 96" fill="none" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" aria-hidden="true" focusable="false"><path d="M42 44 h5 l6 -5 v18 l-6 -5 h-5 Z" stroke="#ffffff" strokeWidth="2" /><circle className="dc-in" cx="48" cy="48" r="18" stroke="#00e5ff" strokeWidth="2" fill="#00e5ff" fillOpacity=".12" /><circle cx="48" cy="48" r="40" stroke="#00e5ff" strokeOpacity=".35" strokeDasharray="3 4" /></svg>
+  return <svg className="dcart dcart--fade-start" viewBox="0 0 96 96" fill="none" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" aria-hidden="true" focusable="false"><path d="M42 44 h5 l6 -5 v18 l-6 -5 h-5 Z" stroke="#ffffff" strokeWidth="2" /><circle className="dc-in" cx="48" cy="48" r="18" stroke={FADE_START} strokeWidth="2" fill={FADE_START} fillOpacity=".14" /><circle cx="48" cy="48" r="40" stroke={FADE_END} strokeOpacity=".55" strokeDasharray="3 4" /></svg>
 }
 
 function ArtHeight(): JSX.Element {
@@ -99,7 +102,7 @@ function ArtStep(): JSX.Element {
 }
 
 function ArtTrigger(): JSX.Element {
-  return <svg className="dcart dcart--trigger" viewBox="0 0 96 96" fill="none" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" aria-hidden="true" focusable="false"><path d="M42 44 h5 l6 -5 v18 l-6 -5 h-5 Z" stroke="#ffffff" strokeWidth="2" /><circle className="dc-z" cx="48" cy="48" r="24" stroke="#00e5ff" strokeWidth="2" /><g className="dc-p" stroke="#ffffff"><circle cx="8" cy="80" r="3" /></g></svg>
+  return <svg className="dcart dcart--trigger" viewBox="0 0 96 96" fill="none" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" aria-hidden="true" focusable="false"><path d="M42 44 h5 l6 -5 v18 l-6 -5 h-5 Z" stroke="#ffffff" strokeWidth="2" /><circle className="dc-z" cx="48" cy="48" r="24" stroke={FADE_START} strokeWidth="2" /><g className="dc-p" stroke="#ffffff"><circle cx="8" cy="80" r="3" /></g></svg>
 }
 
 function ArtTurn(): JSX.Element {

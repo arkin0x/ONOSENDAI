@@ -6,7 +6,8 @@
  *   - phone 390x844 and tablet 1024x768 with a finger: MAIN with the reticle triangle;
  *   - desktop 1440x900 with a mouse: MAIN with the mouse captured (the reticle triangle); I opens the bag, the
  *     capture kept and the drawn triangle over the card, the reticle hidden; Esc frees the real pointer (the
- *     real cursor is drawn by the system, so it is not in a screenshot: what it reads is printed instead).
+ *     real cursor is drawn by the system, so the composite shots lay its art where the pointer stands); Esc with no
+ *     card and with the menu (the reticle hidden, the real cursor alone); a SURVEY hold with its ring round the reticle.
  * It prints what it read at each step as JSON lines: the reticle's hotspot against the screen's middle, whether it
  * shows, and the drawn triangle's state.
  *
@@ -79,6 +80,7 @@ for (const screen of SCREENS) {
       reticle: r ? { hotX: b.left + m.CURSOR_HOTSPOT.x, hotY: b.top + m.CURSOR_HOTSPOT.y, midX: innerWidth / 2, midY: innerHeight / 2, visible: getComputedStyle(r).visibility, size: `${b.width}x${b.height}` } : null,
       drawn: { on: m.virtualCursorOn(), at: m.virtualCursorAt(), display: n ? getComputedStyle(n).display : 'none' },
       locked: !!document.pointerLockElement,
+      freeMark: document.documentElement.hasAttribute('data-mouse-free'),
       bag: !!document.querySelector('.terrain-sheet'),
       menuOpen: (await import('/src/hooks/useMenuOpen.ts')).useMenuIsOpen.getState().open,
       top: (await import('/src/hooks/useEscape.ts')).topEscape(),
@@ -92,6 +94,19 @@ for (const screen of SCREENS) {
     await page.screenshot({ path: `${OUT}/${name}-${opts.viewport.width}x${opts.viewport.height}-main.png` })
     await ctx.close()
     continue
+  }
+
+  // A screenshot never holds the system's cursor: the same art is laid where the pointer stands, for the picture only.
+  const shootWithCursor = async (px, py, file) => {
+    await page.evaluate(([px, py]) => {
+      const i = document.createElement('img')
+      i.id = 'shot-cursor'; i.src = '/cursor/triangle-32.png'
+      Object.assign(i.style, { position: 'fixed', left: `${px - 16}px`, top: `${py - 29}px`, width: '32px', height: '32px', zIndex: 2147483647, pointerEvents: 'none' })
+      document.body.appendChild(i)
+    }, [px, py])
+    await page.waitForTimeout(200)
+    await page.screenshot({ path: `${OUT}/${file}` })
+    await page.evaluate(() => document.getElementById('shot-cursor')?.remove())
   }
 
   // Desktop: the capture, stood in for.
@@ -129,16 +144,7 @@ for (const screen of SCREENS) {
   await page.mouse.move(900, 300)
   await page.waitForTimeout(200)
   log(name, 'esc', await read())
-  // A screenshot never holds the system's cursor: the same art is laid where the pointer stands, for the picture only.
-  await page.evaluate(() => {
-    const i = document.createElement('img')
-    i.id = 'shot-cursor'; i.src = '/cursor/triangle-32.png'
-    Object.assign(i.style, { position: 'fixed', left: `${900 - 16}px`, top: `${300 - 29}px`, width: '32px', height: '32px', zIndex: 2147483647, pointerEvents: 'none' })
-    document.body.appendChild(i)
-  })
-  await page.waitForTimeout(200)
-  await page.screenshot({ path: `${OUT}/desktop-1440x900-esc-real-cursor-composite.png` })
-  await page.evaluate(() => document.getElementById('shot-cursor')?.remove())
+  await shootWithCursor(900, 300, 'desktop-1440x900-esc-real-cursor-composite.png')
 
   // The bag shut with the mouse free: the reticle is back.
   await page.keyboard.press('KeyI')
@@ -156,11 +162,30 @@ for (const screen of SCREENS) {
   await page.waitForTimeout(500)
   log(name, 'menu shut', await read())
 
+  // Esc with no card up: the real cursor alone, the reticle hidden.
+  await page.evaluate(() => document.exitPointerLock())
+  await page.mouse.move(980, 520)
+  await page.waitForTimeout(400)
+  log(name, 'esc, no card', await read())
+  await shootWithCursor(980, 520, 'desktop-1440x900-esc-no-card-composite.png')
+  // M with the mouse free: still hidden beside the menu.
+  await page.keyboard.press('KeyM')
+  await page.waitForTimeout(500)
+  log(name, 'esc, menu', await read())
+  await shootWithCursor(980, 520, 'desktop-1440x900-esc-menu-composite.png')
+  await page.keyboard.press('KeyM')
+  await page.waitForTimeout(400)
+  // A click on the scene takes the mouse back (and does nothing else): the reticle is back.
+  await page.evaluate(() => document.querySelector('canvas[data-scene="main"]').requestPointerLock())
+  await page.waitForTimeout(400)
+  log(name, 'recaptured', await read())
+
   // A SURVEY hold (G held): its ring round the reticle, mid-hold.
   await page.keyboard.down('KeyG')
   await page.waitForTimeout(700)
   log(name, 'survey hold', await read())
-  await page.screenshot({ path: `${OUT}/desktop-1440x900-survey-hold.png`, clip: { x: 620, y: 350, width: 200, height: 200 } })
+  await page.screenshot({ path: `${OUT}/desktop-1440x900-survey-hold.png`, clip: { x: 600, y: 330, width: 240, height: 240 } })
+  await page.screenshot({ path: `${OUT}/desktop-1440x900-survey-hold-full.png` })
   await page.keyboard.up('KeyG')
   await page.waitForTimeout(300)
   await ctx.close()

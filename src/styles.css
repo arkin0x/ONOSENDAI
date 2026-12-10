@@ -15675,7 +15675,12 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
    steps and the instruments are there), so the line and the message stand beside the ring, to its right, clear of
    LOOK. Every place is fixed: a hold starting or ending, or a line coming and going, moves nothing. */
 .terrainview {
-  --hold-ring-size: 48px;
+  /* Wide enough that the reticle's triangle (its point on the centre, its top corners 31 px out) sits whole inside the
+     ring with room round it (2026-12-10; it was 48 px round the +). The ring's art is drawn on a 48-unit square
+     (terrain/HoldRing.tsx) and scaled to this size; --hold-ring-unit is 48 over the size, so its lines keep their
+     widths in pixels. Change the two together. */
+  --hold-ring-size: 88px;
+  --hold-ring-unit: 0.5455;
   /* From the centre to the bottom of the preview line: half the ring and a gap. */
   --terrain-over-cross: calc(var(--hold-ring-size) / 2 + 6px);
 }
@@ -15764,8 +15769,8 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
    hotspot as the cursor (the triangle cursor at the top of this file, .vcursor; hooks/virtualCursor.ts CURSOR_SIZE and
    CURSOR_HOTSPOT): its lower point, 16 px in and 29 px down, stands on the screen's middle where the + crossed, so the
    aim is where it always was. Touch and mouse alike, as the + was. A dark shadow keeps it clear on a bright scene.
-   While the triangle stands in for a captured mouse over a card (:root[data-vcursor]) it is hidden, so there are
-   never two. */
+   While the triangle stands in for a captured mouse over a card (:root[data-vcursor]), or the mouse is free
+   (:root[data-mouse-free]), it is hidden, so there are never two. */
 .terrain-crosshair {
   position: absolute;
   left: 50%;
@@ -15780,6 +15785,10 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   pointer-events: none;
 }
 :root[data-vcursor] .terrain-crosshair { visibility: hidden; }
+/* With a mouse that MAIN wants captured but is free (Esc, the menu or a card after Esc, a refused capture), the reticle
+   aims at nothing (a click only takes the mouse back; the aim follows the pointer), so it hides and the real cursor is
+   the only triangle (hooks/useMouseLock.ts FREE_ATTR). Never on touch, nor after a finger on a touch-screen laptop. */
+:root[data-mouse-free] .terrain-crosshair { visibility: hidden; }
 
 /* A hold's progress at the cross (terrain/HoldRing.tsx; owner, 2026-11-27: "my thumb covers the bar"): a thin ring round
    the cross, filling clockwise from the top over the hold in the action's colour (--hold-colour), four short ticks
@@ -15795,16 +15804,16 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   pointer-events: none;
   animation: hold-ring-in 120ms ease-out;
 }
-.hold-ring__svg { display: block; overflow: visible; filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.9)); }
-.hold-ring__track { fill: none; stroke: var(--hold-colour); stroke-opacity: 0.22; stroke-width: 2; }
+.hold-ring__svg { display: block; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.9)); }
+.hold-ring__track { fill: none; stroke: var(--hold-colour); stroke-opacity: 0.22; stroke-width: calc(2 * var(--hold-ring-unit, 1)); }
 .hold-ring__fill {
   fill: none;
   stroke: var(--hold-colour);
-  stroke-width: 2.5;
+  stroke-width: calc(2.5 * var(--hold-ring-unit, 1));
   filter: drop-shadow(0 0 3px var(--hold-colour));
   animation: hold-ring-fill var(--hold-ms, 4s) linear forwards;
 }
-.hold-ring__tick { stroke: var(--hold-colour); stroke-opacity: 0.75; stroke-width: 1.5; }
+.hold-ring__tick { stroke: var(--hold-colour); stroke-opacity: 0.75; stroke-width: calc(1.5 * var(--hold-ring-unit, 1)); }
 @keyframes hold-ring-fill { from { stroke-dashoffset: var(--ring-c); } to { stroke-dashoffset: 0; } }
 @keyframes hold-ring-in { from { opacity: 0; } to { opacity: 1; } }
 .hold-ring__label {

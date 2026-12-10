@@ -43,10 +43,11 @@ vi.mock('../../store/useWorkshop', () => ({ useWorkshop: (stores.workshop = crea
 vi.mock('../../store/useGame', () => ({ useGame: (stores.game = create(() => ({ session: null }))) }))
 
 import {
-  FREED_HINT, LOCKED_HINT, claimMouseLock, closeAndRecapture, escFreedMouse, freeMouse, lockSwallowedPress, lockWanted, mouseLocked,
+  FREED_HINT, FREE_ATTR, LOCKED_HINT, claimMouseLock, closeAndRecapture, escFreedMouse, freeMouse, lockSwallowedPress, lockWanted, mouseLocked,
   lateCaptureAllowed, recapture, recaptureOnTap, recaptureSoon, resetMouseLockForTests, useMouseLock,
 } from '../useMouseLock'
 import { registerEscape } from '../useEscape'
+import { setFingerInput } from '../useFingerInput'
 import { armVirtualCursor, resetVirtualCursorForTests, virtualCursorAt, virtualCursorOn } from '../virtualCursor'
 import { clearWalkLook, takeWalkLook } from '../../lib/walkLook'
 import { WalkMouseLock } from '../../hud/WalkMouseLock'
@@ -71,6 +72,13 @@ const doc = Object.assign(new Bus(), {
   exitPointerLock: vi.fn(() => { if (!doc.pointerLockElement) return; doc.pointerLockElement = null; doc.fire('pointerlockchange') }),
   querySelector: (sel: string): unknown => (sel.includes('aria-modal') ? (modal ? {} : null) : sel.includes('data-scene') ? canvas : null),
   querySelectorAll: (sel: string): unknown[] => (sel.includes('aria-modal') ? Array.from({ length: modals }, () => ({})) : []),
+  /** The page's root, for the marks the reticle hides by (data-mouse-free, data-vcursor). */
+  documentElement: {
+    marks: new Set<string>(),
+    setAttribute(k: string): void { this.marks.add(k) },
+    removeAttribute(k: string): void { this.marks.delete(k) },
+    hasAttribute(k: string): boolean { return this.marks.has(k) },
+  },
 })
 const canvas = {
   tagName: 'CANVAS',
@@ -90,6 +98,7 @@ beforeEach(() => {
   modal = false
   modals = 0
   doc.pointerLockElement = null
+  doc.documentElement.marks.clear()
   doc.exitPointerLock.mockClear()
   canvas.requestPointerLock.mockClear()
   vi.stubGlobal('document', doc)
@@ -241,6 +250,46 @@ describe('a claim', () => {
     expect(virtualCursorOn()).toBe(false)
     expect(close).not.toHaveBeenCalled()
     off()
+  })
+
+  it('free in a mode that wants it (Esc, a card after Esc), the root is marked so the reticle hides; captured, busy, a finger or no claim, it is not (2026-12-10)', () => {
+    setFingerInput(false)
+    const free = (): boolean => doc.documentElement.hasAttribute(FREE_ATTR)
+    let busy = false
+    const release = claimMouseLock({ busy: () => busy })
+    vi.advanceTimersByTime(20)
+    expect(mouseLocked()).toBe(true)
+    expect(free()).toBe(false)
+    // Esc: the browser frees the mouse.
+    doc.exitPointerLock()
+    expect(free()).toBe(true)
+    // A card up after Esc: still free, still marked.
+    modal = true
+    vi.advanceTimersByTime(20)
+    expect(free()).toBe(true)
+    modal = false
+    // A finger used last (a touch-screen laptop): the reticle shows, as on touch.
+    setFingerInput(true)
+    vi.advanceTimersByTime(20)
+    expect(free()).toBe(false)
+    setFingerInput(false)
+    vi.advanceTimersByTime(20)
+    expect(free()).toBe(true)
+    // Taken again: unmarked.
+    recapture()
+    expect(mouseLocked()).toBe(true)
+    expect(free()).toBe(false)
+    // A mode's own reason frees it (MAIN's placing cards aim at the cross): not marked.
+    busy = true
+    vi.advanceTimersByTime(20)
+    expect(mouseLocked()).toBe(false)
+    expect(free()).toBe(false)
+    busy = false
+    vi.advanceTimersByTime(20)
+    expect(free()).toBe(true)
+    // The claim gone: unmarked.
+    release()
+    return beat().then(() => { expect(free()).toBe(false) })
   })
 
   it('a mode\'s own reason to free the mouse (WALK\'s tutorial run, workshop, game world) still frees it, and nothing takes it again by itself', () => {

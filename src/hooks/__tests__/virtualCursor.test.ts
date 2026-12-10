@@ -523,4 +523,8 @@ describe('the centre reticle (owner, 2026-12-10: "replace the + reticle with it"
   it('hides while the drawn triangle stands in for the mouse over a card', () => {
     expect(css).toContain(`:root[${ON_ATTR}] .terrain-crosshair { visibility: hidden; }`)
   })
+
+  it('hides while a mouse MAIN wants captured is free, so the real cursor is the only triangle (hooks/useMouseLock.ts FREE_ATTR)', () => {
+    expect(css).toContain(':root[data-mouse-free] .terrain-crosshair { visibility: hidden; }')
+  })
 })

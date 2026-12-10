@@ -52,6 +52,7 @@ import { topEscape } from './useEscape'
 import { walkLookBy } from '../lib/walkLook'
 import { guardLookMove, mouseLookGuard, noteLookFrame, resetLookSpikeGuard } from '../lib/lookSpike'
 import { SCENE_CANVAS } from '../scene/sceneCanvas'
+import { fingerInput } from './useFingerInput'
 import { armVirtualCursor, startVirtualCursor, stopVirtualCursor, virtualCursorOn, virtualEventSending } from './virtualCursor'
 
 /** What TERRAIN says (once) and WALK shows (calmly) the first time the mouse is captured. */
@@ -151,10 +152,32 @@ function freesMouse(): boolean {
  * change of the capture.
  */
 export function syncCursor(): void {
+  markFree(claims.length > 0 && !mouseLocked() && !freesMouse() && !fingerInput())
   if (!mouseLocked()) { stopVirtualCursor(); return }
   if (freesMouse()) { stopVirtualCursor(); document.exitPointerLock(); return }
   if (cardOpen()) startVirtualCursor()
   else stopVirtualCursor()
+}
+
+/**
+ * The attribute on the page's root while a mode wants the mouse and it is free (Esc, a refused capture, the menu or a
+ * card up after Esc), no mode's own reason freed it, and the last input was not a finger: MAIN's centre reticle hides
+ * then (styles.css), so the real cursor is the only triangle (2026-12-10). Free, the reticle aims at nothing: a click
+ * on the scene only takes the mouse back, a right click places under the pointer, and the aim follows the pointer
+ * (terrain/TerrainView.tsx terrainPointer). Never on touch: a claim is only made for a mouse (canLockMouse), and a
+ * finger used last on a touch-screen laptop keeps the reticle.
+ */
+export const FREE_ATTR = 'data-mouse-free'
+let markedFree = false
+
+/** Mark the page's root while the mouse is free in a mode that wants it. */
+function markFree(on: boolean): void {
+  if (on === markedFree) return
+  markedFree = on
+  const root = typeof document !== 'undefined' ? document.documentElement : null
+  if (!root || typeof root.setAttribute !== 'function') return
+  if (on) root.setAttribute(FREE_ATTR, '')
+  else root.removeAttribute(FREE_ATTR)
 }
 
 /** The main scene's canvas, by its mark (scene/sceneCanvas.ts). */
@@ -351,6 +374,7 @@ function releaseSoon(): void {
     uninstall?.()
     uninstall = null
     swallowed = false
+    markFree(false)
     useMouseLock.setState({ wanted: false, locked: false })
     if (mouseLocked()) document.exitPointerLock()
   })
@@ -384,6 +408,8 @@ export function resetMouseLockForTests(): void {
   claims.length = 0
   uninstall?.()
   uninstall = null
+  markFree(false)
+  markedFree = false
   releasing = false
   lockLostAt = -Infinity
   freeing = false

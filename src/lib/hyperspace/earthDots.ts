@@ -18,8 +18,11 @@
  *    as many as cover a quarter of its disc, and always the same ones (the
  *    smallest identity hashes, sample.ts), so zooming back in brings the same
  *    dots back with no reshuffle.
- * 3. While the dots are closer together than 12 px on screen they take no
- *    tap: a tap on the globe picks the place, as it did before #1195.
+ * 3. While the dots are closer together than 14 px on screen they take no
+ *    tap: a tap on the globe picks the place, as it did before #1195. The
+ *    line was ruled at 12 px and raised to 14 so a tablet at 2^52 (dots about
+ *    13.8 px apart) behaves like a phone (review of #1216). Where they do take
+ *    one, a mouse takes a dot only within 3 px of its edge.
  * 4. In the sphere of interest (2^49 and finer) a dot takes a finger across
  *    44 px.
  * 5. The marks over a chosen dot (the yellow destination cube, the cyan
@@ -38,8 +41,10 @@ export const EARTH_DOT_MIN_PX = 1
 export const EARTH_DOT_MAX_PX = 3
 /** The most of the planet's disc the dots facing the camera may cover. */
 export const EARTH_DOT_COVER = 0.25
-/** Closer together than this on screen, CSS pixels, the dots take no finger. */
-export const FINGER_SPACING_MIN_PX = 12
+/** Closer together than this on screen, CSS pixels, the dots take no tap, finger or mouse. */
+export const TAP_SPACING_MIN_PX = 14
+/** How far past a dot's edge a mouse still takes it, CSS pixels (review of #1216: Points' own 0.35 cells was about 21 px on a desktop at 2^52). */
+export const MOUSE_SLACK_PX = 3
 /** How far from a dot on the open globe a finger still takes it, CSS pixels (#1195). */
 export const FINGER_REACH_PX = 14
 /** How far from a dot in the sphere of interest a finger still takes it, CSS pixels: a 44 px target. */
@@ -95,14 +100,19 @@ export function earthDotSpacingPx(count: number, radiusPx: number): number {
 
 /**
  * Whether the landfall dots take no tap at all, finger or mouse: on the open
- * globe while they are closer together than FINGER_SPACING_MIN_PX on screen,
+ * globe while they are closer together than TAP_SPACING_MIN_PX on screen,
  * so the tap goes to the globe and picks the place (owner, 2026-12-10: the
  * globe must be tappable; #1195's wider fingertip had every tap on a phone's
  * globe select a random landfall, and a desktop mouse at 2^53 did the same).
  * Never in the sphere of interest, where they are spread out.
  */
 export function earthDotsStandDown(sphere: boolean, spacingPx: number): boolean {
-  return !sphere && spacingPx < FINGER_SPACING_MIN_PX
+  return !sphere && spacingPx < TAP_SPACING_MIN_PX
+}
+
+/** How far from a landfall dot's centre a mouse takes it, CSS pixels: the dot itself and MOUSE_SLACK_PX around it. */
+export function landfallMouseReachPx(dotPx: number): number {
+  return dotPx / 2 + MOUSE_SLACK_PX
 }
 
 /** How far from a landfall dot a finger takes it, CSS pixels: a 44 px target in the sphere of interest, #1195's fingertip on the open globe. */

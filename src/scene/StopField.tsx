@@ -54,8 +54,8 @@ import { formatDistance } from 'sno-core/scale'
 import { WorldLabel } from './WorldLabel'
 import { FLEET_CUBE_PX, markerSide, projScaleOf } from '../lib/markerSize'
 import {
-  FINGER_REACH_PX, MARK_DOT_PX, capToPlanet, earthDotPx, earthDotSpacingPx, earthDotsDrawn, landfallDotPx,
-  earthDotsStandDown, landfallFingerReachPx, markCubePx, planetRadiusPx, priorityOrder,
+  FINGER_REACH_PX, MARK_DOT_PX, SPHERE_DOT_PX, capToPlanet, earthDotPx, earthDotSpacingPx, earthDotsDrawn, landfallDotPx,
+  earthDotsStandDown, landfallFingerReachPx, landfallMouseReachPx, markCubePx, planetRadiusPx, priorityOrder,
 } from '../lib/hyperspace/earthDots'
 import { blockedNearer } from './TapOccluder'
 import type { TapJudge } from './TapTarget'
@@ -150,7 +150,9 @@ export interface Globe { centre: [number, number, number]; radius: number }
  * The dots' own raycast. With a finger (hooks/useFingerInput.ts), a dot takes a tap within PICK_THRESHOLD of the ray
  * or `reach()` CSS pixels on screen at its depth (PICK_MIN_PX unless given), whichever is wider, and never one the
  * planet hides: the wider net would otherwise reach a dot on Earth's far side past the limb (review of the fix: the
- * globe's own hit, drawn on its back faces, comes after such a dot). With a mouse, Points' own raycast, as before.
+ * globe's own hit, drawn on its back faces, comes after such a dot). With a mouse, Points' own raycast, as before,
+ * unless `mouseReach` is given: then a mouse takes a dot within that many CSS pixels on screen and no farther, with no
+ * floor in cells, and never one the planet hides (Earth's landfalls: the dot and 3 px around it, review of #1216).
  * `screenHeight` is the canvas's CSS height; an orthographic camera keeps Points' own. While `standDown()` the dots
  * take no tap at all, finger or mouse: Earth's dots while they crowd the open globe, so the tap reaches the globe and
  * picks the place (owner, 2026-12-10; a mouse at 2^53 on a desktop had the same trouble, every click on the globe a
@@ -159,15 +161,19 @@ export interface Globe { centre: [number, number, number]; radius: number }
 export function fingerPick(
   screenHeight: number, finger: () => boolean, globe: () => Globe | null,
   reach: () => number = () => PICK_MIN_PX, standDown: () => boolean = () => false,
+  mouseReach?: () => number,
 ): (this: Points, raycaster: Raycaster, hits: Intersection[]) => void {
   return function raycast(this: Points, raycaster: Raycaster, hits: Intersection[]): void {
     if (standDown()) return
     const cam = raycaster.camera as PerspectiveCamera | undefined
-    if (!finger() || !cam || !(cam as { isPerspectiveCamera?: boolean }).isPerspectiveCamera || !(screenHeight > 0)) {
+    const byFinger = finger()
+    if ((!byFinger && !mouseReach) || !cam || !(cam as { isPerspectiveCamera?: boolean }).isPerspectiveCamera || !(screenHeight > 0)) {
       Points.prototype.raycast.call(this, raycaster, hits)
       return
     }
-    const reachPx = reach()
+    const reachPx = byFinger ? reach() : mouseReach!()
+    // A finger never takes less than Points' own threshold; a mouse takes exactly its reach on screen.
+    const floor = byFinger ? PICK_THRESHOLD : 0
     // Render units per CSS pixel at distance 1.
     const perPx = (2 * Math.tan((cam.fov * Math.PI) / 360)) / screenHeight
     const geometry = this.geometry
@@ -177,7 +183,7 @@ export function fingerPick(
     const far = o.distanceTo(this.localToWorld(sphere.center.clone())) + sphere.radius
     const prev = raycaster.params.Points.threshold
     const found: Intersection[] = []
-    raycaster.params.Points.threshold = Math.max(PICK_THRESHOLD, reachPx * perPx * far)
+    raycaster.params.Points.threshold = Math.max(floor, reachPx * perPx * far)
     try {
       Points.prototype.raycast.call(this, raycaster, found)
     } finally {
@@ -186,7 +192,7 @@ export function fingerPick(
     const earth = globe()
     const at = geometry.getAttribute('position')
     for (const h of found) {
-      if ((h.distanceToRay ?? 0) > Math.max(PICK_THRESHOLD, reachPx * perPx * h.distance)) continue
+      if ((h.distanceToRay ?? 0) > Math.max(floor, reachPx * perPx * h.distance)) continue
       // The dot itself, in the world (h.point is the ray's point nearest it, not the dot).
       if (earth && h.index !== undefined && hiddenBy(earth, o, dotAt.fromBufferAttribute(at, h.index).applyMatrix4(this.matrixWorld))) continue
       hits.push(h)
@@ -794,16 +800,17 @@ export function StopField({ axes }: Props): JSX.Element | null {
    * What the last frame measured on screen: the planet's radius (CSS px; infinite with no planet), and on the open
    * globe how many dots are drawn and how far apart they lie. Read by the raycast at a tap and by the marks.
    */
-  const onScreen = useRef({ radiusPx: Infinity, drawn: 0, spacingPx: Infinity })
+  const onScreen = useRef({ radiusPx: Infinity, drawn: 0, spacingPx: Infinity, dotPx: SPHERE_DOT_PX })
   const inSphere = useRef(false)
   inSphere.current = sphere !== null
   // Earth's landfalls take a tap by their own rule (earthDots.ts): none while they crowd the open globe, a finger
-  // across 44 px in the sphere of interest.
+  // across 44 px in the sphere of interest, a mouse within 3 px of the dot.
   const landfallRaycast = useMemo(
     () => fingerPick(
       screenHeight, fingerInput, earthNow,
       () => landfallFingerReachPx(inSphere.current),
       () => earthDotsStandDown(inSphere.current, onScreen.current.spacingPx),
+      () => landfallMouseReachPx(onScreen.current.dotPx),
     ),
     [screenHeight],
   )
@@ -820,11 +827,13 @@ export function StopField({ axes }: Props): JSX.Element | null {
     if (!globe || !cam.isPerspectiveCamera) {
       m.radiusPx = Infinity
       m.spacingPx = Infinity
+      m.dotPx = landfallDotPx(sphere !== null, scaleExp, Infinity)
       return
     }
     const [cx, cy, cz] = globe.centre
     const distance = Math.hypot(camera.position.x - cx, camera.position.y - cy, camera.position.z - cz)
     m.radiusPx = planetRadiusPx(globe.radius, distance, projScaleOf(size.height, cam.fov))
+    m.dotPx = landfallDotPx(sphere !== null, scaleExp, m.radiusPx)
     const mark = markMaterial.current
     if (mark) mark.size = capToPlanet(MARK_DOT_PX, m.radiusPx) * dpr
     const pts = fieldPoints.current

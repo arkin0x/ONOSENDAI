@@ -4,8 +4,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  EARTH_DOT_MAX_PX, EARTH_DOT_MIN_PX, FINGER_REACH_PX, FINGER_SPACING_MIN_PX, MARK_DOT_PX, SPHERE_FINGER_REACH_PX,
-  capToPlanet, earthDotPx, earthDotSpacingPx, earthDotsDrawn, earthDotsStandDown, landfallDotPx, landfallFingerReachPx, markCubePx,
+  EARTH_DOT_MAX_PX, EARTH_DOT_MIN_PX, FINGER_REACH_PX, MARK_DOT_PX, MOUSE_SLACK_PX, TAP_SPACING_MIN_PX, SPHERE_FINGER_REACH_PX,
+  capToPlanet, earthDotPx, earthDotSpacingPx, earthDotsDrawn, earthDotsStandDown, landfallDotPx, landfallFingerReachPx, landfallMouseReachPx, markCubePx,
   planetRadiusPx, priorityOrder,
 } from '../earthDots'
 import { drawnSet, hashHeight } from '../sample'
@@ -131,29 +131,45 @@ describe('the thinned dots are always the same dots', () => {
 })
 
 describe('who takes a finger', () => {
-  it('measures spacing on the disc: phone 2^50 to 2^53 under 12 px, desktop 2^52 and 2^50 over', () => {
-    expect(earthDotSpacingPx(5013, 226.7)).toBeLessThan(FINGER_SPACING_MIN_PX)
-    expect(earthDotSpacingPx(5013, 145.7)).toBeLessThan(FINGER_SPACING_MIN_PX)
-    expect(earthDotSpacingPx(5013, 139.6)).toBeLessThan(FINGER_SPACING_MIN_PX)
-    expect(earthDotSpacingPx(5013, 63.5)).toBeLessThan(FINGER_SPACING_MIN_PX)
+  it('stands down under 14 px: raised from the ruled 12 so a tablet at 2^52 behaves like a phone (review of #1216)', () => {
+    expect(TAP_SPACING_MIN_PX).toBe(14)
+    // Tablet (1024 x 768) at 2^52: the planet 390 px in radius, its dots about 13.8 px apart.
+    expect(earthDotSpacingPx(5014, 390)).toBeGreaterThan(12)
+    expect(earthDotsStandDown(false, earthDotSpacingPx(5014, 390))).toBe(true)
+    // Desktop (1440 x 900) at 2^52: 457 px, about 16 px apart, still takes a tap.
+    expect(earthDotsStandDown(false, earthDotSpacingPx(5014, 457))).toBe(false)
+  })
+
+  it('measures spacing on the disc: phone 2^50 to 2^53 under the line, desktop 2^52 and 2^50 over', () => {
+    expect(earthDotSpacingPx(5013, 226.7)).toBeLessThan(TAP_SPACING_MIN_PX)
+    expect(earthDotSpacingPx(5013, 145.7)).toBeLessThan(TAP_SPACING_MIN_PX)
+    expect(earthDotSpacingPx(5013, 139.6)).toBeLessThan(TAP_SPACING_MIN_PX)
+    expect(earthDotSpacingPx(5013, 63.5)).toBeLessThan(TAP_SPACING_MIN_PX)
     // Thinned at 2^54 they are still crowded.
-    expect(earthDotSpacingPx(1516, 31.1)).toBeLessThan(FINGER_SPACING_MIN_PX)
-    expect(earthDotSpacingPx(5013, 457)).toBeGreaterThan(FINGER_SPACING_MIN_PX)
-    expect(earthDotSpacingPx(5013, 742)).toBeGreaterThan(FINGER_SPACING_MIN_PX)
+    expect(earthDotSpacingPx(1516, 31.1)).toBeLessThan(TAP_SPACING_MIN_PX)
+    expect(earthDotSpacingPx(5013, 457)).toBeGreaterThan(TAP_SPACING_MIN_PX)
+    expect(earthDotSpacingPx(5013, 742)).toBeGreaterThan(TAP_SPACING_MIN_PX)
     expect(earthDotSpacingPx(0, 100)).toBe(Infinity)
     expect(earthDotSpacingPx(5013, Infinity)).toBe(Infinity)
   })
 
   it('crowded dots on the open globe take no tap; spread ones take #1195\'s fingertip; the sphere\'s take 44 px', () => {
     expect(earthDotsStandDown(false, 5)).toBe(true)
-    expect(earthDotsStandDown(false, FINGER_SPACING_MIN_PX - 0.01)).toBe(true)
-    expect(earthDotsStandDown(false, FINGER_SPACING_MIN_PX)).toBe(false)
+    expect(earthDotsStandDown(false, TAP_SPACING_MIN_PX - 0.01)).toBe(true)
+    expect(earthDotsStandDown(false, TAP_SPACING_MIN_PX)).toBe(false)
     expect(earthDotsStandDown(false, Infinity)).toBe(false)
     // In the sphere of interest, never, however close.
     expect(earthDotsStandDown(true, 5)).toBe(false)
     expect(landfallFingerReachPx(false)).toBe(FINGER_REACH_PX)
     expect(landfallFingerReachPx(true)).toBe(SPHERE_FINGER_REACH_PX)
     expect(SPHERE_FINGER_REACH_PX * 2).toBe(44)
+  })
+
+  it('a mouse takes the dot and 3 px around it: 4.5 px from a 3 px dot\'s centre, 5.5 px from a 5 px one', () => {
+    expect(MOUSE_SLACK_PX).toBe(3)
+    expect(landfallMouseReachPx(3)).toBe(4.5)
+    expect(landfallMouseReachPx(5)).toBe(5.5)
+    expect(landfallMouseReachPx(1)).toBe(3.5)
   })
 })
 

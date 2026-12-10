@@ -1,8 +1,9 @@
 /**
  * earthDotTaps.test.ts: who takes a tap among Earth's hyperjump dots (owner item 13, ruled 2026-12-10).
  *
- * - While the dots crowd the open globe (closer than 12 px on screen) they take no tap, finger or mouse, so the tap
- *   reaches the globe and picks the place, as it did before #1195. Spread out, a mouse is as it was.
+ * - While the dots crowd the open globe (closer than 14 px on screen) they take no tap, finger or mouse, so the tap
+ *   reaches the globe and picks the place, as it did before #1195. Spread out, a mouse takes a dot only within 3 px
+ *   of its edge (review of #1216), not Points' own 0.35 cells.
  * - In the sphere of interest a dot takes a finger across 44 px.
  * - A tiny planet's thinned dots are only the ones drawn: a dot past the draw range takes nothing.
  * - A star, a coin or a message under the same tap has it over a dot.
@@ -14,7 +15,7 @@ import { BufferGeometry, Float32BufferAttribute, Object3D, PerspectiveCamera, Po
 import { PICK_MIN_PX, fingerPick, opensUnderTap, type Globe } from '../StopField'
 import { BLOCKS_TAPS } from '../TapOccluder'
 import type { TapJudge } from '../TapTarget'
-import { FINGER_SPACING_MIN_PX, SPHERE_FINGER_REACH_PX, earthDotSpacingPx, earthDotsStandDown, landfallFingerReachPx } from '../../lib/hyperspace/earthDots'
+import { SPHERE_FINGER_REACH_PX, TAP_SPACING_MIN_PX, earthDotSpacingPx, earthDotsStandDown, landfallFingerReachPx, landfallMouseReachPx } from '../../lib/hyperspace/earthDots'
 
 const SIZE = 800
 
@@ -44,9 +45,9 @@ function dots(at: number[], drawn = Infinity): Points {
   return p
 }
 
-function hits(points: Points, ray: Raycaster, finger: boolean, reach: number, standDown = false): Intersection[] {
+function hits(points: Points, ray: Raycaster, finger: boolean, reach: number, standDown = false, mouseReach?: number): Intersection[] {
   const out: Intersection[] = []
-  fingerPick(SIZE, () => finger, () => null, () => reach, () => standDown).call(points, ray, out)
+  fingerPick(SIZE, () => finger, () => null, () => reach, () => standDown, mouseReach === undefined ? undefined : () => mouseReach).call(points, ray, out)
   return out
 }
 
@@ -54,7 +55,7 @@ describe('Earth\'s dots and a finger', () => {
   it('crowded on the open globe, they take no tap, finger or mouse: the tap goes on to the globe', () => {
     // Phone, EARTH view at 2^52: 5,013 dots on a planet 140 px in radius are about 5 px apart.
     const spacing = earthDotSpacingPx(5013, 139.6)
-    expect(spacing).toBeLessThan(FINGER_SPACING_MIN_PX)
+    expect(spacing).toBeLessThan(TAP_SPACING_MIN_PX)
     const off = earthDotsStandDown(false, spacing)
     expect(off).toBe(true)
     // A finger or a mouse right on the dot takes nothing.
@@ -62,9 +63,22 @@ describe('Earth\'s dots and a finger', () => {
     expect(hits(dots([0, 0, 0]), rayAt(2000, 0), false, landfallFingerReachPx(false), off)).toHaveLength(0)
   })
 
-  it('spread out, a mouse is as it was: Points\' own 0.35 units', () => {
+  it('without a mouse reach (the ports), a mouse is as it was: Points\' own 0.35 units', () => {
     expect(hits(dots([0, 0, 0]), rayAt(2000, 0), false, 0)).toHaveLength(1)
     expect(hits(dots([0, 0, 0]), rayAt(2000, 10), false, 0)).toHaveLength(0)
+  })
+
+  it('spread out (a desktop at 2^52), a mouse takes a 3 px dot within 3 px of its edge and no farther', () => {
+    const reach = landfallMouseReachPx(3)
+    // Near: at 30 units a cell is about 26 px on an 800 px canvas, so Points' own 0.35 would take a click 9 px off.
+    expect(hits(dots([0, 0, 0]), rayAt(30, 0), false, 0, false, reach)).toHaveLength(1)
+    expect(hits(dots([0, 0, 0]), rayAt(30, 4), false, 0, false, reach)).toHaveLength(1)
+    expect(hits(dots([0, 0, 0]), rayAt(30, 6), false, 0, false, reach)).toHaveLength(0)
+    expect(hits(dots([0, 0, 0]), rayAt(30, 10), false, 0, false, reach)).toHaveLength(0)
+    // Far: past Points' own threshold the reach is still 4.5 px on screen, not narrower.
+    expect(hits(dots([0, 0, 0]), rayAt(2000, 4), false, 0, false, reach)).toHaveLength(1)
+    // A finger is not narrowed by it.
+    expect(hits(dots([0, 0, 0]), rayAt(30, 10), true, landfallFingerReachPx(false), false, reach)).toHaveLength(1)
   })
 
   it('spread out on the open globe (a desktop at 2^52), #1195\'s fingertip', () => {

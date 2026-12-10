@@ -52,10 +52,12 @@ export const OPEN: TutorialStep = {
   id: 'open',
   title: 'Open it',
   caption: 'Tap the chest, then OPEN.',
-  hint: 'Tap the chest (or NEARBY), then OPEN.',
   explain: "Nothing opens by itself. This chest is locked to the box's region, and standing in the box gave you its key.",
-  keepChips: ['nearby'],
-  scene: { target: 'keep', highlight: '.nearby__chip' },
+  // No NEARBY chip on the chest cards (owner item #53, 2026-12-10: "in tutorial, the found nearby chip looks out of
+  // place. should be hidden"): the chest itself is the thing to tap. It comes back as the tutorial ends. With NEARBY
+  // gone the hint ("Tap the chest (or NEARBY), then OPEN.") would only say the caption again, so the line is the
+  // coach's own "Your turn.".
+  scene: { target: 'keep' },
   // The chest, its loot and the avatar framed clear of this card (owner, 2026-11-23).
   effect: 'chest-shot',
   wait: 'open-chest',
@@ -67,8 +69,7 @@ export const TAKE: TutorialStep = {
   title: 'Take it',
   caption: "What's in the chest is yours, but you must claim each item.",
   hint: 'Tap the chest again, then TAKE ALL.',
-  keepChips: ['nearby'],
-  scene: { target: 'keep', highlight: '.nearby__chip' },
+  scene: { target: 'keep' },
   explain: 'What you take goes in your ITEMS, in the menu. A shard you take can be placed in the world, built with, or changed in the workshop.',
   effect: 'chest-shot',
   wait: 'take',
@@ -283,8 +284,7 @@ export const FINISH: TutorialStep = {
   title: 'You made it!',
   caption: 'Another chest, with pieces to build a course of your own. OPEN it and TAKE them.',
   hint: 'Tap the chest to OPEN it, then again to TAKE ALL.',
-  keepChips: ['nearby'],
-  scene: { target: 'keep', highlight: '.nearby__chip' },
+  scene: { target: 'keep' },
   // Framed as the welcome chest is, once the player is out of WALK (in WALK the eye is theirs).
   effect: 'finish-shot',
   wait: 'take-finish',

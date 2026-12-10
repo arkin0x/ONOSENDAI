@@ -55,6 +55,7 @@ import { aimInView, digChunkKey, inMain, inView, standInMain, standInView } from
 import { chestCell, digChunk, toWorld, tutorialLayout, type TutorialLayout } from '../layout'
 import { PLOT_STAND } from '../course'
 import { saveGravity } from '../../store/walkGravity'
+import { EARTH_SCALE_EXP } from '../../lib/hyperspace/interest'
 
 const HEAD = { x: 0x1234567890abcdef12350n, y: 0xfedcba0987654321fed90n, z: 0x0f0f0f0f0f0f0f0f0f0f0n }
 const tut = () => useTutorial.getState()
@@ -306,6 +307,47 @@ describe('past the basics, through the real pad (review, 2026-12-08)', () => {
       useShards.setState({ pending: null })
       if (useBuilder.getState().active) useBuilder.getState().exit()
     }
+  })
+
+  it('TRAVEL TO EARTH from the choices (owner item #53c, 2026-12-10): the Earth card opens on the whole globe at its scale, never at 2^0 at the core', async () => {
+    await import('../earthRoute')
+    // From the Cyber City, as the tour comes: the choices card stands the player in MAIN, which walks at 2^0.
+    tut().start({ at: 'city' })
+    await settle(40)
+    tut().next()
+    await settle(40)
+    expect(stepId()).toBe('choice')
+    expect(inMain()).toBe(true)
+    expect(useCyberspace.getState().scaleExp).toBe(0)
+    tut().choose('hyperspace')
+    await settle(60)
+    expect(stepId()).toBe('earth')
+    const cs = useCyberspace.getState()
+    expect(cs.viewing()).toBe(true)
+    expect(cs.focus?.label).toBe('EARTH')
+    // MAIN closed before the look, so its zoom given back never lands on top of Earth's.
+    expect(cs.scaleExp).toBe(EARTH_SCALE_EXP)
+    expect(useTerrain.getState().active).toBe(false)
+    expect(inView()).toBe(true)
+    // The next cards keep the globe: picking a stop is a tap on it.
+    tut().next()
+    await settle(40)
+    expect(stepId()).toBe('earth-pick')
+    expect(useCyberspace.getState().scaleExp).toBe(EARTH_SCALE_EXP)
+    expect(useCyberspace.getState().focus?.label).toBe('EARTH')
+    // And the board card after it (SKIP here: no stop picked), the globe still framed.
+    tut().next()
+    await settle(40)
+    expect(stepId()).toBe('earth-board')
+    expect(useCyberspace.getState().scaleExp).toBe(EARTH_SCALE_EXP)
+    expect(useCyberspace.getState().focus?.label).toBe('EARTH')
+    // BACK to the choices: MAIN again, at its 2^0, nothing of Earth's look left.
+    for (let i = 0; i < 3; i++) { tut().back(); await settle(40) }
+    await settle(20)
+    expect(stepId()).toBe('choice')
+    expect(inMain()).toBe(true)
+    expect(useCyberspace.getState().scaleExp).toBe(0)
+    expect(useHyperspace.getState().viewOwned).toBe(false)
   })
 
 })

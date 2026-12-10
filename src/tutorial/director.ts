@@ -32,7 +32,8 @@ import { create } from 'zustand'
 import { coordToXyz, hexToCoord, type Plane } from 'cyberspace-core'
 import { onTutorialLifecycle, registerTutorialEffect, registerTutorialWatcher, useTutorial } from '../store/useTutorial'
 import { MAX_COMPUTE_HEIGHT, samePosition, useCyberspace } from '../store/useCyberspace'
-import { spawnPlace } from '../store/useDemo'
+import { spawnPlace, useDemo } from '../store/useDemo'
+import { useTv } from '../store/useTv'
 import { useShards } from '../store/useShards'
 import { useBuilder } from '../store/useBuilder'
 import { useOpenedChests, openedKey } from '../store/useOpenedChests'
@@ -43,7 +44,9 @@ import { TUTORIAL_DNA_EVENT } from './dna'
 import type { NostrEvent } from '../lib/events'
 import { exitHyperspaceView, useHyperspace, viewHyperspace } from '../store/useHyperspace'
 import { EARTH_SCALE_EXP, earthFrameDistance } from '../lib/hyperspace/interest'
-import { sceneFov } from '../store/portraitFov'
+import { sceneFov, useSceneSize } from '../store/portraitFov'
+import { currentPadMode } from '../store/padMode'
+import { pressView } from '../store/viewToggle'
 import { FINISH_CHEST, PLOT_STAND, atStart, courseToFrame, onDeck, onPlot, onTarget, targetAt } from './course'
 import { regionKeyOffThread } from '../lib/regionKeyOffThread'
 import type { Position } from '../lib/space'
@@ -52,7 +55,7 @@ import { readProgress, type TutorialAnchor } from './gate'
 import { COMMIT, OWNER_PUBKEY } from './script'
 import { arrivalCell, chestCell, digChunk, inDigChunk, inRegion, toWorld, type TutorialLayout } from './layout'
 import type { Stage } from './stage'
-import { HOP_FRAME_MS, setTutorialFrame, setTutorialShot, setTutorialSpin, setTutorialZoom, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
+import { HOP_FRAME_MS, setTutorialFrame, setTutorialRestore, setTutorialShot, setTutorialSpin, setTutorialZoom, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
 import { afterHop, holdGlide } from '../lib/hopStage'
 import { setMenuOpen } from '../hooks/useMenuOpen'
 import { usePanelLayout } from '../store/usePanelLayout'
@@ -265,6 +268,12 @@ onTutorialLifecycle({
   stop: (how) => {
     setTutorialSpin(false)
     setTutorialZoom(null)
+    // Skipped, paused or finished on the box card: the camera goes back out to where it was before that card's zoom
+    // (review of #1226), so play after the tutorial does not start close in. Not when the /demo tour or Cyberspace TV
+    // paused it: their own camera has the screen, and an ease back would run over it.
+    const camTaken = useDemo.getState().active || useTv.getState().on
+    setTutorialRestore(camTaken ? null : boxRestore)
+    boxRestore = null
     setTutorialFrame(null)
     setTutorialShot(null)
     if (how !== 'finished') unstage()
@@ -285,11 +294,95 @@ onTutorialLifecycle({
  */
 registerTutorialEffect('aim-box', () => {
   setTutorialSpin(true)
-  const off = aimOnce((layout) => { const a = arrivalCell(layout, useCyberspace.getState().position); return toWorld(layout.frame, a.f, a.r, a.u) })()
+  const arrival = (layout: TutorialLayout): Position => { const a = arrivalCell(layout, useCyberspace.getState().position); return toWorld(layout.frame, a.f, a.r, a.u) }
+  const off = aimOnce(arrival)()
+  // In close enough that the box and the chest fill the screen below the card (owner item #53, 2026-12-10: "the first
+  // step of the tutorial is too zoomed out"): asked as the stage comes in, and again once the first move is lined up
+  // (the orbit turns about the cursor, so the box is then nearer the middle). Eased, as the course's zoom is; the
+  // player's own zoom (2^0) is untouched.
+  let asked: number | null = null
+  const frameBox = (): boolean => {
+    const layout = useTutorialStage.getState().layout
+    if (!layout) return false
+    const cs = useCyberspace.getState()
+    const d = boxFrameDistance(sceneFov(), screenAspect(), COACH_COVER, boxReach(layout, cs.cursor, cs.position))
+    if (asked === null || Math.abs(d - asked) >= 0.5) { asked = d; setTutorialZoom(d) }
+    return samePosition(cs.cursor, arrival(layout))
+  }
+  const offs: Array<() => void> = []
+  const stopFraming = (): void => { for (const o of offs.splice(0)) o() }
+  const check = (): void => { if (frameBox()) stopFraming() }
+  /** The zoom this card asked, if the rig has not eased to it yet: gone. */
+  const dropZoom = (): void => { const cam = useTutorialCam.getState(); if (asked !== null && cam.zoom === asked && cam.from === null) setTutorialZoom(null) }
+  // A cursor move asks again only as the aim lines the first move up: the player's own moves (a player who wandered
+  // off is never aimed) leave the camera alone.
+  const onAim = (): void => { const layout = useTutorialStage.getState().layout; if (layout && samePosition(useCyberspace.getState().cursor, arrival(layout))) check() }
+  offs.push(useTutorialStage.subscribe(check), useCyberspace.subscribe((st, prev) => { if (st.cursor !== prev.cursor) onAim() }))
+  check()
+  // Where the camera stood as the rig took up this card's first zoom: where a skip or a pause puts it back.
+  let before: number | null = null
+  // A phone turned while the card is up: the framing fitted again to the new shape (review of #1226).
+  let live = true
+  const offSize = useSceneSize.subscribe(() => { queueMicrotask(() => { if (live) frameBox() }) })
+  const offCam = useTutorialCam.subscribe((cam, prev) => {
+    if (before === null && asked !== null && cam.zoom === asked && cam.zoomFrom !== null) before = cam.zoomFrom
+    // COMMIT: the first hop's frame takes the camera from here (showFirstHop), and the box's zoom never comes back
+    // after it, nor is the old distance put back once the player has moved.
+    if (cam.frame !== null && prev.frame === null) { stopFraming(); offSize(); live = false; before = null; dropZoom() }
+  })
   // COMMIT frames the hop; the landing eases in over the shoulder toward the chest where the stage put it.
   const offHop = showFirstHop((layout) => { const c = chestCell(layout); return toWorld(layout.frame, c.f, c.r, c.u) })
-  return () => { setTutorialSpin(false); if (off) off(); offHop() }
+  return () => {
+    setTutorialSpin(false)
+    stopFraming()
+    offSize()
+    live = false
+    offCam()
+    // An ease still under way goes with the card; one that arrived is the player's camera now.
+    dropZoom()
+    // Handed to the lifecycle's stop, which runs straight after when the card goes with the tutorial (a skip, a pause,
+    // a finish); on to another card, nothing takes it.
+    boxRestore = before
+    queueMicrotask(() => { boxRestore = null })
+    if (off) off()
+    offHop()
+  }
 })
+
+/** The distance the box card found the camera at, for the stop that follows its cleanup (aim-box, onTutorialLifecycle). */
+let boxRestore: number | null = null
+
+/**
+ * How far the box step's framing must reach from the cursor, the orbit's
+ * centre, in cells: to the green box's farthest corner (8 gibsons on a side)
+ * and to the player. The chest is inside the box. About 10 once the first
+ * move is lined up (the cursor just inside the box's near side), about 15
+ * before (the cursor on the player beside the box).
+ */
+export function boxReach(layout: Pick<TutorialLayout, 'frame'>, cursor: Position, avatar: Position): number {
+  // A gibson's outer edge, `pad` past its centre on each axis, away from the cursor.
+  const far = (p: Position, pad: number): number => Math.hypot(...[p.x - cursor.x, p.y - cursor.y, p.z - cursor.z].map((d) => Number(d) + (d < 0n ? -pad : pad)))
+  let reach = far(avatar, 0)
+  for (const f of [0, 7]) for (const r of [0, 7]) for (const u of [0, 7]) reach = Math.max(reach, far(toWorld(layout.frame, f, r, u), 0.5))
+  return reach
+}
+
+/**
+ * How far out the camera stands on the box step, in cells (owner item #53):
+ * `reach` (boxReach) fits the narrower half of what the card leaves
+ * (earthFrameDistance's rule), never farther than the scene's usual 26. On a
+ * phone held upright the wide portrait angle made those 26 cells show the box
+ * as a speck; a wide screen keeps them.
+ */
+export function boxFrameDistance(fovDeg: number, aspect: number, cover: number, reach: number): number {
+  const tall = Math.tan((fovDeg * Math.PI) / 360)
+  const free = Math.max(0.1, 1 - 2 * Math.min(0.45, Math.max(0, cover)))
+  const half = Math.atan(Math.min(tall * free, tall * (aspect > 0 ? aspect : 1)))
+  return Math.min(BOX_START, reach / Math.sin(half))
+}
+
+/** The scene's own starting distance (scene/Scene.tsx START_DISTANCE): the box step never stands farther out than it did. */
+const BOX_START = 26
 
 /**
  * The first hop, shown so a newcomer sees it (owner, 2026-11-12: "when they
@@ -754,6 +847,18 @@ registerTutorialEffect('workshop-step', () => {
 })
 
 /**
+ * Out of MAIN before a card opens a look, as the pad's VIEW leaves it
+ * (store/viewToggle.ts openViewAt), so VIEW again comes back to MAIN. The
+ * choices card stands the player in MAIN, which walks at 2^0; a look opened
+ * on top of it ended the walk, and MAIN closing then gave back the zoom from
+ * before it, 2^0, over the look's own: TRAVEL TO EARTH opened at Earth's
+ * core, the planet out of sight (owner item #53, 2026-12-10).
+ */
+function outOfMain(): void {
+  if (currentPadMode() === 'terrain') pressView()
+}
+
+/**
  * Earth through the free view, as the view menu's EARTH shows it, but in the
  * player's own plane: EARTH lines up dataspace for the next move (it is a
  * dataspace place), and a newcomer in ideaspace would come back from the
@@ -762,6 +867,7 @@ registerTutorialEffect('workshop-step', () => {
  * Looking costs nothing; only a ride does (T9).
  */
 registerTutorialEffect('view-earth', () => {
+  outOfMain()
   viewHyperspace({ x: 1n << 84n, y: 1n << 84n, z: 1n << 84n }, 0, 'EARTH', EARTH_SCALE_EXP, null)
   // Out far enough for the whole planet, on a phone held upright too: the
   // orbit was left where the course or the workshop had it (owner, 2026-11-13).

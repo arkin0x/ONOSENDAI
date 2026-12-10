@@ -1,8 +1,8 @@
 /**
  * hopHoldBring.test.ts - Enter's and HOP HERE's press bring VIEW's cursor to the view first (owner item 58,
  * 2026-12-10; store/hopHold.ts pressHopHold, lib/viewFly.ts bringCursorDown): the route is worked out and the hop goes
- * for the cursor as brought; while held the cursor stays with the view, so a drag ends the bar with nothing sent and it
- * starts again once the cursor rests (REARM_MS); let go, nothing more follows. The scene's bring is stood in for here
+ * for the cursor as brought; while held the cursor stays with the view, so a drag ends the bar with nothing sent and
+ * nothing starts it again; a press while a move is proved brings nothing; SCAN coming on brings the cursor too. The scene's bring is stood in for here
  * by a fake that aims the view one cell off (scene/viewCursorStays.test.ts drives the real one).
  */
 
@@ -37,10 +37,11 @@ vi.mock('../../lib/workers', async (orig) => ({
 
 import { useCyberspace } from '../useCyberspace'
 import { switchMode } from '../padMode'
-import { HOP_HOLD_MS, REARM_MS, liftHopHold, pressHopHold, resetHopHold, useHopHold } from '../hopHold'
+import { HOP_HOLD_MS, liftHopHold, pressHopHold, resetHopHold, useHopHold } from '../hopHold'
 import { placeSpawn } from '../fixtures/placeSpawn'
 import { moveDirection } from '../../lib/moves'
 import { bringingCursor, setCursorBringer, useViewFly } from '../../lib/viewFly'
+import { useScan } from '../useScan'
 import type { Position } from '../../lib/space'
 
 const S = () => useCyberspace.getState()
@@ -108,39 +109,47 @@ describe('Enter or HOP HERE pressed: the cursor comes first (owner item 58)', ()
     expect(S().cursor).toEqual(to)
   })
 
-  it('held, a drag ends the bar with nothing sent; once the cursor rests the bar starts again there, and a full bar hops there', async () => {
+  it('held, a fly drags the cursor and ends the bar with nothing sent; resting after it, still held, starts nothing', () => {
     viewFlownRight()
     vi.useFakeTimers()
     pressHopHold(Date.now(), 'key')
+    expect(useHopHold.getState().phase).toBe('holding')
     // The held press drags the cursor a cell further (as a fly would, scene/ViewFly.ts).
     S().moveCursor(moveDirection(S().axes(), 'right'))
-    const dragged = { ...S().cursor }
     expect(useHopHold.getState().phase).toBeNull()
-    vi.advanceTimersByTime(REARM_MS - 50)
+    // Still held, at rest, for far longer than the bar.
+    vi.advanceTimersByTime(HOP_HOLD_MS * 3)
     expect(useHopHold.getState().phase).toBeNull()
-    vi.advanceTimersByTime(60)
-    expect(useHopHold.getState().phase).toBe('holding')
-    vi.advanceTimersByTime(HOP_HOLD_MS + 10)
-    vi.useRealTimers()
-    await new Promise((r) => setTimeout(r, 0))
-    expect(posted).toHaveLength(1)
-    expect(posted[0].to).toEqual(dragged)
-    S().cancel()
+    expect(posted).toEqual([])
+    expect(bringingCursor()).toBe(true)
+    liftHopHold('key')
+    expect(posted).toEqual([])
   })
 
-  it('still flying when the cursor would have rested: the bar waits for the fly to stop', () => {
-    viewFlownRight()
-    vi.useFakeTimers()
-    pressHopHold(Date.now(), 'key')
-    useViewFly.setState({ key: 1 })
-    S().moveCursor(moveDirection(S().axes(), 'right'))
-    vi.advanceTimersByTime(REARM_MS * 3)
-    expect(useHopHold.getState().phase).toBeNull()
-    useViewFly.setState({ key: 0 })
-    vi.advanceTimersByTime(REARM_MS + 10)
-    expect(useHopHold.getState().phase).toBe('holding')
-    vi.advanceTimersByTime(HOP_HOLD_MS * 2)
-    liftHopHold('key')
+  it('a press while a move is being proved brings nothing: the cursor stays and the panel says why', () => {
+    const to = viewFlownRight()
+    const before = { ...S().cursor }
+    useCyberspace.setState({ proof: { ...S().proof, status: 'computing' } })
+    try {
+      vi.useFakeTimers()
+      expect(pressHopHold(Date.now(), 'pointer')).toBe(false)
+      expect(S().cursor).toEqual(before)
+      expect(S().cursor).not.toEqual(to)
+      expect(bringingCursor()).toBe(false)
+      expect(useHopHold.getState().refusal).toBe('busy')
+    } finally {
+      useCyberspace.setState({ proof: { ...S().proof, status: 'idle' } })
+    }
+  })
+
+  it('SCAN coming on brings the cursor to the view first, so its cube is the one in sight', () => {
+    const to = viewFlownRight()
+    useScan.getState().enter()
+    try {
+      expect(useScan.getState().active).toBe(true)
+      expect(S().cursor).toEqual(to)
+      expect(bringingCursor()).toBe(false)
+    } finally { useScan.getState().exit(true) }
   })
 
   it('let go, a later move of the cursor starts nothing', () => {
@@ -149,7 +158,7 @@ describe('Enter or HOP HERE pressed: the cursor comes first (owner item 58)', ()
     pressHopHold(Date.now(), 'key')
     liftHopHold('key')
     S().moveCursor(moveDirection(S().axes(), 'right'))
-    vi.advanceTimersByTime(REARM_MS + HOP_HOLD_MS * 2)
+    vi.advanceTimersByTime(HOP_HOLD_MS * 3)
     expect(useHopHold.getState().phase).toBeNull()
     expect(posted).toEqual([])
   })

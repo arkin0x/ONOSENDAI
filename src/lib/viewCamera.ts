@@ -135,6 +135,15 @@ export class ViewOffset {
   private glideAt = 0
   private glideTo: 0 | 1 = 0
   private flying = false
+  /**
+   * Whether the cursor follows the view here, so a fly at rest lands it: the rig says each frame (scene/ViewFly.ts
+   * follows: lib/viewFly.ts viewFollow, or a placement under way, which keeps the old way). Unset, viewFollow says.
+   */
+  follow: boolean | null = null
+
+  private get follows(): boolean {
+    return this.follow ?? viewFollow.cursor
+  }
 
   /** Whether the view has flown from the cursor and not yet landed. */
   get flown(): boolean {
@@ -283,7 +292,7 @@ export class ViewOffset {
   recentre(): boolean {
     // With the cursor no longer following the view (lib/viewFly.ts viewFollow), what is flown stays until something
     // takes it: recentre does, so the camera glides back to the cursor wherever it was left (owner item 58).
-    const fly = !viewFollow.cursor && this.flown
+    const fly = !this.follows && this.flown
     const off = this.panned || this.kept || fly
     this.bakeEasing()
     if (fly) {
@@ -426,7 +435,7 @@ export class ViewOffset {
     }
     // Only while the cursor follows the view (lib/viewFly.ts viewFollow; owner item 58 turned it off): else the view
     // stays flown, however long it rests, and the cursor waits where it was left.
-    if (viewFollow.cursor && this.flown && !this.flying && this.idleMs >= LAND_IDLE_MS) {
+    if (this.follows && this.flown && !this.flying && this.idleMs >= LAND_IDLE_MS) {
       this.glideTo = 1
       return 'glide-start'
     }

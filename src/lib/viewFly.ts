@@ -214,6 +214,18 @@ interface ViewFlyState {
    * phone you look down and fly to descend). Set per press from the input that started it, not from the device.
    */
   buttonTouch: boolean
+  /**
+   * Enter or HOP HERE held, bringing the cursor along (bringCursorDown; owner item 58): HOP HERE keeps its look while
+   * pressed, wherever the cursor lands (hud/TouchControls.tsx). Null when neither holds it.
+   */
+  bring: 'key' | 'pointer' | null
+  /**
+   * Where a press of Enter or HOP HERE would put the cursor now: the gibson the view centres on, while the view is a
+   * cell or more off the cursor and the cursor does not follow it (scene/ViewFly.ts); null otherwise. HOP HERE stands
+   * ready, and says TOO FAR, for this; the recenter button shows while it is set.
+   */
+  bringTo: Position | null
+  setBringTo: (to: Position | null) => void
   setFlown: (flown: boolean) => void
   /** The fly button's way, and whether a finger pressed it (buttonTouch). */
   setButton: (dir: FlyDir, touch?: boolean) => void
@@ -233,6 +245,13 @@ export const useViewFly = create<ViewFlyState>((set, get) => ({
   strafe: 0,
   vert: 0,
   buttonTouch: false,
+  bring: null,
+  bringTo: null,
+  setBringTo: (bringTo) => {
+    const was = get().bringTo
+    if (was === bringTo || (was && bringTo && was.x === bringTo.x && was.y === bringTo.y && was.z === bringTo.z)) return
+    set({ bringTo })
+  },
   setFlown: (flown) => { if (get().flown !== flown) set({ flown }) },
   setButton: (button, touch = false) => {
     const buttonTouch = button !== 0 && touch
@@ -312,8 +331,6 @@ export function setFlyLanding(source: (() => Position | null) | null): void {
   landingSource = source
 }
 export function flyLanding(): Position | null {
-  // The cursor no longer follows the view (viewFollow): a press steps from where the cursor is.
-  if (!viewFollow.cursor) return null
   return landingSource ? landingSource() : null
 }
 
@@ -351,8 +368,9 @@ export function landFly(home = false): void {
 /**
  * Whether VIEW's cursor follows the camera (owner item 58, 2026-12-10: "how about the cursor doesn't automatically
  * follow where the VIEW camera goes - it's kinda annoying how it pops in front of you. It should only go to where the
- * VIEW camera is when you hit enter or the HOP HERE button, for however long you touch it"). Off: a fly, a zoom, BUILD
- * and a pad press never land the cursor where the view has flown; Enter and HOP HERE bring it (bringCursorDown), and
+ * VIEW camera is when you hit enter or the HOP HERE button, for however long you touch it"). Off: a fly, a zoom and a
+ * pad press never land the cursor where the view has flown (a placement under way still does: scene/ViewFly.ts
+ * follows); Enter and HOP HERE bring it (bringCursorDown), and
  * keep it with the camera while held. On is the old way (a fly lands the cursor just ahead of the camera once it
  * rests, arkinox 2026-11-12), kept for the tests written against it and as the one switch back.
  */
@@ -367,28 +385,26 @@ export function setCursorBringer(fn: (() => void) | null): void {
   bringer = fn
 }
 
-/** Who holds the cursor with the camera now: Enter, or HOP HERE pressed; null when neither. */
-let bringHeld: 'key' | 'pointer' | null = null
-
 /** Enter or HOP HERE went down: the cursor comes to the view now, and stays with it while held (scene/ViewFly.ts). */
 export function bringCursorDown(via: 'key' | 'pointer'): void {
-  bringHeld = via
+  if (useViewFly.getState().bring !== via) useViewFly.setState({ bring: via })
+  bringer?.()
+}
+
+/** The cursor to the view once, nothing held: SCAN starting (store/useScan.ts), so it never scans a cube out of sight. */
+export function bringCursorOnce(): void {
   bringer?.()
 }
 
 /** Let go (or, with no `via`, whoever held it): the cursor stays where it was left. */
 export function bringCursorUp(via?: 'key' | 'pointer'): void {
-  if (via === undefined || bringHeld === via) bringHeld = null
+  const held = useViewFly.getState().bring
+  if (held !== null && (via === undefined || held === via)) useViewFly.setState({ bring: null })
 }
 
 /** Whether Enter or HOP HERE holds the cursor with the camera now. */
 export function bringingCursor(): boolean {
-  return bringHeld !== null
-}
-
-/** Which of the two holds the cursor with the camera, or null. */
-export function cursorBringVia(): 'key' | 'pointer' | null {
-  return bringHeld
+  return useViewFly.getState().bring !== null
 }
 
 /**

@@ -120,6 +120,7 @@ async function run(size) {
   check(flown.cursor === start.cursor, `${size.name}: the cursor stayed where it was (${flown.cursor})`)
   const hop = await centreOf(page, '.viewhop')
   check(!!hop, `${size.name}: HOP HERE stands ready with the view flown off the cursor`)
+  check(!!(await centreOf(page, '.recentre')), `${size.name}: the recenter button shows with the view off the cursor`)
   await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-2-flown-cursor-left.png` })
   if (MODE === 'before' || !hop) { await ctx.close(); return }
 
@@ -134,6 +135,7 @@ async function run(size) {
   const after = await state(page)
   check(after.cursor === held.cursor, `${size.name}: let go, the cursor stays where it was brought`)
   check(after.position === start.position, `${size.name}: let go early, no hop`)
+  check(!(await centreOf(page, '.recentre')), `${size.name}: the recenter button goes once the cursor is brought`)
   await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-4-after-hop-here.png` })
 
   if (!size.touch) {
@@ -147,6 +149,19 @@ async function run(size) {
     await page.keyboard.up('Enter'); await settle(page, 1500)
     check(entered.cursor !== again.cursor, `${size.name}: Enter brought the cursor (${entered.cursor})`)
     check((await state(page)).position === start.position, `${size.name}: Enter let go early, no hop`)
+  }
+
+  // The recenter button sends the camera back to the cursor, the cursor staying where it is.
+  await fly(1500)
+  const left = await state(page)
+  const rc = await centreOf(page, '.recentre')
+  check(!!rc, `${size.name}: the recenter button shows again after another fly`)
+  await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-5-recenter-shown.png` })
+  if (rc) {
+    const up3 = await press(page, size, rc, 0); await settle(page, 100); await up3()
+    await settle(page, 1500)
+    check((await state(page)).cursor === left.cursor, `${size.name}: recenter leaves the cursor where it was`)
+    check(!(await centreOf(page, '.recentre')), `${size.name}: and the button goes with the camera back on the cursor`)
   }
 
   // The held shot last (the screenshot can outlast the bar, so a hop may follow it): another fly, HOP HERE held.

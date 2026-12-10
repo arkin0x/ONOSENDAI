@@ -202,8 +202,11 @@ export function nextAction(): NextActionView | null {
   return nextActionFor(s.position, s.cursor, hopPlane(s), cal.hopHeight, cal.sidestepHeight, s.cloud.limits, from, s.headPlane)
 }
 
-/** The same, for a component. */
-export function useNextAction(): NextActionView | null {
+/**
+ * The same, for a component. `to`, when given, stands in for the cursor: where a press of HOP HERE would bring it
+ * (lib/viewFly.ts bringTo; owner item 58), so the button says TOO FAR for where the hop would go. Null `to`: nothing.
+ */
+export function useNextAction(to?: Position | null): NextActionView | null {
   // A move is yours to make only from your head or your own VIEW, where HOP goes to the view's cursor (hopHome).
   const home = useCyberspace((s) => hopHome(s))
   const position = useCyberspace((s) => s.position)
@@ -221,7 +224,8 @@ export function useNextAction(): NextActionView | null {
   const sha256PerSec = useCalibration((s) => s.sha256PerSec)
   const experience = useExperience((s) => ratioOf(s.samples))
   const from = offloadFromFor(profile, hopCeil, sidestepCeil, limits, { provider: provider ?? null, signerKind, cantorMsByHeight, sha256PerSec, experience })
-  return home ? nextActionFor(position, cursor, plane, hopCeil, sidestepCeil, limits, from, headPlane) : null
+  if (to === null) return null
+  return home ? nextActionFor(position, to ?? cursor, plane, hopCeil, sidestepCeil, limits, from, headPlane) : null
 }
 
 /** What the COMMIT button says for each next action. */

@@ -25,8 +25,9 @@
  * The press first brings the cursor to where the view is (owner item 58, 2026-12-10: the cursor "should only go to
  * where the VIEW camera is when you hit enter or the HOP HERE button, for however long you touch it"; lib/viewFly.ts
  * bringCursorDown), so the route is worked out for the cursor as brought. While held the cursor stays with the view,
- * so a fly drags it: a move of the cursor still ends the bar at once with nothing sent, and once the cursor has rested
- * REARM_MS with the press still down the bar starts again where it now is (pressHopHold, liftHopHold).
+ * so a fly drags it, but a move of the cursor still ends the bar at once with nothing sent, and nothing starts it
+ * again: a hop only ever comes from a fresh press held still for the whole bar (pressHopHold, liftHopHold). A press
+ * while a move is being proved brings nothing.
  *
  * The hold is timed here, not by the component, so a key and a finger share
  * it and a test can drive it with fake timers.
@@ -36,7 +37,7 @@ import { create } from 'zustand'
 import { hopHome, hopLinedUp, hopPlane, samePosition, useCyberspace } from './useCyberspace'
 import type { Position } from '../lib/space'
 import { nextAction, useOffer } from './useOffer'
-import { bringCursorDown, bringCursorUp, bringingCursor, cursorBringVia, flyAsked } from '../lib/viewFly'
+import { bringCursorDown, bringCursorUp, bringingCursor } from '../lib/viewFly'
 
 /**
  * How long the hold lasts before the hop goes, ms. Was about a second (PROPOSAL-v2.md 7, small choice 1); the owner,
@@ -164,14 +165,12 @@ export function fillHopHold(): void {
   if (next.action === 'offload') {
     useHopHold.setState({ ...IDLE })
     bringCursorUp()
-    cancelRearm()
     useOffer.getState().request(next.cursorKey)
     return
   }
   useHopHold.setState({ phase: 'done' })
   // The hop goes to the cursor as it stands now: a press still held drags it no further (lib/viewFly.ts).
   bringCursorUp()
-  cancelRearm()
   // The commit says no in its own words (proof 'infeasible'), at once or after its look at the relays: the panel
   // shows that instead of HOP COMMITTED and PROVING (review of #1093), even if it had already gone down.
   const before = useCyberspace.getState().proof
@@ -201,45 +200,19 @@ export function commitHopHoldNow(): boolean {
 }
 
 /**
- * How long the cursor, dragged by a held Enter or HOP HERE, must rest before the bar starts again where it is, ms:
- * long enough that a fly's crossing from one cell to the next is not taken for rest.
- */
-export const REARM_MS = 300
-
-let rearmTimer: ReturnType<typeof setTimeout> | null = null
-
-function cancelRearm(): void {
-  if (rearmTimer) { clearTimeout(rearmTimer); rearmTimer = null }
-}
-
-/** The held press dragged the cursor: the bar starts again once it has rested REARM_MS, if the press is still down. */
-function rearmLater(): void {
-  cancelRearm()
-  rearmTimer = setTimeout(() => {
-    rearmTimer = null
-    const via = cursorBringVia()
-    if (!via || useHopHold.getState().phase === 'holding') return
-    // Still flying: not rest yet.
-    if (flyAsked()) { rearmLater(); return }
-    startHopHold(Date.now(), via)
-  }, REARM_MS)
-}
-
-/**
  * Enter or HOP HERE pressed: the cursor comes to the view (lib/viewFly.ts bringCursorDown) and stays with it while
  * held, then the hold starts on the cursor as brought (startHopHold). True when the bar started.
  */
 export function pressHopHold(now: number = Date.now(), via: HopVia = 'pointer'): boolean {
-  bringCursorDown(via)
-  // The bring's own move of the cursor is not a drag.
-  cancelRearm()
+  // A move being proved, or a route stepping: the press says so (startHopHold) and the cursor stays where it is.
+  const cs = useCyberspace.getState()
+  if (cs.proof.status !== 'computing' && cs.plan === null) bringCursorDown(via)
   return startHopHold(now, via)
 }
 
 /** Enter or HOP HERE let go: the cursor stays where it was left, and before a full bar nothing happens. */
 export function liftHopHold(via?: HopVia): void {
   bringCursorUp(via)
-  if (!bringingCursor()) cancelRearm()
   releaseHopHold()
 }
 
@@ -253,7 +226,6 @@ export function releaseHopHold(): void {
 /** Put the panel down at once (VIEW left, a test's reset). */
 export function resetHopHold(): void {
   clearTimers()
-  cancelRearm()
   bringCursorUp()
   useHopHold.setState({ ...IDLE })
 }
@@ -262,16 +234,12 @@ export function resetHopHold(): void {
 // viewing() reads the live state (get()), so the last answer is kept here rather than asked of `prev`.
 // The cursor moved while held (a key, a tap, a fly's landing), or the view turned to the other plane (P): the hold ends
 // at once with nothing sent, rather than a refusal at the end of a full bar.
-// A press still held (Enter or HOP HERE, lib/viewFly.ts bringingCursor) that drags the cursor starts the bar again once
-// the cursor rests (rearmLater).
+// A press still held (Enter or HOP HERE) that drags the cursor ends the bar the same way, and nothing starts it again.
 let wasViewing = false
-useCyberspace.subscribe((s, prev) => {
+useCyberspace.subscribe((s) => {
   const now = s.viewing()
   const holding = useHopHold.getState().phase === 'holding'
   if (wasViewing && !now && (holding || bringingCursor())) resetHopHold()
-  else if (holding && heldCursor && (!samePosition(heldCursor, s.cursor) || hopPlane(s) !== heldPlane)) {
-    releaseHopHold()
-    if (bringingCursor()) rearmLater()
-  } else if (bringingCursor() && now && s.cursor !== prev.cursor && useHopHold.getState().phase !== 'done') rearmLater()
+  else if (holding && heldCursor && (!samePosition(heldCursor, s.cursor) || hopPlane(s) !== heldPlane)) releaseHopHold()
   wasViewing = now
 })

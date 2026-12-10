@@ -36,7 +36,7 @@ vi.mock('../../lib/relay', async (importOriginal) => ({
 
 import { flyGesture, panGesture, viewOffset, viewRig, type RigCamera } from '../ViewFly'
 import { bringCursorDown, bringCursorUp, bringingCursor, landFly, useViewFly, viewFollow } from '../../lib/viewFly'
-import { EASE_BACK_MS, LAND_IDLE_MS, LAND_LERP_MS } from '../../lib/viewCamera'
+import { EASE_BACK_MS, LAND_IDLE_MS, LAND_LERP_MS, useViewPan } from '../../lib/viewCamera'
 import { ORBIT_MIN_DISTANCE } from '../camera'
 import { alignedOrigin, useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
@@ -216,17 +216,15 @@ describe('the cursor stays where it was left (owner item 58)', () => {
     expect(h.cam.target.distanceTo(h.cursorAt())).toBeLessThan(1e-6)
   })
 
-  it('BUILD entering lands nothing: the cursor stays and the camera eases back to it', () => {
+  it('BUILD and placing are as they were: entering lands the fly where the view is, and a fly in it lands again', () => {
     cs().viewHere()
     h.frame()
     const from = cs().cursor
     flyFor(1000)
     useBuilder.getState().enter('build')
-    expect(cs().cursor).toEqual(from)
-    h.run(EASE_BACK_MS + 100)
-    expect(cs().cursor).toEqual(from)
+    expect(cs().cursor).not.toEqual(from)
+    expect(useBuilder.getState().leftAvatar).toBe(true)
     expect(viewOffset.flown).toBe(false)
-    expect(h.cam.target.distanceTo(h.cursorAt())).toBeLessThan(1e-6)
   })
 
   it('RECALL (landFly home) lands nothing on its way home, and the view lets go of the fly', () => {
@@ -309,6 +307,48 @@ describe('Enter or HOP HERE brings it (owner item 58)', () => {
     expect(cs().cursor).toBe(from)
     expect(h.cam.position.distanceTo(cam)).toBeLessThan(1e-9)
     bringCursorUp('key')
+  })
+
+  it('held through a fly\'s stop, the cursor ends just ahead of the camera, as a press brings it', () => {
+    cs().viewHere()
+    h.frame()
+    // The first fly from VIEW orbits 10 cells out: held, the cursor rides that far ahead while flying.
+    bringCursorDown('key')
+    useViewFly.getState().setButton(1)
+    h.run(1000)
+    useViewFly.getState().setButton(0)
+    coast()
+    h.frame()
+    expect(h.orbit().length()).toBeCloseTo(ORBIT_MIN_DISTANCE, 6)
+    expect(h.cursorAt().distanceTo(h.cam.position)).toBeLessThan(ORBIT_MIN_DISTANCE + Math.sqrt(3) / 2)
+    bringCursorUp('key')
+  })
+
+  it('where a press would bring it is told (HOP HERE, the recenter button) only while the view is a cell or more off the cursor', () => {
+    cs().viewHere()
+    h.frame()
+    expect(useViewFly.getState().bringTo).toBeNull()
+    expect(useViewPan.getState().panned).toBe(false)
+    // The view flown under half a cell off the cursor: still the cursor's cell, nothing to bring.
+    viewOffset.setFlown(0.3, 0, 0)
+    h.frame()
+    expect(viewOffset.flown).toBe(true)
+    expect(useViewFly.getState().bringTo).toBeNull()
+    expect(useViewPan.getState().panned).toBe(false)
+    viewRig.reset()
+    h.frame()
+    flyFor(1000)
+    h.frame()
+    const to = useViewFly.getState().bringTo
+    expect(to).not.toBeNull()
+    expect(useViewPan.getState().panned).toBe(true)
+    // The press brings it exactly there.
+    bringCursorDown('key')
+    expect(cs().cursor).toEqual(to)
+    bringCursorUp('key')
+    h.frame()
+    expect(useViewFly.getState().bringTo).toBeNull()
+    expect(useViewPan.getState().panned).toBe(false)
   })
 
   it('one hand lifting does not end the other\'s hold', () => {

@@ -115,7 +115,7 @@ registerTutorialEffect('hyperspace-first', hyperspaceFirst)
 
 /** What the BOARD step says in place of its hint while no stop is picked. */
 export const BOARD_PICK_FIRST_NOTE = 'Pick a stop first: one of the short trips below.'
-/** What glows then: the hamburger while the menu is shut, then BOARD's reason line with its SHOW EARTH and PICK ONE. */
+/** What glows then: the hamburger while the menu is shut, then BOARD's reason line with its PICK ONE. */
 export const BOARD_PICK_FIRST_GLOW = `${MENU_SHUT}, [data-panel-id="hyperspace"] .hyper__why`
 
 /**

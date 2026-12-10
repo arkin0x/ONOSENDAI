@@ -50,7 +50,6 @@ import { closeScrubber, exitHyperspaceView, firstUnhashedHeight, getBlockHash, m
 import { Explanation } from './Explanation'
 import { useChainUi } from '../store/useChainUi'
 import { setRideDestination } from '../store/destination'
-import { runTutorialEffect } from '../store/useTutorial'
 import { useNewcomerView } from '../newcomer/useNewcomer'
 import { say } from '../newcomer/names'
 
@@ -639,8 +638,8 @@ export function RideReasons({ c, compact = false }: { c: RideControls; compact?:
           ) : (
             <p className="hyper__why">
               {tapPicks > 0 ? BOARD_TAP_A_STOP : BOARD_NEEDS_DESTINATION}
-              {/* The tour's Earth view again, to tap a stop on; and, everywhere, the overlay's list with SET DESTINATION, for when taps miss. */}
-              {tapPicks > 0 && <button className="tag tag--tap hyper__whybtn" onClick={() => runTutorialEffect('view-earth')}>SHOW EARTH</button>}
+              {/* The overlay's list with SET DESTINATION, everywhere. The tour's SHOW EARTH went with its "tap a glowing dot":
+                  framed whole, Earth's dots are too close together to take a tap (#1216), so a tap there picks the place. */}
               <button className="tag tag--tap hyper__whybtn" onClick={openOverlayToPick}>PICK ONE</button>
             </p>
           )
@@ -748,7 +747,7 @@ export function HyperspacePanel(): JSX.Element {
       <div className="hyper__group">
         <span className="legend__label hyper__kicker hyper__kicker--destination">Destination</span>
         {destination === null ? (
-          // How to pick one is BOARD's reason line, with PICK ONE (and SHOW EARTH in the tour), so it is said once.
+          // How to pick one is BOARD's reason line, with PICK ONE, so it is said once.
           <p className="legend__note">None set.</p>
         ) : (
           <>
@@ -914,8 +913,12 @@ export function HyperspacePanel(): JSX.Element {
 
 const stopTapListeners = new Set<(height: number) => void>()
 
-/** What BOARD says while no destination is set and a tap on a stop picks one (the tour's Earth route). */
-export const BOARD_TAP_A_STOP = 'PICK A STOP FIRST: TAP A GLOWING DOT ON EARTH'
+/**
+ * What BOARD says on the tour's Earth route while no destination is set, before its PICK ONE. It used to say to tap a
+ * glowing dot on Earth, but framed whole the planet's dots are too close together to take a tap (#1216); the coach's
+ * own line points at the short trips under it.
+ */
+export const BOARD_TAP_A_STOP = 'BOARD NEEDS A STOP:'
 /** What BOARD says while no destination is set anywhere else: a tap only views a stop there (arkinox, 2026-11-11), so the overlay's SET DESTINATION is the way. */
 export const BOARD_NEEDS_DESTINATION = 'BOARD NEEDS A DESTINATION: PICK A STOP, THEN SET DESTINATION'
 /** The same, on the chip: the Hyperspace overlay is already open, with SET DESTINATION right above. */

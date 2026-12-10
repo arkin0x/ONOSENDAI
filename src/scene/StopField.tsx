@@ -44,21 +44,27 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
-import { BufferGeometry, Color, Float32BufferAttribute, Points, Vector3, type Intersection, type Mesh, type PerspectiveCamera, type Raycaster } from 'three'
+import { BufferGeometry, Color, Float32BufferAttribute, Points, Vector3, type Intersection, type Mesh, type PerspectiveCamera, type PointsMaterial, type Ray, type Raycaster } from 'three'
 import { GRID_RADIUS, OCCUPANCY_SCALE_MAX, cellCentre, cellDelta, originShift, pointCentre, type Position, type ViewAxes } from '../lib/space'
 import { ACCENT, SIDESTEP } from '../lib/palette'
 import { heightAt, kindIsPort, stopAt, xyzAt } from '../lib/hyperspace/compactIndex'
 import { ballCoverageRuns, coverageRuns, cubeRun, nearestPortToView } from '../lib/hyperspace/station'
-import { cubeSelection, interestSphere, isqrt, portCube, portCubeLabel, sphereDistance2, sphereDotScale, sphereSelection } from '../lib/hyperspace/interest'
+import { cubeSelection, interestSphere, isqrt, portCube, portCubeLabel, sphereDistance2, sphereSelection } from '../lib/hyperspace/interest'
 import { formatDistance } from 'sno-core/scale'
 import { WorldLabel } from './WorldLabel'
 import { FLEET_CUBE_PX, markerSide, projScaleOf } from '../lib/markerSize'
+import {
+  FINGER_REACH_PX, MARK_DOT_PX, SPHERE_DOT_PX, capToPlanet, earthDotPx, earthDotSpacingPx, earthDotsDrawn, landfallDotPx,
+  earthDotsStandDown, landfallFingerReachPx, landfallMouseReachPx, markCubePx, planetRadiusPx, priorityOrder,
+} from '../lib/hyperspace/earthDots'
+import { blockedNearer } from './TapOccluder'
+import type { TapJudge } from './TapTarget'
 import { useStopMarks } from '../store/useStopMarks'
 import { drawnSet, hashHeight, projectedPopulation, sampleThreshold } from '../lib/hyperspace/sample'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { getStopIndex, useHyperspace } from '../store/useHyperspace'
 import { selectStopInScene } from '../hud/HyperspacePanel'
-import { LANDFALL_DETAIL_SCALE_MAX, stopCoordExact, stopsDrawn } from '../lib/hyperspace/stops'
+import { stopCoordExact, stopsDrawn } from '../lib/hyperspace/stops'
 import { coordToXyz } from 'cyberspace-core'
 import { fingerInput } from '../hooks/useFingerInput'
 import { earthInRender } from './Earth'
@@ -67,13 +73,6 @@ import { earthInRender } from './Earth'
 const TAP_SLOP = 8
 
 /** Same reach as WorldMessages and the sector cage: beyond this a stop is off-grid at this scale. */
-/**
- * Pixel size of a landfall drawn inside a sphere of interest. Larger than a
- * port's 3 because these are things to aim at rather than scenery, and well
- * under the nearest marker's 9 so the one that is called out still stands out.
- */
-const SPHERE_DOT_PX = 5
-
 const REACH = GRID_RADIUS * 8
 
 /**
@@ -122,8 +121,9 @@ export const SPHERE_MAX_POINTS = MAX_POINTS
  * The landfall shell needs its own, far smaller budget. Ports fill a volume,
  * so 120k of them read as dust; landfalls crowd one planet's surface, and at
  * any zoom that shows the globe a generous budget paints it solid orange.
- * An identity-hash sample down to this many, drawn attenuated at a fixed
- * world size, keeps the crust reading as individual dots at every zoom.
+ * An identity-hash sample down to this many, each a fraction of the planet's
+ * size on screen and fewer still on a tiny planet (earthDots.ts), keeps the
+ * crust reading as individual dots at every zoom.
  */
 const MAX_LANDFALL_POINTS = 5_000
 
@@ -138,27 +138,42 @@ const PICK_THRESHOLD = 0.35
  * The least a dot takes a tap within, on screen, CSS pixels: a fingertip (owner, 2026-12-07: "Earth hyperjump anchors
  * can't be tapped"; PICK_THRESHOLD alone was about 5px across at VIEW's distance from Earth, so most taps fell through
  * to the globe or the cursor). Within this a dot nearest the ray still wins (StopField `pick`), so a neighbour is not
- * taken for it.
+ * taken for it. Earth's landfalls take their own (earthDots.ts landfallFingerReachPx): none while they crowd the
+ * globe, 22 px in the sphere of interest.
  */
-export const PICK_MIN_PX = 14
+export const PICK_MIN_PX = FINGER_REACH_PX
 
 /** Earth in render space, for fingerPick: its centre and radius in cells. */
 export interface Globe { centre: [number, number, number]; radius: number }
 
 /**
  * The dots' own raycast. With a finger (hooks/useFingerInput.ts), a dot takes a tap within PICK_THRESHOLD of the ray
- * or PICK_MIN_PX on screen at its depth, whichever is wider, and never one the planet hides: the wider net would
- * otherwise reach a dot on Earth's far side past the limb (review of the fix: the globe's own hit, drawn on its back
- * faces, comes after such a dot). With a mouse, Points' own raycast, as before. `screenHeight` is the canvas's CSS
- * height; an orthographic camera keeps Points' own.
+ * or `reach()` CSS pixels on screen at its depth (PICK_MIN_PX unless given), whichever is wider, and never one the
+ * planet hides: the wider net would otherwise reach a dot on Earth's far side past the limb (review of the fix: the
+ * globe's own hit, drawn on its back faces, comes after such a dot). With a mouse, Points' own raycast, as before,
+ * unless `mouseReach` is given: then a mouse takes a dot within that many CSS pixels on screen and no farther, with no
+ * floor in cells, and never one the planet hides (Earth's landfalls: the dot and 3 px around it, review of #1216).
+ * `screenHeight` is the canvas's CSS height; an orthographic camera keeps Points' own. While `standDown()` the dots
+ * take no tap at all, finger or mouse: Earth's dots while they crowd the open globe, so the tap reaches the globe and
+ * picks the place (owner, 2026-12-10; a mouse at 2^53 on a desktop had the same trouble, every click on the globe a
+ * random landfall). Only the dots drawn are taken (Points honours the draw range, which thins a tiny planet's).
  */
-export function fingerPick(screenHeight: number, finger: () => boolean, globe: () => Globe | null): (this: Points, raycaster: Raycaster, hits: Intersection[]) => void {
+export function fingerPick(
+  screenHeight: number, finger: () => boolean, globe: () => Globe | null,
+  reach: () => number = () => PICK_MIN_PX, standDown: () => boolean = () => false,
+  mouseReach?: () => number,
+): (this: Points, raycaster: Raycaster, hits: Intersection[]) => void {
   return function raycast(this: Points, raycaster: Raycaster, hits: Intersection[]): void {
+    if (standDown()) return
     const cam = raycaster.camera as PerspectiveCamera | undefined
-    if (!finger() || !cam || !(cam as { isPerspectiveCamera?: boolean }).isPerspectiveCamera || !(screenHeight > 0)) {
+    const byFinger = finger()
+    if ((!byFinger && !mouseReach) || !cam || !(cam as { isPerspectiveCamera?: boolean }).isPerspectiveCamera || !(screenHeight > 0)) {
       Points.prototype.raycast.call(this, raycaster, hits)
       return
     }
+    const reachPx = byFinger ? reach() : mouseReach!()
+    // A finger never takes less than Points' own threshold; a mouse takes exactly its reach on screen.
+    const floor = byFinger ? PICK_THRESHOLD : 0
     // Render units per CSS pixel at distance 1.
     const perPx = (2 * Math.tan((cam.fov * Math.PI) / 360)) / screenHeight
     const geometry = this.geometry
@@ -168,7 +183,7 @@ export function fingerPick(screenHeight: number, finger: () => boolean, globe: (
     const far = o.distanceTo(this.localToWorld(sphere.center.clone())) + sphere.radius
     const prev = raycaster.params.Points.threshold
     const found: Intersection[] = []
-    raycaster.params.Points.threshold = Math.max(PICK_THRESHOLD, PICK_MIN_PX * perPx * far)
+    raycaster.params.Points.threshold = Math.max(floor, reachPx * perPx * far)
     try {
       Points.prototype.raycast.call(this, raycaster, found)
     } finally {
@@ -177,7 +192,7 @@ export function fingerPick(screenHeight: number, finger: () => boolean, globe: (
     const earth = globe()
     const at = geometry.getAttribute('position')
     for (const h of found) {
-      if ((h.distanceToRay ?? 0) > Math.max(PICK_THRESHOLD, PICK_MIN_PX * perPx * h.distance)) continue
+      if ((h.distanceToRay ?? 0) > Math.max(floor, reachPx * perPx * h.distance)) continue
       // The dot itself, in the world (h.point is the ray's point nearest it, not the dot).
       if (earth && h.index !== undefined && hiddenBy(earth, o, dotAt.fromBufferAttribute(at, h.index).applyMatrix4(this.matrixWorld))) continue
       hits.push(h)
@@ -185,7 +200,32 @@ export function fingerPick(screenHeight: number, finger: () => boolean, globe: (
   }
 }
 
+/** Earth in the current view's render space, read from the store at a tap. */
+function earthNow(): Globe | null {
+  const cs = useCyberspace.getState()
+  return earthInRender(cs.anchor, cs.scaleExp, cs.anchorPlane, cs.axes())
+}
+
 const dotAt = new Vector3()
+const claimAt = new Vector3()
+
+/**
+ * Whether a star, a coin or a message (a tap target that opens something: one with no `aimAt`, ViewTapLayer
+ * opensUnder) would take this tap too, so a dot under the same finger leaves it to that (owner, 2026-12-10). R3F's
+ * `intersections` hold everything under the tap; a target counts where it claims the tap (its own judge), in front of
+ * any blocks, and not behind the planet, whose own hit, drawn on its back faces, would come after it.
+ */
+export function opensUnderTap(intersections: ReadonlyArray<Intersection>, ray: Ray, earth: Globe | null): boolean {
+  for (const i of intersections) {
+    const judge = i.object.userData?.tapJudge as TapJudge | undefined
+    if (!judge || i.object.userData.aimAt) continue
+    const claim = judge(ray, i.distance)
+    if (!claim || blockedNearer(intersections, claim.distance)) continue
+    if (earth && hiddenBy(earth, ray.origin, ray.at(claim.distance, claimAt))) continue
+    return true
+  }
+  return false
+}
 
 /** Whether the line from the eye `o` to `p` passes inside the globe (a hair under its radius, so a dot on the near crust stays seen). */
 function hiddenBy(g: Globe, o: Vector3, p: Vector3): boolean {
@@ -298,13 +338,14 @@ function usePointGeometry(at: [number, number, number] | null): BufferGeometry |
 }
 
 /**
- * The NEAREST stop, called out as a cube the size of the fleet's (StopCubes:
- * FLEET_CUBE_PX on screen, a half gibson when that is larger) in its own
- * colour, instead of a flat square of pixels (arkinox, 2026-10-15). No click
- * handler: the dot beneath is the stop, and clicking it selects it like any
- * other.
+ * The NEAREST stop, called out as a cube in its own colour instead of a flat
+ * square of pixels (arkinox, 2026-10-15): `px` on screen, a half gibson when
+ * that is larger. A port's is the fleet's size (StopCubes FLEET_CUBE_PX); a
+ * landfall's is twice its dot, never wider than the planet's radius on screen
+ * (earthDots.ts markCubePx; owner, 2026-12-10). No click handler: the dot
+ * beneath is the stop, and clicking it selects it like any other.
  */
-function NearestCube({ at, gibson }: { at: [number, number, number]; gibson: number }): JSX.Element {
+function NearestCube({ at, gibson, px = () => FLEET_CUBE_PX }: { at: [number, number, number]; gibson: number; px?: () => number }): JSX.Element {
   const mesh = useRef<Mesh>(null)
   const scratch = useMemo(() => new Vector3(), [])
   useFrame(({ camera, size }) => {
@@ -312,7 +353,7 @@ function NearestCube({ at, gibson }: { at: [number, number, number]; gibson: num
     if (!m) return
     const projScale = projScaleOf(size.height, (camera as PerspectiveCamera).fov ?? 55)
     const depth = camera.position.distanceTo(m.getWorldPosition(scratch))
-    m.scale.setScalar(markerSide(gibson * 0.5, FLEET_CUBE_PX, depth, projScale))
+    m.scale.setScalar(markerSide(gibson * 0.5, px(), depth, projScale))
   })
   return (
     <mesh ref={mesh} position={at} raycast={() => null}>
@@ -612,9 +653,16 @@ export function StopField({ axes }: Props): JSX.Element | null {
       const positions = new Float32Array(count * 3)
       const colors = new Float32Array(count * 3)
       const heights: number[] = new Array(count)
+      // The open globe's dots are stored smallest identity hash first (earthDots.ts priorityOrder), so drawing the
+      // first n of them on a tiny planet is always the same n dots (the draw range, set each frame below).
+      let order: number[] = []
+      for (let k = 0; k < kept.length; k++) if (draw.has(keptHeights[k])) order.push(k)
+      if (!wantPort && !sphere) {
+        const byPriority = priorityOrder(order.map((k) => keptHeights[k]))
+        order = byPriority.map((j) => order[j])
+      }
       let v = 0
-      for (let k = 0; k < kept.length; k++) {
-        if (!draw.has(keptHeights[k])) continue
+      for (const k of order) {
         positions[v * 3] = centres[k * 3]
         positions[v * 3 + 1] = centres[k * 3 + 1]
         positions[v * 3 + 2] = centres[k * 3 + 2]
@@ -744,10 +792,62 @@ export function StopField({ axes }: Props): JSX.Element | null {
   // shared by everything clickable in the Canvas.
   const raycaster = useThree((s) => s.raycaster)
   const screenHeight = useThree((s) => s.size.height)
-  const dotRaycast = useMemo(() => fingerPick(screenHeight, fingerInput, () => {
-    const cs = useCyberspace.getState()
-    return earthInRender(cs.anchor, cs.scaleExp, cs.anchorPlane, cs.axes())
-  }), [screenHeight])
+  const dotRaycast = useMemo(() => fingerPick(screenHeight, fingerInput, earthNow), [screenHeight])
+  // Earth in this frame's render space: the open globe's dot sizes, and the cap on the marks over a dot.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const globe = useMemo(() => earthInRender(anchor, scaleExp, anchorPlane, axes), [anchorKey, scaleExp, anchorPlane, axes])
+  /**
+   * What the last frame measured on screen: the planet's radius (CSS px; infinite with no planet), and on the open
+   * globe how many dots are drawn and how far apart they lie. Read by the raycast at a tap and by the marks.
+   */
+  const onScreen = useRef({ radiusPx: Infinity, drawn: 0, spacingPx: Infinity, dotPx: SPHERE_DOT_PX })
+  const inSphere = useRef(false)
+  inSphere.current = sphere !== null
+  // Earth's landfalls take a tap by their own rule (earthDots.ts): none while they crowd the open globe, a finger
+  // across 44 px in the sphere of interest, a mouse within 3 px of the dot.
+  const landfallRaycast = useMemo(
+    () => fingerPick(
+      screenHeight, fingerInput, earthNow,
+      () => landfallFingerReachPx(inSphere.current),
+      () => earthDotsStandDown(inSphere.current, onScreen.current.spacingPx),
+      () => landfallMouseReachPx(onScreen.current.dotPx),
+    ),
+    [screenHeight],
+  )
+  const fieldPoints = useRef<Points>(null)
+  const fieldMaterial = useRef<PointsMaterial>(null)
+  const markMaterial = useRef<PointsMaterial>(null)
+  const openGlobe = anchorPlane === 0 && sphere === null
+  // Sized on screen every frame (owner item 13, 2026-12-10): a dot on the open globe is 1/60 of the planet's radius
+  // there, 1 px to 3 px, and a tiny planet draws only its first dots by identity priority (the build's order), so they
+  // cover at most a quarter of its disc; the destination's dot is never wider than the planet's radius.
+  useFrame(({ camera, size }) => {
+    const m = onScreen.current
+    const cam = camera as PerspectiveCamera
+    if (!globe || !cam.isPerspectiveCamera) {
+      m.radiusPx = Infinity
+      m.spacingPx = Infinity
+      m.dotPx = landfallDotPx(sphere !== null, scaleExp, Infinity)
+      return
+    }
+    const [cx, cy, cz] = globe.centre
+    const distance = Math.hypot(camera.position.x - cx, camera.position.y - cy, camera.position.z - cz)
+    m.radiusPx = planetRadiusPx(globe.radius, distance, projScaleOf(size.height, cam.fov))
+    m.dotPx = landfallDotPx(sphere !== null, scaleExp, m.radiusPx)
+    const mark = markMaterial.current
+    if (mark) mark.size = capToPlanet(MARK_DOT_PX, m.radiusPx) * dpr
+    const pts = fieldPoints.current
+    const mat = fieldMaterial.current
+    if (!openGlobe || !pts || !mat) {
+      m.spacingPx = Infinity
+      return
+    }
+    const dot = earthDotPx(m.radiusPx)
+    m.drawn = earthDotsDrawn(pts.geometry.getAttribute('position')?.count ?? 0, m.radiusPx, dot)
+    m.spacingPx = earthDotSpacingPx(m.drawn, m.radiusPx)
+    mat.size = dot * dpr
+    pts.geometry.setDrawRange(0, m.drawn)
+  })
   useEffect(() => {
     const prev = raycaster.params.Points.threshold
     raycaster.params.Points.threshold = PICK_THRESHOLD
@@ -805,6 +905,10 @@ export function StopField({ axes }: Props): JSX.Element | null {
   // origin, not of where the stops are.
   const rebase = originShift(built.origin, alignedOrigin(anchor, scaleExp), scaleExp, axes)
 
+  // The NEAREST landfall's cube: twice its dot, never wider than the planet's radius on screen (owner, 2026-12-10).
+  const landfallCubePx = markCubePx(landfallDotPx(true, scaleExp, Infinity), Infinity)
+  const nearestCubePx = (): number => capToPlanet(landfallCubePx, onScreen.current.radiusPx)
+
   const pick = (e: ThreeEvent<MouseEvent>): void => {
     // An orbit-drag that happens to end on a dot is not a tap.
     if (e.delta > TAP_SLOP) return
@@ -831,16 +935,12 @@ export function StopField({ axes }: Props): JSX.Element | null {
     if (bestIndex === undefined) return
     const height = built.heights[bestIndex]
     if (height === undefined) return
+    // A star, a coin or a message under the same tap has it (owner, 2026-12-10): leave the event to travel on to it.
+    if (opensUnderTap(e.intersections, e.ray, globe)) return
     e.stopPropagation()
     markSceneTapHandled()
     selectStopInScene(height)
   }
-
-  // Far enough out that the planet is smaller than its own crust: a landfall
-  // becomes one pixel, unattenuated, so Earth reads as Earth. See
-  // LANDFALL_DETAIL_SCALE_MAX. The sphere of interest and the port view have
-  // their own sizing and are left alone.
-  const fine = !portView && sphere === null && scaleExp > LANDFALL_DETAIL_SCALE_MAX
 
   const pickNearest = (e: ThreeEvent<MouseEvent>): void => {
     if (e.delta > TAP_SLOP || !portNear) return
@@ -852,30 +952,29 @@ export function StopField({ axes }: Props): JSX.Element | null {
   return (
     <>
     <group position={rebase}>
-      <points geometry={built.geometry} onClick={pick} raycast={dotRaycast} frustumCulled={false}>
+      <points ref={fieldPoints} geometry={built.geometry} onClick={pick} raycast={portView ? dotRaycast : landfallRaycast} frustumCulled={false}>
         {/*
-          Ports: pixel-sized like the terrain dust (sizeAttenuation off), so
-          the cloud reads at every zoom instead of vanishing with distance.
-          Landfalls: world-sized and attenuated, so the crust shrinks with the
-          planet instead of blooming into a solid orange disc when the globe
-          is small on screen. Inside a sphere of interest that reverses: the
-          field is a handful of navigation targets rather than a crust, the
-          camera sits about 69 cells out to frame the ring, and the far edge
-          of the sphere is nearly three times the distance of the near edge,
-          which left the farthest stops too small to see or click. There they
-          are pixel-sized like the ports, a little larger, so every stop in
-          the ring reads the same whatever its depth. The size ramps in
-          (interest.sphereDotScale): half at 2^49, where the sphere has just
-          replaced the attenuated crust, and full by 2^46, so the switch is
-          a step in the same direction the zoom is going rather than a jump
-          to fat dots. toneMapped and fog both off for the BlackSun
+          Every dot is sized on screen (sizeAttenuation off). Ports: 3 px,
+          like the terrain dust, so the cloud reads at every zoom instead of
+          vanishing with distance. Landfalls on the open globe: 1/60 of the
+          planet's radius on screen, 1 px to 3 px, set every frame above
+          (earthDots.ts; owner item 13, 2026-12-10). They were world-sized,
+          tuned through a desktop's 55 degree lens, and a phone's 120 degrees
+          drew the planet a third the size under dots of the same size: a
+          solid orange ball at 2^52. Inside a sphere of interest the field is
+          a handful of navigation targets rather than a crust, a little
+          larger, so every stop in the ring reads the same whatever its
+          depth: 3 px at 2^49, where the open globe's cap hands over, rising
+          to 5 px by 2^46 (interest.sphereDotScale), so zooming in never
+          shrinks a dot. toneMapped and fog both off for the BlackSun
           reason: these colors are the encoding, and half the field sits
           beyond where the scene fog has already gone to black.
         */}
         <pointsMaterial
+          ref={fieldMaterial}
           vertexColors
-          size={fine ? dpr : (portView ? 3 : sphere ? SPHERE_DOT_PX * sphereDotScale(scaleExp) : 0.24) * (portView || sphere ? dpr : 1)}
-          sizeAttenuation={!portView && sphere === null && !fine}
+          size={(portView ? 3 : landfallDotPx(sphere !== null, scaleExp, onScreen.current.radiusPx)) * dpr}
+          sizeAttenuation={false}
           transparent
           opacity={0.95}
           depthWrite={false}
@@ -886,10 +985,12 @@ export function StopField({ axes }: Props): JSX.Element | null {
       {highlightGeometry && (
         <points geometry={highlightGeometry} frustumCulled={false}>
           {/* No click handler: a click on the marker should fall through to
-              the dot beneath it rather than re-picking by a foreign index. */}
+              the dot beneath it rather than re-picking by a foreign index.
+              Never wider than the planet's radius on screen (set every frame). */}
           <pointsMaterial
+            ref={markMaterial}
             color={ACCENT}
-            size={9 * dpr}
+            size={capToPlanet(MARK_DOT_PX, onScreen.current.radiusPx) * dpr}
             sizeAttenuation={false}
             transparent
             opacity={0.9}
@@ -904,12 +1005,12 @@ export function StopField({ axes }: Props): JSX.Element | null {
       )}
       {nearestAt && built.nearest && (
         <>
-          <NearestCube at={nearestAt} gibson={2 ** -scaleExp} />
+          <NearestCube at={nearestAt} gibson={2 ** -scaleExp} px={nearestCubePx} />
           <WorldLabel
             text={`NEAREST · BLOCK ${built.nearest.height} · ${formatDistance(built.nearest.distance)}`}
             color={ACCENT}
             at={nearestAt}
-            clear={{ trueSide: 2 ** -scaleExp * 0.5, minPx: FLEET_CUBE_PX }}
+            clear={{ trueSide: 2 ** -scaleExp * 0.5, minPx: landfallCubePx }}
             align="center"
             px={10}
             opacity={0.95}

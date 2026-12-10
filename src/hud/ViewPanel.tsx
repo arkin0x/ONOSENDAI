@@ -114,7 +114,7 @@ export const SMASH_ASK_HINT = 'Wrong recipes and placed rare blocks.'
 
 /** The No HUD row (owner, 2026-12-03: "an NO HUD option that hides everything while the menu is closed"; hud/noHud.ts). */
 export const NO_HUD_TITLE = 'No HUD'
-export const NO_HUD_HINT = 'Only the scene while the menu is closed. A key or a tap in its corner shows the menu button.'
+export const NO_HUD_HINT = 'Only the scene while the menu is closed. A tap where the menu button sits brings the HUD back for a few seconds. A key shows the menu button.'
 
 /** The XOR BITS row (owner, 2026-12-03: "turn XOR BITS off by default and have a setting to turn it on"; store/hudSwitches.ts). */
 export const XOR_BITS_TITLE = 'XOR BITS'
@@ -355,9 +355,10 @@ export function ViewPanel(): JSX.Element {
       set: (v) => setSmashAsking(v),
     },
     // People pointers lived here until 2026-12-10: the sector chip's eyes replaced it (owner, item #14; store/avatarHide.ts).
-    // The 3D view alone while the menu is closed; a key or a tap where the
-    // menu button sits shows that button for a few seconds (hud/noHud.ts;
-    // owner, 2026-12-03). Off by default, kept per identity in IndexedDB.
+    // The 3D view alone while the menu is closed; a tap where the menu button
+    // sits brings the whole HUD back for a few seconds, a key that button
+    // (hud/noHud.ts; owner, 2026-12-03 and 2026-12-10). Off by default, kept
+    // per identity in IndexedDB.
     {
       id: 'view-no-hud',
       title: NO_HUD_TITLE,

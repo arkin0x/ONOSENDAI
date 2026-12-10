@@ -106,7 +106,7 @@ const ROWS: Array<[string, string, string]> = [
   ['view-walk-avatar', 'Hide avatar in WALK', 'Walk without your own avatar around the camera.'],
   ['view-walk-look', 'Look sphere in WALK', 'A ball in the bottom right to drag and look around.'],
   ['view-smash-ask', 'Ask before a wasted smash', 'Wrong recipes and placed rare blocks.'],
-  ['view-no-hud', 'No HUD', 'Only the scene while the menu is closed. A key or a tap in its corner shows the menu button.'],
+  ['view-no-hud', 'No HUD', 'Only the scene while the menu is closed. A tap where the menu button sits brings the HUD back for a few seconds. A key shows the menu button.'],
   ['view-xor-bits', 'XOR BITS', 'Shows what the move you are lining up costs, in bits.'],
   // No gray line under these two (owner, item #49): the titles say it.
   ['view-chunk-outlines', 'Chunk outlines', ''],

@@ -5441,11 +5441,23 @@ select.avatars__input option:checked {
  * but the view itself (.scene-view), the menu button and a dialog (a crash
  * note, a confirm: anything that waits for an answer), so a part keeps its
  * state and is back the moment the menu opens. The menu button stays where it
- * is, invisible but pressable: a key or a first press shows it, with its key
- * hint, fading in and out (.app--nohud-shown). */
-.app--nohud > :not(.scene-view):not(.hamburger-menu):not([aria-modal="true"]):not(:has([aria-modal="true"])) {
+ * is, invisible but pressable: a key shows it, with its key hint, fading in
+ * and out (.app--nohud-shown); a first press brings the whole HUD back, which
+ * App does by taking .app--nohud off for a few seconds.
+ *
+ * The controls' box (App's .hudpad) is unseen rather than gone (owner,
+ * 2026-12-10, ruling B: "you can still move and jump/down/gravity"): WALK's
+ * stick zone (.walkstick), JUMP and DOWN (.walkside; DOWN is GRAVITY while
+ * gravity is on) and VIEW's fly forward and back (.flyorbs, how VIEW moves)
+ * keep their touches where they always sit; everything else in the box takes
+ * none, so a tap there is the scene's, and none can be reached by Tab
+ * either (visibility: hidden; review of #1220). Opacity on the box hides all
+ * of it at once and no child can show through. */
+.app--nohud > :not(.scene-view):not(.hamburger-menu):not(.hudpad):not([aria-modal="true"]):not(:has([aria-modal="true"])) {
   display: none !important;
 }
+.app--nohud > .hudpad { opacity: 0; }
+.app--nohud > .hudpad :not(.walkstick, .walkstick *, .walkside, .walkside *, .flyorbs, .flyorbs *) { pointer-events: none !important; visibility: hidden !important; }
 :root .app.app--nohud > .hamburger-menu {
   transition: opacity 0.35s ease, background 0.2s ease, transform 0.2s ease;
 }

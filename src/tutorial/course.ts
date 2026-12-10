@@ -268,5 +268,7 @@ export const CATCH_FLOOR = slabPayload('Catch floor', 7, 25, 200)
  * z -7 to -3): 2 thick, solid down to the floor. One thick, it hung a gibson
  * over the floor, and a walker's head met it before the feet did, which the
  * avatar's body (#33) no longer climbs onto (store/walkStep.ts feetClear).
+ * New stages get it; a kept stage keeps the slab (stage.ts STAGE_VERSION),
+ * which JUMP still reaches from the catch floor.
  */
 export const BACK_STEP = slabPayload('Step', 3, 2, 211, 2)

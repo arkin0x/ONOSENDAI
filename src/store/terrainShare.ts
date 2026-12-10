@@ -497,7 +497,7 @@ export function chunkRegionKey(base: ChunkBase): { key: Uint8Array; lookupId: st
     const rk = regionKeyAt(base, 5, 5)
     v = { key: rk.key, lookupId: rk.lookupId }
     keys.set(k, v)
-    // Room for the chunks round you and round the look centre (terrain/lookCentre.ts), up to 405 each with the field's
+    // Room for the chunks round you and round the look centre (terrain/lookCentre.ts), up to 245 each with the field's
     // ring at its widest (terrain/fieldRing.ts), and the ones just passed: a key worked out again costs a hash.
     while (keys.size > 2048) keys.delete(keys.keys().next().value as string)
   }
@@ -1838,7 +1838,7 @@ export function readNear(force = false): Promise<void> {
   // under way: a read of the last ring (its key lookups can take a while) never holds back the chunks you came to.
   // Out to the field's whole ring across (terrain/fieldRing.ts), READ_RING up and down: the chunks past READ_RING are
   // drawn from the device alone. Up and down it stays as it was, which keeps the ids worked out on arriving (each a
-  // region key) at 405 with a ring of four, not 729.
+  // region key) at 245 with a ring of three, not 343.
   const ring = fieldRing()
   void drawCached(s, ring > READ_RING ? chunksAround(at, s.plane, ring, READ_RING).sort((a, b) => away(a) - away(b)) : bases)
   const now = current().now()

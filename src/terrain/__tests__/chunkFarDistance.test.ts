@@ -38,14 +38,15 @@ describe('how far the field draws its chunks', () => {
     expect([EDGE_NEAR, EDGE_FAR]).toEqual([48, 64])
   })
 
-  it('stays two chunks on a touch screen (a phone draws no more blocks) and is four with a mouse: the band 112 to 128 blocks off', () => {
+  it('stays two chunks on a touch screen (a phone draws no more blocks) and is three with a mouse: the band 80 to 96 blocks off', () => {
     expect(ringFor(true)).toBe(TOUCH_RING)
     expect(TOUCH_RING).toBe(BASE_RING)
     expect(ringFor(false)).toBe(MOUSE_RING)
     expect([edgeNearOf(TOUCH_RING), edgeFarOf(TOUCH_RING)]).toEqual([48, 64])
-    expect([edgeNearOf(3), edgeFarOf(3)]).toEqual([80, 96])
-    expect([edgeNearOf(MOUSE_RING), edgeFarOf(MOUSE_RING)]).toEqual([112, 128])
-    for (const r of [BASE_RING, 3, MOUSE_RING]) expect(edgeFarOf(r) - edgeNearOf(r)).toBe(EDGE_BAND)
+    expect(MOUSE_RING).toBe(3)
+    expect([edgeNearOf(MOUSE_RING), edgeFarOf(MOUSE_RING)]).toEqual([80, 96])
+    expect([edgeNearOf(4), edgeFarOf(4)]).toEqual([112, 128])
+    for (const r of [BASE_RING, MOUSE_RING, 4]) expect(edgeFarOf(r) - edgeNearOf(r)).toBe(EDGE_BAND)
   })
 
   it('never sets a ring under the old one, and only whole chunks', () => {
@@ -56,7 +57,7 @@ describe('how far the field draws its chunks', () => {
   })
 
   it('ends the band at the nearest the ring ever ends, so a chunk coming or going is never seen', () => {
-    for (const r of [BASE_RING, 3, MOUSE_RING]) {
+    for (const r of [BASE_RING, MOUSE_RING, 4]) {
       setFieldRing(r)
       const [near, far] = fieldEdge()
       // Anywhere in your chunk: every chunk past the ring is wholly past the band's end, and has every block dropped.
@@ -85,10 +86,10 @@ describe('how far the field draws its chunks', () => {
     const made = makeTerrainMaterial()
     made.setReach({ fogNear: 80, fogFar: 300, fogColor: new Color(0, 0, 0), lampReach: null, youCell: [0.5, 0.5, 0.5] })
     const u = made.material.uniforms
-    expect([u.edgeNear.value, u.edgeFar.value]).toEqual([112, 128])
-    expect(edgeShare(112)).toBe(0)
-    expect(edgeShare(120)).toBeCloseTo(EDGE_DIM / 2)
-    expect(edgeShare(128)).toBeCloseTo(EDGE_DIM)
+    expect([u.edgeNear.value, u.edgeFar.value]).toEqual([80, 96])
+    expect(edgeShare(80)).toBe(0)
+    expect(edgeShare(88)).toBeCloseTo(EDGE_DIM / 2)
+    expect(edgeShare(96)).toBeCloseTo(EDGE_DIM)
     made.dispose()
   })
 
@@ -251,7 +252,7 @@ describe('the far boxes', () => {
 
 describe('near the camera the boxes all but vanish, past the band only (coordinator, 2026-12-09: no walls in the foreground in VIEW)', () => {
   const reach = 640
-  const rings = [BASE_RING, 3, MOUSE_RING]
+  const rings = [BASE_RING, MOUSE_RING, 4]
 
   it('leaves the crossover with the blocks exactly as it was, wherever the camera is', () => {
     for (const r of rings) {

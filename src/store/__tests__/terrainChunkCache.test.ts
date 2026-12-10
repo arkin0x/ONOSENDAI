@@ -283,9 +283,9 @@ describe('the wider ring round you (terrain/fieldRing.ts, owner 2026-12-09: "id 
     const { base, airs, s } = await atHead()
     const off = (dx: number): ChunkBase => ({ ...base, x: base.x + 32n * BigInt(dx) })
     const cell = (b: ChunkBase, c: number): [number, number, number] => [Number(b.x - s.world.origin.x) + (c & 31), Number(b.y - s.world.origin.y) + (c >> 10), Number(b.z - s.world.origin.z) + ((c >> 5) & 31)]
-    // Three chunks off: someone's build, read once before (so the device kept it). Four off: someone's build the
-    // device never kept. Three the other way: a chunk you surveyed.
-    const kept = off(3), unkept = off(4), yours = off(-3)
+    // Three chunks off: someone's build, read once before (so the device kept it). Three off the other way along z:
+    // someone's build the device never kept. Three the other way along x: a chunk you surveyed.
+    const kept = off(3), unkept: ChunkBase = { ...base, z: base.z + 96n }, yours = off(-3)
     const who = stranger()
     await layerBy(who, kept, { [airs[0]]: 8 }, nowS() - 60)
     await readChunks([kept])

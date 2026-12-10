@@ -33,10 +33,11 @@ export type CellBox = readonly [number, number, number, number, number, number]
 export const FULL_BOX: CellBox = [0, 0, 0, 32, 32, 32]
 
 /**
- * The boxes' colour, linear 0..1 (the screen's colour step brightens it, as it does the blocks): a dark grey, a little
- * cool. Over the black of the scene its top comes out near 55 of 255, its sides darker (lib/terrain/mesh.ts SHADE).
+ * The boxes' colour, linear 0..1 (the screen's colour step brightens it, as it does the blocks): close to black, a
+ * little cool, so the boxes sink into the background yet stay solid (owner, 2026-12-09: darker, still solid). Over the
+ * black of the scene its top comes out near 30 of 255, its sides darker (lib/terrain/mesh.ts SHADE).
  */
-export const CUBE_GREY: readonly [number, number, number] = [0.045, 0.05, 0.06]
+export const CUBE_GREY: readonly [number, number, number] = [0.016, 0.018, 0.022]
 /** How much of what is behind a whole box hides: some shows through. */
 export const CUBE_OPACITY = 0.75
 /** Over how many blocks the boxes fade away at their reach. */

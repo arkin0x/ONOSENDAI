@@ -45,8 +45,8 @@ export const BASE_RING = 2
  * step to try once phones have the headroom.
  */
 export const TOUCH_RING = 2
-/** With a mouse: four, the band 112 to 128 blocks off. */
-export const MOUSE_RING = 4
+/** With a mouse: three, the band 80 to 96 blocks off (owner, 2026-12-09: three, not four). */
+export const MOUSE_RING = 3
 /** How wide the band is where the blocks drop out, in blocks. */
 export const EDGE_BAND = 16
 /** Blocks a chunk. */

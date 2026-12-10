@@ -11,7 +11,7 @@
  * Text without a link is returned as it was, one text node.
  */
 
-import { Fragment, useMemo, type MouseEvent } from 'react'
+import { Fragment, useMemo, type KeyboardEvent, type MouseEvent } from 'react'
 import { linkPieces } from '../lib/cyberspaceLink'
 import { openCoordLink } from '../store/useCoordRoute'
 import { leaveModals } from './modalStack'
@@ -34,6 +34,8 @@ export function CyberspaceLinkText({ text }: { text: string }): JSX.Element {
             className="cslink"
             href={`/C/${p.hex}`}
             title={`/C/${p.hex}`}
+            // Enter (which also clicks it) and Space stay with the link: a row it sits in (an inventory row) is not picked too.
+            onKeyDown={(e: KeyboardEvent<HTMLAnchorElement>) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation() }}
             onClick={(e: MouseEvent<HTMLAnchorElement>) => {
               // A click with a modifier opens the /C/ address in a tab of its own, as the browser does.
               if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return

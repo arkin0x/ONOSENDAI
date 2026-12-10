@@ -3,8 +3,8 @@
  * `web+cyberspace:<hex>`, against the spec's own conformance file.
  *
  * The file is link-vectors.json at the root of arkin0x/cyberspace (added by
- * arkin0x/cyberspace#141, written by link-reference.py there, branch
- * cyberspace-links at f44427e), which is canonical; this copy is byte for byte
+ * arkin0x/cyberspace#141, written by link-reference.py there, master at
+ * f8c2368), which is canonical; this copy is byte for byte
  * the same (sha256 below). To update it, regenerate it there and copy it here
  * unchanged. A vector this code disagrees with is a finding about one side
  * or the other, never a vector to edit.
@@ -22,7 +22,7 @@ import { coordPlace, parseCyberspaceLink, prefixRegion } from '../coordRoute'
 import { handlerLink, handlerTarget, hasCyberspaceLink, linkPieces } from '../cyberspaceLink'
 
 const FILE = 'src/lib/__tests__/vectors/link-vectors.json'
-const SHA256 = 'ff57e2bb33b5df853464d6976f2e1a7d5ac6419016f6f2615a2179b14d0de1a0'
+const SHA256 = '62972b329b1afa26297a5f45dc38b12fc1a1b07293810279fb0e165b33fcd887'
 
 interface Axis { min: string; max: string; height: number; size: string }
 interface Vector {

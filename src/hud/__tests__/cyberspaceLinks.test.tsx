@@ -69,6 +69,17 @@ describe('a cyberspace: link in a chat line', () => {
     await m.unmount()
   })
 
+  it('Enter and Space on the link stay with it, so a row it sits in is not picked too', async () => {
+    const m = await mount(createElement(CyberspaceLinkText, { text: 'cyberspace:56db' }))
+    const [a] = m.all().filter((h) => h.type === 'a')
+    for (const [key, stops] of [['Enter', true], [' ', true], ['a', false]] as const) {
+      let stopped = false
+      ;(a.props.onKeyDown as (e: unknown) => void)({ key, stopPropagation: () => { stopped = true } })
+      expect(stopped, key).toBe(stops)
+    }
+    await m.unmount()
+  })
+
   it('a click with a modifier is left to the browser, which opens the /C/ address in a new tab', async () => {
     const m = await mount(createElement(CyberspaceLinkText, { text: 'cyberspace:56db' }))
     const [a] = m.all().filter((h) => h.type === 'a')
@@ -143,6 +154,21 @@ describe('Settings > Interface > Open cyberspace links here', () => {
     expect(m.says(CYBERSPACE_LINKS_REFUSED)).toBe(true)
     expect(m.buttons('ALLOW')).toHaveLength(1)
     await m.unmount()
+  })
+
+  it('shows with everything on screen, and not in the newcomer view, which keeps to the basics', async () => {
+    put(vi.fn())
+    const { setHudChoice } = await import('../../newcomer/useNewcomer')
+    setHudChoice('everything')
+    let m = await mount(createElement(CyberspaceLinksSetting))
+    expect(m.says(CYBERSPACE_LINKS_TITLE)).toBe(true)
+    await m.unmount()
+    setHudChoice('newcomer')
+    m = await mount(createElement(CyberspaceLinksSetting))
+    expect(m.says(CYBERSPACE_LINKS_TITLE)).toBe(false)
+    expect(m.all()).toHaveLength(0)
+    await m.unmount()
+    setHudChoice('everything')
   })
 
   it('registers web+cyberspace at /link?u=%s on the given origin', () => {

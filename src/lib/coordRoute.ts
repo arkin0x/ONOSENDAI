@@ -67,17 +67,22 @@ const LINK_SCHEME = /^(?:web\+)?cyberspace:/i
 /**
  * A `cyberspace:<hex>` or `web+cyberspace:<hex>` link (CYBERSPACE_V2.md §2.6;
  * lib/cyberspaceLink.ts): null when the text does not start with either
- * scheme (any case), so it is not a link at all; otherwise the body, up to
- * the first `?` or `#` (a query or a fragment, ignored), read exactly as a
- * /C/ path is (parseCoordRoute, §2.5), `invalid` when that refuses it. Its
+ * scheme (any case) at its very first character, so it is not a link at
+ * all; otherwise the body, up to the first `?` or `#` (a query or a
+ * fragment, ignored), `invalid` when it holds raw whitespace anywhere (even
+ * right after the colon: only percent-encoded whitespace is trimmed), else
+ * read exactly as a /C/ path is (parseCoordRoute, §2.5). Nothing here trims:
+ * only the View box trims what the player typed, before it gets here. Its
  * only decoding is §2.5's, of the body: the handler's own layer of encoding
  * is taken off before this (lib/cyberspaceLink.ts handlerTarget).
  */
 export function parseCyberspaceLink(text: string): CoordRoute | null {
-  const t = text.trim()
+  const t = text
   const m = LINK_SCHEME.exec(t)
   if (!m) return null
   const body = t.slice(m[0].length).split(/[?#]/, 1)[0]
+  // §2.6 step 3: JavaScript's \s is exactly the whitespace §2.5 step 2 trims.
+  if (/\s/.test(body)) return { kind: 'invalid', raw: t }
   // parseCoordRoute reads the body as the text after /C/. A body that starts
   // with / (cyberspace://...) has no authority form and is invalid, as a
   // second / after /C/ is.

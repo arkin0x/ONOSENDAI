@@ -91,7 +91,10 @@ export type LinkPiece = { text: string } | { text: string; hex: string }
 // The scheme only at a word's start, the hex only to a word's end, so
 // "cyberspace:region", "cyberspace:door" and "cyberspace-key:" never match.
 // No lookbehind: older Safari throws on one as the script loads.
-const IN_TEXT = /(^|[^0-9a-z_+.\-])((?:web\+)?cyberspace:(?:0x)?[0-9a-f]{1,64})(?![0-9a-z_\-])/gi
+// Not after / = or : either, so a link inside a URL (https://x/cyberspace:ab, ?q=cyberspace:ab) or another
+// scheme (nostr:cyberspace:ab) is left alone; and not when % or / follows, so the hex start of a body that is not
+// a coordinate (cyberspace:ab%zz, cyberspace:ab/cd) is never drawn as one.
+const IN_TEXT = /(^|[^0-9a-z_+.\-/=:])((?:web\+)?cyberspace:(?:0x)?[0-9a-f]{1,64})(?![0-9a-z_\-%/])/gi
 
 /** Text split into words and the `cyberspace:` / `web+cyberspace:` links in it. */
 export function linkPieces(text: string): LinkPiece[] {

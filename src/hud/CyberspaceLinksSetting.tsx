@@ -11,6 +11,8 @@
  * the installed app takes the links through its manifest instead
  * (public/site.webmanifest protocol_handlers).
  *
+ * Not in the newcomer view, which keeps Interface to the basics.
+ *
  * The browser never says what was answered, so after a tap the button says
  * ASKED, at the same width; a browser that refuses to ask says so in the
  * gray line.
@@ -19,6 +21,7 @@
 import { useState } from 'react'
 import { Check, Link2 } from 'lucide-react'
 import { handlerUrl, WEB_SCHEME } from '../lib/cyberspaceLink'
+import { useNewcomerView } from '../newcomer/useNewcomer'
 
 export const CYBERSPACE_LINKS_ROW = 'view-cyberspace-links'
 export const CYBERSPACE_LINKS_TITLE = 'Open cyberspace links here'
@@ -44,7 +47,8 @@ export function registerLinks(nav: Nav = navigator, origin?: string): boolean {
 
 export function CyberspaceLinksSetting(): JSX.Element | null {
   const [state, setState] = useState<'idle' | 'asked' | 'refused'>('idle')
-  if (!canRegisterLinks()) return null
+  const plain = useNewcomerView()
+  if (plain || !canRegisterLinks()) return null
   return (
     <div className="ui-field cslinks" role="group" aria-labelledby={`${CYBERSPACE_LINKS_ROW}-title`}>
       <span className="ui-field__text cslinks__text">

@@ -25,7 +25,7 @@ describe('parseCyberspaceLink: the body is read exactly as a /C/ path', () => {
   })
 
   it('agrees with parseCoordRoute on every body /C/ takes or refuses', () => {
-    const bodies = [MIDWEST, FULL, 'A', MIDWEST.toUpperCase(), `0x${MIDWEST}`, `${MIDWEST}/`, `${MIDWEST}//`, `%35%36db`, `${FULL}0`, 'xyz', '56zz', ' 56db ', 'f'.repeat(64), 'f'.repeat(65)]
+    const bodies = [MIDWEST, FULL, 'A', MIDWEST.toUpperCase(), `0x${MIDWEST}`, `${MIDWEST}/`, `${MIDWEST}//`, `%35%36db`, `${FULL}0`, 'xyz', '56zz', '%2056db%20', 'f'.repeat(64), 'f'.repeat(65)]
     for (const body of bodies) {
       const want = parseCoordRoute(`/C/${body}`)
       const got = parseCyberspaceLink(`cyberspace:${body}`)
@@ -43,6 +43,15 @@ describe('parseCyberspaceLink: the body is read exactly as a /C/ path', () => {
     expect(parseCyberspaceLink(`cyberspace:%35%36%64%62`)).toEqual({ kind: 'prefix', hex: '56db' })
     expect(parseCyberspaceLink('cyberspace:%2535')?.kind).toBe('invalid')
     expect(parseCyberspaceLink(encodeURIComponent(`web+cyberspace:${MIDWEST}`))).toBeNull()
+  })
+
+  it('raw whitespace anywhere in the body makes it invalid; encoded whitespace is trimmed as /C/ trims it; nothing is trimmed before the scheme', () => {
+    for (const t of [`cyberspace: ${MIDWEST}`, `cyberspace:${MIDWEST} `, `Cyberspace: Faded`, `cyberspace:56\u00a0db`, `web+cyberspace:\t56db`, `cyberspace:56db\n`]) {
+      expect(parseCyberspaceLink(t)?.kind, JSON.stringify(t)).toBe('invalid')
+    }
+    expect(parseCyberspaceLink(`cyberspace:%20${MIDWEST}%20`)).toEqual({ kind: 'prefix', hex: MIDWEST })
+    expect(parseCyberspaceLink(` cyberspace:${MIDWEST}`)).toBeNull()
+    expect(parseCyberspaceLink(`\ncyberspace:${MIDWEST}`)).toBeNull()
   })
 
   it('ignores a query or a fragment after the body and still opens the place', () => {
@@ -156,12 +165,27 @@ describe('linkPieces: the links in a line of text', () => {
     }
   })
 
+  it('leaves a link inside a URL or another scheme, and the hex start of a body that is not a coordinate', () => {
+    for (const t of [`https://x/cyberspace:${MIDWEST}`, `https://x.example/?q=cyberspace:${MIDWEST}`, `nostr:cyberspace:${MIDWEST}`, `a=web+cyberspace:${MIDWEST}`, `cyberspace:${MIDWEST}%zz`, `cyberspace:${MIDWEST}%20`, `cyberspace:${MIDWEST}/cd`, `cyberspace:ab/`]) {
+      expect(hasCyberspaceLink(t), t).toBe(false)
+    }
+    // A query, a fragment or punctuation after the hex still leaves the link.
+    for (const t of [`cyberspace:${MIDWEST}?mode=tv`, `cyberspace:${MIDWEST}#x`, `(cyberspace:${MIDWEST}),`, `"cyberspace:${MIDWEST}"`]) {
+      expect(linkPieces(t).find((p) => 'hex' in p), t).toEqual({ text: `cyberspace:${MIDWEST}`, hex: MIDWEST })
+    }
+  })
+
   it('keeps empty text as one empty piece', () => {
     expect(linkPieces('')).toEqual([{ text: '' }])
   })
 })
 
 describe('inputs that take a /C/ link take both link forms', () => {
+  it('the View box trims what the player typed before reading the link, and only that', () => {
+    expect(typedCoordRoute(`  cyberspace:${MIDWEST}\n`)).toEqual({ kind: 'prefix', hex: MIDWEST })
+    expect(typedCoordRoute(`cyberspace: ${MIDWEST}`)?.kind).toBe('invalid')
+  })
+
   it('the View box: a region opens as the link does, a whole coordinate as a place', () => {
     expect(typedCoordRoute(`cyberspace:${MIDWEST}`)).toEqual({ kind: 'prefix', hex: MIDWEST })
     expect(typedCoordRoute(` web+cyberspace:${MIDWEST.toUpperCase()} `)).toEqual({ kind: 'prefix', hex: MIDWEST })

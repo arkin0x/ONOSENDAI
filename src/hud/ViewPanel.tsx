@@ -18,7 +18,7 @@
  * screen's two ways, SHOW EVERYTHING and NEWCOMER VIEW
  * (hud/NewcomerSetting.tsx), and last the portrait field of view slider
  * (hud/PortraitFovSetting.tsx), then Open cyberspace links here
- * (hud/CyberspaceLinksSetting.tsx); in the newcomer view only Interface shows. Each row is a title and a gray line under it, in
+ * (hud/CyberspaceLinksSetting.tsx; not in the newcomer view); in the newcomer view only Interface shows. Each row is a title and a gray line under it, in
  * the style the trail switch had; its switch keeps the id it always had, so a
  * link that opens Settings at a row (hud/settingsLink.ts) still finds it.
  *

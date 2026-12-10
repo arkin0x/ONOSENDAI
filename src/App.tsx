@@ -10,7 +10,7 @@ import { LiveChip } from './hud/LiveSwitch'
 import { NoticeLine, useNotices } from './hud/NoticeLine'
 import { HyperspaceBar, HyperspaceViewBar } from './hud/HyperspaceBar'
 import { InstrumentStack, useStatusRowHeight } from './hud/InstrumentStack'
-import { LineScrubber } from './hud/LineScrubber'
+import { BlockHyperspaceLine, LineScrubber } from './hud/LineScrubber'
 import { SpectateBar } from './hud/SpectateBar'
 import { Workshop } from './workshop/Workshop'
 import { DeployBar } from './hud/DeployBar'
@@ -683,6 +683,10 @@ export default function App(): JSX.Element {
           {/* OPEN and a shard's name after a tap on it (hud/ShardOfferChip.tsx): the stack's last line, under the arrow,
               folded or not, where its coming and going moves nothing. */}
           <ShardOfferLine />
+          {/* HYPERSPACE for a block tapped in the scene, while it is selected (owner item 54, 2026-12-10): the stack's
+              foot, as the OPEN chip, so its coming and going moves nothing (hud/LineScrubber.tsx BlockHyperspaceLine).
+              Where the line scrubber is drawn: not in BUILD, the /demo tour, region mode or the tutorial. */}
+          {!building && !touring && !regionOn && !tutorialActive && <BlockHyperspaceLine />}
         </div>
       )}
       {/* While placing, the stack steps aside for the scene, all but its toast:

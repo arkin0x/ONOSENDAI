@@ -28,7 +28,8 @@ import { Hash, X, Zap } from 'lucide-react'
 import { setNotice } from './NoticeLine'
 import { xyzToCoord } from 'cyberspace-core'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
-import { useCyberspace } from '../store/useCyberspace'
+import { samePosition, useCyberspace, type CyberFocus } from '../store/useCyberspace'
+import type { Position } from '../lib/space'
 import { closeScrubber, getStopByHeight, getStopIndex, useHyperspace } from '../store/useHyperspace'
 import { findStation } from '../lib/hyperspace/station'
 import { formatLatLon, viewStop } from './HyperspacePanel'
@@ -74,6 +75,37 @@ export const READY_NOTICE_MS = 6000
  */
 export function scrubChipShown(open: boolean, destination: number | null): boolean {
   return open || destination !== null
+}
+
+/**
+ * The block a tap in the scene has selected (owner, 2026-12-10: "when you tap a block, it should enable the
+ * hyperspace chip while it is selected"), or null: a block hyperspace is showing (viewOwned, viewedStop) with the
+ * cursor still on it. A tap elsewhere in VIEW or NUDGE takes the cursor off the block and so deselects it, as it
+ * does the view's name (FocusBar viewingLabel); RECALL, leaving VIEW and another view end the view itself
+ * (useHyperspace). Pure.
+ */
+export function selectedBlockOf(
+  viewOwned: boolean, viewedStop: number | null,
+  focus: Pick<CyberFocus, 'view' | 'named'> | null, cursor: Position, plane: number,
+): number | null {
+  if (!viewOwned || viewedStop === null || focus === null || focus.view !== true) return null
+  const at = focus.named
+  if (at === undefined || !samePosition(at.position, cursor) || (at.plane !== null && at.plane !== plane)) return null
+  return viewedStop
+}
+
+/**
+ * Whether the selected block's chip shows at the foot of the stack: a block is selected and the scrubber's own chip
+ * is not up (it shows while the scrubber is open and while a destination is set, and opens on the selected block
+ * then too: toggleScrubber). Pure.
+ */
+export function blockChipShown(open: boolean, destination: number | null, selected: number | null): boolean {
+  return selected !== null && !scrubChipShown(open, destination)
+}
+
+/** The selected block's chip's words: the block once the line is ready, the line's sync until then. Pure. */
+export function blockChipLabel(status: string, loaded: number, total: number, ready: boolean, height: number): string {
+  return ready ? `HYPERSPACE · BLOCK ${height}` : syncChipLabel(status, loaded, total, false, null)
 }
 
 /** The line's last state seen on this page, and when it last turned ready: kept here, so a remount neither forgets nor repeats it. */
@@ -398,5 +430,37 @@ export function DestinationButton({ destination, height }: { destination: number
       {...noCallout}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (height !== null) setRideDestination(height) }}
     >SET DESTINATION</button>
+  )
+}
+
+/**
+ * The HYPERSPACE chip for a block tapped in the scene, at the foot of the top-left stack, under the fold arrow (App.tsx),
+ * as a tapped shard's OPEN chip is (hud/ShardOfferChip.tsx): its coming and going moves no other chip, and folding the
+ * chips never hides it. Its tap opens the scrubber on that block, where SET DESTINATION, BOARD and the rides are; the
+ * open scrubber's chip takes the top of the stack, and closing it brings this one back while the block stays selected.
+ */
+export function BlockHyperspaceLine(): JSX.Element | null {
+  const selected = useHyperspace((s) => s.viewOwned ? s.viewedStop : null)
+  const onBlock = useCyberspace((s) => selectedBlockOf(selected !== null, selected, s.focus, s.cursor, s.anchorPlane))
+  const open = useHyperspace((s) => s.scrubHeight !== null)
+  const destination = useHyperspace((s) => s.destination)
+  const syncStatus = useHyperspace((s) => s.sync.status)
+  const syncPercent = useHyperspace((s) => syncPercentOf(s.sync.loaded, s.sync.total))
+  const ready = useHyperspace((s) => s.sync.status === 'ready' && s.tipHeight !== null)
+  if (!blockChipShown(open, destination, onBlock) || onBlock === null) return null
+  return (
+    <div className="blockchip-line">
+      <button
+        className="hudnotice hudnotice--info chamfered linescrub__chip"
+        {...noCallout}
+        disabled={!ready}
+        onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (ready) toggleScrubber() }}
+        aria-label={`Show line scrubber at block ${onBlock}`}
+        aria-pressed={false}
+      >
+        <Zap className="hudnotice__icon" size={12} strokeWidth={2.25} aria-hidden />
+        {blockChipLabel(syncStatus, syncPercent, 100, ready, onBlock)}
+      </button>
+    </div>
   )
 }

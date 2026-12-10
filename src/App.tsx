@@ -164,7 +164,7 @@ import { useBuilder } from './store/useBuilder'
 import { useNoHud, useXorBits } from './store/hudSwitches'
 import { hiddenIn, hidesAny, useHideChoice } from './store/avatarHide'
 import { fingerInput } from './hooks/useFingerInput'
-import { badNoticeUp, noHudApplies, useMenuReveal, useNoHudKeys, useNoHudTouches } from './hud/noHud'
+import { badNoticeUp, holdHud, noHudApplies, useMenuReveal, useNoHudKeys, useNoHudTouches } from './hud/noHud'
 import { withoutHidden } from './lib/targets'
 import { CHAT_COVERS_PAD, linkChatAndPad, tapScene, usePad } from './store/usePad'
 
@@ -466,8 +466,8 @@ export default function App(): JSX.Element {
   // HOP), and so not when the menu closes over it either (store/mainOrView.ts oldPadHeld; owner, 2026-12-05).
   const oldPadHeld = useOldPadHeld()
   const showPad = padOpen && !menuCrowded && !oldPadHeld
-  // No HUD hiding the screen (below): read by the scene tap, which then folds nothing.
-  const noHudHidesRef = useRef(false)
+  // No HUD on (below), hidden or back for a moment: read by the scene tap, which then never folds the controls.
+  const noHudOnRef = useRef(false)
 
   const onSceneTap = useCallback(() => {
     // WALK on a desktop: a tap on open scene takes the mouse again for looking (hooks/useMouseLock.ts), and folds nothing.
@@ -482,8 +482,9 @@ export default function App(): JSX.Element {
     // folds them and COMMIT is always there to press (feedback item 5).
     if (useTutorial.getState().active && usePad.getState().open) return
     // Under No HUD the stick, JUMP and DOWN are unseen but live (hud/noHud.ts): a tap on the scene leaves them where
-    // the finger expects them, rather than fold them away out of sight.
-    if (noHudHidesRef.current) return
+    // the finger expects them, rather than fold them away out of sight, while the HUD is back for a moment too (review
+    // of #1220). It still folds the chat where the chat covers them (usePad tapScene, as a mouse's click).
+    if (noHudOnRef.current) { tapScene(true); return }
     // With the chat open over the controls, this folds the chat (usePad). A click from a mouse or trackpad folds
     // nothing else: the controls stay out (usePad tapScene; owner, 2026-12-07). The last input decides, read live, so a
     // touch laptop or an iPad used with its trackpad counts as a mouse until a finger lands (hooks/useFingerInput.ts).
@@ -533,7 +534,18 @@ export default function App(): JSX.Element {
   const hudBack = useMenuReveal((s) => s.all)
   useNoHudTouches(noHudNow && hudBack)
   const noHudHides = noHudNow && !hudBack
-  useLayoutEffect(() => { noHudHidesRef.current = noHudHides })
+  useLayoutEffect(() => { noHudOnRef.current = noHudNow })
+  // An open bag, chat or view menu holds the whole HUD back while No HUD is on, and it goes a few seconds after it
+  // closes (hud/noHud.ts holdHud; review of #1220): nothing in use vanishes from under you.
+  const chatOpen = useChat((s) => s.open)
+  const hudInUse = sheetOpen || chatOpen || viewMenuOpen
+  useEffect(() => { if (noHudNow) holdHud(hudInUse) }, [noHudNow, hudInUse])
+  // "You can still move" (owner, ruling B): with a finger, the controls are out whenever No HUD is on, so the unseen
+  // stick, JUMP and DOWN are always there; a pad folded before No HUD took over comes back. Not while the chat has the
+  // controls' column (usePad), where closing the chat brings them back.
+  useEffect(() => {
+    if (noHudNow && !padOpen && !chatOpen && fingerInput()) usePad.getState().setOpen(true)
+  }, [noHudNow, padOpen, chatOpen])
 
   if (tv || tvLanding) {
     return (

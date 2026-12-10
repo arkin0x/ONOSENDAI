@@ -38,7 +38,10 @@
  *   A press where the hidden menu button sits brings the WHOLE HUD back for
  *   MENU_REVEAL_MS (revealHud), so RETURN, TERRAIN's exit and every chip can
  *   be reached; each touch of the HUD while it is back starts the time again
- *   (watchHudTouches), a touch of the scene does not. A key only ever shows
+ *   (watchHudTouches), a touch of the scene does not. A finger still down on
+ *   the HUD holds it back (SMASH's 4-7 s, SURVEY's and DEVELOP's 5-10 s
+ *   holds: review of #1220), and its lift starts the time again; so does an
+ *   open bag, chat or view menu (holdHud), until it closes. A key only ever shows
  *   the menu button: walking on keys would otherwise keep the whole HUD up.
  *   With the menu button shown, a press on it opens the menu as always
  *   (menuPressOnlyReveals).
@@ -63,9 +66,19 @@ function stopTimer(): void {
   timer = null
 }
 
+/** The pointers down on the HUD while it is back: each holds it back until it lifts (watchHudTouches). */
+const heldPointers = new Set<number>()
+/** An open bag, chat or view menu while No HUD is on: holds the HUD back until it closes (holdHud). */
+let inUse = false
+
 function startTimer(): void {
   stopTimer()
-  timer = setTimeout(() => { timer = null; useMenuReveal.setState({ shown: false, all: false }) }, MENU_REVEAL_MS)
+  timer = setTimeout(() => {
+    timer = null
+    // Held (a finger down on the HUD, an open sheet): left back; the lift or the close starts the time again.
+    if (useMenuReveal.getState().all && (heldPointers.size > 0 || inUse)) return
+    useMenuReveal.setState({ shown: false, all: false })
+  }, MENU_REVEAL_MS)
 }
 
 /** Show the menu button for MENU_REVEAL_MS from now, however long it was already showing. The whole HUD, if back, stays back as long. */
@@ -85,8 +98,20 @@ export function touchHud(): void {
   if (useMenuReveal.getState().all) revealHud()
 }
 
+/**
+ * An open bag, chat or view menu while No HUD is on (App): open, the whole HUD
+ * is back and stays back; closed, it goes MENU_REVEAL_MS later, as after a touch.
+ */
+export function holdHud(open: boolean): void {
+  if (open === inUse) return
+  inUse = open
+  if (open) { stopTimer(); useMenuReveal.setState({ shown: true, all: true }) } else touchHud()
+}
+
 /** Put the menu button and the HUD away at once, as when No HUD stops applying. */
 export function endMenuReveal(): void {
+  heldPointers.clear()
+  inUse = false
   stopTimer()
   const { shown, all } = useMenuReveal.getState()
   if (shown || all) useMenuReveal.setState({ shown: false, all: false })
@@ -156,15 +181,31 @@ export function useNoHudTouches(on: boolean): void {
 
 /**
  * Each press on `target` that is not on the 3D view (.scene-view) is a touch
- * of the HUD (touchHud). Only watched, in the capture phase, never stopped,
- * so the press does what it always does. Returns the stop.
+ * of the HUD (touchHud), and holds the HUD back until that pointer lifts or is
+ * cancelled, which is a touch again: a long hold (SMASH, SURVEY, DEVELOP) is
+ * never cut off under the finger. A lost window lets every hold go. Only
+ * watched, in the capture phase, never stopped, so the press does what it
+ * always does. Returns the stop, which lets every hold go too.
  */
 export function watchHudTouches(target: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>): () => void {
   const onDown = (e: Event): void => {
     const el = e.target as { closest?: (q: string) => unknown } | null
     if (typeof el?.closest === 'function' && el.closest('.scene-view')) return
+    const id = (e as PointerEvent).pointerId
+    if (typeof id === 'number') heldPointers.add(id)
     touchHud()
   }
+  const onUp = (e: Event): void => { if (heldPointers.delete((e as PointerEvent).pointerId)) touchHud() }
+  const onBlur = (): void => { if (heldPointers.size > 0) { heldPointers.clear(); touchHud() } }
   target.addEventListener('pointerdown', onDown, true)
-  return () => target.removeEventListener('pointerdown', onDown, true)
+  target.addEventListener('pointerup', onUp, true)
+  target.addEventListener('pointercancel', onUp, true)
+  target.addEventListener('blur', onBlur)
+  return () => {
+    target.removeEventListener('pointerdown', onDown, true)
+    target.removeEventListener('pointerup', onUp, true)
+    target.removeEventListener('pointercancel', onUp, true)
+    target.removeEventListener('blur', onBlur)
+    heldPointers.clear()
+  }
 }

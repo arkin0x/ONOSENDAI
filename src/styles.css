@@ -5450,13 +5450,14 @@ select.avatars__input option:checked {
  * stick zone (.walkstick), JUMP and DOWN (.walkside; DOWN is GRAVITY while
  * gravity is on) and VIEW's fly forward and back (.flyorbs, how VIEW moves)
  * keep their touches where they always sit; everything else in the box takes
- * none, so a tap there is the scene's. Opacity on the box hides
- * all of it at once and no child can show through. */
+ * none, so a tap there is the scene's, and none can be reached by Tab
+ * either (visibility: hidden; review of #1220). Opacity on the box hides all
+ * of it at once and no child can show through. */
 .app--nohud > :not(.scene-view):not(.hamburger-menu):not(.hudpad):not([aria-modal="true"]):not(:has([aria-modal="true"])) {
   display: none !important;
 }
 .app--nohud > .hudpad { opacity: 0; }
-.app--nohud > .hudpad :not(.walkstick, .walkstick *, .walkside, .walkside *, .flyorbs, .flyorbs *) { pointer-events: none !important; }
+.app--nohud > .hudpad :not(.walkstick, .walkstick *, .walkside, .walkside *, .flyorbs, .flyorbs *) { pointer-events: none !important; visibility: hidden !important; }
 :root .app.app--nohud > .hamburger-menu {
   transition: opacity 0.35s ease, background 0.2s ease, transform 0.2s ease;
 }

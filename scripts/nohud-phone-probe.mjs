@@ -118,6 +118,22 @@ for (const screen of SCREENS) {
     const stick = await centre('.walkstick')
     const cdp = await ctx.newCDPSession(page)
     const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 7, radiusX: 4, radiusY: 4, force: 1 }] })
+    // 2e. Turning by a drag on the scene, the LOOK ball hidden (it is not the only way to look): the camera turns.
+    const dragLook = async (step) => {
+      // The camera's own turn (WALK's rig turns the camera, not the orbit target): its quaternion, read as an angle to the start.
+      const quat = () => page.evaluate(() => { const q = window.__camera?.quaternion; return q ? [q.x, q.y, q.z, q.w] : null })
+      const q0 = await quat()
+      const sx = screen.viewport.width * 0.5, sy = screen.viewport.height * 0.35
+      await touch('touchStart', sx, sy)
+      for (let i = 1; i <= 12; i++) { await touch('touchMove', sx + i * 10, sy); await sleep(20) }
+      await touch('touchEnd', 0, 0)
+      await sleep(600)
+      const q1 = await quat()
+      const dot = q0 && q1 ? Math.min(1, Math.abs(q0[0] * q1[0] + q0[1] * q1[1] + q0[2] * q1[2] + q0[3] * q1[3])) : null
+      log(name, step, { turnedDeg: dot === null ? null : +(2 * Math.acos(dot) * 180 / Math.PI).toFixed(2), appNoHud: (await state()).appNoHud })
+    }
+    await noHud(false); await sleep(800); await dragLook('2e-scene-drag-look-nohud-off'); await noHud(true); await sleep(1000)
+    await dragLook('2e-scene-drag-look-nohud-on')
     if (stick) {
       const before = await state()
       const hit = await hitAt(stick)
@@ -205,8 +221,9 @@ for (const screen of SCREENS) {
     const at = b ? document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) : null
     window.__touchAt = performance.now()
     window.__touchHit = at ? String(at.className?.baseVal ?? at.className) : null
-    // Down only, off the button's own act (it would open the star's card): a touch of the HUD is all the reveal hears.
-    at?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }))
+    // Down and up as events only, off the button's own act (a click would open the star's card): a touch of the HUD.
+    at?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', pointerId: 41 }))
+    at?.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch', pointerId: 41 }))
     done()
   }, 2000)))
   await sleep(4500)
@@ -216,12 +233,19 @@ for (const screen of SCREENS) {
   log(name, '4a-after', await state())
   // 4b. The shot of the HUD back: the corner tapped again, the HUD touched each second while the slow shot is drawn.
   await tap(menu)
-  await page.evaluate(() => { window.__keep = setInterval(() => document.querySelector('.terraindock__btn--star')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' })), 1000) })
+  await page.evaluate(() => { window.__keep = setInterval(() => { const st = document.querySelector('.terraindock__btn--star'); st?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', pointerId: 42 })); st?.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch', pointerId: 42 })) }, 1000) })
   await sleep(400)
   log(name, '4b-reveal', await state()); await shot('4-corner-tap-reveal')
   await page.evaluate(() => clearInterval(window.__keep))
   await sleep(3600)
   log(name, '4c-reveal-ended', await state()); await shot('4-reveal-ended')
+  // 4d. A tap on the scene while the HUD is back folds nothing (review of #1220): the controls are still out after.
+  if (opts.hasTouch) {
+    await tap(menu); await sleep(400)
+    await tap({ x: screen.viewport.width / 2, y: screen.viewport.height * 0.3 }); await sleep(3800)
+    const s4d = await state()
+    log(name, '4d-scene-tap-during-reveal', { padOpen: s4d.padOpen, stick: await page.locator('.walkstick').count(), jump: await page.locator('.walkside .touchpad__key--jump').count(), appNoHud: s4d.appNoHud })
+  }
 
   // 5. VIEW: opened from MAIN's row (No HUD off), shot off and on.
   await noHud(false); await page.waitForTimeout(800)

@@ -102,6 +102,13 @@ describe.skipIf(!HAVE_CHROMIUM)('No HUD on a phone: the stick, JUMP, DOWN and VI
     expect(seen.other.opacity).toBe(0)
     expect(seen.other.hit).toBe('scene')
     expect(seen.chips.display).toBe('none')
+    // Nor reachable by Tab: the hidden controls that are not live cannot take the focus (review of #1220); the live ones can.
+    const focusable = await page.evaluate(() => Object.fromEntries(['other', 'jump'].map((id) => {
+      const el = document.getElementById(id) as HTMLElement
+      el.focus()
+      return [id, document.activeElement === el]
+    })))
+    expect(focusable).toEqual({ other: false, jump: true })
   })
 
   it('a tap on JUMP and a drag on the stick zone arrive while hidden; a tap on another control goes to the scene', async () => {

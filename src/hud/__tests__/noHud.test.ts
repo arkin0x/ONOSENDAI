@@ -18,7 +18,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MENU_REVEAL_MS, badNoticeUp, endMenuReveal, menuPressOnlyReveals, noHudApplies, revealHud, revealMenuButton, touchHud, useMenuReveal, watchHudTouches, watchRevealKeys, type NoHudScene } from '../noHud'
+import { MENU_REVEAL_MS, badNoticeUp, endMenuReveal, holdHud, menuPressOnlyReveals, noHudApplies, revealHud, revealMenuButton, touchHud, useMenuReveal, watchHudTouches, watchRevealKeys, type NoHudScene } from '../noHud'
+import { tapScene, usePad } from '../../store/usePad'
 import { withoutHidden, type CyberTarget } from '../../lib/targets'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -99,7 +100,7 @@ describe('what No HUD hides and what it leaves', () => {
     // JUMP and DOWN group keep their touches (noHudLiveControls.test.ts proves it in a browser).
     expect(CSS).toContain('.app--nohud > :not(.scene-view):not(.hamburger-menu):not(.hudpad):not([aria-modal="true"]):not(:has([aria-modal="true"])) {')
     expect(CSS).toContain('.app--nohud > .hudpad { opacity: 0; }')
-    expect(CSS).toContain('.app--nohud > .hudpad :not(.walkstick, .walkstick *, .walkside, .walkside *, .flyorbs, .flyorbs *) { pointer-events: none !important; }')
+    expect(CSS).toContain('.app--nohud > .hudpad :not(.walkstick, .walkstick *, .walkside, .walkside *, .flyorbs, .flyorbs *) { pointer-events: none !important; visibility: hidden !important; }')
     expect(APP).toMatch(/<div className="hudpad" hidden=\{modalUp\}>\s*\{showPad && !offerUp && <TouchControls \/>\}/)
     // The stick zone and JUMP and DOWN are TouchControls' own; DOWN's other face is GRAVITY, the phone's one gravity control.
     expect(TOUCH).toContain('<WalkStickZone terrain={terrainOn}')
@@ -109,10 +110,20 @@ describe('what No HUD hides and what it leaves', () => {
     expect(APP).toMatch(/<div className="hudpad" hidden=\{modalUp\}>[\s\S]*?<ViewFlyButtons \/>[\s\S]*?<\/div>/)
   })
 
-  it('a tap on the scene folds nothing while hidden, so the unseen controls stay where the finger expects them', () => {
+  it('a tap on the scene never folds the controls while No HUD is on, the HUD back for a moment too (review of #1220)', () => {
     const tap = APP.slice(APP.indexOf('const onSceneTap = useCallback('), APP.indexOf('tapScene(!fingerInput())'))
-    expect(tap).toContain('if (noHudHidesRef.current) return')
-    expect(APP).toContain('useLayoutEffect(() => { noHudHidesRef.current = noHudHides })')
+    // Gated on No HUD being on, not on its hiding now: a tap during the reveal must not fold them either.
+    expect(tap).toContain('if (noHudOnRef.current) { tapScene(true); return }')
+    expect(APP).toContain('useLayoutEffect(() => { noHudOnRef.current = noHudNow })')
+    // tapScene(true) is a mouse's click: it folds the chat where it covers the controls and never the controls.
+    usePad.setState({ open: true })
+    tapScene(true)
+    expect(usePad.getState().open).toBe(true)
+  })
+
+  it('with a finger the controls are out whenever No HUD is on: a pad folded before it took over comes back', () => {
+    expect(APP).toContain('if (noHudNow && !padOpen && !chatOpen && fingerInput()) usePad.getState().setOpen(true)')
+    expect(APP).toContain('}, [noHudNow, padOpen, chatOpen])')
   })
 
   it('a 3D view that cannot start still says why: its crash note is a dialog, which No HUD never hides', () => {
@@ -278,7 +289,7 @@ describe('the whole HUD back on a tap in the corner (ruling B)', () => {
     const target = new FakeWindow()
     const stop = watchHudTouches(target)
     // Watched in the capture phase, never stopped.
-    expect(target.listeners.map((l) => [l.type, l.capture])).toEqual([['pointerdown', true]])
+    expect(target.listeners.filter((l) => l.type === 'pointerdown').map((l) => l.capture)).toEqual([true])
     // A press, its target on the 3D view (inside .scene-view) or on some part of the HUD.
     const touch = (onScene: boolean): Event => {
       const e = new Event('pointerdown', { cancelable: true })
@@ -301,6 +312,83 @@ describe('the whole HUD back on a tap in the corner (ruling B)', () => {
     expect(useMenuReveal.getState().all).toBe(false)
     stop()
     expect(target.listeners).toEqual([])
+  })
+})
+
+describe('the HUD held back while in use (review of #1220)', () => {
+  let target: FakeWindow
+  let stop: () => void
+  beforeEach(() => { vi.useFakeTimers(); endMenuReveal(); target = new FakeWindow(); stop = watchHudTouches(target) })
+  afterEach(() => { stop(); endMenuReveal(); vi.useRealTimers() })
+
+  /** A pointer event on some part of the HUD (not the 3D view). */
+  const press = (type: string, pointerId: number): Event => {
+    const e = new Event(type)
+    Object.defineProperty(e, 'target', { value: { closest: () => null } })
+    Object.defineProperty(e, 'pointerId', { value: pointerId })
+    return e
+  }
+
+  it('a 6 s hold (SMASH, SURVEY, DEVELOP) is never cut off: the HUD stays back while the finger is down, and goes 3 s after it lifts', () => {
+    revealHud()
+    vi.advanceTimersByTime(1000)
+    target.dispatchEvent(press('pointerdown', 1))
+    // Past the reveal's end, and past the time a touch would give: still back under the finger.
+    vi.advanceTimersByTime(6000)
+    expect(useMenuReveal.getState().all).toBe(true)
+    target.dispatchEvent(press('pointerup', 1))
+    vi.advanceTimersByTime(MENU_REVEAL_MS - 1)
+    expect(useMenuReveal.getState().all).toBe(true)
+    vi.advanceTimersByTime(1)
+    expect(useMenuReveal.getState().all).toBe(false)
+  })
+
+  it('a cancelled pointer lets go as a lift does; a second finger keeps it back until both are up', () => {
+    revealHud()
+    target.dispatchEvent(press('pointerdown', 1))
+    target.dispatchEvent(press('pointerdown', 2))
+    vi.advanceTimersByTime(8000)
+    target.dispatchEvent(press('pointercancel', 1))
+    vi.advanceTimersByTime(MENU_REVEAL_MS + 1000)
+    expect(useMenuReveal.getState().all).toBe(true)
+    target.dispatchEvent(press('pointerup', 2))
+    vi.advanceTimersByTime(MENU_REVEAL_MS)
+    expect(useMenuReveal.getState().all).toBe(false)
+    // Its listeners: down, up and cancel in the capture phase, and the window's blur.
+    expect(target.listeners.map((l) => [l.type, l.capture])).toEqual([['pointerdown', true], ['pointerup', true], ['pointercancel', true], ['blur', false]])
+  })
+
+  it('a lost window lets every hold go, so a lift it never heard cannot keep the HUD up', () => {
+    revealHud()
+    target.dispatchEvent(press('pointerdown', 1))
+    target.dispatchEvent(new Event('blur'))
+    vi.advanceTimersByTime(MENU_REVEAL_MS)
+    expect(useMenuReveal.getState().all).toBe(false)
+  })
+
+  it('an open bag, chat or view menu holds the whole HUD back, and it goes 3 s after it closes', () => {
+    holdHud(true)
+    expect(useMenuReveal.getState()).toEqual({ shown: true, all: true })
+    vi.advanceTimersByTime(20_000)
+    expect(useMenuReveal.getState().all).toBe(true)
+    holdHud(false)
+    vi.advanceTimersByTime(MENU_REVEAL_MS - 1)
+    expect(useMenuReveal.getState().all).toBe(true)
+    vi.advanceTimersByTime(1)
+    expect(useMenuReveal.getState().all).toBe(false)
+    // App: the bag's sheet, the chat and the view menu, while No HUD is on.
+    expect(APP).toContain('const hudInUse = sheetOpen || chatOpen || viewMenuOpen')
+    expect(APP).toContain('useEffect(() => { if (noHudNow) holdHud(hudInUse) }, [noHudNow, hudInUse])')
+  })
+
+  it('No HUD stopping lets go of every hold and of the open sheet', () => {
+    holdHud(true)
+    target.dispatchEvent(press('pointerdown', 3))
+    endMenuReveal()
+    expect(useMenuReveal.getState().all).toBe(false)
+    // A sheet still open when No HUD comes back holds it again.
+    holdHud(true)
+    expect(useMenuReveal.getState().all).toBe(true)
   })
 })
 

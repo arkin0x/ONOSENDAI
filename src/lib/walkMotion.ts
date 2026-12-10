@@ -6,9 +6,10 @@
  * WALK holds a walker at a moving object's faces, and carries a walker that
  * rides one (store/useWalk.ts, the ride), only for an object whose motions
  * all MOVE it without turning it: `slide`, `orbit`, `lift` and `path`
- * (lib/anim.ts). Such an object's pose at any moment is its rest pose
- * shifted, so its walls are built once, at rest, and every question asks
- * them from the walker's point shifted back by the same amount
+ * (lib/anim.ts), a path only when it does not face its travel. Such an
+ * object's pose at any moment is its rest pose shifted, so its walls are
+ * built once, at rest, and every question asks them from the walker's point
+ * shifted back by the same amount
  * (store/walkWalls.ts). The same holds for such an object placed as a part
  * of another (DECK-0003 §1.9), at any depth: its walls, and those of all it
  * places, are built where it is placed at rest and moved by its motion
@@ -47,9 +48,13 @@ const CARRY_WORDS: ReadonlySet<string> = new Set(['slide', 'orbit', 'lift', 'pat
 /** A model unit in ticks (sno-core TICKS_PER_UNIT). */
 const TICKS = 120
 
-/** Whether every motion moves without turning (so WALK can hold and carry a walker on it); false for none. */
+/**
+ * Whether every motion moves without turning (so WALK can hold and carry a
+ * walker on it); false for none. A path that faces its travel (lib/anim.ts
+ * Motion.face) turns the object, so it stops no walker, as a turn does.
+ */
 export function carriesWalkers(motions: readonly Motion[]): boolean {
-  return motions.length > 0 && motions.every((m) => CARRY_WORDS.has(m.word))
+  return motions.length > 0 && motions.every((m) => CARRY_WORDS.has(m.word) && !m.face)
 }
 
 /** A model's motions when WALK can stand a walker on them (carriesWalkers), else null. */

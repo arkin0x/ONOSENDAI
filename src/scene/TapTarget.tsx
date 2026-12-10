@@ -449,12 +449,7 @@ export function tapRaycast(view: () => TapView, spec: { current: TapSpec }, out:
       if (minVisible && side !== undefined && !(side / perPx >= MIN_VISIBLE_PX)) return false
       if (at) m.position.set(at[0], at[1], at[2]); else m.position.set(0, 0, 0)
       const finger = px * perPx
-      const across = Math.max(finger, side ?? 0)
-      m.scale.setScalar(across)
-      // From inside its box (WALK's eye in a starred place's or a message's cell) a ray meets only the back faces (review of #1215).
-      const half = across / 2
-      const inside = Math.abs(cam.position.x - centre.x) <= half && Math.abs(cam.position.y - centre.y) <= half && Math.abs(cam.position.z - centre.z) <= half
-      ;(m.material as Material).side = inside ? BackSide : FrontSide
+      m.scale.setScalar(Math.max(finger, side ?? 0))
       // A mark (a message or a coin) held to a fingertip is a deliberate,
       // fixed-size target, and wins over a shard's box when a tap passes
       // through both. A message's box larger than that (`side`) is a thing in

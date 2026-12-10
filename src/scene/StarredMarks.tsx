@@ -15,9 +15,11 @@
  * as everything round it does, and it fades out with the fog, gone half way
  * from the fog's start to its end, its name with it (lib/starMark.ts has the
  * rule). While it shows clearly its tap target is a fingertip at least, the
- * star itself once that is larger, and takes taps from inside its cell too
- * (TapTarget); faint in the fog, or a speck, it takes no taps, and the Earth
- * pin keeps its own name (useStarsShown, EarthPin starNamesPin). What stands
+ * star itself once that is larger; faint in the fog, or a speck, it takes
+ * no taps, and the Earth pin keeps its own name (useStarsShown, EarthPin
+ * starNamesPin). Standing in the starred cell itself, the eye is inside the
+ * tap box and its front faces miss: a known low, left so (review of #1215: a
+ * box hit from inside would take every tap round you). What stands
  * there is a small filled star with a soft glow behind it, both facing you,
  * breathing slowly (a gentle pulse and a little twinkle of the glow, each star
  * at its own phase so a field of them does not throb in step). Under

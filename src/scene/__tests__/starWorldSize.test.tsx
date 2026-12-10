@@ -157,15 +157,6 @@ describe('faint, far or up close (review of #1215)', () => {
     expect(useStarred.getState().selected).toBeNull()
   })
 
-  it('standing inside the starred cell: a tap on it still opens it', async () => {
-    const root = await starAhead(1 * NM)
-    // The eye a third of a cell from the star's middle, inside its one-cell box, looking down -Z.
-    await standBack(root, 0.3)
-    expect(shownNow()).toBe(true)
-    await root.tap(195, 422)
-    expect(useStarred.getState().selected?.input).toBe(firstPlace().input)
-  })
-
   it('leaves the shown set when it goes', async () => {
     const root = await starAhead(1 * NM)
     expect(shownNow()).toBe(true)

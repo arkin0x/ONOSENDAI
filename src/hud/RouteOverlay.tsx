@@ -14,10 +14,21 @@
  * the scene while everything fits; only once the list overflows does it take
  * the pointer, so a finger, a wheel or the arrow keys can scroll it. Never in
  * WALK, where there is no route to line up: every press is already a move.
+ *
+ * In VIEW (owner, 2026-12-07, items 11 and 18) it is ROUTE's (store/routePlan.ts): on, it stands over VIEW's top bar,
+ * right of where NUDGE's arrows open, so the two never cover each other and nothing moves when either comes or goes
+ * (styles.css "Route overlay in VIEW"). It lists the route HOP HERE would take from your avatar to the cursor, and
+ * steps aside while HOP HERE is held (its own panel says what the hop costs), while SCAN is on and while a move or a
+ * HOSAKA job runs.
  */
 
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useCyberspace } from '../store/useCyberspace'
+import { useBuilder } from '../store/useBuilder'
+import { useScan } from '../store/useScan'
+import { useHopHold } from '../store/hopHold'
+import { useRoutePlan } from '../store/routePlan'
+import { useViewDock } from '../hooks/useViewTouch'
 import { previewWindow, routeLabel, useRoutePreview } from './routePreview'
 
 // Enough rows to reach the 35% cap on any screen, so the height follows the
@@ -38,7 +49,16 @@ export function RouteOverlay(): JSX.Element | null {
   // proof started, and came back after it (arkinox, 2026-10-13). A walk's
   // feedback is the LOSING SYNC warning and a stop's reason, nothing else.
   const walking = useCyberspace((s) => s.walking)
-  const shown = atHead && !walking && plan === null && !computing && preview !== null
+  // VIEW's ROUTE, on: over VIEW's row (useViewDock), not while SCAN, BUILD or HOP HERE's hold has the screen, nor while
+  // a HOSAKA job runs (its own pulse stands over the bar).
+  const routeOn = useRoutePlan((r) => r.on)
+  const viewDock = useViewDock()
+  const building = useBuilder((b) => b.active)
+  const scanning = useScan((sc) => sc.active)
+  const holding = useHopHold((h) => h.phase !== null)
+  const cloudIdle = useCyberspace((s) => s.cloud.status === 'idle')
+  const inView = routeOn && viewDock && !building && !scanning && !holding && cloudIdle
+  const shown = (atHead || inView) && !walking && plan === null && !computing && preview !== null
   // Whether the list is taller than the cap allows, measured after layout so
   // the class is right before paint. Re-measured whenever the route changes
   // (a new preview) and whenever the list box itself resizes (the viewport).
@@ -64,7 +84,7 @@ export function RouteOverlay(): JSX.Element | null {
     : steps ? previewWindow(steps, HEAD, TAIL) : []
 
   return (
-    <div className={`routeov ${needsCloud ? 'routeov--cloud' : ''} ${route?.infeasibleAt !== null && route !== null ? 'routeov--blocked' : ''}${scrollable ? ' routeov--scroll' : ''}`} role="status" aria-live="off">
+    <div className={`routeov ${needsCloud ? 'routeov--cloud' : ''} ${route?.infeasibleAt !== null && route !== null ? 'routeov--blocked' : ''}${scrollable ? ' routeov--scroll' : ''}${atHead ? '' : ' routeov--view chamfered'}`} role="status" aria-live="off">
       <div className="routeov__head">
         <span className="routeov__title">ROUTE</span>
         <span className="routeov__sum">{summary}{needsCloud ? ' · HOSAKA' : ''}</span>

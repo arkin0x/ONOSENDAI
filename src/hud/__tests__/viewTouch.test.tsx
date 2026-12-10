@@ -69,7 +69,7 @@ import { useScan } from '../../store/useScan'
 import { useWalk } from '../../store/useWalk'
 import { useNudge } from '../../store/nudge'
 import { setFingerInput } from '../../hooks/useFingerInput'
-import { placeViewCursor, shardTapMovesCursor, viewTouchNow } from '../../hooks/useViewTouch'
+import { placeViewCursor, shardTapMovesCursor, viewDockNow, viewTouchNow } from '../../hooks/useViewTouch'
 import { takeViewTap, viewTap } from '../../lib/viewTap'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { readFileSync } from 'node:fs'
@@ -280,41 +280,34 @@ describe('CHAT, the star and GOAL in VIEW with a finger', () => {
     expect((g.props.partGuards as { star: unknown; goal: unknown }).goal).toBeTypeOf('function')
   })
 
-  it('the star on column 3, right of CHAT; GOAL over the row, clear of NUDGE and of the slot held for HOP HERE at 360 and 375 wide', () => {
+  it('the star on column 3, right of CHAT; ROUTE on the top bar in column 7, where GOAL stood beside NUDGE', () => {
     expect(rule('.app:has(.terraindock--view) .chatdock__chip.goalgroup')).toContain('display: contents;')
     const star = rule('.app:has(.terraindock--view) .goalgroup > .chip.starchip')
     expect(star).toContain('left: calc(50% - var(--dock-w) / 2 + 2 * (var(--dock-slot) + var(--dock-gap)));')
     expect(star).toContain('width: var(--dock-slot);')
     expect(rule('.terraindock__plate--star')).toContain('grid-column: 3;')
-    const goal = rule('.app:has(.terraindock--view) .goalgroup > .chip.goalchip')
-    expect(goal).toContain('left: calc(50% - var(--dock-w) / 2 + max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + 8px);')
-    expect(goal).toContain('bottom: var(--nudge-bottom);')
+    // No GOAL in VIEW (owner, 2026-12-07, item 18): ROUTE, on the top bar.
+    expect(CSS).not.toContain('.app:has(.terraindock--view) .goalgroup > .chip.goalchip')
+    const route = rule('.routebtn')
+    expect(route).toContain('left: calc(50% - var(--dock-w, 386px) / 2 + 6 * (var(--dock-slot, 42px) + var(--dock-gap, 2px)));')
+    expect(route).toContain('bottom: var(--nudge-bottom, 60px);')
     // NUDGE's row keeps the hotbar's own gap over the row (owner, 2026-12-05: "bring the nudge row of buttons down").
     expect(rule('.app:has(.terraindock--view)')).toContain('--dock-rise: calc(var(--hotbar-bottom) - var(--dock-bottom) - var(--dock-row));')
     expect(rule('.app:has(.terraindock--view)')).toContain('--nudge-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + var(--dock-rise));')
     expect(rule('.nudgebtn')).toContain('bottom: var(--nudge-bottom);')
-    for (const w of [360, 375]) {
-      const slot = Math.min(42, (w - 28) / 9), gap = 2
-      const dockLeft = (w - (9 * slot + 8 * gap)) / 2
-      const nudgeRight = dockLeft + Math.max(84, 2 * slot + gap)
-      const goalLeft = nudgeRight + 8
-      expect(goalLeft - nudgeRight).toBeGreaterThanOrEqual(8)
-      // The star stays inside column 3, left of column 4 (held for HOP HERE).
-      const starRight = dockLeft + 3 * slot + 2 * gap
-      expect(dockLeft + 3 * (slot + gap) - starRight).toBe(gap)
-      expect(goalLeft + 44).toBeLessThan(w)
-    }
   })
 })
 
 describe('the lit VIEW in MAIN\'s VIEW slot', () => {
-  it('columns 8 and 9 of the same nine-slot row, RECALL in 6 (MAIN\'s STOP column) and MAIN\'s BAG in 7, 4 and 5 held empty for HOP HERE where MAIN\'s HOP stood', () => {
+  it('columns 8 and 9 of the same nine-slot row, RECALL in them off your avatar, STOP in 6 (MAIN\'s STOP column) and MAIN\'s BAG in 7; HOP HERE on the top bar', () => {
     expect(rule('.app .touchops.touchops--viewdock > .touchops__commit')).toContain('grid-column: 8 / span 2;')
     expect(rule('.terraindock__btn--view')).toContain('grid-column: 8 / span 2;')
     expect(rule('.app .touchops.touchops--viewdock > .touchops__cancel')).toContain('grid-column: 6;')
     expect(rule('.terraindock__cell--stop')).toContain('grid-column: 6;')
     expect(rule('.terraindock__btn--bag')).toContain('grid-column: 7;')
-    expect(rule('.app .touchops.touchops--viewdock > .touchops__back')).toContain('grid-column: 4 / span 2;')
+    expect(rule('.app .touchops.touchops--viewdock > .touchops__cancel.touchops__recall')).toContain('grid-column: 8 / span 2;')
+    expect(rule('.viewhop')).toContain('right: calc(50% - var(--dock-w, 386px) / 2);')
+    expect(rule('.viewhop')).toContain('bottom: var(--nudge-bottom, 60px);')
     const row = rule('.app .touchops.touchops--viewdock')
     expect(row).toContain('grid-template-columns: repeat(9, var(--dock-slot));')
     expect(row).toContain('left: calc(50% - var(--dock-w) / 2);')
@@ -325,6 +318,25 @@ describe('the lit VIEW in MAIN\'s VIEW slot', () => {
       const line = (b: string) => b.split('\n').find((l) => l.trim().startsWith(`${v}:`))?.trim()
       expect(line(view)).toBe(line(main))
     }
+  })
+})
+
+// The touch part of item 25 (owner, 2026-12-09): a tap on the scene folded VIEW's controls where it placed no cursor (a
+// placing session, a region, a spectation), and folded VIEW fell back to the old layout, its star and ROUTE over CHAT.
+// App.tsx passes viewDockNow() to tapScene as it passes a mouse's click: nothing folds while VIEW's row is up.
+describe('a tap never folds VIEW\'s row', () => {
+  it('viewDockNow is up in VIEW and in a placing session in it, not in MAIN or the tour\'s BUILD', () => {
+    S().clearFocus()
+    expect(viewDockNow()).toBe(false)
+    S().viewHere()
+    expect(viewDockNow()).toBe(true)
+    useBuilder.setState({ active: true, quiet: true })
+    expect(viewDockNow()).toBe(true)
+    useBuilder.setState({ active: true, quiet: false })
+    expect(viewDockNow()).toBe(false)
+    useBuilder.setState({ active: false, quiet: false })
+    const app = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8')
+    expect(app).toContain('tapScene(!fingerInput() || viewDockNow())')
   })
 })
 

@@ -15,7 +15,8 @@ import { useCalibration } from '../lib/calibration'
 import { offloadFrom } from '../lib/crossover'
 import { cloudHopsSold } from '../lib/hosaka'
 import { buildMovePlan, planSummary, type Ceilings, type PlanStep, type PlanSummary } from '../lib/movePlan'
-import { MAX_COMPUTE_HEIGHT, samePosition, useCyberspace } from '../store/useCyberspace'
+import { hopPlane, MAX_COMPUTE_HEIGHT, samePosition, useCyberspace } from '../store/useCyberspace'
+import { useRoutePlan } from '../store/routePlan'
 
 /** The preview lists this many steps at most; beyond it, the first and last few with a gap. */
 export const PREVIEW_STEPS_MAX = 2_000
@@ -47,10 +48,16 @@ function summaryOf(steps: PlanStep[]): PlanSummary {
 export function useRoutePreview(): RoutePreview | null {
   // Only at your head: in a free view the cursor is a thousand hops from the
   // avatar, and planning that route on every press is what made the pad crawl.
-  const home = useCyberspace((s) => s.atHead())
+  // Or in VIEW with ROUTE on (store/routePlan.ts; owner, 2026-12-07, items 11 and 18): the route HOP HERE would take,
+  // from your avatar to VIEW's cursor, worked out only while it is asked for.
+  const atHead = useCyberspace((s) => s.atHead())
+  const viewing = useCyberspace((s) => s.viewing() && !s.walking)
+  const routeOn = useRoutePlan((r) => r.on)
+  const home = atHead || (viewing && routeOn)
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)
-  const plane = useCyberspace((s) => s.plane)
+  // The plane the hop lands in: in a VIEW of the other plane that one, as HOP HERE prices it (useCyberspace hopPlane).
+  const plane = useCyberspace(hopPlane)
   const limits = useCyberspace((s) => s.cloud.limits)
   const hopCeil = useCalibration((s) => s.hopHeight)
   const sidestepCeil = useCalibration((s) => s.sidestepHeight)

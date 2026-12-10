@@ -74,6 +74,8 @@ import { ViewFlyButtons } from '../ViewFlyButtons'
 import { ChatDock } from '../ChatDock'
 import { ViewHotbar } from '../../terrain/Hotbar'
 import { DeployBar } from '../DeployBar'
+import { RouteOverlay } from '../RouteOverlay'
+import { toggleRoutePlan, useRoutePlan } from '../../store/routePlan'
 import { useShards } from '../../store/useShards'
 import { useBuilder } from '../../store/useBuilder'
 import { useNewcomer } from '../../newcomer/useNewcomer'
@@ -107,6 +109,8 @@ type Box = { name: string; l: number; t: number; r: number; b: number }
 
 let browser: Browser | null = null
 let markup = ''
+/** The same VIEW with the cursor home: HOP HERE and ROUTE hidden in their places, VIEW back in its slot. */
+let homeMarkup = ''
 /** The same VIEW while placing (#1105's quiet session, store/placeSession.ts): the cards up, the hotbar down. */
 let placingMarkup = ''
 
@@ -123,6 +127,10 @@ beforeAll(async () => {
   // Something VIEW places in the slot chosen, so PLACE HERE shows (it hides with nothing placeable in hand).
   useTerrain.setState({ inventory: withHeld({ ...emptyInventory(), slot: 0 }, { kind: 'item', id: 'k', name: 'Key' }, 0) })
   markup = [TouchControls, ViewHotbar, ChatDock, ViewFlyButtons].map((c) => renderToString(createElement(c))).join('')
+  const off = useCyberspace.getState().cursor
+  useCyberspace.setState({ cursor: { ...useCyberspace.getState().position } })
+  homeMarkup = [TouchControls, ViewHotbar, ChatDock, ViewFlyButtons].map((c) => renderToString(createElement(c))).join('')
+  useCyberspace.setState({ cursor: off })
   // Not live: the hide stays on this device, so the cards carry LOCAL (the case with the most to show).
   useCyberspace.setState({ live: false })
   useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
@@ -161,6 +169,8 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
       ...pick('.chatdock__chip:not(.goalgroup, .starchip, .goalchip)', () => 'CHAT'),
       ...pick('.starchip, .viewstar', () => 'star'),
       ...pick('.goalchip', () => 'GOAL'),
+      ...pick('.routebtn', () => 'ROUTE'),
+      ...pick('.viewhop', () => 'HOP HERE'),
       ...pick('.deploybar', () => 'the cards'),
     ]
     const plates: Record<string, Box | undefined> = {}
@@ -262,20 +272,61 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
     it(`${name}: nothing overlaps or stands under the menu, MENU, CHAT and the star on their plates, the hotbar on the row's columns`, async () => {
       const { boxes, rowLeft, barLeft, plates } = await measure(w, h, touch, menu)
       const named = (n: string): Box | undefined => boxes.find((b) => b.name === n)
-      expect(named('PLACE HERE')).toBeDefined()
-      expect(named('touchops__back')).toBeDefined()
-      expect(named('GOAL')).toBeDefined()
-      // MAIN's BAG in VIEW's row, in MAIN's column 7 (owner, 2026-12-05), RECALL beside it in column 6.
+      const slot = (i: number): Box => named(`slot ${i}`)!
+      // Centred over columns i to j of the hotbar.
+      const over = (b: Box | undefined, i: number, j: number): boolean => !!b && Math.abs(centre(b)[0] - (slot(i).l + slot(j).r) / 2) <= 1
+      // VIEW's top bar, left to right (owner, 2026-12-07, item 19): NUDGE, PLACE HERE, SCAN, ROUTE, HOP HERE, on the
+      // hotbar's columns, one row, each two columns wide but ROUTE's one.
+      expect(over(named('NUDGE'), 1, 2), 'NUDGE over 1 and 2').toBe(true)
+      expect(over(named('PLACE HERE'), 3, 4), 'PLACE HERE over 3 and 4').toBe(true)
+      expect(over(named('SCAN'), 5, 6), 'SCAN over 5 and 6').toBe(true)
+      expect(over(named('ROUTE'), 7, 7), 'ROUTE over 7').toBe(true)
+      expect(over(named('HOP HERE'), 8, 9), 'HOP HERE over 8 and 9').toBe(true)
+      const bar = ['NUDGE', 'PLACE HERE', 'SCAN', 'ROUTE', 'HOP HERE'].map((n) => named(n)!)
+      for (const b of bar) expect(Math.abs(b.t - bar[0].t), 'one row').toBeLessThanOrEqual(0.5)
+      // No GOAL: ROUTE stands in its place.
+      expect(named('GOAL')).toBeUndefined()
+      // MAIN's BAG in VIEW's row, in MAIN's column 7 (owner, 2026-12-05); with the cursor off your avatar RECALL stands in
+      // VIEW's slot, 8 and 9 (owner, 2026-12-07, item 20), and VIEW is not drawn.
       expect(named('BAG')).toBeDefined()
-      expect(Math.abs(centre(named('BAG')!)[0] - centre(named('slot 7')!)[0])).toBeLessThanOrEqual(1)
-      expect(Math.abs(centre(named('touchops__cancel')!)[0] - centre(named('slot 6')!)[0])).toBeLessThanOrEqual(1)
+      expect(Math.abs(centre(named('BAG')!)[0] - centre(slot(7))[0])).toBeLessThanOrEqual(1)
+      expect(over(named('touchops__cancel'), 8, 9), 'RECALL in VIEW\'s slot').toBe(true)
+      expect(named('touchops__commit')).toBeUndefined()
+      // A mouse's fly buttons in the bottom row's columns 4 and 5, which HOP HERE left.
       expect(boxes.some((b) => b.name.startsWith('flyorb--'))).toBe(fly)
+      if (fly) {
+        expect(over(named('flyorb--fwd'), 4, 4)).toBe(true)
+        expect(over(named('flyorb--back'), 5, 5)).toBe(true)
+        expect(Math.abs(named('flyorb--fwd')!.t - named('MENU')!.t)).toBeLessThanOrEqual(1)
+      }
       expect(overlaps(boxes)).toEqual([])
       expect(outside(boxes, w, menu)).toEqual([])
       expect(inside(named('MENU')!, plates.menu)).toBe(true)
       expect(inside(named('CHAT')!, plates.chat)).toBe(true)
       expect(inside(named('star')!, plates.star)).toBe(true)
       expect(Math.abs(barLeft - rowLeft)).toBeLessThanOrEqual(1)
+    }, 30_000)
+  }
+
+  // The cursor coming home moves nothing (owner, 2026-12-07: no layout jumps): HOP HERE and ROUTE are hidden in their
+  // places, VIEW comes back in the slot RECALL had, and every other part stands exactly where it stood.
+  for (const [name, w, h, touch, menu] of [['a 412 phone', 412, 915, true, false], ['1024 tablet', 1024, 768, true, false], ['1440 desktop', 1440, 900, false, false]] as Array<[string, number, number, boolean, boolean]>) {
+    it(`${name}: the cursor off your avatar and home, nothing moves`, async () => {
+      const off = await measure(w, h, touch, menu)
+      const home = await measure(w, h, touch, menu, homeMarkup)
+      const at = (m: Measured, n: string): Box | undefined => m.boxes.find((b) => b.name === n)
+      expect(at(home, 'HOP HERE'), 'HOP HERE hidden at home').toBeUndefined()
+      expect(at(home, 'ROUTE'), 'ROUTE hidden at home').toBeUndefined()
+      expect(at(home, 'touchops__cancel'), 'no RECALL at home').toBeUndefined()
+      const view = at(home, 'touchops__commit')!
+      const recall = at(off, 'touchops__cancel')!
+      expect(Math.abs(view.l - recall.l) + Math.abs(view.t - recall.t) + Math.abs(view.r - recall.r)).toBeLessThanOrEqual(1)
+      for (const n of ['MENU', 'CHAT', 'star', 'BAG', 'NUDGE', 'SCAN', 'PLACE HERE', 'slot 1', 'slot 9']) {
+        const a = at(off, n), b = at(home, n)
+        expect(a && b, n).toBeTruthy()
+        expect(Math.abs(a!.l - b!.l) + Math.abs(a!.t - b!.t), `${n} moved`).toBeLessThanOrEqual(0.5)
+      }
+      expect(overlaps(home.boxes)).toEqual([])
     }, 30_000)
   }
 
@@ -392,5 +443,45 @@ describe('PLACE HERE only when placeable (owner, 2026-12-07)', () => {
     useTerrain.setState({ inventory: withHeld({ ...emptyInventory(), slot: 0 }, { kind: 'item', id: 'k', name: 'Key' }, 0) })
     expect(placeHere(draw())).not.toContain('is-hidden')
     expect(placeHere(draw())).not.toBe('')
+  })
+})
+
+describe('ROUTE, HOP HERE and RECALL on VIEW\'s bar (owner, 2026-12-07, items 18 to 20)', () => {
+  it('ROUTE wears an icon the size of NUDGE\'s and SCAN\'s, and is a toggle', () => {
+    const icon = (cls: string): string => new RegExp(`<button[^>]*class="${cls}[^"]*"[^>]*>\\s*<svg[^>]* width="(\\d+)"`).exec(markup)?.[1] ?? ''
+    expect(icon('routebtn')).toBe('16')
+    expect(icon('nudgebtn')).toBe('16')
+    expect(icon('scanvisor')).toBe('16')
+    expect(/<button[^>]*class="routebtn[^"]*"[^>]*aria-pressed="false"/.test(markup)).toBe(true)
+  })
+
+  it('ROUTE on lays the route out over the bar in VIEW (the old route overlay\'s list), off takes it away', () => {
+    useRoutePlan.setState({ on: false })
+    expect(renderToString(createElement(RouteOverlay))).toBe('')
+    toggleRoutePlan()
+    try {
+      const html = renderToString(createElement(RouteOverlay))
+      expect(html).toMatch(/class="routeov\b[^"]*\brouteov--view chamfered"/)
+      expect(html).toContain('<span class="routeov__title">ROUTE</span>')
+      expect(html).toMatch(/route__step[^]*route__kind">HOP</)
+      // ROUTE's own press shows it on.
+      expect(/<button[^>]*class="routebtn[^"]*is-on[^"]*"[^>]*aria-pressed="true"/.test(renderToString(createElement(TouchControls)))).toBe(true)
+    } finally {
+      toggleRoutePlan()
+    }
+    expect(useRoutePlan.getState().on).toBe(false)
+  })
+
+  it('with the cursor off your avatar: HOP HERE and ROUTE shown, RECALL in VIEW\'s slot with its word; home: VIEW, the two hidden in place', () => {
+    const button = (html: string, cls: string): string => new RegExp(`<button[^>]*class="[^"]*${cls}[^"]*"[^>]*>`).exec(html)?.[0] ?? ''
+    expect(button(markup, 'viewhop')).not.toContain('touchops__away')
+    expect(button(markup, 'routebtn')).not.toContain('touchops__away')
+    expect(button(markup, 'touchops__recall')).not.toBe('')
+    expect(markup).toContain('<span class="touchops__word">RECALL</span>')
+    expect(button(markup, 'is-view')).toBe('')
+    expect(button(homeMarkup, 'viewhop')).toContain('touchops__away')
+    expect(button(homeMarkup, 'routebtn')).toContain('touchops__away')
+    expect(button(homeMarkup, 'touchops__recall')).toBe('')
+    expect(button(homeMarkup, 'is-view')).not.toBe('')
   })
 })

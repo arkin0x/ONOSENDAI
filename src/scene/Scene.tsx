@@ -45,6 +45,7 @@ import { WORLD_DOWN, upOf } from '../lib/walkDown'
 import { csDirection } from '../lib/pose'
 import { carryOrbit } from '../lib/zoomOrbit'
 import { AVATAR_LERP_MS, lerpRemaining } from '../lib/avatarLerp'
+import { takeCameraSnap } from '../lib/cameraSnap'
 import { setWalkFacing, walkBody, walkEye, walkFacing, walkFall, walkFallUp, walkGlide, walkRise } from '../lib/walkEye'
 import { WalkEyeRig } from './walkEyeRig'
 import { useAvatars } from '../store/useAvatars'
@@ -1170,6 +1171,18 @@ function Rig(): JSX.Element {
       }
     }
 
+    // VIEW's RECALL (lib/cameraSnap.ts; owner, 2026-12-07: "Recall is instant, with no lerp"): a cut onto the avatar
+    // this frame, the orbit's angle and distance kept, the cut a jump too far to glide gets (above). With no path
+    // (continuous null) the offset below goes too, a pan or what a fly kept, at once. Nothing else asks for it, so a
+    // hop's glide, a cursor step's follow and a recentre still ease.
+    const snapped = takeCameraSnap()
+    if (snapped) {
+      continuous = null
+      glideLeft.current = 0
+      smooth.current.set(tx, ty, tz)
+      c.object.position.copy(smooth.current).add(keptOffset())
+    }
+
     // The camera's offset from its orbit (a pan, a fly not yet landed, or the
     // ease back from either): the camera and the follow point take its
     // change straight, locked or not, and the target comes back with it.
@@ -1482,7 +1495,8 @@ function Rig(): JSX.Element {
       const back = viewRig.takeRestore()
       if (back !== null) outTo.current = back
     }
-    if (viewRig.restoreOrbit(c.object.position, c.target, dt, s.walking || pressed() > 0 || tutorialZoom !== null || frame !== null || cam.shot?.ease === true || want !== null || eye.current !== null)) {
+    // RECALL's cut (snapped, above) takes the orbit's way back out at once too: one frame long enough to finish it.
+    if (viewRig.restoreOrbit(c.object.position, c.target, snapped ? 60 : dt, s.walking || pressed() > 0 || tutorialZoom !== null || frame !== null || cam.shot?.ease === true || want !== null || eye.current !== null)) {
       lastOffset.current.copy(c.object.position).sub(c.target)
     }
     // How far the orbit pulls back: 96 cells, or in BUILD BUILD_MAX_GIBSONS at

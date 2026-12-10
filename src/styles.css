@@ -13174,8 +13174,9 @@ a.feed__act { text-decoration: none; }
    screen and under 700px wide, so SCAN lost its height and its SCAN button there. They stand in the hotbar's band now:
    the hotbar stands down while SCAN is on (terrain/Hotbar.tsx ViewHotbar), so the band is free and the same size at
    every width and for every pointer. On the row's own nine columns and gaps: down in column 1, the height in 2 to 6,
-   up in 7, the SCAN button in 8 and 9 over the lit VIEW and under the SCAN visor; turning SCAN on or off moves nothing. The status line stands on NUDGE's row between GOAL and
-   the visor (no fly buttons in SCAN), the pay terms over the visor. The house chamfer and the plate's fill, SCAN's
+   up in 7, the SCAN button in 8 and 9 over the lit VIEW; turning SCAN on or off moves nothing. The status line stands on
+   NUDGE's row in ROUTE's and HOP HERE's three columns, which stand down in SCAN ("VIEW's top bar"), the pay terms over
+   them. The house chamfer and the plate's fill, SCAN's
    purple for the line. With the pad folded (no row) they stand where v2 stood them, below. */
 :root { --scanorbs-edge: 0 0 1px #000, 0 0 2px rgba(0, 0, 0, 0.95), 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 6px rgba(0, 0, 0, 0.6); }
 .scanorbs {
@@ -20279,6 +20280,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   --dock-row: 44px;
   --dock-bottom: max(6px, env(safe-area-inset-bottom, 0px));
   --dock-w: calc(9 * var(--dock-slot) + 8 * var(--dock-gap));
+  /* Two columns of VIEW's top bar: NUDGE, PLACE HERE, SCAN and HOP HERE ("VIEW's top bar"). */
+  --bar-pair: calc(2 * var(--dock-slot) + var(--dock-gap));
   --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 5px);
   /* The gap the hotbar keeps over the bottom row (5px a finger, 8px a mouse). */
   --dock-rise: calc(var(--hotbar-bottom) - var(--dock-bottom) - var(--dock-row));
@@ -20317,10 +20320,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .app .touchops.touchops--viewdock > .touchops__cancel { grid-column: 6; grid-row: 1; min-width: 0; padding: 0; display: flex; align-items: center; justify-content: center; }
 /* Its word for a screen reader only: the icon and the key show (TouchControls.tsx). */
 .touchops__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.app .touchops.touchops--viewdock > .touchops__back { grid-column: 4 / span 2; grid-row: 1; --border-c: rgba(var(--onward-rgb), 0.5); }
-.app .touchops.touchops--viewdock > .touchops__hop.is-armed { --border-c: var(--accent, #00e5ff); }
-.app .touchops.touchops--viewdock > .touchops__hop.is-armed.is-offload { --border-c: #2f81f7; }
-/* Held for HOP HERE (PROPOSAL-v2.1): the slot keeps its place and draws nothing. */
 /* Hidden in its place over the placing cards: VIEW with a placement lined up, RECALL with the cursor on you
    (hud/TouchControls.tsx; owner, 2026-12-07). */
 .touchops__reserved, .touchops__away { visibility: hidden; pointer-events: none; }
@@ -20401,10 +20400,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) .chatdock__word { display: none; }
 .app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) svg { width: 18px; height: 18px; }
 .app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) :is(.chatdock__dot, .chatdock__at) { top: 5px; right: 5px; }
-/* The star and GOAL, while the cursor is off your avatar (VIEW only). CHAT keeps its plate; the star stands right of it
-   on column 3's plate, as MAIN's star does (owner: the star sits right of CHAT). GOAL has no slot left on the row: it
-   stands over it, right of NUDGE, 8px clear of NUDGE and of the row, so a thumb on it never lands on TERRAIN (BACK). The
-   group has no box of its own here, so each chip is placed on the screen by itself. */
+/* The star, while the cursor is off your avatar (VIEW only). CHAT keeps its plate; the star stands right of it on
+   column 3's plate, as MAIN's star does (owner: the star sits right of CHAT). GOAL's place over the row is ROUTE's now
+   (TouchControls.tsx routeButton; "VIEW's top bar", below). The group has no box of its own here, so each chip is
+   placed on the screen by itself. */
 .app:has(.terraindock--view) .chatdock__chip.goalgroup { display: contents; }
 .terraindock__plate--star { grid-column: 3; }
 .app:has(.terraindock--view) .goalgroup > .chip.starchip {
@@ -20424,16 +20423,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .app:has(.terraindock--view) .goalgroup > .chip.starchip::after { inset: 0; }
 .app:has(.terraindock--view) .goalgroup > .chip.starchip .starchip__glyph { width: 18px; height: 18px; }
-.app:has(.terraindock--view) .goalgroup > .chip.goalchip {
-  position: fixed;
-  left: calc(50% - var(--dock-w) / 2 + max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + 8px);
-  bottom: var(--nudge-bottom);
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  justify-content: center;
-  translate: var(--hud-skew) 0;
-}
 /* A finger held on the scene in VIEW aims (scene/ViewTapLayer.tsx): no callout, no selection to cut it short. */
 .app:has(.terraindock--view) .scene-view :is(canvas, div) {
   -webkit-touch-callout: none;
@@ -20812,10 +20801,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* VIEW's row and hotbar on MAIN's own measures, so switching moves no slot: a desktop's 48px slots, 4px gaps and
    16px foot (MAIN's, above), and the hotbar on the row's centre, shifted with it while the menu's columns are open (it
    sat 10px off the row there, its PLACE HERE pushed toward HOP HERE). */
-/* On a phone PLACE HERE stands over the bar's right end, where SCAN stands too: left of SCAN there, 6px clear. */
-@media (max-width: 699px) {
-  .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + 6px); }
-}
 @media (hover: hover) and (pointer: fine) {
   .app:has(.terraindock--view) {
     --dock-gap: 4px;
@@ -20978,52 +20963,28 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-act.is-holding .terrain-act__bar { opacity: 1; }
 
 /* ---- hud-style-3, review of #1109: VIEW's frame for every pointer and every width ----
-   The fly buttons (a mouse's; a finger flies by dragging) stand on NUDGE's row in columns 4 and 5, between GOAL and
-   SCAN, the row's own slots; on a phone-wide screen there is no room beside NUDGE, GOAL and SCAN, and on a touch screen
-   a finger flies by dragging, so they are not shown there at all, whatever pressed last (a key on a phone moves
-   nothing). Space and Shift fly as well. */
+   The fly buttons (a mouse's; a finger flies by dragging) stand in the bottom row's columns 4 and 5, the two HOP HERE
+   left for the top bar (owner, 2026-12-07, item 19), as NUDGE's row is full now; on a phone-wide screen, and on a
+   touch screen, where a finger flies by dragging, they are not shown at all, whatever pressed last (a key on a phone
+   moves nothing). W and S fly as well. */
 .app:has(.terraindock--view) .flyorbs {
   position: fixed;
   top: auto;
   right: auto;
   left: calc(50% - var(--dock-w) / 2 + 3 * (var(--dock-slot) + var(--dock-gap)));
-  bottom: var(--nudge-bottom);
+  bottom: var(--dock-bottom);
   translate: var(--hud-skew) 0;
   flex-direction: row;
   gap: var(--dock-gap);
 }
 .app:has(.terraindock--view) .flyorb__row { gap: 0; }
-.app:has(.terraindock--view) .flyorb.chamfered { width: var(--dock-slot); min-width: 44px; height: 44px; }
+.app:has(.terraindock--view) .flyorb.chamfered { width: var(--dock-slot); min-width: 44px; height: var(--dock-row); }
 .app:has(.terraindock--view) .flyorb.chamfered svg { width: 20px; height: 20px; }
 .app:has(.terraindock--view) .flyorb.chamfered .flyorb__key { bottom: 2px; font-size: 6.5px; }
 @media (max-width: 699px), (hover: none), (pointer: coarse) {
   .app:has(.terraindock--view) .flyorbs { display: none; }
 }
 
-/* PLACE HERE where there is no room right of the hotbar (a phone; a window under 780px; a desktop under 1440px wide
-   with the menu's columns open, where it ran under the right column): over the bar's right end, two columns wide, left of SCAN, its words on
-   two lines. */
-@media (max-width: 699px) {
-  .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { width: calc(2 * var(--dock-slot) + var(--dock-gap)); min-width: 76px; padding: 0 4px; justify-content: center; white-space: normal; text-align: center; line-height: 1.15; }
-}
-@media (min-width: 700px) and (max-width: 779px) {
-  .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { left: auto; right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + var(--dock-gap)); top: auto; bottom: calc(100% + var(--dock-rise, 26px)); translate: none; width: calc(2 * var(--dock-slot) + var(--dock-gap)); padding: 0 4px; justify-content: center; white-space: normal; text-align: center; line-height: 1.15; }
-}
-@media (min-width: 1101px) and (max-width: 1439px) {
-  .app:has(.hud__col) .terrain-viewbar .terrain-placehere {
-    left: auto;
-    right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + var(--dock-gap));
-    top: auto;
-    bottom: calc(100% + var(--dock-rise, 26px));
-    translate: none;
-    width: calc(2 * var(--dock-slot) + var(--dock-gap));
-    padding: 0 4px;
-    justify-content: center;
-    white-space: normal;
-    text-align: center;
-    line-height: 1.15;
-  }
-}
 
 /* The star in column 3 at all times (TouchControls.tsx viewstar), MAIN's star: off your avatar the bottom star stands in
    its place (the same slot, the same look), so nothing comes or goes. */
@@ -21052,7 +21013,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 
 /* Keys printed as MAIN prints them (terrain/TerrainKey.tsx: a small box): VIEW's lit button the eye, the word and V as
    MAIN's VIEW; RECALL's X, NUDGE's WASD and SCAN's N in the corner, as MAIN's row does. A touch screen shows none. */
-:is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewstar, .scanorbs) .terrain-key {
+:is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewhop, .viewstar, .scanorbs) .terrain-key {
   display: inline-block;
   padding: 0 3px;
   border: 1px solid rgba(255, 255, 255, 0.45);
@@ -21064,9 +21025,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   color: #fff;
   opacity: 0.85;
 }
-:is(.touchops--viewdock > .touchops__cancel, .touchops--viewdock > .touchops__hop, .nudgebtn, .scanvisor, .viewstar, .scanorbs) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
+:is(.touchops--viewdock > .touchops__cancel, .viewhop, .nudgebtn, .scanvisor, .viewstar, .scanorbs) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
 /* HOP HERE's ↵ takes the button's own colour, so it reads on the lit fill as on the dark one. */
-.touchops--viewdock > .touchops__hop .terrain-key { color: currentColor; border-color: currentColor; opacity: 0.7; }
+.viewhop .terrain-key { color: currentColor; border-color: currentColor; opacity: 0.7; }
 .app .touchops.touchops--viewdock > .touchops__commit.is-view { display: flex; align-items: center; justify-content: center; gap: 7px; }
 @media (hover: none), (pointer: coarse) {
   :is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewstar, .terraindock--view, .scanorbs) .terrain-key--desktop { display: none; }
@@ -21075,6 +21036,125 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    the star onto CHAT and HOP HERE). MAIN's row too: CHAT kept the chip's 44px there, 2px over its 42px column on a
    phone, its icon a little right of VIEW's (owner, 2026-12-05: "chat button inconsistency, slight shift needs fixing"). */
 .app:has(.terrainview, .terraindock--view) :is(.goalgroup > .chip.starchip, .chip.chatdock__chip:not(.goalgroup, .starchip, .goalchip)) { min-width: 0; }
+
+
+/* ---- VIEW's top bar (owner, 2026-12-07, items 18 to 20; shot screenshots-wednesday-2026-12-09/view-bar-route-button) ----
+   Over the hotbar, on its nine columns, left to right: NUDGE (1 and 2), PLACE HERE (3 and 4), SCAN (5 and 6), ROUTE (7)
+   and HOP HERE (8 and 9). Each keeps its place in every state and is hidden in it while it has nothing to do (PLACE HERE
+   with nothing placeable in hand, ROUTE and HOP HERE with the cursor on your avatar), so nothing on the bar ever moves.
+   Two columns are two columns, no wider (NUDGE and SCAN were 84px at the least, which ran five buttons past the bar on
+   a phone); the gaps are the hotbar's own. In the bottom row RECALL stands in VIEW's slot while the cursor is off your
+   avatar (TouchControls.tsx recallInViewSlot), and columns 4 to 6 hold STOP or RESET when there is one, and a mouse's
+   fly buttons. */
+.app:has(.terraindock--view) .nudgebtn { width: var(--bar-pair); min-width: 0; }
+.app:has(.terraindock--view) .scanvisor {
+  right: auto;
+  left: calc(50% - var(--dock-w) / 2 + 4 * (var(--dock-slot) + var(--dock-gap)));
+  width: var(--bar-pair);
+  min-width: 0;
+}
+/* PLACE HERE inside the hotbar's box (terrain/Hotbar.tsx), so placed from the bar's own left edge, one gap over it. */
+.app:has(.terraindock--view) .terrain-viewbar .terrain-placehere {
+  left: calc(2 * (var(--dock-slot) + var(--dock-gap)));
+  right: auto;
+  top: auto;
+  bottom: calc(100% + var(--dock-rise, 26px));
+  translate: none;
+  width: var(--bar-pair);
+  min-width: 0;
+  padding: 0 4px;
+  justify-content: center;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.15;
+}
+/* ROUTE (store/routePlan.ts): the plate and NUDGE's 16px icon, cyan; lit while the route plan is up. */
+.routebtn {
+  --chamfer: 6px;
+  --border-c: rgba(0, 229, 255, 0.45);
+  --fill: var(--hudplate-fill, rgba(4, 10, 16, 0.82));
+  position: fixed;
+  z-index: 103;
+  left: calc(50% - var(--dock-w, 386px) / 2 + 6 * (var(--dock-slot, 42px) + var(--dock-gap, 2px)));
+  bottom: var(--nudge-bottom, 60px);
+  translate: var(--hud-skew, 0) 0;
+  width: var(--dock-slot, 42px);
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  color: var(--accent, #00e5ff);
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.routebtn.is-on { --border-c: var(--accent, #00e5ff); --border-w: 2px; --fill: rgba(0, 229, 255, 0.2); color: #fff; }
+.routebtn:focus-visible { --border-w: 2px; --border-c: #fff; }
+/* HOP HERE at the bar's right end: the row's plate and HOP's blue, lit while a hop is lined up (.touchops__hop states). */
+.viewhop {
+  --onward-rgb: 0, 229, 255;
+  --chamfer: 6px;
+  --border-c: rgba(var(--onward-rgb), 0.5);
+  --fill: rgba(6, 14, 22, 0.72);
+  position: fixed;
+  z-index: 103;
+  right: calc(50% - var(--dock-w, 386px) / 2);
+  bottom: var(--nudge-bottom, 60px);
+  translate: var(--hud-skew, 0) 0;
+  width: var(--bar-pair, 86px);
+  height: 44px;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: rgb(var(--onward-rgb));
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.viewhop:active { --fill: rgba(var(--onward-rgb), 0.3); }
+.viewhop.is-armed { --border-c: var(--accent, #00e5ff); }
+.viewhop.is-armed.is-offload { --border-c: #2f81f7; }
+/* HOP HERE's hold panel a gap over the bar, wherever the bar stands (it sat on a desktop's bar's top edge). */
+.app:has(.terraindock--view) .hophold { bottom: calc(var(--nudge-bottom) + 44px + 8px); }
+/* RECALL in VIEW's slot: VIEW's size and face (the icon, the word, the key beside it), VIEW's amber, unlit. */
+.app .touchops.touchops--viewdock > .touchops__cancel.touchops__recall {
+  grid-column: 8 / span 2;
+  gap: 7px;
+  --border-c: rgba(255, 176, 32, 0.55);
+  color: var(--warn, #ffb020);
+}
+.touchops--viewdock > .touchops__cancel.touchops__recall .terrain-key { position: static; }
+/* With SCAN on, ROUTE and HOP HERE stand down: SCAN's status line takes their three columns. */
+.app:has(.terraindock--view) .scanorbs__line { left: calc(6 * (var(--dock-slot) + var(--dock-gap))); right: 0; }
+
+/* ---- Route overlay in VIEW (hud/RouteOverlay.tsx routeov--view; ROUTE on) ----
+   Over the top bar, a gap up, from just right of where NUDGE's arrows open (three 44px keys and their gaps) to the bar's
+   right end: the arrows and the plan never cover each other, and neither moves when the other comes or goes. The old
+   overlay's list and type, on the house chamfer. */
+.app .routeov.routeov--view {
+  left: calc(50% - var(--dock-w) / 2 + 3 * 44px + 2 * 4px + 8px);
+  right: auto;
+  width: calc(var(--dock-w) - 3 * 44px - 2 * 4px - 8px);
+  max-width: none;
+  bottom: calc(var(--nudge-bottom) + 44px + 8px);
+  translate: var(--hud-skew) 0;
+  border: 0;
+  border-radius: 0;
+  --chamfer: 10px;
+  --border-c: rgba(0, 229, 255, 0.38);
+  --fill: rgba(6, 14, 22, 0.82);
+}
+.app .routeov.routeov--view.routeov--cloud { --border-c: rgba(47, 129, 247, 0.6); }
+.app .routeov.routeov--view.routeov--blocked { --border-c: rgba(255, 59, 107, 0.6); }
 
 /* WHAT CHANGED, once per returning identity (hud/WhatChangedCard.tsx; PROPOSAL-v2.md section 6): violet like the hints. */
 .modal__card.changed {

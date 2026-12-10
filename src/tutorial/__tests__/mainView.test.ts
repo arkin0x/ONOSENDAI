@@ -45,7 +45,8 @@ import type { Position, ViewAxes } from '../../lib/space'
 import { setTutorialSwitch } from '../gate'
 import { TUTORIAL_SCRIPT } from '../script'
 import type { TutorialStep } from '../types'
-import { useTutorialStage } from '../director'
+import { CITY_HEIGHT, CITY_SCALE_EXP, cityPlace, useTutorialStage } from '../director'
+import { useHyperspace } from '../../store/useHyperspace'
 import { holdsGravity } from '../terrainRoute'
 import { aimInView, digChunkKey, inMain, inView, standInMain, standInView } from '../mainView'
 import { chestCell, digChunk, toWorld, tutorialLayout, type TutorialLayout } from '../layout'
@@ -162,14 +163,44 @@ describe('past the basics, through the real pad (review, 2026-12-08)', () => {
     expect(useTerrain.getState().from).toBe(from)
   })
 
-  it('BACK from the choices to the workshop card shuts TERRAIN', async () => {
+  it('BACK from the choices to the Cyber City and the workshop card shuts TERRAIN', async () => {
     tut().start({ at: 'choice' })
     await settle(40)
     expect(useTerrain.getState().active).toBe(true)
     tut().back()
     await settle(40)
+    expect(stepId()).toBe('city')
+    expect(useTerrain.getState().active).toBe(false)
+    expect(useHyperspace.getState().viewedStop).toBe(CITY_HEIGHT)
+    tut().back()
+    await settle(40)
     expect(stepId()).toBe('workshop')
     expect(useTerrain.getState().active).toBe(false)
+  })
+
+  it('the Cyber City (owner, 2026-12-10): a free look at the port of block 500,000, and the choices card after it brings the player home', async () => {
+    tut().start({ at: 'workshop' })
+    await settle(40)
+    tut().next()
+    await settle(40)
+    expect(stepId()).toBe('city')
+    const cs = useCyberspace.getState()
+    const city = cityPlace()
+    // A port: its block's merkle root read as a coordinate, in ideaspace.
+    expect(city.plane).toBe(1)
+    expect(cs.viewing()).toBe(true)
+    expect(cs.focus?.position).toEqual(city.position)
+    expect(cs.focus?.plane).toBe(city.plane)
+    expect(cs.scaleExp).toBe(CITY_SCALE_EXP)
+    expect(useHyperspace.getState()).toMatchObject({ viewOwned: true, viewedStop: CITY_HEIGHT })
+    // Only a look: the player stands where they stood, with nothing lined up to move.
+    expect(cs.position).toEqual(HEAD)
+    expect(cs.pendingTarget).toBeNull()
+    tut().next()
+    await settle(40)
+    expect(stepId()).toBe('choice')
+    expect(useHyperspace.getState().viewOwned).toBe(false)
+    expect(inMain()).toBe(true)
   })
 })
 

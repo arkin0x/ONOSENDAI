@@ -23,7 +23,8 @@
  * or a tap puts "@Name" in the line. On send the name goes out as NIP-27
  * nostr:npub and the inner event carries a p tag per person (lib/mentions.ts).
  * Lines show those references as @Name, and a line that mentions you is
- * tinted.
+ * tinted. A `cyberspace:` or `web+cyberspace:` link in a line is tappable and
+ * opens its place, as a /C/ link does (hud/CyberspaceLinkText.tsx).
  */
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -50,6 +51,7 @@ import { useMyAgents } from '../hooks/useMyAgents'
 import { activeMention, buildCandidates, filterCandidates, insertMention, mentionsMe, segments, type Candidate } from '../lib/mentions'
 import { useMutes } from '../store/useMutes'
 import { hidesThing } from '../lib/muteList'
+import { CyberspaceLinkText } from './CyberspaceLinkText'
 
 /** How many lines the unfolded dock shows; the rest are a scroll away. */
 const SHOWN = 200
@@ -86,7 +88,7 @@ export function LineText({ text, me }: { text: string; me: string }): JSX.Elemen
   const parts = useMemo(() => segments(text), [text])
   return (
     <span className="chat__text">
-      {parts.map((p, i) => ('pubkey' in p ? <MentionName key={i} pubkey={p.pubkey} npub={p.npub} me={p.pubkey === me} /> : <Fragment key={i}>{p.text}</Fragment>))}
+      {parts.map((p, i) => ('pubkey' in p ? <MentionName key={i} pubkey={p.pubkey} npub={p.npub} me={p.pubkey === me} /> : <Fragment key={i}><CyberspaceLinkText text={p.text} /></Fragment>))}
     </span>
   )
 }

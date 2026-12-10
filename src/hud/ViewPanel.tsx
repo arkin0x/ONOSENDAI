@@ -17,7 +17,8 @@
  * sound effects) and Sync (sync hidden list). Interface also holds the
  * screen's two ways, SHOW EVERYTHING and NEWCOMER VIEW
  * (hud/NewcomerSetting.tsx), and last the portrait field of view slider
- * (hud/PortraitFovSetting.tsx); in the newcomer view only Interface shows. Each row is a title and a gray line under it, in
+ * (hud/PortraitFovSetting.tsx), then Open cyberspace links here
+ * (hud/CyberspaceLinksSetting.tsx; not in the newcomer view); in the newcomer view only Interface shows. Each row is a title and a gray line under it, in
  * the style the trail switch had; its switch keeps the id it always had, so a
  * link that opens Settings at a row (hud/settingsLink.ts) still finds it.
  *
@@ -67,6 +68,7 @@ import { Explanation } from './Explanation'
 import { WALK_LIMITS_ROW } from './settingsLink'
 import { NewcomerSetting } from './NewcomerSetting'
 import { PortraitFovSetting } from './PortraitFovSetting'
+import { CyberspaceLinksSetting } from './CyberspaceLinksSetting'
 import { useNewcomerView } from '../newcomer/useNewcomer'
 
 interface ViewRow {
@@ -463,6 +465,7 @@ export function ViewPanel(): JSX.Element {
               </Field>
             ))}
             {g.id === 'interface' && <PortraitFovSetting />}
+            {g.id === 'interface' && <CyberspaceLinksSetting />}
           </div>
         </Fragment>
       ))}
@@ -528,7 +531,11 @@ export function ViewPanel(): JSX.Element {
         screen can show, and the number is the angle you really get, with
         how tall the view is under it. Held sideways, on a computer and on Cyberspace TV the view keeps
         its usual angle. RESET goes back to the usual view. It is kept for
-        each identity you sign in as.
+        each identity you sign in as. Open cyberspace links here asks your
+        browser to open web+cyberspace: links in ONOSENDAI: tap one in
+        another app or page and the place opens here, as a /C/ link would.
+        Your browser asks you first, and only browsers that can do it show
+        the row. An installed ONOSENDAI takes these links without it.
         In Effects, Headlamp lights shards from your view, as a flashlight would:
         a face turned away from you, or far off, is darker, so shapes of one
         color show their depth; off, every face is exactly its own color.

@@ -26,11 +26,15 @@ import { inject } from '@vercel/analytics'
 import { startAnalytics } from './lib/analytics'
 import { ringFor, setFieldRing } from './terrain/fieldRing'
 import { touchScreen } from './scene/renderBudget'
+import { takeCyberspaceLinkRoute } from './lib/cyberspaceLink'
 
 // A tap on a modal's backdrop only closes it (lib/tapGuard.ts).
 installTapGuard(window)
 // How many chunks round you your field draws in full: by device: more with a mouse, a touch screen as before (terrain/fieldRing.ts).
 setFieldRing(ringFor(touchScreen()))
+// /link?u=web+cyberspace:<hex>, a link the browser or the installed app handed over (lib/cyberspaceLink.ts):
+// the address becomes /C/<hex> in place, before anything reads it, so the app opens exactly as on the /C/ link.
+takeCyberspaceLinkRoute()
 // The first-arrival tutorial (tutorial/gate.ts): where the page landed,
 // ?tutorial=1 or =0 setting this device's switch, and /tutorial turning it on
 // and asking for a run (the address goes back to /), before anything draws.

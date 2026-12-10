@@ -51,6 +51,7 @@ import { copyLinedUp, useShards } from './useShards'
 import { useWalk } from './useWalk'
 import { regionAtOriginalSize, useRegion } from './useRegion'
 import { landFly } from '../lib/viewFly'
+import { askCameraSnap } from '../lib/cameraSnap'
 import { buildPlane, placedCursor } from '../lib/buildCursor'
 import { SCAN_FOCUS_LABEL, scanBuying, useScan } from './useScan'
 import { customModesApply, effectiveModes, terrainTaught, modeInfo, modeRoles, nextInRing, useModes, type ModeId, type ModeRoles } from './modeOrder'
@@ -533,6 +534,8 @@ export function leaveWalk(): void {
  */
 export function viewToAvatar(): void {
   if (!useCyberspace.getState().viewing()) return
+  // Instant: the next frame cuts the camera home, no glide from where the cursor was (lib/cameraSnap.ts; owner, item 20).
+  askCameraSnap()
   landFly(true)
   leaveViewForMode()
   const cs = useCyberspace.getState()

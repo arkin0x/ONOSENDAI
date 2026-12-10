@@ -91,7 +91,7 @@ import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { useTutorialSwitch } from '../../tutorial/gate'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { useViewFly } from '../../lib/viewFly'
-import { currentPadMode } from '../../store/padMode'
+import { currentPadMode, recall } from '../../store/padMode'
 
 const S = () => useCyberspace.getState()
 
@@ -484,12 +484,15 @@ describe('HOP and VIEW keep their pad', () => {
     expect(cells()).toEqual(expect.arrayContaining(['region', 'earth', 'cube', 'away', 'up', 'toward', 'left', 'right']))
     expect(cells()).not.toContain('pin')
     expect(keys().some((b) => (b.props.className ?? '').includes('is-standdown'))).toBe(false)
-    // MAIN's VIEW button, lit: the eye, the word and the boxed V (terrain/TerrainDock.tsx DockView).
-    expect(renderToString(createElement('b', null, find('is-view').props.children))).toMatch(/<svg[^]*>VIEW<\/span><kbd class="terrain-key terrain-key--desktop">V<\/kbd>/)
+    // The cursor on EARTH, off your avatar: RECALL stands in VIEW's slot (owner, 2026-12-07, item 20).
+    expect(find('touchops__recall')).toBeDefined()
     // BUILD from the view keeps it, but region mode is VIEW's: no Region key there.
     useBuilder.getState().enter('build')
     expect(cells()).not.toContain('region')
     useBuilder.getState().exit()
+    // Home again, MAIN's VIEW button, lit: the eye, the word and the boxed V (terrain/TerrainDock.tsx DockView).
+    recall()
+    expect(renderToString(createElement('b', null, find('is-view').props.children))).toMatch(/<svg[^]*>VIEW<\/span><kbd class="terrain-key terrain-key--desktop">V<\/kbd>/)
     S().clearFocus()
   })
 })

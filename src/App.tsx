@@ -127,7 +127,7 @@ import { useChat } from './store/useChat'
 import { watchConnectivity, watchTabReturn } from './lib/relay'
 import { Scene } from './scene/Scene'
 import { useCanvasTap } from './hooks/useCanvasTap'
-import { placeViewCursor, viewTouchNow } from './hooks/useViewTouch'
+import { placeViewCursor, useViewDock, viewDockNow, viewTouchNow } from './hooks/useViewTouch'
 import { takeViewTap } from './lib/viewTap'
 import { setMenuCovering, useKeyboard } from './hooks/useKeyboard'
 import { useModalUp } from './hooks/useEscape'
@@ -482,8 +482,21 @@ export default function App(): JSX.Element {
     // With the chat open over the controls, this folds the chat (usePad). A click from a mouse or trackpad folds
     // nothing else: the controls stay out (usePad tapScene; owner, 2026-12-07). The last input decides, read live, so a
     // touch laptop or an iPad used with its trackpad counts as a mouse until a finger lands (hooks/useFingerInput.ts).
-    tapScene(!fingerInput())
+    // VIEW's row folds for nothing either, a finger's tap included (a tap there that placed no cursor: a placing
+    // session's, a region's, a spectation's): folded, VIEW fell back to the old layout, its star and ROUTE over CHAT
+    // (owner, 2026-12-09, the touch part of item 25).
+    tapScene(!fingerInput() || viewDockNow())
   }, [viewMenuOpen])
+  // VIEW's row is always out: folded by anything while VIEW is up (or VIEW opened with them folded in a mode that still
+  // folds), the controls come back, unless the chat is open over them on a phone, which hands them back as it folds
+  // (usePad linkChatAndPad).
+  const viewDockUp = useViewDock()
+  const chatOpenNow = useChat((s) => s.open)
+  useEffect(() => {
+    if (!viewDockUp || padOpen) return
+    if (chatOpenNow && window.matchMedia?.(CHAT_COVERS_PAD).matches) return
+    usePad.getState().setOpen(true)
+  }, [viewDockUp, padOpen, chatOpenNow])
   // Cyberspace TV has the screen to itself: the panels, chips, pad and
   // modals are about you, and the picture is not. A tap on the picture
   // does nothing (it used to fold the hidden pad: review of #370).

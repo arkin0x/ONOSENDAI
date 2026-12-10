@@ -133,6 +133,11 @@ function PickRow({ c, active, onPick }: { c: Candidate; active: boolean; onPick:
   )
 }
 
+/** No GOAL on VIEW's row: ROUTE stands in its place over the row (hud/TouchControls.tsx routeButton). */
+function NoGoal(): null {
+  return null
+}
+
 export function ChatDock(): JSX.Element {
   const open = useChat((s) => s.open)
   // A target marker on the screen's edge stands clear of the chat, open or folded to its chip (hooks/useCover useGuard).
@@ -298,8 +303,9 @@ export function ChatDock(): JSX.Element {
           : unread > 0 && <span className="chatdock__dot" aria-hidden="true" />}
       </button>
     )
-    // VIEW (owner: the star sits right of CHAT), a finger or a mouse: CHAT stays, the star and GOAL stand beside it.
-    return starHere ? <>{chatChip}<StarGoalGroup partGuards={partGuards} /></> : chatChip
+    // VIEW (owner: the star sits right of CHAT), a finger or a mouse: CHAT stays, the star stands beside it. GOAL's slot
+    // over the row is ROUTE's now (hud/TouchControls.tsx; owner, 2026-12-07, item 18).
+    return starHere ? <>{chatChip}<StarGoalGroup partGuards={partGuards} GoalB={NoGoal} /></> : chatChip
   }
 
   const busy = sendStatus === 'signing' || sendStatus === 'sending'

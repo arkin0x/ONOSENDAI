@@ -5,7 +5,7 @@
  * stand-in for React as in frameDriverClock.test.ts, with a terrain group of chunks it counts.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ChunkSoftener, SOFT_AT_CHUNKS, SOFT_DPR, SOFT_OFF_MS, SOFT_ON_MS, TOUCH_MAX_DPR, TOUCH_MIN_DPR, countDrawnChunks, rememberGovernorDpr, softDpr } from '../renderBudget'
+import { ChunkSoftener, DprGovernor, FAST_WINDOWS, SOFT_AT_CHUNKS, SOFT_DPR, SOFT_OFF_MS, SOFT_ON_MS, TOUCH_MAX_DPR, TOUCH_MIN_DPR, WINDOW_MS, countDrawnChunks, rememberGovernorDpr, softDpr } from '../renderBudget'
 
 describe('the rules', () => {
   it('softens at 4 drawn chunks to 1.25, one governor step under a phone\'s 1.5', () => {
@@ -69,6 +69,24 @@ describe('the rules', () => {
     expect(countDrawnChunks({ visible: false, children })).toBe(0)
     expect(countDrawnChunks(null)).toBe(0)
   })
+
+  it('counts a chunk all water or glass (a see-through pass alone) once too', () => {
+    const m = (name: string, renderOrder = 0): { name: string; visible: boolean; renderOrder: number } => ({ name, visible: true, renderOrder })
+    // a: solid and see-through; w: see-through only; b: solid only; then c's pair.
+    const children = [m('terrain-chunk-a'), m('terrain-chunk-a-clear', 1), m('terrain-chunk-w-clear', 1), m('terrain-chunk-b'), m('terrain-chunk-c'), m('terrain-chunk-c-clear', 1)]
+    expect(countDrawnChunks({ visible: true, children })).toBe(4)
+  })
+
+  it('softened, the governor never steps itself up past the soft ratio on frames it did not draw at', () => {
+    const fast = (g: DprGovernor, upTo: number): number[] => {
+      const out: number[] = []
+      for (let t = 0; t < WINDOW_MS * (FAST_WINDOWS + 2); t += 10) { const r = g.frame(t, undefined, upTo); if (r !== null) out.push(r) }
+      return out
+    }
+    expect(fast(new DprGovernor(SOFT_DPR, TOUCH_MIN_DPR, TOUCH_MAX_DPR), SOFT_DPR)).toEqual([])
+    expect(fast(new DprGovernor(1, TOUCH_MIN_DPR, TOUCH_MAX_DPR), SOFT_DPR)).toEqual([SOFT_DPR])
+    expect(fast(new DprGovernor(SOFT_DPR, TOUCH_MIN_DPR, TOUCH_MAX_DPR), Infinity)).toEqual([TOUCH_MAX_DPR])
+  })
 })
 
 // The driver, under a stand-in for React.
@@ -114,9 +132,10 @@ vi.mock('@react-three/fiber', () => ({
   advance: () => {},
   useThree: (sel: (s: { get: typeof get }) => unknown) => sel({ get }),
 }))
+const bench = vi.hoisted(() => ({ open: false }))
 vi.mock('../../store/useWorkshop', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../store/useWorkshop')>()
-  return { ...actual, useWorkshop: Object.assign((sel: (s: { open: boolean }) => unknown) => sel({ open: false }), actual.useWorkshop) }
+  return { ...actual, useWorkshop: Object.assign((sel: (s: { open: boolean }) => unknown) => sel(bench), actual.useWorkshop) }
 })
 vi.mock('../../store/useGame', () => ({ useGame: (sel: (s: { session: null }) => unknown) => sel({ session: null }) }))
 vi.mock('../../store/useTerrain', () => ({ useTerrain: Object.assign((sel: (s: { active: boolean }) => unknown) => sel({ active: false }), { getState: () => ({ active: false }), subscribe: () => () => {} }) }))
@@ -157,7 +176,9 @@ beforeEach(() => {
   queue = new Map()
   set.length = 0
   three.viewport.dpr = 1.5
-  rememberGovernorDpr(1.5)
+  bench.open = false
+  // Nothing kept from before: as a fresh page load.
+  rememberGovernorDpr(null)
 })
 
 function mount(): void {
@@ -185,6 +206,25 @@ describe('the frame driver', () => {
     expect(set).toEqual([1.25])
     frames(now + 400)
     expect(set).toEqual([1.25, 1.5])
+  })
+
+  it('a phone whose governor never stepped comes back to 1.5 after the bench opens and closes while softened', () => {
+    device.touch = true
+    now = 150_000
+    chunks(4)
+    mount()
+    frames(now + SOFT_ON_MS + 100)
+    expect(three.viewport.dpr).toBe(1.25)
+    bench.open = true
+    mount()
+    frames(now + 5000)
+    bench.open = false
+    mount()
+    frames(now + 1000)
+    expect(three.viewport.dpr).toBe(1.25)
+    chunks(3)
+    frames(now + SOFT_OFF_MS + 500)
+    expect(three.viewport.dpr).toBe(1.5)
   })
 
   it('never raises a ratio the governor has stepped down below the soft one', () => {

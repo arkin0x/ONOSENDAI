@@ -119,7 +119,7 @@ export function setGovernedDpr(dpr: number): void {
 
 /** The governor's own ratio, before any softening, so a governor made again (the bench closed) starts from its own and not the softened one. */
 let governorOwn: number | null = null
-export function rememberGovernorDpr(dpr: number): void {
+export function rememberGovernorDpr(dpr: number | null): void {
   governorOwn = dpr
 }
 export function rememberedGovernorDpr(): number | null {
@@ -184,9 +184,11 @@ export interface ChunkGroup {
 }
 
 /**
- * The chunks the terrain draws now: each chunk's solid mesh shown (TerrainLayer.tsx names it terrain-chunk-<key>, at
- * render order 0; its see-through pass is order 1 and not counted again). None while the whole field is hidden.
- * Not cut to the camera's view: a turn of the camera would change the ratio, and every change resizes the canvas.
+ * The chunks the terrain draws now, each shown chunk once (TerrainLayer.tsx names its solid mesh terrain-chunk-<key>,
+ * at render order 0, and adds its see-through pass, terrain-chunk-<key>-clear at order 1, right after it). A
+ * see-through pass counts only where it has no solid mesh before it: a chunk all water or glass. None while the whole
+ * field is hidden. Not cut to the camera's view: a turn of the camera would change the ratio, and every change resizes
+ * the canvas.
  */
 export function countDrawnChunks(group: ChunkGroup | null): number {
   if (!group || !group.visible) return 0
@@ -194,7 +196,11 @@ export function countDrawnChunks(group: ChunkGroup | null): number {
   let n = 0
   for (let i = 0; i < list.length; i++) {
     const m = list[i]
-    if (m.visible && m.renderOrder === 0 && m.name.startsWith('terrain-chunk-')) n++
+    if (!m.visible || !m.name.startsWith('terrain-chunk-')) continue
+    if (m.renderOrder === 0) { n++; continue }
+    // Its own chunk's solid mesh just before it (its name, then -clear): that chunk is counted already.
+    const prev = i > 0 ? list[i - 1] : null
+    if (!(prev && prev.renderOrder === 0 && m.name.length === prev.name.length + 6 && m.name.startsWith(prev.name))) n++
   }
   return n
 }
@@ -253,10 +259,12 @@ export class DprGovernor {
   /**
    * A full-rate frame was drawn at `now` (ms). `stalls`: the long tasks the
    * browser has told of (watchLongTasks); a gap that held one is the main
-   * thread's doing and not the GPU's, so it is not read. Returns the new ratio
-   * when it changes.
+   * thread's doing and not the GPU's, so it is not read. `upTo`: no step up
+   * at or past this (the view softened for many chunks draws at no more than
+   * SOFT_DPR, so a step past it would never be tried on real frames). Returns
+   * the new ratio when it changes.
    */
-  frame(now: number, stalls?: StallLog): number | null {
+  frame(now: number, stalls?: StallLog, upTo = Infinity): number | null {
     const gap = now - this.last
     const from = this.last
     this.last = now
@@ -296,7 +304,7 @@ export class DprGovernor {
     }
     this.slowRun = 0
     if (mid < fastMs) {
-      if (++this.fastRun < FAST_WINDOWS || this.dpr >= this.max || now - this.droppedAt < this.hold) return null
+      if (++this.fastRun < FAST_WINDOWS || this.dpr >= Math.min(this.max, upTo) || now - this.droppedAt < this.hold) return null
       this.fastRun = 0
       this.raisedAt = now
       return this.set(this.dpr + DPR_STEP)

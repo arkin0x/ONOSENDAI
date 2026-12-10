@@ -36,7 +36,7 @@ import { useWalk } from '../store/useWalk'
 import { useWorkshop } from '../store/useWorkshop'
 import { flyAsked, useViewFly } from '../lib/viewFly'
 import { viewTapShowing } from '../lib/viewTap'
-import { ChunkSoftener, DprGovernor, TOUCH_MIN_DPR, countDrawnChunks, rememberGovernorDpr, rememberedGovernorDpr, setGovernedDpr, softDpr, touchScreen, touchStartDpr, watchLongTasks, type ChunkGroup } from './renderBudget'
+import { ChunkSoftener, DprGovernor, SOFT_DPR, TOUCH_MIN_DPR, countDrawnChunks, rememberGovernorDpr, rememberedGovernorDpr, setGovernedDpr, softDpr, touchScreen, touchStartDpr, watchLongTasks, type ChunkGroup } from './renderBudget'
 
 /**
  * Whether something is going on that should have every frame, whatever the scene's
@@ -112,8 +112,10 @@ export function FrameDriver(): null {
     // A touch screen's ratio follows its frames (renderBudget.ts): slow frames step it down, fast ones back up.
     // Not on the stream, which draws at its own fixed ratio (lib/tv/broadcast).
     // Its most is the screen's own ratio up to 1.5: a ratio-1 tablet never draws past its native pixels.
-    // It starts from its own last ratio, not the softened one it may have been drawn at.
+    // It starts from its own last ratio, never the softened one the canvas may be drawn at. That ratio is kept from the
+    // first governor on (made before anything could soften the canvas), whether or not it ever steps.
     const governor = touchScreen() && !isBroadcast() ? new DprGovernor(rememberedGovernorDpr() ?? get().viewport.dpr, TOUCH_MIN_DPR, touchStartDpr(window.devicePixelRatio)) : null
+    if (governor) rememberGovernorDpr(governor.ratio)
     // A frame whose gap held a long task was the main thread's doing, not the GPU's: a lower ratio would not help it.
     const stalls = governor ? watchLongTasks() : null
     // Many surveyed chunks drawn: the view softens (renderBudget.ts SOFT_AT_CHUNKS, SOFT_DPR), never above the governor.
@@ -132,7 +134,8 @@ export function FrameDriver(): null {
       // touch screen, lib/frameGate.ts), and its gap would read as a slow GPU. Idle, the governor starts afresh.
       let ratio: number | null = null
       if (governor && soft) {
-        if (busy || gate.awake(t)) ratio = governor.frame(t, stalls ?? undefined)
+        // Softened, it never steps itself up past the soft ratio: those frames were not drawn at the higher one.
+        if (busy || gate.awake(t)) ratio = governor.frame(t, stalls ?? undefined, soft.on ? SOFT_DPR : Infinity)
         else governor.reset()
         if (ratio !== null) rememberGovernorDpr(ratio)
         // The terrain's group (scene/TerrainLayer.tsx), found once and kept while it stays in the scene.

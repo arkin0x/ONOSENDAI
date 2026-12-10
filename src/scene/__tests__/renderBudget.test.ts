@@ -221,7 +221,7 @@ describe('the view uses it', () => {
   })
   it('the frame driver feeds only full-rate frames, applies the ratio and resizes the composer with it', () => {
     const driver = read('../frameDriver.tsx')
-    expect(driver).toMatch(/if \(busy \|\| gate\.awake\(t\)\) ratio = governor\.frame\(t, stalls \?\? undefined\)\s*\n\s*else governor\.reset\(\)/)
+    expect(driver).toMatch(/if \(busy \|\| gate\.awake\(t\)\) ratio = governor\.frame\(t, stalls \?\? undefined, soft\.on \? SOFT_DPR : Infinity\)\s*\n\s*else governor\.reset\(\)/)
     expect(driver).toMatch(/new DprGovernor\(rememberedGovernorDpr\(\) \?\? get\(\)\.viewport\.dpr, TOUCH_MIN_DPR, touchStartDpr\(window\.devicePixelRatio\)\)/)
     expect(driver).toMatch(/state\.setDpr\(ratio\)/)
     expect(driver).toMatch(/state\.setSize\(width, height/)

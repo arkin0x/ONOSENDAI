@@ -111,10 +111,92 @@ export function compassDpr(touch: boolean = touchScreen()): number | [number, nu
   return touch ? [TOUCH_MIN_DPR, TOUCH_MAX_DPR] : [1, 2]
 }
 
-/** The touch screen's ratio as last set by the governor (frameDriver.tsx), so a new render of the canvas keeps it. */
+/** The touch screen's ratio as last drawn at (frameDriver.tsx: the governor's, softened while many chunks are drawn), so a new render of the canvas keeps it. */
 let governed: number | null = null
 export function setGovernedDpr(dpr: number): void {
   governed = dpr
+}
+
+/** The governor's own ratio, before any softening, so a governor made again (the bench closed) starts from its own and not the softened one. */
+let governorOwn: number | null = null
+export function rememberGovernorDpr(dpr: number): void {
+  governorOwn = dpr
+}
+export function rememberedGovernorDpr(): number | null {
+  return governorOwn
+}
+
+/*
+ * Many surveyed chunks drawn (owner, 2026-12-10: "perf took a hit when I went from 3 > 4 surveyed chunks in my local
+ * area visible (on my phone)"). Each chunk in front of the camera adds ground drawn through many hidden layers, and
+ * that cost is per pixel: at a ratio of 1 the blocks took about half the GPU time they took at 1.5
+ * (research/perf-surveyed-chunks-2026-12-10.md). So on a touch screen, once SOFT_AT_CHUNKS or more chunks are drawn,
+ * the view draws at no more than SOFT_DPR, and goes back to the governor's ratio when fewer are. The governor's own
+ * steps down still count: the view draws at the lower of the two, never above what the governor chose. A desktop is
+ * never softened. Ruled 2026-12-10 ("we can always adjust it right?"): both numbers are here to adjust.
+ */
+/** Drawn chunks at which a touch screen's view softens. */
+export const SOFT_AT_CHUNKS = 4
+/** The most a touch screen's view draws at while softened: one governor step under TOUCH_MAX_DPR, about 31% fewer pixels. */
+export const SOFT_DPR = 1.25
+/** The count must stay at SOFT_AT_CHUNKS or more this long before the view softens: a chunk meshed again never blinks it. */
+export const SOFT_ON_MS = 500
+/** And under it this long before the view sharpens again, so a count that wavers at the line never flickers the picture. */
+export const SOFT_OFF_MS = 4000
+
+/**
+ * Whether a touch screen's view is softened, from the chunks drawn: softens only once SOFT_AT_CHUNKS or more have been
+ * drawn for SOFT_ON_MS, sharpens only once fewer have been for SOFT_OFF_MS. Fed every drawn frame; nothing is made.
+ */
+export class ChunkSoftener {
+  private soft = false
+  /** When the count first disagreed with the state, or NaN while it agrees. */
+  private since = NaN
+
+  get on(): boolean {
+    return this.soft
+  }
+
+  update(chunks: number, now: number): boolean {
+    const want = chunks >= SOFT_AT_CHUNKS
+    if (want === this.soft) {
+      this.since = NaN
+      return this.soft
+    }
+    if (Number.isNaN(this.since)) this.since = now
+    if (now - this.since >= (want ? SOFT_ON_MS : SOFT_OFF_MS)) {
+      this.soft = want
+      this.since = NaN
+    }
+    return this.soft
+  }
+}
+
+/** The ratio a touch screen draws at: the governor's, or SOFT_DPR while softened if that is lower. Never above the governor's. */
+export function softDpr(governor: number, soft: boolean): number {
+  return soft ? Math.min(governor, SOFT_DPR) : governor
+}
+
+/** What countDrawnChunks reads of the terrain's group (scene/TerrainLayer.tsx, "terrain-chunks"): no three.js needed. */
+export interface ChunkGroup {
+  visible: boolean
+  children: ReadonlyArray<{ visible: boolean; renderOrder: number; name: string }>
+}
+
+/**
+ * The chunks the terrain draws now: each chunk's solid mesh shown (TerrainLayer.tsx names it terrain-chunk-<key>, at
+ * render order 0; its see-through pass is order 1 and not counted again). None while the whole field is hidden.
+ * Not cut to the camera's view: a turn of the camera would change the ratio, and every change resizes the canvas.
+ */
+export function countDrawnChunks(group: ChunkGroup | null): number {
+  if (!group || !group.visible) return 0
+  const list = group.children
+  let n = 0
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i]
+    if (m.visible && m.renderOrder === 0 && m.name.startsWith('terrain-chunk-')) n++
+  }
+  return n
 }
 
 /**

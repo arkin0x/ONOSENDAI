@@ -48,7 +48,7 @@ import { GRID_RADIUS, itemCentre, type Position, type ViewAxes } from '../lib/sp
 import { placedStars, placePosition, sceneLabel, type StarredPlace } from '../lib/starred'
 import { alignedOrigin, samePosition, useCyberspace } from '../store/useCyberspace'
 import { useStarred } from '../store/useStarred'
-import { STAR_REACH } from './StarredMarks'
+import { STAR_REACH, starKey, useStarsShown } from './StarredMarks'
 import { WorldLabel } from './WorldLabel'
 import { useDrawReach } from './buildZoom'
 
@@ -81,15 +81,18 @@ export function pinPoint(
 /**
  * Whether a starred place's star stands at the pin with words under it, so
  * the pin's own label would only repeat it. The star must be one the scene
- * draws right now (StarredMarks: same plane, within its reach); a star culled
- * or in the other plane leaves the pin its label.
+ * draws right now (StarredMarks: same plane, within its reach) and, given
+ * `shown`, one that counts as shown there (StarredMarks useStarsShown): a
+ * star culled, in the other plane, or faded out in the fog leaves the pin
+ * its label (review of #1215).
  */
 export function starNamesPin(
   pin: Position, places: StarredPlace[], origin: Position, plane: Plane, scaleExp: number, axes: ViewAxes, reach = STAR_REACH,
+  shown?: ReadonlySet<string>,
 ): boolean {
   return placedStars(places, origin, plane, scaleExp, axes, Math.max(STAR_REACH, reach)).some(({ place }) => {
     const at = placePosition(place.input)
-    return at !== null && samePosition(at, pin) && sceneLabel(place) !== null
+    return at !== null && samePosition(at, pin) && sceneLabel(place) !== null && (shown === undefined || shown.has(starKey(place)))
   })
 }
 
@@ -99,6 +102,7 @@ export function EarthPin({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const scaleExp = useCyberspace((s) => s.scaleExp)
   const plane = useCyberspace((s) => s.anchorPlane)
   const places = useStarred((s) => s.places)
+  const shown = useStarsShown((s) => s.shown)
   // As far as the fog's end needs (buildZoom.ts), as StarredMarks.
   const reach = useDrawReach((s) => Math.max(PIN_REACH, s.reach))
 
@@ -121,9 +125,9 @@ export function EarthPin({ axes }: { axes: ViewAxes }): JSX.Element | null {
     const arms = new BufferGeometry()
     arms.setAttribute('position', new Float32BufferAttribute(cross, 3))
 
-    const named = starNamesPin(pin.position, places, origin, plane, scaleExp, axes, reach)
+    const named = starNamesPin(pin.position, places, origin, plane, scaleExp, axes, reach, shown)
     return { dot, arms, at: c, labelAt: [c[0], c[1] + ARM, c[2]] as [number, number, number], named }
-  }, [pin, anchor, scaleExp, plane, axes, places, reach])
+  }, [pin, anchor, scaleExp, plane, axes, places, reach, shown])
 
   // GPU buffers are not garbage collected; release each pin when replaced.
   useEffect(() => () => { built?.dot.dispose(); built?.arms.dispose() }, [built])

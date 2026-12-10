@@ -20,7 +20,7 @@ import {
   CUBES_MAX, CUBE_CAM_BLEND, CUBE_CAM_CLEAR, CUBE_CAM_LOOK_CLEAR, CUBE_CAM_LOOK_FULL, CUBE_FADE_OUT, CUBE_OPACITY, CUBE_REACH_MAX, CUBE_REACH_MIN, ExtentMemory, FULL_BOX, boxFor, boxFar, boxNear, contentBox, cubeReach, cubeShare, cubeShareSeen, cubeWanted, fieldBox, pickCubes, type KnownChunk,
 } from '../farCubes'
 import { CUBE_ORDER, makeFarCubeMaterial } from '../../scene/ChunkFarCubes'
-import { MARK_ORDER } from '../../scene/shardFaces'
+import { DOTS_ORDER, MARK_ORDER, OVERLAY_ORDER, TRANSLUCENT_ORDER } from '../../scene/shardFaces'
 import { DRAW_RING } from '../../store/useTerrain'
 import { READ_RING } from '../../store/terrainShare'
 import { LOOK_MAX_CHUNKS, LOOK_RING, lookKeptMax, lookMaxChunks, lookRing } from '../lookCentre'
@@ -209,11 +209,15 @@ describe('the far boxes', () => {
     expect(comesIn([1, -2, -4], at)).toBe(true)
   })
 
-  it('draw after every shard face, overlay and mark, so nothing behind a box is hidden by it; before the cursor and effects', () => {
-    expect(CUBE_ORDER).toBeGreaterThan(MARK_ORDER)
-    expect(CUBE_ORDER).toBeLessThan(10)
+  it('draw after the solid shard faces and before everything see-through, writing no depth, so they never hide or cover anything', () => {
+    expect(CUBE_ORDER).toBeGreaterThan(0)
+    expect(CUBE_ORDER).toBeLessThan(TRANSLUCENT_ORDER)
+    expect(TRANSLUCENT_ORDER).toBeLessThan(DOTS_ORDER)
+    expect(DOTS_ORDER).toBeLessThan(OVERLAY_ORDER)
+    expect(OVERLAY_ORDER).toBeLessThan(MARK_ORDER)
     const m = makeFarCubeMaterial()
     expect(m.depthTest).toBe(true)
+    expect(m.depthWrite).toBe(false)
     expect(m.transparent).toBe(true)
     m.dispose()
   })
@@ -257,7 +261,7 @@ describe('the far boxes', () => {
   it('draw with one see-through, fogged program that fades by the same band and never blooms', () => {
     const m = makeFarCubeMaterial()
     expect(m.transparent).toBe(true)
-    expect(m.depthWrite).toBe(true)
+    expect(m.depthWrite).toBe(false)
     expect(m.fog).toBe(true)
     expect(m.uniforms.uOpacity.value).toBe(CUBE_OPACITY)
     expect(m.uniforms.uEdge.value).toBeInstanceOf(Vector4)

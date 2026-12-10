@@ -21,15 +21,18 @@
  * under it is dimmed by as much as it hides (scene/worldBloom.tsx). A box
  * takes no tap.
  *
- * Nothing behind a box is ever hidden by it: shards, placed items, far dots,
- * region outlines, see-through blocks behind one are darkened by it, as fog
- * would, and still show. So the boxes draw after all of them (CUBE_ORDER, past
- * scene/shardFaces.ts MARK_ORDER), depth tested against what they wrote, so
- * anything solid in front of a box is untouched. Front faces only, the nearest
- * drawn first (sorted by the camera when it moves a few blocks), and they write
- * depth: where boxes stand in a row only the front one shows, at one even
- * shade, with no seams; that depth hides only what draws after them (the
- * cursor and passing effects, at your feet, never past the band).
+ * A box never hides anything and never covers anything see-through. It draws
+ * after the solid shard faces and before everything see-through
+ * (CUBE_ORDER, between scene/shardFaces.ts's solid faces at 0 and
+ * TRANSLUCENT_ORDER 1), depth tested and writing no depth. So solid things
+ * behind a box (blocks, shards, placed items) are darkened by it, as fog
+ * would, and still show; anything solid in front of it is untouched; and
+ * everything see-through (vertex dots, glow halos, see-through faces and
+ * blocks, the marks at MARK_ORDER) draws after it, over it, exactly as with no
+ * box at all. Front faces only, the nearest drawn first (sorted by the camera
+ * when it moves a few blocks). Where boxes stand in a row their shades stack
+ * (two at 0.75 make about 0.94): near black either way, accepted over a
+ * stencil pass.
  *
  * Nothing in a frame allocates: the boxes are picked again only when you or
  * the look centre change chunk, the field's blocks change (at most every
@@ -65,11 +68,10 @@ export const SORT_MOVE_BLOCKS = 4
 /** Each box stands this far out from its blocks (blocks), so its faces never fight theirs across the band. */
 export const CUBE_PAD = 0.125
 /**
- * The boxes' draw order: after every shard face, overlay and mark
- * (scene/shardFaces.ts, up to MARK_ORDER 9), before the cursor and effects (10
- * and up).
+ * The boxes' draw order: after the solid shard faces (scene/shardFaces.ts, at
+ * 0), before everything see-through (TRANSLUCENT_ORDER 1 and up).
  */
-export const CUBE_ORDER = 9.5
+export const CUBE_ORDER = 0.5
 /** The first number of boxes the buffers hold. */
 const FIRST_CAPACITY = 64
 
@@ -132,7 +134,7 @@ void main() {
 }
 `
 
-/** The boxes' material: fogged, see-through, depth tested and written, never blooming. */
+/** The boxes' material: fogged, see-through, depth tested, writing no depth, never blooming. */
 export function makeFarCubeMaterial(): ShaderMaterial {
   const m = new ShaderMaterial({
     vertexShader: vertex,
@@ -149,7 +151,7 @@ export function makeFarCubeMaterial(): ShaderMaterial {
     }]),
     fog: true,
     transparent: true,
-    depthWrite: true,
+    depthWrite: false,
     depthTest: true,
     side: FrontSide,
     // Its colour over what is behind; the alpha there (the bloom's tag) dimmed by as much as the box hides.
@@ -177,7 +179,7 @@ function cubeBuffers(capacity: number, material: ShaderMaterial): CubeBuffers {
   mesh.frustumCulled = false
   mesh.matrixAutoUpdate = false
   mesh.name = 'terrain-far-cubes'
-  // Drawn after what may lie behind it, so it darkens it and never hides it (CUBE_ORDER).
+  // After the solid faces it may darken, before everything see-through it must never cover (CUBE_ORDER).
   mesh.renderOrder = CUBE_ORDER
   mesh.raycast = () => {}
   return { mesh, matrices: mesh.instanceMatrix.array as Float32Array, appear, capacity }

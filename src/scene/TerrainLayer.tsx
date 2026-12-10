@@ -4,7 +4,8 @@
  * TERRAIN mode"), and TERRAIN's body, eye and block cursor while it is on.
  *
  * The chunks. Each loaded chunk with blocks (store/useTerrain.ts: the
- * surveyed chunks near your avatar, and in TERRAIN the 3 by 3 by 3 round the
+ * surveyed chunks near your avatar, out to the device's ring,
+ * terrain/fieldRing.ts, and in TERRAIN the 3 by 3 by 3 round the
  * body) is one mesh, greedily meshed in the blocks worker and meshed again
  * only when it or a neighbour's border changed, at most two at a time. A
  * chunk's mesh is placed as the scene places everything, against the
@@ -63,6 +64,7 @@ import { blockKind, solid as isSolid } from '../lib/terrain/blocks'
 import { lightTables, shadedColumns } from '../lib/terrain/light'
 import { terrainInput } from '../terrain/terrainInput'
 import { blockDropped, chunkDrawn, lightTexture, makeTerrainMaterial, type FieldReach } from '../terrain/terrainMaterial'
+import { comesIn } from '../terrain/fieldRing'
 import { headlampUniforms } from './headlamp'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { alignedOrigin } from '../store/useCyberspace'
@@ -81,6 +83,7 @@ import { airPlacing } from '../store/airSwitch'
 import { SurveyGlow } from './SurveyGlow'
 import { ChunkWall } from './ChunkWall'
 import { StarredChunkMarks } from './StarredChunkMarks'
+import { ChunkFarCubes } from './ChunkFarCubes'
 import { PlotOutline } from './PlotOutline'
 import { airCellInto, bodyCells, type Cell } from '../lib/terrain/airPlace'
 import { isQuarry, placeable } from '../lib/terrain/terrainDb'
@@ -100,6 +103,8 @@ const MESH_IN_FLIGHT = 2
 const LIGHT_IN_FLIGHT = 2
 /** The longest a chunk's light waits for neighbours still to come. */
 const LIGHT_WAIT_MS = 1500
+/** How long a chunk drawn for the first time takes to come in, a few blocks at a time (terrain/terrainMaterial.ts `appear`). */
+export const APPEAR_MS = 450
 
 /** Which ids let light through, for a chunk's shaded columns (lib/terrain/light.ts). */
 let passTable: Uint8Array | null = null
@@ -250,11 +255,22 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   const showChunk = (slot: ChunkSlot, ms: readonly Mesh[] = meshes.current.get(slot) ?? []): void => {
     const on = !waiting.current.has(slot) && chunkDrawn(slot.off, youAt.current, lookAtCell.current)
     for (const m of ms) m.visible = on
+    // Coming in from when it is first seen.
+    if (on && appearing.current.get(slot) === null) appearing.current.set(slot, performance.now())
   }
   const reveal = (slot: ChunkSlot): void => {
     if (!waiting.current.delete(slot)) return
     showChunk(slot)
   }
+  /** Each chunk's `appear` (terrain/terrainMaterial.ts), shared by every pair of materials it is drawn with. */
+  const appearOf = useRef(new WeakMap<ChunkSlot, { value: number }>())
+  const appearFor = (slot: ChunkSlot): { value: number } => {
+    let a = appearOf.current.get(slot)
+    if (!a) { a = { value: 1 }; appearOf.current.set(slot, a) }
+    return a
+  }
+  /** Chunks coming in: since when (ms), or null until they are first shown (one waiting for its light starts when it comes). */
+  const appearing = useRef(new Map<ChunkSlot, number | null>())
   const shaded = useRef(new WeakMap<ChunkSlot, { version: number; cols: Uint8Array }>())
   /** When a chunk's light was first held back for neighbours still to come. */
   const heldSince = useRef(new WeakMap<ChunkSlot, number>())
@@ -301,7 +317,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     const lit = lights.current.get(slot)
     if (lit) return lit
     let p = plain.current.get(slot)
-    if (!p) { p = made.forChunk(null, slot.off); plain.current.set(slot, p) }
+    if (!p) { p = made.forChunk(null, slot.off, appearFor(slot)); plain.current.set(slot, p) }
     return p
   }
   // No look centre once the field is gone from the scene: the chunks held for it go (one sync, only if there was one;
@@ -326,6 +342,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       for (const slot of [...lights.current.keys()]) dropLight(slot)
       for (const slot of [...plain.current.keys()]) dropPlain(slot)
       waiting.current.clear()
+      appearing.current.clear()
       field.current = s
       seen.current = -1
       placedFor.current = ''
@@ -364,6 +381,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       for (const m of ms) { g.remove(m); m.geometry.dispose() }
       meshes.current.delete(slot)
       waiting.current.delete(slot)
+      appearing.current.delete(slot)
     }
     for (const slot of [...lights.current.keys()]) if (s.world.chunks.get(slot.off.join(',')) !== slot || !slot.blocks) dropLight(slot)
     for (const slot of [...plain.current.keys()]) if (!meshes.current.has(slot) && !inFlight.current.has(slot)) dropPlain(slot)
@@ -423,6 +441,16 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     r.lampReach = headlampUniforms.uHeadlamp.value > 0.5 ? headlampUniforms.uHeadlampReach.value : null
     made.setReach(r)
     if (moved) for (const [slot, ms] of meshes.current) showChunk(slot, ms)
+    // The chunks coming in (few, and none most frames).
+    if (appearing.current.size) {
+      const now = performance.now()
+      for (const [slot, since] of appearing.current) {
+        if (since === null) continue
+        const t = Math.min(1, (now - since) / APPEAR_MS)
+        appearFor(slot).value = t * t * (3 - 2 * t)
+        if (t >= 1) appearing.current.delete(slot)
+      }
+    }
     const st = useTerrain.getState()
     const ask = heldAsk.current
     ask.world = st.active ? s.world : null
@@ -450,6 +478,9 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         if (m.quads === 0) return
         const made2: Mesh[] = []
         const lit = lights.current.get(slot)
+        // Drawn for the first time past the old ring of two: it comes in a few blocks at a time (terrain/terrainMaterial.ts
+        // `appear`, terrain/fieldRing.ts comesIn). Nearer, at once: your own edits show as they land.
+        if (!old && comesIn(slot.off, youAt.current)) { appearFor(slot).value = 0; appearing.current.set(slot, null) }
         // First drawn with Block shading on: hidden until its light comes (a chunk meshed again while it waits keeps waiting).
         if (useLayers.getState().blockShading && !lit && (!old || waiting.current.has(slot))) waiting.current.add(slot)
         // The solid blocks, then the see-through ones (drawn after, blended over what is behind).
@@ -523,7 +554,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
           return
         }
         const tex = lightTexture(bytes)
-        const mats = made.forChunk(tex, slot.off)
+        const mats = made.forChunk(tex, slot.off, appearFor(slot))
         lights.current.set(slot, { tex, ...mats })
         for (const m of meshes.current.get(slot) ?? []) m.material = m.renderOrder ? mats.clearMaterial : mats.material
         dropPlain(slot)
@@ -964,6 +995,8 @@ export function TerrainLayer({ axes }: { axes: ViewAxes }): JSX.Element {
   return (
     <>
       <Chunks axes={axes} />
+      {/* Past where the chunks are drawn in full, a dark grey box for each with blocks, fading in as its blocks drop out. */}
+      <ChunkFarCubes axes={axes} />
       <Marks axes={axes} />
       {/* Your saved chunks: their gold outlines near you, and the beacon over the one you set as a waypoint. */}
       <StarredChunkMarks axes={axes} />

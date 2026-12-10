@@ -45,7 +45,7 @@ vi.mock('../../lib/relay', () => {
   return { query, queryEach: async (f: unknown) => [{ url: 'wss://relay.test', outcome: 'answered', events: await (query as (f: unknown) => Promise<unknown[]>)(f) }], troubleOf: () => null, relaySet: () => [] }
 })
 vi.mock('../../lib/foundCache', () => ({ unbagRemembered: async () => [] }))
-vi.mock('../../lib/references', () => ({ resolveReference: async () => null }))
+vi.mock('../../lib/references', () => ({ resolveReference: async () => null, tallyingResolver: () => async () => null }))
 
 /** What the region worker was asked to derive, by x. */
 const posted: string[] = []

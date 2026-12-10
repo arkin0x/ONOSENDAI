@@ -14494,7 +14494,7 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 .items-res__tile > .chamfer { --chamfer-cut: 7px; }
 .items-res__tile .terrain-swatch { width: 58% !important; height: 58% !important; }
 .items-res__charge { width: 82%; height: 82%; pointer-events: none; }
-.items-res__tile.is-out .items-res__charge { filter: grayscale(1) brightness(0.7); opacity: 0.45; }
+.items-res__tile.is-out .items-res__charge { filter: grayscale(1) brightness(1.2); opacity: 0.28; }
 .items-res__count {
   position: absolute;
   right: 8px;  /* clear of the 7px cut, so the outline on the diagonal stays whole */
@@ -17832,8 +17832,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    green bg"). It was screened into the slot, which took its dark body out and let the mint through. */
 .terrain-slot__charge { width: 30px; height: 30px; margin: -4px 0 -2px; pointer-events: none; }
 .terrain-kind__charge { width: 58px; height: 58px; pointer-events: none; }
+/* At 0, greyed and faint: lighter and fainter than before the picture had its own ground, so its dark body does not
+   weigh more than the screened one did, chosen or not. */
 .terrain-slot--quarry.is-out .terrain-slot__charge,
-.terrain-kind--quarry.is-out .terrain-kind__charge { filter: grayscale(1) brightness(0.7); opacity: 0.45; }
+.terrain-kind--quarry.is-out .terrain-kind__charge { filter: grayscale(1) brightness(1.2); opacity: 0.28; }
 /* COMPILING under the cross while the answer is late: an ember's colour, breathing. */
 .hudline__text--compiling { color: #ffc27a; letter-spacing: 0.24em; animation: bp-compiling 1.1s ease-in-out infinite alternate; }
 @keyframes bp-compiling { from { opacity: 0.55; } to { opacity: 1; } }

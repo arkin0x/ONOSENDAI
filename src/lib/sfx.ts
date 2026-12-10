@@ -51,7 +51,7 @@ import { isBroadcast } from './tv/broadcast'
 import { tvIsOn } from '../store/tvOn'
 import { useSoundMutes } from '../store/useSoundMutes'
 import { sfxOn } from '../store/sfxSwitch'
-import { playSfxFile, type SfxFileSound } from './sfxFiles'
+import { playSfxFile, preloadSfxFiles, type SfxFileSound } from './sfxFiles'
 
 /** The sounds there are. */
 export type SfxName = 'bounce' | SfxFileSound
@@ -163,6 +163,19 @@ function play(name: SfxName, strength: number = name === 'bounce' ? 0 : 1, now: 
   } catch {
     return false
   }
+}
+
+/**
+ * Fetch the recordings (lib/sfxFiles.ts), but only while a sound effect may
+ * be heard: under MUTE ALL, Sound effects off, TV or a hidden page nothing is
+ * fetched and no audio context is made. Callers ask again later
+ * (store/footsteps.ts asks every frame in WALK until they are asked for).
+ * True when the files were asked for (or already are).
+ */
+export function preloadSfx(): boolean {
+  if (!sfxAllowed()) return false
+  preloadSfxFiles()
+  return true
 }
 
 /** The one door every sound effect goes through. */

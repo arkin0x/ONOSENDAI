@@ -38,7 +38,7 @@ vi.mock('../../lib/audioContext', async (orig) => {
     destination: {},
     createGain: () => ({ connect: () => undefined, gain: param }),
     createBufferSource: () => ({ connect: () => undefined, playbackRate: param, buffer: null, start: () => { audio.started++ } }),
-    decodeAudioData: async () => ({ duration: 0.1 }),
+    decodeAudioData: (_b: ArrayBuffer, ok: (buf: unknown) => void) => { ok({ duration: 0.1 }) },
   }
   return { ...mod, audioContext: () => ctx, wantSound: () => undefined }
 })
@@ -208,6 +208,33 @@ describe('the frame', () => {
     frame(1)
     expect(steps()).toBe(0)
     expect(readFootstepFrame(now + 1).onFoot).toBe(false)
+  })
+
+  it('in WALK the recordings are fetched only once sound may be heard (never under MUTE ALL or TV)', async () => {
+    resetSfxFiles()
+    resetFootsteps()
+    const fetch = vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) }))
+    vi.stubGlobal('fetch', fetch)
+    useSoundMutes.setState({ master: true })
+    setTvOn(true)
+    for (let i = 0; i < 3; i++) frame()
+    useSoundMutes.setState({ master: false })
+    for (let i = 0; i < 3; i++) frame()
+    expect(fetch).not.toHaveBeenCalled()
+    setTvOn(false)
+    frame()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(11))
+    // Asked once: later frames ask nothing more.
+    for (let i = 0; i < 5; i++) frame()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(fetch).toHaveBeenCalledTimes(11)
+  })
+
+  it('the frame allocates nothing: the same answer object, frame after frame', () => {
+    frame(1)
+    const a = readFootstepFrame(now + 1)
+    const b = readFootstepFrame(now + 2)
+    expect(a).toBe(b)
   })
 
   it('MUTE ALL: asked for, kept quiet, nothing sounds', () => {

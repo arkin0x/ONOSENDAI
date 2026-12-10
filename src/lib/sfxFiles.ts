@@ -18,7 +18,8 @@
  * second context) and only through lib/sfx.ts `sfx.play`, behind its gates.
  *
  * Nothing is fetched as the page loads: the files are asked for the first
- * time a terrain session opens or a sound is wanted (preloadSfxFiles), and
+ * time a terrain session opens or WALK runs, only while sound may be heard
+ * (lib/sfx.ts preloadSfx), and
  * decoded on the shared context, which may still be held back by the
  * browser then (decoding needs no tap). Each play picks one of the variants,
  * never the same twice running, at a slightly different pitch and level, so
@@ -26,6 +27,7 @@
  */
 
 import { audioContext } from './audioContext'
+import { decodeAudio } from './decodeAudio'
 
 /** The variants of each sound (public/audio/blocks). */
 export const SFX_FILES = {
@@ -54,9 +56,13 @@ const LEVEL_SPREAD = 0.15
 
 const buffers: SfxFileBuffers = {}
 let loading: Promise<void> | null = null
-/** When a load last left a file out, ms: asked again only after RETRY_MS, never every footstep. */
-let failedAt = -Infinity
+/** Files this browser could not decode: never fetched again this session (an old Safari, a damaged file). */
+const undecodable = new Set<SfxFile>()
+/** A file that would not come (offline, a server error): asked again only after `wait`, longer each time in a row. */
+let retryAt = -Infinity
+let wait = 0
 const RETRY_MS = 15_000
+const RETRY_MAX_MS = 10 * 60_000
 
 /** Where a file is served from. */
 export function sfxFileUrl(name: SfxFile): string {
@@ -65,27 +71,45 @@ export function sfxFileUrl(name: SfxFile): string {
 
 const ALL: readonly SfxFile[] = Object.values(SFX_FILES).flat()
 
-/** Fetch and decode every file into `into`, with `ac`. One that fails is left out (that variant is not picked). */
-export async function loadSfxFiles(ac: BaseAudioContext, into: SfxFileBuffers = {}): Promise<SfxFileBuffers> {
+/**
+ * Fetch and decode every file into `into`, with `ac` (decodeAudio, the
+ * callback form every Safari has). One that fails is left out (that variant
+ * is not picked); one that came and would not decode is put in `bad`.
+ */
+export async function loadSfxFiles(ac: BaseAudioContext, into: SfxFileBuffers = {}, bad: Set<SfxFile> = new Set()): Promise<SfxFileBuffers> {
   await Promise.all(ALL.map(async (name) => {
-    if (into[name]) return
+    if (into[name] || bad.has(name)) return
+    let bytes: ArrayBuffer
     try {
       const res = await fetch(sfxFileUrl(name))
       if (!res.ok) return
-      into[name] = await ac.decodeAudioData(await res.arrayBuffer())
-    } catch { /* left out */ }
+      bytes = await res.arrayBuffer()
+    } catch { return }
+    try { into[name] = await decodeAudio(ac, bytes) } catch { bad.add(name) }
   }))
   return into
 }
 
-/** Fetch the files, once (again after RETRY_MS for any that failed). Safe to call anywhere, and often. */
+/**
+ * Fetch the files, once. Only what is missing is asked again, and only
+ * after a pause that grows with each failure in a row (RETRY_MS, four times
+ * longer each time, up to RETRY_MAX_MS); a file that would not decode is
+ * never asked again this session. Safe to call anywhere, and often. Callers
+ * ask only while sound may be heard (lib/sfx.ts preloadSfx): this makes the
+ * audio context.
+ */
 export function preloadSfxFiles(now: number = Date.now()): void {
-  if (loading || now - failedAt < RETRY_MS) return
+  if (loading || now < retryAt) return
+  if (ALL.every((n) => buffers[n] || undecodable.has(n))) return
   let ac: AudioContext | null = null
   try { ac = audioContext() } catch { ac = null }
   if (!ac) return
-  loading = loadSfxFiles(ac, buffers).then(() => {
-    if (ALL.some((n) => !buffers[n])) { loading = null; failedAt = Date.now() }
+  loading = loadSfxFiles(ac, buffers, undecodable).then(() => {
+    loading = null
+    if (ALL.some((n) => !buffers[n] && !undecodable.has(n))) {
+      wait = wait ? Math.min(RETRY_MAX_MS, wait * 4) : RETRY_MS
+      retryAt = Date.now() + wait
+    } else wait = 0
   })
 }
 
@@ -130,6 +154,8 @@ export function playSfxFile(ac: BaseAudioContext, t0: number, sound: SfxFileSoun
 export function resetSfxFiles(): void {
   for (const k of Object.keys(buffers)) delete buffers[k as SfxFile]
   loading = null
-  failedAt = -Infinity
+  undecodable.clear()
+  retryAt = -Infinity
+  wait = 0
   lastPick.clear()
 }

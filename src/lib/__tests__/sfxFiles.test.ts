@@ -10,11 +10,11 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const audio = vi.hoisted(() => ({ ctx: null as unknown }))
-vi.mock('../audioContext', () => ({ audioContext: () => audio.ctx, wantSound: () => undefined }))
+const audio = vi.hoisted(() => ({ ctx: null as unknown, make: null as null | (() => unknown) }))
+vi.mock('../audioContext', () => ({ audioContext: () => (audio.make ? audio.make() : audio.ctx), wantSound: () => undefined }))
 
 import { SFX_FILES, SFX_FILE_LEVEL, SFX_FILE_PITCH, loadSfxFiles, pickSfxFile, playSfxFile, preloadSfxFiles, resetSfxFiles, sfxFileUrl, type SfxFileBuffers } from '../sfxFiles'
-import { resetSfx, sfx } from '../sfx'
+import { preloadSfx, resetSfx, sfx } from '../sfx'
 import { setBroadcastForTest } from '../tv/broadcast'
 import { setTvOn } from '../../store/tvOn'
 import { useSoundMutes } from '../../store/useSoundMutes'
@@ -29,7 +29,13 @@ function fakeContext() {
     state: 'running',
     currentTime: 50,
     destination,
-    decodeAudioData: vi.fn(async (b: ArrayBuffer) => ({ tag: b.byteLength })),
+    // The callback form, as an old Safari has it: no promise back.
+    decodeAudioData: vi.fn((b: ArrayBuffer, ok?: (buf: unknown) => void, fail?: () => void) => {
+      if (ctx.undecodable) fail?.()
+      else ok?.({ tag: b.byteLength })
+      return undefined
+    }),
+    undecodable: false,
     createGain: () => {
       const g = { level: 0, to: null as unknown, connect: (to: unknown) => { g.to = to }, gain: { setValueAtTime: (v: number) => { g.level = v } } }
       return g
@@ -92,17 +98,77 @@ describe('the files', () => {
     expect(into['step-4']).toBeTruthy()
   })
 
-  it('a failed load is not asked again at once (never every footstep)', async () => {
-    const fetch = vi.fn(async () => ({ ok: false }))
+  it('a file that would not come is asked again only after a pause, longer each time, and only what is missing', async () => {
+    const fetch = vi.fn(async (url: string) => (url.includes('step-4') ? { ok: false } : { ok: true, arrayBuffer: async () => new ArrayBuffer(4) }))
     vi.stubGlobal('fetch', fetch)
-    preloadSfxFiles(1000)
+    preloadSfxFiles(0)
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(11))
     await new Promise((r) => setTimeout(r, 0))
-    preloadSfxFiles(Date.now() + 1000)
+    // At once, and 10 s on: nothing.
+    preloadSfxFiles(Date.now())
+    preloadSfxFiles(Date.now() + 10_000)
     expect(fetch).toHaveBeenCalledTimes(11)
-    preloadSfxFiles(Date.now() + 60_000)
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(22))
+    // After the first pause: the missing one alone.
+    preloadSfxFiles(Date.now() + 16_000)
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(12))
+    await new Promise((r) => setTimeout(r, 0))
+    // The next pause is four times as long.
+    preloadSfxFiles(Date.now() + 16_000)
+    expect(fetch).toHaveBeenCalledTimes(12)
+    preloadSfxFiles(Date.now() + 61_000)
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(13))
+    expect(fetch.mock.calls.slice(11).every((c) => String(c[0]).includes('step-4'))).toBe(true)
   })
+
+  it('files this browser cannot decode (an old Safari) are never fetched again this session', async () => {
+    const fetch = vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) }))
+    vi.stubGlobal('fetch', fetch)
+    fake.ctx.undecodable = true
+    preloadSfxFiles(0)
+    await vi.waitFor(() => expect(fake.ctx.decodeAudioData).toHaveBeenCalledTimes(11))
+    await new Promise((r) => setTimeout(r, 0))
+    for (const later of [1_000, 60_000, 3_600_000]) preloadSfxFiles(Date.now() + later)
+    // A play with nothing loaded asks too: still nothing.
+    expect(playSfxFile(fake.ctx as unknown as AudioContext, 50, 'step')).toBe(false)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(fetch).toHaveBeenCalledTimes(11)
+  })
+
+  it('decodes by the callback form, which every Safari has', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) })))
+    const into = await loadSfxFiles(fake.ctx as unknown as BaseAudioContext)
+    expect(Object.keys(into)).toHaveLength(11)
+    for (const call of fake.ctx.decodeAudioData.mock.calls) expect(typeof call[1]).toBe('function')
+  })
+})
+
+describe('only while sound may be heard', () => {
+  beforeEach(() => { vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) }))) })
+
+  const quiet: Array<[string, () => void]> = [
+    ['MUTE ALL', () => useSoundMutes.setState({ master: true })],
+    ['Sound effects off', () => setSfxOn(false)],
+    ['TV on', () => setTvOn(true)],
+  ]
+  for (const [what, set] of quiet) {
+    it(`${what}: preloadSfx fetches nothing and makes no context; once allowed, it does`, () => {
+      const made = vi.fn(() => fake.ctx)
+      audio.ctx = null
+      audio.make = made
+      set()
+      try {
+        expect(preloadSfx()).toBe(false)
+        expect(made).not.toHaveBeenCalled()
+        expect(globalThis.fetch).not.toHaveBeenCalled()
+      } finally {
+        useSoundMutes.setState({ master: false }); setSfxOn(true); setTvOn(false)
+      }
+      expect(preloadSfx()).toBe(true)
+      expect(made).toHaveBeenCalled()
+      expect(globalThis.fetch).toHaveBeenCalled()
+      audio.make = null
+    })
+  }
 })
 
 describe('a play', () => {

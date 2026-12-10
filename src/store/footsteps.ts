@@ -19,7 +19,7 @@
  * left out) is counted in steps of the zoom, and a footstep sounds every
  * STRIDE_STEPS of it, so a faster walk steps faster and a slow push on the
  * stick steps slowly. Fluid WALK counts its own speed (store/walkFluid.ts
- * fluidMotion), step WALK the cursor's moves, one a press. The first move
+ * fluidState), step WALK the cursor's moves, one a press. The first move
  * after a rest of REST_MS sounds at once, so a single press in step WALK is
  * one footstep. A jump of the cursor bigger than a few steps in one frame (a
  * respawn, a hyperjump) is not walked.
@@ -29,11 +29,10 @@
  */
 
 import { type Position } from '../lib/space'
-import { sfx } from '../lib/sfx'
-import { preloadSfxFiles } from '../lib/sfxFiles'
+import { preloadSfx, sfx } from '../lib/sfx'
 import { useCyberspace } from './useCyberspace'
 import { fallState, useWalk, walkDown } from './useWalk'
-import { fluidMotion } from './walkFluid'
+import { fluidState } from './walkFluid'
 
 /**
  * Steps of the zoom walked between two footsteps. A gibson is about 15 cm
@@ -98,9 +97,8 @@ export function footstepDue(st: FootstepState, f: FootstepFrame, now: number): b
 }
 
 /** The length of `v` across gravity's axis (the axis itself left out). */
-function across(v: { x: number; y: number; z: number }, axis: 'x' | 'y' | 'z'): number {
-  const a = axis === 'x' ? 0 : v.x, b = axis === 'y' ? 0 : v.y, c = axis === 'z' ? 0 : v.z
-  return Math.hypot(a, b, c)
+function across(v: { readonly x: number; readonly y: number; readonly z: number }, axis: 'x' | 'y' | 'z'): number {
+  return Math.hypot(axis === 'x' ? 0 : v.x, axis === 'y' ? 0 : v.y, axis === 'z' ? 0 : v.z)
 }
 
 const st = freshFootsteps()
@@ -110,8 +108,15 @@ let lastZoom = 0
 let preloaded = false
 
 const OFF: FootstepFrame = Object.freeze({ onFoot: false, moved: 0, moving: false })
+/** The frame while on foot: one object, written each frame, so the frame allocates nothing. */
+const ON: FootstepFrame = { onFoot: true, moved: 0, moving: false }
+function onFoot(moved: number, moving: boolean): FootstepFrame {
+  ON.moved = moved
+  ON.moving = moving
+  return ON
+}
 
-/** Read the walk for this frame. */
+/** Read the walk for this frame. The answer is reused by the next frame: read it before then. */
 export function readFootstepFrame(now: number): FootstepFrame {
   const cs = useCyberspace.getState()
   const w = useWalk.getState()
@@ -124,25 +129,30 @@ export function readFootstepFrame(now: number): FootstepFrame {
   // atHead: no history, no spectating, no free view of someone else's, no transit.
   if (!cs.walking || !cs.atHead() || !w.gravity || w.falling || w.riding || fallState() !== null) return OFF
   const axis = walkDown().axis
-  const fluid = fluidMotion()
+  // Fluid WALK's own state, read in place (no copy): its anchor while it runs, its speed.
+  const fluid = fluidState()
   if (fluid.anchor) {
-    const speed = across(fluid.velocity, axis)
-    return { onFoot: true, moved: speed * dt, moving: speed >= MIN_SPEED }
+    const speed = across(fluid.v, axis)
+    return onFoot(speed * dt, speed >= MIN_SPEED)
   }
   const cursor = cs.cursor
-  if (!was || !sameZoom || was === cursor) return { onFoot: true, moved: 0, moving: false }
+  if (!was || !sameZoom || was === cursor) return onFoot(0, false)
   const step = 2 ** cs.scaleExp
-  const moved = across({ x: Number(cursor.x - was.x) / step, y: Number(cursor.y - was.y) / step, z: Number(cursor.z - was.z) / step }, axis)
-  if (moved > JUMP_STEPS) return { onFoot: true, moved: 0, moving: false }
-  return { onFoot: true, moved, moving: moved > 0 }
+  const dx = Number(cursor.x - was.x) / step, dy = Number(cursor.y - was.y) / step, dz = Number(cursor.z - was.z) / step
+  const moved = Math.hypot(axis === 'x' ? 0 : dx, axis === 'y' ? 0 : dy, axis === 'z' ? 0 : dz)
+  if (moved > JUMP_STEPS) return onFoot(0, false)
+  return onFoot(moved, moved > 0)
 }
 
-/** The frame's footstep, if one is due (scene/Scene.tsx Rig). Fails silent. */
+/**
+ * The frame's footstep, if one is due (scene/Scene.tsx Rig). Fails silent.
+ * In WALK (TERRAIN included) it also has the recordings fetched, the first
+ * frame sound may be heard: never under MUTE ALL, Sound effects off or TV.
+ */
 export function footstepFrame(now: number = performance.now()): void {
   try {
-    const f = readFootstepFrame(now)
-    if (f.onFoot && !preloaded) { preloaded = true; preloadSfxFiles() }
-    if (footstepDue(st, f, now)) sfx.play('step', 1, now)
+    if (!preloaded && useCyberspace.getState().walking) preloaded = preloadSfx()
+    if (footstepDue(st, readFootstepFrame(now), now)) sfx.play('step', 1, now)
   } catch { /* never in the frame's way */ }
 }
 

@@ -90,8 +90,7 @@ import { loadedInventory, noteInventory, nudgeInventory, onInventoryMerged, sync
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { pulseSlot } from '../terrain/slotPulse'
-import { sfx } from '../lib/sfx'
-import { preloadSfxFiles } from '../lib/sfxFiles'
+import { preloadSfx, sfx } from '../lib/sfx'
 
 /** The first-visit hint's steps: mine one, place one, open the inventory; then done. */
 export const HINT_DONE = 3
@@ -610,8 +609,9 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (!cs.walking) useWalk.getState().enter()
     if (!useCyberspace.getState().walking) { restoreZoom(); return }
     set({ active: true, loading: true, sheet: false, message: null, surveying: [] })
-    // The mine and place sounds (lib/sfxFiles.ts), fetched now, so the first block mined is heard.
-    preloadSfxFiles()
+    // The mine and place sounds (lib/sfxFiles.ts), fetched now, so the first block mined is heard; while sound is
+    // off, later, when it comes back on (store/footsteps.ts asks every frame in WALK).
+    preloadSfx()
     // WALK's pad stays out in TERRAIN: a tap mines there, and never folds it (takeSceneTaps below).
     usePad.getState().setOpen(true)
     await syncTerrain()

@@ -85,6 +85,17 @@ describe('the block sounds', () => {
     expect(files.preloads).toBe(1)
   })
 
+  it('opening TERRAIN under MUTE ALL, Sound effects off or TV fetches nothing', async () => {
+    const { useSoundMutes } = await import('../useSoundMutes')
+    const { setTvOn } = await import('../tvOn')
+    useSoundMutes.setState({ master: true })
+    try { await T().enter() } finally { useSoundMutes.setState({ master: false }) }
+    await T().exit()
+    setTvOn(true)
+    try { await T().enter() } finally { setTvOn(false) }
+    expect(files.preloads).toBe(0)
+  })
+
   it('a block mined: one mine; one placed: one place', async () => {
     await openSurveyed()
     const [c1, c2] = solidCells(2)

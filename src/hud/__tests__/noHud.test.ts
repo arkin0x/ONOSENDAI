@@ -1,7 +1,7 @@
 /**
  * noHud.test.ts - Settings > Interface > No HUD at work (hud/noHud.ts;
- * owner, 2026-12-03), and People pointers' filter (lib/targets.ts
- * withoutPeople):
+ * owner, 2026-12-03), and the HUD's filter for avatars hidden in the sector
+ * chip (lib/targets.ts withoutHidden, store/avatarHide.ts):
  *
  * - No HUD hides the screen only with the menu closed, and steps aside
  *   wherever hiding would strand the player.
@@ -10,13 +10,13 @@
  *   away after, and at once when No HUD stops applying.
  * - A press on the hidden menu button only shows it; a press on it shown
  *   opens the menu. Showing it never opens the menu by itself.
- * - People pointers off leaves out every person and keeps Earth, a saved
- *   chunk and YOU.
+ * - A hidden avatar's marker is left out only when it is a presence marker:
+ *   a target, Earth, a saved chunk and YOU keep theirs.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MENU_REVEAL_MS, badNoticeUp, endMenuReveal, menuPressOnlyReveals, noHudApplies, revealMenuButton, useMenuReveal, watchRevealKeys, type NoHudScene } from '../noHud'
-import { withoutPeople, type CyberTarget } from '../../lib/targets'
+import { withoutHidden, type CyberTarget } from '../../lib/targets'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -210,21 +210,25 @@ describe('a press on the menu button under No HUD', () => {
   })
 })
 
-describe('People pointers off', () => {
+describe('hidden avatars on the HUD', () => {
   const at = { x: 1n, y: 2n, z: 3n }
   const list: CyberTarget[] = [
-    { id: 'b'.repeat(64), label: 'BOB', color: '#fff', at, person: true },
-    { id: 'c'.repeat(64), label: 'CCCCCCCC…', color: '#fff', at, presence: true, person: true },
+    { id: 'b'.repeat(64), label: 'BOB', color: '#fff', at },
+    { id: 'c'.repeat(64), label: 'CCCCCCCC…', color: '#fff', at, presence: true },
     { id: 'you', label: 'YOU', color: '#f00', at },
     { id: 'starred-chunk', label: 'SAVED CHUNK', color: '#fc0', at },
     { id: 'earth', label: 'EARTH', color: '#00f', at, radius: 10n },
   ]
 
-  it('leaves out every person, targeted or nearby, and keeps Earth, a saved chunk and YOU', () => {
-    expect(withoutPeople(list, false).map((t) => t.id)).toEqual(['you', 'starred-chunk', 'earth'])
+  it('leaves out a hidden nearby avatar and keeps a hidden target, Earth, a saved chunk and YOU (owner, 2026-12-09)', () => {
+    expect(withoutHidden(list, () => true).map((t) => t.id)).toEqual(['b'.repeat(64), 'you', 'starred-chunk', 'earth'])
   })
 
-  it('on, keeps the list exactly as it was', () => {
-    expect(withoutPeople(list, true)).toBe(list)
+  it('keeps a nearby avatar nobody hid', () => {
+    expect(withoutHidden(list, (pk) => pk === 'd'.repeat(64)).map((t) => t.id)).toEqual(list.map((t) => t.id))
+  })
+
+  it('with nobody hidden, keeps the list exactly as it was', () => {
+    expect(withoutHidden(list, () => true, false)).toBe(list)
   })
 })

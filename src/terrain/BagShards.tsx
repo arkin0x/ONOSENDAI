@@ -6,10 +6,11 @@
  * it; the hotbar it equips into is kept per npub), newest first as every shard
  * list draws them (hud/ShardFolders.tsx useNewestFirst), as tiles of the shared 80px chamfered picture
  * (hud/ItemThumb.tsx). Over them, pinned while the tiles scroll: the search, which filters by name as you type, and
- * the folder chips the blueprint tool's prize picker has (hud/FolderChips.tsx). What a tap on a tile does follows why
- * the bag was opened (decision 1, ruled A; terrain/bagPlace.ts): opened for an empty slot, it EQUIPs into that slot
- * (store/useTerrain.ts toSlot, the same HeldEntry an EQUIP button sends) and the bag stays open; opened any other way,
- * it picks the tile, and the line over the tiles has its EQUIP and PLACE (terrain/BagPick.tsx).
+ * the folder chips the blueprint tool's prize picker has (hud/FolderChips.tsx). A tap on a tile EQUIPs it into the
+ * chosen slot, as a tap on a block in MINING does (owner, 2026-12-10), by the bag's one EQUIP (terrain/bagPlace.ts
+ * equipFromBag: store/useTerrain.ts toSlot, the same HeldEntry an EQUIP button sends), and the bag stays open; opened
+ * any other way than for a slot, it picks the tile too, for PLACE in the line over the tiles (terrain/BagPick.tsx),
+ * which has NEW at its left (a new shard in the workshop) and no EQUIP.
  * A tile held (or dragged with a mouse) and let go over a hotbar slot is EQUIP into that slot, by the same function
  * (terrain/bagDrag.ts).
  *
@@ -35,18 +36,32 @@ import { scrollRootOf } from '../hud/ShardThumb'
 import { matches, searchKey } from '../lib/shardSearch'
 import { folderOf, pathOf } from '../lib/shardFolders'
 import { slotOf, type HeldEntry } from '../lib/terrain/hotbarSlots'
-import { noteShardOrder, pickInBag, showSource, useBagOpen, type ShardsSource } from './bagOpen'
+import { noteShardOrder, showSource, useBagOpen, type ShardsSource } from './bagOpen'
+import { forgetSlotPick } from './SlotStrip'
 import { equipFromBag } from './bagPlace'
 import { useBagPanels } from './bagPanels'
 import { bagDragProps, useLifted } from './bagDrag'
 import { BagPick } from './BagPick'
-import { needWorkshop } from '../store/workshopStorage'
+import { needWorkshop, workshopReading } from '../store/workshopStorage'
 
 /** SHARDS' two chips, MINE then FEED. */
 export const SHARDS_SOURCES: ReadonlyArray<{ id: ShardsSource; word: string; title: string }> = [
   { id: 'mine', word: 'MINE', title: 'Your shards, from your workshop' },
   { id: 'feed', word: 'FEED', title: "Everyone's published shards" },
 ]
+
+/** NEW (and MAKE's NEW SHARD before it): the workshop on a shard with nothing in it yet (an empty one already there is used rather than another made). */
+export function newShard(): void {
+  const ws = useWorkshop.getState()
+  if (workshopReading()) { ws.openWorkshop(); return }
+  const blank = ws.shards.find(emptyShard)
+  ws.openWorkshop(blank?.id ?? ws.create())
+}
+
+/** NEW, at the left of PLACE's line on MINE (owner, 2026-12-10: "a 'NEW' cyan button ... will take you to a new shard in the workshop"). */
+function NewShardButton(): JSX.Element {
+  return <button type="button" className="bagpick__btn bagpick__new chamfered" title="Make a new shard in the workshop" onClick={(ev) => { ev?.currentTarget?.blur?.(); newShard() }}>NEW</button>
+}
 
 /** How many tiles are drawn at first, and how many more each time the end of the list comes near. */
 export const SHARDS_PAGE = 48
@@ -67,10 +82,19 @@ export function shardToSlot(entry: HeldEntry, slot?: number): boolean {
   return equipFromBag('shards', entry, slot)
 }
 
-/** A tap on a tile: for a slot, EQUIP; otherwise pick it for EQUIP and PLACE (terrain/BagPick.tsx). */
+/**
+ * A tap on a tile: EQUIP into the chosen slot, as a tap on a block in MINING puts it there (owner, 2026-12-10: "clicking
+ * on a shard should automatically put it into my selected hotbar slot and do the equip animation; blocks already behave
+ * this way"), by the bag's one EQUIP (equipFromBag: the slot tapped while the bag is open, else the chosen one, never
+ * pushing a tool off the bar by surprise; what the slot held stays in the bag; the slot's outline closes in on it).
+ * Opened any other way than for a slot, it is picked too, so PLACE puts it in the world (terrain/BagPick.tsx); a
+ * second tap keeps it picked.
+ */
 export function tapShard(s: ShardModel, entry: HeldEntry): void {
-  if (useBagOpen.getState().forSlot) { useBagOpen.setState({ pick: null }); shardToSlot(entry); return }
-  pickInBag({ tab: 'shards', key: s.id, name: s.name || 'Shard', entry })
+  const forSlot = useBagOpen.getState().forSlot
+  if (forSlot) useBagOpen.setState({ pick: null })
+  if (shardToSlot(entry)) forgetSlotPick()
+  if (!forSlot) useBagOpen.setState({ pick: { tab: 'shards', key: s.id, name: s.name || 'Shard', entry } })
 }
 
 /**
@@ -114,9 +138,9 @@ export function BagShards(): JSX.Element {
         )}
         {!feed && list.length > 0 && <FolderChips value={folder} onChange={(f) => useBagOpen.setState({ folder: f, pick: null })} rowClass="bagshards__chips" chipClass="bagshards__chip chamfered" />}
       </div>
-      {/* EQUIP and PLACE for the tile picked, right over the tiles, while it is among them (a search or a folder that
-          hides it lets go of it); on FEED, only the line's place, kept. */}
-      <BagPick tab="shards" shown={(key) => shownIds.has(key)} />
+      {/* NEW at the line's left, PLACE for the tile picked at its right, while it is among them (a search or a folder that
+          hides it lets go of it). No EQUIP: a tap on a tile equips it, as a tap on a block does. On FEED, no line. */}
+      <BagPick tab="shards" shown={(key) => shownIds.has(key)} lead={<NewShardButton />} equip={false} />
       {/* What scrolls: the tiles alone (or the feed), fading out at the bar's edge (styles.css .bagshards__scroll). */}
       <div className="bagshards__scroll">
         {feed
@@ -181,8 +205,8 @@ function ShardTile({ s, entry, query }: { s: ShardModel; entry: HeldEntry | null
         className={`terrain-kind bagshard__hit${lifted ? ' is-lifted' : ''}`}
         disabled={!entry}
         aria-pressed={forSlot ? on : picked}
-        aria-label={!entry ? `${name}: nothing in it yet` : forSlot ? `${name}: equip in slot ${inv.slot + 1}` : `${name}: place or equip it`}
-        title={!entry ? 'Nothing in it to place or equip yet' : forSlot ? `Equip it in slot ${inv.slot + 1}` : 'PLACE or EQUIP it'}
+        aria-label={!entry ? `${name}: nothing in it yet` : `${name}: equip it`}
+        title={!entry ? 'Nothing in it to place or equip yet' : 'Equip it in your hotbar'}
         onClick={(ev) => { ev?.currentTarget?.blur?.(); if (entry) tapShard(s, entry) }}
         {...bagDragProps(entry && { kind: 'held', entry }, (slot) => { if (entry) shardToSlot(entry, slot) }, () => { if (entry) tapShard(s, entry) })}
       >

@@ -8,7 +8,8 @@
  *   the ✕, inside the card;
  * - the card is on the screen, above the hotbar, and stands exactly where it stood whichever tab is shown (no jump);
  * - the line over the list (terrain/BagPick.tsx) is one height with nothing picked and with EQUIP and PLACE live in
- *   it, both buttons whole and inside the card; MINING has none (a tap there equips);
+ *   it, both buttons whole and inside the card; MINING has none (a tap there equips); SHARDS has NEW at its left and
+ *   PLACE, no EQUIP (a tap on a tile equips it, as on MINING), both standing still whether a tile is picked or not;
  * - no row or tile runs past the card's sides; the words are white or the bag's mint.
  *
  * Nothing is fetched: the page is set from a string. With BAG_ITEMS_SHOTS=1 each tab is also saved as a picture for
@@ -94,6 +95,9 @@ const SIZES: Array<[string, number, number, boolean]> = [
 ]
 /** Phones on their side: the whole body scrolls, and at least two rows show at once on every tab. */
 const SHORT = new Set(['844x390-touch', '740x360-touch'])
+/** The line's buttons on a tab: SHARDS' NEW and PLACE (a tap on a tile equips it), else EQUIP and PLACE. */
+const LINE = (t: 'shards' | 'items' | 'blueprints'): string[] => (t === 'shards' ? ['NEW', 'PLACE'] : ['EQUIP', 'PLACE'])
+
 const TABS: PlaceTab[] = ['resources', 'blueprints', 'shards', 'items', 'make']
 
 let browser: Browser | null = null
@@ -342,17 +346,23 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with its five tabs in a real browser', 
       it(`${name}: scrolled down to a row and picked, PLACE and EQUIP are still on screen and take a tap`, async () => {
         for (const t of ['shards', 'items', 'blueprints'] as const) {
           const b = await buttonsAfterScroll(picked[t]!, w, h, touch, SHOTS && `${SHOTS}/after-${t}-picked-scrolled-${name}.png`)
-          expect(b.map((x) => x.word), t).toEqual(['EQUIP', 'PLACE'])
+          expect(b.map((x) => x.word), t).toEqual(LINE(t))
           expect(b.filter((x) => !x.reachable).map((x) => x.word), `${t}: out of reach`).toEqual([])
         }
       }, 60_000)
     }
 
-    it(`${name}: something picked: EQUIP then PLACE, live, whole and inside the card, the line no taller`, async () => {
+    it(`${name}: something picked: EQUIP (SHARDS: NEW) then PLACE, live, whole and inside the card, the line no taller`, async () => {
       const base = await open(plain.items!, w, h, touch, null)
       for (const t of ['shards', 'items', 'blueprints'] as const) {
         const m = await open(picked[t]!, w, h, touch, SHOTS && `${SHOTS}/after-${t}-picked-${name}.png`)
-        expect(m.line!.buttons.map((b) => b.word), t).toEqual(['EQUIP', 'PLACE'])
+        expect(m.line!.buttons.map((b) => b.word), t).toEqual(LINE(t))
+        // SHARDS: NEW and PLACE where they stood with nothing picked (no jump).
+        if (t === 'shards') {
+          const none = await open(plain.shards!, w, h, touch, null)
+          expect(none.line!.buttons.map((b) => b.word)).toEqual(LINE(t))
+          expect(m.line!.buttons.map((b) => b.box), 'NEW and PLACE stand still').toEqual(none.line!.buttons.map((b) => b.box))
+        }
         for (const b of m.line!.buttons) {
           expect(b.whole, `${t}: ${b.word} whole`).toBe(true)
           expect(b.live, `${t}: ${b.word} can be pressed`).toBe(true)

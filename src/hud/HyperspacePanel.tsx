@@ -971,21 +971,24 @@ export function onSceneStopTap(listener: (height: number) => void): () => void {
 /**
  * Click a stop in the scene: VIEW it, nothing more (arkinox, 2026-11-11: a
  * view only views; the destination is set on purpose, with SET DESTINATION
- * in the Hyperspace overlay). With the scrubber open the height goes through
- * the scrubber so its readout follows the click.
+ * in the Hyperspace overlay). With the scrubber open its readout follows the
+ * click.
+ *
+ * At the zoom the player has (owner, 2026-12-10: "when i tap on a block, the
+ * view suddenly changes to 2^34. it shouldnt do that"): a tap selects the
+ * block where it is drawn, so the zoom it was seen at is already one it reads
+ * at. stopScale is for the ways to view a block from a list or a number (the
+ * scrubber's rail and arrows, VIEW STATION, a /C/ link to a block), where the
+ * zoom could be anything.
  */
 export function selectStopInScene(height: number): void {
   for (const l of [...stopTapListeners]) { try { l(height) } catch (err) { console.warn('[hyperspace] stop tap listener failed:', err) } }
-  const hs = useHyperspace.getState()
-  // With the scrubber open the height goes through it (its effect flies and
-  // marks); a click on the very block it is parked on falls through to the
-  // direct path, because a no-op set would fire no effect and no fly.
-  if (hs.scrubHeight !== null && hs.scrubHeight !== height) {
-    hs.setScrubHeight(height)
-    return
-  }
   const stop = getStopByHeight(height)
-  if (stop) viewStop(stop)
+  // Viewed first, so the open scrubber's effect finds the block already in
+  // view and does not fly to it again at stopScale (LineScrubber).
+  if (stop) viewStop(stop, undefined, useCyberspace.getState().scaleExp)
+  const hs = useHyperspace.getState()
+  if (hs.scrubHeight !== null && hs.scrubHeight !== height) hs.setScrubHeight(height)
 }
 
 /**

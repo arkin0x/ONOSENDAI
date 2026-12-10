@@ -179,6 +179,10 @@ export function LineScrubber(): JSX.Element {
     if (was === null) return
     if (was !== scrubHeight) armed.current = true
     if (!armed.current) return
+    // A block already in view (a tap on it in the scene, HyperspacePanel selectStopInScene) is not flown to again: the
+    // tap keeps the player's zoom, and a fly here would put it back to stopScale.
+    const hs = useHyperspace.getState()
+    if (hs.viewOwned && hs.viewedStop === scrubHeight) return
     // A landfall is a place on Earth: the globe with the landfall's side
     // toward the camera instead of standing on the surface grid (stopScale).
     const stop = getStopByHeight(scrubHeight)

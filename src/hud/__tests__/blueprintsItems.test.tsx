@@ -379,6 +379,27 @@ describe('the bag\'s BLUEPRINTS', () => {
     await m.unmount()
   })
 
+  it('ARCHIVED emptied while shown falls back to CREATED; tapping CREATED keeps it, so the next ARCHIVE does not jump the list', async () => {
+    const shrine = made('Sky Shrine', SEEN_SINCE + 5, { archived: SEEN_SINCE + 6 })
+    const tower = made('Watchtower', SEEN_SINCE + 4)
+    holdBlueprints([shrine, tower])
+    const m = await openBlueprints()
+    await m.press(/^ARCHIVED 1$/)
+    await press(buttonIn(rowOf(m, shrine.rowKey), 'UNARCHIVE'))
+    // ARCHIVED is gone: CREATED is lit, though the list kept is still ARCHIVED.
+    const lit = (): string[] => m.buttons(/^(CREATED|OBTAINED|BUILT|ARCHIVED) \d+$/).filter((b) => b.props['aria-selected'] === true).map(textOf)
+    expect(lit()).toEqual(['CREATED 2'])
+    expect(useBagOpen.getState().blueprintsList).toBe('archived')
+    // Tapping the lit CREATED keeps it.
+    await m.press(/^CREATED 2$/)
+    expect(useBagOpen.getState().blueprintsList).toBe('mine')
+    // The next ARCHIVE brings ARCHIVED back, and the list stays on CREATED.
+    await press(buttonIn(rowOf(m, tower.rowKey), 'ARCHIVE'))
+    expect(m.buttons(/^ARCHIVED 1$/)).toHaveLength(1)
+    expect(lit()).toEqual(['CREATED 1'])
+    await m.unmount()
+  })
+
   it('BUILT lists the prizes waiting, each with TAKE, then the blueprints built and how often', async () => {
     const shrine = made('Sky Shrine', SEEN_SINCE + 5, { built: 2 })
     holdBlueprints([shrine], [toy('Compiler')])

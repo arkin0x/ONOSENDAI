@@ -145,7 +145,9 @@ export function ChipTabs<T extends string>({ tabs, value, onChange, label, idBas
             title={t.title}
             {...(dataName ? { [`data-${dataName}`]: t.id } : {})}
             className={['bagshards__chip', 'chiptabs__tab', 'chamfered', tabClass ?? '', on ? 'is-on' : ''].filter(Boolean).join(' ')}
-            onClick={() => { if (!on) onChange(t.id) }}
+            // Every tap is told, the lit one's too: a caller showing a fallback (ARCHIVED emptied, so MINE is lit while
+            // ARCHIVED is still kept) needs the tap to keep MINE, and a tap again lets go of the row picked.
+            onClick={() => onChange(t.id)}
           >
             {Icon && <Icon size={12} strokeWidth={2.5} aria-hidden />}
             <span className="chiptabs__word">{t.label}</span>

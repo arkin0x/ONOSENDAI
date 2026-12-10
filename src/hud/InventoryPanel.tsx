@@ -851,7 +851,7 @@ export function BagItems(): JSX.Element {
         <ChipTabs
           tabs={ITEMS_CHIPS.map((c) => ({ id: c.id, label: kindLabel(c.label, c.id === 'keys' ? keys.length : taken.length), icon: KIND_ICON[c.id] }))}
           value={chip}
-          onChange={(id) => useBagOpen.setState({ itemsChip: id, pick: null })}
+          onChange={(id) => { if (id !== useBagOpen.getState().itemsChip) useBagOpen.setState({ itemsChip: id, pick: null }) }}
           label="Kinds of items"
           className="bagitems__chips"
           tabClass="bagitems__chip"

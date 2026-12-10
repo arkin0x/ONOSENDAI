@@ -232,24 +232,36 @@ export const SEAM_EYE_SLACK = 1
  * through drawn faces of kept blocks: under the block over it, never seen.
  * With the camera outside (or within SEAM_EYE_SLACK of it), none is
  * folded away round that centre.
+ *
+ * While a chunk comes in (`appearing`, TerrainLayer.tsx APPEAR_MS) its
+ * groups drop by `appear` wherever they are, not only in the band: its own
+ * seams stay (the shader asks its `appear`), and so do the seams a line of
+ * sight could reach through it in the chunks beside it. A chunk comes in
+ * only past the old ring of two from you (fieldRing.ts comesIn), so its
+ * blocks are more than edgeFarOf(BASE_RING) from you: the cube round you
+ * shrinks to that while any chunk comes in, and none is folded away round
+ * the look centre, which a chunk coming in can be next to.
  */
-export function seamCut(eye: Cell3 | null, you: Cell3, look: Cell3 | null = null, edgeNear = EDGE_NEAR, out: [number, number] = [0, 0]): [number, number] {
+export function seamCut(eye: Cell3 | null, you: Cell3, look: Cell3 | null = null, edgeNear = EDGE_NEAR, out: [number, number] = [0, 0], appearing = false): [number, number] {
+  // How far round a centre no block is dropped: by the band, and by a chunk coming in.
+  const free = appearing ? Math.min(edgeNear - DROP_GROUP / 2, edgeFarOf(BASE_RING)) : edgeNear - DROP_GROUP / 2
   // A block less for the camera: the scene may move it after the blocks are told where it is, a frame behind.
-  const clear = edgeNear - DROP_GROUP / 2 - SEAM_EYE_SLACK
-  const reach = edgeNear - DROP_GROUP
+  const clear = free - SEAM_EYE_SLACK
+  const reach = free - DROP_GROUP / 2
   const inside = (c: Cell3): boolean => eye !== null && Math.max(Math.abs(eye[0] - c[0]), Math.abs(eye[1] - c[1]), Math.abs(eye[2] - c[2])) <= clear
   out[0] = inside(you) ? reach : -1
-  out[1] = inside(look ?? you) ? reach : -1
+  out[1] = !appearing && inside(look ?? you) ? reach : -1
   return out
 }
 
 /**
  * Whether the seam facing up on top of the group at `g` (cs offsets, in
  * groups; the floor it leaves under the group above) is drawn, its own group
- * kept: unless the group above is within seamCut of you or the look centre.
- * Mirrors the vertex shader.
+ * kept: unless the group above is within seamCut of you or the look centre,
+ * and its chunk is all in (`appear`, 1 at rest). Mirrors the vertex shader.
  */
-export function seamDrawn(g: Cell3, cut: readonly [number, number], you: Cell3, look: Cell3 | null = null): boolean {
+export function seamDrawn(g: Cell3, cut: readonly [number, number], you: Cell3, look: Cell3 | null = null, appear = 1): boolean {
+  if (appear < 1) return true
   const up: Cell3 = [g[0], g[1] + 1, g[2]]
   return groupDistance(up, you) > cut[0] && groupDistance(up, look ?? you) > cut[1]
 }
@@ -351,8 +363,9 @@ void main() {
   }
 #ifndef TV_CUTAWAY
   // A seam facing up under a group well inside the blocks held round you or the look centre, the camera inside them too
-  // (seamCut): under solid rock, never seen. Off past the clip box as a dropped group is. TV's cutaway shows them.
-  if (abs(face - ${UP_SEAM.toFixed(1)}) < 0.5) {
+  // (seamCut): under solid rock, never seen. Off past the clip box as a dropped group is. TV's cutaway shows them, and a
+  // chunk coming in (appear under 1) keeps them: its groups drop wherever they are.
+  if (appear >= 1.0 && abs(face - ${UP_SEAM.toFixed(1)}) < 0.5) {
     vec3 su = (inChunk + vec3(0.5, 1.5, 0.5)) * ${DROP_GROUP.toFixed(1)};
     vec3 sd = abs(chunkRel + su);
     vec3 sl = abs(lookRel + su);
@@ -528,6 +541,8 @@ export interface FieldReach {
   lookCell?: readonly [number, number, number] | null
   /** The camera, in cs offsets from the field's origin, or null: seams inside the rock are folded away only while it is near enough (seamCut). */
   eyeAt?: readonly [number, number, number] | null
+  /** Whether a chunk is coming in anywhere (TerrainLayer.tsx APPEAR_MS): seamCut folds away fewer seams meanwhile. */
+  appearing?: boolean
 }
 
 export interface TerrainMaterial {
@@ -706,7 +721,7 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
         for (const c of chunks) { if (youMoved) relOf(c.at, c.rel.value); relOf(c.at, c.lookRel.value, look) }
         if (youMoved) placeHeld()
       }
-      seamCut(r.eyeAt ?? null, you, look, u.edgeNear.value as number, cut)
+      seamCut(r.eyeAt ?? null, you, look, u.edgeNear.value as number, cut, r.appearing ?? false)
       ;(u.seamCut.value as Vector2).set(cut[0], cut[1])
     },
     forChunk: (lit, off, appear = material.uniforms.appear as { value: number }) => {

@@ -435,6 +435,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     r.lookCell = lookAtCell.current
     eyeAtV.copy(state.camera.position).applyMatrix4(lookInverse)
     r.eyeAt = Number.isFinite(eyeAtV.x) && Number.isFinite(eyeAtV.y) && Number.isFinite(eyeAtV.z) ? eyeAtV.toArray(eyeAt.current) : null
+    // Chunks coming in drop groups anywhere in them: fewer seams folded away meanwhile (terrain/terrainMaterial.ts seamCut).
+    r.appearing = appearing.current.size > 0
     const fog = state.scene.fog as { near?: number; far?: number; color?: Color } | null
     if (fog && typeof fog.near === 'number' && typeof fog.far === 'number' && fog.far > fog.near) {
       r.fogNear = fog.near / unit

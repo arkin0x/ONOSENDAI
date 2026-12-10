@@ -49,6 +49,12 @@ export interface DeployCardSpec {
   art: ArtName
   /** The room's red: ROOM and ROOM SIZE. */
   room?: boolean
+  /**
+   * The colour of the rings this card sets, as a hint (owner, 2026-12-10): FADE
+   * START's blue, FADE END's red (lib/palette, styles.css --fade-start,
+   * --fade-end), on the pager tile's icon and the line under the card's number.
+   */
+  tint?: 'fade-start' | 'fade-end'
   /** Does not apply here: kept in its place, dimmed, its reason in its foot. */
   dim?: boolean
   /** A warning this card fixes: a dot on its pager tile. */
@@ -396,7 +402,7 @@ function PagerTile({ card, on, first, onPick }: { card: DeployCardSpec; on: bool
         aria-label={card.label}
         title={card.label}
         data-card={card.id}
-        className={`dcards__tile${on ? ' is-on' : ''}${card.dim ? ' is-dim' : ''}${card.room ? ' is-room' : ''}`}
+        className={`dcards__tile${on ? ' is-on' : ''}${card.dim ? ' is-dim' : ''}${card.room ? ' is-room' : ''}${card.tint ? ` is-${card.tint}` : ''}`}
         onClick={onPick}
         {...noCallout}
       >
@@ -423,7 +429,7 @@ function Card({ card, i, n, current }: { card: DeployCardSpec; i: number; n: num
   const overMain = useCyberspace((s) => s.placeAim !== null)
   return (
     <section
-      className={`dcard chamfered${card.className ? ` ${card.className}` : ''}${current ? ' is-current' : ''}${card.dim ? ' is-dim' : ''}${card.room ? ' is-room' : ''}`}
+      className={`dcard chamfered${card.className ? ` ${card.className}` : ''}${current ? ' is-current' : ''}${card.dim ? ' is-dim' : ''}${card.room ? ' is-room' : ''}${card.tint ? ` is-${card.tint}` : ''}`}
       data-card-i={i}
       role="group"
       aria-roledescription="card"

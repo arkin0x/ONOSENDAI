@@ -383,6 +383,30 @@ async function pressIn(bar: Mounted, group: string, words: string): Promise<void
   await new Promise((r) => setTimeout(r, 5))
 }
 
+describe('the FADE cards carry their rings’ colours (owner, 2026-12-10)', () => {
+  it('FADE START’s tile and card are tinted blue and FADE END’s red, with no new words; TRIGGER ZONE keeps the blue', async () => {
+    S().startDeployAudio({ ...audio, fade: 3, fadeEnd: 7 })
+    S().setDeployHeight(HEIGHT)
+    useShards.setState({ deployHeightAuto: false })
+    const bar = await mount(<DeployBar />)
+    const cls = (type: string, pick: (h: Host) => boolean): string => String(bar.all().find((h) => h.type === type && pick(h))?.props.className ?? '')
+    const tile = (id: string): string => cls('button', (h) => h.props['data-card'] === id)
+    const card = (label: string): string => cls('section', (h) => String(h.props['aria-label'] ?? '').startsWith(`${label},`))
+    expect(tile('fade')).toContain('is-fade-start')
+    expect(tile('fadeend')).toContain('is-fade-end')
+    expect(card('FADE START')).toContain('is-fade-start')
+    expect(card('FADE END')).toContain('is-fade-end')
+    // Only those two: START, REPEAT and the rest stay as they were.
+    expect(tile('start')).not.toMatch(/is-fade-/)
+    expect(tile('repeat')).not.toMatch(/is-fade-/)
+    // A one-shot's FADE START is its TRIGGER ZONE: the same sphere, the same blue.
+    await bar.press('ONCE')
+    expect(card('TRIGGER ZONE')).toContain('is-fade-start')
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+})
+
 describe('START, REPEAT and WALK ONLY on the deploy bar (owner ruling 2026-11-30)', () => {
   it('set the item\'s play settings in place, and EVERY ENTRY only for something that starts by itself', async () => {
     S().startDeployAudio({ ...audio, autoplay: true, loop: true, retrigger: 'once', walkOnly: false })

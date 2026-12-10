@@ -1348,7 +1348,9 @@ export function setFadeEnd(next: (shown: number) => number): void {
  * while a value is automatic (FADE START half the way to the nearest wall,
  * FADE END one step past FADE START) and a tap on it goes back to that;
  * nothing else changes a value set by hand. The ghost shows FADE START as blue
- * rings and FADE END as fainter ones.
+ * rings and FADE END as red ones, each the radius on its card in gibsons, and
+ * the two cards carry the same blue and red (`tint`: their pager tiles' icons,
+ * their art and the line under their numbers).
  *
  * START (BY ITSELF or ON TAP: AUTOPLAY), REPEAT (LOOP, ONCE, or a one-shot's
  * EVERY ENTRY) and WALK ONLY are the item's play settings, set here rather
@@ -1371,7 +1373,7 @@ function fadeCards({ audio: a, height, fadeRoom, cursor, step, bind }: { audio: 
   const repeat = a.loop ? 'LOOP' : a.retrigger === 'auto' ? 'EVERY ENTRY' : 'ONCE'
   return [
     {
-      id: 'fade', label: oneShot ? 'TRIGGER ZONE' : 'FADE START', icon: Volume2, art: oneShot ? 'trigger' : 'fade-start',
+      id: 'fade', label: oneShot ? 'TRIGGER ZONE' : 'FADE START', icon: Volume2, art: oneShot ? 'trigger' : 'fade-start', tint: 'fade-start',
       body: (
         <>
           <CardValue tip={radius(r)}>
@@ -1388,7 +1390,7 @@ function fadeCards({ audio: a, height, fadeRoom, cursor, step, bind }: { audio: 
       ),
     },
     {
-      id: 'fadeend', label: 'FADE END', icon: AudioWaveform, art: 'fade-end',
+      id: 'fadeend', label: 'FADE END', icon: AudioWaveform, art: 'fade-end', tint: 'fade-end',
       body: (
         <>
           <CardValue tip={radius(end)}>

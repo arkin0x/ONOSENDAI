@@ -291,10 +291,11 @@ export function ViewPanel(): JSX.Element {
       on: headlamp,
       set: (v) => useLayers.getState().setLayer('headlamp', v),
     },
-    // Each hidden sound and the blue rings where it plays at full
-    // volume (DECK-0007 `fade`; scene/AudioSpheres.tsx). Sound spheres until
-    // arkinox renamed it, off by default (2026-11-22); drawing only, every
-    // sound still plays. Both show while audio is placed in BUILD.
+    // Each hidden sound and its rings: blue where it plays at full volume,
+    // red where it falls silent (DECK-0007 `fade`, `fade-end`;
+    // scene/AudioSpheres.tsx). Sound spheres until arkinox renamed it, off by
+    // default (2026-11-22); drawing only, every sound still plays. Both show
+    // while audio is placed in BUILD.
     {
       id: 'view-spatial-audio',
       title: SPATIAL_AUDIO_TITLE,
@@ -452,8 +453,8 @@ export function ViewPanel(): JSX.Element {
         Region keys
         draws a green cage around each region you hold the key for. Spatial
         Audio shows each hidden sound you have found or placed, its box and
-        the blue rings around it: inside the bright rings it plays at full
-        volume, and it fades to silence at the faint ones. It is off unless you
+        the rings around it: inside the blue rings it plays at full volume,
+        and it fades to silence at the red ones. It is off unless you
         turn it on, and shows while you place a sound in BUILD; a sound whose
         card you open, or that you VIEW, shows until you close it or look
         away. Either way every sound still plays.

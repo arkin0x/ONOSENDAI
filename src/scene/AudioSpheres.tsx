@@ -2,9 +2,9 @@
  * AudioSpheres.tsx: each hidden sound's two spheres, in the world (arkinox,
  * 2026-11-01: a VIEW switch for the audio fade spheres, on by default; owner,
  * 2026-11-29: two spheres). Inside the inner sphere the sound plays at full
- * volume; past it, it fades to silence at the outer one, drawn fainter
- * (DECK-0007 §4.1, `fade` and `fade-end`). The same
- * blue rings as on audio being placed (AudioSphereGhost), quieter, around
+ * volume; past it, it fades to silence at the outer one (DECK-0007 §4.1,
+ * `fade` and `fade-end`). The same rings as on audio being placed
+ * (AudioSphereGhost: FADE START blue, FADE END red), quieter, around
  * every sound you can hear: the same list HiddenAudio plays from (useShards
  * heardAudio, AUTOPLAY on), so a sound kept in an opened chest, which is
  * heard at the chest but not drawn on its own, has its sphere too (review
@@ -38,7 +38,7 @@ import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { useMutes } from '../store/useMutes'
 import { useShards, type DeployPending, type WorldItem } from '../store/useShards'
-import { FadeRings, OUTER_OPACITY } from './AudioSphereGhost'
+import { FadeRings, RING_OPACITY, RING_PX } from './AudioSphereGhost'
 import { useDrawReach } from './buildZoom'
 
 /**
@@ -85,7 +85,9 @@ export function useSoundSpot(): SoundSpot {
 const REACH = GRID_RADIUS * 8
 
 /** The world's rings are dimmer than the ghost's, which is the one being worked on. */
-const WORLD_OPACITY = 0.6
+export const WORLD_OPACITY = RING_OPACITY * 0.6
+/** And thinner. */
+export const WORLD_RING_PX = RING_PX * 0.75
 
 export interface AudioSphere {
   key: string
@@ -154,8 +156,8 @@ export function AudioSpheres({ axes }: { axes: ViewAxes }): JSX.Element | null {
     <>
       {spheres.map((s) => (
         <group key={s.key} position={s.centre}>
-          {s.radius > 0 && <group scale={s.radius}><FadeRings opacity={WORLD_OPACITY} /></group>}
-          <group scale={s.outer}><FadeRings opacity={WORLD_OPACITY * OUTER_OPACITY} /></group>
+          {s.radius > 0 && <group scale={s.radius}><FadeRings sphere="start" opacity={WORLD_OPACITY} px={WORLD_RING_PX} /></group>}
+          <group scale={s.outer}><FadeRings sphere="end" opacity={WORLD_OPACITY} px={WORLD_RING_PX} /></group>
         </group>
       ))}
     </>

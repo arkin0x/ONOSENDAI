@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest'
 import { Matrix4, Vector3 } from 'three'
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { readAnim as oldReadAnim } from 'sno-core/anim'
-import { composeRender, entryCount, motionPose, newPose, PATH_TURN_SECONDS, readAnim, withAnim, writeEntries, type Motion } from '../anim'
+import { composeRender, entryCount, motionPose, newPose, PATH_TURN_SECONDS, phaseAt, readAnim, withAnim, writeEntries, type Motion } from '../anim'
 import { carriesWalkers } from '../walkMotion'
 
 /** The matrix the scene draws for `anim` at phases `u` (one per motion). */
@@ -241,3 +241,30 @@ describe('reading and writing the entry', () => {
     near(f, [-1, 0, 0])
   })
 })
+
+describe('the spec draft\'s vectors (cyberspace deck-0003-path-facing, sno-reference.py): the nose at Unix times', () => {
+  const T0 = 1_795_132_800
+  const car = ['path', 1, 20, 0, [1920, 0, 0, 1], [1920, 0, -1920, 1], [0, 0, -1920, 1], [0, 0, 0, 1]]
+  const back = ['path', -1, 20, 0, [1920, 0, 0, 1], [1920, 0, -1920, 1], [0, 0, -1920, 1], [0, 0, 0, 1]]
+  const ramp = ['path', 1, 20, 0, [1920, 960, 0, 1], [0, 0, 0, 1]]
+  const climb = ['path', 1, 20, 0, [1920, 0, 0, 1], [1920, 1920, 0, 1], [1920, 1920, 1920, 1], [0, 0, 0, 1]]
+  const rows: Array<[unknown[], number, [number, number, number], [number, number, number]]> = [
+    [[car, ['face', 'path']], T0 + 2.5, [0, 0, -120], [1080, 0, 0]],
+    [[car, ['face', 'path']], T0 + 7.5, [0, 0, -120], [1920, 0, -1080]],
+    [[car, ['face', 'path']], T0 + 5, [0, 0, -120], [2004.852814, 0, -84.852814]],
+    [[car], T0 + 2.5, [0, 0, -120], [960, 0, -120]],
+    [[back, ['face', 'path']], T0 + 2.5, [0, 0, -120], [0, 0, -1080]],
+    [[ramp, ['face', 'upright']], T0 + 5, [0, 0, -120], [1080, 480, 0]],
+    [[ramp, ['face', 'path']], T0 + 5, [0, 0, -120], [1067.331263, 533.665631, 0]],
+    [[climb, ['face', 'upright']], T0 + 7.5, [0, 0, -120], [2040, 960, 0]],
+    [[climb, ['face', 'path']], T0 + 7.5, [0, 120, 0], [1920, 960, 120]],
+  ]
+  for (const [anim, t, p, want] of rows) {
+    it(`${JSON.stringify(anim)} at T0 + ${t - T0}: ${JSON.stringify(p)} is drawn at ${JSON.stringify(want)}`, () => {
+      const m = matrixAt(anim, readAnim(anim).map((x) => phaseAt(x, t)))
+      const v = new Vector3(p[0] / 120, p[1] / 120, p[2] / 120).applyMatrix4(m).multiplyScalar(120)
+      near(v, want, 5)
+    })
+  }
+})
+

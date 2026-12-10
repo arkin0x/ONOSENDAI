@@ -52,6 +52,7 @@ interface Seen {
   labelTop: number
   hiddenOnCard: boolean
   hiddenFree: boolean
+  pulsedFree: boolean
 }
 
 async function look(w: number, h: number, scale: number, touch: boolean): Promise<Seen> {
@@ -116,7 +117,17 @@ async function look(w: number, h: number, scale: number, touch: boolean): Promis
     }, attr)
     const hiddenOnCard = await hiddenUnder(ON_ATTR)
     const hiddenFree = await hiddenUnder(FREE_ATTR)
-    return { ...box, tip: tip ? { x: box.mid.x + tip.x, y: box.mid.y + tip.y } : null, reach: drawn.reach, ringInner: ring.inner, labelTop: ring.labelTop, hiddenOnCard, hiddenFree }
+    // The tutorial pulsing it (the MINE step) keeps it shown while the mouse is free.
+    const pulsedFree = await tab.evaluate((attr) => {
+      const r = document.querySelector('.terrain-crosshair')!
+      r.classList.add('demo-pulse')
+      document.documentElement.setAttribute(attr, '')
+      const shown = getComputedStyle(r).visibility === 'visible'
+      document.documentElement.removeAttribute(attr)
+      r.classList.remove('demo-pulse')
+      return shown
+    }, FREE_ATTR)
+    return { ...box, tip: tip ? { x: box.mid.x + tip.x, y: box.mid.y + tip.y } : null, reach: drawn.reach, ringInner: ring.inner, labelTop: ring.labelTop, hiddenOnCard, hiddenFree, pulsedFree }
   } finally {
     await ctx.close()
   }
@@ -136,6 +147,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the centre reticle is the yellow triangle, its 
       expect(seen.hiddenOnCard).toBe(true)
       // Free in MAIN with a mouse (Esc): hidden, the real cursor the only triangle.
       expect(seen.hiddenFree).toBe(true)
+      expect(seen.pulsedFree).toBe(true)
       // A hold's ring holds the whole triangle with room round it (4 px at least), and its plate starts under the ring.
       expect(seen.reach + 4).toBeLessThanOrEqual(seen.ringInner)
       expect(seen.labelTop).toBeGreaterThan(seen.ringInner)

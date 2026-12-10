@@ -127,7 +127,8 @@ afterEach(() => {
 })
 
 const beat = (): Promise<void> => Promise.resolve()
-const press = (pointerType = 'mouse', button = 0): void => win.fire('pointerdown', { pointerType, button })
+/** A press on the scene's canvas (where a captured mouse's events all land). */
+const press = (pointerType = 'mouse', button = 0): void => win.fire('pointerdown', { pointerType, button, target: canvas })
 
 describe('a claim', () => {
   it('captures the mouse on the scene canvas on a desktop, and says so once', () => {
@@ -218,7 +219,7 @@ describe('a claim', () => {
     vi.advanceTimersByTime(20)
     const before = virtualCursorAt()
     // The triangle's own listener is on the window; the look's is on the document. Both hear the same move here.
-    win.fire('pointermove', { pointerType: 'mouse', movementX: 40, movementY: 12 })
+    win.fire('pointermove', { pointerType: 'mouse', movementX: 40, movementY: 12, target: canvas })
     doc.fire('pointermove', { pointerType: 'mouse', movementX: 40, movementY: 12 })
     expect(takeWalkLook(10)).toEqual([0, 0])
     expect(virtualCursorAt()).toEqual({ x: before.x + 40, y: before.y + 12 })
@@ -250,6 +251,30 @@ describe('a claim', () => {
     expect(virtualCursorOn()).toBe(false)
     expect(close).not.toHaveBeenCalled()
     off()
+  })
+
+  it('before the page\'s first capture (refused at load) the root is not marked: a new player sees the aim', () => {
+    setFingerInput(false)
+    refuse = true
+    claimMouseLock()
+    vi.advanceTimersByTime(20)
+    expect(mouseLocked()).toBe(false)
+    expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(false)
+    // Captured once, then freed: marked.
+    refuse = false
+    recapture()
+    expect(mouseLocked()).toBe(true)
+    doc.exitPointerLock()
+    expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
+  })
+
+  it('a picker under the triangle frees the mouse as the page does: no Esc window, so the next Esc is heard', () => {
+    claimMouseLock()
+    expect(mouseLocked()).toBe(true)
+    // What the triangle calls for a picker is the lock's own freeMouse (no Esc freed it).
+    freeMouse()
+    expect(mouseLocked()).toBe(false)
+    expect(escFreedMouse()).toBe(false)
   })
 
   it('free in a mode that wants it (Esc, a card after Esc), the root is marked so the reticle hides; captured, busy, a finger or no claim, it is not (2026-12-10)', () => {

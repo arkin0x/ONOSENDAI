@@ -92,11 +92,15 @@ let sliding: HTMLInputElement | null = null
 let pointerId = 1
 /** The last real pointer's kind. */
 let lastPointer = 'mouse'
-/** The press that freed the mouse for a picker: the rest of it (its lift, its click) lands on the scene's canvas and is stopped there. */
+/** The press that freed the mouse for a picker: the rest of it (its lift, its click) lands wherever the freed pointer stands and is stopped there. */
 let pickerPress = false
+/** Until when (performance.now()) that press's rest is stopped: never a later click, a key's above all. */
+let pickerUntil = 0
+/** How long a picker's press may take to lift and still have its lift and click stopped, in ms. */
+const PICKER_PRESS_MS = 1500
 /** True while a made-up event is being sent, so the window's listener lets it through. */
 let sending = 0
-/** What frees the mouse for a control only a real pointer can work. */
+/** What frees the mouse for a control only a real pointer can work: hooks/useMouseLock.ts freeMouse, lent by each claim (no Esc freed it, so no Esc after it is swallowed). */
 let freeMouse: () => void = () => { try { document.exitPointerLock() } catch { /* already free */ } }
 /** The windows heard (one in the app). */
 const armed: Win[] = []
@@ -231,15 +235,17 @@ function real(ev: Event): void {
     lastPointer = e.pointerType || 'mouse'
     if (lastPointer === 'mouse' && typeof e.pointerId === 'number') pointerId = e.pointerId
   }
-  // The rest of the press that opened a picker (its lift and click, which land wherever the freed pointer stands) is stopped; moves pass.
-  if (pickerPress && lastPointer === 'mouse' && ev.type !== 'pointermove' && ev.type !== 'mousemove' && ev.type !== 'wheel') {
-    if (ev.type === 'pointerdown') pickerPress = false
-    else {
+  // The rest of the press that opened a picker (its lift and click, which land wherever the freed pointer stands) is
+  // stopped; moves pass. Only a mouse's own lift and click (a key's click and a click from code have detail 0), and
+  // only for a moment, so it never eats a later click when none followed.
+  if (pickerPress) {
+    if (now() > pickerUntil) pickerPress = false
+    else if (pickerRest(ev)) {
       if (ev.type === 'click' || ev.type === 'auxclick') pickerPress = false
       ev.stopImmediatePropagation()
       if (ev.cancelable) ev.preventDefault()
       return
-    }
+    } else if (ev.type === 'pointerdown' && lastPointer === 'mouse') pickerPress = false
   }
   if (!on) return
   // A touch (or a pen) meanwhile: it hides the triangle and goes where it lands, untouched, with the mouse events it makes.
@@ -247,6 +253,10 @@ function real(ev: Event): void {
     if (shown) { shown = false; hover(null); draw() }
     return
   }
+  // Only the captured mouse's own: while the mouse is captured all its events target the capturing element (the scene's
+  // canvas). A key's click (Enter or Space on a focused button, Enter submitting a form, Ctrl+Enter) and a click from
+  // code (a.click() after an await) target the page's own elements: they pass untouched, never sent to the last press.
+  if (!fromCapturedMouse(ev)) return
   ev.stopImmediatePropagation()
   // A pointerdown is let be, so its mouse events still come; everything else's own effect (focus, the page's wheel) is stopped.
   if (ev.type !== 'pointerdown' && ev.cancelable) ev.preventDefault()
@@ -264,6 +274,28 @@ function real(ev: Event): void {
     case 'contextmenu': send('contextmenu', downAt ?? hovered, mouseInit(e)); return
     case 'wheel': return wheel(ev as WheelEvent)
   }
+}
+
+/** Whether a real event is the captured mouse's: aimed at the element holding the capture. */
+function fromCapturedMouse(ev: Event): boolean {
+  const lock = typeof document !== 'undefined' ? document.pointerLockElement : null
+  return !!lock && ev.target === lock
+}
+
+/** Whether a real event is the rest of the press that opened a picker: the mouse's lift, or a click a mouse made. */
+function pickerRest(ev: Event): boolean {
+  const e = ev as PointerEvent
+  switch (ev.type) {
+    case 'pointerup': return (e.pointerType || 'mouse') === 'mouse'
+    case 'mouseup': return true
+    case 'click':
+    case 'auxclick': return (e.detail ?? 0) > 0
+    default: return false
+  }
+}
+
+function now(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now()
 }
 
 function move(e: PointerEvent): void {
@@ -286,6 +318,7 @@ function down(e: PointerEvent): void {
   if (only && !only.disabled) {
     stopVirtualCursor()
     pickerPress = true
+    pickerUntil = now() + PICKER_PRESS_MS
     freeMouse()
     try { (only as HTMLInputElement & { showPicker?: () => void }).showPicker?.() } catch { /* no picker from here: a click on it opens it */ }
     return
@@ -314,6 +347,8 @@ function clicked(type: 'click' | 'auxclick', e: PointerEvent): void {
   const target = downAt && upAt ? shared(downAt, upAt) : null
   if (type === 'click') clickedAt = target
   mouseQuiet = false
+  // The press is spent: nothing later is ever sent to it.
+  downAt = upAt = null
   if (target) send(type, target, mouseInit(e))
 }
 
@@ -468,8 +503,13 @@ export function mirrorHoverRules(sheets: ArrayLike<CSSStyleSheet> | null = typeo
   if (!sheets) return
   for (const sheet of Array.from(sheets)) {
     if (mirrored.has(sheet)) continue
+    // Marked done only once its rules can be read: one still loading is tried again the next time the triangle shows;
+    // another origin's (a SecurityError) never can be, and is left.
+    let rules: CSSRuleList | null = null
+    try { rules = sheet.cssRules } catch (err) { if ((err as { name?: string } | null)?.name === 'SecurityError') mirrored.add(sheet); continue }
+    if (!rules) continue
     mirrored.add(sheet)
-    try { mirrorIn(sheet) } catch { /* another origin's sheet */ }
+    try { mirrorIn(sheet) } catch { /* a rule it cannot take */ }
   }
 }
 
@@ -522,7 +562,7 @@ function unpatchCapture(): void {
   savedCapture = null
 }
 
-/** Tests only: what frees the mouse for a picker. */
+/** What frees the mouse for a picker: hooks/useMouseLock.ts lends its freeMouse with each claim (and the tests their own). */
 export function setVirtualCursorFreeMouse(fn: () => void): void {
   freeMouse = fn
 }
@@ -541,6 +581,7 @@ export function resetVirtualCursorForTests(): void {
   sliding = null
   mouseQuiet = false
   pickerPress = false
+  pickerUntil = 0
   armed.length = 0
   pointerId = 1
   lastPointer = 'mouse'

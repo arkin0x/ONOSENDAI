@@ -13776,7 +13776,9 @@ a.feed__act { text-decoration: none; }
 /* The 24/7 stream (/tv?broadcast=1, lib/tv/broadcast.ts): no pointer drawn
    over the picture, and the page held to the window (1280x720 on the encoder). */
 html.tv-broadcast,
-html.tv-broadcast * { cursor: none !important; }
+html.tv-broadcast *,
+html.tv-broadcast *::before,
+html.tv-broadcast *::after { cursor: none !important; }
 html.tv-broadcast,
 html.tv-broadcast body { overflow: hidden; }
 
@@ -15785,10 +15787,11 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   pointer-events: none;
 }
 :root[data-vcursor] .terrain-crosshair { visibility: hidden; }
-/* With a mouse that MAIN wants captured but is free (Esc, the menu or a card after Esc, a refused capture), the reticle
-   aims at nothing (a click only takes the mouse back; the aim follows the pointer), so it hides and the real cursor is
-   the only triangle (hooks/useMouseLock.ts FREE_ATTR). Never on touch, nor after a finger on a touch-screen laptop. */
-:root[data-mouse-free] .terrain-crosshair { visibility: hidden; }
+/* With a mouse that MAIN wants captured but is free again after a capture (Esc, the menu or a card after Esc), the
+   reticle aims at nothing (a click only takes the mouse back; the aim follows the pointer), so it hides and the real
+   cursor is the only triangle (hooks/useMouseLock.ts FREE_ATTR). Never on touch, nor after a finger on a touch-screen
+   laptop, nor before the first capture; and never while the tutorial pulses it (the MINE step, .demo-pulse). */
+:root[data-mouse-free] .terrain-crosshair:not(.demo-pulse) { visibility: hidden; }
 
 /* A hold's progress at the cross (terrain/HoldRing.tsx; owner, 2026-11-27: "my thumb covers the bar"): a thin ring round
    the cross, filling clockwise from the top over the hold in the action's colour (--hold-colour), four short ticks
@@ -15805,15 +15808,15 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   animation: hold-ring-in 120ms ease-out;
 }
 .hold-ring__svg { display: block; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.9)); }
-.hold-ring__track { fill: none; stroke: var(--hold-colour); stroke-opacity: 0.22; stroke-width: calc(2 * var(--hold-ring-unit, 1)); }
+.hold-ring__track { fill: none; stroke: var(--hold-colour); stroke-opacity: 0.22; stroke-width: calc(2px * var(--hold-ring-unit, 1)); }
 .hold-ring__fill {
   fill: none;
   stroke: var(--hold-colour);
-  stroke-width: calc(2.5 * var(--hold-ring-unit, 1));
+  stroke-width: calc(2.5px * var(--hold-ring-unit, 1));
   filter: drop-shadow(0 0 3px var(--hold-colour));
   animation: hold-ring-fill var(--hold-ms, 4s) linear forwards;
 }
-.hold-ring__tick { stroke: var(--hold-colour); stroke-opacity: 0.75; stroke-width: calc(1.5 * var(--hold-ring-unit, 1)); }
+.hold-ring__tick { stroke: var(--hold-colour); stroke-opacity: 0.75; stroke-width: calc(1.5px * var(--hold-ring-unit, 1)); }
 @keyframes hold-ring-fill { from { stroke-dashoffset: var(--ring-c); } to { stroke-dashoffset: 0; } }
 @keyframes hold-ring-in { from { opacity: 0; } to { opacity: 1; } }
 .hold-ring__label {

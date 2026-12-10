@@ -127,6 +127,8 @@ const page = {
   elementFromPoint: (x: number, y: number): El => at(x, y),
   createElement: (tag: string): El => new El(tag),
   exitPointerLock: vi.fn(),
+  /** The captured mouse's events all target the scene's canvas, the element holding the capture. */
+  pointerLockElement: scene as El | null,
 }
 
 let win: EventTarget
@@ -135,6 +137,7 @@ const all = [root, body, scene, card, button, label, field, list, row, select, s
 beforeEach(() => {
   for (const el of all) { el.heard.length = 0; el.attrs.clear() }
   page.activeElement = null
+  page.pointerLockElement = scene
   win = new EventTarget()
   vi.stubGlobal('document', page)
   vi.stubGlobal('window', Object.assign(win, { innerWidth: 1280, innerHeight: 800, screenX: 0, screenY: 0 }))
@@ -150,12 +153,17 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-/** The captured mouse's real event, as the browser sends it to the window. */
-const real = (type: string, init: Record<string, unknown> = {}): Event => {
+/** An event the window hears, aimed at `target` (as a browser sets it). */
+const fire = (type: string, target: El, init: Record<string, unknown> = {}): Event => {
   const e = new FakeMouseEvent(type, { bubbles: true, cancelable: true, pointerType: type.startsWith('pointer') ? 'mouse' : undefined, pointerId: 1, button: 0, buttons: 0, ...init })
+  Object.defineProperty(e, 'target', { value: target })
   win.dispatchEvent(e)
   return e
 }
+/** The captured mouse's real event, as the browser sends it to the window: aimed at the element holding the capture. */
+const real = (type: string, init: Record<string, unknown> = {}): Event => fire(type, scene, init)
+/** A click no mouse made (Enter or Space on a focused button, Enter submitting a form, a.click() from code): aimed at that element, detail 0. */
+const keyClick = (target: El): Event => fire('click', target, { detail: 0, pointerType: '' })
 const moveBy = (dx: number, dy: number): void => { real('pointermove', { movementX: dx, movementY: dy }); real('mousemove', { movementX: dx, movementY: dy }) }
 /** Point the triangle at (px, py) from where it is. */
 const moveTo = (px: number, py: number): void => { const { x, y } = virtualCursorAt(); moveBy(px - x, py - y) }
@@ -309,6 +317,63 @@ describe('what it points at', () => {
   })
 })
 
+describe('clicks no mouse made pass untouched while it shows (review of #1089)', () => {
+  /** What a listener after the triangle's on the window hears, and whether it was cancelled. */
+  const after = (): Array<{ target: unknown; prevented: boolean }> => {
+    const heard: Array<{ target: unknown; prevented: boolean }> = []
+    win.addEventListener('click', (e) => { heard.push({ target: e.target, prevented: e.defaultPrevented }) })
+    return heard
+  }
+
+  it('Enter or Space on a focused button: its own click goes on, not stopped, not cancelled, and nothing is sent to the last press', () => {
+    startVirtualCursor()
+    moveTo(450, 220)
+    clickHere()
+    expect(button.types().filter((t) => t === 'click')).toHaveLength(1)
+    const heard = after()
+    const close = new El('button', card)
+    keyClick(close)
+    expect(heard).toEqual([{ target: close, prevented: false }])
+    expect(button.types().filter((t) => t === 'click')).toHaveLength(1)
+  })
+
+  it('Enter submitting a form: the click on its submit button goes on', () => {
+    startVirtualCursor()
+    const form = new El('form', card)
+    const submit = Object.assign(new El('button', form), { type: 'submit' })
+    const heard = after()
+    keyClick(submit)
+    expect(heard).toEqual([{ target: submit, prevented: false }])
+  })
+
+  it('a.click() from a promise (a download after an await) goes on', async () => {
+    startVirtualCursor()
+    moveTo(450, 220)
+    clickHere()
+    const link = new El('a', body)
+    const heard = after()
+    await Promise.resolve()
+    keyClick(link)
+    expect(heard).toEqual([{ target: link, prevented: false }])
+    expect(button.types().filter((t) => t === 'click')).toHaveLength(1)
+  })
+
+  it('Tab then Enter after a triangle click fires the focused button, never the one clicked before', () => {
+    startVirtualCursor()
+    moveTo(450, 220)
+    clickHere()
+    const next = new El('button', card)
+    const heard = after()
+    keyClick(next)
+    keyClick(next)
+    expect(heard.map((h) => h.target)).toEqual([next, next])
+    expect(button.types().filter((t) => t === 'click')).toHaveLength(1)
+    // A stray real click with no press of its own sends nothing: the last press was spent by its click.
+    real('click', { detail: 1 })
+    expect(button.types().filter((t) => t === 'click')).toHaveLength(1)
+  })
+})
+
 describe('focus', () => {
   it('a press on a text field focuses it; a press elsewhere takes the focus off it; a button keeps no focus', () => {
     startVirtualCursor()
@@ -413,6 +478,27 @@ describe('controls a made-up press cannot work', () => {
     expect(later).toHaveBeenCalledTimes(1)
   })
 
+  it('a picker\'s press never eats a later key\'s click, nor any click after a moment, when no click of its own came', () => {
+    setVirtualCursorFreeMouse(vi.fn())
+    Object.assign(select, { showPicker: vi.fn() })
+    startVirtualCursor()
+    moveTo(450, 530)
+    real('pointerdown', { buttons: 1 })
+    real('pointerup')
+    const heard: unknown[] = []
+    win.addEventListener('click', (e) => { heard.push(e.target) })
+    // No click came (the lift was off the list): Enter on a focused button.
+    keyClick(button)
+    expect(heard).toEqual([button])
+    // Past the moment, even a mouse's click is the page's.
+    const t0 = performance.now()
+    const spy = vi.spyOn(performance, 'now').mockReturnValue(t0 + 5000)
+    try {
+      fire('click', card, { detail: 1 })
+      expect(heard).toEqual([button, card])
+    } finally { spy.mockRestore() }
+  })
+
   it('a range input follows a press and a drag, as a person\'s input, and says change on the lift', () => {
     startVirtualCursor()
     moveTo(430, 570)
@@ -468,6 +554,24 @@ describe('the page\'s :hover looks', () => {
     mirrorHoverRules([sheet as unknown as CSSStyleSheet])
     expect(rules).toHaveLength(4)
   })
+
+  it('a sheet still loading (its rules not readable yet) is tried again; another origin\'s is left for good', () => {
+    const list: Array<Record<string, unknown>> = [{ selectorText: '.a:hover', style: { cssText: 'color: red;' } }]
+    let ready = false
+    const loading = {
+      get cssRules() { if (!ready) throw Object.assign(new Error('loading'), { name: 'InvalidAccessError' }); return list },
+      insertRule: (text: string, i: number) => { list.splice(i, 0, { cssText: text }); return i },
+    }
+    let asked = 0
+    const foreign = { get cssRules(): never { asked++; throw Object.assign(new Error('cross origin'), { name: 'SecurityError' }) }, insertRule: () => 0 }
+    const sheets = [loading, foreign] as unknown as CSSStyleSheet[]
+    mirrorHoverRules(sheets)
+    expect(list).toHaveLength(1)
+    ready = true
+    mirrorHoverRules(sheets)
+    expect(list.map((r) => r.selectorText ?? r.cssText)).toEqual(['.a:hover', `.a[${HOVER_ATTR}]{color: red;}`])
+    expect(asked).toBe(1)
+  })
 })
 
 describe('the real cursor (owner, 2026-12-03: "keep it the yellow arrow always")', () => {
@@ -496,8 +600,8 @@ describe('the real cursor (owner, 2026-12-03: "keep it the yellow arrow always")
     })
   })
 
-  it('the TV stream\'s no-pointer rule still wins (more specific, also important)', () => {
-    expect(css).toContain('html.tv-broadcast * { cursor: none !important; }')
+  it('the TV stream\'s no-pointer rule still wins (more specific, also important), over ::before and ::after too', () => {
+    expect(css).toContain('html.tv-broadcast,\nhtml.tv-broadcast *,\nhtml.tv-broadcast *::before,\nhtml.tv-broadcast *::after { cursor: none !important; }')
   })
 })
 
@@ -525,6 +629,7 @@ describe('the centre reticle (owner, 2026-12-10: "replace the + reticle with it"
   })
 
   it('hides while a mouse MAIN wants captured is free, so the real cursor is the only triangle (hooks/useMouseLock.ts FREE_ATTR)', () => {
-    expect(css).toContain(':root[data-mouse-free] .terrain-crosshair { visibility: hidden; }')
+    // Not while the tutorial pulses it (the MINE step).
+    expect(css).toContain(':root[data-mouse-free] .terrain-crosshair:not(.demo-pulse) { visibility: hidden; }')
   })
 })

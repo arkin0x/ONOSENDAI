@@ -23,6 +23,9 @@ describe('tap guard', () => {
     expect(isBackdrop(el('modal'))).toBe(true)
     expect(isBackdrop(el('modal', 'modal--top'))).toBe(true)
     expect(isBackdrop(el('benchpaste__away'))).toBe(true)
+    // MAIN's BAG backdrop: a real lift after the triangle over it stops never reaches the scene (review of #1089).
+    expect(isBackdrop(el('terrain-sheet'))).toBe(true)
+    expect(isBackdrop(el('terrain-sheet__card', 'terrain-sheet__card--bag'))).toBe(false)
     expect(isBackdrop(el('modal__card'))).toBe(false)
     expect(isBackdrop(null)).toBe(false)
   })

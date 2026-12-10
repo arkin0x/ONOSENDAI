@@ -53,7 +53,7 @@ import { walkLookBy } from '../lib/walkLook'
 import { guardLookMove, mouseLookGuard, noteLookFrame, resetLookSpikeGuard } from '../lib/lookSpike'
 import { SCENE_CANVAS } from '../scene/sceneCanvas'
 import { fingerInput } from './useFingerInput'
-import { armVirtualCursor, startVirtualCursor, stopVirtualCursor, virtualCursorOn, virtualEventSending } from './virtualCursor'
+import { armVirtualCursor, setVirtualCursorFreeMouse, startVirtualCursor, stopVirtualCursor, virtualCursorOn, virtualEventSending } from './virtualCursor'
 
 /** What TERRAIN says (once) and WALK shows (calmly) the first time the mouse is captured. */
 export const LOCKED_HINT = 'Esc to free the mouse'
@@ -152,7 +152,7 @@ function freesMouse(): boolean {
  * change of the capture.
  */
 export function syncCursor(): void {
-  markFree(claims.length > 0 && !mouseLocked() && !freesMouse() && !fingerInput())
+  markFree(capturedOnce && claims.length > 0 && !mouseLocked() && !freesMouse() && !fingerInput())
   if (!mouseLocked()) { stopVirtualCursor(); return }
   if (freesMouse()) { stopVirtualCursor(); document.exitPointerLock(); return }
   if (cardOpen()) startVirtualCursor()
@@ -160,15 +160,19 @@ export function syncCursor(): void {
 }
 
 /**
- * The attribute on the page's root while a mode wants the mouse and it is free (Esc, a refused capture, the menu or a
+ * The attribute on the page's root while a mode wants the mouse and it is free again after a capture (Esc, the menu or a
  * card up after Esc), no mode's own reason freed it, and the last input was not a finger: MAIN's centre reticle hides
  * then (styles.css), so the real cursor is the only triangle (2026-12-10). Free, the reticle aims at nothing: a click
  * on the scene only takes the mouse back, a right click places under the pointer, and the aim follows the pointer
  * (terrain/TerrainView.tsx terrainPointer). Never on touch: a claim is only made for a mouse (canLockMouse), and a
- * finger used last on a touch-screen laptop keeps the reticle.
+ * finger used last on a touch-screen laptop keeps the reticle. Before the page's first capture (a capture asked with no
+ * gesture is refused at load) it is not marked, so a new player sees the aim; and the tutorial's pulse on the reticle
+ * keeps it shown (styles.css).
  */
 export const FREE_ATTR = 'data-mouse-free'
 let markedFree = false
+/** Whether the mouse has been captured since the page loaded: before that the reticle stays, so a new player sees the aim. */
+let capturedOnce = false
 
 /** Mark the page's root while the mouse is free in a mode that wants it. */
 function markFree(on: boolean): void {
@@ -307,6 +311,7 @@ function install(): () => void {
     if (mouseLocked()) {
       if (!raf && typeof requestAnimationFrame === 'function') raf = requestAnimationFrame(frame)
       held = true
+      capturedOnce = true
       const first = !hinted
       hinted = true
       for (const c of [...claims]) c.onLocked?.(first)
@@ -385,6 +390,8 @@ export function claimMouseLock(claim: MouseLockClaim = {}): () => void {
   if (!canLockMouse()) return () => {}
   claims.push(claim)
   armVirtualCursor()
+  // A picker under the triangle frees the mouse as the page does (no Esc), so no Esc after it is swallowed.
+  setVirtualCursorFreeMouse(freeMouse)
   if (!uninstall) uninstall = install()
   useMouseLock.setState({ wanted: true, locked: mouseLocked() })
   if (!lockBusy()) lockMouse()
@@ -410,6 +417,7 @@ export function resetMouseLockForTests(): void {
   uninstall = null
   markFree(false)
   markedFree = false
+  capturedOnce = false
   releasing = false
   lockLostAt = -Infinity
   freeing = false

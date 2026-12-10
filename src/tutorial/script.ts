@@ -185,7 +185,9 @@ export const BACK_TO_COURSE: TutorialStep = {
  * Steps a saved run may name that are gone, and where such a run picks up
  * (store/useTutorial.ts start): the moon blossom's (planted or not, the next
  * thing was ITEMS), and the old SURVEY AND BUILD route's, whose players had
- * done the basics (the choices card).
+ * done the basics (the choices card). A card taken out later goes here too,
+ * mapped to where its run should pick up (the Cyber City's would be
+ * `city: 'choice'`).
  */
 export const RETIRED_STEPS: Readonly<Record<string, string>> = {
   'to-plot': 'inventory',
@@ -299,6 +301,22 @@ export const WORKSHOP: TutorialStep = {
   // The shards found copied in, and the workshop opened on one with its MENU up (feedback 2026-11-12, item 10).
   effect: 'workshop-step',
   wait: 'workshop',
+}
+
+/**
+ * The Cyber City (owner, 2026-12-10: "the cyber city is an incredible sight
+ * to behold. make sure its in the tutorial"): the last card of the basics,
+ * so everyone who gets through the workshop sees it before the choices. A
+ * free look through the view (tutorial/director.ts 'view-city'); the choices
+ * card after it brings the player home. If this card is ever taken out, add
+ * `city: 'choice'` to RETIRED_STEPS, so a run saved on it picks up there.
+ */
+export const CITY: TutorialStep = {
+  id: 'city',
+  title: 'The Cyber City',
+  caption: 'This is the Cyber City, at block 500,000 in the middle of hyperspace. Every piece of it is a shard like the ones you just found. You can travel here through hyperspace someday.',
+  explain: 'Hyperspace is a train line with a stop for every bitcoin block, and block 500,000 is near its middle. Looking is free. Riding here takes work, or sats if HOSAKA does it for you.',
+  effect: 'view-city',
 }
 
 /**
@@ -544,5 +562,5 @@ export const FAREWELL: TutorialStep = {
 }
 
 export const TUTORIAL_SCRIPT: TutorialScript = {
-  steps: [WELCOME, BOX, OPEN, TAKE, INVENTORY, TO_CHUNK, OPEN_TERRAIN, SURVEY, MINE, PLACE_BLOCKS, BACK_TO_COURSE, TO_COURSE, WALK, GRAVITY, RUN, FINISH, WORKSHOP, CHOICE, STRAYLIGHT, STRAYLIGHT_IDENTITY, STRAYLIGHT_OPEN, EARTH, EARTH_PICK, EARTH_BOARD, EARTH_RIDE, EARTH_LOOK, AGENTS, FRIEND, BUILD_PLACE, FAREWELL],
+  steps: [WELCOME, BOX, OPEN, TAKE, INVENTORY, TO_CHUNK, OPEN_TERRAIN, SURVEY, MINE, PLACE_BLOCKS, BACK_TO_COURSE, TO_COURSE, WALK, GRAVITY, RUN, FINISH, WORKSHOP, CITY, CHOICE, STRAYLIGHT, STRAYLIGHT_IDENTITY, STRAYLIGHT_OPEN, EARTH, EARTH_PICK, EARTH_BOARD, EARTH_RIDE, EARTH_LOOK, AGENTS, FRIEND, BUILD_PLACE, FAREWELL],
 }

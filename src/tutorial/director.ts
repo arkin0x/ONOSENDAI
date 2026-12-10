@@ -29,18 +29,19 @@
  */
 
 import { create } from 'zustand'
-import type { Plane } from 'cyberspace-core'
+import { coordToXyz, hexToCoord, type Plane } from 'cyberspace-core'
 import { onTutorialLifecycle, registerTutorialEffect, registerTutorialWatcher, useTutorial } from '../store/useTutorial'
 import { MAX_COMPUTE_HEIGHT, samePosition, useCyberspace } from '../store/useCyberspace'
 import { spawnPlace } from '../store/useDemo'
 import { useShards } from '../store/useShards'
+import { useBuilder } from '../store/useBuilder'
 import { useOpenedChests, openedKey } from '../store/useOpenedChests'
 import { useInventory } from '../store/useInventory'
 import { useWalk } from '../store/useWalk'
 import { useWorkshop } from '../store/useWorkshop'
 import { TUTORIAL_DNA_EVENT } from './dna'
 import type { NostrEvent } from '../lib/events'
-import { viewHyperspace } from '../store/useHyperspace'
+import { exitHyperspaceView, useHyperspace, viewHyperspace } from '../store/useHyperspace'
 import { EARTH_SCALE_EXP, earthFrameDistance } from '../lib/hyperspace/interest'
 import { sceneFov } from '../store/portraitFov'
 import { FINISH_CHEST, PLOT_STAND, atStart, courseToFrame, onDeck, onPlot, onTarget, targetAt } from './course'
@@ -766,6 +767,140 @@ registerTutorialEffect('view-earth', () => {
   // orbit was left where the course or the workshop had it (owner, 2026-11-13).
   // The camera's angle now: a portrait field of view chosen in Settings changes it (store/portraitFov.ts).
   setTutorialZoom(earthFrameDistance(sceneFov(), screenAspect(), COACH_COVER))
+})
+
+/**
+ * The Cyber City (owner, 2026-12-10: "the cyber city is an incredible sight
+ * to behold. make sure its in the tutorial"): 497 shards XOR placed at the
+ * port of block 500,000, the middle of hyperspace. A port is its block's
+ * merkle root read as a coordinate, so the city's place is fixed and needs no
+ * stops synced. Looked at through the free view, as Earth is: nothing moves
+ * and nothing is spent, and the choices card after it brings the player home
+ * (its MAIN home leaves the view).
+ */
+export const CITY_HEIGHT = 500_000
+/** Block 500,000's merkle root: its port, in ideaspace (the root's plane bit, its last, is 1). */
+export const CITY_COORD = '31951c69428a95a46b517ffb0de12fec1bd0b2392aec07b64573e03ded31621f'
+/** The view's zoom: one cell is 8 gibsons, so the city's 176 gibsons are 22 cells across. */
+export const CITY_SCALE_EXP = 3
+/** Where the camera stands from the city (cyberspace axes): out along the avenue that runs into the plaza, raised as the rig raises a side (about 29 degrees). */
+export const CITY_FROM = { x: 0, y: 0, z: -1 } as const
+/**
+ * How much room the framing gives the city, in cells each way from the
+ * screen's middle: across (its 176 gibsons seen corner to corner from 29
+ * degrees up) and up (the towers, under the tutorial's card). Tuned on
+ * screenshots at 390 by 844 and 1440 by 900.
+ */
+const CITY_HALF_ACROSS = 18
+const CITY_HALF_UP = 20
+
+/**
+ * How far out the camera stands, in cells, so the whole city is in view: on
+ * a wide screen its height decides, on a phone held upright (a wide angle
+ * across, CITY_HALF_ACROSS) its width does.
+ */
+export function cityFrameDistance(fovDeg: number, aspect: number): number {
+  const up = Math.tan((fovDeg * Math.PI) / 360)
+  const across = up * (aspect > 0 ? aspect : 1)
+  return Math.max(CITY_HALF_ACROSS / across, CITY_HALF_UP / up)
+}
+
+/**
+ * How far above the port the view looks, in gibsons: about the middle of the
+ * towers (they stand up to 96 above the street), so the skyline sits in the
+ * middle of the screen rather than above it. Inside the city's height-11
+ * region, so the scan there opens the city's bag as one at the port does.
+ */
+export const CITY_LOOK_UP = 32n
+
+/** The port of block 500,000, where a ride there lands (the arrival dais). */
+export function cityPort(): { position: Position; plane: Plane } {
+  const { x, y, z, plane } = coordToXyz(hexToCoord(CITY_COORD))
+  return { position: { x, y, z }, plane }
+}
+
+/** Where the city's view looks: CITY_LOOK_UP above the port. */
+export function cityPlace(): { position: Position; plane: Plane } {
+  const { position, plane } = cityPort()
+  return { position: { ...position, y: position.y + CITY_LOOK_UP }, plane }
+}
+
+/** The city's view is up: the hyperspace view this card opened, on block 500,000. */
+export function cityViewUp(): boolean {
+  const hs = useHyperspace.getState()
+  return hs.viewOwned && hs.viewedStop === CITY_HEIGHT
+}
+
+/** The label the city's view carries, which a BUILD started from it keeps. */
+export const CITY_LABEL = `BLOCK ${CITY_HEIGHT} · PORT`
+
+/**
+ * The card's look, and its undo. A free view carries the cursor, and BUILD
+ * and every placement aim where the view looks (lib/buildCursor.ts,
+ * useBuilder enter), so while this card is up nothing is ever built or
+ * placed from the city (reviews of #1218: a newcomer's shard would land in
+ * XOR's city). Not by where the cursor is, which NUDGE moves, but by what
+ * happens: whenever BUILD turns on (B, or a placement lined up from ITEMS)
+ * or a placement is lined up, the build cursor is sent home to the player
+ * (useBuilder toAvatar), wherever it was. BUILD is not refused: a placement
+ * lined up keeps BUILD on and cannot be stood down without cancelling it, so
+ * sending the cursor home is the one way that loses nothing. With BUILD on
+ * or a placement lined up as the card comes up, the view waits until both
+ * are done; the view comes back after one that took it away. Whatever takes
+ * the card away (NEXT, BACK, the ✕, a pause) ends the view it opened, and a
+ * BUILD look still on the city.
+ */
+registerTutorialEffect('view-city', () => {
+  // This card's view is up as it opened it: the effect's own word, not a position or an ownership BUILD clears.
+  let shown = false
+  // Held off for BUILD or a placement: shown again once neither is on. A view the player left by hand (RETURN) is not put back.
+  let held = false
+  const busy = (): boolean => useShards.getState().pending !== null || useBuilder.getState().active
+  const onCity = (): boolean => useCyberspace.getState().focus?.label === CITY_LABEL
+  const show = (): void => {
+    if (busy()) { held = true; return }
+    held = false
+    const { position, plane } = cityPlace()
+    viewHyperspace(position, plane, CITY_LABEL, CITY_SCALE_EXP, CITY_HEIGHT)
+    // The camera's angle now: a portrait field of view chosen in Settings changes it (store/portraitFov.ts).
+    setTutorialZoom(cityFrameDistance(sceneFov(), screenAspect()), { ...CITY_FROM })
+    shown = true
+  }
+  /** The city's look ended, BUILD's with it: BUILD stays on (a placement may be lined up), its cursor at the player. */
+  const endLook = (): void => {
+    if (useBuilder.getState().active) useBuilder.getState().toAvatar()
+    else if (cityViewUp()) exitHyperspaceView()
+    else if (onCity()) useCyberspace.getState().clearFocus()
+    if (shown) setTutorialZoom(null)
+  }
+  /** BUILD turned on, or a placement was lined up, while the card is up: home, wherever the cursor was. */
+  const sendHome = (): void => {
+    if (shown) held = true
+    endLook()
+    shown = false
+  }
+  let live = true
+  // After the change that ended BUILD or the placement has run its course (BUILD's exit brings its own look home
+  // after it turns off), never inside it; and only while the card is still up.
+  const again = (): void => { queueMicrotask(() => { if (live && held && !busy() && !cityViewUp()) show() }) }
+  const offShards = useShards.subscribe((st, prev) => {
+    if (st.pending === prev.pending) return
+    if (st.pending !== null) sendHome()
+    else again()
+  })
+  const offBuilder = useBuilder.subscribe((st, prev) => {
+    if (st.active === prev.active) return
+    if (st.active) sendHome()
+    else again()
+  })
+  show()
+  return () => {
+    live = false
+    offShards()
+    offBuilder()
+    if (shown || cityViewUp() || onCity()) endLook()
+    shown = false
+  }
 })
 
 /** About how much of the screen's height the coach's card covers at its top (a fifth on a desktop, a quarter on a phone). */

@@ -43,6 +43,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
+import { STOP_TAP } from './TapTarget'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { BufferGeometry, Color, Float32BufferAttribute, Points, Vector3, type Intersection, type Mesh, type PerspectiveCamera, type Raycaster } from 'three'
 import { GRID_RADIUS, OCCUPANCY_SCALE_MAX, cellCentre, cellDelta, originShift, pointCentre, type Position, type ViewAxes } from '../lib/space'
@@ -820,7 +821,12 @@ export function StopField({ axes }: Props): JSX.Element | null {
       // is something solid in front of the rest (the Earth occluder): dots
       // beyond it are on the far side of the planet and not clickable, even
       // when one of them lines up with the ray better than any near dot.
-      if (hit.object !== e.eventObject) break
+      // A shard's tap target met first is not solid: it would have taken the tap, stopping it before it got here,
+      // and has left it to the block it stands in (TapTarget stopTakesTap; the Cyber City's plaza round block 500,000).
+      if (hit.object !== e.eventObject) {
+        if (hit.object.userData?.tapJudge) continue
+        break
+      }
       if (hit.index === undefined) continue
       const d = hit.distanceToRay ?? 0
       if (d < bestDist) {
@@ -852,7 +858,7 @@ export function StopField({ axes }: Props): JSX.Element | null {
   return (
     <>
     <group position={rebase}>
-      <points geometry={built.geometry} onClick={pick} raycast={dotRaycast} frustumCulled={false}>
+      <points geometry={built.geometry} onClick={pick} raycast={dotRaycast} frustumCulled={false} userData={{ tapPriority: STOP_TAP }}>
         {/*
           Ports: pixel-sized like the terrain dust (sizeAttenuation off), so
           the cloud reads at every zoom instead of vanishing with distance.
@@ -921,7 +927,8 @@ export function StopField({ axes }: Props): JSX.Element | null {
     {portNear && portNearAt && (
       <>
         {portNearDot && (
-          <points geometry={portNearDot} onClick={pickNearest} raycast={dotRaycast} frustumCulled={false}>
+          // STOP_TAP: a shard the port stands in leaves it the tap (TapTarget stopTakesTap).
+          <points geometry={portNearDot} onClick={pickNearest} raycast={dotRaycast} frustumCulled={false} userData={{ tapPriority: STOP_TAP }}>
             <pointsMaterial color={PORT_COLOR} size={3 * dpr} sizeAttenuation={false} transparent opacity={0.95} depthWrite={false} toneMapped={false} fog={false} />
           </points>
         )}

@@ -315,6 +315,49 @@ export function solidYields(intersections: ReadonlyArray<TapHit>, self: unknown,
   return false
 }
 
+/** The userData `tapPriority` of a hyperjump block's tap target (scene/StopCubes.tsx, StopField's nearest port). */
+export const STOP_TAP = 'stop'
+
+/**
+ * Whether a hyperjump block under the same tap takes it from a shard (owner, 2026-12-10: tapping the block in the Cyber
+ * City at block 500,000 opened the plaza tile or the haze it stands in). Only a block the ray really hit (its own
+ * target among R3F's intersections, not hidden by blocks nearer), and only when the shard draws nothing solid in front
+ * of it: `drawnBefore(d)` says whether the ray meets a solid face of the shard nearer than `d`. A shard whose box (or
+ * fog's pick volume) merely holds the block is air, lights or haze there, and leaves the tap to it; a wall or tile the
+ * ray meets before the block still takes it. Pure.
+ */
+export function stopTakesTap(intersections: ReadonlyArray<TapHit>, drawnBefore: (distance: number) => boolean): boolean {
+  for (const i of intersections) {
+    if (i.object.userData?.tapPriority !== STOP_TAP) continue
+    if (blockedNearer(intersections as ReadonlyArray<{ object: { userData?: Record<string, unknown> }; distance: number }>, i.distance)) continue
+    if (!drawnBefore(i.distance)) return true
+  }
+  return false
+}
+
+/**
+ * Whether `drawn` (a shard as drawn) stands clearly in front of a block `distance` along `ray`: the ray meets a solid
+ * face of it nearer. Its box holding the block is not enough (the plaza's tile and haze round block 500,000), and
+ * points, lines and fog are not in front (a city's window lights, the haze the block glows in): they are hit within a
+ * finger's slop of the ray, and would take every tap on the block they surround. `raycaster` is the caller's to
+ * reuse; it is left as it was found but for its ray.
+ */
+export function solidInFront(drawn: Object3D, ray: Ray, distance: number, raycaster: Raycaster): boolean {
+  const { Points, Line } = raycaster.params
+  const far = raycaster.far
+  raycaster.set(ray.origin, ray.direction)
+  raycaster.params.Points = { threshold: 0 }
+  raycaster.params.Line = { threshold: 0 }
+  raycaster.far = distance
+  try {
+    return raycaster.intersectObject(drawn, true).some((h) => h.distance < distance && (h.object as Mesh).isMesh === true && !isSoftHit(h.object))
+  } finally {
+    raycaster.params.Points = Points
+    raycaster.params.Line = Line
+    raycaster.far = far
+  }
+}
+
 const claimHits: Intersection[] = []
 
 /**
@@ -572,6 +615,8 @@ export function TapTarget({ onTap, measure, px, side, minVisible, at, yields = f
     // Measured from the eye (the ray from `inner`, a chest stood in, starts nearer).
     return isSoftHit(first.object) ? { distance: hitDepth(first, ray.origin), soft: true } : { distance: first.point.distanceTo(ray.origin), soft: false }
   }
+  /** Whether what this target draws stands in front of a block `distance` along the ray (stopTakesTap, solidInFront). */
+  const drawnBefore = (ray: Ray, distance: number): boolean => !!measure?.current && solidInFront(measure.current, ray, distance, precise.current)
   // What another target under the same tap reads (softYields). One that yields never takes a tap from another, so it claims nothing there.
   useLayoutEffect(() => {
     if (hit.current) hit.current.userData.tapJudge = yields ? noClaim : judge
@@ -587,6 +632,8 @@ export function TapTarget({ onTap, measure, px, side, minVisible, at, yields = f
     // travel on to it (not stopping propagation is how R3F does that).
     // One the blocks hide is not under it at all (TapOccluder.tsx).
     if (measure && e.intersections.some((i) => i.object.userData?.tapPriority === 'mark' && !blockedNearer(e.intersections, i.distance))) return
+    // A hyperjump block the ray hit, with nothing this shard draws in front of it, takes the tap (stopTakesTap).
+    if (measure && stopTakesTap(e.intersections, (d) => drawnBefore(e.ray, d))) return
     const claim = judge(e.ray, e.distance)
     if (!claim) return
     // A message's box met before what this target draws takes the tap: leave it to travel on to the box.

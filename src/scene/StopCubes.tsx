@@ -11,6 +11,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
+import { STOP_TAP } from './TapTarget'
 import { useFrame } from '@react-three/fiber'
 import { Group, Mesh, Vector3, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
 import { xyzToCoord } from 'cyberspace-core'
@@ -188,7 +189,8 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
             <mesh
               key={stop.height}
               position={centre}
-              userData={{ height: stop.height }}
+              // STOP_TAP: a shard the block stands in leaves it the tap (TapTarget stopTakesTap).
+              userData={{ height: stop.height, tapPriority: STOP_TAP }}
               // A cube is an exact target in a way the point cloud is not:
               // the raycast hits its faces, so a click selects THIS stop and
               // never a neighbour within some threshold of the ray.
@@ -233,6 +235,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
             <mesh
               key={stop.height}
               position={centre}
+              userData={{ height: stop.height, tapPriority: STOP_TAP }}
               onClick={(e) => {
                 if (e.delta > 8) return
                 e.stopPropagation()

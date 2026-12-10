@@ -1,0 +1,69 @@
+/**
+ * stopTakesTap.test.ts - a hyperjump block takes the tap from a shard it stands in (owner, 2026-12-10).
+ *
+ * In the Cyber City at block 500,000 the block stands inside the plaza tile's and the haze's tap boxes, and a tap on it
+ * opened the tile. The block takes the tap when the ray hit its own target and the shard draws nothing in front of it;
+ * a wall the ray meets first, outside the block, still takes it; lights and haze round the block do not. Only hyperjump
+ * blocks (STOP_TAP), and blocks nearer than the block hide it as they hide everything (TapOccluder.tsx).
+ */
+import { describe, expect, it } from 'vitest'
+import { BoxGeometry, BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, PlaneGeometry, Points, PointsMaterial, Ray, Raycaster, Vector3, type Object3D } from 'three'
+import { STOP_TAP, solidInFront, stopTakesTap, type TapHit } from '../TapTarget'
+import { BLOCKS_TAPS } from '../TapOccluder'
+
+const obj = (userData: Record<string, unknown> = {}): Object3D => ({ userData } as unknown as Object3D)
+const stop = (distance: number): TapHit => ({ object: obj({ tapPriority: STOP_TAP, height: 500000 }), distance })
+const shardBox = (distance: number): TapHit => ({ object: obj({ tapJudge: () => null }), distance })
+
+describe('stopTakesTap', () => {
+  it('a block the ray hit, with nothing the shard draws in front of it, takes the tap', () => {
+    expect(stopTakesTap([shardBox(2), stop(10)], () => false)).toBe(true)
+  })
+
+  it('what the shard draws in front of the block keeps the tap', () => {
+    expect(stopTakesTap([shardBox(2), stop(10)], (d) => d > 5)).toBe(false)
+  })
+
+  it('no block under the tap: nothing changes', () => {
+    expect(stopTakesTap([shardBox(2), { object: obj({ height: 7 }), distance: 4 }], () => false)).toBe(false)
+    expect(stopTakesTap([shardBox(2)], () => false)).toBe(false)
+  })
+
+  it('a block hidden behind blocks nearer is not under the tap', () => {
+    expect(stopTakesTap([{ object: obj({ [BLOCKS_TAPS]: true }), distance: 6 }, stop(10)], () => false)).toBe(false)
+  })
+
+  describe('solidInFront: what a shard draws, against a block 20 along the ray', () => {
+    const eye = new Vector3(0, 2, 20)
+    const block = new Vector3(0, 0, 0)
+    const ray = new Ray(eye, block.clone().sub(eye).normalize())
+    const d = eye.distanceTo(block) - 0.5
+    const r = new Raycaster()
+    const shard = (...parts: Object3D[]): Group => { const g = new Group(); g.add(...parts); g.updateMatrixWorld(true); return g }
+    const tile = (): Mesh => { const m = new Mesh(new PlaneGeometry(40, 40), new MeshBasicMaterial()); m.rotation.x = -Math.PI / 2; m.position.set(0, -1, -10); return m }
+    const wall = (): Mesh => { const m = new Mesh(new BoxGeometry(10, 10, 0.5), new MeshBasicMaterial()); m.position.z = 8; return m }
+
+    it('a tile the block sits on, met only past it, is not in front', () => {
+      expect(solidInFront(shard(tile()), ray, d, r)).toBe(false)
+      expect(stopTakesTap([shardBox(1), stop(d)], (x) => solidInFront(shard(tile()), ray, x, r))).toBe(true)
+    })
+
+    it('a wall between the eye and the block is', () => {
+      expect(solidInFront(shard(tile(), wall()), ray, d, r)).toBe(true)
+      expect(stopTakesTap([shardBox(1), stop(d)], (x) => solidInFront(shard(tile(), wall()), ray, x, r))).toBe(false)
+    })
+
+    it('lights in front of the block (points) are not', () => {
+      const g = new BufferGeometry().setAttribute('position', new Float32BufferAttribute([0, 1.2, 8, 0.05, 1.2, 8, -0.05, 1.2, 8], 3))
+      expect(solidInFront(shard(new Points(g, new PointsMaterial())), ray, d, r)).toBe(false)
+    })
+
+    it('leaves the raycaster as it found it but for its ray', () => {
+      r.params.Points = { threshold: 3 }
+      r.far = 99
+      solidInFront(shard(wall()), ray, d, r)
+      expect(r.params.Points).toEqual({ threshold: 3 })
+      expect(r.far).toBe(99)
+    })
+  })
+})

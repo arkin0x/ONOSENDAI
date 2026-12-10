@@ -9,7 +9,10 @@
  *   - the block is selected (hyperspace's viewed block) and the HYPERSPACE chip shows at the stack's foot, enabled,
  *     under every other chip, and no other chip in the stack moved;
  *   - its tap opens the scrubber on that block; closing it brings the chip back;
- *   - a tap on open scene deselects the block and the chip goes, every other chip where it was.
+ *   - a tap on open scene deselects the block and the chip goes, every other chip where it was;
+ *   - all of it at 2^20 and in the owner's scene in the city at ZOOM, where the block stands inside the plaza's and the
+ *     haze's tap boxes and must still take the tap (TapTarget stopTakesTap), and a tap on the city beside the block
+ *     still opens the piece it lands on.
  * MODE=before only records and photographs (a build without the chip).
  *
  * Never publishes: LOCAL mode, and every EVENT the page sends over any socket is answered here with OK false and never
@@ -100,6 +103,22 @@ async function tap(page, size, x, y) {
   await settle(page, 1200)
 }
 
+/** The city's /C/ link opened in LOCAL mode, synced, its first-run cards and the block's card closed. */
+async function open(page) {
+  await page.goto(`${BASE.replace(/\/$/, '')}/C/${CITY_COORD}?mode=view`, { waitUntil: 'domcontentloaded', timeout: 120_000 })
+  await page.waitForFunction(() => !!window.__store && !!window.__hyper && !!window.__scene, null, { timeout: 120_000 })
+  if ((await page.evaluate(() => window.__store.getState().live)) !== false) { console.log('ABORT: not LOCAL'); process.exit(2) }
+  await page.waitForFunction(() => window.__hyper?.store?.getState().sync.status === 'ready' && !!window.__scene, null, { timeout: 240_000, polling: 1000 })
+  await settle(page, 15_000)
+  for (let i = 0; i < 3; i++) {
+    const got = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((el) => /GOT IT|LATER|CLOSE/.test(el.textContent ?? '') && el.closest('.modal, .toast, .tutorial-toast')); if (b) b.click(); return !!b })
+    if (!got) break
+    await settle(page, 500)
+  }
+  // The link's card about the block closed (the owner's scene has none).
+  await page.evaluate(() => { const b = document.querySelector('.hyperbar--toast'); if (b) b.click() })
+}
+
 async function run(size) {
   console.log(`--- ${size.name}`)
   const ctx = await browser.newContext({ viewport: size.viewport, deviceScaleFactor: size.touch ? 2 : 1, isMobile: size.touch && size.viewport.width < 600, hasTouch: size.touch, serviceWorkers: 'block' })
@@ -115,24 +134,35 @@ async function run(size) {
   page.on('pageerror', (e) => console.log(`PAGEERROR ${String(e).slice(0, 160)}`))
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* private mode */ } }, [pk, ns])
-  await page.goto(`${BASE.replace(/\/$/, '')}/C/${CITY_COORD}?mode=view`, { waitUntil: 'domcontentloaded', timeout: 120_000 })
-  await page.waitForFunction(() => !!window.__store && !!window.__hyper && !!window.__scene, null, { timeout: 120_000 })
-  if ((await page.evaluate(() => window.__store.getState().live)) !== false) { console.log('ABORT: not LOCAL'); process.exit(2) }
-  await page.waitForFunction(() => window.__hyper?.store?.getState().sync.status === 'ready' && !!window.__scene, null, { timeout: 240_000, polling: 1000 })
-  await settle(page, 15_000)
-  for (let i = 0; i < 3; i++) {
-    const got = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((el) => /GOT IT|LATER|CLOSE/.test(el.textContent ?? '') && el.closest('.modal, .toast, .tutorial-toast')); if (b) b.click(); return !!b })
-    if (!got) break
-    await settle(page, 500)
-  }
-  // The link's card about the block closed (the owner's scene has none).
-  await page.evaluate(() => { const b = document.querySelector('.hyperbar--toast'); if (b) b.click() })
-  // First a real tap on the block's cube, at 2^20, where the city's pieces are too small on screen to take the tap
-  // (in the city itself the block stands inside the pieces' tap boxes from most angles); then the owner's scene, in
-  // the city at ZOOM, selected through the scene tap's own handler (selectStopInScene) for the photographs.
+  await open(page)
+  // A real tap on the block at 2^20, where the city is a speck, and in the owner's scene in the city at ZOOM, where the
+  // block stands inside the plaza's and the haze's tap boxes (TapTarget stopTakesTap); then a tap on the city beside
+  // the block still opens the piece there.
   await phase(page, size, 20, 'tap')
-  await phase(page, size, ZOOM, 'scene')
+  // RECALL took the mouse's view home, where the city is not drawn: back to the link for the city's taps.
+  if (!size.touch) await open(page)
+  const pose = await clearPose(page, size, ZOOM)
+  await phase(page, size, ZOOM, 'tap', pose ?? undefined)
+  await pieceBeside(page, size, ZOOM)
   await ctx.close()
+}
+
+/** A free view (no block selected, no shard offered) at `zoom`, its cursor `pose` = [cells beyond block 500,000 from the
+ * camera, cells to its left]. */
+async function freeView(page, zoom, pose = [4, 2]) {
+  await page.evaluate(() => { const o = window.__shardOffer; if (o) o.setState({ offer: null }) })
+  await page.evaluate(async ([zoom, beyond, side]) => {
+    const hp = await import('/src/hud/HyperspacePanel.tsx')
+    const s = window.__store.getState()
+    const block = hp.stopPosition(window.__hyper.getStopByHeight(500000))
+    const { out, right } = s.axes()
+    const cell = 1n << BigInt(zoom)
+    const at = { ...block }
+    at[out.axis] -= BigInt(out.dir) * BigInt(beyond) * cell
+    at[right.axis] -= BigInt(right.dir) * BigInt(side) * cell
+    s.focusOn(at, s.anchorPlane, '', zoom, true, false, { view: true })
+  }, [zoom, ...pose])
+  await settle(page, 5000)
 }
 
 /**
@@ -140,20 +170,9 @@ async function run(size) {
  * side, at `zoom`; then the block selected (`how`: a real tap on its cube, or the scene tap's handler), checked and
  * photographed; then the chip's tap, closing the scrubber, and a tap on open scene.
  */
-async function phase(page, size, zoom, how) {
+async function phase(page, size, zoom, how, pose) {
   const name = `${size.name}-2^${zoom}`
-  await page.evaluate(async (zoom) => {
-    const hp = await import('/src/hud/HyperspacePanel.tsx')
-    const s = window.__store.getState()
-    const block = hp.stopPosition(window.__hyper.getStopByHeight(500000))
-    const { out, right } = s.axes()
-    const cell = 1n << BigInt(zoom)
-    const at = { ...block }
-    at[out.axis] -= BigInt(out.dir) * 4n * cell
-    at[right.axis] -= BigInt(right.dir) * 2n * cell
-    s.focusOn(at, s.anchorPlane, '', zoom, true, false, { view: true })
-  }, zoom)
-  await settle(page, 5000)
+  await freeView(page, zoom, pose)
   const found = await cubes(page)
   console.log(`${name}: cubes on screen ${JSON.stringify(found.slice(0, 3))}`)
   if (how === 'tap' && found.length === 0) { check(false, `${name}: a block cube on screen`); await page.screenshot({ path: `${OUT}/${TAG}-${name}-nocube.png` }); return }
@@ -205,6 +224,51 @@ async function phase(page, size, zoom, how) {
   await page.screenshot({ path: `${OUT}/${TAG}-${name}-4-deselected.png` })
   check(!(await blockChip(page)), `${name}: ${size.touch ? 'a tap elsewhere' : 'RECALL'} deselects the block and the chip goes (focus ${off.focus}, viewed ${off.viewedStop})`)
   check(sameStack(stackBefore, await stack(page)), `${name}: every chip back where it was (${moved(stackBefore, await stack(page)).join(' | ')})`)
+}
+
+/** Where the camera stands, relative to block 500,000, for the city's taps: [cells beyond the block, cells to its left]. */
+const POSES = [[4, 2], [4, -2], [1, 2], [1, -2], [0, 2], [0, -2], [-2, 2], [-2, -2]]
+
+/**
+ * The first pose in the city with no piece clearly in front of the block (a wall or a tower between the camera and
+ * it), the owner's kind of view: tapped there, the block is selected. Every pose's outcome is printed, so a run on a
+ * build without stopTakesTap shows what the same taps did there (a piece opened).
+ */
+async function clearPose(page, size, zoom) {
+  let first = null
+  for (const pose of POSES) {
+    await freeView(page, zoom, pose)
+    const [block] = await cubes(page)
+    if (!block) { console.log(`${size.name}-2^${zoom} pose ${pose}: no block on screen`); continue }
+    await tap(page, size, block.x, block.y)
+    const h = await hyper(page)
+    const offer = await page.evaluate(() => document.querySelector('.statchip--offer')?.textContent ?? null)
+    console.log(`${size.name}-2^${zoom} pose ${pose}: block at ${block.x},${block.y}: ${h.viewedStop === 500000 ? 'block selected' : offer ? `piece opened (${offer})` : 'nothing'}`)
+    if (h.viewedStop === 500000 && first === null) first = pose
+    if (first !== null && MODE !== 'before') break
+  }
+  if (MODE !== 'before') check(first !== null, `${size.name}-2^${zoom}: a real tap on the block in the city selects it (pose ${first})`)
+  return first
+}
+
+/** A tap on the city beside the block, not on it, still opens the piece it lands on (the OPEN chip), and selects no block. */
+async function pieceBeside(page, size, zoom) {
+  const name = `${size.name}-2^${zoom}`
+  await freeView(page, zoom)
+  const [block] = await cubes(page)
+  if (!block) { check(false, `${name}: the block on screen for the piece check`); return }
+  for (const [dx, dy] of [[-70, -40], [70, -40], [-110, -90], [110, -90], [0, -120]]) {
+    await freeView(page, zoom)
+    await tap(page, size, block.x + dx, block.y + dy)
+    const offer = await page.evaluate(() => document.querySelector('.statchip--offer')?.textContent ?? null)
+    const h = await hyper(page)
+    if (offer) {
+      await page.screenshot({ path: `${OUT}/${TAG}-${name}-5-piece-beside.png` })
+      check(h.viewedStop === null, `${name}: a tap on the city beside the block opens the piece there (${offer} at ${dx},${dy}) and selects no block (${h.viewedStop})`)
+      return
+    }
+  }
+  check(false, `${name}: a tap on the city beside the block opened a piece`)
 }
 
 for (const size of SIZES) {

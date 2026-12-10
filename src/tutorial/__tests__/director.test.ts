@@ -534,7 +534,7 @@ describe('the director', () => {
   })
 
 
-  it('the box card skipped, paused or finished puts the camera back where it was before its zoom; after the first hop, or on to the next card, nothing is put back (review of #1226)', async () => {
+  it('the box card skipped, paused or finished puts the camera back where it was before its zoom; after the first hop, a pause for the tour or TV, or on to the next card, nothing is put back (reviews of #1226)', async () => {
     const lineUp = async (): Promise<void> => {
       useTutorial.getState().start({ at: 'box' })
       await staged()
@@ -567,6 +567,18 @@ describe('the director', () => {
     useTutorial.getState().end('skipped')
     expect(useTutorialCam.getState().restore).toBe(null)
     setTutorialFrame(null)
+    // Paused by the /demo tour or Cyberspace TV starting: their camera has the screen, and nothing eases over it.
+    const { useDemo } = await import('../../store/useDemo')
+    const { useTv } = await import('../../store/useTv')
+    for (const [take, give] of [[() => useDemo.setState({ active: true }), () => useDemo.setState({ active: false })], [() => useTv.setState({ on: true }), () => useTv.setState({ on: false })]] as const) {
+      await lineUp()
+      take()
+      try {
+        useTutorial.getState().pause()
+        expect(useTutorial.getState().active).toBe(false)
+        expect(useTutorialCam.getState().restore).toBe(null)
+      } finally { give() }
+    }
     // On to the next card (not a stop): nothing is put back, then or after.
     await lineUp()
     useTutorial.getState().goTo('open')

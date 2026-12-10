@@ -32,7 +32,8 @@ import { create } from 'zustand'
 import { coordToXyz, hexToCoord, type Plane } from 'cyberspace-core'
 import { onTutorialLifecycle, registerTutorialEffect, registerTutorialWatcher, useTutorial } from '../store/useTutorial'
 import { MAX_COMPUTE_HEIGHT, samePosition, useCyberspace } from '../store/useCyberspace'
-import { spawnPlace } from '../store/useDemo'
+import { spawnPlace, useDemo } from '../store/useDemo'
+import { useTv } from '../store/useTv'
 import { useShards } from '../store/useShards'
 import { useBuilder } from '../store/useBuilder'
 import { useOpenedChests, openedKey } from '../store/useOpenedChests'
@@ -268,8 +269,10 @@ onTutorialLifecycle({
     setTutorialSpin(false)
     setTutorialZoom(null)
     // Skipped, paused or finished on the box card: the camera goes back out to where it was before that card's zoom
-    // (review of #1226), so play after the tutorial does not start close in.
-    setTutorialRestore(boxRestore)
+    // (review of #1226), so play after the tutorial does not start close in. Not when the /demo tour or Cyberspace TV
+    // paused it: their own camera has the screen, and an ease back would run over it.
+    const camTaken = useDemo.getState().active || useTv.getState().on
+    setTutorialRestore(camTaken ? null : boxRestore)
     boxRestore = null
     setTutorialFrame(null)
     setTutorialShot(null)

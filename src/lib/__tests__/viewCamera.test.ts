@@ -11,7 +11,12 @@
 
 import { describe, expect, it } from 'vitest'
 import { EASE_BACK_MS, FLY_RAMP_S, LAND_IDLE_MS, LAND_LERP_MS, LONE_PINCH_PX, nearShift, PAN_SLOP_PX, PanGesture, STAGGER_UNDO_MS, ViewOffset, ease, type OffsetEvent } from '../viewCamera'
-import { FLY_CELLS_PER_SECOND, FLY_MAX_DT } from '../viewFly'
+import { FLY_CELLS_PER_SECOND, FLY_MAX_DT, viewFollow } from '../viewFly'
+
+// Written against the cursor following the view (a fly lands it once it rests); owner item 58 turned that off by default
+// (lib/viewFly.ts viewFollow). These keep the old way covered, as the one switch back; scene/__tests__/viewCursorStays.test.ts
+// covers the new one.
+viewFollow.cursor = true
 
 const off = (v: ViewOffset): [number, number, number] => { const o = v.offset({ x: 0, y: 0, z: 0 }); return [o.x, o.y, o.z] }
 

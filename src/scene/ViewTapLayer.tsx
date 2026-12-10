@@ -9,14 +9,20 @@
  * - On a shard (nearer than any block under the finger): the cell the finger's
  *   ray meets its surface in, as its own tap puts the cursor there (never its
  *   origin: owner, 2026-12-05). A ghost cursor only.
- * - On a block of your field (within MAX_TAP_CELLS of the cursor): the cell on
+ * - On a block of your field (within MAX_TAP_CELLS of where the view centres): the cell on
  *   the face the finger points at, the cell a placed block would fill (the
  *   cursor's ray rules, lib/terrain/raycast.ts). A ghost cursor only. Only a
  *   block drawn counts: one dropped at the edge of the blocks held round you
  *   (TerrainLayer.tsx drawnOnly) neither catches the finger nor stands in its way.
- * - Anywhere else: the snapped work plane through the cursor (flat when the
- *   camera looks steeply down or up, else upright and facing the camera), a
- *   faint grid patch on it round a ghost cursor in the cell the tap lands in.
+ * - Anywhere else: the snapped work plane through where the view centres (flat
+ *   when the camera looks steeply down or up, else upright and facing the
+ *   camera), a faint grid patch on it round a ghost cursor in the cell the tap
+ *   lands in.
+ *
+ * Where the view centres is the cursor until the view is flown or panned off
+ * it (lib/viewCamera.ts useViewCentre). The cursor no longer follows a fly
+ * (owner item 58, 2026-12-10), so a tap after one is measured from where you
+ * are looking, not from a cursor left far behind.
  *
  * A tap (a quick lift that never moved) leaves its cell waiting
  * (viewTap.pending): a shard under the finger has the click first (its own
@@ -42,6 +48,7 @@ import { moveStepOf } from '../lib/buildCursor'
 import { aimTest, raycast } from '../lib/terrain/raycast'
 import { terrainSession } from '../store/useTerrain'
 import { tvIsOn } from '../store/tvOn'
+import { useViewCentre } from '../lib/viewCamera'
 import { aimPoint, cellsFrom, cursorMovedBy, GRID_PATCH_CELLS, MAX_TAP_CELLS, viewTap, workPlaneAxis, workPlanePoint, type RenderAxis, type Vec3 } from '../lib/viewTap'
 import { placeViewCursor, viewTouchNow } from '../hooks/useViewTouch'
 import { cellReaders, drawnOnly, drawnScale, fieldMatrix, fieldVisible } from './TerrainLayer'
@@ -80,6 +87,9 @@ export function aimViewTap(camera: Camera, canvas: HTMLElement, clientX: number,
   const scale = s.scaleExp
   const origin = alignedOrigin(s.anchor, scale)
   const centre = aimCentres(s.cursor, origin, scale, axes).cell
+  // Where the view centres, in whole cells off the cursor (useViewCentre): what a tap's reach and work plane go by.
+  const vc = useViewCentre.getState()
+  const near: Vec3 = [centre[0] + vc.right, centre[1] + vc.up, centre[2] + vc.out]
   const o: Vec3 = [ray.ray.origin.x, ray.ray.origin.y, ray.ray.origin.z]
   const d: Vec3 = [ray.ray.direction.x, ray.ray.direction.y, ray.ray.direction.z]
 
@@ -98,8 +108,8 @@ export function aimViewTap(camera: Camera, canvas: HTMLElement, clientX: number,
     inverse.copy(field).invert()
     from.set(o[0], o[1], o[2]).applyMatrix4(inverse)
     toward.set(o[0] + d[0], o[1] + d[1], o[2] + d[2]).applyMatrix4(inverse).sub(from)
-    const camToCursor = Math.hypot(centre[0] - o[0], centre[1] - o[1], centre[2] - o[2])
-    const reach = Math.min(1024, (camToCursor + MAX_TAP_CELLS) * 2 ** drawnScale())
+    const camToCentre = Math.hypot(near[0] - o[0], near[1] - o[1], near[2] - o[2])
+    const reach = Math.min(1024, (camToCentre + MAX_TAP_CELLS) * 2 ** drawnScale())
     const hit = raycast([from.x - 0.5, from.y - 0.5, from.z - 0.5], [toward.x, toward.y, toward.z], reach, drawnOnly(t, aimTest(cellReaders(t).blockAt, true)))
     if (hit) {
       const w = t.world.origin
@@ -114,15 +124,15 @@ export function aimViewTap(camera: Camera, canvas: HTMLElement, clientX: number,
       const blockDistance = Math.hypot(solid[0] - o[0], solid[1] - o[1], solid[2] - o[2]) - 0.5
       if (shardAt && claim!.distance <= blockDistance) return onShard()
       behindBlock = true
-      if (Math.hypot(render[0] - centre[0], render[1] - centre[1], render[2] - centre[2]) <= MAX_TAP_CELLS) return { position, render, plane: null }
+      if (Math.hypot(render[0] - near[0], render[1] - near[1], render[2] - near[2]) <= MAX_TAP_CELLS) return { position, render, plane: null }
     }
   }
   if (shardAt && !behindBlock) return onShard()
 
-  // Open space: the work plane through the cursor.
+  // Open space: the work plane through where the view centres (the cursor, unless flown or panned off it).
   camera.getWorldDirection(forward)
   const plane = workPlaneAxis([forward.x, forward.y, forward.z])
-  const point = workPlanePoint(o, d, centre, plane, MAX_TAP_CELLS)
+  const point = workPlanePoint(o, d, near, plane, MAX_TAP_CELLS)
   if (!point) return null
   const cells = cellsFrom(point, centre)
   return {

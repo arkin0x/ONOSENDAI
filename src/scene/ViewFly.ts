@@ -27,6 +27,14 @@
  *   camera follows the cursor with it); and it returns the target with the
  *   offset added.
  *
+ * The landing is off now (owner item 58, 2026-12-10; lib/viewFly.ts
+ * viewFollow): the cursor stays where it was left however the view flies,
+ * pans or zooms, and the view stays flown, like a pan. Enter or HOP HERE
+ * brings the cursor to where the landing would have put it (bringNow), and
+ * keeps it there every frame while held (before), the camera never moving
+ * for it. A zoom carries the view's centre to the new zoom (carryZoom)
+ * rather than landing the cursor there.
+ *
  * A long fly re-anchors the free view every field width, as moving the
  * cursor did (useCyberspace rideView), without moving the cursor
  * (reanchorView), so the field keeps being drawn ahead of the camera. The
@@ -58,8 +66,8 @@ import { Vector3, type Quaternion } from 'three'
 import { alignedOrigin, samePosition, useCyberspace } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
 import { useTv } from '../store/useTv'
-import { aimCentres, GRID_RADIUS, type AxisName, type Position, type ViewAxes } from '../lib/space'
-import { canFly, flyAsked, flyDir, FlyGesture, flySight, landingOf, PINCH_SLOP_PX, setFlyLander, setFlyLanding, setFlyStopper, takeSteer, useViewFly } from '../lib/viewFly'
+import { aimCentres, GRID_RADIUS, placeCentre, type AxisName, type Position, type ViewAxes } from '../lib/space'
+import { bringingCursor, canFly, flyAsked, flyDir, FlyGesture, flySight, landingOf, PINCH_SLOP_PX, setCursorBringer, setFlyLander, setFlyLanding, setFlyStopper, takeSteer, useViewFly, viewFollow } from '../lib/viewFly'
 import { cursorGlide, ease, FlightPivot, nearShift, OFFSET_EPS, PanGesture, PIVOT_EASE_MS, sceneTouch, setViewCentre, setViewPanned, ViewOffset, type Vec3Out } from '../lib/viewCamera'
 import { ORBIT_MIN_DISTANCE } from './camera'
 
@@ -102,6 +110,18 @@ function flownLanding(scaleExp: number = useCyberspace.getState().scaleExp): Pos
 const driven = (): boolean => {
   const s = useCyberspace.getState()
   return s.focus?.drive === true && s.exploreIndex === null
+}
+
+/**
+ * The most cells off the cursor a zoom carries the view by (carryZoom): far past any fly, and far inside what a double
+ * holds to a fraction of a cell, so the camera never shakes. Past it a zoom lands the cursor, as it used to.
+ */
+export const ZOOM_CARRY_MAX_CELLS = 2 ** 30
+
+/** Whether what is flown, in cells of `from`, stays within ZOOM_CARRY_MAX_CELLS at the zoom `to`. */
+function carriable(o: ViewOffset, from: number, to: number): boolean {
+  const k = 2 ** (from - to)
+  return Math.max(Math.abs(o.fx), Math.abs(o.fy), Math.abs(o.fz)) * k <= ZOOM_CARRY_MAX_CELLS
 }
 
 // A pad press before the fly lands steps from where the view has flown
@@ -221,6 +241,9 @@ export class ViewRigOffset {
   /** True while a fly is under way (the rig's glide waits it out). */
   flying = false
 
+  /** Where the view centred when the zoom changed, to frame again at the new zoom (apply), the cursor left alone. */
+  private carry: Position | null = null
+
   /**
    * The top of the frame: fly, pan, and the landing's timing, `dt` seconds.
    * May write the cursor (a landing), so it runs before the rig reads it.
@@ -251,7 +274,11 @@ export class ViewRigOffset {
       if (viewOffset.flown && driven()) {
         // In the coast: it rests just ahead of the camera first (review of #690, 3).
         this.settle(cam)
-        this.land(flownLanding(this.lastScale))
+        const to = flownLanding(this.lastScale)
+        // The cursor stays (owner item 58): the view's centre is framed again at the new zoom instead (apply), unless
+        // it is too far off the cursor for a double to hold at the new zoom, where it lands as it used to.
+        if (viewFollow.cursor || !carriable(viewOffset, this.lastScale, s.scaleExp)) this.land(to)
+        else this.carry = to
       }
       // The pan stays through a zoom (2026-12-03).
       viewOffset.clearKeepPan()
@@ -262,7 +289,8 @@ export class ViewRigOffset {
     // The view stopped being one that flies (BUILD, RETURN, history) with a
     // fly unlanded: still a free view (BUILD), it lands now; else it eases back.
     if (!flies && viewOffset.flown) {
-      if (driven() && !s.walking && !tv) this.land(flownLanding())
+      // With the cursor staying where it was left (owner item 58), nothing lands: the camera eases back to the cursor.
+      if (viewFollow.cursor && driven() && !s.walking && !tv) this.land(flownLanding())
       viewOffset.releaseFly()
     }
 
@@ -358,8 +386,11 @@ export class ViewRigOffset {
       } else viewOffset.releaseFly()
       this.landing = null
     }
+    // Enter or HOP HERE held (lib/viewFly.ts bringCursorDown): the cursor stays with the view, so a fly drags it.
+    if (bringingCursor() && flies) this.bring()
     cursorGlide.share = viewOffset.glide
-    useViewFly.getState().setFlown(viewOffset.flown)
+    // A zoom's frame has the flown view waiting to be framed again (carry): still flown, so nothing reading it blinks.
+    useViewFly.getState().setFlown(viewOffset.flown || this.carry !== null)
     // In flight a drag turns the camera in place; once the coast has stopped
     // the pivot eases back out to the view's centre, now just ahead (pivot).
     this.pivotAt.step(moving, dt * 1000)
@@ -508,6 +539,9 @@ export class ViewRigOffset {
       // cursor (Scene.tsx carryOrbit carries the camera to it).
       if (zoomed) viewOffset.clearKeepPan()
       else viewOffset.clear()
+      // A zoom with the view flown off the cursor (before): the view's centre, framed again at the new zoom.
+      if (zoomed && this.carry) this.carryZoom(this.carry)
+      this.carry = null
       viewOffset.offset(want)
       this.applied.set(want.x, want.y, want.z)
       // A zoom that settled a coasting fly first (before): the follow point
@@ -597,6 +631,14 @@ export class ViewRigOffset {
     // RECALL brings the view home with the cursor: a pan goes too, eased (recentre).
     if (home) { this.askRestore(); this.recentre() }
     if (!viewOffset.flown || !driven()) return
+    // The cursor stays where it was left (owner item 58): BUILD, a placement and VIEW ending land nothing; the camera
+    // eases back to the cursor, which is where they work.
+    if (!viewFollow.cursor) {
+      if (!home) this.settle()
+      viewOffset.releaseFly()
+      this.landing = null
+      return
+    }
     if (!home) this.settle()
     this.land(flownLanding())
     viewOffset.releaseFly()
@@ -648,6 +690,47 @@ export class ViewRigOffset {
     return off
   }
 
+  /**
+   * Enter or HOP HERE pressed (lib/viewFly.ts bringCursorDown): the cursor comes to where the view is, as the old
+   * landing put it, the camera not moving. A coast still running stops just ahead of the camera first, as a pad
+   * press stopped it (settle).
+   */
+  bringNow(): void {
+    this.settle()
+    this.bring()
+  }
+
+  /**
+   * The cursor onto the view's centre now, held as a landing is (keep): the camera stays exactly where it is and the
+   * cursor's move is taken off what it holds (apply). Nothing when the view has not flown off the cursor.
+   */
+  private bring(): void {
+    if (!driven() || useCyberspace.getState().walking) return
+    // What the last bring kept (under a cell) counts too, or a fly dragging the cursor a fraction of a cell a frame
+    // would never leave its cell. Not before apply has taken the last landing's move off it (keeping): until then it
+    // still holds the whole way the cursor just came.
+    if (!this.keeping) viewOffset.foldKept()
+    if (!viewOffset.flown) return
+    this.land(flownLanding())
+    viewOffset.keep(false)
+    this.keeping = true
+    this.landing = null
+  }
+
+  /**
+   * The view flown off the cursor, framed again at the new zoom (owner item 58): what is flown becomes the way from
+   * the cursor to `at` in the new zoom's cells, so the camera stays on the spot it was looking at and the cursor
+   * stays where it was left.
+   */
+  private carryZoom(at: Position): void {
+    const s = useCyberspace.getState()
+    const origin = alignedOrigin(s.anchor, s.scaleExp)
+    const axes = s.axes()
+    const a = placeCentre(s.cursor, origin, s.scaleExp, axes)
+    const b = placeCentre(at, origin, s.scaleExp, axes)
+    viewOffset.setFlown(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+  }
+
   private land(to: Position | null): void {
     const s = useCyberspace.getState()
     // A fly too short to leave the cursor's cell writes nothing.
@@ -662,6 +745,8 @@ export const viewRig = new ViewRigOffset()
 // BUILD entering lands an unlanded fly before it reads the cursor (useBuilder enter, review N6); RECALL too, going home.
 setFlyLander((home) => viewRig.landNow(home))
 setFlyStopper(() => viewRig.stopHere())
+// Enter's or HOP HERE's press brings the cursor to the view (owner item 58).
+setCursorBringer(() => viewRig.bringNow())
 
 type Listening = Pick<EventTarget, 'addEventListener' | 'removeEventListener'>
 

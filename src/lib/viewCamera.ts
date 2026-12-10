@@ -19,7 +19,10 @@
  *   coast has stopped the view's centre comes in to just ahead of the camera
  *   (nearShift), and after LAND_IDLE_MS more with nothing moving the cursor
  *   box glides (LAND_LERP_MS) there, and only when it gets there does the
- *   cursor itself (what BUILD, DEPLOY and the coordinates read) move.
+ *   cursor itself (what BUILD, DEPLOY and the coordinates read) move. That
+ *   landing is off now (owner item 58, 2026-12-10; lib/viewFly.ts viewFollow):
+ *   the view stays flown, like a pan, until Enter or HOP HERE brings the
+ *   cursor to it, a recentre takes it back, or the cursor moves.
  * - PANNED: a two-finger drag (PanGesture), or a right or Shift drag of the
  *   mouse. It never moves the cursor and never lands, and it stays: the
  *   cursor moving, a fly, a hop landing all keep it (arkinox, 2026-12-03:
@@ -47,7 +50,7 @@
  */
 
 import { create } from 'zustand'
-import { FLY_CELLS_PER_SECOND, FLY_MAX_DT, PINCH_SLOP_PX, PINCH_SLOP_SHARE } from './viewFly'
+import { FLY_CELLS_PER_SECOND, FLY_MAX_DT, PINCH_SLOP_PX, PINCH_SLOP_SHARE, viewFollow } from './viewFly'
 import type { Position } from './space'
 
 /**
@@ -278,8 +281,16 @@ export class ViewOffset {
    * distance stay. Returns whether there was anything to take back.
    */
   recentre(): boolean {
-    const off = this.panned || this.kept
+    // With the cursor no longer following the view (lib/viewFly.ts viewFollow), what is flown stays until something
+    // takes it: recentre does, so the camera glides back to the cursor wherever it was left (owner item 58).
+    const fly = !viewFollow.cursor && this.flown
+    const off = this.panned || this.kept || fly
     this.bakeEasing()
+    if (fly) {
+      this.px += this.fx; this.py += this.fy; this.pz += this.fz
+      this.fx = this.fy = this.fz = 0
+      this.stopCoast()
+    }
     this.px += this.kx; this.py += this.ky; this.pz += this.kz
     this.kx = this.ky = this.kz = 0
     this.foldPan()
@@ -293,15 +304,38 @@ export class ViewOffset {
    * the view's centre less the cell the cursor landed in, under a cell, held
    * so neither the camera nor what it orbits drifts.
    */
-  keep(): void {
+  keep(stop = true): void {
     this.kx += this.fx
     this.ky += this.fy
     this.kz += this.fz
     this.fx = this.fy = this.fz = 0
     this.glideAt = 0
     this.glideTo = 0
+    // A held Enter or HOP HERE keeps every frame of a fly (scene/ViewFly.ts bring, `stop` false): the fly flies on at
+    // its speed rather than starting its ease-in again each frame.
+    if (!stop) return
     this.vel = 0
     this.rampT = 0
+  }
+
+  /**
+   * What a landing kept goes back into what is flown, the camera staying put, as the next fly takes it up (fly): the
+   * cursor brought along by a held Enter or HOP HERE lands from all of it, not just this frame's flight (scene/ViewFly.ts
+   * bring).
+   */
+  foldKept(): void {
+    this.fx += this.kx; this.fy += this.ky; this.fz += this.kz
+    this.kx = this.ky = this.kz = 0
+  }
+
+  /**
+   * What is flown, set outright (render cells): a zoom carries the view's centre to the new zoom rather than landing
+   * the cursor there (scene/ViewFly.ts, owner item 58). The fly's speed is left alone.
+   */
+  setFlown(x: number, y: number, z: number): void {
+    this.fx = x
+    this.fy = y
+    this.fz = z
   }
 
   /** The fly's landing moved the cursor by `(dx, dy, dz)` render cells: taken off KEPT, so nothing on screen moves. */
@@ -390,7 +424,9 @@ export class ViewOffset {
       this.glideAt = Math.max(0, this.glideAt - dt / LAND_LERP_MS)
       return 'none'
     }
-    if (this.flown && !this.flying && this.idleMs >= LAND_IDLE_MS) {
+    // Only while the cursor follows the view (lib/viewFly.ts viewFollow; owner item 58 turned it off): else the view
+    // stays flown, however long it rests, and the cursor waits where it was left.
+    if (viewFollow.cursor && this.flown && !this.flying && this.idleMs >= LAND_IDLE_MS) {
       this.glideTo = 1
       return 'glide-start'
     }

@@ -312,6 +312,8 @@ export function setFlyLanding(source: (() => Position | null) | null): void {
   landingSource = source
 }
 export function flyLanding(): Position | null {
+  // The cursor no longer follows the view (viewFollow): a press steps from where the cursor is.
+  if (!viewFollow.cursor) return null
   return landingSource ? landingSource() : null
 }
 
@@ -344,6 +346,49 @@ export function setFlyLander(fn: ((home: boolean) => void) | null): void {
 }
 export function landFly(home = false): void {
   lander?.(home)
+}
+
+/**
+ * Whether VIEW's cursor follows the camera (owner item 58, 2026-12-10: "how about the cursor doesn't automatically
+ * follow where the VIEW camera goes - it's kinda annoying how it pops in front of you. It should only go to where the
+ * VIEW camera is when you hit enter or the HOP HERE button, for however long you touch it"). Off: a fly, a zoom, BUILD
+ * and a pad press never land the cursor where the view has flown; Enter and HOP HERE bring it (bringCursorDown), and
+ * keep it with the camera while held. On is the old way (a fly lands the cursor just ahead of the camera once it
+ * rests, arkinox 2026-11-12), kept for the tests written against it and as the one switch back.
+ */
+export const viewFollow = { cursor: false }
+
+/**
+ * Bring the cursor to where the view is (scene/ViewFly.ts registers how): what a fly would have landed it on, the
+ * camera staying exactly where it is. Asked on Enter's or HOP HERE's press, before the hop's hold works its route out.
+ */
+let bringer: (() => void) | null = null
+export function setCursorBringer(fn: (() => void) | null): void {
+  bringer = fn
+}
+
+/** Who holds the cursor with the camera now: Enter, or HOP HERE pressed; null when neither. */
+let bringHeld: 'key' | 'pointer' | null = null
+
+/** Enter or HOP HERE went down: the cursor comes to the view now, and stays with it while held (scene/ViewFly.ts). */
+export function bringCursorDown(via: 'key' | 'pointer'): void {
+  bringHeld = via
+  bringer?.()
+}
+
+/** Let go (or, with no `via`, whoever held it): the cursor stays where it was left. */
+export function bringCursorUp(via?: 'key' | 'pointer'): void {
+  if (via === undefined || bringHeld === via) bringHeld = null
+}
+
+/** Whether Enter or HOP HERE holds the cursor with the camera now. */
+export function bringingCursor(): boolean {
+  return bringHeld !== null
+}
+
+/** Which of the two holds the cursor with the camera, or null. */
+export function cursorBringVia(): 'key' | 'pointer' | null {
+  return bringHeld
 }
 
 /**

@@ -102,7 +102,7 @@ import { DockBag, useViewBag } from '../terrain/TerrainDock'
 import { shutNudge, toggleNudge, useNudge } from '../store/nudge'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
 import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle } from '../store/viewToggle'
-import { HOP_HOLD_EASE, HOP_HOLD_MS, releaseHopHold, startHopHold, useHopHold } from '../store/hopHold'
+import { HOP_HOLD_EASE, HOP_HOLD_MS, liftHopHold, pressHopHold, useHopHold } from '../store/hopHold'
 import { toggleRoutePlan, useRoutePlan } from '../store/routePlan'
 import { busyLabel, hopLinedUp, samePosition, useCyberspace, walkBusyLabel } from '../store/useCyberspace'
 import type { MoveName } from '../lib/moves'
@@ -632,12 +632,15 @@ export function TouchControls(): JSX.Element {
   // Lined up: the cursor off your avatar, or on it in the other plane (a plane switch: the view turned with P hops to
   // the plane it shows, store/useCyberspace.ts hopPlane).
   const hopArmed = useCyberspace(hopLinedUp)
+  // The view flown off the cursor (owner item 58: the cursor no longer follows it, lib/viewFly.ts viewFollow): a press
+  // brings the cursor here first (store/hopHold.ts pressHopHold), so HOP HERE stands ready for it.
+  const viewFlown = useViewFly((s) => s.flown)
   const holding = useHopHold((h) => h.phase === 'holding')
-  const hopReady = hopArmed && !tooFar && !computing
+  const hopReady = (hopArmed || viewFlown) && !tooFar && !computing
   // On VIEW's top bar, at its right end (owner, 2026-12-07, item 19: "HOP moves into the top bar when the cursor is off
   // your position"; left to right NUDGE, PLACE HERE, SCAN, ROUTE, HOP): shown while a hop is lined up, or one is being
   // proved (its progress), and hidden in its place otherwise, so nothing on the bar moves when it comes or goes.
-  const hopShown = hopArmed || computing
+  const hopShown = hopArmed || viewFlown || computing
   const hopButton = hopInView ? (
     <button
       key="view-hop"
@@ -655,13 +658,14 @@ export function TouchControls(): JSX.Element {
       {...noCallout}
       onPointerDown={(e) => {
         e.preventDefault(); e.stopPropagation()
-        // The hold first: a capture the browser refuses (a pointer it no longer tracks) never stops the press.
-        startHopHold()
+        // The hold first, the cursor brought to the view before it (pressHopHold): a capture the browser refuses (a
+        // pointer it no longer tracks) never stops the press.
+        pressHopHold(Date.now(), 'pointer')
         try { (e.currentTarget as Element & { setPointerCapture?: (id: number) => void }).setPointerCapture?.(e.pointerId) } catch { /* the hold goes on */ }
       }}
-      onPointerUp={() => releaseHopHold()}
-      onPointerCancel={() => releaseHopHold()}
-      onLostPointerCapture={() => releaseHopHold()}
+      onPointerUp={() => liftHopHold('pointer')}
+      onPointerCancel={() => liftHopHold('pointer')}
+      onLostPointerCapture={() => liftHopHold('pointer')}
     >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span>{finger ? <span className="viewhop__mark" aria-hidden><Fingerprint size={9} strokeWidth={2.25} /></span> : <Key>↵</Key>}<span className="viewhop__bar" aria-hidden /></>}</button>
   ) : null
 

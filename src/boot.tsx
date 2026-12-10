@@ -24,9 +24,13 @@ import { applyTutorialFlag, applyTutorialRoute, landedPath, noteLanding } from '
 import { takeArrivalMode } from './store/arrivalMode'
 import { inject } from '@vercel/analytics'
 import { startAnalytics } from './lib/analytics'
+import { ringFor, setFieldRing } from './terrain/fieldRing'
+import { touchScreen } from './scene/renderBudget'
 
 // A tap on a modal's backdrop only closes it (lib/tapGuard.ts).
 installTapGuard(window)
+// How many chunks round you your field draws in full: by device: more with a mouse, a touch screen as before (terrain/fieldRing.ts).
+setFieldRing(ringFor(touchScreen()))
 // The first-arrival tutorial (tutorial/gate.ts): where the page landed,
 // ?tutorial=1 or =0 setting this device's switch, and /tutorial turning it on
 // and asking for a run (the address goes back to /), before anything draws.

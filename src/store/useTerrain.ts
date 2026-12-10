@@ -90,6 +90,7 @@ import { loadedInventory, noteInventory, nudgeInventory, onInventoryMerged, sync
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { pulseSlot } from '../terrain/slotPulse'
+import { fieldRing } from '../terrain/fieldRing'
 
 /** The first-visit hint's steps: mine one, place one, open the inventory; then done. */
 export const HINT_DONE = 3
@@ -97,7 +98,13 @@ export const HINT_DONE = 3
 /** How long a message stays on screen, ms. */
 export const MESSAGE_MS = 3200
 
-/** How many chunks round you the surveyed ones (yours, and others' read from the relay) are loaded, drawn and walkable, on each axis. */
+/**
+ * How many chunks round you the surveyed ones (yours, and others' read from the
+ * relay) were loaded, drawn and walkable, on each axis: the relay's ring. Now
+ * the field holds the device's ring (terrain/fieldRing.ts fieldRing, this at the
+ * least): the chunks past this one load from the device alone, as the look
+ * centre's do (build forLook), and only this ring's are yours to publish from.
+ */
 export const DRAW_RING = READ_RING
 
 /** Past this many gibsons from the field's origin, the field starts again round you: numbers stay exact. */
@@ -1207,8 +1214,8 @@ let again = false
 
 /**
  * Bring the field up to date with where you are: made (or made again) for
- * the identity and plane on screen; the surveyed chunks within DRAW_RING of
- * you loaded (found by their coordinate in the surveyed list, wherever you
+ * the identity and plane on screen; the surveyed chunks within the device's
+ * ring of you (terrain/fieldRing.ts) loaded (found by their coordinate in the surveyed list, wherever you
  * first surveyed), and in TERRAIN the 3 by 3 by 3 round you held even where
  * nothing is surveyed, so SURVEY can name them; chunks far away folded and
  * let go. Follows you as you walk, in any direction, for good. Runs one at a
@@ -1319,7 +1326,9 @@ async function syncOnce(): Promise<TerrainSession | null> {
       want.add(world.slotAt(off[0], off[1], off[2], true)!)
     }
   }
-  for (let cy = -DRAW_RING; cy <= DRAW_RING; cy++) for (let cz = -DRAW_RING; cz <= DRAW_RING; cz++) for (let cx = -DRAW_RING; cx <= DRAW_RING; cx++) {
+  // The device's ring (terrain/fieldRing.ts): the chunks past DRAW_RING, the relay's, come from the device alone.
+  const drawRing = fieldRing()
+  for (let cy = -drawRing; cy <= drawRing; cy++) for (let cz = -drawRing; cz <= drawRing; cz++) for (let cx = -drawRing; cx <= drawRing; cx++) {
     const o = world.origin
     const base: ChunkBase = { x: o.x + BigInt(32 * (centre[0] + cx)), y: o.y + BigInt(32 * (centre[1] + cy)), z: o.z + BigInt(32 * (centre[2] + cz)), plane }
     const k = chunkKey(base)
@@ -1340,7 +1349,7 @@ async function syncOnce(): Promise<TerrainSession | null> {
       const k = chunkKey({ x: o.x + BigInt(32 * off[0]), y: o.y + BigInt(32 * off[1]), z: o.z + BigInt(32 * off[2]), plane })
       return s!.surveyedKeys.has(k) || shared.has(k)
     }
-    for (const off of lookRing(lc, centre, DRAW_RING, has)) {
+    for (const off of lookRing(lc, centre, drawRing, has, drawRing)) {
       const slot = world.slotAt(off[0], off[1], off[2], true)!
       want.add(slot)
       wantedLook.add(slot.key)
@@ -1352,7 +1361,7 @@ async function syncOnce(): Promise<TerrainSession | null> {
   // In first-person WALK, none kept: the camera is your eye.
   if (walking) lookHeld.clear()
   // Held for the look centre and not wanted now: kept a while (the give on the way out, terrain/lookCentre.ts).
-  const keepLook = lookKeeps(lookHeld, wantedLook, lc, now)
+  const keepLook = lookKeeps(lookHeld, wantedLook, lc, now, drawRing)
   if (keepLook.size && !lookLinger) lookLinger = setTimeout(() => { lookLinger = null; void syncTerrain() }, LOOK_LINGER_MS + 100)
   // Far chunks folded and let go; a chunk being built stays until it lands.
   for (const slot of world.slots) {
@@ -1364,10 +1373,13 @@ async function syncOnce(): Promise<TerrainSession | null> {
   }
   // The chunk you stand in first, then the rest, so the ground under you comes first; the look centre's after yours.
   for (const key of [...lookBuilt]) if (!world.slotByKey(key)) lookBuilt.delete(key)
+  // Yours to publish from: the relay's ring round you (DRAW_RING). Past it, out to the device's ring, built as the look
+  // centre's are (forLook): drawn from the device, built again as yours once you come within DRAW_RING.
   const near = (sl: ChunkSlot): boolean => dist(sl.off, centre) <= DRAW_RING
+  const round = (sl: ChunkSlot): boolean => dist(sl.off, centre) <= drawRing
   // Not built yet; or built for the look centre and round you now (its kept changes wait to be published, as on any arrival).
   const order = [...want].filter((sl) => (!sl.blocks || (lookBuilt.has(sl.key) && near(sl))) && (s!.surveyedKeys.has(sl.key) || shared.has(sl.key)))
-  const rank = (sl: ChunkSlot): number => (near(sl) ? dist(sl.off, centre) : DRAW_RING + 1 + (lc ? dist(sl.off, lc) : 0))
+  const rank = (sl: ChunkSlot): number => (round(sl) ? dist(sl.off, centre) : drawRing + 1 + (lc ? dist(sl.off, lc) : 0))
   order.sort((a, b) => rank(a) - rank(b))
   for (const slot of order) {
     await build(s, slot, !near(slot)).catch(() => { /* drawn empty; the next sync tries again */ })

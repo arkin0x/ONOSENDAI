@@ -9,7 +9,9 @@
  * a view that stays put (the tutorial card, a /C/ link, VIEW) never asked again.
  *
  * Now a read that was not whole is asked again after READ_RETRY_MS (three tries in about 30 s,
- * counting each try's own 8 s wait), then every READ_RETRY_SLOW_MS for as long as the view stays.
+ * counting each try's own 8 s wait), then after READ_RETRY_SLOW_MS (1, 2 and 5 minutes), then not
+ * until the view moves. Only the canonical relay is asked again: its answer alone decides whether
+ * a read was whole (hooks/useDiscovery.ts).
  * What a slow relay sends after a try's deadline is used when it lands (relay.ts LateWindow), and
  * the next try waits at least as long as that window, so one slow answer is not downloaded twice.
  * A handful of REQs a try, at most one try every few seconds: far inside the relay's read limits
@@ -21,13 +23,20 @@ import type { RelayAnswer } from './relayOutcome'
 /** The waits before the second, third and fourth tries, after a try that was not whole. */
 export const READ_RETRY_MS = [4_000, 8_000, 15_000] as const
 
-/** The wait between tries after those, while the view stays where it is. */
-export const READ_RETRY_SLOW_MS = 60_000
+/**
+ * The waits before the slow tries after those, while the view stays where it is; then no more
+ * until the view moves (a new scan). A relay that is down, refuses this visit, or waits on a
+ * stalled signer is not asked every minute for good (review of #1222).
+ */
+export const READ_RETRY_SLOW_MS = [60_000, 120_000, 300_000] as const
 
-/** The wait before the next try after `failures` tries in a row that were not whole (1 for the first). */
-export function retryDelay(failures: number): number {
+/** How long the last try listens for a late answer, there being no next try to wait for. */
+export const LAST_LATE_MS = 30_000
+
+/** The wait before the next try after `failures` tries in a row that were not whole (1 for the first); null: no more tries. */
+export function retryDelay(failures: number): number | null {
   if (failures < 1) return 0
-  return READ_RETRY_MS[failures - 1] ?? READ_RETRY_SLOW_MS
+  return READ_RETRY_MS[failures - 1] ?? READ_RETRY_SLOW_MS[failures - 1 - READ_RETRY_MS.length] ?? null
 }
 
 /**
@@ -35,7 +44,7 @@ export function retryDelay(failures: number): number {
  * would start, so the late answer and the next try never both download the same bag.
  */
 export function lateWindowFor(failures: number): number {
-  return retryDelay(failures + 1)
+  return retryDelay(failures + 1) ?? LAST_LATE_MS
 }
 
 /**
@@ -52,4 +61,15 @@ export function withLate(answers: readonly RelayAnswer[], late: RelayAnswer): Re
   const seen = new Set(late.events.map((e) => e.id))
   const was = answers[at]
   return answers.map((a, i) => (i === at ? { ...late, events: [...late.events, ...was.events.filter((e) => !seen.has(e.id))] } : a))
+}
+
+/**
+ * A read's answers with a relay asked again in place of every answer it gave before (a retry asks the
+ * canonical relay alone): the new outcome, every event any of them brought. The other relays' answers
+ * stay as they were.
+ */
+export function inPlaceOf(answers: readonly RelayAnswer[], fresh: RelayAnswer): RelayAnswer[] {
+  const seen = new Set(fresh.events.map((e) => e.id))
+  const before = answers.filter((a) => a.url === fresh.url).flatMap((a) => a.events).filter((e) => !seen.has(e.id) && !!seen.add(e.id))
+  return [...answers.filter((a) => a.url !== fresh.url), { ...fresh, events: [...fresh.events, ...before] }]
 }

@@ -63,6 +63,8 @@ async function visit(n) {
     log.sockets.push(`${at()}s ${ws.url().slice(6, 30)}`)
     /** Subscriptions on this socket whose answers are held back, and until when. */
     const holding = new Map()
+    /** Frames held back per subscription, in the order they came. */
+    const queued = new Map()
     ws.onMessage((msg) => {
       try {
         const m = JSON.parse(String(msg))
@@ -88,7 +90,14 @@ async function visit(n) {
         if (until !== undefined) {
           const wait = until - Date.now()
           if (m[0] === 'EOSE' || m[0] === 'CLOSED') log.held.push(`${at()}s ${m[0]} for ${m[1]} let through in ${Math.max(0, Math.round(wait / 100) / 10)}s`)
-          if (wait > 0) { setTimeout(() => { try { ws.send(msg) } catch { /* page gone */ } }, wait); return }
+          // Held frames go out in the order they came, all at once when the hold ends (timers with
+          // different waits may fire out of order: an EOSE before its EVENT would read as "no bag").
+          if (wait > 0) {
+            const q = queued.get(m[1]) ?? queued.set(m[1], []).get(m[1])
+            q.push(msg)
+            if (q.length === 1) setTimeout(() => { for (const f of q.splice(0)) { try { ws.send(f) } catch { /* page gone */ } } queued.delete(m[1]) }, wait)
+            return
+          }
         }
       } catch { /* pass */ }
       ws.send(msg)
@@ -97,7 +106,7 @@ async function visit(n) {
   const page = await ctx.newPage()
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e).slice(0, 200)))
-  if (process.env.DEBUG) page.on('console', (m) => { if (m.type() === 'error' && !/same key|damus/.test(m.text())) console.error('page:', m.text().slice(0, 300)) })
+  if (process.env.DEBUG) page.on('console', (m) => { if ((m.type() === 'error' || /discovery/.test(m.text())) && !/same key|damus/.test(m.text())) console.error(`page ${at()}s:`, m.text().slice(0, 300)) })
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* private mode */ } }, [pk, ns])
   await page.goto(`${BASE.replace(/\/$/, '')}/C/${CITY_COORD}?mode=view`, { waitUntil: 'domcontentloaded', timeout: 120_000 })
@@ -108,6 +117,8 @@ async function visit(n) {
       return Object.values(s.discovered).filter((x) => x.lookupId === d).length
     } catch (e) { console.error('probe count: ' + String(e).slice(0, 200) + ' at ' + location.href); return -1 }
   }, CITY_D).catch((e) => { if (process.env.DEBUG) console.error(String(e).slice(0, 300)); return -1 })
+  // DEBUG: every change of the scan anchor, as the page sees it.
+  if (process.env.DEBUG) await page.waitForFunction(async () => { try { const m = await import('/src/store/useCyberspace.ts'); if (!window.__probeAnchors) { window.__probeAnchors = []; const t0 = performance.now(); m.useCyberspace.subscribe((s, p) => { if (s.anchor !== p.anchor) window.__probeAnchors.push([Math.round(performance.now() - t0), [s.anchor.x, s.anchor.y, s.anchor.z].map((v) => String(v).slice(-5)).join(',')]) }) } return true } catch { return false } }, null, { timeout: 60_000, polling: 100 }).catch(() => {})
   const curve = []
   let found = 0
   let wholeAt = null
@@ -115,8 +126,10 @@ async function visit(n) {
     await page.waitForTimeout(1_000)
     found = await count()
     if (curve.length === 0 || curve[curve.length - 1][1] !== found) curve.push([at(), found])
+    if (process.env.DEBUG && Math.round(at()) % 5 === 0) console.error(`${at()}s`, found, await page.evaluate(async () => { const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(); const s = (await import('/src/store/useShards.ts')).useShards.getState(); return JSON.stringify({ a: [cs.anchor.x, cs.anchor.y, cs.anchor.z].map((v) => String(v).slice(-6)), scanning: s.scanning, total: Object.keys(s.discovered).length }) }).catch((e) => String(e).slice(0, 80)))
     if (found >= PIECES) { wholeAt = at(); break }
   }
+  if (process.env.DEBUG) console.error('anchors', JSON.stringify(await page.evaluate(() => window.__probeAnchors).catch(() => null)))
   if (SHOTS) await page.screenshot({ path: `${OUT}/${LABEL}-${n}.png`, timeout: 60_000 })
   await ctx.close()
   return { run: n, found, whole: found >= PIECES, wholeAt, curve, cityReqs: log.cityReqs, refReqs: log.refReqs.length, refReqList: log.refReqs, sockets: log.sockets, held: log.held, dropped: log.dropped, errors: errors.slice(0, 3) }

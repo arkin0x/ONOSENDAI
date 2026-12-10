@@ -19,9 +19,9 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { query, queryEach, relaySet, troubleOf } from '../lib/relay'
+import { CYBERSPACE_RELAY, query, queryEach, relaySet, troubleOf } from '../lib/relay'
 import { mergeAnswers, type RelayAnswer } from '../lib/relayOutcome'
-import { READ_RETRY_SLOW_MS, lateWindowFor, retryDelay, withLate } from '../lib/readRetry'
+import { READ_RETRY_SLOW_MS, inPlaceOf, lateWindowFor, retryDelay, withLate } from '../lib/readRetry'
 import { ANSWER_FRESH_MS, askShared, forgetRegionAsks, sharedAsksFor } from '../lib/regionAsks'
 import { HIDDEN_KIND, unbag, type Hidden } from '../lib/hidden'
 import type { NostrEvent } from 'nostr-tools'
@@ -101,6 +101,8 @@ export function useDiscovery(): void {
       answered.current.at.clear()
       forgetRegionAsks()
       stopRetry()
+      // A try still in flight belongs to no scan now: it files nothing and schedules no other.
+      reqId.current++
       useShards.getState().setScanning(false)
     }
   }, [])
@@ -347,14 +349,24 @@ export function useDiscovery(): void {
         retry.current = setTimeout(() => {
           retry.current = null
           if (id !== reqId.current) return
-          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') { scheduleTry(failures, READ_RETRY_SLOW_MS); return }
-          void tryAsk(failures)
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') { scheduleTry(failures, READ_RETRY_SLOW_MS[0]); return }
+          void tryAsk(failures).catch((err: unknown) => { console.warn('[discovery] a retry failed:', err) })
         }, ms)
       }
 
+      // What this scan stands on across its tries: the first try's answers from every relay, each
+      // retry's answer from the canonical relay in place of that relay's (inPlaceOf), and late ones
+      // in place of the answers they complete (withLate).
+      let standing: RelayAnswer[] = []
+      // The last try heard the canonical relay, and only objects by reference were missing: the
+      // next opens the same bags again (lib/references.ts fetches just the missing objects), with
+      // nothing downloaded again.
+      let reopen = false
+
       /**
        * One try: ask about the regions in view that have no answer lately (regionsToAsk), file
-       * what comes, and when that was not whole, try again after retryDelay while this scan stands.
+       * what comes, and when that was not whole, try again after retryDelay while this scan stands
+       * (the canonical relay alone, lib/readRetry.ts), until the schedule runs out.
        * A relay that runs out of time is listened to until the next try would start
        * (lateWindowFor), and what it sends then is filed with the rest when it lands.
        */
@@ -371,17 +383,15 @@ export function useDiscovery(): void {
           return
         }
         const askedAt = Date.now()
-        // This try's answers as they stand; a late one takes its relay's place (withLate).
-        let answers: RelayAnswer[] = []
         let asked = false
         let done = false
         const lateOnes: RelayAnswer[] = []
+        // Heard once every answer of the canonical relay's is in (troubleOf, one answer at a time).
+        const heardNow = (): boolean => standing.every((x) => troubleOf([x]) === null)
         const fileLate = (a: RelayAnswer): Promise<void> => inTurn(async () => {
           if (done || id !== reqId.current) return
-          answers = withLate(answers, a)
-          // Heard once every answer of the canonical relay's is in (troubleOf, one answer at a time).
-          const heard = answers.every((x) => troubleOf([x]) === null)
-          if (await fileAnswers(asking, answers, heard, new Map(), askedAt)) { done = true; stopRetry() }
+          standing = withLate(standing, a)
+          if (await fileAnswers(asking, standing, heardNow(), new Map(), askedAt)) { done = true; stopRetry() }
         })
         const onLate = (a: RelayAnswer | null): void => {
           if (!a || done || id !== reqId.current) return
@@ -389,19 +399,39 @@ export function useDiscovery(): void {
           if (asked) void fileLate(a)
           else lateOnes.push(a)
         }
-        // A superseded scan must not write stale finds. A question still running for one of these regions, or
-        // answered lately, is shared, not asked again (askShared); a shared answer may hold other regions' bags too.
-        const shared = await askShared(sharedAsksFor(relays), asking, (ids) => queryEach({ kinds: [HIDDEN_KIND], '#d': ids }, undefined, { late: { ms: lateWindowFor(failures), onLate } }), askedAt)
-        if (id !== reqId.current) return
-        answers = shared.answers
+        const late = { ms: lateWindowFor(failures), onLate }
+        let heard: boolean
+        let atOf: ReadonlyMap<string, number> = new Map()
+        if (failures === 0) {
+          // A superseded scan must not write stale finds. A question still running for one of these regions, or
+          // answered lately, is shared, not asked again (askShared); a shared answer may hold other regions' bags too.
+          const shared = await askShared(sharedAsksFor(relays), asking, (ids) => queryEach({ kinds: [HIDDEN_KIND], '#d': ids }, undefined, { late }), askedAt)
+          if (id !== reqId.current) return
+          standing = shared.answers
+          heard = shared.heard
+          atOf = shared.atOf
+        } else if (reopen) {
+          heard = heardNow()
+        } else {
+          // A retry asks the canonical relay alone: its answer alone decides whether the read was
+          // whole (troubleOf), and every other relay's bags were filed from the first try. One that
+          // is down or refusing is not sent every bag again by every relay (review of #1222).
+          const canon = await queryEach({ kinds: [HIDDEN_KIND], '#d': asking }, undefined, { only: [CYBERSPACE_RELAY], late })
+          if (id !== reqId.current) return
+          for (const a of canon) standing = inPlaceOf(standing, a)
+          heard = heardNow()
+        }
         asked = true
-        const whole = await inTurn(() => fileAnswers(asking, answers, shared.heard, shared.atOf, askedAt))
+        const whole = await inTurn(() => fileAnswers(asking, standing, heard, atOf, askedAt))
         if (whole) { done = true; return }
+        reopen = heard
         for (const a of lateOnes.splice(0)) void fileLate(a)
         if (id !== reqId.current) return
-        // Not whole: asked again while this scan stands (a late answer that makes it whole stops this).
+        // Not whole: asked again while this scan stands (a late answer that makes it whole stops
+        // this), until the schedule runs out; then not until the view moves.
         await filing
-        if (!done && id === reqId.current) scheduleTry(failures + 1, retryDelay(failures + 1))
+        const wait = retryDelay(failures + 1)
+        if (!done && id === reqId.current && wait !== null) scheduleTry(failures + 1, wait)
       }
 
       await tryAsk(0)

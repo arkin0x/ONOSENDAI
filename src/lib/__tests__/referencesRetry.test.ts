@@ -43,15 +43,30 @@ afterEach(() => { vi.useRealTimers() })
 const later = (ms: number): void => { vi.setSystemTime(Date.now() + ms) }
 
 describe('a reference the relays did not answer in time', () => {
-  it('is a miss that is not sure, kept only a few seconds: the next ask after that asks again', async () => {
+  it('for the discovery scan, a miss that is not sure stands only a few seconds: its next try asks again', async () => {
     relay.answer = { events: [], whole: false }
-    expect(await resolveReferenceSure(ref('one'))).toEqual({ event: null, sure: false })
+    const tally = { unsure: 0 }
+    const resolve = tallyingResolver(tally)
+    expect(await resolve(ref('one') as never)).toBeNull()
+    expect(tally.unsure).toBe(1)
     relay.answer = { events: [obj('one')], whole: true }
     // At once: the same miss, not a new question (a busy relay is not asked at every look).
-    expect(await resolveReference(ref('one'))).toBeNull()
+    expect(await resolve(ref('one') as never)).toBeNull()
     expect(relay.asked).toHaveLength(1)
     later(UNSURE_MISS_MS)
-    expect((await resolveReference(ref('one')))?.id).toBe(obj('one').id)
+    expect((await resolve(ref('one') as never))?.id).toBe(obj('one').id)
+    expect(relay.asked).toHaveLength(2)
+  })
+
+  it('for everyone else (TV, rooms, a rescan, sealed looks), any miss is kept the minute, as before', async () => {
+    relay.answer = { events: [], whole: false }
+    expect(await resolveReferenceSure(ref('tv'))).toEqual({ event: null, sure: false })
+    relay.answer = { events: [obj('tv')], whole: true }
+    later(UNSURE_MISS_MS * 3)
+    expect(await resolveReference(ref('tv'))).toBeNull()
+    expect(relay.asked).toHaveLength(1)
+    later(60_000)
+    expect((await resolveReference(ref('tv')))?.id).toBe(obj('tv').id)
     expect(relay.asked).toHaveLength(2)
   })
 
@@ -64,10 +79,11 @@ describe('a reference the relays did not answer in time', () => {
 
   it('the next ask fetches only the ones still missing: what did come is answered from here', async () => {
     relay.answer = { events: [obj('a'), obj('b')], whole: false }
-    await Promise.all(['a', 'b', 'c'].map((d) => resolveReference(ref(d))))
+    const resolve = tallyingResolver({ unsure: 0 })
+    await Promise.all(['a', 'b', 'c'].map((d) => resolve(ref(d) as never)))
     relay.answer = { events: [obj('c')], whole: true }
     later(UNSURE_MISS_MS)
-    const again = await Promise.all(['a', 'b', 'c'].map((d) => resolveReference(ref(d))))
+    const again = await Promise.all(['a', 'b', 'c'].map((d) => resolve(ref(d) as never)))
     expect(again.map((e) => e?.tags[0][1])).toEqual(['a', 'b', 'c'])
     expect(relay.asked).toEqual([['a', 'b', 'c'], ['c']])
   })

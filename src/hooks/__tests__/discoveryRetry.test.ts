@@ -40,7 +40,7 @@ type Late = { ms: number; onLate: (a: Answer | null) => void }
 const relay = vi.hoisted(() => ({
   /** Each queryEach call's answer, in turn; past the list, the last. */
   script: [] as Array<'slow' | 'whole'>,
-  calls: [] as Array<{ at: number; late?: Late }>,
+  calls: [] as Array<{ at: number; late?: Late; only?: string[] }>,
 }))
 const items = vi.hoisted(() => ({ unsure: false, added: [] as unknown[][], opened: 0 }))
 const shards = vi.hoisted(() => ({ dropStale: vi.fn(), honorRetractions: vi.fn() }))
@@ -59,9 +59,10 @@ vi.mock('../../store/useSecrets', () => ({ useSecrets: { getState: () => ({ setC
 vi.mock('../../store/useCeremony', () => ({ useCeremony: { getState: () => ({ mark: () => {} }) } }))
 vi.mock('../../lib/relay', () => ({
   query: async () => [],
-  queryEach: async (_f: unknown, _w: unknown, opts: { late?: Late } = {}) => {
+  CYBERSPACE_RELAY: 'wss://relay.onosendai.tech',
+  queryEach: async (_f: unknown, _w: unknown, opts: { late?: Late; only?: string[] } = {}) => {
     const n = relay.calls.length
-    relay.calls.push({ at: Date.now(), late: opts.late })
+    relay.calls.push({ at: Date.now(), late: opts.late, only: opts.only })
     const how = relay.script[Math.min(n, relay.script.length - 1)]
     return how === 'whole'
       ? [{ url: CANON, outcome: 'answered', events: [bagFor(REGION)] }]
@@ -143,21 +144,35 @@ describe('a scan the canonical relay did not answer in time', () => {
     expect(relay.calls).toHaveLength(2)
     expect(items.added.some((found) => found.length === 1)).toBe(true)
     // Whole now: no more tries.
-    await after(READ_RETRY_SLOW_MS * 3)
+    await after(READ_RETRY_SLOW_MS[2] * 3)
     expect(relay.calls).toHaveLength(2)
   })
 
-  it('backs off: 4 s, 8 s, 15 s, then once a minute, for as long as the view stays', async () => {
+  it('backs off: 4 s, 8 s, 15 s, then 1, 2 and 5 minutes, then stops until the view moves', async () => {
     relay.script = ['slow']
     await scan()
     const t0 = relay.calls[0].at
-    await after(READ_RETRY_MS[0] + READ_RETRY_MS[1] + READ_RETRY_MS[2] + READ_RETRY_SLOW_MS * 2 + 100)
+    await after(READ_RETRY_MS.reduce((a, b) => a + b, 0) + READ_RETRY_SLOW_MS.reduce((a, b) => a + b, 0) + 1_000)
     const gaps = relay.calls.slice(1).map((c, i) => c.at - relay.calls[i].at)
     // The first wait starts once the first try is filed, which the test's own polling lets run a few ms on.
     expect(gaps[0]).toBeGreaterThanOrEqual(READ_RETRY_MS[0])
     expect(gaps[0]).toBeLessThan(READ_RETRY_MS[0] + 200)
-    expect(gaps.slice(1)).toEqual([READ_RETRY_MS[1], READ_RETRY_MS[2], READ_RETRY_SLOW_MS, READ_RETRY_SLOW_MS])
+    expect(gaps.slice(1)).toEqual([READ_RETRY_MS[1], READ_RETRY_MS[2], ...READ_RETRY_SLOW_MS])
     expect(relay.calls[0].at).toBe(t0)
+    // A relay that never answers: no more tries however long the view stays.
+    const tries = relay.calls.length
+    await after(READ_RETRY_SLOW_MS[2] * 4)
+    expect(relay.calls).toHaveLength(tries)
+  })
+
+  it('asks every relay the first time, and only the canonical relay again: its answer alone decides', async () => {
+    relay.script = ['slow', 'slow', 'whole']
+    await scan()
+    await after(READ_RETRY_MS[0] + READ_RETRY_MS[1] + 400)
+    expect(relay.calls).toHaveLength(3)
+    expect(relay.calls[0].only).toBeUndefined()
+    expect(relay.calls.slice(1).map((c) => c.only)).toEqual([['wss://relay.onosendai.tech'], ['wss://relay.onosendai.tech']])
+    await vi.waitFor(() => { expect(items.added.some((found) => found.length === 1)).toBe(true) })
   })
 
   it('each try listens for its late answer until the next try would start', async () => {
@@ -175,7 +190,7 @@ describe('a scan the canonical relay did not answer in time', () => {
     cs.anchor = { x: x + (1n << 19n), y: 5n, z: 7n }
     render()
     const before = relay.calls.length
-    await after(READ_RETRY_SLOW_MS * 2)
+    await after(READ_RETRY_SLOW_MS[2] * 2)
     // Only the new scan's own question, if any; none of the old one's tries.
     expect(relay.calls.length).toBe(before)
   })
@@ -186,7 +201,7 @@ describe('a scan the canonical relay did not answer in time', () => {
     const late = relay.calls[0].late!
     late.onLate({ url: CANON, outcome: 'answered', events: [bagFor(REGION)] })
     await vi.waitFor(() => { expect(items.added.some((found) => found.length === 1)).toBe(true) })
-    await after(READ_RETRY_SLOW_MS * 3)
+    await after(READ_RETRY_SLOW_MS[2] * 3)
     expect(relay.calls).toHaveLength(1)
   })
 })
@@ -204,7 +219,7 @@ describe('a bag missing objects a relay did not send in time', () => {
     expect(items.opened).toBe(2)
     // The bag itself came whole a moment ago: shared, not downloaded again (lib/regionAsks.ts askShared).
     expect(relay.calls).toHaveLength(1)
-    await after(READ_RETRY_SLOW_MS * 2)
+    await after(READ_RETRY_SLOW_MS[2] * 2)
     expect(items.opened).toBe(2)
   })
 })

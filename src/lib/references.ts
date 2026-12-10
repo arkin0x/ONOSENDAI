@@ -15,8 +15,9 @@
  * full bag (some 850 references) is not 850 round trips.
  *
  * A miss is kept for the minute only when the read that missed was whole (relay.ts answersWhole: the
- * canonical relay answered). One whose relay ran out of time stands only UNSURE_MISS_MS, so the next
- * ask (a scan's next try, hooks/useDiscovery.ts) asks again for just the ids still missing, the found ones answered from
+ * canonical relay answered). One whose relay ran out of time stands only UNSURE_MISS_MS for the
+ * discovery scan's next try (tallyingResolver, hooks/useDiscovery.ts), which asks again for just the
+ * ids still missing, the found ones answered from
  * here; and what that relay sends after the deadline is kept as it lands (relay.ts LateWindow), for
  * that next ask to find (owner item #46, 2026-12-10: the Cyber City's 390 objects).
  */
@@ -42,11 +43,14 @@ const TTL_MS = 60_000
  * 850 sealed entries, each up to one event in size, and Cyberspace TV scans
  * without pause, so a cache that only ever replaced a key grew without end.
  */
-const cache = new Map<string, { at: number; event: Promise<Resolved>; size: number; unsure?: boolean }>()
+/** A kept answer; `missAt`: a miss that is not sure came back then (UNSURE_MISS_MS). */
+interface Kept { at: number; event: Promise<Resolved>; size: number; unsure?: boolean; missAt?: number }
+const cache = new Map<string, Kept>()
 /**
- * How long a miss that is not sure stands in for an answer: a few seconds, so whoever asks again
- * (a scan's next try, Cyberspace TV's next scan) asks the relays at most this often, not at every
- * look, and never for the minute a sure miss is kept.
+ * How long a miss that is not sure stands in for an answer for the discovery scan's tries
+ * (tallyingResolver): a few seconds, so its next try asks the relays again for just the missing
+ * ones. Everyone else (Cyberspace TV, rooms, a rescan, sealed looks) keeps every miss the minute,
+ * as before: they have no retry of their own to pace it (review of #1222).
  */
 export const UNSURE_MISS_MS = READ_RETRY_MS[0]
 export const REFERENCES_KEPT_BYTES = 8 * 1024 * 1024
@@ -214,23 +218,24 @@ function fetchReference(ref: Reference): Promise<Resolved> {
 
 /**
  * The event a reference names, or null, and whether a null is sure: false when the read that missed
- * it was not whole (a relay ran out of time), which is not kept, so the next ask asks again.
+ * it was not whole (a relay ran out of time). Such a miss is kept the minute like any answer, but a
+ * caller that asks again on its own schedule may let it stand only `unsureMs` (tallyingResolver).
  */
-export function resolveReferenceSure(ref: Reference): Promise<Resolved> {
+export function resolveReferenceSure(ref: Reference, unsureMs: number = TTL_MS): Promise<Resolved> {
   const key = entryKey(ref)
   const now = Date.now()
   sweep(now)
   const hit = cache.get(key)
-  if (hit && now - hit.at < TTL_MS) return hit.event
+  if (hit && now - hit.at < TTL_MS && !(hit.unsure && now - (hit.missAt ?? hit.at) >= unsureMs)) return hit.event
   drop(key)
   const event = fetchReference(ref).catch((): Resolved => ({ event: null, sure: false }))
-  const entry: { at: number; event: Promise<Resolved>; size: number; unsure?: boolean } = { at: now, event, size: 0 }
+  const entry: Kept = { at: now, event, size: 0 }
   cache.set(key, entry)
   // Its size is known once it lands: counted then, if it is still the one kept. A miss that is not
-  // sure stands only UNSURE_MISS_MS from when it came back.
+  // sure is marked, with when it came back.
   void event.then((r) => {
     if (cache.get(key) !== entry) return
-    if (!r.event) { if (!r.sure) { entry.unsure = true; entry.at = Date.now() - TTL_MS + UNSURE_MISS_MS } return }
+    if (!r.event) { if (!r.sure) { entry.unsure = true; entry.missAt = Date.now() } return }
     entry.size = encoder.encode(JSON.stringify(r.event)).length
     keptBytes += entry.size
     sweep(Date.now())
@@ -248,7 +253,7 @@ export function resolveReference(ref: Reference): Promise<NostrEvent | null> {
  * a bag opened with it and `unsure > 0` is missing entries a later ask may find (hooks/useDiscovery.ts).
  */
 export function tallyingResolver(tally: { unsure: number }): (ref: Reference) => Promise<NostrEvent | null> {
-  return (ref) => resolveReferenceSure(ref).then((r) => {
+  return (ref) => resolveReferenceSure(ref, UNSURE_MISS_MS).then((r) => {
     if (!r.event && !r.sure) tally.unsure++
     return r.event
   })

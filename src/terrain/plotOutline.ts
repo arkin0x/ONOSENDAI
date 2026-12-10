@@ -10,7 +10,7 @@
  * reach box): a plot's blue (holdProgress.ts DEVELOP_BLUE).
  *
  * Nothing here draws: scene/PlotOutline.tsx asks this a few times a second
- * and moves its outlines to the answer.
+ * and makes its one merged outline again only when the answer's shape changes.
  */
 
 import { OPEN_GROUND, type BaseGround } from '../lib/terrain/groundRevision'
@@ -25,18 +25,25 @@ export interface PlotSlot {
   blocks: unknown
 }
 
-/**
- * The chunks to outline: every loaded one whose base in your view is open
- * ground (`base`: store/terrainShare.ts shownRevision), the nearest to
- * `centre` first, at most PLOT_OUTLINES_MAX. A chunk not drawn yet is left
- * out until it is.
- */
-export function plotsToOutline(slots: Iterable<PlotSlot>, base: (key: string) => BaseGround | null, centre: readonly [number, number, number]): PlotSlot[] {
+/** Every loaded chunk whose base in your view is open ground (`base`: store/terrainShare.ts shownRevision). A chunk not drawn yet is left out until it is. */
+export function developedPlots(slots: Iterable<PlotSlot>, base: (key: string) => BaseGround | null): PlotSlot[] {
   const out: PlotSlot[] = []
   for (const sl of slots) if (sl.blocks && base(sl.key) === OPEN_GROUND) out.push(sl)
+  return out
+}
+
+/** The plots nearest `centre` (chunk offsets, by the largest axis), at most PLOT_OUTLINES_MAX. */
+export function nearestPlots(plots: readonly PlotSlot[], centre: readonly [number, number, number]): PlotSlot[] {
   const d = (o: readonly number[]): number => Math.max(Math.abs(o[0] - centre[0]), Math.abs(o[1] - centre[1]), Math.abs(o[2] - centre[2]))
-  out.sort((a, b) => d(a.off) - d(b.off) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
-  return out.slice(0, PLOT_OUTLINES_MAX)
+  return [...plots].sort((a, b) => d(a.off) - d(b.off) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).slice(0, PLOT_OUTLINES_MAX)
+}
+
+/**
+ * The chunks to outline: every developed plot loaded (developedPlots), the
+ * nearest to `centre` first, at most PLOT_OUTLINES_MAX.
+ */
+export function plotsToOutline(slots: Iterable<PlotSlot>, base: (key: string) => BaseGround | null, centre: readonly [number, number, number]): PlotSlot[] {
+  return nearestPlots(developedPlots(slots, base), centre)
 }
 
 /*
@@ -112,15 +119,20 @@ export interface OutlineRun extends UnitEdge {
   len: number
 }
 
-/** The drawn edges round a set of plots (chunk offsets), each once. */
-export function plotEdges(cells: Iterable<Cell>): UnitEdge[] {
+/**
+ * The drawn edges of a set of plots (chunk offsets), each once. `has` says
+ * where every plot is, drawn or not (by default only `cells`): a plot just
+ * past the drawn ones still hides the edge it shares with them, so a big
+ * plate never shows a false edge where the nearest few end.
+ */
+export function plotEdges(cells: Iterable<Cell>, has?: HasPlot): UnitEdge[] {
   const set = new Set<string>()
   const list: Cell[] = []
   for (const c of cells) {
     const k = `${c[0]},${c[1]},${c[2]}`
     if (!set.has(k)) { set.add(k); list.push(c) }
   }
-  const has: HasPlot = (x, y, z) => set.has(`${x},${y},${z}`)
+  has ??= (x, y, z) => set.has(`${x},${y},${z}`)
   const seen = new Set<string>()
   const out: UnitEdge[] = []
   for (const c of list) {

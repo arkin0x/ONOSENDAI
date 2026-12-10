@@ -4,12 +4,12 @@
  * are hidden. terrain/plotOutline.ts has the rule, scene/PlotOutline.tsx draws it.
  */
 import { describe, expect, it } from 'vitest'
-import { edgeShown, outlinePositions, outlineRuns, plotEdges, plotWalls, type Cell } from '../plotOutline'
+import { PLOT_OUTLINES_MAX, edgeShown, nearestPlots, outlinePositions, outlineRuns, plotEdges, plotWalls, type Cell } from '../plotOutline'
 import { makePlotFaceGeometry, makePlotOutline } from '../../scene/PlotOutline'
 
 const edges = (cells: Cell[]) => plotEdges(cells)
 const runs = (cells: Cell[]) => outlineRuns(plotEdges(cells))
-const has = (cells: Cell[]) => {
+const has_ = (cells: Cell[]) => {
   const s = new Set(cells.map((c) => c.join(',')))
   return (x: number, y: number, z: number) => s.has(`${x},${y},${z}`)
 }
@@ -86,10 +86,66 @@ describe('the merged plot outline', () => {
     expect([...vals].sort((a, b) => a - b)).toEqual([-0.02, 32.02])
   })
 
+  it('a big plate past the nearest 27: no false edge where the drawn ones end, as you walk across it', () => {
+    const plate: Cell[] = []
+    for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) plate.push([x, 0, z])
+    const all = slots(plate)
+    // Top and bottom faces are y = 0 and y = 1: an edge running along x or z there that is not on the plate's rim is an inner edge.
+    const inside = (v: number): boolean => v > -3 && v < 4
+    const inner = (e: { axis: number; p: Cell }): boolean => (e.axis === 0 && inside(e.p[2])) || (e.axis === 2 && inside(e.p[0]))
+    for (const centre of [[0, 0, 0], [1, 0, 2], [-2, 0, -1], [3, 0, 3]] as Cell[]) {
+      const near = nearestPlots(all, centre)
+      expect(near.length).toBeLessThanOrEqual(PLOT_OUTLINES_MAX)
+      const has = has_(plate)
+      const e = plotEdges(near.map((p) => p.off), has)
+      // No vertical edge inside the plate, and none across its top or bottom.
+      expect(e.filter((u) => u.axis === 1 && u.p[0] > -3 && u.p[0] < 4 && u.p[2] > -3 && u.p[2] < 4)).toHaveLength(0)
+      expect(e.filter(inner)).toHaveLength(0)
+      // Only the drawn plots' share of the plate's rim is left.
+      expect(e.every((u) => u.axis === 1 || u.p[1] === 0 || u.p[1] === 1)).toBe(true)
+    }
+    // Through the model too: the drawn geometry's lines all lie on the plate's rim.
+    const o = makePlotOutline()
+    for (const centre of [[0, 0, 0], [2, 0, 1]] as Cell[]) {
+      o.update(nearestPlots(all, centre), centre, all)
+      const pos = o.line.geometry.getAttribute('instanceStart').array as Float32Array
+      const ox = o.line.position.x, oz = o.line.position.z
+      for (let i = 0; i < pos.length; i += 6) {
+        const x0 = pos[i] + ox, z0 = pos[i + 2] + oz, x1 = pos[i + 3] + ox, z1 = pos[i + 5] + oz
+        const onRim = (v: number): boolean => Math.abs(v - -96) < 0.1 || Math.abs(v - 128) < 0.1
+        // A segment along x keeps its z on the rim, along z its x; a vertical one both.
+        expect(onRim(z0) && onRim(z1) || onRim(x0) && onRim(x1)).toBe(true)
+      }
+    }
+    o.dispose()
+  })
+
+  it('vertex positions: offsets taken from the origin, away from zero and below it', () => {
+    // A lone plot at (-3, 2, -5), drawn from an origin of (-4, 1, -6): its box is chunk (1, 1, 1) of the origin's frame, a hair outside.
+    const pos = outlinePositions(runs([[-3, 2, -5]]), 32, 0.02, [-4, 1, -6])
+    const vals = [...new Set(Array.from(pos, (v) => Math.round(v * 100) / 100))].sort((a, b) => a - b)
+    expect(vals).toEqual([31.98, 64.02])
+    // A pair along x at negative offsets, from its own lowest corner: one stretch from x -0.02 to 64.02 along each long edge.
+    const pair = outlinePositions(runs([[-2, -1, -1], [-1, -1, -1]]), 32, 0.02, [-2, -1, -1])
+    const segs = Array.from({ length: pair.length / 6 }, (_, i) => Array.from(pair.slice(i * 6, i * 6 + 6), (v) => Math.round(v * 100) / 100))
+    const along = segs.filter((s) => s[0] !== s[3])
+    expect(along).toHaveLength(4)
+    for (const s of along) {
+      expect([s[0], s[3]]).toEqual([-0.02, 64.02])
+      expect([-0.02, 32.02]).toContain(s[1])
+      expect([-0.02, 32.02]).toContain(s[2])
+    }
+    // The model puts the line at the origin's chunk, so the frame position is the same however the plots sit.
+    const o = makePlotOutline()
+    o.update(slots([[-2, -1, -1], [-1, -1, -1]]), null)
+    expect([o.line.position.x, o.line.position.y, o.line.position.z]).toEqual([-64, -32, -32])
+    o.dispose()
+  })
+
   it('the walls of the plot you are in: a wall shared with another plot has no glow, and its border glows only where the outline runs', () => {
-    const lone = plotWalls(has([[0, 0, 0]]), [0, 0, 0])
+    const lone = plotWalls(has_([[0, 0, 0]]), [0, 0, 0])
     for (let a = 0; a < 3; a++) for (let s = 0; s < 2; s++) expect(lone.face(a, s)).toBe(true)
-    const pair = plotWalls(has([[0, 0, 0], [1, 0, 0]]), [0, 0, 0])
+    const pair = plotWalls(has_([[0, 0, 0], [1, 0, 0]]), [0, 0, 0])
     expect(pair.face(0, 1)).toBe(false)
     expect(pair.face(0, 0)).toBe(true)
     expect(pair.face(1, 1)).toBe(true)

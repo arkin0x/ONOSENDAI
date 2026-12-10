@@ -33,7 +33,7 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { terrainSession, offsetOf, headNow, type TerrainSession } from '../store/useTerrain'
 import { shownRevision } from '../store/terrainShare'
 import { DEVELOP_BLUE } from '../terrain/holdProgress'
-import { outlinePositions, outlineRuns, plotEdges, plotWalls, plotsToOutline, type Cell, type PlotSlot } from '../terrain/plotOutline'
+import { developedPlots, nearestPlots, outlinePositions, outlineRuns, plotEdges, plotWalls, type Cell, type PlotSlot } from '../terrain/plotOutline'
 import { TerrainWorld } from '../lib/terrain/world'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { outlineMaterial, sizeOutline } from './hiddenParts'
@@ -175,21 +175,37 @@ export function makePlotOutline() {
   let shape: string | null = null
   let wallsKey = -1
 
-  function update(plots: readonly PlotSlot[], centre: Cell | null): void {
+  /**
+   * `plots`: the ones to outline (the nearest); `all`: every developed plot
+   * loaded, so an edge a drawn plot shares with one past them stays hidden.
+   */
+  function update(plots: readonly PlotSlot[], centre: Cell | null, all: readonly PlotSlot[] = plots): void {
     if (!plots.length) {
       line.visible = false
       faceMesh.visible = false
       return
     }
+    const key = (o: readonly number[]): string => `${o[0]},${o[1]},${o[2]}`
+    const developed = new Set(all.map((p) => key(p.off)))
+    for (const p of plots) developed.add(key(p.off))
+    const has = (x: number, y: number, z: number): boolean => developed.has(`${x},${y},${z}`)
     // The plots' shape, from their lowest corner, so the field moving under you only moves the line.
     const origin: [number, number, number] = [Infinity, Infinity, Infinity]
     for (const p of plots) for (let i = 0; i < 3; i++) origin[i] = Math.min(origin[i], p.off[i])
     const cells = plots.map((p) => p.off)
-    const now = cells.map((o) => `${o[0] - origin[0]},${o[1] - origin[1]},${o[2] - origin[2]}`).sort().join(';')
+    const rel = (o: readonly number[]): string => `${o[0] - origin[0]},${o[1] - origin[1]},${o[2] - origin[2]}`
+    const drawn = new Set(cells.map(key))
+    // The plots just past the drawn ones (touching one) change which edges show, so they are part of the shape.
+    const rim = new Set<string>()
+    for (const o of cells) for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+      const n = [o[0] + dx, o[1] + dy, o[2] + dz]
+      if (!drawn.has(key(n)) && has(n[0], n[1], n[2])) rim.add(rel(n))
+    }
+    const now = `${cells.map(rel).sort().join(';')}|${[...rim].sort().join(';')}`
     if (now !== shape) {
       shape = now
       const geometry = new LineSegmentsGeometry()
-      geometry.setPositions(outlinePositions(outlineRuns(plotEdges(cells)), CHUNK_SIDE, PLOT_PAD, origin))
+      geometry.setPositions(outlinePositions(outlineRuns(plotEdges(cells, has)), CHUNK_SIDE, PLOT_PAD, origin))
       line.geometry.dispose()
       line.geometry = geometry
       builds.outline++
@@ -200,8 +216,7 @@ export function makePlotOutline() {
     const here = centre && plotHere(plots[0].off, centre) ? plots[0].off : null
     faceMesh.visible = !!here
     if (!here) return
-    const set = new Set(cells.map((o) => `${o[0]},${o[1]},${o[2]}`))
-    const walls = plotWalls((x, y, z) => set.has(`${x},${y},${z}`), here)
+    const walls = plotWalls(has, here)
     if (walls.key !== wallsKey) {
       wallsKey = walls.key
       faceMesh.geometry.dispose()
@@ -237,8 +252,8 @@ export function PlotOutline({ session = () => terrainSession }: PlotOutlineProps
     lookedAt.current = now
     const s = session()
     const centre = s ? TerrainWorld.chunkOf(...offsetOf(s, headNow())) : null
-    const plots = s && centre ? plotsToOutline(s.world.slots, shownRevision, centre) : []
-    outline.update(plots, centre)
+    const all = s && centre ? developedPlots(s.world.slots, shownRevision) : []
+    outline.update(centre ? nearestPlots(all, centre) : [], centre, all)
   })
   return (
     <group name="terrain-plot-outlines">

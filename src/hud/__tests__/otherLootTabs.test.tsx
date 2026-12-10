@@ -5,8 +5,8 @@
  * exactly the list as it was, then one tab per kind held with its count, none
  * for a kind with nothing; each tab lists its kind alone; Left and Right
  * switch tabs from the keyboard; the tab chosen stays while the modal is open
- * and it opens on ALL. The tab strip itself (hud/ui/TabStrip.tsx) is drawn
- * from a list, so the same strip serves any list. Mounted, each store brought
+ * and it opens on ALL. The row itself (hud/ui/ChipTabs.tsx, buttons acting as
+ * tabs) is drawn from a list, so the same row serves any list. Mounted, each store brought
  * up to date first.
  */
 import 'fake-indexeddb/auto'
@@ -50,7 +50,7 @@ import { useInventory } from '../../store/useInventory'
 import { useShards } from '../../store/useShards'
 import { escapeTop, topEscape } from '../../hooks/useEscape'
 import { itemsShown, mountItemsAndBag, openBagAt, shutBag } from '../../test/bagMount'
-import { TabStrip, sidewaysBy } from '../ui/TabStrip'
+import { ChipTabs, sidewaysBy } from '../ui/ChipTabs'
 import { MIX_NOW_MS, MIX_OWNER, otherLootMix } from './fixtures/otherLootMix'
 
 /** OTHER LOOT as v2 drew it before its tabs, with otherLootMix (fixtures/otherLootV2.modal.html): its rows, top to bottom. */
@@ -281,10 +281,10 @@ describe('OTHER LOOT', () => {
   })
 })
 
-describe('TabStrip: tabs from a list', () => {
+describe('ChipTabs: buttons acting as tabs, from a list', () => {
   it('draws one tab per entry with its count, the chosen one selected, and calls back with the id', async () => {
     const picked: string[] = []
-    const m = await mount(createElement(TabStrip<'a' | 'b' | 'c'>, {
+    const m = await mount(createElement(ChipTabs<'a' | 'b' | 'c'>, {
       tabs: [{ id: 'a', label: 'ALL', count: 3 }, { id: 'b', label: 'BEES', count: 2 }, { id: 'c', label: 'CATS' }],
       value: 'b',
       onChange: (id) => picked.push(id),
@@ -297,8 +297,11 @@ describe('TabStrip: tabs from a list', () => {
     expect(tabs.map((t) => t.props['aria-controls'])).toEqual(['zoo-panel', 'zoo-panel', 'zoo-panel'])
     expect(tabs[2].props.id).toBe('zoo-tab-c')
     expect(m.all().find((h) => h.props.role === 'tablist')!.props['aria-label']).toBe('Animals')
-    // The keys, printed for a mouse (CSS shows them only with one).
-    expect(m.all().some((h) => h.type === 'kbd' && textOf(h) === '←')).toBe(true)
+    // SHARDS' MINE and FEED look: the house chamfered chip, the chosen one lit. No key hint printed (owner, 2026-12-10:
+    // the ← → looked like buttons and did nothing).
+    expect(tabs.every((t) => String(t.props.className).split(' ').includes('bagshards__chip'))).toBe(true)
+    expect(tabs.map((t) => String(t.props.className).split(' ').includes('is-on'))).toEqual([false, true, false])
+    expect(m.all().some((h) => h.type === 'kbd')).toBe(false)
     await m.press('CATS')
     expect(picked).toEqual(['c'])
     await m.unmount()

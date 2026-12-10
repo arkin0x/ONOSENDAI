@@ -14543,62 +14543,6 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 .items-modal__note { margin: 0; font-size: 10px; line-height: 1.5; color: var(--dim); }
 .items-modal .held__views { align-items: center; }
 .held__tabs { display: flex; gap: 6px; flex-wrap: wrap; }
-/* A row of tabs from a list (hud/ui/TabStrip.tsx): the BAG's tab look (.terrain-sheet__tab), 44px with a line under
-   each lit on the chosen one, in a strip that scrolls sideways when they do not fit, the edge with more faded out.
-   --tab-accent is the chosen tab's colour (the BAG's green unless a surface says otherwise). */
-/* contain: inline-size: the tabs never make what holds the strip wider (OTHER LOOT's card stays the width it was). */
-.tabstrip { --tab-accent: 124, 255, 196; position: relative; display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; contain: inline-size; }
-.tabstrip__tabs {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  gap: 4px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-}
-.tabstrip__tabs::-webkit-scrollbar { display: none; }
-.tabstrip[data-edges='end'] .tabstrip__tabs { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
-.tabstrip[data-edges='start'] .tabstrip__tabs { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); }
-.tabstrip[data-edges='both'] .tabstrip__tabs { -webkit-mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
-.tabstrip__tab {
-  flex: 1 0 auto;
-  height: 44px;
-  padding: 0 12px 0 calc(12px + 0.16em);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  white-space: nowrap;
-  color: rgba(255, 255, 255, 0.78);
-  background: rgba(255, 255, 255, 0.03);
-  border: 0;
-  border-bottom: 2px solid rgba(var(--tab-accent), 0.2);
-  cursor: pointer;
-}
-.tabstrip__count { font-weight: 400; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.6); }
-.tabstrip__tab.is-on { color: rgb(var(--tab-accent)); background: rgba(var(--tab-accent), 0.08); border-bottom-color: rgb(var(--tab-accent)); }
-.tabstrip__tab.is-on .tabstrip__count { color: inherit; }
-.tabstrip__tab:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
-.tabstrip__keys { display: none; }
-@media (hover: hover) and (pointer: fine) {
-  .tabstrip__tab:not(.is-on):hover { color: #fff; background: rgba(255, 255, 255, 0.06); }
-  /* The keys that switch tabs, printed with a mouse (a phone has no keys), in the house kbd look. */
-  .tabstrip__keys { display: flex; gap: 2px; flex: none; }
-  .tabstrip__keys kbd { font-size: 9px; padding: 1px 4px; color: #fff; }
-}
-/* OTHER LOOT's kinds, in the modal's cyan. */
-.items-modal__kinds { --tab-accent: 0, 229, 255; }
-/* The BAG's sub-tabs (TabStrip `fit`: OTHER LOOT's kinds, KEY ITEMS' MINE and FEED, BLUEPRINTS' lists; owner,
-   2026-12-05 evening: "can the tab just be the width it needs to be to show its text instead of spanning the whole
-   width?"): each only as wide as its words, a little shorter than the bag's own tabs, never stretched across the row. */
-.tabstrip--fit .tabstrip__tab { flex: 0 0 auto; height: 36px; padding: 0 10px 0 calc(10px + 0.16em); }
 /* FEED: who listed it, their picture and name one tap to their profile; NOT FOUND in the warning colour. */
 /* "listed by" and the lister side by side, the lister's name cut first, so a narrow card (OPENS WITH in a door's card) never hides it behind an ellipsis. */
 .items-feed__src { display: flex; align-items: center; gap: 0.6ch; min-width: 0; }
@@ -16175,6 +16119,18 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 /* MINE and FEED: the first row of the bar, two chips of one width. */
 .bagshards__sources { padding-right: 0; -webkit-mask-image: none; mask-image: none; }
 .bagshards__source { min-width: 72px; font-weight: 700; }
+/* Every row under the bag's tabs is buttons acting as tabs (hud/ui/ChipTabs.tsx; owner, 2026-12-10: "the only tabs will
+   be top level; the rest will be buttons acting as tabs"), in SHARDS' MINE and FEED look: .bagshards__chip's 32px,
+   11px words and padding, bold, the chosen one outlined in mint. The row scrolls sideways when they do not fit, only
+   the edge with more faded out, and never widens what holds it. */
+.chiptabs { position: relative; flex: none; min-width: 0; padding-right: 0; contain: inline-size; -webkit-mask-image: none; mask-image: none; }
+.chiptabs[data-edges='end'] { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+.chiptabs[data-edges='start'] { -webkit-mask-image: linear-gradient(270deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(270deg, #000 calc(100% - 28px), transparent); }
+.chiptabs[data-edges='both'] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+.chiptabs__tab { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 700; }
+.chiptabs__tab > svg { flex: none; }
+.chiptabs__count { font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.6); }
+.chiptabs__tab.is-on .chiptabs__count { color: inherit; }
 /* FEED (hud/StashModals.tsx BagFeed, the Shard Feed's body): the feed's own list is what scrolls, filling the room under
    the bar (its observer reads more as its end comes near), its REFRESH and EXPLAIN under it. */
 .bagshards--feed .bagshards__scroll { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; -webkit-mask-image: none; mask-image: none; }
@@ -16289,8 +16245,6 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .bagitems, .bagitems__kind { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
 .bagitems__kind { gap: 6px; }
 .bagitems .bagshards__bar { padding-bottom: 0; }
-.bagitems__chip { display: inline-flex; align-items: center; gap: 6px; }
-.bagitems__chip > svg { flex: none; }
 /* The chips in a row with THIS SESSION beside them (only when IndexedDB could not be opened); the chips scroll, it stays. */
 .bagitems__chiprow { flex-direction: row; align-items: center; }
 .bagitems__chiprow > .bagshards__chips { flex: 1 1 auto; min-width: 0; }
@@ -16314,8 +16268,6 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 /* White names, as every word in the bag is (owner: white text); the line under a name in the bag's pale white. */
 .bagitems .item__name { color: #fff; }
 .bagitems .item__meta { color: rgba(230, 251, 255, 0.82); }
-/* OTHER LOOT's kinds in the bag's mint, as its own tabs are. */
-.bagitems .items-modal__kinds { --tab-accent: 124, 255, 196; }
 .bagitems .loot__paste { flex: none; margin: 0; }
 .bagitems .held__views { flex: none; }
 /* MINE, HELD, FEED, ARCHIVED: white words, the one shown in the bag's mint, a finger's height. */

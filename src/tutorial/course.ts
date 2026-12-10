@@ -168,13 +168,14 @@ export function onDeck(frame: Frame, at: Position): boolean {
  * A plain slab, for the catch floor and the back step: corners `hx` and `hz`
  * each way from its origin, so it lands the same whichever way the layout
  * faces (a shard's model z runs against the world's), its top at the
- * origin's y and one gibson thick, as a kit platform is; solid to a walker.
+ * origin's y and `thick` gibsons thick (one, as a kit platform is); solid to
+ * a walker.
  */
-export function slabPayload(name: string, hx: number, hz: number, color: number): Record<string, unknown> {
+export function slabPayload(name: string, hx: number, hz: number, color: number, thick = 1): Record<string, unknown> {
   const x = [-hx, hx]
   const z = [-hz, hz]
   const v: Array<[number, number, number]> = [
-    [x[0], -1, z[0]], [x[1], -1, z[0]], [x[1], -1, z[1]], [x[0], -1, z[1]],
+    [x[0], -thick, z[0]], [x[1], -thick, z[0]], [x[1], -thick, z[1]], [x[0], -thick, z[1]],
     [x[0], 0, z[0]], [x[1], 0, z[0]], [x[1], 0, z[1]], [x[0], 0, z[1]],
   ]
   const extent = Math.max(8, ...v.flat().map((n) => Math.abs(n)))
@@ -262,5 +263,10 @@ export const WALL_SIDE = wallPayload('Wall', 0, 3, WALL_RISE, 211)
 
 /** The catch floor: x -7 to 7 and z -12 to 37 of the course (cells), its origin at course z 13, reaching behind the step. */
 export const CATCH_FLOOR = slabPayload('Catch floor', 7, 25, 200)
-/** The step up from the catch floor to the start square's back edge (course z -7 to -3). */
-export const BACK_STEP = slabPayload('Step', 3, 2, 211)
+/**
+ * The step up from the catch floor to the start square's back edge (course
+ * z -7 to -3): 2 thick, solid down to the floor. One thick, it hung a gibson
+ * over the floor, and a walker's head met it before the feet did, which the
+ * avatar's body (#33) no longer climbs onto (store/walkStep.ts feetClear).
+ */
+export const BACK_STEP = slabPayload('Step', 3, 2, 211, 2)

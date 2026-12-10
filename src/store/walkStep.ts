@@ -21,6 +21,7 @@
  * | the way ahead is clear | the same step as before |
  * | a blocking face is in the way | the same step lifted by 1 gibson, else by 2: the lift must be clear (headroom, for the whole body), the step at the lifted height must be clear, and you must stand where it lands (on top of what was in the way) with the body's whole height clear over you; the smallest lift whose step is clear is taken |
  * | no lift up to 2 works | the step stops short, as before: a wall, a riser of 3 or more, a ceiling in the way, or a parapet or a rail with nothing to stand on beyond it |
+ * | a blocking face is in the way of the point but not of the feet (on a lattice shard the point sits a whole gibson over the floor, so a block or lintel at head height is in its own plane; feetClear) | it is the body alone that meets it: lifted by 1 at most, as in the row below, so never onto a block hanging at head height |
  * | the way ahead is clear, but where it lands the body (the avatar's height, `body`) has less room than it needs between the ground and a face over it (a block at head height, a gap lower than the avatar, a log lying a little above the ground) | it is held as a blocking face is: lifted onto it by 1 at most (a log; never onto a block hanging at head height), else stopped short, never walked in under it; a walker already short of room (flown, fallen or jumped in) is never held going somewhere with as much room, more, or a little less (TIGHTER), and walks on and out, but never into a gap a block lower |
  * | after the step a blocking floor is 1 or 2 gibsons further down than standing height | it settles onto it, so you are standing again |
  * | no blocking floor within that | you stay at your height, as before |
@@ -151,14 +152,15 @@ function bodySpan(body: number): bigint {
 /**
  * The room at `at`: how far it is from the body's feet (feetUnder) to a face
  * over the point, or Infinity when that is `body` or more, or there is
- * nothing over it within the body's reach. A body of 0 always fits.
+ * nothing over it within the body's reach. A body of 0 always fits. `feet`
+ * is feetUnder at `at` when the caller has it already.
  */
-function roomAt(at: Position, items: readonly WallItem[], down: AxisDirection, body: number): number {
+function roomAt(at: Position, items: readonly WallItem[], down: AxisDirection, body: number, feet?: number): number {
   const rise = upOf(down)
   // Over the feet is the body's: a wall that holds only the feet (STAY IN THIS CHUNK's top) is never in its way.
   const over = faceDistance(at, rise.axis, rise.dir, bodyWalls(items), bodySpan(body))
   if (over === null || over >= body) return Infinity
-  const under = feetUnder(at, items, down)
+  const under = feet ?? feetUnder(at, items, down)
   if (over + under >= body - ROOM_SLACK) return Infinity
   return over + under
 }
@@ -171,6 +173,22 @@ function roomAt(at: Position, items: readonly WallItem[], down: AxisDirection, b
  * ceiling a whole block lower (a gap lower than the one it is in) holds it.
  */
 const TIGHTER = 0.5
+
+/** How far over the feet (feetUnder) feetClear asks: clear of the ground they stand on, under any riser that starts there. */
+const FEET_CLEAR = 0.125
+
+/**
+ * Whether the feet's own level is clear one gibson along `axis` and `dir`:
+ * the level step measured FEET_CLEAR over the feet (feetUnder) rather than
+ * at the walker's point. When the point is held but this is clear, only the
+ * body is in the way (a block or lintel at head height, on a lattice shard
+ * where the point sits a whole gibson over the floor), and walkStep lifts
+ * by 1 at most (lifted).
+ */
+function feetClear(at: Position, axis: AxisName, dir: 1 | -1, items: readonly WallItem[], down: AxisDirection): boolean {
+  // Any face the step would meet, even one it would end on (as stepLimit holds you at it), is in the feet's way.
+  return faceDistance(at, axis, dir, items, 1n, upOf(down), false, FEET_CLEAR - feetUnder(at, items, down)) === null
+}
 
 /**
  * Whether going to `to` would put the body in less room than it needs
@@ -299,11 +317,12 @@ function lifted(at: Position, axis: AxisName, dir: 1 | -1, items: readonly WallI
     const on = moved(up, axis, dir, 1n)
     if (!standing(on, items, true, down)) return { on: null, lid: null }
     // The body's whole height clear where it lands, and the face over it named when it is not.
-    const room = roomAt(on, items, down, body)
+    const feet = feetUnder(on, items, down)
+    const room = roomAt(on, items, down, body, feet)
     if (room !== Infinity) return { on: null, lid: named(overBody(on, items, down, body)) }
     // And on the way up, over where you stand: the head rises to the body's height over the feet where they land, never through a ceiling.
     if (body > 0) {
-      const top = Number(lift) - feetUnder(on, items, down) + body
+      const top = Number(lift) - feet + body
       const over = faceDistance(at, rise.axis, rise.dir, bodyWalls(items), bodySpan(top))
       if (over !== null && over < top - ROOM_SLACK) return { on: null, lid: named(overBody(at, items, down, top)) }
     }
@@ -351,13 +370,15 @@ export function walkStep(from: Position, axis: AxisName, dir: 1 | -1, length: bi
     // Clear ahead, but too low for the body: held as by a face, so lifted onto it or stopped.
     let landed: { at: Position; standing: boolean } | null = null
     let nextRoom: number | null = null
-    // Held by the body alone (the feet's way clear): lifted by 1 at most (lifted).
+    // Held by the body alone (the feet's way clear, lowOver or feetClear): lifted by 1 at most (lifted).
     let byBody = false
     if (ahead.reach === 1n) {
       landed = settled(moved(at, axis, dir, 1n), items, down)
       const low = lowOver(roomHere, landed.at, items, down, body)
       if (low.stop) { ahead = { ...low.stop, reach: 0n }; landed = null; byBody = true } else nextRoom = low.room
     }
+    // Held at the point with the feet's level clear: the body alone again.
+    if (ahead.reach !== 1n && !byBody && body > 0 && feetClear(at, axis, dir, items, down)) byBody = true
     const lift = ahead.reach === 1n ? null : lifted(at, axis, dir, items, down, body, byBody ? 1n : STEP_UP_MAX)
     const next = lift ? lift.on : moved(at, axis, dir, 1n)
     // Held: the press stops on the last gibson it reached.

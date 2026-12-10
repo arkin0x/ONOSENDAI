@@ -84,9 +84,10 @@ const REGION_REQUIRES = 'the key of a place'
  * again. Not for a change only to tags nothing reads, such as the client tag
  * the guide's events gained when they moved to lib/signers.ts: a kept stage
  * without it still plays the same, and a bump would hand a player a new,
- * unopened chest.
+ * unopened chest. 10: the back step is solid down to the catch floor
+ * (course.ts BACK_STEP), so it can be climbed with the avatar's body (#33).
  */
-export const STAGE_VERSION = 9
+export const STAGE_VERSION = 10
 
 /** One player's stage, by pubkey. */
 export const STAGE_PREFIX = 'onosendai:tutorial:stage:'

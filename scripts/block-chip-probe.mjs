@@ -48,13 +48,13 @@ const settle = (page, ms = 600) => page.waitForTimeout(ms)
 const stack = (page) => page.evaluate(() => {
   const r = (el) => { const b = el.getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height) } }
   return [...document.querySelectorAll('.instruments button, .instruments .hudnotice, .compassdock, .terraindock button')]
-    .filter((el) => !el.closest('.hudpanel') && !el.closest('.blockchip-line'))
+    // NEARBY comes and goes with what is near the view, in the status row's reserved space (RECALL goes home): not a move.
+    .filter((el) => !el.closest('.hudpanel') && !el.closest('.blockchip-line') && !el.matches('.statchip--nearby'))
     .filter((el) => { const b = el.getBoundingClientRect(); return getComputedStyle(el).visibility === 'visible' && b.width > 0 && b.height > 0 })
     // Keyed by what the control is (its class, in order), not its words: a count that ticks (NEARBY) is not a move.
     .map((el, i, all) => { const cls = String(el.className).replace(/\bis-\S+/g, '').trim(); return { key: `${cls}#${all.slice(0, i).filter((o) => String(o.className).replace(/\bis-\S+/g, '').trim() === cls).length}`, box: r(el) } })
 })
-/** Every control there before is where it was (a count chip arriving in the status row's reserved space, NEARBY as the
- * city's pieces are counted, is the row's own coming and going, not a move). */
+/** Every control there before is where it was. */
 const sameStack = (a, b) => a.every((c) => b.some((d) => d.key === c.key && Math.abs(c.box.x - d.box.x) < 1 && Math.abs(c.box.y - d.box.y) < 1))
 const lost = (a, b) => a.filter((c) => !b.some((d) => d.key === c.key && Math.abs(c.box.x - d.box.x) < 1 && Math.abs(c.box.y - d.box.y) < 1))
 /** What changed between two looks at the stack: moved or gone (-), and new or moved to (+). */

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { BlueprintTool } from './hud/blueprint/BlueprintTool'
 import { useBlueprints } from './store/useBlueprints'
 import { startCompilerGrant } from './lib/blueprint/gameBlueprint'
@@ -163,8 +163,8 @@ import { useShards } from './store/useShards'
 import { useBuilder } from './store/useBuilder'
 import { useNoHud, useXorBits } from './store/hudSwitches'
 import { hiddenIn, hidesAny, useHideChoice } from './store/avatarHide'
-import { fingerInput, useFingerInput } from './hooks/useFingerInput'
-import { badNoticeUp, noHudApplies, useMenuReveal, useNoHudKeys } from './hud/noHud'
+import { fingerInput } from './hooks/useFingerInput'
+import { badNoticeUp, noHudApplies, useMenuReveal, useNoHudKeys, useNoHudTouches } from './hud/noHud'
 import { withoutHidden } from './lib/targets'
 import { CHAT_COVERS_PAD, linkChatAndPad, tapScene, usePad } from './store/usePad'
 
@@ -466,6 +466,8 @@ export default function App(): JSX.Element {
   // HOP), and so not when the menu closes over it either (store/mainOrView.ts oldPadHeld; owner, 2026-12-05).
   const oldPadHeld = useOldPadHeld()
   const showPad = padOpen && !menuCrowded && !oldPadHeld
+  // No HUD hiding the screen (below): read by the scene tap, which then folds nothing.
+  const noHudHidesRef = useRef(false)
 
   const onSceneTap = useCallback(() => {
     // WALK on a desktop: a tap on open scene takes the mouse again for looking (hooks/useMouseLock.ts), and folds nothing.
@@ -479,6 +481,9 @@ export default function App(): JSX.Element {
     // While the tutorial runs the controls stay out, so a stray tap never
     // folds them and COMMIT is always there to press (feedback item 5).
     if (useTutorial.getState().active && usePad.getState().open) return
+    // Under No HUD the stick, JUMP and DOWN are unseen but live (hud/noHud.ts): a tap on the scene leaves them where
+    // the finger expects them, rather than fold them away out of sight.
+    if (noHudHidesRef.current) return
     // With the chat open over the controls, this folds the chat (usePad). A click from a mouse or trackpad folds
     // nothing else: the controls stay out (usePad tapScene; owner, 2026-12-07). The last input decides, read live, so a
     // touch laptop or an iPad used with its trackpad counts as a mouse until a finger lands (hooks/useFingerInput.ts).
@@ -502,12 +507,13 @@ export default function App(): JSX.Element {
   const menuGuard = useGuard()
   // Settings > Interface > No HUD (hud/noHud.ts; owner, 2026-12-03): with the
   // menu closed, the 3D view alone, the menu button shown for a few seconds
-  // by a key or a tap in its corner. Every part of the screen below but the
-  // view, the menu button and a dialog is hidden by styles.css (.app--nohud),
-  // so nothing is unmounted and all of it is back the moment the menu opens.
+  // by a key, the whole HUD by a tap in the menu button's corner. Every part
+  // of the screen below but the view, the menu button, a dialog and the
+  // unseen live controls (.hudpad) is hidden by styles.css (.app--nohud), so
+  // nothing is unmounted and all of it is back the moment the menu opens. On
+  // a phone too, away from your head as at it (owner, 2026-12-10, item #50).
   const chipStops = useChipStops()
   const noticeUp = useNotices((s) => badNoticeUp(s.items))
-  const finger = useFingerInput()
   const noHudNow = noHudApplies({
     on: useNoHud(),
     menuOpen: showPanels,
@@ -519,12 +525,15 @@ export default function App(): JSX.Element {
     // OPEN chip a tap on a shard shows too: the HUD comes back with it, so the shard's card is one tap away, and goes
     // again once the chip is gone (hud/ShardOfferChip.tsx).
     waiting: chipStops || noticeUp || shardOffered,
-    // Away from your head with the way back on the HUD; with a finger there is no Escape to leave by.
-    away: viewing || driving || stationView || viewingSecret || regionOn || terrainOn,
-    finger,
   })
   useNoHudKeys(noHudNow)
   const menuShown = useMenuReveal((s) => s.shown)
+  // The whole HUD back for a few seconds (a tap where the menu button sits; hud/noHud.ts revealHud): the screen as if
+  // No HUD were off, each touch of it starting the time again.
+  const hudBack = useMenuReveal((s) => s.all)
+  useNoHudTouches(noHudNow && hudBack)
+  const noHudHides = noHudNow && !hudBack
+  useLayoutEffect(() => { noHudHidesRef.current = noHudHides })
 
   if (tv || tvLanding) {
     return (
@@ -537,7 +546,7 @@ export default function App(): JSX.Element {
   }
 
   return (
-    <div className={`app${bagOpen ? ' app--bag' : ''}${noHudNow ? ' app--nohud' : ''}${noHudNow && menuShown ? ' app--nohud-shown' : ''}`}>
+    <div className={`app${bagOpen ? ' app--bag' : ''}${noHudHides ? ' app--nohud' : ''}${noHudHides && menuShown ? ' app--nohud-shown' : ''}`}>
       <WorldScans />
       <OfferWatch hidden={crowded || secretOpen} onChange={setOfferUp} />
       {/* A 3D view that cannot start (no WebGL 2 context on an old iPad, say)
@@ -647,9 +656,9 @@ export default function App(): JSX.Element {
       {/* The compass, the plane letter on its corner (styles.css .compassdock). */}
       <div ref={compassGuard} className="compassdock">
         {/* No HUD hides it too, so it draws nothing while out of sight (hud/noHud.ts). */}
-        <Compass3D chunk={terrainOn} hidden={compassHidden || noHudNow} onTap={() => setViewMenuOpen((open) => !open)} />
+        <Compass3D chunk={terrainOn} hidden={compassHidden || noHudHides} onTap={() => setViewMenuOpen((open) => !open)} />
         {/* D or I, the plane, on the compass's corner, out of the way with it (hud/PlaneChip). */}
-        <PlaneChip hidden={compassHidden || noHudNow} />
+        <PlaneChip hidden={compassHidden || noHudHides} />
       </div>
       {/* Back to the default view while a pan holds it off the cursor: under the compass, in the view menu's place (hud/RecentreButton). */}
       {!crowded && !offerUp && !modalUp && !viewMenuOpen && <RecentreButton high={compassHidden} />}
@@ -658,7 +667,8 @@ export default function App(): JSX.Element {
           it. You cannot speak from someone else's head anyway. */}
       {!crowded && !offerUp && !deploying && !secretOpen && !spectating && shows('chat') && <ChatDock />}
       {!crowded && !offerUp && !deploying && viewMenuOpen && <ViewMenu onClose={() => setViewMenuOpen(false)} />}
-      <div hidden={modalUp}>
+      {/* Under No HUD unseen, and only the stick, JUMP and DOWN (GRAVITY) still take a finger (styles.css .hudpad). */}
+      <div className="hudpad" hidden={modalUp}>
         {showPad && !offerUp && <TouchControls />}
         {/* Not while placing: the deploy bar docks in this same corner
             (arkinox, 2026-10-12), and placing moves no avatar, so there is
@@ -765,7 +775,7 @@ export default function App(): JSX.Element {
         setPanelsOpen={setPanelsOpen}
         covering={menuCrowded}
         terrainOn={terrainOn}
-        noHudNow={noHudNow}
+        noHudNow={noHudHides}
         offerUp={offerUp}
         spectating={spectating}
         veil={veil('menu')}

@@ -4,18 +4,21 @@
  * chip (lib/targets.ts withoutHidden, store/avatarHide.ts):
  *
  * - No HUD hides the screen only with the menu closed, and steps aside
- *   wherever hiding would strand the player.
+ *   wherever hiding would strand the player. On a phone too, away from your
+ *   head as at it (owner, 2026-12-10, item #50, ruling B).
  * - A key press shows the menu button for MENU_REVEAL_MS, the time starting
  *   again at each press; a held key's repeats are one press; it puts itself
  *   away after, and at once when No HUD stops applying.
- * - A press on the hidden menu button only shows it; a press on it shown
- *   opens the menu. Showing it never opens the menu by itself.
+ * - A press on the hidden menu button only brings the whole HUD back for
+ *   MENU_REVEAL_MS, the time starting again at each touch of the HUD (not of
+ *   the scene); a press on it shown opens the menu. Showing it never opens
+ *   the menu by itself. A key shows only the menu button.
  * - A hidden avatar's marker is left out only when it is a presence marker:
  *   a target, Earth, a saved chunk and YOU keep theirs.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MENU_REVEAL_MS, badNoticeUp, endMenuReveal, menuPressOnlyReveals, noHudApplies, revealMenuButton, useMenuReveal, watchRevealKeys, type NoHudScene } from '../noHud'
+import { MENU_REVEAL_MS, badNoticeUp, endMenuReveal, menuPressOnlyReveals, noHudApplies, revealHud, revealMenuButton, touchHud, useMenuReveal, watchHudTouches, watchRevealKeys, type NoHudScene } from '../noHud'
 import { withoutHidden, type CyberTarget } from '../../lib/targets'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -26,8 +29,10 @@ const CSS = read('styles.css')
 const CHIPFOLD = read('hud', 'ChipFold.tsx')
 const CRASHNOTE = read('hud', 'CrashNote.tsx')
 const SCENE = read('scene', 'Scene.tsx')
+const MENU_BUTTON = read('hud', 'MenuButton.tsx')
+const TOUCH = read('hud', 'TouchControls.tsx')
 
-const PLAY: NoHudScene = { on: true, menuOpen: false, menuReachable: true, guided: false, task: false, elsewhere: false, waiting: false, away: false, finger: false }
+const PLAY: NoHudScene = { on: true, menuOpen: false, menuReachable: true, guided: false, task: false, elsewhere: false, waiting: false }
 
 describe('when No HUD applies', () => {
   it('only with the switch on and the menu closed', () => {
@@ -46,7 +51,6 @@ describe('when No HUD applies', () => {
 
   it('steps aside while a chip that stops you or a notice waits: on a phone the open menu covers them, so hidden they would never show', () => {
     expect(noHudApplies({ ...PLAY, waiting: true })).toBe(false)
-    expect(noHudApplies({ ...PLAY, waiting: true, finger: true })).toBe(false)
     // App: RELOAD TO MOVE, a broken chain, a stalled signer, a game left open and CHUNK LOCK (useChipStops), a red notice
     // on the line, or the OPEN chip a tap on a shard shows (hud/ShardOfferChip.tsx).
     expect(APP).toContain('waiting: chipStops || noticeUp || shardOffered,')
@@ -63,26 +67,55 @@ describe('when No HUD applies', () => {
     expect(badNoticeUp({ chain: { tone: 'bad' }, hyperspace: { tone: 'warn' } })).toBe(true)
   })
 
-  it('away from your head with the way back on the HUD: off with a finger, on with a keyboard (Escape leaves)', () => {
-    expect(noHudApplies({ ...PLAY, away: true, finger: true })).toBe(false)
-    expect(noHudApplies({ ...PLAY, away: true, finger: false })).toBe(true)
-    // At your head a finger keeps it: nothing to leave.
-    expect(noHudApplies({ ...PLAY, away: false, finger: true })).toBe(true)
-    // App: a VIEW (driven or not), a hyperspace stop, a secret region, region mode, TERRAIN; the finger is the last input used.
-    expect(APP).toContain('away: viewing || driving || stationView || viewingSecret || regionOn || terrainOn,')
-    expect(APP).toContain('const finger = useFingerInput()')
+  it('on a phone too, in TERRAIN, WALK, a VIEW, a stop, a secret region and region mode (owner, 2026-12-10, item #50: ruling B)', () => {
+    // It used to step aside away from your head with a finger, which is where a phone spends almost all its time.
+    expect((Object.keys(PLAY) as string[]).sort()).toEqual(['elsewhere', 'guided', 'menuOpen', 'menuReachable', 'on', 'task', 'waiting'])
+    const app = APP.slice(APP.indexOf('const noHudNow = noHudApplies({'), APP.indexOf('useNoHudKeys(noHudNow)'))
+    expect(app).not.toContain('away:')
+    expect(app).not.toContain('finger')
+    expect(APP).not.toContain('useFingerInput()')
   })
 })
 
 describe('what No HUD hides and what it leaves', () => {
   it('the compass and the plane chip are hidden by their own switch, so the compass draws nothing out of sight', () => {
-    expect(APP).toContain('hidden={compassHidden || noHudNow}')
-    expect(APP).toContain('<PlaneChip hidden={compassHidden || noHudNow} />')
+    expect(APP).toContain('hidden={compassHidden || noHudHides}')
+    expect(APP).toContain('<PlaneChip hidden={compassHidden || noHudHides} />')
+  })
+
+  it('hides while not brought back: the whole HUD back takes .app--nohud off, and the menu button acts as shown', () => {
+    expect(APP).toContain('const hudBack = useMenuReveal((s) => s.all)')
+    expect(APP).toContain('const noHudHides = noHudNow && !hudBack')
+    expect(APP).toContain("${noHudHides ? ' app--nohud' : ''}${noHudHides && menuShown ? ' app--nohud-shown' : ''}")
+    expect(APP).toContain('noHudNow={noHudHides}')
+    // While back, each touch of the HUD starts its time again.
+    expect(APP).toContain('useNoHudTouches(noHudNow && hudBack)')
+    // The hidden menu button's first press brings the whole HUD back, not only itself.
+    expect(MENU_BUTTON).toContain('if (menuPressOnlyReveals(noHudNow, useMenuReveal.getState().shown)) { revealHud(); return }')
+  })
+
+  it('the stick, JUMP and DOWN (GRAVITY) stay live, unseen, and nothing else in their box takes a touch (ruling B)', () => {
+    // The controls' box is left out of the display: none, made unseen as a whole, and only the stick zone and the
+    // JUMP and DOWN group keep their touches (noHudLiveControls.test.ts proves it in a browser).
+    expect(CSS).toContain('.app--nohud > :not(.scene-view):not(.hamburger-menu):not(.hudpad):not([aria-modal="true"]):not(:has([aria-modal="true"])) {')
+    expect(CSS).toContain('.app--nohud > .hudpad { opacity: 0; }')
+    expect(CSS).toContain('.app--nohud > .hudpad :not(.walkstick, .walkstick *, .walkside, .walkside *) { pointer-events: none !important; }')
+    expect(APP).toMatch(/<div className="hudpad" hidden=\{modalUp\}>\s*\{showPad && !offerUp && <TouchControls \/>\}/)
+    // The stick zone and JUMP and DOWN are TouchControls' own; DOWN's other face is GRAVITY, the phone's one gravity control.
+    expect(TOUCH).toContain('<WalkStickZone terrain={terrainOn}')
+    expect(TOUCH).toContain('<div ref={sideGuard} className="walkside"')
+    expect(TOUCH).toContain("sub: 'GRAVITY'")
+  })
+
+  it('a tap on the scene folds nothing while hidden, so the unseen controls stay where the finger expects them', () => {
+    const tap = APP.slice(APP.indexOf('const onSceneTap = useCallback('), APP.indexOf('tapScene(!fingerInput())'))
+    expect(tap).toContain('if (noHudHidesRef.current) return')
+    expect(APP).toContain('useLayoutEffect(() => { noHudHidesRef.current = noHudHides })')
   })
 
   it('a 3D view that cannot start still says why: its crash note is a dialog, which No HUD never hides', () => {
     // The rule hides every part of the app but the view, the menu button and a dialog, or a part holding one.
-    expect(CSS).toContain('.app--nohud > :not(.scene-view):not(.hamburger-menu):not([aria-modal="true"]):not(:has([aria-modal="true"])) {')
+    expect(CSS).toContain('.app--nohud > :not(.scene-view):not(.hamburger-menu):not(.hudpad):not([aria-modal="true"]):not(:has([aria-modal="true"])) {')
     // The scene's boundary stands straight in the app, and its note (the WebGL hint among it) is that dialog.
     expect(APP).toMatch(/function SceneGuard\(\): JSX\.Element \{\s*return <Guard where="the 3D view" closable=\{false\}><Scene \/><\/Guard>/)
     expect(CRASHNOTE).toMatch(/return \(\s*<div className="modal" role="alertdialog" aria-modal="true"/)
@@ -182,8 +215,8 @@ describe('a press on the menu button under No HUD', () => {
 
   it('hidden, the first press only shows it; shown, the next press opens the menu', () => {
     let opened = 0
-    // App's onClick on the menu button, the same two calls.
-    const press = (): void => { if (menuPressOnlyReveals(true, useMenuReveal.getState().shown)) revealMenuButton(); else opened++ }
+    // MenuButton's onClick, the same two calls.
+    const press = (): void => { if (menuPressOnlyReveals(true, useMenuReveal.getState().shown)) revealHud(); else opened++ }
     press()
     expect(opened).toBe(0)
     expect(useMenuReveal.getState().shown).toBe(true)
@@ -193,7 +226,7 @@ describe('a press on the menu button under No HUD', () => {
 
   it('showing it never opens the menu by itself, however long it is left', () => {
     let opened = 0
-    const press = (): void => { if (menuPressOnlyReveals(true, useMenuReveal.getState().shown)) revealMenuButton(); else opened++ }
+    const press = (): void => { if (menuPressOnlyReveals(true, useMenuReveal.getState().shown)) revealHud(); else opened++ }
     press()
     vi.advanceTimersByTime(MENU_REVEAL_MS * 3)
     expect(opened).toBe(0)
@@ -207,6 +240,65 @@ describe('a press on the menu button under No HUD', () => {
     expect(menuPressOnlyReveals(false, false)).toBe(false)
     expect(menuPressOnlyReveals(false, true)).toBe(false)
     expect(menuPressOnlyReveals(true, true)).toBe(false)
+  })
+})
+
+describe('the whole HUD back on a tap in the corner (ruling B)', () => {
+  beforeEach(() => { vi.useFakeTimers(); endMenuReveal() })
+  afterEach(() => { endMenuReveal(); vi.useRealTimers() })
+
+  it('a press where the hidden menu button sits brings back the whole HUD, the menu button with it, for MENU_REVEAL_MS', () => {
+    revealHud()
+    expect(useMenuReveal.getState()).toEqual({ shown: true, all: true })
+    vi.advanceTimersByTime(MENU_REVEAL_MS - 1)
+    expect(useMenuReveal.getState()).toEqual({ shown: true, all: true })
+    vi.advanceTimersByTime(1)
+    expect(useMenuReveal.getState()).toEqual({ shown: false, all: false })
+  })
+
+  it('a key shows the menu button alone, so walking on keys never keeps the whole HUD up', () => {
+    revealMenuButton()
+    expect(useMenuReveal.getState()).toEqual({ shown: true, all: false })
+    // A touch with only the button shown starts nothing.
+    touchHud()
+    expect(useMenuReveal.getState().all).toBe(false)
+    // A key while the whole HUD is back keeps it back, its time started again.
+    revealHud()
+    vi.advanceTimersByTime(2000)
+    revealMenuButton()
+    vi.advanceTimersByTime(2000)
+    expect(useMenuReveal.getState()).toEqual({ shown: true, all: true })
+    vi.advanceTimersByTime(1000)
+    expect(useMenuReveal.getState()).toEqual({ shown: false, all: false })
+  })
+
+  it('each touch of the HUD while it is back starts the time again; a touch of the scene does not', () => {
+    const target = new FakeWindow()
+    const stop = watchHudTouches(target)
+    // Watched in the capture phase, never stopped.
+    expect(target.listeners.map((l) => [l.type, l.capture])).toEqual([['pointerdown', true]])
+    // A press, its target on the 3D view (inside .scene-view) or on some part of the HUD.
+    const touch = (onScene: boolean): Event => {
+      const e = new Event('pointerdown', { cancelable: true })
+      Object.defineProperty(e, 'target', { value: { closest: (q: string) => (onScene && q === '.scene-view' ? {} : null) } })
+      return e
+    }
+    revealHud()
+    vi.advanceTimersByTime(2500)
+    const e = touch(false)
+    target.dispatchEvent(e)
+    expect(e.defaultPrevented).toBe(false)
+    vi.advanceTimersByTime(2500)
+    expect(useMenuReveal.getState().all).toBe(true)
+    // The scene is not the HUD: panning the view does not keep it up.
+    target.dispatchEvent(touch(true))
+    vi.advanceTimersByTime(500)
+    expect(useMenuReveal.getState().all).toBe(false)
+    // Hidden again, a touch of the HUD brings nothing back (only the corner does).
+    target.dispatchEvent(touch(false))
+    expect(useMenuReveal.getState().all).toBe(false)
+    stop()
+    expect(target.listeners).toEqual([])
   })
 })
 

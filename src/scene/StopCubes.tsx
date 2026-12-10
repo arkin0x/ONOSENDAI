@@ -7,7 +7,9 @@
  * honestly visible near gibson scale; smaller than that it is held at a fixed
  * size ON SCREEN (lib/markerSize.ts), so a stop you have flown to never
  * vanishes into a subpixel and never swells into a billboard at 2^84, where a
- * floor in cells used to fill the view (arkinox, 2026-10-15).
+ * floor in cells used to fill the view (arkinox, 2026-10-15). On Earth that
+ * size is twice the hyperjump dot it marks, never wider than the planet's
+ * radius on screen (lib/hyperspace/earthDots.ts; owner, 2026-12-10).
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
@@ -22,6 +24,9 @@ import { LANDFALL_DETAIL_SCALE_MAX, stopsDrawn, type Stop } from '../lib/hypersp
 import { selectStopInScene, stopPlane, stopPosition } from '../hud/HyperspacePanel'
 import { WorldLabel } from './WorldLabel'
 import { DEST_CUBE_PX, FLEET_CUBE_PX, markerSide, projScaleOf } from '../lib/markerSize'
+import { landfallDotPx, markCubePx, planetRadiusPx } from '../lib/hyperspace/earthDots'
+import { interestSphere } from '../lib/hyperspace/interest'
+import { earthInRender } from './Earth'
 import { useStopMarks } from '../store/useStopMarks'
 import { useDrawReach } from './buildZoom'
 
@@ -60,6 +65,11 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const destination = useHyperspace((s) => s.destination)
   // StopField's NEAREST cube stands where that stop is; the fleet leaves it be.
   const nearestMarked = useStopMarks((s) => s.nearest)
+  const focus = useCyberspace((s) => s.focus)
+  // On Earth the selected cube is twice the hyperjump dot it marks (StopField: the sphere of interest's ladder, or
+  // 1/60 of the planet's radius on screen on the open globe), never wider than that radius (owner, 2026-12-10).
+  const inSphere = anchorPlane === 0 && interestSphere(focus, scaleExp) !== null
+  const globe = useMemo(() => earthInRender(anchor, scaleExp, anchorPlane, axes), [anchor, scaleExp, anchorPlane, axes])
 
   // As far as the fog's end needs (buildZoom.ts).
   const reach = useDrawReach((s) => Math.max(REACH, s.reach))
@@ -140,10 +150,16 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
     const projScale = projScaleOf(size.height, (camera as PerspectiveCamera).fov ?? 55)
     const g = spin.current
     if (g) {
+      let destPx = DEST_CUBE_PX
+      if (globe) {
+        const [cx, cy, cz] = globe.centre
+        const radiusPx = planetRadiusPx(globe.radius, Math.hypot(camera.position.x - cx, camera.position.y - cy, camera.position.z - cz), projScale)
+        destPx = markCubePx(landfallDotPx(inSphere, scaleExp, radiusPx), radiusPx)
+      }
       for (const child of g.children) {
         child.rotation.y += dt * 0.9
         child.rotation.x += dt * 0.45
-        fitCube(child, camera.position, scratch, gibson, DEST_CUBE_PX, projScale)
+        fitCube(child, camera.position, scratch, gibson, destPx, projScale)
       }
     }
     const f = fleet.current
@@ -254,7 +270,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
             text={`BLOCK ${stop.height}`}
             color={DEST_COLOR}
             at={centre}
-            clear={{ trueSide: gibson, minPx: DEST_CUBE_PX }}
+            clear={{ trueSide: gibson, minPx: globe ? markCubePx(landfallDotPx(inSphere, scaleExp, Infinity), Infinity) : DEST_CUBE_PX }}
             align="center"
             px={11}
             opacity={0.95}

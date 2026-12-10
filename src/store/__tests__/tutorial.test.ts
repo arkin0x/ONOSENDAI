@@ -299,11 +299,14 @@ describe('the script', () => {
 
   it('keeps only the chips a step teaches with, and no others (feedback item 3)', () => {
     const keep = (id: string): string[] => TUTORIAL_SCRIPT.steps.find((s) => s.id === id)?.keepChips ?? []
-    // Opening and taking from a chest needs NEARBY (FOUND HERE until 2026-11-26); spectating a friend needs the chain chip.
-    expect(keep('open')).toEqual(['nearby'])
-    expect(keep('take')).toEqual(['nearby'])
-    expect(keep('finish')).toEqual(['nearby'])
+    // Spectating a friend needs the chain chip.
     expect(keep('friend')).toEqual(['chain'])
+    // The NEARBY chip is never up in the tutorial (owner item #53, 2026-12-10: "in tutorial, the found nearby chip
+    // looks out of place. should be hidden"), not even on the chest cards; no line sends the player to it.
+    for (const s of TUTORIAL_SCRIPT.steps) {
+      expect(s.keepChips ?? [], s.id).not.toContain('nearby')
+      for (const t of [s.caption, s.captionDone, s.hint, s.explain]) if (t) expect(t, s.id).not.toMatch(/NEARBY/)
+    }
     // The welcome, the box and the course teach with none.
     expect(keep('welcome')).toEqual([])
     expect(keep('box')).toEqual([])

@@ -15,5 +15,11 @@
     ],
     "theme_color": "#000000",
     "background_color": "#000000",
-    "display": "standalone"
+    "display": "standalone",
+    "protocol_handlers": [
+        {
+            "protocol": "web+cyberspace",
+            "url": "/link?u=%s"
+        }
+    ]
 }

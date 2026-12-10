@@ -27,6 +27,9 @@
   /* Play inside a game (lib/palette.ts GAME): never a travel color. */
   --game: #ff7ad9;
   --ok: #52e39f;
+  /* Hidden audio's FADE START and FADE END rings (lib/palette.ts FADE_START, FADE_END): their cards carry the same. */
+  --fade-start: #2f81f7;
+  --fade-end: #ff3b4e;
   --panel: rgba(6, 14, 22, 0.82);
   --border: rgba(0, 229, 255, 0.22);
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
@@ -5955,6 +5958,9 @@ select.avatars__input option:checked {
   --fill: rgba(6, 14, 22, 0.9);
 }
 .dcards__tile.is-on .dcards__face { --border-c: var(--accent); --fill: var(--accent); color: #05070d; }
+/* FADE START's and FADE END's tiles: the icon alone in their rings' colour, never the name (picked, the tile is the accent's, as every other). */
+.dcards__tile.is-fade-start:not(.is-on) .dcards__face > svg { color: var(--fade-start); }
+.dcards__tile.is-fade-end:not(.is-on) .dcards__face > svg { color: var(--fade-end); }
 .dcards__tile.is-dim .dcards__face { opacity: 0.45; }
 .dcards__tile.is-room .dcards__face { --border-c: rgba(255, 59, 78, 0.75); color: #ff8a95; }
 .dcards__tile.is-room.is-on .dcards__face { --border-c: #ff3b4e; --fill: #ff3b4e; color: #fff; }
@@ -6112,6 +6118,9 @@ select.avatars__input option:checked {
 .dcard__btn:disabled { opacity: 0.35; cursor: default; }
 .dcard__btn:focus-visible, .dcards__tile:focus-visible, .dstrip:focus-visible, .deploybar__deploy:focus-visible, .deploybar__cancel:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
 .dcard__typed { padding: 0; border: 0; border-bottom: 1px dashed rgba(200, 245, 255, 0.5); background: none; color: inherit; font: inherit; cursor: text; -webkit-touch-callout: none; }
+/* The line under FADE START's and FADE END's number, in their rings' colour. */
+.dcard.is-fade-start button.dcard__typed { border-bottom-color: var(--fade-start); }
+.dcard.is-fade-end button.dcard__typed { border-bottom-color: var(--fade-end); }
 /* Typed values are not chamfered: the house white 2px line as an outline (Shift+A / Shift+D land on them too). */
 button.dcard__typed:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 14, 22, 0.9); border-bottom: 1px solid var(--accent); outline: none; }
@@ -10144,6 +10153,19 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
  * tint and an accent rule on its left, no more. */
 .chat__mention { color: var(--accent, #00e5ff); }
 .chat__mention.is-me { font-weight: 600; }
+/* A cyberspace: link in a chat line, comment, message or agent talk (hud/CyberspaceLinkText.tsx): the accent, a thin underline, and it breaks anywhere, so 64 hex never push the line wide. */
+.cslink {
+  color: var(--accent, #00e5ff);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  text-decoration-color: rgba(0, 229, 255, 0.45);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.cslink:hover, .cslink:focus-visible { text-decoration-color: currentColor; }
 .chat__line.is-for-me {
   margin: 0 -4px;
   padding: 3px 4px;
@@ -21695,3 +21717,27 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   cursor: pointer;
 }
 .pfov__reset:disabled { opacity: 0.4; cursor: default; }
+
+/* Settings > Interface: Open cyberspace links here, the words and ALLOW on the right (hud/CyberspaceLinksSetting.tsx).
+   The button keeps its width whether it says ALLOW or ASKED, so nothing moves after the tap. */
+.cslinks { align-items: center; gap: 12px; }
+.cslinks__text { flex: 1 1 auto; min-width: 0; cursor: default; }
+.cslinks__btn {
+  --cham-cut: 6px;
+  --cham-line: rgba(0, 229, 255, 0.4);
+  --cham-fill: rgba(6, 14, 22, 0.92);
+  flex: none;
+  width: 76px;
+  min-height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #fff;
+  cursor: pointer;
+}
+.cslinks__btn.is-on { --cham-line: rgba(0, 229, 255, 0.75); }
+.cslinks__btn.is-on svg { color: var(--accent); }

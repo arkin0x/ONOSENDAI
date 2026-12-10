@@ -111,6 +111,20 @@ export const EARTH = '#2f81f7'
  */
 export const MERIDIAN = '#4bc9a7'
 /**
+ * Hidden audio's two spheres (owner, 2026-12-10: "FADE START rings are blue,
+ * FADE END rings are red"): the rings drawn round a sound being placed and
+ * round the sounds in the world (scene/AudioSphereGhost.tsx FadeRings), and
+ * the same two on the FADE START and FADE END cards (hud/DeployBar.tsx,
+ * styles.css --fade-start and --fade-end), so a card says which rings it
+ * sets. FADE START is EARTH's blue and FADE END the room's red (styles.css
+ * .is-room): both house colours, and both strong enough to hold a one-pixel
+ * line over white, orange and teal blocks and over black space alike. Blue
+ * and red sit on opposite sides of the wheel, so the two spheres stay apart
+ * even one gibson from each other.
+ */
+export const FADE_START = '#2f81f7'
+export const FADE_END = '#ff3b4e'
+/**
  * The shoreline.
  *
  * Green because a coastline is the edge of land, and green is what land is,

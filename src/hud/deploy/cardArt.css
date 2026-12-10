@@ -172,7 +172,7 @@
 .dcart--trigger .dc-p{animation:dc-trigger-m 3s infinite}
 .dcart--trigger .dc-z{animation:dc-trigger-z 3s infinite}
 @keyframes dc-trigger-m{0%{transform:translate(0,0)}50%,100%{transform:translate(28px,-22px)}}
-@keyframes dc-trigger-z{0%,45%{fill:none}50%,80%{fill:rgba(0,229,255,.25)}100%{fill:none}}
+@keyframes dc-trigger-z{0%,45%{fill:none}50%,80%{fill:rgba(47,129,247,.3)}100%{fill:none}}
 .dcart--trigger *{transform-box:fill-box;transform-origin:center}
 .dcart--trigger [transform]{transform-box:view-box;transform-origin:0 0}
 @media (prefers-reduced-motion:reduce){.dcart--trigger *{animation:none!important}}

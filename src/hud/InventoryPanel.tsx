@@ -111,6 +111,7 @@ import { itemEntry, placeFromBag, useBagRow, useRowGrab } from '../terrain/bagPl
 import { openBagOn } from '../terrain/openBag'
 import { BagPick } from '../terrain/BagPick'
 import { lendBagPanel, lendSlotArt } from '../terrain/bagPanels'
+import { CyberspaceLinkText } from './CyberspaceLinkText'
 
 /** How a held item came to be held, in a word for the row. */
 const SOURCE: Record<HeldItem['source'], string> = { forged: 'forged by you', found: 'found', taken: 'taken', pasted: 'pasted' }
@@ -614,7 +615,7 @@ export function TakenRow({ item, fresh = false, focused = false }: { item: HeldI
       )}
       {open && item.type === 'message' && (
         <div className="held__details">
-          <MessageText text={item.text ?? ''} tags={item.event?.tags} words={(t) => <blockquote className="secret__message">{t}</blockquote>} />
+          <MessageText text={item.text ?? ''} tags={item.event?.tags} words={(t) => <blockquote className="secret__message"><CyberspaceLinkText text={t} /></blockquote>} />
         </div>
       )}
       {item.type === 'chest' && item.chest && <div className="held__contents" ref={setContents} />}

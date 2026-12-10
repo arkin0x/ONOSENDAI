@@ -78,9 +78,29 @@
  * of you and the look centre: blocks near either draw fully, the band forms
  * at the edge of both rings, and a block is dropped only when it is past its
  * own distance from both. With no look centre the second is you.
+ *
+ * Seams inside solid rock (owner, 2026-12-10: "perf took a hit when I went
+ * from 3 > 4 surveyed chunks in my local area visible (on my phone)"). The floors a dropped group
+ * leaves (lib/terrain/mesh.ts Seams) lie every DROP_GROUP blocks through
+ * all the rock, and with chunks lined up in front of the camera they were
+ * about 40% of what the GPU drew and threw away behind the ground's face.
+ * A seam is only seen by a line of sight that got into the rock where a
+ * group is dropped (a dropped group's blocks still hide the faces of the
+ * blocks beside it, so its pit has open walls). So the vertex shader folds
+ * away a seam whose group above, and every group round that, is well inside
+ * the blocks held round a centre, while the camera is inside them too
+ * (seamCut): every point of such a seam, and the camera, lie in the cube
+ * round that centre with no dropped block in it, and the cube is convex, so
+ * no line of sight between them crosses a dropped block. Nothing else
+ * changes: the same picture, no meshing again, and taps and walking read
+ * the blocks, never the mesh. With the camera further out (zoomed out a
+ * long way) every seam is drawn, as before; so too while the blocks are not
+ * at rest (seamsHeld: a chunk hidden for its light, a mesh on its way, a
+ * chunk coming in) or the camera is in the rock, and in a render from
+ * another camera (withEverySeam).
  */
 
-import { ClampToEdgeWrapping, Color, CustomBlending, Data3DTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, NearestFilter, OneFactor, OneMinusSrcAlphaFactor, RGBAFormat, ShaderMaterial, SrcAlphaFactor, UnsignedByteType, Vector3, ZeroFactor } from 'three'
+import { ClampToEdgeWrapping, Color, CustomBlending, Data3DTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, NearestFilter, OneFactor, OneMinusSrcAlphaFactor, RGBAFormat, ShaderMaterial, SrcAlphaFactor, UnsignedByteType, Vector2, Vector3, ZeroFactor } from 'three'
 import { BG } from '../lib/palette'
 import { STENCIL_MARK } from '../scene/shardFaces'
 import { ATLAS, CELL, PER_ROW, buildAtlas } from '../lib/terrain/tiles'
@@ -198,6 +218,93 @@ export function blockDropped(cell: Cell3, you: Cell3, look: Cell3 | null = null)
   return groupDropped([Math.floor(cell[0] / DROP_GROUP), Math.floor(cell[1] / DROP_GROUP), Math.floor(cell[2] / DROP_GROUP)], you, look)
 }
 
+/** A seam facing up, as its face float says (lib/terrain/mesh.ts SEAM_FACE): the only seams the mesh draws by default. */
+export const UP_SEAM = 3 + SEAM_FACE
+/** How much nearer than a dropped block's reach the camera must be for seamCut, in blocks: slack for a frame's move. */
+export const SEAM_EYE_SLACK = 1
+
+/**
+ * How far from you, and from the look centre, a seam's group above may be
+ * (its centre, Chebyshev, blocks) for the seam to be folded away, or -1 for
+ * none (the shader's seamCut). A dropped group's centre is past EDGE_NEAR,
+ * so its blocks are more than EDGE_NEAR - DROP_GROUP / 2 from both centres;
+ * in the cube nearer than that round a centre there is none. A seam whose
+ * group above is within EDGE_NEAR - DROP_GROUP lies wholly in that cube.
+ * When the camera (`eye`, cs offsets) is in it too, every line of sight
+ * from the camera to the seam stays in it, so the seam is reached only
+ * through drawn faces of kept blocks: under the block over it, never seen.
+ * With the camera outside (or within SEAM_EYE_SLACK of it), none is
+ * folded away round that centre.
+ *
+ * Only at rest (seamsHeld): the proof takes every block's faces as the
+ * mesh draws them now and every drop as the band makes it, so while that is
+ * not so the caller gives no camera (null) and every seam is drawn.
+ */
+export function seamCut(eye: Cell3 | null, you: Cell3, look: Cell3 | null = null, edgeNear = EDGE_NEAR, out: [number, number] = [0, 0]): [number, number] {
+  // A block less for the camera: the scene may move it after the blocks are told where it is, a frame behind.
+  const clear = edgeNear - DROP_GROUP / 2 - SEAM_EYE_SLACK
+  const reach = edgeNear - DROP_GROUP
+  const l = look ?? you
+  out[0] = eye !== null && Math.max(Math.abs(eye[0] - you[0]), Math.abs(eye[1] - you[1]), Math.abs(eye[2] - you[2])) <= clear ? reach : -1
+  out[1] = eye !== null && Math.max(Math.abs(eye[0] - l[0]), Math.abs(eye[1] - l[1]), Math.abs(eye[2] - l[2])) <= clear ? reach : -1
+  return out
+}
+
+/** What TerrainLayer.tsx knows each frame that seamCut's proof does not see. */
+export interface SeamWatch {
+  /** Chunks with blocks not drawn yet: hidden until their light comes (their blocks already hide the faces beside them). */
+  hidden: number
+  /** Meshes on their way, or chunks waiting to be meshed: a chunk's mesh lags its blocks and its neighbours' (a first survey, mining at a chunk's edge). */
+  meshing: number
+  /** Chunks coming in (#1209's appear): their groups drop anywhere in them, and the bound moves with you while they do. */
+  appearing: number
+  /** The camera in a solid cell: it sees from inside the rock, past any face. */
+  eyeInRock: boolean
+}
+
+/**
+ * Whether every seam is drawn this frame: something the proof of seamCut
+ * does not see is going on (SeamWatch). Each lasts a moment (a light, a
+ * mesh, APPEAR_MS) or is a view already from inside the rock; the fold comes
+ * back once it is over.
+ */
+export function seamsHeld(w: SeamWatch): boolean {
+  return w.hidden > 0 || w.meshing > 0 || w.appearing > 0 || w.eyeInRock
+}
+
+/** Every material's seamCut, so a render from another camera can draw every seam (withEverySeam). */
+const cuts = new Set<Vector2>()
+/** seamCut's values held while withEverySeam runs, restored after. */
+const held: number[] = []
+
+/**
+ * Runs `draw` with every seam drawn: for a render from a camera other than
+ * the one seamCut was worked out for (scene/PortalMirrors.tsx's windows).
+ * Restores every material's cut after, whatever happens.
+ */
+export function withEverySeam<T>(draw: () => T): T {
+  held.length = 0
+  for (const v of cuts) { held.push(v.x, v.y); v.set(-1, -1) }
+  try {
+    return draw()
+  } finally {
+    let i = 0
+    for (const v of cuts) { v.set(held[i], held[i + 1]); i += 2 }
+  }
+}
+
+/**
+ * Whether the seam facing up on top of the group at `g` (cs offsets, in
+ * groups; the floor it leaves under the group above) is drawn, its own group
+ * kept: unless the group above is within seamCut of you or the look centre,
+ * and its chunk is all in (`appear`, 1 at rest). Mirrors the vertex shader.
+ */
+export function seamDrawn(g: Cell3, cut: readonly [number, number], you: Cell3, look: Cell3 | null = null, appear = 1): boolean {
+  if (appear < 1) return true
+  const up: Cell3 = [g[0], g[1] + 1, g[2]]
+  return groupDistance(up, you) > cut[0] && groupDistance(up, look ?? you) > cut[1]
+}
+
 /** How near a chunk at `off` comes to `at` (Chebyshev, blocks; 0 inside it). */
 function chunkNear(off: Cell3, at: Cell3): number {
   let near = 0
@@ -267,6 +374,8 @@ uniform vec3 chunkRel;
 uniform vec3 lookRel;
 /** The chunk's first group folded for the hash (chunkFold). */
 uniform vec3 chunkFold;
+/** How far a seam's group above may be from you (x) and the look centre (y) for the seam to be folded away, or -1 (seamCut). */
+uniform vec2 seamCut;
 /** Where the band of drops begins and ends, in blocks from you. */
 uniform float edgeNear;
 uniform float edgeFar;
@@ -291,6 +400,20 @@ void main() {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
+#ifndef TV_CUTAWAY
+  // A seam facing up under a group well inside the blocks held round you or the look centre, the camera inside them too
+  // (seamCut): under solid rock, never seen. Off past the clip box as a dropped group is. TV's cutaway shows them, and a
+  // chunk coming in (appear under 1) keeps them: its groups drop wherever they are.
+  if (appear >= 1.0 && abs(face - ${UP_SEAM.toFixed(1)}) < 0.5) {
+    vec3 su = (inChunk + vec3(0.5, 1.5, 0.5)) * ${DROP_GROUP.toFixed(1)};
+    vec3 sd = abs(chunkRel + su);
+    vec3 sl = abs(lookRel + su);
+    if (max(sd.x, max(sd.y, sd.z)) <= seamCut.x || max(sl.x, max(sl.y, sl.z)) <= seamCut.y) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+  }
+#endif
   vLocal = position;
   vRel = chunkRel + position;
   vLookRel = lookRel + position;
@@ -455,6 +578,10 @@ export interface FieldReach {
   youCell: readonly [number, number, number]
   /** The look centre's gibson's centre likewise (terrain/lookCentre.ts), or null (none): the blocks drop out by the nearer of the two. */
   lookCell?: readonly [number, number, number] | null
+  /** The camera, in cs offsets from the field's origin, or null: seams inside the rock are folded away only while it is near enough (seamCut). */
+  eyeAt?: readonly [number, number, number] | null
+  /** Every seam drawn this frame (seamsHeld): seamCut is not told the camera. */
+  seamsHeld?: boolean
 }
 
 export interface TerrainMaterial {
@@ -556,6 +683,8 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
       eyeLight: { value: EYE_LAMP.light },
       eyeReach: { value: EYE_LAMP.reach },
       lampReach: { value: 0 },
+      // Every seam drawn until setReach says where the camera is (TV never does).
+      seamCut: { value: new Vector2(-1, -1) },
       // No edge until setReach gives one (TV never does).
       edgeNear: { value: 1e9 },
       edgeFar: { value: 2e9 },
@@ -586,6 +715,9 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
   const you: [number, number, number] = [0, 0, 0]
   const look: [number, number, number] = [0, 0, 0]
   const heldCorner: [number, number, number] = [0, 0, 0]
+  /** seamCut's answer, filled in place each frame. */
+  const cut: [number, number] = [-1, -1]
+  cuts.add(material.uniforms.seamCut.value as Vector2)
   /** Every chunk's corner (cs offsets), its chunkRel and its lookRel, kept while its materials live, to move when you or the look centre do. */
   const chunks = new Set<{ at: readonly [number, number, number]; rel: { value: Vector3 }; lookRel: { value: Vector3 } }>()
   const relOf = (at: readonly [number, number, number], out: Vector3, from: readonly [number, number, number] = you): Vector3 => out.set(at[0] - from[0], at[1] - from[1], at[2] - from[2])
@@ -629,6 +761,8 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
         for (const c of chunks) { if (youMoved) relOf(c.at, c.rel.value); relOf(c.at, c.lookRel.value, look) }
         if (youMoved) placeHeld()
       }
+      seamCut(r.seamsHeld ? null : r.eyeAt ?? null, you, look, u.edgeNear.value as number, cut)
+      ;(u.seamCut.value as Vector2).set(cut[0], cut[1])
     },
     forChunk: (lit, off, appear = material.uniforms.appear as { value: number }) => {
       const rel = { value: new Vector3(NO_CHUNK, NO_CHUNK, NO_CHUNK) }
@@ -666,6 +800,6 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
       if (corner) { heldCorner[0] = corner[0]; heldCorner[1] = corner[1]; heldCorner[2] = corner[2]; placeHeld() }
       u.heldOn.value = 1
     },
-    dispose: () => { material.dispose(); clearMaterial.dispose(); atlas.dispose(); full.dispose(); none.dispose(); heldTex?.dispose() },
+    dispose: () => { cuts.delete(material.uniforms.seamCut.value as Vector2); material.dispose(); clearMaterial.dispose(); atlas.dispose(); full.dispose(); none.dispose(); heldTex?.dispose() },
   }
 }

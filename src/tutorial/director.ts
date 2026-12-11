@@ -859,12 +859,11 @@ function outOfMain(): void {
 }
 
 /**
- * Earth through the free view, as the view menu's EARTH shows it, but in the
- * player's own plane: EARTH lines up dataspace for the next move (it is a
- * dataspace place), and a newcomer in ideaspace would come back from the
- * tutorial in the other plane with nothing they know around them. The view
- * shows Earth's plane by itself, and RETURN puts the scene back in theirs.
- * Looking costs nothing; only a ride does (T9).
+ * Earth through the free view, as the view menu's EARTH shows it
+ * (hud/HyperspacePanel.tsx viewEarth): the view shows Earth's plane by itself
+ * and the plane the player lined up stays, so RETURN puts the scene back in
+ * theirs and a newcomer in ideaspace comes back from the tutorial with what
+ * they know around them. Looking costs nothing; only a ride does (T9).
  */
 registerTutorialEffect('view-earth', () => {
   outOfMain()

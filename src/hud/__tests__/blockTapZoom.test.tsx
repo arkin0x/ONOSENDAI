@@ -30,7 +30,8 @@ import { createElement } from 'react'
 import { mount } from '../../test/elementRoot'
 import { useCyberspace } from '../../store/useCyberspace'
 import { getStopByHeight, stopScale, useHyperspace } from '../../store/useHyperspace'
-import { selectStopInScene, stopPosition } from '../HyperspacePanel'
+import { selectStopInScene, stopPosition, viewStop } from '../HyperspacePanel'
+import { viewToAvatar } from '../../store/padMode'
 import { LineScrubber } from '../LineScrubber'
 
 ;(globalThis as { window?: unknown }).window ??= globalThis
@@ -51,6 +52,33 @@ afterEach(() => {
   cs().endSpectate()
   cs().clearFocus()
   useHyperspace.setState({ scrubHeight: null, viewOwned: false, viewedStop: null, destination: null })
+})
+
+describe('RECALL after a block tapped in the scene (review of #1230)', () => {
+  it('a hand zoom to 2^40, a block tapped, RECALL: the zoom stays at 2^40 (a tap at the zoom you are at is no far look)', () => {
+    useCyberspace.setState({ scaleExp: 0 })
+    cs().focusOn(cs().position, cs().plane, 'VIEW', undefined, true, false, { view: true })
+    cs().adjustScale(40)
+    expect(cs().scaleExp).toBe(40)
+    selectStopInScene(500000)
+    expect(cs().scaleExp).toBe(40)
+    expect(cs().farLook).toBeNull()
+    viewToAvatar()
+    expect(cs().cursor).toEqual(cs().position)
+    expect(cs().scaleExp).toBe(40)
+  })
+
+  it('a block viewed from a number (stopScale, another zoom) is a far look: RECALL comes home at the hand zoom from before it', () => {
+    useCyberspace.setState({ scaleExp: 0 })
+    cs().focusOn(cs().position, cs().plane, 'VIEW', undefined, true, false, { view: true })
+    cs().adjustScale(40)
+    const stop = getStopByHeight(500000)!
+    viewStop(stop)
+    expect(cs().scaleExp).toBe(stopScale(stop))
+    expect(cs().farLook).toBe(stopScale(stop) !== 40 ? 40 : null)
+    viewToAvatar()
+    expect(cs().scaleExp).toBe(40)
+  })
 })
 
 describe('54b: a tap on a block keeps the zoom', () => {

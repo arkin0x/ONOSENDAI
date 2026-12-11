@@ -98,8 +98,8 @@ for (const screen of SCREENS) {
   const shootWithCursor = async (px, py, file) => {
     await page.evaluate(([px, py]) => {
       const i = document.createElement('img')
-      i.id = 'shot-cursor'; i.src = '/cursor/triangle-32.png'
-      Object.assign(i.style, { position: 'fixed', left: `${px - 16}px`, top: `${py - 29}px`, width: '32px', height: '32px', zIndex: 2147483647, pointerEvents: 'none' })
+      i.id = 'shot-cursor'; i.src = '/cursor/triangle-20.png'
+      Object.assign(i.style, { position: 'fixed', left: `${px - 10}px`, top: `${py - 8}px`, width: '20px', height: '20px', zIndex: 2147483647, pointerEvents: 'none' })
       document.body.appendChild(i)
     }, [px, py])
     await page.waitForTimeout(200)

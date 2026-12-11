@@ -14,11 +14,15 @@
  *   - (no HOP hint: removed by the owner, 2026-12-09);
  *   - the old keys (H, B, T, Y) answer once already (store/viewToggle.ts oldKeyAnswer), the "past 16" line's job.
  * The words are drafts for the owner to edit.
+ *
+ * Neither the card nor a hint for a player who closed the tutorial's welcome with its ✕ (tutorial/gate.ts
+ * tutorialDeclined; owner, 2026-12-11): a no to the tutorial is a no to being taught, and a skipped run would
+ * otherwise make a brand-new player "returning" here.
  */
 
 import { create } from 'zustand'
 import { kvGet, kvSet } from '../lib/kvStore'
-import { readProgress } from '../tutorial/gate'
+import { readProgress, tutorialDeclined } from '../tutorial/gate'
 import { useCyberspace } from './useCyberspace'
 import { customModesApply } from './modeOrder'
 import { currentPadMode } from './padMode'
@@ -59,7 +63,7 @@ export function changedCardDue(): boolean {
   const cs = useCyberspace.getState()
   const pubkey = cs.identity.pubkey
   if (!pubkey || !customModesApply() || useTv.getState().on || useDemo.getState().active) return false
-  if (kvGet(CHANGED_PREFIX + pubkey) === '1') return false
+  if (kvGet(CHANGED_PREFIX + pubkey) === '1' || tutorialDeclined(pubkey)) return false
   return returningPlayer(pubkey, cs.events.length)
 }
 
@@ -114,7 +118,7 @@ export function tourTaught(): void {
 export function offerHints(): void {
   const cs = useCyberspace.getState()
   const pubkey = cs.identity.pubkey
-  if (!pubkey || !customModesApply() || useTv.getState().on || useDemo.getState().active || useWhatChanged.getState().open || kvGet(CHANGED_PREFIX + pubkey) !== '1') return
+  if (!pubkey || !customModesApply() || useTv.getState().on || useDemo.getState().active || useWhatChanged.getState().open || kvGet(CHANGED_PREFIX + pubkey) !== '1' || tutorialDeclined(pubkey)) return
   const seen = seenHints(pubkey)
   const mode = currentPadMode()
   const st = useTerrain.getState()

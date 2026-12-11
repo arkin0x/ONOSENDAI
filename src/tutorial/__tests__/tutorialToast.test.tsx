@@ -5,7 +5,8 @@
  * - shown to a returning identity that has not finished the tutorial (never
  *   started, skipped, or left unfinished), never to one that finished, never
  *   to a brand-new arrival, never with the switch off, never on a visit that
- *   came by a ?mode=view or ?mode=region link (owner, 2026-11-14);
+ *   came by a ?mode=view or ?mode=region link (owner, 2026-11-14), never to
+ *   one that closed the welcome with its ✕ (owner, 2026-12-11);
  * - never during the tutorial, Cyberspace TV, the /demo tour, the 24/7
  *   broadcast, a hyperspace ride or a game: it waits, and steps aside;
  * - at most once a day and three times in all per identity, counting shows,
@@ -153,10 +154,22 @@ describe('who is offered the toast', () => {
 
   it('a brand-new key whose player skipped before ever moving (still new to the relays): it has had its run', async () => {
     brandNew()
-    writeProgress(pubkey(), { step: 'welcome', ended: 'skipped' })
+    writeProgress(pubkey(), { step: 'box', ended: 'skipped' })
     const stop = await arrive()
     expect(offer()).toBe(pubkey())
     stop()
+  })
+
+  it('never one that closed the welcome with its ✕: that was a no, not a later (owner, 2026-12-11)', async () => {
+    for (const who of [brandNew, returning]) {
+      who()
+      forgetTutorialToast()
+      writeProgress(pubkey(), { step: 'welcome', ended: 'skipped' })
+      const stop = await arrive()
+      await vi.advanceTimersByTimeAsync(TOAST_RETRY_MS * 5)
+      expect(offer()).toBe(null)
+      stop()
+    }
   })
 
   it('not one whose unfinished run resumes by itself on this load', async () => {

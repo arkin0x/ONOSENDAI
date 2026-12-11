@@ -226,6 +226,23 @@ export function readProgress(pubkey: string): TutorialProgress | null {
   } catch { return null }
 }
 
+/** The welcome's step id (tutorial/script.ts WELCOME): the card a first arrival sees first. */
+export const WELCOME_STEP = 'welcome'
+
+/**
+ * Whether `pubkey` said no to the tutorial: it closed the welcome with its ✕ (owner, 2026-12-11: "if i cancel the
+ * first arrival tutorial modal, I still get hit with an annoying overlay about mining"). Read from the progress as it
+ * is kept (a run skipped on the welcome), so a welcome closed before this was written counts too. A no means no
+ * tutorial, and nothing that teaches in its place: no first visit's steps ("1 of 3", terrain/TerrainView.tsx), no
+ * WHAT CHANGED card and no hints after it (store/whatChanged.ts), no tutorial toast (tutorial/toast.ts). RESUME or
+ * RESTART TUTORIAL in the menu's Tutorial panel, /tutorial, or the welcome's FIND IT on a later run writes the
+ * progress again, and with it the no is gone.
+ */
+export function tutorialDeclined(pubkey: string): boolean {
+  const p = readProgress(pubkey)
+  return p?.ended === 'skipped' && p.step === WELCOME_STEP
+}
+
 export function writeProgress(pubkey: string, p: TutorialProgress | null): void {
   try {
     if (p === null) kvRemove(PROGRESS_PREFIX + pubkey)

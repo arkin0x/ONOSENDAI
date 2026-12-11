@@ -1,0 +1,258 @@
+/**
+ * welcomeDeclined.test.tsx: the welcome closed with its ✕ means no tutorial (owner, 2026-12-11: "if i cancel the
+ * first arrival tutorial modal, I still get hit with an annoying overlay about mining"; tutorial/gate.ts
+ * tutorialDeclined):
+ *
+ * - the ✕ pressed through the card's real onClick: the run ends, and for that identity nothing teaches in its place,
+ *   on this load and after a reload: no WHAT CHANGED card and no hint after it (store/whatChanged.ts), no tutorial
+ *   toast (tutorial/toast.ts); the first visit's steps ("1 of 3") are terrain/__tests__/stepBoxDeclined.test.tsx;
+ * - FIND IT works as before, and a run skipped after it still gets what a skip got before;
+ * - opened on purpose afterwards (the menu's RESTART TUTORIAL or RESUME TUTORIAL), it runs in full, and the no is gone;
+ * - a welcome closed before this change counts too (the progress it left is the same).
+ * No network.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.hoisted(() => {
+  const m = new Map<string, string>()
+  ;(globalThis as { localStorage?: Storage }).localStorage = {
+    get length() { return m.size },
+    clear: () => m.clear(),
+    getItem: (k: string) => m.get(k) ?? null,
+    key: (i: number) => [...m.keys()][i] ?? null,
+    removeItem: (k: string) => { m.delete(k) },
+    setItem: (k: string, v: string) => { m.set(k, String(v)) },
+  }
+  ;(globalThis as { document?: unknown }).document ??= { addEventListener: () => undefined, removeEventListener: () => undefined, body: { nodeType: 1 } }
+})
+
+vi.mock('../../lib/relay', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/relay')>()),
+  onAuthChange: () => () => {},
+  signInFailed: () => false,
+  publishMany: vi.fn(async () => ({ ok: true })),
+  query: vi.fn(async () => []),
+  queryAny: vi.fn(async () => []),
+  relaySet: () => ['wss://relay.test'],
+}))
+// The welcome renders through a portal into document.body; here, the element itself.
+vi.mock('react-dom', async (importOriginal) => ({ ...(await importOriginal<typeof import('react-dom')>()), createPortal: (el: unknown) => el }))
+vi.mock('../../hooks/useCover', () => ({ useCover: () => () => undefined }))
+// The panel's switch as a plain button: radix's wants a DOM form.
+vi.mock('../../hud/ui/Switch', () => ({
+  Switch: ({ id, checked }: { id: string; checked: boolean }) => <button id={id} aria-checked={checked} />,
+  Field: ({ children }: { children: unknown }) => <div>{children as never}</div>,
+}))
+vi.mock('../../hooks/useEscape', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../hooks/useEscape')>()), useEscape: () => undefined }))
+// A key this app made on this page load: a first arrival.
+vi.mock('../../store/useCyberspace', async (orig) => {
+  const real = await orig<typeof import('../../store/useCyberspace')>()
+  return { ...real, keyMintedOnLoad: () => real.useCyberspace.getState().identity.pubkey }
+})
+
+import { mount, type Host, type Mounted } from '../../test/elementRoot'
+import { useCyberspace } from '../../store/useCyberspace'
+import { resumeStepFor, resumeTutorial, useTutorial, watchFirstArrival } from '../../store/useTutorial'
+import { useTerrain } from '../../store/useTerrain'
+import { useNewcomer } from '../../newcomer/useNewcomer'
+import { useDemo } from '../../store/useDemo'
+import { CHANGED_PREFIX, changedCardDue, offerHints, useWhatChanged } from '../../store/whatChanged'
+import { PROGRESS_PREFIX, TUTORIAL_SWITCH_KEY, WELCOME_STEP, noteLanding, readProgress, takeTutorialAsk, tutorialDeclined, useTutorialSwitch, writeProgress } from '../gate'
+import { TOAST_PREFIX, forgetTutorialToast, toastFits } from '../toast'
+import { TUTORIAL_SCRIPT } from '../script'
+import { TutorialCoach } from '../../hud/TutorialCoach'
+import { TutorialPanel } from '../../hud/TutorialPanel'
+
+const pubkey = (): string => useCyberspace.getState().identity.pubkey
+const T = () => useTutorial.getState()
+const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
+const stepId = (): string | null => (T().active ? T().script.steps[T().index]?.id ?? null : null)
+
+let card: Mounted | null = null
+
+/** The welcome's ✕, as a tap presses it. */
+async function closeWelcome(): Promise<void> {
+  const x = card!.all().find((h: Host) => h.type === 'button' && h.props['aria-label'] === 'Close the tutorial')
+  if (!x) throw new Error('no ✕ on the welcome')
+  ;(x.props.onClick as () => void)()
+  await flush()
+}
+
+/**
+ * FIND IT, as a tap presses it: its own onClick, the card put away first (the box step after it points at COMMIT,
+ * which this DOM-less renderer has no page for).
+ */
+async function findIt(): Promise<void> {
+  const go = card!.buttons('FIND IT')[0]
+  if (!go) throw new Error('no FIND IT on the welcome')
+  await card!.unmount()
+  card = null
+  ;(go.props.onClick as () => void)()
+  await flush()
+}
+
+/** A first arrival: the tutorial starts by itself on the bare address, the welcome up. */
+async function arrive(): Promise<void> {
+  noteLanding('/')
+  const stop = watchFirstArrival()
+  await flush(); await flush()
+  stop()
+  card = await mount(<TutorialCoach />)
+}
+
+/**
+ * What teaches on screen for the identity now, outside a run: the WHAT CHANGED card due, the VIEW hint in the line
+ * over the hotbar (as it would follow the card, the card taken as seen), and the tutorial toast.
+ */
+function nags(): { card: boolean; hint: string | null; toast: boolean } {
+  const due = changedCardDue()
+  const seenWas = localStorage.getItem(CHANGED_PREFIX + pubkey())
+  localStorage.setItem(CHANGED_PREFIX + pubkey(), '1')
+  useTerrain.setState({ active: true, message: null })
+  offerHints()
+  const hint = useTerrain.getState().message
+  if (seenWas === null) localStorage.removeItem(CHANGED_PREFIX + pubkey())
+  useTerrain.setState({ active: false, message: null })
+  return { card: due, hint, toast: toastFits(pubkey()) }
+}
+
+/** A reload: the run in memory gone, the stores read again from what was kept (the progress stays). */
+async function reload(): Promise<void> {
+  if (T().active) T().pause()
+  useTutorial.setState({ active: false, index: 0 })
+  forgetTutorialToast()
+  noteLanding('/')
+  const stop = watchFirstArrival()
+  await flush(); await flush()
+  stop()
+}
+
+let n = 0
+beforeEach(() => {
+  n++
+  useCyberspace.setState({ identity: { pubkey: n.toString(16).padStart(64, 'a'), npub: '' }, events: [], signerKind: 'local', transit: null })
+  useCyberspace.setState({ selfCheck: { pubkey: pubkey(), status: 'none' } })
+  takeTutorialAsk()
+  localStorage.removeItem(TUTORIAL_SWITCH_KEY)
+  useTutorialSwitch.setState({ value: null })
+  localStorage.removeItem(PROGRESS_PREFIX + pubkey())
+  localStorage.removeItem(TOAST_PREFIX + pubkey())
+  useTutorial.setState({ script: TUTORIAL_SCRIPT })
+  useNewcomer.setState({ record: { seen: [] } })
+  useWhatChanged.setState({ open: false })
+})
+afterEach(async () => {
+  await card?.unmount()
+  card = null
+  if (T().active) T().pause()
+  if (useDemo.getState().active) useDemo.getState().exit()
+})
+
+describe('the welcome closed with its ✕', () => {
+  it('the welcome is the first thing a first arrival sees, and the step the no is read from', () => {
+    expect(TUTORIAL_SCRIPT.steps[0].id).toBe(WELCOME_STEP)
+    expect(TUTORIAL_SCRIPT.steps[0].modal).toBe(true)
+  })
+
+  it('ends the run, kept as a no for that identity', async () => {
+    await arrive()
+    expect(stepId()).toBe('welcome')
+    expect(tutorialDeclined(pubkey())).toBe(false)
+    await closeWelcome()
+    expect(T().active).toBe(false)
+    expect(readProgress(pubkey())).toEqual({ step: 'welcome', ended: 'skipped' })
+    expect(tutorialDeclined(pubkey())).toBe(true)
+  })
+
+  it('nothing teaches in its place: no WHAT CHANGED card, no VIEW hint, no toast; after a reload and a first move too', async () => {
+    await arrive()
+    await closeWelcome()
+    expect(nags()).toEqual({ card: false, hint: null, toast: false })
+    await reload()
+    expect(T().active).toBe(false)
+    expect(nags()).toEqual({ card: false, hint: null, toast: false })
+    // A chain of its own since (it moved): still nothing.
+    useCyberspace.setState({ events: [{ id: 'e'.repeat(64) } as never] })
+    expect(nags()).toEqual({ card: false, hint: null, toast: false })
+  })
+
+  it('another identity on the device keeps its own: a returning one still gets what it got', async () => {
+    await arrive()
+    await closeWelcome()
+    const other = 'b'.repeat(64)
+    writeProgress(other, { step: 'box', ended: 'skipped' })
+    useCyberspace.setState({ identity: { pubkey: other, npub: '' }, selfCheck: { pubkey: other, status: 'found' } })
+    expect(tutorialDeclined(other)).toBe(false)
+    expect(nags()).toEqual({ card: true, hint: 'TAB · VIEW', toast: true })
+  })
+
+  it('a welcome closed before this change counts the same (the progress it left)', () => {
+    writeProgress(pubkey(), { step: 'welcome', ended: 'skipped' })
+    expect(tutorialDeclined(pubkey())).toBe(true)
+    expect(nags()).toEqual({ card: false, hint: null, toast: false })
+  })
+})
+
+describe('FIND IT, as before', () => {
+  it('goes on to the box, nothing kept as a no', async () => {
+    await arrive()
+    await findIt()
+    expect(T().active).toBe(true)
+    expect(stepId()).toBe('box')
+    expect(tutorialDeclined(pubkey())).toBe(false)
+    expect(readProgress(pubkey())?.ended).toBeUndefined()
+  })
+
+  it('a run skipped after it gets what a skip got before: the card, the hint after it, the toast', async () => {
+    await arrive()
+    await findIt()
+    T().end('skipped')
+    expect(readProgress(pubkey())).toEqual({ step: 'box', ended: 'skipped' })
+    expect(tutorialDeclined(pubkey())).toBe(false)
+    expect(nags()).toEqual({ card: true, hint: 'TAB · VIEW', toast: true })
+  })
+
+  it('finished: the card and the hint as before, no toast', () => {
+    writeProgress(pubkey(), { step: 'choice', ended: 'finished' })
+    expect(tutorialDeclined(pubkey())).toBe(false)
+    expect(nags()).toEqual({ card: true, hint: 'TAB · VIEW', toast: false })
+  })
+})
+
+describe('opened again on purpose', () => {
+  it('RESTART TUTORIAL in the menu: the welcome, then the whole run; the no is gone', async () => {
+    await arrive()
+    await closeWelcome()
+    await card!.unmount()
+    const panel = await mount(<TutorialPanel />)
+    expect(panel.buttons('RESUME TUTORIAL')).toHaveLength(1)
+    await panel.press('RESTART TUTORIAL')
+    await panel.unmount()
+    expect(stepId()).toBe('welcome')
+    expect(tutorialDeclined(pubkey())).toBe(false)
+    card = await mount(<TutorialCoach />)
+    await findIt()
+    expect(stepId()).toBe('box')
+    expect(tutorialDeclined(pubkey())).toBe(false)
+  })
+
+  it('RESUME TUTORIAL in the menu: back on the welcome, the whole run after it', async () => {
+    await arrive()
+    await closeWelcome()
+    expect(resumeStepFor(pubkey())).toBe('welcome')
+    expect(resumeTutorial()).toBe(true)
+    expect(stepId()).toBe('welcome')
+    expect(tutorialDeclined(pubkey())).toBe(false)
+    await findIt()
+    expect(stepId()).toBe('box')
+  })
+
+  it('a second ✕ on the welcome so opened is a no again', async () => {
+    await arrive()
+    await closeWelcome()
+    T().start({ restart: true })
+    expect(tutorialDeclined(pubkey())).toBe(false)
+    await closeWelcome()
+    expect(tutorialDeclined(pubkey())).toBe(true)
+  })
+})

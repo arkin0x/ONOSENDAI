@@ -12,6 +12,10 @@
  * tutorial before ever moving is still new to isNewArrival, but has had its
  * run: it is offered.
  *
+ * Nor a player who closed the welcome with its ✕ (gate.ts tutorialDeclined;
+ * owner, 2026-12-11): that was a no to the tutorial, not a "later". RESUME or
+ * RESTART TUTORIAL in the menu still opens it.
+ *
  * Nor anyone on a load that arrived by a region link, ?mode=view or
  * ?mode=region (store/arrivalMode.ts, tutorial/gate.ts arrivalModeAsked;
  * owner, 2026-11-14): whoever follows one came to look at a place, new or
@@ -44,7 +48,7 @@
  */
 
 import { create } from 'zustand'
-import { arrivalModeAsked, readProgress, tutorialOn } from './gate'
+import { arrivalModeAsked, readProgress, tutorialDeclined, tutorialOn } from './gate'
 import { cannotStageHere, headUnsettled, identitySettled, isNewArrival, resumeStepFor, resumeTutorial, tutorialStarts, useTutorial } from '../store/useTutorial'
 import { savedChainLoaded, useCyberspace } from '../store/useCyberspace'
 import { useDemo } from '../store/useDemo'
@@ -113,7 +117,7 @@ export function capsAllow(r: ToastRecord, now: number): boolean {
  */
 export function toastFits(pubkey: string): boolean {
   if (!tutorialOn() || isBroadcast()) return false
-  if (readProgress(pubkey)?.ended === 'finished') return false
+  if (readProgress(pubkey)?.ended === 'finished' || tutorialDeclined(pubkey)) return false
   if (useTutorial.getState().active || useDemo.getState().active || useTv.getState().on) return false
   if (useGame.getState().session !== null) return false
   return !cannotStageHere()
@@ -185,8 +189,8 @@ export function watchTutorialToast(): () => void {
   const offer = (pubkey: string): void => {
     timer = null
     if (stopped || judgedFor !== pubkey || useCyberspace.getState().identity.pubkey !== pubkey) return
-    // Finished since, the switch turned off, or the caps say not today: nothing on this load.
-    if (!tutorialOn() || readProgress(pubkey)?.ended === 'finished' || !capsAllow(readToastRecord(pubkey), Date.now())) return
+    // Finished or declined since, the switch turned off, or the caps say not today: nothing on this load.
+    if (!tutorialOn() || readProgress(pubkey)?.ended === 'finished' || tutorialDeclined(pubkey) || !capsAllow(readToastRecord(pubkey), Date.now())) return
     // Not yet: wait for a quiet moment, free of the tour, TV, a ride or a game.
     if (headUnsettled(pubkey) || !quiet() || !toastFits(pubkey)) { timer = setTimeout(() => offer(pubkey), TOAST_RETRY_MS); return }
     useTutorialToast.setState({ offer: pubkey })

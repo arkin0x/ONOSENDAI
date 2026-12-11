@@ -269,7 +269,7 @@ describe('a portal\'s SELECT over MAIN (review of #1135)', () => {
 })
 
 describe('another slot picked with the cards up over MAIN (review of #1135)', () => {
-  it('a typed thing comes up in place of the old one; a block slot closes the cards', async () => {
+  it('a typed thing comes up in place of the old one; a block slot leaves the cards as they are (owner, 2026-12-11)', async () => {
     useWorkshop.setState({ shards: [...useWorkshop.getState().shards, { ...useWorkshop.getState().shards[0]!, id: 'lamp-2', name: 'Lamp' }] })
     useTerrain.setState({ inventory: withHeld(withHeld(bar([5]), shardEntry, 1), { kind: 'shard', id: 'lamp-2', name: 'Lamp' }, 2) })
     useTerrain.setState({ inventory: { ...useTerrain.getState().inventory, slot: 1 } })
@@ -281,10 +281,11 @@ describe('another slot picked with the cards up over MAIN (review of #1135)', ()
     const p2 = useShards.getState().pending
     expect(p2 && p2.type === 'shard' ? p2.shardId : null).toBe('lamp-2')
     expect(mainPlacing()).toBe(true)
+    // A block never comes into hand while the cards are up (terrain/Hotbar.tsx tapSlot); if one does, nothing ends.
     useTerrain.setState({ inventory: { ...useTerrain.getState().inventory, slot: 0 } })
     await settled()
-    expect(useShards.getState().pending).toBeNull()
-    expect(mainPlacing()).toBe(false)
+    expect(useShards.getState().pending).toBe(p2)
+    expect(mainPlacing()).toBe(true)
   })
 
   it('EQUIP from the BAG into the chosen slot swaps too: the new thing comes up, never the old one', async () => {
@@ -332,12 +333,19 @@ describe('another slot picked with the cards up over MAIN (review of #1135)', ()
     expect(lock.locked).toBe(true)
   })
 
-  it('swapped for a block, the cards close and the mouse is taken back at once', async () => {
+  it('a block or an empty slot in hand leaves the cards up and the mouse free; it is taken back when they close', async () => {
     lock.locked = true
     placeHeldFromMain()
+    const p1 = useShards.getState().pending
     useTerrain.setState({ inventory: { ...useTerrain.getState().inventory, slot: 0 } })
     await settled()
-    expect(mainPlacing()).toBe(false)
+    useTerrain.setState({ inventory: { ...useTerrain.getState().inventory, slot: 4 } })
+    await settled()
+    expect(useShards.getState().pending).toBe(p1)
+    expect(mainPlacing()).toBe(true)
+    expect(lock.back).toBe(0)
+    useShards.getState().cancelDeploy(true)
+    await settled()
     expect(lock.back).toBe(1)
   })
 })

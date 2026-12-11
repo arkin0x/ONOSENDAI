@@ -48,7 +48,7 @@ import { startPlaceBlueprint } from '../lib/blueprint/place'
 import { readRecord } from '../lib/blueprint/format'
 import { SEED_DNAS } from '../lib/seeds/seedDnas'
 import { heldDnaById, isDnaId } from '../lib/seeds/heldDna'
-import { heldInHand, type HeldEntry } from '../lib/terrain/hotbarSlots'
+import { heldAt, heldInHand, slotEmpty, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import type { Inventory } from '../lib/terrain/terrainDb'
 import type { Position } from '../lib/space'
 import type { Plane } from 'cyberspace-core'
@@ -123,6 +123,16 @@ export function heldKey(e: HeldEntry): string {
 export function linedUpFromHand(e: HeldEntry): boolean {
   const p = useShards.getState().pending
   return p !== null && heldLined !== null && heldLined.pending === p && heldLined.key === heldKey(e)
+}
+
+/**
+ * Whether what is lined up now is the hotbar's own placement (or AGAIN's copy of it), whatever is in hand: an empty slot
+ * chosen under the cards to fill from the bag leaves it lined up (owner, 2026-12-11), and the GO/VIEW toggle still takes
+ * it across (store/placeToggle.ts).
+ */
+export function linedUpHeld(): boolean {
+  const p = useShards.getState().pending
+  return p !== null && heldLined !== null && heldLined.pending === p
 }
 
 useShards.subscribe((s, prev) => {
@@ -369,12 +379,17 @@ function inHandKey(inv: Inventory): string {
 
 // Something else in hand while the cards are up over MAIN, by another slot or by EQUIP from the BAG into the chosen one
 // (review of #1135: PLACE then placed the old one): what was lined up goes, and a typed thing now in hand comes up in its
-// place; a block or nothing leaves MAIN as it was. The same thing in another slot (MOVE) changes nothing. Never while it
+// place. The same thing in another slot (MOVE) changes nothing. Never while it
 // is being sent. The mouse captured before the cards is taken back when the last of them closes (mainPlace acrossSwap).
+//
+// Nothing typed in hand now (an empty slot chosen to fill from the bag, a block put in it from there), or the piece lined
+// up back in hand: what is lined up stays, as it was (owner, 2026-12-11: "touching any non-shard on the hotbar kicks you
+// out of place mode ... tapping an empty hotbar item should simply open the bag so you can put an item in, not end place
+// mode"). A block or a tool slot is never chosen while the cards are up (terrain/Hotbar.tsx tapSlot, TerrainView.tsx's wheel).
 useTerrain.subscribe((s, prev) => {
   if (s.inventory === prev.inventory || !mainPlacing() || inHandKey(s.inventory) === inHandKey(prev.inventory)) return
   const sh = useShards.getState()
-  if (sh.pending === null || sh.deployStatus === 'working') return
+  if (sh.pending === null || sh.deployStatus === 'working' || stillTheOne(s.inventory)) return
   acrossSwap(() => {
     sh.cancelDeploy()
     if (heldInHand(s.inventory)) placeHeldFromMain()
@@ -382,13 +397,63 @@ useTerrain.subscribe((s, prev) => {
 })
 
 // The same under VIEW's cards from its hotbar, which stays up under them (terrain/TerrainDock.tsx useViewBag; owner,
-// 2026-12-09): what was lined up goes, and a typed thing now in hand is lined up at the same cursor. A block or nothing
-// in hand ends the placement, VIEW staying where it is (backFromPlacing). Never while it is being sent.
+// 2026-12-09): what was lined up goes, and a typed thing now in hand is lined up at the same cursor. Nothing typed in
+// hand, or the piece lined up back in hand, leaves it as it is (above). Never while it is being sent.
 useTerrain.subscribe((s, prev) => {
   if (s.inventory === prev.inventory || !useHotbarReturn.getState().on || !useBuilder.getState().active || inHandKey(s.inventory) === inHandKey(prev.inventory)) return
   const sh = useShards.getState()
-  if (sh.pending === null || sh.deployStatus === 'working') return
+  if (sh.pending === null || sh.deployStatus === 'working' || stillTheOne(s.inventory)) return
   sh.cancelDeploy()
-  const e = heldInHand(s.inventory)
-  if (e && useCyberspace.getState().viewing()) placeHeldFromView((w) => useTerrain.getState().say(w))
+  if (useCyberspace.getState().viewing()) placeHeldFromView((w) => useTerrain.getState().say(w))
 })
+
+/**
+ * Whether what is in hand now leaves the placement lined up as it is: nothing typed in hand (an empty slot, a block), or
+ * the very piece the hotbar lined up (its slot chosen again after an empty one).
+ */
+function stillTheOne(inv: Inventory): boolean {
+  const e = heldInHand(inv)
+  return !e || (linedUpHeld() && heldLined !== null && heldLined.key === heldKey(e))
+}
+
+/**
+ * Whether the placing cards are up over a hotbar: over MAIN, or VIEW's placing session from its hotbar, which keeps its
+ * hotbar under them (terrain/TerrainDock.tsx useViewBag). While they are, a slot holding a block or a tool cannot be
+ * chosen (slotOffWhilePlacing).
+ */
+export function placingOverBar(): boolean {
+  if (useShards.getState().pending === null) return false
+  return mainPlacing() || (useHotbarReturn.getState().on && useBuilder.getState().active)
+}
+
+/** placingOverBar, for a component: drawn again when it changes. */
+export function usePlacingOverBar(): boolean {
+  const lined = useShards((s) => s.pending !== null)
+  const overMain = useCyberspace(mainPlacing)
+  const fromBar = useHotbarReturn((r) => r.on)
+  const session = useBuilder((b) => b.active)
+  return lined && (overMain || (fromBar && session))
+}
+
+/**
+ * Whether slot `i` stands down while the cards are up: a block or a tool, which do not place (owner, 2026-12-11: "id
+ * prefer it ignore or cross out non-shards"). A typed thing is lined up in place of what is (as ever), and an empty slot
+ * is chosen and the bag opened to fill it, the placement going on.
+ */
+export function slotOffWhilePlacing(inv: Inventory, i: number): boolean {
+  return heldAt(inv, i) === null && !slotEmpty(inv, i)
+}
+
+/**
+ * The slot the wheel goes to from the chosen one while the cards are up: the next one, `by` (1 or -1) round the nine,
+ * that holds a typed thing, so a stray turn never chooses a block, a tool or an empty slot and never ends the placement.
+ * The chosen slot when there is no other.
+ */
+export function wheelSlotWhilePlacing(inv: Inventory, by: 1 | -1): number {
+  const n = inv.hotbar.length
+  for (let k = 1; k < n; k++) {
+    const i = (((inv.slot + by * k) % n) + n) % n
+    if (heldAt(inv, i) !== null) return i
+  }
+  return inv.slot
+}

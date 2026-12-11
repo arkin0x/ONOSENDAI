@@ -31,7 +31,7 @@ import { useTerrain } from '../store/useTerrain'
 import { isCompiler, isQuarry } from '../lib/terrain/terrainDb'
 import { heldAt, isTool, slotEmpty } from '../lib/terrain/hotbarSlots'
 import { blockName } from '../lib/terrain/blocks'
-import { resolveHeld, placeHeldFromView, useHotbarReturn } from '../store/hotbarPlace'
+import { resolveHeld, placeHeldFromView, placingOverBar, slotOffWhilePlacing, useHotbarReturn, usePlacingOverBar } from '../store/hotbarPlace'
 import { useWorkshop } from '../store/useWorkshop'
 import { slotKey } from './terrainInput'
 import { Key } from './TerrainKey'
@@ -60,9 +60,13 @@ export function sayInView(words: string): void {
 
 /**
  * A tap on slot `i`: a MOVE waiting goes there; otherwise the slot is chosen, in MAIN and in VIEW alike. Nothing is
- * armed from VIEW: a tool or a block only works once PLACE HERE has taken it back to MAIN.
+ * armed from VIEW: a tool or a block only works once PLACE HERE has taken it back to MAIN. While the placing cards are
+ * up, a block or a tool slot does nothing at all (owner, 2026-12-11: "touching any non-shard on the hotbar kicks you out
+ * of place mode. id prefer it ignore or cross out non-shards"): it is crossed out in its place (Slot). The number keys
+ * come here too.
  */
 export function tapSlot(i: number, _view = false): void {
+  if (placingOverBar() && slotOffWhilePlacing(useTerrain.getState().inventory, i)) return
   const m = useSlotMenu.getState()
   if (m.moving !== null) {
     useSlotMenu.setState({ open: null, moving: null })
@@ -84,6 +88,9 @@ export function tapSlot(i: number, _view = false): void {
  */
 export function pressSlot(i: number, view = false): void {
   const st = useTerrain.getState()
+  // A block or a tool while the cards are up: nothing (tapSlot). An empty slot opens the bag for it, as ever, and the
+  // placement goes on under it (store/hotbarPlace.ts keeps it lined up with nothing typed in hand).
+  if (placingOverBar() && slotOffWhilePlacing(st.inventory, i)) return
   const moving = useSlotMenu.getState().moving !== null
   const opens = !moving && slotEmpty(st.inventory, i)
   tapSlot(i, view)
@@ -113,15 +120,18 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   const n = id && !tool ? inv.counts[id] ?? 0 : null
   const left = isQuarry(id) ? inv.charges ?? 0 : null
   const thing = e ? resolveHeld(e) : null
-  // Blocks place and tools work in first person only: in VIEW their slots are greyed with the slash, in place.
-  const offInView = view && !!id
+  // Blocks place and tools work in first person only: in VIEW their slots are greyed with the slash, in place. While the
+  // placing cards are up, in GO as in VIEW, the same: a tap on one does nothing (tapSlot).
+  const placing = usePlacingOverBar()
+  const offInView = (view || placing) && !!id
   // Only a slot holding something has the menu: an empty one has nothing to empty or move. A tool's has it too.
   const menuable = !!id || !!e
   const label = isCompiler(id) ? `The Compiler, slot ${i + 1}`
     : isQuarry(id) ? `Quarry Charges, ${left} left, slot ${i + 1}`
       : id ? `${blockName(id)}, ${n} carried, slot ${i + 1}`
         : thing ? `${thing.name}, slot ${i + 1}` : `Empty slot ${i + 1}: open the bag to equip something`
-  const title = offInView && tool ? `${isCompiler(id) ? 'The Compiler' : 'Quarry Charges'}: works in MAIN, VIEW takes you back there (${i + 1})`
+  const title = placing && offInView ? `${isCompiler(id) ? 'The Compiler' : isQuarry(id) ? 'Quarry Charges' : blockName(id)}: not while placing (${i + 1})`
+    : offInView && tool ? `${isCompiler(id) ? 'The Compiler' : 'Quarry Charges'}: works in MAIN, VIEW takes you back there (${i + 1})`
     : isCompiler(id) ? `The Compiler: hold SMASH (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isQuarry(id) ? (left ? `Quarry Charges: ${left}. PLACE one to loosen a 7x7x7 area (${i + 1}). Hold for EMPTY SLOT or MOVE` : `No Quarry Charges left: compile more (${i + 1}). Hold for EMPTY SLOT or MOVE`)
       : offInView ? `${blockName(id)}: places in MAIN, VIEW takes you back there (${i + 1})`

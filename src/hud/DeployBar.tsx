@@ -135,7 +135,7 @@ import { cursorDistance, distanceWords, useHotbarReturn } from '../store/hotbarP
 import '../store/placeSession'
 import { useBuilder } from '../store/useBuilder'
 import { mainPlacing } from '../store/mainPlace'
-import { placeToggleWay, togglePlacing } from '../store/placeToggle'
+import { placeToggleWay, togglePlacing, usePlaceCrossing } from '../store/placeToggle'
 import { DockBag, usePlacingLayout } from '../terrain/TerrainDock'
 import { canStepCursor, stepCursor } from '../store/cursorStep'
 import type { MoveName } from '../lib/moves'
@@ -195,6 +195,8 @@ export function deployBarClass(pad: boolean, main = false): string {
  * eliminate the whole menu row altogether while placing. put the GO/VIEW toggle button top right-aligned above the hide
  * panel ... the bag button [can] go left of the VIEW toggle button"): BAG, then VIEW, lit in VIEW, which takes what is
  * lined up across (store/placeToggle.ts). The bottom row stands down meanwhile (styles.css "One placing layout").
+ * The toggle's look (its icon, its word, its lit colour) is drawn here and nowhere else, so MAIN's own toggle renamed
+ * GO (PR #1240) is matched in this one spot.
  */
 function PlacingTop({ inView }: { inView: boolean }): JSX.Element {
   // Read on every render of the bar, which re-renders with what is lined up and how it is going.
@@ -665,7 +667,10 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // cards are up past the tour, VIEW's placing session (NUDGE stands down then: hud/TouchControls.tsx) and over MAIN
   // alike, one flow; and from the hotbar, as before.
   const quietSession = useBuilder((s) => s.active && s.quiet)
-  const reachOn = useCyberspace((s) => fromHotbar || quietSession || mainPlacing(s))
+  // The GO/VIEW toggle taking the cards across (store/placeToggle.ts): for those frames neither side holds them, and
+  // they stay as they are, the MOVE card and the one placing layout kept, so nothing on them moves or starts over.
+  const crossing = usePlaceCrossing((c) => c.on)
+  const reachOn = useCyberspace((s) => fromHotbar || quietSession || crossing || mainPlacing(s))
   const away = useCyberspace((s) => (reachOn ? cursorDistance(s) : 0))
   // Over MAIN an arrow that would put it into you or into a block is dimmed (store/cursorStep.ts canStepCursor): it
   // moves nothing, and nothing is said. One word, so the bar draws again only when that changes.
@@ -838,7 +843,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // short one on its side (terrain/TerrainDock.tsx usePlacingLayout).
   const layoutFits = usePlacingLayout()
   const mainDock = useMainDock(overMain, layoutFits)
-  const placingLayout = layoutFits && (overMain || fromHotbar)
+  const placingLayout = layoutFits && (overMain || fromHotbar || crossing)
   // Lined up from the hotbar in VIEW (PLACE HERE, store/hotbarPlace.ts): the same flow as from MAIN (owner, 2026-12-05:
   // "as uniform and good-ux and intuitive as possible"), so E presses the main button there too and says so.
   const placeKey = overMain || fromHotbar

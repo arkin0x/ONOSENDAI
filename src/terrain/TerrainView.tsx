@@ -53,6 +53,7 @@ import { resetTerrainInput, slotKey, terrainInput } from './terrainInput'
 import { blockKind, blockName } from '../lib/terrain/blocks'
 import { tileUrl } from '../lib/terrain/tiles'
 import { tapTarget } from '../lib/terrain/hotbarSlots'
+import { placingOverBar, wheelSlotWhilePlacing } from '../store/hotbarPlace'
 import { ModalClose } from '../hud/ui/ModalClose'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { noCallout } from '../hooks/useRepeatable'
@@ -220,8 +221,12 @@ export function terrainWheel(on: EventTarget): () => void {
     }
     const n = st.inventory.hotbar.length
     let slot = st.inventory.slot
-    if (acc >= WHEEL_STEP) { slot = (slot + 1) % n; acc = 0 }
-    else if (acc <= -WHEEL_STEP) { slot = (slot + n - 1) % n; acc = 0 }
+    // While the placing cards are up, only the slots that place (a shard, an item): a stray turn never chooses a block,
+    // a tool or an empty slot, and never ends the placement (owner, 2026-12-11: "i imagine an errant scrollwheel would
+    // kick you out unexpectedly too").
+    const placing = placingOverBar()
+    if (acc >= WHEEL_STEP) { slot = placing ? wheelSlotWhilePlacing(st.inventory, 1) : (slot + 1) % n; acc = 0 }
+    else if (acc <= -WHEEL_STEP) { slot = placing ? wheelSlotWhilePlacing(st.inventory, -1) : (slot + n - 1) % n; acc = 0 }
     if (slot !== st.inventory.slot) st.selectSlot(slot)
   }
   on.addEventListener('wheel', wheel, { passive: true })

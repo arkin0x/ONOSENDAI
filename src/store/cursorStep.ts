@@ -179,6 +179,44 @@ export function stepBuildCursor(dir: AxisDirection): void {
   useCyberspace.setState({ placeAim: next })
 }
 
+/**
+ * How far MAIN's aim stands off the cross now, in gibsons along cyberspace's axes (the MOVE card's offset as the world
+ * reads it), for the GO/VIEW toggle to carry across (store/placeToggle.ts). Zero on the cross, or with no cross read yet.
+ */
+export function aimOffsetNow(s = useCyberspace.getState()): { x: number; y: number; z: number } {
+  const aim = s.placeAim
+  if (aim === null || !aimHeld()) return { x: 0, y: 0, z: 0 }
+  if (lastCross !== null) return { x: Number(aim.x - lastCross.x), y: Number(aim.y - lastCross.y), z: Number(aim.z - lastCross.z) }
+  // No cross followed yet since the steps (the first frame): the offset as your level frame reads it now.
+  const frame = levelFrame(s)
+  const step = Number(stepFor(moveStepOf(s)))
+  const along = (axis: 'x' | 'y' | 'z'): number => Math.round(offset.away * frame.away[axis] + offset.right * frame.right[axis] + offset.up * frame.up[axis]) * step
+  return { x: along('x'), y: along('y'), z: along('z') }
+}
+
+/**
+ * MAIN's aim set `d` gibsons (cyberspace's axes) off the cross at `cross`, as if the MOVE card's arrows had put it there:
+ * the offset is read into your level frame as it is now, so it follows your look from here on (aimFrom), capped as a
+ * step's is. What the GO/VIEW toggle brings back from VIEW (owner, 2026-12-11: "going from VIEW to GO will reset any
+ * nudges you adjusted the shard by").
+ */
+export function holdAimOffset(d: { x: number; y: number; z: number }, cross: Position): void {
+  const s = useCyberspace.getState()
+  if (s.placeAim === null) return
+  const frame = levelFrame(s)
+  const step = Number(stepFor(moveStepOf(s)))
+  const dot = (v: Vec): number => (d.x * v.x + d.y * v.y + d.z * v.z) / step
+  const o = { away: dot(frame.away), right: dot(frame.right), up: dot(frame.up) }
+  const len = Math.hypot(o.away, o.right, o.up)
+  const k = len > MAX_OFFSET ? MAX_OFFSET / len : 1
+  offset.away = o.away * k
+  offset.right = o.right * k
+  offset.up = o.up * k
+  lastCross = null
+  const at = aimFrom(cross, s)
+  if (at.x !== s.placeAim.x || at.y !== s.placeAim.y || at.z !== s.placeAim.z) useCyberspace.setState({ placeAim: at })
+}
+
 /** One of the six arrows (FAR, NEAR, up, down, left, right as the screen shows them): the build cursor one step that way. */
 export function stepCursor(name: MoveName): void {
   const s = useCyberspace.getState()

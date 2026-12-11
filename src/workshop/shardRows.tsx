@@ -27,7 +27,8 @@ import { isPortal } from '../lib/portal'
 export function BounceRow(): JSX.Element {
   const bounce = useWorkshop((s) => { const c = s.current(); return c ? bounceOf(c) : 0 })
   const spring = useWorkshop((s) => { const c = s.current(); return c ? springboardOf(c) : false })
-  const bind = useRepeatable()
+  // Scroll-safe: the sheet scrolls, and a scroll that starts on − or + must not change it (owner item #72).
+  const bind = useRepeatable({ scrollSafe: true })
   const w = useWorkshop.getState
   const fixed = typeof bounce === 'number' && bounce > 0 ? bounce : null
   // Read again at the press, so a held stepper climbs from where it is now.

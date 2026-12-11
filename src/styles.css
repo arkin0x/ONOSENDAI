@@ -4512,6 +4512,18 @@ select.avatars__input option:checked {
   padding-top: 8px;
 }
 .ws__sheet-body .workshop__row:first-child { border-top: none; padding-top: 0; }
+/* A finger that starts anywhere in a workshop panel that scrolls, on a button,
+   a greyed one, a chip, a swatch, a field, a slider or the gap between them,
+   scrolls the panel up and down (owner item #72, 2026-12-11: "every element,
+   even if disabled, should allow me to drag to scroll"). The browser keeps
+   only what every box from the finger up to the panel allows, and
+   .workshop__btn, .workshop__mini, .chip and the rails say `none` for the
+   bars, so in a panel everything says pan-y. A tap still presses (the
+   steppers there are scroll-safe, useRepeatable), and a rail moves only on a
+   sideways drag (workshop/railGesture.ts). */
+.workshop :is(.ws__sheet-body, .palettes.ws__sheet, .stamplib__scroll, .ws__viewmenu) * {
+  touch-action: pan-y;
+}
 /* The object picker's card, its own frame gone: the sheet is the frame now,
    and its words up from the app's modal sizes to the workshop's floor. */
 .objpick-sheet .objpick { width: 100%; padding: 0; background: none; border: 0; box-shadow: none; }
@@ -9377,8 +9389,6 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .ws__anim-point.is-on { outline: 1px solid var(--accent); border-radius: 4px; }
 .ws__anim-note { color: var(--warn); }
 .ws__anim .workshop__btn svg { vertical-align: -2px; }
-/* The sheet scrolls: a drag that starts on a stepper pans it (useRepeatable scrollSafe). */
-.ws__anim .workshop__btn { touch-action: pan-y; }
 @media (max-width: 360px) { .ws__anim-point { flex-wrap: wrap; } }
 
 /* The delete X, big enough to hit and to read. */

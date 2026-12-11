@@ -59,7 +59,8 @@ function ExtentValue({ extent, minExtent }: { extent: number; minExtent: number 
 export function GridBody(): JSX.Element | null {
   const shard = useWorkshop((s) => s.current())
   const division = useWorkshop((s) => s.division)
-  const bind = useRepeatable()
+  // Scroll-safe: the sheet scrolls, and a scroll that starts on − or + must not change it (owner item #72).
+  const bind = useRepeatable({ scrollSafe: true })
   const w = useWorkshop.getState
   if (!shard) return null
   const extent = shard.extent ?? MIN_EXTENT

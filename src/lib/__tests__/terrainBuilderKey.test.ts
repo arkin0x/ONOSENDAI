@@ -36,7 +36,7 @@ describe('the builder tag rides on the next movement action', () => {
     const pub = rec.current!
     expect(pub).toMatch(/^[0-9a-f]{64}$/)
     expect(pub).not.toBe(me)
-    expect(owedBuilderTags(me)).toEqual([['builder', pub]])
+    expect(owedBuilderTags(me)).toEqual([['builder', pub], ['b', pub]])
     // Added to a move, once; a move that has it is left as the same object.
     const t = withBuilderTags(move(), me)
     expect(t.tags).toContainEqual(['builder', pub])
@@ -51,12 +51,37 @@ describe('the builder tag rides on the next movement action', () => {
     // Signed: remembered as waiting; still owed until the relay holds one.
     noteActionSigned({ id: 'a'.repeat(64), pubkey: me, kind: 3333, tags: t.tags })
     expect(waitingIds(me)).toEqual(['a'.repeat(64)])
-    expect(owedBuilderTags(me)).toEqual([['builder', pub]])
+    expect(owedBuilderTags(me)).toEqual([['builder', pub], ['b', pub]])
     expect(namedKey(me)).toBeNull()
     noteFound(me, new Set(['a'.repeat(64)]))
     expect(namedKey(me)?.named).toBe('a'.repeat(64))
     expect(owedBuilderTags(me)).toEqual([])
     expect(withBuilderTags(other, me)).toBe(other)
+  })
+
+  it('every naming carries the b index tag beside its builder tag, exactly once, with the same key (§4.2, cyberspace #142)', () => {
+    const me = getPublicKey(generateSecretKey())
+    const pub = ensureBuilderKey(me).current!
+    // The first naming.
+    const first = withBuilderTags(move(), me)
+    expect(first.tags.filter((t) => t[0] === 'builder')).toEqual([['builder', pub]])
+    expect(first.tags.filter((t) => t[0] === 'b')).toEqual([['b', pub]])
+    // Lowercase b: uppercase B is DECK-0001's block height, a different tag to a relay.
+    expect(first.tags.some((t) => t[0] === 'B')).toBe(false)
+    // A move that carries the builder tag already (a WALK step proved with it) gains only the b beside it, never a second of either.
+    const half = withBuilderTags(move([['builder', pub]]), me)
+    expect(half.tags.filter((t) => t[0] === 'builder')).toEqual([['builder', pub]])
+    expect(half.tags.filter((t) => t[0] === 'b')).toEqual([['b', pub]])
+    expect(withBuilderTags(first, me)).toBe(first)
+    // The new key named on a retirement's action carries it too; the retired key gets R, never b.
+    noteActionSigned({ id: 'd'.repeat(64), pubkey: me, kind: 3333, tags: first.tags })
+    noteFound(me, new Set(['d'.repeat(64)]))
+    retireCurrent(me)
+    const fresh = builderRecord(me)!.current!
+    const owed = owedTags(builderRecord(me))
+    expect(owed.filter((t) => t[0] === 'b')).toEqual([['b', fresh]])
+    expect(owed.filter((t) => t[0] === 'builder')).toEqual([['builder', fresh]])
+    expect(owed).toContainEqual(['R', pub])
   })
 
   it('a fixed template is fixed', () => {
@@ -74,7 +99,7 @@ describe('the builder tag rides on the next movement action', () => {
     const fresh = rec.current!
     expect(fresh).not.toBe(old)
     // With the R tag beside the retirement, so relays index it (§4.3).
-    expect(owedTags(rec)).toEqual([['builder', fresh], ['builder-retire', old], ['R', old]])
+    expect(owedTags(rec)).toEqual([['builder', fresh], ['b', fresh], ['builder-retire', old], ['R', old]])
     expect(namedKey(me)).toBeNull()
     const t = withBuilderTags(move(), me)
     noteActionSigned({ id: 'c'.repeat(64), pubkey: me, kind: 3333, tags: t.tags })
@@ -109,7 +134,7 @@ describe('named again when its naming falls behind (bug #67)', () => {
     expect(renameCandidate(me, t0)?.pub).toBe(pub)
     expect(oweRename(me, pub, t0)).toBe(true)
     expect(renameCandidate(me, t0)).toBeNull()
-    expect(owedTags(builderRecord(me))).toEqual([['builder', pub]])
+    expect(owedTags(builderRecord(me))).toEqual([['builder', pub], ['b', pub]])
     // Asked twice in a period: still one tag owed, on one move.
     expect(oweRename(me, pub, t0)).toBe(false)
     const t = withBuilderTags(move(), me)
@@ -149,7 +174,7 @@ describe('named again when its naming falls behind (bug #67)', () => {
     expect(withBuilderTags(move(), me).tags).toHaveLength(1)
     expect(renameOwed(me, clock)?.pub).toBe(pub)
     noteRenameClear(me, pub, clock)
-    expect(owedTags(builderRecord(me))).toEqual([['builder', pub]])
+    expect(owedTags(builderRecord(me))).toEqual([['builder', pub], ['b', pub]])
     // Unsigned for RENAME_OWED_MS: lapsed, nothing owed or held, decided afresh.
     clock += RENAME_OWED_MS
     expect(owedTags(builderRecord(me))).toEqual([])
@@ -175,7 +200,7 @@ describe('named again when its naming falls behind (bug #67)', () => {
     await loadBuilder(db, me)
     const pub = namedAt(me)
     oweRename(me, pub, clock)
-    expect(owedTags(builderRecord(me))).toEqual([['builder', pub]])
+    expect(owedTags(builderRecord(me))).toEqual([['builder', pub], ['b', pub]])
     await new Promise((r) => setTimeout(r, 30))
     forgetBuilderRecords()
     const rec = await loadBuilder(db, me)
@@ -217,6 +242,7 @@ describe('named again when its naming falls behind (bug #67)', () => {
     const plain = hopEvent({ pubkey: me, createdAt: 1_010, genesisId: spawn.id, previousId: spawn.id, c: me, to, plane: home.plane })
     const tagged = { ...plain, ...withBuilderTags(plain, me) }
     expect(tagged.tags).toContainEqual(['builder', pub])
+    expect(tagged.tags).toContainEqual(['b', pub])
     const withTag = buildChain([spawn, tagged])
     const without = buildChain([spawn, plain])
     expect(firstBreak(withTag)).toBe(firstBreak(without))

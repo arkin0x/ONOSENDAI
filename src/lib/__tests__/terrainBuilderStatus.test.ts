@@ -141,9 +141,11 @@ describe('a key named further back than the pages read (the owner, 2026-12-02)',
     expect(got.get(k)).toBe('valid')
     expect(exhausted.size).toBe(0)
     expect(named.get(`${author}|${k}`)).toBe(1_795_588_663)
-    // Two #R filters, the key's own layers, and a page or two from the hint; never the pages from the newest.
+    // Two #R filters, one #b (a naming without b: it finds nothing, cyberspace #142), the key's own layers, and a page or
+    // two from the hint; never the pages from the newest.
     expect(asked.filter((f) => f.limit === 500)).toHaveLength(0)
-    expect(asked.length).toBeLessThanOrEqual(2 + 1 + 2)
+    expect(asked.filter((f) => (f as Record<string, unknown>)['#b'])).toHaveLength(1)
+    expect(asked.length).toBeLessThanOrEqual(2 + 1 + 1 + 2)
   })
 
   it('with no hint from the caller: from the key\'s oldest layer on the relay (found by the key\'s own pubkey)', async () => {
@@ -1273,5 +1275,166 @@ describe('bug #67: a key named again lately, and namings remembered between visi
     const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, memory })
     expect((await checks.status(canonicalLike(held, asked), author, [k])).get(k)).toBe('void')
     expect(memory.rows.has(`${author}|${k}`)).toBe(false)
+  })
+})
+
+describe('the b index tag: a naming found with one filter, however far back (cyberspace #142)', () => {
+  let n = 0
+  const fake = (pubkey: string, at: number, tags: string[][] = []): NostrEvent => ({ id: (++n).toString(16).padStart(64, 'b'), pubkey, kind: 3333, created_at: at, tags: [['A', 'hop'], ...tags], content: '', sig: '' }) as unknown as NostrEvent
+  const yes = (): boolean => true
+  const T0 = 1_795_588_663
+  const at = (i: number): number => T0 + i * 30
+  /** A read of the author's moves page by page (the walk, or near first use): never a tag filter, never by id. */
+  const pageReads = (asked: Filter[]): Filter[] => asked.filter((f) => f.kinds?.[0] === 3333 && !f.ids && !Object.keys(f).some((k) => k.startsWith('#')))
+  const tagged = (f: Filter, letter: string): string[] | undefined => (f as Record<string, unknown>)[`#${letter}`] as string[] | undefined
+
+  /** An author who named a key at move 0 with `naming`'s tags, then moved 50,000 times. */
+  function deep(_k: string, naming: string[][]): { author: string; held: NostrEvent[]; first: NostrEvent } {
+    const author = getPublicKey(generateSecretKey())
+    const first = fake(author, at(0), naming)
+    const held = [fake(author, at(0) - 5), first]
+    for (let i = 1; i <= 50_000; i++) held.push(fake(author, at(i)))
+    return { author, held, first }
+  }
+
+  it('a naming 50,000 moves back, with b beside builder: valid with one #b filter, no page of moves read', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const { author, held, first } = deep(k, [['builder', k], ['b', k]])
+    const asked: Filter[] = []
+    const named = new Map<string, number>()
+    const found = new Map<string, RememberedNaming>()
+    const got = await keyStatusOn(canonicalLike(held, asked), author, [k], yes, named, { nearFirstUse: 'after', found })
+    expect(got.get(k)).toBe('valid')
+    expect(pageReads(asked)).toEqual([])
+    expect(asked.filter((f) => tagged(f, 'b'))).toEqual([{ kinds: [3333], authors: [author], '#b': [k] }])
+    // Kept, as a naming found any other way is: the next check trusts it (and NamingMemory remembers it).
+    expect(named.get(`${author}|${k}`)).toBe(first.created_at)
+    expect(found.get(k)).toEqual({ id: first.id, at: first.created_at })
+  })
+
+  it('the same on Cyberspace TV (near first use before the pages), and through KeyChecks', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const { author, held } = deep(k, [['builder', k], ['b', k]])
+    const asked: Filter[] = []
+    const tv = new KeyChecks({ verify: yes, nearFirstUse: 'before' })
+    expect((await tv.status(canonicalLike(held, asked), author, [k])).get(k)).toBe('valid')
+    expect(pageReads(asked)).toEqual([])
+    const game = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes })
+    const asked2: Filter[] = []
+    expect((await game.status(canonicalLike(held, asked2), author, [k])).get(k)).toBe('valid')
+    expect(pageReads(asked2)).toEqual([])
+  })
+
+  it('in the game, checked again when its catch-up is due, with no walk kept: found by #b again, still no page of moves', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const { author, held } = deep(k, [['builder', k], ['b', k]])
+    let now = 1_000_000
+    const game = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, now: () => now })
+    expect((await game.status(canonicalLike(held), author, [k])).get(k)).toBe('valid')
+    now += IN_GAME_KEY_CHECKS.catchUpMs + 1
+    const asked: Filter[] = []
+    expect((await game.status(canonicalLike(held, asked), author, [k])).get(k)).toBe('valid')
+    expect(pageReads(asked)).toEqual([])
+  })
+
+  it('several keys in one #b filter (all 64-hex, so the canonical relay takes it); keys it settles nothing for are looked for as before', async () => {
+    const k1 = getPublicKey(generateSecretKey())
+    const k2 = getPublicKey(generateSecretKey())
+    const author = getPublicKey(generateSecretKey())
+    // k1 named with b long ago; k2 named lately the old way (no b), inside the pages.
+    const held = [fake(author, at(0) - 5), fake(author, at(0), [['builder', k1], ['b', k1]])]
+    for (let i = 1; i <= 12_000; i++) held.push(fake(author, at(i), i === 11_900 ? [['builder', k2]] : []))
+    const asked: Filter[] = []
+    const got = await keyStatusOn(canonicalLike(held, asked), author, [k1, k2], yes)
+    expect(got.get(k1)).toBe('valid')
+    expect(got.get(k2)).toBe('valid')
+    expect(asked.filter((f) => tagged(f, 'b'))).toEqual([{ kinds: [3333], authors: [author], '#b': [k1, k2] }])
+    expect(pageReads(asked).length).toBeGreaterThan(0)
+  })
+
+  it('an old naming with no b: the #b filter finds nothing, and the pages find it as before (an empty answer never proves a key unnamed)', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const author = getPublicKey(generateSecretKey())
+    const held = [fake(author, at(0) - 5), fake(author, at(0), [['builder', k]])]
+    for (let i = 1; i <= 3_000; i++) held.push(fake(author, at(i)))
+    const asked: Filter[] = []
+    expect((await keyStatusOn(canonicalLike(held, asked), author, [k], yes)).get(k)).toBe('valid')
+    expect(asked.some((f) => tagged(f, 'b'))).toBe(true)
+    expect(pageReads(asked).length).toBeGreaterThan(0)
+    // Too far back for the pages, with no b: unknown, exactly as before #142 (bug #67 until its device names it again).
+    const deepOld = deep(k, [['builder', k]])
+    const exhausted = new Set<string>()
+    expect((await keyStatusOn(canonicalLike(deepOld.held), deepOld.author, [k], yes, undefined, { exhausted })).get(k)).toBeUndefined()
+    expect([...exhausted]).toEqual([k])
+  })
+
+  it('a relay that refuses the #b filter: the pages, as before', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const author = getPublicKey(generateSecretKey())
+    const held = [fake(author, at(0) - 5), fake(author, at(0), [['builder', k], ['b', k]])]
+    for (let i = 1; i <= 800; i++) held.push(fake(author, at(i)))
+    const base = canonicalLike(held)
+    const ask: AskRelay = async (f) => (tagged(f, 'b') ? { events: [], trouble: 'closed: error: could not query events' } : base(f))
+    expect((await keyStatusOn(ask, author, [k], yes)).get(k)).toBe('valid')
+  })
+
+  it('a b tag alone names nothing (only builder names): not valid on it, and void once the pages reach the start', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const author = getPublicKey(generateSecretKey())
+    const held = [fake(author, at(0) - 5), fake(author, at(0), [['b', k]])]
+    for (let i = 1; i <= 300; i++) held.push(fake(author, at(i)))
+    expect((await keyStatusOn(canonicalLike(held), author, [k], yes)).get(k)).toBe('void')
+    // A b for another key beside a builder for this one names this one only.
+    const other = getPublicKey(generateSecretKey())
+    const held2 = [fake(author, at(0) - 5), fake(author, at(0), [['builder', other], ['b', k]])]
+    expect((await keyStatusOn(canonicalLike(held2), author, [k], yes)).get(k)).toBe('void')
+  })
+
+  it('a forged naming (its signature fails) counts for nothing, b or not', async () => {
+    const sk = generateSecretKey()
+    const author = getPublicKey(sk)
+    const k = getPublicKey(generateSecretKey())
+    const real = move(sk, 1_790_000_000, [['builder', k], ['b', k]])
+    // A copy that never went through a signature check (nostr-tools remembers a check on the object itself).
+    const forged = { ...JSON.parse(JSON.stringify(real)), sig: '0'.repeat(128) } as NostrEvent
+    expect((await keyStatusOn(canonicalLike([forged]), author, [k], verify)).get(k)).not.toBe('valid')
+    expect((await keyStatusOn(canonicalLike([real]), author, [k], verify)).get(k)).toBe('valid')
+  })
+
+  it('retirement still wins: by name (R), and an `all` after the newest naming, however the naming was found', async () => {
+    const k = getPublicKey(generateSecretKey())
+    // Retired by name, 50,000 moves after a naming with b.
+    const byName = deep(k, [['builder', k], ['b', k]])
+    byName.held.push(fake(byName.author, at(50_001), [['builder-retire', k], ['R', k]]))
+    expect((await keyStatusOn(canonicalLike(byName.held), byName.author, [k], yes, new Map(), { nearFirstUse: 'after' })).get(k)).toBe('void')
+    expect((await new KeyChecks({ verify: yes, nearFirstUse: 'before' }).status(canonicalLike(byName.held), byName.author, [k])).get(k)).toBe('void')
+    // RETIRE ALL after the naming: never valid on the #b naming (a later naming without b could exist, so it is looked for).
+    const all = deep(k, [['builder', k], ['b', k]])
+    all.held.push(fake(all.author, at(50_001), [['builder-retire', 'all'], ['R', 'all']]))
+    for (const mode of ['after', 'before'] as const) {
+      const got = await keyStatusOn(canonicalLike(all.held), all.author, [k], yes, new Map(), { nearFirstUse: mode })
+      expect(got.get(k)).not.toBe('valid')
+    }
+    // Short enough for the pages to reach the start: void.
+    const author = getPublicKey(generateSecretKey())
+    const short = [fake(author, at(0) - 5), fake(author, at(0), [['builder', k], ['b', k]]), fake(author, at(1), [['builder-retire', 'all'], ['R', 'all']])]
+    expect((await keyStatusOn(canonicalLike(short), author, [k], yes)).get(k)).toBe('void')
+    // Named again after the `all`, with b: valid again (§4.4 rule 3), and still found with one filter.
+    all.held.push(fake(all.author, at(50_002), [['builder', k], ['b', k]]))
+    const asked: Filter[] = []
+    expect((await keyStatusOn(canonicalLike(all.held, asked), all.author, [k], yes)).get(k)).toBe('valid')
+    expect(pageReads(asked)).toEqual([])
+  })
+
+  it('in the game, a retirement by name in the pages kept for the author, written without its R tag, still voids a key found by #b', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const author = getPublicKey(generateSecretKey())
+    const naming = fake(author, at(0), [['builder', k], ['b', k]])
+    const retire = fake(author, at(10), [['builder-retire', k]])
+    const held = [fake(author, at(0) - 5), naming, retire]
+    for (let i = 11; i <= 40; i++) held.push(fake(author, at(i)))
+    const walks = new Map<string, AuthorWalk>([[author, { tagged: [retire], newest: at(40), floor: at(0) - 5, floorIds: [], pages: 1, start: true, checkedTo: at(40) }]])
+    const got = await keyStatusOn(canonicalLike(held), author, [k], yes, new Map(), { nearFirstUse: 'after', walks, nowS: at(41) })
+    expect(got.get(k)).toBe('void')
   })
 })

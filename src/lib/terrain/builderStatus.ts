@@ -370,7 +370,11 @@ export const RELOOK_KEYS = 2
 export const RELOOK_WINDOW_S = 10 * 60
 
 /**
- * Retirements first; then the author's movement actions, newest first, until
+ * Retirements first; then the namings that carry the `b` index tag, one
+ * filter for all the keys (§4.2, cyberspace #142: a key named after every
+ * `all` there is valid without a page of moves read); then, for the keys that
+ * settles nothing (namings written before the tag carry no `b`), the author's
+ * movement actions, newest first, until
  * each key's newest naming is found or there are none left; and, when the
  * caller asks for it (KeyStatusMore `nearFirstUse`), the author's actions
  * just before where the key was in use (its oldest layer on the relay, and
@@ -463,6 +467,43 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     if (keys.every((k) => out.has(k) || rVoid(k))) {
       for (const k of keys) if (rVoid(k)) out.set(k, 'void')
       return out
+    }
+  }
+  // The namings that carry the `b` index tag (§4.2, cyberspace #142): one filter finds every naming of the keys written
+  // since, on every chain of the author, however far back (bug #67: the owner's phone key lay 37,000 moves back, and the
+  // pages gave up first). Asked for the keys not settled above, and not settled by a naming kept from an earlier check
+  // (`named`, judged below as ever). Only a `builder` tag names, so a `b` alone counts for nothing. A key named after
+  // every `all` is valid on it and the retirements the R index gives, as on a naming remembered (above), and in the game
+  // on the pages kept for the author too, so a retirement read there without its R tag still counts. Anything else
+  // (nothing found, an `all` after the newest found, no answer) settles nothing: a naming written before the tag has no
+  // `b` (and a later one by an older client may lack it), so the key is looked for below exactly as before.
+  const keptWalk = more.walks?.get(author)
+  const keptTagged = more.nearFirstUse === 'before' ? [] : (keptWalk?.tagged ?? [])
+  // A naming kept is trusted below only when no catch-up is due, or one can be made from a walk kept (`trustNamed`): a
+  // key found here last time, with no walk kept (this returns before reading one), is asked here again, not paged for.
+  const namedTrusted = !more.refresh || (!!keptWalk && keptWalk.newest !== null)
+  const keptValid = (k: string): boolean => {
+    const at = namedTrusted ? named?.get(`${author}|${k}`) : undefined
+    return at !== undefined && builderKeyValid(k, [...retirements, ...keptTagged, { created_at: at, tags: [['builder', k]] }])
+  }
+  const byIndex = hex.filter((k) => !out.has(k) && !rVoid(k) && !keptValid(k))
+  if (byIndex.length) {
+    const got = await ask({ kinds: [ACTION], authors: [author], '#b': byIndex })
+    if (!got.trouble) {
+      const indexed = own(got.events)
+      for (const k of byIndex) {
+        const namings = indexed.filter((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k))
+        if (namings.length === 0 || !builderKeyValid(k, [...retirements, ...keptTagged, ...namings])) continue
+        out.set(k, 'valid')
+        named?.set(`${author}|${k}`, Math.max(named.get(`${author}|${k}`) ?? 0, ...namings.map((e) => e.created_at)))
+        noteFound(k, namings)
+      }
+      // Every key decided (valid on an indexed or remembered naming, or retired with the R tag): nothing of the author's
+      // moves is read.
+      if (keys.every((k) => out.has(k) || rVoid(k))) {
+        for (const k of keys) if (rVoid(k)) out.set(k, 'void')
+        return out
+      }
     }
   }
   // The pages from the newest kept from an earlier check of this author (`walks`). One with no newest second is never

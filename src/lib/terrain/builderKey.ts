@@ -29,6 +29,13 @@
  * the chain rules. A key retired here, or on the relay, is never named
  * again: a naming after an `all` would bring the key back (§4.4 rule 3).
  *
+ * Every naming carries `["b", "<hex>"]` beside its `builder` tag
+ * (builderTags.ts namingTags; cyberspace #142), so a reader finds it with one
+ * `#b` filter wherever it lies. A key whose namings on the relay all predate
+ * that tag is named again the same way, once, on the next move (§4.2,
+ * "Naming again": checkRename asks the relay for a `#b` naming of it, and
+ * `indexed` keeps the answer), under the same guards.
+ *
  * Retiring this device's key (the bag's RETIRE) owes a `builder-retire`
  * on the next action and makes a new key at once, named on that same action;
  * once named, this device publishes its blocks again under it
@@ -99,6 +106,8 @@ export interface BuilderKeyRow {
   rename?: { owed: boolean; signed: string[]; at: number; owedAt?: number; clearedAt?: number }
   /** The relay holds a retirement of this key (by name, or an `all` after its newest naming): its id. Never named again, and not asked about again. */
   voidOnRelay?: string
+  /** The relay holds a naming of this key that carries the `b` index tag (§4.2): readers find it with one filter, so it is never named again only for that. */
+  indexed?: boolean
 }
 
 /** An owed naming again that has not lapsed (RENAME_OWED_MS). */
@@ -357,6 +366,15 @@ export function oweRename(owner: string, pub: string, now: number = Date.now()):
   k.rename = { owed: true, signed: k.rename?.signed ?? [], at: now, owedAt: now, clearedAt: now }
   changed(rec)
   return true
+}
+
+/** The relay holds a naming of the key with the `b` index tag (store/terrainShare.ts checkRename): kept, so it is not asked again. */
+export function noteIndexed(owner: string, pub: string): void {
+  const rec = records.get(owner)
+  const k = rec?.keys.find((r) => r.pub === pub)
+  if (!rec || !k || k.indexed) return
+  k.indexed = true
+  changed(rec)
 }
 
 /** The relay showed no retirement of the key just now (`now`): the owed tag may go on a move for RENAME_CLEAR_MS more. Not saved: it never outlives the visit. */

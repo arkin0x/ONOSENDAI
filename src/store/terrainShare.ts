@@ -73,8 +73,8 @@ import {
 import { OPEN_GROUND, isBaseGround, isGroundRevision, readSurveyed, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
 import { readLayer, type KeyStatus } from '../lib/terrain/layerReader'
 import { layerFirstUse, type KeyHints } from '../lib/terrain/builderStatus'
-import { RENAME_AFTER_MOVES, RENAME_FALLBACK_S, deviceKeys, ensureBuilderKey, namedKey, noteFound, noteNamedAt, noteRenameClear, noteVoidOnRelay, onBuilderChange, oweRename, renameCandidate, renameOwed, retireCurrent, waitingIds, builderRecord } from '../lib/terrain/builderKey'
-import { onActionSigned } from '../lib/terrain/builderTags'
+import { RENAME_AFTER_MOVES, RENAME_FALLBACK_S, deviceKeys, ensureBuilderKey, namedKey, noteFound, noteIndexed, noteNamedAt, noteRenameClear, noteVoidOnRelay, onBuilderChange, oweRename, renameCandidate, renameOwed, retireCurrent, waitingIds, builderRecord } from '../lib/terrain/builderKey'
+import { NAMING_INDEX_TAG, onActionSigned } from '../lib/terrain/builderTags'
 import { putMany, request } from '../lib/idb'
 import { localSigner } from '../lib/signers'
 import { isRateLimited } from '../lib/rateLimit'
@@ -1332,6 +1332,11 @@ export async function recheckRename(owner: string): Promise<boolean> {
  * (LOCAL tells the relay nothing). Readers find a naming only by paging back
  * through the author's moves, and the owner's phone key, named once, lay
  * 37,000 moves back when it built the Cyber City, so nobody saw it (bug #67).
+ * - Named again too, once, when no naming of the key on the relay carries the
+ *   `b` index tag (§4.2, "Naming again", cyberspace #142): every naming
+ *   written before that tag. One `#b` question, asked until the relay shows
+ *   such a naming (BuilderKeyRow `indexed`); the tag rides the next move the
+ *   player makes anyway, never an event of its own.
  * - How far behind: a NIP-45 COUNT of the identity's moves since the naming,
  *   on every chain (readers page through them all, a derez's ended chain
  *   too); when the relay cannot count, the naming's age (RENAME_FALLBACK_S).
@@ -1370,8 +1375,17 @@ export function checkRename(owner: string): Promise<void> {
       at = naming?.created_at ?? 0
       if (naming) noteNamedAt(owner, k.pub, naming.created_at)
     }
-    const counted = at > 0 && d.count ? await d.count({ kinds: [3333], authors: [owner], since: at }) : null
-    let behind = counted !== null ? counted > RENAME_AFTER_MOVES : Math.floor(now / 1000) - at > RENAME_FALLBACK_S
+    // No naming of it on the relay carries the `b` index tag (every naming written before cyberspace #142): named again,
+    // once, with it, so readers find it with one `#b` filter (§4.2, "Naming again"). Asked until the relay shows one.
+    let behind = false
+    if (!k.indexed) {
+      const tagged = (await d.query({ kinds: [3333], authors: [owner], '#b': [k.pub], limit: 5 }))
+        .some((e) => own(e) && e.tags.some((t) => t[0] === 'builder' && t[1] === k.pub) && e.tags.some((t) => t[0] === NAMING_INDEX_TAG && t[1] === k.pub))
+      if (tagged) noteIndexed(owner, k.pub)
+      else behind = true
+    }
+    const counted = !behind && at > 0 && d.count ? await d.count({ kinds: [3333], authors: [owner], since: at }) : null
+    if (!behind) behind = counted !== null ? counted > RENAME_AFTER_MOVES : Math.floor(now / 1000) - at > RENAME_FALLBACK_S
     if (!behind) {
       // A derez since the naming: named again on the new chain too. The naming before it still counts (§4.4 reads every
       // chain of the author's, a respawn's ended ones too), so this is insurance only, and costs one small question.

@@ -280,6 +280,78 @@ describe('named again when the naming falls behind (bug #67)', () => {
     expect(builderTags(await hop(3))).toEqual([])
   })
 
+  /** Named the way every key was before cyberspace #142: an action whose `builder` tag has no `b` beside it, on the relay. */
+  async function namedWithoutB(alsoOnRelay?: (naming: NostrEvent) => Promise<NostrEvent>): Promise<{ key: string; naming: NostrEvent }> {
+    const { key } = await named(false)
+    const naming = await sign(fixTags({ kind: 3333, created_at: Math.floor(clock / 1000), tags: [['A', 'hop'], ['builder', key]], content: '' }))
+    hold(naming)
+    // On the relay before the naming is confirmed: the check that confirmation sets going sees it.
+    if (alsoOnRelay) hold(await alsoOnRelay(naming))
+    await confirmTags()
+    expect(namedKey(me())?.named).toBe(naming.id)
+    return { key, naming }
+  }
+  const bTags = (ev: NostrEvent) => ev.tags.filter((t) => t[0] === 'b')
+
+  it('a naming with b on the relay (every naming since #142): nothing more owed within RENAME_AFTER_MOVES, and #b asked once', async () => {
+    const asked: Filter[] = []
+    const real = (f: Filter) => held.filter((e) => matches(f, e))
+    setShareDeps({ count: async () => RENAME_AFTER_MOVES, query: async (f) => { asked.push(f); return real(f) } })
+    const { spawn, key } = await named()
+    expect(spawn.tags).toContainEqual(['b', key])
+    await checkRename(me())
+    expect(builderTags(await hop(1))).toEqual([])
+    expect(namedKey(me())?.indexed).toBe(true)
+    const askedB = () => asked.filter((f) => (f as Record<string, unknown>)['#b'])
+    expect(askedB()).toEqual([{ kinds: [3333], authors: [me()], '#b': [key], limit: 5 }])
+    clock += RENAME_CHECK_MS
+    await checkRename(me())
+    expect(askedB()).toHaveLength(1)
+  })
+
+  it('a naming written before b (cyberspace #142): named again on the next move with builder and b, even within RENAME_AFTER_MOVES; found, never again for that', async () => {
+    setShareDeps({ count: async () => 3 })
+    const { key } = await namedWithoutB()
+    clock += RENAME_CHECK_MS
+    await checkRename(me())
+    const next = await hop(1)
+    expect(builderTags(next)).toEqual([['builder', key]])
+    expect(bTags(next)).toEqual([['b', key]])
+    // One move carries it, as any naming again; nothing is signed for it alone.
+    expect(builderTags(await hop(2))).toEqual([])
+    hold(next)
+    await confirmTags()
+    clock += RENAME_RETRY_MS + RENAME_CHECK_MS
+    await checkRename(me())
+    expect(namedKey(me())?.indexed).toBe(true)
+    expect(builderTags(await hop(3))).toEqual([])
+  })
+
+  it('a naming written before b, and a RETIRE ALL after it: never named again (it would revive the key, §4.2, §4.4 rule 3)', async () => {
+    setShareDeps({ count: async () => 3 })
+    await namedWithoutB((naming) => allAt(naming.created_at + 1))
+    clock += RENAME_CHECK_MS
+    await checkRename(me())
+    const next = await hop(2)
+    expect(builderTags(next)).toEqual([])
+    expect(bTags(next)).toEqual([])
+    expect(namedKey(me())?.voidOnRelay).toBeTruthy()
+  })
+
+  it('the #b question not answered: nothing owed (fail closed), asked again at the next check', async () => {
+    let refuse = true
+    const real = (f: Filter) => held.filter((e) => matches(f, e))
+    setShareDeps({ count: async () => 3, query: async (f) => { if (refuse && (f as Record<string, unknown>)['#b']) throw new Error('canonical relay: down'); return real(f) } })
+    const { key } = await namedWithoutB()
+    clock += RENAME_CHECK_MS
+    await checkRename(me())
+    expect(builderTags(await hop(1))).toEqual([])
+    refuse = false
+    clock += RENAME_CHECK_MS
+    await checkRename(me())
+    expect(builderTags(await hop(2))).toEqual([['builder', key]])
+  })
+
   it('within RENAME_AFTER_MOVES: nothing owed, until a derez puts a newer spawn on the relay', async () => {
     setShareDeps({ count: async () => RENAME_AFTER_MOVES })
     const { key } = await named()
@@ -1141,6 +1213,12 @@ describe('two identities: A publishes, B reads and draws in every mode', () => {
     return { events: f.limit ? got.slice(0, f.limit) : got, trouble: null }
   }
 
+  /** The same relay, for a naming written before cyberspace #142: A's carries no `b` there, so a `#b` filter finds nothing. */
+  async function askBeforeB(f: Filter): Promise<{ events: NostrEvent[]; trouble: unknown }> {
+    if ((f as Record<string, unknown>)['#b']) return { events: [], trouble: null }
+    return ask(f)
+  }
+
   /** A, the store's own throwaway identity: surveys PLACE's chunk and mines three cells, surveys the chunk beside it and leaves it as it is; both layers go out. */
   async function aPublishes(): Promise<{ a: string; mined: Array<[bigint, bigint, bigint]>; rock: [bigint, bigint, bigint]; beside: ChunkBase }> {
     setShareDeps({ keyStatus: (author, keys) => keyStatusOn(ask, author, keys, (e) => verifyEvent(e as never)) })
@@ -1189,7 +1267,7 @@ describe('two identities: A publishes, B reads and draws in every mode', () => {
     return s.world.blockCs(Number(p[0] - o.x), Number(p[1] - o.y), Number(p[2] - o.z))
   }
 
-  it('a builder with a long history (named more than 10,000 moves back, as the owner on 2026-12-02): B sees A\'s builds in the game', async () => {
+  it('a builder with a long history (named more than 10,000 moves back, as the owner on 2026-12-02), the naming written before b: B sees A\'s builds in the game', async () => {
     const { a, mined, rock } = await aPublishes()
     const spawn = held.find((e) => e.kind === 3333 && e.pubkey === a && e.tags.some((t) => t[0] === 'builder'))!
     // 10,500 more moves after the naming (unsigned stand-ins: signing them would take the suite minutes; they name nothing).
@@ -1197,7 +1275,7 @@ describe('two identities: A publishes, B reads and draws in every mode', () => {
     const verify = (e: NostrEvent): boolean => verifyEvent(e as never)
     // As the game asked before: the pages from the newest only. The naming is past them, so A's key stays unknown and A's chunk is not drawn.
     const here = chunkKey(chunkOf(PLACE.x, PLACE.y, PLACE.z, 0))
-    setShareDeps({ keyStatus: (author, keys) => keyStatusOn(ask, author, keys, verify) })
+    setShareDeps({ keyStatus: (author, keys) => keyStatusOn(askBeforeB, author, keys, verify) })
     await bArrives()
     expect(sharedKeys().has(here)).toBe(false)
     // As the game asks now (store/terrainShareLive.ts): near the key's first use too, with the hints the read gives.
@@ -1211,7 +1289,7 @@ describe('two identities: A publishes, B reads and draws in every mode', () => {
         asked.push({ author, keys, hints })
         // Worked out when the lookup looks near first use (KeyHints), and seen here then.
         const seen = typeof hints === 'function' ? async (ks: string[]) => { const m = await hints(ks); hinted.push(m); return m } : hints
-        return checks.status(ask, author, keys, seen, skipped)
+        return checks.status(askBeforeB, author, keys, seen, skipped)
       },
     })
     await bArrives()
@@ -1264,7 +1342,7 @@ describe('two identities: A publishes, B reads and draws in every mode', () => {
     setShareDeps({
       now: () => now,
       keyStatus: async (author, keys, hints, skipped) => {
-        const got = await checks.status(ask, author, keys, hints, skipped)
+        const got = await checks.status(askBeforeB, author, keys, hints, skipped)
         if (author === a) lookups.push({ keys: [...keys], skipped: [...(skipped ?? [])] })
         return got
       },
@@ -1286,6 +1364,24 @@ describe('two identities: A publishes, B reads and draws in every mode', () => {
     expect(sharedKeys().has(here)).toBe(true)
     // About 5 s alone on this machine before and after #1080 (10,500 moves paged several times): past the default 5 s under load.
   }, 30_000)
+
+  it('the same long history since cyberspace #142: A\'s naming carries b, and B finds it with one #b filter, no hints and no page of moves', async () => {
+    const { a } = await aPublishes()
+    const spawn = held.find((e) => e.kind === 3333 && e.pubkey === a && e.tags.some((t) => t[0] === 'builder'))!
+    const key = spawn.tags.find((t) => t[0] === 'builder')![1]
+    expect(spawn.tags).toContainEqual(['b', key])
+    for (let i = 1; i <= 50_000; i++) held.push({ id: `f${i.toString(16).padStart(63, '0')}`, pubkey: a, kind: 3333, created_at: spawn.created_at + i, tags: [['A', 'hop']], content: '', sig: '' } as unknown as NostrEvent)
+    const verify = (e: NostrEvent): boolean => verifyEvent(e as never)
+    const here = chunkKey(chunkOf(PLACE.x, PLACE.y, PLACE.z, 0))
+    const filters: Filter[] = []
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify })
+    setShareDeps({ keyStatus: (author, keys, _hints, skipped) => checks.status((f) => { filters.push(f); return ask(f) }, author, keys, undefined, skipped) })
+    await bArrives()
+    expect(sharedKeys().has(here)).toBe(true)
+    const ofA = filters.filter((f) => f.authors?.[0] === a && f.kinds?.[0] === 3333)
+    expect(ofA.some((f) => (f as Record<string, unknown>)['#b'])).toBe(true)
+    expect(ofA.filter((f) => !Object.keys(f).some((k) => k.startsWith('#')))).toEqual([])
+  })
 
   it('in HOP, WALK and TERRAIN, LIVE: A\'s holes and A\'s surveyed ground show for B, and B walks on them', async () => {
     const { mined, rock, beside } = await aPublishes()

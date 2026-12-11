@@ -149,7 +149,7 @@ export function plumeQuads(look: FlareLook, seed: number): BufferGeometry {
   const fx = fxIndex(look)
   const o: QuadOut = { corner: [], kind: [], idx: [], p: [], q: [], r: [], index: [] }
   // Fuse glow, always (drawn only while it mines).
-  quad(o, KIND.fuseGlow, 0, [0.9, 0, 0, 0])
+  quad(o, KIND.fuseGlow, 0, [0.4, 0, 0, 0])
   // Fog at the foot, the haze and the beam: every flare.
   quad(o, KIND.fog, 0, [43, 0, 0, 0])
   quad(o, KIND.haze, 0, [look.rare ? 50 : 32, look.rare ? 0.7 : 0.6, 0, 0])

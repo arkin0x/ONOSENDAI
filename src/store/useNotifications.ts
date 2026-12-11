@@ -111,6 +111,8 @@ interface NotificationsState {
   markSeen: (upTo?: number) => void
   /** A chat line that tagged `me`, made on this device and kept with the rest. */
   addMention: (me: string, n: Notification) => void
+  /** Several at once: one merge and one write to this device for them all (flares heard together). */
+  addMentions: (me: string, ns: readonly Notification[]) => void
   /** Drop the flare notifications whose flares have burned out (keepFlareNotes). */
   dropSpentFlares: (nowS: number) => void
 }
@@ -364,13 +366,16 @@ export const useNotifications = create<NotificationsState>((set, get) => {
       try { localStorage.setItem(SEEN_KEY(me), String(lastSeen)) } catch { /* private mode */ }
     },
 
-    addMention: (me, n) => {
+    addMention: (me, n) => get().addMentions(me, [n]),
+    addMentions: (me, given) => {
       // Not the identity on show (it switched while the line was opened): kept
       // for when that identity's list next loads.
-      if (get().me !== me) { saveMentions(me, mergeNotifications(loadMentions(me), [n])); return }
-      if (get().items.some((x) => x.id === n.id)) return
-      const merged = mergeNotifications(get().items, [n])
-      const items = n.what === 'flare' ? keepFlareNotes(merged, nowS()) : merged
+      if (get().me !== me) { if (given.length) saveMentions(me, mergeNotifications(loadMentions(me), [...given])); return }
+      const have = new Set(get().items.map((x) => x.id))
+      const ns = given.filter((n) => !have.has(n.id))
+      if (!ns.length) return
+      const merged = mergeNotifications(get().items, ns)
+      const items = ns.some((n) => n.what === 'flare') ? keepFlareNotes(merged, nowS()) : merged
       set({ items })
       saveMentions(me, items)
     },

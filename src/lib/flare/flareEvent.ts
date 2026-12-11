@@ -186,16 +186,22 @@ export function burning(f: Pick<Flare, 'outAt' | 'expiresAt'>, nowS: number): bo
 
 /** The most flares a reader holds at once: the newest kept (a flood of keys cannot grow it without end). */
 export const FLARES_HELD = 64
+/** The most out markers kept waiting for their flare (a flood of keys cannot grow it without end). */
+export const OUTS_HELD = 64
 
 /**
  * The flares a reader holds: one per pubkey, at most FLARES_HELD, the newest
  * kept. A pubkey's next flare is hidden until FLARE_LIFE_S after the
  * created_at of the one before (the first seen wins its ten minutes), and an
- * out marker ends the flare it follows. An out marker with no flare held to
- * end is dropped, never kept.
+ * out marker ends the flare it follows. An out marker that comes before its
+ * flare (relays answer in any order) is kept for FLARE_LIFE_S, the newest per
+ * pubkey and at most OUTS_HELD, and ends the flare when it comes: dropped, the
+ * flare looked lit for its whole ten minutes (review of #1250).
  */
 export class FlareBook {
   private byKey = new Map<string, Flare>()
+  /** Out markers that came before their flare: pubkey to the marker's created_at. */
+  private outs = new Map<string, number>()
 
   /**
    * Take an event in. 'lit' for a flare newly shown, 'out' for one put out by
@@ -208,7 +214,10 @@ export class FlareBook {
       const o = readOut(ev, nowS)
       if (!o) return null
       const f = this.byKey.get(o.pubkey)
-      if (!f || f.outAt !== undefined || o.createdAt < f.createdAt) return null
+      if (!f) { this.keepOut(o.pubkey, o.createdAt, nowS); return null }
+      // Already out: a later marker may be for this pubkey's next flare, still to come.
+      if (f.outAt !== undefined) { if (o.createdAt > f.outAt) this.keepOut(o.pubkey, o.createdAt, nowS); return null }
+      if (o.createdAt < f.createdAt) return null
       this.byKey.set(o.pubkey, { ...f, outAt: o.createdAt })
       return 'out'
     }
@@ -216,14 +225,37 @@ export class FlareBook {
     if (!f) return null
     const had = this.byKey.get(f.pubkey)
     if (had && (had.id === f.id || f.createdAt < had.createdAt + FLARE_LIFE_S)) return null
-    this.byKey.set(f.pubkey, f)
+    // Its out marker came first: it is held already out, and never announced as lit.
+    const out = this.outs.get(f.pubkey)
+    const early = out !== undefined && out >= f.createdAt
+    if (early) this.outs.delete(f.pubkey)
+    this.byKey.set(f.pubkey, early ? { ...f, outAt: out } : f)
     if (this.byKey.size > FLARES_HELD) {
       let oldest: Flare | null = null
       for (const x of this.byKey.values()) if (!oldest || x.createdAt < oldest.createdAt) oldest = x
       if (oldest) this.byKey.delete(oldest.pubkey)
-      if (oldest === f) return null
+      if (oldest && oldest.pubkey === f.pubkey) return null
     }
-    return 'lit'
+    return early ? 'out' : 'lit'
+  }
+
+  /** Keep an out marker with no flare yet: the newest per pubkey, for FLARE_LIFE_S, at most OUTS_HELD (the oldest let go). */
+  private keepOut(pubkey: string, createdAt: number, nowS: number): void {
+    if (nowS >= createdAt + FLARE_LIFE_S) return
+    const had = this.outs.get(pubkey)
+    if (had !== undefined && had >= createdAt) return
+    this.outs.delete(pubkey)
+    this.outs.set(pubkey, createdAt)
+    if (this.outs.size > OUTS_HELD) {
+      let oldest: [string, number] | null = null
+      for (const e of this.outs) if (!oldest || e[1] < oldest[1]) oldest = e
+      if (oldest) this.outs.delete(oldest[0])
+    }
+  }
+
+  /** How many early out markers are kept (tests). */
+  get outsHeld(): number {
+    return this.outs.size
   }
 
   /** A pubkey's flare, burning or not, while held. */
@@ -244,11 +276,13 @@ export class FlareBook {
   /** Forget flares whose ten minutes are over (their one-per-pubkey hold with them). */
   prune(nowS: number): void {
     for (const [k, f] of this.byKey) if (nowS >= f.createdAt + FLARE_LIFE_S) this.byKey.delete(k)
+    for (const [k, at] of this.outs) if (nowS >= at + FLARE_LIFE_S) this.outs.delete(k)
   }
 
   /** Forget everything (tests). */
   clear(): void {
     this.byKey.clear()
+    this.outs.clear()
   }
 }
 

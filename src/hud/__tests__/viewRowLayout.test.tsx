@@ -77,12 +77,13 @@ import { DeployBar } from '../DeployBar'
 import { RouteOverlay } from '../RouteOverlay'
 import { toggleRoutePlan, useRoutePlan } from '../../store/routePlan'
 import { useHopHold } from '../../store/hopHold'
+import { useViewFly, viewFollow } from '../../lib/viewFly'
 import { setFingerInput } from '../../hooks/useFingerInput'
 import { useShards } from '../../store/useShards'
 import { useBuilder } from '../../store/useBuilder'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { useCyberspace } from '../../store/useCyberspace'
-import { useViewToggle } from '../../store/viewToggle'
+import { useViewToggle, viewSlotRecalls } from '../../store/viewToggle'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { useTerrain } from '../../store/useTerrain'
 import { emptyInventory } from '../../lib/terrain/terrainDb'
@@ -485,6 +486,49 @@ describe('ROUTE, HOP HERE and RECALL on VIEW\'s bar (owner, 2026-12-07, items 18
     expect(button(homeMarkup, 'routebtn')).toContain('touchops__away')
     expect(button(homeMarkup, 'touchops__recall')).toBe('')
     expect(button(homeMarkup, 'is-view')).not.toBe('')
+  })
+})
+
+// Owner phone test of #1230 (2026-12-11): "the recall button blocks the view toggle button so i cant fully test this".
+// The cursor stays where it was left now (owner item 58), so a fly leaves it on your avatar: VIEW stays in its slot, and
+// RECENTER under the compass takes the camera back. The cursor off your avatar still puts RECALL there.
+describe('VIEW\'s slot after a fly with the cursor left home (owner phone test of #1230)', () => {
+  const draw = (): string => renderToString(createElement(TouchControls))
+  const button = (html: string, cls: string): string => new RegExp(`<button[^>]*class="[^"]*${cls}[^"]*"[^>]*>`).exec(html)?.[0] ?? ''
+  const flownOff = (fn: () => void): void => {
+    const s = useCyberspace.getState()
+    const was = { cursor: s.cursor, anchor: s.anchor, focus: s.focus }
+    // The cursor home, the view flown far enough to have re-anchored (scene/ViewFly.ts reanchorView): the anchor off you.
+    const far = { ...s.position, x: s.position.x + 4096n }
+    useCyberspace.setState({ cursor: { ...s.position }, anchor: far, focus: s.focus ? { ...s.focus, position: far } : s.focus })
+    useViewFly.setState({ flown: true })
+    try { fn() } finally {
+      useViewFly.setState({ flown: false })
+      useCyberspace.setState(was)
+    }
+  }
+
+  it('flown off with the cursor on you: VIEW in its slot, no RECALL there', () => {
+    expect(useCyberspace.getState().viewing()).toBe(true)
+    flownOff(() => {
+      const html = draw()
+      expect(button(html, 'touchops__recall')).toBe('')
+      expect(button(html, 'is-view')).not.toBe('')
+      // V and Tab go as the slot does: back to MAIN, no RECALL first.
+      expect(viewSlotRecalls()).toBe(false)
+    })
+  })
+
+  it('the old way (viewFollow.cursor on, the cursor landing where the view flew): RECALL in VIEW\'s slot, as on v2', () => {
+    viewFollow.cursor = true
+    try {
+      flownOff(() => {
+        const html = draw()
+        expect(button(html, 'touchops__recall')).not.toBe('')
+        expect(button(html, 'is-view')).toBe('')
+        expect(viewSlotRecalls()).toBe(true)
+      })
+    } finally { viewFollow.cursor = false }
   })
 })
 

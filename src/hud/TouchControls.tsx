@@ -128,7 +128,7 @@ import { WalkStickHome, WalkStickZone } from './WalkStick'
 import { useFingerInput } from '../hooks/useFingerInput'
 import { regionAtOriginalSize, toggleRegion, useRegion } from '../store/useRegion'
 import { holdEnd, holdEndAll, holdStart } from '../store/walkHold'
-import { bringCursorUp, flyAsked, useViewFly } from '../lib/viewFly'
+import { bringCursorUp, flyAsked, useViewFly, viewFollow } from '../lib/viewFly'
 import { walkHeldDir, type HeldDir } from '../lib/walkKeys'
 import { scanBuying, useScan } from '../store/useScan'
 import { useNewcomerView, useRevealClass } from '../newcomer/useNewcomer'
@@ -614,7 +614,12 @@ export function TouchControls(): JSX.Element {
   // same button there is STOP (RESET over a grown region), so the slot a thumb goes to for RECALL never turns into VIEW
   // mid-hop (review of #1212). MAIN's STOP column holds STOP or RESET only with the cursor home, where VIEW's slot is
   // VIEW's.
-  const cursorHome = !armed && !viewAway && !flown
+  // With the cursor staying where it was left (owner item 58, lib/viewFly.ts viewFollow), only the cursor counts: a view
+  // flown off with the cursor still on you keeps VIEW in its slot, and RECENTER under the compass takes the camera back
+  // (owner phone test of #1230, 2026-12-11: "the recall button blocks the view toggle button"). A placement still lands
+  // the cursor where the view flew (scene/ViewFly.ts follows), so there the view counts as before.
+  const cursorStays = !viewFollow.cursor && !building
+  const cursorHome = !armed && (cursorStays || (!viewAway && !flown))
   const recallInViewSlot = viewFromMain && !walking && !cursorHome
   const stopInView = !recallInViewSlot && (computing || stopping || !resting || (regionActive && regionGrown))
   const viewOnButton = (

@@ -21864,8 +21864,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    the dock's own layout. */
 .app {
   --place-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + 8px);
-  /* Shorter than before (294px): never above 84px from the top, under BAG and VIEW's row and its 6px gap. */
-  --place-h: min(212px, calc(100dvh - var(--place-bottom) - var(--dock-row) - 6px - 84px));
+  /* Shorter than before (294px): never above 84px from the top, under BAG and VIEW's row and its 6px gap. 228px (it was
+     212px) so the MOVE card's stacked arrows (below) stand three rows of 34px keys. */
+  --place-h: min(228px, calc(100dvh - var(--place-bottom) - var(--dock-row) - 6px - 84px));
   --place-w: max(var(--dock-w), min(360px, calc(100vw - 16px)));
 }
 .app:has(.deploybar--placing) .terraindock { display: none; }
@@ -21928,6 +21929,58 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @media (max-width: 380px) {
   .app .deploybar.deploybar--placing { grid-template-columns: minmax(0, 1fr) 74px; }
 }
+/* MOVE stacked while placing (owner, 2026-12-11, from his phone: "the nudge buttons must be stacked, not inline; having
+   left/down/right inline is super confusing"), in place of the six in a row: up, left and right, down as a cross; FAR
+   and NEAR (the blue arrows, into the screen and out of it) as their own pair beside it, FAR level with up and NEAR with
+   down; the distance beside them, its unit under it; and in VIEW the zoom in a column at the right, + (coarser) over the
+   scale over − (finer), hidden in its place in GO, which stays at 2^0, so nothing moves across the toggle. The keys are
+   as tall as three rows of them fit the track, 36px at most (34px on the panel's own 228px). */
+.deploybar.deploybar--placing .dcards__track > .dcard.dcard--moves {
+  --dcard-pad: 3px;
+  --dmove-gap: 3px;
+  --dmove-key: clamp(26px, calc((100cqh - 2 * var(--dcard-pad) - 2 * var(--dmove-gap)) / 3), 36px);
+  grid-template-columns: repeat(3, var(--dmove-key)) 6px var(--dmove-key) minmax(0, 1fr) var(--dmove-key);
+  grid-template-rows: repeat(3, var(--dmove-key));
+  grid-template-areas:
+    ". up . . far dist zout"
+    "left . right . . dist zreset"
+    ". down . . near dist zin";
+  gap: var(--dmove-gap);
+  align-content: center;
+}
+.deploybar.deploybar--placing .dcards__track > .dcard.dcard--moves > :is(.dcard__art, .dcard__head, .dcard__foot) { display: none; }
+.deploybar.deploybar--placing .dcards__track > .dcard.dcard--moves > .dcard__controls,
+.deploybar.deploybar--placing .dcards__track > .dcard.dcard--moves .dmove { display: contents; }
+.deploybar.deploybar--placing .dcard--moves .dmove__key { width: auto; height: auto; min-width: 0; min-height: 0; margin: 0; }
+.deploybar.deploybar--placing .dcard--moves .dmove__key--up { grid-area: up; }
+.deploybar.deploybar--placing .dcard--moves .dmove__key--left { grid-area: left; }
+.deploybar.deploybar--placing .dcard--moves .dmove__key--right { grid-area: right; }
+.deploybar.deploybar--placing .dcard--moves .dmove__key--down { grid-area: down; }
+.deploybar.deploybar--placing .dcard--moves .dmove__key--away { grid-area: far; }
+.deploybar.deploybar--placing .dcard--moves .dmove__key--toward { grid-area: near; }
+.deploybar.deploybar--placing .dcard--moves .dmove__zoom--out { grid-area: zout; }
+.deploybar.deploybar--placing .dcard--moves .dmove__zoom--reset { grid-area: zreset; }
+.deploybar.deploybar--placing .dcard--moves .dmove__zoom--in { grid-area: zin; }
+.deploybar.deploybar--placing .dcard--moves .dmove--away > .dmove__key { visibility: hidden; pointer-events: none; }
+.deploybar.deploybar--placing .dcards__track > .dcard.dcard--moves > .dcard__value {
+  grid-area: dist;
+  position: static;
+  width: auto;
+  height: auto;
+  transform: none;
+  align-self: center;
+  justify-self: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 0;
+  min-width: 0;
+  font-size: 18px;
+  line-height: 20px;
+  text-align: center;
+  pointer-events: none;
+}
+.deploybar.deploybar--placing .dcards__track > .dcard.dcard--moves > .dcard__value::after { content: 'AWAY'; font-size: 8px; line-height: 11px; font-weight: 400; letter-spacing: 0.14em; color: var(--dim); }
 
 /* Settings > Interface: Open cyberspace links here, the words and ALLOW on the right (hud/CyberspaceLinksSetting.tsx).
    The button keeps its width whether it says ALLOW or ASKED, so nothing moves after the tap. */

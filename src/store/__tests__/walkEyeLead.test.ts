@@ -15,9 +15,10 @@
  *   the eye 0.45, 1 or 1.4 ahead and 0.9 or 1.2 high: no stops, and as fast
  *   as v2 (no eye written) within 10%; a wall across the stair's top still
  *   stops the eye;
- * - an eye further ahead than EYE_LEAD_CAP is taken to be at it, so a
- *   corridor's L-corner and a stairwell's 1-deep landing are turned as v2
- *   turns them, at leads of 1, 1.4 and 2 (review of #1249, ruled A);
+ * - an eye further ahead than EYE_LEAD_CAP (half a step less FLUID_EYE_GAP)
+ *   is taken to be at it, so a corridor's L-corner, its far wall 0.05 to 0.5
+ *   past the middle, and a stairwell's 1-deep landing are turned as v2
+ *   turns them, at leads of 0.27 to 2 (review of #1249, ruled A);
  * - turned in place next to a wall, the eye swings toward it: the walker is
  *   never shoved back, and walking on into the wall goes no nearer it (the
  *   camera's own walls stop the eye, scene/walkEyeRig.ts); it still walks
@@ -337,7 +338,8 @@ describe('stairs climb as on v2, at any lead', () => {
   it('a wall across the stair\'s top still stops the eye FLUID_EYE_GAP short of it', async () => {
     // The wall 3 gibsons past the last riser (its face at z -(0.5 + 0.67 * 7 + 3) = -8.19).
     stair(0.67, 3)
-    face(0, 0.45, 1.2)
+    // Within EYE_LEAD_CAP, so the eye itself is what stops.
+    face(0, 0.3, 1.2)
     await walk(true)
     // As the shard has it: in whole ticks (120 a gibson).
     const faceZ = -Math.round((0.5 + 0.67 * 7 + 3) * 120) / 120
@@ -375,7 +377,60 @@ function stairwell(): void {
   world(start, [boxes('Stairwell', 'all', parts), [0, -1, 0]])
 }
 
-describe('an eye far ahead still turns a tight corner (review of #1249, ruled A: EYE_LEAD_CAP)', () => {
+/**
+ * A corridor 1 wide along -Z from the start, its walls 3 high, that turns +X
+ * at z -4, the corner's far wall `far` past the corner gibson's middle (off
+ * the grid unless it is 0.5).
+ */
+function cornerAt(far: number): void {
+  world(start, [boxes('Corridor', 'all', [
+    FLOOR,
+    [[-40, 0, -40], [-0.5, 3, 40]],
+    [[0.5, 0, -3.5], [40, 3, 40]],
+    [[-40, 0, -40], [40, 3, -(4 + far)]],
+  ]), [0, -1, 0]])
+}
+
+/** Into the corner facing -Z, then round it facing +X, with the eye `ahead` (null: none written, as v2): where it ends. */
+async function turn(far: number, ahead: number | null): Promise<V3> {
+  clearWalls()
+  resetFluid()
+  useWalk.getState().exit()
+  cornerAt(far)
+  face(0, ahead ?? 0)
+  if (ahead === null) walkEyeLead.valid = false
+  await walk(true)
+  hold('KeyW', 1500)
+  const into = anchor(start)[2]
+  face(90, ahead ?? 0)
+  if (ahead === null) walkEyeLead.valid = false
+  hold('KeyW', 1500)
+  const a = anchor(start)
+  return [a[0], into, a[2]]
+}
+
+describe('an eye ahead turns a corner wherever its far wall is (review of #1249, ruled A: EYE_LEAD_CAP)', () => {
+  it('EYE_LEAD_CAP is half a step less FLUID_EYE_GAP', () => {
+    expect(EYE_LEAD_CAP).toBeCloseTo(0.5 - FLUID_EYE_GAP, 12)
+  })
+
+  for (const far of [0.05, 0.1, 0.2, 0.3]) {
+    for (const ahead of [0.27, 0.45, 0.8, 1.4, 2]) {
+      it(`a 1-wide corridor's L-corner, its far wall ${far} past the middle, the eye ${ahead} ahead: into the corner and round it, as v2`, async () => {
+        const v2 = await turn(far, null)
+        // The corner is a corner: v2 gets into it and round it.
+        expect(v2[1]).toBe(-4)
+        expect(v2[0]).toBeGreaterThan(8)
+        const r = await turn(far, ahead)
+        expect(r[1]).toBe(-4)
+        expect(r[2]).toBe(-4)
+        expect(r[0]).toBeGreaterThan(8)
+      })
+    }
+  }
+})
+
+describe('an eye far ahead still turns a tight corner on the grid (review of #1249, ruled A: EYE_LEAD_CAP)', () => {
   const corners: Array<[number, number]> = [[1, 1], [1, 1.4], [1, 2], [2, 2]]
   for (const [w, ahead] of corners) {
     it(`a ${w}-wide corridor's L-corner with the eye ${ahead} ahead: into the corner, then round it`, async () => {

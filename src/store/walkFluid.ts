@@ -946,15 +946,17 @@ const prevFrac = zero()
 const EYE_LEAD_MIN = 1e-6
 
 /**
- * The furthest ahead the eye is taken to be by eyeLimit, in steps (review of
- * #1249, ruled A): a gibson whose far wall is half a step past its middle (a
- * corridor's corner, a stair's landing, one gibson deep) can be entered only
- * while the eye is less than 1 - FLUID_EYE_GAP (about 0.83) ahead, so an
- * eye further out would never turn a corner a walker with no eye ahead
- * turns. Past this, as before #1249, the camera's walls (store/walkWalls.ts
+ * The furthest ahead the eye is taken to be by eyeLimit, in steps: half a
+ * step less FLUID_EYE_GAP, about 0.33 (review of #1249, ruled A). Then a
+ * gibson whose far wall is any distance past its middle (a corridor's
+ * corner, a stair's landing, a wall off the grid) can still be entered, as
+ * a walker with no eye ahead enters it: from the gibson before, the eye's
+ * limit is half a step past the far wall's distance beyond the middle, so
+ * always past the crossing. An eye further out than this is taken to be
+ * here; past it, as before #1249, the camera's walls (store/walkWalls.ts
  * eyePlace) pull the rest of it back when it meets a face.
  */
-export const EYE_LEAD_CAP = 0.8
+export const EYE_LEAD_CAP = 0.5 - FLUID_EYE_GAP
 
 /** How long an eyeLimit answer is kept for one anchor, way, eye height and lead, in ms: as long as the walls are (FOOT_ITEMS_MS). */
 const EYE_KEEP_MS = FOOT_ITEMS_MS

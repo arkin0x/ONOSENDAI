@@ -140,7 +140,9 @@ export interface StayEdit {
 export interface SurveyFacts {
   ground: string
   rock: number | null
+  /** Terrain K of the costliest cube, out of 16; or, `folded` (revision 4 ground, DECK-0009 §3.9), |K - 8| of the most extreme cube, out of 8. */
   hardness: number | null
+  folded?: boolean
   surveyed: number
   developed: boolean
 }

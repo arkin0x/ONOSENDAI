@@ -18963,7 +18963,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .survey-card__stamp-word { font-size: 13px; font-weight: 800; letter-spacing: 0.2em; margin-right: -0.2em; line-height: 1; }
 .survey-card__stamp-date { font-size: 9px; letter-spacing: 0.14em; line-height: 1.2; }
 
-/* Hardness: terrain K out of 16, as a heat bar from copper to pale gold; a tick under the average. */
+/* Hardness: terrain K out of 16 (revision 4: |K - 8| out of 8), as a heat bar from copper to pale gold; a tick under the average. */
 .survey-card__hardness {
   display: grid;
   grid-template-columns: auto 1fr auto;
@@ -18982,6 +18982,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .survey-meter__cell.is-on:nth-child(n + 6) { background: #e08a3a; }
 .survey-meter__cell.is-on:nth-child(n + 10) { background: var(--sv-amber); }
 .survey-meter__cell.is-on:nth-child(n + 13) { background: #ffd98a; box-shadow: 0 0 6px rgba(255, 217, 138, 0.6); }
+/* Revision 4: hardness |K - 8| out of 8, the same heat at the same share of the bar. */
+.survey-meter.is-folded .survey-meter__cell.is-on:nth-child(n + 3) { background: #e08a3a; }
+.survey-meter.is-folded .survey-meter__cell.is-on:nth-child(n + 5) { background: var(--sv-amber); }
+.survey-meter.is-folded .survey-meter__cell.is-on:nth-child(n + 7) { background: #ffd98a; box-shadow: 0 0 6px rgba(255, 217, 138, 0.6); }
 .survey-meter__cell.is-mean::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--sv-ink); }
 .survey-card__sub { margin: 6px 0 0; font-size: 10px; line-height: 1.45; color: var(--sv-dim); }
 

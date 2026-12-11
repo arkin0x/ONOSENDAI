@@ -62,6 +62,8 @@ import { RING, TerrainWorld, REACH, type Change, type ChunkSlot } from '../lib/t
 import { applyLayer, encodeLayer, isLayer, layerRevision, rebaseBlocks, type Layer } from '../lib/terrain/layer'
 import type { GroundFacts } from '../lib/terrain/assay'
 import { generateChunk } from '../lib/terrain/blocksClient'
+import type { GroundAnswer } from '../lib/terrain/makeBlocksClient'
+import { hardnessFolded } from '../lib/terrain/generate'
 import { OPEN_GROUND, groundWriteRevision, isGroundRevision, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
 import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
 import { EMPTY, blockName, kindId, solid as isSolid } from '../lib/terrain/blocks'
@@ -418,7 +420,20 @@ const generatorRevision = (r: BaseGround | null): GroundRevision => (isGroundRev
 async function groundOfBase(base: ChunkBase, r: BaseGround): Promise<{ blocks: Uint8Array; facts: GroundFacts | null }> {
   if (r === OPEN_GROUND) return { blocks: new Uint8Array(CELLS), facts: null }
   const g = await generateChunk(base, r)
-  return { blocks: g.blocks, facts: typeof g.family === 'string' ? { family: g.family, maxK: g.maxK, meanK: g.meanK, top: g.top } : null }
+  return { blocks: g.blocks, facts: groundFacts(g, r) }
+}
+
+/**
+ * What the generator said of a ground at a revision, for the survey card: its
+ * family and terrain K, and for a revision that folds hardness (revision 4,
+ * DECK-0009 §3.9) its hardness |K - 8| too, which the card shows in place of
+ * K. Null when the answer carries no family.
+ */
+export function groundFacts(g: Pick<GroundAnswer, 'family' | 'maxK' | 'meanK' | 'top' | 'maxHardness' | 'meanHardness'>, revision: GroundRevision): GroundFacts | null {
+  if (typeof g.family !== 'string') return null
+  const facts: GroundFacts = { family: g.family, maxK: g.maxK, meanK: g.meanK, top: g.top }
+  if (hardnessFolded(revision)) facts.folded = { maxHardness: g.maxHardness, meanHardness: g.meanHardness }
+  return facts
 }
 
 /**
@@ -1614,6 +1629,8 @@ async function reground(s: TerrainSession, slot: ChunkSlot, revision: GroundRevi
     if (terrainSession !== s || s.world.slotByKey(slot.key) !== slot || slot.own) return
     s.world.setBlocks(slot.key, g.blocks, viewOf(slot.key, g.blocks, null, revision))
     slot.revision = revision
+    // Its facts at the new revision: revision 4's card shows hardness folded (|K - 8|), revisions 2 and 3 K.
+    slot.ground = groundFacts(g, revision)
     s.version++
   } catch { /* drawn as it was; the next read tries again */ } finally {
     s.building.delete(slot.key)
@@ -1657,7 +1674,7 @@ export async function groundFor(chunk: string | ChunkBase): Promise<{ revision: 
   const slot = s?.world.slotByKey(key)
   if (slot?.generated && (slot.revision ?? 2) === revision && slot.ground !== undefined) return { revision, blocks: slot.generated.slice(), base, facts: slot.ground }
   const g = await generateChunk(base, revision)
-  return { revision, blocks: g.blocks, base, facts: typeof g.family === 'string' ? { family: g.family, maxK: g.maxK, meanK: g.meanK, top: g.top } : null }
+  return { revision, blocks: g.blocks, base, facts: groundFacts(g, revision) }
 }
 
 /** What the field hands store/terrainShare.ts (exported for tests: a rebase or adopt for another identity does nothing). */

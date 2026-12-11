@@ -84,6 +84,8 @@ async function device(name) {
   const d = { name, pk, ctx, page: await ctx.newPage() }
   d.page.on('pageerror', (e) => console.log(`${name} pageerror: ${e.message}`))
   d.page.setDefaultNavigationTimeout(120_000)
+  // A loaded machine draws slowly in software GL: a shot may take a while.
+  d.page.setDefaultTimeout(120_000)
   return d
 }
 

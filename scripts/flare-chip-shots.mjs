@@ -50,6 +50,8 @@ async function context(size, reduced) {
   })
   const page = await ctx.newPage()
   page.setDefaultNavigationTimeout(120_000)
+  // A loaded machine draws slowly in software GL: a shot may take a while.
+  page.setDefaultTimeout(120_000)
   page.on('pageerror', (e) => console.log(`${size.name} page error: ${e.message}`))
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])

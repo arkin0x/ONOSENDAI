@@ -204,6 +204,31 @@ describe.skipIf(!HAVE_CHROMIUM)('the right thumb\'s buttons, one look (owner, 20
     await tab.context().close()
   })
 
+  it('VIEW\'s lit VIEW prints its key in GO\'s dark ink, by GO\'s rule (owner, 2026-12-11)', async () => {
+    // "the keyboard hint is white on the view button; it should be black like it is on the go button". VIEW's row as
+    // TouchControls draws it with a keyboard: the eye, the word and the boxed V on the lit yellow button.
+    const ctx = await browser!.newContext({ viewport: { width: 1440, height: 900 } })
+    const tab = await ctx.newPage()
+    await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+    await tab.setContent(page(`<div class="terrainview">${renderToString(createElement(TerrainDock))}</div>
+      <div class="touchops touchops--mode-walk touchops--terrain touchops--viewdock">
+        <button class="touchops__commit is-view is-on is-back chamfered">${icon}<span class="touchops__word">VIEW</span><kbd class="terrain-key terrain-key--desktop">V</kbd></button>
+      </div>`))
+    const badges = await tab.evaluate(() => {
+      const read = (sel: string) => {
+        const b = document.querySelector<HTMLElement>(sel)!
+        const k = getComputedStyle(b.querySelector('.terrain-key')!)
+        return { button: getComputedStyle(b).color, ink: k.color, line: k.borderTopColor, opacity: k.opacity, shown: k.display !== 'none' }
+      }
+      return { go: read('.terraindock__btn--go'), view: read('.touchops__commit.is-view.is-on') }
+    })
+    // Both badges shown, each in its own button's ink, which is the same near-black on both (not white).
+    expect(badges.go.shown && badges.view.shown).toBe(true)
+    expect(badges.go.ink).toBe('rgb(5, 7, 13)')
+    expect(badges.view).toEqual(badges.go)
+    await ctx.close()
+  })
+
   it('MAIN\'s GO is the VIEW toggle, not pressed: its name leads with VIEW and holds GO', async () => {
     const tab = await open(false)
     const a = await tab.evaluate(() => { const e = document.querySelector('.terraindock__btn--go')!; return { label: e.getAttribute('aria-label'), pressed: e.getAttribute('aria-pressed') } })

@@ -20263,7 +20263,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    "while in GO mode the VIEW button was supposed to be GO with an appropriate icon that is not footsteps. probably a
    person silhouette. and green, like the gravity on button color"), as VIEW's own is lit in VIEW's yellow there. */
 .terraindock__btn--go { --fill: var(--terrain-on-face); --border-c: var(--terrain-mode); color: var(--terrain-on-ink); font-weight: 700; }
-.terraindock__btn--go .terrain-key { color: currentColor; border-color: currentColor; opacity: 0.7; }
+/* The key on a lit mode button in the button's own dark ink, GO's and VIEW's lit VIEW alike (owner, 2026-12-11: "the
+   keyboard hint is white on the view button; it should be black like it is on the go button"). */
+:is(.terraindock__btn--go, .touchops__commit.is-view.is-on) .terrain-key { color: currentColor; border-color: currentColor; opacity: 0.7; }
 .terraindock .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; padding: 0 3px; font-size: 8px; }
 .terraindock__btn--view .terrain-key { position: static; }
 /* Two columns between the star and STOP, held empty on MAIN and in VIEW alike for HOP HERE (TerrainDock.tsx DockBack;

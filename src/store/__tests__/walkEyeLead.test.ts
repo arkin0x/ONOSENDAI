@@ -12,9 +12,10 @@
  *   stops there too, never inside it;
  * - backward and sideways, where the eye does not lead, nothing changed:
  *   FLUID_WALL_REACH, as before; and with no eye lead at all, nothing changed;
- * - up a steep stair (runs of 0.67, as the Maze Kit's) an eye a whole
- *   gibson and more ahead never takes the next riser for a wall: it climbs as high
- *   as a walker with no eye ahead;
+ * - up a stair (risers every 0.67, as the Maze Kit's, and every 1) with
+ *   the eye 0.45, 1 or 1.4 ahead and 0.9 or 1.2 high: no stops, and as fast
+ *   as v2 (no eye written) within 10%; a wall across the stair's top still
+ *   stops the eye;
  * - turned in place next to a wall, the eye swings toward it: the walker is
  *   never shoved back, and walking on into the wall goes no nearer it (the
  *   camera's own walls stop the eye, scene/walkEyeRig.ts); it still walks
@@ -57,13 +58,13 @@ import { tickFall, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { clearWalls, wallsBuilt } from '../walkWalls'
-import { fluidState, resetFluid, tickFluid } from '../walkFluid'
+import { fluidState, groundFluid, resetFluid, tickFluid } from '../walkFluid'
 import { useFluidWalk } from '../fluidSwitch'
-import { walkEyeLead, walkFacing } from '../../lib/walkEye'
+import { walkEyeLead, walkFacing, walkGlide } from '../../lib/walkEye'
 import { useCalibration } from '../../lib/calibration'
 import { withConstrain, type Constrain } from '../../lib/walkConstrain'
 import { resetWalkClock } from '../../lib/stallDt'
-import { FLUID_EYE_GAP, FLUID_WALL_REACH } from '../../lib/fluidWalk'
+import { FLUID_EYE_GAP, FLUID_WALL_REACH, len } from '../../lib/fluidWalk'
 import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
 import { EYE_ROOM } from '../../scene/walkEyeRig'
@@ -121,12 +122,13 @@ function anchor(start: Position): V3 {
 }
 
 let clock = 1_000_000
-/** One frame of `ms`: the hold's timers, fluid WALK, then the fall, as the rig runs them. */
+/** One frame of `ms`: the hold's timers, fluid WALK, the fall, then the ground under the drawn feet, as the rig runs them (scene/Scene.tsx). */
 function frame(ms = 16): void {
   clock += ms
   vi.advanceTimersByTime(ms)
   tickFluid(clock)
   tickFall(clock)
+  groundFluid(clock)
 }
 
 const key = (code: string) => ({ code, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, preventDefault: () => {} })
@@ -151,8 +153,9 @@ function face(deg: number, ahead = 0, high = 1.2): void {
 
 /** Where the eye is drawn, gibsons from `start` by axis. */
 function eyeAt(start: Position): V3 {
-  const d = drawn(start)
-  return [d[0] + walkEyeLead.x, d[1] + walkEyeLead.y, d[2] + walkEyeLead.z]
+  // The walker's point as the rig draws it (walkGlide: the smooth position, its glide and the drawn feet), then the eye over it.
+  const a = anchor(start)
+  return [a[0] + walkGlide.x + walkEyeLead.x, a[1] + walkGlide.y + walkEyeLead.y, a[2] + walkGlide.z + walkEyeLead.z]
 }
 
 let start: Position
@@ -264,36 +267,87 @@ describe('the eye is the forward collision point', () => {
   it('a slab at head height that holds the body: the eye leading into it stops at its face, never inside it', async () => {
     // Ground, and a slab from 0.7 over the ground (under the body's top, so the body is held by it) up out of reach, its face 2.5 ahead.
     world(start, [boxes('Ground', 'all', [FLOOR, [[-40, 0.7, -8], [40, 8, -2.5]]]), [0, -1, 0]])
-    face(0, 0.27, 0.5)
+    // The eye 0.9 over the feet: inside the slab (from 0.7 up), under the body's top (1).
+    face(0, 0.27, 0.9)
     await walk(true)
     let nearest = Infinity
     hold('KeyW', 2500, () => { nearest = Math.min(nearest, eyeAt(start)[2] - -2.5) })
     expect(anchor(start)).toEqual([0, 0, -2])
+    // The eye is in the slab's height: over the ground (start y -1) by 0.9.
+    expect(eyeAt(start)[1]).toBeCloseTo(-1 + 0.9, 6)
     expect(nearest).toBeGreaterThanOrEqual(FLUID_EYE_GAP - 1e-9)
     expect(eyeAt(start)[2] - -2.5).toBeLessThan(FLUID_EYE_GAP + 0.02)
   })
 })
 
-describe('stairs', () => {
-  it('up a steep stair (a riser every 0.67) with the eye 1.4 ahead, it climbs as high as with no eye ahead', async () => {
-    const climbTo = async (ahead: number): Promise<V3> => {
-      clearWalls()
-      resetFluid()
-      useWalk.getState().exit()
-      // Risers of 1 every 0.67 from 0.5 ahead, eight of them, then the top runs on.
-      const steps: Array<[V3, V3]> = [FLOOR]
-      for (let i = 1; i <= 8; i++) steps.push([[-40, 0, -40], [40, i, -(0.5 + 0.67 * (i - 1))]])
-      world(start, [boxes('Stair', 'all', steps), [0, -1, 0]])
-      face(0, ahead)
-      await walk(true)
-      hold('KeyW', 2500)
-      return anchor(start)
+/** A stair of eight risers of 1, every `run` gibsons from 0.5 ahead along -Z, then its top runs on; with `wall`, a wall across the top `wall` gibsons past the last riser. */
+function stair(run: number, wall?: number): void {
+  const steps: Array<[V3, V3]> = [FLOOR]
+  for (let i = 1; i <= 8; i++) steps.push([[-40, 0, -40], [40, i, -(0.5 + run * (i - 1))]])
+  if (wall !== undefined) steps.push([[-40, 0, -40], [40, 20, -(0.5 + run * 7 + wall)]])
+  world(start, [boxes('Stair', 'all', steps), [0, -1, 0]])
+}
+
+/**
+ * Hold forward up the stair from rest, with the eye `ahead` gibsons in front
+ * and `high` over the feet (null: no eye written, as v2): the time it takes
+ * the anchor to reach the top (8 up), in ms, and the frames on the way where
+ * the walker stood still (no speed) after it first moved.
+ */
+async function climb(run: number, ahead: number | null, high: number): Promise<{ ms: number; stops: number; top: V3 }> {
+  clearWalls()
+  resetFluid()
+  useWalk.getState().exit()
+  stair(run)
+  face(0, ahead ?? 0, high)
+  if (ahead === null) walkEyeLead.valid = false
+  await walk(true)
+  let ms = Infinity, stops = 0, moving = false, t = 0
+  hold('KeyW', 2500, () => {
+    t += 16
+    if (ms !== Infinity) return
+    const still = len(fluidState().v) < 1e-9
+    if (!still) moving = true
+    else if (moving) stops++
+    if (anchor(start)[1] === 8) ms = t
+  })
+  return { ms, stops, top: anchor(start) }
+}
+
+describe('stairs climb as on v2, at any lead', () => {
+  for (const run of [0.67, 1]) {
+    const v2 = { ms: 0, stops: 0 }
+    it(`v2 (no eye written) climbs the stair with a riser every ${run}`, async () => {
+      const r = await climb(run, null, 1.2)
+      expect(r.top[1]).toBe(8)
+      v2.ms = r.ms
+      v2.stops = r.stops
+    })
+    for (const ahead of [0.45, 1, 1.4]) {
+      for (const high of [0.9, 1.2]) {
+        it(`a riser every ${run}, the eye ${ahead} ahead and ${high} high: no stops, and as fast as v2 (within 10%)`, async () => {
+          expect(v2.ms).toBeGreaterThan(0)
+          const r = await climb(run, ahead, high)
+          expect(r.top[1]).toBe(8)
+          expect(r.stops).toBe(v2.stops)
+          expect(Math.abs(r.ms - v2.ms)).toBeLessThanOrEqual(v2.ms * 0.1)
+        })
+      }
     }
-    const plain = await climbTo(0)
-    expect(plain[1]).toBe(8)
-    const led = await climbTo(1.4)
-    expect(led[1]).toBe(8)
-    expect(led[2]).toBeLessThan(-12)
+  }
+
+  it('a wall across the stair\'s top still stops the eye FLUID_EYE_GAP short of it', async () => {
+    // The wall 3 gibsons past the last riser (its face at z -(0.5 + 0.67 * 7 + 3) = -8.19).
+    stair(0.67, 3)
+    face(0, 0.45, 1.2)
+    await walk(true)
+    // As the shard has it: in whole ticks (120 a gibson).
+    const faceZ = -Math.round((0.5 + 0.67 * 7 + 3) * 120) / 120
+    let nearest = Infinity
+    hold('KeyW', 2500, () => { nearest = Math.min(nearest, eyeAt(start)[2] - faceZ) })
+    expect(anchor(start)[1]).toBe(8)
+    expect(nearest).toBeGreaterThanOrEqual(FLUID_EYE_GAP - 1e-9)
+    expect(eyeAt(start)[2] - faceZ).toBeLessThan(FLUID_EYE_GAP + 0.02)
   })
 })
 

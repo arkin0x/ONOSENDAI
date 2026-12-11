@@ -42,7 +42,7 @@ import { walkLimitsOn, walkSpeedFactor } from './walkLimits'
 import { useLayers } from './useLayers'
 import { walkInputOpen } from './walkInput'
 import { FOOT_SLOPE, REST_FLOOR, bodyWalls, clearShare, faceDistance, footGround, groundUnder, restDrop, steepGround, wallItemsAt, motionKeyAt, type WallItem } from './walkWalls'
-import { STEP_DOWN_MAX, STEP_UP_MAX, walkStep } from './walkStep'
+import { STEP_DOWN_MAX, STEP_UP_MAX, standing, walkStep } from './walkStep'
 import { walkerBody } from './walkBody'
 import { WALK_GRAVITY } from './walkGravity'
 
@@ -950,24 +950,37 @@ const EYE_KEEP_MS = FOOT_ITEMS_MS
 /** eyeLimit's answers for this anchor (cleared with clearAsked), by way, eye height and lead. */
 const eyeKept = new Map<string, { limit: number | null; at: number }>()
 
+/** The most eyeLimit answers kept at once: a long turn at one anchor asks for many leads, and the oldest go first. */
+const EYE_KEPT_MAX = 64
+
 /**
  * How far toward a face in front along `d` the smooth position may go, in
  * steps from the anchor's middle, when the WALK camera's eye is `lead`
  * gibsons ahead of the walker's point that way (lib/walkEye.ts walkEyeLead;
  * arkinox, 2026-12-11: "consider the eye as the forward collision point"):
  * as far as leaves the eye FLUID_EYE_GAP short of the first face it would
- * meet, or null when no face is that near. The face is measured as
- * wallLimit measures the walker's (faceDistance, with the walker's width),
- * from the anchor's middle at the eye's own height over it (the drawn feet,
- * walkGlide, the fall's height, and the eye over the feet), so a lintel or
- * a slab the eye meets above the body's way is met too. Only the faces that
- * hold a body (bodyWalls), as the camera's walls are (scene/walkEyeRig.ts).
- * Under GRAVITY on the ground, when the step this way climbs (a stair, the
- * step-up: store/walkStep.ts walkStep), the eye is measured as high as the
- * climb takes it, since the feet are stood on the riser before the
- * crossing: a stair's next riser is never a wall to an eye ahead of the
- * feet, and a wall or a lintel over the stair still is.
- * It may be less than 0 (the eye is further ahead than the face is from the
+ * meet, or null when no face is near enough to matter before the next
+ * crossing.
+ *
+ * The eye meets only what the walker itself would be held by. The walker's
+ * own way along `d` is walked first, a step at a time, as a press walks it
+ * (store/walkStep.ts walkStep: under GRAVITY the stair step-up and
+ * step-down, the body held under a low face), over every gibson the eye
+ * spans; then the face is measured from where that way ends, at the eye's
+ * height over it. Anything the way climbs onto or passes (a stair's risers,
+ * at any lead) is never a wall to the eye: on a stair the eye may still
+ * touch the next step, as it did before, and the camera's walls keep it
+ * out (scene/walkEyeRig.ts), so a stair climbs exactly as before. A wall, a
+ * slab or lintel at head height that holds the body, or the wall at a
+ * stair's top is met by the eye.
+ *
+ * The face is measured as wallLimit measures the walker's (faceDistance,
+ * with the walker's width), against the faces that hold a body (bodyWalls),
+ * as the camera's walls are. The eye's height over the walker's point is
+ * the smooth position and its glide, the drawn feet (groundFluid), the
+ * fall's arc, and the eye over the feet. In the air the way is not walked:
+ * the face is measured from the anchor at the arc's height. The answer may
+ * be less than 0 (the eye is further ahead than the face is from the
  * middle): substep then keeps the walker where it is, never shoving it.
  *
  * Not measured: the eye's offset across the way (an eye off to one side, or
@@ -988,21 +1001,34 @@ function eyeLimit(d: AxisDirection, lead: number, up: AxisDirection, length: big
   const kept = eyeKept.get(k)
   if (kept && now - kept.at <= EYE_KEEP_MS) return kept.limit
   const all = fall ? fall.items : wallItemsAt(cs.plane, cs.cursor)
-  // Under GRAVITY on the ground, a step this way that climbs (a stair) lifts the eye with the feet before the crossing: measured that much higher, so a stair's next riser at the eye's height now is not a wall.
   const down: AxisDirection = { axis: up.axis, dir: up.dir > 0 ? -1 : 1 }
-  let climb = 0
-  if (!fall && useWalk.getState().gravity) {
-    const step = walkStep(cs.cursor, d.axis, d.dir, length, all, true, down, walkerBody())
-    climb = Math.max(0, Number(heightOf(step.to, down) - heightOf(cs.cursor, down)))
+  // The steps the eye spans before this anchor's crossing: past them a face is too far off to hold the eye here.
+  const span = Math.ceil(0.5 + FLUID_EYE_GAP + lead / n)
+  // The walker's own way along `d`, a whole step at a time, until it is held, leaves the ground, or passes the eye's span.
+  let end: Position = cs.cursor
+  let walked = 0
+  if (!fall) {
+    const gravity = useWalk.getState().gravity
+    const body = walkerBody()
+    while (walked < span) {
+      const step = walkStep(end, d.axis, d.dir, length, all, gravity, down, body)
+      if (step.to[d.axis] - end[d.axis] !== BigInt(d.dir) * length) break
+      end = step.to
+      walked++
+      if (gravity && !standing(end, all, true, down)) break
+    }
   }
-  const eyeH = h + climb
-  // From the whole gibson nearest the eye's height, and the rest of it as faceDistance's rise (under half a gibson either way).
-  const whole = Math.round(eyeH)
-  const from = raised(cs.cursor, down, BigInt(whole))
-  // Far enough for the eye at the gibson's edge (half a step), its lead and its gap.
-  const reach = BigInt(Math.ceil(0.5 * n + lead + FLUID_EYE_GAP * n)) + 1n
-  const face = faceDistance(from, d.axis, d.dir, bodyWalls(all), reach, up, false, eyeH - whole)
-  const limit = face === null ? null : (face - lead) / n - FLUID_EYE_GAP
+  let limit: number | null = null
+  if (walked < span) {
+    // From the whole gibson nearest the eye's height over where the way ends, and the rest of it as faceDistance's rise (under half a gibson either way).
+    const whole = Math.round(h)
+    const from = raised(end, down, BigInt(whole))
+    // Far enough for the eye at this anchor's edge (half a step), its lead and its gap.
+    const reach = BigInt(Math.max(1, Math.ceil((0.5 + FLUID_EYE_GAP - walked) * n + lead))) + 1n
+    const face = faceDistance(from, d.axis, d.dir, bodyWalls(all), reach, up, false, h - whole)
+    if (face !== null) limit = (walked * n + face - lead) / n - FLUID_EYE_GAP
+  }
+  if (eyeKept.size >= EYE_KEPT_MAX) eyeKept.delete(eyeKept.keys().next().value as string)
   eyeKept.set(k, { limit, at: now })
   return limit
 }

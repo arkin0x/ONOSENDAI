@@ -7,6 +7,7 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { MAX_EXTENT, TICKS_PER_UNIT as T, ticksOf, vertexAt } from 'sno-core/shards'
+import { drawIsAuto } from '../../lib/drawAuto'
 import { DEFAULT_PALETTE, nextSelection, settleSelection, tapSelection, useWorkshop } from '../useWorkshop'
 import { stackedCount } from '../../lib/weld'
 import { BUILT_IN, hexAt, snapHex } from 'sno-core/snoPalette'
@@ -93,8 +94,9 @@ describe('workshop', () => {
     expect(taken.id).not.toBe(found.id)
   })
 
-  it('starts a new shard in SOLID with the stamp tool (owner, 2026-12-11: "shards should default to solid, not lines or dots")', () => {
-    expect(w().current()!.mode).toBe('solid')
+  it('starts a new shard at POINTS, its DRAW automatic, with the stamp tool (owner, 2026-12-11: "the workshop should default to POINTS")', () => {
+    expect(w().current()!.mode).toBe('points')
+    expect(drawIsAuto(w().current()!)).toBe(true)
     expect(w().tool).toBe('stamp')
   })
 
@@ -121,27 +123,26 @@ describe('workshop', () => {
     expect(ticksOf(w().current()!.vertices[1])[0]).toBe(8 * T)
   })
 
-  it('stamps a shape, and the first faces switch LINES to SOLID once', () => {
-    // A new shard is SOLID already: a shard switched to LINES before its first faces is the case this covers.
-    w().setMode('lines')
+  it('stamps a shape: an automatic DRAW goes to SOLID with its faces, silently; LINES picked by hand stays', () => {
     w().placeStamp([0, 0, 0])
     const s = w().current()!
     expect(s.vertices).toHaveLength(8)
     expect(s.faces).toHaveLength(12)
     expect(s.mode).toBe('solid')
-    expect(w().notice).toMatch(/SOLID/)
-    // Back to LINES on purpose: the next stamp respects it.
+    // The old "Switched to SOLID so the faces show" line is gone: nothing is said.
+    expect(w().notice).toBeNull()
+    // LINES on purpose: the next stamp respects it.
     w().setMode('lines')
     w().placeStamp([3, 0, 0])
     expect(w().current()!.mode).toBe('lines')
     expect(w().current()!.vertices).toHaveLength(16)
   })
 
-  it('a ring has no faces and leaves the mode alone', () => {
+  it('a ring has no faces: an automatic DRAW draws its points as LINES, and nothing is said', () => {
     w().setStampKind('ring')
     w().placeStamp([0, 0, 0])
     expect(w().current()!.faces).toHaveLength(0)
-    expect(w().current()!.mode).toBe('solid')
+    expect(w().current()!.mode).toBe('lines')
     expect(w().notice).toBeNull()
   })
 
@@ -521,7 +522,7 @@ describe('workshop', () => {
     expect(w().current()!.vertices[0].c).toEqual([0, 0.9, 1])
     w().undo()
     expect(w().current()!.vertices).toHaveLength(0)
-    expect(w().current()!.mode).toBe('solid')
+    expect(w().current()!.mode).toBe('points')
     w().undo()
     expect(w().current()!.vertices).toHaveLength(0)
     w().redo(); w().redo(); w().redo()

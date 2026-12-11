@@ -36,9 +36,10 @@ vi.mock('../../lib/relay', async (orig) => {
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { newShard, toPayload, type ShardModel } from 'sno-core/shards'
-import { reusableBlank, useWorkshop } from '../useWorkshop'
-import { originIsCorner } from '../../lib/shardOrigin'
+import { TICKS_PER_UNIT, fromPayload, newShard, toPayload, type ShardModel } from 'sno-core/shards'
+import { reusableBlank, updatedShard, useWorkshop } from '../useWorkshop'
+import { originIsCorner, withOrigin } from '../../lib/shardOrigin'
+import { drawIsAuto } from '../../lib/drawAuto'
 
 const ws = () => useWorkshop.getState()
 const bench = () => ws().current()!
@@ -147,19 +148,154 @@ describe('LINE UP WITH BLOCKS is on for every new shard (owner, 2026-12-11)', ()
   })
 })
 
-describe('a new shard draws SOLID (owner, 2026-12-11: "shards should default to solid, not lines or dots")', () => {
-  it('+ NEW SHARD, the workshop opening on nothing, and the last shard deleted all make it SOLID', () => {
+describe('a new shard\'s DRAW is automatic until its author picks one (owner, 2026-12-11)', () => {
+  // "the workshop should default to POINTS. once you have >1 point, it switches to LINES. Once you have >0 faces,
+  // it switches to SOLID. If the user overrides it, it stays overridden regardless of any vert or face count"
+  const T = TICKS_PER_UNIT
+  const at = (x: number, z = 0): [number, number, number] => [x * T, 0, z * T]
+
+  it('+ NEW SHARD, the workshop opening on nothing, and the last shard deleted all make it POINTS, automatic', () => {
     const made = ws().create()
-    expect(ws().shards.find((s) => s.id === made)!.mode).toBe('solid')
-    expect(toPayload(ws().shards.find((s) => s.id === made)!).mode).toBe('solid')
+    const m = ws().shards.find((s) => s.id === made)!
+    expect(m.mode).toBe('points')
+    expect(drawIsAuto(m)).toBe(true)
+    // The mark is the workshop's own: never in the payload, which carries the DRAW it holds.
+    const wireShard = toPayload(m) as unknown as Record<string, unknown>
+    expect(wireShard.mode).toBe('points')
+    expect('drawAuto' in wireShard).toBe(false)
+    expect(JSON.stringify(wireShard)).not.toContain(m.id)
     useWorkshop.setState({ shards: [], currentId: null })
     ws().openWorkshop()
-    expect(bench().mode).toBe('solid')
+    expect(bench().mode).toBe('points')
+    expect(drawIsAuto(bench())).toBe(true)
     void ws().removeMany([bench().id])
-    expect(ws().shards[0].mode).toBe('solid')
+    expect(ws().shards[0].mode).toBe('points')
+    expect(drawIsAuto(ws().shards[0])).toBe(true)
     ws().closeWorkshop()
   })
 
+  it('follows the counts up and back down: POINTS for 0 or 1 point, LINES past one, SOLID with a face', () => {
+    ws().create('Auto')
+    ws().addVertex(at(0))
+    expect(bench().mode).toBe('points')
+    ws().addVertex(at(1))
+    expect(bench().mode).toBe('lines')
+    ws().addVertex(at(0, 1))
+    expect(bench().mode).toBe('lines')
+    useWorkshop.setState({ facePick: [0, 1, 2] })
+    ws().fill()
+    expect(bench().faces).toHaveLength(1)
+    expect(bench().mode).toBe('solid')
+    // Deleting walks it back down while it is automatic.
+    ws().removeFace(0)
+    expect(bench().mode).toBe('lines')
+    useWorkshop.setState({ selection: [1, 2] })
+    ws().deleteSelected()
+    expect(bench().vertices).toHaveLength(1)
+    expect(bench().mode).toBe('points')
+    ws().placeStamp([0, 0, 0])
+    expect(bench().mode).toBe('solid')
+    ws().clearShard()
+    expect(bench().mode).toBe('points')
+    expect(drawIsAuto(bench())).toBe(true)
+  })
+
+  it('a DRAW picked by hand stays through points and faces coming and going, the very one it already showed included', () => {
+    ws().create('Picked')
+    ws().setMode('points')
+    expect(drawIsAuto(bench())).toBe(false)
+    ws().addVertex(at(0)); ws().addVertex(at(1)); ws().addVertex(at(0, 1))
+    expect(bench().mode).toBe('points')
+    useWorkshop.setState({ facePick: [0, 1, 2] })
+    ws().fill()
+    expect(bench().mode).toBe('points')
+    ws().setMode('lines')
+    ws().placeStamp([3, 0, 0])
+    ws().removeFace(0)
+    ws().clearShard()
+    expect(bench().mode).toBe('lines')
+    expect(drawIsAuto(bench())).toBe(false)
+  })
+
+  it('UNDO takes back a pick and its mark together, and REDO puts both back', () => {
+    ws().create('Undo')
+    ws().addVertex(at(0)); ws().addVertex(at(1))
+    expect(bench().mode).toBe('lines')
+    ws().setMode('points')
+    expect([bench().mode, drawIsAuto(bench())]).toEqual(['points', false])
+    ws().undo()
+    expect([bench().mode, drawIsAuto(bench())]).toEqual(['lines', true])
+    ws().addVertex(at(0, 1))
+    useWorkshop.setState({ facePick: [0, 1, 2] })
+    ws().fill()
+    expect(bench().mode).toBe('solid')
+    ws().undo(); ws().undo()
+    expect([bench().mode, drawIsAuto(bench())]).toEqual(['lines', true])
+    ws().setMode('solid')
+    ws().undo()
+    ws().redo()
+    expect([bench().mode, drawIsAuto(bench())]).toEqual(['solid', false])
+    ws().addVertex(at(2))
+    expect(bench().mode).toBe('solid')
+  })
+
+  it('an old shard, a duplicate, a copy from a bag, an UPDATE and a payload read back keep their DRAW and never follow', () => {
+    // An old shard: its own DRAW, through any edit.
+    ws().addVertex(at(3))
+    expect(bench().mode).toBe('solid')
+    expect(drawIsAuto(bench())).toBe(false)
+    // A duplicate of an automatic shard: its DRAW as it stood, picked.
+    ws().create('Source')
+    ws().addVertex(at(0)); ws().addVertex(at(1))
+    const src = bench()
+    expect(src.mode).toBe('lines')
+    const copy = ws().duplicate(src.id)
+    const dup = ws().shards.find((s) => s.id === copy)!
+    expect([dup.mode, drawIsAuto(dup)]).toEqual(['lines', false])
+    ws().addVertex(at(0, 1))
+    useWorkshop.setState({ facePick: [0, 1, 2] })
+    ws().fill()
+    expect(bench().mode).toBe('lines')
+    // A copy from a bag, a chest, an avatar or TAKE comes in by importShard: its DRAW kept, never automatic.
+    const taken = ws().importShard({ ...src, id: 'from-a-bag' })
+    const t = ws().shards.find((s) => s.id === taken)!
+    expect([t.mode, drawIsAuto(t)]).toEqual(['lines', false])
+    // An import's UPDATE keeps the bench shard's id but takes the file's DRAW, picked.
+    const { next } = updatedShard(src, { ...oldShard(), mode: 'points' })
+    expect([next.id, next.mode, drawIsAuto(next)]).toEqual([src.id, 'points', false])
+    // A payload read back (a feed copy, an SNO import) has no mark.
+    const back = fromPayload(toPayload(src), src.id)!
+    expect([back.mode, drawIsAuto(back)]).toEqual(['lines', false])
+  })
+
+  it('a 3D file put into an empty automatic shard draws as the file is, SOLID with faces or POINTS for a cloud, and keeps it', () => {
+    ws().create('Mesh')
+    const mesh: ShardModel = { ...oldShard(), name: 'mesh.glb', mode: 'solid' }
+    expect(ws().insertImport(mesh, 'Imported.')).toBe(true)
+    expect([bench().mode, drawIsAuto(bench())]).toEqual(['solid', false])
+    ws().create('Cloud')
+    const cloud: ShardModel = { ...oldShard(), name: 'cloud.ply', mode: 'points', faces: [] }
+    expect(ws().insertImport(cloud, 'Imported.')).toBe(true)
+    expect([bench().mode, drawIsAuto(bench())]).toEqual(['points', false])
+  })
+
+  it("the bag's NEW SHARD opens an empty shard again only if it is lined up and its DRAW still automatic", () => {
+    const id = ws().create('New blank')
+    const blank = ws().shards.find((s) => s.id === id)!
+    expect(reusableBlank(blank)).toBe(true)
+    // Its DRAW picked, or not lined up, or made before (no mark): a new one is made instead, and nothing is rewritten.
+    ws().setMode('solid')
+    expect(reusableBlank(bench())).toBe(false)
+    expect(reusableBlank(withOrigin(blank, false))).toBe(false)
+    expect(reusableBlank({ ...newShard('Old blank'), mode: 'solid', extra: { origin: 'corner' } })).toBe(false)
+    // Something in it: never reused.
+    ws().create('Busy')
+    ws().addVertex(at(0))
+    expect(reusableBlank(bench())).toBe(false)
+  })
+})
+
+describe('a DRAW already set is kept', () => {
   it('an old shard keeps its own mode, and a copy keeps its source', () => {
     ws().setMode('lines')
     const lines = bench()
@@ -169,12 +305,5 @@ describe('a new shard draws SOLID (owner, 2026-12-11: "shards should default to 
     expect(ws().shards.find((s) => s.id === copy)!.mode).toBe('lines')
     const pointsCopy = ws().importShard({ ...oldShard(), id: 'from-a-bag', mode: 'points' })
     expect(ws().shards.find((s) => s.id === pointsCopy)!.mode).toBe('points')
-  })
-
-  it("the bag's NEW SHARD opens an empty shard again only if it is SOLID and lined up, as a new one is made", () => {
-    const id = ws().create('New blank')
-    const blank = ws().shards.find((s) => s.id === id)!
-    expect(reusableBlank(blank)).toBe(true)
-    expect(reusableBlank({ ...blank, mode: 'lines' })).toBe(false)
   })
 })

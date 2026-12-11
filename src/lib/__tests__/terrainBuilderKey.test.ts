@@ -9,11 +9,15 @@
  * Every key is a throwaway made here.
  */
 
-import { beforeEach, describe, expect, it } from 'vitest'
+import 'fake-indexeddb/auto'
+import { IDBFactory } from 'fake-indexeddb'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import {
-  RENAME_RETRY_MS, builderRecord, ensureBuilderKey, forgetBuilderRecords, namedKey, noteFound, noteSigned, oweRename, owedTags, renameCandidate, retireCurrent, waitingIds,
+  RENAME_CLEAR_MS, RENAME_OWED_MS, RENAME_RETRY_MS, builderRecord, ensureBuilderKey, forgetBuilderRecords, loadBuilder, namedKey, noteFound, noteRenameClear, noteSigned, noteVoidOnRelay,
+  oweRename, owedTags, renameCandidate, renameOwed, retireCurrent, waitingIds,
 } from '../terrain/builderKey'
+import { openTerrainDb } from '../terrain/terrainDb'
 import { finalizeEvent } from 'nostr-tools/pure'
 import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { buildChain, firstBreak, spawnTemplate, type NostrEvent } from '../events'
@@ -82,6 +86,11 @@ describe('the builder tag rides on the next movement action', () => {
 
 
 describe('named again when its naming falls behind (bug #67)', () => {
+  // The owed tag's windows are read off Date.now() as a move is signed: one clock for the test and the module.
+  let clock = 0
+  beforeEach(() => { clock = 1_800_000_000_000; vi.spyOn(Date, 'now').mockImplementation(() => clock) })
+  afterEach(() => { vi.restoreAllMocks() })
+
   /** A key named on the relay by an action made at `at`. */
   function namedAt(me: string, at = 1_790_000_000): string {
     const pub = ensureBuilderKey(me).current!
@@ -96,7 +105,7 @@ describe('named again when its naming falls behind (bug #67)', () => {
     expect(namedKey(me)?.namedAt).toBe(1_790_000_000)
     // Never owed on its own: only checkRename (store/terrainShare.ts) asks, when the naming fell behind.
     expect(owedTags(builderRecord(me))).toEqual([])
-    const t0 = 5_000_000
+    const t0 = clock
     expect(renameCandidate(me, t0)?.pub).toBe(pub)
     expect(oweRename(me, pub, t0)).toBe(true)
     expect(renameCandidate(me, t0)).toBeNull()
@@ -123,10 +132,58 @@ describe('named again when its naming falls behind (bug #67)', () => {
   it('a naming again the relay never shows is owed again only after RENAME_RETRY_MS', () => {
     const me = getPublicKey(generateSecretKey())
     const pub = namedAt(me)
-    oweRename(me, pub, 1_000)
-    noteSigned({ id: '3'.repeat(64), pubkey: me, kind: 3333, created_at: 1_790_100_000, tags: [['builder', pub]] } as never, 1_000)
-    expect(renameCandidate(me, 1_000 + RENAME_RETRY_MS - 1)).toBeNull()
-    expect(renameCandidate(me, 1_000 + RENAME_RETRY_MS)?.pub).toBe(pub)
+    oweRename(me, pub, clock)
+    noteSigned({ id: '3'.repeat(64), pubkey: me, kind: 3333, created_at: 1_790_100_000, tags: [['builder', pub]] } as never, clock)
+    expect(renameCandidate(me, clock + RENAME_RETRY_MS - 1)).toBeNull()
+    expect(renameCandidate(me, clock + RENAME_RETRY_MS)?.pub).toBe(pub)
+  })
+
+  it('the tag goes on a move only within RENAME_CLEAR_MS of the relay showing no retirement, and an owed one lapses unsigned', () => {
+    const me = getPublicKey(generateSecretKey())
+    const pub = namedAt(me)
+    oweRename(me, pub, clock)
+    expect(renameOwed(me, clock)?.pub).toBe(pub)
+    clock += RENAME_CLEAR_MS
+    // Owed, but no clear look lately: nothing goes on the move, and the layers still wait.
+    expect(owedTags(builderRecord(me))).toEqual([])
+    expect(withBuilderTags(move(), me).tags).toHaveLength(1)
+    expect(renameOwed(me, clock)?.pub).toBe(pub)
+    noteRenameClear(me, pub, clock)
+    expect(owedTags(builderRecord(me))).toEqual([['builder', pub]])
+    // Unsigned for RENAME_OWED_MS: lapsed, nothing owed or held, decided afresh.
+    clock += RENAME_OWED_MS
+    expect(owedTags(builderRecord(me))).toEqual([])
+    expect(renameOwed(me, clock)).toBeNull()
+    expect(renameCandidate(me, clock)?.pub).toBe(pub)
+  })
+
+  it('a key the relay shows retired is never named again, nor asked about again', () => {
+    const me = getPublicKey(generateSecretKey())
+    const pub = namedAt(me)
+    oweRename(me, pub, clock)
+    noteVoidOnRelay(me, pub, 'f'.repeat(64))
+    expect(owedTags(builderRecord(me))).toEqual([])
+    expect(renameOwed(me, clock)).toBeNull()
+    expect(renameCandidate(me, clock + RENAME_RETRY_MS + RENAME_OWED_MS)).toBeNull()
+    expect(oweRename(me, pub, clock)).toBe(false)
+  })
+
+  it('an owed naming again is never carried over a load (it is decided afresh, retirements read again)', async () => {
+    ;(globalThis as { indexedDB: IDBFactory }).indexedDB = new IDBFactory()
+    const db = await openTerrainDb()
+    const me = getPublicKey(generateSecretKey())
+    await loadBuilder(db, me)
+    const pub = namedAt(me)
+    oweRename(me, pub, clock)
+    expect(owedTags(builderRecord(me))).toEqual([['builder', pub]])
+    await new Promise((r) => setTimeout(r, 30))
+    forgetBuilderRecords()
+    const rec = await loadBuilder(db, me)
+    expect(rec?.current).toBe(pub)
+    expect(namedKey(me)?.namedAt).toBe(1_790_000_000)
+    expect(owedTags(rec)).toEqual([])
+    expect(renameOwed(me, clock)).toBeNull()
+    db.close()
   })
 
   it('never for a retired key, nor one not named yet', () => {
@@ -153,7 +210,7 @@ describe('named again when its naming falls behind (bug #67)', () => {
     const sk = generateSecretKey()
     const me = getPublicKey(sk)
     const pub = namedAt(me)
-    oweRename(me, pub, 1)
+    oweRename(me, pub, clock)
     const spawn = finalizeEvent(spawnTemplate(me, 1_000), sk) as unknown as NostrEvent
     const home = coordToXyz(hexToCoord(me))
     const to = { x: home.x + 1n, y: home.y, z: home.z }

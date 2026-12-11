@@ -151,6 +151,8 @@ export const SHORT_REREAD_PAGES = 2
  * here once its device has named it again and built once more.
  */
 export const NEWEST_PAGES = 8
+/** Pages read back from newest layers in one check at most, across all the author's keys (three keys' worth): apart from NEAR_PAGES_MAX, so the far reads never starve them. */
+export const NEWEST_PAGES_MAX = 24
 
 /** Pages of a key's own layers read to find its oldest (each layer is one chunk; most keys have far fewer). */
 export const LAYER_PAGES = 3
@@ -444,17 +446,18 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   if (rem.length) {
     const ids = [...new Set(rem.map((k) => more.remembered!.get(k)!.id))]
     const got = await ask({ ids, kinds: [ACTION], authors: [author], limit: ids.length })
-    if (!got.trouble) {
-      for (const k of rem) {
-        const want = more.remembered!.get(k)!
-        const e = got.events.find((x) => x.id === want.id)
-        if (!e || e.pubkey !== author || e.kind !== ACTION || !e.tags.some((t) => t[0] === 'builder' && t[1] === k) || !verify(e)) { more.forget?.add(k); continue }
-        // Valid on it and the retirements the R index gives; when an `all` came after it, a later naming may stand: looked for as ever.
-        if (!builderKeyValid(k, [...retirements, slim(e)])) continue
-        out.set(k, 'valid')
-        named?.set(`${author}|${k}`, Math.max(named.get(`${author}|${k}`) ?? 0, e.created_at))
-        noteFound(k, [e])
-      }
+    // No answer: unknown, asked again later, never a walk of the author's moves in its place.
+    if (got.trouble) return out
+    for (const k of rem) {
+      const want = more.remembered!.get(k)!
+      const e = got.events.find((x) => x.id === want.id)
+      if (!e || e.pubkey !== author || e.kind !== ACTION || !e.tags.some((t) => t[0] === 'builder' && t[1] === k) || !verify(e)) { more.forget?.add(k); continue }
+      // Valid on it and the retirements the R index gives. When an `all` came after it, a later naming may stand: let go,
+      // and looked for as ever (once: KeyChecks keeps such a key to DEEP_UNKNOWN_MS if that finds nothing).
+      if (!builderKeyValid(k, [...retirements, slim(e)])) { more.forget?.add(k); continue }
+      out.set(k, 'valid')
+      named?.set(`${author}|${k}`, Math.max(named.get(`${author}|${k}`) ?? 0, e.created_at))
+      noteFound(k, [e])
     }
     // Every key decided (valid on its naming, or retired with the R tag): nothing of the author's moves is read.
     if (keys.every((k) => out.has(k) || rVoid(k))) {
@@ -615,7 +618,7 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   const lookNear = async (from: NostrEvent[], decide: (k: string, near: NostrEvent[]) => boolean | 'stop', done: Set<string>): Promise<boolean> => {
     const near: NostrEvent[] = [...from]
     const nearIds = new Set(near.map((e) => e.id))
-    const points = new Map<string, Array<{ at: number; pages: number }>>()
+    const points = new Map<string, Array<{ at: number; pages: number; newest: boolean }>>()
     const stopped = new Set<string>()
     const reading = (k: string): boolean => left.includes(k) && !stopped.has(k)
     // TV looks near first use for every key, as it did before the game did (#1054); the game for NEAR_KEYS_MAX.
@@ -624,17 +627,20 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     /**
      * Where a key was in use, with the pages read back from each: its oldest layer on the relay and its hint (KeyHints:
      * worked out now, for this key alone; one that cannot be is no hint), the earlier first (in the game, NEAR_FAR_PAGES
-     * from the earliest); then its newest layer, NEWEST_PAGES back, when that lies past what those reads cover.
+     * from the earliest); and first of all its newest layer, NEWEST_PAGES back, when that lies past what those reads cover.
      */
-    const pointsOf = async (k: string): Promise<Array<{ at: number; pages: number }> | 'trouble'> => {
+    const pointsOf = async (k: string, withHint = true): Promise<Array<{ at: number; pages: number; newest: boolean }> | 'trouble'> => {
       // A key that is not 64-hex signs no layer, and the relay may refuse it as an author.
       const span = hex.includes(k) ? await layerSpanOf(ask, k) : null
       if (span === 'trouble') return 'trouble'
-      const hint = typeof more.hints === 'function' ? (await more.hints([k]).catch(() => new Map<string, number>())).get(k) : more.hints?.get(k)
+      // No hint worked out for a key only its newest layer can still be read for (the far budget spent): it may open a big layer.
+      const hint = !withHint ? undefined : typeof more.hints === 'function' ? (await more.hints([k]).catch(() => new Map<string, number>())).get(k) : more.hints?.get(k)
       // The earlier first: it is the nearer the naming.
       const early = [...new Set([span?.oldest, hint].filter((t): t is number => typeof t === 'number'))].sort((a, b) => a - b)
-      const out = early.map((at, i) => ({ at, pages: more.nearFirstUse === 'after' && i === 0 ? NEAR_FAR_PAGES : HINT_PAGES }))
-      if (span && early.every((at) => span.newest > at + HINT_AFTER_S)) out.push({ at: span.newest, pages: NEWEST_PAGES })
+      const out = early.map((at, i) => ({ at, pages: more.nearFirstUse === 'after' && i === 0 ? NEAR_FAR_PAGES : HINT_PAGES, newest: false }))
+      // The newest layer first: a writer names its key again as it builds, so the naming is nearest there, and a few pages
+      // find it before the twenty from the oldest are read (NEWEST_PAGES, a budget of its own).
+      if (span && early.every((at) => span.newest > at + HINT_AFTER_S)) out.unshift({ at: span.newest, pages: NEWEST_PAGES, newest: true })
       return out
     }
     // TV: every key's points first, as before.
@@ -647,25 +653,30 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     }
     // In the game the earliest point is read further back (NEAR_FAR_PAGES), and every page counts against one budget.
     let spent = 0
+    let spentNewest = 0
     const budget = (): boolean => more.nearFirstUse !== 'after' || spent < NEAR_PAGES_MAX
+    const newestBudget = (): boolean => more.nearFirstUse !== 'after' || spentNewest < NEWEST_PAGES_MAX
     for (const k of looked) {
       // Decided already by what was read for another key.
       if (!reading(k)) { done.add(k); continue }
       // In the game a key's oldest layer and hint are asked only once the budget has room to read for it: a key it
-      // never reaches costs nothing (its hint may open a layer of up to LAYER_MAX_BYTES).
-      if (!budget()) break
+      // never reaches costs nothing (its hint may open a layer of up to LAYER_MAX_BYTES). The newest layers' reads have a
+      // budget of their own, so the far reads of the keys before never starve them: past the far budget a key costs one
+      // question for its layers (never its hint), and its newest layer is read if it has one past its oldest.
+      if (!budget() && !newestBudget()) break
       if (!points.has(k)) {
-        const p = await pointsOf(k)
+        const p = await pointsOf(k, budget())
         if (p === 'trouble') return false
         points.set(k, p)
       }
       let cut = false
-      for (const { at: point, pages } of points.get(k)!) {
+      for (const { at: point, pages, newest } of points.get(k)!) {
         if (!reading(k)) break
         let until = point + HINT_AFTER_S
         for (let page = 0; page < pages && reading(k); page++) {
-          if (!budget()) { cut = true; break }
-          spent++
+          if (newest ? !newestBudget() : !budget()) { cut = true; break }
+          if (newest) spentNewest++
+          else spent++
           const got = await ask({ kinds: [ACTION], authors: [author], limit: HINT_PAGE, until })
           if (got.trouble) return false
           const fresh = got.events.filter((e) => !nearIds.has(e.id))
@@ -684,7 +695,8 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
         }
         if (cut) break
       }
-      if (cut) break
+      // Cut by a budget: not read to its end (asked again soon, `skipped`); the next key may still have its newest layer read.
+      if (cut) continue
       done.add(k)
     }
     return true
@@ -902,6 +914,8 @@ export class KeyChecks {
   private caughtUpAt = new Map<string, number>()
   /** Spawns found to begin their author's history in this visit (KeyStatusMore `noteFirstSpawn`), for when the store's note is not read back yet. */
   private spawnsSeen = new Set<string>()
+  /** Keys whose remembered naming last failed to settle them, and when (ms): kept to DEEP_UNKNOWN_MS like any other then. */
+  private rememberedFailed = new Map<string, number>()
 
   /**
    * `nowS`: the clock the actions' dates are held to (KeyStatusMore `nowS`), when not this device's. `ownChain`: the
@@ -925,8 +939,11 @@ export class KeyChecks {
     const remembered = memory ? await memory.get(author, keys).catch(() => new Map<string, RememberedNaming>()) : new Map<string, RememberedNaming>()
     const ask1 = keys.filter((k) => {
       const at = this.deepUnknown.get(`${author}|${k}`)
-      // A key with a naming remembered is asked for: one request settles it.
-      if (at !== undefined && now - at < DEEP_UNKNOWN_MS && !remembered.has(k)) { out.set(k, 'unknown'); return false }
+      // A key with a naming remembered is asked for (one request settles it), unless that failed lately: then the deep
+      // walk it fell back to is not run again before DEEP_UNKNOWN_MS either.
+      const failed = this.rememberedFailed.get(`${author}|${k}`)
+      const tryRemembered = remembered.has(k) && !(failed !== undefined && now - failed < DEEP_UNKNOWN_MS)
+      if (at !== undefined && now - at < DEEP_UNKNOWN_MS && !tryRemembered) { out.set(k, 'unknown'); return false }
       return true
     })
     if (ask1.length === 0) return out
@@ -943,14 +960,20 @@ export class KeyChecks {
     const mem = memory ? { remembered, found, forget } : {}
     for (const [k, st] of await keyStatusOn(ask, author, ask1, this.o.verify, this.named, { hints, exhausted, skipped, nearFirstUse: this.o.nearFirstUse, walks: this.walks, refresh, upToDate, ...(this.o.nowS ? { nowS: this.o.nowS() } : {}), ...(own || {}), ...mem })) out.set(k, st)
     if (memory) {
-      for (const [k, n] of found) { memory.put(author, k, n); this.deepUnknown.delete(`${author}|${k}`) }
-      for (const k of ask1) if (remembered.has(k) && !found.has(k) && (forget.has(k) || out.get(k) === 'void')) memory.forget(author, k)
+      for (const [k, n] of found) { memory.put(author, k, n); this.deepUnknown.delete(`${author}|${k}`); this.rememberedFailed.delete(`${author}|${k}`) }
+      for (const k of ask1) {
+        if (!remembered.has(k) || found.has(k)) continue
+        // It could not settle the key (a relay that did not answer is no failure: tried again, by id, next time).
+        if (forget.has(k)) this.rememberedFailed.set(`${author}|${k}`, now)
+        if (forget.has(k) || out.get(k) === 'void') memory.forget(author, k)
+      }
     }
     for (const k of exhausted) this.deepUnknown.set(`${author}|${k}`, now)
     if (upToDate.has(author)) { this.caughtUpAt.delete(author); this.caughtUpAt.set(author, now) }
     while (this.named.size > 2000) this.named.delete(this.named.keys().next().value as string)
     while (this.walks.size > 200) this.walks.delete(this.walks.keys().next().value as string)
     while (this.deepUnknown.size > 2000) this.deepUnknown.delete(this.deepUnknown.keys().next().value as string)
+    while (this.rememberedFailed.size > 2000) this.rememberedFailed.delete(this.rememberedFailed.keys().next().value as string)
     while (this.caughtUpAt.size > 2000) this.caughtUpAt.delete(this.caughtUpAt.keys().next().value as string)
     return out
   }

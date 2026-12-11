@@ -63,6 +63,15 @@ export const RENAME_AFTER_MOVES = 1_000
 export const RENAME_FALLBACK_S = 60 * 60
 /** A re-naming signed but not yet found on the relay is owed again only after this long (ms): at most one a period, never a loop. */
 export const RENAME_RETRY_MS = 10 * 60_000
+/**
+ * How long after the relay last showed no retirement of the key (the two `#R`
+ * filters, store/terrainShare.ts) the owed tag may still go on a move (ms).
+ * Past it the tag waits for the next clear check, and never goes without one:
+ * another device's RETIRE ALL since would be undone by it (§4.4 rule 3).
+ */
+export const RENAME_CLEAR_MS = 30_000
+/** An owed naming again lapses when no move carries it within this long (ms), and on every load: it is decided afresh, retirements read again. */
+export const RENAME_OWED_MS = 5 * 60_000
 
 export interface BuilderKeyRow {
   pub: string
@@ -82,9 +91,19 @@ export interface BuilderKeyRow {
    * Named again (RENAME_AFTER_MOVES): `owed` on the next movement action, once;
    * `signed`, the actions that carried it, not yet found on the relay; `at`
    * (ms) when the last of them was signed, so it is owed again only after
-   * RENAME_RETRY_MS if none reaches the relay.
+   * RENAME_RETRY_MS if none reaches the relay; `owedAt` (ms) when it was
+   * owed (it lapses RENAME_OWED_MS on); `clearedAt` (ms) when the relay last
+   * showed no retirement of the key (the tag goes on a move only within
+   * RENAME_CLEAR_MS of it).
    */
-  rename?: { owed: boolean; signed: string[]; at: number }
+  rename?: { owed: boolean; signed: string[]; at: number; owedAt?: number; clearedAt?: number }
+  /** The relay holds a retirement of this key (by name, or an `all` after its newest naming): its id. Never named again, and not asked about again. */
+  voidOnRelay?: string
+}
+
+/** An owed naming again that has not lapsed (RENAME_OWED_MS). */
+function owedLive(k: BuilderKeyRow, now: number): boolean {
+  return !!k.rename?.owed && now - (k.rename.owedAt ?? k.rename.at) < RENAME_OWED_MS
 }
 
 export interface BuilderRecord {
@@ -119,13 +138,14 @@ function isRow(v: unknown): v is BuilderKeyRow {
 }
 
 /** The builder tags an identity's next movement action carries (§4.2, §4.3). */
-export function owedTags(rec: BuilderRecord | undefined): string[][] {
+export function owedTags(rec: BuilderRecord | undefined, now: number = Date.now()): string[][] {
   if (!rec) return []
   const out: string[][] = []
   const cur = rec.keys.find((k) => k.pub === rec.current)
   if (cur && cur.named === null && !cur.retire) out.push(...namingTags(cur.pub))
-  // Named again, once, when its newest naming fell too far behind (RENAME_AFTER_MOVES): the same tags the first naming carries.
-  else if (cur && cur.named !== null && !cur.retire && cur.rename?.owed) out.push(...namingTags(cur.pub))
+  // Named again, once, when its newest naming fell too far behind (RENAME_AFTER_MOVES): the same tags the first naming
+  // carries. Only while owed and not lapsed, and only within RENAME_CLEAR_MS of the relay showing no retirement of it.
+  else if (cur && cur.named !== null && !cur.retire && !cur.voidOnRelay && owedLive(cur, now) && now - (cur.rename?.clearedAt ?? -Infinity) < RENAME_CLEAR_MS) out.push(...namingTags(cur.pub))
   for (const k of rec.keys) {
     if (!k.retire || k.retire.confirmed !== null) continue
     out.push([BUILDER_RETIRE_TAG, k.pub])
@@ -150,7 +170,8 @@ export async function loadBuilder(db: IDBDatabase, owner: string): Promise<Build
   const row = await request(db.transaction([META], 'readonly').objectStore(META).get(metaKey(owner))) as { value?: BuilderRecord } | undefined
   const v = row?.value
   if (v && v.owner === owner && Array.isArray(v.keys)) {
-    const keys = v.keys.filter(isRow)
+    // An owed naming again is never carried over a load: it is decided afresh, with the relay's retirements read again.
+    const keys = v.keys.filter(isRow).map((k) => (k.rename?.owed ? { ...k, rename: { ...k.rename, owed: false, clearedAt: undefined } } : k))
     const held = records.get(owner)
     // A key made in memory before the database answered is kept beside what was stored.
     for (const k of held?.keys ?? []) if (!keys.some((s) => s.pub === k.pub)) keys.push(k)
@@ -296,16 +317,23 @@ export function retireCurrent(owner: string, now: number = Date.now()): BuilderR
 
 /**
  * This device's current key for an identity when it may be named again now:
- * named on the relay, not retired here, not owed already, and no naming again
- * signed within RENAME_RETRY_MS that the relay may still be about to show.
- * Whether its naming has fallen behind, and whether the relay retired it, is
- * store/terrainShare.ts checkRename's to find out.
+ * named on the relay, not retired here or there, not owed already (an owed one
+ * that lapsed may be), and no naming again signed within RENAME_RETRY_MS that
+ * the relay may still be about to show. Whether its naming has fallen behind,
+ * and whether the relay retired it, is store/terrainShare.ts checkRename's to
+ * find out.
  */
 export function renameCandidate(owner: string, now: number = Date.now()): BuilderKeyRow | null {
   const k = namedKey(owner)
-  if (!k || k.rename?.owed) return null
+  if (!k || k.voidOnRelay || owedLive(k, now)) return null
   if (k.rename && k.rename.signed.length > 0 && now - k.rename.at < RENAME_RETRY_MS) return null
   return k
+}
+
+/** The current key while a naming again of it is owed and not yet on a move: its layers wait for that move, as for the first naming. */
+export function renameOwed(owner: string, now: number = Date.now()): BuilderKeyRow | null {
+  const k = namedKey(owner)
+  return k && !k.voidOnRelay && owedLive(k, now) ? k : null
 }
 
 /** When the key's newest naming on the relay was made (unix s), read by id for a key named before it was kept. */
@@ -317,14 +345,34 @@ export function noteNamedAt(owner: string, pub: string, at: number): void {
   changed(rec)
 }
 
-/** Owe a naming again of the current key on the next movement action (once: noteSigned settles it). Never for a key not named, or retired. */
+/**
+ * Owe a naming again of the current key on the next movement action (once:
+ * noteSigned settles it), the relay having just shown no retirement of it
+ * (`now` is that check's time). Never for a key not named, or retired.
+ */
 export function oweRename(owner: string, pub: string, now: number = Date.now()): boolean {
   const rec = records.get(owner)
   const k = rec?.keys.find((r) => r.pub === pub)
-  if (!rec || !k || rec.current !== pub || k.named === null || k.retire || k.rename?.owed) return false
-  k.rename = { owed: true, signed: k.rename?.signed ?? [], at: now }
+  if (!rec || !k || rec.current !== pub || k.named === null || k.retire || k.voidOnRelay || owedLive(k, now)) return false
+  k.rename = { owed: true, signed: k.rename?.signed ?? [], at: now, owedAt: now, clearedAt: now }
   changed(rec)
   return true
+}
+
+/** The relay showed no retirement of the key just now (`now`): the owed tag may go on a move for RENAME_CLEAR_MS more. Not saved: it never outlives the visit. */
+export function noteRenameClear(owner: string, pub: string, now: number = Date.now()): void {
+  const k = records.get(owner)?.keys.find((r) => r.pub === pub)
+  if (k?.rename?.owed) k.rename = { ...k.rename, clearedAt: now }
+}
+
+/** The relay holds a retirement of the key (`id`): never named again, and nothing owed. Its layers are void to every reader already (§4.4). */
+export function noteVoidOnRelay(owner: string, pub: string, id: string): void {
+  const rec = records.get(owner)
+  const k = rec?.keys.find((r) => r.pub === pub)
+  if (!rec || !k || k.voidOnRelay) return
+  k.voidOnRelay = id
+  if (k.rename) k.rename = { ...k.rename, owed: false, clearedAt: undefined }
+  changed(rec)
 }
 
 /** For tests: forget every record. */

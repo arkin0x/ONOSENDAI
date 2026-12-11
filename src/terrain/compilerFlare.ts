@@ -23,7 +23,11 @@
 
 import { Vector3, type PerspectiveCamera } from 'three'
 
-/** The pictures' side, in pixels: the flash's thin rays stay sharp at the largest it is drawn. */
+/**
+ * The pictures' side, in pixels. The flash is drawn up to some 1300 CSS pixels across, so there its thin rays are a
+ * little softer than the shader drew them; a bigger picture would cost a phone tens of milliseconds to paint when the
+ * Compiler is first in hand, for a light that lasts a fifth of a second.
+ */
 export const FLARE_PX = 512
 
 /** The brightest each is drawn (its uLevel in HeldCompiler.tsx): the picture is painted at this, and faded down from it. */
@@ -81,6 +85,70 @@ export function paintFlare(canvas: HTMLCanvasElement, color: readonly [number, n
   ctx.putImageData(new ImageData(px, FLARE_PX, FLARE_PX), 0, 0)
 }
 
+/** A box on the page, in CSS pixels. */
+export interface PageBox { left: number; top: number; width: number; height: number }
+
+/**
+ * The hammer canvas's box on the page, read as seldom as it can be. Only a resize, a turn of the phone, or the hold's
+ * breathing pausing or going on moves it, and the breathing and the walk's bob while it runs (a few pixels): so it is
+ * read again when told it went stale, and every frame only while `moving`, the breathing running under a lit flare
+ * (the swing and the way home). Asked first thing in a frame, before that frame writes to the page, so a read never
+ * forces the page to lay out what the frame just wrote.
+ */
+export class FlareBox {
+  private box: PageBox | null = null
+  private stale = true
+  /** How often the page was asked, for tests. */
+  reads = 0
+  constructor(private readonly el: { getBoundingClientRect: () => PageBox }) {}
+  /** Something moved the canvas: read it again next time. */
+  markStale = (): void => { this.stale = true }
+  get(moving: boolean): PageBox {
+    if (moving || this.stale || !this.box) {
+      const r = this.el.getBoundingClientRect()
+      this.box = { left: r.left, top: r.top, width: r.width, height: r.height }
+      this.stale = false
+      this.reads++
+    }
+    return this.box
+  }
+}
+
+/** How long a lit flare stays on the page with no frame to move it before it is put out. */
+export const FLARE_STALE_MS = 200
+
+/**
+ * Puts the flares out if the frames stop while one is lit: a lost WebGL context, a frame loop that stopped, a page
+ * hidden mid-swing. Never a halo or a flash left hanging on the page with no hammer under it. One timer, not one per
+ * frame: each frame only notes the time.
+ */
+export class FlareWatch {
+  private last = 0
+  private timer: ReturnType<typeof setTimeout> | null = null
+  constructor(private readonly out: () => void, private readonly now: () => number = () => performance.now(), private readonly ms = FLARE_STALE_MS) {}
+  /** A frame placed a lit flare. */
+  lit(): void {
+    this.last = this.now()
+    if (!this.timer) this.arm()
+  }
+  private arm(): void {
+    this.timer = setTimeout(() => {
+      this.timer = null
+      if (this.now() - this.last >= this.ms) this.out()
+      else this.arm()
+    }, this.ms)
+  }
+  stop(): void {
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+  }
+}
+
+/** Put a flare's box out of sight, whatever it showed. */
+export function hideFlare(el: { style: CSSStyleDeclaration | Record<string, string> } | null | undefined): void {
+  if (el) placeFlare(el.style, null, 0)
+}
+
 /** Where a flare is on the page: its middle and its radius, in CSS pixels. */
 export interface FlareSpot { x: number; y: number; r: number }
 
@@ -88,9 +156,9 @@ const at = new Vector3()
 
 /**
  * Where a quad of half-size `radius` facing the camera, centred on `centre` (in the hammer canvas's world), lies on
- * the page, given the canvas's box on the page (its getBoundingClientRect, which takes in its breathing and bob).
+ * the page, given the canvas's box on the page (FlareBox: its breathing and bob taken in).
  */
-export function flareSpot(centre: Vector3, radius: number, camera: PerspectiveCamera, box: { left: number; top: number; width: number; height: number }, out: FlareSpot = { x: 0, y: 0, r: 0 }): FlareSpot {
+export function flareSpot(centre: Vector3, radius: number, camera: PerspectiveCamera, box: PageBox, out: FlareSpot = { x: 0, y: 0, r: 0 }): FlareSpot {
   at.copy(centre).applyMatrix4(camera.matrixWorldInverse)
   const depth = Math.max(1e-4, -at.z)
   at.applyMatrix4(camera.projectionMatrix)

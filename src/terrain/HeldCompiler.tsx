@@ -46,7 +46,7 @@ import { compilerModel } from '../lib/blueprint/compilerModel'
 import { SWING_MS } from '../lib/blueprint/smash'
 import { hammerBusy, hammerPose, newPose, phaseAt, smooth, type HammerPhase } from '../lib/blueprint/hammerAnim'
 import { linearRgb } from '../lib/blueprint/shatter'
-import { FLASH_MAX, HALO_MAX, flareSpot, flareSupported, paintFlare, placeFlare } from './compilerFlare'
+import { FLASH_MAX, FlareBox, FlareWatch, HALO_MAX, flareSpot, flareSupported, hideFlare, paintFlare, placeFlare } from './compilerFlare'
 import { BAR_FRAGMENT, BAR_VERTEX, HALO_FRAGMENT, QUAD_VERTEX, SPARK_FRAGMENT, SPARK_VERTEX, TRAIL_FRAGMENT, TRAIL_VERTEX, addMaterial } from './compilerGlow'
 import { preloadSmashSounds } from '../lib/blueprint/smashSound'
 import { useSmashHold } from './smashHold'
@@ -173,7 +173,8 @@ function throwSpark(sim: { vel: Float32Array; left: Float32Array; span: Float32A
 /** The halo's and the flash's boxes on the page (terrain/compilerFlare.ts), where the page can add light. */
 interface Flares { halo: RefObject<HTMLCanvasElement>; flash: RefObject<HTMLCanvasElement> }
 
-function Held({ shard, calm, flares }: { shard: ShardModel; calm: boolean; flares: Flares | null }): JSX.Element {
+/** The hammer in the canvas: its model, its light, its sparks; exported for tests (terrain/__tests__/compilerFlareMount.test.tsx). */
+export function Held({ shard, calm, flares }: { shard: ShardModel; calm: boolean; flares: Flares | null }): JSX.Element {
   const budget = useMemo(() => SPARKS[glowProfile()], [])
   const kit = useGlowKit(budget.pool)
   const pivot = useRef<Group>(null)
@@ -183,6 +184,36 @@ function Held({ shard, calm, flares }: { shard: ShardModel; calm: boolean; flare
   const flash = useRef<Mesh>(null)
   const sparkPoints = useRef<Points>(null)
   const streak = useRef<Mesh>(null)
+  const gl = useThree((s) => s.gl)
+  // The page's boxes: where the canvas is (read as seldom as it can be), a watch that puts them out if the frames stop,
+  // and whether the canvas lost its WebGL context (then nothing lights them until it is back).
+  const page = useRef<{ box: FlareBox; watch: FlareWatch; lost: boolean } | null>(null)
+  useEffect(() => {
+    if (!flares) return
+    const el = gl.domElement
+    const out = (): void => { hideFlare(flares.halo.current); hideFlare(flares.flash.current) }
+    const p = { box: new FlareBox(el), watch: new FlareWatch(out), lost: false }
+    page.current = p
+    const lost = (): void => { p.lost = true; out() }
+    const back = (): void => { p.lost = false; p.box.markStale() }
+    el.addEventListener('webglcontextlost', lost)
+    el.addEventListener('webglcontextrestored', back)
+    const win = typeof window !== 'undefined' ? window : null
+    win?.addEventListener('resize', p.box.markStale)
+    win?.addEventListener('orientationchange', p.box.markStale)
+    // The hold pauses the breathing and letting go starts it again: either moves the canvas a pixel or two.
+    const unhold = useSmashHold.subscribe(p.box.markStale)
+    return () => {
+      el.removeEventListener('webglcontextlost', lost)
+      el.removeEventListener('webglcontextrestored', back)
+      win?.removeEventListener('resize', p.box.markStale)
+      win?.removeEventListener('orientationchange', p.box.markStale)
+      unhold()
+      p.watch.stop()
+      out()
+      if (page.current === p) page.current = null
+    }
+  }, [flares, gl])
   // The pool: where each spark is, how it flies, how long it has left and had.
   const sim = useMemo(() => ({
     vel: new Float32Array(budget.pool * 3), left: new Float32Array(budget.pool), span: new Float32Array(budget.pool),
@@ -245,15 +276,19 @@ function Held({ shard, calm, flares }: { shard: ShardModel; calm: boolean; flare
       f.scale.setScalar(flashScale)
       kit.flash.uniforms.uLevel.value = flashLevel
     }
-    if (flares) {
+    const pg = page.current
+    if (flares && pg) {
       const hb = flares.halo.current, fb = flares.flash.current
-      // The canvas's box as it is drawn now, its breathing and bob taken in; read only while either is lit.
-      const box = (haloOn || flashOn) && (hb || fb) ? state.gl.domElement.getBoundingClientRect() : null
+      const lit = (haloOn || flashOn) && !pg.lost && !!(hb || fb)
+      // The canvas's box, read before this frame writes to the page: every frame only while its breathing runs (the
+      // swing and the way home; the hold pauses it, and reduced motion has none), else as last read.
+      const box = lit ? pg.box.get(!calm && useSmashHold.getState().since === null) : null
       if (hb) placeFlare(hb.style, box && haloOn ? flareSpot(sim.head, haloScale, cam, box, sim.spot) : null, haloLevel / HALO_MAX)
       if (fb) {
         sim.at.copy(sim.head); sim.at.z += 0.3
         placeFlare(fb.style, box && flashOn ? flareSpot(sim.at, flashScale, cam, box, sim.spot) : null, flashLevel / FLASH_MAX)
       }
+      if (box) pg.watch.lit()
     }
 
     // Sparks: thrown from the lit rings and the head's rims while it charges, and a burst where the blow lands.

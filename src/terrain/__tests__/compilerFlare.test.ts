@@ -11,7 +11,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PerspectiveCamera, Vector3 } from 'three'
-import { FLARE_PX, bakeFlare, flareSpot, flareSupported, placeFlare } from '../compilerFlare'
+import { FLARE_PX, FLARE_STALE_MS, FlareBox, FlareWatch, bakeFlare, flareSpot, flareSupported, placeFlare } from '../compilerFlare'
 
 function camera(aspect: number): PerspectiveCamera {
   const c = new PerspectiveCamera(50, aspect, 0.05, 60)
@@ -143,5 +143,42 @@ describe('where the page cannot add light', () => {
     expect(flareSupported()).toBe(false)
     vi.stubGlobal('CSS', { supports: () => { throw new Error('no') } })
     expect(flareSupported()).toBe(false)
+  })
+})
+
+describe('the canvas\'s box, read as seldom as it can be', () => {
+  it('once, then only when told it went stale or while the breathing moves it', () => {
+    let reads = 0
+    const box = new FlareBox({ getBoundingClientRect: () => { reads++; return { left: -16 + reads, top: -16, width: 832, height: 632 } } })
+    expect(box.get(false).left).toBe(-15)
+    box.get(false); box.get(false)
+    expect(reads).toBe(1)
+    box.markStale()
+    expect(box.get(false).left).toBe(-14)
+    box.get(false)
+    expect(reads).toBe(2)
+    box.get(true); box.get(true)
+    expect(reads).toBe(4)
+  })
+})
+
+describe('a flare never left lit when the frames stop', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('puts them out once no frame has lit them for a while; not while frames come', () => {
+    vi.useFakeTimers()
+    let t = 0
+    const out = vi.fn()
+    const watch = new FlareWatch(out, () => t)
+    // Frames every 16 ms for half a second: never put out.
+    for (let i = 0; i < 30; i++) { t += 16; watch.lit(); vi.advanceTimersByTime(16) }
+    expect(out).not.toHaveBeenCalled()
+    // The frames stop (a lost context, a stopped loop): out within two of its waits.
+    t += 2 * FLARE_STALE_MS; vi.advanceTimersByTime(2 * FLARE_STALE_MS)
+    expect(out).toHaveBeenCalledTimes(1)
+    // Stopped, it does nothing more.
+    watch.lit(); watch.stop()
+    t += 5 * FLARE_STALE_MS; vi.advanceTimersByTime(5 * FLARE_STALE_MS)
+    expect(out).toHaveBeenCalledTimes(1)
   })
 })

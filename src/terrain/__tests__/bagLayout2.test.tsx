@@ -367,7 +367,8 @@ describe('the words gone', () => {
 })
 
 describe('a pick never outlives its row (review of #1156)', () => {
-  const live = (m: Mounted): boolean[] => lineButtons(m).map((b) => !b.props.disabled)
+  // SHARDS' NEW is always on and acts on no pick: left out here.
+  const live = (m: Mounted): boolean[] => lineButtons(m).filter((b) => textOf(b) !== 'NEW').map((b) => !b.props.disabled)
   const input = (m: Mounted, placeholder: string): Host => {
     const h = m.all().find((x) => x.type === 'input' && x.props.placeholder === placeholder)
     if (!h) throw new Error(`no input ${placeholder}`)
@@ -375,16 +376,16 @@ describe('a pick never outlives its row (review of #1156)', () => {
   }
   const type = async (h: Host, value: string): Promise<void> => { (h.props.onChange as (e: unknown) => void)({ target: { value, closest: () => null } }); await settled() }
 
-  it('SHARDS: a search that hides the tile picked lets go of it; EQUIP never equips the hidden one', async () => {
+  it('SHARDS: a search that hides the tile picked lets go of it; PLACE never places the hidden one', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press(/^SHARDS$/)
       await m.press('Lantern')
-      expect(live(m)).toEqual([true, true])
+      expect(live(m)).toEqual([true])
       await type(input(m, 'Search your shards'), 'torch')
       expect(useBagOpen.getState().pick).toBeNull()
-      expect(live(m)).toEqual([false, false])
-      expect(lineButtons(m).map((b) => b.props.title)).toEqual([NOTHING_PICKED, NOTHING_PICKED])
+      expect(live(m)).toEqual([false])
+      expect(lineButtons(m).filter((b) => textOf(b) !== 'NEW').map((b) => b.props.title)).toEqual([NOTHING_PICKED])
     } finally { await m.unmount(); useBagOpen.setState({ query: '' }) }
   })
 
@@ -394,15 +395,15 @@ describe('a pick never outlives its row (review of #1156)', () => {
     try {
       await m.press(/^SHARDS$/)
       await m.press('Torch')
-      expect(live(m)).toEqual([true, true])
+      expect(live(m)).toEqual([true])
       await m.press(/^Lights$/)
       expect(useBagOpen.getState().folder).toBe('f1')
       expect(useBagOpen.getState().pick).toBeNull()
-      expect(live(m)).toEqual([false, false])
+      expect(live(m)).toEqual([false])
     } finally { await m.unmount(); useBagOpen.setState({ folder: null }); useShardFolders.setState({ storage: 'loading', tree: EMPTY_TREE }) }
   })
 
-  it('belt and braces: a pick whose row is not in the list shown leaves EQUIP and PLACE off, however it got there', async () => {
+  it('belt and braces: a pick whose row is not in the list shown leaves PLACE off, however it got there', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press(/^SHARDS$/)
@@ -411,12 +412,10 @@ describe('a pick never outlives its row (review of #1156)', () => {
       useBagOpen.setState({ query: 'torch' })
       await settled()
       expect(useBagOpen.getState().pick?.key).toBe('lamp')
-      expect(live(m)).toEqual([false, false])
-      await m.press(/^EQUIP$/).catch(() => {})
-      expect(heldAt(useTerrain.getState().inventory, 3)).toBeNull()
+      expect(live(m)).toEqual([false])
       useBagOpen.setState({ query: '' })
       await settled()
-      expect(live(m)).toEqual([true, true])
+      expect(live(m)).toEqual([true])
     } finally { await m.unmount(); useBagOpen.setState({ query: '' }) }
   })
 
@@ -498,22 +497,21 @@ describe('a pick never outlives its row (review of #1156)', () => {
   })
 })
 
-describe('EQUIP and PLACE', () => {
-  it('EQUIP left of PLACE, EQUIP never naming a slot, PLACE with no pin', async () => {
+describe('SHARDS\' line', () => {
+  it('NEW at the left, then PLACE with no pin; no EQUIP, a tap on a tile equips it in the chosen slot', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press(/^SHARDS$/)
+      expect(lineButtons(m).map(textOf)).toEqual(['NEW', 'PLACE'])
       await m.press('Lantern')
       const b = lineButtons(m)
-      expect(b.map(textOf)).toEqual(['EQUIP', 'PLACE'])
+      expect(b.map(textOf)).toEqual(['NEW', 'PLACE'])
       expect(b.every((x) => !x.props.disabled)).toBe(true)
       // PLACE: its word alone, no icon in it.
       expect(b[1]!.children.every((c) => typeof c === 'string' || c.type === '#text')).toBe(true)
-      // The slot is named in EQUIP's title only.
-      expect(String(b[0]!.props.title)).toMatch(/^Equip it in hotbar slot \d$/)
-      await m.press(/^EQUIP$/)
-      expect(heldAt(useTerrain.getState().inventory, 3)).toEqual({ kind: 'shard', id: 'lamp', name: 'Lantern' })
-      expect(lineButtons(m).map(textOf)).toEqual(['EQUIPPED', 'PLACE'])
+      // The chosen slot (3) took it, its outline closing in.
+      expect(heldAt(useTerrain.getState().inventory, 2)).toEqual({ kind: 'shard', id: 'lamp', name: 'Lantern' })
+      expect(useSlotPulse.getState()).toMatchObject({ slot: 2, n: 1 })
     } finally { await m.unmount() }
   })
 })

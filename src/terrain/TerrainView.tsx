@@ -41,6 +41,7 @@ import { useWalk } from '../store/useWalk'
 import { terrainCursor } from '../scene/TerrainLayer'
 import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, cancelSurveyHold, flashSurvey, startSurveyHold, switchSurveyHold, useSurveyHold } from './surveyHold'
 import { HoldRing } from './HoldRing'
+import { virtualCursorOn } from '../hooks/virtualCursor'
 import { claimMouseLock, closeAndRecapture, escFreedMouse, LOCKED_HINT, lockWanted, mouseLocked, recapture } from '../hooks/useMouseLock'
 import { escapeTop, topEscape, useEscape } from '../hooks/useEscape'
 import { leaveTerrain } from '../store/padMode'
@@ -202,7 +203,8 @@ export function terrainWheel(on: EventTarget): () => void {
   let acc = 0
   const wheel = (ev: Event): void => {
     const e = ev as WheelEvent
-    if (!mouseLocked() && !onScene(e)) return
+    // Over a card the triangle shows (hooks/virtualCursor.ts): the wheel scrolls the card, never the hotbar.
+    if (virtualCursorOn() || (!mouseLocked() && !onScene(e))) return
     const st = useTerrain.getState()
     if (st.sheet) return
     const d = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1)
@@ -660,24 +662,27 @@ function onScene(e: Event): HTMLCanvasElement | null {
  * mouse when we enter terrain mode for proper mouse looking?"), shared with
  * WALK (hooks/useMouseLock.ts): on a desktop pointer only, never on touch.
  * Entering TERRAIN asks for the lock on the scene's canvas; Esc frees it;
- * a click on the scene takes it again; leaving TERRAIN, the bag, or a menu
- * or panel opening frees it. A refused lock is no harm: the mouse drags to
- * look as in WALK.
+ * a click on the scene takes it again; leaving TERRAIN frees it. The bag, a
+ * card, a menu or a panel opening keeps it, and the yellow triangle works
+ * them (hooks/virtualCursor.ts). A refused lock is no harm: the mouse drags
+ * to look as in WALK.
  */
 export { canLockMouse, escFreedMouse, mouseLocked } from '../hooks/useMouseLock'
 
 /** Capture the mouse for TERRAIN's visit; returns what lets it go. */
 /**
- * Whether TERRAIN leaves the mouse free now: the bag, or the cards of a placement up over MAIN (store/mainPlace.ts),
- * whose mouse it is; looking back along your chain from MAIN too (store/mainHistory.ts), where it is free for the
- * CHAIN chip and the scene's drag.
+ * Whether TERRAIN leaves the mouse free now: the cards of a placement up over MAIN (store/mainPlace.ts), whose mouse
+ * it is; looking back along your chain from MAIN too (store/mainHistory.ts), where it is free for the CHAIN chip and
+ * the scene's drag. The bag is not here: it keeps the mouse captured, worked by the triangle (terrainMouseLock).
  */
 export function terrainMouseBusy(): boolean {
-  return useTerrain.getState().sheet || mainPlacing() || inMainHistory()
+  return mainPlacing() || inMainHistory()
 }
 
 export function terrainMouseLock(): () => void {
   return claimMouseLock({
+    // The bag keeps the mouse captured, worked by the triangle (hooks/virtualCursor.ts).
+    card: () => useTerrain.getState().sheet,
     busy: terrainMouseBusy,
     onLocked: (first) => { if (first) useTerrain.getState().say(LOCKED_HINT) },
   })
@@ -701,7 +706,8 @@ export function terrainPointer(on: EventTarget): () => void {
     const e = ev as PointerEvent
     terrainInput.swallowTap = false
     const c = onScene(e)
-    if (!c || useTerrain.getState().sheet) return
+    // The triangle up over a card: a press is the card's, never a mine or a place (hooks/virtualCursor.ts).
+    if (!c || useTerrain.getState().sheet || virtualCursorOn()) return
     // Looking back along your chain from MAIN (store/mainHistory.ts): the scene is the past, and nothing is mined or
     // placed there, nor is the mouse taken. A drag looks round it and a tap on a shard opens it, as anywhere else.
     if (inMainHistory()) return
@@ -1192,6 +1198,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
 
   return (
     <div className={`terrainview${covered ? ' is-covered' : ''}${bag ? ' is-bag' : ''}${folded ? ' is-folded' : ''}`} role="group" aria-label="TERRAIN: block tools" aria-hidden={covered || undefined}>
+      {/* The reticle: the yellow triangle, the mouse's own cursor, its lower point on the aim (owner, 2026-12-10; styles.css .terrain-crosshair). */}
       <span className="terrain-crosshair" aria-hidden />
       {/* A SMASH or SURVEY hold's progress round the cross, where you look, not under your thumb (owner, 2026-11-27). */}
       <HoldRing />

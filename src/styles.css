@@ -16349,12 +16349,14 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   .bagmake__ws:nth-child(10) { grid-column: 1 / -1; }
   .bagmake__ws:nth-child(11) { grid-column: span 10; }
 }
-/* Filled white, as PLACE is filled green and GO cyan: dark icon and word, the house chamfer cut as a tile's picture is (14px), as tall as a tile's picture
-   and level with it, its sides under the pictures' sides above (each picture is centred in its column). */
+/* Dressed as a tile's picture is (owner, 2026-12-11: "a black background like the rest of the buttons in the MAKE tab and have
+   the icon and text be white ... the outside border can be the same as the rest of the buttons in MAKE"): the picture's
+   dark fill and faint white line (.chamfer, .terrain-kind .chamfer), white icon and word, the same 14px cut, as tall as a
+   tile's picture and level with it, its sides under the pictures' sides above (each picture is centred in its column). */
 .bagmake__wsbtn {
   --chamfer: 14px;
-  --border-c: #fff;
-  --fill: #fff;
+  --border-c: rgba(255, 255, 255, 0.3);
+  --fill: #04090f;
   --make-col: calc((100cqw - (var(--make-cols) - 1) * 6px) / var(--make-cols));
   flex: 1 1 auto;
   min-width: 0;
@@ -16362,19 +16364,19 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   margin: 6px max(2px, calc((var(--make-col) - 80px) / 2)) 0;
   padding: 0 8px;
   border: 0;
-  color: #05070d;
+  color: #fff;
   font: inherit;
   cursor: pointer;
 }
 .bagmake__wsin { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 100%; }
-.bagmake__wsicon { flex: none; color: #05070d; }
+.bagmake__wsicon { flex: none; color: #fff; }
 .bagmake__wsword { min-width: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (hover: hover) and (pointer: fine) {
-  .bagmake__wsbtn:hover { --fill: #d8fff0; --border-c: #d8fff0; }
+  .bagmake__wsbtn:hover { --border-c: var(--terrain); }
 }
-.bagmake__wsbtn:active { --fill: #bff5df; --border-c: #bff5df; }
-/* Focus from the keys: mint inside a white line, as a tile's picture takes a white line (a line alone would not show on white). */
-.bagmake__wsbtn:focus-visible { outline: none; --fill: var(--terrain); --border-w: 2px; --border-c: #fff; }
+.bagmake__wsbtn:active { --border-c: var(--terrain); }
+/* Focus from the keys: a white line, as a tile's picture takes. */
+.bagmake__wsbtn:focus-visible { outline: none; --border-c: #fff; }
 .itemthumb__icon--door { color: #ff8a8a; }
 .itemthumb__icon--again { color: #fff; }
 /* PLACED BY YOU: one full-width row under the tiles, the house chamfer, its count in mint and the arrow at its end. */

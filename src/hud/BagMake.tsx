@@ -3,11 +3,14 @@
  * BUILD overlay. You should be able to see all of the things you have, and you should be able to create new things
  * (message, forge, seal, etc.)").
  *
- * A grid of tiles in the 80px chamfered frames every picture in the bag wears: NEW SHARD (the workshop, on a new
- * shard), MESSAGE, AUDIO, ITEM (forge), CHEST (seal), DOOR (seal), SEED, BLUEPRINT, CASHU, and AGAIN while there is a last
- * placement to repeat. Under them, PLACED BY YOU with how many things you have placed: the Stashed bags list. Tiles that
- * need TERRAIN or blueprints are not offered on the teaching list (newcomers, the tour), as the BUILD bar left them out
- * (store/modeOrder.ts TEACHING_MODES): BLUEPRINT.
+ * A grid of tiles in the 80px chamfered frames every picture in the bag wears: SHARD (the bag's SHARDS tab, where NEW
+ * makes one: owner, 2026-12-10), MESSAGE, AUDIO, ITEM (forge), CHEST (seal), DOOR (seal), SEED, BLUEPRINT, CASHU, and
+ * AGAIN while there is a last placement to repeat. Beside the last of them OPEN WORKSHOP, white, across the rest of that
+ * row: the workshop as you left it, as the menu's OPEN WORKSHOP opens it (owner, 2026-12-10: "let's put a large 3-col
+ * 'Open Workshop' button where the red scribble is. make it white. Use the shard symbol icon."). Under them, PLACED BY
+ * YOU with how many things you have placed: the Stashed bags list. Tiles that need TERRAIN or blueprints are not
+ * offered on the teaching list (newcomers, the tour), as the BUILD bar left them out (store/modeOrder.ts
+ * TEACHING_MODES): BLUEPRINT.
  *
  * Each tile opens today's composer for it, unchanged inside (hud/StashModals.tsx), over the bag; its last button
  * places. A tile whose thing is lined up at once (CHEST, DOOR, AGAIN) goes through the bag's own PLACE
@@ -34,16 +37,16 @@ import { useBuilder } from '../store/useBuilder'
 import { copyLinedUp, useAgainName, useShards } from '../store/useShards'
 import { useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
-import { workshopReading } from '../store/workshopStorage'
 import { busy } from '../store/hotbarPlace'
 import { beginMainPlacing, mainRefusal } from '../store/mainPlace'
 import { currentPadMode } from '../store/padMode'
 import { customModesApply, TEACHING_MODES, useEffectiveModes } from '../store/modeOrder'
 import { lendBagPanel } from '../terrain/bagPanels'
-import { bagView, noteRefused, useBagOpen } from '../terrain/bagOpen'
+import { bagView, noteRefused, showSource, showTab, useBagOpen } from '../terrain/bagOpen'
 import { placeFromBag } from '../terrain/bagPlace'
 import { sealAChest, sealADoor } from './ShardsPanel'
 import { useStash } from './stash'
+import { ItemIcon } from './ItemIcon'
 import { ItemThumb, THUMB_ICON_PX } from './ItemThumb'
 import { Chamfer } from './ui/Chamfer'
 import { GoArrow } from './ui/GoArrow'
@@ -67,7 +70,7 @@ interface MakeTile {
 
 /** The tiles, in the order the BUILD bar had its makers (arkinox, 2026-11-09: each in the same cell every time); AGAIN last. */
 export const MAKE_TILES: readonly MakeTile[] = [
-  { id: 'shard', word: 'NEW SHARD', kind: 'shard', title: 'Make a new shard in the workshop' },
+  { id: 'shard', word: 'SHARD', kind: 'shard', title: 'Your shards: place one where you aim, or make a new one' },
   { id: 'message', word: 'MESSAGE', kind: 'message', title: 'Write a message and hide it where you aim' },
   { id: 'audio', word: 'AUDIO', kind: 'audio', title: 'Hide an audio file where you aim, encrypted: only finders can play it' },
   { id: 'key', word: 'ITEM', kind: 'key', title: 'Forge an item: a keypair whoever finds it can TAKE, and a chest can be sealed to it' },
@@ -80,7 +83,7 @@ export const MAKE_TILES: readonly MakeTile[] = [
 ]
 
 /** The line over the grid with nothing to say. */
-export const MAKE_LINE = 'Make something new. It goes where you aim.'
+export const MAKE_LINE = 'Cyberspace is what you make it! Put something new into the world:'
 
 /** The tiles offered: all of them past the tour, the teaching list's on it. */
 export function makeTiles(teaching: boolean): readonly MakeTile[] {
@@ -116,19 +119,18 @@ function lineUp(start: () => void): string | null {
   })
 }
 
-/** NEW SHARD: the workshop on a shard with nothing in it yet (an empty one already there is used rather than another made). */
-export function newShard(): void {
-  const ws = useWorkshop.getState()
-  if (workshopReading()) { ws.openWorkshop(); return }
-  const blank = ws.shards.find((s) => s.vertices.length === 0 && (s.parts?.length ?? 0) === 0)
-  ws.openWorkshop(blank?.id ?? ws.create())
+/** OPEN WORKSHOP: the workshop on the shard you had on the bench, as the menu's OPEN WORKSHOP opens it (hud/ShardsPanel.tsx), never a new one. */
+export function openWorkshop(): void {
+  useWorkshop.getState().openWorkshop()
 }
 
 /** A tile tapped: its composer, its maker, or why not, said in the line over the grid. */
 export function makeTile(id: MakeId): void {
   let why: string | null = null
   switch (id) {
-    case 'shard': newShard(); break
+    // SHARD: the bag's SHARDS tab on your own (MINE), where a shard is placed or equipped and NEW makes one (owner,
+    // 2026-12-10: the only tile that started no flow to put something in the world).
+    case 'shard': showTab('shards'); showSource('mine'); break
     case 'message': why = openComposer(() => useStash.getState().openMessage()); break
     case 'cashu': why = openComposer(() => useStash.getState().openCashu()); break
     case 'audio': why = openComposer(() => useStash.getState().openAudio()); break
@@ -170,6 +172,23 @@ function Tile({ t }: { t: MakeTile }): JSX.Element {
   )
 }
 
+/**
+ * OPEN WORKSHOP, after the last tile: across what is left of that row, or the whole of the next row when the last tile
+ * ends one (styles.css .bagmake__ws, by how many columns the grid has), as tall as a tile's picture and level with it.
+ */
+function OpenWorkshop(): JSX.Element {
+  return (
+    <li className="bagmake__cell bagmake__ws">
+      <button type="button" className="bagmake__wsbtn chamfered" title="Open the workshop where you left it" onClick={(ev) => { ev?.currentTarget?.blur?.(); openWorkshop() }}>
+        <span className="bagmake__wsin">
+          <ItemIcon type="shard" size={THUMB_ICON_PX} strokeWidth={1.75} className="bagmake__wsicon" />
+          <span className="bagmake__wsword">OPEN WORKSHOP</span>
+        </span>
+      </button>
+    </li>
+  )
+}
+
 export function BagMake(): JSX.Element {
   const teaching = useEffectiveModes() === TEACHING_MODES
   const again = useAgainName()
@@ -184,8 +203,9 @@ export function BagMake(): JSX.Element {
       <div className="bagmake">
         <ul className="bagmake__grid" aria-label="Make">
           {tiles.map((t) => <Tile key={t.id} t={t} />)}
-          {/* Last, so nothing else moves as it comes and goes. */}
+          {/* After the tiles, so no tile moves as it comes and goes; OPEN WORKSHOP takes what is left of its row. */}
           {again !== null && <Tile t={{ id: 'again', word: 'AGAIN', title: `Place "${again}" again, with the same settings` }} />}
+          <OpenWorkshop />
         </ul>
         <button type="button" className="bagmake__placed chamfered" onClick={() => useStash.getState().openBags()} title="Everything you have placed, by bag: tap one to fly to it">
           <PackageOpen size={15} strokeWidth={2} aria-hidden />

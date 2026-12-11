@@ -327,10 +327,12 @@ function down(e: PointerEvent): void {
   // A drop-down list or a picker: only a real pointer works it, so the mouse is freed and its picker opened.
   const only = e.button === 0 ? (t as Element | null)?.closest?.(REAL_POINTER_ONLY) as HTMLInputElement | HTMLSelectElement | null : null
   if (only && !only.disabled) {
-    stopVirtualCursor()
     pickerPress = true
     pickerUntil = now() + PICKER_PRESS_MS
+    // Freed first: the letting go keeps where the triangle stands for the yellow copy, then takes it down
+    // (useMouseLock.ts letGo; review of #1239: taken down first, the copy started from the centre).
     freeMouse()
+    stopVirtualCursor()
     try { (only as HTMLInputElement & { showPicker?: () => void }).showPicker?.() } catch { /* no picker from here: a click on it opens it */ }
     return
   }

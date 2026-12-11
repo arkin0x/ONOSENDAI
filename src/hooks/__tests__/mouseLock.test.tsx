@@ -75,6 +75,8 @@ class FakeNode {
 }
 /** Every element the page made: the drawn triangle's, then the handoff's copy. */
 let drawnNodes: FakeNode[] = []
+/** A drop-down list under the drawn triangle, or nothing (the page). */
+let underTriangle: unknown = null
 let fine = true
 let refuse = false
 let modal = false
@@ -90,6 +92,8 @@ const doc = Object.assign(new Bus(), {
     // MAIN's reticle (terrain/TerrainView.tsx), and the bag over it: the handoff plays only where the reticle is.
     : sel === '.terrain-crosshair' ? (crosshair ? { classList: { contains: () => false } } : null)
     : sel === '.terrainview.is-bag' ? (bagUp ? {} : null) : null),
+  /** What is under the drawn triangle: a drop-down list when a test puts one there, else the page. */
+  elementFromPoint: (): unknown => underTriangle,
   querySelectorAll: (sel: string): unknown[] => (sel.includes('aria-modal') ? Array.from({ length: modals }, () => ({})) : []),
   /** Where the drawn triangle and the handoff's yellow copy are put (hooks/virtualCursor.ts, hooks/cursorHandoff.ts). */
   body: { appendChild: (n: FakeNode): void => { drawnNodes.push(n) } },
@@ -122,6 +126,7 @@ beforeEach(() => {
   crosshair = false
   bagUp = false
   drawnNodes = []
+  underTriangle = null
   doc.pointerLockElement = null
   doc.documentElement.marks.clear()
   doc.exitPointerLock.mockClear()
@@ -406,17 +411,23 @@ describe('a claim', () => {
     const exitAtOnce = doc.exitPointerLock
     doc.exitPointerLock = vi.fn(() => { setTimeout(() => { if (!doc.pointerLockElement) return; doc.pointerLockElement = null; doc.fire('pointerlockchange') }, 30) })
     try {
-      // PLACE on the tile: the bag closes and MAIN's placing cards free the mouse, in the same frame.
+      // PLACE on the tile: MAIN's placing frees the mouse twice in the one press (store/mainPlace.ts, for the aim and
+      // again for what is lined up, store/placeSession.ts), the browser not answering yet; the bag closes and the
+      // placing cards are up by the next frame.
+      freeMouse()
       bag = false
       bagUp = false
       placing = true
+      freeMouse()
+      expect(doc.exitPointerLock).toHaveBeenCalledTimes(2)
       vi.advanceTimersByTime(17)
       // The drawn triangle is down and the browser has not answered: the reticle is held hidden, never flashing.
       expect(virtualCursorOn()).toBe(false)
       expect(mouseLocked()).toBe(true)
       expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
       expect(doc.documentElement.hasAttribute(MOTION_ATTR)).toBe(false)
-      vi.advanceTimersByTime(30)
+      // The browser answers the first ask, 30 ms after it.
+      vi.advanceTimersByTime(13)
       expect(mouseLocked()).toBe(false)
       // The copy leaves from the drawn triangle's tile, the real cursor none meanwhile; nothing of the reticle fades.
       const copy = drawnNodes.find((n) => n.className === 'cursor-ghost')!
@@ -424,6 +435,56 @@ describe('a claim', () => {
       expect(copy.style.transform).toBe(`translate3d(${tile.x - 8}px, ${tile.y - 14}px, 0)`)
       expect(doc.documentElement.hasAttribute(HANDOFF_ATTR)).toBe(true)
       expect(doc.documentElement.hasAttribute(MOTION_ATTR)).toBe(false)
+      expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
+    } finally {
+      doc.exitPointerLock = exitAtOnce
+    }
+  })
+
+  it('a picker under the drawn triangle: the yellow copy leaves from the triangle, never the centre (review of #1239)', () => {
+    setFingerInput(false)
+    const w = globalThis as unknown as Record<string, unknown>
+    w.matchMedia = (q: string) => ({ matches: q.includes('reduced-motion') ? false : fine })
+    crosshair = true
+    watchMouseFree()
+    win.fire('pointermove', { pointerType: 'mouse', clientX: 980, clientY: 520 })
+    claimMouseLock()
+    vi.advanceTimersByTime(400)
+    modal = true
+    vi.advanceTimersByTime(20)
+    win.fire('pointerdown', { pointerType: 'mouse', button: 0, target: canvas })
+    win.fire('pointermove', { pointerType: 'mouse', movementX: 150, movementY: -60, target: canvas })
+    const at = virtualCursorAt()
+    // A drop-down list there: its press is the triangle's own (hooks/virtualCursor.ts), which frees the mouse.
+    const showPicker = vi.fn()
+    const select = { tagName: 'SELECT', disabled: false, parentElement: null, showPicker, closest: () => select, setAttribute(): void {}, removeAttribute(): void {} }
+    underTriangle = select
+    win.fire('pointerdown', { pointerType: 'mouse', button: 0, target: canvas })
+    expect(showPicker).toHaveBeenCalledTimes(1)
+    expect(mouseLocked()).toBe(false)
+    expect(virtualCursorOn()).toBe(false)
+    const copy = drawnNodes.find((n) => n.className === 'cursor-ghost')!
+    expect(copy.style.transform).toBe(`translate3d(${at.x - 8}px, ${at.y - 14}px, 0)`)
+    expect(doc.documentElement.hasAttribute(MOTION_ATTR)).toBe(false)
+  })
+
+  it('E or a right click PLACE in MAIN, freed from the reticle by the page: the reticle plays its own fade (review of #1239)', () => {
+    setFingerInput(false)
+    const w = globalThis as unknown as Record<string, unknown>
+    w.matchMedia = (q: string) => ({ matches: q.includes('reduced-motion') ? false : fine })
+    crosshair = true
+    claimMouseLock()
+    vi.advanceTimersByTime(400)
+    const exitAtOnce = doc.exitPointerLock
+    doc.exitPointerLock = vi.fn(() => { setTimeout(() => { if (!doc.pointerLockElement) return; doc.pointerLockElement = null; doc.fire('pointerlockchange') }, 30) })
+    try {
+      freeMouse()
+      // Nothing drawn was taken down: the reticle is not held hidden while the browser answers.
+      expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(false)
+      vi.advanceTimersByTime(30)
+      expect(mouseLocked()).toBe(false)
+      // The reticle lets go (its release, the fake root keeps no values) and the mouse is marked free.
+      expect(doc.documentElement.hasAttribute(MOTION_ATTR)).toBe(true)
       expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
     } finally {
       doc.exitPointerLock = exitAtOnce

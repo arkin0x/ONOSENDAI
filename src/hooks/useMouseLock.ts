@@ -123,17 +123,29 @@ export function freeMouse(): void {
 /**
  * The page lets the captured mouse go (a mode's own reason, freeMouse): where the drawn triangle stood over a card, and
  * whether it was up, are kept for the handoff before it is taken down (review of #1239: PLACE from the bag took it down
- * first, and the yellow copy started from the centre), and the reticle is held hidden until the browser says the mouse
- * is free (pointerlockchange comes a moment later in a browser), so it never flashes between. True when asked.
+ * first, and the yellow copy started from the centre). When it was up, the reticle is held hidden until the browser
+ * says the mouse is free (pointerlockchange comes a moment later in a browser), so it never flashes between. Asked
+ * again before the browser answers (PLACE from the bag asks twice in one press), what was kept stays: the triangle is
+ * down by then, and keeping it again would start the copy from the centre. True when asked.
  */
 function letGo(): boolean {
-  leaving = { from: virtualCursorShown() ? virtualCursorAt() : undefined, drawn: virtualCursorOn() }
-  if (leavingTimer !== null) clearTimeout(leavingTimer)
-  // Should the browser never say so, the reticle is not held hidden for long.
-  leavingTimer = setTimeout(() => { leavingTimer = null; leaving = null; syncFreeMark() }, LEAVING_MS)
+  if (!leaving) {
+    leaving = { from: virtualCursorShown() ? virtualCursorAt() : undefined, drawn: virtualCursorOn() }
+    // Should the browser never say so, nothing is held for long.
+    leavingTimer = setTimeout(clearLeaving, LEAVING_MS)
+  }
   stopVirtualCursor()
   syncFreeMark()
-  try { document.exitPointerLock(); return true } catch { leaving = null; syncFreeMark(); return false }
+  try { document.exitPointerLock(); return true } catch { clearLeaving(); return false }
+}
+
+/** Forget the page's letting go (letGo): the browser answered, never will, or no mode wants the mouse now. */
+function clearLeaving(): void {
+  if (leavingTimer !== null) clearTimeout(leavingTimer)
+  leavingTimer = null
+  if (!leaving) return
+  leaving = null
+  syncFreeMark()
 }
 
 /** The page's own letting go under way (letGo), until the browser's pointerlockchange: what the drawn triangle was. */
@@ -176,7 +188,7 @@ function freesMouse(): boolean {
 export function syncCursor(): void {
   syncFreeMark()
   if (!mouseLocked()) { stopVirtualCursor(); return }
-  // Once: the browser's answer comes a moment later, and a second letting go would forget where the drawn triangle was.
+  // Once: the browser's answer comes a moment later.
   if (freesMouse()) { if (!leaving) letGo(); return }
   if (cardOpen()) startVirtualCursor()
   else stopVirtualCursor()
@@ -234,7 +246,8 @@ export function mouseInUse(): boolean {
 
 /** The free mark squared up with the pointer and the capture now. */
 export function syncFreeMark(): void {
-  markFree(mouseInUse() && (!mouseLocked() || leaving !== null))
+  // Held while the page lets go of a drawn triangle only: let go from the reticle, the reticle plays its own fade.
+  markFree(mouseInUse() && (!mouseLocked() || leaving?.drawn === true))
 }
 
 let watching: (() => void) | null = null
@@ -269,14 +282,14 @@ export function watchMouseFree(): void {
       // The page's own letting go (letGo) took the drawn triangle down already: what it was is kept there.
       const left = leaving
       leaving = null
-      if (leavingTimer !== null) { clearTimeout(leavingTimer); leavingTimer = null }
+      clearLeaving()
       if (locked) handLock(plays, virtualCursorOn() || cardOpen(), reticleShows())
       // Over a card the drawn triangle stood in and the reticle was hidden: it stays hidden, nothing lets go, and the
-      // yellow copy leaves from where the drawn triangle was. Let go by the page, the reticle was held hidden: no fade.
+      // yellow copy leaves from where the drawn triangle was (kept by letGo when the page let go: it is down by now).
       else {
         const drawn = left ? left.drawn : virtualCursorOn()
         const from = left ? left.from : virtualCursorShown() ? virtualCursorAt() : undefined
-        handUnlock(plays, reticleShows() && !drawn && !left, from)
+        handUnlock(plays, reticleShows() && !drawn, from)
       }
     }
     syncFreeMark()
@@ -489,6 +502,7 @@ function releaseSoon(): void {
     uninstall?.()
     uninstall = null
     swallowed = false
+    clearLeaving()
     syncFreeMark()
     useMouseLock.setState({ wanted: false, locked: false })
     if (mouseLocked()) document.exitPointerLock()

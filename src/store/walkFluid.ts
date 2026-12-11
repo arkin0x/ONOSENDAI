@@ -854,9 +854,10 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
       const went = st.frac[a] - prevFrac[a]
       if (went === 0) continue
       const dir: 1 | -1 = went > 0 ? 1 : -1
-      const lead = walkEyeLead[a] * dir
-      if (!(lead > EYE_LEAD_MIN)) continue
-      const limit = eyeLimit({ axis: a, dir }, lead, eyeUp, length, now)
+      const ahead = walkEyeLead[a] * dir
+      if (!(ahead > EYE_LEAD_MIN)) continue
+      // No further than EYE_LEAD_CAP: an eye further out is the camera's walls' to keep out, as before.
+      const limit = eyeLimit({ axis: a, dir }, Math.min(ahead, EYE_LEAD_CAP * Number(length)), eyeUp, length, now)
       if (limit === null || st.frac[a] * dir <= limit) continue
       st.frac[a] = dir * Math.min(st.frac[a] * dir, Math.max(limit, prevFrac[a] * dir))
       if (st.v[a] * dir > 0) st.v[a] = 0
@@ -944,6 +945,17 @@ const prevFrac = zero()
 /** An eye less than this far ahead of the walker's point the way it goes, in gibsons, is on its centre line: the walls are the body's alone, as before. */
 const EYE_LEAD_MIN = 1e-6
 
+/**
+ * The furthest ahead the eye is taken to be by eyeLimit, in steps (review of
+ * #1249, ruled A): a gibson whose far wall is half a step past its middle (a
+ * corridor's corner, a stair's landing, one gibson deep) can be entered only
+ * while the eye is less than 1 - FLUID_EYE_GAP (about 0.83) ahead, so an
+ * eye further out would never turn a corner a walker with no eye ahead
+ * turns. Past this, as before #1249, the camera's walls (store/walkWalls.ts
+ * eyePlace) pull the rest of it back when it meets a face.
+ */
+export const EYE_LEAD_CAP = 0.8
+
 /** How long an eyeLimit answer is kept for one anchor, way, eye height and lead, in ms: as long as the walls are (FOOT_ITEMS_MS). */
 const EYE_KEEP_MS = FOOT_ITEMS_MS
 
@@ -983,9 +995,10 @@ const EYE_KEPT_MAX = 64
  * be less than 0 (the eye is further ahead than the face is from the
  * middle): substep then keeps the walker where it is, never shoving it.
  *
- * Not measured: the eye's offset across the way (an eye off to one side, or
- * the side of an eye ahead when walking at an angle) is measured on the
- * walker's own line; the step WALK (fluid paused or off) is unchanged, its
+ * Not measured: an eye further ahead than EYE_LEAD_CAP is taken to be at
+ * it (the camera's walls take the rest, as before); the eye's offset across
+ * the way (an eye off to one side, or the side of an eye ahead when walking
+ * at an angle) is measured on the walker's own line; the step WALK (fluid paused or off) is unchanged, its
  * walker at a gibson's middle and the camera's walls as before.
  */
 function eyeLimit(d: AxisDirection, lead: number, up: AxisDirection, length: bigint, now: number): number | null {

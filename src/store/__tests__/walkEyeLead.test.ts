@@ -6,8 +6,7 @@
  * collision point"). store/walkFluid.ts eyeLimit, lib/walkEye.ts walkEyeLead.
  *
  * - forward into a wall, the walker stops when the eye is FLUID_EYE_GAP short
- *   of the face, not when its centre is FLUID_WALL_REACH into its gibson; an
- *   eye a whole gibson ahead stops the walker a gibson sooner;
+ *   of the face, not when its centre is FLUID_WALL_REACH into its gibson;
  * - an eye that leads into a slab at head height that the body is held by
  *   stops there too, never inside it;
  * - backward and sideways, where the eye does not lead, nothing changed:
@@ -16,6 +15,9 @@
  *   the eye 0.45, 1 or 1.4 ahead and 0.9 or 1.2 high: no stops, and as fast
  *   as v2 (no eye written) within 10%; a wall across the stair's top still
  *   stops the eye;
+ * - an eye further ahead than EYE_LEAD_CAP is taken to be at it, so a
+ *   corridor's L-corner and a stairwell's 1-deep landing are turned as v2
+ *   turns them, at leads of 1, 1.4 and 2 (review of #1249, ruled A);
  * - turned in place next to a wall, the eye swings toward it: the walker is
  *   never shoved back, and walking on into the wall goes no nearer it (the
  *   camera's own walls stop the eye, scene/walkEyeRig.ts); it still walks
@@ -58,7 +60,7 @@ import { tickFall, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { clearWalls, wallsBuilt } from '../walkWalls'
-import { fluidState, groundFluid, resetFluid, tickFluid } from '../walkFluid'
+import { EYE_LEAD_CAP, fluidState, groundFluid, resetFluid, tickFluid } from '../walkFluid'
 import { useFluidWalk } from '../fluidSwitch'
 import { walkEyeLead, walkFacing, walkGlide } from '../../lib/walkEye'
 import { useCalibration } from '../../lib/calibration'
@@ -238,15 +240,16 @@ describe('the eye is the forward collision point', () => {
     })
   }
 
-  it('an eye a whole gibson ahead stops the walker in the gibson before, the eye still FLUID_EYE_GAP short of the face', async () => {
+  it('an eye further ahead than EYE_LEAD_CAP is taken to be at it: a whole gibson ahead, the walker stops as for an eye EYE_LEAD_CAP ahead', async () => {
     wallAhead(true)
     face(0, 1)
     await walk(true)
     let nearest = Infinity
-    hold('KeyW', 2500, () => { nearest = Math.min(nearest, eyeAt(start)[2] - -2.5) })
-    expect(nearest).toBeGreaterThanOrEqual(FLUID_EYE_GAP - 1e-9)
-    expect(eyeAt(start)[2] - -2.5).toBeLessThan(FLUID_EYE_GAP + 0.02)
-    expect(anchor(start)).toEqual([0, 0, -1])
+    hold('KeyW', 2500, () => { nearest = Math.min(nearest, drawn(start)[2] - -2.5) })
+    // The walker (not the eye, whose last 0.2 the camera's walls take) stops EYE_LEAD_CAP and FLUID_EYE_GAP short of the face.
+    expect(anchor(start)).toEqual([0, 0, -2])
+    expect(nearest).toBeGreaterThanOrEqual(EYE_LEAD_CAP + FLUID_EYE_GAP - 1e-9)
+    expect(drawn(start)[2] - -2.5).toBeLessThan(EYE_LEAD_CAP + FLUID_EYE_GAP + 0.02)
   })
 
   it('with no eye ahead (the icosahedron, an eye on the centre line), or no eye written, it stops where it always did', async () => {
@@ -316,17 +319,12 @@ async function climb(run: number, ahead: number | null, high: number): Promise<{
 
 describe('stairs climb as on v2, at any lead', () => {
   for (const run of [0.67, 1]) {
-    const v2 = { ms: 0, stops: 0 }
-    it(`v2 (no eye written) climbs the stair with a riser every ${run}`, async () => {
-      const r = await climb(run, null, 1.2)
-      expect(r.top[1]).toBe(8)
-      v2.ms = r.ms
-      v2.stops = r.stops
-    })
     for (const ahead of [0.45, 1, 1.4]) {
       for (const high of [0.9, 1.2]) {
-        it(`a riser every ${run}, the eye ${ahead} ahead and ${high} high: no stops, and as fast as v2 (within 10%)`, async () => {
-          expect(v2.ms).toBeGreaterThan(0)
+        it(`a riser every ${run}, the eye ${ahead} ahead and ${high} high: no stops, and as fast as v2 (no eye written; within 10%)`, async () => {
+          // v2, measured here: the same stair and the same height, with no eye written.
+          const v2 = await climb(run, null, high)
+          expect(v2.top[1]).toBe(8)
           const r = await climb(run, ahead, high)
           expect(r.top[1]).toBe(8)
           expect(r.stops).toBe(v2.stops)
@@ -349,6 +347,65 @@ describe('stairs climb as on v2, at any lead', () => {
     expect(nearest).toBeGreaterThanOrEqual(FLUID_EYE_GAP - 1e-9)
     expect(eyeAt(start)[2] - faceZ).toBeLessThan(FLUID_EYE_GAP + 0.02)
   })
+})
+
+/**
+ * A corridor `w` gibsons wide along -Z from the start, its walls 3 high, that
+ * turns +X at z -4: the corner gibsons' far wall is half a step past their
+ * middle (z -4.5), as a 1-deep turn is.
+ */
+function corner(w: number): void {
+  world(start, [boxes('Corridor', 'all', [
+    FLOOR,
+    [[-40, 0, -40], [-0.5, 3, 40]],
+    [[w - 0.5, 0, -(4.5 - w)], [40, 3, 40]],
+    [[-40, 0, -40], [40, 3, -4.5]],
+  ]), [0, -1, 0]])
+}
+
+/**
+ * A stairwell 1 wide: a flight of four risers of 1 along -Z up to a landing
+ * one gibson deep (z -4, its far wall at -4.5), then a second flight of
+ * three along +X from it.
+ */
+function stairwell(): void {
+  const parts: Array<[V3, V3]> = [FLOOR, [[-40, 0, -40], [-0.5, 12, 40]], [[0.5, 0, -3.5], [40, 12, 40]], [[-40, 0, -40], [40, 12, -4.5]]]
+  for (let i = 1; i <= 4; i++) parts.push([[-40, 0, -40], [40, i, -(i - 0.5)]])
+  for (let j = 1; j <= 3; j++) parts.push([[0.5 + (j - 1), 0, -40], [40, 4 + j, -3.5]])
+  world(start, [boxes('Stairwell', 'all', parts), [0, -1, 0]])
+}
+
+describe('an eye far ahead still turns a tight corner (review of #1249, ruled A: EYE_LEAD_CAP)', () => {
+  const corners: Array<[number, number]> = [[1, 1], [1, 1.4], [1, 2], [2, 2]]
+  for (const [w, ahead] of corners) {
+    it(`a ${w}-wide corridor's L-corner with the eye ${ahead} ahead: into the corner, then round it`, async () => {
+      corner(w)
+      face(0, ahead)
+      await walk(true)
+      hold('KeyW', 1500)
+      // Into the corner's gibsons, as far as the far wall lets a walker with no eye ahead.
+      expect(anchor(start)[2]).toBe(-4)
+      face(90, ahead)
+      hold('KeyW', 1500)
+      expect(anchor(start)[2]).toBe(-4)
+      expect(anchor(start)[0]).toBeGreaterThan(8)
+    })
+  }
+
+  for (const ahead of [1, 1.4, 2]) {
+    it(`a 1-wide stairwell's 1-deep landing with the eye ${ahead} ahead: up the flight, onto the landing, then up the next`, async () => {
+      stairwell()
+      face(0, ahead)
+      await walk(true)
+      hold('KeyW', 1500)
+      expect(anchor(start)[2]).toBe(-4)
+      expect(anchor(start)[1]).toBe(4)
+      face(90, ahead)
+      hold('KeyW', 1500)
+      expect(anchor(start)[1]).toBe(7)
+      expect(anchor(start)[0]).toBeGreaterThanOrEqual(3)
+    })
+  }
 })
 
 describe('where the eye does not lead, nothing changed', () => {

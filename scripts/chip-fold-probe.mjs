@@ -5,6 +5,10 @@
  * (the line, a toast), the CHAIN chip's panel open, folded, unfolded again, then VIEW. Prints each item's box in the
  * stack (layout boxes, offsetTop, so a glide's translate does not count) and, with SHOTS=<dir>, saves the screen in
  * each state (TAG=<word> names them, default "probe"). ONLY=<size> runs one size.
+ * With UNFOLD=1 instead, in MAIN and in VIEW with CHAIN, NEARBY and who is here in the row (a second line on a phone):
+ * the chips folded and brought back, the arrow's drawn top read on every frame of the unfold from its first, which must
+ * start in the stack's corner (never above the screen) and end under the lowest chip; with SHOTS the first frame is
+ * the first painted frames of the unfold saved too (a CDP screencast).
  * Nothing reaches a relay: every socket is answered here, and no EVENT goes out.
  *
  * Usage: start the dev server (npx vite --port 5385), then node scripts/chip-fold-probe.mjs [http://localhost:5385/]
@@ -46,6 +50,67 @@ for (const size of sizes) {
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/${TAG}-${size.name}-${what}.png` })
   }
   await ready(); await page.waitForTimeout(7000)
+  if (process.env.UNFOLD === '1') {
+    // NEARBY (one thing standing where you are, laid beside what the world has) and who is here (its search stopped).
+    const chips = async () => {
+      await ready()
+      await page.evaluate(async () => {
+        const c = await import('/src/store/useCyberspace.ts'); const sh = await import('/src/store/useShards.ts'); const p = await import('/src/store/usePresence.ts')
+        const { anchor, anchorPlane } = c.useCyberspace.getState()
+        const orig = sh.useShards.getState().worldItems
+        if (!window.__probeNearby) { window.__probeNearby = true; sh.useShards.setState((s) => ({ worldItems: () => [...orig(), { key: 'probe-nearby', at: anchor, plane: anchorPlane, height: 0 }], discovered: { ...s.discovered } })) }
+        p.usePresence.setState({ searchStopped: true, loading: false })
+      })
+      await page.waitForTimeout(1500)
+    }
+    const fold = (on) => page.evaluate(async (on) => { const f = await import('/src/store/chipsFold.ts'); f.setChipsFolded(on) }, on)
+    const rest = () => page.evaluate(() => {
+      const stack = document.querySelector('.instruments'); const arrow = stack.querySelector(':scope > .chipfold')
+      const chips = [...stack.querySelectorAll('.statusrow > :not(.statchip-wrap), .statusrow > .statchip-wrap > *, .instruments__group > *:not(:has(> .statusrow))')].filter((e) => e.offsetHeight > 0 && !['absolute', 'fixed'].includes(getComputedStyle(e).position))
+      return { top: stack.getBoundingClientRect().top, arrow: arrow.getBoundingClientRect().top, lowest: Math.max(...chips.map((e) => e.getBoundingClientRect().bottom)), row: [...stack.querySelectorAll('.statusrow > *')].map((e) => String(e.getAttribute('class')).split(' ')[0] + (e.firstElementChild ? ':' + String(e.firstElementChild.getAttribute('class')).split(' ')[1] : '')).join(' ') }
+    })
+    for (const mode of ['main', 'view']) {
+      if (mode === 'view') { await page.evaluate(async () => { const v = await import('/src/store/viewToggle.ts'); v.pressView() }); await page.waitForTimeout(4000) }
+      await chips()
+      const r = await rest()
+      console.log(`== ${size.name} ${mode} at rest: row [${r.row}] arrow ${r.arrow.toFixed(1)}, lowest chip ${r.lowest.toFixed(1)}, stack top ${r.top.toFixed(1)}`)
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/${TAG}-${size.name}-${mode}-unfold-rest.png` })
+      await fold(true); await page.waitForTimeout(2000)
+      // Every frame of the unfold from the first: the arrow's drawn top and the stack's phase.
+      await page.evaluate(() => {
+        window.__frames = []
+        const tick = () => { const s = document.querySelector('.instruments'); const a = s?.querySelector(':scope > .chipfold'); if (a) window.__frames.push({ phase: s.className.replace('instruments ', ''), top: a.getBoundingClientRect().top }); if (window.__frames.length < 60) requestAnimationFrame(tick) }
+        requestAnimationFrame(tick)
+      })
+      await fold(false); await page.waitForTimeout(3000)
+      await chips()
+      const r2 = await rest()
+      const frames = await page.evaluate(() => window.__frames)
+      const moving = frames.filter((f) => !/hidden/.test(f.phase))
+      const lowestDrawn = Math.min(...moving.map((f) => f.top))
+      console.log(`   unfold frames: ${moving.slice(0, 12).map((f) => `${f.phase.replace('instruments--', '')}@${f.top.toFixed(0)}`).join(' ')} ... last ${moving.at(-1)?.top.toFixed(1)}`)
+      console.log(`   ${lowestDrawn < r.top - 0.5 ? 'FAIL' : 'ok'}: highest drawn ${lowestDrawn.toFixed(1)} (stack top ${r.top.toFixed(1)}); ${Math.abs(moving.at(-1).top - (r2.lowest + 8)) <= 0.5 ? 'ok' : 'FAIL'}: ends ${moving.at(-1).top.toFixed(1)}, lowest chip + 8 = ${(r2.lowest + 8).toFixed(1)} (row after [${r2.row}])`)
+      if (SHOTS) {
+        // The unfold's first painted frames, as the screen drew them (CDP screencast), the first one after the tap first.
+        await fold(true); await page.waitForTimeout(2000)
+        const cdp = await ctx.newCDPSession(page)
+        const shots = []
+        let from = Infinity
+        cdp.on('Page.screencastFrame', (f) => { if (f.metadata.timestamp * 1000 >= from) shots.push(f.data); cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {}) })
+        await cdp.send('Page.startScreencast', { format: 'png', everyNthFrame: 1 })
+        await page.waitForTimeout(500)
+        from = await page.evaluate(() => performance.timeOrigin + performance.now())
+        await fold(false); await page.waitForTimeout(2500)
+        await cdp.send('Page.stopScreencast')
+        const { writeFileSync } = await import('node:fs')
+        shots.slice(0, 4).forEach((d, i) => writeFileSync(`${SHOTS}/${TAG}-${size.name}-${mode}-unfold-frame${i + 1}.png`, Buffer.from(d, 'base64')))
+        console.log(`   ${shots.length} frames painted in the unfold; the first 4 saved`)
+        await cdp.detach()
+      }
+    }
+    await ctx.close()
+    continue
+  }
   await state('few', null)
   await state('many', `(async () => { const t = await import('/src/store/useToast.ts'); t.useToast.getState().show({ label: 'STARRED', meta: 'Block 105', mark: 'star', sticky: true }); const h = await import('/src/store/useHyperspace.ts'); h.useHyperspace.setState({ destination: 105 }) })()`)
   await state('chain-open', `(async () => { const u = await import('/src/store/useChainUi.ts'); u.useChainUi.setState({ explorerOpen: true }) })()`)

@@ -56,7 +56,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { toggleChipsFolded } from '../store/chipsFold'
-import { liftFoldArrow } from './InstrumentStack'
+import { fitRowNow, liftFoldArrow } from './InstrumentStack'
 import { useUnread } from './Notifications'
 import { useSignerStuck } from './SignerControls'
 import { useGameAway } from './GameChip'
@@ -131,7 +131,11 @@ const KEPT = ':scope > .instruments__group--return > *'
 function prepareMove(arrow: HTMLElement): void {
   const stack = arrow.parentElement
   if (!stack || typeof stack.querySelectorAll !== 'function') return
-  // The arrow's place under the lowest chip as it is now (the row just mounted again on the way back), before it is read.
+  // The arrow's place under the lowest chip as it is now, before it is read. On the way back the row has only just
+  // been drawn again: it is fitted first (tight, its held height), as it will be a moment later, or the arrow would
+  // start from where an unfitted row puts it and glide in from above the screen.
+  const row = stack.querySelector?.<HTMLElement>('.statusrow')
+  if (row) fitRowNow(row)
   liftFoldArrow(stack)
   stack.querySelectorAll<HTMLElement>(CHIPS).forEach((el, i) => el.style.setProperty('--chip-i', String(Math.min(i, FOLD_STAGGER_MAX))))
   const kept = [...stack.querySelectorAll<HTMLElement>(KEPT)].filter((el) => el.offsetHeight > 0)
@@ -145,8 +149,9 @@ function prepareMove(arrow: HTMLElement): void {
     target = last.offsetTop + last.offsetHeight - shift + gap
   }
   arrow.style.setProperty('--fold-dy', `${target - arrow.offsetTop}px`)
-  // The OPEN chip under the arrow (hud/ShardOfferChip.tsx) never folds either: it glides with the arrow.
-  stack.querySelector?.<HTMLElement>(':scope > .shardoffer-line')?.style.setProperty('--fold-dy', `${target - arrow.offsetTop}px`)
+  // The OPEN chip and a block's HYPERSPACE under the arrow (hud/ShardOfferChip.tsx, hud/LineScrubber.tsx) never fold
+  // either: they glide with the arrow.
+  stack.querySelectorAll?.<HTMLElement>(':scope > .shardoffer-line, :scope > .blockchip-line').forEach((el) => el.style.setProperty('--fold-dy', `${target - arrow.offsetTop}px`))
   // The held start is laid out before the next frame lets it go.
   void arrow.offsetWidth
 }

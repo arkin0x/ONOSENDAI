@@ -23,7 +23,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Page } from 'playwright'
-import { boxesIn, fitStatusRow, liftFoldArrow } from '../InstrumentStack'
+import { boxesIn, fitRowNow, fitStatusRow, liftFoldArrow, readFoldLift, topIn } from '../InstrumentStack'
 
 const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
 const CHAMFER = readFileSync(fileURLToPath(new URL('../ui/chamfer.css', import.meta.url)), 'utf8')
@@ -78,12 +78,23 @@ afterAll(async () => { await browser?.close() })
 
 type Measured = { arrow: { t: number; b: number; l: number; r: number }; lowest: number | null; stackTop: number; gap: number; panel: { t: number; b: number } | null; seen: boolean }
 
+/**
+ * The app's own row fit and arrow placing (InstrumentStack.tsx), put on the page as they are, as `window.fold`: what
+ * useStatusRowHeight runs on every change of the stack and ChipFold's prepareMove runs before a fold or an unfold.
+ */
+const LIB = `window.fold = (() => { const rowFits = new WeakMap(); ${[fitStatusRow, boxesIn, topIn, readFoldLift, liftFoldArrow, fitRowNow].map((f) => f.toString()).join('\n')}
+  return { fitRowNow, liftFoldArrow, readFoldLift } })()`
+type Fold = { fitRowNow: (row: HTMLElement) => void; liftFoldArrow: (stack: HTMLElement, glide?: boolean) => void }
+
 /** The stack set, the row fitted and the arrow placed as useStatusRowHeight does, then measured. */
 async function draw(tab: Page, html: string): Promise<Measured> {
   await tab.evaluate((h) => { document.querySelector('.app')!.innerHTML = h }, html)
-  await tab.evaluate(`(() => { const row = document.querySelector('.statusrow'); if (row) { const fit = (${fitStatusRow.toString()})(row);`
-    + ` row.classList.toggle('statusrow--tight', fit.tight); row.style.minHeight = fit.reserve > 0 ? fit.reserve + 'px' : '' }`
-    + ` const boxesIn = ${boxesIn.toString()}; (${liftFoldArrow.toString()})(document.querySelector('.instruments')) })()`)
+  await tab.evaluate(() => {
+    const fold = (window as unknown as { fold: Fold }).fold
+    const row = document.querySelector<HTMLElement>('.statusrow')
+    if (row) fold.fitRowNow(row)
+    fold.liftFoldArrow(document.querySelector<HTMLElement>('.instruments')!)
+  })
   return tab.evaluate(() => {
     const stackEl = document.querySelector('.instruments')!
     const arrowEl = document.querySelector('.chipfold')!
@@ -113,6 +124,7 @@ async function measureAll(w: number, h: number, touch: boolean, mode: 'MAIN' | '
   const scene = '<div class="compassdock"><div class="compass-3d compass-3d--tappable"><div class="compass-3d__plate chamfered"></div></div></div>' + (mode === 'MAIN' ? '<div class="terrainview"></div>' : '')
   await tab.setContent('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
     + `<style>${CHAMFER}\n${CSS}\nbody{background:linear-gradient(160deg,#0a2a3a,#03070c)} *{transition:none !important; animation:none !important}</style></head><body><div class="app"></div></body></html>`)
+  await tab.evaluate(LIB)
   const out = {} as Record<State, Measured>
   for (const s of STATES) {
     out[s] = await draw(tab, stack(s) + scene)
@@ -154,4 +166,150 @@ describe.skipIf(!HAVE_CHROMIUM)('the fold arrow right under the lowest chip, in 
     expect(m.few.arrow.t).toBeLessThan(m.rowFull.arrow.t)
     expect(m.few.arrow.t).toBeLessThanOrEqual(12 + 44 + 8 + 0.5)
   }, 120_000)
+
+  /**
+   * A page at 390x844 in MAIN (TERRAIN's big compass, where the row holds room for a second line), the app's fit and
+   * placing on it; `reduced` asks for reduced motion.
+   */
+  async function phone(reduced = false): Promise<{ tab: Page; close: () => Promise<void> }> {
+    const ctx = await browser!.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: reduced ? 'reduce' : 'no-preference' })
+    const tab = await ctx.newPage()
+    await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+    // Transitions off as above, but not the glide under test (the Web Animations API, which no stylesheet stops).
+    await tab.setContent('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
+      + `<style>${CHAMFER}\n${CSS}\n*{transition:none !important}</style></head><body><div class="app"></div></body></html>`)
+    await tab.evaluate(LIB)
+    return { tab, close: () => ctx.close() }
+  }
+  const SCENE = '<div class="compassdock"><div class="compass-3d compass-3d--tappable"><div class="compass-3d__plate chamfered"></div></div></div><div class="terrainview"></div>'
+  /** The row's other chips put in or taken out after the stack is up, and the stack placed again as its observer does. */
+  const setRow = (tab: Page, full: boolean, glide: boolean): Promise<void> => tab.evaluate(([full, glide, chips]) => {
+    const fold = (window as unknown as { fold: Fold }).fold
+    const row = document.querySelector<HTMLElement>('.statusrow')!
+    while (row.children.length > 1) row.lastElementChild!.remove()
+    if (full) row.insertAdjacentHTML('beforeend', chips as string)
+    fold.fitRowNow(row)
+    fold.liftFoldArrow(document.querySelector<HTMLElement>('.instruments')!, glide as boolean)
+  }, [full, glide, FULL_ROW] as const)
+  /** The arrow's layout top (offsetTop, which a glide does not move), where it is drawn, and its glide if any. */
+  const arrowNow = (tab: Page, at?: number): Promise<{ layout: number; drawn: number; anims: number; ms: number; ease: string; z: string; lowest: number }> => tab.evaluate((at) => {
+    const stack = document.querySelector<HTMLElement>('.instruments')!
+    const arrow = stack.querySelector<HTMLElement>(':scope > .chipfold')!
+    const anims = arrow.getAnimations().filter((a) => a.id === 'fold-follow')
+    if (at !== undefined) for (const a of anims) { a.pause(); a.currentTime = at }
+    const timing = anims[0]?.effect?.getComputedTiming()
+    const chips = [...document.querySelectorAll('.statusrow > :not(.statchip-wrap), .statusrow > .statchip-wrap > *')].filter((e) => (e as HTMLElement).offsetHeight > 0)
+    return {
+      layout: stack.getBoundingClientRect().top + arrow.offsetTop,
+      drawn: arrow.getBoundingClientRect().top,
+      anims: anims.length,
+      ms: Number(timing?.duration ?? 0),
+      ease: String(timing?.easing ?? ''),
+      z: arrow.style.zIndex,
+      lowest: Math.max(...chips.map((c) => c.getBoundingClientRect().bottom)),
+    }
+  }, at)
+
+  it('390x844 MAIN: a row wrapping or unwrapping after mount glides the arrow, the fold\'s own glide, never a jump', async () => {
+    const { tab, close } = await phone()
+    await draw(tab, stack('few') + SCENE)
+    const few = await arrowNow(tab)
+    // NEARBY, who is here and NOW PLAYING come: the row wraps onto its second line.
+    await setRow(tab, true, true)
+    const wrapped = await arrowNow(tab, 0)
+    expect(Math.abs(wrapped.layout - (wrapped.lowest + 8)), 'laid out under the second line').toBeLessThanOrEqual(0.5)
+    expect(wrapped.layout - few.layout, 'a line further down').toBeGreaterThan(30)
+    expect(wrapped.anims, 'one glide').toBe(1)
+    expect(wrapped.ms).toBe(320)
+    expect(wrapped.ease.replace(/\s/g, '')).toBe('cubic-bezier(0.65,0,0.35,1)')
+    expect(Math.abs(wrapped.drawn - few.layout), 'the glide starts where the arrow was').toBeLessThanOrEqual(0.5)
+    expect(wrapped.z, 'going down it slides under the chip that wrapped').toBe('-1')
+    const mid = await arrowNow(tab, 160)
+    expect(mid.drawn).toBeGreaterThan(few.layout + 1)
+    expect(mid.drawn).toBeLessThan(wrapped.layout - 1)
+    const end = await arrowNow(tab, 319.9)
+    expect(Math.abs(end.drawn - wrapped.layout)).toBeLessThanOrEqual(0.5)
+    // They go again: the row unwraps and the arrow glides back up, from where it is drawn.
+    await tab.evaluate(() => { for (const a of document.querySelector('.chipfold')!.getAnimations()) a.finish() })
+    await setRow(tab, false, true)
+    const back = await arrowNow(tab, 0)
+    expect(Math.abs(back.layout - few.layout)).toBeLessThanOrEqual(0.5)
+    expect(back.anims).toBe(1)
+    expect(Math.abs(back.drawn - wrapped.layout), 'the glide up starts where the arrow was').toBeLessThanOrEqual(0.5)
+    expect(back.z).toBe('')
+    // Placed again with nothing changed: no new glide.
+    await tab.evaluate(() => { for (const a of document.querySelector('.chipfold')!.getAnimations()) a.finish() })
+    await setRow(tab, false, true)
+    expect((await arrowNow(tab)).anims).toBe(0)
+    await close()
+  }, 120_000)
+
+  it('390x844 MAIN: no glide while the chips fold or unfold, nor with reduced motion; it lands in place at once', async () => {
+    for (const reduced of [false, true]) {
+      const { tab, close } = await phone(reduced)
+      await draw(tab, stack('few') + SCENE)
+      if (!reduced) await tab.evaluate(() => { document.querySelector('.instruments')!.className = 'instruments instruments--entering' })
+      await setRow(tab, true, true)
+      const m = await arrowNow(tab)
+      expect(m.anims, reduced ? 'reduced motion' : 'entering').toBe(0)
+      expect(Math.abs(m.layout - (m.lowest + 8))).toBeLessThanOrEqual(0.5)
+      await close()
+    }
+  }, 120_000)
+
+  it('390x844 MAIN and VIEW: on an unfold the arrow is placed for the fitted row, so its glide down starts in the corner', async () => {
+    for (const main of [true, false]) {
+      const { tab, close } = await phone()
+      const scene = main ? SCENE : SCENE.replace('<div class="terrainview"></div>', '')
+      // At rest with the row full, as the app draws it.
+      await draw(tab, stack('rowFull') + scene)
+      const rest = await arrowNow(tab)
+      // Folded, then the row drawn again as React mounts it on the way back: no tight class, no held height yet.
+      const html = stack('rowFull').replace('instruments--shown', 'instruments--arriving')
+      await tab.evaluate((h) => { document.querySelector('.app')!.innerHTML = h }, html + scene)
+      const m = await tab.evaluate(() => {
+        const fold = (window as unknown as { fold: Fold }).fold
+        const stackEl = document.querySelector<HTMLElement>('.instruments')!
+        const arrow = stackEl.querySelector<HTMLElement>(':scope > .chipfold')!
+        const unfitted = arrow.offsetTop
+        // What prepareMove does first (hud/ChipFold.tsx): the row fitted, the arrow placed, then its glide's start.
+        fold.fitRowNow(stackEl.querySelector<HTMLElement>('.statusrow')!)
+        fold.liftFoldArrow(stackEl)
+        const dy = 0 - arrow.offsetTop
+        arrow.style.setProperty('--fold-dy', `${dy}px`)
+        return { unfitted, top: stackEl.getBoundingClientRect().top, layout: stackEl.getBoundingClientRect().top + arrow.offsetTop, drawn: arrow.getBoundingClientRect().top }
+      })
+      expect(Math.abs(m.layout - rest.layout), `${main ? 'MAIN' : 'VIEW'}: the unfold aims at the arrow's place at rest`).toBeLessThanOrEqual(0.5)
+      expect(Math.abs(m.drawn - m.top), 'its first frame in the corner, never above the screen').toBeLessThanOrEqual(0.5)
+      await close()
+    }
+  }, 120_000)
+
+  it('390x844 MAIN: a box laid over the row out of the flow (absolute) is not a line', async () => {
+    const { tab, close } = await phone()
+    await draw(tab, stack('few') + SCENE)
+    const few = await arrowNow(tab)
+    await tab.evaluate(() => {
+      const fold = (window as unknown as { fold: Fold }).fold
+      document.querySelector('.statusrow')!.insertAdjacentHTML('beforeend', '<span style="position:absolute;left:0;top:70px;width:80px;height:30px"></span>')
+      fold.liftFoldArrow(document.querySelector<HTMLElement>('.instruments')!, true)
+    })
+    const m = await arrowNow(tab)
+    expect(Math.abs(m.layout - few.layout)).toBeLessThanOrEqual(0.5)
+    expect(m.anims).toBe(0)
+    await close()
+  }, 120_000)
+})
+
+describe('the unfold places the arrow for the fitted row (hud/ChipFold.tsx prepareMove)', () => {
+  it('fits the row before it places the arrow, and both before it reads where the arrow is', () => {
+    const src = readFileSync(fileURLToPath(new URL('../ChipFold.tsx', import.meta.url)), 'utf8')
+    const body = src.slice(src.indexOf('function prepareMove'))
+    const fit = body.indexOf('fitRowNow(row)')
+    const lift = body.indexOf('liftFoldArrow(stack)')
+    const read = body.indexOf('arrow.offsetTop')
+    expect(fit).toBeGreaterThan(0)
+    expect(lift).toBeGreaterThan(fit)
+    expect(read).toBeGreaterThan(lift)
+  })
 })

@@ -83,6 +83,127 @@ export function fitStatusRow(row: HTMLElement): { tight: boolean; reserve: numbe
 }
 
 /**
+ * The boxes laid out inside `el`, in order: a wrapper with no box of its own (display: contents, as the stack's groups
+ * and the row's `.statchip-wrap` round who is here and NOW PLAYING) is looked through to what is in it, and what is
+ * placed out of the flow (absolute or fixed: a panel, a word laid over the row) is left out, as it takes no line.
+ */
+export function boxesIn(el: Element): HTMLElement[] {
+  const out: HTMLElement[] = []
+  const walk = (at: Element): void => {
+    for (const c of at.children) {
+      const cs = getComputedStyle(c)
+      if (cs.display === 'contents') walk(c)
+      else if (cs.position !== 'absolute' && cs.position !== 'fixed' && (c as HTMLElement).offsetHeight > 0) out.push(c as HTMLElement)
+    }
+  }
+  walk(el)
+  return out
+}
+
+/** How far `el`'s layout box (offsetTop, which no transform or translate moves) starts under the top of `stack`. */
+export function topIn(el: HTMLElement, stack: HTMLElement): number {
+  let top = 0
+  let at: HTMLElement | null = el
+  while (at && at !== stack) {
+    top += at.offsetTop
+    at = at.offsetParent as HTMLElement | null
+  }
+  return top
+}
+
+/**
+ * Where the fold arrow belongs (see liftFoldArrow): `lift`, the room the status row holds and leaves empty while the
+ * row is the last thing drawn above the arrow, and `foot`, the foot of the row's lowest chip in the stack then (null
+ * when something else is under the row). Layout boxes only, so a glide under way changes nothing.
+ */
+export function readFoldLift(stack: HTMLElement): { lift: number; foot: number | null } {
+  const arrow = stack.querySelector<HTMLElement>(':scope > .chipfold')
+  if (!arrow) return { lift: 0, foot: null }
+  // What is drawn above the arrow, in the stack's order (the groups take no box of their own).
+  const drawn = boxesIn(stack)
+  const at = drawn.indexOf(arrow)
+  const last = (at < 0 ? drawn : drawn.slice(0, at)).pop()
+  const row = last?.matches('.statusrow') ? last : last?.querySelector<HTMLElement>(':scope > .statusrow')
+  if (!last || !row) return { lift: 0, foot: null }
+  const lines = boxesIn(row).map((c) => topIn(c, stack) + c.offsetHeight)
+  if (lines.length === 0) return { lift: 0, foot: null }
+  const foot = Math.max(...lines)
+  return { lift: Math.max(0, topIn(last, stack) + last.offsetHeight - foot), foot }
+}
+
+/**
+ * The fold arrow (hud/ChipFold.tsx) right under the lowest chip, the stack's gap between (owner item 69, 2026-12-11:
+ * "can we make the collapse chip (that hides every other chip) move as high up as it can while being on a row below
+ * the lowest chip?"). The arrow is the stack's last item in its flex column, so it already follows every chip that
+ * comes or goes. The one space it should not keep is the status row's held height (fitStatusRow `reserve`, beside
+ * TERRAIN's big compass on a phone): the row keeps that room so a chip wrapping onto its second line moves nothing
+ * under it, but while nothing is under the row the room is empty, and the arrow stood under it. So when the row is
+ * the last thing drawn above the arrow, the arrow is lifted by the room the row's lines leave empty (`--fold-lift`,
+ * its negative top margin, styles.css .chipfold); the lines' own boxes count, so a chip wrapping onto a second line
+ * takes the arrow down with it. Anything drawn under the row (a notice, a toast, the line, XOR BITS at whatever
+ * height it has) already stands under the held room, and the arrow follows it with no lift. While a chip's panel is
+ * open (the CHAIN explorer, who is here, the line, XOR BITS) the arrow is out of sight with every other chip and keeps
+ * its box (styles.css "One chip open"), so it never shows over or under a panel and nothing moves when the panel
+ * closes.
+ *
+ * NO JUMP (owner rule: no layout jumps). With `glide`, while the chips are at rest, a row that wraps or unwraps moves
+ * the arrow, and the OPEN and HYPERSPACE lines under it, by a glide from where they were, the fold's own glide
+ * (320ms, --fold-glide), not at once. Going down the arrow slides under the chip that just wrapped, never over it. Not
+ * while the chips fold or unfold (that move carries them), and not with reduced motion asked for. Self-contained but
+ * for the helpers above, so a test runs it in a page as it is.
+ */
+export function liftFoldArrow(stack: HTMLElement, glide = false): void {
+  const { lift, foot } = readFoldLift(stack)
+  const kept = stack.dataset.foldFoot
+  const was = kept === undefined || kept === '' ? null : Number(kept)
+  if (lift > 0) stack.style.setProperty('--fold-lift', `${lift}px`)
+  else stack.style.removeProperty('--fold-lift')
+  if (foot === null) delete stack.dataset.foldFoot
+  else stack.dataset.foldFoot = String(foot)
+  const arrow = stack.querySelector<HTMLElement>(':scope > .chipfold')
+  if (!glide || !arrow || was === null || foot === null || Math.abs(foot - was) < 0.5) return
+  if (!stack.classList.contains('instruments--shown') || typeof arrow.animate !== 'function') return
+  if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const ease = getComputedStyle(stack).getPropertyValue('--fold-glide').trim() || 'cubic-bezier(0.65, 0, 0.35, 1)'
+  const down = foot > was
+  for (const el of stack.querySelectorAll<HTMLElement>(':scope > .chipfold, :scope > .shardoffer-line, :scope > .blockchip-line')) {
+    // From where it is drawn now: a glide still under way carries on from its place.
+    let from = was - foot
+    const under = el.getAnimations().filter((a) => a.id === 'fold-follow')
+    if (under.length > 0) {
+      const t = getComputedStyle(el).transform
+      if (t && t !== 'none') from += new DOMMatrixReadOnly(t).m42
+      for (const a of under) a.cancel()
+    }
+    el.style.zIndex = el === arrow && down ? '-1' : ''
+    const move = el.animate([{ transform: `translateY(${from}px)` }, { transform: 'translateY(0px)' }], { duration: 320, easing: ease, id: 'fold-follow' })
+    move.onfinish = () => { el.style.zIndex = '' }
+  }
+}
+
+/** What fitStatusRow found for each row, kept until its width or its lead chip changes. */
+const rowFits = new WeakMap<HTMLElement, { key: string; tight: boolean; reserve: number }>()
+
+/**
+ * The status row fitted to its fullest case now: tight or not, and its held height (fitStatusRow), worked out again
+ * only on a change of width or lead, so the unseen copy's own coming and going ends here. On every change of the stack
+ * (useStatusRowHeight), and before the fold arrow is placed for an unfold (hud/ChipFold.tsx prepareMove), when the row
+ * has only just been drawn again and has neither yet.
+ */
+export function fitRowNow(row: HTMLElement): void {
+  const lead = row.firstElementChild
+  const key = `${getComputedStyle(row).maxWidth}|${lead?.className.replace(/\bis-\S+/g, '') ?? ''}|${lead ? lead.childElementCount : 0}`
+  let fit = rowFits.get(row)
+  if (!fit || fit.key !== key) {
+    fit = { key, ...fitStatusRow(row) }
+    rowFits.set(row, fit)
+  }
+  // Kept on every pass: a redraw of the row may have put its class back.
+  row.classList.toggle('statusrow--tight', fit.tight)
+  row.style.minHeight = fit.reserve > 0 ? `${fit.reserve}px` : ''
+}
+
+/**
  * The status row's real height on the stack, as `--statusrow-h` (the row wraps beside TERRAIN's big compass on a
  * narrow phone): the panels it opens lie under all of it, and their height cap counts it (styles.css .hudpanel).
  * The row is first fitted to its fullest case (fitStatusRow), worked out again only when its width or its lead chip
@@ -94,27 +215,27 @@ export function useStatusRowHeight(): (el: HTMLElement | null) => void {
     stop.current?.()
     stop.current = null
     if (!el || typeof ResizeObserver === 'undefined') return
-    const fits = new WeakMap<HTMLElement, { key: string; tight: boolean; reserve: number }>()
+    let frame = 0
     const measure = (): void => {
       const row = el.querySelector<HTMLElement>('.statusrow')
-      if (row) {
-        const lead = row.firstElementChild
-        const key = `${getComputedStyle(row).maxWidth}|${lead?.className.replace(/\bis-\S+/g, '') ?? ''}|${lead ? lead.childElementCount : 0}`
-        let fit = fits.get(row)
-        // Worked out again only on a change of width or lead, so the unseen copy's own coming and going ends here.
-        if (!fit || fit.key !== key) {
-          fit = { key, ...fitStatusRow(row) }
-          fits.set(row, fit)
-        }
-        // Kept on every pass: a redraw of the row may have put its class back.
-        row.classList.toggle('statusrow--tight', fit.tight)
-        row.style.minHeight = fit.reserve > 0 ? `${fit.reserve}px` : ''
-      }
+      if (row) fitRowNow(row)
       if (row && row.offsetHeight > 0) el.style.setProperty('--statusrow-h', `${row.offsetHeight}px`)
       else el.style.removeProperty('--statusrow-h')
+      // A chip in the row growing (a count's third figure) can wrap the next onto a second line inside the held room,
+      // which neither resizes the stack nor adds a node: each chip in the row is watched too, for the arrow's place.
+      const chips = new Set<Element>(row ? boxesIn(row) : [])
+      for (const c of watched) if (!chips.has(c)) { ro.unobserve(c); watched.delete(c) }
+      for (const c of chips) if (!watched.has(c)) { ro.observe(c); watched.add(c) }
+      // The arrow's place, written on the next frame and only when it changed: written here, in the observer's own
+      // callback, the stack it resizes would be observed again in the same pass (the "ResizeObserver loop" error).
+      const { lift, foot } = readFoldLift(el)
+      const kept = el.dataset.foldFoot
+      const changed = lift !== (parseFloat(el.style.getPropertyValue('--fold-lift')) || 0) || String(foot ?? '') !== (kept ?? '')
+      if (changed && !frame) frame = requestAnimationFrame(() => { frame = 0; liftFoldArrow(el, true) })
       // A lower panel open while the stack changes (a chip came, the row wrapped) moves down: its cap follows it.
       remeasurePanels()
     }
+    const watched = new Set<Element>()
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     // A chip, the row or its lead coming or going (the row redrawn on entering BUILD, say) need not resize the stack.
@@ -122,6 +243,6 @@ export function useStatusRowHeight(): (el: HTMLElement | null) => void {
     mo?.observe(el, { childList: true, subtree: true })
     window.addEventListener('resize', measure)
     measure()
-    stop.current = () => { ro.disconnect(); mo?.disconnect(); window.removeEventListener('resize', measure) }
+    stop.current = () => { ro.disconnect(); mo?.disconnect(); window.removeEventListener('resize', measure); if (frame) cancelAnimationFrame(frame) }
   }, [])
 }

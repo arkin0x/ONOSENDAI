@@ -138,34 +138,52 @@ function capWalk(walk: AuthorWalk): AuthorWalk {
  */
 export const SHORT_REREAD_PAGES = 2
 
+/**
+ * Pages of HINT_PAGE read back from a key's newest layer (and HINT_AFTER_S
+ * after it), when that lies past what the read from its earliest point
+ * covers. A writer names its key again while it builds once its naming has
+ * fallen RENAME_AFTER_MOVES (1,000) of the author's moves behind
+ * (lib/terrain/builderKey.ts), so there is a naming at most about 1,000 moves
+ * before every layer it publishes, or on the move just after: 2,000 moves
+ * back from the newest finds it with room to spare. A key named once long ago
+ * whose layers were all built lately (the owner's phone: named 2026-11-25,
+ * 399 layers all of 2026-12-10, 37,000 moves between, bug #67) is found from
+ * here once its device has named it again and built once more.
+ */
+export const NEWEST_PAGES = 8
+/** Pages read back from newest layers in one check at most, across all the author's keys (three keys' worth): apart from NEAR_PAGES_MAX, so the far reads never starve them. */
+export const NEWEST_PAGES_MAX = 24
+
 /** Pages of a key's own layers read to find its oldest (each layer is one chunk; most keys have far fewer). */
 export const LAYER_PAGES = 3
 export const LAYER_PAGE = 100
 
 /**
- * When a builder key's oldest layer on the relay was published (unix s),
- * null when it has none there, 'trouble' when the relay could not say. A
- * layer is signed by the key itself, so this is one question by `authors`.
- * Layers are a few KB each as built (the owner's 144 came to under 1 MB), so
- * a page is small; at the most (LAYER_MAX_BYTES each, lib/terrain/blockLayer)
- * a page could be 24 MB, which is why it is read only for keys not yet named
- * and, on TV, not again for ten minutes when it finds nothing
- * (store/useTvTerrain.ts DEEP_UNKNOWN_MS).
+ * When a builder key's oldest and newest layers on the relay were published
+ * (unix s), null when it has none there, 'trouble' when the relay could not
+ * say. A layer is signed by the key itself, so this is one question by
+ * `authors`. Layers are a few KB each as built (the owner's 144 came to under
+ * 1 MB), so a page is small; at the most (LAYER_MAX_BYTES each,
+ * lib/terrain/blockLayer) a page could be 24 MB, which is why it is read only
+ * for keys not yet named and, on TV, not again for ten minutes when it finds
+ * nothing (store/useTvTerrain.ts DEEP_UNKNOWN_MS).
  */
-async function oldestLayerOf(ask: AskRelay, k: string): Promise<number | null | 'trouble'> {
-  let oldest: number | null = null
+async function layerSpanOf(ask: AskRelay, k: string): Promise<{ oldest: number; newest: number } | null | 'trouble'> {
+  let span: { oldest: number; newest: number } | null = null
   let until: number | undefined
   for (let page = 0; page < LAYER_PAGES; page++) {
     const got = await ask({ kinds: [LAYER], authors: [k], limit: LAYER_PAGE, ...(until !== undefined ? { until } : {}) })
-    if (got.trouble) return oldest ?? 'trouble'
+    if (got.trouble) return span ?? 'trouble'
     const mine = got.events.filter((e) => e.pubkey === k && e.kind === LAYER)
     if (mine.length === 0) break
-    const m = Math.min(...mine.map((e) => e.created_at))
-    oldest = oldest === null ? m : Math.min(oldest, m)
+    const times = mine.map((e) => e.created_at)
+    const m = Math.min(...times)
+    const M = Math.max(...times)
+    span = span === null ? { oldest: m, newest: M } : { oldest: Math.min(span.oldest, m), newest: Math.max(span.newest, M) }
     if (got.events.length < LAYER_PAGE) break
     until = m - 1
   }
-  return oldest
+  return span
 }
 
 /**
@@ -295,7 +313,27 @@ export interface KeyStatusMore {
    */
   ownChain?: () => Promise<OwnChain | null>
   noteFirstSpawn?: (spawnId: string) => void
+  /**
+   * Namings this viewer found before, by key (NamingMemory, kept on the device
+   * per npub): the action's id and when it was made. Each is asked for by id
+   * in one request, beside the retirements; one that is still the author's,
+   * still names the key, and comes after every `all` makes the key valid
+   * without a page of the author's moves read. One missing or not right is
+   * told back in `forget`, and that key is looked for as ever. The owner's
+   * phone key took 63 s and 99 MB of his moves on every visit (bug #67).
+   * Judged on the retirements the R index gives, as TV judges a naming found
+   * near first use: one retired by name without its R tag (against §4.3) is
+   * missed.
+   */
+  remembered?: ReadonlyMap<string, RememberedNaming>
+  /** Filled, by key, with the newest naming a key was found valid on in this check: for NamingMemory. */
+  found?: Map<string, RememberedNaming>
+  /** Filled with the keys whose remembered naming was missing or not right: let go of. */
+  forget?: Set<string>
 }
+
+/** A naming a viewer found: the movement action's id, and its created_at (unix s). */
+export interface RememberedNaming { id: string; at: number }
 
 /** What the pages from the newest read of one author, kept between checks. */
 export interface AuthorWalk {
@@ -394,6 +432,38 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     const r = await ask({ kinds: [ACTION], authors: [author], '#R': values })
     if (r.trouble) return out
     retirements.push(...own(r.events))
+  }
+  // Retired with the R tag: void at once, on every check, whatever is kept.
+  const rVoid = (k: string): boolean => retirements.some((e) => e.tags.some((t) => t[0] === 'builder-retire' && t[1] === k))
+  /** Keep the newest naming a key was found valid on (KeyStatusMore `found`). */
+  const noteFound = (k: string, namings: NostrEvent[]): void => {
+    if (!more.found || namings.length === 0) return
+    const e = namings.reduce((a, b) => (b.created_at > a.created_at ? b : a))
+    more.found.set(k, { id: e.id, at: e.created_at })
+  }
+  // The namings this viewer found before (KeyStatusMore `remembered`): asked for by id, all in one request.
+  const rem = more.remembered ? hex.filter((k) => more.remembered!.has(k) && !rVoid(k)) : []
+  if (rem.length) {
+    const ids = [...new Set(rem.map((k) => more.remembered!.get(k)!.id))]
+    const got = await ask({ ids, kinds: [ACTION], authors: [author], limit: ids.length })
+    // No answer: unknown, asked again later, never a walk of the author's moves in its place.
+    if (got.trouble) return out
+    for (const k of rem) {
+      const want = more.remembered!.get(k)!
+      const e = got.events.find((x) => x.id === want.id)
+      if (!e || e.pubkey !== author || e.kind !== ACTION || !e.tags.some((t) => t[0] === 'builder' && t[1] === k) || !verify(e)) { more.forget?.add(k); continue }
+      // Valid on it and the retirements the R index gives. When an `all` came after it, a later naming may stand: let go,
+      // and looked for as ever (once: KeyChecks keeps such a key to DEEP_UNKNOWN_MS if that finds nothing).
+      if (!builderKeyValid(k, [...retirements, slim(e)])) { more.forget?.add(k); continue }
+      out.set(k, 'valid')
+      named?.set(`${author}|${k}`, Math.max(named.get(`${author}|${k}`) ?? 0, e.created_at))
+      noteFound(k, [e])
+    }
+    // Every key decided (valid on its naming, or retired with the R tag): nothing of the author's moves is read.
+    if (keys.every((k) => out.has(k) || rVoid(k))) {
+      for (const k of keys) if (rVoid(k)) out.set(k, 'void')
+      return out
+    }
   }
   // The pages from the newest kept from an earlier check of this author (`walks`). One with no newest second is never
   // taken: it could not be brought up to date, and one that reached the start (an author with no actions yet) would
@@ -505,8 +575,6 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     if (!await catchUp(true)) return out
     if (!current) fromLocal = false
   }
-  // Retired with the R tag: void at once, on every check, whatever is kept.
-  const rVoid = (k: string): boolean => retirements.some((e) => e.tags.some((t) => t[0] === 'builder-retire' && t[1] === k))
   for (const k of keys) if (rVoid(k)) out.set(k, 'void')
   // Due (more.refresh): the walk is brought up to now first, and the namings kept are judged with what it then holds.
   // The walk is kept for the whole visit, so only what is new is read: a retirement without its R tag dated before
@@ -531,7 +599,7 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   /** Keys with a naming kept that does not make them valid on what is in hand (an `all` after it, or a retirement by name in the pages): decided below. */
   const namedBeforeAll = new Map<string, number>()
   let left = keys.filter((k) => {
-    if (rVoid(k)) return false
+    if (rVoid(k) || out.has(k)) return false
     const at = trustNamed ? named?.get(`${author}|${k}`) : undefined
     if (at !== undefined && builderKeyValid(k, [...judgedWith, { created_at: at, tags: [['builder', k]] }])) { out.set(k, 'valid'); return false }
     if (at !== undefined) namedBeforeAll.set(k, at)
@@ -550,20 +618,30 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   const lookNear = async (from: NostrEvent[], decide: (k: string, near: NostrEvent[]) => boolean | 'stop', done: Set<string>): Promise<boolean> => {
     const near: NostrEvent[] = [...from]
     const nearIds = new Set(near.map((e) => e.id))
-    const points = new Map<string, number[]>()
+    const points = new Map<string, Array<{ at: number; pages: number; newest: boolean }>>()
     const stopped = new Set<string>()
     const reading = (k: string): boolean => left.includes(k) && !stopped.has(k)
     // TV looks near first use for every key, as it did before the game did (#1054); the game for NEAR_KEYS_MAX.
     const looked = more.nearFirstUse === 'after' ? left.slice(0, NEAR_KEYS_MAX) : [...left]
     const lookedSet = new Set(looked)
-    /** Where a key was in use: its oldest layer on the relay and its hint (KeyHints: worked out now, for this key alone; one that cannot be is no hint), the earlier first. */
-    const pointsOf = async (k: string): Promise<number[] | 'trouble'> => {
+    /**
+     * Where a key was in use, with the pages read back from each: its oldest layer on the relay and its hint (KeyHints:
+     * worked out now, for this key alone; one that cannot be is no hint), the earlier first (in the game, NEAR_FAR_PAGES
+     * from the earliest); and first of all its newest layer, NEWEST_PAGES back, when that lies past what those reads cover.
+     */
+    const pointsOf = async (k: string, withHint = true): Promise<Array<{ at: number; pages: number; newest: boolean }> | 'trouble'> => {
       // A key that is not 64-hex signs no layer, and the relay may refuse it as an author.
-      const oldest = hex.includes(k) ? await oldestLayerOf(ask, k) : null
-      if (oldest === 'trouble') return 'trouble'
-      const hint = typeof more.hints === 'function' ? (await more.hints([k]).catch(() => new Map<string, number>())).get(k) : more.hints?.get(k)
+      const span = hex.includes(k) ? await layerSpanOf(ask, k) : null
+      if (span === 'trouble') return 'trouble'
+      // No hint worked out for a key only its newest layer can still be read for (the far budget spent): it may open a big layer.
+      const hint = !withHint ? undefined : typeof more.hints === 'function' ? (await more.hints([k]).catch(() => new Map<string, number>())).get(k) : more.hints?.get(k)
       // The earlier first: it is the nearer the naming.
-      return [...new Set([oldest, hint].filter((t): t is number => typeof t === 'number'))].sort((a, b) => a - b)
+      const early = [...new Set([span?.oldest, hint].filter((t): t is number => typeof t === 'number'))].sort((a, b) => a - b)
+      const out = early.map((at, i) => ({ at, pages: more.nearFirstUse === 'after' && i === 0 ? NEAR_FAR_PAGES : HINT_PAGES, newest: false }))
+      // The newest layer first: a writer names its key again as it builds, so the naming is nearest there, and a few pages
+      // find it before the twenty from the oldest are read (NEWEST_PAGES, a budget of its own).
+      if (span && early.every((at) => span.newest > at + HINT_AFTER_S)) out.unshift({ at: span.newest, pages: NEWEST_PAGES, newest: true })
+      return out
     }
     // TV: every key's points first, as before.
     if (more.nearFirstUse !== 'after') {
@@ -575,26 +653,30 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     }
     // In the game the earliest point is read further back (NEAR_FAR_PAGES), and every page counts against one budget.
     let spent = 0
+    let spentNewest = 0
     const budget = (): boolean => more.nearFirstUse !== 'after' || spent < NEAR_PAGES_MAX
+    const newestBudget = (): boolean => more.nearFirstUse !== 'after' || spentNewest < NEWEST_PAGES_MAX
     for (const k of looked) {
       // Decided already by what was read for another key.
       if (!reading(k)) { done.add(k); continue }
       // In the game a key's oldest layer and hint are asked only once the budget has room to read for it: a key it
-      // never reaches costs nothing (its hint may open a layer of up to LAYER_MAX_BYTES).
-      if (!budget()) break
+      // never reaches costs nothing (its hint may open a layer of up to LAYER_MAX_BYTES). The newest layers' reads have a
+      // budget of their own, so the far reads of the keys before never starve them: past the far budget a key costs one
+      // question for its layers (never its hint), and its newest layer is read if it has one past its oldest.
+      if (!budget() && !newestBudget()) break
       if (!points.has(k)) {
-        const p = await pointsOf(k)
+        const p = await pointsOf(k, budget())
         if (p === 'trouble') return false
         points.set(k, p)
       }
       let cut = false
-      for (const [i, point] of points.get(k)!.entries()) {
+      for (const { at: point, pages, newest } of points.get(k)!) {
         if (!reading(k)) break
         let until = point + HINT_AFTER_S
-        const pages = more.nearFirstUse === 'after' && i === 0 ? NEAR_FAR_PAGES : HINT_PAGES
         for (let page = 0; page < pages && reading(k); page++) {
-          if (!budget()) { cut = true; break }
-          spent++
+          if (newest ? !newestBudget() : !budget()) { cut = true; break }
+          if (newest) spentNewest++
+          else spent++
           const got = await ask({ kinds: [ACTION], authors: [author], limit: HINT_PAGE, until })
           if (got.trouble) return false
           const fresh = got.events.filter((e) => !nearIds.has(e.id))
@@ -613,7 +695,8 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
         }
         if (cut) break
       }
-      if (cut) break
+      // Cut by a budget: not read to its end (asked again soon, `skipped`); the next key may still have its newest layer read.
+      if (cut) continue
       done.add(k)
     }
     return true
@@ -621,9 +704,11 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   /** A key named in `events` after every `all` there: valid, and its newest naming kept. */
   const validOn = (k: string, events: NostrEvent[]): boolean => {
     if (!builderKeyValid(k, events)) return false
-    const at = Math.max(...events.filter((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k)).map((e) => e.created_at))
+    const namings = events.filter((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k))
+    const at = Math.max(...namings.map((e) => e.created_at))
     named?.set(`${author}|${k}`, Math.max(named.get(`${author}|${k}`) ?? 0, at))
     out.set(k, 'valid')
+    noteFound(k, namings)
     return true
   }
   // TV: a naming found near first use makes the key valid when it is later
@@ -648,7 +733,9 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
       const namings = walk.tagged.filter((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k))
       if (namings.length === 0) return true
       named?.set(`${author}|${k}`, Math.max(...namings.map((e) => e.created_at)))
-      out.set(k, builderKeyValid(k, inHand) ? 'valid' : 'void')
+      const valid = builderKeyValid(k, inHand)
+      out.set(k, valid ? 'valid' : 'void')
+      if (valid) noteFound(k, namings)
       return false
     })
   }
@@ -808,6 +895,17 @@ export const IN_GAME_KEY_CHECKS = { nearFirstUse: 'after', catchUpMs: 10 * 60_00
  * 10,000 of a long-chain author's moves again (about 100 MB of the owner's)
  * only to find such a retirement.
  */
+/**
+ * Where a viewer keeps the namings it found between visits (lib/terrain/namingMemory.ts: IndexedDB, per npub). `get`
+ * answers the ones it holds for some of an author's keys (and nothing, never throwing, when it cannot); `put` keeps one
+ * found or confirmed; `forget` lets one go (missing, not right, or the key void).
+ */
+export interface NamingMemory {
+  get(author: string, keys: string[]): Promise<Map<string, RememberedNaming>>
+  put(author: string, key: string, naming: RememberedNaming): void
+  forget(author: string, key: string): void
+}
+
 export class KeyChecks {
   private named = new Map<string, number>()
   private deepUnknown = new Map<string, number>()
@@ -816,13 +914,15 @@ export class KeyChecks {
   private caughtUpAt = new Map<string, number>()
   /** Spawns found to begin their author's history in this visit (KeyStatusMore `noteFirstSpawn`), for when the store's note is not read back yet. */
   private spawnsSeen = new Set<string>()
+  /** Keys whose remembered naming last failed to settle them, and when (ms): kept to DEEP_UNKNOWN_MS like any other then. */
+  private rememberedFailed = new Map<string, number>()
 
   /**
    * `nowS`: the clock the actions' dates are held to (KeyStatusMore `nowS`), when not this device's. `ownChain`: the
    * author's own chain when it is the signed-in player's and kept whole on this device (KeyStatusMore `ownChain`), and
    * `noteFirstSpawn` where a spawn found to begin its author's history is kept (remembered for the visit here too).
    */
-  constructor(private o: { verify: (e: NostrEvent) => boolean; nearFirstUse: 'before' | 'after'; catchUpMs?: number; now?: () => number; nowS?: () => number; ownChain?: (author: string) => Promise<OwnChain | null>; noteFirstSpawn?: (author: string, spawnId: string) => void }) {}
+  constructor(private o: { verify: (e: NostrEvent) => boolean; nearFirstUse: 'before' | 'after'; catchUpMs?: number; now?: () => number; nowS?: () => number; ownChain?: (author: string) => Promise<OwnChain | null>; noteFirstSpawn?: (author: string, spawnId: string) => void; memory?: NamingMemory }) {}
 
   private now(): number {
     return this.o.now ? this.o.now() : Date.now()
@@ -834,12 +934,21 @@ export class KeyChecks {
     const caught = this.caughtUpAt.get(author)
     const refresh = this.o.catchUpMs !== undefined && (caught === undefined || now - caught > this.o.catchUpMs)
     const out = new Map<string, KeyStatus>()
+    // The namings found on an earlier visit (NamingMemory): each checked again by id, beside the retirements (KeyStatusMore `remembered`).
+    const memory = this.o.memory
+    const remembered = memory ? await memory.get(author, keys).catch(() => new Map<string, RememberedNaming>()) : new Map<string, RememberedNaming>()
     const ask1 = keys.filter((k) => {
       const at = this.deepUnknown.get(`${author}|${k}`)
-      if (at !== undefined && now - at < DEEP_UNKNOWN_MS) { out.set(k, 'unknown'); return false }
+      // A key with a naming remembered is asked for (one request settles it), unless that failed lately: then the deep
+      // walk it fell back to is not run again before DEEP_UNKNOWN_MS either.
+      const failed = this.rememberedFailed.get(`${author}|${k}`)
+      const tryRemembered = remembered.has(k) && !(failed !== undefined && now - failed < DEEP_UNKNOWN_MS)
+      if (at !== undefined && now - at < DEEP_UNKNOWN_MS && !tryRemembered) { out.set(k, 'unknown'); return false }
       return true
     })
     if (ask1.length === 0) return out
+    const found = new Map<string, RememberedNaming>()
+    const forget = new Set<string>()
     const exhausted = new Set<string>()
     const upToDate = new Set<string>()
     const ownChain = this.o.ownChain
@@ -848,12 +957,23 @@ export class KeyChecks {
       ownChain: async (): Promise<OwnChain | null> => { const c = await ownChain(author); return c && !c.spawnKnownFirst && seen.has(c.spawnId) ? { ...c, spawnKnownFirst: true } : c },
       noteFirstSpawn: (id: string): void => { seen.add(id); this.o.noteFirstSpawn?.(author, id) },
     }
-    for (const [k, st] of await keyStatusOn(ask, author, ask1, this.o.verify, this.named, { hints, exhausted, skipped, nearFirstUse: this.o.nearFirstUse, walks: this.walks, refresh, upToDate, ...(this.o.nowS ? { nowS: this.o.nowS() } : {}), ...(own || {}) })) out.set(k, st)
+    const mem = memory ? { remembered, found, forget } : {}
+    for (const [k, st] of await keyStatusOn(ask, author, ask1, this.o.verify, this.named, { hints, exhausted, skipped, nearFirstUse: this.o.nearFirstUse, walks: this.walks, refresh, upToDate, ...(this.o.nowS ? { nowS: this.o.nowS() } : {}), ...(own || {}), ...mem })) out.set(k, st)
+    if (memory) {
+      for (const [k, n] of found) { memory.put(author, k, n); this.deepUnknown.delete(`${author}|${k}`); this.rememberedFailed.delete(`${author}|${k}`) }
+      for (const k of ask1) {
+        if (!remembered.has(k) || found.has(k)) continue
+        // It could not settle the key (a relay that did not answer is no failure: tried again, by id, next time).
+        if (forget.has(k)) this.rememberedFailed.set(`${author}|${k}`, now)
+        if (forget.has(k) || out.get(k) === 'void') memory.forget(author, k)
+      }
+    }
     for (const k of exhausted) this.deepUnknown.set(`${author}|${k}`, now)
     if (upToDate.has(author)) { this.caughtUpAt.delete(author); this.caughtUpAt.set(author, now) }
     while (this.named.size > 2000) this.named.delete(this.named.keys().next().value as string)
     while (this.walks.size > 200) this.walks.delete(this.walks.keys().next().value as string)
     while (this.deepUnknown.size > 2000) this.deepUnknown.delete(this.deepUnknown.keys().next().value as string)
+    while (this.rememberedFailed.size > 2000) this.rememberedFailed.delete(this.rememberedFailed.keys().next().value as string)
     while (this.caughtUpAt.size > 2000) this.caughtUpAt.delete(this.caughtUpAt.keys().next().value as string)
     return out
   }

@@ -257,39 +257,51 @@ describe('the chain diet', () => {
     await dieted(80)
     performance.clearMarks()
     vi.resetModules()
-    // The read held a moment, as a long chain's is, so the first moment can be looked at.
+    // The read held, as a long chain's is, until the test lets it go: on a busy
+    // machine a timer ran out while the modules below were still importing, and
+    // the first moment was over before anything looked at it.
+    let letRead!: () => void
+    const held = new Promise<void>((resolve) => { letRead = resolve })
     vi.doMock('../../lib/chainStore', async (importOriginal) => {
       const actual = await importOriginal<typeof import('../../lib/chainStore')>()
-      return { ...actual, readRows: (...x: Parameters<typeof actual.readRows>) => new Promise((r) => setTimeout(r, 2_500)).then(() => actual.readRows(...x)) }
+      return { ...actual, readRows: (...x: Parameters<typeof actual.readRows>) => held.then(() => actual.readRows(...x)) }
     })
-    const store = await import('../useCyberspace')
-    loaded.push(store)
-    const phases: string[] = []
-    const chips: string[] = []
-    const { chainChipState, loadingWords } = await import('../../hud/ChainExplorer')
-    const note = (s: ReturnType<typeof store.useCyberspace.getState>): void => {
-      const p = s.chainLoad ? `${s.chainLoad.phase}:${s.chainLoad.total ?? ''}` : 'none'
-      if (phases[phases.length - 1] !== p) phases.push(p)
-      const c = chainChipState(s)
-      if (chips[chips.length - 1] !== c) chips.push(c)
+    try {
+      const store = await import('../useCyberspace')
+      loaded.push(store)
+      const phases: string[] = []
+      const chips: string[] = []
+      const { chainChipState, loadingWords } = await import('../../hud/ChainExplorer')
+      const note = (s: ReturnType<typeof store.useCyberspace.getState>): void => {
+        const p = s.chainLoad ? `${s.chainLoad.phase}:${s.chainLoad.total ?? ''}` : 'none'
+        if (phases[phases.length - 1] !== p) phases.push(p)
+        const c = chainChipState(s)
+        if (chips[chips.length - 1] !== c) chips.push(c)
+      }
+      await vi.waitFor(() => expect(store.useCyberspace.getState().chainLoad?.phase).toBe('reading'))
+      // Nothing in hand yet: this is what the chip draws instead of a blank.
+      expect(store.useCyberspace.getState().events).toHaveLength(0)
+      note(store.useCyberspace.getState())
+      store.useCyberspace.subscribe(note)
+      // The head record says how long the chain is while the read is still out.
+      await vi.waitFor(() => expect(store.useCyberspace.getState().chainLoad?.total).toBe(80), { timeout: 10_000 })
+      letRead()
+      await store.savedChainLoaded()
+      store.useCyberspace.setState({ selfCheck: { pubkey: pk, status: 'none' } })
+      await settled(store)
+      const said = phases.filter((p) => p !== 'none')
+      expect(said[0]).toMatch(/^reading:/)
+      expect(said).toContain('reading:80')
+      expect(said).toContain('checking:80')
+      expect(phases[phases.length - 1]).toBe('none')
+      expect(chips).toContain('verifying')
+      expect(loadingWords(20_028)).toBe('LOADING SAVED CHAIN · 20,028')
+      expect(loadingWords(null)).toBe('LOADING SAVED CHAIN')
+    } finally {
+      // Whatever happened above, the read goes on and the next test reads its rows unheld.
+      letRead()
+      vi.doUnmock('../../lib/chainStore')
     }
-    await vi.waitFor(() => expect(store.useCyberspace.getState().chainLoad?.phase).toBe('reading'))
-    // Nothing in hand yet: this is what the chip draws instead of a blank.
-    expect(store.useCyberspace.getState().events).toHaveLength(0)
-    note(store.useCyberspace.getState())
-    store.useCyberspace.subscribe(note)
-    await store.savedChainLoaded()
-    store.useCyberspace.setState({ selfCheck: { pubkey: pk, status: 'none' } })
-    await settled(store)
-    const said = phases.filter((p) => p !== 'none')
-    expect(said[0]).toMatch(/^reading:/)
-    expect(said).toContain('reading:80')
-    expect(said).toContain('checking:80')
-    expect(phases[phases.length - 1]).toBe('none')
-    expect(chips).toContain('verifying')
-    expect(loadingWords(20_028)).toBe('LOADING SAVED CHAIN · 20,028')
-    expect(loadingWords(null)).toBe('LOADING SAVED CHAIN')
-    vi.doUnmock('../../lib/chainStore')
   })
 })
 

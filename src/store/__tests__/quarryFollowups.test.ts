@@ -9,7 +9,7 @@
  */
 
 import 'fake-indexeddb/auto'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 
 if (typeof localStorage === 'undefined') {
   const mem = new Map<string, string>()
@@ -25,6 +25,8 @@ const h = vi.hoisted(() => ({
   stops: [] as Array<ReturnType<typeof import('vitest').vi.fn>>,
   /** When set, readDrops waits for it (a read under way). */
   gate: null as null | { promise: Promise<unknown>; resolve: (v: unknown) => void },
+  /** Pickup sounds played (lib/blueprint/smashSound.ts pickupSound). */
+  pickups: 0,
 }))
 
 vi.mock('../../lib/relay', () => ({
@@ -35,7 +37,7 @@ vi.mock('../../lib/relay', () => ({
 vi.mock('../../lib/blueprint/smashSound', async (orig) => {
   const real = await orig<typeof import('../../lib/blueprint/smashSound')>()
   const { vi: v } = await import('vitest')
-  return { ...real, fuseBeeps: () => { const stop = v.fn(); h.stops.push(stop); return stop } }
+  return { ...real, fuseBeeps: () => { const stop = v.fn(); h.stops.push(stop); return stop }, pickupSound: () => { h.pickups++ } }
 })
 vi.mock('../../lib/terrain/terrainDb', async (orig) => {
   const real = await orig<typeof import('../../lib/terrain/terrainDb')>()
@@ -63,6 +65,8 @@ import { MEMORY_ONLY_LINE, NOT_LOADED_LINE, NOT_YOURS_LINE, SWITCHED_LINE, strik
 import { COMPILER_RECIPE } from '../../lib/blueprint/recipes'
 import { cellIndex } from '../../lib/blueprint/format'
 import type { Position } from '../../lib/space'
+import { sfx } from '../../lib/sfx'
+import { RARE_TIERS } from '../../lib/sfxFiles'
 
 let run = 0
 let A = ''
@@ -344,4 +348,69 @@ describe('while a field\'s saved inventory is still being read (review of #960)'
     expect(useBlueprints.getState().toys).toHaveLength(1)
     expect(useBlueprints.getState().toys[0].owner).toBe(A)
   }, 15_000)
+})
+
+describe('a rare drop collected (owner, 2026-12-11: "special sounds for mining rare blocks")', () => {
+  /** The blast's drops, `ids` given to the first of them (as if the blast had freed those kinds). */
+  async function dropsOf(...ids: number[]): Promise<Drop[]> {
+    await blastNear()
+    const drops = Q().drops.slice(0, ids.length).map((d, i) => ({ ...d, id: ids[i] }))
+    expect(drops).toHaveLength(ids.length)
+    useQuarry.setState({ drops: [...drops, ...Q().drops.slice(ids.length)] })
+    return drops
+  }
+  const GLOWCORE = RARE_TIERS[0].id
+  const CHRONITE = RARE_TIERS[3].id
+  const GENESIS = RARE_TIERS[7].id
+  let play: MockInstance<typeof sfx.play>
+  const tiers = (): string[] => play.mock.calls.map((c) => c[0])
+  beforeEach(() => { play = vi.spyOn(sfx, 'play').mockReturnValue(true); h.pickups = 0 })
+  afterEach(() => { play.mockRestore() })
+
+  it('a common drop: the pickup sound, as before, and no tier', async () => {
+    const [d] = await dropsOf(1)
+    expect(Q().collectDrops([d])).toBe(1)
+    expect(h.pickups).toBe(1)
+    expect(play).not.toHaveBeenCalled()
+  })
+
+  it('a rare one among them: the rarest one\'s tier sound, once, in place of the pickup', async () => {
+    const drops = await dropsOf(1, GLOWCORE, GENESIS)
+    expect(Q().collectDrops(drops)).toBe(3)
+    expect(tiers()).toEqual(['genesis'])
+    expect(h.pickups).toBe(0)
+  })
+
+  it('one blast through a Glowcore vein, its drops flying in across batches: exactly one tier sound, the rest pickup ticks', async () => {
+    const drops = await dropsOf(GLOWCORE, GLOWCORE, 1, GLOWCORE, GLOWCORE)
+    for (const d of drops) {
+      expect(Q().collectDrops([d], true)).toBe(1)
+      // A batch every BATCH_MS (store/quarryHoming.ts), past the pickup gap.
+      await settle(160)
+    }
+    expect(tiers()).toEqual(['glowcore'])
+    expect(h.pickups).toBe(drops.length - 1)
+  })
+
+  it('a Glowcore taken while a rarer drop of its blast still floats ticks; the rarer one, collected, is the blast\'s one tier sound', async () => {
+    const [g, c, x] = await dropsOf(GLOWCORE, CHRONITE, GLOWCORE)
+    expect(Q().collectDrops([g], true)).toBe(1)
+    expect(tiers()).toEqual([])
+    expect(h.pickups).toBe(1)
+    await settle(160)
+    expect(Q().collectDrops([c], true)).toBe(1)
+    expect(tiers()).toEqual(['chronite'])
+    await settle(160)
+    expect(Q().collectDrops([x], true)).toBe(1)
+    expect(tiers()).toEqual(['chronite'])
+    expect(h.pickups).toBe(2)
+  })
+
+  it('in a flying stream, a rare drop right after a pickup still sounds its tier', async () => {
+    const [a, b] = await dropsOf(1, CHRONITE)
+    expect(Q().collectDrops([a], true)).toBe(1)
+    expect(Q().collectDrops([b], true)).toBe(1)
+    expect(h.pickups).toBe(1)
+    expect(tiers()).toEqual(['chronite'])
+  })
 })

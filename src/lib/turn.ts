@@ -56,3 +56,44 @@ export function turnShard(s: ShardModel, turns: Turns): ShardModel {
   })
   return parts ? { ...s, vertices, parts } : { ...s, vertices }
 }
+
+/**
+ * How far, in whole model units, a "corner" shard is moved after `turns` so
+ * that its origin's gibson stays the gibson it fills (DECK-0003 §1.21).
+ *
+ * A "corner" shard is drawn from its gibson's low corner, and the gibson runs
+ * from there along Cyberspace's +X, +Y and +Z: in this model's frame (the
+ * wire's Z negated, the bench's frame) that is the unit cell [0, 1] on every
+ * axis. A quarter turn about the origin carries that cell to a neighbour, so
+ * a turned shard built on whole units would land a cell off the one the
+ * cursor shows. The move takes the turned cell back onto it. Each component
+ * is 0 or 1, a whole unit, so the move is a whole number of gibsons at any
+ * unit and exact.
+ */
+export function cornerTurnShift(turns: Turns): [number, number, number] {
+  const lo: [number, number, number] = [Infinity, Infinity, Infinity]
+  for (let i = 0; i < 8; i++) {
+    const q = turnDirection([i & 1, (i >> 1) & 1, (i >> 2) & 1], turns)
+    for (let a = 0; a < 3; a++) lo[a] = Math.min(lo[a], q[a])
+  }
+  // The cell's low corner in this frame is the origin.
+  return [0 - lo[0] + 0, 0 - lo[1] + 0, 0 - lo[2] + 0]
+}
+
+/**
+ * The shard a deploy hides and its ghost shows, turned by the TURN row: the
+ * same as turnShard, and a "corner" shard (`corner`) moved by cornerTurnShift
+ * so that it stays in the cursor's cell. Both the ghost (scene/ShardGhost)
+ * and the deploy (store/useShards posedForDeploy) call this, so what is shown
+ * is what lands. A shard drawn from its centre is turned about the centre of
+ * its gibson already, and is never moved.
+ */
+export function turnForDeploy(s: ShardModel, turns: Turns, corner: boolean): ShardModel {
+  const turned = turnShard(s, turns)
+  if (!corner || turned === s) return turned
+  const d = cornerTurnShift(turns)
+  if (d[0] === 0 && d[1] === 0 && d[2] === 0) return turned
+  const vertices = turned.vertices.map((v) => ({ ...v, p: [v.p[0] + d[0], v.p[1] + d[1], v.p[2] + d[2]] as [number, number, number] }))
+  const parts = turned.parts?.map((part) => ({ ...part, at: [part.at[0] + d[0] * 120, part.at[1] + d[1] * 120, part.at[2] + d[2] * 120] as [number, number, number] }))
+  return parts ? { ...turned, vertices, parts } : { ...turned, vertices }
+}

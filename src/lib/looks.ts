@@ -52,7 +52,8 @@ import { hexToBytes, type NostrEvent } from './events'
 import { ALGO, decryptForRegion } from './shardCrypto'
 import { verifyOnce } from './verifiedSigs'
 import { keepOwnTable } from './carried'
-import { turnDirection, turnShard, type Turns } from './turn'
+import { turnDirection, turnForDeploy, turnShard, type Turns } from './turn'
+import { originIsCorner } from './shardOrigin'
 import { chosenConstrainOf, withConstrain, type Constrain } from './walkConstrain'
 import chestClosed from './looks/chest.json'
 import chestOpen from './looks/chest-open.json'
@@ -699,8 +700,10 @@ export interface LookPose {
  * is scaled by its placements' steps, since a placed object is drawn at its own
  * unit plus the step (DECK-0003 §1.10) and the wrapper's unit says nothing of it.
  */
-function posedShape(model: ShardModel, pose: Pick<LookPose, 'unit' | 'turn'>): ShardModel {
-  const turned = turnShard(model, pose.turn)
+function posedShape(model: ShardModel, pose: Pick<LookPose, 'unit' | 'turn'>, corner: boolean = originIsCorner(model)): ShardModel {
+  // A "corner" look is moved back into its cell after the turn, as a shard is (lib/turn.ts turnForDeploy): the ghost shows it so.
+  // An open look is moved as its closed one is (`corner`, lookCorner): the two stand in one place.
+  const turned = turnForDeploy(model, pose.turn, corner)
   const by = pose.unit - model.unit
   const parts = by !== 0 && turned.vertices.length === 0 && turned.parts ? turned.parts.map((p) => ({ ...p, step: p.step + by })) : turned.parts
   return { ...turned, ...(parts ? { parts } : {}), unit: pose.unit, up: false, spin: 0 }
@@ -716,8 +719,8 @@ export function posedLook(model: ShardModel, pose: LookPose): ShardModel {
  * The bar's WALK reaches one that has a setting (a chest's); one with none (a
  * built-in slab's) keeps none, so an opened door holds nobody.
  */
-export function posedOpenLook(model: ShardModel, pose: LookPose): ShardModel {
-  const shape = posedShape(model, pose)
+export function posedOpenLook(model: ShardModel, pose: LookPose, corner?: boolean): ShardModel {
+  const shape = posedShape(model, pose, corner)
   return chosenConstrainOf(model) === undefined ? shape : withConstrain(shape, pose.constrain)
 }
 
@@ -740,9 +743,9 @@ export function wireLook(model: ShardModel, pose: LookPose): ShardModel {
  * can hold a walker (TREASURE open), and never one authored `off`: an opened door
  * holds nobody, whatever the closed one was set to.
  */
-export function wireOpenLook(model: ShardModel, pose: LookPose): ShardModel {
+export function wireOpenLook(model: ShardModel, pose: LookPose, corner?: boolean): ShardModel {
   const known = defaultOf.get(model)
-  if (!known) return posedOpenLook(model, pose)
+  if (!known) return posedOpenLook(model, pose, corner)
   const shape = posedShape(known.wrapper, pose)
   return chosenConstrainOf(builtInLook(known.name).open ?? model) === 'off' ? shape : withConstrain(shape, pose.constrain)
 }
@@ -808,6 +811,18 @@ export function keptInChest(item: { chestId?: string; at: At }, parent: { at: At
 export function swapsOnOpen(look: Pick<Look, 'kind' | 'closed' | 'open'>, closing = false): boolean {
   if (look.open && look.open !== look.closed) return true
   return look.kind === 'door' && !closing
+}
+
+/**
+ * Whether a look is drawn from its gibson's low corner (DECK-0003 §1.21, DECK-0004 §3.6): only a custom look whose
+ * CLOSED model says "corner". One reading for the whole look, open or closed: an open model that said otherwise
+ * would make the chest jump half a gibson as it opens (review of #988, L2). A built-in look is drawn from the
+ * centre, uncut, whatever its model says. The one rule for where it is drawn (scene/ChestLooks), where it is cut
+ * (lookFrame), where WALK holds a walker at it (store/walkWalls.ts) and where it is placed (store/useShards.ts
+ * pendingCorner).
+ */
+export function lookCorner(look: Pick<Look, 'name' | 'closed'>): boolean {
+  return look.name === 'custom' && originIsCorner(look.closed)
 }
 
 /**

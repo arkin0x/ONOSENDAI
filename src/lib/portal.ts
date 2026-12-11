@@ -30,6 +30,7 @@ import { carriedTable, carriedModel, partMatrix, refKey, type Placed } from 'sno
 import { projectCantorMs } from './calibration'
 import type { Position } from './space'
 import { parseCyberspaceLink } from './coordRoute'
+import { originIsCorner } from './shardOrigin'
 
 /** The payload field (DECK-0003 §1.20). */
 export const PORTAL_FIELD = 'portal'
@@ -228,10 +229,23 @@ function ownBounds(m: ShardModel): { min: V3; max: V3 } | null {
  * Earth (`up`, dataspace, height 27 and up), is lib/pose.ts poseAt for its
  * place and spin, which turns the payload's frame into cyberspace axes: each
  * of the window's eight corners is turned by it before the box is taken.
+ *
+ * The root's own `origin` field (DECK-0003 §1.21) says where its origin is
+ * drawn: from its gibson's centre, where a walker's point is too, or, for
+ * "corner", from the gibson's low corner. The box holds the gibsons whose
+ * walker's point is inside the window where it is drawn: from the centre,
+ * gibson n's point is n gibsons from the origin, so the box runs from the
+ * floor to the ceiling of the window's extent; from the corner, gibson n's
+ * point is n + 1/2, so the box runs from the floor to one less than the
+ * ceiling (review of #988, M1). A pad built on whole units then holds exactly
+ * the gibsons it is drawn over, either way. A placed window follows its
+ * root's origin, never its own, as everything a build places does.
  */
 export function portalBoxes(root: ShardModel, placed: readonly Placed[], at: Position, pose?: Pose): PortalBox[] {
   const out: PortalBox[] = []
   const g = 2 ** root.unit
+  // From the corner, the last gibson a window reaches into is one less than its ceiling (above).
+  const top = originIsCorner(root) ? 1n : 0n
   const take = (m: ShardModel, matrix: M4): void => {
     const b = ownBounds(m)
     if (!b) return
@@ -251,7 +265,7 @@ export function portalBoxes(root: ShardModel, placed: readonly Placed[], at: Pos
     const size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]
     const k = size[0] <= size[1] && size[0] <= size[2] ? 0 : size[1] <= size[2] ? 1 : 2
     const f = (v: number, e: number): bigint => BigInt(Math.floor(v + 1e-9)) - BigInt(e)
-    const c = (v: number, e: number): bigint => BigInt(Math.ceil(v - 1e-9)) + BigInt(e)
+    const c = (v: number, e: number): bigint => BigInt(Math.ceil(v - 1e-9)) - top + BigInt(e)
     out.push({
       lo: { x: at.x + f(lo[0], k === 0 ? 1 : 0), y: at.y + f(lo[1], k === 1 ? 1 : 0), z: at.z + f(lo[2], k === 2 ? 1 : 0) },
       hi: { x: at.x + c(hi[0], k === 0 ? 1 : 0), y: at.y + c(hi[1], k === 1 ? 1 : 0), z: at.z + c(hi[2], k === 2 ? 1 : 0) },

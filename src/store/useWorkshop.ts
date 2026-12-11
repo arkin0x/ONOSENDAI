@@ -73,6 +73,8 @@ import { subdivide, subdivideNotice } from '../lib/subdivide'
 import { withCredit, type Credit } from 'sno-core/feed'
 import { newestFirst } from '../lib/shardFolders'
 import { withImportMark, withoutImportMark } from '../lib/importKeep'
+import { originIsCorner, withOrigin } from '../lib/shardOrigin'
+import { drawIsAuto, drawOverridden, followDraw, withDrawAuto } from '../lib/drawAuto'
 import { attach, initialShards, persist, saveNow as saveStored, workshopReading } from './workshopStorage'
 import { addMembers, allHeld, canAdd, canRemove, carryGroups, cleanName, copyName, freeName, groupsOf, heldBy, heldState, hiddenSets, isEmpty, makeGroup, membersHeld, missing, nextName, remapGroups, removeMembers, withAppendedGroup, withGroups, withoutHidden, type RemapHint, type ShardGroup } from '../lib/shardGroups'
 
@@ -149,6 +151,32 @@ function savePalettes(list: NamedPalette[]): void {
 const AVATAR_KEY = 'onosendai:workshop-avatar'
 /** BY SIZE, kept between visits like the avatar switch. */
 const BY_SIZE_KEY = 'onosendai:workshop-by-size'
+/**
+ * A NEW shard, as every way of making one from nothing makes it (+ NEW SHARD,
+ * the bag's NEW SHARD, the workshop opening on nothing, the last shard
+ * deleted): it lines up with blocks, "origin": "corner" (DECK-0003 §1.21;
+ * owner, 2026-12-11: "make the 'LINE UP WITH BLOCKS' always on by default
+ * with new shards"), and its DRAW is automatic (lib/drawAuto.ts): POINTS
+ * now, LINES past one point, SOLID with a face, until its author picks one.
+ * The defaults are the workshop's, never a reader's: a shard without the
+ * field is still drawn from its centre. A copy, an import and a shard
+ * already made keep what they say, their DRAW included.
+ */
+export function freshShard(name: string): ShardModel {
+  // Owner, 2026-12-11: "the workshop should default to POINTS. once you have >1 point, it switches to LINES.
+  // Once you have >0 faces, it switches to SOLID. If the user overrides it, it stays overridden".
+  return withDrawAuto(withOrigin(newShard(name), true))
+}
+
+/**
+ * A shard with nothing in it yet, made the way freshShard makes one now (lined up, its DRAW still automatic): one
+ * NEW SHARD may open it rather than make another. An empty shard made before, or one whose DRAW was picked, is
+ * never opened in its place, so nothing already made is rewritten.
+ */
+export function reusableBlank(s: ShardModel): boolean {
+  return s.vertices.length === 0 && (s.parts?.length ?? 0) === 0 && originIsCorner(s) && drawIsAuto(s)
+}
+
 /** Undo depth per shard. */
 const HISTORY = 64
 /**
@@ -576,6 +604,18 @@ export interface WorkshopState {
    */
   setConstrain: (c: Constrain) => void
   /**
+   * LINE UP WITH BLOCKS (DECK-0003 §1.21): on writes `"origin": "corner"`,
+   * so the shard is drawn from its gibson's low corner and a shape built on
+   * whole units fills whole blocks' cells; off takes the field away, and the
+   * shard is drawn from its gibson's centre, as every shard was before the
+   * field. A new shard starts on (create); an existing one keeps what it
+   * says. Only the field changes, never the points. A copy already hidden
+   * inline keeps its own payload and does not move; a LIVE LINK hide follows
+   * the published object, and a placed shard edited in place and published
+   * again follows the edit, so those do move half a gibson. Undoable like MODE.
+   */
+  setLineUp: (on: boolean) => void
+  /**
    * Whether walkers with GRAVITY on bounce off the shard (lib/walkBounce.ts):
    * 0 for none, a whole number of gibsons from 1 to 24, or "reflect"; with a
    * fixed height, `springboard` launches on walk-on too. Written only as the
@@ -963,8 +1003,8 @@ function save(shards: ShardModel[]): void {
 /**
  * What an import's UPDATE makes of `old` (replaceShard): `old`'s id, name,
  * credit and groups (as far as the new geometry holds them), everything
- * drawn from `given`; the WALK word, and bounce with springboard, kept from
- * `old` when the file says nothing of them. Pure: lib/importKeep.ts asks it
+ * drawn from `given`; the WALK word, bounce with springboard, and a "corner"
+ * origin kept from `old` when the file says nothing of them. Pure: lib/importKeep.ts asks it
  * whether an update would change anything.
  */
 export function updatedShard(old: ShardModel, given: ShardModel): { next: ShardModel; kept: number; dropped: number } {
@@ -994,7 +1034,11 @@ export function updatedShard(old: ShardModel, given: ShardModel): { next: ShardM
   // file's own springboard: never the file's bounce with the bench's
   // springboard.
   const benchBounce = bounceOf(old)
-  const walk = benchBounce !== 0 && bounceOf(walled) === 0 ? withBounce(walled, benchBounce, springboardOf(old)) : walled
+  const bounced = benchBounce !== 0 && bounceOf(walled) === 0 ? withBounce(walled, benchBounce, springboardOf(old)) : walled
+  // The origin likewise (DECK-0003 §1.21): a file that says nothing of it (a 3D file, a kit exported again) keeps the
+  // bench's, so an update never moves where the shard lands; a file that says "corner" wins. Never the other way: a
+  // file without the field does not take the bench's corner away.
+  const walk = originIsCorner(old) && !originIsCorner(bounced) ? withOrigin(bounced, true) : bounced
   // The groups the new geometry still holds come along; one it cannot find all of goes (lib/shardGroups.ts carryGroups).
   const carried = carryGroups(old, walk)
   return { next: withGroups(walk, carried.groups), kept: carried.groups.length, dropped: carried.dropped }
@@ -1256,8 +1300,10 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
     const { shards, currentId, past } = get()
     const i = shards.findIndex((s) => s.id === currentId)
     if (i < 0) return false
-    const made = fn(shards[i])
-    if (!made) return false
+    const fresh = fn(shards[i])
+    if (!fresh) return false
+    // A shard whose DRAW is still automatic takes the DRAW for what it now holds, both ways (lib/drawAuto.ts).
+    const made = followDraw(fresh)
     // The groups follow the geometry (lib/shardGroups.ts): carried across
     // whatever the edit did, unless the edit is one that sets them itself
     // (a group's own change, PASTE's new group).
@@ -1359,12 +1405,6 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
     return list
   }
 
-  /** Faces show only in SOLID: a shard's first faces switch it there. */
-  const solidIfFirstFaces = (before: ShardModel, after: ShardModel): { mode: ShardMode; notice: string | null } =>
-    before.faces.length === 0 && after.faces.length > 0 && before.mode !== 'solid'
-      ? { mode: 'solid', notice: 'Switched to SOLID so the faces show. POINTS and LINES are one tap away.' }
-      : { mode: after.mode, notice: null }
-
   /** A clip of exactly one group's members carries that group's name, so its paste is "Rock 2" rather than "Paste 3". */
   const namedClip = (s: ShardModel, clip: ClipPoints | null): ClipPoints | null => {
     if (!clip) return null
@@ -1459,12 +1499,13 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
       }
       for (const { ref, ...place } of objects) next = addPart(next, ref, place).shard
       // An import into an empty shard is that shard: it takes the file's
-      // name, and a point cloud draws as POINTS rather than as one line
-      // through every point in file order.
+      // name, and draws as the file is: SOLID with faces, and a point cloud
+      // as POINTS rather than as one line through every point in file order.
+      // Its DRAW is the import's, not automatic (lib/drawAuto.ts). Anything
+      // else follows the shard's own DRAW: automatic, or as its author set it.
       if (as?.name && empty) next = { ...next, name: as.name.slice(0, 64) }
-      if (as && empty && clip.faces.length === 0) return { ...next, mode: 'points' }
-      // The first faces switch the shard to SOLID, as a stamp's or FILL's do.
-      return { ...next, mode: solidIfFirstFaces(m, next).mode }
+      if (as && empty) return { ...drawOverridden(next), mode: clip.faces.length === 0 ? 'points' : 'solid' }
+      return next
     })(), groupName), as?.notice ?? `${countLabel(clip)} pasted ${where === 'floor' ? 'on the working plane' : 'where they were taken from'}${k ? ', kept at true size' : ''}, selected: move ${many ? 'them' : 'it'} into place. New group: ${groupName}.`, { ownGroups: true })
     // The selection is set here rather than through setSelection, which
     // widens to every vertex sharing a point: pasted exactly, the copy sits
@@ -1547,7 +1588,8 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
     closeWorkshop: () => set({ open: false, eyeEdit: false, selection: [], partSel: [], selectedFaces: [], facePick: [], aim: null }),
 
     create: (name) => {
-      const s = newShard(name ?? `Object ${get().shards.length + 1}`)
+      // A new shard lines up with blocks (DECK-0003 §1.21): the field is the workshop's default, never a reader's.
+      const s = freshShard(name ?? `Object ${get().shards.length + 1}`)
       const list = [...(leaveAll() ?? get().shards), s]
       set({ shards: list, backStack: [], currentId: s.id, selection: [], partSel: [], selectedFaces: [], facePick: [], past: [], future: [], notice: null })
       save(list)
@@ -1597,7 +1639,7 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
       let next = newestId(list)
       // Nothing left while the workshop is open: a new empty shard, as opening an empty workshop makes one.
       if (next === null && get().open) {
-        const s = newShard(`Object ${list.length + 1}`)
+        const s = freshShard(`Object ${list.length + 1}`)
         list = [...list, s]
         next = s.id
       }
@@ -1605,7 +1647,9 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
       return saveStored()
     },
 
-    setMode: (mode) => edit((s) => ({ ...s, mode })),
+    // A DRAW picked by hand stays, whatever the shard holds from then on (lib/drawAuto.ts). Already so and already
+    // picked: no edit, so no undo step that changes nothing. UNDO takes back the pick and the mark together.
+    setMode: (mode) => edit((s) => (s.mode === mode && !drawIsAuto(s) ? null : { ...drawOverridden(s), mode })),
     setOpacity: (percent) => edit((s) => withOpacity(s, percent)),
     // Already so: the same object back, so no edit and no empty undo step.
     setPointSize: (ticks) => edit((s) => { const n = withPointSize(s, ticks === undefined ? undefined : Math.round(ticks)); return n.extra?.pointsize === s.extra?.pointsize ? null : n }),
@@ -1631,6 +1675,8 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
     },
     // Already so: no edit, so no undo step that changes nothing.
     setConstrain: (c) => edit((s) => (authoredConstrainOf(s) === c ? null : withConstrain(s, c))),
+    // Already so: no edit, so no undo step that changes nothing.
+    setLineUp: (on) => edit((s) => (originIsCorner(s) === on ? null : withOrigin(s, on))),
     // Already so: the same object back, so no edit and no empty undo step.
     setBounce: (b, springboard = false) => edit((s) => { const n = withBounce(s, b, springboard); return n === s ? null : n }),
     setPortal: (on) => edit((s) => { const n = withPortalFlag(s, on); return n === s ? null : n }),
@@ -1806,7 +1852,6 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
       if (!s || !validPoint(at, s.extent)) return
       const res = stamp(s, stampKind, stampSize, stampFacing, at, color, plane)
       if (!res) { set({ notice: 'That stamp could not be placed here.' }); return }
-      const { mode, notice } = solidIfFirstFaces(s, res.shard)
       // sno-core's stamp keeps the faces it does not cull, in order and on
       // their own corners, and puts its own after them on corners past the
       // old ones; it knows nothing of seams, so they are carried here.
@@ -1818,7 +1863,7 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
         // Not found is not expected, but it costs that face its seam, never the stamp.
         return k < s.faces.length ? k++ : -1
       })
-      edit(() => ({ ...seamsFollow(s, res.shard, from), mode }), notice, { hint: { faceFrom: from } })
+      edit(() => seamsFollow(s, res.shard, from), null, { hint: { faceFrom: from } })
       set({ selection: [], partSel: [], selectedFaces: [], facePick: [] })
     },
 
@@ -2370,8 +2415,8 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
         if (!faces.length) return null
         // Wound outward, or to agree with a face it closes onto (sno-core winding).
         const next = windAdded({ ...cur, faces: [...cur.faces, ...faces] }, cur.faces.length)
-        return { ...seamsFollow(cur, next, appended(cur, next)), mode: solidIfFirstFaces(cur, next).mode }
-      }, solidIfFirstFaces(s, { ...s, faces: [[0, 0, 0]] }).notice)
+        return seamsFollow(cur, next, appended(cur, next))
+      })
       set(added ? { facePick: [] } : { facePick: [], notice: 'Those faces are already there.' })
     },
 
@@ -2398,7 +2443,7 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
         // or to agree with a face it closes onto. Measured in model ticks, as
         // this once was, outward came out inward: the model frame is a mirror.
         const next = windAdded({ ...cur, faces: [...cur.faces, ...fresh] }, cur.faces.length)
-        return { ...seamsFollow(cur, next, appended(cur, next)), mode: solidIfFirstFaces(cur, next).mode }
+        return seamsFollow(cur, next, appended(cur, next))
       })
       const added = (get().current()?.faces.length ?? before) - before
       set({ notice: added ? `${added} face${added === 1 ? '' : 's'} ${faces.hull ? 'around' : 'across'} ${idx.length} points.` : 'Those faces are already there.' })

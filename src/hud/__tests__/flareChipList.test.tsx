@@ -15,6 +15,7 @@
  * No network: the spectation is a spy.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
 
 vi.hoisted(() => {
   const mem = new Map<string, string>()
@@ -142,5 +143,21 @@ describe('the flare chip, opened', () => {
     expect(byClass(m, 'flarelist__row')).toHaveLength(1)
     expect(textOf(byClass(m, 'statchip--flare')[0])).not.toContain('+1')
     await m.unmount()
+  })
+})
+
+describe('the flare chip among the others', () => {
+  const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
+  it('open, every other chip hides and it and its list stay; another open, it hides with the rest', () => {
+    expect(css).toContain('.instruments:has(.flarelist) { visibility: hidden; }')
+    expect(css).toContain('.instruments:has(.flarelist) :is(.statchip--flare, .flarelist),')
+    // The shared rule is left as it was (hud/__tests__/chainSteps.test.tsx).
+    expect(css).toContain('.instruments:has(.explorer__chiprow ~ .explorer__body, .presence--drop, .nowplaying__drop, .livechip__drop, .hudnotices__rest, .linescrub .explorer__body, .bits__grid) { visibility: hidden; }')
+  })
+
+  it('its swatch is cut by the house chamfer, never a hand-rolled clip', () => {
+    const rule = css.slice(css.indexOf('.flarelist__swatch {'), css.indexOf('}', css.indexOf('.flarelist__swatch {')))
+    expect(rule).not.toContain('clip-path')
+    expect(rule).toContain('--chamfer')
   })
 })

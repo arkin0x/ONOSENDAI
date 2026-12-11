@@ -93,7 +93,7 @@ function FlareRow({ flare }: { flare: Flare }): JSX.Element {
         title={`${name}: ${blockName(flare.block)} flare`}
       >
         <span className="presence__name flarelist__name">{name}</span>
-        <span className="flarelist__swatch" aria-hidden />
+        <span className="flarelist__swatch chamfer-clip" aria-hidden />
         <FlareClock expiresAt={flare.expiresAt} />
       </button>
     </li>

@@ -19924,10 +19924,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .flarelist__view:hover .flarelist__name, .flarelist__view:focus-visible .flarelist__name { color: var(--flare, var(--fg)); }
 /* The flare's colour: a small chamfered square of it, glowing a little. */
 .flarelist__swatch {
+  /* Cut by the house chamfer (chamfer-clip, hud/ui/chamfer.css), solid, no line. */
   flex: none; width: 10px; height: 10px;
+  --chamfer: 3px;
   background: var(--flare, var(--fg));
-  clip-path: polygon(3px 0, 100% 0, 100% calc(100% - 3px), calc(100% - 3px) 100%, 0 100%, 0 3px);
-  filter: drop-shadow(0 0 3px var(--flare, transparent));
 }
 /* A flare's time left (hud/flare/FlareClock.tsx): small monospaced digits, one width whatever they read. */
 .flare-clock { flex: none; font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 10px; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; color: var(--fg); min-width: 4ch; text-align: right; }
@@ -21783,7 +21783,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
  * chip stays where it was and closing it puts everything back with nothing moving. Read off the page itself (:has),
  * so a panel that is not drawn (the chain's flag left on in BUILD) never hides the stack with nothing over it.
  */
-.instruments:has(.explorer__chiprow ~ .explorer__body, .presence--drop, .nowplaying__drop, .flarelist, .livechip__drop, .hudnotices__rest, .linescrub .explorer__body, .bits__grid) { visibility: hidden; }
+.instruments:has(.explorer__chiprow ~ .explorer__body, .presence--drop, .nowplaying__drop, .livechip__drop, .hudnotices__rest, .linescrub .explorer__body, .bits__grid) { visibility: hidden; }
+/* The flare list (hud/FlareChip.tsx) as any other: open, the rest hidden; another open, the flare chip with the rest. */
+.instruments:has(.flarelist) { visibility: hidden; }
 .instruments:has(.explorer__chiprow ~ .explorer__body) :is(.explorer__toggle--compact, .explorer__chiprow ~ .explorer__body),
 .instruments:has(.presence--drop) :is(.statchip--presence, .presence--drop),
 .instruments:has(.nowplaying__drop) :is(.statchip--audio, .nowplaying__drop),

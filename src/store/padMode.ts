@@ -546,13 +546,13 @@ export function viewToAvatar(): void {
   leaveViewForMode()
   const cs = useCyberspace.getState()
   cs.clearPin()
-  // From a far look (EARTH, CYBERSPACE, a block: a look that set the zoom itself, useCyberspace farLook), home at the
-  // zoom from before the look, the one X goes back to (owner, 2026-12-11: "recall from a far look like earth brings you
-  // home at the zoom you had before the look, the way X does"). Otherwise at the zoom you are at, a zoom by hand kept.
-  const back = cs.farLook && cs.focusReturnScale !== null ? cs.focusReturnScale : undefined
+  // From a far look (EARTH, CYBERSPACE, a block from a number: a look that changed the zoom itself, useCyberspace
+  // farLook), home at the zoom you had before the look (owner, 2026-12-11: "recall from a far look like earth brings
+  // you home at the zoom you had before the look, the way X does"). Otherwise at the zoom you are at, a hand zoom kept.
+  const back = cs.farLook ?? undefined
   cs.focusOn(cs.position, cs.plane, VIEW_FOCUS_LABEL, back, true, false, { view: true })
-  // Home: no far look any more (focusOn marked one for the zoom it was just given).
-  useCyberspace.setState({ farLook: false })
+  // Home: no far look any more (focusOn would have kept the one going on).
+  useCyberspace.setState({ farLook: null })
 }
 
 /**

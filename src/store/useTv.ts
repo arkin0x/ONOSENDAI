@@ -1395,7 +1395,7 @@ interface Before {
   exploreIndex: number | null
   scaleExp: number
   focusReturnScale: CyberspaceSnapshot['focusReturnScale']
-  farLook: boolean
+  farLook: number | null
   spectating: string | null
 }
 type CyberspaceSnapshot = ReturnType<typeof useCyberspace.getState>

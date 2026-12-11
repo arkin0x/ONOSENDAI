@@ -1112,14 +1112,17 @@ export interface CyberspaceState {
   /** The zoom before the standing focus began, restored by clearFocus. */
   focusReturnScale: number | null
   /**
-   * A far look is up (owner, 2026-12-11: "recall from a far look like earth brings you home at the zoom you had before
-   * the look, the way X does"): since the standing focus began, a look set the zoom itself, focusOn given a `scaleExp`
-   * (EARTH, CYBERSPACE, a block or a station, a starred place, VIEW AT or a /C/ link that names a zoom). A look that
-   * keeps the zoom (a SCANNED PLACE, a globe tap, a target's VIEW) makes none and ends none, nor does a zoom by hand.
-   * RECALL then comes home at focusReturnScale, as X does (store/padMode.ts viewToAvatar); else at the zoom you are at.
-   * Cleared when the focus ends (clearFocus) and when RECALL comes home.
+   * The zoom you were at when a far look began, or null when none is up (owner, 2026-12-11: "recall from a far look
+   * like earth brings you home at the zoom you had before the look, the way X does"). A far look is a look that changed
+   * the zoom itself: focusOn given a `scaleExp` other than the zoom you were at (EARTH, CYBERSPACE, a block or a station
+   * from a list or a number, a starred place, VIEW AT or a /C/ link that names a zoom, an item framed at another zoom).
+   * A look that keeps the zoom starts none and ends none: one naming no zoom (a SCANNED PLACE, a globe tap, a target's
+   * VIEW) or naming the zoom you are at (a block tapped in the scene, selectStopInScene; an item at 2^0 when you are at
+   * 2^0). Nor does a zoom by hand. RECALL then comes home at this zoom (store/padMode.ts viewToAvatar), which is
+   * focusReturnScale, the one X goes back to, unless you zoomed by hand in VIEW before the far look: then the hand zoom.
+   * Else RECALL keeps the zoom you are at. Cleared when the focus ends (clearFocus) and when RECALL comes home.
    */
-  farLook: boolean
+  farLook: number | null
   /** Pubkeys being pointed at, keyed by pubkey. Persisted. */
   targets: Record<string, TrackedTarget>
   /**
@@ -6908,7 +6911,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   spectate: null,
   focus: null,
   focusReturnScale: null,
-  farLook: false,
+  farLook: null,
   transit: null,
   targets: {},
   cursor: initial.position,
@@ -7938,7 +7941,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       exploreIndex: null,
       focusReturnScale: focus === null ? scaleExp : focusReturnScale,
       // A new focus starts with no far look; one going on stays one.
-      farLook: focus === null ? false : get().farLook,
+      farLook: focus === null ? null : get().farLook,
     })
   },
 
@@ -7972,8 +7975,11 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       ...(drive ? { cursor: { ...position } } : {}),
       // Remember the zoom once, at the first focus; later focus changes keep it.
       focusReturnScale: get().focus === null ? get().scaleExp : get().focusReturnScale,
-      // A look that sets the zoom makes this a far look, until the focus ends (farLook).
-      farLook: scaleExp !== undefined || (get().focus !== null && get().farLook),
+      // A look that changes the zoom starts a far look, remembering the zoom you were at, until the focus ends
+      // (farLook). One given the zoom you are at (a block tapped in the scene, an item at 2^0 when you are at 2^0)
+      // changes nothing, so it starts none. One going on stays, with the zoom from before it.
+      farLook: get().focus !== null && get().farLook !== null ? get().farLook
+        : scaleExp !== undefined && Math.round(scaleExp) !== get().scaleExp ? get().scaleExp : null,
       spectate: null,
       exploreIndex: null,
       anchor: { ...position },
@@ -8007,7 +8013,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // Back at the zoom the user left, not whatever the viewed thing chose.
       scaleExp: keepScale ? scaleExp : focusReturnScale ?? scaleExp,
       focusReturnScale: null,
-      farLook: false,
+      farLook: null,
     })
   },
 

@@ -55,7 +55,7 @@ import { useWalk } from '../useWalk'
 import { NO_BROADCAST, holdBroadcastWhile } from '../../lib/noBroadcast'
 import { setTerrainSession, surveyTarget, syncTerrain, terrainSession, useTerrain } from '../useTerrain'
 import {
-  AIM_COLORS, BATCH_NEAR, LAYER_CONTENT, RENAME_CHECK_MS, checkRename, recheckRename, RATE_BACKOFF_MS, READ_EVERY_MS, addCrew, aimAt, chunkRegionKey, confirmTags, flush, liveChanged, readChunks,
+  AIM_COLORS, BATCH_NEAR, LAYER_CONTENT, RENAME_CHECK_MS, RENAME_RECLEAR_MS, checkRename, recheckRename, RATE_BACKOFF_MS, READ_EVERY_MS, addCrew, aimAt, chunkRegionKey, confirmTags, flush, liveChanged, readChunks,
   removeCrew, resetShare, retireDeviceKey, sceneDraws, setShareDeps, shownRevision, useShare,
 } from '../terrainShare'
 import { groundFor, groundRevisionFor } from '../useTerrain'
@@ -291,51 +291,53 @@ describe('named again when the naming falls behind (bug #67)', () => {
     expect(builderTags(await hop(6))).toEqual([['builder', key]])
   })
 
-  it('never a key retired on the relay, by name or by an `all` at or after its naming; one found so is never asked about again', async () => {
+  it('never a key retired on the relay by an `all` at or after its naming: marked, never counted again, and a new key named in its place', async () => {
     let counts = 0
     let moves = 0
     setShareDeps({ count: async () => { counts++; return moves } })
-    const { spawn } = await named()
+    const { spawn, key: old } = await named()
     hold(await allAt(spawn.created_at))
     moves = 50_000
     counts = 0
     clock += RENAME_CHECK_MS
     await checkRename(me())
-    expect(builderTags(await hop(1))).toEqual([])
-    expect(namedKey(me())?.voidOnRelay).toBeTruthy()
+    const row = builderRecord(me())!.keys.find((k) => k.pub === old)!
+    expect(row.voidOnRelay).toBeTruthy()
+    const fresh = builderRecord(me())!.current!
+    expect(fresh).not.toBe(old)
+    // The next move names the new key, never the old one again.
+    expect(builderTags(await hop(1))).toEqual([['builder', fresh]])
     clock += RENAME_RETRY_MS + RENAME_CHECK_MS
     await checkRename(me())
     expect(counts).toBe(1)
-    // An `all` before the naming retires nothing of it; one by name does.
-    const me2 = await (async () => { held = held.filter((e) => !e.tags.some((t) => t[0] === 'R')); return me() })()
-    const k = namedKey(me2)!
-    delete k.voidOnRelay
-    hold(await allAt(spawn.created_at - 10))
-    clock += RENAME_CHECK_MS
-    await checkRename(me())
-    expect(builderTags(await hop(2))).toEqual([['builder', k.pub]])
-    expect(namedKey(me())?.voidOnRelay).toBeUndefined()
-    const t = await hop(3)
-    hold(await retireAt(Math.floor(clock / 1000) + 4, k.pub))
-    clock += RENAME_RETRY_MS + RENAME_CHECK_MS
-    void t
-    await checkRename(me())
-    expect(builderTags(await hop(5))).toEqual([])
-    expect(namedKey(me())?.voidOnRelay).toBeTruthy()
   })
 
-  it('an `all` that reaches the relay after the naming again was owed: never named (the key would come back, §4.4 rule 3)', async () => {
+  it('an `all` before the naming retires nothing of it: named again as ever', async () => {
+    let moves = 0
+    setShareDeps({ count: async () => moves })
+    const { spawn, key } = await named()
+    hold(await allAt(spawn.created_at - 10))
+    moves = 50_000
+    clock += RENAME_CHECK_MS
+    await checkRename(me())
+    expect(builderTags(await hop(2))).toEqual([['builder', key]])
+    expect(builderRecord(me())!.current).toBe(key)
+  })
+
+  it('an `all` that reaches the relay after the naming again was owed: the old key never named again (§4.4 rule 3), a new one instead', async () => {
     setShareDeps({ count: async () => 50_000 })
-    const { spawn } = await named()
+    const { spawn, key: old } = await named()
     await checkRename(me())
     // Owed and clear. The laptop's RETIRE ALL lands; past RENAME_CLEAR_MS the tag never goes on a move without a clear look.
     hold(await allAt(spawn.created_at + 1))
     clock += RENAME_CLEAR_MS
     expect(builderTags(await hop(1))).toEqual([])
-    // The look again finds it: nothing owed, never named again.
+    // The look again finds it: nothing owed for the old key, a new key made.
     expect(await recheckRename(me())).toBe(false)
-    expect(namedKey(me())?.voidOnRelay).toBeTruthy()
-    expect(builderTags(await hop(2))).toEqual([])
+    expect(builderRecord(me())!.keys.find((k) => k.pub === old)!.voidOnRelay).toBeTruthy()
+    const tags = builderTags(await hop(2))
+    expect(tags.some((t) => t[1] === old)).toBe(false)
+    expect(tags).toEqual([['builder', builderRecord(me())!.current!]])
   })
 
   it('a look again that cannot be answered names nothing (fail closed); a clear one frees the tag', async () => {
@@ -403,6 +405,64 @@ describe('named again when the naming falls behind (bug #67)', () => {
     hold({ ...JSON.parse(JSON.stringify(forged)), sig: '0'.repeat(128) })
     await checkRename(me())
     expect(builderTags(await hop(2))).toEqual([['builder', key]])
+  })
+
+  it('owed, its looks again stopped (LOCAL a while): the next check starts them again, so the tag is free to go once more', async () => {
+    let looks = 0
+    let moves = 0
+    const real = (f: Filter) => held.filter((e) => matches(f, e))
+    setShareDeps({ count: async () => moves, query: async (f) => { if ((f as Record<string, unknown>)['#R']) looks++; return real(f) } })
+    const { key } = await named()
+    // Owed from here, with the looks on timers this test moves.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      moves = 50_000
+      clock += RENAME_CHECK_MS
+      await checkRename(me())
+      // LOCAL as the look comes due: the looks stop.
+      setShareDeps({ live: () => false })
+      await vi.advanceTimersByTimeAsync(RENAME_RECLEAR_MS)
+      const before = looks
+      await vi.advanceTimersByTimeAsync(RENAME_RECLEAR_MS * 2)
+      expect(looks).toBe(before)
+      // LIVE again, past the clear window: no tag until a look; the next check starts the looks again.
+      setShareDeps({ live: () => true })
+      clock += RENAME_CLEAR_MS
+      expect(builderTags(await hop(1))).toEqual([])
+      await checkRename(me())
+      await vi.advanceTimersByTimeAsync(RENAME_RECLEAR_MS)
+      expect(looks).toBeGreaterThan(before)
+      expect(builderTags(await hop(2))).toEqual([['builder', key]])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('this device\'s current key retired on the relay (another device\'s RETIRE): a new key, named on the next move, and the blocks go out under it', async () => {
+    let moves = 0
+    setShareDeps({ count: async () => moves })
+    const { key: old, base } = await named()
+    await surveyHere()
+    mineSome(1)
+    await flush('test')
+    expect(published.map((e) => e.pubkey)).toEqual([old])
+    hold(await retireAt(Math.floor(clock / 1000) + 1, old))
+    moves = 50_000
+    clock += RENAME_CHECK_MS
+    await checkRename(me())
+    const fresh = builderRecord(me())!.current!
+    expect(fresh).not.toBe(old)
+    expect(namedKey(me())).toBeNull()
+    // Only the new key's naming: the relay holds the old key's retirement already.
+    const step = await hop(2)
+    expect(builderTags(step)).toEqual([['builder', fresh]])
+    expect(step.tags.some((t) => t[0] === 'builder-retire')).toBe(false)
+    hold(step)
+    await confirmTags()
+    expect(namedKey(me())?.pub).toBe(fresh)
+    await settle(800)
+    await flush('test')
+    const byNew = published.filter((e) => e.pubkey === fresh)
+    expect(byNew).toHaveLength(1)
+    expect((await opened(byNew[0], base)).planes).toEqual((await opened(published[0], base)).planes)
   })
 
   it('an owed naming again lapses when no move carries it; never a loop; LOCAL asks nothing', async () => {

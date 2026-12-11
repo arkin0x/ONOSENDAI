@@ -302,12 +302,13 @@ export function noteFound(owner: string, found: ReadonlySet<string>): boolean {
   return touched
 }
 
-/** Retire this device's current key and make a new one, both carried by the next action. */
-export function retireCurrent(owner: string, now: number = Date.now()): BuilderRecord | null {
+/** Retire this device's current key and make a new one, both carried by the next action (only the new key's naming, when the relay holds a retirement of the old one already: `onRelay`). */
+export function retireCurrent(owner: string, now: number = Date.now(), onRelay?: string): BuilderRecord | null {
   const rec = records.get(owner)
   const k = rec?.keys.find((r) => r.pub === rec.current)
   if (!rec || !k) return null
-  k.retire = { signed: [], confirmed: null }
+  // Retired on the relay already (`onRelay`, the retirement's id): nothing more owed for it, only the new key's naming.
+  k.retire = { signed: [], confirmed: onRelay ?? null }
   const row = newRow(now)
   rec.keys = [...rec.keys, row]
   rec.current = row.pub

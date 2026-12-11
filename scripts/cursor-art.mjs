@@ -4,11 +4,11 @@
  * commit 2cae102a, 2023-02-23), which was the app's mouse cursor in 2024
  * (src/assets/reticle-cursor-32.png, d6bb6ddd). Framed as the 2024 PNG was:
  * the shape's width fills the square, centred up and down, so its point sits
- * at (16, 29) of 32, the hotspot (src/hooks/virtualCursor.ts CURSOR_HOTSPOT).
+ * at (8, 14) of 16 (its tip is 14.9 px down), the hotspot (src/hooks/virtualCursor.ts CURSOR_HOTSPOT).
  *
  * Each segment is a straight-sided polygon, so each pixel is covered by
  * counting a 16 x 16 grid of samples inside it: crisp, anti-aliased edges,
- * the same at 32, 64 and 128 pixels.
+ * the same at 16, 32, 64 and 128 pixels.
  *
  * Usage: node scripts/cursor-art.mjs
  */
@@ -61,5 +61,5 @@ function draw(size) {
   return PNG.sync.write(png)
 }
 
-for (const size of [32, 64, 128]) writeFileSync(new URL(`../public/cursor/triangle-${size}.png`, import.meta.url), draw(size))
-console.log('public/cursor/triangle-{32,64,128}.png written')
+for (const size of [16, 32, 64, 128]) writeFileSync(new URL(`../public/cursor/triangle-${size}.png`, import.meta.url), draw(size))
+console.log('public/cursor/triangle-{16,32,64,128}.png written')

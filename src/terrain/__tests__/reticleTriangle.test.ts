@@ -140,7 +140,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the centre reticle is the yellow triangle, its 
       expect(seen.hot.x).toBeCloseTo(seen.mid.x, 5)
       expect(seen.hot.y).toBeCloseTo(seen.mid.y, 5)
       expect(seen.tip).not.toBeNull()
-      // The art's point ends a hair under its hotspot (29.86 of 32, scripts/cursor-art.mjs): within a pixel.
+      // The art's point ends a hair under its hotspot (14.93 of 16, scripts/cursor-art.mjs): within a pixel.
       expect(Math.abs(seen.tip!.x - seen.mid.x)).toBeLessThanOrEqual(1)
       expect(seen.tip!.y - seen.mid.y).toBeGreaterThanOrEqual(-0.5)
       expect(seen.tip!.y - seen.mid.y).toBeLessThanOrEqual(1.5)

@@ -54,9 +54,9 @@
   html *,
   html *::before,
   html *::after {
-    cursor: url('/cursor/triangle-32.png') 16 29, auto !important;
-    cursor: -webkit-image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x) 16 29, auto !important;
-    cursor: image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x) 16 29, auto !important;
+    cursor: url('/cursor/triangle-16.png') 8 14, auto !important;
+    cursor: -webkit-image-set(url('/cursor/triangle-16.png') 1x, url('/cursor/triangle-32.png') 2x, url('/cursor/triangle-64.png') 4x) 8 14, auto !important;
+    cursor: image-set(url('/cursor/triangle-16.png') 1x, url('/cursor/triangle-32.png') 2x, url('/cursor/triangle-64.png') 4x) 8 14, auto !important;
   }
 }
 
@@ -67,14 +67,14 @@
   position: fixed;
   left: 0;
   top: 0;
-  width: 32px;
-  height: 32px;
+  width: 16px;
+  height: 16px;
   z-index: 2147483647;
   pointer-events: none;
   display: none;
-  background: url('/cursor/triangle-32.png') 0 0 / 32px 32px no-repeat;
-  background-image: -webkit-image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x);
-  background-image: image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x);
+  background: url('/cursor/triangle-16.png') 0 0 / 16px 16px no-repeat;
+  background-image: -webkit-image-set(url('/cursor/triangle-16.png') 1x, url('/cursor/triangle-32.png') 2x, url('/cursor/triangle-64.png') 4x);
+  background-image: image-set(url('/cursor/triangle-16.png') 1x, url('/cursor/triangle-32.png') 2x, url('/cursor/triangle-64.png') 4x);
   will-change: transform;
 }
 
@@ -15714,7 +15714,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 /* The reticle is the yellow triangle, the mouse's own cursor (owner, 2026-12-10: "ship the yellow triangle as the
    permanent cursor for the mouse in onosendai, and replace the + reticle with it"). The same picture, size and
    hotspot as the cursor (the triangle cursor at the top of this file, .vcursor; hooks/virtualCursor.ts CURSOR_SIZE and
-   CURSOR_HOTSPOT): its lower point, 16 px in and 29 px down, stands on the screen's middle where the + crossed, so the
+   CURSOR_HOTSPOT): its lower point, 8 px in and 14 px down, stands on the screen's middle where the + crossed, so the
    aim is where it always was. Touch and mouse alike, as the + was. A dark shadow keeps it clear on a bright scene.
    While the triangle stands in for a captured mouse over a card (:root[data-vcursor]), or the mouse is free
    (:root[data-mouse-free]), it is hidden, so there are never two. */
@@ -15722,12 +15722,12 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 32px;
-  height: 32px;
-  transform: translate(-16px, -29px);
-  background: url('/cursor/triangle-32.png') 0 0 / 32px 32px no-repeat;
-  background-image: -webkit-image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x);
-  background-image: image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x);
+  width: 16px;
+  height: 16px;
+  transform: translate(-8px, -14px);
+  background: url('/cursor/triangle-16.png') 0 0 / 16px 16px no-repeat;
+  background-image: -webkit-image-set(url('/cursor/triangle-16.png') 1x, url('/cursor/triangle-32.png') 2x, url('/cursor/triangle-64.png') 4x);
+  background-image: image-set(url('/cursor/triangle-16.png') 1x, url('/cursor/triangle-32.png') 2x, url('/cursor/triangle-64.png') 4x);
   filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.85));
   pointer-events: none;
 }

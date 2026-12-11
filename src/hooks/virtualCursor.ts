@@ -48,11 +48,11 @@
 import { isSceneCanvas } from '../scene/sceneCanvas'
 
 /** The triangle's size, in CSS pixels, for the real cursor and the drawn one alike. */
-export const CURSOR_SIZE = 32
+export const CURSOR_SIZE = 16
 /** Where the triangle points: the tip of its lower point, in CSS pixels from its top left (scripts/cursor-art.mjs). */
-export const CURSOR_HOTSPOT = { x: 16, y: 29 } as const
+export const CURSOR_HOTSPOT = { x: 8, y: 14 } as const
 /** The triangle at 1x, 2x and 4x (public/cursor/, drawn by scripts/cursor-art.mjs). */
-export const CURSOR_ART = ['/cursor/triangle-32.png', '/cursor/triangle-64.png', '/cursor/triangle-128.png'] as const
+export const CURSOR_ART = ['/cursor/triangle-16.png', '/cursor/triangle-32.png', '/cursor/triangle-64.png'] as const
 /** The attribute that stands for :hover on what is under the triangle (the page's :hover rules are mirrored onto it). */
 export const HOVER_ATTR = 'data-vhover'
 

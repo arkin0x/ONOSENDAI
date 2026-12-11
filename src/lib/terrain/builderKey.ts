@@ -89,6 +89,10 @@ export interface BuilderKeyRow {
   retire?: { signed: string[]; confirmed: string | null }
   /** When the newest action found on the relay naming this key was made (unix s); unknown for a key named before this was kept (it is read once by id). */
   namedAt?: number
+  /** The naming (`named`) whose own date `namedAt` is: when it is not `named`, the current naming's date is not known here. */
+  namedAtId?: string
+  /** The dates (unix s) of the namings of this key found on the relay, oldest first (NAMINGS_KEPT): where readers can find one back from a layer. */
+  namings?: number[]
   /** When each action signed carrying its `builder` tag was made (unix s), by id, while it waits to be found on the relay. */
   signedAt?: Record<string, number>
   /**
@@ -110,6 +114,15 @@ export interface BuilderKeyRow {
    * naming. A naming again since owes one more.
    */
   layerAfter?: string
+}
+
+/** The dates of a key's namings kept (BuilderKeyRow `namings`), the newest. */
+export const NAMINGS_KEPT = 16
+
+/** A naming of the key found on the relay, `id` made at `at` (unix s): its date kept, and `namedAt` set when it is the newest. */
+function noteNamingDate(k: BuilderKeyRow, id: string, at: number): void {
+  k.namings = [...new Set([...(k.namings ?? (k.namedAt !== undefined ? [k.namedAt] : [])), at])].sort((a, b) => a - b).slice(-NAMINGS_KEPT)
+  if (k.namedAt === undefined || at >= k.namedAt) { k.namedAt = at; if (id === k.named) k.namedAtId = id }
 }
 
 /** An owed naming again that has not lapsed (RENAME_OWED_MS). */
@@ -290,7 +303,12 @@ export function noteFound(owner: string, found: ReadonlySet<string>): boolean {
   for (const k of rec.keys) {
     if (k.named === null && !k.retire) {
       const hit = [...k.naming].reverse().find((id) => found.has(id))
-      if (hit) { k.named = hit; k.naming = []; k.namedAt = k.signedAt?.[hit]; k.signedAt = undefined; touched = true }
+      if (hit) {
+        const at = k.signedAt?.[hit]
+        k.named = hit; k.naming = []; k.namedAt = undefined; k.namedAtId = undefined; k.signedAt = undefined
+        if (at !== undefined) noteNamingDate(k, hit, at)
+        touched = true
+      }
     } else if (k.named !== null && !k.retire && k.rename?.signed.length) {
       // Named again: its newest naming is now this one, and the moves behind it are counted from here.
       const hits = k.rename.signed.filter((id) => found.has(id))
@@ -298,7 +316,8 @@ export function noteFound(owner: string, found: ReadonlySet<string>): boolean {
         const newest = hits.reduce((a, b) => ((k.signedAt?.[b] ?? 0) >= (k.signedAt?.[a] ?? 0) ? b : a))
         const at = k.signedAt?.[newest]
         k.named = newest
-        if (at !== undefined) k.namedAt = Math.max(k.namedAt ?? 0, at)
+        // Its date unknown (not kept as it was signed): `namedAtId` no longer names it, and it is read by id when asked for.
+        if (at !== undefined) noteNamingDate(k, newest, at)
         k.rename = { ...k.rename, signed: [] }
         k.signedAt = undefined
         touched = true
@@ -347,13 +366,14 @@ export function renameOwed(owner: string, now: number = Date.now()): BuilderKeyR
   return k && !k.voidOnRelay && owedLive(k, now) ? k : null
 }
 
-/** When the key's newest naming on the relay was made (unix s), read by id for a key named before it was kept. */
-export function noteNamedAt(owner: string, pub: string, at: number): void {
+/** When the key's naming `id` (its current one, `named`) was made (unix s), read by id on the relay when it was not kept as it was signed. */
+export function noteNamedAt(owner: string, pub: string, at: number, id?: string): void {
   const rec = records.get(owner)
   const k = rec?.keys.find((r) => r.pub === pub)
-  if (!rec || !k || (k.namedAt !== undefined && k.namedAt >= at)) return
-  k.namedAt = at
-  changed(rec)
+  if (!rec || !k) return
+  const before = JSON.stringify([k.namedAt, k.namedAtId, k.namings])
+  noteNamingDate(k, id ?? '', at)
+  if (JSON.stringify([k.namedAt, k.namedAtId, k.namings]) !== before) changed(rec)
 }
 
 /**
@@ -389,15 +409,15 @@ export function noteVoidOnRelay(owner: string, pub: string, id: string): void {
 /**
  * The current key when a layer of it is owed after its newest naming
  * (store/terrainShare.ts layerAfterRename): named again at least once and
- * found on the relay, its naming's date known, not retired here or there,
- * and no naming again owed now. Readers that cannot reach the naming in the
+ * found on the relay, not retired here or there, and no naming again owed
+ * now (whether a layer is needed at all is the relay's to say). Readers that cannot reach the naming in the
  * author's newest moves look for it back from the key's newest layer
  * (builderStatus.ts NEWEST_PAGES), so a naming again with no layer after it
  * is lost to them once it falls behind (review of #1236, M1).
  */
 export function layerAfterOwed(owner: string, now: number = Date.now()): BuilderKeyRow | null {
   const k = namedKey(owner)
-  if (!k || !k.named || !k.rename || k.namedAt === undefined || k.voidOnRelay || owedLive(k, now)) return null
+  if (!k || !k.named || !k.rename || k.voidOnRelay || owedLive(k, now)) return null
   return k.layerAfter === k.named ? null : k
 }
 

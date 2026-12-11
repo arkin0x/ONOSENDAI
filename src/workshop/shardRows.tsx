@@ -1,5 +1,6 @@
 /**
  * shardRows.tsx - the SHARD sheet's rows that carry their own state: BOUNCE,
+ * LINE UP WITH BLOCKS,
  * OPACITY, and the bouncy shard's chip that MENU's list wears too. Moved out
  * of Workshop.tsx when the workshop was split by place (workshop redesign,
  * phase 1). OPACITY's rail is the shared RailRow (railRow.tsx) that POINT
@@ -13,6 +14,7 @@ import { OPACITY_MIN, clampOpacity, opacityAt, opacityFraction, opacityPercent, 
 import { BOUNCE_MAX, BOUNCE_MIN, BOUNCE_PRESETS, BOUNCE_REFLECT, BOUNCE_START, bounceChip, bounceChipTip, bounceOf, clampBounce, springboardOf } from '../lib/walkBounce'
 import { useWorkshop } from '../store/useWorkshop'
 import { RailRow } from './railRow'
+import { originIsCorner } from '../lib/shardOrigin'
 import { isPortal } from '../lib/portal'
 
 /**
@@ -137,4 +139,23 @@ export function BounceChip({ shard }: { shard: Pick<ShardModel, 'extra'> }): JSX
   const label = bounceChip(shard)
   if (!label) return null
   return <span className="workshop__tag ws__bounce-chip" title={bounceChipTip(shard)}>{label}</span>
+}
+
+/**
+ * LINE UP WITH BLOCKS (DECK-0003 §1.21): whether the shard is drawn from its
+ * gibson's low corner, where a block's corner is, or from its centre, as
+ * every shard was before the field. On for a new shard; an existing one
+ * shows what it says. A copy already hidden inline keeps its own payload and
+ * does not move, but a LIVE LINK hide follows the published object, and a
+ * shard edited in place and published again moves with it.
+ */
+export function LineUpRow(): JSX.Element {
+  const on = useWorkshop((s) => { const c = s.current(); return c ? originIsCorner(c) : true })
+  return (
+    <div className="workshop__row">
+      <Field id="ws-line-up" label="line up with blocks" hint="sits on the block grid">
+        <Switch id="ws-line-up" className="ui-switch--ok" checked={on} onCheckedChange={(v) => useWorkshop.getState().setLineUp(v)} />
+      </Field>
+    </div>
+  )
 }

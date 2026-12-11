@@ -57,7 +57,9 @@ describe('the automatic height of a shard', () => {
   })
 
   it('every fit in the bar is bounded by autoMax, none by the ceiling', () => {
-    expect(BAR).toMatch(/autoFitHeight\(\{[^}]*autoMax \}\)/)
+    expect(BAR).toMatch(/autoFitHeight\(\{[^}]*autoMax, corner \}\)/)
+    // A "corner" shard or look is fitted where it is hidden (review of #988, M3).
+    expect(BAR).toContain('const corner = useShards(pendingCorner)')
     expect(BAR).toContain('seedDraftHeight(pending.seed.fit, cursor, plane, step, autoMax)')
     expect(BAR).not.toMatch(/fitHeight(All)?\([^)]*ceiling\)/)
   })

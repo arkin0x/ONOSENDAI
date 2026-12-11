@@ -37,10 +37,10 @@
  */
 
 import { samePosition, useCyberspace } from './useCyberspace'
-import { useShards } from './useShards'
+import { pendingCorner, useShards } from './useShards'
 import { useBuilder } from './useBuilder'
 import { moveStepOf } from '../lib/buildCursor'
-import { MAX_SCALE_EXP, deployPoint } from '../lib/space'
+import { MAX_SCALE_EXP, shardDeployPoint } from '../lib/space'
 
 /** Whether STEP can be changed now: a deploy lined up, not hiding, in BUILD mode, with its free view's cursor to drive. */
 export function stepOpen(): boolean {
@@ -69,7 +69,9 @@ export function stepBuild(delta: 1 | -1): void {
   const settle = cs.buildSettle
   // On the placement itself (`buildExact`), STEP changes only how far a move goes.
   if (to < from && !cs.buildExact && !(settle && samePosition(settle.at, cs.cursor))) {
-    const at = deployPoint(cs.cursor, from, useShards.getState().deployHeight)
+    // Held where the placement stands at the old step: the cell's centre, or its low corner for a "corner" shard or
+    // look (DECK-0003 §1.21), which a finer cell's corner keeps exactly, so its ghost does not jump (review of #988).
+    const at = shardDeployPoint(cs.cursor, from, useShards.getState().deployHeight, pendingCorner(useShards.getState()))
     useCyberspace.setState({ cursor: at, buildSettle: { at, from: { ...cs.cursor } } })
   }
   useCyberspace.getState().setBuildStep(to)

@@ -11,7 +11,7 @@
 import { chromium } from 'playwright'
 import { readFileSync } from 'node:fs'
 const [BEFORE, AFTER, ART_DIR] = process.argv.slice(2)
-const page = (css, reticle) => '<!doctype html><html><head><style>' + css + '\nbody{background:#000}</style></head>'
+const page = (css, reticle, cls = '') => `<!doctype html><html class="${cls}"><head><style>` + css + '\nbody{background:#000}</style></head>'
   + '<body><div class="app"><div class="scene-view" style="position:relative;width:100%;height:100%;overflow:hidden">'
   + '<canvas data-scene="main" style="display:block;width:100%;height:100%"></canvas></div>'
   + (reticle ? '<span class="terrain-crosshair" aria-hidden="true"></span><span class="terrain-crosshair-ring" aria-hidden="true"></span>' : '')
@@ -24,7 +24,7 @@ const out = {}
 for (const [name, css, reticle] of [['none', readFileSync(AFTER, 'utf8'), false], ['before-blend', readFileSync(BEFORE, 'utf8'), true], ['after-backdrop', readFileSync(AFTER, 'utf8'), true], ['none-again', readFileSync(AFTER, 'utf8'), false]]) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })
   const tab = await ctx.newPage()
-  const html = page(css, reticle)
+  const html = page(css, reticle, name === 'after-backdrop' ? 'reticle-threshold' : '')
   await tab.route('**/*', (r) => { const u = r.request().url(); const m = /\/cursor\/(triangle-\d+\.png)$/.exec(u); if (m) return r.fulfill({ contentType: 'image/png', body: readFileSync(`${ART_DIR}/${m[1]}`) }); return u === 'http://cost.test/' ? r.fulfill({ contentType: 'text/html', body: html }) : r.abort() })
   await tab.goto('http://cost.test/')
   await tab.waitForTimeout(1500)

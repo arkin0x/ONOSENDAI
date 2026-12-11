@@ -15729,27 +15729,31 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   letter-spacing: 0.04em;
   text-align: center;
 }
-/* The reticle is the mouse's triangle (owner, 2026-12-10: "replace the + reticle with it"), drawn in white or black,
-   whichever stands out from what is behind it (owner, 2026-12-11: "let's make the reticle a color inversion of what is
-   behind it rather than yellow", then "many colors of blocks, for instance driftsilt, that turns the reticle a gray
-   color that is hard to distinguish from the driftsilt. I wouldn't mind applying a light algo to boost contrast
-   regardless of the underlying color"). A plain inversion turns a mid colour into another mid colour; instead the
-   scene behind it is thresholded: made grey (grayscale), pushed to pure black or pure white about half brightness (a
-   contrast of 1000), then inverted, so it is pure white over anything dark and pure black over anything light. Under it
-   lies a 1 px hairline of the opposite shade (the same threshold, not inverted), so where the scene sits near half
-   brightness and either shade is near it, the edge still reads, as a system cursor's outline does.
-   Drawn with backdrop-filter on two layers (::before the hairline, ::after the triangle), each cut to its shape by a
-   clip path (the art's vector, scripts/cursor-art.mjs; a mask with backdrop-filter is not to be trusted in Safari), on a
-   box 2 px bigger all round than the art so the hairline fits. Where backdrop-filter is not known, white over a black
-   hairline.
+/* The reticle is the mouse's triangle (owner, 2026-12-10: "replace the + reticle with it"), drawn so it stands out from
+   what is behind it, two ways by the browser's engine (lib/reticleEngine.ts sets the root's class at boot):
+   - the blend, everywhere but where the threshold is opted into (WebKit first: Safari on the Mac, every browser on an
+     iPhone or iPad), the way that shipped first and is never blank: white, cut to the triangle by the cursor's own art
+     as a mask, blended by difference, so it is the colour inversion of what is behind it (owner, 2026-12-11: "let's
+     make the reticle a color inversion of what is behind it rather than yellow");
+   - the threshold, on :root.reticle-threshold (Blink, where it is rendered and tested over the scene's canvas): a plain
+     inversion turns a mid colour into another mid colour (owner, 2026-12-11: "many colors of blocks, for instance
+     driftsilt, that turns the reticle a gray color that is hard to distinguish from the driftsilt. I wouldn't mind
+     applying a light algo to boost contrast regardless of the underlying color"), so the scene behind it is made grey
+     (grayscale), pushed to pure black or pure white about half brightness (a contrast of 1000), then inverted: pure
+     white over anything dark, pure black over anything light. Under it lies a 1 px hairline of the opposite shade (the
+     same threshold, not inverted), so where the scene sits near half brightness the edge still reads, as a system
+     cursor's outline does. Drawn with backdrop-filter on two layers (::before the hairline, ::after the triangle), each
+     cut by a clip path from the art's vector (scripts/cursor-art.mjs), on a box 2 px bigger all round than the art so
+     the hairline fits; the box itself has no mask, no blend and no background. Where backdrop-filter is not known,
+     white over a black hairline.
    The cursor's size and its hotspot (hooks/virtualCursor.ts CURSOR_SIZE, CURSOR_HOTSPOT = RETICLE_CENTRE): the
    triangle's own centre (10 px in and 8 px down, the centre of its three-fold shape, where its three corners are
    equally far) stands exactly on the screen's middle, the aim, so it sits centred in a hold's ring and in anything round
    drawn there (owner, 2026-12-11: "i want the new reticle to be exactly centered"). Touch and mouse alike.
-   Drawn beside .terrainview, not in it (terrain/TerrainView.tsx), with nothing over it that has a filter, an opacity
-   below 1, a mask or a blend: any of those would be its backdrop's root, and it would see only what is in that box,
-   never the scene's canvas. For the same reason the handoff fades and scales the two layers, never this box (its own
-   opacity below 1 would hide the scene from them).
+   Drawn beside .terrainview, not in it (terrain/TerrainView.tsx): that box is a stacking context, and a blend inside
+   one, or a backdrop under anything with a filter, an opacity below 1, a mask or a blend, sees only what is in that
+   box, never the scene's canvas. For the same reason the threshold's handoff fades and scales its two layers, never
+   the box (its own opacity below 1 would hide the scene from them); the blend's fades and scales the box.
    While the drawn triangle stands in for a captured mouse over a card (:root[data-vcursor]), or the mouse is free
    (:root[data-mouse-free]), it is hidden, so there are never two triangles. */
 .terrain-crosshair,
@@ -15766,8 +15770,25 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   z-index: 5;
   pointer-events: none;
 }
-.terrain-crosshair::before,
-.terrain-crosshair::after {
+/* The blend. */
+.terrain-crosshair {
+  background: #fff;
+  -webkit-mask: url('/cursor/triangle-20.png') 0 0 / 20px 20px no-repeat;
+  -webkit-mask-image: -webkit-image-set(url('/cursor/triangle-20.png') 1x, url('/cursor/triangle-40.png') 2x, url('/cursor/triangle-80.png') 4x);
+  mask: url('/cursor/triangle-20.png') 0 0 / 20px 20px no-repeat;
+  mask-image: image-set(url('/cursor/triangle-20.png') 1x, url('/cursor/triangle-40.png') 2x, url('/cursor/triangle-80.png') 4x);
+  mix-blend-mode: difference;
+  transform-origin: 10px 8px;
+}
+/* The threshold. */
+:root.reticle-threshold .terrain-crosshair {
+  background: none;
+  -webkit-mask: none;
+  mask: none;
+  mix-blend-mode: normal;
+}
+:root.reticle-threshold .terrain-crosshair::before,
+:root.reticle-threshold .terrain-crosshair::after {
   content: '';
   position: absolute;
   inset: -2px;
@@ -15776,17 +15797,17 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   -webkit-backdrop-filter: grayscale(1) contrast(1000);
   backdrop-filter: grayscale(1) contrast(1000);
 }
-.terrain-crosshair::before {
+:root.reticle-threshold .terrain-crosshair::before {
   clip-path: path('M10.31 21.91 L3.62 10.32 L5.89 6.4 L11.47 16.06 L17.07 16.06 L13.69 21.91 Z M4.22 11.36 L7.02 6.51 L18.18 6.51 L15.91 2.58 L2.53 2.59 L0.85 5.51 Z M11.93 17.09 L16.47 17.09 L23.15 5.51 L21.47 2.58 L14.71 2.59 L17.51 7.43 Z');
 }
-.terrain-crosshair::after {
+:root.reticle-threshold .terrain-crosshair::after {
   -webkit-backdrop-filter: grayscale(1) contrast(1000) invert(1);
   backdrop-filter: grayscale(1) contrast(1000) invert(1);
   clip-path: path('M10.89 20.91 L4.78 10.32 L5.89 8.4 L10.89 17.06 L15.33 17.06 L13.11 20.91 Z M4.22 9.36 L6.44 5.51 L16.44 5.51 L15.33 3.58 L3.11 3.59 L2 5.51 Z M13.67 16.09 L15.89 16.09 L22 5.51 L20.89 3.58 L16.44 3.59 L18.67 7.43 Z');
 }
 @supports not ((backdrop-filter: grayscale(1)) or (-webkit-backdrop-filter: grayscale(1))) {
-  .terrain-crosshair::before { background: #000; }
-  .terrain-crosshair::after { background: #fff; }
+  :root.reticle-threshold .terrain-crosshair::before { background: #000; }
+  :root.reticle-threshold .terrain-crosshair::after { background: #fff; }
 }
 /* The tutorial's pulse on the reticle (the MINE step, .demo-pulse): the mask would cut its ring away, so the ring is
    drawn by the bare box beside it. */
@@ -15815,24 +15836,30 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
    transition we could do between locking the cursor and unlocking it"; hooks/cursorHandoff.ts sets the attribute, the
    length and the delay, on the reticle itself so no change reaches the rest of the page): captured, the reticle
    settles in at the centre, fading in (and, with -scale, from 1.7 to its size; owner, 2026-12-11: "I like the subtle
-   growth and shrink animation, but they are too subtle"); freed, it lets go, fading out (and growing to 1.7). Its two
-   layers move together (never the box: see above), by transform and opacity only, on the compositor. Reduced motion:
-   none, the switch is instant. */
-:root[data-reticle-motion="settle"] .terrain-crosshair::before,
-:root[data-reticle-motion="settle"] .terrain-crosshair::after { animation: reticle-settle var(--reticle-ms, 170ms) ease-out var(--reticle-delay, 0ms) both; }
-:root[data-reticle-motion="settle-scale"] .terrain-crosshair::before,
-:root[data-reticle-motion="settle-scale"] .terrain-crosshair::after { animation: reticle-settle-scale var(--reticle-ms, 170ms) ease-out var(--reticle-delay, 0ms) both; }
-:root[data-reticle-motion="release"] .terrain-crosshair::before,
-:root[data-reticle-motion="release"] .terrain-crosshair::after { animation: reticle-release var(--reticle-ms, 170ms) ease-out var(--reticle-delay, 0ms) both; }
-:root[data-reticle-motion="release-scale"] .terrain-crosshair::before,
-:root[data-reticle-motion="release-scale"] .terrain-crosshair::after { animation: reticle-release-scale var(--reticle-ms, 170ms) ease-out var(--reticle-delay, 0ms) both; }
+   growth and shrink animation, but they are too subtle"); freed, it lets go, fading out (and growing to 1.7). By
+   transform and opacity only, on the compositor: the blend's box, or the threshold's two layers together (never its
+   box: see above). Reduced motion: none, the switch is instant. */
+:root:not(.reticle-threshold)[data-reticle-motion="settle"] .terrain-crosshair,
+:root.reticle-threshold[data-reticle-motion="settle"] .terrain-crosshair::before,
+:root.reticle-threshold[data-reticle-motion="settle"] .terrain-crosshair::after { animation: reticle-settle var(--reticle-ms, 170ms) ease-out var(--reticle-delay, 0ms) both; }
+:root:not(.reticle-threshold)[data-reticle-motion="settle-scale"] .terrain-crosshair,
+:root.reticle-threshold[data-reticle-motion="settle-scale"] .terrain-crosshair::before,
+:root.reticle-threshold[data-reticle-motion="settle-scale"] .terrain-crosshair::after { animation: reticle-settle-scale var(--reticle-ms, 170ms) ease-out var(--reticle-delay, 0ms) both; }
+:root:not(.reticle-threshold)[data-reticle-motion="release"] .terrain-crosshair,
+:root.reticle-threshold[data-reticle-motion="release"] .terrain-crosshair::before,
+:root.reticle-threshold[data-reticle-motion="release"] .terrain-crosshair::after { animation: reticle-release var(--reticle-ms, 170ms) ease-out var(--reticle-delay, 0ms) both; }
+:root:not(.reticle-threshold)[data-reticle-motion="release-scale"] .terrain-crosshair,
+:root.reticle-threshold[data-reticle-motion="release-scale"] .terrain-crosshair::before,
+:root.reticle-threshold[data-reticle-motion="release-scale"] .terrain-crosshair::after { animation: reticle-release-scale var(--reticle-ms, 170ms) ease-out var(--reticle-delay, 0ms) both; }
 @keyframes reticle-settle { from { opacity: 0; } to { opacity: 1; } }
 @keyframes reticle-settle-scale { from { opacity: 0; transform: scale(1.7); } to { opacity: 1; transform: scale(1); } }
 @keyframes reticle-release { from { opacity: 1; } to { opacity: 0; } }
 @keyframes reticle-release-scale { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(1.7); } }
+/* Important: the rules above are more specific, by the engine's class. */
 @media (prefers-reduced-motion: reduce) {
+  :root[data-reticle-motion] .terrain-crosshair,
   :root[data-reticle-motion] .terrain-crosshair::before,
-  :root[data-reticle-motion] .terrain-crosshair::after { animation: none; }
+  :root[data-reticle-motion] .terrain-crosshair::after { animation: none !important; }
 }
 
 /* A hold's progress at the cross (terrain/HoldRing.tsx; owner, 2026-11-27: "my thumb covers the bar"): a thin ring round

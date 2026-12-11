@@ -41,7 +41,7 @@ const COLOURS = [
 ]
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
 
-const page = (css) => '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
+const page = (css, cls = '') => `<!doctype html><html class="${cls}"><head>` + '<meta name="viewport" content="width=device-width, initial-scale=1">'
   + `<style>${css}\nbody{background:#000}</style></head>`
   + '<body><div class="app"><div class="scene-view" style="position:relative;width:100%;height:100%;overflow:hidden">'
   + '<canvas data-scene="main" style="display:block;width:100%;height:100%"></canvas></div>'
@@ -56,7 +56,8 @@ const ZOOM = 6
 const browser = await ENGINE.launch(ENGINE === chromium ? { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } : {})
 const crops = {}
 for (const [side, file] of [['before', BEFORE], ['after', AFTER]]) {
-  const html = page(readFileSync(file, 'utf8'))
+  // AFTER as Blink draws it (lib/reticleEngine.ts sets the class there); WebKit keeps the blend, as BEFORE.
+  const html = page(readFileSync(file, 'utf8'), side === 'after' ? 'reticle-threshold' : '')
   for (const scale of [1, 2]) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: scale })
     const tab = await ctx.newPage()

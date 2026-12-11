@@ -29,6 +29,7 @@ import { chromium, type Browser, type Page } from 'playwright'
 import { ON_ATTR, RETICLE_CENTRE } from '../../hooks/virtualCursor'
 import { FREE_ATTR } from '../../hooks/useMouseLock'
 import { HANDOFF_ATTR, MOTION_ATTR } from '../../hooks/cursorHandoff'
+import { THRESHOLD_CLASS } from '../../lib/reticleEngine'
 import { RING_R } from '../holdProgress'
 
 const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
@@ -86,7 +87,9 @@ interface Seen {
   ringInner: number
   /** The top of the ring's name plate under it, below the middle, in CSS pixels. */
   labelTop: number
+  /** The box's mix-blend-mode, and the triangle layer's backdrop-filter. */
   blend: string
+  backdrop: string
   hiddenOnCard: boolean
   hiddenFree: boolean
   pulsedFree: boolean
@@ -165,7 +168,7 @@ async function drawnOver(tab: Page, mid: { x: number; y: number }, scale: number
   }, { b64: shot.toString('base64'), half, scale, bg })
 }
 
-async function look(w: number, h: number, scale: number, touch: boolean): Promise<Seen> {
+async function look(w: number, h: number, scale: number, touch: boolean, threshold: boolean): Promise<Seen> {
   const ctx = await browser!.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: scale, hasTouch: touch, isMobile: touch })
   try {
     const tab = await ctx.newPage()
@@ -176,6 +179,8 @@ async function look(w: number, h: number, scale: number, touch: boolean): Promis
       return url === 'http://reticle.test/' ? r.fulfill({ contentType: 'text/html', body: PAGE }) : r.abort()
     })
     await tab.goto('http://reticle.test/', { waitUntil: 'load' })
+    // The engine's class, as lib/reticleEngine.ts sets it at boot (Blink), or none (WebKit, and anything unproven).
+    if (threshold) await tab.evaluate((c) => document.documentElement.classList.add(c), THRESHOLD_CLASS)
     // Let the mask image arrive and draw.
     await tab.waitForTimeout(200)
     const box = await tab.evaluate((spot) => {
@@ -196,7 +201,8 @@ async function look(w: number, h: number, scale: number, touch: boolean): Promis
       const label = document.querySelector('.hold-ring__label')!.getBoundingClientRect()
       return { inner: r.width / 2 - line / 2, labelTop: label.top - innerHeight / 2 }
     })
-    const blend = await tab.evaluate(() => getComputedStyle(document.querySelector('.terrain-crosshair')!, '::after').backdropFilter)
+    const blend = await tab.evaluate(() => getComputedStyle(document.querySelector('.terrain-crosshair')!).mixBlendMode)
+    const backdrop = await tab.evaluate(() => getComputedStyle(document.querySelector('.terrain-crosshair')!, '::after').backdropFilter)
     const shownWith = (attrs: Record<string, string>, pulse = false, { ring = false, bag = false, covered = false } = {}): Promise<boolean> => tab.evaluate(({ attrs, pulse, ring, bag, covered }) => {
       const root = document.documentElement
       const r = document.querySelector('.terrain-crosshair')!
@@ -234,8 +240,10 @@ async function look(w: number, h: number, scale: number, touch: boolean): Promis
       r.style.setProperty('--reticle-ms', '130ms')
       r.style.setProperty('--reticle-delay', '60ms')
       root.setAttribute(attr, value)
-      const read = (layer: string): string => { const st = getComputedStyle(r, layer); return `${st.animationName} ${st.animationDuration} ${st.animationDelay}` }
-      const out = read('::after') === read('::before') ? read('::after') : `${read('::after')} / ${read('::before')}`
+      const read = (layer: string | null): string => { const st = getComputedStyle(r, layer); return `${st.animationName} ${st.animationDuration} ${st.animationDelay}` }
+      // The threshold's two layers move together; the blend's box moves.
+      const out = !root.classList.contains('reticle-threshold') ? read(null)
+        : read('::after') === read('::before') ? read('::after') : `${read('::after')} / ${read('::before')}`
       root.removeAttribute(attr)
       return out
     }, { attr: MOTION_ATTR, value })
@@ -251,7 +259,7 @@ async function look(w: number, h: number, scale: number, touch: boolean): Promis
     const cursor = await cursorWith(false)
     await tab.emulateMedia({ reducedMotion: 'reduce' })
     const reducedMotion = await animation('settle-scale')
-    return { ...box, dark, light, driftsilt, midGrey, ringInner: ring.inner, labelTop: ring.labelTop, blend, hiddenOnCard, hiddenFree, pulsedFree, pulsedKept, ringFree, ringKept, ringCaptured, keptOverHides, hiddenBag, hiddenCovered, releasingFree, motion, reducedMotion, handoffCursor, cursor }
+    return { ...box, dark, light, driftsilt, midGrey, backdrop, ringInner: ring.inner, labelTop: ring.labelTop, blend, hiddenOnCard, hiddenFree, pulsedFree, pulsedKept, ringFree, ringKept, ringCaptured, keptOverHides, hiddenBag, hiddenCovered, releasingFree, motion, reducedMotion, handoffCursor, cursor }
   } finally {
     await ctx.close()
   }
@@ -259,15 +267,23 @@ async function look(w: number, h: number, scale: number, touch: boolean): Promis
 
 describe.skipIf(!HAVE_CHROMIUM)('the centre reticle is the triangle, white or black against the scene, its centre on the aim (owner, 2026-12-10, 2026-12-11)', () => {
   for (const [name, w, h, scale, touch] of [['phone 390x844', 390, 844, 3, true], ['desktop 1440x900', 1440, 900, 1, false], ['laptop 1280x800 at 2x', 1280, 800, 2, false]] as const) {
-    it(`${name}: its centre is the screen's middle, exactly; light over dark space, dark over a bright block, never yellow; inside a hold's ring; hidden while the drawn triangle shows or the mouse is free; the handoff's motion`, async () => {
-      const seen = await look(w, h, scale, touch)
+   for (const [way, threshold] of [['the threshold (Blink)', true], ['the blend (no engine class: WebKit, and anything unproven)', false]] as const) {
+    it(`${name}, ${way}: its centre is the screen's middle, exactly; light over dark space, dark over a bright block, never yellow, never blank; inside a hold's ring; hidden while the drawn triangle shows or the mouse is free; the handoff's motion`, async () => {
+      const seen = await look(w, h, scale, touch, threshold)
       // By the box: on whole pixels (crisp at 1x, 2x and 3x), its centre within half a pixel of the aim.
       expect(Number.isInteger(seen.corner.x)).toBe(true)
       expect(Number.isInteger(seen.corner.y)).toBe(true)
       expect(Math.abs(seen.hot.x - seen.mid.x)).toBeLessThanOrEqual(0.5)
       expect(Math.abs(seen.hot.y - seen.mid.y)).toBeLessThanOrEqual(0.5)
-      // Thresholded, then inverted: the triangle is white or black, whichever stands out from what is behind it.
-      expect(seen.blend).toBe('grayscale(1) contrast(1000) invert(1)')
+      if (threshold) {
+        // Thresholded, then inverted: the triangle is white or black, whichever stands out from what is behind it.
+        expect(seen.backdrop).toBe('grayscale(1) contrast(1000) invert(1)')
+        expect(seen.blend).toBe('normal')
+      } else {
+        // Without the class, the blend that shipped first: the colour inversion, and no backdrop layer at all.
+        expect(seen.blend).toBe('difference')
+        expect(seen.backdrop).toBe('none')
+      }
       for (const drawn of [seen.dark, seen.light]) {
         expect(drawn.count).toBeGreaterThan(20 * scale * scale)
         expect(drawn.yellow).toBe(false)
@@ -280,14 +296,19 @@ describe.skipIf(!HAVE_CHROMIUM)('the centre reticle is the triangle, white or bl
       }
       expect(seen.dark.mean).toBeGreaterThan(170)
       expect(seen.light.mean).toBeLessThan(80)
-      // A colour an inversion turned grey: pure white over Driftsilt (darker than half), and pure black or white over a
-      // mid grey, the hairline of the other round it. Each drawn about as fully as over black (backdrop-filter reads the
-      // canvas; at 1x its edge pixels, half covered, are nearer the scene's colour and fewer count).
-      expect(seen.driftsilt.count).toBeGreaterThan(seen.dark.count * 0.55)
-      expect(seen.driftsilt.mean).toBeGreaterThan(235)
-      expect(seen.driftsilt.pure).toBeGreaterThan(0.8)
-      expect(seen.midGrey.count).toBeGreaterThan(seen.dark.count * 0.55)
-      expect(seen.midGrey.pure).toBeGreaterThan(0.8)
+      if (threshold) {
+        // A colour an inversion turned grey: pure white over Driftsilt (darker than half), and pure black or white over
+        // a mid grey, the hairline of the other round it. Each drawn about as fully as over black (backdrop-filter reads
+        // the canvas; at 1x its edge pixels, half covered, are nearer the scene's colour and fewer count).
+        expect(seen.driftsilt.count).toBeGreaterThan(seen.dark.count * 0.55)
+        expect(seen.driftsilt.mean).toBeGreaterThan(235)
+        expect(seen.driftsilt.pure).toBeGreaterThan(0.8)
+        expect(seen.midGrey.count).toBeGreaterThan(seen.dark.count * 0.55)
+        expect(seen.midGrey.pure).toBeGreaterThan(0.8)
+      } else {
+        // The blend is drawn over Driftsilt too (its inversion, a blue): never blank.
+        expect(seen.driftsilt.count).toBeGreaterThan(20 * scale * scale)
+      }
       expect(seen.labelTop).toBeGreaterThan(seen.ringInner)
       expect(seen.hiddenOnCard).toBe(true)
       // Free with a mouse: hidden, the real cursor the only triangle.
@@ -313,5 +334,6 @@ describe.skipIf(!HAVE_CHROMIUM)('the centre reticle is the triangle, white or bl
         expect(seen.cursor).toContain('triangle-20.png')
       }
     }, 60_000)
+   }
   }
 })

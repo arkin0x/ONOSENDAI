@@ -614,11 +614,34 @@ describe('the real cursor (owner, 2026-12-03: "keep it the yellow arrow always")
 describe('the centre reticle (owner, 2026-12-10: "replace the + reticle with it"; 2026-12-11: "a color inversion of what is behind it", "boost contrast regardless of the underlying color")', () => {
   const css = readFileSync(resolve(__dirname, '../../styles.css'), 'utf8')
   const box = /\n\.terrain-crosshair,\n\.terrain-crosshair-ring \{([^}]*)\}/.exec(css)?.[1] ?? ''
-  const layers = /\n\.terrain-crosshair::before,\n\.terrain-crosshair::after \{([^}]*)\}/.exec(css)?.[1] ?? ''
+  // The blend, by default: the box itself.
+  const blendRule = /\n\.terrain-crosshair \{([^}]*)\}/.exec(css)?.[1] ?? ''
+  // The threshold, under the engine's class (lib/reticleEngine.ts): the box made bare, then its two layers.
+  const T = ':root\\.reticle-threshold \\.terrain-crosshair'
+  const bare = new RegExp(`\\n${T} \\{([^}]*)\\}`).exec(css)?.[1] ?? ''
+  const layers = new RegExp(`\\n${T}::before,\\n${T}::after \\{([^}]*)\\}`).exec(css)?.[1] ?? ''
   // Each layer's own rule (after the rule for both).
-  const halo = /\}\n\.terrain-crosshair::before \{([^}]*)\}/.exec(css)?.[1] ?? ''
-  const fill = /\}\n\.terrain-crosshair::after \{([^}]*)\}/.exec(css)?.[1] ?? ''
-  it('is the cursor\'s triangle at its size: the scene behind it thresholded to pure white or black, over a hairline of the other; no yellow, no blend', () => {
+  const halo = new RegExp(`\\}\\n${T}::before \\{([^}]*)\\}`).exec(css)?.[1] ?? ''
+  const fill = new RegExp(`\\}\\n${T}::after \\{([^}]*)\\}`).exec(css)?.[1] ?? ''
+  it('without the engine\'s class (WebKit, and anything unproven), the blend that shipped first: the art as a mask on white, by difference', () => {
+    expect(blendRule).toContain('background: #fff;')
+    expect(blendRule).toContain(`-webkit-mask: url('${CURSOR_ART[0]}') 0 0 / ${CURSOR_SIZE}px ${CURSOR_SIZE}px no-repeat;`)
+    expect(blendRule).toContain(`mask: url('${CURSOR_ART[0]}') 0 0 / ${CURSOR_SIZE}px ${CURSOR_SIZE}px no-repeat;`)
+    expect(blendRule).toContain(`-webkit-mask-image: -webkit-image-set(url('${CURSOR_ART[0]}') 1x, url('${CURSOR_ART[1]}') 2x, url('${CURSOR_ART[2]}') 4x);`)
+    expect(blendRule).toContain(`mask-image: image-set(url('${CURSOR_ART[0]}') 1x, url('${CURSOR_ART[1]}') 2x, url('${CURSOR_ART[2]}') 4x);`)
+    expect(blendRule).toContain('mix-blend-mode: difference;')
+    expect(blendRule).toContain(`transform-origin: ${RETICLE_CENTRE.x}px ${RETICLE_CENTRE.y}px;`)
+    // No layer of the threshold is drawn without the class: every ::before and ::after rule of it is under the class.
+    expect(css).not.toMatch(/\n\.terrain-crosshair::(before|after)/)
+    // Its handoff moves the box; the threshold's moves the layers.
+    expect(css).toContain(':root:not(.reticle-threshold)[data-reticle-motion="settle-scale"] .terrain-crosshair,\n:root.reticle-threshold[data-reticle-motion="settle-scale"] .terrain-crosshair::before,')
+  })
+
+  it('with the engine\'s class (Blink), the cursor\'s triangle at its size: the scene behind it thresholded to pure white or black, over a hairline of the other; no yellow, no blend, no mask', () => {
+    expect(bare).toContain('background: none;')
+    expect(bare).toContain('mask: none;')
+    expect(bare).toContain('-webkit-mask: none;')
+    expect(bare).toContain('mix-blend-mode: normal;')
     expect(box).toContain(`width: ${CURSOR_SIZE}px;`)
     expect(box).toContain(`height: ${CURSOR_SIZE}px;`)
     expect(box).toContain('pointer-events: none;')
@@ -632,9 +655,9 @@ describe('the centre reticle (owner, 2026-12-10: "replace the + reticle with it"
     // Cut by clip paths, never a mask (not to be trusted with backdrop-filter in Safari); no blend.
     expect(fill).toMatch(/clip-path: path\('M[^']+'\);/)
     expect(halo).toMatch(/clip-path: path\('M[^']+'\);/)
-    expect(css).not.toMatch(/\.terrain-crosshair[^{]*\{[^}]*(mask|mix-blend-mode)/)
+    expect(halo + fill + layers).not.toMatch(/mask|mix-blend-mode/)
     // Where backdrop-filter is not known: white over a black hairline.
-    expect(css).toContain('@supports not ((backdrop-filter: grayscale(1)) or (-webkit-backdrop-filter: grayscale(1))) {\n  .terrain-crosshair::before { background: #000; }\n  .terrain-crosshair::after { background: #fff; }\n}')
+    expect(css).toContain('@supports not ((backdrop-filter: grayscale(1)) or (-webkit-backdrop-filter: grayscale(1))) {\n  :root.reticle-threshold .terrain-crosshair::before { background: #000; }\n  :root.reticle-threshold .terrain-crosshair::after { background: #fff; }\n}')
   })
 
   it('stands its own centre exactly on the screen\'s middle, the aim (owner, 2026-12-11: "exactly centered"), with no transform (the handoff\'s scale is its layers\' own, round that centre)', () => {

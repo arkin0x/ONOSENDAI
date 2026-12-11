@@ -1215,10 +1215,12 @@ function slitAt(at: Position, axis: AxisName, items: readonly WallItem[], up: Ax
  * walker's gravity, asked going down it), a floor in the walker's own plane
  * with open space above it is met at 0, as stepLimit's `stand` meets it,
  * rather than measured past. A question only: it moves nothing and never
- * makes a step wait.
+ * makes a step wait. With `up` and `rise` (gibsons along `up`, -1 to 1),
+ * the step is measured from that far over (or, negative, under) the
+ * walker's point: walkStep asks it at the feet's level.
  */
-export function faceDistance(from: Position, axis: AxisName, dir: 1 | -1, items: readonly WallItem[], length = 1n, up: AxisDirection | null = null, stand: AxisDirection | false = false): number | null {
-  const m = measureStep(from, axis, dir, length, items, stand, null, up)
+export function faceDistance(from: Position, axis: AxisName, dir: 1 | -1, items: readonly WallItem[], length = 1n, up: AxisDirection | null = null, stand: AxisDirection | false = false, rise = 0): number | null {
+  const m = measureStep(from, axis, dir, length, items, stand, null, up, rise)
   if (m.wait || m.middle) return null
   return m.best
 }
@@ -1265,7 +1267,7 @@ function widthHit(mesh: WallMesh, o: readonly [number, number, number], i: 0 | 1
 }
 
 /** stepLimit's measure, before it is turned into whole gibsons. */
-function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint, items: readonly WallItem[], stand: boolean | AxisDirection, skip: WallSkip = null, up: AxisDirection | null = null): StepMeasure {
+function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint, items: readonly WallItem[], stand: boolean | AxisDirection, skip: WallSkip = null, up: AxisDirection | null = null, rise = 0): StepMeasure {
   const keep = new Set<string>()
   let best: number | null = null
   /** Whether the face that stops the step belongs to an object no one can see, the shard itself or a part it places. */
@@ -1315,7 +1317,8 @@ function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint
     // widened by what the float test below may be off by.
     const g = 2 ** w.shard.unit
     const tol = tolerance(e, g, length)
-    const pad = BigInt(Math.ceil(tol))
+    // Measured from `rise` over the point (faceDistance): the box widened by the gibson it may move.
+    const pad = BigInt(Math.ceil(tol)) + (rise !== 0 ? 1n : 0n)
     const lo = e.reach.lo, hi = e.reach.hi
     const { at: wat, clip } = placeOf(e)
     const off = { x: from.x - wat.x, y: from.y - wat.y, z: from.z - wat.z }
@@ -1325,6 +1328,8 @@ function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint
     if ((a0 < lo[axis] - pad && a1 < lo[axis] - pad) || (a0 > hi[axis] + pad && a1 > hi[axis] + pad)) continue
     // Then the triangles, in the shard's own model units from its origin.
     const o: [number, number, number] = [Number(off.x) / g, Number(off.y) / g, -Number(off.z) / g]
+    // Measured from `rise` gibsons along `up` (faceDistance): within the box test's pad of a gibson.
+    if (rise !== 0 && up !== null) o[ui as 0 | 1 | 2] += (rise * up.dir * (ui === 2 ? -1 : 1)) / g
     const s = (i === 2 ? -dir : dir) as 1 | -1
     // A step that would end within `tol` of a face meets it (tolerance).
     const maxT = (Number(length) + tol) / g

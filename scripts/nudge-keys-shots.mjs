@@ -1,0 +1,141 @@
+/**
+ * nudge-keys-shots.mjs: VIEW with NUDGE shut and open, and R and F against Space and C, in a real browser (owner,
+ * 2026-12-11: "when nudge is open, the two arrow buttons for W and S should disappear at the bottom of the screen
+ * because they are inactive. R and F should do screen-UP and screen-DOWN just like Space and C (respectively) in both
+ * modes, Go and View", and "A little swap" of the pad's R and F arrows with its up and down).
+ *
+ * At 1440x900 with a mouse: VIEW from MAIN, then checked and photographed:
+ *   1 NUDGE shut: the fly buttons (W, S) on the bottom row;
+ *   2 NUDGE open: the fly buttons gone, the pad swapped (up R, FAR W, down F over left, NEAR S, right);
+ *   R and F held fly the camera up and down as Space and C do (NUDGE shut), and step the cursor up and down as Space and
+ *   C do (NUDGE open); W and S step FAR and NEAR with it open;
+ *   3 MAIN (GO): R steps up as Space does, F down as C does, gravity off.
+ *
+ * Never publishes: LOCAL mode, and every EVENT the page sends over any socket is answered here with OK false.
+ *
+ * Usage: start the dev server (npx vite --port 53xx), then
+ *   PLAYWRIGHT_BROWSERS_PATH=/data/claude/ms-playwright node scripts/nudge-keys-shots.mjs http://localhost:53xx/ <out dir>
+ * Exits 1 when a check fails.
+ */
+import { mkdirSync } from 'node:fs'
+import { chromium } from 'playwright'
+import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
+
+const [BASE = 'http://localhost:5378/', OUT = 'nudge-keys'] = process.argv.slice(2)
+mkdirSync(OUT, { recursive: true })
+const fails = []
+const check = (ok, what) => { if (!ok) fails.push(what); console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`) }
+const settle = (page, ms = 600) => page.waitForTimeout(ms)
+
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, serviceWorkers: 'block' })
+await ctx.routeWebSocket(/.*/, (ws) => {
+  const server = ws.connectToServer()
+  ws.onMessage((msg) => {
+    try { const m = JSON.parse(String(msg)); if (Array.isArray(m) && m[0] === 'EVENT') { ws.send(JSON.stringify(['OK', m[1]?.id ?? '', false, 'blocked: probe'])); return } } catch { /* pass */ }
+    server.send(msg)
+  })
+  server.onMessage((msg) => ws.send(msg))
+})
+const page = await ctx.newPage()
+page.on('pageerror', (e) => console.log(`PAGEERROR ${String(e).slice(0, 160)}`))
+const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
+await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* private mode */ } }, [pk, ns])
+await page.goto(BASE, { waitUntil: 'domcontentloaded', timeout: 120_000 })
+await page.waitForFunction(() => !!window.__store && !!window.__scene && !!window.__camera, null, { timeout: 120_000 })
+if ((await page.evaluate(() => window.__store.getState().live)) !== false) { console.log('ABORT: not LOCAL'); process.exit(2) }
+await settle(page, 8000)
+for (let i = 0; i < 3; i++) {
+  const got = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((el) => /GOT IT|LATER|CLOSE/.test(el.textContent ?? '') && el.closest('.modal, .toast, .tutorial-toast')); if (b) b.click(); return !!b })
+  if (!got) break
+  await settle(page, 500)
+}
+await page.evaluate(() => document.activeElement?.blur?.())
+
+const state = () => page.evaluate(() => {
+  const s = window.__store.getState()
+  const cam = window.__camera.position
+  return { cursor: `${s.cursor.x},${s.cursor.y},${s.cursor.z}`, position: `${s.position.x},${s.position.y},${s.position.z}`, viewing: s.viewing(), walking: s.walking, cam: [cam.x, cam.y, cam.z] }
+})
+const visible = (sel) => page.evaluate((sel) => { const e = document.querySelector(sel); if (!e) return false; const b = e.getBoundingClientRect(); return b.width > 0 && getComputedStyle(e).visibility === 'visible' && getComputedStyle(e).display !== 'none' }, sel)
+const camUp = (a, b) => b[1] - a[1]
+const hold = async (code, ms) => { await page.keyboard.down(code); await settle(page, ms); await page.keyboard.up(code); await settle(page, 400) }
+
+// VIEW from MAIN, as its button does.
+await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).pressView())
+await settle(page, 2500)
+check((await state()).viewing, 'VIEW is up')
+check(await visible('.flyorb--fwd') && await visible('.flyorb--back'), 'NUDGE shut: the fly buttons (W, S) on the row')
+await page.screenshot({ path: `${OUT}/1-view-nudge-shut.png` })
+
+// R and F against Space and C, NUDGE shut: the camera flies up and down, the cursor stays.
+const flyBy = async (code) => { const a = await state(); await hold(code, 700); const b = await state(); return { up: camUp(a.cam, b.cam), cursorStayed: a.cursor === b.cursor } }
+const r = await flyBy('KeyR'); const sp = await flyBy('Space'); const f = await flyBy('KeyF'); const c = await flyBy('KeyC')
+console.log(`camera up: R ${r.up.toFixed(2)}, Space ${sp.up.toFixed(2)}, F ${f.up.toFixed(2)}, C ${c.up.toFixed(2)}`)
+check(r.up > 0.05 && sp.up > 0.05, 'NUDGE shut: R flies up, as Space')
+check(f.up < -0.05 && c.up < -0.05, 'NUDGE shut: F flies down, as C')
+check(r.cursorStayed && f.cursorStayed, 'NUDGE shut: R and F leave the cursor where it is')
+
+// NUDGE open (Z): the fly buttons go, the pad stands swapped.
+await page.keyboard.press('KeyZ')
+await settle(page, 800)
+check(await visible('.touchpad.is-open'), 'NUDGE open: the pad is up')
+check(!(await visible('.flyorb--fwd')) && !(await visible('.flyorb--back')), 'NUDGE open: the fly buttons are gone')
+const pad = await page.evaluate(() => Object.fromEntries(['up', 'away', 'down', 'left', 'toward', 'right'].map((c) => {
+  const e = document.querySelector(`.touchpad.is-open .touchpad__key--${c}`)
+  const r = e.getBoundingClientRect()
+  return [c, { x: Math.round(r.left), y: Math.round(r.top), key: e.querySelector('.touchpad__keyhint')?.textContent ?? '' }]
+})))
+console.log(JSON.stringify(pad))
+check(pad.up.y === pad.away.y && pad.away.y === pad.down.y && pad.up.x < pad.away.x && pad.away.x < pad.down.x, 'the pad\'s top row: up, FAR, down')
+check(pad.left.y === pad.toward.y && pad.toward.y === pad.right.y && pad.toward.x === pad.away.x, 'under it: left, NEAR, right')
+check(pad.up.key === 'R' && pad.down.key === 'F' && pad.away.key === 'W' && pad.toward.key === 'S', 'keys: R on up, F on down, W on FAR, S on NEAR')
+await page.screenshot({ path: `${OUT}/2-view-nudge-open.png` })
+await page.screenshot({ path: `${OUT}/2b-view-nudge-open-pad.png`, clip: { x: Math.max(0, pad.up.x - 80), y: Math.max(0, pad.up.y - 120), width: 760, height: 460 } })
+
+// NUDGE open: R steps where Space does, F where C does; W and S FAR and NEAR.
+const stepBy = async (code) => { const a = await state(); await page.keyboard.press(code); await settle(page, 300); const b = await state(); return [a.cursor, b.cursor] }
+const back = async (to) => page.evaluate((to) => { const [x, y, z] = to.split(',').map(BigInt); window.__store.setState({ cursor: { ...window.__store.getState().cursor, x, y, z } }) }, to)
+for (const [code, twin] of [['KeyR', 'Space'], ['KeyF', 'KeyC']]) {
+  const [from, byKey] = await stepBy(code)
+  await back(from); await settle(page, 300)
+  const [, byTwin] = await stepBy(twin)
+  await back(from); await settle(page, 300)
+  check(byKey !== from && byKey === byTwin, `NUDGE open: ${code} steps the cursor where ${twin} does (${from} -> ${byKey})`)
+}
+const [wFrom, wTo] = await stepBy('KeyW'); await back(wFrom)
+const [sFrom, sTo] = await stepBy('KeyS'); await back(sFrom)
+check(wTo !== wFrom && sTo !== sFrom && wTo !== sTo, 'NUDGE open: W and S step FAR and NEAR')
+
+// Shut again: the fly buttons come back where they were.
+await page.keyboard.press('KeyZ')
+await settle(page, 800)
+check(await visible('.flyorb--fwd') && await visible('.flyorb--back'), 'NUDGE shut again: the fly buttons are back')
+
+// MAIN (GO): R steps up as Space, F down as C (gravity off, so both pairs step rather than jump).
+await page.keyboard.press('Tab')
+await settle(page, 2500)
+const main = await state()
+check(main.walking && !main.viewing, 'MAIN is up (walking)')
+await page.evaluate(async () => { const { useWalk } = await import('/src/store/useWalk.ts'); useWalk.getState().setGravity(false) })
+await settle(page, 600)
+const walkStep = async (code) => {
+  const a = await state()
+  await page.keyboard.down(code); await settle(page, 120); await page.keyboard.up(code)
+  await settle(page, 2500)
+  return [a.cursor, (await state()).cursor]
+}
+const [m0, mR] = await walkStep('KeyR')
+const [, mF] = await walkStep('KeyF')
+const [m1, mSp] = await walkStep('Space')
+const [, mC] = await walkStep('KeyC')
+console.log(`MAIN: R ${m0} -> ${mR}, F -> ${mF}, Space ${m1} -> ${mSp}, C -> ${mC}`)
+check(mR !== m0 && mF === m0, 'MAIN: R up a cell and F back down')
+check(mSp !== m1 && mC === m1, 'MAIN: Space up a cell and C back down')
+check(mR === mSp, 'MAIN: R went where Space went')
+await page.screenshot({ path: `${OUT}/3-main.png` })
+
+await ctx.close()
+await browser.close()
+if (fails.length) { console.log(`\n${fails.length} FAILED`); process.exit(1) }
+console.log('\nall ok')

@@ -8,7 +8,7 @@
  *
  * WALK has its own keys, first-person style (lib/walkKeys.ts): W forward,
  * S back, A and D sideways, Space or R up, C or F down, every press a step
- * (Space and C up and down as you see the world, R and F by where you look);
+ * (all four up and down as you see the world: owner, 2026-12-11, R and F "just like Space and C");
  * W or S with A or D held steps diagonally, 45 degrees to that side. A held
  * key walks from the press on (store/walkHold.ts): the keyboard's own
  * repeats, which came after a pause, are ignored. They are answered before anything else, so in WALK Space never
@@ -134,7 +134,7 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
     // Held, the key walks from the press on (store/walkHold.ts), so the
     // keyboard's repeats, which begin after a pause, add nothing. With the
     // input closed (a modal up) the key is still WALK's, and holds nothing.
-    // Space and C go up and down as you see the world, R and F by the camera (lib/walkKeys.ts).
+    // Space and C, R and F go up and down as you see the world (lib/walkKeys.ts).
     if (!event.repeat) holdStart(`key:${event.code}`, walkHeldDir(step, viewVerticalKey(event.code)))
     return true
   }
@@ -205,7 +205,8 @@ export function walkCancel(): void {
 
 /**
  * VIEW's flying keys past the tour (owner, 2026-12-04: "WASD should move the camera forward left backward right
- * respectively, and SPACE should move UP and C should move DOWN. This is identical to the MAIN mode movement"), and
+ * respectively, and SPACE should move UP and C should move DOWN. This is identical to the MAIN mode movement"; R and F
+ * up and down as Space and C, owner, 2026-12-11), and
  * what each steps the cursor by with NUDGE open (owner, 2026-12-04: "if you open it, WASDC Space will move 1 unit at a
  * time instead of continuous"): the pad's own six arrows, W its FAR and S its NEAR (hud/TouchControls.tsx pad).
  */
@@ -216,6 +217,10 @@ export const VIEW_FLY_KEYS: Readonly<Record<string, { axis: 'key' | 'strafe' | '
   KeyD: { axis: 'strafe', dir: 1, step: 'right' },
   Space: { axis: 'vert', dir: 1, step: 'up' },
   KeyC: { axis: 'vert', dir: -1, step: 'down' },
+  // R and F are screen-up and screen-down, as Space and C (owner, 2026-12-11: "R and F should do screen-UP and
+  // screen-DOWN just like Space and C (respectively) in both modes, Go and View"). FAR and NEAR are W and S with NUDGE open.
+  KeyR: { axis: 'vert', dir: 1, step: 'up' },
+  KeyF: { axis: 'vert', dir: -1, step: 'down' },
 }
 
 /** The arrow keys in VIEW past the tour: the cursor one cell on screen, as the pad's four arrows, NUDGE open or shut. */
@@ -232,7 +237,7 @@ export function tourFlyUp(dir: 1 | -1): void {
   if (f.key === dir && !flyHeld.has('KeyW') && !flyHeld.has('KeyS')) f.setKey(0)
 }
 
-/** VIEW's flying keys held now: held W and S together cancel, as A and D, Space and C. */
+/** VIEW's flying keys held now: held W and S together cancel, as A and D, Space and C (R with Space is still one up). */
 const flyHeld = new Set<string>()
 /**
  * Flying keys a switch stopped while they were down (NUDGE opened, SCAN turned on or off, VIEW left; review of #1118,
@@ -252,7 +257,8 @@ const rotateHeld = new Set<string>()
 function applyFlyKeys(): void {
   const sum = { key: 0, strafe: 0, vert: 0 }
   for (const code of flyHeld) { const k = VIEW_FLY_KEYS[code]; if (k) sum[k.axis] += k.dir }
-  useViewFly.getState().setKeys(sum.key as FlyDir, sum.strafe as FlyDir, sum.vert as FlyDir)
+  // Space and R held together are one up, not two (C and F one down).
+  useViewFly.getState().setKeys(Math.sign(sum.key) as FlyDir, Math.sign(sum.strafe) as FlyDir, Math.sign(sum.vert) as FlyDir)
 }
 
 /** A flying key let go in VIEW: its part of the fly stops; the others held keep theirs. */
@@ -712,8 +718,9 @@ export function useKeyboard(): void {
 
       // R and F travel along the axis perpendicular to the screen, which is
       // otherwise unreachable without rotating the view first. FAR and NEAR,
-      // one cell at a time, in VIEW as everywhere else (arkinox, 2026-11-11:
-      // "R = FAR, F = NEAR again"); flying the view is the fly buttons and W A S D, Space and C in VIEW (the tour's: Space and Shift); Enter held is HOP HERE.
+      // one cell at a time (arkinox, 2026-11-11: "R = FAR, F = NEAR again"), on the teaching list only: past the tour
+      // they are VIEW's screen-up and screen-down, as Space and C (owner, 2026-12-11; VIEW_FLY_KEYS, answered above),
+      // and FAR and NEAR are W and S with NUDGE open. Enter held is HOP HERE.
       if (event.code === 'KeyR' || event.code === 'KeyF') {
         event.preventDefault()
         // In WALK R and F are up and down, answered above.

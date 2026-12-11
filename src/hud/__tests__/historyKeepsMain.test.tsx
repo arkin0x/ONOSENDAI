@@ -313,8 +313,8 @@ describe('MAIN in history (owner, 2026-12-05)', () => {
       expect((stick!.props.onLand as () => boolean)()).toBe(true)
       cameBack()
     } finally { finger.on = false }
-    // WALK's keys: W, Space, Z.
-    for (const code of ['KeyW', 'Space', 'KeyZ']) {
+    // WALK's keys: W, Space, Z, and R (up, as Space: owner, 2026-12-11).
+    for (const code of ['KeyW', 'Space', 'KeyZ', 'KeyR']) {
       stepChain(-1)
       expect(walkKeyDown(key(code))).toBe(true)
       cameBack()
@@ -325,11 +325,11 @@ describe('MAIN in history (owner, 2026-12-05)', () => {
     ;(btn(tree(() => GravityChip()), 'terrain-gravity').props.onClick as (e: unknown) => void)({ currentTarget: { blur: () => {} } })
     expect(useWalk.getState().gravity).toBe(false)
     cameBack()
-    // TERRAIN's keys: F, G, Q, E (heard on the window in capture).
+    // TERRAIN's keys: G, Q, E (heard on the window in capture). F is WALK's down now (owner, 2026-12-11), not SMASH.
     const win = new EventTarget()
     const stop = terrainKeys(win)
     try {
-      for (const code of ['KeyF', 'KeyG', 'KeyQ', 'KeyE']) {
+      for (const code of ['KeyG', 'KeyQ', 'KeyE']) {
         stepChain(-1)
         const e = keyEvent('keydown', code)
         win.dispatchEvent(e)

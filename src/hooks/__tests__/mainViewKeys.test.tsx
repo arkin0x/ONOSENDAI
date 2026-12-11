@@ -361,7 +361,7 @@ describe('Enter held in VIEW: HOP HERE (owner, 2026-12-03: "the hold-to-hop key 
 
 describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and C fly; with NUDGE open they step', () => {
   const fly = () => { const f = useViewFly.getState(); return { key: f.key, strafe: f.strafe, vert: f.vert } }
-  afterEach(() => { useNudge.setState({ open: false }); fire('keyup', 'KeyW'); fire('keyup', 'KeyA'); fire('keyup', 'KeyS'); fire('keyup', 'KeyD'); fire('keyup', 'Space'); fire('keyup', 'KeyC') })
+  afterEach(() => { useNudge.setState({ open: false }); for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyC', 'KeyR', 'KeyF']) fire('keyup', code) })
 
   function inView(): void {
     inMain()
@@ -634,6 +634,39 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and C f
     expect(S().cursor[d.axis] - from[d.axis]).toBe(BigInt(d.dir) * 2n * (1n << BigInt(S().scaleExp)))
   })
 
+  it('NUDGE open: R steps the cursor up and F down, as Space and C; W and S stay FAR and NEAR (owner, 2026-12-11)', () => {
+    inView()
+    useNudge.setState({ open: true })
+    const axes = () => S().screenAxes ?? S().axes()
+    for (const [code, twin, name] of [['KeyR', 'Space', 'up'], ['KeyF', 'KeyC', 'down'], ['KeyW', 'KeyW', 'away'], ['KeyS', 'KeyS', 'toward']] as const) {
+      const from = { ...S().cursor }
+      const d = moveDirection(axes(), name)
+      press(code)
+      fire('keyup', code)
+      expect(S().cursor[d.axis] - from[d.axis], code).toBe(BigInt(d.dir) * (1n << BigInt(S().scaleExp)))
+      const byKey = { ...S().cursor }
+      useCyberspace.setState({ cursor: from })
+      press(twin)
+      fire('keyup', twin)
+      expect(S().cursor, `${code} as ${twin}`).toEqual(byKey)
+      expect(fly(), code).toEqual({ key: 0, strafe: 0, vert: 0 })
+    }
+  })
+
+  it('in the tour\'s VIEW R and F are still FAR and NEAR, a cell at a time', () => {
+    useTutorial.setState({ active: true })
+    try {
+      S().viewHere()
+      for (const [code, name] of [['KeyR', 'away'], ['KeyF', 'toward']] as const) {
+        const from = { ...S().cursor }
+        const d = moveDirection(S().screenAxes ?? S().axes(), name)
+        press(code)
+        expect(S().cursor[d.axis] - from[d.axis], code).toBe(BigInt(d.dir) * (1n << BigInt(S().scaleExp)))
+        expect(fly().vert, code).toBe(0)
+      }
+    } finally { useTutorial.setState({ active: false }) }
+  })
+
   it('the arrow keys step the cursor on screen, NUDGE open or shut, and never fly', () => {
     inView()
     for (const open of [false, true]) {
@@ -648,12 +681,30 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and C f
     }
   })
 
-  it('R and F stay FAR and NEAR, Q and E the zoom', () => {
+  it('R and F fly up and down as Space and C do (owner, 2026-12-11), and step nothing; Q and E the zoom', () => {
     inView()
     const from = { ...S().cursor }
-    const d = moveDirection(S().screenAxes ?? S().axes(), 'away')
-    press('KeyR')
-    expect(S().cursor[d.axis] - from[d.axis]).toBe(BigInt(d.dir) * (1n << BigInt(S().scaleExp)))
+    for (const [code, vert] of [['KeyR', 1], ['KeyF', -1]] as const) {
+      press(code)
+      expect(fly(), code).toEqual({ key: 0, strafe: 0, vert })
+      fire('keydown', code, true)
+      expect(fly(), code).toEqual({ key: 0, strafe: 0, vert })
+      fire('keyup', code)
+      expect(fly(), code).toEqual({ key: 0, strafe: 0, vert: 0 })
+    }
+    expect(S().cursor).toEqual(from)
+    // Held with Space (C), one up (down), not two; R with C cancel, as Space with C.
+    press('Space'); press('KeyR')
+    expect(fly().vert).toBe(1)
+    fire('keyup', 'Space')
+    expect(fly().vert).toBe(1)
+    press('KeyC')
+    expect(fly().vert).toBe(0)
+    fire('keyup', 'KeyR'); fire('keyup', 'KeyC')
+    press('KeyC'); press('KeyF')
+    expect(fly().vert).toBe(-1)
+    fire('keyup', 'KeyC'); fire('keyup', 'KeyF')
+    expect(fly().vert).toBe(0)
     const z = S().scaleExp
     press('KeyQ')
     expect(S().scaleExp).toBe(z + 1)
@@ -699,6 +750,14 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and C f
     fire('keyup', 'KeyC')
     press('Space')
     expect(fly().vert).toBe(0)
+    fire('keyup', 'Space')
+    // R and F fly up and down there too: screen-up and screen-down, while Space keeps its scan.
+    press('KeyR')
+    expect(fly().vert).toBe(1)
+    fire('keyup', 'KeyR')
+    press('KeyF')
+    expect(fly().vert).toBe(-1)
+    fire('keyup', 'KeyF')
     toggleScanVisor()
   })
 })

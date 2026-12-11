@@ -16,7 +16,7 @@
  * | A / D | left / right | the stick pushed left or right |
  * | Space | up one cell, the view's up | JUMP (hud/TouchControls.tsx walkPad) |
  * | C | down one cell, the view's down | DOWN |
- * | R / F | up / down one cell along the camera's own up, as WASD go by the camera | (none) |
+ * | R / F | up / down one cell, the view's up, as Space and C | (none) |
  * | W or S with A or D held | 45 degrees to that side of the way you face | the stick pushed on a diagonal (the nearest of 8 ways, lib/walkStick.ts) |
  *
  * Forward and back go the way you face, snapped to 8 directions: a diagonal
@@ -29,17 +29,16 @@
  * Under GRAVITY (store/useWalk.ts) up is a jump and down does nothing; Z,
  * answered by the keyboard itself, turns gravity on and off.
  *
- * Space and C, and the pad's JUMP and DOWN, always go up and down as you
- * see the world; R and F stay relative to where you look, like WASD
- * (arkinox, 2026-11-24: "in walk and terrain modes, jump (space) should
- * always go up relative to the view, and down (c) should always go down.
- * but R/F should continue to be relative, like the WASD"). The view's up
- * is the compass view's up (store/useCyberspace.ts `view`), snapped to the
- * grid: the up gravity goes by (lib/walkDown.ts), never tipped by LOOK.
- * Gravity off, R and F go along the camera's own up, snapped: looking up or
- * down past 45 degrees tips them toward behind or ahead, as it tips W. Under
- * GRAVITY both pairs are the jump and Down they always were, so nothing
- * changes there (see verticalAlong).
+ * Space and C, R and F, and the pad's JUMP and DOWN, always go up and down
+ * as you see the world (arkinox, 2026-11-24: "in walk and terrain modes,
+ * jump (space) should always go up relative to the view, and down (c)
+ * should always go down"; owner, 2026-12-11: "R and F should do screen-UP
+ * and screen-DOWN just like Space and C (respectively) in both modes, Go
+ * and View", where R and F had stayed relative to where you look, like
+ * WASD). The view's up is the compass view's up (store/useCyberspace.ts
+ * `view`), snapped to the grid: the up gravity goes by (lib/walkDown.ts),
+ * never tipped by LOOK. Under GRAVITY both pairs are the jump and Down they
+ * always were, so nothing changes there (see verticalAlong).
  *
  * There is no Ctrl: Ctrl+W closes the browser tab and no page can prevent
  * it, so "down, then forward" would cost the tab.
@@ -51,9 +50,9 @@ import type { AxisDirection, ViewAxes } from './space'
 
 /**
  * A held WALK direction (store/walkHold.ts): forward +1 or back -1, right +1
- * or left -1, up +1 or down -1. `view` marks a vertical from Space, C or the
- * pad's JUMP and DOWN, which go along the view's up; without it, a vertical
- * is R or F, along the camera's own up.
+ * or left -1, up +1 or down -1. `view` marks a vertical from Space, C, R, F
+ * or the pad's JUMP and DOWN, which go along the view's up; without it, a
+ * vertical goes along the camera's own up (no key asks for that now).
  */
 export interface HeldDir {
   fwd: -1 | 0 | 1
@@ -65,15 +64,15 @@ export interface HeldDir {
 /**
  * The one switch for what Space, C and the pad's JUMP and DOWN go along with
  * gravity off: true, the view's up (the up gravity uses, never tipped by
- * LOOK); false, the camera's own up, snapped, as R and F (WALK before
- * 2026-11-24).
+ * LOOK); false, the camera's own up, snapped, as R and F went before
+ * 2026-12-11 (and every key before 2026-11-24).
  */
 export const JUMP_FOLLOWS_VIEW = true
 
-/** The keys whose vertical is the view's (Space and C); R and F are the camera's. */
-const VIEW_VERTICAL_KEYS: ReadonlySet<string> = new Set(['Space', 'KeyC'])
+/** The keys whose vertical is the view's: Space and C, and R and F as they are (owner, 2026-12-11). */
+const VIEW_VERTICAL_KEYS: ReadonlySet<string> = new Set(['Space', 'KeyC', 'KeyR', 'KeyF'])
 
-/** Whether the WALK key `code` moves along the view's up (Space, C) rather than the camera's (R, F). */
+/** Whether the WALK key `code` moves along the view's up (Space, C, R, F) rather than the camera's (none now). */
 export function viewVerticalKey(code: string): boolean {
   return VIEW_VERTICAL_KEYS.has(code)
 }
@@ -81,8 +80,8 @@ export function viewVerticalKey(code: string): boolean {
 /**
  * The axis direction a WALK up or down step goes with gravity off: along
  * the view's up (against `down`, the walk's gravity axis as the view sets
- * it, lib/walkDown.ts) for Space, C and the pad (`view`), or along the
- * camera's own snapped up (`axes`, the screen's axes) for R and F. Under
+ * it, lib/walkDown.ts) for Space, C, R, F and the pad (`view`), or along
+ * the camera's own snapped up (`axes`, the screen's axes) otherwise. Under
  * GRAVITY no up or down step is taken: the walk jumps against `down`.
  */
 export function verticalAlong(name: 'up' | 'down', view: boolean, axes: ViewAxes, down: AxisDirection): AxisDirection {

@@ -10581,6 +10581,16 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
     "pin     earth cube"
     "zoomout hub   zoomin";
 }
+/* NUDGE's pad in VIEW past the tour (TouchControls.tsx arrowKeys): up and down, R and F, take the top corners, and
+   FAR and NEAR, W and S, the middle column (owner, 2026-12-11: "R and F should probably change to up and down icons,
+   while the up and down icons should change to the icons R and F are currently using. A little swap"). */
+.touchpad.touchpad--swap:not(.touchpad--scale) {
+  grid-template-areas:
+    "pin     earth  cube"
+    "up      away   down"
+    "left    toward right"
+    "zoomout hub    zoomin";
+}
 /* No colour of its own, which is what the cube key has always looked like in
    practice (see the note on --cube): these are the same kind of control, one
    frames the whole space and the other the planet, and the glyph tells them

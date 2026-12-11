@@ -9,7 +9,10 @@
  * arrows VIEW's fly buttons and WALK's forward wear (hud/ui/FlyArrows.tsx; arkinox, 2026-11-11), full size and with no
  * word on the face: the arrow says it, and FAR / NEAR stay in the title for a reader (arkinox, review, 2026-11-11).
  *
- * Laid out as the pad lays them out, three across: FAR, up, NEAR over left, down, right.
+ * Laid out as the pad lays them out, three across: FAR, up, NEAR over left, down, right. NUDGE's pad in VIEW past the
+ * tour swaps them (owner, 2026-12-11: "R and F should probably change to up and down icons, while the up and down icons
+ * should change to the icons R and F are currently using. A little swap"): up, FAR, down over left, NEAR, right, the
+ * icon going with its move and the key with the key (styles.css .touchpad--swap).
  */
 
 import type { ReactNode } from 'react'
@@ -27,15 +30,29 @@ export interface CursorMoveKey {
 /**
  * The six, in the pad's order (row by row). `hint` picks the key printed for a screen arrow: the letter (W A S D), or
  * the arrow key where W A S D fly the view instead (VIEW past the tour: hooks/useKeyboard.ts VIEW_ARROW_KEYS). FAR and
- * NEAR keep R and F.
+ * NEAR print R and F, which step them on the teaching list. `keys` puts another key on any of the six, '' none: NUDGE's
+ * pad in VIEW past the tour prints R and F on up and down and W and S on FAR and NEAR (owner, 2026-12-11), and the
+ * placing cards' MOVE card prints nothing on FAR and NEAR, which no key steps there.
  */
-export function cursorMoveKeys(hint: (letter: string, arrow: string) => string): CursorMoveKey[] {
+export function cursorMoveKeys(hint: (letter: string, arrow: string) => string, keys: Partial<Record<MoveName, string>> = {}): CursorMoveKey[] {
+  const key = (cell: MoveName, fallback: string): string => keys[cell] ?? fallback
+  const titled = (words: string, k: string): string => (k ? `${words} (${k})` : words)
+  const one = (cell: MoveName, glyph: ReactNode, words: string, fallback: string): CursorMoveKey =>
+    ({ cell, glyph, title: titled(words, key(cell, fallback)), keyHint: key(cell, fallback) })
   return [
-    { cell: 'away', glyph: <ForwardArrow3D size={24} />, title: 'FAR: away from camera (R)', keyHint: 'R' },
-    { cell: 'up', glyph: '▲', title: `Up (${hint('W', '↑')})`, keyHint: hint('W', '↑') },
-    { cell: 'toward', glyph: <ReverseArrow3D size={24} />, title: 'NEAR: toward camera (F)', keyHint: 'F' },
-    { cell: 'left', glyph: '◀', title: `Left (${hint('A', '←')})`, keyHint: hint('A', '←') },
-    { cell: 'down', glyph: '▼', title: `Down (${hint('S', '↓')})`, keyHint: hint('S', '↓') },
-    { cell: 'right', glyph: '▶', title: `Right (${hint('D', '→')})`, keyHint: hint('D', '→') },
+    one('away', <ForwardArrow3D size={24} />, 'FAR: away from camera', 'R'),
+    one('up', '▲', 'Up', hint('W', '↑')),
+    one('toward', <ReverseArrow3D size={24} />, 'NEAR: toward camera', 'F'),
+    one('left', '◀', 'Left', hint('A', '←')),
+    one('down', '▼', 'Down', hint('S', '↓')),
+    one('right', '▶', 'Right', hint('D', '→')),
   ]
+}
+
+/** The six in NUDGE's places in VIEW past the tour (owner, 2026-12-11, the swap): up, FAR, down over left, NEAR, right. */
+const SWAPPED: readonly MoveName[] = ['up', 'away', 'down', 'left', 'toward', 'right']
+
+/** `keys` laid out as NUDGE's pad lays them out in VIEW past the tour (styles.css .touchpad--swap), for the MOVE card. */
+export function swappedMoveKeys(keys: readonly CursorMoveKey[]): CursorMoveKey[] {
+  return SWAPPED.map((cell) => keys.find((k) => k.cell === cell)).filter((k): k is CursorMoveKey => !!k)
 }

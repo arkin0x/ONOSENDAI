@@ -236,6 +236,34 @@ describe('the WALK pad', () => {
     })
   }
 
+  // GO (owner, 2026-12-11: "R and F should do screen-UP and screen-DOWN just like Space and C (respectively) in both
+  // modes, Go and View"): with the camera tipped, where R and F used to go along the camera's own up, they now go where
+  // Space and C go, gravity off.
+  it('with the camera tipped back, R steps where Space does and F where C does, not along the camera\'s up', () => {
+    const level = S().axes()
+    // The camera looking up past 45 degrees: the screen's up is what was the out axis, its out what was down.
+    const tipped = { right: level.right, up: level.out, out: { axis: level.up.axis, dir: level.up.dir === 1 ? -1 : 1 } as const }
+    for (const [code, twin] of [['KeyR', 'Space'], ['KeyF', 'KeyC']] as const) {
+      const home = { ...S().position }
+      useWalk.getState().enter()
+      useCyberspace.setState({ screenAxes: tipped })
+      keyDown(code)
+      const byKey = { ...S().cursor }
+      useWalk.getState().exit()
+      useWalk.getState().enter()
+      useCyberspace.setState({ screenAxes: tipped })
+      keyDown(twin)
+      const byTwin = { ...S().cursor }
+      useWalk.getState().exit()
+      useCyberspace.setState({ screenAxes: null })
+      expect(byKey, code).not.toEqual(home)
+      expect(byKey, `${code} as ${twin}`).toEqual(byTwin)
+      // Not along the tipped camera's up, where R and F went before.
+      const moved = (['x', 'y', 'z'] as const).find((k) => byKey[k] !== home[k])
+      expect(moved, code).not.toBe(tipped.up.axis)
+    }
+  })
+
   it('JUMP and DOWN are opposite', () => {
     const home = S().position
     const delta = (cls: string): bigint[] => {

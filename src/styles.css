@@ -1138,12 +1138,13 @@ body {
 }
 
 /* The heading doubles as the control: the HUD plate (.hudplate), as the status row's chips are (owner, 2026-12-03:
- * "XOR BITS ... don't yet have the new style"). The plate keeps the old chip's size (29px tall); the button round it
- * is a 44px tall tap area, its extra height taken back by its margins so nothing beside it moves. */
+ * "XOR BITS ... don't yet have the new style"). Since owner item 66 (2026-12-11: "the XOR BITS chip: isn't the same size
+ * as the other ones") the plate is the row's chip size: --row-h tall (44px, a finger's target, so the button round it is
+ * the plate and takes nothing back with margins), the CHAIN chip's padding and the house chamfer, as the notices beside
+ * it are. The font size and letter spacing were already theirs. */
 .bits__toggle {
   pointer-events: auto;
-  height: 44px;
-  margin: -7.5px 0;
+  height: var(--row-h, 44px);
   padding: 0;
   border: 0;
   background: none;
@@ -1154,11 +1155,11 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 .bits__plate {
-  height: 29px;
+  height: var(--row-h, 44px);
   display: flex;
   align-items: center;
-  padding: 0 12px;
-  --chamfer: 6px;
+  padding: 0 10px;
+  --chamfer: var(--hudplate-chamfer);
   font-size: 9px;
   line-height: 1;
   white-space: nowrap;

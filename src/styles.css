@@ -13960,6 +13960,7 @@ html.tv-broadcast body { overflow: hidden; }
 .sfold__retry:focus-visible { --border-w: 2px; --border-c: #fff; }
 .bagshards__chips .sfold__status, .bagshards__chips .sfold__retry { flex: none; height: 32px; }
 .bpt-chips .sfold__status, .bpt-chips .sfold__retry { flex: none; height: 28px; }
+.folderchips > .sfold__status, .folderchips > .sfold__retry { flex: none; align-self: stretch; }
 .sfold__bar--rebuild { flex-wrap: nowrap; }
 .sfold__bar--rebuild .sfold__btn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sfold__bar--rebuild .sfold__rebuild-x { flex: 0 0 auto; }
@@ -16094,6 +16095,16 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 }
 .bagshards__chip.is-on { --border-c: var(--terrain); --fill: rgba(124, 255, 196, 0.12); color: var(--terrain); }
 .bagshards__chip:focus-visible { --border-w: 2px; --border-c: #fff; }
+/*
+ * The folder chips walked a level at a time (hud/FolderChips.tsx): the back chevron and the chip on stand still at the
+ * left, and only the folders past them scroll (the caller's row class, with its fade at the right edge).
+ */
+.folderchips, .folderchips__tabs { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.folderchips__tabs { flex: 1 1 auto; }
+/* Square in every caller's look: the caller's chip class sets its own padding, so this one is the more specific. */
+.folderchips > .folderchips__back { flex: none; display: inline-flex; align-items: center; justify-content: center; aspect-ratio: 1; padding: 0; }
+.folderchips__tabs > .folderchips__here { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.folderchips__inside { flex: 1 1 auto; min-width: 0; }
 .bagshards__grid {
   list-style: none;
   margin: 0;

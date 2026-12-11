@@ -90,7 +90,8 @@ export function pressSlot(i: number, view = false): void {
   const st = useTerrain.getState()
   // A block or a tool while the cards are up: nothing (tapSlot). An empty slot opens the bag for it, as ever, and the
   // placement goes on under it (store/hotbarPlace.ts keeps it lined up with nothing typed in hand).
-  if (placingOverBar() && slotOffWhilePlacing(st.inventory, i)) return
+  const placing = placingOverBar()
+  if (placing && slotOffWhilePlacing(st.inventory, i)) return
   const moving = useSlotMenu.getState().moving !== null
   const opens = !moving && slotEmpty(st.inventory, i)
   tapSlot(i, view)
@@ -100,7 +101,7 @@ export function pressSlot(i: number, view = false): void {
     return
   }
   if (!opens) return
-  aimBagAtEmpty()
+  aimBagAtEmpty(placing)
   useTerrain.getState().setSheet(true)
 }
 

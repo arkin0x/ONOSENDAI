@@ -84,7 +84,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the MOVE card while placing on a touch screen, 
     }
   }
 
-  for (const [w, h] of [[412, 915], [360, 800], [390, 844]] as const) {
+  for (const [w, h] of [[412, 915], [360, 800], [390, 844], [360, 640]] as const) {
     for (const inMain of [true, false]) {
       it(`${w}x${h} in ${inMain ? 'GO' : 'VIEW'}: a cross, FAR and NEAR beside it, the distance, all inside the card`, async () => {
         const { bar, card, keys, value, unit } = await look(w, h, inMain)

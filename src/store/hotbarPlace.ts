@@ -49,6 +49,7 @@ import { readRecord } from '../lib/blueprint/format'
 import { SEED_DNAS } from '../lib/seeds/seedDnas'
 import { heldDnaById, isDnaId } from '../lib/seeds/heldDna'
 import { heldAt, heldInHand, slotEmpty, type HeldEntry } from '../lib/terrain/hotbarSlots'
+import { placeCrossing, usePlaceCrossing } from './placeCrossing'
 import type { Inventory } from '../lib/terrain/terrainDb'
 import type { Position } from '../lib/space'
 import type { Plane } from 'cyberspace-core'
@@ -385,7 +386,8 @@ function inHandKey(inv: Inventory): string {
 // Nothing typed in hand now (an empty slot chosen to fill from the bag, a block put in it from there), or the piece lined
 // up back in hand: what is lined up stays, as it was (owner, 2026-12-11: "touching any non-shard on the hotbar kicks you
 // out of place mode ... tapping an empty hotbar item should simply open the bag so you can put an item in, not end place
-// mode"). A block or a tool slot is never chosen while the cards are up (terrain/Hotbar.tsx tapSlot, TerrainView.tsx's wheel).
+// mode"). A block or a tool slot is never chosen while the cards are up (terrain/Hotbar.tsx tapSlot), and the wheel
+// leaves the hotbar alone then (TerrainView.tsx terrainWheel).
 useTerrain.subscribe((s, prev) => {
   if (s.inventory === prev.inventory || !mainPlacing() || inHandKey(s.inventory) === inHandKey(prev.inventory)) return
   const sh = useShards.getState()
@@ -423,7 +425,8 @@ function stillTheOne(inv: Inventory): boolean {
  */
 export function placingOverBar(): boolean {
   if (useShards.getState().pending === null) return false
-  return mainPlacing() || (useHotbarReturn.getState().on && useBuilder.getState().active)
+  // The GO/VIEW toggle between the two sides counts: the slots stay as they are while it crosses (store/placeCrossing.ts).
+  return placeCrossing() || mainPlacing() || (useHotbarReturn.getState().on && useBuilder.getState().active)
 }
 
 /** placingOverBar, for a component: drawn again when it changes. */
@@ -432,7 +435,8 @@ export function usePlacingOverBar(): boolean {
   const overMain = useCyberspace(mainPlacing)
   const fromBar = useHotbarReturn((r) => r.on)
   const session = useBuilder((b) => b.active)
-  return lined && (overMain || (fromBar && session))
+  const crossing = usePlaceCrossing((c) => c.on)
+  return lined && (crossing || overMain || (fromBar && session))
 }
 
 /**
@@ -442,18 +446,4 @@ export function usePlacingOverBar(): boolean {
  */
 export function slotOffWhilePlacing(inv: Inventory, i: number): boolean {
   return heldAt(inv, i) === null && !slotEmpty(inv, i)
-}
-
-/**
- * The slot the wheel goes to from the chosen one while the cards are up: the next one, `by` (1 or -1) round the nine,
- * that holds a typed thing, so a stray turn never chooses a block, a tool or an empty slot and never ends the placement.
- * The chosen slot when there is no other.
- */
-export function wheelSlotWhilePlacing(inv: Inventory, by: 1 | -1): number {
-  const n = inv.hotbar.length
-  for (let k = 1; k < n; k++) {
-    const i = (((inv.slot + by * k) % n) + n) % n
-    if (heldAt(inv, i) !== null) return i
-  }
-  return inv.slot
 }

@@ -50,6 +50,7 @@ import { create } from 'zustand'
 import { useCyberspace, type CyberspaceState } from './useCyberspace'
 import { airPlacing, hintAirOff } from './airSwitch'
 import { useShards } from './useShards'
+import { crossingIntoGo } from './placeCrossing'
 import { setCardSlots } from './useBlueprints'
 import { useWalk } from './useWalk'
 import { useBlueprintTool } from './useBlueprintTool'
@@ -1482,25 +1483,17 @@ export function cardChunkHere(s: TerrainSession | null = terrainSession): string
   return s.surveyedKeys.has(here.key) || surveyedForYou(here.key) ? here.key : null
 }
 
-/** Whether the GO/VIEW toggle over the placing cards is taking what is lined up across into MAIN (store/placeToggle.ts). */
-let placementCrossing: () => boolean = () => false
-
-/** placeToggle.ts says when it is taking a placement across: TERRAIN opens under it, the placement still lined up. */
-export function letPlacementCross(crossing: () => boolean): void {
-  placementCrossing = crossing
-}
-
 /**
  * Whether TERRAIN can open now, and if not, why in plain words: at your own
  * head, nothing lined up to place (but what the GO/VIEW toggle is
- * taking across).
+ * taking into GO: store/placeCrossing.ts).
  */
 export function terrainRefusal(): string | null {
   const cs = useCyberspace.getState()
   return cs.spectate !== null ? 'Stop watching first: TERRAIN builds near your own avatar.'
     : cs.exploreIndex !== null ? 'Back to your live head first: TERRAIN builds near your own avatar.'
       : cs.transit !== null ? 'Wait until the ride lands.'
-        : useShards.getState().pending && !placementCrossing() ? 'Place or cancel what is lined up first.'
+        : useShards.getState().pending && !crossingIntoGo() ? 'Place or cancel what is lined up first.'
           : null
 }
 

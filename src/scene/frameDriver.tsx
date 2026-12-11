@@ -14,7 +14,7 @@
 
 import { useSmashFx } from '../store/useSmashFx'
 import { fuseBurning, useQuarry } from '../store/useQuarry'
-import { flaresAnimating } from './Flares'
+import { flaresAnimating } from './flareFrames'
 import { useFlares } from '../store/useFlares'
 import { dropsFlying } from '../store/quarryHoming'
 import { portalsAnimating } from './portalRegistry'
@@ -72,7 +72,8 @@ export function viewBusy(): boolean {
   if (dropsFlying()) return true
   // A portal window near and on screen: its shimmer moves, and its live view with the world (scene/portalRegistry.ts).
   if (portalsAnimating()) return true
-  // A beacon flare's fuse or plume drawn: it moves every frame (scene/Flares.tsx; still under reduced motion).
+  // A beacon flare's fuse or plume near and on screen: it moves every frame (scene/flareFrames.ts; still under reduced
+  // motion). One further off, or off screen, holds still and asks for nothing.
   if (flaresAnimating()) return true
   for (const _ in useOpenCeremony.getState().playing) return true
   return false

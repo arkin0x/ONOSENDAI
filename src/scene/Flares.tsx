@@ -14,9 +14,12 @@
  * marker carries a thin line instead (hud/Targets.tsx). At most PLUMES_DRAWN
  * at once, the nearest. Tapping one VIEWs where it stands.
  *
- * Every plume is three draws and a few uniforms a frame. It asks for every
- * frame while one is drawn (frameDriver viewBusy via flaresAnimating), never
- * under reduced motion, which holds each still at a moment that shows it.
+ * Every plume is three draws and a few uniforms a frame. Only one near
+ * enough to read (PLUME_NEAR) and on screen asks for every frame
+ * (scene/flareFrames.ts, frameDriver viewBusy); any other holds still between
+ * frames drawn for something else. Never under reduced motion, which holds
+ * each still at a moment that shows it. None is drawn during the
+ * first-arrival tutorial.
  */
 
 import { useEffect, useMemo, useRef } from 'react'
@@ -26,7 +29,9 @@ import { useFlares, shownFlares, type ShownFlare } from '../store/useFlares'
 import { useCyberspace } from '../store/useCyberspace'
 import { useMutes } from '../store/useMutes'
 import { flareLook } from '../lib/flare/flareLook'
-import { plumeShown, within } from '../lib/flare/flareView'
+import { nearestFirst, plumeShown, within } from '../lib/flare/flareView'
+import { dropPlume, notePlume, plumeOnScreen } from './flareFrames'
+import { useTutorial } from '../store/useTutorial'
 import { reducedMotionNow } from '../lib/reducedMotion'
 import type { Position, ViewAxes } from '../lib/space'
 import { ChronoClock, GenesisRig, Heartbeat, canisterGeometry, chronoRings, plumePoints, plumeQuads, plumeUniforms, pointsMaterial, quadsMaterial, type PlumeUniforms } from './flarePlume'
@@ -38,12 +43,6 @@ import { viewFlare } from '../store/flareView'
 /** The most plumes drawn at once: the nearest. */
 export const PLUMES_DRAWN = 8
 
-let drawing = 0
-/** Whether a plume is being drawn and moves: the frame driver keeps frames coming (never under reduced motion). */
-export function flaresAnimating(): boolean {
-  return drawing > 0 && !reducedMotionNow()
-}
-
 /** A moment a still plume is held at, under reduced motion: its rings, glyphs and sparks all showing, Singularity's beam up. */
 const STILL_T = 7.3
 
@@ -54,15 +53,9 @@ function seedOf(key: string): number {
   return h >>> 0
 }
 
-/** Sum of the absolute differences, as a number: for choosing the nearest (gibsons; big ones lose digits, which is fine). */
-function far(a: Position, b: Position): number {
-  const d = (x: bigint, y: bigint): number => Math.abs(Number(x - y))
-  return d(a.x, b.x) + d(a.y, b.y) + d(a.z, b.z)
-}
-
 /** The flares drawn as plumes from `from` in `plane`: in reach, nearest first, at most PLUMES_DRAWN. */
 export function plumesFrom(flares: readonly ShownFlare[], from: Position, plane: number): ShownFlare[] {
-  return flares.filter((f) => plumeShown(f.at, f.plane, from, plane)).sort((a, b) => far(a.at, from) - far(b.at, from)).slice(0, PLUMES_DRAWN)
+  return nearestFirst(flares.filter((f) => plumeShown(f.at, f.plane, from, plane)), from, PLUMES_DRAWN)
 }
 
 /** Pixels to a view unit at a distance of one, for the shaders' point sizes and line floors. */
@@ -93,6 +86,8 @@ function Plume({ flare, axes }: { flare: ShownFlare; axes: ViewAxes }): JSX.Elem
     made.quads.geometry.dispose(); (made.quads.material as ShaderMaterial).dispose()
     made.can.geometry.dispose(); (made.can.material as MeshBasicMaterial).dispose()
   }, [made])
+  // Out of the moving set once it is no longer drawn (scene/flareFrames.ts).
+  useEffect(() => () => dropPlume(flare.key), [flare.key])
   const born = useRef(performance.now())
   const m = useMemo(() => new Matrix4(), [])
   useFrame((state) => {
@@ -102,6 +97,9 @@ function Plume({ flare, axes }: { flare: ShownFlare; axes: ViewAxes }): JSX.Elem
     originMatrix(flare.at, axes, zoom, m)
     g.matrix.copy(m)
     g.matrixWorldNeedsUpdate = true
+    // Whether it moves on its own: near enough to read, and on screen (scene/flareFrames.ts).
+    g.updateWorldMatrix(true, false)
+    notePlume(flare.key, within(flare.at, drawnAnchor()), plumeOnScreen(g.matrixWorld, state.camera))
     const u = made.u
     const still = reducedMotionNow()
     const t = still ? STILL_T : (performance.now() - born.current) / 1000
@@ -134,15 +132,12 @@ export function Flares({ axes }: { axes: ViewAxes }): JSX.Element {
   const plane = useCyberspace((s) => s.anchorPlane)
   const anchor = useCyberspace((s) => s.anchor)
   const muted = useMutes((s) => s.muted.pubkeys)
+  const tutorial = useTutorial((s) => s.active)
   // Which are near is worked out again as you move a long way, not per frame: a plume's own frame follows the anchor.
   const coarse = `${anchor.x >> 10n},${anchor.y >> 10n},${anchor.z >> 10n}`
-  const shown = useMemo(() => plumesFrom(shownFlares({ live, own }, me, muted, Math.floor(Date.now() / 1000)), drawnAnchor(), plane),
+  const shown = useMemo(() => tutorial ? [] : plumesFrom(shownFlares({ live, own }, me, muted, Math.floor(Date.now() / 1000)), drawnAnchor(), plane),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [live, own, me, muted, plane, coarse])
-  useEffect(() => {
-    drawing += shown.length
-    return () => { drawing -= shown.length }
-  }, [shown.length])
+    [live, own, me, muted, plane, coarse, tutorial])
   return (
     <group name="beacon-flares">
       {shown.map((f) => <Plume key={f.key + (f.mining ? ':fuse' : '')} flare={f} axes={axes} />)}

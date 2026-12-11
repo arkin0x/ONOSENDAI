@@ -37,6 +37,7 @@ import { SHARDS_PAGE, shardEntry, shardsShown } from '../BagShards'
 import { bagClosed, useBagOpen } from '../bagOpen'
 import { useCrewLayer } from '../CrewPanel'
 import { useSlotPick } from '../SlotStrip'
+import { useSlotPulse } from '../slotPulse'
 import { escapeTop, topEscape } from '../../hooks/useEscape'
 
 const shard = (id: string, name: string, at: number, empty = false): ShardModel => ({ id, name, vertices: empty ? [] : [[0, 0, 0]], faces: [], updatedAt: at } as unknown as ShardModel)
@@ -159,26 +160,74 @@ describe('SHARDS', () => {
     } finally { await m.unmount() }
   })
 
-  it('opened any other way, a tap picks it: PLACE and EQUIP n side by side over the tiles; EQUIP puts it in the first free slot', async () => {
+  it('opened any other way, a tap equips it in the chosen slot as a block\'s tap does (the slot\'s outline closing in), the block it pushed off staying in the bag, and picks it for PLACE', async () => {
+    // Slot 1 chosen, holding a block (owner, 2026-12-10: "I have slot 2 selected but the shard tab doesn't recognize this").
+    useTerrain.setState({ sheet: true, inventory: bar([5], { slot: 0 }) })
+    useSlotPulse.setState({ slot: null, n: 0 })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await m.press('SHARDS')
+      await m.press('Lantern')
+      const inv = useTerrain.getState().inventory
+      expect(heldAt(inv, 0)).toEqual({ kind: 'shard', id: 'lamp', name: 'Lantern' })
+      expect(inv.slot).toBe(0)
+      // The block it pushed off the bar is still in the bag, every one of it.
+      expect(inv.hotbar[0]).toBe(0)
+      expect(inv.counts[5]).toBe(3)
+      // The equip animation: the slot's outline closes in on slot 1, as a block's tap does.
+      expect(useSlotPulse.getState()).toMatchObject({ slot: 0, n: 1 })
+      expect(useBagOpen.getState().lastFill).toBe('shards')
+      expect(textOf(tiles(m)[1])).toContain('In slot 1')
+      // Picked for PLACE, and a second tap keeps it so; already in the chosen slot, the second tap saves nothing and
+      // plays no outline again.
+      expect(cls(tiles(m)[1])).toContain('is-picked')
+      await m.press('Lantern')
+      expect(m.buttons(/^PLACE$/)[0]?.props.disabled).toBe(false)
+      expect(useTerrain.getState().inventory).toBe(inv)
+      expect(useSlotPulse.getState().n).toBe(1)
+      // The line: NEW and PLACE, no EQUIP and no PICK A SLOT (MINING has neither).
+      expect(m.buttons(/^EQUIP|^EQUIPPED$|^PICK A SLOT$/)).toHaveLength(0)
+      expect(m.all().filter((h) => h.type === 'button' && cls(h).includes('bagpick__btn')).map(textOf)).toEqual(['NEW', 'PLACE'])
+    } finally { await m.unmount() }
+  })
+
+  it('with every slot full, a tap still equips it in the chosen slot, and the line never says PICK A SLOT', async () => {
+    useTerrain.setState({ sheet: true, inventory: bar([5, 5, 5, 5, 5, 5, 5, 5, 5], { slot: 6 }) })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await m.press('SHARDS')
+      expect(m.all().filter((h) => h.type === 'button' && cls(h).includes('bagpick__btn')).map(textOf)).toEqual(['NEW', 'PLACE'])
+      await m.press('Lantern')
+      expect(heldAt(useTerrain.getState().inventory, 6)).toEqual({ kind: 'shard', id: 'lamp', name: 'Lantern' })
+      expect(m.says('PICK A SLOT')).toBe(false)
+    } finally { await m.unmount() }
+  })
+
+  it('NEW opens the workshop on a new shard, or on an empty one already there, picked or not', async () => {
     useTerrain.setState({ sheet: true })
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press('SHARDS')
-      expect(m.says('to place or equip it')).toBe(false)
+      const before = useWorkshop.getState().shards.length
+      await m.press(/^NEW$/)
+      const ws = useWorkshop.getState()
+      expect(ws.open).toBe(true)
+      // The empty shard already here is used rather than another made.
+      expect(ws.shards).toHaveLength(before)
+      const made = ws.currentId
+      expect(ws.shards.find((x) => x.id === made)?.vertices).toHaveLength(0)
+      useWorkshop.setState({ open: false })
       await m.press('Lantern')
-      expect(cls(tiles(m)[1])).toContain('is-picked')
-      expect(m.buttons(/^PLACE$/)).toHaveLength(1)
-      // Slot 1 holds a block: the first free slot is 2 (SlotStrip.tsx suggestSlot), as TO SLOT always chose.
-      expect(m.buttons(/^EQUIP$/)).toHaveLength(1)
-      // Nothing went in a slot by the tap itself.
-      expect(heldAt(useTerrain.getState().inventory, 1)).toBeNull()
-      await m.press(/^EQUIP$/)
-      expect(heldAt(useTerrain.getState().inventory, 1)).toEqual({ kind: 'shard', id: 'lamp', name: 'Lantern' })
-      expect(useBagOpen.getState().lastFill).toBe('shards')
-      // The same tile again lets it go.
-      await m.press('Lantern')
-      expect(m.buttons(/^PLACE$/)[0]?.props.disabled).toBe(true)
-    } finally { await m.unmount() }
+      await m.press(/^NEW$/)
+      expect(useWorkshop.getState().shards).toHaveLength(before)
+      expect(useWorkshop.getState().currentId).toBe(made)
+      // With none empty, a new one.
+      useWorkshop.setState({ open: false, shards: useWorkshop.getState().shards.filter((x) => x.id !== made) })
+      await m.press(/^NEW$/)
+      expect(useWorkshop.getState().shards).toHaveLength(before)
+      expect(useWorkshop.getState().currentId).not.toBe(made)
+      expect(useWorkshop.getState().shards.find((x) => x.id === useWorkshop.getState().currentId)?.vertices).toHaveLength(0)
+    } finally { await m.unmount(); useWorkshop.setState({ open: false }) }
   })
 
   it('PLACE closes the bag and lines the shard up; CANCEL brings the bag back on SHARDS with the search it had', async () => {
@@ -286,7 +335,7 @@ describe('SHARDS', () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press('SHARDS')
-      expect(m.says('No shards yet: make one in the WORKSHOP')).toBe(true)
+      expect(m.says('No shards yet: NEW makes one, or place one from the FEED.')).toBe(true)
     } finally { await m.unmount() }
   })
 })

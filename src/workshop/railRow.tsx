@@ -10,6 +10,11 @@
  * repeat while held. The arrows, Page Up and Down, Home and End move the
  * rail while it has focus. # opens a field to type a value.
  *
+ * The row sits in a sheet that scrolls (owner item #72, 2026-12-11): a finger
+ * that goes up or down first scrolls the sheet, from any control in the row,
+ * greyed or not. Only a sideways drag moves the rail (railGesture), and − and
+ * + act on a tap or a still hold, never on a scroll that started on them.
+ *
  * Greyed rows stay in place with their values (owner taste: nothing appears
  * or disappears, nothing below moves); every control in them is disabled.
  */
@@ -20,6 +25,7 @@ import type { ShardModel } from 'sno-core/shards'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { dragHistory } from '../lib/opacityStep'
 import { useWorkshop } from '../store/useWorkshop'
+import { useRailGesture } from './railGesture'
 
 export interface RailRowProps {
   /** The printed label. */
@@ -65,7 +71,8 @@ export interface RailRowProps {
 const KEYS: Record<string, -10 | -1 | 1 | 10 | 'min' | 'max'> = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10, Home: 'min', End: 'max' }
 
 export function RailRow(p: RailRowProps): JSX.Element {
-  const bind = useRepeatable()
+  // Scroll-safe: the sheet scrolls, and a scroll that starts on − or + must not change the value (owner item #72).
+  const bind = useRepeatable({ scrollSafe: true })
   const w = useWorkshop.getState
   const rail = useRef<HTMLDivElement>(null)
   // The history and the shard as they were when the drag began.
@@ -90,6 +97,19 @@ export function RailRow(p: RailRowProps): JSX.Element {
     if (!d || !now || st.currentId !== d.id || now === d.before) return
     useWorkshop.setState({ past: dragHistory(d.past, d.before, st.past) })
   }
+  // A finger that goes up or down first scrolls the panel and never moves the rail (railGesture).
+  const gesture = useRailGesture({
+    disabled: off,
+    begin: () => {
+      const st = w()
+      const s = st.current()
+      if (!s) return false
+      drag.current = { id: s.id, past: st.past, before: s }
+      return true
+    },
+    slide: slideTo,
+    end: endDrag,
+  })
   // A drag the panel closed under (Esc) still ends as one edit.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => endDrag, [])
@@ -125,21 +145,7 @@ export function RailRow(p: RailRowProps): JSX.Element {
           aria-valuetext={p.valueText}
           aria-disabled={off || undefined}
           {...noCallout}
-          onPointerDown={(e) => {
-            if (off) return
-            e.preventDefault(); e.stopPropagation()
-            const st = w()
-            const s = st.current()
-            if (!s) return
-            drag.current = { id: s.id, past: st.past, before: s }
-            ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-            ;(e.currentTarget as HTMLElement).focus()
-            slideTo(e.clientX)
-          }}
-          onPointerMove={(e) => { if (drag.current) slideTo(e.clientX) }}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-          onLostPointerCapture={endDrag}
+          {...gesture}
           onKeyDown={(e) => {
             const k = KEYS[e.key]
             if (off || k === undefined || e.metaKey || e.ctrlKey || e.altKey) return

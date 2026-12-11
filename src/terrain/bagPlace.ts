@@ -3,9 +3,12 @@
  *
  * - The bag opened for an empty hotbar slot: a tap EQUIPs the thing into the lit slot (store/useTerrain.ts toSlot,
  *   the very entry the hotbar keeps) and the bag stays open, as MINING's blocks always went.
- * - Opened any other way: a tap picks it, and the line over the list has its EQUIP and PLACE side by side
- *   (terrain/BagPick.tsx). A thing that cannot be placed or equipped (found, not made by you; archived; the game's own
- *   blueprint) is picked all the same, both buttons off with why in their tooltip.
+ * - SHARDS, opened any way: a tap EQUIPs the shard into the chosen slot, as a block's tap does (owner, 2026-12-10),
+ *   and, unless the bag was opened for a slot, picks it for PLACE; its line has NEW and PLACE, no EQUIP
+ *   (terrain/BagShards.tsx tapShard).
+ * - ITEMS and BLUEPRINTS, opened any other way: a tap picks it, and the line over the list has its EQUIP and PLACE
+ *   side by side (terrain/BagPick.tsx). A thing that cannot be placed or equipped (found, not made by you; archived;
+ *   the game's own blueprint) is picked all the same, both buttons off with why in their tooltip.
  * - A row's picture held (or dragged with a mouse) and let go over a hotbar slot: EQUIP into that slot (useRowGrab).
  *
  * PLACE goes through the same entries a typed hotbar slot's PLACE uses (store/hotbarPlace.ts startHeld: a shard's

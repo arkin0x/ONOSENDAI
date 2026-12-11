@@ -45,6 +45,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { ChevronRight, DraftingCompass, Eye, PencilRuler, RotateCcw } from 'lucide-react'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import {
+  CYCLING_TILES,
   TILE_IMAGES,
   axisGrid,
   blockCount,
@@ -63,6 +64,7 @@ import { ITEM_ORANGE } from '../../lib/blueprint/itemMark'
 import { blockKind } from '../../lib/terrain/blocks'
 import { GAME_CONSTRUCTION, GAME_CONSTRUCTION_SHEET } from '../../lib/blueprint/gameCard'
 import { tileUrl } from '../../lib/terrain/tiles'
+import { isFlareGuideView } from '../../lib/flare/flareRecipe'
 import { Chamfer } from '../ui/Chamfer'
 import { ModalClose } from '../ui/ModalClose'
 import { Stacked, useModalStack } from '../modalStack'
@@ -226,6 +228,9 @@ export function ExamineSheet({ bp, maker, onClose }: { bp: ExamineBlueprint; mak
   // What a finder gets, whichever view is drawn: the settings and the meter always speak of it.
   const finder = bp.view
   const view = maker && asMaker ? maker.view : finder
+  // The beacon flare's guide: its centre reads "Any block" and cycles through the blocks (lib/blueprint/draw.ts CYCLING_TILES).
+  const guide = useMemo(() => isFlareGuideView(view), [view])
+  const tiles = useMemo(() => (guide ? { tiles: CYCLING_TILES } : {}), [guide])
   const [sx, sy, sz] = view.size
   const total = useMemo(() => blockCount(view), [view])
   const hidden = useMemo(() => hiddenCount(view), [view])
@@ -348,11 +353,11 @@ export function ExamineSheet({ bp, maker, onClose }: { bp: ExamineBlueprint; mak
   /* ---------- the drawings ---------- */
   const paintIso = useCallback<Paint>((ctx, f) => {
     // The compass in the top-left corner, opposite the black sun (up and to the right); the drawing keeps clear of it.
-    drawIso(ctx, view, { x: 0, y: 0, size: ISO_PX, smokePhase: f.phase, exploded: f.exploded, floor: true, compass: 24 })
+    drawIso(ctx, view, { x: 0, y: 0, size: ISO_PX, smokePhase: f.phase, exploded: f.exploded, floor: true, compass: 24, ...tiles })
     const pad = Math.max(1, ISO_PX * 0.05)
     drawCompass(ctx, pad + 24, pad + 24, 24, 'iso')
-  }, [view])
-  const paintCut = useCallback<Paint>((ctx, f) => drawIso(ctx, view, { x: 0, y: 0, size: CUT_PX, smokePhase: f.phase, cutaway: true, floor: true }), [view])
+  }, [view, tiles])
+  const paintCut = useCallback<Paint>((ctx, f) => drawIso(ctx, view, { x: 0, y: 0, size: CUT_PX, smokePhase: f.phase, cutaway: true, floor: true, ...tiles }), [view, tiles])
 
   const longest = Math.max(sx, sy, sz)
   // The three views share one cell size, kept small so the column stays compact.
@@ -519,8 +524,8 @@ export function ExamineSheet({ bp, maker, onClose }: { bp: ExamineBlueprint; mak
                       return (
                         <div className="bp-ex__part" key={id}>
                           <Chamfer><img className="bp-ex__tile" src={tileUrl(kind, 1)} alt="" /></Chamfer>
-                          {/* The unknown block's id is never placed: in a game recipe it is the cell that takes any block (lib/flare/flareRecipe.ts). */}
-                          <span className="bp-ex__pname">{kind.id === 255 ? 'Any block' : kind.name}</span>
+                          {/* On the beacon flare's guide the unknown block is the cell that takes any block (lib/flare/flareRecipe.ts). */}
+                          <span className="bp-ex__pname">{kind.id === 255 && guide ? 'Any block' : kind.name}</span>
                           <span className="bp-ex__pcount">× {n}</span>
                         </div>
                       )

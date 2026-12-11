@@ -90,6 +90,12 @@ export function tooSoonWords(nextAt: number, nowS: number): string {
 }
 /** The words when one is already lit or mining. */
 export const ALREADY_LIT = 'Your flare is already lit.'
+/** The words when its work or its signing failed: it is out, back in the bag. */
+export const WENT_OUT = 'The flare went out.'
+
+let sayHook: (words: string) => void = () => {}
+/** Where a few words to the lighter go (store/useTerrain.ts sets its own line). */
+export function setFlareSay(fn: ((words: string) => void) | null): void { sayHook = fn ?? (() => {}) }
 
 let miner: AvatarMiner = mineInWorker
 /** For tests: the miner (null for the real one). */
@@ -177,6 +183,8 @@ export interface LightDeps {
   chainId: string
   sign: (t: { kind: number; tags: string[][]; content: string; created_at: number }) => Promise<NostrEvent>
   publish: (ev: NostrEvent) => Promise<boolean>
+  /** A few words to the lighter, when the flare goes out before it burns. */
+  say?: (words: string) => void
 }
 
 function appDeps(): LightDeps {
@@ -191,6 +199,7 @@ function appDeps(): LightDeps {
       if (!urls.length) return false
       try { return (await publishMany(urls, ev)).ok } catch { return false }
     },
+    say: (w) => sayHook(w),
   }
 }
 
@@ -230,7 +239,11 @@ async function mine(f: OwnFlare, deps: LightDeps): Promise<void> {
       const again: OwnFlare = { ...f, createdAt: clock() }
       bump({ own: again })
       void mine(again, deps)
-    } else if (own === f) bump({ own: null })
+    } else if (own === f) {
+      // The work failed (not put out by you): it goes out, back in the bag, and you are told in a few words.
+      bump({ own: null })
+      if (!(e instanceof MineCancelled)) deps.say?.(WENT_OUT)
+    }
     return
   }
   clearTimeout(restart)
@@ -240,18 +253,24 @@ async function mine(f: OwnFlare, deps: LightDeps): Promise<void> {
   let event: NostrEvent = { ...mined, id: found.id, pubkey: deps.owner, sig: '' }
   let published = false
   if (deps.live) {
-    try {
-      const signed = await deps.sign(mined)
-      // A signer that changed the event voids the work: kept here unsigned, never sent.
-      if (signed.id === found.id && workHolds(signed, bits)) {
-        event = signed
-        published = await deps.publish(signed)
-      }
-    } catch { /* refused or failed: it burns here all the same */ }
+    let signed: NostrEvent | null = null
+    try { signed = await deps.sign(mined) } catch { signed = null }
+    // Not signed, or a signer that changed the event (which voids the work): it goes out, back in the bag, and the
+    // lighter is told in a few words. A relay that refuses it is another thing: it burns here all the same.
+    if (!signed || signed.id !== found.id || !workHolds(signed, bits)) {
+      if (useFlares.getState().own === f) { bump({ own: null }); deps.say?.(WENT_OUT) }
+      return
+    }
+    event = signed
+    try { published = await deps.publish(signed) } catch { published = false }
   }
   if (useFlares.getState().own !== f) {
-    // Put out while it was being signed: the relays hear it is out.
-    if (published) void putOutOnRelays(f, deps)
+    // Put out while it was being signed: the relays hear it is out, and every reader holds its ten minutes, so this
+    // device does too.
+    if (published) {
+      keepLast(deps.owner, f.createdAt)
+      void putOutOnRelays(f, deps)
+    }
     return
   }
   const lit: OwnFlare = { ...f, phase: 'lit', event, published }
@@ -364,8 +383,7 @@ export function resetFlaresForTest(): void {
   if (job) job.cancel()
   job = null
   stopTimers()
-  ;(book as unknown as { byKey: Map<string, Flare> }).byKey.clear()
-  ;(book as unknown as { outs: Map<string, number> }).outs.clear()
+  book.clear()
   listeners.clear()
   useFlares.setState({ live: [], own: null, version: 0 })
 }

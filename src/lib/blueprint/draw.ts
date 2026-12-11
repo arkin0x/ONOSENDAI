@@ -760,9 +760,6 @@ function loaded(): void {
  */
 export const TILE_IMAGES: TileImages & { onLoad(fn: () => void): () => void } = {
   get(id: number, face: number): CanvasImageSource | null {
-    // The cell that takes any block (the unknown id, 255, which is never placed: lib/flare/flareRecipe.ts) cycles slowly
-    // through the known blocks while the picture is drawn again; still under reduced motion, as the hatched unknown tile.
-    if (id === 255 && !reducedMotion()) id = KINDS[Math.floor(Date.now() / ANY_CYCLE_MS) % KINDS.length].id
     const kind = blockKind(id)
     if (!kind || typeof Image === 'undefined') return null
     const key = `${kind.id}:${face}`
@@ -780,5 +777,18 @@ export const TILE_IMAGES: TileImages & { onLoad(fn: () => void): () => void } = 
   onLoad(fn: () => void): () => void {
     listeners.add(fn)
     return () => { listeners.delete(fn) }
+  },
+}
+
+/**
+ * The tiles for the beacon flare's guide blueprint alone (lib/flare/flareRecipe.ts isFlareGuideView): its centre, the
+ * unknown id (255, never placed) standing for "a block of your choice", cycles slowly through the known blocks while
+ * the picture is drawn again; still under reduced motion, as the hatched unknown tile. Every other picture draws 255
+ * as the hatched tile, as it always has.
+ */
+export const CYCLING_TILES: TileImages = {
+  get(id: number, face: number): CanvasImageSource | null {
+    if (id === 255 && !reducedMotion()) id = KINDS[Math.floor(Date.now() / ANY_CYCLE_MS) % KINDS.length].id
+    return TILE_IMAGES.get(id, face)
   },
 }

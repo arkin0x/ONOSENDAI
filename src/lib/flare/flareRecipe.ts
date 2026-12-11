@@ -27,7 +27,7 @@
  */
 
 import { arrangementFrom } from '../blueprint/arrangement'
-import { cellIndex, type Arrangement } from '../blueprint/format'
+import { cellIndex, type Arrangement, type FinderView } from '../blueprint/format'
 import { FLARE_LOOKS } from './flareLook'
 
 export const LUMENWOOD = 13
@@ -59,6 +59,20 @@ export const FLARE_RECIPE: Arrangement = arrangementFrom(cells(ANY_BLOCK))!
 
 /** The centre cell's index in scan order. */
 export const ANY_INDEX = cellIndex(FLARE_RECIPE.size, ANY_AT[0], ANY_AT[1], ANY_AT[2])
+
+/**
+ * Whether a picture is of the flare's guide blueprint: its size, its centre
+ * the unknown block, and every cell it shows the guide's own. Only there does
+ * the unknown block read "Any block" and cycle through the blocks
+ * (lib/blueprint/draw.ts CYCLING_TILES); anywhere else it is the unknown block.
+ */
+export function isFlareGuideView(view: Pick<FinderView, 'size' | 'revealed'>): boolean {
+  const [sx, sy, sz] = view.size
+  const [gx, gy, gz] = FLARE_RECIPE.size
+  if (sx !== gx || sy !== gy || sz !== gz || view.revealed.get(ANY_INDEX) !== ANY_BLOCK) return false
+  for (const [i, id] of view.revealed) if (FLARE_RECIPE.cells[i] !== id) return false
+  return true
+}
 
 /** Every block a flare is made from: one recipe and one item each, from the colour table. */
 export const FLARE_BLOCKS: readonly number[] = Object.keys(FLARE_LOOKS).map(Number).filter((b) => Number.isInteger(b) && b >= 1 && b <= 254).sort((a, b) => a - b)

@@ -20,7 +20,7 @@ import { normalizeURL } from 'nostr-tools/utils'
 import { AD_IN_MS, adById, adEveryMs, adLength, nextAd } from '../lib/tv/hosakaAd'
 import { EXPLAINER_AD_GAP_MS } from '../lib/tv/explainer'
 import { explainerBusy, explainerDue, explainerEndedAt, explainerTick, startExplainers, stopExplainers } from './useTvExplainer'
-import { listenForFlares } from './useTvFlares'
+import { listenForFlares, stopTvFlares } from './useTvFlares'
 import { announceBusy, announceTick, listenForAnnouncements, startAnnouncements, stopAnnouncements, watchForSelfUpdate } from './useTvAnnounce'
 import {
   BEATS, STATS_FORCED_MS, STATS_GAP_MS, STATS_LOAD_DELAY_MS, STATS_RETRY_MS, asOfHour, breakMayStart, countByTally, forcedBoard, isAgentProfile, keysToKnow,
@@ -464,6 +464,21 @@ export function cueItem(item: TapeItem, length?: number): void {
   dwell.free(item.pubkey)
   queue.unshift(...d.release(Infinity).map((shot) => (length === undefined ? shot : { ...shot, length })))
   shotBegan = -Infinity
+}
+
+/**
+ * A beacon flare lit, played next (store/useTvFlares.ts): after the shot on
+ * screen has played out, never cutting it, and never ahead of a commercial,
+ * a CYBERSPACE STATS break or an announcement, which tick puts on between
+ * shots before it looks at the queue. False when TV is off.
+ */
+export function queueFlare(item: TapeItem & { kind: 'flare' }): boolean {
+  if (!useTv.getState().on) return false
+  const d = new Director()
+  d.addItem(item)
+  dwell.free(item.pubkey)
+  queue.unshift(...d.release(Infinity))
+  return true
 }
 
 /** Play a run of beats next as the director would cut them, for the smoke probe: a hyperjump, say. */
@@ -1563,6 +1578,8 @@ export const useTv = create<TvState>((set, get) => ({
     holdSince = null
     keptBags.clear()
     stopAnnouncements()
+    // The flare listener goes with TV (store/useTvFlares.ts); the next TV plays the newest burning then.
+    stopTvFlares()
     stopExplainers()
     stopMusic()
     stopWatching()

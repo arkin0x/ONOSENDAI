@@ -74,7 +74,7 @@ import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHe
 import { compilerGranted } from '../lib/blueprint/devGrant'
 import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareItem'
 import { flaresHeld } from '../lib/flare/flareGrant'
-import { lightFlare, ownFlareAt, putOutFlare } from './useFlares'
+import { lightFlare, ownFlareAt, putOutFlare, setFlareSay } from './useFlares'
 import type { Plane } from 'cyberspace-core'
 import type { Position, ViewAxes } from '../lib/space'
 import type { RayHit } from '../lib/terrain/raycast'
@@ -939,6 +939,9 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (message) messageTimer = setTimeout(() => useTerrain.setState({ message: null }), MESSAGE_MS)
   },
 }))
+
+// A flare whose work or signing failed says so on TERRAIN's own line (store/useFlares.ts WENT_OUT).
+setFlareSay((w) => useTerrain.getState().say(w))
 
 /** The zoom back as it was before TERRAIN. */
 function restoreZoom(): void {

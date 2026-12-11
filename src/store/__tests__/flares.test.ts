@@ -8,23 +8,28 @@
  * - One every ten minutes: a second sooner is refused with when.
  * - Picked up early it goes out, and an out marker with no work replaces it;
  *   after its ten minutes it goes out by itself. It was never spent.
- * - Everyone else's are read through the book: a notification each, TV cues
- *   each (not one asked off TV), and the chiron says HAS LIT A FLARE.
+ * - Its work or its signing failing puts it out, with a few words; put out
+ *   while it was being signed, its ten minutes still count here.
+ * - Everyone else's are read through the book: a notification each (one
+ *   toast every 30 s, the rest quiet; their own cap, gone when they burn
+ *   out), TV plays the newest, then one every five minutes, never cutting
+ *   (not one asked off TV), and the chiron says HAS LIT A FLARE.
  * - VIEW puts the view where it burns.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools'
 import {
-  ALREADY_LIT, burningBlock, lightFlare, putOutFlare, resetFlaresForTest, setFlareBitsForTest, setFlareClockForTest, setFlareMiner,
-  shownFlares, takeFlareEvent, useFlares, type LightDeps,
+  ALREADY_LIT, WENT_OUT, burningBlock, lastLit, lightFlare, putOutFlare, resetFlaresForTest, setFlareBitsForTest, setFlareClockForTest, setFlareMiner,
+  setFlareSubForTest, shownFlares, takeFlareEvent, useFlares, type LightDeps,
 } from '../useFlares'
 import { FLARE_LIFE_S, flareTemplate, isOut, workHolds } from '../../lib/flare/flareEvent'
 import { mineChunk, nonceTagged, type MineTemplate } from '../../lib/avatarMine'
-import { flareNotification, fromRelays, madeHere } from '../../lib/notifications'
+import { FLARE_NOTES_KEPT, FLARE_TOAST_GAP_S, flareNotification, flareToasts, fromRelays, keepFlareNotes, madeHere, mentionNotification, unreadCount } from '../../lib/notifications'
 import { segmentDoing } from '../../hud/TvSegments'
 import { chironDoing } from '../../scene/tvPainter'
-import { cuesFlare, flareTapeItem } from '../useTvFlares'
+import { FLARE_CUT_GAP_MS, cuesFlare, flareCutDue, flareTapeItem, listenForFlares, setTvFlareClockForTest, setTvFlareQueueForTest, stopTvFlares } from '../useTvFlares'
+import { setTvOn } from '../tvOn'
 import { itemLength, FLARE_S } from '../../lib/tv/director'
 import { viewFlare } from '../flareView'
 import { useCyberspace } from '../useCyberspace'
@@ -138,6 +143,44 @@ describe('lighting your flare', () => {
     expect(d.sent[1].tags.some((t) => t[0] === 'nonce')).toBe(false)
   })
 
+  it('goes out, with a few words, when its signing fails; the bag holds it again', async () => {
+    const said: string[] = []
+    const d = deps({ sign: async () => { throw new Error('refused') }, say: (w) => said.push(w) })
+    lightFlare(42, at, 0, d)
+    await settle()
+    expect(useFlares.getState().own).toBeNull()
+    expect(burningBlock(me)).toBeNull()
+    expect(d.sent).toHaveLength(0)
+    expect(said).toEqual([WENT_OUT])
+    expect(WENT_OUT).toBe('The flare went out.')
+  })
+
+  it('goes out, with a few words, when its work fails', async () => {
+    const said: string[] = []
+    setFlareMiner((() => ({ done: Promise.reject(new Error('worker died')), cancel: () => {} })) as never)
+    lightFlare(42, at, 0, deps({ say: (w) => said.push(w) }))
+    await settle()
+    expect(useFlares.getState().own).toBeNull()
+    expect(said).toEqual([WENT_OUT])
+  })
+
+  it('put out while it was being signed: the out marker follows it, and its ten minutes still count', async () => {
+    let release: (() => void) | null = null
+    let signs = 0
+    // The flare's signing waits until it is put out; the out marker's is at once.
+    const d = deps({ sign: (t) => (signs++ === 0 ? new Promise((res) => { release = () => res(finalizeEvent(t, sk) as NostrEvent) }) : Promise.resolve(finalizeEvent(t, sk) as NostrEvent)) })
+    lightFlare(42, at, 0, d)
+    await settle()
+    expect(release).not.toBeNull()
+    putOutFlare(d)
+    release!()
+    await settle()
+    await settle()
+    expect(lastLit(me)).toBe(now)
+    expect(d.sent.map((e) => isOut(e))).toEqual([false, true])
+    expect(lightFlare(42, at, 0, d)).toMatch(/^One flare every ten minutes/)
+  })
+
   it('goes out by itself after its ten minutes', async () => {
     vi.useFakeTimers()
     const d = deps()
@@ -184,6 +227,97 @@ describe('everyone\'s flares', () => {
     expect(itemLength(item)).toBe(FLARE_S)
     expect(cuesFlare({ ...f, noBroadcast: true }, now, new Set())).toBe(false)
     expect(cuesFlare(f, now, new Set([them]))).toBe(false)
+  })
+
+  it('raise one toast every 30 s; the rest go to the list quietly', () => {
+    expect(flareToasts(null, now)).toBe(true)
+    expect(flareToasts(now, now + FLARE_TOAST_GAP_S - 1)).toBe(false)
+    expect(flareToasts(now, now + FLARE_TOAST_GAP_S)).toBe(true)
+    const loud = flareNotification({ id: 'a'.repeat(64), pubkey: them, createdAt: now, coord: 'a'.repeat(64), plane: 0 })
+    const quiet = flareNotification({ id: 'b'.repeat(64), pubkey: them, createdAt: now + 1, coord: 'a'.repeat(64), plane: 0 }, true)
+    expect(unreadCount([loud, quiet], now - 1)).toBe(1)
+  })
+
+  it(`keep their own ${FLARE_NOTES_KEPT} in the notifications, gone when they burn out, never a tag in chat pushed out`, () => {
+    const tags = Array.from({ length: 5 }, (_, i) => mentionNotification({ id: `t${i}`, from: them, at: now - 2000 - i, text: 'hi' }))
+    const flares = Array.from({ length: FLARE_NOTES_KEPT + 10 }, (_, i) => flareNotification({ id: `f${i}`, pubkey: them, createdAt: now - i, coord: 'a'.repeat(64), plane: 0 }))
+    const kept = keepFlareNotes([...flares, ...tags], now)
+    expect(kept.filter((n) => n.what === 'flare').map((n) => n.id)).toEqual(flares.slice(0, FLARE_NOTES_KEPT).map((n) => n.id))
+    expect(kept.filter((n) => n.what === 'mention')).toHaveLength(5)
+    // Ten minutes after it was lit, a flare's notification goes; the tags stay.
+    expect(keepFlareNotes(kept, now + FLARE_LIFE_S).filter((n) => n.what === 'flare')).toEqual([])
+    expect(keepFlareNotes(kept, now + FLARE_LIFE_S).filter((n) => n.what === 'mention')).toHaveLength(5)
+  })
+
+  it('TV plays the newest burning when it starts, then one every five minutes, never through the test helper that cuts', () => {
+    const queued: string[] = []
+    let ms = 1_000_000
+    setTvOn(true)
+    setFlareSubForTest(() => () => {})
+    setTvFlareQueueForTest((item) => { queued.push(item.id); return true })
+    setTvFlareClockForTest(() => ms)
+    try {
+      const a = generateSecretKey(); const b = generateSecretKey(); const c = generateSecretKey(); const e = generateSecretKey()
+      const of = (k: Uint8Array, createdAt: number): NostrEvent => {
+        const t = flareTemplate({ at, plane: 0, block: 43, chainId: 'd'.repeat(64), createdAt })
+        const f = mineChunk({ ...t, pubkey: getPublicKey(k) }, BITS, 0, 1 << 22)!
+        return finalizeEvent(nonceTagged(t, f.nonce, BITS), k) as NostrEvent
+      }
+      now = Math.floor(ms / 1000)
+      takeFlareEvent(of(a, now - 30))
+      takeFlareEvent(of(b, now - 10))
+      listenForFlares()
+      // Of the two burning, only the newest.
+      expect(queued).toHaveLength(1)
+      expect(queued[0]).toBe(useFlares.getState().live[0].id)
+      // One lit a minute on waits; another lit after it takes its place; neither cuts in.
+      ms += 60_000; now = Math.floor(ms / 1000)
+      takeFlareEvent(of(c, now))
+      ms += 1_000; now = Math.floor(ms / 1000)
+      const late = of(e, now)
+      takeFlareEvent(late)
+      expect(queued).toHaveLength(1)
+      expect(flareCutDue(ms - 61_000, ms)).toBe(false)
+      expect(flareCutDue(ms - FLARE_CUT_GAP_MS, ms)).toBe(true)
+    } finally {
+      stopTvFlares()
+      setTvFlareQueueForTest(null)
+      setTvFlareClockForTest(null)
+      setFlareSubForTest(null)
+      setTvOn(false)
+    }
+  })
+
+  it('TV plays the one that waited once the five minutes are up, if it still burns', async () => {
+    vi.useFakeTimers()
+    const queued: string[] = []
+    let ms = 2_000_000
+    setTvOn(true)
+    setFlareSubForTest(() => () => {})
+    setTvFlareQueueForTest((item) => { queued.push(item.id); return true })
+    setTvFlareClockForTest(() => ms)
+    try {
+      now = Math.floor(ms / 1000)
+      listenForFlares()
+      takeFlareEvent(theirs(now - 5))
+      expect(queued).toHaveLength(1)
+      const k2 = generateSecretKey()
+      const t = flareTemplate({ at, plane: 0, block: 43, chainId: 'd'.repeat(64), createdAt: now + 60 })
+      const f = mineChunk({ ...t, pubkey: getPublicKey(k2) }, BITS, 0, 1 << 22)!
+      ms += 60_000; now = Math.floor(ms / 1000)
+      const second = finalizeEvent(nonceTagged(t, f.nonce, BITS), k2) as NostrEvent
+      takeFlareEvent(second)
+      expect(queued).toHaveLength(1)
+      ms += FLARE_CUT_GAP_MS; now = Math.floor(ms / 1000)
+      await vi.advanceTimersByTimeAsync(FLARE_CUT_GAP_MS)
+      expect(queued).toEqual([queued[0], second.id])
+    } finally {
+      stopTvFlares()
+      setTvFlareQueueForTest(null)
+      setTvFlareClockForTest(null)
+      setFlareSubForTest(null)
+      setTvOn(false)
+    }
   })
 
   it('VIEW puts the view where it burns', () => {

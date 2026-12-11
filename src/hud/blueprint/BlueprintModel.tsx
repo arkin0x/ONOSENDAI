@@ -14,7 +14,8 @@
 
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
-import { ANY_CYCLE_MS, TILE_IMAGES, blockCount, drawIso, hiddenCount, isoHit } from '../../lib/blueprint/draw'
+import { ANY_CYCLE_MS, CYCLING_TILES, TILE_IMAGES, blockCount, drawIso, hiddenCount, isoHit } from '../../lib/blueprint/draw'
+import { isFlareGuideView } from '../../lib/flare/flareRecipe'
 import type { FinderView } from '../../lib/blueprint/format'
 
 interface Props {
@@ -30,12 +31,6 @@ interface Props {
   still?: boolean
 }
 
-/** Whether a picture holds a cell that takes any block. */
-function hasAnyCell(view: FinderView): boolean {
-  for (const id of view.revealed.values()) if (id === 255) return true
-  return false
-}
-
 /** The smoke's frame interval while it drifts: slow motion needs no more than 30 a second. */
 const SMOKE_FRAME_MS = 33
 
@@ -47,6 +42,8 @@ export function BlueprintModel({ view, size, onCellTap, className, label, still 
   const hidden = useMemo(() => hiddenCount(view), [view])
   const total = useMemo(() => blockCount(view), [view])
   const dpr = typeof window === 'undefined' ? 1 : Math.min(2, window.devicePixelRatio || 1)
+  // The beacon flare's guide: its centre cycles through the blocks (lib/blueprint/draw.ts CYCLING_TILES).
+  const guide = useMemo(() => isFlareGuideView(view), [view])
 
   const paint = (phase: number): void => {
     const cv = ref.current
@@ -54,7 +51,7 @@ export function BlueprintModel({ view, size, onCellTap, className, label, still 
     if (!cv || !ctx) return
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, size, size)
-    drawIso(ctx, view, { x: 0, y: 0, size, smokePhase: phase })
+    drawIso(ctx, view, { x: 0, y: 0, size, smokePhase: phase, ...(guide ? { tiles: CYCLING_TILES } : {}) })
   }
   const paintRef = useRef(paint)
   paintRef.current = paint
@@ -85,14 +82,13 @@ export function BlueprintModel({ view, size, onCellTap, className, label, still 
     return () => cancelAnimationFrame(raf)
   }, [reduced, onScreen, hidden])
 
-  // A cell that takes any block (the beacon flare's guide, the unknown block's id: lib/flare/flareRecipe.ts) cycles
-  // through the blocks while on screen (lib/blueprint/draw.ts TILE_IMAGES); still under reduced motion, hatched.
-  const any = useMemo(() => hasAnyCell(view), [view])
+  // The beacon flare's guide only: its centre, the cell that takes any block (lib/flare/flareRecipe.ts), cycles through
+  // the blocks while on screen (lib/blueprint/draw.ts CYCLING_TILES); still under reduced motion, hatched.
   useEffect(() => {
-    if (reduced || !onScreen || !any) return
+    if (reduced || !onScreen || !guide) return
     const t = setInterval(() => paintRef.current(performance.now() / 1000), ANY_CYCLE_MS)
     return () => clearInterval(t)
-  }, [reduced, onScreen, any])
+  }, [reduced, onScreen, guide])
 
   const tap = (e: MouseEvent<HTMLCanvasElement>): void => {
     if (!onCellTap) return

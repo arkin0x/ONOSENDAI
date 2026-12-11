@@ -17,8 +17,9 @@
  * Heard as well as seen (lib/flare/flareSound.ts): near a lit flare, yours or
  * anyone's, a quiet crackling hum, louder the nearer you stand and silent
  * from HUM_RANGE gibsons, its level set four times a second from where you
- * are (useFlareHum), never per frame; it fades out when the flare ends or
- * you walk away. Reduced motion stills the plume, never the sound.
+ * are, or while you spectate from the avatar you watch (hearingFrom;
+ * useFlareHum), never per frame; it fades out when the flare ends or you
+ * walk away. Reduced motion stills the plume, never the sound.
  *
  * Every plume is three draws and a few uniforms a frame. Only one near
  * enough to read (PLUME_NEAR) and on screen asks for every frame
@@ -35,7 +36,7 @@ import { useFlares, shownFlares, type ShownFlare } from '../store/useFlares'
 import { useCyberspace } from '../store/useCyberspace'
 import { useMutes } from '../store/useMutes'
 import { flareLook } from '../lib/flare/flareLook'
-import { nearestBurning, nearestFirst, plumeShown, within } from '../lib/flare/flareView'
+import { hearingFrom, nearestBurning, nearestFirst, plumeShown, within } from '../lib/flare/flareView'
 import { dropPlume, notePlume, plumeOnScreen } from './flareFrames'
 import { useTutorial } from '../store/useTutorial'
 import { reducedMotionNow } from '../lib/reducedMotion'
@@ -143,8 +144,8 @@ function useFlareHum(shown: readonly ShownFlare[]): void {
   useEffect(() => {
     if (!any) { flareHum.set(0); return }
     const tick = (): void => {
-      const cs = useCyberspace.getState()
-      flareHum.set(humLevel(nearestBurning(latest.current, headNow(), cs.plane)))
+      const ear = hearingFrom(useCyberspace.getState(), headNow())
+      flareHum.set(humLevel(nearestBurning(latest.current, ear.at, ear.plane)))
     }
     tick()
     const timer = setInterval(tick, HUM_EVERY_MS)

@@ -31,8 +31,8 @@ import { smashOut } from '../blueprint/smashSound'
 
 /** How long the ignition's sizzle takes to fade out, seconds. */
 export const IGNITE_FADE_S = 4.5
-/** Beyond this many gibsons from a lit flare's column its hum is silent. */
-export const HUM_RANGE = 48
+/** Beyond this many gibsons from a lit flare's column its hum is silent (owner, 2026-12-11: "audible in a 64 gibson radius"). */
+export const HUM_RANGE = 64
 /** The hum's level right at a flare: quieter than a footstep. */
 export const HUM_PEAK = 0.05
 

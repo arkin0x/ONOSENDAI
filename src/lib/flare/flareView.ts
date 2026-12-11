@@ -50,6 +50,16 @@ export function nearestFirst<T extends { at: Position }>(items: readonly T[], fr
   return items.map((x) => ({ x, d: roughDistance(x.at, from) })).sort((a, b) => a.d - b.d).slice(0, n).map((e) => e.x)
 }
 
+/**
+ * Where the burn's hum is heard from: your own head, or while you spectate,
+ * where you are watching from, the avatar you spectate (owner, 2026-12-11:
+ * "make it audible while spectating"). Read afresh each time the level is
+ * set, so a spectation begun or ended mid-burn is heard at once.
+ */
+export function hearingFrom(s: { spectate: unknown; anchor: Position; anchorPlane: number; plane: number }, head: Position): { at: Position; plane: number } {
+  return s.spectate ? { at: s.anchor, plane: s.anchorPlane } : { at: head, plane: s.plane }
+}
+
 /** Gibsons from `from` to the foot of the nearest flare burning (not still on its fuse) among `flares` on `plane`, or Infinity: what the burn's hum is loud by (lib/flare/flareSound.ts humLevel). */
 export function nearestBurning(flares: readonly { at: Position; plane: number; mining?: boolean }[], from: Position, plane: number): number {
   let best = Infinity

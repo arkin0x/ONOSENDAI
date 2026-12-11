@@ -35,6 +35,7 @@
  */
 
 import { audioContext } from '../audioContext'
+import { decodeAudio } from '../decodeAudio'
 import { sfxAllowed } from '../sfx'
 import { useSfxSwitch } from '../../store/sfxSwitch'
 import { useSoundMutes } from '../../store/useSoundMutes'
@@ -74,7 +75,7 @@ export async function loadSmashBuffers(ac: BaseAudioContext, into: SmashBuffers 
     try {
       const res = await fetch(smashFileUrl(name))
       if (!res.ok) return
-      into[name] = await ac.decodeAudioData(await res.arrayBuffer())
+      into[name] = await decodeAudio(ac, await res.arrayBuffer())
     } catch { /* left out: the synthesised impact covers it */ }
   }))
   return into

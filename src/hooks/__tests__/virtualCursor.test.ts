@@ -177,13 +177,14 @@ const clickHere = (button = 0): void => {
 const drawn = (): El => body as unknown as El
 
 describe('where it is', () => {
-  it('starts at the screen centre, moves by movementX/Y, stays on the screen, and comes back where it was left', () => {
+  it('starts over the centre reticle exactly (its point where its triangle covers the reticle), moves by movementX/Y, stays on the screen, and comes back where it was left', () => {
     startVirtualCursor()
     expect(virtualCursorOn()).toBe(true)
     expect(virtualCursorShown()).toBe(true)
-    expect(virtualCursorAt()).toEqual({ x: 640, y: 400 })
+    // The reticle's centre on the screen's middle (640, 400), so the point 7.8 px under it, rounded to a pixel.
+    expect(virtualCursorAt()).toEqual({ x: 640, y: 408 })
     moveBy(15, -7)
-    expect(virtualCursorAt()).toEqual({ x: 655, y: 393 })
+    expect(virtualCursorAt()).toEqual({ x: 655, y: 401 })
     moveBy(-5000, 5000)
     expect(virtualCursorAt()).toEqual({ x: 0, y: 799 })
     moveBy(9000, -9000)
@@ -631,8 +632,10 @@ describe('the centre reticle (owner, 2026-12-10: "replace the + reticle with it"
   })
 
   it('stands its own centre exactly on the screen\'s middle, the aim (owner, 2026-12-11: "exactly centered"), with no transform (the handoff\'s scale is its own, round that centre)', () => {
-    expect(box).toContain(`left: calc(50% - ${RETICLE_CENTRE.x}px);`)
-    expect(box).toContain(`top: calc(50% - ${RETICLE_CENTRE.y}px);`)
+    // On a whole pixel (the mask never resampled), its centre within half a pixel of the aim; a whole-pixel fallback first.
+    expect(box).toContain(`left: round(nearest, calc(50% - ${RETICLE_CENTRE.x}px), 1px);`)
+    expect(box).toContain(`top: round(nearest, calc(50% - ${RETICLE_CENTRE.y}px), 1px);`)
+    expect(box).toContain(`top: calc(50% - ${Math.round(RETICLE_CENTRE.y)}px);`)
     expect(box).not.toContain('transform')
     expect(rule).toContain(`transform-origin: ${RETICLE_CENTRE.x}px ${RETICLE_CENTRE.y}px;`)
     // The mouse cursor still points with its tip.
@@ -644,8 +647,12 @@ describe('the centre reticle (owner, 2026-12-10: "replace the + reticle with it"
     expect(css).toContain(`:root[${ON_ATTR}] :is(.terrain-crosshair, .terrain-crosshair-ring) { visibility: hidden; }`)
   })
 
-  it('hides while the mouse is free, so the real cursor is the only triangle (hooks/useMouseLock.ts FREE_ATTR), save while it lets go', () => {
-    // Not while the tutorial pulses it (the MINE step).
-    expect(css).toContain(':root[data-mouse-free]:not([data-reticle-motion^="release"]) .terrain-crosshair:not(.demo-pulse) { visibility: hidden; }')
+  it('hides while the mouse is free, so the real cursor is the only triangle (hooks/useMouseLock.ts FREE_ATTR), save while it lets go; the tutorial\'s pulse too, unless kept', () => {
+    expect(css).toContain(':root[data-mouse-free]:not([data-reticle-motion^="release"]) .terrain-crosshair { visibility: hidden; }')
+    expect(css).toContain(':root[data-mouse-free="keep-pulse"] .terrain-crosshair.demo-pulse { visibility: visible; }')
+  })
+
+  it('hides under the open bag, which it is no longer inside (review of #1239)', () => {
+    expect(css).toContain('body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) { visibility: hidden; }')
   })
 })

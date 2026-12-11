@@ -19,6 +19,15 @@
  * handoff]) while a drawn copy of it (.cursor-ghost, the same art, size and hotspot as .vcursor) fades in and follows
  * the pointer, then the real cursor is handed back in the same frame as the copy goes, so the two never show together.
  *
+ * Only in MAIN, where the reticle is (hooks/useMouseLock.ts watchMouseFree): WALK has no reticle, and its capture and
+ * free stay instant.
+ *
+ * To check on a real Mac (review of #1239): a browser may apply the cursor's change to none only at the pointer's next
+ * move, not at the style change. Then, as the mouse is freed with the pointer still, the real cursor shows at once over
+ * its fading copy; without the glide the two are the same picture on the same spot, so nothing doubles, but with the
+ * glide the copy travels in from the centre for 170 ms beside the real one. No cheap, known way forces the update
+ * without a move; if it shows, turn the glide off (HANDOFF.glide).
+ *
  * Never on touch, nor after a finger on a touch-screen laptop, nor with reduced motion: the switch is instant there. The
  * capture itself is never held up. A handoff that goes wrong never leaves the real cursor hidden: a hard timeout ends
  * it, and so do the window losing focus and the page being hidden. A capture with a card up (the drawn triangle,
@@ -200,24 +209,28 @@ function startGhost(kind: Kind, from: Point): void {
 }
 
 /**
- * The mouse just captured. `mouse` is whether a mouse or a trackpad was used last (never on touch); `drawn` whether the
- * drawn triangle stands in for the pointer at once (a card up), when no copy is drawn.
+ * The mouse just captured. `mouse` is whether the handoff plays at all: a mouse or a trackpad used last (never on touch)
+ * in MAIN, where the reticle is (never in WALK, which has none: hooks/useMouseLock.ts); `drawn` whether the drawn
+ * triangle stands in for the pointer at once (a card up), when no copy is drawn; `reticle` whether the reticle shows
+ * (not under the bag), when it settles in.
  */
-export function handLock(mouse: boolean, drawn: boolean): void {
+export function handLock(mouse: boolean, drawn: boolean, reticle = true): void {
   endHandoff()
   if (!plays(mouse)) return
   const known = Number.isFinite(last.x) && Number.isFinite(last.y)
   const copy = !drawn && known && (HANDOFF.fade || HANDOFF.glide)
-  const total = Math.max(startReticle('lock', copy && HANDOFF.glide), copy ? HANDOFF.ms : 0)
+  const total = Math.max(reticle ? startReticle('lock', copy && HANDOFF.glide) : 0, copy ? HANDOFF.ms : 0)
   if (copy) startGhost('lock', { ...last })
   hardStop = setTimeout(endHandoff, total + HARD_STOP_MS)
 }
 
 /**
  * The mouse just freed. `mouse` as for handLock; `reticle` whether the reticle was showing (not with the drawn triangle
- * over a card, when it was hidden and stays so: nothing of it lets go).
+ * over a card, nor under the bag, when it was hidden and stays so: nothing of it lets go); `from`, where the drawn
+ * triangle over a card pointed (hooks/virtualCursor.ts virtualCursorAt), when it was shown: the copy glides from there,
+ * where the yellow triangle just was, not from the hidden reticle.
  */
-export function handUnlock(mouse: boolean, reticle = true): void {
+export function handUnlock(mouse: boolean, reticle = true, from?: Point): void {
   endHandoff()
   if (!plays(mouse)) return
   const known = Number.isFinite(last.x) && Number.isFinite(last.y)
@@ -225,7 +238,7 @@ export function handUnlock(mouse: boolean, reticle = true): void {
   const total = Math.max(reticle ? startReticle('unlock', false) : 0, copy ? HANDOFF.ms : 0)
   if (copy) {
     root()?.setAttribute(HANDOFF_ATTR, '')
-    startGhost('unlock', reticleTip())
+    startGhost('unlock', from && Number.isFinite(from.x) && Number.isFinite(from.y) ? { ...from } : reticleTip())
   }
   hardStop = setTimeout(endHandoff, total + HARD_STOP_MS)
 }

@@ -11,8 +11,9 @@
  * - it is the inversion of the scene behind it: light over dark space, dark over a bright block (the WebGL canvas
  *   cleared to each in turn), its mix-blend-mode difference; no yellow anywhere;
  * - a SMASH or SURVEY hold's ring holds the whole triangle with room round it;
- * - it hides while the drawn triangle stands in for a captured mouse over a card (:root[data-vcursor]) and while the
- *   mouse is free (:root[data-mouse-free]), save while the tutorial pulses it and while it lets go;
+ * - it hides while the drawn triangle stands in for a captured mouse over a card (:root[data-vcursor]), under the open
+ *   bag and the phone's open menu, and while the mouse is free (:root[data-mouse-free]), the tutorial's pulse too unless
+ *   it is kept (PULSE_SHOWS_WHEN_FREE), save while it lets go;
  * - the handoff's motion (hooks/cursorHandoff.ts): the attribute gives the reticle its animation, length and delay;
  *   reduced motion gives none; the real cursor is none for a free's handoff.
  *
@@ -82,6 +83,17 @@ interface Seen {
   hiddenOnCard: boolean
   hiddenFree: boolean
   pulsedFree: boolean
+  /** The same with the pulse kept while free (PULSE_SHOWS_WHEN_FREE, FREE_ATTR="keep-pulse"): the reticle, and its ring. */
+  pulsedKept: boolean
+  ringFree: boolean
+  ringKept: boolean
+  /** The pulse's ring with the mouse captured (as ever). */
+  ringCaptured: boolean
+  /** Under the open bag (.terrainview.is-bag), and under the phone's open menu (.is-covered). */
+  hiddenBag: boolean
+  hiddenCovered: boolean
+  /** The box's top left corner, in CSS pixels: whole pixels, so the mask is never resampled. */
+  corner: { x: number; y: number }
   /** Free and letting go (the handoff): still drawn, fading. */
   releasingFree: boolean
   /** The animation each handoff value gives, as name, length and delay; and under reduced motion. */
@@ -156,7 +168,7 @@ async function look(w: number, h: number, scale: number, touch: boolean): Promis
     await tab.waitForTimeout(200)
     const box = await tab.evaluate((spot) => {
       const r = document.querySelector('.terrain-crosshair')!.getBoundingClientRect()
-      return { hot: { x: r.left + spot.x, y: r.top + spot.y }, mid: { x: innerWidth / 2, y: innerHeight / 2 } }
+      return { hot: { x: r.left + spot.x, y: r.top + spot.y }, mid: { x: innerWidth / 2, y: innerHeight / 2 }, corner: { x: r.left, y: r.top } }
     }, RETICLE_CENTRE)
     const dark = await drawnOver(tab, box.mid, scale, [0, 0, 0])
     const light = await drawnOver(tab, box.mid, scale, [0.92, 0.9, 0.82])
@@ -171,20 +183,31 @@ async function look(w: number, h: number, scale: number, touch: boolean): Promis
       return { inner: r.width / 2 - line / 2, labelTop: label.top - innerHeight / 2 }
     })
     const blend = await tab.evaluate(() => getComputedStyle(document.querySelector('.terrain-crosshair')!).mixBlendMode)
-    const shownWith = (attrs: Record<string, string>, pulse = false): Promise<boolean> => tab.evaluate(({ attrs, pulse }) => {
+    const shownWith = (attrs: Record<string, string>, pulse = false, { ring = false, bag = false, covered = false } = {}): Promise<boolean> => tab.evaluate(({ attrs, pulse, ring, bag, covered }) => {
       const root = document.documentElement
       const r = document.querySelector('.terrain-crosshair')!
+      const box = document.querySelector('.terrainview')!
       for (const [k, v] of Object.entries(attrs)) root.setAttribute(k, v)
       if (pulse) r.classList.add('demo-pulse')
-      const shown = getComputedStyle(r).visibility === 'visible'
+      if (bag) box.classList.add('is-bag')
+      if (covered) r.classList.add('is-covered')
+      const shown = getComputedStyle(ring ? document.querySelector('.terrain-crosshair-ring')! : r).visibility === 'visible'
       for (const k of Object.keys(attrs)) root.removeAttribute(k)
-      r.classList.remove('demo-pulse')
+      r.classList.remove('demo-pulse', 'is-covered')
+      box.classList.remove('is-bag')
       return shown
-    }, { attrs, pulse })
+    }, { attrs, pulse, ring, bag, covered })
     const hiddenOnCard = !(await shownWith({ [ON_ATTR]: '' }))
     const hiddenFree = !(await shownWith({ [FREE_ATTR]: '' }))
-    // The tutorial pulsing it (the MINE step) keeps it shown while the mouse is free.
+    // The tutorial pulsing it (the MINE step): free, it hides too (the yellow cursor the only triangle), ring and all,
+    // unless the pulse is kept (PULSE_SHOWS_WHEN_FREE).
     const pulsedFree = await shownWith({ [FREE_ATTR]: '' }, true)
+    const pulsedKept = await shownWith({ [FREE_ATTR]: 'keep-pulse' }, true)
+    const ringFree = await shownWith({ [FREE_ATTR]: '' }, true, { ring: true })
+    const ringKept = await shownWith({ [FREE_ATTR]: 'keep-pulse' }, true, { ring: true })
+    const ringCaptured = await shownWith({}, true, { ring: true })
+    const hiddenBag = !(await shownWith({}, false, { bag: true }))
+    const hiddenCovered = !(await shownWith({}, false, { covered: true }))
     const releasingFree = await shownWith({ [FREE_ATTR]: '', [MOTION_ATTR]: 'release-scale' })
     const animation = (value: string): Promise<string> => tab.evaluate(({ attr, value }) => {
       const root = document.documentElement
@@ -208,7 +231,7 @@ async function look(w: number, h: number, scale: number, touch: boolean): Promis
     const cursor = await cursorWith(false)
     await tab.emulateMedia({ reducedMotion: 'reduce' })
     const reducedMotion = await animation('settle-scale')
-    return { ...box, dark, light, ringInner: ring.inner, labelTop: ring.labelTop, blend, hiddenOnCard, hiddenFree, pulsedFree, releasingFree, motion, reducedMotion, handoffCursor, cursor }
+    return { ...box, dark, light, ringInner: ring.inner, labelTop: ring.labelTop, blend, hiddenOnCard, hiddenFree, pulsedFree, pulsedKept, ringFree, ringKept, ringCaptured, hiddenBag, hiddenCovered, releasingFree, motion, reducedMotion, handoffCursor, cursor }
   } finally {
     await ctx.close()
   }
@@ -218,9 +241,11 @@ describe.skipIf(!HAVE_CHROMIUM)('the centre reticle is the triangle, inverted ag
   for (const [name, w, h, scale, touch] of [['phone 390x844', 390, 844, 3, true], ['desktop 1440x900', 1440, 900, 1, false], ['laptop 1280x800 at 2x', 1280, 800, 2, false]] as const) {
     it(`${name}: its centre is the screen's middle, exactly; light over dark space, dark over a bright block, never yellow; inside a hold's ring; hidden while the drawn triangle shows or the mouse is free; the handoff's motion`, async () => {
       const seen = await look(w, h, scale, touch)
-      // By the box: layout keeps 64ths of a pixel, so 6.2 px is laid out as 6.203.
-      expect(Math.abs(seen.hot.x - seen.mid.x)).toBeLessThanOrEqual(1 / 64)
-      expect(Math.abs(seen.hot.y - seen.mid.y)).toBeLessThanOrEqual(1 / 64)
+      // By the box: on whole pixels (crisp at 1x, 2x and 3x), its centre within half a pixel of the aim.
+      expect(Number.isInteger(seen.corner.x)).toBe(true)
+      expect(Number.isInteger(seen.corner.y)).toBe(true)
+      expect(Math.abs(seen.hot.x - seen.mid.x)).toBeLessThanOrEqual(0.5)
+      expect(Math.abs(seen.hot.y - seen.mid.y)).toBeLessThanOrEqual(0.5)
       // The blend reaches the WebGL canvas: the triangle is the inversion of what is behind it.
       expect(seen.blend).toBe('difference')
       for (const drawn of [seen.dark, seen.light]) {
@@ -239,7 +264,13 @@ describe.skipIf(!HAVE_CHROMIUM)('the centre reticle is the triangle, inverted ag
       expect(seen.hiddenOnCard).toBe(true)
       // Free with a mouse: hidden, the real cursor the only triangle.
       expect(seen.hiddenFree).toBe(true)
-      expect(seen.pulsedFree).toBe(true)
+      expect(seen.pulsedFree).toBe(false)
+      expect(seen.ringFree).toBe(false)
+      expect(seen.pulsedKept).toBe(true)
+      expect(seen.ringKept).toBe(true)
+      expect(seen.ringCaptured).toBe(true)
+      expect(seen.hiddenBag).toBe(true)
+      expect(seen.hiddenCovered).toBe(true)
       expect(seen.releasingFree).toBe(true)
       expect(seen.motion).toEqual({
         settle: 'reticle-settle 0.13s 0.06s',

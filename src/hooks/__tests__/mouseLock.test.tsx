@@ -47,11 +47,11 @@ vi.mock('../../store/useGame', () => ({ useGame: (stores.game = create(() => ({ 
 
 import {
   FREED_HINT, FREE_ATTR, LOCKED_HINT, claimMouseLock, closeAndRecapture, escFreedMouse, freeMouse, lockSwallowedPress, lockWanted, mouseLocked,
-  lateCaptureAllowed, recapture, recaptureOnTap, recaptureSoon, resetMouseLockForTests, useMouseLock, watchMouseFree,
+  lateCaptureAllowed, recapture, recaptureOnTap, recaptureSoon, resetMouseLockForTests, useMouseLock, watchMouseFree, PULSE_SHOWS_WHEN_FREE,
 } from '../useMouseLock'
 import { registerEscape } from '../useEscape'
 import { setFingerInput } from '../useFingerInput'
-import { MOTION_ATTR } from '../cursorHandoff'
+import { HANDOFF_ATTR, MOTION_ATTR } from '../cursorHandoff'
 import { armVirtualCursor, resetVirtualCursorForTests, virtualCursorAt, virtualCursorOn } from '../virtualCursor'
 import { clearWalkLook, takeWalkLook } from '../../lib/walkLook'
 import { WalkMouseLock } from '../../hud/WalkMouseLock'
@@ -69,12 +69,18 @@ class Bus {
 let fine = true
 let refuse = false
 let modal = false
+/** MAIN on screen (its reticle drawn), and its bag open. */
+let crosshair = false
+let bagUp = false
 /** Dialogs drawn, for counting (a new one calls a late recapture off). */
 let modals = 0
 const doc = Object.assign(new Bus(), {
   pointerLockElement: null as unknown,
   exitPointerLock: vi.fn(() => { if (!doc.pointerLockElement) return; doc.pointerLockElement = null; doc.fire('pointerlockchange') }),
-  querySelector: (sel: string): unknown => (sel.includes('aria-modal') ? (modal ? {} : null) : sel.includes('data-scene') ? canvas : null),
+  querySelector: (sel: string): unknown => (sel.includes('aria-modal') ? (modal ? {} : null) : sel.includes('data-scene') ? canvas
+    // MAIN's reticle (terrain/TerrainView.tsx), and the bag over it: the handoff plays only where the reticle is.
+    : sel === '.terrain-crosshair' ? (crosshair ? { classList: { contains: () => false } } : null)
+    : sel === '.terrainview.is-bag' ? (bagUp ? {} : null) : null),
   querySelectorAll: (sel: string): unknown[] => (sel.includes('aria-modal') ? Array.from({ length: modals }, () => ({})) : []),
   /** The page's root, for the marks the reticle hides by (data-mouse-free, data-vcursor). */
   documentElement: {
@@ -101,6 +107,8 @@ beforeEach(() => {
   refuse = false
   modal = false
   modals = 0
+  crosshair = false
+  bagUp = false
   doc.pointerLockElement = null
   doc.documentElement.marks.clear()
   doc.exitPointerLock.mockClear()
@@ -329,8 +337,9 @@ describe('a claim', () => {
     })
   })
 
-  it('the capture and the free hand over between the yellow cursor and the reticle (hooks/cursorHandoff.ts), on every change; reduced motion, none', () => {
+  it('the capture and the free hand over between the yellow cursor and the reticle (hooks/cursorHandoff.ts), on every change, in MAIN; reduced motion, none', () => {
     setFingerInput(false)
+    crosshair = true
     const w = globalThis as unknown as Record<string, unknown>
     let reduce = false
     w.matchMedia = (q: string) => ({ matches: q.includes('reduced-motion') ? reduce : fine })
@@ -350,6 +359,32 @@ describe('a claim', () => {
     recapture()
     expect(mouseLocked()).toBe(true)
     expect(motion()).toBe(null)
+  })
+
+  it('the tutorial\'s pulse hides with the reticle while free (the yellow cursor the only triangle), unless kept by its switch', () => {
+    expect(PULSE_SHOWS_WHEN_FREE).toBe(false)
+    setFingerInput(false)
+    watchMouseFree()
+    expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
+  })
+
+  it('WALK has no reticle: its capture and free stay instant, no handoff at all (review of #1239)', () => {
+    setFingerInput(false)
+    const w = globalThis as unknown as Record<string, unknown>
+    w.matchMedia = (q: string) => ({ matches: q.includes('reduced-motion') ? false : fine })
+    crosshair = false
+    claimMouseLock({ freeOnClick: true })
+    expect(mouseLocked()).toBe(true)
+    expect(doc.documentElement.hasAttribute(MOTION_ATTR)).toBe(false)
+    doc.exitPointerLock()
+    expect(doc.documentElement.hasAttribute(MOTION_ATTR)).toBe(false)
+    expect(doc.documentElement.hasAttribute(HANDOFF_ATTR)).toBe(false)
+    // MAIN's bag open over a capture: the reticle is hidden, nothing of it settles in.
+    crosshair = true
+    bagUp = true
+    recapture()
+    expect(mouseLocked()).toBe(true)
+    expect(doc.documentElement.hasAttribute(MOTION_ATTR)).toBe(false)
   })
 
   it('the watch alone, with no claim (MAIN on a mouse whose capture is not offered): free is marked; touch never is', () => {

@@ -57,7 +57,8 @@
     cursor: url('/cursor/triangle-16.png') 8 14, auto !important;
     cursor: -webkit-image-set(url('/cursor/triangle-16.png') 1x, url('/cursor/triangle-32.png') 2x, url('/cursor/triangle-64.png') 4x) 8 14, auto !important;
     cursor: image-set(url('/cursor/triangle-16.png') 1x, url('/cursor/triangle-32.png') 2x, url('/cursor/triangle-64.png') 4x) 8 14, auto !important;
-  }  /* The handoff as the mouse is freed (hooks/cursorHandoff.ts): for its moment the real cursor is none, and its drawn
+  }
+  /* The handoff as the mouse is freed (hooks/cursorHandoff.ts): for its moment the real cursor is none, and its drawn
      copy (.cursor-ghost) fades in under the pointer; then the real one is back, the copy gone in the same frame. */
   :root[data-cursor-handoff],
   :root[data-cursor-handoff] *,
@@ -15741,7 +15742,11 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .terrain-crosshair-ring {
   position: fixed;
   left: calc(50% - 8px);
-  top: calc(50% - 6.2px);
+  top: calc(50% - 6px);
+  /* On a whole pixel (an odd screen's middle is a half): the mask is drawn crisp, never resampled across two pixels; the
+     centre stays within half a pixel of the aim (review of #1239). The line above where round() is not known. */
+  left: round(nearest, calc(50% - 8px), 1px);
+  top: round(nearest, calc(50% - 6.2px), 1px);
   width: 16px;
   height: 16px;
   z-index: 5;
@@ -15759,6 +15764,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 /* The tutorial's pulse on the reticle (the MINE step, .demo-pulse): the mask would cut its ring away, so the ring is
    drawn by the bare box beside it. */
 .terrain-crosshair-ring { visibility: hidden; }
+.terrain-crosshair.demo-pulse { animation: none; }
 .terrain-crosshair.demo-pulse + .terrain-crosshair-ring { visibility: visible; animation: demo-pulse 1.4s ease-out infinite; }
 @media (prefers-reduced-motion: reduce) {
   .terrain-crosshair.demo-pulse + .terrain-crosshair-ring { animation: none; box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.85); }
@@ -15767,12 +15773,17 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .terrain-crosshair.is-covered,
 .terrain-crosshair.is-covered + .terrain-crosshair-ring { visibility: hidden; }
 :root[data-vcursor] :is(.terrain-crosshair, .terrain-crosshair-ring) { visibility: hidden; }
+/* Under the open bag, as the rest of MAIN but the bag and the hotbar (.terrainview.is-bag; review of #1239). */
+body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) { visibility: hidden; }
 /* With a mouse or a trackpad the reticle shows only while the mouse is captured: free (before the first capture, after
    Esc, while a mode frees it, or in no mode that captures it), it aims at nothing (a click only takes the mouse back;
    the aim follows the pointer), so it hides and the real cursor is the only triangle (hooks/useMouseLock.ts FREE_ATTR).
-   Never on touch, nor after a finger on a touch-screen laptop; and never while the tutorial pulses it (the MINE step,
-   .demo-pulse). While it lets go (the handoff, below) it is still drawn, fading. */
-:root[data-mouse-free]:not([data-reticle-motion^="release"]) .terrain-crosshair:not(.demo-pulse) { visibility: hidden; }
+   Never on touch, nor after a finger on a touch-screen laptop. The tutorial's pulse on it (the MINE step, .demo-pulse)
+   hides too, so the yellow cursor is the only triangle, unless hooks/useMouseLock.ts PULSE_SHOWS_WHEN_FREE marks the
+   root "keep-pulse". While it lets go (the handoff, below) it is still drawn, fading. */
+:root[data-mouse-free]:not([data-reticle-motion^="release"]) .terrain-crosshair { visibility: hidden; }
+:root[data-mouse-free]:not([data-mouse-free="keep-pulse"]) .terrain-crosshair-ring { visibility: hidden; }
+:root[data-mouse-free="keep-pulse"] .terrain-crosshair.demo-pulse { visibility: visible; }
 /* The handoff between the yellow cursor and the reticle (owner, 2026-12-11: "if there is any kind of nice quick
    transition we could do between locking the cursor and unlocking it"; hooks/cursorHandoff.ts sets the attribute, the
    length and the delay): captured, the reticle settles in at the centre, fading in (and, with -scale, from 1.35 to its

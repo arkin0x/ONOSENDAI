@@ -46,6 +46,7 @@
  */
 
 import { isSceneCanvas } from '../scene/sceneCanvas'
+import { endHandoff } from './cursorHandoff'
 
 /** The triangle's size, in CSS pixels, for the real cursor and the drawn one alike. */
 export const CURSOR_SIZE = 16
@@ -161,9 +162,12 @@ function hearWheel(yes: boolean): void {
 export function startVirtualCursor(): void {
   if (on || typeof document === 'undefined') return
   on = true
+  // A handoff's yellow copy under way (hooks/cursorHandoff.ts) goes: this triangle is the one now.
+  endHandoff()
   const w = viewport()
-  x = Number.isFinite(x) ? clamp(x, 0, w.width - 1) : Math.floor(w.width / 2)
-  y = Number.isFinite(y) ? clamp(y, 0, w.height - 1) : Math.floor(w.height / 2)
+  // At first, drawn over the reticle exactly: its point where its triangle covers the reticle's, centred on the aim.
+  x = Number.isFinite(x) ? clamp(x, 0, w.width - 1) : Math.round(w.width / 2 + CURSOR_HOTSPOT.x - RETICLE_CENTRE.x)
+  y = Number.isFinite(y) ? clamp(y, 0, w.height - 1) : Math.round(w.height / 2 + CURSOR_HOTSPOT.y - RETICLE_CENTRE.y)
   mirrorHoverRules()
   patchCapture()
   hearWheel(true)

@@ -54,7 +54,7 @@ import { guardLookMove, mouseLookGuard, noteLookFrame, resetLookSpikeGuard } fro
 import { SCENE_CANVAS } from '../scene/sceneCanvas'
 import { fingerInput, onFingerInputChange } from './useFingerInput'
 import { handLock, handUnlock, installHandoff, resetHandoffForTests } from './cursorHandoff'
-import { armVirtualCursor, setVirtualCursorFreeMouse, startVirtualCursor, stopVirtualCursor, virtualCursorOn, virtualEventSending } from './virtualCursor'
+import { armVirtualCursor, setVirtualCursorFreeMouse, startVirtualCursor, stopVirtualCursor, virtualCursorAt, virtualCursorOn, virtualCursorShown, virtualEventSending } from './virtualCursor'
 
 /** What TERRAIN says (once) and WALK shows (calmly) the first time the mouse is captured. */
 export const LOCKED_HINT = 'Esc to free the mouse'
@@ -169,12 +169,18 @@ export function syncCursor(): void {
  * it at all. Free, the reticle aims at nothing: a click on the scene only takes the mouse back, a right click places
  * under the pointer, and the aim follows the pointer (terrain/TerrainView.tsx terrainPointer). Never on touch, nor after
  * a finger on a touch-screen laptop: the reticle shows there as ever. The tutorial's pulse on the reticle (the MINE
- * step, .demo-pulse) keeps it shown (styles.css).
+ * step, .demo-pulse) hides with it, unless PULSE_SHOWS_WHEN_FREE (styles.css).
  *
  * Kept by watchMouseFree on every change of the capture, of the last input (finger or mouse) and of the pointer, and
  * by syncCursor every frame while a mode wants the mouse, so it never goes stale whether a mode claims the mouse or not.
  */
 export const FREE_ATTR = 'data-mouse-free'
+/**
+ * Whether the tutorial's pulse on the reticle (the MINE step, .demo-pulse) keeps it shown while the mouse is free. Off
+ * (the coordinator's recommendation to the owner, 2026-12-11): free, only the yellow cursor shows, pulse or not. On,
+ * the root's mark says so (FREE_ATTR="keep-pulse") and the pulsing reticle shows beside the cursor (styles.css).
+ */
+export const PULSE_SHOWS_WHEN_FREE = false
 let markedFree = false
 
 /** Mark the page's root while the mouse is free. */
@@ -183,7 +189,7 @@ function markFree(on: boolean): void {
   markedFree = on
   const root = typeof document !== 'undefined' ? document.documentElement : null
   if (!root || typeof root.setAttribute !== 'function') return
-  if (on) root.setAttribute(FREE_ATTR, '')
+  if (on) root.setAttribute(FREE_ATTR, PULSE_SHOWS_WHEN_FREE ? 'keep-pulse' : '')
   else root.removeAttribute(FREE_ATTR)
 }
 
@@ -211,6 +217,18 @@ export function syncFreeMark(): void {
 
 let watching: (() => void) | null = null
 
+/** Whether MAIN's centre reticle is on the page and not under the phone's open menu (terrain/TerrainView.tsx). */
+function reticleHere(): boolean {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return false
+  const r = document.querySelector('.terrain-crosshair')
+  return !!r && !r.classList?.contains('is-covered')
+}
+
+/** Whether the reticle is drawn now, the free mark aside: here, and not under the bag (styles.css .terrainview.is-bag). */
+function reticleShows(): boolean {
+  return reticleHere() && !document.querySelector('.terrainview.is-bag')
+}
+
 /**
  * Keep the free mark (and the handoff between the yellow cursor and the reticle, hooks/cursorHandoff.ts) for the page:
  * on every change of the capture, whoever asked for it, of the last input and of the pointer. Once for the page (TERRAIN's
@@ -224,9 +242,12 @@ export function watchMouseFree(): void {
     if (locked !== was) {
       was = locked
       // The handoff first, so the reticle letting go is still drawn in the same style change that marks the mouse free.
-      if (locked) handLock(mouseInUse(), virtualCursorOn() || cardOpen())
-      // Over a card the drawn triangle stood in and the reticle was hidden: it stays hidden, nothing lets go.
-      else handUnlock(mouseInUse(), !virtualCursorOn())
+      // Only in MAIN, where the reticle is: WALK has none, and its capture and free stay instant (review of #1239).
+      const plays = mouseInUse() && reticleHere()
+      if (locked) handLock(plays, virtualCursorOn() || cardOpen(), reticleShows())
+      // Over a card the drawn triangle stood in and the reticle was hidden: it stays hidden, nothing lets go, and the
+      // yellow copy leaves from where the drawn triangle was.
+      else handUnlock(plays, reticleShows() && !virtualCursorOn(), virtualCursorShown() ? virtualCursorAt() : undefined)
     }
     syncFreeMark()
   }

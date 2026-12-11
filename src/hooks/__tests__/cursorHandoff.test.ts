@@ -192,6 +192,18 @@ describe('freed', () => {
     vi.advanceTimersByTime(200)
     expect(root().hasAttribute(HANDOFF_ATTR)).toBe(false)
   })
+  it('freed while the drawn triangle showed over a card (a picker): the copy glides from where it was, not from the hidden reticle', () => {
+    mouseAt(300, 600)
+    handUnlock(true, false, { x: 900, y: 250 })
+    expect(ghostAt()).toEqual({ x: 900, y: 250 })
+    expect(Number(ghost()!.style.opacity)).toBe(0)
+  })
+  it('captured under the bag (the reticle hidden): only the yellow triangle goes, nothing of the reticle settles in', () => {
+    mouseAt(300, 600)
+    handLock(true, false, false)
+    expect(root().hasAttribute(MOTION_ATTR)).toBe(false)
+    expect(ghost()!.style.display).toBe('block')
+  })
   it('with neither the fade nor the glide the real cursor is never hidden; the reticle still lets go', () => {
     Object.assign(HANDOFF, { fade: false, scale: true, glide: false })
     mouseAt(300, 600)

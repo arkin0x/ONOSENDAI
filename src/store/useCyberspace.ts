@@ -1111,6 +1111,15 @@ export interface CyberspaceState {
   viewPin: () => void
   /** The zoom before the standing focus began, restored by clearFocus. */
   focusReturnScale: number | null
+  /**
+   * A far look is up (owner, 2026-12-11: "recall from a far look like earth brings you home at the zoom you had before
+   * the look, the way X does"): since the standing focus began, a look set the zoom itself, focusOn given a `scaleExp`
+   * (EARTH, CYBERSPACE, a block or a station, a starred place, VIEW AT or a /C/ link that names a zoom). A look that
+   * keeps the zoom (a SCANNED PLACE, a globe tap, a target's VIEW) makes none and ends none, nor does a zoom by hand.
+   * RECALL then comes home at focusReturnScale, as X does (store/padMode.ts viewToAvatar); else at the zoom you are at.
+   * Cleared when the focus ends (clearFocus) and when RECALL comes home.
+   */
+  farLook: boolean
   /** Pubkeys being pointed at, keyed by pubkey. Persisted. */
   targets: Record<string, TrackedTarget>
   /**
@@ -6899,6 +6908,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   spectate: null,
   focus: null,
   focusReturnScale: null,
+  farLook: false,
   transit: null,
   targets: {},
   cursor: initial.position,
@@ -7927,6 +7937,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       cursor: { ...anchor },
       exploreIndex: null,
       focusReturnScale: focus === null ? scaleExp : focusReturnScale,
+      // A new focus starts with no far look; one going on stays one.
+      farLook: focus === null ? false : get().farLook,
     })
   },
 
@@ -7960,6 +7972,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       ...(drive ? { cursor: { ...position } } : {}),
       // Remember the zoom once, at the first focus; later focus changes keep it.
       focusReturnScale: get().focus === null ? get().scaleExp : get().focusReturnScale,
+      // A look that sets the zoom makes this a far look, until the focus ends (farLook).
+      farLook: scaleExp !== undefined || (get().focus !== null && get().farLook),
       spectate: null,
       exploreIndex: null,
       anchor: { ...position },
@@ -7993,6 +8007,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // Back at the zoom the user left, not whatever the viewed thing chose.
       scaleExp: keepScale ? scaleExp : focusReturnScale ?? scaleExp,
       focusReturnScale: null,
+      farLook: false,
     })
   },
 
@@ -8054,7 +8069,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const head = events[events.length - 1]
     // Where the chain says you stand, plane bit included: the last recognized
     // action's C. Not `position` with `plane`: `plane` is the plane lined up
-    // for the next move (viewing EARTH lines up dataspace), and a boarding
+    // for the next move (a plane switch at your head lines up the other), and a boarding
     // built from it at a port in ideaspace named the right x, y and z in the
     // wrong plane, so its c no longer matched the C before it and the chain
     // was invalid from there (2026-10-06, a published chain on the relay).

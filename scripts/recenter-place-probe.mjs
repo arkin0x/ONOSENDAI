@@ -9,7 +9,8 @@
  *
  * Usage: PLAYWRIGHT_BROWSERS_PATH=/data/claude/ms-playwright node scripts/recenter-place-probe.mjs http://localhost:53xx/ <out dir>
  * Env: TAG=<word> for the shot names, SIZES=390x844t,... to pick sizes, MENU=1 to also open the view menu.
- * Then VIEW's slot: VIEW, not RECALL, with the cursor still on you, and VIEW pressed goes back to MAIN.
+ * Then VIEW's slot: VIEW, not RECALL, with the cursor still on you, and VIEW pressed goes back to MAIN; and the next
+ * VIEW has the camera as far from the cursor as the first did (the fly's orbit restored, as RECALL restores it).
  * Exits 1 when RECENTER covers anything or does not show, or VIEW is not in its slot or does not go back.
  */
 import { mkdirSync } from 'node:fs'
@@ -59,6 +60,13 @@ const overlaps = (page) => page.evaluate(() => {
   return { recentre: [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)], hits, all }
 })
 
+/** The camera's distance from the cursor, in render cells (the orbit's length while the view is on the cursor). */
+const camDist = (page) => page.evaluate(() => {
+  const [x, y, z] = window.__store.getState().cursorOffset()
+  const c = window.__camera.position
+  return Math.hypot(c.x - x, c.y - y, c.z - z)
+})
+
 async function run(size) {
   console.log(`--- ${size.name}`)
   const ctx = await browser.newContext({ viewport: size.viewport, deviceScaleFactor: 2, isMobile: Math.min(size.viewport.width, size.viewport.height) < 600, hasTouch: true, serviceWorkers: 'block' })
@@ -85,6 +93,7 @@ async function run(size) {
   }
   await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).pressView())
   await settle(page, 2500)
+  const dist0 = await camDist(page)
   await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-1-view.png` })
   // A fly back, by the S key (the same fly as the button's), so RECENTER shows.
   await page.keyboard.down('KeyS'); await settle(page, 1500); await page.keyboard.up('KeyS')
@@ -110,6 +119,14 @@ async function run(size) {
     console.log(`VIEW pressed: ${viewing ? 'still in VIEW' : 'back in MAIN'}`)
     if (viewing) fails.push(`${size.name}: VIEW pressed after a fly did not go back to MAIN`)
     await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-3-view-pressed.png` })
+    // The next VIEW: the camera at the distance from the cursor it had before the fly (the orbit the fly brought in
+    // restored, as RECALL restores it), not left where the fly's stop brought it in.
+    await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).pressView())
+    await settle(page, 2500)
+    const dist1 = await camDist(page)
+    console.log(`camera from the cursor: first VIEW ${dist0.toFixed(2)}, next VIEW ${dist1.toFixed(2)}`)
+    if (Math.abs(dist1 - dist0) > 0.05 * dist0) fails.push(`${size.name}: the next VIEW's camera is ${dist1.toFixed(2)} from the cursor, not ${dist0.toFixed(2)}`)
+    await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-4-next-view.png` })
   }
   await ctx.close()
 }

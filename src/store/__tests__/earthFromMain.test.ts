@@ -4,11 +4,13 @@
  *
  * - "3D compass > Earth brings me to Earth but leaves the zoom at 2^0; it must bring me to 2^52." EARTH's view ends the
  *   walk, and TERRAIN closing with it put its own zoom back over EARTH's (store/useTerrain.ts). A view that takes the
- *   scene keeps its zoom; leaving the view goes back to TERRAIN's.
+ *   scene at a zoom of its own keeps it; leaving the view goes back to TERRAIN's. A view that names no zoom (VIEW AT, a
+ *   target, a /C/ link) still gets the zoom from before TERRAIN back.
  * - "I had not taken any actions, and my chain chip showed nothing. pressing Earth and then returning made my spawn
  *   point marker disappear." From MAIN, EARTH lined up dataspace itself (hud/HyperspacePanel.tsx viewEarth), so an
  *   identity that spawned in ideaspace came back to dataspace, where its spawn's mark is not drawn (scene/SpawnMarker.tsx
- *   draws it only in its own plane). Now the planet's plane is the view's alone, as it always was in VIEW.
+ *   draws it only in its own plane: SpawnMarker.tsx spawnMarkDrawn). Now the planet's plane is the view's alone, as it
+ *   always was in VIEW.
  */
 
 import 'fake-indexeddb/auto'
@@ -44,17 +46,38 @@ import { useWalk } from '../useWalk'
 import { useTerrain } from '../useTerrain'
 import { viewEarth } from '../../hud/HyperspacePanel'
 import { EARTH_SCALE_EXP } from '../../lib/hyperspace/interest'
-import { viewToAvatar } from '../padMode'
+import { currentPadMode, recall } from '../padMode'
+import { pressView } from '../viewToggle'
+import { useNewcomer } from '../../newcomer/useNewcomer'
+import { spawnMarkDrawn, spawnPlane } from '../../scene/SpawnMarker'
+import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
+import { nip19 } from 'nostr-tools'
 
 const cs = () => useCyberspace.getState()
 const settle = (ms = 30): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
-beforeEach(async () => {
-  useWalk.setState({ gravity: false })
-  useCyberspace.setState({ scaleExp: 0 })
-  // MAIN: TERRAIN, walking at your head, at TERRAIN's zoom.
+/** MAIN: TERRAIN, walking at your head, from the zoom `before` (TERRAIN's own is 2^0). */
+async function main(before = 0): Promise<void> {
+  if (useTerrain.getState().active) await useTerrain.getState().exit()
+  if (cs().focus) cs().clearFocus()
+  useCyberspace.setState({ scaleExp: before })
   await useTerrain.getState().enter()
   await settle()
+}
+
+/** RECALL in VIEW's slot (the cursor on EARTH), then the lit VIEW back to MAIN: the pad's own way home. */
+async function recallThenView(): Promise<void> {
+  recall()
+  expect(cs().viewing()).toBe(true)
+  pressView()
+  await settle()
+}
+
+beforeEach(async () => {
+  useWalk.setState({ gravity: false })
+  // Past the tour, so VIEW goes back to MAIN (store/viewToggle.ts mainReachable).
+  useNewcomer.setState({ record: { seen: [] } })
+  await main()
 })
 
 afterEach(async () => {
@@ -74,40 +97,116 @@ describe('EARTH from the compass in MAIN (owner phone test of #1230)', () => {
     expect(cs().scaleExp).toBe(EARTH_SCALE_EXP)
   })
 
-  it('leaving EARTH\'s view goes back to TERRAIN\'s zoom', async () => {
+  it('RECALL then VIEW from EARTH: back in MAIN at TERRAIN\'s 2^0', async () => {
     viewEarth()
     await settle()
-    cs().clearFocus()
+    await recallThenView()
+    expect(currentPadMode()).toBe('terrain')
     expect(cs().scaleExp).toBe(0)
+  })
+
+  it('a view that names no zoom (VIEW AT) gets the zoom from before TERRAIN back, as it always did', async () => {
+    await main(10)
+    expect(cs().scaleExp).toBe(0)
+    cs().viewAt({ x: 5000n, y: 6000n, z: 7000n }, 0, 'SOMEWHERE')
+    await settle()
+    expect(useTerrain.getState().active).toBe(false)
+    expect(cs().scaleExp).toBe(10)
   })
 })
 
-describe('EARTH and back, lined up in ideaspace with nothing done (owner phone test of #1230)', () => {
-  beforeEach(async () => {
-    // As an identity that spawned in ideaspace starts: lined up there, at its spawn, no events.
-    if (useTerrain.getState().active) await useTerrain.getState().exit()
-    cs().setPlane(1)
-    await useTerrain.getState().enter()
+describe('RECALL from a far look (owner, 2026-12-11: "recall from a far look like earth brings you home at the zoom you had before the look, the way X does")', () => {
+  /** VIEW from MAIN at `zoom` (VIEW opens at the zoom from before TERRAIN). */
+  async function viewAtZoom(zoom: number): Promise<void> {
+    await main(zoom)
+    pressView()
     await settle()
-  })
-  afterEach(() => { if (cs().plane !== 0) cs().setPlane(0) })
+    expect(cs().viewing()).toBe(true)
+    expect(cs().scaleExp).toBe(zoom)
+  }
 
-  it('from MAIN: EARTH is shown in dataspace, and the plane you lined up stays ideaspace', async () => {
+  it('EARTH, then RECALL: home at the zoom from before EARTH, the same one X goes back to', async () => {
+    await viewAtZoom(3)
+    viewEarth()
+    await settle()
+    expect(cs().scaleExp).toBe(EARTH_SCALE_EXP)
+    expect(cs().farLook).toBe(true)
+    recall()
+    expect(cs().viewing()).toBe(true)
+    expect(cs().scaleExp).toBe(3)
+    expect(cs().farLook).toBe(false)
+    expect(cs().cursor).toEqual(cs().position)
+  })
+
+  it('a look that keeps the zoom inside a far look (a globe tap at EARTH) is still one: RECALL comes home at the earlier zoom', async () => {
+    await viewAtZoom(3)
+    viewEarth()
+    await settle()
+    cs().viewAt({ x: 5000n, y: 6000n, z: 7000n }, 0, 'EARTH · A PLACE')
+    expect(cs().scaleExp).toBe(EARTH_SCALE_EXP)
+    recall()
+    expect(cs().scaleExp).toBe(3)
+  })
+
+  it('a zoom by hand in VIEW, then RECALL: the zoom you are at stays', async () => {
+    await viewAtZoom(3)
+    cs().adjustScale(4)
+    expect(cs().scaleExp).toBe(7)
+    expect(cs().farLook).toBe(false)
+    recall()
+    expect(cs().scaleExp).toBe(7)
+  })
+
+  it('a look that keeps the zoom (a SCANNED PLACE), then RECALL: the zoom you are at stays', async () => {
+    await viewAtZoom(3)
+    cs().adjustScale(2)
+    cs().viewAt({ x: 5000n, y: 6000n, z: 7000n }, 0, 'SCANNED PLACE')
+    expect(cs().farLook).toBe(false)
+    recall()
+    expect(cs().scaleExp).toBe(5)
+  })
+})
+
+describe('EARTH and back with a fresh identity that spawned in ideaspace, nothing done (owner phone test of #1230)', () => {
+  let pubkey = ''
+  beforeEach(async () => {
+    if (useTerrain.getState().active) await useTerrain.getState().exit()
+    let sk: Uint8Array
+    do { sk = generateSecretKey(); pubkey = getPublicKey(sk) } while (spawnPlane(pubkey) !== 1)
+    await cs().useNsec(nip19.nsecEncode(sk))
+    expect(cs().identity.pubkey).toBe(pubkey)
+    await main()
+  })
+
+  it('starts in its own plane, with no events and its spawn\'s mark drawn', () => {
     expect(cs().events).toHaveLength(0)
     expect(cs().plane).toBe(1)
     expect(cs().anchorPlane).toBe(1)
+    expect(spawnMarkDrawn(pubkey, cs().anchorPlane, cs().scaleExp)).toBe(true)
+  })
+
+  it('from MAIN: EARTH is shown in dataspace, and the plane you lined up stays ideaspace', async () => {
     viewEarth()
     await settle()
     expect(cs().anchorPlane).toBe(0)
     expect(cs().plane).toBe(1)
+    expect(spawnMarkDrawn(pubkey, cs().anchorPlane, cs().scaleExp)).toBe(false)
   })
 
-  it('back from EARTH (RECALL, or out of the view), the scene is in ideaspace again, where the spawn\'s mark is drawn', async () => {
+  it('RECALL brings the scene back to ideaspace at the zoom from before EARTH, the spawn\'s mark drawn; VIEW back to MAIN keeps it', async () => {
     viewEarth()
     await settle()
-    viewToAvatar()
+    recall()
+    // Home in ideaspace, and EARTH was a far look: at the zoom from before it, TERRAIN's 2^0 (owner, 2026-12-11).
+    expect(cs().viewing()).toBe(true)
     expect(cs().anchorPlane).toBe(1)
-    cs().clearFocus()
+    expect(cs().scaleExp).toBe(0)
+    expect(spawnMarkDrawn(pubkey, cs().anchorPlane, cs().scaleExp)).toBe(true)
+    pressView()
+    await settle()
+    expect(currentPadMode()).toBe('terrain')
     expect(cs().anchorPlane).toBe(1)
+    expect(cs().scaleExp).toBe(0)
+    expect(spawnMarkDrawn(pubkey, cs().anchorPlane, cs().scaleExp)).toBe(true)
   })
 })

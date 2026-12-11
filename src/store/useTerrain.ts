@@ -195,10 +195,10 @@ export interface TerrainState {
 
   /** TERRAIN on: WALK with the block tools (store/padMode.ts enterTerrainMode is the pad's way in). */
   enter: () => Promise<void>
-  /** TERRAIN off: WALK off with it, everything waiting folded, the zoom as it was. */
   /**
-   * Leave TERRAIN; WALK ends with it unless `keepWalking` (TERRAIN entered from WALK goes back to WALK). The zoom from
-   * before TERRAIN comes back unless `keepZoom`: a view that took the scene (EARTH, a block, a place) keeps its own.
+   * TERRAIN off, everything waiting folded. WALK ends with it unless `keepWalking` (TERRAIN entered from WALK goes back
+   * to WALK). The zoom from before TERRAIN comes back unless `keepZoom`: a view that took the scene at a zoom of its own
+   * (EARTH) keeps that.
    */
   exit: (opts?: { keepWalking?: boolean; keepZoom?: boolean }) => Promise<void>
   /** The mode TERRAIN was entered from: the way back, which the mode button names (store/padMode.ts). */
@@ -1559,12 +1559,13 @@ useCyberspace.subscribe((c, prev) => {
   // my chain"): the walk stops, as leaving your head stops it (store/useWalk.ts), and the scene goes to the action you
   // stepped back to, but MAIN stays open, its controls where they were (store/mainHistory.ts). Back at the latest, the
   // walk takes up again at your head; out of history any other way (VIEW HERE, a spectation), MAIN closes as before.
-  // A view that took the scene (the compass's EARTH, a block, a place: a focus) keeps the zoom it came with; the zoom
-  // from before TERRAIN coming back over it left EARTH at 2^0 (owner phone test of #1230, 2026-12-11: "3D compass >
-  // Earth brings me to Earth but leaves the zoom at 2^0; it must bring me to 2^52"). Ending the view goes back to the zoom
-  // it began at, TERRAIN's (useCyberspace focusOn keeps it as focusReturnScale).
+  // A view that took the scene with a zoom of its own (the compass's EARTH at 2^52: a focus that moved the zoom off
+  // TERRAIN's 2^0) keeps it; the zoom from before TERRAIN coming back over it left EARTH at 2^0 (owner phone test of
+  // #1230, 2026-12-11: "3D compass > Earth brings me to Earth but leaves the zoom at 2^0; it must bring me to 2^52").
+  // A view that names no zoom (VIEW AT, a target, a /C/ link, a scanned place, a globe tap) gets the remembered zoom
+  // back, as before. Ending the view goes back to the zoom it began at (useCyberspace focusOn's focusReturnScale).
   if (!c.walking && useTerrain.getState().active && !lookingBack(c) && (prev.walking || lookingBack(prev))) {
-    if (!(lookingBack(prev) && resumeWalk())) void useTerrain.getState().exit({ keepZoom: c.focus !== null })
+    if (!(lookingBack(prev) && resumeWalk())) void useTerrain.getState().exit({ keepZoom: c.focus !== null && c.scaleExp !== 0 })
   }
   follow()
 })

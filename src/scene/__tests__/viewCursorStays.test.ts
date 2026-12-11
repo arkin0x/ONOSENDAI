@@ -38,7 +38,8 @@ import { flyGesture, panGesture, viewOffset, viewRig, type RigCamera } from '../
 import { bringCursorDown, bringCursorUp, bringingCursor, landFly, useViewFly, viewFollow } from '../../lib/viewFly'
 import { EASE_BACK_MS, LAND_IDLE_MS, LAND_LERP_MS, useViewPan } from '../../lib/viewCamera'
 import { ORBIT_MIN_DISTANCE } from '../camera'
-import { alignedOrigin, useCyberspace } from '../../store/useCyberspace'
+import { alignedOrigin, samePosition, useCyberspace } from '../../store/useCyberspace'
+import { switchMode } from '../../store/padMode'
 import { useBuilder } from '../../store/useBuilder'
 import { originShift, placeCentre, type Position } from '../../lib/space'
 
@@ -234,6 +235,22 @@ describe('the cursor stays where it was left (owner item 58)', () => {
     flyFor(1000)
     landFly(true)
     expect(cs().cursor).toBe(from)
+    expect(viewOffset.flown).toBe(false)
+  })
+
+  it('VIEW left with the view flown off and the cursor on you: the cursor never passes through the flown spot, and the view comes home as RECALL brings it', () => {
+    cs().viewHere()
+    h.frame()
+    const from = cs().cursor
+    flyFor(1000)
+    expect(viewOffset.flown).toBe(true)
+    // Every cursor the store holds on the way out (review of #1230's phone fixes: VIEW's press went through viewToHop,
+    // whose landFly() landed the cursor on the flown spot before clearFocus put it back).
+    const seen: Position[] = []
+    const off = useCyberspace.subscribe((s, p) => { if (s.cursor !== p.cursor) seen.push(s.cursor) })
+    try { switchMode('hop') } finally { off() }
+    expect(cs().viewing()).toBe(false)
+    expect(seen.every((c) => samePosition(c, from))).toBe(true)
     expect(viewOffset.flown).toBe(false)
   })
 

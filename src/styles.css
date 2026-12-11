@@ -17979,6 +17979,22 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @media (prefers-reduced-motion: reduce) {
   .terrain-compiler .terrain-compiler__sway { animation: none; }
 }
+/* The held Compiler's halo and flash (terrain/compilerFlare.ts): each its own box on the page, light added to the scene
+   behind it (plus-lighter), never dimming a bright block under it as a glow in the hammer's canvas would. The halo's box
+   comes before the hammer's canvas, so the hammer's body covers it; the flash's after. Moved, sized and faded by its
+   transform and opacity every frame the light is up; hidden otherwise. Only made where plus-lighter is known. */
+.terrain-compiler-flare {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  width: 512px;
+  height: 512px;
+  transform-origin: 0 0;
+  pointer-events: none;
+  visibility: hidden;
+  mix-blend-mode: plus-lighter;
+}
 
 /* The prize strip, in the hint's slot over the hotbar. */
 .prize-strip {

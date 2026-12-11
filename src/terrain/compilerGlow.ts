@@ -22,8 +22,11 @@
  * channels come out darker than the block was: the flash's orange fringe tints
  * white blocks salmon (scripts/compiler-smash-wall-shots.mjs), and over a pale
  * cyan one it would pull the green and blue down toward a brownish grey. Only a neutral (white) glow never
- * darkens anything. Light truly added to the page needs a canvas of its own
+ * darkens anything. Light truly added to the page needs a box of its own
  * with mix-blend-mode: plus-lighter; one canvas composited as usual cannot.
+ * The two biggest, the halo and the flash, are such boxes wherever the page
+ * knows plus-lighter (terrain/compilerFlare.ts), and are drawn here only
+ * where it does not; the rest is small and thin enough to stay here.
  */
 
 import { AddEquation, CustomBlending, DoubleSide, OneFactor, ShaderMaterial } from 'three'

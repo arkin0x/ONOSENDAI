@@ -24,13 +24,16 @@
  * so it lights the dark world behind it (over bright blocks see there): each
  * pixel's alpha is its brightest channel, never 0 under a colour, or the
  * browser may drop the light wherever the hammer's body is not under it. The
+ * halo and the flash, the two big soft lights, are boxes on the page instead
+ * where it can add light (terrain/compilerFlare.ts), moved to the head every
+ * frame: the halo under this canvas, the flash over it. The
  * sparks are one pool of points, moved in place: nothing is made per frame.
  */
 
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { heldDpr } from '../scene/renderBudget'
 import { useCanvasKept } from '../scene/canvasKeep'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
   BoxGeometry, BufferAttribute, BufferGeometry, DynamicDrawUsage, PlaneGeometry, TorusGeometry,
   Vector3, type Group, type Mesh, type PerspectiveCamera, type PointLight, type Points, type ShaderMaterial,
@@ -43,6 +46,7 @@ import { compilerModel } from '../lib/blueprint/compilerModel'
 import { SWING_MS } from '../lib/blueprint/smash'
 import { hammerBusy, hammerPose, newPose, phaseAt, smooth, type HammerPhase } from '../lib/blueprint/hammerAnim'
 import { linearRgb } from '../lib/blueprint/shatter'
+import { FLASH_MAX, HALO_MAX, flareSpot, flareSupported, paintFlare, placeFlare } from './compilerFlare'
 import { BAR_FRAGMENT, BAR_VERTEX, HALO_FRAGMENT, QUAD_VERTEX, SPARK_FRAGMENT, SPARK_VERTEX, TRAIL_FRAGMENT, TRAIL_VERTEX, addMaterial } from './compilerGlow'
 import { preloadSmashSounds } from '../lib/blueprint/smashSound'
 import { useSmashHold } from './smashHold'
@@ -70,6 +74,9 @@ const SPARKS = { phone: { pool: 160, rate: 140, burst: 50 }, desktop: { pool: 26
 const SPARK_FALL = 3.4
 
 const tint = (hex: string): Vector3 => new Vector3(...linearRgb(hex))
+/** The halo's colour and the flash's, as the shader and the page's boxes both draw them. */
+const HALO_TINT = linearRgb('#ff8a2a')
+const FLASH_TINT = linearRgb('#ffc070')
 
 /** The streak's length, in frames of the head's path. */
 const TRAIL_STEPS = 8
@@ -138,8 +145,8 @@ function useGlowKit(pool: number): {
       ring: addMaterial(BAR_VERTEX, BAR_FRAGMENT, { uColor: { value: tint('#ff7a1a') }, uLevel: { value: 0 } }),
       edge: addMaterial(BAR_VERTEX, BAR_FRAGMENT, { uColor: { value: tint('#7fe9ff') }, uLevel: { value: 0 } }),
       strike: addMaterial(BAR_VERTEX, BAR_FRAGMENT, { uColor: { value: tint('#bff4ff') }, uLevel: { value: 0 } }),
-      halo: addMaterial(QUAD_VERTEX, HALO_FRAGMENT, { uColor: { value: tint('#ff8a2a') }, uLevel: { value: 0 }, uStar: { value: 0 } }),
-      flash: addMaterial(QUAD_VERTEX, HALO_FRAGMENT, { uColor: { value: tint('#ffc070') }, uLevel: { value: 0 }, uStar: { value: 1 } }),
+      halo: addMaterial(QUAD_VERTEX, HALO_FRAGMENT, { uColor: { value: new Vector3(...HALO_TINT) }, uLevel: { value: 0 }, uStar: { value: 0 } }),
+      flash: addMaterial(QUAD_VERTEX, HALO_FRAGMENT, { uColor: { value: new Vector3(...FLASH_TINT) }, uLevel: { value: 0 }, uStar: { value: 1 } }),
       spark: addMaterial(SPARK_VERTEX, SPARK_FRAGMENT, { uPx: { value: 800 } }),
       streak: addMaterial(TRAIL_VERTEX, TRAIL_FRAGMENT, { uLevel: { value: 0 } }),
     }
@@ -163,7 +170,10 @@ function throwSpark(sim: { vel: Float32Array; left: Float32Array; span: Float32A
   Z[i] = big
 }
 
-function Held({ shard, calm }: { shard: ShardModel; calm: boolean }): JSX.Element {
+/** The halo's and the flash's boxes on the page (terrain/compilerFlare.ts), where the page can add light. */
+interface Flares { halo: RefObject<HTMLCanvasElement>; flash: RefObject<HTMLCanvasElement> }
+
+function Held({ shard, calm, flares }: { shard: ShardModel; calm: boolean; flares: Flares | null }): JSX.Element {
   const budget = useMemo(() => SPARKS[glowProfile()], [])
   const kit = useGlowKit(budget.pool)
   const pivot = useRef<Group>(null)
@@ -177,7 +187,7 @@ function Held({ shard, calm }: { shard: ShardModel; calm: boolean }): JSX.Elemen
   const sim = useMemo(() => ({
     vel: new Float32Array(budget.pool * 3), left: new Float32Array(budget.pool), span: new Float32Array(budget.pool),
     next: 0, owed: 0, last: 0, phase: 'idle' as HammerPhase, steps: 0,
-    pose: newPose(), head: new Vector3(), at: new Vector3(), dir: new Vector3(),
+    pose: newPose(), head: new Vector3(), at: new Vector3(), dir: new Vector3(), spot: { x: 0, y: 0, r: 0 },
     now: { phase: 'idle' as HammerPhase, t: 0, sinceImpact: null as number | null },
   }), [budget.pool])
 
@@ -217,20 +227,33 @@ function Held({ shard, calm }: { shard: ShardModel; calm: boolean }): JSX.Elemen
       light.current.position.set(sim.head.x - 0.2, sim.head.y + 0.25, sim.head.z + 0.7)
       light.current.intensity = 2.4 * pose.charge * flicker
     }
+    const haloOn = pose.charge > 0.01, haloScale = 0.8 + 0.9 * pose.charge, haloLevel = 1.5 * pose.charge * flicker
+    const flashOn = pose.flash > 0.01, flashScale = calm ? 0.6 : 0.9 + 0.5 * (1 - pose.flash), flashLevel = pose.flash * (calm ? 0.7 : 1.6)
     const h = halo.current
     if (h) {
-      h.visible = pose.charge > 0.01
+      // On the page, blended plus-lighter, where it can be (compilerFlare.ts); else here, in the hammer's canvas.
+      h.visible = haloOn && !flares
       h.position.copy(sim.head)
-      h.scale.setScalar(0.8 + 0.9 * pose.charge)
-      kit.halo.uniforms.uLevel.value = 1.5 * pose.charge * flicker
+      h.scale.setScalar(haloScale)
+      kit.halo.uniforms.uLevel.value = haloLevel
     }
     const f = flash.current
     if (f) {
-      f.visible = pose.flash > 0.01
+      f.visible = flashOn && !flares
       f.position.copy(sim.head)
       f.position.z += 0.3
-      f.scale.setScalar(calm ? 0.6 : 0.9 + 0.5 * (1 - pose.flash))
-      kit.flash.uniforms.uLevel.value = pose.flash * (calm ? 0.7 : 1.6)
+      f.scale.setScalar(flashScale)
+      kit.flash.uniforms.uLevel.value = flashLevel
+    }
+    if (flares) {
+      const hb = flares.halo.current, fb = flares.flash.current
+      // The canvas's box as it is drawn now, its breathing and bob taken in; read only while either is lit.
+      const box = (haloOn || flashOn) && (hb || fb) ? state.gl.domElement.getBoundingClientRect() : null
+      if (hb) placeFlare(hb.style, box && haloOn ? flareSpot(sim.head, haloScale, cam, box, sim.spot) : null, haloLevel / HALO_MAX)
+      if (fb) {
+        sim.at.copy(sim.head); sim.at.z += 0.3
+        placeFlare(fb.style, box && flashOn ? flareSpot(sim.at, flashScale, cam, box, sim.spot) : null, flashLevel / FLASH_MAX)
+      }
     }
 
     // Sparks: thrown from the lit rings and the head's rims while it charges, and a burst where the blow lands.
@@ -367,18 +390,33 @@ export function HeldCompiler({ shown = true }: { shown?: boolean }): JSX.Element
   // The smash's sounds are fetched the first time the Compiler is in hand, so the first swing has them.
   useEffect(() => { if (shown) preloadSmashSounds() }, [shown])
   const kept = useCanvasKept(shown)
+  // The halo and the flash as boxes on the page, blended plus-lighter, where the page can (compilerFlare.ts).
+  const [canFlare] = useState(flareSupported)
+  const haloBox = useRef<HTMLCanvasElement>(null)
+  const flashBox = useRef<HTMLCanvasElement>(null)
+  const flares = useMemo<Flares>(() => ({ halo: haloBox, flash: flashBox }), [])
+  const boxes = canFlare && kept && shown && !!shard
+  useEffect(() => {
+    if (!boxes) return
+    if (haloBox.current) paintFlare(haloBox.current, HALO_TINT, 0, HALO_MAX)
+    if (flashBox.current) paintFlare(flashBox.current, FLASH_TINT, 1, FLASH_MAX)
+  }, [boxes])
   if (!shard) return null
   return (
-    <div className={`terrain-compiler${holding ? ' is-holding' : ''}${walking ? ' is-walking' : ''}`} aria-hidden style={shown ? undefined : { visibility: 'hidden' }}>
-      <div className="terrain-compiler__sway">
-        {kept && (
-        <Canvas dpr={heldDpr()} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={{ fov: FOV, near: 0.05, far: 60, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
-          <Pacer shown={shown} />
-          <ShardLights />
-          <Held shard={shard} calm={calm} />
-        </Canvas>
-        )}
+    <>
+      {boxes && <canvas ref={haloBox} className="terrain-compiler-flare terrain-compiler-flare--halo" aria-hidden />}
+      <div className={`terrain-compiler${holding ? ' is-holding' : ''}${walking ? ' is-walking' : ''}`} aria-hidden style={shown ? undefined : { visibility: 'hidden' }}>
+        <div className="terrain-compiler__sway">
+          {kept && (
+          <Canvas dpr={heldDpr()} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={{ fov: FOV, near: 0.05, far: 60, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
+            <Pacer shown={shown} />
+            <ShardLights />
+            <Held shard={shard} calm={calm} flares={canFlare ? flares : null} />
+          </Canvas>
+          )}
+        </div>
       </div>
-    </div>
+      {boxes && <canvas ref={flashBox} className="terrain-compiler-flare terrain-compiler-flare--flash" aria-hidden />}
+    </>
   )
 }

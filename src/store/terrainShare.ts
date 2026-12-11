@@ -1306,21 +1306,6 @@ function keepClear(owner: string, pub: string, at: number): void {
 }
 
 /**
- * The relay holds a retirement of this device's key `pub` (by name, or an `all`
- * after its naming: another device's RETIRE or RETIRE ALL): never named again,
- * and, when it is the current key, retired here too with a new key made, as
- * the bag's RETIRE does. The new key is named on the next move, and this
- * device's blocks go out again under it, so they stand under a valid key
- * (§4.3). Nothing owed for the old key: the relay holds its retirement.
- */
-function voidOnRelay(owner: string, pub: string, id: string): void {
-  noteVoidOnRelay(owner, pub, id)
-  const s = sessionFor()
-  if (!s || s.owner !== owner || builderRecord(owner)?.current !== pub || namedKey(owner)?.pub !== pub) return
-  retireSessionKey(s, id)
-}
-
-/**
  * One look at the relay for a retirement of the key whose naming again is owed
  * (keepClear's, exported for tests): clear, the tag may go on a move for
  * RENAME_CLEAR_MS more; retired (another device's RETIRE ALL since it was owed),
@@ -1333,7 +1318,7 @@ export async function recheckRename(owner: string): Promise<boolean> {
   if (!k || !d.live() || d.me() !== owner) return false
   try {
     const id = await retiredOnRelay(owner, k.pub, k.namedAt ?? 0)
-    if (id) voidOnRelay(owner, k.pub, id)
+    if (id) noteVoidOnRelay(owner, k.pub, id)
     else noteRenameClear(owner, k.pub, d.now())
   } catch { /* no answer: the tag waits for the next clear one */ }
   return renameOwed(owner, d.now()) !== null
@@ -1371,9 +1356,6 @@ export function checkRename(owner: string): Promise<void> {
     // not held with no tag free to go until it lapses.
     const owed = renameOwed(owner, now)
     if (owed) { if (!reclearing) keepClear(owner, owed.pub, owed.namedAt ?? 0); return }
-    // The current key found retired on the relay while no TERRAIN was open: a new key now.
-    const cur = namedKey(owner)
-    if (cur?.voidOnRelay) { voidOnRelay(owner, cur.pub, cur.voidOnRelay); return }
     const k = renameCandidate(owner, now)
     if (!k || !k.named) return
     const last = renameCheckedAt.get(owner)
@@ -1398,7 +1380,7 @@ export function checkRename(owner: string): Promise<void> {
     }
     if (!behind) return
     const retired = await retiredOnRelay(owner, k.pub, at)
-    if (retired) { voidOnRelay(owner, k.pub, retired); return }
+    if (retired) { noteVoidOnRelay(owner, k.pub, retired); return }
     if (oweRename(owner, k.pub, d.now())) keepClear(owner, k.pub, at)
   })().catch(() => { /* asked again at the next check */ }).finally(() => { renameChecking = null })
   return renameChecking
@@ -1421,12 +1403,7 @@ onBuilderChange((owner) => { if (session?.owner === owner) say(session) })
 export function retireDeviceKey(): boolean {
   const s = sessionFor()
   if (!s) return false
-  return retireSessionKey(s)
-}
-
-/** Retire the session's current key (on the relay already: `onRelay`) and make a new one; its blocks go out again under it once it is named. */
-function retireSessionKey(s: Session, onRelay?: string): boolean {
-  const rec = retireCurrent(s.owner, Date.now(), onRelay)
+  const rec = retireCurrent(s.owner)
   s.republish = true
   s.gen++
   // The Crew as kept is read first, so the republish flag is saved beside the list, never over it.

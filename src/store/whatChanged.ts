@@ -14,11 +14,17 @@
  *   - (no HOP hint: removed by the owner, 2026-12-09);
  *   - the old keys (H, B, T, Y) answer once already (store/viewToggle.ts oldKeyAnswer), the "past 16" line's job.
  * The words are drafts for the owner to edit.
+ *
+ * A first arrival who closes the tutorial's welcome with its ✕ (owner, 2026-12-11; tutorial/decline.ts) has the
+ * card and the hints marked seen there (tourTaught): a new player has nothing that changed to be told, though the
+ * skipped run makes it "returning" here. And the card waits while such a player has no chain (tutorial/gate.ts
+ * tutorialDeclined), in case that mark was not kept. A player with a chain who skips, or closes a welcome they opened
+ * on purpose, is returning and gets the card as ever.
  */
 
 import { create } from 'zustand'
 import { kvGet, kvSet } from '../lib/kvStore'
-import { readProgress } from '../tutorial/gate'
+import { readProgress, tutorialDeclined } from '../tutorial/gate'
 import { useCyberspace } from './useCyberspace'
 import { customModesApply } from './modeOrder'
 import { currentPadMode } from './padMode'
@@ -59,7 +65,7 @@ export function changedCardDue(): boolean {
   const cs = useCyberspace.getState()
   const pubkey = cs.identity.pubkey
   if (!pubkey || !customModesApply() || useTv.getState().on || useDemo.getState().active) return false
-  if (kvGet(CHANGED_PREFIX + pubkey) === '1') return false
+  if (kvGet(CHANGED_PREFIX + pubkey) === '1' || (cs.events.length === 0 && tutorialDeclined(pubkey))) return false
   return returningPlayer(pubkey, cs.events.length)
 }
 

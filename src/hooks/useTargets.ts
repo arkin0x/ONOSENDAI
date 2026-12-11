@@ -20,7 +20,10 @@ import { AVATAR_REACH, avatarDrawnInView } from '../scene/avatarInView'
 import { useDrawReach } from '../scene/buildZoom'
 import { useFlares, shownFlares } from '../store/useFlares'
 import { flareLook } from '../lib/flare/flareLook'
-import { lineShown } from '../lib/flare/flareView'
+import { lineShown, nearestFirst } from '../lib/flare/flareView'
+
+/** The most flare markers (and far lines) shown at once: the nearest. */
+export const FLARE_MARKERS = 8
 
 /** The avatar's own red, so the marker for you is the color you are drawn in. */
 const YOU = '#ff2323'
@@ -91,13 +94,18 @@ export function useTargets(): CyberTarget[] {
     // the field, and passing one without knowing stops being the normal case.
     // Same plane rule as a target; your targets and you are already covered.
     // A beacon flare burning in this plane (owner, 2026-12-11): its lighter marked as a target is, at the flare, with
-    // the flare's mark after the name; their presence marker gives way to it. Your own needs none.
+    // the flare's mark after the name; their presence marker gives way to it. Your own needs none. At most
+    // FLARE_MARKERS, the nearest (review of #1250, M2). Someone you target keeps one marker, theirs, with the mark.
     const flaring = new Set<string>()
     const anchor = useCyberspace.getState().anchor
-    for (const f of shownFlares({ live: flaresLive, own: ownFlare }, me, blocked, Math.floor(Date.now() / 1000))) {
-      if (f.mine || f.plane !== plane || f.pubkey === focus) continue
+    const burning = shownFlares({ live: flaresLive, own: ownFlare }, me, blocked, Math.floor(Date.now() / 1000))
+      .filter((f) => !f.mine && f.plane === plane && f.pubkey !== focus)
+    for (const f of nearestFirst(burning, anchor, FLARE_MARKERS)) {
       flaring.add(f.pubkey)
-      out.push({ id: `flare:${f.pubkey}`, label: `${f.pubkey.slice(0, 8)}…`.toUpperCase(), color: targetColor(f.pubkey), at: f.at, flare: { pubkey: f.pubkey, plane: f.plane, color: flareLook(f.block).color, line: lineShown(f.at, f.plane, anchor, plane) } })
+      const color = flareLook(f.block).color
+      const mine = out.findIndex((t) => t.id === f.pubkey)
+      if (mine >= 0) { out[mine] = { ...out[mine], flare: { pubkey: f.pubkey, plane: f.plane, color, line: false, onTarget: true } }; continue }
+      out.push({ id: `flare:${f.pubkey}`, label: `${f.pubkey.slice(0, 8)}…`.toUpperCase(), color: targetColor(f.pubkey), at: f.at, flare: { pubkey: f.pubkey, plane: f.plane, color, line: lineShown(f.at, f.plane, anchor, plane) } })
     }
     for (const p of Object.values(people)) {
       if (flaring.has(p.pubkey)) continue

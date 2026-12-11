@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools'
-import { FLARE_KIND, FLARE_LIFE_S, FlareBook, burning, flareTemplate, nextFlareAt, outTemplate, readFlare, readOut, workHolds } from '../flareEvent'
+import { FLARES_HELD, FLARE_KIND, FLARE_LIFE_S, FlareBook, burning, flareTemplate, nextFlareAt, outTemplate, readFlare, readOut, workHolds } from '../flareEvent'
 import { mineChunk, nonceTagged } from '../../avatarMine'
 import type { NostrEvent } from '../../events'
 
@@ -79,12 +79,30 @@ describe('a flare event', () => {
     expect(burning(book.get(pk)!, 1102)).toBe(false)
   })
 
-  it('an out marker that comes first puts out the flare it follows', () => {
+  it('drops an out marker with nothing to end, rather than keeping it', () => {
     const book = new FlareBook()
     const out = finalizeEvent(outTemplate(1100), sk) as NostrEvent
     expect(book.add(out, 1101, BITS)).toBeNull()
-    expect(book.add(lit(1000), 1101, BITS)).toBeNull()
-    expect(book.live(1102)).toEqual([])
+    expect(book.size).toBe(0)
+    // The flare it would have ended, heard after it, burns (a relay keeps only the newest of a replaceable kind, so
+    // this order is rare; the flare's own expiry ends it).
+    expect(book.add(lit(1000), 1101, BITS)).toBe('lit')
+  })
+
+  it(`holds at most ${FLARES_HELD} flares, the newest kept`, () => {
+    const book = new FlareBook()
+    const keys = Array.from({ length: FLARES_HELD + 1 }, () => generateSecretKey())
+    // The oldest first: each newer one in, until the book is full.
+    keys.slice(0, FLARES_HELD).forEach((k, i) => expect(book.add(lit(1000 + i, BITS, k), 1100, BITS)).toBe('lit'))
+    expect(book.size).toBe(FLARES_HELD)
+    // One older than all of them is not taken.
+    expect(book.add(lit(900, BITS, keys[FLARES_HELD]), 1100, BITS)).toBeNull()
+    expect(book.size).toBe(FLARES_HELD)
+    // A newer one is, and the oldest goes.
+    expect(book.add(lit(1090, BITS, keys[FLARES_HELD]), 1100, BITS)).toBe('lit')
+    expect(book.size).toBe(FLARES_HELD)
+    expect(book.get(getPublicKey(keys[0]))).toBeUndefined()
+    expect(book.get(getPublicKey(keys[FLARES_HELD]))?.createdAt).toBe(1090)
   })
 
   it('holds one flare per pubkey until ten minutes after the one before', () => {

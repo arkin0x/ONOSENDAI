@@ -38,3 +38,14 @@ export function plumeShown(at: Position, plane: number, from: Position, fromPlan
 export function lineShown(at: Position, plane: number, from: Position, fromPlane: number): boolean {
   return !(plane === fromPlane && within(at, from))
 }
+
+/** Sum of the absolute differences, as a number: for choosing the nearest (gibsons; big ones lose digits, which is fine). */
+export function roughDistance(a: Position, b: Position): number {
+  const d = (x: bigint, y: bigint): number => Math.abs(Number(x - y))
+  return d(a.x, b.x) + d(a.y, b.y) + d(a.z, b.z)
+}
+
+/** At most `n` of `items`, the nearest to `from` first. */
+export function nearestFirst<T extends { at: Position }>(items: readonly T[], from: Position, n: number): T[] {
+  return items.map((x) => ({ x, d: roughDistance(x.at, from) })).sort((a, b) => a.d - b.d).slice(0, n).map((e) => e.x)
+}

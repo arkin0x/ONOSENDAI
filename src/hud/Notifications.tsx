@@ -122,7 +122,7 @@ function mutedNote(n: Notification, muted: Muted): boolean {
 /** The unread count, recomputed when the list or the seen mark moves. */
 export function useUnread(): number {
   const muted = useMutes((s) => s.muted)
-  return useNotifications((s) => s.items.filter((n) => n.createdAt > s.lastSeen && !mutedNote(n, muted)).length)
+  return useNotifications((s) => s.items.filter((n) => n.createdAt > s.lastSeen && !n.quiet && !mutedNote(n, muted)).length)
 }
 
 /** NOTIFICATIONS, for the identity panel. */
@@ -144,7 +144,8 @@ export function NotificationsButton(): JSX.Element {
 export function NotificationsToast(): JSX.Element | null {
   const unread = useUnread()
   const muted = useMutes((s) => s.muted)
-  const latest = useNotifications((s) => s.items.find((n) => n.createdAt > s.lastSeen && !mutedNote(n, muted)) ?? null)
+  // A quiet one (a flare heard soon after another, lib/notifications.ts flareToasts) is in the list only.
+  const latest = useNotifications((s) => s.items.find((n) => n.createdAt > s.lastSeen && !n.quiet && !mutedNote(n, muted)) ?? null)
   const agentUnread = useAgentUnread()
   const agent = agentUnread.latest
   const profile = useProfile(agent ?? latest?.from ?? null)

@@ -37,7 +37,7 @@ export interface CyberTarget {
    * A beacon flare burning (store/useFlares.ts): its lighter, its block's colour, and whether the marker carries the
    * thin line with sparks that stands for its plume when the plume is out of reach (lib/flare/flareView.ts).
    */
-  flare?: { pubkey: string; plane: number; color: string; line: boolean }
+  flare?: { pubkey: string; plane: number; color: string; line: boolean; onTarget?: boolean }
 }
 
 /**
@@ -48,7 +48,15 @@ export interface CyberTarget {
  * chunk and YOU always keep theirs. Nobody hidden, the same list.
  */
 export function withoutHidden(targets: CyberTarget[], hidden: (pubkey: string) => boolean, any = true): CyberTarget[] {
-  return any ? targets.filter((t) => !t.presence || !hidden(t.id)) : targets
+  // A flare's marker stands for its lighter as a presence marker does: hidden with them (review of #1250). One on a
+  // target's own marker is the target's, and stays.
+  const standIn = (t: CyberTarget): string | null => (t.presence ? t.id : t.flare && !t.flare.onTarget ? t.flare.pubkey : null)
+  return any ? targets.filter((t) => { const pk = standIn(t); return pk === null || !hidden(pk) }) : targets
+}
+
+/** The targets less every beacon flare's marker, and the flare's mark on a target's own (the first-arrival tutorial shows none). */
+export function withoutFlares(targets: CyberTarget[]): CyberTarget[] {
+  return targets.filter((t) => !t.flare || t.flare.onTarget).map((t) => (t.flare ? { ...t, flare: undefined } : t))
 }
 
 export interface TargetScreen {

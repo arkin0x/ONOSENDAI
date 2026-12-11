@@ -506,7 +506,7 @@ function TargetMarker({ target }: { target: CyberTarget }): JSX.Element {
   const name = (person && profile?.name) || target.label
   const flare = target.flare
   return (
-    <div className={`target${target.presence ? ' target--presence' : ''}${flare ? ' target--flare' : ''}${flare?.line ? ' target--flare-far' : ''}`} data-target={target.id} style={{ color: target.color, ...(flare ? { ['--flare' as string]: flare.color } : {}) }}>
+    <div className={`target${target.presence ? ' target--presence' : ''}${flare && !flare.onTarget ? ' target--flare' : ''}${flare?.line ? ' target--flare-far' : ''}`} data-target={target.id} style={{ color: target.color, ...(flare ? { ['--flare' as string]: flare.color } : {}) }}>
       <span className="target__ring" />
       {/* Points along +x unrotated, so a rotation by the screen bearing aims it
           at the target. The previous glyph pointed up and left, which put every
@@ -522,7 +522,7 @@ function TargetMarker({ target }: { target: CyberTarget }): JSX.Element {
         </span>
       </span>
       {/* A flare's marker is a way to it: tapped, the view goes where it burns (store/flareView.ts). */}
-      {flare && <button type="button" className="target__tap" aria-label={`View ${name}'s flare`} onClick={() => { void import('../store/flareView').then((m) => m.viewFlare({ at: target.at, plane: flare.plane, pubkey: flare.pubkey })) }} />}
+      {flare && !flare.onTarget && <button type="button" className="target__tap" aria-label={`View ${name}'s flare`} onClick={() => { void import('../store/flareView').then((m) => m.viewFlare({ at: target.at, plane: flare.plane, pubkey: flare.pubkey })) }} />}
     </div>
   )
 }

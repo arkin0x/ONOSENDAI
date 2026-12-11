@@ -83,6 +83,22 @@ export function fitStatusRow(row: HTMLElement): { tight: boolean; reserve: numbe
 }
 
 /**
+ * Whether a chip that comes and goes outside the row's fullest case (a beacon flare's, hud/FlareChip.tsx) fits where
+ * it stands without making the row taller: on the row's line, or in the second line the row keeps anyway. Where it
+ * would wrap the row onto a line of its own (VIEW on a narrow phone, every chip showing), it is not drawn, so nothing
+ * under the row moves (owner rule: no layout jumps; review of #1250). Self-contained, as fitStatusRow.
+ */
+export function flareChipFits(chip: HTMLElement): boolean {
+  const row = chip.parentElement
+  if (!row) return true
+  chip.style.display = 'none'
+  const without = row.getBoundingClientRect().height
+  chip.style.display = ''
+  const withIt = row.getBoundingClientRect().height
+  return withIt <= without + 0.5
+}
+
+/**
  * The status row's real height on the stack, as `--statusrow-h` (the row wraps beside TERRAIN's big compass on a
  * narrow phone): the panels it opens lie under all of it, and their height cap counts it (styles.css .hudpanel).
  * The row is first fitted to its fullest case (fitStatusRow), worked out again only when its width or its lead chip

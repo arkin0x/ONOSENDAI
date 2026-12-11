@@ -177,26 +177,29 @@ export function burning(f: Pick<Flare, 'outAt' | 'expiresAt'>, nowS: number): bo
   return f.outAt === undefined && nowS < f.expiresAt
 }
 
+/** The most flares a reader holds at once: the newest kept (a flood of keys cannot grow it without end). */
+export const FLARES_HELD = 64
+
 /**
- * The flares a reader holds: one per pubkey. A pubkey's next flare is hidden
- * until FLARE_LIFE_S after the created_at of the one before (the first seen
- * wins its ten minutes), and an out marker ends the flare it follows.
+ * The flares a reader holds: one per pubkey, at most FLARES_HELD, the newest
+ * kept. A pubkey's next flare is hidden until FLARE_LIFE_S after the
+ * created_at of the one before (the first seen wins its ten minutes), and an
+ * out marker ends the flare it follows. An out marker with no flare held to
+ * end is dropped, never kept.
  */
 export class FlareBook {
   private byKey = new Map<string, Flare>()
-  /** The newest out marker per pubkey, for one that arrives before the flare it ends. */
-  private outs = new Map<string, number>()
 
   /**
    * Take an event in. 'lit' for a flare newly shown, 'out' for one put out by
    * it, null for anything else (invalid, hidden by the one-per-pubkey rule,
-   * already held, or an out marker with nothing to end).
+   * already held, older than every one of FLARES_HELD held, or an out marker
+   * with nothing to end).
    */
   add(ev: NostrEvent, nowS: number, bits: number = FLARE_BITS): 'lit' | 'out' | null {
     if (isOut(ev)) {
       const o = readOut(ev, nowS)
       if (!o) return null
-      if ((this.outs.get(o.pubkey) ?? -Infinity) < o.createdAt) this.outs.set(o.pubkey, o.createdAt)
       const f = this.byKey.get(o.pubkey)
       if (!f || f.outAt !== undefined || o.createdAt < f.createdAt) return null
       this.byKey.set(o.pubkey, { ...f, outAt: o.createdAt })
@@ -206,14 +209,24 @@ export class FlareBook {
     if (!f) return null
     const had = this.byKey.get(f.pubkey)
     if (had && (had.id === f.id || f.createdAt < had.createdAt + FLARE_LIFE_S)) return null
-    const out = this.outs.get(f.pubkey)
-    this.byKey.set(f.pubkey, out !== undefined && out >= f.createdAt ? { ...f, outAt: out } : f)
-    return out !== undefined && out >= f.createdAt ? null : 'lit'
+    this.byKey.set(f.pubkey, f)
+    if (this.byKey.size > FLARES_HELD) {
+      let oldest: Flare | null = null
+      for (const x of this.byKey.values()) if (!oldest || x.createdAt < oldest.createdAt) oldest = x
+      if (oldest) this.byKey.delete(oldest.pubkey)
+      if (oldest === f) return null
+    }
+    return 'lit'
   }
 
   /** A pubkey's flare, burning or not, while held. */
   get(pubkey: string): Flare | undefined {
     return this.byKey.get(pubkey)
+  }
+
+  /** How many flares are held. */
+  get size(): number {
+    return this.byKey.size
   }
 
   /** Every flare burning at `nowS`, newest first. */
@@ -224,7 +237,11 @@ export class FlareBook {
   /** Forget flares whose ten minutes are over (their one-per-pubkey hold with them). */
   prune(nowS: number): void {
     for (const [k, f] of this.byKey) if (nowS >= f.createdAt + FLARE_LIFE_S) this.byKey.delete(k)
-    for (const [k, t] of this.outs) if (nowS >= t + FLARE_LIFE_S) this.outs.delete(k)
+  }
+
+  /** Forget everything (tests). */
+  clear(): void {
+    this.byKey.clear()
   }
 }
 

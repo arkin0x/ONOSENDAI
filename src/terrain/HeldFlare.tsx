@@ -2,8 +2,9 @@
  * HeldFlare.tsx - a beacon flare in your hand while its slot is the chosen
  * one in TERRAIN: the stick itself (lib/flare/flareModel.ts) in its colour,
  * held exactly where a carried block and the Quarry Charge are (HeldCharge.
- * tsx: the same corner, the same box, the same tilt and fit, under every
- * control, never taking a tap). It sways with a walk and dips when one is
+ * tsx: the same corner and box, under every control, never taking a tap),
+ * raised and tipped toward you less than a block so the whole stick and its
+ * strip show (FLARE_HELD). It sways with a walk and dips when one is
  * lit there, as the charge does. Hidden with none free to place (one burning
  * is out in the world, not in your hand).
  *
@@ -25,7 +26,7 @@ import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
 import { useFlares } from '../store/useFlares'
 import { useCyberspace } from '../store/useCyberspace'
-import { HELD_FOV, LEAN, TILT, TURN, heldChargeFit } from './HeldCharge'
+import { HELD_FOV, VIEW_SHARE, heldChargeFit } from './HeldCharge'
 
 /** The stick's box in its own units (eighths of a gibson), foot to tip. */
 export const FLARE_BOX = {
@@ -33,6 +34,16 @@ export const FLARE_BOX = {
   max: [0, 1, 2].map((i) => Math.max(...FLARE_PARTS.map((p) => p.hi[i]))),
 }
 const FIT = heldChargeFit(FLARE_BOX)
+/** A carried block's box, in the held canvas's units at the model's depth. */
+const BOX = (2 * FIT.depth * Math.tan((HELD_FOV * Math.PI) / 360)) / VIEW_SHARE
+/**
+ * How the stick is held: a little smaller than the charge's fit, raised by a
+ * third of the box (the box is partly off the bottom of the screen, and a
+ * stick fitted as a block is shows only its cap), tipped toward you less
+ * than a block, turned so its strip (on its front) faces you, and leant
+ * into the hand.
+ */
+export const FLARE_HELD = { scale: FIT.scale * 0.88, lift: BOX * 0.36, tilt: 0.14, turn: 0.3, lean: -0.2 } as const
 
 /** Draws once each time what it shows changes (the model is still). */
 function Redraw({ block, shown }: { block: number; shown: boolean }): null {
@@ -71,8 +82,8 @@ export function HeldFlare(): JSX.Element | null {
             <Canvas dpr={heldDpr()} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={{ fov: HELD_FOV, near: 0.05, far: 40, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
               <Redraw block={shownBlock} shown={on} />
               <ShardLights />
-              <group position={[0, 0, -FIT.depth]} rotation={[TILT, TURN, LEAN, 'XYZ']}>
-                <group scale={FIT.scale}>
+              <group position={[0, FLARE_HELD.lift, -FIT.depth]} rotation={[FLARE_HELD.tilt, FLARE_HELD.turn, FLARE_HELD.lean, 'XYZ']}>
+                <group scale={FLARE_HELD.scale}>
                   <group position={[-FIT.centre[0], -FIT.centre[1], -FIT.centre[2]]}>
                     <ShardMesh shard={flareModel(shownBlock)} lit still />
                   </group>

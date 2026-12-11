@@ -39,6 +39,8 @@ export interface Notice {
   rank: number
   /** What it is, so two that say the same thing show once (noticesShown). */
   kind: string
+  /** The action a tap takes, set apart after the words (PUBLISH): the fact, then its one action. */
+  act?: string
 }
 
 interface NoticeBoard {
@@ -58,7 +60,7 @@ export function setNotice(id: string, notice: Notice | null): void {
     useNotices.setState({ items: next })
     return
   }
-  if (was && was.words === notice.words && was.label === notice.label && was.tone === notice.tone && was.rank === notice.rank && was.kind === notice.kind && was.Icon === notice.Icon) {
+  if (was && was.words === notice.words && was.label === notice.label && was.tone === notice.tone && was.rank === notice.rank && was.kind === notice.kind && was.Icon === notice.Icon && was.act === notice.act) {
     // The same words: keep the newest press (it may close over newer state) without a render.
     was.press = notice.press
     return
@@ -69,13 +71,15 @@ export function setNotice(id: string, notice: Notice | null): void {
 /**
  * The notices to show, most important first, with the ones another already
  * says taken out: "not checked" while publishing says its moves are paused for
- * no answer, and "catching up" while Fluid WALK's paused note says so.
+ * no answer, "catching up" while Fluid WALK's paused note says so, and moves
+ * not published while publishing says they wait for a relay (with why).
  */
 export function noticesShown(items: Record<string, Notice>, fluidPaused: boolean): Notice[] {
   const all = Object.values(items)
   const kinds = new Set(all.map((n) => n.kind))
   return all
     .filter((n) => !(n.kind === 'unchecked' && kinds.has('held')))
+    .filter((n) => !(n.kind === 'stuck' && kinds.has('waiting')))
     .filter((n) => !(n.kind === 'catching' && fluidPaused))
     .sort((a, b) => a.rank - b.rank)
 }
@@ -94,6 +98,7 @@ const NoticeButton = memo(function NoticeButton({ n, after }: { n: Notice; after
     >
       <n.Icon className="hudnotice__icon" size={12} strokeWidth={2.25} aria-hidden />
       <span className="hudnotice__words">{n.words}</span>
+      {n.act && <span className="hudnotice__act">{n.act}</span>}
     </button>
   )
 })

@@ -215,6 +215,13 @@ describe('the builder key is named on the next move you sign anyway', () => {
       await flush('test')
       expect(published).toHaveLength(0)
       expect(useShare.getState().words).toMatch(/next move/)
+      // The CHAIN chip says the blocks are only on this device, for this identity (owner item 24).
+      expect(useShare.getState().unnamed).toBe(me())
+      // LOCAL is a choice: nothing is said, and LIVE again says it again.
+      setShareDeps({ live: () => false }); liveChanged(false)
+      expect(useShare.getState().unnamed).toBeNull()
+      setShareDeps({ live: () => true }); liveChanged(true)
+      expect(useShare.getState().unnamed).toBe(me())
       const again = await sign({ kind: 3333, created_at: Math.floor(Date.now() / 1000), tags: [['A', 'hop']], content: '' })
       expect(again.tags).toContainEqual(['builder', key])
       const fixed = await sign(fixTags({ kind: 3333, created_at: Math.floor(Date.now() / 1000), tags: [['A', 'hop']], content: '' }))
@@ -222,9 +229,25 @@ describe('the builder key is named on the next move you sign anyway', () => {
       hold(spawn)
       await confirmTags()
       expect(namedKey(me())?.named).toBe(spawn.id)
+      // Named: the blocks are on their way, and the chip says nothing more of them.
+      expect(useShare.getState().unnamed).toBeNull()
       const after = await sign({ kind: 3333, created_at: Math.floor(Date.now() / 1000), tags: [['A', 'hop']], content: '' })
       expect(after.tags.some((t) => t[0] === 'builder')).toBe(false)
     } finally { off() }
+  })
+})
+
+describe('the CHAIN chip\'s word on blocks waiting for the key (owner item 24)', () => {
+  it('is not said before this device\'s builder record is in hand: "not named" is not known yet', async () => {
+    await named(false)
+    await surveyHere()
+    mineSome(3)
+    await flush('test')
+    expect(useShare.getState().unnamed).toBe(me())
+    // The record not in hand (as before the database answers on a load): nothing is said.
+    forgetBuilderRecords()
+    liveChanged(true)
+    expect(useShare.getState().unnamed).toBeNull()
   })
 })
 

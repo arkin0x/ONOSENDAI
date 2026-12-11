@@ -27,6 +27,9 @@
   /* Play inside a game (lib/palette.ts GAME): never a travel color. */
   --game: #ff7ad9;
   --ok: #52e39f;
+  /* Hidden audio's FADE START and FADE END rings (lib/palette.ts FADE_START, FADE_END): their cards carry the same. */
+  --fade-start: #2f81f7;
+  --fade-end: #ff3b4e;
   --panel: rgba(6, 14, 22, 0.82);
   --border: rgba(0, 229, 255, 0.22);
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
@@ -34,6 +37,45 @@
 
 * {
   box-sizing: border-box;
+}
+
+/* The mouse is the yellow triangle everywhere in the app, the cursor of the
+   first ONOSENDAI prototype (owner, 2026-12-03: "I dont want the look of the
+   cursor to switch between a normal mouse arrow and the yellow triangle. so
+   lets keep it the yellow arrow always"): buttons, links and text fields too
+   (a field still shows its caret where typing goes). The same picture, size
+   and hotspot (its lower point) as the triangle drawn while the mouse stays
+   captured over a card (.vcursor, hooks/virtualCursor.ts CURSOR_HOTSPOT), so
+   the swap between them never shows. Only for a mouse or a trackpad; the TV
+   stream's no-pointer rule below still wins. Art: public/cursor/,
+   scripts/cursor-art.mjs. */
+@media (hover: hover) and (pointer: fine) {
+  html,
+  html *,
+  html *::before,
+  html *::after {
+    cursor: url('/cursor/triangle-32.png') 16 29, auto !important;
+    cursor: -webkit-image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x) 16 29, auto !important;
+    cursor: image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x) 16 29, auto !important;
+  }
+}
+
+/* The triangle drawn in the real pointer's place while the mouse stays
+   captured over a card (hooks/virtualCursor.ts): one element, moved by a
+   transform, over everything, never in the way of what it points at. */
+.vcursor {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 32px;
+  height: 32px;
+  z-index: 2147483647;
+  pointer-events: none;
+  display: none;
+  background: url('/cursor/triangle-32.png') 0 0 / 32px 32px no-repeat;
+  background-image: -webkit-image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x);
+  background-image: image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x);
+  will-change: transform;
 }
 
 html,
@@ -1018,9 +1060,13 @@ body {
 .instruments--entering .chipfold { transition: translate 320ms var(--fold-glide); }
 /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) never folds: it glides with the arrow, as the working bars do. */
 .instruments--leaving .shardoffer-line,
-.instruments--arriving .shardoffer-line { translate: 0 var(--fold-dy, 0px); }
-.instruments--leaving .shardoffer-line { transition: translate 300ms var(--fold-glide) 40ms; }
-.instruments--entering .shardoffer-line { transition: translate 320ms var(--fold-glide); }
+.instruments--leaving .blockchip-line,
+.instruments--arriving .shardoffer-line,
+.instruments--arriving .blockchip-line { translate: 0 var(--fold-dy, 0px); }
+.instruments--leaving .shardoffer-line,
+.instruments--leaving .blockchip-line { transition: translate 300ms var(--fold-glide) 40ms; }
+.instruments--entering .shardoffer-line,
+.instruments--entering .blockchip-line { transition: translate 320ms var(--fold-glide); }
 
 /* The plate: the status row's chip (the house chamfer, the HUD plate's line and fill: .hudplate), the chevron the way
    it goes (owner, 2026-12-03: "I want every hud element to have the same style"). */
@@ -1099,7 +1145,9 @@ body {
   .instruments--entering .chipfold { transition: opacity 180ms ease; }
   .chipfold__icon { transition: none; }
   .instruments--leaving .shardoffer-line,
-  .instruments--arriving .shardoffer-line { translate: none; }
+  .instruments--leaving .blockchip-line,
+  .instruments--arriving .shardoffer-line,
+  .instruments--arriving .blockchip-line { translate: none; }
 }
 /* A sticky toast's way out: the whole chip dismisses, the ✕ says so. */
 .toast__dismiss {
@@ -1129,12 +1177,13 @@ body {
 }
 
 /* The heading doubles as the control: the HUD plate (.hudplate), as the status row's chips are (owner, 2026-12-03:
- * "XOR BITS ... don't yet have the new style"). The plate keeps the old chip's size (29px tall); the button round it
- * is a 44px tall tap area, its extra height taken back by its margins so nothing beside it moves. */
+ * "XOR BITS ... don't yet have the new style"). Since owner item 66 (2026-12-11: "the XOR BITS chip: isn't the same size
+ * as the other ones") the plate is the row's chip size: --row-h tall (44px, a finger's target, so the button round it is
+ * the plate and takes nothing back with margins), the CHAIN chip's padding and the house chamfer, as the notices beside
+ * it are. The font size and letter spacing were already theirs. */
 .bits__toggle {
   pointer-events: auto;
-  height: 44px;
-  margin: -7.5px 0;
+  height: var(--row-h, 44px);
   padding: 0;
   border: 0;
   background: none;
@@ -1145,11 +1194,11 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 .bits__plate {
-  height: 29px;
+  height: var(--row-h, 44px);
   display: flex;
   align-items: center;
-  padding: 0 12px;
-  --chamfer: 6px;
+  padding: 0 10px;
+  --chamfer: var(--hudplate-chamfer);
   font-size: 9px;
   line-height: 1;
   white-space: nowrap;
@@ -3140,7 +3189,8 @@ select.avatars__input option:checked {
 }
 
 .workshop__btn:disabled,
-.workshop__tool:disabled {
+.workshop__tool:disabled,
+.ws__anim .workshop__mode:disabled {
   opacity: 0.3;
   cursor: default;
 }
@@ -5441,11 +5491,23 @@ select.avatars__input option:checked {
  * but the view itself (.scene-view), the menu button and a dialog (a crash
  * note, a confirm: anything that waits for an answer), so a part keeps its
  * state and is back the moment the menu opens. The menu button stays where it
- * is, invisible but pressable: a key or a first press shows it, with its key
- * hint, fading in and out (.app--nohud-shown). */
-.app--nohud > :not(.scene-view):not(.hamburger-menu):not([aria-modal="true"]):not(:has([aria-modal="true"])) {
+ * is, invisible but pressable: a key shows it, with its key hint, fading in
+ * and out (.app--nohud-shown); a first press brings the whole HUD back, which
+ * App does by taking .app--nohud off for a few seconds.
+ *
+ * The controls' box (App's .hudpad) is unseen rather than gone (owner,
+ * 2026-12-10, ruling B: "you can still move and jump/down/gravity"): WALK's
+ * stick zone (.walkstick), JUMP and DOWN (.walkside; DOWN is GRAVITY while
+ * gravity is on) and VIEW's fly forward and back (.flyorbs, how VIEW moves)
+ * keep their touches where they always sit; everything else in the box takes
+ * none, so a tap there is the scene's, and none can be reached by Tab
+ * either (visibility: hidden; review of #1220). Opacity on the box hides all
+ * of it at once and no child can show through. */
+.app--nohud > :not(.scene-view):not(.hamburger-menu):not(.hudpad):not([aria-modal="true"]):not(:has([aria-modal="true"])) {
   display: none !important;
 }
+.app--nohud > .hudpad { opacity: 0; }
+.app--nohud > .hudpad :not(.walkstick, .walkstick *, .walkside, .walkside *, .flyorbs, .flyorbs *) { pointer-events: none !important; visibility: hidden !important; }
 :root .app.app--nohud > .hamburger-menu {
   transition: opacity 0.35s ease, background 0.2s ease, transform 0.2s ease;
 }
@@ -5943,6 +6005,9 @@ select.avatars__input option:checked {
   --fill: rgba(6, 14, 22, 0.9);
 }
 .dcards__tile.is-on .dcards__face { --border-c: var(--accent); --fill: var(--accent); color: #05070d; }
+/* FADE START's and FADE END's tiles: the icon alone in their rings' colour, never the name (picked, the tile is the accent's, as every other). */
+.dcards__tile.is-fade-start:not(.is-on) .dcards__face > svg { color: var(--fade-start); }
+.dcards__tile.is-fade-end:not(.is-on) .dcards__face > svg { color: var(--fade-end); }
 .dcards__tile.is-dim .dcards__face { opacity: 0.45; }
 .dcards__tile.is-room .dcards__face { --border-c: rgba(255, 59, 78, 0.75); color: #ff8a95; }
 .dcards__tile.is-room.is-on .dcards__face { --border-c: #ff3b4e; --fill: #ff3b4e; color: #fff; }
@@ -6100,6 +6165,9 @@ select.avatars__input option:checked {
 .dcard__btn:disabled { opacity: 0.35; cursor: default; }
 .dcard__btn:focus-visible, .dcards__tile:focus-visible, .dstrip:focus-visible, .deploybar__deploy:focus-visible, .deploybar__cancel:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
 .dcard__typed { padding: 0; border: 0; border-bottom: 1px dashed rgba(200, 245, 255, 0.5); background: none; color: inherit; font: inherit; cursor: text; -webkit-touch-callout: none; }
+/* The line under FADE START's and FADE END's number, in their rings' colour. */
+.dcard.is-fade-start button.dcard__typed { border-bottom-color: var(--fade-start); }
+.dcard.is-fade-end button.dcard__typed { border-bottom-color: var(--fade-end); }
 /* Typed values are not chamfered: the house white 2px line as an outline (Shift+A / Shift+D land on them too). */
 button.dcard__typed:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 14, 22, 0.9); border-bottom: 1px solid var(--accent); outline: none; }
@@ -10132,6 +10200,19 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
  * tint and an accent rule on its left, no more. */
 .chat__mention { color: var(--accent, #00e5ff); }
 .chat__mention.is-me { font-weight: 600; }
+/* A cyberspace: link in a chat line, comment, message or agent talk (hud/CyberspaceLinkText.tsx): the accent, a thin underline, and it breaks anywhere, so 64 hex never push the line wide. */
+.cslink {
+  color: var(--accent, #00e5ff);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  text-decoration-color: rgba(0, 229, 255, 0.45);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.cslink:hover, .cslink:focus-visible { text-decoration-color: currentColor; }
 .chat__line.is-for-me {
   margin: 0 -4px;
   padding: 3px 4px;
@@ -10310,9 +10391,10 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .presence__row { display: flex; align-items: center; gap: 8px; }
 .presence__who { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
 .presence__name { font-size: 11px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.presence__meta { font-size: 9px; color: var(--dim); letter-spacing: 0.08em; }
-/* The TARGET / TARGETED toggle of TARGETS (.targets__toggle), a size smaller. */
-.presence__target { padding: 2px 8px; font-size: 8px; }
+.presence__meta { font-size: 9px; color: var(--dim); letter-spacing: 0.08em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* The TARGET / TARGETED toggle of TARGETS (.targets__toggle), a size smaller. As wide as TARGETED either way, so the
+   eye after it never moves when someone is targeted. */
+.presence__target { padding: 2px 8px; font-size: 8px; min-width: 64px; text-align: center; }
 
 /* Someone in the sector you have not targeted: the target marker, dimmer. */
 .target--presence { opacity: 0.55; }
@@ -13180,8 +13262,9 @@ a.feed__act { text-decoration: none; }
    screen and under 700px wide, so SCAN lost its height and its SCAN button there. They stand in the hotbar's band now:
    the hotbar stands down while SCAN is on (terrain/Hotbar.tsx ViewHotbar), so the band is free and the same size at
    every width and for every pointer. On the row's own nine columns and gaps: down in column 1, the height in 2 to 6,
-   up in 7, the SCAN button in 8 and 9 over the lit VIEW and under the SCAN visor; turning SCAN on or off moves nothing. The status line stands on NUDGE's row between GOAL and
-   the visor (no fly buttons in SCAN), the pay terms over the visor. The house chamfer and the plate's fill, SCAN's
+   up in 7, the SCAN button in 8 and 9 over the lit VIEW; turning SCAN on or off moves nothing. The status line stands on
+   NUDGE's row in ROUTE's and HOP HERE's three columns, which stand down in SCAN ("VIEW's top bar"), the pay terms over
+   them. The house chamfer and the plate's fill, SCAN's
    purple for the line. With the pad folded (no row) they stand where v2 stood them, below. */
 :root { --scanorbs-edge: 0 0 1px #000, 0 0 2px rgba(0, 0, 0, 0.95), 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 6px rgba(0, 0, 0, 0.6); }
 .scanorbs {
@@ -13700,7 +13783,9 @@ a.feed__act { text-decoration: none; }
 /* The 24/7 stream (/tv?broadcast=1, lib/tv/broadcast.ts): no pointer drawn
    over the picture, and the page held to the window (1280x720 on the encoder). */
 html.tv-broadcast,
-html.tv-broadcast * { cursor: none !important; }
+html.tv-broadcast *,
+html.tv-broadcast *::before,
+html.tv-broadcast *::after { cursor: none !important; }
 html.tv-broadcast,
 html.tv-broadcast body { overflow: hidden; }
 
@@ -13923,6 +14008,7 @@ html.tv-broadcast body { overflow: hidden; }
 .sfold__retry:focus-visible { --border-w: 2px; --border-c: #fff; }
 .bagshards__chips .sfold__status, .bagshards__chips .sfold__retry { flex: none; height: 32px; }
 .bpt-chips .sfold__status, .bpt-chips .sfold__retry { flex: none; height: 28px; }
+.folderchips > .sfold__status, .folderchips > .sfold__retry { flex: none; align-self: stretch; }
 .sfold__bar--rebuild { flex-wrap: nowrap; }
 .sfold__bar--rebuild .sfold__btn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sfold__bar--rebuild .sfold__rebuild-x { flex: 0 0 auto; }
@@ -14456,8 +14542,8 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 .items-res__grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 .items-res__tile > .chamfer { --chamfer-cut: 7px; }
 .items-res__tile .terrain-swatch { width: 58% !important; height: 58% !important; }
-.items-res__charge { width: 82%; height: 82%; mix-blend-mode: screen; pointer-events: none; }
-.items-res__tile.is-out .items-res__charge { filter: grayscale(1) brightness(0.7); opacity: 0.45; }
+.items-res__charge { width: 82%; height: 82%; pointer-events: none; }
+.items-res__tile.is-out .items-res__charge { filter: grayscale(1) brightness(1.2); opacity: 0.28; }
 .items-res__count {
   position: absolute;
   right: 8px;  /* clear of the 7px cut, so the outline on the diagonal stays whole */
@@ -14506,62 +14592,6 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 .items-modal__note { margin: 0; font-size: 10px; line-height: 1.5; color: var(--dim); }
 .items-modal .held__views { align-items: center; }
 .held__tabs { display: flex; gap: 6px; flex-wrap: wrap; }
-/* A row of tabs from a list (hud/ui/TabStrip.tsx): the BAG's tab look (.terrain-sheet__tab), 44px with a line under
-   each lit on the chosen one, in a strip that scrolls sideways when they do not fit, the edge with more faded out.
-   --tab-accent is the chosen tab's colour (the BAG's green unless a surface says otherwise). */
-/* contain: inline-size: the tabs never make what holds the strip wider (OTHER LOOT's card stays the width it was). */
-.tabstrip { --tab-accent: 124, 255, 196; position: relative; display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; contain: inline-size; }
-.tabstrip__tabs {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  gap: 4px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-}
-.tabstrip__tabs::-webkit-scrollbar { display: none; }
-.tabstrip[data-edges='end'] .tabstrip__tabs { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
-.tabstrip[data-edges='start'] .tabstrip__tabs { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); }
-.tabstrip[data-edges='both'] .tabstrip__tabs { -webkit-mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
-.tabstrip__tab {
-  flex: 1 0 auto;
-  height: 44px;
-  padding: 0 12px 0 calc(12px + 0.16em);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  white-space: nowrap;
-  color: rgba(255, 255, 255, 0.78);
-  background: rgba(255, 255, 255, 0.03);
-  border: 0;
-  border-bottom: 2px solid rgba(var(--tab-accent), 0.2);
-  cursor: pointer;
-}
-.tabstrip__count { font-weight: 400; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.6); }
-.tabstrip__tab.is-on { color: rgb(var(--tab-accent)); background: rgba(var(--tab-accent), 0.08); border-bottom-color: rgb(var(--tab-accent)); }
-.tabstrip__tab.is-on .tabstrip__count { color: inherit; }
-.tabstrip__tab:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
-.tabstrip__keys { display: none; }
-@media (hover: hover) and (pointer: fine) {
-  .tabstrip__tab:not(.is-on):hover { color: #fff; background: rgba(255, 255, 255, 0.06); }
-  /* The keys that switch tabs, printed with a mouse (a phone has no keys), in the house kbd look. */
-  .tabstrip__keys { display: flex; gap: 2px; flex: none; }
-  .tabstrip__keys kbd { font-size: 9px; padding: 1px 4px; color: #fff; }
-}
-/* OTHER LOOT's kinds, in the modal's cyan. */
-.items-modal__kinds { --tab-accent: 0, 229, 255; }
-/* The BAG's sub-tabs (TabStrip `fit`: OTHER LOOT's kinds, KEY ITEMS' MINE and FEED, BLUEPRINTS' lists; owner,
-   2026-12-05 evening: "can the tab just be the width it needs to be to show its text instead of spanning the whole
-   width?"): each only as wide as its words, a little shorter than the bag's own tabs, never stretched across the row. */
-.tabstrip--fit .tabstrip__tab { flex: 0 0 auto; height: 36px; padding: 0 10px 0 calc(10px + 0.16em); }
 /* FEED: who listed it, their picture and name one tap to their profile; NOT FOUND in the warning colour. */
 /* "listed by" and the lister side by side, the lister's name cut first, so a narrow card (OPENS WITH in a door's card) never hides it behind an ellipsis. */
 .items-feed__src { display: flex; align-items: center; gap: 0.6ch; min-width: 0; }
@@ -15599,7 +15629,12 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
    steps and the instruments are there), so the line and the message stand beside the ring, to its right, clear of
    LOOK. Every place is fixed: a hold starting or ending, or a line coming and going, moves nothing. */
 .terrainview {
-  --hold-ring-size: 48px;
+  /* Wide enough that the reticle's triangle (its point on the centre, its top corners 31 px out) sits whole inside the
+     ring with room round it (2026-12-10; it was 48 px round the +). The ring's art is drawn on a 48-unit square
+     (terrain/HoldRing.tsx) and scaled to this size; --hold-ring-unit is 48 over the size, so its lines keep their
+     widths in pixels. Change the two together. */
+  --hold-ring-size: 88px;
+  --hold-ring-unit: 0.5455;
   /* From the centre to the bottom of the preview line: half the ring and a gap. */
   --terrain-over-cross: calc(var(--hold-ring-size) / 2 + 6px);
 }
@@ -15683,24 +15718,32 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   letter-spacing: 0.04em;
   text-align: center;
 }
+/* The reticle is the yellow triangle, the mouse's own cursor (owner, 2026-12-10: "ship the yellow triangle as the
+   permanent cursor for the mouse in onosendai, and replace the + reticle with it"). The same picture, size and
+   hotspot as the cursor (the triangle cursor at the top of this file, .vcursor; hooks/virtualCursor.ts CURSOR_SIZE and
+   CURSOR_HOTSPOT): its lower point, 16 px in and 29 px down, stands on the screen's middle where the + crossed, so the
+   aim is where it always was. Touch and mouse alike, as the + was. A dark shadow keeps it clear on a bright scene.
+   While the triangle stands in for a captured mouse over a card (:root[data-vcursor]), or the mouse is free
+   (:root[data-mouse-free]), it is hidden, so there are never two. */
 .terrain-crosshair {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 18px;
-  height: 18px;
-  transform: translate(-50%, -50%);
+  width: 32px;
+  height: 32px;
+  transform: translate(-16px, -29px);
+  background: url('/cursor/triangle-32.png') 0 0 / 32px 32px no-repeat;
+  background-image: -webkit-image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x);
+  background-image: image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x);
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.85));
   pointer-events: none;
 }
-.terrain-crosshair::before,
-.terrain-crosshair::after {
-  content: "";
-  position: absolute;
-  background: rgba(255, 255, 255, 0.85);
-  box-shadow: 0 0 3px #000;
-}
-.terrain-crosshair::before { left: 8px; top: 0; width: 2px; height: 18px; }
-.terrain-crosshair::after { top: 8px; left: 0; height: 2px; width: 18px; }
+:root[data-vcursor] .terrain-crosshair { visibility: hidden; }
+/* With a mouse that MAIN wants captured but is free again after a capture (Esc, the menu or a card after Esc), the
+   reticle aims at nothing (a click only takes the mouse back; the aim follows the pointer), so it hides and the real
+   cursor is the only triangle (hooks/useMouseLock.ts FREE_ATTR). Never on touch, nor after a finger on a touch-screen
+   laptop, nor before the first capture; and never while the tutorial pulses it (the MINE step, .demo-pulse). */
+:root[data-mouse-free] .terrain-crosshair:not(.demo-pulse) { visibility: hidden; }
 
 /* A hold's progress at the cross (terrain/HoldRing.tsx; owner, 2026-11-27: "my thumb covers the bar"): a thin ring round
    the cross, filling clockwise from the top over the hold in the action's colour (--hold-colour), four short ticks
@@ -15716,16 +15759,16 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   pointer-events: none;
   animation: hold-ring-in 120ms ease-out;
 }
-.hold-ring__svg { display: block; overflow: visible; filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.9)); }
-.hold-ring__track { fill: none; stroke: var(--hold-colour); stroke-opacity: 0.22; stroke-width: 2; }
+.hold-ring__svg { display: block; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.9)); }
+.hold-ring__track { fill: none; stroke: var(--hold-colour); stroke-opacity: 0.22; stroke-width: calc(2px * var(--hold-ring-unit, 1)); }
 .hold-ring__fill {
   fill: none;
   stroke: var(--hold-colour);
-  stroke-width: 2.5;
+  stroke-width: calc(2.5px * var(--hold-ring-unit, 1));
   filter: drop-shadow(0 0 3px var(--hold-colour));
   animation: hold-ring-fill var(--hold-ms, 4s) linear forwards;
 }
-.hold-ring__tick { stroke: var(--hold-colour); stroke-opacity: 0.75; stroke-width: 1.5; }
+.hold-ring__tick { stroke: var(--hold-colour); stroke-opacity: 0.75; stroke-width: calc(1.5px * var(--hold-ring-unit, 1)); }
 @keyframes hold-ring-fill { from { stroke-dashoffset: var(--ring-c); } to { stroke-dashoffset: 0; } }
 @keyframes hold-ring-in { from { opacity: 0; } to { opacity: 1; } }
 .hold-ring__label {
@@ -16113,6 +16156,16 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 }
 .bagshards__chip.is-on { --border-c: var(--terrain); --fill: rgba(124, 255, 196, 0.12); color: var(--terrain); }
 .bagshards__chip:focus-visible { --border-w: 2px; --border-c: #fff; }
+/*
+ * The folder chips walked a level at a time (hud/FolderChips.tsx): the back chevron and the chip on stand still at the
+ * left, and only the folders past them scroll (the caller's row class, with its fade at the right edge).
+ */
+.folderchips, .folderchips__tabs { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.folderchips__tabs { flex: 1 1 auto; }
+/* Square in every caller's look: the caller's chip class sets its own padding, so this one is the more specific. */
+.folderchips > .folderchips__back { flex: none; display: inline-flex; align-items: center; justify-content: center; aspect-ratio: 1; padding: 0; }
+.folderchips__tabs > .folderchips__here { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.folderchips__inside { flex: 1 1 auto; min-width: 0; }
 .bagshards__grid {
   list-style: none;
   margin: 0;
@@ -16138,6 +16191,18 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 /* MINE and FEED: the first row of the bar, two chips of one width. */
 .bagshards__sources { padding-right: 0; -webkit-mask-image: none; mask-image: none; }
 .bagshards__source { min-width: 72px; font-weight: 700; }
+/* Every row under the bag's tabs is buttons acting as tabs (hud/ui/ChipTabs.tsx; owner, 2026-12-10: "the only tabs will
+   be top level; the rest will be buttons acting as tabs"), in SHARDS' MINE and FEED look: .bagshards__chip's 32px,
+   11px words and padding, bold, the chosen one outlined in mint. The row scrolls sideways when they do not fit, only
+   the edge with more faded out, and never widens what holds it. */
+.chiptabs { position: relative; flex: none; min-width: 0; padding-right: 0; contain: inline-size; -webkit-mask-image: none; mask-image: none; }
+.chiptabs[data-edges='end'] { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+.chiptabs[data-edges='start'] { -webkit-mask-image: linear-gradient(270deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(270deg, #000 calc(100% - 28px), transparent); }
+.chiptabs[data-edges='both'] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+.chiptabs__tab { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 700; }
+.chiptabs__tab > svg { flex: none; }
+.chiptabs__count { font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.6); }
+.chiptabs__tab.is-on .chiptabs__count { color: inherit; }
 /* FEED (hud/StashModals.tsx BagFeed, the Shard Feed's body): the feed's own list is what scrolls, filling the room under
    the bar (its observer reads more as its end comes near), its REFRESH and EXPLAIN under it. */
 .bagshards--feed .bagshards__scroll { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; -webkit-mask-image: none; mask-image: none; }
@@ -16252,8 +16317,6 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .bagitems, .bagitems__kind { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
 .bagitems__kind { gap: 6px; }
 .bagitems .bagshards__bar { padding-bottom: 0; }
-.bagitems__chip { display: inline-flex; align-items: center; gap: 6px; }
-.bagitems__chip > svg { flex: none; }
 /* The chips in a row with THIS SESSION beside them (only when IndexedDB could not be opened); the chips scroll, it stays. */
 .bagitems__chiprow { flex-direction: row; align-items: center; }
 .bagitems__chiprow > .bagshards__chips { flex: 1 1 auto; min-width: 0; }
@@ -16277,8 +16340,6 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 /* White names, as every word in the bag is (owner: white text); the line under a name in the bag's pale white. */
 .bagitems .item__name { color: #fff; }
 .bagitems .item__meta { color: rgba(230, 251, 255, 0.82); }
-/* OTHER LOOT's kinds in the bag's mint, as its own tabs are. */
-.bagitems .items-modal__kinds { --tab-accent: 124, 255, 196; }
 .bagitems .loot__paste { flex: none; margin: 0; }
 .bagitems .held__views { flex: none; }
 /* MINE, HELD, FEED, ARCHIVED: white words, the one shown in the bag's mint, a finger's height. */
@@ -17790,11 +17851,15 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @media (prefers-reduced-motion: reduce) {
   .terrain-held.is-walking .terrain-held-card__sway { animation: none; }
 }
-/* The Tri-Pack's picture in the hotbar and the bag: its dark ground dropped into the slot's (screen), its light kept. */
-.terrain-slot__charge { width: 30px; height: 30px; margin: -4px 0 -2px; mix-blend-mode: screen; pointer-events: none; }
-.terrain-kind__charge { width: 58px; height: 58px; mix-blend-mode: screen; pointer-events: none; }
+/* The Tri-Pack's picture in the hotbar and the bag: its own transparent ground, so it is drawn over the slot's fill as the
+   Compiler's head is, the chosen slot's mint included (owner, 2026-12-10: "the pic of the quarry charge is behind the
+   green bg"). It was screened into the slot, which took its dark body out and let the mint through. */
+.terrain-slot__charge { width: 30px; height: 30px; margin: -4px 0 -2px; pointer-events: none; }
+.terrain-kind__charge { width: 58px; height: 58px; pointer-events: none; }
+/* At 0, greyed and faint: lighter and fainter than before the picture had its own ground, so its dark body does not
+   weigh more than the screened one did, chosen or not. */
 .terrain-slot--quarry.is-out .terrain-slot__charge,
-.terrain-kind--quarry.is-out .terrain-kind__charge { filter: grayscale(1) brightness(0.7); opacity: 0.45; }
+.terrain-kind--quarry.is-out .terrain-kind__charge { filter: grayscale(1) brightness(1.2); opacity: 0.28; }
 /* COMPILING under the cross while the answer is late: an ember's colour, breathing. */
 .hudline__text--compiling { color: #ffc27a; letter-spacing: 0.24em; animation: bp-compiling 1.1s ease-in-out infinite alternate; }
 @keyframes bp-compiling { from { opacity: 0.55; } to { opacity: 1; } }
@@ -19510,6 +19575,13 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   --fill: var(--hudplate-fill);
   backdrop-filter: blur(6px);
 }
+/* Your work nobody else can see while LIVE (owner item 24; ChainExplorer.tsx unpublishedOf): the chip's line, its link
+   icon and, at the head, its bar go amber for as long as it lasts. Colour only: the chip keeps its size. Open, red at the
+   walk's limit, or pressed, those lines win (the rules after this one). */
+.explorer__toggle--compact.is-unpub { --border-c: rgba(255, 176, 32, 0.9); }
+.explorer__toggle--compact.is-unpub .explorer__icon { color: var(--warn); }
+.explorer__toggle--compact.is-unpub.is-ok .explorer__bar { background: rgba(255, 176, 32, 0.18); }
+.explorer__toggle--compact.is-unpub.is-ok .explorer__bar i { background: var(--warn); }
 .explorer__toggle--compact.is-open { --border-c: var(--accent, #00e5ff); }
 .explorer__toggle--compact:active { --fill: var(--hudplate-press); }
 .explorer__toggle--compact:focus-visible { --border-w: 2px; --border-c: #fff; }
@@ -19633,7 +19705,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* Its line: 7px more than the stack's gap under the arrow, so it starts 4px under the arrow's taller tap area
    (.chipfold::after reaches 11px under the plate): a press just under the arrow folds, one just over the chip opens.
    The stack's own 8px alone would put the chip's top inside that tap area. */
-.shardoffer-line {
+.shardoffer-line,
+.blockchip-line {
   display: flex;
   margin-top: 7px;
   pointer-events: none;
@@ -19662,6 +19735,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   overflow: hidden;
 }
 .presence--drop .presence__list, .nowplaying__drop .presence__list { flex: 1 1 auto; min-height: 0; max-height: none; }
+/* The sector list keeps one width whatever it lists (owner rule: no layout jumps): a name, a distance or "now" turning
+   into "1m ago" never resizes it, so the eyes and the ✕ never move. A long name or line ends in an ellipsis. */
+.presence--drop { width: min(300px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px))); }
 /* NOW PLAYING's list keeps one width whatever plays, so a title that changes never resizes it; a long one ends in an
    ellipsis (.presence__name). */
 .nowplaying__drop { width: min(260px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px))); }
@@ -19670,6 +19746,15 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    never grows or shrinks as the search ends or gives up (#1099's strings). */
 .presence--drop .presence__explain { box-sizing: border-box; min-height: calc(3 * 1.45em + 9px); }
 .presence__droptop { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 8px 2px 12px; }
+/* The title line's eye (hide everyone) beside the ✕, and each row's eye after TARGET (store/avatarHide.ts): 26px squares
+   like the ✕, the icon swapping in place, so nothing moves when one is pressed. A 44px fingertip, as the ✕ has. */
+.presence__dropacts { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.presence__dropacts > .modal-close { margin-left: 0; }
+.presence__eye { position: relative; flex: none; display: inline-grid; place-items: center; }
+.presence__eye::before { content: ''; position: absolute; inset: -9px -3px; }
+.presence__eye.is-hidden { color: var(--fg); border-color: rgba(200, 245, 255, 0.45); }
+/* A hidden avatar stays listed, dimmed: its eye stays bright enough to show it again. */
+.presence__row.is-hidden > :not(.presence__eye) { opacity: 0.45; }
 /* A notice: one line under the row, in its colour, a tap does what the words say. */
 .hudnotice {
   border: 0;
@@ -19700,6 +19785,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .hudnotice:disabled { cursor: default; }
 .hudnotice__icon { color: var(--notice-c); flex: none; }
 .hudnotice__words { overflow: hidden; text-overflow: ellipsis; }
+/* The one action a tap takes (PUBLISH), set apart after the fact by a short rule in the notice's colour. */
+.hudnotice__act { flex: none; display: inline-flex; align-items: center; gap: 7px; font-weight: 700; color: var(--notice-c); }
+.hudnotice__act::before { content: ''; width: 1px; height: 14px; background: var(--notice-c); opacity: 0.55; }
 .hudnotice--warn { --notice-c: var(--warn); }
 .hudnotice--bad { --notice-c: var(--danger); }
 .hudnotice--info { --notice-c: var(--accent, #00e5ff); }
@@ -19795,6 +19883,32 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .liveswitch__opt:focus-visible { --border-w: 2px; --border-c: #fff; }
 .liveswitch__line { font-size: 9px; letter-spacing: 0.06em; line-height: 1.45; color: #cfefff; white-space: normal; max-width: 300px; }
 .liveswitch__line--kept { color: var(--warn); }
+/* LIVE, work nobody else can see (owner item 24): amber lines, each with its lucide mark, then PUBLISH when a tap sends it. */
+.liveswitch__unpub { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-top: 2px; }
+.liveswitch__line--unpub { display: flex; align-items: flex-start; gap: 6px; color: var(--warn); }
+.liveswitch__line--unpub svg { flex: none; margin-top: 1px; }
+.liveswitch__publish {
+  border: 0;
+  height: 44px;
+  min-width: 132px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--warn);
+  cursor: pointer;
+  touch-action: manipulation;
+  --chamfer: 7px;
+  --border-c: rgba(255, 176, 32, 0.85);
+  --fill: rgba(6, 14, 22, 0.9);
+}
+.liveswitch__publish:active { --fill: rgba(255, 176, 32, 0.18); }
+.liveswitch__publish:focus-visible { --border-w: 2px; --border-c: #fff; }
 .explorer__count { font-size: 9px; letter-spacing: 0.16em; color: #9fc3d3; }
 .explorer__count b { color: #fff; font-size: 11px; letter-spacing: 0.08em; }
 /* The plane: a letter on the compass's corner in every mode (hud/PlaneChip.tsx); the view menu's first button flips it. */
@@ -20223,7 +20337,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   }
   /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) keeps the arrow's column, clear of the ring, while the arrow
      stands there; with the chips folded the arrow is back in the corner and the chip under it with it. */
-  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out)) > .shardoffer-line {
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out)) > .shardoffer-line,
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out)) > .blockchip-line {
     --offer-indent: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));
     margin-left: var(--offer-indent);
   }
@@ -20231,7 +20346,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* On its side the chip's line comes down level with the crosshair: it stops short of it, as the line scrubber's
    overlay does (#1152), from wherever the chip starts (its indent above). */
 @media (orientation: landscape) and (max-height: 520px) {
-  .app:has(.terrainview) .instruments > .shardoffer-line {
+  .app:has(.terrainview) .instruments > .shardoffer-line,
+  .app:has(.terrainview) .instruments > .blockchip-line {
     max-width: min(320px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)), calc(50vw - var(--instruments-x) - var(--hud-shift-l, 0px) - var(--offer-indent, 0px) - 24px));
   }
 }
@@ -20249,6 +20365,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   --dock-row: 44px;
   --dock-bottom: max(6px, env(safe-area-inset-bottom, 0px));
   --dock-w: calc(9 * var(--dock-slot) + 8 * var(--dock-gap));
+  /* Two columns of VIEW's top bar: NUDGE, PLACE HERE, SCAN and HOP HERE ("VIEW's top bar"). */
+  --bar-pair: calc(2 * var(--dock-slot) + var(--dock-gap));
   --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 5px);
   /* The gap the hotbar keeps over the bottom row (5px a finger, 8px a mouse). */
   --dock-rise: calc(var(--hotbar-bottom) - var(--dock-bottom) - var(--dock-row));
@@ -20287,10 +20405,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .app .touchops.touchops--viewdock > .touchops__cancel { grid-column: 6; grid-row: 1; min-width: 0; padding: 0; display: flex; align-items: center; justify-content: center; }
 /* Its word for a screen reader only: the icon and the key show (TouchControls.tsx). */
 .touchops__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.app .touchops.touchops--viewdock > .touchops__back { grid-column: 4 / span 2; grid-row: 1; --border-c: rgba(var(--onward-rgb), 0.5); }
-.app .touchops.touchops--viewdock > .touchops__hop.is-armed { --border-c: var(--accent, #00e5ff); }
-.app .touchops.touchops--viewdock > .touchops__hop.is-armed.is-offload { --border-c: #2f81f7; }
-/* Held for HOP HERE (PROPOSAL-v2.1): the slot keeps its place and draws nothing. */
 /* Hidden in its place over the placing cards: VIEW with a placement lined up, RECALL with the cursor on you
    (hud/TouchControls.tsx; owner, 2026-12-07). */
 .touchops__reserved, .touchops__away { visibility: hidden; pointer-events: none; }
@@ -20371,10 +20485,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) .chatdock__word { display: none; }
 .app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) svg { width: 18px; height: 18px; }
 .app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) :is(.chatdock__dot, .chatdock__at) { top: 5px; right: 5px; }
-/* The star and GOAL, while the cursor is off your avatar (VIEW only). CHAT keeps its plate; the star stands right of it
-   on column 3's plate, as MAIN's star does (owner: the star sits right of CHAT). GOAL has no slot left on the row: it
-   stands over it, right of NUDGE, 8px clear of NUDGE and of the row, so a thumb on it never lands on TERRAIN (BACK). The
-   group has no box of its own here, so each chip is placed on the screen by itself. */
+/* The star, while the cursor is off your avatar (VIEW only). CHAT keeps its plate; the star stands right of it on
+   column 3's plate, as MAIN's star does (owner: the star sits right of CHAT). GOAL's place over the row is ROUTE's now
+   (TouchControls.tsx routeButton; "VIEW's top bar", below). The group has no box of its own here, so each chip is
+   placed on the screen by itself. */
 .app:has(.terraindock--view) .chatdock__chip.goalgroup { display: contents; }
 .terraindock__plate--star { grid-column: 3; }
 .app:has(.terraindock--view) .goalgroup > .chip.starchip {
@@ -20394,16 +20508,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .app:has(.terraindock--view) .goalgroup > .chip.starchip::after { inset: 0; }
 .app:has(.terraindock--view) .goalgroup > .chip.starchip .starchip__glyph { width: 18px; height: 18px; }
-.app:has(.terraindock--view) .goalgroup > .chip.goalchip {
-  position: fixed;
-  left: calc(50% - var(--dock-w) / 2 + max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + 8px);
-  bottom: var(--nudge-bottom);
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  justify-content: center;
-  translate: var(--hud-skew) 0;
-}
 /* A finger held on the scene in VIEW aims (scene/ViewTapLayer.tsx): no callout, no selection to cut it short. */
 .app:has(.terraindock--view) .scene-view :is(canvas, div) {
   -webkit-touch-callout: none;
@@ -20495,11 +20599,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .hophold__axis { display: flex; gap: 6px; white-space: nowrap; overflow: hidden; }
 .hophold__axis-key { color: rgba(255, 255, 255, 0.6); min-width: 5.5em; }
 .hophold__enter { margin: 6px 0 0; font-size: 8px; letter-spacing: 0.14em; color: rgba(255, 255, 255, 0.6); }
-/* The HOP HERE button: its word and HOLD under it, in the slot MAIN's HOP stood in; dim where no hop can go. */
+/* The HOP HERE button: its word, its corner mark (↵, or a press glyph with a finger) and the hold's bar along its foot;
+   dim where no hop can go. */
 .touchops__hop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
-.touchops__hop-sub { font-size: 8px; letter-spacing: 0.18em; opacity: 0.7; }
-/* With a mouse the key rides the line (HOLD ENTER): tighter, so it fits the 62px plate inside its chamfers. */
-.touchops__hop-sub--key { letter-spacing: 0.06em; white-space: nowrap; }
 .touchops__hop.is-dim { opacity: 0.55; }
 .touchops__hop.is-holding { --border-c: var(--accent, #00e5ff); background: rgba(0, 229, 255, 0.14); }
 .touchops__hop.is-holding.is-offload { --border-c: var(--cloud, #ffd27d); background: rgba(255, 210, 125, 0.14); }
@@ -20578,6 +20680,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-slot__art .slotart__frame .bp-model { width: 100% !important; height: 100% !important; }
 .terrain-slot__art .slotart__frame .itemthumb__icon { width: 80%; height: 80%; }
 .terrain-slot__art .slotart__frame .wavethumb__bars { width: 100%; height: 70%; gap: 1px; }
+/* A sound not yet opened here shows its stand-in shape dimmer (hud/WaveBars.tsx): in a slot the dimness is the bars'
+   own colour, not see-through bars, so a chosen slot's mint stays under them (the stand-in's 55% over the slot's ground).
+   Lit in full on the chosen slot, where the dim blue would sink into the mint. */
+.terrain-slot__art .wavethumb--standin .wavethumb__bars i { opacity: 1; background: #5c7a97; }
+.terrain-slot.is-on .terrain-slot__art .wavethumb--standin .wavethumb__bars i { background: #9fd0ff; }
 .terrain-slot__icon { color: #ffd27d; filter: drop-shadow(0 0 3px rgba(255, 190, 90, 0.55)); }
 .terrain-slot--held.is-out .terrain-slot__art { opacity: 0.35; }
 /* The number and the count over the picture, white (owner: white text), never under it. */
@@ -20784,10 +20891,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* VIEW's row and hotbar on MAIN's own measures, so switching moves no slot: a desktop's 48px slots, 4px gaps and
    16px foot (MAIN's, above), and the hotbar on the row's centre, shifted with it while the menu's columns are open (it
    sat 10px off the row there, its PLACE HERE pushed toward HOP HERE). */
-/* On a phone PLACE HERE stands over the bar's right end, where SCAN stands too: left of SCAN there, 6px clear. */
-@media (max-width: 699px) {
-  .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + 6px); }
-}
 @media (hover: hover) and (pointer: fine) {
   .app:has(.terraindock--view) {
     --dock-gap: 4px;
@@ -20950,52 +21053,28 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-act.is-holding .terrain-act__bar { opacity: 1; }
 
 /* ---- hud-style-3, review of #1109: VIEW's frame for every pointer and every width ----
-   The fly buttons (a mouse's; a finger flies by dragging) stand on NUDGE's row in columns 4 and 5, between GOAL and
-   SCAN, the row's own slots; on a phone-wide screen there is no room beside NUDGE, GOAL and SCAN, and on a touch screen
-   a finger flies by dragging, so they are not shown there at all, whatever pressed last (a key on a phone moves
-   nothing). Space and Shift fly as well. */
+   The fly buttons (a mouse's; a finger flies by dragging) stand in the bottom row's columns 4 and 5, the two HOP HERE
+   left for the top bar (owner, 2026-12-07, item 19), as NUDGE's row is full now; on a phone-wide screen, and on a
+   touch screen, where a finger flies by dragging, they are not shown at all, whatever pressed last (a key on a phone
+   moves nothing). W and S fly as well. */
 .app:has(.terraindock--view) .flyorbs {
   position: fixed;
   top: auto;
   right: auto;
   left: calc(50% - var(--dock-w) / 2 + 3 * (var(--dock-slot) + var(--dock-gap)));
-  bottom: var(--nudge-bottom);
+  bottom: var(--dock-bottom);
   translate: var(--hud-skew) 0;
   flex-direction: row;
   gap: var(--dock-gap);
 }
 .app:has(.terraindock--view) .flyorb__row { gap: 0; }
-.app:has(.terraindock--view) .flyorb.chamfered { width: var(--dock-slot); min-width: 44px; height: 44px; }
+.app:has(.terraindock--view) .flyorb.chamfered { width: var(--dock-slot); min-width: 44px; height: var(--dock-row); }
 .app:has(.terraindock--view) .flyorb.chamfered svg { width: 20px; height: 20px; }
 .app:has(.terraindock--view) .flyorb.chamfered .flyorb__key { bottom: 2px; font-size: 6.5px; }
 @media (max-width: 699px), (hover: none), (pointer: coarse) {
   .app:has(.terraindock--view) .flyorbs { display: none; }
 }
 
-/* PLACE HERE where there is no room right of the hotbar (a phone; a window under 780px; a desktop under 1440px wide
-   with the menu's columns open, where it ran under the right column): over the bar's right end, two columns wide, left of SCAN, its words on
-   two lines. */
-@media (max-width: 699px) {
-  .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { width: calc(2 * var(--dock-slot) + var(--dock-gap)); min-width: 76px; padding: 0 4px; justify-content: center; white-space: normal; text-align: center; line-height: 1.15; }
-}
-@media (min-width: 700px) and (max-width: 779px) {
-  .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { left: auto; right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + var(--dock-gap)); top: auto; bottom: calc(100% + var(--dock-rise, 26px)); translate: none; width: calc(2 * var(--dock-slot) + var(--dock-gap)); padding: 0 4px; justify-content: center; white-space: normal; text-align: center; line-height: 1.15; }
-}
-@media (min-width: 1101px) and (max-width: 1439px) {
-  .app:has(.hud__col) .terrain-viewbar .terrain-placehere {
-    left: auto;
-    right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + var(--dock-gap));
-    top: auto;
-    bottom: calc(100% + var(--dock-rise, 26px));
-    translate: none;
-    width: calc(2 * var(--dock-slot) + var(--dock-gap));
-    padding: 0 4px;
-    justify-content: center;
-    white-space: normal;
-    text-align: center;
-    line-height: 1.15;
-  }
-}
 
 /* The star in column 3 at all times (TouchControls.tsx viewstar), MAIN's star: off your avatar the bottom star stands in
    its place (the same slot, the same look), so nothing comes or goes. */
@@ -21023,8 +21102,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .app:has(.goalgroup > .starchip) .viewstar { visibility: hidden; pointer-events: none; }
 
 /* Keys printed as MAIN prints them (terrain/TerrainKey.tsx: a small box): VIEW's lit button the eye, the word and V as
-   MAIN's VIEW; RECALL's X, NUDGE's WASD and SCAN's N in the corner, as MAIN's row does. A touch screen shows none. */
-:is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewstar, .scanorbs) .terrain-key {
+   MAIN's VIEW; RECALL's X, NUDGE's Z, SCAN's N and ROUTE's G in the corner, as MAIN's row does. A touch screen shows none. */
+:is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewhop, .routebtn, .viewstar, .scanorbs) .terrain-key {
   display: inline-block;
   padding: 0 3px;
   border: 1px solid rgba(255, 255, 255, 0.45);
@@ -21036,15 +21115,205 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   color: #fff;
   opacity: 0.85;
 }
-:is(.touchops--viewdock > .touchops__cancel, .nudgebtn, .scanvisor, .viewstar, .scanorbs) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
+:is(.touchops--viewdock > .touchops__cancel, .viewhop, .routebtn, .nudgebtn, .scanvisor, .viewstar, .scanorbs) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
+/* HOP HERE's ↵ takes the button's own colour, so it reads on the lit fill as on the dark one. */
+.viewhop .terrain-key { color: currentColor; border-color: currentColor; opacity: 0.7; }
 .app .touchops.touchops--viewdock > .touchops__commit.is-view { display: flex; align-items: center; justify-content: center; gap: 7px; }
 @media (hover: none), (pointer: coarse) {
-  :is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewstar, .terraindock--view, .scanorbs) .terrain-key--desktop { display: none; }
+  :is(.touchops--viewdock, .nudgebtn, .scanvisor, .routebtn, .viewstar, .terraindock--view, .scanorbs) .terrain-key--desktop { display: none; }
 }
 /* On the row the star and CHAT are their columns' width, as every slot there is (at 360 wide a 44px least width ran
    the star onto CHAT and HOP HERE). MAIN's row too: CHAT kept the chip's 44px there, 2px over its 42px column on a
    phone, its icon a little right of VIEW's (owner, 2026-12-05: "chat button inconsistency, slight shift needs fixing"). */
 .app:has(.terrainview, .terraindock--view) :is(.goalgroup > .chip.starchip, .chip.chatdock__chip:not(.goalgroup, .starchip, .goalchip)) { min-width: 0; }
+
+
+/* ---- VIEW's top bar (owner, 2026-12-07, items 18 to 20; shot screenshots-wednesday-2026-12-09/view-bar-route-button) ----
+   Over the hotbar, on its nine columns, left to right: NUDGE (1 and 2), PLACE HERE (3 and 4), SCAN (5 and 6), ROUTE (7)
+   and HOP HERE (8 and 9). Each keeps its place in every state and is hidden in it while it has nothing to do (PLACE HERE
+   with nothing placeable in hand, ROUTE and HOP HERE with the cursor on your avatar), so nothing on the bar ever moves.
+   Two columns are two columns, no wider (NUDGE and SCAN were 84px at the least, which ran five buttons past the bar on
+   a phone); the gaps are the hotbar's own. In the bottom row RECALL stands in VIEW's slot while the cursor is off your
+   avatar (TouchControls.tsx recallInViewSlot), and columns 4 to 6 hold STOP or RESET when there is one, and a mouse's
+   fly buttons. */
+.app:has(.terraindock--view) .nudgebtn { width: var(--bar-pair); min-width: 0; }
+.app:has(.terraindock--view) .scanvisor {
+  right: auto;
+  left: calc(50% - var(--dock-w) / 2 + 4 * (var(--dock-slot) + var(--dock-gap)));
+  width: var(--bar-pair);
+  min-width: 0;
+}
+/* PLACE HERE inside the hotbar's box (terrain/Hotbar.tsx), so placed from the bar's own left edge, one gap over it. */
+.app:has(.terraindock--view) .terrain-viewbar .terrain-placehere {
+  left: calc(2 * (var(--dock-slot) + var(--dock-gap)));
+  right: auto;
+  top: auto;
+  bottom: calc(100% + var(--dock-rise, 26px));
+  translate: none;
+  width: var(--bar-pair);
+  min-width: 0;
+  padding: 0 4px;
+  justify-content: center;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.15;
+}
+/* ROUTE (store/routePlan.ts): the plate and NUDGE's 16px icon, cyan; lit while the route plan is up. */
+.routebtn {
+  --chamfer: 6px;
+  --border-c: rgba(0, 229, 255, 0.45);
+  --fill: var(--hudplate-fill, rgba(4, 10, 16, 0.82));
+  position: fixed;
+  z-index: 103;
+  left: calc(50% - var(--dock-w, 386px) / 2 + 6 * (var(--dock-slot, 42px) + var(--dock-gap, 2px)));
+  bottom: var(--nudge-bottom, 60px);
+  translate: var(--hud-skew, 0) 0;
+  width: var(--dock-slot, 42px);
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  color: var(--accent, #00e5ff);
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.routebtn.is-on { --border-c: var(--accent, #00e5ff); --border-w: 2px; --fill: rgba(0, 229, 255, 0.2); color: #fff; }
+.routebtn:focus-visible { --border-w: 2px; --border-c: #fff; }
+/* HOP HERE at the bar's right end: the row's plate and HOP's blue, lit while a hop is lined up (.touchops__hop states). */
+.viewhop {
+  --onward-rgb: 0, 229, 255;
+  --chamfer: 6px;
+  --border-c: rgba(var(--onward-rgb), 0.5);
+  --fill: rgba(6, 14, 22, 0.72);
+  position: fixed;
+  z-index: 103;
+  right: calc(50% - var(--dock-w, 386px) / 2);
+  bottom: var(--nudge-bottom, 60px);
+  translate: var(--hud-skew, 0) 0;
+  width: var(--bar-pair, 86px);
+  height: 44px;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: rgb(var(--onward-rgb));
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.viewhop:active { --fill: rgba(var(--onward-rgb), 0.3); }
+.viewhop.is-armed { --border-c: var(--accent, #00e5ff); }
+.viewhop.is-armed.is-offload { --border-c: #2f81f7; }
+/* HOP HERE with a finger: a press glyph in the corner, where a mouse sees ↵, in the same box (no word: owner,
+   2026-12-10). */
+.viewhop__mark {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  display: inline-flex;
+  padding: 1px 2px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  line-height: 0;
+  opacity: 0.7;
+}
+/* The hold, on the button: a bar along its foot fills over HOP_HOLD_MS in the panel's ease, as MAIN's SURVEY and SMASH
+   fill theirs (.terrain-act__bar); unseen until held, so nothing moves. */
+.viewhop__bar {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 5px;
+  height: 3px;
+  background: rgba(var(--onward-rgb), 0.18);
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.viewhop__bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: currentColor;
+}
+.viewhop.is-holding .viewhop__bar { opacity: 1; }
+.viewhop.is-holding .viewhop__bar::after { animation: terrain-hold var(--hold-ms, 2000ms) var(--hold-ease, linear) forwards; }
+@media (prefers-reduced-motion: reduce) { .viewhop.is-holding .viewhop__bar::after { animation-timing-function: steps(4, end); } }
+/* HOP HERE's hold panel a gap over the bar, wherever the bar stands (it sat on a desktop's bar's top edge). */
+.app:has(.terraindock--view) .hophold { bottom: calc(var(--nudge-bottom) + 44px + 8px); }
+/* RECALL in VIEW's slot: VIEW's size and face (the icon, the word, the key beside it), VIEW's amber, unlit. */
+.app .touchops.touchops--viewdock > .touchops__cancel.touchops__recall {
+  grid-column: 8 / span 2;
+  gap: 7px;
+  --border-c: rgba(255, 176, 32, 0.55);
+  color: var(--warn, #ffb020);
+}
+.touchops--viewdock > .touchops__cancel.touchops__recall .terrain-key { position: static; }
+/* With SCAN on, ROUTE and HOP HERE stand down: SCAN's status line takes their three columns. */
+.app:has(.terraindock--view) .scanorbs__line { left: calc(6 * (var(--dock-slot) + var(--dock-gap))); right: 0; }
+
+/* ---- Route overlay in VIEW (hud/RouteOverlay.tsx routeov--view; ROUTE on) ----
+   Over the top bar, a gap up, from just right of where NUDGE's arrows open (three 44px keys and their gaps) to the bar's
+   right end: the arrows and the plan never cover each other, and neither moves when the other comes or goes. The old
+   overlay's list and type, on the house chamfer. */
+.app .routeov.routeov--view {
+  left: calc(50% - var(--dock-w) / 2 + 3 * 44px + 2 * 4px + 8px);
+  right: auto;
+  width: calc(var(--dock-w) - 3 * 44px - 2 * 4px - 8px);
+  max-width: none;
+  bottom: calc(var(--nudge-bottom) + 44px + 8px);
+  translate: var(--hud-skew) 0;
+  border: 0;
+  border-radius: 0;
+  --chamfer: 10px;
+  --border-c: rgba(0, 229, 255, 0.38);
+  --fill: rgba(6, 14, 22, 0.82);
+}
+/* GOAL's ride, ROUTE's now: one line, the stop nearest the cursor; a press makes it the HYPERSPACE destination. The only
+   part of the plan that takes a press, so the only part that takes the pointer. */
+.routeov__ride {
+  --chamfer: 6px;
+  --border-c: rgba(47, 129, 247, 0.65);
+  --fill: rgba(47, 129, 247, 0.12);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  font: inherit;
+  font-size: 0.62rem;
+  letter-spacing: 0.06em;
+  color: #fff;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+  white-space: nowrap;
+}
+.routeov__ride-kind { color: #6fa8ff; font-weight: 700; }
+.routeov__ride-state { margin-left: auto; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, 0.75); }
+.routeov__ride.is-set { --border-c: #6fa8ff; --fill: rgba(47, 129, 247, 0.24); }
+.routeov__ride.is-set .routeov__ride-state { color: #6fa8ff; }
+.routeov__ride:focus-visible { --border-c: #fff; }
+/* VIEW's cursor still moving: the plan is the last still spot's, dim, its RIDE not pressable, until the cursor stops. */
+.routeov--moving { opacity: 0.5; }
+.routeov__ride:disabled { cursor: default; pointer-events: none; }
+/* Nothing to list: why, one plain line. */
+.routeov__why { margin: 4px 0 0; font-size: 0.62rem; letter-spacing: 0.04em; color: rgba(255, 255, 255, 0.75); white-space: normal; }
+.app .routeov.routeov--view.routeov--cloud { --border-c: rgba(47, 129, 247, 0.6); }
+.app .routeov.routeov--view.routeov--blocked { --border-c: rgba(255, 59, 107, 0.6); }
 
 /* WHAT CHANGED, once per returning identity (hud/WhatChangedCard.tsx; PROPOSAL-v2.md section 6): violet like the hints. */
 .modal__card.changed {
@@ -21563,3 +21832,27 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @media (max-width: 380px) {
   .app .deploybar.deploybar--placing { grid-template-columns: minmax(0, 1fr) 74px; }
 }
+
+/* Settings > Interface: Open cyberspace links here, the words and ALLOW on the right (hud/CyberspaceLinksSetting.tsx).
+   The button keeps its width whether it says ALLOW or ASKED, so nothing moves after the tap. */
+.cslinks { align-items: center; gap: 12px; }
+.cslinks__text { flex: 1 1 auto; min-width: 0; cursor: default; }
+.cslinks__btn {
+  --cham-cut: 6px;
+  --cham-line: rgba(0, 229, 255, 0.4);
+  --cham-fill: rgba(6, 14, 22, 0.92);
+  flex: none;
+  width: 76px;
+  min-height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #fff;
+  cursor: pointer;
+}
+.cslinks__btn.is-on { --cham-line: rgba(0, 229, 255, 0.75); }
+.cslinks__btn.is-on svg { color: var(--accent); }

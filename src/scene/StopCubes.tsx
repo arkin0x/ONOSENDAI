@@ -7,10 +7,15 @@
  * honestly visible near gibson scale; smaller than that it is held at a fixed
  * size ON SCREEN (lib/markerSize.ts), so a stop you have flown to never
  * vanishes into a subpixel and never swells into a billboard at 2^84, where a
- * floor in cells used to fill the view (arkinox, 2026-10-15).
+ * floor in cells used to fill the view (arkinox, 2026-10-15). With Earth
+ * framed whole (coarser than 2^49) the destination's size is twice the
+ * hyperjump dot it marks, never wider than the planet's radius on screen
+ * (lib/hyperspace/earthDots.ts destCubePx; owner, 2026-12-10).
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
+// TAP_SLOP_PX: a block keeps the tap a shard round it leaves it (TapTarget stopTakesTap), and the canvas's own.
+import { STOP_TAP, TAP_SLOP_PX } from './TapTarget'
 import { useFrame } from '@react-three/fiber'
 import { Group, Mesh, Vector3, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
 import { xyzToCoord } from 'cyberspace-core'
@@ -22,6 +27,8 @@ import { LANDFALL_DETAIL_SCALE_MAX, stopsDrawn, type Stop } from '../lib/hypersp
 import { selectStopInScene, stopPlane, stopPosition } from '../hud/HyperspacePanel'
 import { WorldLabel } from './WorldLabel'
 import { DEST_CUBE_PX, FLEET_CUBE_PX, markerSide, projScaleOf } from '../lib/markerSize'
+import { destCubePx, planetRadiusPx } from '../lib/hyperspace/earthDots'
+import { earthInRender } from './Earth'
 import { useStopMarks } from '../store/useStopMarks'
 import { useDrawReach } from './buildZoom'
 
@@ -60,6 +67,9 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const destination = useHyperspace((s) => s.destination)
   // StopField's NEAREST cube stands where that stop is; the fleet leaves it be.
   const nearestMarked = useStopMarks((s) => s.nearest)
+  // With Earth framed whole the selected cube is twice the hyperjump dot it marks (1/60 of the planet's radius on
+  // screen), never wider than that radius (owner, 2026-12-10); at 2^49 and finer, DEST_CUBE_PX as everywhere else.
+  const globe = useMemo(() => earthInRender(anchor, scaleExp, anchorPlane, axes), [anchor, scaleExp, anchorPlane, axes])
 
   // As far as the fog's end needs (buildZoom.ts).
   const reach = useDrawReach((s) => Math.max(REACH, s.reach))
@@ -140,10 +150,16 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
     const projScale = projScaleOf(size.height, (camera as PerspectiveCamera).fov ?? 55)
     const g = spin.current
     if (g) {
+      let destPx = DEST_CUBE_PX
+      if (globe) {
+        const [cx, cy, cz] = globe.centre
+        const radiusPx = planetRadiusPx(globe.radius, Math.hypot(camera.position.x - cx, camera.position.y - cy, camera.position.z - cz), projScale)
+        destPx = destCubePx(scaleExp, radiusPx)
+      }
       for (const child of g.children) {
         child.rotation.y += dt * 0.9
         child.rotation.x += dt * 0.45
-        fitCube(child, camera.position, scratch, gibson, DEST_CUBE_PX, projScale)
+        fitCube(child, camera.position, scratch, gibson, destPx, projScale)
       }
     }
     const f = fleet.current
@@ -188,12 +204,13 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
             <mesh
               key={stop.height}
               position={centre}
-              userData={{ height: stop.height }}
+              // STOP_TAP: a shard the block stands in leaves it the tap (TapTarget stopTakesTap).
+              userData={{ height: stop.height, tapPriority: STOP_TAP }}
               // A cube is an exact target in a way the point cloud is not:
               // the raycast hits its faces, so a click selects THIS stop and
               // never a neighbour within some threshold of the ray.
               onClick={(e) => {
-                if (e.delta > 8) return
+                if (e.delta > TAP_SLOP_PX) return
                 e.stopPropagation()
                 markSceneTapHandled()
                 selectStopInScene(stop.height)
@@ -233,8 +250,9 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
             <mesh
               key={stop.height}
               position={centre}
+              userData={{ height: stop.height, tapPriority: STOP_TAP }}
               onClick={(e) => {
-                if (e.delta > 8) return
+                if (e.delta > TAP_SLOP_PX) return
                 e.stopPropagation()
                 markSceneTapHandled()
                 selectStopInScene(stop.height)
@@ -254,7 +272,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
             text={`BLOCK ${stop.height}`}
             color={DEST_COLOR}
             at={centre}
-            clear={{ trueSide: gibson, minPx: DEST_CUBE_PX }}
+            clear={{ trueSide: gibson, minPx: globe ? destCubePx(scaleExp, Infinity) : DEST_CUBE_PX }}
             align="center"
             px={11}
             opacity={0.95}

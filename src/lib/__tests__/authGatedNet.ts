@@ -107,6 +107,20 @@ export interface AuthGatedNet {
   gatedBackup: boolean
   /** How long the canonical relay takes between one event of an answer and the next (a busy socket). */
   streamMs: number
+  /**
+   * The canonical relay answers one socket's REQs one after another, each
+   * after the last one's EOSE, as grain does: a REQ sent behind a long answer
+   * waits for all of it.
+   */
+  inOrder: boolean
+  /** Sockets have addEventListener and removeEventListener for 'message' and 'close', as a browser's do. */
+  listeners: boolean
+  /** Every socket open to the canonical relay goes half-open: it looks open, and nothing sent or due on it arrives. */
+  halfOpenCanon(): void
+  /** The canonical relay takes REQs and never answers them (its reads are stuck); live events still arrive (pushLive). */
+  stuckReqs: boolean
+  /** A live event on every finished read (its EOSE sent) of every open canonical socket. */
+  pushLive(e: Ev): void
   /** The canonical relay drops every open socket, as a phone does to a tab put away. */
   dropCanon(): void
   /**
@@ -150,6 +164,11 @@ export function authGatedNet(): AuthGatedNet {
     protectedNeedsAuth: false,
     gatedBackup: false,
     streamMs: 0,
+    inOrder: false,
+    listeners: false,
+    halfOpenCanon() { for (const s of [...canonSockets]) s.halfOpen = true },
+    stuckReqs: false,
+    pushLive(e) { for (const s of [...canonSockets]) for (const id of s.finished) s.deliver(['EVENT', id, e]) },
     dropCanon() { for (const s of [...canonSockets]) s.drop() },
     halfOpenBunker() { for (const s of [...bunkerSockets]) s.halfOpen = true },
     bunkerSockets: 0,
@@ -258,8 +277,21 @@ export function authGatedNet(): AuthGatedNet {
         }
       }, 5)
     }
+    /** Listeners added with addEventListener (net.listeners). */
+    private heard = { message: new Set<(e: { data: string }) => void>(), close: new Set<(e: { code: number; reason: string }) => void>() }
+    /** Reads this socket has sent the EOSE of: where a live event lands (pushLive). */
+    finished = new Set<string>()
+    /** When this socket's REQs in hand are all answered (net.inOrder). */
+    private answered: Promise<void> = Promise.resolve()
     deliver(msg: unknown[]): void {
-      if (this.readyState === 1 && !this.halfOpen) this.onmessage?.({ data: JSON.stringify(msg) })
+      if (this.readyState !== 1 || this.halfOpen) return
+      const e = { data: JSON.stringify(msg) }
+      this.onmessage?.(e)
+      for (const fn of [...this.heard.message]) fn(e)
+    }
+    /** Tell the close listeners (net.listeners), after onclose. */
+    closed(e: { code: number; reason: string }): void {
+      for (const fn of [...this.heard.close]) fn(e)
     }
     send(raw: string): void {
       const msg = JSON.parse(raw) as unknown[]
@@ -292,22 +324,39 @@ export function authGatedNet(): AuthGatedNet {
           this.deliver(['CLOSED', id, 'auth-required: you must auth'])
           return
         }
+        if (net.stuckReqs) return
         const out = (msg.slice(2) as F[]).flatMap((f) => net.hold.filter((e) => matches(f, e)))
-        if (net.streamMs <= 0) {
-          for (const e of out) this.deliver(['EVENT', id, e])
-          this.deliver(['EOSE', id])
-          return
+        const answer = (done: () => void): void => {
+          if (net.streamMs <= 0) {
+            for (const e of out) this.deliver(['EVENT', id, e])
+            this.deliver(['EOSE', id])
+            this.finished.add(id)
+            done()
+            return
+          }
+          let i = 0
+          const next = (): void => {
+            if (this.readyState !== 1) { done(); return }
+            if (i < out.length) { this.deliver(['EVENT', id, out[i++]]); setTimeout(next, net.streamMs); return }
+            this.deliver(['EOSE', id])
+            this.finished.add(id)
+            done()
+          }
+          next()
         }
-        let i = 0
-        const next = (): void => {
-          if (this.readyState !== 1) return
-          if (i < out.length) { this.deliver(['EVENT', id, out[i++]]); setTimeout(next, net.streamMs); return }
-          this.deliver(['EOSE', id])
-        }
-        next()
+        if (!net.inOrder) { answer(() => {}); return }
+        this.answered = this.answered.then(() => new Promise<void>((done) => answer(done)))
         return
       }
-      if (msg[0] === 'EVENT') {
+      if (msg[0] === 'EVENT' && net.inOrder) {
+        // In line behind the REQs before it, as grain handles both in the socket's read loop.
+        this.answered = this.answered.then(() => { if (this.readyState === 1) this.canonicalEvent(msg) })
+        return
+      }
+      if (msg[0] === 'EVENT') this.canonicalEvent(msg)
+    }
+    private canonicalEvent(msg: unknown[]): void {
+      {
         const e = msg[1] as Ev
         if (net.protectedNeedsAuth && !this.authed && e.tags.some((t) => t[0] === '-')) {
           this.deliver(['OK', e.id, false, 'auth-required: this event is protected and requires authentication'])
@@ -341,6 +390,7 @@ export function authGatedNet(): AuthGatedNet {
       canonSockets.delete(this)
       bunkerSockets.delete(this)
       this.onclose?.({ code: 1006, reason: '' })
+      this.closed({ code: 1006, reason: '' })
     }
     close(): void {
       if (this.readyState === 3) return
@@ -348,8 +398,13 @@ export function authGatedNet(): AuthGatedNet {
       canonSockets.delete(this)
       bunkerSockets.delete(this)
       for (const s of bunkerSubs) if (s.socket === this) bunkerSubs.delete(s)
-      setTimeout(() => this.onclose?.({ code: 1000, reason: '' }), 0)
+      setTimeout(() => { this.onclose?.({ code: 1000, reason: '' }); this.closed({ code: 1000, reason: '' }) }, 0)
     }
   }
+  // As a browser's socket: listeners beside the on* handlers (net.listeners). Off, the socket has none, as before.
+  const proto = FakeSocket.prototype as unknown as Record<string, unknown>
+  const heardOf = (sock: unknown) => (sock as { heard: Record<string, Set<(e: never) => void>> }).heard
+  Object.defineProperty(proto, 'addEventListener', { get() { return net.listeners ? (type: string, fn: (e: never) => void) => { heardOf(this)[type]?.add(fn) } : undefined } })
+  Object.defineProperty(proto, 'removeEventListener', { get() { return net.listeners ? (type: string, fn: (e: never) => void) => { heardOf(this)[type]?.delete(fn) } : undefined } })
   return net
 }

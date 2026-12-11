@@ -58,6 +58,7 @@ import { resetModes, setModeOn, updateModes } from '../modeOrder'
 import { escapeTop } from '../../hooks/useEscape'
 import { stopSpectating } from '../../lib/spectator'
 import { placeSpawn } from '../fixtures/placeSpawn'
+import { takeCameraSnap } from '../../lib/cameraSnap'
 
 const S = () => useCyberspace.getState()
 const B = () => useBuilder.getState()
@@ -148,6 +149,21 @@ describe('RECALL stays in the mode (arkinox, 2026-11-12)', () => {
     expect(S().focus?.position).toEqual(home)
     expect(S().anchor).toEqual(home)
     expect(S().scaleExp).toBe(3)
+  })
+
+  // Owner, 2026-12-07 (item 20): "Recall is instant, with no lerp". RECALL asks the scene for one cut home
+  // (lib/cameraSnap.ts); moving the cursor, and leaving VIEW, ask for none, so their eases stay.
+  it('in VIEW asks the camera to cut home at once; a cursor step and a mode change do not', () => {
+    takeCameraSnap()
+    S().viewHere()
+    S().moveCursor({ axis: 'x', dir: 1 })
+    expect(takeCameraSnap()).toBe(false)
+    recall()
+    expect(takeCameraSnap()).toBe(true)
+    expect(takeCameraSnap()).toBe(false)
+    S().moveCursor({ axis: 'x', dir: 1 })
+    S().clearFocus()
+    expect(takeCameraSnap()).toBe(false)
   })
 
   it('in VIEW lets go of what the view was a look at: the pin and a Nearby list a later RETURN would reopen', () => {

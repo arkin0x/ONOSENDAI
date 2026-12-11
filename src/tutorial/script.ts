@@ -52,10 +52,12 @@ export const OPEN: TutorialStep = {
   id: 'open',
   title: 'Open it',
   caption: 'Tap the chest, then OPEN.',
-  hint: 'Tap the chest (or NEARBY), then OPEN.',
   explain: "Nothing opens by itself. This chest is locked to the box's region, and standing in the box gave you its key.",
-  keepChips: ['nearby'],
-  scene: { target: 'keep', highlight: '.nearby__chip' },
+  // No NEARBY chip on the chest cards (owner item #53, 2026-12-10: "in tutorial, the found nearby chip looks out of
+  // place. should be hidden"): the chest itself is the thing to tap. It comes back as the tutorial ends. With NEARBY
+  // gone the hint ("Tap the chest (or NEARBY), then OPEN.") would only say the caption again, so the line is the
+  // coach's own "Your turn.".
+  scene: { target: 'keep' },
   // The chest, its loot and the avatar framed clear of this card (owner, 2026-11-23).
   effect: 'chest-shot',
   wait: 'open-chest',
@@ -67,8 +69,7 @@ export const TAKE: TutorialStep = {
   title: 'Take it',
   caption: "What's in the chest is yours, but you must claim each item.",
   hint: 'Tap the chest again, then TAKE ALL.',
-  keepChips: ['nearby'],
-  scene: { target: 'keep', highlight: '.nearby__chip' },
+  scene: { target: 'keep' },
   explain: 'What you take goes in your ITEMS, in the menu. A shard you take can be placed in the world, built with, or changed in the workshop.',
   effect: 'chest-shot',
   wait: 'take',
@@ -185,7 +186,9 @@ export const BACK_TO_COURSE: TutorialStep = {
  * Steps a saved run may name that are gone, and where such a run picks up
  * (store/useTutorial.ts start): the moon blossom's (planted or not, the next
  * thing was ITEMS), and the old SURVEY AND BUILD route's, whose players had
- * done the basics (the choices card).
+ * done the basics (the choices card). A card taken out later goes here too,
+ * mapped to where its run should pick up (the Cyber City's would be
+ * `city: 'choice'`).
  */
 export const RETIRED_STEPS: Readonly<Record<string, string>> = {
   'to-plot': 'inventory',
@@ -281,8 +284,7 @@ export const FINISH: TutorialStep = {
   title: 'You made it!',
   caption: 'Another chest, with pieces to build a course of your own. OPEN it and TAKE them.',
   hint: 'Tap the chest to OPEN it, then again to TAKE ALL.',
-  keepChips: ['nearby'],
-  scene: { target: 'keep', highlight: '.nearby__chip' },
+  scene: { target: 'keep' },
   // Framed as the welcome chest is, once the player is out of WALK (in WALK the eye is theirs).
   effect: 'finish-shot',
   wait: 'take-finish',
@@ -299,6 +301,22 @@ export const WORKSHOP: TutorialStep = {
   // The shards found copied in, and the workshop opened on one with its MENU up (feedback 2026-11-12, item 10).
   effect: 'workshop-step',
   wait: 'workshop',
+}
+
+/**
+ * The Cyber City (owner, 2026-12-10: "the cyber city is an incredible sight
+ * to behold. make sure its in the tutorial"): the last card of the basics,
+ * so everyone who gets through the workshop sees it before the choices. A
+ * free look through the view (tutorial/director.ts 'view-city'); the choices
+ * card after it brings the player home. If this card is ever taken out, add
+ * `city: 'choice'` to RETIRED_STEPS, so a run saved on it picks up there.
+ */
+export const CITY: TutorialStep = {
+  id: 'city',
+  title: 'The Cyber City',
+  caption: 'This is the Cyber City, at block 500,000 in the middle of hyperspace. Every piece of it is a shard like the ones you just found. You can travel here through hyperspace someday.',
+  explain: 'Hyperspace is a train line with a stop for every bitcoin block, and block 500,000 is near its middle. Looking is free. Riding here takes work, or sats if HOSAKA does it for you.',
+  effect: 'view-city',
 }
 
 /**
@@ -544,5 +562,5 @@ export const FAREWELL: TutorialStep = {
 }
 
 export const TUTORIAL_SCRIPT: TutorialScript = {
-  steps: [WELCOME, BOX, OPEN, TAKE, INVENTORY, TO_CHUNK, OPEN_TERRAIN, SURVEY, MINE, PLACE_BLOCKS, BACK_TO_COURSE, TO_COURSE, WALK, GRAVITY, RUN, FINISH, WORKSHOP, CHOICE, STRAYLIGHT, STRAYLIGHT_IDENTITY, STRAYLIGHT_OPEN, EARTH, EARTH_PICK, EARTH_BOARD, EARTH_RIDE, EARTH_LOOK, AGENTS, FRIEND, BUILD_PLACE, FAREWELL],
+  steps: [WELCOME, BOX, OPEN, TAKE, INVENTORY, TO_CHUNK, OPEN_TERRAIN, SURVEY, MINE, PLACE_BLOCKS, BACK_TO_COURSE, TO_COURSE, WALK, GRAVITY, RUN, FINISH, WORKSHOP, CITY, CHOICE, STRAYLIGHT, STRAYLIGHT_IDENTITY, STRAYLIGHT_OPEN, EARTH, EARTH_PICK, EARTH_BOARD, EARTH_RIDE, EARTH_LOOK, AGENTS, FRIEND, BUILD_PLACE, FAREWELL],
 }

@@ -7,7 +7,8 @@
  * The tutorial's workshop step, walked: OPEN WORKSHOP opens it on the pieces
  * found with MENU up, and the workshop now says what to do first (tap a
  * piece), then, with a piece on the bench, what to try next; BACK TO THE TOUR
- * closes the workshop and the tour goes on to "Where next?". Outside the
+ * closes the workshop and the tour goes on to the Cyber City card, then
+ * "Where next?" (owner item #51, 2026-12-10). Outside the
  * tutorial the card is never drawn. The copy is plain: no em dash.
  *
  * The relay module is replaced: nothing here reaches a relay.
@@ -106,7 +107,7 @@ afterEach(() => {
 })
 
 describe('the workshop step, walked', () => {
-  it('opens the workshop with a tip for what to do first, then what next, and BACK TO THE TOUR goes on to "Where next?"', async () => {
+  it('opens the workshop with a tip for what to do first, then what next, and BACK TO THE TOUR goes on to the Cyber City card', async () => {
     useTutorial.getState().start({ at: WORKSHOP_STEP_ID })
     expect(id()).toBe('workshop')
     // OPEN WORKSHOP in the coach, as the player taps it; the coach steps aside while the workshop is open.
@@ -140,6 +141,9 @@ describe('the workshop step, walked', () => {
     expect(useWorkshop.getState().open).toBe(false)
     expect(useTutorial.getState().done).toBe(true)
     await new Promise((r) => setTimeout(r, ADVANCE_MS + 50))
+    // The Cyber City card comes between the workshop and "Where next?" (owner item #51, 2026-12-10).
+    expect(id()).toBe('city')
+    useTutorial.getState().next()
     expect(id()).toBe('choice')
     await m.unmount()
   })

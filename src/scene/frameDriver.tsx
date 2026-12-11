@@ -36,7 +36,7 @@ import { useWalk } from '../store/useWalk'
 import { useWorkshop } from '../store/useWorkshop'
 import { flyAsked, useViewFly } from '../lib/viewFly'
 import { viewTapShowing } from '../lib/viewTap'
-import { DprGovernor, TOUCH_MIN_DPR, setGovernedDpr, touchScreen, touchStartDpr, watchLongTasks } from './renderBudget'
+import { ChunkSoftener, DprGovernor, SOFT_DPR, TOUCH_MIN_DPR, countDrawnChunks, rememberGovernorDpr, rememberedGovernorDpr, setGovernedDpr, softDpr, touchScreen, touchStartDpr, watchLongTasks, type ChunkGroup } from './renderBudget'
 
 /**
  * Whether something is going on that should have every frame, whatever the scene's
@@ -78,6 +78,9 @@ export function viewBusy(): boolean {
 // WALK's queue and TERRAIN's field among them: a step queued or a block mined wakes the view on its own frame.
 const STORES = [useCyberspace, useHyperspace, useShards, useTv, useDemo, useBuilder, useCeremony, useOpenCeremony, useViewFly, useSmashFx, useBlueprints, useQuarry, useWalk, useTerrain] as const
 
+/** How often the terrain's group is looked for in the scene while it is not there (a walk of the whole scene). */
+const TERRAIN_LOOK_MS = 1000
+
 export function FrameDriver(): null {
   const get = useThree((s) => s.get)
   // The workshop is an opaque, full-screen bench with its own canvas. Drawing
@@ -89,6 +92,9 @@ export function FrameDriver(): null {
   const covered = benchOpen || playing
   // Across a pause: the time the scene has seen.
   const elapsed = useRef(0)
+  // Whether a touch screen's view is softened for the chunks drawn (renderBudget.ts): kept across the bench, so closing
+  // it does not sharpen the view for a moment and soften it again.
+  const softener = useRef<ChunkSoftener | null>(null)
   useEffect(() => {
     if (covered) return
     const clock = get().clock
@@ -106,9 +112,17 @@ export function FrameDriver(): null {
     // A touch screen's ratio follows its frames (renderBudget.ts): slow frames step it down, fast ones back up.
     // Not on the stream, which draws at its own fixed ratio (lib/tv/broadcast).
     // Its most is the screen's own ratio up to 1.5: a ratio-1 tablet never draws past its native pixels.
-    const governor = touchScreen() && !isBroadcast() ? new DprGovernor(get().viewport.dpr, TOUCH_MIN_DPR, touchStartDpr(window.devicePixelRatio)) : null
+    // It starts from its own last ratio, never the softened one the canvas may be drawn at. That ratio is kept from the
+    // first governor on (made before anything could soften the canvas), whether or not it ever steps.
+    const governor = touchScreen() && !isBroadcast() ? new DprGovernor(rememberedGovernorDpr() ?? get().viewport.dpr, TOUCH_MIN_DPR, touchStartDpr(window.devicePixelRatio)) : null
+    if (governor) rememberGovernorDpr(governor.ratio)
     // A frame whose gap held a long task was the main thread's doing, not the GPU's: a lower ratio would not help it.
     const stalls = governor ? watchLongTasks() : null
+    // Many surveyed chunks drawn: the view softens (renderBudget.ts SOFT_AT_CHUNKS, SOFT_DPR), never above the governor.
+    const soft = governor ? (softener.current ??= new ChunkSoftener()) : null
+    let drawnDpr = governor ? get().viewport.dpr : NaN
+    let terrain: (ChunkGroup & { parent: unknown }) | null = null
+    let terrainLooked = -Infinity
     const tick = (t: number): void => {
       raf = requestAnimationFrame(tick)
       elapsed.current += Math.max(0, t - last) / 1000
@@ -119,9 +133,18 @@ export function FrameDriver(): null {
       // Only full-rate frames say how fast the view can draw: an idle frame is slow on purpose (30 a second on a
       // touch screen, lib/frameGate.ts), and its gap would read as a slow GPU. Idle, the governor starts afresh.
       let ratio: number | null = null
-      if (governor) {
-        if (busy || gate.awake(t)) ratio = governor.frame(t, stalls ?? undefined)
+      if (governor && soft) {
+        // Softened, it never steps itself up past the soft ratio: those frames were not drawn at the higher one.
+        if (busy || gate.awake(t)) ratio = governor.frame(t, stalls ?? undefined, soft.on ? SOFT_DPR : Infinity)
         else governor.reset()
+        if (ratio !== null) rememberGovernorDpr(ratio)
+        // The terrain's group (scene/TerrainLayer.tsx), found once and kept while it stays in the scene.
+        if (!terrain?.parent && t - terrainLooked >= TERRAIN_LOOK_MS) {
+          terrainLooked = t
+          terrain = (state.scene.getObjectByName('terrain-chunks') as unknown as typeof terrain) ?? null
+        }
+        const want = softDpr(governor.ratio, soft.update(countDrawnChunks(terrain?.parent ? terrain : null), t))
+        ratio = want !== drawnDpr ? (drawnDpr = want) : null
       }
       if (ratio !== null) {
         setGovernedDpr(ratio)

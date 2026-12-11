@@ -25,6 +25,14 @@ import { useCyberspace } from '../store/useCyberspace'
 import type { ViewWindow } from '../hooks/useViewWindow'
 import { stepFor, type Position, type ViewAxes } from '../lib/space'
 
+/**
+ * The dots' draw order: after TERRAIN's far chunk boxes (scene/ChunkFarCubes.tsx
+ * CUBE_ORDER 0.5), so dots at eye level are never dimmed as they cross the band
+ * of boxes on the horizon; before every see-through shard face
+ * (scene/shardFaces.ts TRANSLUCENT_ORDER 1), as at the default order before.
+ */
+export const FIELD_DOTS_ORDER = 0.75
+
 interface Props {
   volume: TerrainVolume
   win: ViewWindow
@@ -374,6 +382,6 @@ export function ShaderPointField({ volume, win }: Props): JSX.Element {
   })
 
   return (
-    <points ref={pointsRef} position={[win.right, win.up, win.out]} geometry={geometry} material={material} frustumCulled={false} />
+    <points ref={pointsRef} position={[win.right, win.up, win.out]} geometry={geometry} material={material} frustumCulled={false} renderOrder={FIELD_DOTS_ORDER} />
   )
 }

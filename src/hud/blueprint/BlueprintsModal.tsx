@@ -6,9 +6,10 @@
  * the menu's third button or one of its tiles (BlueprintsGrid) on that tab.
  *
  * Tabs, as the design page has them (FEED comes later):
- * - MINE: the blueprints you made. The picture shows the whole arrangement;
+ * - CREATED: the blueprints you made. The picture shows the whole arrangement;
  *   EXAMINE opens on what a finder gets, with a switch to every block.
- * - HELD: the blueprints you found, in the world, a chest or behind a door.
+ * - OBTAINED: the blueprints you found, in the world, a chest or behind a door.
+ *   (Owner, 2026-12-10: "MINE > CREATED / HELD > OBTAINED". The ids stay 'mine' and 'held'.)
  * - BUILT: prizes from your smashes still waiting to be taken, each with
  *   TAKE, then the blueprints you have built and how many times.
  * - ARCHIVED, once something is filed away: UNARCHIVE brings it back, and
@@ -65,7 +66,7 @@ import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { useBagOpen } from '../../terrain/bagOpen'
 import { BAG_ARCHIVED, placeFromBag, useBagRow, useRowGrab } from '../../terrain/bagPlace'
 import { BagPick } from '../../terrain/BagPick'
-import { TabStrip, type TabEntry } from '../ui/TabStrip'
+import { ChipTabs, type ChipTab } from '../ui/ChipTabs'
 import { lendBagPanel, lendSlotArt } from '../../terrain/bagPanels'
 import { GAME_NOT_DELETED, NOT_ARCHIVED, useBlueprints, type Removed } from '../../store/useBlueprints'
 import { ConfirmModal } from '../ConfirmModal'
@@ -461,7 +462,7 @@ export function useListedCards(): Listed[] {
 }
 
 /**
- * The BAG's BLUEPRINTS tab: MINE, HELD, BUILT and ARCHIVED, then the list. The list chosen stays while the bag is open
+ * The BAG's BLUEPRINTS tab: CREATED, OBTAINED, BUILT and ARCHIVED, then the list. The list chosen stays while the bag is open
  * and comes back with it after a placement (terrain/bagOpen.ts `blueprintsList`); otherwise it opens on the list a
  * menu tile's card is in, else the first with something in it. Lent to the bag (terrain/bagPanels.ts).
  */
@@ -556,17 +557,18 @@ export function BagBlueprints(): JSX.Element {
     }
     return out
   }
-  // MINE, HELD, BUILT and ARCHIVED as tabs, each as wide as its words, as ITEMS' are (owner, 2026-12-05 evening:
-  // "MINE/HELD/BUILT/ARCHIVED need to be tabs to follow the ui pattern for the rest of this modal").
-  const lists: Array<TabEntry<BlueprintsTab>> = [
-    { id: 'mine', label: 'MINE', count: by.mine.length },
-    { id: 'held', label: 'HELD', count: by.held.length },
+  // CREATED, OBTAINED, BUILT and ARCHIVED as buttons acting as tabs, in SHARDS' MINE and FEED look, as ITEMS' rows are
+  // (hud/ui/ChipTabs.tsx; owner, 2026-12-10: "on blueprints, convert CREATED, OBTAINED, BUILT tabs to buttons like on
+  // SHARDS' MINE and FEED buttons").
+  const lists: Array<ChipTab<BlueprintsTab>> = [
+    { id: 'mine', label: 'CREATED', count: by.mine.length },
+    { id: 'held', label: 'OBTAINED', count: by.held.length },
     { id: 'built', label: 'BUILT', count: toys.length + by.built.length },
     ...(by.archived.length > 0 || deleting ? [{ id: 'archived' as const, label: 'ARCHIVED', count: by.archived.length }] : []),
   ]
   return (
     <div className="bagitems bagitems--blueprints items-modal items-modal--blueprints" aria-label="Blueprints">
-      <TabStrip tabs={lists} value={showing} onChange={setTab} label="Blueprints to show" idBase="bp-lists" className="items-modal__views" fit />
+      <ChipTabs tabs={lists} value={showing} onChange={setTab} label="Blueprints to show" idBase="bp-lists" className="items-modal__views" />
       {/* EQUIP and PLACE for the row picked, right over the rows. */}
       <BagPick tab="blueprints" shown={(key) => by[showing].some((l) => l.card.rowKey === key)} />
       <div className="items-modal__scroll" id="bp-lists-panel" role="tabpanel" aria-labelledby={`bp-lists-tab-${showing}`}>

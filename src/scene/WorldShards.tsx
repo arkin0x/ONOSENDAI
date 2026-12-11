@@ -613,7 +613,8 @@ const PlacedShardBody = memo(function PlacedShardBody({ shardKey, shard, trusted
       <WalkContactHint shardKey={shardKey} shard={shard} scale={scale} clip={clip} pose={pose} />
       {/* Not tappable while it moves: the ghost is the one being aimed. */}
       {/* Dimmed in build mode, a tap passes through it (BuildOccluders tapsPassThrough). */}
-      {!moving && tappable && <TapTarget measure={drawn} occluder={occludes ? shardKey : undefined} onTap={tap} aimAt={aimAt} />}
+      {/* A hyperjump block it stands round takes its own tap (TapTarget yieldsToStops). */}
+      {!moving && tappable && <TapTarget measure={drawn} occluder={occludes ? shardKey : undefined} onTap={tap} aimAt={aimAt} yieldsToStops />}
     </>
   )
 })

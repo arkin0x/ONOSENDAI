@@ -126,6 +126,7 @@ import { buildPlane, buildStepOf, placedCursor } from '../lib/buildCursor'
 import type { Plane } from 'cyberspace-core'
 import type { Position } from '../lib/space'
 import { landFly } from '../lib/viewFly'
+import { askCameraSnap } from '../lib/cameraSnap'
 import { positionHex } from '../lib/events'
 import { useRegion } from './useRegion'
 import { useSecrets } from './useSecrets'
@@ -407,6 +408,8 @@ export const useBuilder = create<BuilderState>((set, get) => ({
     // return. this should not happen"). A BUILD focus here ended VIEW, and the old HOP pad came back.
     // As VIEW's RECALL does (padMode viewToAvatar), the queued RETURN views and the pin go too (review of #1149).
     else if (get().quiet) {
+      // As VIEW's RECALL, instant (lib/cameraSnap.ts).
+      askCameraSnap()
       landFly(true)
       dropViewReturns()
       const v = useCyberspace.getState()

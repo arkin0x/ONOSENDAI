@@ -42,6 +42,7 @@ import { DmInboxSetup } from './DmInboxSetup'
 import { Explanation } from './Explanation'
 import { ProfileBadge } from './ProfileBadge'
 import { ModalClose } from './ui/ModalClose'
+import { CyberspaceLinkText } from './CyberspaceLinkText'
 
 /** What a DM inbox is, for the tooltip on NO DM INBOX. */
 export const DM_INBOX_TIP =
@@ -310,7 +311,7 @@ export function AgentTalk({ agent, onClose }: { agent: string; onClose: () => vo
                 <span className="talk__meta" title={formatStamp(m.at)}>
                   {mine ? 'YOU' : 'AGENT'}{m.strategy ? ' · STRATEGY' : ''}{m.keepGoing ? ' · KEEP GOING' : ''} · {formatAgo(m.at)}
                 </span>
-                <span className="talk__text">{m.text}</span>
+                <span className="talk__text"><CyberspaceLinkText text={m.text} /></span>
                 {talk.reactions[m.id] && <Reactions list={talk.reactions[m.id]} me={talk.me} agentName={agentName} />}
                 {mine
                   ? <span className="talk__acts"><CopyAction text={m.text} /></span>

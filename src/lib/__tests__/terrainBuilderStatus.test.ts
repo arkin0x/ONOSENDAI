@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import type { Filter } from 'nostr-tools/filter'
-import { DEEP_UNKNOWN_MS, RELOOK_KEYS, RELOOK_S, type AuthorWalk, HINT_PAGE, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_PAGE, NAMING_PAGES, NEAR_FAR_PAGES, NEAR_KEYS_MAX, NEAR_PAGES_MAX, WALK_TAGGED_MAX, FUTURE_ALLOWANCE_S, keyStatusOn, type AskRelay } from '../terrain/builderStatus'
+import { NEWEST_PAGES, type NamingMemory, type RememberedNaming, DEEP_UNKNOWN_MS, RELOOK_KEYS, RELOOK_S, type AuthorWalk, HINT_PAGE, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_PAGE, NAMING_PAGES, NEAR_FAR_PAGES, NEAR_KEYS_MAX, NEAR_PAGES_MAX, WALK_TAGGED_MAX, FUTURE_ALLOWANCE_S, keyStatusOn, type AskRelay } from '../terrain/builderStatus'
 import type { NostrEvent } from '../events'
 
 const HEX = /^[0-9a-f]{64}$/
@@ -24,6 +24,7 @@ function canonicalLike(held: NostrEvent[], asked: Filter[] = []): AskRelay {
       if (vs.length > 1 && HEX.test(vs[0]) && vs.some((x) => !HEX.test(x))) return { events: [], trouble: 'closed: error: could not query events' }
     }
     const events = held.filter((e) => {
+      if (f.ids && !f.ids.includes(e.id)) return false
       if (f.kinds && !f.kinds.includes(e.kind)) return false
       if (f.authors && !f.authors.includes(e.pubkey)) return false
       if (f.until !== undefined && e.created_at > f.until) return false
@@ -1093,5 +1094,124 @@ describe('only the actions that name or retire a key are checked and kept (owner
     held.push(fake(author, at(350), [['builder', k2]]), near)
     expect((await keyStatusOn(canonicalLike(held), author, [k2], () => true, undefined, { walks, nowS })).get(k2)).toBe('valid')
     expect(walks.get(author)!.newest).toBe(near.created_at)
+  })
+})
+
+
+describe('bug #67: a key named again lately, and namings remembered between visits', () => {
+  let n = 0
+  const fake = (pubkey: string, at: number, tags: string[][] = [], kind = 3333): NostrEvent => ({ id: (++n).toString(16).padStart(64, 'c'), pubkey, kind, created_at: at, tags: kind === 3333 ? [['A', 'hop'], ...tags] : tags, content: '', sig: '' }) as unknown as NostrEvent
+  const yes = (): boolean => true
+  const T0 = 1_795_588_663
+  const at = (i: number): number => T0 + i * 30
+
+  /**
+   * The owner's phone, as it will be once it names its key again: the first naming at move 0, layers from move 6,000
+   * (past the 5,000 read back from the oldest layer), named again at move 14,000 and a layer just after, then 11,000
+   * more moves (past the 10,000 read from the newest).
+   */
+  function phone(): { author: string; k: string; held: NostrEvent[]; again: NostrEvent } {
+    const author = getPublicKey(generateSecretKey())
+    const k = getPublicKey(generateSecretKey())
+    const held: NostrEvent[] = [fake(author, at(0) - 5), fake(author, at(0), [['builder', k]])]
+    let again: NostrEvent | null = null
+    for (let i = 1; i <= 25_000; i++) {
+      const e = fake(author, at(i), i === 14_000 ? [['builder', k]] : [])
+      if (i === 14_000) again = e
+      held.push(e)
+    }
+    held.push(fake(k, at(6_000) + 1, [['d', 'a']], 33339), fake(k, at(14_010) + 1, [['d', 'b']], 33339))
+    return { author, k, held, again: again! }
+  }
+
+  it('the read back from the key\'s newest layer finds a naming made again since its oldest', async () => {
+    const { author, k, held, again } = phone()
+    const asked: Filter[] = []
+    const found = new Map<string, RememberedNaming>()
+    const exhausted = new Set<string>()
+    const got = await keyStatusOn(canonicalLike(held, asked), author, [k], yes, new Map(), { nearFirstUse: 'after', exhausted, found })
+    expect(got.get(k)).toBe('valid')
+    expect(exhausted.size).toBe(0)
+    expect(found.get(k)).toEqual({ id: again.id, at: again.created_at })
+    // Read back from the newest layer, within NEWEST_PAGES.
+    const fromNewest = asked.filter((f) => f.kinds?.[0] === 3333 && f.limit === HINT_PAGE && f.until !== undefined && f.until > at(13_000))
+    expect(fromNewest.length).toBeGreaterThan(0)
+    expect(fromNewest.length).toBeLessThanOrEqual(NEWEST_PAGES)
+  })
+
+  it('a key named once long ago and never again is still unknown (the bug as it stands until its device names it again)', async () => {
+    const { author, k, held, again } = phone()
+    again.tags = [['A', 'hop']]
+    const exhausted = new Set<string>()
+    const got = await keyStatusOn(canonicalLike(held), author, [k], yes, new Map(), { nearFirstUse: 'after', exhausted })
+    expect(got.get(k)).toBeUndefined()
+    expect([...exhausted]).toEqual([k])
+  })
+
+  /** A NamingMemory in a Map, as lib/terrain/namingMemory.ts keeps one in IndexedDB. */
+  function mapMemory(): NamingMemory & { rows: Map<string, RememberedNaming> } {
+    const rows = new Map<string, RememberedNaming>()
+    return {
+      rows,
+      get: async (author, keys) => new Map(keys.filter((k) => rows.has(`${author}|${k}`)).map((k) => [k, rows.get(`${author}|${k}`)!])),
+      put: (author, key, naming) => { rows.set(`${author}|${key}`, naming) },
+      forget: (author, key) => { rows.delete(`${author}|${key}`) },
+    }
+  }
+
+  it('a naming found is remembered, and the next visit settles the key with one request by id beside the retirements', async () => {
+    const { author, k, held, again } = phone()
+    const memory = mapMemory()
+    const first = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, memory })
+    expect((await first.status(canonicalLike(held), author, [k])).get(k)).toBe('valid')
+    expect(memory.rows.get(`${author}|${k}`)).toEqual({ id: again.id, at: again.created_at })
+    // A new visit: nothing kept in memory but what the device remembered.
+    const asked: Filter[] = []
+    const later = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, memory })
+    expect((await later.status(canonicalLike(held, asked), author, [k])).get(k)).toBe('valid')
+    const byId = asked.filter((f) => f.ids)
+    expect(byId).toEqual([{ ids: [again.id], kinds: [3333], authors: [author], limit: 1 }])
+    // The two retirement filters and the one by id: no page of the author's moves.
+    expect(asked).toHaveLength(3)
+    expect(asked.filter((f) => !f.ids).every((f) => (f as Record<string, unknown>)['#R'] !== undefined)).toBe(true)
+  })
+
+  it('a remembered naming that is missing, not the author\'s, or names another key is let go, and the key is looked for as ever', async () => {
+    const { author, k, held, again } = phone()
+    const stranger = fake(getPublicKey(generateSecretKey()), at(14_000), [['builder', k]])
+    const other = fake(author, at(13_999), [['builder', getPublicKey(generateSecretKey())]])
+    held.push(stranger)
+    for (const wrong of ['d'.repeat(64), stranger.id, other.id]) {
+      if (wrong === other.id) held.push(other)
+      const memory = mapMemory()
+      memory.put(author, k, { id: wrong, at: at(14_000) })
+      const asked: Filter[] = []
+      const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, memory })
+      expect((await checks.status(canonicalLike(held, asked), author, [k])).get(k)).toBe('valid')
+      // Fell back to the pages, and the right naming is remembered in its place.
+      expect(asked.length).toBeGreaterThan(3)
+      expect(memory.rows.get(`${author}|${k}`)).toEqual({ id: again.id, at: again.created_at })
+    }
+  })
+
+  it('a remembered naming with an `all` after it is not enough: the key is looked for, and void when nothing names it after', async () => {
+    const { author, k, held, again } = phone()
+    held.push(fake(author, at(25_001), [['builder-retire', 'all'], ['R', 'all']]))
+    const memory = mapMemory()
+    memory.put(author, k, { id: again.id, at: again.created_at })
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, memory })
+    expect((await checks.status(canonicalLike(held), author, [k])).get(k)).toBe('void')
+    expect(memory.rows.has(`${author}|${k}`)).toBe(false)
+  })
+
+  it('a remembered naming of a key retired with its R tag: void, and let go', async () => {
+    const { author, k, held, again } = phone()
+    held.push(fake(author, at(25_001), [['builder-retire', k], ['R', k]]))
+    const memory = mapMemory()
+    memory.put(author, k, { id: again.id, at: again.created_at })
+    const asked: Filter[] = []
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, memory })
+    expect((await checks.status(canonicalLike(held, asked), author, [k])).get(k)).toBe('void')
+    expect(memory.rows.has(`${author}|${k}`)).toBe(false)
   })
 })

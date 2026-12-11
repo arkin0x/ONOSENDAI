@@ -12,8 +12,12 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import {
-  builderRecord, ensureBuilderKey, forgetBuilderRecords, namedKey, noteFound, owedTags, retireCurrent, waitingIds,
+  RENAME_RETRY_MS, builderRecord, ensureBuilderKey, forgetBuilderRecords, namedKey, noteFound, noteSigned, oweRename, owedTags, renameCandidate, retireCurrent, waitingIds,
 } from '../terrain/builderKey'
+import { finalizeEvent } from 'nostr-tools/pure'
+import { coordToXyz, hexToCoord } from 'cyberspace-core'
+import { buildChain, firstBreak, spawnTemplate, type NostrEvent } from '../events'
+import { hopEvent } from './chainFixtures'
 import { fixTags, noteActionSigned, owedBuilderTags, withBuilderTags } from '../terrain/builderTags'
 
 beforeEach(() => forgetBuilderRecords())
@@ -73,5 +77,93 @@ describe('the builder tag rides on the next movement action', () => {
     noteFound(me, new Set(['c'.repeat(64)]))
     expect(owedTags(builderRecord(me))).toEqual([])
     expect(namedKey(me)?.pub).toBe(fresh)
+  })
+})
+
+
+describe('named again when its naming falls behind (bug #67)', () => {
+  /** A key named on the relay by an action made at `at`. */
+  function namedAt(me: string, at = 1_790_000_000): string {
+    const pub = ensureBuilderKey(me).current!
+    noteSigned({ id: '1'.repeat(64), pubkey: me, kind: 3333, created_at: at, tags: [['builder', pub]] } as never)
+    noteFound(me, new Set(['1'.repeat(64)]))
+    return pub
+  }
+
+  it('is owed only when asked, on the next move once, then waits to be found; found, its date moves on', () => {
+    const me = getPublicKey(generateSecretKey())
+    const pub = namedAt(me)
+    expect(namedKey(me)?.namedAt).toBe(1_790_000_000)
+    // Never owed on its own: only checkRename (store/terrainShare.ts) asks, when the naming fell behind.
+    expect(owedTags(builderRecord(me))).toEqual([])
+    const t0 = 5_000_000
+    expect(renameCandidate(me, t0)?.pub).toBe(pub)
+    expect(oweRename(me, pub, t0)).toBe(true)
+    expect(renameCandidate(me, t0)).toBeNull()
+    expect(owedTags(builderRecord(me))).toEqual([['builder', pub]])
+    // Asked twice in a period: still one tag owed, on one move.
+    expect(oweRename(me, pub, t0)).toBe(false)
+    const t = withBuilderTags(move(), me)
+    expect(t.tags.filter((x) => x[0] === 'builder')).toEqual([['builder', pub]])
+    noteSigned({ id: '2'.repeat(64), pubkey: me, kind: 3333, created_at: 1_790_100_000, tags: t.tags } as never, t0 + 1)
+    // The next move carries nothing: one naming again a period, never a loop.
+    expect(owedTags(builderRecord(me))).toEqual([])
+    expect(withBuilderTags(move(), me).tags).toHaveLength(1)
+    expect(waitingIds(me)).toEqual(['2'.repeat(64)])
+    // Not owed again while the relay may still be about to show it; publishing never waits for it.
+    expect(renameCandidate(me, t0 + RENAME_RETRY_MS - 1)).toBeNull()
+    expect(namedKey(me)?.pub).toBe(pub)
+    noteFound(me, new Set(['2'.repeat(64)]))
+    expect(namedKey(me)?.named).toBe('2'.repeat(64))
+    expect(namedKey(me)?.namedAt).toBe(1_790_100_000)
+    expect(waitingIds(me)).toEqual([])
+    expect(renameCandidate(me, t0 + 2)?.pub).toBe(pub)
+  })
+
+  it('a naming again the relay never shows is owed again only after RENAME_RETRY_MS', () => {
+    const me = getPublicKey(generateSecretKey())
+    const pub = namedAt(me)
+    oweRename(me, pub, 1_000)
+    noteSigned({ id: '3'.repeat(64), pubkey: me, kind: 3333, created_at: 1_790_100_000, tags: [['builder', pub]] } as never, 1_000)
+    expect(renameCandidate(me, 1_000 + RENAME_RETRY_MS - 1)).toBeNull()
+    expect(renameCandidate(me, 1_000 + RENAME_RETRY_MS)?.pub).toBe(pub)
+  })
+
+  it('never for a retired key, nor one not named yet', () => {
+    const me = getPublicKey(generateSecretKey())
+    const fresh = ensureBuilderKey(me).current!
+    // Not named: the first naming is owed as ever, and no naming again.
+    expect(oweRename(me, fresh, 1)).toBe(false)
+    expect(renameCandidate(me, 1)).toBeNull()
+    const old = namedAt(me)
+    retireCurrent(me)
+    expect(oweRename(me, old, 1)).toBe(false)
+    const rec = builderRecord(me)!
+    // Only the retirement and the new key's first naming: the old key is never named again.
+    expect(owedTags(rec).filter((t) => t[0] === 'builder' && t[1] === old)).toEqual([])
+    // A key owed again and then retired is never named again either.
+    const me2 = getPublicKey(generateSecretKey())
+    const k2 = namedAt(me2)
+    oweRename(me2, k2, 1)
+    retireCurrent(me2)
+    expect(owedTags(builderRecord(me2)).filter((t) => t[0] === 'builder' && t[1] === k2)).toEqual([])
+  })
+
+  it('a move carrying the naming again is as valid a link in the chain as the same move without it (§4.5)', () => {
+    const sk = generateSecretKey()
+    const me = getPublicKey(sk)
+    const pub = namedAt(me)
+    oweRename(me, pub, 1)
+    const spawn = finalizeEvent(spawnTemplate(me, 1_000), sk) as unknown as NostrEvent
+    const home = coordToXyz(hexToCoord(me))
+    const to = { x: home.x + 1n, y: home.y, z: home.z }
+    const plain = hopEvent({ pubkey: me, createdAt: 1_010, genesisId: spawn.id, previousId: spawn.id, c: me, to, plane: home.plane })
+    const tagged = { ...plain, ...withBuilderTags(plain, me) }
+    expect(tagged.tags).toContainEqual(['builder', pub])
+    const withTag = buildChain([spawn, tagged])
+    const without = buildChain([spawn, plain])
+    expect(firstBreak(withTag)).toBe(firstBreak(without))
+    expect(withTag.map((r) => [r.type, r.breaks ?? null])).toEqual(without.map((r) => [r.type, r.breaks ?? null]))
+    expect(withTag[1].breaks ?? null).toBeNull()
   })
 })

@@ -88,6 +88,17 @@ export const FLUID_WALL_REACH = 0.3
 /** Never nearer a face than this, in gibsons, measured along the way you go. */
 export const FLUID_FACE_GAP = 0.15
 
+/**
+ * How far short of a face in front the WALK camera's eye stops, in steps
+ * (store/walkFluid.ts eyeLimit), when the eye is ahead of the avatar's
+ * centre line (arkinox, 2026-12-11: "consider the eye as the forward
+ * collision point"): the room the camera keeps from every face
+ * (scene/walkEyeRig.ts EYE_ROOM, three near planes, 0.15) and a hair more,
+ * so the camera's own walls (store/walkWalls.ts eyePlace) never have to pull
+ * it back, which put the view inside the avatar.
+ */
+export const FLUID_EYE_GAP = 0.15 + 1 / 64
+
 /** How far toward a ledge the edge safety lets the eye go, in steps from the middle. */
 export const FLUID_EDGE_REACH = 0.45
 

@@ -3,7 +3,7 @@
  * scene/flarePlume.ts draws one).
  *
  * Each flare shown (yours, from its fuse on; everyone else's burning, muted
- * ones left out) is a canister standing in its cell and, once its work is
+ * ones left out) is a slim stick standing in its cell and, once its work is
  * done, its plume: a column of sparks a hundred gibsons tall with fog at its
  * foot, in its block's colour, and for the rare band a fan of light lines and
  * the block's own effect (lib/flare/flareLook.ts). While its work runs only
@@ -41,7 +41,7 @@ import { dropPlume, notePlume, plumeOnScreen } from './flareFrames'
 import { useTutorial } from '../store/useTutorial'
 import { reducedMotionNow } from '../lib/reducedMotion'
 import type { Position, ViewAxes } from '../lib/space'
-import { ChronoClock, GenesisRig, Heartbeat, canisterGeometry, chronoRings, plumePoints, plumeQuads, plumeUniforms, pointsMaterial, quadsMaterial, type PlumeUniforms } from './flarePlume'
+import { ChronoClock, GenesisRig, Heartbeat, flareStickGeometry, chronoRings, plumePoints, plumeQuads, plumeUniforms, pointsMaterial, quadsMaterial, type PlumeUniforms } from './flarePlume'
 import { glyphAtlas } from './glyphAtlas'
 import { flareHum, humLevel } from '../lib/flare/flareSound'
 import { headNow } from '../store/useTerrain'
@@ -81,7 +81,7 @@ function Plume({ flare, axes }: { flare: ShownFlare; axes: ViewAxes }): JSX.Elem
     const u: PlumeUniforms = plumeUniforms(look, look.fx === 'static' ? glyphAtlas() : null)
     const pts = new Points(plumePoints(look, seed), pointsMaterial(u))
     const quads = new Mesh(plumeQuads(look, seed), quadsMaterial(u))
-    const can = new Mesh(canisterGeometry(look.color), new MeshBasicMaterial({ vertexColors: true, toneMapped: false }))
+    const can = new Mesh(flareStickGeometry(look.color), new MeshBasicMaterial({ vertexColors: true, toneMapped: false }))
     for (const o of [pts, quads, can]) { o.frustumCulled = false; o.raycast = () => {} }
     pts.renderOrder = 12
     quads.renderOrder = 11

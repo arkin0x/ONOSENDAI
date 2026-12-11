@@ -234,20 +234,21 @@ describe.skipIf(!HAVE_CHROMIUM)('the placing cards in a real browser, in MAIN an
           expect(k.b - k.t, `${k.name} tall`).toBeGreaterThanOrEqual(36)
         }
         expect(overlaps(m.moves)).toEqual([])
-        // One 3 by 2 pad, as NUDGE's (re-review of #1149): FAR, up and NEAR straight over left, down and right, the
-        // gap between the rows the gap between the columns, within 2px.
-        // (A short card puts all six in one row: no rows to compare.)
-        const [away, up, , left, down] = m.moves
-        if (left.t > away.b) {
-          const colGap = up.l - away.r
-          expect(Math.abs(away.l - left.l), 'FAR over left').toBeLessThanOrEqual(2)
-          expect(Math.abs(up.l - down.l), 'up over down').toBeLessThanOrEqual(2)
-          expect(Math.abs((left.t - away.b) - colGap), `the rows ${Math.round(left.t - away.b)}px apart, the columns ${Math.round(colGap)}px`).toBeLessThanOrEqual(2)
-        }
+        // One 3 by 2 pad, as NUDGE's (re-review of #1149), on every card, a short one too (owner, 2026-12-11: "the
+        // layout should be 3x2 ... please just make it how it was"): FAR, up and NEAR straight over left, down and
+        // right, the gap between the rows the gap between the columns, within 2px.
+        const [away, up, toward, left, down, right] = m.moves
+        const colGap = up.l - away.r
+        expect(left.t, 'left, down and right under FAR, up and NEAR').toBeGreaterThan(away.b)
+        for (const [a, b] of [[away, up], [up, toward], [left, down], [down, right]]) expect(Math.abs(a.t - b.t), `${a.name} and ${b.name} in one row`).toBeLessThanOrEqual(0.5)
+        expect(Math.abs(away.l - left.l), 'FAR over left').toBeLessThanOrEqual(2)
+        expect(Math.abs(up.l - down.l), 'up over down').toBeLessThanOrEqual(2)
+        expect(Math.abs(toward.l - right.l), 'NEAR over right').toBeLessThanOrEqual(2)
+        expect(Math.abs((left.t - away.b) - colGap), `the rows ${Math.round(left.t - away.b)}px apart, the columns ${Math.round(colGap)}px`).toBeLessThanOrEqual(2)
         expect(m.nearFar, 'NEAR and FAR gone').toBe(false)
         expect(m.away, 'the distance').toBe(true)
-        // The zoom, −, the scale and +, whole inside the card, a finger's size, under the arrows (or after them, on a
-        // short card's one row), clear of every arrow.
+        // The zoom, −, the scale and +, whole inside the card, a finger's size, under the arrows (or beside the lower
+        // row, on a short card), clear of every arrow.
         expect(m.zoom.map((z) => z.name)).toEqual(['zoom Finer scale', 'zoom Scale 2^0. Reset to 2^0', 'zoom Coarser scale'])
         const arrowsEnd = Math.max(...m.moves.map((k) => k.r)), arrowsBottom = Math.max(...m.moves.map((k) => k.b))
         for (const z of m.zoom) {

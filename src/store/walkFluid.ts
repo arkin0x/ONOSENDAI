@@ -13,6 +13,7 @@
  * | the fluid pause | 21 events ahead of the chain fluid WALK switches itself off and the walk goes on as the step WALK; at 15 or fewer it comes back on (store/fluidSwitch.ts fluidPauseCheck, checked here whenever the count can change) |
  * | the anchor | when the smooth position passes half a step from its gibson's middle, the walk takes one legal step there (store/useWalk.ts fluidCross): a straight step, or a diagonal near a corner; the step goes to the chain as a press's would, so the chain only ever sees whole gibsons |
  * | walls | a step a wall holds keeps the smooth position in its gibson, FLUID_WALL_REACH from the middle at most (and FLUID_FACE_GAP short of a nearer face), and stops its speed that way only: the rest goes on, which is sliding along the wall |
+ * | the eye ahead | when the WALK camera's eye is ahead of the avatar's centre line the way you go (lib/walkEye.ts walkEyeLead), it is what meets a face in front: the walker goes no nearer than leaves the eye FLUID_EYE_GAP short of it (eyeLimit), measured at the eye's height, so the camera's walls never pull the view back inside the avatar (arkinox, 2026-12-11); it only ever stops a move, never shoves the walker back |
  * | floors, stairs, gravity | the step does what a press does (under GRAVITY the stair step-up and step-down, the fall off a ledge, the bounce pads; with it off the walls alone, at your height); the anchor's change of height is eased into the eye, and the ground (below) stands the drawn walker on the surface itself; jumps, double jumps and falls are the walk's own arcs (store/useWalk.ts), unchanged |
  * | the eye | the camera and your avatar are drawn at the anchor plus `frac` (lib/walkEye.ts walkGlide), every frame, never snapped to the grid while in WALK |
  * | the ground | after the fall's frame (groundFluid), the drawn walker's height is the surface under it, wherever it is between gibsons (store/walkWalls.ts groundUnder), never the gibson's: it stands on the geometry, and its feet are never drawn below it |
@@ -24,13 +25,13 @@
 
 import { type AxisDirection, type AxisName, type Position, stepFor } from '../lib/space'
 import {
-  AXES, FLUID_ACCEL, FLUID_AIR_ACCEL, FLUID_AIR_DECEL, FLUID_DECEL, FLUID_EDGE_REACH, FLUID_FACE_GAP, FLUID_MAX_SPEED,
+  AXES, FLUID_ACCEL, FLUID_AIR_ACCEL, FLUID_AIR_DECEL, FLUID_DECEL, FLUID_EDGE_REACH, FLUID_EYE_GAP, FLUID_FACE_GAP, FLUID_MAX_SPEED,
   FLUID_WALL_REACH, accelerate, dueCrossing, len, wishOf, zero, type Vec,
 } from '../lib/fluidWalk'
 import { moveDirection } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
 import { walkNow } from '../lib/stallDt'
-import { walkFacing, walkFall, walkFallUp, walkGlide, walkRise } from '../lib/walkEye'
+import { walkEyeLead, walkFacing, walkFall, walkFallUp, walkGlide, walkRise } from '../lib/walkEye'
 import { WORLD_DOWN, heightOf, raised, upOf } from '../lib/walkDown'
 import { useCyberspace } from './useCyberspace'
 import { fluidCross, fallState, setWalkerMoving, useWalk, walkDown } from './useWalk'
@@ -40,8 +41,9 @@ import { aheadOfState, eventsAhead } from './walkAhead'
 import { walkLimitsOn, walkSpeedFactor } from './walkLimits'
 import { useLayers } from './useLayers'
 import { walkInputOpen } from './walkInput'
-import { FOOT_SLOPE, REST_FLOOR, clearShare, faceDistance, footGround, groundUnder, restDrop, steepGround, wallItemsAt, motionKeyAt, type WallItem } from './walkWalls'
-import { STEP_DOWN_MAX, STEP_UP_MAX } from './walkStep'
+import { FOOT_SLOPE, REST_FLOOR, bodyWalls, clearShare, faceDistance, footGround, groundUnder, restDrop, steepGround, wallItemsAt, motionKeyAt, type WallItem } from './walkWalls'
+import { STEP_DOWN_MAX, STEP_UP_MAX, walkStep } from './walkStep'
+import { walkerBody } from './walkBody'
 import { WALK_GRAVITY } from './walkGravity'
 
 /** How long the eye takes to glide onto a new anchor, in seconds (the time constant): about a third of a second to settle. */
@@ -799,7 +801,7 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
   if (falling) accelerate(st.v, wish, max, FLUID_AIR_ACCEL, FLUID_AIR_DECEL, dt)
   else accelerate(st.v, wish, max, FLUID_ACCEL, FLUID_DECEL, dt)
   if (gravity) st.v[g.axis] = 0
-  for (const a of AXES) st.frac[a] += st.v[a] * dt
+  for (const a of AXES) { prevFrac[a] = st.frac[a]; st.frac[a] += st.v[a] * dt }
 
   // A drift off the way you push (under 22.5 degrees of it), or a coast with
   // nothing held, never walks off a ledge.
@@ -842,6 +844,23 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
     }
     st.frac[a] = dir * h.limit
     if (st.v[a] * dir > 0) st.v[a] = 0
+  }
+
+  // The eye ahead (eyeLimit): a move that would take it nearer a face in front than FLUID_EYE_GAP goes no nearer than that, or than it was.
+  if (walkEyeLead.valid) {
+    const eyeUp = upOf(walkDown())
+    for (const a of AXES) {
+      if (a === eyeUp.axis) continue
+      const went = st.frac[a] - prevFrac[a]
+      if (went === 0) continue
+      const dir: 1 | -1 = went > 0 ? 1 : -1
+      const lead = walkEyeLead[a] * dir
+      if (!(lead > EYE_LEAD_MIN)) continue
+      const limit = eyeLimit({ axis: a, dir }, lead, eyeUp, length, now)
+      if (limit === null || st.frac[a] * dir <= limit) continue
+      st.frac[a] = dir * Math.min(st.frac[a] * dir, Math.max(limit, prevFrac[a] * dir))
+      if (st.v[a] * dir > 0) st.v[a] = 0
+    }
   }
 
   // The crossings due, a few at most.
@@ -919,6 +938,75 @@ function wallLimit(d: AxisDirection, length: bigint): number {
   return Math.max(0, Math.min(FLUID_WALL_REACH, (face - FLUID_FACE_GAP) / n))
 }
 
+/** The smooth position before this substep moved it, by axis (substep's scratch). */
+const prevFrac = zero()
+
+/** An eye less than this far ahead of the walker's point the way it goes, in gibsons, is on its centre line: the walls are the body's alone, as before. */
+const EYE_LEAD_MIN = 1e-6
+
+/** How long an eyeLimit answer is kept for one anchor, way, eye height and lead, in ms: as long as the walls are (FOOT_ITEMS_MS). */
+const EYE_KEEP_MS = FOOT_ITEMS_MS
+
+/** eyeLimit's answers for this anchor (cleared with clearAsked), by way, eye height and lead. */
+const eyeKept = new Map<string, { limit: number | null; at: number }>()
+
+/**
+ * How far toward a face in front along `d` the smooth position may go, in
+ * steps from the anchor's middle, when the WALK camera's eye is `lead`
+ * gibsons ahead of the walker's point that way (lib/walkEye.ts walkEyeLead;
+ * arkinox, 2026-12-11: "consider the eye as the forward collision point"):
+ * as far as leaves the eye FLUID_EYE_GAP short of the first face it would
+ * meet, or null when no face is that near. The face is measured as
+ * wallLimit measures the walker's (faceDistance, with the walker's width),
+ * from the anchor's middle at the eye's own height over it (the drawn feet,
+ * walkGlide, the fall's height, and the eye over the feet), so a lintel or
+ * a slab the eye meets above the body's way is met too. Only the faces that
+ * hold a body (bodyWalls), as the camera's walls are (scene/walkEyeRig.ts).
+ * Under GRAVITY on the ground, when the step this way climbs (a stair, the
+ * step-up: store/walkStep.ts walkStep), the eye is measured as high as the
+ * climb takes it, since the feet are stood on the riser before the
+ * crossing: a stair's next riser is never a wall to an eye ahead of the
+ * feet, and a wall or a lintel over the stair still is.
+ * It may be less than 0 (the eye is further ahead than the face is from the
+ * middle): substep then keeps the walker where it is, never shoving it.
+ *
+ * Not measured: the eye's offset across the way (an eye off to one side, or
+ * the side of an eye ahead when walking at an angle) is measured on the
+ * walker's own line; the step WALK (fluid paused or off) is unchanged, its
+ * walker at a gibson's middle and the camera's walls as before.
+ */
+function eyeLimit(d: AxisDirection, lead: number, up: AxisDirection, length: bigint, now: number): number | null {
+  const cs = useCyberspace.getState()
+  const fall = fallState()
+  const n = Number(length)
+  // The eye's height over the anchor's middle, gibsons along `up`: the smooth position and its glide, the drawn feet (groundFluid), the fall's arc, then the eye over them.
+  const fallH = fall && walkFall.active && walkFallUp.axis === up.axis ? walkFall.offset * walkFallUp.dir * up.dir : 0
+  const feet = foot.h !== null && foot.upAxis === up.axis ? foot.extra * foot.upDir * up.dir : 0
+  const h = (st.frac[up.axis] + st.glide[up.axis]) * up.dir * n + feet + fallH + walkEyeLead[up.axis] * up.dir
+  const c = cs.cursor
+  const k = `${cs.plane}|${c.x},${c.y},${c.z}|${d.axis}${d.dir}|${up.axis}${up.dir}|${Math.round(h * 64)}|${Math.round(lead * 64)}|${n}`
+  const kept = eyeKept.get(k)
+  if (kept && now - kept.at <= EYE_KEEP_MS) return kept.limit
+  const all = fall ? fall.items : wallItemsAt(cs.plane, cs.cursor)
+  // Under GRAVITY on the ground, a step this way that climbs (a stair) lifts the eye with the feet before the crossing: measured that much higher, so a stair's next riser at the eye's height now is not a wall.
+  const down: AxisDirection = { axis: up.axis, dir: up.dir > 0 ? -1 : 1 }
+  let climb = 0
+  if (!fall && useWalk.getState().gravity) {
+    const step = walkStep(cs.cursor, d.axis, d.dir, length, all, true, down, walkerBody())
+    climb = Math.max(0, Number(heightOf(step.to, down) - heightOf(cs.cursor, down)))
+  }
+  const eyeH = h + climb
+  // From the whole gibson nearest the eye's height, and the rest of it as faceDistance's rise (under half a gibson either way).
+  const whole = Math.round(eyeH)
+  const from = raised(cs.cursor, down, BigInt(whole))
+  // Far enough for the eye at the gibson's edge (half a step), its lead and its gap.
+  const reach = BigInt(Math.ceil(0.5 * n + lead + FLUID_EYE_GAP * n)) + 1n
+  const face = faceDistance(from, d.axis, d.dir, bodyWalls(all), reach, up, false, eyeH - whole)
+  const limit = face === null ? null : (face - lead) / n - FLUID_EYE_GAP
+  eyeKept.set(k, { limit, at: now })
+  return limit
+}
+
 /** Waiting (walls on their way, or the chain to catch up): the smooth position stays in its gibson, at its edge, and the speed out of it stops. */
 function holdEdges(): void {
   for (const a of AXES) {
@@ -941,7 +1029,8 @@ function moved(res: { from: Position; to: Position }, main: AxisDirection, side:
   for (const a of AXES) {
     // In the air the height is the fall's own eye (walkFall), never a glide.
     if (d[a] === 0 || a === fallAxis) continue
-    if (a === main.axis || (side && a === side.axis)) st.frac[a] -= d[a]
+    // The eye ahead's move this substep (eyeLimit) is measured across the crossing, not as a step back.
+    if (a === main.axis || (side && a === side.axis)) { st.frac[a] -= d[a]; prevFrac[a] -= d[a] }
     else st.glide[a] -= d[a]
   }
   st.anchor = { ...useCyberspace.getState().cursor }
@@ -967,6 +1056,7 @@ function decay(dt: number): void {
 function clearAsked(): void {
   st.held.clear()
   st.open.clear()
+  eyeKept.clear()
 }
 
 function same(a: Position, b: Position): boolean {

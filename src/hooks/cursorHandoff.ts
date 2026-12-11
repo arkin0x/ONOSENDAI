@@ -11,7 +11,7 @@
  * | Flag | On capture | On free |
  * |---|---|---|
  * | `fade` | the yellow triangle fades out where the pointer stood | it fades in under the pointer |
- * | `scale` | the reticle settles in from 1.35 to its size as it fades in | it grows to 1.35 as it fades out |
+ * | `scale` | the reticle settles in from 1.7 to its size as it fades in | it grows to 1.7 as it fades out |
  * | `glide` | the yellow triangle glides from the pointer to the centre, the reticle settling where it lands | it glides from the centre out to the pointer |
  *
  * The reticle always fades (styles.css .terrain-crosshair, :root[data-reticle-motion]). The real cursor cannot be
@@ -28,27 +28,34 @@
  * glide the copy travels in from the centre for 170 ms beside the real one. No cheap, known way forces the update
  * without a move; if it shows, turn the glide off (HANDOFF.glide).
  *
+ * Smooth whatever the scene costs (owner, 2026-12-11: "the animation from cursor to reticle seems choppy"): the drawn
+ * triangle was moved from script once per main-thread frame, and the scene draws on the main thread, as does the
+ * re-render and the whole page's style change that a capture or a free sets off, so it stepped. Now both it and the
+ * reticle are moved by animations of transform and opacity only (a Web Animation for it, CSS for the reticle), which the
+ * compositor runs on its own; the reticle's length and delay are set on it, not the page's root, so they restyle
+ * nothing else; and the art is decoded before the first handoff.
+ *
  * Never on touch, nor after a finger on a touch-screen laptop, nor with reduced motion: the switch is instant there. The
  * capture itself is never held up. A handoff that goes wrong never leaves the real cursor hidden: a hard timeout ends
  * it, and so do the window losing focus and the page being hidden. A capture with a card up (the drawn triangle,
  * hooks/virtualCursor.ts, takes the pointer's place at once) draws no copy, so there is never a second yellow triangle.
  */
 
-import { CURSOR_HOTSPOT, RETICLE_CENTRE } from './virtualCursor'
+import { CURSOR_ART, CURSOR_HOTSPOT, RETICLE_CENTRE } from './virtualCursor'
 
 /** The three parts of the handoff, each on or off by itself (see the table above), and how long it takes. */
 export const HANDOFF = {
   /** The yellow triangle fades out on capture, in on free. */
   fade: true,
-  /** The reticle scales as it fades: 1.35 to 1 settling in, 1 to 1.35 letting go. */
+  /** The reticle scales as it fades: 1.7 to 1 settling in, 1 to 1.7 letting go. */
   scale: true,
   /** The yellow triangle glides between the pointer and the centre. */
   glide: true,
   /** How long the yellow triangle's part takes, in ms. */
   ms: 170,
 }
-/** How much bigger the reticle starts settling in, and ends letting go. */
-export const RETICLE_POP = 1.35
+/** How much bigger the reticle starts settling in, and ends letting go (styles.css @keyframes reticle-*-scale). */
+export const RETICLE_POP = 1.7
 /** With the glide, the reticle settles in as the triangle arrives: this far into the glide it starts, for this share of the glide's length (60 and 130 ms of 170: done by 190 ms). */
 export const SETTLE_DELAY_SHARE = 0.35
 export const SETTLE_SHARE = 0.765
@@ -66,7 +73,12 @@ type Kind = 'lock' | 'unlock'
 let last: Point = { x: NaN, y: NaN }
 let ghost: HTMLElement | null = null
 let raf = 0
-let ghostRun: { kind: Kind; from: Point; start: number } | null = null
+let ghostRun: { kind: Kind; from: Point; start: number; to?: Point } | null = null
+/** The drawn triangle's Web Animation, where the page has them: the compositor runs it. */
+let ghostAnim: Animation | null = null
+let ghostStop: ReturnType<typeof setTimeout> | null = null
+/** How far the free pointer may move from where the copy is heading before the real cursor is handed back at once. */
+const FOLLOW_SLACK_PX = 3
 let hardStop: ReturnType<typeof setTimeout> | null = null
 let reticleStop: ReturnType<typeof setTimeout> | null = null
 let installed: (() => void) | null = null
@@ -82,9 +94,9 @@ export function lastPointerAt(): Point {
 }
 
 /**
- * Where the drawn triangle's point stands when it covers the reticle exactly: the reticle's centre is on the screen's
- * middle (styles.css .terrain-crosshair, RETICLE_CENTRE), and the drawn triangle is placed by its tip (CURSOR_HOTSPOT),
- * so the glide lands on the reticle and leaves from it.
+ * Where the drawn triangle's hotspot stands when it covers the reticle exactly: the reticle's centre is on the screen's
+ * middle (styles.css .terrain-crosshair, RETICLE_CENTRE), and the drawn triangle is placed by its hotspot
+ * (CURSOR_HOTSPOT, the same centre), so the glide lands on the reticle and leaves from it.
  */
 export function reticleTip(): Point {
   const w = typeof window !== 'undefined' ? window : null
@@ -95,7 +107,7 @@ const easeOut = (t: number): number => 1 - (1 - t) * (1 - t)
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
 
 /**
- * The drawn triangle at `t` (0 to 1) of a handoff: where its point stands and how opaque it is. On capture it leaves
+ * The drawn triangle at `t` (0 to 1) of a handoff: where its hotspot (its centre) stands and how opaque it is. On capture it leaves
  * `from` (the pointer) for `to` (the centre) when it glides, and fades out; on free it leaves `from` (the centre) for
  * `to` (the pointer, which it follows) when it glides, and fades in. Without the fade it stays opaque until it goes.
  */
@@ -151,7 +163,16 @@ const now = (): number => (typeof performance !== 'undefined' ? performance.now(
 const nextFrame = (f: (t: number) => void): number => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(f) : (setTimeout(() => f(now()), 16) as unknown as number))
 const cancelFrame = (id: number): void => { if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id); else clearTimeout(id) }
 
-/** One frame of the drawn triangle: on to the next, or done, when the real cursor is handed back in the same frame. */
+/** The handoff's keyframes for the drawn triangle, sampled from ghostFrame: transform and opacity only. */
+const KEYS = 12
+function ghostKeyframes(kind: Kind, from: Point, to: Point): Keyframe[] {
+  return Array.from({ length: KEYS + 1 }, (_, i) => {
+    const f = ghostFrame(kind, i / KEYS, from, to)
+    return { offset: i / KEYS, opacity: f.opacity, transform: `translate3d(${f.x - CURSOR_HOTSPOT.x}px, ${f.y - CURSOR_HOTSPOT.y}px, 0)` }
+  })
+}
+
+/** One frame of the drawn triangle where the page has no Web Animations: on to the next, or done. */
 function tick(): void {
   raf = 0
   const run = ghostRun
@@ -166,6 +187,10 @@ function tick(): void {
 function endGhost(): void {
   if (raf) cancelFrame(raf)
   raf = 0
+  if (ghostStop !== null) clearTimeout(ghostStop)
+  ghostStop = null
+  try { ghostAnim?.cancel() } catch { /* gone with its element */ }
+  ghostAnim = null
   ghostRun = null
   drawGhost(null)
   root()?.removeAttribute(HANDOFF_ATTR)
@@ -194,8 +219,10 @@ function startReticle(kind: Kind, gliding: boolean): number {
   const r = root()
   const m = reticleMotion(kind, HANDOFF, gliding)
   if (r) {
-    r.style?.setProperty?.('--reticle-ms', `${m.ms}ms`)
-    r.style?.setProperty?.('--reticle-delay', `${m.delay}ms`)
+    // On the reticle itself: a custom property changed on the root restyles the whole page, in the frame the handoff starts.
+    const el = typeof document.querySelector === 'function' ? document.querySelector<HTMLElement>('.terrain-crosshair') : null
+    el?.style?.setProperty?.('--reticle-ms', `${m.ms}ms`)
+    el?.style?.setProperty?.('--reticle-delay', `${m.delay}ms`)
     r.setAttribute(MOTION_ATTR, m.value)
   }
   reticleStop = setTimeout(endReticle, m.delay + m.ms)
@@ -203,8 +230,19 @@ function startReticle(kind: Kind, gliding: boolean): number {
 }
 
 function startGhost(kind: Kind, from: Point): void {
-  ghostRun = { kind, from, start: now() }
-  drawGhost(ghostFrame(kind, 0, from, kind === 'lock' ? reticleTip() : last))
+  const to = kind === 'lock' ? reticleTip() : { ...last }
+  ghostRun = { kind, from, start: now(), to }
+  drawGhost(ghostFrame(kind, 0, from, to))
+  const el = ghost
+  if (el && typeof el.animate === 'function') {
+    // The compositor's: transform and opacity, from where it stands to where the pointer is (freed, the pointer stays
+    // put for so short a time; should it move off, the real cursor is handed back at once, notePointer).
+    try {
+      ghostAnim = el.animate(ghostKeyframes(kind, from, to), { duration: Math.max(1, HANDOFF.ms), easing: 'linear', fill: 'both' })
+      ghostStop = setTimeout(endGhost, Math.max(1, HANDOFF.ms))
+      return
+    } catch { ghostAnim = null }
+  }
   raf = nextFrame(tick)
 }
 
@@ -247,6 +285,17 @@ export function handUnlock(mouse: boolean, reticle = true, from?: Point): void {
 export function notePointer(e: { pointerType?: string; clientX?: number; clientY?: number }, locked: boolean): void {
   if (locked || (e.pointerType && e.pointerType !== 'mouse')) return
   if (typeof e.clientX === 'number' && typeof e.clientY === 'number') last = { x: e.clientX, y: e.clientY }
+  // Freed, and the pointer moved off where the copy is heading: the real cursor, under the hand, is handed back now.
+  const run = ghostRun
+  if (ghostAnim && run?.kind === 'unlock' && run.to && Math.hypot(last.x - run.to.x, last.y - run.to.y) > FOLLOW_SLACK_PX) endGhost()
+}
+
+/** The art decoded before the first handoff, so its first frame is never a blank one. */
+function decodeArt(): void {
+  if (typeof Image !== 'function') return
+  for (const src of CURSOR_ART) {
+    try { const img = new Image(); img.src = src; void img.decode?.().catch(() => {}) } catch { /* drawn when it comes */ }
+  }
 }
 
 /**
@@ -263,6 +312,7 @@ export function installHandoff(locked: () => boolean): () => void {
   w?.addEventListener('pointerdown', hear, opts)
   w?.addEventListener('blur', endHandoff)
   d?.addEventListener('visibilitychange', endHandoff)
+  decodeArt()
   const off = (): void => {
     w?.removeEventListener('pointermove', hear, opts)
     w?.removeEventListener('pointerdown', hear, opts)

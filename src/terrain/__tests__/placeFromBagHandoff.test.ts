@@ -35,7 +35,7 @@ vi.mock('../../store/modeOrder', async (orig) => ({ ...(await orig<typeof import
 
 import { FREE_ATTR, resetMouseLockForTests, watchMouseFree } from '../../hooks/useMouseLock'
 import { HANDOFF_ATTR, MOTION_ATTR } from '../../hooks/cursorHandoff'
-import { armVirtualCursor, resetVirtualCursorForTests, startVirtualCursor, virtualCursorAt, virtualCursorOn, virtualCursorShown } from '../../hooks/virtualCursor'
+import { CURSOR_HOTSPOT, armVirtualCursor, resetVirtualCursorForTests, startVirtualCursor, virtualCursorAt, virtualCursorOn, virtualCursorShown } from '../../hooks/virtualCursor'
 import { setFingerInput } from '../../hooks/useFingerInput'
 import { setTerrainSession, type TerrainSession } from '../../store/useTerrain'
 import { terrainCursor } from '../../lib/terrain/terrainCursor'
@@ -157,7 +157,7 @@ describe('PLACE from a bag tile in MAIN, the mouse captured', () => {
     expect(doc.pointerLockElement).toBeNull()
     const copy = made.find((n) => n.className === 'cursor-ghost')!
     expect(copy.style.display).toBe('block')
-    expect(copy.style.transform).toBe(`translate3d(${tile.x - 8}px, ${tile.y - 14}px, 0)`)
+    expect(copy.style.transform).toBe(`translate3d(${tile.x - CURSOR_HOTSPOT.x}px, ${tile.y - CURSOR_HOTSPOT.y}px, 0)`)
     expect(marked(HANDOFF_ATTR)).toBe(true)
     expect(marked(MOTION_ATTR)).toBe(false)
     expect(marked(FREE_ATTR)).toBe(true)

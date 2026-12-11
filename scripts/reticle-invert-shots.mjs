@@ -76,7 +76,7 @@ const read = (page) => page.evaluate(() => {
   const b = r?.getBoundingClientRect()
   const st = r ? getComputedStyle(r) : null
   return {
-    reticle: r ? { centreX: b.left + 8, centreY: b.top + 6.2, midX: innerWidth / 2, midY: innerHeight / 2, visible: st.visibility, blend: st.mixBlendMode, parent: r.parentElement?.className?.toString().slice(0, 30) } : null,
+    reticle: r ? { centreX: b.left + 10, centreY: b.top + 8, midX: innerWidth / 2, midY: innerHeight / 2, visible: st.visibility, blend: st.mixBlendMode, parent: r.parentElement?.className?.toString().slice(0, 30) } : null,
     locked: !!document.pointerLockElement,
     freeMark: document.documentElement.hasAttribute('data-mouse-free'),
     vcursor: document.documentElement.hasAttribute('data-vcursor'),
@@ -99,11 +99,12 @@ const layCursor = (page, px, py) => page.evaluate(([px, py]) => {
   let i = document.getElementById('shot-cursor')
   if (!i) {
     i = document.createElement('img')
-    i.id = 'shot-cursor'; i.src = '/cursor/triangle-64.png'
-    Object.assign(i.style, { position: 'fixed', width: '16px', height: '16px', zIndex: 2147483647, pointerEvents: 'none' })
+    i.id = 'shot-cursor'; i.src = '/cursor/triangle-80.png'
+    Object.assign(i.style, { position: 'fixed', width: '20px', height: '20px', zIndex: 2147483647, pointerEvents: 'none' })
     document.body.appendChild(i)
   }
-  Object.assign(i.style, { left: `${px - 8}px`, top: `${py - 14}px`, display: 'block' })
+  // Its hotspot is its centre (src/hooks/virtualCursor.ts CURSOR_HOTSPOT).
+  Object.assign(i.style, { left: `${px - 10}px`, top: `${py - 8}px`, display: 'block' })
 }, [px, py])
 const unlayCursor = (page) => page.evaluate(() => { const i = document.getElementById('shot-cursor'); if (i) i.style.display = 'none' })
 
@@ -212,13 +213,15 @@ const CLIP = { x: 720 - 200, y: 450 - 60, width: 260, height: 200 }
       }, kind)
       for (let i = 0; i < FRAMES; i++) {
         const t = i * STEP
-        const handing = await page.evaluate(async (t) => {
+        const handing = await page.evaluate(async ([t, ms]) => {
           window.__fake = window.__t0 + t
-          // Two frames: the drawn triangle's tick runs at the moment.
+          // Two frames, then every animation (the reticle's layers, the drawn triangle's Web Animation) held at the moment.
           await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-          for (const a of document.querySelector('.terrain-crosshair')?.getAnimations() ?? []) { a.pause(); a.currentTime = t }
+          for (const a of document.getAnimations()) { a.pause(); a.currentTime = t }
+          // Past its length the drawn triangle is gone and the real cursor back, as its own timer (held back here) does.
+          if (t >= ms) { const g = document.querySelector('.cursor-ghost'); if (g) g.style.display = 'none'; document.documentElement.removeAttribute('data-cursor-handoff') }
           return document.documentElement.hasAttribute('data-cursor-handoff')
-        }, t)
+        }, [t, MS])
         // After a free's handoff the real cursor is back: laid in by hand.
         if (kind === 'free' && !handing) await layCursor(page, PTR.x, PTR.y)
         frames.push({ t: `${t} ms`, b64: await frame() })

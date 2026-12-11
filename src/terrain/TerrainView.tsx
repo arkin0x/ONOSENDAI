@@ -1200,11 +1200,11 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
 
   return (
     <>
-      {/* The reticle: the cursor's triangle drawn white with mix-blend-mode difference, so it is the colour inversion of
-          what is behind it (owner, 2026-12-11: "let's make the reticle a color inversion of what is behind it rather than
-          yellow"; styles.css .terrain-crosshair). Beside the box, not in it: the box is a stacking context of its own, and
-          a blend inside it would see only the box, never the scene's canvas. Under it, the tutorial's pulse ring (the
-          MINE step), which the reticle's mask would cut away. */}
+      {/* The reticle: the cursor's triangle in white or black, whichever stands out from the scene behind it, over a
+          hairline of the other (owner, 2026-12-11: "a color inversion of what is behind it", then "boost contrast
+          regardless of the underlying color"; styles.css .terrain-crosshair, backdrop-filter). Beside the box, not in
+          it, with nothing over it that would cut its backdrop off from the scene's canvas. Under it, the tutorial's
+          pulse ring (the MINE step), which the reticle's clip paths would cut away. */}
       <span className={`terrain-crosshair${covered ? ' is-covered' : ''}`} aria-hidden />
       <span className="terrain-crosshair-ring" aria-hidden />
       <div className={`terrainview${covered ? ' is-covered' : ''}${bag ? ' is-bag' : ''}${folded ? ' is-folded' : ''}`} role="group" aria-label="TERRAIN: block tools" aria-hidden={covered || undefined}>

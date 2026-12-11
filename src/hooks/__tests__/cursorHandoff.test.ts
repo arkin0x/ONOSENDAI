@@ -45,17 +45,24 @@ let reduce = false
 let made: Node[] = []
 const win = new Bus()
 const docBus = new Bus()
-let doc: Bus & { documentElement: Node; body: { appendChild: (n: Node) => void }; createElement: () => Node }
+let doc: Bus & { documentElement: Node; body: { appendChild: (n: Node) => void }; createElement: () => Node; querySelector: (sel: string) => Node | null }
+/** MAIN's reticle: the handoff sets its length and delay on it, never on the page's root. */
+let reticleNode = new Node()
+/** What the drawn triangle's element is made with: a Web Animation where the page has them (a test sets it). */
+let animate: ((keys: Keyframe[], opts: KeyframeAnimationOptions) => { cancel: () => void }) | null = null
 const flags = { ...HANDOFF }
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
   reduce = false
   made = []
+  reticleNode = new Node()
+  animate = null
   doc = Object.assign(docBus, {
     documentElement: new Node(),
     body: { appendChild: (n: Node): void => { made.push(n) } },
-    createElement: (): Node => new Node(),
+    createElement: (): Node => { const n = new Node(); if (animate) Object.assign(n, { animate }); return n },
+    querySelector: (sel: string): Node | null => (sel === '.terrain-crosshair' ? reticleNode : null),
   })
   vi.stubGlobal('document', doc)
   const w = globalThis as unknown as Record<string, unknown>
@@ -114,7 +121,8 @@ describe('the frames, part by part', () => {
     expect(glided.delay + glided.ms).toBeLessThanOrEqual(200)
     expect(HANDOFF.ms).toBeGreaterThanOrEqual(150)
     expect(HANDOFF.ms).toBeLessThanOrEqual(200)
-    expect(RETICLE_POP).toBe(1.35)
+    // Twice the old 1.35's growth (owner, 2026-12-11: "too subtle").
+    expect(RETICLE_POP).toBe(1.7)
   })
 })
 
@@ -124,7 +132,8 @@ describe('captured', () => {
     handLock(true, false)
     expect(root().hasAttribute(HANDOFF_ATTR)).toBe(false)
     expect(root().getAttribute(MOTION_ATTR)).toBe('settle-scale')
-    expect(root().props.get('--reticle-delay')).not.toBe('0ms')
+    expect(reticleNode.props.get('--reticle-delay')).toBe(`${Math.round(HANDOFF.ms * 0.35)}ms`)
+    expect(root().props.size).toBe(0)
     expect(ghost()!.style.display).toBe('block')
     expect(Number(ghost()!.style.opacity)).toBe(1)
     expect(ghostAt()).toEqual({ x: 300, y: 600 })
@@ -142,7 +151,8 @@ describe('captured', () => {
     mouseAt(300, 600)
     handLock(true, false)
     expect(root().getAttribute(MOTION_ATTR)).toBe('settle')
-    expect(root().props.get('--reticle-delay')).toBe('0ms')
+    expect(reticleNode.props.get('--reticle-delay')).toBe('0ms')
+    expect(reticleNode.props.get('--reticle-ms')).toBe(`${HANDOFF.ms}ms`)
     vi.advanceTimersByTime(96)
     expect(ghostAt()).toEqual({ x: 300, y: 600 })
     expect(Number(ghost()!.style.opacity)).toBeLessThan(0.6)
@@ -162,7 +172,7 @@ describe('freed', () => {
     expect(root().hasAttribute(HANDOFF_ATTR)).toBe(true)
     expect(root().getAttribute(MOTION_ATTR)).toBe('release-scale')
     expect(Number(ghost()!.style.opacity)).toBe(0)
-    // Gliding, it leaves the reticle: its point where the drawn triangle covers the reticle centred on the aim.
+    // Gliding, it leaves the reticle: its centre on the reticle's, on the aim.
     expect(ghostAt().x).toBeCloseTo(720 + CURSOR_HOTSPOT.x - RETICLE_CENTRE.x, 5)
     expect(ghostAt().y).toBeCloseTo(450 + CURSOR_HOTSPOT.y - RETICLE_CENTRE.y, 5)
     vi.advanceTimersByTime(80)
@@ -263,5 +273,45 @@ describe('instant, and never stuck', () => {
     expect(root().getAttribute(MOTION_ATTR)).toBe('settle-scale')
     endHandoff()
     expect(root().attrs.size).toBe(0)
+  })
+})
+
+describe('on the compositor (owner, 2026-12-11: "the animation from cursor to reticle seems choppy")', () => {
+  it('the drawn triangle is one Web Animation of its transform and opacity only, from frame 0 to the last, then handed back at its end', () => {
+    const runs: Array<{ keys: Keyframe[]; opts: KeyframeAnimationOptions; cancel: ReturnType<typeof vi.fn> }> = []
+    animate = (keys, opts) => { const run = { keys, opts, cancel: vi.fn() }; runs.push(run); return run }
+    const raf = vi.fn(() => 0)
+    vi.stubGlobal('requestAnimationFrame', raf)
+    mouseAt(300, 600)
+    handUnlock(true)
+    expect(runs).toHaveLength(1)
+    // No frame of it is stepped from script.
+    expect(raf).not.toHaveBeenCalled()
+    const { keys, opts } = runs[0]
+    expect(opts).toMatchObject({ duration: HANDOFF.ms, fill: 'both' })
+    for (const k of keys) expect(Object.keys(k).sort()).toEqual(['offset', 'opacity', 'transform'])
+    // From the reticle's centre to the pointer, fading in, as its frames say.
+    const at = (k: Keyframe): string => String(k.transform)
+    const tip = reticleTip()
+    expect(at(keys[0])).toBe(`translate3d(${tip.x - CURSOR_HOTSPOT.x}px, ${tip.y - CURSOR_HOTSPOT.y}px, 0)`)
+    expect(at(keys[keys.length - 1])).toBe(`translate3d(${300 - CURSOR_HOTSPOT.x}px, ${600 - CURSOR_HOTSPOT.y}px, 0)`)
+    expect(keys[0].opacity).toBe(0)
+    expect(keys[keys.length - 1].opacity).toBe(1)
+    expect(root().hasAttribute(HANDOFF_ATTR)).toBe(true)
+    vi.advanceTimersByTime(HANDOFF.ms)
+    expect(root().hasAttribute(HANDOFF_ATTR)).toBe(false)
+    expect(ghost()!.style.display).toBe('none')
+    expect(runs[0].cancel).toHaveBeenCalled()
+  })
+
+  it('freed, the pointer moving off where the copy is heading hands the real cursor back at once; a tremble does not', () => {
+    animate = () => ({ cancel: vi.fn() })
+    mouseAt(300, 600)
+    handUnlock(true)
+    win.fire('pointermove', { pointerType: 'mouse', clientX: 302, clientY: 601 })
+    expect(root().hasAttribute(HANDOFF_ATTR)).toBe(true)
+    win.fire('pointermove', { pointerType: 'mouse', clientX: 340, clientY: 600 })
+    expect(root().hasAttribute(HANDOFF_ATTR)).toBe(false)
+    expect(ghost()!.style.display).toBe('none')
   })
 })

@@ -7,7 +7,7 @@
  * - it starts at the screen's centre (then where it was left), moves by the
  *   captured mouse's movementX and movementY, and stays on the screen;
  * - hover, presses, clicks, the right button and the wheel reach the
- *   element under its point, with its coordinates; never the scene;
+ *   element under its centre, with its coordinates; never the scene;
  * - a press on a text field focuses it, a button keeps no focus;
  * - the wheel scrolls what it is over, unless the page cancels it;
  * - a touch never shows it and passes through untouched;
@@ -16,7 +16,7 @@
  * - the page's :hover looks are mirrored onto [data-vhover];
  * - the real cursor is the same triangle everywhere in the app (styles.css),
  *   at the same size and hotspot, never on the TV stream;
- * - the centre reticle is the same triangle, its point on the aim, and hides
+ * - the centre reticle is the same triangle, its centre on the aim, and hides
  *   while the drawn one shows (owner, 2026-12-10).
  */
 import { readFileSync } from 'node:fs'
@@ -177,14 +177,14 @@ const clickHere = (button = 0): void => {
 const drawn = (): El => body as unknown as El
 
 describe('where it is', () => {
-  it('starts over the centre reticle exactly (its point where its triangle covers the reticle), moves by movementX/Y, stays on the screen, and comes back where it was left', () => {
+  it('starts over the centre reticle exactly (its centre, where it clicks, on the reticle\'s), moves by movementX/Y, stays on the screen, and comes back where it was left', () => {
     startVirtualCursor()
     expect(virtualCursorOn()).toBe(true)
     expect(virtualCursorShown()).toBe(true)
-    // The reticle's centre on the screen's middle (640, 400), so the point 7.8 px under it, rounded to a pixel.
-    expect(virtualCursorAt()).toEqual({ x: 640, y: 408 })
+    // The reticle's centre on the screen's middle (640, 400), and the triangle clicks with that same centre.
+    expect(virtualCursorAt()).toEqual({ x: 640, y: 400 })
     moveBy(15, -7)
-    expect(virtualCursorAt()).toEqual({ x: 655, y: 401 })
+    expect(virtualCursorAt()).toEqual({ x: 655, y: 393 })
     moveBy(-5000, 5000)
     expect(virtualCursorAt()).toEqual({ x: 0, y: 799 })
     moveBy(9000, -9000)
@@ -196,7 +196,7 @@ describe('where it is', () => {
     expect(virtualCursorAt()).toEqual({ x: 700, y: 300 })
   })
 
-  it('is one element moved by a transform, its point on the spot, hidden when off', () => {
+  it('is one element moved by a transform, its centre on the spot, hidden when off', () => {
     let made: El | null = null
     page.createElement = (tag: string) => (made = new El(tag))
     startVirtualCursor()
@@ -249,7 +249,7 @@ describe('what it points at', () => {
     expect(field.types()).toContain('mouseleave')
   })
 
-  it('a click reaches the element under its point, with its coordinates, in the browser\'s order', () => {
+  it('a click reaches the element under its centre, with its coordinates, in the browser\'s order', () => {
     startVirtualCursor()
     moveTo(420, 220)
     label.heard.length = 0
@@ -611,36 +611,43 @@ describe('the real cursor (owner, 2026-12-03: "keep it the yellow arrow always")
   })
 })
 
-describe('the centre reticle (owner, 2026-12-10: "replace the + reticle with it"; 2026-12-11: "a color inversion of what is behind it")', () => {
+describe('the centre reticle (owner, 2026-12-10: "replace the + reticle with it"; 2026-12-11: "a color inversion of what is behind it", "boost contrast regardless of the underlying color")', () => {
   const css = readFileSync(resolve(__dirname, '../../styles.css'), 'utf8')
   const box = /\n\.terrain-crosshair,\n\.terrain-crosshair-ring \{([^}]*)\}/.exec(css)?.[1] ?? ''
-  const rule = /\n\.terrain-crosshair \{([^}]*)\}/.exec(css)?.[1] ?? ''
-  it('is the cursor\'s triangle, the same art at the same size, as a mask on white blended by difference: no yellow, no shadow', () => {
+  const layers = /\n\.terrain-crosshair::before,\n\.terrain-crosshair::after \{([^}]*)\}/.exec(css)?.[1] ?? ''
+  // Each layer's own rule (after the rule for both).
+  const halo = /\}\n\.terrain-crosshair::before \{([^}]*)\}/.exec(css)?.[1] ?? ''
+  const fill = /\}\n\.terrain-crosshair::after \{([^}]*)\}/.exec(css)?.[1] ?? ''
+  it('is the cursor\'s triangle at its size: the scene behind it thresholded to pure white or black, over a hairline of the other; no yellow, no blend', () => {
     expect(box).toContain(`width: ${CURSOR_SIZE}px;`)
     expect(box).toContain(`height: ${CURSOR_SIZE}px;`)
     expect(box).toContain('pointer-events: none;')
-    expect(rule).toContain('background: #fff;')
-    expect(rule).toContain(`-webkit-mask: url('${CURSOR_ART[0]}') 0 0 / ${CURSOR_SIZE}px ${CURSOR_SIZE}px no-repeat;`)
-    expect(rule).toContain(`mask: url('${CURSOR_ART[0]}') 0 0 / ${CURSOR_SIZE}px ${CURSOR_SIZE}px no-repeat;`)
-    expect(rule).toContain(`-webkit-mask-image: -webkit-image-set(url('${CURSOR_ART[0]}') 1x, url('${CURSOR_ART[1]}') 2x, url('${CURSOR_ART[2]}') 4x);`)
-    expect(rule).toContain(`mask-image: image-set(url('${CURSOR_ART[0]}') 1x, url('${CURSOR_ART[1]}') 2x, url('${CURSOR_ART[2]}') 4x);`)
-    expect(rule).toContain('mix-blend-mode: difference;')
-    expect(rule).not.toContain('filter')
-    expect(rule).not.toContain('background-image')
-    // The + is gone: no bars drawn round it.
-    expect(css).not.toMatch(/\.terrain-crosshair::(before|after)/)
+    // Both layers threshold what is behind them; the triangle inverts it, the hairline under it does not.
+    expect(layers).toContain('-webkit-backdrop-filter: grayscale(1) contrast(1000);')
+    expect(layers).toContain('backdrop-filter: grayscale(1) contrast(1000);')
+    expect(layers).toContain('inset: -2px;')
+    expect(fill).toContain('backdrop-filter: grayscale(1) contrast(1000) invert(1);')
+    expect(fill).toContain('-webkit-backdrop-filter: grayscale(1) contrast(1000) invert(1);')
+    expect(halo).not.toContain('invert')
+    // Cut by clip paths, never a mask (not to be trusted with backdrop-filter in Safari); no blend.
+    expect(fill).toMatch(/clip-path: path\('M[^']+'\);/)
+    expect(halo).toMatch(/clip-path: path\('M[^']+'\);/)
+    expect(css).not.toMatch(/\.terrain-crosshair[^{]*\{[^}]*(mask|mix-blend-mode)/)
+    // Where backdrop-filter is not known: white over a black hairline.
+    expect(css).toContain('@supports not ((backdrop-filter: grayscale(1)) or (-webkit-backdrop-filter: grayscale(1))) {\n  .terrain-crosshair::before { background: #000; }\n  .terrain-crosshair::after { background: #fff; }\n}')
   })
 
-  it('stands its own centre exactly on the screen\'s middle, the aim (owner, 2026-12-11: "exactly centered"), with no transform (the handoff\'s scale is its own, round that centre)', () => {
-    // On a whole pixel (the mask never resampled), its centre within half a pixel of the aim; a whole-pixel fallback first.
+  it('stands its own centre exactly on the screen\'s middle, the aim (owner, 2026-12-11: "exactly centered"), with no transform (the handoff\'s scale is its layers\' own, round that centre)', () => {
+    // On a whole pixel, its centre within half a pixel of the aim; a whole-pixel fallback first.
     expect(box).toContain(`left: round(nearest, calc(50% - ${RETICLE_CENTRE.x}px), 1px);`)
     expect(box).toContain(`top: round(nearest, calc(50% - ${RETICLE_CENTRE.y}px), 1px);`)
-    expect(box).toContain(`top: calc(50% - ${Math.round(RETICLE_CENTRE.y)}px);`)
+    expect(box).toContain(`top: calc(50% - ${RETICLE_CENTRE.y}px);`)
     expect(box).not.toContain('transform')
-    expect(rule).toContain(`transform-origin: ${RETICLE_CENTRE.x}px ${RETICLE_CENTRE.y}px;`)
-    // The mouse cursor still points with its tip.
-    expect(RETICLE_CENTRE.x).toBe(CURSOR_HOTSPOT.x)
-    expect(RETICLE_CENTRE.y).toBeLessThan(CURSOR_HOTSPOT.y)
+    // The layers' box is 2 px bigger all round, so their origin is the centre 2 px in.
+    expect(layers).toContain(`transform-origin: ${RETICLE_CENTRE.x + 2}px ${RETICLE_CENTRE.y + 2}px;`)
+    // The mouse cursor clicks with the same centre (owner, 2026-12-11: "the exact center of the triangle").
+    expect(CURSOR_HOTSPOT).toEqual(RETICLE_CENTRE)
+    expect(Number.isInteger(RETICLE_CENTRE.x) && Number.isInteger(RETICLE_CENTRE.y)).toBe(true)
   })
 
   it('hides while the drawn triangle stands in for the mouse over a card', () => {

@@ -52,7 +52,7 @@ import {
 import { registerEscape } from '../useEscape'
 import { setFingerInput } from '../useFingerInput'
 import { HANDOFF_ATTR, MOTION_ATTR } from '../cursorHandoff'
-import { armVirtualCursor, resetVirtualCursorForTests, virtualCursorAt, virtualCursorOn } from '../virtualCursor'
+import { CURSOR_HOTSPOT, armVirtualCursor, resetVirtualCursorForTests, virtualCursorAt, virtualCursorOn } from '../virtualCursor'
 import { clearWalkLook, takeWalkLook } from '../../lib/walkLook'
 import { WalkMouseLock } from '../../hud/WalkMouseLock'
 import { mount, textOf, type Host, type Mounted } from '../../test/elementRoot'
@@ -432,7 +432,7 @@ describe('a claim', () => {
       // The copy leaves from the drawn triangle's tile, the real cursor none meanwhile; nothing of the reticle fades.
       const copy = drawnNodes.find((n) => n.className === 'cursor-ghost')!
       expect(copy.style.display).toBe('block')
-      expect(copy.style.transform).toBe(`translate3d(${tile.x - 8}px, ${tile.y - 14}px, 0)`)
+      expect(copy.style.transform).toBe(`translate3d(${tile.x - CURSOR_HOTSPOT.x}px, ${tile.y - CURSOR_HOTSPOT.y}px, 0)`)
       expect(doc.documentElement.hasAttribute(HANDOFF_ATTR)).toBe(true)
       expect(doc.documentElement.hasAttribute(MOTION_ATTR)).toBe(false)
       expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
@@ -464,7 +464,7 @@ describe('a claim', () => {
     expect(mouseLocked()).toBe(false)
     expect(virtualCursorOn()).toBe(false)
     const copy = drawnNodes.find((n) => n.className === 'cursor-ghost')!
-    expect(copy.style.transform).toBe(`translate3d(${at.x - 8}px, ${at.y - 14}px, 0)`)
+    expect(copy.style.transform).toBe(`translate3d(${at.x - CURSOR_HOTSPOT.x}px, ${at.y - CURSOR_HOTSPOT.y}px, 0)`)
     expect(doc.documentElement.hasAttribute(MOTION_ATTR)).toBe(false)
   })
 

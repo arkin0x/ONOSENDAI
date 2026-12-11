@@ -8,14 +8,16 @@
  * - the triangle's own centre (RETICLE_CENTRE) stands exactly on the middle of the screen, the aim, by the element's box
  *   and by the pixels drawn (their centroid, within half a pixel), at 1x, 2x and 3x (owner, 2026-12-11: "i want the new
  *   reticle to be exactly centered"); centred in a hold's ring;
- * - it is the inversion of the scene behind it: light over dark space, dark over a bright block (the WebGL canvas
- *   cleared to each in turn), its mix-blend-mode difference; no yellow anywhere;
+ * - it stands out from the scene behind it whatever its colour (owner, 2026-12-11: "boost contrast regardless of the
+ *   underlying color"): pure white over dark space and over Driftsilt, pure black over a bright block, either over a
+ *   mid grey with its hairline of the other (the WebGL canvas cleared to each in turn): backdrop-filter really reads
+ *   the scene's canvas; no yellow anywhere;
  * - a SMASH or SURVEY hold's ring holds the whole triangle with room round it;
  * - it hides while the drawn triangle stands in for a captured mouse over a card (:root[data-vcursor]), under the open
  *   bag and the phone's open menu, and while the mouse is free (:root[data-mouse-free]), the tutorial's pulse too unless
  *   it is kept (PULSE_SHOWS_WHEN_FREE), save while it lets go;
- * - the handoff's motion (hooks/cursorHandoff.ts): the attribute gives the reticle its animation, length and delay;
- *   reduced motion gives none; the real cursor is none for a free's handoff.
+ * - the handoff's motion (hooks/cursorHandoff.ts): the attribute gives the reticle's layers their animation, length and
+ *   delay; reduced motion gives none; the real cursor is none for a free's handoff.
  *
  * Skipped, saying so, where Playwright's Chromium is not installed (set PLAYWRIGHT_BROWSERS_PATH to where it is).
  */
@@ -66,6 +68,8 @@ interface Drawn {
   mean: number
   /** Whether any pixel near the middle is yellow (red and green high, blue low). */
   yellow: boolean
+  /** The share of its pixels that are near pure black or pure white (their mean under 40 or over 215). */
+  pure: number
 }
 
 interface Seen {
@@ -75,6 +79,9 @@ interface Seen {
   /** Over dark space (black) and over a bright block (a light grey-yellow). */
   dark: Drawn
   light: Drawn
+  /** Over Driftsilt's face (#946100) and a mid grey (#808080): colours an inversion turned grey. */
+  driftsilt: Drawn
+  midGrey: Drawn
   /** The inner edge of the hold ring's line, in CSS pixels. */
   ringInner: number
   /** The top of the ring's name plate under it, below the middle, in CSS pixels. */
@@ -138,6 +145,7 @@ async function drawnOver(tab: Page, mid: { x: number; y: number }, scale: number
     let count = 0
     let sum = 0
     let yellow = false
+    let pure = 0
     // How far a pixel is from the scene's colour, 0 to 1: the triangle's coverage of it, its edges' part included.
     const cover = (i: number): number => Math.min(1, (Math.abs(d[i] - base[0]) + Math.abs(d[i + 1] - base[1]) + Math.abs(d[i + 2] - base[2])) / (3 * 0.85 * 255))
     for (let y = 0; y < c.height; y++) {
@@ -147,11 +155,13 @@ async function drawnOver(tab: Page, mid: { x: number; y: number }, scale: number
         if (near(x, y) && !blue(i)) { const k = cover(i); wx += k * ((x + 0.5) / scale - half); wy += k * ((y + 0.5) / scale - half); wsum += k }
         if (!mine(x, y)) continue
         count++
-        sum += (d[i] + d[i + 1] + d[i + 2]) / 3
+        const v = (d[i] + d[i + 1] + d[i + 2]) / 3
+        sum += v
+        if (v < 40 || v > 215) pure++
         reach = Math.max(reach, Math.hypot((x + 0.5) / scale - half, (y + 0.5) / scale - half))
       }
     }
-    return { centre: wsum > 0 ? { x: wx / wsum, y: wy / wsum } : null, reach, count, mean: count ? sum / count : NaN, yellow }
+    return { centre: wsum > 0 ? { x: wx / wsum, y: wy / wsum } : null, reach, count, mean: count ? sum / count : NaN, yellow, pure: count ? pure / count : 0 }
   }, { b64: shot.toString('base64'), half, scale, bg })
 }
 
@@ -174,6 +184,8 @@ async function look(w: number, h: number, scale: number, touch: boolean): Promis
     }, RETICLE_CENTRE)
     const dark = await drawnOver(tab, box.mid, scale, [0, 0, 0])
     const light = await drawnOver(tab, box.mid, scale, [0.92, 0.9, 0.82])
+    const driftsilt = await drawnOver(tab, box.mid, scale, [0x94 / 255, 0x61 / 255, 0])
+    const midGrey = await drawnOver(tab, box.mid, scale, [0.5, 0.5, 0.5])
     await tab.evaluate(() => (window as unknown as { paint: (r: number, g: number, b: number) => void }).paint(0, 0, 0))
     const ring = await tab.evaluate(() => {
       const circle = document.querySelector('.hold-ring__track')!
@@ -184,7 +196,7 @@ async function look(w: number, h: number, scale: number, touch: boolean): Promis
       const label = document.querySelector('.hold-ring__label')!.getBoundingClientRect()
       return { inner: r.width / 2 - line / 2, labelTop: label.top - innerHeight / 2 }
     })
-    const blend = await tab.evaluate(() => getComputedStyle(document.querySelector('.terrain-crosshair')!).mixBlendMode)
+    const blend = await tab.evaluate(() => getComputedStyle(document.querySelector('.terrain-crosshair')!, '::after').backdropFilter)
     const shownWith = (attrs: Record<string, string>, pulse = false, { ring = false, bag = false, covered = false } = {}): Promise<boolean> => tab.evaluate(({ attrs, pulse, ring, bag, covered }) => {
       const root = document.documentElement
       const r = document.querySelector('.terrain-crosshair')!
@@ -217,11 +229,13 @@ async function look(w: number, h: number, scale: number, touch: boolean): Promis
     const releasingFree = await shownWith({ [FREE_ATTR]: '', [MOTION_ATTR]: 'release-scale' })
     const animation = (value: string): Promise<string> => tab.evaluate(({ attr, value }) => {
       const root = document.documentElement
-      root.style.setProperty('--reticle-ms', '130ms')
-      root.style.setProperty('--reticle-delay', '60ms')
+      const r = document.querySelector<HTMLElement>('.terrain-crosshair')!
+      // Set on the reticle, as hooks/cursorHandoff.ts sets them; both layers move alike.
+      r.style.setProperty('--reticle-ms', '130ms')
+      r.style.setProperty('--reticle-delay', '60ms')
       root.setAttribute(attr, value)
-      const st = getComputedStyle(document.querySelector('.terrain-crosshair')!)
-      const out = `${st.animationName} ${st.animationDuration} ${st.animationDelay}`
+      const read = (layer: string): string => { const st = getComputedStyle(r, layer); return `${st.animationName} ${st.animationDuration} ${st.animationDelay}` }
+      const out = read('::after') === read('::before') ? read('::after') : `${read('::after')} / ${read('::before')}`
       root.removeAttribute(attr)
       return out
     }, { attr: MOTION_ATTR, value })
@@ -237,13 +251,13 @@ async function look(w: number, h: number, scale: number, touch: boolean): Promis
     const cursor = await cursorWith(false)
     await tab.emulateMedia({ reducedMotion: 'reduce' })
     const reducedMotion = await animation('settle-scale')
-    return { ...box, dark, light, ringInner: ring.inner, labelTop: ring.labelTop, blend, hiddenOnCard, hiddenFree, pulsedFree, pulsedKept, ringFree, ringKept, ringCaptured, keptOverHides, hiddenBag, hiddenCovered, releasingFree, motion, reducedMotion, handoffCursor, cursor }
+    return { ...box, dark, light, driftsilt, midGrey, ringInner: ring.inner, labelTop: ring.labelTop, blend, hiddenOnCard, hiddenFree, pulsedFree, pulsedKept, ringFree, ringKept, ringCaptured, keptOverHides, hiddenBag, hiddenCovered, releasingFree, motion, reducedMotion, handoffCursor, cursor }
   } finally {
     await ctx.close()
   }
 }
 
-describe.skipIf(!HAVE_CHROMIUM)('the centre reticle is the triangle, inverted against the scene, its point on the aim (owner, 2026-12-10, 2026-12-11)', () => {
+describe.skipIf(!HAVE_CHROMIUM)('the centre reticle is the triangle, white or black against the scene, its centre on the aim (owner, 2026-12-10, 2026-12-11)', () => {
   for (const [name, w, h, scale, touch] of [['phone 390x844', 390, 844, 3, true], ['desktop 1440x900', 1440, 900, 1, false], ['laptop 1280x800 at 2x', 1280, 800, 2, false]] as const) {
     it(`${name}: its centre is the screen's middle, exactly; light over dark space, dark over a bright block, never yellow; inside a hold's ring; hidden while the drawn triangle shows or the mouse is free; the handoff's motion`, async () => {
       const seen = await look(w, h, scale, touch)
@@ -252,8 +266,8 @@ describe.skipIf(!HAVE_CHROMIUM)('the centre reticle is the triangle, inverted ag
       expect(Number.isInteger(seen.corner.y)).toBe(true)
       expect(Math.abs(seen.hot.x - seen.mid.x)).toBeLessThanOrEqual(0.5)
       expect(Math.abs(seen.hot.y - seen.mid.y)).toBeLessThanOrEqual(0.5)
-      // The blend reaches the WebGL canvas: the triangle is the inversion of what is behind it.
-      expect(seen.blend).toBe('difference')
+      // Thresholded, then inverted: the triangle is white or black, whichever stands out from what is behind it.
+      expect(seen.blend).toBe('grayscale(1) contrast(1000) invert(1)')
       for (const drawn of [seen.dark, seen.light]) {
         expect(drawn.count).toBeGreaterThan(20 * scale * scale)
         expect(drawn.yellow).toBe(false)
@@ -266,6 +280,14 @@ describe.skipIf(!HAVE_CHROMIUM)('the centre reticle is the triangle, inverted ag
       }
       expect(seen.dark.mean).toBeGreaterThan(170)
       expect(seen.light.mean).toBeLessThan(80)
+      // A colour an inversion turned grey: pure white over Driftsilt (darker than half), and pure black or white over a
+      // mid grey, the hairline of the other round it. Each drawn about as fully as over black (backdrop-filter reads the
+      // canvas; at 1x its edge pixels, half covered, are nearer the scene's colour and fewer count).
+      expect(seen.driftsilt.count).toBeGreaterThan(seen.dark.count * 0.55)
+      expect(seen.driftsilt.mean).toBeGreaterThan(235)
+      expect(seen.driftsilt.pure).toBeGreaterThan(0.8)
+      expect(seen.midGrey.count).toBeGreaterThan(seen.dark.count * 0.55)
+      expect(seen.midGrey.pure).toBeGreaterThan(0.8)
       expect(seen.labelTop).toBeGreaterThan(seen.ringInner)
       expect(seen.hiddenOnCard).toBe(true)
       // Free with a mouse: hidden, the real cursor the only triangle.
@@ -288,7 +310,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the centre reticle is the triangle, inverted ag
       expect(seen.reducedMotion.split(' ')[0]).toBe('none')
       if (!touch) {
         expect(seen.handoffCursor).toBe('none')
-        expect(seen.cursor).toContain('triangle-16.png')
+        expect(seen.cursor).toContain('triangle-20.png')
       }
     }, 60_000)
   }

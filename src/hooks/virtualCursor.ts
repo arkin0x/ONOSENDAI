@@ -11,7 +11,7 @@
  * is kept: the real pointer stays hidden and this module draws the triangle
  * in its place, moved by the captured mouse's movementX and movementY,
  * kept on the screen, starting where it was last left (the screen's centre
- * the first time). Whatever lies under its point hears the mouse as if the
+ * the first time). Whatever lies under its centre (its hotspot) hears the mouse as if the
  * real pointer were there: moves, hover (over, out, enter, leave, and the
  * page's :hover looks, mirrored on [data-vhover]), presses, clicks, double
  * clicks, the right button, and the wheel, which scrolls what it is over.
@@ -48,19 +48,23 @@
 import { isSceneCanvas } from '../scene/sceneCanvas'
 import { endHandoff } from './cursorHandoff'
 
-/** The triangle's size, in CSS pixels, for the real cursor and the drawn one alike. */
-export const CURSOR_SIZE = 16
-/** Where the triangle points: the tip of its lower point, in CSS pixels from its top left (scripts/cursor-art.mjs). */
-export const CURSOR_HOTSPOT = { x: 8, y: 14 } as const
+/** The triangle's size, in CSS pixels, for the real cursor and the drawn one alike (owner, 2026-12-11: "the cursor could be 4px larger"). */
+export const CURSOR_SIZE = 20
 /**
- * The centre of the triangle's shape, in CSS pixels from its top left: the centre of its three-fold symmetry (the
- * vector's, scripts/cursor-art.mjs; the drawn art's centroid at every size is within 0.02 px of it), where its three
- * corners are equally far, so it reads centred in a circle. MAIN's centre reticle stands this on the aim (styles.css
- * .terrain-crosshair; owner, 2026-12-11: "i want the new reticle to be exactly centered"); the cursor points with its tip.
+ * The centre of the triangle's shape, in CSS pixels from its top left: the centre of its three-fold symmetry, where its
+ * three corners are equally far, so it reads centred in a circle. The art is framed so it falls on a whole pixel
+ * (scripts/cursor-art.mjs). MAIN's centre reticle stands this on the aim (styles.css .terrain-crosshair; owner,
+ * 2026-12-11: "i want the new reticle to be exactly centered").
  */
-export const RETICLE_CENTRE = { x: 8, y: 6.2 } as const
+export const RETICLE_CENTRE = { x: 10, y: 8 } as const
+/**
+ * Where the triangle points and clicks: its centre, the same point as the reticle's (owner, 2026-12-11: "the bottom
+ * corner is the hot pixel for clicking instead of the exact center of the triangle"), so capturing or freeing the mouse
+ * puts the pointer exactly where the reticle was, and a click lands on what is under the triangle's middle.
+ */
+export const CURSOR_HOTSPOT = RETICLE_CENTRE
 /** The triangle at 1x, 2x and 4x (public/cursor/, drawn by scripts/cursor-art.mjs). */
-export const CURSOR_ART = ['/cursor/triangle-16.png', '/cursor/triangle-32.png', '/cursor/triangle-64.png'] as const
+export const CURSOR_ART = ['/cursor/triangle-20.png', '/cursor/triangle-40.png', '/cursor/triangle-80.png'] as const
 /** The attribute that stands for :hover on what is under the triangle (the page's :hover rules are mirrored onto it). */
 export const HOVER_ATTR = 'data-vhover'
 
@@ -165,7 +169,7 @@ export function startVirtualCursor(): void {
   // A handoff's yellow copy under way (hooks/cursorHandoff.ts) goes: this triangle is the one now.
   endHandoff()
   const w = viewport()
-  // At first, drawn over the reticle exactly: its point where its triangle covers the reticle's, centred on the aim.
+  // At first, drawn over the reticle exactly: its centre on the aim.
   x = Number.isFinite(x) ? clamp(x, 0, w.width - 1) : Math.round(w.width / 2 + CURSOR_HOTSPOT.x - RETICLE_CENTRE.x)
   y = Number.isFinite(y) ? clamp(y, 0, w.height - 1) : Math.round(w.height / 2 + CURSOR_HOTSPOT.y - RETICLE_CENTRE.y)
   mirrorHoverRules()

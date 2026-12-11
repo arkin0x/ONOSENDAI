@@ -42,6 +42,8 @@ import { useSmashFx } from './useSmashFx'
 import { addCharge, addDrops, carriedInto, carryDrops, keepOnlyDrops, openTerrainDb, readCharges, readDrops, removeDrops, takeCharge } from '../lib/terrain/terrainDb'
 import { BLAST_HALF, FUSE_BEEPS, FUSE_MS, RESTORE_GRACE_MS, bodyAt, blastCells, cellKey, exactOffset, keptStale, makeDrop, stepCells, tidyDrops, tidyKeptCharges, type Drop, type KeptCharge, type Spot } from '../lib/terrain/quarry'
 import { blastSound, fuseBeeps, pickupSound } from '../lib/blueprint/smashSound'
+import { sfx } from '../lib/sfx'
+import { rarestSoundOf } from '../lib/sfxFiles'
 import { noteMining } from './miningStats'
 import { noteInventory } from './inventorySync'
 
@@ -268,7 +270,12 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
   // in batches (store/quarryHoming.ts BATCH_MS), so it writes at most once a batch.
   if (s.db) void carryDrops(s.db, st.owner, inv, taken).catch(() => { /* kept in memory */ })
   const t = performance.now()
-  if (!flying || t - lastPickup >= PICKUP_GAP_MS) { lastPickup = t; pickupSound() }
+  // A rare block among them (lib/sfxFiles.ts RARE_TIERS): the rarest one's tier sound in place of the pickup, one sound
+  // for the pickup, never both, as mining one (store/useTerrain.ts mine). A stream's gap never holds it back: a rare
+  // drop is never lost in the run of pickups round it.
+  const rare = rarestSoundOf(got.keys())
+  if (rare) { lastPickup = t; sfx.play(rare) }
+  else if (!flying || t - lastPickup >= PICKUP_GAP_MS) { lastPickup = t; pickupSound() }
   // The evaporation timer stands: carrying drops never brings the soonest one sooner (prune sets it again).
   if (!left.length) clearTimeout(pruneTimer)
   return n

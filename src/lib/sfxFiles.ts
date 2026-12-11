@@ -92,6 +92,13 @@ export function rareSoundOf(kind: number): RareSound | null {
   return RARE_BY_ID.get(kind) ?? null
 }
 
+/** The rarest tier's sound among these block kinds (a Quarry Charge's drops picked up together), or null when none is rare. */
+export function rarestSoundOf(kinds: Iterable<number>): RareSound | null {
+  let best = -1
+  for (const k of kinds) best = Math.max(best, RARE_TIERS.findIndex((t) => t.id === k))
+  return best < 0 ? null : RARE_TIERS[best].sound
+}
+
 /** Whether a sound is a rare tier's. */
 export const isRareSound = (sound: SfxFileSound): sound is RareSound => sound in RARE_FILES
 

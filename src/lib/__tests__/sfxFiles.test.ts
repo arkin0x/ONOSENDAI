@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const audio = vi.hoisted(() => ({ ctx: null as unknown, make: null as null | (() => unknown) }))
 vi.mock('../audioContext', () => ({ audioContext: () => (audio.make ? audio.make() : audio.ctx), wantSound: () => undefined }))
 
-import { RARE_FILES, RARE_TIERS, SFX_FILES, SFX_FILE_LEVEL, SFX_FILE_PITCH, loadSfxFiles, pickSfxFile, playSfxFile, preloadSfxFiles, rareSoundOf, resetSfxFiles, sfxFileUrl, type SfxFileBuffers } from '../sfxFiles'
+import { RARE_FILES, RARE_TIERS, SFX_FILES, SFX_FILE_LEVEL, SFX_FILE_PITCH, loadSfxFiles, pickSfxFile, playSfxFile, preloadSfxFiles, rareSoundOf, rarestSoundOf, resetSfxFiles, sfxFileUrl, type SfxFileBuffers } from '../sfxFiles'
 import { EMPTY, KINDS, blockName } from '../terrain/blocks'
 import { B, RARE, RARE_HOURS_R4 } from '../terrain/generate'
 import { preloadSfx, resetSfx, sfx } from '../sfx'
@@ -273,6 +273,13 @@ describe('the rare tiers (owner, 2026-12-11: "special sounds for mining rare blo
     for (const k of KINDS) if (!RARE_TIERS.some((t) => t.id === k.id)) expect(rareSoundOf(k.id)).toBeNull()
     expect(rareSoundOf(EMPTY)).toBeNull()
     expect(rareSoundOf(255)).toBeNull()
+  })
+
+  it('among several kinds (a Quarry Charge\'s drops picked up together): the rarest tier\'s sound, or none', () => {
+    expect(rarestSoundOf([1, 42, 197, 193])).toBe('genesis')
+    expect(rarestSoundOf([42, 2])).toBe('glowcore')
+    expect(rarestSoundOf([1, 2, 3])).toBeNull()
+    expect(rarestSoundOf([])).toBeNull()
   })
 
   it('files served from audio/blocks as MP3; the commoner tiers vary, the rarest four are one signature each', () => {

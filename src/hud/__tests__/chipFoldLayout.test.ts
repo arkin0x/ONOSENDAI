@@ -11,7 +11,8 @@
  *   - few: CHAIN alone in the row (the held room under it empty);
  *   - row full: CHAIN, NEARBY 168 +12, who is here and NOW PLAYING (a second line beside MAIN's compass on a phone);
  *   - many: the row, a notice, the line, XOR BITS, a toast;
- *   - many with XOR BITS 44px tall, as the CHAIN chip (open PR #1235): the arrow follows the real height;
+ *   - many with XOR BITS drawn 20px taller than v2's 44px plate (#1235 made it the row's height, so the old 44px
+ *     variant became the plain case): the arrow follows the real height;
  *   - folded: alone where the first chip would be; and folded in BUILD, under BUILD's bar, which never folds.
  * With the CHAIN chip's panel open the arrow is out of sight with every other chip (styles.css "One chip open") and
  * keeps its box, so it never shows over or under the panel and nothing moves as the panel opens or closes.
@@ -49,8 +50,8 @@ const CHAIN_BODY = '<div class="explorer__body hudplate hudpanel chamfered"><div
   + '<p class="liveswitch__line">LIVE: your moves and what you hide go to the relays.</p></div></div>'
 const NOTICE = '<div class="hudnotices" role="status"><div class="hudnotices__first"><button class="hudnotice hudnotice--warn chamfered"><span class="hudnotice__words">PUBLISHING PAUSED</span></button></div></div>'
 const LINE = '<div class="explorer linescrub"><div class="explorer__chiprow"><button class="explorer__toggle linescrub__chip chamfered"><span class="explorer__words">HYPERSPACE 105</span></button></div></div>'
-/** XOR BITS: its 29px plate as on v2, or 44px tall as the CHAIN chip, its tap area no longer taken back (open PR #1235). */
-const bits = (tall: boolean): string => `<div class="bits"><button class="bits__toggle"${tall ? ' style="margin:0"' : ''}><span class="bits__plate hudplate chamfered"${tall ? ' style="height:44px"' : ''}>XOR BITS</span></button></div>`
+/** XOR BITS: its plate as on v2 (the row's 44px, #1235), or 64px tall with its tap area grown to hold it, to see the arrow follow. */
+const bits = (tall: boolean): string => `<div class="bits"><button class="bits__toggle"${tall ? ' style="height:auto"' : ''}><span class="bits__plate hudplate chamfered"${tall ? ' style="height:64px"' : ''}>XOR BITS</span></button></div>`
 const TOAST = '<div class="hyperbar hyperbar--found hyperbar--toast" role="status"><span class="hyperbar__text"><span class="hyperbar__meta">Starred</span></span></div>'
 const BUILD = '<div class="hyperbar buildbar" role="group"><div class="buildbar__head"><span class="hyperbar__text"><span class="hyperbar__label">BUILD</span></span></div></div>'
 
@@ -145,8 +146,8 @@ describe.skipIf(!HAVE_CHROMIUM)('the fold arrow right under the lowest chip, in 
           expect(lowest, `${s}: a chip above the arrow`).not.toBeNull()
           expect(Math.abs(arrow.t - (lowest! + gap)), `${s}: arrow top ${arrow.t}, lowest chip's foot ${lowest} + ${gap}`).toBeLessThanOrEqual(0.5)
         }
-        // XOR BITS 44px tall (#1235) takes the arrow down by what it grew: the real height is followed.
-        expect(m.manyTall.arrow.t - m.many.arrow.t).toBeGreaterThan(10)
+        // XOR BITS 20px taller takes the arrow down by what it grew: the real height is followed.
+        expect(Math.abs(m.manyTall.arrow.t - m.many.arrow.t - 20), 'the arrow down by what XOR BITS grew').toBeLessThanOrEqual(0.5)
         // Folded with nothing kept: alone where the first chip would be.
         expect(m.folded.lowest).toBeNull()
         expect(Math.abs(m.folded.arrow.t - m.folded.stackTop), 'folded: at the stack\'s top').toBeLessThanOrEqual(0.5)

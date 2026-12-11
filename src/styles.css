@@ -5835,6 +5835,12 @@ select.avatars__input option:checked {
  * MAIN's controls (the walk pad, PLACE, SMASH and SURVEY, JUMP and DOWN) step aside in their places while it is up, so
  * nothing moves and nothing shows through. The scene still turns on a drag. */
 .app:has(.deploybar--main) :is(.terrain-tools, .walkstick, .walkstick-home, .walkside, .touchpad--mode-walk) { visibility: hidden; pointer-events: none; }
+/* One placing layout on a touch screen (below): SMASH, SURVEY and PLACE still stand down, but the stick and JUMP and DOWN
+   stay beside the cards where the screen leaves them room. */
+@media (min-width: 660px) {
+  .app:has(.deploybar--placing.deploybar--main) :is(.walkstick, .walkstick-home, .walkside, .touchpad--mode-walk) { visibility: visible; pointer-events: auto; }
+  .app:has(.deploybar--placing.deploybar--main) .touchpad--mode-walk { pointer-events: none; }
+}
 /* Placing on a phone on its side (reviews of #1149): 35% of 390px left the cards no room under HIDE and the tabs, so
  * no card showed, and 360px wide reached the cross on a smaller phone. On a short screen on its side, up to 1100px wide
  * (past it the menu's columns open over the edges), the cards dock at the left in MAIN and in VIEW alike (VIEW's below,
@@ -17457,7 +17463,7 @@ body:has(.deploybar--main) .terrain-held { visibility: hidden; }
 .app--bag :is(
   .hamburger-menu, .touchpad, .touchops, .walkside, .walkstick, .terraindock, .nudgebtn, .scanvisor, .viewstar, .flyorbs,
   .scanorbs, .terrain-viewline, .hudline, .terrain-placehere, .terrain-gravity, .chatdock__chip, .goalgroup, .deploybar, .routeov,
-  .viewaim, .slotmenu
+  .viewaim, .slotmenu, .deploybar__over
 ) {
   visibility: hidden !important;
   pointer-events: none !important;
@@ -21980,6 +21986,87 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   cursor: pointer;
 }
 .pfov__reset:disabled { opacity: 0.4; cursor: default; }
+
+/* ---- One placing layout (owner, 2026-12-09, from his phone: "both GO and VIEW mode should look the same. lets
+   eliminate the whole menu row altogether while placing. put the GO/VIEW toggle button top right-aligned above the hide
+   panel. under it should be the hotbar. left and right should be move and jump/down respectively. in VIEW mode the only
+   difference will be no movement controls"; and "maybe the hide overlay should go center above the hotbar and slightly
+   shorter ... then the reticle wont be fighting for space").
+   A touch screen only (hud/DeployBar.tsx deploybar--placing). From the bottom: the hotbar where the bottom row stood,
+   the cards centred over it at its width, 8px up, and over their top right corner BAG and VIEW (PlacingTop). MAIN keeps
+   the stick on the left and JUMP and DOWN on the right where they always stand, beside the cards when the screen is
+   wide enough; SMASH, SURVEY and PLACE stand down. VIEW has no stick. */
+/* The hotbar drops into the row's place while placing: beats the terrain's own .app:has() rules by coming last. */
+.app:has(.deploybar--placing) { --hotbar-bottom: var(--dock-bottom); }
+/* The cards' sizes, read by .deploybar--placing and the row over it alone. They rest on the dock's sizes, which the
+   terrain sets with :has() rules, so a browser without :has() (Safari before 15.4) gets neither, as it gets none of
+   the dock's own layout. */
+.app {
+  --place-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + 8px);
+  /* Shorter than before (294px): never above 84px from the top, under BAG and VIEW's row and its 6px gap. */
+  --place-h: min(212px, calc(100dvh - var(--place-bottom) - var(--dock-row) - 6px - 84px));
+  --place-w: max(var(--dock-w), min(360px, calc(100vw - 16px)));
+}
+.app:has(.deploybar--placing) .terraindock { display: none; }
+/* The row's other buttons that stand on it from elsewhere (MENU, VIEW's star, RECALL, PLACE HERE, HOSAKA's mark): gone with
+   it, whatever rule draws them in VIEW. */
+.app:has(.deploybar--placing) :is(.terrain-placehere, .terrain-viewline, .touchops__cancel, .hosaka-pulse, .viewstar, .hamburger-menu) {
+  display: none !important;
+}
+/* BAG's key is a desktop's: no stray I on a finger's row. */
+.deploybar__over .terrain-key { display: none; }
+.app .deploybar.deploybar--placing {
+  left: 50%;
+  right: auto;
+  bottom: var(--place-bottom);
+  width: var(--place-w);
+  max-width: none;
+  height: var(--place-h);
+  max-height: none;
+  translate: calc(-50% + var(--hud-skew, 0px)) 0;
+}
+.deploybar__over {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--place-bottom) + var(--place-h) + 6px);
+  width: var(--place-w);
+  translate: calc(-50% + var(--hud-skew, 0px)) 0;
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--dock-gap);
+  z-index: 120;
+  pointer-events: none;
+}
+.deploybar__over .terraindock__btn { pointer-events: auto; width: max(44px, var(--dock-slot)); }
+.deploybar__over .terraindock__btn--view { width: calc(2 * max(44px, var(--dock-slot)) + var(--dock-gap)); }
+.deploybar__over .terraindock__btn--view.is-on { --border-c: #ffb020; color: #ffb020; }
+.deploybar__over .terraindock__btn:disabled { opacity: 0.45; cursor: default; }
+/* HIDE and CANCEL stacked in a column on the right, the whole height (owner: "an alternate layout with hide and cancel
+   buttons vertical on the right side would work nicely"): the row they had is the height the panel gave up. The name,
+   the status line and the cards keep the left. HOSAKA's ask stacks the same way. */
+.app .deploybar.deploybar--placing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px;
+  grid-template-rows: 20px 22px minmax(0, 1fr);
+  column-gap: 8px;
+  row-gap: 7px;
+}
+.deploybar--placing .deploybar__head { display: contents; }
+/* The cards' compact face in GO as in VIEW: the track is the container their height is read from (above, "A card
+   shorter than it is drawn"), which MAIN only had on a phone on its side. */
+.deploybar.deploybar--placing .dcards__track { container: dtrack / size; }
+.deploybar--placing .deploybar__titleline { grid-column: 1; grid-row: 1; }
+.deploybar--placing .dstrip__wrap { grid-column: 1; grid-row: 2; }
+.deploybar--placing .dcards { grid-column: 1; grid-row: 3; }
+.deploybar--placing .deploybar__actions { grid-column: 2; grid-row: 1 / -1; height: auto; flex-direction: column; gap: 6px; }
+.deploybar--placing .deploybar__actions > * { flex: 1 1 0; width: auto; min-height: 44px; }
+/* Two buttons of one size, stacked: HIDE's fill says which is the one to press. */
+/* HIDE reads down the column at this width: the word only, its arrow under it. */
+.deploybar--placing .deploybar__deploy { flex-direction: column; padding: 0 6px; letter-spacing: 0.16em; white-space: normal; text-align: center; }
+/* A narrow phone (360px): the column gives the cards the room the six arrows need. */
+@media (max-width: 380px) {
+  .app .deploybar.deploybar--placing { grid-template-columns: minmax(0, 1fr) 74px; }
+}
 
 /* Settings > Interface: Open cyberspace links here, the words and ALLOW on the right (hud/CyberspaceLinksSetting.tsx).
    The button keeps its width whether it says ALLOW or ASKED, so nothing moves after the tap. */

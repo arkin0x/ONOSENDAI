@@ -103,6 +103,7 @@ import { shutNudge, toggleNudge, useNudge } from '../store/nudge'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
 import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle } from '../store/viewToggle'
 import { HOP_HOLD_EASE, HOP_HOLD_MS, liftHopHold, pressHopHold, useHopHold } from '../store/hopHold'
+import { mainPlacing } from '../store/mainPlace'
 import { toggleRoutePlan, useRoutePlan } from '../store/routePlan'
 import { busyLabel, hopLinedUp, samePosition, useCyberspace, walkBusyLabel } from '../store/useCyberspace'
 import type { MoveName } from '../lib/moves'
@@ -430,6 +431,7 @@ export function TouchControls(): JSX.Element {
   // While placing, the MOVE card holds the six arrows (hud/DeployBar.tsx; owner, 2026-12-05: "then we can get rid of the
   // NUDGE button altogether during hide"), so NUDGE, its pad and SCAN's visor stand down until the cards close.
   const cardsUp = placing && deploying
+  const placingOverMain = useCyberspace(mainPlacing)
   const nudgeShown = viewDock && !cardsUp
   useEffect(() => { if (!nudgeShown) shutNudge() }, [nudgeShown])
   // The row's buttons wear the house chamfer there, as MAIN's row does (styles.css "hud-style-3").
@@ -801,7 +803,9 @@ export function TouchControls(): JSX.Element {
   // WALK's JUMP and DOWN (DOWN doubles as GRAVITY), on the right over the
   // commit block. Not while placing, nor off your head, where the pad stands
   // its direction keys down.
-  const sideKeys = walking && !deploying && atHead ? pad : []
+  // While the cards are up over MAIN they stay, beside the cards (owner, 2026-12-09: "in GO mode (main mode) we should
+  // retain our move and jump controls"; styles.css "One placing layout" says where there is room).
+  const sideKeys = walking && (!deploying || placingOverMain) && atHead ? pad : []
   // The ring stays out of the newcomer view until the tour reaches BUILD:
   // its slot holds a resting GO instead, so the slot never empties or moves.
   const ringShown = veil('pad.modes') !== ' nc-veiled'

@@ -119,19 +119,25 @@ describe('SHARDS', () => {
     } finally { await m.unmount() }
   })
 
-  it('the blueprint tool\'s folder chips: ALL, then each folder; a chip shows only what is in it', async () => {
+  it('the blueprint tool\'s folder chips: ALL, then each top folder; a chip shows only what is in it, and back goes up', async () => {
     useTerrain.setState({ sheet: true })
     const m = await mount(createElement(InventorySheet))
+    const chips = (): Host[] => m.all().filter((h) => h.type === 'button' && cls(h).includes('bagshards__chip') && !cls(h).includes('bagshards__source'))
     try {
       await m.press('SHARDS')
-      const chips = m.all().filter((h) => h.type === 'button' && cls(h).includes('bagshards__chip') && !cls(h).includes('bagshards__source')).map(textOf)
-      expect(chips).toEqual(['ALL', 'Lights'])
+      expect(chips().map(textOf)).toEqual(['ALL', 'Lights'])
       await m.press('Lights')
       expect(tileNames(m)).toEqual(['Lantern', 'Torch'])
-      // The search and the folder together.
+      // In the folder: back, then its name, on; ALL is behind back (hud/FolderChips.tsx; owner, 2026-12-10).
+      expect(chips().map((h) => h.props['aria-label'] ?? textOf(h))).toEqual(['Back to ALL', 'Lights'])
+      expect(useBagOpen.getState().folder).toBe('f1')
+      // The search looks inside the folder chosen, as it did.
       await type(m, 'tor')
       expect(tileNames(m)).toEqual(['Torch'])
-      await m.press('ALL')
+      ;(chips()[0].props.onClick as () => void)()
+      await settled()
+      expect(useBagOpen.getState().folder).toBeNull()
+      expect(chips().map(textOf)).toEqual(['ALL', 'Lights'])
       expect(tileNames(m)).toEqual(['Torch'])
     } finally { await m.unmount() }
   })

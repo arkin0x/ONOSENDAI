@@ -1015,9 +1015,11 @@ export function selectStopInScene(height: number): void {
  * that means the planet, so it means the planet unconditionally.
  */
 export function viewEarth(): void {
-  // Earth is a dataspace thing (§9.1): looking at it lines up dataspace, so
-  // that RETURN, and the next commit, stay in the plane the planet is in.
-  useCyberspace.getState().setPlane(0)
+  // Earth is a dataspace thing (§9.1): the view is in dataspace, and a hop from it lands there (the plane on screen).
+  // Only the view's plane: the plane you have lined up stays, so coming back puts the scene in it again, your spawn's
+  // mark and all. From MAIN, with no view up yet, it used to line up dataspace itself, and an identity that spawned in
+  // ideaspace came back to an empty dataspace with no spawn mark (owner phone test of #1230, 2026-12-11: "pressing
+  // Earth and then returning made my spawn point marker disappear"). In VIEW it was always the view's alone.
   viewHyperspace({ x: 1n << 84n, y: 1n << 84n, z: 1n << 84n }, 0, 'EARTH', EARTH_SCALE_EXP, null)
 }
 

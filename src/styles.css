@@ -15783,7 +15783,7 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
    root "keep-pulse". While it lets go (the handoff, below) it is still drawn, fading. */
 :root[data-mouse-free]:not([data-reticle-motion^="release"]) .terrain-crosshair { visibility: hidden; }
 :root[data-mouse-free]:not([data-mouse-free="keep-pulse"]) .terrain-crosshair-ring { visibility: hidden; }
-:root[data-mouse-free="keep-pulse"] .terrain-crosshair.demo-pulse { visibility: visible; }
+:root[data-mouse-free="keep-pulse"]:not([data-vcursor]):not(:has(.terrainview.is-bag)) .terrain-crosshair.demo-pulse:not(.is-covered) { visibility: visible; }
 /* The handoff between the yellow cursor and the reticle (owner, 2026-12-11: "if there is any kind of nice quick
    transition we could do between locking the cursor and unlocking it"; hooks/cursorHandoff.ts sets the attribute, the
    length and the delay): captured, the reticle settles in at the centre, fading in (and, with -scale, from 1.35 to its

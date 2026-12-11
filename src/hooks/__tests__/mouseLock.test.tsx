@@ -66,6 +66,15 @@ class Bus {
   count(t: string): number { return this.on.get(t)?.size ?? 0 }
 }
 
+/** An element made by the page: its class, its marks and its style. */
+class FakeNode {
+  className = ''
+  isConnected = true
+  style: Record<string, string> = {}
+  setAttribute(): void {}
+}
+/** Every element the page made: the drawn triangle's, then the handoff's copy. */
+let drawnNodes: FakeNode[] = []
 let fine = true
 let refuse = false
 let modal = false
@@ -82,6 +91,9 @@ const doc = Object.assign(new Bus(), {
     : sel === '.terrain-crosshair' ? (crosshair ? { classList: { contains: () => false } } : null)
     : sel === '.terrainview.is-bag' ? (bagUp ? {} : null) : null),
   querySelectorAll: (sel: string): unknown[] => (sel.includes('aria-modal') ? Array.from({ length: modals }, () => ({})) : []),
+  /** Where the drawn triangle and the handoff's yellow copy are put (hooks/virtualCursor.ts, hooks/cursorHandoff.ts). */
+  body: { appendChild: (n: FakeNode): void => { drawnNodes.push(n) } },
+  createElement: (): FakeNode => new FakeNode(),
   /** The page's root, for the marks the reticle hides by (data-mouse-free, data-vcursor). */
   documentElement: {
     marks: new Set<string>(),
@@ -109,6 +121,7 @@ beforeEach(() => {
   modals = 0
   crosshair = false
   bagUp = false
+  drawnNodes = []
   doc.pointerLockElement = null
   doc.documentElement.marks.clear()
   doc.exitPointerLock.mockClear()
@@ -366,6 +379,55 @@ describe('a claim', () => {
     setFingerInput(false)
     watchMouseFree()
     expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
+  })
+
+  it('PLACE from a bag tile with the mouse captured: the yellow copy leaves from the drawn triangle, and the reticle neither flashes nor fades (review of #1239)', () => {
+    setFingerInput(false)
+    const w = globalThis as unknown as Record<string, unknown>
+    w.matchMedia = (q: string) => ({ matches: q.includes('reduced-motion') ? false : fine })
+    crosshair = true
+    let bag = false
+    let placing = false
+    // The free mouse where it stood before the click that captures it.
+    watchMouseFree()
+    win.fire('pointermove', { pointerType: 'mouse', clientX: 980, clientY: 520 })
+    claimMouseLock({ card: () => bag, busy: () => placing })
+    expect(mouseLocked()).toBe(true)
+    vi.advanceTimersByTime(400)
+    // I: the bag opens over the capture; the drawn triangle works it, moved to a tile.
+    bag = true
+    bagUp = true
+    vi.advanceTimersByTime(20)
+    expect(virtualCursorOn()).toBe(true)
+    win.fire('pointerdown', { pointerType: 'mouse', button: 0, target: canvas })
+    win.fire('pointermove', { pointerType: 'mouse', movementX: -200, movementY: 90, target: canvas })
+    const tile = virtualCursorAt()
+    // The browser says the mouse is free a moment later, not at once.
+    const exitAtOnce = doc.exitPointerLock
+    doc.exitPointerLock = vi.fn(() => { setTimeout(() => { if (!doc.pointerLockElement) return; doc.pointerLockElement = null; doc.fire('pointerlockchange') }, 30) })
+    try {
+      // PLACE on the tile: the bag closes and MAIN's placing cards free the mouse, in the same frame.
+      bag = false
+      bagUp = false
+      placing = true
+      vi.advanceTimersByTime(17)
+      // The drawn triangle is down and the browser has not answered: the reticle is held hidden, never flashing.
+      expect(virtualCursorOn()).toBe(false)
+      expect(mouseLocked()).toBe(true)
+      expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
+      expect(doc.documentElement.hasAttribute(MOTION_ATTR)).toBe(false)
+      vi.advanceTimersByTime(30)
+      expect(mouseLocked()).toBe(false)
+      // The copy leaves from the drawn triangle's tile, the real cursor none meanwhile; nothing of the reticle fades.
+      const copy = drawnNodes.find((n) => n.className === 'cursor-ghost')!
+      expect(copy.style.display).toBe('block')
+      expect(copy.style.transform).toBe(`translate3d(${tile.x - 8}px, ${tile.y - 14}px, 0)`)
+      expect(doc.documentElement.hasAttribute(HANDOFF_ATTR)).toBe(true)
+      expect(doc.documentElement.hasAttribute(MOTION_ATTR)).toBe(false)
+      expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
+    } finally {
+      doc.exitPointerLock = exitAtOnce
+    }
   })
 
   it('WALK has no reticle: its capture and free stay instant, no handoff at all (review of #1239)', () => {

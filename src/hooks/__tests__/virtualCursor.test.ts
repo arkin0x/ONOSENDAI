@@ -649,7 +649,8 @@ describe('the centre reticle (owner, 2026-12-10: "replace the + reticle with it"
 
   it('hides while the mouse is free, so the real cursor is the only triangle (hooks/useMouseLock.ts FREE_ATTR), save while it lets go; the tutorial\'s pulse too, unless kept', () => {
     expect(css).toContain(':root[data-mouse-free]:not([data-reticle-motion^="release"]) .terrain-crosshair { visibility: hidden; }')
-    expect(css).toContain(':root[data-mouse-free="keep-pulse"] .terrain-crosshair.demo-pulse { visibility: visible; }')
+    // Kept, it never beats the drawn triangle, the bag or the phone's menu.
+    expect(css).toContain(':root[data-mouse-free="keep-pulse"]:not([data-vcursor]):not(:has(.terrainview.is-bag)) .terrain-crosshair.demo-pulse:not(.is-covered) { visibility: visible; }')
   })
 
   it('hides under the open bag, which it is no longer inside (review of #1239)', () => {

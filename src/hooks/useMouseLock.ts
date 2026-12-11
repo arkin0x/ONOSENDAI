@@ -117,8 +117,29 @@ export function lockWanted(): boolean {
 export function freeMouse(): void {
   if (!mouseLocked()) return
   freeing = true
-  try { document.exitPointerLock() } catch { freeing = false }
+  if (!letGo()) freeing = false
 }
+
+/**
+ * The page lets the captured mouse go (a mode's own reason, freeMouse): where the drawn triangle stood over a card, and
+ * whether it was up, are kept for the handoff before it is taken down (review of #1239: PLACE from the bag took it down
+ * first, and the yellow copy started from the centre), and the reticle is held hidden until the browser says the mouse
+ * is free (pointerlockchange comes a moment later in a browser), so it never flashes between. True when asked.
+ */
+function letGo(): boolean {
+  leaving = { from: virtualCursorShown() ? virtualCursorAt() : undefined, drawn: virtualCursorOn() }
+  if (leavingTimer !== null) clearTimeout(leavingTimer)
+  // Should the browser never say so, the reticle is not held hidden for long.
+  leavingTimer = setTimeout(() => { leavingTimer = null; leaving = null; syncFreeMark() }, LEAVING_MS)
+  stopVirtualCursor()
+  syncFreeMark()
+  try { document.exitPointerLock(); return true } catch { leaving = null; syncFreeMark(); return false }
+}
+
+/** The page's own letting go under way (letGo), until the browser's pointerlockchange: what the drawn triangle was. */
+let leaving: { from: { x: number; y: number } | undefined; drawn: boolean } | null = null
+let leavingTimer: ReturnType<typeof setTimeout> | null = null
+const LEAVING_MS = 1000
 
 export function escFreedMouse(now: number = performance.now()): boolean {
   return now - lockLostAt < 400
@@ -155,7 +176,8 @@ function freesMouse(): boolean {
 export function syncCursor(): void {
   syncFreeMark()
   if (!mouseLocked()) { stopVirtualCursor(); return }
-  if (freesMouse()) { stopVirtualCursor(); document.exitPointerLock(); return }
+  // Once: the browser's answer comes a moment later, and a second letting go would forget where the drawn triangle was.
+  if (freesMouse()) { if (!leaving) letGo(); return }
   if (cardOpen()) startVirtualCursor()
   else stopVirtualCursor()
 }
@@ -212,7 +234,7 @@ export function mouseInUse(): boolean {
 
 /** The free mark squared up with the pointer and the capture now. */
 export function syncFreeMark(): void {
-  markFree(mouseInUse() && !mouseLocked())
+  markFree(mouseInUse() && (!mouseLocked() || leaving !== null))
 }
 
 let watching: (() => void) | null = null
@@ -244,10 +266,18 @@ export function watchMouseFree(): void {
       // The handoff first, so the reticle letting go is still drawn in the same style change that marks the mouse free.
       // Only in MAIN, where the reticle is: WALK has none, and its capture and free stay instant (review of #1239).
       const plays = mouseInUse() && reticleHere()
+      // The page's own letting go (letGo) took the drawn triangle down already: what it was is kept there.
+      const left = leaving
+      leaving = null
+      if (leavingTimer !== null) { clearTimeout(leavingTimer); leavingTimer = null }
       if (locked) handLock(plays, virtualCursorOn() || cardOpen(), reticleShows())
       // Over a card the drawn triangle stood in and the reticle was hidden: it stays hidden, nothing lets go, and the
-      // yellow copy leaves from where the drawn triangle was.
-      else handUnlock(plays, reticleShows() && !virtualCursorOn(), virtualCursorShown() ? virtualCursorAt() : undefined)
+      // yellow copy leaves from where the drawn triangle was. Let go by the page, the reticle was held hidden: no fade.
+      else {
+        const drawn = left ? left.drawn : virtualCursorOn()
+        const from = left ? left.from : virtualCursorShown() ? virtualCursorAt() : undefined
+        handUnlock(plays, reticleShows() && !drawn && !left, from)
+      }
     }
     syncFreeMark()
   }
@@ -498,6 +528,9 @@ export function resetMouseLockForTests(): void {
   uninstall = null
   watching?.()
   watching = null
+  if (leavingTimer !== null) clearTimeout(leavingTimer)
+  leavingTimer = null
+  leaving = null
   resetHandoffForTests()
   mouseQuery = undefined
   markFree(false)

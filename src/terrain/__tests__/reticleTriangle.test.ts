@@ -89,6 +89,8 @@ interface Seen {
   ringKept: boolean
   /** The pulse's ring with the mouse captured (as ever). */
   ringCaptured: boolean
+  /** Whether the kept pulse ever shows over the drawn triangle, the bag or the phone's menu (never). */
+  keptOverHides: boolean
   /** Under the open bag (.terrainview.is-bag), and under the phone's open menu (.is-covered). */
   hiddenBag: boolean
   hiddenCovered: boolean
@@ -206,6 +208,10 @@ async function look(w: number, h: number, scale: number, touch: boolean): Promis
     const ringFree = await shownWith({ [FREE_ATTR]: '' }, true, { ring: true })
     const ringKept = await shownWith({ [FREE_ATTR]: 'keep-pulse' }, true, { ring: true })
     const ringCaptured = await shownWith({}, true, { ring: true })
+    // Kept, it never beats the drawn triangle, the bag or the phone's open menu.
+    const keptOverHides = (await shownWith({ [FREE_ATTR]: 'keep-pulse', [ON_ATTR]: '' }, true))
+      || (await shownWith({ [FREE_ATTR]: 'keep-pulse' }, true, { bag: true }))
+      || (await shownWith({ [FREE_ATTR]: 'keep-pulse' }, true, { covered: true }))
     const hiddenBag = !(await shownWith({}, false, { bag: true }))
     const hiddenCovered = !(await shownWith({}, false, { covered: true }))
     const releasingFree = await shownWith({ [FREE_ATTR]: '', [MOTION_ATTR]: 'release-scale' })
@@ -231,7 +237,7 @@ async function look(w: number, h: number, scale: number, touch: boolean): Promis
     const cursor = await cursorWith(false)
     await tab.emulateMedia({ reducedMotion: 'reduce' })
     const reducedMotion = await animation('settle-scale')
-    return { ...box, dark, light, ringInner: ring.inner, labelTop: ring.labelTop, blend, hiddenOnCard, hiddenFree, pulsedFree, pulsedKept, ringFree, ringKept, ringCaptured, hiddenBag, hiddenCovered, releasingFree, motion, reducedMotion, handoffCursor, cursor }
+    return { ...box, dark, light, ringInner: ring.inner, labelTop: ring.labelTop, blend, hiddenOnCard, hiddenFree, pulsedFree, pulsedKept, ringFree, ringKept, ringCaptured, keptOverHides, hiddenBag, hiddenCovered, releasingFree, motion, reducedMotion, handoffCursor, cursor }
   } finally {
     await ctx.close()
   }
@@ -269,6 +275,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the centre reticle is the triangle, inverted ag
       expect(seen.pulsedKept).toBe(true)
       expect(seen.ringKept).toBe(true)
       expect(seen.ringCaptured).toBe(true)
+      expect(seen.keptOverHides).toBe(false)
       expect(seen.hiddenBag).toBe(true)
       expect(seen.hiddenCovered).toBe(true)
       expect(seen.releasingFree).toBe(true)

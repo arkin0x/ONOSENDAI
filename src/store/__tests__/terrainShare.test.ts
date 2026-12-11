@@ -55,7 +55,7 @@ import { useWalk } from '../useWalk'
 import { NO_BROADCAST, holdBroadcastWhile } from '../../lib/noBroadcast'
 import { setTerrainSession, surveyTarget, syncTerrain, terrainSession, useTerrain } from '../useTerrain'
 import {
-  AIM_COLORS, BATCH_NEAR, LAYER_AFTER_RETRY_MS, LAYER_CONTENT, RENAME_CHECK_MS, RENAME_RECLEAR_MS, checkRename, recheckRename, RATE_BACKOFF_MS, READ_EVERY_MS, addCrew, aimAt, chunkRegionKey, confirmTags, flush, liveChanged, readChunks,
+  AIM_COLORS, BATCH_NEAR, LAYER_AFTER_RETRY_MS, LAYER_AFTER_SLACK_S, LAYER_AFTER_TRIES, LAYER_CONTENT, beaconChunk, beaconPlaintext, signedLayerTags, RENAME_CHECK_MS, RENAME_RECLEAR_MS, checkRename, recheckRename, RATE_BACKOFF_MS, READ_EVERY_MS, addCrew, aimAt, chunkRegionKey, confirmTags, flush, liveChanged, readChunks,
   removeCrew, resetShare, retireDeviceKey, sceneDraws, setShareDeps, shownRevision, useShare,
 } from '../terrainShare'
 import { groundFor, groundRevisionFor } from '../useTerrain'
@@ -76,6 +76,9 @@ import { IN_GAME_KEY_CHECKS, KeyChecks, keyStatusOn, type KeyHints } from '../..
 import { wallItems } from '../walkWalls'
 import { LAYER_KIND, builderKeyValid, encodePlane, inHome, resolveStack, expandRuns, freeTextWithinBounds, layerTags, nextPlaintext, parsePlaintext, plaintextJson } from '../../lib/terrain/blockLayer'
 import { encryptForRegion, decryptForRegion } from '../../lib/shardCrypto'
+import { Director } from '../../lib/tv/director'
+import { layerOf } from '../../lib/tv/tape'
+import { makeLayerNear } from '../../lib/tv/terrainShot'
 import { spawnTemplate, type NostrEvent } from '../../lib/events'
 import type { Filter } from 'nostr-tools/filter'
 import type { RayHit } from '../../lib/terrain/raycast'
@@ -461,16 +464,18 @@ describe('named again when the naming falls behind (bug #67)', () => {
   })
 })
 
-describe('a layer after the naming again (review of #1236, M1)', () => {
+describe('a layer after the naming again: the key\'s beacon (reviews of #1236 M1, #1246)', () => {
   let clock = 0
   let moves = 0
   beforeEach(() => { clock = Date.now(); moves = 0; vi.spyOn(Date, 'now').mockImplementation(() => clock); setShareDeps({ now: () => clock, count: async () => moves }) })
   afterEach(() => { vi.restoreAllMocks(); setShareDeps({ count: undefined }) })
   const hop = (dt = 0) => sign({ kind: 3333, created_at: Math.floor(clock / 1000) + dt, tags: [['A', 'hop']], content: '' })
   const dOf = (ev: NostrEvent) => ev.tags.find((t) => t[0] === 'd')![1]
+  const beaconD = (key: string) => chunkRegionKey(beaconChunk(key)).lookupId
+  const beacons = (key: string) => published.filter((e) => e.pubkey === key && dOf(e) === beaconD(key))
 
-  /** Built and shared; then an hour on, its naming fallen behind and nothing built: named again on a move the relay holds (found once `confirm`). */
-  async function builtThenNamedAgain(confirm = true): Promise<{ key: string; base: ChunkBase; layer: NostrEvent; again: NostrEvent }> {
+  /** Built and shared; then an hour on, its naming fallen behind and nothing built: named again on a move (dated `dt` from the clock) the relay holds, found once `confirm`. */
+  async function builtThenNamedAgain(confirm = true, dt = -5): Promise<{ key: string; base: ChunkBase; layer: NostrEvent; again: NostrEvent }> {
     const { key, base } = await named()
     await surveyHere()
     mineSome(2)
@@ -480,7 +485,7 @@ describe('a layer after the naming again (review of #1236, M1)', () => {
     clock += 3600_000
     moves = RENAME_AFTER_MOVES + 1
     await checkRename(me())
-    const again = await hop(1)
+    const again = await hop(dt)
     expect(again.tags).toContainEqual(['builder', key])
     moves = 3
     hold(again)
@@ -488,87 +493,160 @@ describe('a layer after the naming again (review of #1236, M1)', () => {
     return { key, base, layer, again }
   }
 
-  it('nothing built since: the newest layer goes out again once, unchanged, dated after the naming', async () => {
+  it('nothing built since: the key\'s beacon goes out once, dated just after the naming, and changes nothing', async () => {
     const { key, base, layer, again } = await builtThenNamedAgain()
     expect(published).toHaveLength(2)
     const ev = published[1]
-    expect(ev.pubkey).toBe(key)
-    expect(dOf(ev)).toBe(dOf(layer))
-    expect(ev.created_at).toBeGreaterThanOrEqual(again.created_at)
-    // The same plaintext, the same public tags but the seal (a fresh nonce): nothing anyone sees changes.
-    expect(await opened(ev, base)).toEqual(await opened(layer, base))
-    expect(ev.tags.filter((t) => t[0] !== 'encrypted')).toEqual(layer.tags.filter((t) => t[0] !== 'encrypted'))
+    expect(beacons(key)).toEqual([ev])
+    expect(ev.created_at).toBe(again.created_at + 1)
+    // One plane never claimed, every cell null, no Crew: no cell, no survey, no claim, no lift (§5.6, §7, §8).
+    const beacon = await opened(ev, beaconChunk(key))
+    expect(beacon).toEqual(beaconPlaintext(beaconChunk(key).plane as 0 | 1))
+    expect(beacon.planes.every((pl) => !pl.survey && expandRuns(pl.cells, 32768, pl.pal.length)!.every((i) => pl.pal[i] === null))).toBe(true)
+    expect(beacon.cobuilders).toEqual([])
+    // The chunk built is as it was: the same version on the relay, the same row on the device.
+    expect(dOf(ev)).not.toBe(dOf(layer))
+    expect(held.filter((e) => e.kind === LAYER_KIND && dOf(e) === dOf(layer)).map((e) => e.id)).toEqual([layer.id])
     expect(namedKey(me())?.layerAfter).toBe(again.id)
-    // Once per naming: later flushes send nothing more.
-    clock += LAYER_AFTER_RETRY_MS
+    // Once per naming.
+    clock += 3600_000
     await flush('test')
     expect(published).toHaveLength(2)
-    // The device's row follows it: the next version is dated after it, and keeps the blocks it held.
+    // The next build is a version of the chunk built, dated now, keeping what it held.
     mineSome(1)
     await flush('test')
     expect(published).toHaveLength(3)
-    expect(published[2].created_at).toBeGreaterThan(ev.created_at)
-    const before = (await opened(layer, base)).planes[0]
-    const after = (await opened(published[2], base)).planes[0]
-    expect(after.surveyed).toBe(before.surveyed)
+    expect(dOf(published[2])).toBe(dOf(layer))
+    expect((await opened(published[2], base)).planes[0].surveyed).toBe((await opened(layer, base)).planes[0].surveyed)
   })
 
-  it('a layer built after the naming again goes out as ever, and nothing more is sent', async () => {
-    const { again } = await builtThenNamedAgain(false)
+  it('TV never airs the beacon: it lies nowhere near its author, so it is no BUILDING beat; the build itself still is', async () => {
+    const { key, layer } = await builtThenNamedAgain()
+    const ev = beacons(key)[0]
+    const d = new Director({ near: makeLayerNear() })
+    const p = spawnPlace()
+    d.add({ id: '1'.repeat(64), pubkey: me(), at: ev.created_at - 1, action: { type: 'hop', position: { x: p.x, y: p.y, z: p.z }, plane: p.plane } as never, from: { position: { x: p.x, y: p.y, z: p.z }, plane: p.plane } })
+    expect(d.addLayer(layerOf(ev)!)).toBe(false)
+    expect(d.addLayer({ ...layerOf(layer)!, at: ev.created_at })).toBe(true)
+  })
+
+  it('a layer built after the naming again goes out as ever, and no beacon is sent', async () => {
+    const { key, again } = await builtThenNamedAgain(false)
     mineSome(1)
     await confirmTags()
     await flush('test')
     expect(published).toHaveLength(2)
+    expect(beacons(key)).toHaveLength(0)
     expect(namedKey(me())?.layerAfter).toBe(again.id)
-    clock += LAYER_AFTER_RETRY_MS
-    await flush('test')
-    expect(published).toHaveLength(2)
   })
 
-  it('never where another layer at the chunk is as new or newer (the Stack would change), and tried again later', async () => {
-    const { layer, again } = await builtThenNamedAgain(false)
+  it('another device\'s newer layer at the chunk built, arriving before or after: the beacon outranks nothing (it is elsewhere)', async () => {
+    const { key, layer } = await builtThenNamedAgain(false)
     const other = getPublicKey(generateSecretKey())
-    held.push({ id: 'e'.repeat(64), pubkey: other, kind: LAYER_KIND, created_at: layer.created_at + 1, tags: [['d', dOf(layer)], ['p', other]], content: '', sig: '0'.repeat(128) } as NostrEvent)
+    const newer = { id: 'e'.repeat(64), pubkey: other, kind: LAYER_KIND, created_at: Math.floor(clock / 1000) - 2, tags: [['d', dOf(layer)], ['p', me()]], content: '', sig: '0'.repeat(128) } as NostrEvent
+    // Still on its way (in a rate-limit backoff) while the beacon goes; then it lands.
     await confirmTags()
     await flush('test')
-    expect(published).toHaveLength(1)
-    expect(namedKey(me())?.named).toBe(again.id)
-    expect(namedKey(me())?.layerAfter).toBeUndefined()
-    // Gone from the chunk: on the next try, it goes.
-    held = held.filter((e) => e.id !== 'e'.repeat(64))
-    clock += LAYER_AFTER_RETRY_MS
-    await flush('test')
-    expect(published).toHaveLength(2)
+    held.push(newer)
+    expect(beacons(key)).toHaveLength(1)
+    expect(beacons(key)[0].created_at).toBeLessThanOrEqual(Math.floor(clock / 1000))
+    // At the chunk built nothing new of this device's: the newer layer is the newest there, whatever the order it came in.
+    const there = held.filter((e) => e.kind === LAYER_KIND && dOf(e) === dOf(layer)).sort((a, b) => b.created_at - a.created_at)
+    expect(there.map((e) => e.id)).toEqual([newer.id, layer.id])
   })
 
-  it('never brings back a layer the relay no longer holds', async () => {
-    const { layer, again } = await builtThenNamedAgain(false)
-    held = held.filter((e) => e.id !== layer.id)
+  it('two tabs: the beacon another tab sent for the naming is enough; nothing is sent again', async () => {
+    const { key, again } = await builtThenNamedAgain(false)
+    // The other tab's beacon, signed with the same key, already on the relay.
+    const base = beaconChunk(key)
+    const { key: rkey, lookupId } = chunkRegionKey(base)
+    const encrypted = await encryptForRegion(rkey, plaintextJson(beaconPlaintext(base.plane as 0 | 1)))
+    const sec = builderRecord(me())!.keys.find((k) => k.pub === key)!.sec
+    const theirs = finalizeEvent({ kind: LAYER_KIND, created_at: again.created_at + 1, tags: signedLayerTags({ lookupId, author: me(), encrypted }), content: '' }, Uint8Array.from(sec.match(/../g)!.map((h) => parseInt(h, 16)))) as unknown as NostrEvent
+    hold(theirs)
+    await confirmTags()
+    await flush('test')
+    expect(published).toHaveLength(1)
+    expect(namedKey(me())?.layerAfter).toBe(again.id)
+  })
+
+  it('never over a layer of the key at that chunk that is not a beacon, nor where the author has another key\'s layer', async () => {
+    const { key } = await builtThenNamedAgain(false)
+    const other = getPublicKey(generateSecretKey())
+    const mine = { id: 'f'.repeat(64), pubkey: other, kind: LAYER_KIND, created_at: 1, tags: layerTags({ lookupId: beaconD(key), author: me(), encrypted: 'AAAA' }), content: '', sig: '0'.repeat(128) } as NostrEvent
+    held.push(mine)
+    await confirmTags()
+    await flush('test')
+    expect(beacons(key)).toHaveLength(0)
+    expect(namedKey(me())?.layerAfter).toBeUndefined()
+  })
+
+  it('the tries are bounded: LAYER_AFTER_TRIES a visit, each further apart', async () => {
+    const { key } = await builtThenNamedAgain(false)
+    held.push({ id: 'f'.repeat(64), pubkey: getPublicKey(generateSecretKey()), kind: LAYER_KIND, created_at: 1, tags: layerTags({ lookupId: beaconD(key), author: me(), encrypted: 'AAAA' }), content: '', sig: '0'.repeat(128) } as NostrEvent)
+    let asks = 0
+    const real = (f: Filter) => held.filter((e) => matches(f, e))
+    setShareDeps({ query: async (f) => { if (f.authors?.[0] === key) asks++; return real(f) } })
+    await confirmTags()
+    await flush('test')
+    expect(asks).toBe(1)
+    // Within the wait: no try.
+    clock += LAYER_AFTER_RETRY_MS - 1
+    await flush('test')
+    expect(asks).toBe(1)
+    for (let i = 0; i < 20; i++) { clock += LAYER_AFTER_RETRY_MS * 2 ** LAYER_AFTER_TRIES; await flush('test') }
+    expect(asks).toBe(LAYER_AFTER_TRIES)
+    expect(beacons(key)).toHaveLength(0)
+  })
+
+  it('a naming dated ahead of the clock: waits until the clock is within reach of it, and is never dated after the clock', async () => {
+    const ahead = 900
+    const { key, again } = await builtThenNamedAgain(true, ahead)
+    expect(beacons(key)).toHaveLength(0)
+    clock += (ahead - LAYER_AFTER_SLACK_S) * 1000
+    await flush('test')
+    expect(beacons(key)).toHaveLength(1)
+    const ev = beacons(key)[0]
+    expect(ev.created_at).toBe(Math.floor(clock / 1000))
+    expect(ev.created_at + LAYER_AFTER_SLACK_S).toBeGreaterThanOrEqual(again.created_at)
+  })
+
+  it('reopened: a naming found on an earlier visit with no layer after it sends the beacon as TERRAIN opens', async () => {
+    const { key, again } = await builtThenNamedAgain(false)
+    // Found on the relay while the beacon could not go.
+    setShareDeps({ publish: async () => ({ ok: false, reason: 'error: down' }) })
     await confirmTags()
     await flush('test')
     expect(namedKey(me())?.named).toBe(again.id)
-    expect(published).toHaveLength(1)
+    expect(beacons(key)).toHaveLength(0)
+    setShareDeps({ publish: async (ev) => { published.push(ev); hold(ev); return { ok: true } } })
+    await T().exit()
+    clock += LAYER_AFTER_RETRY_MS
+    await T().enter()
+    await settle(300)
+    expect(beacons(key)).toHaveLength(1)
+    expect(namedKey(me())?.layerAfter).toBe(again.id)
   })
 
   it('never for a key retired on the relay (an `all` at or after the naming again)', async () => {
-    const { again } = await builtThenNamedAgain(false)
+    const { key, again } = await builtThenNamedAgain(false)
     hold(await sign(fixTags({ kind: 3333, created_at: again.created_at, tags: [['A', 'hop'], ['builder-retire', 'all'], ['R', 'all']], content: '' })))
     await confirmTags()
     await flush('test')
-    expect(published).toHaveLength(1)
+    expect(beacons(key)).toHaveLength(0)
     expect(namedKey(me())?.voidOnRelay).toBeTruthy()
   })
 
   it('LOCAL sends nothing; LIVE again, it goes', async () => {
-    await builtThenNamedAgain(false)
+    const { key } = await builtThenNamedAgain(false)
     setShareDeps({ live: () => false })
     await confirmTags()
     await flush('test')
-    expect(published).toHaveLength(1)
+    expect(beacons(key)).toHaveLength(0)
     setShareDeps({ live: () => true })
     await confirmTags()
     await flush('test')
-    expect(published).toHaveLength(2)
+    expect(beacons(key)).toHaveLength(1)
   })
 })
 

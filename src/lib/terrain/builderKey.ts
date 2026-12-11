@@ -28,9 +28,10 @@
  * writer name a key on any number of actions, and §4.5 keeps the tag out of
  * the chain rules. A key retired here, or on the relay, is never named
  * again: a naming after an `all` would bring the key back (§4.4 rule 3).
- * Once a naming again is on the relay, one of this device's layers goes out
- * again, unchanged, when none of the key's layers there comes after it
- * (layerAfterOwed): readers find a naming back from the key's newest layer.
+ * Once a naming again is on the relay, and none of the key's layers there
+ * comes after it, the key signs a layer that changes nothing, its beacon
+ * (layerAfterOwed; store/terrainShare.ts layerAfterRename): readers find a
+ * naming back from the key's newest layer.
  *
  * Retiring this device's key (the bag's RETIRE) owes a `builder-retire`
  * on the next action and makes a new key at once, named on that same action;

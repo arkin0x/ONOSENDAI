@@ -63,6 +63,7 @@ import { NO_BROADCAST, holdingBroadcast, withNoBroadcast } from '../lib/noBroadc
 import { create } from 'zustand'
 import { CELLS, chunkKey, chunkOf, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
 import { fieldRing } from '../terrain/fieldRing'
+import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { regionKeyAt, encryptForRegion, decryptForRegion } from '../lib/shardCrypto'
 import { reachDistance } from '../lib/terrain/world'
 import {
@@ -485,7 +486,7 @@ export function resetShare(): void {
   drawing = 0
   statuses.clear()
   renameCheckedAt.clear()
-  layerAfterTriedAt.clear()
+  layerAfterTries.clear()
   if (reclearing) clearTimeout(reclearing)
   reclearing = null
   foundValid.clear()
@@ -1473,8 +1474,7 @@ function flushSession(s: Session, why: string, only?: string[]): Promise<void> {
         await publishChunk(s, key).then(() => { s.held.delete(key) }, (err) => { s.held.set(key, failWords(err)) })
       }
       if (s.republish && !s.closed && mayPublish(s)) await republishAll(s).catch((err) => { s.failed = failWords(err) })
-      // A naming again with no layer of the key after it: one of this device's layers goes out again, unchanged. Here, so
-      // it never races a publish of the same chunk.
+      // A naming again with no layer of the key after it: the key's beacon goes out (layerAfterRename).
       if (!s.closed) await layerAfterRename(s).catch(() => undefined)
       only = undefined
     } while (s.again && !s.closed)
@@ -1855,8 +1855,10 @@ async function republishRow(s: Session, store: IDBDatabase, k: { pub: string; se
   await emptyOlds(s, olds, at, createdAt)
 }
 
-/** How soon a layer owed after a naming again (layerAfterRename) is tried again when none went (ms). */
+/** How soon a layer owed after a naming again (layerAfterRename) is tried again when none went (ms): doubled each try. */
 export const LAYER_AFTER_RETRY_MS = 10 * 60_000
+/** Tries for one naming in one visit at most (LAYER_AFTER_RETRY_MS, doubled each time): the next visit starts again. */
+export const LAYER_AFTER_TRIES = 5
 /**
  * A key's newest layer on the relay dated no more than this before its newest
  * naming (s) needs nothing after it: readers read back from HINT_AFTER_S past
@@ -1865,30 +1867,59 @@ export const LAYER_AFTER_RETRY_MS = 10 * 60_000
  * carries it, often dated a second before the move.
  */
 export const LAYER_AFTER_SLACK_S = HINT_AFTER_S / 2
-/** This device's newest layers of the key looked at, in one try, for one that can go out again unchanged. */
-export const LAYER_AFTER_CHUNKS = 4
-const layerAfterTriedAt = new Map<string, number>()
+/** The tries made for each naming (`${owner}|${naming id}`) in this visit, and when the next may be. */
+const layerAfterTries = new Map<string, { n: number; next: number }>()
+
+/**
+ * The chunk where a builder key's beacon goes (layerAfterRename): the one its
+ * own pubkey names as a coordinate, as an identity's pubkey names its spawn.
+ * Nobody builds there by choice, and nothing in it ties the key to where its
+ * device builds.
+ */
+export function beaconChunk(pub: string): ChunkBase {
+  const c = coordToXyz(hexToCoord(pub))
+  return chunkOf(c.x, c.y, c.z, c.plane)
+}
+
+/**
+ * A beacon's plaintext: one plane its author never claimed, `survey` false and
+ * every cell `null` (§5.6, a version that changes no cell), and no Crew. It
+ * changes no cell, surveys nothing, claims nothing, and lifts nobody (§7, §8).
+ */
+export function beaconPlaintext(plane: 0 | 1): LayerPlaintext {
+  return { planes: [{ plane, survey: false, ground: 2, form: 'diff', pal: [null], cells: [0, -(CELLS - 1)] }], cobuilders: [] }
+}
 
 /**
  * Once a naming again of this device's key is on the canonical relay, and no
- * layer of the key there comes after it, one of the device's layers goes out
- * again, unchanged, dated now: readers that cannot reach the naming in the
- * author's newest 10,000 moves read back from the key's newest layer
- * (lib/terrain/builderStatus.ts NEWEST_PAGES), and find it there however long
- * ago it was made. Without this, a key named again whose device then built
- * nothing new was lost to new viewers a few days on, every layer it signed with
- * it (review of #1236, M1).
- * - Once per naming (builderKey.ts layerAfter), tried again LAYER_AFTER_RETRY_MS
- *   on when none could go; LIVE only, and only for the identity on screen
- *   (never while it is being left); never for a key retired here or on the relay.
- * - Only a layer the relay holds now as this device last published it (its
- *   event id): one gone from the relay is never brought back. Its plaintext as
- *   the relay holds it, each plane's `surveyed` carried (§5.4), its Crew as it
- *   was, and its no-broadcast tag as it was (TV shows it, or not, as before).
- * - Only where it is already the newest layer in its chunk: the Stack (§7.3),
- *   the cap (§7.1) and the lists (§8) read layers by created_at only against one
- *   another, so a layer newest before and newest after leaves every cell, every
- *   lift and every base as it was, for every reader.
+ * layer of the key there comes after it, the key signs one more layer, dated
+ * just after the naming: its beacon, a layer that changes nothing, at the
+ * chunk its own pubkey names (beaconChunk, beaconPlaintext). Readers that
+ * cannot reach the naming in the author's newest 10,000 moves read back from
+ * the key's newest layer (lib/terrain/builderStatus.ts NEWEST_PAGES), and find
+ * it there however long ago it was made. Without it, a key named again whose
+ * device then built nothing new was lost to new viewers a few days on, with
+ * every layer it signed (review of #1236, M1).
+ *
+ * Not a layer the device built, published again: a version dated now of an
+ * older one would outrank a newer edit still on its way from another device
+ * (§7.3), or undo a newer version another tab published at the same address,
+ * and TV would air it as a build and hide the build before it in the tape's
+ * history (review of #1246, B1 and B2). The beacon touches no chunk the device
+ * built in: every build stays as it was, for every reader, and TV never airs
+ * it (a layer plays only in the chunks round its author, lib/tv/terrainShot.ts).
+ *
+ * - Dated at the naming's created_at + 1, never after this device's clock: a
+ *   naming dated ahead goes out at the clock once that is within
+ *   LAYER_AFTER_SLACK_S of it, and waits otherwise (readers look back from
+ *   HINT_AFTER_S past the newest layer). Each beacon replaces the one before.
+ * - Never where the author has a layer of another key (it would be their
+ *   newest there, its empty Crew their list, §8), nor over a layer of this key
+ *   that is not a beacon.
+ * - Once per naming (builderKey.ts layerAfter), LAYER_AFTER_TRIES tries a visit,
+ *   LAYER_AFTER_RETRY_MS apart and doubling; LIVE only, and only for the identity
+ *   on screen (never while it is being left); never for a key retired here or
+ *   on the relay.
  */
 async function layerAfterRename(s: Session): Promise<void> {
   const d = current()
@@ -1897,69 +1928,53 @@ async function layerAfterRename(s: Session): Promise<void> {
   if (!here()) return
   const now = d.now()
   const k = layerAfterOwed(owner, now)
-  const store = db()
-  if (!k || !store) return
-  const tried = layerAfterTriedAt.get(owner)
-  if (tried !== undefined && now - tried < LAYER_AFTER_RETRY_MS) return
-  layerAfterTriedAt.set(owner, now)
+  if (!k) return
   const named = k.named!
   const namedAt = k.namedAt!
-  // The key's newest layer, as a reader finds it. None: nothing to bring forward (a layer built later comes after the naming).
+  const triesKey = `${owner}|${named}`
+  const tries = layerAfterTries.get(triesKey) ?? { n: 0, next: 0 }
+  if (tries.n >= LAYER_AFTER_TRIES || now < tries.next) return
+  layerAfterTries.set(triesKey, { n: tries.n + 1, next: now + LAYER_AFTER_RETRY_MS * 2 ** tries.n })
+  while (layerAfterTries.size > 64) layerAfterTries.delete(layerAfterTries.keys().next().value as string)
+  // The key's newest layer, as a reader finds it: one after the naming (a build, another tab's beacon), or a moment before it, is enough.
   const newest = (await d.query({ kinds: [LAYER_KIND], authors: [k.pub], limit: 1 })).filter((e) => e.pubkey === k.pub && e.kind === LAYER_KIND && d.verify(e))
-  if (newest.length === 0) return
-  if (Math.max(...newest.map((e) => e.created_at)) + LAYER_AFTER_SLACK_S >= namedAt) { noteLayerAfter(owner, k.pub, named); return }
-  // A layer under a retired key is void already, and never published: by name, or an `all` at or after the naming.
+  if (newest.length && Math.max(...newest.map((e) => e.created_at)) + LAYER_AFTER_SLACK_S >= namedAt) { noteLayerAfter(owner, k.pub, named); return }
+  // Never under a retired key: by name, or an `all` at or after the naming.
   const retired = await retiredOnRelay(owner, k.pub, namedAt)
   if (retired) { noteVoidOnRelay(owner, k.pub, retired); return }
-  const rows = await request(store.transaction([META], 'readonly').objectStore(META).getAll(IDBKeyRange.bound(pubPrefix(owner), `${pubPrefix(owner)}~`))) as Array<{ key: string; value?: Partial<PublishedRow> }>
-  const mine = rows.map((r) => ({ key: r.key, pub: pickPublished(r.value) }))
-    .filter((r) => r.pub.builder === k.pub && r.pub.eventId !== null)
-    .sort((a, b) => b.pub.createdAt - a.pub.createdAt)
-    .slice(0, LAYER_AFTER_CHUNKS)
-  for (const r of mine) {
-    if (!here() || namedKey(owner)?.pub !== k.pub || layerAfterOwed(owner, d.now()) !== k) return
-    if (await layerAgain(s, store, k, r, namedAt)) { noteLayerAfter(owner, k.pub, named); return }
+  const base = beaconChunk(k.pub)
+  const { key: rkey, lookupId } = chunkRegionKey(base)
+  const plain = beaconPlaintext(base.plane as 0 | 1)
+  // A chunk this device built in is never touched (not one in a billion: checked all the same).
+  const store = db()
+  if (store) {
+    const row = await request(store.transaction([META], 'readonly').objectStore(META).get(pubKey(owner, chunkKey(base)))) as { value?: Partial<PublishedRow> } | undefined
+    if (row?.value?.plaintext) return
   }
-}
-
-/** One of this device's layers published again unchanged, dated now (layerAfterRename): whether it went. */
-async function layerAgain(s: Session, store: IDBDatabase, k: { pub: string; sec: string }, r: { key: string; pub: PublishedRow }, namedAt: number): Promise<boolean> {
-  const d = current()
-  const at = parseChunkKey(`0:${r.key.slice(pubPrefix(s.owner).length)}`)
-  if (!at) return false
-  const { key: rkey, lookupId } = chunkRegionKey(at)
   const all = await d.query({ kinds: [LAYER_KIND], '#d': [lookupId] })
-  // An answer as long as the relay sends may have left a newer layer out.
-  if (all.length >= READ_CAP) return false
-  const ours = all.find((e) => e.id === r.pub.eventId && e.pubkey === k.pub && e.kind === LAYER_KIND && d.verify(e))
-  // Not on the relay as this device last published it (taken down, deleted, replaced): never brought back.
-  if (!ours) return false
-  // Already the newest layer here, or it could move ahead of another (the Stack, §7.3).
-  if (all.some((e) => e.id !== ours.id && e.created_at >= ours.created_at)) return false
-  const shape = layerShape(ours)
-  if (!shape || shape.author !== s.owner || shape.lookupId !== lookupId) return false
-  const sealed = ours.tags.find((t) => t[0] === 'encrypted')?.[2]
-  const text = sealed ? await decryptForRegion(rkey, sealed).catch(() => null) : null
-  const prev = text ? parsePlaintext(text) : null
-  if (!prev || !plaintextWritable(prev)) return false
-  // As the relay holds it: every plane's survey date said outright as it reads now (§5.4), the Crew as it was.
-  const plain: LayerPlaintext = { ...prev, planes: prev.planes.map((pl) => carriedPlane(pl, ours.created_at)) }
+  if (all.length >= READ_CAP) return
+  let prev = 0
+  for (const e of all) {
+    const shape = layerShape(e)
+    if (e.pubkey === k.pub) {
+      if (!d.verify(e)) continue
+      // Only a beacon of this key is replaced.
+      const sealed = e.tags.find((t) => t[0] === 'encrypted')?.[2]
+      const text = sealed ? await decryptForRegion(rkey, sealed).catch(() => null) : null
+      const was = text ? parsePlaintext(text) : null
+      if (!was || plaintextJson(was) !== plaintextJson(plain)) return
+      prev = Math.max(prev, e.created_at)
+    } else if (shape?.author === owner) return
+  }
   const nowS = Math.floor(d.now() / 1000)
-  const createdAt = Math.max(nowS, ours.created_at + 1, namedAt)
-  // Never dated ahead of the clock to get past the naming (§7.1's future rule).
-  if (createdAt > nowS + LAYER_AFTER_SLACK_S) return false
-  const held = ours.tags.some((t) => t[0] === NO_BROADCAST)
+  const createdAt = Math.min(Math.max(namedAt + 1, prev + 1), nowS)
+  // A naming dated further ahead than readers look: it waits for the clock. One no later than the beacon before: nothing.
+  if (createdAt + LAYER_AFTER_SLACK_S < namedAt || createdAt <= prev) return
   let ev: NostrEvent
-  try { ev = await signLayer({ plaintext: plain, author: s.owner, base: at, sec: k.sec, createdAt, from: [prev], held }) } catch { return false }
-  // The tutorial holding broadcast now would tag it: TV would stop showing what it shows. Left as it is.
-  if (ev.tags.some((t) => t[0] === NO_BROADCAST) !== held) return false
-  const res = await pacedPublish(ev, () => !s.closed && !s.leaving && d.live() && d.me() === s.owner)
-  if (!res.ok) return false
-  const next: PublishedRow = { plaintext: plaintextJson(plain), eventId: ev.id, builder: k.pub, createdAt }
-  await putMany(store, META, [{ key: r.key, value: next }]).catch(() => undefined)
-  // Rows loaded this session see it too: the next version of the chunk is dated after it, and builds on it.
-  for (const [key, row] of s.rows) if (pubKey(s.owner, key) === r.key) s.rows.set(key, { ...row, ...next })
-  return true
+  try { ev = await signLayer({ plaintext: plain, author: owner, base, sec: k.sec, createdAt, from: [] }) } catch { return }
+  if (!here() || layerAfterOwed(owner, d.now()) !== k) return
+  const res = await pacedPublish(ev, here)
+  if (res.ok) noteLayerAfter(owner, k.pub, named)
 }
 
 /**

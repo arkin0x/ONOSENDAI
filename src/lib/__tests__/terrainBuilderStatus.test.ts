@@ -1276,7 +1276,7 @@ describe('bug #67: a key named again lately, and namings remembered between visi
   })
 })
 
-describe('review of #1236, M1: a layer after a naming again keeps the key found long after', () => {
+describe('review of #1236, M1: a beacon after a naming again keeps the key found long after', () => {
   let n = 0
   const fake = (pubkey: string, at: number, tags: string[][] = [], kind = 3333): NostrEvent => ({ id: (++n).toString(16).padStart(64, 'd'), pubkey, kind, created_at: at, tags: kind === 3333 ? [['A', 'hop'], ...tags] : tags, content: '' }) as unknown as NostrEvent
   const yes = (): boolean => true
@@ -1290,8 +1290,7 @@ describe('review of #1236, M1: a layer after a naming again keeps the key found 
   /**
    * The Cyber City as M1 left it: named at move 0, its layers built from move 6,000 to 9,000 (the oldest past the 5,000
    * read back from it), named again at move 20,000 with nothing built since, then 15,000 more moves. `layerAfter`: its
-   * device published its newest layer again, unchanged, just after the naming again (store/terrainShare.ts
-   * layerAfterRename), a replaceable event replacing the one before.
+   * device signed the key's beacon just after the naming again (store/terrainShare.ts layerAfterRename).
    */
   function city(layerAfter: boolean): { author: string; k: string; held: NostrEvent[]; again: NostrEvent } {
     const author = getPublicKey(generateSecretKey())
@@ -1304,7 +1303,9 @@ describe('review of #1236, M1: a layer after a naming again keeps the key found 
       held.push(e)
     }
     held.push(fake(k, at(6_000) + 1, [['d', 'a'], ['p', author]], 33339))
-    held.push(fake(k, layerAfter ? at(RENAMED) + 2 : at(9_000) + 1, [['d', 'b'], ['p', author]], 33339))
+    held.push(fake(k, at(9_000) + 1, [['d', 'b'], ['p', author]], 33339))
+    // The key's beacon, a layer that changes nothing at a chunk of its own, dated a second after the naming again.
+    if (layerAfter) held.push(fake(k, at(RENAMED) + 1, [['d', 'beacon'], ['p', author]], 33339))
     return { author, k, held, again: again! }
   }
 

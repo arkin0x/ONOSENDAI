@@ -146,3 +146,35 @@ describe('LINE UP WITH BLOCKS is on for every new shard (owner, 2026-12-11)', ()
     for (const later of ['aria-label="Publishing"', 'aria-label="Render mode"', '<OpacityRow />', '<BounceRow />', '<PortalRow />']) expect(row).toBeLessThan(body.indexOf(later))
   })
 })
+
+describe('a new shard draws SOLID (owner, 2026-12-11: "shards should default to solid, not lines or dots")', () => {
+  it('+ NEW SHARD, the workshop opening on nothing, and the last shard deleted all make it SOLID', () => {
+    const made = ws().create()
+    expect(ws().shards.find((s) => s.id === made)!.mode).toBe('solid')
+    expect(toPayload(ws().shards.find((s) => s.id === made)!).mode).toBe('solid')
+    useWorkshop.setState({ shards: [], currentId: null })
+    ws().openWorkshop()
+    expect(bench().mode).toBe('solid')
+    void ws().removeMany([bench().id])
+    expect(ws().shards[0].mode).toBe('solid')
+    ws().closeWorkshop()
+  })
+
+  it('an old shard keeps its own mode, and a copy keeps its source', () => {
+    ws().setMode('lines')
+    const lines = bench()
+    ws().create('Beside')
+    expect(ws().shards.find((s) => s.id === lines.id)!.mode).toBe('lines')
+    const copy = ws().duplicate(lines.id)
+    expect(ws().shards.find((s) => s.id === copy)!.mode).toBe('lines')
+    const pointsCopy = ws().importShard({ ...oldShard(), id: 'from-a-bag', mode: 'points' })
+    expect(ws().shards.find((s) => s.id === pointsCopy)!.mode).toBe('points')
+  })
+
+  it("the bag's NEW SHARD opens an empty shard again only if it is SOLID and lined up, as a new one is made", () => {
+    const id = ws().create('New blank')
+    const blank = ws().shards.find((s) => s.id === id)!
+    expect(reusableBlank(blank)).toBe(true)
+    expect(reusableBlank({ ...blank, mode: 'lines' })).toBe(false)
+  })
+})

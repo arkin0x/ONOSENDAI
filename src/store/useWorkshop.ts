@@ -150,25 +150,26 @@ function savePalettes(list: NamedPalette[]): void {
 const AVATAR_KEY = 'onosendai:workshop-avatar'
 /** BY SIZE, kept between visits like the avatar switch. */
 const BY_SIZE_KEY = 'onosendai:workshop-by-size'
-/** Undo depth per shard. */
 /**
  * A NEW shard, as every way of making one from nothing makes it (+ NEW SHARD,
  * the bag's NEW SHARD, the workshop opening on nothing, the last shard
  * deleted): it lines up with blocks, "origin": "corner" (DECK-0003 §1.21;
  * owner, 2026-12-11: "make the 'LINE UP WITH BLOCKS' always on by default
- * with new shards"). The default is the workshop's, never a reader's: a
- * shard without the field is still drawn from its centre. A copy, an import
- * and a shard already made keep what they say.
+ * with new shards"), and it draws SOLID. The default is the workshop's,
+ * never a reader's: a shard without the field is still drawn from its
+ * centre. A copy, an import and a shard already made keep what they say.
  */
 export function freshShard(name: string): ShardModel {
-  return withOrigin(newShard(name), true)
+  // SOLID, not LINES or POINTS (owner, 2026-12-11: "shards should default to solid, not lines or dots").
+  return withOrigin({ ...newShard(name), mode: 'solid' }, true)
 }
 
 /** A shard with nothing in it yet, made the way freshShard makes one now: one NEW SHARD may open rather than make another. */
 export function reusableBlank(s: ShardModel): boolean {
-  return s.vertices.length === 0 && (s.parts?.length ?? 0) === 0 && originIsCorner(s)
+  return s.vertices.length === 0 && (s.parts?.length ?? 0) === 0 && originIsCorner(s) && s.mode === 'solid'
 }
 
+/** Undo depth per shard. */
 const HISTORY = 64
 /**
  * The swatches older builds seeded the recent row with, taken from the SNO palette by index

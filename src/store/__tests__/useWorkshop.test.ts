@@ -93,8 +93,8 @@ describe('workshop', () => {
     expect(taken.id).not.toBe(found.id)
   })
 
-  it('starts a new shard in LINES with the stamp tool', () => {
-    expect(w().current()!.mode).toBe('lines')
+  it('starts a new shard in SOLID with the stamp tool (owner, 2026-12-11: "shards should default to solid, not lines or dots")', () => {
+    expect(w().current()!.mode).toBe('solid')
     expect(w().tool).toBe('stamp')
   })
 
@@ -122,6 +122,8 @@ describe('workshop', () => {
   })
 
   it('stamps a shape, and the first faces switch LINES to SOLID once', () => {
+    // A new shard is SOLID already: a shard switched to LINES before its first faces is the case this covers.
+    w().setMode('lines')
     w().placeStamp([0, 0, 0])
     const s = w().current()!
     expect(s.vertices).toHaveLength(8)
@@ -139,7 +141,7 @@ describe('workshop', () => {
     w().setStampKind('ring')
     w().placeStamp([0, 0, 0])
     expect(w().current()!.faces).toHaveLength(0)
-    expect(w().current()!.mode).toBe('lines')
+    expect(w().current()!.mode).toBe('solid')
     expect(w().notice).toBeNull()
   })
 
@@ -519,7 +521,7 @@ describe('workshop', () => {
     expect(w().current()!.vertices[0].c).toEqual([0, 0.9, 1])
     w().undo()
     expect(w().current()!.vertices).toHaveLength(0)
-    expect(w().current()!.mode).toBe('lines')
+    expect(w().current()!.mode).toBe('solid')
     w().undo()
     expect(w().current()!.vertices).toHaveLength(0)
     w().redo(); w().redo(); w().redo()

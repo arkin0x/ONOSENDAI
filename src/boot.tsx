@@ -5,6 +5,7 @@ import ReactDOM from 'react-dom/client'
 import App from './App'
 import './styles.css'
 import { installTapGuard } from './lib/tapGuard'
+import { armVirtualCursor } from './hooks/virtualCursor'
 import { isBroadcast, markBroadcastPage } from './lib/tv/broadcast'
 import { TvStandby } from './hud/TvStandby'
 import { CrashNote } from './hud/CrashNote'
@@ -28,6 +29,8 @@ import { ringFor, setFieldRing } from './terrain/fieldRing'
 import { touchScreen } from './scene/renderBudget'
 import { takeCyberspaceLinkRoute } from './lib/cyberspaceLink'
 
+// A captured mouse's presses, moves and wheel are heard first, so the triangle over a card can send them on (hooks/virtualCursor.ts).
+armVirtualCursor(window)
 // A tap on a modal's backdrop only closes it (lib/tapGuard.ts).
 installTapGuard(window)
 // How many chunks round you your field draws in full: by device: more with a mouse, a touch screen as before (terrain/fieldRing.ts).

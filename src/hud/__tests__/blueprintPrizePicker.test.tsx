@@ -129,7 +129,10 @@ describe('the prize step', () => {
     await m.press('Folder 1')
     expect(m.says('Silver Key')).toBe(false)
     expect(m.says('Torch')).toBe(true)
-    await m.press('ALL')
+    // In a folder, ALL is behind the back chevron (hud/FolderChips.tsx).
+    const back = m.all().find((h) => h.type === 'button' && h.props['aria-label'] === 'Back to ALL')!
+    ;(back.props.onClick as () => void)()
+    await settled()
     expect(m.says('Silver Key')).toBe(true)
     await m.unmount()
   })

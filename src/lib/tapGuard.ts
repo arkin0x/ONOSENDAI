@@ -8,6 +8,8 @@
  * it: a HUD button, a panel row, the scene. One guard for all of them,
  * installed once at startup: a pointerdown that starts on a backdrop itself
  * (an element with the class `modal`, or the bench's `benchpaste__away`)
+ * (MAIN's BAG backdrop, `terrain-sheet`, too, so a real lift after the triangle
+ * over it stops never falls through to the scene; hooks/virtualCursor.ts)
  * arms a swallow of that pointer's pointerup and the click that follows, in
  * the capture phase on the window, before React or the scene see them.
  * The swallow ends at the first click, or after SWALLOW_MS, whichever comes
@@ -15,7 +17,7 @@
  */
 
 /** Classes of the elements that close something when pressed. */
-export const BACKDROP_CLASSES = ['modal', 'benchpaste__away'] as const
+export const BACKDROP_CLASSES = ['modal', 'benchpaste__away', 'terrain-sheet'] as const
 
 /** Longest a press may last and still have its release swallowed. */
 export const SWALLOW_MS = 1000

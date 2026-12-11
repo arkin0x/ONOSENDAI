@@ -5,7 +5,9 @@
  * hotbar), BLUEPRINTS, SHARDS, ITEMS on KEY ITEMS and on OTHER LOOT, MAKE.
  *
  * - No row of tabs wraps: the bag's own five, ITEMS' KEY ITEMS / OTHER LOOT, and every sub-tab strip.
- * - A sub-tab (TabStrip `fit`) is as wide as its words and its padding, no wider, and its words are whole.
+ * - Every button under the bag's tabs (hud/ui/ChipTabs.tsx: SHARDS' MINE / FEED, ITEMS' KEY ITEMS / OTHER LOOT, KEY
+ *   ITEMS' MINE / FEED, OTHER LOOT's kinds, BLUEPRINTS' lists) is SHARDS' 32px with 11px words, as wide as its words and
+ *   its padding, no wider, and its words are whole.
  * - A row's picture in ITEMS and BLUEPRINTS stands 8px in from the row's left line.
  * - The card stands exactly where it stood, the same size, whichever tab or sub-tab is shown.
  * - The slot outline (terrain/SlotPulse.tsx) is drawn round its slot, its shape grown at its start, closing in.
@@ -116,7 +118,7 @@ type Measure = {
   /** Each row of tabs: its name and whether all its tabs stand on one line. */
   rows: Array<{ row: string; tops: number[]; oneLine: boolean }>
   /** Each sub-tab: its words, its width, the width its words and padding need, whether the words are whole. */
-  fit: Array<{ words: string; w: number; need: number; whole: boolean; inStrip: boolean }>
+  fit: Array<{ words: string; w: number; min: number; h: number; fs: string; ls: string; pad: string; need: number; whole: boolean; inStrip: boolean }>
   /** Each row picture: how far in from the row's left line it stands, and the row's own left padding. */
   pics: Array<{ row: string; inset: number; pad: string }>
 }
@@ -138,16 +140,16 @@ async function measure(html: string, w: number, h: number, touch: boolean, shot:
       ...[...document.querySelectorAll('.bagitems__chiprow')].map((r) => rowOf('ITEMS\' chips', [...r.querySelectorAll('.bagitems__chip')])),
       ...[...document.querySelectorAll('.terrain-sheet__body [role="tablist"]')].map((r) => rowOf(r.getAttribute('aria-label') ?? 'tabs', [...r.querySelectorAll('[role="tab"]')])),
     ]
-    const fit = [...document.querySelectorAll('.tabstrip--fit .tabstrip__tab')].map((t) => {
+    const fit = [...document.querySelectorAll('.terrain-sheet__body .chiptabs__tab')].map((t) => {
       const el = t as HTMLElement
       const cs = getComputedStyle(el)
       const range = document.createRange()
       range.selectNodeContents(el)
       const words = range.getBoundingClientRect().width
       const need = words + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth)
-      const strip = el.closest('.tabstrip')!.getBoundingClientRect()
+      const strip = el.closest('.chiptabs')!.getBoundingClientRect()
       const r = el.getBoundingClientRect()
-      return { words: (el.textContent ?? '').trim(), w: r.width, need, whole: el.scrollWidth <= el.clientWidth + 0.5, inStrip: r.left >= strip.left - 0.5 }
+      return { words: (el.textContent ?? '').trim(), w: r.width, min: parseFloat(cs.minWidth) || 0, h: r.height, fs: cs.fontSize, ls: cs.letterSpacing, pad: cs.padding, need, whole: el.scrollWidth <= el.clientWidth + 0.5, inStrip: r.left >= strip.left - 0.5 }
     })
     const pics = [...document.querySelectorAll('.terrain-sheet__body .held__list > .held__row')].map((row) => {
       const pic = row.querySelector('.chamfer, .itemthumb')
@@ -263,9 +265,14 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG, round 2, in a real browser', () => {
         // Sub-tabs: their words whole, no wider than words and padding need.
         for (const f of m.fit) {
           expect(f.whole, `${t}: ${f.words} whole`).toBe(true)
-          expect(f.w, `${t}: ${f.words} no wider than its words`).toBeLessThanOrEqual(f.need + 1)
+          // SHARDS' MINE and FEED are one width (.bagshards__source min-width), so no wider than that or their words.
+          expect(f.w, `${t}: ${f.words} no wider than its words`).toBeLessThanOrEqual(Math.max(f.need, f.min) + 1)
           expect(f.w, `${t}: ${f.words} as wide as its words`).toBeGreaterThanOrEqual(f.need - 1)
+          // One size for all of them, SHARDS' MINE and FEED's (owner, 2026-12-10).
+          expect([f.h, f.fs, f.ls, f.pad], `${t}: ${f.words} size`).toEqual([m.fit[0].h, '11px', m.fit[0].ls, '0px 12px'])
+          expect(f.h, `${t}: ${f.words} height`).toBeCloseTo(32, 1)
         }
+        if (view.startsWith('shards')) expect(m.fit.map((f) => f.words).slice(0, 2), `${t}: MINE and FEED`).toEqual(['MINE', 'FEED'])
         if (view.startsWith('items') || view.startsWith('blueprints')) {
           expect(m.fit.length, `${t}: a row of sub-tabs`).toBeGreaterThan(0)
           // Pictures: 8px in from the row's left line.

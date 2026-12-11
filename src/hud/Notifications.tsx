@@ -61,7 +61,10 @@ import { previewText } from '../lib/mentions'
 import { useMutes } from '../store/useMutes'
 import { hidesThing, type Muted } from '../lib/muteList'
 import { ModalClose } from './ui/ModalClose'
-import { viewFlare } from '../store/flareView'
+import { spectateFlare } from '../store/flareView'
+import { useFlares } from '../store/useFlares'
+import { FlareClock } from './flare/FlareClock'
+import { FLARE_LIFE_S } from '../lib/flare/flareEvent'
 import { coordToXyz, hexToCoord } from 'cyberspace-core'
 
 /** A `C` coordinate's place, or null when it is not one. */
@@ -251,12 +254,12 @@ async function itemOfThread(comment: { kind: number; tags: string[][] }): Promis
 export async function view(n: Notification): Promise<string | null> {
   // A tag in local chat: the dock, scrolled to that line, with no modal over it.
   if (n.on.type === 'chat') { leaveModals(); useChat.getState().reveal(n.on.id); return null }
-  // A flare: the view where it burns, to spectate (store/flareView.ts), the modals out of the way.
+  // A flare: its lighter spectated, their flare in view (store/flareView.ts spectateFlare), the modals out of the way.
   if (n.on.type === 'flare') {
     const at = coordOf(n.on.coord)
     if (!at) return 'That flare names no place.'
     leaveModals()
-    viewFlare({ at, plane: n.on.plane, pubkey: n.from })
+    spectateFlare({ at, plane: n.on.plane, pubkey: n.from })
     return null
   }
   // Only the latest VIEW opens anything, and only while the list is up: a
@@ -315,6 +318,8 @@ function Row({ n, words }: { n: Notification; words?: string }): JSX.Element {
     if (why) setProblem(why)
   }
   const text = n.what === 'comment' ? (n.sealed ? words ?? null : n.content) : null
+  // A flare still burning: its time left (hud/flare/FlareClock.tsx), gone once it is out, picked up early or burned down.
+  const burningFlare = useFlares((s) => n.on.type === 'flare' && s.live.some((f) => f.id === n.on.id))
   return (
     <li className={`notif__row${fresh ? ' is-new' : ''}`}>
       <span className="notif__glyph" aria-hidden="true">{glyphOf(n)}</span>
@@ -325,7 +330,7 @@ function Row({ n, words }: { n: Notification; words?: string }): JSX.Element {
           {fresh && <span className="notif__dot notif__dot--row" role="img" aria-label="New" />}
           <span className="notif__when" title={formatStamp(n.createdAt)}>{formatAgo(n.createdAt)}</span>
         </div>
-        <p className="notif__verb">{verbOf(n)}</p>
+        <p className="notif__verb">{verbOf(n)}{burningFlare && <FlareClock expiresAt={n.createdAt + FLARE_LIFE_S} className="notif__clock" />}</p>
         {n.what === 'mention' && <p className="notif__words">{mentionWords(n, 280)}</p>}
         {n.what === 'comment' && (
           text

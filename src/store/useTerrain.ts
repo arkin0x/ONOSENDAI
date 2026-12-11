@@ -756,17 +756,20 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const slot = s.world.slotAtCs(dx, dy, dz)
     // Never where you stand: the walk's own gibson. Asked first, so a refused place never surveys the chunk for you.
     if (walkerAt(s, cell)) { get().say('Step back to place it.'); return false }
-    if (lockedHere(s, slot)) { get().say(NEWER_NEEDED); return false }
-    if (!surveyShown(s, slot)) { get().say('Survey this chunk first.'); return false }
     if (isFlareSlot(id)) {
       // A beacon flare stands in the cell like a charge, writes nothing in the layer, and is lit there: its work begins
-      // (store/useFlares.ts). It is never spent; it is back in the bag when it goes out.
+      // (store/useFlares.ts). It is never spent; it is back in the bag when it goes out. Anywhere in reach, surveyed or
+      // not, developed or not, a newer build's plane or not (owner, 2026-12-11: "why can I only place flares in
+      // surveyed or developed chunks? I should be able to place them anywhere"): it writes no block, so no chunk's
+      // ground or claim has a say.
       const o = s.world.origin
       const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
       const why = lightFlare(flareBlockOfSlot(id), at, s.plane as Plane)
       if (why) { get().say(why); return false }
       return true
     }
+    if (lockedHere(s, slot)) { get().say(NEWER_NEEDED); return false }
+    if (!surveyShown(s, slot)) { get().say('Survey this chunk first.'); return false }
     if (isQuarry(id)) {
       // A charge is placed like a block but is not one: it arms where it stands and writes nothing until its blast (store/useQuarry.ts).
       if (quarryHooks.chargeAt?.(cell)) { get().say('A charge is already there.'); return false }
@@ -985,6 +988,9 @@ export function airRefusal(s: TerrainSession, air: AirAim): string | null {
   const problem = airProblem(air.cell, (c) => isSolid(s.world.blockCs(c[0], c[1], c[2])), bodyCells(offsetOf(s, headNow()), air.eye))
   if (problem) return problem
   if (!cellInReach(s, air.cell)) return OUT_OF_REACH
+  // A beacon flare in hand stands anywhere in reach: it writes no block (place).
+  const inv = useTerrain.getState().inventory
+  if (isFlareSlot(inv.hotbar[inv.slot])) return null
   const slot = s.world.slotAtCs(air.cell[0], air.cell[1], air.cell[2])
   if (!slot) return 'Survey this chunk first.'
   if (lockedHere(s, slot)) return NEWER_NEEDED

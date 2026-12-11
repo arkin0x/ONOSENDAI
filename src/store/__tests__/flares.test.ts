@@ -18,12 +18,15 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const spectated = vi.hoisted(() => ({ pubkeys: [] as string[] }))
+vi.mock('../../lib/spectator', () => ({ spectate: vi.fn(async (pubkey: string) => { spectated.pubkeys.push(pubkey) }) }))
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools'
 import {
-  ALREADY_LIT, WENT_OUT, burningBlock, lastLit, lightFlare, putOutFlare, resetFlaresForTest, setFlareBitsForTest, setFlareClockForTest, setFlareMiner,
+  ALREADY_LIT, WENT_OUT, burningBlock, flareWorking, lastLit, lightFlare, putOutFlare, resetFlaresForTest, setFlareBitsForTest, setFlareClockForTest, setFlareMiner, setFlareSoundsForTest,
   setFlareSubForTest, shownFlares, takeFlareEvent, useFlares, type LightDeps,
 } from '../useFlares'
-import { FLARE_LIFE_S, flareTemplate, isOut, workHolds } from '../../lib/flare/flareEvent'
+import { FLARE_BITS, FLARE_LIFE_S, flareTemplate, isOut, workHolds } from '../../lib/flare/flareEvent'
 import { mineChunk, nonceTagged, type MineTemplate } from '../../lib/avatarMine'
 import { FLARE_NOTES_KEPT, FLARE_TOAST_GAP_S, flareNotification, flareToasts, fromRelays, keepFlareNotes, madeHere, mentionNotification, unreadCount } from '../../lib/notifications'
 import { segmentDoing } from '../../hud/TvSegments'
@@ -31,7 +34,7 @@ import { chironDoing } from '../../scene/tvPainter'
 import { FLARE_CUT_GAP_MS, cuesFlare, flareCutDue, flareTapeItem, listenForFlares, setTvFlareClockForTest, setTvFlareQueueForTest, stopTvFlares } from '../useTvFlares'
 import { setTvOn } from '../tvOn'
 import { itemLength, FLARE_S } from '../../lib/tv/director'
-import { viewFlare } from '../flareView'
+import { spectateFlare } from '../flareView'
 import { useCyberspace } from '../useCyberspace'
 import type { NostrEvent } from '../../lib/events'
 
@@ -85,6 +88,59 @@ afterEach(() => {
 })
 
 describe('lighting your flare', () => {
+  it('asks 20 bits of work, about a million tries (owner, 2026-12-11)', () => {
+    expect(FLARE_BITS).toBe(20)
+  })
+
+  it('fizzes while its work runs and goes off with the sizzle as it is published: no countdown, the work is the fuse', async () => {
+    const heard: string[] = []
+    setFlareSoundsForTest({ fizz: () => { heard.push('fizz'); return () => heard.push('fizz stops') }, ignite: () => heard.push('sizzle') })
+    let finish: ((r: { nonce: string; id: string }) => void) | null = null
+    let template: MineTemplate | null = null
+    setFlareMiner(((t: MineTemplate) => { template = t; return { done: new Promise((res) => { finish = res }), cancel: () => {} } }) as never)
+    const d = deps()
+    lightFlare(42, at, 0, d)
+    await settle()
+    // The work runs: it fizzes, its slot's arc turns, only the fuse is drawn, nothing has gone out.
+    expect(heard).toEqual(['fizz'])
+    expect(flareWorking(useFlares.getState().own, me, 42)).toBe(true)
+    expect(flareWorking(useFlares.getState().own, me, 43)).toBe(false)
+    expect(shownFlares(useFlares.getState(), me, new Set(), now)[0].mining).toBe(true)
+    expect(d.sent).toHaveLength(0)
+    // However long it takes (here 40 s): still the fuse until the work is done.
+    now += 40
+    await settle()
+    expect(useFlares.getState().own?.phase).toBe('mining')
+    finish!(mineChunk(template!, BITS, 0, 1 << 22)!)
+    await settle()
+    // Done: published, and at that moment it goes off.
+    expect(d.sent).toHaveLength(1)
+    expect(useFlares.getState().own?.phase).toBe('lit')
+    expect(heard).toEqual(['fizz', 'fizz stops', 'sizzle'])
+    expect(flareWorking(useFlares.getState().own, me, 42)).toBe(false)
+    expect(shownFlares(useFlares.getState(), me, new Set(), now)[0].mining).toBeUndefined()
+    setFlareSoundsForTest(null)
+  })
+
+  it('its work failing or put out on its fuse: the fizz stops, no sizzle, the slot\'s arc goes', async () => {
+    const heard: string[] = []
+    setFlareSoundsForTest({ fizz: () => { heard.push('fizz'); return () => heard.push('fizz stops') }, ignite: () => heard.push('sizzle') })
+    setFlareMiner((() => ({ done: Promise.reject(new Error('worker died')), cancel: () => {} })) as never)
+    lightFlare(42, at, 0, deps())
+    await settle()
+    expect(heard).toEqual(['fizz', 'fizz stops'])
+    expect(flareWorking(useFlares.getState().own, me, 42)).toBe(false)
+    heard.length = 0
+    setFlareMiner((() => ({ done: new Promise(() => {}), cancel: () => {} })) as never)
+    const d = deps()
+    lightFlare(42, at, 0, d)
+    expect(putOutFlare(d)).toBe(true)
+    await settle()
+    expect(heard).toEqual(['fizz', 'fizz stops'])
+    expect(d.sent).toHaveLength(0)
+    setFlareSoundsForTest(null)
+  })
+
   it('mines, signs, publishes and burns; the event carries its work', async () => {
     const d = deps()
     expect(lightFlare(197, at, 0, d)).toBeNull()
@@ -320,14 +376,22 @@ describe('everyone\'s flares', () => {
     }
   })
 
-  it('VIEW puts the view where it burns', () => {
+  it('SPECTATE on a flare spectates its lighter, the zoom left as it was (owner: "clicking on the flair chip should spectate that user"); your own puts the view where it burns', () => {
     takeFlareEvent(theirs(now - 10))
     const f = useFlares.getState().live[0]
+    spectated.pubkeys.length = 0
+    useCyberspace.setState({ scaleExp: 6 })
     const viewAt = vi.spyOn(useCyberspace.getState(), 'viewAt').mockImplementation(() => {})
     useCyberspace.setState({ viewAt } as never)
-    viewFlare(f)
+    spectateFlare(f)
+    expect(spectated.pubkeys).toEqual([f.pubkey])
+    expect(viewAt).not.toHaveBeenCalled()
+    expect(useCyberspace.getState().scaleExp).toBe(6)
+    // Your own: nobody else to spectate; the view goes where it burns, and no zoom is asked for.
+    spectateFlare({ ...f, pubkey: useCyberspace.getState().identity.pubkey })
     expect(viewAt).toHaveBeenCalledTimes(1)
     expect(viewAt.mock.calls[0][0]).toEqual(at)
     expect(viewAt.mock.calls[0][1]).toBe(0)
+    expect(viewAt.mock.calls[0][3]).toBeUndefined()
   })
 })

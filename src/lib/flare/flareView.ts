@@ -49,3 +49,14 @@ export function roughDistance(a: Position, b: Position): number {
 export function nearestFirst<T extends { at: Position }>(items: readonly T[], from: Position, n: number): T[] {
   return items.map((x) => ({ x, d: roughDistance(x.at, from) })).sort((a, b) => a.d - b.d).slice(0, n).map((e) => e.x)
 }
+
+/** Gibsons from `from` to the foot of the nearest flare burning (not still on its fuse) among `flares` on `plane`, or Infinity: what the burn's hum is loud by (lib/flare/flareSound.ts humLevel). */
+export function nearestBurning(flares: readonly { at: Position; plane: number; mining?: boolean }[], from: Position, plane: number): number {
+  let best = Infinity
+  for (const f of flares) {
+    if (f.mining || f.plane !== plane) continue
+    const d = Math.hypot(Number(f.at.x - from.x), Number(f.at.y - from.y), Number(f.at.z - from.z))
+    if (d < best) best = d
+  }
+  return best
+}

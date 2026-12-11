@@ -168,7 +168,9 @@ export function plumeQuads(look: FlareLook, seed: number): BufferGeometry {
     quad(o, KIND.bloom, 0, [32, FLARE_H - 8, 2, 0.22])
     chronoRings(seed).forEach((c, i) => quad(o, KIND.chronoRing, i, [c.arcs[0][0], c.arcs[0][1], c.arcs[1][0], c.arcs[1][1]], [c.arcs[2][0], c.arcs[2][1], c.radius, c.thick], [c.bright, c.brass ? 1 : 0, 0, 0]))
   }
-  if (fx === FX.static) quad(o, KIND.staticTv, 0, [22, 26, 0, 0])
+  // Gibsonite's static: a faint cloud low round the foot, soft on every side (owner, 2026-12-11: "the white fuzz at the
+  // bottom is a bit too much", "the flat bottom of the static makes this look cheap").
+  if (fx === FX.static) quad(o, KIND.staticTv, 0, [13, 11, 0, 0])
   if (fx === FX.singularity) {
     quad(o, KIND.ring, 0, [25, 0.7, 0, 0.9])
     quad(o, KIND.ring, 1, [34, 0.7, 1, 0.3])
@@ -571,9 +573,13 @@ void main() {
     }
     vp = at + vec3(aCorner.x * r * uK, (aCorner.y * 2.0 - 1.0) * r * uK, 0.0);
   } else if (aKind == 5.0) {
-    // Gibsonite's dead channel: a patch of grey static at the foot, upright to the view.
-    vp = foot + vec3(across * aCorner.x * aP.x * uK + up * aCorner.y * aP.y * uK, 0.0);
+    // Gibsonite's dead channel: a faint cloud of grey static round the foot, upright to the view, reaching a little
+    // under the floor so its lower edge fades out rather than stops. Fainter still from close by, so a player at the
+    // foot sees round it.
+    vp = foot + vec3(across * aCorner.x * aP.x * uK + up * (aCorner.y - 0.3) * aP.y * uK, 0.0);
     vCol = uThird;
+    float near = length(foot) / max(uK, 1e-6);
+    vAlpha = mix(0.35, 1.0, smoothstep(3.0, 24.0, near));
   } else if (aKind == 6.0) {
     // Relic's jet, three quarters up, both ways across the view.
     vec3 at = mix(foot, top, 0.75);
@@ -748,13 +754,16 @@ void main() {
     a *= (1.0 - smoothstep(0.0, 1.0, r)) * 0.7 + core * 0.6;
     c = mix(c, vec3(1.0, 0.97, 0.9), core);
   } else if (kd == 5.0) {
-    // Dead-channel static, stepped ten times a second, faded out from the bottom centre.
-    vec2 cell = floor(vec2(vUv.x * 30.0, vUv.y * 18.0));
+    // Dead-channel static, fine grained, stepped ten times a second: a faint cloud with no edge anywhere, densest just
+    // over the floor and fading to nothing at the bottom, the sides and the top.
+    vec2 cell = floor(vec2(vUv.x * 40.0, vUv.y * 22.0));
     float st = floor(uTime * 10.0);
     float n = h2(cell + st * 17.31) * 0.65 + h2(floor(cell / 2.0) + st * 5.7) * 0.35;
-    float m = 1.0 - smoothstep(0.35, 0.75, length(vec2(vUv.x * 0.6, vUv.y * 0.9)));
-    c = mix(uThird * 0.6, vec3(0.92), n);
-    a *= m * 0.9 * (0.35 + 0.65 * n) * 0.6;
+    float r = length(vec2(vUv.x, (vUv.y - 0.4) * 2.4));
+    float m = 1.0 - smoothstep(0.0, 1.0, r);
+    m *= m;
+    c = mix(uThird * 0.6, vec3(0.85), n);
+    a *= m * (0.3 + 0.7 * n) * 0.16;
   } else if (kd == 6.0) {
     float y = (vUv.y - 0.5) * 2.0;
     float x = abs(vUv.x);

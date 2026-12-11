@@ -8,8 +8,8 @@
  * sees it and the relay drops it after.
  *
  * Lit, it carries NIP-13 work on its id, FLARE_BITS leading zero bits, with
- * that target committed in its nonce tag: about a minute of mining on a mid
- * phone ("it can be gamed but that's ok"). A reader ignores a lit flare short
+ * that target committed in its nonce tag: some 8 s of mining on a mid phone
+ * ("it can be gamed but that's ok"), the flare's fuse. A reader ignores a lit flare short
  * of it. Mining starts with the template's created_at, and its expiration is
  * committed in the mined tags, so a flare is live for a little less than ten
  * minutes once it lands.
@@ -44,11 +44,15 @@ import type { Position } from '../space'
  */
 export const FLARE_KIND = 13334
 /**
- * The work a lit flare carries, in leading zero bits of its id: 2^23 tries,
- * about a minute on a mid phone with the app's miner (the PR states the
- * measurement). Every reader holds to the same number.
+ * The work a lit flare carries, in leading zero bits of its id: 2^20 tries,
+ * about a million, some 8 s on a mid phone with the app's miner (owner,
+ * 2026-12-11: the flare fizzes for as long as its work runs, then goes off,
+ * so the work is the fuse; it was 2^23, about a minute). Measured on
+ * agent-hub under load: about 125,000 tries a second on one core, so 2^20
+ * is about 8.4 s on one core, less with the app's workers (the PR states
+ * it). Every reader holds to the same number.
  */
-export const FLARE_BITS = 23
+export const FLARE_BITS = 20
 /** How long a flare burns, seconds: its expiration is created_at plus this. */
 export const FLARE_LIFE_S = 600
 /** An out marker's expiration, seconds after its created_at: "at once", with room for a slow clock. */

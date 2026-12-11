@@ -31,7 +31,8 @@ import { useTerrain } from '../store/useTerrain'
 import { isCompiler, isQuarry } from '../lib/terrain/terrainDb'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
 import { flaresHeld } from '../lib/flare/flareGrant'
-import { useFlares } from '../store/useFlares'
+import { flareWorking, useFlares } from '../store/useFlares'
+import { FlareWork } from '../hud/flare/FlareWork'
 import { useCyberspace } from '../store/useCyberspace'
 import { heldAt, isTool, slotEmpty } from '../lib/terrain/hotbarSlots'
 import { blockName } from '../lib/terrain/blocks'
@@ -118,6 +119,8 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   // A beacon flare's slot: how many of that colour are free, one fewer while one burns (it is back when it goes out).
   const flareBlock = isFlareSlot(id) ? flareBlockOfSlot(id) : null
   const burningNow = useFlares((s) => (flareBlock !== null && s.own?.owner === useCyberspace.getState().identity.pubkey ? s.own.block : null))
+  // Its work still running (the fuse): a thin arc turns round the slot until it goes off (hud/flare/FlareWork.tsx).
+  const working = useFlares((s) => flareBlock !== null && flareWorking(s.own, useCyberspace.getState().identity.pubkey, flareBlock))
   const left = isQuarry(id) ? inv.charges ?? 0 : flareBlock !== null ? Math.max(0, flaresHeld(inv, flareBlock) - (burningNow === flareBlock ? 1 : 0)) : null
   const thing = e ? resolveHeld(e) : null
   // Blocks place and tools work in first person only: in VIEW their slots are greyed with the slash, in place.
@@ -185,6 +188,7 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
     >
       <span className="terrain-slot__num">{i + 1}</span>
       <SlotFace inv={inv} i={i} />
+      {working && <FlareWork />}
       <SlotCount id={id} n={id ? left ?? n : null} />
       {offInView && <span className="terrain-slot__slash" aria-hidden />}
     </button>

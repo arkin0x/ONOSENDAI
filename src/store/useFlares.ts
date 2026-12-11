@@ -6,13 +6,19 @@
  * - LIT BY PLACING. PLACE with a flare in hand (store/useTerrain.ts place,
  *   through flareHooks) stands it in the cell PLACE names and starts the
  *   NIP-13 work on its event at once, in the app's own miner (lib/avatarWorker.ts,
- *   the seeds' miner). While it mines, a lit fuse sputters at its foot in the
- *   world (scene/Flares.tsx); nothing is said in the HUD, and there is no
- *   progress bar: the work takes as long as it takes.
- * - THE WORK DONE, it is signed and published (LIVE only), and it burns: its
- *   plume in the world, for FLARE_LIFE_S from its created_at. A relay that
+ *   the seeds' miner). The work is its fuse (owner, 2026-12-11: "the 10
+ *   second countdown doesnt make sense with the POW"): while it runs the flare
+ *   fizzes, a lit fuse sputtering at its foot (scene/Flares.tsx) and a fizz
+ *   heard (lib/flare/flareSound.ts), and its hotbar slot carries a thin
+ *   spinning arc (terrain/Hotbar.tsx). No words and no progress bar: the work
+ *   takes as long as it takes, some 8 s on a mid phone (FLARE_BITS).
+ * - THE WORK DONE, it is signed and published (LIVE only), and it goes off
+ *   at that moment, as everyone else receives it: the fizz stops, a big
+ *   sizzle sounds and fades, and it burns, its plume in the world, for
+ *   FLARE_LIFE_S from its created_at. A relay that
  *   refuses the kind changes nothing here: it burns on this screen all the
  *   same, quietly. In LOCAL nothing is signed or published; it burns here.
+ * - Its work failing or cancelled, the fizz stops and it is back in the bag.
  * - PICKED UP early (walk into it, or PLACE aimed at it: useTerrain) it goes
  *   out, and an out marker replaces it on the relays (no work). After its ten
  *   minutes it goes out by itself. Either way it was never spent: the bag
@@ -41,6 +47,7 @@ import type { Position } from '../lib/space'
 import type { Plane } from 'cyberspace-core'
 import { useCyberspace } from './useCyberspace'
 import { useMutes } from './useMutes'
+import { fuseFizz, igniteSizzle } from '../lib/flare/flareSound'
 
 /** Your own flare, mining or burning. */
 export interface OwnFlare {
@@ -108,6 +115,25 @@ let clock = (): number => Math.floor(Date.now() / 1000)
 export function setFlareClockForTest(c: (() => number) | null): void { clock = c ?? ((): number => Math.floor(Date.now() / 1000)) }
 
 const book = new FlareBook()
+
+/** The flare's own sounds (lib/flare/flareSound.ts): the fizz while its work runs, the sizzle as it goes off. */
+export interface FlareSounds {
+  /** Start the fuse's fizz; returns how to stop it. */
+  fizz: () => () => void
+  /** The sizzle as it goes off. */
+  ignite: () => void
+}
+const APP_SOUNDS: FlareSounds = { fizz: fuseFizz, ignite: igniteSizzle }
+let sounds: FlareSounds = APP_SOUNDS
+/** For tests: the flare's sounds (null for the real ones). */
+export function setFlareSoundsForTest(s: FlareSounds | null): void { sounds = s ?? APP_SOUNDS }
+let stopFizz: (() => void) | null = null
+/** The fuse's fizz stopped, if it is sounding. */
+function fizzOut(): void {
+  const stop = stopFizz
+  stopFizz = null
+  try { stop?.() } catch { /* silent */ }
+}
 let job: { cancel: () => void } | null = null
 let expiry: ReturnType<typeof setTimeout> | null = null
 /** How long a flare may mine before its created_at is too old to burn a useful while: started again with a new one. */
@@ -216,6 +242,8 @@ export function lightFlare(block: number, at: Position, plane: Plane, deps: Ligh
   if (now < next) return tooSoonWords(next, now)
   const f: OwnFlare = { owner: deps.owner, block, at: { ...at }, plane, createdAt: now, phase: 'mining' }
   bump({ own: f })
+  fizzOut()
+  try { stopFizz = sounds.fizz() } catch { stopFizz = null }
   void mine(f, deps)
   return null
 }
@@ -241,6 +269,7 @@ async function mine(f: OwnFlare, deps: LightDeps): Promise<void> {
       void mine(again, deps)
     } else if (own === f) {
       // The work failed (not put out by you): it goes out, back in the bag, and you are told in a few words.
+      fizzOut()
       bump({ own: null })
       if (!(e instanceof MineCancelled)) deps.say?.(WENT_OUT)
     }
@@ -258,7 +287,7 @@ async function mine(f: OwnFlare, deps: LightDeps): Promise<void> {
     // Not signed, or a signer that changed the event (which voids the work): it goes out, back in the bag, and the
     // lighter is told in a few words. A relay that refuses it is another thing: it burns here all the same.
     if (!signed || signed.id !== found.id || !workHolds(signed, bits)) {
-      if (useFlares.getState().own === f) { bump({ own: null }); deps.say?.(WENT_OUT) }
+      if (useFlares.getState().own === f) { fizzOut(); bump({ own: null }); deps.say?.(WENT_OUT) }
       return
     }
     event = signed
@@ -276,6 +305,9 @@ async function mine(f: OwnFlare, deps: LightDeps): Promise<void> {
   const lit: OwnFlare = { ...f, phase: 'lit', event, published }
   keepLast(deps.owner, f.createdAt)
   keepOwn(lit, deps.owner)
+  // It goes off: the fizz gives way to the sizzle, as the plume comes up.
+  fizzOut()
+  try { sounds.ignite() } catch { /* silent */ }
   bump({ own: lit })
   burnUntilOut(lit)
 }
@@ -296,6 +328,7 @@ export function putOutFlare(deps: Pick<LightDeps, 'sign' | 'publish' | 'owner'> 
   if (!f || f.owner !== deps.owner) return false
   if (job) { job.cancel(); job = null }
   stopTimers()
+  fizzOut()
   keepOwn(null, f.owner)
   bump({ own: null })
   if (f.phase === 'lit' && f.published) void putOutOnRelays(f, deps)
@@ -306,6 +339,11 @@ export function putOutFlare(deps: Pick<LightDeps, 'sign' | 'publish' | 'owner'> 
 export function ownFlareAt(at: Position, plane: Plane, owner: string): OwnFlare | null {
   const f = useFlares.getState().own
   return f && f.owner === owner && f.plane === plane && f.at.x === at.x && f.at.y === at.y && f.at.z === at.z ? f : null
+}
+
+/** Whether `owner`'s flare of `block` is still at its work (its fuse): its hotbar slot's arc turns (hud/flare/FlareWork.tsx). */
+export function flareWorking(own: OwnFlare | null, owner: string, block: number): boolean {
+  return !!own && own.owner === owner && own.block === block && own.phase === 'mining'
 }
 
 /** The block of your flare burning or mining now, or null: its slot shows one fewer. */
@@ -321,6 +359,7 @@ export function restoreOwn(owner: string): void {
   if (own?.owner === owner) return
   if (job) { job.cancel(); job = null }
   stopTimers()
+  fizzOut()
   const kept = owner ? readOwn(owner, now) : null
   bump({ own: kept })
   if (kept) burnUntilOut(kept)
@@ -383,6 +422,7 @@ export function resetFlaresForTest(): void {
   if (job) job.cancel()
   job = null
   stopTimers()
+  fizzOut()
   book.clear()
   listeners.clear()
   useFlares.setState({ live: [], own: null, version: 0 })

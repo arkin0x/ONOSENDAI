@@ -522,7 +522,7 @@ function TargetMarker({ target }: { target: CyberTarget }): JSX.Element {
         </span>
       </span>
       {/* A flare's marker is a way to it: tapped, the view goes where it burns (store/flareView.ts). */}
-      {flare && !flare.onTarget && <button type="button" className="target__tap" aria-label={`View ${name}'s flare`} onClick={() => { void import('../store/flareView').then((m) => m.viewFlare({ at: target.at, plane: flare.plane, pubkey: flare.pubkey })) }} />}
+      {flare && !flare.onTarget && <button type="button" className="target__tap" aria-label={`View ${name}'s flare`} onClick={() => { void import('../store/flareView').then((m) => m.spectateFlare({ at: target.at, plane: flare.plane, pubkey: flare.pubkey })) }} />}
     </div>
   )
 }

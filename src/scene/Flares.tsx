@@ -12,7 +12,13 @@
  * Drawn where it is in this plane and this sector, or nearer than
  * PLUME_NEAR across a sector's edge (lib/flare/flareView.ts); further off its
  * marker carries a thin line instead (hud/Targets.tsx). At most PLUMES_DRAWN
- * at once, the nearest. Tapping one VIEWs where it stands.
+ * at once, the nearest. Tapping one spectates its lighter (store/flareView.ts spectateFlare).
+ *
+ * Heard as well as seen (lib/flare/flareSound.ts): near a lit flare, yours or
+ * anyone's, a quiet crackling hum, louder the nearer you stand and silent
+ * from HUM_RANGE gibsons, its level set four times a second from where you
+ * are (useFlareHum), never per frame; it fades out when the flare ends or
+ * you walk away. Reduced motion stills the plume, never the sound.
  *
  * Every plume is three draws and a few uniforms a frame. Only one near
  * enough to read (PLUME_NEAR) and on screen asks for every frame
@@ -29,16 +35,18 @@ import { useFlares, shownFlares, type ShownFlare } from '../store/useFlares'
 import { useCyberspace } from '../store/useCyberspace'
 import { useMutes } from '../store/useMutes'
 import { flareLook } from '../lib/flare/flareLook'
-import { nearestFirst, plumeShown, within } from '../lib/flare/flareView'
+import { nearestBurning, nearestFirst, plumeShown, within } from '../lib/flare/flareView'
 import { dropPlume, notePlume, plumeOnScreen } from './flareFrames'
 import { useTutorial } from '../store/useTutorial'
 import { reducedMotionNow } from '../lib/reducedMotion'
 import type { Position, ViewAxes } from '../lib/space'
 import { ChronoClock, GenesisRig, Heartbeat, canisterGeometry, chronoRings, plumePoints, plumeQuads, plumeUniforms, pointsMaterial, quadsMaterial, type PlumeUniforms } from './flarePlume'
 import { glyphAtlas } from './glyphAtlas'
+import { flareHum, humLevel } from '../lib/flare/flareSound'
+import { headNow } from '../store/useTerrain'
 import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 import { TapTarget } from './TapTarget'
-import { viewFlare } from '../store/flareView'
+import { spectateFlare } from '../store/flareView'
 
 /** The most plumes drawn at once: the nearest. */
 export const PLUMES_DRAWN = 8
@@ -119,9 +127,31 @@ function Plume({ flare, axes }: { flare: ShownFlare; axes: ViewAxes }): JSX.Elem
       <primitive object={made.can} />
       <primitive object={made.pts} />
       <primitive object={made.quads} />
-      {!flare.mining && <TapTarget px={44} at={[0.5, 30, 0.5]} onTap={() => viewFlare(flare)} />}
+      {!flare.mining && <TapTarget px={44} at={[0.5, 30, 0.5]} onTap={() => spectateFlare(flare)} />}
     </group>
   )
+}
+
+/** How often the hum's level follows where you stand, ms. */
+const HUM_EVERY_MS = 250
+
+/** The burn's hum (lib/flare/flareSound.ts) while any flare is shown: its level from the nearest, set a few times a second. */
+function useFlareHum(shown: readonly ShownFlare[]): void {
+  const latest = useRef(shown)
+  latest.current = shown
+  const any = shown.some((f) => !f.mining)
+  useEffect(() => {
+    if (!any) { flareHum.set(0); return }
+    const tick = (): void => {
+      const cs = useCyberspace.getState()
+      flareHum.set(humLevel(nearestBurning(latest.current, headNow(), cs.plane)))
+    }
+    tick()
+    const timer = setInterval(tick, HUM_EVERY_MS)
+    return () => { clearInterval(timer); flareHum.set(0) }
+  }, [any])
+  // Gone with the scene (TV, a reload of the view): silent at once.
+  useEffect(() => () => flareHum.stop(), [])
 }
 
 /** Every flare in reach, drawn. */
@@ -134,10 +164,14 @@ export function Flares({ axes }: { axes: ViewAxes }): JSX.Element {
   const muted = useMutes((s) => s.muted.pubkeys)
   const tutorial = useTutorial((s) => s.active)
   // Which are near is worked out again as you move a long way, not per frame: a plume's own frame follows the anchor.
+  // From the anchor this render is drawn against (the store's), never drawnAnchor(): the scene commits a new anchor
+  // only after this render, so a jump (VIEW, SPECTATE, a hyperjump) read the old one, found nothing near, and nothing
+  // asked again until the next 1024-gibson move (owner, 2026-12-11: the witness saw the chip but not the flare).
   const coarse = `${anchor.x >> 10n},${anchor.y >> 10n},${anchor.z >> 10n}`
-  const shown = useMemo(() => tutorial ? [] : plumesFrom(shownFlares({ live, own }, me, muted, Math.floor(Date.now() / 1000)), drawnAnchor(), plane),
+  const shown = useMemo(() => tutorial ? [] : plumesFrom(shownFlares({ live, own }, me, muted, Math.floor(Date.now() / 1000)), anchor, plane),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [live, own, me, muted, plane, coarse, tutorial])
+  useFlareHum(shown)
   return (
     <group name="beacon-flares">
       {shown.map((f) => <Plume key={f.key + (f.mining ? ':fuse' : '')} flare={f} axes={axes} />)}

@@ -19888,7 +19888,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The names, laid over what is under the row, from its left edge (.hudpanel: above every chip, nothing moves). The
    HUD plate, as the chips: the amber is the people icon's accent and the heading's, not a frame. The list scrolls
    inside the panel's height. */
-.presence--drop, .nowplaying__drop {
+.presence--drop, .nowplaying__drop, .flarelist {
   position: absolute;
   /* Under the whole row, wrapped or not (the row is its containing block). */
   top: calc(100% + 6px);
@@ -19908,6 +19908,31 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   overflow: hidden;
 }
 .presence--drop .presence__list, .nowplaying__drop .presence__list { flex: 1 1 auto; min-height: 0; max-height: none; }
+/* The flares burning (hud/FlareChip.tsx), opened from the flare chip: one width, as the sector list keeps, and a few rows
+   high at most, scrolling inside (owner, 2026-12-11: "I'd like the chip to open up and show each npub, their flare
+   kind/color, and a countdown timer"). */
+.flarelist { width: min(260px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px))); }
+.flarelist .presence__list { margin-top: 4px; max-height: min(176px, 30vh); }
+.flarelist__row { gap: 6px; }
+/* The rest of the row VIEWs the flare: the name, the swatch and the time, one button filling the row. */
+.flarelist__view {
+  flex: 1 1 auto; min-width: 0; min-height: 30px;
+  display: flex; align-items: center; gap: 8px;
+  padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.flarelist__name { flex: 1 1 auto; min-width: 0; }
+.flarelist__view:hover .flarelist__name, .flarelist__view:focus-visible .flarelist__name { color: var(--flare, var(--fg)); }
+/* The flare's colour: a small chamfered square of it, glowing a little. */
+.flarelist__swatch {
+  flex: none; width: 10px; height: 10px;
+  background: var(--flare, var(--fg));
+  clip-path: polygon(3px 0, 100% 0, 100% calc(100% - 3px), calc(100% - 3px) 100%, 0 100%, 0 3px);
+  filter: drop-shadow(0 0 3px var(--flare, transparent));
+}
+/* A flare's time left (hud/flare/FlareClock.tsx): small monospaced digits, one width whatever they read. */
+.flare-clock { flex: none; font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 10px; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; color: var(--fg); min-width: 4ch; text-align: right; }
+.statchip__clock { font-size: 10px; min-width: 4ch; opacity: 0.9; }
+.notif__clock { margin-left: 8px; color: var(--dim); }
 /* The sector list keeps one width whatever it lists (owner rule: no layout jumps): a name, a distance or "now" turning
    into "1m ago" never resizes it, so the eyes and the ✕ never move. A long name or line ends in an ellipsis. */
 .presence--drop { width: min(300px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px))); }
@@ -21758,10 +21783,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
  * chip stays where it was and closing it puts everything back with nothing moving. Read off the page itself (:has),
  * so a panel that is not drawn (the chain's flag left on in BUILD) never hides the stack with nothing over it.
  */
-.instruments:has(.explorer__chiprow ~ .explorer__body, .presence--drop, .nowplaying__drop, .livechip__drop, .hudnotices__rest, .linescrub .explorer__body, .bits__grid) { visibility: hidden; }
+.instruments:has(.explorer__chiprow ~ .explorer__body, .presence--drop, .nowplaying__drop, .flarelist, .livechip__drop, .hudnotices__rest, .linescrub .explorer__body, .bits__grid) { visibility: hidden; }
 .instruments:has(.explorer__chiprow ~ .explorer__body) :is(.explorer__toggle--compact, .explorer__chiprow ~ .explorer__body),
 .instruments:has(.presence--drop) :is(.statchip--presence, .presence--drop),
 .instruments:has(.nowplaying__drop) :is(.statchip--audio, .nowplaying__drop),
+.instruments:has(.flarelist) :is(.statchip--flare, .flarelist),
 .instruments:has(.livechip__drop) :is(.statchip--live, .livechip__drop),
 .instruments:has(.hudnotices__rest) .hudnotices,
 .instruments:has(.linescrub .explorer__body) .linescrub,
@@ -21966,4 +21992,13 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   66% { transform: scale(1.08, 0.92); opacity: 0.95; }
 }
 .terrain-slot--flare .flare-face { width: 72%; height: 72%; }
+/* A flare's work running (its fuse, hud/flare/FlareWork.tsx): a thin arc of the HUD's green turning round the slot, no
+   words. Under reduced motion a steady arc, three quarters round, holding still. */
+.flare-work { position: absolute; inset: 2px; width: calc(100% - 4px); height: calc(100% - 4px); pointer-events: none; z-index: 1; animation: flare-work-turn 1.1s linear infinite; }
+.flare-work circle { fill: none; stroke: var(--terrain, #7cffc4); stroke-width: 1.6; stroke-linecap: round; stroke-dasharray: 26 74; filter: drop-shadow(0 0 2px rgba(124, 255, 196, 0.7)); }
+@keyframes flare-work-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .flare-work { animation: none; }
+  .flare-work circle { stroke-dasharray: 74 26; opacity: 0.85; }
+}
 @media (prefers-reduced-motion: reduce) { .flare-face__flame { animation: none; } }

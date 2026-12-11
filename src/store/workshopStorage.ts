@@ -49,15 +49,29 @@
  * TABS. Writes are per shard, so two tabs only ever overwrite each other on
  * the same shard. After each commit a BroadcastChannel names what changed and
  * every other tab reads those records back into its list.
+ *
+ * COLOURS AS BYTES (workshop schema 3, owner ruling 2026-12-02). The
+ * database keeps each shard's colours as whole numbers 0..255, the model in
+ * memory as floats 0..1: recordOf writes bytes, parseRecord reads by what the
+ * record says (lib/workshopColours.ts). The library a build before schema 3
+ * left is converted once, at load, before it is read (smallerColours, lib/
+ * workshopDb.ts convertColours): backed up whole, converted, read back and
+ * compared, and switched only when every shard matches, all in one
+ * transaction. Anything short of that leaves the database exactly as it was,
+ * the workshop works on it as before (a record in floats reads as floats),
+ * and the next load tries again (not sooner than COLOURS_RETRY_MS after a
+ * failure). localStorage and what a save gate holds (HELD_KEY) keep floats:
+ * builds before this one read them.
  */
 
 import { GRID_HALF, neededExtent, normalizeStored, uuid, type ShardModel } from 'sno-core/shards'
 import { forOlderReaders } from './olderReaders'
 import {
-  commit, databaseExists, fingerprint, localEntries, mergeLocal, newGen, noteReconciled, restoreInto, openWorkshopDb, readAll, readMigrated, readSome, verifyAndMark,
+  commit, convertColours, databaseExists, fingerprint, localEntries, mergeLocal, newGen, noteReconciled, restoreInto, openWorkshopDb, readAll, readColoursMark, readMigrated, readSome, verifyAndMark,
   type MigratedMeta, type ShardRecord,
 } from '../lib/workshopDb'
 import { kvCopiesOf, kvGet, kvSet } from '../lib/kvStore'
+import { BYTES, coloursToBytes, parseStored } from '../lib/workshopColours'
 import { saneGroups } from '../lib/shardGroups'
 import { PRE_MOVE_MAX_AGE_MS, PRE_MOVE_TIMEOUT_MS, SAVE_BLOCKED_MESSAGE, checkVersion, lookBeforeSave, savingBlocked, useVersionGate } from '../lib/versionGate'
 
@@ -108,12 +122,67 @@ const MOVED_ELSEWHERE = 'Your shards moved to new storage in another tab. Reload
 const LOST = 'This browser cleared the storage your shards were in. The copy kept before they moved is back; a tab still open with newer work puts it back when it next saves.'
 /** The line while the library reads: LOADING SHARDS, then how far it has got once the count is known. */
 export const LOADING = 'LOADING SHARDS'
+/** The line while the library's colours become bytes, once (smallerColours). */
+export const SHRINKING = 'MAKING YOUR SHARDS SMALLER TO LOAD FASTER'
 const LOADING_REASON = 'Your shards are still loading'
 /** "LOADING SHARDS · 640 / 1,180". */
-export function loadingLine(done: number, total: number | null): string {
-  if (total === null) return LOADING
+export function loadingLine(done: number, total: number | null, label: string = LOADING): string {
+  if (total === null) return label
   const n = (x: number): string => x.toLocaleString('en-US')
-  return `${LOADING} · ${n(Math.min(done, total))} / ${n(total)}`
+  return `${label} · ${n(Math.min(done, total))} / ${n(total)}`
+}
+/** "MAKING YOUR SHARDS SMALLER TO LOAD FASTER · 40%". */
+export function shrinkingLine(done: number, total: number | null): string {
+  if (!total) return SHRINKING
+  return `${SHRINKING} · ${Math.min(100, Math.floor((done * 100) / total))}%`
+}
+/**
+ * When converting the colours last failed here, and how many times in a row
+ * (smallerColours): "<ms>:<count>". In localStorage and in a cookie, as the
+ * move's flag is (MOVED_KEY): a localStorage full with the frozen backup list
+ * has no room even for this, and then only the cookie remembers.
+ */
+export const COLOURS_FAILED_KEY = 'onosendai:workshop:coloursFailed'
+export const COLOURS_FAILED_COOKIE = 'onosendai_colours_failed'
+/**
+ * After a conversion that failed for a reason that will likely come again (no
+ * room, or a check that did not match), loads go on without trying for this
+ * long, longer each time it fails again: each try costs a phone a long load.
+ */
+export const COLOURS_RETRY_MS = [6 * 60 * 60_000, 24 * 60 * 60_000, 7 * 24 * 60 * 60_000]
+const COLOURS_FAILED = 'Your shards are all here. Making them smaller to load faster did not finish on this device; it tries again later.'
+
+function readColoursFailed(): { at: number; count: number } {
+  const parse = (v: string | null | undefined): { at: number; count: number } => {
+    const [at, count] = String(v ?? '').split(':').map(Number)
+    return { at: Number.isFinite(at) ? at : 0, count: Number.isInteger(count) && count > 0 ? count : at ? 1 : 0 }
+  }
+  let a = { at: 0, count: 0 }
+  let b = { at: 0, count: 0 }
+  try { a = parse(localStorage.getItem(COLOURS_FAILED_KEY)) } catch { /* the cookie may say */ }
+  try {
+    if (typeof document !== 'undefined') b = parse(document.cookie.split(';').map((c) => c.trim()).find((c) => c.startsWith(`${COLOURS_FAILED_COOKIE}=`))?.slice(COLOURS_FAILED_COOKIE.length + 1))
+  } catch { /* no cookie */ }
+  return a.at >= b.at ? a : b
+}
+
+function writeColoursFailed(v: { at: number; count: number } | null): void {
+  const text = v ? `${v.at}:${v.count}` : null
+  try { if (text) localStorage.setItem(COLOURS_FAILED_KEY, text); else localStorage.removeItem(COLOURS_FAILED_KEY) } catch { /* the cookie says it */ }
+  try {
+    if (typeof document !== 'undefined') document.cookie = text ? `${COLOURS_FAILED_COOKIE}=${text}; max-age=${60 * 60 * 24 * 30}; path=/; SameSite=Lax` : `${COLOURS_FAILED_COOKIE}=; max-age=0; path=/; SameSite=Lax`
+  } catch { /* localStorage says it */ }
+}
+
+/**
+ * A failure that a later try would likely meet again: everything but the
+ * connection closed under it (another tab's upgrade, the browser). Some
+ * browsers say a full disk at commit as UnknownError rather than
+ * QuotaExceededError, so the rule names what passes, not what lasts.
+ */
+const lasting = (e: unknown): boolean => {
+  const name = (e as { name?: unknown } | null)?.name
+  return name !== 'InvalidStateError' && name !== 'TransactionInactiveError'
 }
 const TORN = 'Your saved shard list could not be read, so saving is off to keep it exactly as it is.'
 const NOT_LOADED = 'Your shards did not load yet: their storage stopped answering. They are not gone. Nothing is saved until they load. If they do not appear, close every other ONOSENDAI tab and window, then reload.'
@@ -184,7 +253,7 @@ const EARLY_COPIES = `Edits made while your shards were loading are kept as copi
 /** What the list held when the load was given up (the backup copy), to tell a real edit made on it from a shard only touched. */
 let shownAtGiveUp = new Map<string, ShardModel>()
 /** The read's progress, for the line and the stall clock. */
-const progress = { done: 0, total: null as number | null, at: 0 }
+const progress = { done: 0, total: null as number | null, at: 0, label: LOADING }
 let decided: () => void = () => {}
 const ready = new Promise<void>((resolve) => { decided = resolve })
 
@@ -607,8 +676,9 @@ async function checkStillThere(d: IDBDatabase): Promise<boolean> {
   return true
 }
 
+/** A shard as the database keeps it: its colours as bytes (lib/workshopColours.ts), and the record saying so. */
 function recordOf(id: string, m: ShardModel): ShardRecord {
-  return { id, seq: seqFor(id), updatedAt: typeof m.updatedAt === 'number' && Number.isFinite(m.updatedAt) ? m.updatedAt : 0, json: JSON.stringify(forOlderReaders(m)) }
+  return { id, seq: seqFor(id), updatedAt: typeof m.updatedAt === 'number' && Number.isFinite(m.updatedAt) ? m.updatedAt : 0, json: JSON.stringify(coloursToBytes(forOlderReaders(m))), colours: BYTES }
 }
 
 async function commitPending(): Promise<boolean> {
@@ -815,7 +885,8 @@ async function refresh(put: string[], del: string[]): Promise<void> {
 
 function parseRecord(r: ShardRecord): ShardModel | null {
   let raw: unknown
-  try { raw = JSON.parse(r.json) } catch { return null }
+  // Colours as the record says: bytes since schema 3, floats before (lib/workshopColours.ts).
+  try { raw = parseStored(r.json, r.colours) } catch { return null }
   const m = normalizeOne(raw)
   return m && m.id === r.id ? m : null
 }
@@ -1040,6 +1111,7 @@ async function decide(): Promise<ShardStorage> {
   listen()
   progress.done = 0
   progress.total = null
+  progress.label = LOADING
   progress.at = Date.now()
   // Still pending at slowMs: how far it has got is said, and kept up to date
   // (step). Still pending with no step for stallMs: given up for this session
@@ -1094,7 +1166,8 @@ function sayProgress(now: boolean): void {
   const t = Date.now()
   if (!now && t - saidAt < 200 && progress.done !== progress.total) return
   saidAt = t
-  report(loadingLine(progress.done, progress.total), LOADING_REASON)
+  // The conversion says how far it has got as a share: it reads the library twice (convertColours), and "2,362 of 2,362" for 1,181 shards would only puzzle.
+  report(progress.label === SHRINKING ? shrinkingLine(progress.done, progress.total) : loadingLine(progress.done, progress.total), LOADING_REASON)
 }
 
 async function decideNow(): Promise<ShardStorage> {
@@ -1131,6 +1204,8 @@ async function decideNow(): Promise<ShardStorage> {
     gen = typeof meta.gen === 'string' ? meta.gen : ''
     if (!movedFlag()) flagMoved()
     step()
+    // Once per device: the colours become bytes before the library is read, so this read is already the smaller one.
+    await smallerColours(d)
     // Each page parsed as it lands (lib/workshopDb.ts readAll) and its JSON
     // let go: a big library is many short tasks, is never held as text and as
     // shards at once, and each page moves the line and the stall clock.
@@ -1168,6 +1243,42 @@ async function decideNow(): Promise<ShardStorage> {
     return mode
   } catch (e) {
     return withoutDatabase(e, moved || movedFlag())
+  }
+}
+
+/**
+ * Workshop schema 3, once per device: the library's colours become bytes
+ * (lib/workshopDb.ts convertColours, which backs up, converts, reads back and
+ * switches in one transaction). Never fails the load: on any failure the
+ * database is exactly as it was, which this build reads and writes as well,
+ * and the failure is said once and tried again on a load COLOURS_RETRY_MS on.
+ */
+async function smallerColours(d: IDBDatabase): Promise<void> {
+  try {
+    if (await readColoursMark(d)) return
+    const failed = readColoursFailed()
+    const wait = COLOURS_RETRY_MS[Math.min(Math.max(failed.count, 1), COLOURS_RETRY_MS.length) - 1]
+    if (failed.at && Date.now() >= failed.at && Date.now() - failed.at < wait) return
+    progress.label = SHRINKING
+    progress.total = null
+    sayingProgress()
+    const t0 = Date.now()
+    const res = await convertColours(d, (done, total) => step(done, total))
+    if (res.result === 'mismatch') throw new Error(`${res.bad.length} shard(s) did not read back the same (${res.bad.slice(0, 5).join(', ')})`)
+    if (res.result === 'done') console.info(`[workshop] colours stored as bytes: ${res.meta.converted} of ${res.meta.count} shard(s) converted in ${Date.now() - t0} ms; the earlier copy is kept`)
+    if (failed.at) writeColoursFailed(null)
+  } catch (e) {
+    console.warn(`[workshop] the colours could not be made bytes; nothing was changed: ${describe(e)}`)
+    // A passing failure (the connection closed under it, a tab that closed) is tried again on the next load, unsaid.
+    if (lasting(e)) {
+      const before = readColoursFailed()
+      writeColoursFailed({ at: Date.now(), count: before.count + 1 })
+      host?.notice(COLOURS_FAILED)
+    }
+  } finally {
+    progress.label = LOADING
+    progress.total = null
+    progress.done = 0
   }
 }
 

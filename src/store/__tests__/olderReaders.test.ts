@@ -47,6 +47,6 @@ describe('forOlderReaders', () => {
   it('is applied where the workshop library is written, in both stores', () => {
     const src = readFileSync('src/store/workshopStorage.ts', 'utf8')
     expect(src).toMatch(/kvSet\(LOCAL_KEY, JSON\.stringify\(list\.map\(forOlderReaders\)\)\)/)
-    expect(src).toMatch(/json: JSON\.stringify\(forOlderReaders\(m\)\)/)
+    expect(src).toMatch(/json: JSON\.stringify\(coloursToBytes\(forOlderReaders\(m\)\)\)/)
   })
 })

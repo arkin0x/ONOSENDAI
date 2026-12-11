@@ -39,6 +39,45 @@
   box-sizing: border-box;
 }
 
+/* The mouse is the yellow triangle everywhere in the app, the cursor of the
+   first ONOSENDAI prototype (owner, 2026-12-03: "I dont want the look of the
+   cursor to switch between a normal mouse arrow and the yellow triangle. so
+   lets keep it the yellow arrow always"): buttons, links and text fields too
+   (a field still shows its caret where typing goes). The same picture, size
+   and hotspot (its lower point) as the triangle drawn while the mouse stays
+   captured over a card (.vcursor, hooks/virtualCursor.ts CURSOR_HOTSPOT), so
+   the swap between them never shows. Only for a mouse or a trackpad; the TV
+   stream's no-pointer rule below still wins. Art: public/cursor/,
+   scripts/cursor-art.mjs. */
+@media (hover: hover) and (pointer: fine) {
+  html,
+  html *,
+  html *::before,
+  html *::after {
+    cursor: url('/cursor/triangle-32.png') 16 29, auto !important;
+    cursor: -webkit-image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x) 16 29, auto !important;
+    cursor: image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x) 16 29, auto !important;
+  }
+}
+
+/* The triangle drawn in the real pointer's place while the mouse stays
+   captured over a card (hooks/virtualCursor.ts): one element, moved by a
+   transform, over everything, never in the way of what it points at. */
+.vcursor {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 32px;
+  height: 32px;
+  z-index: 2147483647;
+  pointer-events: none;
+  display: none;
+  background: url('/cursor/triangle-32.png') 0 0 / 32px 32px no-repeat;
+  background-image: -webkit-image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x);
+  background-image: image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x);
+  will-change: transform;
+}
+
 html,
 body,
 #root {
@@ -13737,7 +13776,9 @@ a.feed__act { text-decoration: none; }
 /* The 24/7 stream (/tv?broadcast=1, lib/tv/broadcast.ts): no pointer drawn
    over the picture, and the page held to the window (1280x720 on the encoder). */
 html.tv-broadcast,
-html.tv-broadcast * { cursor: none !important; }
+html.tv-broadcast *,
+html.tv-broadcast *::before,
+html.tv-broadcast *::after { cursor: none !important; }
 html.tv-broadcast,
 html.tv-broadcast body { overflow: hidden; }
 
@@ -15581,7 +15622,12 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
    steps and the instruments are there), so the line and the message stand beside the ring, to its right, clear of
    LOOK. Every place is fixed: a hold starting or ending, or a line coming and going, moves nothing. */
 .terrainview {
-  --hold-ring-size: 48px;
+  /* Wide enough that the reticle's triangle (its point on the centre, its top corners 31 px out) sits whole inside the
+     ring with room round it (2026-12-10; it was 48 px round the +). The ring's art is drawn on a 48-unit square
+     (terrain/HoldRing.tsx) and scaled to this size; --hold-ring-unit is 48 over the size, so its lines keep their
+     widths in pixels. Change the two together. */
+  --hold-ring-size: 88px;
+  --hold-ring-unit: 0.5455;
   /* From the centre to the bottom of the preview line: half the ring and a gap. */
   --terrain-over-cross: calc(var(--hold-ring-size) / 2 + 6px);
 }
@@ -15665,24 +15711,32 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   letter-spacing: 0.04em;
   text-align: center;
 }
+/* The reticle is the yellow triangle, the mouse's own cursor (owner, 2026-12-10: "ship the yellow triangle as the
+   permanent cursor for the mouse in onosendai, and replace the + reticle with it"). The same picture, size and
+   hotspot as the cursor (the triangle cursor at the top of this file, .vcursor; hooks/virtualCursor.ts CURSOR_SIZE and
+   CURSOR_HOTSPOT): its lower point, 16 px in and 29 px down, stands on the screen's middle where the + crossed, so the
+   aim is where it always was. Touch and mouse alike, as the + was. A dark shadow keeps it clear on a bright scene.
+   While the triangle stands in for a captured mouse over a card (:root[data-vcursor]), or the mouse is free
+   (:root[data-mouse-free]), it is hidden, so there are never two. */
 .terrain-crosshair {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 18px;
-  height: 18px;
-  transform: translate(-50%, -50%);
+  width: 32px;
+  height: 32px;
+  transform: translate(-16px, -29px);
+  background: url('/cursor/triangle-32.png') 0 0 / 32px 32px no-repeat;
+  background-image: -webkit-image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x);
+  background-image: image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x);
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.85));
   pointer-events: none;
 }
-.terrain-crosshair::before,
-.terrain-crosshair::after {
-  content: "";
-  position: absolute;
-  background: rgba(255, 255, 255, 0.85);
-  box-shadow: 0 0 3px #000;
-}
-.terrain-crosshair::before { left: 8px; top: 0; width: 2px; height: 18px; }
-.terrain-crosshair::after { top: 8px; left: 0; height: 2px; width: 18px; }
+:root[data-vcursor] .terrain-crosshair { visibility: hidden; }
+/* With a mouse that MAIN wants captured but is free again after a capture (Esc, the menu or a card after Esc), the
+   reticle aims at nothing (a click only takes the mouse back; the aim follows the pointer), so it hides and the real
+   cursor is the only triangle (hooks/useMouseLock.ts FREE_ATTR). Never on touch, nor after a finger on a touch-screen
+   laptop, nor before the first capture; and never while the tutorial pulses it (the MINE step, .demo-pulse). */
+:root[data-mouse-free] .terrain-crosshair:not(.demo-pulse) { visibility: hidden; }
 
 /* A hold's progress at the cross (terrain/HoldRing.tsx; owner, 2026-11-27: "my thumb covers the bar"): a thin ring round
    the cross, filling clockwise from the top over the hold in the action's colour (--hold-colour), four short ticks
@@ -15698,16 +15752,16 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   pointer-events: none;
   animation: hold-ring-in 120ms ease-out;
 }
-.hold-ring__svg { display: block; overflow: visible; filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.9)); }
-.hold-ring__track { fill: none; stroke: var(--hold-colour); stroke-opacity: 0.22; stroke-width: 2; }
+.hold-ring__svg { display: block; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.9)); }
+.hold-ring__track { fill: none; stroke: var(--hold-colour); stroke-opacity: 0.22; stroke-width: calc(2px * var(--hold-ring-unit, 1)); }
 .hold-ring__fill {
   fill: none;
   stroke: var(--hold-colour);
-  stroke-width: 2.5;
+  stroke-width: calc(2.5px * var(--hold-ring-unit, 1));
   filter: drop-shadow(0 0 3px var(--hold-colour));
   animation: hold-ring-fill var(--hold-ms, 4s) linear forwards;
 }
-.hold-ring__tick { stroke: var(--hold-colour); stroke-opacity: 0.75; stroke-width: 1.5; }
+.hold-ring__tick { stroke: var(--hold-colour); stroke-opacity: 0.75; stroke-width: calc(1.5px * var(--hold-ring-unit, 1)); }
 @keyframes hold-ring-fill { from { stroke-dashoffset: var(--ring-c); } to { stroke-dashoffset: 0; } }
 @keyframes hold-ring-in { from { opacity: 0; } to { opacity: 1; } }
 .hold-ring__label {

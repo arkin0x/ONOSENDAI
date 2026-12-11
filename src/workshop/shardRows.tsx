@@ -141,7 +141,7 @@ export function BounceChip({ shard }: { shard: Pick<ShardModel, 'extra'> }): JSX
 }
 
 /**
- * LINE UP WITH BLOCKS (DECK-0003 §1.20): whether the shard is drawn from its
+ * LINE UP WITH BLOCKS (DECK-0003 §1.21): whether the shard is drawn from its
  * gibson's low corner, where a block's corner is, or from its centre, as
  * every shard was before the field. On for a new shard; an existing one
  * shows what it says. A copy already hidden inline keeps its own payload and

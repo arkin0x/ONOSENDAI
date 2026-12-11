@@ -1,5 +1,5 @@
 /**
- * importOrigin.test.ts - a kit zip and the origin field (DECK-0003 §1.20;
+ * importOrigin.test.ts - a kit zip and the origin field (DECK-0003 §1.21;
  * review of #988). A 3D file that comes in as a NEW shard lines up with
  * blocks; an UPDATE never adds the field and keeps the bench shard's own
  * origin, and the import's fingerprint is taken without the field, so

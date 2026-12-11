@@ -247,7 +247,7 @@ export function itemCentre(
 
 /**
  * The corner of a gibson that a "corner" shard's origin is drawn at: the low
- * corner in the shard's own frame (DECK-0003 §1.20), the corner lowest along
+ * corner in the shard's own frame (DECK-0003 §1.21), the corner lowest along
  * the shard's own X, Y and Z.
  *
  * A SNO object's +Z is Cyberspace's -Z (DECK-0003 §2: version 2 points Z
@@ -265,7 +265,7 @@ export function shardOriginPoint(p: Position): Position {
 /**
  * Where a hidden shard's origin is drawn, in the render frame, at every
  * zoom, chosen by the shard's own origin field (lib/shardOrigin.ts
- * originIsCorner; DECK-0003 §1.20; owner, 2026-11-30, the additive design):
+ * originIsCorner; DECK-0003 §1.21; owner, 2026-11-30, the additive design):
  *
  * - absent, or any word but "corner": its gibson's centre (itemCentre),
  *   exactly where every shard was drawn before the field, so nothing already
@@ -321,7 +321,7 @@ export function deployPoint(cursor: Position, step: number, height: number): Pos
 }
 
 /**
- * The coordinate a deploy hides a "corner" shard at (DECK-0003 §1.20), so
+ * The coordinate a deploy hides a "corner" shard at (DECK-0003 §1.21), so
  * that a shard built on whole units at the build STEP's size fills the
  * cursor's cube exactly, at every step: the block's low corner on X and Y,
  * and its top gibson on Z, since the shard is drawn from (x, y, z + 1) and
@@ -357,7 +357,7 @@ export function placedStep(at: Position, height: number): number {
 }
 
 /**
- * placedStep for a "corner" shard or look (DECK-0003 §1.20): the largest k,
+ * placedStep for a "corner" shard or look (DECK-0003 §1.21): the largest k,
  * up to its height, whose cornerDeployPoint is the item's own point, so that
  * EDIT's ghost, snapped the corner way, sits exactly on the item before
  * anything moves. 0 always does.

@@ -59,7 +59,7 @@ import type { Position, ViewAxes } from './space'
  *
  * All of that is for a shard drawn from its gibson's centre, which is every
  * shard without the origin field. A shard whose payload says
- * `"origin": "corner"` (DECK-0003 §1.20) is drawn from its gibson's low
+ * `"origin": "corner"` (DECK-0003 §1.21) is drawn from its gibson's low
  * corner (space.ts shardOrigin), so a shape built on whole units ends on
  * whole gibsons, and it is cut at the walls themselves (shardCut).
  */
@@ -83,7 +83,7 @@ export const FRAME_CENTRE: FrameFrom = { x: 0.5, y: 0.5, z: 0.5 }
 
 /**
  * The frame of a shard whose payload says `"origin": "corner"` (regionBox
- * `from`; DECK-0003 §1.20): its origin at (x, y, z + 1), its gibson's low
+ * `from`; DECK-0003 §1.21): its origin at (x, y, z + 1), its gibson's low
  * corner in its own frame (space.ts shardOriginPoint).
  */
 export const FRAME_CORNER: FrameFrom = { x: 0, y: 0, z: 1 }
@@ -113,7 +113,7 @@ export function regionBox(at: Position, height: number, unit: number, axes: View
 
 /**
  * The region cut of a hidden shard or a look, chosen by its own `origin`
- * field (DECK-0003 §1.20; owner, 2026-11-30, the additive design):
+ * field (DECK-0003 §1.21; owner, 2026-11-30, the additive design):
  *
  * - absent, or any word but "corner": drawn from its gibson's centre and cut
  *   half a gibson outside the walls (REGION_CUT_MARGIN), exactly as every

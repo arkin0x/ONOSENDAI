@@ -1,6 +1,6 @@
 /**
  * workshopLineUp.test.ts - LINE UP WITH BLOCKS in the workshop (DECK-0003
- * §1.20; owner's go, 2026-11-30, the additive corner origin).
+ * §1.21; owner's go, 2026-11-30, the additive corner origin).
  *
  * A new shard is made with `"origin": "corner"`, so what is built on whole
  * units lands on the blocks. A shard that already exists keeps whatever it
@@ -34,8 +34,10 @@ vi.mock('../../lib/relay', async (orig) => {
   return { ...mod, ...offlineRelay, publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []) }
 })
 
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { newShard, toPayload, type ShardModel } from 'sno-core/shards'
-import { useWorkshop } from '../useWorkshop'
+import { reusableBlank, useWorkshop } from '../useWorkshop'
 import { originIsCorner } from '../../lib/shardOrigin'
 
 const ws = () => useWorkshop.getState()
@@ -91,5 +93,56 @@ describe('LINE UP WITH BLOCKS', () => {
     ws().setLineUp(false)
     const off = ws().duplicate(bench().id)
     expect(originIsCorner(ws().shards.find((s) => s.id === off)!)).toBe(false)
+  })
+})
+
+describe('LINE UP WITH BLOCKS is on for every new shard (owner, 2026-12-11)', () => {
+  it('+ NEW SHARD, the workshop opening on nothing, and the last shard deleted all make it on', () => {
+    const made = ws().create()
+    expect(originIsCorner(ws().shards.find((s) => s.id === made)!)).toBe(true)
+    useWorkshop.setState({ shards: [], currentId: null })
+    ws().openWorkshop()
+    expect(originIsCorner(bench())).toBe(true)
+    const only = bench().id
+    void ws().removeMany([only])
+    expect(ws().shards).toHaveLength(1)
+    expect(ws().shards[0].id).not.toBe(only)
+    expect(originIsCorner(ws().shards[0])).toBe(true)
+    ws().closeWorkshop()
+  })
+
+  it('an old shard is never rewritten: opening, selecting and making new ones beside it leaves it without the field', () => {
+    const old = bench()
+    ws().create('Beside')
+    ws().select(old.id)
+    ws().openWorkshop(old.id)
+    const still = ws().shards.find((s) => s.id === old.id)!
+    expect(originIsCorner(still)).toBe(false)
+    expect(still).toEqual(old)
+    ws().closeWorkshop()
+  })
+
+  it('a copy keeps its source: DUPLICATE of an old one stays off, of a new one stays on', () => {
+    const off = ws().duplicate(bench().id)
+    expect(originIsCorner(ws().shards.find((s) => s.id === off)!)).toBe(false)
+    const fresh = ws().create('Fresh')
+    const on = ws().duplicate(fresh)
+    expect(originIsCorner(ws().shards.find((s) => s.id === on)!)).toBe(true)
+  })
+
+  it("the bag's NEW SHARD opens an empty shard again only if it was made lined up: an older empty one is left as it is", () => {
+    const olderBlank: ShardModel = newShard('Older blank')
+    expect(reusableBlank(olderBlank)).toBe(false)
+    const id = ws().create('New blank')
+    expect(reusableBlank(ws().shards.find((s) => s.id === id)!)).toBe(true)
+    expect(reusableBlank(oldShard())).toBe(false)
+  })
+
+  it('the row sits right under the name, first in the SHARD sheet', () => {
+    const src = readFileSync(join(__dirname, '..', '..', 'workshop', 'sheets', 'ShardSheet.tsx'), 'utf8')
+    const body = src.slice(src.indexOf('export function ShardBody('))
+    const row = body.indexOf('<LineUpRow />')
+    expect(row).toBeGreaterThan(body.indexOf('className="workshop__name"'))
+    for (const later of ['aria-label="Publishing"', 'aria-label="Render mode"', '<OpacityRow />', '<BounceRow />', '<PortalRow />']) expect(row).toBeLessThan(body.indexOf(later))
   })
 })

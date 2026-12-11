@@ -1,5 +1,5 @@
 /**
- * shardOrigin.ts - a shard's `origin` field (DECK-0003 §1.20): which point of
+ * shardOrigin.ts - a shard's `origin` field (DECK-0003 §1.21): which point of
  * the gibson it is hidden at its origin is drawn at.
  *
  * The owner's go, 2026-11-30: the corner origin is ADDITIVE. Moving every
@@ -32,7 +32,7 @@
 
 import type { ShardModel } from 'sno-core/shards'
 
-/** The payload field (DECK-0003 §1.20). */
+/** The payload field (DECK-0003 §1.21). */
 export const ORIGIN_FIELD = 'origin'
 
 /** The one word the field has today. */

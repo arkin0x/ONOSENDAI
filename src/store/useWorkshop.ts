@@ -151,6 +151,24 @@ const AVATAR_KEY = 'onosendai:workshop-avatar'
 /** BY SIZE, kept between visits like the avatar switch. */
 const BY_SIZE_KEY = 'onosendai:workshop-by-size'
 /** Undo depth per shard. */
+/**
+ * A NEW shard, as every way of making one from nothing makes it (+ NEW SHARD,
+ * the bag's NEW SHARD, the workshop opening on nothing, the last shard
+ * deleted): it lines up with blocks, "origin": "corner" (DECK-0003 §1.21;
+ * owner, 2026-12-11: "make the 'LINE UP WITH BLOCKS' always on by default
+ * with new shards"). The default is the workshop's, never a reader's: a
+ * shard without the field is still drawn from its centre. A copy, an import
+ * and a shard already made keep what they say.
+ */
+export function freshShard(name: string): ShardModel {
+  return withOrigin(newShard(name), true)
+}
+
+/** A shard with nothing in it yet, made the way freshShard makes one now: one NEW SHARD may open rather than make another. */
+export function reusableBlank(s: ShardModel): boolean {
+  return s.vertices.length === 0 && (s.parts?.length ?? 0) === 0 && originIsCorner(s)
+}
+
 const HISTORY = 64
 /**
  * The swatches older builds seeded the recent row with, taken from the SNO palette by index
@@ -577,7 +595,7 @@ export interface WorkshopState {
    */
   setConstrain: (c: Constrain) => void
   /**
-   * LINE UP WITH BLOCKS (DECK-0003 §1.20): on writes `"origin": "corner"`,
+   * LINE UP WITH BLOCKS (DECK-0003 §1.21): on writes `"origin": "corner"`,
    * so the shard is drawn from its gibson's low corner and a shape built on
    * whole units fills whole blocks' cells; off takes the field away, and the
    * shard is drawn from its gibson's centre, as every shard was before the
@@ -1008,7 +1026,7 @@ export function updatedShard(old: ShardModel, given: ShardModel): { next: ShardM
   // springboard.
   const benchBounce = bounceOf(old)
   const bounced = benchBounce !== 0 && bounceOf(walled) === 0 ? withBounce(walled, benchBounce, springboardOf(old)) : walled
-  // The origin likewise (DECK-0003 §1.20): a file that says nothing of it (a 3D file, a kit exported again) keeps the
+  // The origin likewise (DECK-0003 §1.21): a file that says nothing of it (a 3D file, a kit exported again) keeps the
   // bench's, so an update never moves where the shard lands; a file that says "corner" wins. Never the other way: a
   // file without the field does not take the bench's corner away.
   const walk = originIsCorner(old) && !originIsCorner(bounced) ? withOrigin(bounced, true) : bounced
@@ -1564,8 +1582,8 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
     closeWorkshop: () => set({ open: false, eyeEdit: false, selection: [], partSel: [], selectedFaces: [], facePick: [], aim: null }),
 
     create: (name) => {
-      // A new shard lines up with blocks (DECK-0003 §1.20): the field is the workshop's default, never a reader's.
-      const s = withOrigin(newShard(name ?? `Object ${get().shards.length + 1}`), true)
+      // A new shard lines up with blocks (DECK-0003 §1.21): the field is the workshop's default, never a reader's.
+      const s = freshShard(name ?? `Object ${get().shards.length + 1}`)
       const list = [...(leaveAll() ?? get().shards), s]
       set({ shards: list, backStack: [], currentId: s.id, selection: [], partSel: [], selectedFaces: [], facePick: [], past: [], future: [], notice: null })
       save(list)
@@ -1615,7 +1633,7 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
       let next = newestId(list)
       // Nothing left while the workshop is open: a new empty shard, as opening an empty workshop makes one.
       if (next === null && get().open) {
-        const s = withOrigin(newShard(`Object ${list.length + 1}`), true)
+        const s = freshShard(`Object ${list.length + 1}`)
         list = [...list, s]
         next = s.id
       }

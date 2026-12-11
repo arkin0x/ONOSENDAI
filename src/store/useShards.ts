@@ -660,7 +660,7 @@ export function feedWrapper(object: FeedObject, unit: number = object.shard.unit
     vertices: [], faces: [], up: false, spin: 0, updatedAt: 0,
     refs: [relay ? ['a', object.address, relay] : ['a', object.address]],
     parts: [{ ref: 0, at: [0, 0, 0], turn: [0, 0, 0], step: unit - object.shard.unit }],
-    // The look is drawn from where the object says it is drawn from (DECK-0003 §1.20): a placed part ignores its own field,
+    // The look is drawn from where the object says it is drawn from (DECK-0003 §1.21): a placed part ignores its own field,
     // so the wrapper carries it.
     ...(originIsCorner(object.shard) ? { extra: { origin: 'corner' } } : {}),
   }
@@ -1191,7 +1191,7 @@ export function copyLinedUp(s: { pending: DeployPending | null; placedLast: Plac
 
 /**
  * Whether what is lined up is drawn from its gibson's low corner (DECK-0003
- * §1.20): a shard whose payload says "corner", or a chest or door whose look
+ * §1.21): a shard whose payload says "corner", or a chest or door whose look
  * does (a built-in look never does). It is then hidden where it fills the
  * cursor's cube (lib/space.ts cornerDeployPoint), as its ghost shows.
  */
@@ -1699,7 +1699,7 @@ export function posedForDeploy(model: ShardModel, link: boolean, bar: Pick<Shard
   const up = bar.deployUp && snapOffered(plane, height)
   const spin = up ? wrapSpin(bar.deploySpin) : 0
   // The TURN row turns this copy by quarter turns (lib/turn.ts); the workshop's model is never touched.
-  // A "corner" shard stays in the cursor's cell after the turn (lib/turn.ts turnForDeploy; DECK-0003 §1.20), as its ghost shows.
+  // A "corner" shard stays in the cursor's cell after the turn (lib/turn.ts turnForDeploy; DECK-0003 §1.21), as its ghost shows.
   const turned = turnForDeploy(model, bar.deployTurn, originIsCorner(model))
   const shard = turned === model && model.unit === bar.deployUnit && model.up === up && model.spin === spin ? model : { ...turned, unit: bar.deployUnit, up, spin }
   // The WALK setting goes out like the size (DECK-0003 §1.12).
@@ -5405,7 +5405,7 @@ export const useShards = create<ShardsState>((set, get) => {
         const built = buildCursorOf(cs)
         // The build cursor as it stands (lib/buildCursor.ts buildAt): over MAIN that is the aim, never the walker, which
         // SELECT's putting back would otherwise snap home from wherever you walked (review of #1135).
-        // A "corner" portal is held where it fills the cursor's cube, where its ghost shows it and CONFIRM hides it (DECK-0003 §1.20).
+        // A "corner" portal is held where it fills the cursor's cube, where its ghost shows it and CONFIRM hides it (DECK-0003 §1.21).
         beginSelect({ at: shardDeployPoint(built.position, buildStepOf(cs), deployHeight, pendingCorner(get())), plane: built.plane, cursor: { ...buildAt(cs) }, buildStep: cs.buildStep, height: deployHeight, heightAuto: get().deployHeightAuto })
         return
       }
@@ -5425,7 +5425,7 @@ export const useShards = create<ShardsState>((set, get) => {
       const portalHeld = usePortalDraft.getState()
       const spotted = pending.type === 'chest' ? pending.spot : pending.type === 'shard' && portalHeld.spot && portalHeld.key === portalDraftKey(pending) ? portalHeld.spot : undefined
       const plane: Plane = spotted?.plane ?? built.plane
-      // A "corner" shard is hidden where it fills the cursor's cube (lib/space.ts cornerDeployPoint; DECK-0003 §1.20), where its ghost showed it.
+      // A "corner" shard is hidden where it fills the cursor's cube (lib/space.ts cornerDeployPoint; DECK-0003 §1.21), where its ghost showed it.
       const at: Position = spotted?.at ?? shardDeployPoint(built.position, buildStepOf(cs), deployHeight, pendingCorner(get()))
       // A copy lined up again lands nowhere new until something changes: the
       // place, or how it goes out. Exactly on top of the last one it would be

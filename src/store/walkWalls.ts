@@ -732,7 +732,7 @@ function build(w: WallItem, placed: readonly Placed[], starved = false, first = 
   const pose = placedPose(WALL_AXES, w.shard.up && w.plane === 0 ? { at: w.at, spin: w.shard.spin } : undefined)
   // Measured from the walker's point, the centre of the shard's gibson. A
   // shard that says "origin": "corner" is drawn from its gibson's low corner
-  // (DECK-0003 §1.20), so its walls move half a gibson once, here
+  // (DECK-0003 §1.21), so its walls move half a gibson once, here
   // (walkerShift), and stay exactly where it is drawn.
   // A built-in look (uncut) is drawn from its gibson's centre whatever its model says, as ChestLooks draws it.
   const corner = !w.uncut && originIsCorner(w.shard)

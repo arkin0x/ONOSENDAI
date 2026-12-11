@@ -31,7 +31,7 @@
  * smaller than that cell), and WorldShards and
  * WorldMessages draw a hidden item at its true place (itemCentre; a shard or
  * a look that says "origin": "corner" from its gibson's low corner,
- * shardOrigin, DECK-0003 §1.20). The ghost is drawn the same way from that
+ * shardOrigin, DECK-0003 §1.21). The ghost is drawn the same way from that
  * same deployPoint and sealed by the one
  * regionBox both use, so it is exactly what lands, centred in the cursor
  * cube, at every zoom (arkinox, 2026-10-01).
@@ -115,7 +115,7 @@ export function ShardGhost({ axes }: Props): JSX.Element | null {
   const spot = usePortalDraft((s) => s.spot)
   const at = useMemo(() => held?.at ?? spot?.at ?? shardDeployPoint(cursor, step, deployHeight, cornerShard), [held, spot, cursor, step, deployHeight, cornerShard])
   const clipHeight = held?.height ?? deployHeight
-  // A shard or a look lands where its own origin field says (DECK-0003 §1.20): from its gibson's centre, or
+  // A shard or a look lands where its own origin field says (DECK-0003 §1.21): from its gibson's centre, or
   // from its low corner for "corner", which at 2^0 fills the cursor's cube as a block there would.
   const corner = originIsCorner(shard)
   const clip = useMemo(() => (shard ? shardRegionBox(at, clipHeight, unit, axes, corner) : undefined), [shard, at, clipHeight, unit, axes, corner])

@@ -1,6 +1,6 @@
 /**
  * shardOriginAdditive.test.ts - a shard's origin is chosen by its own
- * `origin` field (DECK-0003 §1.20; owner's go, 2026-11-30: the additive
+ * `origin` field (DECK-0003 §1.21; owner's go, 2026-11-30: the additive
  * design).
  *
  * - Absent, or any value but the exact word "corner": the gibson's CENTRE,

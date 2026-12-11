@@ -59,7 +59,7 @@ export function turnShard(s: ShardModel, turns: Turns): ShardModel {
 
 /**
  * How far, in whole model units, a "corner" shard is moved after `turns` so
- * that its origin's gibson stays the gibson it fills (DECK-0003 §1.20).
+ * that its origin's gibson stays the gibson it fills (DECK-0003 §1.21).
  *
  * A "corner" shard is drawn from its gibson's low corner, and the gibson runs
  * from there along the shard's own +X, +Y and +Z: in this model's frame (the

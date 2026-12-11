@@ -55,7 +55,7 @@ function wallsOf(w: WorldShard): Walls {
   let walls = byPlace.get(k)
   if (!walls) {
     // Measured from the walker's point, the centre of the shard's gibson, as walkWalls builds them: a
-    // "corner" shard's walls move half a gibson to where it is drawn (walkerShift; DECK-0003 §1.20).
+    // "corner" shard's walls move half a gibson to where it is drawn (walkerShift; DECK-0003 §1.21).
     const corner = originIsCorner(w.shard)
     walls = { mesh: wallMesh(w.shard, [], placedPose(WALL_AXES), corner ? walkerShift(w.shard.unit) : undefined), clip: regionBox(w.at, w.height, w.shard.unit, WALL_AXES, walkCutMargin(corner), FRAME_CENTRE) }
     byPlace.set(k, walls)

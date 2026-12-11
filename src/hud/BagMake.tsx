@@ -33,7 +33,7 @@ import { useBlueprintTool } from '../store/useBlueprintTool'
 import { useBuilder } from '../store/useBuilder'
 import { copyLinedUp, useAgainName, useShards } from '../store/useShards'
 import { useTerrain } from '../store/useTerrain'
-import { useWorkshop } from '../store/useWorkshop'
+import { reusableBlank, useWorkshop } from '../store/useWorkshop'
 import { workshopReading } from '../store/workshopStorage'
 import { busy } from '../store/hotbarPlace'
 import { beginMainPlacing, mainRefusal } from '../store/mainPlace'
@@ -116,11 +116,16 @@ function lineUp(start: () => void): string | null {
   })
 }
 
-/** NEW SHARD: the workshop on a shard with nothing in it yet (an empty one already there is used rather than another made). */
+/**
+ * NEW SHARD: the workshop on a shard with nothing in it yet. An empty one
+ * already there is used rather than another made, but only one made the way
+ * a NEW shard is made now (useWorkshop reusableBlank): an older empty shard
+ * is never rewritten, so it would open without LINE UP WITH BLOCKS.
+ */
 export function newShard(): void {
   const ws = useWorkshop.getState()
   if (workshopReading()) { ws.openWorkshop(); return }
-  const blank = ws.shards.find((s) => s.vertices.length === 0 && (s.parts?.length ?? 0) === 0)
+  const blank = ws.shards.find(reusableBlank)
   ws.openWorkshop(blank?.id ?? ws.create())
 }
 

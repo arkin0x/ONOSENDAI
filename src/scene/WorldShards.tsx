@@ -187,7 +187,7 @@ export function placeShard(
   const shard = w.shard!
   // At its true place, at every zoom: a scene of many shards keeps its
   // layout as you zoom out. Its origin where its own origin field says
-  // (DECK-0003 §1.20): its gibson's centre, as every shard was drawn before
+  // (DECK-0003 §1.21): its gibson's centre, as every shard was drawn before
   // the field, or its low corner, where a block's corner is, for "corner".
   const corner = originIsCorner(shard)
   const centre = shardOrigin(w.at, origin, scaleExp, axes, corner)

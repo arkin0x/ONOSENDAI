@@ -675,7 +675,7 @@ export function movePlaced(eventId: string): void {
   const b = useBuilder.getState()
   if (b.active) b.exit({ handoff: true })
   const at = positionOf(d)
-  // A "corner" shard, or a chest whose custom look says corner, was snapped the corner way (DECK-0003 §1.20): its
+  // A "corner" shard, or a chest whose custom look says corner, was snapped the corner way (DECK-0003 §1.21): its
   // step is the one whose corner snap is its own point, so EDIT's ghost starts exactly on it and PLACE moves nothing.
   const look = d.type === 'chest' ? lookOf(d) : null
   const corner = d.type === 'shard' ? originIsCorner(d.shard) : !!look && look.name === 'custom' && originIsCorner(look.closed)

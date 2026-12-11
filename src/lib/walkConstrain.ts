@@ -41,7 +41,7 @@
  * is ever a float. The avatar is a point, at the centre of its gibson, as the
  * scene draws it; a shard's origin is at the centre of its gibson too, so
  * the two half gibsons cancel. A shard that says "origin": "corner"
- * (DECK-0003 §1.20) is drawn from its gibson's low corner instead, so WALK
+ * (DECK-0003 §1.21) is drawn from its gibson's low corner instead, so WALK
  * moves its walls half a gibson where it builds them (walkerShift), and the
  * walker's offset is whole gibsons again. Only HOP's and BUILD's paths never
  * come here.
@@ -488,7 +488,7 @@ export function wallMesh(shard: ShardModel, placed: readonly Placed[], pose?: Po
  * gibson, in the render frame (cyberspace Z flipped, store/walkWalls.ts
  * WALL_AXES) and the shard's model units of 2^unit gibsons.
  *
- * Only for a shard that says "origin": "corner" (DECK-0003 §1.20). A walker
+ * Only for a shard that says "origin": "corner" (DECK-0003 §1.21). A walker
  * is a point at the centre of its gibson (DECK-0003 §1.12), and such a shard
  * is drawn with its origin at its gibson's low corner in its own frame,
  * (x, y, z + 1) in Cyberspace's axes (space.ts shardOriginPoint), so a

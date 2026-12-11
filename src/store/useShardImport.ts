@@ -409,7 +409,7 @@ function namedFiles(file: string, bytes: Uint8Array): string[] {
 
 /**
  * The shard a row makes when it comes in NEW (or as a COPY): a 3D file is a
- * new object, so it lines up with blocks, as NEW's does (DECK-0003 §1.20).
+ * new object, so it lines up with blocks, as NEW's does (DECK-0003 §1.21).
  * An SNO payload keeps what it says. Only here: an UPDATE never adds the
  * field (the bench shard's origin is kept, useWorkshop updatedShard), and
  * the import's fingerprint is taken without it.

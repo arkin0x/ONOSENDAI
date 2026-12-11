@@ -58,6 +58,11 @@ export function ShardBody(): JSX.Element | null {
   return (
     <>
       <input className="workshop__name" value={shard.name} onChange={(e) => w().rename(shard.id, e.target.value)} aria-label="Object name" spellCheck={false} />
+      {/* Where its origin lands when it is hidden (DECK-0003 §1.21): on a
+          block's corner, on for every new shard, as an old one says
+          otherwise. Right under the name, the first thing the sheet asks
+          (owner, 2026-12-11: "move that setting up higher in the shard menu"). */}
+      <LineUpRow />
       {/* PUBLISH: this shard as a public kind 33331 object, listed by the
           Shard Feed and read by other apps (DECK-0003 §3.1), the way
           snocrash.art publishes one (arkinox, 2026-10-10: "I want to make
@@ -167,10 +172,6 @@ export function ShardBody(): JSX.Element | null {
       {/* Whether walkers with GRAVITY on bounce off its top (lib/walkBounce.ts),
           beside CONSTRAIN, its closest sibling (arkinox, 2026-11-10). */}
       <BounceRow />
-      {/* Where its origin lands when it is hidden (DECK-0003 §1.20): on a
-          block's corner for a new shard, as an old one says otherwise
-          (owner, 2026-11-30). */}
-      <LineUpRow />
       {/* A window that leads where its placement says (DECK-0003 §1.20):
           frame it by placing it inside another shard. */}
       <PortalRow />

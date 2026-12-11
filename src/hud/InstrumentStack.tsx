@@ -83,6 +83,54 @@ export function fitStatusRow(row: HTMLElement): { tight: boolean; reserve: numbe
 }
 
 /**
+ * The boxes drawn inside `el`, in order: a wrapper with no box of its own (display: contents, as the stack's groups and
+ * the row's `.statchip-wrap` round who is here and NOW PLAYING) is looked through to what is in it.
+ */
+export function boxesIn(el: Element): HTMLElement[] {
+  const out: HTMLElement[] = []
+  const walk = (at: Element): void => {
+    for (const c of at.children) {
+      if (getComputedStyle(c).display === 'contents') walk(c)
+      else if ((c as HTMLElement).offsetHeight > 0) out.push(c as HTMLElement)
+    }
+  }
+  walk(el)
+  return out
+}
+
+/**
+ * The fold arrow (hud/ChipFold.tsx) right under the lowest chip, the stack's gap between (owner item 69, 2026-12-11:
+ * "can we make the collapse chip (that hides every other chip) move as high up as it can while being on a row below
+ * the lowest chip?"). The arrow is the stack's last item in its flex column, so it already follows every chip that
+ * comes or goes. The one space it should not keep is the status row's held height (fitStatusRow `reserve`, beside
+ * TERRAIN's big compass on a phone): the row keeps that room so a chip wrapping onto its second line moves nothing
+ * under it, but while nothing is under the row the room is empty, and the arrow stood under it. So when the row is
+ * the last thing drawn above the arrow, the arrow is lifted by the room the row's lines leave empty (`--fold-lift`,
+ * its negative top margin, styles.css .chipfold); the lines' own boxes count, so a chip wrapping onto a second line
+ * takes the arrow down with it. Anything drawn under the row (a notice, a toast, the line, XOR BITS at whatever
+ * height it has) already stands under the held room, and the arrow follows it with no lift. While a chip's panel is
+ * open (the CHAIN explorer, who is here, the line, XOR BITS) the arrow is out of sight with every other chip and keeps
+ * its box (styles.css "One chip open"), so it never shows over or under a panel and nothing moves when the panel
+ * closes.
+ */
+export function liftFoldArrow(stack: HTMLElement): void {
+  let lift = 0
+  const arrow = stack.querySelector<HTMLElement>(':scope > .chipfold')
+  if (arrow) {
+    // What is drawn above the arrow, in the stack's order (the groups take no box of their own).
+    const drawn = boxesIn(stack)
+    const last = drawn.slice(0, drawn.indexOf(arrow)).pop()
+    const row = last?.matches('.statusrow') ? last : last?.querySelector<HTMLElement>(':scope > .statusrow')
+    if (last && row) {
+      const lines = boxesIn(row).map((c) => c.getBoundingClientRect().bottom)
+      if (lines.length > 0) lift = Math.max(0, last.getBoundingClientRect().bottom - Math.max(...lines))
+    }
+  }
+  if (lift > 0) stack.style.setProperty('--fold-lift', `${lift}px`)
+  else stack.style.removeProperty('--fold-lift')
+}
+
+/**
  * The status row's real height on the stack, as `--statusrow-h` (the row wraps beside TERRAIN's big compass on a
  * narrow phone): the panels it opens lie under all of it, and their height cap counts it (styles.css .hudpanel).
  * The row is first fitted to its fullest case (fitStatusRow), worked out again only when its width or its lead chip
@@ -112,9 +160,16 @@ export function useStatusRowHeight(): (el: HTMLElement | null) => void {
       }
       if (row && row.offsetHeight > 0) el.style.setProperty('--statusrow-h', `${row.offsetHeight}px`)
       else el.style.removeProperty('--statusrow-h')
+      // A chip in the row growing (a count's third figure) can wrap the next onto a second line inside the held room,
+      // which neither resizes the stack nor adds a node: each chip in the row is watched too, for the arrow's lift.
+      const chips = new Set<Element>(row ? boxesIn(row) : [])
+      for (const c of watched) if (!chips.has(c)) { ro.unobserve(c); watched.delete(c) }
+      for (const c of chips) if (!watched.has(c)) { ro.observe(c); watched.add(c) }
+      liftFoldArrow(el)
       // A lower panel open while the stack changes (a chip came, the row wrapped) moves down: its cap follows it.
       remeasurePanels()
     }
+    const watched = new Set<Element>()
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     // A chip, the row or its lead coming or going (the row redrawn on entering BUILD, say) need not resize the stack.

@@ -20,7 +20,7 @@
  *
  * | Phase | Chips | Arrow |
  * |---|---|---|
- * | shown | at rest | under the last chip, pointing left |
+ * | shown | at rest | right under the lowest chip, pointing left (InstrumentStack.tsx liftFoldArrow) |
  * | leaving | slide off the left, top first, fading | glides up to the corner, the point turns right |
  * | hidden | unmounted | alone in the corner, pointing right |
  * | arriving | mounted, held off the left, unseen (one frame) | held in the corner while it is now laid out under them |
@@ -56,6 +56,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { toggleChipsFolded } from '../store/chipsFold'
+import { liftFoldArrow } from './InstrumentStack'
 import { useUnread } from './Notifications'
 import { useSignerStuck } from './SignerControls'
 import { useGameAway } from './GameChip'
@@ -130,6 +131,8 @@ const KEPT = ':scope > .instruments__group--return > *'
 function prepareMove(arrow: HTMLElement): void {
   const stack = arrow.parentElement
   if (!stack || typeof stack.querySelectorAll !== 'function') return
+  // The arrow's place under the lowest chip as it is now (the row just mounted again on the way back), before it is read.
+  liftFoldArrow(stack)
   stack.querySelectorAll<HTMLElement>(CHIPS).forEach((el, i) => el.style.setProperty('--chip-i', String(Math.min(i, FOLD_STAGGER_MAX))))
   const kept = [...stack.querySelectorAll<HTMLElement>(KEPT)].filter((el) => el.offsetHeight > 0)
   let target = 0

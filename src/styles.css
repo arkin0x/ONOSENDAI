@@ -1004,6 +1004,9 @@ body {
   width: var(--cf-w);
   height: var(--cf-h);
   margin: 0;
+  /* Right under the lowest chip: when the status row is the last thing above it, the room the row holds for a second
+     line and leaves empty is taken back (hud/InstrumentStack.tsx liftFoldArrow; owner item 69). */
+  margin-top: calc(-1 * var(--fold-lift, 0px));
   padding: 0;
   border: 0;
   background: none;

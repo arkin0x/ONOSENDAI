@@ -1357,7 +1357,16 @@ async function paceSends(listed: string[], kind: number): Promise<void> {
  * maxWait for an OK that never comes. Also forgets their auth, since a new
  * connection brings a new challenge.
  */
-export function dropRelays(relays: string[]): void {
+export function dropRelays(listed: string[], opts: { unlessBusySince?: number } = {}): void {
+  // `unlessBusySince`: a socket that has shown its reads moving since then is
+  // kept (busySince). A publish or a head check that timed out behind a long
+  // answer is not a dead socket, and dropping it threw away every read on it:
+  // they all began again, the next publish timed out behind them, and the
+  // socket was dropped every few seconds (the owner's desktop, 2026-12-09,
+  // after #1203: a new socket every 5 to 30 s while 43 moves were waiting).
+  const since = opts.unlessBusySince
+  const relays = since === undefined ? listed : listed.filter((url) => !busySince(url, since))
+  if (relays.length === 0) return
   try { getPool().close(relays) } catch { /* nothing open */ }
   for (const url of relays) {
     const key = normalizeURL(url)
@@ -1447,6 +1456,7 @@ async function publishOnce(listed: string[], event: NostrEvent, onAccept?: (url:
  */
 export async function publishMany(relays: string[], event: NostrEvent, onAccept?: (url: string) => void): Promise<PublishResult> {
   if (relays.length === 0) return { ok: false, reason: 'no relays configured' }
+  const started = Date.now()
   const first = await publishOnce(relays, event, onAccept)
   if (first.ok) return plain(first)
   // Only the others are asked again, over fresh sockets, as on v2, a relay
@@ -1462,7 +1472,11 @@ export async function publishMany(relays: string[], event: NostrEvent, onAccept?
   const kept = (url: string): boolean => refused(own(url)) || RATE_LIMITED.test(own(url))
   const again = relays.filter((url) => !signerHolds(url) && !kept(url))
   if (again.length === 0) return { ok: false, reason: first.reason, ...(relays.every(kept) ? { refused: true } : {}) }
-  dropRelays(again)
+  // A socket busy behind a long answer since the event was sent is kept, and
+  // the event sent again over it: the relay's late OK for the first send
+  // settles the second (nostr-tools waits on the event's id), so nothing is
+  // published twice and no read on it is lost.
+  dropRelays(again, { unlessBusySince: started })
   const second = await publishOnce(again, event, onAccept)
   if (second.ok) return plain(second)
   const ownAgain = (url: string): string => second.byRelay?.get(url) ?? (again.length === 1 ? second.reason : '')
@@ -1650,8 +1664,26 @@ interface OpenSub {
   eoseTimeoutHandle?: ReturnType<typeof setTimeout>
 }
 
+/**
+ * A question that ran out of time listening on for a while (ReadOptions `late`). The read itself
+ * still ends at its deadline, as no answer in time with what came, so nothing waits longer than
+ * before; but the subscription stays open for `ms` more, and what the relay sends meanwhile is
+ * handed to `onLate` once, as the relay's whole answer (`answered`) when its EOSE comes, or as
+ * no answer in time with every event it sent when the window ends with something new. `null`:
+ * the window ended, or the question was stopped, with nothing new. Called only for a relay that
+ * ran out of time while its subscription was open: never for one that answered in time, could
+ * not be reached, refused, or was still signing in.
+ *
+ * Why (owner item #46, 2026-12-10): the canonical relay sent the Cyber City's bag and its EOSE
+ * 10 s after the REQ, behind a busy socket and a busy page, past the 8 s limit; the answer was
+ * dropped on the floor as it landed, and a view that stays put never asked again.
+ */
+export interface LateWindow { ms: number; onLate: (answer: RelayAnswer | null) => void }
+
 /** How askOne times a question; without any, the answer is due by its deadline. */
 interface AskOptions {
+  /** Listen on past the deadline, and hand what comes then to its `onLate` (LateWindow). Not with `untilSilent` or `frames`. */
+  lateWindow?: LateWindow
   /**
    * A read whose empty answer decides something (a chain's holders, "no
    * chain", the newest version of something of yours): an empty EOSE from a
@@ -1776,11 +1808,19 @@ function askedFor(filter: Filter | Filter[]): number | undefined {
   return Array.isArray(filter.ids) ? filter.ids.length : undefined
 }
 
-export interface ReadOptions { evenHung?: boolean; offThread?: boolean; check?: KeepOptions; stream?: { quietMs: number; capMs: number }; untilSilent?: UntilSilent; graceMs?: number; written?: boolean; perRelay?: boolean; only?: string[]; onAnswers?: (answers: RelayAnswer[]) => void }
+/**
+ * `late`: a relay that runs out of time stays subscribed for `late.ms` more, and what it sends then
+ * goes to `late.onLate` (LateWindow), checked like the rest of the read. For a read that a caller
+ * asks again when it was not whole (hooks/useDiscovery.ts), so a slow relay's answer is used when
+ * it lands instead of downloaded twice.
+ */
+export interface ReadOptions { evenHung?: boolean; offThread?: boolean; check?: KeepOptions; stream?: { quietMs: number; capMs: number }; untilSilent?: UntilSilent; graceMs?: number; written?: boolean; perRelay?: boolean; only?: string[]; onAnswers?: (answers: RelayAnswer[]) => void; late?: LateWindow }
 
 /** `filter` may be several: one REQ, one EOSE, the union of their matches (NIP-01). */
 async function askOne(url: string, filter: Filter | Filter[], deadline: number, opts: AskOptions = {}): Promise<RelayAnswer> {
   const { answerMs, onSent, stop, onEvent, deferChecks, quietMs, capAt, shared, decides, untilSilent, frames } = opts
+  // A late window only where the answer is the events themselves (LateWindow).
+  const lateWindow = untilSilent || frames ? undefined : opts.lateWindow
   const remaining = (): number => Math.max(0, deadline - Date.now())
   const late = (events: NostrEvent[] = []): RelayAnswer => ({ url, outcome: 'unreachable', reason: NO_ANSWER, events })
   if (stop?.aborted) return late()
@@ -1800,8 +1840,43 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
     let settled = false
     let sub: OpenSub | null = null
     let authTried = false
+    // Out of time and still listening (LateWindow): how many events had come by the deadline, and the window's timer.
+    let lateOpen = false
+    let lateFrom = 0
+    let lateTimer: ReturnType<typeof setTimeout> | undefined
+    const closeSub = (): void => {
+      if (!sub) return
+      // close() does not clear nostr-tools' own EOSE timer; left running it
+      // would hold this closure for the full ten minutes.
+      clearTimeout(sub.eoseTimeoutHandle)
+      try { sub.close() } catch { /* already closed */ }
+      sub = null
+    }
+    /** The late window over: the subscription closed, and `given` handed on, once. */
+    const endLate = (given: RelayAnswer | null): void => {
+      if (!lateOpen) return
+      lateOpen = false
+      clearTimeout(lateTimer)
+      stop?.removeEventListener('abort', onLateStop)
+      closeSub()
+      try { lateWindow?.onLate(given) } catch { /* a listener that throws ends nothing here */ }
+    }
+    /** What came in the window, if anything did: no answer in time, with every event the relay sent. */
+    const lateSoFar = (): RelayAnswer | null => (events.size > lateFrom ? late(got()) : null)
+    const onLateStop = (): void => endLate(null)
     const onStop = (): void => finish(late(got()))
     stop?.addEventListener('abort', onStop, { once: true })
+    /** Out of time with the subscription open: resolved as no answer in time, as ever, and listening on. */
+    const goLate = (): void => {
+      settled = true
+      lateOpen = true
+      lateFrom = events.size
+      clearTimeout(timer)
+      stop?.removeEventListener('abort', onStop)
+      stop?.addEventListener('abort', onLateStop, { once: true })
+      lateTimer = setTimeout(() => endLate(lateSoFar()), lateWindow!.ms)
+      resolve(late(got()))
+    }
     const finish = (given: RelayAnswer): void => {
       if (settled) return
       settled = true
@@ -1830,9 +1905,12 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
     // Out of time while signing in: the relay refused this question until we
     // do, and that is not the relay having nothing (HIDDEN BAGS, 2026-11-04).
     let signingIn = false
-    const outOfTime = (): void => finish(signingIn
-      ? { url, outcome: 'refused', reason: 'auth-required: still waiting for the signer', events: got() }
-      : late(got()))
+    const outOfTime = (): void => {
+      if (lateWindow && !signingIn && sub && !settled) { goLate(); return }
+      finish(signingIn
+        ? { url, outcome: 'refused', reason: 'auth-required: still waiting for the signer', events: got() }
+        : late(got()))
+    }
     let endsAt = 0
     const arm = (ms: number): void => { clearTimeout(timer); endsAt = Date.now() + ms; timer = setTimeout(outOfTime, ms) }
     // Still sending: give it `quietMs` from this event, never past `capAt`.
@@ -1862,6 +1940,8 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
       try {
         // One event, kept for this relay's answer: it landed here, or another relay of the question had it checked already.
         const take = (e: NostrEvent): void => {
+          // In the late window: kept for onLate, and nothing else (the read was answered already).
+          if (lateOpen) { if (!events.has(e.id)) events.set(e.id, e); return }
           if (settled || events.has(e.id)) return
           events.set(e.id, e)
           ownAt = Date.now()
@@ -1895,6 +1975,8 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
             take(e as NostrEvent)
           },
           oneose: () => {
+            // The relay's whole answer, after the deadline: used, not dropped (LateWindow).
+            if (lateOpen) { noteAnswered(url); endLate({ url, outcome: 'answered', events: got() }); return }
             // A challenge this read was not signed in with, and nothing sent:
             // a gated relay may answer a reader it does not know with an empty
             // EOSE rather than a CLOSED. Sign in and ask again, as for a
@@ -1924,6 +2006,8 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
           },
           onclose: (reason) => {
             if (!current) return
+            // Closed by the relay in the late window: what came is kept, the subscription is gone.
+            if (lateOpen) { sub = null; endLate(lateSoFar()); return }
             // Closed already (by the relay, or by us): closing it again would
             // take one more from nostr-tools' count of operations on the socket.
             if (sub) clearTimeout(sub.eoseTimeoutHandle)
@@ -1995,7 +2079,7 @@ async function queryRelays(relays: string[], filter: Filter, maxWait = MAX_WAIT_
   // nothing has passed yet when it lands.
   const shared = new Map<string, NostrEvent>()
   const answers = await Promise.all(urls.map((url): Promise<RelayAnswer> => asked.includes(url)
-    ? signInWithin(url, signInMs).then((signedIn) => askOne(url, filter, deadlineFor(url, signedIn), { decides: !!(opts.perRelay || opts.written), deferChecks: opts.deferChecks, shared: opts.deferChecks || opts.written || opts.perRelay ? undefined : shared, stop: early.signal, ...(opts.stream ? { quietMs: opts.stream.quietMs, capAt: Date.now() + opts.stream.capMs } : {}), ...(opts.untilSilent ? { untilSilent: opts.untilSilent } : {}), ...(opts.frames ? { frames: framesOf(opts.frames, url) } : {}) })).then((a) => {
+    ? signInWithin(url, signInMs).then((signedIn) => askOne(url, filter, deadlineFor(url, signedIn), { decides: !!(opts.perRelay || opts.written), deferChecks: opts.deferChecks, shared: opts.deferChecks || opts.written || opts.perRelay ? undefined : shared, stop: early.signal, ...(opts.stream ? { quietMs: opts.stream.quietMs, capAt: Date.now() + opts.stream.capMs } : {}), ...(opts.untilSilent ? { untilSilent: opts.untilSilent } : {}), ...(opts.frames ? { frames: framesOf(opts.frames, url) } : {}), ...(opts.late ? { lateWindow: opts.late } : {}) })).then((a) => {
       if (opts.graceMs !== undefined && a.outcome === 'answered' && pinned.includes(url)) setTimeout(() => early.abort(), opts.graceMs)
       opts.onAnswer?.(a)
       return a
@@ -2014,14 +2098,14 @@ function framesOf(all: Map<string, string[]>, url: string): string[] {
 }
 
 /**
- * One-shot query, merged across relays. The callers want the events and treat
+ * One-shot query, each relay's answer, merged by queryAny. The callers want the events and treat
  * an empty list as "nothing found", as before; what changed underneath is
  * only that a relay that never answered is no longer told apart from one that
  * did by a timer inside nostr-tools, but by our deadline. The events a slow
  * relay sent before the deadline still count.
  */
-async function collect(relays: string[], filter: Filter, maxWait = MAX_WAIT_MS, opts: ReadOptions = {}): Promise<NostrEvent[]> {
-  return mergeAnswers(await queryRelays(relays, filter, maxWait, opts))
+async function collect(relays: string[], filter: Filter, maxWait = MAX_WAIT_MS, opts: AskAll = {}): Promise<RelayAnswer[]> {
+  return queryRelays(relays, filter, maxWait, opts)
 }
 
 /**
@@ -2046,10 +2130,22 @@ async function askChecked(relays: string[], filter: Filter, maxWait: number, opt
     answers = await queryRelays(relays, filter, maxWait, opts)
   } else {
     const checks = answerChecks<RelayAnswer>(opts.check)
-    answers = await checks.kept(await queryRelays(relays, filter, maxWait, { evenHung: opts.evenHung, perRelay: opts.perRelay, written: opts.written, stream: opts.stream, untilSilent: opts.untilSilent, deferChecks: true, onAnswer: checks.onAnswer }))
+    answers = await checks.kept(await queryRelays(relays, filter, maxWait, { evenHung: opts.evenHung, perRelay: opts.perRelay, written: opts.written, stream: opts.stream, untilSilent: opts.untilSilent, deferChecks: true, onAnswer: checks.onAnswer, late: checkedLate(opts.late, opts.check) }))
   }
   opts.onAnswers?.(answers)
   return answers
+}
+
+/** A late window whose answer is checked like the read's own (askChecked offThread) before its listener hears it. */
+function checkedLate(late: LateWindow | undefined, check: KeepOptions | undefined): LateWindow | undefined {
+  if (!late) return undefined
+  return {
+    ms: late.ms,
+    onLate: (a) => {
+      if (!a) { late.onLate(null); return }
+      void answerChecks<RelayAnswer>(check).kept([a]).then(([kept]) => late.onLate(kept), () => late.onLate(null))
+    },
+  }
 }
 
 /**
@@ -2394,8 +2490,22 @@ export function askEach(
   return Promise.all(urls.map((url) => askRelay(url, filter, onEvent, opts)))
 }
 
-/** How queryAny may check what comes back: in the kept worker, each relay's answer apart (askChecked), and how. */
-export interface AnyOptions { offThread?: boolean; check?: KeepOptions }
+/**
+ * How queryAny may check what comes back: in the kept worker, each relay's answer apart (askChecked), and how.
+ * `onAnswers`: told each relay's answer (a relay that would not take a connection as unreachable) and whether
+ * the read was whole (answersWhole), before they merge: for a read that asks again for what it missed when a
+ * relay did not answer (lib/references.ts). `late` as for ReadOptions.
+ */
+export interface AnyOptions { offThread?: boolean; check?: KeepOptions; onAnswers?: (answers: RelayAnswer[], whole: boolean) => void; late?: LateWindow }
+
+/**
+ * Whether a read's answers leave nothing out that the relays asked hold: the canonical relay answered, where it
+ * was asked (troubleOf: everyone's bags and objects live there); otherwise every relay asked answered.
+ */
+export function answersWhole(answers: readonly RelayAnswer[]): boolean {
+  const canon = answers.find((a) => a.url === normalizeURL(CYBERSPACE_RELAY))
+  return canon ? canon.outcome === 'answered' : answers.every((a) => a.outcome === 'answered')
+}
 
 /**
  * Query an explicit set, for the few things that live elsewhere (profiles,
@@ -2407,9 +2517,17 @@ export interface AnyOptions { offThread?: boolean; check?: KeepOptions }
  */
 export async function queryAny(relays: string[], filter: Filter, maxWait?: number, opts: AnyOptions = {}): Promise<NostrEvent[]> {
   const up = await reachable(relays)
-  if (!up.length) return []
-  if (!opts.offThread) return collect(up, filter, maxWait)
-  return mergeAnswers(await askChecked(up, filter, maxWait ?? MAX_WAIT_MS, { offThread: true, check: opts.check }))
+  const told = (answers: RelayAnswer[]): RelayAnswer[] => {
+    if (!opts.onAnswers) return answers
+    const asked = new Set(up.map((u) => normalizeURL(u)))
+    const down: RelayAnswer[] = [...new Set(relays.map((r) => normalizeURL(r)))].filter((u) => !asked.has(u)).map((url) => ({ url, outcome: 'unreachable', reason: 'connection failed', events: [] }))
+    const all = [...answers, ...down]
+    try { opts.onAnswers(all, answersWhole(all)) } catch { /* a listener that throws loses nothing here */ }
+    return answers
+  }
+  if (!up.length) { told([]); return [] }
+  if (!opts.offThread) return mergeAnswers(told(await collect(up, filter, maxWait, { late: opts.late })))
+  return mergeAnswers(told(await askChecked(up, filter, maxWait ?? MAX_WAIT_MS, { offThread: true, check: opts.check, late: opts.late })))
 }
 
 /** A live subscription across the configured relays; the returned function closes it. */
@@ -2546,7 +2664,13 @@ export async function probeLiveness(): Promise<'alive' | 'dead' | 'skipped'> {
  */
 function heardSince(relays: string[], since: number): boolean {
   const open = relays.map((u) => normalizeURL(u)).filter((u) => framedSocket.get(u)?.readyState === 1)
-  return open.length > 0 && open.every((u) => (lastMoved.get(u) ?? -Infinity) >= since)
+  return open.length > 0 && open.every((u) => busySince(u, since))
+}
+
+/** Whether this relay's socket is open and has shown its reads moving (lastMoved) since `since`: busy behind a long answer, not dead. */
+function busySince(url: string, since: number): boolean {
+  const u = normalizeURL(url)
+  return framedSocket.get(u)?.readyState === 1 && (lastMoved.get(u) ?? -Infinity) >= since
 }
 
 /** Ask the relays in use for nothing; 'dead' (and the feeds reissued) when they neither say so within `ms` nor send anything at all. */

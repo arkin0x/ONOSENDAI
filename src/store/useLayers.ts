@@ -14,8 +14,8 @@
  * headlamp, shades the world's shards as if lit from the camera
  * (scene/headlamp.ts; arkinox, 2026-10-23); it defaults on, and off draws
  * them unlit, exactly as before. A sixth, spatialAudio, draws each
- * hidden sound in the world: its box with the music note and the blue rings
- * of its full-volume sphere, DECK-0007 `fade` (scene/AudioSpheres.tsx,
+ * hidden sound in the world: its box with the music note and the rings
+ * of its spheres (FADE START blue, FADE END red), DECK-0007 `fade` (scene/AudioSpheres.tsx,
  * scene/WorldMessages.tsx). It was audioSpheres, the rings alone, on by
  * default (arkinox, 2026-11-01); since 2026-11-22 it is the Settings row
  * "Spatial Audio", off by default, and hides the boxes too (arkinox: "It

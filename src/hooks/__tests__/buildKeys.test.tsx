@@ -13,6 +13,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
+import { readFileSync } from 'node:fs'
 
 vi.hoisted(() => {
   const m = new Map<string, string>()
@@ -62,6 +63,11 @@ import { useTutorial } from '../../store/useTutorial'
 import { useTv } from '../../store/useTv'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useNewcomer } from '../../newcomer/useNewcomer'
+import { useNudge } from '../../store/nudge'
+import { useToast } from '../../store/useToast'
+import { useRoutePlan } from '../../store/routePlan'
+import { useViewToggle } from '../../store/viewToggle'
+import { takeCameraSnap } from '../../lib/cameraSnap'
 import { currentPadMode, watchLastRing } from '../../store/padMode'
 import { resetModes, useModes } from '../../store/modeOrder'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
@@ -73,7 +79,7 @@ const listeners = new Map<string, Set<Listener>>()
 const target = { tagName: 'CANVAS', closest: () => null }
 const field = { tagName: 'INPUT', closest: () => null }
 /** A key pressed on `on`, as the browser sends it. */
-function press(code: string, on: object = target, mods: { ctrlKey?: boolean; shiftKey?: boolean; metaKey?: boolean } = {}): void {
+function press(code: string, on: object = target, mods: { ctrlKey?: boolean; shiftKey?: boolean; metaKey?: boolean; altKey?: boolean } = {}): void {
   const e = { code, key: code.replace(/^Key/, '').toLowerCase(), target: on, repeat: false, defaultPrevented: false, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods, preventDefault: () => { e.defaultPrevented = true } }
   for (const f of listeners.get('keydown') ?? []) f(e)
 }
@@ -178,6 +184,137 @@ describe('Z in BUILD', () => {
     press('KeyZ', target, { shiftKey: true })
     press('KeyZ', target, { ctrlKey: true })
     expect(pose()).toEqual([0, 0, 0])
+  })
+})
+
+// Owner, 2026-12-10: "in VIEW mode, Z toggles the NUDGE panel open and closed". Z stays GRAVITY in MAIN's walk and
+// TURN in BUILD and a placing session.
+describe('Z in VIEW', () => {
+  const open = (): boolean => useNudge.getState().open
+  beforeEach(() => { useNudge.setState({ open: false }) })
+
+  it('opens NUDGE\'s arrows and shuts them, once per press', () => {
+    S().viewHere()
+    press('KeyZ')
+    expect(open()).toBe(true)
+    // A held Z: its repeats switch nothing more.
+    const e = { code: 'KeyZ', key: 'z', target, repeat: true, defaultPrevented: false, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, preventDefault: () => { e.defaultPrevented = true } }
+    for (const f of listeners.get('keydown') ?? []) f(e)
+    expect(open()).toBe(true)
+    expect(e.defaultPrevented).toBe(true)
+    press('KeyZ')
+    expect(open()).toBe(false)
+  })
+
+  it('in SCAN on VIEW too, where NUDGE stands', () => {
+    S().viewHere()
+    useScan.getState().enter()
+    press('KeyZ')
+    expect(open()).toBe(true)
+  })
+
+  it('nothing with Shift, Ctrl, Cmd or Alt held, in a field, or outside VIEW', () => {
+    S().viewHere()
+    press('KeyZ', target, { shiftKey: true })
+    press('KeyZ', target, { ctrlKey: true })
+    press('KeyZ', target, { metaKey: true })
+    press('KeyZ', target, { altKey: true })
+    press('KeyZ', field)
+    expect(open()).toBe(false)
+    S().clearFocus()
+    press('KeyZ')
+    expect(open()).toBe(false)
+  })
+
+  it('is still GRAVITY while walking in MAIN, and NUDGE stays shut', () => {
+    useWalk.getState().enter()
+    useToast.getState().dismiss()
+    press('KeyZ')
+    // GRAVITY's own answer (over nothing it goes straight off again: walkGravityVoid.test.ts).
+    expect(useToast.getState().toast?.label).toMatch(/^GRAVITY/)
+    expect(open()).toBe(false)
+  })
+
+  it('still turns what a placing session in VIEW lines up, and NUDGE stays shut', () => {
+    S().viewHere()
+    useBuilder.getState().enter('build')
+    lineUp('shard')
+    press('KeyZ')
+    expect(pose()).toEqual([0, 1, 0])
+    expect(open()).toBe(false)
+  })
+
+  it('and NUDGE\'s button prints Z, where it printed WASD', () => {
+    const src = readFileSync(new URL('../../hud/TouchControls.tsx', import.meta.url), 'utf8')
+    expect(src).toContain('<Key desktop>Z</Key>')
+    expect(src).not.toContain('<Key desktop>WASD</Key>')
+    expect(src).toContain('aria-keyshortcuts="Z"')
+  })
+})
+
+// Review of #1212: G presses ROUTE where ROUTE stands; V and Tab press RECALL where RECALL stands in VIEW's slot.
+describe('G, V and Tab in VIEW', () => {
+  const route = (): boolean => useRoutePlan.getState().on
+  beforeEach(() => { useRoutePlan.setState({ on: false }); useViewToggle.setState({ fromMain: true }) })
+  afterEach(() => { useRoutePlan.setState({ on: false }) })
+  const away = (): void => { useCyberspace.setState({ cursor: { ...S().position, x: S().position.x + 5n } }) }
+
+  it('G turns ROUTE on and off with a hop lined up, once per press; nothing with the cursor home, Shift or outside VIEW', () => {
+    S().viewHere()
+    press('KeyG')
+    expect(route()).toBe(false)
+    away()
+    press('KeyG')
+    expect(route()).toBe(true)
+    const e = { code: 'KeyG', key: 'g', target, repeat: true, defaultPrevented: false, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, preventDefault: () => { e.defaultPrevented = true } }
+    for (const f of listeners.get('keydown') ?? []) f(e)
+    expect(route()).toBe(true)
+    press('KeyG', target, { shiftKey: true })
+    press('KeyG', target, { ctrlKey: true })
+    press('KeyG', field)
+    expect(route()).toBe(true)
+    press('KeyG')
+    expect(route()).toBe(false)
+    S().clearFocus()
+    press('KeyG')
+    expect(route()).toBe(false)
+  })
+
+  it('V and Tab mid-hop with the cursor away do nothing: STOP is the button\'s own press (review 2 of #1212)', () => {
+    for (const code of ['KeyV', 'Tab']) {
+      S().viewHere()
+      useViewToggle.setState({ fromMain: true })
+      away()
+      const cursor = { ...S().cursor }
+      useCyberspace.setState({ proof: { ...S().proof, status: 'computing' } })
+      const cancel = vi.fn()
+      const real = S().cancel
+      useCyberspace.setState({ cancel })
+      try {
+        press(code)
+        expect(cancel, code).not.toHaveBeenCalled()
+        expect(S().viewing(), code).toBe(true)
+        expect(S().cursor).toEqual(cursor)
+        expect(S().proof.status).toBe('computing')
+      } finally {
+        useCyberspace.setState({ cancel: real, proof: { ...S().proof, status: 'idle' } })
+      }
+    }
+  })
+
+  it('V and Tab with the cursor off your avatar RECALL it, at once, and VIEW stays; home, they leave VIEW as before', () => {
+    for (const code of ['KeyV', 'Tab']) {
+      S().viewHere()
+      useViewToggle.setState({ fromMain: true })
+      away()
+      takeCameraSnap()
+      press(code)
+      expect(S().viewing(), code).toBe(true)
+      expect(S().cursor).toEqual(S().position)
+      expect(takeCameraSnap(), `${code}: RECALL's cut`).toBe(true)
+      press(code)
+      expect(S().viewing(), `${code} home`).toBe(false)
+    }
   })
 })
 

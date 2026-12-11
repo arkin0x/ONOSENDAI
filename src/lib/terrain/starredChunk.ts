@@ -252,14 +252,40 @@ export function sunBearing(facing?: Facing): number | null {
   return b ? b.deg : null
 }
 
-/** "1 gibson", "96 gibsons". */
-export function gibsonWords(n: bigint): string {
-  return `${n.toLocaleString('en-US')} ${n === 1n ? 'gibson' : 'gibsons'}`
+/**
+ * The largest count written out in full; past it, a power of 2 (owner,
+ * 2026-12-10: "You should just display the chunk distance as a power of 2
+ * once it's above 2**17", a far chunk's 25 digits squeezed its name to one
+ * letter in SAVED).
+ */
+export const PLAIN_COUNT_MAX = 1n << 17n
+
+/**
+ * log2 of `n` (n > 0) rounded to the nearest whole number, exact for any
+ * size: the bit length gives the whole part and the top 53 bits the fraction,
+ * so a BigInt never goes to a Number whole.
+ */
+export function roundedLog2(n: bigint): number {
+  const bits = n.toString(2).length
+  if (bits <= 53) return Math.round(Math.log2(Number(n)))
+  const shift = bits - 53
+  return Math.round(Math.log2(Number(n >> BigInt(shift))) + shift)
 }
 
-/** "1 chunk", "3 chunks". */
+/** A count for reading: in full up to PLAIN_COUNT_MAX ("131,072"), else as a power of 2 ("2^80"), the way the app writes scales. */
+export function countWords(n: bigint, one: string, many: string): string {
+  if (n > PLAIN_COUNT_MAX) return `2^${roundedLog2(n)} ${many}`
+  return `${n.toLocaleString('en-US')} ${n === 1n ? one : many}`
+}
+
+/** "1 gibson", "96 gibsons", "2^90 gibsons". */
+export function gibsonWords(n: bigint): string {
+  return countWords(n, 'gibson', 'gibsons')
+}
+
+/** "1 chunk", "3 chunks", "2^80 chunks". */
 export function chunkWords(n: bigint): string {
-  return `${n.toLocaleString('en-US')} ${n === 1n ? 'chunk' : 'chunks'}`
+  return countWords(n, 'chunk', 'chunks')
 }
 
 /**

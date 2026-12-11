@@ -392,12 +392,12 @@ describe('the return button while placing keeps the cards and VIEW (owner, 2026-
     lineUp()
     const pending = useShards.getState().pending
     expect(currentPadMode()).toBe('view')
-    // Off you, RECALL shows; VIEW, which cannot go back with a placement lined up, stands hidden in its place
-    // (owner, 2026-12-07: "remove view from the hide overlay").
+    // Off you, RECALL shows, in VIEW's slot (owner, 2026-12-07, item 20), so no VIEW is drawn.
     useCyberspace.setState({ cursor: { ...S().position, x: S().position.x + 3n } })
-    let row = tree(TouchControls)
+    const row = tree(TouchControls)
     expect(has(find(row, 'touchops__cancel')!, 'touchops__away')).toBe(false)
-    expect(has(find(row, 'is-view')!, 'touchops__away')).toBe(true)
+    expect(has(find(row, 'touchops__cancel')!, 'touchops__recall')).toBe(true)
+    expect(find(row, 'is-view')).toBeUndefined()
     recall()
     expect(S().viewing()).toBe(true)
     expect(currentPadMode()).toBe('view')
@@ -407,12 +407,13 @@ describe('the return button while placing keeps the cards and VIEW (owner, 2026-
     const els = tree(TouchControls)
     expect(find(els, 'terraindock--view')).toBeDefined()
     expect(has(find(els, 'touchops')!, 'touchops--viewdock')).toBe(true)
-    // No old pad: the pad stays NUDGE's, shut, and the row's RECALL keeps its place, hidden with the cursor on you
-    // (owner, 2026-12-07: "the recall button is hidden while the cursor is on the avatar").
+    // No old pad: the pad stays NUDGE's, shut. With the cursor on you there is no RECALL (owner, 2026-12-07: "the recall
+    // button is hidden while the cursor is on the avatar"): VIEW's slot is VIEW's again, and VIEW, which cannot go back
+    // with a placement lined up, stands hidden in it ("remove view from the hide overlay").
     expect(has(find(els, 'touchpad')!, 'touchpad--nudge')).toBe(true)
-    expect(has(find(els, 'touchops__cancel')!, 'touchops__away')).toBe(true)
-    row = els
-    expect(find(row, 'touchops__cancel')!.props['aria-hidden']).toBe(true)
+    expect(find(els, 'touchops__cancel')).toBeUndefined()
+    expect(has(find(els, 'is-view')!, 'touchops__away')).toBe(true)
+    expect(find(els, 'is-view')!.props['aria-hidden']).toBe(true)
   })
 
   it('and, as VIEW\'s own RECALL does, the pin and the queued RETURN views go', () => {

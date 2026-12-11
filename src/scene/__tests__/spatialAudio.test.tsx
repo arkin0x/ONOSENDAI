@@ -68,7 +68,12 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useLayers } from '../../store/useLayers'
 import { useShards } from '../../store/useShards'
 import { WorldMessages } from '../WorldMessages'
-import { AudioSpheres, NO_SPOT, spatialAudioShown, spotlit } from '../AudioSpheres'
+import { AudioSpheres, NO_SPOT, WORLD_OPACITY, spatialAudioShown, spotlit } from '../AudioSpheres'
+import { GHOST_OPACITY, RING_SEGMENTS } from '../AudioSphereGhost'
+import { FADE_END, FADE_START } from '../../lib/palette'
+import { Color } from 'three'
+import type { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
+import type { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { HiddenAudio } from '../HiddenAudio'
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: -1 } }
@@ -90,8 +95,8 @@ const NEXT_DOOR = { x: HERE.x + 3n, y: HERE.y, z: HERE.z }
 const of = (m: Mounted, type: string): Host[] => m.all().filter((h) => h.type === type)
 /** The sound's box: AudioMark's tap target, which only it mounts here. */
 const boxes = (m: Mounted): number => of(m, 'taptarget').length
-/** The rings: FadeRings' line loops (four to a sphere, two spheres to a sound: full volume and silent). */
-const rings = (m: Mounted): number => of(m, 'lineLoop').length
+/** The rings: FadeRings' groups, one to a sphere (three rings in one line object), two spheres to a sound: full volume and silent. */
+const rings = (m: Mounted): number => of(m, 'group').filter((h) => /^fade-(start|end)-rings$/.test(String(h.props.name))).length
 
 async function world(): Promise<Mounted> {
   return mount(createElement('group', null, createElement(WorldMessages, { axes: AXES }), createElement(AudioSpheres, { axes: AXES })))
@@ -132,11 +137,37 @@ describe('Spatial Audio', () => {
     await m.unmount()
   })
 
+  it('draws each placed sound\'s rings with points, FADE START blue over FADE END red, both quiet, the blue the stronger (review of #1221)', async () => {
+    useLayers.getState().setLayer('spatialAudio', true)
+    const m = await world()
+    const lines = of(m, 'primitive').map((h) => h.props.object as LineSegments2).filter((o) => (o as { isLineSegments2?: boolean }).isLineSegments2)
+    // Inside each sound's two ring groups: one line object a sphere.
+    const groups = of(m, 'group').filter((h) => /^fade-(start|end)-rings$/.test(String(h.props.name)))
+    expect(groups.map((h) => h.props.name).sort()).toEqual(['fade-end-rings', 'fade-start-rings'])
+    const drawn = lines.filter((o) => (o.material as LineMaterial).color.equals(new Color(FADE_START)) || (o.material as LineMaterial).color.equals(new Color(FADE_END)))
+    expect(drawn).toHaveLength(2)
+    for (const o of drawn) {
+      // Three rings of RING_SEGMENTS segments, every point one unit out (the group scales them to the radius).
+      const data = (o.geometry.getAttribute('instanceStart') as unknown as { data: { array: Float32Array } }).data.array
+      expect(data.length).toBe(3 * RING_SEGMENTS * 6)
+      for (let i = 0; i < data.length; i += 3) expect(Math.hypot(data[i], data[i + 1], data[i + 2])).toBeCloseTo(1, 5)
+    }
+    const blue = drawn.find((o) => (o.material as LineMaterial).color.equals(new Color(FADE_START)))!
+    const red = drawn.find((o) => (o.material as LineMaterial).color.equals(new Color(FADE_END)))!
+    expect((blue.material as LineMaterial).opacity).toBe(WORLD_OPACITY.start)
+    expect((red.material as LineMaterial).opacity).toBe(WORLD_OPACITY.end)
+    expect(WORLD_OPACITY.start).toBeGreaterThan(WORLD_OPACITY.end)
+    // Quieter than the ghost's, the sound being placed.
+    expect(WORLD_OPACITY.start).toBeLessThan(GHOST_OPACITY.start)
+    expect(WORLD_OPACITY.end).toBeLessThan(GHOST_OPACITY.end)
+    await m.unmount()
+  })
+
   it('on shows both, and they go again when it is turned off', async () => {
     useLayers.getState().setLayer('spatialAudio', true)
     const m = await world()
     expect(boxes(m)).toBe(1)
-    expect(rings(m)).toBe(8)
+    expect(rings(m)).toBe(2)
     await m.unmount()
     useLayers.getState().setLayer('spatialAudio', false)
     const again = await world()
@@ -150,7 +181,7 @@ describe('Spatial Audio', () => {
     expect([boxes(m), rings(m)]).toEqual([0, 0])
     useLayers.getState().setLayer('spatialAudio', true)
     await settled()
-    expect([boxes(m), rings(m)]).toEqual([1, 8])
+    expect([boxes(m), rings(m)]).toEqual([1, 2])
     useLayers.getState().setLayer('spatialAudio', false)
     await settled()
     expect([boxes(m), rings(m)]).toEqual([0, 0])
@@ -163,7 +194,7 @@ describe('Spatial Audio', () => {
     useCyberspace.setState({ anchor: HERE, anchorPlane: 0, scaleExp: 0 })
     const m = await world()
     expect(boxes(m)).toBe(1)
-    expect(rings(m)).toBe(8)
+    expect(rings(m)).toBe(2)
     await m.unmount()
     // Placing something else is not placing audio.
     expect(spatialAudioShown(false, { type: 'message', text: 'hi' } as never)).toBe(false)
@@ -190,11 +221,11 @@ describe('Spatial Audio', () => {
     expect([boxes(m), rings(m)]).toEqual([0, 0])
     useShards.getState().selectSecret(hex('7'))
     await settled()
-    expect([boxes(m), rings(m)]).toEqual([1, 8])
+    expect([boxes(m), rings(m)]).toEqual([1, 2])
     const only = boxAt(m)
     useShards.getState().selectSecret(hex('8'))
     await settled()
-    expect([boxes(m), rings(m)]).toEqual([1, 8])
+    expect([boxes(m), rings(m)]).toEqual([1, 2])
     expect(boxAt(m)).not.toEqual(only)
     useShards.getState().selectSecret(null)
     await settled()
@@ -209,13 +240,13 @@ describe('Spatial Audio', () => {
     useShards.getState().selectSecret(null)
     useCyberspace.getState().viewAt(HERE, 0, 'RAIN LOOP 7', 0, { item: true })
     await settled()
-    expect([boxes(m), rings(m)]).toEqual([1, 8])
+    expect([boxes(m), rings(m)]).toEqual([1, 2])
     const viewed = boxAt(m)
     // The view driven a step, onto the other sound's cell: it is still a look at the first one (the place VIEW went to, CyberFocus named).
     const f = useCyberspace.getState().focus!
     useCyberspace.setState({ focus: { ...f, position: NEXT_DOOR }, anchor: HERE })
     await settled()
-    expect([boxes(m), rings(m)]).toEqual([1, 8])
+    expect([boxes(m), rings(m)]).toEqual([1, 2])
     expect(boxAt(m)).toEqual(viewed)
     // RETURN ends it; the scene put back over the sounds to see that both are gone.
     useCyberspace.getState().clearFocus()

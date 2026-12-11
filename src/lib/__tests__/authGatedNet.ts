@@ -348,7 +348,15 @@ export function authGatedNet(): AuthGatedNet {
         this.answered = this.answered.then(() => new Promise<void>((done) => answer(done)))
         return
       }
-      if (msg[0] === 'EVENT') {
+      if (msg[0] === 'EVENT' && net.inOrder) {
+        // In line behind the REQs before it, as grain handles both in the socket's read loop.
+        this.answered = this.answered.then(() => { if (this.readyState === 1) this.canonicalEvent(msg) })
+        return
+      }
+      if (msg[0] === 'EVENT') this.canonicalEvent(msg)
+    }
+    private canonicalEvent(msg: unknown[]): void {
+      {
         const e = msg[1] as Ev
         if (net.protectedNeedsAuth && !this.authed && e.tags.some((t) => t[0] === '-')) {
           this.deliver(['OK', e.id, false, 'auth-required: this event is protected and requires authentication'])

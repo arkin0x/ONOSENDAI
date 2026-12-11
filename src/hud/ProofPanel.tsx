@@ -19,7 +19,7 @@ import { useCalibration } from '../lib/calibration'
 import { satsOf } from '../lib/cloud'
 import { previewWindow, routeLabel, useRoutePreview } from './routePreview'
 import { formatMs, formatOps } from '../lib/space'
-import { BROKEN_CHAIN_MESSAGE, FORKED_CHAIN_MESSAGE, MAX_COMPUTE_HEIGHT, RELAY_STOPPED_MESSAGE, brokenChainMessage, useCyberspace, type CloudState, type MovePlan, type MoveMode, type ProofState } from '../store/useCyberspace'
+import { BROKEN_CHAIN_MESSAGE, FORKED_CHAIN_MESSAGE, MAX_COMPUTE_HEIGHT, RELAY_STOPPED_MESSAGE, brokenChainMessage, hopPlane, useCyberspace, type CloudState, type MovePlan, type MoveMode, type ProofState } from '../store/useCyberspace'
 import { useChainStop } from '../hooks/useChainStop'
 import { useChainUi } from '../store/useChainUi'
 import { CopyValue } from './ui/CopyValue'
@@ -94,7 +94,8 @@ export function ProofPanel(): JSX.Element {
   const preview = useRoutePreview()
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)
-  const plane = useCyberspace((s) => s.plane)
+  // The plane the hop lands in, as the preview plans it (useCyberspace hopPlane; review of #1212).
+  const plane = useCyberspace(hopPlane)
   const firstStep = preview?.steps?.[0]
   const capabilityIssue = preview ? movementCapabilityIssue(
     firstStep?.kind ?? 'hop', firstStep?.from ?? position, firstStep?.to ?? cursor,

@@ -345,17 +345,18 @@ describe('M', () => {
     expect(useMenuIsOpen.getState().open).toBe(false)
   })
 
-  it('lets go of a captured mouse as the menu opens, and never captures it again as it shuts', async () => {
+  it('keeps a captured mouse captured as the menu opens and shuts (the yellow triangle works the menu, hooks/virtualCursor.ts)', async () => {
     locked = { tagName: 'CANVAS' }
     press('KeyM')
     await settled()
-    expect(exitPointerLock).toHaveBeenCalledTimes(1)
-    expect(locked).toBeNull()
+    expect(useMenuIsOpen.getState().open).toBe(true)
+    expect(exitPointerLock).not.toHaveBeenCalled()
+    expect(locked).not.toBeNull()
     press('KeyM')
     await settled()
     expect(useMenuIsOpen.getState().open).toBe(false)
-    expect(locked).toBeNull()
-    expect(exitPointerLock).toHaveBeenCalledTimes(1)
+    expect(locked).not.toBeNull()
+    expect(exitPointerLock).not.toHaveBeenCalled()
   })
 
   it('does nothing where the hamburger cannot (spectating, the newcomer view before the menu is shown), or over a dialog', async () => {

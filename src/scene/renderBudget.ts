@@ -111,10 +111,98 @@ export function compassDpr(touch: boolean = touchScreen()): number | [number, nu
   return touch ? [TOUCH_MIN_DPR, TOUCH_MAX_DPR] : [1, 2]
 }
 
-/** The touch screen's ratio as last set by the governor (frameDriver.tsx), so a new render of the canvas keeps it. */
+/** The touch screen's ratio as last drawn at (frameDriver.tsx: the governor's, softened while many chunks are drawn), so a new render of the canvas keeps it. */
 let governed: number | null = null
 export function setGovernedDpr(dpr: number): void {
   governed = dpr
+}
+
+/** The governor's own ratio, before any softening, so a governor made again (the bench closed) starts from its own and not the softened one. */
+let governorOwn: number | null = null
+export function rememberGovernorDpr(dpr: number | null): void {
+  governorOwn = dpr
+}
+export function rememberedGovernorDpr(): number | null {
+  return governorOwn
+}
+
+/*
+ * Many surveyed chunks drawn (owner, 2026-12-10: "perf took a hit when I went from 3 > 4 surveyed chunks in my local
+ * area visible (on my phone)"). Each chunk in front of the camera adds ground drawn through many hidden layers, and
+ * that cost is per pixel: at a ratio of 1 the blocks took about half the GPU time they took at 1.5
+ * (research/perf-surveyed-chunks-2026-12-10.md). So on a touch screen, once SOFT_AT_CHUNKS or more chunks are drawn,
+ * the view draws at no more than SOFT_DPR, and goes back to the governor's ratio when fewer are. The governor's own
+ * steps down still count: the view draws at the lower of the two, never above what the governor chose. A desktop is
+ * never softened. Ruled 2026-12-10 ("we can always adjust it right?"): both numbers are here to adjust.
+ */
+/** Drawn chunks at which a touch screen's view softens. */
+export const SOFT_AT_CHUNKS = 4
+/** The most a touch screen's view draws at while softened: one governor step under TOUCH_MAX_DPR, about 31% fewer pixels. */
+export const SOFT_DPR = 1.25
+/** The count must stay at SOFT_AT_CHUNKS or more this long before the view softens: a chunk meshed again never blinks it. */
+export const SOFT_ON_MS = 500
+/** And under it this long before the view sharpens again, so a count that wavers at the line never flickers the picture. */
+export const SOFT_OFF_MS = 4000
+
+/**
+ * Whether a touch screen's view is softened, from the chunks drawn: softens only once SOFT_AT_CHUNKS or more have been
+ * drawn for SOFT_ON_MS, sharpens only once fewer have been for SOFT_OFF_MS. Fed every drawn frame; nothing is made.
+ */
+export class ChunkSoftener {
+  private soft = false
+  /** When the count first disagreed with the state, or NaN while it agrees. */
+  private since = NaN
+
+  get on(): boolean {
+    return this.soft
+  }
+
+  update(chunks: number, now: number): boolean {
+    const want = chunks >= SOFT_AT_CHUNKS
+    if (want === this.soft) {
+      this.since = NaN
+      return this.soft
+    }
+    if (Number.isNaN(this.since)) this.since = now
+    if (now - this.since >= (want ? SOFT_ON_MS : SOFT_OFF_MS)) {
+      this.soft = want
+      this.since = NaN
+    }
+    return this.soft
+  }
+}
+
+/** The ratio a touch screen draws at: the governor's, or SOFT_DPR while softened if that is lower. Never above the governor's. */
+export function softDpr(governor: number, soft: boolean): number {
+  return soft ? Math.min(governor, SOFT_DPR) : governor
+}
+
+/** What countDrawnChunks reads of the terrain's group (scene/TerrainLayer.tsx, "terrain-chunks"): no three.js needed. */
+export interface ChunkGroup {
+  visible: boolean
+  children: ReadonlyArray<{ visible: boolean; renderOrder: number; name: string }>
+}
+
+/**
+ * The chunks the terrain draws now, each shown chunk once (TerrainLayer.tsx names its solid mesh terrain-chunk-<key>,
+ * at render order 0, and adds its see-through pass, terrain-chunk-<key>-clear at order 1, right after it). A
+ * see-through pass counts only where it has no solid mesh before it: a chunk all water or glass. None while the whole
+ * field is hidden. Not cut to the camera's view: a turn of the camera would change the ratio, and every change resizes
+ * the canvas.
+ */
+export function countDrawnChunks(group: ChunkGroup | null): number {
+  if (!group || !group.visible) return 0
+  const list = group.children
+  let n = 0
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i]
+    if (!m.visible || !m.name.startsWith('terrain-chunk-')) continue
+    if (m.renderOrder === 0) { n++; continue }
+    // Its own chunk's solid mesh just before it (its name, then -clear): that chunk is counted already.
+    const prev = i > 0 ? list[i - 1] : null
+    if (!(prev && prev.renderOrder === 0 && m.name.length === prev.name.length + 6 && m.name.startsWith(prev.name))) n++
+  }
+  return n
 }
 
 /**
@@ -171,10 +259,12 @@ export class DprGovernor {
   /**
    * A full-rate frame was drawn at `now` (ms). `stalls`: the long tasks the
    * browser has told of (watchLongTasks); a gap that held one is the main
-   * thread's doing and not the GPU's, so it is not read. Returns the new ratio
-   * when it changes.
+   * thread's doing and not the GPU's, so it is not read. `upTo`: no step up
+   * at or past this (the view softened for many chunks draws at no more than
+   * SOFT_DPR, so a step past it would never be tried on real frames). Returns
+   * the new ratio when it changes.
    */
-  frame(now: number, stalls?: StallLog): number | null {
+  frame(now: number, stalls?: StallLog, upTo = Infinity): number | null {
     const gap = now - this.last
     const from = this.last
     this.last = now
@@ -214,7 +304,7 @@ export class DprGovernor {
     }
     this.slowRun = 0
     if (mid < fastMs) {
-      if (++this.fastRun < FAST_WINDOWS || this.dpr >= this.max || now - this.droppedAt < this.hold) return null
+      if (++this.fastRun < FAST_WINDOWS || this.dpr >= Math.min(this.max, upTo) || now - this.droppedAt < this.hold) return null
       this.fastRun = 0
       this.raisedAt = now
       return this.set(this.dpr + DPR_STEP)

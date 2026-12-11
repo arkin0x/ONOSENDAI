@@ -19,7 +19,7 @@
 import { useCallback, type Dispatch, type SetStateAction } from 'react'
 import { useEscape } from '../hooks/useEscape'
 import { menuFocusFollows, useMenuFocus } from '../hooks/useMenuOpen'
-import { menuPressOnlyReveals, revealMenuButton, useMenuReveal } from './noHud'
+import { menuPressOnlyReveals, revealHud, useMenuReveal } from './noHud'
 
 export interface MenuButtonProps {
   /** The menu is on screen (App's showPanels). */
@@ -31,7 +31,7 @@ export interface MenuButtonProps {
   covering: boolean
   /** TERRAIN is on (MAIN's row): shut, the row draws its plate. */
   terrainOn: boolean
-  /** No HUD applies (hud/noHud.ts): the button draws its own plate, and its first press only shows it. */
+  /** No HUD hides the screen (hud/noHud.ts): the button draws its own plate, and its first press only brings the HUD back. */
   noHudNow: boolean
   /** HOSAKA's card stands the menu aside: Escape is the card's. */
   offerUp: boolean
@@ -55,10 +55,11 @@ export function MenuButton({ open, panelsOpen, setPanelsOpen, covering, terrainO
       // Elsewhere it stands on its own, on the HUD plate (styles.css "hud-style-3"); over a row's MENU plate it draws no line.
       className={`hamburger-menu${veil}${corner ? ' hamburger-menu--corner chamfered' : !terrainOn || noHudNow ? ' chamfered' : ''}`}
       onContextMenu={(e) => e.preventDefault()}
-      // Hidden by No HUD, the first press only shows it (hud/noHud.ts); shown, it opens or shuts the menu. Enter or Space
+      // Hidden by No HUD, the first press only brings the whole HUD back (hud/noHud.ts revealHud); shown, it opens or
+      // shuts the menu. Enter or Space
       // on it is a click with no pointer (detail 0): a key's, which hands the keys back to the game as it closes.
       onClick={(e) => {
-        if (menuPressOnlyReveals(noHudNow, useMenuReveal.getState().shown)) { revealMenuButton(); return }
+        if (menuPressOnlyReveals(noHudNow, useMenuReveal.getState().shown)) { revealHud(); return }
         menuFocusFollows(e.detail === 0 ? 'key' : 'click')
         setPanelsOpen((was) => !was)
       }}

@@ -178,9 +178,10 @@ async function measure(scene: keyof typeof scenes, w: number, h: number, touch: 
         ...(bar ? [{ edge: (matchMedia(side).matches ? 'left' : 'bottom') as CoverEdge, box: (() => { const r = bar.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom } })() }] : []),
         ...[...document.querySelectorAll('.touchpad, .touchops')].filter(shown).map((e) => { const r = e.getBoundingClientRect(); return { edge: 'bottom' as CoverEdge, box: { left: r.left, top: r.top, right: r.right, bottom: r.bottom } } }),
       ],
-      // The whole layout, to compare after the return button.
+      // The whole layout, to compare after the return button. RECALL stands in VIEW's slot while the cursor is off you,
+      // and VIEW is back in it after (owner, 2026-12-07, item 20): one slot, by either name.
       // Laid out, shown or hidden in its place (RECALL goes hidden once the cursor is home), so a box that moves shows.
-      layout: [...document.querySelectorAll('.deploybar, .dcard--moves, .touchops > button, .terraindock__plate, .terrain-slot')].filter((e) => { const r = e.getBoundingClientRect(); return getComputedStyle(e).display !== 'none' && r.width > 0 && r.height > 0 }).map((e) => box(e, String((e as HTMLElement).className).split(' ')[0])),
+      layout: [...document.querySelectorAll('.deploybar, .dcard--moves, .touchops > button, .terraindock__plate, .terrain-slot')].filter((e) => { const r = e.getBoundingClientRect(); return getComputedStyle(e).display !== 'none' && r.width > 0 && r.height > 0 }).map((e) => box(e, e.matches('.touchops__recall, .touchops__commit') ? 'VIEW\'s slot' : String((e as HTMLElement).className).split(' ')[0])),
     }
   }, { main: scene === 'main', gap: MAIN_DOCK_GAP, side: SIDE_DOCK_QUERY })
   if (shot) { mkdirSync(SHOTS!, { recursive: true }); await tab.screenshot({ path: `${SHOTS}/layout-${shot}.png` }) }

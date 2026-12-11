@@ -25,6 +25,7 @@ import type { WorldPortal } from '../store/usePortals'
 import { setWindowView } from './PortalWindow'
 import { WorldLabel } from './WorldLabel'
 import { PortalArrow } from './PortalArrow'
+import { withEverySeam } from '../terrain/terrainMaterial'
 
 /** A touch screen: the owner's phone gets the smaller budget. */
 function touch(): boolean {
@@ -102,7 +103,8 @@ export function PortalMirrors({ axes }: { axes: ViewAxes }): JSX.Element {
         const target = targets[slot]
         gl.setRenderTarget(target)
         gl.clear()
-        gl.render(state.scene, cam)
+        // Every seam drawn: the blocks' seamCut was worked out for the main camera, not this one (terrain/terrainMaterial.ts).
+        withEverySeam(() => gl.render(state.scene, cam))
         setWindowView(w.material, target.texture)
       }
     } finally {

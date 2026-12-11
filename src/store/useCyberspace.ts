@@ -1600,9 +1600,12 @@ export interface CyberspaceState {
   /** Whose chain that is. */
   focusPubkey: () => string
   /**
-   * The two positions the XOR readout compares: at the head, where you stand
+   * The two positions the XOR readout compares: at the head, and in VIEW (a
+   * free view that brought the cursor along, `focus.drive`), where you stand
    * and where the cursor is; in history, the action before the one shown and
-   * the one shown, so the readout explains what that hop cost.
+   * the one shown, so the readout explains what that hop cost. VIEW reads the
+   * cursor as the coordinate readout does (hud/Hud.tsx), so moving VIEW's
+   * cursor moves the bits (owner item 66, 2026-12-11).
    */
   readoutPair: () => [Position, Position]
   /** Which position the view centers on: cursor when active, avatar otherwise. */
@@ -8147,18 +8150,19 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // From a boarding, or chained from the stop the last ride reached (§4.3):
     // either way the head is on the line, and `c` is its coordinate.
     const line = lineStateOf(parsedChain(events))
+    // Every leaf was seeded by the head the ride started from (§5.3). Signed
+    // under any other `previous` it would be a ride whose every leaf is wrong,
+    // so a head that moved while the proof ran (a fork adopted from another
+    // device, or a respawn there that also ended the boarding) refuses the ride
+    // instead of publishing it, and says so before the no-boarding return below.
+    if (ride.previousId !== prevEventId) {
+      throw new Error('Your chain moved while the ride was computing, and the proof is bound to where it started. Ride again from here.')
+    }
     if (!transit && !line) return
     // Never a zero-length ride (arkinox, 2026-10-07): the backstop behind
     // startRide, which refuses one before any work is done.
     const zero = zeroLengthRideRefusal(ride.fromHeight, ride.toHeight, line?.fromHeight != null)
     if (zero) throw new Error(zero)
-    // Every leaf was seeded by the head the ride started from (§5.3). Signed
-    // under any other `previous` it would be a ride whose every leaf is wrong,
-    // so a head that moved while the proof ran (a fork adopted from another
-    // device) refuses the ride instead of publishing it.
-    if (ride.previousId !== prevEventId) {
-      throw new Error('Your chain moved while the ride was computing, and the proof is bound to where it started. Ride again from here.')
-    }
     // Where the identity stands: the last recognized action's C, so a skipped
     // action between the boarding and the ride does not move `c` (spec §8.9).
     const prevCoordHex = chainHead(parsedChain(events))?.coordHex ?? transit?.enterCoordHex ?? line?.coordHex
@@ -8402,7 +8406,17 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       if (slim.events !== d.events) carryParse(d.events, slim.events, slim.ids)
       d.events = slim.events
     }
-    const following = cur.atHead()
+    // A different genesis is a newer spawn taking over.
+    const replaced = cur.events.length > 0 && d.genesisId !== cur.genesisId
+    // A respawn from another device ends the chain in hand, and with it a
+    // place in its history (exploreIndex) and a boarding of it (transit):
+    // both name the chain that is gone. Kept, the index pointed past the new
+    // chain's end, so the CHAIN chip read full as at the head while CHAT
+    // said "Come back to your head to talk" (owner, 2026-12-09: "i respawned
+    // and caught up on another device. now i cant chat"). A view or a
+    // spectation is about a place or a person, not the chain, and stays.
+    const stale = replaced && !forked
+    const following = cur.atHead() || (stale && cur.spectate === null && cur.focus === null)
     // What this fold cost and what it brought. Dropped actions are this
     // device's own work the fold left out of the chain (a newer spawn took
     // over); adopted ones are another device's, and are why the avatar just
@@ -8411,8 +8425,6 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const lost = cur.events.filter((e) => !kept.has(e.id))
     const dropped = lost.length
     const adopted = chainEvents.filter((e) => !seen.has(e.id)).length
-    // A different genesis is a newer spawn taking over.
-    const replaced = cur.events.length > 0 && d.genesisId !== cur.genesisId
     // A loss stays reported until it is read. The other device's events
     // arrive one fold at a time, so the fold that replaced your chain is
     // usually followed at once by one that only brings the rest of it; that
@@ -8437,6 +8449,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       plane: d.plane,
       headPlane: d.headPlane,
       positionHistory: d.positionHistory,
+      // History and a boarding of a chain a respawn replaced (`stale` above).
+      // Spectating, the history on show is theirs, and stays.
+      ...(stale ? { transit: null, ...(cur.spectate === null ? { exploreIndex: null } : {}) } : {}),
       // Follow to the new head only if you were living at it; browsing history
       // or spectating keeps its view while the chain updates underneath.
       // In WALK the cursor is the walk's predicted head (store/useWalk.ts),
@@ -8520,7 +8535,6 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       label: (t.name ?? `${t.npub.slice(0, 12)}…${t.npub.slice(-4)}`).toUpperCase(),
       color: targetColor(t.pubkey),
       at: t.position,
-      person: true,
     })),
 
   signEvent: (template, patienceMs, late) => signEvent(template, patienceMs, undefined, late),
@@ -9441,8 +9455,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   focusPubkey: () => get().spectate?.pubkey ?? get().identity.pubkey,
 
   readoutPair: () => {
-    const { exploreIndex, position, cursor, anchor } = get()
-    if (get().atHead()) return [position, cursor]
+    const { exploreIndex, position, cursor, anchor, focus, spectate, transit } = get()
+    const freeView = focus?.drive === true && exploreIndex === null && spectate === null && transit === null
+    if (freeView || get().atHead()) return [position, cursor]
     const chain = get().focusChain()
     const i = exploreIndex ?? chain.length - 1
     const here = chain[i]?.position ?? anchor

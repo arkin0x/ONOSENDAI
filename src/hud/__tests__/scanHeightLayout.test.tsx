@@ -153,7 +153,7 @@ beforeAll(async () => {
   useCyberspace.getState().cancel()
   useCyberspace.getState().viewHere()
   useViewToggle.setState({ fromMain: true })
-  // The cursor off your avatar: RECALL up, and the star and GOAL beside CHAT (GOAL on NUDGE's row).
+  // The cursor off your avatar: RECALL up in VIEW's slot, the star beside CHAT, ROUTE and HOP HERE on NUDGE's row.
   const s = useCyberspace.getState()
   useCyberspace.setState({ cursor: { ...s.cursor, x: s.cursor.x + 4n } })
   useNewcomer.setState({ record: { seen: [] } })
@@ -263,6 +263,8 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
       ...pick('.chatdock__chip:not(.goalgroup, .starchip, .goalchip)', () => 'CHAT'),
       ...pick('.starchip, .viewstar', () => 'star'),
       ...pick('.goalchip', () => 'GOAL'),
+      ...pick('.routebtn', () => 'ROUTE'),
+      ...pick('.viewhop', () => 'HOP HERE'),
       ...pick('.scanorbs__step--down', () => 'height down'),
       ...pick('.scanorbs__value', () => 'the height'),
       ...pick('.scanorbs__step--up', () => 'height up'),
@@ -296,7 +298,8 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
         menu: (() => { const e = document.querySelector('.terraindock__plate--menu'); return e ? box(e, 'MENU plate') : null })(),
         chat: (() => { const e = document.querySelector('.terraindock__plate--chat'); return e ? box(e, 'CHAT plate') : null })(),
         recall: (() => { const e = document.querySelector('.touchops > .touchops__cancel'); return e ? box(e, 'RECALL') : null })(),
-        view: (() => { const e = document.querySelector('.touchops > .touchops__commit'); return e ? box(e, 'VIEW') : null })(),
+        // VIEW's slot: VIEW, or RECALL in it while the cursor is off your avatar (owner, 2026-12-07, item 20).
+        view: (() => { const e = document.querySelector('.touchops > .touchops__commit, .touchops > .touchops__recall'); return e ? box(e, 'VIEW') : null })(),
       },
       pulse: (() => { const e = document.querySelector('.hosaka-pulse'); return e ? { ...box(e, 'HOSAKA mark'), shown: shown(e) } : null })(),
       plate: {
@@ -363,34 +366,39 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN\'s height controls on VIEW\'s row, in a re
       expect(value.r - value.l, 'the height wide enough for its words').toBeGreaterThanOrEqual(120)
       // On the row's own column edges, in the hotbar's band over it (review of #1132: at 360 down was 44px against
       // MENU's 37px column, up stood mid-RECALL and SCAN ran 8px wider than VIEW).
-      const { menu: menuPlate, chat, recall, view } = m.edges
-      expect(menuPlate && chat && recall && view, 'the row\'s plates and buttons').toBeTruthy()
+      const { menu: menuPlate, chat, view } = m.edges
+      expect(menuPlate && chat && view, 'the row\'s plates and buttons').toBeTruthy()
+      const before = await measure(w, h, touch, menu, viewMarkup)
+      const slot6 = before.boxes.find((b) => b.name === 'slot 6')!
       const near = (a: number, b: number, what: string): void => { expect(Math.abs(a - b), what).toBeLessThanOrEqual(1) }
       near(down.l, menuPlate!.l, 'down on MENU\'s column, left'); near(down.r, menuPlate!.r, 'down on MENU\'s column, right')
       near(value.l, chat!.l, 'the height from CHAT\'s column')
-      // The height to RECALL's right edge (column 6), up in column 7, where BAG stands while the hotbar is up (#1133).
-      near(value.r, recall!.r, 'the height to RECALL\'s right edge')
+      // The height to column 6's right edge (where STOP stands when there is one), up in column 7, where BAG stands while
+      // the hotbar is up (#1133).
+      near(value.r, slot6.r, 'the height to column 6\'s right edge')
       near(up.r - up.l, down.r - down.l, 'up one column wide, as down')
       expect(value.r, 'the height ends before up').toBeLessThan(up.l)
       near(go.l, view!.l, 'SCAN on VIEW\'s columns, left'); near(go.r, view!.r, 'SCAN on VIEW\'s columns, right')
       expect(down.b).toBeLessThan(m.row.t)
-      // SCAN under the visor: the same right edge; the same left edge too, unless the visor's 84px least width makes it
-      // wider (phones under 400px wide).
+      // The visor on the top bar's columns 5 and 6, between PLACE HERE and ROUTE (owner, 2026-12-07, item 19: NUDGE,
+      // PLACE HERE, SCAN, ROUTE, HOP HERE), no longer over SCAN's own button.
       const visor = m.boxes.find((b) => b.name === 'SCAN visor')!
       expect(visor).toBeDefined()
-      near(go.r, visor.r, 'SCAN under the visor')
-      expect(Math.abs(go.l - visor.l)).toBeLessThanOrEqual(Math.max(0, 84 - (view!.r - view!.l)) + 1)
-      // Nothing overlaps anything, the status line's kept room included.
-      expect(m.boxes.find((b) => b.name === 'GOAL')).toBeDefined()
+      near(visor.l, before.boxes.find((b) => b.name === 'slot 5')!.l, 'the visor from column 5')
+      near(visor.r, slot6.r, 'the visor to column 6')
+      // Nothing overlaps anything, the status line's kept room included: ROUTE and HOP HERE stand down for it, and GOAL
+      // is gone from VIEW (owner, 2026-12-07, item 18).
+      expect(m.boxes.find((b) => b.name === 'GOAL')).toBeUndefined()
+      expect(m.boxes.find((b) => b.name === 'ROUTE')).toBeUndefined()
+      expect(m.boxes.find((b) => b.name === 'HOP HERE')).toBeUndefined()
       expect(overlaps(m.boxes)).toEqual([])
       if (menu) for (const c of m.scan) expect(c.l >= COVER_L - 0.5 && c.r <= w - COVER_R + 0.5, `${c.name} clear of the menu's columns`).toBe(true)
       // Keys printed with a mouse (, . SPACE), none on a touch screen.
       expect(m.keys).toBe(touch ? 0 : 3)
       expect(m.truncated, 'the height\'s lines cut short').toEqual([])
-      // Turning SCAN on moves nothing that stays: NUDGE, the visor, the row, MENU, CHAT, the star, GOAL.
-      const before = await measure(w, h, touch, menu, viewMarkup)
+      // Turning SCAN on moves nothing that stays: NUDGE, the visor, RECALL, MENU, CHAT, the star.
       expect(before.scan.every((c) => !c.shown)).toBe(true)
-      for (const n of ['NUDGE', 'SCAN visor', 'touchops__cancel', 'touchops__commit', 'MENU', 'CHAT', 'star', 'GOAL']) {
+      for (const n of ['NUDGE', 'SCAN visor', 'touchops__cancel', 'MENU', 'CHAT', 'star']) {
         const a = before.boxes.find((b) => b.name === n), b = m.boxes.find((x) => x.name === n)
         expect(a && b, n).toBeTruthy()
         expect(Math.abs(b!.t - a!.t), `${n} moved`).toBeLessThanOrEqual(0.5)

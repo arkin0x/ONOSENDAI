@@ -42,6 +42,8 @@ import { useSmashFx } from './useSmashFx'
 import { addCharge, addDrops, carriedInto, carryDrops, keepOnlyDrops, openTerrainDb, readCharges, readDrops, removeDrops, takeCharge } from '../lib/terrain/terrainDb'
 import { BLAST_HALF, FUSE_BEEPS, FUSE_MS, RESTORE_GRACE_MS, bodyAt, blastCells, cellKey, exactOffset, keptStale, makeDrop, stepCells, tidyDrops, tidyKeptCharges, type Drop, type KeptCharge, type Spot } from '../lib/terrain/quarry'
 import { blastSound, fuseBeeps, pickupSound } from '../lib/blueprint/smashSound'
+import { sfx } from '../lib/sfx'
+import { RARE_TIERS, rareTierOf } from '../lib/sfxFiles'
 import { noteMining } from './miningStats'
 import { noteInventory } from './inventorySync'
 
@@ -232,6 +234,41 @@ function schedulePrune(): void {
 /** The last pickup sound of a stream of flying drops (performance.now()): one at most every PICKUP_GAP_MS. */
 let lastPickup = -Infinity
 const PICKUP_GAP_MS = 90
+
+/**
+ * The blasts whose rare-tier sound has played, by the evaporation time their
+ * drops share (one blast makes all its drops in one moment, and storage keeps
+ * the time, so it names the blast after a reload too). At most one tier sound
+ * a blast: a blast through a Glowcore vein, its drops carried in batches
+ * (store/quarryHoming.ts BATCH_MS), sounds one ping, not one a batch.
+ */
+const blastsHeard = new Set<number>()
+
+/**
+ * The tier sound a pickup of `taken` plays, if any, with `left` the drops
+ * still floating: for each blast among them not yet heard, the rarest rare
+ * drop taken from it, once nothing rarer from it still floats (the rarest
+ * collected); of those, the rarest. Every blast that sounded (or was
+ * outranked by a rarer one in the same pickup) is marked heard. The rest of
+ * the pickup is the plain pickup sound.
+ */
+function blastTierSound(taken: readonly Drop[], left: readonly Drop[]): number {
+  const best = new Map<number, number>()
+  for (const d of taken) {
+    if (blastsHeard.has(d.expires)) continue
+    const tier = rareTierOf(d.id)
+    if (tier > (best.get(d.expires) ?? -1)) best.set(d.expires, tier)
+  }
+  let play = -1
+  for (const [blast, tier] of best) {
+    if (left.some((d) => d.expires === blast && rareTierOf(d.id) > tier)) continue
+    blastsHeard.add(blast)
+    play = Math.max(play, tier)
+  }
+  // Blasts whose drops are all gone are forgotten.
+  for (const blast of blastsHeard) if (!left.some((d) => d.expires === blast)) blastsHeard.delete(blast)
+  return play
+}
 /**
  * Carry the drops `match` picks, and let them go, in one step: whatever asks
  * second finds them gone, so each is carried once. Nothing until the field's
@@ -268,7 +305,12 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
   // in batches (store/quarryHoming.ts BATCH_MS), so it writes at most once a batch.
   if (s.db) void carryDrops(s.db, st.owner, inv, taken).catch(() => { /* kept in memory */ })
   const t = performance.now()
-  if (!flying || t - lastPickup >= PICKUP_GAP_MS) { lastPickup = t; pickupSound() }
+  // A rare block among them (lib/sfxFiles.ts RARE_TIERS): its blast's tier sound in place of the pickup, once a blast
+  // (blastTierSound), one sound for the pickup, never both, as mining one (store/useTerrain.ts mine). A stream's gap
+  // never holds it back: a rare drop is never lost in the run of pickups round it.
+  const tier = blastTierSound(taken, left)
+  if (tier >= 0) { lastPickup = t; sfx.play(RARE_TIERS[tier].sound) }
+  else if (!flying || t - lastPickup >= PICKUP_GAP_MS) { lastPickup = t; pickupSound() }
   // The evaporation timer stands: carrying drops never brings the soonest one sooner (prune sets it again).
   if (!left.length) clearTimeout(pruneTimer)
   return n

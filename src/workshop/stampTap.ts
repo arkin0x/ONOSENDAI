@@ -55,7 +55,6 @@ export function stampTap(at: P3, self?: string): StampedRange | null {
   const points = r.added.vertices[1] - r.added.vertices[0]
   const faces = r.added.faces[1] - r.added.faces[0]
   const extra = [
-    r.solid ? 'Switched to SOLID so the faces show.' : '',
     r.snapped > 0 ? `${plural(r.snapped, 'color')} had no room in the palette and took the nearest.` : '',
     r.rounded > 0 ? `${plural(r.rounded, 'point')} between grid ticks moved to the nearest.` : '',
   ].filter(Boolean).join(' ')

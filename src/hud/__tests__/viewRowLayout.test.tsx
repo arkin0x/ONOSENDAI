@@ -22,7 +22,7 @@
 import 'fake-indexeddb/auto'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { chromium, type Browser } from 'playwright'
@@ -77,12 +77,13 @@ import { DeployBar } from '../DeployBar'
 import { RouteOverlay } from '../RouteOverlay'
 import { toggleRoutePlan, useRoutePlan } from '../../store/routePlan'
 import { useHopHold } from '../../store/hopHold'
+import { useViewFly, viewFollow } from '../../lib/viewFly'
 import { setFingerInput } from '../../hooks/useFingerInput'
 import { useShards } from '../../store/useShards'
 import { useBuilder } from '../../store/useBuilder'
 import { useNewcomer } from '../../newcomer/useNewcomer'
-import { useCyberspace } from '../../store/useCyberspace'
-import { useViewToggle } from '../../store/viewToggle'
+import { samePosition as samePos, useCyberspace } from '../../store/useCyberspace'
+import { useViewToggle, viewSlotRecalls } from '../../store/viewToggle'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { useTerrain } from '../../store/useTerrain'
 import { emptyInventory } from '../../lib/terrain/terrainDb'
@@ -485,6 +486,123 @@ describe('ROUTE, HOP HERE and RECALL on VIEW\'s bar (owner, 2026-12-07, items 18
     expect(button(homeMarkup, 'routebtn')).toContain('touchops__away')
     expect(button(homeMarkup, 'touchops__recall')).toBe('')
     expect(button(homeMarkup, 'is-view')).not.toBe('')
+  })
+})
+
+// Owner phone test of #1230 (2026-12-11): "the recall button blocks the view toggle button so i cant fully test this".
+// The cursor stays where it was left now (owner item 58), so a fly leaves it on your avatar: VIEW stays in its slot, and
+// RECENTER under the compass takes the camera back. The cursor off your avatar still puts RECALL there.
+describe('VIEW\'s slot after a fly with the cursor left home (owner phone test of #1230)', () => {
+  const draw = (): string => renderToString(createElement(TouchControls))
+  const button = (html: string, cls: string): string => new RegExp(`<button[^>]*class="[^"]*${cls}[^"]*"[^>]*>`).exec(html)?.[0] ?? ''
+  const flownOff = (fn: () => void): void => {
+    const s = useCyberspace.getState()
+    const was = { cursor: s.cursor, anchor: s.anchor, focus: s.focus }
+    // The cursor home, the view flown far enough to have re-anchored (scene/ViewFly.ts reanchorView): the anchor off you.
+    const far = { ...s.position, x: s.position.x + 4096n }
+    useCyberspace.setState({ cursor: { ...s.position }, anchor: far, focus: s.focus ? { ...s.focus, position: far } : s.focus })
+    useViewFly.setState({ flown: true })
+    try { fn() } finally {
+      useViewFly.setState({ flown: false })
+      useCyberspace.setState(was)
+    }
+  }
+
+  it('flown off with the cursor on you: VIEW in its slot, no RECALL there', () => {
+    expect(useCyberspace.getState().viewing()).toBe(true)
+    flownOff(() => {
+      const html = draw()
+      expect(button(html, 'touchops__recall')).toBe('')
+      expect(button(html, 'is-view')).not.toBe('')
+      // V and Tab go as the slot does: back to MAIN, no RECALL first.
+      expect(viewSlotRecalls()).toBe(false)
+    })
+  })
+
+  it('the old way (viewFollow.cursor on, the cursor landing where the view flew): RECALL in VIEW\'s slot, as on v2', () => {
+    viewFollow.cursor = true
+    try {
+      flownOff(() => {
+        const html = draw()
+        expect(button(html, 'touchops__recall')).not.toBe('')
+        expect(button(html, 'is-view')).toBe('')
+        expect(viewSlotRecalls()).toBe(true)
+      })
+    } finally { viewFollow.cursor = false }
+  })
+})
+
+// Owner, 2026-12-11: "if you move the cursor in view, then HOP, after the hop is successful you'll still have to
+// "recall" before you can switch out of view ... after a hop your avatar is at the cursor, so the recall should go away
+// on its own". A hop from your own VIEW lands the avatar on the cursor but leaves the view's anchor where VIEW was
+// (useCyberspace finishProof moves the anchor only at your head), so "the view off your avatar" read true after every
+// hop. With the cursor staying where it was left, only the cursor counts: landed on it, VIEW is back.
+describe('VIEW\'s slot after a hop from VIEW lands on the cursor (owner, 2026-12-11)', () => {
+  const draw = (): string => renderToString(createElement(TouchControls))
+  const button = (html: string, cls: string): string => new RegExp(`<button[^>]*class="[^"]*${cls}[^"]*"[^>]*>`).exec(html)?.[0] ?? ''
+  const slot = (): 'RECALL' | 'VIEW' | 'none' => {
+    const html = draw()
+    return button(html, 'touchops__recall') !== '' ? 'RECALL' : button(html, 'is-view') !== '' ? 'VIEW' : 'none'
+  }
+  let was: Pick<ReturnType<typeof useCyberspace.getState>, 'cursor' | 'position' | 'anchor' | 'focus' | 'plane' | 'headPlane' | 'anchorPlane'>
+  beforeEach(() => {
+    const s = useCyberspace.getState()
+    was = { cursor: s.cursor, position: s.position, anchor: s.anchor, focus: s.focus, plane: s.plane, headPlane: s.headPlane, anchorPlane: s.anchorPlane }
+    // VIEW at your avatar, the cursor moved a few cells off (NUDGE): RECALL in VIEW's slot, a hop lined up.
+    useCyberspace.setState({ cursor: { ...s.position, x: s.position.x + 3n }, anchor: { ...s.position } })
+  })
+  afterEach(() => { useCyberspace.setState(was) })
+  /** The landing as finishProof writes it in your own VIEW: the avatar on the cursor, the plane landed in; the anchor stays. */
+  const land = (): void => {
+    const s = useCyberspace.getState()
+    useCyberspace.setState({ position: { ...s.cursor }, headPlane: s.anchorPlane, plane: s.anchorPlane })
+  }
+
+  it('before the hop: RECALL in VIEW\'s slot, and V recalls first', () => {
+    expect(useCyberspace.getState().viewing()).toBe(true)
+    expect(slot()).toBe('RECALL')
+    expect(viewSlotRecalls()).toBe(true)
+  })
+
+  it('the hop lands on the cursor: VIEW is back in its slot, and V leaves VIEW, the anchor still where VIEW was', () => {
+    land()
+    const s = useCyberspace.getState()
+    expect(s.anchor).not.toEqual(s.position)
+    expect(slot()).toBe('VIEW')
+    expect(viewSlotRecalls()).toBe(false)
+  })
+
+  it('and stays so through the landing\'s glide and a re-anchor of the view on the new spot', () => {
+    land()
+    // The view re-anchored on where you now stand (rideView), or not: either way the cursor is on you.
+    useCyberspace.setState({ anchor: { ...useCyberspace.getState().position } })
+    expect(slot()).toBe('VIEW')
+    expect(viewSlotRecalls()).toBe(false)
+  })
+
+  it('a plane switch (the view turned to the other plane, the cursor on you): landed, VIEW', () => {
+    const s = useCyberspace.getState()
+    const other = s.headPlane === 0 ? 1 : 0
+    useCyberspace.setState({ cursor: { ...s.position }, anchorPlane: other, focus: s.focus ? { ...s.focus, plane: other } : s.focus })
+    land()
+    expect(useCyberspace.getState().headPlane).toBe(other)
+    expect(slot()).toBe('VIEW')
+    expect(viewSlotRecalls()).toBe(false)
+  })
+
+  it('a hop refused or cancelled lands nothing: the cursor still off you, RECALL stays', () => {
+    // Refused (TOO FAR, the head moved, the signer said no): the proof says why, the avatar where it was.
+    useCyberspace.setState({ proof: { ...useCyberspace.getState().proof, status: 'infeasible', message: 'refused' } })
+    try {
+      expect(samePos(useCyberspace.getState().cursor, useCyberspace.getState().position)).toBe(false)
+      expect(slot()).toBe('RECALL')
+      expect(viewSlotRecalls()).toBe(true)
+    } finally {
+      useCyberspace.setState({ proof: { ...useCyberspace.getState().proof, status: 'idle', message: null } })
+    }
+    // Cancelled (STOP mid-proof): idle again, nothing landed.
+    expect(slot()).toBe('RECALL')
+    expect(viewSlotRecalls()).toBe(true)
   })
 })
 

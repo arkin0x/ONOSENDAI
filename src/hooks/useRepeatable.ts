@@ -8,6 +8,7 @@
  */
 
 import { useCallback, useEffect, useRef } from 'react'
+import { stopsAFling } from '../lib/flingStop'
 
 /**
  * Suppress the long-press callout.
@@ -52,7 +53,8 @@ export function keyPress(action: () => void): (e: Pick<React.MouseEvent, 'detail
  * `touch-action: pan-y`), fires a tap on release, starts repeating only after
  * the finger has stayed put for HOLD_DELAY, and does nothing at all once the
  * finger moves past SCROLL_SLOP or the browser takes the gesture for a scroll
- * (pointercancel). A scroll-safe button also answers the keyboard (keyPress):
+ * (pointercancel), or when the finger only stopped a list still gliding from
+ * a flick (lib/flingStop). A scroll-safe button also answers the keyboard (keyPress):
  * the deploy bar's focus ring presses its steppers with Space. The movement
  * pad and the explorers do not: Space there is still COMMIT's or nothing.
  */
@@ -84,6 +86,8 @@ export function useRepeatable(options: { scrollSafe?: boolean } = {}): (action: 
       // No preventDefault: the browser must stay free to turn this into a scroll.
       e.stopPropagation()
       stop()
+      // A finger that lands while the list is still gliding only stops it: no tap, no hold (lib/flingStop).
+      if (e.pointerType === 'touch' && stopsAFling(e.currentTarget as Element)) { press.current = null; return }
       press.current = { x: e.clientX, y: e.clientY, fired: false, live: true }
       timers.current.delay = window.setTimeout(() => {
         if (!press.current?.live) return

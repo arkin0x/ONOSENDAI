@@ -158,10 +158,11 @@ describe('stampCopyInto', () => {
     if (!far.ok) expect(far.why).toMatch(/^Not stamped: /)
   })
 
-  it('switches a shard to SOLID with its first faces', async () => {
+  it('leaves DRAW alone: the workshop follows it for an automatic shard and keeps one picked by hand (lib/drawAuto.ts)', async () => {
     const src = (await bake(tile()))!
     const r = stampCopyInto({ ...newShard('Level'), extent: 32, mode: 'lines' }, src, [0, 0, 0], 0)
-    expect(r.ok && r.shard.mode).toBe('solid')
+    expect(r.ok && r.shard.faces.length).toBeGreaterThan(0)
+    expect(r.ok && r.shard.mode).toBe('lines')
   })
 })
 

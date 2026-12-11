@@ -92,7 +92,8 @@ describe('the tour\'s Space and Shift fly the view in VIEW; past it W A S D, Spa
     // Keyup and blur release the key fly; HOP HERE's hold ends on Enter's keyup (store/hopHold.ts).
     expect(src).toMatch(/flyKeyUp\(event\.code\)\n/)
     expect(src).toMatch(/if \(event\.code === 'Space'\) tourFlyUp\(1\)\n/)
-    expect(src).toMatch(/event\.code === 'Enter'[^\n]*\) releaseHopHold\(\)/)
+    // Enter let go: the hold ends and the cursor stays where it was left (store/hopHold.ts liftHopHold, owner item 58).
+    expect(src).toMatch(/event\.code === 'Enter'[^\n]*\) liftHopHold\('key'\)/)
     expect(src).toMatch(/window\.addEventListener\('blur', flyKeysReleased\)/)
   })
 

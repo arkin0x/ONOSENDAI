@@ -76,6 +76,18 @@ export const walkFallUp: { axis: AxisName; dir: 1 | -1 } = { axis: 'y', dir: 1 }
  */
 export const walkFacing = { valid: false, forward: { x: 0, y: 0, z: -1 }, right: { x: 1, y: 0, z: 0 } }
 
+/**
+ * Where the WALK camera's eye is from the walker's point as drawn (the
+ * avatar's origin, on its feet), in cyberspace gibsons: the avatar's eye
+ * (lib/avatarEye.ts walkEyeLocal) turned with the body, before any wall
+ * pulls it back. Written once a frame by the rig (scene/walkEyeRig.ts) while
+ * walking, `valid` false otherwise. Fluid WALK reads it so the eye, when it
+ * is ahead of the avatar's centre line, is what meets a wall in front
+ * (store/walkFluid.ts eyeLimit; arkinox, 2026-12-11). Plain numbers, so a
+ * frame allocates nothing.
+ */
+export const walkEyeLead = { valid: false, x: 0, y: 0, z: 0 }
+
 /** `v`, in the scene's local frame (whose x, y, z are `local`'s right, up and out), as cyberspace axes, into `out` and scaled by `k`. */
 function toCyberspace(v: { x: number; y: number; z: number }, local: ViewAxes, k: number, out: { x: number; y: number; z: number }): void {
   const c = [v.x, v.y, v.z]

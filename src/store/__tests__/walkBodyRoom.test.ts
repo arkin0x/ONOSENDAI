@@ -7,8 +7,10 @@
  * more than a gibson up, was inside it or pulled down to the ground. Now
  * under GRAVITY such a place is held as a face is: climbed onto when it can
  * be, else not entered. A way a gibson and a half tall and an overhang
- * higher than that still walk, and with gravity off you fly in under
- * anything, as before. The shapes are boxes made here: no kit piece is a fixture.
+ * higher than that still walk. With gravity off the body holds you too
+ * (arkinox, 2026-12-08: the avatar collides with its bounding box), so you
+ * fly in under only what your body fits under. The shapes are boxes made
+ * here: no kit piece is a fixture.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -29,6 +31,7 @@ import { withConstrain, type Constrain } from '../../lib/walkConstrain'
 import type { AxisName, Position } from '../../lib/space'
 import { clearWalls, stepLimit, type WallItem } from '../walkWalls'
 import { standing, walkStep } from '../walkStep'
+import { bodyOf } from '../walkBody'
 
 /** The shards' origin, in the middle of a region so no clip cuts them. */
 const AT: Position = { x: (1n << 50n) + (1n << 39n), y: (1n << 50n) + (1n << 39n), z: (1n << 50n) + (1n << 39n) }
@@ -129,9 +132,20 @@ describe('something lying a little above the ground is climbed onto, never walke
     expect(off(walkStep(rel(0, 0, 1), 'z', 1, 1n, items, true, down).to)).toEqual([1, 0, 2])
   })
 
-  it('with gravity off you fly at your height, in under the log as before', () => {
+  it('with gravity off you fly at your height: held at the log as walking is, in under it only with a body that fits', () => {
     const items = [item(boxes('Ground', 'all', [GROUND])), item(boxes('Log', 'all', [[[-10, 0.4, 2], [10, 0.8, 3]]]))]
-    expect(off(walkStep(rel(0, 0, 1), 'z', 1, 3n, items, false).to)).toEqual([0, 0, 4])
+    // Never lifted onto it in flight: held at its near side.
+    expect(off(walkStep(rel(0, 0, 1), 'z', 1, 3n, items, false).to)).toEqual([0, 0, 1])
+    // A body lower than the 0.46 under it flies in under it and out, as the point did.
+    expect(off(walkStep(rel(0, 0, 1), 'z', 1, 3n, items, false, undefined, 0.4).to)).toEqual([0, 0, 4])
+  })
+
+  it('a flat avatar (0 tall) still needs a gibson of room: held at the log, never in under it with its eye inside (review of #1207)', () => {
+    const items = [item(boxes('Ground', 'all', [GROUND])), item(boxes('Log', 'all', [[[-10, 0.4, 2], [10, 3.5, 3]]]))]
+    const flat = bodyOf({ ...newShard('Flat'), vertices: [{ p: [0, 0, 0], c: [1, 1, 1] }, { p: [1, 0, 0], c: [1, 1, 1] }, { p: [0, 0, 1], c: [1, 1, 1] }] })
+    expect(flat).toBe(1)
+    expect(off(walkStep(rel(0, 0, 1), 'z', 1, 1n, items, true, undefined, flat).to)).toEqual([0, 0, 1])
+    expect(off(walkStep(rel(0, 0, 1), 'z', 1, 1n, items, false, undefined, flat).to)).toEqual([0, 0, 1])
   })
 
   it('ground whose top is on a whole gibson, the walker standing on it: the room is counted from there, the log climbed', () => {
@@ -189,5 +203,48 @@ describe('something lying a little above the ground is climbed onto, never walke
     expect(off(held.to)).toEqual([0, 0, 1])
     expect(held.by?.key).toBe(ghost.key)
     expect(held.unseen).toBe(true)
+  })
+})
+
+describe('on a lattice shard, the point a whole gibson over the floor: something at head height is never climbed onto (review of #1207)', () => {
+  // The floor's top on a whole gibson (0), the walker standing 1 over it, so
+  // a block whose underside is 1 to 2 over the floor is in the point's own
+  // plane: held at the point with the feet's level clear, it is the body
+  // alone that meets it, and the step lifts by 1 at most.
+  const FLOOR: [V3, V3] = [[-10, -1, -10], [10, 0, 10]]
+  /** The gibsons four presses along +z from (0, 1, 0) end on, each press measured with `body`. */
+  const press = (list: Array<[V3, V3]>, body: number): V3[] => {
+    clearWalls()
+    const items = [item(boxes('Lattice', 'all', [FLOOR, ...list]))]
+    expect(standing(rel(0, 1, 0), items, true)).toBe(true)
+    let at = rel(0, 1, 0)
+    const trail: V3[] = []
+    for (let k = 0; k < 4; k++) { at = walkStep(at, 'z', 1, 1n, items, true, undefined, body).to; trail.push(off(at)) }
+    return trail
+  }
+
+  it.each([1, 1.4, 2])('a floating block from 1 to 2 (body %s): held in front of it, never lifted onto its top', (body) => {
+    expect(press([[[-3, 1, 2], [3, 2, 3]]], body)).toEqual([[0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1]])
+    // A lattice block a gibson wide, the walker's line along its edge: the same.
+    expect(press([[[0, 1, 2], [1, 2, 3]]], body)).toEqual([[0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1]])
+  })
+
+  it.each([1, 1.4, 2])('a lintel from 1 to 2 over a doorway (body %s): held at the door, never lifted onto the lintel', (body) => {
+    const door: Array<[V3, V3]> = [[[-3, 0, 2], [-1, 3, 3]], [[1, 0, 2], [3, 3, 3]], [[-1, 1, 2], [1, 2, 3]]]
+    expect(press(door, body)).toEqual([[0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1]])
+  })
+
+  it.each([1, 1.4, 2])('a roof a gibson thick from 1 to 2 over a way a gibson tall (body %s): held at its edge, never lifted onto it', (body) => {
+    expect(press([[[-3, 1, 2], [3, 2, 8]]], body)).toEqual([[0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1]])
+  })
+
+  it.each([1, 1.4, 2])('a roof whose underside is 1.01 over the floor (body %s): held at its edge (the point meets it within a hair), never lifted onto it', (body) => {
+    expect(press([[[-3, 1.01, 2], [3, 2.01, 8]]], body)).toEqual([[0, 1, 1], [0, 1, 1], [0, 1, 1], [0, 1, 1]])
+  })
+
+  it.each([1, 1.4, 2])('stairs and logs still climb (body %s): risers of 1 and 2, and a log lying a little over the floor', (body) => {
+    expect(press([[[-3, 0, 2], [3, 1, 8]]], body)).toEqual([[0, 1, 1], [0, 2, 2], [0, 2, 3], [0, 2, 4]])
+    expect(press([[[-3, 0, 2], [3, 2, 8]]], body)).toEqual([[0, 1, 1], [0, 3, 2], [0, 3, 3], [0, 3, 4]])
+    expect(press([[[-3, 0.5, 2], [3, 1.2, 3]]], body)).toEqual([[0, 1, 1], [0, 2, 2], [0, 2, 3], [0, 1, 4]])
   })
 })

@@ -26,7 +26,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ShardModel } from 'sno-core/shards'
 import { useTerrain } from '../store/useTerrain'
-import { useWorkshop } from '../store/useWorkshop'
+import { reusableBlank, useWorkshop } from '../store/useWorkshop'
 import { useShardFolders } from '../store/useShardFolders'
 import { modelEditedAt, modelRef, useNewestFirst } from '../hud/ShardFolders'
 import { FolderChips, chipWhileRead, folderFilter } from '../hud/FolderChips'
@@ -54,11 +54,16 @@ export const SHARDS_SOURCES: ReadonlyArray<{ id: ShardsSource; word: string; tit
 /** MINE and FEED as the bag's buttons that act as tabs (hud/ui/ChipTabs.tsx), the look every row under the bag's tabs shares. */
 const SOURCE_TABS: ReadonlyArray<ChipTab<ShardsSource>> = SHARDS_SOURCES.map((c) => ({ id: c.id, label: c.word, title: c.title }))
 
-/** NEW (and MAKE's NEW SHARD before it): the workshop on a shard with nothing in it yet (an empty one already there is used rather than another made). */
+/**
+ * NEW (and MAKE's NEW SHARD before it): the workshop on a shard with nothing in it yet, made by the workshop's
+ * create (store/useWorkshop.ts freshShard): lined up with blocks, its DRAW automatic. An empty one already there is
+ * used rather than another made, but only one made that way and still untouched (useWorkshop reusableBlank): an
+ * older empty shard is never rewritten, and would open without LINE UP WITH BLOCKS or automatic DRAW.
+ */
 export function newShard(): void {
   const ws = useWorkshop.getState()
   if (workshopReading()) { ws.openWorkshop(); return }
-  const blank = ws.shards.find(emptyShard)
+  const blank = ws.shards.find(reusableBlank)
   ws.openWorkshop(blank?.id ?? ws.create())
 }
 

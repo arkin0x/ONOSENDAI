@@ -13,6 +13,7 @@
  * several doors, which goes alone (§3.7.8).
  */
 
+import { originIsCorner } from '../lib/shardOrigin'
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { doorSecret } from '../store/doorSecrets'
 import { useCyberspace } from '../store/useCyberspace'
@@ -86,7 +87,7 @@ export function DoorOwnerBlock({ door }: { door: MyDeployment }): JSX.Element | 
   }
   const h = door.chest?.door ?? 0
   // A shard reaching past the room's walls is cut by them once inside (lib/deployFit fitsAt): said on its row, not refused.
-  const cut = (d: MyDeployment): boolean => !!d.shard && !fitsAt(positionOf(d), reachGibsons(d.shard, d.shard.unit), h)
+  const cut = (d: MyDeployment): boolean => !!d.shard && !fitsAt(positionOf(d), reachGibsons(d.shard, d.shard.unit), h, originIsCorner(d.shard))
   const view = (d: MyDeployment): void => {
     const card = cardOf(list.current)
     // The list's place as it stands at the tap, whatever its last scroll event said.

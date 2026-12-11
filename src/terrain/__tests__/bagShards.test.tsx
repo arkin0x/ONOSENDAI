@@ -25,6 +25,8 @@ vi.mock('../../lib/contacts', async (importOriginal) => ({
 import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { HOTBAR_LOADING, setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { useWorkshop } from '../../store/useWorkshop'
+import { originIsCorner } from '../../lib/shardOrigin'
+import { drawIsAuto } from '../../lib/drawAuto'
 import { useShardFolders } from '../../store/useShardFolders'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useViewToggle } from '../../store/viewToggle'
@@ -203,29 +205,38 @@ describe('SHARDS', () => {
     } finally { await m.unmount() }
   })
 
-  it('NEW opens the workshop on a new shard, or on an empty one already there, picked or not', async () => {
+  it('NEW opens the workshop on a new shard, or on an empty one NEW made already, picked or not; an older empty one is left as it is', async () => {
     useTerrain.setState({ sheet: true })
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press('SHARDS')
       const before = useWorkshop.getState().shards.length
+      const old = useWorkshop.getState().shards.find((x) => x.id === 'blank')
       await m.press(/^NEW$/)
       const ws = useWorkshop.getState()
       expect(ws.open).toBe(true)
-      // The empty shard already here is used rather than another made.
-      expect(ws.shards).toHaveLength(before)
+      // The older empty shard (made before LINE UP WITH BLOCKS and automatic DRAW) is not opened in its place, nor rewritten.
+      expect(ws.shards).toHaveLength(before + 1)
       const made = ws.currentId
-      expect(ws.shards.find((x) => x.id === made)?.vertices).toHaveLength(0)
+      expect(made).not.toBe('blank')
+      const fresh = ws.shards.find((x) => x.id === made)!
+      expect(fresh.vertices).toHaveLength(0)
+      // Made by the workshop's own create (useWorkshop freshShard): lined up with blocks, DRAW automatic.
+      expect(originIsCorner(fresh)).toBe(true)
+      expect([fresh.mode, drawIsAuto(fresh)]).toEqual(['points', true])
+      expect(ws.shards.find((x) => x.id === 'blank')).toBe(old)
       useWorkshop.setState({ open: false })
       await m.press('Lantern')
       await m.press(/^NEW$/)
-      expect(useWorkshop.getState().shards).toHaveLength(before)
+      // The empty one NEW made is used rather than another made.
+      expect(useWorkshop.getState().shards).toHaveLength(before + 1)
       expect(useWorkshop.getState().currentId).toBe(made)
-      // With none empty, a new one.
+      // With none NEW made, a new one.
       useWorkshop.setState({ open: false, shards: useWorkshop.getState().shards.filter((x) => x.id !== made) })
       await m.press(/^NEW$/)
-      expect(useWorkshop.getState().shards).toHaveLength(before)
+      expect(useWorkshop.getState().shards).toHaveLength(before + 1)
       expect(useWorkshop.getState().currentId).not.toBe(made)
+      expect(useWorkshop.getState().currentId).not.toBe('blank')
       expect(useWorkshop.getState().shards.find((x) => x.id === useWorkshop.getState().currentId)?.vertices).toHaveLength(0)
     } finally { await m.unmount(); useWorkshop.setState({ open: false }) }
   })

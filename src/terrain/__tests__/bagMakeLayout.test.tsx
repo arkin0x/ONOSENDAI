@@ -104,7 +104,7 @@ type Measure = {
   bar: { box: Box; buttons: string[]; gap: number; home: Box | null; build: Box | null } | null
   explain: { chamfered: boolean; radius: string; box: Box } | null
   refresh: Box | null
-  ws: { box: Box; word: string; whole: boolean; ink: string; fill: string; lastThumb: Box; rightmost: number } | null
+  ws: { box: Box; word: string; whole: boolean; ink: string; fill: string; line: string; tileLine: string; tileFill: string; lastThumb: Box; rightmost: number } | null
 }
 
 async function open(html: string, w: number, h: number, touch: boolean, shot: string | null, bag = true): Promise<Measure> {
@@ -174,7 +174,7 @@ async function open(html: string, w: number, h: number, touch: boolean, shot: st
     const wsEl = document.querySelector('.bagmake__wsbtn')
     const thumbs = [...document.querySelectorAll('.bagmake__tile .itemthumb')].map(box)
     const wsWord = wsEl?.querySelector('.bagmake__wsword') as HTMLElement | null
-    const ws = wsEl && wsWord && thumbs.length ? { box: box(wsEl), word: wsWord.textContent ?? '', whole: wsWord.scrollWidth <= wsWord.clientWidth + 0.5, ink: getComputedStyle(wsEl).color, fill: getComputedStyle(wsEl).getPropertyValue('--fill').trim(), lastThumb: thumbs.at(-1)!, rightmost: Math.max(...thumbs.map((t) => t[2])) } : null
+    const ws = wsEl && wsWord && thumbs.length ? { box: box(wsEl), word: wsWord.textContent ?? '', whole: wsWord.scrollWidth <= wsWord.clientWidth + 0.5, ink: getComputedStyle(wsEl).color, fill: getComputedStyle(wsEl).getPropertyValue('--fill').trim(), line: getComputedStyle(wsEl).getPropertyValue('--border-c').trim(), tileLine: getComputedStyle(document.querySelector('.bagmake__tile .itemthumb')!).getPropertyValue('--chamfer-line').trim(), tileFill: getComputedStyle(document.querySelector('.bagmake__tile .itemthumb')!).getPropertyValue('--chamfer-fill').trim(), lastThumb: thumbs.at(-1)!, rightmost: Math.max(...thumbs.map((t) => t[2])) } : null
     return { card: cardEl ? box(cardEl) : [0, 0, 0, 0] as [number, number, number, number], tabs, tabKey, tiles, placed, sources, feed, hud, slots, dim, bar, explain, refresh, ws }
   }, HUD)
   if (shot) await tab.screenshot({ path: shot })
@@ -285,13 +285,15 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with MAKE in a real browser', () => {
       expect(m.placed!.inBody).toBe(true)
       expect(m.placed!.reach).toBe(true)
       expect(m.dim).toEqual([])
-      // OPEN WORKSHOP: white with dark words, as tall as a picture and level with the last tile's, from beside it to
-      // under the rightmost picture above, or the whole next row when the last tile ends one.
+      // OPEN WORKSHOP: dressed as a tile's picture (its dark fill and faint white line) with white words (owner, 2026-12-11),
+      // as tall as a picture and level with the last tile's, from beside it to under the rightmost picture above, or the
+      // whole next row when the last tile ends one.
       const ws = m.ws!
       expect(ws.word).toBe('OPEN WORKSHOP')
       expect(ws.whole).toBe(true)
-      expect(ws.fill).toBe('#fff')
-      expect(ws.ink).toBe('rgb(5, 7, 13)')
+      expect(ws.fill).toBe(ws.tileFill)
+      expect(ws.line).toBe(ws.tileLine)
+      expect(ws.ink).toBe('rgb(255, 255, 255)')
       expect(ws.box[3] - ws.box[1]).toBeCloseTo(80, 0)
       expect(ws.box[2]).toBeCloseTo(ws.rightmost, 0)
       if (ws.lastThumb[2] < ws.rightmost - 1) {
@@ -370,7 +372,7 @@ describe.skipIf(!HAVE_CHROMIUM)('OPEN WORKSHOP on every MAKE grid', () => {
         const ws = m.ws!
         expect(ws.word).toBe('OPEN WORKSHOP')
         expect(ws.whole, `${what}: words whole`).toBe(true)
-        expect(ws.fill).toBe('#fff')
+        expect(ws.fill).toBe(ws.tileFill)
         expect(ws.box[3] - ws.box[1]).toBeCloseTo(80, 0)
         expect(ws.box[2]).toBeCloseTo(ws.rightmost, 0)
         // At least two pictures wide: beside the last tile over two columns or more, or the whole next row.

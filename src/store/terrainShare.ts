@@ -73,7 +73,7 @@ import {
 import { OPEN_GROUND, isBaseGround, isGroundRevision, readSurveyed, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
 import { readLayer, type KeyStatus } from '../lib/terrain/layerReader'
 import { layerFirstUse, type KeyHints } from '../lib/terrain/builderStatus'
-import { deviceKeys, ensureBuilderKey, namedKey, noteFound, onBuilderChange, retireCurrent, waitingIds, builderRecord } from '../lib/terrain/builderKey'
+import { RENAME_AFTER_MOVES, RENAME_FALLBACK_S, deviceKeys, ensureBuilderKey, namedKey, noteFound, noteNamedAt, noteRenameClear, noteVoidOnRelay, onBuilderChange, oweRename, renameCandidate, renameOwed, retireCurrent, waitingIds, builderRecord } from '../lib/terrain/builderKey'
 import { onActionSigned } from '../lib/terrain/builderTags'
 import { putMany, request } from '../lib/idb'
 import { localSigner } from '../lib/signers'
@@ -169,6 +169,8 @@ export interface ShareDeps {
   cache?: LayerCacheLike | null
   /** Those of `events` that are authentic, checked off the page where it can (lib/sigCheck.ts keepAuthentic); `verify` one by one when not given. */
   verifyMany?: (events: NostrEvent[]) => Promise<NostrEvent[]>
+  /** NIP-45 on the canonical relay: how many events match, or null when it could not say (checkRename falls back to the naming's age). */
+  count?: (filter: Filter) => Promise<number | null>
 }
 
 let deps: ShareDeps | null = null
@@ -482,6 +484,9 @@ export function resetShare(): void {
   reader = null
   drawing = 0
   statuses.clear()
+  renameCheckedAt.clear()
+  if (reclearing) clearTimeout(reclearing)
+  reclearing = null
   foundValid.clear()
   grounds.clear()
   groundsReady.clear()
@@ -1192,8 +1197,9 @@ export async function terrainOpened(): Promise<void> {
   if (db()) ensureBuilderKey(s.owner)
   await loadCrew(s)
   void loadFollows(s.owner)
-  void confirmTags()
-  void readNear(true)
+  // After the first reads of the chunks round you: its COUNT (about 2 s over the owner's whole history) would sit ahead of
+  // them on the one socket (the relay answers a socket's questions in order).
+  void Promise.all([confirmTags(), readNear(true)]).then(() => checkRename(s.owner))
   if (s.republish) void flush('crew')
   say(s)
 }
@@ -1251,6 +1257,133 @@ export function confirmTags(): Promise<void> {
     } catch { /* asked again later */ }
   })().finally(() => { confirming = null; say(sessionFor()) })
   return confirming
+}
+
+/** How often (ms) one identity's key is checked for a naming fallen behind (checkRename): a COUNT each time at most. */
+export const RENAME_CHECK_MS = 60_000
+/** How long a flush waits for that check before it goes on (ms). */
+export const RENAME_WAIT_MS = 8_000
+/** While a naming again is owed, how often the relay is asked again whether the key was retired (ms): within RENAME_CLEAR_MS, so the tag stays free to go. */
+export const RENAME_RECLEAR_MS = 20_000
+const renameCheckedAt = new Map<string, number>()
+let renameChecking: Promise<void> | null = null
+let reclearing: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * Whether the canonical relay holds a retirement of `pub` by `owner`: by name,
+ * or by an `all` dated at or after its newest naming (`at`, unix s), whose id
+ * it returns; null when it holds none. Two filters, never one mixing a key
+ * with `all` (§4.3: the canonical relay refuses that). Throws when the relay
+ * could not answer, and a caller then names nothing (fail closed).
+ */
+async function retiredOnRelay(owner: string, pub: string, at: number): Promise<string | null> {
+  const d = current()
+  const own = (e: NostrEvent): boolean => e.pubkey === owner && e.kind === 3333 && d.verify(e)
+  const byName = await d.query({ kinds: [3333], authors: [owner], '#R': [pub] })
+  const all = await d.query({ kinds: [3333], authors: [owner], '#R': ['all'] })
+  const hit = [...byName, ...all].filter(own).find((e) => e.tags.some((t) => t[0] === 'builder-retire' && (t[1] === pub || (t[1] === 'all' && e.created_at >= at))))
+  return hit?.id ?? null
+}
+
+/**
+ * While a naming again is owed and no move carries it yet, the relay is asked
+ * again every RENAME_RECLEAR_MS whether the key was retired, so the tag goes on
+ * a move only within RENAME_CLEAR_MS of a clear answer (builderKey.ts owedTags).
+ * Retired meanwhile (another device's RETIRE ALL): never named, nothing owed. No
+ * answer: the tag waits. Stops when nothing is owed (carried, lapsed, the
+ * identity gone).
+ */
+function keepClear(owner: string, pub: string, at: number): void {
+  if (reclearing) clearTimeout(reclearing)
+  reclearing = setTimeout(() => {
+    reclearing = null
+    void recheckRename(owner).then((owed) => {
+      if (owed) keepClear(owner, pub, at)
+      // Carried or lapsed: the layers it held go out (a lapsed one is decided afresh first, in the flush).
+      else if (session?.owner === owner) void flush('renamed')
+    })
+  }, RENAME_RECLEAR_MS)
+}
+
+/**
+ * One look at the relay for a retirement of the key whose naming again is owed
+ * (keepClear's, exported for tests): clear, the tag may go on a move for
+ * RENAME_CLEAR_MS more; retired (another device's RETIRE ALL since it was owed),
+ * never named and nothing owed; no answer, nothing changes and the tag waits.
+ * Whether a naming again is still owed after it.
+ */
+export async function recheckRename(owner: string): Promise<boolean> {
+  const d = current()
+  const k = renameOwed(owner, d.now())
+  if (!k || !d.live() || d.me() !== owner) return false
+  try {
+    const id = await retiredOnRelay(owner, k.pub, k.namedAt ?? 0)
+    if (id) noteVoidOnRelay(owner, k.pub, id)
+    else noteRenameClear(owner, k.pub, d.now())
+  } catch { /* no answer: the tag waits for the next clear one */ }
+  return renameOwed(owner, d.now()) !== null
+}
+
+/**
+ * Name this device's key again, on the next move, when its newest naming has
+ * fallen more than RENAME_AFTER_MOVES of the identity's moves behind on the
+ * canonical relay (lib/terrain/builderKey.ts). Run after the first reads as
+ * TERRAIN opens, and before layers go out, a check a minute at most; LIVE only
+ * (LOCAL tells the relay nothing). Readers find a naming only by paging back
+ * through the author's moves, and the owner's phone key, named once, lay
+ * 37,000 moves back when it built the Cyber City, so nobody saw it (bug #67).
+ * - How far behind: a NIP-45 COUNT of the identity's moves since the naming,
+ *   on every chain (readers page through them all, a derez's ended chain
+ *   too); when the relay cannot count, the naming's age (RENAME_FALLBACK_S).
+ *   Also named again after a derez (a spawn newer than the naming): the old
+ *   naming still counts (§4.4), so that is only cheap insurance.
+ * - Never a key retired on the relay: by name, or by an `all` dated at or
+ *   after its newest naming (another device's RETIRE ALL). A naming after
+ *   that `all` would bring a key the player meant to end back (§4.4 rule 3).
+ *   Asked when the key is due, and again while the naming waits for a move
+ *   (keepClear); a key found retired is marked so and never asked about again.
+ * - Owed, it holds this device's layers until a move carries it, as the first
+ *   naming does, so no layer goes out long before it. Any trouble names
+ *   nothing, and leaves it for the next check.
+ */
+export function checkRename(owner: string): Promise<void> {
+  if (renameChecking) return renameChecking
+  renameChecking = (async () => {
+    const d = current()
+    if (!d.live() || d.me() !== owner) return
+    const now = d.now()
+    // Owed, with its looks again stopped (LOCAL, another identity on screen): started again, so the layers it holds are
+    // not held with no tag free to go until it lapses.
+    const owed = renameOwed(owner, now)
+    if (owed) { if (!reclearing) keepClear(owner, owed.pub, owed.namedAt ?? 0); return }
+    const k = renameCandidate(owner, now)
+    if (!k || !k.named) return
+    const last = renameCheckedAt.get(owner)
+    if (last !== undefined && now - last < RENAME_CHECK_MS) return
+    renameCheckedAt.set(owner, now)
+    const own = (e: NostrEvent): boolean => e.pubkey === owner && e.kind === 3333 && d.verify(e)
+    let at = k.namedAt
+    if (at === undefined) {
+      // Named before its date was kept (every key until #67): its naming read once, by id.
+      const naming = (await d.query({ ids: [k.named], limit: 1 })).find((e) => e.id === k.named && own(e) && e.tags.some((t) => t[0] === 'builder' && t[1] === k.pub))
+      // Not on the relay any more: no reader can find it, so it is named again.
+      at = naming?.created_at ?? 0
+      if (naming) noteNamedAt(owner, k.pub, naming.created_at)
+    }
+    const counted = at > 0 && d.count ? await d.count({ kinds: [3333], authors: [owner], since: at }) : null
+    let behind = counted !== null ? counted > RENAME_AFTER_MOVES : Math.floor(now / 1000) - at > RENAME_FALLBACK_S
+    if (!behind) {
+      // A derez since the naming: named again on the new chain too. The naming before it still counts (§4.4 reads every
+      // chain of the author's, a respawn's ended ones too), so this is insurance only, and costs one small question.
+      const spawn = (await d.query({ kinds: [3333], authors: [owner], '#A': ['spawn'], limit: 1 })).filter(own)
+      behind = spawn.some((e) => e.created_at > at!)
+    }
+    if (!behind) return
+    const retired = await retiredOnRelay(owner, k.pub, at)
+    if (retired) { noteVoidOnRelay(owner, k.pub, retired); return }
+    if (oweRename(owner, k.pub, d.now())) keepClear(owner, k.pub, at)
+  })().catch(() => { /* asked again at the next check */ }).finally(() => { renameChecking = null })
+  return renameChecking
 }
 
 const asked = new Set<string>()
@@ -1326,6 +1459,9 @@ function flushSession(s: Session, why: string, only?: string[]): Promise<void> {
       // Every layer carries the Crew as kept: read before anything goes out.
       await loadCrew(s)
       await confirmTags()
+      // Before anything goes out: a naming again owed holds the layers until a move carries it (checkRename), so none is
+      // published long before it. Waited for RENAME_WAIT_MS at most (a check a minute; most answer at once).
+      await Promise.race([checkRename(s.owner), new Promise<void>((r) => setTimeout(r, RENAME_WAIT_MS))])
       const list = only ?? [...s.waiting.keys()]
       for (const key of list) {
         if (s.closed || !mayPublish(s)) break
@@ -1397,6 +1533,8 @@ async function publishChunk(s: Session, key: string): Promise<void> {
   if (!f || !slot?.own || !slot.generated) { s.waiting.delete(key); return }
   const k = namedKey(s.owner)
   if (!k || !k.named) throw new Held('Shared after your next move.')
+  // Named again on your next move (checkRename): until then, as before the first naming.
+  if (renameOwed(s.owner, d.now())) throw new Held('Shared after your next move.')
   await host!.fold(key)
   // As kept now, not as this tab last read it: another tab of this device may have published here since.
   const row = await freshRow(s, key)
@@ -1659,7 +1797,7 @@ async function emptyOlds(s: Session, olds: OtherKey[], base: ChunkBase, createdA
 async function republishAll(s: Session): Promise<void> {
   const k = namedKey(s.owner)
   const store = db()
-  if (!k || !k.named) throw new Held('Shared after your next move.')
+  if (!k || !k.named || renameOwed(s.owner, current().now())) throw new Held('Shared after your next move.')
   if (!store) return
   const gen = s.gen
   let failed: unknown = null

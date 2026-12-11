@@ -53,6 +53,8 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useShards, type PlacedLast } from '../../store/useShards'
 import { useTerrain } from '../../store/useTerrain'
 import { useWorkshop } from '../../store/useWorkshop'
+import { originIsCorner } from '../../lib/shardOrigin'
+import { drawIsAuto } from '../../lib/drawAuto'
 import { TOUR_BUILDS_NOTHING, setTouring } from '../../store/tourBuilds'
 import { bagClosed, useBagOpen } from '../../terrain/bagOpen'
 import { buildKey, openBagOnMake } from '../../terrain/openBag'
@@ -248,6 +250,19 @@ describe('each tile', () => {
     newShard()
     expect(useWorkshop.getState().shards).toHaveLength(1)
     expect(useWorkshop.getState().currentId).toBe(first)
+  })
+
+  it('NEW makes its shard through the workshop: lined up with blocks, DRAW automatic; an older empty shard is left as it is', () => {
+    // An empty shard made before: no origin field, SOLID, no automatic mark.
+    const old = { id: 'older-empty', name: 'Old', unit: 0, extent: 8, mode: 'solid', vertices: [], faces: [], up: false, spin: 0, updatedAt: 0 } as unknown as ReturnType<typeof useWorkshop.getState>['shards'][number]
+    useWorkshop.setState({ shards: [old], currentId: old.id, open: false })
+    newShard()
+    const made = useWorkshop.getState().current()!
+    expect(made.id).not.toBe('older-empty')
+    expect(useWorkshop.getState().shards).toHaveLength(2)
+    expect(originIsCorner(made)).toBe(true)
+    expect([made.mode, drawIsAuto(made)]).toEqual(['points', true])
+    expect(useWorkshop.getState().shards.find((s) => s.id === 'older-empty')).toBe(old)
   })
 
   it('something already lined up (not a copy): a tile opens nothing and says why in the line', async () => {

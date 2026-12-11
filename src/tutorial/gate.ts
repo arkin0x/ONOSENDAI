@@ -198,6 +198,8 @@ export interface TutorialAnchor {
 export interface TutorialProgress {
   step: string
   ended?: 'finished' | 'skipped'
+  /** A first arrival closed the welcome with its ✕: no tutorial (tutorialDeclined). Gone with the next run's first step. */
+  declined?: true
   choices?: string[]
   anchor?: TutorialAnchor
 }
@@ -222,8 +224,26 @@ export function readProgress(pubkey: string): TutorialProgress | null {
     const choices = Array.isArray(v.choices) ? v.choices.filter((c): c is string => typeof c === 'string') : []
     // An anchor that is not whole is dropped, never the progress: the run is then laid out at the spawn.
     const anchor = anchorOf(v.anchor)
-    return { step: v.step, ...(v.ended ? { ended: v.ended } : {}), ...(choices.length ? { choices } : {}), ...(anchor ? { anchor } : {}) }
+    return { step: v.step, ...(v.ended ? { ended: v.ended } : {}), ...(v.ended === 'skipped' && v.declined === true ? { declined: true as const } : {}), ...(choices.length ? { choices } : {}), ...(anchor ? { anchor } : {}) }
   } catch { return null }
+}
+
+/** The welcome's step id (tutorial/script.ts WELCOME): the card a first arrival sees first. */
+export const WELCOME_STEP = 'welcome'
+
+/**
+ * Whether `pubkey` said no to the tutorial: a first arrival (store/useTutorial.ts isNewArrival) closed the welcome
+ * with its ✕ (owner, 2026-12-11: "if i cancel the first arrival tutorial modal, I still get hit with an annoying
+ * overlay about mining"; tutorial/decline.ts closeTutorialCard keeps it). A no means no tutorial and nothing that
+ * teaches in its place: no first visit's steps ("1 of 3", terrain/TerrainView.tsx), no tutorial toast
+ * (tutorial/toast.ts); WHAT CHANGED and its hints were marked seen at the ✕ (store/whatChanged.ts tourTaught).
+ *
+ * Only a first arrival's ✕ is a no: a player with a chain who opens the tutorial on purpose (RESTART, /tutorial,
+ * ?newcomer=1) and closes its welcome has skipped it, as before. RESUME or RESTART TUTORIAL in the menu's Tutorial
+ * panel, or /tutorial, writes the progress again at the run's first step, and with it the no is gone.
+ */
+export function tutorialDeclined(pubkey: string): boolean {
+  return readProgress(pubkey)?.declined === true
 }
 
 export function writeProgress(pubkey: string, p: TutorialProgress | null): void {

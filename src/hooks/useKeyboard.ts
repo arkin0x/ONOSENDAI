@@ -57,7 +57,7 @@ import { oldKeyAnswer, toggleScanVisor, viewKey } from '../store/viewToggle'
 import { buildKey } from '../terrain/openBag'
 import { savedByKey } from '../terrain/savedActs'
 import { customModesApply } from '../store/modeOrder'
-import { commitHopHoldNow, releaseHopHold, startHopHold, useHopHold } from '../store/hopHold'
+import { commitHopHoldNow, liftHopHold, pressHopHold, useHopHold } from '../store/hopHold'
 import { chipsFoldOffered, toggleChipsFolded } from '../store/chipsFold'
 import { showRoomHere } from '../store/useRoomOutline'
 import { toggleNudge, useNudge } from '../store/nudge'
@@ -181,7 +181,7 @@ export function walkMetaRelease(event: Pick<KeyboardEvent, 'code' | 'metaKey'> &
 
 /** The page hidden: no keyup or pointerup will come for what was held. */
 function pageHidden(): void {
-  if (typeof document !== 'undefined' && document.hidden) { holdReleaseAll(); clearFlyKeys() }
+  if (typeof document !== 'undefined' && document.hidden) { holdReleaseAll(); clearFlyKeys(); liftHopHold('key') }
 }
 
 /**
@@ -287,8 +287,8 @@ export function viewKeysApply(): boolean {
 /** The window lost focus: no keyup will come for a held flying key. */
 function flyKeysReleased(): void {
   clearFlyKeys()
-  // A held Enter's hop: no keyup will come, so the hold ends with nothing sent.
-  releaseHopHold()
+  // A held Enter's hop: no keyup will come, so the hold ends with nothing sent, and the cursor stays where it was left.
+  liftHopHold('key')
 }
 
 /**
@@ -562,13 +562,15 @@ export function useKeyboard(): void {
         if (!store.viewing() || building || scanning || useShards.getState().pending) return
         event.preventDefault()
         if (event.repeat || hopHoldCovered()) return
-        // Shift+Enter: the hop at once. A fly still coasting stops where it is, so it never settles after the hop
-        // and lands the cursor (review of #1110, 3).
+        // Shift+Enter: the cursor brought to the view and the hop at once. A fly still coasting stops where it is, so
+        // it never settles after the hop and lands the cursor (review of #1110, 3).
+        // Enter's press brings the cursor to where the view is first, and holds it there until Enter comes up (owner
+        // item 58, store/hopHold.ts pressHopHold).
         if (event.shiftKey) {
-          if (startHopHold(Date.now(), 'key')) { stopFlyHere(); commitHopHoldNow() }
+          if (pressHopHold(Date.now(), 'key')) { stopFlyHere(); commitHopHoldNow() }
           return
         }
-        startHopHold(Date.now(), 'key')
+        pressHopHold(Date.now(), 'key')
         return
       }
 
@@ -781,7 +783,7 @@ export function useKeyboard(): void {
       // The tour's Space (forward) or Shift (back) let go: the fly from that key stops.
       if (event.code === 'Space') tourFlyUp(1)
       // Enter let go: HOP HERE's hold ends, and before a full bar nothing happens.
-      if (event.code === 'Enter' || event.code === 'NumpadEnter' || event.key === 'Enter') releaseHopHold()
+      if (event.code === 'Enter' || event.code === 'NumpadEnter' || event.key === 'Enter') liftHopHold('key')
       if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') tourFlyUp(-1)
       // A button with focus activates on Space's keyup: in WALK that Space
       // was a step up, not a press of the button.

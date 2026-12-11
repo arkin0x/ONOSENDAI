@@ -354,8 +354,11 @@ interface TutorialState {
    * checked off on the way.
    */
   goTo: (id: string) => void
-  /** End the run for this player, kept as finished or skipped. */
-  end: (how: 'finished' | 'skipped') => void
+  /**
+   * End the run for this player, kept as finished or skipped; `declined` keeps a skip as a no to the tutorial
+   * (tutorial/gate.ts tutorialDeclined: a first arrival's ✕ on the welcome, tutorial/decline.ts).
+   */
+  end: (how: 'finished' | 'skipped', opts?: { declined?: boolean }) => void
   /** Put it away without ending it (another identity, the /demo tour): the next load resumes. */
   pause: () => void
   setMinimized: (minimized: boolean) => void
@@ -482,10 +485,10 @@ export const useTutorial = create<TutorialState>((set, get) => {
   }
 
   /** What is kept for a step: its id, the routes checked off so far (feedback item 10), and where the run is laid out. */
-  const progress = (step: string, ended?: 'finished' | 'skipped'): TutorialProgress => {
+  const progress = (step: string, ended?: 'finished' | 'skipped', declined = false): TutorialProgress => {
     const { doneChoices: choices, anchor, finishedBefore } = get()
     const kept = finishedBefore ? 'finished' : ended
-    return { step, ...(kept ? { ended: kept } : {}), ...(choices.length ? { choices } : {}), ...(anchor ? { anchor } : {}) }
+    return { step, ...(kept ? { ended: kept } : {}), ...(kept === 'skipped' && declined ? { declined: true as const } : {}), ...(choices.length ? { choices } : {}), ...(anchor ? { anchor } : {}) }
   }
 
   const stop = (how: 'finished' | 'skipped' | 'pause'): void => {
@@ -628,13 +631,13 @@ export const useTutorial = create<TutorialState>((set, get) => {
       if (at >= 0) enter(at, get().index)
     },
 
-    end: (how) => {
+    end: (how, opts) => {
       const s = get()
       if (!s.active) return
       const step = s.script.steps[s.index]
       // A finished run picked up again ends finished, whichever way it is closed.
       const kept = s.finishedBefore ? 'finished' : how
-      if (s.pubkey) writeProgress(s.pubkey, progress(step?.id ?? s.script.steps[0].id, kept))
+      if (s.pubkey) writeProgress(s.pubkey, progress(step?.id ?? s.script.steps[0].id, kept, opts?.declined === true))
       stop(kept)
       set({ active: false, minimized: false, explaining: false })
     },

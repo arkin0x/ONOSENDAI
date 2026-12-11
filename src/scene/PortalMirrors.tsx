@@ -17,7 +17,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Frustum, Matrix4, Mesh, PerspectiveCamera, RingGeometry, MeshBasicMaterial, Sphere, WebGLRenderTarget, DoubleSide } from 'three'
 import type { ViewAxes } from '../lib/space'
-import { itemCentre } from '../lib/space'
+import { itemCentre, shardOrigin } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { usePortals, ARRIVAL_MS, windowTop } from '../store/usePortals'
 import { keepOutOfViews, MIRROR, mirrorFrame, ownOnly, pickLive, setNearOnScreen, shownInScene, windowsNow, type MirrorCandidate, type WindowEntry } from './portalRegistry'
@@ -138,7 +138,8 @@ function farEnd(w: WindowEntry, cs: ReturnType<typeof useCyberspace.getState>, p
   let off: [number, number, number] | null = null
   if (p && p.to.plane === cs.anchorPlane) {
     const origin = alignedOrigin(cs.anchor, cs.scaleExp)
-    const a = itemCentre(p.at, origin, cs.scaleExp, axes)
+    // From where the portal is drawn: its gibson's centre, or its low corner for "corner" (DECK-0003 §1.21), to where you land.
+    const a = shardOrigin(p.at, origin, cs.scaleExp, axes, !!p.corner)
     const b = itemCentre(p.to.position, origin, cs.scaleExp, axes)
     if (Math.hypot(b[0], b[1], b[2]) <= MIRROR.destReachCells) off = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
   }

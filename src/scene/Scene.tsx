@@ -54,6 +54,7 @@ import { clearWalkLook, lookRadPerPx, takeWalkFace, takeWalkLook, takeWalkLookRa
 import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
+import { footstepFrame } from '../store/footsteps'
 import { STEP_UP_MAX } from '../store/walkStep'
 import { orbitOffset } from '../workshop/benchAxes'
 import { WalkProbe } from './WalkProbe'
@@ -1034,6 +1035,8 @@ function Rig(): JSX.Element {
     tickFluid()
     tickFall()
     groundFluid()
+    // A footstep, if one is due: WALK under GRAVITY, on the ground, moving (store/footsteps.ts).
+    footstepFrame()
     // So does the camera's offset from its orbit (ViewFly.ts): VIEW's fly
     // glides the view along the line of sight while the cursor waits, the
     // pan takes its frame, and a fly at rest long enough lands the cursor,

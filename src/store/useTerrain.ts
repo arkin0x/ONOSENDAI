@@ -91,6 +91,7 @@ import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { pulseSlot } from '../terrain/slotPulse'
 import { fieldRing } from '../terrain/fieldRing'
+import { preloadSfx, sfx } from '../lib/sfx'
 
 /** The first-visit hint's steps: mine one, place one, open the inventory; then done. */
 export const HINT_DONE = 3
@@ -615,6 +616,9 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (!cs.walking) useWalk.getState().enter()
     if (!useCyberspace.getState().walking) { restoreZoom(); return }
     set({ active: true, loading: true, sheet: false, message: null, surveying: [] })
+    // The mine and place sounds (lib/sfxFiles.ts), fetched now, so the first block mined is heard; while sound is
+    // off, later, when it comes back on (store/footsteps.ts asks every frame in WALK).
+    preloadSfx()
     // WALK's pad stays out in TERRAIN: a tap mines there, and never folds it (takeSceneTaps below).
     usePad.getState().setOpen(true)
     await syncTerrain()
@@ -675,6 +679,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     advanceHint(0)
     count('mined')
     noteMining({ type: 'mine', kind: kindId(id) }, s.owner)
+    // Your own block taken out: its sound (lib/sfx.ts gates it). Nobody else's mining sounds.
+    sfx.play('mine')
     // What it carries as: its kind's own id. A block this client has no kind for is mined, and carried as nothing.
     if (yours <= EMPTY) return true
     const was = kindId(yours)
@@ -750,6 +756,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     advanceHint(1)
     count('placed')
     noteMining({ type: 'place', air: target.kind === 'air' }, s.owner)
+    // Your own block set in: its sound (lib/sfx.ts gates it). A charge armed has its fuse instead (store/useQuarry.ts).
+    sfx.play('place')
     return true
   },
 

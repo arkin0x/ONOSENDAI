@@ -937,14 +937,15 @@ describe('TERRAIN\'s own keys in MAIN (terrainKeys): T and Escape never leave MA
       expect(tap('KeyC')).toBe(home)
       expect(tap('KeyR'), 'R went where Space went').toBe(bySpace)
       expect(tap('KeyF'), 'F came back down as C does').toBe(home)
-      // F held: no SMASH hold begins (its button stays the way to smash).
+      // F held: no SMASH hold begins (its button stays the way to smash); it stepped down, as C.
       press('KeyF')
       expect(useSmashHold.getState().since).toBeNull()
       fire('keyup', 'KeyF')
-      // While a blueprint records, R is up too, and the RECORD strip's button records.
+      expect(`${S().cursor.x},${S().cursor.y},${S().cursor.z}`).not.toBe(home)
+      // While a blueprint records, R is up too (back home), and the RECORD strip's button records.
       useBlueprintTool.getState().set({ capturing: true })
       const before = useBlueprintTool.getState()
-      expect(tap('KeyR')).toBe(bySpace)
+      expect(tap('KeyR')).toBe(home)
       expect(useBlueprintTool.getState().capturing).toBe(true)
       expect(useBlueprintTool.getState()).toEqual(before)
       expect(currentPadMode()).toBe('terrain')

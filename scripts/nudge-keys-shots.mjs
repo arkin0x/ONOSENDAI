@@ -9,7 +9,7 @@
  *   2 NUDGE open: the fly buttons gone, the pad swapped (up R, FAR W, down F over left, NEAR S, right);
  *   R and F held fly the camera up and down as Space and C do (NUDGE shut), and step the cursor up and down as Space and
  *   C do (NUDGE open); W and S step FAR and NEAR with it open;
- *   3 MAIN (GO): R steps up as Space does, F down as C does, gravity off.
+ *   3 MAIN (GO): R steps up as Space does, F down as C does, gravity off, the step WALK.
  *
  * Never publishes: LOCAL mode, and every EVENT the page sends over any socket is answered here with OK false.
  *
@@ -115,24 +115,41 @@ check(await visible('.flyorb--fwd') && await visible('.flyorb--back'), 'NUDGE sh
 // MAIN (GO): R steps up as Space, F down as C (gravity off, so both pairs step rather than jump).
 await page.keyboard.press('Tab')
 await settle(page, 2500)
+// MAIN's first visit says WHAT CHANGED: GOT IT, so no dialog holds the keys.
+for (let i = 0; i < 3; i++) {
+  const got = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((el) => /GOT IT/.test(el.textContent ?? '')); if (b) b.click(); return !!b })
+  if (!got) break
+  await settle(page, 600)
+}
+await page.evaluate(() => document.activeElement?.blur?.())
 const main = await state()
 check(main.walking && !main.viewing, 'MAIN is up (walking)')
-await page.evaluate(async () => { const { useWalk } = await import('/src/store/useWalk.ts'); useWalk.getState().setGravity(false) })
+// The step WALK (fluid off), so a tap is exactly one cell and the four can be compared.
+await page.evaluate(async () => {
+  const { useWalk } = await import('/src/store/useWalk.ts')
+  const { useFluidWalk } = await import('/src/store/fluidSwitch.ts')
+  useFluidWalk.setState({ on: false })
+  useWalk.getState().setGravity(false)
+})
 await settle(page, 600)
-const walkStep = async (code) => {
-  const a = await state()
-  await page.keyboard.down(code); await settle(page, 120); await page.keyboard.up(code)
-  await settle(page, 2500)
-  return [a.cursor, (await state()).cursor]
+/** What one tap of `code` steps the cursor by, read at once (the step WALK shows a step on the press, before its proof). */
+const walkDelta = async (code) => {
+  await settle(page, 1500)
+  const a = await page.evaluate(() => { const c = window.__store.getState().cursor; return [String(c.x), String(c.y), String(c.z)] })
+  await page.keyboard.down(code); await settle(page, 40); await page.keyboard.up(code)
+  await settle(page, 150)
+  const b = await page.evaluate(() => { const c = window.__store.getState().cursor; return [String(c.x), String(c.y), String(c.z)] })
+  return b.map((v, k) => (BigInt(v) - BigInt(a[k])).toString()).join(',')
 }
-const [m0, mR] = await walkStep('KeyR')
-const [, mF] = await walkStep('KeyF')
-const [m1, mSp] = await walkStep('Space')
-const [, mC] = await walkStep('KeyC')
-console.log(`MAIN: R ${m0} -> ${mR}, F -> ${mF}, Space ${m1} -> ${mSp}, C -> ${mC}`)
-check(mR !== m0 && mF === m0, 'MAIN: R up a cell and F back down')
-check(mSp !== m1 && mC === m1, 'MAIN: Space up a cell and C back down')
-check(mR === mSp, 'MAIN: R went where Space went')
+// In pairs from the same cell (up, then back down), so neither pair goes below where it started.
+const dR = await walkDelta('KeyR')
+const dF = await walkDelta('KeyF')
+const dSp = await walkDelta('Space')
+const dC = await walkDelta('KeyC')
+console.log(`MAIN one tap: R ${dR}, Space ${dSp}, F ${dF}, C ${dC}`)
+check(dR !== '0,0,0' && dR === dSp, 'MAIN: R steps where Space steps')
+check(dF !== '0,0,0' && dF === dC, 'MAIN: F steps where C steps')
+check(dR.split(',').map((v) => -BigInt(v)).join(',') === dF, 'MAIN: F is the other way from R')
 await page.screenshot({ path: `${OUT}/3-main.png` })
 
 await ctx.close()

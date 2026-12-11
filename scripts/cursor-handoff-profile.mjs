@@ -48,8 +48,6 @@ await page.evaluate(async () => {
 })
 await page.waitForTimeout(6000)
 await page.evaluate(async () => {
-  const wc = (await import('/src/store/whatChanged.ts')).useWhatChanged
-  if (wc.getState().open) wc.getState().dismiss()
   for (const b of document.querySelectorAll('button')) if (/^\s*(LATER|GOT IT|OK)\s*$/.test(b.textContent ?? '')) b.click()
   ;(await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(false)
 })

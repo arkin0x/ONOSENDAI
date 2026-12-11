@@ -15523,7 +15523,6 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .terrain-bar__title,
 .terrain-bar__exit,
 .terrain-survey__btn,
-.terrain-hint__box,
 .terrain-act,
 .terrain-slot,
 .terrain-sheet__card {
@@ -15591,7 +15590,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 }
 .terrain-bar__exit:hover { --terrain-face: rgba(124, 255, 196, 0.16); }
 
-/* The first visit's steps and SURVEY: each in a slot of its own, so the bar and the scene never move when they come and go. */
+/* The prize strip (and RECORD) and SURVEY: each in a slot of its own, so the bar and the scene never move when they come and go. */
 .terrain-hint {
   position: fixed;
   bottom: calc(var(--terrain-orb-bottom) + var(--terrain-orb) + 18px + var(--terrain-slot));
@@ -15601,24 +15600,6 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   display: flex;
   justify-content: center;
   pointer-events: none;
-}
-.terrain-hint__box {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  max-width: 520px;
-  padding: 8px 12px;
-  font-size: 12px;
-  line-height: 1.35;
-  color: #fff;
-  text-shadow: 0 1px 2px #000;
-}
-.terrain-hint__step {
-  flex: none;
-  color: var(--terrain);
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  font-weight: 700;
 }
 .terrain-survey {
   position: absolute;
@@ -20500,50 +20481,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   }
   :root[data-hud-slide] .app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air { transition: left 160ms ease, bottom 160ms ease; }
 }
-/* The first visit's steps over the column, upright (150px of column, a gap); on its side the earlier rules keep them
-   beside the cross. The distance is under JUMP and DOWN now, never over the column, so they never rise for it. */
+/* The strip over the tools over the column, upright (150px of column, a gap); on its side the earlier rules keep it
+   beside the cross. The distance is under JUMP and DOWN now, never over the column, so it never rises for it. */
 @media (min-height: 521px) {
   .app:has(.terrainview):not(:has(.hud__col)) .terrainview .terrain-hint { bottom: calc(var(--tools-bottom) + 158px); right: 16px; }
 }
-/* A short screen (under 521px tall: a phone on its side, a short window): no room over the walk pad and under the
-   cross, so the steps stand in clear room measured by terrain/hintRoom.ts (owner, 2026-12-05: at 640x360 and 568x320
-   the box stood over HYPERSPACE RETRYING, the back button and the stack's fold arrow). data-room says where:
-   'top', between the top-left stack (at its widest) and the right column, the step's count over its words when the
-   room is narrow; 'row', the bottom row's two columns held for HOP HERE, the count over the step's short words;
-   'none', out of sight. The RECORD and
-   prize strips keep their place over the walk pad. */
-.terrain-hint__short { display: none; }
-@media (max-height: 520px) {
-  .app .terrainview .terrain-hint:has(> .terrain-hint__box) {
-    top: var(--hint-t, 12px);
-    bottom: auto;
-    left: var(--hint-l, 16px);
-    right: var(--hint-r, 16px);
-    height: auto;
-    translate: none;
-    container: terrain-hint / inline-size;
-  }
-  .app .terrainview .terrain-hint__box { max-width: 100%; }
-  /* Not measured yet, or no clear room: out of sight, never over anything. */
-  .app .terrainview .terrain-hint:not([data-room='top'], [data-room='row']):has(> .terrain-hint__box) { visibility: hidden; }
-  .app .terrainview .terrain-hint[data-room='row']:has(> .terrain-hint__box) { height: var(--hint-h, 44px); align-items: center; }
-  /* The row's own cell height (44px), so it reads as part of the row. */
-  .app .terrainview .terrain-hint[data-room='row'] .terrain-hint__box { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 2px; box-sizing: border-box; width: 100%; height: 100%; padding: 3px 6px; font-size: 10px; line-height: 1.2; }
-  .app .terrainview .terrain-hint[data-room='row'] .terrain-hint__step { display: block; font-size: 8px; line-height: 10px; }
-  .app .terrainview .terrain-hint[data-room='row'] .terrain-hint__mouse { display: none; }
-  .app .terrainview .terrain-hint[data-room='row'] .terrain-hint__short { display: block; }
-  /* The full words stay for a screen reader. */
-  .app .terrainview .terrain-hint[data-room='row'] .terrain-hint__words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-}
-/* With a mouse the short words say click and the right button (PLACE gives way there). */
-@media (max-height: 520px) and (hover: hover) and (pointer: fine) {
-  .app .terrainview .terrain-hint[data-room='row'] .terrain-hint__touch { display: none; }
-  .app .terrainview .terrain-hint[data-room='row'] .terrain-hint__mouse { display: inline; }
-}
-@container terrain-hint (max-width: 320px) {
-  .terrain-hint:not([data-room='row']) > .terrain-hint__box { flex-direction: column; align-items: flex-start; gap: 2px; }
-}
-
 /* A desktop: no thumb buttons. The stick's box, JUMP and DOWN, PLACE, SMASH and SURVEY give way (the keys and the mouse
    do all of it; each button left has its key on it, and the menu's Controls lists them all). The ghost block's distance
    stays, in its place by the column. */

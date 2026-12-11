@@ -12,7 +12,7 @@
  * identity in IndexedDB (lib/terrain/terrainDb.ts; arkinox 2026-11-19: all
  * local data per npub): the op log of your changes, folded into layers as
  * DECK §5.5 planes (lib/terrain/layer.ts), the chunks surveyed, the
- * inventory and the first-visit hint. Each chunk you surveyed keeps the
+ * inventory. Each chunk you surveyed keeps the
  * ground revision it was first surveyed at (DECK-0009 §3.10, §7.5;
  * lib/terrain/groundRevision.ts), so its ground never shifts under a
  * build: groundFor gives any chunk's ground at the revision you see it at.
@@ -67,7 +67,7 @@ import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
 import { EMPTY, blockName, kindId, solid as isSolid } from '../lib/terrain/blocks'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, QUARRY_ID, carriedInto, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeHint, writeInventory, writeOps, writeSurveyed,
+  COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, QUARRY_ID, carriedInto, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
@@ -93,9 +93,6 @@ import { pulseSlot } from '../terrain/slotPulse'
 import { fieldRing } from '../terrain/fieldRing'
 import { preloadSfx, sfx } from '../lib/sfx'
 import { rareSoundOf } from '../lib/sfxFiles'
-
-/** The first-visit hint's steps: mine one, place one, open the inventory; then done. */
-export const HINT_DONE = 3
 
 /** How long a message stays on screen, ms. */
 export const MESSAGE_MS = 3200
@@ -178,8 +175,6 @@ export interface TerrainState {
   /** Reading what this device kept and generating the chunks round you. */
   loading: boolean
   inventory: Inventory
-  /** First-visit hint step, 0 to HINT_DONE. */
-  hint: number
   /** A message under the cross, or null. Its slot is always there, so nothing moves. */
   message: string | null
   /** The inventory sheet is open. */
@@ -603,7 +598,6 @@ export const useTerrain = create<TerrainState>((set, get) => ({
   active: false,
   loading: false,
   inventory: emptyInventory(),
-  hint: HINT_DONE,
   message: null,
   sheet: false,
   surveying: [],
@@ -681,7 +675,6 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (!change) return false
     record(s, change)
     noteDug(s.owner, change.chunk)
-    advanceHint(0)
     count('mined')
     noteMining({ type: 'mine', kind: kindId(id) }, s.owner)
     // What it carries as: its kind's own id. A block this client has no kind for is mined, and carried as nothing.
@@ -761,7 +754,6 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (left > 0) counts[id] = left
     else delete counts[id]
     saveInventory({ ...inv, counts })
-    advanceHint(1)
     count('placed')
     noteMining({ type: 'place', air: target.kind === 'air' }, s.owner)
     // Your own block set in: its sound (lib/sfx.ts gates it). A charge armed has its fuse instead (store/useQuarry.ts).
@@ -915,7 +907,6 @@ export const useTerrain = create<TerrainState>((set, get) => ({
 
   setSheet: (open) => {
     useTerrain.setState({ sheet: open })
-    if (open) advanceHint(2)
   },
 
   say: (message) => {
@@ -1081,14 +1072,6 @@ function syncedIn(owner: string): void {
 }
 onInventoryMerged(syncedIn)
 
-function advanceHint(from: number): void {
-  if (useTerrain.getState().hint !== from) return
-  const step = from + 1
-  useTerrain.setState({ hint: step })
-  const s = terrainSession
-  if (s?.db) keep(writeHint(s.db, s.owner, step))
-}
-
 /**
  * The ground a chunk is built at here (DECK-0009 §3.10, §7.5, §3.10a).
  * Where you claimed it: what your published layer names (carried forward),
@@ -1196,7 +1179,7 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       let inventory = loadedInventory(owner, kept.inventory) ?? kept.inventory
       if (compilerGranted() && !inventory.compiler) inventory = withCompiler(inventory, 'granted')
       else if (!compilerGranted() && inventory.compiler === 'granted') inventory = withoutCompiler(inventory)
-      useTerrain.setState({ inventory, hint: kept.hint })
+      useTerrain.setState({ inventory })
       // What the load changed (this device's entry beside the counts, the totals across your devices) is kept in the row at
       // once, not only at the next change: the entry is what stops a lost sync record from counting the bag twice (review of #972).
       if (inventory !== kept.inventory) keep(writeInventory(db, owner, inventory))

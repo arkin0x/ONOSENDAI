@@ -146,7 +146,7 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(async () => { await browser?.close() })
 
-type Measured = { boxes: Box[]; rowLeft: number; barLeft: number; plates: Record<string, Box | undefined>; cards: { act: Box[]; steps: Box[]; moves: Array<Box & { inCard: boolean }>; eye: Box | null; local: Array<Box & { shown: boolean }>; faces: Array<{ name: string; spill: number; controls: boolean }>; spill: [number, number] } | null }
+type Measured = { boxes: Box[]; rowLeft: number; barLeft: number; plates: Record<string, Box | undefined>; cards: { act: Box[]; steps: Box[]; moves: Array<Box & { inCard: boolean; cardH: number }>; eye: Box | null; local: Array<Box & { shown: boolean }>; faces: Array<{ name: string; spill: number; controls: boolean }>; spill: [number, number] } | null }
 
 /** Every part of VIEW's bottom on screen, the row's plates, and the row's and the hotbar's left edges. */
 async function measure(width: number, height: number, touch: boolean, menu: boolean, html: string = markup): Promise<Measured> {
@@ -193,7 +193,7 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
       // direction, not the zoom's keys under them (#1194).
       moves: [...deck.querySelectorAll('.dmove__key[data-cell]')].map((e) => {
         const c = e.closest('.dcard')!.getBoundingClientRect()
-        return { ...box(e, `arrow ${(e as HTMLElement).dataset.cell}`), inCard: e.getBoundingClientRect().left >= c.left - 0.5 && e.getBoundingClientRect().right <= c.right + 0.5 && e.getBoundingClientRect().top >= c.top - 0.5 && e.getBoundingClientRect().bottom <= c.bottom + 0.5 }
+        return { ...box(e, `arrow ${(e as HTMLElement).dataset.cell}`), cardH: c.height, inCard: e.getBoundingClientRect().left >= c.left - 0.5 && e.getBoundingClientRect().right <= c.right + 0.5 && e.getBoundingClientRect().top >= c.top - 0.5 && e.getBoundingClientRect().bottom <= c.bottom + 0.5 }
       }),
       // What is being placed, and LOCAL (nothing published) when it is: drawn, whatever the room (review of #1109, round 8).
       eye: (() => { const e = deck.querySelector('.deploybar__eye'); return e ? box(e, 'the item\'s icon') : null })(),
@@ -410,12 +410,18 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       for (const m of cards!.moves) {
         expect(m.inCard, `${m.name} inside its card`).toBe(true)
         expect(m.r - m.l, `${m.name} wide`).toBeGreaterThanOrEqual(36)
-        expect(m.b - m.t, `${m.name} tall`).toBeGreaterThanOrEqual(36)
+        // A finger's 36px, but on a compact card (124px or less: a phone on its side with its browser's bars, a short
+        // window) the pad's two rows share what height there is, 28px each at the least (owner, 2026-12-11: 3 by 2 at
+        // every size, never one row).
+        expect(m.b - m.t, `${m.name} tall`).toBeGreaterThanOrEqual(m.cardH > 124 ? 36 : 28)
       }
       expect(overlaps(cards!.moves), 'the arrows apart').toEqual([])
-      // One 3 by 2 pad where there are two rows (re-review of #1149): the rows as far apart as the columns, within 2px.
-      const [ma, mu, , ml] = cards!.moves
-      if (ml.t > ma.b) expect(Math.abs((ml.t - ma.b) - (mu.l - ma.r)), 'the arrows\' rows as far apart as their columns').toBeLessThanOrEqual(2)
+      // One 3 by 2 pad at every size, a short card's too (re-review of #1149; owner, 2026-12-11: "the layout should be
+      // 3x2"): FAR, up and NEAR over left, down and right, the rows as far apart as the columns, within 2px.
+      const [ma, mu, mt, ml, md, mr] = cards!.moves
+      expect(ml.t, 'left, down and right under FAR, up and NEAR').toBeGreaterThan(ma.b)
+      for (const [a, b] of [[ma, ml], [mu, md], [mt, mr]]) expect(Math.abs(a.l - b.l), `${a.name} over ${b.name}`).toBeLessThanOrEqual(2)
+      expect(Math.abs((ml.t - ma.b) - (mu.l - ma.r)), 'the arrows\' rows as far apart as their columns').toBeLessThanOrEqual(2)
       expect(cards!.spill[0], 'nothing clipped across').toBeLessThanOrEqual(1)
       expect(cards!.spill[1], 'nothing clipped down').toBeLessThanOrEqual(1)
       // The item's icon and LOCAL in view in the cards, at every size (review of #1109, round 8: under 202px of cards

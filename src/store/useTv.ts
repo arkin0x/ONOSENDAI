@@ -20,6 +20,7 @@ import { normalizeURL } from 'nostr-tools/utils'
 import { AD_IN_MS, adById, adEveryMs, adLength, nextAd } from '../lib/tv/hosakaAd'
 import { EXPLAINER_AD_GAP_MS } from '../lib/tv/explainer'
 import { explainerBusy, explainerDue, explainerEndedAt, explainerTick, startExplainers, stopExplainers } from './useTvExplainer'
+import { listenForFlares } from './useTvFlares'
 import { announceBusy, announceTick, listenForAnnouncements, startAnnouncements, stopAnnouncements, watchForSelfUpdate } from './useTvAnnounce'
 import {
   BEATS, STATS_FORCED_MS, STATS_GAP_MS, STATS_LOAD_DELAY_MS, STATS_RETRY_MS, asOfHour, breakMayStart, countByTally, forcedBoard, isAgentProfile, keysToKnow,
@@ -928,7 +929,9 @@ function beginSegment(shot: Shot, now: number): void {
   const s = useTv.getState()
   const item = shot.item
   const located = item?.kind === 'bag' && placeable(item.hint) ? item.hint : null
-  const scaleExp = located ? Math.max(0, Math.max(...located.heights) - BOX_FIT) : s.scaleExp
+  // A flare: where it burns, its hundred gibsons in the picture.
+  const flare = item?.kind === 'flare' ? item : null
+  const scaleExp = located ? Math.max(0, Math.max(...located.heights) - BOX_FIT) : flare ? FLARE_TV_SCALE : s.scaleExp
   zoom = []
   useTv.setState({
     shot,
@@ -944,7 +947,11 @@ function beginSegment(shot: Shot, now: number): void {
   })
   shotBegan = now
   if (located) frame(boxCentre(located), located.plane, scaleExp)
+  if (flare) frame({ x: flare.position.x, y: flare.position.y + 45n, z: flare.position.z }, flare.plane, scaleExp)
 }
+
+/** The zoom a flare is framed at on TV: its column whole in the picture. */
+export const FLARE_TV_SCALE = 2
 
 function beginShot(shot: Shot, now: number, id: number): void {
   // BUILDING candidates that cannot play (their layer not accepted, or not a TERRAIN shot) taken out, so they hold the trip on screen not a moment;
@@ -1241,6 +1248,8 @@ function tick(id: number): void {
         censusTape = t
         pickNextStart()
         listenForAnnouncements()
+        // Beacon flares lit, cued as they are heard (store/useTvFlares.ts).
+        listenForFlares()
         // The census once the scan has nothing under way (censusWhenIdle):
         // megabytes on the canonical relay's one socket, read while the
         // first shot's bags were asked for, held those answers past their

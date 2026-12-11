@@ -24,7 +24,8 @@ describe('the flare stick', () => {
       for (const i of [0, 2]) { expect(p.lo[i]).toBeGreaterThanOrEqual(-1.5); expect(p.hi[i]).toBeLessThanOrEqual(1.5) }
       expect(p.lo[1]).toBeGreaterThanOrEqual(0)
     }
-    expect(FLARE_PARTS.map((p) => p.paint)).toEqual(['rim', 'body', 'glow', 'rim', 'glow', 'core'])
+    // Foot, body, the strip on each of the four sides, collar, cap, tip.
+    expect(FLARE_PARTS.map((p) => p.paint)).toEqual(['rim', 'body', 'glow', 'glow', 'glow', 'glow', 'rim', 'glow', 'core'])
   })
 
   it('carries its flare\'s colour on its strip and cap, in every block\'s colour, with a white-hot tip', () => {
@@ -35,9 +36,9 @@ describe('the flare stick', () => {
       expect(m.vertices).toHaveLength(FLARE_PARTS.length * 8)
       expect(m.faces).toHaveLength(FLARE_PARTS.length * 12)
       const paintAt = (part: number): number[] => m.vertices[part * 8].c as number[]
-      expect(paintAt(2)).toEqual(glow)
-      expect(paintAt(4)).toEqual(glow)
-      expect(paintAt(5)).toEqual([1, 1, 1])
+      for (const strip of [2, 3, 4, 5]) expect(paintAt(strip)).toEqual(glow)
+      expect(paintAt(7)).toEqual(glow)
+      expect(paintAt(8)).toEqual([1, 1, 1])
       expect(Math.max(...m.vertices.map((v) => v.p[1]))).toBeCloseTo(FLARE_TOP)
       expect(m.name).toBe('Beacon Flare')
     }

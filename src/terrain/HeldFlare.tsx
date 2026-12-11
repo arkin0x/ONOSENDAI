@@ -40,7 +40,7 @@ const BOX = (2 * FIT.depth * Math.tan((HELD_FOV * Math.PI) / 360)) / VIEW_SHARE
  * How the stick is held: a little smaller than the charge's fit, raised by a
  * third of the box (the box is partly off the bottom of the screen, and a
  * stick fitted as a block is shows only its cap), tipped toward you less
- * than a block, turned so its strip (on its front) faces you, and leant
+ * than a block, turned so a strip faces you, and leant
  * into the hand.
  */
 export const FLARE_HELD = { scale: FIT.scale * 0.88, lift: BOX * 0.36, tilt: 0.14, turn: 0.3, lean: -0.2 } as const

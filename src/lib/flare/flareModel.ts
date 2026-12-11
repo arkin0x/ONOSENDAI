@@ -1,6 +1,6 @@
 /**
  * flareModel.ts - a beacon flare as an object: a slim dark stick, a road
- * flare's, with a strip glowing up its front, a chamfered collar and a lit
+ * flare's, with a strip glowing up each side, a chamfered collar and a lit
  * striker cap, strip and cap in its block's flare colour (lib/flare/
  * flareLook.ts; owner, 2026-12-11, of three designs). Drawn where a smash
  * left it waiting (scene/PrizeToys.tsx), in your hand (terrain/HeldFlare.tsx)
@@ -20,13 +20,17 @@ export interface FlarePart { lo: readonly [number, number, number]; hi: readonly
 
 /**
  * The stick, foot to tip, in eighths of a gibson about its cell's middle:
- * a foot, the body, the strip proud of its front (+z), the collar, the
- * striker cap and its white-hot tip.
+ * a foot, the body, the strip proud of it (on all four sides, so it reads as
+ * the picked design from wherever it is seen, in the world and in the hand),
+ * the collar, the striker cap and its white-hot tip.
  */
 export const FLARE_PARTS: readonly FlarePart[] = [
   { lo: [-1.5, 0, -1.5], hi: [1.5, 0.5, 1.5], paint: 'rim' },
   { lo: [-1, 0.5, -1], hi: [1, 6, 1], paint: 'body' },
   { lo: [-0.35, 1, 1], hi: [0.35, 5.5, 1.12], paint: 'glow' },
+  { lo: [-0.35, 1, -1.12], hi: [0.35, 5.5, -1], paint: 'glow' },
+  { lo: [1, 1, -0.35], hi: [1.12, 5.5, 0.35], paint: 'glow' },
+  { lo: [-1.12, 1, -0.35], hi: [-1, 5.5, 0.35], paint: 'glow' },
   { lo: [-1.25, 6, -1.25], hi: [1.25, 6.5, 1.25], paint: 'rim' },
   { lo: [-0.75, 6.5, -0.75], hi: [0.75, 7.5, 0.75], paint: 'glow' },
   { lo: [-0.35, 7.5, -0.35], hi: [0.35, 7.8, 0.35], paint: 'core' },

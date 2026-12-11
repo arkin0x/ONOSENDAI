@@ -259,6 +259,8 @@ export class TvTerrainReader {
   /** Chunks never let go (by xyz): the drawn set and what its meshes and light read. */
   private pinned = new Set<string>()
   private failedAt = new Map<string, number>()
+  /** Chunks a layer landed in since they were read (readAgain): read again, whatever was read before. */
+  private due = new Set<string>()
   private inFlight = new Map<string, Promise<void>>()
   private statuses = new Map<string, { s: KeyStatus; at: number }>()
   /** The earliest `created_at` among the layers each builder key signed, as read (the hint keyStatus looks from). */
@@ -347,9 +349,11 @@ export class TvTerrainReader {
       const busy = this.inFlight.get(k)
       if (busy) { waits.push(busy); continue }
       const had = this.chunks.get(k)
-      if (had && !(had.partial && now - had.at >= TV_READ_AGAIN_MS)) continue
+      const due = this.due.has(k)
+      if (had && !due && !(had.partial && now - had.at >= TV_READ_AGAIN_MS)) continue
       const failed = this.failedAt.get(k)
-      if (failed !== undefined && now - failed < TV_READ_AGAIN_MS) continue
+      if (!due && failed !== undefined && now - failed < TV_READ_AGAIN_MS) continue
+      this.due.delete(k)
       want.set(k, b)
     }
     const list = [...want.values()]
@@ -365,6 +369,20 @@ export class TvTerrainReader {
       waits.push(job)
     }
     await Promise.all(waits)
+  }
+
+  /**
+   * Read these chunks again now, whatever was read before (a layer landed in
+   * one: store/useTvTerrain.ts spectateTerrainTick). What was read stays
+   * drawn until the new read is in; a read already under way is let finish
+   * first, as it may have missed the layer.
+   */
+  async readAgain(bases: readonly ChunkBase[]): Promise<void> {
+    if (this.ended) return
+    for (const b of bases) this.due.add(xyzKey(b))
+    const busy = bases.map((b) => this.inFlight.get(xyzKey(b))).filter((p): p is Promise<void> => p !== undefined)
+    if (busy.length) await Promise.all(busy)
+    await this.prepare(bases)
   }
 
   private async readBatch(bases: ChunkBase[]): Promise<void> {

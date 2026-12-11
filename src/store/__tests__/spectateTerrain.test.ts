@@ -1,0 +1,191 @@
+/**
+ * spectateTerrain.test.ts - the blocks round the avatar you spectate, as of
+ * now (store/useTvTerrain.ts spectateTerrainTick, scene/SpectateTerrain.tsx;
+ * owner, 2026-12-11: "clicking on the flair chip should spectate that user,
+ * so then everything loads as expected"), against a mock canonical relay
+ * (throwaway keys; nothing reaches a real relay; no worker in Node, so the
+ * blocks jobs run on the page, the same code).
+ *
+ * - Spectating someone far from you: the chunk they stand in and its
+ *   neighbours are read and drawn as of now, with TV's reader.
+ * - A chunk your own field already draws is never drawn twice.
+ * - A layer landing in one of those chunks (the live subscription for kind
+ *   33339) reads it again, and the new blocks are drawn.
+ * - It all goes when the spectation ends, and never while TV is on; TV
+ *   coming on takes the module over and the spectation's end leaves TV be.
+ */
+
+import 'fake-indexeddb/auto'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('../../lib/relay', () => ({
+  CYBERSPACE_RELAY: 'wss://relay.test',
+  queryAnyChecked: vi.fn(async () => ({ events: [], trouble: 'not in tests' })),
+  queryAnyUnverified: vi.fn(async () => ({ events: [], trouble: 'not in tests' })),
+  query: vi.fn(async () => []),
+  queryEach: vi.fn(async () => []),
+  relaySet: () => ['wss://relay.test'],
+  subscribe: vi.fn(() => () => {}),
+}))
+
+import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
+import type { Filter } from 'nostr-tools/filter'
+import { chunkKey, idx, type ChunkBase } from '../../lib/terrain/coords'
+import { generate } from '../../lib/terrain/generate'
+import { LAYER_KIND, encodePlane, layerTags, plaintextJson } from '../../lib/terrain/blockLayer'
+import { encryptForRegion } from '../../lib/shardCrypto'
+import type { NostrEvent } from '../../lib/events'
+import { chunkRegionKeyOf, type TvTerrainDeps } from '../../lib/tv/terrainReader'
+import {
+  setSpectateSubscribeForTest, setTvTerrainDeps, spectateTerrainOn, spectateTerrainTick, startSpectateTerrain, startTvTerrain, stopSpectateTerrain,
+  stopTvTerrain, tvRegionKeysHeld, tvTerrainIdle, tvTerrainReader, useTvTerrain,
+} from '../useTvTerrain'
+import { setTvOn } from '../tvOn'
+import { setBroadcastForTest } from '../../lib/tv/broadcast'
+import { useLayers } from '../useLayers'
+
+const BASE: ChunkBase = { x: 0x468ace02468ace024680n, y: 0x13579bdf13579bdf13560n, z: 0x0abcdef0abcdef0abce0n, plane: 0 }
+const settle = (ms = 20): Promise<void> => new Promise((r) => setTimeout(r, ms))
+async function until(ok: () => boolean, ms = 15_000): Promise<void> {
+  const end = Date.now() + ms
+  while (!ok()) {
+    if (Date.now() > end) throw new Error('timed out')
+    await settle()
+  }
+}
+
+const sk = generateSecretKey()
+const pk = getPublicKey(sk)
+const builder = generateSecretKey()
+const builderPk = getPublicKey(builder)
+const WATCHED = 'e'.repeat(64)
+
+/** A layer surveying `base` with one block of `kind` set at its centre column's top (or the plain ground with none). */
+async function layer(base: ChunkBase, createdAt: number, kind = 0): Promise<NostrEvent> {
+  const g = generate(base, null, 2).blocks
+  const own = new Uint8Array(g)
+  if (kind) own[idx(16, 31, 16)] = kind
+  const plane = encodePlane(0, true, own, g, { revision: 2, surveyed: 1000 })
+  const { key, lookupId } = chunkRegionKeyOf(base)
+  return finalizeEvent({ kind: LAYER_KIND, created_at: createdAt, tags: layerTags({ lookupId, author: pk, encrypted: await encryptForRegion(key, plaintextJson({ planes: [plane], cobuilders: [] })) }), content: '' }, builder) as unknown as NostrEvent
+}
+
+function mockDeps(events: NostrEvent[]): { deps: Partial<TvTerrainDeps>; asked: Filter[] } {
+  const asked: Filter[] = []
+  return {
+    asked,
+    deps: {
+      query: async (f) => {
+        asked.push(f)
+        const d = (f as { '#d'?: string[] })['#d']
+        return events
+          .filter((e) => (!f.kinds || f.kinds.includes(e.kind)) && (!f.authors || f.authors.includes(e.pubkey)) && (f.until === undefined || e.created_at <= f.until))
+          .filter((e) => !d || e.tags.some((t) => t[0] === 'd' && d.includes(t[1])))
+          .sort((a, b) => b.created_at - a.created_at)
+          .slice(0, f.limit ?? Infinity)
+      },
+      keyStatus: async (_a, keys) => new Map(keys.map((k) => [k, k === builderPk ? 'valid' as const : 'void' as const])),
+      ground: async (b, r) => generate(b, null, r).blocks,
+      verify: (e) => verifyEvent(e as Parameters<typeof verifyEvent>[0]),
+      muted: () => new Set(),
+      now: () => 1_800_000_000_000,
+    },
+  }
+}
+
+const at = { x: BASE.x + 16n, y: BASE.y + 20n, z: BASE.z + 10n }
+/** The builder's own movement action before the layers: what the reader reads their no-broadcast stretches from. */
+const moved = (): NostrEvent => finalizeEvent({ kind: 3333, created_at: 990, tags: [['A', 'hop']], content: '' }, sk) as unknown as NostrEvent
+const drawnKeys = (): string[] => useTvTerrain.getState().drawn.map((d) => d.key)
+const tick = (now: number, ownDraws?: (k: string) => boolean): void => spectateTerrainTick({ pubkey: WATCHED, position: at, plane: 0, now, ownDraws })
+
+afterEach(() => {
+  stopSpectateTerrain()
+  stopTvTerrain()
+  setTvTerrainDeps(null)
+  setSpectateSubscribeForTest(null)
+  setTvOn(false)
+  setBroadcastForTest(null)
+  useLayers.setState({ blockShading: true })
+})
+
+describe('spectating someone far from you', () => {
+  it('draws the chunk they stand in, as of now, with TV\'s reader; all of it goes when the spectation ends', async () => {
+    setBroadcastForTest(false)
+    useLayers.setState({ blockShading: false })
+    setTvTerrainDeps(mockDeps([await layer(BASE, 1000), moved()]).deps)
+    startSpectateTerrain()
+    expect(spectateTerrainOn()).toBe(true)
+    await until(() => { tick(1100); return drawnKeys().includes(chunkKey(BASE)) && tvTerrainIdle() })
+    expect(tvRegionKeysHeld()).toBeGreaterThan(0)
+    stopSpectateTerrain()
+    expect(spectateTerrainOn()).toBe(false)
+    expect(tvTerrainReader()).toBeNull()
+    expect(tvRegionKeysHeld()).toBe(0)
+    expect(useTvTerrain.getState().drawn).toHaveLength(0)
+  }, 30_000)
+
+  it('never draws a chunk your own field draws', async () => {
+    setBroadcastForTest(false)
+    useLayers.setState({ blockShading: false })
+    setTvTerrainDeps(mockDeps([await layer(BASE, 1000), moved()]).deps)
+    startSpectateTerrain()
+    const mine = (k: string): boolean => k === chunkKey(BASE)
+    // Read and settled with your field holding the chunk: never drawn.
+    for (let i = 0; i < 40; i++) { tick(1100, mine); await settle(25) }
+    await until(() => tvTerrainIdle())
+    tick(1100, mine)
+    expect(drawnKeys()).not.toContain(chunkKey(BASE))
+    // Your field let it go: now it is drawn.
+    await until(() => { tick(1100); return drawnKeys().includes(chunkKey(BASE)) })
+  }, 30_000)
+
+  it('a layer landing in a chunk drawn is read again at once (the live subscription for 33339), and its new blocks drawn', async () => {
+    setBroadcastForTest(false)
+    useLayers.setState({ blockShading: false })
+    const events = [await layer(BASE, 1000), moved()]
+    const m = mockDeps(events)
+    setTvTerrainDeps(m.deps)
+    const subs: Array<{ filter: Filter; onEvent: (ev: NostrEvent) => void; closed: boolean }> = []
+    setSpectateSubscribeForTest((filter, onEvent) => { const s = { filter, onEvent, closed: false }; subs.push(s); return () => { s.closed = true } })
+    startSpectateTerrain()
+    await until(() => { tick(1100); return drawnKeys().includes(chunkKey(BASE)) && tvTerrainIdle() })
+    // One subscription, for layers in the 27 chunks round them, from about now.
+    expect(subs).toHaveLength(1)
+    expect(subs[0].filter.kinds).toEqual([LAYER_KIND])
+    expect((subs[0].filter as { '#d': string[] })['#d']).toContain(chunkRegionKeyOf(BASE).lookupId)
+    expect((subs[0].filter as { '#d': string[] })['#d'].length).toBeLessThanOrEqual(27)
+    const sigBefore = useTvTerrain.getState().drawn.find((d) => d.key === chunkKey(BASE))!.sig
+    const askedBefore = m.asked.length
+    // A block placed there: the new layer lands on the relay and on the subscription.
+    const next = await layer(BASE, 1105, 7)
+    events.splice(0, 1, next)
+    subs[0].onEvent(next)
+    await until(() => { tick(1106); const d = useTvTerrain.getState().drawn.find((x) => x.key === chunkKey(BASE)); return !!d && d.sig !== sigBefore && tvTerrainIdle() })
+    expect(m.asked.length).toBeGreaterThan(askedBefore)
+    // The same chunks: the subscription stays; the spectation's end closes it.
+    tick(1107)
+    expect(subs).toHaveLength(1)
+    stopSpectateTerrain()
+    expect(subs[0].closed).toBe(true)
+  }, 30_000)
+
+  it('never runs while TV is on; TV coming on mid-spectation keeps its own reader when the spectation ends', async () => {
+    setBroadcastForTest(false)
+    setTvTerrainDeps(mockDeps([]).deps)
+    setTvOn(true)
+    startSpectateTerrain()
+    expect(spectateTerrainOn()).toBe(false)
+    expect(tvTerrainReader()).toBeNull()
+    setTvOn(false)
+    startSpectateTerrain()
+    expect(spectateTerrainOn()).toBe(true)
+    // TV comes on: it starts its own reader.
+    setTvOn(true)
+    startTvTerrain()
+    const tvs = tvTerrainReader()
+    expect(spectateTerrainOn()).toBe(false)
+    stopSpectateTerrain()
+    expect(tvTerrainReader()).toBe(tvs)
+  })
+})

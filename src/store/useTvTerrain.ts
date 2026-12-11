@@ -42,7 +42,7 @@
  */
 
 import { create } from 'zustand'
-import { CYBERSPACE_RELAY, queryAnyChecked, queryAnyUnverified } from '../lib/relay'
+import { CYBERSPACE_RELAY, queryAnyChecked, queryAnyUnverified, subscribe } from '../lib/relay'
 import { verifyOnce } from '../lib/verifiedSigs'
 import { KeyChecks } from '../lib/terrain/builderStatus'
 import { makeBlocksClient, type BlocksClient } from '../lib/terrain/makeBlocksClient'
@@ -58,6 +58,10 @@ import { pruneStays, shotOpensAt, type Shot, type SurveyFacts } from '../lib/tv/
 import { GROUND_LOOK } from '../lib/terrain/assay'
 import { OPEN_GROUND, type GroundRevision } from '../lib/terrain/groundRevision'
 import type { Position } from '../lib/space'
+import type { Filter } from 'nostr-tools/filter'
+import type { NostrEvent } from '../lib/events'
+import { LAYER_KIND } from '../lib/terrain/blockLayer'
+import { tvIsOn } from './tvOn'
 import { useMutes } from './useMutes'
 import { useLayers } from './useLayers'
 
@@ -796,7 +800,7 @@ function pump(): void {
 }
 
 /** What the TERRAIN shot on screen draws now: the avatar's chunk and its neighbours as of tape time. */
-function drawFor(s: TvTerrainFrame, r: TvTerrainReader): void {
+function drawFor(s: TvTerrainFrame, r: TvTerrainReader, ownDraws?: (key: string) => boolean): void {
   const shot = s.shot
   const a = shot ? s.avatars[shot.pubkey] : undefined
   if (!terrainOn(s) || !shot || !a || s.tapeTime === null) {
@@ -813,7 +817,10 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader): void {
   const centre = chunkOf(a.position.x, a.position.y, a.position.z, a.plane)
   const muted = useMutes.getState().muted
   const lit = tvLighting()
-  const want = `${shot.id}|${s.tapeTime}|${chunkKey(centre)}|${r.version}|${meshVersion}|${lit}|${editVersion}`
+  // A spectation's: the chunks your own field draws are its (spectateTerrainTick), never drawn twice.
+  const ring = neighbourhood(centre, DRAW_RING)
+  const skipped = new Set(ownDraws ? ring.map(chunkKey).filter(ownDraws) : [])
+  const want = `${shot.id}|${s.tapeTime}|${chunkKey(centre)}|${r.version}|${meshVersion}|${lit}|${editVersion}|${[...skipped].join(',')}`
   if (want === lastWant && muted === lastMuted) return
   lastWant = want
   lastMuted = muted
@@ -830,12 +837,12 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader): void {
   const next: DrawnChunk[] = []
   const unread: ChunkBase[] = []
   const ghosted = new Set<string>()
-  const ring = neighbourhood(centre, DRAW_RING)
   // The drawn set and what its meshes and light read: never let go while it is drawn.
   const reads = distinct([...ring, ...ring.flatMap((b) => readsOf(b, lit))])
   r.pin(reads)
   for (const b of ring) {
     if (next.length >= MAX_DRAWN) break
+    if (skipped.has(chunkKey(b))) continue
     const asOf = asOfOnce(b)
     if (!asOf) unread.push(b)
     if (!asOf || (!asOf.surveyed && !asOf.cells)) continue
@@ -874,4 +881,86 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader): void {
   const was = useTvTerrain.getState().drawn
   shown = new Map(next.map((d) => [d.key, d]))
   if (was.length !== next.length || was.some((d, i) => d.meshKey !== next[i].meshKey || d.lightKey !== next[i].lightKey)) useTvTerrain.setState({ drawn: next })
+}
+
+// ---- SPECTATE: the blocks round the avatar you spectate (lib/spectator.ts) ----
+
+/**
+ * What a spectation's tick says: whom, where they are drawn, and the chunks
+ * your own field already draws there (skipped: yours holds what you have
+ * not published yet).
+ */
+export interface SpectateTerrainFrame {
+  pubkey: string
+  position: Position
+  plane: number
+  /** Unix seconds: the blocks as of now. */
+  now: number
+  ownDraws?: (key: string) => boolean
+}
+
+/** The reader this module made for a spectation, or null: never TV's own (startTvTerrain). */
+let spectateReader: TvTerrainReader | null = null
+/** The live subscription for layers in the chunks drawn round the spectated avatar, and the chunks it covers. */
+let spectateLive: { close: () => void; want: string } | null = null
+/** For tests: how the live layers are heard (null: the relay's subscribe). */
+let spectateSubscribe: ((filter: Filter, onEvent: (ev: NostrEvent) => void) => () => void) | null = null
+export function setSpectateSubscribeForTest(sub: typeof spectateSubscribe): void { spectateSubscribe = sub }
+
+/**
+ * A spectation began (scene/SpectateTerrain.tsx): a reader and a blocks
+ * worker of this module's own, as TV has. Not while TV is on (TV has this
+ * module to itself), not on the stream, and not where TERRAIN is off on TV
+ * (tvTerrainOn).
+ */
+export function startSpectateTerrain(): void {
+  if (spectateReader || reader || tvIsOn() || isBroadcast()) return
+  startTvTerrain()
+  spectateReader = reader
+}
+
+/** The spectation ended: everything let go, unless TV took the module over meanwhile. */
+export function stopSpectateTerrain(): void {
+  spectateLive?.close()
+  spectateLive = null
+  const mine = spectateReader
+  spectateReader = null
+  if (mine && reader === mine) stopTvTerrain()
+}
+
+/** Whether a spectation's reader is running (tests). */
+export function spectateTerrainOn(): boolean {
+  return spectateReader !== null && reader === spectateReader
+}
+
+/**
+ * From the spectation's tick (a few times a second, never per frame): the
+ * chunk the spectated avatar stands in and its 26 neighbours as of now,
+ * read, meshed and handed to the scene as a TERRAIN shot's are (drawFor),
+ * less the chunks your own field draws; and one live subscription for
+ * layers (kind 33339) in those 27 chunks, so a layer published there is
+ * read again as it lands rather than when the avatar moves on.
+ */
+export function spectateTerrainTick(f: SpectateTerrainFrame | null): void {
+  const r = spectateReader
+  if (!r || reader !== r || tvIsOn()) return
+  if (!f) { drawFor({ shot: null, tapeTime: null, avatars: {}, terrain: null }, r); return }
+  const id = `spectate:${f.pubkey}`
+  const shot = { id, pubkey: f.pubkey, beats: [] } as unknown as Shot
+  drawFor({ shot, tapeTime: f.now, avatars: { [f.pubkey]: { position: f.position, plane: f.plane } }, terrain: { shot: id } as TvTerrainFrame['terrain'] }, r, f.ownDraws)
+  pump()
+  const centre = chunkOf(f.position.x, f.position.y, f.position.z, f.plane)
+  const ring = neighbourhood(centre, DRAW_RING)
+  const want = chunkKey(centre)
+  if (spectateLive?.want === want) return
+  spectateLive?.close()
+  const byLookup = new Map(ring.map((b) => [r.regionKey(b).lookupId, b]))
+  const sub = spectateSubscribe ?? ((filter, onEvent) => subscribe(filter, onEvent))
+  const close = sub({ kinds: [LAYER_KIND], '#d': [...byLookup.keys()], since: f.now - 5 }, (ev) => {
+    const lookupId = ev.tags.find((t) => t[0] === 'd')?.[1]
+    const base = lookupId ? byLookup.get(lookupId) : undefined
+    if (!base || spectateReader !== r) return
+    void r.readAgain([base])
+  })
+  spectateLive = { close, want }
 }

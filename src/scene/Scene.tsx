@@ -104,6 +104,7 @@ import { PresenceAvatars } from './PresenceAvatars'
 import { PortalMirrors } from './PortalMirrors'
 import { WorldShards } from './WorldShards'
 import { TerrainLayer } from './TerrainLayer'
+import { SpectateTerrain } from './SpectateTerrain'
 import { HxWall } from './HxWall'
 import { PrizeToys } from './PrizeToys'
 import { Flares } from './Flares'
@@ -294,6 +295,8 @@ export function World(): JSX.Element {
       <PortalMirrors axes={axes} />
       {/* The blocks of the chunks you surveyed, in every mode, and TERRAIN's marks (TerrainLayer). */}
       <TerrainLayer axes={axes} />
+      {/* Spectating someone: the blocks round them as of now, where your own field holds none (SpectateTerrain). */}
+      <SpectateTerrain axes={axes} />
       {/* In first person, a wall at each nearby 2^X line above h12, in its hX box's colour and named by its height (Settings > hX boundaries). */}
       <HxWall axes={axes} />
       {/* What a smash compiled, waiting where the build stood (PrizeToys). */}

@@ -16,7 +16,9 @@
  * chunk's light a texture on materials of its own, store/useTvTerrain.ts
  * tvLighting); none on the stream, where every chunk draws fully lit and
  * no light is worked out. Your own field (TerrainLayer) is not drawn
- * during TV.
+ * during TV. The same drawing serves a spectation away from TV
+ * (scene/SpectateTerrain.tsx): the blocks round the avatar you spectate, as
+ * of now, without the cutaway.
  */
 
 import { useEffect, useMemo, useRef } from 'react'
@@ -40,10 +42,14 @@ function drop(b: Built, g: Group): void {
   if (b.lit) { b.lit.tex.dispose(); b.lit.material.dispose(); b.lit.clearMaterial.dispose() }
 }
 
-export function TvTerrain({ axes }: { axes: ViewAxes }): JSX.Element {
+/**
+ * `cutaway`: TV's ant-farm cutaway on its blocks (the default); a spectation's
+ * blocks (scene/SpectateTerrain.tsx) are drawn whole, as your own field is.
+ */
+export function TvTerrain({ axes, cutaway = true }: { axes: ViewAxes; cutaway?: boolean }): JSX.Element {
   const group = useRef<Group>(null)
   // TV's own program: it wears the ant-farm cutaway its camera writes (scene/tvTerrainCamera.ts tvCutaway).
-  const made = useMemo(() => makeTerrainMaterial({ cutaway: tvCutaway }), [])
+  const made = useMemo(() => makeTerrainMaterial(cutaway ? { cutaway: tvCutaway } : {}), [cutaway])
   /** What is in the scene, by chunk key. */
   const built = useRef(new Map<string, Built>())
   const placedFor = useRef('')

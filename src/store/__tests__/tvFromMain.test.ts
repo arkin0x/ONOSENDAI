@@ -86,8 +86,8 @@ import { currentPadMode } from '../padMode'
 import { customModesApply } from '../modeOrder'
 import { hopInProgress, strandedInHop, watchMainOrView } from '../mainOrView'
 import { NEXT_START_KEY, TV_FOCUS_LABEL, setTvAsk, tvBlocked, useTv } from '../useTv'
-import { CHANGED_PREFIX, changedCardDue, useWhatChanged, watchWhatChanged } from '../whatChanged'
-import { kvSet } from '../../lib/kvStore'
+import { HINTS_PREFIX, watchModeHints } from '../modeHints'
+import { kvRemove } from '../../lib/kvStore'
 import { useHopHold } from '../hopHold'
 
 // A short tape: one avatar's trip, so TV gets its first shot and takes the camera.
@@ -343,19 +343,19 @@ describe('unchanged', () => {
     useTv.setState({ on: false })
   })
 
-  it('WHAT CHANGED waits for TV, and comes once TV is off', async () => {
+  it('the VIEW hint waits for TV, and comes once TV is off (no WHAT CHANGED card before it)', async () => {
     useCyberspace.setState({ events: [{} as never] })
-    kvSet(CHANGED_PREFIX + ME, '')
+    kvRemove(HINTS_PREFIX + ME)
+    useTerrain.setState({ active: true, message: null })
     useTv.setState({ on: true })
-    expect(changedCardDue()).toBe(false)
-    const stop = watchWhatChanged(10)
+    const stop = watchModeHints(10)
     await run(100)
-    expect(useWhatChanged.getState().open).toBe(false)
+    expect(useTerrain.getState().message).toBeNull()
     useTv.setState({ on: false })
     await run(100)
-    expect(useWhatChanged.getState().open).toBe(true)
+    expect(useTerrain.getState().message).toBe('TAB · VIEW')
     stop()
-    useWhatChanged.setState({ open: false })
+    useTerrain.setState({ active: false, message: null })
     useCyberspace.setState({ events: [] })
   })
 

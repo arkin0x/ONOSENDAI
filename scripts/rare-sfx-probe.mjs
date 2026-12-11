@@ -69,10 +69,7 @@ await page.evaluate(async () => {
   if (tu.getState().active) tu.getState().end('skipped')
   const nc = (await import('/src/newcomer/useNewcomer.ts')).useNewcomer
   nc.setState({ record: { ...nc.getState().record, stage: 'graduated', choice: undefined } })
-  const wc = await import('/src/store/whatChanged.ts')
-  const { kvSet } = await import('/src/lib/kvStore.ts')
-  const me = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().identity.pubkey
-  kvSet(wc.CHANGED_PREFIX + me, '1')
+  const wc = await import('/src/store/modeHints.ts')
   wc.markHint('view'); wc.markHint('hop')
 })
 await page.waitForTimeout(800)

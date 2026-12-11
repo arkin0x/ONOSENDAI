@@ -60,11 +60,8 @@ await page.evaluate(async () => {
   if (tu.getState().active) tu.getState().end('skipped')
   const nc = (await import('/src/newcomer/useNewcomer.ts')).useNewcomer
   nc.setState({ record: { ...nc.getState().record, stage: 'graduated', choice: undefined } })
-  // The returning player's WHAT CHANGED card and its hints, seen: the walk's first events would bring them up over it.
-  const wc = await import('/src/store/whatChanged.ts')
-  const { kvSet } = await import('/src/lib/kvStore.ts')
-  const me = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().identity.pubkey
-  kvSet(wc.CHANGED_PREFIX + me, '1')
+  // The returning player's hints, seen: the walk's first events would bring them up over it.
+  const wc = await import('/src/store/modeHints.ts')
   wc.markHint('view'); wc.markHint('hop')
 })
 await page.waitForTimeout(800)
@@ -116,11 +113,7 @@ await page.waitForTimeout(1500)
 console.log('floor:', JSON.stringify(await page.evaluate(() => window.__floor)))
 
 // Each phase starts with nothing over the scene: a card that came up meanwhile is dismissed.
-const phase = (name) => page.evaluate(async (n) => {
-  window.__phase = n
-  const wc = await import('/src/store/whatChanged.ts')
-  if (wc.useWhatChanged.getState().open) wc.useWhatChanged.getState().dismiss()
-}, name)
+const phase = (name) => page.evaluate((n) => { window.__phase = n }, name)
 const set = (code) => page.evaluate(code)
 const trace = () => page.evaluate(() => ({ trace: window.__sfxTrace, started: window.__started }))
 const counts = async (name) => {

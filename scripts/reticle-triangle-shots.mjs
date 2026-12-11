@@ -63,8 +63,6 @@ for (const screen of SCREENS) {
   })
   if (!entered) { log(name, 'terrain', { error: 'MAIN did not open' }); await ctx.close(); continue }
   const clearCards = () => page.evaluate(async () => {
-    const wc = (await import('/src/store/whatChanged.ts')).useWhatChanged
-    if (wc.getState().open) wc.getState().dismiss()
     for (const b of document.querySelectorAll('button')) if (/^\s*(LATER|GOT IT|OK)\s*$/.test(b.textContent ?? '')) b.click()
     ;(await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(false)
   })

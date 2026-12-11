@@ -223,7 +223,7 @@ if (tape.length && !PROBE && process.env.NOTV !== '1') {
     }, BITS)
     await theirFlare(page, 43, 0, 0)
     let on = false
-    for (let i = 0; i < 120 && !on; i++) { await sleep(500); on = await page.evaluate(async () => (await import('/src/store/useTv.ts')).useTv.getState().shot?.item?.kind === 'flare') }
+    for (let i = 0; i < 360 && !on; i++) { await sleep(500); on = await page.evaluate(async () => (await import('/src/store/useTv.ts')).useTv.getState().shot?.item?.kind === 'flare') }
     console.log(`${size.name} TV flare segment: ${on}`)
     await sleep(2500)
     await page.screenshot({ path: `${OUT}/tv-chiron-${size.w}x${size.h}.png` })

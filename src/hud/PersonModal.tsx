@@ -18,7 +18,9 @@
  * them at the beginning of the message") closes the card and unfolds the dock
  * with "@Name " at the start of the line, picked as the @ list picks, so the
  * line goes out tagging them. It says why when chat cannot be used from here.
- * The actions sit two to a row.
+ * The actions sit two to a row. TARGET, SPECTATE, CHAT, ADD TO CREW and
+ * BLOCK are PersonActions, which the profile card (ProfileView) shows too
+ * (arkinox, 2026-12-11: "this same stuff should be in the profile modal too").
  */
 
 import { useEffect, useState, type ComponentType } from 'react'
@@ -87,12 +89,7 @@ export function PersonCard({ pubkey, shard, event = null, onClose, Preview = Car
   const operator = profile?.bot ? profile.operator ?? null : null
   const operatorProfile = useProfile(operator)
   const me = useCyberspace((s) => s.identity.pubkey)
-  const targeted = useCyberspace((s) => !!s.targets[pubkey])
   const [copied, setCopied] = useState<'npub' | 'shard' | null>(null)
-  // Why a line cannot be said from here, in the chat line's own words; null when it can.
-  const atHead = useCyberspace((s) => s.atHead())
-  const hasKey = useSecrets((s) => s.current) && sendKey() !== null
-  const noChat = chatUnavailable(atHead, hasKey)
 
   const npub = nip19.npubEncode(pubkey)
   const name = profileLabel(profile, npub)
@@ -106,15 +103,6 @@ export function PersonCard({ pubkey, shard, event = null, onClose, Preview = Car
     if (!shard) return
     copyAvatarToWorkshop(shard, pubkey, me)
     flash('shard')
-  }
-  const target = (): void => useCyberspace.getState().toggleTarget(pubkey, profile?.name ?? null)
-  // Out into the world: every modal closes, not this one alone (modalStack).
-  const watch = (): void => { onClose(); leaveModals(); void spectate(pubkey) }
-  const chat = (): void => {
-    if (noChat) return
-    onClose()
-    leaveModals()
-    useChat.getState().startTo({ pubkey, label: name })
   }
   const hasShard = !!shard && shard.vertices.length > 0
 
@@ -172,20 +160,7 @@ export function PersonCard({ pubkey, shard, event = null, onClose, Preview = Car
               <CopyPlus size={ICON} strokeWidth={2.25} aria-hidden />{copied === 'shard' ? 'COPIED' : 'COPY TO WORKSHOP'}
             </button>
           )}
-          {!mine && (
-            <>
-              <button className={`secret__act ${targeted ? 'is-on' : ''}`} onClick={target}>
-                <Target size={ICON} strokeWidth={2.25} aria-hidden />{targeted ? 'TARGETED' : 'TARGET'}
-              </button>
-              <button className="secret__act" onClick={watch}><TvMinimal size={ICON} strokeWidth={2.25} aria-hidden />SPECTATE</button>
-              <button className="secret__act" onClick={chat} disabled={noChat !== null} title={noChat ?? `Talk to ${name} in local chat, tagged`}>
-                <MessageSquare size={ICON} strokeWidth={2.25} aria-hidden />CHAT
-              </button>
-              <CrewButton pubkey={pubkey} />
-              {/* The card stays up, so the button turns to UNBLOCK at once. */}
-              <BlockButton pubkey={pubkey} label="BLOCK" />
-            </>
-          )}
+          <PersonActions pubkey={pubkey} name={name} onClose={onClose} />
         </div>
 
         {event && (
@@ -196,6 +171,47 @@ export function PersonCard({ pubkey, shard, event = null, onClose, Preview = Car
         )}
       </div>
     </div>
+  )
+}
+
+/**
+ * TARGET, SPECTATE, CHAT, ADD TO CREW and BLOCK for someone, inside a card's
+ * `secret__actions person__actions` row (two to a row). Nothing for your own.
+ * `name` is what the card calls them, and what CHAT tags them as. The avatar
+ * card and the profile card both show these, so they look and act the same.
+ */
+export function PersonActions({ pubkey, name, onClose }: { pubkey: string; name: string; onClose: () => void }): JSX.Element | null {
+  const profile = useProfile(pubkey)
+  const me = useCyberspace((s) => s.identity.pubkey)
+  const targeted = useCyberspace((s) => !!s.targets[pubkey])
+  // Why a line cannot be said from here, in the chat line's own words; null when it can.
+  const atHead = useCyberspace((s) => s.atHead())
+  const hasKey = useSecrets((s) => s.current) && sendKey() !== null
+  const noChat = chatUnavailable(atHead, hasKey)
+  if (pubkey === me) return null
+
+  const target = (): void => useCyberspace.getState().toggleTarget(pubkey, profile?.name ?? null)
+  // Out into the world: every modal closes, not this one alone (modalStack).
+  const watch = (): void => { onClose(); leaveModals(); void spectate(pubkey) }
+  const chat = (): void => {
+    if (noChat) return
+    onClose()
+    leaveModals()
+    useChat.getState().startTo({ pubkey, label: name })
+  }
+  return (
+    <>
+      <button className={`secret__act ${targeted ? 'is-on' : ''}`} onClick={target}>
+        <Target size={ICON} strokeWidth={2.25} aria-hidden />{targeted ? 'TARGETED' : 'TARGET'}
+      </button>
+      <button className="secret__act" onClick={watch}><TvMinimal size={ICON} strokeWidth={2.25} aria-hidden />SPECTATE</button>
+      <button className="secret__act" onClick={chat} disabled={noChat !== null} title={noChat ?? `Talk to ${name} in local chat, tagged`}>
+        <MessageSquare size={ICON} strokeWidth={2.25} aria-hidden />CHAT
+      </button>
+      <CrewButton pubkey={pubkey} />
+      {/* The card stays up, so the button turns to UNBLOCK at once. */}
+      <BlockButton pubkey={pubkey} label="BLOCK" />
+    </>
   )
 }
 

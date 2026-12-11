@@ -9,7 +9,9 @@
  * banner, picture, display name and name, NIP-05, npub with COPY, about,
  * website and lightning address. An agent (NIP-24 `bot: true`) carries the
  * AGENT badge and the operator it names, who opens in turn. Your own has
- * EDIT PROFILE. Under a rule, the kind 0 itself (EventData).
+ * EDIT PROFILE; anyone else's has the avatar card's TARGET, SPECTATE, CHAT,
+ * ADD TO CREW and BLOCK (PersonActions; arkinox, 2026-12-11). Under a rule,
+ * the kind 0 itself (EventData).
  */
 
 import { useEffect, useState } from 'react'
@@ -27,7 +29,7 @@ import { useCyberspace } from '../store/useCyberspace'
 import { useProfileView } from '../store/useProfileView'
 import { ProfilePic, ProfileTap } from './ProfileBadge'
 import { EventData } from './EventData'
-import { BlockButton } from './BlockButton'
+import { PersonActions } from './PersonModal'
 import { ModalClose } from './ui/ModalClose'
 import { copyText } from '../lib/copyText'
 
@@ -172,8 +174,8 @@ function ProfileCard({ pubkey, onClose }: { pubkey: string; onClose: () => void 
           </div>
         )}
         {!mine && (
-          <div className="secret__actions profilev__actions">
-            <BlockButton pubkey={pubkey} label="BLOCK" />
+          <div className="secret__actions person__actions profilev__actions">
+            <PersonActions pubkey={pubkey} name={name} onClose={onClose} />
           </div>
         )}
 

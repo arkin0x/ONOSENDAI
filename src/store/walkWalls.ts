@@ -72,7 +72,7 @@ import { useShards, type WorldItem } from './useShards'
 import { useCyberspace } from './useCyberspace'
 import { openedByHand } from './useOpenedChests'
 import { closedByMe } from './closedDoors'
-import { doorHeightOf, drawnLook, lookOf } from '../lib/looks'
+import { doorHeightOf, drawnLook, lookCorner, lookOf } from '../lib/looks'
 import { inRoom } from '../lib/doors'
 
 /**
@@ -93,6 +93,11 @@ export type WallItem = Pick<WorldItem, 'key' | 'at' | 'height' | 'plane'> & Part
    * drawn. A custom look is cut at its region, as a shard is.
    */
   uncut?: boolean
+  /**
+   * Drawn from its gibson's low corner (DECK-0003 §1.21). Set for a look, whose CLOSED model decides for the
+   * whole look, open or closed (lib/looks.ts lookCorner); absent, the shard's own field decides.
+   */
+  corner?: boolean
   /** A door's look, built in or written as tags: a walker it holds can always step out of it (wallItemsAt). */
   door?: boolean
   /**
@@ -735,7 +740,7 @@ function build(w: WallItem, placed: readonly Placed[], starved = false, first = 
   // (DECK-0003 §1.21), so its walls move half a gibson once, here
   // (walkerShift), and stay exactly where it is drawn.
   // A built-in look (uncut) is drawn from its gibson's centre whatever its model says, as ChestLooks draws it.
-  const corner = !w.uncut && originIsCorner(w.shard)
+  const corner = !w.uncut && (w.corner ?? originIsCorner(w.shard))
   const mesh = wallMesh(w.shard, placed, pose, corner ? walkerShift(w.shard.unit) : undefined, { moving: true })
   if (!bounceBuilt && (!!mesh.ownBounce || mesh.placements.some((p) => !!p.bounce))) bounceBuilt = true
   const missingAt = placed.some(function gone(p): boolean { return p.missing === 'unreachable' || p.children.some(gone) }) ? Date.now() : null
@@ -2387,7 +2392,7 @@ function shardWallItems(plane: number): WallItem[] {
     if (!model || constrainOf(model) === 'off') continue
     const roomHeight = look.kind === 'door' ? doorHeightOf(w.event?.tags) : undefined
     const closedRoom = typeof roomHeight === 'number' && closedByMe(me, w.key, w.chest.lockPubkey) ? roomHeight : undefined
-    looks.push({ key: doorWallKey(w.key), at: w.at, height: w.height, plane: w.plane, author: w.author, mine: w.mine, shard: model, uncut: look.name !== 'custom', door: look.kind === 'door', ...(closedRoom !== undefined ? { closedRoom } : {}) })
+    looks.push({ key: doorWallKey(w.key), at: w.at, height: w.height, plane: w.plane, author: w.author, mine: w.mine, shard: model, uncut: look.name !== 'custom', corner: lookCorner(look), door: look.kind === 'door', ...(closedRoom !== undefined ? { closedRoom } : {}) })
   }
   if (looks.length === 0) return shards
   // The same looks as last time: the same list, so a caller holding it holds one that is still right.

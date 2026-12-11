@@ -246,20 +246,21 @@ export function itemCentre(
 }
 
 /**
- * The corner of a gibson that a "corner" shard's origin is drawn at: the low
- * corner in the shard's own frame (DECK-0003 §1.21), the corner lowest along
- * the shard's own X, Y and Z.
+ * The corner of a gibson that a "corner" shard's origin is drawn at: its low
+ * corner in Cyberspace's axes, the coordinate (x, y, z) itself (DECK-0003
+ * §1.21). The gibson runs from it along Cyberspace's +X, +Y and +Z.
  *
- * A SNO object's +Z is Cyberspace's -Z (DECK-0003 §2: version 2 points Z
- * toward the viewer, and Cyberspace's +Z is the way to the black sun), so in
- * Cyberspace's coordinates that corner is (x, y, z + 1): the gibson at
- * (x, y, z) runs from it toward the shard's own +X, +Y and +Z. A 1 by 1 by 1
- * workshop cube, built from its origin toward its own +X, +Y and +Z, hidden
- * at G therefore fills block cell G (DECK-0009 §2.1), exactly. From
- * (x, y, z) itself it would have filled the cell at z - 1.
+ * The workshop's bench builds in Cyberspace's axes (its blue arrow is
+ * Cyberspace's +Z; sno-core's model holds the wire's Z negated), so a block
+ * stamped at the bench's origin fills the model's [0, 1] on every axis, and
+ * hidden at G it fills block cell G (DECK-0009 §2.1) exactly. In the
+ * payload's own frame (DECK-0003 §2: version 2 points Z toward the viewer)
+ * the same gibson runs along the object's +X, +Y and -Z. (Review of #988,
+ * B1: the first corner, (x, y, z + 1), put a bench block one cell past the
+ * cursor toward +Z.)
  */
 export function shardOriginPoint(p: Position): Position {
-  return { ...p, z: p.z + 1n }
+  return { ...p }
 }
 
 /**
@@ -270,7 +271,7 @@ export function shardOriginPoint(p: Position): Position {
  * - absent, or any word but "corner": its gibson's centre (itemCentre),
  *   exactly where every shard was drawn before the field, so nothing already
  *   hidden moves;
- * - "corner": its gibson's low corner in its own frame (shardOriginPoint), so
+ * - "corner": its gibson's low corner in Cyberspace's axes (shardOriginPoint), so
  *   a shard built on whole units lines up with the blocks: a 1 by 1 by 1
  *   workshop cube hidden at G fills block cell G exactly.
  *
@@ -323,18 +324,18 @@ export function deployPoint(cursor: Position, step: number, height: number): Pos
 /**
  * The coordinate a deploy hides a "corner" shard at (DECK-0003 §1.21), so
  * that a shard built on whole units at the build STEP's size fills the
- * cursor's cube exactly, at every step: the block's low corner on X and Y,
- * and its top gibson on Z, since the shard is drawn from (x, y, z + 1) and
- * runs down Cyberspace's Z from there (its own +Z). A unit cube at unit k
- * hidden here at step k spans the aligned block of 2^k gibsons that holds the
- * cursor. At k = 0 it is the cursor's own coordinate, as deployPoint is. The
- * block is the same one deployPoint centres in (the step, or the region when
- * the bag is lower), so the item stays in the region the deploy cage shows.
+ * cursor's cube exactly, at every step: the low corner of the aligned block
+ * of 2^k gibsons that holds the cursor, since the shard is drawn from that
+ * point and runs up Cyberspace's X, Y and Z. A unit cube at unit k hidden
+ * here at step k spans that block. At k = 0 it is the cursor's own
+ * coordinate, as deployPoint is. The block is the same one deployPoint
+ * centres in (the step, or the region when the bag is lower), so the item
+ * stays in the region the deploy cage shows.
  */
 export function cornerDeployPoint(cursor: Position, step: number, height: number): Position {
   const k = Math.max(0, Math.min(step, height))
   if (k === 0) return { ...cursor }
-  return { x: alignTo(cursor.x, k), y: alignTo(cursor.y, k), z: alignTo(cursor.z, k) + (1n << BigInt(k)) - 1n }
+  return { x: alignTo(cursor.x, k), y: alignTo(cursor.y, k), z: alignTo(cursor.z, k) }
 }
 
 /** Where a deploy hides a shard: cornerDeployPoint for a "corner" shard, deployPoint otherwise. */

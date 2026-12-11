@@ -62,21 +62,22 @@ export function turnShard(s: ShardModel, turns: Turns): ShardModel {
  * that its origin's gibson stays the gibson it fills (DECK-0003 §1.21).
  *
  * A "corner" shard is drawn from its gibson's low corner, and the gibson runs
- * from there along the shard's own +X, +Y and +Z: in this model's frame (the
- * wire's Z negated) that is the unit cell [0, 1] x [0, 1] x [-1, 0]. A quarter
- * turn about the origin carries that cell to a neighbour, so a turned shard
- * built on whole units would land a cell off the one the cursor shows. The
- * move takes the turned cell back onto it. Each component is 0 or 1, a whole
- * unit, so the move is a whole number of gibsons at any unit and exact.
+ * from there along Cyberspace's +X, +Y and +Z: in this model's frame (the
+ * wire's Z negated, the bench's frame) that is the unit cell [0, 1] on every
+ * axis. A quarter turn about the origin carries that cell to a neighbour, so
+ * a turned shard built on whole units would land a cell off the one the
+ * cursor shows. The move takes the turned cell back onto it. Each component
+ * is 0 or 1, a whole unit, so the move is a whole number of gibsons at any
+ * unit and exact.
  */
 export function cornerTurnShift(turns: Turns): [number, number, number] {
   const lo: [number, number, number] = [Infinity, Infinity, Infinity]
   for (let i = 0; i < 8; i++) {
-    const q = turnDirection([i & 1, (i >> 1) & 1, -((i >> 2) & 1)], turns)
+    const q = turnDirection([i & 1, (i >> 1) & 1, (i >> 2) & 1], turns)
     for (let a = 0; a < 3; a++) lo[a] = Math.min(lo[a], q[a])
   }
-  // The cell's low corner in this frame is (0, 0, -1).
-  return [0 - lo[0] + 0, 0 - lo[1] + 0, -1 - lo[2] + 0]
+  // The cell's low corner in this frame is the origin.
+  return [0 - lo[0] + 0, 0 - lo[1] + 0, 0 - lo[2] + 0]
 }
 
 /**

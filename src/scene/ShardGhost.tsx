@@ -56,13 +56,12 @@ import { shardDeployPoint, shardOrigin, type ViewAxes } from '../lib/space'
 import { buildAt, buildPlane, buildStepOf } from '../lib/buildCursor'
 import { bearingOf, csDirection, frameOf, placedPose, snapOffered, type V3 } from '../lib/pose'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
-import { lookModelOf, sealingDoor, useShards } from '../store/useShards'
+import { lookModelOf, pendingCorner, sealingDoor, useShards } from '../store/useShards'
 import { seedDraftName } from '../store/plantSeed'
 import { seedSnapOffered, standArrows } from '../lib/seeds/orientation'
 import { SeedArrows } from './SeedArrows'
 import { ShardMesh } from './ShardMesh'
 import { shardRegionBox } from '../lib/clip'
-import { originIsCorner } from '../lib/shardOrigin'
 import { WorldLabel } from './WorldLabel'
 import { AudioSphereGhost } from './AudioSphereGhost'
 import { turnForDeploy } from '../lib/turn'
@@ -87,7 +86,10 @@ export function ShardGhost({ axes }: Props): JSX.Element | null {
   // What will land: the model turned by the deploy bar's TURN row, the same function the deploy uses.
   const deployTurn = useShards((s) => s.deployTurn)
   // A "corner" shard is moved back into the cursor's cell after the turn, exactly as the deploy moves it (lib/turn.ts turnForDeploy).
-  const shard = useMemo(() => (model ? turnForDeploy(model, deployTurn, originIsCorner(model)) : null), [model, deployTurn])
+  // Whether it is drawn from the corner: a shard by its own field, a chest or a door only by a custom look's
+  // closed model, one rule with the placing and the scene (store/useShards.ts pendingCorner, lib/looks.ts lookCorner).
+  const cornerShard = useShards(pendingCorner)
+  const shard = useMemo(() => (model ? turnForDeploy(model, deployTurn, cornerShard) : null), [model, deployTurn, cornerShard])
   // Only fog, glow or points: its glow drawn whatever the Settings switch says, and its outline over everything (softPick.tsx).
   const soft = useMemo(() => (shard ? softModel(shard) : false), [shard])
   const scaleExp = useCyberspace((s) => s.scaleExp)
@@ -107,8 +109,7 @@ export function ShardGhost({ axes }: Props): JSX.Element | null {
   // The cell it snaps to is the build STEP's, the zoom's unless a finer one is set.
   const step = useCyberspace(buildStepOf)
   // A "corner" shard is hidden where it fills the cursor's cube at every step (lib/space.ts cornerDeployPoint), as the deploy hides it.
-  // A chest or door whose custom look says corner snaps the same way (store/useShards.ts pendingCorner).
-  const cornerShard = (pending?.type === 'shard' || pending?.type === 'chest') && originIsCorner(model)
+  // A chest or door whose custom look says corner snaps the same way (cornerShard, above).
   // A portal on SELECT stays where HIDE held it while the cursor picks its endpoint, and after
   // CONFIRM until it is hidden or the cursor moves (store/portalDraft.ts `selecting`, `spot`).
   const held = usePortalDraft((s) => s.selecting)
@@ -117,7 +118,7 @@ export function ShardGhost({ axes }: Props): JSX.Element | null {
   const clipHeight = held?.height ?? deployHeight
   // A shard or a look lands where its own origin field says (DECK-0003 §1.21): from its gibson's centre, or
   // from its low corner for "corner", which at 2^0 fills the cursor's cube as a block there would.
-  const corner = originIsCorner(shard)
+  const corner = cornerShard
   const clip = useMemo(() => (shard ? shardRegionBox(at, clipHeight, unit, axes, corner) : undefined), [shard, at, clipHeight, unit, axes, corner])
 
   // Standing on the ground where it lands, if that is what is being deployed.

@@ -25,7 +25,7 @@
  */
 
 import { TICKS_PER_UNIT, ticksOf, type ShardModel } from 'sno-core/shards'
-import { deployPoint, type Position } from './space'
+import { shardDeployPoint, type Position } from './space'
 
 /** The model's reach from its origin, in ticks of its own grid (rounded up). */
 export function reachTicks(shard: Pick<ShardModel, 'vertices' | 'parts'>): number {
@@ -49,12 +49,16 @@ export function reachGibsons(shard: Pick<ShardModel, 'vertices' | 'parts'>, unit
   return (ticks * scale + per - 1n) / per
 }
 
-/** Whether a sphere of radius `r` gibsons around `p` lies in the aligned 2^h cube holding `p`. */
-export function fitsAt(p: Position, r: bigint, h: number): boolean {
+/**
+ * Whether a sphere of radius `r` gibsons around `p` lies in the aligned 2^h cube holding `p`. Drawn from its
+ * gibson's centre, the sphere reaches the gibsons from v - r to v + r; drawn from its low corner (`corner`,
+ * "origin": "corner", DECK-0003 §1.21) it is half a gibson lower on every axis, and reaches v - r to v + r - 1.
+ */
+export function fitsAt(p: Position, r: bigint, h: number, corner = false): boolean {
   const H = BigInt(h)
   for (const v of [p.x, p.y, p.z]) {
     const lo = v - r
-    const hi = v + r
+    const hi = corner && r > 0n ? v + r - 1n : v + r
     if (lo < 0n) return false
     if ((lo >> H) !== (v >> H) || (hi >> H) !== (v >> H)) return false
   }
@@ -131,10 +135,11 @@ export function outsideAt(center: Position, h: number, points: FitPoint[]): numb
  * `points` too; `null` when none does. The deploy point depends on the height,
  * so each is tried in turn.
  */
-export function fitHeightAll(reach: bigint, points: FitPoint[], cursor: Position, step: number, min: number, max: number): number | null {
+export function fitHeightAll(reach: bigint, points: FitPoint[], cursor: Position, step: number, min: number, max: number, corner = false): number | null {
   for (let h = Math.max(0, min); h <= max; h++) {
-    const at = deployPoint(cursor, step, h)
-    if (fitsAt(at, reach, h) && fitsAllAt(at, h, points)) return h
+    // Where the deploy would hide it at this height: a "corner" shard or look at the block's low corner (review of #988, M3).
+    const at = shardDeployPoint(cursor, step, h, corner)
+    if (fitsAt(at, reach, h, corner) && fitsAllAt(at, h, points)) return h
   }
   return null
 }
@@ -143,6 +148,6 @@ export function fitHeightAll(reach: bigint, points: FitPoint[], cursor: Position
  * The smallest height from `min` to `max` at which the whole model fits in the
  * region around where it would be hidden; `null` when none does.
  */
-export function fitHeight(shard: Pick<ShardModel, 'vertices' | 'parts'>, unit: number, cursor: Position, step: number, min: number, max: number): number | null {
-  return fitHeightAll(reachGibsons(shard, unit), [], cursor, step, min, max)
+export function fitHeight(shard: Pick<ShardModel, 'vertices' | 'parts'>, unit: number, cursor: Position, step: number, min: number, max: number, corner = false): number | null {
+  return fitHeightAll(reachGibsons(shard, unit), [], cursor, step, min, max, corner)
 }

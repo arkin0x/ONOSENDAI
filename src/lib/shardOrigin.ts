@@ -11,9 +11,9 @@
  * - absent, or any value but the exact word "corner": the gibson's centre,
  *   cut half a gibson outside its region's walls, exactly where every shard
  *   was drawn before the field existed. Old shards never move.
- * - "corner": the gibson's low corner in the shard's own frame, (x, y, z + 1)
- *   in Cyberspace's axes (space.ts shardOriginPoint), cut at its region's
- *   walls. A shard built on whole units then lines up with the blocks.
+ * - "corner": the gibson's low corner in Cyberspace's axes, (x, y, z)
+ *   (space.ts shardOriginPoint), cut at its region's walls. A shard built on
+ *   whole units then lines up with the blocks.
  *
  * Read forgiving, never a rejection: the field only says where a shape is
  * drawn, never what shape it is. sno-core carries a field it does not know in
@@ -59,12 +59,17 @@ export function originIsCorner(s: Pick<ShardModel, 'extra'> | null | undefined):
  * every reader reads as the centre). The same object when it already says
  * so, so an untouched shard stays untouched. Turning the corner off drops
  * whatever the field held, a word a later revision may add included, since
- * the author has just chosen the centre.
+ * the author has just chosen the centre; a field a later sno-core lifts to
+ * the top level is cleared there too, and the corner is written in `extra`.
  */
 export function withOrigin<T extends ShardModel>(s: T, corner: boolean): T {
+  const top = (s as { origin?: unknown }).origin
   const raw = s.extra?.[ORIGIN_FIELD]
-  if (corner ? raw === ORIGIN_CORNER : raw === undefined) return s
-  const { extra, ...rest } = s
+  // Already so: the corner read as the corner (top level or `extra`), or the centre with the field in neither place.
+  if (corner ? rawOrigin(s) === ORIGIN_CORNER : top === undefined && raw === undefined) return s
+  // A top-level field goes too (review of #988, L5): read first (rawOrigin), it would outvote what is written here.
+  const { extra, origin: _lifted, ...rest } = s as T & { origin?: unknown }
+  void _lifted
   const kept: Array<[string, unknown]> = extra ? Object.entries(extra).filter(([k]) => k !== ORIGIN_FIELD) : []
   if (corner) kept.push([ORIGIN_FIELD, ORIGIN_CORNER])
   return (kept.length ? { ...rest, extra: Object.fromEntries(kept) } : rest) as T

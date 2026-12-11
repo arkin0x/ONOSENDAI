@@ -689,7 +689,8 @@ export function lookTagsFor(choice: LookChoice, pose: LookPose): string[][] {
   if (choice.from === 'feed') return lookTags(posedWrapper(feedWrapper(choice.object, pose.unit), pose), null)
   if (choice.from === 'kept') return choice.tags.map((t) => [...t])
   // A custom look over what a tag carries goes as a sealed look (lib/sealedLooks.ts), up to the size limit of its own event.
-  if (choice.from === 'model') return lookTags(wireLook(choice.closed, pose), choice.open ? wireOpenLook(choice.open, pose) : null, sealedLookLimit())
+  // The open look turns as the closed one does, by the closed one's origin (lib/looks.ts lookCorner).
+  if (choice.from === 'model') return lookTags(wireLook(choice.closed, pose), choice.open ? wireOpenLook(choice.open, pose, originIsCorner(choice.closed)) : null, sealedLookLimit())
   const model = useWorkshop.getState().shards.find((s) => s.id === choice.shardId)
   if (!model) throw new Error('That model is no longer in your workshop.')
   return lookTags(posedLook(model, pose), null, sealedLookLimit())
@@ -1194,11 +1195,19 @@ export function copyLinedUp(s: { pending: DeployPending | null; placedLast: Plac
  * §1.21): a shard whose payload says "corner", or a chest or door whose look
  * does (a built-in look never does). It is then hidden where it fills the
  * cursor's cube (lib/space.ts cornerDeployPoint), as its ghost shows.
+ *
+ * A Shard Feed object, copied or LIVE LINKed, is read from the payload its
+ * author published (pendingShard: `pending.object.shard`), which a LIVE LINK
+ * republishes as it is: the snap is the published origin's (review of #988,
+ * L4). An author who later flips the field moves every LIVE LINK of it half a
+ * gibson, as any edit of theirs moves what it draws; the item's coordinate
+ * stays where it was hidden, and nothing here can know of a later version.
  */
 export function pendingCorner(s: Pick<ShardsState, 'pending' | 'pendingShard'>): boolean {
   const p = s.pending
   if (p?.type === 'shard') return originIsCorner(s.pendingShard())
-  if (p?.type === 'chest' && p.look) return originIsCorner(lookModelOf(p.look))
+  // Only a custom look, by its closed model, as the scene reads a placed one (lib/looks.ts lookCorner; review of #988, L1).
+  if (p?.type === 'chest' && p.look) return p.look.from !== 'builtin' && originIsCorner(lookModelOf(p.look))
   return false
 }
 

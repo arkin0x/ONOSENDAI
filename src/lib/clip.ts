@@ -83,10 +83,10 @@ export const FRAME_CENTRE: FrameFrom = { x: 0.5, y: 0.5, z: 0.5 }
 
 /**
  * The frame of a shard whose payload says `"origin": "corner"` (regionBox
- * `from`; DECK-0003 §1.21): its origin at (x, y, z + 1), its gibson's low
- * corner in its own frame (space.ts shardOriginPoint).
+ * `from`; DECK-0003 §1.21): its origin at (x, y, z), its gibson's low
+ * corner in Cyberspace's axes (space.ts shardOriginPoint).
  */
-export const FRAME_CORNER: FrameFrom = { x: 0, y: 0, z: 1 }
+export const FRAME_CORNER: FrameFrom = { x: 0, y: 0, z: 0 }
 
 /**
  * `from` is where the frame's origin sits from the coordinate `at`, in

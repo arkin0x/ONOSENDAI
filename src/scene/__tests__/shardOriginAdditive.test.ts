@@ -6,10 +6,10 @@
  * - Absent, or any value but the exact word "corner": the gibson's CENTRE,
  *   cut half a gibson outside its region's walls, exactly as every shard was
  *   drawn before the field. No shard already hidden moves.
- * - "corner": the gibson's LOW CORNER in the shard's own frame, (x, y, z + 1)
- *   in Cyberspace's axes (a SNO object's +Z is Cyberspace's -Z, DECK-0003
- *   §2), cut at the region's walls. A shape built on whole units from it
- *   fills whole blocks' cells (DECK-0009 §2.1).
+ * - "corner": the gibson's LOW CORNER in Cyberspace's axes, (x, y, z), cut
+ *   at the region's walls. A shape built on whole units from it along
+ *   Cyberspace's +X, +Y and +Z, as the workshop's bench builds, fills whole
+ *   blocks' cells (DECK-0009 §2.1).
  *
  * The two conventions live side by side in one world here: an old centre
  * shard and a new corner shard, each drawn, cut, ghosted and walled where its
@@ -38,6 +38,7 @@ import { withAnim } from '../../lib/anim'
 import { motionOffset, walkMotionOf } from '../../lib/walkMotion'
 import { blocked } from '../../lib/games/play'
 import { posedLook, posedWrapper, type Look } from '../../lib/looks'
+import { pendingCorner, type LookChoice } from '../../store/useShards'
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } } as ViewAxes
 /** The view frame WorldShards draws in by default: render Z is cyberspace -Z. */
@@ -51,15 +52,17 @@ function vtx(x: number, y: number, z: number): ShardVertex {
 }
 
 /**
- * A closed box from lo to hi, in the payload's own frame (DECK-0003 §2, as
- * the wire writes it), wound outward, that holds a walker; "corner" when
- * `corner`, no field otherwise. sno-core's model holds the wire's Z negated,
- * so Z is negated here, and the winding reversed with it.
+ * A closed box from lo to hi, wound outward, that holds a walker; "corner"
+ * when `corner`, no field otherwise. In sno-core's model frame, which is the
+ * workshop bench's: Cyberspace's axes, the wire's Z negated (DECK-0003 §2),
+ * so a box from [0, 0, 0] to [1, 1, 1] is the block the bench stamps at its
+ * origin (review of #988, B1; benchCornerLanding.test.ts builds it with the
+ * bench's own STAMP).
  */
 function box(lo: number[], hi: number[], corner: boolean, unit = 0): ShardModel {
-  const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => vtx(i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], -(i & 4 ? hi[2] : lo[2]) + 0))
+  const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => vtx(i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]))
   const quads = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
-  const faces = quads.flatMap(([a, b, c, d]) => [[a, c, b], [a, d, c]] as Array<[number, number, number]>)
+  const faces = quads.flatMap(([a, b, c, d]) => [[a, b, c], [a, c, d]] as Array<[number, number, number]>)
   const s: ShardModel = { ...newShard(`box ${lo} ${hi} ${unit} ${corner}`), unit, extent: 16, mode: 'solid', vertices: corners, faces }
   return withOrigin(withConstrain(s, 'all'), corner)
 }
@@ -118,6 +121,23 @@ describe('the field is read forgiving, and carried', () => {
     expect(withOrigin({ ...plain, extra: { origin: 'low-corner' } }, false).extra).toBeUndefined()
   })
 
+  it('withOrigin clears a field a later sno-core lifts to the top level, which would outvote `extra` (review of #988, L5)', () => {
+    const lifted = { ...newShard('lifted'), origin: 'corner' } as ShardModel & { origin?: unknown }
+    expect(originIsCorner(lifted)).toBe(true)
+    // Already the corner: untouched.
+    expect(withOrigin(lifted, true)).toBe(lifted)
+    // Off: gone from both places, so the centre is read.
+    const off = withOrigin({ ...lifted, extra: { origin: 'corner', glow: ['light', 60, 50] } }, false) as typeof lifted
+    expect('origin' in off).toBe(false)
+    expect(off.extra).toEqual({ glow: ['light', 60, 50] })
+    expect(originIsCorner(off)).toBe(false)
+    // On over another word at the top level: that word goes, and the corner is written where this client writes it.
+    const on = withOrigin({ ...newShard('w'), origin: 'low-corner' } as ShardModel, true) as typeof lifted
+    expect('origin' in on).toBe(false)
+    expect(on.extra?.origin).toBe(ORIGIN_CORNER)
+    expect(originIsCorner(on)).toBe(true)
+  })
+
   it('travels through sno-core read and write untouched, as a field it does not know', () => {
     const wire = { v: 2, name: 'c', unit: 0, mode: 'solid', vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], colors: [1, 1, 1], faces: [[0, 1, 2]], origin: 'corner' }
     const read = fromPayload(wire, 'c')!
@@ -167,12 +187,12 @@ describe('an old centre shard and a new corner shard in one world', () => {
     }
   })
 
-  it('the same cube drawn from the corner is half a gibson from the centre on every axis: back on X and Y, on to z + 1', () => {
+  it('the same cube drawn from the corner is half a gibson from the centre on every axis: back on X, Y and Z, to (x, y, z)', () => {
     for (const axes of [AXES, FLIPPED]) {
       const corner = shardOrigin(G(d1), alignedOrigin(anchor, 0), 0, axes, true)
       const centre = shardOrigin(G(d1), alignedOrigin(anchor, 0), 0, axes, false)
       expect(centre).toEqual(itemCentre(G(d1), alignedOrigin(anchor, 0), 0, axes))
-      ;[axes.right, axes.up, axes.out].forEach((a, i) => expect(centre[i] - corner[i]).toBe((a.axis === 'z' ? -0.5 : 0.5) * a.dir))
+      ;[axes.right, axes.up, axes.out].forEach((a, i) => expect(centre[i] - corner[i]).toBe(0.5 * a.dir))
     }
   })
 
@@ -186,9 +206,9 @@ describe('an old centre shard and a new corner shard in one world', () => {
     expect(old.clip.max[0]).toBe(15)
     expect(fresh.clip.min[0]).toBe(-1)
     expect(fresh.clip.max[0]).toBe(15)
-    // Z, flipped in this frame: the corner frame sits at z + 1, the walls at -4 and +12 about z, so -11 and +5 about z + 1, flipped.
-    expect(fresh.clip.min[2]).toBe(-11)
-    expect(fresh.clip.max[2]).toBe(5)
+    // Z, flipped in this frame: the corner frame sits at z, the walls at -4 and +12 about it, so -12 and +4, flipped.
+    expect(fresh.clip.min[2]).toBe(-12)
+    expect(fresh.clip.max[2]).toBe(4)
     // The old cut is exactly what every reader cut before the field (regionBox's default).
     expect(old.clip).toEqual(regionBox(at, 4, 0, FLIPPED))
     expect(shardCut(false)).toEqual({ margin: REGION_CUT_MARGIN, from: FRAME_CENTRE })
@@ -262,10 +282,10 @@ describe("WALK's walls are where each shard is drawn, both in one world", () => 
     }
   })
 
-  it('a two-gibson corner cube (unit 1) keeps a walker out of the eight gibsons it is drawn over: up X and Y from G, down Cyberspace Z from z + 1', async () => {
+  it('a two-gibson corner cube (unit 1) keeps a walker out of the eight gibsons it is drawn over: up X, Y and Z from G', async () => {
     const items = await wallsOf([{ shard: cornerCube(1), at: AT }])
     const free = reachable(items, [-2, -2, -2], [-2, -2, -3], [3, 3, 2])
-    for (let x = 0; x < 2; x++) for (let y = 0; y < 2; y++) for (let z = -1; z < 1; z++) expect(free.has(`${x},${y},${z}`)).toBe(false)
+    for (let x = 0; x < 2; x++) for (let y = 0; y < 2; y++) for (let z = 0; z < 2; z++) expect(free.has(`${x},${y},${z}`)).toBe(false)
     expect(free.size).toBe(6 ** 3 - 8)
   })
 
@@ -404,8 +424,8 @@ describe('the deploy keeps a corner shard in the cursor\'s cube', () => {
     turns.push([1, 1, 0], [1, 2, 3], [3, 1, 2])
     for (const t of turns) {
       const out = turnForDeploy(cornerCube(), t, true)
-      // The cell from its origin along its own +X, +Y and +Z: [0, 1] x [0, 1] x [-1, 0] in this frame.
-      expect(bounds(out), `turn ${t}`).toEqual([[0, 0, -1], [1, 1, 0]])
+      // The cell from its origin along Cyberspace's +X, +Y and +Z: [0, 1] on every axis in this frame.
+      expect(bounds(out), `turn ${t}`).toEqual([[0, 0, 0], [1, 1, 1]])
       // Whole units, so whole gibsons at any unit.
       for (const c of cornerTurnShift(t)) expect(Number.isInteger(c)).toBe(true)
     }
@@ -413,8 +433,9 @@ describe('the deploy keeps a corner shard in the cursor\'s cube', () => {
 
   it('a turned shape keeps its turn: a 2 by 1 by 1 bar turned a quarter about Y lies along Z, starting in the cursor\'s cell', () => {
     const bar = box([0, 0, 0], [2, 1, 1], true)
-    // In this frame, a quarter turn about Y takes +Z toward +X: the bar along X turns to lie along this frame's -Z.
-    expect(bounds(turnForDeploy(bar, [0, 1, 0], true))).toEqual([[0, 0, -2], [1, 1, 0]])
+    // In this frame, a quarter turn about Y takes +Z toward +X: the bar along X turns to lie along this frame's -Z,
+    // its first unit moved back onto the cursor's cell [0, 1] and its second in the cell past it.
+    expect(bounds(turnForDeploy(bar, [0, 1, 0], true))).toEqual([[0, 0, -1], [1, 1, 1]])
   })
 
   it('a centre shard is turned about its gibson\'s centre and never moved, and no turn is no change', () => {
@@ -446,9 +467,22 @@ describe('the deploy keeps a corner shard in the cursor\'s cube', () => {
 
   it('one rule for a look: only a custom look whose model says corner', () => {
     const corner = withOrigin({ ...newShard('L'), mode: 'solid', vertices: [], faces: [] } as ShardModel, true)
-    expect(lookCorner({ name: 'custom' }, corner)).toBe(true)
-    expect(lookCorner({ name: 'treasure' }, corner)).toBe(false)
-    expect(lookCorner({ name: 'custom' }, withOrigin(corner, false))).toBe(false)
+    expect(lookCorner({ name: 'custom', closed: corner })).toBe(true)
+    expect(lookCorner({ name: 'treasure', closed: corner })).toBe(false)
+    expect(lookCorner({ name: 'custom', closed: withOrigin(corner, false) })).toBe(false)
+  })
+
+  it("a look reads one origin, its closed model's, open or closed, everywhere (review of #988, L1, L2)", () => {
+    const closed = withOrigin({ ...newShard('closed'), mode: 'solid', vertices: [], faces: [] } as ShardModel, true)
+    const open = withOrigin(closed, false)
+    // An open model that says otherwise does not move the chest as it opens.
+    expect(lookCorner({ name: 'custom', closed })).toBe(true)
+    expect(lookCorner({ name: 'custom', closed: open })).toBe(false)
+    // Placing a chest: a built-in look never snaps to the corner, whatever its model says; a custom one by its closed model.
+    const pendingFor = (look: LookChoice) => pendingCorner({ pending: { type: 'chest', look } as never, pendingShard: () => null })
+    expect(pendingFor({ from: 'model', closed, open })).toBe(true)
+    expect(pendingFor({ from: 'model', closed: open, open: closed })).toBe(false)
+    expect(pendingFor({ from: 'builtin', name: 'treasure' })).toBe(false)
   })
 })
 
@@ -483,7 +517,7 @@ describe('a turned corner look lands where its ghost and the compose preview sho
     const landed = posedLook(look, { unit: 0, turn: [0, 1, 0], constrain: 'opaque' })
     const shown = turnForDeploy(look, [0, 1, 0], true)
     expect(landed.vertices).toEqual(shown.vertices)
-    expect(bounds(landed)).toEqual([[0, 0, -2], [1, 1, 0]])
+    expect(bounds(landed)).toEqual([[0, 0, -1], [1, 1, 1]])
     // A look without the field turns about its centre, as before.
     const old = box([-0.5, -0.5, -0.5], [0.5, 0.5, 0.5], false)
     expect(bounds(posedLook(old, { unit: 0, turn: [0, 1, 0], constrain: 'opaque' }))).toEqual(bounds(old))
@@ -492,6 +526,6 @@ describe('a turned corner look lands where its ghost and the compose preview sho
     const wrapper = withOrigin({ ...newShard('W'), mode: 'solid', vertices: [], faces: [], refs: [['a', `33331:${'a'.repeat(64)}:x`]], parts: [{ ref: 0, at: [0, 0, 0], turn: [0, 0, 0], step: 0 }] } as ShardModel, true)
     const posed = posedWrapper(wrapper, { unit: 0, turn: [0, 1, 0] })
     expect(posed.parts![0].at).toEqual(turnForDeploy(wrapper, [0, 1, 0], true).parts![0].at)
-    expect(posed.parts![0].at).toEqual([120, 0, 0])
+    expect(posed.parts![0].at).toEqual([0, 0, 120])
   })
 })

@@ -490,20 +490,20 @@ export function wallMesh(shard: ShardModel, placed: readonly Placed[], pose?: Po
  *
  * Only for a shard that says "origin": "corner" (DECK-0003 §1.21). A walker
  * is a point at the centre of its gibson (DECK-0003 §1.12), and such a shard
- * is drawn with its origin at its gibson's low corner in its own frame,
- * (x, y, z + 1) in Cyberspace's axes (space.ts shardOriginPoint), so a
- * walker's offset from its origin is a whole number of gibsons plus a half
- * on every axis. Every test WALK makes is written in
- * whole gibsons from the shard's coordinate: the bigint boxes a step is set
- * aside by, the reach, the rooms. Moving the walls half a gibson, once, where
- * they are built, keeps all of that whole, and the walls are still exactly
- * where the shard is drawn: down X and Y, and up Cyberspace's Z, which is
- * the shard's own -Z and the render frame's -Z. Half a gibson is a power of
- * two of a model unit, so the move is exact in a double.
+ * is drawn with its origin at its gibson's low corner in Cyberspace's axes,
+ * (x, y, z) (space.ts shardOriginPoint), so a walker's offset from its
+ * origin is a whole number of gibsons plus a half on every axis. Every test
+ * WALK makes is written in whole gibsons from the shard's coordinate: the
+ * bigint boxes a step is set aside by, the reach, the rooms. Moving the walls
+ * half a gibson, once, where they are built, keeps all of that whole, and the
+ * walls are still exactly where the shard is drawn: down Cyberspace's X, Y
+ * and Z, and so up the render frame's Z, which is Cyberspace's Z flipped.
+ * Half a gibson is a power of two of a model unit, so the move is exact in a
+ * double.
  */
 export function walkerShift(unit: number): [number, number, number] {
   const h = 0.5 / 2 ** unit
-  return [-h, -h, -h]
+  return [-h, -h, h]
 }
 
 /** Two faces this close along a step, as a share of its distance (at least one model unit), are flush: float rounding only. */

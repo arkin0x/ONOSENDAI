@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { TICKS_PER_UNIT } from 'sno-core/shards'
 import { fitCause, fitHeight, fitHeightAll, fitsAllAt, fitsAt, outsideAt, reachGibsons, reachTicks, sizeHeight, type FitPoint } from '../deployFit'
-import { deployPoint, type Position } from '../space'
+import { cornerDeployPoint, deployPoint, type Position } from '../space'
 
 const T = TICKS_PER_UNIT
 const cube = (n: number) => ({ vertices: [[0, 0, 0], [n, 0, 0], [0, n, 0], [n, n, n]].map((p) => ({ p: p as [number, number, number], c: [1, 1, 1] as [number, number, number] })), parts: undefined })
@@ -52,6 +52,35 @@ describe('fitHeight', () => {
 
   it('a region can never reach below zero on an axis', () => {
     expect(fitsAt(at(3n), 5n, 10)).toBe(false)
+  })
+})
+
+/**
+ * A "corner" shard (DECK-0003 §1.21) is hidden at its block's low corner
+ * (lib/space.ts cornerDeployPoint), not the block's centre, and drawn from its
+ * gibson's low corner: the automatic height is fitted there (review of #988, M3).
+ */
+describe('fitHeight for a "corner" shard', () => {
+  it('drawn from the corner, a reach of r covers gibsons v - r to v + r - 1', () => {
+    // From the centre the sphere at 14 reaches 16, past the 8..15 cube; from the corner it reaches 15, inside.
+    expect(fitsAt(at(14n, 10n, 10n), 2n, 3)).toBe(false)
+    expect(fitsAt(at(14n, 10n, 10n), 2n, 3, true)).toBe(true)
+    // Downward the two are alike.
+    expect(fitsAt(at(9n, 10n, 10n), 2n, 3, true)).toBe(false)
+    expect(fitsAt(at(10n, 10n, 10n), 2n, 3, true)).toBe(true)
+  })
+
+  it('is fitted where it is hidden, at the block low corner a fit at the centre would cut off', () => {
+    const big = 1n << 20n
+    const cursor = at(big + 5n, big + 5n, big + 5n)
+    const r = reachGibsons(cube(1), 0)
+    const h = fitHeight(cube(1), 0, cursor, 3, 0, 40, true)!
+    expect(fitsAt(cornerDeployPoint(cursor, 3, h), r, h, true)).toBe(true)
+    for (let lower = 0; lower < h; lower++) expect(fitsAt(cornerDeployPoint(cursor, 3, lower), r, lower, true)).toBe(false)
+    // Fitted at the centre it took a small height, whose region the shard, hidden at the corner, leaves.
+    const centre = fitHeight(cube(1), 0, cursor, 3, 0, 40)!
+    expect(centre).toBeLessThan(h)
+    expect(fitsAt(cornerDeployPoint(cursor, 3, centre), r, centre, true)).toBe(false)
   })
 })
 

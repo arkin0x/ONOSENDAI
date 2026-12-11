@@ -6242,7 +6242,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
    - a phone's card: the pad down the left, standing on the card's foot; the name and the distance beside it;
    - a narrow card (the pager's column beside it, from 900px wide): the name across the top, the pad and the distance
      under it;
-   - the compact card (a short screen, below): all of it in one row. */
+   - the compact card (a short screen, below): the arrows still 3 by 2, the distance and the zoom beside them. */
 .dcard.dcard--moves {
   container: dmove / inline-size;
   --dmove-gap: 4px;
@@ -21761,34 +21761,23 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @container dtrack (max-height: 124px) {
   .dcards__track > .dcard > .dcard__controls { height: 36px; }
 }
-/* MOVE's compact face: the nine keys in one row under its name and value, FAR, up and NEAR, left, down and right, then
-   −, the scale and +, every key 36px. */
+/* MOVE's compact face (a short card): the six arrows stay NUDGE's 3 by 2 pad, as everywhere else (owner, 2026-12-11:
+   "the layout should be 3x2: forward (into screen), up, backward (out of screen), then the next row right below it:
+   left, down, right"): FAR, up and NEAR over left, down and right, the distance beside the top row and the zoom beside
+   the lower one, the name line and the foot gone (the tab says MOVE). The two rows share the card's height, 36px each
+   at most; on a card too narrow for both columns the arrows keep theirs and the distance's column gives way (over
+   MAIN the zoom stands hidden there). */
 @container dtrack (max-height: 124px) {
-  .dcards__track > .dcard.dcard--moves { --dmove-key: 36px; --dmove-gap: 4px; }
-  .dcards__track > .dcard.dcard--moves > .dcard__controls { grid-column: 1 / -1; grid-row: 6; align-self: auto; align-content: normal; height: 36px; margin-top: var(--dcard-pad, 9px); grid-template-columns: repeat(3, var(--dmove-w)); grid-template-rows: 100%; }
+  .dcards__track > .dcard.dcard--moves { --dmove-key: 36px; --dmove-gap: 4px; --dcard-pad: 4px; }
+  .dcards__track > .dcard.dcard--moves > .dcard__head,
+  .dcards__track > .dcard.dcard--moves > .dcard__foot { display: none; }
+  .dcards__track > .dcard.dcard--moves > .dcard__controls { grid-column: 1 / -1; grid-row: 1 / -1; align-self: stretch; justify-content: center; align-content: center; height: auto; margin: 0; grid-template-columns: var(--dmove-w) minmax(0, var(--dmove-w)); grid-template-rows: repeat(2, minmax(0, var(--dmove-key))); gap: var(--dmove-gap); }
   .dcards__track > .dcard.dcard--moves .dmove--top { grid-column: 1; grid-row: 1; }
-  .dcards__track > .dcard.dcard--moves .dmove--low { grid-column: 2; grid-row: 1; }
-  .dcards__track > .dcard.dcard--moves .dmove--zoom { grid-column: 3; grid-row: 1; }
-}
-/* A compact MOVE card too narrow for the one row (a short phone on its side, the cards docked at the left short of the
-   cross): the six arrows across the top, the zoom under the first three and the distance under the last three, the
-   name line gone (the tab says MOVE). The zoom takes what height is left, 30px at most, so it fits from a card 70px
-   tall (a phone on its side with its browser's bars). */
-@container dtrack (max-height: 124px) {
-  @container dmove (max-width: 355px) {
-    .dcards__track > .dcard.dcard--moves { --dcard-pad: 4px; }
-    .dcards__track > .dcard.dcard--moves > .dcard__head,
-    .dcards__track > .dcard.dcard--moves > .dcard__foot { display: none; }
-    .dcards__track > .dcard.dcard--moves > .dcard__controls { grid-column: 1 / -1; grid-row: 1 / -1; align-self: stretch; justify-content: center; align-content: start; height: auto; margin: 0; grid-template-columns: var(--dmove-w) var(--dmove-w); grid-template-rows: var(--dmove-key) minmax(0, 30px); column-gap: var(--dmove-gap); row-gap: 3px; }
-    .dcards__track > .dcard.dcard--moves .dmove--top { grid-column: 1; grid-row: 1; }
-    .dcards__track > .dcard.dcard--moves .dmove--low { grid-column: 2; grid-row: 1; }
-    .dcards__track > .dcard.dcard--moves .dmove--zoom { grid-column: 1; grid-row: 2; }
-    .dcards__track > .dcard.dcard--moves .dmove--zoom .dmove__keyhint { display: none; }
-    .dcards__track > .dcard.dcard--moves .dmove--zoom .dmove__key { padding-bottom: 0; }
-    .dcards__track > .dcard.dcard--moves > .dcard__value { grid-column: 1 / -1; grid-row: 1 / -1; position: absolute; left: 50%; top: calc(var(--dmove-key) + 3px); height: min(30px, calc(100% - var(--dmove-key) - 3px)); width: calc(var(--dmove-w)); transform: translateX(calc(var(--dmove-gap) / 2)); display: flex; flex-direction: column; align-items: center; justify-content: center; margin: 0; font-size: 15px; line-height: 16px; pointer-events: none; }
-    /* Its unit under it, so the number reads (re-review of #1149: a bare 3). */
-    .dcards__track > .dcard.dcard--moves > .dcard__value::after { content: 'AWAY'; font-size: 8px; line-height: 9px; letter-spacing: 0.14em; color: var(--dim); }
-  }
+  .dcards__track > .dcard.dcard--moves .dmove--low { grid-column: 1; grid-row: 2; }
+  .dcards__track > .dcard.dcard--moves .dmove--zoom { grid-column: 2; grid-row: 2; }
+  /* The distance in the top row's place beside the arrows, its unit under it, so the number reads (re-review of #1149: a bare 3). */
+  .dcards__track > .dcard.dcard--moves > .dcard__value { grid-column: 1 / -1; grid-row: 1 / -1; position: absolute; left: max(calc(var(--dcard-pad) + var(--dmove-w) + var(--dmove-gap)), calc(50% + var(--dmove-gap) / 2)); right: max(var(--dcard-pad), calc(50% - var(--dmove-gap) / 2 - var(--dmove-w))); top: max(var(--dcard-pad), calc(50% - var(--dmove-gap) / 2 - var(--dmove-key))); bottom: calc(50% + var(--dmove-gap) / 2); display: flex; flex-direction: column; align-items: center; justify-content: center; margin: 0; font-size: 15px; line-height: 16px; pointer-events: none; }
+  .dcards__track > .dcard.dcard--moves > .dcard__value::after { content: 'AWAY'; font-size: 8px; line-height: 9px; letter-spacing: 0.14em; color: var(--dim); }
 }
 /* The deck's paging keys (PageUp / PageDown; no Shift, review of #1109) boxed beside the card's place, as every printed
    key is (terrain/TerrainKey.tsx), with a mouse only, and not on a compact card (its one line is its name and value). */

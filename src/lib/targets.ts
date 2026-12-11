@@ -33,6 +33,11 @@ export interface CyberTarget {
   radius?: bigint
   /** Someone in the sector you have not targeted: the same marker, dimmer. */
   presence?: boolean
+  /**
+   * A beacon flare burning (store/useFlares.ts): its lighter, its block's colour, and whether the marker carries the
+   * thin line with sparks that stands for its plume when the plume is out of reach (lib/flare/flareView.ts).
+   */
+  flare?: { pubkey: string; plane: number; color: string; line: boolean }
 }
 
 /**

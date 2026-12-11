@@ -42,6 +42,7 @@ import { useEffect, useRef } from 'react'
 import { formatDistance } from 'sno-core/scale'
 import { targetScreens, viewAxis, viewLens, type CyberTarget, type TargetScreen } from '../lib/targets'
 import { labelDrop } from '../lib/avatarLabel'
+import { Flame } from 'lucide-react'
 import { edgePlace, hiddenByCover, markerBox, type Reach } from '../lib/markerClear'
 import { backDirection, backMode, edgeRect, flipFrom, mirrorReach, onFrame, perimeterClear, perimeterOf, pickSide, type BackSide } from '../lib/behindMarker'
 import type { Box, Cover } from '../lib/coverBand'
@@ -499,23 +500,34 @@ export function Targets({ targets }: Props): JSX.Element {
 const IS_PUBKEY = /^[0-9a-f]{64}$/i
 
 function TargetMarker({ target }: { target: CyberTarget }): JSX.Element {
-  const person = IS_PUBKEY.test(target.id)
-  const profile = useProfile(person ? target.id : null)
+  const who = target.flare?.pubkey ?? target.id
+  const person = IS_PUBKEY.test(who)
+  const profile = useProfile(person ? who : null)
   const name = (person && profile?.name) || target.label
+  const flare = target.flare
   return (
-    <div className={`target${target.presence ? ' target--presence' : ''}`} data-target={target.id} style={{ color: target.color }}>
+    <div className={`target${target.presence ? ' target--presence' : ''}${flare ? ' target--flare' : ''}${flare?.line ? ' target--flare-far' : ''}`} data-target={target.id} style={{ color: target.color, ...(flare ? { ['--flare' as string]: flare.color } : {}) }}>
       <span className="target__ring" />
       {/* Points along +x unrotated, so a rotation by the screen bearing aims it
           at the target. The previous glyph pointed up and left, which put every
           chevron 135 degrees off. */}
       <span className="target__arrow">➤</span>
+      {/* A flare out of reach of its plume: a thin line with a few sparks over its marker (lib/flare/flareView.ts). */}
+      {flare?.line && <span className="target__flareline" aria-hidden><i /><i /><i /></span>}
       <span className="target__body">
-        {person && <ProfilePic pubkey={target.id} size={18} />}
+        {person && <ProfilePic pubkey={who} size={18} />}
         <span className="target__text">
-          <span className="target__label">{name}</span>
+          <span className="target__label">{name}{flare && <FlareMark />}</span>
           <span className="target__dist" />
         </span>
       </span>
+      {/* A flare's marker is a way to it: tapped, the view goes where it burns (store/flareView.ts). */}
+      {flare && <button type="button" className="target__tap" aria-label={`View ${name}'s flare`} onClick={() => { void import('../store/flareView').then((m) => m.viewFlare({ at: target.at, plane: flare.plane, pubkey: flare.pubkey })) }} />}
     </div>
   )
+}
+
+/** The flare's mark after a lighter's name: a small flame in the flare's colour, flickering (still under reduced motion). */
+function FlareMark(): JSX.Element {
+  return <span className="flare-mark" aria-label="lit a flare"><Flame size={12} strokeWidth={2.25} aria-hidden /></span>
 }

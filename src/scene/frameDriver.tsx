@@ -14,6 +14,8 @@
 
 import { useSmashFx } from '../store/useSmashFx'
 import { fuseBurning, useQuarry } from '../store/useQuarry'
+import { flaresAnimating } from './Flares'
+import { useFlares } from '../store/useFlares'
 import { dropsFlying } from '../store/quarryHoming'
 import { portalsAnimating } from './portalRegistry'
 import { useBlueprints } from '../store/useBlueprints'
@@ -70,13 +72,15 @@ export function viewBusy(): boolean {
   if (dropsFlying()) return true
   // A portal window near and on screen: its shimmer moves, and its live view with the world (scene/portalRegistry.ts).
   if (portalsAnimating()) return true
+  // A beacon flare's fuse or plume drawn: it moves every frame (scene/Flares.tsx; still under reduced motion).
+  if (flaresAnimating()) return true
   for (const _ in useOpenCeremony.getState().playing) return true
   return false
 }
 
 /** Stores whose every change means the view may be about to change: wake on it. */
 // WALK's queue and TERRAIN's field among them: a step queued or a block mined wakes the view on its own frame.
-const STORES = [useCyberspace, useHyperspace, useShards, useTv, useDemo, useBuilder, useCeremony, useOpenCeremony, useViewFly, useSmashFx, useBlueprints, useQuarry, useWalk, useTerrain] as const
+const STORES = [useCyberspace, useHyperspace, useShards, useTv, useDemo, useBuilder, useCeremony, useOpenCeremony, useViewFly, useSmashFx, useBlueprints, useQuarry, useWalk, useTerrain, useFlares] as const
 
 /** How often the terrain's group is looked for in the scene while it is not there (a walk of the whole scene). */
 const TERRAIN_LOOK_MS = 1000

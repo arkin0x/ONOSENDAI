@@ -7457,6 +7457,71 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 }
 .target[data-flip='yes'] .target__text { align-items: flex-end; }
 
+/* A beacon flare's marker (hud/Targets.tsx, owner 2026-12-11): its lighter's name with a small flame in the flare's
+ * colour after it, flickering; out of reach of its plume, a thin line with a few sparks rising over the ring. The
+ * marker takes a tap (VIEW the flare); nothing else on the layer does. */
+.flare-mark {
+  display: inline-flex;
+  vertical-align: -2px;
+  margin-left: 5px;
+  color: var(--flare, currentColor);
+  filter: drop-shadow(0 0 3px var(--flare, currentColor));
+  animation: flare-mark-flicker 1.3s steps(1, end) infinite;
+}
+@keyframes flare-mark-flicker {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  23% { opacity: 0.72; transform: scale(0.92); }
+  41% { opacity: 1; transform: scale(1.06); }
+  67% { opacity: 0.84; transform: scale(0.97); }
+}
+.target__flareline {
+  left: -0.5px;
+  bottom: 6px;
+  width: 1.5px;
+  height: 80px;
+  /* No bare color-mix() (Safari 15.4, the header): a plain fade here, the softer mix in @supports below. */
+  background: linear-gradient(0deg, var(--flare), transparent);
+  opacity: 0.85;
+  pointer-events: none;
+}
+.target__flareline i {
+  position: absolute;
+  left: -1px;
+  bottom: 0;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--flare);
+  box-shadow: 0 0 4px var(--flare);
+  opacity: 0;
+  animation: flare-line-spark 2.4s linear infinite;
+}
+.target__flareline i:nth-child(2) { animation-delay: -0.8s; left: 1px; }
+.target__flareline i:nth-child(3) { animation-delay: -1.6s; left: -2px; }
+@keyframes flare-line-spark {
+  0% { transform: translateY(0); opacity: 0; }
+  12% { opacity: 0.9; }
+  100% { transform: translateY(-74px); opacity: 0; }
+}
+.target[data-mode='off'] .target__flareline,
+.target[data-mode='back'] .target__flareline { display: none; }
+.target__tap {
+  left: -18px;
+  top: -18px;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  padding: 0;
+  pointer-events: auto;
+  cursor: pointer;
+}
+@media (prefers-reduced-motion: reduce) {
+  .flare-mark, .target__flareline i { animation: none; }
+  .target__flareline i:first-child { opacity: 0.8; transform: translateY(-20px); }
+}
+
 /* ---------- Identity panel: who is signing ---------- */
 .identity__who {
   display: flex;
@@ -19759,6 +19824,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .statchip:focus-visible { --border-w: 2px; --border-c: #fff; }
 .statchip--nearby svg { color: #5ff3ff; }
 .statchip--presence svg { color: #ffb020; }
+/* A beacon flare someone lit (hud/FlareChip.tsx): their face and the flare's flame, in its colour. */
+.statchip--flare { gap: 4px; }
+.statchip--flare .flare-mark { margin-left: 0; }
 /* NOW PLAYING's audio mark in the Bitcoin orange it wore as a pill; MUTE ALL on, the chip's line in the speaker's amber. */
 .statchip--audio svg { color: #f7931a; }
 .statchip.is-muted { --border-c: rgba(255, 181, 71, 0.7); }
@@ -21865,3 +21933,22 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .cslinks__btn.is-on { --cham-line: rgba(0, 229, 255, 0.75); }
 .cslinks__btn.is-on svg { color: var(--accent); }
+
+/* A beacon flare's picture in a slot and on a bag tile (hud/flare/FlareFace.tsx): the canister, its flame while lit. */
+.flare-face { display: block; }
+@supports (color: color-mix(in srgb, red 50%, red)) {
+  .flare-face { filter: drop-shadow(0 0 3px color-mix(in srgb, var(--flare) 45%, transparent)); }
+  .target__flareline {
+    background: linear-gradient(0deg, var(--flare), color-mix(in srgb, var(--flare) 30%, transparent) 60%, transparent);
+    box-shadow: 0 0 4px color-mix(in srgb, var(--flare) 60%, transparent);
+    opacity: 1;
+  }
+}
+.flare-face__flame { transform-origin: 16px 9px; animation: flare-face-flame 0.9s steps(1, end) infinite; }
+@keyframes flare-face-flame {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  33% { transform: scale(0.86, 1.08); opacity: 0.85; }
+  66% { transform: scale(1.08, 0.92); opacity: 0.95; }
+}
+.terrain-slot--flare .flare-face { width: 72%; height: 72%; }
+@media (prefers-reduced-motion: reduce) { .flare-face__flame { animation: none; } }

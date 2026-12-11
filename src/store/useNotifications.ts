@@ -28,7 +28,7 @@
 
 import { create } from 'zustand'
 import { relaysFor } from '../lib/inbox'
-import { classify, mergeNotifications, notificationFilters, resolve, unreadCount, type Candidate, type Known, type Notification, type Target } from '../lib/notifications'
+import { classify, madeHere, mergeNotifications, notificationFilters, resolve, unreadCount, type Candidate, type Known, type Notification, type Target } from '../lib/notifications'
 import { GENERAL_RELAYS } from '../lib/contacts'
 import { onCanonicalSignIn, queryAny, queryAnyChecked, type ReadTrouble } from '../lib/relay'
 import { decryptForRegion } from '../lib/shardCrypto'
@@ -59,14 +59,14 @@ export const MENTIONS_KEPT = 100
 function loadMentions(me: string): Notification[] {
   try {
     const list = JSON.parse(localStorage.getItem(MENTIONS_KEY(me)) ?? '[]') as unknown
-    return Array.isArray(list) ? (list as Notification[]).filter((n) => n && n.what === 'mention' && typeof n.id === 'string') : []
+    return Array.isArray(list) ? (list as Notification[]).filter((n) => n && madeHere(n) && typeof n.id === 'string') : []
   } catch {
     return []
   }
 }
 
 function saveMentions(me: string, items: readonly Notification[]): void {
-  const kept = items.filter((n) => n.what === 'mention').slice(0, MENTIONS_KEPT)
+  const kept = items.filter((n) => madeHere(n)).slice(0, MENTIONS_KEPT)
   try { localStorage.setItem(MENTIONS_KEY(me), JSON.stringify(kept)) } catch { /* private mode: kept for this session */ }
 }
 

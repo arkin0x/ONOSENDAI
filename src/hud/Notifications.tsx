@@ -31,7 +31,7 @@
 
 import { BackupTrouble, RelayTrouble } from './RelayTrouble'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AtSign, MessageCircle, MessageSquare } from 'lucide-react'
+import { AtSign, MessageCircle, MessageSquare, Flame } from 'lucide-react'
 import { nip19 } from 'nostr-tools'
 import { itemToView, landingOf, publicThingName, publishedShardOnly, theirPublishedShard, type Notification } from '../lib/notifications'
 import { reactionGlyph } from '../lib/social'
@@ -61,6 +61,13 @@ import { previewText } from '../lib/mentions'
 import { useMutes } from '../store/useMutes'
 import { hidesThing, type Muted } from '../lib/muteList'
 import { ModalClose } from './ui/ModalClose'
+import { viewFlare } from '../store/flareView'
+import { coordToXyz, hexToCoord } from 'cyberspace-core'
+
+/** A `C` coordinate's place, or null when it is not one. */
+function coordOf(hex: string): { x: bigint; y: bigint; z: bigint } | null {
+  try { const p = coordToXyz(hexToCoord(hex)); return { x: p.x, y: p.y, z: p.z } } catch { return null }
+}
 
 /**
  * The glyph a notification leads with: the reaction itself, or for words the
@@ -70,6 +77,7 @@ import { ModalClose } from './ui/ModalClose'
 function glyphOf(n: Notification): JSX.Element {
   if (n.what === 'comment') return <MessageCircle className="notif__icon" size={16} strokeWidth={2.25} aria-hidden />
   if (n.what === 'mention') return <AtSign className="notif__icon" size={16} strokeWidth={2.25} aria-hidden />
+  if (n.what === 'flare') return <Flame className="notif__icon" size={16} strokeWidth={2.25} aria-hidden />
   return n.image ? <img className="reactions__img" src={n.image} alt={n.content} /> : <>{reactionGlyph(n.content)}</>
 }
 
@@ -81,6 +89,7 @@ function mentionWords(n: Notification, max = 60): string {
 
 function verbOf(n: Notification): string {
   if (n.what === 'mention') return 'tagged you in local chat'
+  if (n.what === 'flare') return 'lit a flare'
   // A shard you published and never hid here is seen in other clients' feeds,
   // and reacted to there: it is your shard, not a hidden item (2026-11-02).
   const rows = useShards.getState().mine
@@ -241,6 +250,14 @@ async function itemOfThread(comment: { kind: number; tags: string[][] }): Promis
 export async function view(n: Notification): Promise<string | null> {
   // A tag in local chat: the dock, scrolled to that line, with no modal over it.
   if (n.on.type === 'chat') { leaveModals(); useChat.getState().reveal(n.on.id); return null }
+  // A flare: the view where it burns, to spectate (store/flareView.ts), the modals out of the way.
+  if (n.on.type === 'flare') {
+    const at = coordOf(n.on.coord)
+    if (!at) return 'That flare names no place.'
+    leaveModals()
+    viewFlare({ at, plane: n.on.plane, pubkey: n.from })
+    return null
+  }
   // Only the latest VIEW opens anything, and only while the list is up: a
   // slow relay read that answers after the player moved on opens nothing.
   const ticket = ++viewing

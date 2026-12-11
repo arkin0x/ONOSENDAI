@@ -1,0 +1,154 @@
+/**
+ * Flares.tsx - beacon flares in the scene (store/useFlares.ts holds them;
+ * scene/flarePlume.ts draws one).
+ *
+ * Each flare shown (yours, from its fuse on; everyone else's burning, muted
+ * ones left out) is a canister standing in its cell and, once its work is
+ * done, its plume: a column of sparks a hundred gibsons tall with fog at its
+ * foot, in its block's colour, and for the rare band a fan of light lines and
+ * the block's own effect (lib/flare/flareLook.ts). While its work runs only
+ * the lit fuse sputters at its foot. Nothing is said about it in the HUD.
+ *
+ * Drawn where it is in this plane and this sector, or nearer than
+ * PLUME_NEAR across a sector's edge (lib/flare/flareView.ts); further off its
+ * marker carries a thin line instead (hud/Targets.tsx). At most PLUMES_DRAWN
+ * at once, the nearest. Tapping one VIEWs where it stands.
+ *
+ * Every plume is three draws and a few uniforms a frame. It asks for every
+ * frame while one is drawn (frameDriver viewBusy via flaresAnimating), never
+ * under reduced motion, which holds each still at a moment that shows it.
+ */
+
+import { useEffect, useMemo, useRef } from 'react'
+import { useFrame } from '@react-three/fiber'
+import { Group, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, Points, ShaderMaterial, type Camera } from 'three'
+import { useFlares, shownFlares, type ShownFlare } from '../store/useFlares'
+import { useCyberspace } from '../store/useCyberspace'
+import { useMutes } from '../store/useMutes'
+import { flareLook } from '../lib/flare/flareLook'
+import { plumeShown, within } from '../lib/flare/flareView'
+import { reducedMotionNow } from '../lib/reducedMotion'
+import type { Position, ViewAxes } from '../lib/space'
+import { ChronoClock, GenesisRig, Heartbeat, canisterGeometry, chronoRings, plumePoints, plumeQuads, plumeUniforms, pointsMaterial, quadsMaterial, type PlumeUniforms } from './flarePlume'
+import { glyphAtlas } from './glyphAtlas'
+import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
+import { TapTarget } from './TapTarget'
+import { viewFlare } from '../store/flareView'
+
+/** The most plumes drawn at once: the nearest. */
+export const PLUMES_DRAWN = 8
+
+let drawing = 0
+/** Whether a plume is being drawn and moves: the frame driver keeps frames coming (never under reduced motion). */
+export function flaresAnimating(): boolean {
+  return drawing > 0 && !reducedMotionNow()
+}
+
+/** A moment a still plume is held at, under reduced motion: its rings, glyphs and sparks all showing, Singularity's beam up. */
+const STILL_T = 7.3
+
+/** A seed from a flare's key: the same plume for the same flare everywhere. */
+function seedOf(key: string): number {
+  let h = 2166136261
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619)
+  return h >>> 0
+}
+
+/** Sum of the absolute differences, as a number: for choosing the nearest (gibsons; big ones lose digits, which is fine). */
+function far(a: Position, b: Position): number {
+  const d = (x: bigint, y: bigint): number => Math.abs(Number(x - y))
+  return d(a.x, b.x) + d(a.y, b.y) + d(a.z, b.z)
+}
+
+/** The flares drawn as plumes from `from` in `plane`: in reach, nearest first, at most PLUMES_DRAWN. */
+export function plumesFrom(flares: readonly ShownFlare[], from: Position, plane: number): ShownFlare[] {
+  return flares.filter((f) => plumeShown(f.at, f.plane, from, plane)).sort((a, b) => far(a.at, from) - far(b.at, from)).slice(0, PLUMES_DRAWN)
+}
+
+/** Pixels to a view unit at a distance of one, for the shaders' point sizes and line floors. */
+function pxPerUnit(camera: Camera, heightPx: number): number {
+  const fov = camera instanceof PerspectiveCamera ? camera.fov : 50
+  return heightPx / (2 * Math.tan((fov * Math.PI) / 360))
+}
+
+function Plume({ flare, axes }: { flare: ShownFlare; axes: ViewAxes }): JSX.Element {
+  const group = useRef<Group>(null)
+  const look = flareLook(flare.block)
+  const seed = seedOf(flare.key)
+  const made = useMemo(() => {
+    const u: PlumeUniforms = plumeUniforms(look, look.fx === 'static' ? glyphAtlas() : null)
+    const pts = new Points(plumePoints(look, seed), pointsMaterial(u))
+    const quads = new Mesh(plumeQuads(look, seed), quadsMaterial(u))
+    const can = new Mesh(canisterGeometry(look.color), new MeshBasicMaterial({ vertexColors: true, toneMapped: false }))
+    for (const o of [pts, quads, can]) { o.frustumCulled = false; o.raycast = () => {} }
+    pts.renderOrder = 12
+    quads.renderOrder = 11
+    const heart = look.fx === 'heartbeat' ? new Heartbeat() : null
+    const chrono = look.fx === 'echo' ? new ChronoClock(chronoRings(seed)) : null
+    const gold = look.fx === 'genesis' ? new GenesisRig() : null
+    return { u, pts, quads, can, heart, chrono, gold }
+  }, [look, seed])
+  useEffect(() => () => {
+    made.pts.geometry.dispose(); (made.pts.material as ShaderMaterial).dispose()
+    made.quads.geometry.dispose(); (made.quads.material as ShaderMaterial).dispose()
+    made.can.geometry.dispose(); (made.can.material as MeshBasicMaterial).dispose()
+  }, [made])
+  const born = useRef(performance.now())
+  const m = useMemo(() => new Matrix4(), [])
+  useFrame((state) => {
+    const g = group.current
+    if (!g) return
+    const zoom = drawnScale()
+    originMatrix(flare.at, axes, zoom, m)
+    g.matrix.copy(m)
+    g.matrixWorldNeedsUpdate = true
+    const u = made.u
+    const still = reducedMotionNow()
+    const t = still ? STILL_T : (performance.now() - born.current) / 1000
+    u.uTime.value = t
+    u.uIntro.value = t
+    u.uK.value = 2 ** -zoom
+    u.uPx.value = pxPerUnit(state.camera, state.size.height * state.viewport.dpr)
+    u.uMining.value = flare.mining ? 1 : 0
+    if (!flare.mining) {
+      if (made.heart) u.uPulse.value = made.heart.tick(t, u.uData.value)
+      made.chrono?.tick(t, u.uData.value)
+      made.gold?.tick(t, u.uData.value)
+    }
+  })
+  return (
+    <group ref={group} matrixAutoUpdate={false}>
+      <primitive object={made.can} />
+      <primitive object={made.pts} />
+      <primitive object={made.quads} />
+      {!flare.mining && <TapTarget px={44} at={[0.5, 30, 0.5]} onTap={() => viewFlare(flare)} />}
+    </group>
+  )
+}
+
+/** Every flare in reach, drawn. */
+export function Flares({ axes }: { axes: ViewAxes }): JSX.Element {
+  const live = useFlares((s) => s.live)
+  const own = useFlares((s) => s.own)
+  const me = useCyberspace((s) => s.identity.pubkey)
+  const plane = useCyberspace((s) => s.anchorPlane)
+  const anchor = useCyberspace((s) => s.anchor)
+  const muted = useMutes((s) => s.muted.pubkeys)
+  // Which are near is worked out again as you move a long way, not per frame: a plume's own frame follows the anchor.
+  const coarse = `${anchor.x >> 10n},${anchor.y >> 10n},${anchor.z >> 10n}`
+  const shown = useMemo(() => plumesFrom(shownFlares({ live, own }, me, muted, Math.floor(Date.now() / 1000)), drawnAnchor(), plane),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [live, own, me, muted, plane, coarse])
+  useEffect(() => {
+    drawing += shown.length
+    return () => { drawing -= shown.length }
+  }, [shown.length])
+  return (
+    <group name="beacon-flares">
+      {shown.map((f) => <Plume key={f.key + (f.mining ? ':fuse' : '')} flare={f} axes={axes} />)}
+    </group>
+  )
+}
+
+/** Whether a flare is near enough that its plume reads: for tests and the HUD. */
+export const nearFlare = within

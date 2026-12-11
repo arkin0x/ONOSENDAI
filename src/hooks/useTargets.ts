@@ -18,6 +18,9 @@ import { parseChunkKey } from '../lib/terrain/coords'
 import { STAR_GOLD, chunkCentre, chunkName } from '../lib/terrain/starredChunk'
 import { AVATAR_REACH, avatarDrawnInView } from '../scene/avatarInView'
 import { useDrawReach } from '../scene/buildZoom'
+import { useFlares, shownFlares } from '../store/useFlares'
+import { flareLook } from '../lib/flare/flareLook'
+import { lineShown } from '../lib/flare/flareView'
 
 /** The avatar's own red, so the marker for you is the color you are drawn in. */
 const YOU = '#ff2323'
@@ -62,6 +65,10 @@ export function useTargets(): CyberTarget[] {
   const blocked = useMutes((s) => s.muted.pubkeys)
   // A saved chunk set as the HUD TARGET (terrain/SavedChunks.tsx): its key and name.
   const chunkTarget = useStarredChunks((s) => (s.guide?.hud ? s.guide.key : null))
+  // Beacon flares burning, and where the view is to a few thousand gibsons (whether a flare's marker needs its line).
+  const flaresLive = useFlares((s) => s.live)
+  const ownFlare = useFlares((s) => s.own)
+  const anchorCoarse = useCyberspace((s) => `${s.anchor.x >> 11n},${s.anchor.y >> 11n},${s.anchor.z >> 11n}`)
   const chunkLabel = useStarredChunks((s) => {
     const e = s.guide?.hud ? s.entries.find((x) => x.c === s.guide!.key) : undefined
     return e ? chunkName(e) : ''
@@ -83,7 +90,17 @@ export function useTargets(): CyberTarget[] {
     // gets, dimmer, so a person shows at the screen's edge before they are in
     // the field, and passing one without knowing stops being the normal case.
     // Same plane rule as a target; your targets and you are already covered.
+    // A beacon flare burning in this plane (owner, 2026-12-11): its lighter marked as a target is, at the flare, with
+    // the flare's mark after the name; their presence marker gives way to it. Your own needs none.
+    const flaring = new Set<string>()
+    const anchor = useCyberspace.getState().anchor
+    for (const f of shownFlares({ live: flaresLive, own: ownFlare }, me, blocked, Math.floor(Date.now() / 1000))) {
+      if (f.mine || f.plane !== plane || f.pubkey === focus) continue
+      flaring.add(f.pubkey)
+      out.push({ id: `flare:${f.pubkey}`, label: `${f.pubkey.slice(0, 8)}…`.toUpperCase(), color: targetColor(f.pubkey), at: f.at, flare: { pubkey: f.pubkey, plane: f.plane, color: flareLook(f.block).color, line: lineShown(f.at, f.plane, anchor, plane) } })
+    }
     for (const p of Object.values(people)) {
+      if (flaring.has(p.pubkey)) continue
       if (p.pubkey === me || p.pubkey === focus || tracked[p.pubkey] || p.plane !== plane || blocked.has(p.pubkey)) continue
       out.push({ id: p.pubkey, label: `${p.pubkey.slice(0, 8)}…`.toUpperCase(), color: targetColor(p.pubkey), at: p.position, presence: true })
     }
@@ -108,5 +125,5 @@ export function useTargets(): CyberTarget[] {
     return out
     // tracked is what targetList reads; listed so the memo follows it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plane, headPlane, spectating, focused, youDrawn, position, tracked, focus, people, me, viewingEarth, blocked, chunkTarget, chunkLabel])
+  }, [plane, headPlane, spectating, focused, youDrawn, position, tracked, focus, people, me, viewingEarth, blocked, chunkTarget, chunkLabel, flaresLive, ownFlare, anchorCoarse])
 }

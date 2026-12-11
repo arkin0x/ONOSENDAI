@@ -111,12 +111,14 @@ export type NotifOn =
   | { type: 'comment'; id: string }
   /** A local chat line that tagged you: its inner event id (arkinox, 2026-10-13). */
   | { type: 'chat'; id: string }
+  /** A beacon flare lit (owner, 2026-12-11): its event id, and where it burns (its `C` coordinate and plane). */
+  | { type: 'flare'; id: string; coord: string; plane: number }
 
 export interface Notification {
   id: string
   from: string
   createdAt: number
-  what: 'reaction' | 'comment' | 'mention'
+  what: 'reaction' | 'comment' | 'mention' | 'flare'
   /** The reaction as written, the comment's words (the placeholder while sealed), or the chat line that tagged you. */
   content: string
   /** A NIP-30 custom emoji's image. */
@@ -277,13 +279,23 @@ export function mergeNotifications(a: Notification[], b: Notification[]): Notifi
  * is ephemeral, so no relay will ever hand these back: they are made here,
  * when the line arrives, and kept on this device (useNotifications).
  */
+/** Whether a notification was made on this device and is kept here (a chat tag, a flare lit), never read from the relays' notification filters. */
+export function madeHere(n: Pick<Notification, 'what'>): boolean {
+  return n.what === 'mention' || n.what === 'flare'
+}
+
+/** A beacon flare someone lit, as a notification: kept on this device as tags are (store/useNotifications.ts). */
+export function flareNotification(f: { id: string; pubkey: string; createdAt: number; coord: string; plane: number }): Notification {
+  return { id: f.id, from: f.pubkey, createdAt: f.createdAt, what: 'flare', content: '', sealed: false, ciphertext: null, bag: null, on: { type: 'flare', id: f.id, coord: f.coord, plane: f.plane } }
+}
+
 export function mentionNotification(line: { id: string; from: string; at: number; text: string }): Notification {
   return { id: line.id, from: line.from, createdAt: line.at, what: 'mention', content: line.text, sealed: false, ciphertext: null, bag: null, on: { type: 'chat', id: line.id } }
 }
 
 /** The notifications a relay can be asked about again: everything but chat mentions, which no relay keeps. */
 export function fromRelays(list: readonly Notification[]): Notification[] {
-  return list.filter((n) => n.what !== 'mention')
+  return list.filter((n) => !madeHere(n))
 }
 
 /** How many arrived after you last looked. */
@@ -417,7 +429,7 @@ export type LandOn = { comment: string } | { reactions: true }
  * its own landing (the line in chat).
  */
 export function landingOf(n: Pick<Notification, 'id' | 'what' | 'on'>): LandOn | null {
-  if (n.what === 'mention') return null
+  if (n.what === 'mention' || n.what === 'flare') return null
   if (n.what === 'comment') return { comment: n.id }
   return n.on.type === 'comment' ? { comment: n.on.id } : { reactions: true }
 }

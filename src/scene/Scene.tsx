@@ -665,7 +665,8 @@ function spendCoast(c: Coasting): void {
   c.enableDamping = damping
 }
 
-function Rig(): JSX.Element {
+/** Exported for the test that the black sun stands on the reticle at load (scene/__tests__/blackSunCentred.test.tsx). */
+export function Rig(): JSX.Element {
   const view = useCyberspace((s) => s.view)
   const genesisId = useCyberspace((s) => s.genesisId)
   const focusPubkey = useCyberspace((s) => s.focusPubkey())
@@ -1251,16 +1252,18 @@ function Rig(): JSX.Element {
       // position from CONTINUOUS_SCALE_MIN up, the cursor's rescaled offset
       // when it is away from you. The camera carries by exactly that jump,
       // locked or not, so the orbit's distance and angle survive every zoom
-      // (lib/zoomOrbit.ts; arkinox, 2026-10-01). On the first frame there is
-      // no previous framing to keep.
-      if (prevScale.current >= 0) {
-        const [x, y, z] = carryOrbit(
-          [c.object.position.x, c.object.position.y, c.object.position.z],
-          [smooth.current.x, smooth.current.y, smooth.current.z],
-          [tx, ty, tz],
-        )
-        c.object.position.set(x, y, z)
-      }
+      // (lib/zoomOrbit.ts; arkinox, 2026-10-01). The first frame carries it
+      // too: the boot's framing (straight on, facing the black sun) is kept,
+      // where the target's first move, such as a walker's feet half a cell
+      // under the cursor's middle, used to tip the camera about 1.1 degrees
+      // down, which MAIN's eye then kept, so the sun sat above the reticle
+      // (owner, 2026-12-11).
+      const [x, y, z] = carryOrbit(
+        [c.object.position.x, c.object.position.y, c.object.position.z],
+        [smooth.current.x, smooth.current.y, smooth.current.z],
+        [tx, ty, tz],
+      )
+      c.object.position.set(x, y, z)
       smooth.current.set(tx, ty, tz)
     }
 

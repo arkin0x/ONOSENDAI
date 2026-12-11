@@ -28,7 +28,7 @@ import { useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
 import { useShardFolders } from '../store/useShardFolders'
 import { modelEditedAt, modelRef, useNewestFirst } from '../hud/ShardFolders'
-import { FolderChips, chipWhileRead, inFolder } from '../hud/FolderChips'
+import { FolderChips, chipWhileRead, folderFilter } from '../hud/FolderChips'
 import { SearchField, Highlight } from '../hud/ui/SearchField'
 import { ItemThumb } from '../hud/ItemThumb'
 import { scrollRootOf } from '../hud/ShardThumb'
@@ -40,6 +40,7 @@ import { equipFromBag } from './bagPlace'
 import { useBagPanels } from './bagPanels'
 import { bagDragProps, useLifted } from './bagDrag'
 import { BagPick } from './BagPick'
+import { ChipTabs, type ChipTab } from '../hud/ui/ChipTabs'
 import { needWorkshop } from '../store/workshopStorage'
 
 /** SHARDS' two chips, MINE then FEED. */
@@ -47,6 +48,9 @@ export const SHARDS_SOURCES: ReadonlyArray<{ id: ShardsSource; word: string; tit
   { id: 'mine', word: 'MINE', title: 'Your shards, from your workshop' },
   { id: 'feed', word: 'FEED', title: "Everyone's published shards" },
 ]
+
+/** MINE and FEED as the bag's buttons that act as tabs (hud/ui/ChipTabs.tsx), the look every row under the bag's tabs shares. */
+const SOURCE_TABS: ReadonlyArray<ChipTab<ShardsSource>> = SHARDS_SOURCES.map((c) => ({ id: c.id, label: c.word, title: c.title }))
 
 /** How many tiles are drawn at first, and how many more each time the end of the list comes near. */
 export const SHARDS_PAGE = 48
@@ -97,18 +101,16 @@ export function BagShards(): JSX.Element {
   const folder = chipWhileRead(useShardFolders((s) => s.storage), useBagOpen((s) => s.folder))
   const source = useBagOpen((s) => s.source)
   const Feed = useBagPanels((s) => s.feed)
-  const shown = useMemo(() => shardsShown(list, query, (s) => inFolder(tree, modelRef(s), folder), (s) => pathOf(tree, folderOf(tree, modelRef(s)))), [list, query, tree, folder])
+  // The folder and every folder under it, once per tree and chip; the search looks inside the folder chosen.
+  const within = useMemo(() => folderFilter(tree, folder), [tree, folder])
+  const shown = useMemo(() => shardsShown(list, query, (s) => within(modelRef(s)), (s) => pathOf(tree, folderOf(tree, modelRef(s)))), [list, query, tree, within])
   const shownIds = useMemo(() => new Set(shown.map((s) => s.id)), [shown])
   const feed = source === 'feed'
   return (
     <div className={`bagshards bagshards--${source}`}>
       {/* Over the tiles, standing still while they scroll under it: MINE and FEED, the search, then MINE's folders. */}
       <div className="bagshards__bar">
-        <div className="bagshards__chips bagshards__sources" role="tablist" aria-label="Whose shards">
-          {SHARDS_SOURCES.map((c) => (
-            <button key={c.id} type="button" role="tab" aria-selected={source === c.id} data-source={c.id} className={`bagshards__chip bagshards__source chamfered${source === c.id ? ' is-on' : ''}`} title={c.title} onClick={() => showSource(c.id)}>{c.word}</button>
-          ))}
-        </div>
+        <ChipTabs tabs={SOURCE_TABS} value={source} onChange={showSource} label="Whose shards" className="bagshards__sources" tabClass="bagshards__source" dataName="source" />
         {(feed || list.length > 0) && (
           <SearchField className="bagshards__search" value={query} onChange={(q) => useBagOpen.setState({ query: q, pick: null })} placeholder={feed ? 'Search the feed' : 'Search your shards'} label={feed ? 'Search the feed by name' : 'Search your shards by name'} />
         )}

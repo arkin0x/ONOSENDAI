@@ -46,7 +46,7 @@ import { shardRefusal } from '../../lib/hidden'
 import { usePublished } from '../../store/usePublished'
 import { modelEditedAt, modelRef, useNewestFirst } from '../ShardFolders'
 import { useShardFolders } from '../../store/useShardFolders'
-import { FolderChips, chipWhileRead, inFolder } from '../FolderChips'
+import { FolderChips, chipWhileRead, folderFilter } from '../FolderChips'
 import { Stacked, useModalStack } from '../modalStack'
 import { BlueprintModel } from './BlueprintModel'
 import { BlueprintLanding } from './BlueprintLanding'
@@ -324,13 +324,15 @@ function PrizeStep(): JSX.Element {
   const items = useInventory((s) => s.items)
   const ledger = usePublished((s) => s.ledger)
   const tree = useShardFolders((s) => s.tree)
-  const [chosenFolder, setFolder] = useState<string | null>(null)
+  // Kept in the tool's state while it is open: a step back finds the folder it was in.
+  const chosenFolder = st.prizeFolder
+  const setFolder = (f: string | null): void => st.set({ prizeFolder: f })
   // A chip filters nothing while the folders are not read (hud/FolderChips.tsx).
   const folder = chipWhileRead(useShardFolders((s) => s.storage), chosenFolder)
   const loot = useMemo(() => Object.values(items).filter((i) => i.type === 'shard' && i.shard && !i.cleared && !i.archived && !isKeyItem(i)), [items])
   const me = useCyberspace((s) => s.identity.pubkey)
   // A read-only filter by the workshop's folders (hud/FolderChips.tsx): no folder is made, renamed, moved or deleted here.
-  const shown = folder ? newest.filter((s) => inFolder(tree, modelRef(s), folder)) : newest
+  const shown = useMemo(() => { const within = folderFilter(tree, folder); return folder ? newest.filter((s) => within(modelRef(s))) : newest }, [newest, tree, folder])
   const choose = (shard: ShardModel, from: 'workshop' | 'items'): void => st.set({ prize: { name: shard.name || 'object', shard, from }, title: st.title || '' })
   return (
     <div className="bpt-body">

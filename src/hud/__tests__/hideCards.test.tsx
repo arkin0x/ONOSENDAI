@@ -248,11 +248,13 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
       expect(padHints[cell], cell).toBeTruthy()
       expect(hint?.props.children, cell).toBe(padHints[cell])
     }
-    // NEAR and FAR are gone (owner, 2026-12-07: "they are useless"); the distance stays.
+    // NEAR and FAR are gone (owner, 2026-12-07: "they are useless"), and so is the distance from your avatar (owner,
+    // 2026-12-11: "We don't need the 'away from avatar' text+count, that is useless").
     const words = renderToString(createElement(DeployBar, { pad: true }))
     expect(words).not.toContain('>NEAR<')
     expect(words).not.toContain('>FAR<')
-    expect(words).toContain('GIBSONS AWAY')
+    expect(words).not.toContain('AWAY')
+    expect(words).not.toContain('from your avatar')
   })
 
   it('under the arrows, the zoom: − finer, the scale (back to 2^0) and + coarser (owner, 2026-12-07)', () => {

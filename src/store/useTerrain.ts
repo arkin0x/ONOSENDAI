@@ -50,6 +50,7 @@ import { create } from 'zustand'
 import { useCyberspace, type CyberspaceState } from './useCyberspace'
 import { airPlacing, hintAirOff } from './airSwitch'
 import { useShards } from './useShards'
+import { crossingIntoGo } from './placeCrossing'
 import { setCardSlots } from './useBlueprints'
 import { useWalk } from './useWalk'
 import { useBlueprintTool } from './useBlueprintTool'
@@ -1500,14 +1501,15 @@ export function cardChunkHere(s: TerrainSession | null = terrainSession): string
 
 /**
  * Whether TERRAIN can open now, and if not, why in plain words: at your own
- * head, nothing lined up to place.
+ * head, nothing lined up to place (but what the placing cards' GO/VIEW toggle
+ * is taking into GO: store/placeToggle.ts).
  */
 export function terrainRefusal(): string | null {
   const cs = useCyberspace.getState()
   return cs.spectate !== null ? 'Stop watching first: TERRAIN builds near your own avatar.'
     : cs.exploreIndex !== null ? 'Back to your live head first: TERRAIN builds near your own avatar.'
       : cs.transit !== null ? 'Wait until the ride lands.'
-        : useShards.getState().pending ? 'Place or cancel what is lined up first.'
+        : useShards.getState().pending && !crossingIntoGo() ? 'Place or cancel what is lined up first.'
           : null
 }
 

@@ -168,7 +168,7 @@ async function measure(scene: keyof typeof scenes, w: number, h: number, touch: 
       zoomShown: shown(reach?.querySelector('.dmove__zoom') ?? null),
       nearFar: !!reach?.querySelector('.dmove__near, .dmove__far'),
       viewShown: shown(document.querySelector('.touchops__commit.is-view')),
-      away: (reach?.textContent ?? '').includes('GIBSONS AWAY'),
+      away: /AWAY|from your avatar/.test(reach?.textContent ?? ''),
       // How far each card's parts run past its own clipped box.
       spill: [...(bar?.querySelectorAll('.dcard') ?? [])].map((c) => { const r = c.getBoundingClientRect(); return Math.max(0, ...[...c.querySelectorAll('*')].filter((k) => k.getBoundingClientRect().height > 0 && getComputedStyle(k).display !== 'none').map((k) => k.getBoundingClientRect().bottom - r.bottom)) }),
       moveCard: reach ? box(reach, 'the MOVE card') : null,
@@ -246,7 +246,8 @@ describe.skipIf(!HAVE_CHROMIUM)('the placing cards in a real browser, in MAIN an
         expect(Math.abs(toward.l - right.l), 'NEAR over right').toBeLessThanOrEqual(2)
         expect(Math.abs((left.t - away.b) - colGap), `the rows ${Math.round(left.t - away.b)}px apart, the columns ${Math.round(colGap)}px`).toBeLessThanOrEqual(2)
         expect(m.nearFar, 'NEAR and FAR gone').toBe(false)
-        expect(m.away, 'the distance').toBe(true)
+        // No distance from your avatar (owner, 2026-12-11: "that is useless").
+        expect(m.away, 'no distance').toBe(false)
         // The zoom, −, the scale and +, whole inside the card, a finger's size, under the arrows (or beside the lower
         // row, on a short card), clear of every arrow.
         expect(m.zoom.map((z) => z.name)).toEqual(['zoom Finer scale', 'zoom Scale 2^0. Reset to 2^0', 'zoom Coarser scale'])

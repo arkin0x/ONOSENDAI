@@ -48,7 +48,8 @@ import { startPlaceBlueprint } from '../lib/blueprint/place'
 import { readRecord } from '../lib/blueprint/format'
 import { SEED_DNAS } from '../lib/seeds/seedDnas'
 import { heldDnaById, isDnaId } from '../lib/seeds/heldDna'
-import { heldInHand, type HeldEntry } from '../lib/terrain/hotbarSlots'
+import { heldAt, heldInHand, slotEmpty, type HeldEntry } from '../lib/terrain/hotbarSlots'
+import { placeCrossing, usePlaceCrossing } from './placeCrossing'
 import type { Inventory } from '../lib/terrain/terrainDb'
 import type { Position } from '../lib/space'
 import type { Plane } from 'cyberspace-core'
@@ -123,6 +124,15 @@ export function heldKey(e: HeldEntry): string {
 export function linedUpFromHand(e: HeldEntry): boolean {
   const p = useShards.getState().pending
   return p !== null && heldLined !== null && heldLined.pending === p && heldLined.key === heldKey(e)
+}
+
+/**
+ * Whether what is lined up now is the hotbar's own placement (or AGAIN's copy of it), whatever is in hand: an empty
+ * slot chosen under the cards, to fill from the bag, leaves it lined up (owner, 2026-12-11).
+ */
+export function linedUpHeld(): boolean {
+  const p = useShards.getState().pending
+  return p !== null && heldLined !== null && heldLined.pending === p
 }
 
 useShards.subscribe((s, prev) => {
@@ -306,6 +316,8 @@ useBuilder.subscribe((b, prev) => {
   if (b.active || !prev.active) return
   const fromView = buildFromView
   buildFromView = false
+  // The GO/VIEW toggle over the cards ends VIEW's session itself, on its way into GO (store/placeToggle.ts).
+  if (placeCrossing()) return
   if (useHotbarReturn.getState().on) {
     // Read now, while BUILD's view still stands: VIEW comes back where the cursor is.
     const cs = useCyberspace.getState()
@@ -369,12 +381,14 @@ function inHandKey(inv: Inventory): string {
 
 // Something else in hand while the cards are up over MAIN, by another slot or by EQUIP from the BAG into the chosen one
 // (review of #1135: PLACE then placed the old one): what was lined up goes, and a typed thing now in hand comes up in its
-// place; a block or nothing leaves MAIN as it was. The same thing in another slot (MOVE) changes nothing. Never while it
-// is being sent. The mouse captured before the cards is taken back when the last of them closes (mainPlace acrossSwap).
+// place; a block leaves MAIN as it was. The same thing in another slot (MOVE) changes nothing. Never while it is being
+// sent. The mouse captured before the cards is taken back when the last of them closes (mainPlace acrossSwap). An empty
+// slot chosen (to fill from the bag), or the piece lined up back in hand: it stays lined up as it is (owner, 2026-12-11:
+// "tapping an empty hotbar item should simply open the bag so you can put an item in, not end place mode").
 useTerrain.subscribe((s, prev) => {
   if (s.inventory === prev.inventory || !mainPlacing() || inHandKey(s.inventory) === inHandKey(prev.inventory)) return
   const sh = useShards.getState()
-  if (sh.pending === null || sh.deployStatus === 'working') return
+  if (sh.pending === null || sh.deployStatus === 'working' || stillLinedUp(s.inventory)) return
   acrossSwap(() => {
     sh.cancelDeploy()
     if (heldInHand(s.inventory)) placeHeldFromMain()
@@ -382,13 +396,48 @@ useTerrain.subscribe((s, prev) => {
 })
 
 // The same under VIEW's cards from its hotbar, which stays up under them (terrain/TerrainDock.tsx useViewBag; owner,
-// 2026-12-09): what was lined up goes, and a typed thing now in hand is lined up at the same cursor. A block or nothing
-// in hand ends the placement, VIEW staying where it is (backFromPlacing). Never while it is being sent.
+// 2026-12-09): what was lined up goes, and a typed thing now in hand is lined up at the same cursor; a block ends the
+// placement, VIEW staying where it is (backFromPlacing). An empty slot chosen, or the piece lined up back in hand,
+// leaves it as it is (above). Never while it is being sent.
 useTerrain.subscribe((s, prev) => {
   if (s.inventory === prev.inventory || !useHotbarReturn.getState().on || !useBuilder.getState().active || inHandKey(s.inventory) === inHandKey(prev.inventory)) return
   const sh = useShards.getState()
-  if (sh.pending === null || sh.deployStatus === 'working') return
+  if (sh.pending === null || sh.deployStatus === 'working' || stillLinedUp(s.inventory)) return
   sh.cancelDeploy()
   const e = heldInHand(s.inventory)
   if (e && useCyberspace.getState().viewing()) placeHeldFromView((w) => useTerrain.getState().say(w))
 })
+
+/** Whether what is in hand leaves the hotbar's placement lined up: an empty slot (to fill from the bag), or that very piece. */
+function stillLinedUp(inv: Inventory): boolean {
+  if (slotEmpty(inv, inv.slot)) return true
+  const e = heldInHand(inv)
+  return !!e && linedUpHeld() && heldLined !== null && heldLined.key === heldKey(e)
+}
+
+/**
+ * Whether the placing cards are up over a hotbar: over MAIN, or VIEW's placing session from its hotbar (which keeps its
+ * hotbar under them: terrain/TerrainDock.tsx useViewBag), or the GO/VIEW toggle between the two.
+ */
+export function placingOverBar(): boolean {
+  if (useShards.getState().pending === null) return false
+  return placeCrossing() || mainPlacing() || (useHotbarReturn.getState().on && useBuilder.getState().active)
+}
+
+/** placingOverBar, for a component. */
+export function usePlacingOverBar(): boolean {
+  const lined = useShards((s) => s.pending !== null)
+  const overMain = useCyberspace(mainPlacing)
+  const fromBar = useHotbarReturn((r) => r.on)
+  const session = useBuilder((b) => b.active)
+  const crossing = usePlaceCrossing((c) => c.on)
+  return lined && (crossing || overMain || (fromBar && session))
+}
+
+/**
+ * Whether slot `i` stands down while the placing cards are up: anything but a shard or an empty slot (owner,
+ * 2026-12-11: "id prefer it ignore or cross out non-shards"), unless it is the one in hand.
+ */
+export function slotOffWhilePlacing(inv: Inventory, i: number): boolean {
+  return i !== inv.slot && !slotEmpty(inv, i) && heldAt(inv, i)?.kind !== 'shard'
+}

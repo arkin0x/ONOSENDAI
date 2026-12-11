@@ -130,12 +130,13 @@ import { AXIS_BITS, SECTOR_HEIGHT, SECTOR_HINT, isSectorHint, searchExponent } f
 import { MAX_SCALE_EXP, deployPoint, type Position } from '../lib/space'
 import { buildAt, buildPlane, buildStepOf, moveStepOf } from '../lib/buildCursor'
 import { stepBuild } from '../store/buildStep'
-import { cursorDistance, distanceWords, useHotbarReturn } from '../store/hotbarPlace'
+import { useHotbarReturn } from '../store/hotbarPlace'
 // Placing past the tour opens VIEW, not BUILD: its subscriptions live there (loaded with the bar, always mounted).
 import '../store/placeSession'
 import { useBuilder } from '../store/useBuilder'
 import { mainPlacing } from '../store/mainPlace'
 import { placeToggleWay, togglePlacing } from '../store/placeToggle'
+import { usePlaceCrossing } from '../store/placeCrossing'
 import { DockBag, usePlacingLayout } from '../terrain/TerrainDock'
 import { canStepCursor, stepCursor } from '../store/cursorStep'
 import type { MoveName } from '../lib/moves'
@@ -666,8 +667,10 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // cards are up past the tour, VIEW's placing session (NUDGE stands down then: hud/TouchControls.tsx) and over MAIN
   // alike, one flow; and from the hotbar, as before.
   const quietSession = useBuilder((s) => s.active && s.quiet)
-  const reachOn = useCyberspace((s) => fromHotbar || quietSession || mainPlacing(s))
-  const away = useCyberspace((s) => (reachOn ? cursorDistance(s) : 0))
+  // The GO/VIEW toggle taking the cards across (store/placeToggle.ts): for those frames neither side holds them, and they
+  // stay as they are, MOVE and the one placing layout kept, so nothing on them moves or starts over.
+  const crossing = usePlaceCrossing((c) => c.on)
+  const reachOn = useCyberspace((s) => fromHotbar || quietSession || crossing || mainPlacing(s))
   // Over MAIN an arrow that would put it into you or into a block is dimmed (store/cursorStep.ts canStepCursor): it
   // moves nothing, and nothing is said. One word, so the bar draws again only when that changes.
   const stuck = useCyberspace((s) => (reachOn && s.placeAim !== null ? MOVE_NAMES.filter((m) => !canStepCursor(m, s)).join(' ') : ''))
@@ -840,7 +843,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // short one on its side (terrain/TerrainDock.tsx usePlacingLayout).
   const layoutFits = usePlacingLayout()
   const mainDock = useMainDock(overMain, layoutFits)
-  const placingLayout = layoutFits && (overMain || fromHotbar)
+  const placingLayout = layoutFits && (overMain || fromHotbar || crossing)
   // Lined up from the hotbar in VIEW (PLACE HERE, store/hotbarPlace.ts): the same flow as from MAIN (owner, 2026-12-05:
   // "as uniform and good-ux and intuitive as possible"), so E presses the main button there too and says so.
   const placeKey = overMain || fromHotbar
@@ -993,13 +996,14 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     ),
   } : null
 
-  // MOVE, first, while placing (above, reachOn): how far it is from you, the six arrows NUDGE's pad has, the same
+  // MOVE, first, while placing (above, reachOn): the six arrows NUDGE's pad has, the same
   // arrows in the same places (FAR, up, NEAR over left, down, right) stepping it the same way (hud/cursorMoves.tsx,
   // store/cursorStep.ts stepCursor), and the zoom under them: −, the scale (a press goes back to 2^0, as NUDGE's hub
   // does) and + (owner, 2026-12-07: "remove near and far, they are useless", "add zoom -, zoom reset (2^x), and zoom +
   // under the 6 direction buttons"). NUDGE's pad, its + and − with it, stands down while the cards are up.
-  // A VIEW places at any distance, so the number has no cap and no warning colour. The nine keys stand as one 3 by 3 pad
-  // where the card's picture stands on the others, so the card is no taller than any other.
+  // No distance from your avatar (owner, 2026-12-11: "We don't need the 'away from avatar' text+count, that is useless").
+  // The nine keys stand as one 3 by 3 pad where the card's picture stands on the others, so the card is no taller than
+  // any other.
   // Their keys are printed with a mouse in VIEW (the arrow keys, R, F, Q and E); over MAIN those keys walk, so nothing
   // is printed.
   const moves = cursorMoveKeys((_letter, arrow) => arrow)
@@ -1020,8 +1024,6 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     id: 'reach', label: 'MOVE', icon: Move, art: 'step', className: 'dcard--moves',
     body: (
       <>
-        <CardValue tip={`${away.toLocaleString('en-US')} gibsons from your avatar`}>{distanceWords(away)}</CardValue>
-        <CardFoot>{away === 1 ? '1 GIBSON AWAY' : 'GIBSONS AWAY'}</CardFoot>
         {/* The arrows and the zoom in one group, laid out by the card's size (styles.css "MOVE while placing"). */}
         <CardControls label="Move it">
           <span className="dmove dmove--top">{moves.slice(0, 3).map(moveKey)}</span>

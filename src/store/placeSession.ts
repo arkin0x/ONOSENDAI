@@ -30,6 +30,7 @@ import { openViewAt, pressView } from './viewToggle'
 import { crosshairSpot } from '../lib/terrain/terrainCursor'
 import { onTourStandDown } from './tourBuilds'
 import { beginMainPlacing, endMainPlacing } from './mainPlace'
+import { placeCrossing } from './placeCrossing'
 import type { Position } from '../lib/space'
 
 interface PlacingState {
@@ -98,14 +99,15 @@ function beginOrRefuse(): void {
 }
 
 // MAIN left while its cards are up (VIEW, the menu's places, a ride): the aim goes with MAIN. What is still lined up
-// goes on in VIEW, at its cursor, as a placement begun there would, or comes back over MAIN if MAIN is on again.
+// goes on in VIEW, at its cursor, as a placement begun there would, or comes back over MAIN if MAIN is on again. The
+// GO/VIEW toggle over the cards takes it into VIEW itself, on the placed point (store/placeToggle.ts).
 useTerrain.subscribe((s, prev) => {
   if (s.active || !prev.active || useCyberspace.getState().placeAim === null) return
   const sending = useShards.getState().deployStatus === 'working'
   endMainPlacing()
-  if (sending) return
+  if (sending || placeCrossing()) return
   queueMicrotask(() => {
-    if (useShards.getState().pending === null || useBuilder.getState().active || !buildRetired()) return
+    if (useShards.getState().pending === null || useBuilder.getState().active || !buildRetired() || placeCrossing()) return
     if (currentPadMode() === 'terrain') { beginOrRefuse(); return }
     openPlacingView()
     useBuilder.getState().enter('deploy')

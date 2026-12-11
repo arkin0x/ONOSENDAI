@@ -53,6 +53,7 @@ import { resetTerrainInput, slotKey, terrainInput } from './terrainInput'
 import { blockKind, blockName } from '../lib/terrain/blocks'
 import { tileUrl } from '../lib/terrain/tiles'
 import { tapTarget } from '../lib/terrain/hotbarSlots'
+import { placingOverBar } from '../store/hotbarPlace'
 import { ModalClose } from '../hud/ui/ModalClose'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { noCallout } from '../hooks/useRepeatable'
@@ -208,6 +209,9 @@ export function terrainWheel(on: EventTarget): () => void {
     if (virtualCursorOn() || (!mouseLocked() && !onScene(e))) return
     const st = useTerrain.getState()
     if (st.sheet) return
+    // While the placing cards are up the wheel does nothing: a stray turn never swaps the piece being placed or ends it
+    // (owner, 2026-12-11: "i imagine an errant scrollwheel would kick you out unexpectedly too").
+    if (placingOverBar()) { acc = 0; return }
     const d = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1)
     // A mouse's notch is one slot, however many pixels it says; a trackpad's small deltas add up to one.
     acc = Math.abs(d) >= WHEEL_STEP ? Math.sign(d) * WHEEL_STEP : acc + d

@@ -124,9 +124,12 @@ export const useBagOpen = create<BagOpen>(() => ({
 export const REFUSAL_MS = 3200
 let refusalTimer: ReturnType<typeof setTimeout> | undefined
 
-/** The next opening is for an empty slot (the caller has chosen it): on the tab last used to fill one, else MINING. The caller opens the bag. */
-export function aimBagAtEmpty(): void {
-  useBagOpen.setState((s) => ({ tab: s.lastFill ?? 'resources', forSlot: true, pick: null, focus: null }))
+/**
+ * The next opening is for an empty slot (the caller has chosen it): on the tab last used to fill one, else MINING; on
+ * SHARDS when it is chosen under the placing cards (`placing`, owner, 2026-12-11). The caller opens the bag.
+ */
+export function aimBagAtEmpty(placing = false): void {
+  useBagOpen.setState((s) => ({ tab: placing ? 'shards' : s.lastFill ?? 'resources', forSlot: true, pick: null, focus: null }))
 }
 
 /** An empty slot tapped with the bag already open: it is for that slot now, on the tab it shows. */

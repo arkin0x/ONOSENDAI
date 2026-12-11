@@ -56,6 +56,16 @@ let lastCross: Position | null = null
  */
 let handed = -1
 
+/**
+ * A placed point MAIN's aim is to stand on exactly, brought from VIEW by the placing cards' GO/VIEW toggle
+ * (store/placeToggle.ts; owner, 2026-12-11: "the object did not stay where it was when going from VIEW to GO mode").
+ * The aim stays on it, refused cell or not, until you turn (`anchorLook`, the level frame it was first seen from) or an
+ * arrow steps it: every cross till then only sets the offset to it, so a cross still settling (the ground loading under
+ * the ray, the zoom coming back) never moves it. From the turn on it follows the look at that offset.
+ */
+let anchor: Position | null = null
+let anchorLook: { away: Vec; right: Vec } | null = null
+
 /** Whether MAIN's aim stands off the cross, where steps put it. */
 export function aimHeld(): boolean {
   return offset.away !== 0 || offset.right !== 0 || offset.up !== 0
@@ -67,6 +77,19 @@ export function releaseAim(): void {
   offset.right = 0
   offset.up = 0
   lastCross = null
+  anchor = null
+  anchorLook = null
+}
+
+/** MAIN's aim to stand on `at` exactly until you turn or an arrow steps it (see `anchor`). */
+export function holdAimAt(at: Position): void {
+  anchor = { ...at }
+  anchorLook = null
+}
+
+/** Whether two unit vectors differ by more than a hair (a turn, not a float's noise). */
+function turned(a: Vec, b: Vec): boolean {
+  return Math.abs(a.x - b.x) + Math.abs(a.y - b.y) + Math.abs(a.z - b.z) > 1e-3
 }
 
 type Vec = { x: number; y: number; z: number }
@@ -117,9 +140,25 @@ function offsetCell(at: Position, frame: { away: Vec; right: Vec; up: Vec }, k: 
  */
 export function aimFrom(at: Position, s = useCyberspace.getState()): Position {
   lastCross = at
-  if (!aimHeld()) return at
   const frame = levelFrame(s)
   const step = stepFor(moveStepOf(s))
+  if (anchor && anchorLook && (turned(frame.away, anchorLook.away) || turned(frame.right, anchorLook.right))) {
+    // You turned: the aim follows the look from here, at the offset the last cross before the turn set.
+    anchor = null
+    anchorLook = null
+  }
+  if (anchor) {
+    // The offset that puts the aim on the anchor from this cross, in your level frame (unit vectors, so it reads back
+    // whole), uncapped: the placement stays where it was, however far.
+    const d = { x: Number(anchor.x - at.x), y: Number(anchor.y - at.y), z: Number(anchor.z - at.z) }
+    const dot = (v: Vec): number => (d.x * v.x + d.y * v.y + d.z * v.z) / Number(step)
+    offset.away = dot(frame.away)
+    offset.right = dot(frame.right)
+    offset.up = dot(frame.up)
+    anchorLook ??= { away: { ...frame.away }, right: { ...frame.right } }
+    return anchor
+  }
+  if (!aimHeld()) return at
   const n = Math.max(1, Math.ceil(Math.hypot(offset.away, offset.right, offset.up)))
   for (let i = n; i > 0; i--) {
     const next = offsetCell(at, frame, i / n, step)
@@ -160,6 +199,8 @@ export function stepBuildCursor(dir: AxisDirection): void {
   if (aim === null) { s.moveCursor(dir); return }
   const next = nextAim(aim, dir, moveStepOf(s))
   if (next === null) return
+  anchor = null
+  anchorLook = null
   // Counted in your level frame, so the look carries it round (aimFrom): from the aim as shown (pulled back toward the
   // cross or not), the step, as that frame reads it now.
   const frame = levelFrame(s)

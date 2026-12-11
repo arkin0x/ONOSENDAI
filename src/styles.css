@@ -22040,7 +22040,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   column-gap: 8px;
   row-gap: 7px;
 }
-.deploybar--placing .deploybar__head { display: contents; }
+/* (Over VIEW's own head layout on a wide touch screen, "The cards keep their phone layout" above.) */
+.app .deploybar.deploybar--placing .deploybar__head { display: contents; }
 /* The cards' compact face in GO as in VIEW: the track is the container their height is read from (above, "A card
    shorter than it is drawn"), which MAIN only had on a phone on its side. */
 .deploybar.deploybar--placing .dcards__track { container: dtrack / size; }
@@ -22055,6 +22056,30 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* A narrow phone (360px): the column gives the cards the room the six arrows need. */
 @media (max-width: 380px) {
   .app .deploybar.deploybar--placing { grid-template-columns: minmax(0, 1fr) 74px; }
+}
+/* The categories stay small icon buttons along the top on a touch screen 900px wide or more too, in GO as VIEW's row
+   already has them (owner, 2026-12-11: "Keep the place card categories as small icon buttons along the top, that
+   worked well"): never the wide pager's two columns of names beside the cards. */
+@media (min-width: 900px) {
+  .app .deploybar--placing .dcards { display: flex; flex-direction: column; }
+  .app .deploybar--placing .dcards__pager { display: flex; align-items: center; gap: 0; height: 28px; overflow-x: auto; overflow-y: hidden; padding: 0 10px; -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent); mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent); }
+  .app .deploybar--placing .dcards__tile { width: 32px; height: 40px; margin: -6px 0; display: grid; place-items: center; }
+  .app .deploybar--placing .dcards__face { width: 28px; height: 28px; display: grid; place-items: center; padding: 0; }
+  .app .deploybar--placing .dcards__tile-name { display: none; }
+  .app .deploybar--placing .dcards__dot { top: 3px; right: 3px; }
+  .app .deploybar--placing .dcards__sep { height: 22px; padding: 0 3px 0 6px; box-shadow: inset 1px 0 0 rgba(0, 229, 255, 0.25); }
+}
+/* HIDE three quarters of the column, CANCEL the last quarter (owner, 2026-12-11: "the hide button should be 3/4 and the
+   cancel button should be 1/4 in terms of size on the right hand side"). Not HOSAKA's ask, whose two are one size. */
+.deploybar--placing .deploybar__actions:not(.deploybar__ask) > .deploybar__deploy { flex-grow: 3; }
+/* A short column (a phone or tablet on its side): CANCEL never under 30px, HIDE the rest. */
+.deploybar--placing .deploybar__actions:not(.deploybar__ask) > .deploybar__cancel { min-height: 30px; }
+/* MOVE's short face (#1253) on a narrow phone (360px), beside the narrower column: its keys a hair smaller, so the zoom
+   beside the lower row stays inside the card. */
+@container dtrack (max-height: 124px) {
+  @media (max-width: 380px) {
+    .deploybar--placing .dcards__track > .dcard.dcard--moves { --dmove-key: 35px; --dmove-gap: 3px; }
+  }
 }
 
 /* Settings > Interface: Open cyberspace links here, the words and ALLOW on the right (hud/CyberspaceLinksSetting.tsx).

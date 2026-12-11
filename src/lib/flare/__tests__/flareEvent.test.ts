@@ -1,6 +1,6 @@
 /**
  * flareEvent.test.ts - the beacon flare's event and the rules every reader
- * holds (owner's rulings of 2026-12-11): replaceable kind 13333, NIP-40
+ * holds (owner's rulings of 2026-12-11): replaceable kind 13334, NIP-40
  * expiration at created_at + 600, NIP-13 work on its id, the coordinate and
  * the chain event in plain tags; an out marker with no work ends it; one
  * flare per pubkey until ten minutes after the one before.
@@ -29,9 +29,9 @@ function lit(createdAt: number, bits = BITS, key = sk, block = 197): NostrEvent 
 }
 
 describe('a flare event', () => {
-  it('is kind 13333 (replaceable), carries its coordinate, sector, chain event, block, expiration and an alt', () => {
+  it('is kind 13334 (replaceable), carries its coordinate, sector, chain event, block, expiration and an alt', () => {
     const t = flareTemplate({ at, plane: 0, block: 42, chainId: CHAIN, createdAt: 1000 })
-    expect(FLARE_KIND).toBe(13333)
+    expect(FLARE_KIND).toBe(13334)
     expect(FLARE_KIND >= 10000 && FLARE_KIND < 20000).toBe(true)
     const tag = (n: string): string[] | undefined => t.tags.find((x) => x[0] === n)
     expect(tag('C')?.[1]).toMatch(/^[0-9a-f]{64}$/)

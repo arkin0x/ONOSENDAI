@@ -38,8 +38,11 @@ import { hexToBytes, positionHex, sectorTags, type EventTemplate, type NostrEven
 import { leadingZeros } from '../avatarMine'
 import type { Position } from '../space'
 
-/** The flare's kind: replaceable, Cyberspace's x3333 pattern (3333, 11333, 23333). Nothing is registered in 13330 to 13339. */
-export const FLARE_KIND = 13333
+/**
+ * The flare's kind: replaceable (owner's ruling of 2026-12-11: 13334). 13333, the first choice, is already used in the
+ * wild by a geohash location app; 13334 had no events on eight public relays and is not in the NIP index.
+ */
+export const FLARE_KIND = 13334
 /**
  * The work a lit flare carries, in leading zero bits of its id: 2^23 tries,
  * about a minute on a mid phone with the app's miner (the PR states the

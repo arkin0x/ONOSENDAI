@@ -28,7 +28,7 @@
  * not the block.
  */
 
-import { blockKind, type BlockKind } from '../terrain/blocks'
+import { KINDS, blockKind, type BlockKind } from '../terrain/blocks'
 import { tileUrl } from '../terrain/tiles'
 import { cellAt, cellIndex, type FinderView } from './format'
 
@@ -739,6 +739,13 @@ const images = new Map<string, HTMLImageElement>()
 const listeners = new Set<() => void>()
 let notifying = false
 
+/** How long the any-block cell shows each block, ms. */
+export const ANY_CYCLE_MS = 900
+
+function reducedMotion(): boolean {
+  try { return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches } catch { return false }
+}
+
 function loaded(): void {
   if (notifying) return
   notifying = true
@@ -753,6 +760,9 @@ function loaded(): void {
  */
 export const TILE_IMAGES: TileImages & { onLoad(fn: () => void): () => void } = {
   get(id: number, face: number): CanvasImageSource | null {
+    // The cell that takes any block (the unknown id, 255, which is never placed: lib/flare/flareRecipe.ts) cycles slowly
+    // through the known blocks while the picture is drawn again; still under reduced motion, as the hatched unknown tile.
+    if (id === 255 && !reducedMotion()) id = KINDS[Math.floor(Date.now() / ANY_CYCLE_MS) % KINDS.length].id
     const kind = blockKind(id)
     if (!kind || typeof Image === 'undefined') return null
     const key = `${kind.id}:${face}`

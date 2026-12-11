@@ -72,6 +72,10 @@ import {
 } from '../lib/terrain/terrainDb'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { compilerGranted } from '../lib/blueprint/devGrant'
+import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareItem'
+import { flaresHeld } from '../lib/flare/flareGrant'
+import { lightFlare, ownFlareAt, putOutFlare } from './useFlares'
+import type { Plane } from 'cyberspace-core'
 import type { Position, ViewAxes } from '../lib/space'
 import type { RayHit } from '../lib/terrain/raycast'
 import { airProblem, bodyCells, placeTarget, type Cell } from '../lib/terrain/airPlace'
@@ -249,6 +253,8 @@ export interface TerrainState {
   gainCompiler: () => void
   /** `n` more Quarry Charges (a compile of its recipe gives 7: lib/blueprint/smash.ts); the first compile puts them on the bar after the Compiler, a later one while they are off the bar in the first empty slot. */
   gainCharges: (n: number) => void
+  /** One more beacon flare of `block` (lib/flare/flareItem.ts): on the bar in the first empty slot when it is not there yet. */
+  gainFlare: (block: number) => void
   /** `n` more blocks of kind `id` carried (a drop picked up: store/useQuarry.ts), as mining carries them. */
   carry: (id: number, n?: number) => void
   /**
@@ -714,8 +720,15 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       inv = { ...inv, slot: at }
       id = inv.hotbar[at]
     }
+    // Your own beacon flare where PLACE aims: picked up, so it goes out (store/useFlares.ts), whatever is in hand.
+    {
+      const o = s.world.origin
+      const at = { x: o.x + BigInt(target.cell[0]), y: o.y + BigInt(target.cell[1]), z: o.z + BigInt(target.cell[2]) }
+      if (ownFlareAt(at, s.plane as Plane, useCyberspace.getState().identity.pubkey)) { putOutFlare(); return true }
+    }
     if (isQuarry(id) && !((inv.charges ?? 0) > 0)) { get().say(NO_CHARGES); return false }
-    if (!isQuarry(id) && (!id || !(inv.counts[id] > 0))) { get().say(id ? `No ${blockName(id)} left.` : 'Nothing to place: mine a block.'); return false }
+    if (isFlareSlot(id) && flaresHeld(inv, flareBlockOfSlot(id)) <= 0) return false
+    if (!isQuarry(id) && !isFlareSlot(id) && (!id || !(inv.counts[id] > 0))) { get().say(id ? `No ${blockName(id)} left.` : 'Nothing to place: mine a block.'); return false }
     const cell = target.cell
     const [dx, dy, dz] = cell
     if (target.kind === 'air') {
@@ -731,6 +744,15 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (walkerAt(s, cell)) { get().say('Step back to place it.'); return false }
     if (lockedHere(s, slot)) { get().say(NEWER_NEEDED); return false }
     if (!surveyShown(s, slot)) { get().say('Survey this chunk first.'); return false }
+    if (isFlareSlot(id)) {
+      // A beacon flare stands in the cell like a charge, writes nothing in the layer, and is lit there: its work begins
+      // (store/useFlares.ts). It is never spent; it is back in the bag when it goes out.
+      const o = s.world.origin
+      const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
+      const why = lightFlare(flareBlockOfSlot(id), at, s.plane as Plane)
+      if (why) { get().say(why); return false }
+      return true
+    }
     if (isQuarry(id)) {
       // A charge is placed like a block but is not one: it arms where it stands and writes nothing until its blast (store/useQuarry.ts).
       if (quarryHooks.chargeAt?.(cell)) { get().say('A charge is already there.'); return false }
@@ -841,6 +863,15 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     let next = withCompiler(inv, 'made')
     if (had && !next.hotbar.some(isCompiler)) next = backOnBar(next, COMPILER_ID)
     if (next !== inv) saveInventory(next)
+  },
+
+  gainFlare: (block) => {
+    const inv = get().inventory
+    if (!Number.isInteger(block) || block < 1 || block > 254) return
+    let next: Inventory = { ...inv, flares: { ...inv.flares, [block]: (inv.flares?.[block] ?? 0) + 1 } }
+    const id = flareSlotOf(block)
+    if (!next.hotbar.includes(id)) next = backOnBar(next, id)
+    saveInventory(next)
   },
 
   gainCharges: (n) => {

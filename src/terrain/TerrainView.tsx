@@ -62,6 +62,10 @@ import { ShareLine } from './ShareLine'
 import { TerrainCrew, crewChipAsking } from './TerrainCrew'
 import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
 import { COMPILER_ID, QUARRY_ID, isCompiler, isQuarry } from '../lib/terrain/terrainDb'
+import { flareSlotOf } from '../lib/flare/flareItem'
+import { flaresHeld, heldFlareBlocks } from '../lib/flare/flareGrant'
+import { FlareFace } from '../hud/flare/FlareFace'
+import { useFlares } from '../store/useFlares'
 import { inventorySyncLine, localFor as inventoryLocalFor, nudgeInventory, useInventorySync } from '../store/inventorySync'
 import { useCyberspace } from '../store/useCyberspace'
 import { HeldCompiler } from './HeldCompiler'
@@ -360,7 +364,11 @@ function BagResources(): JSX.Element {
   const refusal = useBagOpen((s) => s.refusal)
   const compiler = !!inv.compiler
   const charges = inv.charges !== undefined
-  const tools = compiler || charges
+  // Beacon flares, one tile per colour held (lib/flare/flareItem.ts), with a preview's granted ones (lib/flare/flareGrant.ts).
+  const flareBlocks = heldFlareBlocks(inv)
+  const me = useCyberspace((s) => s.identity.pubkey)
+  const burningNow = useFlares((s) => (s.own?.owner === me ? s.own.block : null))
+  const tools = compiler || charges || flareBlocks.length > 0
   return (
     <>
       {tools && (
@@ -381,6 +389,17 @@ function BagResources(): JSX.Element {
                 <span className="terrain-kind__count">{inv.charges}</span>
               </button>
             )}
+            {flareBlocks.map((block) => {
+              const id = flareSlotOf(block)
+              const free = Math.max(0, flaresHeld(inv, block) - (burningNow === block ? 1 : 0))
+              return (
+                <button key={id} className={`terrain-kind terrain-kind--flare${free === 0 ? ' is-out' : ''}${inv.hotbar[inv.slot] === id ? ' is-on' : ''}`} onClick={() => tileToSlot(id)} aria-label={`${blockName(block)} Beacon Flare, ${free}: ${inv.hotbar.includes(id) ? 'choose it' : 'equip it'}`}>
+                  <Chamfer size={64}><FlareFace block={block} size={44} lit={burningNow === block} /></Chamfer>
+                  <span className="terrain-kind__name">{blockName(block)} Flare</span>
+                  <span className="terrain-kind__count">{free}</span>
+                </button>
+              )
+            })}
           </div>
         </>
       )}

@@ -14,7 +14,7 @@
 
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
-import { TILE_IMAGES, blockCount, drawIso, hiddenCount, isoHit } from '../../lib/blueprint/draw'
+import { ANY_CYCLE_MS, TILE_IMAGES, blockCount, drawIso, hiddenCount, isoHit } from '../../lib/blueprint/draw'
 import type { FinderView } from '../../lib/blueprint/format'
 
 interface Props {
@@ -28,6 +28,12 @@ interface Props {
   label?: string
   /** Drawn once, the smoke at rest: no drift and nothing watching whether it is on screen (a hotbar slot). */
   still?: boolean
+}
+
+/** Whether a picture holds a cell that takes any block. */
+function hasAnyCell(view: FinderView): boolean {
+  for (const id of view.revealed.values()) if (id === 255) return true
+  return false
 }
 
 /** The smoke's frame interval while it drifts: slow motion needs no more than 30 a second. */
@@ -78,6 +84,15 @@ export function BlueprintModel({ view, size, onCellTap, className, label, still 
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
   }, [reduced, onScreen, hidden])
+
+  // A cell that takes any block (the beacon flare's guide, the unknown block's id: lib/flare/flareRecipe.ts) cycles
+  // through the blocks while on screen (lib/blueprint/draw.ts TILE_IMAGES); still under reduced motion, hatched.
+  const any = useMemo(() => hasAnyCell(view), [view])
+  useEffect(() => {
+    if (reduced || !onScreen || !any) return
+    const t = setInterval(() => paintRef.current(performance.now() / 1000), ANY_CYCLE_MS)
+    return () => clearInterval(t)
+  }, [reduced, onScreen, any])
 
   const tap = (e: MouseEvent<HTMLCanvasElement>): void => {
     if (!onCellTap) return

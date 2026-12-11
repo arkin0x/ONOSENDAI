@@ -519,7 +519,8 @@ export function ExamineSheet({ bp, maker, onClose }: { bp: ExamineBlueprint; mak
                       return (
                         <div className="bp-ex__part" key={id}>
                           <Chamfer><img className="bp-ex__tile" src={tileUrl(kind, 1)} alt="" /></Chamfer>
-                          <span className="bp-ex__pname">{kind.name}</span>
+                          {/* The unknown block's id is never placed: in a game recipe it is the cell that takes any block (lib/flare/flareRecipe.ts). */}
+                          <span className="bp-ex__pname">{kind.id === 255 ? 'Any block' : kind.name}</span>
                           <span className="bp-ex__pcount">× {n}</span>
                         </div>
                       )

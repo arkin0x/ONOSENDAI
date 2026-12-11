@@ -77,6 +77,14 @@ export function spawnPosition(pubkey: string): Position {
   return { x, y, z }
 }
 
+/**
+ * Whether the mark is drawn for `pubkey` with the scene in `anchorPlane` at `scaleExp`: only in the spawn's own plane
+ * (in the other plane it is not here), and only while it is bigger than a speck. Distance is the caller's (REACH).
+ */
+export function spawnMarkDrawn(pubkey: string, anchorPlane: Plane, scaleExp: number): boolean {
+  return spawnPlane(pubkey) === anchorPlane && SCALE / Number(1n << BigInt(scaleExp)) >= MIN_SCALE
+}
+
 interface Props {
   pubkey: string
   axes: ViewAxes
@@ -94,19 +102,19 @@ function Model({ pubkey, axes }: Props): JSX.Element | null {
   // As far as the fog's end needs (buildZoom.ts).
   const reach = useDrawReach((s) => Math.max(REACH, s.reach))
   const at = useMemo(() => {
-    // A spawn is a coordinate in one plane; in the other plane it is not here.
-    if (spawnPlane(pubkey) !== anchorPlane) return null
+    // A spawn is a coordinate in one plane; in the other plane it is not here. Below a speck it is not drawn either.
+    if (!spawnMarkDrawn(pubkey, anchorPlane, scaleExp)) return null
     const spawn = spawnPosition(pubkey)
     // Physical scaling, the shard rule: 2^(0 - scaleExp) render cells per
     // model unit. Zooming out shrinks the mark smoothly to nothing, which
     // retires the old hard 2^5-gibson cutoff AND the whole-cube ride zoom
     // problem (where a cell-sized mark dwarfed the scene) in one move.
     const scale = SCALE / Number(1n << BigInt(scaleExp))
-    if (scale < MIN_SCALE) return null
     const origin = alignedOrigin(position, scaleExp)
     const centre = placeCentre(spawn, origin, scaleExp, axes)
     return Math.hypot(...centre) > reach ? null : { centre, scale }
-  }, [pubkey, position, scaleExp, axes, reach])
+    // The plane too: a switch with nothing else changing must show or hide it.
+  }, [pubkey, position, anchorPlane, scaleExp, axes, reach])
 
   // The GLB's materials are black with an emissive color, which is what lets
   // them glow under bloom. The scene's tone mapping would dull that, so it is

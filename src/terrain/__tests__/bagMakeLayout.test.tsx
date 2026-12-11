@@ -104,6 +104,7 @@ type Measure = {
   bar: { box: Box; buttons: string[]; gap: number; home: Box | null; build: Box | null } | null
   explain: { chamfered: boolean; radius: string; box: Box } | null
   refresh: Box | null
+  ws: { box: Box; word: string; whole: boolean; ink: string; fill: string; line: string; tileLine: string; tileFill: string; lastThumb: Box; rightmost: number } | null
 }
 
 async function open(html: string, w: number, h: number, touch: boolean, shot: string | null, bag = true): Promise<Measure> {
@@ -169,7 +170,12 @@ async function open(html: string, w: number, h: number, touch: boolean, shot: st
     const explain = pill ? { chamfered: pill.classList.contains('chamfered'), radius: getComputedStyle(pill).borderTopLeftRadius, box: box(pill) } : null
     const refreshEl = document.querySelector('.bagfeed .feed__refresh')
     const refresh = refreshEl ? box(refreshEl) : null
-    return { card: cardEl ? box(cardEl) : [0, 0, 0, 0] as [number, number, number, number], tabs, tabKey, tiles, placed, sources, feed, hud, slots, dim, bar, explain, refresh }
+    // OPEN WORKSHOP: its box, its words whole, and the pictures it lines up with (the last tile's, and the row's rightmost).
+    const wsEl = document.querySelector('.bagmake__wsbtn')
+    const thumbs = [...document.querySelectorAll('.bagmake__tile .itemthumb')].map(box)
+    const wsWord = wsEl?.querySelector('.bagmake__wsword') as HTMLElement | null
+    const ws = wsEl && wsWord && thumbs.length ? { box: box(wsEl), word: wsWord.textContent ?? '', whole: wsWord.scrollWidth <= wsWord.clientWidth + 0.5, ink: getComputedStyle(wsEl).color, fill: getComputedStyle(wsEl).getPropertyValue('--fill').trim(), line: getComputedStyle(wsEl).getPropertyValue('--border-c').trim(), tileLine: getComputedStyle(document.querySelector('.bagmake__tile .itemthumb')!).getPropertyValue('--chamfer-line').trim(), tileFill: getComputedStyle(document.querySelector('.bagmake__tile .itemthumb')!).getPropertyValue('--chamfer-fill').trim(), lastThumb: thumbs.at(-1)!, rightmost: Math.max(...thumbs.map((t) => t[2])) } : null
+    return { card: cardEl ? box(cardEl) : [0, 0, 0, 0] as [number, number, number, number], tabs, tabKey, tiles, placed, sources, feed, hud, slots, dim, bar, explain, refresh, ws }
   }, HUD)
   if (shot) await tab.screenshot({ path: shot })
   await ctx.close()
@@ -177,6 +183,9 @@ async function open(html: string, w: number, h: number, touch: boolean, shot: st
 }
 
 let makeBag = ''
+/** MAKE with nine tiles (no AGAIN), and with the teaching list's eight (no BLUEPRINT, no AGAIN). */
+let makeNine = ''
+let makeTeach = ''
 let resourcesBag = ''
 let feedBag = ''
 let viewMake = ''
@@ -197,6 +206,13 @@ beforeAll(async () => {
   const main = (): string => `<div class="terrainview is-bag">${renderToString(createElement(HotbarSlots))}${renderToString(createElement(TerrainDock))}${renderToString(createElement(InventorySheet))}</div>`
   useBagOpen.setState({ tab: 'make', forSlot: false })
   makeBag = main()
+  const placedLast = useShards.getState().placedLast
+  useShards.setState({ placedLast: null })
+  makeNine = main()
+  useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+  makeTeach = main()
+  useNewcomer.setState({ record: { seen: [] } })
+  useShards.setState({ placedLast })
   useBagOpen.setState({ tab: 'resources', forSlot: false })
   resourcesBag = main()
   useBagOpen.setState({ tab: 'shards', source: 'feed', forSlot: false })
@@ -258,7 +274,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with MAKE in a real browser', () => {
       fiveTabs(m, touch)
       onlyTheHotbar(m, w, h)
       expect(m.card, 'the card does not move or resize').toEqual(r.card)
-      expect(m.tiles.map((t) => t.word)).toEqual(['NEW SHARD', 'MESSAGE', 'AUDIO', 'ITEM', 'CHEST', 'DOOR', 'SEED', 'BLUEPRINT', 'CASHU', 'AGAIN'])
+      expect(m.tiles.map((t) => t.word)).toEqual(['SHARD', 'MESSAGE', 'AUDIO', 'ITEM', 'CHEST', 'DOOR', 'SEED', 'BLUEPRINT', 'CASHU', 'AGAIN'])
       expect(new Set(m.tiles.map((t) => t.thumb))).toEqual(new Set([80]))
       expect(m.tiles.filter((t) => !t.whole).map((t) => t.word)).toEqual([])
       for (const t of m.tiles) {
@@ -269,6 +285,21 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with MAKE in a real browser', () => {
       expect(m.placed!.inBody).toBe(true)
       expect(m.placed!.reach).toBe(true)
       expect(m.dim).toEqual([])
+      // OPEN WORKSHOP: dressed as a tile's picture (its dark fill and faint white line) with white words (owner, 2026-12-11),
+      // as tall as a picture and level with the last tile's, from beside it to under the rightmost picture above, or the
+      // whole next row when the last tile ends one.
+      const ws = m.ws!
+      expect(ws.word).toBe('OPEN WORKSHOP')
+      expect(ws.whole).toBe(true)
+      expect(ws.fill).toBe(ws.tileFill)
+      expect(ws.line).toBe(ws.tileLine)
+      expect(ws.ink).toBe('rgb(255, 255, 255)')
+      expect(ws.box[3] - ws.box[1]).toBeCloseTo(80, 0)
+      expect(ws.box[2]).toBeCloseTo(ws.rightmost, 0)
+      if (ws.lastThumb[2] < ws.rightmost - 1) {
+        expect(ws.box[1]).toBeCloseTo(ws.lastThumb[1], 0)
+        expect(ws.box[0]).toBeGreaterThan(ws.lastThumb[2])
+      } else expect(ws.box[1]).toBeGreaterThan(ws.lastThumb[3])
     }, 30_000)
 
     it(`${name}: SHARDS › FEED: MINE and FEED over the feed, the card where it stood, every tile inside it`, async () => {
@@ -324,6 +355,34 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with MAKE in a real browser', () => {
       expect(hb[0]).toBeGreaterThanOrEqual(l)
       expect(hb[2]).toBeLessThanOrEqual(r)
       expect(hb[0] >= withHome.bar!.build![2] || hb[3] <= withHome.bar!.build![1]).toBe(true)
+    }, 30_000)
+  }
+})
+
+/** Where MAKE's shots for the owner go (MAKEWS_SHOTS=1), else none. */
+const WS_SHOTS = process.env.MAKEWS_SHOTS === '1' ? '/data/Sync/agents/claude/onosendai/screenshots-makews' : null
+
+describe.skipIf(!HAVE_CHROMIUM)('OPEN WORKSHOP on every MAKE grid', () => {
+  const sizes: Array<[string, number, number, boolean]> = [['390x844', 390, 844, true], ...SIZES]
+  for (const [name, w, h, touch] of sizes) {
+    it(`${name}: nine tiles and the teaching list's eight: never one column wide, its words whole, white, level with the last picture or under it`, async () => {
+      for (const [what, html, count] of [['nine', makeNine, 9], ['teaching', makeTeach, 8]] as const) {
+        const m = await open(html, w, h, touch, WS_SHOTS && name === '390x844' ? `${WS_SHOTS}/after-390x844-make-${what}-tiles.png` : null)
+        expect(m.tiles.length, what).toBe(count)
+        const ws = m.ws!
+        expect(ws.word).toBe('OPEN WORKSHOP')
+        expect(ws.whole, `${what}: words whole`).toBe(true)
+        expect(ws.fill).toBe(ws.tileFill)
+        expect(ws.box[3] - ws.box[1]).toBeCloseTo(80, 0)
+        expect(ws.box[2]).toBeCloseTo(ws.rightmost, 0)
+        // At least two pictures wide: beside the last tile over two columns or more, or the whole next row.
+        expect(ws.box[2] - ws.box[0], `${what}: wider than one column`).toBeGreaterThan(160)
+        if (ws.box[1] < ws.lastThumb[3]) {
+          expect(ws.box[1]).toBeCloseTo(ws.lastThumb[1], 0)
+          expect(ws.box[0]).toBeGreaterThan(ws.lastThumb[2])
+        } else expect(ws.box[0]).toBeLessThanOrEqual(Math.min(...m.tiles.map((t) => t.box[0])) + 40)
+        expect(ws.box[2]).toBeLessThanOrEqual(m.card[2] + 0.5)
+      }
     }, 30_000)
   }
 })

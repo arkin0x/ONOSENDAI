@@ -57,7 +57,7 @@ import type { GameDef } from '../lib/games/types'
 import type { AxisName, Position } from '../lib/space'
 
 /** The view as it stood when you entered, put back when you leave (DECK-0002 §7). */
-type ViewSnapshot = Pick<CyberspaceState, 'view' | 'scaleExp' | 'cursor' | 'anchor' | 'anchorPlane' | 'walking' | 'focus' | 'focusReturnScale'>
+type ViewSnapshot = Pick<CyberspaceState, 'view' | 'scaleExp' | 'cursor' | 'anchor' | 'anchorPlane' | 'walking' | 'focus' | 'focusReturnScale' | 'farLook'>
 
 export interface GameSession {
   game: GameDef
@@ -139,7 +139,7 @@ const failed = (err: unknown): string => `Something went wrong: ${err instanceof
 
 function snapshotView(): ViewSnapshot {
   const s = useCyberspace.getState()
-  return { view: s.view, scaleExp: s.scaleExp, cursor: { ...s.cursor }, anchor: { ...s.anchor }, anchorPlane: s.anchorPlane, walking: s.walking, focus: s.focus, focusReturnScale: s.focusReturnScale }
+  return { view: s.view, scaleExp: s.scaleExp, cursor: { ...s.cursor }, anchor: { ...s.anchor }, anchorPlane: s.anchorPlane, walking: s.walking, focus: s.focus, focusReturnScale: s.focusReturnScale, farLook: s.farLook }
 }
 
 /** Whether WALK is still doing anything: a queued or open segment, a step in flight, a fall or a ride. */

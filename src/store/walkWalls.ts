@@ -60,18 +60,19 @@ import type { ShardModel } from 'sno-core/shards'
 import { you } from '../lib/carried'
 import { chargeByTrust, onFollows, readFollows, resetFollows, setFollows, trustedPlacement } from '../lib/trust'
 import { fetchSettled, resolvePartsShared } from '../lib/parts'
-import { WALK_CUT_MARGIN, regionBox, type Box } from '../lib/clip'
+import { FRAME_CENTRE, regionBox, walkCutMargin, type Box } from '../lib/clip'
+import { originIsCorner } from '../lib/shardOrigin'
 import { placedPose } from '../lib/pose'
 import type { AxisDirection, AxisName, Position, ViewAxes } from '../lib/space'
 import { WORLD_DOWN, upOf } from '../lib/walkDown'
 import { motionShift, ownOffset, shiftHolds, walkMotionOf, wallClock, type WallMotion } from '../lib/walkMotion'
-import { SKIP_MOVERS, SKIP_NONE, constrainOf, enclosed, firstHit, segmentHit, triangleClosest, triangleDistance, triangleNormal, trianglesNear, wallMesh, type WallMesh, type WallMover } from '../lib/walkConstrain'
+import { SKIP_MOVERS, SKIP_NONE, constrainOf, enclosed, firstHit, segmentHit, triangleClosest, triangleDistance, triangleNormal, trianglesNear, walkerShift, wallMesh, type WallMesh, type WallMover } from '../lib/walkConstrain'
 import type { Bounce } from '../lib/walkBounce'
 import { useShards, type WorldItem } from './useShards'
 import { useCyberspace } from './useCyberspace'
 import { openedByHand } from './useOpenedChests'
 import { closedByMe } from './closedDoors'
-import { doorHeightOf, drawnLook, lookOf } from '../lib/looks'
+import { doorHeightOf, drawnLook, lookCorner, lookOf } from '../lib/looks'
 import { inRoom } from '../lib/doors'
 
 /**
@@ -92,6 +93,11 @@ export type WallItem = Pick<WorldItem, 'key' | 'at' | 'height' | 'plane'> & Part
    * drawn. A custom look is cut at its region, as a shard is.
    */
   uncut?: boolean
+  /**
+   * Drawn from its gibson's low corner (DECK-0003 §1.21). Set for a look, whose CLOSED model decides for the
+   * whole look, open or closed (lib/looks.ts lookCorner); absent, the shard's own field decides.
+   */
+  corner?: boolean
   /** A door's look, built in or written as tags: a walker it holds can always step out of it (wallItemsAt). */
   door?: boolean
   /**
@@ -729,10 +735,16 @@ export function anyBounce(): boolean {
 
 function build(w: WallItem, placed: readonly Placed[], starved = false, first = false): Entry {
   const pose = placedPose(WALL_AXES, w.shard.up && w.plane === 0 ? { at: w.at, spin: w.shard.spin } : undefined)
-  const mesh = wallMesh(w.shard, placed, pose, { moving: true })
+  // Measured from the walker's point, the centre of the shard's gibson. A
+  // shard that says "origin": "corner" is drawn from its gibson's low corner
+  // (DECK-0003 §1.21), so its walls move half a gibson once, here
+  // (walkerShift), and stay exactly where it is drawn.
+  // A built-in look (uncut) is drawn from its gibson's centre whatever its model says, as ChestLooks draws it.
+  const corner = !w.uncut && (w.corner ?? originIsCorner(w.shard))
+  const mesh = wallMesh(w.shard, placed, pose, corner ? walkerShift(w.shard.unit) : undefined, { moving: true })
   if (!bounceBuilt && (!!mesh.ownBounce || mesh.placements.some((p) => !!p.bounce))) bounceBuilt = true
   const missingAt = placed.some(function gone(p): boolean { return p.missing === 'unreachable' || p.children.some(gone) }) ? Date.now() : null
-  const clip = w.uncut ? NO_CUT : regionBox(w.at, w.height, w.shard.unit, WALL_AXES, WALK_CUT_MARGIN)
+  const clip = w.uncut ? NO_CUT : regionBox(w.at, w.height, w.shard.unit, WALL_AXES, walkCutMargin(corner), FRAME_CENTRE)
   const motions = walkMotionOf(w.shard)
   const motion: WallMotion | null = motions ? { motions, unit: w.shard.unit, pose: w.shard.up && w.plane === 0 ? pose : null } : null
   const e: Entry = { item: w, starved, first, walk: walkNo, shard: w.shard, missingAt, where: whereOf(w), mesh, clip, reach: reachOf(mesh, w.shard.unit), motion, shift: NO_SHIFT, place: { at: w.at, clip }, gen: 0, movers: moversOf(w, mesh) }
@@ -1215,10 +1227,12 @@ function slitAt(at: Position, axis: AxisName, items: readonly WallItem[], up: Ax
  * walker's gravity, asked going down it), a floor in the walker's own plane
  * with open space above it is met at 0, as stepLimit's `stand` meets it,
  * rather than measured past. A question only: it moves nothing and never
- * makes a step wait.
+ * makes a step wait. With `up` and `rise` (gibsons along `up`, -1 to 1),
+ * the step is measured from that far over (or, negative, under) the
+ * walker's point: walkStep asks it at the feet's level.
  */
-export function faceDistance(from: Position, axis: AxisName, dir: 1 | -1, items: readonly WallItem[], length = 1n, up: AxisDirection | null = null, stand: AxisDirection | false = false): number | null {
-  const m = measureStep(from, axis, dir, length, items, stand, null, up)
+export function faceDistance(from: Position, axis: AxisName, dir: 1 | -1, items: readonly WallItem[], length = 1n, up: AxisDirection | null = null, stand: AxisDirection | false = false, rise = 0): number | null {
+  const m = measureStep(from, axis, dir, length, items, stand, null, up, rise)
   if (m.wait || m.middle) return null
   return m.best
 }
@@ -1265,7 +1279,7 @@ function widthHit(mesh: WallMesh, o: readonly [number, number, number], i: 0 | 1
 }
 
 /** stepLimit's measure, before it is turned into whole gibsons. */
-function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint, items: readonly WallItem[], stand: boolean | AxisDirection, skip: WallSkip = null, up: AxisDirection | null = null): StepMeasure {
+function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint, items: readonly WallItem[], stand: boolean | AxisDirection, skip: WallSkip = null, up: AxisDirection | null = null, rise = 0): StepMeasure {
   const keep = new Set<string>()
   let best: number | null = null
   /** Whether the face that stops the step belongs to an object no one can see, the shard itself or a part it places. */
@@ -1315,7 +1329,8 @@ function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint
     // widened by what the float test below may be off by.
     const g = 2 ** w.shard.unit
     const tol = tolerance(e, g, length)
-    const pad = BigInt(Math.ceil(tol))
+    // Measured from `rise` over the point (faceDistance): the box widened by the gibson it may move.
+    const pad = BigInt(Math.ceil(tol)) + (rise !== 0 ? 1n : 0n)
     const lo = e.reach.lo, hi = e.reach.hi
     const { at: wat, clip } = placeOf(e)
     const off = { x: from.x - wat.x, y: from.y - wat.y, z: from.z - wat.z }
@@ -1323,8 +1338,10 @@ function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint
     if (others.some((a) => off[a] < lo[a] - pad || off[a] > hi[a] + pad)) continue
     const a0 = off[axis], a1 = off[axis] + BigInt(dir) * (length + pad)
     if ((a0 < lo[axis] - pad && a1 < lo[axis] - pad) || (a0 > hi[axis] + pad && a1 > hi[axis] + pad)) continue
-    // Then the triangles, in the shard's own model units from its origin.
+    // Then the triangles, in the shard's own model units from its gibson's centre (a "corner" shard's walls are moved there, walkerShift).
     const o: [number, number, number] = [Number(off.x) / g, Number(off.y) / g, -Number(off.z) / g]
+    // Measured from `rise` gibsons along `up` (faceDistance): within the box test's pad of a gibson.
+    if (rise !== 0 && up !== null) o[ui as 0 | 1 | 2] += (rise * up.dir * (ui === 2 ? -1 : 1)) / g
     const s = (i === 2 ? -dir : dir) as 1 | -1
     // A step that would end within `tol` of a face meets it (tolerance).
     const maxT = (Number(length) + tol) / g
@@ -2380,7 +2397,7 @@ function shardWallItems(plane: number): WallItem[] {
     if (!model || constrainOf(model) === 'off') continue
     const roomHeight = look.kind === 'door' ? doorHeightOf(w.event?.tags) : undefined
     const closedRoom = typeof roomHeight === 'number' && closedByMe(me, w.key, w.chest.lockPubkey) ? roomHeight : undefined
-    looks.push({ key: doorWallKey(w.key), at: w.at, height: w.height, plane: w.plane, author: w.author, mine: w.mine, shard: model, uncut: look.name !== 'custom', door: look.kind === 'door', ...(closedRoom !== undefined ? { closedRoom } : {}) })
+    looks.push({ key: doorWallKey(w.key), at: w.at, height: w.height, plane: w.plane, author: w.author, mine: w.mine, shard: model, uncut: look.name !== 'custom', corner: lookCorner(look), door: look.kind === 'door', ...(closedRoom !== undefined ? { closedRoom } : {}) })
   }
   if (looks.length === 0) return shards
   // The same looks as last time: the same list, so a caller holding it holds one that is still right.

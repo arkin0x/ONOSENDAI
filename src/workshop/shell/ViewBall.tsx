@@ -42,16 +42,17 @@ const VIEWS: Array<{ kind: ViewKind; label: string; title: string }> = [
  */
 function GridPad(): JSX.Element {
   const w = useWorkshop.getState
-  const press = (fn: () => void) => (e: React.PointerEvent): void => { e.preventDefault(); e.stopPropagation(); fn() }
+  // On the click, not the press: the menu scrolls on a short screen, and a scroll that starts on a key must not turn the grid (owner item #72).
+  const press = (fn: () => void) => (e: React.MouseEvent): void => { e.stopPropagation(); fn() }
   const turn = (about: 'tip' | 'roll') => (): void => w().setPlane(planeAfter(w().plane, useBenchView.getState().axes, about))
   return (
     <div className="ws__viewmenu-grid" role="group" aria-label="Grid controls">
       <span className="workshop__label">GRID</span>
-      <button className="ws__viewmenu-btn ws__viewmenu-btn--sq" {...noCallout} onPointerDown={press(turn('tip'))} aria-label="Tip the grid up">▲</button>
-      <button className="ws__viewmenu-btn ws__viewmenu-btn--sq" {...noCallout} onPointerDown={press(turn('tip'))} aria-label="Tip the grid down">▼</button>
-      <button className="ws__viewmenu-btn ws__viewmenu-btn--sq" {...noCallout} onPointerDown={press(turn('roll'))} aria-label="Roll the grid left">◀</button>
-      <button className="ws__viewmenu-btn ws__viewmenu-btn--sq" {...noCallout} onPointerDown={press(turn('roll'))} aria-label="Roll the grid right">▶</button>
-      <button className="ws__viewmenu-btn ws__viewmenu-reset" {...noCallout} onPointerDown={press(() => { w().setPlane(FLOOR); requestView({ kind: 'home' }) })} title="The grid back on the floor, the view back where the bench opens">RESET</button>
+      <button className="ws__viewmenu-btn ws__viewmenu-btn--sq" {...noCallout} onClick={press(turn('tip'))} aria-label="Tip the grid up">▲</button>
+      <button className="ws__viewmenu-btn ws__viewmenu-btn--sq" {...noCallout} onClick={press(turn('tip'))} aria-label="Tip the grid down">▼</button>
+      <button className="ws__viewmenu-btn ws__viewmenu-btn--sq" {...noCallout} onClick={press(turn('roll'))} aria-label="Roll the grid left">◀</button>
+      <button className="ws__viewmenu-btn ws__viewmenu-btn--sq" {...noCallout} onClick={press(turn('roll'))} aria-label="Roll the grid right">▶</button>
+      <button className="ws__viewmenu-btn ws__viewmenu-reset" {...noCallout} onClick={press(() => { w().setPlane(FLOOR); requestView({ kind: 'home' }) })} title="The grid back on the floor, the view back where the bench opens">RESET</button>
     </div>
   )
 }

@@ -27,6 +27,7 @@ import type { ShardModel } from 'sno-core/shards'
 import { useCyberspace } from './useCyberspace'
 import { enterWalk, walkLeaves } from './padMode'
 import { useWorkshop, type Tool } from './useWorkshop'
+import { setTriedAvatar } from './walkBody'
 
 interface TryEyeState {
   /** Whose eye is overridden: your pubkey, while a try runs. */
@@ -42,6 +43,9 @@ export function tryEyeFor(pubkey: string): ShardModel | null {
   const t = useTryEye.getState()
   return t.shard && t.pubkey === pubkey ? t.shard : null
 }
+
+// The body WALK holds clear of walls while a try runs is the tried shard's (store/walkBody.ts).
+setTriedAvatar(tryEyeFor)
 
 /** Where to come back to: the shard on the bench, its history, the tool in hand. */
 interface Back { id: string; past: ShardModel[]; future: ShardModel[]; tool: Tool }

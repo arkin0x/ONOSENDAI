@@ -196,7 +196,7 @@ describe.skipIf(!HAVE_CHROMIUM)('CASHU on MAKE in a real browser', () => {
   for (const [name, w, h, touch] of SIZES) {
     it(`${name}: the tile grid ends in CASHU (then AGAIN), the coin in orange in an 80px frame, its word whole and white`, async () => {
       const g = await measure(makeBag, w, h, touch, SHOTS && `${SHOTS}/after-grid-${name}.png`, gridNow, null)
-      expect(g.tiles.map((t) => t.word)).toEqual(['NEW SHARD', 'MESSAGE', 'AUDIO', 'ITEM', 'CHEST', 'DOOR', 'SEED', 'BLUEPRINT', 'CASHU', 'AGAIN'])
+      expect(g.tiles.map((t) => t.word)).toEqual(['SHARD', 'MESSAGE', 'AUDIO', 'ITEM', 'CHEST', 'DOOR', 'SEED', 'BLUEPRINT', 'CASHU', 'AGAIN'])
       const cashu = g.tiles.find((t) => t.id === 'cashu')!
       expect(cashu.icon).toContain('lucide-bitcoin')
       expect(cashu.iconColour).toBe('rgb(247, 147, 26)')

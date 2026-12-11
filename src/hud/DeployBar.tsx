@@ -116,7 +116,7 @@ import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
 import { formatCellSize, formatDistance } from 'sno-core/scale'
 import { clampWhole, fadeCap, fadeEndCap, fadeEndChosen, fadeEndRange, fadeStartRange, inscribedRadius, placingSpheres, sourceLocal, typedWhole, type AudioItem, type WholeRange } from '../lib/audioItem'
-import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, ownDoors, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, isProtected, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards, goesByReference, PORTAL_TOO_BIG, sentModel } from '../store/useShards'
+import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, ownDoors, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, isProtected, pendingCorner, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards, goesByReference, PORTAL_TOO_BIG, sentModel } from '../store/useShards'
 import { leadsToItself, portalDraftKey, usePlacesPortal, usePortalDraft } from '../store/portalDraft'
 import { cancelPortalSelect, confirmPortalSelect } from '../store/usePortals'
 import { usePortalCards } from './deploy/portalCards'
@@ -325,10 +325,11 @@ export function AskRow({ ask }: { ask: { sats: number | null; seconds: number | 
  * holds the thing, and the height then stays at `autoMax`. Null too when
  * nothing is fitted (a message, a key).
  */
-export function autoFitHeight(o: { shard: Pick<ShardModel, 'vertices' | 'parts'> | null; wearsLook: boolean; fitShape: Pick<ShardModel, 'vertices' | 'parts'> | null; unit: number; cursor: Position; step: number; aimed: FitPoint[]; seedFit: number | null; autoMax: number }): number | null {
-  if (o.shard) return fitHeight(o.shard, o.unit, o.cursor, o.step, 0, o.autoMax)
+export function autoFitHeight(o: { shard: Pick<ShardModel, 'vertices' | 'parts'> | null; wearsLook: boolean; fitShape: Pick<ShardModel, 'vertices' | 'parts'> | null; unit: number; cursor: Position; step: number; aimed: FitPoint[]; seedFit: number | null; autoMax: number; corner?: boolean }): number | null {
+  // A "corner" shard or look is fitted where it is hidden, at the block's low corner (store/useShards.ts pendingCorner; review of #988, M3).
+  if (o.shard) return fitHeight(o.shard, o.unit, o.cursor, o.step, 0, o.autoMax, o.corner)
   if (o.seedFit !== null) return o.seedFit
-  if (o.wearsLook || o.aimed.length > 0) return fitHeightAll(o.fitShape ? reachGibsons(o.fitShape, o.unit) : 0n, o.aimed, o.cursor, o.step, 0, o.autoMax)
+  if (o.wearsLook || o.aimed.length > 0) return fitHeightAll(o.fitShape ? reachGibsons(o.fitShape, o.unit) : 0n, o.aimed, o.cursor, o.step, 0, o.autoMax, o.corner)
   return null
 }
 
@@ -748,9 +749,10 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // What the height is fitted to: a shard's own reach, the chest's look and
   // aimed contents, so its region holds the whole model it wears, or a seed's bloom.
   const fitting = !!shard || !!lookModel || aimed.points.length > 0 || seedFit !== null
+  const corner = useShards(pendingCorner)
   const fitH = useMemo(
-    () => autoFitHeight({ shard, wearsLook: !!lookModel, fitShape, unit, cursor, step, aimed: aimed.points, seedFit, autoMax }),
-    [shard, lookModel, fitShape, unit, cursor, step, autoMax, aimed, seedFit],
+    () => autoFitHeight({ shard, wearsLook: !!lookModel, fitShape, unit, cursor, step, aimed: aimed.points, seedFit, autoMax, corner }),
+    [shard, lookModel, fitShape, unit, cursor, step, autoMax, aimed, seedFit, corner],
   )
   // A room of yours under the cursor that this placement is left OUTSIDE of:
   // its own height there is the public bag beside its door (DECK-0004

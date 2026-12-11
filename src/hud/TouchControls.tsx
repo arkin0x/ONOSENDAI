@@ -102,7 +102,7 @@ import { DockBag, useViewBag } from '../terrain/TerrainDock'
 import { shutNudge, toggleNudge, useNudge } from '../store/nudge'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
 import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle } from '../store/viewToggle'
-import { HOP_HOLD_EASE, HOP_HOLD_MS, releaseHopHold, startHopHold, useHopHold } from '../store/hopHold'
+import { HOP_HOLD_EASE, HOP_HOLD_MS, liftHopHold, pressHopHold, useHopHold } from '../store/hopHold'
 import { toggleRoutePlan, useRoutePlan } from '../store/routePlan'
 import { busyLabel, hopLinedUp, samePosition, useCyberspace, walkBusyLabel } from '../store/useCyberspace'
 import type { MoveName } from '../lib/moves'
@@ -128,7 +128,7 @@ import { WalkStickHome, WalkStickZone } from './WalkStick'
 import { useFingerInput } from '../hooks/useFingerInput'
 import { regionAtOriginalSize, toggleRegion, useRegion } from '../store/useRegion'
 import { holdEnd, holdEndAll, holdStart } from '../store/walkHold'
-import { flyAsked, useViewFly } from '../lib/viewFly'
+import { bringCursorUp, flyAsked, useViewFly, viewFollow } from '../lib/viewFly'
 import { walkHeldDir, type HeldDir } from '../lib/walkKeys'
 import { scanBuying, useScan } from '../store/useScan'
 import { useNewcomerView, useRevealClass } from '../newcomer/useNewcomer'
@@ -301,6 +301,22 @@ export function padHold(b: PadKey): {
 /** The pad and the block under it unmount as they fold: their unfolded boxes are kept under these names (hooks/useCover). */
 const PAD_FOLDS: GuardFolds = { kind: 'keep', slot: 'pad' }
 const OPS_FOLDS: GuardFolds = { kind: 'keep', slot: 'ops' }
+
+/**
+ * HOP HERE's press ends when its pointer lifts or is cancelled anywhere on the page, not only on the button (owner item
+ * 58): the bring never outlives the finger, whatever the button does meanwhile. Once per press.
+ */
+function liftOnPage(pointerId: number): void {
+  if (typeof window === 'undefined') return
+  const end = (ev: Event): void => {
+    if ((ev as PointerEvent).pointerId !== pointerId) return
+    window.removeEventListener('pointerup', end, true)
+    window.removeEventListener('pointercancel', end, true)
+    liftHopHold('pointer')
+  }
+  window.addEventListener('pointerup', end, true)
+  window.addEventListener('pointercancel', end, true)
+}
 
 /** HOP HERE's foot bar fills over the hold, in the hold panel's own time and ease (store/hopHold.ts). */
 const HOLD_FILL = { '--hold-ms': `${HOP_HOLD_MS}ms`, '--hold-ease': HOP_HOLD_EASE } as CSSProperties
@@ -598,7 +614,12 @@ export function TouchControls(): JSX.Element {
   // same button there is STOP (RESET over a grown region), so the slot a thumb goes to for RECALL never turns into VIEW
   // mid-hop (review of #1212). MAIN's STOP column holds STOP or RESET only with the cursor home, where VIEW's slot is
   // VIEW's.
-  const cursorHome = !armed && !viewAway && !flown
+  // With the cursor staying where it was left (owner item 58, lib/viewFly.ts viewFollow), only the cursor counts: a view
+  // flown off with the cursor still on you keeps VIEW in its slot, and RECENTER under the compass takes the camera back
+  // (owner phone test of #1230, 2026-12-11: "the recall button blocks the view toggle button"). A placement still lands
+  // the cursor where the view flew (scene/ViewFly.ts follows), so there the view counts as before.
+  const cursorStays = !viewFollow.cursor && !building
+  const cursorHome = !armed && (cursorStays || (!viewAway && !flown))
   const recallInViewSlot = viewFromMain && !walking && !cursorHome
   const stopInView = !recallInViewSlot && (computing || stopping || !resting || (regionActive && regionGrown))
   const viewOnButton = (
@@ -632,36 +653,50 @@ export function TouchControls(): JSX.Element {
   // Lined up: the cursor off your avatar, or on it in the other plane (a plane switch: the view turned with P hops to
   // the plane it shows, store/useCyberspace.ts hopPlane).
   const hopArmed = useCyberspace(hopLinedUp)
+  // The view a cell or more off the cursor (owner item 58: the cursor no longer follows it, lib/viewFly.ts bringTo): a
+  // press brings the cursor there first (store/hopHold.ts pressHopHold), so HOP HERE stands ready for it, and says TOO
+  // FAR or HOSAKA for where the hop would then go, not for the cursor left behind.
+  const bringTo = useViewFly((s) => s.bringTo)
+  const bringNext = useNextAction(computing ? null : bringTo)
+  const hopTooFar = bringNext ? bringNext.action === 'too-far' : tooFar
+  const hopOffload = bringNext ? bringNext.action === 'offload' : offload
+  // Pressed (Enter or HOP HERE holding the cursor with the view): it keeps its look, wherever the cursor lands.
+  const pressed = useViewFly((s) => s.bring !== null)
   const holding = useHopHold((h) => h.phase === 'holding')
-  const hopReady = hopArmed && !tooFar && !computing
+  const hopReady = (hopArmed || bringTo !== null || pressed) && !hopTooFar && !computing
   // On VIEW's top bar, at its right end (owner, 2026-12-07, item 19: "HOP moves into the top bar when the cursor is off
   // your position"; left to right NUDGE, PLACE HERE, SCAN, ROUTE, HOP): shown while a hop is lined up, or one is being
   // proved (its progress), and hidden in its place otherwise, so nothing on the bar moves when it comes or goes.
-  const hopShown = hopArmed || computing
+  const hopShown = hopArmed || bringTo !== null || pressed || holding || computing
+  // HOP HERE gone from under a finger (SCAN on, BUILD, VIEW left): its press ends there too.
+  useEffect(() => { if (!hopInView) bringCursorUp('pointer') }, [hopInView])
   const hopButton = hopInView ? (
     <button
       key="view-hop"
       type="button"
-      className={`viewhop touchops__hop is-hop${hopReady ? ' is-armed' : ' is-dim'}${tooFar ? ' is-too-far' : offload ? ' is-offload' : computing ? ' is-busy' : ''}${holding ? ' is-holding' : ''}${hopShown ? '' : ' touchops__away'}${veil('pad.modes')} chamfered`}
+      className={`viewhop touchops__hop is-hop${hopReady ? ' is-armed' : ' is-dim'}${hopTooFar ? ' is-too-far' : hopOffload ? ' is-offload' : computing ? ' is-busy' : ''}${holding ? ' is-holding' : ''}${hopShown ? '' : ' touchops__away'}${veil('pad.modes')} chamfered`}
       aria-hidden={hopShown ? undefined : true}
       tabIndex={hopShown ? undefined : -1}
       style={HOLD_FILL}
       aria-label={computing ? 'A move is being proved' : 'Hop here: press and hold'}
       aria-keyshortcuts="Enter"
       title={computing ? 'A move is being proved: RECALL stops it (X)'
-        : tooFar ? 'Higher than anyone computes: bring the cursor nearer, or ride hyperspace'
-        : offload ? 'This route needs HOSAKA: hold, and a full bar opens its card (hold Enter)'
+        : hopTooFar ? 'Higher than anyone computes: bring the cursor nearer, or ride hyperspace'
+        : hopOffload ? 'This route needs HOSAKA: hold, and a full bar opens its card (hold Enter)'
         : 'Hold to hop to the cursor, still in VIEW (hold Enter, or Shift+Enter at once)'}
       {...noCallout}
       onPointerDown={(e) => {
         e.preventDefault(); e.stopPropagation()
-        // The hold first: a capture the browser refuses (a pointer it no longer tracks) never stops the press.
-        startHopHold()
+        // The hold first, the cursor brought to the view before it (pressHopHold): a capture the browser refuses (a
+        // pointer it no longer tracks) never stops the press.
+        pressHopHold(Date.now(), 'pointer')
         try { (e.currentTarget as Element & { setPointerCapture?: (id: number) => void }).setPointerCapture?.(e.pointerId) } catch { /* the hold goes on */ }
+        // The lift ends the bring however it comes: on the page too, should the button lose the pointer unheard.
+        liftOnPage(e.pointerId)
       }}
-      onPointerUp={() => releaseHopHold()}
-      onPointerCancel={() => releaseHopHold()}
-      onLostPointerCapture={() => releaseHopHold()}
+      onPointerUp={() => liftHopHold('pointer')}
+      onPointerCancel={() => liftHopHold('pointer')}
+      onLostPointerCapture={() => liftHopHold('pointer')}
     >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span>{finger ? <span className="viewhop__mark" aria-hidden><Fingerprint size={9} strokeWidth={2.25} /></span> : <Key>↵</Key>}<span className="viewhop__bar" aria-hidden /></>}</button>
   ) : null
 

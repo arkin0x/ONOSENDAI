@@ -257,8 +257,6 @@ export type CopyResult =
     snapped: number
     /** Points that fell between ticks (a placement turned off the quarter, or a smaller unit) and went to the nearest. */
     rounded: number
-    /** Whether this stamp switched the shard to SOLID, so its faces show. */
-    solid: boolean
   }
   | { ok: false; why: string }
 
@@ -309,10 +307,8 @@ export function stampCopyInto(target: ShardModel, src: CopySource, at: P3, facin
   const wanted = [...src.colors, ...seamed.map((c) => toBytes(c))]
   const merge = mergePalette(target, wanted)
   if (merge.palette) next = { ...next, palette: merge.palette }
-  // The first faces switch the shard to SOLID, as a stamp's do.
-  const solid = target.faces.length === 0 && next.faces.length > 0 && next.mode !== 'solid'
-  if (solid) next = { ...next, mode: 'solid' }
-  return { ok: true, shard: next, added: { vertices: [base, next.vertices.length], faces: [fbase, next.faces.length] }, snapped: merge.snapped, rounded, solid }
+  // DRAW is the workshop's to follow (lib/drawAuto.ts): automatic while the shard's author has not picked one, as they picked it after.
+  return { ok: true, shard: next, added: { vertices: [base, next.vertices.length], faces: [fbase, next.faces.length] }, snapped: merge.snapped, rounded }
 }
 
 /** STAMP's two ways with a shard: COPY its geometry in, or LINK it as one object by reference. COPY is the default (owner, 2026-11-23). */
@@ -338,5 +334,5 @@ export function stampedShard(target: ShardModel, choice: { ref: Ref; copy?: Copy
   let reach = 0
   for (const n of at) reach = Math.max(reach, Math.ceil(Math.abs(n) / TICKS_PER_UNIT))
   const extent = Math.min(MAX_EXTENT, Math.max(target.extent, reach))
-  return { ok: true, shard: extent === shard.extent ? shard : { ...shard, extent }, added: { vertices: [target.vertices.length, target.vertices.length], faces: [target.faces.length, target.faces.length] }, snapped: 0, rounded: 0, solid: false }
+  return { ok: true, shard: extent === shard.extent ? shard : { ...shard, extent }, added: { vertices: [target.vertices.length, target.vertices.length], faces: [target.faces.length, target.faces.length] }, snapped: 0, rounded: 0 }
 }

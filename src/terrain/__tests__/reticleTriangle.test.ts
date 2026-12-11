@@ -1,13 +1,20 @@
 /**
- * reticleTriangle.test.ts - MAIN's centre reticle is the yellow triangle, the mouse's own cursor (owner, 2026-12-10:
- * "ship the yellow triangle as the permanent cursor for the mouse in onosendai, and replace the + reticle with it").
+ * reticleTriangle.test.ts - MAIN's centre reticle is the mouse's triangle (owner, 2026-12-10: "replace the + reticle with
+ * it"), drawn as the colour inversion of what is behind it (owner, 2026-12-11: "let's make the reticle a color inversion
+ * of what is behind it rather than yellow").
  *
- * In a real page with the app's style sheet and the cursor art (public/cursor/), at a phone's size and pixel ratio and
- * at a desktop's: the triangle's lower point, the hotspot, stands on the middle of the screen where the + crossed, so
- * the aim is unchanged. Measured twice: by the element's box (its hotspot, hooks/virtualCursor.ts CURSOR_HOTSPOT, from
- * its top left) and by the pixels drawn (the lowest yellow pixels of the screenshot, round the middle). A SMASH or
- * SURVEY hold's ring holds the whole triangle with room round it. And it hides while the drawn triangle stands in for
- * a captured mouse over a card (:root[data-vcursor]) and while a mouse MAIN wants is free (:root[data-mouse-free]).
+ * In a real page with the app's style sheet and the cursor art (public/cursor/), laid out as the app is (the scene's
+ * WebGL canvas, then the reticle beside MAIN's box, not in it), at a phone's size and pixel ratio and at a desktop's:
+ * - the triangle's own centre (RETICLE_CENTRE) stands exactly on the middle of the screen, the aim, by the element's box
+ *   and by the pixels drawn (their centroid, within half a pixel), at 1x, 2x and 3x (owner, 2026-12-11: "i want the new
+ *   reticle to be exactly centered"); centred in a hold's ring;
+ * - it is the inversion of the scene behind it: light over dark space, dark over a bright block (the WebGL canvas
+ *   cleared to each in turn), its mix-blend-mode difference; no yellow anywhere;
+ * - a SMASH or SURVEY hold's ring holds the whole triangle with room round it;
+ * - it hides while the drawn triangle stands in for a captured mouse over a card (:root[data-vcursor]) and while the
+ *   mouse is free (:root[data-mouse-free]), save while the tutorial pulses it and while it lets go;
+ * - the handoff's motion (hooks/cursorHandoff.ts): the attribute gives the reticle its animation, length and delay;
+ *   reduced motion gives none; the real cursor is none for a free's handoff.
  *
  * Skipped, saying so, where Playwright's Chromium is not installed (set PLAYWRIGHT_BROWSERS_PATH to where it is).
  */
@@ -15,9 +22,10 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { chromium, type Browser } from 'playwright'
-import { CURSOR_HOTSPOT, ON_ATTR } from '../../hooks/virtualCursor'
+import { chromium, type Browser, type Page } from 'playwright'
+import { ON_ATTR, RETICLE_CENTRE } from '../../hooks/virtualCursor'
 import { FREE_ATTR } from '../../hooks/useMouseLock'
+import { HANDOFF_ATTR, MOTION_ATTR } from '../../hooks/cursorHandoff'
 import { RING_R } from '../holdProgress'
 
 const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
@@ -25,34 +33,112 @@ const ART = (name: string): Buffer => readFileSync(fileURLToPath(new URL(`../../
 const HAVE_CHROMIUM = (() => { try { return existsSync(chromium.executablePath()) } catch { return false } })()
 if (!HAVE_CHROMIUM) console.warn('reticleTriangle: Playwright Chromium is not installed here; the test is skipped')
 
+/** The scene's canvas, cleared to a colour (0 to 1 each) by `paint` in the page. */
 const PAGE = '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
   + `<style>${CSS}\nbody{background:#000}</style></head>`
-  + '<body><div class="app"><div class="terrainview"><span class="terrain-crosshair" aria-hidden="true"></span>'
+  + '<body><div class="app"><div class="scene-view" style="position:relative;width:100%;height:100%;overflow:hidden">'
+  + '<canvas data-scene="main" style="display:block;width:100%;height:100%"></canvas></div>'
+  + '<span class="terrain-crosshair" aria-hidden="true"></span><span class="terrain-crosshair-ring" aria-hidden="true"></span>'
+  + '<div class="terrainview">'
   // A SMASH or SURVEY hold's ring round it, as terrain/HoldRing.tsx draws it (its art on a 48-unit square), in blue so
-  // no pixel of it reads as the triangle's yellow.
+  // no pixel of it reads as the triangle's.
   + '<div class="hold-ring" style="--hold-colour:#08f"><svg class="hold-ring__svg" viewBox="0 0 48 48" width="48" height="48">'
   + `<circle class="hold-ring__track" cx="24" cy="24" r="${RING_R}"></circle></svg>`
   + '<span class="hold-ring__label"><span class="hold-ring__word">SURVEY</span><span class="hold-ring__secs">3s</span></span></div>'
-  + '</div></div></body></html>'
+  + '</div></div><script>'
+  + 'window.paint=function(r,g,b){var c=document.querySelector("canvas");c.width=c.clientWidth*devicePixelRatio;c.height=c.clientHeight*devicePixelRatio;'
+  + 'var gl=c.getContext("webgl",{preserveDrawingBuffer:true});gl.clearColor(r,g,b,1);gl.clear(gl.COLOR_BUFFER_BIT)};paint(0,0,0)'
+  + '</script></body></html>'
 
 let browser: Browser | null = null
-beforeAll(async () => { if (HAVE_CHROMIUM) browser = await chromium.launch() }, 60_000)
+beforeAll(async () => { if (HAVE_CHROMIUM) browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }) }, 60_000)
 afterAll(async () => { await browser?.close() })
 
+/** What the triangle drew over one colour of scene. */
+interface Drawn {
+  /** The centroid of the triangle's pixels (each weighted by how far it is from the scene's colour), in CSS pixels from the middle; null when none. */
+  centre: { x: number; y: number } | null
+  /** The farthest of its pixels from the middle, in CSS pixels. */
+  reach: number
+  /** How many of its pixels, and their mean brightness (0 to 255). */
+  count: number
+  mean: number
+  /** Whether any pixel near the middle is yellow (red and green high, blue low). */
+  yellow: boolean
+}
+
 interface Seen {
-  /** Where the hotspot is by the element's box, and the screen's middle, in CSS pixels. */
+  /** Where the reticle's centre is by the element's box, and the screen's middle, in CSS pixels. */
   hot: { x: number; y: number }
   mid: { x: number; y: number }
-  /** The lowest row of yellow pixels drawn and the middle of that row's yellow, in CSS pixels; null when none. */
-  tip: { x: number; y: number } | null
-  /** The farthest yellow pixel from the middle, and the inner edge of the hold ring's line, in CSS pixels. */
-  reach: number
+  /** Over dark space (black) and over a bright block (a light grey-yellow). */
+  dark: Drawn
+  light: Drawn
+  /** The inner edge of the hold ring's line, in CSS pixels. */
   ringInner: number
   /** The top of the ring's name plate under it, below the middle, in CSS pixels. */
   labelTop: number
+  blend: string
   hiddenOnCard: boolean
   hiddenFree: boolean
   pulsedFree: boolean
+  /** Free and letting go (the handoff): still drawn, fading. */
+  releasingFree: boolean
+  /** The animation each handoff value gives, as name, length and delay; and under reduced motion. */
+  motion: Record<string, string>
+  reducedMotion: string
+  /** The real cursor over the page during a free's handoff (none), and outside one. */
+  handoffCursor: string
+  cursor: string
+}
+
+/** A pixel of the triangle: far from the scene's own colour, and not the hold ring's blue. */
+async function drawnOver(tab: Page, mid: { x: number; y: number }, scale: number, bg: [number, number, number]): Promise<Drawn> {
+  await tab.evaluate(([r, g, b]) => (window as unknown as { paint: (r: number, g: number, b: number) => void }).paint(r, g, b), bg)
+  await tab.waitForTimeout(100)
+  const half = 60
+  const shot = await tab.screenshot({ clip: { x: mid.x - half, y: mid.y - half, width: 2 * half, height: 2 * half } })
+  return tab.evaluate(async ({ b64, half, scale, bg }) => {
+    const img = new Image()
+    img.src = `data:image/png;base64,${b64}`
+    await img.decode()
+    const c = document.createElement('canvas')
+    c.width = img.width
+    c.height = img.height
+    const g = c.getContext('2d')!
+    g.drawImage(img, 0, 0)
+    const d = g.getImageData(0, 0, c.width, c.height).data
+    const base = bg.map((v) => v * 255)
+    const blue = (i: number): boolean => d[i + 2] > 150 && d[i] < 80
+    // Only round the middle, clear of the hold ring's line and its name plate (more than 40 px out).
+    const near = (x: number, y: number): boolean => Math.abs((x + 0.5) / scale - half) < 30 && Math.abs((y + 0.5) / scale - half) < 30
+    const mine = (x: number, y: number): boolean => {
+      const i = (y * c.width + x) * 4
+      if (blue(i) || !near(x, y)) return false
+      return Math.abs(d[i] - base[0]) + Math.abs(d[i + 1] - base[1]) + Math.abs(d[i + 2] - base[2]) > 300
+    }
+    let wx = 0
+    let wy = 0
+    let wsum = 0
+    let reach = 0
+    let count = 0
+    let sum = 0
+    let yellow = false
+    // How far a pixel is from the scene's colour, 0 to 1: the triangle's coverage of it, its edges' part included.
+    const cover = (i: number): number => Math.min(1, (Math.abs(d[i] - base[0]) + Math.abs(d[i + 1] - base[1]) + Math.abs(d[i + 2] - base[2])) / (3 * 0.85 * 255))
+    for (let y = 0; y < c.height; y++) {
+      for (let x = 0; x < c.width; x++) {
+        const i = (y * c.width + x) * 4
+        if (d[i] > 150 && d[i + 1] > 150 && d[i + 2] < 90) yellow = true
+        if (near(x, y) && !blue(i)) { const k = cover(i); wx += k * ((x + 0.5) / scale - half); wy += k * ((y + 0.5) / scale - half); wsum += k }
+        if (!mine(x, y)) continue
+        count++
+        sum += (d[i] + d[i + 1] + d[i + 2]) / 3
+        reach = Math.max(reach, Math.hypot((x + 0.5) / scale - half, (y + 0.5) / scale - half))
+      }
+    }
+    return { centre: wsum > 0 ? { x: wx / wsum, y: wy / wsum } : null, reach, count, mean: count ? sum / count : NaN, yellow }
+  }, { b64: shot.toString('base64'), half, scale, bg })
 }
 
 async function look(w: number, h: number, scale: number, touch: boolean): Promise<Seen> {
@@ -66,39 +152,15 @@ async function look(w: number, h: number, scale: number, touch: boolean): Promis
       return url === 'http://reticle.test/' ? r.fulfill({ contentType: 'text/html', body: PAGE }) : r.abort()
     })
     await tab.goto('http://reticle.test/', { waitUntil: 'load' })
-    // Let the background image arrive and draw.
+    // Let the mask image arrive and draw.
     await tab.waitForTimeout(200)
     const box = await tab.evaluate((spot) => {
       const r = document.querySelector('.terrain-crosshair')!.getBoundingClientRect()
       return { hot: { x: r.left + spot.x, y: r.top + spot.y }, mid: { x: innerWidth / 2, y: innerHeight / 2 } }
-    }, CURSOR_HOTSPOT)
-    // The pixels round the middle, read back through a canvas in the page.
-    const half = 60
-    const shot = await tab.screenshot({ clip: { x: box.mid.x - half, y: box.mid.y - half, width: 2 * half, height: 2 * half } })
-    const drawn = await tab.evaluate(async ({ b64, half, scale }) => {
-      const img = new Image()
-      img.src = `data:image/png;base64,${b64}`
-      await img.decode()
-      const c = document.createElement('canvas')
-      c.width = img.width
-      c.height = img.height
-      const g = c.getContext('2d')!
-      g.drawImage(img, 0, 0)
-      const d = g.getImageData(0, 0, c.width, c.height).data
-      // Yellow over black: red and green up together, blue down.
-      const yellow = (x: number, y: number): boolean => { const i = (y * c.width + x) * 4; return d[i] > 60 && d[i + 1] > 60 && d[i + 2] < d[i] / 2 }
-      let tip: { x: number; y: number } | null = null
-      let reach = 0
-      for (let y = c.height - 1; y >= 0; y--) {
-        const xs: number[] = []
-        for (let x = 0; x < c.width; x++) if (yellow(x, y)) {
-          xs.push(x)
-          reach = Math.max(reach, Math.hypot((x + 0.5) / scale - half, (y + 0.5) / scale - half))
-        }
-        if (xs.length && !tip) tip = { x: (xs[0] + xs[xs.length - 1] + 1) / 2 / scale - half, y: (y + 1) / scale - half }
-      }
-      return { tip, reach }
-    }, { b64: shot.toString('base64'), half, scale })
+    }, RETICLE_CENTRE)
+    const dark = await drawnOver(tab, box.mid, scale, [0, 0, 0])
+    const light = await drawnOver(tab, box.mid, scale, [0.92, 0.9, 0.82])
+    await tab.evaluate(() => (window as unknown as { paint: (r: number, g: number, b: number) => void }).paint(0, 0, 0))
     const ring = await tab.evaluate(() => {
       const circle = document.querySelector('.hold-ring__track')!
       const r = circle.getBoundingClientRect()
@@ -108,49 +170,88 @@ async function look(w: number, h: number, scale: number, touch: boolean): Promis
       const label = document.querySelector('.hold-ring__label')!.getBoundingClientRect()
       return { inner: r.width / 2 - line / 2, labelTop: label.top - innerHeight / 2 }
     })
-    const tip = drawn.tip
-    const hiddenUnder = (attr: string): Promise<boolean> => tab.evaluate((attr) => {
-      document.documentElement.setAttribute(attr, '')
-      const hidden = getComputedStyle(document.querySelector('.terrain-crosshair')!).visibility === 'hidden'
-      document.documentElement.removeAttribute(attr)
-      return hidden
-    }, attr)
-    const hiddenOnCard = await hiddenUnder(ON_ATTR)
-    const hiddenFree = await hiddenUnder(FREE_ATTR)
-    // The tutorial pulsing it (the MINE step) keeps it shown while the mouse is free.
-    const pulsedFree = await tab.evaluate((attr) => {
+    const blend = await tab.evaluate(() => getComputedStyle(document.querySelector('.terrain-crosshair')!).mixBlendMode)
+    const shownWith = (attrs: Record<string, string>, pulse = false): Promise<boolean> => tab.evaluate(({ attrs, pulse }) => {
+      const root = document.documentElement
       const r = document.querySelector('.terrain-crosshair')!
-      r.classList.add('demo-pulse')
-      document.documentElement.setAttribute(attr, '')
+      for (const [k, v] of Object.entries(attrs)) root.setAttribute(k, v)
+      if (pulse) r.classList.add('demo-pulse')
       const shown = getComputedStyle(r).visibility === 'visible'
-      document.documentElement.removeAttribute(attr)
+      for (const k of Object.keys(attrs)) root.removeAttribute(k)
       r.classList.remove('demo-pulse')
       return shown
-    }, FREE_ATTR)
-    return { ...box, tip: tip ? { x: box.mid.x + tip.x, y: box.mid.y + tip.y } : null, reach: drawn.reach, ringInner: ring.inner, labelTop: ring.labelTop, hiddenOnCard, hiddenFree, pulsedFree }
+    }, { attrs, pulse })
+    const hiddenOnCard = !(await shownWith({ [ON_ATTR]: '' }))
+    const hiddenFree = !(await shownWith({ [FREE_ATTR]: '' }))
+    // The tutorial pulsing it (the MINE step) keeps it shown while the mouse is free.
+    const pulsedFree = await shownWith({ [FREE_ATTR]: '' }, true)
+    const releasingFree = await shownWith({ [FREE_ATTR]: '', [MOTION_ATTR]: 'release-scale' })
+    const animation = (value: string): Promise<string> => tab.evaluate(({ attr, value }) => {
+      const root = document.documentElement
+      root.style.setProperty('--reticle-ms', '130ms')
+      root.style.setProperty('--reticle-delay', '60ms')
+      root.setAttribute(attr, value)
+      const st = getComputedStyle(document.querySelector('.terrain-crosshair')!)
+      const out = `${st.animationName} ${st.animationDuration} ${st.animationDelay}`
+      root.removeAttribute(attr)
+      return out
+    }, { attr: MOTION_ATTR, value })
+    const motion: Record<string, string> = {}
+    for (const v of ['settle', 'settle-scale', 'release', 'release-scale']) motion[v] = await animation(v)
+    const cursorWith = (on: boolean): Promise<string> => tab.evaluate(({ attr, on }) => {
+      if (on) document.documentElement.setAttribute(attr, '')
+      const c = getComputedStyle(document.querySelector('.terrainview')!).cursor
+      document.documentElement.removeAttribute(attr)
+      return c
+    }, { attr: HANDOFF_ATTR, on })
+    const handoffCursor = await cursorWith(true)
+    const cursor = await cursorWith(false)
+    await tab.emulateMedia({ reducedMotion: 'reduce' })
+    const reducedMotion = await animation('settle-scale')
+    return { ...box, dark, light, ringInner: ring.inner, labelTop: ring.labelTop, blend, hiddenOnCard, hiddenFree, pulsedFree, releasingFree, motion, reducedMotion, handoffCursor, cursor }
   } finally {
     await ctx.close()
   }
 }
 
-describe.skipIf(!HAVE_CHROMIUM)('the centre reticle is the yellow triangle, its point on the aim (owner, 2026-12-10)', () => {
-  for (const [name, w, h, scale, touch] of [['phone 390x844', 390, 844, 3, true], ['desktop 1440x900', 1440, 900, 1, false]] as const) {
-    it(`${name}: the hotspot is the screen's middle, by its box and by the pixels drawn; inside a hold's ring; hidden while the drawn triangle shows or the mouse is free`, async () => {
+describe.skipIf(!HAVE_CHROMIUM)('the centre reticle is the triangle, inverted against the scene, its point on the aim (owner, 2026-12-10, 2026-12-11)', () => {
+  for (const [name, w, h, scale, touch] of [['phone 390x844', 390, 844, 3, true], ['desktop 1440x900', 1440, 900, 1, false], ['laptop 1280x800 at 2x', 1280, 800, 2, false]] as const) {
+    it(`${name}: its centre is the screen's middle, exactly; light over dark space, dark over a bright block, never yellow; inside a hold's ring; hidden while the drawn triangle shows or the mouse is free; the handoff's motion`, async () => {
       const seen = await look(w, h, scale, touch)
-      expect(seen.hot.x).toBeCloseTo(seen.mid.x, 5)
-      expect(seen.hot.y).toBeCloseTo(seen.mid.y, 5)
-      expect(seen.tip).not.toBeNull()
-      // The art's point ends a hair under its hotspot (14.93 of 16, scripts/cursor-art.mjs): within a pixel.
-      expect(Math.abs(seen.tip!.x - seen.mid.x)).toBeLessThanOrEqual(1)
-      expect(seen.tip!.y - seen.mid.y).toBeGreaterThanOrEqual(-0.5)
-      expect(seen.tip!.y - seen.mid.y).toBeLessThanOrEqual(1.5)
+      // By the box: layout keeps 64ths of a pixel, so 6.2 px is laid out as 6.203.
+      expect(Math.abs(seen.hot.x - seen.mid.x)).toBeLessThanOrEqual(1 / 64)
+      expect(Math.abs(seen.hot.y - seen.mid.y)).toBeLessThanOrEqual(1 / 64)
+      // The blend reaches the WebGL canvas: the triangle is the inversion of what is behind it.
+      expect(seen.blend).toBe('difference')
+      for (const drawn of [seen.dark, seen.light]) {
+        expect(drawn.count).toBeGreaterThan(20 * scale * scale)
+        expect(drawn.yellow).toBe(false)
+        // Exactly centred (owner, 2026-12-11): the drawn triangle's centroid on the aim, within half a pixel.
+        expect(drawn.centre).not.toBeNull()
+        expect(Math.abs(drawn.centre!.x)).toBeLessThanOrEqual(0.5)
+        expect(Math.abs(drawn.centre!.y)).toBeLessThanOrEqual(0.5)
+        // A hold's ring holds the whole triangle with room round it (4 px at least).
+        expect(drawn.reach + 4).toBeLessThanOrEqual(seen.ringInner)
+      }
+      expect(seen.dark.mean).toBeGreaterThan(170)
+      expect(seen.light.mean).toBeLessThan(80)
+      expect(seen.labelTop).toBeGreaterThan(seen.ringInner)
       expect(seen.hiddenOnCard).toBe(true)
-      // Free in MAIN with a mouse (Esc): hidden, the real cursor the only triangle.
+      // Free with a mouse: hidden, the real cursor the only triangle.
       expect(seen.hiddenFree).toBe(true)
       expect(seen.pulsedFree).toBe(true)
-      // A hold's ring holds the whole triangle with room round it (4 px at least), and its plate starts under the ring.
-      expect(seen.reach + 4).toBeLessThanOrEqual(seen.ringInner)
-      expect(seen.labelTop).toBeGreaterThan(seen.ringInner)
+      expect(seen.releasingFree).toBe(true)
+      expect(seen.motion).toEqual({
+        settle: 'reticle-settle 0.13s 0.06s',
+        'settle-scale': 'reticle-settle-scale 0.13s 0.06s',
+        release: 'reticle-release 0.13s 0.06s',
+        'release-scale': 'reticle-release-scale 0.13s 0.06s',
+      })
+      expect(seen.reducedMotion.split(' ')[0]).toBe('none')
+      if (!touch) {
+        expect(seen.handoffCursor).toBe('none')
+        expect(seen.cursor).toContain('triangle-16.png')
+      }
     }, 60_000)
   }
 })

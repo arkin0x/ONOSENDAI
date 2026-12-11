@@ -57,13 +57,21 @@
     cursor: url('/cursor/triangle-16.png') 8 14, auto !important;
     cursor: -webkit-image-set(url('/cursor/triangle-16.png') 1x, url('/cursor/triangle-32.png') 2x, url('/cursor/triangle-64.png') 4x) 8 14, auto !important;
     cursor: image-set(url('/cursor/triangle-16.png') 1x, url('/cursor/triangle-32.png') 2x, url('/cursor/triangle-64.png') 4x) 8 14, auto !important;
+  }  /* The handoff as the mouse is freed (hooks/cursorHandoff.ts): for its moment the real cursor is none, and its drawn
+     copy (.cursor-ghost) fades in under the pointer; then the real one is back, the copy gone in the same frame. */
+  :root[data-cursor-handoff],
+  :root[data-cursor-handoff] *,
+  :root[data-cursor-handoff] *::before,
+  :root[data-cursor-handoff] *::after {
+    cursor: none !important;
   }
 }
 
 /* The triangle drawn in the real pointer's place while the mouse stays
    captured over a card (hooks/virtualCursor.ts): one element, moved by a
    transform, over everything, never in the way of what it points at. */
-.vcursor {
+.vcursor,
+.cursor-ghost {
   position: fixed;
   left: 0;
   top: 0;
@@ -77,6 +85,9 @@
   background-image: image-set(url('/cursor/triangle-16.png') 1x, url('/cursor/triangle-32.png') 2x, url('/cursor/triangle-64.png') 4x);
   will-change: transform;
 }
+/* The yellow triangle of the handoff between the free mouse and the captured one (hooks/cursorHandoff.ts): fading out
+   where the pointer stood as the mouse is captured, fading in under it as it is freed. Never at once with .vcursor. */
+.cursor-ghost { will-change: transform, opacity; }
 
 html,
 body,
@@ -15711,32 +15722,72 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   letter-spacing: 0.04em;
   text-align: center;
 }
-/* The reticle is the yellow triangle, the mouse's own cursor (owner, 2026-12-10: "ship the yellow triangle as the
-   permanent cursor for the mouse in onosendai, and replace the + reticle with it"). The same picture, size and
-   hotspot as the cursor (the triangle cursor at the top of this file, .vcursor; hooks/virtualCursor.ts CURSOR_SIZE and
-   CURSOR_HOTSPOT): its lower point, 8 px in and 14 px down, stands on the screen's middle where the + crossed, so the
-   aim is where it always was. Touch and mouse alike, as the + was. A dark shadow keeps it clear on a bright scene.
-   While the triangle stands in for a captured mouse over a card (:root[data-vcursor]), or the mouse is free
-   (:root[data-mouse-free]), it is hidden, so there are never two. */
-.terrain-crosshair {
-  position: absolute;
-  left: 50%;
-  top: 50%;
+/* The reticle is the mouse's triangle (owner, 2026-12-10: "replace the + reticle with it"), drawn as the colour inversion
+   of what is behind it (owner, 2026-12-11: "let's make the reticle a color inversion of what is behind it rather than
+   yellow. The mouse cursor can be yellow. this will give the feeling that locking your cursor changes it, and unlocking
+   it frees it"): white, cut to the triangle by the cursor's own art as a mask, blended by difference, so it is dark over
+   a bright block and light over dark space. No shadow: it would be inverted too. The cursor's size (hooks/virtualCursor.ts
+   CURSOR_SIZE), but not its hotspot: the triangle's own centre (RETICLE_CENTRE, 8 px in and 6.2 px down, the centre of
+   its three-fold shape, where its three corners are equally far) stands exactly on the screen's middle, the aim, so it
+   sits centred in a hold's ring and in anything round drawn there (owner, 2026-12-11: "i want the new reticle to be
+   exactly centered"). The mouse cursor still points with its tip. Touch and mouse alike.
+   Drawn beside .terrainview, not in it (terrain/TerrainView.tsx): that box is a stacking context, and a blend inside one
+   sees only what is in it, never the scene's canvas. The reticle is a stacking context itself (fixed, z-index), which
+   is fine: it is the blended element, and its backdrop is everything drawn under it, the canvas first. No transform
+   places it (its own scale is the handoff's, hooks/cursorHandoff.ts).
+   While the drawn triangle stands in for a captured mouse over a card (:root[data-vcursor]), or the mouse is free
+   (:root[data-mouse-free]), it is hidden, so there are never two triangles. */
+.terrain-crosshair,
+.terrain-crosshair-ring {
+  position: fixed;
+  left: calc(50% - 8px);
+  top: calc(50% - 6.2px);
   width: 16px;
   height: 16px;
-  transform: translate(-8px, -14px);
-  background: url('/cursor/triangle-16.png') 0 0 / 16px 16px no-repeat;
-  background-image: -webkit-image-set(url('/cursor/triangle-16.png') 1x, url('/cursor/triangle-32.png') 2x, url('/cursor/triangle-64.png') 4x);
-  background-image: image-set(url('/cursor/triangle-16.png') 1x, url('/cursor/triangle-32.png') 2x, url('/cursor/triangle-64.png') 4x);
-  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.85));
+  z-index: 5;
   pointer-events: none;
 }
-:root[data-vcursor] .terrain-crosshair { visibility: hidden; }
-/* With a mouse that MAIN wants captured but is free again after a capture (Esc, the menu or a card after Esc), the
-   reticle aims at nothing (a click only takes the mouse back; the aim follows the pointer), so it hides and the real
-   cursor is the only triangle (hooks/useMouseLock.ts FREE_ATTR). Never on touch, nor after a finger on a touch-screen
-   laptop, nor before the first capture; and never while the tutorial pulses it (the MINE step, .demo-pulse). */
-:root[data-mouse-free] .terrain-crosshair:not(.demo-pulse) { visibility: hidden; }
+.terrain-crosshair {
+  background: #fff;
+  -webkit-mask: url('/cursor/triangle-16.png') 0 0 / 16px 16px no-repeat;
+  -webkit-mask-image: -webkit-image-set(url('/cursor/triangle-16.png') 1x, url('/cursor/triangle-32.png') 2x, url('/cursor/triangle-64.png') 4x);
+  mask: url('/cursor/triangle-16.png') 0 0 / 16px 16px no-repeat;
+  mask-image: image-set(url('/cursor/triangle-16.png') 1x, url('/cursor/triangle-32.png') 2x, url('/cursor/triangle-64.png') 4x);
+  mix-blend-mode: difference;
+  transform-origin: 8px 6.2px;
+}
+/* The tutorial's pulse on the reticle (the MINE step, .demo-pulse): the mask would cut its ring away, so the ring is
+   drawn by the bare box beside it. */
+.terrain-crosshair-ring { visibility: hidden; }
+.terrain-crosshair.demo-pulse + .terrain-crosshair-ring { visibility: visible; animation: demo-pulse 1.4s ease-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .terrain-crosshair.demo-pulse + .terrain-crosshair-ring { animation: none; box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.85); }
+}
+/* Under the open menu on a phone, as the rest of MAIN (.terrainview.is-covered). */
+.terrain-crosshair.is-covered,
+.terrain-crosshair.is-covered + .terrain-crosshair-ring { visibility: hidden; }
+:root[data-vcursor] :is(.terrain-crosshair, .terrain-crosshair-ring) { visibility: hidden; }
+/* With a mouse or a trackpad the reticle shows only while the mouse is captured: free (before the first capture, after
+   Esc, while a mode frees it, or in no mode that captures it), it aims at nothing (a click only takes the mouse back;
+   the aim follows the pointer), so it hides and the real cursor is the only triangle (hooks/useMouseLock.ts FREE_ATTR).
+   Never on touch, nor after a finger on a touch-screen laptop; and never while the tutorial pulses it (the MINE step,
+   .demo-pulse). While it lets go (the handoff, below) it is still drawn, fading. */
+:root[data-mouse-free]:not([data-reticle-motion^="release"]) .terrain-crosshair:not(.demo-pulse) { visibility: hidden; }
+/* The handoff between the yellow cursor and the reticle (owner, 2026-12-11: "if there is any kind of nice quick
+   transition we could do between locking the cursor and unlocking it"; hooks/cursorHandoff.ts sets the attribute, the
+   length and the delay): captured, the reticle settles in at the centre, fading in (and, with -scale, from 1.35 to its
+   size); freed, it lets go, fading out (and growing to 1.35). Reduced motion: none, the switch is instant. */
+:root[data-reticle-motion="settle"] .terrain-crosshair { animation: reticle-settle var(--reticle-ms, 170ms) ease-out var(--reticle-delay, 0ms) both; }
+:root[data-reticle-motion="settle-scale"] .terrain-crosshair { animation: reticle-settle-scale var(--reticle-ms, 170ms) ease-out var(--reticle-delay, 0ms) both; }
+:root[data-reticle-motion="release"] .terrain-crosshair { animation: reticle-release var(--reticle-ms, 170ms) ease-out var(--reticle-delay, 0ms) both; }
+:root[data-reticle-motion="release-scale"] .terrain-crosshair { animation: reticle-release-scale var(--reticle-ms, 170ms) ease-out var(--reticle-delay, 0ms) both; }
+@keyframes reticle-settle { from { opacity: 0; } to { opacity: 1; } }
+@keyframes reticle-settle-scale { from { opacity: 0; transform: scale(1.35); } to { opacity: 1; transform: scale(1); } }
+@keyframes reticle-release { from { opacity: 1; } to { opacity: 0; } }
+@keyframes reticle-release-scale { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(1.35); } }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-reticle-motion] .terrain-crosshair { animation: none; }
+}
 
 /* A hold's progress at the cross (terrain/HoldRing.tsx; owner, 2026-11-27: "my thumb covers the bar"): a thin ring round
    the cross, filling clockwise from the top over the hold in the action's colour (--hold-colour), four short ticks

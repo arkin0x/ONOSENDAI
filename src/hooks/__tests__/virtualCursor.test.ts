@@ -23,7 +23,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  CURSOR_ART, CURSOR_HOTSPOT, CURSOR_SIZE, HOVER_ATTR, ON_ATTR, armVirtualCursor, mirrorHoverRules, resetVirtualCursorForTests,
+  CURSOR_ART, CURSOR_HOTSPOT, CURSOR_SIZE, HOVER_ATTR, ON_ATTR, RETICLE_CENTRE, armVirtualCursor, mirrorHoverRules, resetVirtualCursorForTests,
   setVirtualCursorFreeMouse, startVirtualCursor, stopVirtualCursor, virtualCursorAt, virtualCursorOn, virtualCursorShown,
 } from '../virtualCursor'
 
@@ -585,7 +585,8 @@ describe('the real cursor (owner, 2026-12-03: "keep it the yellow arrow always")
     expect(rules).toContain(`cursor: image-set(url('${CURSOR_ART[0]}') 1x, url('${CURSOR_ART[1]}') 2x, url('${CURSOR_ART[2]}') 4x) ${spot}, auto !important;`)
     expect(rules).toContain('-webkit-image-set(')
     // The drawn one: the same picture at the same size.
-    const drawnRule = /\.vcursor \{([^}]*)\}/.exec(css)![1]
+    // The handoff's triangle as the mouse is captured or freed (hooks/cursorHandoff.ts) is drawn by the same rule.
+    const drawnRule = /\.vcursor,\s*\.cursor-ghost \{([^}]*)\}/.exec(css)![1]
     expect(drawnRule).toContain(`width: ${CURSOR_SIZE}px;`)
     expect(drawnRule).toContain(`height: ${CURSOR_SIZE}px;`)
     expect(drawnRule).toContain(`image-set(url('${CURSOR_ART[0]}') 1x, url('${CURSOR_ART[1]}') 2x, url('${CURSOR_ART[2]}') 4x)`)
@@ -600,36 +601,51 @@ describe('the real cursor (owner, 2026-12-03: "keep it the yellow arrow always")
     })
   })
 
+  it('is none for the handoff as the mouse is freed (hooks/cursorHandoff.ts), over the triangle rule (more specific, also important)', () => {
+    expect(css).toContain(':root[data-cursor-handoff],\n  :root[data-cursor-handoff] *,\n  :root[data-cursor-handoff] *::before,\n  :root[data-cursor-handoff] *::after {\n    cursor: none !important;')
+  })
+
   it('the TV stream\'s no-pointer rule still wins (more specific, also important), over ::before and ::after too', () => {
     expect(css).toContain('html.tv-broadcast,\nhtml.tv-broadcast *,\nhtml.tv-broadcast *::before,\nhtml.tv-broadcast *::after { cursor: none !important; }')
   })
 })
 
-describe('the centre reticle (owner, 2026-12-10: "replace the + reticle with it")', () => {
+describe('the centre reticle (owner, 2026-12-10: "replace the + reticle with it"; 2026-12-11: "a color inversion of what is behind it")', () => {
   const css = readFileSync(resolve(__dirname, '../../styles.css'), 'utf8')
+  const box = /\n\.terrain-crosshair,\n\.terrain-crosshair-ring \{([^}]*)\}/.exec(css)?.[1] ?? ''
   const rule = /\n\.terrain-crosshair \{([^}]*)\}/.exec(css)?.[1] ?? ''
-  it('is the cursor\'s triangle: the same art at the same size', () => {
-    expect(rule).toContain(`width: ${CURSOR_SIZE}px;`)
-    expect(rule).toContain(`height: ${CURSOR_SIZE}px;`)
-    expect(rule).toContain(`url('${CURSOR_ART[0]}') 0 0 / ${CURSOR_SIZE}px ${CURSOR_SIZE}px no-repeat`)
-    expect(rule).toContain(`image-set(url('${CURSOR_ART[0]}') 1x, url('${CURSOR_ART[1]}') 2x, url('${CURSOR_ART[2]}') 4x)`)
-    expect(rule).toContain('pointer-events: none;')
+  it('is the cursor\'s triangle, the same art at the same size, as a mask on white blended by difference: no yellow, no shadow', () => {
+    expect(box).toContain(`width: ${CURSOR_SIZE}px;`)
+    expect(box).toContain(`height: ${CURSOR_SIZE}px;`)
+    expect(box).toContain('pointer-events: none;')
+    expect(rule).toContain('background: #fff;')
+    expect(rule).toContain(`-webkit-mask: url('${CURSOR_ART[0]}') 0 0 / ${CURSOR_SIZE}px ${CURSOR_SIZE}px no-repeat;`)
+    expect(rule).toContain(`mask: url('${CURSOR_ART[0]}') 0 0 / ${CURSOR_SIZE}px ${CURSOR_SIZE}px no-repeat;`)
+    expect(rule).toContain(`-webkit-mask-image: -webkit-image-set(url('${CURSOR_ART[0]}') 1x, url('${CURSOR_ART[1]}') 2x, url('${CURSOR_ART[2]}') 4x);`)
+    expect(rule).toContain(`mask-image: image-set(url('${CURSOR_ART[0]}') 1x, url('${CURSOR_ART[1]}') 2x, url('${CURSOR_ART[2]}') 4x);`)
+    expect(rule).toContain('mix-blend-mode: difference;')
+    expect(rule).not.toContain('filter')
+    expect(rule).not.toContain('background-image')
     // The + is gone: no bars drawn round it.
     expect(css).not.toMatch(/\.terrain-crosshair::(before|after)/)
   })
 
-  it('stands its hotspot (the lower point) on the screen\'s middle, where the + crossed', () => {
-    expect(rule).toContain('left: 50%;')
-    expect(rule).toContain('top: 50%;')
-    expect(rule).toContain(`transform: translate(-${CURSOR_HOTSPOT.x}px, -${CURSOR_HOTSPOT.y}px);`)
+  it('stands its own centre exactly on the screen\'s middle, the aim (owner, 2026-12-11: "exactly centered"), with no transform (the handoff\'s scale is its own, round that centre)', () => {
+    expect(box).toContain(`left: calc(50% - ${RETICLE_CENTRE.x}px);`)
+    expect(box).toContain(`top: calc(50% - ${RETICLE_CENTRE.y}px);`)
+    expect(box).not.toContain('transform')
+    expect(rule).toContain(`transform-origin: ${RETICLE_CENTRE.x}px ${RETICLE_CENTRE.y}px;`)
+    // The mouse cursor still points with its tip.
+    expect(RETICLE_CENTRE.x).toBe(CURSOR_HOTSPOT.x)
+    expect(RETICLE_CENTRE.y).toBeLessThan(CURSOR_HOTSPOT.y)
   })
 
   it('hides while the drawn triangle stands in for the mouse over a card', () => {
-    expect(css).toContain(`:root[${ON_ATTR}] .terrain-crosshair { visibility: hidden; }`)
+    expect(css).toContain(`:root[${ON_ATTR}] :is(.terrain-crosshair, .terrain-crosshair-ring) { visibility: hidden; }`)
   })
 
-  it('hides while a mouse MAIN wants captured is free, so the real cursor is the only triangle (hooks/useMouseLock.ts FREE_ATTR)', () => {
+  it('hides while the mouse is free, so the real cursor is the only triangle (hooks/useMouseLock.ts FREE_ATTR), save while it lets go', () => {
     // Not while the tutorial pulses it (the MINE step).
-    expect(css).toContain(':root[data-mouse-free] .terrain-crosshair:not(.demo-pulse) { visibility: hidden; }')
+    expect(css).toContain(':root[data-mouse-free]:not([data-reticle-motion^="release"]) .terrain-crosshair:not(.demo-pulse) { visibility: hidden; }')
   })
 })

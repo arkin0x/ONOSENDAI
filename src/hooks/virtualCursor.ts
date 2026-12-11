@@ -51,6 +51,13 @@ import { isSceneCanvas } from '../scene/sceneCanvas'
 export const CURSOR_SIZE = 16
 /** Where the triangle points: the tip of its lower point, in CSS pixels from its top left (scripts/cursor-art.mjs). */
 export const CURSOR_HOTSPOT = { x: 8, y: 14 } as const
+/**
+ * The centre of the triangle's shape, in CSS pixels from its top left: the centre of its three-fold symmetry (the
+ * vector's, scripts/cursor-art.mjs; the drawn art's centroid at every size is within 0.02 px of it), where its three
+ * corners are equally far, so it reads centred in a circle. MAIN's centre reticle stands this on the aim (styles.css
+ * .terrain-crosshair; owner, 2026-12-11: "i want the new reticle to be exactly centered"); the cursor points with its tip.
+ */
+export const RETICLE_CENTRE = { x: 8, y: 6.2 } as const
 /** The triangle at 1x, 2x and 4x (public/cursor/, drawn by scripts/cursor-art.mjs). */
 export const CURSOR_ART = ['/cursor/triangle-16.png', '/cursor/triangle-32.png', '/cursor/triangle-64.png'] as const
 /** The attribute that stands for :hover on what is under the triangle (the page's :hover rules are mirrored onto it). */

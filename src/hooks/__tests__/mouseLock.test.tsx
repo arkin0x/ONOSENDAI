@@ -22,7 +22,10 @@
  * - a key closing the card it opened takes the mouse back with no click
  *   (owner, 2026-12-03) when Esc freed it meanwhile, at once or a moment
  *   later while the card leaves; never with something else open, no mode
- *   wanting it, or on touch.
+ *   wanting it, or on touch;
+ * - with a mouse, the root is marked free whenever the scene does not hold the mouse (before the first capture, Esc,
+ *   a mode's own reason, no claim at all), so the reticle hides (owner, 2026-12-11); never on touch or after a finger;
+ * - the capture and the free start the handoff between the yellow cursor and the reticle (hooks/cursorHandoff.ts).
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -44,10 +47,11 @@ vi.mock('../../store/useGame', () => ({ useGame: (stores.game = create(() => ({ 
 
 import {
   FREED_HINT, FREE_ATTR, LOCKED_HINT, claimMouseLock, closeAndRecapture, escFreedMouse, freeMouse, lockSwallowedPress, lockWanted, mouseLocked,
-  lateCaptureAllowed, recapture, recaptureOnTap, recaptureSoon, resetMouseLockForTests, useMouseLock,
+  lateCaptureAllowed, recapture, recaptureOnTap, recaptureSoon, resetMouseLockForTests, useMouseLock, watchMouseFree,
 } from '../useMouseLock'
 import { registerEscape } from '../useEscape'
 import { setFingerInput } from '../useFingerInput'
+import { MOTION_ATTR } from '../cursorHandoff'
 import { armVirtualCursor, resetVirtualCursorForTests, virtualCursorAt, virtualCursorOn } from '../virtualCursor'
 import { clearWalkLook, takeWalkLook } from '../../lib/walkLook'
 import { WalkMouseLock } from '../../hud/WalkMouseLock'
@@ -253,17 +257,18 @@ describe('a claim', () => {
     off()
   })
 
-  it('before the page\'s first capture (refused at load) the root is not marked: a new player sees the aim', () => {
+  it('before the page\'s first capture (refused at load) the root is marked free: the reticle hides, the cursor is the one triangle (owner, 2026-12-11)', () => {
     setFingerInput(false)
     refuse = true
     claimMouseLock()
     vi.advanceTimersByTime(20)
     expect(mouseLocked()).toBe(false)
-    expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(false)
-    // Captured once, then freed: marked.
+    expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
+    // Captured: unmarked, the reticle aims.
     refuse = false
     recapture()
     expect(mouseLocked()).toBe(true)
+    expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(false)
     doc.exitPointerLock()
     expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
   })
@@ -277,7 +282,7 @@ describe('a claim', () => {
     expect(escFreedMouse()).toBe(false)
   })
 
-  it('free in a mode that wants it (Esc, a card after Esc), the root is marked so the reticle hides; captured, busy, a finger or no claim, it is not (2026-12-10)', () => {
+  it('free with a mouse, whatever the reason (Esc, a card after Esc, a mode\'s own reason, no claim at all), the root is marked so the reticle hides; captured, or a finger used last, it is not (2026-12-11)', () => {
     setFingerInput(false)
     const free = (): boolean => doc.documentElement.hasAttribute(FREE_ATTR)
     let busy = false
@@ -293,28 +298,73 @@ describe('a claim', () => {
     vi.advanceTimersByTime(20)
     expect(free()).toBe(true)
     modal = false
-    // A finger used last (a touch-screen laptop): the reticle shows, as on touch.
+    // A finger used last (a touch-screen laptop): the reticle shows, as on touch, at once (no frame needed).
     setFingerInput(true)
-    vi.advanceTimersByTime(20)
     expect(free()).toBe(false)
     setFingerInput(false)
-    vi.advanceTimersByTime(20)
     expect(free()).toBe(true)
     // Taken again: unmarked.
     recapture()
     expect(mouseLocked()).toBe(true)
     expect(free()).toBe(false)
-    // A mode's own reason frees it (MAIN's placing cards aim at the cross): not marked.
+    // A mode's own reason frees it (MAIN's placing cards, looking back along the chain): marked, the mouse is free.
     busy = true
     vi.advanceTimersByTime(20)
     expect(mouseLocked()).toBe(false)
-    expect(free()).toBe(false)
+    expect(free()).toBe(true)
     busy = false
     vi.advanceTimersByTime(20)
     expect(free()).toBe(true)
-    // The claim gone: unmarked.
+    // The claim gone, the mouse still free: still marked (no syncCursor runs now; the mark does not go stale).
     release()
-    return beat().then(() => { expect(free()).toBe(false) })
+    return beat().then(() => {
+      expect(free()).toBe(true)
+      // Captured by no claim at all, then freed: the watch alone keeps the mark.
+      canvas.requestPointerLock()
+      expect(free()).toBe(false)
+      doc.exitPointerLock()
+      expect(free()).toBe(true)
+      setFingerInput(true)
+      expect(free()).toBe(false)
+    })
+  })
+
+  it('the capture and the free hand over between the yellow cursor and the reticle (hooks/cursorHandoff.ts), on every change; reduced motion, none', () => {
+    setFingerInput(false)
+    const w = globalThis as unknown as Record<string, unknown>
+    let reduce = false
+    w.matchMedia = (q: string) => ({ matches: q.includes('reduced-motion') ? reduce : fine })
+    const motion = (): string | null => (doc.documentElement.hasAttribute(MOTION_ATTR) ? 'on' : null)
+    claimMouseLock()
+    expect(mouseLocked()).toBe(true)
+    expect(motion()).toBe('on')
+    vi.advanceTimersByTime(400)
+    expect(motion()).toBe(null)
+    doc.exitPointerLock()
+    expect(motion()).toBe('on')
+    // Still drawn while it lets go, though the mouse is marked free (styles.css).
+    expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
+    vi.advanceTimersByTime(400)
+    expect(motion()).toBe(null)
+    reduce = true
+    recapture()
+    expect(mouseLocked()).toBe(true)
+    expect(motion()).toBe(null)
+  })
+
+  it('the watch alone, with no claim (MAIN on a mouse whose capture is not offered): free is marked; touch never is', () => {
+    setFingerInput(false)
+    watchMouseFree()
+    expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
+    resetMouseLockForTests()
+    doc.documentElement.marks.clear()
+    // A phone: no fine pointer, never marked, captured or not.
+    fine = false
+    watchMouseFree()
+    expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(false)
+    setFingerInput(true)
+    setFingerInput(false)
+    expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(false)
   })
 
   it('a mode\'s own reason to free the mouse (WALK\'s tutorial run, workshop, game world) still frees it, and nothing takes it again by itself', () => {
@@ -346,9 +396,12 @@ describe('a claim', () => {
     expect(mouseLocked()).toBe(false)
     expect(lockWanted()).toBe(false)
     expect(useMouseLock.getState()).toEqual({ wanted: false, locked: false })
-    // Every listener is gone with it, but the triangle's on the window, armed once for the page (boot.tsx).
-    expect(doc.count('pointerlockchange') + doc.count('pointermove')).toBe(0)
-    expect(win.count('pointerdown')).toBe(1)
+    // Every listener is gone with it, but the triangle's on the window, armed once for the page (boot.tsx), and the free
+    // mark's watch (watchMouseFree) with the last input's (hooks/useFingerInput.ts) and the handoff's pointer
+    // (hooks/cursorHandoff.ts), once for the page too, so the reticle's mark never goes stale.
+    expect(doc.count('pointerlockchange')).toBe(1)
+    expect(doc.count('pointermove')).toBe(0)
+    expect(win.count('pointerdown')).toBe(3)
   })
 
   it('remembers the Esc that just freed the mouse, briefly', () => {
@@ -445,8 +498,10 @@ describe('a key closing its card (owner, 2026-12-03: "pressing G to close the Fi
     expect(recaptureSoon()).toBe(true)
     vi.advanceTimersByTime(100)
     expect(mouseLocked()).toBe(true)
-    // Every listener it added is gone.
-    expect(win.count('keydown') + doc.count('visibilitychange')).toBe(0)
+    // Every listener it added is gone (those left are the page's own: the last input's keydown, hooks/useFingerInput.ts,
+    // and the handoff's visibilitychange, hooks/cursorHandoff.ts).
+    expect(win.count('keydown')).toBe(1)
+    expect(doc.count('visibilitychange')).toBe(1)
   })
 
   it('never tried late where the browser refuses a capture outside the press (Firefox)', () => {

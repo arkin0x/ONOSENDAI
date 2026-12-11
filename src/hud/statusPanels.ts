@@ -144,3 +144,35 @@ export function trackPanelTop(el: Pick<HTMLElement, 'closest' | 'getBoundingClie
   panelMeasures.add(measure)
   return () => { panelMeasures.delete(measure) }
 }
+
+/**
+ * For a panel that drops from a chip in the status row (who is here, PresenceChip): where that chip's foot is in the
+ * row, as `--chip-foot`, so the panel starts right under its own chip, the row's panel gap between (styles.css
+ * .presence--drop; owner, 2026-12-11: "can we make the nearby chip overlay not have a row of empty space between it and
+ * its chip button on mobile?"). Under the row's foot instead, it stood under the row's held second line (InstrumentStack
+ * fitStatusRow `reserve`, beside the big compass on a phone), an empty row away from the chip. The chip is the panel's
+ * sibling just before it, both laid out in the row (the chip's wrapper takes no box). Layout boxes only, so a fold's
+ * glide changes nothing. Self-contained (it runs in a page as it is, presenceDropLayout.test.tsx).
+ */
+export function placeDropUnderChip(drop: HTMLElement): void {
+  const chip = drop.previousElementSibling as HTMLElement | null
+  if (!chip || !drop.offsetParent || chip.offsetParent !== drop.offsetParent) { drop.style.removeProperty('--chip-foot'); return }
+  drop.style.setProperty('--chip-foot', `${chip.offsetTop + chip.offsetHeight}px`)
+}
+
+/**
+ * placeDropUnderChip as a callback ref for the panel: placed as it opens and again whenever the stack changes (a chip
+ * coming or going, the row wrapping), from the stack's own ResizeObserver (remeasurePanels).
+ */
+export function useDropUnderChip(): (el: HTMLElement | null) => void {
+  const stop = useRef<(() => void) | null>(null)
+  return useCallback((el: HTMLElement | null) => {
+    stop.current?.()
+    stop.current = null
+    if (!el || typeof el.getBoundingClientRect !== 'function') return
+    const measure = (): void => placeDropUnderChip(el)
+    measure()
+    panelMeasures.add(measure)
+    stop.current = () => { panelMeasures.delete(measure) }
+  }, [])
+}

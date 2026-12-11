@@ -972,6 +972,11 @@ body {
 /* The stack's three groups (InstrumentStack.tsx) take no box of their own:
    the stack's gap and alignment run across them as one list. */
 .instruments__group { display: contents; }
+/* What follows the status row starts right under its lowest chip: the room the row holds for a second line and leaves
+   empty is given back (hud/InstrumentStack.tsx liftFoldArrow; owner item 69 for the arrow, 2026-12-11 for HYPERSPACE
+   READY and every chip under the row). The row is the group's first box, itself or inside the CHAIN chip's .explorer. */
+.instruments__group--row > .statusrow,
+.instruments__group--row > :has(> .statusrow) { margin-bottom: calc(-1 * var(--row-lift, 0px)); }
 
 /* ---------- The arrow chip: the stack put away and brought back ----------
  *
@@ -1043,9 +1048,6 @@ body {
   width: var(--cf-w);
   height: var(--cf-h);
   margin: 0;
-  /* Right under the lowest chip: when the status row is the last thing above it, the room the row holds for a second
-     line and leaves empty is taken back (hud/InstrumentStack.tsx liftFoldArrow; owner item 69). */
-  margin-top: calc(-1 * var(--fold-lift, 0px));
   padding: 0;
   border: 0;
   background: none;
@@ -19843,6 +19845,12 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The sector list keeps one width whatever it lists (owner rule: no layout jumps): a name, a distance or "now" turning
    into "1m ago" never resizes it, so the eyes and the ✕ never move. A long name or line ends in an ellipsis. */
 .presence--drop { width: min(300px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px))); }
+/* Right under its own chip, the same 6px (hud/statusPanels.ts placeDropUnderChip; owner, 2026-12-11), not under the row's
+   held second line; its height cap counts from there. Until it is placed, under the row as before. */
+.presence--drop {
+  top: calc(var(--chip-foot, 100%) + 6px);
+  --hudpanel-top: calc(var(--chip-foot, var(--statusrow-h, var(--row-h, 44px))) + 6px);
+}
 /* NOW PLAYING's list keeps one width whatever plays, so a title that changes never resizes it; a long one ends in an
    ellipsis (.presence__name). */
 .nowplaying__drop { width: min(260px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px))); }

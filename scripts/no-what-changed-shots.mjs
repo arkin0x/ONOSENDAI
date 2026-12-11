@@ -1,12 +1,13 @@
 /**
- * no-what-changed-shots.mjs: the WHAT CHANGED card gone for good (owner, 2026-12-11: no player should ever see it
- * again). At 390x844 (a phone, a finger) and 1440x900 (a mouse and keys), as a brand-new identity (a throwaway key the
+ * no-what-changed-shots.mjs: the WHAT CHANGED card and the VIEW hint after it gone for good (owner, 2026-12-11: no
+ * player should ever see the card again; no instruction text in the HUD). At 390x844 (a phone, a finger) and 1440x900 (a mouse and keys), as a brand-new identity (a throwaway key the
  * app makes itself):
- *   - fresh: the first arrival's welcome; then past the hints' wait, still only the welcome;
- *   - cancelled: the welcome closed with its ✕, past the hints' wait;
- *   - returning: the same key with a skipped tutorial (a returning player, who used to get the card), reloaded, past
- *     the hints' wait: the scene and the VIEW hint in the line over the hotbar, nothing else.
- * Each step prints what is on screen as a JSON line and fails the run if the card, its words or its GOT IT show.
+ *   - fresh: the first arrival's welcome; then past the old card's 4 s wait, still only the welcome;
+ *   - cancelled: the welcome closed with its ✕, past that wait;
+ *   - returning: the same key with a skipped tutorial (a returning player, who used to get the card and then the VIEW
+ *     hint), reloaded, past that wait.
+ * Each step prints what is on screen as a JSON line and fails the run if the card, its words, its GOT IT or the VIEW
+ * hint (TAB · VIEW, TAP VIEW TO LOOK AROUND) show.
  *
  * Nothing reaches a relay: every non-localhost request is refused, every socket is answered here (EOSE only), and
  * LOCAL is set before load.
@@ -52,13 +53,14 @@ const read = (page) => page.evaluate(async () => {
     line: terrain.message,
     card: !!document.querySelector('[aria-label="What changed"], .modal__card.changed'),
     words: /WHAT CHANGED|You walk and build here|Let go early and nothing happens/i.test(body),
+    hint: /TAB · VIEW|TAP VIEW TO LOOK AROUND/i.test(body),
     gotIt: [...document.querySelectorAll('button')].some((b) => /^\s*GOT IT\s*$/.test(b.textContent ?? '') && b.getBoundingClientRect().width > 0),
   }
 })
 
 async function check(page, size, step) {
   const r = await read(page)
-  const ok = !r.card && !r.words && !r.gotIt
+  const ok = !r.card && !r.words && !r.gotIt && !r.hint
   if (!ok) failed++
   console.log(JSON.stringify({ size: size.name, step, ok, ...r }))
   await page.screenshot({ path: `${OUT}/${size.name}-${step}.png` })
@@ -71,7 +73,7 @@ async function run(size) {
   await page.waitForSelector('.tutorial-modal', { timeout: 60000 })
   await page.waitForTimeout(1500)
   await check(page, size, '1-fresh-welcome')
-  // Past the hints' wait (4 s) with the welcome up: nothing comes over or after it.
+  // Past the old card's wait (4 s) with the welcome up: nothing comes over or after it.
   await page.waitForTimeout(6000)
   await check(page, size, '2-fresh-welcome-waited')
   await page.click('.tutorial-modal [aria-label="Close the tutorial"]')
@@ -81,9 +83,8 @@ async function run(size) {
   await page.evaluate(async () => {
     const pubkey = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().identity.pubkey
     const gate = await import('/src/tutorial/gate.ts')
-    const { kvFlush, kvRemove } = await import('/src/lib/kvStore.ts')
+    const { kvFlush } = await import('/src/lib/kvStore.ts')
     gate.writeProgress(pubkey, { step: 'box', ended: 'skipped' })
-    kvRemove('onosendai:hints:' + pubkey)
     // Kept before the reload: kvStore writes reach IndexedDB in batches.
     await kvFlush()
   })
@@ -98,5 +99,5 @@ try {
 } finally {
   await browser.close()
 }
-console.log(failed ? `FAILED: ${failed} step(s) showed WHAT CHANGED` : 'OK: WHAT CHANGED never showed')
+console.log(failed ? `FAILED: ${failed} step(s) showed WHAT CHANGED or the VIEW hint` : 'OK: neither WHAT CHANGED nor the VIEW hint showed')
 process.exit(failed ? 1 : 0)

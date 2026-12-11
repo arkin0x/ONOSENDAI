@@ -372,7 +372,7 @@ export function resetModes(): void {
  * view's own list comes back when the tour ends).
  * What the teaching list gave TV and /demo for free is kept by name: the MAIN
  * or VIEW watcher stays quiet while either runs (store/mainOrView.ts
- * hopInProgress), and so do the MAIN and VIEW hints (store/modeHints.ts).
+ * hopInProgress).
  */
 export function customModesApply(): boolean {
   if (useDemo.getState().active) return true

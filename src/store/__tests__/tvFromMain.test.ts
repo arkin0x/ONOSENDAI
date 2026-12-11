@@ -86,8 +86,6 @@ import { currentPadMode } from '../padMode'
 import { customModesApply } from '../modeOrder'
 import { hopInProgress, strandedInHop, watchMainOrView } from '../mainOrView'
 import { NEXT_START_KEY, TV_FOCUS_LABEL, setTvAsk, tvBlocked, useTv } from '../useTv'
-import { HINTS_PREFIX, watchModeHints } from '../modeHints'
-import { kvRemove } from '../../lib/kvStore'
 import { useHopHold } from '../hopHold'
 
 // A short tape: one avatar's trip, so TV gets its first shot and takes the camera.
@@ -341,22 +339,6 @@ describe('unchanged', () => {
     useNewcomer.setState({ record: { seen: [] } })
     expect(customModesApply()).toBe(true)
     useTv.setState({ on: false })
-  })
-
-  it('the VIEW hint waits for TV, and comes once TV is off (no WHAT CHANGED card before it)', async () => {
-    useCyberspace.setState({ events: [{} as never] })
-    kvRemove(HINTS_PREFIX + ME)
-    useTerrain.setState({ active: true, message: null })
-    useTv.setState({ on: true })
-    const stop = watchModeHints(10)
-    await run(100)
-    expect(useTerrain.getState().message).toBeNull()
-    useTv.setState({ on: false })
-    await run(100)
-    expect(useTerrain.getState().message).toBe('TAB · VIEW')
-    stop()
-    useTerrain.setState({ active: false, message: null })
-    useCyberspace.setState({ events: [] })
   })
 
   it('sends nothing but TV\'s anonymous watching ping', async () => {

@@ -2,7 +2,7 @@
  * demoMainView.test.ts - the /demo tour on MAIN and VIEW (tour-main-view PLAN.md 3.1, PR 2): /demo is off the teaching
  * list, every step's scene leaves the pad in VIEW at your avatar, in MAIN on the walk step, or on a look at the step's
  * own place, and never in the old HOP (HOP at your head with nothing under way); the two hops, verify and chain, are
- * HOP HERE held; the MAIN or VIEW watcher and the MAIN and VIEW hints leave the tour alone, and EXIT goes to MAIN.
+ * HOP HERE held; the MAIN or VIEW watcher leaves the tour alone, and EXIT goes to MAIN.
  *
  * MAIN's own opening (padMode enterTerrainMode, the field and its relays) is stood in for, as tvFromMain.test.ts does:
  * it turns TERRAIN and the walk on as the real one does. Nothing is sent: the relay is a stub, and the proof a full bar
@@ -73,7 +73,7 @@ vi.mock('../padMode', async (importOriginal) => {
 
 import type { NostrEvent } from 'nostr-tools'
 import { samePosition, useCyberspace, VIEW_FOCUS_LABEL } from '../useCyberspace'
-import { hintFor, isTourKey, oldHopStanding, TOUR_KEY_KEY, tourHeads, useDemo } from '../useDemo'
+import { hintFor, oldHopStanding, tourHeads, useDemo } from '../useDemo'
 import { useTerrain } from '../useTerrain'
 import { useWalk } from '../useWalk'
 import { useHyperspace } from '../useHyperspace'
@@ -84,8 +84,6 @@ import { customModesApply, effectiveModes, MAIN_VIEW_MODES } from '../modeOrder'
 import { hopInProgress, watchMainOrView } from '../mainOrView'
 import { mainReachable, pressView } from '../viewToggle'
 import { HOP_HOLD_MS, hopRefusal, resetHopHold, startHopHold, useHopHold } from '../hopHold'
-import { HINTS_PREFIX, offerHints, watchModeHints } from '../modeHints'
-import { kvGet, kvRemove } from '../../lib/kvStore'
 import { placeSpawn } from '../fixtures/placeSpawn'
 import { coordPlace } from '../../lib/coordRoute'
 import { moveDirection } from '../../lib/moves'
@@ -358,40 +356,5 @@ describe('what the teaching list gave /demo for free, kept by name', () => {
     useDemo.getState().exit()
     await flush()
     expect(currentPadMode()).toBe('terrain')
-  })
-
-  it('a key the tour made itself never gets the hints after the tour: it learned the modes there', async () => {
-    const pubkey = S().identity.pubkey
-    kvRemove(HINTS_PREFIX + pubkey)
-    vi.useFakeTimers()
-    const stop = watchModeHints(10)
-    try {
-      useDemo.getState().start('welcome')
-      localStorage.setItem(TOUR_KEY_KEY, pubkey) // the tour's own key (decided at start for a key with no chain yet)
-      expect(isTourKey()).toBe(true)
-      useDemo.getState().exit()
-      vi.advanceTimersByTime(50)
-      expect(JSON.parse(kvGet(HINTS_PREFIX + pubkey) ?? '[]')).toEqual(['view', 'hop'])
-    } finally {
-      stop()
-      vi.useRealTimers()
-      localStorage.removeItem(TOUR_KEY_KEY)
-      kvRemove(HINTS_PREFIX + pubkey)
-    }
-  })
-
-  it('the VIEW hint waits for the tour', () => {
-    // A returning player (a chain of their own) who has not seen the hint.
-    const pubkey = S().identity.pubkey
-    kvRemove(HINTS_PREFIX + pubkey)
-    useDemo.getState().start('welcome')
-    useTerrain.setState({ active: true, message: null })
-    offerHints()
-    expect(useTerrain.getState().message).toBeNull()
-    useDemo.getState().exit()
-    useTerrain.setState({ active: true, message: null })
-    offerHints()
-    expect(useTerrain.getState().message).toBe('TAB · VIEW')
-    useTerrain.setState({ active: false, message: null })
   })
 })

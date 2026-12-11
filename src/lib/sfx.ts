@@ -23,6 +23,12 @@
  * you walk under GRAVITY (store/footsteps.ts). Only your own: nobody else's
  * block or walk sounds, as no other sound effect does.
  *
+ * Since 2026-12-11 (owner: "special sounds for mining rare blocks") a rare
+ * block mined into your bag plays its tier's sound IN PLACE of `mine`
+ * (lib/sfxFiles.ts RARE_TIERS, Glowcore to Genesis shard): one sound, never
+ * both. Until its files have come it falls back to a mine clink, so a block
+ * mined is never silent.
+ *
  * The bounce is synthesised on the spot through the one audio context (lib/audioContext,
  * the ruling of 2026-10-23: one audio plumbing, never a second context), as
  * the chime and the OPEN ceremony are: no file to download, nothing to
@@ -51,7 +57,7 @@ import { isBroadcast } from './tv/broadcast'
 import { tvIsOn } from '../store/tvOn'
 import { useSoundMutes } from '../store/useSoundMutes'
 import { sfxOn } from '../store/sfxSwitch'
-import { playSfxFile, preloadSfxFiles, type SfxFileSound } from './sfxFiles'
+import { RARE_FILES, playSfxFile, preloadSfxFiles, type RareSound, type SfxFileSound } from './sfxFiles'
 
 /** The sounds there are. */
 export type SfxName = 'bounce' | SfxFileSound
@@ -63,7 +69,10 @@ export type SfxName = 'bounce' | SfxFileSound
 export type SfxVoice = (ac: AudioContext, t0: number, strength: number) => void
 
 /** The least time between two plays of the same sound, ms. */
-export const SFX_GAP_MS: Record<SfxName, number> = { bounce: 150, mine: 60, place: 60, step: 180 }
+export const SFX_GAP_MS: Record<SfxName, number> = {
+  bounce: 150, mine: 60, place: 60, step: 180,
+  glowcore: 60, voidpearl: 60, auroric: 60, chronite: 60, gibsonite: 60, singularity: 60, relic: 60, genesis: 60,
+}
 
 /** How long a held-back context may take to be let out and still sound, ms. */
 const LATE_MS = 80
@@ -125,8 +134,16 @@ export const DEFAULT_BOUNCE: SfxVoice = (ac, t0, strength) => {
 /** A recorded sound's voice (lib/sfxFiles.ts): one variant, `strength` its level; silent until the files have come. */
 const fileVoice = (sound: SfxFileSound): SfxVoice => (ac, t0, strength) => { playSfxFile(ac, t0, sound, strength) }
 
+/** A rare tier's voice: its own recording in place of the mine clink, or the clink while its files have not come. */
+const rareVoice = (sound: RareSound): SfxVoice => (ac, t0, strength) => {
+  if (!playSfxFile(ac, t0, sound, strength)) playSfxFile(ac, t0, 'mine', strength)
+}
+
 /** Each sound's voice. Bounce: the shim above, until DECK-0003 gives shards sounds. */
-const VOICES: Record<SfxName, SfxVoice> = { bounce: DEFAULT_BOUNCE, mine: fileVoice('mine'), place: fileVoice('place'), step: fileVoice('step') }
+const VOICES = {
+  bounce: DEFAULT_BOUNCE, mine: fileVoice('mine'), place: fileVoice('place'), step: fileVoice('step'),
+  ...Object.fromEntries(Object.keys(RARE_FILES).map((r) => [r, rareVoice(r as RareSound)])),
+} as Record<SfxName, SfxVoice>
 
 const played = new Map<string, number>()
 
@@ -170,11 +187,13 @@ function play(name: SfxName, strength: number = name === 'bounce' ? 0 : 1, now: 
  * be heard: under MUTE ALL, Sound effects off, TV or a hidden page nothing is
  * fetched and no audio context is made. Callers ask again later
  * (store/footsteps.ts asks every frame in WALK until they are asked for).
- * True when the files were asked for (or already are).
+ * `rare` asks for the rare tiers' too (TERRAIN, where blocks are mined);
+ * WALK never fetches them. True when the files were asked for (or already are).
  */
-export function preloadSfx(): boolean {
+export function preloadSfx(rare = false): boolean {
   if (!sfxAllowed()) return false
   preloadSfxFiles()
+  if (rare) preloadSfxFiles(Date.now(), 'rare')
   return true
 }
 

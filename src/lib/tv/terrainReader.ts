@@ -373,7 +373,7 @@ export class TvTerrainReader {
 
   /**
    * Read these chunks again now, whatever was read before (a layer landed in
-   * one: store/useTvTerrain.ts spectateTerrainTick). What was read stays
+   * one: store/useTvTerrain.ts farTerrainTick). What was read stays
    * drawn until the new read is in; a read already under way is let finish
    * first, as it may have missed the layer.
    */

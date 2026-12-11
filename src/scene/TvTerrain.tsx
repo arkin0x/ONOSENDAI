@@ -17,7 +17,7 @@
  * tvLighting); none on the stream, where every chunk draws fully lit and
  * no light is worked out. Your own field (TerrainLayer) is not drawn
  * during TV. The same drawing serves a spectation away from TV
- * (scene/SpectateTerrain.tsx): the blocks round the avatar you spectate, as
+ * (scene/FarTerrain.tsx): the blocks round the avatar you spectate, as
  * of now, without the cutaway.
  */
 
@@ -44,7 +44,7 @@ function drop(b: Built, g: Group): void {
 
 /**
  * `cutaway`: TV's ant-farm cutaway on its blocks (the default); a spectation's
- * blocks (scene/SpectateTerrain.tsx) are drawn whole, as your own field is.
+ * blocks (scene/FarTerrain.tsx) are drawn whole, as your own field is.
  */
 export function TvTerrain({ axes, cutaway = true }: { axes: ViewAxes; cutaway?: boolean }): JSX.Element {
   const group = useRef<Group>(null)

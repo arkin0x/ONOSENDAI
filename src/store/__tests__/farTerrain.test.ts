@@ -1,6 +1,6 @@
 /**
- * spectateTerrain.test.ts - the blocks round the avatar you spectate, as of
- * now (store/useTvTerrain.ts spectateTerrainTick, scene/SpectateTerrain.tsx;
+ * farTerrain.test.ts - the blocks round the avatar you spectate, as of
+ * now (store/useTvTerrain.ts farTerrainTick, scene/FarTerrain.tsx;
  * owner, 2026-12-11: "clicking on the flair chip should spectate that user,
  * so then everything loads as expected"), against a mock canonical relay
  * (throwaway keys; nothing reaches a real relay; no worker in Node, so the
@@ -11,6 +11,8 @@
  * - A chunk your own field already draws is never drawn twice.
  * - A layer landing in one of those chunks (the live subscription for kind
  *   33339) reads it again, and the new blocks are drawn.
+ * - VIEW far from your field draws the same way; one subscription at a
+ *   time; no focus closes it and clears the drawing.
  * - It all goes when the spectation ends, and never while TV is on; TV
  *   coming on takes the module over and the spectation's end leaves TV be.
  */
@@ -37,7 +39,7 @@ import { encryptForRegion } from '../../lib/shardCrypto'
 import type { NostrEvent } from '../../lib/events'
 import { chunkRegionKeyOf, type TvTerrainDeps } from '../../lib/tv/terrainReader'
 import {
-  setSpectateSubscribeForTest, setTvTerrainDeps, spectateTerrainOn, spectateTerrainTick, startSpectateTerrain, startTvTerrain, stopSpectateTerrain,
+  setFarSubscribeForTest, setTvTerrainDeps, farTerrainOn, farTerrainTick, startFarTerrain, startTvTerrain, stopFarTerrain,
   stopTvTerrain, tvRegionKeysHeld, tvTerrainIdle, tvTerrainReader, useTvTerrain,
 } from '../useTvTerrain'
 import { setTvOn } from '../tvOn'
@@ -97,13 +99,13 @@ const at = { x: BASE.x + 16n, y: BASE.y + 20n, z: BASE.z + 10n }
 /** The builder's own movement action before the layers: what the reader reads their no-broadcast stretches from. */
 const moved = (): NostrEvent => finalizeEvent({ kind: 3333, created_at: 990, tags: [['A', 'hop']], content: '' }, sk) as unknown as NostrEvent
 const drawnKeys = (): string[] => useTvTerrain.getState().drawn.map((d) => d.key)
-const tick = (now: number, ownDraws?: (k: string) => boolean): void => spectateTerrainTick({ pubkey: WATCHED, position: at, plane: 0, now, ownDraws })
+const tick = (now: number, ownDraws?: (k: string) => boolean): void => farTerrainTick({ id: WATCHED, position: at, plane: 0, now, ownDraws })
 
 afterEach(() => {
-  stopSpectateTerrain()
+  stopFarTerrain()
   stopTvTerrain()
   setTvTerrainDeps(null)
-  setSpectateSubscribeForTest(null)
+  setFarSubscribeForTest(null)
   setTvOn(false)
   setBroadcastForTest(null)
   useLayers.setState({ blockShading: true })
@@ -114,12 +116,12 @@ describe('spectating someone far from you', () => {
     setBroadcastForTest(false)
     useLayers.setState({ blockShading: false })
     setTvTerrainDeps(mockDeps([await layer(BASE, 1000), moved()]).deps)
-    startSpectateTerrain()
-    expect(spectateTerrainOn()).toBe(true)
+    startFarTerrain()
+    expect(farTerrainOn()).toBe(true)
     await until(() => { tick(1100); return drawnKeys().includes(chunkKey(BASE)) && tvTerrainIdle() })
     expect(tvRegionKeysHeld()).toBeGreaterThan(0)
-    stopSpectateTerrain()
-    expect(spectateTerrainOn()).toBe(false)
+    stopFarTerrain()
+    expect(farTerrainOn()).toBe(false)
     expect(tvTerrainReader()).toBeNull()
     expect(tvRegionKeysHeld()).toBe(0)
     expect(useTvTerrain.getState().drawn).toHaveLength(0)
@@ -129,7 +131,7 @@ describe('spectating someone far from you', () => {
     setBroadcastForTest(false)
     useLayers.setState({ blockShading: false })
     setTvTerrainDeps(mockDeps([await layer(BASE, 1000), moved()]).deps)
-    startSpectateTerrain()
+    startFarTerrain()
     const mine = (k: string): boolean => k === chunkKey(BASE)
     // Read and settled with your field holding the chunk: never drawn.
     for (let i = 0; i < 40; i++) { tick(1100, mine); await settle(25) }
@@ -147,8 +149,8 @@ describe('spectating someone far from you', () => {
     const m = mockDeps(events)
     setTvTerrainDeps(m.deps)
     const subs: Array<{ filter: Filter; onEvent: (ev: NostrEvent) => void; closed: boolean }> = []
-    setSpectateSubscribeForTest((filter, onEvent) => { const s = { filter, onEvent, closed: false }; subs.push(s); return () => { s.closed = true } })
-    startSpectateTerrain()
+    setFarSubscribeForTest((filter, onEvent) => { const s = { filter, onEvent, closed: false }; subs.push(s); return () => { s.closed = true } })
+    startFarTerrain()
     await until(() => { tick(1100); return drawnKeys().includes(chunkKey(BASE)) && tvTerrainIdle() })
     // One subscription, for layers in the 27 chunks round them, from about now.
     expect(subs).toHaveLength(1)
@@ -166,26 +168,47 @@ describe('spectating someone far from you', () => {
     // The same chunks: the subscription stays; the spectation's end closes it.
     tick(1107)
     expect(subs).toHaveLength(1)
-    stopSpectateTerrain()
+    stopFarTerrain()
     expect(subs[0].closed).toBe(true)
+  }, 30_000)
+
+  it('VIEW far from your field draws the same; a new chunk swaps the subscription, one at a time; no focus closes it and clears the drawing', async () => {
+    setBroadcastForTest(false)
+    useLayers.setState({ blockShading: false })
+    setTvTerrainDeps(mockDeps([await layer(BASE, 1000), moved()]).deps)
+    const subs: Array<{ filter: Filter; closed: boolean }> = []
+    setFarSubscribeForTest((filter) => { const s = { filter, closed: false }; subs.push(s); return () => { s.closed = true } })
+    startFarTerrain()
+    const view = (p: typeof at, now: number): void => farTerrainTick({ id: 'view', position: p, plane: 0, now })
+    await until(() => { view(at, 1100); return drawnKeys().includes(chunkKey(BASE)) && tvTerrainIdle() })
+    expect(subs).toHaveLength(1)
+    // Looking a chunk over: the old subscription closed before the new one opens.
+    view({ ...at, x: at.x + 32n }, 1101)
+    expect(subs).toHaveLength(2)
+    expect(subs[0].closed).toBe(true)
+    expect(subs[1].closed).toBe(false)
+    // No focus: nothing drawn, nothing heard.
+    farTerrainTick(null)
+    expect(subs[1].closed).toBe(true)
+    expect(useTvTerrain.getState().drawn).toHaveLength(0)
   }, 30_000)
 
   it('never runs while TV is on; TV coming on mid-spectation keeps its own reader when the spectation ends', async () => {
     setBroadcastForTest(false)
     setTvTerrainDeps(mockDeps([]).deps)
     setTvOn(true)
-    startSpectateTerrain()
-    expect(spectateTerrainOn()).toBe(false)
+    startFarTerrain()
+    expect(farTerrainOn()).toBe(false)
     expect(tvTerrainReader()).toBeNull()
     setTvOn(false)
-    startSpectateTerrain()
-    expect(spectateTerrainOn()).toBe(true)
+    startFarTerrain()
+    expect(farTerrainOn()).toBe(true)
     // TV comes on: it starts its own reader.
     setTvOn(true)
     startTvTerrain()
     const tvs = tvTerrainReader()
-    expect(spectateTerrainOn()).toBe(false)
-    stopSpectateTerrain()
+    expect(farTerrainOn()).toBe(false)
+    stopFarTerrain()
     expect(tvTerrainReader()).toBe(tvs)
   })
 })

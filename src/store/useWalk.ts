@@ -146,7 +146,8 @@ import { clampAxis, stepFor, type AxisDirection, type AxisName, type Position } 
 import { WORLD_DOWN, atHeight, heightOf, raised, sameDir, upOf, viewDown } from '../lib/walkDown'
 import { AIM_CHANGED_MESSAGE, MAX_COMPUTE_HEIGHT, PLANE_WAITS_FALL, PLANE_WAITS_STEP, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace } from './useCyberspace'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
-import { standing, walkStep, type WalkStep } from './walkStep'
+import { bodyRise, standing, walkStep, type WalkStep } from './walkStep'
+import { walkerBody } from './walkBody'
 import { planWalkMove, walkHeading, type Stepper, type WalkHeading } from '../lib/walkSlide'
 import { anyBounce, carMotion, carOf, floorPad, movesWalkers, movingNear, setWallTime, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallMotionGen, wallShift, wallsBuilt, wallsMove, warmWalls, type WallItem } from './walkWalls'
 import { worldNow } from '../lib/worldClock'
@@ -690,18 +691,19 @@ function facingHeading(name: MoveName, up: AxisName, strafe: -1 | 0 | 1): WalkHe
 
 /**
  * WALK's straight step among `items`, as planWalkMove asks it: walkStep,
- * with its stairs and walls, its floors under gravity `g`. Against the axis
+ * with its stairs and walls, its floors under gravity `g`, and the walker's
+ * body (`body`, the avatar's height: store/walkBody.ts). Against the axis
  * wall: nowhere to step.
  */
 /** What held a step: the wall, and whether the face it met is of an object no one can see, from that same stop. */
 interface WallContact { item: WallItem; unseen?: boolean }
 
-function stepperFor(items: readonly WallItem[], gravity: boolean, g: AxisDirection): Stepper<WallContact> {
+function stepperFor(items: readonly WallItem[], gravity: boolean, g: AxisDirection, body: number = walkerBody()): Stepper<WallContact> {
   return (at: Position, axis: AxisName, sign: 1 | -1, want: bigint) => {
     const edge = clampAxis(at[axis] + want * BigInt(sign))
     const n = sign > 0 ? edge - at[axis] : at[axis] - edge
     if (n === 0n) return { to: at, by: null }
-    const s: WalkStep = walkStep(at, axis, sign, n, items, gravity, g)
+    const s: WalkStep = walkStep(at, axis, sign, n, items, gravity, g, body)
     return { to: s.to, by: s.by ? { item: s.by, ...(s.unseen !== undefined ? { unseen: s.unseen } : {}) } : null }
   }
 }
@@ -1016,7 +1018,7 @@ function jump(from: Position): void {
   if (waitedForWalls(() => jump(from))) return
   if (!stands) return
   const afford = affordIn(cs.plane)
-  const { rise, by, unseen } = jumpRise(from, items, afford, JUMP_HEIGHT, g)
+  const { rise, by, unseen } = jumpRise(from, items, afford, JUMP_HEIGHT, g, walkerBody())
   if (rise === 0n) { if (by) wallChip({ item: by, unseen }); return }
   const limit = limitAt(from, items, cs.plane, g)
   if (waitedForWalls(() => jump(from))) return
@@ -1049,7 +1051,7 @@ function padLaunch(at: Position, rose: boolean, items: WallItem[]): void {
   const h = rose || pad.springboard ? launchHeight(pad.bounce, 0, false, JUMP_HEIGHT) : 0
   if (takeWallWait() || h === 0) return
   const afford = affordIn(cs.plane)
-  const { rise } = jumpRise(at, items, afford, h, g)
+  const { rise } = jumpRise(at, items, afford, h, g, walkerBody())
   const limit = limitAt(at, items, cs.plane, g)
   if (takeWallWait() || rise === 0n) return
   beginFall(at, launchSpeed(h), rise, -limit.drop, limit.lands, items, cs.plane, g)
@@ -1173,7 +1175,7 @@ function bounceOff(f: Fall, now: number): boolean {
   const h = launchHeight(b, fell, up !== null, JUMP_HEIGHT)
   if (takeWallWait() || h === 0) return false
   const afford = affordIn(f.plane)
-  const { rise } = jumpRise(final, items, afford, h, g)
+  const { rise } = jumpRise(final, items, afford, h, g, walkerBody())
   const limit = limitAt(final, items, f.plane, g)
   if (takeWallWait() || rise === 0n) return false
   upInAirAt = null
@@ -1279,10 +1281,10 @@ function airStep(f: Fall, heading: WalkHeading, fluid: boolean): FluidCross {
   const floorComing = takeWallWait()
   const { r, rising } = arcAt(f, now)
   if (rising) {
-    // What is left of the rise, under any ceiling over the new column.
+    // What is left of the rise, under any ceiling over the new column, the head kept under it (walkStep bodyRise).
     const left = Math.ceil(arcApex(f.v0) - Number(rel) - 1e-6)
     const lift = upOf(g)
-    const up = left > 0 ? stepLimit(p, lift.axis, lift.dir, BigInt(left), f.items).reach : 0n
+    const up = left > 0 ? bodyRise(p, stepLimit(p, lift.axis, lift.dir, BigInt(left), f.items).reach, f.items, g, walkerBody()).rise : 0n
     f.top = rel + (up > 0n ? affordableRise(p, up, afford, g) : 0n)
     f.topSince = Math.max(0, (now - f.t0) / 1000)
     f.peak = arcPeak(f.v0, Number(f.top))
@@ -1356,7 +1358,7 @@ function airJump(f: Fall, now: number): boolean {
   const h0 = f.h0 + BigInt(base)
   const from: Position = atHeight(f.anchor, f.down, h0)
   takeWallWait()
-  const { rise, by, unseen } = jumpRise(from, f.items, affordIn(f.plane), Math.ceil(arcApex(v0) - 1e-6), f.down)
+  const { rise, by, unseen } = jumpRise(from, f.items, affordIn(f.plane), Math.ceil(arcApex(v0) - 1e-6), f.down, walkerBody())
   if (takeWallWait()) return false
   if (rise === 0n) { if (by) wallChip({ item: by, unseen }); return false }
   f.bottom = f.h0 + f.bottom - h0

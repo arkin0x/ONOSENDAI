@@ -5,9 +5,10 @@
  *
  * A grid of tiles in the 80px chamfered frames every picture in the bag wears: SHARD (the bag's SHARDS tab, where NEW
  * makes one: owner, 2026-12-10), MESSAGE, AUDIO, ITEM (forge), CHEST (seal), DOOR (seal), SEED, BLUEPRINT, CASHU, and
- * AGAIN while there is a last placement to repeat. Beside the last of them OPEN WORKSHOP, white, across the rest of that
+ * AGAIN while there is a last placement to repeat. Beside the last of them OPEN WORKSHOP, across the rest of that
  * row: the workshop as you left it, as the menu's OPEN WORKSHOP opens it (owner, 2026-12-10: "let's put a large 3-col
- * 'Open Workshop' button where the red scribble is. make it white. Use the shard symbol icon."). Under them, PLACED BY
+ * 'Open Workshop' button where the red scribble is. make it white. Use the shard symbol icon."; 2026-12-11: dark like the
+ * other tiles, white icon and word). Under them, PLACED BY
  * YOU with how many things you have placed: the Stashed bags list. Tiles that need TERRAIN or blueprints are not
  * offered on the teaching list (newcomers, the tour), as the BUILD bar left them out (store/modeOrder.ts
  * TEACHING_MODES): BLUEPRINT.

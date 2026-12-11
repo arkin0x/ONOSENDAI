@@ -30,7 +30,7 @@ import { customModesApply, terrainTaught, type ModeId } from './modeOrder'
 import { useTerrain } from './useTerrain'
 import { useScan } from './useScan'
 import { samePosition, useCyberspace, VIEW_FOCUS_LABEL, type ViewHow } from './useCyberspace'
-import { flyAsked, useViewFly } from '../lib/viewFly'
+import { flyAsked, useViewFly, viewFollow } from '../lib/viewFly'
 import type { Position } from '../lib/space'
 import type { Plane } from 'cyberspace-core'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
@@ -108,7 +108,9 @@ export function viewSlotStops(): boolean {
 
 /**
  * Whether VIEW's slot holds RECALL rather than VIEW (hud/TouchControls.tsx recallInViewSlot): in a VIEW MAIN goes back
- * from (a placing session in it included), not walking, with the cursor or the view off your avatar, or flown.
+ * from (a placing session in it included), not walking, with the cursor or the view off your avatar, or flown. With the
+ * cursor staying where it was left (owner item 58, lib/viewFly.ts viewFollow), only the cursor counts outside a
+ * placement: a view flown off with the cursor still on you keeps VIEW, and V, as the button (owner phone test of #1230).
  */
 export function viewSlotRecalls(): boolean {
   const cs = useCyberspace.getState()
@@ -116,8 +118,10 @@ export function viewSlotRecalls(): boolean {
   if (!useViewToggle.getState().fromMain && !mainReachable()) return false
   const b = useBuilder.getState()
   if (b.active && !b.quiet) return false
+  const cursorOff = !samePosition(cs.cursor, cs.position)
+  if (!viewFollow.cursor && !b.active) return cursorOff
   const f = useViewFly.getState()
-  return !samePosition(cs.cursor, cs.position) || !samePosition(cs.anchor, cs.position) || f.flown || flyAsked(f)
+  return cursorOff || !samePosition(cs.anchor, cs.position) || f.flown || flyAsked(f)
 }
 
 /**

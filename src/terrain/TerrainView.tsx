@@ -29,7 +29,7 @@
  * key hints, the shared ✕, colons in copy.
  */
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Radar, ScrollText, SlidersHorizontal, Star, Users } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
 import { HeldShard } from './HeldShard'
@@ -64,6 +64,7 @@ import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
 import { COMPILER_ID, QUARRY_ID, isCompiler, isQuarry } from '../lib/terrain/terrainDb'
 import { inventorySyncLine, localFor as inventoryLocalFor, nudgeInventory, useInventorySync } from '../store/inventorySync'
 import { useCyberspace } from '../store/useCyberspace'
+import { tutorialDeclined } from '../tutorial/gate'
 import { HeldCompiler } from './HeldCompiler'
 import { HeldHalo, HeldVignette, useHeldGlow } from './HeldGlow'
 import { useSmashHold } from './smashHold'
@@ -1184,6 +1185,10 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   useEffect(() => { if (folded) { stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold() } }, [folded])
   // A tour run guides TERRAIN itself (the blocks steps, tutorial/terrainRoute.ts): its own three steps wait until after, their slot kept.
   const touring = useTutorial((s) => s.active)
+  // Nor for a first arrival who closed the welcome with its ✕: no tutorial, and no steps in its place
+  // (tutorial/gate.ts tutorialDeclined). Read again each time a run starts or ends (touring) or the identity changes.
+  const pubkey = useCyberspace((s) => s.identity.pubkey)
+  const declined = useMemo(() => tutorialDeclined(pubkey), [pubkey, touring])
   // The /demo tour's walk step is MAIN for walking (tour-main-view PLAN.md 3.1): no blocks course card, and the tools
   // stand hidden in their slots (nothing moves when the tour ends).
   const demo = useDemo((s) => s.active)
@@ -1222,7 +1227,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
             <button className="prize-strip__btn prize-strip__btn--go" onClick={recordAtCursor}>RECORD<Key>R</Key></button>
             <button className="prize-strip__btn" onClick={recordBack} aria-keyshortcuts="T" title="Back to the blueprint tool (T)">BACK<Key desktop>T</Key></button>
           </span>
-        ) : here.length > 0 ? <PrizeStrip here={here} /> : !loading && hint < HINT_DONE && !touring && !demo && (
+        ) : here.length > 0 ? <PrizeStrip here={here} /> : !loading && hint < HINT_DONE && !touring && !demo && !declined && (
           <span ref={hintGuard} className="terrain-hint__box"><span className="terrain-hint__step">{hint + 1} of 3</span><span className="terrain-hint__words">{HINT_STEPS[hint]}</span><span className="terrain-hint__short" aria-hidden><span className="terrain-hint__touch">{HINT_SHORT[hint][0]}</span><span className="terrain-hint__mouse">{HINT_SHORT[hint][1]}</span></span></span>
         )}
       </div>

@@ -1395,6 +1395,7 @@ interface Before {
   exploreIndex: number | null
   scaleExp: number
   focusReturnScale: CyberspaceSnapshot['focusReturnScale']
+  farLook: number | null
   spectating: string | null
 }
 type CyberspaceSnapshot = ReturnType<typeof useCyberspace.getState>
@@ -1493,7 +1494,7 @@ export const useTv = create<TvState>((set, get) => ({
     const cs = useCyberspace.getState()
     before = {
       focus: cs.focus, anchor: { ...cs.anchor }, anchorPlane: cs.anchorPlane, cursor: { ...cs.cursor }, pin: cs.pin,
-      exploreIndex: cs.exploreIndex, scaleExp: cs.scaleExp, focusReturnScale: cs.focusReturnScale,
+      exploreIndex: cs.exploreIndex, scaleExp: cs.scaleExp, focusReturnScale: cs.focusReturnScale, farLook: cs.farLook,
       spectating: cs.spectate?.pubkey ?? null,
     }
     if (cs.spectate) stopSpectating()
@@ -1572,7 +1573,7 @@ export const useTv = create<TvState>((set, get) => ({
       if (tvFocus) {
         useCyberspace.setState({
           focus: was.focus, anchor: was.anchor, anchorPlane: was.anchorPlane, exploreIndex: was.exploreIndex,
-          pin: was.pin, cursor: was.cursor, scaleExp: was.scaleExp, focusReturnScale: was.focusReturnScale,
+          pin: was.pin, cursor: was.cursor, scaleExp: was.scaleExp, focusReturnScale: was.focusReturnScale, farLook: was.farLook,
         })
       }
     } else {
@@ -1584,7 +1585,7 @@ export const useTv = create<TvState>((set, get) => ({
       // then too (round 4).
       if (tvFocus) cs.clearFocus()
       if (was && (tvFocus || cs.focus === null)) {
-        useCyberspace.setState({ pin: was.pin, cursor: was.cursor, scaleExp: was.scaleExp, focusReturnScale: was.focusReturnScale })
+        useCyberspace.setState({ pin: was.pin, cursor: was.cursor, scaleExp: was.scaleExp, focusReturnScale: was.focusReturnScale, farLook: was.farLook })
         if (was.spectating) void spectate(was.spectating)
       }
     }

@@ -28,6 +28,7 @@ import { useNewcomerView } from '../newcomer/useNewcomer'
 import { NEWCOMER_CAPTIONS, plainText } from '../newcomer/names'
 import { ModalClose } from './ui/ModalClose'
 import { useFinishChestWait } from './useFinishChestWait'
+import { closeTutorialCard } from '../tutorial/decline'
 
 /**
  * The step's pulse on exactly the elements that match now (`next`): taken
@@ -264,7 +265,8 @@ export function TutorialCoach(): JSX.Element | null {
           <div className="demo__head">
             <span className="demo__tag">TUTORIAL</span>
             <span className="demo__chapter" />
-            <ModalClose onClose={() => t.end('skipped')} label="Close the tutorial" />
+            {/* On a first arrival's welcome, a no to the tutorial (tutorial/decline.ts); elsewhere a skip. */}
+            <ModalClose onClose={closeTutorialCard} label="Close the tutorial" />
           </div>
           <h2 className="modal__title">{title}</h2>
           <p className="demo__caption"><CaptionText caption={caption} /></p>

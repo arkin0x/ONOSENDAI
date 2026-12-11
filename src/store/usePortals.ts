@@ -32,6 +32,7 @@ import { settledPayload } from '../lib/parts'
 import { positionHex } from '../lib/events'
 import { useCalibration, recommendedHopHeight } from '../lib/calibration'
 import type { Position } from '../lib/space'
+import { originIsCorner } from '../lib/shardOrigin'
 import { boxCentre, entered, gibsonsBetween, inBox, isPortal, portalBoxes, portalEta, portalTo, readPortalTag, type PortalBox, type PortalEta, type PortalTo } from '../lib/portal'
 import { MAX_COMPUTE_HEIGHT, samePosition, useCyberspace } from './useCyberspace'
 import { putBackSelect, useShards, type WorldItem } from './useShards'
@@ -66,6 +67,8 @@ export interface WorldPortal {
   to: PortalTo
   boxes: PortalBox[]
   mine: boolean
+  /** Drawn from its gibson's low corner (DECK-0003 §1.21): where its windows look from (scene/PortalMirrors farEnd). */
+  corner?: boolean
 }
 
 export interface PortalOffer {
@@ -209,7 +212,7 @@ export async function portalsAround(items: readonly WorldItem[], at: Position, p
       ? portalBoxes(w.shard, (await placedNow(w.shard, author)).placed, w.at, poseAt(w.at, w.shard.spin))
       : (await localBoxes(w.shard, author)).map((b) => shift(b, w.at))
     // Near by its windows, not its origin: a frame can place its window far from its own centre.
-    if (boxes.some((b) => boxGap(at, b) <= WATCH_REACH)) out.push({ key: w.key, at: w.at, plane: w.plane, to, boxes, mine: w.mine })
+    if (boxes.some((b) => boxGap(at, b) <= WATCH_REACH)) out.push({ key: w.key, at: w.at, plane: w.plane, to, boxes, mine: w.mine, corner: originIsCorner(w.shard) })
   }
   return out
 }
@@ -460,7 +463,11 @@ export function watchPortals(): () => void {
   return watching
 }
 
-/** Just above the top of the window nearest the walker, along cyberspace +Y: where its name is drawn, clear of the window. */
+/**
+ * Just above the top of the window nearest the walker, along cyberspace +Y: where its name is drawn, clear of the
+ * window. Read from the window's box, which holds the gibsons the window is drawn over whichever origin its shard
+ * is drawn from (lib/portal.ts portalBoxes, DECK-0003 §1.21), so a "corner" portal's name sits over it as well.
+ */
 export function windowTop(p: Pick<WorldPortal, 'boxes'>, at: Position): Position {
   let best = p.boxes[0]
   let gap = boxGap(at, best)

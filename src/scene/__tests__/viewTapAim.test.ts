@@ -17,6 +17,7 @@ import { commitAnchor, commitScale } from '../../lib/renderFrame'
 import { TerrainWorld } from '../../lib/terrain/world'
 import { idx } from '../../lib/terrain/coords'
 import { MAX_TAP_CELLS } from '../../lib/viewTap'
+import { setViewCentre } from '../../lib/viewCamera'
 import type { ViewAxes } from '../../lib/space'
 
 vi.mock('../../lib/terrain/blocksClient', () => ({ meshChunkAsync: () => new Promise(() => {}) }))
@@ -61,7 +62,7 @@ beforeEach(() => {
   commitScale(0)
   axes = S().axes()
 })
-afterEach(() => { setTerrainSession(null) })
+afterEach(() => { setTerrainSession(null); setViewCentre(0, 0, 0) })
 
 describe('a tap on a block', () => {
   it('is the cell on the face the finger points at: the cell a placed block would fill', () => {
@@ -107,6 +108,21 @@ describe('a tap toward the edge of the blocks held round you', () => {
 })
 
 describe('a tap in open space', () => {
+  it('the view flown far off the cursor (owner item 58: the cursor stays behind): the plane through where the view centres, not the cursor', () => {
+    // The view centres 200 cells right of the cursor, the camera 12 cells back from there.
+    setViewCentre(200, 0, 0)
+    const aim = aimViewTap(camera([200, 0, 12], [200, 0, 0]), canvas, SIZE / 2 + 100, SIZE / 2 - 60)!
+    expect(aim.plane).toBe(2)
+    const [x, y, z] = aim.render
+    // Right of and above where the view centres, on its plane, nowhere near the cursor's MAX_TAP_CELLS.
+    expect(z).toBe(0)
+    expect(x).toBeGreaterThan(200)
+    expect(x).toBeLessThan(200 + MAX_TAP_CELLS)
+    expect(y).toBeGreaterThan(0)
+    // The cursor goes there: as many cells along the view's right as the render says.
+    expect(Number(aim.position[axes.right.axis] - ANCHOR[axes.right.axis]) * axes.right.dir).toBe(x)
+  })
+
   it('a level camera: the upright plane through the cursor, square to the camera', () => {
     const aim = aimViewTap(camera([0, 0, 12]), canvas, SIZE / 2 + 150, SIZE / 2 - 80)!
     expect(aim.plane).toBe(2)

@@ -26,7 +26,7 @@ import { BAG_SAFE_BYTES } from '../../lib/bagSize'
 import { CLIENT_TAG } from '../../lib/client'
 import { BOX_HEIGHT, CHUNK_HEIGHT, COVER_MAX, DIG_INSET, FOOTPRINT, arrivalCell, chestCell, digChunk, holdsTutorial, inDigChunk, inRegion, regionBase, toFrame, toWorld, tutorialLayout } from '../layout'
 import { TUTORIAL_DNA_EVENT } from '../dna'
-import { STAGE_TEXT, WELCOME_ITEM, boxModel, buildStage, readStage, stageKey, writeStage, type KeyAt } from '../stage'
+import { STAGE_TEXT, STAGE_VERSION, WELCOME_ITEM, boxModel, buildStage, readStage, stageKey, writeStage, type KeyAt } from '../stage'
 import { guideBagsFor, isGuideAuthor, isGuideBag, onGuideBags, passesTaps, setGuideBags } from '../guideBags'
 import { COURSE, COURSE_F, COURSE_R, FINISH_CHEST, PLOT_AT, PLOT_STAND, START_STAND, TARGET, atStart, courseToFrame, courseToWorld, onPlot, onTarget, targetAt } from '../course'
 import type { Position } from '../../lib/space'
@@ -236,6 +236,35 @@ describe('the stage', () => {
       // The same spawn, a layout tuned since: staged again.
       expect(readStage(player, stage.guide, stageKey({ ...l, cover: { ...l.cover, height: l.cover.height + 1 } }))).toBe(null)
       expect(readStage('c'.repeat(64), stage.guide, stageKey(l))).toBe(null)
+    } finally { g.localStorage = had }
+  })
+
+  it('stages the back step solid down to the catch floor, and still loads a kept version 9 stage as it was (review of #1207)', async () => {
+    const guide = generateSecretKey()
+    const player = 'd'.repeat(64)
+    const l = tutorialLayout(MID, 0)
+    const stage = await buildStage(guide, player, l, keyAt)
+    // A fresh stage: the back step is 2 thick, its top 2 over the catch floor's and its underside on it.
+    const cover = await open(stage.bags[0], l.cover.base, l.cover.height)
+    const ys = (name: string): number[] => {
+      const h = cover.find((x) => x.type === 'shard' && x.shard?.name === name)
+      expect(h, name).toBeDefined()
+      return h!.shard!.vertices.map((v) => v.p[1] + (v.t?.[1] ?? 0) / 120 + Number(h!.at.y))
+    }
+    const step = ys('Step'), floor = ys('Catch floor')
+    expect(Math.max(...step) - Math.min(...step)).toBe(2)
+    expect(Math.min(...step)).toBe(Math.max(...floor))
+    // Not a bump of STAGE_VERSION: a stage kept before the solid step (its 1-thick slab, which JUMP still reaches) is never staged again.
+    expect(STAGE_VERSION).toBe(9)
+    const kept = { ...stage, v: 9 }
+    const m = new Map<string, string>()
+    const g = globalThis as { localStorage?: unknown }
+    const had = g.localStorage
+    g.localStorage = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v) }, removeItem: (k: string) => { m.delete(k) } }
+    try {
+      expect(writeStage(kept, player)).toBe(true)
+      // As kept: the same bags, byte for byte (the events' in-memory verified mark is not stored).
+      expect(readStage(player, kept.guide, stageKey(l))).toEqual(JSON.parse(JSON.stringify(kept)))
     } finally { g.localStorage = had }
   })
 })

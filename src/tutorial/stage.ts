@@ -84,7 +84,9 @@ const REGION_REQUIRES = 'the key of a place'
  * again. Not for a change only to tags nothing reads, such as the client tag
  * the guide's events gained when they moved to lib/signers.ts: a kept stage
  * without it still plays the same, and a bump would hand a player a new,
- * unopened chest.
+ * unopened chest. Nor for the back step made solid (course.ts BACK_STEP,
+ * #1207): a kept stage keeps its 1-thick slab, which JUMP still reaches from
+ * the catch floor, rather than lose a run in progress or a finished one.
  */
 export const STAGE_VERSION = 9
 

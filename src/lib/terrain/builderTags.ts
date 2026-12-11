@@ -32,6 +32,16 @@ export const BUILDER_RETIRE_TAG = 'builder-retire'
 /** The single-letter tag beside every `builder-retire`, naming the same key, so relays index retirements (§4.3). */
 export const RETIRE_INDEX_TAG = 'R'
 
+/**
+ * The tags that name a builder key on a movement action (§4.2): the one place
+ * they are built, for the first naming and every naming again
+ * (lib/terrain/builderKey.ts owedTags). An index tag beside it, as `R` sits
+ * beside a retirement, goes here when the spec gives one.
+ */
+export function namingTags(pub: string): string[][] {
+  return [[BUILDER_TAG, pub]]
+}
+
 type Owed = (signer: string) => string[][]
 let owed: Owed = () => []
 

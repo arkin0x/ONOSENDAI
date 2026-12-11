@@ -45,7 +45,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CardSpin } from '../scene/CardSpin'
 import { readContents } from '../lib/chests'
 import { entryKey, hiddenLabel, keyItemOf, KEY_KIND, type BagEntry, type HiddenType, type KeyItem } from '../lib/hidden'
-import { turnShard } from '../lib/turn'
+import { turnForDeploy } from '../lib/turn'
+import { originIsCorner } from '../lib/shardOrigin'
 import { ItemFeedPicker } from './ItemFeedPicker'
 import { lockFromListing } from '../lib/itemListing'
 import { ItemFace, ItemIcon } from './ItemIcon'
@@ -463,7 +464,8 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
   const look = useMemo(() => {
     if (editing || !pending?.look) return null
     const m = lookModelOf(pending.look)
-    return m ? turnShard(m, turn) : null
+    // Turned as the ghost and the landing turn it (lib/turn.ts turnForDeploy): a "corner" look stays in its cell.
+    return m ? turnForDeploy(m, turn, originIsCorner(m)) : null
   }, [editing, pending?.look, turn])
   const fields = !editing || editing.fields
   // A card inside keeps the chest on this device until blueprints go live (useShards cardsStayLocal).

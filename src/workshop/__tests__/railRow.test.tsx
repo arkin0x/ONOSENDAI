@@ -141,6 +141,29 @@ describe('OPACITY through the shared rail', () => {
     expect(w().past.length).toBe(2)
     await m.unmount()
   })
+
+  it('a second finger neither takes over nor ends a drag', async () => {
+    const m = await mount(<OpacityRow />)
+    const rail = byLabel(m, 'Opacity', 'slider')!
+    Object.assign(rail, { getBoundingClientRect: () => ({ left: 0, width: 100 }) })
+    const target = { setPointerCapture: () => {}, focus: () => {} }
+    const ev = (id: number, x: number, y: number) => ({ pointerType: 'touch', clientX: x, clientY: y, pointerId: id, currentTarget: target, preventDefault: () => {}, stopPropagation: () => {} })
+    const before = w().current()
+    call(rail, 'onPointerDown', ev(1, 50, 100))
+    call(rail, 'onPointerMove', ev(1, 30, 100))
+    expect(percent()).toBe(30)
+    // The second finger lands, moves, lifts and is cancelled: the drag is still the first finger's.
+    call(rail, 'onPointerDown', ev(2, 90, 100))
+    call(rail, 'onPointerMove', ev(2, 95, 100))
+    call(rail, 'onPointerUp', ev(2, 95, 100))
+    call(rail, 'onPointerCancel', ev(2, 95, 100))
+    expect(percent()).toBe(30)
+    call(rail, 'onPointerMove', ev(1, 20, 100))
+    expect(percent()).toBe(20)
+    call(rail, 'onPointerUp', ev(1, 20, 100))
+    expect(w().past).toEqual([before])
+    await m.unmount()
+  })
 })
 
 describe('a greyed row', () => {

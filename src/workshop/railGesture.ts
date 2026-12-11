@@ -10,11 +10,14 @@
  * slides the rail from there; up or down first and it is the panel's scroll
  * (the rail's CSS is `touch-action: pan-y`, so the browser scrolls and sends
  * pointercancel) and the rail never moves; lifted inside the slop, it is a
- * tap and the rail goes to where it landed. A greyed rail does nothing, and a
- * finger on it still scrolls the panel.
+ * tap and the rail goes to where it landed, unless it only stopped the panel
+ * still gliding from a flick (lib/flingStop); a sideways drag from there still
+ * slides. A greyed rail does nothing, and a finger on it still scrolls the
+ * panel.
  */
 
 import { useRef } from 'react'
+import { stopsAFling } from '../lib/flingStop'
 import { TAP_SLOP_PX } from '../lib/viewTap'
 
 export interface RailMoves {
@@ -35,15 +38,16 @@ export function railIntent(dx: number, dy: number): 'press' | 'slide' | 'scroll'
   return ax > ay ? 'slide' : 'scroll'
 }
 
-type Live = { id: number; x0: number; y0: number; phase: 'press' | 'drag' }
+/** A press: its finger, where it landed, whether it slides the rail yet, and whether it landed on a gliding panel (then it is no tap). */
+type Live = { id: number; x0: number; y0: number; phase: 'press' | 'drag'; stop: boolean }
 
 /** The pointer handlers for a rail: spread them on the element whose box is the rail. */
 export function useRailGesture(moves: RailMoves): {
   onPointerDown: (e: React.PointerEvent<HTMLElement>) => void
   onPointerMove: (e: React.PointerEvent<HTMLElement>) => void
-  onPointerUp: () => void
-  onPointerCancel: () => void
-  onLostPointerCapture: () => void
+  onPointerUp: (e?: { pointerId: number }) => void
+  onPointerCancel: (e?: { pointerId: number }) => void
+  onLostPointerCapture: (e?: { pointerId: number }) => void
 } {
   const m = useRef(moves)
   m.current = moves
@@ -52,11 +56,14 @@ export function useRailGesture(moves: RailMoves): {
     if (!m.current.begin()) { live.current = null; return false }
     at.phase = 'drag'
     try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* followed while over the rail anyway */ }
-    e.currentTarget.focus()
+    e.currentTarget.focus({ preventScroll: true })
     m.current.slide(e.clientX)
     return true
   }
-  const finish = (): void => {
+  // Another finger's lift or cancel is not this press's: a second finger never ends or takes over a drag.
+  const mine = (e?: { pointerId: number }): boolean => !e || live.current?.id === e.pointerId
+  const finish = (e?: { pointerId: number }): void => {
+    if (!mine(e)) return
     const at = live.current
     live.current = null
     if (at?.phase === 'drag') m.current.end()
@@ -66,7 +73,11 @@ export function useRailGesture(moves: RailMoves): {
       if (m.current.disabled) return
       // Never the bench's: the press is the rail's (or the panel's scroll).
       e.stopPropagation()
-      const at: Live = { id: e.pointerId, x0: e.clientX, y0: e.clientY, phase: 'press' }
+      // A second finger while one drags the rail is not a new press.
+      if (live.current?.phase === 'drag' && live.current.id !== e.pointerId) return
+      // A finger that lands while the panel still glides stops it: lifted there, it is no tap (a sideways drag still slides).
+      const stop = e.pointerType === 'touch' && stopsAFling(e.currentTarget)
+      const at: Live = { id: e.pointerId, x0: e.clientX, y0: e.clientY, phase: 'press', stop }
       live.current = at
       if (e.pointerType === 'touch') return
       e.preventDefault()
@@ -80,17 +91,18 @@ export function useRailGesture(moves: RailMoves): {
       if (intent === 'slide') grab(e, at)
       else if (intent === 'scroll') live.current = null
     },
-    onPointerUp: () => {
+    onPointerUp: (e) => {
+      if (!mine(e)) return
       const at = live.current
       if (at?.phase === 'press') {
         // A tap: the rail goes where the finger landed, one edit.
         live.current = null
-        if (m.current.disabled || !m.current.begin()) return
+        if (at.stop || m.current.disabled || !m.current.begin()) return
         m.current.slide(at.x0)
         m.current.end()
         return
       }
-      finish()
+      finish(e)
     },
     onPointerCancel: finish,
     onLostPointerCapture: finish,

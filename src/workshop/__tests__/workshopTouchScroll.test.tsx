@@ -300,10 +300,54 @@ describe.skipIf(!HAVE_CHROMIUM)('the controls still work by touch in a panel tha
       expect(a.changed).toBe(false)
       // A tap near the far end: the rail goes there.
       await page.evaluate(() => { document.querySelector('[role=slider][aria-label="Opacity"]')!.scrollIntoView({ block: 'center' }) })
+      // Still again (a tap on a panel still moving only stops it, lib/flingStop).
+      await page.waitForTimeout(250)
       const r2 = await opacity(page)
       await page.touchscreen.tap(Math.round(r2.x + r2.w * 0.9), Math.round(r2.y))
       await page.waitForTimeout(150)
       expect((await opacity(page)).now).toBeGreaterThanOrEqual(85)
+    } finally { await close() }
+  }, 60_000)
+
+  // Review of #1238: a tap that only stops a gliding panel gets pointerdown and pointerup but no click.
+  it('a tap that only stops the panel gliding presses nothing; the next tap presses', async () => {
+    const { page, close } = await openPage()
+    try {
+      await tapOn(page, '.ws__topbtn', 'SHARD')
+      await page.waitForSelector('[role=slider][aria-label="Opacity"]')
+      const scroller = '.ws__sheet .ws__sheet-body'
+      await page.evaluate((sel) => { const s = document.querySelector(sel)!; const pad = document.createElement('div'); pad.style.cssText = 'height:900px;flex:none'; s.appendChild(pad) }, scroller)
+      const opacity = () => page.evaluate(() => Number(document.querySelector('[role=slider][aria-label="Opacity"]')!.getAttribute('aria-valuenow')))
+      const solid = '[aria-label="More see-through"]'
+      const pastLen = () => page.evaluate(() => (window as unknown as { __ws: { getState: () => { past: unknown[] } } }).__ws.getState().past.length)
+      /** The panel moves a little, as a glide does; where the slider's far end and the − stepper are once it has. */
+      const glide = () => page.evaluate(([sel, step]) => new Promise<{ rail: { x: number; y: number }; less: { x: number; y: number } }>((done) => {
+        const s = document.querySelector(sel)!
+        document.querySelector('[role=slider][aria-label="Opacity"]')!.scrollIntoView({ block: 'center' })
+        s.addEventListener('scroll', () => {
+          const r = document.querySelector('[role=slider][aria-label="Opacity"]')!.getBoundingClientRect()
+          const b = document.querySelector(step)!.getBoundingClientRect()
+          done({ rail: { x: r.left + r.width * 0.2, y: r.top + r.height / 2 }, less: { x: b.left + b.width / 2, y: b.top + b.height / 2 } })
+        }, { once: true })
+        s.scrollTop += 6
+      }), [scroller, solid] as const)
+      const v0 = await opacity()
+      const p0 = await pastLen()
+      // Right after a glide: a tap on the slider and one on the stepper stop it and press nothing.
+      let at = await glide()
+      await page.touchscreen.tap(Math.round(at.rail.x), Math.round(at.rail.y))
+      at = await glide()
+      await page.touchscreen.tap(Math.round(at.less.x), Math.round(at.less.y))
+      await page.waitForTimeout(500)
+      expect(await opacity()).toBe(v0)
+      expect(await pastLen()).toBe(p0)
+      // Still, a moment later: the same taps press.
+      at = await glide()
+      await page.waitForTimeout(250)
+      await page.touchscreen.tap(Math.round(at.rail.x), Math.round(at.rail.y))
+      await page.waitForTimeout(200)
+      expect(await opacity()).toBeLessThan(v0)
+      expect(await pastLen()).toBe(p0 + 1)
     } finally { await close() }
   }, 60_000)
 

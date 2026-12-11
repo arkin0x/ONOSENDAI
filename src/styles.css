@@ -9349,8 +9349,6 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .ws__anim-point.is-on { outline: 1px solid var(--accent); border-radius: 4px; }
 .ws__anim-note { color: var(--warn); }
 .ws__anim .workshop__btn svg { vertical-align: -2px; }
-/* The sheet scrolls: a drag that starts on a stepper pans it (useRepeatable scrollSafe). */
-.ws__anim .workshop__btn { touch-action: pan-y; }
 @media (max-width: 360px) { .ws__anim-point { flex-wrap: wrap; } }
 
 /* The delete X, big enough to hit and to read. */

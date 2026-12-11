@@ -73,6 +73,7 @@ import { useBagOpen } from '../../terrain/bagOpen'
 import { postProof } from '../../lib/workers'
 import { setFlyStopper, useViewFly } from '../../lib/viewFly'
 import { useNudge } from '../../store/nudge'
+import { useSmashHold } from '../../terrain/smashHold'
 
 const S = () => useCyberspace.getState()
 
@@ -922,6 +923,32 @@ describe('TERRAIN\'s own keys in MAIN (terrainKeys): T and Escape never leave MA
       expect(useBlueprintTool.getState().capturing).toBe(false)
       expect(useSavedChunksUi.getState().open).toBe(false)
     } finally { stop(); closeSavedChunks(); useBlueprintTool.getState().set({ capturing: false, open: false }) }
+  })
+
+  it('R and F in MAIN (GO) step up and down as Space and C (owner, 2026-12-11), gravity off: F holds no SMASH, R records nothing', () => {
+    inMain()
+    useWalk.getState().setGravity(false)
+    const stop = terrainKeys(window as unknown as EventTarget)
+    const tap = (code: string): string => { press(code); fire('keyup', code); const c = S().cursor; return `${c.x},${c.y},${c.z}` }
+    try {
+      const home = `${S().cursor.x},${S().cursor.y},${S().cursor.z}`
+      const bySpace = tap('Space')
+      expect(bySpace).not.toBe(home)
+      expect(tap('KeyC')).toBe(home)
+      expect(tap('KeyR'), 'R went where Space went').toBe(bySpace)
+      expect(tap('KeyF'), 'F came back down as C does').toBe(home)
+      // F held: no SMASH hold begins (its button stays the way to smash).
+      press('KeyF')
+      expect(useSmashHold.getState().since).toBeNull()
+      fire('keyup', 'KeyF')
+      // While a blueprint records, R is up too, and the RECORD strip's button records.
+      useBlueprintTool.getState().set({ capturing: true })
+      const before = useBlueprintTool.getState()
+      expect(tap('KeyR')).toBe(bySpace)
+      expect(useBlueprintTool.getState().capturing).toBe(true)
+      expect(useBlueprintTool.getState()).toEqual(before)
+      expect(currentPadMode()).toBe('terrain')
+    } finally { stop(); useBlueprintTool.getState().set({ capturing: false, open: false }) }
   })
 
   it('Escape with nothing to close stays in MAIN, with no answer and no HOP', () => {

@@ -313,8 +313,8 @@ describe('MAIN in history (owner, 2026-12-05)', () => {
       expect((stick!.props.onLand as () => boolean)()).toBe(true)
       cameBack()
     } finally { finger.on = false }
-    // WALK's keys: W, Space, Z, and R (up, as Space: owner, 2026-12-11).
-    for (const code of ['KeyW', 'Space', 'KeyZ', 'KeyR']) {
+    // WALK's keys: W, Space, Z, and F and R (up and down, as C and Space: owner, 2026-12-11).
+    for (const code of ['KeyW', 'Space', 'KeyZ', 'KeyF', 'KeyR']) {
       stepChain(-1)
       expect(walkKeyDown(key(code))).toBe(true)
       cameBack()

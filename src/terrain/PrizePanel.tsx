@@ -12,8 +12,8 @@
  * TAKE ALL has a key, K, printed on it with a mouse (owner, 2026-12-01:
  * "take all needs a button because the mouse is captured on desktop"): a
  * captured mouse mines at the cross, so the strip could not be clicked
- * without Esc first. K is free in WALK and TERRAIN (E places, F smashes, R
- * records, G surveys, Enter answers the Crew chip). It answers only while
+ * without Esc first. K is free in WALK and TERRAIN (E places, R and F go
+ * up and down, G surveys, Enter answers the Crew chip). It answers only while
  * the strip would show: prizes here, no blueprint being recorded (RECORD
  * holds the slot), no SMASH or SURVEY hold (the strip hides under its
  * ring), no modal, bag or covering menu over the scene.

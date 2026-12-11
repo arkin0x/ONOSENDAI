@@ -115,9 +115,9 @@
 
 import { create } from 'zustand'
 import { samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
-import { copyLinedUp, movable, movingId, onSwitchHandBack, placingCopy, positionOf, useShards, type DeployPending } from './useShards'
+import { copyLinedUp, movable, movingId, onSwitchHandBack, pendingCorner, placingCopy, positionOf, useShards, type DeployPending } from './useShards'
 import { useWorkshop } from './useWorkshop'
-import { deployPoint, placedStep, placedStepOf } from '../lib/space'
+import { deployPoint, placedStep, placedStepOf, shardDeployPoint } from '../lib/space'
 import { originIsCorner } from '../lib/shardOrigin'
 import { lookOf } from '../lib/looks'
 import { useHyperspace } from './useHyperspace'
@@ -778,7 +778,9 @@ useCyberspace.subscribe((s, prev) => {
   const sh = useShards.getState()
   if (sh.pending === null) return
   const was = buildStepOf({ ...s, scaleExp: prev.scaleExp })
-  const at = s.cursor !== prev.cursor ? { ...s.cursor } : deployPoint(s.cursor, was, sh.deployHeight)
+  // Held where the placement stands: for a "corner" shard or look, its block's low corner (lib/space.ts
+  // shardDeployPoint), which every finer step keeps, so its ghost does not jump half a block (review of #988).
+  const at = s.cursor !== prev.cursor ? { ...s.cursor } : shardDeployPoint(s.cursor, was, sh.deployHeight, pendingCorner(sh))
   const onAvatar = samePosition(placedCursor(s), s.position)
   useCyberspace.setState({ cursor: at, buildExact: true, buildSettle: onAvatar ? { at, from: { ...s.position } } : null })
   // A seed's hide height was measured for the cursor and STEP it was composed

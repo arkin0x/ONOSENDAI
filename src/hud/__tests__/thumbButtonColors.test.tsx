@@ -95,8 +95,8 @@ let browser: Browser | null = null
 beforeAll(async () => { if (HAVE_CHROMIUM) browser = await chromium.launch() }, 60_000)
 afterAll(async () => { await browser?.close() })
 
-async function open(smashBare: boolean): Promise<Page> {
-  const ctx = await browser!.newContext({ viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true })
+async function open(smashBare: boolean, reducedMotion: 'reduce' | 'no-preference' = 'no-preference'): Promise<Page> {
+  const ctx = await browser!.newContext({ viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true, reducedMotion })
   const tab = await ctx.newPage()
   await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
   await tab.setContent(page(markup(smashBare)))
@@ -170,7 +170,50 @@ describe.skipIf(!HAVE_CHROMIUM)('the right thumb\'s buttons, one look (owner, 20
     await tab.context().close()
   })
 
-  it('the bag is green in VIEW\'s row as in MAIN\'s', async () => {
+  it('a tour step still marks SMASH, SURVEY and PLACE in its cyan under reduced motion (review of #1240)', async () => {
+    const tab = await open(false, 'reduce')
+    await tab.evaluate(() => document.querySelectorAll('.terrain-tools .terrain-act').forEach((e) => e.classList.add('demo-pulse')))
+    for (const k of ['smash', 'survey', 'place'] as const) {
+      const got = await tab.evaluate((sel) => { const c = getComputedStyle(document.querySelector(sel)!); return { line: c.getPropertyValue('--border-c').trim(), anim: c.animationName } }, SEL[k])
+      expect(got.anim, k).toBe('none')
+      expect(got.line, k).toBe('rgb(0, 229, 255)')
+    }
+    await tab.context().close()
+  })
+
+  it('SURVEY\'s CARD keeps its own amber face, at rest and pressed (review of #1240)', async () => {
+    const amber = 'rgb(255, 181, 71)'
+    const card = (tab: Page) => tab.evaluate(() => {
+      const e = document.querySelector<HTMLElement>('.terrain-act--survey')!
+      const c = getComputedStyle(e)
+      return { ink: c.color, line: c.getPropertyValue('--border-c').trim(), bg: c.backgroundImage, blur: c.backdropFilter }
+    })
+    const tab = await open(false)
+    await tab.evaluate(() => document.querySelector('.terrain-act--survey')!.classList.add('is-card'))
+    const rest = await card(tab)
+    expect(rest.ink).toBe(amber)
+    expect(rest.line).toBe(amber)
+    // The terrain fill over the amber line, as before: no mint tint, no plate, no blur.
+    expect(rest.bg).toBe(`linear-gradient(rgba(4, 10, 14, 0.82), rgba(4, 10, 14, 0.82)), linear-gradient(${amber}, ${amber})`)
+    expect(rest.blur).toBe('none')
+    await press(tab, '.terrain-act--survey')
+    const pressed = await card(tab)
+    expect(pressed.ink).toBe(amber)
+    expect(pressed.line).toBe(amber)
+    expect(pressed.bg).toBe(`linear-gradient(rgba(255, 181, 71, 0.22), rgba(255, 181, 71, 0.22)), linear-gradient(${amber}, ${amber})`)
+    await tab.context().close()
+  })
+
+  it('MAIN\'s GO is the VIEW toggle, not pressed: its name leads with VIEW and holds GO', async () => {
+    const tab = await open(false)
+    const a = await tab.evaluate(() => { const e = document.querySelector('.terraindock__btn--go')!; return { label: e.getAttribute('aria-label'), pressed: e.getAttribute('aria-pressed') } })
+    expect(a.label).toMatch(/^VIEW \(V\)/)
+    expect(a.label).toContain('GO')
+    expect(a.pressed).toBe('false')
+    await tab.context().close()
+  })
+
+  it('the bag is green in VIEW\'s row as in MAIN\'s, shut and open', async () => {
     const tab = await open(false)
     const main = await tab.evaluate(() => getComputedStyle(document.querySelector('.terraindock__btn--bag')!).color)
     // VIEW's row: the same DockBag, out of TERRAIN's view (no .terrainview round it).
@@ -182,6 +225,9 @@ describe.skipIf(!HAVE_CHROMIUM)('the right thumb\'s buttons, one look (owner, 20
     const view = await tab.evaluate(() => getComputedStyle(document.querySelector('.terraindock--view .terraindock__btn--bag')!).color)
     expect(main).toBe('rgb(124, 255, 196)')
     expect(view).toBe(main)
+    // Open (lit): still mint there, its line too.
+    const lit = await tab.evaluate(() => { const e = document.querySelector('.terraindock--view .terraindock__btn--bag')!; e.classList.add('is-on'); const c = getComputedStyle(e); return { ink: c.color, line: c.getPropertyValue('--border-c').trim() } })
+    expect(lit).toEqual({ ink: main, line: main })
     await tab.context().close()
   })
 })

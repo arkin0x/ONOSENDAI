@@ -7,6 +7,8 @@
  * createLucideIcon, so it draws, sizes and strokes as every other lucide icon here and carries the class
  * `lucide-person-ellipse`. The installed lucide-react (1.34) predates it; once the dependency is bumped past 1.88 this
  * file can go and the import come from 'lucide-react' instead.
+ *
+ * lucide, ISC, © Lucide Icons and Contributors (https://lucide.dev/license).
  */
 
 import { createLucideIcon } from 'lucide-react'

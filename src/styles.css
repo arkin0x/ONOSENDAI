@@ -15945,16 +15945,18 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 @keyframes terrain-hold { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 /* SMASH, SURVEY and PLACE: JUMP and DOWN's look (the --terrain-key tokens, ":root" in TERRAIN's colour). The plate
    with the tint over it, and the line drawn only by the chamfer's ring: no line colour under a see-through fill, which
-   tinted PLACE green and filled SURVEY solid mint when pressed. DEVELOP keeps its plot blue. Idle, SURVEY is no longer
-   mint: it only ever shows while there is a chunk to survey (or its card), so the mint said nothing the button's being
-   there did not; mint now means pressed or held, on all five. */
-.terrain-act:not(.terrain-act--develop) {
+   tinted PLACE green and filled SURVEY solid mint when pressed. DEVELOP keeps its plot blue, and SURVEY's CARD its own
+   amber face, at rest and pressed (.is-card below). Idle, SURVEY is no longer mint: it only ever shows while there is a
+   chunk to survey (or its card), so the mint said nothing the button's being there did not; mint now means pressed or
+   held, on all five. Both rules weigh one class (:where), so a tour step's cyan line (.demo-pulse, under reduced motion
+   too) and CARD's amber still win over them (review of #1240). */
+.terrain-act:where(:not(.terrain-act--develop, .terrain-act--survey.is-card)) {
   --terrain-face: var(--terrain-key-plate);
   --terrain-line: var(--terrain-key-line);
   background: linear-gradient(var(--terrain-key-tint), var(--terrain-key-tint)), linear-gradient(var(--terrain-face), var(--terrain-face));
   backdrop-filter: blur(6px);
 }
-.terrain-act:not(.terrain-act--develop):is(:active, .is-holding) { --terrain-line: var(--terrain-key-lit); color: var(--terrain-key-lit); }
+.terrain-act:where(:not(.terrain-act--develop, .terrain-act--survey.is-card)):is(:active, .is-holding) { --terrain-line: var(--terrain-key-lit); color: var(--terrain-key-lit); }
 /* SURVEY waiting on the relays (store/useTerrain.ts surveyWaits): dimmed in place, same size. */
 .terrain-act--survey.is-waiting { opacity: 0.55; cursor: progress; }
 .terrain-act .terrain-key { margin-left: 2px; }
@@ -20133,7 +20135,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   touch-action: none;
 }
 .terraindock__btn:focus-visible { --border-w: 2px; --border-c: #fff; }
-.terraindock__btn.is-on { --border-c: var(--terrain); color: var(--terrain); }
+/* Lit (the bag open): TERRAIN's mint from the root, so VIEW's row, outside .terrainview, has it too (review of #1240). */
+.terraindock__btn.is-on { --border-c: var(--terrain-mode); color: var(--terrain-mode); }
 /* The star's icon in the row's blue, as MENU's lines and CHAT's icon beside it (owner, 2026-12-05: "star icon should be
    blue like every other button"); VIEW's star the same (.viewstar). */
 .terraindock__btn--star { grid-column: 3; color: var(--accent, #00e5ff); }
@@ -20387,8 +20390,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    Drag looks, pinch zooms, two fingers pan, a tap puts the cursor where you tap (lib/viewTap.ts). So the 3 by 3 pad
    stands closed behind NUDGE and the CAMERA spheres go. The bottom row keeps MAIN's slot rhythm (terrain/TerrainDock.tsx):
    MENU and CHAT on their plates in columns 1 and 2, the mode button (HOP) in 4 and 5 where MAIN's HOP stood, RECALL (or
-   WALK) in 6 and 7, and the lit VIEW in 8 and 9, the very slot of MAIN's VIEW button, which goes back to MAIN, so
-   switching between the two moves none of them. NUDGE stands
+   WALK) in 6 and 7, and the lit VIEW in 8 and 9, the very slot of MAIN's lit GO (owner, 2026-12-11), which goes back
+   to MAIN, so switching between the two moves none of them. NUDGE stands
    over the row's left end, where MAIN's hotbar starts, and opens the pad above it, the left thumb's. 44px targets. */
 .app:has(.terraindock--view) {
   --dock-gap: 2px;
@@ -21133,7 +21136,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .app:has(.goalgroup > .starchip) .viewstar { visibility: hidden; pointer-events: none; }
 
 /* Keys printed as MAIN prints them (terrain/TerrainKey.tsx: a small box): VIEW's lit button the eye, the word and V as
-   MAIN's VIEW; RECALL's X, NUDGE's Z, SCAN's N and ROUTE's G in the corner, as MAIN's row does. A touch screen shows none. */
+   MAIN's GO has its person, its word and V; RECALL's X, NUDGE's Z, SCAN's N and ROUTE's G in the corner, as MAIN's row does. A touch screen shows none. */
 :is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewhop, .routebtn, .viewstar, .scanorbs) .terrain-key {
   display: inline-block;
   padding: 0 3px;

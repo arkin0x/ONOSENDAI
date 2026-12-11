@@ -155,8 +155,11 @@ function DockView({ veil }: { veil: string }): JSX.Element {
     <button
       type="button"
       className={`terraindock__btn terraindock__btn--view terraindock__btn--go chamfered${veil}`}
+      // The VIEW toggle, not pressed while in GO, as VIEW's lit button there is pressed (hud/TouchControls.tsx): the
+      // name leads with what a press does and still holds the word on it (review of #1240).
+      aria-pressed={false}
       title="GO. Press for VIEW (V)"
-      aria-label="GO. Press for VIEW (V)"
+      aria-label="VIEW (V). In GO now"
       aria-keyshortcuts="V"
       {...noCallout}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}

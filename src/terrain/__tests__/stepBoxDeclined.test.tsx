@@ -1,6 +1,6 @@
 /**
  * stepBoxDeclined.test.tsx - the first visit's step box ("1 of 3 Mine a block: tap or click it (Q).") never shows for
- * a player who closed the tutorial's welcome with its ✕ (owner, 2026-12-11: "if i cancel the first arrival tutorial
+ * a first arrival who closed the tutorial's welcome with its ✕ (owner, 2026-12-11: "if i cancel the first arrival tutorial
  * modal, I still get hit with an annoying overlay about mining"; tutorial/gate.ts tutorialDeclined), on this load or
  * after a reload, and shows as before for everyone else: never started, FIND IT and skipped later, finished. Opened
  * again on purpose (RESTART TUTORIAL), the no is gone and the box is the run's to hold back, as for any run.
@@ -66,11 +66,16 @@ describe('the first visit\'s step box', () => {
   })
 
   it('never for one who closed the welcome with its ✕, at any of its three steps', () => {
-    writeProgress(me(), { step: 'welcome', ended: 'skipped' })
+    writeProgress(me(), { step: 'welcome', ended: 'skipped', declined: true })
     for (let i = 0; i < HINT_STEPS.length; i++) {
       useTerrain.setState({ hint: i })
       expect(stepBox(), `step ${i + 1}`).toBeNull()
     }
+  })
+
+  it('as before for one who closed a welcome without the no (a player with a chain who opened it on purpose)', () => {
+    writeProgress(me(), { step: 'welcome', ended: 'skipped' })
+    expect(stepBox()).toBe(HINT_STEPS[0])
   })
 
   it('as before for one who pressed FIND IT and skipped later, and for one who finished', () => {
@@ -81,7 +86,7 @@ describe('the first visit\'s step box', () => {
   })
 
   it('held back during any run, as before; opened again on purpose (RESTART clears the progress), the no is gone', () => {
-    writeProgress(me(), { step: 'welcome', ended: 'skipped' })
+    writeProgress(me(), { step: 'welcome', ended: 'skipped', declined: true })
     useTutorial.setState({ active: true })
     expect(stepBox()).toBeNull()
     writeProgress(me(), null)
@@ -90,7 +95,7 @@ describe('the first visit\'s step box', () => {
   })
 
   it('another identity keeps its own', () => {
-    writeProgress(me(), { step: 'welcome', ended: 'skipped' })
+    writeProgress(me(), { step: 'welcome', ended: 'skipped', declined: true })
     expect(stepBox()).toBeNull()
     useCyberspace.setState({ identity: { pubkey: 'd'.repeat(64), npub: '' } })
     expect(stepBox()).toBe(HINT_STEPS[0])

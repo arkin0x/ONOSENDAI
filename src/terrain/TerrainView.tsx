@@ -29,7 +29,7 @@
  * key hints, the shared ✕, colons in copy.
  */
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Radar, ScrollText, SlidersHorizontal, Star, Users } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
 import { HeldShard } from './HeldShard'
@@ -1185,10 +1185,10 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   useEffect(() => { if (folded) { stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold() } }, [folded])
   // A tour run guides TERRAIN itself (the blocks steps, tutorial/terrainRoute.ts): its own three steps wait until after, their slot kept.
   const touring = useTutorial((s) => s.active)
-  // Nor for a player who closed the welcome with its ✕: no tutorial, and no steps in its place (tutorial/gate.ts
-  // tutorialDeclined). Read again each time a run starts or ends (touring) or the identity changes.
+  // Nor for a first arrival who closed the welcome with its ✕: no tutorial, and no steps in its place
+  // (tutorial/gate.ts tutorialDeclined). Read again each time a run starts or ends (touring) or the identity changes.
   const pubkey = useCyberspace((s) => s.identity.pubkey)
-  const declined = tutorialDeclined(pubkey)
+  const declined = useMemo(() => tutorialDeclined(pubkey), [pubkey, touring])
   // The /demo tour's walk step is MAIN for walking (tour-main-view PLAN.md 3.1): no blocks course card, and the tools
   // stand hidden in their slots (nothing moves when the tour ends).
   const demo = useDemo((s) => s.active)

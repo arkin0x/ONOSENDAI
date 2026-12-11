@@ -12,9 +12,9 @@
  * tutorial before ever moving is still new to isNewArrival, but has had its
  * run: it is offered.
  *
- * Nor a player who closed the welcome with its ✕ (gate.ts tutorialDeclined;
- * owner, 2026-12-11): that was a no to the tutorial, not a "later". RESUME or
- * RESTART TUTORIAL in the menu still opens it.
+ * Nor a first arrival who closed the welcome with its ✕ (gate.ts
+ * tutorialDeclined; owner, 2026-12-11): that was a no to the tutorial, not a
+ * "later". RESUME or RESTART TUTORIAL in the menu still opens it.
  *
  * Nor anyone on a load that arrived by a region link, ?mode=view or
  * ?mode=region (store/arrivalMode.ts, tutorial/gate.ts arrivalModeAsked;

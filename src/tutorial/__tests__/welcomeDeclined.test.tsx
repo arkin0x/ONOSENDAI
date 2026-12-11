@@ -1,14 +1,16 @@
 /**
- * welcomeDeclined.test.tsx: the welcome closed with its ✕ means no tutorial (owner, 2026-12-11: "if i cancel the
- * first arrival tutorial modal, I still get hit with an annoying overlay about mining"; tutorial/gate.ts
- * tutorialDeclined):
+ * welcomeDeclined.test.tsx: a first arrival's ✕ on the welcome means no tutorial (owner, 2026-12-11: "if i cancel the
+ * first arrival tutorial modal, I still get hit with an annoying overlay about mining"; tutorial/decline.ts,
+ * tutorial/gate.ts tutorialDeclined):
  *
- * - the ✕ pressed through the card's real onClick: the run ends, and for that identity nothing teaches in its place,
- *   on this load and after a reload: no WHAT CHANGED card and no hint after it (store/whatChanged.ts), no tutorial
- *   toast (tutorial/toast.ts); the first visit's steps ("1 of 3") are terrain/__tests__/stepBoxDeclined.test.tsx;
+ * - the ✕ pressed through the card's real onClick: the run ends kept as declined, and for that identity nothing
+ *   teaches in its place, on this load, after a reload and after its first moves: no WHAT CHANGED card and no hint
+ *   after it (marked seen: store/whatChanged.ts tourTaught), no tutorial toast (tutorial/toast.ts); the first visit's
+ *   steps ("1 of 3") are terrain/__tests__/stepBoxDeclined.test.tsx;
+ * - a player with a chain who opens the tutorial on purpose (RESTART) and closes its welcome has only skipped it:
+ *   no lasting no, WHAT CHANGED and the toast as before; nor is a welcome closed before this change a no;
  * - FIND IT works as before, and a run skipped after it still gets what a skip got before;
- * - opened on purpose afterwards (the menu's RESTART TUTORIAL or RESUME TUTORIAL), it runs in full, and the no is gone;
- * - a welcome closed before this change counts too (the progress it left is the same).
+ * - opened on purpose afterwards (the menu's RESTART TUTORIAL or RESUME TUTORIAL), it runs in full, and the no is gone.
  * No network.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -44,10 +46,11 @@ vi.mock('../../hud/ui/Switch', () => ({
   Field: ({ children }: { children: unknown }) => <div>{children as never}</div>,
 }))
 vi.mock('../../hooks/useEscape', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../hooks/useEscape')>()), useEscape: () => undefined }))
-// A key this app made on this page load: a first arrival.
+// Whether the key on screen was made on this page load (a first arrival): the test says.
+const minted = vi.hoisted(() => ({ onLoad: true }))
 vi.mock('../../store/useCyberspace', async (orig) => {
   const real = await orig<typeof import('../../store/useCyberspace')>()
-  return { ...real, keyMintedOnLoad: () => real.useCyberspace.getState().identity.pubkey }
+  return { ...real, keyMintedOnLoad: () => (minted.onLoad ? real.useCyberspace.getState().identity.pubkey : null) }
 })
 
 import { mount, type Host, type Mounted } from '../../test/elementRoot'
@@ -127,9 +130,16 @@ async function reload(): Promise<void> {
   stop()
 }
 
+/** A player with a chain of their own, found on the relays: not a first arrival. */
+function withChain(): void {
+  minted.onLoad = false
+  useCyberspace.setState({ events: [{ id: 'e'.repeat(64) } as never], selfCheck: { pubkey: pubkey(), status: 'found' } })
+}
+
 let n = 0
 beforeEach(() => {
   n++
+  minted.onLoad = true
   useCyberspace.setState({ identity: { pubkey: n.toString(16).padStart(64, 'a'), npub: '' }, events: [], signerKind: 'local', transit: null })
   useCyberspace.setState({ selfCheck: { pubkey: pubkey(), status: 'none' } })
   takeTutorialAsk()
@@ -148,20 +158,21 @@ afterEach(async () => {
   if (useDemo.getState().active) useDemo.getState().exit()
 })
 
-describe('the welcome closed with its ✕', () => {
-  it('the welcome is the first thing a first arrival sees, and the step the no is read from', () => {
+describe('a first arrival closes the welcome with its ✕', () => {
+  it('the welcome is the first thing a first arrival sees', () => {
     expect(TUTORIAL_SCRIPT.steps[0].id).toBe(WELCOME_STEP)
     expect(TUTORIAL_SCRIPT.steps[0].modal).toBe(true)
   })
 
-  it('ends the run, kept as a no for that identity', async () => {
+  it('ends the run, kept as a no for that identity; WHAT CHANGED and its hints marked seen', async () => {
     await arrive()
     expect(stepId()).toBe('welcome')
     expect(tutorialDeclined(pubkey())).toBe(false)
     await closeWelcome()
     expect(T().active).toBe(false)
-    expect(readProgress(pubkey())).toEqual({ step: 'welcome', ended: 'skipped' })
+    expect(readProgress(pubkey())).toEqual({ step: 'welcome', ended: 'skipped', declined: true })
     expect(tutorialDeclined(pubkey())).toBe(true)
+    expect(localStorage.getItem(CHANGED_PREFIX + pubkey())).toBe('1')
   })
 
   it('nothing teaches in its place: no WHAT CHANGED card, no VIEW hint, no toast; after a reload and a first move too', async () => {
@@ -176,6 +187,13 @@ describe('the welcome closed with its ✕', () => {
     expect(nags()).toEqual({ card: false, hint: null, toast: false })
   })
 
+  it('with no chain, the card waits even had the seen mark not been kept', async () => {
+    await arrive()
+    await closeWelcome()
+    localStorage.removeItem(CHANGED_PREFIX + pubkey())
+    expect(changedCardDue()).toBe(false)
+  })
+
   it('another identity on the device keeps its own: a returning one still gets what it got', async () => {
     await arrive()
     await closeWelcome()
@@ -185,11 +203,29 @@ describe('the welcome closed with its ✕', () => {
     expect(tutorialDeclined(other)).toBe(false)
     expect(nags()).toEqual({ card: true, hint: 'TAB · VIEW', toast: true })
   })
+})
 
-  it('a welcome closed before this change counts the same (the progress it left)', () => {
+describe('a player with a chain closes a welcome they opened on purpose', () => {
+  it('RESTART, then the ✕: a skip, no lasting no; WHAT CHANGED and the toast as before', async () => {
+    withChain()
+    card = await mount(<TutorialCoach />)
+    T().start({ restart: true })
+    await flush()
+    expect(stepId()).toBe('welcome')
+    await closeWelcome()
+    expect(T().active).toBe(false)
+    expect(readProgress(pubkey())).toMatchObject({ step: 'welcome', ended: 'skipped' })
+    expect(readProgress(pubkey())?.declined).toBeUndefined()
+    expect(tutorialDeclined(pubkey())).toBe(false)
+    expect(localStorage.getItem(CHANGED_PREFIX + pubkey())).toBeNull()
+    expect(nags()).toEqual({ card: true, hint: 'TAB · VIEW', toast: true })
+  })
+
+  it('a welcome closed before this change (skipped on the welcome, no mark): the card for a player with a chain, as before', () => {
+    withChain()
     writeProgress(pubkey(), { step: 'welcome', ended: 'skipped' })
-    expect(tutorialDeclined(pubkey())).toBe(true)
-    expect(nags()).toEqual({ card: false, hint: null, toast: false })
+    expect(tutorialDeclined(pubkey())).toBe(false)
+    expect(nags()).toEqual({ card: true, hint: 'TAB · VIEW', toast: true })
   })
 })
 
@@ -219,7 +255,7 @@ describe('FIND IT, as before', () => {
   })
 })
 
-describe('opened again on purpose', () => {
+describe('opened again on purpose after a no', () => {
   it('RESTART TUTORIAL in the menu: the welcome, then the whole run; the no is gone', async () => {
     await arrive()
     await closeWelcome()
@@ -247,7 +283,7 @@ describe('opened again on purpose', () => {
     expect(stepId()).toBe('box')
   })
 
-  it('a second ✕ on the welcome so opened is a no again', async () => {
+  it('a second ✕ on the welcome so opened, still without a chain, is a no again', async () => {
     await arrive()
     await closeWelcome()
     T().start({ restart: true })

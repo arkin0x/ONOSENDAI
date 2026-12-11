@@ -28,7 +28,7 @@ import { recentreView } from '../hud/RecentreButton'
 import { useEffect } from 'react'
 import { escapeTop, modalUp } from './useEscape'
 import { escFreedMouse, mouseLocked } from './useMouseLock'
-import { useCyberspace } from '../store/useCyberspace'
+import { hopLinedUp, useCyberspace } from '../store/useCyberspace'
 import { closeScrubber, useHyperspace } from '../store/useHyperspace'
 import { useTv } from '../store/useTv'
 import { useWorkshop } from '../store/useWorkshop'
@@ -60,7 +60,9 @@ import { customModesApply } from '../store/modeOrder'
 import { commitHopHoldNow, releaseHopHold, startHopHold, useHopHold } from '../store/hopHold'
 import { chipsFoldOffered, toggleChipsFolded } from '../store/chipsFold'
 import { showRoomHere } from '../store/useRoomOutline'
-import { useNudge } from '../store/nudge'
+import { toggleNudge, useNudge } from '../store/nudge'
+import { viewDockNow } from './useViewTouch'
+import { toggleRoutePlan } from '../store/routePlan'
 
 // Cyberspace TV is watching only: WALK's input is closed while it is on (store/walkInput.ts).
 addWalkInputCloser(() => useTv.getState().on)
@@ -439,6 +441,26 @@ export function useKeyboard(): void {
       if (event.code === 'KeyZ' && building && !event.shiftKey) {
         event.preventDefault()
         if (!event.repeat && !modalUp()) turnByKey()
+        return
+      }
+
+      // Z in VIEW: NUDGE's arrows open or shut, as the NUDGE button does (owner, 2026-12-10). Only where the button
+      // stands: VIEW's row up (useViewTouch viewDockNow), past the tour. A held Z switches once; Shift, Ctrl, Cmd and Alt
+      // make it something else (the browser's undo above), a dialog up keeps it, and a field never gets here. Z stays
+      // GRAVITY while walking in MAIN (walkKeyDown, above) and TURN in BUILD and a placing session (just above).
+      if (event.code === 'KeyZ' && !event.shiftKey && viewKeys && viewDockNow()) {
+        event.preventDefault()
+        if (!event.repeat && !modalUp()) toggleNudge()
+        return
+      }
+
+      // G in VIEW: ROUTE, the route plan on or off, while ROUTE stands (a hop lined up, nothing being proved; review of
+      // #1212: a key printed on it). G is MAIN's SURVEY, heard by TERRAIN's own keys there (terrain/TerrainView.tsx),
+      // which are off in VIEW: nothing else in VIEW hears it.
+      if (event.code === 'KeyG' && !event.shiftKey && viewKeys && viewDockNow() && !building && !scanning) {
+        if (!hopLinedUp(store) || store.proof.status === 'computing' || modalUp()) return
+        event.preventDefault()
+        if (!event.repeat) toggleRoutePlan()
         return
       }
 

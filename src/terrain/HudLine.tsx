@@ -47,7 +47,7 @@ export const LINE_CLEAR = 60
  * App.tsx .instruments, which hintRoom.ts measures too; they draw over the line) and what is in hand (a block, a Charge,
  * a shard or a card in the bottom right corner or the hotbar's pocket: HeldShard.tsx).
  */
-export const HUD_LINE_UNDER = 'button, .terrain-slot, .walkstick-home, .walklook, .terrain-hint > *, .compass-3d:not(.compass-3d--hidden), .scanorbs > *, .scanorbs__terms, .scanvisor, .hosaka-pulse, .instruments :is(.hyperbar, .hudnotice, .hudplate, .chamfered, .statchip), .terrain-held'
+export const HUD_LINE_UNDER = 'button, .routeov, .terrain-slot, .walkstick-home, .walklook, .terrain-hint > *, .compass-3d:not(.compass-3d--hidden), .scanorbs > *, .scanorbs__terms, .scanvisor, .hosaka-pulse, .instruments :is(.hyperbar, .hudnotice, .hudplate, .chamfered, .statchip), .terrain-held'
 /** The placing cards: the line stands clear of them, or waits for them to close. */
 export const HUD_LINE_DECK = '.deploybar'
 /** What the line watches for a change of size while it shows (one ResizeObserver): the bar, the cards, the controls. */

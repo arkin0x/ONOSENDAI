@@ -119,9 +119,10 @@ afterEach(() => {
 describe('the tips to Earth end at a BOARD a new player can press', () => {
   it('followed as written: a tap on a stop, then BOARD is lit with nothing holding it', () => {
     toPickStep()
-    // Before a stop is picked, BOARD is dark and says why: a tap on a stop picks one here.
+    // Before a stop is picked, BOARD is dark and says why, with PICK ONE (a tap on a stop still picks one here).
     expect(lit(html())).toBe(false)
     expect(html()).toContain(BOARD_TAP_A_STOP)
+    expect(html()).toContain('PICK ONE')
 
     selectStopInScene(105)
     expect(useHyperspace.getState().destination).toBe(105)
@@ -147,9 +148,9 @@ describe('the tips to Earth end at a BOARD a new player can press', () => {
     expect(lit(html())).toBe(false)
     expect(useTutorial.getState().stepNote).toBe(BOARD_PICK_FIRST_NOTE)
     expect(html()).toContain(BOARD_TAP_A_STOP)
-    expect(html()).toContain('SHOW EARTH')
-    // PICK ONE too, for when taps miss: the overlay's SET DESTINATION.
+    // PICK ONE: the overlay's SET DESTINATION. No SHOW EARTH: framed whole, Earth's dots take no tap (#1216).
     expect(html()).toContain('PICK ONE')
+    expect(html()).not.toContain('SHOW EARTH')
     // The glow is on that line, not on a dark BOARD.
     expect(useTutorial.getState().stepHighlight).toBe(BOARD_PICK_FIRST_GLOW)
 
@@ -197,6 +198,14 @@ describe('the tips to Earth end at a BOARD a new player can press', () => {
     expect(page).not.toContain('SHOW EARTH')
     // Said once: the Destination group no longer repeats how.
     expect(page).toContain('None set.</p>')
+  })
+
+  it('never tells a player to tap a dot on Earth, where framed whole the dots take no tap (#1216), and says it shorter', () => {
+    expect(BOARD_TAP_A_STOP).not.toMatch(/TAP|DOT|EARTH/)
+    expect(BOARD_TAP_A_STOP.length).toBeLessThan('PICK A STOP FIRST: TAP A GLOWING DOT ON EARTH'.length)
+    // What follows it is the button that does it.
+    toPickStep()
+    expect(html()).toMatch(new RegExp(`${BOARD_TAP_A_STOP}<button[^>]*>PICK ONE</button>`))
   })
 
   it('says it plainly: no em dash, no "line" or "sync" jargon in what BOARD says', () => {

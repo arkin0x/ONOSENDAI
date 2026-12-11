@@ -127,11 +127,24 @@ describe('where it is used', () => {
     // Checked in the worker, still asking a relay that hung (relayHang.test.ts), and
     // not also as they land: askOne is told, or every event is checked twice.
     // The same for a catch-up's pages (queryEach with offThread), and a list read's `stream` rides along.
-    expect(relay).toMatch(/answers = await checks\.kept\(await queryRelays\(relays, filter, maxWait, \{ evenHung: opts\.evenHung, perRelay: opts\.perRelay, written: opts\.written, stream: opts\.stream, untilSilent: opts\.untilSilent, deferChecks: true, onAnswer: checks\.onAnswer \}\)\)/)
+    // A late window's answer (LateWindow, owner item #46) on this path is checked too: it goes to
+    // the caller only through checkedLate, which runs answerChecks' kept on it first.
+    expect(relay).toMatch(/answers = await checks\.kept\(await queryRelays\(relays, filter, maxWait, \{ evenHung: opts\.evenHung, perRelay: opts\.perRelay, written: opts\.written, stream: opts\.stream, untilSilent: opts\.untilSilent, deferChecks: true, onAnswer: checks\.onAnswer, late: checkedLate\(opts\.late, opts\.check\) \}\)\)/)
+    expect(relay).toMatch(/function checkedLate\(late: LateWindow \| undefined, check: KeepOptions \| undefined\): LateWindow \| undefined \{\n\s*if \(!late\) return undefined\n\s*return \{\n\s*ms: late\.ms,\n\s*onLate: \(a\) => \{\n\s*if \(!a\) \{ late\.onLate\(null\); return \}\n\s*void answerChecks<RelayAnswer>\(check\)\.kept\(\[a\]\)\.then\(\(\[kept\]\) => late\.onLate\(kept\), \(\) => late\.onLate\(null\)\)\n/)
+    // The late window reaches askOne in one place only, and never with frames (kept unparsed, unchecked).
+    expect(relay.match(/lateWindow: opts\.late/g)).toHaveLength(1)
+    expect(relay.match(/late: checkedLate\(/g)).toHaveLength(1)
+    expect(relay).toMatch(/const lateWindow = untilSilent \|\| frames \? undefined : opts\.lateWindow/)
+    // The other deferred reads (queryAnyUnverified, queryAnyFrames) ask for no late window.
+    expect(relay).not.toMatch(/deferChecks: true[^\n]*late:(?! checkedLate\()/)
+    // In askOne, a late event is kept only from the subscription's onevent (after the pool's
+    // verifyEvent) or another relay's checked copy (receivedEvent), as an in-time one is: take().
+    expect(relay).toMatch(/const take = \(e: NostrEvent\): void => \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(lateOpen\) \{ if \(!events\.has\(e\.id\)\) events\.set\(e\.id, e\); return \}/)
+    expect(relay.match(/events\.set\(/g)).toHaveLength(2)
     // A list read's `stream` rides along (ReadOptions.stream), and a tape read's `graceMs` stop
     // (relayGrace.test.ts); the checks are still only deferred when asked.
     // One relay's checked copies are shared with the rest of the question (relayShared.test.ts), never where the checks are deferred.
-    expect(relay).toMatch(/\? signInWithin\(url, signInMs\)\.then\(\(signedIn\) => askOne\(url, filter, deadlineFor\(url, signedIn\), \{ decides: !!\(opts\.perRelay \|\| opts\.written\), deferChecks: opts\.deferChecks, shared: opts\.deferChecks \|\| opts\.written \|\| opts\.perRelay \? undefined : shared, stop: early\.signal, \.\.\.\(opts\.stream \? \{ quietMs: opts\.stream\.quietMs, capAt: Date\.now\(\) \+ opts\.stream\.capMs \} : \{\}\), \.\.\.\(opts\.untilSilent \? \{ untilSilent: opts\.untilSilent \} : \{\}\), \.\.\.\(opts\.frames \? \{ frames: framesOf\(opts\.frames, url\) \} : \{\}\) \}\)\)\.then\(\(a\) => \{/)
+    expect(relay).toMatch(/\? signInWithin\(url, signInMs\)\.then\(\(signedIn\) => askOne\(url, filter, deadlineFor\(url, signedIn\), \{ decides: !!\(opts\.perRelay \|\| opts\.written\), deferChecks: opts\.deferChecks, shared: opts\.deferChecks \|\| opts\.written \|\| opts\.perRelay \? undefined : shared, stop: early\.signal, \.\.\.\(opts\.stream \? \{ quietMs: opts\.stream\.quietMs, capAt: Date\.now\(\) \+ opts\.stream\.capMs \} : \{\}\), \.\.\.\(opts\.untilSilent \? \{ untilSilent: opts\.untilSilent \} : \{\}\), \.\.\.\(opts\.frames \? \{ frames: framesOf\(opts\.frames, url\) \} : \{\}\), \.\.\.\(opts\.late \? \{ lateWindow: opts\.late \} : \{\}\) \}\)\)\.then\(\(a\) => \{/)
     expect(relay).toMatch(/opts\.onAnswer\?\.\(a\)\n\s*return a\n/)
     expect(relay).toMatch(/if \(!opts\.offThread\) \{\n\s*answers = await queryRelays\(relays, filter, maxWait, opts\)/)
     const chains = fs.readFileSync(path.join(SRC, 'lib/chains.ts'), 'utf8')

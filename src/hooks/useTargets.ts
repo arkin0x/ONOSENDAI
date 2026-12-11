@@ -85,7 +85,7 @@ export function useTargets(): CyberTarget[] {
     // Same plane rule as a target; your targets and you are already covered.
     for (const p of Object.values(people)) {
       if (p.pubkey === me || p.pubkey === focus || tracked[p.pubkey] || p.plane !== plane || blocked.has(p.pubkey)) continue
-      out.push({ id: p.pubkey, label: `${p.pubkey.slice(0, 8)}…`.toUpperCase(), color: targetColor(p.pubkey), at: p.position, presence: true, person: true })
+      out.push({ id: p.pubkey, label: `${p.pubkey.slice(0, 8)}…`.toUpperCase(), color: targetColor(p.pubkey), at: p.position, presence: true })
     }
     // While the camera is anywhere you are not (someone else's eyes, a
     // hyperspace stop, EARTH, a shard), the way home is a thing worth

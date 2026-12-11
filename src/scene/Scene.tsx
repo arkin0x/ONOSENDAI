@@ -45,6 +45,7 @@ import { WORLD_DOWN, upOf } from '../lib/walkDown'
 import { csDirection } from '../lib/pose'
 import { carryOrbit } from '../lib/zoomOrbit'
 import { AVATAR_LERP_MS, lerpRemaining } from '../lib/avatarLerp'
+import { takeCameraSnap } from '../lib/cameraSnap'
 import { setWalkFacing, walkBody, walkEye, walkFacing, walkFall, walkFallUp, walkGlide, walkRise } from '../lib/walkEye'
 import { WalkEyeRig } from './walkEyeRig'
 import { useAvatars } from '../store/useAvatars'
@@ -83,7 +84,7 @@ import { StopCubes } from './StopCubes'
 import { StopBurst } from './StopBurst'
 import { TourLine } from './TourLine'
 import { useDemo } from '../store/useDemo'
-import { HOP_FRAME_MS, clearTutorialZoom, endShotEase, setTutorialFrame, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
+import { HOP_FRAME_MS, clearTutorialZoom, endShotEase, noteZoomFrom, setTutorialFrame, setTutorialRestore, takeTutorialRestore, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
 import { chestShotDir, easeOrbit, fitInBand, frameHop, liftSide, smooth01, type Orbit } from '../lib/hopFraming'
 import { TourCameraState } from '../demo/tourDistance'
 import { TransitAvatar } from './TransitAvatar'
@@ -774,7 +775,7 @@ function Rig(): JSX.Element {
   // the wheel alike): the tutorial's shots stand down and leave it with them.
   useEffect(() => {
     const c = controls.current as unknown as { addEventListener?: (t: string, f: () => void) => void; removeEventListener?: (t: string, f: () => void) => void } | null
-    const standDown = (): void => { clearTutorialZoom(); setTutorialFrame(null) }
+    const standDown = (): void => { clearTutorialZoom(); setTutorialFrame(null); setTutorialRestore(null) }
     c?.addEventListener?.('start', standDown)
     return () => c?.removeEventListener?.('start', standDown)
   }, [])
@@ -1173,6 +1174,18 @@ function Rig(): JSX.Element {
       }
     }
 
+    // VIEW's RECALL (lib/cameraSnap.ts; owner, 2026-12-07: "Recall is instant, with no lerp"): a cut onto the avatar
+    // this frame, the orbit's angle and distance kept, the cut a jump too far to glide gets (above). With no path
+    // (continuous null) the offset below goes too, a pan or what a fly kept, at once. Nothing else asks for it, so a
+    // hop's glide, a cursor step's follow and a recentre still ease.
+    const snapped = takeCameraSnap()
+    if (snapped) {
+      continuous = null
+      glideLeft.current = 0
+      smooth.current.set(tx, ty, tz)
+      c.object.position.copy(smooth.current).add(keptOffset())
+    }
+
     // The camera's offset from its orbit (a pan, a fly not yet landed, or the
     // ease back from either): the camera and the follow point take its
     // change straight, locked or not, and the target comes back with it.
@@ -1411,12 +1424,16 @@ function Rig(): JSX.Element {
     // shoulder. A framed hop eases the camera to its shot over HOP_FRAME_MS,
     // the time the avatar is held for it (lib/hopStage.ts holdGlide).
     const cam = useTutorialCam.getState()
-    const tutorialZoom = cam.zoom
+    // The orbit from before a card's zoom, put back as the tutorial is skipped or paused on it (useTutorialCam
+    // `restore`): out of WALK eased to as a zoom is; in WALK taken below as where leaving WALK goes back out to.
+    const restoring = cam.zoom === null && !s.walking && cam.restore !== null
+    const tutorialZoom = restoring ? cam.restore : cam.zoom
     // The chest shot's ease ends as the player takes the camera; its centre stays (above).
     if (cam.shot?.ease && (s.walking || pressed() > 0)) endShotEase()
     if ((tutorialZoom !== null || cam.frame !== null) && (s.walking || pressed() > 0)) {
       clearTutorialZoom()
       setTutorialFrame(null)
+      if (pressed() > 0) setTutorialRestore(null)
     } else if (want === null && !eye.current) {
       if (frame !== null && hopEnds !== null) {
         let shot = frameShot.current
@@ -1459,10 +1476,12 @@ function Rig(): JSX.Element {
         if (cur < 1e-4) off.set(0, 0, 1)
         off.normalize()
         const target = Math.min(ORBIT_MAX_DISTANCE, Math.max(ORBIT_MIN_DISTANCE, tutorialZoom))
+        // Where the ask found the camera, so a card can put it back (useTutorialCam noteZoomFrom).
+        if (!restoring && cur >= 1e-4) noteZoomFrom(cur)
         const k = 1 - Math.exp(-dt / 0.4)
         const nd = cur < 1e-4 ? target : cur + (target - cur) * k
         let turned = true
-        if (cam.from) {
+        if (cam.from && !restoring) {
           // Cyberspace x, y, z put into the view's render axes, as the tour's side is.
           const axes = s.axes()
           const comp = cam.from
@@ -1473,7 +1492,10 @@ function Rig(): JSX.Element {
         }
         c.object.position.copy(c.target).addScaledVector(off, nd)
         lastOffset.current.copy(c.object.position).sub(c.target)
-        if (Math.abs(nd - target) < 0.05 && turned) clearTutorialZoom()
+        if (Math.abs(nd - target) < 0.05 && turned) {
+          if (restoring) setTutorialRestore(null)
+          else clearTutorialZoom()
+        }
       }
     }
     // A VIEW fly brought the orbit in, and RECALL or VIEW's end asks for it
@@ -1484,8 +1506,11 @@ function Rig(): JSX.Element {
     if (s.walking) {
       const back = viewRig.takeRestore()
       if (back !== null) outTo.current = back
+      const tutorialBack = takeTutorialRestore()
+      if (tutorialBack !== null) outTo.current = tutorialBack
     }
-    if (viewRig.restoreOrbit(c.object.position, c.target, dt, s.walking || pressed() > 0 || tutorialZoom !== null || frame !== null || cam.shot?.ease === true || want !== null || eye.current !== null)) {
+    // RECALL's cut (snapped, above) takes the orbit's way back out at once too: one frame long enough to finish it.
+    if (viewRig.restoreOrbit(c.object.position, c.target, snapped ? 60 : dt, s.walking || pressed() > 0 || tutorialZoom !== null || frame !== null || cam.shot?.ease === true || want !== null || eye.current !== null)) {
       lastOffset.current.copy(c.object.position).sub(c.target)
     }
     // How far the orbit pulls back: 96 cells, or in BUILD BUILD_MAX_GIBSONS at

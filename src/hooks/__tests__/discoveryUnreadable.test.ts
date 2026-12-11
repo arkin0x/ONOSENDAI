@@ -55,7 +55,7 @@ vi.mock('../../lib/foundCache', async () => {
   const { BagUnreadable } = await import('../../lib/hidden')
   return { unbagRemembered: async (ev: { id: string }) => { if (ev.id === BAD) throw new BagUnreadable(ev.id); return [] } }
 })
-vi.mock('../../lib/references', () => ({ resolveReference: async () => null }))
+vi.mock('../../lib/references', () => ({ resolveReference: async () => null, tallyingResolver: () => async () => null }))
 
 /** The scan's request id and the hook's listener, so the test answers as the region worker would. */
 const asked: { id?: number; listener?: (e: { data: unknown }) => void } = {}

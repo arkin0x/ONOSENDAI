@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest'
 import { readAnim, readMotion, writeMotion, REACH, type Motion } from '../anim'
 import {
   addPoint, addPreset, amountOf, cycleSeconds, gibsonsOf, LIMITS, listOf, moveMotion, movePoint, objectReach, perMinute, pointsOf, PRESETS,
-  rateFor, rawOf, removeMotion, removePoint, reverse, setAmount, setAxis, setPhase, setPoint, setRest, setSpeed, stepSpeed, ticksOf, type Edited,
+  rateFor, rawOf, removeMotion, removePoint, reverse, setAmount, setAxis, setPhase, setPoint, setRest, setSpeed, stepSpeed, ticksOf, toggleAlign, toggleUpright, type Edited,
 } from '../animEdit'
 
 const m = (raw: unknown): Motion => readMotion(raw)!
@@ -203,5 +203,62 @@ describe('the list and a path\'s points', () => {
     list = setPoint(list, 2, 1, 'y', -4.5, 0).list
     const raw = rawOf(list)
     expect(readAnim(raw).map(writeMotion)).toEqual(raw)
+  })
+})
+
+describe('FOLLOW PATH\'s facing: ALIGN TO PATH and UPRIGHT (owner item #55)', () => {
+  const path = (): Motion[] => addPreset([], 'path', 600).list
+  const PATH = ['path', 1, 60, 0, [600, 0, 0, 1], [0, 0, 0, 1]]
+
+  it('UPRIGHT does nothing until ALIGN is on', () => {
+    const e = toggleUpright(path(), 0)
+    expect(rawOf(e.list)).toEqual([PATH])
+    expect(e.note).toBeUndefined()
+  })
+
+  it('ALIGN writes a face entry after the path; UPRIGHT makes it upright and back', () => {
+    let list = toggleAlign(path(), 0).list
+    expect(rawOf(list)).toEqual([PATH, ['face', 'path']])
+    list = toggleUpright(list, 0).list
+    expect(rawOf(list)).toEqual([PATH, ['face', 'upright']])
+    expect(rawOf(toggleUpright(list, 0).list)).toEqual([PATH, ['face', 'path']])
+    expect(roundTrip({ list })).toEqual([PATH, ['face', 'upright']])
+  })
+
+  it('turning ALIGN off clears UPRIGHT too', () => {
+    let list = toggleUpright(toggleAlign(path(), 0).list, 0).list
+    list = toggleAlign(list, 0).list
+    expect(rawOf(list)).toEqual([PATH])
+    expect(list[0].face).toBeUndefined()
+    // On again, it is not upright: UPRIGHT was cleared, not hidden.
+    expect(rawOf(toggleAlign(list, 0).list)).toEqual([PATH, ['face', 'path']])
+  })
+
+  it('only a path has them', () => {
+    const spin = addPreset([], 'spin', 600).list
+    expect(rawOf(toggleAlign(spin, 0).list)).toEqual([['turn', 'y', 1, 20, 0]])
+  })
+
+  it('the facing takes one of the four entries: refused when they are full, and it holds back a fourth motion', () => {
+    let list = path()
+    for (const id of ['spin', 'bob', 'pendulum'] as const) list = addPreset(list, id, 600).list
+    const e = toggleAlign(list, 0)
+    expect(rawOf(e.list)).toEqual(rawOf(list))
+    expect(e.note).toBe(LIMITS.motions)
+    let three = path()
+    for (const id of ['spin', 'bob'] as const) three = addPreset(three, id, 600).list
+    three = toggleAlign(three, 0).list
+    const more = addPreset(three, 'pendulum', 600)
+    expect(more.list).toHaveLength(3)
+    expect(more.note).toBe(LIMITS.faceSlot)
+  })
+
+  it('moving or editing the path keeps its facing with it', () => {
+    let list = addPreset(toggleAlign(path(), 0).list, 'spin', 600).list
+    list = moveMotion(list, 0, 1).list
+    expect(rawOf(list)).toEqual([['turn', 'y', 1, 20, 0], PATH, ['face', 'path']])
+    list = setPoint(list, 1, 0, 'x', 10, 0).list
+    expect(rawOf(list)[2]).toEqual(['face', 'path'])
+    expect(rawOf(removeMotion(list, 1).list)).toEqual([['turn', 'y', 1, 20, 0]])
   })
 })

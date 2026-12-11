@@ -61,6 +61,10 @@ import { useInventory } from '../../store/useInventory'
 import { resetOpenedChests } from '../../store/useOpenedChests'
 import { useShards } from '../../store/useShards'
 import { DeployBar } from '../DeployBar'
+import { Vector3, type Object3D } from 'three'
+import type { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
+import { AudioSphereGhost, pendingRadii } from '../../scene/AudioSphereGhost'
+import { r3fRoot } from '../../test/r3fRoot'
 import { useStash } from '../stash'
 
 const S = () => useShards.getState()
@@ -382,6 +386,94 @@ async function pressIn(bar: Mounted, group: string, words: string): Promise<void
   ;(b.props.onClick as () => void)()
   await new Promise((r) => setTimeout(r, 5))
 }
+
+describe('the FADE cards carry their rings’ colours (owner, 2026-12-10)', () => {
+  it('FADE START’s tile and card are tinted blue and FADE END’s red, with no new words; TRIGGER ZONE keeps the blue', async () => {
+    S().startDeployAudio({ ...audio, fade: 3, fadeEnd: 7 })
+    S().setDeployHeight(HEIGHT)
+    useShards.setState({ deployHeightAuto: false })
+    const bar = await mount(<DeployBar />)
+    const cls = (type: string, pick: (h: Host) => boolean): string => String(bar.all().find((h) => h.type === type && pick(h))?.props.className ?? '')
+    const tile = (id: string): string => cls('button', (h) => h.props['data-card'] === id)
+    const card = (label: string): string => cls('section', (h) => String(h.props['aria-label'] ?? '').startsWith(`${label},`))
+    expect(tile('fade')).toContain('is-fade-start')
+    expect(tile('fadeend')).toContain('is-fade-end')
+    expect(card('FADE START')).toContain('is-fade-start')
+    expect(card('FADE END')).toContain('is-fade-end')
+    // Only those two: START, REPEAT and the rest stay as they were.
+    expect(tile('start')).not.toMatch(/is-fade-/)
+    expect(tile('repeat')).not.toMatch(/is-fade-/)
+    // A one-shot's FADE START is its TRIGGER ZONE: the same sphere, the same blue.
+    await bar.press('ONCE')
+    expect(card('TRIGGER ZONE')).toContain('is-fade-start')
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+})
+
+describe('the rings are the size their cards say (owner, 2026-12-10)', () => {
+  /** A sphere's rings in the ghost: their radius in gibsons, measured off the drawn points (every one the same distance from the centre), times 2^scaleExp gibsons a scene unit. */
+  function measured(scene: Object3D, which: 'start' | 'end'): number {
+    const group = scene.getObjectByName(`fade-${which}-rings`)
+    if (!group) throw new Error(`no fade-${which}-rings`)
+    const lines = group.children[0] as LineSegments2
+    lines.updateWorldMatrix(true, false)
+    const centre = group.getWorldPosition(new Vector3())
+    const data = (lines.geometry.getAttribute('instanceStart') as unknown as { data: { array: Float32Array } }).data.array
+    const d: number[] = []
+    for (let i = 0; i < data.length; i += 3) d.push(new Vector3(data[i], data[i + 1], data[i + 2]).applyMatrix4(lines.matrixWorld).distanceTo(centre))
+    for (const x of d) expect(x).toBeCloseTo(d[0], 6)
+    return d[0] * 2 ** C().scaleExp
+  }
+
+  it('each ring’s radius, measured in the scene, is the number its card shows, through the steppers and at every zoom', async () => {
+    S().startDeployAudio({ ...audio, fade: 3, fadeEnd: 7 })
+    S().setDeployHeight(HEIGHT)
+    useShards.setState({ deployHeightAuto: false })
+    const bar = await mount(<DeployBar />)
+    const ghost = await r3fRoot()
+    await ghost.render(<AudioSphereGhost landingAt={() => [3, -2, 5]} />)
+    const scene = ghost.state().scene
+    const check = async (start: number, end: number): Promise<void> => {
+      for (const scaleExp of [0, 1, 3]) {
+        useCyberspace.setState({ scaleExp })
+        await ghost.frame()
+        // The cards render whole gibsons, whatever the zoom.
+        expect([valueOf(bar, 'Type fade start'), valueOf(bar, 'Type fade end')]).toEqual([String(start), String(end)])
+        expect(measured(scene, 'start')).toBeCloseTo(Number(valueOf(bar, 'Type fade start')), 6)
+        expect(measured(scene, 'end')).toBeCloseTo(Number(valueOf(bar, 'Type fade end')), 6)
+      }
+      useCyberspace.setState({ scaleExp: 0 })
+    }
+    await check(3, 7)
+    await tap(bar, 'Larger fade end')
+    await check(3, 8)
+    await tap(bar, 'Larger sphere')
+    await check(4, 8)
+    await typeInto(bar, 'Type fade end', 'Fade end', '14')
+    await check(4, 14)
+    await ghost.unmount()
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+
+  it('an AUTO FADE START is drawn at the exact sphere the ears use, and its card shows it to the nearest whole gibson', async () => {
+    S().startDeployAudio({ ...audio, fadeEnd: 9 })
+    S().setDeployHeight(HEIGHT)
+    useShards.setState({ deployHeightAuto: false })
+    const bar = await mount(<DeployBar />)
+    const ghost = await r3fRoot()
+    await ghost.render(<AudioSphereGhost landingAt={() => [0, 0, 0]} />)
+    await ghost.frame()
+    const shown = Number(valueOf(bar, 'Type fade start'))
+    expect(measured(ghost.state().scene, 'start')).toBeCloseTo(pendingRadii().inner, 6)
+    expect(Math.abs(measured(ghost.state().scene, 'start') - shown)).toBeLessThanOrEqual(0.5)
+    expect(measured(ghost.state().scene, 'end')).toBeCloseTo(Number(valueOf(bar, 'Type fade end')), 6)
+    await ghost.unmount()
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+})
 
 describe('START, REPEAT and WALK ONLY on the deploy bar (owner ruling 2026-11-30)', () => {
   it('set the item\'s play settings in place, and EVERY ENTRY only for something that starts by itself', async () => {

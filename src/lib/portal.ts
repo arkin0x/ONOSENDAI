@@ -29,6 +29,7 @@ import type { Pose } from 'sno-core/pose'
 import { carriedTable, carriedModel, partMatrix, refKey, type Placed } from 'sno-core/parts'
 import { projectCantorMs } from './calibration'
 import type { Position } from './space'
+import { parseCyberspaceLink } from './coordRoute'
 
 /** The payload field (DECK-0003 §1.20). */
 export const PORTAL_FIELD = 'portal'
@@ -121,12 +122,16 @@ export function withPortalTag(tags: readonly string[][], to: Pick<PortalTo, 'hex
 
 /**
  * A destination typed or pasted: a coordinate's 64 hex, or a /C/ link to one
- * (onosendai.tech/C/<hex>, C/<hex>, 0x<hex>). A prefix is a region, not a
+ * (onosendai.tech/C/<hex>, C/<hex>, 0x<hex>), or a cyberspace: or
+ * web+cyberspace: link to one. A prefix is a region, not a
  * place, so it is not a destination.
  */
 export function parseDestination(text: string): string | null {
   // Typed or pasted, so the spaces around it go; a tag is read as written (readCoordHex).
   const t = text.trim()
+  // A cyberspace: or web+cyberspace: link: a portal leads to a place, so only a whole coordinate.
+  const link = parseCyberspaceLink(t)
+  if (link) return link.kind === 'full' ? link.hex : null
   const m = /(?:^|\/)c\/([0-9a-f]+)\/?$/i.exec(t)
   return readCoordHex(m ? m[1] : t.replace(/^0x/i, ''))
 }

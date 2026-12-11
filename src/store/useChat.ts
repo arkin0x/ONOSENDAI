@@ -175,6 +175,19 @@ export function mergeLines(have: ChatLine[], add: ChatLine[]): ChatLine[] {
 let holdFolded: () => boolean = () => false
 export function setHoldFolded(hold: () => boolean): void { holdFolded = hold }
 
+/**
+ * No HUD on (App, hud/noHud.ts): someone speaking never unfolds the dock by
+ * itself, which would bring the HUD back in any chatty room (review of #1220).
+ * The line still lands, counts as unread and chimes, as a folded dock's does.
+ */
+let quietUnfold: () => boolean = () => false
+export function setQuietUnfold(quiet: () => boolean): void { quietUnfold = quiet }
+
+/** Whether lines just arrived unfold the dock: someone else spoke, and it is open already or free to unfold. */
+export function chatUnfolds(fromOthers: boolean, open: boolean): boolean {
+  return fromOthers && (open || (!holdFolded() && !quietUnfold()))
+}
+
 /** The least time between two buzzes for tags from the same person. */
 export const MENTION_BUZZ_MS = 5_000
 
@@ -315,9 +328,10 @@ export const useChat = create<ChatState>((set, get) => ({
     // Lines that tag you and have just arrived (not a replayed room).
     const tagged = freshMentions(add, new Set(before.map((l) => l.id)), me, Math.floor(Date.now() / 1000))
     // Someone spoke: the dock unfolds and, unless it is muted, chimes. Not
-    // over the controls on a phone (holdFolded): there it stays folded, the
-    // line counts as unread, and the chip carries the dot until it is opened.
-    const unfold = fromOthers && (get().open || !holdFolded())
+    // over the controls on a phone (holdFolded), nor under No HUD
+    // (quietUnfold): there it stays folded, the line counts as unread, and the
+    // chip carries the dot until it is opened.
+    const unfold = chatUnfolds(fromOthers, get().open)
     const seen = get().open || unfold
     set({
       lines,

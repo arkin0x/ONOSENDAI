@@ -9,7 +9,7 @@
  * with a rule between them (arkinox, 2026-11-22): Protocol visualization
  * (Chain trail, Chain settling, Terrain dots, hX boxes, Region keys, Spatial Audio), Movement
  * (Gravity in WALK, Hard Mode Gravity, Fluid WALK, Optimize chain), Interface
- * (Look sphere in WALK, Ask before a wasted smash, People pointers, No HUD), Effects (Headlamp, Glow, Hide avatar in WALK, Sound
+ * (Look sphere in WALK, Ask before a wasted smash, No HUD, XOR BITS), Effects (Headlamp, Glow, Hide avatar in WALK, Sound
  * effects, kept per identity in IndexedDB; owner, 2026-11-24) and
  * Sync (Sync hidden list). Each drives the flag its old control drove and is
  * remembered the same way. The old controls are gone: no chips under Movement proof, no
@@ -66,7 +66,7 @@ import { SFX_PREFIX, forgetSfxSwitch, sfxOn } from '../../store/sfxSwitch'
 import { kvGet, movesToKv } from '../../lib/kvStore'
 import { CHAIN_SETTLE_PREFIX, chainSettleShown, forgetChainSettleSwitch } from '../../store/chainSettleSwitch'
 import { CHAIN_SETTLE_HINT, CHAIN_SETTLE_TITLE } from '../ViewPanel'
-import { NO_HUD_PREFIX, PEOPLE_POINTERS_PREFIX, XOR_BITS_PREFIX, noHud, peoplePointers, xorBits } from '../../store/hudSwitches'
+import { CHUNK_OUTLINES_PREFIX, CHUNK_WALLS_PREFIX, NO_HUD_PREFIX, XOR_BITS_PREFIX, chunkOutlines, chunkWalls, noHud, xorBits } from '../../store/hudSwitches'
 
 type SwitchEl = ReactElement<{ id: string; checked: boolean; onCheckedChange: (v: boolean) => void }>
 
@@ -98,7 +98,7 @@ function switchTag(html: string, id: string): string {
 
 const view = (): string => renderToString(createElement(ViewPanel))
 
-/** [switch id, title as rendered, subtitle], in the panel's order. */
+/** [switch id, title as rendered, subtitle ('' for none)], in the panel's order. */
 const ROWS: Array<[string, string, string]> = [
   ['view-terrain-dots', 'Terrain dots', 'Terrain difficulty: warmer dots cost more work to hop to.'],
   ['view-hx-boxes', '<span class="view__hx">h</span>X boxes', 'The math barriers where moving costs increase.'],
@@ -106,9 +106,11 @@ const ROWS: Array<[string, string, string]> = [
   ['view-walk-avatar', 'Hide avatar in WALK', 'Walk without your own avatar around the camera.'],
   ['view-walk-look', 'Look sphere in WALK', 'A ball in the bottom right to drag and look around.'],
   ['view-smash-ask', 'Ask before a wasted smash', 'Wrong recipes and placed rare blocks.'],
-  ['view-people-pointers', 'People pointers', 'Markers that point to other people.'],
-  ['view-no-hud', 'No HUD', 'Only the scene while the menu is closed. A key or a tap in its corner shows the menu button.'],
+  ['view-no-hud', 'No HUD', 'Only the scene while the menu is closed. A tap where the menu button sits brings the HUD back for a few seconds. A key shows the menu button.'],
   ['view-xor-bits', 'XOR BITS', 'Shows what the move you are lining up costs, in bits.'],
+  // No gray line under these two (owner, item #49): the titles say it.
+  ['view-chunk-outlines', 'Chunk outlines', ''],
+  ['view-chunk-walls', 'Chunk walls up close', ''],
   ['view-walk-gravity', 'Gravity in WALK', 'Fall, land and jump.'],
   ['view-walk-gravity-hard', 'Hard Mode Gravity', 'Gravity will not turn off if there is nothing to catch your fall.'],
   ['view-walk-fluid', 'Fluid WALK', 'Hold to glide. Moves still land on whole gibsons.'],
@@ -129,9 +131,10 @@ const ROWS: Array<[string, string, string]> = [
 
 /** The owner's groups (arkinox, 2026-11-22; Hide avatar moved to Effects the same day): [subheading, switch ids in order]. */
 const GROUPS: Array<[string, string[]]> = [
-  ['Protocol visualization', ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', 'view-hx-walls', 'view-region-keys', 'view-spatial-audio']],
+  // The two chunk rows moved here from Interface (owner, item #49b, 2026-12-10: "the chunk visualization settings should be in the visualization category").
+  ['Protocol visualization', ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', 'view-hx-walls', 'view-chunk-outlines', 'view-chunk-walls', 'view-region-keys', 'view-spatial-audio']],
   ['Movement', ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', 'view-walk-limits']],
-  ['Interface', ['view-walk-look', 'view-smash-ask', 'view-people-pointers', 'view-no-hud', 'view-xor-bits']],
+  ['Interface', ['view-walk-look', 'view-smash-ask', 'view-no-hud', 'view-xor-bits']],
   ['Effects', ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx']],
   ['Sync', ['view-hides-sync', 'view-mining-sync', 'view-inventory-sync', 'view-starred-sync']],
 ]
@@ -144,7 +147,7 @@ const IN_ORDER: Array<[string, string, string]> = GROUPS.flatMap(([, ids]) => id
 })
 
 describe('the Settings panel', () => {
-  it('is a panel titled Settings with sixteen switches, one to a row, each a title and a gray subtitle, in order', () => {
+  it('is a panel titled Settings with its switches one to a row, each a title and a gray subtitle (or none), in order', () => {
     const html = view()
     expect(html).toMatch(/^<section class="panel panel--view">/)
     expect(html).toContain('<h2>Settings</h2>')
@@ -153,7 +156,7 @@ describe('the Settings panel', () => {
     expect(html.match(/role="switch"/g)).toHaveLength(ROWS.length)
     let at = 0
     for (const [id, title, hint] of IN_ORDER) {
-      const label = `<label class="ui-field__text" for="${id}"><span class="ui-field__label">${title}</span><span class="ui-field__hint">${hint.replace("'", '&#x27;')}</span></label>`
+      const label = `<label class="ui-field__text" for="${id}"><span class="ui-field__label">${title}</span>${hint ? `<span class="ui-field__hint">${hint.replace("'", '&#x27;')}</span>` : ''}</label>`
       const where = html.indexOf(label)
       expect(where, id).toBeGreaterThan(at)
       at = where
@@ -193,6 +196,25 @@ describe('the Settings panel', () => {
     const rows = SETTINGS_GROUPS[0].rows
     expect(rows.indexOf('view-hx-walls')).toBe(rows.indexOf('view-hx-boxes') + 1)
     expect(HX_WALLS_HINT).not.toMatch(/[\u2013\u2014]/)
+  })
+
+  it('the chunk rows sit in Protocol visualization after hX boundaries, under the records they always had (owner, item #49b)', () => {
+    const protocol = SETTINGS_GROUPS.find((g) => g.id === 'protocol')!.rows
+    const at = protocol.indexOf('view-hx-walls')
+    expect(protocol.slice(at + 1, at + 3)).toEqual(['view-chunk-outlines', 'view-chunk-walls'])
+    expect(SETTINGS_GROUPS.find((g) => g.id === 'interface')!.rows).not.toContain('view-chunk-outlines')
+    expect(SETTINGS_GROUPS.find((g) => g.id === 'interface')!.rows).not.toContain('view-chunk-walls')
+    // Rendered under the Protocol visualization heading, before Movement's.
+    const html = view()
+    const from = html.indexOf('>Protocol visualization</h3>'), to = html.indexOf('>Movement</h3>')
+    for (const id of ['view-chunk-outlines', 'view-chunk-walls']) {
+      const i = html.indexOf(`id="${id}"`)
+      expect(i).toBeGreaterThan(from)
+      expect(i).toBeLessThan(to)
+    }
+    // Nobody's choice resets: the same records as before the move.
+    expect(CHUNK_OUTLINES_PREFIX).toBe('onosendai:chunk-outlines:')
+    expect(CHUNK_WALLS_PREFIX).toBe('onosendai:chunk-walls:')
   })
 
   it('Hide avatar in WALK starts off and drives the layer store, remembered on this device', () => {
@@ -398,10 +420,10 @@ describe('the Settings panel', () => {
     expect(kvGet(CHAIN_SETTLE_PREFIX + me.pubkey)).toBe('0')
   })
 
-  it('People pointers starts on, No HUD and XOR BITS off, each turns and is kept for each identity on its own (owner, 2026-12-03)', () => {
+  it('No HUD and XOR BITS start off, each turns and is kept for each identity on its own (owner, 2026-12-03)', () => {
     const me = useCyberspace.getState().identity
     const other = { pubkey: 'c5'.repeat(32), npub: 'npub-other' }
-    for (const [id, sw, prefix, byDefault] of [['view-people-pointers', peoplePointers, PEOPLE_POINTERS_PREFIX, true], ['view-no-hud', noHud, NO_HUD_PREFIX, false], ['view-xor-bits', xorBits, XOR_BITS_PREFIX, false]] as const) {
+    for (const [id, sw, prefix, byDefault] of [['view-no-hud', noHud, NO_HUD_PREFIX, false], ['view-xor-bits', xorBits, XOR_BITS_PREFIX, false]] as const) {
       expect(movesToKv(prefix + me.pubkey)).toBe(true)
       expect(sw.on()).toBe(byDefault)
       expect(switchTag(view(), id)).toContain(`aria-checked="${byDefault}"`)
@@ -421,6 +443,32 @@ describe('the Settings panel', () => {
       expect(switchTag(view(), id)).toContain(`aria-checked="${!byDefault}"`)
       viewSwitch(id).props.onCheckedChange(byDefault)
       expect(sw.on()).toBe(byDefault)
+    }
+  })
+
+  it('Chunk outlines and Chunk walls up close start on, each turns and is kept for each identity on its own (owner, item #49)', () => {
+    const me = useCyberspace.getState().identity
+    const other = { pubkey: 'c6'.repeat(32), npub: 'npub-other' }
+    for (const [id, sw, prefix] of [['view-chunk-outlines', chunkOutlines, CHUNK_OUTLINES_PREFIX], ['view-chunk-walls', chunkWalls, CHUNK_WALLS_PREFIX]] as const) {
+      expect(movesToKv(prefix + me.pubkey)).toBe(true)
+      expect(sw.on()).toBe(true)
+      expect(switchTag(view(), id)).toContain('aria-checked="true"')
+      viewSwitch(id).props.onCheckedChange(false)
+      expect(sw.on()).toBe(false)
+      expect(kvGet(prefix + me.pubkey)).toBe('0')
+      expect(switchTag(view(), id)).toContain('aria-checked="false"')
+      useCyberspace.setState({ identity: other })
+      try {
+        expect(switchTag(view(), id)).toContain('aria-checked="true"')
+        expect(kvGet(prefix + other.pubkey)).toBeNull()
+      } finally {
+        useCyberspace.setState({ identity: me })
+      }
+      // Read again from storage, as a fresh load does.
+      sw.forget()
+      expect(switchTag(view(), id)).toContain('aria-checked="false"')
+      viewSwitch(id).props.onCheckedChange(true)
+      expect(sw.on()).toBe(true)
     }
   })
 

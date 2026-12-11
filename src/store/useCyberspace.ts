@@ -1600,9 +1600,12 @@ export interface CyberspaceState {
   /** Whose chain that is. */
   focusPubkey: () => string
   /**
-   * The two positions the XOR readout compares: at the head, where you stand
+   * The two positions the XOR readout compares: at the head, and in VIEW (a
+   * free view that brought the cursor along, `focus.drive`), where you stand
    * and where the cursor is; in history, the action before the one shown and
-   * the one shown, so the readout explains what that hop cost.
+   * the one shown, so the readout explains what that hop cost. VIEW reads the
+   * cursor as the coordinate readout does (hud/Hud.tsx), so moving VIEW's
+   * cursor moves the bits (owner item 66, 2026-12-11).
    */
   readoutPair: () => [Position, Position]
   /** Which position the view centers on: cursor when active, avatar otherwise. */
@@ -8532,7 +8535,6 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       label: (t.name ?? `${t.npub.slice(0, 12)}…${t.npub.slice(-4)}`).toUpperCase(),
       color: targetColor(t.pubkey),
       at: t.position,
-      person: true,
     })),
 
   signEvent: (template, patienceMs, late) => signEvent(template, patienceMs, undefined, late),
@@ -9453,8 +9455,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   focusPubkey: () => get().spectate?.pubkey ?? get().identity.pubkey,
 
   readoutPair: () => {
-    const { exploreIndex, position, cursor, anchor } = get()
-    if (get().atHead()) return [position, cursor]
+    const { exploreIndex, position, cursor, anchor, focus, spectate, transit } = get()
+    const freeView = focus?.drive === true && exploreIndex === null && spectate === null && transit === null
+    if (freeView || get().atHead()) return [position, cursor]
     const chain = get().focusChain()
     const i = exploreIndex ?? chain.length - 1
     const here = chain[i]?.position ?? anchor

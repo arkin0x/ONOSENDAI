@@ -5,7 +5,9 @@
  * them, from the presence feed's idea of where they are: the same wireframe
  * or the shard they chose, culled to the field the way targets are. The
  * label is dimmer than a target's, which is the one thing that says "not
- * yet yours". Targeting one is in the sector chip, where the name is.
+ * yet yours". Targeting one is in the sector chip, where the name is, and
+ * so is hiding one (store/avatarHide.ts): a hidden avatar is not drawn here.
+ * A target is TargetAvatars', so hiding never takes it away.
  */
 
 import { useMemo } from 'react'
@@ -17,6 +19,7 @@ import { useProfile } from '../hooks/useProfile'
 import { OtherAvatar } from './OtherAvatar'
 import { useMutes } from '../store/useMutes'
 import { useDrawReach } from './buildZoom'
+import { hiddenIn, useHideChoice } from '../store/avatarHide'
 
 const REACH = GRID_RADIUS * 8
 const AVATAR_SCALE_LIMIT = 10
@@ -45,6 +48,8 @@ export function PresenceAvatars({ axes }: { axes: ViewAxes }): JSX.Element | nul
   const anchor = useCyberspace((s) => s.anchor)
   const anchorPlane = useCyberspace((s) => s.anchorPlane)
   const scaleExp = useCyberspace((s) => s.scaleExp)
+  // The avatars hidden in the sector chip, on this device only.
+  const hide = useHideChoice()
 
   // Where a position is drawn in this render frame; OtherAvatar asks it where
   // someone was, to glide them from there.
@@ -58,9 +63,10 @@ export function PresenceAvatars({ axes }: { axes: ViewAxes }): JSX.Element | nul
   const near = useMemo(() => {
     if (scaleExp >= AVATAR_SCALE_LIMIT) return []
     return presenceDrawn(people, { me, focus, targets, plane: anchorPlane, muted: blocked })
+      .filter((p) => !hiddenIn(hide, p.pubkey))
       .map((p) => ({ ...p, centre: place(p.position) }))
       .filter((p) => Math.hypot(...p.centre) <= reach)
-  }, [people, targets, me, focus, anchorPlane, scaleExp, place, blocked, reach])
+  }, [people, targets, me, focus, anchorPlane, scaleExp, place, blocked, reach, hide])
 
   // Each faces the way its own last move seen here went, turned with the
   // view like every shard and your own avatar (OtherAvatar, lib/facing.ts

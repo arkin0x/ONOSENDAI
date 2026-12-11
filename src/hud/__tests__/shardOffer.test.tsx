@@ -469,7 +469,7 @@ describe('a chip for where you no longer are goes', () => {
 
 describe('No HUD and the step box', () => {
   it('No HUD gives way while a shard is offered, so its chip shows, and comes back once the chip is gone', () => {
-    const scene = { on: true, menuOpen: false, menuReachable: true, guided: false, task: false, elsewhere: false, waiting: false, away: false, finger: true }
+    const scene = { on: true, menuOpen: false, menuReachable: true, guided: false, task: false, elsewhere: false, waiting: false }
     expect(noHudApplies(scene)).toBe(true)
     expect(noHudApplies({ ...scene, waiting: true })).toBe(false)
     const app = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8')

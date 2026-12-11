@@ -39,7 +39,12 @@ import type { Position } from '../lib/space'
 export const LOOK_FAR_CHUNKS = 2
 /** And let go once it is back within this many (your head's own chunk). */
 export const LOOK_NEAR_CHUNKS = 0
-/** How many chunks out from the look centre's chunk are held, on each axis: the ring your head has (store/useTerrain.ts DRAW_RING), so the edge band sits as far out round it. */
+/**
+ * How many chunks out from the look centre's chunk are held, on each axis: the
+ * ring your head has (terrain/fieldRing.ts fieldRing), so the edge band sits as
+ * far out round it. This is the old ring of two; lookRing and lookKeeps take
+ * the device's.
+ */
 export const LOOK_RING = 2
 /**
  * The most chunks held for the look centre beyond those round your head: the
@@ -49,6 +54,8 @@ export const LOOK_RING = 2
  * held (surveyed by you, or others' layers): in most of cyberspace a handful.
  */
 export const LOOK_MAX_CHUNKS = (2 * LOOK_RING + 1) ** 3 - 1
+/** LOOK_MAX_CHUNKS for a ring of `ring` chunks. */
+export const lookMaxChunks = (ring: number): number => (2 * ring + 1) ** 3 - 1
 /** How long the camera's target rests in a chunk before the look centre is taken there or moves there (ms). */
 export const LOOK_REST_MS = 400
 /** A chunk held for the look centre is let go once the centre has been elsewhere this long (ms) and it is more than one chunk past the ring round it. */
@@ -61,6 +68,8 @@ export const LOOK_KEEP_CHUNKS = 1
  * more, so flying the view far keeps memory bounded.
  */
 export const LOOK_KEPT_MAX = LOOK_MAX_CHUNKS + 36
+/** LOOK_KEPT_MAX for a ring of `ring` chunks. */
+export const lookKeptMax = (ring: number): number => lookMaxChunks(ring) + 36
 
 /** Chebyshev distance between the chunks holding two places, in chunks. */
 export function chunksApart(a: Position, b: Position): number {
@@ -138,18 +147,19 @@ export const offApart = (a: ChunkOff, b: ChunkOff): number => Math.max(Math.abs(
  * The chunks to hold for the look centre: those within LOOK_RING of its chunk
  * `lc` that are not already round your head's chunk `hc` (within `headRing`)
  * and that `has` says have blocks to draw (surveyed by you, or others'
- * layers), nearest `lc` first, LOOK_MAX_CHUNKS at most.
+ * layers), nearest `lc` first, lookMaxChunks(ring) at most. `ring` is the
+ * look centre's own (the device's, terrain/fieldRing.ts; LOOK_RING if not given).
  */
-export function lookRing(lc: ChunkOff, hc: ChunkOff, headRing: number, has: (off: ChunkOff) => boolean): Array<[number, number, number]> {
+export function lookRing(lc: ChunkOff, hc: ChunkOff, headRing: number, has: (off: ChunkOff) => boolean, ring: number = LOOK_RING): Array<[number, number, number]> {
   const near: Array<{ off: [number, number, number]; d: number }> = []
-  for (let cy = -LOOK_RING; cy <= LOOK_RING; cy++) for (let cz = -LOOK_RING; cz <= LOOK_RING; cz++) for (let cx = -LOOK_RING; cx <= LOOK_RING; cx++) {
+  for (let cy = -ring; cy <= ring; cy++) for (let cz = -ring; cz <= ring; cz++) for (let cx = -ring; cx <= ring; cx++) {
     const off: [number, number, number] = [lc[0] + cx, lc[1] + cy, lc[2] + cz]
     if (offApart(off, hc) <= headRing || !has(off)) continue
     // By ring, then straight-line within it: the nearest built first, the same on every side.
     near.push({ off, d: offApart(off, lc) + (cx * cx + cy * cy + cz * cz) / 100 })
   }
   near.sort((a, b) => a.d - b.d)
-  return near.slice(0, LOOK_MAX_CHUNKS).map((n) => n.off)
+  return near.slice(0, lookMaxChunks(ring)).map((n) => n.off)
 }
 
 /** A chunk held for the look centre: when it was last wanted (ms) and where it is. */
@@ -157,22 +167,23 @@ export interface LookHeld { at: number; off: ChunkOff }
 
 /**
  * Which chunks held for the look centre stay though not wanted now (the give
- * on the way out): within LOOK_RING + LOOK_KEEP_CHUNKS of the look centre's
+ * on the way out): within `ring` + LOOK_KEEP_CHUNKS of the look centre's
  * chunk `lc`, or wanted less than LOOK_LINGER_MS ago; never more than
- * LOOK_KEPT_MAX held in all, the longest unwanted going first. The rest are
+ * lookKeptMax(ring) held in all, the longest unwanted going first. The rest are
  * taken out of `held` (let go). `wanted` are the keys wanted now.
  */
-export function lookKeeps(held: Map<string, LookHeld>, wanted: ReadonlySet<string>, lc: ChunkOff | null, now: number): Set<string> {
+export function lookKeeps(held: Map<string, LookHeld>, wanted: ReadonlySet<string>, lc: ChunkOff | null, now: number, ring: number = LOOK_RING): Set<string> {
   const keep = new Set<string>()
+  const max = lookKeptMax(ring)
   for (const [key, h] of held) {
     if (wanted.has(key)) continue
-    if ((lc !== null && offApart(h.off, lc) <= LOOK_RING + LOOK_KEEP_CHUNKS) || now - h.at < LOOK_LINGER_MS) keep.add(key)
+    if ((lc !== null && offApart(h.off, lc) <= ring + LOOK_KEEP_CHUNKS) || now - h.at < LOOK_LINGER_MS) keep.add(key)
     else held.delete(key)
   }
-  if (held.size > LOOK_KEPT_MAX) {
+  if (held.size > max) {
     const old = [...keep].sort((a, b) => held.get(a)!.at - held.get(b)!.at)
     for (const key of old) {
-      if (held.size <= LOOK_KEPT_MAX) break
+      if (held.size <= max) break
       held.delete(key)
       keep.delete(key)
     }

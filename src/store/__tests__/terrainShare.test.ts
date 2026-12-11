@@ -55,7 +55,7 @@ import { useWalk } from '../useWalk'
 import { NO_BROADCAST, holdBroadcastWhile } from '../../lib/noBroadcast'
 import { setTerrainSession, surveyTarget, syncTerrain, terrainSession, useTerrain } from '../useTerrain'
 import {
-  AIM_COLORS, BATCH_NEAR, LAYER_CONTENT, RENAME_CHECK_MS, RENAME_RECLEAR_MS, checkRename, recheckRename, RATE_BACKOFF_MS, READ_EVERY_MS, addCrew, aimAt, chunkRegionKey, confirmTags, flush, liveChanged, readChunks,
+  AIM_COLORS, BATCH_NEAR, LAYER_AFTER_RETRY_MS, LAYER_CONTENT, RENAME_CHECK_MS, RENAME_RECLEAR_MS, checkRename, recheckRename, RATE_BACKOFF_MS, READ_EVERY_MS, addCrew, aimAt, chunkRegionKey, confirmTags, flush, liveChanged, readChunks,
   removeCrew, resetShare, retireDeviceKey, sceneDraws, setShareDeps, shownRevision, useShare,
 } from '../terrainShare'
 import { groundFor, groundRevisionFor } from '../useTerrain'
@@ -458,6 +458,117 @@ describe('named again when the naming falls behind (bug #67)', () => {
     clock += RENAME_RETRY_MS
     await checkRename(me())
     expect(counts).toBe(2)
+  })
+})
+
+describe('a layer after the naming again (review of #1236, M1)', () => {
+  let clock = 0
+  let moves = 0
+  beforeEach(() => { clock = Date.now(); moves = 0; vi.spyOn(Date, 'now').mockImplementation(() => clock); setShareDeps({ now: () => clock, count: async () => moves }) })
+  afterEach(() => { vi.restoreAllMocks(); setShareDeps({ count: undefined }) })
+  const hop = (dt = 0) => sign({ kind: 3333, created_at: Math.floor(clock / 1000) + dt, tags: [['A', 'hop']], content: '' })
+  const dOf = (ev: NostrEvent) => ev.tags.find((t) => t[0] === 'd')![1]
+
+  /** Built and shared; then an hour on, its naming fallen behind and nothing built: named again on a move the relay holds (found once `confirm`). */
+  async function builtThenNamedAgain(confirm = true): Promise<{ key: string; base: ChunkBase; layer: NostrEvent; again: NostrEvent }> {
+    const { key, base } = await named()
+    await surveyHere()
+    mineSome(2)
+    await flush('test')
+    expect(published).toHaveLength(1)
+    const layer = published[0]
+    clock += 3600_000
+    moves = RENAME_AFTER_MOVES + 1
+    await checkRename(me())
+    const again = await hop(1)
+    expect(again.tags).toContainEqual(['builder', key])
+    moves = 3
+    hold(again)
+    if (confirm) { await confirmTags(); await flush('test') }
+    return { key, base, layer, again }
+  }
+
+  it('nothing built since: the newest layer goes out again once, unchanged, dated after the naming', async () => {
+    const { key, base, layer, again } = await builtThenNamedAgain()
+    expect(published).toHaveLength(2)
+    const ev = published[1]
+    expect(ev.pubkey).toBe(key)
+    expect(dOf(ev)).toBe(dOf(layer))
+    expect(ev.created_at).toBeGreaterThanOrEqual(again.created_at)
+    // The same plaintext, the same public tags but the seal (a fresh nonce): nothing anyone sees changes.
+    expect(await opened(ev, base)).toEqual(await opened(layer, base))
+    expect(ev.tags.filter((t) => t[0] !== 'encrypted')).toEqual(layer.tags.filter((t) => t[0] !== 'encrypted'))
+    expect(namedKey(me())?.layerAfter).toBe(again.id)
+    // Once per naming: later flushes send nothing more.
+    clock += LAYER_AFTER_RETRY_MS
+    await flush('test')
+    expect(published).toHaveLength(2)
+    // The device's row follows it: the next version is dated after it, and keeps the blocks it held.
+    mineSome(1)
+    await flush('test')
+    expect(published).toHaveLength(3)
+    expect(published[2].created_at).toBeGreaterThan(ev.created_at)
+    const before = (await opened(layer, base)).planes[0]
+    const after = (await opened(published[2], base)).planes[0]
+    expect(after.surveyed).toBe(before.surveyed)
+  })
+
+  it('a layer built after the naming again goes out as ever, and nothing more is sent', async () => {
+    const { again } = await builtThenNamedAgain(false)
+    mineSome(1)
+    await confirmTags()
+    await flush('test')
+    expect(published).toHaveLength(2)
+    expect(namedKey(me())?.layerAfter).toBe(again.id)
+    clock += LAYER_AFTER_RETRY_MS
+    await flush('test')
+    expect(published).toHaveLength(2)
+  })
+
+  it('never where another layer at the chunk is as new or newer (the Stack would change), and tried again later', async () => {
+    const { layer, again } = await builtThenNamedAgain(false)
+    const other = getPublicKey(generateSecretKey())
+    held.push({ id: 'e'.repeat(64), pubkey: other, kind: LAYER_KIND, created_at: layer.created_at + 1, tags: [['d', dOf(layer)], ['p', other]], content: '', sig: '0'.repeat(128) } as NostrEvent)
+    await confirmTags()
+    await flush('test')
+    expect(published).toHaveLength(1)
+    expect(namedKey(me())?.named).toBe(again.id)
+    expect(namedKey(me())?.layerAfter).toBeUndefined()
+    // Gone from the chunk: on the next try, it goes.
+    held = held.filter((e) => e.id !== 'e'.repeat(64))
+    clock += LAYER_AFTER_RETRY_MS
+    await flush('test')
+    expect(published).toHaveLength(2)
+  })
+
+  it('never brings back a layer the relay no longer holds', async () => {
+    const { layer, again } = await builtThenNamedAgain(false)
+    held = held.filter((e) => e.id !== layer.id)
+    await confirmTags()
+    await flush('test')
+    expect(namedKey(me())?.named).toBe(again.id)
+    expect(published).toHaveLength(1)
+  })
+
+  it('never for a key retired on the relay (an `all` at or after the naming again)', async () => {
+    const { again } = await builtThenNamedAgain(false)
+    hold(await sign(fixTags({ kind: 3333, created_at: again.created_at, tags: [['A', 'hop'], ['builder-retire', 'all'], ['R', 'all']], content: '' })))
+    await confirmTags()
+    await flush('test')
+    expect(published).toHaveLength(1)
+    expect(namedKey(me())?.voidOnRelay).toBeTruthy()
+  })
+
+  it('LOCAL sends nothing; LIVE again, it goes', async () => {
+    await builtThenNamedAgain(false)
+    setShareDeps({ live: () => false })
+    await confirmTags()
+    await flush('test')
+    expect(published).toHaveLength(1)
+    setShareDeps({ live: () => true })
+    await confirmTags()
+    await flush('test')
+    expect(published).toHaveLength(2)
   })
 })
 

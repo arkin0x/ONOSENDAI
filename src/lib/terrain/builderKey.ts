@@ -28,6 +28,9 @@
  * writer name a key on any number of actions, and §4.5 keeps the tag out of
  * the chain rules. A key retired here, or on the relay, is never named
  * again: a naming after an `all` would bring the key back (§4.4 rule 3).
+ * Once a naming again is on the relay, one of this device's layers goes out
+ * again, unchanged, when none of the key's layers there comes after it
+ * (layerAfterOwed): readers find a naming back from the key's newest layer.
  *
  * Retiring this device's key (the bag's RETIRE) owes a `builder-retire`
  * on the next action and makes a new key at once, named on that same action;
@@ -99,6 +102,13 @@ export interface BuilderKeyRow {
   rename?: { owed: boolean; signed: string[]; at: number; owedAt?: number; clearedAt?: number }
   /** The relay holds a retirement of this key (by name, or an `all` after its newest naming): its id. Never named again, and not asked about again. */
   voidOnRelay?: string
+  /**
+   * The naming (`named`, an action id) that a layer of this key on the relay is
+   * known to come after, or to come within a reader's look back from it
+   * (store/terrainShare.ts layerAfterRename): nothing more is owed for that
+   * naming. A naming again since owes one more.
+   */
+  layerAfter?: string
 }
 
 /** An owed naming again that has not lapsed (RENAME_OWED_MS). */
@@ -372,6 +382,30 @@ export function noteVoidOnRelay(owner: string, pub: string, id: string): void {
   if (!rec || !k || k.voidOnRelay) return
   k.voidOnRelay = id
   if (k.rename) k.rename = { ...k.rename, owed: false, clearedAt: undefined }
+  changed(rec)
+}
+
+/**
+ * The current key when a layer of it is owed after its newest naming
+ * (store/terrainShare.ts layerAfterRename): named again at least once and
+ * found on the relay, its naming's date known, not retired here or there,
+ * and no naming again owed now. Readers that cannot reach the naming in the
+ * author's newest moves look for it back from the key's newest layer
+ * (builderStatus.ts NEWEST_PAGES), so a naming again with no layer after it
+ * is lost to them once it falls behind (review of #1236, M1).
+ */
+export function layerAfterOwed(owner: string, now: number = Date.now()): BuilderKeyRow | null {
+  const k = namedKey(owner)
+  if (!k || !k.named || !k.rename || k.namedAt === undefined || k.voidOnRelay || owedLive(k, now)) return null
+  return k.layerAfter === k.named ? null : k
+}
+
+/** A layer of the key on the relay is known to follow its naming `named` (layerAfterOwed): nothing owed for it any more. */
+export function noteLayerAfter(owner: string, pub: string, named: string): void {
+  const rec = records.get(owner)
+  const k = rec?.keys.find((r) => r.pub === pub)
+  if (!rec || !k || k.named !== named || k.layerAfter === named) return
+  k.layerAfter = named
   changed(rec)
 }
 

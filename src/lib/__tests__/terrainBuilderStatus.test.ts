@@ -1275,3 +1275,67 @@ describe('bug #67: a key named again lately, and namings remembered between visi
     expect(memory.rows.has(`${author}|${k}`)).toBe(false)
   })
 })
+
+describe('review of #1236, M1: a layer after a naming again keeps the key found long after', () => {
+  let n = 0
+  const fake = (pubkey: string, at: number, tags: string[][] = [], kind = 3333): NostrEvent => ({ id: (++n).toString(16).padStart(64, 'd'), pubkey, kind, created_at: at, tags: kind === 3333 ? [['A', 'hop'], ...tags] : tags, content: '' }) as unknown as NostrEvent
+  const yes = (): boolean => true
+  const T0 = 1_795_588_663
+  const at = (i: number): number => T0 + i * 30
+  /** The move the device named its key again on. */
+  const RENAMED = 20_000
+  /** Moves after it: past the 10,000 read from the newest, and past the 5,000 back from the oldest layer and the 2,000 back from the newest one built before it. */
+  const AFTER = 15_000
+
+  /**
+   * The Cyber City as M1 left it: named at move 0, its layers built from move 6,000 to 9,000 (the oldest past the 5,000
+   * read back from it), named again at move 20,000 with nothing built since, then 15,000 more moves. `layerAfter`: its
+   * device published its newest layer again, unchanged, just after the naming again (store/terrainShare.ts
+   * layerAfterRename), a replaceable event replacing the one before.
+   */
+  function city(layerAfter: boolean): { author: string; k: string; held: NostrEvent[]; again: NostrEvent } {
+    const author = getPublicKey(generateSecretKey())
+    const k = getPublicKey(generateSecretKey())
+    const held: NostrEvent[] = [fake(author, at(0) - 5), fake(author, at(0), [['builder', k]])]
+    let again: NostrEvent | null = null
+    for (let i = 1; i <= RENAMED + AFTER; i++) {
+      const e = fake(author, at(i), i === RENAMED ? [['builder', k]] : [])
+      if (i === RENAMED) again = e
+      held.push(e)
+    }
+    held.push(fake(k, at(6_000) + 1, [['d', 'a'], ['p', author]], 33339))
+    held.push(fake(k, layerAfter ? at(RENAMED) + 2 : at(9_000) + 1, [['d', 'b'], ['p', author]], 33339))
+    return { author, k, held, again: again! }
+  }
+
+  for (const mode of ['after', 'before'] as const) {
+    it(`${mode === 'after' ? 'in the game' : 'on TV'}: valid on the naming again, ${AFTER} moves on, read back from the layer after it`, async () => {
+      const { author, k, held, again } = city(true)
+      const asked: Filter[] = []
+      const found = new Map<string, RememberedNaming>()
+      const exhausted = new Set<string>()
+      const got = await keyStatusOn(canonicalLike(held, asked), author, [k], yes, new Map(), { nearFirstUse: mode, exhausted, found, nowS: at(RENAMED + AFTER + 1) })
+      expect(got.get(k)).toBe('valid')
+      expect(exhausted.size).toBe(0)
+      expect(found.get(k)).toEqual({ id: again.id, at: again.created_at })
+      // Found back from the layer after it, within NEWEST_PAGES: the naming again lies past the pages from the newest.
+      const fromNewest = asked.filter((f) => f.kinds?.[0] === 3333 && f.limit === HINT_PAGE && f.until! >= at(RENAMED))
+      expect(fromNewest.length).toBeGreaterThan(0)
+      expect(fromNewest.length).toBeLessThanOrEqual(NEWEST_PAGES)
+    })
+
+    it(`${mode === 'after' ? 'in the game' : 'on TV'}: without the layer after it, the key is lost (M1 as it stood)`, async () => {
+      const { author, k, held } = city(false)
+      const exhausted = new Set<string>()
+      const got = await keyStatusOn(canonicalLike(held), author, [k], yes, new Map(), { nearFirstUse: mode, exhausted, nowS: at(RENAMED + AFTER + 1) })
+      expect(got.get(k)).toBeUndefined()
+      expect([...exhausted]).toEqual([k])
+    })
+  }
+
+  it('a first-time viewer in the game (KeyChecks, nothing remembered) draws it', async () => {
+    const { author, k, held } = city(true)
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes })
+    expect((await checks.status(canonicalLike(held), author, [k])).get(k)).toBe('valid')
+  })
+})

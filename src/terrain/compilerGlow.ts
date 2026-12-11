@@ -15,9 +15,15 @@
  * them, and vanished everywhere else (owner, 2026-12-11: "the sparks seem to
  * disappear as soon as they don't occlude the compiler").
  *
- * With its alpha at its brightest channel a spark is drawn over the world
- * much as a screen blend would draw it: it still lights the world, and dims
- * only what lies right under its brightest part.
+ * The cost: the page draws each pixel as the glow's colour plus the world
+ * behind it times one less the glow's brightest channel, so wherever there is
+ * glow the world behind is dimmed by that much, in every channel. Over the dark
+ * world that reads as light added. Over a bright block a coloured glow's weak
+ * channels come out darker than the block was: the flash's orange fringe tints
+ * white blocks salmon (scripts/compiler-smash-wall-shots.mjs), and over a pale
+ * cyan one it would pull the green and blue down toward a brownish grey. Only a neutral (white) glow never
+ * darkens anything. Light truly added to the page needs a canvas of its own
+ * with mix-blend-mode: plus-lighter; one canvas composited as usual cannot.
  */
 
 import { AddEquation, CustomBlending, DoubleSide, OneFactor, ShaderMaterial } from 'three'

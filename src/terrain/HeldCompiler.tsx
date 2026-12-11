@@ -20,11 +20,11 @@
  * carries it back with its light winding down. With reduced motion it comes
  * forward, charges and dips, with no streak and few sparks.
  *
- * Everything that glows is light added to the picture (terrain/compilerGlow.ts),
- * so it brightens the world behind it: each pixel's alpha is its brightest
- * channel, never 0 under a colour, or the browser may drop the light wherever
- * the hammer's body is not under it. The sparks are one pool of points,
- * moved in place: nothing is made per frame.
+ * Everything that glows is light over the picture (terrain/compilerGlow.ts),
+ * so it lights the dark world behind it (over bright blocks see there): each
+ * pixel's alpha is its brightest channel, never 0 under a colour, or the
+ * browser may drop the light wherever the hammer's body is not under it. The
+ * sparks are one pool of points, moved in place: nothing is made per frame.
  */
 
 import { Canvas, useFrame, useThree } from '@react-three/fiber'

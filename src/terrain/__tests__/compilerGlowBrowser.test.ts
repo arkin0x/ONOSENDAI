@@ -13,7 +13,7 @@
  * Every pixel read back must be a valid premultiplied colour (alpha at least its brightest channel), and every pixel
  * with light in it must have alpha. Before the fix each lit pixel read alpha 0.
  *
- * Skipped, saying so, where Playwright's Chromium is not installed.
+ * Skipped, saying so, where Playwright's Chromium is not installed (set PLAYWRIGHT_BROWSERS_PATH to where it is).
  */
 
 import { existsSync } from 'node:fs'
@@ -24,7 +24,7 @@ import { chromium, type Browser } from 'playwright'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const HAVE_CHROMIUM = (() => { try { return existsSync(chromium.executablePath()) } catch { return false } })()
-if (!HAVE_CHROMIUM) console.warn('compilerGlowBrowser: Playwright Chromium is not installed here; the glow test is skipped')
+if (!HAVE_CHROMIUM) console.warn('compilerGlowBrowser: Playwright Chromium is not installed here (set PLAYWRIGHT_BROWSERS_PATH to where it is); the glow test is skipped')
 
 /** The page's script: each glow material drawn alone on a clear, transparent canvas, and its pixels read back. */
 const ENTRY = `

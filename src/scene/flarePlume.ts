@@ -24,12 +24,21 @@
  *
  * Blending is premultiplied: light adds (alpha 0), and the few dark things
  * (Voidpearl's sparks and pit) cover what is behind them (alpha up to 1).
+ *
+ * Each material is drawn twice, split by the face stencil (shardFaces.ts
+ * ADDITIVE_OFF_FACES / ADDITIVE_OVER_FACES): off the faces exactly as above;
+ * over a tagged face (a shard's, or TERRAIN's rock) the same colour with the
+ * alpha under it kept, so the face keeps its tag. The light's faint alpha
+ * (LIT_ALPHA) erased it: the rock behind the fog, the haze or the beam bloomed,
+ * and on a compositor that clamps colour to alpha it showed dark, cut off
+ * along the fog's flat edge (owner, 2026-12-11: "something is cutting the chunk").
  */
 
-import { BufferGeometry, Color, CustomBlending, DoubleSide, Float32BufferAttribute, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, Uint16BufferAttribute, Uint32BufferAttribute, Vector4, type Texture } from 'three'
+import { BufferGeometry, Color, CustomBlending, DoubleSide, EqualStencilFunc, Float32BufferAttribute, NotEqualStencilFunc, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, Uint16BufferAttribute, Uint32BufferAttribute, Vector4, ZeroFactor, type Texture } from 'three'
 import { fxIndex, sparkCount, type FlareLook } from '../lib/flare/flareLook'
 import { RING_PLAIN } from '../lib/glyphRing'
 import { ATLAS_COLS } from './glyphAtlas'
+import { FACE_TAG_STENCIL } from './shardFaces'
 
 /** Gibsons to the design page's pixel: its 220 px column stands for 100. */
 const PX = 100 / 220
@@ -417,6 +426,12 @@ const POINTS_FRAG = /* glsl */ `
 // Light writes a little alpha too: a texel of colour with alpha 0 is the shard faces' tag (scene/worldBloom.tsx), kept
 // out of the bloom and made opaque on the canvas, which drew each plume's haze as a dark shape over what was behind.
 const float LIT_ALPHA = 0.02;
+// And never less than LIT_FLOOR (one step of an 8-bit buffer) where it is lit at all: the bloom passes by a texel whose
+// alpha is under 0.0005 (worldBloom.tsx, the tag's test), and LIT_ALPHA times a soft falloff fell under that while the
+// light was still bright, so the glow stopped along a hard edge round the haze and the fog (owner, 2026-12-11: "the
+// bloom should smooth into the black background but it stops at a hard black edge"). It covers 0.4% of what is behind.
+const float LIT_FLOOR = 1.0 / 255.0;
+float litAlpha(float k, float a) { return a > 1e-4 ? max(k * a, LIT_FLOOR) : 0.0; }
 uniform sampler2D uAtlas;
 uniform float uCols;
 varying vec3 vCol;
@@ -448,7 +463,7 @@ void main() {
     }
     vec3 c = vCol * ink + vCol * glow * 0.12;
     if (vGlitch > 0.5) c += vec3(0.0, 0.9, 1.0) * glyphAt(g + vec2(0.09, 0.0)) * 0.8 + vec3(1.0, 0.17, 0.84) * glyphAt(g - vec2(0.09, 0.0)) * 0.8;
-    gl_FragColor = vec4(c * vAlpha, vAlpha * LIT_ALPHA);
+    gl_FragColor = vec4(c * vAlpha, litAlpha(LIT_ALPHA, vAlpha));
     return;
   }
   float d = length(pc - 0.5) * 2.0;
@@ -464,7 +479,7 @@ void main() {
   float heart = 1.0 - smoothstep(0.0, 0.45, d);
   float glow = pow(1.0 - d, 2.0);
   vec3 c = vCol * (glow * 0.9 + heart * 0.6) + vec3(1.0) * heart * 0.35;
-  gl_FragColor = vec4(c * vAlpha, vAlpha * LIT_ALPHA);
+  gl_FragColor = vec4(c * vAlpha, litAlpha(LIT_ALPHA, vAlpha));
 }
 `
 
@@ -692,6 +707,12 @@ const QUADS_FRAG = /* glsl */ `
 // Light writes a little alpha too: a texel of colour with alpha 0 is the shard faces' tag (scene/worldBloom.tsx), kept
 // out of the bloom and made opaque on the canvas, which drew each plume's haze as a dark shape over what was behind.
 const float LIT_ALPHA = 0.02;
+// And never less than LIT_FLOOR (one step of an 8-bit buffer) where it is lit at all: the bloom passes by a texel whose
+// alpha is under 0.0005 (worldBloom.tsx, the tag's test), and LIT_ALPHA times a soft falloff fell under that while the
+// light was still bright, so the glow stopped along a hard edge round the haze and the fog (owner, 2026-12-11: "the
+// bloom should smooth into the black background but it stops at a hard black edge"). It covers 0.4% of what is behind.
+const float LIT_FLOOR = 1.0 / 255.0;
+float litAlpha(float k, float a) { return a > 1e-4 ? max(k * a, LIT_FLOOR) : 0.0; }
 uniform float uTime;
 uniform float uFx;
 uniform vec3 uColor;
@@ -745,7 +766,7 @@ void main() {
     if (r > 1.0) discard;
     cover = 1.0 - smoothstep(0.5, 0.6, r);
     float rim = smoothstep(0.55, 0.75, r) * (1.0 - smoothstep(0.75, 1.0, r));
-    gl_FragColor = vec4(uColor * rim * 0.6 * a, max(cover, LIT_ALPHA) * a);
+    gl_FragColor = vec4(uColor * rim * 0.6 * a, litAlpha(max(cover, LIT_ALPHA), a));
     return;
   } else if (kd == 4.0 || kd == 8.0) {
     float r = length(vec2(vUv.x, vUv.y * 2.0 - 1.0));
@@ -817,15 +838,24 @@ void main() {
     a *= 1.0 - smoothstep(vQ.y * 0.5, vQ.y * 1.6, d);
     a += vAlpha * 0.25 * (1.0 - smoothstep(0.0, vQ.y * 5.0, d));
   }
-  gl_FragColor = vec4(c * a, max(cover, LIT_ALPHA) * a);
+  gl_FragColor = vec4(c * a, litAlpha(max(cover, LIT_ALPHA), a));
 }
 `
 
-/** Premultiplied blending: light adds, the dark covers. */
-function blended(m: ShaderMaterial): ShaderMaterial {
+/** Which half of the face stencil a material draws: off the tagged faces, or over them (keeping their alpha). */
+export type StencilHalf = 'off' | 'over'
+
+/** Premultiplied blending: light adds, the dark covers. Over a face, the alpha under it is kept (the face's tag). */
+function blended(m: ShaderMaterial, half: StencilHalf): ShaderMaterial {
   m.blending = CustomBlending
   m.blendSrc = OneFactor
   m.blendDst = OneMinusSrcAlphaFactor
+  m.blendSrcAlpha = half === 'over' ? ZeroFactor : OneFactor
+  m.blendDstAlpha = half === 'over' ? OneFactor : OneMinusSrcAlphaFactor
+  // Tested, never written: the stencil under it stays as the faces left it.
+  m.stencilWrite = true
+  m.stencilRef = FACE_TAG_STENCIL
+  m.stencilFunc = half === 'over' ? EqualStencilFunc : NotEqualStencilFunc
   m.transparent = true
   m.depthWrite = false
   m.depthTest = true
@@ -873,14 +903,14 @@ export function plumeUniforms(look: FlareLook, atlas: Texture | null): PlumeUnif
   }
 }
 
-/** The points' material for one flare. */
-export function pointsMaterial(u: PlumeUniforms): ShaderMaterial {
-  return blended(new ShaderMaterial({ uniforms: u as unknown as Record<string, { value: unknown }>, vertexShader: POINTS_VERT, fragmentShader: POINTS_FRAG }))
+/** The points' material for one flare, for one half of the face stencil (the two share `u`). */
+export function pointsMaterial(u: PlumeUniforms, half: StencilHalf = 'off'): ShaderMaterial {
+  return blended(new ShaderMaterial({ uniforms: u as unknown as Record<string, { value: unknown }>, vertexShader: POINTS_VERT, fragmentShader: POINTS_FRAG }), half)
 }
 
-/** The quads' material for one flare. */
-export function quadsMaterial(u: PlumeUniforms): ShaderMaterial {
-  return blended(new ShaderMaterial({ uniforms: u as unknown as Record<string, { value: unknown }>, vertexShader: QUADS_VERT, fragmentShader: QUADS_FRAG }))
+/** The quads' material for one flare, for one half of the face stencil (the two share `u`). */
+export function quadsMaterial(u: PlumeUniforms, half: StencilHalf = 'off'): ShaderMaterial {
+  return blended(new ShaderMaterial({ uniforms: u as unknown as Record<string, { value: unknown }>, vertexShader: QUADS_VERT, fragmentShader: QUADS_FRAG }), half)
 }
 
 

@@ -21,7 +21,8 @@
  * useFlareHum), never per frame; it fades out when the flare ends or you
  * walk away. Reduced motion stills the plume, never the sound.
  *
- * Every plume is three draws and a few uniforms a frame. Only one near
+ * Every plume is five draws and a few uniforms a frame (its sparks and its
+ * quads twice, split by the face stencil, flarePlume.ts blended). Only one near
  * enough to read (PLUME_NEAR) and on screen asks for every frame
  * (scene/flareFrames.ts, frameDriver viewBusy); any other holds still between
  * frames drawn for something else. Never under reduced motion, which holds
@@ -79,20 +80,25 @@ function Plume({ flare, axes }: { flare: ShownFlare; axes: ViewAxes }): JSX.Elem
   const seed = seedOf(flare.key)
   const made = useMemo(() => {
     const u: PlumeUniforms = plumeUniforms(look, look.fx === 'static' ? glyphAtlas() : null)
-    const pts = new Points(plumePoints(look, seed), pointsMaterial(u))
-    const quads = new Mesh(plumeQuads(look, seed), quadsMaterial(u))
+    // Each drawn twice, off the tagged faces and over them, sharing geometry and uniforms (flarePlume.ts blended).
+    const ptsGeo = plumePoints(look, seed)
+    const quadsGeo = plumeQuads(look, seed)
+    const pts = new Points(ptsGeo, pointsMaterial(u, 'off'))
+    const ptsOver = new Points(ptsGeo, pointsMaterial(u, 'over'))
+    const quads = new Mesh(quadsGeo, quadsMaterial(u, 'off'))
+    const quadsOver = new Mesh(quadsGeo, quadsMaterial(u, 'over'))
     const can = new Mesh(canisterGeometry(look.color), new MeshBasicMaterial({ vertexColors: true, toneMapped: false }))
-    for (const o of [pts, quads, can]) { o.frustumCulled = false; o.raycast = () => {} }
-    pts.renderOrder = 12
-    quads.renderOrder = 11
+    for (const o of [pts, ptsOver, quads, quadsOver, can]) { o.frustumCulled = false; o.raycast = () => {} }
+    pts.renderOrder = ptsOver.renderOrder = 12
+    quads.renderOrder = quadsOver.renderOrder = 11
     const heart = look.fx === 'heartbeat' ? new Heartbeat() : null
     const chrono = look.fx === 'echo' ? new ChronoClock(chronoRings(seed)) : null
     const gold = look.fx === 'genesis' ? new GenesisRig() : null
-    return { u, pts, quads, can, heart, chrono, gold }
+    return { u, pts, ptsOver, quads, quadsOver, can, heart, chrono, gold }
   }, [look, seed])
   useEffect(() => () => {
-    made.pts.geometry.dispose(); (made.pts.material as ShaderMaterial).dispose()
-    made.quads.geometry.dispose(); (made.quads.material as ShaderMaterial).dispose()
+    made.pts.geometry.dispose(); (made.pts.material as ShaderMaterial).dispose(); (made.ptsOver.material as ShaderMaterial).dispose()
+    made.quads.geometry.dispose(); (made.quads.material as ShaderMaterial).dispose(); (made.quadsOver.material as ShaderMaterial).dispose()
     made.can.geometry.dispose(); (made.can.material as MeshBasicMaterial).dispose()
   }, [made])
   // Out of the moving set once it is no longer drawn (scene/flareFrames.ts).
@@ -127,7 +133,9 @@ function Plume({ flare, axes }: { flare: ShownFlare; axes: ViewAxes }): JSX.Elem
     <group ref={group} matrixAutoUpdate={false}>
       <primitive object={made.can} />
       <primitive object={made.pts} />
+      <primitive object={made.ptsOver} />
       <primitive object={made.quads} />
+      <primitive object={made.quadsOver} />
       {!flare.mining && <TapTarget px={44} at={[0.5, 30, 0.5]} onTap={() => spectateFlare(flare)} />}
     </group>
   )

@@ -16,6 +16,12 @@ const LAYER = 33339
 /** Pages of an author's movement actions read to find where a key is named. */
 export const NAMING_PAGES = 20
 export const NAMING_PAGE = 500
+/**
+ * How many of a key's namings with `b` the `#b` question asks for (keyStatusOn): the newest decides, and a few more
+ * cover forged copies and a naming tag carried on several moves before the relay showed one. Each is a whole
+ * movement action, about 8 KB with its proof.
+ */
+export const NAMING_INDEX_PER_KEY = 4
 
 /**
  * One relay's answer: its events, or the trouble that kept it from answering.
@@ -141,14 +147,15 @@ export const SHORT_REREAD_PAGES = 2
 /**
  * Pages of HINT_PAGE read back from a key's newest layer (and HINT_AFTER_S
  * after it), when that lies past what the read from its earliest point
- * covers. A writer names its key again while it builds once its naming has
- * fallen RENAME_AFTER_MOVES (1,000) of the author's moves behind
- * (lib/terrain/builderKey.ts), so there is a naming at most about 1,000 moves
- * before every layer it publishes, or on the move just after: 2,000 moves
- * back from the newest finds it with room to spare. A key named once long ago
- * whose layers were all built lately (the owner's phone: named 2026-11-25,
- * 399 layers all of 2026-12-10, 37,000 moves between, bug #67) is found from
- * here once its device has named it again and built once more.
+ * covers. Between #1236 and cyberspace #142 a writer named its key again
+ * while it built once its naming had fallen 1,000 of the author's moves
+ * behind, so a layer of those builds has a naming without `b` at most about
+ * 1,000 moves before it, or on the move just after: 2,000 moves back from the
+ * newest finds it with room to spare. Since #142 a naming carries `b` and is
+ * found by the `#b` filter instead (keyStatusOn), and a key whose namings lack
+ * `b` is named again with it on its device's next move while it builds
+ * (store/terrainShare.ts checkRename); this read is for the keys whose device
+ * has not done that yet.
  */
 export const NEWEST_PAGES = 8
 /** Pages read back from newest layers in one check at most, across all the author's keys (three keys' worth): apart from NEAR_PAGES_MAX, so the far reads never starve them. */
@@ -473,10 +480,18 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   // since, on every chain of the author, however far back (bug #67: the owner's phone key lay 37,000 moves back, and the
   // pages gave up first). Asked for the keys not settled above, and not settled by a naming kept from an earlier check
   // (`named`, judged below as ever). Only a `builder` tag names, so a `b` alone counts for nothing. A key named after
-  // every `all` is valid on it and the retirements the R index gives, as on a naming remembered (above), and in the game
-  // on the pages kept for the author too, so a retirement read there without its R tag still counts. Anything else
-  // (nothing found, an `all` after the newest found, no answer) settles nothing: a naming written before the tag has no
-  // `b` (and a later one by an older client may lack it), so the key is looked for below exactly as before.
+  // every `all` is valid on it and the retirements the R index gives, as on a naming remembered (above). In the game it
+  // is judged on the pages kept for the author too, but only when a walk is kept from an earlier check of this visit:
+  // a retirement written without its R tag (against §4.3) counts only if it lies in those pages. With no walk kept (the
+  // first check of a visit, or every check while keys are settled here, which reads no pages) it is judged on the R
+  // index alone, as a remembered naming is. Anything else (nothing found, an `all` after the newest found, no answer)
+  // settles nothing: a naming written before the tag has no `b` (and a later one by an older client may lack it), so
+  // the key is looked for below exactly as before.
+  //
+  // Bounded (NAMING_INDEX_PER_KEY a key, NAMING_PAGE at most): the relay answers newest first, and only the newest
+  // naming of a key decides (§4.4 rule 3; an older one after every `all` means the newest is too). A key crowded out of
+  // a full answer by another key's namings is asked alone, newest first, for as few; one still not found settles
+  // nothing and is looked for below, so a limit can only leave a key to the old paths, never decide it wrongly.
   const keptWalk = more.walks?.get(author)
   const keptTagged = more.nearFirstUse === 'before' ? [] : (keptWalk?.tagged ?? [])
   // A naming kept is trusted below only when no catch-up is due, or one can be made from a walk kept (`trustNamed`): a
@@ -488,9 +503,18 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   }
   const byIndex = hex.filter((k) => !out.has(k) && !rVoid(k) && !keptValid(k))
   if (byIndex.length) {
-    const got = await ask({ kinds: [ACTION], authors: [author], '#b': byIndex })
+    const limit = Math.min(NAMING_PAGE, NAMING_INDEX_PER_KEY * byIndex.length)
+    const got = await ask({ kinds: [ACTION], authors: [author], '#b': byIndex, limit })
     if (!got.trouble) {
       const indexed = own(got.events)
+      const namesOf = (k: string): boolean => indexed.some((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k))
+      // A full answer may have left a key's namings out: each such key asked alone (NEAR_KEYS_MAX of them at most).
+      if (byIndex.length > 1 && got.events.length >= limit) {
+        for (const k of byIndex.filter((k2) => !namesOf(k2)).slice(0, NEAR_KEYS_MAX)) {
+          const one = await ask({ kinds: [ACTION], authors: [author], '#b': [k], limit: NAMING_INDEX_PER_KEY })
+          if (!one.trouble) indexed.push(...own(one.events))
+        }
+      }
       for (const k of byIndex) {
         const namings = indexed.filter((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k))
         if (namings.length === 0 || !builderKeyValid(k, [...retirements, ...keptTagged, ...namings])) continue

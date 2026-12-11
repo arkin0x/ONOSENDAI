@@ -73,7 +73,7 @@ import {
 import { OPEN_GROUND, isBaseGround, isGroundRevision, readSurveyed, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
 import { readLayer, type KeyStatus } from '../lib/terrain/layerReader'
 import { layerFirstUse, type KeyHints } from '../lib/terrain/builderStatus'
-import { RENAME_AFTER_MOVES, RENAME_FALLBACK_S, deviceKeys, ensureBuilderKey, namedKey, noteFound, noteIndexed, noteNamedAt, noteRenameClear, noteVoidOnRelay, onBuilderChange, oweRename, renameCandidate, renameOwed, retireCurrent, waitingIds, builderRecord } from '../lib/terrain/builderKey'
+import { deviceKeys, ensureBuilderKey, namedKey, noteFound, noteNamedAt, noteRenameClear, noteVoidOnRelay, onBuilderChange, oweRename, renameCandidate, renameOwed, retireCurrent, waitingIds, builderRecord } from '../lib/terrain/builderKey'
 import { NAMING_INDEX_TAG, onActionSigned } from '../lib/terrain/builderTags'
 import { putMany, request } from '../lib/idb'
 import { localSigner } from '../lib/signers'
@@ -169,8 +169,6 @@ export interface ShareDeps {
   cache?: LayerCacheLike | null
   /** Those of `events` that are authentic, checked off the page where it can (lib/sigCheck.ts keepAuthentic); `verify` one by one when not given. */
   verifyMany?: (events: NostrEvent[]) => Promise<NostrEvent[]>
-  /** NIP-45 on the canonical relay: how many events match, or null when it could not say (checkRename falls back to the naming's age). */
-  count?: (filter: Filter) => Promise<number | null>
 }
 
 let deps: ShareDeps | null = null
@@ -1259,8 +1257,10 @@ export function confirmTags(): Promise<void> {
   return confirming
 }
 
-/** How often (ms) one identity's key is checked for a naming fallen behind (checkRename): a COUNT each time at most. */
+/** How often (ms) one identity's key is checked for a naming readers cannot find with one filter (checkRename): one `#b` question each time at most. */
 export const RENAME_CHECK_MS = 60_000
+/** The most of the key's namings with `b` asked for (checkRename): the newest, and a few more in case the newest are forged. */
+export const NAMING_INDEX_LIMIT = 3
 /** How long a flush waits for that check before it goes on (ms). */
 export const RENAME_WAIT_MS = 8_000
 /** While a naming again is owed, how often the relay is asked again whether the key was retired (ms): within RENAME_CLEAR_MS, so the tag stays free to go. */
@@ -1325,28 +1325,29 @@ export async function recheckRename(owner: string): Promise<boolean> {
 }
 
 /**
- * Name this device's key again, on the next move, when its newest naming has
- * fallen more than RENAME_AFTER_MOVES of the identity's moves behind on the
- * canonical relay (lib/terrain/builderKey.ts). Run after the first reads as
- * TERRAIN opens, and before layers go out, a check a minute at most; LIVE only
- * (LOCAL tells the relay nothing). Readers find a naming only by paging back
- * through the author's moves, and the owner's phone key, named once, lay
- * 37,000 moves back when it built the Cyber City, so nobody saw it (bug #67).
- * - Named again too, once, when no naming of the key on the relay carries the
- *   `b` index tag (§4.2, "Naming again", cyberspace #142): every naming
- *   written before that tag. One `#b` question, asked until the relay shows
- *   such a naming (BuilderKeyRow `indexed`); the tag rides the next move the
- *   player makes anyway, never an event of its own.
- * - How far behind: a NIP-45 COUNT of the identity's moves since the naming,
- *   on every chain (readers page through them all, a derez's ended chain
- *   too); when the relay cannot count, the naming's age (RENAME_FALLBACK_S).
- *   Also named again after a derez (a spawn newer than the naming): the old
- *   naming still counts (§4.4), so that is only cheap insurance.
+ * Name this device's key again, on the next move, when the canonical relay
+ * holds no naming of it that carries the `b` index tag (DECK-0009 §4.2,
+ * "Naming again", cyberspace #142): every naming written before that tag, or
+ * one no longer on the relay. Run after the first reads as TERRAIN opens, and
+ * before layers go out, a check a minute at most; LIVE only (LOCAL tells the
+ * relay nothing). Readers find a naming with `b` with one filter on every
+ * chain of the author, a respawn's ended ones too (§4.2, §4.4), so a key that
+ * has one is never named again for the moves since or for a derez: those
+ * namings again (#1236, every 1,000 moves and after a derez) were for readers
+ * that page back through the moves, and each one is another event in every
+ * `#b` answer for the key (review of #1254). Before `b` the owner's phone key,
+ * named once, lay 37,000 moves back when it built the Cyber City, so nobody
+ * saw it (bug #67).
+ * - One `#b` question for the key, the newest of its namings with `b`
+ *   (NAMING_INDEX_LIMIT): an authentic one that names the key settles it.
+ *   The tag rides the next move the player makes anyway, never an event of
+ *   its own.
  * - Never a key retired on the relay: by name, or by an `all` dated at or
  *   after its newest naming (another device's RETIRE ALL). A naming after
- *   that `all` would bring a key the player meant to end back (§4.4 rule 3).
- *   Asked when the key is due, and again while the naming waits for a move
- *   (keepClear); a key found retired is marked so and never asked about again.
+ *   that `all` would bring a key the player meant to end back (§4.2, §4.4
+ *   rule 3). Asked when the key is due, and again while the naming waits for
+ *   a move (keepClear); a key found retired is marked so and never asked
+ *   about again.
  * - Owed, it holds this device's layers until a move carries it, as the first
  *   naming does, so no layer goes out long before it. Any trouble names
  *   nothing, and leaves it for the next check.
@@ -1367,32 +1368,18 @@ export function checkRename(owner: string): Promise<void> {
     if (last !== undefined && now - last < RENAME_CHECK_MS) return
     renameCheckedAt.set(owner, now)
     const own = (e: NostrEvent): boolean => e.pubkey === owner && e.kind === 3333 && d.verify(e)
+    // A naming of it with `b` on the relay: readers find it with one filter, wherever it lies. Nothing to do.
+    const indexed = (await d.query({ kinds: [3333], authors: [owner], '#b': [k.pub], limit: NAMING_INDEX_LIMIT }))
+      .some((e) => own(e) && e.tags.some((t) => t[0] === 'builder' && t[1] === k.pub) && e.tags.some((t) => t[0] === NAMING_INDEX_TAG && t[1] === k.pub))
+    if (indexed) return
     let at = k.namedAt
     if (at === undefined) {
-      // Named before its date was kept (every key until #67): its naming read once, by id.
+      // Named before its date was kept (every key until #67): its naming read once, by id, for the retirement guard.
       const naming = (await d.query({ ids: [k.named], limit: 1 })).find((e) => e.id === k.named && own(e) && e.tags.some((t) => t[0] === 'builder' && t[1] === k.pub))
-      // Not on the relay any more: no reader can find it, so it is named again.
+      // Not on the relay any more: any `all` of the identity's counts against it below.
       at = naming?.created_at ?? 0
       if (naming) noteNamedAt(owner, k.pub, naming.created_at)
     }
-    // No naming of it on the relay carries the `b` index tag (every naming written before cyberspace #142): named again,
-    // once, with it, so readers find it with one `#b` filter (§4.2, "Naming again"). Asked until the relay shows one.
-    let behind = false
-    if (!k.indexed) {
-      const tagged = (await d.query({ kinds: [3333], authors: [owner], '#b': [k.pub], limit: 5 }))
-        .some((e) => own(e) && e.tags.some((t) => t[0] === 'builder' && t[1] === k.pub) && e.tags.some((t) => t[0] === NAMING_INDEX_TAG && t[1] === k.pub))
-      if (tagged) noteIndexed(owner, k.pub)
-      else behind = true
-    }
-    const counted = !behind && at > 0 && d.count ? await d.count({ kinds: [3333], authors: [owner], since: at }) : null
-    if (!behind) behind = counted !== null ? counted > RENAME_AFTER_MOVES : Math.floor(now / 1000) - at > RENAME_FALLBACK_S
-    if (!behind) {
-      // A derez since the naming: named again on the new chain too. The naming before it still counts (§4.4 reads every
-      // chain of the author's, a respawn's ended ones too), so this is insurance only, and costs one small question.
-      const spawn = (await d.query({ kinds: [3333], authors: [owner], '#A': ['spawn'], limit: 1 })).filter(own)
-      behind = spawn.some((e) => e.created_at > at!)
-    }
-    if (!behind) return
     const retired = await retiredOnRelay(owner, k.pub, at)
     if (retired) { noteVoidOnRelay(owner, k.pub, retired); return }
     if (oweRename(owner, k.pub, d.now())) keepClear(owner, k.pub, at)

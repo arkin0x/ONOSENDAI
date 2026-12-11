@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import type { Filter } from 'nostr-tools/filter'
-import { NEWEST_PAGES, NEAR_PAGES_MAX as NEAR_MAX, type NamingMemory, type RememberedNaming, DEEP_UNKNOWN_MS, RELOOK_KEYS, RELOOK_S, type AuthorWalk, HINT_PAGE, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_PAGE, NAMING_PAGES, NEAR_FAR_PAGES, NEAR_KEYS_MAX, NEAR_PAGES_MAX, WALK_TAGGED_MAX, FUTURE_ALLOWANCE_S, keyStatusOn, type AskRelay } from '../terrain/builderStatus'
+import { NAMING_INDEX_PER_KEY, NEWEST_PAGES, NEAR_PAGES_MAX as NEAR_MAX, type NamingMemory, type RememberedNaming, DEEP_UNKNOWN_MS, RELOOK_KEYS, RELOOK_S, type AuthorWalk, HINT_PAGE, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_PAGE, NAMING_PAGES, NEAR_FAR_PAGES, NEAR_KEYS_MAX, NEAR_PAGES_MAX, WALK_TAGGED_MAX, FUTURE_ALLOWANCE_S, keyStatusOn, type AskRelay } from '../terrain/builderStatus'
 import type { NostrEvent } from '../events'
 
 const HEX = /^[0-9a-f]{64}$/
@@ -1306,7 +1306,7 @@ describe('the b index tag: a naming found with one filter, however far back (cyb
     const got = await keyStatusOn(canonicalLike(held, asked), author, [k], yes, named, { nearFirstUse: 'after', found })
     expect(got.get(k)).toBe('valid')
     expect(pageReads(asked)).toEqual([])
-    expect(asked.filter((f) => tagged(f, 'b'))).toEqual([{ kinds: [3333], authors: [author], '#b': [k] }])
+    expect(asked.filter((f) => tagged(f, 'b'))).toEqual([{ kinds: [3333], authors: [author], '#b': [k], limit: NAMING_INDEX_PER_KEY }])
     // Kept, as a naming found any other way is: the next check trusts it (and NamingMemory remembers it).
     expect(named.get(`${author}|${k}`)).toBe(first.created_at)
     expect(found.get(k)).toEqual({ id: first.id, at: first.created_at })
@@ -1348,8 +1348,31 @@ describe('the b index tag: a naming found with one filter, however far back (cyb
     const got = await keyStatusOn(canonicalLike(held, asked), author, [k1, k2], yes)
     expect(got.get(k1)).toBe('valid')
     expect(got.get(k2)).toBe('valid')
-    expect(asked.filter((f) => tagged(f, 'b'))).toEqual([{ kinds: [3333], authors: [author], '#b': [k1, k2] }])
+    expect(asked.filter((f) => tagged(f, 'b'))).toEqual([{ kinds: [3333], authors: [author], '#b': [k1, k2], limit: 2 * NAMING_INDEX_PER_KEY }])
     expect(pageReads(asked).length).toBeGreaterThan(0)
+  })
+
+  it('the #b question is bounded: the newest namings of each key answer, and a key crowded out of a full answer is asked alone', async () => {
+    const busy = getPublicKey(generateSecretKey())
+    const quiet = getPublicKey(generateSecretKey())
+    const author = getPublicKey(generateSecretKey())
+    // quiet named once with b long ago, then RETIRE ALL, then named again with b; busy named with b on 40 recent moves.
+    const held = [fake(author, at(0) - 5), fake(author, at(0), [['builder', quiet], ['b', quiet]]), fake(author, at(1), [['builder-retire', 'all'], ['R', 'all']]), fake(author, at(2), [['builder', quiet], ['b', quiet]])]
+    for (let i = 3; i <= 20_000; i++) held.push(fake(author, at(i), i > 19_960 ? [['builder', busy], ['b', busy]] : []))
+    const asked: Filter[] = []
+    const relay = canonicalLike(held, asked)
+    const got = await keyStatusOn(relay, author, [busy, quiet], yes)
+    expect(got.get(busy)).toBe('valid')
+    // Its newest naming (after the `all`) found, so valid: never decided on the older one alone.
+    expect(got.get(quiet)).toBe('valid')
+    const bAsks = asked.filter((f) => tagged(f, 'b'))
+    expect(bAsks).toEqual([
+      { kinds: [3333], authors: [author], '#b': [busy, quiet], limit: 2 * NAMING_INDEX_PER_KEY },
+      { kinds: [3333], authors: [author], '#b': [quiet], limit: NAMING_INDEX_PER_KEY },
+    ])
+    // Every answer bounded; no page of moves read.
+    for (const f of bAsks) expect((await relay(f)).events.length).toBeLessThanOrEqual(f.limit!)
+    expect(pageReads(asked)).toEqual([])
   })
 
   it('an old naming with no b: the #b filter finds nothing, and the pages find it as before (an empty answer never proves a key unnamed)', async () => {

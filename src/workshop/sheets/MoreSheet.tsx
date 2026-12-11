@@ -55,7 +55,8 @@ const NUDGES: Array<{ cell: string; glyph: string; name: NudgeName; key: string 
 /** The move pad: what is held, a step at a time in screen directions (held to repeat): the grid's step, or with BY SIZE its own size, as the keys move it. */
 function MovePad(): JSX.Element {
   const axes = useBenchView((s) => s.axes)
-  const bind = useRepeatable()
+  // Scroll-safe: the sheet scrolls, and a scroll that starts on the pad must not move what is held (owner item #72).
+  const bind = useRepeatable({ scrollSafe: true })
   const w = useWorkshop.getState
   const move = (name: NudgeName) => () => { const n = nudgeFor(useBenchView.getState().axes, name); w().moveSelected(n.axis, n.delta * w().moveStep(n.axis)) }
   return (

@@ -36,6 +36,7 @@ import {
 } from '../lib/animEdit'
 import { reducedMotionNow } from '../scene/animMotion'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
+import { useRailGesture } from './railGesture'
 import { useAnimPreview } from '../store/animPreview'
 import { useWorkshop } from '../store/useWorkshop'
 
@@ -90,7 +91,6 @@ export function AnimEditor(): JSX.Element {
   const currentId = useWorkshop((s) => s.currentId)
   const reduced = reducedMotionNow()
   const rail = useRef<HTMLDivElement>(null)
-  const scrubbing = useRef(false)
   // Another shard: last shard's message goes (the preview stops on its own, store/animPreview.ts).
   useEffect(() => { setNote(null) }, [currentId])
   // A key for each card that follows its motion through a reorder, so focus and typing stay with it.
@@ -118,6 +118,8 @@ export function AnimEditor(): JSX.Element {
     if (!r || r.width === 0) return
     preview.setScrub((clientX - r.left) / r.width)
   }
+  // A finger that goes up or down first scrolls the sheet; only a sideways drag scrubs (railGesture, owner item #72).
+  const scrub = useRailGesture({ begin: () => true, slide: scrubTo, end: () => {} })
   // Entries a reader ignores (malformed, unknown, past the fourth): the next edit writes the list without them.
   const raw = shard ? (shard as { anim?: unknown }).anim ?? shard.extra?.anim : undefined
   const ignored = Array.isArray(raw) ? raw.length - entryCount(readAnim(raw)) : 0
@@ -144,10 +146,7 @@ export function AnimEditor(): JSX.Element {
           aria-valuenow={Math.round(share * 100)}
           title="Scrub one cycle"
           {...noCallout}
-          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); scrubbing.current = true; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); scrubTo(e.clientX) }}
-          onPointerMove={(e) => { if (scrubbing.current) scrubTo(e.clientX) }}
-          onPointerUp={() => { scrubbing.current = false }}
-          onPointerCancel={() => { scrubbing.current = false }}
+          {...scrub}
           onKeyDown={(e) => {
             const k = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 0.05 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -0.05 : 0
             if (!k) return

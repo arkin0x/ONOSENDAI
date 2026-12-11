@@ -6,14 +6,18 @@
  * different pitch and level; footsteps are well under mine and place. With
  * nothing loaded it is silent and asks for the files. MUTE ALL, Sound
  * effects off, a hidden page, TV and TV's broadcast keep every one quiet.
- * Nothing is fetched as the module loads. The audio context is a recording fake.
+ * Nothing is fetched as the module loads. The rare tiers (owner, 2026-12-11)
+ * play in place of mine, one sound, each its own, under the same gates, and
+ * are fetched only for TERRAIN. The audio context is a recording fake.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const audio = vi.hoisted(() => ({ ctx: null as unknown, make: null as null | (() => unknown) }))
 vi.mock('../audioContext', () => ({ audioContext: () => (audio.make ? audio.make() : audio.ctx), wantSound: () => undefined }))
 
-import { SFX_FILES, SFX_FILE_LEVEL, SFX_FILE_PITCH, loadSfxFiles, pickSfxFile, playSfxFile, preloadSfxFiles, resetSfxFiles, sfxFileUrl, type SfxFileBuffers } from '../sfxFiles'
+import { RARE_FILES, RARE_TIERS, SFX_FILES, SFX_FILE_LEVEL, SFX_FILE_PITCH, loadSfxFiles, pickSfxFile, playSfxFile, preloadSfxFiles, rareSoundOf, rareTierOf, resetSfxFiles, sfxFileUrl, type SfxFileBuffers } from '../sfxFiles'
+import { EMPTY, KINDS, blockName } from '../terrain/blocks'
+import { B, RARE, RARE_HOURS_R4 } from '../terrain/generate'
 import { preloadSfx, resetSfx, sfx } from '../sfx'
 import { setBroadcastForTest } from '../tv/broadcast'
 import { setTvOn } from '../../store/tvOn'
@@ -242,4 +246,146 @@ describe('through sfx.play', () => {
       } finally { setSfxOn(true) }
     })
   }
+})
+
+describe('the rare tiers (owner, 2026-12-11: "special sounds for mining rare blocks")', () => {
+  const ALL_FILES = [...Object.values(SFX_FILES).flat(), ...Object.values(RARE_FILES).flat()]
+  /** fetch answering each file with bytes as long as its place in ALL_FILES plus one, so a decoded buffer says which file it is. */
+  const byFile = () => vi.fn(async (url: string) => {
+    const i = ALL_FILES.findIndex((n) => String(url).endsWith(`/${n}.mp3`))
+    return i < 0 ? { ok: false } : { ok: true, arrayBuffer: async () => new ArrayBuffer(i + 1) }
+  })
+  const fileOf = (p: { buffer: unknown }): string => ALL_FILES[(p.buffer as { tag: number }).tag - 1]
+  const RARE_COUNT = Object.values(RARE_FILES).flat().length
+
+  it('every tier of the rare band, Glowcore to Genesis shard, on the doubling curve, by its block\'s own id and name', () => {
+    expect(RARE_TIERS.map((t) => t.name)).toEqual(['Glowcore', 'Voidpearl', 'Auroric', 'Chronite', 'Gibsonite', 'Singularity core', 'Relic shard', 'Genesis shard'])
+    for (const t of RARE_TIERS) expect(blockName(t.id)).toBe(t.name)
+    // The rare band (generate.ts RARE) and Glowcore, nothing else; the hours match revision 4's curve.
+    expect(new Set(RARE_TIERS.map((t) => t.id))).toEqual(new Set([B.GLOWCORE, ...RARE.map(([id]) => id)]))
+    RARE_TIERS.forEach((t, i) => expect(t.hours).toBe(2 ** i))
+    for (const t of RARE_TIERS.slice(1)) expect(RARE_HOURS_R4[t.id]).toBe(t.hours)
+  })
+
+  it('each tier its own sound; every other block, none (the mine clink)', () => {
+    for (const t of RARE_TIERS) expect(rareSoundOf(t.id)).toBe(t.sound)
+    expect(new Set(RARE_TIERS.map((t) => rareSoundOf(t.id))).size).toBe(RARE_TIERS.length)
+    for (const k of KINDS) if (!RARE_TIERS.some((t) => t.id === k.id)) expect(rareSoundOf(k.id)).toBeNull()
+    expect(rareSoundOf(EMPTY)).toBeNull()
+    expect(rareSoundOf(255)).toBeNull()
+  })
+
+  it('each tier\'s place, commonest 0 to rarest 7; any other block -1', () => {
+    RARE_TIERS.forEach((t, i) => expect(rareTierOf(t.id)).toBe(i))
+    expect(rareTierOf(1)).toBe(-1)
+    expect(rareTierOf(EMPTY)).toBe(-1)
+  })
+
+  it('files served from audio/blocks as MP3; the commoner tiers vary, the rarest four are one signature each', () => {
+    expect(sfxFileUrl('rare-genesis-1')).toMatch(/audio\/blocks\/rare-genesis-1\.mp3$/)
+    expect(RARE_FILES.glowcore.length).toBeGreaterThanOrEqual(2)
+    for (const s of ['gibsonite', 'singularity', 'relic', 'genesis'] as const) expect(RARE_FILES[s]).toHaveLength(1)
+  })
+
+  it('never louder than the mine clink, and they wander less in pitch, the rarest least', () => {
+    for (const t of RARE_TIERS) {
+      expect(SFX_FILE_LEVEL[t.sound]).toBeLessThanOrEqual(SFX_FILE_LEVEL.mine)
+      expect(SFX_FILE_PITCH[t.sound]).toBeLessThan(SFX_FILE_PITCH.mine)
+    }
+    expect(SFX_FILE_PITCH.genesis).toBeLessThanOrEqual(SFX_FILE_PITCH.glowcore)
+  })
+
+  it('fetched only when asked for by TERRAIN: the blocks bank (WALK) never fetches them', async () => {
+    const fetch = byFile()
+    vi.stubGlobal('fetch', fetch)
+    expect(preloadSfx()).toBe(true)
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(11))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(fetch.mock.calls.some((c) => String(c[0]).includes('rare-'))).toBe(false)
+    expect(preloadSfx(true)).toBe(true)
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(11 + RARE_COUNT))
+    await new Promise((r) => setTimeout(r, 0))
+    // Asked again, once they have all come: nothing.
+    preloadSfx(true)
+    expect(fetch).toHaveBeenCalledTimes(11 + RARE_COUNT)
+  })
+
+  it('a rare bank that would not come keeps its own pause; the blocks bank is not held back by it', async () => {
+    const fetch = vi.fn(async (url: string) => (String(url).includes('rare-') ? { ok: false } : { ok: true, arrayBuffer: async () => new ArrayBuffer(4) }))
+    vi.stubGlobal('fetch', fetch)
+    preloadSfxFiles(0, 'rare')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(RARE_COUNT))
+    await new Promise((r) => setTimeout(r, 0))
+    preloadSfxFiles(Date.now(), 'rare')
+    expect(fetch).toHaveBeenCalledTimes(RARE_COUNT)
+    preloadSfxFiles(Date.now())
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(RARE_COUNT + 11))
+  })
+
+  describe('through sfx.play', () => {
+    let fetch: ReturnType<typeof byFile>
+    beforeEach(async () => {
+      fetch = byFile()
+      vi.stubGlobal('fetch', fetch)
+      preloadSfxFiles()
+      preloadSfxFiles(0, 'rare')
+      await vi.waitFor(() => expect(fake.ctx.decodeAudioData).toHaveBeenCalledTimes(11 + RARE_COUNT))
+      await new Promise((r) => setTimeout(r, 0))
+    })
+
+    it('each tier sounds one recording, its own, never a mine clink with it', () => {
+      for (const t of RARE_TIERS) {
+        const before = fake.played.length
+        expect(sfx.play(t.sound, undefined, 1000)).toBe(true)
+        expect(fake.played.length - before).toBe(1)
+        expect(fileOf(fake.played[before])).toMatch(new RegExp(`^rare-${t.sound}-\\d$`))
+      }
+      // The common mine is unchanged: one clink.
+      expect(sfx.play('mine', undefined, 1000)).toBe(true)
+      expect(fileOf(fake.played.at(-1)!)).toMatch(/^mine-\d$/)
+      expect(fake.played).toHaveLength(RARE_TIERS.length + 1)
+    })
+
+    it('at a slightly different pitch and level each time, within its bounds', () => {
+      for (let i = 0; i < 30; i++) sfx.play('glowcore', undefined, 1000 + i * 100)
+      const rates = fake.played.map((p) => p.rate)
+      expect(Math.min(...rates)).toBeGreaterThanOrEqual(1 - SFX_FILE_PITCH.glowcore)
+      expect(Math.max(...rates)).toBeLessThanOrEqual(1 + SFX_FILE_PITCH.glowcore)
+      expect(new Set(rates).size).toBeGreaterThan(1)
+      const gains = fake.played.map((p) => p.gain)
+      expect(Math.max(...gains)).toBeLessThanOrEqual(SFX_FILE_LEVEL.glowcore * 1.15 + 1e-9)
+      // A vein mined in a run: never the same variant twice running.
+      const names = fake.played.map(fileOf)
+      for (let i = 1; i < names.length; i++) expect(names[i]).not.toBe(names[i - 1])
+    })
+
+    const quiet: Array<[string, () => void]> = [
+      ['MUTE ALL', () => useSoundMutes.setState({ master: true })],
+      ['Sound effects off', () => setSfxOn(false)],
+      ['TV on', () => setTvOn(true)],
+      ["TV's broadcast", () => setBroadcastForTest(true)],
+      ['a hidden page', () => vi.stubGlobal('document', { visibilityState: 'hidden' })],
+    ]
+    for (const [what, set] of quiet) {
+      it(`${what}: no tier sounds`, () => {
+        set()
+        try {
+          for (const t of RARE_TIERS) expect(sfx.play(t.sound, undefined, 1000)).toBe(false)
+          expect(fake.played).toHaveLength(0)
+        } finally { setSfxOn(true) }
+      })
+    }
+  })
+
+  it('before its files have come: one mine clink in its place (a block mined is never silent), and the rare files are asked for', async () => {
+    const fetch = byFile()
+    vi.stubGlobal('fetch', fetch)
+    preloadSfxFiles()
+    await vi.waitFor(() => expect(fake.ctx.decodeAudioData).toHaveBeenCalledTimes(11))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(sfx.play('genesis', undefined, 1000)).toBe(true)
+    expect(fake.played).toHaveLength(1)
+    expect(fileOf(fake.played[0])).toMatch(/^mine-\d$/)
+    await vi.waitFor(() => expect(fetch.mock.calls.filter((c) => String(c[0]).includes('rare-'))).toHaveLength(RARE_COUNT))
+  })
 })

@@ -4,6 +4,8 @@
  * Your own block mined asks lib/sfx.ts for one `mine`, your own block placed
  * for one `place`, on a face or in open air; a refused mine or place asks for
  * nothing, and so does the tour. Opening TERRAIN fetches the files. Whether
+ * A rare block mined into your bag (owner, 2026-12-11) asks for its tier's
+ * sound in place of `mine`, never both. Whether
  * the sound is let out (MUTE ALL, Sound effects, TV) is sfx's own gate,
  * tested in lib/__tests__/sfxFiles.test.ts. IndexedDB is fake-indexeddb; the
  * relay is mocked.
@@ -27,10 +29,10 @@ vi.mock('../../lib/relay', () => ({
   query: vi.fn(async () => []),
   relaySet: () => ['wss://relay.test'],
 }))
-const files = vi.hoisted(() => ({ preloads: 0 }))
+const files = vi.hoisted(() => ({ preloads: 0, banks: [] as string[] }))
 vi.mock('../../lib/sfxFiles', async (orig) => {
   const mod = await orig<typeof import('../../lib/sfxFiles')>()
-  return { ...mod, preloadSfxFiles: () => { files.preloads++ } }
+  return { ...mod, preloadSfxFiles: (_now?: number, bank = 'blocks') => { files.preloads++; files.banks.push(bank) } }
 })
 
 import { useCyberspace } from '../useCyberspace'
@@ -39,6 +41,7 @@ import { setTerrainSession, terrainSession, useTerrain } from '../useTerrain'
 import { sfx } from '../../lib/sfx'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
+import { RARE_TIERS } from '../../lib/sfxFiles'
 import type { RayHit } from '../../lib/terrain/raycast'
 
 let identityNo = 0
@@ -74,15 +77,16 @@ beforeEach(async () => {
   useWalk.setState({ gravity: false })
   useCyberspace.setState({ identity: { pubkey: A, npub: '' }, position: { ...HEAD }, cursor: { ...HEAD }, anchor: { ...HEAD }, plane: 0, walking: false, spectate: null, exploreIndex: null, transit: null })
   files.preloads = 0
+  files.banks = []
   play = vi.spyOn(sfx, 'play').mockReturnValue(true)
 })
 
 afterEach(() => { play.mockRestore() })
 
 describe('the block sounds', () => {
-  it('opening TERRAIN fetches the files', async () => {
+  it('opening TERRAIN fetches the files, the rare tiers\' with them', async () => {
     await T().enter()
-    expect(files.preloads).toBe(1)
+    expect(files.banks).toEqual(['blocks', 'rare'])
   })
 
   it('opening TERRAIN under MUTE ALL, Sound effects off or TV fetches nothing', async () => {
@@ -129,5 +133,38 @@ describe('the block sounds', () => {
     expect(T().mine(hitAt(1, 1, 1))).toBe(false)
     expect(T().place(hitAt(1, 1, 1))).toBe(false)
     expect(play).not.toHaveBeenCalled()
+  })
+})
+
+describe('the rare blocks (owner, 2026-12-11: "special sounds for mining rare blocks")', () => {
+  /** A rare block of your own at `c`, by TERRAIN's own way: the ground there mined, the kind carried, chosen and placed back. */
+  function rareAt(c: [number, number, number], id: number): void {
+    expect(T().mine(hitAt(...c))).toBe(true)
+    T().carry(id, 1)
+    T().assignSlot(id, 2)
+    T().selectSlot(2)
+    expect(T().place({ cell: [c[0], c[1] - 1, c[2]], normal: [0, 1, 0], distance: 1 })).toBe(true)
+    expect(terrainSession!.world.blockCs(c[0], c[1], c[2])).toBe(id)
+  }
+
+  it('each tier mined: its own sound, once, and no mine clink with it; the block is carried', async () => {
+    await openSurveyed()
+    const cells = solidCells(RARE_TIERS.length)
+    RARE_TIERS.forEach((t, i) => {
+      rareAt(cells[i], t.id)
+      const had = T().inventory.counts[t.id] ?? 0
+      play.mockClear()
+      expect(T().mine(hitAt(...cells[i]))).toBe(true)
+      expect(play.mock.calls.map((c) => c[0])).toEqual([t.sound])
+      expect(T().inventory.counts[t.id] ?? 0).toBe(had + 1)
+    })
+  })
+
+  it('a common block mined: the mine clink, as before, and no tier', async () => {
+    await openSurveyed()
+    const [c] = solidCells(1)
+    play.mockClear()
+    expect(T().mine(hitAt(...c))).toBe(true)
+    expect(play.mock.calls.map((x) => x[0])).toEqual(['mine'])
   })
 })

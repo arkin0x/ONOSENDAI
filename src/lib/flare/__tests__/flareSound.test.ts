@@ -12,7 +12,8 @@ const fake = vi.hoisted(() => {
   const param = () => ({ value: 0, setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {}, linearRampToValueAtTime: () => {}, setTargetAtTime: (v: number) => { last.target = v } })
   const last = { target: 0 }
   const started: Array<{ stopAt: number | null }> = []
-  const node = () => ({ connect: () => {}, disconnect: () => {} })
+  const node = () => ({ connect: () => {}, disconnect: () => { gone.n++ } })
+  const gone = { n: 0 }
   const source = () => {
     const s = { ...node(), stopAt: null as number | null, start: () => { started.push(s) }, stop: (t?: number) => { s.stopAt = t ?? 0 }, frequency: param(), type: '', buffer: null as unknown, loop: false }
     return s
@@ -25,13 +26,13 @@ const fake = vi.hoisted(() => {
     createBufferSource: source,
     createBuffer: (_c: number, n: number) => { const d = new Float32Array(n); return { getChannelData: () => d } },
   }
-  return { ctx, started, last }
+  return { ctx, started, last, gone }
 })
 vi.mock('../../audioContext', () => ({ audioContext: () => fake.ctx }))
 vi.mock('../../sfx', () => ({ sfxAllowed: () => gate.open }))
 vi.mock('../../blueprint/smashSound', () => ({ smashOut: () => ({ connect: () => {}, disconnect: () => {} }) }))
 
-import { HUM_PEAK, HUM_RANGE, IGNITE_FADE_S, flareHum, fuseFizz, humLevel, igniteSizzle } from '../flareSound'
+import { FUSE_LET_GO_MS, HUM_PEAK, HUM_RANGE, IGNITE_FADE_S, flareHum, fuseFizz, humLevel, igniteSizzle } from '../flareSound'
 import { hearingFrom, nearestBurning } from '../flareView'
 
 const sounding = (): number => fake.started.filter((s) => s.stopAt === null).length
@@ -135,5 +136,17 @@ describe('the hum near a lit flare', () => {
     flareHum.set(humLevel(10))
     expect(flareHum.on()).toBe(false)
     expect(sounding()).toBe(0)
+  })
+})
+
+describe('the fuse let go (review of #1250)', () => {
+  it('disconnects its bus once its voices have stopped', async () => {
+    vi.useFakeTimers()
+    const stop = fuseFizz()
+    const before = fake.gone.n
+    stop()
+    expect(fake.gone.n).toBe(before)
+    await vi.advanceTimersByTimeAsync(FUSE_LET_GO_MS)
+    expect(fake.gone.n).toBe(before + 1)
   })
 })

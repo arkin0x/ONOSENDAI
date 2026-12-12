@@ -188,7 +188,7 @@ const TOUCH = touchCapable()
 export function TerrainDock(): JSX.Element {
   const veil = useRevealClass()
   // HUD that a marker on the screen's edge and a scene label keep clear of (hooks/useCover useGuard, scene/WorldLabel.tsx):
-  // each cell, not the empty columns between them, where the tutorial's step box may stand on a short screen.
+  // each cell, not the empty columns between them, where the strip over the tools may stand on a short screen.
   const guardRef = useGuard(true, true)
   return (
     <div ref={guardRef} className={`terraindock${TOUCH ? ' terraindock--touch' : ''}`} role="toolbar" aria-label="Menu, chat, saved chunks, bag and view">

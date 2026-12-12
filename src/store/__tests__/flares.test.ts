@@ -24,9 +24,9 @@ vi.mock('../../lib/spectator', () => ({ spectate: vi.fn(async (pubkey: string) =
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools'
 import {
   ALREADY_LIT, WENT_OUT, burningBlock, flareWorking, lastLit, lightFlare, putOutFlare, resetFlaresForTest, setFlareBitsForTest, setFlareClockForTest, setFlareMiner, setFlareSoundsForTest,
-  setFlareSubForTest, shownFlares, takeFlareEvent, useFlares, type LightDeps,
+  setFlareSubForTest, shownFlares, takeFlareEvent, useFlares, flushFlares, onFlaresLit, FLARE_BATCH_MS, type LightDeps,
 } from '../useFlares'
-import { FLARE_BITS, FLARE_LIFE_S, flareTemplate, isOut, workHolds } from '../../lib/flare/flareEvent'
+import { FLARE_BITS, FLARE_LIFE_S, flareTemplate, isOut, outTemplate, workHolds } from '../../lib/flare/flareEvent'
 import { mineChunk, nonceTagged, type MineTemplate } from '../../lib/avatarMine'
 import { FLARE_NOTES_KEPT, FLARE_TOAST_GAP_S, flareNotification, flareToasts, fromRelays, keepFlareNotes, madeHere, mentionNotification, unreadCount } from '../../lib/notifications'
 import { segmentDoing } from '../../hud/TvSegments'
@@ -322,6 +322,8 @@ describe('everyone\'s flares', () => {
       now = Math.floor(ms / 1000)
       takeFlareEvent(of(a, now - 30))
       takeFlareEvent(of(b, now - 10))
+      // Heard together: in the store at the batch's end (FLARE_BATCH_MS).
+      flushFlares()
       listenForFlares()
       // Of the two burning, only the newest.
       expect(queued).toHaveLength(1)
@@ -393,5 +395,52 @@ describe('everyone\'s flares', () => {
     expect(viewAt.mock.calls[0][0]).toEqual(at)
     expect(viewAt.mock.calls[0][1]).toBe(0)
     expect(viewAt.mock.calls[0][3]).toBeUndefined()
+  })
+})
+
+describe('the review of #1250', () => {
+  const keyed = (k: Uint8Array, createdAt: number): NostrEvent => {
+    const t = flareTemplate({ at, plane: 0, block: 43, chainId: 'd'.repeat(64), createdAt })
+    const f = mineChunk({ ...t, pubkey: getPublicKey(k) }, BITS, 0, 1 << 22)!
+    return finalizeEvent(nonceTagged(t, f.nonce, BITS), k) as NostrEvent
+  }
+
+  it(`a flood of flares reaches the store and the listeners at most once each ${FLARE_BATCH_MS} ms: the first at once, the rest together`, async () => {
+    vi.useFakeTimers()
+    const batches: number[] = []
+    onFlaresLit((fs) => batches.push(fs.length))
+    const events = Array.from({ length: 12 }, () => keyed(generateSecretKey(), now - 10))
+    const v0 = useFlares.getState().version
+    for (const ev of events) expect(takeFlareEvent(ev)).toBe('lit')
+    // The first at once; the other eleven wait for the window's end.
+    expect(useFlares.getState().version).toBe(v0 + 1)
+    expect(useFlares.getState().live).toHaveLength(1)
+    expect(batches).toEqual([1])
+    await vi.advanceTimersByTimeAsync(FLARE_BATCH_MS)
+    expect(useFlares.getState().version).toBe(v0 + 2)
+    expect(useFlares.getState().live).toHaveLength(12)
+    expect(batches).toEqual([1, 11])
+  })
+
+  it('an out marker heard before its flare: the flare is never shown lit, nor announced', () => {
+    const k = generateSecretKey()
+    const heard: string[] = []
+    onFlaresLit((fs) => heard.push(...fs.map((f) => f.id)))
+    expect(takeFlareEvent(finalizeEvent(outTemplate(now - 5), k) as NostrEvent)).toBeNull()
+    const ev = keyed(k, now - 10)
+    expect(takeFlareEvent(ev)).toBe('out')
+    flushFlares()
+    expect(useFlares.getState().live).toHaveLength(0)
+    expect(heard).toEqual([])
+  })
+
+  it('in LOCAL, lighting never starts the ten minutes before the next', async () => {
+    const d = deps({ live: false })
+    expect(lightFlare(42, at, 0, d)).toBeNull()
+    await settle()
+    expect(useFlares.getState().own?.phase).toBe('lit')
+    expect(lastLit(me)).toBeNull()
+    putOutFlare(d)
+    expect(lightFlare(42, at, 0, d)).toBeNull()
   })
 })

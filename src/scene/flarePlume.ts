@@ -2,7 +2,7 @@
  * flarePlume.ts - a beacon flare's plume, made cheap (owner's rulings of
  * 2026-12-11; the look is the design page flare-colors/index.html, rev 6).
  *
- * A plume is three draws, whatever its block: the canister (one small mesh),
+ * A plume is three draws, whatever its block: the stick (one small mesh),
  * one Points (sparks, glyphs, phosphenes, particles) and one Mesh of quads
  * (the beam, the haze, the fog, the fan of light lines, and each effect's
  * own: rings, static, the cross, the beam of light, lightning, gold cubes).
@@ -12,7 +12,7 @@
  * compiles nothing.
  *
  * Units are gibsons in the flare's own frame (scene/Flares.tsx sets it from
- * the flare's cell, TerrainLayer originMatrix): y up, the canister's cell
+ * the flare's cell, TerrainLayer originMatrix): y up, the stick's cell
  * spanning 0..1, the column FLARE_H tall. The page's column is 220 px for
  * 100 gibsons; its sizes are carried over at that rate (0.4545 gibson a
  * pixel), its counts tripled for depth (a column is round here, flat there).
@@ -36,6 +36,7 @@
 
 import { BufferGeometry, Color, CustomBlending, DoubleSide, EqualStencilFunc, Float32BufferAttribute, NotEqualStencilFunc, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, Uint16BufferAttribute, Uint32BufferAttribute, Vector4, ZeroFactor, type Texture } from 'three'
 import { fxIndex, sparkCount, type FlareLook } from '../lib/flare/flareLook'
+import { BOX_TRIANGLES, FLARE_PARTS, FLARE_TOP, paintOf } from '../lib/flare/flareModel'
 import { RING_PLAIN } from '../lib/glyphRing'
 import { ATLAS_COLS } from './glyphAtlas'
 import { FACE_TAG_STENCIL } from './shardFaces'
@@ -44,8 +45,8 @@ import { FACE_TAG_STENCIL } from './shardFaces'
 const PX = 100 / 220
 /** The column's height, gibsons: the page's 200 px beam. */
 export const FLARE_H = 91
-/** Where the plume rises from in the canister's cell: its cap. */
-export const PLUME_BASE: readonly [number, number, number] = [0.5, 0.62, 0.5]
+/** Where the plume rises from in the flare's cell: its striker cap's tip (lib/flare/flareModel.ts FLARE_TOP, in eighths). */
+export const PLUME_BASE: readonly [number, number, number] = [0.5, FLARE_TOP / 8, 0.5]
 
 /** Point roles (the `aRole` attribute). */
 export const ROLE = { spark: 0, glyph: 1, phosphene: 2, intro: 4, jet: 5, fuse: 7, swarm: 9 } as const
@@ -926,6 +927,9 @@ export function quadsMaterial(u: PlumeUniforms, half: StencilHalf = 'off'): Shad
 
 // ---- what moves on the CPU: Glowcore's rings, Chronite's ticks ----
 
+/** The most a plume's clocks (Heartbeat, GenesisRig) make up after a gap, seconds: past it they start again from now. */
+export const CATCH_UP_S = 2
+
 /**
  * Glowcore's ring schedule, the page's own (rev 7): a ring about every 0.4 s,
  * sometimes two or three close together; each its own size, border and
@@ -938,7 +942,8 @@ export class Heartbeat {
   constructor(private r: () => number = Math.random) {}
   /** Move on to `t` (s), write the rings into `out` (y, radius, alpha, border) and return the beam's pulse. */
   tick(t: number, out: Vector4[], slots: number = RING_SLOTS): number {
-    if (t < this.next - 5) this.next = t
+    // Back from a hidden tab (or a clock set back): carry on from now, never thousands of beats made up in one frame.
+    if (t < this.next - 5 || t - this.next > CATCH_UP_S) this.next = t
     while (t >= this.next) {
       this.launch(this.next)
       const n = this.r()
@@ -1034,7 +1039,8 @@ export class GenesisRig {
       c.o = Math.max(0, Math.min(1, k / 0.08, (1 - k) / 0.12))
       c.hot = 0
     })
-    if (t < this.nextStrike - 5) this.nextStrike = t
+    // Back from a hidden tab: from now, never every bolt missed struck in one frame.
+    if (t < this.nextStrike - 5 || t - this.nextStrike > CATCH_UP_S) this.nextStrike = t
     while (t >= this.nextStrike) {
       this.strike(this.nextStrike)
       this.nextStrike += 0.14 + this.r() * 0.22
@@ -1093,31 +1099,24 @@ export class GenesisRig {
   }
 }
 
-// ---- the canister ----
+// ---- the stick ----
 
-const DARK: [number, number, number] = [0.09, 0.1, 0.12]
-const RIM: [number, number, number] = [0.22, 0.24, 0.28]
-
-/** The canister standing in its cell (the shape of lib/flare/flareModel.ts), as one small mesh with colours. */
-export function canisterGeometry(color: string): BufferGeometry {
-  const glow = new Color(color)
-  const g: [number, number, number] = [glow.r, glow.g, glow.b]
+/** The flare standing in its cell (lib/flare/flareModel.ts FLARE_PARTS, the same parts), as one small mesh with colours. */
+export function flareStickGeometry(color: string): BufferGeometry {
+  const c = new Color(color)
+  const glow: [number, number, number] = [c.r, c.g, c.b]
   const pos: number[] = []
   const col: number[] = []
   const idx: number[] = []
-  const box = (lo: number[], hi: number[], c: [number, number, number]): void => {
+  for (const part of FLARE_PARTS) {
     const b = pos.length / 3
+    const paint = paintOf(part.paint, glow)
     for (let i = 0; i < 8; i++) {
-      pos.push(0.5 + (i & 1 ? hi[0] : lo[0]) / 8, (i & 2 ? hi[1] : lo[1]) / 8, 0.5 + (i & 4 ? hi[2] : lo[2]) / 8)
-      col.push(...c)
+      pos.push(0.5 + (i & 1 ? part.hi[0] : part.lo[0]) / 8, (i & 2 ? part.hi[1] : part.lo[1]) / 8, 0.5 + (i & 4 ? part.hi[2] : part.lo[2]) / 8)
+      col.push(...paint)
     }
-    for (const [a, bb, cc, d] of [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]) idx.push(b + a, b + bb, b + cc, b + a, b + cc, b + d)
+    for (const [x, y, z] of BOX_TRIANGLES) idx.push(b + x, b + y, b + z)
   }
-  box([-2, 0, -2], [2, 1, 2], RIM)
-  box([-1, 1, -1], [1, 2, 1], DARK)
-  box([-1, 2, -1], [1, 3, 1], g)
-  box([-1, 3, -1], [1, 4, 1], DARK)
-  box([-1, 4, -1], [1, 5, 1], g)
   const geo = new BufferGeometry()
   geo.setAttribute('position', new Float32BufferAttribute(pos, 3))
   geo.setAttribute('color', new Float32BufferAttribute(col, 3))

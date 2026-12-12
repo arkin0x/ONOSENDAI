@@ -56,4 +56,13 @@ describe('a flare a long way off', () => {
     await r.frame()
     expect(drawn()).toBe(1)
   })
+
+  it('is drawn round the avatar you spectate: SPECTATE on the flare stands the view where its lighter was last seen', async () => {
+    const lighter = 'b'.repeat(64)
+    useCyberspace.getState().beginSpectate(lighter, false, { position: { x: THERE.x + 3n, y: THERE.y, z: THERE.z - 2n }, plane: 0, lastActive: Math.floor(Date.now() / 1000) })
+    await r.frame()
+    expect(useCyberspace.getState().spectate?.pubkey).toBe(lighter)
+    expect(drawn()).toBe(1)
+    useCyberspace.getState().endSpectate()
+  })
 })

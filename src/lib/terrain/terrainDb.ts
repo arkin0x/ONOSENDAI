@@ -26,7 +26,7 @@
  *   are kept in the meta store instead, one row each under
  *   `<owner>|develop|<chunk>`, a key no earlier build reads.
  * - meta: the inventory (counts by block id, the hotbar, the chosen slot, the
- *   Quarry Charges), the first-visit hint's progress, and the Quarry Charge's
+ *   Quarry Charges), and the Quarry Charge's
  *   drops still floating, one row each (`<owner>|drop|...`: carrying a few
  *   writes only theirs; never published), and the charges still burning,
  *   `<owner>|charges` (never published), so a reload or another tab finds a
@@ -329,7 +329,6 @@ export interface Kept {
   layers: LayerRow[]
   surveyed: SurveyedRow[]
   inventory: Inventory
-  hint: number
   /** Past the identity's newest op anywhere. */
   nextSeq: number
 }
@@ -337,7 +336,11 @@ export interface Kept {
 const pad = (n: number): string => n.toString().padStart(12, '0')
 export const opKey = (owner: string, seq: number): string => `${owner}|${pad(seq)}`
 export const chunkRowKey = (owner: string, chunk: string): string => `${owner}|${chunk}`
-const metaKey = (owner: string, what: 'inventory' | 'hint' | 'drops' | 'slots' | 'charges'): string => `${owner}|${what}`
+/**
+ * A meta row's key. (`<owner>|hint`, the first-visit guide's progress, is no longer read or written: the guide is gone,
+ * owner 2026-12-11. Rows kept by earlier builds stay on disk untouched.)
+ */
+const metaKey = (owner: string, what: 'inventory' | 'drops' | 'slots' | 'charges'): string => `${owner}|${what}`
 /** Where the hotbar's typed slots are kept (hotbarSlots.ts): a key of their own, so the inventory row keeps its old shape. */
 export const slotsKey = (owner: string): string => metaKey(owner, 'slots')
 
@@ -429,13 +432,12 @@ function inventoryRows(owner: string, inv: Inventory): Array<{ key: string; valu
 export async function readKept(db: IDBDatabase, owner: string, chunks: readonly string[]): Promise<Kept> {
   const tx = db.transaction([OPS, LAYERS, SURVEYED, META], 'readonly')
   const opsIndex = tx.objectStore(OPS).index(BY_OWNER_CHUNK)
-  const [opLists, layers, surveyed, inv, slots, hint, last] = await Promise.all([
+  const [opLists, layers, surveyed, inv, slots, last] = await Promise.all([
     Promise.all(chunks.map((c) => request(opsIndex.getAll([owner, c])) as Promise<OpRow[]>)),
     Promise.all(chunks.map((c) => request(tx.objectStore(LAYERS).get(chunkRowKey(owner, c))) as Promise<LayerRow | undefined>)),
     Promise.all(chunks.map((c) => request(tx.objectStore(SURVEYED).get(chunkRowKey(owner, c))) as Promise<SurveyedRow | undefined>)),
     request(tx.objectStore(META).get(metaKey(owner, 'inventory'))) as Promise<{ value?: unknown } | undefined>,
     request(tx.objectStore(META).get(slotsKey(owner))) as Promise<{ value?: unknown } | undefined>,
-    request(tx.objectStore(META).get(metaKey(owner, 'hint'))) as Promise<{ value?: unknown } | undefined>,
     // The identity's newest op key: rowKeys are owner|seq, padded, so the last in the owner's range is the newest.
     request(tx.objectStore(OPS).openCursor(IDBKeyRange.bound(`${owner}|`, `${owner}|~`), 'prev')) as Promise<IDBCursorWithValue | null>,
   ])
@@ -447,7 +449,6 @@ export async function readKept(db: IDBDatabase, owner: string, chunks: readonly 
     layers: layers.filter((l): l is LayerRow => !!l && typeof l.chunk === 'string' && isLayer(l.layer)),
     surveyed: surveyed.filter((r): r is SurveyedRow => !!r && typeof r.chunk === 'string'),
     inventory: keptInventory(inv?.value, slots?.value),
-    hint: typeof hint?.value === 'number' ? hint.value : 0,
     nextSeq: lastSeq + 1,
   }
 }
@@ -457,18 +458,17 @@ export async function readKept(db: IDBDatabase, owner: string, chunks: readonly 
  * developed (keys, and each one's claim), the chunks whose stored revision
  * this client does not know (`unknown`: kept as claimed, so they are never
  * surveyed again, but not drawn as yours and never written), the
- * inventory, the hint, and past its newest op. A develop wins over a
+ * inventory, and past its newest op. A develop wins over a
  * surveyed row of the same chunk: a claim never changes (§3.10a rule 3), and
  * such a row can only be an earlier build's survey over the plot.
  */
-export async function readOwner(db: IDBDatabase, owner: string): Promise<{ surveyed: string[]; revisions: Map<string, ChunkSurvey>; unknown: string[]; inventory: Inventory; hint: number; nextSeq: number }> {
+export async function readOwner(db: IDBDatabase, owner: string): Promise<{ surveyed: string[]; revisions: Map<string, ChunkSurvey>; unknown: string[]; inventory: Inventory; nextSeq: number }> {
   const tx = db.transaction([OPS, SURVEYED, META], 'readonly')
-  const [rows, develops, inv, slots, hint, last] = await Promise.all([
+  const [rows, develops, inv, slots, last] = await Promise.all([
     request(tx.objectStore(SURVEYED).index(BY_OWNER).getAll(owner)) as Promise<SurveyedRow[]>,
     request(tx.objectStore(META).getAll(IDBKeyRange.bound(developPrefix(owner), `${developPrefix(owner)}~`))) as Promise<Array<{ key: string; value?: unknown }>>,
     request(tx.objectStore(META).get(metaKey(owner, 'inventory'))) as Promise<{ value?: unknown } | undefined>,
     request(tx.objectStore(META).get(slotsKey(owner))) as Promise<{ value?: unknown } | undefined>,
-    request(tx.objectStore(META).get(metaKey(owner, 'hint'))) as Promise<{ value?: unknown } | undefined>,
     request(tx.objectStore(OPS).openCursor(IDBKeyRange.bound(`${owner}|`, `${owner}|~`), 'prev')) as Promise<IDBCursorWithValue | null>,
   ])
   const lastSeq = last && typeof (last.value as OpRow).seq === 'number' ? (last.value as OpRow).seq : 0
@@ -496,7 +496,6 @@ export async function readOwner(db: IDBDatabase, owner: string): Promise<{ surve
     revisions,
     unknown: [...unknown],
     inventory: keptInventory(inv?.value, slots?.value),
-    hint: typeof hint?.value === 'number' ? hint.value : 0,
     nextSeq: lastSeq + 1,
   }
 }
@@ -680,10 +679,6 @@ export function takeCharge(db: IDBDatabase, owner: string, key: string): Promise
     const left = stored.filter((c) => (c as KeptCharge | null)?.key !== key)
     return left.length === stored.length ? { next: null, out: false } : { next: left, out: true }
   })
-}
-
-export function writeHint(db: IDBDatabase, owner: string, step: number): Promise<void> {
-  return putMany(db, META, [{ key: metaKey(owner, 'hint'), value: step }])
 }
 
 /**

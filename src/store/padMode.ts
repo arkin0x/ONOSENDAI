@@ -50,7 +50,8 @@ import { dropViewReturns, useBuilder } from './useBuilder'
 import { copyLinedUp, useShards } from './useShards'
 import { useWalk } from './useWalk'
 import { regionAtOriginalSize, useRegion } from './useRegion'
-import { landFly } from '../lib/viewFly'
+import { landFly, useViewFly, viewFollow } from '../lib/viewFly'
+import { askCameraSnap } from '../lib/cameraSnap'
 import { buildPlane, placedCursor } from '../lib/buildCursor'
 import { SCAN_FOCUS_LABEL, scanBuying, useScan } from './useScan'
 import { customModesApply, effectiveModes, terrainTaught, modeInfo, modeRoles, nextInRing, useModes, type ModeId, type ModeRoles } from './modeOrder'
@@ -164,12 +165,16 @@ function buildToView(): void {
 /**
  * VIEW ended, back to HOP at your head at the zoom you are at, the cursor
  * kept where it is (and where a fly not yet landed has taken it), as VIEW to
- * BUILD keeps it.
+ * BUILD keeps it. With the cursor staying where it was left (owner item 58,
+ * lib/viewFly.ts viewFollow) a fly takes it nowhere: the view comes home as
+ * RECALL brings it (landFly home: the orbit restored, a pan recentred), and the
+ * cursor never passes through the flown spot (review of #1230's phone fixes:
+ * VIEW pressed with the view flown off and the cursor on you).
  */
 function viewToHop(): void {
   const cs = useCyberspace.getState()
   if (!cs.viewing()) return
-  landFly()
+  landFly(!viewFollow.cursor && !useBuilder.getState().active && useViewFly.getState().flown)
   leaveViewForMode()
   useRegion.getState().exit()
   useCyberspace.getState().clearFocus(true, true)
@@ -525,7 +530,9 @@ export function leaveWalk(): void {
 
 /**
  * RECALL in VIEW (arkinox, 2026-11-12): the cursor, and the view with it,
- * home to your avatar, still in VIEW and at the zoom you are at. BUILD's
+ * home to your avatar, still in VIEW and at the zoom you are at; from a far
+ * look (useCyberspace farLook), at the zoom from before it (owner,
+ * 2026-12-11). BUILD's
  * is useBuilder `toAvatar`, the same move. A fly not yet landed lands
  * first, so it cannot carry the cursor off again. What the view was a look
  * at goes as the old RECALL's RETURN let it go: the pin, and the Nearby
@@ -533,11 +540,19 @@ export function leaveWalk(): void {
  */
 export function viewToAvatar(): void {
   if (!useCyberspace.getState().viewing()) return
+  // Instant: the next frame cuts the camera home, no glide from where the cursor was (lib/cameraSnap.ts; owner, item 20).
+  askCameraSnap()
   landFly(true)
   leaveViewForMode()
   const cs = useCyberspace.getState()
   cs.clearPin()
-  cs.focusOn(cs.position, cs.plane, VIEW_FOCUS_LABEL, undefined, true, false, { view: true })
+  // From a far look (EARTH, CYBERSPACE, a block from a number: a look that changed the zoom itself, useCyberspace
+  // farLook), home at the zoom you had before the look (owner, 2026-12-11: "recall from a far look like earth brings
+  // you home at the zoom you had before the look, the way X does"). Otherwise at the zoom you are at, a hand zoom kept.
+  const back = cs.farLook ?? undefined
+  cs.focusOn(cs.position, cs.plane, VIEW_FOCUS_LABEL, back, true, false, { view: true })
+  // Home: no far look any more (focusOn would have kept the one going on).
+  useCyberspace.setState({ farLook: null })
 }
 
 /**

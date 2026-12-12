@@ -53,6 +53,7 @@ import type { HosakaProvider } from '../lib/hosaka'
 import { alignedBase } from '../lib/secrets/base'
 import { clampScanHeight, computeCube, heldCube, scanRange, SCAN_MIN_HEIGHT, type CubeRun, type ScanRange, type WorkerFactory } from '../lib/scanCube'
 import type { Position } from '../lib/space'
+import { bringCursorOnce } from '../lib/viewFly'
 import type { Plane } from 'cyberspace-core'
 
 /** The label SCAN's view carries. */
@@ -305,6 +306,9 @@ export const useScan = create<ScanState>((set, get) => ({
       cs.viewHere()
       if (!useCyberspace.getState().viewing()) return
     }
+    // The cursor comes to where the view is first (owner item 58: it no longer follows the view), the same bring as
+    // Enter's, so the cube is never one out of sight (lib/viewFly.ts bringCursorOnce).
+    bringCursorOnce()
     // A scan that landed while SCAN was off keeps its answer on show.
     set({ active: true, confirm: null, height: get().job ? get().height : clampScanHeight(get().height, currentScanRange()) })
   },
@@ -326,6 +330,8 @@ export const useScan = create<ScanState>((set, get) => ({
 
   start: async (shown) => {
     if (!get().active || get().job) return
+    // A fly since SCAN came on: the cursor comes to the view before the cube is read, as on entering (enter).
+    bringCursorOnce()
     const range = currentScanRange()
     const height = clampScanHeight(get().height, range)
     const { at, plane } = aim()

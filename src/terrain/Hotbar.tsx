@@ -19,8 +19,9 @@
  * blocks place and tools (the Compiler, the Quarry Charges) work in first
  * person only, so their slots are greyed with a thin amber slash, nothing
  * moving, and choosing one says nothing (owner, 2026-12-05: no line explaining a
- * dead end a button can fix); PLACE HERE with one in hand goes back to MAIN with
- * it, where it works. Everything else places from VIEW too, at the cursor.
+ * dead end a button can fix); VIEW goes back to MAIN, where they work. PLACE HERE
+ * shows only with something VIEW places in hand (owner, 2026-12-07). Everything
+ * else places from VIEW too, at the cursor.
  */
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
@@ -28,6 +29,11 @@ import { create } from 'zustand'
 import { ArrowLeftRight, Eraser } from 'lucide-react'
 import { useTerrain } from '../store/useTerrain'
 import { isCompiler, isQuarry } from '../lib/terrain/terrainDb'
+import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
+import { flaresHeld } from '../lib/flare/flareGrant'
+import { flareWorking, useFlares } from '../store/useFlares'
+import { FlareWork } from '../hud/flare/FlareWork'
+import { useCyberspace } from '../store/useCyberspace'
 import { heldAt, isTool, slotEmpty } from '../lib/terrain/hotbarSlots'
 import { blockName } from '../lib/terrain/blocks'
 import { resolveHeld, placeHeldFromView } from '../store/hotbarPlace'
@@ -110,20 +116,28 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   const e = heldAt(inv, i)
   const tool = isTool(id)
   const n = id && !tool ? inv.counts[id] ?? 0 : null
-  const left = isQuarry(id) ? inv.charges ?? 0 : null
+  // A beacon flare's slot: how many of that colour are free, one fewer while one burns (it is back when it goes out).
+  const flareBlock = isFlareSlot(id) ? flareBlockOfSlot(id) : null
+  const burningNow = useFlares((s) => (flareBlock !== null && s.own?.owner === useCyberspace.getState().identity.pubkey ? s.own.block : null))
+  // Its work still running (the fuse): a thin arc turns round the slot until it goes off (hud/flare/FlareWork.tsx).
+  const working = useFlares((s) => flareBlock !== null && flareWorking(s.own, useCyberspace.getState().identity.pubkey, flareBlock))
+  const left = isQuarry(id) ? inv.charges ?? 0 : flareBlock !== null ? Math.max(0, flaresHeld(inv, flareBlock) - (burningNow === flareBlock ? 1 : 0)) : null
   const thing = e ? resolveHeld(e) : null
   // Blocks place and tools work in first person only: in VIEW their slots are greyed with the slash, in place.
   const offInView = view && !!id
   // Only a slot holding something has the menu: an empty one has nothing to empty or move. A tool's has it too.
   const menuable = !!id || !!e
+  const flareName = flareBlock !== null ? `${blockName(flareBlock)} Beacon Flare` : ''
   const label = isCompiler(id) ? `The Compiler, slot ${i + 1}`
     : isQuarry(id) ? `Quarry Charges, ${left} left, slot ${i + 1}`
+    : flareBlock !== null ? `${flareName}, ${left === 0 ? 'lit' : `${left} free`}, slot ${i + 1}`
       : id ? `${blockName(id)}, ${n} carried, slot ${i + 1}`
         : thing ? `${thing.name}, slot ${i + 1}` : `Empty slot ${i + 1}: open the bag to equip something`
-  const title = offInView && tool ? `${isCompiler(id) ? 'The Compiler' : 'Quarry Charges'}: works in MAIN (${i + 1})`
+  const title = offInView && tool ? `${isCompiler(id) ? 'The Compiler' : flareBlock !== null ? flareName : 'Quarry Charges'}: works in MAIN, VIEW takes you back there (${i + 1})`
+    : flareBlock !== null ? `${flareName} (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isCompiler(id) ? `The Compiler: hold SMASH (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isQuarry(id) ? (left ? `Quarry Charges: ${left}. PLACE one to loosen a 7x7x7 area (${i + 1}). Hold for EMPTY SLOT or MOVE` : `No Quarry Charges left: compile more (${i + 1}). Hold for EMPTY SLOT or MOVE`)
-      : offInView ? `${blockName(id)}: places in MAIN, PLACE HERE takes you there (${i + 1})`
+      : offInView ? `${blockName(id)}: places in MAIN, VIEW takes you back there (${i + 1})`
         : id ? `${blockName(id)}: ${n} (${i + 1})`
           : thing ? `${thing.name}${thing.missing ? ': gone from where it was kept' : ''}. PLACE puts it where you aim (${i + 1}). Hold for EMPTY SLOT or MOVE`
             : `Empty slot: tap to equip something from your bag (${i + 1})`
@@ -140,9 +154,10 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   const cls = ['terrain-slot']
   if (isCompiler(id)) cls.push('terrain-slot--compiler')
   if (isQuarry(id)) cls.push('terrain-slot--quarry')
+  if (flareBlock !== null) cls.push('terrain-slot--flare')
   if (e) cls.push('terrain-slot--held')
   if (i === inv.slot) cls.push('is-on')
-  if ((id && !tool && n === 0) || (isQuarry(id) && left === 0) || thing?.missing) cls.push('is-out')
+  if ((id && !tool && n === 0) || ((isQuarry(id) || flareBlock !== null) && left === 0) || thing?.missing) cls.push('is-out')
   if (offInView) cls.push('is-view-off')
   if (menuOpen) cls.push('is-menu')
   if (moving !== null) cls.push(moving === i ? 'is-moving' : 'is-move-target')
@@ -173,6 +188,7 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
     >
       <span className="terrain-slot__num">{i + 1}</span>
       <SlotFace inv={inv} i={i} />
+      {working && <FlareWork />}
       <SlotCount id={id} n={id ? left ?? n : null} />
       {offInView && <span className="terrain-slot__slash" aria-hidden />}
     </button>
@@ -186,6 +202,10 @@ function SlotMenu(): JSX.Element | null {
   const inv = useTerrain((s) => s.inventory)
   const shown = open !== null || moving !== null
   useEscape('chip', shown, () => useSlotMenu.setState({ open: null, moving: null }))
+  // The bag opening puts the menu (or a MOVE waiting) away: it is hidden under the bag, and in VIEW it would hold the
+  // bar's layer at the menu's height, under the bag (styles.css .terrain-viewbar:has(.slotmenu)).
+  const bag = useTerrain((s) => s.sheet)
+  useEffect(() => { if (bag && shown) useSlotMenu.setState({ open: null, moving: null }) }, [bag, shown])
   if (moving !== null) {
     return (
       <div className="slotmenu chamfered" role="status">
@@ -225,21 +245,21 @@ export function HotbarSlots({ view = false, after }: { view?: boolean; after?: J
   )
 }
 
-/** PLACE HERE beside the bar in VIEW: a typed slot at the view's cursor, at any distance (E); a block back in MAIN, where blocks place. Dim with nothing in hand. */
+/**
+ * PLACE HERE beside the bar in VIEW: a typed slot at the view's cursor, at any distance (E). Shown only while the slot
+ * chosen holds something it places (owner, 2026-12-07: "PLACE HERE only when placeable"): with nothing, a block or a
+ * tool in hand it is hidden in its place, so nothing beside it moves (terrain/HudLine.tsx keeps its spot clear).
+ */
 function PlaceHere(): JSX.Element {
   const typed = useTerrain((s) => heldAt(s.inventory, s.inventory.slot) !== null)
-  const block = useTerrain((s) => !!s.inventory.hotbar[s.inventory.slot])
-  // What PLACE HERE does with it in hand (store/hotbarPlace.ts placeHeldFromView): a block or a tool goes back to MAIN.
-  const tool = useTerrain((s) => { const id = s.inventory.hotbar[s.inventory.slot]; return isCompiler(id) ? 'compiler' : isQuarry(id) ? 'quarry' : null })
   return (
     <button
       type="button"
-      className={`terrain-placehere chamfered${typed || block ? '' : ' is-dim'}`}
+      className={`terrain-placehere chamfered${typed ? '' : ' is-hidden'}`}
+      aria-hidden={typed ? undefined : true}
+      tabIndex={typed ? undefined : -1}
       aria-keyshortcuts="E"
-      title={typed ? 'Place it at the cursor: the cards open there (E)'
-        : tool === 'compiler' ? 'The Compiler smashes in MAIN: back to MAIN with it in hand'
-          : tool === 'quarry' ? 'Quarry Charges place in MAIN: back to MAIN with them in hand'
-            : block ? 'Blocks place in MAIN: back to MAIN with it in hand' : 'Choose a shard, an item, a seed or a blueprint to place it here'}
+      title="Place it at the cursor: the cards open there (E)"
       onClick={(e) => { e?.currentTarget?.blur?.(); placeHeldFromView(sayInView) }}
     >PLACE HERE<Key desktop>E</Key></button>
   )
@@ -248,7 +268,7 @@ function PlaceHere(): JSX.Element {
 /**
  * The hotbar in a VIEW opened from MAIN (store/viewToggle.ts): the same nine
  * slots in the same places, 1 to 9 choosing, E placing a typed slot at the
- * cursor; a block or tool slot greyed in place (PLACE HERE takes it back to MAIN).
+ * cursor; a block or tool slot greyed in place (VIEW goes back to MAIN, where it works).
  */
 export function ViewHotbar(): JSX.Element | null {
   const shown = useViewBag()

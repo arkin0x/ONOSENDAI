@@ -26,6 +26,7 @@ import { useCyberspace } from '../store/useCyberspace'
 import { Explanation } from './Explanation'
 import { ProfilePic, ProfileTap } from './ProfileBadge'
 import { useLandOn } from '../store/useModalFocus'
+import { CyberspaceLinkText } from './CyberspaceLinkText'
 
 function Composer({ placeholder, busy, onPost, onCancel }: { placeholder: string; busy: boolean; onPost: (text: string) => Promise<boolean>; onCancel?: () => void }): JSX.Element {
   const [text, setText] = useState('')
@@ -73,7 +74,7 @@ function CommentRow({ c, me, depth, posting, onPost }: { c: Comment; me: string;
         <Author pubkey={c.pubkey} mine={c.pubkey === me} />
         <span className="comment__when" title={formatStamp(c.createdAt)}>{formatAgo(c.createdAt)}</span>
       </div>
-      <p className={`comment__text ${c.sealed ? 'comment__text--sealed' : ''}`}>{c.text}</p>
+      <p className={`comment__text ${c.sealed ? 'comment__text--sealed' : ''}`}>{c.sealed ? c.text : <CyberspaceLinkText text={c.text} />}</p>
       {!replying && <button className="comment__reply" onClick={() => setReplying(true)}>REPLY</button>}
       </div>
       {replying && <Composer placeholder="Your reply" busy={posting} onPost={(t) => onPost(t, commentParent(c))} onCancel={() => setReplying(false)} />}

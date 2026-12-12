@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  autoLabel, cardOfSnapshot, chunkCentre, chunkKeyAt, chunkName, promptLine, snapshotOf, wayWords, whereIs, locatorPoint, topFinds, sunBearing, type Facing,
+  autoLabel, cardOfSnapshot, chunkCentre, chunkKeyAt, chunkName, chunkWords, gibsonWords, roundedLog2, promptLine, sameSnapshot, snapshotOf, wayWords, whereIs, locatorPoint, topFinds, sunBearing, type Facing,
 } from '../terrain/starredChunk'
 import { Euler, Quaternion } from 'three'
 import { viewHeading } from '../direction'
@@ -17,7 +17,7 @@ import { canonicalQuaternion, viewAxes } from '../space'
 import { chunkKey, parseChunkKey } from '../terrain/coords'
 import { surveyCard, assayBlocks } from '../terrain/assay'
 import { CELLS, idx } from '../terrain/coords'
-import type { ChunkSnapshot } from '../starredChunksRecord'
+import { validSnapshot, type ChunkSnapshot } from '../starredChunksRecord'
 
 const BASE = { x: 0x1234567890abcdef12340n, y: 0xfedcba0987654321fed80n, z: 0x0f0f0f0f0f0f0f0f0f0e0n }
 const key = (dx: number, dy: number, dz: number, plane = 0): string => chunkKey({ x: BASE.x + BigInt(dx * 32), y: BASE.y + BigInt(dy * 32), z: BASE.z + BigInt(dz * 32), plane })
@@ -181,5 +181,57 @@ describe('the saved card', () => {
     expect(Array.from(back.strata)).toEqual(Array.from(card.strata))
     expect(back.total).toBe(card.total)
     expect(back.minedTotal).toBe(12)
+    expect(s.h).toBeUndefined()
+    expect(back.hardness).toEqual({ max: 14, mean: 11.23 })
+  })
+
+  it('a revision 4 card keeps its hardness folded (|K - 8|, out of 8) through the record, and a revision 3 card does not', () => {
+    const b = new Uint8Array(CELLS).fill(1)
+    const card4 = surveyCard(assayBlocks(b), { family: 'frozen', maxK: 6, meanK: 4.5, top: 6, folded: { maxHardness: 6, meanHardness: 3.456 } })
+    expect(card4.hardness).toEqual({ max: 6, mean: 3.456, folded: true })
+    const s4 = snapshotOf(card4, null)
+    expect([s4.k, s4.m, s4.h]).toEqual([6, 3.46, 1])
+    // Through the sealed record's reader, and back to a card.
+    const read = validSnapshot(JSON.parse(JSON.stringify(s4)))!
+    expect(read.h).toBe(1)
+    expect(cardOfSnapshot(read).hardness).toEqual({ max: 6, mean: 3.46, folded: true })
+    // A snapshot that changes only from folded to not is a change.
+    expect(sameSnapshot(s4, { ...s4, h: undefined })).toBe(false)
+    const s3 = snapshotOf(surveyCard(assayBlocks(b), { family: 'frozen', maxK: 6, meanK: 4.5, top: 6 }), null)
+    expect(s3.h).toBeUndefined()
+    expect(validSnapshot({ ...s3, h: 2 })!.h).toBeUndefined()
+  })
+})
+
+describe('distance words: in full up to 2^17, a power of 2 past it (owner, 2026-12-10)', () => {
+  it('writes 0 and 1 in full, singular for 1', () => {
+    expect(chunkWords(0n)).toBe('0 chunks')
+    expect(chunkWords(1n)).toBe('1 chunk')
+    expect(gibsonWords(1n)).toBe('1 gibson')
+  })
+
+  it('writes 131,072 (2^17 itself) in full and 131,073 as 2^17', () => {
+    expect(chunkWords(131_072n)).toBe('131,072 chunks')
+    expect(chunkWords(131_073n)).toBe('2^17 chunks')
+    expect(gibsonWords(131_073n)).toBe('2^17 gibsons')
+  })
+
+  it('writes a 1e24-scale distance as its power of 2, rounded', () => {
+    // The owner's shot: 1,005,507,580,947,255,521,233,226 chunks, log2 about 79.73.
+    expect(chunkWords(1_005_507_580_947_255_521_233_226n)).toBe('2^80 chunks')
+    expect(chunkWords(10n ** 24n)).toBe('2^80 chunks')
+  })
+
+  it('rounds log2 to the nearest whole number for any size, never through a whole Number', () => {
+    expect(roundedLog2(1n)).toBe(0)
+    expect(roundedLog2(1n << 17n)).toBe(17)
+    expect(roundedLog2(1n << 85n)).toBe(85)
+    expect(roundedLog2((1n << 85n) - 1n)).toBe(85)
+    // Either side of 2^80.5 (about 1.70968e24) in the top bits.
+    expect(roundedLog2(1_709_000_000_000_000_000_000_000n)).toBe(80)
+    expect(roundedLog2(1_710_000_000_000_000_000_000_000n)).toBe(81)
+    // 1.4 * 2^100 and 1.42 * 2^100: either side of sqrt(2).
+    expect(roundedLog2(((1n << 100n) * 14n) / 10n)).toBe(100)
+    expect(roundedLog2(((1n << 100n) * 142n) / 100n)).toBe(101)
   })
 })

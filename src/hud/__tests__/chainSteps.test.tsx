@@ -212,10 +212,11 @@ describe('the stylesheet', () => {
   })
 
   it('hides every other chip while one is open, and keeps the open one and its panel', () => {
-    expect(css).toContain('.instruments:has(.explorer__chiprow ~ .explorer__body, .presence--drop, .livechip__drop, .hudnotices__rest, .linescrub .explorer__body, .bits__grid) { visibility: hidden; }')
+    expect(css).toContain('.instruments:has(.explorer__chiprow ~ .explorer__body, .presence--drop, .nowplaying__drop, .livechip__drop, .hudnotices__rest, .linescrub .explorer__body, .bits__grid) { visibility: hidden; }')
     for (const keep of [
       '.instruments:has(.explorer__chiprow ~ .explorer__body) :is(.explorer__toggle--compact, .explorer__chiprow ~ .explorer__body)',
       '.instruments:has(.presence--drop) :is(.statchip--presence, .presence--drop)',
+      '.instruments:has(.nowplaying__drop) :is(.statchip--audio, .nowplaying__drop)',
       '.instruments:has(.livechip__drop) :is(.statchip--live, .livechip__drop)',
       '.instruments:has(.hudnotices__rest) .hudnotices',
       '.instruments:has(.linescrub .explorer__body) .linescrub',
@@ -223,5 +224,7 @@ describe('the stylesheet', () => {
     ]) expect(css).toContain(keep)
     // Hidden, not removed: nothing in the stack changes its box, so nothing moves as it opens or closes.
     expect(css).not.toMatch(/\.instruments:has\([^{]*\{ display: none/)
+    // The tight row (InstrumentStack.tsx fitStatusRow) only gives up padding and gap: it never shows or hides a chip.
+    expect(css).not.toMatch(/\.statusrow--tight[^{]*\{[^}]*(visibility|display)/)
   })
 })

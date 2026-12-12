@@ -61,6 +61,7 @@ vi.mock('../PresenceAvatars', async (real) => ({ ...(await real<object>()), Pres
 vi.mock('../WorldShards', async (real) => ({ ...(await real<object>()), WorldShards: stub('WorldShards') }))
 vi.mock('../PortalMirrors', async (real) => ({ ...(await real<object>()), PortalMirrors: stub('PortalMirrors') }))
 vi.mock('../TerrainLayer', async (real) => ({ ...(await real<object>()), TerrainLayer: stub('TerrainLayer') }))
+vi.mock('../HxWall', async (real) => ({ ...(await real<object>()), HxWall: stub('HxWall') }))
 vi.mock('../PrizeToys', async (real) => ({ ...(await real<object>()), PrizeToys: stub('PrizeToys') }))
 vi.mock('../WorldSeeds', async (real) => ({ ...(await real<object>()), WorldSeeds: stub('WorldSeeds') }))
 vi.mock('../FarShardDots', async (real) => ({ ...(await real<object>()), FarShardDots: stub('FarShardDots') }))

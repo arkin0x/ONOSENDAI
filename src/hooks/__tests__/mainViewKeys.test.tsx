@@ -494,6 +494,28 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and C f
     expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
   })
 
+  it('W held: Tab leaves VIEW, a fly is no hop; a proof under way with the cursor away still holds it (review 2 of #1212)', () => {
+    inView()
+    press('KeyW')
+    expect(fly().key).toBe(1)
+    useCyberspace.setState({ proof: { ...S().proof, status: 'computing' } })
+    const cancel = vi.fn()
+    const real = S().cancel
+    useCyberspace.setState({ cancel })
+    try {
+      press('Tab')
+      expect(currentPadMode(), 'a proof under way: Tab does nothing').toBe('view')
+      expect(cancel).not.toHaveBeenCalled()
+      expect(S().proof.status).toBe('computing')
+    } finally {
+      useCyberspace.setState({ cancel: real, proof: { ...S().proof, status: 'idle' } })
+    }
+    expect(fly().key).toBe(1)
+    press('Tab')
+    expect(currentPadMode(), 'no proof: Tab leaves VIEW mid-fly').toBe('terrain')
+    expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
+  })
+
   it('a placing session in VIEW has VIEW\'s keys: W flies, NUDGE open steps the cursor, the arrows nudge, C flies down', () => {
     inView()
     useBuilder.setState({ active: true, quiet: true })

@@ -8,14 +8,16 @@
  * shardOcclusion.test.tsx builds it) and a real camera; no renderer.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Object3D, PerspectiveCamera, Vector3, type Intersection, type Ray, type Raycaster } from 'three'
-import { aimViewTap } from '../ViewTapLayer'
+import { BufferGeometry, Float32BufferAttribute, Object3D, PerspectiveCamera, Points, Raycaster as ThreeRaycaster, Vector2, Vector3, type Intersection, type Ray, type Raycaster } from 'three'
+import { PICK_MIN_PX, fingerPick, type Globe } from '../StopField'
+import { aimViewTap, opensUnder } from '../ViewTapLayer'
 import { useCyberspace } from '../../store/useCyberspace'
 import { setTerrainSession, type TerrainSession } from '../../store/useTerrain'
 import { commitAnchor, commitScale } from '../../lib/renderFrame'
 import { TerrainWorld } from '../../lib/terrain/world'
 import { idx } from '../../lib/terrain/coords'
 import { MAX_TAP_CELLS } from '../../lib/viewTap'
+import { setViewCentre } from '../../lib/viewCamera'
 import type { ViewAxes } from '../../lib/space'
 
 vi.mock('../../lib/terrain/blocksClient', () => ({ meshChunkAsync: () => new Promise(() => {}) }))
@@ -60,7 +62,7 @@ beforeEach(() => {
   commitScale(0)
   axes = S().axes()
 })
-afterEach(() => { setTerrainSession(null) })
+afterEach(() => { setTerrainSession(null); setViewCentre(0, 0, 0) })
 
 describe('a tap on a block', () => {
   it('is the cell on the face the finger points at: the cell a placed block would fill', () => {
@@ -106,6 +108,21 @@ describe('a tap toward the edge of the blocks held round you', () => {
 })
 
 describe('a tap in open space', () => {
+  it('the view flown far off the cursor (owner item 58: the cursor stays behind): the plane through where the view centres, not the cursor', () => {
+    // The view centres 200 cells right of the cursor, the camera 12 cells back from there.
+    setViewCentre(200, 0, 0)
+    const aim = aimViewTap(camera([200, 0, 12], [200, 0, 0]), canvas, SIZE / 2 + 100, SIZE / 2 - 60)!
+    expect(aim.plane).toBe(2)
+    const [x, y, z] = aim.render
+    // Right of and above where the view centres, on its plane, nowhere near the cursor's MAX_TAP_CELLS.
+    expect(z).toBe(0)
+    expect(x).toBeGreaterThan(200)
+    expect(x).toBeLessThan(200 + MAX_TAP_CELLS)
+    expect(y).toBeGreaterThan(0)
+    // The cursor goes there: as many cells along the view's right as the render says.
+    expect(Number(aim.position[axes.right.axis] - ANCHOR[axes.right.axis]) * axes.right.dir).toBe(x)
+  })
+
   it('a level camera: the upright plane through the cursor, square to the camera', () => {
     const aim = aimViewTap(camera([0, 0, 12]), canvas, SIZE / 2 + 150, SIZE / 2 - 80)!
     expect(aim.plane).toBe(2)
@@ -177,9 +194,63 @@ describe('a finger on a shard', () => {
     expect(off(behind.position)).toEqual([0, 0, 0])
   })
 
-  it('a tap target that is no shard (no cell of its own) leaves the plane to it', () => {
+  it('a tap target that is no shard (no cell of its own) leaves the plane to the aim; opensUnder finds it (a still press on it opens it)', () => {
     const t = shardTarget(5, shardAt)
     t.userData.aimAt = undefined
-    expect(aimViewTap(camera([0, 0, 12]), canvas, SIZE / 2 + 150, SIZE / 2 - 80, [t])!.plane).toBe(2)
+    const cam = camera([0, 0, 12])
+    expect(aimViewTap(cam, canvas, SIZE / 2 + 150, SIZE / 2 - 80, [t])!.plane).toBe(2)
+    expect(opensUnder(cam, canvas, SIZE / 2 + 150, SIZE / 2 - 80, [t])).toBe(true)
+    // A shard is no such target, and nothing under the finger is none either.
+    expect(opensUnder(cam, canvas, SIZE / 2, SIZE / 2, [shardTarget(5, shardAt)])).toBe(false)
+    expect(opensUnder(cam, canvas, SIZE / 2, SIZE / 2, [])).toBe(false)
+  })
+
+})
+
+describe('Earth\'s hyperjump dots take a fingertip (owner, 2026-12-07: "Earth hyperjump anchors can\'t be tapped")', () => {
+  /**
+   * One dot at `dot`, seen from `away` along z, the tap `px` CSS pixels to its side on an 800px-high canvas, with a
+   * finger (or a mouse), a globe or none.
+   */
+  function hits(away: number, px: number, finger = true, globe: Globe | null = null, dot: [number, number, number] = [0, 0, 0]): Intersection[] {
+    const geometry = new BufferGeometry()
+    geometry.setAttribute('position', new Float32BufferAttribute(dot, 3))
+    const dots = new Points(geometry)
+    dots.updateMatrixWorld()
+    const cam = camera([0, 0, away])
+    const ray = new ThreeRaycaster()
+    ray.params.Points.threshold = 0.35
+    // The pixel's NDC: px to the right of the middle.
+    ray.setFromCamera(new Vector2((px / SIZE) * 2, 0), cam)
+    const out: Intersection[] = []
+    fingerPick(SIZE, () => finger, () => globe).call(dots, ray, out)
+    // The shared raycaster's threshold is left as it was.
+    expect(ray.params.Points.threshold).toBe(0.35)
+    return out
+  }
+
+  it('with a finger, within PICK_MIN_PX on screen at any distance, and never wider than that far off', () => {
+    // Far off (VIEW of Earth): 0.35 units is a few pixels; 10px still takes it, 20px does not.
+    expect(hits(2000, 10)).toHaveLength(1)
+    expect(hits(2000, PICK_MIN_PX + 6)).toHaveLength(0)
+    // Close by, the old 0.35 units is wider than a fingertip and stays.
+    expect(hits(2, 40)).toHaveLength(1)
+  })
+
+  it('with a mouse, as before: 0.35 units only', () => {
+    expect(hits(2000, 10, false)).toHaveLength(0)
+    expect(hits(2, 40, false)).toHaveLength(1)
+  })
+
+  it('never a dot the planet hides: one on the far side, past the limb, is not taken; one on the near crust is', () => {
+    // A globe of radius 100 at the origin; the eye 2000 off along z.
+    const globe: Globe = { centre: [0, 0, 0], radius: 100 }
+    // On the far crust, a little off the line of sight: within the finger's net, but behind the planet.
+    expect(hits(2000, 2, true, globe, [3, 0, -99.9])).toHaveLength(0)
+    // The same spot on the near crust is seen.
+    expect(hits(2000, 2, true, globe, [3, 0, 99.9])).toHaveLength(1)
+    // And a near-crust dot further out from the centre than the tap's ray (re-review: the ray's own point there lies
+    // inside the globe, the dot does not).
+    expect(hits(2000, 7, true, globe, [30, 0, 95.4])).toHaveLength(1)
   })
 })

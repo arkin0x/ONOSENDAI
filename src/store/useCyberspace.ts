@@ -1,7 +1,7 @@
 import { signerWaiting } from '../lib/authOpen'
 import { hopLanding, yieldTask } from '../lib/hopStage'
 import { statusMap, statusReader, withStatus, withStatuses } from '../lib/publishMap'
-import { laneNow, laneProofDone, laneSince } from '../lib/walkLaneStats'
+import { countingLanes, laneNow, laneProofDone, laneRecord, laneSidestepDone, laneSince } from '../lib/walkLaneStats'
 import { flyLanding } from '../lib/viewFly'
 import { chainHolders } from '../lib/chainHolders'
 import { bigintBitLimit, movementCapabilityIssue, rideCapabilityIssue } from '../lib/proofCapability'
@@ -205,6 +205,7 @@ import {
   formatWait,
 } from '../lib/cloud'
 import { nextStep, planSummary, type Ceilings, type PlanStep, type PlanSummary } from '../lib/movePlan'
+import { stepHeight, walkCeilings, walkHopCeiling, walkStepKind } from '../lib/walkSidestep'
 import { computeEnterProof } from '../lib/hyperspace/enter'
 import { addRecentView } from '../lib/viewAt'
 import { personalList } from './personalLists'
@@ -216,7 +217,8 @@ import { useSecrets } from './useSecrets'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { useChainUi } from './useChainUi'
 import type { SelfCrypto } from '../lib/muteList'
-import { forgetUnsent, unsentOf } from '../lib/unsent'
+import { forgetUnsent, grownFrom, unsentOf } from '../lib/unsent'
+import { newestEventOnRelays as newestOnRelaysOf } from '../lib/newestOnRelays'
 import { forgetOwnWatchMoves, freshenOwnWatch, ownWatchState, unexplainedMoves } from '../lib/ownWatch'
 import { kvGet, kvSet } from '../lib/kvStore'
 
@@ -229,6 +231,12 @@ function parsedChain(events: NostrEvent[]): ActionEvent[] {
   if (!actionsFor || actionsFor.events !== events) {
     const grown = appendedTo(actionsFor, events)
     actionsFor = grown ?? { events, actions: builtAlready.get(events) ?? buildChain(events), named: null }
+    // Noted by its array too (builtAlready), so another chain asked for in
+    // between (a take-back's, a game's) does not cost this one a whole build
+    // again when it is asked next: on the owner's 20,000-move chain one build is
+    // about 0.25 s on a server and a second or more on his phone, inside
+    // whatever asked (perf findings of 2026-12-06, the self-check's relay frame).
+    builtAlready.set(events, actionsFor.actions)
   }
   return actionsFor.actions
 }
@@ -243,6 +251,28 @@ function parsedChain(events: NostrEvent[]): ActionEvent[] {
  * concatenates), so the same array always has the same chain.
  */
 const builtAlready = new WeakMap<NostrEvent[], ActionEvent[]>()
+
+/**
+ * The parse of `from`, when the store holds one (parsedChain, builtAlready),
+ * noted for `to`: the same chain with the actions `ids` slimmed (lib/slimEvent.ts
+ * slimmedChain), their openings let go. The rules read every slim action as they
+ * read it whole, so only those actions' `mp` changes.
+ */
+/** Under test only: two parses of one chain are the same, row for row (adoptChain's fold memo). */
+function assertSameChain(a: ActionEvent[], b: ActionEvent[]): void {
+  if (JSON.stringify(a, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v)) !== JSON.stringify(b, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v))) {
+    throw new Error('adoptChain: the chain noted for the fold differs from the one its events build')
+  }
+}
+
+function carryParse(from: NostrEvent[], to: NostrEvent[], ids: readonly string[]): void {
+  const actions = actionsFor?.events === from ? actionsFor.actions : builtAlready.get(from)
+  if (!actions) return
+  const fresh = new Set(ids)
+  const slimMp = new Map<string, string | undefined>()
+  for (const e of to) if (fresh.has(e.id)) slimMp.set(e.id, e.tags.find((t) => t[0] === 'mp')?.[1])
+  builtAlready.set(to, actions.map((a) => ('mp' in a && slimMp.has(a.id) ? { ...a, mp: slimMp.get(a.id) } : a)))
+}
 
 /**
  * The chain of `events` from the one memoized, when `events` are its events
@@ -274,11 +304,31 @@ function appendedTo(memo: { events: NostrEvent[]; actions: ActionEvent[]; named:
  */
 function settledChain(events: NostrEvent[], prevEventId: string, pubkey: string): boolean {
   // parsedChain reads every author's spawns, adoptChain only `pubkey`'s: the same chain when all of them are its.
-  if (!events.every((e) => e.pubkey === pubkey)) return false
+  if (!allBy(events, pubkey)) return false
   const order = parsedChain(events)
   if (order.length === 0) return true
   if (order[0].fork !== undefined) return true
   return order[order.length - 1].id === prevEventId && order.length === events.length
+}
+
+/**
+ * Whether every event of `events` is by `pubkey`. Kept for the chain asked last, so a chain that is that one plus
+ * events at its end reads only those (lib/unsent.ts grownFrom): every head look the relays answer asks it, and on a
+ * long chain a pass over every event at every WALK step was most of what such an answer cost.
+ */
+let allByKept: { events: readonly NostrEvent[]; pubkey: string; all: boolean } | null = null
+function allBy(events: readonly NostrEvent[], pubkey: string): boolean {
+  const k = allByKept
+  if (k && k.pubkey === pubkey && k.events === events) return k.all
+  let all: boolean
+  if (k && k.pubkey === pubkey && k.all && grownFrom(k.events, events)) {
+    all = true
+    for (let i = k.events.length; i < events.length; i++) if (events[i].pubkey !== pubkey) { all = false; break }
+  } else {
+    all = events.every((e) => e.pubkey === pubkey)
+  }
+  allByKept = { events, pubkey, all }
+  return all
 }
 
 /** What signing a game's event came to (enterGame, signGameAction, exitGame): the event, or why not. */
@@ -1061,6 +1111,18 @@ export interface CyberspaceState {
   viewPin: () => void
   /** The zoom before the standing focus began, restored by clearFocus. */
   focusReturnScale: number | null
+  /**
+   * The zoom you were at when a far look began, or null when none is up (owner, 2026-12-11: "recall from a far look
+   * like earth brings you home at the zoom you had before the look, the way X does"). A far look is a look that changed
+   * the zoom itself: focusOn given a `scaleExp` other than the zoom you were at (EARTH, CYBERSPACE, a block or a station
+   * from a list or a number, a starred place, VIEW AT or a /C/ link that names a zoom, an item framed at another zoom).
+   * A look that keeps the zoom starts none and ends none: one naming no zoom (a SCANNED PLACE, a globe tap, a target's
+   * VIEW) or naming the zoom you are at (a block tapped in the scene, selectStopInScene; an item at 2^0 when you are at
+   * 2^0). Nor does a zoom by hand. RECALL then comes home at this zoom (store/padMode.ts viewToAvatar), which is
+   * focusReturnScale, the one X goes back to, unless you zoomed by hand in VIEW before the far look: then the hand zoom.
+   * Else RECALL keeps the zoom you are at. Cleared when the focus ends (clearFocus) and when RECALL comes home.
+   */
+  farLook: number | null
   /** Pubkeys being pointed at, keyed by pubkey. Persisted. */
   targets: Record<string, TrackedTarget>
   /**
@@ -1550,9 +1612,12 @@ export interface CyberspaceState {
   /** Whose chain that is. */
   focusPubkey: () => string
   /**
-   * The two positions the XOR readout compares: at the head, where you stand
+   * The two positions the XOR readout compares: at the head, and in VIEW (a
+   * free view that brought the cursor along, `focus.drive`), where you stand
    * and where the cursor is; in history, the action before the one shown and
-   * the one shown, so the readout explains what that hop cost.
+   * the one shown, so the readout explains what that hop cost. VIEW reads the
+   * cursor as the coordinate readout does (hud/Hud.tsx), so moving VIEW's
+   * cursor moves the bits (owner item 66, 2026-12-11).
    */
   readoutPair: () => [Position, Position]
   /** Which position the view centers on: cursor when active, avatar otherwise. */
@@ -3317,20 +3382,32 @@ let chainEpoch = 0
  * which holds it without an answer.
  */
 export function standingHead(pubkey: string): 'holds' | 'quiet' | 'ask' {
+  return standingHeadWhy(pubkey).answer
+}
+
+/**
+ * standingHead's answer, and which of its conditions decided it: the diagnostics count the reasons
+ * (lib/walkLaneStats.ts `look:why`), since every 'ask' is a question to the relays on that step (diag of
+ * 2026-12-06: one per step at block 101, and nothing said why).
+ */
+function standingHeadWhy(pubkey: string): { answer: 'holds' | 'quiet' | 'ask'; why: string } {
   const relays = ownWatchState(pubkey)
-  if (!relays) return 'ask'
+  if (!relays) return { answer: 'ask', why: 'no-watch' }
   const s = useCyberspace.getState()
-  if (s.identity.pubkey !== pubkey || s.held || s.chainConflict) return 'ask'
+  if (s.identity.pubkey !== pubkey) return { answer: 'ask', why: 'other-identity' }
+  if (s.held) return { answer: 'ask', why: 'held' }
+  if (s.chainConflict) return { answer: 'ask', why: 'conflict' }
   // The page's first look at the chain (COMPARING WITH RELAYS) has answered:
   // until then, or while it could not, the move asks the relays itself.
-  if (s.chainSync?.pubkey !== pubkey || s.chainSync.status !== 'done') return 'ask'
+  if (s.chainSync?.pubkey !== pubkey || s.chainSync.status !== 'done') return { answer: 'ask', why: 'first-look' }
   const events = s.events
   const inHand = (id: string): boolean => {
     for (let i = events.length - 1; i >= 0; i--) if (events[i].id === id) return true
     return false
   }
-  if (unexplainedMoves(pubkey, inHand) !== 0) return 'ask'
-  return relays.some((r) => r.current && r.pinned) ? 'holds' : 'quiet'
+  if (unexplainedMoves(pubkey, inHand) !== 0) return { answer: 'ask', why: 'moves-not-in-hand' }
+  if (relays.some((r) => r.current && r.pinned)) return { answer: 'holds', why: 'holds' }
+  return { answer: 'quiet', why: relays.some((r) => r.pinned) ? 'pinned-not-current' : 'no-pinned' }
 }
 
 async function confirmHead(retrying: () => void): Promise<string | null | typeof STALE_CONFIRMATION> {
@@ -3361,12 +3438,15 @@ async function confirmHead(retrying: () => void): Promise<string | null | typeof
   // newer, without asking again. Otherwise (no relay current, a move not in
   // hand, a catch-up out) the relays are asked as below.
   // After a pause the pinned relays may only be quiet: one round trip for a frame from each (no events), then read.
-  let standing = standingHead(pubkey)
+  const first = standingHeadWhy(pubkey)
+  let standing = first.answer
   if (standing === 'quiet') {
     await freshenOwnWatch(pubkey)
     if (chainEpoch !== epoch) return STALE_CONFIRMATION
     standing = standingHead(pubkey)
   }
+  // For the diagnostics: why this look asked the relays, or did not (first answer, then after a freshen).
+  if (countingLanes()) laneRecord(`look:${first.why}${first.answer === 'quiet' ? `>${standing}` : ''}`, 0)
   if (standing === 'holds') {
     relaysConfirmed.add(pubkey)
     vouch(pubkey)
@@ -3480,10 +3560,8 @@ export function newestOnRelays(events: NostrEvent[], published: Record<string, P
  * confirmChainEvents `anchorId`).
  */
 export function newestEventOnRelays(events: NostrEvent[], published: Record<string, PublishStatus>): NostrEvent | undefined {
-  let newest: NostrEvent | undefined
-  const status = statusReader(published)
-  for (const e of events) if ((newest === undefined || e.created_at > newest.created_at) && status(e.id) === 'ok') newest = e
-  return newest
+  // From the head back, as far as an earlier event could be as new (lib/newestOnRelays.ts).
+  return newestOnRelaysOf(events, published)
 }
 
 /** Said while a chain action waits for the saved chain's signatures to be checked. */
@@ -4499,7 +4577,8 @@ function statsFromChain(events: NostrEvent[], prev: ChainStats): ChainStats {
   let sidesteps = 0
   // Counted on the resolved chain, so a hop a game client signed inside a
   // bracket, which moves nobody (spec §8.11.4 rule 3), is not one of yours.
-  for (const a of buildChain(events)) {
+  // The chain parsedChain holds for this very array when there is one (adoptChain notes the one it built): never a second build.
+  for (const a of builtAlready.get(events) ?? buildChain(events)) {
     if (a.type === 'hop') hops++
     else if (a.type === 'sidestep') sidesteps++
   }
@@ -4611,6 +4690,11 @@ let requestId = 0
 /** The request id of the one hop a WALK step asked for, when it was not a route (a route says so on its plan, MovePlan.walk). */
 let walkHopId: number | null = null
 
+/** The tallest hop a WALK step signs: h12, or this machine's ceiling when lower (lib/walkSidestep.ts). HOP keeps the machine's own. */
+function walkCeiling(): number {
+  return walkHopCeiling(Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight()))
+}
+
 /**
  * WALK's lanes (arkinox, 2026-11-18: "When roaming in walk mode with fluid
  * on, I can't explore for more than a few seconds until I have to wait for my
@@ -4640,14 +4724,18 @@ let walkHopId: number | null = null
  * dropped with it, and nothing after it is kept or sent. The chain rules, the
  * events and what is published are unchanged.
  *
- * Only plain hops within this machine's ceiling go down lanes; a route
- * (a sidestep), a first move, a game or a chain choice waits for the lanes to
- * empty and goes the old way, one at a time (commitToward).
+ * Hops within WALK's hop ceiling go down lanes, and so does a step that is
+ * one sidestep (arkinox, RULED 2026-12-06: a WALK step that would need a hop
+ * above h12 sidesteps instead; lib/walkSidestep.ts). A route (several events),
+ * a first move, a game or a chain choice waits for the lanes to empty and
+ * goes the old way, one at a time (commitToward).
  */
 interface WalkLane {
   /** Where it moves from: where the lane before it lands, or your head. */
   from: Position
   to: Position
+  /** What it signs (lib/walkSidestep.ts walkStepKind). */
+  kind: 'hop' | 'sidestep'
   /** It ends where it starts (a step that undid the one before): nothing to prove or sign. */
   still: boolean
   state: 'waiting' | 'proving' | 'proved' | 'signing' | 'signed'
@@ -4853,8 +4941,10 @@ function moveAction(action: HosakaAction): ProofMode {
  * get their ceremony and the Nearby Loot list. Imported lazily: the shards
  * store imports this one.
  */
-function scanHeldKey(lookupId: string, keyHex: string): void {
-  void import('./useShards').then((m) => m.useShards.getState().rescan(lookupId, keyHex)).catch(() => { /* the relay was asked; a miss is a miss */ })
+function scanHeldKey(lookupId: string, keyHex: string, byHop = false): void {
+  // A hop's own region: asked again only once its last whole answer is a few minutes old (lib/regionAsks.ts
+  // RESCAN_FRESH_MS); a key bought is always asked about.
+  void import('./useShards').then((m) => m.useShards.getState().rescan(lookupId, keyHex, { reuseFresh: byHop })).catch(() => { /* the relay was asked; a miss is a miss */ })
 }
 
 /**
@@ -6300,7 +6390,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // finishing in budget (lib/calibration.ts). Routing, the sidestep landing
     // and the worker all use the same number, so a hop the machine cannot
     // finish becomes a sidestep at the real ceiling instead of a stalled tab.
-    const ceiling = Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight())
+    // A WALK step's ceiling is h12 at most (lib/walkSidestep.ts; arkinox,
+    // RULED 2026-12-06): above it the walk sidesteps, and HOP keeps the
+    // machine's own ceiling.
+    const ceiling = walk ? walkCeiling() : Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight())
     const estimate = estimateHopCost(
       position.x, position.y, position.z,
       cursor.x, cursor.y, cursor.z,
@@ -6344,7 +6437,13 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // step is this machine's whenever it has one; HOSAKA's caps enter only
     // at a boundary this machine cannot cross (nextActionFor makes the same
     // choice). Only a step nobody can take is refused here.
-    const ceilings = cloudCeilings()
+    // WALK plans with its own hop ceiling. The walls from h13 up to this
+    // machine's own hop ceiling were WALK hops and sidestep now (the ruling);
+    // a wall above that ceiling keeps its old stop: the profile's offload
+    // height, never below one above the machine's ceiling, so under LOOT or
+    // TIME the walk stops there (WALK_NEEDS_HOSAKA_MESSAGE) and HOP offers the
+    // paid hop that leaves the key, exactly as before.
+    const ceilings: Ceilings = walk ? walkCeilings(cloudCeilings(), ceiling) : cloudCeilings()
     const step = nextStep(position, cursor, ceilings)
     if (!step) return
     if (step.source === 'infeasible') {
@@ -6457,7 +6556,15 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const event = lane.event!
     const plane = lanes.plane
     const now = get()
-    const stats: ChainStats = { ...now.chain, hops: now.chain.hops + 1, totalOps: now.chain.totalOps + msg.totalOps, totalMs: now.chain.totalMs + msg.elapsedMs }
+    const side = lane.kind === 'sidestep'
+    const stats: ChainStats = {
+      ...now.chain,
+      hops: now.chain.hops + (side ? 0 : 1),
+      sidesteps: now.chain.sidesteps + (side ? 1 : 0),
+      totalOps: now.chain.totalOps + (side ? 0 : msg.totalOps),
+      totalHashes: now.chain.totalHashes + (side ? msg.totalOps : 0),
+      totalMs: now.chain.totalMs + msg.elapsedMs,
+    }
     const nextEvents = [...now.events, event]
     const nextPublished = withStatus(now.published, event.id, 'queued')
     set({
@@ -6485,7 +6592,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         eventId: event.id,
         at: Math.floor(Date.now() / 1000),
       }])
-      scanHeldKey(msg.region.lookupId, msg.region.keyHex)
+      scanHeldKey(msg.region.lookupId, msg.region.keyHex, true)
       if (get().cloudPrefs.profile === 'loot') {
         const n = Math.max(...msg.region.heights)
         void holdDestinationCubes(lane.to, plane, destinationHeights(n, localKeyCeiling()), MAX_COMPUTE_HEIGHT, 'hop', event.id)
@@ -6601,9 +6708,16 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       if (!live()) return
       // The steps after it were proved from this very id.
       if (event.id !== lane.id) { failLanes(WALK_SIGNED_OTHER_MESSAGE); return }
-      // Level 1 under its own signed id before it is kept (spec 5.11), as every hop computed here is.
-      const failed = localHopFailures(event, lane.prevCoordHex!, lane.to, lanes.plane, lane.prevId!)
-      if (failed.length > 0) { failLanes(`${LOCAL_CHECK_FAILED_MESSAGE} (${failed.join(', ')})`); return }
+      // Level 1 under its own signed id before it is kept (spec 5.11, 8.7.2), as every move computed here is.
+      if (lane.kind === 'sidestep') {
+        // Off the main thread, as a COMMIT's sidestep is checked (lib/sidestepCheck.ts).
+        const failed = await localSidestepFailures(event, lane.prevCoordHex!, lane.to, lanes.plane, lane.prevId!)
+        if (!live()) return
+        if (failed.length > 0) { failLanes(`${LOCAL_SIDESTEP_CHECK_FAILED_MESSAGE} (${failed.join(', ')})`); return }
+      } else {
+        const failed = localHopFailures(event, lane.prevCoordHex!, lane.to, lanes.plane, lane.prevId!)
+        if (failed.length > 0) { failLanes(`${LOCAL_CHECK_FAILED_MESSAGE} (${failed.join(', ')})`); return }
+      }
       lane.event = event
       lane.state = 'signed'
       landLanes(true, true)
@@ -6669,8 +6783,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     lane.proofId = id
     lane.state = 'proving'
     lane.askedAt = laneNow()
-    set({ pendingTarget: { ...lane.to }, pendingPlane: lanes.plane })
-    postProof({ id, mode: 'hop', from: lane.from, to: lane.to, plane: lanes.plane, prevEventId: lane.prevId!, maxComputeHeight: Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight()) })
+    set({ pendingTarget: { ...lane.to }, pendingPlane: lanes.plane, ...(get().proof.mode !== lane.kind ? { proof: { ...get().proof, mode: lane.kind } } : {}) })
+    postProof({ id, mode: lane.kind, from: lane.from, to: lane.to, plane: lanes.plane, prevEventId: lane.prevId!, maxComputeHeight: walkCeiling() })
   }
 
   /**
@@ -6702,19 +6816,21 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (msg.prevEventId !== undefined && msg.prevEventId !== lane.prevId) { failLanes(headMovedWords(get().events, 'Re-aim from where you are now.'), false); return settled }
     let template: EventTemplate | null = null
     try {
-      template = msg.mode === 'hop' && msg.hop && msg.hop.sealHex === msg.proofHash
-        ? hopTemplate({
-            createdAt: Math.max(Math.floor(Date.now() / 1000), lane.prevCreatedAt),
-            genesisId: get().genesisId,
-            previousId: lane.prevId!,
-            prevCoordHex: lane.prevCoordHex!,
-            to: lane.to,
-            plane: lanes.plane,
-            proofHash: msg.proofHash,
-            mn: msg.hop.mnHex,
-            mp: msg.hop.mpHex,
-          })
-        : null
+      const link = {
+        createdAt: Math.max(Math.floor(Date.now() / 1000), lane.prevCreatedAt),
+        genesisId: get().genesisId,
+        previousId: lane.prevId!,
+        prevCoordHex: lane.prevCoordHex!,
+        to: lane.to,
+        plane: lanes.plane,
+        proofHash: msg.proofHash,
+      }
+      // Signed as the action it was asked for, never the other.
+      template = msg.mode !== lane.kind
+        ? null
+        : msg.mode === 'sidestep'
+          ? (msg.sidestep ? sidestepTemplate({ ...link, ...msg.sidestep }) : null)
+          : (msg.hop && msg.hop.sealHex === msg.proofHash ? hopTemplate({ ...link, mn: msg.hop.mnHex, mp: msg.hop.mpHex }) : null)
     } catch {
       template = null
     }
@@ -6760,10 +6876,14 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // The same cell is no move only in the plane you are in: after a switch,
     // a step back onto your own cell is a move to it in the plane on screen.
     const still = samePosition(from, to) && (!empty || s.plane === s.headPlane)
+    let kind: 'hop' | 'sidestep' = 'hop'
     if (!still) {
-      const ceiling = Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight())
-      if (estimateHopCost(from.x, from.y, from.z, to.x, to.y, to.z, s.plane, ceiling).exceedsLimit) return 'serial'
-      if (movementCapabilityIssue('hop', from, to, s.plane)) return 'serial'
+      // A hop above WALK's ceiling is a sidestep when one sidestep is the whole step, else a route (lib/walkSidestep.ts).
+      const step = walkStepKind(from, to, s.plane, walkCeiling(), recommendedSidestepHeight())
+      // Above this machine's own hop ceiling the commit's planner decides, as before (it may stop for HOSAKA).
+      if (step === 'route' || stepHeight(from, to) > Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight())) return 'serial'
+      kind = step
+      if (movementCapabilityIssue(kind, from, to, s.plane)) return 'serial'
     }
     if (empty) {
       lanes.ownId = requestId
@@ -6776,7 +6896,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       set({ proof: { ...IDLE_PROOF, status: 'computing', mode: 'hop' } })
     }
     lanes.list.push({
-      from: { ...from }, to: { ...to }, still, state: 'waiting', proofId: null, prevId: null, prevCoordHex: null, prevCreatedAt: 0,
+      from: { ...from }, to: { ...to }, kind, still, state: 'waiting', proofId: null, prevId: null, prevCoordHex: null, prevCreatedAt: 0,
       template: null, by: '', id: null, coordHex: null, createdAt: 0, msg: null, event: null, signing: null, askedAt: 0, provedAt: 0,
     })
     // Never inside the hand-off itself: a still lane could land at once, and
@@ -6791,6 +6911,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   spectate: null,
   focus: null,
   focusReturnScale: null,
+  farLook: null,
   transit: null,
   targets: {},
   cursor: initial.position,
@@ -7304,6 +7425,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (get().chainConflict) { refuseSigning(msg, CHOOSE_FIRST_MESSAGE, true); return }
     if (get().prevEventId !== prevEventId) { headMovedUnder(isWalkProof(msg.id, msg.source)); return }
 
+    // A WALK route's sidestep, for ?diag=1 (lib/walkLaneStats.ts proof:sidestep:hH).
+    if (walking && msg.mode === 'sidestep' && msg.source !== 'cloud') laneSidestepDone(msg)
     const now = get()
     const stats: ChainStats = {
       // Rides are counted from the events (rideStatsOf), untouched here.
@@ -7371,7 +7494,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         eventId: event.id,
         at: Math.floor(Date.now() / 1000),
       }])
-      scanHeldKey(msg.region.lookupId, msg.region.keyHex)
+      scanHeldKey(msg.region.lookupId, msg.region.keyHex, true)
       // LOOT: the cubes around where it landed, up to what this machine computes.
       if (get().cloudPrefs.profile === 'loot') {
         const n = Math.max(...msg.region.heights)
@@ -7817,6 +7940,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       cursor: { ...anchor },
       exploreIndex: null,
       focusReturnScale: focus === null ? scaleExp : focusReturnScale,
+      // A new focus starts with no far look; one going on stays one.
+      farLook: focus === null ? null : get().farLook,
     })
   },
 
@@ -7850,6 +7975,11 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       ...(drive ? { cursor: { ...position } } : {}),
       // Remember the zoom once, at the first focus; later focus changes keep it.
       focusReturnScale: get().focus === null ? get().scaleExp : get().focusReturnScale,
+      // A look that changes the zoom starts a far look, remembering the zoom you were at, until the focus ends
+      // (farLook). One given the zoom you are at (a block tapped in the scene, an item at 2^0 when you are at 2^0)
+      // changes nothing, so it starts none. One going on stays, with the zoom from before it.
+      farLook: get().focus !== null && get().farLook !== null ? get().farLook
+        : scaleExp !== undefined && Math.round(scaleExp) !== get().scaleExp ? get().scaleExp : null,
       spectate: null,
       exploreIndex: null,
       anchor: { ...position },
@@ -7883,6 +8013,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // Back at the zoom the user left, not whatever the viewed thing chose.
       scaleExp: keepScale ? scaleExp : focusReturnScale ?? scaleExp,
       focusReturnScale: null,
+      farLook: null,
     })
   },
 
@@ -7944,7 +8075,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const head = events[events.length - 1]
     // Where the chain says you stand, plane bit included: the last recognized
     // action's C. Not `position` with `plane`: `plane` is the plane lined up
-    // for the next move (viewing EARTH lines up dataspace), and a boarding
+    // for the next move (a plane switch at your head lines up the other), and a boarding
     // built from it at a port in ideaspace named the right x, y and z in the
     // wrong plane, so its c no longer matched the C before it and the chain
     // was invalid from there (2026-10-06, a published chain on the relay).
@@ -8040,18 +8171,19 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // From a boarding, or chained from the stop the last ride reached (§4.3):
     // either way the head is on the line, and `c` is its coordinate.
     const line = lineStateOf(parsedChain(events))
+    // Every leaf was seeded by the head the ride started from (§5.3). Signed
+    // under any other `previous` it would be a ride whose every leaf is wrong,
+    // so a head that moved while the proof ran (a fork adopted from another
+    // device, or a respawn there that also ended the boarding) refuses the ride
+    // instead of publishing it, and says so before the no-boarding return below.
+    if (ride.previousId !== prevEventId) {
+      throw new Error('Your chain moved while the ride was computing, and the proof is bound to where it started. Ride again from here.')
+    }
     if (!transit && !line) return
     // Never a zero-length ride (arkinox, 2026-10-07): the backstop behind
     // startRide, which refuses one before any work is done.
     const zero = zeroLengthRideRefusal(ride.fromHeight, ride.toHeight, line?.fromHeight != null)
     if (zero) throw new Error(zero)
-    // Every leaf was seeded by the head the ride started from (§5.3). Signed
-    // under any other `previous` it would be a ride whose every leaf is wrong,
-    // so a head that moved while the proof ran (a fork adopted from another
-    // device) refuses the ride instead of publishing it.
-    if (ride.previousId !== prevEventId) {
-      throw new Error('Your chain moved while the ride was computing, and the proof is bound to where it started. Ride again from here.')
-    }
     // Where the identity stands: the last recognized action's C, so a skipped
     // action between the boarding and the ride does not move `c` (spec §8.9).
     const prevCoordHex = chainHead(parsedChain(events))?.coordHex ?? transit?.enterCoordHex ?? line?.coordHex
@@ -8262,6 +8394,18 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (!forked && head.id === cur.prevEventId && order.length === cur.events.length) return
     const byId = new Map(merged.map((e) => [e.id, e]))
     const chainEvents = forked ? merged : order.map((a) => byId.get(a.id)).filter((e): e is NostrEvent => !!e)
+    // The chain just built is the one these events build (builtAlready): the
+    // walk from the one spawn over exactly the events it visited, all of this
+    // key, meets the same single child at every row. So statsFromChain and
+    // derive below read it rather than building the whole chain twice more,
+    // about 0.5 s on a server for the owner's 20,000 moves, inside the relay
+    // frame that brought the stretch (perf findings of 2026-12-06). Not a
+    // forked chain, which keeps every event.
+    if (!forked && chainEvents.length === order.length) {
+      // Under test, the claim is held to: the chain these events build is the one noted.
+      if (import.meta.env.MODE === 'test') assertSameChain(buildChain(chainEvents), order)
+      builtAlready.set(chainEvents, order)
+    }
     // Relay events are on the wire; keep whatever of ours was already published.
     const okIds = new Set<string>([
       ...mine.map((e) => e.id),
@@ -8277,8 +8421,23 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // A catch-up's stretch goes into the chain, and its rows, already compact
     // (runDiet): the relays sent it and the pool checked it, so it is never
     // held or written whole only to be slimmed a moment later.
-    if (compactionKnownAllowed() && inRows(me)) d.events = slimmedChain(d.events, (id) => d.published[id] === 'ok' && !wantedWhole(id) && canonicalHolds(id), (e) => verifiedSigs.has(sigKey(e)), FULL_TAIL).events
-    const following = cur.atHead()
+    if (compactionKnownAllowed() && inRows(me)) {
+      const slim = slimmedChain(d.events, (id) => d.published[id] === 'ok' && !wantedWhole(id) && canonicalHolds(id), (e) => verifiedSigs.has(sigKey(e)), FULL_TAIL)
+      // Its parse goes with it, as the diet's does (carryParse): not a whole build at the next read.
+      if (slim.events !== d.events) carryParse(d.events, slim.events, slim.ids)
+      d.events = slim.events
+    }
+    // A different genesis is a newer spawn taking over.
+    const replaced = cur.events.length > 0 && d.genesisId !== cur.genesisId
+    // A respawn from another device ends the chain in hand, and with it a
+    // place in its history (exploreIndex) and a boarding of it (transit):
+    // both name the chain that is gone. Kept, the index pointed past the new
+    // chain's end, so the CHAIN chip read full as at the head while CHAT
+    // said "Come back to your head to talk" (owner, 2026-12-09: "i respawned
+    // and caught up on another device. now i cant chat"). A view or a
+    // spectation is about a place or a person, not the chain, and stays.
+    const stale = replaced && !forked
+    const following = cur.atHead() || (stale && cur.spectate === null && cur.focus === null)
     // What this fold cost and what it brought. Dropped actions are this
     // device's own work the fold left out of the chain (a newer spawn took
     // over); adopted ones are another device's, and are why the avatar just
@@ -8287,8 +8446,6 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const lost = cur.events.filter((e) => !kept.has(e.id))
     const dropped = lost.length
     const adopted = chainEvents.filter((e) => !seen.has(e.id)).length
-    // A different genesis is a newer spawn taking over.
-    const replaced = cur.events.length > 0 && d.genesisId !== cur.genesisId
     // A loss stays reported until it is read. The other device's events
     // arrive one fold at a time, so the fold that replaced your chain is
     // usually followed at once by one that only brings the rest of it; that
@@ -8313,6 +8470,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       plane: d.plane,
       headPlane: d.headPlane,
       positionHistory: d.positionHistory,
+      // History and a boarding of a chain a respawn replaced (`stale` above).
+      // Spectating, the history on show is theirs, and stays.
+      ...(stale ? { transit: null, ...(cur.spectate === null ? { exploreIndex: null } : {}) } : {}),
       // Follow to the new head only if you were living at it; browsing history
       // or spectating keeps its view while the chain updates underneath.
       // In WALK the cursor is the walk's predicted head (store/useWalk.ts),
@@ -8396,7 +8556,6 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       label: (t.name ?? `${t.npub.slice(0, 12)}…${t.npub.slice(-4)}`).toUpperCase(),
       color: targetColor(t.pubkey),
       at: t.position,
-      person: true,
     })),
 
   signEvent: (template, patienceMs, late) => signEvent(template, patienceMs, undefined, late),
@@ -9317,8 +9476,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   focusPubkey: () => get().spectate?.pubkey ?? get().identity.pubkey,
 
   readoutPair: () => {
-    const { exploreIndex, position, cursor, anchor } = get()
-    if (get().atHead()) return [position, cursor]
+    const { exploreIndex, position, cursor, anchor, focus, spectate, transit } = get()
+    const freeView = focus?.drive === true && exploreIndex === null && spectate === null && transit === null
+    if (freeView || get().atHead()) return [position, cursor]
     const chain = get().focusChain()
     const i = exploreIndex ?? chain.length - 1
     const here = chain[i]?.position ?? anchor
@@ -9580,11 +9740,7 @@ async function dietOnce(): Promise<void> {
   // owner's chain: the 1,023 ms diet task at load in his diag of 2026-12-04 (a session's newest moves still whole).
   const fresh = new Set(ids)
   const slimNow = events.filter((e) => fresh.has(e.id))
-  if (actionsFor && actionsFor.events === s.events) {
-    const slimMp = new Map<string, string | undefined>()
-    for (const e of slimNow) slimMp.set(e.id, e.tags.find((t) => t[0] === 'mp')?.[1])
-    builtAlready.set(events, actionsFor.actions.map((a) => ('mp' in a && slimMp.has(a.id) ? { ...a, mp: slimMp.get(a.id) } : a)))
-  }
+  carryParse(s.events, events, ids)
   if (coveredFor === pubkey) for (const e of slimNow) if (coveredByRows.has(e.id)) coveredByRows.set(e.id, e)
   useCyberspace.setState({ events })
   void slimRows(pubkey, ids)

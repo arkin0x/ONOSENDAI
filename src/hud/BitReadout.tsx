@@ -27,7 +27,8 @@
  * thing: a floating handle that brings an instrument back.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { setStatusPanel, usePanelTop, useStatusPanel, useStatusPanelOpen } from './statusPanels'
 import { WINDOW_BITS, xorReadout } from '../lib/bits'
 import { useCyberspace } from '../store/useCyberspace'
@@ -95,16 +96,11 @@ export function BitReadout(): JSX.Element {
   // The window can be read as binary, where the wall is a shape, or as hex,
   // where it is compact. Tapping the open grid flips between them.
   const [hex, setHex] = useState(false)
-  // At the head: you and the cursor. In history: the hop into the action
-  // shown, so scrubbing the chain reads each crossing's cost off the bits.
-  const [from, to] = useCyberspace((s) => s.readoutPair())
   const scaleExp = useCyberspace((s) => s.scaleExp)
-  const axes = useCyberspace((s) => s.axes())
-  const columns = xorReadout(from, to, axes, scaleExp)
 
   return (
     <div className="bits">
-      {/* The HUD plate (styles.css .hudplate), drawn its old size inside a 44px tall tap area. */}
+      {/* The HUD plate (styles.css .hudplate), the status row's chip size: the plate is the whole 44px tap area. */}
       <button
         className={`bits__toggle${open ? ' is-open' : ''}`}
         onContextMenu={(e) => e.preventDefault()}
@@ -125,44 +121,68 @@ export function BitReadout(): JSX.Element {
           title={hex ? 'Tap for binary' : 'Tap for hex'}
           onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); setHex((v) => !v) }}
         >
-          {columns.map((c) => (
-            <div className="bits__col" key={c.axis}>
-              {/* The heading carries the same two lead-ins as the rows below it,
-                  empty, so the axis letter sits over its own first bit instead
-                  of floating a cell to the left of the column. */}
-              <div className="bits__head">
-                <span className="bits__key">{'    '}</span>
-                {!hex && <Slot />}
-                {c.axis.toUpperCase()} h={c.height}
-              </div>
-              {hex ? (
-                <>
-                  <div className="bits__row--pos"><span className="bits__key">{'pos '}</span>{toHex(c.avatar)}</div>
-                  <div className="bits__row--trg"><span className="bits__key">{'trg '}</span>{toHex(c.cursor)}</div>
-                  <div className="bits__row--xor"><span className="bits__key">{'xor '}</span>{toHex(c.xor)}</div>
-                </>
-              ) : (
-                <>
-                  <Row tone="pos" bits={c.avatar} />
-                  <Row tone="trg" bits={c.cursor} />
-                  <Row
-                    tone="xor"
-                    above={c.hiddenAbove}
-                    below={c.hiddenBelow}
-                    bits={
-                      <>
-                        <span className="bits__matched">{c.matched}</span>
-                        <span className="bits__wall">{c.wall}</span>
-                        {c.rest}
-                      </>
-                    }
-                  />
-                </>
-              )}
-            </div>
-          ))}
+          <BitColumns hex={hex} scaleExp={scaleExp} />
         </div>
       )}
     </div>
+  )
+}
+
+/**
+ * The opened grid's columns. Only mounted while the readout is open, so the closed chip never follows the cursor at
+ * all. At the head and in VIEW: you and the cursor (VIEW's own, wherever it is; store readoutPair, owner item 66,
+ * 2026-12-11). In history: the hop into the action shown, so scrubbing the chain reads each crossing's cost off the
+ * bits. The store changes many times a frame while flying, so the pair is read as its six coordinates, compared one by
+ * one: this draws again only when a coordinate or the axes change, and the columns are worked out only then.
+ */
+function BitColumns({ hex, scaleExp }: { hex: boolean; scaleExp: number }): JSX.Element {
+  const [fx, fy, fz, tx, ty, tz] = useCyberspace(useShallow((s) => {
+    const [from, to] = s.readoutPair()
+    return [from.x, from.y, from.z, to.x, to.y, to.z]
+  }))
+  const axes = useCyberspace((s) => s.axes())
+  const columns = useMemo(
+    () => xorReadout({ x: fx, y: fy, z: fz }, { x: tx, y: ty, z: tz }, axes, scaleExp),
+    [fx, fy, fz, tx, ty, tz, axes, scaleExp],
+  )
+  return (
+    <>
+      {columns.map((c) => (
+        <div className="bits__col" key={c.axis}>
+          {/* The heading carries the same two lead-ins as the rows below it,
+              empty, so the axis letter sits over its own first bit instead
+              of floating a cell to the left of the column. */}
+          <div className="bits__head">
+            <span className="bits__key">{'    '}</span>
+            {!hex && <Slot />}
+            {c.axis.toUpperCase()} h={c.height}
+          </div>
+          {hex ? (
+            <>
+              <div className="bits__row--pos"><span className="bits__key">{'pos '}</span>{toHex(c.avatar)}</div>
+              <div className="bits__row--trg"><span className="bits__key">{'trg '}</span>{toHex(c.cursor)}</div>
+              <div className="bits__row--xor"><span className="bits__key">{'xor '}</span>{toHex(c.xor)}</div>
+            </>
+          ) : (
+            <>
+              <Row tone="pos" bits={c.avatar} />
+              <Row tone="trg" bits={c.cursor} />
+              <Row
+                tone="xor"
+                above={c.hiddenAbove}
+                below={c.hiddenBelow}
+                bits={
+                  <>
+                    <span className="bits__matched">{c.matched}</span>
+                    <span className="bits__wall">{c.wall}</span>
+                    {c.rest}
+                  </>
+                }
+              />
+            </>
+          )}
+        </div>
+      ))}
+    </>
   )
 }

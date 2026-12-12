@@ -4,7 +4,7 @@
  * number key over a tile, a drag onto a slot, the long press's EMPTY SLOT and
  * MOVE, PLACE in MAIN leaving TERRAIN be, PLACE HERE in VIEW opening the
  * right deploy, the cards staying for AGAIN, VIEW's greyed block slots and its
- * keys stepping aside for the workshop, and the MOVE card's NEAR and FAR.
+ * keys stepping aside for the workshop, and the MOVE card's distance.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -29,9 +29,8 @@ import { heldAt, slotOf, withHeld, type HeldEntry } from '../../lib/terrain/hotb
 import { HotbarSlots, ViewHotbar, pressSlot, tapSlot, useSlotMenu } from '../Hotbar'
 import { bagClosed, useBagOpen } from '../bagOpen'
 import { SLOT_DRAG_TYPE, SlotStrip, ToSlotButton, sendByKey, slotDropProps, suggestSlot, useSlotPick } from '../SlotStrip'
-import { backToMain, canNudge, distanceWords, placeHeldFromMain, placeHeldFromView, useHotbarReturn } from '../../store/hotbarPlace'
+import { backFromPlacing, distanceWords, placeHeldFromMain, placeHeldFromView, useHotbarReturn } from '../../store/hotbarPlace'
 import { useViewToggle } from '../../store/viewToggle'
-import { AXIS_MAX } from 'cyberspace-core'
 import { LONG_PRESS_MS } from '../TerrainView'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useShards } from '../../store/useShards'
@@ -284,9 +283,15 @@ describe('PLACE from a typed slot', () => {
     expect(pad.mode).toBe('view')
   })
 
-  it('AGAIN: a placement lined up again keeps the cards; DONE goes back to MAIN, TERRAIN\'s way back kept', async () => {
+  it('AGAIN: a placement lined up again keeps the cards; DONE stays in VIEW at the cursor, its hotbar up, VIEW\'s button still the way to MAIN (owner, 2026-12-09)', async () => {
     useTerrain.setState({ inventory: withHeld(bar([5]), shardEntry, 1), from: 'hop' })
-    inView()
+    // A real VIEW (not the stand-in): DONE's way back is read from it.
+    useCyberspace.setState({ viewing: realViewing })
+    const cs0 = useCyberspace.getState()
+    cs0.viewAt({ ...cs0.cursor }, cs0.plane, 'VIEW')
+    pad.mode = 'view'
+    useViewToggle.setState({ fromMain: true, terrainFrom: 'hop' })
+    expect(useCyberspace.getState().viewing()).toBe(true)
     placeHeldFromView(() => {})
     const first = useShards.getState().pending
     // A hide lines the same thing up again (useShards placedLast): a new pending, never null in between.
@@ -295,11 +300,37 @@ describe('PLACE from a typed slot', () => {
     expect(pad.entered).toBe(0)
     expect(useHotbarReturn.getState().on).toBe(true)
     // DONE: nothing lined up any more.
+    const cursor = { ...useCyberspace.getState().cursor }
     useShards.setState({ pending: null })
     await settled()
-    expect(pad.entered).toBe(1)
-    expect(useTerrain.getState().from).toBe('hop')
+    // Not back to first person: VIEW, where the cursor was, the cursor unmoved.
+    expect(pad.entered).toBe(0)
+    expect(useBuilder.getState().active).toBe(false)
+    const cs = useCyberspace.getState()
+    expect(cs.viewing()).toBe(true)
+    expect(cs.cursor).toEqual(cursor)
+    expect(cs.focus?.position).toEqual(cursor)
+    expect(useViewToggle.getState()).toMatchObject({ fromMain: true, terrainFrom: 'hop' })
     expect(useHotbarReturn.getState().on).toBe(false)
+  })
+
+  it('MAIN back first (VIEW pressed with the copy docked, the tutorial\'s next step): no view is put over MAIN (review of the placing PR)', async () => {
+    useTerrain.setState({ inventory: withHeld(bar([5]), shardEntry, 1), from: 'hop' })
+    useCyberspace.setState({ viewing: realViewing })
+    const cs0 = useCyberspace.getState()
+    cs0.viewAt({ ...cs0.cursor }, cs0.plane, 'VIEW')
+    pad.mode = 'view'
+    placeHeldFromView(() => {})
+    const lined = useShards.getState().pending
+    useShards.setState({ pending: lined ? { ...lined } : null })
+    await settled()
+    // MAIN comes back, then the copy stands down.
+    pad.mode = 'terrain'
+    useCyberspace.setState({ focus: null })
+    useShards.setState({ pending: null })
+    await settled()
+    expect(useCyberspace.getState().focus).toBeNull()
+    expect(useCyberspace.getState().viewing()).toBe(false)
   })
 
   it('a copy stood down and a new deploy lined up in its place: still in BUILD with the cards, and DONE still comes home', async () => {
@@ -315,38 +346,25 @@ describe('PLACE from a typed slot', () => {
     expect(useHotbarReturn.getState().on).toBe(true)
     useShards.setState({ pending: null })
     await settled()
-    expect(pad.entered).toBe(1)
+    expect(pad.entered).toBe(0)
+    expect(useCyberspace.getState().viewing()).toBe(true)
   })
 
-  it('backToMain does nothing when no placement from the hotbar is on', () => {
-    backToMain()
+  it('backFromPlacing does nothing when no placement from the hotbar is on', () => {
+    backFromPlacing()
     expect(pad.entered).toBe(0)
   })
 })
 
 describe('the MOVE card', () => {
-  const at = (cursor: Partial<Record<'x' | 'y' | 'z', bigint>>, position: Partial<Record<'x' | 'y' | 'z', bigint>> = {}) => ({
-    cursor: { x: 100n, y: 100n, z: 100n, ...cursor },
-    position: { x: 100n, y: 100n, z: 100n, ...position },
-  })
-
   it('shows the distance with no cap: exact, then as a power of two far off', () => {
     expect(distanceWords(4382)).toBe('4382')
     expect(distanceWords(2 ** 31)).toBe('2^31')
   })
-
-  it('FAR stops at the edge of space along the axis; NEAR does not; neither on your avatar', () => {
-    expect(canNudge(1, at({ x: 120n }))).toBe(true)
-    expect(canNudge(1, at({ x: AXIS_MAX }))).toBe(false)
-    expect(canNudge(-1, at({ x: AXIS_MAX }))).toBe(true)
-    expect(canNudge(1, at({ z: 0n }))).toBe(false)
-    expect(canNudge(1, at({}))).toBe(false)
-    expect(canNudge(-1, at({}))).toBe(false)
-  })
 })
 
 describe('the hotbar in VIEW', () => {
-  it('a block slot is greyed with its slash in place; choosing it stays in VIEW, says nothing; PLACE HERE with it goes back to MAIN', async () => {
+  it('a block slot is greyed with its slash in place; choosing it stays in VIEW, says nothing; placeHeldFromView with it goes back to MAIN (PLACE HERE itself hides)', async () => {
     pad.mode = 'view'
     useViewToggle.setState({ fromMain: true, terrainFrom: null })
     useTerrain.setState({ message: null })
@@ -417,5 +435,28 @@ describe('the hotbar in VIEW', () => {
     await m.unmount()
     useCyberspace.setState({ viewing: realViewing })
     useViewToggle.setState({ fromMain: false, terrainFrom: null })
+  })
+})
+
+describe('the slot menu and the bag', () => {
+  it('opening the bag puts the menu away, and a MOVE waiting with it (review, 2026-12-09)', async () => {
+    useTerrain.setState({ sheet: false })
+    const m = await mount(createElement(HotbarSlots, { view: true }))
+    try {
+      useSlotMenu.setState({ open: 3, moving: null })
+      await settled()
+      useTerrain.setState({ sheet: true })
+      await settled()
+      expect(useSlotMenu.getState()).toMatchObject({ open: null, moving: null })
+      useTerrain.setState({ sheet: false })
+      useSlotMenu.setState({ open: null, moving: 2 })
+      await settled()
+      useTerrain.setState({ sheet: true })
+      await settled()
+      expect(useSlotMenu.getState()).toMatchObject({ open: null, moving: null })
+    } finally {
+      useTerrain.setState({ sheet: false })
+      await m.unmount()
+    }
   })
 })

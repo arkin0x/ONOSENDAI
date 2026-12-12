@@ -129,9 +129,11 @@ describe('days and streaks', () => {
 })
 
 describe('rarity', () => {
-  it('the rare band by the owner\'s targets, then the veins; the ground has none', () => {
-    expect(rarityOf(197)).toBe(1 / 10000)
-    expect(rarityOf(193)).toBe(1 / 500)
+  it('the rare band by the owner\'s targets at the revision fresh chunks are surveyed at (4: the doubling curve), then the veins; the ground has none', () => {
+    expect(rarityOf(197)).toBe(1 / 2168)
+    expect(rarityOf(193)).toBe(1 / 26)
+    // Glowcore, about an hour of play, stays commoner than the commonest rare block (Voidpearl, about two).
+    expect(rarityOf(42)!).toBeGreaterThan(rarityOf(193)!)
     expect(rarityOf(42)!).toBeLessThan(rarityOf(40)!)
     expect(rarityOf(1)).toBeNull()
     expect(rarestMined({ 1: 300, 40: 2, 42: 1 })).toBe(42)

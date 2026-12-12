@@ -10,12 +10,18 @@
  * (tap to stop targeting, as everywhere else that button appears). A row's
  * picture opens the person's profile, as every avatar does (ProfileTap);
  * closing it comes back to the list, still open.
+ *
+ * Each row's eye hides that avatar from view, its body in the scene and its
+ * HUD marker, and the eye on the title line hides everyone (owner,
+ * 2026-12-09, item #14; store/avatarHide.ts). Someone you target still
+ * shows. Hidden is this device's view only: nothing is published or muted.
+ * A hidden row stays listed and counted, dimmed, so it can be shown again.
  */
 
-import { setStatusPanel, useStatusPanel, useStatusPanelOpen } from './statusPanels'
+import { setStatusPanel, useDropUnderChip, useStatusPanel, useStatusPanelOpen } from './statusPanels'
 import { useEffect, useRef, useState } from 'react'
 import { ModalClose } from './ui/ModalClose'
-import { Users } from 'lucide-react'
+import { Eye, EyeOff, Users } from 'lucide-react'
 import { useCyberspace } from '../store/useCyberspace'
 import { REFRESH_MS, lookAgain, refreshPresence, sectorKey, sectorPeople, usePresence, type Person } from '../store/usePresence'
 import { useChat } from '../store/useChat'
@@ -27,6 +33,7 @@ import type { Plane } from 'cyberspace-core'
 import { useEscape } from '../hooks/useEscape'
 import { useMutes } from '../store/useMutes'
 import { targetColor } from '../lib/targets'
+import { hiddenIn, toggleAllHidden, toggleAvatarHidden, useHideChoice, type HideChoice } from '../store/avatarHide'
 
 function ageLabel(at: number, now: number): string {
   const s = Math.max(0, now - at)
@@ -97,14 +104,21 @@ function useListOrder<T extends Pick<Person, 'pubkey' | 'position' | 'lastActive
   return next.list
 }
 
-function Row({ person, now }: { person: Person; now: number }): JSX.Element {
+/** The eye's icon size: the people icon's, in a 26px box like the ✕ and TARGET beside it. */
+const EYE_PX = 13
+
+function Row({ person, now, hide }: { person: Person; now: number; hide: HideChoice }): JSX.Element {
   const profile = useProfile(person.pubkey)
   const me = useCyberspace((s) => s.position)
   const on = useCyberspace((s) => !!s.targets[person.pubkey])
   const name = profile?.name ?? `${person.pubkey.slice(0, 12)}…`
   const far = farFrom(person, me)
+  const hidden = hiddenIn(hide, person.pubkey)
+  // Out of view only while not a target: a target shows whatever its eye says, so its row is lit and its eye open.
+  // The choice is kept, and is back in force once they are no longer a target.
+  const out = hidden && !on
   return (
-    <li className="presence__row">
+    <li className={`presence__row${out ? ' is-hidden' : ''}`}>
       {/* The picture opens their profile over the list, which is there again when it closes (modalStack; owner, 2026-11-14). */}
       <ProfileTap pubkey={person.pubkey} title={name}><ProfilePic pubkey={person.pubkey} size={20} /></ProfileTap>
       <span className="presence__who">
@@ -118,6 +132,14 @@ function Row({ person, now }: { person: Person; now: number }): JSX.Element {
         title={on ? 'Stop targeting' : 'Target'}
         onClick={() => useCyberspace.getState().toggleTarget(person.pubkey, profile?.name ?? null)}
       >{on ? 'TARGETED' : 'TARGET'}</button>
+      <button
+        type="button"
+        className={`targets__toggle targets__toggle--mini presence__eye${out ? ' is-hidden' : ''}`}
+        aria-pressed={hidden}
+        aria-label={hidden ? `Show ${name}` : `Hide ${name}`}
+        title={hidden ? 'Show' : 'Hide'}
+        onClick={() => toggleAvatarHidden(person.pubkey)}
+      >{out ? <EyeOff size={EYE_PX} strokeWidth={2.25} aria-hidden /> : <Eye size={EYE_PX} strokeWidth={2.25} aria-hidden />}</button>
     </li>
   )
 }
@@ -200,6 +222,9 @@ export function PresenceChip(): JSX.Element | null {
   const others = sectorPeople(people, me, blocked).sort((a, b) => b.lastActive - a.lastActive)
   // Open, every one counted, nearest first, the order steady for REORDER_MS at a time (coordinator, 2026-12-03).
   const listed = useListOrder(others, open)
+  const hide = useHideChoice()
+  // The open list right under this chip, wherever the chip sits in the row (statusPanels.ts placeDropUnderChip).
+  const dropRef = useDropUnderChip()
   // Gone when there is nothing to say and nobody is reading it. Open, it
   // stays until closed, whatever the scan does meanwhile.
   if (away) return null
@@ -209,7 +234,7 @@ export function PresenceChip(): JSX.Element | null {
   const title = "Tap for what this is doing. An arrival lights this chip"
     + (muted ? "; the sound is off, which is the chat's mute." : " and chimes; the chat's mute silences it.")
   // Compact, in the status row (owner, 2026-12-03): the people icon and the count. Open, the names drop
-  // under the row (anchored to the row, styles.css .presence--drop), so the row itself never grows or moves.
+  // under the chip (laid over the row, styles.css .presence--drop), so the row itself never grows or moves.
   return (
     <div className={`statchip-wrap${open ? ' is-open' : ''}`} role="status">
       <button
@@ -224,16 +249,26 @@ export function PresenceChip(): JSX.Element | null {
         <span className="statchip__n">{others.length > 0 ? others.length : loading ? '…' : stopped ? '?' : 0}</span>
       </button>
       {open && (
-        <div className="hyperbar presence is-open presence--drop hudplate hudpanel chamfered">
+        <div ref={dropRef} className="hyperbar presence is-open presence--drop hudplate hudpanel chamfered">
           <div className="presence__droptop">
             <span className="hyperbar__label">{label}</span>
-            <ModalClose onClose={() => setOpen(false)} title="Close (Esc)" />
+            <span className="presence__dropacts">
+              <button
+                type="button"
+                className={`targets__toggle targets__toggle--mini presence__eye${hide.all ? ' is-hidden' : ''}`}
+                aria-pressed={hide.all}
+                aria-label={hide.all ? 'Show everyone' : 'Hide everyone'}
+                title={hide.all ? 'Show everyone' : 'Hide everyone'}
+                onClick={toggleAllHidden}
+              >{hide.all ? <EyeOff size={EYE_PX} strokeWidth={2.25} aria-hidden /> : <Eye size={EYE_PX} strokeWidth={2.25} aria-hidden />}</button>
+              <ModalClose onClose={() => setOpen(false)} title="Close (Esc)" />
+            </span>
           </div>
           <p className="presence__explain">{stopped ? 'The search could not finish. Close and open this to try again.' : 'Searching cyberspace for nearby avatars.'}</p>
           {others.length > 0 && (
             <ul className="presence__list">
               {/* Every one counted, nearest first; the list scrolls inside the panel (styles.css .presence__list). */}
-              {listed.map((p) => <Row key={p.pubkey} person={p} now={now} />)}
+              {listed.map((p) => <Row key={p.pubkey} person={p} now={now} hide={hide} />)}
             </ul>
           )}
         </div>

@@ -32,6 +32,7 @@ import { sealBroken, useMessagesRead } from '../store/useMessagesRead'
 import { MessageText } from './CashuCard'
 import { Seal } from './LetterSeal'
 import { useDecodeReveal } from './useDecodeReveal'
+import { CyberspaceLinkText } from './CyberspaceLinkText'
 
 export function LetterCard({ item, author, mine }: {
   item: { key: string; lineage?: string; text?: string; event?: { tags?: string[][] } }
@@ -79,7 +80,8 @@ function LetterWords({ text, seedKey, plan, skipped }: { text: string; seedKey: 
   const { shown, done } = useDecodeReveal(text, seedKey, plan, skipped)
   const body = (
     <span className={`letter__stack${done ? ' is-done' : ''}`}>
-      <span className="letter__ghost">{text}</span>
+      {/* Tappable links once the words have resolved; while they decode, a tap shows them (useDecodeReveal). */}
+      <span className="letter__ghost">{done ? <CyberspaceLinkText text={text} /> : text}</span>
       {!done && <span className="letter__shown" aria-hidden="true">{glyphRuns(shown, text).map((r, i) => (r.glyph ? <span key={i} className="g">{r.text}</span> : r.text))}</span>}
     </span>
   )

@@ -5,7 +5,7 @@
  * - the tabs: MINING, BLUEPRINTS, SHARDS, ITEMS, then MAKE; RESOURCES is MINING wherever it shows;
  * - MINING: TOOLS (the Compiler and the Quarry Charges, always, on the hotbar or not) over BLOCKS, each a heading;
  * - ITEMS: KEY ITEMS first, then OTHER LOOT, right under the tabs; KEY ITEMS' MINE / FEED, OTHER LOOT's kinds and
- *   BLUEPRINTS' MINE / HELD / BUILT / ARCHIVED are tabs of one pattern, each as wide as its words (TabStrip `fit`);
+ *   BLUEPRINTS' CREATED / OBTAINED / BUILT / ARCHIVED are buttons acting as tabs in SHARDS' MINE / FEED look (ChipTabs);
  * - the words gone: no "Tap a ... to equip it in slot n" or "... to place or equip it" on any tab, no name repeated
  *   and no "You didn't make this." when something is picked (the reason is PLACE's tooltip), no fade over KEY ITEMS'
  *   line;
@@ -67,7 +67,7 @@ import { pulseSlot, useSlotPulse } from '../slotPulse'
 import { PULSE_MS, PULSE_STILL_MS, SlotPulse, slotElement } from '../SlotPulse'
 import { ItemThumb } from '../../hud/ItemThumb'
 import { MESSAGE_PICTURE, MESSAGE_PICTURE_SMALL, messagePictureFor } from '../../hud/MessageThumb'
-import { TabStrip } from '../../hud/ui/TabStrip'
+import { ChipTabs } from '../../hud/ui/ChipTabs'
 import { KEY_ITEMS_NOTE } from '../../hud/InventoryPanel'
 import '../../hud/blueprint/BlueprintsModal'
 import { RESOURCES_LABEL } from '../../hud/ResourcesSection'
@@ -96,8 +96,14 @@ const isUnder = (h: Host, root: Host): boolean => {
   const walk = (n: Host | string): boolean => typeof n !== 'string' && (n === h || n.children.some(walk))
   return walk(root)
 }
-/** The strip around a tablist (TabStrip's own div). */
-const stripOf = (m: Mounted, label: string): Host | undefined => m.all().find((h) => has(h, 'tabstrip') && h.children.some((c) => typeof c !== 'string' && c.props['aria-label'] === label))
+/** A row of buttons acting as tabs (hud/ui/ChipTabs.tsx), by its accessible name. */
+const stripOf = (m: Mounted, label: string): Host | undefined => m.all().find((h) => h.props.role === 'tablist' && h.props['aria-label'] === label)
+/** A row in SHARDS' MINE / FEED look: the chips' row, every button in it the house chip. */
+const chipRow = (m: Mounted, label: string): boolean => {
+  const row = stripOf(m, label)
+  const tabs = row ? m.all().filter((h) => h.props.role === 'tab' && isUnder(h, row)) : []
+  return !!row && has(row, 'bagshards__chips') && tabs.length > 0 && tabs.every((t) => has(t, 'bagshards__chip') && has(t, 'chamfered'))
+}
 /** The line over the list: its buttons, left to right. */
 const lineButtons = (m: Mounted): Host[] => {
   const line = m.all().find((h) => has(h, 'bagpick'))
@@ -224,28 +230,40 @@ describe('ITEMS and BLUEPRINTS: sub-tabs right under the tabs, all one pattern',
     } finally { await m.unmount() }
   })
 
-  it('KEY ITEMS\' MINE and FEED are tabs as OTHER LOOT\'s kinds are, each as wide as its words; BLUEPRINTS\' lists too', async () => {
+  it('every row under the bag\'s tabs is SHARDS\' MINE / FEED buttons: ITEMS\' chips, KEY ITEMS\' MINE and FEED, OTHER LOOT\'s kinds, BLUEPRINTS\' lists, SHARDS', async () => {
     holdSome()
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press(/^ITEMS$/)
       expect(stripTabs(m, 'Key items to show').map(textOf)).toEqual(['MINE 1', 'FEED'])
-      expect(has(stripOf(m, 'Key items to show')!, 'tabstrip--fit')).toBe(true)
+      expect(chipRow(m, 'Kinds of items')).toBe(true)
+      expect(chipRow(m, 'Key items to show')).toBe(true)
       // The old row of tag buttons is gone.
       expect(m.all().some((h) => has(h, 'held__tabs'))).toBe(false)
       await m.press(/^OTHER LOOT/)
       expect(stripTabs(m, 'Kinds of loot').map(textOf)).toEqual(['ALL 2', 'MESSAGES 2'])
-      expect(has(stripOf(m, 'Kinds of loot')!, 'tabstrip--fit')).toBe(true)
+      expect(chipRow(m, 'Kinds of loot')).toBe(true)
       await m.press(/^BLUEPRINTS$/)
-      expect(stripTabs(m, 'Blueprints to show').map(textOf)).toEqual(['MINE 0', 'HELD 0', 'BUILT 0'])
-      expect(has(stripOf(m, 'Blueprints to show')!, 'tabstrip--fit')).toBe(true)
+      expect(stripTabs(m, 'Blueprints to show').map(textOf)).toEqual(['CREATED 0', 'OBTAINED 0', 'BUILT 0'])
+      expect(chipRow(m, 'Blueprints to show')).toBe(true)
+      await m.press(/^SHARDS$/)
+      expect(chipRow(m, 'Whose shards')).toBe(true)
+      // No tab look and no key hint left under the bag's own tabs.
+      const body = m.all().find((h) => has(h, 'terrain-sheet__body'))!
+      expect(m.all().some((h) => has(h, 'tabstrip') || (h.type === 'kbd' && isUnder(h, body)))).toBe(false)
     } finally { await m.unmount() }
   })
 
-  it('a fit tab is only as wide as its words: no stretching rule in the stylesheet, a little shorter than the bag\'s own', () => {
-    const rule = CSS.match(/\.tabstrip--fit \.tabstrip__tab \{([^}]*)\}/)?.[1] ?? ''
-    expect(rule).toMatch(/flex: 0 0 auto/)
-    expect(rule).toMatch(/height: 36px/)
+  it('one size for every button under the bag\'s tabs: the chip\'s 32px, 11px words and padding, nothing overriding them', () => {
+    const chip = CSS.match(/\n\.bagshards__chip \{([^}]*)\}/)?.[1] ?? ''
+    expect(chip).toMatch(/flex: none/)
+    expect(chip).toMatch(/height: 32px/)
+    expect(chip).toMatch(/font-size: 11px/)
+    expect(chip).toMatch(/padding: 0 12px/)
+    for (const sel of ['chiptabs__tab', 'bagitems__chip', 'bagshards__source']) {
+      for (const m of CSS.matchAll(new RegExp(`\\.${sel}[^{,]*\\{([^}]*)\\}`, 'g'))) expect(m[1], sel).not.toMatch(/(^|;)\s*(height|font-size|letter-spacing|padding):/)
+    }
+    expect(CSS).not.toMatch(/\.tabstrip/)
   })
 
   it('KEY ITEMS\' line over its rows is white and never faded: its own class, and the list\'s fade only in padding nothing rests in', async () => {
@@ -349,7 +367,8 @@ describe('the words gone', () => {
 })
 
 describe('a pick never outlives its row (review of #1156)', () => {
-  const live = (m: Mounted): boolean[] => lineButtons(m).map((b) => !b.props.disabled)
+  // SHARDS' NEW is always on and acts on no pick: left out here.
+  const live = (m: Mounted): boolean[] => lineButtons(m).filter((b) => textOf(b) !== 'NEW').map((b) => !b.props.disabled)
   const input = (m: Mounted, placeholder: string): Host => {
     const h = m.all().find((x) => x.type === 'input' && x.props.placeholder === placeholder)
     if (!h) throw new Error(`no input ${placeholder}`)
@@ -357,16 +376,16 @@ describe('a pick never outlives its row (review of #1156)', () => {
   }
   const type = async (h: Host, value: string): Promise<void> => { (h.props.onChange as (e: unknown) => void)({ target: { value, closest: () => null } }); await settled() }
 
-  it('SHARDS: a search that hides the tile picked lets go of it; EQUIP never equips the hidden one', async () => {
+  it('SHARDS: a search that hides the tile picked lets go of it; PLACE never places the hidden one', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press(/^SHARDS$/)
       await m.press('Lantern')
-      expect(live(m)).toEqual([true, true])
+      expect(live(m)).toEqual([true])
       await type(input(m, 'Search your shards'), 'torch')
       expect(useBagOpen.getState().pick).toBeNull()
-      expect(live(m)).toEqual([false, false])
-      expect(lineButtons(m).map((b) => b.props.title)).toEqual([NOTHING_PICKED, NOTHING_PICKED])
+      expect(live(m)).toEqual([false])
+      expect(lineButtons(m).filter((b) => textOf(b) !== 'NEW').map((b) => b.props.title)).toEqual([NOTHING_PICKED])
     } finally { await m.unmount(); useBagOpen.setState({ query: '' }) }
   })
 
@@ -376,15 +395,15 @@ describe('a pick never outlives its row (review of #1156)', () => {
     try {
       await m.press(/^SHARDS$/)
       await m.press('Torch')
-      expect(live(m)).toEqual([true, true])
+      expect(live(m)).toEqual([true])
       await m.press(/^Lights$/)
       expect(useBagOpen.getState().folder).toBe('f1')
       expect(useBagOpen.getState().pick).toBeNull()
-      expect(live(m)).toEqual([false, false])
+      expect(live(m)).toEqual([false])
     } finally { await m.unmount(); useBagOpen.setState({ folder: null }); useShardFolders.setState({ storage: 'loading', tree: EMPTY_TREE }) }
   })
 
-  it('belt and braces: a pick whose row is not in the list shown leaves EQUIP and PLACE off, however it got there', async () => {
+  it('belt and braces: a pick whose row is not in the list shown leaves PLACE off, however it got there', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press(/^SHARDS$/)
@@ -393,12 +412,10 @@ describe('a pick never outlives its row (review of #1156)', () => {
       useBagOpen.setState({ query: 'torch' })
       await settled()
       expect(useBagOpen.getState().pick?.key).toBe('lamp')
-      expect(live(m)).toEqual([false, false])
-      await m.press(/^EQUIP$/).catch(() => {})
-      expect(heldAt(useTerrain.getState().inventory, 3)).toBeNull()
+      expect(live(m)).toEqual([false])
       useBagOpen.setState({ query: '' })
       await settled()
-      expect(live(m)).toEqual([true, true])
+      expect(live(m)).toEqual([true])
     } finally { await m.unmount(); useBagOpen.setState({ query: '' }) }
   })
 
@@ -480,22 +497,21 @@ describe('a pick never outlives its row (review of #1156)', () => {
   })
 })
 
-describe('EQUIP and PLACE', () => {
-  it('EQUIP left of PLACE, EQUIP never naming a slot, PLACE with no pin', async () => {
+describe('SHARDS\' line', () => {
+  it('NEW at the left, then PLACE with no pin; no EQUIP, a tap on a tile equips it in the chosen slot', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press(/^SHARDS$/)
+      expect(lineButtons(m).map(textOf)).toEqual(['NEW', 'PLACE'])
       await m.press('Lantern')
       const b = lineButtons(m)
-      expect(b.map(textOf)).toEqual(['EQUIP', 'PLACE'])
+      expect(b.map(textOf)).toEqual(['NEW', 'PLACE'])
       expect(b.every((x) => !x.props.disabled)).toBe(true)
       // PLACE: its word alone, no icon in it.
       expect(b[1]!.children.every((c) => typeof c === 'string' || c.type === '#text')).toBe(true)
-      // The slot is named in EQUIP's title only.
-      expect(String(b[0]!.props.title)).toMatch(/^Equip it in hotbar slot \d$/)
-      await m.press(/^EQUIP$/)
-      expect(heldAt(useTerrain.getState().inventory, 3)).toEqual({ kind: 'shard', id: 'lamp', name: 'Lantern' })
-      expect(lineButtons(m).map(textOf)).toEqual(['EQUIPPED', 'PLACE'])
+      // The chosen slot (3) took it, its outline closing in.
+      expect(heldAt(useTerrain.getState().inventory, 2)).toEqual({ kind: 'shard', id: 'lamp', name: 'Lantern' })
+      expect(useSlotPulse.getState()).toMatchObject({ slot: 2, n: 1 })
     } finally { await m.unmount() }
   })
 })
@@ -683,14 +699,15 @@ describe('a message\'s picture', () => {
   })
 })
 
-describe('TabStrip `fit`', () => {
-  it('marks the strip so each tab is as wide as its words; the panel can be named for two rows over one list', async () => {
-    const m = await mount(createElement(TabStrip<'a' | 'b'>, { tabs: [{ id: 'a', label: 'ALL', count: 0 }, { id: 'b', label: 'BEES' }], value: 'a', onChange: () => {}, label: 'Things', idBase: 't', fit: true, panelId: 'list' }))
+describe('ChipTabs', () => {
+  it('the chips\' row; the panel can be named for two rows over one list', async () => {
+    const m = await mount(createElement(ChipTabs<'a' | 'b'>, { tabs: [{ id: 'a', label: 'ALL', count: 0 }, { id: 'b', label: 'BEES' }], value: 'a', onChange: () => {}, label: 'Things', idBase: 't', panelId: 'list', dataName: 'kind' }))
     try {
-      expect(has(m.all()[0]!, 'tabstrip--fit')).toBe(true)
+      expect(has(m.all()[0]!, 'bagshards__chips')).toBe(true)
       const tabs = m.all().filter((h) => h.props.role === 'tab')
       expect(tabs.map(textOf)).toEqual(['ALL 0', 'BEES'])
       expect(tabs.map((t) => t.props['aria-controls'])).toEqual(['list', 'list'])
+      expect(tabs.map((t) => t.props['data-kind'])).toEqual(['a', 'b'])
     } finally { await m.unmount() }
   })
 })

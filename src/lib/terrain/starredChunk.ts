@@ -56,6 +56,7 @@ export function snapshotOf(card: SurveyCardData, at: number | null): ChunkSnapsh
     g: card.ground?.family ?? null,
     k: card.hardness?.max ?? null,
     m: card.hardness ? Math.round(card.hardness.mean * 100) / 100 : null,
+    ...(card.hardness?.folded ? { h: 1 as const } : {}),
     r: rows,
     d: toHex(card.strata.length === 32 ? card.strata : new Uint8Array(32)),
     v: at && at > 0 ? Math.floor(at / 1000) : 0,
@@ -64,7 +65,7 @@ export function snapshotOf(card: SurveyCardData, at: number | null): ChunkSnapsh
 
 /** Whether two snapshots say the same (the date it was taken aside). */
 export function sameSnapshot(a: ChunkSnapshot | undefined, b: ChunkSnapshot | undefined): boolean {
-  const text = (s: ChunkSnapshot | undefined): string => (s ? JSON.stringify([s.g, s.k, s.m, s.r, s.d, s.v]) : '')
+  const text = (s: ChunkSnapshot | undefined): string => (s ? JSON.stringify([s.g, s.k, s.m, s.h ?? 0, s.r, s.d, s.v]) : '')
   return text(a) === text(b)
 }
 
@@ -83,7 +84,7 @@ export function cardOfSnapshot(s: ChunkSnapshot): SurveyCardData {
   })
   return {
     ground: groundOf(s.g),
-    hardness: s.k === null ? null : { max: s.k, mean: s.m ?? s.k },
+    hardness: s.k === null ? null : { max: s.k, mean: s.m ?? s.k, ...(s.h === 1 ? { folded: true } : {}) },
     finds: rows.filter((r) => !COMMON.has(r.id)),
     common: rows.filter((r) => COMMON.has(r.id)),
     notes: [],
@@ -252,14 +253,40 @@ export function sunBearing(facing?: Facing): number | null {
   return b ? b.deg : null
 }
 
-/** "1 gibson", "96 gibsons". */
-export function gibsonWords(n: bigint): string {
-  return `${n.toLocaleString('en-US')} ${n === 1n ? 'gibson' : 'gibsons'}`
+/**
+ * The largest count written out in full; past it, a power of 2 (owner,
+ * 2026-12-10: "You should just display the chunk distance as a power of 2
+ * once it's above 2**17", a far chunk's 25 digits squeezed its name to one
+ * letter in SAVED).
+ */
+export const PLAIN_COUNT_MAX = 1n << 17n
+
+/**
+ * log2 of `n` (n > 0) rounded to the nearest whole number, exact for any
+ * size: the bit length gives the whole part and the top 53 bits the fraction,
+ * so a BigInt never goes to a Number whole.
+ */
+export function roundedLog2(n: bigint): number {
+  const bits = n.toString(2).length
+  if (bits <= 53) return Math.round(Math.log2(Number(n)))
+  const shift = bits - 53
+  return Math.round(Math.log2(Number(n >> BigInt(shift))) + shift)
 }
 
-/** "1 chunk", "3 chunks". */
+/** A count for reading: in full up to PLAIN_COUNT_MAX ("131,072"), else as a power of 2 ("2^80"), the way the app writes scales. */
+export function countWords(n: bigint, one: string, many: string): string {
+  if (n > PLAIN_COUNT_MAX) return `2^${roundedLog2(n)} ${many}`
+  return `${n.toLocaleString('en-US')} ${n === 1n ? one : many}`
+}
+
+/** "1 gibson", "96 gibsons", "2^90 gibsons". */
+export function gibsonWords(n: bigint): string {
+  return countWords(n, 'gibson', 'gibsons')
+}
+
+/** "1 chunk", "3 chunks", "2^80 chunks". */
 export function chunkWords(n: bigint): string {
-  return `${n.toLocaleString('en-US')} ${n === 1n ? 'chunk' : 'chunks'}`
+  return countWords(n, 'chunk', 'chunks')
 }
 
 /**

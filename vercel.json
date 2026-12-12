@@ -1,10 +1,13 @@
 {
+  "ignoreCommand": "bash scripts/vercel-ignore.sh",
   "headers": [
     { "source": "/version.json", "headers": [{ "key": "Cache-Control", "value": "no-store, max-age=0" }] }
   ],
   "rewrites": [
     { "source": "/C/:path*", "destination": "/index.html" },
     { "source": "/c/:path*", "destination": "/index.html" },
+    { "source": "/link", "destination": "/index.html" },
+    { "source": "/link/", "destination": "/index.html" },
     { "source": "/demo", "destination": "/index.html" },
     { "source": "/demo/:path*", "destination": "/index.html" },
     { "source": "/tutorial", "destination": "/index.html" },

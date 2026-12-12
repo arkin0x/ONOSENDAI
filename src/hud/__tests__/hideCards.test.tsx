@@ -80,7 +80,7 @@ import { aimHeld, stepCursor } from '../../store/cursorStep'
 import { endMainPlacing, followCross } from '../../store/mainPlace'
 import { usePortalDraft } from '../../store/portalDraft'
 import { useWorkshop } from '../../store/useWorkshop'
-import { cursorDistance, nudgeAway } from '../../store/hotbarPlace'
+import { cursorDistance, useHotbarReturn } from '../../store/hotbarPlace'
 import { setFingerInput } from '../../hooks/useFingerInput'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import type { Position } from '../../lib/space'
@@ -235,7 +235,7 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
     // The cards up: the MOVE card first, with the same six.
     lineUp()
     const cardEls = tree(() => DeployBar({ pad: true }))
-    const keys = all(cardEls, 'dmove__key')
+    const keys = all(cardEls, 'dmove__key').filter((k) => k.props['data-cell'])
     expect(keys.map((k) => k.props['data-cell'])).toEqual([...order])
     for (const key of keys) {
       const cell = key.props['data-cell'] as string
@@ -248,11 +248,56 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
       expect(padHints[cell], cell).toBeTruthy()
       expect(hint?.props.children, cell).toBe(padHints[cell])
     }
-    // NEAR and FAR and the distance stay.
+    // NEAR and FAR are gone (owner, 2026-12-07: "they are useless"); the distance stays.
     const words = renderToString(createElement(DeployBar, { pad: true }))
-    expect(words).toContain('>NEAR</button>')
-    expect(words).toContain('>FAR</button>')
+    expect(words).not.toContain('>NEAR<')
+    expect(words).not.toContain('>FAR<')
     expect(words).toContain('GIBSONS AWAY')
+  })
+
+  it('under the arrows, the zoom: − finer, the scale (back to 2^0) and + coarser (owner, 2026-12-07)', () => {
+    lineUp()
+    S().adjustScale(3 - S().scaleExp)
+    const zoom = (): El[] => all(tree(() => DeployBar({ pad: true })), 'dmove__zoom')
+    expect(zoom().map((k) => k.props['aria-label'])).toEqual(['Finer scale', 'Scale 2^3. Reset to 2^0', 'Coarser scale'])
+    tap(zoom()[0])
+    expect(S().scaleExp).toBe(2)
+    tap(zoom()[2])
+    expect(S().scaleExp).toBe(3)
+    tap(zoom()[1])
+    expect(S().scaleExp).toBe(0)
+    // At 2^0, nothing finer and nothing to reset.
+    expect(zoom().map((k) => !!k.props.disabled)).toEqual([true, true, false])
+  })
+
+  it('the − key prints E only where E zooms: not while a placement from the hotbar is up, where E is HIDE', () => {
+    setFingerInput(false)
+    lineUp()
+    const hint = (): unknown => under(all(tree(() => DeployBar({ pad: true })), 'dmove__zoom')[0]).find((c) => has(c, 'dmove__keyhint'))?.props.children
+    expect(hint()).toBe('E')
+    useHotbarReturn.setState({ on: true })
+    try {
+      expect(hint()).toBeUndefined()
+    } finally {
+      useHotbarReturn.setState({ on: false, terrainFrom: null })
+    }
+  })
+
+  it('over MAIN, which stays at 2^0, the zoom stands hidden in its place and does nothing (review)', () => {
+    const you = { ...S().position }
+    useCyberspace.setState({ placeAim: { x: you.x + 3n, y: you.y, z: you.z }, cursor: { ...you } })
+    useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
+    S().adjustScale(-S().scaleExp)
+    try {
+      const els = tree(() => DeployBar({ pad: true }))
+      expect(has(find(els, 'dmove--zoom')!, 'dmove--away')).toBe(true)
+      const keys = all(els, 'dmove__zoom')
+      expect(keys.every((k) => k.props.disabled === true)).toBe(true)
+      for (const k of keys) tap(k)
+      expect(S().scaleExp).toBe(0)
+    } finally {
+      endMainPlacing()
+    }
   })
 
   it('over MAIN they step the aim, never the walker, and the aim then stays where they put it until the cards close', () => {
@@ -266,14 +311,10 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
     expect(S().cursor).toEqual(you)
     expect(aimHeld()).toBe(true)
     // The cross where it was does not take it back (the cross letting go is store/mainPlace.ts's: mainPlace.test.tsx).
-    followCross(aim, 1)
-    followCross(aim, 10_000)
+    followCross(aim)
     expect(S().placeAim).toEqual(now)
-    // NEAR and FAR and the distance read the aim over MAIN too.
+    // The distance reads the aim over MAIN too.
     expect(cursorDistance()).toBeGreaterThan(0)
-    const before = cursorDistance()
-    nudgeAway(1)
-    expect(cursorDistance()).toBe(before + 1)
     expect(S().cursor).toEqual(you)
     endMainPlacing()
     expect(aimHeld()).toBe(false)
@@ -281,7 +322,7 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
   })
 })
 
-describe('STEP is the one size control while placing (review of #1149: NUDGE\'s + and − were the only touch route to the zoom)', () => {
+describe('STEP zooms out at the zoom while placing (review of #1149: NUDGE\'s + and − stand down under the cards)', () => {
   it('on a phone, STEP\'s + at the zoom zooms out, so a bigger step is one tap away; below the zoom it coarsens the step', () => {
     setFingerInput(true)
     useCyberspace.setState({ scaleExp: 3 })
@@ -313,7 +354,7 @@ describe('STEP is the one size control while placing (review of #1149: NUDGE\'s 
 })
 
 describe('the MOVE card in AIM into a chest and in portal SELECT (review of #1149: no way to step the cursor there)', () => {
-  const sixIn = (): string[] => all(tree(() => DeployBar({ pad: true })), 'dmove__key').map((k) => k.props['data-cell'] as string)
+  const sixIn = (): string[] => all(tree(() => DeployBar({ pad: true })), 'dmove__key').filter((k) => k.props['data-cell']).map((k) => k.props['data-cell'] as string)
   const order = ['away', 'up', 'toward', 'left', 'down', 'right']
   afterEach(() => { portal.on = false; usePortalDraft.setState({ selecting: null }) })
 
@@ -351,6 +392,12 @@ describe('the return button while placing keeps the cards and VIEW (owner, 2026-
     lineUp()
     const pending = useShards.getState().pending
     expect(currentPadMode()).toBe('view')
+    // Off you, RECALL shows, in VIEW's slot (owner, 2026-12-07, item 20), so no VIEW is drawn.
+    useCyberspace.setState({ cursor: { ...S().position, x: S().position.x + 3n } })
+    const row = tree(TouchControls)
+    expect(has(find(row, 'touchops__cancel')!, 'touchops__away')).toBe(false)
+    expect(has(find(row, 'touchops__cancel')!, 'touchops__recall')).toBe(true)
+    expect(find(row, 'is-view')).toBeUndefined()
     recall()
     expect(S().viewing()).toBe(true)
     expect(currentPadMode()).toBe('view')
@@ -360,9 +407,13 @@ describe('the return button while placing keeps the cards and VIEW (owner, 2026-
     const els = tree(TouchControls)
     expect(find(els, 'terraindock--view')).toBeDefined()
     expect(has(find(els, 'touchops')!, 'touchops--viewdock')).toBe(true)
-    // No old pad: the pad stays NUDGE's, shut, and the row's RECALL is still there.
+    // No old pad: the pad stays NUDGE's, shut. With the cursor on you there is no RECALL (owner, 2026-12-07: "the recall
+    // button is hidden while the cursor is on the avatar"): VIEW's slot is VIEW's again, and VIEW, which cannot go back
+    // with a placement lined up, stands hidden in it ("remove view from the hide overlay").
     expect(has(find(els, 'touchpad')!, 'touchpad--nudge')).toBe(true)
-    expect(find(els, 'touchops__cancel')).toBeDefined()
+    expect(find(els, 'touchops__cancel')).toBeUndefined()
+    expect(has(find(els, 'is-view')!, 'touchops__away')).toBe(true)
+    expect(find(els, 'is-view')!.props['aria-hidden']).toBe(true)
   })
 
   it('and, as VIEW\'s own RECALL does, the pin and the queued RETURN views go', () => {

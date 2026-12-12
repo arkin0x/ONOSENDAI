@@ -111,8 +111,15 @@ export const SPHERE_RADIUS_CELLS = 2 ** SPHERE_HEIGHT_OFFSET
 
 /** The zoom at which a dot inside the sphere is drawn at its full size. */
 export const DOT_FULL_SCALE_EXP = 46
-/** What fraction of full size a dot is drawn at where the sphere first appears (2^49). */
+/** What fraction of full size the 09-24 ramp starts from where the sphere first appears (2^49). */
 export const DOT_TOP_FRACTION = 0.5
+/**
+ * The least fraction of full size a dot is drawn at: 3 px of 5, the most a dot
+ * on the open globe is drawn (earthDots.ts EARTH_DOT_MAX_PX), so the step
+ * from 2^50 into the sphere never shrinks a dot (owner, 2026-12-10). It lifts
+ * only 2^49, from 2.5 px; the ramp is above it from 2^48 in.
+ */
+export const DOT_FLOOR_FRACTION = 0.6
 
 /**
  * How large a dot inside the sphere is drawn, as a fraction of its full size.
@@ -124,13 +131,15 @@ export const DOT_TOP_FRACTION = 0.5
  * full size by 2^46, where a sphere holds a few hundred stops and each one
  * is worth its full mark. Below that nothing changes. arkinox's ladder of
  * 2026-09-24: 2^50 fine, 2^49 unreadable, 2^48 too crowded, 2^47 and 2^46
- * acceptable; this and the budget make 50 to 45 one slope.
+ * acceptable; this and the budget make 50 to 45 one slope. Never under
+ * DOT_FLOOR_FRACTION (3 px at 2^49, owner 2026-12-10), so a dot coming in
+ * from the open globe's 3 px cap never shrinks.
  */
 export function sphereDotScale(scaleExp: number): number {
   if (scaleExp <= DOT_FULL_SCALE_EXP) return 1
   const span = SPHERE_SCALE_MAX - DOT_FULL_SCALE_EXP
   const t = Math.min(1, (scaleExp - DOT_FULL_SCALE_EXP) / span)
-  return 1 - t * (1 - DOT_TOP_FRACTION)
+  return Math.max(DOT_FLOOR_FRACTION, 1 - t * (1 - DOT_TOP_FRACTION))
 }
 
 /**

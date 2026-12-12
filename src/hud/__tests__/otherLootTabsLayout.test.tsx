@@ -2,7 +2,7 @@
  * otherLootTabsLayout.test.tsx - OTHER LOOT's tabs (owner, 2026-12-05) measured in a real browser: OTHER LOOT in the
  * BAG's ITEMS tab (unified BAG plan, PR 5: the window went into the bag), with the app's own stylesheet, in headless
  * Chromium at 320x700, 360x800, 412x915 and 1280x800, holding every kind of loot so the strip has more tabs than a
- * phone fits. Each tab is 36px tall or more (the bag's sub-tabs, each as wide as its words), on one line (the strip scrolls sideways, never wraps), inside the card,
+ * phone fits. Each tab is a 32px button as SHARDS' MINE and FEED are (hud/ui/ChipTabs.tsx), on one line (the strip scrolls sideways, never wraps), inside the card,
  * under the bag's title line and its chips; at 320 and 360 the strip has more than it shows and the edge with more
  * fades out; a tab's words are white enough to read; and the tabs stand exactly where they stood whichever is chosen.
  * Nothing is fetched: the page is set from a string.
@@ -66,7 +66,7 @@ import '../InventoryPanel'
 import { InventorySheet } from '../../terrain/TerrainView'
 import { useTerrain } from '../../store/useTerrain'
 import { useBagOpen } from '../../terrain/bagOpen'
-import { TabStrip } from '../ui/TabStrip'
+import { ChipTabs } from '../ui/ChipTabs'
 import { lootTabs, type LootTab } from '../../lib/lootTabs'
 import { MIX_NOW_MS, MIX_OWNER, otherLootMix } from './fixtures/otherLootMix'
 
@@ -97,7 +97,8 @@ const place = { lookupId: 'l', bagId: 'b', at: { x: '1', y: '2', z: '3' }, plane
 
 function page(markup: string): string {
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${CHAMFER}\n${CSS}</style></head>`
-    + `<body><div class="app">${markup}</div></body></html>`
+    // The mode's mint, as the bag's room (.terrainview, .terrain-bagroom) gives it.
+    + `<body style="--terrain: #7cffc4"><div class="app">${markup}</div></body></html>`
 }
 
 let browser: Browser | null = null
@@ -126,7 +127,7 @@ beforeAll(async () => {
   useBagOpen.setState({ tab: 'items', itemsChip: 'loot', forSlot: false, pick: null })
   markup = renderToString(createElement(InventorySheet))
   const tabs = lootTabs(held)
-  for (const t of tabs) stripMarkup.push([t.id, renderToString(createElement(TabStrip<LootTab>, { tabs, value: t.id, onChange: () => {}, label: 'Kinds of loot', idBase: 'loot-kinds', className: 'items-modal__kinds' }))])
+  for (const t of tabs) stripMarkup.push([t.id, renderToString(createElement(ChipTabs<LootTab>, { tabs, value: t.id, onChange: () => {}, label: 'Kinds of loot', idBase: 'loot-kinds', className: 'items-modal__kinds' }))])
   // The fixture's mix, at the fixture's moment, so "N d ago" reads the same.
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(MIX_NOW_MS)
@@ -163,7 +164,8 @@ async function measure(width: number, height: number, touch: boolean): Promise<M
     const box = (e: Element): Box => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom } }
     const modal = document.querySelector('.items-modal--loot')!
     const list = modal.querySelector('[role="tablist"][aria-label="Kinds of loot"]') as HTMLElement
-    const wrap = list.parentElement as HTMLElement
+    // The row itself says which edges have more (hud/ui/ChipTabs.tsx).
+    const wrap = list
     const mask = (): string => { const s = getComputedStyle(list); return s.maskImage || (s as unknown as { webkitMaskImage: string }).webkitMaskImage || 'none' }
     const maskNone = mask()
     wrap.dataset.edges = 'end'
@@ -219,19 +221,19 @@ describe.skipIf(!HAVE_CHROMIUM)('OTHER LOOT\'s tabs in a real browser', () => {
     ['1280x800 desktop', 1280, 800, false, false],
   ]
   for (const [name, w, h, touch, narrow] of cases) {
-    it(`${name}: tabs 36px on one line, inside the card under its title and ✕, readable${narrow ? ', scrolling sideways with a faded edge' : ''}`, async () => {
+    it(`${name}: tabs 32px on one line, inside the card under its title and ✕, readable${narrow ? ', scrolling sideways with a faded edge' : ''}`, async () => {
       const m = await measure(w, h, touch)
       // ALL, then the seven kinds held.
       expect(m.tabs.map((t) => t.words)).toEqual(['ALL 10', 'CHESTS 1', 'MESSAGES 2', 'SOUNDS 1', 'SHARDS 3', 'SEEDS 1', 'DNA 1', 'BLUEPRINTS 1'])
       expect(m.rows).toBe(10)
       for (const t of m.tabs) {
-        // The bag's sub-tabs are a little shorter than its own tabs (TabStrip `fit`, 36px), and as wide as their words.
-        expect(t.b - t.t, `${t.words} tall`).toBeGreaterThanOrEqual(36)
+        // Buttons acting as tabs, SHARDS' MINE and FEED's 32px (hud/ui/ChipTabs.tsx), each as wide as its words.
+        expect(t.b - t.t, `${t.words} tall`).toBeCloseTo(32, 1)
         expect(Math.abs(t.t - m.tabs[0].t), `${t.words} on the first tab's line`).toBeLessThanOrEqual(0.5)
       }
       // White words on every tab but the chosen one, which is in the bag's mint.
       expect(m.tabs[0].colour, 'ALL, chosen').toBe('rgb(124, 255, 196)')
-      for (const t of m.tabs.slice(1)) expect(t.colour, `${t.words} white`).toBe('rgba(255, 255, 255, 0.78)')
+      for (const t of m.tabs.slice(1)) expect(t.colour, `${t.words} white`).toBe('rgb(255, 255, 255)')
       // The strip: one row, inside the card and the screen, under the bag's title line and ITEMS' chips.
       expect(m.strip.b - m.strip.t).toBeLessThan(60)
       expect(m.strip.l).toBeGreaterThanOrEqual(m.card.l)

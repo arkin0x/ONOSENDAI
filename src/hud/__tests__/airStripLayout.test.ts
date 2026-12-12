@@ -50,7 +50,7 @@ function page(touch: boolean, menu: boolean): string {
 }
 
 interface Box { name: string; left: number; top: number; right: number; bottom: number }
-interface Seen { strip: Box; jump: Box | null; down: Box | null; hotbar: Box; others: Box[] }
+interface Seen { strip: Box; jump: Box | null; down: Box | null; hotbar: Box; tools: Box[]; others: Box[] }
 
 function measure(): Seen {
   const box = (e: Element, name: string): Box | null => {
@@ -65,6 +65,7 @@ function measure(): Seen {
     jump: box(document.querySelector('.touchpad__key--jump')!, 'JUMP'),
     down: box(document.querySelector('.touchpad__key--down')!, 'DOWN'),
     hotbar: { name: 'hotbar', left: Math.min(...slots.map((b) => b.left)), top: slots[0].top, right: Math.max(...slots.map((b) => b.right)), bottom: slots[0].bottom },
+    tools: all('.terrain-act--smash, .terrain-act--survey, .terrain-act--place', 'SMASH, SURVEY or PLACE'),
     others: [...all('.touchpad__key--jump, .touchpad__key--down', 'JUMP or DOWN'), ...slots, ...all('.terraindock > *', 'the bottom row')],
   }
 }
@@ -120,13 +121,36 @@ describe.skipIf(!HAVE_CHROMIUM)('the ghost block\'s distance in MAIN, in a real 
     }
   }, 60_000)
 
-  it('the menu\'s columns open on a 1280x800 touch screen: the strip stays at the edge, JUMP and DOWN slide inboard and never rise (as on v2)', async () => {
+  // The stand-in columns (page() above): the right one reaches 316px over the scene, its inner edge 316px from the
+  // screen's right; the cluster keeps 16px inside it.
+  const COVER_R = 316
+
+  it('the menu\'s columns open on a 1280x800 touch screen: the whole cluster slides inboard clear of the right column; no room on the row, so the strip goes under JUMP and DOWN, which rise for it', async () => {
     const seen = await look(1280, 800, true, true)
     const shut = await look(1280, 800, true, false)
+    const edge = 1280 - COVER_R
     expect(seen.others.filter((b) => meet(seen.strip, b)).map((b) => b.name)).toEqual([])
+    // SMASH, SURVEY, PLACE, JUMP and DOWN 16px inside the column, by the same slide; the strip, centred under JUMP and
+    // DOWN and 132px wide (a few px past their edges, as on a phone), still a gap short of it.
+    for (const b of [...seen.tools, seen.jump!, seen.down!]) expect(b.right, b.name).toBeLessThanOrEqual(edge - 16 + 0.5)
+    expect(seen.strip.right).toBeLessThanOrEqual(edge - 8)
+    expect(seen.down!.right).toBeCloseTo(shut.down!.right - COVER_R, 0)
+    expect(seen.tools[0].right).toBeCloseTo(shut.tools[0].right - COVER_R, 0)
+    // The strip under JUMP and DOWN, as on a phone held upright, and they rise just enough for it.
+    expect(seen.strip.bottom).toBeLessThan(seen.hotbar.top)
+    expect(seen.strip.top).toBeGreaterThanOrEqual(Math.max(seen.jump!.bottom, seen.down!.bottom) - 0.5)
+    expect(seen.jump!.top).toBeLessThan(shut.jump!.top)
+    expect((seen.strip.left + seen.strip.right) / 2).toBeCloseTo((seen.jump!.left + seen.down!.right) / 2, 0)
+  }, 30_000)
+
+  it('the menu\'s columns open on a 1920x1080 touch screen: the cluster slides inboard as one group, the strip still on the hotbar\'s row, nothing rises', async () => {
+    const seen = await look(1920, 1080, true, true)
+    const shut = await look(1920, 1080, true, false)
+    expect(seen.others.filter((b) => meet(seen.strip, b)).map((b) => b.name)).toEqual([])
+    for (const b of [...seen.tools, seen.jump!, seen.down!, seen.strip]) expect(b.right, b.name).toBeLessThanOrEqual(1920 - COVER_R - 16 + 0.5)
+    for (const [a, b] of [[seen.down!, shut.down!], [seen.strip, shut.strip], [seen.tools[0], shut.tools[0]]]) expect(a.right).toBeCloseTo(b.right - COVER_R, 0)
+    expect(seen.strip.bottom).toBeCloseTo(seen.hotbar.bottom, 0)
     expect(seen.jump!.top).toBeCloseTo(shut.jump!.top, 0)
-    expect(seen.down!.top).toBeCloseTo(shut.down!.top, 0)
-    expect(seen.down!.right).toBeLessThan(seen.strip.left)
   }, 30_000)
 
   it('a mouse at 1280x800: the distance beside PLACE\'s cell as on v2, on nothing', async () => {

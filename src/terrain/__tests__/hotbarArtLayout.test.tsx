@@ -18,13 +18,13 @@
  */
 
 import 'fake-indexeddb/auto'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { build } from 'esbuild'
-import { chromium, type Browser } from 'playwright'
+import { chromium, type Browser, type Page } from 'playwright'
 import { fromPayload, type ShardModel } from 'sno-core/shards'
 
 vi.hoisted(() => {
@@ -54,7 +54,6 @@ import { useBagOpen } from '../bagOpen'
 import { IDLE, useBagDrag } from '../bagDrag'
 import { GHOST_CLEAR_PX, GHOST_PX } from '../BagDragGhost'
 import { Chamfer } from '../../hud/ui/Chamfer'
-import { Hammer } from 'lucide-react'
 // Imported for what they lend (terrain/bagPanels.ts): the bag's tabs, and the pictures a slot borrows.
 import '../../hud/InventoryPanel'
 import '../../hud/blueprint/BlueprintsModal'
@@ -81,6 +80,8 @@ const HAVE_CHROMIUM = (() => { try { return existsSync(chromium.executablePath()
 if (!HAVE_CHROMIUM) console.warn('hotbarArtLayout: Playwright Chromium is not installed here; the hotbar art test is skipped')
 const SHOT_KIND = process.env.HOTBAR_ART_SHOTS === 'before' || process.env.HOTBAR_ART_SHOTS === 'after' ? process.env.HOTBAR_ART_SHOTS : null
 const SHOTS = '/data/Sync/agents/claude/onosendai/hotbar-art/shots'
+const FILL_SHOT_KIND = process.env.HOTBAR_FILL_SHOTS === 'before' || process.env.HOTBAR_FILL_SHOTS === 'after' ? process.env.HOTBAR_FILL_SHOTS : null
+const FILL_SHOTS = '/data/Sync/agents/claude/onosendai/screenshots-hotbaricon'
 
 /** The blueprint in slot 7: a little gate, every block shown as its maker sees it. */
 const GATE: Arrangement = { size: [3, 3, 1], cells: Uint16Array.from([12, 0, 12, 12, 0, 12, 7, 7, 7]) }
@@ -121,6 +122,8 @@ const SIZES: Array<[string, number, number, boolean]> = [['412x915', 412, 915, t
 
 let browser: Browser | null = null
 let html = ''
+/** The same bar with a seed in slot 4 in place of its blocks, so every kind of thing a slot holds is drawn. */
+let htmlSeed = ''
 let mining = ''
 let script = ''
 
@@ -199,23 +202,34 @@ beforeAll(async () => {
     },
   })
   html = `<div class="terrainview">${renderToString(createElement(HotbarSlots))}${renderToString(createElement(TerrainDock))}</div>`
+  {
+    const inv = useTerrain.getState().inventory
+    useTerrain.setState({ inventory: { ...inv, hotbar: inv.hotbar.map((id, i) => (i === 3 ? 0 : id)), held: (inv.held ?? []).map((e, i) => (i === 3 ? { kind: 'seed' as const, id: 'winter star', name: 'winter star' } : e)) } })
+    htmlSeed = `<div class="terrainview">${renderToString(createElement(HotbarSlots))}</div>`
+    useTerrain.setState({ inventory: inv })
+  }
   // MINING with the Compiler off the bar (emptied by hand), its tile up and dragged towards slot 1 (#1156's TOOLS).
   useTerrain.setState({ sheet: true, inventory: { ...useTerrain.getState().inventory, hotbar: [0, QUARRY_ID, 1, 5, 0, 0, 0, 0, 0], slot: 2 } })
   useBagOpen.setState({ tab: 'resources', forSlot: false, pick: null })
   useBagDrag.setState({ ...IDLE, phase: 'dragging', load: { kind: 'compiler' }, moved: true, over: 0 }, true)
-  const ghost = renderToString(createElement('div', { className: 'bagdrag-ghost', 'data-ghost': '' }, createElement(Chamfer, { size: GHOST_PX, children: createElement(Hammer, { className: 'terrain-kind__tool', size: 30, strokeWidth: 1.75 }) })))
+  const ghost = renderToString(createElement('div', { className: 'bagdrag-ghost', 'data-ghost': '' }, createElement(Chamfer, { size: GHOST_PX, children: createElement('img', { className: 'compiler-art', src: '/src/assets/compiler-head.png', alt: '' }) })))
   mining = `<div class="terrainview is-bag">${renderToString(createElement(HotbarSlots))}${renderToString(createElement(TerrainDock))}${renderToString(createElement(InventorySheet))}${ghost}</div>`
   useBagDrag.setState(IDLE, true)
   useTerrain.setState({ sheet: false, inventory: { ...useTerrain.getState().inventory, hotbar: [COMPILER_ID, QUARRY_ID, 1, 5, 0, 0, 0, 0, 0] } })
-  // The app's own pictures (the Quarry Charge's), inlined: the page fetches nothing.
-  const charge = `data:image/png;base64,${readFileSync(fileURLToPath(new URL('../../assets/quarry-charge.png', import.meta.url))).toString('base64')}`
-  html = html.replace(/src="[^"]*quarry-charge[^"]*\.png"/g, `src="${charge}"`)
-  mining = mining.replace(/src="[^"]*quarry-charge[^"]*\.png"/g, `src="${charge}"`)
+  // The app's own pictures (the Quarry Charge's, the Compiler's head), inlined: the page fetches nothing.
+  for (const f of ['quarry-charge', 'compiler-head']) {
+    const uri = `data:image/png;base64,${readFileSync(fileURLToPath(new URL(`../../assets/${f}.png`, import.meta.url))).toString('base64')}`
+    const re = new RegExp(`src="[^"]*${f}[^"]*\\.png"`, 'g')
+    html = html.replace(re, `src="${uri}"`)
+    htmlSeed = htmlSeed.replace(re, `src="${uri}"`)
+    mining = mining.replace(re, `src="${uri}"`)
+  }
   // The message pictures (#1156), inlined the same way.
   for (const f of ['message-picture-small.png', 'message-picture.png']) {
     const uri = `data:image/png;base64,${readFileSync(fileURLToPath(new URL(`../../assets/${f}`, import.meta.url))).toString('base64')}`
     const re = new RegExp(`src="[^"]*${f.replace('.', '\\.')}"`, 'g')
     html = html.replace(re, `src="${uri}"`)
+    htmlSeed = htmlSeed.replace(re, `src="${uri}"`)
     mining = mining.replace(re, `src="${uri}"`)
   }
   const out = await build({
@@ -227,6 +241,7 @@ beforeAll(async () => {
   })
   script = out.outputFiles[0].text
   if (SHOT_KIND) mkdirSync(SHOTS, { recursive: true })
+  if (FILL_SHOT_KIND) mkdirSync(FILL_SHOTS, { recursive: true })
 }, 120_000)
 afterAll(async () => { setTerrainSession(null); await browser?.close() })
 
@@ -237,7 +252,7 @@ type SlotSeen = {
   /** The slot's picture (its first child that is not the number, the count or VIEW's slash). */
   art: Box | null
   /** What is drawn inside it: the picture's own element (img, canvas, the waveform's bars, an icon). */
-  drawn: { tag: string; box: Box; loaded: boolean; src: string; natural: number } | null
+  drawn: { tag: string; box: Box; loaded: boolean; src: string; natural: number; z: string } | null
   num: { box: Box; text: string; colour: string; px: number; onTop: boolean }
   count: { box: Box; text: string; colour: string; px: number; onTop: boolean } | null
   /** A frame's line drawn round the picture inside the slot (a frame in a frame). */
@@ -280,7 +295,7 @@ async function measure(w: number, h: number, touch: boolean, shot: string | null
           i,
           slot: box(s),
           art: art ? box(art) : null,
-          drawn: drawnEl ? { tag: drawnEl.tagName.toLowerCase() + (drawnEl.matches('.wavethumb__bars') ? '.bars' : ''), box: box(drawnEl), loaded, src: drawnEl instanceof HTMLImageElement ? drawnEl.src.slice(0, 32) : '', natural: drawnEl instanceof HTMLImageElement ? drawnEl.naturalWidth : 0 } : null,
+          drawn: drawnEl ? { tag: drawnEl.tagName.toLowerCase() + (drawnEl.matches('.wavethumb__bars') ? '.bars' : ''), box: box(drawnEl), loaded, src: drawnEl instanceof HTMLImageElement ? drawnEl.src.slice(0, 32) : '', natural: drawnEl instanceof HTMLImageElement ? drawnEl.naturalWidth : 0, z: getComputedStyle(drawnEl).zIndex } : null,
           num: words(s.querySelector('.terrain-slot__num'))!,
           count: words(s.querySelector('.terrain-slot__count')),
           framed,
@@ -336,12 +351,17 @@ describe.skipIf(!HAVE_CHROMIUM)('the hotbar\'s pictures in a real browser', () =
       expect(Math.abs(shape - typed.shard.art!.h * 0.96), `the lantern ${shape.toFixed(1)}px tall in a ${typed.shard.art!.h}px box`).toBeLessThanOrEqual(typed.shard.art!.h * 0.05)
       const top = typed.shard.drawn!.box.t + typed.shard.drawn!.box.h * (30 / 160)
       expect(Math.abs(top + shape / 2 - mid(typed.shard.art!)[1]), 'the lantern centred down the box').toBeLessThanOrEqual(1.5)
-      // The Compiler's hammer in slot 1: in the art box a block's tile and a shard's picture have, filling it (review of
-      // #1157: it read thin and small).
-      expect(seen[0]!.art, 'slot 1 holds the hammer').not.toBeNull()
-      expect(Math.abs(seen[0]!.art!.w - tile.art!.w)).toBeLessThanOrEqual(1)
-      expect(seen[0]!.drawn?.tag).toBe('svg')
-      expect(Math.abs(seen[0]!.drawn!.box.w - tile.art!.w)).toBeLessThanOrEqual(1)
+      // The Compiler's head in slot 1 (owner, 2026-12-06): its own picture, close up, filling the slot inside its line
+      // (the handle leaves by the lower-left corner), drawn under the slot's line so the outline stays whole.
+      const comp = seen[0]!
+      expect(comp.drawn?.tag, 'slot 1 holds the Compiler\'s picture').toBe('img')
+      expect(comp.drawn!.loaded, 'the Compiler\'s picture drawn').toBe(true)
+      expect(comp.drawn!.src).toMatch(/^data:image\/png/)
+      expect(comp.drawn!.natural, 'the Compiler\'s head (192px), sharp in a slot on a 3x screen').toBe(192)
+      expect(inside(comp.drawn!.box, comp.slot), 'inside the slot').toBe(true)
+      expect(comp.drawn!.box.w, 'as wide as the slot inside its line').toBeGreaterThanOrEqual(comp.slot.w - 2.5)
+      expect(comp.drawn!.box.h, 'as tall as the slot inside its line').toBeGreaterThanOrEqual(comp.slot.h - 2.5)
+      expect(comp.drawn!.z, 'under the line (the ring is -1), over the fill').toBe('-2')
       // The Quarry Charge's own picture in slot 2.
       expect(seen[1]!.drawn?.tag).toBe('img')
       expect(seen[1]!.drawn?.loaded, 'the charge picture drawn').toBe(true)
@@ -403,5 +423,150 @@ describe.skipIf(!HAVE_CHROMIUM)('MINING with the Compiler off the bar, its tile 
         await ctx.close()
       }
     }, 60_000)
+  }
+})
+
+/** What each slot holds in the two bars (html, then htmlSeed's slot 4). */
+const KINDS = ['the Compiler', 'the Quarry Charges', 'blocks', 'blocks', 'a shard', 'a key', 'a blueprint', 'a sound', 'a message']
+
+type Pixels = { width: number; height: number; data: number[] }
+
+/** A screenshot's pixels, read by the browser (a canvas), so the test needs no image library of its own. */
+function pixels(tab: Page, shot: Buffer): Promise<Pixels> {
+  return tab.evaluate(async (b64) => {
+    const im = new Image()
+    im.src = `data:image/png;base64,${b64}`
+    await im.decode()
+    const cv = document.createElement('canvas')
+    cv.width = im.naturalWidth
+    cv.height = im.naturalHeight
+    const g = cv.getContext('2d')!
+    g.drawImage(im, 0, 0)
+    return { width: cv.width, height: cv.height, data: Array.from(g.getImageData(0, 0, cv.width, cv.height).data) }
+  }, shot.toString('base64'))
+}
+
+/** Pictures stacked one under another (a bar per row), for the owner, drawn by the browser. */
+async function stack(tab: Page, shots: Buffer[]): Promise<Buffer> {
+  const url = await tab.evaluate(async (all) => {
+    const ims = await Promise.all(all.map(async (b64) => { const im = new Image(); im.src = `data:image/png;base64,${b64}`; await im.decode(); return im }))
+    const cv = document.createElement('canvas')
+    cv.width = Math.max(...ims.map((im) => im.naturalWidth))
+    cv.height = ims.reduce((n, im) => n + im.naturalHeight, 0)
+    const g = cv.getContext('2d')!
+    let y = 0
+    for (const im of ims) { g.drawImage(im, 0, y); y += im.naturalHeight }
+    return cv.toDataURL('image/png')
+  }, shots.map((b) => b.toString('base64')))
+  return Buffer.from(url.slice(url.indexOf(',') + 1), 'base64')
+}
+
+/**
+ * The chosen slot's mint fill is under the slot's picture, for everything a slot holds (owner, 2026-12-10: "It seems
+ * like the pic of the quarry charge is behind the green bg, whereas the compiler correctly shows in front of it"). Each
+ * slot is chosen in turn and compared, pixel by pixel, with itself not chosen: where its picture is drawn solidly (it
+ * differs from the empty slot by a good margin), the fill must not show through it, so those pixels stay as they were.
+ * A picture screened into the fill (the Tri-Pack's was) takes the fill's mint everywhere and fails. The number and the
+ * count stay on top, white, chosen or not.
+ */
+describe.skipIf(!HAVE_CHROMIUM)('the chosen slot\'s fill is under its picture, in a real browser', () => {
+  const FILL_SIZES: Array<[string, number, number, boolean]> = [['390x844', 390, 844, true], ['1024x768', 1024, 768, true], ['1440x900', 1440, 900, false]]
+  for (const [name, w, h, touch] of FILL_SIZES) {
+    it(`at ${name}: every kind's picture over the mint fill, the number and count on top`, async () => {
+      const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch, deviceScaleFactor: 2 })
+      const bars: Buffer[] = []
+      const results: Array<{ kind: string; solid: number; kept: number; seeThrough: number; numOnTop: boolean; countOnTop: boolean | null; numColour: string }> = []
+      try {
+        for (const [bar, slots] of [[html, [0, 1, 2, 3, 4, 5, 6, 7, 8]], [htmlSeed, [3]]] as const) {
+          const tab = await ctx.newPage()
+          await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+          await tab.setContent(page(bar, script))
+          await tab.waitForFunction(() => (window as unknown as { __drawn?: boolean }).__drawn === true)
+          await tab.evaluate(() => Promise.all([...document.images].map((im) => (im.complete ? null : new Promise((r) => { im.onload = im.onerror = r })))))
+          await tab.waitForTimeout(100)
+          const choose = (i: number | null) => tab.evaluate((k) => {
+            document.querySelectorAll('.terrain-hotbar .terrain-slot').forEach((s, j) => { s.classList.toggle('is-on', j === k); s.setAttribute('aria-pressed', String(j === k)) })
+          }, i)
+          const hidePicture = (i: number, hidden: boolean) => tab.evaluate(([k, hide]) => {
+            const s = document.querySelectorAll('.terrain-hotbar .terrain-slot')[k as number]!
+            for (const c of s.children) if (!c.matches('.terrain-slot__num, .terrain-slot__count, .terrain-slot__slash')) (c as HTMLElement).style.visibility = hide ? 'hidden' : ''
+          }, [i, hidden] as const)
+          for (const i of slots) {
+            const slot = tab.locator('.terrain-hotbar .terrain-slot').nth(i)
+            const box = (await slot.boundingBox())!
+            // Inside the slot's line, clear of its number (top right) and count (bottom right): the picture's own pixels.
+            const clip = { x: box.x + 3, y: box.y + 3, width: box.width - 6, height: box.height - 6 }
+            await choose(null)
+            await hidePicture(i, true)
+            const empty = await pixels(tab, await tab.screenshot({ clip }))
+            await hidePicture(i, false)
+            const plain = await pixels(tab, await tab.screenshot({ clip }))
+            await choose(i)
+            const lit = await pixels(tab, await tab.screenshot({ clip }))
+            const words = await tab.evaluate((k) => {
+              const s = document.querySelectorAll('.terrain-hotbar .terrain-slot')[k]!
+              const top = (e: Element | null): boolean | null => {
+                if (!e || (e.textContent ?? '').trim() === '') return null
+                const r = e.getBoundingClientRect()
+                const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+                return !!hit && (hit === e || e.contains(hit))
+              }
+              const num = s.querySelector('.terrain-slot__num')!
+              const nr = num.getBoundingClientRect()
+              const cr = s.querySelector('.terrain-slot__count')?.getBoundingClientRect()
+              // How see-through the picture is drawn: every element from each of its leaves up to the slot, opacities multiplied.
+              const art = [...s.children].find((c) => !c.matches('.terrain-slot__num, .terrain-slot__count, .terrain-slot__slash'))
+              let seeThrough = 0
+              for (const leaf of art ? [...art.querySelectorAll('*')].filter((e) => e.children.length === 0) : []) {
+                let a = 1
+                for (let e: Element | null = leaf; e && e !== s; e = e.parentElement) a *= parseFloat(getComputedStyle(e).opacity)
+                seeThrough = Math.max(seeThrough, 1 - a)
+              }
+              return { num: top(num)!, count: top(s.querySelector('.terrain-slot__count')), colour: getComputedStyle(num).color, nr: [nr.left, nr.top, nr.right, nr.bottom], cr: cr && cr.width > 0 ? [cr.left, cr.top, cr.right, cr.bottom] : null, seeThrough }
+            }, i)
+            // Device pixels of the number and the count are left out: they change colour when chosen.
+            const scale = plain.width / clip.width
+            const skip = [words.nr, words.cr].filter(Boolean).map((r) => r!.map((v, k) => (v - (k % 2 === 0 ? clip.x : clip.y)) * scale))
+            let solid = 0, kept = 0
+            for (let y = 0; y < plain.height; y++) {
+              for (let x = 0; x < plain.width; x++) {
+                if (skip.some(([l, t, r, b]) => x >= l - 2 && x <= r + 2 && y >= t - 2 && y <= b + 2)) continue
+                const o = (y * plain.width + x) * 4
+                const drawn = Math.max(...[0, 1, 2].map((c) => Math.abs(plain.data[o + c]! - empty.data[o + c]!)))
+                if (drawn < 48) continue
+                solid++
+                const moved = Math.max(...[0, 1, 2].map((c) => Math.abs(lit.data[o + c]! - plain.data[o + c]!)))
+                if (moved <= 12) kept++
+              }
+            }
+            const kind = bar === htmlSeed ? 'a seed' : KINDS[i]!
+            results.push({ kind, solid, kept: solid ? kept / solid : 0, seeThrough: words.seeThrough, numOnTop: words.num, countOnTop: words.count, numColour: words.colour })
+            if (FILL_SHOT_KIND) {
+              const b = (await tab.locator('.terrain-hotbar').boundingBox())!
+              bars.push(await tab.screenshot({ clip: { x: Math.max(0, b.x - 8), y: Math.max(0, b.y - 8), width: Math.min(w - Math.max(0, b.x - 8), b.width + 16), height: b.height + 16 } }))
+            }
+          }
+          if (FILL_SHOT_KIND && bar === htmlSeed) writeFileSync(`${FILL_SHOTS}/${FILL_SHOT_KIND}-${name}.png`, await stack(tab, bars))
+          await tab.close()
+        }
+      } finally {
+        await ctx.close()
+      }
+      console.log(`hotbar fill at ${name}: ${results.map((r) => `${r.kind} ${(r.kept * 100).toFixed(0)}% of ${r.solid}`).join(', ')}`)
+      expect(results.map((r) => r.kind)).toEqual([...KINDS, 'a seed'])
+      for (const r of results) {
+        expect(r.solid, `${r.kind}: its picture drawn`).toBeGreaterThan(40)
+        // The picture's solid pixels are the same chosen or not: the fill is under it. A glow round a picture (the seed's
+        // line, the letter's) lets some of the fill through, so a little under half may change; a picture under the fill,
+        // or screened into it, keeps next to none.
+        // A sound's waveform is the exception: its stand-in bars are lit in full on the chosen slot, so they change on
+        // purpose; they must still be drawn solid, never see-through (they were at 55%, and sank into the mint).
+        if (r.kind !== 'a sound') expect(r.kept, `${r.kind}: ${(r.kept * 100).toFixed(0)}% of its picture unchanged by the fill`).toBeGreaterThanOrEqual(0.4)
+        expect(r.seeThrough, `${r.kind}: its picture drawn solid, not see-through`).toBeLessThan(0.01)
+        expect(r.numOnTop, `${r.kind}: the slot number on top`).toBe(true)
+        expect(r.numColour, `${r.kind}: the chosen slot's number in mint`).toBe('rgb(124, 255, 196)')
+        if (r.countOnTop !== null) expect(r.countOnTop, `${r.kind}: the count on top`).toBe(true)
+      }
+    }, 120_000)
   }
 })

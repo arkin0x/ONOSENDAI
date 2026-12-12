@@ -49,6 +49,8 @@ export interface BlueprintToolState {
   brush: number
   composing: boolean
   prize: ToolPrize | null
+  /** The prize step's folder chip (hud/FolderChips.tsx; null: ALL), kept while the tool is open so a step back finds it. */
+  prizeFolder: string | null
   /** Block types hidden with their eye. */
   typeHidden: ReadonlySet<number>
   /** Single blocks flipped by a tap (scan index). */
@@ -77,6 +79,8 @@ export interface BlueprintToolState {
   captured: (a: Arrangement, place: { lo: Position; plane: number }) => void
   set: (p: Partial<BlueprintToolState>) => void
   paint: (x: number, z: number) => void
+  /** CLEAR ALL: every block off the grid at once, as erasing each by hand would leave it. Returns the grid as it was, for UNDO. */
+  clearCage: () => Uint16Array
   /** Use the cage as the arrangement. */
   takeCage: (place: { lo: Position; plane: number }) => string | null
   toggleType: (id: number) => void
@@ -108,6 +112,7 @@ export const useBlueprintTool = create<BlueprintToolState>((set, get) => ({
   brush: 1,
   composing: false,
   prize: null,
+  prizeFolder: null,
   ...fresh(),
   ...startSettings(),
   title: '',
@@ -116,7 +121,7 @@ export const useBlueprintTool = create<BlueprintToolState>((set, get) => ({
   openTool: () => set({ open: true, capturing: false, error: null, view: 'list' }),
   createNew: () => set({ view: 'make', step: 0, arrangement: null, place: null, prize: null, title: '', composing: false, error: null, ...fresh(), ...startSettings() }),
   sealed: (rowKey) => set({ view: 'list', freshRowKey: rowKey, step: 0, arrangement: null, place: null, prize: null, title: '', composing: false, error: null, ...fresh(), ...startSettings() }),
-  close: () => set({ open: false, capturing: false, composing: false, error: null }),
+  close: () => set({ open: false, capturing: false, composing: false, error: null, prizeFolder: null }),
   setStep: (step) => set({ step, error: null }),
   captured: (a, place) => set({ arrangement: a, place, capturing: false, composing: false, open: true, view: 'make', step: 1, ...fresh(), ...startSettings(), error: null }),
   set: (p) => set(p),
@@ -126,6 +131,11 @@ export const useBlueprintTool = create<BlueprintToolState>((set, get) => ({
     const i = x + CAGE * z + CAGE * CAGE * layer
     next[i] = next[i] === brush ? 0 : brush
     set({ cage: next })
+  },
+  clearCage: () => {
+    const was = get().cage
+    set({ cage: new Uint16Array(was.length) })
+    return was
   },
   takeCage: (place) => {
     const blocks: Array<{ at: [number, number, number]; id: number }> = []

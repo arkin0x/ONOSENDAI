@@ -115,9 +115,11 @@
 
 import { create } from 'zustand'
 import { samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
-import { copyLinedUp, movable, movingId, onSwitchHandBack, placingCopy, positionOf, useShards, type DeployPending } from './useShards'
+import { copyLinedUp, movable, movingId, onSwitchHandBack, pendingCorner, placingCopy, positionOf, useShards, type DeployPending } from './useShards'
 import { useWorkshop } from './useWorkshop'
-import { deployPoint, placedStep } from '../lib/space'
+import { deployPoint, placedStep, placedStepOf, shardDeployPoint } from '../lib/space'
+import { originIsCorner } from '../lib/shardOrigin'
+import { lookOf } from '../lib/looks'
 import { useHyperspace } from './useHyperspace'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { depName, useStash } from '../hud/stash'
@@ -126,6 +128,7 @@ import { buildPlane, buildStepOf, placedCursor } from '../lib/buildCursor'
 import type { Plane } from 'cyberspace-core'
 import type { Position } from '../lib/space'
 import { landFly } from '../lib/viewFly'
+import { askCameraSnap } from '../lib/cameraSnap'
 import { positionHex } from '../lib/events'
 import { useRegion } from './useRegion'
 import { useSecrets } from './useSecrets'
@@ -407,6 +410,8 @@ export const useBuilder = create<BuilderState>((set, get) => ({
     // return. this should not happen"). A BUILD focus here ended VIEW, and the old HOP pad came back.
     // As VIEW's RECALL does (padMode viewToAvatar), the queued RETURN views and the pin go too (review of #1149).
     else if (get().quiet) {
+      // As VIEW's RECALL, instant (lib/cameraSnap.ts).
+      askCameraSnap()
       landFly(true)
       dropViewReturns()
       const v = useCyberspace.getState()
@@ -670,7 +675,11 @@ export function movePlaced(eventId: string): void {
   const b = useBuilder.getState()
   if (b.active) b.exit({ handoff: true })
   const at = positionOf(d)
-  const step = placedStep(at, d.height)
+  // A "corner" shard, or a chest whose custom look says corner, was snapped the corner way (DECK-0003 §1.21): its
+  // step is the one whose corner snap is its own point, so EDIT's ghost starts exactly on it and PLACE moves nothing.
+  const look = d.type === 'chest' ? lookOf(d) : null
+  const corner = d.type === 'shard' ? originIsCorner(d.shard) : !!look && look.name === 'custom' && originIsCorner(look.closed)
+  const step = placedStepOf(at, d.height, corner)
   const zoom = Math.max(d.shard?.unit ?? 0, step)
   lookAtPlaced(at, d.plane, d.type === 'shard' ? d.shard?.name || 'shard' : depName(d), zoom)
   if (d.type === 'shard') shards.startEditShard(eventId)
@@ -769,7 +778,9 @@ useCyberspace.subscribe((s, prev) => {
   const sh = useShards.getState()
   if (sh.pending === null) return
   const was = buildStepOf({ ...s, scaleExp: prev.scaleExp })
-  const at = s.cursor !== prev.cursor ? { ...s.cursor } : deployPoint(s.cursor, was, sh.deployHeight)
+  // Held where the placement stands: for a "corner" shard or look, its block's low corner (lib/space.ts
+  // shardDeployPoint), which every finer step keeps, so its ghost does not jump half a block (review of #988).
+  const at = s.cursor !== prev.cursor ? { ...s.cursor } : shardDeployPoint(s.cursor, was, sh.deployHeight, pendingCorner(sh))
   const onAvatar = samePosition(placedCursor(s), s.position)
   useCyberspace.setState({ cursor: at, buildExact: true, buildSettle: onAvatar ? { at, from: { ...s.position } } : null })
   // A seed's hide height was measured for the cursor and STEP it was composed

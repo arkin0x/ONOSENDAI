@@ -77,17 +77,23 @@
  * (lib/viewTap.ts), so the 3 by 3 pad no longer stands open. NUDGE, at the
  * left thumb over the bottom row, opens it (the same keys: the six arrows,
  * the step and its reset, the region, Earth and cube jumps) and shuts it
- * again. RECALL, MAIN's BAG and the lit VIEW stand in the bottom row on MAIN's slot
- * rhythm (RECALL in STOP's column, BAG in BAG's), the slots left of RECALL held empty for HOP HERE (MAIN's HOP and the
+ * again. MAIN's BAG and the lit VIEW stand in the bottom row on MAIN's slot
+ * rhythm (BAG in BAG's column, STOP or RESET in STOP's while there is one; MAIN's HOP and the
  * mode button are gone: owner, 2026-12-03, "VIEW is the only mode button
  * there"), the lit VIEW in the very slot MAIN's VIEW button has
  * (terrain/TerrainDock.tsx), with MENU and CHAT on their plates as in MAIN,
  * so switching between MAIN and VIEW moves none of them. A mouse keeps VIEW
  * as it was.
+ *
+ * VIEW's top bar and RECALL (owner, 2026-12-07, items 18 to 20): over the hotbar, left to right, NUDGE, PLACE HERE
+ * (terrain/Hotbar.tsx), SCAN, ROUTE (the route plan on or off: store/routePlan.ts, hud/RouteOverlay.tsx) and HOP HERE.
+ * ROUTE and HOP HERE show while a hop is lined up and are hidden in their places otherwise. With the cursor off your
+ * avatar RECALL stands in VIEW's slot, and VIEW is back once it is home, so VIEW always goes straight to MAIN. RECALL
+ * is instant: the camera cuts home (lib/cameraSnap.ts).
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Eye, Globe, Move, Octagon, RotateCcw, Scan, ScanSearch, Star, Undo2 } from 'lucide-react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Eye, Fingerprint, Globe, Move, Octagon, RotateCcw, Route, Scan, ScanSearch, Star, Undo2 } from 'lucide-react'
 import { Key } from '../terrain/TerrainKey'
 import { toggleSavedChunks, useSavedChunksUi } from '../terrain/savedChunksUi'
 import { useHereSaved } from '../terrain/savedHere'
@@ -96,7 +102,8 @@ import { DockBag, useViewBag } from '../terrain/TerrainDock'
 import { shutNudge, toggleNudge, useNudge } from '../store/nudge'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
 import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle } from '../store/viewToggle'
-import { releaseHopHold, startHopHold, useHopHold } from '../store/hopHold'
+import { HOP_HOLD_EASE, HOP_HOLD_MS, liftHopHold, pressHopHold, useHopHold } from '../store/hopHold'
+import { toggleRoutePlan, useRoutePlan } from '../store/routePlan'
 import { busyLabel, hopLinedUp, samePosition, useCyberspace, walkBusyLabel } from '../store/useCyberspace'
 import type { MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
@@ -121,7 +128,7 @@ import { WalkStickHome, WalkStickZone } from './WalkStick'
 import { useFingerInput } from '../hooks/useFingerInput'
 import { regionAtOriginalSize, toggleRegion, useRegion } from '../store/useRegion'
 import { holdEnd, holdEndAll, holdStart } from '../store/walkHold'
-import { flyAsked, useViewFly } from '../lib/viewFly'
+import { bringCursorUp, flyAsked, useViewFly, viewFollow } from '../lib/viewFly'
 import { walkHeldDir, type HeldDir } from '../lib/walkKeys'
 import { scanBuying, useScan } from '../store/useScan'
 import { useNewcomerView, useRevealClass } from '../newcomer/useNewcomer'
@@ -294,6 +301,25 @@ export function padHold(b: PadKey): {
 /** The pad and the block under it unmount as they fold: their unfolded boxes are kept under these names (hooks/useCover). */
 const PAD_FOLDS: GuardFolds = { kind: 'keep', slot: 'pad' }
 const OPS_FOLDS: GuardFolds = { kind: 'keep', slot: 'ops' }
+
+/**
+ * HOP HERE's press ends when its pointer lifts or is cancelled anywhere on the page, not only on the button (owner item
+ * 58): the bring never outlives the finger, whatever the button does meanwhile. Once per press.
+ */
+function liftOnPage(pointerId: number): void {
+  if (typeof window === 'undefined') return
+  const end = (ev: Event): void => {
+    if ((ev as PointerEvent).pointerId !== pointerId) return
+    window.removeEventListener('pointerup', end, true)
+    window.removeEventListener('pointercancel', end, true)
+    liftHopHold('pointer')
+  }
+  window.addEventListener('pointerup', end, true)
+  window.addEventListener('pointercancel', end, true)
+}
+
+/** HOP HERE's foot bar fills over the hold, in the hold panel's own time and ease (store/hopHold.ts). */
+const HOLD_FILL = { '--hold-ms': `${HOP_HOLD_MS}ms`, '--hold-ease': HOP_HOLD_EASE } as CSSProperties
 
 /**
  * Whether a click on NUDGE is the end of the press that already toggled it
@@ -577,10 +603,31 @@ export function TouchControls(): JSX.Element {
   // terrain/TerrainDock.tsx). The VIEW button stays VIEW, lit, in the very slot of MAIN's VIEW, and one press goes back
   // to MAIN, every time (owner, 2026-12-03: "All you do is you press View again to go back"). HOP stands where MAIN's
   // HOP stood (hopButton, below); BUILD and SCAN are in the view menu (hud/ViewMenu.tsx) and on B and N.
+  // With a placement lined up VIEW cannot go back (place or cancel it first), so it stands hidden in its place (owner,
+  // 2026-12-07: "remove view from the hide overlay. It doesn't work there"), nothing beside it moving.
+  const viewGone = placing && held
+  // RECALL over the cards with the cursor on you has nothing to bring back: hidden in its place too (owner, 2026-12-07).
+  const cursorOnYou = useCyberspace((s) => samePosition(s.cursor, s.position))
+  const recallAway = cardsUp && cursorOnYou && resting && !computing && !stopping && !viewAway && !(regionActive && regionGrown)
+  // A VIEW opened from MAIN: with the cursor (or the view) off your avatar, RECALL stands in VIEW's slot, and VIEW is
+  // back once the cursor is home (owner, 2026-12-07, item 20). While a hop is proved, a route runs or HOSAKA works, the
+  // same button there is STOP (RESET over a grown region), so the slot a thumb goes to for RECALL never turns into VIEW
+  // mid-hop (review of #1212). MAIN's STOP column holds STOP or RESET only with the cursor home, where VIEW's slot is
+  // VIEW's.
+  // With the cursor staying where it was left (owner item 58, lib/viewFly.ts viewFollow), only the cursor counts: a view
+  // flown off with the cursor still on you keeps VIEW in its slot, and RECENTER under the compass takes the camera back
+  // (owner phone test of #1230, 2026-12-11: "the recall button blocks the view toggle button"). A placement still lands
+  // the cursor where the view flew (scene/ViewFly.ts follows), so there the view counts as before.
+  const cursorStays = !viewFollow.cursor && !building
+  const cursorHome = !armed && (cursorStays || (!viewAway && !flown))
+  const recallInViewSlot = viewFromMain && !walking && !cursorHome
+  const stopInView = !recallInViewSlot && (computing || stopping || !resting || (regionActive && regionGrown))
   const viewOnButton = (
     <button
       key="mode-view"
-      className={`touchops__commit is-view is-on is-back${cham}`}
+      className={`touchops__commit is-view is-on is-back${viewGone ? ' touchops__away' : ''}${cham}`}
+      aria-hidden={viewGone || undefined}
+      tabIndex={viewGone ? -1 : undefined}
       aria-pressed
       title={placing && held ? 'Place or cancel what is lined up first' : 'View. Press to go back to MAIN (V or Tab)'}
       aria-label="View. Press to go back to MAIN"
@@ -588,7 +635,7 @@ export function TouchControls(): JSX.Element {
       disabled={placing && held}
       {...noCallout}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
-    >{/* MAIN's VIEW button, lit (terrain/TerrainDock.tsx DockView): the eye, the word, the boxed V. */}
+    >{/* In MAIN's GO button's slot (terrain/TerrainDock.tsx DockView), lit in VIEW's yellow: the eye, the word, the boxed V. */}
       {viewDock && !plain ? <><Eye size={16} strokeWidth={2} aria-hidden /><span className="touchops__word">VIEW</span><Key desktop>V</Key></> : say('VIEW', plain)}</button>
   )
   // HOP HERE (owner, 2026-12-03: "Hop mode shouldn't be a separate mode. It should just be the current view mode, but
@@ -597,36 +644,137 @@ export function TouchControls(): JSX.Element {
   // full bar hops to the view's cursor and VIEW stays, before, during and after (store/useCyberspace.ts hopHome), or for
   // a route with a HOSAKA step opens today's HOSAKA card; let go early and nothing happens. Never disabled: a press where
   // no hop can go shows why in the panel. The proof's progress while it runs (RECALL beside it is STOP then).
-  // With a mouse its key rides the HOLD line (HOLD ENTER), not the corner mark the mode buttons print: a corner mark
-  // on a 62px plate covered HERE (review of #1110, 2).
+  // Its corner mark: with a mouse or a trackpad its key (↵, as RECALL's X and VIEW's V), with a finger a press glyph in
+  // the same spot and box (owner, 2026-12-10: no HOLD word under it; no instruction word anywhere). One signal picks
+  // between them (the last input, hooks/useFingerInput.ts), never a media query, so an iPad with a trackpad shows the ↵
+  // and exactly one of the two always shows. Held, a bar along its foot fills over the hold (HOP_HOLD_MS, the panel's
+  // own ease), as MAIN's SURVEY and SMASH fill theirs.
   const hopInView = viewing && !building && !scanning && !spectating
   // Lined up: the cursor off your avatar, or on it in the other plane (a plane switch: the view turned with P hops to
   // the plane it shows, store/useCyberspace.ts hopPlane).
   const hopArmed = useCyberspace(hopLinedUp)
+  // The view a cell or more off the cursor (owner item 58: the cursor no longer follows it, lib/viewFly.ts bringTo): a
+  // press brings the cursor there first (store/hopHold.ts pressHopHold), so HOP HERE stands ready for it, and says TOO
+  // FAR or HOSAKA for where the hop would then go, not for the cursor left behind.
+  const bringTo = useViewFly((s) => s.bringTo)
+  const bringNext = useNextAction(computing ? null : bringTo)
+  const hopTooFar = bringNext ? bringNext.action === 'too-far' : tooFar
+  const hopOffload = bringNext ? bringNext.action === 'offload' : offload
+  // Pressed (Enter or HOP HERE holding the cursor with the view): it keeps its look, wherever the cursor lands.
+  const pressed = useViewFly((s) => s.bring !== null)
   const holding = useHopHold((h) => h.phase === 'holding')
-  const hopReady = hopArmed && !tooFar && !computing
+  const hopReady = (hopArmed || bringTo !== null || pressed) && !hopTooFar && !computing
+  // On VIEW's top bar, at its right end (owner, 2026-12-07, item 19: "HOP moves into the top bar when the cursor is off
+  // your position"; left to right NUDGE, PLACE HERE, SCAN, ROUTE, HOP): shown while a hop is lined up, or one is being
+  // proved (its progress), and hidden in its place otherwise, so nothing on the bar moves when it comes or goes.
+  const hopShown = hopArmed || bringTo !== null || pressed || holding || computing
+  // HOP HERE gone from under a finger (SCAN on, BUILD, VIEW left): its press ends there too.
+  useEffect(() => { if (!hopInView) bringCursorUp('pointer') }, [hopInView])
   const hopButton = hopInView ? (
     <button
       key="view-hop"
-      className={`touchops__back touchops__hop is-hop${hopReady ? ' is-armed' : ' is-dim'}${tooFar ? ' is-too-far' : offload ? ' is-offload' : computing ? ' is-busy' : ''}${holding ? ' is-holding' : ''}${veil('pad.modes')}${cham}`}
+      type="button"
+      className={`viewhop touchops__hop is-hop${hopReady ? ' is-armed' : ' is-dim'}${hopTooFar ? ' is-too-far' : hopOffload ? ' is-offload' : computing ? ' is-busy' : ''}${holding ? ' is-holding' : ''}${hopShown ? '' : ' touchops__away'}${veil('pad.modes')} chamfered`}
+      aria-hidden={hopShown ? undefined : true}
+      tabIndex={hopShown ? undefined : -1}
+      style={HOLD_FILL}
       aria-label={computing ? 'A move is being proved' : 'Hop here: press and hold'}
+      aria-keyshortcuts="Enter"
       title={computing ? 'A move is being proved: RECALL stops it (X)'
-        : !hopArmed ? 'Move the cursor somewhere first, then hold HOP HERE to go there'
-        : tooFar ? 'Higher than anyone computes: bring the cursor nearer, or ride hyperspace'
-        : offload ? 'This route needs HOSAKA: hold, and a full bar opens its card (hold Enter)'
+        : hopTooFar ? 'Higher than anyone computes: bring the cursor nearer, or ride hyperspace'
+        : hopOffload ? 'This route needs HOSAKA: hold, and a full bar opens its card (hold Enter)'
         : 'Hold to hop to the cursor, still in VIEW (hold Enter, or Shift+Enter at once)'}
       {...noCallout}
       onPointerDown={(e) => {
         e.preventDefault(); e.stopPropagation()
-        // The hold first: a capture the browser refuses (a pointer it no longer tracks) never stops the press.
-        startHopHold()
+        // The hold first, the cursor brought to the view before it (pressHopHold): a capture the browser refuses (a
+        // pointer it no longer tracks) never stops the press.
+        pressHopHold(Date.now(), 'pointer')
         try { (e.currentTarget as Element & { setPointerCapture?: (id: number) => void }).setPointerCapture?.(e.pointerId) } catch { /* the hold goes on */ }
+        // The lift ends the bring however it comes: on the page too, should the button lose the pointer unheard.
+        liftOnPage(e.pointerId)
       }}
-      onPointerUp={() => releaseHopHold()}
-      onPointerCancel={() => releaseHopHold()}
-      onLostPointerCapture={() => releaseHopHold()}
-    >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span><span className={`touchops__hop-sub${finger ? '' : ' touchops__hop-sub--key'}`} aria-hidden>{finger ? 'HOLD' : 'HOLD ENTER'}</span></>}</button>
+      onPointerUp={() => liftHopHold('pointer')}
+      onPointerCancel={() => liftHopHold('pointer')}
+      onLostPointerCapture={() => liftHopHold('pointer')}
+    >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span>{finger ? <span className="viewhop__mark" aria-hidden><Fingerprint size={9} strokeWidth={2.25} /></span> : <Key>↵</Key>}<span className="viewhop__bar" aria-hidden /></>}</button>
   ) : null
+
+  // ROUTE, left of HOP (owner, 2026-12-07, items 11 and 18; store/routePlan.ts): a toggle. On, the route plan stands
+  // over the bar (hud/RouteOverlay.tsx), every hop and sidestep to the cursor, as it used to come up by itself whenever
+  // the cursor moved. With HOP: shown while a hop is lined up, hidden in its place otherwise. Its icon the size of
+  // NUDGE's and SCAN's. Not in the newcomer view, which has no route plan (newcomer/reveal.ts 'route').
+  const routeOn = useRoutePlan((r) => r.on)
+  const routeShown = hopArmed && !computing
+  // Lit only while its plan is on screen: HOP HERE's hold and a HOSAKA job put the plan aside, and ROUTE goes dim with it
+  // (review of #1212; hud/RouteOverlay.tsx).
+  const holdUp = useHopHold((h) => h.phase !== null)
+  const cloudBusy = useCyberspace((s) => s.cloud.status !== 'idle')
+  const routeLit = routeOn && !holdUp && !cloudBusy
+  const routeButton = hopInView ? (
+    <button
+      key="route"
+      type="button"
+      className={`routebtn chamfered${routeLit ? ' is-on' : ''}${routeShown ? '' : ' touchops__away'}${veil('route')}`}
+      aria-pressed={routeOn}
+      aria-keyshortcuts="G"
+      aria-hidden={routeShown ? undefined : true}
+      tabIndex={routeShown ? undefined : -1}
+      title={routeOn ? 'Hide the route plan (G)' : 'Show the route plan: every hop and sidestep to the cursor (G)'}
+      aria-label={routeOn ? 'Route plan is on. Press to hide it' : 'Show the route plan'}
+      {...noCallout}
+      onClick={(e) => { e.currentTarget.blur(); toggleRoutePlan() }}
+    >
+      <Route size={16} strokeWidth={2} aria-hidden />
+      <Key desktop>G</Key>
+    </button>
+  ) : null
+
+  // RECALL's button (STOP while a proof runs or steps wait, RESET over a grown region). `inViewSlot`: in VIEW's own slot
+  // (owner, 2026-12-07, item 20: "While the cursor is not on your avatar, the recall button replaces VIEW. You must
+  // recall first; VIEW then returns you to GO"), its icon, its word and X, VIEW's size; otherwise in MAIN's STOP column,
+  // its icon and X.
+  const cancelButton = (inViewSlot: boolean): JSX.Element => (
+    <button
+      key={inViewSlot ? 'recall-view' : 'cancel'}
+      className={`touchops__cancel${inViewSlot ? ' touchops__recall' : ''}${veil('pad.recall')}${recallAway ? ' touchops__away' : ''}${cham}`}
+      aria-hidden={recallAway || undefined}
+      tabIndex={recallAway ? -1 : undefined}
+      title={walking && riding ? 'Stop the ride and go back to where you got on (X)'
+        : walking ? 'Stop the walk where the chain is now (X)'
+        : computing ? 'Cancel proof (X)'
+        : !resting && scanning && scanBuying() ? 'Recall the cursor and the view to your avatar, still in SCAN. HOSAKA keeps scanning (X)'
+        : !resting ? 'Cancel the route or the HOSAKA job (X)'
+        : regionActive && regionGrown ? 'Reset the region to its size when region mode started (RECALL)'
+        : building ? 'Bring the build cursor back to your avatar, still in BUILD (X)'
+        : regionActive ? 'Recall the cursor to where region mode started; there already, end region mode and recall it home, still in VIEW'
+        : scanning ? 'Recall the cursor and the view to your avatar, still in SCAN (X)'
+        : viewing ? 'Recall the cursor and the view to your avatar, still in VIEW (X)' : 'Recall cursor (X)'}
+      {...noCallout}
+      onPointerDown={(e) => {
+        e.preventDefault(); e.stopPropagation()
+        if (walking) {
+          // Mid-ride, STOP cancels the ride: back on the boarding spot (useWalk stopPressed).
+          if (computing || behind > 0) useWalk.getState().stopPressed()
+          // WALK in the ring (MODES) has nowhere to go back to: RECALL at home stays.
+          else if (!roles.ring.includes('walk')) leaveWalk()
+          return
+        }
+        recall()
+      }}
+    >
+      {viewDock && !plain && !walking
+        // On VIEW's row, one column wide (MAIN's STOP column): its icon and its key, as BAG and the star beside it
+        // show theirs; the word stays for a screen reader (review of #1133). In VIEW's slot, VIEW's face: the icon at
+        // the eye's size, the word and the key.
+        // RECALL brings the cursor back to you: an undo arrow (owner, 2026-12-05: "the return icon is a person. it should
+        // be like an undo arrow"), not LocateFixed, which the recentre button uses (review 2 of #1133).
+        ? <>{computing || stopping ? <Octagon size={17} strokeWidth={2} aria-hidden /> : regionActive && regionGrown ? <RotateCcw size={17} strokeWidth={2} aria-hidden /> : <Undo2 size={inViewSlot ? 16 : 17} strokeWidth={2} aria-hidden />}<span className={inViewSlot ? 'touchops__word' : 'touchops__sr'}>{computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : 'RECALL'}</span></>
+        : withKey(computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : say('RECALL', plain), 'X')}
+      {/* Its key boxed, as MAIN prints keys (terrain/TerrainKey.tsx), on VIEW's row with a mouse. */}
+      {viewDock && !plain && !walking && <Key desktop>X</Key>}
+    </button>
+  )
 
   // SCAN, VIEW's visor (owner, 2026-12-03: "SCAN UI is missing in VIEW", then "I still don't see scan controls": N was a
   // desktop's only way in; PROPOSAL-v2.1 "VIEW in the same slots": B becomes SCAN). It stands over the row's right end,
@@ -665,7 +813,7 @@ export function TouchControls(): JSX.Element {
   )
   // The commit slot for the mode the pad is in: the ring's button, lit, or in
   // a mode not in the ring the dim way back (backMode).
-  const ring = (m: PadMode): JSX.Element => (m === 'view' || m === 'scan') && viewFromMain ? viewOnButton : visiting ? modeButton(backMode, false) : ringButton(m)
+  const ring = (m: PadMode): JSX.Element => (m === 'view' || m === 'scan') && viewFromMain ? (recallInViewSlot ? cancelButton(true) : viewOnButton) : visiting ? modeButton(backMode, false) : ringButton(m)
 
   return (
     <>
@@ -770,8 +918,9 @@ export function TouchControls(): JSX.Element {
           className={`nudgebtn chamfered${nudgeOpen ? ' is-on' : ''}${veil('pad.arrows')}`}
           aria-pressed={nudgeOpen}
           aria-expanded={nudgeOpen}
-          title={nudgeOpen ? 'Shut the cursor arrows' : 'Nudge the cursor: the six arrows and the step'}
+          title={nudgeOpen ? 'Shut the cursor arrows (Z)' : 'Nudge the cursor: the six arrows and the step (Z)'}
           aria-label={nudgeOpen ? 'Shut the cursor arrows' : 'Nudge the cursor'}
+          aria-keyshortcuts="Z"
           {...noCallout}
           onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); nudgePressId.current = e.pointerId; toggleNudge() }}
           // A click of its own (a keyboard, TalkBack, Switch Access) toggles too; the click a press ends in, however long
@@ -780,8 +929,9 @@ export function TouchControls(): JSX.Element {
         >
           <Move size={16} strokeWidth={2} aria-hidden />
           <span className="nudgebtn__word">NUDGE</span>
-          {/* With a mouse the keys do what NUDGE's arrows do: printed on it, so they are found (no key line). */}
-          <Key desktop>WASD</Key>
+          {/* Its key, Z, boxed as every key on the row (owner, 2026-12-10). W A S D fly the camera with it shut (W and S
+              printed on the fly buttons); open, the six arrows print the keys that always step them. */}
+          <Key desktop>Z</Key>
         </button>
       )}
 
@@ -790,17 +940,22 @@ export function TouchControls(): JSX.Element {
           its height and SCAN button stand in the hotbar's band under it (hud/ScanControls.tsx) and Space scans; VIEW stays up. With a
           mouse too: VIEW's layout is MAIN's for every pointer (hud-style-3). */}
       {nudgeShown && scanVisor}
+      {/* ROUTE and HOP HERE at the top bar's right end (owner, 2026-12-07, items 18 and 19). */}
+      {nudgeShown && routeButton}
+      {hopButton}
 
       {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain ? ' touchops--plain' : ''}${viewDock ? ' touchops--viewdock' : ''}`}>
-        {/* HOP HERE in VIEW, where MAIN's HOP stood (above: hopButton); with SCAN on, Space scans and the slot is held. */}
-        {hopButton ?? (viewFromMain && scanning ? <span key="view-reserved" className="touchops__back touchops__reserved" aria-hidden /> : null)}
         {/* RECALL is RESET while a grown region is up (store/useRegion.ts): it
             returns the region to the size it had when region mode started.
             With the cursor on your avatar the slot is WALK, dim, and lit in
             WALK (arkinox, 2026-11-12): pressing it goes in, or back to the
             mode WALK came from. Keyed apart from RECALL and STOP, so only
             WALK's own dim to lit (and back) eases (.touchops__walk). */}
-        {walkSlot && viewFromMain ? (
+        {viewFromMain && !walking ? (
+          // In a VIEW opened from MAIN, MAIN's STOP column holds STOP or RESET only, while there is one to press; RECALL
+          // stands in VIEW's slot (recallInViewSlot), and HOP HERE on the top bar.
+          stopInView ? cancelButton(false) : null
+        ) : walkSlot && viewFromMain ? (
           // In a VIEW opened from MAIN the lit VIEW is the way back to TERRAIN: no second TERRAIN button beside it
           // (owner, 2026-12-03: "there's two terrain buttons... Those can be eliminated"). The slot stays, empty, and
           // holds RECALL while the cursor is off your avatar, which brings it home still in VIEW.
@@ -836,42 +991,7 @@ export function TouchControls(): JSX.Element {
             onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (walkHeld) return; pressSecond() }}
             {...modeKey(second)}
           >{say(MODE_WORD[second], plain)}</button>
-        ) : <button
-          key="cancel"
-          className={`touchops__cancel${veil('pad.recall')}${cham}`}
-          title={walking && riding ? 'Stop the ride and go back to where you got on (X)'
-            : walking ? 'Stop the walk where the chain is now (X)'
-            : computing ? 'Cancel proof (X)'
-            : !resting && scanning && scanBuying() ? 'Recall the cursor and the view to your avatar, still in SCAN. HOSAKA keeps scanning (X)'
-            : !resting ? 'Cancel the route or the HOSAKA job (X)'
-            : regionActive && regionGrown ? 'Reset the region to its size when region mode started (RECALL)'
-            : building ? 'Bring the build cursor back to your avatar, still in BUILD (X)'
-            : regionActive ? 'Recall the cursor to where region mode started; there already, end region mode and recall it home, still in VIEW'
-            : scanning ? 'Recall the cursor and the view to your avatar, still in SCAN (X)'
-            : viewing ? 'Recall the cursor and the view to your avatar, still in VIEW (X)' : 'Recall cursor (X)'}
-          {...noCallout}
-          onPointerDown={(e) => {
-            e.preventDefault(); e.stopPropagation()
-            if (walking) {
-              // Mid-ride, STOP cancels the ride: back on the boarding spot (useWalk stopPressed).
-              if (computing || behind > 0) useWalk.getState().stopPressed()
-              // WALK in the ring (MODES) has nowhere to go back to: RECALL at home stays.
-              else if (!roles.ring.includes('walk')) leaveWalk()
-              return
-            }
-            recall()
-          }}
-        >
-          {viewDock && !plain && !walking
-            // On VIEW's row, one column wide (MAIN's STOP column): its icon and its key, as BAG and the star beside it
-            // show theirs; the word stays for a screen reader (review of #1133).
-            // RECALL brings the cursor back to you: an undo arrow (owner, 2026-12-05: "the return icon is a person. it should
-            // be like an undo arrow"), not LocateFixed, which the recentre button uses (review 2 of #1133).
-            ? <>{computing || stopping ? <Octagon size={17} strokeWidth={2} aria-hidden /> : regionActive && regionGrown ? <RotateCcw size={17} strokeWidth={2} aria-hidden /> : <Undo2 size={17} strokeWidth={2} aria-hidden />}<span className="touchops__sr">{computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : 'RECALL'}</span></>
-            : withKey(computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : say('RECALL', plain), 'X')}
-          {/* Its key boxed, as MAIN prints keys (terrain/TerrainKey.tsx), on VIEW's row with a mouse. */}
-          {viewDock && !plain && !walking && <Key desktop>X</Key>}
-        </button>}
+        ) : cancelButton(false)}
         {/* The mode switch, in the commit slot while there is nothing to
             commit: HOP to VIEW to BUILD to SCAN and back to HOP
             (store/padMode.ts, arkinox 2026-11-11 and 2026-11-14), lit, HOP as lit as COMMIT (2026-11-12). In

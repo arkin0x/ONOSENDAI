@@ -12,7 +12,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSync
 import { followsVersion, onFollows, readFollows, trustedPlacement } from '../lib/trust'
 import { useFrame } from '@react-three/fiber'
 import { Raycaster, type Camera, type Group, type Material, type Object3D, type Ray } from 'three'
-import { GRID_RADIUS, itemCentre, type Position, type ViewAxes } from '../lib/space'
+import { GRID_RADIUS, shardOrigin, type Position, type ViewAxes } from '../lib/space'
+import { originIsCorner } from '../lib/shardOrigin'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { shardTapMovesCursor } from '../hooks/useViewTouch'
 import { offerShard, setDrawnShards } from '../hud/shardOffer'
@@ -28,7 +29,7 @@ import { FarLod } from './farLod'
 import { ShardMesh } from './ShardMesh'
 import { PortalItem } from './PortalWindow'
 import { GHOST_OPACITY } from './shardFaces'
-import { regionBox, type Box } from '../lib/clip'
+import { regionBox, shardRegionBox, type Box } from '../lib/clip'
 import { placedPose, type Pose } from '../lib/pose'
 import { neededExtent, type ShardModel } from 'sno-core/shards'
 import { CULL_EXTENT_MIN, TapTarget, farCullDoublings } from './TapTarget'
@@ -173,7 +174,7 @@ export interface PlacedShardDraw {
  * Where and how a hidden shard is drawn, in the render frame anchored at
  * `origin` and turned to the view frame `axes`.
  *
- * Every part of the answer goes through `axes`: the place (itemCentre), the
+ * Every part of the answer goes through `axes`: the place (shardOrigin), the
  * clip box (regionBox) and the shape (placedPose). A view turn therefore
  * turns the whole scene as one rigid thing. The shape used to skip it unless
  * the shard stood on the Earth, so a turn moved each shard's place but left
@@ -184,9 +185,12 @@ export function placeShard(
   origin: Position, scaleExp: number, axes: ViewAxes,
 ): PlacedShardDraw {
   const shard = w.shard!
-  // At its true place, at every zoom (itemCentre): a scene of many
-  // shards keeps its layout as you zoom out.
-  const centre = itemCentre(w.at, origin, scaleExp, axes)
+  // At its true place, at every zoom: a scene of many shards keeps its
+  // layout as you zoom out. Its origin where its own origin field says
+  // (DECK-0003 §1.21): its gibson's centre, as every shard was drawn before
+  // the field, or its low corner, where a block's corner is, for "corner".
+  const corner = originIsCorner(shard)
+  const centre = shardOrigin(w.at, origin, scaleExp, axes, corner)
   // 2^(unit - scaleExp) render cells per model unit, in fixed point so
   // the ratio survives past a double at large separations of the two.
   const exp = shard.unit - scaleExp
@@ -194,7 +198,9 @@ export function placeShard(
   // Sealed to one cube of side 2^height: nothing of it is drawn outside.
   // In the shard's own frame, so the cut, and the shape, is the same
   // at every zoom; the ghost is sealed the same way.
-  const clip = regionBox(w.at, w.height, shard.unit, axes)
+  // Cut as its origin field says: half a gibson outside the walls from the
+  // centre, at the walls from the corner (lib/clip.ts shardCut).
+  const clip = shardRegionBox(w.at, w.height, shard.unit, axes, corner)
   // Standing on the ground, if that is how it was hidden. The pose is
   // derived from the bag's own position, so every finder computes the
   // same one without anything extra on the wire beyond `up` and `spin`.
@@ -613,7 +619,8 @@ const PlacedShardBody = memo(function PlacedShardBody({ shardKey, shard, trusted
       <WalkContactHint shardKey={shardKey} shard={shard} scale={scale} clip={clip} pose={pose} />
       {/* Not tappable while it moves: the ghost is the one being aimed. */}
       {/* Dimmed in build mode, a tap passes through it (BuildOccluders tapsPassThrough). */}
-      {!moving && tappable && <TapTarget measure={drawn} occluder={occludes ? shardKey : undefined} onTap={tap} aimAt={aimAt} />}
+      {/* A hyperjump block it stands round takes its own tap (TapTarget yieldsToStops). */}
+      {!moving && tappable && <TapTarget measure={drawn} occluder={occludes ? shardKey : undefined} onTap={tap} aimAt={aimAt} yieldsToStops />}
     </>
   )
 })

@@ -9,7 +9,8 @@
  *   - no SCAN and no NUDGE;
  *   - the cards stand the house 8px over what is under them (the hotbar in MAIN, the row in VIEW), 12px at the most;
  *   - the MOVE card is first and holds the six arrows, in NUDGE's order, each at least 36px, inside the card, none over
- *     another, with NEAR, FAR and the distance; no card spills;
+ *     another, with the zoom (−, the scale, +) under them and the distance; no card spills;
+ *   - in VIEW, VIEW stands hidden in its place (it cannot go back with a placement lined up);
  *   - in VIEW the return button stands on the row with its undo arrow; after it (VIEW stays: hideCards.test.tsx) the
  *     same markup is drawn, so the same cards and layout stay.
  *
@@ -51,7 +52,7 @@ import { lensShift, uncoveredBand, type Cover, type CoverEdge } from '../../lib/
 import { ViewFlyButtons } from '../ViewFlyButtons'
 import { ViewHotbar } from '../../terrain/Hotbar'
 import { TerrainView } from '../../terrain/TerrainView'
-import { HINT_DONE, useTerrain } from '../../store/useTerrain'
+import { useTerrain } from '../../store/useTerrain'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
 import { useShards } from '../../store/useShards'
@@ -85,7 +86,7 @@ beforeAll(async () => {
   const inv = { ...emptyInventory(), counts: { 1: 12, 5: 4 }, hotbar: [1, 5, 0, 0, 0, 0, 0, 0, 0], held: [null, null, null, { kind: 'shard' as const, id: 'lantern-1', name: 'Lantern' }, null, null, null, null, null], slot: 3 }
   // MAIN, walking, the cards up over it at an aim three cells off.
   useCyberspace.setState({ walking: true })
-  useTerrain.setState({ active: true, loading: false, sheet: false, hint: HINT_DONE, inventory: inv })
+  useTerrain.setState({ active: true, loading: false, sheet: false, inventory: inv })
   const p = useCyberspace.getState().position
   useCyberspace.setState({ placeAim: { x: p.x + 3n, y: p.y, z: p.z } })
   useShards.getState().startDeployShard('lantern-1')
@@ -117,8 +118,8 @@ afterAll(async () => { await browser?.close() })
 type Box = { name: string; l: number; t: number; r: number; b: number }
 type Measured = {
   scan: boolean; nudge: boolean; cards: Box | null; under: Box | null; recallIcon: string | null; first: string | null
-  moves: Array<Box & { inCard: boolean }>; near: boolean; far: boolean; away: boolean; spill: number[]; layout: Box[]
-  nearFar: Box[]; moveCard: Box | null; covers: Cover[]
+  moves: Array<Box & { inCard: boolean }>; zoom: Array<Box & { inCard: boolean }>; zoomShown: boolean; nearFar: boolean; viewShown: boolean
+  away: boolean; spill: number[]; layout: Box[]; moveCard: Box | null; covers: Cover[]
 }
 
 async function measure(scene: keyof typeof scenes, w: number, h: number, touch: boolean, shot: string | null): Promise<Measured> {
@@ -148,10 +149,12 @@ async function measure(scene: keyof typeof scenes, w: number, h: number, touch: 
       }
     }
     const first = bar?.querySelector('.dcard')
-    const moves = [...(bar?.querySelectorAll('.dmove__key') ?? [])].map((e) => {
+    const keyBox = (e: Element, name: string) => {
       const c = e.closest('.dcard')!.getBoundingClientRect(); const r = e.getBoundingClientRect()
-      return { ...box(e, `arrow ${(e as HTMLElement).dataset.cell}`), inCard: r.left >= c.left - 0.5 && r.right <= c.right + 0.5 && r.top >= c.top - 0.5 && r.bottom <= c.bottom + 0.5 }
-    })
+      return { ...box(e, name), inCard: r.left >= c.left - 0.5 && r.right <= c.right + 0.5 && r.top >= c.top - 0.5 && r.bottom <= c.bottom + 0.5 }
+    }
+    const moves = [...(bar?.querySelectorAll('.dmove__key[data-cell]') ?? [])].map((e) => keyBox(e, `arrow ${(e as HTMLElement).dataset.cell}`))
+    const zoom = [...(bar?.querySelectorAll('.dmove__zoom') ?? [])].map((e) => keyBox(e, `zoom ${(e as HTMLElement).getAttribute('aria-label')}`))
     const reach = bar?.querySelector('.dcard--moves')
     return {
       scan: shown(document.querySelector('.scanvisor')),
@@ -161,12 +164,13 @@ async function measure(scene: keyof typeof scenes, w: number, h: number, touch: 
       recallIcon: document.querySelector('.touchops__cancel svg')?.getAttribute('class') ?? null,
       first: first?.getAttribute('aria-label') ?? null,
       moves,
-      near: shown(reach?.querySelector('.dmove__near') ?? null),
-      far: shown(reach?.querySelector('.dmove__far') ?? null),
+      zoom,
+      zoomShown: shown(reach?.querySelector('.dmove__zoom') ?? null),
+      nearFar: !!reach?.querySelector('.dmove__near, .dmove__far'),
+      viewShown: shown(document.querySelector('.touchops__commit.is-view')),
       away: (reach?.textContent ?? '').includes('GIBSONS AWAY'),
       // How far each card's parts run past its own clipped box.
       spill: [...(bar?.querySelectorAll('.dcard') ?? [])].map((c) => { const r = c.getBoundingClientRect(); return Math.max(0, ...[...c.querySelectorAll('*')].filter((k) => k.getBoundingClientRect().height > 0 && getComputedStyle(k).display !== 'none').map((k) => k.getBoundingClientRect().bottom - r.bottom)) }),
-      nearFar: [...(reach?.querySelectorAll('.dmove__near, .dmove__far') ?? [])].map((e) => box(e, String((e as HTMLElement).textContent))),
       moveCard: reach ? box(reach, 'the MOVE card') : null,
       // What BUILD's framing reads (hooks/useCover): the cards, from the left when docked there (DeployBar
       // SIDE_DOCK_QUERY) or else from below, and the pad and the row's buttons from below, as they stand.
@@ -174,8 +178,10 @@ async function measure(scene: keyof typeof scenes, w: number, h: number, touch: 
         ...(bar ? [{ edge: (matchMedia(side).matches ? 'left' : 'bottom') as CoverEdge, box: (() => { const r = bar.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom } })() }] : []),
         ...[...document.querySelectorAll('.touchpad, .touchops')].filter(shown).map((e) => { const r = e.getBoundingClientRect(); return { edge: 'bottom' as CoverEdge, box: { left: r.left, top: r.top, right: r.right, bottom: r.bottom } } }),
       ],
-      // The whole layout, to compare after the return button.
-      layout: [...document.querySelectorAll('.deploybar, .dcard--moves, .touchops > button, .terraindock__plate, .terrain-slot')].filter(shown).map((e) => box(e, String((e as HTMLElement).className).split(' ')[0])),
+      // The whole layout, to compare after the return button. RECALL stands in VIEW's slot while the cursor is off you,
+      // and VIEW is back in it after (owner, 2026-12-07, item 20): one slot, by either name.
+      // Laid out, shown or hidden in its place (RECALL goes hidden once the cursor is home), so a box that moves shows.
+      layout: [...document.querySelectorAll('.deploybar, .dcard--moves, .touchops > button, .terraindock__plate, .terrain-slot')].filter((e) => { const r = e.getBoundingClientRect(); return getComputedStyle(e).display !== 'none' && r.width > 0 && r.height > 0 }).map((e) => box(e, e.matches('.touchops__recall, .touchops__commit') ? 'VIEW\'s slot' : String((e as HTMLElement).className).split(' ')[0])),
     }
   }, { main: scene === 'main', gap: MAIN_DOCK_GAP, side: SIDE_DOCK_QUERY })
   if (shot) { mkdirSync(SHOTS!, { recursive: true }); await tab.screenshot({ path: `${SHOTS}/layout-${shot}.png` }) }
@@ -238,14 +244,25 @@ describe.skipIf(!HAVE_CHROMIUM)('the placing cards in a real browser, in MAIN an
           expect(Math.abs(up.l - down.l), 'up over down').toBeLessThanOrEqual(2)
           expect(Math.abs((left.t - away.b) - colGap), `the rows ${Math.round(left.t - away.b)}px apart, the columns ${Math.round(colGap)}px`).toBeLessThanOrEqual(2)
         }
-        expect(m.near && m.far && m.away, 'NEAR, FAR and the distance').toBe(true)
+        expect(m.nearFar, 'NEAR and FAR gone').toBe(false)
+        expect(m.away, 'the distance').toBe(true)
+        // The zoom, −, the scale and +, whole inside the card, a finger's size, under the arrows (or after them, on a
+        // short card's one row), clear of every arrow.
+        expect(m.zoom.map((z) => z.name)).toEqual(['zoom Finer scale', 'zoom Scale 2^0. Reset to 2^0', 'zoom Coarser scale'])
+        const arrowsEnd = Math.max(...m.moves.map((k) => k.r)), arrowsBottom = Math.max(...m.moves.map((k) => k.b))
+        for (const z of m.zoom) {
+          expect(z.inCard, `${z.name} inside the card`).toBe(true)
+          expect(z.r - z.l, `${z.name} wide`).toBeGreaterThanOrEqual(36)
+          expect(z.b - z.t, `${z.name} tall`).toBeGreaterThanOrEqual(24)
+          expect(z.t >= arrowsBottom - 0.5 || z.l >= arrowsEnd - 0.5, `${z.name} under or after the arrows`).toBe(true)
+        }
+        expect(overlaps([...m.moves, ...m.zoom])).toEqual([])
+        if (scene === 'view') expect(m.viewShown, 'VIEW hidden over the cards').toBe(false)
+        // Over MAIN, which stays at 2^0, the zoom keeps its place, hidden (review: + there changed MAIN's scale).
+        expect(m.zoomShown, 'the zoom shown').toBe(scene === 'view')
         for (const s of m.spill) expect(s, 'nothing clipped under a card').toBeLessThanOrEqual(1)
         if (scene === 'view') expect(m.recallIcon ?? '', 'the return button wears the undo arrow').toContain('lucide-undo')
-        // NEAR and FAR at a size a finger takes, and the MOVE card whole inside the cards.
-        for (const b of m.nearFar) {
-          expect(b.r - b.l, `${b.name} wide`).toBeGreaterThanOrEqual(36)
-          expect(b.b - b.t, `${b.name} tall`).toBeGreaterThanOrEqual(24)
-        }
+        // The MOVE card whole inside the cards.
         expect(m.moveCard!.b, 'the MOVE card inside the cards').toBeLessThanOrEqual(m.cards!.b + 0.5)
         // Where the ghost is on screen: over MAIN at the cross, the middle of the screen (first person); in VIEW where
         // BUILD's framing puts it, the middle of the scene left uncovered (lib/coverBand.ts, from the covers as they

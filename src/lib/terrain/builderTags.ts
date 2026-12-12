@@ -3,8 +3,9 @@
  * movement actions the player puts a signature on anyway.
  *
  * `["builder", "<hex>"]` names this device's builder key, so its block
- * layers count as the player's; `["builder-retire", "<hex>"]` (with "all"
- * for a key that may have been copied) retires one. The chain rules never
+ * layers count as the player's, with `["b", "<hex>"]` beside it so relays
+ * index the naming; `["builder-retire", "<hex>"]` (with "all" for a key that
+ * may have been copied) retires one, with `["R", ...]` beside it. The chain rules never
  * read either (§4.5), as they never read the no-broadcast tag
  * (lib/noBroadcast.ts), and like that tag these are added in one place, the
  * store's signEvent (store/useCyberspace.ts), so no path can forget them and
@@ -31,6 +32,21 @@ export const BUILDER_TAG = 'builder'
 export const BUILDER_RETIRE_TAG = 'builder-retire'
 /** The single-letter tag beside every `builder-retire`, naming the same key, so relays index retirements (§4.3). */
 export const RETIRE_INDEX_TAG = 'R'
+/** The single-letter tag beside every `builder`, naming the same key, so relays index namings (§4.2, cyberspace #142). Lowercase: `B` is DECK-0001's block height. */
+export const NAMING_INDEX_TAG = 'b'
+
+/**
+ * The tags that name a builder key on a movement action (§4.2): the one place
+ * they are built, for the first naming and every naming again
+ * (lib/terrain/builderKey.ts owedTags). Beside the `builder` tag rides
+ * `["b", "<hex>"]`, which a writer MUST add (cyberspace #142, arkinox's
+ * ruling of 2026-12-11), as `R` rides beside a retirement: a reader then finds
+ * every naming of the key with one `#b` filter, however far back it lies
+ * (builderStatus.ts keyStatusOn). `b` alone names nothing.
+ */
+export function namingTags(pub: string): string[][] {
+  return [[BUILDER_TAG, pub], [NAMING_INDEX_TAG, pub]]
+}
 
 type Owed = (signer: string) => string[][]
 let owed: Owed = () => []

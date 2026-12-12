@@ -85,7 +85,7 @@ describe('the chain\'s notices under the row', () => {
     const catching = chainNotice({ ...base, chipState: 'catching:168:400:60' })!
     expect(catching).toMatchObject({ words: 'CATCHING UP 168 / 400 · 1 MIN LEFT', tone: 'warn', press: 'chip' })
     expect(chainNotice({ ...base, chipState: 'unchecked' })).toMatchObject({ words: 'CHAIN NOT CHECKED', tone: 'bad' })
-    expect(chainNotice({ ...base, chipState: 'kept:2' })).toMatchObject({ words: '2 KEPT HERE: PUBLISH', press: 'publish' })
+    expect(chainNotice({ ...base, chipState: 'kept:2', unpub: { moves: 2, canPublish: true, builds: false } })).toMatchObject({ words: '2 MOVES NOT PUBLISHED', act: 'PUBLISH', press: 'publish' })
     const dropped = chainNotice({ ...base, fork: { adopted: 0, dropped: 2, replaced: false, at: 1 } as never, chipState: '' })!
     expect(dropped).toMatchObject({ words: '2 ACTIONS DROPPED', tone: 'bad', press: 'fork' })
     // An adoption is said for a while, then it goes (fresh).
@@ -276,7 +276,7 @@ describe('the notice line: one at a time, +N for the rest', () => {
     expect(css).toContain('.explorer:has(> .fluidnote.is-on) ~ .hudnotices { visibility: hidden; pointer-events: none; }')
     // The note and the line are siblings in the row group, the note's explorer first, as the selector needs.
     const app = readFileSync(resolve(__dirname, '../../App.tsx'), 'utf8')
-    const row = app.indexOf('<ChainExplorer beside={<><NearbyChip /><PresenceChip /></>} />')
+    const row = app.indexOf('<ChainExplorer quiet={touring || tvOn} beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /><FlareChip /></>} />')
     expect(row).toBeGreaterThan(-1)
     expect(app.indexOf('<NoticeLine />', row)).toBeGreaterThan(row)
     expect(app.slice(row, app.indexOf('<NoticeLine />', row))).not.toContain('</div>')

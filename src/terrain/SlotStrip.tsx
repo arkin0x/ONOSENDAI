@@ -25,13 +25,16 @@
 
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { create } from 'zustand'
-import { Hammer } from 'lucide-react'
 import quarryIcon from '../assets/quarry-charge.png'
+import compilerHead from '../assets/compiler-head.png'
 import { MessageFace } from '../hud/MessageThumb'
 import { fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
 import { useInventory } from '../store/useInventory'
 import { isCompiler, isQuarry, type Inventory } from '../lib/terrain/terrainDb'
+import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
+import { blockName } from '../lib/terrain/blocks'
+import { FlareFace } from '../hud/flare/FlareFace'
 import { freeSlot, heldAt, slotOf, tidyHeldEntry, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { heldShard, resolveHeld } from '../store/hotbarPlace'
 import { slotKey } from './terrainInput'
@@ -41,6 +44,7 @@ import { Swatch } from './Swatch'
 import { ShardThumb } from '../hud/ShardThumb'
 import { ItemIcon } from '../hud/ItemIcon'
 import type { HiddenType } from '../lib/hidden'
+import { needWorkshop } from '../store/workshopStorage'
 
 /** The drag's own type, so nothing else dropped on a slot is read as one of ours. */
 export const SLOT_DRAG_TYPE = 'application/x-onosendai-slot'
@@ -88,6 +92,8 @@ export const SLOT_ART_PX = 64
 export function HeldFace({ e, size = SLOT_ART_PX }: { e: HeldEntry; size?: number }): JSX.Element {
   // One shard looked up by id for its picture (never a list of them, which draws through ShardFolders).
   const shard = useWorkshop((s) => (e.kind === 'shard' ? heldShard(s, e.id) : null))
+  // The library is read when something shows it: this slot's picture (boot.tsx).
+  useEffect(() => { if (e.kind === 'shard') needWorkshop() }, [e.kind])
   const Art = useSlotArt((s) => (e.kind === 'item' || e.kind === 'blueprint' ? s[e.kind] : undefined))
   const type: HiddenType = e.kind === 'item' ? itemType(e.id) : e.kind === 'seed' ? 'seed' : e.kind === 'blueprint' ? 'blueprint' : 'shard'
   // A shard's picture is fitted by the shape's longest side once its picture is in (slotFit.ts).
@@ -102,13 +108,14 @@ export function HeldFace({ e, size = SLOT_ART_PX }: { e: HeldEntry; size?: numbe
   return <span ref={box} className={fit ? 'terrain-slot__art is-fitted' : 'terrain-slot__art'} data-art={e.kind} style={fitStyle(fit)}>{face}</span>
 }
 
-/** What slot `i` shows: a block's swatch, the Compiler's hammer, the charges, a typed thing's face, or nothing. */
+/** What slot `i` shows: a block's swatch, the Compiler's head, the charges, a typed thing's face, or nothing. */
 export function SlotFace({ inv, i, size }: { inv: Inventory; i: number; size?: number }): JSX.Element | null {
   const id = inv.hotbar[i]
-  // The hammer in the same art box as a block's tile and a shard's picture, its line heavier (review of #1157: it read
-  // thin and small beside them).
-  if (isCompiler(id)) return <span className="terrain-slot__art" data-art="compiler"><Hammer size={size ?? SLOT_ART_PX} strokeWidth={2.4} aria-hidden /></span>
+  // The Compiler's head close up, filling the slot inside its line, the handle running down and to the left out of the
+  // frame (owner, 2026-12-06): a picture drawn once from its model, as the charges' is (styles.css .terrain-slot__compiler).
+  if (isCompiler(id)) return <img className="terrain-slot__compiler" src={compilerHead} alt="" aria-hidden draggable={false} />
   if (isQuarry(id)) return <img className="terrain-slot__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />
+  if (isFlareSlot(id)) return <FlareFace block={flareBlockOfSlot(id)} size={size ?? 34} />
   if (id) return <Swatch id={id} />
   const e = heldAt(inv, i)
   return e ? <HeldFace e={e} size={size} /> : null
@@ -119,6 +126,7 @@ export function slotWords(inv: Inventory, i: number): string {
   const id = inv.hotbar[i]
   if (isCompiler(id)) return 'the Compiler'
   if (isQuarry(id)) return 'the Quarry Charges'
+  if (isFlareSlot(id)) return `the ${blockName(flareBlockOfSlot(id))} Beacon Flare`
   if (id) return 'blocks'
   const e = heldAt(inv, i)
   return e ? resolveHeld(e).name : 'nothing'

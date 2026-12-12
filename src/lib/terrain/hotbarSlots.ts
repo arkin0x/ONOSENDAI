@@ -21,12 +21,14 @@
  */
 
 import { COMPILER_ID, HOTBAR_SLOTS, QUARRY_ID, isCompiler, isQuarry, type Inventory } from './terrainDb'
+import { flareBlockOfSlot, isFlareSlot } from '../flare/flareItem'
+import { flaresHeld } from '../flare/flareGrant'
 
 /**
  * What a typed slot points at:
  * - `shard`: a design in your workshop (store/useWorkshop.ts), by its id;
  * - `item`: a row of ITEMS of your own make (a key, a letter, a sound), by its id (store/useInventory.ts);
- * - `seed`: one of SEED's listed DNAs, by its name (lib/seeds/seedDnas.ts);
+ * - `seed`: one of SEED's listed DNAs, by its name (lib/seeds/seedDnas.ts), or a DNA held in ITEMS, by its event id (lib/seeds/heldDna.ts);
  * - `blueprint`: a blueprint card you hold, by its id (store/useBlueprints.ts).
  */
 export type HeldKind = 'shard' | 'item' | 'seed' | 'blueprint'
@@ -131,11 +133,12 @@ export function slotOf(inv: Pick<Inventory, 'hotbar' | 'held'>, e: Pick<HeldEntr
  * with something else, and the tool put back in any slot from the bag.
  */
 export function isTool(id: number): boolean {
-  return isCompiler(id) || isQuarry(id)
+  return isCompiler(id) || isQuarry(id) || isFlareSlot(id)
 }
 
 /** Whether this inventory owns the tool `id`: the Compiler once made (or granted), the charges once any were compiled. */
-export function ownsTool(inv: Pick<Inventory, 'compiler' | 'charges'>, id: number): boolean {
+export function ownsTool(inv: Pick<Inventory, 'compiler' | 'charges' | 'flares'>, id: number): boolean {
+  if (isFlareSlot(id)) return flaresHeld(inv, flareBlockOfSlot(id)) > 0
   return isCompiler(id) ? inv.compiler === 'made' || inv.compiler === 'granted' : isQuarry(id) ? inv.charges !== undefined : false
 }
 
@@ -146,11 +149,18 @@ export function ownsTool(inv: Pick<Inventory, 'compiler' | 'charges'>, id: numbe
  * bar on reading, so no block or typed thing ever leaves it here. A tool the inventory owns but the list does not hold
  * was taken off the bar by hand: it stays yours, off the bar, until it is equipped again from the bag.
  */
-export function keptTools(raw: readonly unknown[], owns: { compiler: boolean; charges: boolean }): number[] {
+export function keptTools(raw: readonly unknown[], owns: { compiler: boolean; charges: boolean; flare?: (block: number) => boolean }): number[] {
   let compiler = false
   let charges = false
+  const flares = new Set<number>()
   return new Array<number>(HOTBAR_SLOTS).fill(0).map((_, i) => {
     const id = raw[i]
+    // A beacon flare's slot (lib/flare/flareItem.ts), once each colour, while one of that colour is held.
+    if (typeof id === 'number' && isFlareSlot(id)) {
+      if (!owns.flare?.(flareBlockOfSlot(id)) || flares.has(id)) return 0
+      flares.add(id)
+      return id
+    }
     if (id === COMPILER_ID && owns.compiler && !compiler) { compiler = true; return id }
     if (id === QUARRY_ID && owns.charges && !charges) { charges = true; return id }
     return Number.isInteger(id) && (id as number) > 0 && (id as number) < 256 ? id as number : 0

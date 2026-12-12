@@ -146,7 +146,7 @@ import { CATCH_UP_PAGE, CATCH_UP_PAGE_MIN, HEAD_LIMIT, pageRelays, pageSource, r
 import { chainChipState, catchingUpWords, timeLeftWords } from '../../hud/ChainExplorer'
 import { idsOf, sortIncoming } from '../chainOrphans'
 
-const { startSelfSync, recheckNow, catchUp, selfSyncBusy, forgetCatchUp, catchUpEta, CATCH_UP_GAP_MS, CATCH_UP_DEADLINE_MS, STUCK_AFTER } = await import('../selfSync')
+const { startSelfSync, recheckNow, catchUp, selfSyncBusy, forgetCatchUp, catchUpEta, CATCH_UP_GAP_MS, CATCH_UP_DEADLINE_MS, STUCK_AFTER, STRANDED_MS, strandCatchUpForTests, watchCatchUpForTests } = await import('../selfSync')
 
 const S = () => useCyberspace.getState()
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -777,5 +777,61 @@ describe('the count, the time left, and what counts as a failure (2026-11-29)', 
     expect(pageSource(pk, [{ url: CANON, outcome: 'answered', events: [] }, { url: HOLDER, outcome: 'answered', events: S().events.slice(-1) }])).toBe(CANON)
     expect(pageSource(pk, [{ url: CANON, outcome: 'unreachable', reason: 'no answer in time', events: [] }, { url: MIRROR, outcome: 'answered', events: S().events.slice(-1) }, { url: HOLDER, outcome: 'answered', events: S().events.slice(-1) }])).toBe(HOLDER)
     expect(pageSource(pk, [{ url: CANON, outcome: 'unreachable', reason: 'no answer in time', events: [] }])).toBe(CANON)
+  })
+})
+
+describe('a check that throws after its pages began is never left open (CATCHING UP 0 / 0, 2026-12-06)', () => {
+  /** The first page question throws, as anything on the check's path might on a phone: the check's catch runs with the catch-up open. */
+  function throwOnFirstPage(): { thrown: () => boolean } {
+    let thrown = false
+    net.onAsk = (f) => {
+      const paging = (Array.isArray(f) ? f : [f]).some((x) => x.until !== undefined || x.ids !== undefined)
+      if (paging && !thrown) { thrown = true; throw new Error('boom on the first page') }
+    }
+    return { thrown: () => thrown }
+  }
+
+  it('is tried again after its backoff, says what threw, and lands the stretch', async () => {
+    const { head } = await tabletBehind(300, 3_760)
+    net.count = 3_760 + 1
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const t = throwOnFirstPage()
+    try {
+      recheckNow()
+      await until(() => t.thrown())
+      expect(t.thrown()).toBe(true)
+      await until(() => S().prevEventId === head.id)
+      expect(S().prevEventId).toBe(head.id)
+      expect(S().chainCatchUp).toBeNull()
+      expect(warn.mock.calls.some((c) => String(c[0]).includes('check threw: Error: boom on the first page'))).toBe(true)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('the watchdog starts an attempt for a catch-up open with nothing out and nothing scheduled', async () => {
+    const { head } = await tabletBehind(300, 3_760)
+    net.count = 3_760 + 1
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const t = throwOnFirstPage()
+    try {
+      recheckNow()
+      await until(() => t.thrown() && !selfSyncBusy())
+      // As a path that forgot to schedule one leaves it: open, nothing out, no retry.
+      strandCatchUpForTests()
+      expect(S().chainCatchUp).not.toBeNull()
+      expect(selfSyncBusy()).toBe(false)
+      const asked = net.asked.length
+      watchCatchUpForTests()
+      expect(net.asked.length).toBe(asked)
+      clock += STRANDED_MS + 1
+      vi.setSystemTime(clock)
+      watchCatchUpForTests()
+      await until(() => S().prevEventId === head.id)
+      expect(S().prevEventId).toBe(head.id)
+      expect(S().chainCatchUp).toBeNull()
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

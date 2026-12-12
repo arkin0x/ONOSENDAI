@@ -60,7 +60,7 @@ vi.mock('../../lib/relay', () => {
 vi.mock('../../lib/bagVersions', () => ({ bagsToOpen: async (sent: unknown[]) => { calls.order.push('bagsToOpen'); return { bags: sent, deletions: [] } } }))
 vi.mock('../../lib/foundCache', () => ({ unbagRemembered: async () => { calls.remembered++; return [] } }))
 vi.mock('../../lib/hidden', async (orig) => ({ ...(await orig<typeof import('../../lib/hidden')>()), unbag: async () => { calls.plain++; return found } }))
-vi.mock('../../lib/references', () => ({ resolveReference: async () => null }))
+vi.mock('../../lib/references', () => ({ resolveReference: async () => null, tallyingResolver: () => async () => null }))
 
 const asked: { id?: number; listener?: (e: { data: unknown }) => void } = {}
 class FakeWorker {

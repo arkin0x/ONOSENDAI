@@ -53,6 +53,7 @@
 import { clampAxis, type AxisDirection, type Position } from '../lib/space'
 import { WORLD_DOWN, upOf } from '../lib/walkDown'
 import { stepLimit, underSolid, type WallItem } from './walkWalls'
+import { bodyRise } from './walkStep'
 
 /**
  * Down, in gibsons/s^2: the first ruled jump (3 gibsons, 0.6 s in the air:
@@ -192,14 +193,19 @@ export function fallLimit(from: Position, items: readonly WallItem[], affordable
  * `height`, a bounce's launch), under a ceiling, and no further than a hop
  * can afford. Right under a solid's
  * underside (a face in your plane with the solid just above you,
- * underSolid) it does not rise at all. Up is against `down`.
+ * underSolid) it does not rise at all. Up is against `down`. With a `body`
+ * (the avatar's height, store/walkBody.ts), the ceiling holds the head, not
+ * the point (store/walkStep.ts bodyRise): a jump under a low ceiling rises
+ * only as far as the head fits, or not at all.
  */
-export function jumpRise(from: Position, items: readonly WallItem[], affordable: (from: Position, to: Position) => boolean, height: number = JUMP_HEIGHT, down: AxisDirection = WORLD_DOWN): { rise: bigint; by: WallItem | null; unseen?: boolean } {
+export function jumpRise(from: Position, items: readonly WallItem[], affordable: (from: Position, to: Position) => boolean, height: number = JUMP_HEIGHT, down: AxisDirection = WORLD_DOWN, body = 0): { rise: bigint; by: WallItem | null; unseen?: boolean } {
   const lid = underSolid(from, items, down)
   if (lid) return { rise: 0n, by: lid }
   const want = BigInt(height)
   const rise = upOf(down)
-  const up = stepLimit(from, rise.axis, rise.dir, want, items)
+  let up = stepLimit(from, rise.axis, rise.dir, want, items)
+  const head = bodyRise(from, up.reach, items, down, body)
+  if (head.rise < up.reach) up = { ...(head.by ?? { by: null }), reach: head.rise }
   const afford = affordableAlong(from, rise, up.reach, affordable)
   // The ceiling's `unseen` comes with it, from the same stop (store/wallHint.ts).
   return up.reach < want && up.by ? { rise: afford, by: up.by, ...(up.unseen !== undefined ? { unseen: up.unseen } : {}) } : { rise: afford, by: null }

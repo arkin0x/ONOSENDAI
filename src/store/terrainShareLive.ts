@@ -7,7 +7,7 @@
  * this.
  */
 
-import { setDefaultShareDeps, NEAR_GIBSONS, type ShareDeps } from './terrainShare'
+import { setDefaultShareDeps, NEAR_GIBSONS, VERDICT_MAX_AGE_MS, type ShareDeps } from './terrainShare'
 import { useCyberspace } from './useCyberspace'
 import { useMutes } from './useMutes'
 import { usePresence } from './usePresence'
@@ -19,6 +19,7 @@ import { LayerCache } from '../lib/terrain/layerCache'
 import { generateChunk } from '../lib/terrain/blocksClient'
 import { IN_GAME_KEY_CHECKS, KeyChecks, ownChainReader, type KeyHints } from '../lib/terrain/builderStatus'
 import { askThinned } from '../lib/terrain/namingPageClient'
+import { namingMemory } from '../lib/terrain/namingMemory'
 import { callEventDb } from '../lib/eventDb/client'
 import { rowsWanted } from '../lib/chainStore'
 import { CANONICAL_URL } from '../lib/canonicalHeld'
@@ -63,6 +64,8 @@ const keyChecks = new KeyChecks({
   ownChain: ownChain.read,
   // Kept with the identity's chain in the event database (its META, by pubkey): asked of the relay once per spawn.
   noteFirstSpawn: (author, spawnId) => { void callEventDb('noteFirstSpawn', [author, spawnId]).catch(() => undefined) },
+  // Kept as long as a key's verdict is kept for drawing (30 days), under the npub looking.
+  memory: namingMemory({ viewer: () => useCyberspace.getState().identity.pubkey, maxAgeMs: VERDICT_MAX_AGE_MS }),
 })
 
 function keyStatus(author: string, keys: string[], hints?: KeyHints, skipped?: Set<string>): Promise<Map<string, KeyStatus>> {

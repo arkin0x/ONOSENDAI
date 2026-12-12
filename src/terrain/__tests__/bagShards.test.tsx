@@ -25,6 +25,8 @@ vi.mock('../../lib/contacts', async (importOriginal) => ({
 import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { HOTBAR_LOADING, setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { useWorkshop } from '../../store/useWorkshop'
+import { originIsCorner } from '../../lib/shardOrigin'
+import { drawIsAuto } from '../../lib/drawAuto'
 import { useShardFolders } from '../../store/useShardFolders'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useViewToggle } from '../../store/viewToggle'
@@ -37,6 +39,7 @@ import { SHARDS_PAGE, shardEntry, shardsShown } from '../BagShards'
 import { bagClosed, useBagOpen } from '../bagOpen'
 import { useCrewLayer } from '../CrewPanel'
 import { useSlotPick } from '../SlotStrip'
+import { useSlotPulse } from '../slotPulse'
 import { escapeTop, topEscape } from '../../hooks/useEscape'
 
 const shard = (id: string, name: string, at: number, empty = false): ShardModel => ({ id, name, vertices: empty ? [] : [[0, 0, 0]], faces: [], updatedAt: at } as unknown as ShardModel)
@@ -95,25 +98,48 @@ describe('SHARDS', () => {
       expect(tileNames(m)).toEqual(['Lantern'])
       await type(m, 'zzz')
       expect(tiles(m)).toHaveLength(0)
-      expect(m.says('No shard by that name here.')).toBe(true)
+      expect(m.says('No shard or folder by that name here.')).toBe(true)
       await type(m, '')
       expect(tileNames(m)).toHaveLength(4)
     } finally { await m.unmount() }
   })
 
-  it('the blueprint tool\'s folder chips: ALL, then each folder; a chip shows only what is in it', async () => {
+  it('the search finds a folder by name: everything in it shows (owner, 2026-12-07: "temple" found nothing in temple-kit)', async () => {
     useTerrain.setState({ sheet: true })
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press('SHARDS')
-      const chips = m.all().filter((h) => h.type === 'button' && cls(h).includes('bagshards__chip') && !cls(h).includes('bagshards__source')).map(textOf)
-      expect(chips).toEqual(['ALL', 'Lights'])
+      await type(m, 'ligh')
+      expect(tileNames(m).sort()).toEqual(['Lantern', 'Torch'])
+      // A folder inside a matching one: its shards show too.
+      useShardFolders.setState({ tree: { folders: { f1: { id: 'f1', name: 'temple-kit', parent: null, at: 1 }, f2: { id: 'f2', name: 'shell', parent: 'f1', at: 2 } }, assign: { torch: 'f2', lamp: 'f1' }, collapsed: {}, alias: {} } })
+      await type(m, 'temple')
+      expect(tileNames(m).sort()).toEqual(['Lantern', 'Torch'])
+      // The inner folder's name: only what is in it, never its parent's shards.
+      await type(m, 'shell')
+      expect(tileNames(m)).toEqual(['Torch'])
+    } finally { await m.unmount() }
+  })
+
+  it('the blueprint tool\'s folder chips: ALL, then each top folder; a chip shows only what is in it, and back goes up', async () => {
+    useTerrain.setState({ sheet: true })
+    const m = await mount(createElement(InventorySheet))
+    const chips = (): Host[] => m.all().filter((h) => h.type === 'button' && cls(h).includes('bagshards__chip') && !cls(h).includes('bagshards__source'))
+    try {
+      await m.press('SHARDS')
+      expect(chips().map(textOf)).toEqual(['ALL', 'Lights'])
       await m.press('Lights')
       expect(tileNames(m)).toEqual(['Lantern', 'Torch'])
-      // The search and the folder together.
+      // In the folder: back, then its name, on; ALL is behind back (hud/FolderChips.tsx; owner, 2026-12-10).
+      expect(chips().map((h) => h.props['aria-label'] ?? textOf(h))).toEqual(['Back to ALL', 'Lights'])
+      expect(useBagOpen.getState().folder).toBe('f1')
+      // The search looks inside the folder chosen, as it did.
       await type(m, 'tor')
       expect(tileNames(m)).toEqual(['Torch'])
-      await m.press('ALL')
+      ;(chips()[0].props.onClick as () => void)()
+      await settled()
+      expect(useBagOpen.getState().folder).toBeNull()
+      expect(chips().map(textOf)).toEqual(['ALL', 'Lights'])
       expect(tileNames(m)).toEqual(['Torch'])
     } finally { await m.unmount() }
   })
@@ -136,26 +162,83 @@ describe('SHARDS', () => {
     } finally { await m.unmount() }
   })
 
-  it('opened any other way, a tap picks it: PLACE and EQUIP n side by side over the tiles; EQUIP puts it in the first free slot', async () => {
+  it('opened any other way, a tap equips it in the chosen slot as a block\'s tap does (the slot\'s outline closing in), the block it pushed off staying in the bag, and picks it for PLACE', async () => {
+    // Slot 1 chosen, holding a block (owner, 2026-12-10: "I have slot 2 selected but the shard tab doesn't recognize this").
+    useTerrain.setState({ sheet: true, inventory: bar([5], { slot: 0 }) })
+    useSlotPulse.setState({ slot: null, n: 0 })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await m.press('SHARDS')
+      await m.press('Lantern')
+      const inv = useTerrain.getState().inventory
+      expect(heldAt(inv, 0)).toEqual({ kind: 'shard', id: 'lamp', name: 'Lantern' })
+      expect(inv.slot).toBe(0)
+      // The block it pushed off the bar is still in the bag, every one of it.
+      expect(inv.hotbar[0]).toBe(0)
+      expect(inv.counts[5]).toBe(3)
+      // The equip animation: the slot's outline closes in on slot 1, as a block's tap does.
+      expect(useSlotPulse.getState()).toMatchObject({ slot: 0, n: 1 })
+      expect(useBagOpen.getState().lastFill).toBe('shards')
+      expect(textOf(tiles(m)[1])).toContain('In slot 1')
+      // Picked for PLACE, and a second tap keeps it so; already in the chosen slot, the second tap saves nothing and
+      // plays no outline again.
+      expect(cls(tiles(m)[1])).toContain('is-picked')
+      await m.press('Lantern')
+      expect(m.buttons(/^PLACE$/)[0]?.props.disabled).toBe(false)
+      expect(useTerrain.getState().inventory).toBe(inv)
+      expect(useSlotPulse.getState().n).toBe(1)
+      // The line: NEW and PLACE, no EQUIP and no PICK A SLOT (MINING has neither).
+      expect(m.buttons(/^EQUIP|^EQUIPPED$|^PICK A SLOT$/)).toHaveLength(0)
+      expect(m.all().filter((h) => h.type === 'button' && cls(h).includes('bagpick__btn')).map(textOf)).toEqual(['NEW', 'PLACE'])
+    } finally { await m.unmount() }
+  })
+
+  it('with every slot full, a tap still equips it in the chosen slot, and the line never says PICK A SLOT', async () => {
+    useTerrain.setState({ sheet: true, inventory: bar([5, 5, 5, 5, 5, 5, 5, 5, 5], { slot: 6 }) })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await m.press('SHARDS')
+      expect(m.all().filter((h) => h.type === 'button' && cls(h).includes('bagpick__btn')).map(textOf)).toEqual(['NEW', 'PLACE'])
+      await m.press('Lantern')
+      expect(heldAt(useTerrain.getState().inventory, 6)).toEqual({ kind: 'shard', id: 'lamp', name: 'Lantern' })
+      expect(m.says('PICK A SLOT')).toBe(false)
+    } finally { await m.unmount() }
+  })
+
+  it('NEW opens the workshop on a new shard, or on an empty one NEW made already, picked or not; an older empty one is left as it is', async () => {
     useTerrain.setState({ sheet: true })
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press('SHARDS')
-      expect(m.says('to place or equip it')).toBe(false)
+      const before = useWorkshop.getState().shards.length
+      const old = useWorkshop.getState().shards.find((x) => x.id === 'blank')
+      await m.press(/^NEW$/)
+      const ws = useWorkshop.getState()
+      expect(ws.open).toBe(true)
+      // The older empty shard (made before LINE UP WITH BLOCKS and automatic DRAW) is not opened in its place, nor rewritten.
+      expect(ws.shards).toHaveLength(before + 1)
+      const made = ws.currentId
+      expect(made).not.toBe('blank')
+      const fresh = ws.shards.find((x) => x.id === made)!
+      expect(fresh.vertices).toHaveLength(0)
+      // Made by the workshop's own create (useWorkshop freshShard): lined up with blocks, DRAW automatic.
+      expect(originIsCorner(fresh)).toBe(true)
+      expect([fresh.mode, drawIsAuto(fresh)]).toEqual(['points', true])
+      expect(ws.shards.find((x) => x.id === 'blank')).toBe(old)
+      useWorkshop.setState({ open: false })
       await m.press('Lantern')
-      expect(cls(tiles(m)[1])).toContain('is-picked')
-      expect(m.buttons(/^PLACE$/)).toHaveLength(1)
-      // Slot 1 holds a block: the first free slot is 2 (SlotStrip.tsx suggestSlot), as TO SLOT always chose.
-      expect(m.buttons(/^EQUIP$/)).toHaveLength(1)
-      // Nothing went in a slot by the tap itself.
-      expect(heldAt(useTerrain.getState().inventory, 1)).toBeNull()
-      await m.press(/^EQUIP$/)
-      expect(heldAt(useTerrain.getState().inventory, 1)).toEqual({ kind: 'shard', id: 'lamp', name: 'Lantern' })
-      expect(useBagOpen.getState().lastFill).toBe('shards')
-      // The same tile again lets it go.
-      await m.press('Lantern')
-      expect(m.buttons(/^PLACE$/)[0]?.props.disabled).toBe(true)
-    } finally { await m.unmount() }
+      await m.press(/^NEW$/)
+      // The empty one NEW made is used rather than another made.
+      expect(useWorkshop.getState().shards).toHaveLength(before + 1)
+      expect(useWorkshop.getState().currentId).toBe(made)
+      // With none NEW made, a new one.
+      useWorkshop.setState({ open: false, shards: useWorkshop.getState().shards.filter((x) => x.id !== made) })
+      await m.press(/^NEW$/)
+      expect(useWorkshop.getState().shards).toHaveLength(before + 1)
+      expect(useWorkshop.getState().currentId).not.toBe(made)
+      expect(useWorkshop.getState().currentId).not.toBe('blank')
+      expect(useWorkshop.getState().shards.find((x) => x.id === useWorkshop.getState().currentId)?.vertices).toHaveLength(0)
+    } finally { await m.unmount(); useWorkshop.setState({ open: false }) }
   })
 
   it('PLACE closes the bag and lines the shard up; CANCEL brings the bag back on SHARDS with the search it had', async () => {
@@ -263,7 +346,7 @@ describe('SHARDS', () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press('SHARDS')
-      expect(m.says('No shards yet: make one in the WORKSHOP')).toBe(true)
+      expect(m.says('No shards yet: NEW makes one, or place one from the FEED.')).toBe(true)
     } finally { await m.unmount() }
   })
 })

@@ -7,8 +7,8 @@
 
 import { createPortal } from 'react-dom'
 import type { CSSProperties } from 'react'
-import { Hammer } from 'lucide-react'
 import quarryIcon from '../assets/quarry-charge.png'
+import compilerHead from '../assets/compiler-head.png'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { HeldFace } from './SlotStrip'
 import { Swatch } from './Swatch'
@@ -39,7 +39,7 @@ export function ghostCentre(x: number, y: number, touch: boolean, overTop: numbe
 function Face({ load }: { load: BagLoad }): JSX.Element {
   if (load.kind === 'block') return <Swatch id={load.id} size={34} />
   if (load.kind === 'charges') return <img className="terrain-kind__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />
-  if (load.kind === 'compiler') return <Hammer className="terrain-kind__tool" size={30} strokeWidth={1.75} aria-hidden />
+  if (load.kind === 'compiler') return <img className="compiler-art" src={compilerHead} alt="" aria-hidden draggable={false} />
   return <HeldFace e={load.entry} size={GHOST_PX - 8} />
 }
 

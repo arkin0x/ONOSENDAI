@@ -11,10 +11,10 @@
  * | 1 | MENU | App's own menu button, moved here in TERRAIN by styles.css; this row draws its plate |
  * | 2 | CHAT | ChatDock's folded chip, moved here likewise; this row draws its plate |
  * | 3 | the star: SAVED (T), gold while where you are is saved | terrain/savedChunksUi.ts (T, G + Space) |
- * | 4 and 5 | empty, kept so nothing moves: VIEW is MAIN's only mode button (owner, 2026-12-03); in VIEW the mode button stands here | hud/TouchControls.tsx |
+ * | 4 and 5 | empty, kept so nothing moves: GO (was VIEW) is MAIN's only mode button (owner, 2026-12-03); in VIEW the mode button stands here | hud/TouchControls.tsx |
  * | 6 | STOP, only while the walk is still being proved | the pad's STOP (store/useWalk.ts stopPressed) |
  * | 7 | BAG (I), out of the hotbar; VIEW's row has it in the same column | the inventory sheet (useTerrain setSheet) |
- * | 8 and 9 | VIEW | store/viewToggle.ts: the pad's TERRAIN mode block is gone from MAIN |
+ * | 8 and 9 | GO, the mode you are in, lit; a tap goes to VIEW | store/viewToggle.ts: the pad's TERRAIN mode block is gone from MAIN |
  *
  * MENU and CHAT stay the elements they always were (the tour, the newcomer
  * view and the prize flights find them by class), so only their plates are
@@ -25,7 +25,8 @@
  * count or a gravity change renders only the part it changes, never the row.
  */
 
-import { Backpack, Eye, Octagon, Star } from 'lucide-react'
+import { Backpack, Octagon, Star } from 'lucide-react'
+import { PersonEllipse } from '../hud/ui/PersonEllipse'
 import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
 import { useCyberspace } from '../store/useCyberspace'
@@ -142,20 +143,29 @@ export function DockBag(): JSX.Element {
   )
 }
 
-/** VIEW: into VIEW at your avatar, the way back to MAIN being VIEW's own lit button there (store/viewToggle.ts). */
+/**
+ * GO, the mode button: it says the mode you are in, lit in TERRAIN's mint, and a tap goes into VIEW at your avatar,
+ * where VIEW's own lit button (hud/TouchControls.tsx) is the way back (store/viewToggle.ts). Owner, 2026-12-11: "while
+ * in GO mode the VIEW button was supposed to be GO with an appropriate icon that is not footsteps. probably a person
+ * silhouette. and green, like the gravity on button color. pressing GO goes to VIEW mode". Its column and the
+ * `terraindock__btn--view` class are VIEW's as before, so the tour and the newcomer view still find it.
+ */
 function DockView({ veil }: { veil: string }): JSX.Element {
   return (
     <button
       type="button"
-      className={`terraindock__btn terraindock__btn--view chamfered${veil}`}
-      title="View: look around with a cursor, then come back here (V)"
-      aria-label="View (V)"
+      className={`terraindock__btn terraindock__btn--view terraindock__btn--go chamfered${veil}`}
+      // The VIEW toggle, not pressed while in GO, as VIEW's lit button there is pressed (hud/TouchControls.tsx): the
+      // name leads with what a press does and still holds the word on it (review of #1240).
+      aria-pressed={false}
+      title="GO. Press for VIEW (V)"
+      aria-label="VIEW (V). In GO now"
       aria-keyshortcuts="V"
       {...noCallout}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
     >
-      <Eye size={16} strokeWidth={2} aria-hidden />
-      <span className="terraindock__word">VIEW</span>
+      <PersonEllipse size={16} strokeWidth={2} aria-hidden />
+      <span className="terraindock__word">GO</span>
       <Key desktop>V</Key>
     </button>
   )
@@ -178,7 +188,7 @@ const TOUCH = touchCapable()
 export function TerrainDock(): JSX.Element {
   const veil = useRevealClass()
   // HUD that a marker on the screen's edge and a scene label keep clear of (hooks/useCover useGuard, scene/WorldLabel.tsx):
-  // each cell, not the empty columns between them, where the tutorial's step box may stand on a short screen.
+  // each cell, not the empty columns between them, where the strip over the tools may stand on a short screen.
   const guardRef = useGuard(true, true)
   return (
     <div ref={guardRef} className={`terraindock${TOUCH ? ' terraindock--touch' : ''}`} role="toolbar" aria-label="Menu, chat, saved chunks, bag and view">

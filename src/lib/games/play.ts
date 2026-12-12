@@ -24,10 +24,11 @@
  */
 
 import type { ShardModel } from 'sno-core/shards'
-import { WALK_CUT_MARGIN, regionBox, type Box } from '../clip'
+import { FRAME_CENTRE, regionBox, walkCutMargin, type Box } from '../clip'
 import { placedPose } from '../pose'
 import type { AxisName, Position, ViewAxes } from '../space'
-import { firstHit, wallMesh, type WallMesh } from '../walkConstrain'
+import { originIsCorner } from '../shardOrigin'
+import { firstHit, walkerShift, wallMesh, type WallMesh } from '../walkConstrain'
 import type { GameDef, GamePad } from './types'
 
 /** One shard of the world, where it stands: an item of the game key's bag. */
@@ -53,7 +54,10 @@ function wallsOf(w: WorldShard): Walls {
   const k = `${w.at.x},${w.at.y},${w.at.z},${w.height}`
   let walls = byPlace.get(k)
   if (!walls) {
-    walls = { mesh: wallMesh(w.shard, [], placedPose(WALL_AXES)), clip: regionBox(w.at, w.height, w.shard.unit, WALL_AXES, WALK_CUT_MARGIN) }
+    // Measured from the walker's point, the centre of the shard's gibson, as walkWalls builds them: a
+    // "corner" shard's walls move half a gibson to where it is drawn (walkerShift; DECK-0003 §1.21).
+    const corner = originIsCorner(w.shard)
+    walls = { mesh: wallMesh(w.shard, [], placedPose(WALL_AXES), corner ? walkerShift(w.shard.unit) : undefined), clip: regionBox(w.at, w.height, w.shard.unit, WALL_AXES, walkCutMargin(corner), FRAME_CENTRE) }
     byPlace.set(k, walls)
   }
   return walls
@@ -71,7 +75,7 @@ export function blocked(from: Position, axis: AxisName, dir: 1 | -1, world: read
     const { mesh, clip } = wallsOf(w)
     if (!mesh.min || !mesh.max) continue
     const g = 2 ** w.shard.unit
-    // In the shard's own model units from its origin, render frame (cyberspace Z flipped), as walkWalls stepLimit measures.
+    // In the shard's own model units from its gibson's centre, render frame (cyberspace Z flipped), as walkWalls stepLimit measures.
     const o: [number, number, number] = [Number(from.x - w.at.x) / g, Number(from.y - w.at.y) / g, -Number(from.z - w.at.z) / g]
     // Nothing of the shard within a gibson of the walker on the other two axes, or along the step: skipped before any triangle.
     const reach = 1 / g + TOLERANCE

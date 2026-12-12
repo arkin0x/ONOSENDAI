@@ -23,7 +23,8 @@
  * or a tap puts "@Name" in the line. On send the name goes out as NIP-27
  * nostr:npub and the inner event carries a p tag per person (lib/mentions.ts).
  * Lines show those references as @Name, and a line that mentions you is
- * tinted.
+ * tinted. A `cyberspace:` or `web+cyberspace:` link in a line is tappable and
+ * opens its place, as a /C/ link does (hud/CyberspaceLinkText.tsx).
  */
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -50,6 +51,7 @@ import { useMyAgents } from '../hooks/useMyAgents'
 import { activeMention, buildCandidates, filterCandidates, insertMention, mentionsMe, segments, type Candidate } from '../lib/mentions'
 import { useMutes } from '../store/useMutes'
 import { hidesThing } from '../lib/muteList'
+import { CyberspaceLinkText } from './CyberspaceLinkText'
 
 /** How many lines the unfolded dock shows; the rest are a scroll away. */
 const SHOWN = 200
@@ -86,7 +88,7 @@ export function LineText({ text, me }: { text: string; me: string }): JSX.Elemen
   const parts = useMemo(() => segments(text), [text])
   return (
     <span className="chat__text">
-      {parts.map((p, i) => ('pubkey' in p ? <MentionName key={i} pubkey={p.pubkey} npub={p.npub} me={p.pubkey === me} /> : <Fragment key={i}>{p.text}</Fragment>))}
+      {parts.map((p, i) => ('pubkey' in p ? <MentionName key={i} pubkey={p.pubkey} npub={p.npub} me={p.pubkey === me} /> : <Fragment key={i}><CyberspaceLinkText text={p.text} /></Fragment>))}
     </span>
   )
 }
@@ -131,6 +133,11 @@ function PickRow({ c, active, onPick }: { c: Candidate; active: boolean; onPick:
       </button>
     </li>
   )
+}
+
+/** No GOAL on VIEW's row: ROUTE stands in its place over the row (hud/TouchControls.tsx routeButton). */
+function NoGoal(): null {
+  return null
 }
 
 export function ChatDock(): JSX.Element {
@@ -298,8 +305,9 @@ export function ChatDock(): JSX.Element {
           : unread > 0 && <span className="chatdock__dot" aria-hidden="true" />}
       </button>
     )
-    // VIEW (owner: the star sits right of CHAT), a finger or a mouse: CHAT stays, the star and GOAL stand beside it.
-    return starHere ? <>{chatChip}<StarGoalGroup partGuards={partGuards} /></> : chatChip
+    // VIEW (owner: the star sits right of CHAT), a finger or a mouse: CHAT stays, the star stands beside it. GOAL's slot
+    // over the row is ROUTE's now (hud/TouchControls.tsx; owner, 2026-12-07, item 18).
+    return starHere ? <>{chatChip}<StarGoalGroup partGuards={partGuards} GoalB={NoGoal} /></> : chatChip
   }
 
   const busy = sendStatus === 'signing' || sendStatus === 'sending'

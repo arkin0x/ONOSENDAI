@@ -59,6 +59,13 @@ export function useViewDock(): boolean {
   return viewing && !building
 }
 
+/** useViewDock's answer from the stores as they stand (the page's tap, App.tsx; Z and G, hooks/useKeyboard.ts). */
+export function viewDockNow(): boolean {
+  const s = useCyberspace.getState()
+  const b = useBuilder.getState()
+  return s.viewing() && !s.walking && !(b.active && !b.quiet)
+}
+
 /**
  * The cursor to `p`, from a tap in VIEW (lib/viewTap.ts): the view's own
  * cursor and plane, as a fly's landing writes it (useCyberspace aimView), so

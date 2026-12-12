@@ -35,7 +35,7 @@ import { recentreView } from '../hud/RecentreButton'
 import { useEffect } from 'react'
 import { escapeTop, modalUp } from './useEscape'
 import { escFreedMouse, mouseLocked } from './useMouseLock'
-import { useCyberspace } from '../store/useCyberspace'
+import { hopLinedUp, useCyberspace } from '../store/useCyberspace'
 import { closeScrubber, useHyperspace } from '../store/useHyperspace'
 import { useTv } from '../store/useTv'
 import { useWorkshop } from '../store/useWorkshop'
@@ -65,10 +65,12 @@ import { oldKeyAnswer, toggleScanVisor, viewKey } from '../store/viewToggle'
 import { buildKey } from '../terrain/openBag'
 import { savedByKey } from '../terrain/savedActs'
 import { customModesApply } from '../store/modeOrder'
-import { commitHopHoldNow, releaseHopHold, startHopHold, useHopHold } from '../store/hopHold'
+import { commitHopHoldNow, liftHopHold, pressHopHold, useHopHold } from '../store/hopHold'
 import { chipsFoldOffered, toggleChipsFolded } from '../store/chipsFold'
 import { showRoomHere } from '../store/useRoomOutline'
-import { useNudge } from '../store/nudge'
+import { toggleNudge, useNudge } from '../store/nudge'
+import { viewDockNow } from './useViewTouch'
+import { toggleRoutePlan } from '../store/routePlan'
 
 // Cyberspace TV is watching only: WALK's input is closed while it is on (store/walkInput.ts).
 addWalkInputCloser(() => useTv.getState().on)
@@ -201,7 +203,7 @@ export function walkMetaRelease(event: Pick<KeyboardEvent, 'code' | 'metaKey'> &
 
 /** The page hidden: no keyup or pointerup will come for what was held. */
 function pageHidden(): void {
-  if (typeof document !== 'undefined' && document.hidden) { holdReleaseAll(); clearFlyKeys() }
+  if (typeof document !== 'undefined' && document.hidden) { holdReleaseAll(); clearFlyKeys(); liftHopHold('key') }
 }
 
 /**
@@ -300,8 +302,8 @@ export function viewKeysApply(): boolean {
 /** The window lost focus: no keyup will come for a held flying key. */
 function flyKeysReleased(): void {
   clearFlyKeys()
-  // A held Enter's hop: no keyup will come, so the hold ends with nothing sent.
-  releaseHopHold()
+  // A held Enter's hop: no keyup will come, so the hold ends with nothing sent, and the cursor stays where it was left.
+  liftHopHold('key')
 }
 
 /**
@@ -457,6 +459,26 @@ export function useKeyboard(): void {
         return
       }
 
+      // Z in VIEW: NUDGE's arrows open or shut, as the NUDGE button does (owner, 2026-12-10). Only where the button
+      // stands: VIEW's row up (useViewTouch viewDockNow), past the tour. A held Z switches once; Shift, Ctrl, Cmd and Alt
+      // make it something else (the browser's undo above), a dialog up keeps it, and a field never gets here. Z stays
+      // GRAVITY while walking in MAIN (walkKeyDown, above) and TURN in BUILD and a placing session (just above).
+      if (event.code === 'KeyZ' && !event.shiftKey && viewKeys && viewDockNow()) {
+        event.preventDefault()
+        if (!event.repeat && !modalUp()) toggleNudge()
+        return
+      }
+
+      // G in VIEW: ROUTE, the route plan on or off, while ROUTE stands (a hop lined up, nothing being proved; review of
+      // #1212: a key printed on it). G is MAIN's SURVEY, heard by TERRAIN's own keys there (terrain/TerrainView.tsx),
+      // which are off in VIEW: nothing else in VIEW hears it.
+      if (event.code === 'KeyG' && !event.shiftKey && viewKeys && viewDockNow() && !building && !scanning) {
+        if (!hopLinedUp(store) || store.proof.status === 'computing' || modalUp()) return
+        event.preventDefault()
+        if (!event.repeat) toggleRoutePlan()
+        return
+      }
+
       // T past the tour: SAVED, the saved chunks and places, open or shut (owner, 2026-12-03: "We
       // need a keyboard shortcut for SAVED modal ... I suggest T"; terrain/savedActs.ts savedByKey). TERRAIN's own keys
       // leave T to this past the tour, unless a blueprint is recording (terrain/TerrainView.tsx terrainKeys).
@@ -555,13 +577,15 @@ export function useKeyboard(): void {
         if (!store.viewing() || building || scanning || useShards.getState().pending) return
         event.preventDefault()
         if (event.repeat || hopHoldCovered()) return
-        // Shift+Enter: the hop at once. A fly still coasting stops where it is, so it never settles after the hop
-        // and lands the cursor (review of #1110, 3).
+        // Shift+Enter: the cursor brought to the view and the hop at once. A fly still coasting stops where it is, so
+        // it never settles after the hop and lands the cursor (review of #1110, 3).
+        // Enter's press brings the cursor to where the view is first, and holds it there until Enter comes up (owner
+        // item 58, store/hopHold.ts pressHopHold).
         if (event.shiftKey) {
-          if (startHopHold(Date.now(), 'key')) { stopFlyHere(); commitHopHoldNow() }
+          if (pressHopHold(Date.now(), 'key')) { stopFlyHere(); commitHopHoldNow() }
           return
         }
-        startHopHold(Date.now(), 'key')
+        pressHopHold(Date.now(), 'key')
         return
       }
 
@@ -782,7 +806,7 @@ export function useKeyboard(): void {
       // The tour's Space (forward) or Shift (back) let go: the fly from that key stops.
       if (event.code === 'Space') tourFlyUp(1)
       // Enter let go: HOP HERE's hold ends, and before a full bar nothing happens.
-      if (event.code === 'Enter' || event.code === 'NumpadEnter' || event.key === 'Enter') releaseHopHold()
+      if (event.code === 'Enter' || event.code === 'NumpadEnter' || event.key === 'Enter') liftHopHold('key')
       if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') tourFlyUp(-1)
       // A button with focus activates on Space's keyup: in WALK that Space
       // was a step up, not a press of the button.

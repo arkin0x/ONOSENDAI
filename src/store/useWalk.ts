@@ -23,9 +23,11 @@
  * lanes (useCyberspace walkLane, 2026-11-18): the next is proved while the
  * ones before it wait on the relays and the signer, several signatures are
  * out at once, and they land on the chain, and go to the relays, strictly in
- * order. Each is checked and signed exactly like a COMMIT. One past this
- * machine's ceiling, or a first move, waits for the lanes to empty and goes
- * through the store's own commit (walkTo), a route run as one move.
+ * order. Each is checked and signed exactly like a COMMIT. A step that would
+ * need a hop above h12 signs a sidestep instead (lib/walkSidestep.ts; arkinox,
+ * RULED 2026-12-06), down the lanes when one sidestep is the whole step. One
+ * that needs several events, or a first move, waits for the lanes to empty
+ * and goes through the store's own commit (walkTo), a route run as one move.
  *
  * The walk stops, all of it, the moment a step does not land: refused,
  * infeasible, a signature declined, a step only HOSAKA could sell (a walk
@@ -137,13 +139,15 @@
 import { create } from 'zustand'
 import { estimateHopCost } from 'cyberspace-core'
 import { HOP_AXIS_BUDGET_MS, projectCantorMs, recommendedHopHeight, useCalibration } from '../lib/calibration'
+import { withinWalkHop } from '../lib/walkSidestep'
 import { moveDirection, type MoveName } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
 import { clampAxis, stepFor, type AxisDirection, type AxisName, type Position } from '../lib/space'
 import { WORLD_DOWN, atHeight, heightOf, raised, sameDir, upOf, viewDown } from '../lib/walkDown'
 import { AIM_CHANGED_MESSAGE, MAX_COMPUTE_HEIGHT, PLANE_WAITS_FALL, PLANE_WAITS_STEP, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace } from './useCyberspace'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
-import { standing, walkStep, type WalkStep } from './walkStep'
+import { bodyRise, standing, walkStep, type WalkStep } from './walkStep'
+import { walkerBody } from './walkBody'
 import { planWalkMove, walkHeading, type Stepper, type WalkHeading } from '../lib/walkSlide'
 import { anyBounce, carMotion, carOf, floorPad, movesWalkers, movingNear, setWallTime, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallMotionGen, wallShift, wallsBuilt, wallsMove, warmWalls, type WallItem } from './walkWalls'
 import { worldNow } from '../lib/worldClock'
@@ -516,7 +520,9 @@ export const useWalk = create<WalkState>((set, get) => ({
     // a flight is one hop (the same work per axis as its steps, in fewer
     // events). A diagonal heading is two axes, still one hop; a slide along a
     // wall is a heading of its own, so a long slide is one hop too.
-    if (open && sameHeading(open, move.along, side) && segmentAffordable(open.from, next, cs.plane)) {
+    // A segment never grows across a line above h12: the press that crosses it is a step of its own, which a
+    // 1-gibson step signs as one sidestep down the lanes (lib/walkSidestep.ts; arkinox, RULED 2026-12-06).
+    if (open && sameHeading(open, move.along, side) && segmentAffordable(open.from, next, cs.plane) && withinWalkHop(open.from, next)) {
       // On the same way: the open segment grows.
       set({ open: { ...open, end: next } })
     } else {
@@ -618,7 +624,8 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
     if (gravity && !fall && !ride) padLaunch(next, heightOf(next, g) > heightOf(from, g), items)
     return { kind: 'moved', from, to: next }
   }
-  const budget = open !== null && segmentAffordable(open.from, next, cs.plane)
+  // Never across a line above h12, as for a press (lib/walkSidestep.ts).
+  const budget = open !== null && segmentAffordable(open.from, next, cs.plane) && withinWalkHop(open.from, next)
   if (open && open.cells && budget && onLine(open.from, open.cells, next)) {
     setOpen({ ...open, end: next, cells: [...open.cells, next] })
   } else {
@@ -684,18 +691,19 @@ function facingHeading(name: MoveName, up: AxisName, strafe: -1 | 0 | 1): WalkHe
 
 /**
  * WALK's straight step among `items`, as planWalkMove asks it: walkStep,
- * with its stairs and walls, its floors under gravity `g`. Against the axis
+ * with its stairs and walls, its floors under gravity `g`, and the walker's
+ * body (`body`, the avatar's height: store/walkBody.ts). Against the axis
  * wall: nowhere to step.
  */
 /** What held a step: the wall, and whether the face it met is of an object no one can see, from that same stop. */
 interface WallContact { item: WallItem; unseen?: boolean }
 
-function stepperFor(items: readonly WallItem[], gravity: boolean, g: AxisDirection): Stepper<WallContact> {
+function stepperFor(items: readonly WallItem[], gravity: boolean, g: AxisDirection, body: number = walkerBody()): Stepper<WallContact> {
   return (at: Position, axis: AxisName, sign: 1 | -1, want: bigint) => {
     const edge = clampAxis(at[axis] + want * BigInt(sign))
     const n = sign > 0 ? edge - at[axis] : at[axis] - edge
     if (n === 0n) return { to: at, by: null }
-    const s: WalkStep = walkStep(at, axis, sign, n, items, gravity, g)
+    const s: WalkStep = walkStep(at, axis, sign, n, items, gravity, g, body)
     return { to: s.to, by: s.by ? { item: s.by, ...(s.unseen !== undefined ? { unseen: s.unseen } : {}) } : null }
   }
 }
@@ -1010,7 +1018,7 @@ function jump(from: Position): void {
   if (waitedForWalls(() => jump(from))) return
   if (!stands) return
   const afford = affordIn(cs.plane)
-  const { rise, by, unseen } = jumpRise(from, items, afford, JUMP_HEIGHT, g)
+  const { rise, by, unseen } = jumpRise(from, items, afford, JUMP_HEIGHT, g, walkerBody())
   if (rise === 0n) { if (by) wallChip({ item: by, unseen }); return }
   const limit = limitAt(from, items, cs.plane, g)
   if (waitedForWalls(() => jump(from))) return
@@ -1043,7 +1051,7 @@ function padLaunch(at: Position, rose: boolean, items: WallItem[]): void {
   const h = rose || pad.springboard ? launchHeight(pad.bounce, 0, false, JUMP_HEIGHT) : 0
   if (takeWallWait() || h === 0) return
   const afford = affordIn(cs.plane)
-  const { rise } = jumpRise(at, items, afford, h, g)
+  const { rise } = jumpRise(at, items, afford, h, g, walkerBody())
   const limit = limitAt(at, items, cs.plane, g)
   if (takeWallWait() || rise === 0n) return
   beginFall(at, launchSpeed(h), rise, -limit.drop, limit.lands, items, cs.plane, g)
@@ -1167,7 +1175,7 @@ function bounceOff(f: Fall, now: number): boolean {
   const h = launchHeight(b, fell, up !== null, JUMP_HEIGHT)
   if (takeWallWait() || h === 0) return false
   const afford = affordIn(f.plane)
-  const { rise } = jumpRise(final, items, afford, h, g)
+  const { rise } = jumpRise(final, items, afford, h, g, walkerBody())
   const limit = limitAt(final, items, f.plane, g)
   if (takeWallWait() || rise === 0n) return false
   upInAirAt = null
@@ -1273,10 +1281,10 @@ function airStep(f: Fall, heading: WalkHeading, fluid: boolean): FluidCross {
   const floorComing = takeWallWait()
   const { r, rising } = arcAt(f, now)
   if (rising) {
-    // What is left of the rise, under any ceiling over the new column.
+    // What is left of the rise, under any ceiling over the new column, the head kept under it (walkStep bodyRise).
     const left = Math.ceil(arcApex(f.v0) - Number(rel) - 1e-6)
     const lift = upOf(g)
-    const up = left > 0 ? stepLimit(p, lift.axis, lift.dir, BigInt(left), f.items).reach : 0n
+    const up = left > 0 ? bodyRise(p, stepLimit(p, lift.axis, lift.dir, BigInt(left), f.items).reach, f.items, g, walkerBody()).rise : 0n
     f.top = rel + (up > 0n ? affordableRise(p, up, afford, g) : 0n)
     f.topSince = Math.max(0, (now - f.t0) / 1000)
     f.peak = arcPeak(f.v0, Number(f.top))
@@ -1350,7 +1358,7 @@ function airJump(f: Fall, now: number): boolean {
   const h0 = f.h0 + BigInt(base)
   const from: Position = atHeight(f.anchor, f.down, h0)
   takeWallWait()
-  const { rise, by, unseen } = jumpRise(from, f.items, affordIn(f.plane), Math.ceil(arcApex(v0) - 1e-6), f.down)
+  const { rise, by, unseen } = jumpRise(from, f.items, affordIn(f.plane), Math.ceil(arcApex(v0) - 1e-6), f.down, walkerBody())
   if (takeWallWait()) return false
   if (rise === 0n) { if (by) wallChip({ item: by, unseen }); return false }
   f.bottom = f.h0 + f.bottom - h0

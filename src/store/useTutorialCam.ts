@@ -72,9 +72,19 @@ interface TutorialCamState {
   frame: HopFrame | null
   /** Things to frame together, or null. */
   shot: TutorialShot | null
+  /** The orbit distance the rig stood at as it took up the current zoom ask (noteZoomFrom); null before it has, or with no ask. */
+  zoomFrom: number | null
+  /**
+   * An orbit distance to go back to (setTutorialRestore): the one before a
+   * card's zoom, when the tutorial is skipped or paused on that card. Out of
+   * WALK the rig eases there as it eases to a zoom; in WALK it is where
+   * leaving WALK goes back out to. Dropped once there, or when the player
+   * takes the camera.
+   */
+  restore: number | null
 }
 
-export const useTutorialCam = create<TutorialCamState>(() => ({ spin: false, zoom: null, from: null, frame: null, shot: null }))
+export const useTutorialCam = create<TutorialCamState>(() => ({ spin: false, zoom: null, from: null, frame: null, shot: null, zoomFrom: null, restore: null }))
 
 /** Ask for a shot, or none (null). The same key already asked keeps the shot as it is. */
 export function setTutorialShot(shot: TutorialShot | null): void {
@@ -96,12 +106,32 @@ export function setTutorialSpin(on: boolean): void {
 
 /** Ask the rig to ease the orbit in to `distance` render cells, round to the side `from` when given; null leaves it. */
 export function setTutorialZoom(distance: number | null, from: CamDir | null = null): void {
-  useTutorialCam.setState({ zoom: distance, from: distance === null ? null : from })
+  // A new ask replaces a way back still waiting (a run started again before the camera was put back).
+  useTutorialCam.setState({ zoom: distance, from: distance === null ? null : from, zoomFrom: null, ...(distance !== null ? { restore: null } : {}) })
 }
 
 /** The rig calls this once it has eased to the asked distance (and side). */
 export function clearTutorialZoom(): void {
-  if (useTutorialCam.getState().zoom !== null || useTutorialCam.getState().from !== null) useTutorialCam.setState({ zoom: null, from: null })
+  const s = useTutorialCam.getState()
+  if (s.zoom !== null || s.from !== null || s.zoomFrom !== null) useTutorialCam.setState({ zoom: null, from: null, zoomFrom: null })
+}
+
+/** The rig calls this as it starts easing to a zoom ask: the distance it stood at then. Kept only for the first frame of an ask. */
+export function noteZoomFrom(distance: number): void {
+  const s = useTutorialCam.getState()
+  if (s.zoom !== null && s.zoomFrom === null) useTutorialCam.setState({ zoomFrom: distance })
+}
+
+/** Ask the rig to go back to an orbit distance (TutorialCamState `restore`), or not (null). */
+export function setTutorialRestore(distance: number | null): void {
+  if (useTutorialCam.getState().restore !== distance) useTutorialCam.setState({ restore: distance })
+}
+
+/** The rig takes the distance to go back to (once, for WALK's way out), or finds none. */
+export function takeTutorialRestore(): number | null {
+  const d = useTutorialCam.getState().restore
+  if (d !== null) useTutorialCam.setState({ restore: null })
+  return d
 }
 
 /** Ask the rig to frame a hop, or stop framing one (null). */

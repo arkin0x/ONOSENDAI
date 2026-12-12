@@ -24,6 +24,7 @@ import type { ShardModel } from 'sno-core/shards'
 import { walkEyeLocal, yawFromForward } from '../lib/avatarEye'
 import { spectatorScale } from '../lib/avatar'
 import { csDirection } from '../lib/pose'
+import { walkEyeLead } from '../lib/walkEye'
 import { renderDirection, type AxisDirection, type Position, type ViewAxes } from '../lib/space'
 import { bodyWalls, eyePlace, wallItemsAt, type WallItem } from '../store/walkWalls'
 import { CAMERA_NEAR } from './camera'
@@ -91,8 +92,10 @@ export class WalkEyeRig {
     yawFromForward(f.forward, this.body)
     const e = walkEyeLocal(f.shard, f.scaleExp, spectatorScale(f.scaleExp))
     out.set(e[0], e[1], e[2])
-    if (out.lengthSq() === 0) return out
+    if (out.lengthSq() === 0) { this.lead(f, out); return out }
     out.applyQuaternion(this.body)
+    // Where the eye leads the walker, for fluid WALK's walls (lib/walkEye.ts walkEyeLead): before the stair's trail and the walls move it.
+    this.lead(f, out)
     // A stair's trail (walkRise): down along its up, never nearer the feet's height than EYE_ROOM.
     if (f.rise && f.rise.offset < 0) {
       const r = renderDirection(f.axes, f.rise.axis)
@@ -104,8 +107,20 @@ export class WalkEyeRig {
     return out.add(this.fix)
   }
 
+  /** The eye's offset `eye` (render cells, turned with the body) as walkEyeLead: cyberspace gibsons, valid only while walking. */
+  private lead(f: EyeFrame, eye: Vector3): void {
+    walkEyeLead.valid = f.walls
+    if (!f.walls) return
+    const g = 2 ** f.scaleExp
+    const c = csDirection(f.axes, [eye.x, eye.y, eye.z])
+    walkEyeLead.x = c[0] * g + 0
+    walkEyeLead.y = c[1] * g + 0
+    walkEyeLead.z = c[2] * g + 0
+  }
+
   /** Forget the walls and the answer: a new WALK starts afresh. */
   reset(): void {
+    walkEyeLead.valid = false
     this.items = []
     this.itemsKey = ''
     this.itemsAt = -Infinity

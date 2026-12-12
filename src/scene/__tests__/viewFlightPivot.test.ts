@@ -42,13 +42,18 @@ vi.mock('../../lib/relay', async (importOriginal) => ({
 }))
 
 import { flyGesture, installFlyTouches, panGesture, sceneHeld, steerToSpend, viewRig, viewOffset, type RigCamera } from '../ViewFly'
-import { steerBy, takeSteer, useViewFly } from '../../lib/viewFly'
+import { steerBy, takeSteer, useViewFly, viewFollow } from '../../lib/viewFly'
 import { FlightPivot, LAND_IDLE_MS, LAND_LERP_MS, PIVOT_EASE_MS, ViewOffset, FLY_MIN_VEL } from '../../lib/viewCamera'
 import { alignedOrigin, useCyberspace } from '../../store/useCyberspace'
 import { viewToAvatar } from '../../store/padMode'
 import { useBuilder } from '../../store/useBuilder'
 import { originShift, type Position } from '../../lib/space'
 import { ORBIT_MIN_DISTANCE } from '../camera'
+
+// Written against the cursor following the view (a fly lands it once it rests); owner item 58 turned that off by default
+// (lib/viewFly.ts viewFollow). These keep the old way covered, as the one switch back; scene/__tests__/viewCursorStays.test.ts
+// covers the new one.
+viewFollow.cursor = true
 
 const cs = () => useCyberspace.getState()
 const DT = 1 / 60
@@ -687,7 +692,7 @@ describe('1d. review of #690', () => {
     expect(viewRig.restoreOrbit(camera.position, controls.target, DT, true)).toBe(false)
     expect(viewRig.restoreTo).toBeNull()
     const src = readFileSync('src/scene/Scene.tsx', 'utf8')
-    expect(src).toMatch(/viewRig\.restoreOrbit\(c\.object\.position, c\.target, dt, s\.walking \|\| pressed\(\) > 0 \|\| tutorialZoom !== null \|\| frame !== null \|\| cam\.shot\?\.ease === true \|\| want !== null \|\| eye\.current !== null\)/)
+    expect(src).toMatch(/viewRig\.restoreOrbit\(c\.object\.position, c\.target, snapped \? 60 : dt, s\.walking \|\| pressed\(\) > 0 \|\| tutorialZoom !== null \|\| frame !== null \|\| cam\.shot\?\.ease === true \|\| want !== null \|\| eye\.current !== null\)/)
   })
 
   it('round 2, 4: RETURN whose re-frame cuts (resetting the rig) still asks the orbit back out', () => {

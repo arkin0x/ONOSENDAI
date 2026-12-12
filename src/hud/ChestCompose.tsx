@@ -45,7 +45,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CardSpin } from '../scene/CardSpin'
 import { readContents } from '../lib/chests'
 import { entryKey, hiddenLabel, keyItemOf, KEY_KIND, type BagEntry, type HiddenType, type KeyItem } from '../lib/hidden'
-import { turnShard } from '../lib/turn'
+import { turnForDeploy } from '../lib/turn'
+import { originIsCorner } from '../lib/shardOrigin'
 import { ItemFeedPicker } from './ItemFeedPicker'
 import { lockFromListing } from '../lib/itemListing'
 import { ItemFace, ItemIcon } from './ItemIcon'
@@ -86,6 +87,7 @@ import type { MyDeployment } from '../store/useShards'
 import { doorAsFound } from '../store/rooms'
 import { REGION_REQUIRES, RegionLockPicker } from './RegionLockPicker'
 import { RoomLockSelect } from './RoomLockSelect'
+import { needWorkshop } from '../store/workshopStorage'
 
 /** What opens it, as the LOCK block offers (arkinox, 2026-11-10): a key item, a person, a region, a room. */
 type LockMode = 'item' | 'person' | 'region' | 'room'
@@ -255,6 +257,8 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
   const mine = useShards((s) => s.mine)
   const keys = useMemo(() => sealableKeys(items, mine, me), [items, mine, me])
   const models = useWorkshop((s) => s.shards)
+  // The library is read when something shows it (boot.tsx).
+  useEffect(() => { needWorkshop() }, [])
   // + SHARD's list: last edited or deployed first, as the workshop's (Workshop.tsx).
   const byRecent = useNewestFirst(models, modelRef, modelEditedAt)
   const modelOf = (id: string): ShardModel | undefined => models.find((s) => s.id === id)
@@ -460,7 +464,8 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
   const look = useMemo(() => {
     if (editing || !pending?.look) return null
     const m = lookModelOf(pending.look)
-    return m ? turnShard(m, turn) : null
+    // Turned as the ghost and the landing turn it (lib/turn.ts turnForDeploy): a "corner" look stays in its cell.
+    return m ? turnForDeploy(m, turn, originIsCorner(m)) : null
   }, [editing, pending?.look, turn])
   const fields = !editing || editing.fields
   // A card inside keeps the chest on this device until blueprints go live (useShards cardsStayLocal).

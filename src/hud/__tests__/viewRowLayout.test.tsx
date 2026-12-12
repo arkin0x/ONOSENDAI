@@ -22,7 +22,7 @@
 import 'fake-indexeddb/auto'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { chromium, type Browser } from 'playwright'
@@ -74,12 +74,20 @@ import { ViewFlyButtons } from '../ViewFlyButtons'
 import { ChatDock } from '../ChatDock'
 import { ViewHotbar } from '../../terrain/Hotbar'
 import { DeployBar } from '../DeployBar'
+import { RouteOverlay } from '../RouteOverlay'
+import { toggleRoutePlan, useRoutePlan } from '../../store/routePlan'
+import { useHopHold } from '../../store/hopHold'
+import { useViewFly, viewFollow } from '../../lib/viewFly'
+import { setFingerInput } from '../../hooks/useFingerInput'
 import { useShards } from '../../store/useShards'
 import { useBuilder } from '../../store/useBuilder'
 import { useNewcomer } from '../../newcomer/useNewcomer'
-import { useCyberspace } from '../../store/useCyberspace'
-import { useViewToggle } from '../../store/viewToggle'
+import { samePosition as samePos, useCyberspace } from '../../store/useCyberspace'
+import { useViewToggle, viewSlotRecalls } from '../../store/viewToggle'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
+import { useTerrain } from '../../store/useTerrain'
+import { emptyInventory } from '../../lib/terrain/terrainDb'
+import { withHeld } from '../../lib/terrain/hotbarSlots'
 
 const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
 const CHAMFER = readFileSync(fileURLToPath(new URL('../ui/chamfer.css', import.meta.url)), 'utf8')
@@ -104,6 +112,8 @@ type Box = { name: string; l: number; t: number; r: number; b: number }
 
 let browser: Browser | null = null
 let markup = ''
+/** The same VIEW with the cursor home: HOP HERE and ROUTE hidden in their places, VIEW back in its slot. */
+let homeMarkup = ''
 /** The same VIEW while placing (#1105's quiet session, store/placeSession.ts): the cards up, the hotbar down. */
 let placingMarkup = ''
 
@@ -117,7 +127,13 @@ beforeAll(async () => {
   useCyberspace.setState({ cursor: { ...s.cursor, x: s.cursor.x + 4n } })
   // Past the tour, so a placement is VIEW's quiet session (store/placeSession.ts buildRetired), not BUILD.
   useNewcomer.setState({ record: { seen: [] } })
+  // Something VIEW places in the slot chosen, so PLACE HERE shows (it hides with nothing placeable in hand).
+  useTerrain.setState({ inventory: withHeld({ ...emptyInventory(), slot: 0 }, { kind: 'item', id: 'k', name: 'Key' }, 0) })
   markup = [TouchControls, ViewHotbar, ChatDock, ViewFlyButtons].map((c) => renderToString(createElement(c))).join('')
+  const off = useCyberspace.getState().cursor
+  useCyberspace.setState({ cursor: { ...useCyberspace.getState().position } })
+  homeMarkup = [TouchControls, ViewHotbar, ChatDock, ViewFlyButtons].map((c) => renderToString(createElement(c))).join('')
+  useCyberspace.setState({ cursor: off })
   // Not live: the hide stays on this device, so the cards carry LOCAL (the case with the most to show).
   useCyberspace.setState({ live: false })
   useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
@@ -156,6 +172,8 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
       ...pick('.chatdock__chip:not(.goalgroup, .starchip, .goalchip)', () => 'CHAT'),
       ...pick('.starchip, .viewstar', () => 'star'),
       ...pick('.goalchip', () => 'GOAL'),
+      ...pick('.routebtn', () => 'ROUTE'),
+      ...pick('.viewhop', () => 'HOP HERE'),
       ...pick('.deploybar', () => 'the cards'),
     ]
     const plates: Record<string, Box | undefined> = {}
@@ -171,8 +189,9 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
     const cards = deck ? {
       act: [...deck.querySelectorAll('.deploybar__deploy, .deploybar__cancel')].map((e) => box(e, String(e.className).split(' ')[0])),
       steps: [...deck.querySelectorAll('.dcard__step')].map((e) => box(e, 'a step key')),
-      // The MOVE card's six arrows (NUDGE's, while it stands down), each in its own card's box.
-      moves: [...deck.querySelectorAll('.dmove__key')].map((e) => {
+      // The MOVE card's six arrows (NUDGE's, while it stands down), each in its own card's box: the keys that name a
+      // direction, not the zoom's keys under them (#1194).
+      moves: [...deck.querySelectorAll('.dmove__key[data-cell]')].map((e) => {
         const c = e.closest('.dcard')!.getBoundingClientRect()
         return { ...box(e, `arrow ${(e as HTMLElement).dataset.cell}`), inCard: e.getBoundingClientRect().left >= c.left - 0.5 && e.getBoundingClientRect().right <= c.right + 0.5 && e.getBoundingClientRect().top >= c.top - 0.5 && e.getBoundingClientRect().bottom <= c.bottom + 0.5 }
       }),
@@ -256,20 +275,61 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
     it(`${name}: nothing overlaps or stands under the menu, MENU, CHAT and the star on their plates, the hotbar on the row's columns`, async () => {
       const { boxes, rowLeft, barLeft, plates } = await measure(w, h, touch, menu)
       const named = (n: string): Box | undefined => boxes.find((b) => b.name === n)
-      expect(named('PLACE HERE')).toBeDefined()
-      expect(named('touchops__back')).toBeDefined()
-      expect(named('GOAL')).toBeDefined()
-      // MAIN's BAG in VIEW's row, in MAIN's column 7 (owner, 2026-12-05), RECALL beside it in column 6.
+      const slot = (i: number): Box => named(`slot ${i}`)!
+      // Centred over columns i to j of the hotbar.
+      const over = (b: Box | undefined, i: number, j: number): boolean => !!b && Math.abs(centre(b)[0] - (slot(i).l + slot(j).r) / 2) <= 1
+      // VIEW's top bar, left to right (owner, 2026-12-07, item 19): NUDGE, PLACE HERE, SCAN, ROUTE, HOP HERE, on the
+      // hotbar's columns, one row, each two columns wide but ROUTE's one.
+      expect(over(named('NUDGE'), 1, 2), 'NUDGE over 1 and 2').toBe(true)
+      expect(over(named('PLACE HERE'), 3, 4), 'PLACE HERE over 3 and 4').toBe(true)
+      expect(over(named('SCAN'), 5, 6), 'SCAN over 5 and 6').toBe(true)
+      expect(over(named('ROUTE'), 7, 7), 'ROUTE over 7').toBe(true)
+      expect(over(named('HOP HERE'), 8, 9), 'HOP HERE over 8 and 9').toBe(true)
+      const bar = ['NUDGE', 'PLACE HERE', 'SCAN', 'ROUTE', 'HOP HERE'].map((n) => named(n)!)
+      for (const b of bar) expect(Math.abs(b.t - bar[0].t), 'one row').toBeLessThanOrEqual(0.5)
+      // No GOAL: ROUTE stands in its place.
+      expect(named('GOAL')).toBeUndefined()
+      // MAIN's BAG in VIEW's row, in MAIN's column 7 (owner, 2026-12-05); with the cursor off your avatar RECALL stands in
+      // VIEW's slot, 8 and 9 (owner, 2026-12-07, item 20), and VIEW is not drawn.
       expect(named('BAG')).toBeDefined()
-      expect(Math.abs(centre(named('BAG')!)[0] - centre(named('slot 7')!)[0])).toBeLessThanOrEqual(1)
-      expect(Math.abs(centre(named('touchops__cancel')!)[0] - centre(named('slot 6')!)[0])).toBeLessThanOrEqual(1)
+      expect(Math.abs(centre(named('BAG')!)[0] - centre(slot(7))[0])).toBeLessThanOrEqual(1)
+      expect(over(named('touchops__cancel'), 8, 9), 'RECALL in VIEW\'s slot').toBe(true)
+      expect(named('touchops__commit')).toBeUndefined()
+      // A mouse's fly buttons in the bottom row's columns 4 and 5, which HOP HERE left.
       expect(boxes.some((b) => b.name.startsWith('flyorb--'))).toBe(fly)
+      if (fly) {
+        expect(over(named('flyorb--fwd'), 4, 4)).toBe(true)
+        expect(over(named('flyorb--back'), 5, 5)).toBe(true)
+        expect(Math.abs(named('flyorb--fwd')!.t - named('MENU')!.t)).toBeLessThanOrEqual(1)
+      }
       expect(overlaps(boxes)).toEqual([])
       expect(outside(boxes, w, menu)).toEqual([])
       expect(inside(named('MENU')!, plates.menu)).toBe(true)
       expect(inside(named('CHAT')!, plates.chat)).toBe(true)
       expect(inside(named('star')!, plates.star)).toBe(true)
       expect(Math.abs(barLeft - rowLeft)).toBeLessThanOrEqual(1)
+    }, 30_000)
+  }
+
+  // The cursor coming home moves nothing (owner, 2026-12-07: no layout jumps): HOP HERE and ROUTE are hidden in their
+  // places, VIEW comes back in the slot RECALL had, and every other part stands exactly where it stood.
+  for (const [name, w, h, touch, menu] of [['a 412 phone', 412, 915, true, false], ['1024 tablet', 1024, 768, true, false], ['1440 desktop', 1440, 900, false, false]] as Array<[string, number, number, boolean, boolean]>) {
+    it(`${name}: the cursor off your avatar and home, nothing moves`, async () => {
+      const off = await measure(w, h, touch, menu)
+      const home = await measure(w, h, touch, menu, homeMarkup)
+      const at = (m: Measured, n: string): Box | undefined => m.boxes.find((b) => b.name === n)
+      expect(at(home, 'HOP HERE'), 'HOP HERE hidden at home').toBeUndefined()
+      expect(at(home, 'ROUTE'), 'ROUTE hidden at home').toBeUndefined()
+      expect(at(home, 'touchops__cancel'), 'no RECALL at home').toBeUndefined()
+      const view = at(home, 'touchops__commit')!
+      const recall = at(off, 'touchops__cancel')!
+      expect(Math.abs(view.l - recall.l) + Math.abs(view.t - recall.t) + Math.abs(view.r - recall.r)).toBeLessThanOrEqual(1)
+      for (const n of ['MENU', 'CHAT', 'star', 'BAG', 'NUDGE', 'SCAN', 'PLACE HERE', 'slot 1', 'slot 9']) {
+        const a = at(off, n), b = at(home, n)
+        expect(a && b, n).toBeTruthy()
+        expect(Math.abs(a!.l - b!.l) + Math.abs(a!.t - b!.t), `${n} moved`).toBeLessThanOrEqual(0.5)
+      }
+      expect(overlaps(home.boxes)).toEqual([])
     }, 30_000)
   }
 
@@ -314,7 +374,9 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       const deck = named(boxes, 'the cards')!
       expect(deck).toBeDefined()
       expect(named(boxes, 'slot 1')).toBeUndefined()
-      for (const n of ['touchops__cancel', 'touchops__commit', 'MENU', 'star']) {
+      // VIEW stands down in its place while a placement is lined up (#1194: hidden, its box kept, so nothing moves).
+      expect(named(boxes, 'touchops__commit'), 'VIEW hidden in place while placing').toBeUndefined()
+      for (const n of ['touchops__cancel', 'MENU', 'star']) {
         const a = named(before.boxes, n), b = named(boxes, n)
         expect(b, n).toBeDefined()
         expect(Math.abs(b!.t - a!.t), `${n} moved`).toBeLessThanOrEqual(0.5)
@@ -324,7 +386,7 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       // card holds NUDGE's arrows), and the cards stand the house 8px over the row, the row's width.
       expect(named(boxes, 'NUDGE')).toBeUndefined()
       expect(named(boxes, 'SCAN')).toBeUndefined()
-      const rowTop = Math.min(...['touchops__cancel', 'touchops__commit', 'MENU', 'star'].map((n) => named(boxes, n)!.t))
+      const rowTop = Math.min(...['touchops__cancel', 'MENU', 'star'].map((n) => named(boxes, n)!.t))
       expect(rowTop - deck.b, 'the gap under the cards').toBeGreaterThanOrEqual(4)
       expect(rowTop - deck.b, 'the gap under the cards').toBeLessThanOrEqual(12)
       expect(overlaps(boxes)).toEqual([])
@@ -371,4 +433,253 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       }
     }, 30_000)
   }
+})
+
+describe('PLACE HERE only when placeable (owner, 2026-12-07)', () => {
+  it('hidden in its place with nothing, a block or a tool chosen; shown with something VIEW places', () => {
+    const draw = (): string => renderToString(createElement(ViewHotbar))
+    const placeHere = (html: string): string => /<button[^>]*terrain-placehere[^>]*>/.exec(html)?.[0] ?? ''
+    useTerrain.setState({ inventory: { ...emptyInventory(), slot: 0 } })
+    expect(placeHere(draw())).toContain('is-hidden')
+    useTerrain.setState({ inventory: { ...emptyInventory(), hotbar: [5, 0, 0, 0, 0, 0, 0, 0, 0], counts: { 5: 3 }, slot: 0 } })
+    expect(placeHere(draw())).toContain('is-hidden')
+    useTerrain.setState({ inventory: withHeld({ ...emptyInventory(), slot: 0 }, { kind: 'item', id: 'k', name: 'Key' }, 0) })
+    expect(placeHere(draw())).not.toContain('is-hidden')
+    expect(placeHere(draw())).not.toBe('')
+  })
+})
+
+describe('ROUTE, HOP HERE and RECALL on VIEW\'s bar (owner, 2026-12-07, items 18 to 20)', () => {
+  it('ROUTE wears an icon the size of NUDGE\'s and SCAN\'s, and is a toggle', () => {
+    const icon = (cls: string): string => new RegExp(`<button[^>]*class="${cls}[^"]*"[^>]*>\\s*<svg[^>]* width="(\\d+)"`).exec(markup)?.[1] ?? ''
+    expect(icon('routebtn')).toBe('16')
+    expect(icon('nudgebtn')).toBe('16')
+    expect(icon('scanvisor')).toBe('16')
+    expect(/<button[^>]*class="routebtn[^"]*"[^>]*aria-pressed="false"/.test(markup)).toBe(true)
+  })
+
+  it('ROUTE on lays the route out over the bar in VIEW (the old route overlay\'s list), off takes it away', () => {
+    useRoutePlan.setState({ on: false })
+    expect(renderToString(createElement(RouteOverlay))).toBe('')
+    toggleRoutePlan()
+    try {
+      const html = renderToString(createElement(RouteOverlay))
+      expect(html).toMatch(/class="routeov\b[^"]*\brouteov--view chamfered"/)
+      expect(html).toContain('<span class="routeov__title">ROUTE</span>')
+      expect(html).toMatch(/route__step[^]*route__kind">HOP</)
+      // ROUTE's own press shows it on.
+      expect(/<button[^>]*class="routebtn[^"]*is-on[^"]*"[^>]*aria-pressed="true"/.test(renderToString(createElement(TouchControls)))).toBe(true)
+    } finally {
+      toggleRoutePlan()
+    }
+    expect(useRoutePlan.getState().on).toBe(false)
+  })
+
+  it('with the cursor off your avatar: HOP HERE and ROUTE shown, RECALL in VIEW\'s slot with its word; home: VIEW, the two hidden in place', () => {
+    const button = (html: string, cls: string): string => new RegExp(`<button[^>]*class="[^"]*${cls}[^"]*"[^>]*>`).exec(html)?.[0] ?? ''
+    expect(button(markup, 'viewhop')).not.toContain('touchops__away')
+    expect(button(markup, 'routebtn')).not.toContain('touchops__away')
+    expect(button(markup, 'touchops__recall')).not.toBe('')
+    expect(markup).toContain('<span class="touchops__word">RECALL</span>')
+    expect(button(markup, 'is-view')).toBe('')
+    expect(button(homeMarkup, 'viewhop')).toContain('touchops__away')
+    expect(button(homeMarkup, 'routebtn')).toContain('touchops__away')
+    expect(button(homeMarkup, 'touchops__recall')).toBe('')
+    expect(button(homeMarkup, 'is-view')).not.toBe('')
+  })
+})
+
+// Owner phone test of #1230 (2026-12-11): "the recall button blocks the view toggle button so i cant fully test this".
+// The cursor stays where it was left now (owner item 58), so a fly leaves it on your avatar: VIEW stays in its slot, and
+// RECENTER under the compass takes the camera back. The cursor off your avatar still puts RECALL there.
+describe('VIEW\'s slot after a fly with the cursor left home (owner phone test of #1230)', () => {
+  const draw = (): string => renderToString(createElement(TouchControls))
+  const button = (html: string, cls: string): string => new RegExp(`<button[^>]*class="[^"]*${cls}[^"]*"[^>]*>`).exec(html)?.[0] ?? ''
+  const flownOff = (fn: () => void): void => {
+    const s = useCyberspace.getState()
+    const was = { cursor: s.cursor, anchor: s.anchor, focus: s.focus }
+    // The cursor home, the view flown far enough to have re-anchored (scene/ViewFly.ts reanchorView): the anchor off you.
+    const far = { ...s.position, x: s.position.x + 4096n }
+    useCyberspace.setState({ cursor: { ...s.position }, anchor: far, focus: s.focus ? { ...s.focus, position: far } : s.focus })
+    useViewFly.setState({ flown: true })
+    try { fn() } finally {
+      useViewFly.setState({ flown: false })
+      useCyberspace.setState(was)
+    }
+  }
+
+  it('flown off with the cursor on you: VIEW in its slot, no RECALL there', () => {
+    expect(useCyberspace.getState().viewing()).toBe(true)
+    flownOff(() => {
+      const html = draw()
+      expect(button(html, 'touchops__recall')).toBe('')
+      expect(button(html, 'is-view')).not.toBe('')
+      // V and Tab go as the slot does: back to MAIN, no RECALL first.
+      expect(viewSlotRecalls()).toBe(false)
+    })
+  })
+
+  it('the old way (viewFollow.cursor on, the cursor landing where the view flew): RECALL in VIEW\'s slot, as on v2', () => {
+    viewFollow.cursor = true
+    try {
+      flownOff(() => {
+        const html = draw()
+        expect(button(html, 'touchops__recall')).not.toBe('')
+        expect(button(html, 'is-view')).toBe('')
+        expect(viewSlotRecalls()).toBe(true)
+      })
+    } finally { viewFollow.cursor = false }
+  })
+})
+
+// Owner, 2026-12-11: "if you move the cursor in view, then HOP, after the hop is successful you'll still have to
+// "recall" before you can switch out of view ... after a hop your avatar is at the cursor, so the recall should go away
+// on its own". A hop from your own VIEW lands the avatar on the cursor but leaves the view's anchor where VIEW was
+// (useCyberspace finishProof moves the anchor only at your head), so "the view off your avatar" read true after every
+// hop. With the cursor staying where it was left, only the cursor counts: landed on it, VIEW is back.
+describe('VIEW\'s slot after a hop from VIEW lands on the cursor (owner, 2026-12-11)', () => {
+  const draw = (): string => renderToString(createElement(TouchControls))
+  const button = (html: string, cls: string): string => new RegExp(`<button[^>]*class="[^"]*${cls}[^"]*"[^>]*>`).exec(html)?.[0] ?? ''
+  const slot = (): 'RECALL' | 'VIEW' | 'none' => {
+    const html = draw()
+    return button(html, 'touchops__recall') !== '' ? 'RECALL' : button(html, 'is-view') !== '' ? 'VIEW' : 'none'
+  }
+  let was: Pick<ReturnType<typeof useCyberspace.getState>, 'cursor' | 'position' | 'anchor' | 'focus' | 'plane' | 'headPlane' | 'anchorPlane'>
+  beforeEach(() => {
+    const s = useCyberspace.getState()
+    was = { cursor: s.cursor, position: s.position, anchor: s.anchor, focus: s.focus, plane: s.plane, headPlane: s.headPlane, anchorPlane: s.anchorPlane }
+    // VIEW at your avatar, the cursor moved a few cells off (NUDGE): RECALL in VIEW's slot, a hop lined up.
+    useCyberspace.setState({ cursor: { ...s.position, x: s.position.x + 3n }, anchor: { ...s.position } })
+  })
+  afterEach(() => { useCyberspace.setState(was) })
+  /** The landing as finishProof writes it in your own VIEW: the avatar on the cursor, the plane landed in; the anchor stays. */
+  const land = (): void => {
+    const s = useCyberspace.getState()
+    useCyberspace.setState({ position: { ...s.cursor }, headPlane: s.anchorPlane, plane: s.anchorPlane })
+  }
+
+  it('before the hop: RECALL in VIEW\'s slot, and V recalls first', () => {
+    expect(useCyberspace.getState().viewing()).toBe(true)
+    expect(slot()).toBe('RECALL')
+    expect(viewSlotRecalls()).toBe(true)
+  })
+
+  it('the hop lands on the cursor: VIEW is back in its slot, and V leaves VIEW, the anchor still where VIEW was', () => {
+    land()
+    const s = useCyberspace.getState()
+    expect(s.anchor).not.toEqual(s.position)
+    expect(slot()).toBe('VIEW')
+    expect(viewSlotRecalls()).toBe(false)
+  })
+
+  it('and stays so through the landing\'s glide and a re-anchor of the view on the new spot', () => {
+    land()
+    // The view re-anchored on where you now stand (rideView), or not: either way the cursor is on you.
+    useCyberspace.setState({ anchor: { ...useCyberspace.getState().position } })
+    expect(slot()).toBe('VIEW')
+    expect(viewSlotRecalls()).toBe(false)
+  })
+
+  it('a plane switch (the view turned to the other plane, the cursor on you): landed, VIEW', () => {
+    const s = useCyberspace.getState()
+    const other = s.headPlane === 0 ? 1 : 0
+    useCyberspace.setState({ cursor: { ...s.position }, anchorPlane: other, focus: s.focus ? { ...s.focus, plane: other } : s.focus })
+    land()
+    expect(useCyberspace.getState().headPlane).toBe(other)
+    expect(slot()).toBe('VIEW')
+    expect(viewSlotRecalls()).toBe(false)
+  })
+
+  it('a hop refused or cancelled lands nothing: the cursor still off you, RECALL stays', () => {
+    // Refused (TOO FAR, the head moved, the signer said no): the proof says why, the avatar where it was.
+    useCyberspace.setState({ proof: { ...useCyberspace.getState().proof, status: 'infeasible', message: 'refused' } })
+    try {
+      expect(samePos(useCyberspace.getState().cursor, useCyberspace.getState().position)).toBe(false)
+      expect(slot()).toBe('RECALL')
+      expect(viewSlotRecalls()).toBe(true)
+    } finally {
+      useCyberspace.setState({ proof: { ...useCyberspace.getState().proof, status: 'idle', message: null } })
+    }
+    // Cancelled (STOP mid-proof): idle again, nothing landed.
+    expect(slot()).toBe('RECALL')
+    expect(viewSlotRecalls()).toBe(true)
+  })
+})
+
+// Review of #1212: RECALL's slot never turns into VIEW mid-hop, ROUTE is lit only while its plan shows, and HOP HERE
+// carries no HOLD word (owner, 2026-12-10).
+describe('VIEW\'s slot mid-hop, ROUTE\'s light and HOP HERE\'s hold', () => {
+  const draw = (): string => renderToString(createElement(TouchControls))
+  const button = (html: string, cls: string): string => new RegExp(`<button[^>]*class="[^"]*${cls}[^"]*"[^>]*>[^]*?</button>`).exec(html)?.[0] ?? ''
+  const computing = (on: boolean): void => {
+    useCyberspace.setState({ proof: { ...useCyberspace.getState().proof, status: on ? 'computing' : 'idle' } })
+  }
+
+  it('with the cursor off your avatar a proof running makes VIEW\'s slot STOP, in place; home, STOP stands in MAIN\'s STOP column and VIEW is VIEW', () => {
+    useShards.setState({ pending: null })
+    useBuilder.getState().exit()
+    const s = useCyberspace.getState()
+    useCyberspace.setState({ cursor: { ...s.position, x: s.position.x + 4n } })
+    computing(true)
+    try {
+      let html = draw()
+      const slot = button(html, 'touchops__recall')
+      expect(slot).toContain('<span class="touchops__word">STOP</span>')
+      expect(html.match(/touchops__cancel/g)).toHaveLength(1)
+      expect(button(html, 'is-view')).toBe('')
+      useCyberspace.setState({ cursor: { ...s.position } })
+      html = draw()
+      expect(button(html, 'touchops__recall')).toBe('')
+      expect(button(html, 'touchops__cancel')).toContain('<span class="touchops__sr">STOP</span>')
+      expect(button(html, 'is-view')).not.toBe('')
+    } finally {
+      computing(false)
+      useCyberspace.setState({ cursor: { ...s.position, x: s.position.x + 4n } })
+    }
+  })
+
+  it('ROUTE lit with its plan on, dim while HOP HERE is held (the plan steps aside), and it prints G', () => {
+    useRoutePlan.setState({ on: true })
+    try {
+      expect(button(draw(), 'routebtn')).toMatch(/class="routebtn chamfered is-on/)
+      expect(button(draw(), 'routebtn')).toContain('<kbd class="terrain-key terrain-key--desktop">G</kbd>')
+      useHopHold.setState({ phase: 'holding' })
+      expect(button(draw(), 'routebtn')).not.toContain('is-on')
+      expect(renderToString(createElement(RouteOverlay))).toBe('')
+    } finally {
+      useHopHold.setState({ phase: null })
+      useRoutePlan.setState({ on: false })
+    }
+  })
+
+  it('a route nobody can prove says why in one line, under OUT OF REACH', () => {
+    const s = useCyberspace.getState()
+    useCyberspace.setState({ cursor: { ...s.position, x: s.position.x + (1n << 200n) } })
+    useRoutePlan.setState({ on: true })
+    try {
+      const html = renderToString(createElement(RouteOverlay))
+      expect(html).toMatch(/routeov__sum">(OUT OF REACH|[0-9]+\+ hops)/i)
+      expect(html).toMatch(/<p class="routeov__why">(Farther than this machine or HOSAKA can prove from here\.|More steps than the list can hold\.)<\/p>/)
+    } finally {
+      useRoutePlan.setState({ on: false })
+      useCyberspace.setState({ cursor: { ...s.position, x: s.position.x + 4n } })
+    }
+  })
+
+  it('HOP HERE with a finger: a press mark in the corner where a mouse sees ↵, no HOLD word, and a bar along its foot that fills over the hold', () => {
+    setFingerInput(true)
+    try {
+      const hop = button(draw(), 'viewhop')
+      expect(hop).not.toMatch(/HOLD/)
+      expect(hop).toMatch(/<span class="viewhop__mark" aria-hidden="true"><svg[^>]*lucide-fingerprint/)
+      expect(hop).toContain('<span class="viewhop__bar" aria-hidden="true"></span>')
+      expect(hop).toMatch(/style="--hold-ms:2000ms;--hold-ease:cubic-bezier/)
+    } finally {
+      setFingerInput(false)
+    }
+    const hop = button(draw(), 'viewhop')
+    expect(hop).toContain('<kbd class="terrain-key">↵</kbd>')
+    expect(hop).not.toContain('viewhop__mark')
+    expect(CSS).toContain('.viewhop.is-holding .viewhop__bar::after { animation: terrain-hold var(--hold-ms, 2000ms) var(--hold-ease, linear) forwards; }')
+  })
 })

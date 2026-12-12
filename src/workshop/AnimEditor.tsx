@@ -13,6 +13,11 @@
  *     move up, move down and remove, and its own controls: AXIS, SPEED in
  *     cycles a minute (stored as c cycles every b seconds), REVERSE, its
  *     amount, REST for an elevator, START (the phase), and a path's points.
+ *   - FOLLOW PATH's FACING: ALIGN TO PATH turns the object to face the way
+ *     it travels, and UPRIGHT (only with ALIGN) keeps it level, turning
+ *     left and right alone (owner item #55, 2026-12-10: "if I made a car
+ *     with an animation path it will follow the path and not drive
+ *     sideways"). Written as a `face` entry after the path (lib/anim.ts).
  *   - PLAY / PAUSE and a scrub through one cycle, drawn on the bench.
  *
  * Every edit goes through the workshop's setAnim, so it is one undoable step
@@ -23,13 +28,15 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { ArrowDown, ArrowUp, Pause, Play, Repeat2, Square, X } from 'lucide-react'
 import type { ShardModel } from 'sno-core/shards'
-import { MAX_MOTIONS, PATH_MAX, readAnim, type Motion } from '../lib/anim'
+import { entryCount, PATH_MAX, readAnim, type Motion } from '../lib/anim'
 import {
-  addPoint, addPreset, amountKind, amountOf, listOf, mayFlicker, MOTION_NAMES, moveMotion, movePoint, objectReach, perMinute, pointsOf, PRESETS,
-  rawOf, removeMotion, removePoint, reverse, setAmount, setAxis, setPhase, setPoint, setRest, setSpeed, showNumber, stepSpeed, type Edited, type PresetId, type ShownPoint,
+  addPoint, addPreset, amountKind, amountOf, fullNote, listOf, mayFlicker, MOTION_NAMES, moveMotion, movePoint, objectReach, perMinute, pointsOf, PRESETS,
+  rawOf, removeMotion, removePoint, reverse, roomFor, setAmount, setAxis, setPhase, setPoint, setRest, setSpeed, showNumber, stepSpeed, toggleAlign, toggleUpright,
+  type Edited, type PresetId, type ShownPoint,
 } from '../lib/animEdit'
 import { reducedMotionNow } from '../scene/animMotion'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
+import { useRailGesture } from './railGesture'
 import { useAnimPreview } from '../store/animPreview'
 import { useWorkshop } from '../store/useWorkshop'
 
@@ -84,7 +91,6 @@ export function AnimEditor(): JSX.Element {
   const currentId = useWorkshop((s) => s.currentId)
   const reduced = reducedMotionNow()
   const rail = useRef<HTMLDivElement>(null)
-  const scrubbing = useRef(false)
   // Another shard: last shard's message goes (the preview stops on its own, store/animPreview.ts).
   useEffect(() => { setNote(null) }, [currentId])
   // A key for each card that follows its motion through a reorder, so focus and typing stay with it.
@@ -101,7 +107,9 @@ export function AnimEditor(): JSX.Element {
   const now = (): Motion[] => { const c = useWorkshop.getState().current(); const raw = c ? (c as { anim?: unknown }).anim ?? c.extra?.anim : undefined; return Array.isArray(raw) ? listOf(raw) : [] }
   const add = (id: PresetId): void => {
     if (!shard) return
-    apply(addPreset(now(), id, objectReach(shard)), (k) => (k.length < MAX_MOTIONS ? [...k, nextKey.current++] : k))
+    const before = now()
+    const e = addPreset(before, id, objectReach(shard))
+    apply(e, (k) => (e.list.length > before.length ? [...k, nextKey.current++] : k))
     // Show it at once: picking a preset is asking to see it.
     if (!useAnimPreview.getState().on) useAnimPreview.getState().play()
   }
@@ -110,9 +118,12 @@ export function AnimEditor(): JSX.Element {
     if (!r || r.width === 0) return
     preview.setScrub((clientX - r.left) / r.width)
   }
+  // A finger that goes up or down first scrolls the sheet; only a sideways drag scrubs (railGesture, owner item #72).
+  const scrub = useRailGesture({ begin: () => true, slide: scrubTo, end: () => {} })
   // Entries a reader ignores (malformed, unknown, past the fourth): the next edit writes the list without them.
   const raw = shard ? (shard as { anim?: unknown }).anim ?? shard.extra?.anim : undefined
-  const ignored = Array.isArray(raw) ? raw.length - readAnim(raw).length : 0
+  const ignored = Array.isArray(raw) ? raw.length - entryCount(readAnim(raw)) : 0
+  const room = roomFor(list)
   const share = preview.scrub ?? 0
 
   return (
@@ -135,10 +146,7 @@ export function AnimEditor(): JSX.Element {
           aria-valuenow={Math.round(share * 100)}
           title="Scrub one cycle"
           {...noCallout}
-          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); scrubbing.current = true; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); scrubTo(e.clientX) }}
-          onPointerMove={(e) => { if (scrubbing.current) scrubTo(e.clientX) }}
-          onPointerUp={() => { scrubbing.current = false }}
-          onPointerCancel={() => { scrubbing.current = false }}
+          {...scrub}
           onKeyDown={(e) => {
             const k = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 0.05 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -0.05 : 0
             if (!k) return
@@ -157,14 +165,14 @@ export function AnimEditor(): JSX.Element {
         <span className="workshop__label">ADD</span>
         <div className="workshop__modes">
           {PRESETS.map((p) => (
-            <button key={p.id} className="workshop__mode" title={p.tip} disabled={list.length >= MAX_MOTIONS} onClick={() => add(p.id)}>{p.label}</button>
+            <button key={p.id} className="workshop__mode" title={p.tip} disabled={!room} onClick={() => add(p.id)}>{p.label}</button>
           ))}
         </div>
       </div>
-      {list.length >= MAX_MOTIONS && <div className="ws__explain">Up to {MAX_MOTIONS} motions</div>}
+      {!room && <div className="ws__explain">{fullNote(list)}</div>}
 
       {list.map((m, i) => (
-        <MotionCard key={keys.current[i]} m={m} i={i} count={list.length} unit={unit} bind={bind} apply={apply} now={now} />
+        <MotionCard key={keys.current[i]} m={m} i={i} count={list.length} unit={unit} room={room} bind={bind} apply={apply} now={now} />
       ))}
 
       {note && <div className="ws__explain ws__anim-note" role="status">{note}</div>}
@@ -178,7 +186,7 @@ type Bind = ReturnType<typeof useRepeatable>
 type Apply = (e: Edited, keyed?: (k: number[]) => number[]) => void
 const swap = (i: number, j: number) => (k: number[]): number[] => { if (j >= 0 && j < k.length) [k[i], k[j]] = [k[j], k[i]]; return k }
 
-function MotionCard({ m, i, count, unit, bind, apply, now }: { m: Motion; i: number; count: number; unit: number; bind: Bind; apply: Apply; now: () => Motion[] }): JSX.Element {
+function MotionCard({ m, i, count, unit, room, bind, apply, now }: { m: Motion; i: number; count: number; unit: number; room: boolean; bind: Bind; apply: Apply; now: () => Motion[] }): JSX.Element {
   const name = MOTION_NAMES[m.word] ?? m.word.toUpperCase()
   const speed = perMinute(m)
   const kind = amountKind(m)
@@ -240,6 +248,15 @@ function MotionCard({ m, i, count, unit, bind, apply, now }: { m: Motion; i: num
         <span className="workshop__value">°</span>
         <button className="workshop__btn" {...bind(() => { const l = now(); apply(setPhase(l, i, l[i].phi + 15)) })} aria-label="Start later" title="Later">+</button>
       </div>
+      {m.word === 'path' && (
+        <div className="workshop__row" role="group" aria-label="Facing">
+          <span className="workshop__label">FACING</span>
+          <div className="workshop__modes">
+            <button className={`workshop__mode ${m.face ? 'is-on' : ''}`} aria-pressed={!!m.face} disabled={!m.face && !room} title="Turn to face the way it travels" onClick={() => apply(toggleAlign(now(), i))}>ALIGN TO PATH</button>
+            <button className={`workshop__mode ${m.face === 'upright' ? 'is-on' : ''}`} aria-pressed={m.face === 'upright'} disabled={!m.face} title="Stay level, turning only left and right" onClick={() => apply(toggleUpright(now(), i))}>UPRIGHT</button>
+          </div>
+        </div>
+      )}
       {m.word === 'path' && <PathPoints m={m} i={i} unit={unit} apply={apply} now={now} />}
     </div>
   )

@@ -2,7 +2,7 @@
  * Legend.tsx — decodes the two visual encodings.
  */
 
-import { boundaryColor, terrainColor } from '../lib/palette'
+import { boundaryColor, FADE_END, FADE_START, terrainColor } from '../lib/palette'
 import { Explanation } from './Explanation'
 import { Wrench } from 'lucide-react'
 
@@ -96,13 +96,18 @@ const KEYS: Array<{ what: string; glyph: JSX.Element }> = [
     ),
   },
   {
-    what: 'Blue rings around a hidden sound, or one being placed: inside the bright ones it plays at full volume, and for a one-shot that is its trigger zone. It fades to silence at the faint ones. Spatial Audio in Settings shows the ones in the world',
+    what: 'Rings around a hidden sound, or one being placed: inside the blue ones it plays at full volume, and for a one-shot that is its trigger zone. It fades to silence at the red ones. Spatial Audio in Settings shows the ones in the world',
     glyph: (
       <svg viewBox="0 0 20 20" aria-hidden="true">
-        <g fill="none" stroke="#9fd0ff" strokeWidth="1.1">
-          <circle cx="10" cy="10" r="7.5" strokeOpacity="0.9" />
-          <ellipse cx="10" cy="10" rx="7.5" ry="2.6" strokeOpacity="0.5" />
-          <ellipse cx="10" cy="10" rx="2.6" ry="7.5" strokeOpacity="0.5" />
+        <g fill="none" strokeWidth="1.1">
+          <g stroke={FADE_END}>
+            <circle cx="10" cy="10" r="8" strokeOpacity="0.9" />
+            <ellipse cx="10" cy="10" rx="8" ry="2.8" strokeOpacity="0.55" />
+          </g>
+          <g stroke={FADE_START}>
+            <circle cx="10" cy="10" r="4.2" strokeOpacity="0.95" />
+            <ellipse cx="10" cy="10" rx="4.2" ry="1.5" strokeOpacity="0.6" />
+          </g>
         </g>
       </svg>
     ),

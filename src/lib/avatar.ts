@@ -181,6 +181,24 @@ export function avatarScale(shard: ShardModel): number {
 export const AVATAR_MARKER_HALF = 0.5
 
 /**
+ * How tall the avatar's body is over its feet, in gibsons at true scale: the
+ * top of its box (the highest Y of its own vertices, at avatarScale, so an
+ * avatar past the size limit is measured shrunk, as it is drawn) above its
+ * origin, which WALK stands on the ground (arkinox, 2026-12-08: the avatar
+ * collides with its bounding box, not its feet alone). What lies under the
+ * origin is drawn into the ground and holds nothing. The default
+ * icosahedron, and a shape with no vertices drawn as it, is one gibson tall
+ * from its lowest point (scene/avatarMarker.ts MARKER_LIFT). No avatar is the
+ * icosahedron too. Never more than MAX_AVATAR_RADIUS.
+ */
+export function avatarBodyHeight(shard: ShardModel | null): number {
+  if (!shard || shard.vertices.length === 0) return 2 * AVATAR_MARKER_HALF
+  let top = 0
+  for (const v of shard.vertices) top = Math.max(top, ticksOf(v)[1])
+  return Math.min(MAX_AVATAR_RADIUS, (top / TICKS_PER_UNIT) * avatarScale(shard))
+}
+
+/**
  * How a shard avatar is drawn at zoom 2^scaleExp: its mesh, scaled like
  * everything else, or the marker once the mesh is too small to read.
  *

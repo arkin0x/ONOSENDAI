@@ -19,10 +19,14 @@
  *   hides it lets go of it (the panels drop it as they change), and the buttons go off here too, so EQUIP and PLACE
  *   never act on a row that is not on screen.
  * - A refusal (the hotbar still loading, a placement already lined up, the tour) for a moment, in its place.
+ * - `equip` false (SHARDS, owner, 2026-12-10): no EQUIP, since a tap on a tile equips it, as MINING's blocks go.
+ * - `lead`: a button of the tab's own at the line's left, standing in the same spot whatever is picked or said (SHARDS'
+ *   NEW, owner, 2026-12-10).
  *
  * Esc lets go of what is picked before it closes the bag.
  */
 
+import type { ReactNode } from 'react'
 import { useEscape } from '../hooks/useEscape'
 import { ToSlotButton } from './SlotStrip'
 import { noteFilled, noteRefused, pickInBag, useBagOpen, type FillTab } from './bagOpen'
@@ -38,7 +42,7 @@ export const PLACE_TITLE = 'Put it in the world where you aim: the cards open th
  * `shown`: whether a row is in the list on screen now (its pick key); left out, every pick counts. `feed`: the list is
  * FEED's (SHARDS works that out itself).
  */
-export function BagPick({ tab, shown, feed: feedList = false }: { tab: FillTab; shown?: (key: string) => boolean; feed?: boolean }): JSX.Element {
+export function BagPick({ tab, shown, feed: feedList = false, lead, equip = true }: { tab: FillTab; shown?: (key: string) => boolean; feed?: boolean; lead?: ReactNode; equip?: boolean }): JSX.Element {
   const said = useBagOpen((s) => s.refusal)
   const feed = useBagOpen((s) => feedList || (tab === 'shards' && s.source === 'feed'))
   const held = useBagOpen((s) => (s.pick && s.pick.tab === tab ? s.pick : null))
@@ -54,7 +58,7 @@ export function BagPick({ tab, shown, feed: feedList = false }: { tab: FillTab; 
     const why = pick ? pick.why ?? NOTHING_PICKED : NOTHING_PICKED
     body = (
       <span className="bagpick__acts">
-        {entry
+        {!equip ? null : entry
           ? <ToSlotButton entry={entry} className="bagpick__btn bagpick__equip" onEquipped={() => noteFilled(tab)} />
           : <button type="button" className="toslot chamfered bagpick__btn bagpick__equip" disabled title={why}>EQUIP</button>}
         <button
@@ -67,5 +71,5 @@ export function BagPick({ tab, shown, feed: feedList = false }: { tab: FillTab; 
       </span>
     )
   }
-  return <div className={`terrain-sheet__sub bagpick${pick ? ' is-picked' : ''}`} role="status">{body}</div>
+  return <div className={`terrain-sheet__sub bagpick${pick ? ' is-picked' : ''}`} role="status">{lead}{body}</div>
 }

@@ -450,9 +450,11 @@ describe('a remote signer\'s answer and the landing (owner, 2026-11-21: "smooth 
     const text = fs.readFileSync(path.resolve(__dirname, '../useCyberspace.ts'), 'utf8')
     const at = text.indexOf('event = await get().signEvent(lane.template!)')
     expect(at).toBeGreaterThan(0)
-    const after = text.slice(at, at + 1_200)
+    const after = text.slice(at, at + 2_000)
     expect(after).toMatch(/if \(currentSigner\.kind !== 'local'\) await yieldTask\('land'\)\n\s*if \(!live\(\)\) return/)
     expect(after.indexOf("yieldTask('land')")).toBeGreaterThan(0)
     expect(after.indexOf("yieldTask('land')")).toBeLessThan(after.indexOf('localHopFailures('))
+    // A WALK sidestep's check too (lib/walkSidestep.ts).
+    expect(after.indexOf("yieldTask('land')")).toBeLessThan(after.indexOf('localSidestepFailures('))
   })
 })

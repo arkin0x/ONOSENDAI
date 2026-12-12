@@ -2,8 +2,9 @@
  * mainView.ts: the tutorial's engine pieces for MAIN and VIEW (plan
  * tour-main-view 2.3). Past the tour there is only MAIN, which walks, and VIEW,
  * which looks from above with HOP HERE (owner, 2026-12-03). The tour is to
- * stand on the same two; this is what its script will need, registered here
- * and used by no step yet, so the tour as it runs today is unchanged:
+ * stand on the same two; this is what its script will need, registered here.
+ * Past the basics the tour uses the MAIN home already (the choices and BUILD
+ * SOMETHING: tutorial/script.ts, 2026-12-08); the rest is used by no step yet:
  *
  *   - waits: 'main' (in MAIN at your own head), 'view' (in VIEW; SCAN, VIEW's
  *     visor, counts), 'saved-chunk' (the dig chunk saved: store/starredChunks.ts),
@@ -22,13 +23,14 @@
  * read it; they are reached through what is registered here.
  */
 
-import { registerTutorialEffect, registerTutorialHome, registerTutorialWatcher, senseTutorialMain } from '../store/useTutorial'
+import { registerTutorialEffect, registerTutorialHome, registerTutorialWatcher, senseTutorialMain, useTutorial } from '../store/useTutorial'
 import { currentPadMode, enterTerrainMode, switchMode } from '../store/padMode'
 import { openViewAt, pressView } from '../store/viewToggle'
 import { samePosition, useCyberspace, VIEW_FOCUS_LABEL } from '../store/useCyberspace'
 import { useTerrain } from '../store/useTerrain'
 import { useScan } from '../store/useScan'
 import { useBuilder } from '../store/useBuilder'
+import { useShards } from '../store/useShards'
 import { exitHyperspaceView, useHyperspace } from '../store/useHyperspace'
 import { useStarredChunks } from '../store/starredChunks'
 import { chunkKey, chunkOf } from '../lib/terrain/coords'
@@ -145,7 +147,48 @@ export function standInView(): boolean {
   return inView()
 }
 
-registerTutorialHome('main', () => { standInMain() })
+/**
+ * What keeps MAIN shut that only time or the player ends: a ride under way, or something lined up to place (useTerrain
+ * terrainRefusal). A friend watched, a look back or the Earth view standInMain ends itself.
+ */
+function mainWaits(): boolean {
+  return useCyberspace.getState().transit !== null || useShards.getState().pending !== null
+}
+
+/**
+ * The MAIN home: MAIN at once, or, while a ride or something lined up keeps it shut (NEXT pressed mid-ride, BACK with
+ * the cards up), as soon as that ends, if the same step is still up and the player is in neither MAIN nor VIEW then
+ * (review of the 2026-12-08 tour fix: the home ran once and left the player in the old HOP). Never tried while it
+ * would only be refused, so no TERRAIN toast comes up over the card.
+ */
+function homeInMain(): void {
+  if (!mainWaits()) { standInMain(); return }
+  const index = useTutorial.getState().index
+  const offs: Array<() => void> = []
+  const stop = (): void => { for (const off of offs.splice(0)) off() }
+  const check = (): void => {
+    const t = useTutorial.getState()
+    if (!t.active || t.index !== index || inMain() || inView()) { stop(); return }
+    if (mainWaits()) return
+    stop()
+    // After the change that cleared it has run its course (a landing, a placement), never inside it; and only if the
+    // step is still up and the player went nowhere meanwhile.
+    queueMicrotask(() => {
+      const now = useTutorial.getState()
+      if (!now.active || now.index !== index || inMain() || inView()) return
+      // Shut again meanwhile (a copy lined up anew, another ride): waited out again.
+      if (mainWaits()) homeInMain()
+      else standInMain()
+    })
+  }
+  offs.push(
+    useTutorial.subscribe((s, prev) => { if (s.index !== prev.index || s.active !== prev.active) check() }),
+    useCyberspace.subscribe((s, prev) => { if (s.transit !== prev.transit) check() }),
+    useShards.subscribe((s, prev) => { if (s.pending !== prev.pending) check() }),
+  )
+}
+
+registerTutorialHome('main', homeInMain)
 registerTutorialHome('view', () => { standInView() })
 
 // --- the VIEW aim ----------------------------------------------------------------------------------------------

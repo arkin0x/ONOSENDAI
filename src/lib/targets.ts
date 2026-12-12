@@ -34,20 +34,29 @@ export interface CyberTarget {
   /** Someone in the sector you have not targeted: the same marker, dimmer. */
   presence?: boolean
   /**
-   * Another person, targeted or only nearby: what Settings > Interface >
-   * People pointers hides (withoutPeople). Earth, a saved chunk and YOU are
-   * not people here: YOU is the way back to yourself, not someone else.
+   * A beacon flare burning (store/useFlares.ts): its lighter, its block's colour, and whether the marker carries the
+   * thin line with sparks that stands for its plume when the plume is out of reach (lib/flare/flareView.ts).
    */
-  person?: boolean
+  flare?: { pubkey: string; plane: number; color: string; line: boolean; onTarget?: boolean }
 }
 
 /**
- * The targets the HUD marks with People pointers off (owner, 2026-12-03:
- * "an option to turn off the user hud pointers"): every one but another
- * person's. With it on (`people`), all of them, the same list.
+ * The targets the HUD marks, less the avatars hidden in the sector chip
+ * (store/avatarHide.ts; owner, 2026-12-09: "an avatar in your target panel
+ * still appears even if muted here"): only a `presence` marker, someone
+ * nearby you have not targeted, is ever left out. A target, Earth, a saved
+ * chunk and YOU always keep theirs. Nobody hidden, the same list.
  */
-export function withoutPeople(targets: CyberTarget[], people: boolean): CyberTarget[] {
-  return people ? targets : targets.filter((t) => !t.person)
+export function withoutHidden(targets: CyberTarget[], hidden: (pubkey: string) => boolean, any = true): CyberTarget[] {
+  // A flare's marker stands for its lighter as a presence marker does: hidden with them (review of #1250). One on a
+  // target's own marker is the target's, and stays.
+  const standIn = (t: CyberTarget): string | null => (t.presence ? t.id : t.flare && !t.flare.onTarget ? t.flare.pubkey : null)
+  return any ? targets.filter((t) => { const pk = standIn(t); return pk === null || !hidden(pk) }) : targets
+}
+
+/** The targets less every beacon flare's marker, and the flare's mark on a target's own (the first-arrival tutorial shows none). */
+export function withoutFlares(targets: CyberTarget[]): CyberTarget[] {
+  return targets.filter((t) => !t.flare || t.flare.onTarget).map((t) => (t.flare ? { ...t, flare: undefined } : t))
 }
 
 export interface TargetScreen {

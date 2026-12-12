@@ -62,7 +62,7 @@
 import { NO_BROADCAST, holdingBroadcast, withNoBroadcast } from '../lib/noBroadcast'
 import { create } from 'zustand'
 import { CELLS, chunkKey, chunkOf, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
-import { LOOK_RING } from '../terrain/lookCentre'
+import { fieldRing } from '../terrain/fieldRing'
 import { regionKeyAt, encryptForRegion } from '../lib/shardCrypto'
 import { reachDistance } from '../lib/terrain/world'
 import {
@@ -73,8 +73,8 @@ import {
 import { OPEN_GROUND, isBaseGround, isGroundRevision, readSurveyed, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
 import { readLayer, type KeyStatus } from '../lib/terrain/layerReader'
 import { layerFirstUse, type KeyHints } from '../lib/terrain/builderStatus'
-import { deviceKeys, ensureBuilderKey, namedKey, noteFound, onBuilderChange, retireCurrent, waitingIds, builderRecord } from '../lib/terrain/builderKey'
-import { onActionSigned } from '../lib/terrain/builderTags'
+import { deviceKeys, ensureBuilderKey, namedKey, noteFound, noteNamedAt, noteRenameClear, noteVoidOnRelay, onBuilderChange, oweRename, renameCandidate, renameOwed, retireCurrent, waitingIds, builderRecord } from '../lib/terrain/builderKey'
+import { NAMING_INDEX_TAG, onActionSigned } from '../lib/terrain/builderTags'
 import { putMany, request } from '../lib/idb'
 import { localSigner } from '../lib/signers'
 import { isRateLimited } from '../lib/rateLimit'
@@ -258,9 +258,16 @@ export interface ShareView {
   crew: string[]
   /** Builders whose layers you have read that list you: you build on theirs. */
   crewOf: string[]
+  /**
+   * The identity whose blocks wait on this device, LIVE, only because this
+   * device's builder key is not named on the relay yet (no move carrying its
+   * `builder` tag has landed); null otherwise. The CHAIN chip says so
+   * (hud/ChainExplorer.tsx unpublishedOf; owner item 24, 2026-12-07).
+   */
+  unnamed: string | null
 }
 
-export const useShare = create<ShareView>(() => ({ state: 'saved', words: 'Saved on this device.', crew: [], crewOf: [] }))
+export const useShare = create<ShareView>(() => ({ state: 'saved', words: 'Saved on this device.', crew: [], crewOf: [], unnamed: null }))
 
 // ---------------------------------------------------------------------------------------------------------------
 // Per chunk, kept on the device beside its layer (the terrain database's meta store).
@@ -453,7 +460,7 @@ function sessionFor(): Session | null {
       cacheLoads: new Map(), readAt: new Map(), fullAt: new Map(), visited: new Map(), cached: new Map(), verdicts: new Map(), stacked: new Set(), arrived: new Map(),
     }
     // Another identity (or plane): its own Crew, read from the device, never the one before's.
-    useShare.setState({ crew: [], crewOf: [] })
+    useShare.setState({ crew: [], crewOf: [], unnamed: null })
     void loadCrew(session)
   }
   return session
@@ -475,6 +482,9 @@ export function resetShare(): void {
   reader = null
   drawing = 0
   statuses.clear()
+  renameCheckedAt.clear()
+  if (reclearing) clearTimeout(reclearing)
+  reclearing = null
   foundValid.clear()
   grounds.clear()
   groundsReady.clear()
@@ -484,7 +494,7 @@ export function resetShare(): void {
   hinted.clear()
   lastRead = 0
   nextSendAt = 0
-  useShare.setState({ state: 'saved', words: 'Saved on this device.', crew: [], crewOf: [] })
+  useShare.setState({ state: 'saved', words: 'Saved on this device.', crew: [], crewOf: [], unnamed: null })
 }
 
 /** The chunk's h5 region key and lookup id (DECK-0009 §2.2), the same for both planes. */
@@ -497,8 +507,9 @@ export function chunkRegionKey(base: ChunkBase): { key: Uint8Array; lookupId: st
     const rk = regionKeyAt(base, 5, 5)
     v = { key: rk.key, lookupId: rk.lookupId }
     keys.set(k, v)
-    // Room for the chunks round you and round the look centre (terrain/lookCentre.ts), 125 each.
-    while (keys.size > 512) keys.delete(keys.keys().next().value as string)
+    // Room for the chunks round you and round the look centre (terrain/lookCentre.ts), up to 245 each with the field's
+    // ring at its widest (terrain/fieldRing.ts), and the ones just passed: a key worked out again costs a hash.
+    while (keys.size > 2048) keys.delete(keys.keys().next().value as string)
   }
   return v
 }
@@ -967,6 +978,12 @@ export function firstSurveyedAt(key: string): number | null {
 }
 
 /** Chunks that others built in near you: loaded and drawn even where you never surveyed. */
+/** How many times others' layers have come to or gone from a chunk (scene/ChunkFarCubes.tsx picks its boxes again on a change). */
+let othersChanges = 0
+export function othersVersion(): number {
+  return othersChanges
+}
+
 export function sharedKeys(): ReadonlySet<string> {
   const s = sessionFor()
   return new Set(s ? [...s.others.keys()] : [])
@@ -1072,8 +1089,11 @@ function say(s: Session | null): void {
   } else {
     v = { state: 'sharing', words: 'Sharing your blocks.' }
   }
+  // Blocks changed here wait for the builder key's naming alone (not a retirement's republish: what was shared still counts until then).
+  // Only once this device's record is in hand with a key: before the database has answered, "not named" is not known yet.
+  const unnamed = live && !named && waitingTotal(s) > 0 && !!builderRecord(s.owner)?.current ? s.owner : null
   const was = useShare.getState()
-  if (was.state !== v.state || was.words !== v.words) useShare.setState(v)
+  if (was.state !== v.state || was.words !== v.words || was.unnamed !== unnamed) useShare.setState({ ...v, unnamed })
 }
 
 /** Why a chunk still waiting last held (Session.held), or null: the same words at every retry, never "Sharing" in between. */
@@ -1175,8 +1195,9 @@ export async function terrainOpened(): Promise<void> {
   if (db()) ensureBuilderKey(s.owner)
   await loadCrew(s)
   void loadFollows(s.owner)
-  void confirmTags()
-  void readNear(true)
+  // After the first reads of the chunks round you: its questions (the key's namings with `b`, and retirements) would sit
+  // ahead of them on the one socket (the relay answers a socket's questions in order).
+  void Promise.all([confirmTags(), readNear(true)]).then(() => checkRename(s.owner))
   if (s.republish) void flush('crew')
   say(s)
 }
@@ -1201,6 +1222,8 @@ export async function terrainClosed(): Promise<void> {
 export function fieldClosing(): void {
   if (session) closeSession(session)
   session = null
+  // What waits stays on the device for that field's next visit; the chip no longer speaks for it.
+  if (useShare.getState().unnamed !== null) useShare.setState({ unnamed: null })
 }
 
 /** LIVE again: what waited while LOCAL goes out. */
@@ -1232,6 +1255,136 @@ export function confirmTags(): Promise<void> {
     } catch { /* asked again later */ }
   })().finally(() => { confirming = null; say(sessionFor()) })
   return confirming
+}
+
+/** How often (ms) one identity's key is checked for a naming readers cannot find with one filter (checkRename): one `#b` question each time at most. */
+export const RENAME_CHECK_MS = 60_000
+/** The most of the key's namings with `b` asked for (checkRename): the newest, and a few more in case the newest are forged. */
+export const NAMING_INDEX_LIMIT = 3
+/** How long a flush waits for that check before it goes on (ms). */
+export const RENAME_WAIT_MS = 8_000
+/** While a naming again is owed, how often the relay is asked again whether the key was retired (ms): within RENAME_CLEAR_MS, so the tag stays free to go. */
+export const RENAME_RECLEAR_MS = 20_000
+const renameCheckedAt = new Map<string, number>()
+let renameChecking: Promise<void> | null = null
+let reclearing: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * Whether the canonical relay holds a retirement of `pub` by `owner`: by name,
+ * or by an `all` dated at or after its newest naming (`at`, unix s), whose id
+ * it returns; null when it holds none. Two filters, never one mixing a key
+ * with `all` (§4.3: the canonical relay refuses that). Throws when the relay
+ * could not answer, and a caller then names nothing (fail closed).
+ */
+async function retiredOnRelay(owner: string, pub: string, at: number): Promise<string | null> {
+  const d = current()
+  const own = (e: NostrEvent): boolean => e.pubkey === owner && e.kind === 3333 && d.verify(e)
+  const byName = await d.query({ kinds: [3333], authors: [owner], '#R': [pub] })
+  const all = await d.query({ kinds: [3333], authors: [owner], '#R': ['all'] })
+  const hit = [...byName, ...all].filter(own).find((e) => e.tags.some((t) => t[0] === 'builder-retire' && (t[1] === pub || (t[1] === 'all' && e.created_at >= at))))
+  return hit?.id ?? null
+}
+
+/**
+ * While a naming again is owed and no move carries it yet, the relay is asked
+ * again every RENAME_RECLEAR_MS whether the key was retired, so the tag goes on
+ * a move only within RENAME_CLEAR_MS of a clear answer (builderKey.ts owedTags).
+ * Retired meanwhile (another device's RETIRE ALL): never named, nothing owed. No
+ * answer: the tag waits. Stops when nothing is owed (carried, lapsed, the
+ * identity gone).
+ */
+function keepClear(owner: string, pub: string, at: number): void {
+  if (reclearing) clearTimeout(reclearing)
+  reclearing = setTimeout(() => {
+    reclearing = null
+    void recheckRename(owner).then((owed) => {
+      if (owed) keepClear(owner, pub, at)
+      // Carried or lapsed: the layers it held go out (a lapsed one is decided afresh first, in the flush).
+      else if (session?.owner === owner) void flush('renamed')
+    })
+  }, RENAME_RECLEAR_MS)
+}
+
+/**
+ * One look at the relay for a retirement of the key whose naming again is owed
+ * (keepClear's, exported for tests): clear, the tag may go on a move for
+ * RENAME_CLEAR_MS more; retired (another device's RETIRE ALL since it was owed),
+ * never named and nothing owed; no answer, nothing changes and the tag waits.
+ * Whether a naming again is still owed after it.
+ */
+export async function recheckRename(owner: string): Promise<boolean> {
+  const d = current()
+  const k = renameOwed(owner, d.now())
+  if (!k || !d.live() || d.me() !== owner) return false
+  try {
+    const id = await retiredOnRelay(owner, k.pub, k.namedAt ?? 0)
+    if (id) noteVoidOnRelay(owner, k.pub, id)
+    else noteRenameClear(owner, k.pub, d.now())
+  } catch { /* no answer: the tag waits for the next clear one */ }
+  return renameOwed(owner, d.now()) !== null
+}
+
+/**
+ * Name this device's key again, on the next move, when the canonical relay
+ * holds no naming of it that carries the `b` index tag (DECK-0009 §4.2,
+ * "Naming again", cyberspace #142): every naming written before that tag, or
+ * one no longer on the relay. Run after the first reads as TERRAIN opens, and
+ * before layers go out, a check a minute at most; LIVE only (LOCAL tells the
+ * relay nothing). Readers find a naming with `b` with one filter on every
+ * chain of the author, a respawn's ended ones too (§4.2, §4.4), so a key that
+ * has one is never named again for the moves since or for a derez: those
+ * namings again (#1236, every 1,000 moves and after a derez) were for readers
+ * that page back through the moves, and each one is another event in every
+ * `#b` answer for the key (review of #1254). Before `b` the owner's phone key,
+ * named once, lay 37,000 moves back when it built the Cyber City, so nobody
+ * saw it (bug #67).
+ * - One `#b` question for the key, the newest of its namings with `b`
+ *   (NAMING_INDEX_LIMIT): an authentic one that names the key settles it.
+ *   The tag rides the next move the player makes anyway, never an event of
+ *   its own.
+ * - Never a key retired on the relay: by name, or by an `all` dated at or
+ *   after its newest naming (another device's RETIRE ALL). A naming after
+ *   that `all` would bring a key the player meant to end back (§4.2, §4.4
+ *   rule 3). Asked when the key is due, and again while the naming waits for
+ *   a move (keepClear); a key found retired is marked so and never asked
+ *   about again.
+ * - Owed, it holds this device's layers until a move carries it, as the first
+ *   naming does, so no layer goes out long before it. Any trouble names
+ *   nothing, and leaves it for the next check.
+ */
+export function checkRename(owner: string): Promise<void> {
+  if (renameChecking) return renameChecking
+  renameChecking = (async () => {
+    const d = current()
+    if (!d.live() || d.me() !== owner) return
+    const now = d.now()
+    // Owed, with its looks again stopped (LOCAL, another identity on screen): started again, so the layers it holds are
+    // not held with no tag free to go until it lapses.
+    const owed = renameOwed(owner, now)
+    if (owed) { if (!reclearing) keepClear(owner, owed.pub, owed.namedAt ?? 0); return }
+    const k = renameCandidate(owner, now)
+    if (!k || !k.named) return
+    const last = renameCheckedAt.get(owner)
+    if (last !== undefined && now - last < RENAME_CHECK_MS) return
+    renameCheckedAt.set(owner, now)
+    const own = (e: NostrEvent): boolean => e.pubkey === owner && e.kind === 3333 && d.verify(e)
+    // A naming of it with `b` on the relay: readers find it with one filter, wherever it lies. Nothing to do.
+    const indexed = (await d.query({ kinds: [3333], authors: [owner], '#b': [k.pub], limit: NAMING_INDEX_LIMIT }))
+      .some((e) => own(e) && e.tags.some((t) => t[0] === 'builder' && t[1] === k.pub) && e.tags.some((t) => t[0] === NAMING_INDEX_TAG && t[1] === k.pub))
+    if (indexed) return
+    let at = k.namedAt
+    if (at === undefined) {
+      // Named before its date was kept (every key until #67): its naming read once, by id, for the retirement guard.
+      const naming = (await d.query({ ids: [k.named], limit: 1 })).find((e) => e.id === k.named && own(e) && e.tags.some((t) => t[0] === 'builder' && t[1] === k.pub))
+      // Not on the relay any more: any `all` of the identity's counts against it below.
+      at = naming?.created_at ?? 0
+      if (naming) noteNamedAt(owner, k.pub, naming.created_at)
+    }
+    const retired = await retiredOnRelay(owner, k.pub, at)
+    if (retired) { noteVoidOnRelay(owner, k.pub, retired); return }
+    if (oweRename(owner, k.pub, d.now())) keepClear(owner, k.pub, at)
+  })().catch(() => { /* asked again at the next check */ }).finally(() => { renameChecking = null })
+  return renameChecking
 }
 
 const asked = new Set<string>()
@@ -1307,6 +1460,9 @@ function flushSession(s: Session, why: string, only?: string[]): Promise<void> {
       // Every layer carries the Crew as kept: read before anything goes out.
       await loadCrew(s)
       await confirmTags()
+      // Before anything goes out: a naming again owed holds the layers until a move carries it (checkRename), so none is
+      // published long before it. Waited for RENAME_WAIT_MS at most (a check a minute; most answer at once).
+      await Promise.race([checkRename(s.owner), new Promise<void>((r) => setTimeout(r, RENAME_WAIT_MS))])
       const list = only ?? [...s.waiting.keys()]
       for (const key of list) {
         if (s.closed || !mayPublish(s)) break
@@ -1378,6 +1534,8 @@ async function publishChunk(s: Session, key: string): Promise<void> {
   if (!f || !slot?.own || !slot.generated) { s.waiting.delete(key); return }
   const k = namedKey(s.owner)
   if (!k || !k.named) throw new Held('Shared after your next move.')
+  // Named again on your next move (checkRename): until then, as before the first naming.
+  if (renameOwed(s.owner, d.now())) throw new Held('Shared after your next move.')
   await host!.fold(key)
   // As kept now, not as this tab last read it: another tab of this device may have published here since.
   const row = await freshRow(s, key)
@@ -1640,7 +1798,7 @@ async function emptyOlds(s: Session, olds: OtherKey[], base: ChunkBase, createdA
 async function republishAll(s: Session): Promise<void> {
   const k = namedKey(s.owner)
   const store = db()
-  if (!k || !k.named) throw new Held('Shared after your next move.')
+  if (!k || !k.named || renameOwed(s.owner, current().now())) throw new Held('Shared after your next move.')
   if (!store) return
   const gen = s.gen
   let failed: unknown = null
@@ -1731,18 +1889,25 @@ function pacedPublish(ev: NostrEvent, still: () => boolean): Promise<{ ok: boole
 /** Chunks asked about in one filter. */
 export const READ_BATCH = 25
 
-/** How many chunks out from yours others' layers are read: the same ring the field draws (store/useTerrain.ts DRAW_RING). */
+/**
+ * How many chunks out from yours others' layers are read from the relay: the
+ * ring the field drew until 2026-12-09 (store/useTerrain.ts DRAW_RING). The
+ * field holds more round you now (terrain/fieldRing.ts); past this ring what
+ * it draws of others' layers comes from what this page holds or the device
+ * kept (drawCached), never a read of the relay.
+ */
 export const READ_RING = 2
 
 /**
  * The chunks round a place, in its plane, out to READ_RING on each axis (5 by
  * 5 by 5): the ones whose layers are read, in every mode, LIVE or LOCAL, as
- * shards are read wherever you stand (hooks/useDiscovery.ts).
+ * shards are read wherever you stand (hooks/useDiscovery.ts). Another `ring`
+ * goes that far across, and `rise` (the ring, unless given) that far up and down.
  */
-export function chunksAround(at: Position, plane: number, ring = READ_RING): ChunkBase[] {
+export function chunksAround(at: Position, plane: number, ring = READ_RING, rise = ring): ChunkBase[] {
   const c = chunkOf(at.x, at.y, at.z, plane)
   const out: ChunkBase[] = []
-  for (let dy = -ring; dy <= ring; dy++) for (let dz = -ring; dz <= ring; dz++) for (let dx = -ring; dx <= ring; dx++) {
+  for (let dy = -rise; dy <= rise; dy++) for (let dz = -ring; dz <= ring; dz++) for (let dx = -ring; dx <= ring; dx++) {
     const b = { x: c.x + 32n * BigInt(dx), y: c.y + 32n * BigInt(dy), z: c.z + 32n * BigInt(dz), plane }
     if (b.x < 0n || b.y < 0n || b.z < 0n) continue
     out.push(b)
@@ -1828,7 +1993,11 @@ export function readNear(force = false): Promise<void> {
   const bases = chunksAround(at, s.plane).sort((a, b) => away(a) - away(b))
   // What this device kept of these chunks is drawn now, nearest first, before the relay is asked and whatever read is
   // under way: a read of the last ring (its key lookups can take a while) never holds back the chunks you came to.
-  void drawCached(s, bases)
+  // Out to the field's whole ring across (terrain/fieldRing.ts), READ_RING up and down: the chunks past READ_RING are
+  // drawn from the device alone. Up and down it stays as it was, which keeps the ids worked out on arriving (each a
+  // region key) at 245 with a ring of three, not 343.
+  const ring = fieldRing()
+  void drawCached(s, ring > READ_RING ? chunksAround(at, s.plane, ring, READ_RING).sort((a, b) => away(a) - away(b)) : bases)
   const now = current().now()
   if (!force && now - lastRead < READ_GAP_MS) {
     trailing ??= setTimeout(() => { trailing = null; void readNear() }, READ_GAP_MS)
@@ -1859,7 +2028,9 @@ export function lookBases(look: Position | null, head: Position, plane: number):
     Math.abs(Number((b.y - c.y) / 32n)),
     Math.abs(Number((b.z - c.z) / 32n)),
   )
-  return chunksAround(look, plane, LOOK_RING).filter((b) => apart(b, hc) > READ_RING).sort((a, b) => apart(a, lc) - apart(b, lc))
+  // The ring round the look centre is as wide as yours (and as shallow), and the chunks round you are drawn already (readNear).
+  const ring = fieldRing()
+  return chunksAround(look, plane, ring, READ_RING).filter((b) => apart(b, hc) > ring).sort((a, b) => apart(a, lc) - apart(b, lc))
 }
 
 /**
@@ -2406,11 +2577,12 @@ async function stackChunk(s: Session, base: ChunkBase, lookupId: string, from: '
   if (layers.length === 0) {
     // Nothing here to wait for (a draw from the device's copy with nothing counted still waits for the relay).
     if (from === 'relay') s.arrived.delete(key)
-    if (before) { s.others.delete(key); host?.redisplay(key) }
+    if (before) { s.others.delete(key); othersChanges++; host?.redisplay(key) }
     return
   }
   if (before && sameLayers(before, next)) return
   s.others.set(key, next)
+  if (!before) othersChanges++
   const came = s.arrived.get(key)
   if (came !== undefined) { s.arrived.delete(key); chunkCacheRecord(from === 'cache' ? 'first:cache' : 'first:relay', d.now() - came) }
   host?.redisplay(key)

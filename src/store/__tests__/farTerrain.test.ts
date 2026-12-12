@@ -1,0 +1,270 @@
+/**
+ * farTerrain.test.ts - the blocks round the avatar you spectate, as of
+ * now (store/useTvTerrain.ts farTerrainTick, scene/FarTerrain.tsx;
+ * owner, 2026-12-11: "clicking on the flair chip should spectate that user,
+ * so then everything loads as expected"), against a mock canonical relay
+ * (throwaway keys; nothing reaches a real relay; no worker in Node, so the
+ * blocks jobs run on the page, the same code).
+ *
+ * - Spectating someone far from you: the chunk they stand in and its
+ *   neighbours are read and drawn as of now, with TV's reader.
+ * - A chunk your own field already draws is never drawn twice.
+ * - A layer landing in one of those chunks (the live subscription for kind
+ *   33339) reads it again, and the new blocks are drawn.
+ * - VIEW far from your field draws the same way; one subscription at a
+ *   time; no focus closes it and clears the drawing.
+ * - The relay is never flooded (review of #1257): however fast the focus
+ *   moves, one live subscription at most and FAR_BATCHES_IN_FLIGHT
+ *   batches asked at once at most.
+ * - It all goes when the spectation ends, and never while TV is on; TV
+ *   coming on takes the module over and the spectation's end leaves TV be.
+ */
+
+import 'fake-indexeddb/auto'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('../../lib/relay', () => ({
+  CYBERSPACE_RELAY: 'wss://relay.test',
+  queryAnyChecked: vi.fn(async () => ({ events: [], trouble: 'not in tests' })),
+  queryAnyUnverified: vi.fn(async () => ({ events: [], trouble: 'not in tests' })),
+  query: vi.fn(async () => []),
+  queryEach: vi.fn(async () => []),
+  relaySet: () => ['wss://relay.test'],
+  subscribe: vi.fn(() => () => {}),
+  subscribeOne: vi.fn(() => ({ close: () => {} })),
+}))
+
+import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
+import type { Filter } from 'nostr-tools/filter'
+import { chunkKey, idx, type ChunkBase } from '../../lib/terrain/coords'
+import { generate } from '../../lib/terrain/generate'
+import { LAYER_KIND, encodePlane, layerTags, plaintextJson } from '../../lib/terrain/blockLayer'
+import { encryptForRegion } from '../../lib/shardCrypto'
+import type { NostrEvent } from '../../lib/events'
+import { FAR_BATCHES_IN_FLIGHT, chunkRegionKeyOf, type TvTerrainDeps } from '../../lib/tv/terrainReader'
+import {
+  FAR_LIVE_SINCE_S, farReaderForTest, setFarSubscribeForTest, setTvTerrainDeps, farTerrainOn, farTerrainTick, startFarTerrain, startTvTerrain, stopFarTerrain,
+  stopTvTerrain, tvRegionKeysHeld, tvTerrainIdle, tvTerrainReader, useTvTerrain,
+} from '../useTvTerrain'
+import { setTvOn } from '../tvOn'
+import { setBroadcastForTest } from '../../lib/tv/broadcast'
+import { useLayers } from '../useLayers'
+
+const BASE: ChunkBase = { x: 0x468ace02468ace024680n, y: 0x13579bdf13579bdf13560n, z: 0x0abcdef0abcdef0abce0n, plane: 0 }
+const settle = (ms = 20): Promise<void> => new Promise((r) => setTimeout(r, ms))
+async function until(ok: () => boolean, ms = 15_000): Promise<void> {
+  const end = Date.now() + ms
+  while (!ok()) {
+    if (Date.now() > end) throw new Error('timed out')
+    await settle()
+  }
+}
+
+const sk = generateSecretKey()
+const pk = getPublicKey(sk)
+const builder = generateSecretKey()
+const builderPk = getPublicKey(builder)
+const WATCHED = 'e'.repeat(64)
+
+/** A layer surveying `base` with one block of `kind` set at its centre column's top (or the plain ground with none). */
+async function layer(base: ChunkBase, createdAt: number, kind = 0): Promise<NostrEvent> {
+  const g = generate(base, null, 2).blocks
+  const own = new Uint8Array(g)
+  if (kind) own[idx(16, 31, 16)] = kind
+  const plane = encodePlane(0, true, own, g, { revision: 2, surveyed: 1000 })
+  const { key, lookupId } = chunkRegionKeyOf(base)
+  return finalizeEvent({ kind: LAYER_KIND, created_at: createdAt, tags: layerTags({ lookupId, author: pk, encrypted: await encryptForRegion(key, plaintextJson({ planes: [plane], cobuilders: [] })) }), content: '' }, builder) as unknown as NostrEvent
+}
+
+function mockDeps(events: NostrEvent[]): { deps: Partial<TvTerrainDeps>; asked: Filter[] } {
+  const asked: Filter[] = []
+  return {
+    asked,
+    deps: {
+      query: async (f) => {
+        asked.push(f)
+        const d = (f as { '#d'?: string[] })['#d']
+        return events
+          .filter((e) => (!f.kinds || f.kinds.includes(e.kind)) && (!f.authors || f.authors.includes(e.pubkey)) && (f.until === undefined || e.created_at <= f.until))
+          .filter((e) => !d || e.tags.some((t) => t[0] === 'd' && d.includes(t[1])))
+          .sort((a, b) => b.created_at - a.created_at)
+          .slice(0, f.limit ?? Infinity)
+      },
+      keyStatus: async (_a, keys) => new Map(keys.map((k) => [k, k === builderPk ? 'valid' as const : 'void' as const])),
+      ground: async (b, r) => generate(b, null, r).blocks,
+      verify: (e) => verifyEvent(e as Parameters<typeof verifyEvent>[0]),
+      muted: () => new Set(),
+      now: () => 1_800_000_000_000,
+    },
+  }
+}
+
+const at = { x: BASE.x + 16n, y: BASE.y + 20n, z: BASE.z + 10n }
+/** The builder's own movement action before the layers: what the reader reads their no-broadcast stretches from. */
+const moved = (): NostrEvent => finalizeEvent({ kind: 3333, created_at: 990, tags: [['A', 'hop']], content: '' }, sk) as unknown as NostrEvent
+const drawnKeys = (): string[] => useTvTerrain.getState().drawn.map((d) => d.key)
+const tick = (now: number, ownDraws?: (k: string) => boolean): void => farTerrainTick({ id: WATCHED, position: at, plane: 0, now, ownDraws })
+
+afterEach(() => {
+  stopFarTerrain()
+  stopTvTerrain()
+  setTvTerrainDeps(null)
+  setFarSubscribeForTest(null)
+  setTvOn(false)
+  setBroadcastForTest(null)
+  useLayers.setState({ blockShading: true })
+})
+
+describe('spectating someone far from you', () => {
+  it('draws the chunk they stand in, as of now, with TV\'s reader; all of it goes when the spectation ends', async () => {
+    setBroadcastForTest(false)
+    useLayers.setState({ blockShading: false })
+    setTvTerrainDeps(mockDeps([await layer(BASE, 1000), moved()]).deps)
+    startFarTerrain()
+    expect(farTerrainOn()).toBe(true)
+    await until(() => { tick(1100); return drawnKeys().includes(chunkKey(BASE)) && tvTerrainIdle() })
+    expect(tvRegionKeysHeld()).toBeGreaterThan(0)
+    stopFarTerrain()
+    expect(farTerrainOn()).toBe(false)
+    expect(tvTerrainReader()).toBeNull()
+    expect(tvRegionKeysHeld()).toBe(0)
+    expect(useTvTerrain.getState().drawn).toHaveLength(0)
+  }, 30_000)
+
+  it('never draws a chunk your own field draws', async () => {
+    setBroadcastForTest(false)
+    useLayers.setState({ blockShading: false })
+    setTvTerrainDeps(mockDeps([await layer(BASE, 1000), moved()]).deps)
+    startFarTerrain()
+    const mine = (k: string): boolean => k === chunkKey(BASE)
+    // Read and settled with your field holding the chunk: never drawn.
+    for (let i = 0; i < 40; i++) { tick(1100, mine); await settle(25) }
+    await until(() => tvTerrainIdle())
+    tick(1100, mine)
+    expect(drawnKeys()).not.toContain(chunkKey(BASE))
+    // Your field let it go: now it is drawn.
+    await until(() => { tick(1100); return drawnKeys().includes(chunkKey(BASE)) })
+  }, 30_000)
+
+  it('a layer landing in a chunk drawn is read again within a moment (the live subscription for 33339, from about now, layers heard together), and its new blocks drawn', async () => {
+    setBroadcastForTest(false)
+    useLayers.setState({ blockShading: false })
+    const events = [await layer(BASE, 1000), moved()]
+    const m = mockDeps(events)
+    setTvTerrainDeps(m.deps)
+    const subs: Array<{ filter: Filter; onEvent: (ev: NostrEvent) => void; closed: boolean }> = []
+    setFarSubscribeForTest((filter, onEvent) => { const s = { filter, onEvent, closed: false }; subs.push(s); return () => { s.closed = true } })
+    startFarTerrain()
+    await until(() => { tick(1100); return drawnKeys().includes(chunkKey(BASE)) && tvTerrainIdle() })
+    // One subscription, for layers in the 27 chunks round them, from about now.
+    expect(subs).toHaveLength(1)
+    expect(subs[0].filter.kinds).toEqual([LAYER_KIND])
+    expect((subs[0].filter as { '#d': string[] })['#d']).toContain(chunkRegionKeyOf(BASE).lookupId)
+    expect((subs[0].filter as { '#d': string[] })['#d'].length).toBeLessThanOrEqual(27)
+    expect(subs[0].filter.since).toBe(1100 - FAR_LIVE_SINCE_S)
+    const sigBefore = useTvTerrain.getState().drawn.find((d) => d.key === chunkKey(BASE))!.sig
+    const askedBefore = m.asked.length
+    // A block placed there: the new layer lands on the relay and on the subscription.
+    const next = await layer(BASE, 1105, 7)
+    events.splice(0, 1, next)
+    subs[0].onEvent(next)
+    await until(() => { tick(1106); const d = useTvTerrain.getState().drawn.find((x) => x.key === chunkKey(BASE)); return !!d && d.sig !== sigBefore && tvTerrainIdle() })
+    expect(m.asked.length).toBeGreaterThan(askedBefore)
+    // The same chunks: the subscription stays; the spectation's end closes it.
+    tick(1107)
+    expect(subs).toHaveLength(1)
+    stopFarTerrain()
+    expect(subs[0].closed).toBe(true)
+  }, 30_000)
+
+  it('VIEW far from your field draws the same; a new chunk swaps the subscription, one at a time; no focus closes it and clears the drawing', async () => {
+    setBroadcastForTest(false)
+    useLayers.setState({ blockShading: false })
+    setTvTerrainDeps(mockDeps([await layer(BASE, 1000), moved()]).deps)
+    const subs: Array<{ filter: Filter; closed: boolean }> = []
+    setFarSubscribeForTest((filter) => { const s = { filter, closed: false }; subs.push(s); return () => { s.closed = true } })
+    startFarTerrain()
+    const view = (p: typeof at, now: number): void => farTerrainTick({ id: 'view', position: p, plane: 0, now })
+    await until(() => { view(at, 1100); return drawnKeys().includes(chunkKey(BASE)) && tvTerrainIdle() })
+    expect(subs).toHaveLength(1)
+    // Looking a chunk over: the old subscription closed before the new one opens.
+    view({ ...at, x: at.x + 32n }, 1101)
+    expect(subs).toHaveLength(2)
+    expect(subs[0].closed).toBe(true)
+    expect(subs[1].closed).toBe(false)
+    // No focus: nothing drawn, nothing heard.
+    farTerrainTick(null)
+    expect(subs[1].closed).toBe(true)
+    expect(useTvTerrain.getState().drawn).toHaveLength(0)
+  }, 30_000)
+
+  it('however fast the focus moves: never more than one live subscription, nor more than 3 batches asked at once', async () => {
+    setBroadcastForTest(false)
+    useLayers.setState({ blockShading: false })
+    const m = mockDeps([await layer(BASE, 1000), moved()])
+    const pass = m.deps.query!
+    // The relay holds each layer question until let go, so questions pile up if nothing bounds them.
+    let out = 0
+    let outPeak = 0
+    let layerAsks = 0
+    const held: Array<() => void> = []
+    setTvTerrainDeps({
+      ...m.deps,
+      query: async (f) => {
+        if (!f.kinds?.includes(LAYER_KIND)) return pass(f)
+        layerAsks++
+        out++
+        outPeak = Math.max(outPeak, out)
+        await new Promise<void>((go) => held.push(go))
+        out--
+        return pass(f)
+      },
+    })
+    let open = 0
+    let openPeak = 0
+    let opened = 0
+    setFarSubscribeForTest(() => {
+      opened++
+      open++
+      openPeak = Math.max(openPeak, open)
+      let closed = false
+      return () => { if (!closed) { closed = true; open-- } }
+    })
+    startFarTerrain()
+    // A new chunk every tick, faster than any question is answered.
+    for (let i = 0; i < 40; i++) {
+      farTerrainTick({ id: 'view', position: { ...at, x: at.x + BigInt(32 * i), y: at.y + BigInt(32 * (i % 3)) }, plane: 0, now: 1100 + i })
+      expect(open).toBeLessThanOrEqual(1)
+      expect(out).toBeLessThanOrEqual(FAR_BATCHES_IN_FLIGHT)
+      await settle(5)
+      if (i % 4 === 3) held.splice(0, 1).forEach((go) => go())
+    }
+    for (let i = 0; i < 400 && held.length; i++) { held.splice(0).forEach((go) => go()); await settle(10) }
+    expect(opened).toBe(40)
+    expect(openPeak).toBe(1)
+    expect(outPeak).toBeGreaterThan(0)
+    expect(outPeak).toBeLessThanOrEqual(FAR_BATCHES_IN_FLIGHT)
+    expect(farReaderForTest()!.batchesInFlight().peak).toBeLessThanOrEqual(FAR_BATCHES_IN_FLIGHT)
+    // The rings looked past were dropped while they waited: far fewer questions than 40 rings of 27 chunks and more.
+    expect(layerAsks).toBeLessThan(40)
+  }, 60_000)
+
+  it('never runs while TV is on; TV coming on mid-spectation keeps its own reader when the spectation ends', async () => {
+    setBroadcastForTest(false)
+    setTvTerrainDeps(mockDeps([]).deps)
+    setTvOn(true)
+    startFarTerrain()
+    expect(farTerrainOn()).toBe(false)
+    expect(tvTerrainReader()).toBeNull()
+    setTvOn(false)
+    startFarTerrain()
+    expect(farTerrainOn()).toBe(true)
+    // TV comes on: it starts its own reader.
+    setTvOn(true)
+    startTvTerrain()
+    const tvs = tvTerrainReader()
+    expect(farTerrainOn()).toBe(false)
+    stopFarTerrain()
+    expect(tvTerrainReader()).toBe(tvs)
+  })
+})

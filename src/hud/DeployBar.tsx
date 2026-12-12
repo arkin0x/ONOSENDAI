@@ -64,7 +64,7 @@
  *     axis, with its X, Y, Z and S sector tags (spec §7.7, §10). A hint must
  *     be at least the bag's height, so it is off above height 30, and comes
  *     back on at 30 or lower (useShards `deployHintHeld`).
- *   - CONTENTS: what is inside, by kind and count, money and NFTs left out.
+ *   - CONTENTS HINT: what is inside, by kind and count, money and NFTs left out.
  *   - MONEY: shown whenever a cashu token or an NFT claim link is inside,
  *     with contents on or off. They are said only with it on: counted beside
  *     the rest with contents on, alone without (lib/hidden.ts
@@ -110,13 +110,13 @@
  */
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { Archive, AudioWaveform, Blocks, BrickWall, Cloud, Coins, Compass, Cpu, DoorClosedLocked, Eye, Globe, Grid3x3, Hash, Link, LoaderCircle, MapPin, Maximize2, MessageSquareText, Move, MoveHorizontal, Package, Play, Repeat, RotateCcw, Rotate3d, Scaling, Scan, Scissors, Shapes, TriangleAlert, Users, Volume2, type LucideIcon } from 'lucide-react'
+import { Archive, AudioWaveform, Blocks, BrickWall, Cloud, Coins, Compass, Cpu, DoorClosedLocked, Eye, Globe, Grid3x3, Hash, Link, LoaderCircle, MapPin, Maximize2, MessageSquareText, Move, Package, Play, Repeat, RotateCcw, Rotate3d, RulerDimensionLine, Scaling, Scan, Scissors, Shapes, TriangleAlert, Users, Volume2, type LucideIcon } from 'lucide-react'
 import { inRoom, roomOf } from '../lib/doors'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
 import { formatCellSize, formatDistance } from 'sno-core/scale'
 import { clampWhole, fadeCap, fadeEndCap, fadeEndChosen, fadeEndRange, fadeStartRange, inscribedRadius, placingSpheres, sourceLocal, typedWhole, type AudioItem, type WholeRange } from '../lib/audioItem'
-import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, ownDoors, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, isProtected, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards, goesByReference, PORTAL_TOO_BIG, sentModel } from '../store/useShards'
+import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, ownDoors, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, isProtected, pendingCorner, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards, goesByReference, PORTAL_TOO_BIG, sentModel } from '../store/useShards'
 import { leadsToItself, portalDraftKey, usePlacesPortal, usePortalDraft } from '../store/portalDraft'
 import { cancelPortalSelect, confirmPortalSelect } from '../store/usePortals'
 import { usePortalCards } from './deploy/portalCards'
@@ -130,7 +130,7 @@ import { AXIS_BITS, SECTOR_HEIGHT, SECTOR_HINT, isSectorHint, searchExponent } f
 import { MAX_SCALE_EXP, deployPoint, type Position } from '../lib/space'
 import { buildAt, buildPlane, buildStepOf, moveStepOf } from '../lib/buildCursor'
 import { stepBuild } from '../store/buildStep'
-import { canNudge, cursorDistance, distanceWords, nudgeAway, useHotbarReturn } from '../store/hotbarPlace'
+import { cursorDistance, distanceWords, useHotbarReturn } from '../store/hotbarPlace'
 // Placing past the tour opens VIEW, not BUILD: its subscriptions live there (loaded with the bar, always mounted).
 import '../store/placeSession'
 import { useBuilder } from '../store/useBuilder'
@@ -325,10 +325,11 @@ export function AskRow({ ask }: { ask: { sats: number | null; seconds: number | 
  * holds the thing, and the height then stays at `autoMax`. Null too when
  * nothing is fitted (a message, a key).
  */
-export function autoFitHeight(o: { shard: Pick<ShardModel, 'vertices' | 'parts'> | null; wearsLook: boolean; fitShape: Pick<ShardModel, 'vertices' | 'parts'> | null; unit: number; cursor: Position; step: number; aimed: FitPoint[]; seedFit: number | null; autoMax: number }): number | null {
-  if (o.shard) return fitHeight(o.shard, o.unit, o.cursor, o.step, 0, o.autoMax)
+export function autoFitHeight(o: { shard: Pick<ShardModel, 'vertices' | 'parts'> | null; wearsLook: boolean; fitShape: Pick<ShardModel, 'vertices' | 'parts'> | null; unit: number; cursor: Position; step: number; aimed: FitPoint[]; seedFit: number | null; autoMax: number; corner?: boolean }): number | null {
+  // A "corner" shard or look is fitted where it is hidden, at the block's low corner (store/useShards.ts pendingCorner; review of #988, M3).
+  if (o.shard) return fitHeight(o.shard, o.unit, o.cursor, o.step, 0, o.autoMax, o.corner)
   if (o.seedFit !== null) return o.seedFit
-  if (o.wearsLook || o.aimed.length > 0) return fitHeightAll(o.fitShape ? reachGibsons(o.fitShape, o.unit) : 0n, o.aimed, o.cursor, o.step, 0, o.autoMax)
+  if (o.wearsLook || o.aimed.length > 0) return fitHeightAll(o.fitShape ? reachGibsons(o.fitShape, o.unit) : 0n, o.aimed, o.cursor, o.step, 0, o.autoMax, o.corner)
   return null
 }
 
@@ -631,8 +632,6 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const quietSession = useBuilder((s) => s.active && s.quiet)
   const reachOn = useCyberspace((s) => fromHotbar || quietSession || mainPlacing(s))
   const away = useCyberspace((s) => (reachOn ? cursorDistance(s) : 0))
-  const farOk = useCyberspace((s) => reachOn && canNudge(1, s))
-  const nearOk = useCyberspace((s) => reachOn && canNudge(-1, s))
   // Over MAIN an arrow that would put it into you or into a block is dimmed (store/cursorStep.ts canStepCursor): it
   // moves nothing, and nothing is said. One word, so the bar draws again only when that changes.
   const stuck = useCyberspace((s) => (reachOn && s.placeAim !== null ? MOVE_NAMES.filter((m) => !canStepCursor(m, s)).join(' ') : ''))
@@ -750,9 +749,10 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // What the height is fitted to: a shard's own reach, the chest's look and
   // aimed contents, so its region holds the whole model it wears, or a seed's bloom.
   const fitting = !!shard || !!lookModel || aimed.points.length > 0 || seedFit !== null
+  const corner = useShards(pendingCorner)
   const fitH = useMemo(
-    () => autoFitHeight({ shard, wearsLook: !!lookModel, fitShape, unit, cursor, step, aimed: aimed.points, seedFit, autoMax }),
-    [shard, lookModel, fitShape, unit, cursor, step, autoMax, aimed, seedFit],
+    () => autoFitHeight({ shard, wearsLook: !!lookModel, fitShape, unit, cursor, step, aimed: aimed.points, seedFit, autoMax, corner }),
+    [shard, lookModel, fitShape, unit, cursor, step, autoMax, aimed, seedFit, corner],
   )
   // A room of yours under the cursor that this placement is left OUTSIDE of:
   // its own height there is the public bag beside its door (DECK-0004
@@ -955,12 +955,21 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
 
   // MOVE, first, while placing (above, reachOn): how far it is from you, the six arrows NUDGE's pad has, the same
   // arrows in the same places (FAR, up, NEAR over left, down, right) stepping it the same way (hud/cursorMoves.tsx,
-  // store/cursorStep.ts stepCursor), and NEAR and FAR to bring it in or send it out a STEP along the way you placed it.
-  // A VIEW places at any distance, so the number has no cap and no warning colour. The arrows stand where the card's
-  // picture stands on the others, the three below them on the controls' row, so the card is no taller than any other.
-  // Their keys are printed with a mouse in VIEW (the arrow keys, R and F step the cursor there); over MAIN those keys
-  // walk, so nothing is printed.
+  // store/cursorStep.ts stepCursor), and the zoom under them: −, the scale (a press goes back to 2^0, as NUDGE's hub
+  // does) and + (owner, 2026-12-07: "remove near and far, they are useless", "add zoom -, zoom reset (2^x), and zoom +
+  // under the 6 direction buttons"). NUDGE's pad, its + and − with it, stands down while the cards are up.
+  // A VIEW places at any distance, so the number has no cap and no warning colour. The nine keys stand as one 3 by 3 pad
+  // where the card's picture stands on the others, so the card is no taller than any other.
+  // Their keys are printed with a mouse in VIEW (the arrow keys, R, F, Q and E); over MAIN those keys walk, so nothing
+  // is printed.
   const moves = cursorMoveKeys((_letter, arrow) => arrow)
+  // E zooms in VIEW, except while a placement from the hotbar is up, when it presses HIDE (usePlaceKey, above).
+  const zoomInKey = !overMain && !fromHotbar
+  // Never over MAIN, which stays at 2^0 (the row is hidden there too).
+  const zoomBy = (d: 1 | -1 | 'reset') => (): void => {
+    const cs = useCyberspace.getState()
+    if (!mainPlacing(cs)) cs.adjustScale(d === 'reset' ? -cs.scaleExp : d)
+  }
   const moveKey = (k: CursorMoveKey): JSX.Element => (
     <button key={k.cell} type="button" className={`dcard__btn dmove__key dmove__key--${k.cell} chamfered`} data-cell={k.cell} {...bind(() => stepCursor(k.cell))} disabled={stuck.split(' ').includes(k.cell)} title={overMain ? k.title.replace(/ \(.*\)$/, '') : k.title} aria-label={k.title.replace(/ \(.*\)$/, '')}>
       {k.glyph}
@@ -968,24 +977,34 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     </button>
   )
   const moveCard: DeployCardSpec | null = reachOn ? {
-    id: 'reach', label: 'MOVE', icon: MoveHorizontal, art: 'step', className: 'dcard--moves',
+    id: 'reach', label: 'MOVE', icon: Move, art: 'step', className: 'dcard--moves',
     body: (
       <>
         <CardValue tip={`${away.toLocaleString('en-US')} gibsons from your avatar`}>{distanceWords(away)}</CardValue>
         <CardFoot>{away === 1 ? '1 GIBSON AWAY' : 'GIBSONS AWAY'}</CardFoot>
-        {/* The arrows and NEAR / FAR in one group, laid out by the card's width (styles.css "MOVE while placing"). */}
+        {/* The arrows and the zoom in one group, laid out by the card's size (styles.css "MOVE while placing"). */}
         <CardControls label="Move it">
           <span className="dmove dmove--top">{moves.slice(0, 3).map(moveKey)}</span>
           <span className="dmove dmove--low">{moves.slice(3).map(moveKey)}</span>
-          <button className="dcard__btn dmove__near chamfered" {...bind(() => nudgeAway(-1))} disabled={!nearOk} aria-label="Nearer to you" title="Bring it a step nearer">NEAR</button>
-          <button className="dcard__btn dmove__far chamfered" {...bind(() => nudgeAway(1))} disabled={!farOk} aria-label="Farther from you" title={away !== 0 && !farOk ? 'At the edge of space this way' : 'Send it a step farther'}>FAR</button>
+          {/* Not over MAIN, which stays at 2^0 (store/useTerrain.ts enter): hidden in its place there. */}
+          <span className={`dmove dmove--zoom${overMain ? ' dmove--away' : ''}`} aria-hidden={overMain || undefined}>
+            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--in chamfered" {...bind(zoomBy(-1))} disabled={overMain || scaleExp <= 0} title={zoomInKey ? 'Finer scale (E)' : 'Finer scale'} aria-label="Finer scale">
+              −{zoomInKey && <span className="dmove__keyhint" aria-hidden>E</span>}
+            </button>
+            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--reset chamfered" {...bind(zoomBy('reset'))} disabled={overMain || scaleExp <= 0} title="Reset scale to 2^0" aria-label={`Scale 2^${scaleExp}. Reset to 2^0`}>
+              2<sup>{scaleExp}</sup>
+            </button>
+            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--out chamfered" {...bind(zoomBy(1))} disabled={overMain || scaleExp >= MAX_SCALE_EXP} title={overMain ? 'Coarser scale' : 'Coarser scale (Q)'} aria-label="Coarser scale">
+              +{!overMain && <span className="dmove__keyhint" aria-hidden>Q</span>}
+            </button>
+          </span>
         </CardControls>
       </>
     ),
   } : null
 
   const stepCard: DeployCardSpec = {
-    id: 'step', label: 'STEP', icon: Move, art: 'step',
+    id: 'step', label: 'STEP', icon: RulerDimensionLine, art: 'step',
     body: (
       <>
         {/* Finer placement than the zoom, the camera left where it is (arkinox, 2026-10-08). Comma and period on a keyboard. */}
@@ -993,7 +1012,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
         <CardFoot>KEYS , AND .</CardFoot>
         <CardControls>
           <button className="dcard__btn dcard__step chamfered" {...bind(() => stepBuild(-1))} disabled={!stepOpen || moveStep <= 0} aria-label="Finer step (comma)" title="Finer step (,)">−</button>
-          {/* At the zoom, + zooms out (store/buildStep.ts): the one size control while placing. */}
+          {/* At the zoom, + zooms out (store/buildStep.ts), as MOVE's + does. */}
           <button className="dcard__btn dcard__step chamfered" {...bind(() => stepBuild(1))} disabled={!stepOpen || (moveStep >= scaleExp && scaleExp >= MAX_SCALE_EXP)} aria-label={moveStep >= scaleExp ? 'Bigger steps (period)' : 'Coarser step (period)'} title={moveStep >= scaleExp ? 'Bigger steps: zooms out (.)' : 'Coarser step (.)'}>+</button>
         </CardControls>
       </>
@@ -1331,7 +1350,9 @@ export function setFadeEnd(next: (shown: number) => number): void {
  * while a value is automatic (FADE START half the way to the nearest wall,
  * FADE END one step past FADE START) and a tap on it goes back to that;
  * nothing else changes a value set by hand. The ghost shows FADE START as blue
- * rings and FADE END as fainter ones.
+ * rings and FADE END as red ones, each the radius on its card in gibsons, and
+ * the two cards carry the same blue and red (`tint`: their pager tiles' icons,
+ * their art and the line under their numbers).
  *
  * START (BY ITSELF or ON TAP: AUTOPLAY), REPEAT (LOOP, ONCE, or a one-shot's
  * EVERY ENTRY) and WALK ONLY are the item's play settings, set here rather
@@ -1354,7 +1375,7 @@ function fadeCards({ audio: a, height, fadeRoom, cursor, step, bind }: { audio: 
   const repeat = a.loop ? 'LOOP' : a.retrigger === 'auto' ? 'EVERY ENTRY' : 'ONCE'
   return [
     {
-      id: 'fade', label: oneShot ? 'TRIGGER ZONE' : 'FADE START', icon: Volume2, art: oneShot ? 'trigger' : 'fade-start',
+      id: 'fade', label: oneShot ? 'TRIGGER ZONE' : 'FADE START', icon: Volume2, art: oneShot ? 'trigger' : 'fade-start', tint: 'fade-start',
       body: (
         <>
           <CardValue tip={radius(r)}>
@@ -1371,7 +1392,7 @@ function fadeCards({ audio: a, height, fadeRoom, cursor, step, bind }: { audio: 
       ),
     },
     {
-      id: 'fadeend', label: 'FADE END', icon: AudioWaveform, art: 'fade-end',
+      id: 'fadeend', label: 'FADE END', icon: AudioWaveform, art: 'fade-end', tint: 'fade-end',
       body: (
         <>
           <CardValue tip={radius(end)}>
@@ -1486,7 +1507,7 @@ function Pow({ e }: { e: number }): JSX.Element {
 /**
  * The bag's cards (lib/hidden.ts BagSettings), for every kind of thing, after
  * the pager's BAG divider: BAG (what is already there, and for a shard the
- * meter, BagMeterRow), HEIGHT HINT, SECTOR HINT, CONTENTS, MONEY (only with
+ * meter, BagMeterRow), HEIGHT HINT, SECTOR HINT, CONTENTS HINT, MONEY (only with
  * cashu or an NFT inside) and HINT MESSAGE. `existing` is how many of your
  * things the cursor's region already holds: the settings are that bag's, and
  * BAG says so. In a room (`room`) the bag says nothing in public (§3.7.2):
@@ -1552,7 +1573,7 @@ export function bagCards({ height, bag, existing, claimable, room = false, meter
       ),
     },
     {
-      id: 'contents', label: 'CONTENTS', icon: Blocks, art: 'contents', group: 'BAG', dim: room,
+      id: 'contents', label: 'CONTENTS HINT', icon: Blocks, art: 'contents', group: 'BAG', dim: room,
       body: (
         <>
           <CardValue small>{room ? 'NONE' : bag.contents ? 'ON' : 'OFF'}</CardValue>

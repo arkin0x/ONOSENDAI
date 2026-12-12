@@ -52,8 +52,8 @@ import { parseAddress } from 'sno-core/parts'
 import { snapOffered, wrapSpin } from '../lib/pose'
 import { create } from 'zustand'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
-import { publishMany as relayPublishMany, query, queryChecked, queryEach, relaySet } from '../lib/relay'
-import { forgetRegionAsks } from '../lib/regionAsks'
+import { publishMany as relayPublishMany, query, queryChecked, queryEach, readRelaySet, relaySet } from '../lib/relay'
+import { forgetRegionAsks, freshRescan, noteRescan } from '../lib/regionAsks'
 import { forgetReference, resolveReference } from '../lib/references'
 import { unbagRemembered } from '../lib/foundCache'
 import { bagAddressOf, bagsToOpen, retractedAt, staleFinds } from '../lib/bagVersions'
@@ -154,10 +154,11 @@ import { useCeremony } from './useCeremony'
 import { useToast } from './useToast'
 import type { ShardModel } from 'sno-core/shards'
 import type { Plane } from 'cyberspace-core'
-import { deployPoint, type Position } from '../lib/space'
+import { shardDeployPoint, type Position } from '../lib/space'
 import { buildAt, buildCursorOf, buildPlane, buildStepOf } from '../lib/buildCursor'
 import type { NearbyReturn } from '../lib/nearbyReturn'
-import { turnShard, type Turns } from '../lib/turn'
+import { turnForDeploy, type Turns } from '../lib/turn'
+import { originIsCorner } from '../lib/shardOrigin'
 import { SECTOR_HINT, alignedBase, hintFits, type HintHeights } from '../lib/hint'
 import { hidesThing, type Muted } from '../lib/muteList'
 import { useMutes } from './useMutes'
@@ -659,6 +660,9 @@ export function feedWrapper(object: FeedObject, unit: number = object.shard.unit
     vertices: [], faces: [], up: false, spin: 0, updatedAt: 0,
     refs: [relay ? ['a', object.address, relay] : ['a', object.address]],
     parts: [{ ref: 0, at: [0, 0, 0], turn: [0, 0, 0], step: unit - object.shard.unit }],
+    // The look is drawn from where the object says it is drawn from (DECK-0003 §1.21): a placed part ignores its own field,
+    // so the wrapper carries it.
+    ...(originIsCorner(object.shard) ? { extra: { origin: 'corner' } } : {}),
   }
 }
 
@@ -685,7 +689,8 @@ export function lookTagsFor(choice: LookChoice, pose: LookPose): string[][] {
   if (choice.from === 'feed') return lookTags(posedWrapper(feedWrapper(choice.object, pose.unit), pose), null)
   if (choice.from === 'kept') return choice.tags.map((t) => [...t])
   // A custom look over what a tag carries goes as a sealed look (lib/sealedLooks.ts), up to the size limit of its own event.
-  if (choice.from === 'model') return lookTags(wireLook(choice.closed, pose), choice.open ? wireOpenLook(choice.open, pose) : null, sealedLookLimit())
+  // The open look turns as the closed one does, by the closed one's origin (lib/looks.ts lookCorner).
+  if (choice.from === 'model') return lookTags(wireLook(choice.closed, pose), choice.open ? wireOpenLook(choice.open, pose, originIsCorner(choice.closed)) : null, sealedLookLimit())
   const model = useWorkshop.getState().shards.find((s) => s.id === choice.shardId)
   if (!model) throw new Error('That model is no longer in your workshop.')
   return lookTags(posedLook(model, pose), null, sealedLookLimit())
@@ -1185,11 +1190,33 @@ export function copyLinedUp(s: { pending: DeployPending | null; placedLast: Plac
   return s.pending !== null && s.pending === s.placedLast?.pending && s.deployStatus !== 'working'
 }
 
+/**
+ * Whether what is lined up is drawn from its gibson's low corner (DECK-0003
+ * §1.21): a shard whose payload says "corner", or a chest or door whose look
+ * does (a built-in look never does). It is then hidden where it fills the
+ * cursor's cube (lib/space.ts cornerDeployPoint), as its ghost shows.
+ *
+ * A Shard Feed object, copied or LIVE LINKed, is read from the payload its
+ * author published (pendingShard: `pending.object.shard`), which a LIVE LINK
+ * republishes as it is: the snap is the published origin's (review of #988,
+ * L4). An author who later flips the field moves every LIVE LINK of it half a
+ * gibson, as any edit of theirs moves what it draws; the item's coordinate
+ * stays where it was hidden, and nothing here can know of a later version.
+ */
+export function pendingCorner(s: Pick<ShardsState, 'pending' | 'pendingShard'>): boolean {
+  const p = s.pending
+  if (p?.type === 'shard') return originIsCorner(s.pendingShard())
+  // Only a custom look, by its closed model, as the scene reads a placed one (lib/looks.ts lookCorner; review of #988, L1).
+  if (p?.type === 'chest' && p.look) return p.look.from !== 'builtin' && originIsCorner(lookModelOf(p.look))
+  return false
+}
+
 /** A copy lined up on the very spot, and with the very settings, the last one went out at: placing it is refused. */
 export function atLastSpot(s: Pick<ShardsState, 'pending' | 'placedLast' | 'deployHeight' | 'deployUnit' | 'deployUp' | 'deploySpin' | 'deployTurn' | 'deployLink'>, cs: ReturnType<typeof useCyberspace.getState>): boolean {
   if (s.pending === null || s.placedLast?.pending !== s.pending) return false
   const { position, plane } = buildCursorOf(cs)
-  return s.placedLast.spot === spotOf(deployPoint(position, buildStepOf(cs), s.deployHeight), plane, s)
+  const corner = pendingCorner(useShards.getState())
+  return s.placedLast.spot === spotOf(shardDeployPoint(position, buildStepOf(cs), s.deployHeight, corner), plane, s)
 }
 
 /** The name of what PLACE AGAIN would line up, or null when there is nothing to place again (a model since deleted). */
@@ -1681,7 +1708,8 @@ export function posedForDeploy(model: ShardModel, link: boolean, bar: Pick<Shard
   const up = bar.deployUp && snapOffered(plane, height)
   const spin = up ? wrapSpin(bar.deploySpin) : 0
   // The TURN row turns this copy by quarter turns (lib/turn.ts); the workshop's model is never touched.
-  const turned = turnShard(model, bar.deployTurn)
+  // A "corner" shard stays in the cursor's cell after the turn (lib/turn.ts turnForDeploy; DECK-0003 §1.21), as its ghost shows.
+  const turned = turnForDeploy(model, bar.deployTurn, originIsCorner(model))
   const shard = turned === model && model.unit === bar.deployUnit && model.up === up && model.spin === spin ? model : { ...turned, unit: bar.deployUnit, up, spin }
   // The WALK setting goes out like the size (DECK-0003 §1.12).
   return withConstrain(shard, bar.deployConstrain)
@@ -2143,7 +2171,13 @@ interface ShardsState {
    * canonical relay refused or was not heard from, and no other relay's bag
    * opened anything).
    */
-  rescan: (lookupId: string, keyHex: string) => Promise<number>
+  /**
+   * `reuseFresh`: for the asks a hop makes on its own (the region it crossed, the LOOT profile's destination cubes),
+   * a question about the same region still running, or answered whole by every relay in the last few minutes, is
+   * reused instead of asked again, resolving to 0 for the latter (lib/regionAsks.ts RESCAN_FRESH_MS). Anything a
+   * person asks for asks the relays every time.
+   */
+  rescan: (lookupId: string, keyHex: string, opts?: { reuseFresh?: boolean }) => Promise<number>
   selectSecret: (eventId: string | null) => void
   /** File what a scan opened. A find this identity wrote joins `mine` as well, whichever device placed it. */
   /**
@@ -2788,6 +2822,52 @@ let editingPending = false
 
 export const useShards = create<ShardsState>((set, get) => {
   const cyber = () => useCyberspace.getState()
+
+  /** One region asked now, its bags opened and filed (rescan): how many items it opened (-1: the relays could not be read), and whether every relay answered. */
+  async function rescanNow(lookupId: string, keyHex: string): Promise<{ found: number; whole: boolean }> {
+    set({ scanning: true })
+    try {
+      // The canonical relay refused (no AUTH) or was not heard from: that is
+      // not "nothing there". What another relay sent is opened, as before;
+      // with nothing opened it reads FAILED, not NONE, and nothing is dropped.
+      const asked = await queryChecked({ kinds: [HIDDEN_KIND], '#d': [lookupId] })
+      // Newer than any question a discovery scan shares about this region: one sharing an older answer would
+      // open the bag as it was and file it again over what is filed below (lib/regionAsks.ts).
+      forgetRegionAsks([lookupId])
+      if (asked.trouble && asked.events.length === 0) return { found: -1, whole: false }
+      // One version per bag, the newest, none its author deleted (lib/bagVersions.ts).
+      const { bags: events, deletions } = await bagsToOpen(asked.events, query, get().ownDoorAddresses([lookupId]))
+      // The region's height, so a bag without `H` reads at its true size: a
+      // held cube's height, or your own deployment's. A box key (one height
+      // per axis) is not a cube and says nothing here; `H` then decides.
+      const held = useSecrets.getState().keys[lookupId]
+      const cube = held && (!held.heights || (held.heights.x === held.heights.y && held.heights.y === held.heights.z)) ? held.height : undefined
+      const height = cube ?? get().mine.find((d) => d.lookupId === lookupId)?.height
+      const found: Hidden[] = []
+      // A bag that does not open with this key is not current: what an older
+      // version of it gave stays, and the rest still open (lib/hidden.ts BagUnreadable).
+      const read: NostrEvent[] = []
+      for (const ev of events) {
+        try { found.push(...await unbagRemembered(ev, hexToBytes(keyHex), resolveReference, undefined, height)) } catch { continue }
+        read.push(ev)
+      }
+      // What this scan opened for the first time gets the ceremony: the
+      // decode in the scene and the chip that says how many.
+      const fresh = get().freshOf(found)
+      // What is gone from the bag is known only from the canonical relay's answer.
+      if (!asked.trouble) get().dropStale(read, deletions, found)
+      if (found.length > 0) get().addDiscovered(found)
+      get().honorRetractions([lookupId], events, deletions)
+      if (fresh.length > 0) useCeremony.getState().mark(fresh)
+      // Whole: no relay refused or went unheard, so a hop may take this as the region's answer for a while.
+      return { found: asked.trouble && found.length === 0 ? -1 : found.length, whole: !asked.trouble && asked.whole === true }
+    } catch {
+      return { found: -1, whole: false }
+    } finally {
+      set({ scanning: false })
+    }
+  }
+
 
   /**
    * Take down an object hidden by reference (NIP-09), once no bag names it. The same deletion RETRACT sends for a public object (lib/published.ts).
@@ -4674,7 +4754,8 @@ export const useShards = create<ShardsState>((set, get) => {
       get().syncRoomSnap()
       // Where it lands, fixed now: the deploy point of the build cursor at the bar's height (deploy, below).
       const { position, plane } = buildCursorOf(cyber())
-      edit({ pending: { ...p, spot: { at: deployPoint(position, buildStepOf(cyber()), get().deployHeight), plane } }, deployError: null })
+      // A custom look that says "corner" lands where it fills the cursor's cube, as a corner shard does (pendingCorner).
+      edit({ pending: { ...p, spot: { at: shardDeployPoint(position, buildStepOf(cyber()), get().deployHeight, pendingCorner(get())), plane } }, deployError: null })
     },
     unplaceChest: (draft) => {
       const p = get().pending
@@ -5333,7 +5414,8 @@ export const useShards = create<ShardsState>((set, get) => {
         const built = buildCursorOf(cs)
         // The build cursor as it stands (lib/buildCursor.ts buildAt): over MAIN that is the aim, never the walker, which
         // SELECT's putting back would otherwise snap home from wherever you walked (review of #1135).
-        beginSelect({ at: deployPoint(built.position, buildStepOf(cs), deployHeight), plane: built.plane, cursor: { ...buildAt(cs) }, buildStep: cs.buildStep, height: deployHeight, heightAuto: get().deployHeightAuto })
+        // A "corner" portal is held where it fills the cursor's cube, where its ghost shows it and CONFIRM hides it (DECK-0003 §1.21).
+        beginSelect({ at: shardDeployPoint(built.position, buildStepOf(cs), deployHeight, pendingCorner(get())), plane: built.plane, cursor: { ...buildAt(cs) }, buildStep: cs.buildStep, height: deployHeight, heightAuto: get().deployHeightAuto })
         return
       }
       // The center of the build cursor's cell at the zoom you are building in
@@ -5352,7 +5434,8 @@ export const useShards = create<ShardsState>((set, get) => {
       const portalHeld = usePortalDraft.getState()
       const spotted = pending.type === 'chest' ? pending.spot : pending.type === 'shard' && portalHeld.spot && portalHeld.key === portalDraftKey(pending) ? portalHeld.spot : undefined
       const plane: Plane = spotted?.plane ?? built.plane
-      const at: Position = spotted?.at ?? deployPoint(built.position, buildStepOf(cs), deployHeight)
+      // A "corner" shard is hidden where it fills the cursor's cube (lib/space.ts cornerDeployPoint; DECK-0003 §1.21), where its ghost showed it.
+      const at: Position = spotted?.at ?? shardDeployPoint(built.position, buildStepOf(cs), deployHeight, pendingCorner(get()))
       // A copy lined up again lands nowhere new until something changes: the
       // place, or how it goes out. Exactly on top of the last one it would be
       // a second, identical item, which is a second press or a held Space.
@@ -6278,47 +6361,15 @@ export const useShards = create<ShardsState>((set, get) => {
      * stand in; this asks about a region you hold the key to but are nowhere
      * near, which is what the Secrets list is for.
      */
-    rescan: async (lookupId, keyHex) => {
-      set({ scanning: true })
-      try {
-        // The canonical relay refused (no AUTH) or was not heard from: that is
-        // not "nothing there". What another relay sent is opened, as before;
-        // with nothing opened it reads FAILED, not NONE, and nothing is dropped.
-        const asked = await queryChecked({ kinds: [HIDDEN_KIND], '#d': [lookupId] })
-        // Newer than any question a discovery scan shares about this region: one sharing an older answer would
-        // open the bag as it was and file it again over what is filed below (lib/regionAsks.ts).
-        forgetRegionAsks([lookupId])
-        if (asked.trouble && asked.events.length === 0) return -1
-        // One version per bag, the newest, none its author deleted (lib/bagVersions.ts).
-        const { bags: events, deletions } = await bagsToOpen(asked.events, query, get().ownDoorAddresses([lookupId]))
-        // The region's height, so a bag without `H` reads at its true size: a
-        // held cube's height, or your own deployment's. A box key (one height
-        // per axis) is not a cube and says nothing here; `H` then decides.
-        const held = useSecrets.getState().keys[lookupId]
-        const cube = held && (!held.heights || (held.heights.x === held.heights.y && held.heights.y === held.heights.z)) ? held.height : undefined
-        const height = cube ?? get().mine.find((d) => d.lookupId === lookupId)?.height
-        const found: Hidden[] = []
-        // A bag that does not open with this key is not current: what an older
-        // version of it gave stays, and the rest still open (lib/hidden.ts BagUnreadable).
-        const read: NostrEvent[] = []
-        for (const ev of events) {
-          try { found.push(...await unbagRemembered(ev, hexToBytes(keyHex), resolveReference, undefined, height)) } catch { continue }
-          read.push(ev)
-        }
-        // What this scan opened for the first time gets the ceremony: the
-        // decode in the scene and the chip that says how many.
-        const fresh = get().freshOf(found)
-        // What is gone from the bag is known only from the canonical relay's answer.
-        if (!asked.trouble) get().dropStale(read, deletions, found)
-        if (found.length > 0) get().addDiscovered(found)
-        get().honorRetractions([lookupId], events, deletions)
-        if (fresh.length > 0) useCeremony.getState().mark(fresh)
-        return asked.trouble && found.length === 0 ? -1 : found.length
-      } catch {
-        return -1
-      } finally {
-        set({ scanning: false })
+    rescan: (lookupId, keyHex, opts) => {
+      // Per identity and set of relays: another of either has asked nothing yet (lib/regionAsks.ts).
+      // The relays a read asks (readRelaySet: the player's, and the former canonical relay while it is retired), as queryChecked does.
+      const scope = `${cyber().identity?.pubkey ?? ''}|${readRelaySet().join(',')}`
+      if (opts?.reuseFresh) {
+        const fresh = freshRescan(scope, lookupId, keyHex, Date.now())
+        if (fresh) return fresh
       }
+      return noteRescan(scope, lookupId, keyHex, rescanNow(lookupId, keyHex))
     },
 
     ownDoorAddresses: (lookupIds) => {

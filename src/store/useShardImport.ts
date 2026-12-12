@@ -73,6 +73,7 @@ import { bulkWrites, saveFailure, storageMode } from './workshopStorage'
 import { SAVE_BLOCKED_MESSAGE, maySave, savingBlocked } from '../lib/versionGate'
 import { refreshFeed, usePublished, type SendOutcome } from './usePublished'
 import { useCyberspace } from './useCyberspace'
+import { withOrigin } from '../lib/shardOrigin'
 
 /** The run's pace, in one object so a test can shorten it. */
 export const timing = {
@@ -406,6 +407,17 @@ function namedFiles(file: string, bytes: Uint8Array): string[] {
   return []
 }
 
+/**
+ * The shard a row makes when it comes in NEW (or as a COPY): a 3D file is a
+ * new object, so it lines up with blocks, as NEW's does (DECK-0003 §1.21).
+ * An SNO payload keeps what it says. Only here: an UPDATE never adds the
+ * field (the bench shard's origin is kept, useWorkshop updatedShard), and
+ * the import's fingerprint is taken without it.
+ */
+export function newShardOf(row: Pick<ImportRow, 'kind'>, model: ShardModel): ShardModel {
+  return row.kind === 'sno' ? model : withOrigin(model, true)
+}
+
 /** One file of the zip as a shard named after it, through PASTE's or IMPORT's door. */
 async function readRow(row: ImportRow): Promise<{ shard: ShardModel; picture: ShardModel; note: string | null } | { error: string }> {
   if (!zip) return { error: 'The import is closed.' }
@@ -440,6 +452,8 @@ async function readRow(row: ImportRow): Promise<{ shard: ShardModel; picture: Sh
     // A new shard's grid, as IMPORT fits a file into a new, empty shard.
     const res = await importBytes(files, { fit: importFitFor(GRID_HALF), unit: 0, palette: BUILT_IN, color: useWorkshop.getState().color })
     if (!res.ok) return { error: res.error }
+    // No origin field here: the import's fingerprint stays what it was, so an UPDATE of an untouched piece is UP TO DATE.
+    // A 3D file that comes in as a NEW shard lines up with blocks there (run, newShardOf).
     shard = { ...res.shard, extent: Math.max(GRID_HALF, neededExtent(res.shard)) }
     note = res.report.summary
   }
@@ -697,7 +711,7 @@ export const useShardImport = create<ShardImportState>((set, get) => {
             const fresh = action.act === 'copy'
             // A new address goes out only once your relays said nothing of yours is there.
             if (!fresh && publish && (remote !== 'checked' || get().checkedFor !== me)) { patch(key, { run: 'failed', failure: 'Could not check this address on your relays' }); inHand = null; continue }
-            const added = ws.addShard(model, fresh || action.copyName ? copyName(r.name) : r.name, fresh ? undefined : r.id, from)
+            const added = ws.addShard(newShardOf(r, model), fresh || action.copyName ? copyName(r.name) : r.name, fresh ? undefined : r.id, from)
             if (!added) { patch(key, { run: 'failed', failure: 'Its id is taken' }); inHand = null; continue }
             id = added.id
             saved = added.saved

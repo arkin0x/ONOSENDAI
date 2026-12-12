@@ -29,20 +29,24 @@
  */
 
 import { create } from 'zustand'
-import type { Plane } from 'cyberspace-core'
+import { coordToXyz, hexToCoord, type Plane } from 'cyberspace-core'
 import { onTutorialLifecycle, registerTutorialEffect, registerTutorialWatcher, useTutorial } from '../store/useTutorial'
 import { MAX_COMPUTE_HEIGHT, samePosition, useCyberspace } from '../store/useCyberspace'
-import { spawnPlace } from '../store/useDemo'
+import { spawnPlace, useDemo } from '../store/useDemo'
+import { useTv } from '../store/useTv'
 import { useShards } from '../store/useShards'
+import { useBuilder } from '../store/useBuilder'
 import { useOpenedChests, openedKey } from '../store/useOpenedChests'
 import { useInventory } from '../store/useInventory'
 import { useWalk } from '../store/useWalk'
 import { useWorkshop } from '../store/useWorkshop'
 import { TUTORIAL_DNA_EVENT } from './dna'
 import type { NostrEvent } from '../lib/events'
-import { viewHyperspace } from '../store/useHyperspace'
+import { exitHyperspaceView, useHyperspace, viewHyperspace } from '../store/useHyperspace'
 import { EARTH_SCALE_EXP, earthFrameDistance } from '../lib/hyperspace/interest'
-import { sceneFov } from '../store/portraitFov'
+import { sceneFov, useSceneSize } from '../store/portraitFov'
+import { currentPadMode } from '../store/padMode'
+import { pressView } from '../store/viewToggle'
 import { FINISH_CHEST, PLOT_STAND, atStart, courseToFrame, onDeck, onPlot, onTarget, targetAt } from './course'
 import { regionKeyOffThread } from '../lib/regionKeyOffThread'
 import type { Position } from '../lib/space'
@@ -51,7 +55,7 @@ import { readProgress, type TutorialAnchor } from './gate'
 import { COMMIT, OWNER_PUBKEY } from './script'
 import { arrivalCell, chestCell, digChunk, inDigChunk, inRegion, toWorld, type TutorialLayout } from './layout'
 import type { Stage } from './stage'
-import { HOP_FRAME_MS, setTutorialFrame, setTutorialShot, setTutorialSpin, setTutorialZoom, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
+import { HOP_FRAME_MS, setTutorialFrame, setTutorialRestore, setTutorialShot, setTutorialSpin, setTutorialZoom, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
 import { afterHop, holdGlide } from '../lib/hopStage'
 import { setMenuOpen } from '../hooks/useMenuOpen'
 import { usePanelLayout } from '../store/usePanelLayout'
@@ -264,6 +268,12 @@ onTutorialLifecycle({
   stop: (how) => {
     setTutorialSpin(false)
     setTutorialZoom(null)
+    // Skipped, paused or finished on the box card: the camera goes back out to where it was before that card's zoom
+    // (review of #1226), so play after the tutorial does not start close in. Not when the /demo tour or Cyberspace TV
+    // paused it: their own camera has the screen, and an ease back would run over it.
+    const camTaken = useDemo.getState().active || useTv.getState().on
+    setTutorialRestore(camTaken ? null : boxRestore)
+    boxRestore = null
     setTutorialFrame(null)
     setTutorialShot(null)
     if (how !== 'finished') unstage()
@@ -284,11 +294,95 @@ onTutorialLifecycle({
  */
 registerTutorialEffect('aim-box', () => {
   setTutorialSpin(true)
-  const off = aimOnce((layout) => { const a = arrivalCell(layout, useCyberspace.getState().position); return toWorld(layout.frame, a.f, a.r, a.u) })()
+  const arrival = (layout: TutorialLayout): Position => { const a = arrivalCell(layout, useCyberspace.getState().position); return toWorld(layout.frame, a.f, a.r, a.u) }
+  const off = aimOnce(arrival)()
+  // In close enough that the box and the chest fill the screen below the card (owner item #53, 2026-12-10: "the first
+  // step of the tutorial is too zoomed out"): asked as the stage comes in, and again once the first move is lined up
+  // (the orbit turns about the cursor, so the box is then nearer the middle). Eased, as the course's zoom is; the
+  // player's own zoom (2^0) is untouched.
+  let asked: number | null = null
+  const frameBox = (): boolean => {
+    const layout = useTutorialStage.getState().layout
+    if (!layout) return false
+    const cs = useCyberspace.getState()
+    const d = boxFrameDistance(sceneFov(), screenAspect(), COACH_COVER, boxReach(layout, cs.cursor, cs.position))
+    if (asked === null || Math.abs(d - asked) >= 0.5) { asked = d; setTutorialZoom(d) }
+    return samePosition(cs.cursor, arrival(layout))
+  }
+  const offs: Array<() => void> = []
+  const stopFraming = (): void => { for (const o of offs.splice(0)) o() }
+  const check = (): void => { if (frameBox()) stopFraming() }
+  /** The zoom this card asked, if the rig has not eased to it yet: gone. */
+  const dropZoom = (): void => { const cam = useTutorialCam.getState(); if (asked !== null && cam.zoom === asked && cam.from === null) setTutorialZoom(null) }
+  // A cursor move asks again only as the aim lines the first move up: the player's own moves (a player who wandered
+  // off is never aimed) leave the camera alone.
+  const onAim = (): void => { const layout = useTutorialStage.getState().layout; if (layout && samePosition(useCyberspace.getState().cursor, arrival(layout))) check() }
+  offs.push(useTutorialStage.subscribe(check), useCyberspace.subscribe((st, prev) => { if (st.cursor !== prev.cursor) onAim() }))
+  check()
+  // Where the camera stood as the rig took up this card's first zoom: where a skip or a pause puts it back.
+  let before: number | null = null
+  // A phone turned while the card is up: the framing fitted again to the new shape (review of #1226).
+  let live = true
+  const offSize = useSceneSize.subscribe(() => { queueMicrotask(() => { if (live) frameBox() }) })
+  const offCam = useTutorialCam.subscribe((cam, prev) => {
+    if (before === null && asked !== null && cam.zoom === asked && cam.zoomFrom !== null) before = cam.zoomFrom
+    // COMMIT: the first hop's frame takes the camera from here (showFirstHop), and the box's zoom never comes back
+    // after it, nor is the old distance put back once the player has moved.
+    if (cam.frame !== null && prev.frame === null) { stopFraming(); offSize(); live = false; before = null; dropZoom() }
+  })
   // COMMIT frames the hop; the landing eases in over the shoulder toward the chest where the stage put it.
   const offHop = showFirstHop((layout) => { const c = chestCell(layout); return toWorld(layout.frame, c.f, c.r, c.u) })
-  return () => { setTutorialSpin(false); if (off) off(); offHop() }
+  return () => {
+    setTutorialSpin(false)
+    stopFraming()
+    offSize()
+    live = false
+    offCam()
+    // An ease still under way goes with the card; one that arrived is the player's camera now.
+    dropZoom()
+    // Handed to the lifecycle's stop, which runs straight after when the card goes with the tutorial (a skip, a pause,
+    // a finish); on to another card, nothing takes it.
+    boxRestore = before
+    queueMicrotask(() => { boxRestore = null })
+    if (off) off()
+    offHop()
+  }
 })
+
+/** The distance the box card found the camera at, for the stop that follows its cleanup (aim-box, onTutorialLifecycle). */
+let boxRestore: number | null = null
+
+/**
+ * How far the box step's framing must reach from the cursor, the orbit's
+ * centre, in cells: to the green box's farthest corner (8 gibsons on a side)
+ * and to the player. The chest is inside the box. About 10 once the first
+ * move is lined up (the cursor just inside the box's near side), about 15
+ * before (the cursor on the player beside the box).
+ */
+export function boxReach(layout: Pick<TutorialLayout, 'frame'>, cursor: Position, avatar: Position): number {
+  // A gibson's outer edge, `pad` past its centre on each axis, away from the cursor.
+  const far = (p: Position, pad: number): number => Math.hypot(...[p.x - cursor.x, p.y - cursor.y, p.z - cursor.z].map((d) => Number(d) + (d < 0n ? -pad : pad)))
+  let reach = far(avatar, 0)
+  for (const f of [0, 7]) for (const r of [0, 7]) for (const u of [0, 7]) reach = Math.max(reach, far(toWorld(layout.frame, f, r, u), 0.5))
+  return reach
+}
+
+/**
+ * How far out the camera stands on the box step, in cells (owner item #53):
+ * `reach` (boxReach) fits the narrower half of what the card leaves
+ * (earthFrameDistance's rule), never farther than the scene's usual 26. On a
+ * phone held upright the wide portrait angle made those 26 cells show the box
+ * as a speck; a wide screen keeps them.
+ */
+export function boxFrameDistance(fovDeg: number, aspect: number, cover: number, reach: number): number {
+  const tall = Math.tan((fovDeg * Math.PI) / 360)
+  const free = Math.max(0.1, 1 - 2 * Math.min(0.45, Math.max(0, cover)))
+  const half = Math.atan(Math.min(tall * free, tall * (aspect > 0 ? aspect : 1)))
+  return Math.min(BOX_START, reach / Math.sin(half))
+}
+
+/** The scene's own starting distance (scene/Scene.tsx START_DISTANCE): the box step never stands farther out than it did. */
+const BOX_START = 26
 
 /**
  * The first hop, shown so a newcomer sees it (owner, 2026-11-12: "when they
@@ -625,13 +719,31 @@ registerTutorialWatcher('agent-copy', (onDone) => {
 /** NEXT on the inventory step closes the menu again, as the hamburger does (feedback 2026-11-12, item 15). */
 registerTutorialEffect('close-menu', () => { setMenuOpen(false) })
 
-/** The friend step adds the owner as a TARGET and opens the menu (feedback item 11a). */
+/**
+ * The friend step adds the owner as a TARGET and opens the menu with TARGETS first in it (usePanelLayout front, never
+ * written to the saved order), so SPECTATE on his row is in view (feedback item 11a; owner, 2026-12-08: the panel sat
+ * far down the menu). Once his moves are being watched the menu shuts, so they can be seen. Taken away as the step goes;
+ * the choices stand the player back in MAIN, which ends the watching (tutorial/mainView.ts standInMain).
+ */
 registerTutorialEffect('add-friend', () => {
   setMenuOpen(true)
+  usePanelLayout.getState().setFront('targets')
   try { useCyberspace.getState().addTarget(OWNER_PUBKEY, 'arkinox') } catch (err) { console.warn('[tutorial] add friend failed:', err) }
+  const off = useCyberspace.subscribe((s, prev) => { if (s.spectate?.pubkey === OWNER_PUBKEY && prev.spectate?.pubkey !== OWNER_PUBKEY) setMenuOpen(false) })
+  return () => {
+    off()
+    if (usePanelLayout.getState().front === 'targets') usePanelLayout.getState().setFront(null)
+  }
 })
 
-/** The build step opens the menu, ITEMS in it to place a shard from (feedback item 11b); the order is the player's. */
+/** SPECTATE on the owner's row pressed since the step came up: his moves are being watched. */
+registerTutorialWatcher('spectate-friend', (onDone) => {
+  let fired = false
+  const check = (): void => { if (!fired && useCyberspace.getState().spectate?.pubkey === OWNER_PUBKEY) { fired = true; onDone() } }
+  const off = useCyberspace.subscribe((s, prev) => { if (s.spectate !== prev.spectate) check() })
+  check()
+  return off
+})
 
 /**
  * The workshop opened, and closed again: the player has been in it (the next
@@ -735,19 +847,165 @@ registerTutorialEffect('workshop-step', () => {
 })
 
 /**
- * Earth through the free view, as the view menu's EARTH shows it, but in the
- * player's own plane: EARTH lines up dataspace for the next move (it is a
- * dataspace place), and a newcomer in ideaspace would come back from the
- * tutorial in the other plane with nothing they know around them. The view
- * shows Earth's plane by itself, and RETURN puts the scene back in theirs.
- * Looking costs nothing; only a ride does (T9).
+ * Out of MAIN before a card opens a look, as the pad's VIEW leaves it
+ * (store/viewToggle.ts openViewAt), so VIEW again comes back to MAIN. The
+ * choices card stands the player in MAIN, which walks at 2^0; a look opened
+ * on top of it ended the walk, and MAIN closing then gave back the zoom from
+ * before it, 2^0, over the look's own: TRAVEL TO EARTH opened at Earth's
+ * core, the planet out of sight (owner item #53, 2026-12-10).
+ */
+function outOfMain(): void {
+  if (currentPadMode() === 'terrain') pressView()
+}
+
+/**
+ * Earth through the free view, as the view menu's EARTH shows it
+ * (hud/HyperspacePanel.tsx viewEarth): the view shows Earth's plane by itself
+ * and the plane the player lined up stays, so RETURN puts the scene back in
+ * theirs and a newcomer in ideaspace comes back from the tutorial with what
+ * they know around them. Looking costs nothing; only a ride does (T9).
  */
 registerTutorialEffect('view-earth', () => {
+  outOfMain()
   viewHyperspace({ x: 1n << 84n, y: 1n << 84n, z: 1n << 84n }, 0, 'EARTH', EARTH_SCALE_EXP, null)
   // Out far enough for the whole planet, on a phone held upright too: the
   // orbit was left where the course or the workshop had it (owner, 2026-11-13).
   // The camera's angle now: a portrait field of view chosen in Settings changes it (store/portraitFov.ts).
   setTutorialZoom(earthFrameDistance(sceneFov(), screenAspect(), COACH_COVER))
+})
+
+/**
+ * The Cyber City (owner, 2026-12-10: "the cyber city is an incredible sight
+ * to behold. make sure its in the tutorial"): 497 shards XOR placed at the
+ * port of block 500,000, the middle of hyperspace. A port is its block's
+ * merkle root read as a coordinate, so the city's place is fixed and needs no
+ * stops synced. Looked at through the free view, as Earth is: nothing moves
+ * and nothing is spent, and the choices card after it brings the player home
+ * (its MAIN home leaves the view).
+ */
+export const CITY_HEIGHT = 500_000
+/** Block 500,000's merkle root: its port, in ideaspace (the root's plane bit, its last, is 1). */
+export const CITY_COORD = '31951c69428a95a46b517ffb0de12fec1bd0b2392aec07b64573e03ded31621f'
+/** The view's zoom: one cell is 8 gibsons, so the city's 176 gibsons are 22 cells across. */
+export const CITY_SCALE_EXP = 3
+/** Where the camera stands from the city (cyberspace axes): out along the avenue that runs into the plaza, raised as the rig raises a side (about 29 degrees). */
+export const CITY_FROM = { x: 0, y: 0, z: -1 } as const
+/**
+ * How much room the framing gives the city, in cells each way from the
+ * screen's middle: across (its 176 gibsons seen corner to corner from 29
+ * degrees up) and up (the towers, under the tutorial's card). Tuned on
+ * screenshots at 390 by 844 and 1440 by 900.
+ */
+const CITY_HALF_ACROSS = 18
+const CITY_HALF_UP = 20
+
+/**
+ * How far out the camera stands, in cells, so the whole city is in view: on
+ * a wide screen its height decides, on a phone held upright (a wide angle
+ * across, CITY_HALF_ACROSS) its width does.
+ */
+export function cityFrameDistance(fovDeg: number, aspect: number): number {
+  const up = Math.tan((fovDeg * Math.PI) / 360)
+  const across = up * (aspect > 0 ? aspect : 1)
+  return Math.max(CITY_HALF_ACROSS / across, CITY_HALF_UP / up)
+}
+
+/**
+ * How far above the port the view looks, in gibsons: about the middle of the
+ * towers (they stand up to 96 above the street), so the skyline sits in the
+ * middle of the screen rather than above it. Inside the city's height-11
+ * region, so the scan there opens the city's bag as one at the port does.
+ */
+export const CITY_LOOK_UP = 32n
+
+/** The port of block 500,000, where a ride there lands (the arrival dais). */
+export function cityPort(): { position: Position; plane: Plane } {
+  const { x, y, z, plane } = coordToXyz(hexToCoord(CITY_COORD))
+  return { position: { x, y, z }, plane }
+}
+
+/** Where the city's view looks: CITY_LOOK_UP above the port. */
+export function cityPlace(): { position: Position; plane: Plane } {
+  const { position, plane } = cityPort()
+  return { position: { ...position, y: position.y + CITY_LOOK_UP }, plane }
+}
+
+/** The city's view is up: the hyperspace view this card opened, on block 500,000. */
+export function cityViewUp(): boolean {
+  const hs = useHyperspace.getState()
+  return hs.viewOwned && hs.viewedStop === CITY_HEIGHT
+}
+
+/** The label the city's view carries, which a BUILD started from it keeps. */
+export const CITY_LABEL = `BLOCK ${CITY_HEIGHT} · PORT`
+
+/**
+ * The card's look, and its undo. A free view carries the cursor, and BUILD
+ * and every placement aim where the view looks (lib/buildCursor.ts,
+ * useBuilder enter), so while this card is up nothing is ever built or
+ * placed from the city (reviews of #1218: a newcomer's shard would land in
+ * XOR's city). Not by where the cursor is, which NUDGE moves, but by what
+ * happens: whenever BUILD turns on (B, or a placement lined up from ITEMS)
+ * or a placement is lined up, the build cursor is sent home to the player
+ * (useBuilder toAvatar), wherever it was. BUILD is not refused: a placement
+ * lined up keeps BUILD on and cannot be stood down without cancelling it, so
+ * sending the cursor home is the one way that loses nothing. With BUILD on
+ * or a placement lined up as the card comes up, the view waits until both
+ * are done; the view comes back after one that took it away. Whatever takes
+ * the card away (NEXT, BACK, the ✕, a pause) ends the view it opened, and a
+ * BUILD look still on the city.
+ */
+registerTutorialEffect('view-city', () => {
+  // This card's view is up as it opened it: the effect's own word, not a position or an ownership BUILD clears.
+  let shown = false
+  // Held off for BUILD or a placement: shown again once neither is on. A view the player left by hand (RETURN) is not put back.
+  let held = false
+  const busy = (): boolean => useShards.getState().pending !== null || useBuilder.getState().active
+  const onCity = (): boolean => useCyberspace.getState().focus?.label === CITY_LABEL
+  const show = (): void => {
+    if (busy()) { held = true; return }
+    held = false
+    const { position, plane } = cityPlace()
+    viewHyperspace(position, plane, CITY_LABEL, CITY_SCALE_EXP, CITY_HEIGHT)
+    // The camera's angle now: a portrait field of view chosen in Settings changes it (store/portraitFov.ts).
+    setTutorialZoom(cityFrameDistance(sceneFov(), screenAspect()), { ...CITY_FROM })
+    shown = true
+  }
+  /** The city's look ended, BUILD's with it: BUILD stays on (a placement may be lined up), its cursor at the player. */
+  const endLook = (): void => {
+    if (useBuilder.getState().active) useBuilder.getState().toAvatar()
+    else if (cityViewUp()) exitHyperspaceView()
+    else if (onCity()) useCyberspace.getState().clearFocus()
+    if (shown) setTutorialZoom(null)
+  }
+  /** BUILD turned on, or a placement was lined up, while the card is up: home, wherever the cursor was. */
+  const sendHome = (): void => {
+    if (shown) held = true
+    endLook()
+    shown = false
+  }
+  let live = true
+  // After the change that ended BUILD or the placement has run its course (BUILD's exit brings its own look home
+  // after it turns off), never inside it; and only while the card is still up.
+  const again = (): void => { queueMicrotask(() => { if (live && held && !busy() && !cityViewUp()) show() }) }
+  const offShards = useShards.subscribe((st, prev) => {
+    if (st.pending === prev.pending) return
+    if (st.pending !== null) sendHome()
+    else again()
+  })
+  const offBuilder = useBuilder.subscribe((st, prev) => {
+    if (st.active === prev.active) return
+    if (st.active) sendHome()
+    else again()
+  })
+  show()
+  return () => {
+    live = false
+    offShards()
+    offBuilder()
+    if (shown || cityViewUp() || onCity()) endLook()
+    shown = false
+  }
 })
 
 /** About how much of the screen's height the coach's card covers at its top (a fifth on a desktop, a quarter on a phone). */

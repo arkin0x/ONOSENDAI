@@ -24,12 +24,13 @@
  */
 
 import { create } from 'zustand'
-import { buildHeld, currentPadMode, enterTerrainMode, switchMode, type PadMode } from './padMode'
+import { buildHeld, currentPadMode, enterTerrainMode, recall, switchMode, type PadMode } from './padMode'
 import { useBuilder } from './useBuilder'
 import { customModesApply, terrainTaught, type ModeId } from './modeOrder'
 import { useTerrain } from './useTerrain'
 import { useScan } from './useScan'
-import { useCyberspace, VIEW_FOCUS_LABEL, type ViewHow } from './useCyberspace'
+import { samePosition, useCyberspace, VIEW_FOCUS_LABEL, type ViewHow } from './useCyberspace'
+import { flyAsked, useViewFly, viewFollow } from '../lib/viewFly'
 import type { Position } from '../lib/space'
 import type { Plane } from 'cyberspace-core'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
@@ -99,6 +100,30 @@ export function mainReachable(): boolean {
   return customModesApply() || terrainTaught()
 }
 
+/** Whether something under way makes VIEW's slot STOP (hud/TouchControls.tsx): a proof, a route, a HOSAKA job. */
+export function viewSlotStops(): boolean {
+  const cs = useCyberspace.getState()
+  return cs.proof.status === 'computing' || cs.plan !== null || cs.cloud.status !== 'idle'
+}
+
+/**
+ * Whether VIEW's slot holds RECALL rather than VIEW (hud/TouchControls.tsx recallInViewSlot): in a VIEW MAIN goes back
+ * from (a placing session in it included), not walking, with the cursor or the view off your avatar, or flown. With the
+ * cursor staying where it was left (owner item 58, lib/viewFly.ts viewFollow), only the cursor counts outside a
+ * placement: a view flown off with the cursor still on you keeps VIEW, and V, as the button (owner phone test of #1230).
+ */
+export function viewSlotRecalls(): boolean {
+  const cs = useCyberspace.getState()
+  if (cs.walking || !cs.viewing()) return false
+  if (!useViewToggle.getState().fromMain && !mainReachable()) return false
+  const b = useBuilder.getState()
+  if (b.active && !b.quiet) return false
+  const cursorOff = !samePosition(cs.cursor, cs.position)
+  if (!viewFollow.cursor && !b.active) return cursorOff
+  const f = useViewFly.getState()
+  return cursorOff || !samePosition(cs.anchor, cs.position) || f.flown || flyAsked(f)
+}
+
 /**
  * The pad went from `was` to `mode`: straight from MAIN into VIEW (the button
  * or V) remembers MAIN; back into MAIN by another way (T) keeps TERRAIN's way
@@ -120,6 +145,15 @@ export function notePadMode(was: string | null, mode: string): void {
  */
 export function viewKey(hotkey: (to: ModeId) => boolean): void {
   const cur = currentPadMode()
+  // RECALL in VIEW's slot (the cursor or the view off your avatar): V and Tab press it, an instant recall, as the button
+  // does; VIEW, and MAIN, come after it (owner, 2026-12-07: "You must recall first; VIEW then returns you to GO"; review
+  // of #1212). While a hop is proved, a route runs or HOSAKA works, the slot is STOP, and V and Tab do nothing: a reflex
+  // key never ends a long proof; STOP is the button's own press, or X (review 2 of #1212). Mid-fly (W and the rest held)
+  // is no move under way: V and Tab leave VIEW as before and the fly goes with it (hooks/useKeyboard.ts).
+  if ((cur === 'view' || cur === 'scan') && viewSlotRecalls()) {
+    if (viewSlotStops()) return
+    if (!flyAsked(useViewFly.getState())) { recall(); return }
+  }
   if (cur === 'view' || cur === 'scan') { pressView(); return }
   hotkey('view')
   if (cur === 'terrain' && currentPadMode() === 'view') notePadMode('terrain', 'view')

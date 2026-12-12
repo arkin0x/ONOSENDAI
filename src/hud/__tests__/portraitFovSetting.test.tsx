@@ -1,8 +1,8 @@
 /**
  * portraitFovSetting.test.tsx: the Settings row for Field of view (portrait)
  * (hud/PortraitFovSetting.tsx): its words, a slider that runs only as far
- * as the scene canvas's shape lets the camera go, sitting at today's look
- * with RESET dimmed, the angle the camera really got with RESET lit, and the
+ * as the scene canvas's shape lets the camera go, sitting at its top (the
+ * widest the screen allows) with RESET dimmed and back there after RESET, the angle the camera really got with RESET lit, and the
  * note and dimming while the canvas is wide.
  */
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -39,12 +39,24 @@ describe('the Field of view (portrait) row', () => {
     expect(html).toContain(PORTRAIT_FOV_HINT)
   })
 
-  it('sits at today\'s look with no choice made: 55 degrees tall, RESET dimmed', () => {
+  it('sits at the top with no choice made: 76 across, 120 degrees tall, RESET dimmed', () => {
     noteSceneSize(412, 915)
     const html = renderToStaticMarkup(<PortraitFovSetting />)
     expect(html).toMatch(/type="range" min="25" max="76" step="1"/)
-    expect(html).toMatch(/value="26"/)
-    expect(html).toContain('55° tall')
+    expect(html).toMatch(/value="76"/)
+    expect(html).toContain('>76°<')
+    expect(html).toContain('120° tall')
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>.*RESET/)
+  })
+
+  it('goes back to the top after RESET', () => {
+    noteSceneSize(412, 915)
+    setPortraitAcross(40)
+    expect(renderToStaticMarkup(<PortraitFovSetting />)).toMatch(/value="40"/)
+    setPortraitAcross(null)
+    const html = renderToStaticMarkup(<PortraitFovSetting />)
+    expect(html).toMatch(/value="76"/)
+    expect(html).toContain('120° tall')
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>.*RESET/)
   })
 

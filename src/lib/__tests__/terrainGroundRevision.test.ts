@@ -14,8 +14,8 @@
  *   reading `surveyed` from a plane;
  * - the mixed chunk: a revision 3 layer that mines one cell over a revision 2
  *   base shows that cell mined and every other cell at revision 2;
- * - the write revision is 3 in this release (revision 4 is read, not yet
- *   written), and one constant flips it.
+ * - the write revision is 4 in this release (release 2: revision 4 was
+ *   read a release first, #1172), and one constant flips it.
  */
 
 import { describe, expect, it, afterEach } from 'vitest'
@@ -331,9 +331,9 @@ describe('your own layers on the device (layer.ts)', () => {
 })
 
 describe('the write revision (§3.10: read a release before writing)', () => {
-  it('is 3 now (revision 3 was read a release first); revision 4 is read but not written yet; the flip is GROUND_WRITE_REVISION alone', () => {
-    expect(GROUND_WRITE_REVISION).toBe(3)
-    expect(groundWriteRevision()).toBe(3)
+  it('is 4 now (release 2: revision 4 was read a release first, #1172); the flip is GROUND_WRITE_REVISION alone', () => {
+    expect(GROUND_WRITE_REVISION).toBe(4)
+    expect(groundWriteRevision()).toBe(4)
     setGroundWriteRevisionForTests(2)
     expect(groundWriteRevision()).toBe(2)
     setGroundWriteRevisionForTests(null)

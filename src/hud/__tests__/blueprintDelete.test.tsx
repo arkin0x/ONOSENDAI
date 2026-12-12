@@ -77,7 +77,7 @@ import { useInventory } from '../../store/useInventory'
 import { itemsSeenList, useItemsSeen } from '../../store/useItemsSeen'
 import { miningRecordFor, resetMiningStats, setMiningDeps } from '../../store/miningStats'
 import { useShards } from '../../store/useShards'
-import { setTerrainSession, terrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
+import { setTerrainSession, syncTerrain, terrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { useOpenActions } from '../InventoryPanel'
 import { UNDO_MS, blueprintDeleteWarning } from '../blueprint/BlueprintsModal'
 import { mountItemsAndBag, shutBag } from '../../test/bagMount'
@@ -170,6 +170,11 @@ beforeEach(async () => {
   miningStore.clear()
   resetMiningStats()
   useCyberspace.setState({ identity: { ...was, pubkey: me }, live: false })
+  // The new identity makes the store follow it: a field is made and read in the background (store/useTerrain.ts follow ->
+  // syncTerrain). Let it finish before the tests lay down their own, or it lands mid-test and replaces the field and hotbar
+  // they set (the "still loading" test failed about half the time on exactly that).
+  await syncTerrain()
+  await settled()
   useShards.setState({ mine: [], discovered: {}, deleted: {} })
   useInventory.setState({ owner: me, items: {}, storage: 'memory' })
   setTerrainSession(null)
@@ -188,7 +193,7 @@ afterEach(() => {
 })
 
 describe('DELETE is only on an archived row, and refused when the row is not archived', () => {
-  it('MINE, HELD and BUILT rows have no DELETE; an archived row has EXAMINE, UNARCHIVE and a red DELETE', async () => {
+  it('CREATED, OBTAINED and BUILT rows have no DELETE; an archived row has EXAMINE, UNARCHIVE and a red DELETE', async () => {
     const shrine = made('Sky Shrine', SEEN_SINCE + 5, { built: 1 })
     const filed = made('Low Gate', SEEN_SINCE + 4, { archived: ARCHIVED_AT })
     hold([shrine, filed])
@@ -270,7 +275,7 @@ describe('the game\'s own cards are never deleted', () => {
 })
 
 describe('the confirmation names the blueprint and says what is lost', () => {
-  it('your own (MINE), made in LOCAL: its arrangement and key go, copies in the world stay, this is the only copy', async () => {
+  it('your own (CREATED), made in LOCAL: its arrangement and key go, copies in the world stay, this is the only copy', async () => {
     const filed = made('Watchtower', SEEN_SINCE + 4, { archived: ARCHIVED_AT, published: false })
     hold([filed])
     const m = await openArchived()
@@ -306,7 +311,7 @@ describe('the confirmation names the blueprint and says what is lost', () => {
     expect(B().cards[0]!.published).toBe(false)
   })
 
-  it('a found one (HELD): copies in the world stay, so it can be found and taken again', async () => {
+  it('a found one (OBTAINED): copies in the world stay, so it can be found and taken again', async () => {
     const filed = found('Pocket Cipher', SEEN_SINCE + 4, { archived: ARCHIVED_AT })
     hold([filed])
     const m = await openArchived()
@@ -356,7 +361,7 @@ describe('DELETE FOREVER', () => {
     await settled()
     expect(m.buttons(/^UNDO$/)).toHaveLength(0)
     expect(m.buttons(/^ARCHIVED/)).toHaveLength(0)
-    expect(m.buttons(/^MINE 1$/)).toHaveLength(1)
+    expect(m.buttons(/^CREATED 1$/)).toHaveLength(1)
     await m.unmount()
   })
 

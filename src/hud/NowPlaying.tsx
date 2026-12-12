@@ -2,8 +2,10 @@
  * NowPlaying.tsx: what cyberspace is playing, and the tap that lets it out
  * (arkinox, 2026-10-23, hidden audio step 2).
  *
- * NOW PLAYING is a pill in the instrument stack, built like the presence
- * chip beside it, shown whenever any cyberspace audio plays: hidden audio
+ * NOW PLAYING is a count chip in the status row, built like the presence
+ * chip beside it (the audio mark and how many play; owner, 2026-12-06: one
+ * size with every other chip, in the row, not a line of its own), shown
+ * whenever any cyberspace audio plays: hidden audio
  * sounding where it is hidden, a card's PLAY, and Cyberspace TV's music.
  * Tapping it lists them; tapping a hidden one opens its card (the item
  * modal, with PLAY, DOWNLOAD and RESET TRIGGER); a card's PLAY can be
@@ -11,8 +13,8 @@
  * own NOW PLAYING does.
  *
  * Mutes (arkinox, 2026-11-03): each row has its own speaker, and the head
- * has MUTE ALL at its top right. A track muted here plays on silent, so it
- * still raises this pill and stays listed, dimmed; its switch is kept on this
+ * has MUTE ALL at its top right, beside the close. A track muted here plays on silent, so it
+ * still raises this chip and stays listed, dimmed; its switch is kept on this
  * device by its lineage id (store/useSoundMutes), so it is still muted when
  * you come back to it. MUTE ALL is over hidden audio and the game's sound
  * effects (lib/sfx.ts), never TV (RULED 2026-11-03), and leaves each track's
@@ -24,7 +26,7 @@
  * lets it out (lib/audioContext).
  */
 
-import { useState } from 'react'
+import { useEffect } from 'react'
 import { Volume2, VolumeX, X } from 'lucide-react'
 import { ItemIcon } from './ItemIcon'
 import { letSoundOut, stopVoice, useHiddenAudio, type AudioEntry } from '../store/useHiddenAudio'
@@ -32,6 +34,8 @@ import { toggleMasterMute, toggleTrackMute, trackSilenced, useSoundMutes } from 
 import { toggleMusicMute, useTvMusic } from '../store/useTvMusic'
 import { useShards } from '../store/useShards'
 import { useEscape } from '../hooks/useEscape'
+import { ModalClose } from './ui/ModalClose'
+import { setStatusPanel, useStatusPanel, useStatusPanelOpen } from './statusPanels'
 
 /** One row of the list: a hidden voice, or TV's music. */
 export interface PlayingRow {
@@ -93,10 +97,18 @@ export function NowPlayingChip(): JSX.Element | null {
   const tracks = useSoundMutes((s) => s.tracks)
   const master = useSoundMutes((s) => s.master)
   const ready = useSoundMutes((s) => s.ready)
-  const [open, setOpen] = useState(false)
+  // One status-row panel open at a time (hud/statusPanels.ts): opening this closes the CHAIN explorer, NEARBY, who is here or the notices.
+  const open = useStatusPanelOpen('audio')
+  const setOpen = (next: boolean | ((was: boolean) => boolean)): void => {
+    setStatusPanel('audio', typeof next === 'function' ? next(useStatusPanel.getState().open === 'audio') : next)
+  }
   const rows = playingRows(entries, track, tvMuted, { tracks, master, ready })
-  useEscape('chip', open && rows.length > 0, () => setOpen(false))
-  if (rows.length === 0) return null
+  const none = rows.length === 0
+  // Nothing playing any more, or the chip gone (the chips folded, the row redrawn): the list is closed.
+  useEffect(() => { if (none) setStatusPanel('audio', false) }, [none])
+  useEffect(() => () => setStatusPanel('audio', false), [])
+  useEscape('chip', open && !none, () => setOpen(false))
+  if (none) return null
   // MUTE ALL while any hidden audio is listed, or while it is on, so it can be turned off; never for TV alone.
   const showAll = master || rows.some((r) => r.key !== 'tv')
   const go = (r: PlayingRow): void => {
@@ -104,41 +116,60 @@ export function NowPlayingChip(): JSX.Element | null {
     if (r.itemKey && useShards.getState().secretByEvent(r.itemKey)) { setOpen(false); useShards.getState().selectSecret(r.itemKey); return }
     if (r.stoppable) stopVoice(r.key)
   }
+  const label = `NOW PLAYING ${rows.length}`
+  // MUTE ALL never covers TV: with TV's music still heard, the label says so.
+  const tvHeard = rows.some((r) => r.key === 'tv' && !r.silenced)
+  const mutedWords = master ? (tvHeard ? 'all muted but TV' : 'all muted') : ''
+  // A count chip in the status row, beside NEARBY and who is here (owner, 2026-12-06: "the audio chip is a different
+  // size than every other chip, and it gets its own row when it doesn't need it"): the audio mark and the count, the
+  // row's 44px plate. Open, the list drops under the row (styles.css .nowplaying__drop), so the row never grows or moves.
   return (
-    <div className={`hyperbar presence nowplaying ${open ? 'is-open' : ''}`} role="status">
-      <div className="nowplaying__top">
-        <button className="presence__head" onClick={() => setOpen((o) => !o)} aria-expanded={open} title="What is playing; tap one to open it">
-          <ItemIcon type="audio" size={12} />
-          <span className="hyperbar__label">NOW PLAYING {rows.length}</span>
-          {open && <span className="presence__close" aria-hidden="true">✕</span>}
-        </button>
-        {showAll && (
-          <button className={`held__clear nowplaying__mute nowplaying__all ${master ? 'is-on' : ''}`} onClick={() => toggleMasterMute()} disabled={!ready} aria-pressed={master} title={master ? 'Unmute all (not TV)' : 'Mute all (not TV)'} aria-label={master ? 'Unmute all' : 'Mute all'}>
-            {master ? <VolumeX size={14} aria-hidden /> : <Volume2 size={14} aria-hidden />}
-          </button>
-        )}
-      </div>
+    <div className={`statchip-wrap${open ? ' is-open' : ''}`} role="status">
+      <button
+        type="button"
+        className={`statchip statchip--audio chamfered${open ? ' is-open' : ''}${master ? ' is-muted' : ''}`}
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-label={mutedWords ? `${label}, ${mutedWords}` : label}
+        title="What is playing; tap one to open it"
+      >
+        <ItemIcon type="audio" size={13} />
+        <span className="statchip__n">{rows.length}</span>
+      </button>
       {open && (
-        <ul className="presence__list">
-          {rows.map((r) => (
-            <li key={r.key} className={`presence__row nowplaying__row ${r.silenced ? 'is-muted' : ''}`}>
-              <button className="nowplaying__open" onClick={() => go(r)} title={r.key === 'tv' ? (tvMuted ? 'Unmute TV' : 'Mute TV') : r.itemKey ? 'Open its card' : 'Stop it'}>
-                <span className="presence__who">
-                  <span className="presence__name">{r.title}</span>
-                  <span className="presence__meta">{r.meta}</span>
-                </span>
-              </button>
-              {(r.key === 'tv' || r.trackId) && (
-                <button className={`held__clear nowplaying__mute ${r.muted ? 'is-on' : ''}`} onClick={() => (r.key === 'tv' ? toggleMusicMute() : toggleTrackMute(r.trackId!))} disabled={r.key !== 'tv' && !ready} aria-pressed={r.muted} title={r.muted ? 'Unmute' : 'Mute'} aria-label={`${r.muted ? 'Unmute' : 'Mute'} ${r.title}`}>
-                  {r.muted ? <VolumeX size={14} aria-hidden /> : <Volume2 size={14} aria-hidden />}
+        <div className="hyperbar presence is-open nowplaying__drop hudplate hudpanel chamfered">
+          <div className="presence__droptop">
+            <span className="hyperbar__label">{label}</span>
+            <span className="nowplaying__acts">
+              {showAll && (
+                <button className={`held__clear nowplaying__mute nowplaying__all ${master ? 'is-on' : ''}`} onClick={() => toggleMasterMute()} disabled={!ready} aria-pressed={master} title={master ? 'Unmute all (not TV)' : 'Mute all (not TV)'} aria-label={master ? 'Unmute all' : 'Mute all'}>
+                  {master ? <VolumeX size={14} aria-hidden /> : <Volume2 size={14} aria-hidden />}
                 </button>
               )}
-              {r.stoppable && (
-                <button className="held__clear" onClick={() => stopVoice(r.key)} title="Stop it" aria-label={`Stop ${r.title}`}><X size={14} aria-hidden /></button>
-              )}
-            </li>
-          ))}
-        </ul>
+              <ModalClose onClose={() => setOpen(false)} title="Close (Esc)" />
+            </span>
+          </div>
+          <ul className="presence__list">
+            {rows.map((r) => (
+              <li key={r.key} className={`presence__row nowplaying__row ${r.silenced ? 'is-muted' : ''}`}>
+                <button className="nowplaying__open" onClick={() => go(r)} title={r.key === 'tv' ? (tvMuted ? 'Unmute TV' : 'Mute TV') : r.itemKey ? 'Open its card' : 'Stop it'}>
+                  <span className="presence__who">
+                    <span className="presence__name">{r.title}</span>
+                    <span className="presence__meta">{r.meta}</span>
+                  </span>
+                </button>
+                {(r.key === 'tv' || r.trackId) && (
+                  <button className={`held__clear nowplaying__mute ${r.muted ? 'is-on' : ''}`} onClick={() => (r.key === 'tv' ? toggleMusicMute() : toggleTrackMute(r.trackId!))} disabled={r.key !== 'tv' && !ready} aria-pressed={r.muted} title={r.muted ? 'Unmute' : 'Mute'} aria-label={`${r.muted ? 'Unmute' : 'Mute'} ${r.title}`}>
+                    {r.muted ? <VolumeX size={14} aria-hidden /> : <Volume2 size={14} aria-hidden />}
+                  </button>
+                )}
+                {r.stoppable && (
+                  <button className="held__clear" onClick={() => stopVoice(r.key)} title="Stop it" aria-label={`Stop ${r.title}`}><X size={14} aria-hidden /></button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   )

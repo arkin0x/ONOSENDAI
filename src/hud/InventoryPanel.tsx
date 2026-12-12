@@ -72,7 +72,7 @@ import { ItemThumb, heldThumbProps } from './ItemThumb'
 import { MessageFace } from './MessageThumb'
 import { Copyable, HeldRowLine } from './HeldRowLine'
 import { KeyListingRow } from './KeyListingRow'
-import { TabStrip, type TabEntry } from './ui/TabStrip'
+import { ChipTabs, type ChipTab } from './ui/ChipTabs'
 import { inLootTab, lootTabs, type LootTab } from '../lib/lootTabs'
 import { chestsOpenedBy, heldKeypairs, isKeyItem, keyText, splitPanels, type HeldItem } from '../lib/inventory'
 import { regionLabel } from '../lib/loot'
@@ -111,6 +111,7 @@ import { itemEntry, placeFromBag, useBagRow, useRowGrab } from '../terrain/bagPl
 import { openBagOn } from '../terrain/openBag'
 import { BagPick } from '../terrain/BagPick'
 import { lendBagPanel, lendSlotArt } from '../terrain/bagPanels'
+import { CyberspaceLinkText } from './CyberspaceLinkText'
 
 /** How a held item came to be held, in a word for the row. */
 const SOURCE: Record<HeldItem['source'], string> = { forged: 'forged by you', found: 'found', taken: 'taken', pasted: 'pasted' }
@@ -458,7 +459,7 @@ export function kindLabel(label: string, count: number): string {
   return `${label} · ${count}`
 }
 
-/** How many rows show PLACE IT, ready (TakenRow): the tour's build step points at it (tutorial/buildRoute.ts). */
+/** How many rows show PLACE IT, ready (TakenRow). */
 export const usePlaceIt = create<{ ready: number }>(() => ({ ready: 0 }))
 
 /** How long MOVED INTO WORKSHOP stays in a row's place before the row leaves the list (arkinox, 2026-10-11). */
@@ -550,7 +551,7 @@ export function TakenRow({ item, fresh = false, focused = false }: { item: HeldI
     if (!movedId) return
     setRefusal(placeFromBag('items', () => startHeld({ kind: 'shard', id: movedId, name: item.name })))
   }
-  // Counted while this row's PLACE IT is ready, for the tour (usePlaceIt).
+  // Counted while this row's PLACE IT is ready (usePlaceIt).
   useEffect(() => {
     if (!movedId) return
     usePlaceIt.setState((p) => ({ ready: p.ready + 1 }))
@@ -614,7 +615,7 @@ export function TakenRow({ item, fresh = false, focused = false }: { item: HeldI
       )}
       {open && item.type === 'message' && (
         <div className="held__details">
-          <MessageText text={item.text ?? ''} tags={item.event?.tags} words={(t) => <blockquote className="secret__message">{t}</blockquote>} />
+          <MessageText text={item.text ?? ''} tags={item.event?.tags} words={(t) => <blockquote className="secret__message"><CyberspaceLinkText text={t} /></blockquote>} />
         </div>
       )}
       {item.type === 'chest' && item.chest && <div className="held__contents" ref={setContents} />}
@@ -764,11 +765,11 @@ export function ItemsBody({ kind }: { kind: ItemsKind }): JSX.Element {
   const row = (it: HeldItem): JSX.Element => (isKeyItem(it)
     ? <KeyRow key={it.id} item={it} opens={it.key ? chestsOpenedBy(it.key, chests).length : 0} fresh={isFresh(it.id)} focused={it.id === focus} />
     : <TakenRow key={it.id} item={it} fresh={isFresh(it.id)} focused={it.id === focus} />)
-  // MINE, FEED and ARCHIVED (KEY ITEMS), or INVENTORY and ARCHIVED (OTHER LOOT, once something is archived): tabs as
-  // OTHER LOOT's kinds are, each as wide as its words (owner, 2026-12-05 evening: "the MINE and FEED filters should be
-  // tabs like under OTHER LOOT").
-  const views = useMemo((): Array<TabEntry<typeof view>> => {
-    const out: Array<TabEntry<typeof view>> = [kind === 'keys' ? { id: 'mine', label: 'MINE', count: keys.length } : { id: 'mine', label: 'INVENTORY', count: taken.length }]
+  // MINE, FEED and ARCHIVED (KEY ITEMS), or INVENTORY and ARCHIVED (OTHER LOOT, once something is archived): buttons
+  // acting as tabs in SHARDS' MINE and FEED look, as every row under the bag's tabs is (hud/ui/ChipTabs.tsx; owner,
+  // 2026-12-10: "the only tabs will be top level; the rest will be buttons acting as tabs").
+  const views = useMemo((): Array<ChipTab<typeof view>> => {
+    const out: Array<ChipTab<typeof view>> = [kind === 'keys' ? { id: 'mine', label: 'MINE', count: keys.length } : { id: 'mine', label: 'INVENTORY', count: taken.length }]
     if (kind === 'keys') out.push({ id: 'feed', label: 'FEED' })
     if (archivedHere.length > 0) out.push({ id: 'archived', label: 'ARCHIVED', count: archivedHere.length })
     return out
@@ -783,9 +784,9 @@ export function ItemsBody({ kind }: { kind: ItemsKind }): JSX.Element {
   const labelledBy = kind === 'loot' ? `loot-kinds-tab-${kindShown}` : `items-views-tab-${showing}`
   return (
     <div className={`bagitems__kind items-modal items-modal--${kind}`} aria-label={kind === 'keys' ? 'Key items' : 'Other loot'}>
-      {kind === 'loot' && <TabStrip tabs={kindTabs} value={kindShown} onChange={chooseKind} label="Kinds of loot" idBase="loot-kinds" className="items-modal__kinds" fit />}
+      {kind === 'loot' && <ChipTabs tabs={kindTabs} value={kindShown} onChange={chooseKind} label="Kinds of loot" idBase="loot-kinds" className="items-modal__kinds" />}
       {(kind === 'keys' || archivedHere.length > 0) && (
-        <TabStrip tabs={views} value={showing} onChange={chooseView} label={kind === 'keys' ? 'Key items to show' : 'Loot to show'} idBase="items-views" panelId={panelId} className="items-modal__views" fit />
+        <ChipTabs tabs={views} value={showing} onChange={chooseView} label={kind === 'keys' ? 'Key items to show' : 'Loot to show'} idBase="items-views" panelId={panelId} className="items-modal__views" />
       )}
       {/* EQUIP and PLACE for the row picked, right over the rows, while it is among them; FEED's rows are only
           listings, so there only the line's place is kept, and the list stands where MINE's does. */}
@@ -847,17 +848,15 @@ export function BagItems(): JSX.Element {
   return (
     <div className="bagitems">
       <div className="bagshards__bar bagitems__chiprow">
-        <div className="bagshards__chips bagitems__chips" role="tablist" aria-label="Kinds of items">
-          {ITEMS_CHIPS.map((c) => {
-            const Icon = KIND_ICON[c.id]
-            const on = c.id === chip
-            return (
-              <button key={c.id} type="button" role="tab" aria-selected={on} data-chip={c.id} className={`bagshards__chip bagitems__chip chamfered${on ? ' is-on' : ''}`} onClick={() => { if (!on) useBagOpen.setState({ itemsChip: c.id, pick: null }) }}>
-                <Icon size={12} strokeWidth={2.5} aria-hidden />{kindLabel(c.label, c.id === 'keys' ? keys.length : taken.length)}
-              </button>
-            )
-          })}
-        </div>
+        <ChipTabs
+          tabs={ITEMS_CHIPS.map((c) => ({ id: c.id, label: kindLabel(c.label, c.id === 'keys' ? keys.length : taken.length), icon: KIND_ICON[c.id] }))}
+          value={chip}
+          onChange={(id) => { if (id !== useBagOpen.getState().itemsChip) useBagOpen.setState({ itemsChip: id, pick: null }) }}
+          label="Kinds of items"
+          className="bagitems__chips"
+          tabClass="bagitems__chip"
+          dataName="chip"
+        />
         {/* Beside the chips, never one of them: what is held lasts this session only (IndexedDB could not be opened). */}
         {storage === 'memory' && <span className="tag bagitems__session" title="IndexedDB could not be opened; what you hold lasts this session only">THIS SESSION</span>}
       </div>

@@ -47,3 +47,23 @@ export function offerVerdict(
   if (s.infeasibleAt !== null) return { tallestWall, tier: 'impossible', cloudSteps: s.cloudSteps, steps: s.steps }
   return { tallestWall, tier: 'cloud', cloudSteps: s.cloudSteps, steps: s.steps }
 }
+
+/** The card's lead when no local route exists: a wall taller than this machine sidesteps. */
+export const OFFER_LEAD_BEYOND = "Your machine does not have the capacity to calculate this action. HOSAKA can help. Offload your work to HOSAKA's compute and get the result in seconds to minutes. Paid via bitcoin lightning."
+
+/**
+ * The card's lead. When this machine can walk the move itself (hops to each
+ * wall, a sidestep through it) it says so and how many steps that is, rather
+ * than claiming it lacks the capacity (owner, 2026-12-09); `localSteps` null
+ * means no local route, `capped` that the count stopped short.
+ */
+export function offerLead(localSteps: number | null, capped = false): string {
+  if (localSteps === null) return OFFER_LEAD_BEYOND
+  const steps = capped ? `over ${localSteps} steps` : localSteps === 1 ? '1 step' : `${localSteps} steps`
+  return `Your machine can make this move itself in ${steps}. HOSAKA can do it faster, in seconds to minutes. Paid via bitcoin lightning.`
+}
+
+/** "1 of 1 action", "1 of 3 actions": the count the card and the invoice give, singular when the total is one. */
+export function actionsOf(part: number, total: number): string {
+  return `${part} of ${total} ${total === 1 ? 'action' : 'actions'}`
+}

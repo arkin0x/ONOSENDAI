@@ -31,7 +31,7 @@
 
 import { BackupTrouble, RelayTrouble } from './RelayTrouble'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AtSign, MessageCircle, MessageSquare } from 'lucide-react'
+import { AtSign, MessageCircle, MessageSquare, Flame } from 'lucide-react'
 import { nip19 } from 'nostr-tools'
 import { itemToView, landingOf, publicThingName, publishedShardOnly, theirPublishedShard, type Notification } from '../lib/notifications'
 import { reactionGlyph } from '../lib/social'
@@ -61,6 +61,16 @@ import { previewText } from '../lib/mentions'
 import { useMutes } from '../store/useMutes'
 import { hidesThing, type Muted } from '../lib/muteList'
 import { ModalClose } from './ui/ModalClose'
+import { spectateFlare } from '../store/flareView'
+import { useFlares } from '../store/useFlares'
+import { FlareClock } from './flare/FlareClock'
+import { FLARE_LIFE_S } from '../lib/flare/flareEvent'
+import { coordToXyz, hexToCoord } from 'cyberspace-core'
+
+/** A `C` coordinate's place, or null when it is not one. */
+function coordOf(hex: string): { x: bigint; y: bigint; z: bigint } | null {
+  try { const p = coordToXyz(hexToCoord(hex)); return { x: p.x, y: p.y, z: p.z } } catch { return null }
+}
 
 /**
  * The glyph a notification leads with: the reaction itself, or for words the
@@ -70,6 +80,7 @@ import { ModalClose } from './ui/ModalClose'
 function glyphOf(n: Notification): JSX.Element {
   if (n.what === 'comment') return <MessageCircle className="notif__icon" size={16} strokeWidth={2.25} aria-hidden />
   if (n.what === 'mention') return <AtSign className="notif__icon" size={16} strokeWidth={2.25} aria-hidden />
+  if (n.what === 'flare') return <Flame className="notif__icon" size={16} strokeWidth={2.25} aria-hidden />
   return n.image ? <img className="reactions__img" src={n.image} alt={n.content} /> : <>{reactionGlyph(n.content)}</>
 }
 
@@ -81,6 +92,7 @@ function mentionWords(n: Notification, max = 60): string {
 
 function verbOf(n: Notification): string {
   if (n.what === 'mention') return 'tagged you in local chat'
+  if (n.what === 'flare') return 'lit a flare'
   // A shard you published and never hid here is seen in other clients' feeds,
   // and reacted to there: it is your shard, not a hidden item (2026-11-02).
   const rows = useShards.getState().mine
@@ -113,7 +125,7 @@ function mutedNote(n: Notification, muted: Muted): boolean {
 /** The unread count, recomputed when the list or the seen mark moves. */
 export function useUnread(): number {
   const muted = useMutes((s) => s.muted)
-  return useNotifications((s) => s.items.filter((n) => n.createdAt > s.lastSeen && !mutedNote(n, muted)).length)
+  return useNotifications((s) => s.items.filter((n) => n.createdAt > s.lastSeen && !n.quiet && !mutedNote(n, muted)).length)
 }
 
 /** NOTIFICATIONS, for the identity panel. */
@@ -135,7 +147,8 @@ export function NotificationsButton(): JSX.Element {
 export function NotificationsToast(): JSX.Element | null {
   const unread = useUnread()
   const muted = useMutes((s) => s.muted)
-  const latest = useNotifications((s) => s.items.find((n) => n.createdAt > s.lastSeen && !mutedNote(n, muted)) ?? null)
+  // A quiet one (a flare heard soon after another, lib/notifications.ts flareToasts) is in the list only.
+  const latest = useNotifications((s) => s.items.find((n) => n.createdAt > s.lastSeen && !n.quiet && !mutedNote(n, muted)) ?? null)
   const agentUnread = useAgentUnread()
   const agent = agentUnread.latest
   const profile = useProfile(agent ?? latest?.from ?? null)
@@ -241,6 +254,14 @@ async function itemOfThread(comment: { kind: number; tags: string[][] }): Promis
 export async function view(n: Notification): Promise<string | null> {
   // A tag in local chat: the dock, scrolled to that line, with no modal over it.
   if (n.on.type === 'chat') { leaveModals(); useChat.getState().reveal(n.on.id); return null }
+  // A flare: its lighter spectated, their flare in view (store/flareView.ts spectateFlare), the modals out of the way.
+  if (n.on.type === 'flare') {
+    const at = coordOf(n.on.coord)
+    if (!at) return 'That flare names no place.'
+    leaveModals()
+    spectateFlare({ at, plane: n.on.plane, pubkey: n.from })
+    return null
+  }
   // Only the latest VIEW opens anything, and only while the list is up: a
   // slow relay read that answers after the player moved on opens nothing.
   const ticket = ++viewing
@@ -297,6 +318,8 @@ function Row({ n, words }: { n: Notification; words?: string }): JSX.Element {
     if (why) setProblem(why)
   }
   const text = n.what === 'comment' ? (n.sealed ? words ?? null : n.content) : null
+  // A flare still burning: its time left (hud/flare/FlareClock.tsx), gone once it is out, picked up early or burned down.
+  const burningFlare = useFlares((s) => n.on.type === 'flare' && s.live.some((f) => f.id === n.on.id))
   return (
     <li className={`notif__row${fresh ? ' is-new' : ''}`}>
       <span className="notif__glyph" aria-hidden="true">{glyphOf(n)}</span>
@@ -307,7 +330,7 @@ function Row({ n, words }: { n: Notification; words?: string }): JSX.Element {
           {fresh && <span className="notif__dot notif__dot--row" role="img" aria-label="New" />}
           <span className="notif__when" title={formatStamp(n.createdAt)}>{formatAgo(n.createdAt)}</span>
         </div>
-        <p className="notif__verb">{verbOf(n)}</p>
+        <p className="notif__verb">{verbOf(n)}{burningFlare && <FlareClock expiresAt={n.createdAt + FLARE_LIFE_S} className="notif__clock" />}</p>
         {n.what === 'mention' && <p className="notif__words">{mentionWords(n, 280)}</p>}
         {n.what === 'comment' && (
           text

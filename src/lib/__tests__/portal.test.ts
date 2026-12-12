@@ -149,6 +149,25 @@ describe('the box a walker enters (§1.20)', () => {
     expect(entered(P(3n, 1n, 0n), P(2n, 1n, 0n), box)).toBe(true)
   })
 
+  it('a corner pad (DECK-0003 §1.21) holds exactly the gibsons it is drawn over, as a centre pad does (review of #988, M1)', () => {
+    // Built on the bench from its origin, 2 by 2 along +X and Cyberspace +Z (the payload's -Z): drawn over gibsons 0..1 on X and Z.
+    const corner = model({ ...padPayload(), vertices: [[0, 0, 0], [2, 0, 0], [2, 0, -2], [0, 0, -2]], origin: 'corner' })
+    const [box] = portalBoxes(corner, [], AT)
+    expect(box.thin).toBe('y')
+    expect([box.lo.x - AT.x, box.hi.x - AT.x, box.lo.z - AT.z, box.hi.z - AT.z]).toEqual([0n, 1n, 0n, 1n])
+    // On it, one gibson above its face: in. Beside its edges, on either side: out.
+    expect(inBox(P(0n, 0n, 0n), box)).toBe(true)
+    expect(inBox(P(1n, 0n, 1n), box)).toBe(true)
+    expect(inBox(P(2n, 0n, 0n), box)).toBe(false)
+    expect(inBox(P(-1n, 0n, 0n), box)).toBe(false)
+    expect(inBox(P(0n, 0n, 2n), box)).toBe(false)
+    expect(inBox(P(0n, 0n, -1n), box)).toBe(false)
+    // The same payload drawn from the centre is half a gibson up every axis, and its box with it: unchanged from before the field.
+    const centre = model({ ...padPayload(), vertices: [[0, 0, 0], [2, 0, 0], [2, 0, -2], [0, 0, -2]] })
+    const [old] = portalBoxes(centre, [], AT)
+    expect([old.lo.x - AT.x, old.hi.x - AT.x, old.lo.z - AT.z, old.hi.z - AT.z]).toEqual([0n, 2n, 0n, 2n])
+  })
+
   it('a window placed as a part inside a frame: its box from its placement, not the frame', async () => {
     const frame = framed()
     const placed = await resolveParts(frame, async () => null, { author: ME })

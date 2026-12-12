@@ -63,8 +63,8 @@ import { TOO_CLOSE, mainCell, terrainCursor } from '../../lib/terrain/terrainCur
 import { buildCursorOf } from '../../lib/buildCursor'
 import { placeHeldFromMain } from '../../store/hotbarPlace'
 import { followCross, mainPlacing } from '../../store/mainPlace'
-import { CROSS_SETTLE_MS, aimHeld, canStepCursor, canStepDir, stepBuildCursor } from '../../store/cursorStep'
-import { canNudge, nudgeAway } from '../../store/hotbarPlace'
+import { aimHeld, canStepCursor, canStepDir, stepBuildCursor } from '../../store/cursorStep'
+import { walkFacing } from '../../lib/walkEye'
 import { solid } from '../../lib/terrain/blocks'
 import type { Position } from '../../lib/space'
 import '../../store/placeSession'
@@ -427,15 +427,13 @@ describe('the MOVE card\'s arrows over MAIN (review of #1149)', () => {
   })
   afterEach(() => { terrainCursor.eye = null })
 
-  it('never into you: NEAR stops a cell short of your own, the aim stays, and NEAR is dimmed', () => {
+  it('never into you: the step toward you stops a cell short of your own, the aim stays, and its arrow is dimmed', () => {
     placeHeldFromMain()
     expect(useCyberspace.getState().placeAim).toEqual(at([1, 3, 3]))
-    expect(canNudge(-1)).toBe(true)
-    nudgeAway(-1)
+    expect(canStepDir({ axis: 'z', dir: -1 })).toBe(true)
+    stepBuildCursor({ axis: 'z', dir: -1 })
     expect(useCyberspace.getState().placeAim).toEqual(at([1, 3, 2]))
     // The next is your own cell: refused, nothing moves, nothing is said.
-    expect(canNudge(-1)).toBe(false)
-    nudgeAway(-1)
     stepBuildCursor({ axis: 'z', dir: -1 })
     expect(useCyberspace.getState().placeAim).toEqual(at([1, 3, 2]))
     expect(canStepDir({ axis: 'z', dir: -1 })).toBe(false)
@@ -463,30 +461,72 @@ describe('the MOVE card\'s arrows over MAIN (review of #1149)', () => {
     expect(useCyberspace.getState().placeAim).toEqual(at([0, 3, 3]))
   })
 
-  it('a step holds the aim; the cross resting on another cell lets it go, and the aim follows the look again', () => {
+  it('a step sets the aim off the cross, in your level frame: it follows the look at that offset and never snaps back (owner, 2026-12-09)', () => {
     placeHeldFromMain()
     const start = at([1, 3, 3])
     stepBuildCursor({ axis: 'x', dir: 1 })
     expect(aimHeld()).toBe(true)
-    // The cross where it was: the stepped aim stays.
-    followCross(start, 1000)
-    followCross(start, 5000)
+    // The cross where it was: the stepped aim stays, however long.
+    followCross(start)
     expect(useCyberspace.getState().placeAim).toEqual(at([2, 3, 3]))
-    // The cross on another cell: not at once (a twitch), but once it rests there.
-    const there = at([4, 3, 6])
-    followCross(there, 6000)
-    expect(useCyberspace.getState().placeAim).toEqual(at([2, 3, 3]))
-    followCross(there, 6000 + CROSS_SETTLE_MS - 1)
+    // The cross on another cell: the aim follows it, the same step off.
+    followCross(at([4, 3, 6]))
+    expect(useCyberspace.getState().placeAim).toEqual(at([5, 3, 6]))
     expect(aimHeld()).toBe(true)
-    followCross(there, 6000 + CROSS_SETTLE_MS)
+    // A cell the offset would put inside a block: pulled back toward the cross, never left behind where you looked before.
+    blocks.add('6,3,8')
+    followCross(at([5, 3, 8]))
+    expect(useCyberspace.getState().placeAim).toEqual(at([5, 3, 8]))
+    // Turned round, the offset turns with you: the same arrow's way on the new axes.
+    const cs = useCyberspace.getState()
+    const axes = cs.screenAxes ?? cs.axes()
+    useCyberspace.setState({ screenAxes: { ...axes, right: { axis: axes.right.axis, dir: (-axes.right.dir) as 1 | -1 } } })
+    followCross(at([4, 3, 6]))
+    const turned = useCyberspace.getState().placeAim!
+    useCyberspace.setState({ screenAxes: axes })
+    expect(turned).not.toEqual(at([5, 3, 6]))
+    // The cards closing let it go.
+    useShards.getState().cancelDeploy()
     expect(aimHeld()).toBe(false)
-    expect(useCyberspace.getState().placeAim).toEqual(there)
-    // And from then on it follows the cross frame by frame.
-    followCross(start, 7000)
-    expect(useCyberspace.getState().placeAim).toEqual(start)
   })
 
-  it('AGAIN lets the held aim go', async () => {
+  it('in WALK the offset turns with your heading, level, and a press after a pull back starts from the aim shown (review)', () => {
+    const was = { valid: walkFacing.valid, forward: { ...walkFacing.forward }, right: { ...walkFacing.right } }
+    try {
+      // As WALK reads cyberspace: facing +z, right +x, up +y (gravity down y).
+      Object.assign(walkFacing, { valid: true, forward: { x: 0, y: 0, z: 1 }, right: { x: 1, y: 0, z: 0 } })
+      placeHeldFromMain()
+      followCross(at([4, 3, 4]))
+      stepBuildCursor({ axis: 'z', dir: 1 })
+      stepBuildCursor({ axis: 'z', dir: 1 })
+      expect(useCyberspace.getState().placeAim).toEqual(at([4, 3, 6]))
+      // A quarter turn to the right: facing +x, right -z. Two farther is now two along +x.
+      Object.assign(walkFacing, { forward: { x: 1, y: 0, z: 0 }, right: { x: 0, y: 0, z: -1 } })
+      followCross(at([4, 3, 4]))
+      expect(useCyberspace.getState().placeAim).toEqual(at([6, 3, 4]))
+      // Looking down (pitched): still level, never into the floor.
+      Object.assign(walkFacing, { forward: { x: 0.6, y: -0.8, z: 0 } })
+      followCross(at([4, 3, 4]))
+      expect(useCyberspace.getState().placeAim).toEqual(at([6, 3, 4]))
+      // Straight down: the heading is gone but the right holds, so no jump.
+      Object.assign(walkFacing, { forward: { x: 0, y: -1, z: 0 } })
+      followCross(at([4, 3, 4]))
+      expect(useCyberspace.getState().placeAim).toEqual(at([6, 3, 4]))
+      // A block pulls the aim back to 5; one more farther goes on from there, to 6, not to a hidden 3 still in the block.
+      Object.assign(walkFacing, { forward: { x: 1, y: 0, z: 0 } })
+      blocks.add('6,3,4')
+      followCross(at([4, 3, 4]))
+      expect(useCyberspace.getState().placeAim).toEqual(at([5, 3, 4]))
+      blocks.delete('6,3,4')
+      stepBuildCursor({ axis: 'x', dir: 1 })
+      followCross(at([4, 3, 4]))
+      expect(useCyberspace.getState().placeAim).toEqual(at([6, 3, 4]))
+    } finally {
+      Object.assign(walkFacing, was)
+    }
+  })
+
+  it('AGAIN keeps the offset: the next copy goes the same distance off the cross', async () => {
     placeHeldFromMain()
     stepBuildCursor({ axis: 'x', dir: 1 })
     expect(aimHeld()).toBe(true)
@@ -494,7 +534,7 @@ describe('the MOVE card\'s arrows over MAIN (review of #1149)', () => {
     useShards.setState({ pending: again, deployStatus: 'done', placedLast: { pending: again, settings: {}, step: 0, spot: 'x', count: 1 } as never })
     await settled()
     expect(mainPlacing()).toBe(true)
-    expect(aimHeld()).toBe(false)
+    expect(aimHeld()).toBe(true)
   })
 
   it('another thing in hand lets the held aim go', async () => {

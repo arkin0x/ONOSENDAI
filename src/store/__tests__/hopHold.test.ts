@@ -120,6 +120,8 @@ describe('HOP HERE: press and hold', () => {
       vi.advanceTimersByTime(HOP_HOLD_MS + 10)
       expect(useOffer.getState().requestedFor).toBe(key)
       expect(posted).toEqual([])
+      // The panel is down at once: never over the HOSAKA card (owner, 2026-12-07).
+      expect(useHopHold.getState().phase).toBeNull()
     } finally { offer.force = null }
   })
 

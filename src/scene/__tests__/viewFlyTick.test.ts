@@ -37,12 +37,17 @@ vi.mock('../../lib/relay', async (importOriginal) => ({
 
 import { flyGesture, panGesture, takeFlyReanchor, viewOffset, viewRig, type RigCamera } from '../ViewFly'
 import { readFileSync } from 'node:fs'
-import { FLY_CELLS_PER_SECOND, flySight, renderToCyber, useViewFly } from '../../lib/viewFly'
+import { FLY_CELLS_PER_SECOND, flySight, renderToCyber, useViewFly, viewFollow } from '../../lib/viewFly'
 import { cursorGlide, EASE_BACK_MS, LAND_IDLE_MS, LAND_LERP_MS, useViewPan } from '../../lib/viewCamera'
 import { ORBIT_MIN_DISTANCE } from '../camera'
 import { alignedOrigin, useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
 import { alignTo, originShift, type Position } from '../../lib/space'
+
+// Written against the cursor following the view (a fly lands it once it rests); owner item 58 turned that off by default
+// (lib/viewFly.ts viewFollow). These keep the old way covered, as the one switch back; scene/__tests__/viewCursorStays.test.ts
+// covers the new one.
+viewFollow.cursor = true
 
 const cs = () => useCyberspace.getState()
 const DT = 1 / 60

@@ -16,11 +16,18 @@
  * reads one again as a layer lands. store/useTvTerrain.ts farTerrainTick
  * does the work, a few times a second, never per frame.
  *
- * Bounded (farFocus, FocusSettle): VIEW counts only at zooms where blocks
- * are drawn at all (TerrainLayer MAX_SCALE) and only where your own field
- * does not already draw the focus's chunk; a focus is taken up only once it
- * has stayed in one chunk FAR_SETTLE_MS, so panning fast across many chunks
- * reads and subscribes to none of them on the way; and the reader is let go
+ * Bounded, so the relay is never flooded (owner: do not overload the relay):
+ * a focus counts only at zooms where blocks are drawn at all (TerrainLayer
+ * MAX_SCALE), spectating too, and VIEW only where your own field does not
+ * already draw the focus's chunk (farFocus); a focus is taken up only once
+ * it has stayed in one chunk FAR_SETTLE_MS, so panning fast across many
+ * chunks reads and subscribes to none of them on the way (FocusSettle); the
+ * reader asks at most a few batches at once and skips those for a ring no
+ * longer drawn, keeps less on a phone (lib/tv/terrainReader.ts
+ * farReaderLimits); one live subscription, on the canonical relay alone,
+ * its layers read again together a few times a second at most; the drawing
+ * is worked out again only when something it is drawn from changed
+ * (store/useTvTerrain.ts farTerrainTick); and the reader is let go
  * FAR_LINGER_MS after the last focus (RETURN, back at your head, zoomed out),
  * so a zoom out and in again does not start it over. Never while TV is on.
  *
@@ -63,13 +70,15 @@ export interface FocusState {
 }
 
 /**
- * The far focus now, or null: the spectated avatar, whatever the zoom (its
- * scene is theirs); else VIEW away from your head, at a zoom blocks are
- * drawn, where your own field does not draw the chunk looked at.
+ * The far focus now, or null: only at a zoom blocks are drawn at all
+ * (TerrainLayer MAX_SCALE), so zoomed out nothing is read or meshed (review
+ * of #1257); there, the spectated avatar; else VIEW away from your head,
+ * where your own field does not draw the chunk looked at.
  */
 export function farFocus(s: FocusState, ownDraws: (key: string) => boolean = ownFieldDraws): FarFocus | null {
+  if (s.scaleExp > MAX_SCALE) return null
   if (s.spectate) return { id: s.spectate.pubkey, position: s.anchor, plane: s.anchorPlane }
-  if (s.scaleExp > MAX_SCALE || s.atHead()) return null
+  if (s.atHead()) return null
   const p = s.anchor
   if (ownDraws(chunkKey(chunkOf(p.x, p.y, p.z, s.anchorPlane)))) return null
   return { id: 'view', position: p, plane: s.anchorPlane }

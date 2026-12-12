@@ -135,6 +135,40 @@ export const NB_GROUP_MAX_S = 30 * 60
 /** Region keys kept by one reader: one a chunk, 32 bytes and a lookup id. */
 export const TV_KEYS_KEPT = 512
 
+/**
+ * How much one reader keeps and asks at once. TV's own (TV_READER_LIMITS)
+ * are the caps above, with no bound on questions out. A far focus's reader
+ * (store/useTvTerrain.ts startFarTerrain) keeps less on a phone, asks at most
+ * a few batches at a time, and drops a queued batch's chunks that are no
+ * longer drawn (the focus moved on) before it asks for them.
+ */
+export interface TvReaderLimits {
+  chunks: number
+  layerBytes: number
+  blocks: number
+  grounds: number
+  keys: number
+  /** Batches of TV_READ_BATCH asked at once at most; the rest wait their turn. */
+  batchesInFlight: number
+  /** A waiting batch asks only for its chunks still pinned (drawn, or read by what is drawn) when its turn comes. */
+  dropUnpinned: boolean
+}
+export const TV_READER_LIMITS: TvReaderLimits = {
+  chunks: TV_CHUNKS_KEPT, layerBytes: TV_LAYER_BYTES_KEPT, blocks: TV_BLOCKS_KEPT, grounds: TV_GROUNDS_KEPT, keys: TV_KEYS_KEPT,
+  batchesInFlight: Infinity, dropUnpinned: false,
+}
+/** A far focus's batches out at once, at most (review of #1257: the owner, do not overload the relay). */
+export const FAR_BATCHES_IN_FLIGHT = 3
+/** A far focus's reader: TV's caps, halved on a phone; FAR_BATCHES_IN_FLIGHT; and what is no longer drawn never asked for. */
+export function farReaderLimits(phone: boolean): TvReaderLimits {
+  const t = TV_READER_LIMITS
+  const k = phone ? 0.5 : 1
+  return {
+    chunks: t.chunks * k, layerBytes: t.layerBytes * k, blocks: t.blocks * k, grounds: t.grounds * k, keys: t.keys * k,
+    batchesInFlight: FAR_BATCHES_IN_FLIGHT, dropUnpinned: true,
+  }
+}
+
 /** The chunk's region key as anyone derives it from its corner (DECK-0009 §2.2, the same for both planes). No cache. */
 export function chunkRegionKeyOf(base: Pick<ChunkBase, 'x' | 'y' | 'z'>): { key: Uint8Array; lookupId: string } {
   const rk = regionKeyAt({ x: base.x, y: base.y, z: base.z }, 5, 5)
@@ -272,12 +306,39 @@ export class TvTerrainReader {
   private blocks = new Map<string, { xyz: string; p: Promise<Uint8Array | null> }>()
   /** Grounds asked for, by chunk and revision: each made once (in the blocks worker) and kept. */
   private grounds = new Map<string, { xyz: string; p: Promise<Uint8Array> }>()
+  /** Batches being asked now, and those waiting their turn (TvReaderLimits batchesInFlight). */
+  private batchesOut = 0
+  private batchesPeak = 0
+  private turns: (() => void)[] = []
 
-  constructor(private deps: TvTerrainDeps) {}
+  constructor(private deps: TvTerrainDeps, readonly limits: TvReaderLimits = TV_READER_LIMITS) {}
+
+  /** Batches being asked now, and the most there have been at once (tests). */
+  batchesInFlight(): { now: number; peak: number } {
+    return { now: this.batchesOut, peak: this.batchesPeak }
+  }
+
+  /** Wait for a turn to ask (at most batchesInFlight out at once). */
+  private async turn(): Promise<void> {
+    if (this.batchesOut < this.limits.batchesInFlight) this.batchesOut++
+    else await new Promise<void>((go) => this.turns.push(go))
+    this.batchesPeak = Math.max(this.batchesPeak, this.batchesOut)
+  }
+
+  /** A batch is done: its turn goes to the next waiting, if any. */
+  private turnDone(): void {
+    const next = this.turns.shift()
+    if (next) next()
+    else this.batchesOut--
+  }
 
   /** TV ended: everything let go, the region keys too; nothing more is asked of a relay. */
   end(): void {
     this.ended = true
+    // Those waiting their turn go now (each with a turn of its own, given back as it ends) and find the reader ended: nothing more is asked.
+    const waiting = this.turns
+    this.turns = []
+    for (const go of waiting) { this.batchesOut++; go() }
     this.keys.clear()
     this.chunks.clear()
     this.bytesHeld = 0
@@ -309,7 +370,7 @@ export class TvTerrainReader {
     if (!v) {
       v = chunkRegionKeyOf(base)
       this.keys.set(k, v)
-      trim(this.keys, TV_KEYS_KEPT)
+      trim(this.keys, this.limits.keys)
     }
     return v
   }
@@ -359,7 +420,7 @@ export class TvTerrainReader {
     const list = [...want.values()]
     for (let i = 0; i < list.length; i += TV_READ_BATCH) {
       const batch = list.slice(i, i + TV_READ_BATCH)
-      const job = this.readBatch(batch).catch(() => {
+      const job = this.askBatch(batch).catch(() => {
         if (this.ended) return
         const at = this.deps.now()
         for (const b of batch) touch(this.failedAt, xyzKey(b), at)
@@ -383,6 +444,22 @@ export class TvTerrainReader {
     const busy = bases.map((b) => this.inFlight.get(xyzKey(b))).filter((p): p is Promise<void> => p !== undefined)
     if (busy.length) await Promise.all(busy)
     await this.prepare(bases)
+  }
+
+  /**
+   * One batch, in its turn (batchesInFlight). With dropUnpinned, its chunks
+   * no longer pinned by then (the focus moved on while it waited) are not
+   * asked for: unread, and asked for again if they are wanted again.
+   */
+  private async askBatch(batch: ChunkBase[]): Promise<void> {
+    await this.turn()
+    try {
+      this.alive()
+      const still = this.limits.dropUnpinned ? batch.filter((b) => this.pinned.has(xyzKey(b))) : batch
+      if (still.length) await this.readBatch(still)
+    } finally {
+      this.turnDone()
+    }
   }
 
   private async readBatch(bases: ChunkBase[]): Promise<void> {
@@ -470,7 +547,7 @@ export class TvTerrainReader {
   /** Let the least lately used chunks go past the caps, never a pinned one or the one just read. */
   private evictChunks(justRead: string): void {
     for (const [k, c] of this.chunks) {
-      if (this.chunks.size <= TV_CHUNKS_KEPT && this.bytesHeld <= TV_LAYER_BYTES_KEPT) break
+      if (this.chunks.size <= this.limits.chunks && this.bytesHeld <= this.limits.layerBytes) break
       if (k === justRead || this.pinned.has(k)) continue
       this.chunks.delete(k)
       this.bytesHeld -= c.bytes
@@ -670,7 +747,7 @@ export class TvTerrainReader {
     // Pinned chunks keep only their newest stacking: an older one of the same chunk (before a layer's publish on tape) may go.
     const newest = new Map<string, string>()
     for (const [k, v] of this.blocks) newest.set(v.xyz, k)
-    trim(this.blocks, TV_BLOCKS_KEPT, (k, v) => this.pinned.has(v.xyz) && newest.get(v.xyz) === k)
+    trim(this.blocks, this.limits.blocks, (k, v) => this.pinned.has(v.xyz) && newest.get(v.xyz) === k)
     return made
   }
 
@@ -684,7 +761,7 @@ export class TvTerrainReader {
     const entry = { xyz: xyzKey(base), p: made }
     this.grounds.set(k, entry)
     made.catch(() => { if (this.grounds.get(k) === entry) this.grounds.delete(k) })
-    trim(this.grounds, TV_GROUNDS_KEPT, (_k, v) => this.pinned.has(v.xyz))
+    trim(this.grounds, this.limits.grounds, (_k, v) => this.pinned.has(v.xyz))
     return made
   }
 

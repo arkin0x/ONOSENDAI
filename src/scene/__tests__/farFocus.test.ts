@@ -1,9 +1,9 @@
 /**
  * farFocus.test.ts - when the blocks round a far focus are read (scene/
  * FarTerrain.tsx; owner, 2026-12-11: "I'm trying to view what's at block 101
- * and nothing is loading"): the avatar you spectate, whatever the zoom; VIEW
- * away from your head only at zooms blocks are drawn at and only where your
- * own field does not draw the chunk looked at; and a focus taken up only
+ * and nothing is loading"): only at zooms blocks are drawn at, the avatar
+ * you spectate, or VIEW away from your head where your own field does not
+ * draw the chunk looked at; and a focus taken up only
  * once it has stayed in one chunk a moment, so fast panning reads nothing
  * on the way.
  */
@@ -16,8 +16,10 @@ const state = (o: Partial<FocusState> & { head?: boolean }): FocusState => ({ sp
 const none = (): boolean => false
 
 describe('the far focus', () => {
-  it('is the spectated avatar, at any zoom', () => {
-    expect(farFocus(state({ spectate: { pubkey: 'b' }, scaleExp: 30 }), none)).toEqual({ id: 'b', position: FAR, plane: 0 })
+  it('is the spectated avatar at a zoom blocks are drawn at; zoomed out, nothing is read or meshed', () => {
+    expect(farFocus(state({ spectate: { pubkey: 'b' }, scaleExp: MAX_SCALE }), none)).toEqual({ id: 'b', position: FAR, plane: 0 })
+    expect(farFocus(state({ spectate: { pubkey: 'b' }, scaleExp: MAX_SCALE + 1 }), none)).toBeNull()
+    expect(farFocus(state({ spectate: { pubkey: 'b' }, scaleExp: 30 }), none)).toBeNull()
   })
 
   it('is VIEW away from your head at a zoom blocks are drawn at', () => {

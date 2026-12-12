@@ -113,18 +113,23 @@ export function topIn(el: HTMLElement, stack: HTMLElement): number {
 
 /**
  * What the status row holds and leaves empty (see liftFoldArrow): `lift`, the room under the foot of the row's lowest
- * chip that its held height (fitStatusRow `reserve`) keeps, and `foot`, that foot in the stack (null with no row
- * drawn). The row's box in the stack is the row itself or the box holding it (the CHAIN chip's .explorer). Layout boxes
- * only, so a glide under way changes nothing; the lift is a margin, so it never changes what it measures.
+ * chip that its held height (fitStatusRow `reserve`) keeps, `foot`, that foot in the stack (null with no row drawn),
+ * and `under`, whether anything is drawn right under the row other than the fold arrow (a notice, a status, a toast,
+ * a working bar). The row's box in the stack is the row itself or the box holding it (the CHAIN chip's .explorer).
+ * Layout boxes only, so a glide under way changes nothing; the lift is a margin, so it never changes what it measures.
  */
-export function readFoldLift(stack: HTMLElement): { lift: number; foot: number | null } {
-  const box = boxesIn(stack).find((b) => b.matches('.statusrow') || !!b.querySelector(':scope > .statusrow'))
+export function readFoldLift(stack: HTMLElement): { lift: number; foot: number | null; under: boolean } {
+  const drawn = boxesIn(stack)
+  const at = drawn.findIndex((b) => b.matches('.statusrow') || !!b.querySelector(':scope > .statusrow'))
+  const box = at < 0 ? undefined : drawn[at]
   const row = box?.matches('.statusrow') ? box : box?.querySelector<HTMLElement>(':scope > .statusrow')
-  if (!box || !row) return { lift: 0, foot: null }
+  if (!box || !row) return { lift: 0, foot: null, under: false }
+  const next = drawn[at + 1]
+  const under = !!next && !next.matches('.chipfold')
   const lines = boxesIn(row).map((c) => topIn(c, stack) + c.offsetHeight)
-  if (lines.length === 0) return { lift: 0, foot: null }
+  if (lines.length === 0) return { lift: 0, foot: null, under }
   const foot = Math.max(...lines)
-  return { lift: Math.max(0, topIn(box, stack) + box.offsetHeight - foot), foot }
+  return { lift: Math.max(0, topIn(box, stack) + box.offsetHeight - foot), foot, under }
 }
 
 /**
@@ -147,7 +152,10 @@ export function readFoldLift(stack: HTMLElement): { lift: number; foot: number |
  * asked for. Self-contained but for the helpers above, so a test runs it in a page as it is.
  */
 export function liftFoldArrow(stack: HTMLElement, glide = false): void {
-  const { lift, foot } = readFoldLift(stack)
+  const { lift, foot, under } = readFoldLift(stack)
+  // Something drawn under the row: the fluid pause's word lies over it, not under the held room (styles.css .fluidnote).
+  if (under) stack.dataset.rowUnder = '1'
+  else delete stack.dataset.rowUnder
   const kept = stack.dataset.foldFoot
   const was = kept === undefined || kept === '' ? null : Number(kept)
   if (lift > 0) stack.style.setProperty('--row-lift', `${lift}px`)
@@ -224,9 +232,10 @@ export function useStatusRowHeight(): (el: HTMLElement | null) => void {
       for (const c of chips) if (!watched.has(c)) { ro.observe(c); watched.add(c) }
       // The row's lift and what follows it, written on the next frame and only when it changed: written here, in the observer's own
       // callback, the stack it resizes would be observed again in the same pass (the "ResizeObserver loop" error).
-      const { lift, foot } = readFoldLift(el)
+      const { lift, foot, under } = readFoldLift(el)
       const kept = el.dataset.foldFoot
       const changed = lift !== (parseFloat(el.style.getPropertyValue('--row-lift')) || 0) || String(foot ?? '') !== (kept ?? '')
+        || under !== (el.dataset.rowUnder === '1')
       if (changed && !frame) frame = requestAnimationFrame(() => { frame = 0; liftFoldArrow(el, true) })
       // A lower panel open while the stack changes (a chip came, the row wrapped) moves down: its cap follows it.
       remeasurePanels()

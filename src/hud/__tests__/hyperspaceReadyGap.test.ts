@@ -14,8 +14,9 @@
  * the row, and the stack is placed again (its MutationObserver). In headless Chromium at 390x844 and 412x915 upright,
  * in GO (MAIN, the big compass) and VIEW: the notice's top is the foot of the row's lowest chip plus the stack's 8px
  * gap, and the arrow's top is the notice's foot plus the gap. During WALK the fluid pause's word lies over the notice
- * (styles.css .explorer > .fluidnote): with a notice it starts where the notice does and never covers the arrow or a
- * toast; with none it keeps v2's place under the row's held room. And a panel lower in the stack (XOR BITS opened)
+ * (styles.css .explorer > .fluidnote): over whatever is drawn under the row (a notice, a status chip, a toast) it
+ * starts where that does, as on v2, and never covers the fold arrow; with nothing but the arrow under the row it keeps
+ * v2's place under the row's held room. And a panel lower in the stack (XOR BITS opened)
  * counts its height cap from its layout place when the row wraps while it is open, not from where the glide under
  * way draws it (statusPanels.ts trackPanelTop). Nothing is fetched: the page is set from a string. With
  * NEARBYGAP_SHOTS=before|after each case is also saved as a picture (onosendai/screenshots-nearbygap/). Skipped, saying
@@ -128,10 +129,13 @@ const NEARBY = '<button class="statchip statchip--nearby chamfered is-fresh"><sv
 const BITS = '<div class="bits"><button class="bits__toggle"><span class="bits__plate hudplate chamfered">XOR BITS</span></button>'
   + '<div class="bits__grid hudplate hudpanel chamfered"><div style="height: 900px"></div></div></div>'
 
-/** The stack with the fluid pause's word on, during WALK: a notice under the row or not, a toast or not. */
-const walkStack = (notice: boolean, toast: boolean): string => '<div class="instruments instruments--shown">'
+/** A status chip under the row: the line with a destination set (hud/LineScrubber.tsx, closed). */
+const LINE = '<div class="explorer linescrub"><div class="explorer__chiprow"><button class="hudnotice hudnotice--info chamfered linescrub__chip"><span class="hudnotice__words">HYPERSPACE 105</span></button></div></div>'
+
+/** The stack with the fluid pause's word on, during WALK: a notice under the row or not, a status chip or not, a toast or not. */
+const walkStack = (notice: boolean, toast: boolean, status = false): string => '<div class="instruments instruments--shown">'
   + `<div class="instruments__group instruments__group--row"><div class="explorer"><div class="explorer__chiprow statusrow">${CHAIN}${PEOPLE}</div>${NOTE}</div>${notice ? READY : ''}</div>`
-  + `<div class="instruments__group instruments__group--return"></div><div class="instruments__group instruments__group--status"></div><div class="instruments__group instruments__group--toast">${toast ? TOAST : ''}</div>`
+  + `<div class="instruments__group instruments__group--return"></div><div class="instruments__group instruments__group--status">${status ? LINE : ''}</div><div class="instruments__group instruments__group--toast">${toast ? TOAST : ''}</div>`
   + '<button class="chipfold" aria-label="Fold"><span class="chipfold__plate hudplate chamfered"><span class="chipfold__body"></span></span></button></div>'
   + '<div class="compassdock"><div class="compass-3d compass-3d--tappable"><div class="compass-3d__plate chamfered"></div></div></div><div class="terrainview"></div>'
 
@@ -148,12 +152,19 @@ async function page(w: number, h: number): Promise<{ tab: import('playwright').P
 type Rect = { t: number; b: number; l: number; r: number }
 const overlaps = (a: Rect, b: Rect): boolean => a.t < b.b - 0.5 && b.t < a.b - 0.5 && a.l < b.r - 0.5 && b.l < a.r - 0.5
 
-describe.skipIf(!HAVE_CHROMIUM)('the fluid pause\'s word in GO, over a notice or not', () => {
+describe.skipIf(!HAVE_CHROMIUM)('the fluid pause\'s word in GO, over what is under the row or not', () => {
   for (const { name, w, h } of [...SIZES, { name: '390x664', w: 390, h: 664 }]) {
-    it(`${name} GO: over a notice it starts where the notice does and covers neither the arrow nor a toast; with none, v2's place`, async () => {
+    it(`${name} GO: over whatever is under the row it starts where that does and never covers the arrow; with nothing, v2's place`, async () => {
       const { tab, close } = await page(w, h)
-      for (const [notice, toast] of [[true, false], [true, true], [false, false], [false, true]] as const) {
-        await tab.evaluate((html) => { document.querySelector('.app')!.innerHTML = html }, walkStack(notice, toast))
+      const CASES = [
+        { notice: true, toast: false, status: false },
+        { notice: true, toast: true, status: false },
+        { notice: false, toast: true, status: false },
+        { notice: false, toast: false, status: true },
+        { notice: false, toast: false, status: false },
+      ]
+      for (const { notice, toast, status } of CASES) {
+        await tab.evaluate((html) => { document.querySelector('.app')!.innerHTML = html }, walkStack(notice, toast, status))
         await tab.evaluate(() => (window as unknown as { place: (g: boolean) => void }).place(false))
         const m = await tab.evaluate(() => {
           const r = (q: string): { t: number; b: number; l: number; r: number } | null => {
@@ -163,18 +174,23 @@ describe.skipIf(!HAVE_CHROMIUM)('the fluid pause\'s word in GO, over a notice or
             return { t: b.top, b: b.bottom, l: b.left, r: b.right }
           }
           const explorer = document.querySelector<HTMLElement>('.instruments__group--row > .explorer')!
-          return { note: r('.fluidnote')!, notice: r('.hudnotices'), arrow: r('.chipfold__plate')!, toast: r('.hyperbar--toast'), explorerFoot: explorer.getBoundingClientRect().top + explorer.offsetHeight }
+          return {
+            note: r('.fluidnote')!, arrow: r('.chipfold__plate')!, toast: r('.hyperbar--toast'),
+            // The first thing drawn under the row: the notice line, the status chip or the toast.
+            first: r('.hudnotices') ?? r('.linescrub') ?? r('.hyperbar--toast'),
+            explorerFoot: explorer.getBoundingClientRect().top + explorer.offsetHeight,
+          }
         })
-        const what = `${notice ? 'a notice' : 'no notice'}, ${toast ? 'a toast' : 'no toast'}`
-        if (SHOTS) await tab.screenshot({ path: `${SHOTS.dir}/${SHOTS.tag}-fluidnote-${name}-go-${notice ? 'notice' : 'no-notice'}-${toast ? 'toast' : 'no-toast'}.png` })
-        if (notice) {
-          expect(m.note.t, `${what}: the word starts with the notice`).toBeCloseTo(m.notice!.t - 2, 0)
-          expect(overlaps(m.note, m.arrow), `${what}: the word over the arrow (${m.note.t}-${m.note.b} / ${m.arrow.t}-${m.arrow.b})`).toBe(false)
-          if (m.toast) expect(overlaps(m.note, m.toast), `${what}: the word over the toast (${m.note.t}-${m.note.b} / ${m.toast.t}-${m.toast.b})`).toBe(false)
+        const what = `${notice ? 'a notice' : 'no notice'}, ${status ? 'a status chip' : 'no status chip'}, ${toast ? 'a toast' : 'no toast'}`
+        if (SHOTS) await tab.screenshot({ path: `${SHOTS.dir}/${SHOTS.tag}-fluidnote-${name}-go-${notice ? 'notice' : 'no-notice'}-${status ? 'status' : 'no-status'}-${toast ? 'toast' : 'no-toast'}.png` })
+        expect(overlaps(m.note, m.arrow), `${what}: the word over the arrow (${m.note.t}-${m.note.b} / ${m.arrow.t}-${m.arrow.b})`).toBe(false)
+        if (m.first) {
+          // Over what is under the row, as on v2: starting where it does.
+          expect(m.note.t, `${what}: the word starts with what is under the row`).toBeCloseTo(m.first.t - 2, 0)
+          if (notice && m.toast) expect(overlaps(m.note, m.toast), `${what}: the word over the toast`).toBe(false)
         } else {
-          // v2's place: under the row's whole box, its held room and all.
+          // Nothing but the arrow under the row: v2's place, under the row's whole box, its held room and all.
           expect(m.note.t, `${what}: v2's place`).toBeCloseTo(m.explorerFoot + 6, 0)
-          if (!toast) expect(overlaps(m.note, m.arrow), `${what}: the word over the arrow`).toBe(false)
         }
       }
       await close()

@@ -128,61 +128,65 @@ export function topIn(el: HTMLElement, stack: HTMLElement): number {
 }
 
 /**
- * Where the fold arrow belongs (see liftFoldArrow): `lift`, the room the status row holds and leaves empty while the
- * row is the last thing drawn above the arrow, and `foot`, the foot of the row's lowest chip in the stack then (null
- * when something else is under the row). Layout boxes only, so a glide under way changes nothing.
+ * What the status row holds and leaves empty (see liftFoldArrow): `lift`, the room under the foot of the row's lowest
+ * chip that its held height (fitStatusRow `reserve`) keeps, `foot`, that foot in the stack (null with no row drawn),
+ * and `under`, whether anything is drawn right under the row other than the fold arrow (a notice, a status, a toast,
+ * a working bar). The row's box in the stack is the row itself or the box holding it (the CHAIN chip's .explorer).
+ * Layout boxes only, so a glide under way changes nothing; the lift is a margin, so it never changes what it measures.
  */
-export function readFoldLift(stack: HTMLElement): { lift: number; foot: number | null } {
-  const arrow = stack.querySelector<HTMLElement>(':scope > .chipfold')
-  if (!arrow) return { lift: 0, foot: null }
-  // What is drawn above the arrow, in the stack's order (the groups take no box of their own).
+export function readFoldLift(stack: HTMLElement): { lift: number; foot: number | null; under: boolean } {
   const drawn = boxesIn(stack)
-  const at = drawn.indexOf(arrow)
-  const last = (at < 0 ? drawn : drawn.slice(0, at)).pop()
-  const row = last?.matches('.statusrow') ? last : last?.querySelector<HTMLElement>(':scope > .statusrow')
-  if (!last || !row) return { lift: 0, foot: null }
+  const at = drawn.findIndex((b) => b.matches('.statusrow') || !!b.querySelector(':scope > .statusrow'))
+  const box = at < 0 ? undefined : drawn[at]
+  const row = box?.matches('.statusrow') ? box : box?.querySelector<HTMLElement>(':scope > .statusrow')
+  if (!box || !row) return { lift: 0, foot: null, under: false }
+  const next = drawn[at + 1]
+  const under = !!next && !next.matches('.chipfold')
   const lines = boxesIn(row).map((c) => topIn(c, stack) + c.offsetHeight)
-  if (lines.length === 0) return { lift: 0, foot: null }
+  if (lines.length === 0) return { lift: 0, foot: null, under }
   const foot = Math.max(...lines)
-  return { lift: Math.max(0, topIn(last, stack) + last.offsetHeight - foot), foot }
+  return { lift: Math.max(0, topIn(box, stack) + box.offsetHeight - foot), foot, under }
 }
 
 /**
- * The fold arrow (hud/ChipFold.tsx) right under the lowest chip, the stack's gap between (owner item 69, 2026-12-11:
- * "can we make the collapse chip (that hides every other chip) move as high up as it can while being on a row below
- * the lowest chip?"). The arrow is the stack's last item in its flex column, so it already follows every chip that
- * comes or goes. The one space it should not keep is the status row's held height (fitStatusRow `reserve`, beside
- * TERRAIN's big compass on a phone): the row keeps that room so a chip wrapping onto its second line moves nothing
- * under it, but while nothing is under the row the room is empty, and the arrow stood under it. So when the row is
- * the last thing drawn above the arrow, the arrow is lifted by the room the row's lines leave empty (`--fold-lift`,
- * its negative top margin, styles.css .chipfold); the lines' own boxes count, so a chip wrapping onto a second line
- * takes the arrow down with it. Anything drawn under the row (a notice, a toast, the line, XOR BITS at whatever
- * height it has) already stands under the held room, and the arrow follows it with no lift. While a chip's panel is
- * open (the CHAIN explorer, who is here, the line, XOR BITS) the arrow is out of sight with every other chip and keeps
- * its box (styles.css "One chip open"), so it never shows over or under a panel and nothing moves when the panel
- * closes.
+ * Whatever is under the status row right under its lowest chip, the stack's gap between: the fold arrow (owner item 69,
+ * 2026-12-11: "can we make the collapse chip (that hides every other chip) move as high up as it can while being on a
+ * row below the lowest chip?") and every chip under the row (owner, 2026-12-11: "When I first load the app and
+ * hyperspace gets ready, it has this awkward gap between the other chips and the hyperspace chip"). The row keeps room
+ * for its fullest case's second line (fitStatusRow `reserve`, beside TERRAIN's big compass on a phone), and while that
+ * line is empty the room was an empty row: under it stood HYPERSPACE READY, a notice, the line, or the arrow. So the
+ * row's box gives the room back to what follows it (`--row-lift`, its negative bottom margin, styles.css
+ * .instruments__group--row); the lines' own boxes count, so a chip wrapping onto a second line takes everything under
+ * the row down with it. While a chip's panel is open (the CHAIN explorer, who is here, the line, XOR BITS) the rest of
+ * the stack is out of sight and keeps its box (styles.css "One chip open"), so nothing shows over or under a panel and
+ * nothing moves when the panel closes.
  *
  * NO JUMP (owner rule: no layout jumps). With `glide`, while the chips are at rest, a row that wraps or unwraps moves
- * the arrow, and the OPEN and HYPERSPACE lines under it, by a glide from where they were, the fold's own glide
- * (320ms, --fold-glide), not at once. Going down the arrow slides under the chip that just wrapped, never over it. Not
- * while the chips fold or unfold (that move carries them), and not with reduced motion asked for. Self-contained but
- * for the helpers above, so a test runs it in a page as it is.
+ * everything under it (the notices, the statuses, the toasts, the arrow, the OPEN and HYPERSPACE lines) by a glide from
+ * where it was, the fold's own glide (320ms, --fold-glide), not at once. Going down they slide under the chip that just
+ * wrapped, never over it. Not while the chips fold or unfold (that move carries them), and not with reduced motion
+ * asked for. Self-contained but for the helpers above, so a test runs it in a page as it is.
  */
 export function liftFoldArrow(stack: HTMLElement, glide = false): void {
-  const { lift, foot } = readFoldLift(stack)
+  const { lift, foot, under } = readFoldLift(stack)
+  // Something drawn under the row: the fluid pause's word lies over it, not under the held room (styles.css .fluidnote).
+  if (under) stack.dataset.rowUnder = '1'
+  else delete stack.dataset.rowUnder
   const kept = stack.dataset.foldFoot
   const was = kept === undefined || kept === '' ? null : Number(kept)
-  if (lift > 0) stack.style.setProperty('--fold-lift', `${lift}px`)
-  else stack.style.removeProperty('--fold-lift')
+  if (lift > 0) stack.style.setProperty('--row-lift', `${lift}px`)
+  else stack.style.removeProperty('--row-lift')
   if (foot === null) delete stack.dataset.foldFoot
   else stack.dataset.foldFoot = String(foot)
-  const arrow = stack.querySelector<HTMLElement>(':scope > .chipfold')
-  if (!glide || !arrow || was === null || foot === null || Math.abs(foot - was) < 0.5) return
-  if (!stack.classList.contains('instruments--shown') || typeof arrow.animate !== 'function') return
+  if (!glide || was === null || foot === null || Math.abs(foot - was) < 0.5) return
+  if (!stack.classList.contains('instruments--shown') || typeof stack.animate !== 'function') return
   if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) return
   const ease = getComputedStyle(stack).getPropertyValue('--fold-glide').trim() || 'cubic-bezier(0.65, 0, 0.35, 1)'
   const down = foot > was
-  for (const el of stack.querySelectorAll<HTMLElement>(':scope > .chipfold, :scope > .shardoffer-line, :scope > .blockchip-line')) {
+  // Everything laid out after the row's box, in the stack's order.
+  const drawn = boxesIn(stack)
+  const at = drawn.findIndex((b) => b.matches('.statusrow') || !!b.querySelector(':scope > .statusrow'))
+  for (const el of drawn.slice(at + 1)) {
     // From where it is drawn now: a glide still under way carries on from its place.
     let from = was - foot
     const under = el.getAnimations().filter((a) => a.id === 'fold-follow')
@@ -191,7 +195,7 @@ export function liftFoldArrow(stack: HTMLElement, glide = false): void {
       if (t && t !== 'none') from += new DOMMatrixReadOnly(t).m42
       for (const a of under) a.cancel()
     }
-    el.style.zIndex = el === arrow && down ? '-1' : ''
+    el.style.zIndex = down ? '-1' : ''
     const move = el.animate([{ transform: `translateY(${from}px)` }, { transform: 'translateY(0px)' }], { duration: 320, easing: ease, id: 'fold-follow' })
     move.onfinish = () => { el.style.zIndex = '' }
   }
@@ -242,11 +246,12 @@ export function useStatusRowHeight(): (el: HTMLElement | null) => void {
       const chips = new Set<Element>(row ? boxesIn(row) : [])
       for (const c of watched) if (!chips.has(c)) { ro.unobserve(c); watched.delete(c) }
       for (const c of chips) if (!watched.has(c)) { ro.observe(c); watched.add(c) }
-      // The arrow's place, written on the next frame and only when it changed: written here, in the observer's own
+      // The row's lift and what follows it, written on the next frame and only when it changed: written here, in the observer's own
       // callback, the stack it resizes would be observed again in the same pass (the "ResizeObserver loop" error).
-      const { lift, foot } = readFoldLift(el)
+      const { lift, foot, under } = readFoldLift(el)
       const kept = el.dataset.foldFoot
-      const changed = lift !== (parseFloat(el.style.getPropertyValue('--fold-lift')) || 0) || String(foot ?? '') !== (kept ?? '')
+      const changed = lift !== (parseFloat(el.style.getPropertyValue('--row-lift')) || 0) || String(foot ?? '') !== (kept ?? '')
+        || under !== (el.dataset.rowUnder === '1')
       if (changed && !frame) frame = requestAnimationFrame(() => { frame = 0; liftFoldArrow(el, true) })
       // A lower panel open while the stack changes (a chip came, the row wrapped) moves down: its cap follows it.
       remeasurePanels()

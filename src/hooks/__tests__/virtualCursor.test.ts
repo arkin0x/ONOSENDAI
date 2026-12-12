@@ -7,7 +7,7 @@
  * - it starts at the screen's centre (then where it was left), moves by the
  *   captured mouse's movementX and movementY, and stays on the screen;
  * - hover, presses, clicks, the right button and the wheel reach the
- *   element under its point, with its coordinates; never the scene;
+ *   element under its centre, with its coordinates; never the scene;
  * - a press on a text field focuses it, a button keeps no focus;
  * - the wheel scrolls what it is over, unless the page cancels it;
  * - a touch never shows it and passes through untouched;
@@ -16,14 +16,14 @@
  * - the page's :hover looks are mirrored onto [data-vhover];
  * - the real cursor is the same triangle everywhere in the app (styles.css),
  *   at the same size and hotspot, never on the TV stream;
- * - the centre reticle is the same triangle, its point on the aim, and hides
+ * - the centre reticle is the same triangle, its centre on the aim, and hides
  *   while the drawn one shows (owner, 2026-12-10).
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  CURSOR_ART, CURSOR_HOTSPOT, CURSOR_SIZE, HOVER_ATTR, ON_ATTR, armVirtualCursor, mirrorHoverRules, resetVirtualCursorForTests,
+  CURSOR_ART, CURSOR_HOTSPOT, CURSOR_SIZE, HOVER_ATTR, ON_ATTR, RETICLE_CENTRE, armVirtualCursor, mirrorHoverRules, resetVirtualCursorForTests,
   setVirtualCursorFreeMouse, startVirtualCursor, stopVirtualCursor, virtualCursorAt, virtualCursorOn, virtualCursorShown,
 } from '../virtualCursor'
 
@@ -177,10 +177,11 @@ const clickHere = (button = 0): void => {
 const drawn = (): El => body as unknown as El
 
 describe('where it is', () => {
-  it('starts at the screen centre, moves by movementX/Y, stays on the screen, and comes back where it was left', () => {
+  it('starts over the centre reticle exactly (its centre, where it clicks, on the reticle\'s), moves by movementX/Y, stays on the screen, and comes back where it was left', () => {
     startVirtualCursor()
     expect(virtualCursorOn()).toBe(true)
     expect(virtualCursorShown()).toBe(true)
+    // The reticle's centre on the screen's middle (640, 400), and the triangle clicks with that same centre.
     expect(virtualCursorAt()).toEqual({ x: 640, y: 400 })
     moveBy(15, -7)
     expect(virtualCursorAt()).toEqual({ x: 655, y: 393 })
@@ -195,7 +196,7 @@ describe('where it is', () => {
     expect(virtualCursorAt()).toEqual({ x: 700, y: 300 })
   })
 
-  it('is one element moved by a transform, its point on the spot, hidden when off', () => {
+  it('is one element moved by a transform, its centre on the spot, hidden when off', () => {
     let made: El | null = null
     page.createElement = (tag: string) => (made = new El(tag))
     startVirtualCursor()
@@ -248,7 +249,7 @@ describe('what it points at', () => {
     expect(field.types()).toContain('mouseleave')
   })
 
-  it('a click reaches the element under its point, with its coordinates, in the browser\'s order', () => {
+  it('a click reaches the element under its centre, with its coordinates, in the browser\'s order', () => {
     startVirtualCursor()
     moveTo(420, 220)
     label.heard.length = 0
@@ -585,7 +586,8 @@ describe('the real cursor (owner, 2026-12-03: "keep it the yellow arrow always")
     expect(rules).toContain(`cursor: image-set(url('${CURSOR_ART[0]}') 1x, url('${CURSOR_ART[1]}') 2x, url('${CURSOR_ART[2]}') 4x) ${spot}, auto !important;`)
     expect(rules).toContain('-webkit-image-set(')
     // The drawn one: the same picture at the same size.
-    const drawnRule = /\.vcursor \{([^}]*)\}/.exec(css)![1]
+    // The handoff's triangle as the mouse is captured or freed (hooks/cursorHandoff.ts) is drawn by the same rule.
+    const drawnRule = /\.vcursor,\s*\.cursor-ghost \{([^}]*)\}/.exec(css)![1]
     expect(drawnRule).toContain(`width: ${CURSOR_SIZE}px;`)
     expect(drawnRule).toContain(`height: ${CURSOR_SIZE}px;`)
     expect(drawnRule).toContain(`image-set(url('${CURSOR_ART[0]}') 1x, url('${CURSOR_ART[1]}') 2x, url('${CURSOR_ART[2]}') 4x)`)
@@ -600,36 +602,88 @@ describe('the real cursor (owner, 2026-12-03: "keep it the yellow arrow always")
     })
   })
 
+  it('is none for the handoff as the mouse is freed (hooks/cursorHandoff.ts), over the triangle rule (more specific, also important)', () => {
+    expect(css).toContain(':root[data-cursor-handoff],\n  :root[data-cursor-handoff] *,\n  :root[data-cursor-handoff] *::before,\n  :root[data-cursor-handoff] *::after {\n    cursor: none !important;')
+  })
+
   it('the TV stream\'s no-pointer rule still wins (more specific, also important), over ::before and ::after too', () => {
     expect(css).toContain('html.tv-broadcast,\nhtml.tv-broadcast *,\nhtml.tv-broadcast *::before,\nhtml.tv-broadcast *::after { cursor: none !important; }')
   })
 })
 
-describe('the centre reticle (owner, 2026-12-10: "replace the + reticle with it")', () => {
+describe('the centre reticle (owner, 2026-12-10: "replace the + reticle with it"; 2026-12-11: "a color inversion of what is behind it", "boost contrast regardless of the underlying color")', () => {
   const css = readFileSync(resolve(__dirname, '../../styles.css'), 'utf8')
-  const rule = /\n\.terrain-crosshair \{([^}]*)\}/.exec(css)?.[1] ?? ''
-  it('is the cursor\'s triangle: the same art at the same size', () => {
-    expect(rule).toContain(`width: ${CURSOR_SIZE}px;`)
-    expect(rule).toContain(`height: ${CURSOR_SIZE}px;`)
-    expect(rule).toContain(`url('${CURSOR_ART[0]}') 0 0 / ${CURSOR_SIZE}px ${CURSOR_SIZE}px no-repeat`)
-    expect(rule).toContain(`image-set(url('${CURSOR_ART[0]}') 1x, url('${CURSOR_ART[1]}') 2x, url('${CURSOR_ART[2]}') 4x)`)
-    expect(rule).toContain('pointer-events: none;')
-    // The + is gone: no bars drawn round it.
-    expect(css).not.toMatch(/\.terrain-crosshair::(before|after)/)
+  const box = /\n\.terrain-crosshair,\n\.terrain-crosshair-ring \{([^}]*)\}/.exec(css)?.[1] ?? ''
+  // The blend, by default: the box itself.
+  const blendRule = /\n\.terrain-crosshair \{([^}]*)\}/.exec(css)?.[1] ?? ''
+  // The threshold, under the engine's class (lib/reticleEngine.ts): the box made bare, then its two layers.
+  const T = ':root\\.reticle-threshold \\.terrain-crosshair'
+  const bare = new RegExp(`\\n${T} \\{([^}]*)\\}`).exec(css)?.[1] ?? ''
+  const layers = new RegExp(`\\n${T}::before,\\n${T}::after \\{([^}]*)\\}`).exec(css)?.[1] ?? ''
+  // Each layer's own rule (after the rule for both).
+  const halo = new RegExp(`\\}\\n${T}::before \\{([^}]*)\\}`).exec(css)?.[1] ?? ''
+  const fill = new RegExp(`\\}\\n${T}::after \\{([^}]*)\\}`).exec(css)?.[1] ?? ''
+  it('without the engine\'s class (WebKit, and anything unproven), the blend that shipped first: the art as a mask on white, by difference', () => {
+    expect(blendRule).toContain('background: #fff;')
+    expect(blendRule).toContain(`-webkit-mask: url('${CURSOR_ART[0]}') 0 0 / ${CURSOR_SIZE}px ${CURSOR_SIZE}px no-repeat;`)
+    expect(blendRule).toContain(`mask: url('${CURSOR_ART[0]}') 0 0 / ${CURSOR_SIZE}px ${CURSOR_SIZE}px no-repeat;`)
+    expect(blendRule).toContain(`-webkit-mask-image: -webkit-image-set(url('${CURSOR_ART[0]}') 1x, url('${CURSOR_ART[1]}') 2x, url('${CURSOR_ART[2]}') 4x);`)
+    expect(blendRule).toContain(`mask-image: image-set(url('${CURSOR_ART[0]}') 1x, url('${CURSOR_ART[1]}') 2x, url('${CURSOR_ART[2]}') 4x);`)
+    expect(blendRule).toContain('mix-blend-mode: difference;')
+    expect(blendRule).toContain(`transform-origin: ${RETICLE_CENTRE.x}px ${RETICLE_CENTRE.y}px;`)
+    // No layer of the threshold is drawn without the class: every ::before and ::after rule of it is under the class.
+    expect(css).not.toMatch(/\n\.terrain-crosshair::(before|after)/)
+    // Its handoff moves the box; the threshold's moves the layers.
+    expect(css).toContain(':root:not(.reticle-threshold)[data-reticle-motion="settle-scale"] .terrain-crosshair,\n:root.reticle-threshold[data-reticle-motion="settle-scale"] .terrain-crosshair::before,')
   })
 
-  it('stands its hotspot (the lower point) on the screen\'s middle, where the + crossed', () => {
-    expect(rule).toContain('left: 50%;')
-    expect(rule).toContain('top: 50%;')
-    expect(rule).toContain(`transform: translate(-${CURSOR_HOTSPOT.x}px, -${CURSOR_HOTSPOT.y}px);`)
+  it('with the engine\'s class (Blink), the cursor\'s triangle at its size: the scene behind it thresholded to pure white or black, over a hairline of the other; no yellow, no blend, no mask', () => {
+    expect(bare).toContain('background: none;')
+    expect(bare).toContain('mask: none;')
+    expect(bare).toContain('-webkit-mask: none;')
+    expect(bare).toContain('mix-blend-mode: normal;')
+    expect(box).toContain(`width: ${CURSOR_SIZE}px;`)
+    expect(box).toContain(`height: ${CURSOR_SIZE}px;`)
+    expect(box).toContain('pointer-events: none;')
+    // Both layers threshold what is behind them; the triangle inverts it, the hairline under it does not.
+    expect(layers).toContain('-webkit-backdrop-filter: grayscale(1) contrast(1000);')
+    expect(layers).toContain('backdrop-filter: grayscale(1) contrast(1000);')
+    expect(layers).toContain('inset: -2px;')
+    expect(fill).toContain('backdrop-filter: grayscale(1) contrast(1000) invert(1);')
+    expect(fill).toContain('-webkit-backdrop-filter: grayscale(1) contrast(1000) invert(1);')
+    expect(halo).not.toContain('invert')
+    // Cut by clip paths, never a mask (not to be trusted with backdrop-filter in Safari); no blend.
+    expect(fill).toMatch(/clip-path: path\('M[^']+'\);/)
+    expect(halo).toMatch(/clip-path: path\('M[^']+'\);/)
+    expect(halo + fill + layers).not.toMatch(/mask|mix-blend-mode/)
+    // Where backdrop-filter is not known: white over a black hairline.
+    expect(css).toContain('@supports not ((backdrop-filter: grayscale(1)) or (-webkit-backdrop-filter: grayscale(1))) {\n  :root.reticle-threshold .terrain-crosshair::before { background: #000; }\n  :root.reticle-threshold .terrain-crosshair::after { background: #fff; }\n}')
+  })
+
+  it('stands its own centre exactly on the screen\'s middle, the aim (owner, 2026-12-11: "exactly centered"), with no transform (the handoff\'s scale is its layers\' own, round that centre)', () => {
+    // On a whole pixel, its centre within half a pixel of the aim; a whole-pixel fallback first.
+    expect(box).toContain(`left: round(nearest, calc(50% - ${RETICLE_CENTRE.x}px), 1px);`)
+    expect(box).toContain(`top: round(nearest, calc(50% - ${RETICLE_CENTRE.y}px), 1px);`)
+    expect(box).toContain(`top: calc(50% - ${RETICLE_CENTRE.y}px);`)
+    expect(box).not.toContain('transform')
+    // The layers' box is 2 px bigger all round, so their origin is the centre 2 px in.
+    expect(layers).toContain(`transform-origin: ${RETICLE_CENTRE.x + 2}px ${RETICLE_CENTRE.y + 2}px;`)
+    // The mouse cursor clicks with the same centre (owner, 2026-12-11: "the exact center of the triangle").
+    expect(CURSOR_HOTSPOT).toEqual(RETICLE_CENTRE)
+    expect(Number.isInteger(RETICLE_CENTRE.x) && Number.isInteger(RETICLE_CENTRE.y)).toBe(true)
   })
 
   it('hides while the drawn triangle stands in for the mouse over a card', () => {
-    expect(css).toContain(`:root[${ON_ATTR}] .terrain-crosshair { visibility: hidden; }`)
+    expect(css).toContain(`:root[${ON_ATTR}] :is(.terrain-crosshair, .terrain-crosshair-ring) { visibility: hidden; }`)
   })
 
-  it('hides while a mouse MAIN wants captured is free, so the real cursor is the only triangle (hooks/useMouseLock.ts FREE_ATTR)', () => {
-    // Not while the tutorial pulses it (the MINE step).
-    expect(css).toContain(':root[data-mouse-free] .terrain-crosshair:not(.demo-pulse) { visibility: hidden; }')
+  it('hides while the mouse is free, so the real cursor is the only triangle (hooks/useMouseLock.ts FREE_ATTR), save while it lets go; the tutorial\'s pulse too, unless kept', () => {
+    expect(css).toContain(':root[data-mouse-free]:not([data-reticle-motion^="release"]) .terrain-crosshair { visibility: hidden; }')
+    // Kept, it never beats the drawn triangle, the bag or the phone's menu.
+    expect(css).toContain(':root[data-mouse-free="keep-pulse"]:not([data-vcursor]):not(:has(.terrainview.is-bag)) .terrain-crosshair.demo-pulse:not(.is-covered) { visibility: visible; }')
+  })
+
+  it('hides under the open bag, which it is no longer inside (review of #1239)', () => {
+    expect(css).toContain('body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) { visibility: hidden; }')
   })
 })

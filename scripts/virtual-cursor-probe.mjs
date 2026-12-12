@@ -55,7 +55,7 @@ const cursors = await page.evaluate(() => {
   b.remove(); a.remove(); i.remove()
   return { out, fine: matchMedia('(hover: hover) and (pointer: fine)').matches }
 })
-check('the real cursor is the triangle on a button, a link, a field and the page', cursors.out.every((c) => c.includes('triangle-32.png') && c.includes('16 29')), `${cursors.out[0]} (fine pointer ${cursors.fine})`)
+check('the real cursor is the triangle on a button, a link, a field and the page', cursors.out.every((c) => c.includes('triangle-20.png') && c.includes('10 8')), `${cursors.out[0]} (fine pointer ${cursors.fine})`)
 
 // TERRAIN, with blocks in the bag so it has something to click and scroll.
 await page.mouse.click(640, 120)

@@ -4,13 +4,15 @@
  * tutorial/gate.ts tutorialDeclined):
  *
  * - the ✕ pressed through the card's real onClick: the run ends kept as declined, and for that identity nothing
- *   teaches in its place, on this load, after a reload and after its first moves: no WHAT CHANGED card and no hint
- *   after it (marked seen: store/whatChanged.ts tourTaught), no tutorial toast (tutorial/toast.ts); the first visit's
+ *   teaches in its place, on this load, after a reload and after its first moves: no tutorial toast
+ *   (tutorial/toast.ts); the first visit's
  *   steps ("1 of 3") are terrain/__tests__/stepBoxDeclined.test.tsx;
  * - a player with a chain who opens the tutorial on purpose (RESTART) and closes its welcome has only skipped it:
- *   no lasting no, WHAT CHANGED and the toast as before; nor is a welcome closed before this change a no;
+ *   no lasting no, the toast as before; nor is a welcome closed before this change a no;
  * - FIND IT works as before, and a run skipped after it still gets what a skip got before;
  * - opened on purpose afterwards (the menu's RESTART TUTORIAL or RESUME TUTORIAL), it runs in full, and the no is gone.
+ * The WHAT CHANGED card and the VIEW hint after it are gone (owner, 2026-12-11; store/__tests__/noWhatChanged.test.ts):
+ * on none of these paths does anything wait for them.
  * No network.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -56,10 +58,8 @@ vi.mock('../../store/useCyberspace', async (orig) => {
 import { mount, type Host, type Mounted } from '../../test/elementRoot'
 import { useCyberspace } from '../../store/useCyberspace'
 import { resumeStepFor, resumeTutorial, useTutorial, watchFirstArrival } from '../../store/useTutorial'
-import { useTerrain } from '../../store/useTerrain'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { useDemo } from '../../store/useDemo'
-import { CHANGED_PREFIX, changedCardDue, offerHints, useWhatChanged } from '../../store/whatChanged'
 import { PROGRESS_PREFIX, TUTORIAL_SWITCH_KEY, WELCOME_STEP, noteLanding, readProgress, takeTutorialAsk, tutorialDeclined, useTutorialSwitch, writeProgress } from '../gate'
 import { TOAST_PREFIX, forgetTutorialToast, toastFits } from '../toast'
 import { TUTORIAL_SCRIPT } from '../script'
@@ -103,20 +103,9 @@ async function arrive(): Promise<void> {
   card = await mount(<TutorialCoach />)
 }
 
-/**
- * What teaches on screen for the identity now, outside a run: the WHAT CHANGED card due, the VIEW hint in the line
- * over the hotbar (as it would follow the card, the card taken as seen), and the tutorial toast.
- */
-function nags(): { card: boolean; hint: string | null; toast: boolean } {
-  const due = changedCardDue()
-  const seenWas = localStorage.getItem(CHANGED_PREFIX + pubkey())
-  localStorage.setItem(CHANGED_PREFIX + pubkey(), '1')
-  useTerrain.setState({ active: true, message: null })
-  offerHints()
-  const hint = useTerrain.getState().message
-  if (seenWas === null) localStorage.removeItem(CHANGED_PREFIX + pubkey())
-  useTerrain.setState({ active: false, message: null })
-  return { card: due, hint, toast: toastFits(pubkey()) }
+/** What teaches on screen for the identity now, outside a run: the tutorial toast. */
+function nags(): { toast: boolean } {
+  return { toast: toastFits(pubkey()) }
 }
 
 /** A reload: the run in memory gone, the stores read again from what was kept (the progress stays). */
@@ -149,7 +138,6 @@ beforeEach(() => {
   localStorage.removeItem(TOAST_PREFIX + pubkey())
   useTutorial.setState({ script: TUTORIAL_SCRIPT })
   useNewcomer.setState({ record: { seen: [] } })
-  useWhatChanged.setState({ open: false })
 })
 afterEach(async () => {
   await card?.unmount()
@@ -164,7 +152,7 @@ describe('a first arrival closes the welcome with its ✕', () => {
     expect(TUTORIAL_SCRIPT.steps[0].modal).toBe(true)
   })
 
-  it('ends the run, kept as a no for that identity; WHAT CHANGED and its hints marked seen', async () => {
+  it('ends the run, kept as a no for that identity', async () => {
     await arrive()
     expect(stepId()).toBe('welcome')
     expect(tutorialDeclined(pubkey())).toBe(false)
@@ -172,26 +160,18 @@ describe('a first arrival closes the welcome with its ✕', () => {
     expect(T().active).toBe(false)
     expect(readProgress(pubkey())).toEqual({ step: 'welcome', ended: 'skipped', declined: true })
     expect(tutorialDeclined(pubkey())).toBe(true)
-    expect(localStorage.getItem(CHANGED_PREFIX + pubkey())).toBe('1')
   })
 
-  it('nothing teaches in its place: no WHAT CHANGED card, no VIEW hint, no toast; after a reload and a first move too', async () => {
+  it('nothing teaches in its place: no toast; after a reload and a first move too', async () => {
     await arrive()
     await closeWelcome()
-    expect(nags()).toEqual({ card: false, hint: null, toast: false })
+    expect(nags()).toEqual({ toast: false })
     await reload()
     expect(T().active).toBe(false)
-    expect(nags()).toEqual({ card: false, hint: null, toast: false })
+    expect(nags()).toEqual({ toast: false })
     // A chain of its own since (it moved): still nothing.
     useCyberspace.setState({ events: [{ id: 'e'.repeat(64) } as never] })
-    expect(nags()).toEqual({ card: false, hint: null, toast: false })
-  })
-
-  it('with no chain, the card waits even had the seen mark not been kept', async () => {
-    await arrive()
-    await closeWelcome()
-    localStorage.removeItem(CHANGED_PREFIX + pubkey())
-    expect(changedCardDue()).toBe(false)
+    expect(nags()).toEqual({ toast: false })
   })
 
   it('another identity on the device keeps its own: a returning one still gets what it got', async () => {
@@ -201,12 +181,12 @@ describe('a first arrival closes the welcome with its ✕', () => {
     writeProgress(other, { step: 'box', ended: 'skipped' })
     useCyberspace.setState({ identity: { pubkey: other, npub: '' }, selfCheck: { pubkey: other, status: 'found' } })
     expect(tutorialDeclined(other)).toBe(false)
-    expect(nags()).toEqual({ card: true, hint: 'TAB · VIEW', toast: true })
+    expect(nags()).toEqual({ toast: true })
   })
 })
 
 describe('a player with a chain closes a welcome they opened on purpose', () => {
-  it('RESTART, then the ✕: a skip, no lasting no; WHAT CHANGED and the toast as before', async () => {
+  it('RESTART, then the ✕: a skip, no lasting no; the toast as before', async () => {
     withChain()
     card = await mount(<TutorialCoach />)
     T().start({ restart: true })
@@ -217,15 +197,14 @@ describe('a player with a chain closes a welcome they opened on purpose', () => 
     expect(readProgress(pubkey())).toMatchObject({ step: 'welcome', ended: 'skipped' })
     expect(readProgress(pubkey())?.declined).toBeUndefined()
     expect(tutorialDeclined(pubkey())).toBe(false)
-    expect(localStorage.getItem(CHANGED_PREFIX + pubkey())).toBeNull()
-    expect(nags()).toEqual({ card: true, hint: 'TAB · VIEW', toast: true })
+    expect(nags()).toEqual({ toast: true })
   })
 
-  it('a welcome closed before this change (skipped on the welcome, no mark): the card for a player with a chain, as before', () => {
+  it('a welcome closed before this change (skipped on the welcome, no mark): the toast for a player with a chain, as before', () => {
     withChain()
     writeProgress(pubkey(), { step: 'welcome', ended: 'skipped' })
     expect(tutorialDeclined(pubkey())).toBe(false)
-    expect(nags()).toEqual({ card: true, hint: 'TAB · VIEW', toast: true })
+    expect(nags()).toEqual({ toast: true })
   })
 })
 
@@ -239,19 +218,19 @@ describe('FIND IT, as before', () => {
     expect(readProgress(pubkey())?.ended).toBeUndefined()
   })
 
-  it('a run skipped after it gets what a skip got before: the card, the hint after it, the toast', async () => {
+  it('a run skipped after it gets what a skip got before: the toast', async () => {
     await arrive()
     await findIt()
     T().end('skipped')
     expect(readProgress(pubkey())).toEqual({ step: 'box', ended: 'skipped' })
     expect(tutorialDeclined(pubkey())).toBe(false)
-    expect(nags()).toEqual({ card: true, hint: 'TAB · VIEW', toast: true })
+    expect(nags()).toEqual({ toast: true })
   })
 
-  it('finished: the card and the hint as before, no toast', () => {
+  it('finished: no toast', () => {
     writeProgress(pubkey(), { step: 'choice', ended: 'finished' })
     expect(tutorialDeclined(pubkey())).toBe(false)
-    expect(nags()).toEqual({ card: true, hint: 'TAB · VIEW', toast: false })
+    expect(nags()).toEqual({ toast: false })
   })
 })
 

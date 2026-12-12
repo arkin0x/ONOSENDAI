@@ -69,10 +69,8 @@ for (const screen of SCREENS) {
   })
   if (!entered) { log(name, 'terrain', { error: 'TERRAIN did not open' }); await ctx.close(); continue }
   await page.waitForTimeout(3500)
-  // WHAT CHANGED, the tutorial's chest offer and any other card put away first: a modal hides the controls' box.
+  // The tutorial's chest offer and any other card put away first: a modal hides the controls' box.
   const clearCards = () => page.evaluate(async () => {
-    const wc = (await import('/src/store/whatChanged.ts')).useWhatChanged
-    if (wc.getState().open) wc.getState().dismiss()
     for (const b of document.querySelectorAll('button')) if (/^\s*(LATER|GOT IT|OK)\s*$/.test(b.textContent ?? '')) b.click()
   })
   await page.waitForTimeout(6000)

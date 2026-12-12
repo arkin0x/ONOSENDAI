@@ -21544,25 +21544,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .app .routeov.routeov--view.routeov--cloud { --border-c: rgba(47, 129, 247, 0.6); }
 .app .routeov.routeov--view.routeov--blocked { --border-c: rgba(255, 59, 107, 0.6); }
 
-/* WHAT CHANGED, once per returning identity (hud/WhatChangedCard.tsx; PROPOSAL-v2.md section 6): violet like the hints. */
-.modal__card.changed {
-  width: min(480px, 100%);
-  border-radius: 0;
-  border-color: rgba(169, 139, 255, 0.8);
-  background: rgba(14, 8, 30, 0.96);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.changed__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.changed__head h2 { margin: 0; font-size: 13px; letter-spacing: 0.18em; color: #fff; }
-.changed__row { display: flex; align-items: center; gap: 12px; }
-.changed__icon { flex: 0 0 44px; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; }
-.changed__text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.changed__text b { font-size: 12px; letter-spacing: 0.06em; color: #fff; }
-.changed__text span { font-size: 11px; color: rgba(255, 255, 255, 0.7); }
-.changed__ok { align-self: flex-end; min-height: 44px; min-width: 96px; }
-
 /* ===== blueprints look like blueprints (arkinox, 2026-12-04: "this should show that these are
    blueprints but it doesnst say anything about it ... I'd like blueprints to have a blueprint
    appearance, and maybe their background row in the modal is the blueprint grid too witha slight

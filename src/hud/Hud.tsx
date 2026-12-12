@@ -27,7 +27,6 @@ import { useMenuInset } from '../hooks/useMenuInset'
 import { profileLabel } from '../store/useProfiles'
 import { LoginModal } from './LoginModal'
 import { LogoutButton, SignerStatus } from './SignerControls'
-import { NotificationsButton } from './Notifications'
 import { useProfileView } from '../store/useProfileView'
 import { AvatarsPanel } from './AvatarsPanel'
 import { AgentsPanel } from './AgentsPanel'
@@ -146,8 +145,8 @@ function IdentityPanel(): JSX.Element {
         </div>
       </div>
       <SignerStatus />
+      {/* NOTIFICATIONS moved into the chat, its third tab (owner ruling 2026-12-03; hud/ChatDock.tsx). */}
       <div className="identity__row">
-        <NotificationsButton />
         <button className="identity__change identity__blocked" onClick={() => setMutesOpen(true)} title="Who you blocked and what you muted, on your nostr mute list">
           BLOCKED{blocked > 0 ? ` (${blocked})` : ''}
         </button>

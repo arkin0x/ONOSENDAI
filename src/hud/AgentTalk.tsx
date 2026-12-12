@@ -30,7 +30,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ClipboardList, Copy, FastForward, Hand, MapPin, Send, Square, Target, Trash2, Volume2 } from 'lucide-react'
-import { useAgentConversation } from '../hooks/useAgentConversation'
+import { useAgentConversation, type AgentConversation } from '../hooks/useAgentConversation'
 import { useEscape } from '../hooks/useEscape'
 import { useProfile } from '../hooks/useProfile'
 import type { DmReaction } from '../lib/dm'
@@ -186,26 +186,15 @@ function topVisible(list: HTMLElement): { id: string; offset: number } | null {
 /** Long enough for real orders, short enough to stay one message. */
 const MAX_DM = 4000
 
-export function AgentTalk({ agent, onClose }: { agent: string; onClose: () => void }): JSX.Element {
-  const talk = useAgentConversation(agent)
-  const agentProfile = useProfile(agent)
-  const agentName = agentProfile?.name || 'Your agent'
-  // CLEAR HISTORY asks first: it deletes what this device keeps.
-  const [confirmClear, setConfirmClear] = useState(false)
-  const coordHex = useCyberspace((s) => s.coordHex())
-  const [draft, setDraft] = useState('')
-  // Set by KEEP GOING: the draft goes out with the marker. Cleared when the
-  // draft empties or another order replaces it.
-  const [keepGoing, setKeepGoing] = useState(false)
-  // The message being read aloud, if any; speech stops when TALK closes.
+/**
+ * The messages of one conversation, oldest at the top, with their reactions, COPY and SPEAK: the TALK modal's history
+ * and the chat's AGENTS tab (hud/AgentChat.tsx) draw the same list.
+ */
+export function TalkList({ talk, agentName, className }: { talk: AgentConversation; agentName: string; className?: string }): JSX.Element {
+  // The message being read aloud, if any; speech stops when the list goes.
   const [speaking, setSpeaking] = useState<string | null>(null)
   useEffect(() => () => { if (canSpeak()) window.speechSynthesis.cancel() }, [])
-  // null while the STRATEGY line only shows; text while it is being set.
-  const [strategyDraft, setStrategyDraft] = useState<string | null>(null)
-  // The NO DM INBOX tip, opened by a tap: a title alone never shows on a phone.
-  const [tip, setTip] = useState(false)
   const listRef = useRef<HTMLOListElement>(null)
-  useEscape('modal', true, onClose)
   // Where the reader is (arkinox, 2026-10-11: "the conversation box keeps
   // resetting and shifting as messages are decrypted in the history"). The
   // history decrypts a message at a time and sorts each one in by time, so
@@ -231,6 +220,47 @@ export function AgentTalk({ agent, onClose }: { agent: string; onClose: () => vo
     // Reactions grow a message too, and the history kept on this device lands
     // in one batch before the relays answer: both go through the same anchor.
   }, [talk.messages, talk.reactions])
+
+  return (
+    <ol className={`talk__list${className ? ` ${className}` : ''}`} ref={listRef} aria-label="Messages" onScroll={onListScroll}>
+      {talk.messages.map((m) => {
+        const mine = m.from === talk.me
+        return (
+          <li key={m.id} data-msg={m.id} className={`talk__msg ${mine ? 'talk__msg--mine' : ''}`}>
+            <span className="talk__meta" title={formatStamp(m.at)}>
+              {mine ? 'YOU' : 'AGENT'}{m.strategy ? ' · STRATEGY' : ''}{m.keepGoing ? ' · KEEP GOING' : ''} · {formatAgo(m.at)}
+            </span>
+            <span className="talk__text"><CyberspaceLinkText text={m.text} /></span>
+            {talk.reactions[m.id] && <Reactions list={talk.reactions[m.id]} me={talk.me} agentName={agentName} />}
+            {mine
+              ? <span className="talk__acts"><CopyAction text={m.text} /></span>
+              : <MessageActions id={m.id} text={m.text} speaking={speaking} setSpeaking={setSpeaking} />}
+          </li>
+        )
+      })}
+      {talk.messages.length === 0 && (
+        <li className="avatars__empty">{!talk.historyLoaded ? 'Loading history…' : talk.myInbox.status === 'loading' ? 'Reading your DM inbox…' : talk.myInbox.status === 'ready' ? 'No messages yet.' : 'No messages to show.'}</li>
+      )}
+    </ol>
+  )
+}
+
+export function AgentTalk({ agent, onClose }: { agent: string; onClose: () => void }): JSX.Element {
+  const talk = useAgentConversation(agent)
+  const agentProfile = useProfile(agent)
+  const agentName = agentProfile?.name || 'Your agent'
+  // CLEAR HISTORY asks first: it deletes what this device keeps.
+  const [confirmClear, setConfirmClear] = useState(false)
+  const coordHex = useCyberspace((s) => s.coordHex())
+  const [draft, setDraft] = useState('')
+  // Set by KEEP GOING: the draft goes out with the marker. Cleared when the
+  // draft empties or another order replaces it.
+  const [keepGoing, setKeepGoing] = useState(false)
+  // null while the STRATEGY line only shows; text while it is being set.
+  const [strategyDraft, setStrategyDraft] = useState<string | null>(null)
+  // The NO DM INBOX tip, opened by a tap: a title alone never shows on a phone.
+  const [tip, setTip] = useState(false)
+  useEscape('modal', true, onClose)
 
   const canSend = !talk.blocked && !talk.sending
   const send = (): void => {
@@ -303,26 +333,7 @@ export function AgentTalk({ agent, onClose }: { agent: string; onClose: () => vo
           )}
         </div>
 
-        <ol className="talk__list" ref={listRef} aria-label="Messages" onScroll={onListScroll}>
-          {talk.messages.map((m) => {
-            const mine = m.from === talk.me
-            return (
-              <li key={m.id} data-msg={m.id} className={`talk__msg ${mine ? 'talk__msg--mine' : ''}`}>
-                <span className="talk__meta" title={formatStamp(m.at)}>
-                  {mine ? 'YOU' : 'AGENT'}{m.strategy ? ' · STRATEGY' : ''}{m.keepGoing ? ' · KEEP GOING' : ''} · {formatAgo(m.at)}
-                </span>
-                <span className="talk__text"><CyberspaceLinkText text={m.text} /></span>
-                {talk.reactions[m.id] && <Reactions list={talk.reactions[m.id]} me={talk.me} agentName={agentName} />}
-                {mine
-                  ? <span className="talk__acts"><CopyAction text={m.text} /></span>
-                  : <MessageActions id={m.id} text={m.text} speaking={speaking} setSpeaking={setSpeaking} />}
-              </li>
-            )
-          })}
-          {talk.messages.length === 0 && (
-            <li className="avatars__empty">{!talk.historyLoaded ? 'Loading history…' : talk.myInbox.status === 'loading' ? 'Reading your DM inbox…' : talk.myInbox.status === 'ready' ? 'No messages yet.' : 'No messages to show.'}</li>
-          )}
-        </ol>
+        <TalkList talk={talk} agentName={agentName} />
 
         <div className="talk__orders">
           {quickOrders(coordHex).map((o, i) => {
@@ -379,8 +390,9 @@ export function AgentTalk({ agent, onClose }: { agent: string; onClose: () => vo
 
 /**
  * The TALK modal, wherever it was asked for: TALK on an agent's row, or the
- * notifications toast with the menu shut (arkinox, 2026-10-11). Mounted once,
- * from App, so it does not depend on the AGENTS panel being on screen.
+ * icon beside the agent's name on the chat's AGENTS tab (hud/AgentChat.tsx).
+ * Mounted once, from App, so it does not depend on the AGENTS panel being on
+ * screen.
  */
 export function AgentTalkHost(): JSX.Element | null {
   const talking = useAgentDms((s) => s.talking)

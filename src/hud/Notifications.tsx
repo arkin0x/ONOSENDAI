@@ -1,26 +1,34 @@
 /**
  * Notifications.tsx: reactions and comments that tag you (arkinox, 2026-09-28).
  *
- * Three ways in, one modal:
- * - NOTIFICATIONS in the identity panel, with a pulsing red dot in its top
- *   right corner while anything is unread;
+ * The list is the NOTIFICATIONS tab of the open chat (owner ruling 2026-12-03,
+ * unified-inventory PROPOSAL-v2.1: "CHAT becomes a tabbed overlay: tab 1
+ * (default) region chat; tab 2 Agent chat, supporting several agents; tab 3
+ * notifications"; hud/ChatDock.tsx). It was a modal of its own, opened from
+ * NOTIFICATIONS in the identity panel; the tab does all it did, so that
+ * button and the modal are gone. Ways in:
+ * - the NOTIFICATIONS tab, with how many are unread on it, and the same count
+ *   on the folded CHAT chip;
  * - a toast under XOR BITS while anything is unread, "🤙 (face) and N more…"
- *   (a speech-bubble icon in place of the emoji when the newest is a comment);
- * - the modal itself: every notification, newest first, loading older ones
+ *   (a speech-bubble icon in place of the emoji when the newest is a comment),
+ *   which opens the chat on NOTIFICATIONS;
+ * - the list itself: every notification, newest first, loading older ones
  *   as you scroll, each saying who, what, and what it was on, with one VIEW
  *   button that opens it and lands on what the notification is about: the
  *   comment, glowing, or the reactions (arkinox, 2026-11-14: "view thread,
  *   view shard, and view item seem like they should all be the same action").
- *   What VIEW opens stacks over this modal, which is there again when it
- *   closes (modalStack).
+ *   What VIEW opens stacks over the chat, which is there again, on this tab,
+ *   when it closes (modalStack). An action that goes out into the world
+ *   (leaveModals) folds the chat, as it closed the modal.
  * - New ones, not yet seen, carry the pulsing red dot and a brighter row
- *   while the modal is open; closing it marks them read (useNotifications).
+ *   while the tab is on show; leaving the tab or folding the chat marks them
+ *   read (useNotifications setOpen, kept in step by store/useChat.ts).
  *
  * The toast also says when one of your agents sent you a private message you
  * have not opened (arkinox, 2026-10-11: "or just use the existing
  * notification toast"). That comes first, since an agent may be waiting on
- * an answer, and a tap opens that agent's conversation. Only who sent it is
- * shown, never the words: they are private, and on a shared screen.
+ * an answer, and a tap opens the chat's AGENTS tab on that agent. Only who
+ * sent it is shown, never the words: they are private, and on a shared screen.
  *
  * A local chat line that tags you is one too (arkinox, 2026-10-13: "a tag
  * should probably do something more significant"): "<name> tagged you: <the
@@ -50,17 +58,15 @@ import { useNotifications, POLL_MS } from '../store/useNotifications'
 import { useShards } from '../store/useShards'
 import { useSocialUi } from '../store/useSocialUi'
 import { ProfilePic, ProfileTap } from './ProfileBadge'
-import { Stacked, leaveModals, useModalStack } from './modalStack'
+import { leaveModals, useLeftWith } from './modalStack'
 import { useModalFocus } from '../store/useModalFocus'
 import { openPublishedShard } from '../store/usePublicShard'
 import { useAgentUnread } from '../hooks/useAgentDmWatch'
-import { setTalking } from '../store/useAgentDms'
 import { useChat } from '../store/useChat'
 import { useProfiles } from '../store/useProfiles'
 import { previewText } from '../lib/mentions'
 import { useMutes } from '../store/useMutes'
 import { hidesThing, type Muted } from '../lib/muteList'
-import { ModalClose } from './ui/ModalClose'
 import { spectateFlare } from '../store/flareView'
 import { useFlares } from '../store/useFlares'
 import { FlareClock } from './flare/FlareClock'
@@ -128,21 +134,6 @@ export function useUnread(): number {
   return useNotifications((s) => s.items.filter((n) => n.createdAt > s.lastSeen && !n.quiet && !mutedNote(n, muted)).length)
 }
 
-/** NOTIFICATIONS, for the identity panel. */
-export function NotificationsButton(): JSX.Element {
-  const unread = useUnread()
-  return (
-    <button
-      className="identity__change identity__notif"
-      onClick={() => useNotifications.getState().setOpen(true)}
-      aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
-    >
-      NOTIFICATIONS
-      {unread > 0 && <span className="notif__dot" aria-hidden="true" />}
-    </button>
-  )
-}
-
 /** Under XOR BITS while anything is unread: a message from one of your agents first, then reactions and comments. */
 export function NotificationsToast(): JSX.Element | null {
   const unread = useUnread()
@@ -152,25 +143,27 @@ export function NotificationsToast(): JSX.Element | null {
   const agentUnread = useAgentUnread()
   const agent = agentUnread.latest
   const profile = useProfile(agent ?? latest?.from ?? null)
+  // The list on show already: the toast that leads to it steps aside until the tab is left.
+  const listUp = useChat((s) => s.open && s.tab === 'notifications')
   if (agent) {
     const who = profileLabel(profile, nip19.npubEncode(agent))
     const more = agentUnread.total - 1
     return (
-      <button className="hyperbar notif__toast" onClick={() => setTalking(agent)} aria-label={`${agentUnread.total} unread from your agents. Tap to read.`}>
+      <button className="hyperbar notif__toast" onClick={() => useChat.getState().openTab('agents', agent)} aria-label={`${agentUnread.total} unread from your agents. Tap to read.`}>
         <MessageSquare className="notif__toast-glyph notif__icon" size={16} strokeWidth={2.25} aria-hidden />
         <ProfileTap pubkey={agent} nested><ProfilePic pubkey={agent} size={22} /></ProfileTap>
         <span className="notif__toast-text">{more > 0 ? `${who} messaged you, and ${more} more…` : `${who} messaged you`}</span>
       </button>
     )
   }
-  if (!latest || unread === 0) return null
+  if (!latest || unread === 0 || listUp) return null
   const who = profileLabel(profile, nip19.npubEncode(latest.from))
   // A tag on its own goes straight to its line in chat; with more unread,
   // the list, as for anything else.
   const tag = latest.what === 'mention' && latest.on.type === 'chat' ? latest.on.id : null
   const open = (): void => {
     if (tag && unread === 1) { useNotifications.getState().markSeen(); useChat.getState().reveal(tag); return }
-    useNotifications.getState().setOpen(true)
+    useChat.getState().openTab('notifications')
   }
   const text = unread > 1
     ? (tag ? `${who} tagged you, and ${unread - 1} more…` : `and ${unread - 1} more…`)
@@ -262,7 +255,7 @@ export async function view(n: Notification): Promise<string | null> {
     spectateFlare({ at, plane: n.on.plane, pubkey: n.from })
     return null
   }
-  // Only the latest VIEW opens anything, and only while the list is up: a
+  // Only the latest VIEW opens anything, and only while the list is on show: a
   // slow relay read that answers after the player moved on opens nothing.
   const ticket = ++viewing
   const wanted = (): boolean => ticket === viewing && useNotifications.getState().open
@@ -305,12 +298,12 @@ function Row({ n, words }: { n: Notification; words?: string }): JSX.Element {
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const who = profileLabel(profile, nip19.npubEncode(n.from))
-  // Not seen before: the dot and the brighter row, until the modal closes (useNotifications setOpen).
+  // Not seen before: the dot and the brighter row, until the tab is left (useNotifications setOpen).
   const fresh = useNotifications((s) => n.createdAt > s.lastSeen)
   // Your rows load per identity after the list may already be up (#559): their arrival rewords a shard you hid.
   const me = useCyberspace((s) => s.identity.pubkey)
   useShards((s) => publishedShardOnly(n.on, s.mine, me))
-  // What VIEW opens stacks over this modal, which stays open under it (modalStack).
+  // What VIEW opens stacks over the chat, which stays open on this tab under it (modalStack).
   const go = async (): Promise<void> => {
     setBusy(true); setProblem(null)
     const why = await view(n)
@@ -346,9 +339,11 @@ function Row({ n, words }: { n: Notification; words?: string }): JSX.Element {
   )
 }
 
-/** Every notification, newest first; older ones load as the end of the list comes into view. */
-export function NotificationsModal(): JSX.Element | null {
-  const open = useNotifications((s) => s.open)
+/**
+ * The NOTIFICATIONS tab's body (hud/ChatDock.tsx): every notification, newest first; older ones load as the end of the
+ * list comes into view. Mounted only while the tab is on show, which is the list open (store/useChat.ts).
+ */
+export function NotificationsList(): JSX.Element {
   const all = useNotifications((s) => s.items)
   const muted = useMutes((s) => s.muted)
   const items = useMemo(() => (muted.pubkeys.size + muted.items.size === 0 ? all : all.filter((n) => !mutedNote(n, muted))), [all, muted])
@@ -362,38 +357,26 @@ export function NotificationsModal(): JSX.Element | null {
   const end = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (!open || !end.current) return
+    if (!end.current || typeof IntersectionObserver === 'undefined') return
     const seen = new IntersectionObserver((entries) => {
       if (entries.some((e) => e.isIntersecting)) void useNotifications.getState().loadMore()
     }, { root: list.current, rootMargin: '200px' })
     seen.observe(end.current)
     return () => seen.disconnect()
-  }, [open, items.length, reach])
-  // Escape closes it as a tap outside does (arkinox, 2026-10-01); what VIEW
-  // opens stacks over it, and Escape closes that first (modalStack).
-  useModalStack(open, () => useNotifications.getState().setOpen(false))
+  }, [items.length, reach])
+  // An action that goes out into the world (fly to it, spectate, place it) folds the chat, as it closed the modal
+  // this list was (modalStack leaveModals). Escape folds it as a tap on the fold arrow does (the chat's own closer).
+  useLeftWith(true, () => useChat.getState().setOpen(false))
 
-  if (!open) return null
-  const close = (): void => useNotifications.getState().setOpen(false)
   return (
-    <Stacked>
-    <div className="modal modal--top" role="dialog" aria-modal="true" aria-label="Notifications" onPointerDown={close}>
-      <div className="modal__card secret notif" onPointerDown={(e) => e.stopPropagation()}>
-        <div className="secret__head">
-          <span className="secret__label notif__title">NOTIFICATIONS</span>
-          <ModalClose onClose={close} />
-        </div>
-        <div className="notif__scroll" ref={list}>
-          {trouble && !loading && <RelayTrouble trouble={trouble} onRetry={() => void useNotifications.getState().poll()} />}
-          {!loading && <BackupTrouble onRetry={() => void useNotifications.getState().poll()} />}
-          {items.length === 0 && done && !loading && !trouble && <p className="comments__empty">Nothing yet. Reactions and comments on your moves and hidden items, and chat lines that tag you, land here.</p>}
-          <ul className="notif__list">
-            {items.map((n) => <Row key={n.id} n={n} words={opened[n.id]} />)}
-          </ul>
-          <div ref={end} className="notif__end">{loading ? 'LOADING…' : done && items.length > 0 ? 'THAT IS EVERYTHING' : ''}</div>
-        </div>
-      </div>
+    <div className="notif__scroll chatnotif" ref={list}>
+      {trouble && !loading && <RelayTrouble trouble={trouble} onRetry={() => void useNotifications.getState().poll()} />}
+      {!loading && <BackupTrouble onRetry={() => void useNotifications.getState().poll()} />}
+      {items.length === 0 && done && !loading && !trouble && <p className="comments__empty">Nothing yet. Reactions and comments on your moves and hidden items, and chat lines that tag you, land here.</p>}
+      <ul className="notif__list">
+        {items.map((n) => <Row key={n.id} n={n} words={opened[n.id]} />)}
+      </ul>
+      <div ref={end} className="notif__end">{loading ? 'LOADING…' : done && items.length > 0 ? 'THAT IS EVERYTHING' : ''}</div>
     </div>
-    </Stacked>
   )
 }

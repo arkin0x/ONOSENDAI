@@ -1,6 +1,8 @@
 /**
- * notificationsOverhaul.test.tsx: the notifications modal and what it opens
- * (arkinox, 2026-11-14).
+ * notificationsOverhaul.test.tsx: the notifications list and what it opens
+ * (arkinox, 2026-11-14). The list was a modal; it is the chat's NOTIFICATIONS
+ * tab now (owner ruling 2026-12-03; hud/ChatDock.tsx), so it is mounted as the
+ * open dock on that tab, and closing it is folding the dock or leaving the tab.
  *
  * - One action: every row's button says VIEW, and VIEW lands on what the
  *   notification is about, the comment (glowing) or the reactions.
@@ -53,6 +55,8 @@ vi.mock('../../lib/relay', async (real) => ({
 vi.mock('../../lib/inbox', async (real) => ({ ...(await real<typeof import('../../lib/inbox')>()), relaysFor: async () => ['wss://relay.test'] }))
 // The turning preview draws with WebGL; a test has none.
 vi.mock('../../scene/CardSpin', () => ({ CardSpin: () => null }))
+// The open chat keeps target markers clear of itself (hooks/useCover useGuard), which listens on a real window.
+vi.mock('../../hooks/useCover', async (real) => ({ ...(await real<typeof import('../../hooks/useCover')>()), useGuard: () => () => {} }))
 
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { newShard } from 'sno-core/shards'
@@ -67,7 +71,13 @@ import { landingOf, type Notification } from '../../lib/notifications'
 import { publicObjectTemplate } from '../../lib/published'
 import { escapeTop } from '../../hooks/useEscape'
 import { leaveModals, stackedOpen } from '../modalStack'
-import { NotificationsModal, NotificationsToast, view } from '../Notifications'
+import { NotificationsToast, view } from '../Notifications'
+import { ChatDock } from '../ChatDock'
+import { useChat } from '../../store/useChat'
+
+/** The list on show: the open chat on its NOTIFICATIONS tab. */
+const NotificationsModal = (): JSX.Element => <ChatDock />
+const openList = (): void => useChat.getState().openTab('notifications')
 import { PublicShardModal } from '../SecretModal'
 import { ProfileView } from '../ProfileView'
 import { ProfileTap } from '../ProfileBadge'
@@ -114,6 +124,7 @@ afterEach(async () => {
   await mounted?.unmount()
   mounted = null
   leaveModals()
+  useChat.setState({ open: false, tab: 'chat' })
   useProfileView.setState({ pubkey: null, editing: false })
   usePublicShard.setState({ object: null })
   useModalFocus.setState({ target: null, at: 0 })
@@ -122,7 +133,7 @@ afterEach(async () => {
 describe('one action: VIEW', () => {
   it('every row says VIEW, whatever it is about, and nothing else', async () => {
     seed(T0 + 100)
-    useNotifications.setState({ open: true })
+    openList()
     mounted = await mount(<NotificationsModal />)
     expect(rows(mounted)).toHaveLength(4)
     const labels = mounted.buttons(/^(VIEW|OPENING…)/).map(textOf)
@@ -163,7 +174,7 @@ describe('VIEW on a shard you published and hid nowhere', () => {
     const ev = publishedShard()
     relayHeld.shard = ev
     seed(T0 + 100)
-    useNotifications.setState({ open: true })
+    openList()
     mounted = await mount(<><NotificationsModal /><PublicShardModal /></>)
     expect(await view(notes[0])).toBeNull()
     await settled()
@@ -223,7 +234,8 @@ describe('the published shard card', () => {
 
   it('a comment on someone else\'s published shard that tags you says "a shard", not yours', async () => {
     const OTHER = getPublicKey(generateSecretKey())
-    useNotifications.setState({ me: ME, items: [note({ id: '8'.repeat(64), createdAt: T0, what: 'comment', content: 'hi', on: { type: 'item', id: 'f'.repeat(64), kind: 33331, address: `33331:${OTHER}:x` } })], lastSeen: T0, open: true, loading: false, done: true, trouble: null })
+    useNotifications.setState({ me: ME, items: [note({ id: '8'.repeat(64), createdAt: T0, what: 'comment', content: 'hi', on: { type: 'item', id: 'f'.repeat(64), kind: 33331, address: `33331:${OTHER}:x` } })], lastSeen: T0, open: false, loading: false, done: true, trouble: null })
+    openList()
     mounted = await mount(<NotificationsModal />)
     expect(mounted.says('commented on a shard')).toBe(true)
     expect(mounted.says('your hidden item')).toBe(false)
@@ -231,9 +243,9 @@ describe('the published shard card', () => {
 })
 
 describe('closing comes back to the modal underneath', () => {
-  it('Escape on the shard card shows the notifications again; again closes them', async () => {
+  it('Escape on the shard card shows the notifications again; again folds the chat they are in', async () => {
     seed(T0 + 100)
-    useNotifications.getState().setOpen(true)
+    openList()
     mounted = await mount(<><NotificationsModal /><PublicShardModal /></>)
     usePublicShard.getState().open(objectFromEvent(publishedShard())!)
     await settled()
@@ -249,14 +261,14 @@ describe('closing comes back to the modal underneath', () => {
 
   it('✕ on the shard card does the same as Escape', async () => {
     seed(T0 + 100)
-    useNotifications.getState().setOpen(true)
+    openList()
     mounted = await mount(<><NotificationsModal /><PublicShardModal /></>)
     usePublicShard.getState().open(objectFromEvent(publishedShard())!)
     await settled()
     const closes = mounted.all().filter((h) => h.type === 'button' && h.props['aria-label'] === 'Close')
-    expect(closes).toHaveLength(2)
-    // The shard card's ✕ (it mounts after the notifications in this tree).
-    ;(closes[1].props.onClick as () => void)()
+    // The shard card's ✕ (the chat folds with its own arrow, not a ✕).
+    expect(closes).toHaveLength(1)
+    ;(closes[0].props.onClick as () => void)()
     await settled()
     expect(usePublicShard.getState().object).toBeNull()
     expect(useNotifications.getState().open).toBe(true)
@@ -264,7 +276,7 @@ describe('closing comes back to the modal underneath', () => {
 
   it('leaving for the world closes the whole stack', async () => {
     seed(T0 + 100)
-    useNotifications.getState().setOpen(true)
+    openList()
     mounted = await mount(<><NotificationsModal /><PublicShardModal /></>)
     usePublicShard.getState().open(objectFromEvent(publishedShard())!)
     await settled()
@@ -278,7 +290,7 @@ describe('closing comes back to the modal underneath', () => {
 describe('new and read', () => {
   it('rows newer than the last look carry the dot and the lit row while the modal is open', async () => {
     seed(T0 + 15)
-    useNotifications.getState().setOpen(true)
+    openList()
     mounted = await mount(<NotificationsModal />)
     const fresh = rows(mounted).map((r) => String(r.props.className).includes('is-new'))
     expect(fresh).toEqual([true, true, false, false])
@@ -332,7 +344,7 @@ describe('new and read', () => {
 describe('an avatar opens the profile, and closing it comes back', () => {
   it('a row\'s picture and name open the profile over the notifications; Escape returns to them', async () => {
     seed(T0 + 100)
-    useNotifications.getState().setOpen(true)
+    openList()
     mounted = await mount(<><NotificationsModal /><ProfileView /></>)
     const taps = mounted.all().filter((h) => h.type === 'button' && String(h.props.className ?? '').includes('profile-tap'))
     expect(taps.length).toBeGreaterThanOrEqual(8)

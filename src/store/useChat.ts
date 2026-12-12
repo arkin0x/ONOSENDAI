@@ -88,11 +88,22 @@ function loadMuted(): boolean {
 
 export type SendStatus = 'idle' | 'signing' | 'sending' | 'error'
 
+/**
+ * The open dock's tabs (owner ruling 2026-12-03, unified-inventory PROPOSAL-v2.1: "CHAT becomes a tabbed overlay: tab 1
+ * (default) region chat; tab 2 Agent chat, supporting several agents; tab 3 notifications"). CHAT is the region's talk,
+ * AGENTS the private talk with your agents, NOTIFICATIONS the list that was its own modal before.
+ */
+export type ChatTab = 'chat' | 'agents' | 'notifications'
+
 interface ChatState {
   lines: ChatLine[]
   /** Whether the dock is unfolded. Folded by default; a message unfolds it. */
   open: boolean
-  /** Lines that arrived while the dock was folded; the chip's dot while above 0. */
+  /** The open dock's tab. Unfolding by the chip, `/`, a line arriving or a tag opens CHAT, the default. */
+  tab: ChatTab
+  /** The agent AGENTS shows, or null for the default (the one with the newest unread, else the first). */
+  agent: string | null
+  /** Lines that arrived while CHAT was not on show (folded, or another tab); the chip's dot while above 0. */
   unread: number
   /**
    * Of those, the lines that tagged you (arkinox, 2026-10-13): while above 0
@@ -111,7 +122,10 @@ interface ChatState {
   focusOnOpen: boolean
   sendStatus: SendStatus
   sendError: string | null
+  /** Unfold on CHAT, or fold. */
   setOpen: (open: boolean) => void
+  /** Unfold on a tab (the notifications toast: NOTIFICATIONS; an agent's message: AGENTS on that agent), or switch to it. */
+  openTab: (tab: ChatTab, agent?: string | null) => void
   toggleMuted: () => void
   setDraft: (draft: string) => void
   /** Remember someone picked from the @ list, so send can turn their @Name into nostr:npub. */
@@ -202,6 +216,8 @@ const CHAT_SWITCHED = 'You switched identity while this line was on its way, so 
 export const useChat = create<ChatState>((set, get) => ({
   lines: loadLines(),
   open: false,
+  tab: 'chat',
+  agent: null,
   unread: 0,
   mentionsUnread: 0,
   revealId: null,
@@ -213,7 +229,15 @@ export const useChat = create<ChatState>((set, get) => ({
   sendStatus: 'idle',
   sendError: null,
 
-  setOpen: (open) => set(open ? { open, unread: 0, mentionsUnread: 0 } : { open }),
+  setOpen: (open) => set(open ? { open, tab: 'chat', unread: 0, mentionsUnread: 0 } : { open }),
+
+  // CHAT on show reads its lines; another tab leaves them counted, on CHAT's tab and the chip.
+  openTab: (tab, agent) => set({
+    open: true,
+    tab,
+    ...(agent !== undefined ? { agent } : {}),
+    ...(tab === 'chat' ? { unread: 0, mentionsUnread: 0 } : {}),
+  }),
 
   toggleMuted: () => {
     const muted = !get().muted
@@ -228,10 +252,10 @@ export const useChat = create<ChatState>((set, get) => ({
 
   startTo: (mention) => {
     const next = prependMention(get().draft, get().picked, mention, MAX_CHAT_LENGTH)
-    set({ draft: next.draft, picked: next.picked, open: true, unread: 0, mentionsUnread: 0, focusOnOpen: true, caretOnOpen: next.caret })
+    set({ draft: next.draft, picked: next.picked, open: true, tab: 'chat', unread: 0, mentionsUnread: 0, focusOnOpen: true, caretOnOpen: next.caret })
   },
 
-  reveal: (lineId) => set({ open: true, unread: 0, mentionsUnread: 0, revealId: lineId }),
+  reveal: (lineId) => set({ open: true, tab: 'chat', unread: 0, mentionsUnread: 0, revealId: lineId }),
 
   send: async () => {
     const text = get().draft.trim()
@@ -331,11 +355,15 @@ export const useChat = create<ChatState>((set, get) => ({
     // over the controls on a phone (holdFolded), nor under No HUD
     // (quietUnfold): there it stays folded, the line counts as unread, and the
     // chip carries the dot until it is opened.
-    const unfold = chatUnfolds(fromOthers, get().open)
-    const seen = get().open || unfold
+    // Unfolding by itself, it opens on CHAT; already open on AGENTS or NOTIFICATIONS, it stays there and the
+    // lines are counted on CHAT's tab (the dock never switches tab under your finger).
+    const wasOpen = get().open
+    const unfold = chatUnfolds(fromOthers, wasOpen)
+    const seen = wasOpen ? get().tab === 'chat' : unfold
     set({
       lines,
-      open: unfold ? true : get().open,
+      open: unfold ? true : wasOpen,
+      ...(!wasOpen && unfold ? { tab: 'chat' as const } : {}),
       unread: seen ? 0 : get().unread + theirs,
       mentionsUnread: seen ? 0 : get().mentionsUnread + tagged.length,
     })
@@ -353,6 +381,20 @@ export const useChat = create<ChatState>((set, get) => ({
     set({ lines: [], unread: 0, mentionsUnread: 0, revealId: null })
   },
 }))
+
+/**
+ * NOTIFICATIONS on show is the notifications list open (store/useNotifications.ts setOpen): its new rows keep their
+ * dots while it is up, and leaving the tab or folding the dock reads them, as closing the old modal did. Kept in step
+ * from here, whatever changed the dock (a tap, Escape, a line arriving, leaveModals).
+ */
+function notificationsOnShow(s: Pick<ChatState, 'open' | 'tab'>): boolean {
+  return s.open && s.tab === 'notifications'
+}
+useChat.subscribe((s, was) => {
+  const on = notificationsOnShow(s)
+  if (on === notificationsOnShow(was)) return
+  if (useNotifications.getState().open !== on) useNotifications.getState().setOpen(on)
+})
 
 if (import.meta.env.DEV && typeof window !== 'undefined') {
   ;(window as unknown as { __chat: typeof useChat }).__chat = useChat

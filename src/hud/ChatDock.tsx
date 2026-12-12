@@ -25,12 +25,25 @@
  * Lines show those references as @Name, and a line that mentions you is
  * tinted. A `cyberspace:` or `web+cyberspace:` link in a line is tappable and
  * opens its place, as a /C/ link does (hud/CyberspaceLinkText.tsx).
+ *
+ * Three tabs (owner ruling 2026-12-03, unified-inventory PROPOSAL-v2.1: "CHAT
+ * becomes a tabbed overlay: tab 1 (default) region chat; tab 2 Agent chat,
+ * supporting several agents; tab 3 notifications"), in the BAG's tab look
+ * (terrain/TerrainView.tsx, styles.css .terrain-sheet__tab):
+ * - CHAT, the default: the region's talk, as above (ChatRoom);
+ * - AGENTS: the private talk with your agents (hud/AgentChat.tsx);
+ * - NOTIFICATIONS: the notifications list, which was a modal of its own
+ *   (hud/Notifications.tsx NotificationsList).
+ * Each tab carries what is unread on it: CHAT the dot or the @ count, AGENTS
+ * and NOTIFICATIONS a count. Folded, the chip shows the @ count first, then
+ * how many notifications and agent messages are unread, then the dot. The
+ * open dock keeps one height whichever tab is shown, so the tabs never move.
  */
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { nip19 } from 'nostr-tools'
 import { MessageSquare, SendHorizontal, Trash2, Volume2, VolumeX, ChevronDown, Bot, AtSign } from 'lucide-react'
-import { linesInPlane, listeningPlane, useChat, sendKey, type ChatLine } from '../store/useChat'
+import { linesInPlane, listeningPlane, useChat, sendKey, type ChatLine, type ChatTab } from '../store/useChat'
 import { useCyberspace } from '../store/useCyberspace'
 import { useSecrets } from '../store/useSecrets'
 import { ProfilePic, ProfileTap } from './ProfileBadge'
@@ -48,6 +61,9 @@ import { useBuilder } from '../store/useBuilder'
 import { usePresence } from '../store/usePresence'
 import { useProfiles, profileLabel } from '../store/useProfiles'
 import { useMyAgents } from '../hooks/useMyAgents'
+import { useAgentUnread } from '../hooks/useAgentDmWatch'
+import { AgentChat } from './AgentChat'
+import { NotificationsList, useUnread } from './Notifications'
 import { activeMention, buildCandidates, filterCandidates, insertMention, mentionsMe, segments, type Candidate } from '../lib/mentions'
 import { useMutes } from '../store/useMutes'
 import { hidesThing } from '../lib/muteList'
@@ -140,8 +156,28 @@ function NoGoal(): null {
   return null
 }
 
+/** The open dock's tabs, in order (owner ruling 2026-12-03). */
+export const CHAT_TABS: ReadonlyArray<{ id: ChatTab; word: string }> = [
+  { id: 'chat', word: 'CHAT' },
+  { id: 'agents', word: 'AGENTS' },
+  { id: 'notifications', word: 'NOTIFICATIONS' },
+]
+
+/** A count as a badge shows it: 99 and over as 99+. */
+export function badgeCount(n: number): string {
+  return n > 99 ? '99+' : String(n)
+}
+
+/** What a tab's words say to assistive tech, with what is unread on it. */
+function tabName(word: string, count: number, mentions: number, dot: boolean): string {
+  if (mentions > 0) return `${word}, ${mentions} ${mentions === 1 ? 'line tags' : 'lines tag'} you`
+  if (count > 0) return `${word}, ${count} unread`
+  return dot ? `${word}, new` : word
+}
+
 export function ChatDock(): JSX.Element {
   const open = useChat((s) => s.open)
+  const tab = useChat((s) => s.tab)
   // A target marker on the screen's edge stands clear of the chat, open or folded to its chip (hooks/useCover useGuard).
   const guardRef = useGuard()
   // VIEW with a finger keeps CHAT on its plate and puts the star and GOAL beside it (styles.css, VIEW on a touch screen).
@@ -149,9 +185,127 @@ export function ChatDock(): JSX.Element {
   const starGuard = useGuard()
   const goalGuard = useGuard()
   const partGuards = useMemo(() => ({ star: starGuard, goal: goalGuard }), [starGuard, goalGuard])
-  const lines = useChat((s) => s.lines)
   const unread = useChat((s) => s.unread)
   const mentionsUnread = useChat((s) => s.mentionsUnread)
+  // What is unread on the other two tabs: the notifications not yet seen and your agents' messages not yet opened.
+  const notesUnread = useUnread()
+  const agentsUnread = useAgentUnread().total
+  const elsewhere = notesUnread + agentsUnread
+  // MAIN looking back along your chain (store/mainHistory.ts) keeps MAIN's row as it was: CHAT on its plate, never the
+  // lone star the spot on screen being elsewhere would put there (MAIN's own star stays in its column).
+  const mainBack = useMainHistory()
+  const chip = useCyberspace((s) => (mainBack ? 'chat' : bottomChip(s)))
+  // BUILD mode is off your avatar by design, but the star is not what that
+  // spot is for while building: the Builder's overlay and its PLACE buttons
+  // own the moment, so the plain CHAT chip stays instead (useBuilder).
+  const building = useBuilder((s) => s.active)
+  // The chip takes only a click whose press began on it (pressGuard.ts).
+  const chipPress = useMemo(() => pressGuard(), [])
+
+  // Unfolded, the dock is a chip on the Escape stack: Escape folds it when the
+  // caret is elsewhere. In the line, the line's own Escape folds it first.
+  useEscape('chip', open, () => useChat.getState().setOpen(false))
+  // Folded, the chip drops its word to the bubble alone wherever the bottom row has no room for it (owner, 2026-11-24:
+  // "at this size, Chat chip should lose 'chat' and just have the conversation bubble"): measured against what the
+  // row keeps clear of it ([data-chat-avoid], TERRAIN's hotbar), never a breakpoint.
+  const chipRef = useRef<HTMLButtonElement | null>(null)
+  const chipAndGuard = useCallback((el: HTMLButtonElement | null) => { chipRef.current = el; guardRef(el) }, [guardRef])
+  const fullWidth = useRef(0)
+  const [tight, setTight] = useState(false)
+  useEffect(() => {
+    // A test's renderer has no page to measure or listen on.
+    if (open || typeof window.addEventListener !== 'function') return
+    const check = (): void => {
+      const el = chipRef.current
+      if (!el || typeof el.getBoundingClientRect !== 'function') return
+      const r = el.getBoundingClientRect()
+      if (!tight) fullWidth.current = r.width
+      setTight(chipCrowded(r, fullWidth.current, [...document.querySelectorAll('[data-chat-avoid]')].map((o) => o.getBoundingClientRect())))
+    }
+    check()
+    const id = window.setInterval(check, 400)
+    window.addEventListener('resize', check)
+    return () => { window.clearInterval(id); window.removeEventListener('resize', check) }
+  }, [open, tight])
+
+  // The star and GOAL beside it, one centered group (arkinox, 2026-10-14).
+  const starHere = !open && chip === 'star' && !building
+  if (starHere && !viewDock) return <StarGoalGroup guardRef={guardRef} />
+  if (!open) {
+    const said = mentionsUnread > 0
+      ? `Open chat, ${mentionsUnread} ${mentionsUnread === 1 ? 'line tags' : 'lines tag'} you`
+      : elsewhere > 0 ? `Open chat, ${elsewhere} unread` : unread > 0 ? `Open chat, ${unread} new` : 'Open chat'
+    const chatChip = (
+      <button
+        ref={chipAndGuard}
+        className={`chip chatdock__chip chamfered${tight ? ' is-tight' : ''}`}
+        onPointerDown={(e) => chipPress.press(e.timeStamp)}
+        onClick={(e) => { if (chipPress.real(e.detail, e.timeStamp)) useChat.setState({ open: true, tab: 'chat', unread: 0, mentionsUnread: 0, focusOnOpen: false }) }}
+        aria-label={said}
+        title="Chat with whoever is standing here (/)"
+      >
+        <MessageSquare size={11} strokeWidth={2.25} aria-hidden /><span className="chatdock__word"> CHAT</span>
+        {/* A tag outranks the rest: the @ with how many. Then how many notifications and agent messages wait, then
+            the plain dot for a line said while folded. One mark at a time, in the same corner. */}
+        {mentionsUnread > 0
+          ? <span className="chatdock__at" aria-hidden="true">@{mentionsUnread > 1 ? mentionsUnread : ''}</span>
+          : elsewhere > 0
+            ? <span className="chatdock__count" aria-hidden="true">{badgeCount(elsewhere)}</span>
+            : unread > 0 && <span className="chatdock__dot" aria-hidden="true" />}
+      </button>
+    )
+    // VIEW (owner: the star sits right of CHAT), a finger or a mouse: CHAT stays, the star stands beside it. GOAL's slot
+    // over the row is ROUTE's now (hud/TouchControls.tsx; owner, 2026-12-07, item 18).
+    return starHere ? <>{chatChip}<StarGoalGroup partGuards={partGuards} GoalB={NoGoal} /></> : chatChip
+  }
+
+  return (
+    <section ref={guardRef} className={`chatdock chamfered chatdock--${tab}`} aria-label="Chat">
+      <div className="chatdock__tabrow">
+        <div className="terrain-sheet__tabs chatdock__tabs" role="tablist" aria-label="Chat">
+          {CHAT_TABS.map((t) => {
+            const on = tab === t.id
+            // What waits on a tab, never on the one on show (its own rows say it there).
+            const mentions = !on && t.id === 'chat' ? mentionsUnread : 0
+            const count = on ? 0 : t.id === 'agents' ? agentsUnread : t.id === 'notifications' ? notesUnread : 0
+            const dot = !on && t.id === 'chat' && unread > 0
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                data-tab={t.id}
+                className={`terrain-sheet__tab chatdock__tab${on ? ' is-on' : ''}`}
+                aria-label={tabName(t.word, count, mentions, dot)}
+                onClick={() => useChat.getState().openTab(t.id)}
+              >
+                {t.word}
+                {mentions > 0
+                  ? <span className="chatdock__at chatdock__tabmark" aria-hidden="true">@{mentions > 1 ? mentions : ''}</span>
+                  : count > 0
+                    ? <span className="chatdock__count chatdock__tabmark" aria-hidden="true">{badgeCount(count)}</span>
+                    : dot && <span className="chatdock__dot chatdock__tabmark" aria-hidden="true" />}
+              </button>
+            )
+          })}
+        </div>
+        <button className="chatdock__act chatdock__act--fold" onClick={() => useChat.getState().setOpen(false)} title="Fold the chat away (Esc)" aria-label="Collapse chat">
+          <ChevronDown size={13} strokeWidth={2.25} aria-hidden />
+        </button>
+      </div>
+      <div className="chatdock__panel" role="tabpanel" aria-label={CHAT_TABS.find((t) => t.id === tab)?.word}>
+        {tab === 'chat' && <ChatRoom />}
+        {tab === 'agents' && <AgentChat />}
+        {tab === 'notifications' && <NotificationsList />}
+      </div>
+    </section>
+  )
+}
+
+/** CHAT's tab: the region's talk, its room, sound and clear, the lines and the line to type into. */
+function ChatRoom(): JSX.Element {
+  const lines = useChat((s) => s.lines)
   const revealId = useChat((s) => s.revealId)
   const focusOnOpen = useChat((s) => s.focusOnOpen)
   // The line a tag's notification brought into view, lit for a moment.
@@ -162,20 +316,9 @@ export function ChatDock(): JSX.Element {
   const sendError = useChat((s) => s.sendError)
   const current = useSecrets((s) => s.current)
   const atHead = useCyberspace((s) => s.atHead())
-  // MAIN looking back along your chain (store/mainHistory.ts) keeps MAIN's row as it was: CHAT on its plate, never the
-  // lone star the spot on screen being elsewhere would put there (MAIN's own star stays in its column).
-  const mainBack = useMainHistory()
-  const chip = useCyberspace((s) => (mainBack ? 'chat' : bottomChip(s)))
-  // BUILD mode is off your avatar by design, but the star is not what that
-  // spot is for while building: the Builder's overlay and its PLACE buttons
-  // own the moment, so the plain CHAT chip stays instead (useBuilder).
-  const building = useBuilder((s) => s.active)
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLUListElement>(null)
-  // The chip takes only a click whose press began on it (pressGuard.ts).
-  const chipPress = useMemo(() => pressGuard(), [])
   const now = Math.floor(Date.now() / 1000)
-
   // Mentions (arkinox, 2026-10-11): where the caret is, and the "@" whose
   // list was dismissed with Escape, so the list stays shut until a new one.
   const me = useCyberspace((s) => s.identity.pubkey)
@@ -187,7 +330,7 @@ export function ChatDock(): JSX.Element {
   const [caret, setCaret] = useState(0)
   const [dismissed, setDismissed] = useState<number | null>(null)
   const [highlight, setHighlight] = useState(0)
-  const typing = open ? activeMention(draft, caret) : null
+  const typing = activeMention(draft, caret)
   const picking = typing !== null && typing.start !== dismissed
   const candidates = useMemo(
     () => buildCandidates(Object.keys(people).filter((pk) => !blocked.has(pk)), agents, (pk) => profiles[pk], (pk) => profileLabel(profiles[pk], nip19.npubEncode(pk))),
@@ -227,17 +370,16 @@ export function ChatDock(): JSX.Element {
   const plane = useCyberspace((s) => listeningPlane(s))
   const shown = useMemo(() => linesInPlane(lines, plane).filter((l) => !hidesThing(hidden, { authors: [l.from], ids: [l.id] }, me)).slice(-SHOWN), [lines, plane, hidden, me])
 
-  // Unfolding puts the caret in the line, and the newest line in view.
+  // Unfolding (or coming back to CHAT) puts the newest line in view. Mounted only while CHAT is on show.
   useEffect(() => {
-    if (!open) return
     const el = list.current
     if (el) el.scrollTop = el.scrollHeight
-  }, [open, lines.length])
+  }, [lines.length])
 
   // Also when already open: CHAT on an avatar card asks for the caret with
   // the dock up, and the caret goes after the tag it put at the start.
   useEffect(() => {
-    if (!open || !focusOnOpen) return
+    if (!focusOnOpen) return
     const at = useChat.getState().caretOnOpen
     useChat.setState({ focusOnOpen: false, caretOnOpen: null })
     requestAnimationFrame(() => {
@@ -246,12 +388,12 @@ export function ChatDock(): JSX.Element {
       el.focus()
       if (at !== null) { el.setSelectionRange(at, at); setCaret(at) }
     })
-  }, [open, focusOnOpen])
+  }, [focusOnOpen])
 
   // A tag's notification, tapped: that line in view, after the scroll to the
   // newest above has run, and lit briefly so the eye finds it.
   useEffect(() => {
-    if (!open || !revealId) return
+    if (!revealId) return
     useChat.setState({ revealId: null })
     const row = list.current?.querySelector<HTMLElement>(`[data-line="${CSS.escape(revealId)}"]`)
     if (!row) return
@@ -259,56 +401,7 @@ export function ChatDock(): JSX.Element {
     setFlashed(revealId)
     const t = window.setTimeout(() => setFlashed((f) => (f === revealId ? null : f)), 1600)
     return () => window.clearTimeout(t)
-  }, [open, revealId])
-  // Unfolded, the dock is a chip on the Escape stack: Escape folds it when the
-  // caret is elsewhere. In the line, the line's own Escape folds it first.
-  useEscape('chip', open, () => useChat.getState().setOpen(false))
-  // Folded, the chip drops its word to the bubble alone wherever the bottom row has no room for it (owner, 2026-11-24:
-  // "at this size, Chat chip should lose 'chat' and just have the conversation bubble"): measured against what the
-  // row keeps clear of it ([data-chat-avoid], TERRAIN's hotbar), never a breakpoint.
-  const chipRef = useRef<HTMLButtonElement | null>(null)
-  const chipAndGuard = useCallback((el: HTMLButtonElement | null) => { chipRef.current = el; guardRef(el) }, [guardRef])
-  const fullWidth = useRef(0)
-  const [tight, setTight] = useState(false)
-  useEffect(() => {
-    if (open) return
-    const check = (): void => {
-      const el = chipRef.current
-      if (!el) return
-      const r = el.getBoundingClientRect()
-      if (!tight) fullWidth.current = r.width
-      setTight(chipCrowded(r, fullWidth.current, [...document.querySelectorAll('[data-chat-avoid]')].map((o) => o.getBoundingClientRect())))
-    }
-    check()
-    const id = window.setInterval(check, 400)
-    window.addEventListener('resize', check)
-    return () => { window.clearInterval(id); window.removeEventListener('resize', check) }
-  }, [open, tight])
-
-  // The star and GOAL beside it, one centered group (arkinox, 2026-10-14).
-  const starHere = !open && chip === 'star' && !building
-  if (starHere && !viewDock) return <StarGoalGroup guardRef={guardRef} />
-  if (!open) {
-    const chatChip = (
-      <button
-        ref={chipAndGuard}
-        className={`chip chatdock__chip chamfered${tight ? ' is-tight' : ''}`}
-        onPointerDown={(e) => chipPress.press(e.timeStamp)}
-        onClick={(e) => { if (chipPress.real(e.detail, e.timeStamp)) useChat.setState({ open: true, unread: 0, mentionsUnread: 0, focusOnOpen: false }) }}
-        aria-label={mentionsUnread > 0 ? `Open chat, ${mentionsUnread} ${mentionsUnread === 1 ? 'line tags' : 'lines tag'} you` : unread > 0 ? `Open chat, ${unread} new` : 'Open chat'}
-        title="Chat with whoever is standing here (/)"
-      >
-        <MessageSquare size={11} strokeWidth={2.25} aria-hidden /><span className="chatdock__word"> CHAT</span>
-        {/* A tag outranks a plain line: the @ with how many, in place of the dot. */}
-        {mentionsUnread > 0
-          ? <span className="chatdock__at" aria-hidden="true">@{mentionsUnread > 1 ? mentionsUnread : ''}</span>
-          : unread > 0 && <span className="chatdock__dot" aria-hidden="true" />}
-      </button>
-    )
-    // VIEW (owner: the star sits right of CHAT), a finger or a mouse: CHAT stays, the star stands beside it. GOAL's slot
-    // over the row is ROUTE's now (hud/TouchControls.tsx; owner, 2026-12-07, item 18).
-    return starHere ? <>{chatChip}<StarGoalGroup partGuards={partGuards} GoalB={NoGoal} /></> : chatChip
-  }
+  }, [revealId])
 
   const busy = sendStatus === 'signing' || sendStatus === 'sending'
   const trackCaret = (el: HTMLInputElement): void => setCaret(el.selectionStart ?? el.value.length)
@@ -328,12 +421,11 @@ export function ChatDock(): JSX.Element {
   }
 
   return (
-    // is-picking: while the @ list is open the log gives up its height to it,
-    // never the list to the log (styles.css, .chatdock.is-picking).
-    <section ref={guardRef} className={`chatdock chamfered${picking ? ' is-picking' : ''}`} aria-label="Chat">
+    // While the @ list is open the log gives up its height to it, never the list to the log (styles.css,
+    // .chatdock:has(.chat__picker)).
+    <>
       <header className="chatdock__head">
         <span className="chatdock__title">
-          <MessageSquare size={12} strokeWidth={2.25} aria-hidden /> CHAT
           <span className="chatdock__room" title="The region a line reaches: everyone whose passive scan covers this cube">{room}</span>
         </span>
         <span className="chatdock__acts">
@@ -342,9 +434,6 @@ export function ChatDock(): JSX.Element {
           </button>
           <button className="chatdock__act" onClick={() => { if (lines.length === 0 || window.confirm('Forget every line on this device?')) useChat.getState().clear() }} title="Clear the chat on this device" aria-label="Clear chat">
             <Trash2 size={12} strokeWidth={2.25} aria-hidden />
-          </button>
-          <button className="chatdock__act chatdock__act--fold" onClick={() => useChat.getState().setOpen(false)} title="Fold the chat away (Esc)" aria-label="Collapse chat">
-            <ChevronDown size={13} strokeWidth={2.25} aria-hidden />
           </button>
         </span>
       </header>
@@ -418,6 +507,6 @@ export function ChatDock(): JSX.Element {
       </form>
       {sendStatus === 'error' && sendError && <p className="chat__error">{sendError}</p>}
       {busy && <p className="chat__status">{sendStatus === 'signing' ? 'SIGNING' : 'SENDING'}</p>}
-    </section>
+    </>
   )
 }

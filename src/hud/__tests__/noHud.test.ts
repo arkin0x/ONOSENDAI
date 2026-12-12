@@ -398,7 +398,7 @@ describe('the HUD held back while in use (review of #1220)', () => {
     } finally { setQuietUnfold(() => false) }
     // The line still counts as unread: what is not seen (not open, not unfolded) adds to the dot as ever.
     const CHAT = read('store', 'useChat.ts')
-    expect(CHAT).toContain('const unfold = chatUnfolds(fromOthers, get().open)')
+    expect(CHAT).toContain('const unfold = chatUnfolds(fromOthers, wasOpen)')
     expect(CHAT).toContain('unread: seen ? 0 : get().unread + theirs,')
     // So nothing holds the HUD: a chat open before No HUD took over (an earlier unfold) is not the player's.
     expect(chatHeldNext({ wasOpen: true, open: true, noHudOn: true, held: false })).toBe(false)

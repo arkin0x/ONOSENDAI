@@ -46,7 +46,10 @@
     "playwright": "^1.62.1",
     "postprocessing": "^6.39.4",
     "typescript": "^5.6.3",
-    "vite": "^6.4.4",
-    "vitest": "^4.1.11"
+    "vite": "^6.4.6",
+    "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "uuid": "^11.1.1"
   }
 }

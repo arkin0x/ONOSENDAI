@@ -115,10 +115,14 @@ describe('picking your own flare up with PLACE (review of #1250)', () => {
     expect(useFlares.getState().own).toBeNull()
   })
 
-  it('with a block in hand: never picked up by a slip; PLACE does what it does there', async () => {
+  it('with a block in hand: never picked up by a slip, and no block goes into the burning flare', async () => {
     await litThen({ hotbar: [5, 0, 0, 0, 0, 0, 0, 0, 0], slot: 0, counts: { 5: 3 } })
-    T().place(null, { cell: OPEN, eye: null })
+    const pendingBefore = [...terrainSession!.pending.values()].reduce((n, l) => n + l.length, 0)
+    expect(T().place(null, { cell: OPEN, eye: null })).toBe(false)
     expect(useFlares.getState().own).not.toBeNull()
+    // Nothing placed: the block is still carried and nothing new was written into the field.
+    expect(T().inventory.counts[5]).toBe(3)
+    expect([...terrainSession!.pending.values()].reduce((n, l) => n + l.length, 0)).toBe(pendingBefore)
   })
 
   it('out of reach: never picked up', async () => {

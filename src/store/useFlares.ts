@@ -391,7 +391,7 @@ export function takeFlareEvent(ev: NostrEvent): 'lit' | 'out' | null {
   // At most one store update (and one round of listeners) each FLARE_BATCH_MS: the first at once, those that follow
   // within the window together at its end, so a flood redraws the HUD and the scene, and writes the notification
   // list, a few times a second at most (review of #1250).
-  const t = Date.now()
+  const t = performance.now()
   if (flushTimer === null) {
     if (t >= windowUntil) flushFlares()
     else flushTimer = setTimeout(flushFlares, windowUntil - t)
@@ -409,7 +409,7 @@ let windowUntil = 0
 export function flushFlares(): void {
   if (flushTimer !== null) clearTimeout(flushTimer)
   flushTimer = null
-  windowUntil = Date.now() + FLARE_BATCH_MS
+  windowUntil = performance.now() + FLARE_BATCH_MS
   bump({ live: book.live(clock()) })
   const lit = pending
   pending = []

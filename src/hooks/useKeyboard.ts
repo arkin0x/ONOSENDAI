@@ -548,7 +548,7 @@ export function useKeyboard(): void {
       // Escape stack.
       if (event.code === 'Slash') {
         event.preventDefault()
-        useChat.setState({ open: true, unread: 0, focusOnOpen: true })
+        useChat.setState({ open: true, tab: 'chat', unread: 0, focusOnOpen: true })
         return
       }
 

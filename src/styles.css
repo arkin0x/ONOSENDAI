@@ -10147,10 +10147,14 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
      button (from 641px, and on a desktop up to about 1370px). */
   max-width: 480px;
   /* The dock's height cap, a variable so the phone rule below and the @ list
-     rule (.chatdock.is-picking) read the same number (arkinox, 2026-10-18).
+     rule (.chatdock:has(.chat__picker)) read the same number (arkinox, 2026-10-18).
      dvh like the other HUD panels: on a phone browser with its URL bar
      showing, vh is the larger viewport and the dock ran taller than a third. */
-  --chatdock-cap: 33dvh;
+  /* One height whichever tab is shown, so the tabs never move under a finger (owner ruling 2026-12-03, CHAT as a
+     tabbed overlay; hud/ChatDock.tsx). Two fifths of the screen, at least 260px where the screen has room for it
+     (never past half of it), at most 440px. */
+  --chatdock-cap: clamp(min(260px, 50dvh), 40dvh, 440px);
+  height: var(--chatdock-cap);
   max-height: var(--chatdock-cap);
   z-index: 101;
   display: flex;
@@ -10343,10 +10347,11 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
  * the phone dock's 80px off the bottom and the chips stacked top left, which
  * end about 115px down and would cover the dock's header), so a short
  * viewport, the keyboard up or a phone on its side, still shows a name. */
-.chatdock.is-picking {
+.chatdock:has(.chat__picker) {
+  height: max(var(--chatdock-cap), 140px, min(272px, 100dvh - 200px));
   max-height: max(var(--chatdock-cap), 140px, min(272px, 100dvh - 200px));
 }
-.chatdock.is-picking .chat__list {
+.chatdock:has(.chat__picker) .chat__list {
   flex: 1 1000 auto;
   min-height: 0;
 }
@@ -10406,7 +10411,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
     bottom: 80px;
     width: auto;
     max-width: none;
-    --chatdock-cap: 38dvh;
+    --chatdock-cap: 44dvh;
   }
 }
 
@@ -11165,9 +11170,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .reactions__btn.is-on { background: rgba(0, 229, 255, 0.2); border-color: var(--accent); }
 .reactions__btn:disabled { opacity: 0.5; cursor: default; }
 
-/* NOTIFICATIONS in the identity panel: a pulsing red dot while anything is unread. */
+/* The pulsing red dot of something unread (an agent's TALK, a new notification's row). The identity panel's row holds
+   BLOCKED; NOTIFICATIONS moved into the chat, its third tab (owner ruling 2026-12-03). */
 .identity__row { display: flex; margin-top: 8px; }
-.identity__notif { position: relative; flex: 1; }
 .notif__dot {
   position: absolute;
   top: -3px;
@@ -14115,7 +14120,7 @@ html.tv-broadcast body { overflow: hidden; }
 /* The chest composer's + SHARD list (ChestCompose), the folder tree as everywhere else. */
 .compose__models { margin: 2px 0 4px; }
 
-/* BLOCKED beside NOTIFICATIONS, and the mute list it opens (store/useMutes). */
+/* BLOCKED, and the mute list it opens (store/useMutes). */
 .identity__row { gap: 6px; }
 .identity__blocked { flex: 0 0 auto; }
 .mutes__list { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
@@ -20574,7 +20579,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .app:has(.terrainview) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) .chatdock__word { display: none; }
 .app:has(.terrainview) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) svg { width: 18px; height: 18px; }
-.app:has(.terrainview) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) :is(.chatdock__dot, .chatdock__at) { top: 5px; right: 5px; }
+.app:has(.terrainview) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) :is(.chatdock__dot, .chatdock__at, .chatdock__count) { top: 5px; right: 5px; }
 
 /* The right thumb's column, just left of JUMP and DOWN: SMASH, SURVEY under it (DEVELOP rises out of SURVEY into
    SMASH's place, so the finger still slides up onto it: TerrainView.tsx fingerZone), PLACE at the bottom nearest the
@@ -20817,7 +20822,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) .chatdock__word { display: none; }
 .app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) svg { width: 18px; height: 18px; }
-.app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) :is(.chatdock__dot, .chatdock__at) { top: 5px; right: 5px; }
+.app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) :is(.chatdock__dot, .chatdock__at, .chatdock__count) { top: 5px; right: 5px; }
 /* The star, while the cursor is off your avatar (VIEW only). CHAT keeps its plate; the star stands right of it on
    column 3's plate, as MAIN's star does (owner: the star sits right of CHAT). GOAL's place over the row is ROUTE's now
    (TouchControls.tsx routeButton; "VIEW's top bar", below). The group has no box of its own here, so each chip is
@@ -21318,7 +21323,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .chip.chatdock__chip.chamfered[aria-pressed='false'] { --border-c: rgba(200, 245, 255, 0.22); }
 .chip.chatdock__chip.chamfered.starchip.is-starred { --border-c: rgba(255, 216, 77, 0.7); }
 .chip.chatdock__chip.chamfered.goalchip.is-set { --border-c: rgba(125, 255, 176, 0.7); }
-.chip.chatdock__chip.chamfered :is(.chatdock__dot, .chatdock__at) { top: 4px; right: 4px; }
+.chip.chatdock__chip.chamfered :is(.chatdock__dot, .chatdock__at, .chatdock__count) { top: 4px; right: 4px; }
 .chip.chatdock__chip.chamfered :is(.starchip__flare, .starchip__scan) { border-radius: 0; }
 .chatdock__chip.goalgroup { bottom: calc(var(--menu-bottom) + (var(--menu-size) - 44px) / 2); }
 .app:has(.terrainview, .terraindock--view) .chip.chatdock__chip.chamfered:not(.goalchip) { --border-w: 0px; --fill: transparent; }
@@ -21341,6 +21346,65 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .chatdock__act { width: 44px; height: 44px; }
   .chatdock__acts { gap: 0; margin: -10px -6px -10px 0; }
 }
+
+/* ---- The open chat's three tabs (owner ruling 2026-12-03, unified-inventory PROPOSAL-v2.1: "CHAT becomes a tabbed
+   overlay: tab 1 (default) region chat; tab 2 Agent chat, supporting several agents; tab 3 notifications") ----
+   CHAT | AGENTS | NOTIFICATIONS in the BAG's tab look (.terrain-sheet__tab: 44px, white words, the chosen one mint
+   with its rule), one row with the fold arrow at its end. What waits on a tab sits in its top right corner, out of
+   the words' way, so a count coming or going never moves a word. Under the row, the tab's own body fills the dock's
+   one height and scrolls inside itself. */
+.chatdock__tabrow { flex: none; display: flex; align-items: center; gap: 4px; margin: -2px 0 0; }
+.chatdock__tabs.terrain-sheet__tabs { flex: 1 1 auto; min-width: 0; margin: 0; }
+.chatdock__tab { position: relative; }
+.chatdock__tab:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+.chatdock__tabrow > .chatdock__act--fold { flex: none; }
+@media (pointer: coarse) { .chatdock__tabrow > .chatdock__act--fold { margin-right: -6px; } }
+.chatdock__tabmark.chatdock__at, .chatdock__tabmark.chatdock__count { top: 3px; right: 3px; min-width: 14px; height: 14px; padding: 0 3px; font-size: 8px; }
+.chatdock__tabmark.chatdock__dot { top: 5px; right: 5px; width: 8px; height: 8px; }
+.chatdock__panel { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+/* CHAT's lines fill the room left and sit at its bottom, over the line, as a short log did in a shorter dock. */
+.chatdock__panel > .chat__list { flex: 1 1 auto; }
+.chatdock__panel > .chat__list > :first-child { margin-top: auto; }
+
+/* How many notifications and agent messages wait, on the folded chip (and on a tab): a red count where the dot sits,
+   the dot's red and ring, white figures. */
+.chatdock__count {
+  position: absolute;
+  top: -7px;
+  right: -8px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  background: var(--danger);
+  box-shadow: 0 0 0 2px rgba(6, 14, 22, 0.9), 0 0 6px rgba(255, 59, 107, 0.6);
+  pointer-events: none;
+}
+
+/* NOTIFICATIONS: the list that was a modal, scrolling inside the dock. */
+.chatdock__panel > .chatnotif { flex: 1 1 auto; min-height: 0; margin: 0 -4px; padding: 0 4px; overscroll-behavior: contain; scrollbar-width: thin; }
+.chatnotif .notif__row:first-child { margin-top: 2px; }
+
+/* AGENTS (hud/AgentChat.tsx): which agent, the icon to TALK's full card, then the messages over the line. */
+.chatagents__bar { flex: none; display: flex; align-items: center; gap: 6px; min-height: 32px; }
+.chatagents__picker { flex: 1 1 auto; }
+.chatagents__who { flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: center; font-size: 11px; color: var(--fg); }
+.chatagents__talk { flex: none; margin-left: auto; }
+@media (pointer: coarse) { .chatagents__bar > .chatagents__talk { margin: -6px -6px -6px auto; } }
+.chatdock__panel > .talk__list.chatagents__list { flex: 1 1 auto; min-height: 0; max-height: none; display: flex; flex-direction: column; overscroll-behavior: contain; }
+.chatagents__list > :first-child { margin-top: auto; }
+.chatagents__notice { flex: none; margin: 0; font-size: 10px; line-height: 1.4; color: var(--dim); }
+.chatagents__tip { flex: none; }
+.chatagents__setup { flex: none; }
+.chatagents__empty { margin: auto 0; text-align: center; font-size: 10px; letter-spacing: 0.14em; color: var(--dim); }
 .chat__field.chamfered {
   --chamfer: 6px;
   --border-c: rgba(0, 229, 255, 0.3);

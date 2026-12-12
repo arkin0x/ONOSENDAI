@@ -38,7 +38,9 @@
  * agent's TALK says that agent sent you a message you have not opened yet;
  * opening the conversation puts it out (arkinox, 2026-10-11). The watch that
  * notices is useAgentDmWatch.ts; the TALK modal itself is mounted from App
- * (AgentTalkHost), so the notifications toast can open it with the menu shut.
+ * (AgentTalkHost), so it opens with the menu shut too. The same conversation
+ * is the chat's AGENTS tab (hud/AgentChat.tsx), where the notifications toast
+ * takes an agent's message (owner ruling 2026-12-03).
  *
  * Under an agent that runs an old cyberspace-mcp, its update notice
  * (arkinox, 2026-11-23; AgentUpdateNotice.tsx, store/useAgentUpdates.ts):

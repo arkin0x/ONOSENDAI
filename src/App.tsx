@@ -26,7 +26,7 @@ import { useChipsFolded, useChipsFoldOffered } from './store/chipsFold'
 import { watchNearbyOpen } from './store/nearbyNew'
 import { useReducedMotion } from './hooks/useReducedMotion'
 import { ActionModal } from './hud/ActionModal'
-import { NotificationsModal, NotificationsToast, useNotificationsLoop } from './hud/Notifications'
+import { NotificationsToast, useNotificationsLoop } from './hud/Notifications'
 import { AgentTalkHost } from './hud/AgentTalk'
 import { useAgentDmWatch } from './hooks/useAgentDmWatch'
 import { NearbyChip } from './hud/NearbyChip'
@@ -783,7 +783,6 @@ export default function App(): JSX.Element {
         <SecretModal />
         <PublicShardModal />
         <ActionModal />
-        <NotificationsModal />
         <AgentTalkHost />
         <LootDetail />
         <NearbyLootModal />

@@ -102,7 +102,6 @@ const TOUCHED = [
   'hud/LootDetail.tsx',
   'hud/MuteListModal.tsx',
   'hud/NearbyLootModal.tsx',
-  'hud/Notifications.tsx',
   'hud/PersonModal.tsx',
   'hud/ProfileModal.tsx',
   'hud/ProfileView.tsx',

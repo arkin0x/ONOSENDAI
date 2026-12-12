@@ -54,7 +54,6 @@ vi.mock('../../lib/chains', async (importOriginal) => ({
 
 import { mount, settled, type Mounted } from '../../test/elementRoot'
 import { useKeyboard } from '../useKeyboard'
-import { useViewToggle } from '../../store/viewToggle'
 import { useMenuIsOpen, useMenuOpen } from '../useMenuOpen'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'

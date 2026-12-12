@@ -337,7 +337,8 @@ export function World(): JSX.Element {
  * Keeps the cursor's controls aligned with what you can actually see.
  *
  * WASD moves along the axes of the snapped `view` frame. That was fine when the
- * only way to change viewpoint was Shift+WASD, which changes that frame. With
+ * only way to change viewpoint was the 90 degree turn (Shift+WASD then, the
+ * arrow keys and the compass's ROT arrows now), which changes that frame. With
  * free orbit the camera can end up anywhere, and orbiting 180 degrees leaves the
  * controls inverted: you press right and the cursor goes left.
  *
@@ -617,7 +618,7 @@ function LensShift(): null {
  * Orbit around the cursor, with the axis views as snap-backs.
  *
  * Free orbit and the 90° axis remapping are both worth having and they do
- * different jobs: orbit is for looking, `Shift+WASD` is for recovering a precise,
+ * different jobs: orbit is for looking, the 90 degree turn (the arrow keys) is for recovering a precise,
  * axis-aligned view once you have finished looking. So changing `view` does not
  * merely remap the axes, it also returns the camera to straight-on.
  */

@@ -28,7 +28,7 @@
 
 import { useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import { StickTracker, ringCentre, type StickBounds, type StickState } from '../lib/walkStick'
-import { stickHold } from '../store/walkHold'
+import { stickHold, stickRunsNow } from '../store/walkHold'
 import { fluidOn } from '../store/fluidSwitch'
 import { noCallout } from '../hooks/useRepeatable'
 
@@ -83,8 +83,8 @@ function Knob(): JSX.Element {
 
 /**
  * What stands in the walk pad's box: the faint ring at rest (fingers), or
- * W A S D (a mouse or keys). `held`: the stick is held, so the rest ring
- * steps back.
+ * W A S D and SHIFT RUN (a mouse or keys). `held`: the stick is held, so the
+ * rest ring steps back.
  */
 export function WalkStickHome({ finger, held, terrain }: { finger: boolean; held: boolean; terrain: boolean }): JSX.Element {
   if (!finger) {
@@ -97,6 +97,8 @@ export function WalkStickHome({ finger, held, terrain }: { finger: boolean; held
           <span className="walkstick-home__cap walkstick-home__cap--d">D</span>
         </span>
         <span className="walkstick-home__word">MOVE</span>
+        {/* Shift held runs (owner, 2026-12-01), printed where the keys are. */}
+        <span className="walkstick-home__word walkstick-home__word--run">SHIFT RUN</span>
       </div>
     )
   }
@@ -141,7 +143,7 @@ export function WalkStickZone({ terrain, onHeld, veil = '', onLand }: { terrain:
     const b = base.current
     const k = knob.current
     if (!z || !b || !k) return
-    if (!s) { b.classList.remove('is-on'); return }
+    if (!s) { b.classList.remove('is-on', 'is-run'); return }
     const box = rect.current ?? z.getBoundingClientRect()
     // The ring where the centre is, kept whole in the scene (on screen, and clear of the menu's panels); the knob from there.
     const { x: cx, y: cy } = ringCentre(s.origin, area.current ?? sceneBounds(box), RING_HALF + RING_MARGIN)
@@ -151,6 +153,8 @@ export function WalkStickZone({ terrain, onHeld, veil = '', onLand }: { terrain:
     const angle = s.dir ? (fluidOn() ? Math.atan2(-s.vec.fwd, s.vec.strafe) : -(s.sector ?? 0) * (Math.PI / 4)) : 0
     b.style.setProperty('--stick-a', `${angle}rad`)
     b.style.setProperty('--stick-m', `${s.dir ? 0.35 + 0.65 * s.vec.mag : 0}`)
+    // Pushed into its edge: the run (store/walkHold.ts runHeld), and the ring's outline and arc go white to say so.
+    b.classList.toggle('is-run', s.dir !== null && stickRunsNow())
     b.classList.add('is-on')
   }
 

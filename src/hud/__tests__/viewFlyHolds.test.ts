@@ -84,8 +84,11 @@ describe('the tour\'s Space and Shift fly the view in VIEW; past it W A S D, Spa
     expect(src).toMatch(/const flies = canFly\(store, building\) && !scanning/)
     expect(src).toMatch(/const viewKeys = viewKeysApply\(\)/)
     expect(src).toMatch(/if \(flies\) \{ useViewFly\.getState\(\)\.setKey\(1\); return \}/)
-    // Shift flies back only in the tour, the first press only.
-    expect(src).toMatch(/ShiftLeft' \|\| event\.code === 'ShiftRight'\) && \(flies \|\| viewKeys\)\) \{\s*event\.preventDefault\(\)\s*if \(event\.repeat \|\| viewKeys \|\| customModesApply\(\) \|\| rotateHeld\.size > 0\) return\s*useViewFly\.getState\(\)\.setKey\(-1\)/)
+    // Shift flies back only in the tour, the first press only. Shift with W A S D no longer turns the world (the arrows
+    // do, owner 2026-12-01), so no rotate key holds the fly off.
+    expect(src).toMatch(/ShiftLeft' \|\| event\.code === 'ShiftRight'\) && \(flies \|\| viewKeys\)\) \{\s*event\.preventDefault\(\)\s*if \(event\.repeat \|\| viewKeys \|\| customModesApply\(\)\) return\s*useViewFly\.getState\(\)\.setKey\(-1\)/)
+    expect(src).not.toMatch(/if \(event\.shiftKey\) \{\s*const rotation/)
+    expect(src).not.toMatch(/ROTATE_KEYS|rotateHeld/)
     // R and F just move the cursor, no fly branch.
     expect(src).toMatch(/if \(event\.code === 'KeyR' \|\| event\.code === 'KeyF'\) \{[\s\S]*?store\.moveCursor\(moveDirection\(axes, MOVE_KEYS\[event\.code\]\)\)/)
     expect(src).not.toMatch(/canFly\(store, building\)\) \{\s*useViewFly\.getState\(\)\.setKey\(event\.code === 'KeyR'/)

@@ -2,10 +2,12 @@
  * walkFluid.test.ts - fluid WALK (arkinox, 2026-11-16; store/walkFluid.ts,
  * lib/fluidWalk.ts, store/useWalk.ts fluidCross):
  *
- * - a hold accelerates to FLUID_MAX_SPEED and a let go slows to rest; a tap nudges;
- * - straight and diagonal, keys or pad, walk at the same FLUID_MAX_SPEED, and
- *   with phone proof times a walk that turns, zigzags or jumps never reaches
- *   the slowdown (arkinox, 2026-11-18: "my walk speed seems slow");
+ * - a hold accelerates to FLUID_WALK_SPEED and a let go slows to rest; a tap nudges;
+ * - straight and diagonal, keys or pad, walk at the same FLUID_WALK_SPEED;
+ *   Shift held, or the stick at its edge, runs at FLUID_RUN_SPEED, the cap
+ *   easing both ways (owner, 2026-12-01), and with phone proof times a run
+ *   that turns, zigzags or jumps never reaches the slowdown (arkinox,
+ *   2026-11-18: "my walk speed seems slow");
  * - the jump still rises 5 and the double jump 3;
  * - a wall at an angle is slid along, and the anchor never enters it;
  * - a ramp is walked up standing on it, a step at a time;
@@ -71,14 +73,14 @@ import { walkFacing, walkFall, walkGlide } from '../../lib/walkEye'
 import { useCalibration } from '../../lib/calibration'
 import { withConstrain, type Constrain } from '../../lib/walkConstrain'
 import { STALL_DT_MIN, resetWalkClock, tickWalkClock } from '../../lib/stallDt'
-import { FLUID_ACCEL, FLUID_EASE_FROM, FLUID_HOLD_AT, FLUID_PAUSE_AT, FLUID_RESUME_AT, FLUID_SLOWEST, FLUID_MAX_SPEED, FLUID_NUDGE_STEPS, FLUID_WALL_REACH, len, onLine, syncSpeedFactor, syncWarnOpacity } from '../../lib/fluidWalk'
+import { FLUID_ACCEL, FLUID_EASE_FROM, FLUID_HOLD_AT, FLUID_PAUSE_AT, FLUID_RESUME_AT, FLUID_SLOWEST, FLUID_WALK_SPEED, FLUID_RUN_SPEED, RUN_EASE_S, FLUID_NUDGE_STEPS, FLUID_WALL_REACH, len, onLine, syncSpeedFactor, syncWarnOpacity } from '../../lib/fluidWalk'
 import { eventsAhead } from '../walkAhead'
 import { useLayers } from '../useLayers'
 import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
 import { rampFixture } from '../fixtures/rampFixture'
 import { holdEnd, holdStart, stickHold } from '../walkHold'
-import { quantize8, stickVector } from '../../lib/walkStick'
+import { STICK_RUN_FROM, quantize8, stickVector, stickWalkShare } from '../../lib/walkStick'
 import { estimateHopCost } from 'cyberspace-core'
 import { projectCantorMs } from '../../lib/calibration'
 
@@ -168,9 +170,12 @@ function framesW(ms: number, each = 16): void {
   for (let t = 0; t < ms; t += each) frameW(each)
 }
 
-const key = (code: string) => ({ code, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, preventDefault: () => {} })
-function down(code: string): void { walkKeyDown(key(code)) }
-function up(code: string): void { walkKeyUp(code) }
+/** Shift held, as the browser marks every key event while it is down. */
+let shiftHeld = false
+const isShift = (code: string): boolean => code === 'ShiftLeft' || code === 'ShiftRight'
+const key = (code: string) => ({ code, ctrlKey: false, shiftKey: shiftHeld || isShift(code), altKey: false, metaKey: false, preventDefault: () => {} })
+function down(code: string): void { if (isShift(code)) shiftHeld = true; walkKeyDown(key(code)) }
+function up(code: string): void { if (isShift(code)) shiftHeld = false; walkKeyUp(code, shiftHeld) }
 
 /** Facing `deg` degrees right of -Z, level. */
 function face(deg: number): void {
@@ -184,6 +189,7 @@ let start: Position
 
 beforeEach(async () => {
   posted.length = 0
+  shiftHeld = false
   vi.spyOn(performance, 'now').mockImplementation(() => clock)
   ceiling.hopHeight = 40
   walkKeysReleased()
@@ -249,16 +255,16 @@ describe('acceleration', () => {
     frames(96)
     const early = len(fluidState().v)
     expect(early).toBeGreaterThan(FLUID_ACCEL * 0.08)
-    expect(early).toBeLessThan(FLUID_MAX_SPEED)
+    expect(early).toBeLessThan(FLUID_WALK_SPEED)
     frames(600)
-    expect(len(fluidState().v)).toBeCloseTo(FLUID_MAX_SPEED, 6)
+    expect(len(fluidState().v)).toBeCloseTo(FLUID_WALK_SPEED, 6)
     frames(500)
-    expect(len(fluidState().v)).toBeLessThanOrEqual(FLUID_MAX_SPEED + 1e-9)
-    // About FLUID_MAX_SPEED steps a second (12.5), -Z, straight.
+    expect(len(fluidState().v)).toBeLessThanOrEqual(FLUID_WALK_SPEED + 1e-9)
+    // About FLUID_WALK_SPEED steps a second (9.5), -Z, straight.
     const at = rel(start)
     expect(at[0]).toBe(0)
-    expect(at[2]).toBeLessThan(-FLUID_MAX_SPEED * 0.9)
-    expect(at[2]).toBeGreaterThan(-FLUID_MAX_SPEED * 1.3)
+    expect(at[2]).toBeLessThan(-FLUID_WALK_SPEED * 0.9)
+    expect(at[2]).toBeGreaterThan(-FLUID_WALK_SPEED * 1.3)
     up('KeyW')
     const before = rel(start)[2] + fluidState().frac.z
     frames(250)
@@ -272,18 +278,18 @@ describe('acceleration', () => {
     walk()
     down('KeyW')
     framesW(1000)
-    expect(len(fluidState().v)).toBeCloseTo(FLUID_MAX_SPEED, 6)
+    expect(len(fluidState().v)).toBeCloseTo(FLUID_WALK_SPEED, 6)
     const at = (): number => rel(start)[2] + fluidState().frac.z
     const before = at()
     frameW(500)
     const jumped = before - at()
     // At most STALL_DT_MIN (0.05 s) at full speed: about 0.6 of a step, where the half second walked 3.
     expect(jumped).toBeGreaterThan(0)
-    expect(jumped).toBeLessThanOrEqual(FLUID_MAX_SPEED * STALL_DT_MIN + 1e-9)
+    expect(jumped).toBeLessThanOrEqual(FLUID_WALK_SPEED * STALL_DT_MIN + 1e-9)
     // And the next frames walk at full speed again.
     const after = at()
     framesW(160)
-    expect(after - at()).toBeCloseTo(FLUID_MAX_SPEED * 0.16, 1)
+    expect(after - at()).toBeCloseTo(FLUID_WALK_SPEED * 0.16, 1)
     up('KeyW')
   })
 
@@ -344,14 +350,18 @@ describe('the stick in fluid WALK (owner, 2026-11-28): the way and the speed it 
   const letGo = (): void => stickHold({ fwd: 0, strafe: 0, mag: 0 }, null)
   afterEach(letGo)
 
-  it('half a push walks at half the speed; a full push at the full speed', () => {
+  it('a push walks at its share of the walk (full by STICK_RUN_FROM); pushed past that, to the edge, it runs', () => {
     walk()
     push(0, -(0.12 * 48 + 0.5 * 0.88 * 48))
     frames(1200)
-    expect(len(fluidState().v)).toBeCloseTo(FLUID_MAX_SPEED * 0.5, 4)
+    expect(len(fluidState().v)).toBeCloseTo(FLUID_WALK_SPEED * stickWalkShare(0.5), 4)
+    expect(stickWalkShare(0.5)).toBeCloseTo(0.5 / STICK_RUN_FROM, 9)
+    push(0, -(0.12 * 48 + (STICK_RUN_FROM - 0.01) * 0.88 * 48))
+    frames(1200)
+    expect(len(fluidState().v)).toBeCloseTo(FLUID_WALK_SPEED * stickWalkShare(STICK_RUN_FROM - 0.01), 4)
     push(0, -48)
     frames(1200)
-    expect(len(fluidState().v)).toBeCloseTo(FLUID_MAX_SPEED, 4)
+    expect(len(fluidState().v)).toBeCloseTo(FLUID_RUN_SPEED, 4)
     letGo()
     frames(400)
     expect(len(fluidState().v)).toBe(0)
@@ -372,12 +382,12 @@ describe('the stick in fluid WALK (owner, 2026-11-28): the way and the speed it 
     walk()
     push(0, -48)
     frames(800)
-    expect(fluidState().v.x).toBeCloseTo(FLUID_MAX_SPEED, 4)
+    expect(fluidState().v.x).toBeCloseTo(FLUID_RUN_SPEED, 4)
     letGo()
     frames(400)
     push(48, 0)
     frames(800)
-    expect(fluidState().v.z).toBeCloseTo(FLUID_MAX_SPEED, 4)
+    expect(fluidState().v.z).toBeCloseTo(FLUID_RUN_SPEED, 4)
     expect(Math.abs(fluidState().v.x)).toBeLessThan(1e-6)
   })
 
@@ -387,8 +397,8 @@ describe('the stick in fluid WALK (owner, 2026-11-28): the way and the speed it 
     walkFacing.right = { x: 1, y: 0, z: 0 }
     push(0, -48)
     frames(800)
-    expect(fluidState().v.y).toBeGreaterThan(FLUID_MAX_SPEED * 0.6)
-    expect(fluidState().v.z).toBeLessThan(-FLUID_MAX_SPEED * 0.6)
+    expect(fluidState().v.y).toBeGreaterThan(FLUID_WALK_SPEED * 0.6)
+    expect(fluidState().v.z).toBeLessThan(-FLUID_WALK_SPEED * 0.6)
     letGo()
     frames(400)
     push(48, 0)
@@ -503,7 +513,7 @@ describe('speed (arkinox, 2026-11-18: "my walk speed seems slow ... maybe faster
     return Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / ((clock - t0) / 1000)
   }
 
-  it('straight and diagonal walk at the same speed, FLUID_MAX_SPEED, from the keys or the pad, at 60 and 30 frames a second', async () => {
+  it('straight and diagonal walk at the same speed, FLUID_WALK_SPEED, from the keys or the pad, at 60 and 30 frames a second', async () => {
     const keys = (...codes: string[]) => [() => codes.forEach(down), () => codes.forEach(up)] as const
     const pad = (fwd: -1 | 0 | 1, strafe: -1 | 0 | 1) => [
       () => { holdStart('pad:forward', { fwd, strafe: 0, vert: 0 }); if (strafe) holdStart('pad:right', { fwd: 0, strafe, vert: 0 }) },
@@ -521,8 +531,8 @@ describe('speed (arkinox, 2026-11-18: "my walk speed seems slow ... maybe faster
     ]
     for (const [name, [hold, release], deg, ms] of cases) {
       const v = await topSpeed(hold, release, deg, ms)
-      expect(v, name).toBeGreaterThan(FLUID_MAX_SPEED * 0.99)
-      expect(v, name).toBeLessThan(FLUID_MAX_SPEED * 1.01)
+      expect(v, name).toBeGreaterThan(FLUID_WALK_SPEED * 0.99)
+      expect(v, name).toBeLessThan(FLUID_WALK_SPEED * 1.01)
       walkKeysReleased()
       useWalk.getState().exit()
       await useCyberspace.getState().respawn()
@@ -530,8 +540,113 @@ describe('speed (arkinox, 2026-11-18: "my walk speed seems slow ... maybe faster
       start = { ...useCyberspace.getState().position }
       resetFluid()
     }
-    // 12.5 gibsons a second: 37.5% faster than the 9.09 it was.
-    expect(FLUID_MAX_SPEED).toBe(12.5)
+    // 9.5 gibsons a second (owner, 2026-12-01): about a quarter under the 12.5 it was, which is now the run.
+    expect(FLUID_WALK_SPEED).toBe(9.5)
+    expect(FLUID_RUN_SPEED).toBe(12.5)
+  })
+
+  it('Shift held runs at FLUID_RUN_SPEED, straight or diagonal, at 60 and 30 frames a second; the stick pushed to its edge runs too', async () => {
+    const run = (...codes: string[]) => [() => { down('ShiftLeft'); codes.forEach(down) }, () => { codes.forEach(up); up('ShiftLeft') }] as const
+    const stick = (dx: number, dy: number) => [
+      () => { const v = stickVector(dx, dy, 48); stickHold(v, quantize8(v)?.dir ?? null) },
+      () => stickHold({ fwd: 0, strafe: 0, mag: 0 }, null),
+    ] as const
+    const cases: Array<[string, readonly [() => void, () => void], number, number, number]> = [
+      ['Shift+W', run('KeyW'), 0, 16, FLUID_RUN_SPEED],
+      ['Shift+W+D', run('KeyW', 'KeyD'), 0, 16, FLUID_RUN_SPEED],
+      ['Shift+W at 30 fps', run('KeyW'), 0, 33, FLUID_RUN_SPEED],
+      ['stick at its edge', stick(0, -48), 0, 16, FLUID_RUN_SPEED],
+      ['stick on a diagonal at its edge', stick(34, -34), 0, 16, FLUID_RUN_SPEED],
+      // Just short of the run zone: about the full walk, no run.
+      ['stick just short of its run zone', stick(0, -(0.12 + (STICK_RUN_FROM - 0.005) * 0.88) * 48), 0, 16, FLUID_WALK_SPEED * stickWalkShare(STICK_RUN_FROM - 0.005)],
+    ]
+    for (const [name, [hold, release], deg, ms, want] of cases) {
+      const v = await topSpeed(hold, release, deg, ms)
+      expect(v, name).toBeGreaterThan(want * 0.99)
+      expect(v, name).toBeLessThan(want * 1.01)
+      walkKeysReleased()
+      useWalk.getState().exit()
+      await useCyberspace.getState().respawn()
+      useCyberspace.getState().cancel()
+      start = { ...useCyberspace.getState().position }
+      resetFluid()
+    }
+  })
+
+  it('the run eases in when Shift goes down and out when it is let go, never a snap; Shift alone does not move', async () => {
+    world(start, [boxes('Floor', 'all', [[[-200, -1, -200], [200, 0, 200]]]), [0, -1, 0]])
+    walk(true)
+    await wallsBuilt()
+    down('ShiftLeft')
+    frames(500)
+    expect(rel(start)).toEqual([0, 0, 0])
+    expect(len(fluidState().v)).toBe(0)
+    up('ShiftLeft')
+    down('KeyW')
+    frames(600)
+    expect(len(fluidState().v)).toBeCloseTo(FLUID_WALK_SPEED, 6)
+    down('ShiftLeft')
+    frames(Math.round(RUN_EASE_S * 1000 * 0.4))
+    const midway = len(fluidState().v)
+    expect(midway).toBeGreaterThan(FLUID_WALK_SPEED + 0.1)
+    expect(midway).toBeLessThan(FLUID_RUN_SPEED - 0.1)
+    frames(600)
+    expect(len(fluidState().v)).toBeCloseTo(FLUID_RUN_SPEED, 6)
+    up('ShiftLeft')
+    frames(Math.round(RUN_EASE_S * 1000 * 0.4))
+    const easing = len(fluidState().v)
+    expect(easing).toBeGreaterThan(FLUID_WALK_SPEED + 0.1)
+    expect(easing).toBeLessThan(FLUID_RUN_SPEED - 0.1)
+    frames(600)
+    expect(len(fluidState().v)).toBeCloseTo(FLUID_WALK_SPEED, 6)
+    up('KeyW')
+  })
+
+  it('a Shift let go unheard (its keyup lost) ends the run at the next key that comes without it', () => {
+    walk()
+    down('ShiftLeft')
+    down('KeyW')
+    frames(800)
+    expect(len(fluidState().v)).toBeCloseTo(FLUID_RUN_SPEED, 6)
+    // The keyup went to another window: the next key event says Shift is up.
+    shiftHeld = false
+    down('KeyD')
+    frames(800)
+    expect(len(fluidState().v)).toBeCloseTo(FLUID_WALK_SPEED, 6)
+    up('KeyD')
+    up('KeyW')
+  })
+
+  it('a running jump keeps its speed to the landing when Shift is let go in the air', async () => {
+    world(start, [boxes('Floor', 'all', [[[-200, -1, -200], [200, 0, 200]]]), [0, -1, 0]])
+    walk(true)
+    await wallsBuilt()
+    down('ShiftLeft')
+    down('KeyW')
+    frames(800)
+    expect(len(fluidState().v)).toBeCloseTo(FLUID_RUN_SPEED, 6)
+    down('Space'); up('Space')
+    frames(32)
+    expect(fallState()).not.toBeNull()
+    up('ShiftLeft')
+    frames(200)
+    expect(fallState()).not.toBeNull()
+    expect(len(fluidState().v)).toBeCloseTo(FLUID_RUN_SPEED, 6)
+    // Landed, the run eases back to the walk.
+    for (let t = 0; t < 3000 && fallState(); t += 16) frame(16)
+    frames(800)
+    expect(len(fluidState().v)).toBeCloseTo(FLUID_WALK_SPEED, 6)
+    up('KeyW')
+  })
+
+  it('gravity off (flying), Shift runs as well', () => {
+    walk(false)
+    down('ShiftLeft')
+    down('KeyW')
+    frames(800)
+    expect(len(fluidState().v)).toBeCloseTo(FLUID_RUN_SPEED, 6)
+    up('KeyW')
+    up('ShiftLeft')
   })
 
   /**
@@ -552,17 +667,18 @@ describe('speed (arkinox, 2026-11-18: "my walk speed seems slow ... maybe faster
    * each move one after another in `proofMs(move)`, with the segment budget
    * measured on that phone: the most events it got ahead.
    */
-  async function aheadWithProofs(proofMs: (req: (typeof posted)[number]) => number, drive: (ms: number) => void): Promise<number> {
-    return (await walkWithProofs(proofMs, drive)).most
+  async function aheadWithProofs(proofMs: (req: (typeof posted)[number]) => number, drive: (ms: number) => void, run = false): Promise<number> {
+    return (await walkWithProofs(proofMs, drive, run)).most
   }
 
   /** aheadWithProofs, and how many events the walk made in its 8 s: those landed on the chain and those still ahead. */
-  async function walkWithProofs(proofMs: (req: (typeof posted)[number]) => number, drive: (ms: number) => void): Promise<{ most: number; made: number }> {
+  async function walkWithProofs(proofMs: (req: (typeof posted)[number]) => number, drive: (ms: number) => void, run = false): Promise<{ most: number; made: number }> {
     useCalibration.setState({ cantorMsByHeight: PHONE })
     world(start, [boxes('Floor', 'all', [[[-200, -1, -200], [200, 0, 200]]]), [0, -1, 0]])
     walk(true)
     await wallsBuilt()
     face(0)
+    if (run) down('ShiftLeft')
     down('KeyW')
     const askedAt: number[] = []
     let landed = 0
@@ -584,10 +700,11 @@ describe('speed (arkinox, 2026-11-18: "my walk speed seems slow ... maybe faster
       most = Math.max(most, eventsAhead())
     }
     up('KeyW')
+    if (run) up('ShiftLeft')
     return { most, made: landed + eventsAhead() }
   }
 
-  it('with phone proof times (300 ms a move, more for a long hop), a walk that goes straight, turns, zigzags or keeps jumping stays well under the slowdown', async () => {
+  it('with phone proof times (300 ms a move, more for a long hop), a run (Shift held, the top speed) that goes straight, turns, zigzags or keeps jumping stays well under the slowdown', async () => {
     let jumps = -1
     const walks: Array<[string, (ms: number) => void]> = [
       ['straight on', () => {}],
@@ -596,8 +713,8 @@ describe('speed (arkinox, 2026-11-18: "my walk speed seems slow ... maybe faster
       ['a running jump every 1.2 s', (ms) => { const k = Math.floor(ms / 1200); if (k !== jumps) { jumps = k; down('Space'); up('Space') } }],
     ]
     for (const [name, drive] of walks) {
-      const most = await aheadWithProofs((req) => phoneProofMs(req, 300), drive)
-      // Measured 1, 3, 4 and 4 (1, 3, 3 and 4 at the old 9.09 a second). On a slow phone (700 ms a
+      const most = await aheadWithProofs((req) => phoneProofMs(req, 300), drive, true)
+      // Measured 1, 3, 4 and 4 at 12.5 a second, the run (1, 3, 3 and 4 at the old 9.09 a second). On a slow phone (700 ms a
       // move) 1, 11, 12 and 12 (1, 8, 10 and 10 before). The slowdown starts past FLUID_EASE_FROM (14).
       expect(most, name).toBeLessThanOrEqual(6)
       expect(most, name).toBeLessThan(FLUID_EASE_FROM)
@@ -612,6 +729,33 @@ describe('speed (arkinox, 2026-11-18: "my walk speed seems slow ... maybe faster
     }
     // Four simulated walks: several seconds alone, more under a full suite's load (timed out at the 5 s default there).
   }, 30_000)
+
+  it('the step WALK switched off by hand, Shift held (every WALK_RUN_MS, no fluid pause behind it), with phone proof times stays under the slowdown', async () => {
+    useFluidWalk.setState({ on: false, paused: false })
+    let jumps = -1
+    const walks: Array<[string, (ms: number) => void]> = [
+      ['straight on', () => {}],
+      ['turning 120 degrees a second', (ms) => face((ms / 1000) * 120)],
+      ['zigzag, 45 degrees each way every 0.4 s', (ms) => face(Math.floor(ms / 400) % 2 ? 45 : -45)],
+      ['a running jump every 1.2 s', (ms) => { const k = Math.floor(ms / 1200); if (k !== jumps) { jumps = k; down('Space'); up('Space') } }],
+    ]
+    for (const [name, drive] of walks) {
+      jumps = -1
+      const most = await aheadWithProofs((req) => phoneProofMs(req, 300), drive, true)
+      // Measured 1, 2, 2 and 4: the step WALK walks straight lines between corners.
+      expect(most, name).toBeLessThanOrEqual(6)
+      expect(most, name).toBeLessThan(FLUID_EASE_FROM)
+      walkKeysReleased()
+      useWalk.getState().exit()
+      posted.length = 0
+      await useCyberspace.getState().respawn()
+      useCyberspace.getState().cancel()
+      start = { ...useCyberspace.getState().position }
+      resetFluid()
+      face(0)
+    }
+    useFluidWalk.setState({ on: true, paused: false })
+  }, 60000)
 
   it('the step WALK makes fewer events a minute than fluid WALK on a walk that turns (arkinox, 2026-11-22: "you publish less actions when fluid-walk is off because you take more linear paths"), so the fluid pause drains the queue', async () => {
     let jumps = -1
@@ -631,7 +775,9 @@ describe('speed (arkinox, 2026-11-18: "my walk speed seems slow ... maybe faster
       for (const mode of ['fluid', 'step'] as const) {
         useFluidWalk.setState({ on: mode === 'fluid', paused: false })
         jumps = -1
-        const { made } = await walkWithProofs((req) => phoneProofMs(req, 300), drive)
+        // Fluid WALK at its top speed (Shift held), the step WALK at its pace
+        // during the fluid pause (WALK_HOLD_MS, run or not): the pause's case.
+        const { made } = await walkWithProofs((req) => phoneProofMs(req, 300), drive, mode === 'fluid')
         perMinute[mode] = made * (60 / 8)
         walkKeysReleased()
         useWalk.getState().exit()
@@ -860,7 +1006,7 @@ describe('the queue stays honest', () => {
     for (const n of [14, 15, 17, 19, 20]) {
       const before = rel(start)
       at(n, 600)
-      expect(speed(), `${n} ahead`).toBeCloseTo(FLUID_MAX_SPEED, 6)
+      expect(speed(), `${n} ahead`).toBeCloseTo(FLUID_WALK_SPEED, 6)
       expect(rel(start), `${n} ahead`).not.toEqual(before)
     }
     up('KeyW')
@@ -889,14 +1035,14 @@ describe('the queue stays honest', () => {
       walk()
       down('KeyW')
       at(14, 1000)
-      expect(speed()).toBeCloseTo(FLUID_MAX_SPEED, 6)
+      expect(speed()).toBeCloseTo(FLUID_WALK_SPEED, 6)
       for (let n = 15; n <= 19; n++) {
         at(n, 600)
-        expect(speed()).toBeCloseTo(FLUID_MAX_SPEED * (20 - n) / 6, 6)
+        expect(speed()).toBeCloseTo(FLUID_WALK_SPEED * (20 - n) / 6, 6)
       }
       const was = rel(start)
       at(20, 1500)
-      expect(speed()).toBeCloseTo(FLUID_MAX_SPEED / 6, 6)
+      expect(speed()).toBeCloseTo(FLUID_WALK_SPEED / 6, 6)
       expect(rel(start)).not.toEqual(was)
       up('KeyW')
       useWalk.setState({ behind: 0 })
@@ -1002,7 +1148,7 @@ describe('the fluid pause (arkinox, 2026-11-22: "on the 21st action ahead ... au
       at(n, 600)
       expect(sw().paused, `${n}`).toBe(false)
       expect(fluidWalking(), `${n}`).toBe(true)
-      expect(len(fluidState().v), `${n}`).toBeCloseTo(FLUID_MAX_SPEED, 6)
+      expect(len(fluidState().v), `${n}`).toBeCloseTo(FLUID_WALK_SPEED, 6)
     }
     useLayers.getState().setLayer('walkLimits', true)
     at(40)
@@ -1124,8 +1270,8 @@ describe('a slow device (frames longer than WALK_SETTLE_MS)', () => {
     }
   })
 
-  it('with proofs landing 2 s late: at most 3 events ahead (11 before the fix), the walker never goes back, and the walk ends on the chain', async () => {
-    // Wide enough for both walks at FLUID_MAX_SPEED: off its edge the walker falls.
+  it.each([['walking', false], ['running', true]])('with proofs landing 2 s late, %s: at most 4 events ahead walking and 5 running (11 before the fix), the walker never goes back, and the walk ends on the chain', async (_name, run) => {
+    // Wide enough for both walks at FLUID_RUN_SPEED: off its edge the walker falls.
     world(start, [boxes('Floor', 'all', [[[-80, -1, -80], [80, 0, 80]]]), [0, -1, 0]])
     walk(true)
     face(86)
@@ -1148,16 +1294,22 @@ describe('a slow device (frames longer than WALK_SETTLE_MS)', () => {
       }
     }
     for (let pass = 0; pass < 2; pass++) {
+      if (run) down('ShiftLeft')
       down('KeyW')
       for (let t = 0; t < 4000; t += 650) await step()
       up('KeyW')
+      if (run) up('ShiftLeft')
       for (let t = 0; t < 4000; t += 650) await step()
     }
     await landAll()
     for (let i = 1; i < xs.length; i++) expect(xs[i]).toBeGreaterThanOrEqual(xs[i - 1] - 1e-9)
     expect(xs[xs.length - 1]).toBeGreaterThan(8)
-    // At most the segment proving, the one waiting behind it, and the one being walked (it was 11 before the fix).
-    expect(maxAhead).toBeLessThanOrEqual(3)
+    // The segment proving, the one waiting behind it, the one being walked,
+    // and a corner or two where the 4 degrees off the axis cross a row (it
+    // was 11 before the fix). How many corners depends on where the
+    // crossings fall: measured 4 walking and 5 running (the run eases in
+    // from the walk); at 12.5 from the start it was 3 at 86 degrees and 4 at 80.
+    expect(maxAhead).toBeLessThanOrEqual(run ? 5 : 4)
     expect(useCyberspace.getState().proof.status).not.toBe('infeasible')
     expect(useCyberspace.getState().cursor).toEqual(useCyberspace.getState().position)
   })

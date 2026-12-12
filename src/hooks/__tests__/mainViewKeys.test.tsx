@@ -307,13 +307,13 @@ describe('Enter held in VIEW: HOP HERE (owner, 2026-12-03: "the hold-to-hop key 
     fire('keyup', 'ShiftLeft')
   })
 
-  it('in the tour\'s VIEW, W held then Shift does not fly back: Shift with W A S D rotates there (2026-11-11)', () => {
+  it('in the tour\'s VIEW, W held then Shift flies back too: Shift with W A S D no longer rotates (owner, 2026-12-01: the arrows do)', () => {
     useTutorial.setState({ active: true })
     try {
       S().viewHere()
       press('KeyW')
       fire('keydown', 'ShiftLeft', false, true)
-      expect(useViewFly.getState().key).toBe(0)
+      expect(useViewFly.getState().key).toBe(-1)
       fire('keyup', 'ShiftLeft')
       fire('keyup', 'KeyW')
       fire('keydown', 'ShiftLeft', false, true)

@@ -274,7 +274,7 @@ export const RUN: TutorialStep = {
   caption: 'Jump the gaps to the trampoline. It throws you up to the finish.',
   hint: 'JUMP (Space) to jump, again in the air to jump higher.',
   needsWalk: 'walk',
-  explain: 'A jump takes you 5 up and as far as you press forward in the air. Press JUMP again in the air for 3 more. The finish is too high to jump to: land on the trampoline and press forward while it throws you. Fall off and you land on the floor below; walk to the step behind the start to climb back up.',
+  explain: 'A jump takes you 5 up and as far as you press forward in the air. Press JUMP again in the air for 3 more. The finish is too high to jump to: land on the trampoline and press forward while it throws you. Fall off and you land on the floor below; walk to the step behind the start to climb back up. Hold Shift, or push the stick to its edge, to run.',
   wait: 'see-finish',
 }
 

@@ -13082,6 +13082,9 @@ a.feed__act { text-decoration: none; }
   stroke-width: 2;
 }
 .walkstick__knobface circle { fill: #fff; }
+/* The stick pushed into its edge runs (lib/walkStick.ts STICK_RUN_FROM): the outline and the arc go white. */
+.walkstick__base.is-run .walkstick__plate { stroke: #fff; }
+.walkstick__base.is-run .walkstick__dir path { stroke: #fff; filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.8)); }
 
 /* At rest: the same ring, faint, where the walk pad stood, MOVE in white in
  * it (as LOOK names its ball). Held, it steps back while the live ring
@@ -13111,6 +13114,8 @@ a.feed__act { text-decoration: none; }
 .walkstick-home:not(.walkstick-home--keys) .walkstick-home__word { margin-top: 50px; }
 /* A mouse or keys: W A S D as keycaps, chamfered, MOVE under them. */
 .walkstick-home--keys { flex-direction: column; gap: 8px; opacity: 0.9; }
+/* SHIFT RUN right under MOVE: one block of key hints, not a second row of caps. */
+.walkstick-home__word--run { margin-top: -5px; }
 .walkstick-home__caps {
   display: grid;
   grid-template-columns: repeat(3, 28px);

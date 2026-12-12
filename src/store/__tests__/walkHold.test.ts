@@ -54,8 +54,8 @@ vi.mock('../../lib/relay', async (orig) => {
 
 import { useCyberspace } from '../useCyberspace'
 import { WALK_SETTLE_MS, fallState, tickFall, useWalk } from '../useWalk'
-import { STICK_SOURCE, WALK_HOLD_MS, heldLevel, heldNow, holding, stickHold } from '../walkHold'
-import { StickTracker, stickPeriod } from '../../lib/walkStick'
+import { STICK_SOURCE, WALK_HOLD_MS, WALK_RUN_MS, heldLevel, heldNow, holding, runHeld, stickHold } from '../walkHold'
+import { STICK_RUN_FROM, STICK_RUN_HOLD, StickTracker, stickPeriod, stickRuns, stickWalkShare } from '../../lib/walkStick'
 import { walkHeldDir } from '../../lib/walkKeys'
 import type { MoveName } from '../../lib/moves'
 import { useShards } from '../useShards'
@@ -65,6 +65,7 @@ import { walkFacing } from '../../lib/walkEye'
 import { setMenuCovering, walkKeyDown, walkKeyUp, walkKeysReleased, walkMetaRelease } from '../../hooks/useKeyboard'
 import { registerEscape } from '../../hooks/useEscape'
 import { useWorkshop } from '../useWorkshop'
+import { useFluidWalk } from '../fluidSwitch'
 import { padHold, walkPad, type PadKey } from '../../hud/TouchControls'
 import type { Position, ViewAxes } from '../../lib/space'
 import { newShard, type ShardModel } from 'sno-core/shards'
@@ -202,6 +203,80 @@ describe('holding a key walks from the press on', () => {
   })
 })
 
+/** Shift held runs (owner, 2026-12-01): the step WALK beats at WALK_RUN_MS while it is down. */
+describe('Shift runs in the step WALK', () => {
+  const shift = (code: string, extra: { repeat?: boolean } = {}) => ({ ...key(code, extra), shiftKey: true })
+  beforeEach(() => {
+    // The beat's pace is brought forward by the clock too.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+  })
+  afterEach(() => useFluidWalk.setState({ paused: false }))
+
+  it('Shift alone takes no step; Shift with W steps every WALK_RUN_MS; let go, back to WALK_HOLD_MS', () => {
+    walk()
+    face(0)
+    expect(walkKeyDown(shift('ShiftLeft'))).toBe(true)
+    vi.advanceTimersByTime(WALK_HOLD_MS * 3)
+    expect(moved(start)).toEqual([0, 0, 0])
+    expect(runHeld()).toBe(true)
+    walkKeyDown(shift('KeyW'))
+    expect(moved(start)).toEqual([0, 0, -1])
+    vi.advanceTimersByTime(WALK_RUN_MS * 4)
+    expect(moved(start)).toEqual([0, 0, -5])
+    walkKeyUp('ShiftLeft', false)
+    expect(runHeld()).toBe(false)
+    vi.advanceTimersByTime(WALK_RUN_MS)
+    // The beat already set keeps its time; the next goes at the walk's pace.
+    const at = moved(start)[2]
+    vi.advanceTimersByTime(WALK_HOLD_MS * 2)
+    expect(moved(start)[2]).toBe(at - 2)
+    walkKeyUp('KeyW')
+  })
+
+  it('Shift pressed mid-walk brings the next beat forward to the run\'s pace', () => {
+    walk()
+    face(0)
+    walkKeyDown(key('KeyW'))
+    vi.advanceTimersByTime(WALK_RUN_MS)
+    expect(moved(start)).toEqual([0, 0, -1])
+    walkKeyDown(shift('ShiftLeft'))
+    // Due WALK_RUN_MS after the last beat, which is now.
+    vi.advanceTimersByTime(0)
+    expect(moved(start)).toEqual([0, 0, -2])
+    vi.advanceTimersByTime(WALK_RUN_MS)
+    expect(moved(start)).toEqual([0, 0, -3])
+    walkKeyUp('KeyW', true)
+    walkKeyUp('ShiftLeft', false)
+  })
+
+  it('while fluid WALK is paused for the chain the step WALK keeps WALK_HOLD_MS, Shift or not', () => {
+    useFluidWalk.setState({ paused: true })
+    walk()
+    face(0)
+    walkKeyDown(shift('ShiftLeft'))
+    walkKeyDown(shift('KeyW'))
+    vi.advanceTimersByTime(WALK_HOLD_MS * 2)
+    expect(moved(start)).toEqual([0, 0, -3])
+    walkKeyUp('KeyW', true)
+    walkKeyUp('ShiftLeft', false)
+  })
+
+  it('a Shift let go unheard ends with the next key event that comes without it, or with everything let go', () => {
+    walk()
+    walkKeyDown(shift('ShiftLeft'))
+    expect(runHeld()).toBe(true)
+    walkKeyDown(key('KeyD'))
+    expect(runHeld()).toBe(false)
+    walkKeyUp('KeyD')
+    walkKeyDown(shift('ShiftLeft'))
+    walkKeyUp('KeyW', false)
+    expect(runHeld()).toBe(false)
+    walkKeyDown(shift('ShiftRight'))
+    walkKeysReleased()
+    expect(runHeld()).toBe(false)
+  })
+})
+
 describe('two directions held go diagonally', () => {
   it('W and D held: forward and right, every beat; let go of D and it is straight again', () => {
     walk()
@@ -300,12 +375,15 @@ describe('the stick (hud/WalkStick.tsx; owner, 2026-11-28)', () => {
     f.lift()
   })
 
-  it('a full push steps at the keys\' pace, a light push slower', () => {
+  it('a push up to the run zone steps at the keys\' pace, a light push slower; to its edge it runs, at WALK_RUN_MS (owner, 2026-12-01)', () => {
     walk()
     face(0)
     const f = finger()
-    f.to(0, -R)
-    vi.advanceTimersByTime(WALK_HOLD_MS * 4)
+    // Just inside the run zone's start: the walk's full share, the keys' pace.
+    const near = f.to(0, -(0.12 * R + (STICK_RUN_FROM - 0.01) * (R - 0.12 * R)))
+    expect(stickRuns(near.vec.mag)).toBe(false)
+    expect(runHeld()).toBe(false)
+    vi.advanceTimersByTime(Math.ceil(stickPeriod(stickWalkShare(near.vec.mag), WALK_HOLD_MS)) * 4)
     expect(moved(start)).toEqual([0, 0, -5])
     f.lift()
     // Past the slowest beat since the last step, so the next push is a fresh one.
@@ -314,16 +392,40 @@ describe('the stick (hud/WalkStick.tsx; owner, 2026-11-28)', () => {
     const g = finger()
     const s = g.to(0, -(0.12 * R + 0.25 * (R - 0.12 * R)))
     expect(s.vec.mag).toBeCloseTo(0.25, 6)
-    const slow = stickPeriod(0.25, WALK_HOLD_MS)
+    const slow = stickPeriod(stickWalkShare(0.25), WALK_HOLD_MS)
     expect(slow).toBeGreaterThan(WALK_HOLD_MS * 1.5)
     expect(moved(start)[2]).toBe(at - 1)
     vi.advanceTimersByTime(Math.ceil(slow) * 3)
     expect(moved(start)[2]).toBe(at - 4)
-    // Pushed all the way: the next beat comes at the keys' pace from the last one, not the slow one.
+    // Pushed all the way: the run. The next beat comes at the run's pace from the last one, not the slow one.
     g.to(0, -R)
-    vi.advanceTimersByTime(WALK_HOLD_MS)
+    expect(runHeld()).toBe(true)
+    vi.advanceTimersByTime(WALK_RUN_MS)
     expect(moved(start)[2]).toBe(at - 5)
+    vi.advanceTimersByTime(WALK_RUN_MS * 4)
+    expect(moved(start)[2]).toBe(at - 9)
     g.lift()
+    expect(runHeld()).toBe(false)
+  })
+
+  it('the run begins at STICK_RUN_FROM and ends only under STICK_RUN_HOLD: a thumb on the edge never flickers', () => {
+    walk()
+    face(0)
+    const f = finger()
+    const at = (share: number) => f.to(0, -(0.12 * R + share * (R - 0.12 * R)))
+    at(STICK_RUN_FROM - 0.02)
+    expect(runHeld()).toBe(false)
+    at(STICK_RUN_FROM + 0.01)
+    expect(runHeld()).toBe(true)
+    at(STICK_RUN_FROM - 0.02)
+    expect(runHeld()).toBe(true)
+    at(STICK_RUN_HOLD + 0.01)
+    expect(runHeld()).toBe(true)
+    at(STICK_RUN_HOLD - 0.02)
+    expect(runHeld()).toBe(false)
+    at(STICK_RUN_FROM - 0.02)
+    expect(runHeld()).toBe(false)
+    f.lift()
   })
 
   it('the nearest of 8 ways, the way you face: up-right is the diagonal, as W and D held', () => {

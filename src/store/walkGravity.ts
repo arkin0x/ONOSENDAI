@@ -233,8 +233,9 @@ export function saveGravity(on: boolean): void {
  * How fast, in steps per second across gravity (a step is 2^zoom gibsons,
  * lib/space.ts stepFor), a walker can best steer in the air, for the rescue
  * check (canStillLand): above both walks' top speeds
- * (fluid WALK's FLUID_MAX_SPEED, 12.5, which a running jump keeps; the step
- * WALK's held key, one step every 110 ms, about 9.1), with room for quick
+ * (fluid WALK's FLUID_RUN_SPEED, 12.5, which a running jump keeps; the step
+ * WALK's held key, one step every 110 ms, about 9.1, or every 80 ms running,
+ * 12.5), with room for quick
  * taps and for a diagonal, so a platform any real input could reach is
  * always counted as reachable.
  */

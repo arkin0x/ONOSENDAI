@@ -12,7 +12,10 @@
  * - the hyperspace line scrubber moved from H to L;
  * - Ctrl+V, Ctrl+Y and Shift with them are not ours;
  * - M opens and shuts the menu, lets go of a captured mouse as it opens and
- *   never captures it again, and is not ours in a field or the workshop.
+ *   never captures it again, and is not ours in a field or the workshop;
+ * - the arrow keys turn the world 90 degrees as the compass's ROT arrows do,
+ *   outside WALK and TERRAIN only, and Shift with W A S D no longer turns it
+ *   (owner, 2026-12-01: Shift is WALK's run now).
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -73,6 +76,8 @@ import { MODES, resetModes, setModeOn, updateModes, useModes } from '../../store
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { chipsFolded, setChipsFolded } from '../../store/chipsFold'
 import { registerEscape } from '../useEscape'
+import { ROTATE_ARROWS } from '../../lib/rotateKeys'
+import { rotateView } from '../../lib/space'
 import { useTerrain } from '../../store/useTerrain'
 import { InventorySheet } from '../../terrain/TerrainView'
 import { useRegion } from '../../store/useRegion'
@@ -87,7 +92,7 @@ const listeners = new Map<string, Set<Listener>>()
 const target = { tagName: 'CANVAS', closest: () => null }
 const field = { tagName: 'INPUT', closest: () => null }
 /** A key pressed on `on`, as the browser sends it. */
-function press(code: string, on: object = target, mods: { ctrlKey?: boolean; shiftKey?: boolean; metaKey?: boolean } = {}): void {
+function press(code: string, on: object = target, mods: { ctrlKey?: boolean; shiftKey?: boolean; metaKey?: boolean; repeat?: boolean } = {}): void {
   const e = { code, key: code.replace(/^Key/, '').toLowerCase(), target: on, repeat: false, defaultPrevented: false, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods, preventDefault: () => { e.defaultPrevented = true } }
   for (const f of listeners.get('keydown') ?? []) f(e)
 }
@@ -493,6 +498,68 @@ describe('U', () => {
     const src = readFileSync(resolve(__dirname, '../useKeyboard.ts'), 'utf8')
     expect(src.match(/'KeyU'/g)?.length ?? 0).toBe(1)
     expect(readFileSync(resolve(__dirname, '../../lib/walkKeys.ts'), 'utf8').includes('KeyU')).toBe(false)
+  })
+})
+
+/** The arrows turn the world, as the compass's ROT arrows do; Shift no longer does (owner, 2026-12-01: Shift is WALK's run). */
+describe('the arrows turn the world', () => {
+  it('each arrow fires the rotation of the ROT arrow drawn for it, once per press', () => {
+    // The pad: ▲ fires 'down', ◀ 'right', ▶ 'left', ▼ 'up' (hud/ViewMenu.tsx: the pad steers the scene).
+    expect(ROTATE_ARROWS).toEqual({ ArrowUp: 'down', ArrowLeft: 'right', ArrowRight: 'left', ArrowDown: 'up' })
+    for (const [code, dir] of Object.entries(ROTATE_ARROWS)) {
+      const before = S().view.clone()
+      press(code)
+      expect(S().view.equals(rotateView(before, dir)), code).toBe(true)
+      // A held arrow's repeats do nothing more.
+      const after = S().view.clone()
+      press(code, target, { repeat: true })
+      expect(S().view.equals(after), `${code} repeat`).toBe(true)
+    }
+  })
+
+  it('Shift with W A S D only moves the cursor now, never the view', () => {
+    const view = S().view.clone()
+    const cursor = { ...S().cursor }
+    press('KeyW', target, { shiftKey: true })
+    expect(S().view.equals(view)).toBe(true)
+    expect(S().cursor).not.toEqual(cursor)
+  })
+
+  it('not in the /demo tour, after a press in a panel they scroll, or over a modal', () => {
+    const view = S().view.clone()
+    useDemo.setState({ active: true })
+    press('ArrowLeft')
+    expect(S().view.equals(view)).toBe(true)
+    useDemo.setState({ active: false })
+    // A press on a panel's text that scrolls: the focus stays on the page, and the arrows scroll the panel.
+    const panel = { closest: () => null, parentElement: null, scrollHeight: 900, clientHeight: 300 }
+    const text = { closest: () => null, parentElement: panel, scrollHeight: 20, clientHeight: 20 }
+    vi.stubGlobal('getComputedStyle', (e: object) => ({ overflowY: e === panel ? 'auto' : 'visible' }))
+    for (const f of listeners.get('pointerdown') ?? []) f({ target: text })
+    press('ArrowLeft', { tagName: 'BODY', closest: () => null })
+    expect(S().view.equals(view)).toBe(true)
+    // Then a press on the scene: the arrows turn the world again.
+    for (const f of listeners.get('pointerdown') ?? []) f({ target: { tagName: 'CANVAS' } })
+    press('ArrowLeft')
+    expect(S().view.equals(view)).toBe(false)
+    press('Tab')
+    // A modal's focus: its own.
+    press('ArrowLeft', { tagName: 'BUTTON', closest: (sel: string) => (sel.includes('[aria-modal="true"]') ? {} : null) })
+    expect(S().view.equals(view)).toBe(true)
+  })
+
+  it('not in WALK, where the view is GRAVITY\'s down, and not from a control that steps with the arrows', () => {
+    const view = S().view.clone()
+    const slider = { tagName: 'DIV', closest: (sel: string) => (sel.includes('[role="slider"]') ? {} : null) }
+    press('ArrowLeft', slider)
+    expect(S().view.equals(view)).toBe(true)
+    press('ArrowLeft', field)
+    expect(S().view.equals(view)).toBe(true)
+    useWalk.getState().enter()
+    expect(S().walking).toBe(true)
+    for (const code of Object.keys(ROTATE_ARROWS)) press(code)
+    expect(S().view.equals(view)).toBe(true)
+    useWalk.getState().exit()
   })
 })
 

@@ -2,7 +2,9 @@
  * ViewMenu.tsx — the view controls, summoned by tapping the compass.
  *
  * These are the keys that change how you are looking rather than where you are:
- * Shift+WASD to snap the axes ninety degrees, Tab for the previous view, TOP for
+ * the arrow keys to snap the axes ninety degrees (each the ROT arrow drawn
+ * for it, lib/rotateKeys.ts; on the teaching list outside WALK and TERRAIN; Shift with W A S D until Shift
+ * became WALK's run, owner 2026-12-01), Tab for the previous view, TOP for
  * top-down (a button only since Escape stopped doing it, arkinox 2026-10-01), C
  * for the canonical orientation facing the black sun. The plane (P) is the
  * first thing here in every mode: the compass carries only its letter
@@ -31,8 +33,9 @@ import { useEscape } from '../hooks/useEscape'
 import { useBuilder } from '../store/useBuilder'
 import { useScan } from '../store/useScan'
 import { hotkeyMode } from '../store/padMode'
-import { MAIN_VIEW_MODES, useEffectiveModes } from '../store/modeOrder'
+import { MAIN_VIEW_MODES, customModesApply, useEffectiveModes } from '../store/modeOrder'
 import { openBagOnMake } from '../terrain/openBag'
+import { ROTATE_ARROWS } from '../lib/rotateKeys'
 
 interface Props {
   onClose: () => void
@@ -54,6 +57,11 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
   const lineReady = useHyperspace((s) => s.sync.status === 'ready' && s.tipHeight !== null)
   // Greyed until the line is ready: why, in the line's own words (SYNCING 42%, RETRYING), under the word.
   const lineWhy = useHyperspace((s) => (s.sync.status === 'ready' && s.tipHeight !== null ? '' : syncChipLabel(s.sync.status, syncPercentOf(s.sync.loaded, s.sync.total), 100, false, null).replace(/^HYPERSPACE /, '')))
+  // The arrow keys turn the world only on the teaching list, outside WALK, TERRAIN and its BUILD (lib/rotateKeys.ts):
+  // their hint says so there. Past the tour MAIN walks and VIEW's arrows step the cursor (hooks/useKeyboard.ts).
+  const walking = useCyberspace((s) => s.walking)
+  const arrowsTurn = !walking && !buildingNow && !customModesApply()
+  const keyHint = (key: string): string => (arrowsTurn ? ` (${key} key)` : '')
   // Mounted only while open, so it is a chip on the Escape stack for as long
   // as it lives (arkinox, 2026-10-01).
   useEscape('chip', true, onClose)
@@ -64,7 +72,8 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
     fn()
   }
   // Same reasoning as the movement pad: a held press must not raise a callout.
-  const noCallout = { onContextMenu: (e: React.MouseEvent) => e.preventDefault() }
+  // Nor take the focus: a focused button here would keep the arrow keys from turning the world.
+  const noCallout = { onContextMenu: (e: React.MouseEvent) => e.preventDefault(), onMouseDown: (e: React.MouseEvent) => e.preventDefault() }
   const rotate = (dir: RotateDirection) => () => useCyberspace.getState().rotate(dir)
 
   return (
@@ -82,11 +91,11 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
           around to face you, which is what dragging the camera LEFT does;
           wiring the arrows like the drag made every press feel mirrored. */}
       <div className="viewmenu__pad">
-        <button className="viewmenu__key viewmenu__key--up" onContextMenu={noCallout.onContextMenu} onPointerDown={press(rotate('down'))} aria-label="Rotate up">▲</button>
-        <button className="viewmenu__key viewmenu__key--left" onContextMenu={noCallout.onContextMenu} onPointerDown={press(rotate('right'))} aria-label="Rotate left">◀</button>
+        <button className="viewmenu__key viewmenu__key--up" onContextMenu={noCallout.onContextMenu} onMouseDown={noCallout.onMouseDown} onPointerDown={press(rotate(ROTATE_ARROWS.ArrowUp))} aria-label="Rotate up" title={`Rotate up${keyHint('↑')}`}>▲</button>
+        <button className="viewmenu__key viewmenu__key--left" onContextMenu={noCallout.onContextMenu} onMouseDown={noCallout.onMouseDown} onPointerDown={press(rotate(ROTATE_ARROWS.ArrowLeft))} aria-label="Rotate left" title={`Rotate left${keyHint('←')}`}>◀</button>
         <span className="viewmenu__hub" aria-hidden="true">ROT</span>
-        <button className="viewmenu__key viewmenu__key--right" onContextMenu={noCallout.onContextMenu} onPointerDown={press(rotate('left'))} aria-label="Rotate right">▶</button>
-        <button className="viewmenu__key viewmenu__key--down" onContextMenu={noCallout.onContextMenu} onPointerDown={press(rotate('up'))} aria-label="Rotate down">▼</button>
+        <button className="viewmenu__key viewmenu__key--right" onContextMenu={noCallout.onContextMenu} onMouseDown={noCallout.onMouseDown} onPointerDown={press(rotate(ROTATE_ARROWS.ArrowRight))} aria-label="Rotate right" title={`Rotate right${keyHint('→')}`}>▶</button>
+        <button className="viewmenu__key viewmenu__key--down" onContextMenu={noCallout.onContextMenu} onMouseDown={noCallout.onMouseDown} onPointerDown={press(rotate(ROTATE_ARROWS.ArrowDown))} aria-label="Rotate down" title={`Rotate down${keyHint('↓')}`}>▼</button>
       </div>
 
       <div className="viewmenu__row viewmenu__row--three">

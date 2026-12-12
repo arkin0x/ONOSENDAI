@@ -104,8 +104,10 @@ import { PresenceAvatars } from './PresenceAvatars'
 import { PortalMirrors } from './PortalMirrors'
 import { WorldShards } from './WorldShards'
 import { TerrainLayer } from './TerrainLayer'
+import { FarTerrain } from './FarTerrain'
 import { HxWall } from './HxWall'
 import { PrizeToys } from './PrizeToys'
+import { Flares } from './Flares'
 import { WorldSeeds } from './WorldSeeds'
 import { FarShardDots } from './FarShardDots'
 import { WorldMessages } from './WorldMessages'
@@ -244,6 +246,8 @@ export function World(): JSX.Element {
         <Earth axes={axes} />
         <CyberspaceLattice axes={axes} />
         <TvLayer axes={axes} />
+        {/* Beacon flares burning where TV looks (Flares.tsx). */}
+        <Flares axes={axes} />
       </group>
     )
   }
@@ -291,10 +295,14 @@ export function World(): JSX.Element {
       <PortalMirrors axes={axes} />
       {/* The blocks of the chunks you surveyed, in every mode, and TERRAIN's marks (TerrainLayer). */}
       <TerrainLayer axes={axes} />
+      {/* A far focus (spectating someone, or VIEW away from your field): the blocks round it as of now, where your own field holds none (FarTerrain). */}
+      <FarTerrain axes={axes} />
       {/* In first person, a wall at each nearby 2^X line above h12, in its hX box's colour and named by its height (Settings > hX boundaries). */}
       <HxWall axes={axes} />
       {/* What a smash compiled, waiting where the build stood (PrizeToys). */}
       <PrizeToys axes={axes} />
+      {/* Beacon flares: the fuse while one is lit, then its plume (Flares.tsx). */}
+      <Flares axes={axes} />
       {/* Each seed's bloom, grown here from its DNA and the blocks since it was planted (DECK-0008). */}
       <WorldSeeds axes={axes} />
       {/* The world shards and seeds too small on screen to draw, one dot each; also where their size cull runs (farCull.ts). */}

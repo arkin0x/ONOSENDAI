@@ -1,12 +1,12 @@
 /**
  * labelClear.ts - a scene label gives way where it meets the HUD (owner, 2026-12-05: "we are refining a product...
- * always be improving the ui"; a review's shots had "EARTH 14000 AU" against the tutorial's step box and showing
- * through under CHAT and the star).
+ * always be improving the ui"; a review's shots had "EARTH 14000 AU" against the tutorial's step box, since removed,
+ * and showing through under CHAT and the star).
  *
  * A label is text in the scene (scene/WorldLabel.tsx), so it cannot be kept out of the HUD's places the way a HUD
  * part is: it stands wherever the thing it names is on screen. Instead, each frame, its box on screen is checked
- * against the HUD's boxes (hooks/useCover.ts readGuards: the hotbar, the chips, the rows, the chat, the tools, the
- * tutorial's step box...), and while it meets one, with a few pixels of air, it fades out; clear again, it fades back.
+ * against the HUD's boxes (hooks/useCover.ts readGuards: the hotbar, the chips, the rows, the chat, the tools...),
+ * and while it meets one, with a few pixels of air, it fades out; clear again, it fades back.
  * Pure: the scene measures, this decides.
  */
 

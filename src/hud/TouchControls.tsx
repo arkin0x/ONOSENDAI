@@ -643,7 +643,7 @@ export function TouchControls(): JSX.Element {
       disabled={placing && held}
       {...noCallout}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
-    >{/* MAIN's VIEW button, lit (terrain/TerrainDock.tsx DockView): the eye, the word, the boxed V. */}
+    >{/* In MAIN's GO button's slot (terrain/TerrainDock.tsx DockView), lit in VIEW's yellow: the eye, the word, the boxed V. */}
       {viewDock && !plain ? <><Eye size={16} strokeWidth={2} aria-hidden /><span className="touchops__word">VIEW</span><Key desktop>V</Key></> : say('VIEW', plain)}</button>
   )
   // HOP HERE (owner, 2026-12-03: "Hop mode shouldn't be a separate mode. It should just be the current view mode, but

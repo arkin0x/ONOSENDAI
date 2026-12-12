@@ -143,7 +143,7 @@ describe('every hold uses the one ring', () => {
     expect(HOLDS.map((h) => h.action.id).sort()).toEqual(Object.keys(HOLD_ACTIONS).sort())
   })
 
-  it('in TERRAIN, SMASH and SURVEY each show the ring at the cross in their colour, and the first-visit steps give way (the message line stays: it stands over the hotbar)', async () => {
+  it('in TERRAIN, SMASH and SURVEY each show the ring at the cross in their colour, and the strip over the tools gives way (the message line stays: it stands over the hotbar)', async () => {
     useCyberspace.setState({ walking: true })
     const inv = withCompiler(emptyInventory(), 'granted')
     useTerrain.setState({ active: true, loading: false, sheet: false, inventory: { ...inv, slot: 0 } })

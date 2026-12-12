@@ -12,7 +12,7 @@
  * identity in IndexedDB (lib/terrain/terrainDb.ts; arkinox 2026-11-19: all
  * local data per npub): the op log of your changes, folded into layers as
  * DECK §5.5 planes (lib/terrain/layer.ts), the chunks surveyed, the
- * inventory and the first-visit hint. Each chunk you surveyed keeps the
+ * inventory. Each chunk you surveyed keeps the
  * ground revision it was first surveyed at (DECK-0009 §3.10, §7.5;
  * lib/terrain/groundRevision.ts), so its ground never shifts under a
  * build: groundFor gives any chunk's ground at the revision you see it at.
@@ -62,16 +62,22 @@ import { RING, TerrainWorld, REACH, type Change, type ChunkSlot } from '../lib/t
 import { applyLayer, encodeLayer, isLayer, layerRevision, rebaseBlocks, type Layer } from '../lib/terrain/layer'
 import type { GroundFacts } from '../lib/terrain/assay'
 import { generateChunk } from '../lib/terrain/blocksClient'
+import type { GroundAnswer } from '../lib/terrain/makeBlocksClient'
+import { hardnessFolded } from '../lib/terrain/generate'
 import { OPEN_GROUND, groundWriteRevision, isGroundRevision, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
 import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
 import { EMPTY, blockName, kindId, solid as isSolid } from '../lib/terrain/blocks'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, QUARRY_ID, carriedInto, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeHint, writeInventory, writeOps, writeSurveyed,
+  COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, QUARRY_ID, carriedInto, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { compilerGranted } from '../lib/blueprint/devGrant'
+import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareItem'
+import { flaresHeld } from '../lib/flare/flareGrant'
+import { lightFlare, ownFlareAt, putOutFlare, setFlareSay } from './useFlares'
+import type { Plane } from 'cyberspace-core'
 import type { Position, ViewAxes } from '../lib/space'
 import type { RayHit } from '../lib/terrain/raycast'
 import { airProblem, bodyCells, placeTarget, type Cell } from '../lib/terrain/airPlace'
@@ -93,9 +99,6 @@ import { pulseSlot } from '../terrain/slotPulse'
 import { fieldRing } from '../terrain/fieldRing'
 import { preloadSfx, sfx } from '../lib/sfx'
 import { rareSoundOf } from '../lib/sfxFiles'
-
-/** The first-visit hint's steps: mine one, place one, open the inventory; then done. */
-export const HINT_DONE = 3
 
 /** How long a message stays on screen, ms. */
 export const MESSAGE_MS = 3200
@@ -178,8 +181,6 @@ export interface TerrainState {
   /** Reading what this device kept and generating the chunks round you. */
   loading: boolean
   inventory: Inventory
-  /** First-visit hint step, 0 to HINT_DONE. */
-  hint: number
   /** A message under the cross, or null. Its slot is always there, so nothing moves. */
   message: string | null
   /** The inventory sheet is open. */
@@ -254,6 +255,8 @@ export interface TerrainState {
   gainCompiler: () => void
   /** `n` more Quarry Charges (a compile of its recipe gives 7: lib/blueprint/smash.ts); the first compile puts them on the bar after the Compiler, a later one while they are off the bar in the first empty slot. */
   gainCharges: (n: number) => void
+  /** One more beacon flare of `block` (lib/flare/flareItem.ts): on the bar in the first empty slot when it is not there yet. */
+  gainFlare: (block: number) => void
   /** `n` more blocks of kind `id` carried (a drop picked up: store/useQuarry.ts), as mining carries them. */
   carry: (id: number, n?: number) => void
   /**
@@ -298,6 +301,18 @@ function backOnBar(inv: Inventory, id: number): Inventory {
 export function compilerInHand(): boolean {
   const inv = useTerrain.getState().inventory
   return isCompiler(inv.hotbar[inv.slot])
+}
+
+/**
+ * Whether the hand may pick your own flare up with PLACE: a flare in hand, or
+ * nothing (an empty slot, or a block with none left). Never a block you carry
+ * or a tool (review of #1250).
+ */
+export function pickUpHand(inv: Pick<Inventory, 'counts'>, id: number | undefined): boolean {
+  if (!id) return true
+  if (isFlareSlot(id)) return true
+  if (isCompiler(id) || isQuarry(id)) return false
+  return !((inv.counts[id] ?? 0) > 0)
 }
 
 /** Where you are, as the field loads round it and reach is measured from it: the walk's gibson (the cursor) while walking, your head otherwise. */
@@ -418,7 +433,20 @@ const generatorRevision = (r: BaseGround | null): GroundRevision => (isGroundRev
 async function groundOfBase(base: ChunkBase, r: BaseGround): Promise<{ blocks: Uint8Array; facts: GroundFacts | null }> {
   if (r === OPEN_GROUND) return { blocks: new Uint8Array(CELLS), facts: null }
   const g = await generateChunk(base, r)
-  return { blocks: g.blocks, facts: typeof g.family === 'string' ? { family: g.family, maxK: g.maxK, meanK: g.meanK, top: g.top } : null }
+  return { blocks: g.blocks, facts: groundFacts(g, r) }
+}
+
+/**
+ * What the generator said of a ground at a revision, for the survey card: its
+ * family and terrain K, and for a revision that folds hardness (revision 4,
+ * DECK-0009 §3.9) its hardness |K - 8| too, which the card shows in place of
+ * K. Null when the answer carries no family.
+ */
+export function groundFacts(g: Pick<GroundAnswer, 'family' | 'maxK' | 'meanK' | 'top' | 'maxHardness' | 'meanHardness'>, revision: GroundRevision): GroundFacts | null {
+  if (typeof g.family !== 'string') return null
+  const facts: GroundFacts = { family: g.family, maxK: g.maxK, meanK: g.meanK, top: g.top }
+  if (hardnessFolded(revision)) facts.folded = { maxHardness: g.maxHardness, meanHardness: g.meanHardness }
+  return facts
 }
 
 /**
@@ -603,7 +631,6 @@ export const useTerrain = create<TerrainState>((set, get) => ({
   active: false,
   loading: false,
   inventory: emptyInventory(),
-  hint: HINT_DONE,
   message: null,
   sheet: false,
   surveying: [],
@@ -681,7 +708,6 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (!change) return false
     record(s, change)
     noteDug(s.owner, change.chunk)
-    advanceHint(0)
     count('mined')
     noteMining({ type: 'mine', kind: kindId(id) }, s.owner)
     // What it carries as: its kind's own id. A block this client has no kind for is mined, and carried as nothing.
@@ -720,6 +746,19 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       if (!hit && !airPlacing() && placeable(inv) !== null) hintAirOff(get().say)
       return false
     }
+    // Your own beacon flare where PLACE aims: in reach, with a flare or nothing in hand, picked up, so it goes out
+    // (store/useFlares.ts). With a block or a tool in hand, or out of reach, nothing at all: picking it up by a slip
+    // ended it and its ten minutes kept the next from being lit, and a block is never put into a burning flare
+    // (review of #1250). Asked before the Compiler's turn, so an empty hand picks it up rather than hearing there is
+    // nothing to place.
+    {
+      const o = s.world.origin
+      const at = { x: o.x + BigInt(target.cell[0]), y: o.y + BigInt(target.cell[1]), z: o.z + BigInt(target.cell[2]) }
+      if (ownFlareAt(at, s.plane as Plane, useCyberspace.getState().identity.pubkey)) {
+        if (pickUpHand(inv, id) && cellInReach(s, target.cell)) { putOutFlare(); return true }
+        return false
+      }
+    }
     // PLACE with the Compiler in hand places the first block you carry, its slot chosen, rather than a word about
     // choosing one (owner, 2026-12-05: no line explaining a dead end a button can fix).
     if (isCompiler(id)) {
@@ -729,7 +768,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       id = inv.hotbar[at]
     }
     if (isQuarry(id) && !((inv.charges ?? 0) > 0)) { get().say(NO_CHARGES); return false }
-    if (!isQuarry(id) && (!id || !(inv.counts[id] > 0))) { get().say(id ? `No ${blockName(id)} left.` : 'Nothing to place: mine a block.'); return false }
+    if (isFlareSlot(id) && flaresHeld(inv, flareBlockOfSlot(id)) <= 0) return false
+    if (!isQuarry(id) && !isFlareSlot(id) && (!id || !(inv.counts[id] > 0))) { get().say(id ? `No ${blockName(id)} left.` : 'Nothing to place: mine a block.'); return false }
     const cell = target.cell
     const [dx, dy, dz] = cell
     if (target.kind === 'air') {
@@ -743,6 +783,18 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const slot = s.world.slotAtCs(dx, dy, dz)
     // Never where you stand: the walk's own gibson. Asked first, so a refused place never surveys the chunk for you.
     if (walkerAt(s, cell)) { get().say('Step back to place it.'); return false }
+    if (isFlareSlot(id)) {
+      // A beacon flare stands in the cell like a charge, writes nothing in the layer, and is lit there: its work begins
+      // (store/useFlares.ts). It is never spent; it is back in the bag when it goes out. Anywhere in reach, surveyed or
+      // not, developed or not, a newer build's plane or not (owner, 2026-12-11: "why can I only place flares in
+      // surveyed or developed chunks? I should be able to place them anywhere"): it writes no block, so no chunk's
+      // ground or claim has a say.
+      const o = s.world.origin
+      const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
+      const why = lightFlare(flareBlockOfSlot(id), at, s.plane as Plane)
+      if (why) { get().say(why); return false }
+      return true
+    }
     if (lockedHere(s, slot)) { get().say(NEWER_NEEDED); return false }
     if (!surveyShown(s, slot)) { get().say('Survey this chunk first.'); return false }
     if (isQuarry(id)) {
@@ -761,7 +813,6 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (left > 0) counts[id] = left
     else delete counts[id]
     saveInventory({ ...inv, counts })
-    advanceHint(1)
     count('placed')
     noteMining({ type: 'place', air: target.kind === 'air' }, s.owner)
     // Your own block set in: its sound (lib/sfx.ts gates it). A charge armed has its fuse instead (store/useQuarry.ts).
@@ -859,6 +910,15 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (next !== inv) saveInventory(next)
   },
 
+  gainFlare: (block) => {
+    const inv = get().inventory
+    if (!Number.isInteger(block) || block < 1 || block > 254) return
+    let next: Inventory = { ...inv, flares: { ...inv.flares, [block]: (inv.flares?.[block] ?? 0) + 1 } }
+    const id = flareSlotOf(block)
+    if (!next.hotbar.includes(id)) next = backOnBar(next, id)
+    saveInventory(next)
+  },
+
   gainCharges: (n) => {
     const inv = get().inventory
     const had = inv.charges !== undefined
@@ -915,7 +975,6 @@ export const useTerrain = create<TerrainState>((set, get) => ({
 
   setSheet: (open) => {
     useTerrain.setState({ sheet: open })
-    if (open) advanceHint(2)
   },
 
   say: (message) => {
@@ -924,6 +983,9 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (message) messageTimer = setTimeout(() => useTerrain.setState({ message: null }), MESSAGE_MS)
   },
 }))
+
+// A flare whose work or signing failed says so on TERRAIN's own line (store/useFlares.ts WENT_OUT).
+setFlareSay((w) => useTerrain.getState().say(w))
 
 /** The zoom back as it was before TERRAIN. */
 function restoreZoom(): void {
@@ -951,6 +1013,9 @@ export function airRefusal(s: TerrainSession, air: AirAim): string | null {
   const problem = airProblem(air.cell, (c) => isSolid(s.world.blockCs(c[0], c[1], c[2])), bodyCells(offsetOf(s, headNow()), air.eye))
   if (problem) return problem
   if (!cellInReach(s, air.cell)) return OUT_OF_REACH
+  // A beacon flare in hand stands anywhere in reach: it writes no block (place).
+  const inv = useTerrain.getState().inventory
+  if (isFlareSlot(inv.hotbar[inv.slot])) return null
   const slot = s.world.slotAtCs(air.cell[0], air.cell[1], air.cell[2])
   if (!slot) return 'Survey this chunk first.'
   if (lockedHere(s, slot)) return NEWER_NEEDED
@@ -1081,14 +1146,6 @@ function syncedIn(owner: string): void {
 }
 onInventoryMerged(syncedIn)
 
-function advanceHint(from: number): void {
-  if (useTerrain.getState().hint !== from) return
-  const step = from + 1
-  useTerrain.setState({ hint: step })
-  const s = terrainSession
-  if (s?.db) keep(writeHint(s.db, s.owner, step))
-}
-
 /**
  * The ground a chunk is built at here (DECK-0009 §3.10, §7.5, §3.10a).
  * Where you claimed it: what your published layer names (carried forward),
@@ -1196,7 +1253,7 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       let inventory = loadedInventory(owner, kept.inventory) ?? kept.inventory
       if (compilerGranted() && !inventory.compiler) inventory = withCompiler(inventory, 'granted')
       else if (!compilerGranted() && inventory.compiler === 'granted') inventory = withoutCompiler(inventory)
-      useTerrain.setState({ inventory, hint: kept.hint })
+      useTerrain.setState({ inventory })
       // What the load changed (this device's entry beside the counts, the totals across your devices) is kept in the row at
       // once, not only at the next change: the entry is what stops a lost sync record from counting the bag twice (review of #972).
       if (inventory !== kept.inventory) keep(writeInventory(db, owner, inventory))
@@ -1614,6 +1671,8 @@ async function reground(s: TerrainSession, slot: ChunkSlot, revision: GroundRevi
     if (terrainSession !== s || s.world.slotByKey(slot.key) !== slot || slot.own) return
     s.world.setBlocks(slot.key, g.blocks, viewOf(slot.key, g.blocks, null, revision))
     slot.revision = revision
+    // Its facts at the new revision: revision 4's card shows hardness folded (|K - 8|), revisions 2 and 3 K.
+    slot.ground = groundFacts(g, revision)
     s.version++
   } catch { /* drawn as it was; the next read tries again */ } finally {
     s.building.delete(slot.key)
@@ -1657,7 +1716,7 @@ export async function groundFor(chunk: string | ChunkBase): Promise<{ revision: 
   const slot = s?.world.slotByKey(key)
   if (slot?.generated && (slot.revision ?? 2) === revision && slot.ground !== undefined) return { revision, blocks: slot.generated.slice(), base, facts: slot.ground }
   const g = await generateChunk(base, revision)
-  return { revision, blocks: g.blocks, base, facts: typeof g.family === 'string' ? { family: g.family, maxK: g.maxK, meanK: g.meanK, top: g.top } : null }
+  return { revision, blocks: g.blocks, base, facts: groundFacts(g, revision) }
 }
 
 /** What the field hands store/terrainShare.ts (exported for tests: a rebase or adopt for another identity does nothing). */

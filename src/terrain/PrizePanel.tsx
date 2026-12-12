@@ -22,7 +22,8 @@
 import { ITEM_ORANGE, isItemPrize } from '../lib/blueprint/itemMark'
 import { useEffect, useMemo, useState } from 'react'
 import { Bomb, Boxes, Hammer, PackageCheck, Sparkles } from 'lucide-react'
-import { isQuarryPrize, toolWhat } from '../lib/blueprint/gameCard'
+import { isFlarePrize, isQuarryPrize, toolWhat } from '../lib/blueprint/gameCard'
+import { flareModel } from '../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../lib/blueprint/quarryModel'
 import { fromPayload } from 'sno-core/shards'
 import { useBlueprints } from '../store/useBlueprints'
@@ -140,6 +141,7 @@ export function PrizeStrip({ here }: { here: ToyRow[] }): JSX.Element | null {
 
 function prizeModel(toy: ToyRow): ReturnType<typeof fromPayload> | null {
   if (isQuarryPrize(toy.prize)) return quarryModelNow()
+  if (isFlarePrize(toy.prize)) return flareModel(toy.prize.block)
   if (toy.prize.type !== 'sno') return null
   const s = fromPayload(toy.prize.payload, toy.rowKey)
   return s ? keepOwnTable(s, toy.maker) : null

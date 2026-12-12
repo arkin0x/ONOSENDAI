@@ -1,7 +1,7 @@
 /**
  * hudLineLayout.test.tsx - the one line (terrain/HudLine.tsx) measured in a real browser with the app's own stylesheet
  * over MAIN's and VIEW's real controls (review of #1137): a phone on its side (568x320, 844x390) in MAIN and in VIEW,
- * a 360x800 phone with the first visit's steps, a 412x915 phone and a 1280x800 desktop with the placing cards up. The
+ * a 412x915 phone and a 1280x800 desktop with the placing cards up. The
  * line's own code picks its spot (planLine and readLine, run as they are in the page); then, for one line of words and
  * for two, the drawn words cover no control and their top edge stands at least LINE_CLEAR below the screen's middle
  * (on a phone on its side, where nothing fits there, LINE_CLEAR beside the cross), never on the cards, and show whole.
@@ -50,7 +50,7 @@ import { ChatDock } from '../../hud/ChatDock'
 import { useScan } from '../../store/useScan'
 import { TerrainView } from '../TerrainView'
 import { HUD_LINE_DECK, HUD_LINE_GAP, HUD_LINE_UNDER, LINE_CLEAR, planLine, readLine } from '../HudLine'
-import { HINT_DONE, useTerrain } from '../../store/useTerrain'
+import { useTerrain } from '../../store/useTerrain'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useLayers } from '../../store/useLayers'
 import { usePad } from '../../store/usePad'
@@ -87,7 +87,7 @@ const STACK = '<div class="instruments instruments--shown">'
   + '<div class="instruments__group instruments__group--status"><div class="explorer linescrub"><button class="hudnotice hudnotice--info chamfered linescrub__chip">HYPERSPACE RETRYING</button></div></div>'
   + '<div class="instruments__group instruments__group--toast">'
   + '<div class="hyperbar hyperbar--found hyperbar--toast hyperbar--buildtoast"><span class="hyperbar__text"><span class="hyperbar__label">BLUEPRINT</span><span class="hyperbar__meta">You found the Compiler blueprint</span></span></div>'
-  + '<div class="hyperbar hyperbar--toast hyperbar--buildtoast tutorialtoast"><span class="hyperbar__text" role="status"><span class="hyperbar__meta">Haven\'t finished the tutorial yet? There\'s a treasure chest waiting for you!</span></span><button class="hyperbar__end tutorialtoast__start">START</button><button class="hyperbar__end tutorialtoast__later">LATER</button></div>'
+  + '<div class="hyperbar hyperbar--toast hyperbar--buildtoast tutorialtoast"><svg class="lucide lucide-gift toast__build" width="16" height="16" aria-hidden="true"></svg><span class="hyperbar__text" role="status"><span class="hyperbar__meta">Haven\'t finished the tutorial yet? There\'s a treasure chest waiting for you!</span></span><span class="tutorialtoast__acts"><button class="hyperbar__end tutorialtoast__start">START</button><button class="hyperbar__end tutorialtoast__later">LATER</button></span></div>'
   + '</div></div>'
 
 const lineHtml = (words: string): string => `<div class="hudline" role="status"><span class="hudline__text chamfered">${words}</span><span class="hudline__text hudline__probe" aria-hidden="true">${words}</span></div>`
@@ -101,13 +101,9 @@ beforeAll(async () => {
   // MAIN, walking: the tools, the hotbar and its row, JUMP and DOWN, LOOK, the walk pad.
   pad.mode = 'terrain'
   useCyberspace.setState({ walking: true })
-  useTerrain.setState({ active: true, loading: false, sheet: false, hint: HINT_DONE, inventory: inv })
+  useTerrain.setState({ active: true, loading: false, sheet: false, inventory: inv })
   const main = (): string => [TouchControls, WalkLookSphere, TerrainView].map((c) => renderToString(createElement(c))).join('')
   scenes.main = main()
-  // The first visit's steps over the hotbar.
-  useTerrain.setState({ hint: 0 })
-  scenes.steps = main()
-  useTerrain.setState({ hint: HINT_DONE })
   // The placing cards up over MAIN.
   useCyberspace.setState({ placeAim: { ...useCyberspace.getState().cursor } })
   useShards.getState().startDeployShard('lantern-1')
@@ -231,9 +227,6 @@ describe.skipIf(!HAVE_CHROMIUM)('the line over the real controls', () => {
     ['main', 'main-844x390', 844, 390, true],
     ['view', 'view-568x320', 568, 320, true],
     ['view', 'view-844x390', 844, 390, true],
-    ['steps', 'steps-568x320', 568, 320, true],
-    ['steps', 'steps-360x800', 360, 800, true],
-    ['steps', 'steps-1280x800', 1280, 800, false],
     ['deck', 'deck-360x800', 360, 800, true],
     ['deck', 'deck-412x915', 412, 915, true],
     ['deck', 'deck-844x390', 844, 390, true],

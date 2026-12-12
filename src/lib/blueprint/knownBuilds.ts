@@ -24,6 +24,7 @@ import type { BlueprintCard } from './blueprintDb'
 import { cellsFromBytes, fromBase64, readRecord, type Arrangement } from './format'
 import { keyOf } from './keyClient'
 import { COMPILER_RECIPE, QUARRY_CHARGE_RECIPE, sameArrangement } from './recipes'
+import { flareOf } from '../flare/flareRecipe'
 
 /** One known build: its arrangement and the name the preview gives it. */
 export interface KnownBuild {
@@ -97,6 +98,8 @@ export function knownBuildsOf(cards: ReadonlyArray<BlueprintCard>, muted: Readon
 /** The name of the known build an arrangement is, exactly: a game recipe first, then the player's; null when none. */
 export function knownName(a: Arrangement | null, known: ReadonlyArray<KnownBuild> = []): string | null {
   if (!a) return null
+  // A beacon flare's recipe, one per block (lib/flare/flareRecipe.ts).
+  if (flareOf(a) !== null) return 'The Beacon Flare'
   for (const k of GAME_BUILDS) if (sameArrangement(a, k.arrangement)) return k.name
   for (const k of known) if (sameArrangement(a, k.arrangement)) return k.name
   return null

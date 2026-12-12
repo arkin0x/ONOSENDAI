@@ -40,7 +40,7 @@ import { blockName, clearTable } from './blocks'
 import type { ChunkSlot, TerrainWorld } from './world'
 import { aroundIndex, type Around } from './light'
 import { COMPILER_RECIPE, QUARRY_CHARGE_RECIPE, recipeNeeds } from '../blueprint/recipes'
-import { MAXK_AT_LEAST } from './generate'
+import { HARDNESS_AT_LEAST, MAXK_AT_LEAST } from './generate'
 
 /** What one pass over a chunk finds. */
 export interface Assay {
@@ -340,12 +340,21 @@ export interface GroundFacts {
   maxK: number
   /** Its mean over the chunk's 64 cubes. */
   meanK: number
+  /**
+   * Whether the chunk's revision reads hardness folded (DECK-0009 §3.9,
+   * revision 4): |K - 8| of its most extreme cube, 0 to 8, in place of K.
+   * Absent for revisions 2 and 3.
+   */
+  folded?: { maxHardness: number; meanHardness: number }
   /** The family's skin over open air (a block id): the swatch for a family this build has no look for. */
   top: number
 }
 
-/** The highest terrain K: the hardness bar's full length. */
+/** The highest terrain K: the hardness bar's full length (revisions 2 and 3). */
 export const HARDNESS_MAX = 16
+
+/** The highest folded hardness, |K - 8| (revision 4): the bar's full length there. */
+export const FOLDED_HARDNESS_MAX = 8
 
 /**
  * The average hardness of a chunk, as the card shows it (its costliest cube's
@@ -355,14 +364,27 @@ export const HARDNESS_MAX = 16
 export const AVERAGE_HARDNESS = Math.round(MAXK_AT_LEAST.slice(1).reduce((a, b) => a + b, 0))
 
 /**
+ * The average folded hardness of a chunk (revision 4: |K - 8| of its most
+ * extreme cube), over every chunk: the sum of HARDNESS_AT_LEAST's exact
+ * shares, rounded. 3.
+ */
+export const AVERAGE_FOLDED_HARDNESS = Math.round(HARDNESS_AT_LEAST.slice(1).reduce((a, b) => a + b, 0))
+
+/** A hardness bar's full length and its average, for K (revisions 2 and 3) or folded hardness (revision 4). */
+export function hardnessScale(folded: boolean | undefined): { max: number; average: number } {
+  return folded ? { max: FOLDED_HARDNESS_MAX, average: AVERAGE_FOLDED_HARDNESS } : { max: HARDNESS_MAX, average: AVERAGE_HARDNESS }
+}
+
+/**
  * The line under the hardness bar (owner, 2026-11-28: "Richer than the
  * average hardness of 10"): richer, about the same, or leaner than the
- * average chunk.
+ * average chunk, on the scale the card shows (folded for revision 4: 3).
  */
-export function hardnessLine(max: number): string {
-  if (max > AVERAGE_HARDNESS) return `Richer than the average hardness of ${AVERAGE_HARDNESS}.`
-  if (max < AVERAGE_HARDNESS) return `Leaner than the average hardness of ${AVERAGE_HARDNESS}.`
-  return `About the average hardness of ${AVERAGE_HARDNESS}.`
+export function hardnessLine(max: number, folded = false): string {
+  const { average } = hardnessScale(folded)
+  if (max > average) return `Richer than the average hardness of ${average}.`
+  if (max < average) return `Leaner than the average hardness of ${average}.`
+  return `About the average hardness of ${average}.`
 }
 
 /** One line of the card's list. */
@@ -384,8 +406,13 @@ export interface CardRow {
 /** The card, ready to draw. */
 export interface SurveyCardData {
   ground: { family: string; name: string; rock: number } | null
-  /** Terrain K, plainly named: its costliest cube and its mean, 0 to 16; null when the ground's facts are not known. */
-  hardness: { max: number; mean: number } | null
+  /**
+   * Hardness, plainly named; null when the ground's facts are not known.
+   * Revisions 2 and 3: terrain K of the costliest cube and its mean, 0 to 16.
+   * Revision 4 (`folded`): |K - 8| of the most extreme cube and its mean, 0
+   * to 8 (DECK-0009 §3.9). Never which cube.
+   */
+  hardness: { max: number; mean: number; folded?: boolean } | null
   /** The finds, rarest first. */
   finds: CardRow[]
   /** The common rock, rarest first. */
@@ -451,7 +478,7 @@ export function surveyCard(assay: Assay, facts: GroundFacts | null | undefined, 
   const ground = facts ? { family: facts.family, name: look?.name ?? facts.family.charAt(0).toUpperCase() + facts.family.slice(1), rock: look?.rock ?? facts.top } : null
   return {
     ground,
-    hardness: facts ? { max: facts.maxK, mean: facts.meanK } : null,
+    hardness: !facts ? null : facts.folded ? { max: facts.folded.maxHardness, mean: facts.folded.meanHardness, folded: true } : { max: facts.maxK, mean: facts.meanK },
     finds: rows.filter((r) => !COMMON.has(r.id)),
     common: rows.filter((r) => COMMON.has(r.id)),
     notes: recipeNotes(rows.filter((r) => r.count > 0).map((r) => r.id), !!opts.ownsCompiler),

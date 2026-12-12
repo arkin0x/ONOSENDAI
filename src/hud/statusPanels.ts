@@ -6,7 +6,8 @@
  * explorer (useChainUi `explorerOpen`), who is here (PresenceChip), what is
  * playing (NowPlayingChip), NEARBY
  * (useShards `nearbyOpen`), the notice line's +N list (NoticeLine) and, where
- * the chain chip is not drawn (BUILD, the tour), the LIVE dot's switch (LiveChip);
+ * the chain chip is not drawn (BUILD, the tour), the LIVE dot's switch (LiveChip),
+ * the beacon flares burning (FlareChip);
  * and under the row, the hyperspace line scrubber (useHyperspace
  * `scrubHeight`, which H and the view menu's HYPERSPACE drive) and the opened
  * XOR BITS readout (BitReadout).
@@ -22,7 +23,7 @@ import { useChainUi } from '../store/useChainUi'
 import { useShards } from '../store/useShards'
 import { closeScrubber, useHyperspace } from '../store/useHyperspace'
 
-export type StatusPanel = 'chain' | 'people' | 'audio' | 'nearby' | 'notices' | 'live' | 'scrub' | 'bits'
+export type StatusPanel = 'chain' | 'people' | 'audio' | 'nearby' | 'notices' | 'live' | 'scrub' | 'bits' | 'flares'
 
 /** Which status-row panel is open, or null. */
 export const useStatusPanel = create<{ open: StatusPanel | null }>(() => ({ open: null }))
@@ -132,15 +133,59 @@ export function usePanelTop(): (el: HTMLElement | null) => void {
   }, [])
 }
 
-/** usePanelTop's work on one panel: measured now and on every remeasurePanels; the return stops it. */
-export function trackPanelTop(el: Pick<HTMLElement, 'closest' | 'getBoundingClientRect' | 'style'>): () => void {
+/**
+ * usePanelTop's work on one panel: measured now and on every remeasurePanels; the return stops it. Its layout place
+ * (offsetTop up to the stack, which no transform moves), so a row wrapping while it is open, which glides everything
+ * under the row from where it was (InstrumentStack.tsx liftFoldArrow), never leaves the cap counted from a place the
+ * glide is only passing through. Drawn where offsets do not reach the stack, it is read off the screen as before.
+ */
+export function trackPanelTop(el: Pick<HTMLElement, 'closest' | 'getBoundingClientRect' | 'style' | 'offsetTop' | 'offsetParent'>): () => void {
   if (typeof el.getBoundingClientRect !== 'function') return () => undefined
   const measure = (): void => {
     const stack = el.closest('.instruments')
     if (!stack) return
-    el.style.setProperty('--hudpanel-top', `${Math.max(0, Math.round(el.getBoundingClientRect().top - stack.getBoundingClientRect().top))}px`)
+    let top = 0
+    let at: Pick<HTMLElement, 'offsetTop' | 'offsetParent'> | null = el
+    while (at && (at as unknown) !== stack) {
+      top += at.offsetTop
+      at = at.offsetParent as HTMLElement | null
+    }
+    if ((at as unknown) !== stack) top = el.getBoundingClientRect().top - stack.getBoundingClientRect().top
+    el.style.setProperty('--hudpanel-top', `${Math.max(0, Math.round(top))}px`)
   }
   measure()
   panelMeasures.add(measure)
   return () => { panelMeasures.delete(measure) }
+}
+
+/**
+ * For a panel that drops from a chip in the status row (who is here, PresenceChip): where that chip's foot is in the
+ * row, as `--chip-foot`, so the panel starts right under its own chip, the row's panel gap between (styles.css
+ * .presence--drop; owner, 2026-12-11: "can we make the nearby chip overlay not have a row of empty space between it and
+ * its chip button on mobile?"). Under the row's foot instead, it stood under the row's held second line (InstrumentStack
+ * fitStatusRow `reserve`, beside the big compass on a phone), an empty row away from the chip. The chip is the panel's
+ * sibling just before it, both laid out in the row (the chip's wrapper takes no box). Layout boxes only, so a fold's
+ * glide changes nothing. Self-contained (it runs in a page as it is, presenceDropLayout.test.tsx).
+ */
+export function placeDropUnderChip(drop: HTMLElement): void {
+  const chip = drop.previousElementSibling as HTMLElement | null
+  if (!chip || !drop.offsetParent || chip.offsetParent !== drop.offsetParent) { drop.style.removeProperty('--chip-foot'); return }
+  drop.style.setProperty('--chip-foot', `${chip.offsetTop + chip.offsetHeight}px`)
+}
+
+/**
+ * placeDropUnderChip as a callback ref for the panel: placed as it opens and again whenever the stack changes (a chip
+ * coming or going, the row wrapping), from the stack's own ResizeObserver (remeasurePanels).
+ */
+export function useDropUnderChip(): (el: HTMLElement | null) => void {
+  const stop = useRef<(() => void) | null>(null)
+  return useCallback((el: HTMLElement | null) => {
+    stop.current?.()
+    stop.current = null
+    if (!el || typeof el.getBoundingClientRect !== 'function') return
+    const measure = (): void => placeDropUnderChip(el)
+    measure()
+    panelMeasures.add(measure)
+    stop.current = () => { panelMeasures.delete(measure) }
+  }, [])
 }

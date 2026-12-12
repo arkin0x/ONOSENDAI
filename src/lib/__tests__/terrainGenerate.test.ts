@@ -266,6 +266,50 @@ describe('the rare band\'s thresholds', () => {
   })
 })
 
+describe('revision 4\'s rare band lands on the doubling curve (statistical; the full 1,000,000-chunk run is scripts/terrain-rev4/verify.mjs)', () => {
+  // A row's chance per surveyed chunk is (share of chunks eligible) x (threshold / 2^32) x (chance its cube has rock to
+  // hold the block). The first is measured here over many chunks from their digests, the third with the full generator
+  // and every chance raised to 1; the product must be the curve's 1 in N within the sampling tolerance.
+  it('eligibility over 6,000 random chunks matches the exact shares, and every row\'s rate per chunk is the curve\'s within tolerance', () => {
+    const r = rng(4004)
+    const N = 6000
+    const atLeast = new Array(9).fill(0)
+    for (let i = 0; i < N; i++) {
+      const h = chunkMaxHardness(randomChunk(r, i & 1))
+      for (let x = 0; x <= h; x++) atLeast[x]++
+    }
+    // Placement given eligibility, with the full generator and every rare chance at 1, over 120 chunks of hardness 6 or
+    // more at both ends of K (so every row is eligible): the cube nearly always has rock to hold the block.
+    const forced = { features: FEATURES_R3, rare: RARE_ODDS_R4.map(([id, h]) => [id, h, 2 ** 32] as const) }
+    let tried = 0, placed = 0, low = 0
+    const rr = rng(4005)
+    while (tried < 120) {
+      const c = randomChunk(rr, tried & 1)
+      if (chunkMaxHardness(c) < 6) continue
+      const g = generate(c, forced, 4)
+      tried++
+      let lowest = 16
+      for (let cube = 0; cube < 64; cube++) lowest = Math.min(lowest, g.kInt[(cube & 3) + 5 * (((cube >> 2) & 3) + 5 * (cube >> 4))])
+      if (lowest <= 2) low++
+      for (const [id] of RARE_ODDS_R4) if (g.blocks.includes(id)) placed++
+    }
+    const placement = placed / (tried * RARE_ODDS_R4.length)
+    expect(placement).toBeGreaterThan(0.98)
+    expect(low, 'both ends of K are in the forced sample').toBeGreaterThan(20)
+    expect(low).toBeLessThan(100)
+    for (const [id, least, t] of RARE_ODDS_R4) {
+      const share = atLeast[least] / N, exact = HARDNESS_AT_LEAST[least]
+      const se = Math.sqrt((exact * (1 - exact)) / N)
+      expect(Math.abs(share - exact), `share at hardness ${least}`).toBeLessThan(4 * se)
+      // The rate this sample predicts against the curve's 1 in N: within four standard errors of the share, and the
+      // placement shortfall (under 2%).
+      const rate = share * (t / 2 ** 32) * placement, target = 1 / rareOneInR4(id)
+      const tol = target * (4 * se / exact + (1 - placement) + 1e-9)
+      expect(Math.abs(rate - target), `row ${id}: ${rate} vs 1 in ${rareOneInR4(id)}`).toBeLessThan(tol)
+    }
+  }, 120_000)
+})
+
 describe('speed', () => {
   it('generates a chunk well inside a phone\'s frame budget on this machine', () => {
     const r = rng(3)

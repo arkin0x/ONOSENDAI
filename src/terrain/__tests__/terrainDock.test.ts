@@ -104,7 +104,7 @@ describe('the right thumb\'s column, left of JUMP and DOWN', () => {
     expect(air).toContain('bottom: calc(-1 * clamp(0px, 1000 * var(--air-room), var(--tools-bottom) - var(--hotbar-bottom)));')
     expect(air).toContain('height: 44px;')
     expect(rule('.app:has(.terrainview) .terrain-tools .terrain-air')).toContain('grid-template-columns: repeat(3, 1fr);')
-    // Never over the column any more, so the first visit's steps never rise for it.
+    // Never over the column any more, so the strip over the tools never rises for it.
     expect(CSS).not.toContain('has(.terrain-tools__slot--air:not(.is-off)) .terrainview .terrain-hint')
     expect(CSS).not.toContain('.terrain-tools__slot--air { grid-area: auto; position: absolute; right: 0; bottom: calc(100% + 6px); }')
   })

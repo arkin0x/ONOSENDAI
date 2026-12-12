@@ -52,7 +52,7 @@ import { lensShift, uncoveredBand, type Cover, type CoverEdge } from '../../lib/
 import { ViewFlyButtons } from '../ViewFlyButtons'
 import { ViewHotbar } from '../../terrain/Hotbar'
 import { TerrainView } from '../../terrain/TerrainView'
-import { HINT_DONE, useTerrain } from '../../store/useTerrain'
+import { useTerrain } from '../../store/useTerrain'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
 import { useShards } from '../../store/useShards'
@@ -86,7 +86,7 @@ beforeAll(async () => {
   const inv = { ...emptyInventory(), counts: { 1: 12, 5: 4 }, hotbar: [1, 5, 0, 0, 0, 0, 0, 0, 0], held: [null, null, null, { kind: 'shard' as const, id: 'lantern-1', name: 'Lantern' }, null, null, null, null, null], slot: 3 }
   // MAIN, walking, the cards up over it at an aim three cells off.
   useCyberspace.setState({ walking: true })
-  useTerrain.setState({ active: true, loading: false, sheet: false, hint: HINT_DONE, inventory: inv })
+  useTerrain.setState({ active: true, loading: false, sheet: false, inventory: inv })
   const p = useCyberspace.getState().position
   useCyberspace.setState({ placeAim: { x: p.x + 3n, y: p.y, z: p.z } })
   useShards.getState().startDeployShard('lantern-1')

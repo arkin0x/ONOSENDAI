@@ -9,16 +9,16 @@
  *   - never over the cross, never over a control (planLine): its top edge at least LINE_CLEAR below the screen's middle
  *     (on a short screen, a phone on its side, LINE_CLEAR beside it when nothing fits under it), its box clear of every
  *     control drawn (the tools, JUMP and DOWN, LOOK, the walk pad, NUDGE, PLACE HERE, SCAN, the
- *     hotbar and its row, a first visit's steps, the placing cards), as near the hotbar's middle as there is room: just
+ *     hotbar and its row, the prize strip, the placing cards), as near the hotbar's middle as there is room: just
  *     over the hotbar, over the controls over it, or beside them (a phone on its side, LINE_BESIDE from the cross where
  *     there is room). Never touching a control either: every box grown by HUD_LINE_GAP (touching, it reads as that
- *     control's tooltip). Where nothing fits at its size, a size smaller; only then the first visit's steps give way to
+ *     control's tooltip). Where nothing fits at its size, a size smaller; only then the prize strip gives way to
  *     it, and as the very last resort the compass on a phone on its side. With the placing cards up the line stands
  *     only outside them and under the cut (or beside the cross on a phone on its side); words with no room there are
  *     held and said when the cards close (review of #1137, round 3: none of them is about the placement, whose own
  *     errors show on the cards).
  *   - measured again on known events only (review of #1137, round 2: no timer): the words change, the cards come or
- *     go, the steps change, the mode or the pad's fold changes, the window resizes or turns, a control's size changes
+ *     go, the mode or the pad's fold changes, the window resizes or turns, a control's size changes
  *     (one ResizeObserver), or a control's slide or fade ends (transitionend, animationend).
  *
  * The line is drawn in the app's own layer (a portal to `.app`), under the menus and modals; the bag hides it
@@ -40,11 +40,11 @@ export const LINE_CLEAR = 60
 
 /**
  * What the line never covers: every control (buttons: MAIN's tools, VIEW's NUDGE, FAR and NEAR, PLACE HERE, SCAN, the
- * bottom row, JUMP and DOWN), the hotbar's slots, the walk pad's rest, LOOK, a first visit's steps or the prize strip
- * (over the tools, at the top, or in the bottom row's free columns on a short screen: hintRoom.ts), the compass, and
+ * bottom row, JUMP and DOWN), the hotbar's slots, the walk pad's rest, LOOK, the prize strip or the RECORD strip
+ * (over the tools), the compass, and
  * SCAN's controls (the height, its steps, the status line, the pay terms, the visor), the HOSAKA mark, the top-left
  * stack's plates, notices and toasts (the chain chip, HYPERSPACE RETRYING, a blueprint found, the tutorial's prompt:
- * App.tsx .instruments, which hintRoom.ts measures too; they draw over the line) and what is in hand (a block, a Charge,
+ * App.tsx .instruments; they draw over the line) and what is in hand (a block, a Charge,
  * a shard or a card in the bottom right corner or the hotbar's pocket: HeldShard.tsx).
  */
 export const HUD_LINE_UNDER = 'button, .routeov, .terrain-slot, .walkstick-home, .walklook, .terrain-hint > *, .compass-3d:not(.compass-3d--hidden), .scanorbs > *, .scanorbs__terms, .scanvisor, .hosaka-pulse, .instruments :is(.hyperbar, .hudnotice, .hudplate, .chamfered, .statchip), .terrain-held'
@@ -54,7 +54,7 @@ export const HUD_LINE_DECK = '.deploybar'
 export const HUD_LINE_WATCH = `.terrain-hotbar, ${HUD_LINE_DECK}, .terrain-hint, .terrain-tools, .walkside, .touchpad, .terraindock, .terrain-viewbar, .scanorbs, .instruments, .terrain-held`
 
 export interface LineBox { left: number; top: number; right: number; bottom: number }
-/** What gives way to the line (hidden while it stands there): the first visit's steps, the compass on a short screen. */
+/** What gives way to the line (hidden while it stands there): the strip over the tools (`steps`), the compass on a short screen. */
 export type LineYield = 'steps' | 'compass'
 /** Where the line stands; `yields`: what it stands on, which gives way while it shows; `small`: its words a size smaller. */
 export interface LineSpot { left: number; top: number; width: number; yields?: LineYield[]; small?: boolean }
@@ -71,7 +71,7 @@ export const LINE_BESIDE = 80
  * narrower box when a narrower one fits where the widest does not: `nat` is their width on one line, `oneLine` the
  * box's height then, `lh` a line's height, `pad` the plate's own sides (`small`, `heightAt(w, true)`: the same a size
  * smaller). Every box in the way is grown by `gap`. Each try at the words' size, then a size smaller: clear of
- * everything; where the first visit's steps give way (`soft`, hidden while it shows: `yields`); on a short screen with the
+ * everything; where the strip over the tools gives way (`soft`, hidden while it shows: `yields`); on a short screen with the
  * cards down, over the cross with its bottom edge `clear` above the middle; last of all where the compass gives way (a
  * short screen). With the cards up and none of that, LINE_HOLD: the words wait for the cards to close (never in or over
  * them, never nearer the cross than the cut). Else the box that covers least. Null with no hotbar.
@@ -155,8 +155,8 @@ export function planLine(
   const compass = soft.filter((o) => o.kind === 'compass')
   // On a phone on its side, with the cards down: over the cross, its bottom edge `clear` above the middle.
   const high = (r: LineBox): boolean => clearOf(r) || r.bottom <= cy - opts.clear + 0.5
-  // In order, each at the words' size and then a size smaller: clear of everything; where the first visit's steps give
-  // way; (a phone on its side, the cards down) over the cross; and last of all, where the compass gives way.
+  // In order, each at the words' size and then a size smaller: clear of everything; where the strip over the tools
+  // gives way; (a phone on its side, the cards down) over the cross; and last of all, where the compass gives way.
   const tries: Array<[readonly LineBox[], (r: LineBox) => boolean]> = [[[...all, ...soft], clearOf]]
   if (steps.length) tries.push([[...all, ...compass], clearOf])
   if (side && !deck) tries.push([[...all, ...compass], high])
@@ -202,7 +202,7 @@ export function readLine(doc: Document, win: Window, self: Element | null, measu
   for (const el of doc.querySelectorAll(sel.under)) {
     if (mine(el)) continue
     if (el.matches('.terrain-hint > *')) {
-      // Only steps that show where they stand (not hidden by their own slot: no room for them, a hold's ring, the pad folded).
+      // Only a strip that shows where it stands (not hidden by its own slot: a hold's ring, the pad folded).
       const slot = el.parentElement
       if (laid(el) && (!slot || win.getComputedStyle(slot).visibility !== 'hidden')) soft.push({ ...boxOf(el), kind: 'steps' })
       continue
@@ -267,8 +267,7 @@ export function HudLine({ idle = null, kind, hidden = false }: { idle?: string |
   const message = useTerrain((s) => s.message)
   const bag = useTerrain((s) => s.sheet)
   const deckUp = useShards((s) => s.pending !== null)
-  // What moves the controls round it: the steps, the mode (VIEW, WALK), the pad put away. Looked at again on each.
-  const steps = useTerrain((s) => s.hint)
+  // What moves the controls round it: the mode (VIEW, WALK), the pad put away. Looked at again on each.
   const walking = useCyberspace((s) => s.walking)
   const viewing = useCyberspace((s) => s.viewing())
   const folded = usePad((s) => !s.open)
@@ -322,7 +321,7 @@ export function HudLine({ idle = null, kind, hidden = false }: { idle?: string |
       seen.clear()
       if (frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
     }
-  }, [words, message, deckUp, steps, walking, viewing, folded])
+  }, [words, message, deckUp, walking, viewing, folded])
   const at = spot && spot !== LINE_HOLD ? spot : null
   const line = (
     <div

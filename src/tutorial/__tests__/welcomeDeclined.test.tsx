@@ -5,8 +5,8 @@
  *
  * - the ✕ pressed through the card's real onClick: the run ends kept as declined, and for that identity nothing
  *   teaches in its place, on this load, after a reload and after its first moves: no tutorial toast
- *   (tutorial/toast.ts); the first visit's
- *   steps ("1 of 3") are terrain/__tests__/stepBoxDeclined.test.tsx;
+ *   (tutorial/toast.ts); that no "1 of 3" guide shows, here or anywhere, is
+ *   terrain/__tests__/firstVisitGuideGone.test.tsx;
  * - a player with a chain who opens the tutorial on purpose (RESTART) and closes its welcome has only skipped it:
  *   no lasting no, the toast as before; nor is a welcome closed before this change a no;
  * - FIND IT works as before, and a run skipped after it still gets what a skip got before;

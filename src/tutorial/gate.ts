@@ -235,8 +235,8 @@ export const WELCOME_STEP = 'welcome'
  * Whether `pubkey` said no to the tutorial: a first arrival (store/useTutorial.ts isNewArrival) closed the welcome
  * with its ✕ (owner, 2026-12-11: "if i cancel the first arrival tutorial modal, I still get hit with an annoying
  * overlay about mining"; tutorial/decline.ts closeTutorialCard keeps it). A no means no tutorial and nothing that
- * teaches in its place: no first visit's steps ("1 of 3", terrain/TerrainView.tsx), no tutorial toast
- * (tutorial/toast.ts).
+ * teaches in its place: no tutorial toast (tutorial/toast.ts). (MAIN's own first-visit guide, "1 of 3", is gone for
+ * everyone since 2026-12-11.)
  *
  * Only a first arrival's ✕ is a no: a player with a chain who opens the tutorial on purpose (RESTART, /tutorial,
  * ?newcomer=1) and closes its welcome has skipped it, as before. RESUME or RESTART TUTORIAL in the menu's Tutorial

@@ -47,7 +47,6 @@ for (const size of SIZES) {
   })
   await page.waitForTimeout(4000)
   // The first-visit hint and the tutorial's nudge put off, so the scene and the HUD are what shows.
-  await page.evaluate(async () => { const t = await import('/src/store/useTerrain.ts'); t.useTerrain.setState({ hint: t.HINT_DONE }) })
   await page.getByRole('button', { name: 'LATER' }).click({ timeout: 2000 }).catch(() => {})
 
   const laid = await page.evaluate(async () => {

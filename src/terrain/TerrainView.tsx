@@ -29,14 +29,14 @@
  * key hints, the shared ✕, colons in copy.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Radar, ScrollText, SlidersHorizontal, Star, Users } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
 import { HeldFlare } from './HeldFlare'
 import { HeldShard } from './HeldShard'
 import quarryIcon from '../assets/quarry-charge.png'
 import compilerHead from '../assets/compiler-head.png'
-import { HINT_DONE, SURVEY_WAITS, cardChunkHere, developOffered, headNow, offsetOf, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
+import { SURVEY_WAITS, cardChunkHere, developOffered, headNow, offsetOf, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
 import { backToLatest, inMainHistory } from '../store/mainHistory'
 import { useWalk } from '../store/useWalk'
 import { terrainCursor } from '../scene/TerrainLayer'
@@ -57,8 +57,7 @@ import { tapTarget } from '../lib/terrain/hotbarSlots'
 import { ModalClose } from '../hud/ui/ModalClose'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { noCallout } from '../hooks/useRepeatable'
-import { remeasureCovers, useGuard } from '../hooks/useCover'
-import { keepHintPlaced } from './hintRoom'
+import { useGuard } from '../hooks/useCover'
 import { ShareLine } from './ShareLine'
 import { TerrainCrew, crewChipAsking } from './TerrainCrew'
 import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
@@ -69,7 +68,6 @@ import { FlareFace } from '../hud/flare/FlareFace'
 import { useFlares } from '../store/useFlares'
 import { inventorySyncLine, localFor as inventoryLocalFor, nudgeInventory, useInventorySync } from '../store/inventorySync'
 import { useCyberspace } from '../store/useCyberspace'
-import { tutorialDeclined } from '../tutorial/gate'
 import { HeldCompiler } from './HeldCompiler'
 import { HeldHalo, HeldVignette, useHeldGlow } from './HeldGlow'
 import { useSmashHold } from './smashHold'
@@ -116,23 +114,6 @@ export const CHORD_MS = 250
 export const LONG_PRESS_MS = 420
 /** How far a press may wander, CSS pixels, and still be a tap or a long press. */
 const TAP_SLOP = 8
-
-/** The first-visit hint's three steps, in plain words. */
-export const HINT_STEPS = [
-  'Mine a block: tap or click it (Q).',
-  'Place it back: PLACE, or right click (E).',
-  'Open your bag: the last slot of the bar (I).',
-] as const
-
-/**
- * Each step in a few words that keep the how, for the bottom row's free columns on a short screen (terrain/hintRoom.ts
- * 'row'): with a finger, and with a mouse, where PLACE gives way to the right button (styles.css shows the one that fits).
- */
-export const HINT_SHORT = [
-  ['Tap a block', 'Click a block'],
-  ['Tap PLACE', 'Right click'],
-  ['Tap BAG', 'Click BAG'],
-] as const
 
 /** The chunk you stand in, or null. */
 function hereKey(): string | null {
@@ -622,7 +603,7 @@ function useCompiling(): boolean {
  * build's "COMPILES: <name>" in mint, a recipe built wrong in the warning red ("MISSING A BLOCK", "NOT AIR GAPPED"),
  * UNKNOWN RESULT in grey for any other construction, BREAKS and the count for anything else. Its slot is always there, whether a ring is up or
  * not, so nothing moves when it or a hold comes and goes (styles.css --terrain-over-cross). Over the cross (beside the
- * ring on a screen on its side) it never covers the first-visit steps, SMASH or LOOK.
+ * ring on a screen on its side) it never covers SMASH or LOOK.
  */
 export function SmashPreviewLabel(): JSX.Element {
   const state = useSmashPreview((s) => s.state)
@@ -1158,21 +1139,15 @@ export function terrainKeys(on: EventTarget): () => void {
   }
 }
 
-/** TERRAIN on screen: its tools, hotbar, row, cross and step box (exported for the layout tests). */
+/** TERRAIN on screen: its tools, hotbar, row and cross (exported for the layout tests). */
 export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   // A target marker on the screen's edge stands clear of PLACE, SMASH and SURVEY (hooks/useCover useGuard).
   const toolsGuard = useGuard()
-  // The first visit's step box too: a scene label fades where it meets it (scene/WorldLabel.tsx, lib/labelClear.ts).
-  const hintGuard = useGuard()
-  // Its slot, placed on a short screen in the clear room at the top between the stack and the right column (hintRoom.ts).
-  const hintPlaced = useRef<(() => void) | null>(null)
-  const hintSlot = useCallback((el: HTMLDivElement | null) => { hintPlaced.current?.(); hintPlaced.current = el ? keepHintPlaced(el, remeasureCovers) : null }, [])
   // The bag open: on a phone it covers the screen as the menu does (styles.css .is-bag; App's crowded hides the rest).
   const bag = useTerrain((st) => st.sheet)
-  // The pad put away (on a phone the open chat takes its column, usePad): PLACE, SURVEY, the hotbar, the steps and the
+  // The pad put away (on a phone the open chat takes its column, usePad): PLACE, SURVEY, the hotbar, the strip and the
   // carried block go with it and LOOK (hud/WalkLookSphere.tsx), each keeping its place, and come back with CONTROLS.
   const folded = usePad((st) => !st.open)
-  const hint = useTerrain((s) => s.hint)
   const loading = useTerrain((s) => s.loading)
   const surveying = useTerrain((s) => s.surveying.length > 0)
   const { target, card, waits } = useSurveyTarget()
@@ -1203,12 +1178,6 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   const starredHere = useStarredChunks((s) => !!card && s.keys.has(card))
   // A SURVEY or SMASH hold the fold hides would never hear its finger lift: it ends there.
   useEffect(() => { if (folded) { stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold() } }, [folded])
-  // A tour run guides TERRAIN itself (the blocks steps, tutorial/terrainRoute.ts): its own three steps wait until after, their slot kept.
-  const touring = useTutorial((s) => s.active)
-  // Nor for a first arrival who closed the welcome with its ✕: no tutorial, and no steps in its place
-  // (tutorial/gate.ts tutorialDeclined). Read again each time a run starts or ends (touring) or the identity changes.
-  const pubkey = useCyberspace((s) => s.identity.pubkey)
-  const declined = useMemo(() => tutorialDeclined(pubkey), [pubkey, touring])
   // The /demo tour's walk step is MAIN for walking (tour-main-view PLAN.md 3.1): no blocks course card, and the tools
   // stand hidden in their slots (nothing moves when the tour ends).
   const demo = useDemo((s) => s.active)
@@ -1245,19 +1214,16 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
             it (terrain/HudLine.tsx). */}
         <HudLine idle={compiling ? 'COMPILING' : catching ? standing : null} kind={compiling ? 'compiling' : undefined} hidden={covered} />
 
-        {/* The first visit's three steps, the RECORD strip or the prize strip, in a slot of its own: over the tools on a
-            tall screen; on a short one at the top, in the clear room between the top-left stack and the right column,
-            measured (hintRoom.ts). While a SMASH or SURVEY hold's ring is up, the whole slot is hidden, its place kept. */}
-        <div ref={hintSlot} className={`terrain-hint${holding || smashing ? ' is-under-hold' : ''}`} aria-live="polite">
+        {/* The RECORD strip or the prize strip, in a slot of its own over the tools. While a SMASH or SURVEY hold's ring
+            is up, the whole slot is hidden, its place kept. */}
+        <div className={`terrain-hint${holding || smashing ? ' is-under-hold' : ''}`} aria-live="polite">
           {capturing ? (
             <span className="prize-strip prize-strip--record" role="group" aria-label="Record a blueprint">
               <span className="prize-strip__count">Aim at an air gapped build</span>
               <button className="prize-strip__btn prize-strip__btn--go" onClick={recordAtCursor}>RECORD<Key>R</Key></button>
               <button className="prize-strip__btn" onClick={recordBack} aria-keyshortcuts="T" title="Back to the blueprint tool (T)">BACK<Key desktop>T</Key></button>
             </span>
-          ) : here.length > 0 ? <PrizeStrip here={here} /> : !loading && hint < HINT_DONE && !touring && !demo && !declined && (
-            <span ref={hintGuard} className="terrain-hint__box"><span className="terrain-hint__step">{hint + 1} of 3</span><span className="terrain-hint__words">{HINT_STEPS[hint]}</span><span className="terrain-hint__short" aria-hidden><span className="terrain-hint__touch">{HINT_SHORT[hint][0]}</span><span className="terrain-hint__mouse">{HINT_SHORT[hint][1]}</span></span></span>
-          )}
+          ) : here.length > 0 ? <PrizeStrip here={here} /> : null}
         </div>
 
         {/* The tools in two by two (owner, 2026-11-27: "place distance adjustment should be under place button; survey can

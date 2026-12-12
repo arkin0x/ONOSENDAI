@@ -35,7 +35,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { flareChipFits } from './InstrumentStack'
 import { Flame } from 'lucide-react'
-import { useFlares, onFlareLit, restoreOwn, startFlares } from '../store/useFlares'
+import { useFlares, onFlaresLit, restoreOwn, startFlares } from '../store/useFlares'
 import { useCyberspace } from '../store/useCyberspace'
 import { useMutes } from '../store/useMutes'
 import { useNotifications } from '../store/useNotifications'
@@ -62,13 +62,20 @@ export function useFlaresLoop(): void {
   useEffect(() => { if (me) restoreOwn(me) }, [me])
   useEffect(() => {
     let toastAt: number | null = null
-    const off = onFlareLit((f) => {
+    // Flares heard together come together (store/useFlares.ts FLARE_BATCH_MS): one write of the list for them all.
+    const off = onFlaresLit((fs) => {
       const who = useCyberspace.getState().identity.pubkey
-      if (!who || f.pubkey === who || useMutes.getState().muted.pubkeys.has(f.pubkey)) return
-      const nowS = Math.floor(Date.now() / 1000)
-      const toast = !useTutorial.getState().active && flareToasts(toastAt, nowS)
-      if (toast) toastAt = nowS
-      useNotifications.getState().addMention(who, flareNotification({ id: f.id, pubkey: f.pubkey, createdAt: f.createdAt, coord: positionHex(f.at, f.plane), plane: f.plane }, !toast))
+      if (!who) return
+      const muted = useMutes.getState().muted.pubkeys
+      const notes = []
+      for (const f of fs) {
+        if (f.pubkey === who || muted.has(f.pubkey)) continue
+        const nowS = Math.floor(Date.now() / 1000)
+        const toast = !useTutorial.getState().active && flareToasts(toastAt, nowS)
+        if (toast) toastAt = nowS
+        notes.push(flareNotification({ id: f.id, pubkey: f.pubkey, createdAt: f.createdAt, coord: positionHex(f.at, f.plane), plane: f.plane }, !toast))
+      }
+      if (notes.length) useNotifications.getState().addMentions(who, notes)
     })
     // A flare's notification goes once it has burned out.
     const prune = setInterval(() => useNotifications.getState().dropSpentFlares(Math.floor(Date.now() / 1000)), 30_000)

@@ -140,8 +140,14 @@ export function fuseFizz(): () => void {
     const t = ac.currentTime
     try { bus?.gain.setTargetAtTime(0.0001, t, 0.03) } catch { /* gone */ }
     for (const s of srcs) { try { s.stop(t + 0.2) } catch { /* already done */ } }
+    // Its bus let go once the voices have stopped, so a fuse a minute is not one more node on the limiter each time.
+    const b = bus
+    if (b) setTimeout(() => { try { b.disconnect() } catch { /* already gone */ } }, FUSE_LET_GO_MS)
   }
 }
+
+/** How long after a fuse stops its bus is disconnected, ms: past its voices' stop and fade. */
+export const FUSE_LET_GO_MS = 400
 
 /** The ignition: a big sci-fi sizzle, fading out over IGNITE_FADE_S. Silent while a gate is closed. */
 export function igniteSizzle(): void {

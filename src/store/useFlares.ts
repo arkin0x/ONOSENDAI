@@ -19,7 +19,8 @@
  *   refuses the kind changes nothing here: it burns on this screen all the
  *   same, quietly. In LOCAL nothing is signed or published; it burns here.
  * - Its work failing or cancelled, the fizz stops and it is back in the bag.
- * - PICKED UP early (walk into it, or PLACE aimed at it: useTerrain) it goes
+ * - PICKED UP early (PLACE aimed at it, in reach, with a flare or nothing in
+ *   hand: useTerrain pickUpHand) it goes
  *   out, and an out marker replaces it on the relays (no work). After its ten
  *   minutes it goes out by itself. Either way it was never spent: the bag
  *   holds it again (lib/flare/flareItem.ts). One flare per ten minutes per
@@ -303,7 +304,9 @@ async function mine(f: OwnFlare, deps: LightDeps): Promise<void> {
     return
   }
   const lit: OwnFlare = { ...f, phase: 'lit', event, published }
-  keepLast(deps.owner, f.createdAt)
+  // Its ten minutes before the next mirror every reader's one-per-pubkey hold on the relays: in LOCAL nothing was
+  // published, so nothing holds the next back (review of #1250).
+  if (deps.live) keepLast(deps.owner, f.createdAt)
   keepOwn(lit, deps.owner)
   // It goes off: the fizz gives way to the sizzle, as the plume comes up.
   fizzOut()
@@ -373,7 +376,7 @@ let sub: Sub = (f, on, eose) => subscribe(f, on, eose)
 export function setFlareSubForTest(s: Sub | null): void { sub = s ?? ((f, on, eose) => subscribe(f, on, eose)) }
 
 const listeners = new Set<(f: Flare) => void>()
-/** Hear every flare newly lit by someone (TV, notifications). Returns how to stop. */
+/** Hear every flare newly lit by someone (TV; the notifications hear them together, onFlaresLit). Returns how to stop. */
 export function onFlareLit(fn: (f: Flare) => void): () => void {
   listeners.add(fn)
   return () => { listeners.delete(fn) }
@@ -384,12 +387,42 @@ export function takeFlareEvent(ev: NostrEvent): 'lit' | 'out' | null {
   const now = clock()
   const r = book.add(ev, now, bits)
   if (!r) return null
-  bump({ live: book.live(now) })
-  if (r === 'lit') {
-    const f = book.get(ev.pubkey)
-    if (f) for (const fn of [...listeners]) { try { fn(f) } catch (e) { console.error('[onosendai] flare listener:', e) } }
+  if (r === 'lit') { const f = book.get(ev.pubkey); if (f) pending.push(f) }
+  // At most one store update (and one round of listeners) each FLARE_BATCH_MS: the first at once, those that follow
+  // within the window together at its end, so a flood redraws the HUD and the scene, and writes the notification
+  // list, a few times a second at most (review of #1250).
+  const t = performance.now()
+  if (flushTimer === null) {
+    if (t >= windowUntil) flushFlares()
+    else flushTimer = setTimeout(flushFlares, windowUntil - t)
   }
   return r
+}
+
+/** How often, at most, flares heard from the relays reach the store and the listeners, ms. */
+export const FLARE_BATCH_MS = 250
+let pending: Flare[] = []
+let flushTimer: ReturnType<typeof setTimeout> | null = null
+let windowUntil = 0
+
+/** Everything heard since the last update, into the store and to the listeners at once (tests call it to skip the wait). */
+export function flushFlares(): void {
+  if (flushTimer !== null) clearTimeout(flushTimer)
+  flushTimer = null
+  windowUntil = performance.now() + FLARE_BATCH_MS
+  bump({ live: book.live(clock()) })
+  const lit = pending
+  pending = []
+  if (!lit.length) return
+  for (const fn of [...batchListeners]) { try { fn(lit) } catch (e) { console.error('[onosendai] flare listener:', e) } }
+  for (const f of lit) for (const fn of [...listeners]) { try { fn(f) } catch (e) { console.error('[onosendai] flare listener:', e) } }
+}
+
+const batchListeners = new Set<(fs: Flare[]) => void>()
+/** Hear the flares newly lit by someone, together as they reach the store (notifications: one write for them all). */
+export function onFlaresLit(fn: (fs: Flare[]) => void): () => void {
+  batchListeners.add(fn)
+  return () => { batchListeners.delete(fn) }
 }
 
 let stop: (() => void) | null = null
@@ -425,6 +458,11 @@ export function resetFlaresForTest(): void {
   fizzOut()
   book.clear()
   listeners.clear()
+  batchListeners.clear()
+  if (flushTimer !== null) clearTimeout(flushTimer)
+  flushTimer = null
+  pending = []
+  windowUntil = 0
   useFlares.setState({ live: [], own: null, version: 0 })
 }
 

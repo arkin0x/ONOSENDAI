@@ -887,6 +887,9 @@ export function quadsMaterial(u: PlumeUniforms): ShaderMaterial {
 
 // ---- what moves on the CPU: Glowcore's rings, Chronite's ticks ----
 
+/** The most a plume's clocks (Heartbeat, GenesisRig) make up after a gap, seconds: past it they start again from now. */
+export const CATCH_UP_S = 2
+
 /**
  * Glowcore's ring schedule, the page's own (rev 7): a ring about every 0.4 s,
  * sometimes two or three close together; each its own size, border and
@@ -899,7 +902,8 @@ export class Heartbeat {
   constructor(private r: () => number = Math.random) {}
   /** Move on to `t` (s), write the rings into `out` (y, radius, alpha, border) and return the beam's pulse. */
   tick(t: number, out: Vector4[], slots: number = RING_SLOTS): number {
-    if (t < this.next - 5) this.next = t
+    // Back from a hidden tab (or a clock set back): carry on from now, never thousands of beats made up in one frame.
+    if (t < this.next - 5 || t - this.next > CATCH_UP_S) this.next = t
     while (t >= this.next) {
       this.launch(this.next)
       const n = this.r()
@@ -995,7 +999,8 @@ export class GenesisRig {
       c.o = Math.max(0, Math.min(1, k / 0.08, (1 - k) / 0.12))
       c.hot = 0
     })
-    if (t < this.nextStrike - 5) this.nextStrike = t
+    // Back from a hidden tab: from now, never every bolt missed struck in one frame.
+    if (t < this.nextStrike - 5 || t - this.nextStrike > CATCH_UP_S) this.nextStrike = t
     while (t >= this.nextStrike) {
       this.strike(this.nextStrike)
       this.nextStrike += 0.14 + this.r() * 0.22

@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { Vector4 } from 'three'
-import { BOLTS, BOLT_DATA, BOLT_POINTS, CHRONO_RINGS, CUBES, ChronoClock, DATA_SLOTS, FLARE_H, GenesisRig, Heartbeat, RING_RISE_S, RING_SLOTS, chronoRings, pointCounts } from '../flarePlume'
+import { BOLTS, BOLT_DATA, CATCH_UP_S, BOLT_POINTS, CHRONO_RINGS, CUBES, ChronoClock, DATA_SLOTS, FLARE_H, GenesisRig, Heartbeat, RING_RISE_S, RING_SLOTS, chronoRings, pointCounts } from '../flarePlume'
 import { FLARE_LOOKS, flareLook } from '../../lib/flare/flareLook'
 import { PLUME_NEAR, lineShown, plumeShown } from '../../lib/flare/flareView'
 
@@ -106,5 +106,32 @@ describe('where a flare shows', () => {
     expect(plumeShown(at, 0, far, 0)).toBe(false)
     expect(lineShown(at, 0, far, 0)).toBe(true)
     expect(plumeShown(at, 0, at, 1)).toBe(false)
+  })
+})
+
+describe('the plume clocks back from a hidden tab (review of #1250)', () => {
+  it(`Glowcore's rings: a gap of an hour makes up no more than ${CATCH_UP_S} s of beats in one frame`, () => {
+    let calls = 0
+    const r = seeded(11)
+    const h = new Heartbeat(() => { calls++; return r() })
+    const out = slots()
+    h.tick(0, out, RING_SLOTS)
+    calls = 0
+    h.tick(3600, out, RING_SLOTS)
+    // Each beat draws a handful of randoms: an hour made up would be some 9,000 beats.
+    expect(calls).toBeLessThan(500)
+    expect(h.rings.length).toBeLessThan(10)
+  })
+
+  it(`Genesis's bolts: an hour's gap strikes no more than ${CATCH_UP_S} s of bolts in one frame`, () => {
+    let calls = 0
+    const r = seeded(5)
+    const rig = new GenesisRig(() => { calls++; return r() }, 0)
+    const out = slots()
+    rig.tick(0.1, out)
+    calls = 0
+    rig.tick(3600, out)
+    // Uncapped, some 14,000 strikes.
+    expect(calls).toBeLessThan(2000)
   })
 })

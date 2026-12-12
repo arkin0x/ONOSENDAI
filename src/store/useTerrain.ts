@@ -308,6 +308,18 @@ export function compilerInHand(): boolean {
   return isCompiler(inv.hotbar[inv.slot])
 }
 
+/**
+ * Whether the hand may pick your own flare up with PLACE: a flare in hand, or
+ * nothing (an empty slot, or a block with none left). Never a block you carry
+ * or a tool (review of #1250).
+ */
+export function pickUpHand(inv: Pick<Inventory, 'counts'>, id: number | undefined): boolean {
+  if (!id) return true
+  if (isFlareSlot(id)) return true
+  if (isCompiler(id) || isQuarry(id)) return false
+  return !((inv.counts[id] ?? 0) > 0)
+}
+
 /** Where you are, as the field loads round it and reach is measured from it: the walk's gibson (the cursor) while walking, your head otherwise. */
 export function headNow(): Position {
   const cs = useCyberspace.getState()
@@ -741,6 +753,19 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       if (!hit && !airPlacing() && placeable(inv) !== null) hintAirOff(get().say)
       return false
     }
+    // Your own beacon flare where PLACE aims: in reach, with a flare or nothing in hand, picked up, so it goes out
+    // (store/useFlares.ts). With a block or a tool in hand, or out of reach, nothing at all: picking it up by a slip
+    // ended it and its ten minutes kept the next from being lit, and a block is never put into a burning flare
+    // (review of #1250). Asked before the Compiler's turn, so an empty hand picks it up rather than hearing there is
+    // nothing to place.
+    {
+      const o = s.world.origin
+      const at = { x: o.x + BigInt(target.cell[0]), y: o.y + BigInt(target.cell[1]), z: o.z + BigInt(target.cell[2]) }
+      if (ownFlareAt(at, s.plane as Plane, useCyberspace.getState().identity.pubkey)) {
+        if (pickUpHand(inv, id) && cellInReach(s, target.cell)) { putOutFlare(); return true }
+        return false
+      }
+    }
     // PLACE with the Compiler in hand places the first block you carry, its slot chosen, rather than a word about
     // choosing one (owner, 2026-12-05: no line explaining a dead end a button can fix).
     if (isCompiler(id)) {
@@ -748,12 +773,6 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       if (at < 0) { get().say('Nothing to place: mine a block.'); return false }
       inv = { ...inv, slot: at }
       id = inv.hotbar[at]
-    }
-    // Your own beacon flare where PLACE aims: picked up, so it goes out (store/useFlares.ts), whatever is in hand.
-    {
-      const o = s.world.origin
-      const at = { x: o.x + BigInt(target.cell[0]), y: o.y + BigInt(target.cell[1]), z: o.z + BigInt(target.cell[2]) }
-      if (ownFlareAt(at, s.plane as Plane, useCyberspace.getState().identity.pubkey)) { putOutFlare(); return true }
     }
     if (isQuarry(id) && !((inv.charges ?? 0) > 0)) { get().say(NO_CHARGES); return false }
     if (isFlareSlot(id) && flaresHeld(inv, flareBlockOfSlot(id)) <= 0) return false

@@ -30,7 +30,8 @@ vi.mock('../../lib/relay', () => ({
 
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { airRefusal, setTerrainSession, terrainSession, useTerrain } from '../useTerrain'
+import { airRefusal, pickUpHand, setTerrainSession, terrainSession, useTerrain } from '../useTerrain'
+import { COMPILER_ID } from '../../lib/terrain/terrainDb'
 import { resetFlaresForTest, setFlareMiner, useFlares } from '../useFlares'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { flareSlotOf } from '../../lib/flare/flareItem'
@@ -86,5 +87,60 @@ describe('a beacon flare is placed anywhere in reach', () => {
     // Nothing was written into the chunk, and it is still unsurveyed.
     expect(terrainSession!.surveyedKeys.has(key)).toBe(false)
     expect([...terrainSession!.pending.values()].reduce((n, l) => n + l.length, 0)).toBe(0)
+  })
+})
+
+describe('picking your own flare up with PLACE (review of #1250)', () => {
+  /** Your flare lit at OPEN, then `hand` chosen. */
+  const litThen = async (hand: { hotbar: number[]; slot: number; counts?: Record<number, number> }): Promise<void> => {
+    await T().enter()
+    T().gainFlare(42)
+    let inv = T().inventory
+    useTerrain.setState({ inventory: { ...inv, slot: inv.hotbar.indexOf(flareSlotOf(42)) } })
+    expect(T().place(null, { cell: OPEN, eye: null })).toBe(true)
+    expect(useFlares.getState().own).not.toBeNull()
+    inv = T().inventory
+    useTerrain.setState({ inventory: { ...inv, hotbar: hand.hotbar, slot: hand.slot, counts: { ...inv.counts, ...(hand.counts ?? {}) } } })
+  }
+
+  it('with the flare in hand: picked up', async () => {
+    await litThen({ hotbar: [flareSlotOf(42), 0, 0, 0, 0, 0, 0, 0, 0], slot: 0 })
+    expect(T().place(null, { cell: OPEN, eye: null })).toBe(true)
+    expect(useFlares.getState().own).toBeNull()
+  })
+
+  it('with an empty hand: picked up, even with the Compiler carried and no blocks', async () => {
+    await litThen({ hotbar: [COMPILER_ID, 0, 0, 0, 0, 0, 0, 0, 0], slot: 1 })
+    expect(T().place(null, { cell: OPEN, eye: null })).toBe(true)
+    expect(useFlares.getState().own).toBeNull()
+  })
+
+  it('with a block in hand: never picked up by a slip, and no block goes into the burning flare', async () => {
+    await litThen({ hotbar: [5, 0, 0, 0, 0, 0, 0, 0, 0], slot: 0, counts: { 5: 3 } })
+    const pendingBefore = [...terrainSession!.pending.values()].reduce((n, l) => n + l.length, 0)
+    expect(T().place(null, { cell: OPEN, eye: null })).toBe(false)
+    expect(useFlares.getState().own).not.toBeNull()
+    // Nothing placed: the block is still carried and nothing new was written into the field.
+    expect(T().inventory.counts[5]).toBe(3)
+    expect([...terrainSession!.pending.values()].reduce((n, l) => n + l.length, 0)).toBe(pendingBefore)
+  })
+
+  it('out of reach: never picked up', async () => {
+    await litThen({ hotbar: [flareSlotOf(42), 0, 0, 0, 0, 0, 0, 0, 0], slot: 0 })
+    const own = useFlares.getState().own!
+    // The same flare, moved (as if lit there) far past reach in the field's frame.
+    const far: [number, number, number] = [OPEN[0] + 200, OPEN[1], OPEN[2]]
+    const o = terrainSession!.world.origin
+    useFlares.setState({ own: { ...own, at: { x: o.x + BigInt(far[0]), y: o.y + BigInt(far[1]), z: o.z + BigInt(far[2]) } } })
+    T().place(null, { cell: far, eye: null })
+    expect(useFlares.getState().own).not.toBeNull()
+  })
+
+  it('pickUpHand: a flare or nothing, never a block carried or a tool', () => {
+    expect(pickUpHand({ counts: {} }, 0)).toBe(true)
+    expect(pickUpHand({ counts: {} }, flareSlotOf(42))).toBe(true)
+    expect(pickUpHand({ counts: { 5: 0 } }, 5)).toBe(true)
+    expect(pickUpHand({ counts: { 5: 2 } }, 5)).toBe(false)
+    expect(pickUpHand({ counts: {} }, COMPILER_ID)).toBe(false)
   })
 })

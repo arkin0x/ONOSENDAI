@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools'
-import { FLARES_HELD, FLARE_KIND, FLARE_LIFE_S, FlareBook, burning, flareTemplate, nextFlareAt, outTemplate, readFlare, readOut, workHolds } from '../flareEvent'
+import { FLARES_HELD, FLARE_KIND, OUTS_HELD, FLARE_LIFE_S, FlareBook, burning, flareTemplate, nextFlareAt, outTemplate, readFlare, readOut, workHolds } from '../flareEvent'
 import { mineChunk, nonceTagged } from '../../avatarMine'
 import type { NostrEvent } from '../../events'
 
@@ -79,14 +79,41 @@ describe('a flare event', () => {
     expect(burning(book.get(pk)!, 1102)).toBe(false)
   })
 
-  it('drops an out marker with nothing to end, rather than keeping it', () => {
+  it('keeps an out marker that comes before its flare, and the flare arrives already out, never announced as lit', () => {
     const book = new FlareBook()
     const out = finalizeEvent(outTemplate(1100), sk) as NostrEvent
     expect(book.add(out, 1101, BITS)).toBeNull()
     expect(book.size).toBe(0)
-    // The flare it would have ended, heard after it, burns (a relay keeps only the newest of a replaceable kind, so
-    // this order is rare; the flare's own expiry ends it).
-    expect(book.add(lit(1000), 1101, BITS)).toBe('lit')
+    expect(book.outsHeld).toBe(1)
+    // The flare it ends, heard after it (relays answer in any order): held out, not burning (review of #1250).
+    expect(book.add(lit(1000), 1101, BITS)).toBe('out')
+    expect(book.live(1101)).toHaveLength(0)
+    expect(book.get(pk)?.outAt).toBe(1100)
+    expect(book.outsHeld).toBe(0)
+  })
+
+  it('an early out marker older than the flare that comes ends nothing; kept ten minutes at most', () => {
+    const book = new FlareBook()
+    book.add(finalizeEvent(outTemplate(900), sk) as NostrEvent, 901, BITS)
+    expect(book.add(lit(1000), 1001, BITS)).toBe('lit')
+    expect(book.live(1001)).toHaveLength(1)
+    const later = new FlareBook()
+    later.add(finalizeEvent(outTemplate(1100), sk) as NostrEvent, 1101, BITS)
+    later.prune(1100 + FLARE_LIFE_S)
+    expect(later.outsHeld).toBe(0)
+    // Already past its ten minutes when heard: never kept.
+    later.add(finalizeEvent(outTemplate(1100), sk) as NostrEvent, 1100 + FLARE_LIFE_S, BITS)
+    expect(later.outsHeld).toBe(0)
+  })
+
+  it(`keeps at most ${OUTS_HELD} early out markers, the newest`, () => {
+    const book = new FlareBook()
+    const keys = Array.from({ length: OUTS_HELD + 5 }, () => generateSecretKey())
+    keys.forEach((k, i) => book.add(finalizeEvent(outTemplate(1000 + i), k) as NostrEvent, 1100, BITS))
+    expect(book.outsHeld).toBe(OUTS_HELD)
+    // The oldest were let go: their flares burn; the newest kept ends its flare.
+    expect(book.add(lit(900, BITS, keys[0]), 1100, BITS)).toBe('lit')
+    expect(book.add(lit(900, BITS, keys[OUTS_HELD + 4]), 1100, BITS)).toBe('out')
   })
 
   it(`holds at most ${FLARES_HELD} flares, the newest kept`, () => {

@@ -159,9 +159,12 @@ describe('a lower panel\'s cap follows the stack while it is open', () => {
     let top = 120
     const props = new Map<string, string>()
     const stack = { getBoundingClientRect: () => ({ top: 12 }) }
+    // Laid out straight in the stack: its offset and its place on the screen agree.
     const el = {
       closest: () => stack,
       getBoundingClientRect: () => ({ top }),
+      get offsetTop() { return top - 12 },
+      offsetParent: stack,
       style: { setProperty: (k: string, v: string) => { props.set(k, v) } },
     }
     const stop = trackPanelTop(el as never)
@@ -174,5 +177,36 @@ describe('a lower panel\'s cap follows the stack while it is open', () => {
     top = 300
     remeasurePanels()
     expect(props.get('--hudpanel-top')).toBe('158px')
+  })
+
+  it('counts its layout place, not where a glide under way draws it', () => {
+    const props = new Map<string, string>()
+    const stack = { getBoundingClientRect: () => ({ top: 12 }) }
+    // The row wrapped: laid out 155px under the stack's top, drawn 47px higher while the glide down starts.
+    const el = {
+      closest: () => stack,
+      getBoundingClientRect: () => ({ top: 12 + 155 - 47 }),
+      offsetTop: 155,
+      offsetParent: stack,
+      style: { setProperty: (k: string, v: string) => { props.set(k, v) } },
+    }
+    const stop = trackPanelTop(el as never)
+    expect(props.get('--hudpanel-top')).toBe('155px')
+    stop()
+  })
+
+  it('drawn where offsets do not reach the stack, reads its place off the screen', () => {
+    const props = new Map<string, string>()
+    const stack = { getBoundingClientRect: () => ({ top: 12 }) }
+    const el = {
+      closest: () => stack,
+      getBoundingClientRect: () => ({ top: 90 }),
+      offsetTop: 0,
+      offsetParent: null,
+      style: { setProperty: (k: string, v: string) => { props.set(k, v) } },
+    }
+    const stop = trackPanelTop(el as never)
+    expect(props.get('--hudpanel-top')).toBe('78px')
+    stop()
   })
 })

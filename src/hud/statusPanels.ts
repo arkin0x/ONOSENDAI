@@ -132,13 +132,25 @@ export function usePanelTop(): (el: HTMLElement | null) => void {
   }, [])
 }
 
-/** usePanelTop's work on one panel: measured now and on every remeasurePanels; the return stops it. */
-export function trackPanelTop(el: Pick<HTMLElement, 'closest' | 'getBoundingClientRect' | 'style'>): () => void {
+/**
+ * usePanelTop's work on one panel: measured now and on every remeasurePanels; the return stops it. Its layout place
+ * (offsetTop up to the stack, which no transform moves), so a row wrapping while it is open, which glides everything
+ * under the row from where it was (InstrumentStack.tsx liftFoldArrow), never leaves the cap counted from a place the
+ * glide is only passing through. Drawn where offsets do not reach the stack, it is read off the screen as before.
+ */
+export function trackPanelTop(el: Pick<HTMLElement, 'closest' | 'getBoundingClientRect' | 'style' | 'offsetTop' | 'offsetParent'>): () => void {
   if (typeof el.getBoundingClientRect !== 'function') return () => undefined
   const measure = (): void => {
     const stack = el.closest('.instruments')
     if (!stack) return
-    el.style.setProperty('--hudpanel-top', `${Math.max(0, Math.round(el.getBoundingClientRect().top - stack.getBoundingClientRect().top))}px`)
+    let top = 0
+    let at: Pick<HTMLElement, 'offsetTop' | 'offsetParent'> | null = el
+    while (at && (at as unknown) !== stack) {
+      top += at.offsetTop
+      at = at.offsetParent as HTMLElement | null
+    }
+    if ((at as unknown) !== stack) top = el.getBoundingClientRect().top - stack.getBoundingClientRect().top
+    el.style.setProperty('--hudpanel-top', `${Math.max(0, Math.round(top))}px`)
   }
   measure()
   panelMeasures.add(measure)

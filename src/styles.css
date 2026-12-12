@@ -19913,6 +19913,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    returns during WALK move nothing (it stood beside the chip, where NEARBY is now). */
 .explorer:has(> .fluidnote) { position: relative; }
 .explorer > .fluidnote { left: 0; top: calc(100% + 6px); transform: none; z-index: 4; max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve)); }
+/* Over a notice, it lies where the notice is: right under the row's lowest chip, the room the row holds for a second line
+   given back as the notice has it (hud/InstrumentStack.tsx liftFoldArrow), so it never reaches down over the arrow or a
+   toast. With no notice under the row it keeps its place under the held room, clear of the arrow lifted into it. */
+.explorer:has(~ .hudnotices) > .fluidnote { top: calc(100% - var(--row-lift, 0px) + 6px); }
 /* While it shows, the notice line under it steps out of sight and out of reach, its place kept: a notice under the
    note can never take a tap meant for the note (review of #1081), and nothing moves as the note comes and goes. */
 .explorer:has(> .fluidnote.is-on) ~ .hudnotices { visibility: hidden; pointer-events: none; }

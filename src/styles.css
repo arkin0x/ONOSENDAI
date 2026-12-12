@@ -16114,7 +16114,7 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  color: #fff;
+  color: var(--terrain-key-ink);
   font: inherit;
   font-size: 10px;
   font-weight: 700;
@@ -16145,10 +16145,22 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 }
 .terrain-act--survey.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 5s) linear forwards; }
 @keyframes terrain-hold { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-.terrain-act--survey { --terrain-line: var(--terrain); color: var(--terrain); }
+/* SMASH, SURVEY and PLACE: JUMP and DOWN's look (the --terrain-key tokens, ":root" in TERRAIN's colour). The plate
+   with the tint over it, and the line drawn only by the chamfer's ring: no line colour under a see-through fill, which
+   tinted PLACE green and filled SURVEY solid mint when pressed. DEVELOP keeps its plot blue, and SURVEY's CARD its own
+   amber face, at rest and pressed (.is-card below). Idle, SURVEY is no longer mint: it only ever shows while there is a
+   chunk to survey (or its card), so the mint said nothing the button's being there did not; mint now means pressed or
+   held, on all five. Both rules weigh one class (:where), so a tour step's cyan line (.demo-pulse, under reduced motion
+   too) and CARD's amber still win over them (review of #1240). */
+.terrain-act:where(:not(.terrain-act--develop, .terrain-act--survey.is-card)) {
+  --terrain-face: var(--terrain-key-plate);
+  --terrain-line: var(--terrain-key-line);
+  background: linear-gradient(var(--terrain-key-tint), var(--terrain-key-tint)), linear-gradient(var(--terrain-face), var(--terrain-face));
+  backdrop-filter: blur(6px);
+}
+.terrain-act:where(:not(.terrain-act--develop, .terrain-act--survey.is-card)):is(:active, .is-holding) { --terrain-line: var(--terrain-key-lit); color: var(--terrain-key-lit); }
 /* SURVEY waiting on the relays (store/useTerrain.ts surveyWaits): dimmed in place, same size. */
 .terrain-act--survey.is-waiting { opacity: 0.55; cursor: progress; }
-.terrain-act:active { --terrain-face: rgba(124, 255, 196, 0.22); }
 .terrain-act .terrain-key { margin-left: 2px; }
 
 /* The inventory: a sheet over the scene, the shared ✕ on its title line. */
@@ -17308,6 +17320,20 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 :root {
   --terrain-mode: #7cffc4;
   --terrain-mode-rgb: 124, 255, 196;
+  /* The right thumb's buttons in TERRAIN, one look (owner, 2026-12-11: "survey, smash, and place are all slightly
+     different border, bg, icon, and text colors. Jump and Down are 'correct'"): JUMP and DOWN's plate, mint tint, soft
+     mint line and white words and icons, which SMASH, SURVEY and PLACE share (.terrain-act). Pressed or held, all five
+     light the same way (owner: "the survey button border and bright mint is nice for an ACTIVE state color (while
+     pressing/holding)"): the line, the words and the icon go full mint. */
+  --terrain-key-plate: rgba(6, 14, 22, 0.72);
+  --terrain-key-tint: rgba(var(--terrain-mode-rgb), 0.14);
+  --terrain-key-line: rgba(var(--terrain-mode-rgb), 0.42);
+  --terrain-key-ink: #fff;
+  --terrain-key-lit: var(--terrain-mode);
+  /* A TERRAIN toggle while it is on: DOWN's GRAVITY face, and GO, MAIN's mode button (owner, 2026-12-11: "green, like
+     the gravity on button color"). */
+  --terrain-on-face: rgba(var(--terrain-mode-rgb), 0.85);
+  --terrain-on-ink: #05070d;
 }
 .touchops__commit.is-terrain { transition: color 400ms ease, background-color 400ms ease, border-color 400ms ease, box-shadow 400ms ease; }
 @media (prefers-reduced-motion: reduce) { .touchops__commit.is-terrain { transition: none; } }
@@ -17321,16 +17347,24 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .touchpad--terrain .touchpad__key:not(:active),
 .app:has(.touchpad--terrain) .walkside .touchpad__key:not(:active),
 .touchops--terrain .touchops__cancel:not(:active) {
-  background-image: linear-gradient(rgba(var(--terrain-mode-rgb), 0.14), rgba(var(--terrain-mode-rgb), 0.14));
-  border-color: rgba(var(--terrain-mode-rgb), 0.42);
+  background-image: linear-gradient(var(--terrain-key-tint), var(--terrain-key-tint));
+  border-color: var(--terrain-key-line);
 }
-.touchpad--terrain .touchpad__key:active,
-.app:has(.touchpad--terrain) .walkside .touchpad__key:active {
+.touchpad--terrain .touchpad__key:active {
   background: rgba(var(--terrain-mode-rgb), 0.3);
   border-color: var(--terrain-mode);
 }
-.app:has(.touchpad--terrain) .walkside :is(.touchpad__key--jump, .touchpad__key--down) { --face-rgb: var(--terrain-mode-rgb); }
-.app:has(.touchpad--terrain) .walkside .touchpad__key--down.is-gravity:not(:active) { color: #05070d; background: rgba(var(--terrain-mode-rgb), 0.85); }
+/* JUMP and DOWN pressed: the right thumb's one lit look (--terrain-key-lit), the plate and tint kept as SMASH, SURVEY
+   and PLACE keep theirs, the round ring's glow brighter. */
+.app:has(.touchpad--terrain) .walkside .touchpad__key:active {
+  background-color: var(--terrain-key-plate);
+  background-image: linear-gradient(var(--terrain-key-tint), var(--terrain-key-tint));
+  border-color: var(--terrain-key-lit);
+  color: var(--terrain-key-lit);
+}
+.app:has(.touchpad--terrain) .walkside :is(.touchpad__key--jump, .touchpad__key--down) { --face-rgb: var(--terrain-mode-rgb); background-color: var(--terrain-key-plate); }
+.app:has(.touchpad--terrain) .walkside :is(.touchpad__key--jump, .touchpad__key--down):not(:active) { color: var(--terrain-key-ink); }
+.app:has(.touchpad--terrain) .walkside .touchpad__key--down.is-gravity:not(:active) { color: var(--terrain-on-ink); background: var(--terrain-on-face); }
 .app:has(.touchpad--terrain) .walkside .touchpad__key--down.is-gravity svg { filter: none; }
 
 /* TERRAIN's controls move with the HUD while the menu is open on a wide screen (see "The HUD's edges and the open
@@ -17965,7 +17999,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-tools > .terrain-tools__slot--air { grid-column: 1; grid-row: 2; height: 38px; }
 .terrain-tools > .terrain-tools__slot--survey { grid-column: 2; grid-row: 2; }
 .terrain-tools .terrain-act { width: var(--tool-w); }
-.terrain-act--smash { --terrain-line: rgba(255, 154, 60, 0.7); height: 54px; color: #ffd2a6; }
+.terrain-act--smash { height: 54px; }
 /* A phone held upright: the LOOK ball and JUMP stand beside the tools, so the two columns share the room between WALK's
    pad and JUMP (4px either side, 4px between) and each tool is a tile: its icon over its word, its key in the corner
    the chamfer leaves square, as the hotbar's slots carry their numbers. Never wider than on a desktop. */
@@ -17979,11 +18013,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .terrain-tools .terrain-act--survey { padding-top: 2px; }
   .terrain-tools .terrain-act--survey svg { width: 13px; height: 13px; }
 }
-.terrain-act--smash.is-bare { --terrain-line: rgba(255, 255, 255, 0.45); color: #fff; }
 .terrain-act--smash .terrain-act__bar { background: rgba(255, 154, 60, 0.2); }
 .terrain-act--smash .terrain-act__bar::after { background: linear-gradient(90deg, #ff5a1a, #ffd27a, #fff); }
 .terrain-act--smash.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 3s) linear forwards; }
-.terrain-act--smash:active { --terrain-face: rgba(255, 154, 60, 0.2); }
 /* The Compiler's slot, whichever slot it is in: an orange line, the Compiler's head drawn in it. */
 .terrain-slot--compiler { --terrain-line: rgba(255, 154, 60, 0.75); color: #ffb36b; }
 .terrain-slot--compiler.is-on { --terrain-line: #ff9a3c; }
@@ -19152,7 +19184,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .survey-card__stamp-word { font-size: 13px; font-weight: 800; letter-spacing: 0.2em; margin-right: -0.2em; line-height: 1; }
 .survey-card__stamp-date { font-size: 9px; letter-spacing: 0.14em; line-height: 1.2; }
 
-/* Hardness: terrain K out of 16, as a heat bar from copper to pale gold; a tick under the average. */
+/* Hardness: terrain K out of 16 (revision 4: |K - 8| out of 8), as a heat bar from copper to pale gold; a tick under the average. */
 .survey-card__hardness {
   display: grid;
   grid-template-columns: auto 1fr auto;
@@ -19171,6 +19203,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .survey-meter__cell.is-on:nth-child(n + 6) { background: #e08a3a; }
 .survey-meter__cell.is-on:nth-child(n + 10) { background: var(--sv-amber); }
 .survey-meter__cell.is-on:nth-child(n + 13) { background: #ffd98a; box-shadow: 0 0 6px rgba(255, 217, 138, 0.6); }
+/* Revision 4: hardness |K - 8| out of 8, the same heat at the same share of the bar. */
+.survey-meter.is-folded .survey-meter__cell.is-on:nth-child(n + 3) { background: #e08a3a; }
+.survey-meter.is-folded .survey-meter__cell.is-on:nth-child(n + 5) { background: var(--sv-amber); }
+.survey-meter.is-folded .survey-meter__cell.is-on:nth-child(n + 7) { background: #ffd98a; box-shadow: 0 0 6px rgba(255, 217, 138, 0.6); }
 .survey-meter__cell.is-mean::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--sv-ink); }
 .survey-card__sub { margin: 6px 0 0; font-size: 10px; line-height: 1.45; color: var(--sv-dim); }
 
@@ -20431,7 +20467,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   touch-action: none;
 }
 .terraindock__btn:focus-visible { --border-w: 2px; --border-c: #fff; }
-.terraindock__btn.is-on { --border-c: var(--terrain); color: var(--terrain); }
+/* Lit (the bag open): TERRAIN's mint from the root, so VIEW's row, outside .terrainview, has it too (review of #1240). */
+.terraindock__btn.is-on { --border-c: var(--terrain-mode); color: var(--terrain-mode); }
 /* The star's icon in the row's blue, as MENU's lines and CHAT's icon beside it (owner, 2026-12-05: "star icon should be
    blue like every other button"); VIEW's star the same (.viewstar). */
 .terraindock__btn--star { grid-column: 3; color: var(--accent, #00e5ff); }
@@ -20439,8 +20476,17 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terraindock__btn--star.is-saved { color: #ffd84d; }
 .terraindock__cell--stop { grid-column: 6; display: block; height: var(--dock-row); }
 .terraindock__btn--stop { width: 100%; flex-direction: column; gap: 2px; font-size: 7px; letter-spacing: 0.1em; color: #ffb020; --border-c: rgba(255, 176, 32, 0.7); }
-.terraindock__btn--bag { grid-column: 7; color: var(--terrain); --border-c: rgba(124, 255, 196, 0.5); }
+/* Green in MAIN's row and VIEW's alike (owner, 2026-12-07): VIEW's row is not inside .terrainview, whose --terrain left
+   it white there, so the root's TERRAIN colour. */
+.terraindock__btn--bag { grid-column: 7; color: var(--terrain-mode); --border-c: rgba(var(--terrain-mode-rgb), 0.5); }
 .terraindock__btn--view { grid-column: 8 / span 2; }
+/* GO: MAIN's mode button says the mode you are in, lit in TERRAIN's mint as DOWN's GRAVITY face is (owner, 2026-12-11:
+   "while in GO mode the VIEW button was supposed to be GO with an appropriate icon that is not footsteps. probably a
+   person silhouette. and green, like the gravity on button color"), as VIEW's own is lit in VIEW's yellow there. */
+.terraindock__btn--go { --fill: var(--terrain-on-face); --border-c: var(--terrain-mode); color: var(--terrain-on-ink); font-weight: 700; }
+/* The key on a lit mode button in the button's own dark ink, GO's and VIEW's lit VIEW alike (owner, 2026-12-11: "the
+   keyboard hint is white on the view button; it should be black like it is on the go button"). */
+:is(.terraindock__btn--go, .touchops__commit.is-view.is-on) .terrain-key { color: currentColor; border-color: currentColor; opacity: 0.7; }
 .terraindock .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; padding: 0 3px; font-size: 8px; }
 .terraindock__btn--view .terrain-key { position: static; }
 /* Two columns between the star and STOP, held empty on MAIN and in VIEW alike for HOP HERE (TerrainDock.tsx DockBack;
@@ -20678,8 +20724,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    Drag looks, pinch zooms, two fingers pan, a tap puts the cursor where you tap (lib/viewTap.ts). So the 3 by 3 pad
    stands closed behind NUDGE and the CAMERA spheres go. The bottom row keeps MAIN's slot rhythm (terrain/TerrainDock.tsx):
    MENU and CHAT on their plates in columns 1 and 2, the mode button (HOP) in 4 and 5 where MAIN's HOP stood, RECALL (or
-   WALK) in 6 and 7, and the lit VIEW in 8 and 9, the very slot of MAIN's VIEW button, which goes back to MAIN, so
-   switching between the two moves none of them. NUDGE stands
+   WALK) in 6 and 7, and the lit VIEW in 8 and 9, the very slot of MAIN's lit GO (owner, 2026-12-11), which goes back
+   to MAIN, so switching between the two moves none of them. NUDGE stands
    over the row's left end, where MAIN's hotbar starts, and opens the pad above it, the left thumb's. 44px targets. */
 .app:has(.terraindock--view) {
   --dock-gap: 2px;
@@ -21424,7 +21470,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .app:has(.goalgroup > .starchip) .viewstar { visibility: hidden; pointer-events: none; }
 
 /* Keys printed as MAIN prints them (terrain/TerrainKey.tsx: a small box): VIEW's lit button the eye, the word and V as
-   MAIN's VIEW; RECALL's X, NUDGE's Z, SCAN's N and ROUTE's G in the corner, as MAIN's row does. A touch screen shows none. */
+   MAIN's GO has its person, its word and V; RECALL's X, NUDGE's Z, SCAN's N and ROUTE's G in the corner, as MAIN's row does. A touch screen shows none. */
 :is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewhop, .routebtn, .viewstar, .scanorbs) .terrain-key {
   display: inline-block;
   padding: 0 3px;
@@ -21636,25 +21682,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .routeov__why { margin: 4px 0 0; font-size: 0.62rem; letter-spacing: 0.04em; color: rgba(255, 255, 255, 0.75); white-space: normal; }
 .app .routeov.routeov--view.routeov--cloud { --border-c: rgba(47, 129, 247, 0.6); }
 .app .routeov.routeov--view.routeov--blocked { --border-c: rgba(255, 59, 107, 0.6); }
-
-/* WHAT CHANGED, once per returning identity (hud/WhatChangedCard.tsx; PROPOSAL-v2.md section 6): violet like the hints. */
-.modal__card.changed {
-  width: min(480px, 100%);
-  border-radius: 0;
-  border-color: rgba(169, 139, 255, 0.8);
-  background: rgba(14, 8, 30, 0.96);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.changed__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.changed__head h2 { margin: 0; font-size: 13px; letter-spacing: 0.18em; color: #fff; }
-.changed__row { display: flex; align-items: center; gap: 12px; }
-.changed__icon { flex: 0 0 44px; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; }
-.changed__text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.changed__text b { font-size: 12px; letter-spacing: 0.06em; color: #fff; }
-.changed__text span { font-size: 11px; color: rgba(255, 255, 255, 0.7); }
-.changed__ok { align-self: flex-end; min-height: 44px; min-width: 96px; }
 
 /* ===== blueprints look like blueprints (arkinox, 2026-12-04: "this should show that these are
    blueprints but it doesnst say anything about it ... I'd like blueprints to have a blueprint

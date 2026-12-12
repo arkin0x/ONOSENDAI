@@ -61,7 +61,7 @@ import {
 import { groundFor, groundRevisionFor } from '../useTerrain'
 import { chunksAround, drawLook, explicitCells, sharedKeys, lookBases, readNear, READ_GAP_MS } from '../terrainShare'
 import { LOOK_REST_MS, noteLook, resetLook } from '../../terrain/lookCentre'
-import { setGroundWriteRevisionForTests } from '../../lib/terrain/groundRevision'
+import { GROUND_WRITE_REVISION, groundWriteRevision, setGroundWriteRevisionForTests } from '../../lib/terrain/groundRevision'
 import { SURVEYED, foldChunk, openTerrainDb, readOwner } from '../../lib/terrain/terrainDb'
 import { encodeLayer } from '../../lib/terrain/layer'
 import { putMany } from '../../lib/idb'
@@ -1590,7 +1590,8 @@ describe('the ground\'s revision (DECK-0009 revision 3: a chunk keeps the revisi
     expect(slot.blocks).toEqual(mine)
   })
 
-  for (const [theirs, write] of [[3, 2], [2, 3]] as const) {
+  // Release 2 writes revision 4: a chunk someone surveyed at 2 or 3 stays at their revision for every reader who counts them.
+  for (const [theirs, write] of [[3, 2], [2, 3], [3, 4], [2, 4]] as const) {
     it(`someone else surveyed it at revision ${theirs}: you are shown revision ${theirs}, and your first change there writes ${theirs} (this release writes ${write})`, async () => {
       setGroundWriteRevisionForTests(write)
       await layerAt(stranger(), K9, theirs, 1_790_000_100)
@@ -1778,6 +1779,100 @@ describe('the ground\'s revision (DECK-0009 revision 3: a chunk keeps the revisi
     let other = 0
     for (let o = 0; o < 32768; o++) if (blocks[o] !== g2[o]) other++
     expect(other).toBe(1)
+  })
+
+  // Release 2 (DECK-0009 §3.9 and §3.10): new first surveys write revision 4. The DECK's low-relic chunk: a Relic shard
+  // in a cheap cube (K 2, hardness 6) under revision 4, where revision 3 places nothing, so the two grounds differ.
+  describe('release 2: revision 4 is written', () => {
+    const v4 = (name: string) => BLOCKS.revision_4.chunks.find((c) => c.name === name)!
+    const LR: ChunkBase = { x: BigInt(v4('low-relic').X), y: BigInt(v4('low-relic').Y), z: BigInt(v4('low-relic').Z), plane: v4('low-relic').plane as 0 | 1 }
+    const RELIC = 192
+
+    it('the grounds differ there: revision 4 holds a Relic shard that revision 3 does not', () => {
+      expect(GROUND_WRITE_REVISION).toBe(4)
+      expect(g(LR, 4).includes(RELIC)).toBe(true)
+      expect(g(LR, 3).includes(RELIC)).toBe(false)
+    })
+
+    it('a fresh survey, at the release\'s own write revision (no override), is revision 4: drawn, named and read back against it, its facts folded', async () => {
+      await named(true, openPlace(LR))
+      const key = await surveyHere()
+      const slot = terrainSession!.world.slotByKey(key)!
+      expect(slot.revision).toBe(4)
+      expect(slot.blocks).toEqual(g(LR, 4))
+      expect(groundRevisionFor(key)).toBe(4)
+      const ground = await groundFor(key)
+      expect(ground).toMatchObject({ revision: 4, blocks: g(LR, 4) })
+      expect(ground.facts!.folded).toEqual({ maxHardness: 6, meanHardness: generate(LR, null, 4).meanHardness })
+      expect(mineSome(2)).toBe(2)
+      await flush('test')
+      const ev = myLayers().at(-1)!
+      expect((await opened(ev, LR)).planes[0]).toMatchObject({ survey: true, ground: 4 })
+      const { key: rk, lookupId } = chunkRegionKey(LR)
+      const r = await readLayer(ev, { verify: (e) => verifyEvent(e as never), key: rk, lookupId, ground: async (_p, rev) => g(LR, rev), keyStatus: async () => 'valid' })
+      if (r.status !== 'counted') throw new Error(r.status)
+      expect(r.layer.planes[0].changed).toHaveLength(2)
+      expect(await rowOf(key)).toMatchObject({ revision: 4 })
+    })
+
+    it('a chunk you first surveyed at 3 stays 3 after the flip: drawn at 3 after a reload, and every later layer still names 3 and its first date', async () => {
+      setGroundWriteRevisionForTests(3)
+      const p = openPlace(LR)
+      await named(true, p)
+      const key = await surveyHere()
+      expect(terrainSession!.world.slotByKey(key)!.revision).toBe(3)
+      expect(mineSome(2)).toBe(2)
+      await flush('test')
+      const first = (await opened(myLayers().at(-1)!, LR)).planes[0]
+      expect(first).toMatchObject({ survey: true, ground: 3 })
+      const own = ownOf(key).slice()
+      // The flip: this release's own write revision, 4.
+      setGroundWriteRevisionForTests(null)
+      expect(groundWriteRevision()).toBe(4)
+      await reloadAt(p)
+      const slot = terrainSession!.world.slotByKey(key)!
+      expect(slot.revision).toBe(3)
+      expect(slot.generated).toEqual(g(LR, 3))
+      expect(slot.own).toEqual(own)
+      expect(slot.blocks!.includes(RELIC)).toBe(false)
+      expect((await groundFor(key)).facts!.folded).toBeUndefined()
+      expect(mineSome(1)).toBe(1)
+      await flush('test')
+      const later = (await opened(myLayers().at(-1)!, LR)).planes[0]
+      expect(later).toMatchObject({ survey: true, ground: 3, surveyed: first.surveyed })
+      expect(await rowOf(key)).toMatchObject({ revision: 3, surveyed: first.surveyed })
+      // Read by anyone: counted against revision 3's ground, exactly your three changes.
+      const { key: rk, lookupId } = chunkRegionKey(LR)
+      const r = await readLayer(myLayers().at(-1)!, { verify: (e) => verifyEvent(e as never), key: rk, lookupId, ground: async (_p, rev) => g(LR, rev), keyStatus: async () => 'valid' })
+      if (r.status !== 'counted') throw new Error(r.status)
+      expect(r.layer.planes[0].changed).toHaveLength(3)
+    })
+
+    it('mixed revisions side by side: a stranger\'s revision 3 chunk beside your fresh revision 4 one, each drawn at its own revision up to the shared face', async () => {
+      const N: ChunkBase = { ...LR, x: LR.x + 32n }
+      await layerAt(stranger(), N, 3, 1_790_000_100)
+      await named(true, openPlace(LR))
+      await readChunks([N])
+      await settle(300)
+      const key = await surveyHere()
+      const s = terrainSession!
+      const nKey = chunkKey(N)
+      expect(s.world.slotByKey(key)!.revision).toBe(4)
+      expect(s.world.slotByKey(key)!.blocks).toEqual(g(LR, 4))
+      expect(s.world.slotByKey(nKey)!.revision).toBe(3)
+      expect(s.world.slotByKey(nKey)!.blocks).toEqual(g(N, 3))
+      expect(shownRevision(nKey)).toBe(3)
+      // The face they share: x = 31 in yours, x = 0 in theirs, read through the world as the mesher reads a border.
+      const ox = Number(LR.x - s.world.origin.x), oy = Number(LR.y - s.world.origin.y), oz = Number(LR.z - s.world.origin.z)
+      const g4 = g(LR, 4), g3n = g(N, 3)
+      for (let y = 0; y < 32; y++) for (let z = 0; z < 32; z++) {
+        expect(s.world.blockCs(ox + 31, oy + y, oz + z)).toBe(g4[31 + 32 * z + 1024 * y])
+        expect(s.world.blockCs(ox + 32, oy + y, oz + z)).toBe(g3n[32 * z + 1024 * y])
+      }
+      // Each card at its own scale: yours folded (revision 4), theirs terrain K (revision 3).
+      expect((await groundFor(key)).facts!.folded).toBeDefined()
+      expect((await groundFor(nKey)).facts!.folded).toBeUndefined()
+    })
   })
 })
 

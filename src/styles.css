@@ -9939,6 +9939,12 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
  * chip's words, not a dim aside; LATER is the quieter of its two buttons. */
 .tutorialtoast { gap: 8px; }
 .tutorialtoast .hyperbar__meta { color: var(--fg); line-height: 1.5; }
+/* Where START and LATER beside the sentence would leave it a narrow column (a phone: seven lines at 390px), the
+ * sentence takes the chip's full width and the two buttons go under it, at its right; where all three fit on one row
+ * (a desktop), they stay on one row. */
+.tutorialtoast { flex-wrap: wrap; row-gap: 6px; }
+.tutorialtoast .hyperbar__text { flex: 1 1 180px; }
+.tutorialtoast__start { margin-left: auto; }
 .tutorialtoast__later { background: transparent; color: #f7931a; }
 .tutorialtoast__later:hover { background: rgba(247, 147, 26, 0.16); }
 

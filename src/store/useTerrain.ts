@@ -770,12 +770,6 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       inv = { ...inv, slot: at }
       id = inv.hotbar[at]
     }
-    // Your own beacon flare where PLACE aims: picked up, so it goes out (store/useFlares.ts), whatever is in hand.
-    {
-      const o = s.world.origin
-      const at = { x: o.x + BigInt(target.cell[0]), y: o.y + BigInt(target.cell[1]), z: o.z + BigInt(target.cell[2]) }
-      if (ownFlareAt(at, s.plane as Plane, useCyberspace.getState().identity.pubkey)) { putOutFlare(); return true }
-    }
     if (isQuarry(id) && !((inv.charges ?? 0) > 0)) { get().say(NO_CHARGES); return false }
     if (isFlareSlot(id) && flaresHeld(inv, flareBlockOfSlot(id)) <= 0) return false
     if (!isQuarry(id) && !isFlareSlot(id) && (!id || !(inv.counts[id] > 0))) { get().say(id ? `No ${blockName(id)} left.` : 'Nothing to place: mine a block.'); return false }

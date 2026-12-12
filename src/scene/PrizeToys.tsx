@@ -36,7 +36,8 @@ import { keepOwnTable } from '../lib/carried'
 import { authorColour } from '../lib/authorColour'
 import { compilerModel } from '../lib/blueprint/compilerModel'
 import { quarryModel } from '../lib/blueprint/quarryModel'
-import { isQuarryPrize } from '../lib/blueprint/gameCard'
+import { isFlarePrize, isQuarryPrize } from '../lib/blueprint/gameCard'
+import { flareModel } from '../lib/flare/flareModel'
 import { RING_MAX } from '../lib/blueprint/smash'
 import { prizeChime } from '../lib/blueprint/smashSound'
 import { takeToy } from '../lib/blueprint/smashRun'
@@ -101,6 +102,7 @@ function useToyModel(toy: ToyRow): ShardModel | null {
   }, [toy])
   useEffect(() => {
     if (toy.prize.type !== 'tool') return
+    if (isFlarePrize(toy.prize)) { setTool(flareModel(toy.prize.block)); return }
     let live = true
     void (isQuarryPrize(toy.prize) ? quarryModel() : compilerModel()).then((m) => { if (live) setTool(m) })
     return () => { live = false }

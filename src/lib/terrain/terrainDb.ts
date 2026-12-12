@@ -44,6 +44,8 @@ import { openDatabase, putMany, request } from '../idb'
 import { isLayer, type Layer } from './layer'
 import { OPEN_GROUND, storedRevision, type BaseGround } from './groundRevision'
 import type { KeptCharge } from './quarry'
+import { flareBlockOfSlot, isFlareSlot, tidyFlares } from '../flare/flareItem'
+import { flaresHeld } from '../flare/flareGrant'
 import { attachHeld, freeSlot, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
 
 export const TERRAIN_DB = 'onosendai:terrain'
@@ -161,6 +163,11 @@ export interface Inventory {
    * Kept under its own key (`<owner>|slots`), never in the inventory row.
    */
   held?: Array<HeldEntry | null>
+  /**
+   * Beacon flares held, by the block that colours each (lib/flare/flareItem.ts): synced as `flare_<id>`, one a
+   * compile, never spent by a lighting. Absent until the first one.
+   */
+  flares?: Record<number, number>
 }
 
 /** A device's entry in the synced inventory, as the TERRAIN row keeps it (lib/inventoryRecord.ts DeviceInventory). */
@@ -220,6 +227,7 @@ export function placeable(inv: Inventory): number | null {
   const id = inv.hotbar[inv.slot]
   if (!id || isCompiler(id)) return null
   if (isQuarry(id)) return (inv.charges ?? 0) > 0 ? id : null
+  if (isFlareSlot(id)) return flaresHeld(inv, flareBlockOfSlot(id)) > 0 ? id : null
   return (inv.counts[id] ?? 0) > 0 ? id : null
 }
 
@@ -368,9 +376,11 @@ export function tidyInventory(v: unknown): Inventory {
   // Blocks, and each tool you own kept where it was saved (hotbarSlots.ts keptTools): every build before the tools were
   // unpinned saved the Compiler in slot 1 and the charges after it, so an old bar reads exactly as it was, and nothing
   // is moved or pushed off the bar on reading.
-  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null })
+  const flares = tidyFlares(v.flares)
+  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, flare: (b) => flaresHeld({ flares }, b) > 0 })
   const slot = Number.isInteger(v.slot) && v.slot >= 0 && v.slot < HOTBAR_SLOTS ? v.slot : 0
   const out: Inventory = { counts, hotbar, slot }
+  if (flares) out.flares = flares
   if (compiler) out.compiler = compiler
   if (charges !== null) out.charges = charges
   // The synced inventory's entry for this device, when kept.

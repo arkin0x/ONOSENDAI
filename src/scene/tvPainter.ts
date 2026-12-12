@@ -768,6 +768,11 @@ export class TvPainter {
       if (!ex) ctx.fillText(stamp.time, W - MX, cy)
       colLeft = Math.min(colLeft, W - MX - Math.max(ctx.measureText(stamp.date).width, ctx.measureText(stamp.time).width))
     }
+    // A flare is on air as it burns: LIVE under the play mark (owner, 2026-12-11), TV's own mark, not the app's switch.
+    if (!ex && p.shot?.item?.kind === 'flare') {
+      cy += 22 * s
+      this.liveTag(s, narrow, W - MX, cy, 'right')
+    }
 
     // On the stream, its address under the clock, on the logo's right edge
     // (lib/tv/broadcast BROADCAST_TAG). Where the time stands whether or not
@@ -780,7 +785,8 @@ export class TvPainter {
     // A segment's panel at the centre, or beside the clock.
     // A first survey's card rides the segment's panel over its TERRAIN shot.
     const item = p.shot?.item ?? surveyItem(p) ?? undefined
-    const inset = item !== undefined && !(item.kind === 'bag' && placeable(item.hint))
+    // A flare is the place itself, on air live: no panel over it.
+    const inset = item !== undefined && item.kind !== 'flare' && !(item.kind === 'bag' && placeable(item.hint))
     const panel = inset && p.status === 'playing'
     // With the stream's larger text, a panel takes the minimap's corner while
     // it is up: beside the clock, the minimap left it a few words a line.
@@ -1148,11 +1154,15 @@ export class TvPainter {
     // it is (2026-10-20: "it should work the same for all bots. add to
     // chiron").
     const tagW = a.bot?.(shot.pubkey) ? this.agentTag(s, narrow) : 0
+    // A flare lit: LIVE after the name (and the AGENT tag), TV's own mark (liveTag).
+    const liveW = shot.item?.kind === 'flare' ? this.liveTag(s, narrow) : 0
     ctx.fillStyle = FG
     ctx.font = `700 ${(narrow ? 16 : 20) * s}px ${TV_FONT}`
-    const name = fit(ctx, a.name(shot.pubkey), textW - (tagW ? tagW + 8 * s : 0))
+    const name = fit(ctx, a.name(shot.pubkey), textW - (tagW ? tagW + 8 * s : 0) - (liveW ? liveW + 8 * s : 0))
     ctx.fillText(name, tx, pcy - 3 * s)
-    if (tagW) this.agentTag(s, narrow, tx + ctx.measureText(name).width + 8 * s, pcy - 3 * s)
+    const nameW = ctx.measureText(name).width
+    if (tagW) this.agentTag(s, narrow, tx + nameW + 8 * s, pcy - 3 * s)
+    if (liveW) { this.liveTag(s, narrow, tx + nameW + 8 * s + (tagW ? tagW + 6 * s : 0), pcy - 3 * s); ctx.textAlign = 'left' }
     ctx.fillStyle = ACCENT
     ctx.font = `${11 * s}px ${TV_FONT}`
     ctx.fillText(fit(ctx, chironDoing(shot, p.played, !!p.terrain && p.terrain.shot === shot.id), textW), tx, pcy + 14 * s)
@@ -1179,6 +1189,39 @@ export class TvPainter {
     ctx.fill()
     ctx.fillStyle = '#05070d'
     ctx.fillText(label, x + pad, y + h / 2 + size * 0.36)
+    return w
+  }
+
+  /**
+   * TV's LIVE mark for a flare on air: white capitals on a broadcast red with
+   * a white dot that pulses, unlike the app's LIVE switch (a green dot in the
+   * CHAIN chip). Its width; drawn too when given where: its left edge at `x`
+   * (or its right edge, `align` right), sitting on `baseline`.
+   */
+  private liveTag(s: number, narrow: boolean, x?: number, baseline?: number, align: 'left' | 'right' = 'left'): number {
+    const ctx = this.ctx
+    const size = (narrow ? 9 : 10) * s
+    const pad = 5 * s
+    const dot = 2.6 * s
+    ctx.font = `700 ${size}px ${TV_FONT}`
+    const label = 'LIVE'
+    const w = pad + dot * 2 + 4 * s + ctx.measureText(label).width + pad
+    if (x === undefined || baseline === undefined) return w
+    const left = align === 'right' ? x - w : x
+    const h = size + 6 * s
+    const y = baseline - h + 1 * s
+    ctx.fillStyle = '#e0102f'
+    roundRect(ctx, left, y, w, h, 2 * s)
+    ctx.fill()
+    const beat = 0.55 + 0.45 * Math.abs(Math.sin(performance.now() / 420))
+    ctx.fillStyle = `rgba(255, 255, 255, ${beat.toFixed(3)})`
+    ctx.beginPath()
+    ctx.arc(left + pad + dot, y + h / 2, dot, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#ffffff'
+    ctx.textAlign = 'left'
+    ctx.fillText(label, left + pad + dot * 2 + 4 * s, y + h / 2 + size * 0.36)
+    if (align === 'right') ctx.textAlign = 'right'
     return w
   }
 

@@ -117,6 +117,7 @@ import { Compass3D } from './scene/Compass3D'
 import { RecentreButton } from './hud/RecentreButton'
 import { PlaneChip } from './hud/PlaneChip'
 import { PresenceChip } from './hud/PresenceChip'
+import { FlareChip, useFlaresLoop } from './hud/FlareChip'
 import { startPresence } from './store/usePresence'
 import { hydrateRoster } from './store/useRoster'
 import { ChatDock } from './hud/ChatDock'
@@ -163,7 +164,7 @@ import { useNoHud, useXorBits } from './store/hudSwitches'
 import { hiddenIn, hidesAny, useHideChoice } from './store/avatarHide'
 import { fingerInput } from './hooks/useFingerInput'
 import { badNoticeUp, chatHeldNext, holdHud, noHudApplies, useMenuReveal, useNoHudKeys, useNoHudTouches } from './hud/noHud'
-import { withoutHidden } from './lib/targets'
+import { withoutFlares, withoutHidden } from './lib/targets'
 import { CHAT_COVERS_PAD, linkChatAndPad, tapScene, usePad } from './store/usePad'
 
 /** A stable empty list for a step that keeps no chips, so the selector never churns. */
@@ -177,6 +178,8 @@ export default function App(): JSX.Element {
   const [tvLanding, setTvLanding] = useState(() => isTvPath(window.location.pathname))
   // Reactions and comments that tag you: the first page per identity, then a poll.
   useNotificationsLoop()
+  // Beacon flares: everyone's of the last ten minutes, and each newly lit as a notice (hud/FlareChip.tsx).
+  useFlaresLoop()
   // New private messages from your agents, for the dot on AGENTS and the
   // toast; only while you have an agent (arkinox, 2026-10-11).
   useAgentDmWatch()
@@ -607,9 +610,10 @@ export default function App(): JSX.Element {
             row: tutorialActive
               ? (keepsChip('chain') ? <ChainExplorer quiet beside={keepsChip('nearby') ? <NearbyChip /> : null} /> : <div className="statusrow"><LiveChip />{keepsChip('nearby') ? <NearbyChip /> : null}</div>)
               : <>
-                {/* NOW PLAYING last, so its coming and going moves no chip before it (owner, 2026-12-06: one row, one size). */}
+                {/* NOW PLAYING after the counts, so its coming and going moves no chip before it (owner, 2026-12-06: one row,
+                    one size); a flare's chip after it, so a flare coming and going never moves NOW PLAYING (review of #1250). */}
                 {/* Unpublished work is not said in the /demo tour or on TV (quiet; owner item 24), nor in the tutorial above. */}
-                <ChainExplorer quiet={touring || tvOn} beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /></>} />
+                <ChainExplorer quiet={touring || tvOn} beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /><FlareChip /></>} />
                 {/* What needs you, one notice at a time under the row, +N for the rest (hud/NoticeLine.tsx). */}
                 <NoticeLine />
               </>,
@@ -862,7 +866,12 @@ function WorldScans(): null {
 function TargetsHere(): JSX.Element {
   const targets = useTargets()
   const hide = useHideChoice()
-  const shown = useMemo(() => withoutHidden(targets, (pk) => hiddenIn(hide, pk), hidesAny(hide)), [targets, hide])
+  // No beacon flare markers, nor their taps, during the first-arrival tutorial (review of #1250).
+  const tutorial = useTutorial((s) => s.active)
+  const shown = useMemo(() => {
+    const t = withoutHidden(targets, (pk) => hiddenIn(hide, pk), hidesAny(hide))
+    return tutorial ? withoutFlares(t) : t
+  }, [targets, hide, tutorial])
   return <Targets targets={shown} />
 }
 

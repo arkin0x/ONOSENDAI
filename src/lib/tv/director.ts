@@ -202,6 +202,12 @@ export type TapeItem =
    * beat's `edit`.
    */
   | ({ kind: 'survey'; id: string; pubkey: string; at: number } & SurveyFacts)
+  /**
+   * A beacon flare lit (store/useFlares.ts; owner, 2026-12-11): heard live,
+   * cued at once (store/useTvFlares.ts), framed where it burns, its chiron
+   * "<name> / HAS LIT A FLARE" with a LIVE mark (scene/tvPainter.ts).
+   */
+  | { kind: 'flare'; id: string; pubkey: string; at: number; position: Position; plane: number; block: number }
 
 /** How long each kind of segment stays on screen, seconds. A comment's grows with its words. */
 export const BAG_S = 7
@@ -209,6 +215,7 @@ export const OBJECT_S = 7
 export const AVATAR_S = 6
 export const BLUEPRINT_S = 7
 export const SURVEY_S = 6
+export const FLARE_S = 8
 export const COMMENT_BASE_S = 4
 export const COMMENT_PER_CHAR_S = 0.05
 export const COMMENT_MAX_S = 16
@@ -221,6 +228,7 @@ export function itemLength(item: TapeItem): number {
   if (item.kind === 'avatar') return AVATAR_S
   if (item.kind === 'blueprint') return BLUEPRINT_S
   if (item.kind === 'survey') return SURVEY_S
+  if (item.kind === 'flare') return FLARE_S
   if (item.kind === 'reaction') return 0
   const chars = Math.min(QUOTE_MAX + 1, item.text?.length ?? 64)
   return Math.min(COMMENT_MAX_S, COMMENT_BASE_S + chars * COMMENT_PER_CHAR_S)

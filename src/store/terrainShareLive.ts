@@ -11,7 +11,7 @@ import { setDefaultShareDeps, NEAR_GIBSONS, VERDICT_MAX_AGE_MS, type ShareDeps }
 import { useCyberspace } from './useCyberspace'
 import { useMutes } from './useMutes'
 import { usePresence } from './usePresence'
-import { CYBERSPACE_RELAY, countRelay, publishOnceTo, queryAnyChecked } from '../lib/relay'
+import { CYBERSPACE_RELAY, publishOnceTo, queryAnyChecked } from '../lib/relay'
 import { followsOf } from '../lib/contacts'
 import { verifyOnce } from '../lib/verifiedSigs'
 import { keepAuthentic } from '../lib/sigCheck'
@@ -119,8 +119,6 @@ export function liveShareDeps(): ShareDeps {
     cache: layerCache,
     // A revisit's kept layers checked again off the page (a worker from 32 on), and remembered, so the reader's own checks are free.
     verifyMany: keepAuthentic,
-    // How far your builder key's naming has fallen behind (terrainShare checkRename): one COUNT, never the moves themselves.
-    count: (filter) => countRelay(CYBERSPACE_RELAY, filter),
   }
 }
 

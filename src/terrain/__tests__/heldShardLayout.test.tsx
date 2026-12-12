@@ -64,7 +64,7 @@ const page = (body: string): string => '<!doctype html><html><head><meta name="v
 /** The tools as TerrainView draws them with a shard in hand: PLACE, SMASH, SURVEY (the ghost block's distance never shows then). */
 const TOOLS = '<div class="terrain-tools">'
   + '<button class="terrain-act terrain-act--place is-dim" aria-label="Place (E)">PLACE<kbd class="terrain-key">E</kbd></button>'
-  + '<span class="terrain-tools__slot terrain-tools__slot--smash"><button class="terrain-act terrain-act--smash is-bare" aria-label="Hold to smash (hold F)">SMASH<kbd class="terrain-key">F</kbd><span class="terrain-act__bar"></span></button></span>'
+  + '<span class="terrain-tools__slot terrain-tools__slot--smash"><button class="terrain-act terrain-act--smash is-bare" aria-label="Hold to smash (hold R)">SMASH<kbd class="terrain-key">R</kbd><span class="terrain-act__bar"></span></button></span>'
   + '<span class="terrain-tools__slot terrain-tools__slot--survey"><button class="terrain-act terrain-act--survey" aria-label="Survey (hold G)">SURVEY<kbd class="terrain-key">G</kbd><span class="terrain-act__bar"></span></button></span>'
   + '</div>'
 

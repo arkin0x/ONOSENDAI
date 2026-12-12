@@ -331,8 +331,8 @@ export interface WalkState {
    * segment or starting one. Forward and backward go the way you face,
    * diagonally or sliding along a wall (lib/walkSlide.ts); `strafe` is a
    * side key held with them (+1 right, -1 left). Up and down with gravity
-   * off go along the view's up when `view` (Space, C, the pad's JUMP and
-   * DOWN), else the camera's own (R, F): lib/walkKeys.ts verticalAlong.
+   * off go along the view's up when `view` (Space, C, R, F, the pad's JUMP
+   * and DOWN), else the camera's own: lib/walkKeys.ts verticalAlong.
    */
   press: (name: MoveName, strafe?: -1 | 0 | 1, view?: boolean) => void
   /**
@@ -462,7 +462,7 @@ export const useWalk = create<WalkState>((set, get) => ({
     // held key's repeats meanwhile are not stacked behind it.
     if (againWhenBuilt) return
     const axes = cs.screenAxes ?? cs.axes()
-    // Space and C go along the view's up, R and F the camera's (lib/walkKeys.ts).
+    // Space and C, R and F go along the view's up (lib/walkKeys.ts).
     const dir = name === 'up' || name === 'down' ? verticalAlong(name, view, axes, down) : moveDirection(axes, name)
     const gravity = get().gravity
     // Under gravity, down is the axis nearest the screen's down (lib/walkDown.ts).

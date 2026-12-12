@@ -227,7 +227,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the placing cards in a real browser, in MAIN an
         // Clear of the toast at the top left (80px) and inside the screen.
         expect(m.cards!.t, 'the cards\' top').toBeGreaterThanOrEqual(80)
         expect(m.first).toMatch(/^MOVE, 1 of /)
-        expect(m.moves.map((x) => x.name)).toEqual(['away', 'up', 'toward', 'left', 'down', 'right'].map((c) => `arrow ${c}`))
+        expect(m.moves.map((x) => x.name)).toEqual(['up', 'away', 'down', 'left', 'toward', 'right'].map((c) => `arrow ${c}`))
         for (const k of m.moves) {
           expect(k.inCard, `${k.name} inside the card`).toBe(true)
           expect(k.r - k.l, `${k.name} wide`).toBeGreaterThanOrEqual(36)

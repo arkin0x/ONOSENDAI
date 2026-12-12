@@ -524,9 +524,8 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['Space', 'jump (you climb a block one higher by walking into it)'],
       ['Click / Q', 'mine'],
       ['Right click / E', 'place'],
-      ['F', 'smash (hold)'],
+      ['R', 'smash (hold)'],
       ['K', 'take every prize here (TAKE ALL)'],
-      ['R', 'record a blueprint at the cross (while recording one)'],
       ['T (recording)', 'back to the blueprint tool'],
       ['Wheel click', 'air placement on or off'],
       ['1 to 9', 'choose a block'],
@@ -535,7 +534,7 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['T or G + Space', 'SAVED: your saved chunks and places'],
       ['J', 'unlock the chunk you stay in (UNLOCK on CHUNK LOCK), also with the mouse captured'],
       ['Z', 'gravity on / off'],
-      ['C', 'down, with gravity off'],
+      ['C / F', 'down, with gravity off'],
       ['V / Tab', 'VIEW'],
       ['T / Esc', 'back (on the tour); Esc also closes the bag, a card or a dialog'],
     ],
@@ -559,10 +558,9 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
     title: 'Controls · VIEW',
     rows: [
       ['W A S D', 'fly the view forward, left, back, right (hold)'],
-      ['Space / C', 'fly the view up / down (hold)'],
-      ['NUDGE open', 'W A S D, Space and C step the cursor one cell instead: FAR, left, NEAR, right, up, down'],
+      ['Space or R / F', 'fly the view up / down (hold)'],
+      ['NUDGE open', 'the same keys step the cursor one cell instead: W FAR, A left, S NEAR, D right, Space or R up, F down'],
       ['Arrow keys', 'move the cursor one cell on screen'],
-      ['R / F', 'cursor FAR / NEAR along the depth axis'],
       ['Enter', 'hold: HOP HERE, a full bar hops to the cursor'],
       ['Shift + Enter', 'HOP HERE at once'],
       ['X', 'recall cursor and view to your avatar, still in VIEW (region mode: reset the cursor, collapse the region)'],
@@ -570,7 +568,7 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['N', 'SCAN on / off'],
       ['T', 'SAVED: your saved chunks and places'],
     ],
-    hint: 'VIEW is a free look from your head. W A S D fly the view level, the way the camera faces, Space flies it up and C down, as you move in MAIN; the cursor waits, and comes to the middle of the view once you stop. Open NUDGE and the same keys step the cursor a cell at a time; the arrow keys always do, and R and F are FAR and NEAR. Hold Enter (or HOP HERE) to hop to the cursor: let go before the bar is full and nothing happens, and Shift+Enter hops at once. X, or RECALL on the pad, brings the cursor home and VIEW stays; Esc, V or Tab go back to MAIN. The Region button picks a region for a private speakeasy.',
+    hint: 'VIEW is a free look from your head. W A S D fly the view level, the way the camera faces, Space or R flies it up and F down; the cursor waits, and comes to the middle of the view once you stop. Open NUDGE and the same keys step the cursor a cell at a time, W and S FAR and NEAR; the arrow keys always do. Hold Enter (or HOP HERE) to hop to the cursor: let go before the bar is full and nothing happens, and Shift+Enter hops at once. X, or RECALL on the pad, brings the cursor home and VIEW stays; Esc, V or Tab go back to MAIN. The Region button picks a region for a private speakeasy.',
   },
   walk: {
     title: 'Controls · WALK',
@@ -622,10 +620,9 @@ const SCAN_PAST_ROWS: { title: string; rows: Array<[string, string]>; hint: stri
   title: 'Controls · SCAN',
   rows: [
     ['W A S D', 'fly the view forward, left, back, right (hold)'],
-    ['C', 'fly the view down (hold)'],
-    ['NUDGE open', 'W A S D and C step the cursor one cell instead: FAR, left, NEAR, right, down'],
+    ['R / F', 'fly the view up / down (hold)'],
+    ['NUDGE open', 'the same keys step the cursor one cell instead: W FAR, A left, S NEAR, D right, R up, F down'],
     ['Arrow keys', 'move the cursor one cell on screen'],
-    ['R / F', 'cursor FAR / NEAR along the depth axis'],
     [', / .', 'scan height down / up'],
     ['Space', 'scan the purple cube'],
     ['X', 'cancel the scan, or recall the cursor'],
@@ -664,11 +661,13 @@ function Controls(): JSX.Element {
   // VIEW's keys past the tour and in /demo (owner, 2026-12-04); a tour run and the newcomer view keep the ones they teach.
   const pastTour = useEffectiveModes() === MAIN_VIEW_MODES
   const { title, rows: modeRows, hint } = mode === 'view' && !pastTour ? VIEW_TOUR_ROWS : mode === 'scan' && pastTour ? SCAN_PAST_ROWS : MODE_ROWS[mode]
-  // Past the tour C flies down in VIEW and SCAN (their rows say so): the canonical view is C's elsewhere only.
-  const shared = pastTour && (mode === 'view' || mode === 'scan') ? SHARED_ROWS.filter((r) => r[0] !== 'C') : SHARED_ROWS
+  // Past the tour C opens the CHAT in MAIN and VIEW alike (owner, 2026-12-12): the canonical view is C's on the tour only.
+  const shared = pastTour ? SHARED_ROWS.map((r): [string, string] => (r[0] === 'C' ? ['C', 'open the CHAT'] : r)) : SHARED_ROWS
   // MODES can put WALK in the mode button's ring (store/modeOrder.ts): X then only stops the walk.
   const walkInRing = useModeRoles().ring.includes('walk')
-  const rows = mode === 'walk' && walkInRing ? modeRows.map((r): [string, string] => (r[0] === 'X' ? ['X', 'stop the walk'] : r)) : modeRows
+  const ringRows = mode === 'walk' && walkInRing ? modeRows.map((r): [string, string] => (r[0] === 'X' ? ['X', 'stop the walk'] : r)) : modeRows
+  // Past the tour C is the CHAT's and F alone is down in MAIN, a quick double F switching gravity (owner, 2026-12-12).
+  const rows = pastTour && mode === 'terrain' ? ringRows.map((r): [string, string] => (r[0] === 'C / F' ? ['F', 'down, with gravity off; a quick double press switches gravity'] : r)) : ringRows
 
   return (
     <section className="panel panel--controls">

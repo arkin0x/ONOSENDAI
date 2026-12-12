@@ -41,6 +41,7 @@ import { flySight, useViewFly } from '../../lib/viewFly'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
 import { useTutorial } from '../../store/useTutorial'
+import { useNudge } from '../../store/nudge'
 
 type Handlers = Record<string, (e?: unknown) => void>
 
@@ -98,6 +99,16 @@ describe('the fly buttons', () => {
     expect(html).toMatch(/flyorb__key[^>]*>S</)
     expect(html).not.toMatch(/SHIFT|Shift/)
     expect(html).not.toMatch(/SPACE|Space/)
+  })
+
+  it('gone while NUDGE is open, back when it shuts (owner, 2026-12-11: "when nudge is open, the two arrow buttons for W and S should disappear")', () => {
+    useCyberspace.getState().viewHere()
+    try {
+      useNudge.setState({ open: true })
+      expect(renderToString(createElement(ViewFlyButtons))).toBe('')
+      useNudge.setState({ open: false })
+      expect(buttons().map((b) => b.props['aria-label'])).toEqual(['Fly forward', 'Fly back'])
+    } finally { useNudge.setState({ open: false }) }
   })
 
   it('in the tour\'s VIEW they keep Space and Shift, the keys that still fly there', () => {

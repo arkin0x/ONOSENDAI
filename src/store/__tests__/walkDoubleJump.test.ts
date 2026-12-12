@@ -17,6 +17,7 @@
  */
 import { provedFor } from '../fixtures/provedHop'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { resetDownPresses } from '../downGravity'
 
 vi.hoisted(() => {
   const m = new Map<string, string>()
@@ -163,6 +164,8 @@ const LANDS_MS = JUMP_HANG_S * 1000
 let start: Position
 
 beforeEach(async () => {
+  // F's double press (store/downGravity.ts) is per press, not per test.
+  resetDownPresses()
   posted.length = 0
   vi.spyOn(performance, 'now').mockImplementation(() => clock)
   ceiling.hopHeight = 40
@@ -353,26 +356,27 @@ describe('the double jump', () => {
     walk()
     tap('Space')
     frame(100)
-    walkKeyDown(key('KeyC'))
+    walkKeyDown(key('KeyF'))
     tap('Space')
     expect(fallState()!.doubled).toBe(true)
     fallOut()
     // Down still held, on the floor: JUMP is cancelled by it, as before.
     tap('Space')
     expect(fallState()).toBeNull()
-    walkKeyUp('KeyC')
+    walkKeyUp('KeyF')
   })
 
-  it('R and the pad\'s JUMP double jump too', () => {
+  // R is SMASH past the tour (owner, 2026-12-12): Space alone is JUMP's key.
+  it('Space and the pad\'s JUMP double jump', () => {
     world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
     walk()
-    tap('KeyR')
+    tap('Space')
     frame(100)
-    tap('KeyR')
+    tap('Space')
     expect(fallState()!.doubled).toBe(true)
     fallOut()
     const jump = walkPad(true, () => () => {}).find((b) => b.cell === 'jump')!
-    expect(jump.title).toBe('Jump (Space or R). Press again in the air to double jump.')
+    expect(jump.title).toBe('Jump (Space). Press again in the air to double jump.')
     const pointer = { preventDefault: () => {}, stopPropagation: () => {}, clientX: 0 } as unknown as React.PointerEvent
     const h = padHold(jump)
     h.onPointerDown(pointer)

@@ -135,7 +135,7 @@ function samePlace(a: { x: bigint; y: bigint; z: bigint }, b: { x: bigint; y: bi
   return a.x === b.x && a.y === b.y && a.z === b.z
 }
 
-/** The up or down press `vert` makes, if any: along the view's up when `view` (Space, C, the pad), else the camera's (R, F). */
+/** The up or down press `vert` makes, if any: along the view's up when `view` (Space, C, R, F, the pad), else the camera's. */
 function verticalPress(vert: -1 | 0 | 1, view = false): void {
   if (vert !== 0) useWalk.getState().press(vert > 0 ? 'up' : 'down', 0, view)
 }

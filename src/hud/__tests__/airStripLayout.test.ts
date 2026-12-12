@@ -34,7 +34,7 @@ function page(touch: boolean, menu: boolean): string {
     + `<div class="terrain-hotbar">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(slot).join('')}<button type="button" class="terrain-gravity chamfered">GRAVITY<kbd class="terrain-key">Z</kbd></button></div>`
     + '<div class="terrain-tools">'
     + '<button class="terrain-act terrain-act--place">PLACE<kbd class="terrain-key">E</kbd></button>'
-    + '<span class="terrain-tools__slot terrain-tools__slot--smash"><button class="terrain-act terrain-act--smash">SMASH<kbd class="terrain-key">F</kbd></button></span>'
+    + '<span class="terrain-tools__slot terrain-tools__slot--smash"><button class="terrain-act terrain-act--smash">SMASH<kbd class="terrain-key">R</kbd></button></span>'
     + '<span class="terrain-tools__slot terrain-tools__slot--air"><span class="terrain-air"><button class="terrain-air__btn"></button><button class="terrain-air__value">3</button><button class="terrain-air__btn"></button></span><span class="terrain-air__hint">WHEEL</span></span>'
     + '<span class="terrain-tools__slot terrain-tools__slot--survey"><button class="terrain-act terrain-act--survey">SURVEY<kbd class="terrain-key">G</kbd></button></span>'
     + '</div>'

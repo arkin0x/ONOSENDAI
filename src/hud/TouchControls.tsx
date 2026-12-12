@@ -171,6 +171,12 @@ export function padKeyReveal(cell: string): RevealId {
   return cell === 'zoomout' || cell === 'zoomin' ? 'pad.zoom' : 'pad.arrows'
 }
 
+/**
+ * The keys NUDGE's pad prints in VIEW past the tour, where W A S D, Space and C fly with it shut and step with it open
+ * (hooks/useKeyboard.ts): up and down are R and F, as Space and C (owner, 2026-12-11), FAR and NEAR W and S.
+ */
+const VIEW_PAD_KEYS: Partial<Record<MoveName, string>> = { up: 'R', down: 'F', away: 'W', toward: 'S' }
+
 /** One key of the pad: the grid cell it stands in, what it shows, and what a press does. */
 export interface PadKey {
   cell: string
@@ -205,12 +211,15 @@ export interface PadKey {
  *
  * | Key | Keyboard |
  * |---|---|
- * | JUMP | Space (R too under GRAVITY) |
- * | DOWN | C (F too under GRAVITY) |
+ * | JUMP | Space |
+ * | DOWN | F (a quick double press of F switches gravity, as DOWN's) |
+ *
+ * (owner, 2026-12-12: R is SMASH and C the CHAT past the tour; on the
+ * teaching list R and C are up and down too.)
  *
  * Under GRAVITY JUMP is a jump, and DOWN's button is GRAVITY: a single tap
  * (no repeat) turns gravity off (store/downGravity.ts). Absorbing a bounce is
- * the keyboard's alone now (C or F, store/useWalk.ts (E), ruled D5). JUMP
+ * the keyboard's alone now (F held, store/useWalk.ts (E), ruled D5). JUMP
  * pressed again in the air is a double jump (store/useWalk.ts (F)). With
  * gravity off, JUMP and DOWN are one cell up and down, and a quick double
  * press of DOWN turns gravity on. Both stand on the right of the screen
@@ -219,15 +228,15 @@ export interface PadKey {
  * Each key holds its direction while pressed (store/walkHold.ts).
  */
 export function walkPad(gravity: boolean, move: (name: MoveName) => () => void): PadKey[] {
-  // JUMP and DOWN are Space and C: up and down as you see the world, not tipped by LOOK (lib/walkKeys.ts).
+  // JUMP and DOWN are Space and F: up and down as you see the world, not tipped by LOOK (lib/walkKeys.ts).
   const key = (name: MoveName, view = false): Pick<PadKey, 'act' | 'hold'> => ({ act: move(name), hold: walkHeldDir(name, view) })
   return [
-    { cell: 'jump', glyph: <ArrowBigUpDash size={24} strokeWidth={2} aria-hidden />, sub: 'JUMP', title: gravity ? 'Jump (Space or R). Press again in the air to double jump.' : 'Jump: up one cell (Space)', keyHint: 'SPACE', ...key('up', true) },
+    { cell: 'jump', glyph: <ArrowBigUpDash size={24} strokeWidth={2} aria-hidden />, sub: 'JUMP', title: gravity ? 'Jump (Space). Press again in the air to double jump.' : 'Jump: up one cell (Space)', keyHint: 'SPACE', ...key('up', true) },
     // DOWN doubles as GRAVITY (store/downGravity.ts, owner 2026-12-03): GRAVITY while gravity is on, a tap turns it
     // off; DOWN while it is off, a quick double press turns it on.
     downFace(gravity) === 'gravity'
-      ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'GRAVITY', title: 'Gravity is on. Tap to turn it off (Z)', label: 'Gravity is on. Tap to turn it off', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true }
-      : { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: 'Down one cell (C). Double press to turn gravity on (Z)', label: 'Down. Double press to turn gravity on', keyHint: 'C', onPress: () => pressDown() === 'gravity', ...key('down', true) },
+      ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'GRAVITY', title: 'Gravity is on. Tap to turn it off (Z, or F twice)', label: 'Gravity is on. Tap to turn it off', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true }
+      : { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: 'Down one cell (F). Double press to turn gravity on (Z, or F twice)', label: 'Down. Double press to turn gravity on', keyHint: 'F', onPress: () => pressDown() === 'gravity', ...key('down', true) },
   ]
 }
 
@@ -521,12 +530,14 @@ export function TouchControls(): JSX.Element {
   // exactly how many cells a 3x3 pad has. WALK's are its own (walkPad).
   // VIEW past the tour, SCAN's visor and a placing session in it too: W A S D, Space and C fly the camera (with NUDGE
   // open they step these same arrows), so the four screen arrows print the arrow keys that always step them
-  // (hooks/useKeyboard.ts VIEW_ARROW_KEYS); FAR and NEAR keep R and F. The tour's BUILD and SCAN, and /demo, keep the
-  // letters, which still step the cursor there.
+  // (hooks/useKeyboard.ts VIEW_ARROW_KEYS). There R and F step up and down as Space and C do, and W and S FAR and NEAR
+  // (owner, 2026-12-11), so up and down print R and F and FAR and NEAR W and S, and the four swap places (styles.css
+  // .touchpad--swap; owner, 2026-12-11: "A little swap"). The tour's BUILD and SCAN, and /demo, keep the letters, which
+  // still step the cursor there, and R and F on FAR and NEAR.
   const arrowKeys = modes === MAIN_VIEW_MODES && viewing && !buildMode
   const padHint = (letter: string, arrow: string): string => (arrowKeys ? arrow : letter)
   // The six arrows are the MOVE card's too (hud/cursorMoves.tsx): one list, one step (store/cursorStep.ts stepCursor).
-  const six = Object.fromEntries(cursorMoveKeys(padHint).map((k) => [k.cell, { ...k, act: move(k.cell) }])) as Record<MoveName, PadKey>
+  const six = Object.fromEntries(cursorMoveKeys(padHint, arrowKeys ? VIEW_PAD_KEYS : {}).map((k) => [k.cell, { ...k, act: move(k.cell) }])) as Record<MoveName, PadKey>
   const pad: PadKey[] = walking ? walkPad(gravity, move) : [
     six.away,
     six.up,
@@ -817,7 +828,7 @@ export function TouchControls(): JSX.Element {
 
   return (
     <>
-      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}${viewDock ? ` touchpad--nudge${nudgeOpen && nudgeShown ? ' is-open' : ''}` : ''}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
+      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${arrowKeys && !walking ? ' touchpad--swap' : ''}${atHead ? '' : ' touchpad--scale'}${viewDock ? ` touchpad--nudge${nudgeOpen && nudgeShown ? ' is-open' : ''}` : ''}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
         {/* The purple cube: the scale key taken to its end, 2^84, in one press.
             It changes the scale and nothing else, so whatever you are looking
             at stays what you are looking at, only seen from the top of the

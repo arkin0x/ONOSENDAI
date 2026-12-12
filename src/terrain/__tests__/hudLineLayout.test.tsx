@@ -87,7 +87,7 @@ const STACK = '<div class="instruments instruments--shown">'
   + '<div class="instruments__group instruments__group--status"><div class="explorer linescrub"><button class="hudnotice hudnotice--info chamfered linescrub__chip">HYPERSPACE RETRYING</button></div></div>'
   + '<div class="instruments__group instruments__group--toast">'
   + '<div class="hyperbar hyperbar--found hyperbar--toast hyperbar--buildtoast"><span class="hyperbar__text"><span class="hyperbar__label">BLUEPRINT</span><span class="hyperbar__meta">You found the Compiler blueprint</span></span></div>'
-  + '<div class="hyperbar hyperbar--toast hyperbar--buildtoast tutorialtoast"><span class="hyperbar__text" role="status"><span class="hyperbar__meta">Haven\'t finished the tutorial yet? There\'s a treasure chest waiting for you!</span></span><button class="hyperbar__end tutorialtoast__start">START</button><button class="hyperbar__end tutorialtoast__later">LATER</button></div>'
+  + '<div class="hyperbar hyperbar--toast hyperbar--buildtoast tutorialtoast"><svg class="lucide lucide-gift toast__build" width="16" height="16" aria-hidden="true"></svg><span class="hyperbar__text" role="status"><span class="hyperbar__meta">Haven\'t finished the tutorial yet? There\'s a treasure chest waiting for you!</span></span><span class="tutorialtoast__acts"><button class="hyperbar__end tutorialtoast__start">START</button><button class="hyperbar__end tutorialtoast__later">LATER</button></span></div>'
   + '</div></div>'
 
 const lineHtml = (words: string): string => `<div class="hudline" role="status"><span class="hudline__text chamfered">${words}</span><span class="hudline__text hudline__probe" aria-hidden="true">${words}</span></div>`

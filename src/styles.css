@@ -10005,11 +10005,13 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .tutorialtoast { gap: 8px; }
 .tutorialtoast .hyperbar__meta { color: var(--fg); line-height: 1.5; }
 /* Where START and LATER beside the sentence would leave it a narrow column (a phone: seven lines at 390px), the
- * sentence takes the chip's full width and the two buttons go under it, at its right; where all three fit on one row
- * (a desktop), they stay on one row. */
+ * sentence takes the chip's full width and the two buttons go under it together, at its right; where all three fit on
+ * one row (a desktop), they stay on one row. The two buttons are one piece (__acts), so they never part across rows.
+ * The sentence's basis leaves room for the gift beside it (16px and the 8px gap), so on the narrowest phone the gift
+ * never takes a row of its own. */
 .tutorialtoast { flex-wrap: wrap; row-gap: 6px; }
-.tutorialtoast .hyperbar__text { flex: 1 1 180px; }
-.tutorialtoast__start { margin-left: auto; }
+.tutorialtoast .hyperbar__text { flex: 1 1 min(180px, calc(100% - 24px)); }
+.tutorialtoast__acts { display: flex; gap: 8px; margin-left: auto; }
 .tutorialtoast__later { background: transparent; color: #f7931a; }
 .tutorialtoast__later:hover { background: rgba(247, 147, 26, 0.16); }
 
@@ -15702,8 +15704,8 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 /* Round the cross (owner's taste: nothing moves, nothing over the controls; review of #948): the hold ring and, under
    it, its name plate while a hold is up (.hold-ring); just over the ring, what a smash there would do (one 11px line, its
    slot always kept); over that, the message slot, growing upward. Under the cross belongs to the plate and, on a phone,
-   to the first-visit steps, SMASH and LOOK. On a screen on its side (short) there is no room over the cross either (the
-   steps and the instruments are there), so the line and the message stand beside the ring, to its right, clear of
+   to the strip over the tools (RECORD, a prize here), SMASH and LOOK. On a screen on its side (short) there is no room over
+   the cross either (the strip and the instruments are there), so the line and the message stand beside the ring, to its right, clear of
    LOOK. Every place is fixed: a hold starting or ending, or a line coming and going, moves nothing. */
 .terrainview {
   /* Wide enough that the reticle's triangle (its point on the centre, its top corners 31 px out) sits whole inside the
@@ -15772,7 +15774,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   justify-content: center;
   pointer-events: none;
 }
-/* No room elsewhere, even a size smaller: the line takes the place of the first visit's steps, or last of all on a
+/* No room elsewhere, even a size smaller: the line takes the place of the strip over the tools, or last of all on a
    phone on its side the compass's (its plane letter with it), and they give way while it shows (their slot kept). */
 .app:has(.hudline--yield-steps) .terrain-hint > *,
 .app:has(.hudline--yield-compass) .compass-3d,
@@ -15976,7 +15978,7 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 }
 /* The seconds keep one width as they count down, so the plate never changes size. */
 .hold-ring__secs { min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; letter-spacing: 0.04em; }
-/* On a short screen the first-visit steps reach the cross: they give way while the ring is up, their slot kept. */
+/* On a short screen the strip over the tools reaches the cross: it gives way while the ring is up, its slot kept. */
 .terrain-hint.is-under-hold { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .hold-ring { animation: none; }
@@ -17371,7 +17373,7 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   }
 }
 @media (min-width: 1101px) and (min-height: 521px) {
-  /* The first visit's steps likewise: centred in the scene short of the LOOK ball, not in the screen, so on a narrow
+  /* The strip over the tools likewise: centred in the scene short of the LOOK ball, not in the screen, so on a narrow
      scene (a tablet on its side, 1180px wide) the line never reaches the ball. */
   .app:has(.hud__col) .terrainview .terrain-hint {
     right: calc(var(--controls-right) + var(--terrain-orb) + var(--routeov-gap) + var(--hud-shift-l) + var(--hud-shift-r));
@@ -17405,7 +17407,7 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   .terrainview { --terrain-slot: var(--terrain-row-slot); }
   /* The hotbar 4px under the lifted row, the row's own gap, where the row stood. */
   .terrainview .terrain-hotbar { bottom: calc(var(--walkside-bottom) - var(--terrain-lift) + 4px); }
-  /* Over the stick's resting place, short of the LOOK ball: GRAVITY, JUMP and DOWN lift the ball too high for the steps
+  /* Over the stick's resting place, short of the LOOK ball: GRAVITY, JUMP and DOWN lift the ball too high for the strip
      to stand over it, under the cross's line and message. */
   .terrainview .terrain-hint { bottom: calc(var(--walkside-bottom) + var(--walkside-width) + 10px); right: calc(var(--controls-right) + var(--terrain-orb) + 10px); }
 }

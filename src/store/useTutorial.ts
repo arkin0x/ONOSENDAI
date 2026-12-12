@@ -667,6 +667,18 @@ export function tutorialCardUp(s: Pick<TutorialState, 'active' | 'minimized' | '
   return s.active && (!s.minimized || s.script.steps[s.index]?.modal === true)
 }
 
+/**
+ * Whether beacon flares are off screen (their plumes, their markers, the FLARE
+ * chip): only while a tutorial run is going (review of #1250; owner,
+ * 2026-12-12: hidden during the first-arrival tutorial, back at once however
+ * it ends). Every way out (FINISH, SKIP, the welcome's ✕, a pause for the
+ * tour, TV or another identity) clears `active`, and this hook draws again
+ * as it does: one flag, read live, never a copy kept from when the run began.
+ */
+export function useTutorialHidesFlares(): boolean {
+  return useTutorial((s) => s.active)
+}
+
 /** Whether a run is going for `who` (the identity on screen when not given), folded or not. */
 export function tutorialRunFor(who?: string): boolean {
   const t = useTutorial.getState()

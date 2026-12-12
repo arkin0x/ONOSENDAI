@@ -38,7 +38,7 @@ import { useMutes } from '../store/useMutes'
 import { flareLook } from '../lib/flare/flareLook'
 import { hearingFrom, nearestBurning, nearestFirst, plumeShown, within } from '../lib/flare/flareView'
 import { dropPlume, notePlume, plumeOnScreen } from './flareFrames'
-import { useTutorial } from '../store/useTutorial'
+import { useTutorialHidesFlares } from '../store/useTutorial'
 import { reducedMotionNow } from '../lib/reducedMotion'
 import type { Position, ViewAxes } from '../lib/space'
 import { ChronoClock, GenesisRig, Heartbeat, flareStickGeometry, chronoRings, plumePoints, plumeQuads, plumeUniforms, pointsMaterial, quadsMaterial, type PlumeUniforms } from './flarePlume'
@@ -163,7 +163,7 @@ export function Flares({ axes }: { axes: ViewAxes }): JSX.Element {
   const plane = useCyberspace((s) => s.anchorPlane)
   const anchor = useCyberspace((s) => s.anchor)
   const muted = useMutes((s) => s.muted.pubkeys)
-  const tutorial = useTutorial((s) => s.active)
+  const tutorial = useTutorialHidesFlares()
   // Which are near is worked out again as you move a long way, not per frame: a plume's own frame follows the anchor.
   // From the anchor this render is drawn against (the store's), never drawnAnchor(): the scene commits a new anchor
   // only after this render, so a jump (VIEW, SPECTATE, a hyperjump) read the old one, found nothing near, and nothing

@@ -22128,7 +22128,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .cslinks__btn.is-on { --cham-line: rgba(0, 229, 255, 0.75); }
 .cslinks__btn.is-on svg { color: var(--accent); }
 
-/* A beacon flare's picture in a slot and on a bag tile (hud/flare/FlareFace.tsx): the canister, its flame while lit. */
+/* A beacon flare's picture in a slot and on a bag tile (hud/flare/FlareFace.tsx): the stick, its flame on the cap while lit. */
 .flare-face { display: block; }
 @supports (color: color-mix(in srgb, red 50%, red)) {
   .flare-face { filter: drop-shadow(0 0 3px color-mix(in srgb, var(--flare) 45%, transparent)); }
@@ -22138,7 +22138,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
     opacity: 1;
   }
 }
-.flare-face__flame { transform-origin: 16px 9px; animation: flare-face-flame 0.9s steps(1, end) infinite; }
+.flare-face__flame { transform-origin: 16px 4px; animation: flare-face-flame 0.9s steps(1, end) infinite; }
 @keyframes flare-face-flame {
   0%, 100% { transform: scale(1); opacity: 1; }
   33% { transform: scale(0.86, 1.08); opacity: 0.85; }

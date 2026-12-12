@@ -110,7 +110,7 @@ async function levelView(page) {
 
 /**
  * VIEW beside a flare: the view's own focus ring stands to one side of the column, `dx` gibsons across and `dy` up,
- * so the shot shows the canister and the plume clear of it. The app's own tap goes to the flare itself (viewFlare).
+ * so the shot shows the stick and the plume clear of it. The app's own tap goes to the flare itself (viewFlare).
  */
 async function viewTheFlare(page, pubkey, dx = -40, dy = 45, scale = 2) {
   await page.evaluate(async ([pubkey, dx, dy, scale]) => {

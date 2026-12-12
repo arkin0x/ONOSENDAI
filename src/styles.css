@@ -22062,8 +22062,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    worked well"): never the wide pager's two columns of names beside the cards. */
 @media (min-width: 900px) {
   .app .deploybar--placing .dcards { display: flex; flex-direction: column; }
-  .app .deploybar--placing .dcards__pager { display: flex; align-items: center; gap: 0; height: 28px; overflow-x: auto; overflow-y: hidden; padding: 0 10px; -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent); mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent); }
+  .app .deploybar--placing .dcards__pager { display: flex; align-items: center; gap: 0; height: 28px; overflow-x: auto; overflow-y: hidden; }
   .app .deploybar--placing .dcards__tile { width: 32px; height: 40px; margin: -6px 0; display: grid; place-items: center; }
+  .app .deploybar--placing .dcards__tile:first-child { width: 30px; justify-items: start; }
   .app .deploybar--placing .dcards__face { width: 28px; height: 28px; display: grid; place-items: center; padding: 0; }
   .app .deploybar--placing .dcards__tile-name { display: none; }
   .app .deploybar--placing .dcards__dot { top: 3px; right: 3px; }
@@ -22074,12 +22075,46 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .deploybar--placing .deploybar__actions:not(.deploybar__ask) > .deploybar__deploy { flex-grow: 3; }
 /* A short column (a phone or tablet on its side): CANCEL never under 30px, HIDE the rest. */
 .deploybar--placing .deploybar__actions:not(.deploybar__ask) > .deploybar__cancel { min-height: 30px; }
-/* MOVE's short face (#1253) on a narrow phone (360px), beside the narrower column: its keys a hair smaller, so the zoom
-   beside the lower row stays inside the card. */
-@container dtrack (max-height: 124px) {
-  @media (max-width: 380px) {
-    .deploybar--placing .dcards__track > .dcard.dcard--moves { --dmove-key: 35px; --dmove-gap: 3px; }
-  }
+/* The categories' row flush with the cards' left edge (owner, 2026-12-11: "the move category button has about 1rem of
+   space to its left. it should be flush with the left side of the container"): no padding or fade on the left, the
+   first tile's face at its left edge. */
+.app .deploybar--placing .dcards__pager {
+  padding: 0 10px 0 0;
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 10px), transparent);
+  mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 10px), transparent);
+}
+.app .deploybar--placing .dcards__tile:first-child { width: 30px; justify-items: start; }
+/* MOVE while placing (owner, 2026-12-11: "the only thing that needs to be on this card is the arrow controls", "there
+   is extra space at the bottom for no reason. shore this up", and in VIEW "+/scale/- ... in their own column to the
+   right of the original 6 buttons ... no vertical scrolling"): no name, distance, count or foot; the six arrows 3 by 2
+   as NUDGE's pad, their two rows sharing the whole card's height, and VIEW's zoom (+, the scale, -) a column of its own
+   on their right, as tall as the two rows. Over MAIN the zoom's column stands hidden in its place. */
+.deploybar--placing .dcards__track > .dcard.dcard--moves { --dcard-pad: 6px; --dmove-gap: 4px; --dmove-key: 40px; }
+.deploybar--placing .dcards__track > .dcard.dcard--moves > :is(.dcard__head, .dcard__foot, .dcard__value) { display: none; }
+.deploybar--placing .dcards__track > .dcard.dcard--moves > .dcard__controls {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  align-self: stretch;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: var(--dmove-w) var(--dmove-key);
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: var(--dmove-gap);
+  align-content: stretch;
+  justify-content: start;
+}
+.deploybar--placing .dcards__track > .dcard.dcard--moves .dmove--top { grid-column: 1; grid-row: 1; }
+.deploybar--placing .dcards__track > .dcard.dcard--moves .dmove--low { grid-column: 1; grid-row: 2; }
+.deploybar--placing .dcards__track > .dcard.dcard--moves .dmove--zoom { grid-column: 2; grid-row: 1 / -1; grid-template-columns: 100%; grid-template-rows: repeat(3, minmax(0, 1fr)); }
+.deploybar--placing .dcards__track > .dcard.dcard--moves .dmove__key { min-height: 0; }
+/* The zoom's glyphs at the arrows' size on a wide screen too, where every card button's 11px would shrink them. */
+.deploybar--placing .dcards__track > .dcard.dcard--moves .dmove__zoom { font-size: 18px; }
+.deploybar--placing .dcards__track > .dcard.dcard--moves .dmove__zoom--reset { font-size: 13px; }
+/* A narrow phone (360px), beside the narrower column: the keys a hair narrower, so the zoom's column stays inside. */
+@media (max-width: 380px) {
+  .deploybar--placing .dcards__track > .dcard.dcard--moves { --dmove-key: 36px; --dmove-gap: 3px; }
 }
 
 /* Settings > Interface: Open cyberspace links here, the words and ALLOW on the right (hud/CyberspaceLinksSetting.tsx).

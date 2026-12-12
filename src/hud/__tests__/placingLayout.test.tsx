@@ -120,8 +120,11 @@ async function measure(scene: keyof typeof scenes, w: number, h: number) {
       bar: box(bar, 'cards'),
       card: box(reach, 'MOVE card'),
       moves: [...reach.querySelectorAll('.dmove__key[data-cell]')].map((e) => box(e, (e as HTMLElement).dataset.cell!)),
-      zoom: [...reach.querySelectorAll('.dmove__zoom')].map((e) => box(e, e.getAttribute('aria-label') ?? '')),
-      words: reach.textContent ?? '',
+      zoom: [...reach.querySelectorAll('.dmove__zoom')].map((e) => ({ ...box(e, e.getAttribute('aria-label') ?? ''), font: parseFloat(getComputedStyle(e).fontSize) })),
+      words: (reach as HTMLElement).innerText ?? '',
+      // How far each card's content runs past its height (no card scrolls: owner, 2026-12-11).
+      spill: [...bar.querySelectorAll('.dcards__track > .dcard')].map((e) => ({ name: e.className, by: e.scrollHeight - e.clientHeight })),
+      face: box(pager.querySelector('.dcards__tile .dcards__face')!, 'first face'),
       hide: box(bar.querySelector('.deploybar__deploy')!, 'HIDE'),
       cancel: box(bar.querySelector('.deploybar__cancel')!, 'CANCEL'),
       pager: box(pager, 'pager'),
@@ -135,7 +138,7 @@ async function measure(scene: keyof typeof scenes, w: number, h: number) {
 }
 
 describe.skipIf(!HAVE_CHROMIUM)('the one placing layout on a touch screen, GO and VIEW', () => {
-  const sizes: Array<[number, number]> = [[390, 844], [360, 800], [412, 915], [1014, 622]]
+  const sizes: Array<[number, number]> = [[390, 844], [390, 664], [360, 800], [412, 915], [1014, 622], [1440, 900]]
   for (const scene of ['main', 'view'] as const) {
     for (const [w, h] of sizes) {
       const where = `${scene === 'main' ? 'GO' : 'VIEW'}, ${w}x${h}`
@@ -157,14 +160,32 @@ describe.skipIf(!HAVE_CHROMIUM)('the one placing layout on a touch screen, GO an
         expect(left.t, 'the lower row under the top one').toBeGreaterThanOrEqual(far.b - 0.5)
         expect(left.t - far.b, 'right below it').toBeLessThanOrEqual(8)
         for (const [a, b] of [[far, left], [up, down], [near, right]]) expect(Math.abs(a.l - b.l), `${a.name} over ${b.name}`).toBeLessThanOrEqual(1)
-        // The zoom: in VIEW beside the lower row, clear of the arrows; over MAIN hidden in its place.
-        for (const z of m.zoom) {
+        // The zoom (owner, 2026-12-11: "+/scale/-", "in their own column to the right of the original 6 buttons"): in
+        // VIEW a column of its own right of the arrows, +, the scale and − top to bottom, as tall as the two rows; over
+        // MAIN hidden in its place.
+        expect(m.zoom.map((z) => z.name)).toEqual(['Coarser scale', 'Scale 2^0. Reset to 2^0', 'Finer scale'])
+        for (const [i, z] of m.zoom.entries()) {
           expect(z.shown, `${z.name} shown`).toBe(scene === 'view')
-          expect(z.l, `${z.name} after the arrows`).toBeGreaterThanOrEqual(right.r - 0.5)
-          if (scene === 'view') expect(z.r, `${z.name} inside the card`).toBeLessThanOrEqual(m.card.r + 0.5)
+          expect(z.l, `${z.name} right of the arrows`).toBeGreaterThanOrEqual(near.r - 0.5)
+          expect(z.r, `${z.name} inside the card`).toBeLessThanOrEqual(m.card.r + 0.5)
+          expect(z.b - z.t, `${z.name} a finger's size`).toBeGreaterThanOrEqual(24)
+          expect(z.font, `${z.name}'s glyph not shrunk`).toBeGreaterThanOrEqual(13)
+          if (i > 0) {
+            expect(z.t, `${z.name} under ${m.zoom[i - 1].name}`).toBeGreaterThanOrEqual(m.zoom[i - 1].b - 0.5)
+            expect(Math.abs(z.l - m.zoom[0].l), `${z.name} in the one column`).toBeLessThanOrEqual(0.5)
+          }
         }
-        // 9. No distance from your avatar.
-        expect(m.words).not.toMatch(/AWAY|GIBSON|from your avatar/i)
+        expect(m.zoom[0].t, 'the column from the top row').toBeGreaterThanOrEqual(far.t - 1)
+        expect(m.zoom[2].b, 'to the lower row').toBeLessThanOrEqual(right.b + 1)
+        // Nothing but the arrows on MOVE (owner: "the only thing that needs to be on this card is the arrow controls"):
+        // no name, no count, no distance. And no extra space under them (owner: "shore this up").
+        expect(m.words.replace(/\s+/g, ' ')).not.toMatch(/MOVE|AWAY|GIBSON|from your avatar|\d+\s*\/\s*\d+/i)
+        expect(m.card.b - Math.max(left.b, down.b, right.b), 'no extra space under the arrows').toBeLessThanOrEqual(8)
+        expect(far.t - m.card.t, 'none over them').toBeLessThanOrEqual(8)
+        // No card scrolls: every card's content inside its height.
+        for (const c of m.spill) expect(c.by, `${c.name} runs past its height`).toBeLessThanOrEqual(1)
+        // The categories flush with the cards' left edge (owner: "it should be flush with the left side").
+        expect(Math.abs(m.face.l - m.track.l), 'MOVE\'s category flush left').toBeLessThanOrEqual(1)
         // 8. HIDE three quarters of the column, CANCEL a quarter, one over the other.
         const hide = m.hide.b - m.hide.t, cancel = m.cancel.b - m.cancel.t
         expect(Math.abs(m.hide.l - m.cancel.l)).toBeLessThanOrEqual(1)

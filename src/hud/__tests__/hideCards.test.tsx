@@ -257,25 +257,25 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
     expect(words).not.toContain('from your avatar')
   })
 
-  it('under the arrows, the zoom: − finer, the scale (back to 2^0) and + coarser (owner, 2026-12-07)', () => {
+  it('the zoom in NUDGE\'s order: + coarser, the scale (back to 2^0) and − finer (owner, 2026-12-07, 2026-12-11)', () => {
     lineUp()
     S().adjustScale(3 - S().scaleExp)
     const zoom = (): El[] => all(tree(() => DeployBar({ pad: true })), 'dmove__zoom')
-    expect(zoom().map((k) => k.props['aria-label'])).toEqual(['Finer scale', 'Scale 2^3. Reset to 2^0', 'Coarser scale'])
-    tap(zoom()[0])
-    expect(S().scaleExp).toBe(2)
+    expect(zoom().map((k) => k.props['aria-label'])).toEqual(['Coarser scale', 'Scale 2^3. Reset to 2^0', 'Finer scale'])
     tap(zoom()[2])
+    expect(S().scaleExp).toBe(2)
+    tap(zoom()[0])
     expect(S().scaleExp).toBe(3)
     tap(zoom()[1])
     expect(S().scaleExp).toBe(0)
     // At 2^0, nothing finer and nothing to reset.
-    expect(zoom().map((k) => !!k.props.disabled)).toEqual([true, true, false])
+    expect(zoom().map((k) => !!k.props.disabled)).toEqual([false, true, true])
   })
 
   it('the − key prints E only where E zooms: not while a placement from the hotbar is up, where E is HIDE', () => {
     setFingerInput(false)
     lineUp()
-    const hint = (): unknown => under(all(tree(() => DeployBar({ pad: true })), 'dmove__zoom')[0]).find((c) => has(c, 'dmove__keyhint'))?.props.children
+    const hint = (): unknown => under(all(tree(() => DeployBar({ pad: true })), 'dmove__zoom')[2]).find((c) => has(c, 'dmove__keyhint'))?.props.children
     expect(hint()).toBe('E')
     useHotbarReturn.setState({ on: true })
     try {

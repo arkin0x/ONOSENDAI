@@ -248,9 +248,9 @@ describe.skipIf(!HAVE_CHROMIUM)('the placing cards in a real browser, in MAIN an
         expect(m.nearFar, 'NEAR and FAR gone').toBe(false)
         // No distance from your avatar (owner, 2026-12-11: "that is useless").
         expect(m.away, 'no distance').toBe(false)
-        // The zoom, −, the scale and +, whole inside the card, a finger's size, under the arrows (or beside the lower
+        // The zoom, +, the scale and − (NUDGE's order), whole inside the card, a finger's size, under the arrows (or beside the lower
         // row, on a short card), clear of every arrow.
-        expect(m.zoom.map((z) => z.name)).toEqual(['zoom Finer scale', 'zoom Scale 2^0. Reset to 2^0', 'zoom Coarser scale'])
+        expect(m.zoom.map((z) => z.name)).toEqual(['zoom Coarser scale', 'zoom Scale 2^0. Reset to 2^0', 'zoom Finer scale'])
         const arrowsEnd = Math.max(...m.moves.map((k) => k.r)), arrowsBottom = Math.max(...m.moves.map((k) => k.b))
         for (const z of m.zoom) {
           expect(z.inCard, `${z.name} inside the card`).toBe(true)

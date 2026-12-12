@@ -998,9 +998,9 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
 
   // MOVE, first, while placing (above, reachOn): the six arrows NUDGE's pad has, the same
   // arrows in the same places (FAR, up, NEAR over left, down, right) stepping it the same way (hud/cursorMoves.tsx,
-  // store/cursorStep.ts stepCursor), and the zoom under them: −, the scale (a press goes back to 2^0, as NUDGE's hub
-  // does) and + (owner, 2026-12-07: "remove near and far, they are useless", "add zoom -, zoom reset (2^x), and zoom +
-  // under the 6 direction buttons"). NUDGE's pad, its + and − with it, stands down while the cards are up.
+  // store/cursorStep.ts stepCursor), and the zoom: +, the scale (a press goes back to 2^0, as NUDGE's hub does) and −,
+  // in NUDGE's order (owner, 2026-12-07: "remove near and far, they are useless", "add zoom -, zoom reset (2^x), and
+  // zoom +"; 2026-12-11: "it should be +/scale/-"). NUDGE's pad, its + and − with it, stands down while the cards are up.
   // No distance from your avatar (owner, 2026-12-11: "We don't need the 'away from avatar' text+count, that is useless").
   // The nine keys stand as one 3 by 3 pad where the card's picture stands on the others, so the card is no taller than
   // any other.
@@ -1030,14 +1030,14 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
           <span className="dmove dmove--low">{moves.slice(3).map(moveKey)}</span>
           {/* Not over MAIN, which stays at 2^0 (store/useTerrain.ts enter): hidden in its place there. */}
           <span className={`dmove dmove--zoom${overMain ? ' dmove--away' : ''}`} aria-hidden={overMain || undefined}>
-            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--in chamfered" {...bind(zoomBy(-1))} disabled={overMain || scaleExp <= 0} title={zoomInKey ? 'Finer scale (E)' : 'Finer scale'} aria-label="Finer scale">
-              −{zoomInKey && <span className="dmove__keyhint" aria-hidden>E</span>}
+            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--out chamfered" {...bind(zoomBy(1))} disabled={overMain || scaleExp >= MAX_SCALE_EXP} title={overMain ? 'Coarser scale' : 'Coarser scale (Q)'} aria-label="Coarser scale">
+              +{!overMain && <span className="dmove__keyhint" aria-hidden>Q</span>}
             </button>
             <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--reset chamfered" {...bind(zoomBy('reset'))} disabled={overMain || scaleExp <= 0} title="Reset scale to 2^0" aria-label={`Scale 2^${scaleExp}. Reset to 2^0`}>
               2<sup>{scaleExp}</sup>
             </button>
-            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--out chamfered" {...bind(zoomBy(1))} disabled={overMain || scaleExp >= MAX_SCALE_EXP} title={overMain ? 'Coarser scale' : 'Coarser scale (Q)'} aria-label="Coarser scale">
-              +{!overMain && <span className="dmove__keyhint" aria-hidden>Q</span>}
+            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--in chamfered" {...bind(zoomBy(-1))} disabled={overMain || scaleExp <= 0} title={zoomInKey ? 'Finer scale (E)' : 'Finer scale'} aria-label="Finer scale">
+              −{zoomInKey && <span className="dmove__keyhint" aria-hidden>E</span>}
             </button>
           </span>
         </CardControls>

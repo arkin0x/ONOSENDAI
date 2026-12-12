@@ -426,12 +426,17 @@ const POINTS_FRAG = /* glsl */ `
 // Light writes a little alpha too: a texel of colour with alpha 0 is the shard faces' tag (scene/worldBloom.tsx), kept
 // out of the bloom and made opaque on the canvas, which drew each plume's haze as a dark shape over what was behind.
 const float LIT_ALPHA = 0.02;
-// And never less than LIT_FLOOR (one step of an 8-bit buffer) where it is lit at all: the bloom passes by a texel whose
-// alpha is under 0.0005 (worldBloom.tsx, the tag's test), and LIT_ALPHA times a soft falloff fell under that while the
-// light was still bright, so the glow stopped along a hard edge round the haze and the fog (owner, 2026-12-11: "the
-// bloom should smooth into the black background but it stops at a hard black edge"). It covers 0.4% of what is behind.
+// The bloom passes by a texel whose alpha is under BLOOM_CUT (worldBloom.tsx, the tag's test), and LIT_ALPHA times a
+// soft falloff fell under it while the light was still bright, so the glow stopped along a hard edge round the haze and
+// the fog (owner, 2026-12-11: "the bloom should smooth into the black background but it stops at a hard black edge").
+// The light keeps its size: where its alpha w is over BLOOM_CUT it is exactly as it was; from there to half of it the
+// light fades to nothing (litFade), and while it fades its alpha is held at LIT_FLOOR (one step of an 8-bit buffer, over
+// the cut) so the bloom fades with it rather than stopping. Under half the cut there is no light, as near enough there
+// was none before.
+const float BLOOM_CUT = 0.0005;
 const float LIT_FLOOR = 1.0 / 255.0;
-float litAlpha(float k, float a) { return a > 1e-4 ? max(k * a, LIT_FLOOR) : 0.0; }
+float litFade(float w) { return smoothstep(0.5 * BLOOM_CUT, BLOOM_CUT, w); }
+float litAlpha(float w) { return w >= 0.5 * BLOOM_CUT ? max(w, LIT_FLOOR) : w; }
 uniform sampler2D uAtlas;
 uniform float uCols;
 varying vec3 vCol;
@@ -463,7 +468,7 @@ void main() {
     }
     vec3 c = vCol * ink + vCol * glow * 0.12;
     if (vGlitch > 0.5) c += vec3(0.0, 0.9, 1.0) * glyphAt(g + vec2(0.09, 0.0)) * 0.8 + vec3(1.0, 0.17, 0.84) * glyphAt(g - vec2(0.09, 0.0)) * 0.8;
-    gl_FragColor = vec4(c * vAlpha, litAlpha(LIT_ALPHA, vAlpha));
+    gl_FragColor = vec4(c * vAlpha * litFade(vAlpha * LIT_ALPHA), litAlpha(vAlpha * LIT_ALPHA));
     return;
   }
   float d = length(pc - 0.5) * 2.0;
@@ -479,7 +484,7 @@ void main() {
   float heart = 1.0 - smoothstep(0.0, 0.45, d);
   float glow = pow(1.0 - d, 2.0);
   vec3 c = vCol * (glow * 0.9 + heart * 0.6) + vec3(1.0) * heart * 0.35;
-  gl_FragColor = vec4(c * vAlpha, litAlpha(LIT_ALPHA, vAlpha));
+  gl_FragColor = vec4(c * vAlpha * litFade(vAlpha * LIT_ALPHA), litAlpha(vAlpha * LIT_ALPHA));
 }
 `
 
@@ -707,12 +712,17 @@ const QUADS_FRAG = /* glsl */ `
 // Light writes a little alpha too: a texel of colour with alpha 0 is the shard faces' tag (scene/worldBloom.tsx), kept
 // out of the bloom and made opaque on the canvas, which drew each plume's haze as a dark shape over what was behind.
 const float LIT_ALPHA = 0.02;
-// And never less than LIT_FLOOR (one step of an 8-bit buffer) where it is lit at all: the bloom passes by a texel whose
-// alpha is under 0.0005 (worldBloom.tsx, the tag's test), and LIT_ALPHA times a soft falloff fell under that while the
-// light was still bright, so the glow stopped along a hard edge round the haze and the fog (owner, 2026-12-11: "the
-// bloom should smooth into the black background but it stops at a hard black edge"). It covers 0.4% of what is behind.
+// The bloom passes by a texel whose alpha is under BLOOM_CUT (worldBloom.tsx, the tag's test), and LIT_ALPHA times a
+// soft falloff fell under it while the light was still bright, so the glow stopped along a hard edge round the haze and
+// the fog (owner, 2026-12-11: "the bloom should smooth into the black background but it stops at a hard black edge").
+// The light keeps its size: where its alpha w is over BLOOM_CUT it is exactly as it was; from there to half of it the
+// light fades to nothing (litFade), and while it fades its alpha is held at LIT_FLOOR (one step of an 8-bit buffer, over
+// the cut) so the bloom fades with it rather than stopping. Under half the cut there is no light, as near enough there
+// was none before.
+const float BLOOM_CUT = 0.0005;
 const float LIT_FLOOR = 1.0 / 255.0;
-float litAlpha(float k, float a) { return a > 1e-4 ? max(k * a, LIT_FLOOR) : 0.0; }
+float litFade(float w) { return smoothstep(0.5 * BLOOM_CUT, BLOOM_CUT, w); }
+float litAlpha(float w) { return w >= 0.5 * BLOOM_CUT ? max(w, LIT_FLOOR) : w; }
 uniform float uTime;
 uniform float uFx;
 uniform vec3 uColor;
@@ -766,7 +776,7 @@ void main() {
     if (r > 1.0) discard;
     cover = 1.0 - smoothstep(0.5, 0.6, r);
     float rim = smoothstep(0.55, 0.75, r) * (1.0 - smoothstep(0.75, 1.0, r));
-    gl_FragColor = vec4(uColor * rim * 0.6 * a, litAlpha(max(cover, LIT_ALPHA), a));
+    gl_FragColor = vec4(uColor * rim * 0.6 * a * litFade(max(cover, LIT_ALPHA) * a), litAlpha(max(cover, LIT_ALPHA) * a));
     return;
   } else if (kd == 4.0 || kd == 8.0) {
     float r = length(vec2(vUv.x, vUv.y * 2.0 - 1.0));
@@ -838,7 +848,7 @@ void main() {
     a *= 1.0 - smoothstep(vQ.y * 0.5, vQ.y * 1.6, d);
     a += vAlpha * 0.25 * (1.0 - smoothstep(0.0, vQ.y * 5.0, d));
   }
-  gl_FragColor = vec4(c * a, litAlpha(max(cover, LIT_ALPHA), a));
+  gl_FragColor = vec4(c * a * litFade(max(cover, LIT_ALPHA) * a), litAlpha(max(cover, LIT_ALPHA) * a));
 }
 `
 

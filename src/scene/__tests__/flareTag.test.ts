@@ -69,16 +69,23 @@ describe("a flare's plume over a face", () => {
 })
 
 describe("a flare's light against the bloom's tag test", () => {
-  it('never writes an alpha under one 8-bit step where it is lit, so the bloom never stops along a contour of its falloff', () => {
+  it('fades its light to nothing where its alpha nears the cut, and blooms until then: the same size, no hard edge', () => {
     const u = plumeUniforms(flareLook(4), null)
     for (const m of [pointsMaterial(u), quadsMaterial(u)]) {
       const f = m.fragmentShader
-      // The bloom passes by a texel whose alpha is under 0.0005 (worldBloom.tsx LUMINANCE_TAG_AWARE); the floor is above it.
+      // The bloom passes by a texel whose alpha is under 0.0005 (worldBloom.tsx LUMINANCE_TAG_AWARE).
+      expect(f).toContain('const float BLOOM_CUT = 0.0005;')
+      // While the light fades its alpha is held over the cut (one 8-bit step), so the bloom fades with it.
       expect(f).toContain('const float LIT_FLOOR = 1.0 / 255.0;')
       expect(1 / 255).toBeGreaterThan(0.0005)
-      // Every light written with LIT_ALPHA goes through the floor.
-      expect(f).not.toMatch(/LIT_ALPHA\)?\s*\*\s*a\)|vAlpha \* LIT_ALPHA/)
-      expect(f.match(/litAlpha\(/g)?.length ?? 0).toBeGreaterThan(1)
+      // Every light written with LIT_ALPHA goes through both: the fade on its colour, the floor on its alpha.
+      expect(f).not.toMatch(/LIT_ALPHA\)?\s*\*\s*a\)\s*;|vAlpha \* LIT_ALPHA\)\s*;/)
+      const writes = f.match(/gl_FragColor = vec4\([^;]*LIT_ALPHA[^;]*;/g) ?? []
+      expect(writes.length).toBeGreaterThan(0)
+      for (const w of writes) {
+        expect(w).toContain('litFade(')
+        expect(w).toContain('litAlpha(')
+      }
     }
   })
 })

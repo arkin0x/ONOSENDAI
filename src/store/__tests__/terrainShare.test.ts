@@ -330,7 +330,7 @@ describe('named again when readers cannot find its naming with one filter (bug #
     for (const e of many) hold(e)
     await confirmTags()
     expect(namedKey(me())?.named).toBe(many[11].id)
-    clock += RENAME_CHECK_MS
+    clock += RENAME_RETRY_MS + RENAME_CHECK_MS
     const before = asked.length
     await checkRename(me())
     const bAsks = asked.slice(before).filter((f) => tagOf(f, 'b'))
@@ -338,6 +338,37 @@ describe('named again when readers cannot find its naming with one filter (bug #
     // The answer was the newest NAMING_INDEX_LIMIT of the twelve, and they settle it: nothing owed.
     expect(real(bAsks[0]).slice(0, NAMING_INDEX_LIMIT).map((e) => e.id)).toEqual([many[11].id, many[10].id, many[9].id])
     expect(builderTags(await hop(1))).toEqual([])
+  })
+
+  it('a naming again found by id, the #b question still empty: not named again within RENAME_RETRY_MS, once after (review of #1254)', async () => {
+    let asks = 0
+    const real = (f: Filter) => held.filter((e) => matches(f, e))
+    // A relay that holds the naming again (found by id) but answers no #b question for it.
+    setShareDeps({ query: async (f) => { if (tagOf(f, 'b')) { asks++; return [] } return real(f) } })
+    const { key } = await namedWithoutB()
+    const next = await hop(1)
+    expect(builderTags(next)).toEqual([['builder', key]])
+    hold(next)
+    await confirmTags()
+    await settle(100)
+    expect(namedKey(me())?.named).toBe(next.id)
+    // Checked every minute for nine and a half: nothing asked, nothing owed.
+    const before = asks
+    for (let i = 0; i < 9; i++) {
+      clock += RENAME_CHECK_MS
+      await checkRename(me())
+      expect(builderTags(await hop(2 + i))).toEqual([])
+    }
+    clock += RENAME_CHECK_MS / 2
+    await checkRename(me())
+    expect(asks).toBe(before)
+    expect(builderTags(await hop(20))).toEqual([])
+    // Past RENAME_RETRY_MS from the naming again: asked, and named again once.
+    clock += RENAME_CHECK_MS
+    await checkRename(me())
+    expect(asks).toBe(before + 1)
+    expect(builderTags(await hop(21))).toEqual([['builder', key]])
+    expect(builderTags(await hop(22))).toEqual([])
   })
 
   it('a naming written before b, and a RETIRE ALL after it (or at its second): never named again; one found so is never asked about again', async () => {

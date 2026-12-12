@@ -119,7 +119,6 @@ export function liveShareDeps(): ShareDeps {
     cache: layerCache,
     // A revisit's kept layers checked again off the page (a worker from 32 on), and remembered, so the reader's own checks are free.
     verifyMany: keepAuthentic,
-    // How far your builder key's naming has fallen behind (terrainShare checkRename): one COUNT, never the moves themselves.
   }
 }
 

@@ -1195,8 +1195,8 @@ export async function terrainOpened(): Promise<void> {
   if (db()) ensureBuilderKey(s.owner)
   await loadCrew(s)
   void loadFollows(s.owner)
-  // After the first reads of the chunks round you: its COUNT (about 2 s over the owner's whole history) would sit ahead of
-  // them on the one socket (the relay answers a socket's questions in order).
+  // After the first reads of the chunks round you: its questions (the key's namings with `b`, and retirements) would sit
+  // ahead of them on the one socket (the relay answers a socket's questions in order).
   void Promise.all([confirmTags(), readNear(true)]).then(() => checkRename(s.owner))
   if (s.republish) void flush('crew')
   say(s)

@@ -151,7 +151,9 @@ describe('named again when its naming falls behind (bug #67)', () => {
     expect(namedKey(me)?.named).toBe('2'.repeat(64))
     expect(namedKey(me)?.namedAt).toBe(1_790_100_000)
     expect(waitingIds(me)).toEqual([])
-    expect(renameCandidate(me, t0 + 2)?.pub).toBe(pub)
+    // Found: still one naming again a RENAME_RETRY_MS at most, whatever the relay answers after (review of #1254).
+    expect(renameCandidate(me, t0 + 2)).toBeNull()
+    expect(renameCandidate(me, t0 + 1 + RENAME_RETRY_MS)?.pub).toBe(pub)
   })
 
   it('a naming again the relay never shows is owed again only after RENAME_RETRY_MS', () => {

@@ -81,9 +81,11 @@ export interface BuilderKeyRow {
    * RENAME_RETRY_MS if none reaches the relay; `owedAt` (ms) when it was
    * owed (it lapses RENAME_OWED_MS on); `clearedAt` (ms) when the relay last
    * showed no retirement of the key (the tag goes on a move only within
-   * RENAME_CLEAR_MS of it).
+   * RENAME_CLEAR_MS of it); `lastSignedAt` (ms) when a move last carried a
+   * naming again, kept once it is found, so there is one a RENAME_RETRY_MS
+   * at most whatever the relay answers.
    */
-  rename?: { owed: boolean; signed: string[]; at: number; owedAt?: number; clearedAt?: number }
+  rename?: { owed: boolean; signed: string[]; at: number; owedAt?: number; clearedAt?: number; lastSignedAt?: number }
   /** The relay holds a retirement of this key (by name, or an `all` after its newest naming): its id. Never named again, and not asked about again. */
   voidOnRelay?: string
 }
@@ -229,7 +231,7 @@ export function noteSigned(ev: { id: string; pubkey: string; tags: string[][]; c
     // A naming again (owed, or one a WALK step proved before it was settled carries): no longer owed, waiting to be found.
     if (t[0] === BUILDER_TAG && k.named !== null && !k.retire && !(k.rename?.signed ?? []).includes(ev.id)) {
       const signed = [...(k.rename?.signed ?? []), ev.id].slice(-CANDIDATES_KEPT)
-      k.rename = { owed: false, signed, at: now }
+      k.rename = { owed: false, signed, at: now, lastSignedAt: now }
       noteSignedAt(k, signed, ev)
       touched = true
     }
@@ -305,15 +307,18 @@ export function retireCurrent(owner: string, now: number = Date.now()): BuilderR
 /**
  * This device's current key for an identity when it may be named again now:
  * named on the relay, not retired here or there, not owed already (an owed one
- * that lapsed may be), and no naming again signed within RENAME_RETRY_MS that
- * the relay may still be about to show. Whether its naming has fallen behind,
- * and whether the relay retired it, is store/terrainShare.ts checkRename's to
- * find out.
+ * that lapsed may be), and no naming again signed within RENAME_RETRY_MS,
+ * whether the relay shows it yet or not. Whether readers can find its naming
+ * with one filter, and whether the relay retired it, is
+ * store/terrainShare.ts checkRename's to find out.
  */
 export function renameCandidate(owner: string, now: number = Date.now()): BuilderKeyRow | null {
   const k = namedKey(owner)
   if (!k || k.voidOnRelay || owedLive(k, now)) return null
   if (k.rename && k.rename.signed.length > 0 && now - k.rename.at < RENAME_RETRY_MS) return null
+  // Never more than one naming again a RENAME_RETRY_MS, found on the relay or not: one found by id that a `#b` question
+  // does not answer for (a relay that indexes it late, or not at all) would otherwise be named again at every check.
+  if (k.rename?.lastSignedAt !== undefined && now - k.rename.lastSignedAt < RENAME_RETRY_MS) return null
   return k
 }
 
@@ -341,7 +346,7 @@ export function oweRename(owner: string, pub: string, now: number = Date.now()):
   const rec = records.get(owner)
   const k = rec?.keys.find((r) => r.pub === pub)
   if (!rec || !k || rec.current !== pub || k.named === null || k.retire || k.voidOnRelay || owedLive(k, now)) return false
-  k.rename = { owed: true, signed: k.rename?.signed ?? [], at: now, owedAt: now, clearedAt: now }
+  k.rename = { ...k.rename, owed: true, signed: k.rename?.signed ?? [], at: now, owedAt: now, clearedAt: now }
   changed(rec)
   return true
 }

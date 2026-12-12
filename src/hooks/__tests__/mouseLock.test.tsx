@@ -22,7 +22,10 @@
  * - a key closing the card it opened takes the mouse back with no click
  *   (owner, 2026-12-03) when Esc freed it meanwhile, at once or a moment
  *   later while the card leaves; never with something else open, no mode
- *   wanting it, or on touch.
+ *   wanting it, or on touch;
+ * - with a mouse, the root is marked free whenever the scene does not hold the mouse (before the first capture, Esc,
+ *   a mode's own reason, no claim at all), so the reticle hides (owner, 2026-12-11); never on touch or after a finger;
+ * - the capture and the free start the handoff between the yellow cursor and the reticle (hooks/cursorHandoff.ts).
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -44,11 +47,12 @@ vi.mock('../../store/useGame', () => ({ useGame: (stores.game = create(() => ({ 
 
 import {
   FREED_HINT, FREE_ATTR, LOCKED_HINT, claimMouseLock, closeAndRecapture, escFreedMouse, freeMouse, lockSwallowedPress, lockWanted, mouseLocked,
-  lateCaptureAllowed, recapture, recaptureOnTap, recaptureSoon, resetMouseLockForTests, useMouseLock,
+  lateCaptureAllowed, recapture, recaptureOnTap, recaptureSoon, resetMouseLockForTests, useMouseLock, watchMouseFree, PULSE_SHOWS_WHEN_FREE,
 } from '../useMouseLock'
 import { registerEscape } from '../useEscape'
 import { setFingerInput } from '../useFingerInput'
-import { armVirtualCursor, resetVirtualCursorForTests, virtualCursorAt, virtualCursorOn } from '../virtualCursor'
+import { HANDOFF_ATTR, MOTION_ATTR } from '../cursorHandoff'
+import { CURSOR_HOTSPOT, armVirtualCursor, resetVirtualCursorForTests, virtualCursorAt, virtualCursorOn } from '../virtualCursor'
 import { clearWalkLook, takeWalkLook } from '../../lib/walkLook'
 import { WalkMouseLock } from '../../hud/WalkMouseLock'
 import { mount, textOf, type Host, type Mounted } from '../../test/elementRoot'
@@ -62,16 +66,38 @@ class Bus {
   count(t: string): number { return this.on.get(t)?.size ?? 0 }
 }
 
+/** An element made by the page: its class, its marks and its style. */
+class FakeNode {
+  className = ''
+  isConnected = true
+  style: Record<string, string> = {}
+  setAttribute(): void {}
+}
+/** Every element the page made: the drawn triangle's, then the handoff's copy. */
+let drawnNodes: FakeNode[] = []
+/** A drop-down list under the drawn triangle, or nothing (the page). */
+let underTriangle: unknown = null
 let fine = true
 let refuse = false
 let modal = false
+/** MAIN on screen (its reticle drawn), and its bag open. */
+let crosshair = false
+let bagUp = false
 /** Dialogs drawn, for counting (a new one calls a late recapture off). */
 let modals = 0
 const doc = Object.assign(new Bus(), {
   pointerLockElement: null as unknown,
   exitPointerLock: vi.fn(() => { if (!doc.pointerLockElement) return; doc.pointerLockElement = null; doc.fire('pointerlockchange') }),
-  querySelector: (sel: string): unknown => (sel.includes('aria-modal') ? (modal ? {} : null) : sel.includes('data-scene') ? canvas : null),
+  querySelector: (sel: string): unknown => (sel.includes('aria-modal') ? (modal ? {} : null) : sel.includes('data-scene') ? canvas
+    // MAIN's reticle (terrain/TerrainView.tsx), and the bag over it: the handoff plays only where the reticle is.
+    : sel === '.terrain-crosshair' ? (crosshair ? { classList: { contains: () => false } } : null)
+    : sel === '.terrainview.is-bag' ? (bagUp ? {} : null) : null),
+  /** What is under the drawn triangle: a drop-down list when a test puts one there, else the page. */
+  elementFromPoint: (): unknown => underTriangle,
   querySelectorAll: (sel: string): unknown[] => (sel.includes('aria-modal') ? Array.from({ length: modals }, () => ({})) : []),
+  /** Where the drawn triangle and the handoff's yellow copy are put (hooks/virtualCursor.ts, hooks/cursorHandoff.ts). */
+  body: { appendChild: (n: FakeNode): void => { drawnNodes.push(n) } },
+  createElement: (): FakeNode => new FakeNode(),
   /** The page's root, for the marks the reticle hides by (data-mouse-free, data-vcursor). */
   documentElement: {
     marks: new Set<string>(),
@@ -97,6 +123,10 @@ beforeEach(() => {
   refuse = false
   modal = false
   modals = 0
+  crosshair = false
+  bagUp = false
+  drawnNodes = []
+  underTriangle = null
   doc.pointerLockElement = null
   doc.documentElement.marks.clear()
   doc.exitPointerLock.mockClear()
@@ -253,17 +283,18 @@ describe('a claim', () => {
     off()
   })
 
-  it('before the page\'s first capture (refused at load) the root is not marked: a new player sees the aim', () => {
+  it('before the page\'s first capture (refused at load) the root is marked free: the reticle hides, the cursor is the one triangle (owner, 2026-12-11)', () => {
     setFingerInput(false)
     refuse = true
     claimMouseLock()
     vi.advanceTimersByTime(20)
     expect(mouseLocked()).toBe(false)
-    expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(false)
-    // Captured once, then freed: marked.
+    expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
+    // Captured: unmarked, the reticle aims.
     refuse = false
     recapture()
     expect(mouseLocked()).toBe(true)
+    expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(false)
     doc.exitPointerLock()
     expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
   })
@@ -277,7 +308,7 @@ describe('a claim', () => {
     expect(escFreedMouse()).toBe(false)
   })
 
-  it('free in a mode that wants it (Esc, a card after Esc), the root is marked so the reticle hides; captured, busy, a finger or no claim, it is not (2026-12-10)', () => {
+  it('free with a mouse, whatever the reason (Esc, a card after Esc, a mode\'s own reason, no claim at all), the root is marked so the reticle hides; captured, or a finger used last, it is not (2026-12-11)', () => {
     setFingerInput(false)
     const free = (): boolean => doc.documentElement.hasAttribute(FREE_ATTR)
     let busy = false
@@ -293,28 +324,205 @@ describe('a claim', () => {
     vi.advanceTimersByTime(20)
     expect(free()).toBe(true)
     modal = false
-    // A finger used last (a touch-screen laptop): the reticle shows, as on touch.
+    // A finger used last (a touch-screen laptop): the reticle shows, as on touch, at once (no frame needed).
     setFingerInput(true)
-    vi.advanceTimersByTime(20)
     expect(free()).toBe(false)
     setFingerInput(false)
-    vi.advanceTimersByTime(20)
     expect(free()).toBe(true)
     // Taken again: unmarked.
     recapture()
     expect(mouseLocked()).toBe(true)
     expect(free()).toBe(false)
-    // A mode's own reason frees it (MAIN's placing cards aim at the cross): not marked.
+    // A mode's own reason frees it (MAIN's placing cards, looking back along the chain): marked, the mouse is free.
     busy = true
     vi.advanceTimersByTime(20)
     expect(mouseLocked()).toBe(false)
-    expect(free()).toBe(false)
+    expect(free()).toBe(true)
     busy = false
     vi.advanceTimersByTime(20)
     expect(free()).toBe(true)
-    // The claim gone: unmarked.
+    // The claim gone, the mouse still free: still marked (no syncCursor runs now; the mark does not go stale).
     release()
-    return beat().then(() => { expect(free()).toBe(false) })
+    return beat().then(() => {
+      expect(free()).toBe(true)
+      // Captured by no claim at all, then freed: the watch alone keeps the mark.
+      canvas.requestPointerLock()
+      expect(free()).toBe(false)
+      doc.exitPointerLock()
+      expect(free()).toBe(true)
+      setFingerInput(true)
+      expect(free()).toBe(false)
+    })
+  })
+
+  it('the capture and the free hand over between the yellow cursor and the reticle (hooks/cursorHandoff.ts), on every change, in MAIN; reduced motion, none', () => {
+    setFingerInput(false)
+    crosshair = true
+    const w = globalThis as unknown as Record<string, unknown>
+    let reduce = false
+    w.matchMedia = (q: string) => ({ matches: q.includes('reduced-motion') ? reduce : fine })
+    const motion = (): string | null => (doc.documentElement.hasAttribute(MOTION_ATTR) ? 'on' : null)
+    claimMouseLock()
+    expect(mouseLocked()).toBe(true)
+    expect(motion()).toBe('on')
+    vi.advanceTimersByTime(400)
+    expect(motion()).toBe(null)
+    doc.exitPointerLock()
+    expect(motion()).toBe('on')
+    // Still drawn while it lets go, though the mouse is marked free (styles.css).
+    expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
+    vi.advanceTimersByTime(400)
+    expect(motion()).toBe(null)
+    reduce = true
+    recapture()
+    expect(mouseLocked()).toBe(true)
+    expect(motion()).toBe(null)
+  })
+
+  it('the tutorial\'s pulse hides with the reticle while free (the yellow cursor the only triangle), unless kept by its switch', () => {
+    expect(PULSE_SHOWS_WHEN_FREE).toBe(false)
+    setFingerInput(false)
+    watchMouseFree()
+    expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
+  })
+
+  it('PLACE from a bag tile with the mouse captured: the yellow copy leaves from the drawn triangle, and the reticle neither flashes nor fades (review of #1239)', () => {
+    setFingerInput(false)
+    const w = globalThis as unknown as Record<string, unknown>
+    w.matchMedia = (q: string) => ({ matches: q.includes('reduced-motion') ? false : fine })
+    crosshair = true
+    let bag = false
+    let placing = false
+    // The free mouse where it stood before the click that captures it.
+    watchMouseFree()
+    win.fire('pointermove', { pointerType: 'mouse', clientX: 980, clientY: 520 })
+    claimMouseLock({ card: () => bag, busy: () => placing })
+    expect(mouseLocked()).toBe(true)
+    vi.advanceTimersByTime(400)
+    // I: the bag opens over the capture; the drawn triangle works it, moved to a tile.
+    bag = true
+    bagUp = true
+    vi.advanceTimersByTime(20)
+    expect(virtualCursorOn()).toBe(true)
+    win.fire('pointerdown', { pointerType: 'mouse', button: 0, target: canvas })
+    win.fire('pointermove', { pointerType: 'mouse', movementX: -200, movementY: 90, target: canvas })
+    const tile = virtualCursorAt()
+    // The browser says the mouse is free a moment later, not at once.
+    const exitAtOnce = doc.exitPointerLock
+    doc.exitPointerLock = vi.fn(() => { setTimeout(() => { if (!doc.pointerLockElement) return; doc.pointerLockElement = null; doc.fire('pointerlockchange') }, 30) })
+    try {
+      // PLACE on the tile: MAIN's placing frees the mouse twice in the one press (store/mainPlace.ts, for the aim and
+      // again for what is lined up, store/placeSession.ts), the browser not answering yet; the bag closes and the
+      // placing cards are up by the next frame.
+      freeMouse()
+      bag = false
+      bagUp = false
+      placing = true
+      freeMouse()
+      expect(doc.exitPointerLock).toHaveBeenCalledTimes(2)
+      vi.advanceTimersByTime(17)
+      // The drawn triangle is down and the browser has not answered: the reticle is held hidden, never flashing.
+      expect(virtualCursorOn()).toBe(false)
+      expect(mouseLocked()).toBe(true)
+      expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
+      expect(doc.documentElement.hasAttribute(MOTION_ATTR)).toBe(false)
+      // The browser answers the first ask, 30 ms after it.
+      vi.advanceTimersByTime(13)
+      expect(mouseLocked()).toBe(false)
+      // The copy leaves from the drawn triangle's tile, the real cursor none meanwhile; nothing of the reticle fades.
+      const copy = drawnNodes.find((n) => n.className === 'cursor-ghost')!
+      expect(copy.style.display).toBe('block')
+      expect(copy.style.transform).toBe(`translate3d(${tile.x - CURSOR_HOTSPOT.x}px, ${tile.y - CURSOR_HOTSPOT.y}px, 0)`)
+      expect(doc.documentElement.hasAttribute(HANDOFF_ATTR)).toBe(true)
+      expect(doc.documentElement.hasAttribute(MOTION_ATTR)).toBe(false)
+      expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
+    } finally {
+      doc.exitPointerLock = exitAtOnce
+    }
+  })
+
+  it('a picker under the drawn triangle: the yellow copy leaves from the triangle, never the centre (review of #1239)', () => {
+    setFingerInput(false)
+    const w = globalThis as unknown as Record<string, unknown>
+    w.matchMedia = (q: string) => ({ matches: q.includes('reduced-motion') ? false : fine })
+    crosshair = true
+    watchMouseFree()
+    win.fire('pointermove', { pointerType: 'mouse', clientX: 980, clientY: 520 })
+    claimMouseLock()
+    vi.advanceTimersByTime(400)
+    modal = true
+    vi.advanceTimersByTime(20)
+    win.fire('pointerdown', { pointerType: 'mouse', button: 0, target: canvas })
+    win.fire('pointermove', { pointerType: 'mouse', movementX: 150, movementY: -60, target: canvas })
+    const at = virtualCursorAt()
+    // A drop-down list there: its press is the triangle's own (hooks/virtualCursor.ts), which frees the mouse.
+    const showPicker = vi.fn()
+    const select = { tagName: 'SELECT', disabled: false, parentElement: null, showPicker, closest: () => select, setAttribute(): void {}, removeAttribute(): void {} }
+    underTriangle = select
+    win.fire('pointerdown', { pointerType: 'mouse', button: 0, target: canvas })
+    expect(showPicker).toHaveBeenCalledTimes(1)
+    expect(mouseLocked()).toBe(false)
+    expect(virtualCursorOn()).toBe(false)
+    const copy = drawnNodes.find((n) => n.className === 'cursor-ghost')!
+    expect(copy.style.transform).toBe(`translate3d(${at.x - CURSOR_HOTSPOT.x}px, ${at.y - CURSOR_HOTSPOT.y}px, 0)`)
+    expect(doc.documentElement.hasAttribute(MOTION_ATTR)).toBe(false)
+  })
+
+  it('E or a right click PLACE in MAIN, freed from the reticle by the page: the reticle plays its own fade (review of #1239)', () => {
+    setFingerInput(false)
+    const w = globalThis as unknown as Record<string, unknown>
+    w.matchMedia = (q: string) => ({ matches: q.includes('reduced-motion') ? false : fine })
+    crosshair = true
+    claimMouseLock()
+    vi.advanceTimersByTime(400)
+    const exitAtOnce = doc.exitPointerLock
+    doc.exitPointerLock = vi.fn(() => { setTimeout(() => { if (!doc.pointerLockElement) return; doc.pointerLockElement = null; doc.fire('pointerlockchange') }, 30) })
+    try {
+      freeMouse()
+      // Nothing drawn was taken down: the reticle is not held hidden while the browser answers.
+      expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(false)
+      vi.advanceTimersByTime(30)
+      expect(mouseLocked()).toBe(false)
+      // The reticle lets go (its release, the fake root keeps no values) and the mouse is marked free.
+      expect(doc.documentElement.hasAttribute(MOTION_ATTR)).toBe(true)
+      expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
+    } finally {
+      doc.exitPointerLock = exitAtOnce
+    }
+  })
+
+  it('WALK has no reticle: its capture and free stay instant, no handoff at all (review of #1239)', () => {
+    setFingerInput(false)
+    const w = globalThis as unknown as Record<string, unknown>
+    w.matchMedia = (q: string) => ({ matches: q.includes('reduced-motion') ? false : fine })
+    crosshair = false
+    claimMouseLock({ freeOnClick: true })
+    expect(mouseLocked()).toBe(true)
+    expect(doc.documentElement.hasAttribute(MOTION_ATTR)).toBe(false)
+    doc.exitPointerLock()
+    expect(doc.documentElement.hasAttribute(MOTION_ATTR)).toBe(false)
+    expect(doc.documentElement.hasAttribute(HANDOFF_ATTR)).toBe(false)
+    // MAIN's bag open over a capture: the reticle is hidden, nothing of it settles in.
+    crosshair = true
+    bagUp = true
+    recapture()
+    expect(mouseLocked()).toBe(true)
+    expect(doc.documentElement.hasAttribute(MOTION_ATTR)).toBe(false)
+  })
+
+  it('the watch alone, with no claim (MAIN on a mouse whose capture is not offered): free is marked; touch never is', () => {
+    setFingerInput(false)
+    watchMouseFree()
+    expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(true)
+    resetMouseLockForTests()
+    doc.documentElement.marks.clear()
+    // A phone: no fine pointer, never marked, captured or not.
+    fine = false
+    watchMouseFree()
+    expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(false)
+    setFingerInput(true)
+    setFingerInput(false)
+    expect(doc.documentElement.hasAttribute(FREE_ATTR)).toBe(false)
   })
 
   it('a mode\'s own reason to free the mouse (WALK\'s tutorial run, workshop, game world) still frees it, and nothing takes it again by itself', () => {
@@ -346,9 +554,12 @@ describe('a claim', () => {
     expect(mouseLocked()).toBe(false)
     expect(lockWanted()).toBe(false)
     expect(useMouseLock.getState()).toEqual({ wanted: false, locked: false })
-    // Every listener is gone with it, but the triangle's on the window, armed once for the page (boot.tsx).
-    expect(doc.count('pointerlockchange') + doc.count('pointermove')).toBe(0)
-    expect(win.count('pointerdown')).toBe(1)
+    // Every listener is gone with it, but the triangle's on the window, armed once for the page (boot.tsx), and the free
+    // mark's watch (watchMouseFree) with the last input's (hooks/useFingerInput.ts) and the handoff's pointer
+    // (hooks/cursorHandoff.ts), once for the page too, so the reticle's mark never goes stale.
+    expect(doc.count('pointerlockchange')).toBe(1)
+    expect(doc.count('pointermove')).toBe(0)
+    expect(win.count('pointerdown')).toBe(3)
   })
 
   it('remembers the Esc that just freed the mouse, briefly', () => {
@@ -445,8 +656,10 @@ describe('a key closing its card (owner, 2026-12-03: "pressing G to close the Fi
     expect(recaptureSoon()).toBe(true)
     vi.advanceTimersByTime(100)
     expect(mouseLocked()).toBe(true)
-    // Every listener it added is gone.
-    expect(win.count('keydown') + doc.count('visibilitychange')).toBe(0)
+    // Every listener it added is gone (those left are the page's own: the last input's keydown, hooks/useFingerInput.ts,
+    // and the handoff's visibilitychange, hooks/cursorHandoff.ts).
+    expect(win.count('keydown')).toBe(1)
+    expect(doc.count('visibilitychange')).toBe(1)
   })
 
   it('never tried late where the browser refuses a capture outside the press (Firefox)', () => {

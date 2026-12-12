@@ -38,6 +38,8 @@ for (const size of SIZES) {
   })
   const page = await ctx.newPage()
   page.setDefaultNavigationTimeout(120_000)
+  // A loaded machine draws slowly in software GL: a shot may take a while.
+  page.setDefaultTimeout(120_000)
   const sk0 = generateSecretKey(); const pk = getPublicKey(sk0); const ns = nip19.nsecEncode(sk0)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
   await page.goto(`${BASE}/`)

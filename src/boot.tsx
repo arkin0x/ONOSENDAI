@@ -6,6 +6,7 @@ import App from './App'
 import './styles.css'
 import { installTapGuard } from './lib/tapGuard'
 import { armVirtualCursor } from './hooks/virtualCursor'
+import { markReticleEngine } from './lib/reticleEngine'
 import { isBroadcast, markBroadcastPage } from './lib/tv/broadcast'
 import { TvStandby } from './hud/TvStandby'
 import { CrashNote } from './hud/CrashNote'
@@ -31,6 +32,8 @@ import { takeCyberspaceLinkRoute } from './lib/cyberspaceLink'
 
 // A captured mouse's presses, moves and wheel are heard first, so the triangle over a card can send them on (hooks/virtualCursor.ts).
 armVirtualCursor(window)
+// MAIN's reticle as the threshold where that is known to draw (Blink); the blend everywhere else, WebKit first (lib/reticleEngine.ts).
+markReticleEngine()
 // A tap on a modal's backdrop only closes it (lib/tapGuard.ts).
 installTapGuard(window)
 // How many chunks round you your field draws in full: by device: more with a mouse, a touch screen as before (terrain/fieldRing.ts).

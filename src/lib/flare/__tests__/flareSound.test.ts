@@ -32,7 +32,7 @@ vi.mock('../../sfx', () => ({ sfxAllowed: () => gate.open }))
 vi.mock('../../blueprint/smashSound', () => ({ smashOut: () => ({ connect: () => {}, disconnect: () => {} }) }))
 
 import { HUM_PEAK, HUM_RANGE, IGNITE_FADE_S, flareHum, fuseFizz, humLevel, igniteSizzle } from '../flareSound'
-import { nearestBurning } from '../flareView'
+import { hearingFrom, nearestBurning } from '../flareView'
 
 const sounding = (): number => fake.started.filter((s) => s.stopAt === null).length
 
@@ -88,6 +88,20 @@ describe('the hum near a lit flare', () => {
     expect(nearestBurning([{ at: me, plane: 0, mining: true }], me, 0)).toBe(Infinity)
     expect(nearestBurning([{ at: me, plane: 1 }], me, 0)).toBe(Infinity)
     expect(humLevel(nearestBurning([], me, 0))).toBe(0)
+  })
+
+  it('reaches 64 gibsons, with the same falloff (owner: "audible in a 64 gibson radius")', () => {
+    expect(HUM_RANGE).toBe(64)
+    expect(humLevel(63)).toBeGreaterThan(0)
+    expect(humLevel(64)).toBe(0)
+    expect(humLevel(32)).toBeCloseTo(HUM_PEAK * 0.25)
+  })
+
+  it('is heard from your head, or while you spectate from the avatar you watch', () => {
+    const head = { x: 1n, y: 2n, z: 3n }
+    const watched = { x: 9000n, y: 2n, z: 3n }
+    expect(hearingFrom({ spectate: null, anchor: watched, anchorPlane: 1, plane: 0 }, head)).toEqual({ at: head, plane: 0 })
+    expect(hearingFrom({ spectate: { pubkey: 'b' }, anchor: watched, anchorPlane: 1, plane: 0 }, head)).toEqual({ at: watched, plane: 1 })
   })
 
   it('starts when near, follows the level, and is let go once nothing is near', () => {

@@ -211,12 +211,15 @@ export interface PadKey {
  *
  * | Key | Keyboard |
  * |---|---|
- * | JUMP | Space (R too under GRAVITY) |
- * | DOWN | C (F too under GRAVITY) |
+ * | JUMP | Space |
+ * | DOWN | F (a quick double press of F switches gravity, as DOWN's) |
+ *
+ * (owner, 2026-12-12: R is SMASH and C the CHAT past the tour; on the
+ * teaching list R and C are up and down too.)
  *
  * Under GRAVITY JUMP is a jump, and DOWN's button is GRAVITY: a single tap
  * (no repeat) turns gravity off (store/downGravity.ts). Absorbing a bounce is
- * the keyboard's alone now (C or F, store/useWalk.ts (E), ruled D5). JUMP
+ * the keyboard's alone now (F held, store/useWalk.ts (E), ruled D5). JUMP
  * pressed again in the air is a double jump (store/useWalk.ts (F)). With
  * gravity off, JUMP and DOWN are one cell up and down, and a quick double
  * press of DOWN turns gravity on. Both stand on the right of the screen
@@ -225,15 +228,15 @@ export interface PadKey {
  * Each key holds its direction while pressed (store/walkHold.ts).
  */
 export function walkPad(gravity: boolean, move: (name: MoveName) => () => void): PadKey[] {
-  // JUMP and DOWN are Space and C: up and down as you see the world, not tipped by LOOK (lib/walkKeys.ts).
+  // JUMP and DOWN are Space and F: up and down as you see the world, not tipped by LOOK (lib/walkKeys.ts).
   const key = (name: MoveName, view = false): Pick<PadKey, 'act' | 'hold'> => ({ act: move(name), hold: walkHeldDir(name, view) })
   return [
-    { cell: 'jump', glyph: <ArrowBigUpDash size={24} strokeWidth={2} aria-hidden />, sub: 'JUMP', title: gravity ? 'Jump (Space or R). Press again in the air to double jump.' : 'Jump: up one cell (Space)', keyHint: 'SPACE', ...key('up', true) },
+    { cell: 'jump', glyph: <ArrowBigUpDash size={24} strokeWidth={2} aria-hidden />, sub: 'JUMP', title: gravity ? 'Jump (Space). Press again in the air to double jump.' : 'Jump: up one cell (Space)', keyHint: 'SPACE', ...key('up', true) },
     // DOWN doubles as GRAVITY (store/downGravity.ts, owner 2026-12-03): GRAVITY while gravity is on, a tap turns it
     // off; DOWN while it is off, a quick double press turns it on.
     downFace(gravity) === 'gravity'
-      ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'GRAVITY', title: 'Gravity is on. Tap to turn it off (Z)', label: 'Gravity is on. Tap to turn it off', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true }
-      : { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: 'Down one cell (C). Double press to turn gravity on (Z)', label: 'Down. Double press to turn gravity on', keyHint: 'C', onPress: () => pressDown() === 'gravity', ...key('down', true) },
+      ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'GRAVITY', title: 'Gravity is on. Tap to turn it off (Z, or F twice)', label: 'Gravity is on. Tap to turn it off', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true }
+      : { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: 'Down one cell (F). Double press to turn gravity on (Z, or F twice)', label: 'Down. Double press to turn gravity on', keyHint: 'F', onPress: () => pressDown() === 'gravity', ...key('down', true) },
   ]
 }
 

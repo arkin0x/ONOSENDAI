@@ -387,10 +387,11 @@ describe('M', () => {
 
 /**
  * H inside TERRAIN: TERRAIN's own keys (terrain/TerrainView.tsx terrainKeys, in capture) leave it to the main keymap
- * (review of #950), which opens VIEW: HOP is VIEW's button now, not a mode to go to from MAIN (owner, 2026-12-03).
+ * (review of #950), which does nothing with it past the tour (owner, 2026-12-12: "Y and H don't actually do anything
+ * useful, so we can unmap those").
  */
 describe('H from TERRAIN', () => {
-  it('opens VIEW, remembered as opened from MAIN: TERRAIN\'s keys hear it first and neither take it nor stop it', async () => {
+  it('does nothing: TERRAIN\'s keys hear it first and neither take it nor stop it, and MAIN stays', async () => {
     const { terrainKeys } = await import('../../terrain/TerrainView')
     press('KeyT')
     await settled()
@@ -410,8 +411,8 @@ describe('H from TERRAIN', () => {
       expect(e.defaultPrevented).toBe(false)
       for (const f of listeners.get('keydown') ?? []) if (!stopped) f(e)
       await settled()
-      expect(currentPadMode()).toBe('view')
-      expect(useViewToggle.getState().fromMain).toBe(true)
+      expect(currentPadMode()).toBe('terrain')
+      expect(e.defaultPrevented).toBe(false)
     } finally {
       stop()
     }

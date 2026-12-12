@@ -15,8 +15,8 @@
  * | S | back | the stick pushed down |
  * | A / D | left / right | the stick pushed left or right |
  * | Space | up one cell, the view's up | JUMP (hud/TouchControls.tsx walkPad) |
- * | C | down one cell, the view's down | DOWN |
- * | R / F | up / down one cell, the view's up, as Space and C | (none) |
+ * | F | down one cell, the view's down; a quick double press switches gravity past the tour | DOWN |
+ * | C / R | down / up one cell as Space and F, on the teaching list only: past the tour R is SMASH and C the CHAT (owner, 2026-12-12; hooks/useKeyboard.ts walkStep) | (none) |
  * | W or S with A or D held | 45 degrees to that side of the way you face | the stick pushed on a diagonal (the nearest of 8 ways, lib/walkStick.ts) |
  *
  * Forward and back go the way you face, snapped to 8 directions: a diagonal
@@ -69,7 +69,7 @@ export interface HeldDir {
  */
 export const JUMP_FOLLOWS_VIEW = true
 
-/** The keys whose vertical is the view's: Space and C, and R and F as they are (owner, 2026-12-11). */
+/** The keys whose vertical is the view's: Space and F, and R and C where they are up and down (the teaching list). */
 const VIEW_VERTICAL_KEYS: ReadonlySet<string> = new Set(['Space', 'KeyC', 'KeyR', 'KeyF'])
 
 /** Whether the WALK key `code` moves along the view's up (Space, C, R, F) rather than the camera's (none now). */

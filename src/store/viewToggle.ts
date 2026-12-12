@@ -33,7 +33,6 @@ import { samePosition, useCyberspace, VIEW_FOCUS_LABEL, type ViewHow } from './u
 import { flyAsked, useViewFly, viewFollow } from '../lib/viewFly'
 import type { Position } from '../lib/space'
 import type { Plane } from 'cyberspace-core'
-import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { setDemoPadHooks } from './useDemo'
 
 interface ViewToggle {
@@ -174,21 +173,6 @@ export function toggleScanVisor(): boolean {
   }
   useScan.getState().enter()
   return useScan.getState().active
-}
-
-/**
- * The old mode keys, answered once a press with where the thing went (owner, 2026-12-03: only MAIN and VIEW;
- * PROPOSAL-v2.md 6, the drafts there are his to edit): a short toast in the line toasts use, never a mode change. B is
- * no old key any more: it opens BUILD, the BAG on MAKE (terrain/openBag.ts buildKey; unified BAG plan, PR 6).
- */
-export const OLD_KEY_ANSWERS: Readonly<Record<string, { label: string; meta: string }>> = {
-  KeyH: { label: 'HOP: HOLD ENTER IN VIEW', meta: 'Or hold HOP HERE. TAB or V opens VIEW.' },
-  KeyY: { label: 'YOU ARE WALKING', meta: 'MAIN walks. TAB or V for VIEW.' },
-}
-
-export function oldKeyAnswer(code: string): void {
-  const a = OLD_KEY_ANSWERS[code]
-  if (a) useToast.getState().show({ label: a.label, meta: a.meta, mark: 'place', ms: BRIEF_TOAST_MS })
 }
 
 /**

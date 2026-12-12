@@ -7,8 +7,11 @@
  * until HOP HERE commits the hop (Enter held in VIEW, or Shift+Enter at once).
  *
  * WALK has its own keys, first-person style (lib/walkKeys.ts): W forward,
- * S back, A and D sideways, Space or R up, C or F down, every press a step
- * (all four up and down as you see the world: owner, 2026-12-11, R and F "just like Space and C");
+ * S back, A and D sideways, Space up, F down, every press a step, up and down as you see the world. On the
+ * teaching list R and C are up and down too; past the tour R is SMASH (terrain/TerrainView.tsx) and C the CHAT, and
+ * a quick double press of F switches GRAVITY (owner, 2026-12-12: "We should make a rapid F-double-tap turn on gravity.
+ * While gravity is on, a double tap turns it off again. While gravity is on, pressing F does nothing. C can be
+ * remapped to open the Chat. Remap R to smash.");
  * W or S with A or D held steps diagonally, 45 degrees to that side. A held
  * key walks from the press on (store/walkHold.ts): the keyboard's own
  * repeats, which came after a pause, are ignored. They are answered before anything else, so in WALK Space never
@@ -42,7 +45,8 @@ import type { RotateDirection } from '../lib/space'
 import { stepBuild } from '../store/buildStep'
 import { turnByKey } from '../store/buildTurnKey'
 import { useWalk } from '../store/useWalk'
-import { viewVerticalKey, walkHeldDir, walkMove } from '../lib/walkKeys'
+import { viewVerticalKey, walkHeldDir, walkMove, type WalkKeyEvent } from '../lib/walkKeys'
+import { otherPadPress, pressDown, pressDownUnderGravity } from '../store/downGravity'
 import { holdEnd, holdReleaseAll, holdStart } from '../store/walkHold'
 import { addWalkInputCloser, setWalkMenuCovering, walkMenuCovering } from '../store/walkInput'
 import { canFly, stopFlyHere, useViewFly, type FlyDir } from '../lib/viewFly'
@@ -53,7 +57,7 @@ import { scanBuying, scanSpace, useScan } from '../store/useScan'
 import { useTerrain } from '../store/useTerrain'
 import { backToLatest, inMainHistory } from '../store/mainHistory'
 import { enterTerrainMode } from '../store/padMode'
-import { oldKeyAnswer, toggleScanVisor, viewKey } from '../store/viewToggle'
+import { toggleScanVisor, viewKey } from '../store/viewToggle'
 import { buildKey } from '../terrain/openBag'
 import { savedByKey } from '../terrain/savedActs'
 import { customModesApply } from '../store/modeOrder'
@@ -116,21 +120,40 @@ export function escapeKey(event: Pick<KeyboardEvent, 'code' | 'defaultPrevented'
  * when the key was one of them. Only while walking, with the scene not
  * covered and the workshop shut, so the bench keeps its own Z (undo).
  */
+/**
+ * Past the tour R and C are no WALK keys (owner, 2026-12-12): R is SMASH (terrain/TerrainView.tsx, heard first) and C
+ * opens the CHAT. On the teaching list they stay up and down, as ever.
+ */
+const MAIN_NOT_WALK: ReadonlySet<string> = new Set(['KeyR', 'KeyC'])
+
+/** The WALK step a keydown asks for here, or null (lib/walkKeys.ts walkMove, less R and C past the tour). */
+function walkStep(event: WalkKeyEvent): MoveName | null {
+  if (MAIN_NOT_WALK.has(event.code) && customModesApply()) return null
+  return walkMove(event)
+}
+
 export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey' | 'preventDefault'> & { repeat?: boolean }): boolean {
   if (walkMenuCovering() || useWorkshop.getState().open || useGame.getState().session) return false
   // Looking back along your chain from MAIN (store/mainHistory.ts): WALK's keys come back to the latest, and only that.
   // The next press walks, from your head.
   if (inMainHistory()) {
     const plainZ = event.code === 'KeyZ' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
-    if (!walkMove(event) && event.code !== 'Space' && !plainZ) return false
+    if (!walkStep(event) && event.code !== 'Space' && !plainZ) return false
     event.preventDefault()
     if (!event.repeat) backToLatest()
     return true
   }
   if (!useCyberspace.getState().walking) return false
-  const step = walkMove(event)
+  const step = walkStep(event)
   if (step) {
     event.preventDefault()
+    // F past the tour, DOWN's double press on the keyboard (store/downGravity.ts, as the pad's DOWN; owner, 2026-12-12):
+    // gravity off, F steps down and a quick second F turns gravity on instead of stepping; gravity on, a quick double F
+    // turns it off. A single F under gravity steps nothing, as down never does there; held just before landing on a
+    // bounce it still absorbs it (store/useWalk.ts (E)).
+    if (event.code === 'KeyF' && customModesApply() && !event.repeat) {
+      if (useWalk.getState().gravity ? pressDownUnderGravity() : pressDown() === 'gravity') return true
+    } else if (event.code === 'Space' && !event.repeat) otherPadPress()
     // Held, the key walks from the press on (store/walkHold.ts), so the
     // keyboard's repeats, which begin after a pause, add nothing. With the
     // input closed (a modal up) the key is still WALK's, and holds nothing.
@@ -216,9 +239,9 @@ export const VIEW_FLY_KEYS: Readonly<Record<string, { axis: 'key' | 'strafe' | '
   KeyA: { axis: 'strafe', dir: -1, step: 'left' },
   KeyD: { axis: 'strafe', dir: 1, step: 'right' },
   Space: { axis: 'vert', dir: 1, step: 'up' },
-  KeyC: { axis: 'vert', dir: -1, step: 'down' },
-  // R and F are screen-up and screen-down, as Space and C (owner, 2026-12-11: "R and F should do screen-UP and
-  // screen-DOWN just like Space and C (respectively) in both modes, Go and View"). FAR and NEAR are W and S with NUDGE open.
+  // R and F are screen-up and screen-down (owner, 2026-12-11: "R and F should do screen-UP and screen-DOWN just like
+  // Space and C (respectively) in both modes, Go and View"). C is the CHAT's now (owner, 2026-12-12), so F alone is
+  // down. FAR and NEAR are W and S with NUDGE open.
   KeyR: { axis: 'vert', dir: 1, step: 'up' },
   KeyF: { axis: 'vert', dir: -1, step: 'down' },
 }
@@ -493,16 +516,9 @@ export function useKeyboard(): void {
       // off in MODES or not, as B and N go (store/padMode.ts hotkeyMode,
       // modeKeyAllowed). A held key goes once.
       const hotkey = MODE_HOTKEYS[event.code]
-      // H and Y in MAIN and VIEW (owner, 2026-12-03: only the two): an answer with where the thing went. H opens VIEW
-      // from MAIN too, where HOP HERE is. V stays VIEW's key.
-      // Past the tour from any mode, not only MAIN and VIEW: H and Y never reach HOP or WALK as modes.
-      if (hotkey && hotkey !== 'view' && !event.shiftKey && customModesApply()) {
-        event.preventDefault()
-        if (event.repeat) return
-        if (hotkey === 'hop' && currentPadMode() === 'terrain') viewKey(hotkeyMode)
-        oldKeyAnswer(event.code)
-        return
-      }
+      // Past the tour H and Y do nothing at all (owner, 2026-12-12: "Y and H don't actually do anything useful, so we
+      // can unmap those"): no mode, no VIEW, no toast. V stays VIEW's key.
+      if (hotkey && hotkey !== 'view' && customModesApply()) return
       if (hotkey && !event.shiftKey) {
         event.preventDefault()
         // V in a VIEW opened from MAIN goes back to MAIN, as the lit VIEW does (store/viewToggle.ts viewKey). H in MAIN
@@ -555,6 +571,13 @@ export function useKeyboard(): void {
       if (event.code === 'Slash') {
         event.preventDefault()
         useChat.setState({ open: true, unread: 0, focusOnOpen: true })
+        return
+      }
+      // C past the tour opens the CHAT, as its button does (owner, 2026-12-12: "C can be remapped to open the Chat"), in
+      // MAIN and VIEW alike. On the teaching list C keeps its own meanings (WALK's down, the black sun's view).
+      if (event.code === 'KeyC' && customModesApply() && !event.shiftKey) {
+        event.preventDefault()
+        if (!event.repeat) useChat.setState({ open: true, unread: 0, mentionsUnread: 0, focusOnOpen: false })
         return
       }
 
@@ -668,8 +691,8 @@ export function useKeyboard(): void {
         return
       }
 
-      // The spec-canonical "facing the black sun" orientation (section 11.3).
-      // In WALK, C is down, and in VIEW past the tour it flies down (both answered above).
+      // The spec-canonical "facing the black sun" orientation (section 11.3), on the teaching list.
+      // In WALK there C is down (answered above); past the tour C opens the CHAT (above).
       if (event.code === 'KeyC') {
         event.preventDefault()
         store.canonicalView()
@@ -719,8 +742,8 @@ export function useKeyboard(): void {
       // R and F travel along the axis perpendicular to the screen, which is
       // otherwise unreachable without rotating the view first. FAR and NEAR,
       // one cell at a time (arkinox, 2026-11-11: "R = FAR, F = NEAR again"), on the teaching list only: past the tour
-      // they are VIEW's screen-up and screen-down, as Space and C (owner, 2026-12-11; VIEW_FLY_KEYS, answered above),
-      // and FAR and NEAR are W and S with NUDGE open. Enter held is HOP HERE.
+      // they are VIEW's screen-up and screen-down (owner, 2026-12-11; VIEW_FLY_KEYS, answered above), R is SMASH in
+      // MAIN (2026-12-12), and FAR and NEAR are W and S with NUDGE open. Enter held is HOP HERE.
       if (event.code === 'KeyR' || event.code === 'KeyF') {
         event.preventDefault()
         // In WALK R and F are up and down, answered above.

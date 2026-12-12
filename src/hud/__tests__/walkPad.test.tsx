@@ -151,7 +151,7 @@ beforeEach(async () => {
 })
 
 describe('the WALK pad', () => {
-  it('DOWN wears GRAVITY and its key, Z, while gravity is on, and C as DOWN while it is off, with the tour on or off (owner, 2026-12-03: DOWN doubles as GRAVITY)', () => {
+  it('DOWN wears GRAVITY and its key, Z, while gravity is on, and F as DOWN while it is off, with the tour on or off (owner, 2026-12-03: DOWN doubles as GRAVITY; F its key since 2026-12-12)', () => {
     useWalk.getState().enter()
     const was = useTutorialSwitch.getState().value
     const hint = (b: Btn): unknown => (b.props.children as ReactNode[]).find((k) => isValidElement(k) && (k as Btn).props.className === 'touchpad__keyhint')
@@ -163,7 +163,7 @@ describe('the WALK pad', () => {
         useWalk.getState().setGravity(true)
         expect((hint(find('touchpad__key--down')) as Btn).props.children, `tour ${value ? 'on' : 'off'}`).toBe('Z')
         useWalk.getState().setGravity(false)
-        expect((hint(find('touchpad__key--down')) as Btn).props.children).toBe('C')
+        expect((hint(find('touchpad__key--down')) as Btn).props.children).toBe('F')
       }
     } finally {
       useTutorialSwitch.setState({ value: was })
@@ -213,11 +213,10 @@ describe('the WALK pad', () => {
     }
   })
 
-  // Each key from a fresh WALK at the same head, against its keyboard key.
+  // Each key from a fresh WALK at the same head, against its keyboard key. Past the tour R is SMASH and C the CHAT
+  // (owner, 2026-12-12), so JUMP is Space's and DOWN is F's.
   const pairs: Array<[string, string]> = [
     ['touchpad__key--jump', 'Space'],
-    ['touchpad__key--jump', 'KeyR'],
-    ['touchpad__key--down', 'KeyC'],
     ['touchpad__key--down', 'KeyF'],
   ]
   for (const [cls, code] of pairs) {
@@ -230,6 +229,8 @@ describe('the WALK pad', () => {
       expect(byKey).not.toEqual(home)
 
       useWalk.getState().enter()
+      // F and DOWN are one DOWN (store/downGravity.ts): a fresh press, not the second of a double press.
+      resetDownPresses()
       press(find(cls))
       expect(S().cursor).toEqual(byKey)
       useWalk.getState().exit()
@@ -237,28 +238,30 @@ describe('the WALK pad', () => {
   }
 
   // GO (owner, 2026-12-11: "R and F should do screen-UP and screen-DOWN just like Space and C (respectively) in both
-  // modes, Go and View"): with the camera tipped, where R and F used to go along the camera's own up, they now go where
-  // Space and C go, gravity off.
-  it('with the camera tipped back, R steps where Space does and F where C does, not along the camera\'s up', () => {
+  // modes, Go and View"): with the camera tipped, F, which used to go along the camera's own up, goes the way JUMP's
+  // opposite goes, gravity off, as Space does up.
+  it('with the camera tipped back, Space and F step where JUMP and DOWN do, not along the camera\'s up', () => {
     const level = S().axes()
     // The camera looking up past 45 degrees: the screen's up is what was the out axis, its out what was down.
     const tipped = { right: level.right, up: level.out, out: { axis: level.up.axis, dir: level.up.dir === 1 ? -1 : 1 } as const }
-    for (const [code, twin] of [['KeyR', 'Space'], ['KeyF', 'KeyC']] as const) {
+    for (const [code, cls] of [['Space', 'touchpad__key--jump'], ['KeyF', 'touchpad__key--down']] as const) {
       const home = { ...S().position }
+      resetDownPresses()
       useWalk.getState().enter()
       useCyberspace.setState({ screenAxes: tipped })
       keyDown(code)
       const byKey = { ...S().cursor }
       useWalk.getState().exit()
+      resetDownPresses()
       useWalk.getState().enter()
       useCyberspace.setState({ screenAxes: tipped })
-      keyDown(twin)
-      const byTwin = { ...S().cursor }
+      press(find(cls))
+      const byPad = { ...S().cursor }
       useWalk.getState().exit()
       useCyberspace.setState({ screenAxes: null })
       expect(byKey, code).not.toEqual(home)
-      expect(byKey, `${code} as ${twin}`).toEqual(byTwin)
-      // Not along the tipped camera's up, where R and F went before.
+      expect(byKey, `${code} as ${cls}`).toEqual(byPad)
+      // Not along the tipped camera's up, where F went before.
       const moved = (['x', 'y', 'z'] as const).find((k) => byKey[k] !== home[k])
       expect(moved, code).not.toBe(tipped.up.axis)
     }
@@ -286,13 +289,13 @@ describe('the WALK pad', () => {
     const sub = (): unknown => ((down().props.children as ReactNode[]).find((k) => isValidElement(k) && (k as Btn).props.className === 'touchpad__sub') as Btn).props.children
     expect(sub()).toBe('GRAVITY')
     expect(String(down().props.className)).toContain('is-gravity')
-    expect(down().props.title).toBe('Gravity is on. Tap to turn it off (Z)')
-    expect(find('touchpad__key--jump').props.title).toBe('Jump (Space or R). Press again in the air to double jump.')
+    expect(down().props.title).toBe('Gravity is on. Tap to turn it off (Z, or F twice)')
+    expect(find('touchpad__key--jump').props.title).toBe('Jump (Space). Press again in the air to double jump.')
     press(down())
     expect(useWalk.getState().gravity).toBe(false)
     expect(sub()).toBe('DOWN')
     expect(String(down().props.className)).not.toContain('is-gravity')
-    expect(down().props.title).toBe('Down one cell (C). Double press to turn gravity on (Z)')
+    expect(down().props.title).toBe('Down one cell (F). Double press to turn gravity on (Z, or F twice)')
     // One press is a step down, as ever; a second within DOUBLE_PRESS_MS turns gravity on and is no step.
     const t0 = 10_000
     expect(pressDown(t0)).toBe('step')

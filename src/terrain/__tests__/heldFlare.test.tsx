@@ -54,6 +54,17 @@ describe('a flare in your hand', () => {
     expect(shown(m)).toBe(false)
   })
 
+  it('straight from one flare slot to another, never draws the old colour, not even for a frame', async () => {
+    const m = await mount(createElement(HeldFlare))
+    await choose(1)
+    expect(drawn.shards.at(-1)).toBe('flare-42')
+    drawn.shards.length = 0
+    await choose(2)
+    expect(shown(m)).toBe(true)
+    expect(drawn.shards.length).toBeGreaterThan(0)
+    expect(drawn.shards.every((id) => id === 'flare-197')).toBe(true)
+  })
+
   it('hides while the only one of its colour burns, and stays while another is free', async () => {
     const m = await mount(createElement(HeldFlare))
     await choose(1)

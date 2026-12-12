@@ -64,6 +64,8 @@ export function HeldFlare(): JSX.Element | null {
   // The last flare shown stays drawn while hidden, so the kept canvas has something to show again at once.
   const [shownBlock, setShownBlock] = useState(block)
   useEffect(() => { if (block) setShownBlock(block) }, [block])
+  // The chosen flare at once (straight from one flare slot to another never shows the old colour a frame); the last one while hidden.
+  const drawn = block || shownBlock
   // A dip each time one is lit from it (its free count goes down while the slot stays chosen).
   const [dip, setDip] = useState(0)
   const was = useRef({ block, left: free - burning })
@@ -72,7 +74,7 @@ export function HeldFlare(): JSX.Element | null {
     if (block && block === was.current.block && left < was.current.left) setDip((d) => d + 1)
     was.current = { block, left }
   }, [block, free, burning])
-  if (!shownBlock) return null
+  if (!drawn) return null
   return (
     <div className={`terrain-held terrain-held--charge terrain-held--flare${walking ? ' is-walking' : ''}`} aria-hidden style={on ? undefined : { visibility: 'hidden' }}>
       <div className={`terrain-held-charge__dip${dip ? (dip % 2 ? ' is-dip-a' : ' is-dip-b') : ''}`}>
@@ -80,12 +82,12 @@ export function HeldFlare(): JSX.Element | null {
           <div className="terrain-held-charge__view">
             {kept && (
             <Canvas dpr={heldDpr()} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={{ fov: HELD_FOV, near: 0.05, far: 40, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
-              <Redraw block={shownBlock} shown={on} />
+              <Redraw block={drawn} shown={on} />
               <ShardLights />
               <group position={[0, FLARE_HELD.lift, -FIT.depth]} rotation={[FLARE_HELD.tilt, FLARE_HELD.turn, FLARE_HELD.lean, 'XYZ']}>
                 <group scale={FLARE_HELD.scale}>
                   <group position={[-FIT.centre[0], -FIT.centre[1], -FIT.centre[2]]}>
-                    <ShardMesh shard={flareModel(shownBlock)} lit still />
+                    <ShardMesh shard={flareModel(drawn)} lit still />
                   </group>
                 </group>
               </group>

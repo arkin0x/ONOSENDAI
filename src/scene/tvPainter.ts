@@ -2043,7 +2043,7 @@ export class TvPainter {
       const day = `${date.getUTCDate()} ${['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][date.getUTCMonth()]} ${date.getUTCFullYear()}`
       // A developed plot has no ground to name: PLOT, DEVELOPED and the date.
       if (item.developed) this.caption(tx, ty + (narrow || stacked ? 0 : stage / 2 - 40 * s), textW, 'PLOT', 'DEVELOPED', day, s)
-      else this.caption(tx, ty + (narrow || stacked ? 0 : stage / 2 - 40 * s), textW, 'SURVEYED', item.ground.toUpperCase(), item.hardness !== null ? `HARDNESS ${item.hardness} OF 16 · ${day}` : day, s)
+      else this.caption(tx, ty + (narrow || stacked ? 0 : stage / 2 - 40 * s), textW, 'SURVEYED', item.ground.toUpperCase(), item.hardness !== null ? `HARDNESS ${item.hardness} OF ${item.folded ? 8 : 16} · ${day}` : day, s)
     } else if (item.kind === 'comment') {
       // The commenter as a photograph: their avatar turning, else their picture.
       const ox = sx + (stacked ? (pw - 2 * pad - stage) / 2 : 0)

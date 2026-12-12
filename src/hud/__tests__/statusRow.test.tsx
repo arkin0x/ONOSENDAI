@@ -276,7 +276,7 @@ describe('the notice line: one at a time, +N for the rest', () => {
     expect(css).toContain('.explorer:has(> .fluidnote.is-on) ~ .hudnotices { visibility: hidden; pointer-events: none; }')
     // The note and the line are siblings in the row group, the note's explorer first, as the selector needs.
     const app = readFileSync(resolve(__dirname, '../../App.tsx'), 'utf8')
-    const row = app.indexOf('<ChainExplorer quiet={touring || tvOn} beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /></>} />')
+    const row = app.indexOf('<ChainExplorer quiet={touring || tvOn} beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /><FlareChip /></>} />')
     expect(row).toBeGreaterThan(-1)
     expect(app.indexOf('<NoticeLine />', row)).toBeGreaterThan(row)
     expect(app.slice(row, app.indexOf('<NoticeLine />', row))).not.toContain('</div>')

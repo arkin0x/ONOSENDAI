@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  autoLabel, cardOfSnapshot, chunkCentre, chunkKeyAt, chunkName, chunkWords, gibsonWords, roundedLog2, promptLine, snapshotOf, wayWords, whereIs, locatorPoint, topFinds, sunBearing, type Facing,
+  autoLabel, cardOfSnapshot, chunkCentre, chunkKeyAt, chunkName, chunkWords, gibsonWords, roundedLog2, promptLine, sameSnapshot, snapshotOf, wayWords, whereIs, locatorPoint, topFinds, sunBearing, type Facing,
 } from '../terrain/starredChunk'
 import { Euler, Quaternion } from 'three'
 import { viewHeading } from '../direction'
@@ -17,7 +17,7 @@ import { canonicalQuaternion, viewAxes } from '../space'
 import { chunkKey, parseChunkKey } from '../terrain/coords'
 import { surveyCard, assayBlocks } from '../terrain/assay'
 import { CELLS, idx } from '../terrain/coords'
-import type { ChunkSnapshot } from '../starredChunksRecord'
+import { validSnapshot, type ChunkSnapshot } from '../starredChunksRecord'
 
 const BASE = { x: 0x1234567890abcdef12340n, y: 0xfedcba0987654321fed80n, z: 0x0f0f0f0f0f0f0f0f0f0e0n }
 const key = (dx: number, dy: number, dz: number, plane = 0): string => chunkKey({ x: BASE.x + BigInt(dx * 32), y: BASE.y + BigInt(dy * 32), z: BASE.z + BigInt(dz * 32), plane })
@@ -181,6 +181,25 @@ describe('the saved card', () => {
     expect(Array.from(back.strata)).toEqual(Array.from(card.strata))
     expect(back.total).toBe(card.total)
     expect(back.minedTotal).toBe(12)
+    expect(s.h).toBeUndefined()
+    expect(back.hardness).toEqual({ max: 14, mean: 11.23 })
+  })
+
+  it('a revision 4 card keeps its hardness folded (|K - 8|, out of 8) through the record, and a revision 3 card does not', () => {
+    const b = new Uint8Array(CELLS).fill(1)
+    const card4 = surveyCard(assayBlocks(b), { family: 'frozen', maxK: 6, meanK: 4.5, top: 6, folded: { maxHardness: 6, meanHardness: 3.456 } })
+    expect(card4.hardness).toEqual({ max: 6, mean: 3.456, folded: true })
+    const s4 = snapshotOf(card4, null)
+    expect([s4.k, s4.m, s4.h]).toEqual([6, 3.46, 1])
+    // Through the sealed record's reader, and back to a card.
+    const read = validSnapshot(JSON.parse(JSON.stringify(s4)))!
+    expect(read.h).toBe(1)
+    expect(cardOfSnapshot(read).hardness).toEqual({ max: 6, mean: 3.46, folded: true })
+    // A snapshot that changes only from folded to not is a change.
+    expect(sameSnapshot(s4, { ...s4, h: undefined })).toBe(false)
+    const s3 = snapshotOf(surveyCard(assayBlocks(b), { family: 'frozen', maxK: 6, meanK: 4.5, top: 6 }), null)
+    expect(s3.h).toBeUndefined()
+    expect(validSnapshot({ ...s3, h: 2 })!.h).toBeUndefined()
   })
 })
 

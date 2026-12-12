@@ -386,7 +386,7 @@ function tellMerged(me: string): void {
 
 /** `delta` on this device's entry: only ever raising its numbers. */
 function recordInto(l: InventoryLocal, delta: InventoryDelta, nowS: number, madeAt?: number): InventoryLocal {
-  const important = delta.compiler || (delta.add.charge ?? 0) > 0
+  const important = delta.compiler || (delta.add.charge ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_'))
   return { ...l, rec: withDelta(l.rec, l.device, delta, nowS, madeAt ?? nowS), real: l.real + 1, own: l.own + (important ? 1 : 0) }
 }
 
@@ -416,7 +416,7 @@ export function noteInventory(owner: string, prev: Inventory, next: Inventory): 
   if (emptyDelta(delta)) return next
   const nowS = Math.floor(D.now() / 1000)
   void change(owner, (l) => recordInto(l, delta, nowS), D)
-  const important = delta.compiler || (delta.add.charge ?? 0) > 0
+  const important = delta.compiler || (delta.add.charge ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_'))
   if (useInventorySync.getState().enabled && owner === D.self()) schedule(important ? OWN_QUIET_MS : QUIET_MS)
   const local = localFor(owner, D)
   return withOwn(local, drives(local) ? heldAfter(next, local.rec, delta) : next)

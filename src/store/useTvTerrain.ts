@@ -57,6 +57,7 @@ import { BURST_MS, DROP_MS, GHOST_AHEAD_S, diffBlocks, ghostCells, type BlockDif
 import { pruneStays, shotOpensAt, type Shot, type SurveyFacts } from '../lib/tv/director'
 import { GROUND_LOOK } from '../lib/terrain/assay'
 import { OPEN_GROUND, type GroundRevision } from '../lib/terrain/groundRevision'
+import { hardnessFolded } from '../lib/terrain/generate'
 import type { Position } from '../lib/space'
 import { useMutes } from './useMutes'
 import { useLayers } from './useLayers'
@@ -596,18 +597,20 @@ export async function describeStays(shot: Shot, r: TvTerrainReader, id: number):
     let survey: SurveyFacts | undefined
     if (first && a) {
       const developed = a.baseRevision === OPEN_GROUND
-      let ground = 'Open', rock: number | null = null, hardness: number | null = null
+      let ground = 'Open', rock: number | null = null, hardness: number | null = null, folded = false
       if (!developed && a.baseRevision !== null && client) {
         try {
           const g = await client.generateChunk(chunk, a.baseRevision as GroundRevision)
           const look = GROUND_LOOK[g.family]
           ground = look?.name ?? g.family
           rock = look?.rock ?? g.top
-          hardness = g.maxK
+          // Revision 4 reads hardness folded, |K - 8| of the most extreme cube (out of 8), as its survey card does.
+          folded = hardnessFolded(a.baseRevision as GroundRevision)
+          hardness = folded ? g.maxHardness : g.maxK
         } catch { /* the card says what it knows */ }
       }
       if (id !== run) return
-      survey = { ground, rock, hardness, surveyed: plane!.surveyed, developed }
+      survey = { ground, rock, hardness, ...(folded ? { folded } : {}), surveyed: plane!.surveyed, developed }
     }
     b.edit = { kind: first ? 'survey' : d.removedAll > d.placedAll ? 'mine' : 'build', placed: d.placedAll, removed: d.removedAll, ...(survey ? { survey } : {}) }
   }

@@ -48,7 +48,7 @@ vi.mock('zustand', async (importOriginal) => {
 
 import { NowPlayingChip } from '../NowPlaying'
 import { useStatusPanel } from '../statusPanels'
-import { boxesIn, fitStatusRow, liftFoldArrow, readFoldLift, topIn } from '../InstrumentStack'
+import { boxesIn, fitStatusRow, flareChipFits, liftFoldArrow, readFoldLift, topIn } from '../InstrumentStack'
 import { cardKey, useHiddenAudio, worldKey, type AudioEntry } from '../../store/useHiddenAudio'
 import { useSoundMutes } from '../../store/useSoundMutes'
 import { useTvMusic } from '../../store/useTvMusic'
@@ -73,7 +73,7 @@ const two: Record<string, AudioEntry> = { ...one, [cardKey('c1')]: { phase: 'pla
 
 const markup: Record<string, string> = {}
 
-type Chips = { nearby: false | number | 'plus'; people: boolean }
+type Chips = { nearby: false | number | 'plus'; people: boolean; flare?: boolean }
 const ALL: Chips = { nearby: 4, people: true }
 
 /**
@@ -86,7 +86,10 @@ const stack = (audio: string, view: boolean, chips: Chips = ALL): string => '<di
   + '<span class="explorer__bar"><i></i></span><span class="livedot livedot--live"></span><svg class="explorer__chev" width="12" height="12"></svg></button>'
   + (chips.nearby === false ? '' : `<button class="statchip statchip--nearby chamfered${chips.nearby === 'plus' ? ' is-fresh' : ''}"><svg width="13" height="13"></svg><span class="statchip__n">${chips.nearby === 'plus' ? 168 : chips.nearby}</span>${chips.nearby === 'plus' ? '<span class="statchip__plus">+12</span>' : ''}</button>`)
   + (chips.people ? '<div class="statchip-wrap" role="status"><button class="statchip statchip--presence chamfered"><svg width="13" height="13"></svg><span class="statchip__n">2</span></button></div>' : '')
-  + `${audio}</div></div>`
+  + audio
+  // A beacon flare's chip after NOW PLAYING (hud/FlareChip.tsx): the lighter's face, the flame, +N for the others.
+  + (chips.flare ? '<button class="statchip statchip--flare chamfered"><span class="pfp pfp--fallback" style="width:18px;height:18px"></span><span class="flare-mark"><svg width="13" height="13"></svg></span><span class="statchip__plus">+3</span></button>' : '')
+  + '</div></div>'
   + '<div class="hudnotices" role="status"><div class="hudnotices__first"><button class="hudnotice hudnotice--warn chamfered"><span class="hudnotice__words">PUBLISHING PAUSED</span></button></div></div></div>'
   + '<div class="instruments__group instruments__group--return"></div><div class="instruments__group instruments__group--status">'
   + '<div class="hyperbar presence hyperbar--found" role="status"><button class="presence__head"><svg width="12" height="12"></svg><span class="hyperbar__label">TAP FOR SOUND 1</span></button></div></div>'
@@ -173,8 +176,8 @@ async function measure(w: number, h: number, mode: 'MAIN' | 'VIEW'): Promise<Rec
 }
 
 describe('NOW PLAYING is in the status row', () => {
-  it('App hands it to the row with NEARBY and who is here, last, and no longer draws it among the statuses', () => {
-    expect(APP).toContain('beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /></>}')
+  it('App hands it to the row with NEARBY and who is here, after them (a flare\'s chip after it), and no longer draws it among the statuses', () => {
+    expect(APP).toContain('beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /><FlareChip /></>}')
     expect(APP.match(/<NowPlayingChip \/>/g)).toHaveLength(1)
   })
 })
@@ -278,6 +281,49 @@ describe.skipIf(!HAVE_CHROMIUM)('what is under the status row starts right under
           if (mode === 'VIEW') expect(Math.abs(by), `${st.name}: VIEW's row keeps one line`).toBeLessThanOrEqual(0.5)
           under[st.name].forEach((t, i) => expect(Math.abs(t - first[i] - by), `${st.name}: ${['the notice line', 'TAP FOR SOUND', 'the fold arrow'][i]} at ${t}, was ${first[i]}, the row's foot moved ${by}`).toBeLessThanOrEqual(0.5))
         }
+      }, 60_000)
+    }
+  }
+})
+
+describe.skipIf(!HAVE_CHROMIUM)('a beacon flare\'s chip after NOW PLAYING (review of #1250)', () => {
+  for (const { name, w, h } of SIZES.filter((s) => s.w < 400)) {
+    for (const mode of ['MAIN', 'VIEW'] as const) {
+      it(`${name} ${mode}: every chip showing, NOW PLAYING and everything under the row stay where they were`, async () => {
+        const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true })
+        const tab = await ctx.newPage()
+        await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+        await tab.setContent('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
+          + `<style>${CHAMFER}\n${CSS}\nbody{background:linear-gradient(160deg,#0a2a3a,#03070c)} *{transition:none !important; animation:none !important}</style></head><body><div class="app"></div></body></html>`)
+        const look = async (flare: boolean): Promise<{ audio: Box; under: number[]; flare: Box | null; chain: Box; drawn: boolean }> => {
+          await setStack(tab, stack(markup.one!, mode === 'VIEW', { nearby: 'plus', people: true, flare }))
+          // The chip drawn only where it fits, as hud/FlareChip.tsx does before paint.
+          await tab.evaluate(`(() => { const c = document.querySelector('.statchip--flare'); if (c) c.style.display = (${flareChipFits.toString()})(c) ? '' : 'none' })()`)
+          return tab.evaluate(() => {
+            const box = (e: Element | null): { l: number; t: number; r: number; b: number } | null => {
+              if (!e) return null
+              const r = e.getBoundingClientRect()
+              return { l: r.left, t: r.top, r: r.right, b: r.bottom }
+            }
+            return {
+              audio: box(document.querySelector('.statchip--audio'))!,
+              chain: box(document.querySelector('.explorer__toggle--compact'))!,
+              flare: box(document.querySelector('.statchip--flare')),
+              drawn: !!document.querySelector('.statchip--flare') && (document.querySelector('.statchip--flare') as HTMLElement).style.display !== 'none',
+              under: ['.hudnotices', '.instruments__group--status > *', '.chipfold'].map((q) => document.querySelector(q)!.getBoundingClientRect().top),
+            }
+          })
+        }
+        const without = await look(false)
+        const withFlare = await look(true)
+        if (SHOTS || process.env.FLARE_ROW_SHOTS) await tab.screenshot({ path: `${process.env.FLARE_ROW_SHOTS ?? SHOTS}/row-every-chip-${w}x${h}-${mode.toLowerCase()}.png` })
+        await ctx.close()
+        console.log(`flare chip ${name} ${mode}: ${withFlare.drawn ? `drawn, top ${withFlare.flare!.t} (CHAIN ${withFlare.chain.t}), right ${withFlare.flare!.r} of ${w}` : 'no room: not drawn'}`)
+        expect(withFlare.audio, 'NOW PLAYING never moves for the flare chip').toEqual(without.audio)
+        if (withFlare.drawn) expect(withFlare.flare!.r, 'the flare chip inside the screen').toBeLessThanOrEqual(w)
+        // MAIN keeps a second line on a phone: the chip has room there.
+        if (mode === 'MAIN') expect(withFlare.drawn, 'MAIN draws it').toBe(true)
+        withFlare.under.forEach((t, i) => expect(Math.abs(t - without.under[i]), `${['the notice line', 'TAP FOR SOUND', 'the fold arrow'][i]} at ${t}, was ${without.under[i]}`).toBeLessThanOrEqual(0.5))
       }, 60_000)
     }
   }

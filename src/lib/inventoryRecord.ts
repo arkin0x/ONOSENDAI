@@ -79,6 +79,7 @@ import { fromBase64, newRecordKey, openShard, sealShard, shardContent, toBase64 
 import { extrasOf, isDeviceId, mergeExtra, newDeviceId, type Extra } from './miningRecord'
 import { HOTBAR_SLOTS, withCharges, withCompiler, type Inventory } from './terrain/terrainDb'
 import { freeSlot } from './terrain/hotbarSlots'
+import { flareItem, flareItemBlock } from './flare/flareItem'
 
 export { newDeviceId, isDeviceId, newRecordKey, openShard as openRecord, sealShard as sealRecord, shardContent as recordContent }
 
@@ -381,6 +382,8 @@ export function deltaOf(prev: Inventory, next: Inventory): InventoryDelta {
   const note = (item: string, d: number): void => { if (d > 0) out.add[item] = d; else if (d < 0) out.spend[item] = -d }
   for (const id of new Set([...Object.keys(prev.counts), ...Object.keys(next.counts)])) note(id, (next.counts[Number(id)] ?? 0) - (prev.counts[Number(id)] ?? 0))
   note(CHARGE, (next.charges ?? 0) - (prev.charges ?? 0))
+  // Beacon flares, one item per colour (lib/flare/flareItem.ts): a lighting never changes the count, a compile adds one.
+  for (const b of new Set([...Object.keys(prev.flares ?? {}), ...Object.keys(next.flares ?? {})])) note(flareItem(Number(b)), (next.flares?.[Number(b)] ?? 0) - (prev.flares?.[Number(b)] ?? 0))
   return out
 }
 
@@ -433,6 +436,20 @@ export function inventoryFrom(inv: Inventory, r: InventoryRecord): Inventory {
   if (r.tools[COMPILER] !== undefined && out.compiler !== 'made') out = withCompiler(out, 'made')
   // The charges once any device had any, or this one shows them: on the bar the first time, then only the count (terrainDb.ts withCharges).
   if (out.charges !== undefined || knowsItem(r, CHARGE)) out = withCharges(out, heldOf(totals, CHARGE))
+  // Beacon flares, by colour, as the totals say.
+  const flares: Record<number, number> = {}
+  for (const k of Object.keys(totals)) {
+    const b = flareItemBlock(k)
+    const n = b === null ? 0 : heldOf(totals, k)
+    if (b !== null && n > 0) flares[b] = n
+  }
+  const had = out.flares ?? {}
+  const same = Object.keys(flares).length === Object.keys(had).length && Object.entries(flares).every(([k, n]) => had[Number(k)] === n)
+  if (!same) {
+    const { flares: _old, ...rest } = out
+    void _old
+    out = Object.keys(flares).length ? { ...rest, flares } : rest
+  }
   return out
 }
 
@@ -447,6 +464,16 @@ export function heldAfter(next: Inventory, r: InventoryRecord, delta: InventoryD
   for (const k of new Set([...Object.keys(delta.add), ...Object.keys(delta.spend)])) {
     if (k === CHARGE) {
       if (out.charges !== undefined && out.charges !== heldOf(totals, CHARGE)) out = withCharges(out, heldOf(totals, CHARGE))
+      continue
+    }
+    const fb = flareItemBlock(k)
+    if (fb !== null) {
+      const n = heldOf(totals, k)
+      if ((out.flares?.[fb] ?? 0) === n) continue
+      const flares = { ...out.flares }
+      if (n > 0) flares[fb] = n
+      else delete flares[fb]
+      out = { ...out, flares }
       continue
     }
     const id = Number(k)

@@ -17,14 +17,17 @@
  * stays valid until a `builder-retire` tag retires it, and a retired key
  * voids every layer it ever signed (the owner's Blocks design, 2026-11-25).
  *
- * Named once, a key's naming falls behind as the player moves on, and a
- * reader finds it only by paging back through their moves (the relay
+ * Named once, a key's naming fell behind as the player moved on, and a
+ * reader found it only by paging back through their moves (the relay
  * indexes no `builder` tag): the owner's phone key, named on 2026-11-25,
  * lay 37,000 moves back by 2026-12-10, past every page a reader reads, so
- * none of its Cyber City showed to anyone (bug #67). So while this device
- * builds, its key is named again whenever its newest naming has fallen more
- * than RENAME_AFTER_MOVES moves behind (store/terrainShare.ts checkRename
- * decides; here it is owed, once, on the next movement action). §4.2 lets a
+ * none of its Cyber City showed to anyone (bug #67). Every naming now carries
+ * `["b", "<hex>"]` beside its `builder` tag (builderTags.ts namingTags;
+ * cyberspace #142), so a reader finds it with one `#b` filter wherever it
+ * lies. A key with no such naming on the relay (named before that tag) is
+ * named again, once, on the next move (§4.2, "Naming again":
+ * store/terrainShare.ts checkRename decides; here it is owed); a key that has
+ * one is never named again for the moves since or a derez. §4.2 lets a
  * writer name a key on any number of actions, and §4.5 keeps the tag out of
  * the chain rules. A key retired here, or on the relay, is never named
  * again: a naming after an `all` would bring the key back (§4.4 rule 3).
@@ -45,22 +48,6 @@ import { BUILDER_RETIRE_TAG, BUILDER_TAG, RETIRE_INDEX_TAG, namingTags, onAction
 /** How many signed actions carrying a tag are remembered while waiting for one to reach the relay. */
 export const CANDIDATES_KEPT = 32
 
-/**
- * How far (in the identity's moves on the canonical relay) a key's newest
- * naming may fall behind while this device builds before it is named again.
- * Readers look for a naming in the newest 10,000 moves (builderStatus.ts
- * NAMING_PAGES of NAMING_PAGE), in the 5,000 before the key's oldest layer
- * (NEAR_FAR_PAGES of HINT_PAGE) and in the 2,000 before its newest layer
- * (NEWEST_PAGES of HINT_PAGE). Every layer this device publishes then has a
- * naming at most about 1,000 moves before it (or on the move just after it),
- * so the read back from the newest layer finds it with 1,000 moves to spare
- * for the moves other devices make between a check and a publish (the owner
- * made 809 in his busiest ten minutes). About twice a day at the owner's pace
- * (37,500 moves in 17 days); each costs one tag on a move he makes anyway.
- */
-export const RENAME_AFTER_MOVES = 1_000
-/** When the relay cannot count the moves since a naming: named again once it is older than this (s). */
-export const RENAME_FALLBACK_S = 60 * 60
 /** A re-naming signed but not yet found on the relay is owed again only after this long (ms): at most one a period, never a loop. */
 export const RENAME_RETRY_MS = 10 * 60_000
 /**
@@ -88,15 +75,17 @@ export interface BuilderKeyRow {
   /** When each action signed carrying its `builder` tag was made (unix s), by id, while it waits to be found on the relay. */
   signedAt?: Record<string, number>
   /**
-   * Named again (RENAME_AFTER_MOVES): `owed` on the next movement action, once;
+   * Named again (no naming of it with `b` on the relay, checkRename): `owed` on the next movement action, once;
    * `signed`, the actions that carried it, not yet found on the relay; `at`
    * (ms) when the last of them was signed, so it is owed again only after
    * RENAME_RETRY_MS if none reaches the relay; `owedAt` (ms) when it was
    * owed (it lapses RENAME_OWED_MS on); `clearedAt` (ms) when the relay last
    * showed no retirement of the key (the tag goes on a move only within
-   * RENAME_CLEAR_MS of it).
+   * RENAME_CLEAR_MS of it); `lastSignedAt` (ms) when a move last carried a
+   * naming again, kept once it is found, so there is one a RENAME_RETRY_MS
+   * at most whatever the relay answers.
    */
-  rename?: { owed: boolean; signed: string[]; at: number; owedAt?: number; clearedAt?: number }
+  rename?: { owed: boolean; signed: string[]; at: number; owedAt?: number; clearedAt?: number; lastSignedAt?: number }
   /** The relay holds a retirement of this key (by name, or an `all` after its newest naming): its id. Never named again, and not asked about again. */
   voidOnRelay?: string
 }
@@ -143,7 +132,7 @@ export function owedTags(rec: BuilderRecord | undefined, now: number = Date.now(
   const out: string[][] = []
   const cur = rec.keys.find((k) => k.pub === rec.current)
   if (cur && cur.named === null && !cur.retire) out.push(...namingTags(cur.pub))
-  // Named again, once, when its newest naming fell too far behind (RENAME_AFTER_MOVES): the same tags the first naming
+  // Named again, once, when the relay holds no naming of it with `b` (checkRename): the same tags the first naming
   // carries. Only while owed and not lapsed, and only within RENAME_CLEAR_MS of the relay showing no retirement of it.
   else if (cur && cur.named !== null && !cur.retire && !cur.voidOnRelay && owedLive(cur, now) && now - (cur.rename?.clearedAt ?? -Infinity) < RENAME_CLEAR_MS) out.push(...namingTags(cur.pub))
   for (const k of rec.keys) {
@@ -242,7 +231,7 @@ export function noteSigned(ev: { id: string; pubkey: string; tags: string[][]; c
     // A naming again (owed, or one a WALK step proved before it was settled carries): no longer owed, waiting to be found.
     if (t[0] === BUILDER_TAG && k.named !== null && !k.retire && !(k.rename?.signed ?? []).includes(ev.id)) {
       const signed = [...(k.rename?.signed ?? []), ev.id].slice(-CANDIDATES_KEPT)
-      k.rename = { owed: false, signed, at: now }
+      k.rename = { owed: false, signed, at: now, lastSignedAt: now }
       noteSignedAt(k, signed, ev)
       touched = true
     }
@@ -318,15 +307,18 @@ export function retireCurrent(owner: string, now: number = Date.now()): BuilderR
 /**
  * This device's current key for an identity when it may be named again now:
  * named on the relay, not retired here or there, not owed already (an owed one
- * that lapsed may be), and no naming again signed within RENAME_RETRY_MS that
- * the relay may still be about to show. Whether its naming has fallen behind,
- * and whether the relay retired it, is store/terrainShare.ts checkRename's to
- * find out.
+ * that lapsed may be), and no naming again signed within RENAME_RETRY_MS,
+ * whether the relay shows it yet or not. Whether readers can find its naming
+ * with one filter, and whether the relay retired it, is
+ * store/terrainShare.ts checkRename's to find out.
  */
 export function renameCandidate(owner: string, now: number = Date.now()): BuilderKeyRow | null {
   const k = namedKey(owner)
   if (!k || k.voidOnRelay || owedLive(k, now)) return null
   if (k.rename && k.rename.signed.length > 0 && now - k.rename.at < RENAME_RETRY_MS) return null
+  // Never more than one naming again a RENAME_RETRY_MS, found on the relay or not: one found by id that a `#b` question
+  // does not answer for (a relay that indexes it late, or not at all) would otherwise be named again at every check.
+  if (k.rename?.lastSignedAt !== undefined && now - k.rename.lastSignedAt < RENAME_RETRY_MS) return null
   return k
 }
 
@@ -354,7 +346,7 @@ export function oweRename(owner: string, pub: string, now: number = Date.now()):
   const rec = records.get(owner)
   const k = rec?.keys.find((r) => r.pub === pub)
   if (!rec || !k || rec.current !== pub || k.named === null || k.retire || k.voidOnRelay || owedLive(k, now)) return false
-  k.rename = { owed: true, signed: k.rename?.signed ?? [], at: now, owedAt: now, clearedAt: now }
+  k.rename = { ...k.rename, owed: true, signed: k.rename?.signed ?? [], at: now, owedAt: now, clearedAt: now }
   changed(rec)
   return true
 }

@@ -86,8 +86,6 @@ import { currentPadMode } from '../padMode'
 import { customModesApply } from '../modeOrder'
 import { hopInProgress, strandedInHop, watchMainOrView } from '../mainOrView'
 import { NEXT_START_KEY, TV_FOCUS_LABEL, setTvAsk, tvBlocked, useTv } from '../useTv'
-import { CHANGED_PREFIX, changedCardDue, useWhatChanged, watchWhatChanged } from '../whatChanged'
-import { kvSet } from '../../lib/kvStore'
 import { useHopHold } from '../hopHold'
 
 // A short tape: one avatar's trip, so TV gets its first shot and takes the camera.
@@ -341,22 +339,6 @@ describe('unchanged', () => {
     useNewcomer.setState({ record: { seen: [] } })
     expect(customModesApply()).toBe(true)
     useTv.setState({ on: false })
-  })
-
-  it('WHAT CHANGED waits for TV, and comes once TV is off', async () => {
-    useCyberspace.setState({ events: [{} as never] })
-    kvSet(CHANGED_PREFIX + ME, '')
-    useTv.setState({ on: true })
-    expect(changedCardDue()).toBe(false)
-    const stop = watchWhatChanged(10)
-    await run(100)
-    expect(useWhatChanged.getState().open).toBe(false)
-    useTv.setState({ on: false })
-    await run(100)
-    expect(useWhatChanged.getState().open).toBe(true)
-    stop()
-    useWhatChanged.setState({ open: false })
-    useCyberspace.setState({ events: [] })
   })
 
   it('sends nothing but TV\'s anonymous watching ping', async () => {

@@ -3,7 +3,7 @@
  * would cost, and what the chain has cost so far.
  */
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useViewDraft } from '../store/viewDraft'
 import { formatBig, formatStep } from '../lib/space'
 import { formatCellSizeLong } from 'sno-core/scale'
@@ -12,7 +12,7 @@ import { canonicalViewAt, forgetView, parseViewAt, readRecentViews, rememberView
 import { coordLink, placeHex, typedCoordRoute } from '../lib/coordRoute'
 import { openCoordLink } from '../store/useCoordRoute'
 import { useCyberspace, type CyberspaceState } from '../store/useCyberspace'
-import { sectorTag, xyzToSectorId, type Plane } from 'cyberspace-core'
+import { sectorTag, terrainK, xyzToSectorId, type Plane } from 'cyberspace-core'
 import type { Position } from '../lib/space'
 import { useBuilder } from '../store/useBuilder'
 import { padMode, type PadMode } from '../store/padMode'
@@ -179,12 +179,27 @@ const saveRecent = saveRecentViews
 export { useViewDraft }
 
 /**
- * A place as Position and View both show it: X, Y, Z and the sector, each
+ * The place's K (spec 5.2): the terrain height a hop to it pays on the
+ * temporal axis, 0 to 16, from the coordinate and its plane alone. The same
+ * figure the move label under the cursor quoted as k (scene/CoveringBox.tsx,
+ * estimateHopCost's terrainK), one per place, not per axis.
+ */
+export function placeK(position: Position, plane: Plane): number {
+  return terrainK(position.x, position.y, position.z, plane)
+}
+
+/**
+ * A place as Position and View both show it: X, Y, Z, the sector and K, each
  * copied raw on a tap (the grouping commas are for reading, not for pasting
  * into a filter or a script), then its coordinate and its /C/ link.
+ * K (arkinox, 2026-12-13: "at the very least the POSITION and VIEW panel
+ * should show the k value of the coord") is at most two digits, in the grid's
+ * fifth cell, so nothing moves as it changes.
  */
-function PlaceReadout({ position, sector, coordHex, linkHex }: { position: Position; sector: string; coordHex: string; linkHex: string }): JSX.Element {
+function PlaceReadout({ position, plane, sector, coordHex, linkHex }: { position: Position; plane: Plane; sector: string; coordHex: string; linkHex: string }): JSX.Element {
   const [copied, copy] = useCopied()
+  // Four SHA-256 for a place, once per place (lib/terrainCache.ts measures it near 54 us).
+  const k = useMemo(() => placeK(position, plane), [position, plane])
   const readout = (key: string, label: string, shown: string, raw: string): JSX.Element => (
     <div key={key}>
       <dt className={copied === key ? 'is-copied' : ''}>{copied === key ? 'Copied' : label}</dt>
@@ -198,6 +213,7 @@ function PlaceReadout({ position, sector, coordHex, linkHex }: { position: Posit
         {readout('y', 'Y', formatBig(position.y), position.y.toString())}
         {readout('z', 'Z', formatBig(position.z), position.z.toString())}
         {readout('sector', 'Sector', sector, sector)}
+        {readout('k', 'K', String(k), String(k))}
       </dl>
 
       <button className="hash copy" onClick={() => copy('coord', coordHex)} title="Tap to copy">
@@ -233,12 +249,13 @@ export function PositionPanel(): JSX.Element {
         <h2>Position</h2>
         <PlaneTag plane={plane} />
       </header>
-      <PlaceReadout position={position} sector={sector} coordHex={coordHex} linkHex={coordHex} />
+      <PlaceReadout position={position} plane={plane} sector={sector} coordHex={coordHex} linkHex={coordHex} />
       <SpeakeasyLine />
       <Explanation>
         Where your avatar stands: its X, Y and Z, the sector they fall in, and
-        the coordinate of your chain head. Tap any figure to copy it. LINK
-        copies a link that opens ONOSENDAI looking at your avatar. To look
+        the coordinate of your chain head. K is the place's terrain height,
+        0 to 16: the higher it is, the more work a hop there takes. Tap any
+        figure to copy it. LINK copies a link that opens ONOSENDAI looking at your avatar. To look
         somewhere else without moving, use the View panel. While LIVE,
         SPEAKEASY shows up when you are inside one: a private relay for that
         region. ADD RELAY adds it to your relays. The relay goes by the last
@@ -360,7 +377,7 @@ export function ViewAtPanel(): JSX.Element {
         <h2>View</h2>
         <PlaneTag plane={plane} />
       </header>
-      <PlaceReadout position={position} sector={sector} coordHex={coordHex} linkHex={coordHex} />
+      <PlaceReadout position={position} plane={plane} sector={sector} coordHex={coordHex} linkHex={coordHex} />
 
       {/* The free view: look at any place without walking there. Three axis
           values, or a coordinate as the tags carry it; the cursor comes along,

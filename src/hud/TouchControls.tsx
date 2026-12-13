@@ -120,7 +120,7 @@ import { backToLatest, useMainHistory } from '../store/mainHistory'
 import { useWalk } from '../store/useWalk'
 import { onAvatar, useBuilder } from '../store/useBuilder'
 import { buildHeld, commitSettling, cycleMode, goBack, leaveWalk, padMode, pressSecond, recall, wayBack, type PadMode } from '../store/padMode'
-import { DEFAULT_MODES, MAIN_VIEW_MODES, modeInfo, nextInRing, useEffectiveModes, useModeRoles, useModes } from '../store/modeOrder'
+import { DEFAULT_MODES, MAIN_VIEW_MODES, customModesApply, modeInfo, nextInRing, useEffectiveModes, useModeRoles, useModes } from '../store/modeOrder'
 import { useCover, useGuard, type GuardFolds } from '../hooks/useCover'
 import { cursorMoveKeys } from './cursorMoves'
 import { stepCursor } from '../store/cursorStep'
@@ -212,10 +212,11 @@ export interface PadKey {
  * | Key | Keyboard |
  * |---|---|
  * | JUMP | Space |
- * | DOWN | F (a quick double press of F switches gravity, as DOWN's) |
+ * | DOWN | F (past the tour a quick double press of F switches gravity, as DOWN's) |
  *
  * (owner, 2026-12-12: R is SMASH and C the CHAT past the tour; on the
- * teaching list R and C are up and down too.)
+ * teaching list R and C are up and down too, except R on its TERRAIN steps,
+ * where it is SMASH.)
  *
  * Under GRAVITY JUMP is a jump, and DOWN's button is GRAVITY: a single tap
  * (no repeat) turns gravity off (store/downGravity.ts). Absorbing a bounce is
@@ -227,7 +228,10 @@ export interface PadKey {
  *
  * Each key holds its direction while pressed (store/walkHold.ts).
  */
-export function walkPad(gravity: boolean, move: (name: MoveName) => () => void): PadKey[] {
+export function walkPad(gravity: boolean, move: (name: MoveName) => () => void, fTwice: boolean = customModesApply()): PadKey[] {
+  // The keyboard's F twice switches gravity past the tour only (hooks/useKeyboard.ts walkKeyDown): on the teaching list F
+  // is a plain step, so the hint names Z alone there.
+  const keys = fTwice ? '(Z, or F twice)' : '(Z)'
   // JUMP and DOWN are Space and F: up and down as you see the world, not tipped by LOOK (lib/walkKeys.ts).
   const key = (name: MoveName, view = false): Pick<PadKey, 'act' | 'hold'> => ({ act: move(name), hold: walkHeldDir(name, view) })
   return [
@@ -235,8 +239,8 @@ export function walkPad(gravity: boolean, move: (name: MoveName) => () => void):
     // DOWN doubles as GRAVITY (store/downGravity.ts, owner 2026-12-03): GRAVITY while gravity is on, a tap turns it
     // off; DOWN while it is off, a quick double press turns it on.
     downFace(gravity) === 'gravity'
-      ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'GRAVITY', title: 'Gravity is on. Tap to turn it off (Z, or F twice)', label: 'Gravity is on. Tap to turn it off', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true }
-      : { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: 'Down one cell (F). Double press to turn gravity on (Z, or F twice)', label: 'Down. Double press to turn gravity on', keyHint: 'F', onPress: () => pressDown() === 'gravity', ...key('down', true) },
+      ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'GRAVITY', title: `Gravity is on. Tap to turn it off ${keys}`, label: 'Gravity is on. Tap to turn it off', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true }
+      : { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: `Down one cell (F). Double press to turn gravity on ${keys}`, label: 'Down. Double press to turn gravity on', keyHint: 'F', onPress: () => pressDown() === 'gravity', ...key('down', true) },
   ]
 }
 
@@ -538,7 +542,7 @@ export function TouchControls(): JSX.Element {
   const padHint = (letter: string, arrow: string): string => (arrowKeys ? arrow : letter)
   // The six arrows are the MOVE card's too (hud/cursorMoves.tsx): one list, one step (store/cursorStep.ts stepCursor).
   const six = Object.fromEntries(cursorMoveKeys(padHint, arrowKeys ? VIEW_PAD_KEYS : {}).map((k) => [k.cell, { ...k, act: move(k.cell) }])) as Record<MoveName, PadKey>
-  const pad: PadKey[] = walking ? walkPad(gravity, move) : [
+  const pad: PadKey[] = walking ? walkPad(gravity, move, customModesApply()) : [
     six.away,
     six.up,
     six.toward,

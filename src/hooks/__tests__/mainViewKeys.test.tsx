@@ -77,6 +77,8 @@ import { useSmashHold } from '../../terrain/smashHold'
 import { useChat } from '../../store/useChat'
 import { DOUBLE_PRESS_MS, resetDownPresses } from '../../store/downGravity'
 import { terrainInput } from '../../terrain/terrainInput'
+import { useGame, type GameState } from '../../store/useGame'
+import { useSurveyHold } from '../../terrain/surveyHold'
 
 const S = () => useCyberspace.getState()
 
@@ -1015,6 +1017,79 @@ describe('TERRAIN\'s own keys in MAIN (terrainKeys): T and Escape never leave MA
       tapAt(50_000 + 200)
       expect(useWalk.getState().gravity).toBe(false)
     } finally { now.mockRestore(); useWalk.getState().setGravity(false); useWalk.getState().setHardGravity(hard); resetDownPresses() }
+  })
+
+  it('F, Z, F inside DOUBLE_PRESS_MS: Z breaks the double press, as Space does, so gravity stays on (review of #1263)', () => {
+    inMain()
+    useWalk.getState().setGravity(false)
+    const hard = useWalk.getState().hardGravity
+    useWalk.getState().setHardGravity(true)
+    resetDownPresses()
+    const now = vi.spyOn(performance, 'now')
+    const tapAt = (ms: number, code: string): void => { now.mockReturnValue(ms); press(code); fire('keyup', code) }
+    try {
+      tapAt(60_000, 'KeyF')
+      tapAt(60_100, 'KeyZ')
+      expect(useWalk.getState().gravity, 'Z turns gravity on').toBe(true)
+      tapAt(60_200, 'KeyF')
+      expect(useWalk.getState().gravity, 'the second F is a single F under gravity').toBe(true)
+    } finally { now.mockRestore(); useWalk.getState().setGravity(false); useWalk.getState().setHardGravity(hard); resetDownPresses() }
+  })
+
+  // Review of #1263 (blocker): with the workshop open over MAIN, TERRAIN's keys (heard first, capture) took R, F, Q, E,
+  // G and 1 to 6 from the bench, and R started a SMASH hold on the block behind it.
+  it('the workshop open over MAIN: R, F, Q, E, G and 1 to 6 reach the bench, nothing of TERRAIN starts, and Esc closes the workshop', () => {
+    inMain()
+    const stop = terrainKeys(window as unknown as EventTarget)
+    // The bench listens on the window, bubbling (workshop/Bench.tsx).
+    const bench: string[] = []
+    const onBench: Listener = (e) => { bench.push((e as { code: string }).code) }
+    if (!listeners.has('keydown')) listeners.set('keydown', new Set())
+    listeners.get('keydown')!.add(onBench)
+    // The workshop's own Esc (workshop/Workshop.tsx useEscape).
+    const unEsc = registerEscape('modal', () => useWorkshop.setState({ open: false }))
+    useSmashHold.setState({ since: null, target: null, swingAt: null })
+    terrainInput.action = null
+    const slot = useTerrain.getState().inventory.slot
+    useWorkshop.setState({ open: true })
+    try {
+      const codes = ['KeyR', 'KeyF', 'KeyQ', 'KeyE', 'KeyG', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6']
+      for (const code of codes) {
+        const e = press(code)
+        expect(e.defaultPrevented, code).toBe(false)
+        fire('keyup', code)
+      }
+      expect(bench).toEqual(codes)
+      expect(useSmashHold.getState().swingAt, 'no SMASH swing').toBeNull()
+      expect(useSmashHold.getState().since, 'no SMASH hold').toBeNull()
+      expect(useSurveyHold.getState().since, 'no SURVEY hold').toBeNull()
+      expect(terrainInput.action, 'nothing mined or placed').toBeNull()
+      expect(useTerrain.getState().inventory.slot, 'the hotbar slot stays').toBe(slot)
+      press('Escape')
+      expect(useWorkshop.getState().open, 'Esc closes the workshop').toBe(false)
+      expect(currentPadMode()).toBe('terrain')
+    } finally {
+      stop(); unEsc(); listeners.get('keydown')?.delete(onBench); useWorkshop.setState({ open: false })
+      terrainInput.action = null; useSmashHold.setState({ since: null, target: null, swingAt: null })
+    }
+  })
+
+  it('in a game R starts no SMASH, and Q, E and G nothing of TERRAIN\'s', () => {
+    inMain()
+    const stop = terrainKeys(window as unknown as EventTarget)
+    useSmashHold.setState({ since: null, target: null, swingAt: null })
+    terrainInput.action = null
+    useGame.setState({ session: {} as unknown as GameState['session'] })
+    try {
+      for (const code of ['KeyR', 'KeyQ', 'KeyE', 'KeyG']) { press(code); fire('keyup', code) }
+      expect(useSmashHold.getState().swingAt).toBeNull()
+      expect(useSmashHold.getState().since).toBeNull()
+      expect(useSurveyHold.getState().since).toBeNull()
+      expect(terrainInput.action).toBeNull()
+    } finally {
+      useGame.setState({ session: null }); stop()
+      terrainInput.action = null; useSmashHold.setState({ since: null, target: null, swingAt: null })
+    }
   })
 
   it('Escape with nothing to close stays in MAIN, with no answer and no HOP', () => {

@@ -79,6 +79,8 @@ import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS } from '../lib/bluepri
 import { PrizeCard, PrizeFlights, PrizePicker, PrizeStrip, takeAllByKey, TAKE_ALL_CODE, usePrizesHere } from './PrizePanel'
 import { Key } from './TerrainKey'
 import { useBlueprintTool } from '../store/useBlueprintTool'
+import { useWorkshop } from '../store/useWorkshop'
+import { useGame } from '../store/useGame'
 import { recordAtCursor } from '../lib/blueprint/capture'
 import { previewColor, previewLine, useSmashPreview } from '../lib/blueprint/smashPreview'
 import { CAUSE_WORDS } from '../lib/blueprint/nearMiss'
@@ -1056,6 +1058,9 @@ export function terrainKeys(on: EventTarget): () => void {
     else toggleSavedChunks()
   }
   const down = (ev: Event): void => {
+    // The workshop open over TERRAIN, or a game: none of TERRAIN's keys (the bench keeps R, F, Q, E, G and 1 to 6, its
+    // own Esc closes it; a game answers its own keys, game/GameView.tsx). Nothing starts behind them.
+    if (useWorkshop.getState().open || useGame.getState().session) return
     const e = ev as KeyboardEvent
     if (e.metaKey || e.ctrlKey || e.altKey) return
     const target = e.target as HTMLElement | null
@@ -1117,6 +1122,15 @@ export function terrainKeys(on: EventTarget): () => void {
   // G held: letting it up before the bar fills cancels the survey.
   const up = (ev: Event): void => {
     const code = (ev as KeyboardEvent).code
+    // Let go in the workshop or a game: a hold begun before it opened ends quietly (no card opens, nothing is smashed),
+    // and the chord forgets its keys.
+    if (useWorkshop.getState().open || useGame.getState().session) {
+      if (code === 'Space') spaceHeld = false
+      if (code === 'KeyG') { gHeld = false; gQuiet = false; abandonCard(); cancelSurveyHold() }
+      if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
+      if (code === 'KeyR') cancelSmashHold()
+      return
+    }
     if (code === 'Space') spaceHeld = false
     if (code === 'KeyG') {
       const quiet = gQuiet

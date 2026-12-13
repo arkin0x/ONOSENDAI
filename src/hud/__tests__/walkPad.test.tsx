@@ -75,7 +75,7 @@ vi.mock('zustand', async (importOriginal) => {
   return { ...real, create: (init?: Parameters<typeof real.create>[0]) => (init === undefined ? live : live(init)) }
 })
 
-import { TouchControls } from '../TouchControls'
+import { TouchControls, walkPad } from '../TouchControls'
 import { useMenuIsOpen } from '../../hooks/useMenuOpen'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
@@ -309,6 +309,15 @@ describe('the WALK pad', () => {
     expect(pressDown(t0 + DOUBLE_PRESS_MS + 1)).toBe('step')
     expect(useWalk.getState().gravity).toBe(false)
     resetDownPresses()
+  })
+
+  it('on the teaching list the hint names Z alone: the keyboard\'s F twice switches gravity past the tour only (review of #1263)', () => {
+    const noop = () => () => {}
+    const title = (gravity: boolean, fTwice: boolean): unknown => walkPad(gravity, noop, fTwice).find((b) => b.cell === 'down')!.title
+    expect(title(true, false)).toBe('Gravity is on. Tap to turn it off (Z)')
+    expect(title(false, false)).toBe('Down one cell (F). Double press to turn gravity on (Z)')
+    expect(title(true, true)).toBe('Gravity is on. Tap to turn it off (Z, or F twice)')
+    expect(title(false, true)).toBe('Down one cell (F). Double press to turn gravity on (Z, or F twice)')
   })
 
   it('through the button itself: GRAVITY is one press that never repeats, a double press of DOWN turns gravity on, a stray third tap and DOWN, JUMP, DOWN do nothing to it (review of #1083)', () => {

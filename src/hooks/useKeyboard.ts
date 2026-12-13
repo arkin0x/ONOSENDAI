@@ -8,7 +8,8 @@
  *
  * WALK has its own keys, first-person style (lib/walkKeys.ts): W forward,
  * S back, A and D sideways, Space up, F down, every press a step, up and down as you see the world. On the
- * teaching list R and C are up and down too; past the tour R is SMASH (terrain/TerrainView.tsx) and C the CHAT, and
+ * teaching list R and C are up and down too, but on its TERRAIN steps R is SMASH (terrain/TerrainView.tsx, heard
+ * first); past the tour R is SMASH and C the CHAT, and
  * a quick double press of F switches GRAVITY (owner, 2026-12-12: "We should make a rapid F-double-tap turn on gravity.
  * While gravity is on, a double tap turns it off again. While gravity is on, pressing F does nothing. C can be
  * remapped to open the Chat. Remap R to smash.");
@@ -122,7 +123,8 @@ export function escapeKey(event: Pick<KeyboardEvent, 'code' | 'defaultPrevented'
  */
 /**
  * Past the tour R and C are no WALK keys (owner, 2026-12-12): R is SMASH (terrain/TerrainView.tsx, heard first) and C
- * opens the CHAT. On the teaching list they stay up and down, as ever.
+ * opens the CHAT. On the teaching list they stay up and down, except R wherever TERRAIN is on (its tour steps): there
+ * TERRAIN hears R first, as SMASH, and it never reaches WALK.
  */
 const MAIN_NOT_WALK: ReadonlySet<string> = new Set(['KeyR', 'KeyC'])
 
@@ -169,6 +171,8 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
   if (event.code === 'KeyZ' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
     event.preventDefault()
     if (event.repeat) return true
+    // Z breaks an F double press, as Space does: F, Z, F is two Fs apart, never a second gravity switch.
+    otherPadPress()
     const walk = useWalk.getState()
     walk.setGravity(!walk.gravity)
     return true

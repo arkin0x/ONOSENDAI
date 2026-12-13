@@ -15,7 +15,8 @@
  * never reaches a relay (REQ, COUNT and CLOSE pass).
  *
  * Usage: PLAYWRIGHT_BROWSERS_PATH=/data/claude/ms-playwright node scripts/block-tap-probe.mjs <dev server url> <out dir>
- * Env: MODE=before|after, TAG=<word> for the shot names (default MODE), SIZES=390x844,1440x900.
+ * Env: MODE=before|after, TAG=<word> for the shot names (default MODE), SIZES=390x844,1440x900, EARTH=0 (the ports'
+ * half only), PORTS=0 (the Earth half only), ZOOM=<the ports' zoom, default 20>.
  * Exits 1 when a check fails.
  */
 import { mkdirSync } from 'node:fs'
@@ -33,7 +34,9 @@ const SIZES = [
 mkdirSync(OUT, { recursive: true })
 const fails = []
 const check = (ok, what) => { if (MODE === 'before') { console.log(`info ${what}`); return } if (!ok) fails.push(what); console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`) }
-const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
+// CHANNEL=chromium: the full browser's new headless instead of the headless shell, whose renderer here segfaults now and
+// then loading the app at 1440 by 900 (#1265's head as well as this branch, 2026-12-13).
+const browser = await chromium.launch({ ...(process.env.CHANNEL ? { channel: process.env.CHANNEL } : {}), args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
 const settle = (page, ms = 600) => page.waitForTimeout(ms)
 
 /** The view as it stands: zoom, orbit distance, the viewed block, the focus. */
@@ -125,13 +128,15 @@ async function run(size) {
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* private mode */ } }, [pk, ns])
   await open(page)
+  // EARTH=0: the ports' half alone.
+  if (process.env.EARTH === '0') { if (size.touch) await portTap(page, size); await ctx.close(); return }
   if (!(await compassEarth(page, size))) { await ctx.close(); return }
   const name = `${TAG}-${size.name}`
   const before = await look(page)
   console.log(`${size.name}: at Earth ${JSON.stringify(before)}`)
   const found = await blocks(page)
   console.log(`${size.name}: ${found.length} blocks on the near side; nearest the middle ${JSON.stringify(found.slice(0, 4))}`)
-  await page.screenshot({ path: `${OUT}/${name}-1-earth.png` })
+  await page.screenshot({ path: `${OUT}/${name}-1-earth.png`, timeout: 120_000 })
   // A block standing clear of its neighbours (at least 30 px), nearest the middle: the tap means that block only.
   const target = found.find((b) => b.gap >= 30) ?? found[0]
   if (!target) { check(false, `${size.name}: a block on screen at Earth`); await ctx.close(); return }
@@ -141,7 +146,7 @@ async function run(size) {
     await settle(page, ms - (series.at(-1)?.ms ?? 0))
     series.push({ ms, ...(await look(page)) })
   }
-  await page.screenshot({ path: `${OUT}/${name}-2-block-tapped.png` })
+  await page.screenshot({ path: `${OUT}/${name}-2-block-tapped.png`, timeout: 120_000 })
   console.log(`${size.name}: tapped ${JSON.stringify(target)}`)
   for (const s of series) console.log(`  +${s.ms}ms ${JSON.stringify(s)}`)
   const after = series.at(-1)
@@ -157,7 +162,7 @@ async function run(size) {
 
 /**
  * The plane's half (owner: "its hard to tap on a block because the plane-based tapping takes over"): in ideaspace at
- * ZOOM (2^20 by default), a free VIEW a few cells off a port, its cube small on screen. A finger 16 px off the cube's
+ * ZOOM (2^20 by default: the cube one cell, held at 16 px on screen), a free VIEW a few cells off a port, its cube small on screen. A finger 16 px off the cube's
  * middle selects the block and leaves the cursor where it was; a finger 90 px off any block moves the cursor (the
  * plane) and selects nothing.
  */
@@ -166,7 +171,7 @@ async function portTap(page, size) {
   const height = await page.evaluate(async ([zoom]) => {
     const h = window.__hyper
     let port = null
-    for (let i = 500000; i > 400000 && !port; i--) { const st = h.getStopByHeight(i); if (st && st.kind === 'port') port = st }
+    for (let i = 300000; i > 200000 && !port; i--) { const st = h.getStopByHeight(i); if (st && st.kind === 'port') port = st }
     if (!port) return null
     const hp = await import('/src/hud/HyperspacePanel.tsx')
     const s = window.__store.getState()
@@ -183,13 +188,13 @@ async function portTap(page, size) {
   const cubes = (await blocks(page)).filter((b) => b.kind === 'cube')
   const cube = cubes.find((b) => b.height === height) ?? cubes[0]
   const name = `${TAG}-${size.name}-port-2^${zoom}`
-  await page.screenshot({ path: `${OUT}/${name}-1-before.png` })
+  await page.screenshot({ path: `${OUT}/${name}-1-before.png`, timeout: 120_000 })
   if (!cube) { check(false, `${size.name}: a port's cube on screen at 2^${zoom}`); return }
   const cursor = () => page.evaluate(() => { const c = window.__store.getState().cursor; return `${c.x},${c.y},${c.z}` })
   await tap(page, size, cube.x + 16, cube.y)
   await settle(page, 1500)
   const a = await look(page)
-  await page.screenshot({ path: `${OUT}/${name}-2-tap-16px-off.png` })
+  await page.screenshot({ path: `${OUT}/${name}-2-tap-16px-off.png`, timeout: 120_000 })
   console.log(`${size.name}: port cube ${JSON.stringify(cube)}; a finger 16 px off: ${JSON.stringify(a)}`)
   check(a.viewedStop === cube.height, `${size.name}: a finger 16 px off the port's cube selects block ${cube.height} (${a.viewedStop})`)
   const c1 = await cursor()
@@ -199,13 +204,27 @@ async function portTap(page, size) {
   await tap(page, size, clear.x, clear.y)
   await settle(page, 1500)
   const p = await look(page)
+  // The selection is the viewed block with the cursor still on it (LineScrubber selectedBlockOf): the store keeps
+  // viewedStop after the cursor moves off, and the block is deselected all the same (gold, the chip gone).
+  p.selected = await page.evaluate(async () => {
+    const { selectedBlockOf } = await import('/src/hud/LineScrubber.tsx')
+    const h = window.__hyper.store.getState(); const s = window.__store.getState()
+    return selectedBlockOf(h.viewOwned, h.viewedStop, s.focus, s.cursor, s.anchorPlane)
+  })
   const c2 = await cursor()
-  await page.screenshot({ path: `${OUT}/${name}-3-tap-open-space.png` })
+  await page.screenshot({ path: `${OUT}/${name}-3-tap-open-space.png`, timeout: 120_000 })
   console.log(`${size.name}: a finger on open space: ${JSON.stringify(p)}`)
-  check(p.viewedStop === null && c2 !== c1, `${size.name}: a finger on open space moves the cursor (the plane) and selects nothing (${p.viewedStop}; moved ${c2 !== c1})`)
+  check(p.selected === null && c2 !== c1, `${size.name}: a finger on open space moves the cursor (the plane) and selects nothing (${p.selected}; moved ${c2 !== c1})`)
 }
 
-for (const size of SIZES) await run(size)
+// A software-GL page under a loaded machine now and then loses its renderer while the line syncs: once more, then give up.
+for (const size of SIZES) {
+  try { await run(size) } catch (err) {
+    if (!/Target crashed|Target page, context or browser has been closed/.test(String(err))) throw err
+    console.log(`${size.name}: the page crashed while loading; once more`)
+    await run(size)
+  }
+}
 await browser.close()
 if (fails.length) { console.log(`${fails.length} failed`); process.exit(1) }
 console.log('all ok')

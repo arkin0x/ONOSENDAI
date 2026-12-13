@@ -19,6 +19,15 @@
  * - a jump and a walk off the edge each end contact with one hop;
  * - a sweeping bar shoves a walker standing on a still floor, and the shove
  *   is one hop when it comes to rest;
+ * - a thin bar at the ankles, knees, waist or head shoves the walker too
+ *   (the whole body is pushed, never only its feet), with one hop, and so
+ *   is a thin post that comes past beside the body's middle, and a bar so
+ *   fast it crosses the body between two frames;
+ * - a moving part already up in the legs (a frame came late) pushes the
+ *   walker along the floor and is never stood on;
+ * - a step onto a lower or higher part of the moving object it stands on
+ *   keeps contact with no hop, and a step is taken from where the body is in
+ *   its gibson, so steps against a carry gain on it;
  * - with fluid WALK on, the walker is drawn where its feet are, every frame,
  *   with no pop as contact begins, as the carry takes it across a gibson's
  *   edge, or as contact ends (store/walkFluid.ts groundFluid).
@@ -359,6 +368,172 @@ describe('contact ends with one hop', () => {
     // Pushed back by the block: at least a gibson toward -X, on the floor.
     expect(rel(start)[0]).toBeLessThanOrEqual(-1)
     expect(rel(start)[1]).toBe(0)
+  })
+})
+
+describe('the whole body is pushed, feet to head', () => {
+  // A thin bar, a fifth of a gibson thick, at each height over the feet (the floor is 1 under the walker's middle), sweeping as the bar above does: never through the legs or over the head, always a shove.
+  for (const [name, lo, hi] of [['at the ankles', 0.08, 0.28], ['at the knees', 0.42, 0.62], ['at the waist', 0.72, 0.92], ['at the head', 1.62, 1.82]] as Array<[string, number, number]>) {
+    it(`a thin bar ${name} shoves the walker, and the shove is one hop`, () => {
+      const bar = withAnim(boxes('Thin sweeper', 'all', [[[0.5, lo, -0.4], [5, hi, 0.4]]]), [['turn', 'y', 1, 4, 180]]).shard
+      world(start, [bar, [-3, -1, 0]], [boxes('Floor', 'all', [[[-20, -1, -20], [20, 0, 20]]]), [0, -1, 0]])
+      walk()
+      frame()
+      expect(rideState()).toBeNull()
+      let contact = false
+      let q: Position[] | null = null
+      until(T0 + 8, () => {
+        if (q) return
+        if (rideState()) {
+          contact = true
+          expect(useWalk.getState().queue).toEqual([])
+          // Shoved along the floor, never lifted onto the bar: the body's middle stays a gibson over the floor, give or take a lip.
+          expect(Math.abs(rideState()!.q[1])).toBeLessThan(0.3)
+        } else if (contact) q = [...useWalk.getState().queue]
+      })
+      expect(contact).toBe(true)
+      expect(q).toHaveLength(1)
+      const first = q![0]
+      expect(Math.abs(Number(first.x - start.x)) + Math.abs(Number(first.z - start.z))).toBeGreaterThanOrEqual(1)
+      expect(first.y).toBe(start.y)
+      expect(posted.length).toBeLessThanOrEqual(1)
+    })
+  }
+})
+
+describe('a part faster than its own thickness a frame', () => {
+  // A bar a twentieth of a gibson thick turning twice a second about an axis 10 to the walker's left: it goes two gibsons a frame, so it is
+  // across the body in no frame at all, only between two.
+  for (const [name, lo] of [['at the shins', 0.5], ['at the waist', 0.85], ['at the chest', 1.35]] as Array<[string, number]>) {
+    it(`a fast thin bar ${name} still shoves the walker, never passing through it`, () => {
+      const bar = withAnim(boxes('Fast thin bar', 'all', [[[0.5, lo, -0.025], [12, lo + 0.05, 0.025]]]), [['turn', 'y', 2, 1, 180]]).shard
+      world(start, [bar, [-10, -1, 0]], [boxes('Floor', 'all', [[[-20, -1, -20], [20, 0, 20]]]), [0, -1, 0]])
+      walk()
+      frame()
+      expect(rideState()).toBeNull()
+      let contact = false
+      until(T0 + 0.5, () => {
+        const r = rideState()
+        if (r) {
+          contact = true
+          expect(Math.abs(r.q[1])).toBeLessThan(0.3)
+        }
+      })
+      expect(contact).toBe(true)
+    })
+  }
+})
+
+describe('the body is pushed round its sides, not only down its middle', () => {
+  it('a thin post sliding past beside the middle shoves the walker along, never through its side', () => {
+    // A post a sixth of a gibson across, feet to head, sliding 2 gibsons toward the walker and back over 4 s, a third of a gibson to the side of its middle.
+    const post = withAnim(boxes('Thin post', 'all', [[[1.2, 0.1, 0.25], [1.4, 1.8, 0.4]]]), [['slide', 'x', 240, 1, 4, 180]]).shard
+    world(start, [post, [0, -1, 0]], [boxes('Floor', 'all', [[[-20, -1, -20], [20, 0, 20]]]), [0, -1, 0]])
+    walk()
+    frame()
+    expect(rideState()).toBeNull()
+    let contact = false
+    until(T0 + 3, () => {
+      const r = rideState()
+      if (r) {
+        contact = true
+        expect(Math.abs(r.q[1])).toBeLessThan(0.3)
+      }
+    })
+    expect(contact).toBe(true)
+    // Pushed back by the post: toward -X, on the floor.
+    expect(rel(start)[0]).toBeLessThanOrEqual(-1)
+    expect(rel(start)[1]).toBe(0)
+  })
+})
+
+describe('the moving object under the feet is stood on, never a push', () => {
+  it('a low ridge on a turntable sweeping in beside the feet: the walker rides it, on its top, with no hop', () => {
+    // A turntable turning once in 16 s about an axis 3 to the walker's left, with a low ridge on its top just beside the walker's feet on each side, one coming toward them as it turns.
+    const table = withAnim(boxes('Ridged turntable', 'all', [[[0, -1, -3], [6, 0, 3]], [[3.1, 0, 0.47], [3.9, 0.15, 0.7]], [[3.1, 0, -0.7], [3.9, 0.15, -0.47]]]), [['turn', 'y', 1, 16, 0]]).shard
+    world(start, [table, [-3, -1, 0]])
+    walk()
+    let first: boolean | null = null
+    until(T0 + 2, () => {
+      const r = rideState()
+      if (r && first === null) first = r.on
+      if (r) expect(Math.abs(r.q[1])).toBeLessThan(0.3)
+    })
+    expect(first).toBe(true)
+    expect(rideState()?.on).toBe(true)
+    expect(useWalk.getState().queue).toEqual([])
+  })
+})
+
+describe('a part up in the legs is never stood on', () => {
+  it('a bar already across the legs (a frame came late) pushes the walker along the floor, never lifts it onto its top', () => {
+    // A thin bar at the waist turning once in 4 s about an axis 3 to the walker's left, already across the walker when the walk begins.
+    const bar = withAnim(boxes('Late bar', 'all', [[[0.5, 0.6, -0.15], [5, 0.8, 0.15]]]), [['turn', 'y', 1, 4, 0]]).shard
+    world(start, [bar, [-3, -1, 0]], [boxes('Floor', 'all', [[[-20, -1, -20], [20, 0, 20]]]), [0, -1, 0]])
+    walk()
+    until(T0 + 4, () => {
+      const r = rideState()
+      if (r) expect(Math.abs(r.q[1])).toBeLessThan(0.3)
+    })
+    expect(rel(start)[1]).toBe(0)
+  })
+})
+
+describe('a step on the moving object it stands on', () => {
+  /** A sliding platform with a high half (x under 0.5, top 1 under the walker) and a low half (top 1.5 under), over the pit. */
+  function twoLevels(): void {
+    const shard = withAnim(boxes('Two levels', 'all', [[[-3.5, -1, -3.5], [0.5, 0, 3.5]], [[0.5, -1, -3.5], [3.5, -0.5, 3.5]]]), [['slide', 'z', 240, 1, 8, 0]]).shard
+    world(start, [shard, [0, -1, 0]], [boxes('Pit', 'all', [PIT]), [0, -1, 0]])
+  }
+
+  it('down onto a lower part of it: still in contact with it, standing on the lower top, and no hop', () => {
+    twoLevels()
+    walk()
+    frame()
+    const r = rideState()
+    expect(r).not.toBeNull()
+    const key = r!.item.key
+    until(T0 + 0.5)
+    useWalk.getState().press('right')
+    for (let n = 0; n < 30; n++) frame()
+    expect(rideState()).not.toBeNull()
+    expect(rideState()!.item.key).toBe(key)
+    expect(useWalk.getState().falling).toBe(false)
+    expect(useWalk.getState().queue).toEqual([])
+    expect(posted).toHaveLength(0)
+    // On the low top: the body's middle a gibson over it, half a gibson under where it stood.
+    expect(rideState()!.q[0]).toBeGreaterThan(0.5)
+    expect(rideState()!.q[1]).toBeCloseTo(-0.5, 1)
+  })
+
+  it('and back up onto the higher part: still in contact, no hop', () => {
+    twoLevels()
+    walk()
+    frame()
+    until(T0 + 0.5)
+    useWalk.getState().press('right')
+    for (let n = 0; n < 30; n++) frame()
+    useWalk.getState().press('left')
+    for (let n = 0; n < 30; n++) frame()
+    expect(rideState()).not.toBeNull()
+    expect(useWalk.getState().queue).toEqual([])
+    expect(rideState()!.q[0]).toBeLessThan(0.5)
+    expect(rideState()!.q[1]).toBeCloseTo(0, 1)
+  })
+
+  it('a step from off the middle of a gibson keeps where in it the body is: on a turntable, steps against the turn keep it on, with no hop', () => {
+    // Steps across a turning platform, from wherever the carry has put the body in its gibson: the body goes a gibson on from there, not to the next gibson's middle.
+    world(start, [withAnim(boxes('Turntable', 'all', [PLATFORM]), [['turn', 'y', 1, 8, 0]]).shard, [-2, -1, 0]], [boxes('Pit', 'all', [PIT]), [0, -1, 0]])
+    walk()
+    frame()
+    until(T0 + 0.7)
+    const before = [...rideState()!.q]
+    useWalk.getState().press('left')
+    const after = [...rideState()!.q]
+    // A whole gibson along -x from where it was, keeping its place across.
+    expect(after[0] - before[0]).toBeCloseTo(-1, 1)
+    expect(after[2] - before[2]).toBeCloseTo(0, 1)
+    expect(useWalk.getState().queue).toEqual([])
   })
 })
 

@@ -1067,6 +1067,58 @@ export function sweepHit(mesh: WallMesh, o: readonly [number, number, number], d
   return best
 }
 
+/**
+ * Where moving part `only` of `mesh` crosses the band a line sweeps in a
+ * frame: from `o` to `o + d` (its foot, where it was), and on to where it
+ * is now (`o + w`, the foot, and `o + w + d`, the head). An edge of one of
+ * the part's triangles through the band is a part that came across the
+ * line between two frames, too thin to be met by the line where it was or
+ * where it is (a bar at the knees faster than its own thickness a frame).
+ * How far along the line it crosses (0 the foot, 1 the head), the lowest
+ * crossing, or null.
+ */
+export function bandHit(mesh: WallMesh, o: readonly [number, number, number], d: readonly [number, number, number], w: readonly [number, number, number], only: number): number | null {
+  const dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+  if (!(dd > 0)) return null
+  // The band as two triangles: foot then, foot now, head now; foot then, head now, head then.
+  const f1 = [o[0] + w[0], o[1] + w[1], o[2] + w[2]], h1 = [f1[0] + d[0], f1[1] + d[1], f1[2] + d[2]], h0 = [o[0] + d[0], o[1] + d[1], o[2] + d[2]]
+  const band = new Float64Array([o[0], o[1], o[2], f1[0], f1[1], f1[2], h1[0], h1[1], h1[2], o[0], o[1], o[2], h1[0], h1[1], h1[2], h0[0], h0[1], h0[2]])
+  const lo = [0, 1, 2].map((k) => Math.min(o[k], f1[k], h1[k], h0[k]))
+  const hi = [0, 1, 2].map((k) => Math.max(o[k], f1[k], h1[k], h0[k]))
+  let best: number | null = null
+  const edge = (t: Float64Array, a: number, b: number): void => {
+    for (let q = 0; q < 3; q++) if (Math.max(t[a + q], t[b + q]) < lo[q] || Math.min(t[a + q], t[b + q]) > hi[q]) return
+    const e: [number, number, number] = [t[b] - t[a], t[b + 1] - t[a + 1], t[b + 2] - t[a + 2]]
+    const h = segmentHit(band, [t[a], t[a + 1], t[a + 2]], e, 0)
+    if (!h || h.s > 1) return
+    const px = t[a] + e[0] * h.s - o[0], py = t[a + 1] + e[1] * h.s - o[1], pz = t[a + 2] + e[2] * h.s - o[2]
+    const along = Math.min(1, Math.max(0, (px * d[0] + py * d[1] + pz * d[2]) / dd))
+    if (best === null || along < best) best = along
+  }
+  for (const p of mesh.placements) {
+    if (p.mover !== only) continue
+    let apart = false
+    for (let q = 0; q < 3; q++) if (hi[q] < p.min[q] - NEAR || lo[q] > p.max[q] + NEAR) apart = true
+    if (apart) continue
+    const { corners, tris } = p.walls
+    const f = p.f
+    if (sweepScratch.length < corners.length) sweepScratch = new Float64Array(Math.max(corners.length, sweepScratch.length * 2))
+    for (let q = 0; q < corners.length; q += 3) {
+      const r0 = corners[q], r1 = corners[q + 1], r2 = corners[q + 2]
+      sweepScratch[q] = f[0] * r0 + f[4] * r1 + f[8] * r2 + f[12]
+      sweepScratch[q + 1] = f[1] * r0 + f[5] * r1 + f[9] * r2 + f[13]
+      sweepScratch[q + 2] = f[2] * r0 + f[6] * r1 + f[10] * r2 + f[14]
+    }
+    for (let n = 0; n < tris.length; n += 3) {
+      const a = tris[n] * 3, b = tris[n + 1] * 3, c = tris[n + 2] * 3
+      edge(sweepScratch, a, b)
+      edge(sweepScratch, b, c)
+      edge(sweepScratch, c, a)
+    }
+  }
+  return best
+}
+
 /** triangleDistance's nearest point, which it does not keep. */
 const closestScratch = [0, 0, 0]
 

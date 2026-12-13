@@ -68,7 +68,7 @@ import { WORLD_DOWN, upOf } from '../lib/walkDown'
 import { invAffine, motionMatrix, mul4, walkMotionOf, wallClock, type WallMotion } from '../lib/walkMotion'
 import { reducedMotionNow } from '../lib/reducedMotion'
 import type { Motion } from '../lib/anim'
-import { SELF_MOVER, SKIP_MOVERS, SKIP_NONE, constrainOf, enclosed, firstHit, segmentHit, sweepHit, triangleClosest, triangleDistance, triangleNormal, trianglesNear, walkerShift, wallMesh, type WallMesh, type WallMover } from '../lib/walkConstrain'
+import { SELF_MOVER, SKIP_MOVERS, SKIP_NONE, bandHit, constrainOf, enclosed, firstHit, segmentHit, sweepHit, triangleClosest, triangleDistance, triangleNormal, trianglesNear, walkerShift, wallMesh, type WallMesh, type WallMover } from '../lib/walkConstrain'
 import type { Bounce } from '../lib/walkBounce'
 import { useShards, type WorldItem } from './useShards'
 import { useCyberspace } from './useCyberspace'
@@ -726,9 +726,11 @@ const pushInv = new Float64Array(16)
  * of `t` (within MAX_PUSH_DT) is asked: one let go stale far away never
  * pushes from where it was long ago.
  */
-export function pushesAt(base: Position, q0: readonly number[], q: readonly number[], items: readonly WallItem[], t: number, skip: WallItem | null = null): Push[] {
+export function pushesAt(base: Position, q0: readonly number[], q: readonly number[], items: readonly WallItem[], t: number, skip: WallItem | null = null, span: Span | null = null): Push[] {
   const out: Push[] = []
   const cell = { x: base.x + BigInt(Math.round(q[0])), y: base.y + BigInt(Math.round(q[1])), z: base.z + BigInt(Math.round(q[2])) }
+  // The span's way in the shard's frame (its z turned), per gibson of the shard's unit below.
+  const su = span ? [span.u[0] * span.len, span.u[1] * span.len, -span.u[2] * span.len] : null
   for (const w of items) {
     if (w.inside || !regionReached(w, cell)) continue
     const held = entries.get(w.key)
@@ -754,16 +756,37 @@ export function pushesAt(base: Position, q0: readonly number[], q: readonly numb
       const nz = m[2] * sx + m[6] * sy + m[10] * sz + m[14]
       const dx = nx - px, dy = ny - py, dz = nz - pz
       if (Math.hypot(dx, dy, dz) * g < 1e-6) continue
-      // The part's bounds now, widened by the sweep: a walker beside them was not crossed.
+      // The part's bounds now, widened by the sweep (and by the span along up): a walker beside them was not crossed.
       const sweep = Math.hypot(dx, dy, dz)
-      if (px < v.min[0] - sweep || px > v.max[0] + sweep || py < v.min[1] - sweep || py > v.max[1] + sweep || pz < v.min[2] - sweep || pz > v.max[2] + sweep) continue
+      const ex = su ? [Math.min(0, su[0] / g), Math.min(0, su[1] / g), Math.min(0, su[2] / g), Math.max(0, su[0] / g), Math.max(0, su[1] / g), Math.max(0, su[2] / g)] : NO_SPAN
+      if (px + ex[3] < v.min[0] - sweep || px + ex[0] > v.max[0] + sweep || py + ex[4] < v.min[1] - sweep || py + ex[1] > v.max[1] + sweep || pz + ex[5] < v.min[2] - sweep || pz + ex[2] > v.max[2] + sweep) continue
       const h = sweepHit(e.mesh, [nx, ny, nz], [-dx, -dy, -dz], 0, e.place.clip, SKIP_NONE, n)
-      if (!h) continue
-      out.push({ by: v.item, d: [dx * g, dy * g, -dz * g], dt: t - v.prevT })
+      if (h) { out.push({ by: v.item, d: [dx * g, dy * g, -dz * g], dt: t - v.prevT }); continue }
+      if (!su) continue
+      // The whole body along up, where it is now: a part that came into it this frame between the points asked (a thin bar at the knees or over the
+      // head) lies across it. It pushes as it moved where it meets the body.
+      const ux = su[0] / g, uy = su[1] / g, uz = su[2] / g
+      // Where along the body (0 feet, 1 head) a part meets it: lying across it now, or, thinner than a frame's sweep, crossed by it whole between
+      // frames, so through the band the body swept, from where it was to where it is (lib/walkConstrain.ts bandHit).
+      const b = sweepHit(e.mesh, [px, py, pz], [ux, uy, uz], 0, e.place.clip, SKIP_NONE, n)
+      const at = b ? b.s : bandHit(e.mesh, [nx, ny, nz], [ux, uy, uz], [px - nx, py - ny, pz - nz], n)
+      if (at === null) continue
+      const ox = ux * at, oy = uy * at, oz = uz * at
+      const hx = m[0] * (sx + ox) + m[4] * (sy + oy) + m[8] * (sz + oz) + m[12] - (px + ox)
+      const hy = m[1] * (sx + ox) + m[5] * (sy + oy) + m[9] * (sz + oz) + m[13] - (py + oy)
+      const hz = m[2] * (sx + ox) + m[6] * (sy + oy) + m[10] * (sz + oz) + m[14] - (pz + oz)
+      if (Math.hypot(hx, hy, hz) * g < 1e-6) continue
+      // Was it across the body at the frame's start too (moved with the part, the body where it was)? Then it did not come in this frame: it is one the body stands in, not one that swept into it.
+      if (sweepHit(e.mesh, [nx, ny, nz], [ux, uy, uz], 0, e.place.clip, SKIP_NONE, n)) continue
+      out.push({ by: v.item, d: [hx * g, hy * g, -hz * g], dt: t - v.prevT })
     }
   }
   return out
 }
+
+/** The body along up from the point pushesAt asks (`u`, the walker's up, cyberspace axes; `len` gibsons): a part lying across it pushes too. */
+export interface Span { u: readonly number[]; len: number }
+const NO_SPAN = [0, 0, 0, 0, 0, 0]
 
 /** The longest gap between two frames of a moving part's walls that still counts as a sweep across a walker, seconds (pushesAt). */
 export const MAX_PUSH_DT = 0.25

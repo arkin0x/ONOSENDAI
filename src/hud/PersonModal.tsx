@@ -160,7 +160,7 @@ export function PersonCard({ pubkey, shard, event = null, onClose, Preview = Car
               <CopyPlus size={ICON} strokeWidth={2.25} aria-hidden />{copied === 'shard' ? 'COPIED' : 'COPY TO WORKSHOP'}
             </button>
           )}
-          <PersonActions pubkey={pubkey} name={name} onClose={onClose} />
+          <PersonActions pubkey={pubkey} onClose={onClose} />
         </div>
 
         {event && (
@@ -177,11 +177,13 @@ export function PersonCard({ pubkey, shard, event = null, onClose, Preview = Car
 /**
  * TARGET, SPECTATE, CHAT, ADD TO CREW and BLOCK for someone, inside a card's
  * `secret__actions person__actions` row (two to a row). Nothing for your own.
- * `name` is what the card calls them, and what CHAT tags them as. The avatar
- * card and the profile card both show these, so they look and act the same.
+ * CHAT tags them by the name the profile cache gives them (profileLabel), worked
+ * out here, so the avatar card and the profile card tag the same name. Both
+ * cards show these, so they look and act the same.
  */
-export function PersonActions({ pubkey, name, onClose }: { pubkey: string; name: string; onClose: () => void }): JSX.Element | null {
+export function PersonActions({ pubkey, onClose }: { pubkey: string; onClose: () => void }): JSX.Element | null {
   const profile = useProfile(pubkey)
+  const name = profileLabel(profile, nip19.npubEncode(pubkey))
   const me = useCyberspace((s) => s.identity.pubkey)
   const targeted = useCyberspace((s) => !!s.targets[pubkey])
   // Why a line cannot be said from here, in the chat line's own words; null when it can.

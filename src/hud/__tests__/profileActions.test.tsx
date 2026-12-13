@@ -141,6 +141,18 @@ describe('the profile card has the avatar card\'s actions (arkinox, 2026-12-11)'
     expect(avatar.BLOCK).toEqual([`block ${P}`])
   })
 
+  it('CHAT tags the same name from both cards when the kind 0 has a name and a display_name', async () => {
+    // The profile card heads itself "Goose Prime" (display_name first); CHAT still tags what the avatar card does.
+    kind0.event = { id: 'e'.repeat(64), pubkey: P, kind: 0, created_at: 1_700_000_000, sig: 'f'.repeat(128), tags: [], content: JSON.stringify({ name: 'Goose', display_name: 'Goose Prime' }) }
+    const avatar = await pressEach(avatarCard, false)
+    const profile = await pressEach(profileCard, true)
+    expect(avatar.CHAT).toEqual(['close', `chat ${P} Goose`])
+    expect(profile.CHAT).toEqual(avatar.CHAT)
+    const m = await profileCard()
+    expect(m.says('Goose Prime')).toBe(true)
+    await m.unmount()
+  })
+
   it('dims CHAT on both cards alike when chat cannot be used from here', async () => {
     useCyberspace.setState({ atHead: () => false } as never)
     for (const open of [avatarCard, profileCard]) {

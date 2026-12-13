@@ -12,6 +12,15 @@
  * EDIT PROFILE; anyone else's has the avatar card's TARGET, SPECTATE, CHAT,
  * ADD TO CREW and BLOCK (PersonActions; arkinox, 2026-12-11). Under a rule,
  * the kind 0 itself (EventData).
+ *
+ * No layout jumps (owner's rule): the action row sits right under who they
+ * are, above everything the kind 0 brings (about, website, lightning, the
+ * status line), and nothing above it changes height when the kind 0 lands.
+ * The banner's place is always kept, 110px, the same while it is looked for,
+ * once it is shown and when there is none (a plain band then), because
+ * whether there is one is only known once the kind 0 is here. The names under
+ * it are one line each (name, @handle, NIP-05, npub) in a box tall enough for
+ * all four, so a handle or a NIP-05 arriving moves nothing.
  */
 
 import { useEffect, useState } from 'react'
@@ -57,14 +66,8 @@ function field(content: Record<string, unknown> | null, key: string): string | n
 }
 
 function ProfileCard({ pubkey, onClose }: { pubkey: string; onClose: () => void }): JSX.Element {
-  const cached = useProfile(pubkey)
-  const me = useCyberspace((s) => s.identity.pubkey)
   const [event, setEvent] = useState<NostrEvent | null>(null)
   const [loading, setLoading] = useState(true)
-  const [copied, setCopied] = useState<string | null>(null)
-  // The URL that failed, not a flag: a newer picture from the relays is still tried.
-  const [brokenPic, setBrokenPic] = useState<string | null>(null)
-  const [brokenBanner, setBrokenBanner] = useState<string | null>(null)
 
   useEffect(() => {
     let alive = true
@@ -74,6 +77,22 @@ function ProfileCard({ pubkey, onClose }: { pubkey: string; onClose: () => void 
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
   }, [pubkey])
+
+  return <ProfileCardView pubkey={pubkey} event={event} loading={loading} onClose={onClose} />
+}
+
+/**
+ * The card itself, for the kind 0 found so far (`event`, null until it is
+ * here) and whether the relays are still being asked. Drawn by ProfileCard;
+ * a layout test draws it while loading and once loaded.
+ */
+export function ProfileCardView({ pubkey, event, loading, onClose }: { pubkey: string; event: NostrEvent | null; loading: boolean; onClose: () => void }): JSX.Element {
+  const cached = useProfile(pubkey)
+  const me = useCyberspace((s) => s.identity.pubkey)
+  const [copied, setCopied] = useState<string | null>(null)
+  // The URL that failed, not a flag: a newer picture from the relays is still tried.
+  const [brokenPic, setBrokenPic] = useState<string | null>(null)
+  const [brokenBanner, setBrokenBanner] = useState<string | null>(null)
 
   const content = event ? parseContent(event.content) : null
   const npub = nip19.npubEncode(pubkey)
@@ -112,18 +131,19 @@ function ProfileCard({ pubkey, onClose }: { pubkey: string; onClose: () => void 
           <ModalClose onClose={onClose} />
         </div>
 
-        {showBanner && (
-          <img className="profilev__banner" src={banner} alt="" referrerPolicy="no-referrer" onError={() => setBrokenBanner(banner)} />
-        )}
+        {/* Its place kept while loading, and when there is none (see the head of the file). */}
+        <div className="profilev__banner">
+          {showBanner && <img src={banner} alt="" referrerPolicy="no-referrer" onError={() => setBrokenBanner(banner)} />}
+        </div>
 
-        <div className={`profilev__who ${showBanner ? 'profilev__who--under-banner' : ''}`}>
+        <div className="profilev__who">
           {picture && isHttpUrl(picture) && brokenPic !== picture
             ? <img className="pfp profilev__pic" src={picture} alt="" referrerPolicy="no-referrer" onError={() => setBrokenPic(picture)} />
             : <span className="profilev__pic-fallback"><ProfilePic pubkey={pubkey} size={72} /></span>}
           <div className="profilev__names">
-            <span className="profilev__name">{name}{mine ? ' (you)' : ''}</span>
-            {displayName && handle && handle !== displayName && <span className="profilev__handle">@{handle}</span>}
-            {nip05 && <span className="secret__nip05">{nip05}</span>}
+            <span className="profilev__name" title={name}>{name}{mine ? ' (you)' : ''}</span>
+            {displayName && handle && handle !== displayName && <span className="profilev__handle" title={`@${handle}`}>@{handle}</span>}
+            {nip05 && <span className="secret__nip05" title={nip05}>{nip05}</span>}
             <span className="person__npub">
               <span className="secret__npub" title={npub}>{shortHex(npub, 14, 8)}</span>
               <button className="person__copy" onClick={() => copy('npub', npub)} title="Copy the npub" aria-label="Copy the npub">
@@ -132,6 +152,18 @@ function ProfileCard({ pubkey, onClose }: { pubkey: string; onClose: () => void 
             </span>
           </div>
         </div>
+
+        {/* Right under who they are: nothing above it moves when the kind 0 lands. */}
+        {mine && (
+          <div className="secret__actions profilev__actions">
+            <button className="secret__act" onClick={() => useProfileView.getState().edit()}><Pencil size={12} strokeWidth={2.25} aria-hidden />EDIT PROFILE</button>
+          </div>
+        )}
+        {!mine && (
+          <div className="secret__actions person__actions profilev__actions">
+            <PersonActions pubkey={pubkey} onClose={onClose} />
+          </div>
+        )}
 
         {about && <p className="profilev__about">{about}</p>}
 
@@ -168,16 +200,6 @@ function ProfileCard({ pubkey, onClose }: { pubkey: string; onClose: () => void 
         {!event && loading && <p className="profilev__status" role="status">LOOKING FOR THIS PROFILE ON THE RELAYS…</p>}
         {!event && !loading && <p className="profilev__status" role="status">No profile found on the relays.</p>}
 
-        {mine && (
-          <div className="secret__actions profilev__actions">
-            <button className="secret__act" onClick={() => useProfileView.getState().edit()}><Pencil size={12} strokeWidth={2.25} aria-hidden />EDIT PROFILE</button>
-          </div>
-        )}
-        {!mine && (
-          <div className="secret__actions person__actions profilev__actions">
-            <PersonActions pubkey={pubkey} name={name} onClose={onClose} />
-          </div>
-        )}
 
         {event && (
           <>

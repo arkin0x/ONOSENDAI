@@ -14,6 +14,8 @@
  *   cursor's ray rules, lib/terrain/raycast.ts). A ghost cursor only. Only a
  *   block drawn counts: one dropped at the edge of the blocks held round you
  *   (TerrainLayer.tsx drawnOnly) neither catches the finger nor stands in its way.
+ * - On a hyperspace block (within its fingertip reach, scene/blockTap.ts), as on a star: no ghost, no grid, and a
+ *   held press is still a press on it; its click selects it, and the plane never takes it (owner, 2026-12-13).
  * - Anywhere else: the snapped work plane through where the view centres (flat
  *   when the camera looks steeply down or up, else upright and facing the
  *   camera), a faint grid patch on it round a ghost cursor in the cell the tap
@@ -54,6 +56,7 @@ import { placeViewCursor, viewTouchNow } from '../hooks/useViewTouch'
 import { cellReaders, drawnOnly, drawnScale, fieldMatrix, fieldVisible } from './TerrainLayer'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { nearestTapClaim } from './TapTarget'
+import { stopUnder } from './blockTap'
 
 /** Where a finger points: the cell the cursor would go to, its centre in render space, and the work plane it lies on (null on a block). */
 export interface ViewTapAim {
@@ -144,7 +147,8 @@ export function aimViewTap(camera: Camera, canvas: HTMLElement, clientX: number,
 
 /**
  * Whether the finger at (clientX, clientY) is on a tap target that opens something (a star, a coin, a message: one
- * with no `aimAt`), as its click would judge it. A press there that stays still, held or not, is a press on it: no
+ * with no `aimAt`; or a hyperspace block, which its click selects: owner, 2026-12-13, "its hard to tap on a block
+ * because the plane-based tapping takes over"), as its click would judge it. A press there that stays still, held or not, is a press on it: no
  * ghost, and the lift places no cursor (owner, 2026-12-07: "stars on starred coordinates can't be tapped"). An aim that
  * slid away, or points at one from 64px above the finger, places as any aim does.
  */
@@ -155,6 +159,10 @@ export function opensUnder(camera: Camera, canvas: HTMLElement, clientX: number,
   ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1)
   ray.setFromCamera(ndc, camera)
   const claim = nearestTapClaim(ray, targets)
+  // A hyperspace block under the finger (blockTap.ts stopUnder, by its own wider net): its click selects it, unless a
+  // tap target stands in front of it that keeps the tap (a city piece round the block leaves it, TapTarget yieldsToStops).
+  const block = stopUnder(ray, targets)
+  if (block && (!claim || block.distance <= claim.distance || claim.object.userData.yieldsToStops === true)) return true
   return claim !== null && !claim.object.userData.aimAt
 }
 

@@ -25,7 +25,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 // TAP_SLOP_PX: a block keeps the tap a shard round it leaves it (TapTarget stopTakesTap), and the canvas's own.
 import { STOP_TAP, TAP_SLOP_PX } from './TapTarget'
-import { useFrame } from '@react-three/fiber'
+import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { Group, Mesh, NormalBlending, Vector3, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
 import { xyzToCoord } from 'cyberspace-core'
 import { GRID_RADIUS, markerCentre, type ViewAxes } from '../lib/space'
@@ -43,6 +43,8 @@ import { destCubePx, planetRadiusPx } from '../lib/hyperspace/earthDots'
 import { earthInRender } from './Earth'
 import { useStopMarks } from '../store/useStopMarks'
 import { useDrawReach } from './buildZoom'
+import { blockRaycast, blockReachPx, nearerBlockUnder } from './blockTap'
+import { fingerInput } from '../hooks/useFingerInput'
 
 /** The fleet: toned-down bitcoin orange. Only the chosen destination gets
  * v1's bright HYPERJUMP yellow, glowing and spinning, so one cube in the
@@ -83,6 +85,18 @@ function fitCube(
 const GOLD_BLEND = CRISP_LINE_BLEND
 /** The fleet marker's own blend, as it always was. */
 const FLEET_BLEND = { blending: NormalBlending } as const
+
+/**
+ * A tap on a block's cube (its own faces or the wider net, blockTap.ts): selects the block, unless the press travelled
+ * past the tap slop (a drag) or another block under the same tap lies nearer the ray on screen (that one has it).
+ */
+function tapCube(e: ThreeEvent<MouseEvent>, height: number): void {
+  if (e.delta > TAP_SLOP_PX) return
+  if (nearerBlockUnder(e.intersections, e.object)) return
+  e.stopPropagation()
+  markSceneTapHandled()
+  selectStopInScene(height)
+}
 
 export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const anchor = useCyberspace((s) => s.anchor)
@@ -174,6 +188,13 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
     return out
   }, [indexVersion, anchor, anchorPlane, scaleExp, axes, scrubHeight, destination, selected, nearestMarked, reach, cellCubes])
 
+  // A cube takes a tap within a fingertip of its middle on screen (blockTap.ts; owner, 2026-12-13: "its hard to tap on a
+  // block because the plane-based tapping takes over"), never through Earth, and leaves it to a block nearer the ray.
+  const screenHeight = useThree((s) => s.size.height)
+  const globeRef = useRef(globe)
+  globeRef.current = globe
+  const cubeRaycast = useMemo(() => blockRaycast(() => screenHeight, () => blockReachPx(fingerInput()), () => globeRef.current), [screenHeight])
+
   const spin = useRef<Group>(null)
   const fleet = useRef<Group>(null)
   // When each fleet cube first appeared, by height, for the fade-in. Kept
@@ -255,15 +276,10 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
               position={centre}
               // STOP_TAP: a shard the block stands in leaves it the tap (TapTarget stopTakesTap).
               userData={{ height: stop.height, tapPriority: STOP_TAP }}
-              // A cube is an exact target in a way the point cloud is not:
-              // the raycast hits its faces, so a click selects THIS stop and
-              // never a neighbour within some threshold of the ray.
-              onClick={(e) => {
-                if (e.delta > TAP_SLOP_PX) return
-                e.stopPropagation()
-                markSceneTapHandled()
-                selectStopInScene(stop.height)
-              }}
+              // Its faces, or a fingertip round its middle (blockTap.ts), and a block nearer the ray on screen has
+              // the tap before it: a click selects THIS stop, never a neighbour the finger was nearer.
+              raycast={cubeRaycast}
+              onClick={(e) => tapCube(e, stop.height)}
             >
               <boxGeometry args={[1, 1, 1]} />
               <meshBasicMaterial color={CUBE_COLOR} transparent opacity={0} />
@@ -301,12 +317,8 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
               key={stop.height}
               position={centre}
               userData={{ height: stop.height, tapPriority: STOP_TAP }}
-              onClick={(e) => {
-                if (e.delta > TAP_SLOP_PX) return
-                e.stopPropagation()
-                markSceneTapHandled()
-                selectStopInScene(stop.height)
-              }}
+              raycast={cubeRaycast}
+              onClick={(e) => tapCube(e, stop.height)}
             >
               <boxGeometry args={[1, 1, 1]} />
               <meshBasicMaterial color={DEST_COLOR} toneMapped={false} />

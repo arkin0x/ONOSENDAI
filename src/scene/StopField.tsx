@@ -46,6 +46,7 @@ import { markSceneTapHandled } from '../hooks/useCanvasTap'
 // TAP_SLOP_PX: the same tap-vs-drag slop as TapTarget and the canvas (useCanvasTap), so a drifting tap a shard round
 // a block leaves it is the block's, not lost.
 import { STOP_TAP, TAP_SLOP_PX } from './TapTarget'
+import { nearerBlockUnder } from './blockTap'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { BufferGeometry, Color, Float32BufferAttribute, Points, Vector3, type Intersection, type Mesh, type PerspectiveCamera, type PointsMaterial, type Ray, type Raycaster } from 'three'
 import { GRID_RADIUS, OCCUPANCY_SCALE_MAX, cellCentre, cellDelta, originShift, pointCentre, type Position, type ViewAxes } from '../lib/space'
@@ -382,6 +383,9 @@ export function nearestDot(intersections: ReadonlyArray<Pick<Intersection, 'obje
     // Any other target (an avatar, a chest) still ends the dots, as before.
     if (hit.object !== self) {
       if (hit.object.userData?.yieldsToStops === true) continue
+      // Another block (a cube over a dot, StopCubes) is no wall: it has left the tap to a dot nearer the ray (blockTap.ts
+      // nearerBlockUnder), and a dot beyond it is still on the near side.
+      if (hit.object.userData?.tapPriority === STOP_TAP) continue
       break
     }
     if (hit.index === undefined) continue
@@ -954,6 +958,9 @@ export function StopField({ axes }: Props): JSX.Element | null {
     if (height === undefined) return
     // A star, a coin or a message under the same tap has it (owner, 2026-12-10): leave the event to travel on to it.
     if (opensUnderTap(e.intersections, e.ray, globe)) return
+    // A block's cube nearer the ray on screen (its wider net, blockTap.ts) has the tap: leave the event to travel on to it.
+    const own = e.intersections.find((i) => i.object === e.eventObject && i.index === bestIndex)
+    if (own && nearerBlockUnder(e.intersections, e.eventObject, own)) return
     e.stopPropagation()
     markSceneTapHandled()
     selectStopInScene(height)

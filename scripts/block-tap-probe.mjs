@@ -1,0 +1,211 @@
+/**
+ * block-tap-probe.mjs: a tap on a hyperspace block at Earth, reached the owner's way (2026-12-13: "tapping on 3D
+ * compass > Earth > a block, it will zoom way out when tapped"; and "its hard to tap on a block because the
+ * plane-based tapping takes over").
+ *
+ * At each size: the app in LOCAL mode with a fresh local identity, the hyperspace line synced, the compass tapped and
+ * EARTH chosen from its menu; then a landfall on the near side of the globe, nearest the middle of the screen, is
+ * tapped (a finger or the mouse, as the size has it). Recorded before the tap and over the 3 s after it: the zoom,
+ * the camera's distance from what it orbits, the viewed block and the focus. Photographed before and after.
+ *
+ * Checked (MODE=after): the tap selected a block; the zoom never went up; the orbit never grew past 2% over what it
+ * was. MODE=before records and photographs only.
+ *
+ * Never publishes: LOCAL mode, and every EVENT the page sends over any socket is answered here with OK false and
+ * never reaches a relay (REQ, COUNT and CLOSE pass).
+ *
+ * Usage: PLAYWRIGHT_BROWSERS_PATH=/data/claude/ms-playwright node scripts/block-tap-probe.mjs <dev server url> <out dir>
+ * Env: MODE=before|after, TAG=<word> for the shot names (default MODE), SIZES=390x844,1440x900.
+ * Exits 1 when a check fails.
+ */
+import { mkdirSync } from 'node:fs'
+import { chromium } from 'playwright'
+import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
+
+const [BASE = 'http://127.0.0.1:5891/', OUT = 'block-tap'] = process.argv.slice(2)
+const MODE = process.env.MODE ?? 'after'
+const TAG = process.env.TAG ?? MODE
+const SIZES = [
+  { name: '390x844', viewport: { width: 390, height: 844 }, touch: true },
+  { name: '1440x900', viewport: { width: 1440, height: 900 }, touch: false },
+].filter((s) => !process.env.SIZES || process.env.SIZES.split(',').includes(s.name))
+
+mkdirSync(OUT, { recursive: true })
+const fails = []
+const check = (ok, what) => { if (MODE === 'before') { console.log(`info ${what}`); return } if (!ok) fails.push(what); console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`) }
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
+const settle = (page, ms = 600) => page.waitForTimeout(ms)
+
+/** The view as it stands: zoom, orbit distance, the viewed block, the focus. */
+const look = (page) => page.evaluate(() => {
+  const h = window.__hyper.store.getState()
+  const s = window.__store.getState()
+  const rig = window.__rig?.()
+  const orbit = rig ? Math.hypot(rig.position[0] - rig.target[0], rig.position[1] - rig.target[1], rig.position[2] - rig.target[2]) : null
+  return { scaleExp: s.scaleExp, orbit: orbit === null ? null : Math.round(orbit * 100) / 100, viewedStop: h.viewedStop, viewOwned: h.viewOwned, focus: s.focus?.label ?? null, branch: window.__rigLast?.branch ?? null }
+})
+
+/**
+ * The hyperspace blocks on screen at Earth: StopCubes' cubes (a mesh with its block in userData) and StopField's
+ * landfall dots (the field's points, those drawn), on the globe's near side, nearest the middle first, each with the
+ * nearest other block's distance on screen.
+ */
+const blocks = (page) => page.evaluate(() => {
+  const cam = window.__camera
+  const out = []
+  let earth = null
+  window.__scene.traverse((o) => { if (o.isMesh && o.geometry?.type === 'SphereGeometry' && typeof o.__r3f?.handlers?.onClick === 'function') earth = o })
+  const centre = earth ? earth.getWorldPosition(earth.position.clone().set(0, 0, 0)) : null
+  const toCam = centre ? cam.position.clone().sub(centre) : null
+  const add = (w, kind, height) => {
+    if (centre && w.clone().sub(centre).dot(toCam) <= 0) return
+    const v = w.clone().project(cam)
+    if (v.z < -1 || v.z > 1) return
+    const x = (v.x + 1) / 2 * innerWidth
+    const y = (1 - v.y) / 2 * innerHeight
+    if (x < 40 || x > innerWidth - 40 || y < 180 || y > innerHeight - 280) return
+    out.push({ kind, height, x: Math.round(x), y: Math.round(y) })
+  }
+  window.__scene.traverse((o) => {
+    if (o.isMesh && typeof o.userData?.height === 'number') add(o.getWorldPosition(o.position.clone()), 'cube', o.userData.height)
+    if (o.isPoints && o.userData?.tapPriority === 'stop' && typeof o.__r3f?.handlers?.onClick === 'function') {
+      const at = o.geometry.attributes.position
+      const n = Math.min(at.count, o.geometry.drawRange.count)
+      for (let i = 0; i < n; i++) add(o.localToWorld(o.position.clone().fromBufferAttribute(at, i)), 'dot', null)
+    }
+  })
+  for (const b of out) b.gap = Math.round(Math.min(...out.filter((o) => o !== b).map((o) => Math.hypot(o.x - b.x, o.y - b.y)), 9999))
+  return out.sort((a, b) => Math.hypot(a.x - innerWidth / 2, a.y - innerHeight / 2) - Math.hypot(b.x - innerWidth / 2, b.y - innerHeight / 2))
+})
+
+async function tap(page, size, x, y) {
+  if (size.touch) await page.touchscreen.tap(x, y)
+  else await page.mouse.click(x, y)
+}
+
+async function open(page) {
+  await page.goto(BASE, { waitUntil: 'domcontentloaded', timeout: 120_000 })
+  await page.waitForFunction(() => !!window.__store && !!window.__hyper && !!window.__scene, null, { timeout: 180_000 })
+  if ((await page.evaluate(() => window.__store.getState().live)) !== false) { console.log('ABORT: not LOCAL'); process.exit(2) }
+  await page.waitForFunction(() => window.__hyper?.store?.getState().sync.status === 'ready', null, { timeout: 300_000, polling: 1000 })
+  await settle(page, 8000)
+  for (let i = 0; i < 4; i++) {
+    const got = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((el) => /GOT IT|LATER|CLOSE|SKIP/.test(el.textContent ?? '') && el.closest('.modal, .toast, .tutorial-toast')); if (b) b.click(); return !!b })
+    if (!got) break
+    await settle(page, 500)
+  }
+}
+
+/** The compass tapped, EARTH chosen from its menu: the owner's way to the planet. */
+async function compassEarth(page, size) {
+  const c = await page.evaluate(() => { const el = document.querySelector('.compass-3d'); if (!el) return null; const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 } })
+  if (!c) { check(false, `${size.name}: the compass shows`); return false }
+  await tap(page, size, c.x, c.y)
+  await settle(page, 800)
+  const e = await page.evaluate(() => { const el = document.querySelector('.hyper__btn--earth'); if (!el) return null; const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 } })
+  if (!e) { check(false, `${size.name}: the compass menu's EARTH`); return false }
+  await tap(page, size, e.x, e.y)
+  await settle(page, 6000)
+  return true
+}
+
+async function run(size) {
+  console.log(`--- ${size.name}`)
+  const ctx = await browser.newContext({ viewport: size.viewport, deviceScaleFactor: size.touch ? 2 : 1, isMobile: size.touch, hasTouch: size.touch, serviceWorkers: 'block' })
+  await ctx.routeWebSocket(/.*/, (ws) => {
+    const server = ws.connectToServer()
+    ws.onMessage((msg) => {
+      try { const m = JSON.parse(String(msg)); if (Array.isArray(m) && (m[0] === 'EVENT' || m[0] === 'AUTH')) { if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1]?.id ?? '', false, 'blocked: probe'])); return } } catch { /* pass */ }
+      server.send(msg)
+    })
+    server.onMessage((msg) => ws.send(msg))
+  })
+  const page = await ctx.newPage()
+  page.on('pageerror', (e) => console.log(`PAGEERROR ${String(e).slice(0, 160)}`))
+  const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
+  await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* private mode */ } }, [pk, ns])
+  await open(page)
+  if (!(await compassEarth(page, size))) { await ctx.close(); return }
+  const name = `${TAG}-${size.name}`
+  const before = await look(page)
+  console.log(`${size.name}: at Earth ${JSON.stringify(before)}`)
+  const found = await blocks(page)
+  console.log(`${size.name}: ${found.length} blocks on the near side; nearest the middle ${JSON.stringify(found.slice(0, 4))}`)
+  await page.screenshot({ path: `${OUT}/${name}-1-earth.png` })
+  // A block standing clear of its neighbours (at least 30 px), nearest the middle: the tap means that block only.
+  const target = found.find((b) => b.gap >= 30) ?? found[0]
+  if (!target) { check(false, `${size.name}: a block on screen at Earth`); await ctx.close(); return }
+  await tap(page, size, target.x, target.y)
+  const series = []
+  for (const ms of [150, 300, 600, 1000, 1600, 2400, 3200]) {
+    await settle(page, ms - (series.at(-1)?.ms ?? 0))
+    series.push({ ms, ...(await look(page)) })
+  }
+  await page.screenshot({ path: `${OUT}/${name}-2-block-tapped.png` })
+  console.log(`${size.name}: tapped ${JSON.stringify(target)}`)
+  for (const s of series) console.log(`  +${s.ms}ms ${JSON.stringify(s)}`)
+  const after = series.at(-1)
+  // On a phone the open globe's dots crowd (2 px to 4 px apart) and stand down by the owner's ruling (2026-12-10), so
+  // the tap picks the place on the globe instead (EARTH · lat lon): the same move of the view, the same zoom out.
+  const crowded = target.gap < 8
+  check(after.viewedStop !== null || (crowded && /^EARTH · /.test(after.focus ?? '')), `${size.name}: the tap selected a block, or on a crowded globe the place (${after.viewedStop}, ${after.focus})`)
+  check(series.every((s) => s.scaleExp <= before.scaleExp), `${size.name}: the zoom never went up from 2^${before.scaleExp} (${series.map((s) => s.scaleExp).join(',')})`)
+  check(series.every((s) => s.orbit <= before.orbit * 1.02), `${size.name}: the orbit never grew from ${before.orbit} (${series.map((s) => s.orbit).join(',')})`)
+  if (size.touch && process.env.PORTS !== '0') await portTap(page, size)
+  await ctx.close()
+}
+
+/**
+ * The plane's half (owner: "its hard to tap on a block because the plane-based tapping takes over"): in ideaspace at
+ * ZOOM (2^20 by default), a free VIEW a few cells off a port, its cube small on screen. A finger 16 px off the cube's
+ * middle selects the block and leaves the cursor where it was; a finger 90 px off any block moves the cursor (the
+ * plane) and selects nothing.
+ */
+async function portTap(page, size) {
+  const zoom = Number(process.env.ZOOM ?? 20)
+  const height = await page.evaluate(async ([zoom]) => {
+    const h = window.__hyper
+    let port = null
+    for (let i = 500000; i > 400000 && !port; i--) { const st = h.getStopByHeight(i); if (st && st.kind === 'port') port = st }
+    if (!port) return null
+    const hp = await import('/src/hud/HyperspacePanel.tsx')
+    const s = window.__store.getState()
+    const at = { ...hp.stopPosition(port) }
+    const { out, right } = s.axes()
+    const cell = 1n << BigInt(zoom)
+    at[out.axis] -= BigInt(out.dir) * 6n * cell
+    at[right.axis] -= BigInt(right.dir) * 2n * cell
+    s.focusOn(at, 1, '', zoom, true, false, { view: true })
+    return port.height
+  }, [zoom])
+  if (height === null) { check(false, `${size.name}: a port to tap`); return }
+  await settle(page, 6000)
+  const cubes = (await blocks(page)).filter((b) => b.kind === 'cube')
+  const cube = cubes.find((b) => b.height === height) ?? cubes[0]
+  const name = `${TAG}-${size.name}-port-2^${zoom}`
+  await page.screenshot({ path: `${OUT}/${name}-1-before.png` })
+  if (!cube) { check(false, `${size.name}: a port's cube on screen at 2^${zoom}`); return }
+  const cursor = () => page.evaluate(() => { const c = window.__store.getState().cursor; return `${c.x},${c.y},${c.z}` })
+  await tap(page, size, cube.x + 16, cube.y)
+  await settle(page, 1500)
+  const a = await look(page)
+  await page.screenshot({ path: `${OUT}/${name}-2-tap-16px-off.png` })
+  console.log(`${size.name}: port cube ${JSON.stringify(cube)}; a finger 16 px off: ${JSON.stringify(a)}`)
+  check(a.viewedStop === cube.height, `${size.name}: a finger 16 px off the port's cube selects block ${cube.height} (${a.viewedStop})`)
+  const c1 = await cursor()
+  const b = await blocks(page)
+  const clear = [[0, -90], [0, 90], [-90, 0], [90, 0]].map(([dx, dy]) => ({ x: cube.x + dx, y: cube.y + dy })).find((p) => b.every((o) => Math.hypot(o.x - p.x, o.y - p.y) > 60) && p.y > 180 && p.y < size.viewport.height - 280)
+  if (!clear) { console.log(`${size.name}: no clear spot for the plane tap`); return }
+  await tap(page, size, clear.x, clear.y)
+  await settle(page, 1500)
+  const p = await look(page)
+  const c2 = await cursor()
+  await page.screenshot({ path: `${OUT}/${name}-3-tap-open-space.png` })
+  console.log(`${size.name}: a finger on open space: ${JSON.stringify(p)}`)
+  check(p.viewedStop === null && c2 !== c1, `${size.name}: a finger on open space moves the cursor (the plane) and selects nothing (${p.viewedStop}; moved ${c2 !== c1})`)
+}
+
+for (const size of SIZES) await run(size)
+await browser.close()
+if (fails.length) { console.log(`${fails.length} failed`); process.exit(1) }
+console.log('all ok')

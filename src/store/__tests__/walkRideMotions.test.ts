@@ -322,7 +322,7 @@ describe('contact ends with one hop', () => {
 
   it('a sweeping bar shoves a walker on a still floor: the walker goes with it, never inside it, and the shove is one hop', () => {
     // A bar from 0.5 to 5 gibsons out of its axis, across the walker's middle, turning once in 4 s about an axis 3 to the walker's left, starting pointed away from it.
-    const bar = withAnim(boxes('Sweeper', 'all', [[[0.5, 0.5, -0.4], [5, 1.5, 0.4]]]), [['turn', 'y', 1, 4, 180]]).shard
+    const bar = withAnim(boxes('Bar', 'all', [[[0.5, 0.5, -0.4], [5, 1.5, 0.4]]]), [['turn', 'y', 1, 4, 180]]).shard
     world(start, [bar, [-3, -1, 0]], [boxes('Floor', 'all', [[[-20, -1, -20], [20, 0, 20]]]), [0, -1, 0]])
     walk()
     frame()
@@ -375,7 +375,7 @@ describe('the whole body is pushed, feet to head', () => {
   // A thin bar, a fifth of a gibson thick, at each height over the feet (the floor is 1 under the walker's middle), sweeping as the bar above does: never through the legs or over the head, always a shove.
   for (const [name, lo, hi] of [['at the ankles', 0.08, 0.28], ['at the knees', 0.42, 0.62], ['at the waist', 0.72, 0.92], ['at the head', 1.62, 1.82]] as Array<[string, number, number]>) {
     it(`a thin bar ${name} shoves the walker, and the shove is one hop`, () => {
-      const bar = withAnim(boxes('Thin sweeper', 'all', [[[0.5, lo, -0.4], [5, hi, 0.4]]]), [['turn', 'y', 1, 4, 180]]).shard
+      const bar = withAnim(boxes('Thin bar', 'all', [[[0.5, lo, -0.4], [5, hi, 0.4]]]), [['turn', 'y', 1, 4, 180]]).shard
       world(start, [bar, [-3, -1, 0]], [boxes('Floor', 'all', [[[-20, -1, -20], [20, 0, 20]]]), [0, -1, 0]])
       walk()
       frame()

@@ -567,6 +567,53 @@ export function carMatrix(car: WallItem, out: Float64Array): boolean {
 }
 
 /**
+ * Whether the point `base` plus `q` (cyberspace gibsons) is within `pad`
+ * gibsons of `car`'s walls where they stand now (Mover `min`, `max`, its
+ * placements' bounds): the ride's question for an object that went on
+ * through the walker (store/useWalk.ts passedThrough). False when it is not
+ * built, or gone.
+ */
+export function carNear(car: WallItem, base: Position, q: readonly number[], pad: number): boolean {
+  const e = car.host !== undefined ? entries.get(car.host) : undefined
+  const v = moverOf(car)
+  if (!e || !v) return false
+  const g = 2 ** e.shard.unit
+  const at = e.place.at
+  const px = (Number(base.x - at.x) + q[0]) / g, py = (Number(base.y - at.y) + q[1]) / g, pz = -(Number(base.z - at.z) + q[2]) / g
+  const p = pad / g
+  return px >= v.min[0] - p && px <= v.max[0] + p && py >= v.min[1] - p && py <= v.max[1] + p && pz >= v.min[2] - p && pz <= v.max[2] + p
+}
+
+/** Working space for carMatrixAt: the part's own motion, a product, and the chain of parts that carry it (carrier first). */
+const atOwn = new Float64Array(16), atNext = new Float64Array(16)
+const atChain: number[] = []
+
+/**
+ * Where `car`'s walls stand at the moment `t` (Unix seconds), as carMatrix
+ * gives where they stand now: the motion of every moving part that carries
+ * it, then its own, at `t` (moveMovers' product, worked out without moving
+ * anything). For the ride's catch-up after a long frame (store/useWalk.ts
+ * tickRide), which carries the walker through the moments between in short
+ * steps. False when it is not built (`out` untouched).
+ */
+export function carMatrixAt(car: WallItem, t: number, out: Float64Array): boolean {
+  const e = car.host !== undefined ? entries.get(car.host) : undefined
+  if (!e) return false
+  let n = -1
+  for (let k = 0; k < e.movers.length; k++) if (e.movers[k].item.key === car.key) { n = k; break }
+  if (n < 0) return false
+  atChain.length = 0
+  for (let k = n; k >= 0; k = e.movers[k].m.parent) atChain.push(k)
+  const reduced = reducedMotionNow()
+  out.set(IDENTITY4)
+  for (let k = atChain.length - 1; k >= 0; k--) {
+    mul4(out, motionMatrix(e.movers[atChain[k]].m.motion, t, reduced, atOwn), atNext)
+    out.set(atNext)
+  }
+  return true
+}
+
+/**
  * Where `w` is now, from its rest pose: how far its walls have moved its own
  * origin, in whole cyberspace gibsons (the nearest on each axis), zero for a
  * still shard. A moving part's (WallItem `host`) by its own name; a shard
@@ -724,10 +771,10 @@ const pushInv = new Float64Array(16)
  * out of the way). `skip` is the object the walker stands on, which carries
  * it rather than pushes it. Only a part moved at both of the last two frames
  * of `t` (within MAX_PUSH_DT) is asked: one let go stale far away never
- * pushes from where it was long ago.
+ * pushes from where it was long ago. The pushes are added to `out` (a new
+ * list by default), which is returned.
  */
-export function pushesAt(base: Position, q0: readonly number[], q: readonly number[], items: readonly WallItem[], t: number, skip: WallItem | null = null, span: Span | null = null): Push[] {
-  const out: Push[] = []
+export function pushesAt(base: Position, q0: readonly number[], q: readonly number[], items: readonly WallItem[], t: number, skip: WallItem | null = null, span: Span | null = null, out: Push[] = []): Push[] {
   const cell = { x: base.x + BigInt(Math.round(q[0])), y: base.y + BigInt(Math.round(q[1])), z: base.z + BigInt(Math.round(q[2])) }
   // The span's way in the shard's frame (its z turned), per gibson of the shard's unit below.
   const su = span ? [span.u[0] * span.len, span.u[1] * span.len, -span.u[2] * span.len] : null
@@ -758,7 +805,8 @@ export function pushesAt(base: Position, q0: readonly number[], q: readonly numb
       if (Math.hypot(dx, dy, dz) * g < 1e-6) continue
       // The part's bounds now, widened by the sweep (and by the span along up): a walker beside them was not crossed.
       const sweep = Math.hypot(dx, dy, dz)
-      const ex = su ? [Math.min(0, su[0] / g), Math.min(0, su[1] / g), Math.min(0, su[2] / g), Math.max(0, su[0] / g), Math.max(0, su[1] / g), Math.max(0, su[2] / g)] : NO_SPAN
+      let ex = NO_SPAN
+      if (su) { ex = spanEx; for (let k = 0; k < 3; k++) { ex[k] = Math.min(0, su[k] / g); ex[3 + k] = Math.max(0, su[k] / g) } }
       if (px + ex[3] < v.min[0] - sweep || px + ex[0] > v.max[0] + sweep || py + ex[4] < v.min[1] - sweep || py + ex[1] > v.max[1] + sweep || pz + ex[5] < v.min[2] - sweep || pz + ex[2] > v.max[2] + sweep) continue
       const h = sweepHit(e.mesh, [nx, ny, nz], [-dx, -dy, -dz], 0, e.place.clip, SKIP_NONE, n)
       if (h) { out.push({ by: v.item, d: [dx * g, dy * g, -dz * g], dt: t - v.prevT }); continue }
@@ -787,6 +835,8 @@ export function pushesAt(base: Position, q0: readonly number[], q: readonly numb
 /** The body along up from the point pushesAt asks (`u`, the walker's up, cyberspace axes; `len` gibsons): a part lying across it pushes too. */
 export interface Span { u: readonly number[]; len: number }
 const NO_SPAN = [0, 0, 0, 0, 0, 0]
+/** Working space for pushesAt: the span's reach on each axis, below and above. */
+const spanEx = [0, 0, 0, 0, 0, 0]
 
 /** The longest gap between two frames of a moving part's walls that still counts as a sweep across a walker, seconds (pushesAt). */
 export const MAX_PUSH_DT = 0.25
@@ -2133,11 +2183,11 @@ const crossAt: [number, number, number] = [0, 0, 0]
 const crossWay: [number, number, number] = [0, 0, 0]
 
 /** Each near shard's blocking triangles in the cyberspace box `lo`..`hi` (gibsons from the walker's middle), with the shard they belong to. */
-function nearTriangles(near: readonly GroundNear[], lo: readonly number[], hi: readonly number[]): Array<{ c: GroundNear; tris: Float64Array }> {
+function nearTriangles(near: readonly GroundNear[], lo: readonly number[], hi: readonly number[], still = false): Array<{ c: GroundNear; tris: Float64Array }> {
   const out: Array<{ c: GroundNear; tris: Float64Array }> = []
   for (const c of near) {
     const a = nearPoint(c, lo), b = nearPoint(c, hi)
-    const tris = trianglesNear(c.e.mesh, [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.min(a[2], b[2])], [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.max(a[2], b[2])], c.clip)
+    const tris = trianglesNear(c.e.mesh, [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.min(a[2], b[2])], [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.max(a[2], b[2])], c.clip, still)
     if (tris.length > 0) out.push({ c, tris })
   }
   return out
@@ -2209,8 +2259,12 @@ const FOOT_RING: ReadonlyArray<readonly [number, number]> = (() => {
  * A question about where to draw only: nothing moves and nothing is
  * published. `ground` itself when nothing under the footprint is higher, or
  * when a shard in reach is still being built, which `out.pending` says.
+ * With `still`, only still walls hold the footprint: every moving part's
+ * placements, a moving shard's own faces included, are left out (out of
+ * contact, the drawn walker never stands on a moving object beside its
+ * feet: store/walkFluid.ts footStill).
  */
-export function footGround(from: Position, lead: readonly [number, number, number], ground: number, items: readonly WallItem[], down: AxisDirection, out?: { pending: boolean }, lookup: (w: WallItem) => Entry = entryFor): number {
+export function footGround(from: Position, lead: readonly [number, number, number], ground: number, items: readonly WallItem[], down: AxisDirection, out?: { pending: boolean }, lookup: (w: WallItem) => Entry = entryFor, still = false): number {
   const up = upOf(down)
   const ui = AXIS_INDEX[up.axis]
   const ja = ((ui + 1) % 3) as 0 | 1 | 2, ka = ((ui + 2) % 3) as 0 | 1 | 2
@@ -2224,7 +2278,7 @@ export function footGround(from: Position, lead: readonly [number, number, numbe
   const found = groundNear(from, lo, hi, items, out, lookup)
   if (found === null || found.near.length === 0) return ground
   const hair = Math.max(EYE_LIFT, 16 * found.tol)
-  const sets = nearTriangles(found.near, lo, hi)
+  const sets = nearTriangles(found.near, lo, hi, still)
   if (sets.length === 0) return ground
   // A hair above the feet, and how far up from there the footprint may reach: under a ceiling, less.
   const start = [p[0], p[1], p[2]]

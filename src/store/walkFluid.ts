@@ -41,7 +41,7 @@ import { aheadOfState, eventsAhead } from './walkAhead'
 import { walkLimitsOn, walkSpeedFactor } from './walkLimits'
 import { useLayers } from './useLayers'
 import { walkInputOpen } from './walkInput'
-import { FOOT_SLOPE, REST_FLOOR, bodyWalls, clearShare, faceDistance, footGround, groundUnder, movesWalkers, restDrop, steepGround, wallItemsAt, motionKeyAt, type WallItem } from './walkWalls'
+import { FOOT_SLOPE, REST_FLOOR, bodyWalls, clearShare, faceDistance, footGround, groundUnder, restDrop, steepGround, wallItemsAt, motionKeyAt, type WallItem } from './walkWalls'
 import { STEP_DOWN_MAX, STEP_UP_MAX, standing, walkStep } from './walkStep'
 import { walkerBody } from './walkBody'
 import { WALK_GRAVITY } from './walkGravity'
@@ -571,7 +571,7 @@ function groundWalker(now: number): void {
     // Falling past the foot of a wall, inside it: drawn short of it at the search's height, as standing.
     if (col === null && holdBack(cs.cursor, lead, from, items, g, pull)) col = groundUnder(cs.cursor, lead, items, g, rise, drop)
     if (col !== null) {
-      const floor = footGround(cs.cursor, lead, col, footItems(items), g)
+      const floor = footGround(cs.cursor, lead, col, items, g, undefined, undefined, footStill())
       if (h < floor) h = floor
     }
   }
@@ -690,7 +690,7 @@ export function stepFloor(lead: readonly [number, number, number], now: number =
       flat[ui] = (height + 1) * up.dir
       col = groundUnder(cs.cursor, flat, stepKeep.items, g, Number(STEP_UP_MAX), Number(STEP_DOWN_MAX + 1n), pending)
     }
-    stepKeep.floor = col === null ? null : footGround(cs.cursor, flat, col, footItems(stepKeep.items), g, pending)
+    stepKeep.floor = col === null ? null : footGround(cs.cursor, flat, col, stepKeep.items, g, pending, undefined, footStill())
     // A shard still being built is asked about again next frame.
     stepKeep.floorKey = pending.pending ? '' : fk
   }
@@ -788,15 +788,17 @@ function offWallSide(at: Position, lead: [number, number, number], col: number, 
 const HOLD_MARGIN = 1 / 32
 
 /**
- * The walls the footprint stands the drawn walker on (footGround): out of
- * contact, never a moving object's. One that comes into the footprint
- * pushes the walker (store/useWalk.ts bodyPushes) or is stood on once it is
- * under the walker's middle; it never lifts the drawing onto itself first
- * (a hoop's rim swept in beside the feet). In contact the ride draws the
- * walker (lib/walkEye.ts walkRide), on what it stands on.
+ * Whether the footprint stands the drawn walker on still walls only
+ * (footGround `still`): out of contact, never on a moving object, a moving
+ * shard's own faces or a moving part placed inside a still shard. One that
+ * comes into the footprint pushes the walker (store/useWalk.ts bodyPushes)
+ * or is stood on once it is under the walker's middle; it never lifts the
+ * drawing onto itself first (a ring's rim swept in beside the feet). In
+ * contact the ride draws the walker (lib/walkEye.ts walkRide), on what it
+ * stands on.
  */
-function footItems(items: readonly WallItem[]): readonly WallItem[] {
-  return walkRide.active || !items.some(movesWalkers) ? items : items.filter((w) => !movesWalkers(w))
+function footStill(): boolean {
+  return !walkRide.active
 }
 
 /** The ground under the footprint at the drawn point (store/walkWalls.ts footGround), kept while the anchor, the walls, the drawn point and the ground under it stay put. */
@@ -805,7 +807,7 @@ function footAt(at: Position, lead: readonly [number, number, number], ground: n
   const k = `${foot.itemsKey}|${walkRide.active ? 'ride' : ''}|${at.x},${at.y},${at.z}|${downKey}|${q(lead[0])},${q(lead[1])},${q(lead[2])}|${q(ground)}`
   if (k === foot.printKey) return foot.print
   const out = { pending: false }
-  foot.print = footGround(at, lead, ground, footItems(items), g, out)
+  foot.print = footGround(at, lead, ground, items, g, out, undefined, footStill())
   // A shard still being built is asked about again next frame.
   foot.printKey = out.pending ? '' : k
   return foot.print

@@ -898,8 +898,10 @@ function triMeetsBox(t: Float64Array, a: number, b: number, c: number, lo: reado
  * `clip`, the shard's own triangles wholly outside the region box are left
  * out, where they are not drawn; one that crosses the region's wall is kept
  * whole, which can only hold the eye further back, never let it through.
+ * With `still`, every moving part's placements (WallPlacement `mover`) are
+ * left out: the still walls alone.
  */
-export function trianglesNear(mesh: WallMesh, lo: readonly number[], hi: readonly number[], clip?: Box): Float64Array {
+export function trianglesNear(mesh: WallMesh, lo: readonly number[], hi: readonly number[], clip?: Box, still = false): Float64Array {
   const out: number[] = []
   const take = (t: Float64Array, a: number, b: number, c: number): void => {
     out.push(t[a], t[a + 1], t[a + 2], t[b], t[b + 1], t[b + 2], t[c], t[c + 1], t[c + 2])
@@ -915,6 +917,7 @@ export function trianglesNear(mesh: WallMesh, lo: readonly number[], hi: readonl
   if (picked < 0) for (let n = 0; n < t.length; n += 9) near(n)
   else for (let q = 0; q < picked; q++) near(gridPick[q] * 9)
   for (const p of mesh.placements) {
+    if (still && p.mover !== undefined) continue
     let apart = false
     for (let q = 0; q < 3; q++) if (hi[q] < p.min[q] - NEAR || lo[q] > p.max[q] + NEAR) apart = true
     if (apart) continue
@@ -1081,15 +1084,19 @@ export function bandHit(mesh: WallMesh, o: readonly [number, number, number], d:
   const dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
   if (!(dd > 0)) return null
   // The band as two triangles: foot then, foot now, head now; foot then, head now, head then.
-  const f1 = [o[0] + w[0], o[1] + w[1], o[2] + w[2]], h1 = [f1[0] + d[0], f1[1] + d[1], f1[2] + d[2]], h0 = [o[0] + d[0], o[1] + d[1], o[2] + d[2]]
-  const band = new Float64Array([o[0], o[1], o[2], f1[0], f1[1], f1[2], h1[0], h1[1], h1[2], o[0], o[1], o[2], h1[0], h1[1], h1[2], h0[0], h0[1], h0[2]])
-  const lo = [0, 1, 2].map((k) => Math.min(o[k], f1[k], h1[k], h0[k]))
-  const hi = [0, 1, 2].map((k) => Math.max(o[k], f1[k], h1[k], h0[k]))
+  const band = bandScratch, lo = bandLo, hi = bandHi
+  for (let k = 0; k < 3; k++) {
+    const f1 = o[k] + w[k], h1 = f1 + d[k], h0 = o[k] + d[k]
+    band[k] = o[k]; band[3 + k] = f1; band[6 + k] = h1; band[9 + k] = o[k]; band[12 + k] = h1; band[15 + k] = h0
+    lo[k] = Math.min(o[k], f1, h1, h0)
+    hi[k] = Math.max(o[k], f1, h1, h0)
+  }
   let best: number | null = null
+  const from = bandFrom, e = bandEdge
   const edge = (t: Float64Array, a: number, b: number): void => {
     for (let q = 0; q < 3; q++) if (Math.max(t[a + q], t[b + q]) < lo[q] || Math.min(t[a + q], t[b + q]) > hi[q]) return
-    const e: [number, number, number] = [t[b] - t[a], t[b + 1] - t[a + 1], t[b + 2] - t[a + 2]]
-    const h = segmentHit(band, [t[a], t[a + 1], t[a + 2]], e, 0)
+    for (let q = 0; q < 3; q++) { from[q] = t[a + q]; e[q] = t[b + q] - t[a + q] }
+    const h = segmentHit(band, from, e, 0)
     if (!h || h.s > 1) return
     const px = t[a] + e[0] * h.s - o[0], py = t[a + 1] + e[1] * h.s - o[1], pz = t[a + 2] + e[2] * h.s - o[2]
     const along = Math.min(1, Math.max(0, (px * d[0] + py * d[1] + pz * d[2]) / dd))
@@ -1118,6 +1125,11 @@ export function bandHit(mesh: WallMesh, o: readonly [number, number, number], d:
   }
   return best
 }
+
+/** Working space for bandHit, reused (a frame of the ride asks it for every side of the body): the band's two triangles, its bounds, and an edge. */
+const bandScratch = new Float64Array(18)
+const bandLo = [0, 0, 0], bandHi = [0, 0, 0]
+const bandFrom: [number, number, number] = [0, 0, 0], bandEdge: [number, number, number] = [0, 0, 0]
 
 /** triangleDistance's nearest point, which it does not keep. */
 const closestScratch = [0, 0, 0]

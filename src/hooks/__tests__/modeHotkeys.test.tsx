@@ -512,8 +512,11 @@ describe('the arrows turn the world', () => {
   it('past the tour they never turn the world, whatever the pad shows', () => {
     useTutorial.setState({ active: false })
     const view = S().view.clone()
-    for (const code of Object.keys(ROTATE_ARROWS)) press(code)
-    expect(S().view.equals(view)).toBe(true)
+    // After every press, not once at the end: the four turns cancel out in pairs.
+    for (const code of Object.keys(ROTATE_ARROWS)) {
+      press(code)
+      expect(S().view.equals(view), code).toBe(true)
+    }
   })
 
   it('each arrow fires the rotation of the ROT arrow drawn for it, once per press', () => {

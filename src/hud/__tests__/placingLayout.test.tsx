@@ -128,6 +128,8 @@ async function measure(scene: keyof typeof scenes, w: number, h: number) {
       face: box(pager.querySelector('.dcards__tile .dcards__face')!, 'first face'),
       hide: box(bar.querySelector('.deploybar__deploy')!, 'HIDE'),
       cancel: box(bar.querySelector('.deploybar__cancel')!, 'CANCEL'),
+      // How far HIDE's and CANCEL's words run past their buttons' width (none is cut off in the narrow column).
+      sideSpill: ['.deploybar__deploy', '.deploybar__cancel'].map((sel) => { const e = bar.querySelector(sel)!; return e.scrollWidth - e.clientWidth }),
       pager: box(pager, 'pager'),
       track: box(bar.querySelector('.dcards__track')!, 'track'),
       tiles: [...pager.querySelectorAll('.dcards__tile')].map((e) => box(e, e.getAttribute('aria-label') ?? '')),
@@ -139,7 +141,7 @@ async function measure(scene: keyof typeof scenes, w: number, h: number) {
 }
 
 describe.skipIf(!HAVE_CHROMIUM)('the one placing layout on a touch screen, GO and VIEW', () => {
-  const sizes: Array<[number, number]> = [[390, 844], [390, 664], [360, 800], [412, 915], [1014, 622], [1440, 900]]
+  const sizes: Array<[number, number]> = [[390, 844], [390, 664], [360, 800], [360, 640], [412, 915], [1014, 622], [1440, 900]]
   for (const scene of ['main', 'view'] as const) {
     for (const [w, h] of sizes) {
       const where = `${scene === 'main' ? 'GO' : 'VIEW'}, ${w}x${h}`
@@ -198,6 +200,13 @@ describe.skipIf(!HAVE_CHROMIUM)('the one placing layout on a touch screen, GO an
         // A quarter, or 30px where the column is too short for a quarter to take a finger (a screen on its side).
         expect(Math.abs(cancel - Math.max(30, (hide + cancel) / 4)), `HIDE ${Math.round(hide)}px, CANCEL ${Math.round(cancel)}px`).toBeLessThanOrEqual(1)
         expect(hide, 'HIDE the larger').toBeGreaterThan(cancel)
+        // The column only as wide as CANCEL needs (owner, 2026-12-13: "a bit wider than necessary ... UI space is at a
+        // premium on mobile"): 66px on every screen (it was 92px, 74px at 360 wide), a finger's width, nothing cut off,
+        // and the width it gave up the cards' on its left, the usual 8px between.
+        for (const b of [m.hide, m.cancel]) expect(b.r - b.l, `${b.name} ${Math.round(b.r - b.l)}px wide`).toBeCloseTo(66, 0)
+        expect(m.cancel.r - m.cancel.l, 'a finger wide').toBeGreaterThanOrEqual(44)
+        for (const by of m.sideSpill) expect(by, 'HIDE and CANCEL say all their words').toBeLessThanOrEqual(0)
+        expect(m.hide.l - m.track.r, 'the cards up to the column').toBeLessThanOrEqual(8.5)
         // 6. The categories: one row of small icons along the top of the cards, no names, never the two-column list.
         expect(m.pager.shown).toBe(true)
         expect(m.pager.b, 'over the cards').toBeLessThanOrEqual(m.track.t + 0.5)

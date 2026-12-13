@@ -22138,10 +22138,14 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .deploybar__over .terraindock__btn:disabled { opacity: 0.45; cursor: default; }
 /* HIDE and CANCEL stacked in a column on the right, the whole height (owner: "an alternate layout with hide and cancel
    buttons vertical on the right side would work nicely"): the row they had is the height the panel gave up. The name,
-   the status line and the cards keep the left. HOSAKA's ask stacks the same way. */
+   the status line and the cards keep the left. HOSAKA's ask stacks the same way.
+   The column only as wide as CANCEL with room either side (owner, 2026-12-13: "the hide button/cancel button column is
+   a bit wider than necessary ... UI space is at a premium on mobile"): one width on every screen, whatever the main
+   button says, so nothing moves; the width it gave up goes to the cards on its left. */
 .app .deploybar.deploybar--placing {
+  --place-side: 66px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 92px;
+  grid-template-columns: minmax(0, 1fr) var(--place-side);
   grid-template-rows: 20px 22px minmax(0, 1fr);
   column-gap: 8px;
   row-gap: 7px;
@@ -22157,12 +22161,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .deploybar--placing .deploybar__actions { grid-column: 2; grid-row: 1 / -1; height: auto; flex-direction: column; gap: 6px; }
 .deploybar--placing .deploybar__actions > * { flex: 1 1 0; width: auto; min-height: 44px; }
 /* Two buttons of one size, stacked: HIDE's fill says which is the one to press. */
-/* HIDE reads down the column at this width: the word only, its arrow under it. */
-.deploybar--placing .deploybar__deploy { flex-direction: column; padding: 0 6px; letter-spacing: 0.16em; white-space: normal; text-align: center; }
-/* A narrow phone (360px): the column gives the cards the room the six arrows need. */
-@media (max-width: 380px) {
-  .app .deploybar.deploybar--placing { grid-template-columns: minmax(0, 1fr) 74px; }
-}
+/* HIDE reads down the column at this width: the word only, its arrow under it. A six letter word (PLACED HERE) fits on
+   its line, CONFIRM too; a longer one (BLUEPRINT IS EMPTY) breaks rather than being cut off. */
+.deploybar--placing .deploybar__deploy { flex-direction: column; padding: 0 4px; letter-spacing: 0.16em; white-space: normal; overflow-wrap: anywhere; text-align: center; }
+/* HOSAKA's yes in the same column: its price and its wait may take two lines each, never cut off. */
+.deploybar--placing .deploybar__cancel.deploybar__yes { padding: 0 4px; white-space: normal; overflow-wrap: anywhere; text-align: center; }
 /* The categories stay small icon buttons along the top on a touch screen 900px wide or more too, in GO as VIEW's row
    already has them (owner, 2026-12-11: "Keep the place card categories as small icon buttons along the top, that
    worked well"): never the wide pager's two columns of names beside the cards. */
@@ -22218,10 +22221,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The zoom's glyphs at the arrows' size on a wide screen too, where every card button's 11px would shrink them. */
 .deploybar--placing .dcards__track > .dcard.dcard--moves .dmove__zoom { font-size: 18px; }
 .deploybar--placing .dcards__track > .dcard.dcard--moves .dmove__zoom--reset { font-size: 13px; }
-/* A narrow phone (360px), beside the narrower column: the keys a hair narrower, so the zoom's column stays inside. */
-@media (max-width: 380px) {
-  .deploybar--placing .dcards__track > .dcard.dcard--moves { --dmove-key: 36px; --dmove-gap: 3px; }
-}
 
 /* Settings > Interface: Open cyberspace links here, the words and ALLOW on the right (hud/CyberspaceLinksSetting.tsx).
    The button keeps its width whether it says ALLOW or ASKED, so nothing moves after the tap. */

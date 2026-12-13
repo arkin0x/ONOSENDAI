@@ -13124,8 +13124,6 @@ a.feed__act { text-decoration: none; }
 .walkstick-home:not(.walkstick-home--keys) .walkstick-home__word { margin-top: 50px; }
 /* A mouse or keys: W A S D as keycaps, chamfered, MOVE under them. */
 .walkstick-home--keys { flex-direction: column; gap: 8px; opacity: 0.9; }
-/* SHIFT RUN right under MOVE: one block of key hints, not a second row of caps. */
-.walkstick-home__word--run { margin-top: -5px; }
 .walkstick-home__caps {
   display: grid;
   grid-template-columns: repeat(3, 28px);

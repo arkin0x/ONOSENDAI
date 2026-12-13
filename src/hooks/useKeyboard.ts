@@ -18,8 +18,8 @@
  * that it actually makes you run. SHIFT's current function of re-orienting
  * the world doesn't need a keyboard shortcut"), in WALK and TERRAIN alike,
  * GRAVITY on or off. Shift with W A S D no longer turns the world 90 degrees
- * in any mode: the arrow keys do outside WALK, TERRAIN and VIEW past the tour (lib/rotateKeys.ts),
- * and the compass's ROT arrows (hud/ViewMenu.tsx) everywhere. A held
+ * in any mode: the arrow keys do in the tour's HOP, VIEW and SCAN only, never in BUILD, WALK or TERRAIN
+ * (lib/rotateKeys.ts), and the compass's ROT arrows (hud/ViewMenu.tsx) everywhere. A held
  * key walks from the press on (store/walkHold.ts): the keyboard's own
  * repeats, which came after a pause, are ignored. They are answered before anything else, so in WALK Space never
  * commits, scrolls or presses a focused button. Z switches WALK's GRAVITY
@@ -28,9 +28,11 @@
  *
  * BUILD's Z turns what is lined up a quarter about Y (store/buildTurnKey.ts).
  * The arrow keys turn the view 90 degrees where nothing else owns them (the
- * teaching list's modes), but not in its BUILD or with a deploy lined up; in
- * VIEW past the tour they step the cursor on screen. Past the tour Shift
+ * teaching list's modes), but not in its BUILD, WALK or TERRAIN (MAIN's look
+ * back along the chain included) or with a deploy lined up; in VIEW past the
+ * tour they step the cursor on screen, Shift held or not. Past the tour Shift
  * has no meaning in VIEW (owner, 2026-12-04): W A S D with Shift are W A S D,
+ * the arrows with Shift are the arrows,
  * the deploy bar pages with PageUp and PageDown and picks with - and =
  * (hud/deploy/DeployCards.tsx), and Shift+Enter is HOP HERE at once.
  */
@@ -538,7 +540,8 @@ export function useKeyboard(): void {
       // Past the tour H and Y do nothing at all (owner, 2026-12-12: "Y and H don't actually do anything useful, so we
       // can unmap those"): no mode, no VIEW, no toast. V stays VIEW's key.
       if (hotkey && hotkey !== 'view' && customModesApply()) return
-      if (hotkey && !event.shiftKey) {
+      // V with Shift held is V (Shift is WALK's run, so V pressed while running still opens VIEW); H and Y want no Shift.
+      if (hotkey && (!event.shiftKey || hotkey === 'view')) {
         event.preventDefault()
         // V in a VIEW opened from MAIN goes back to MAIN, as the lit VIEW does (store/viewToggle.ts viewKey). H in MAIN
         // opens VIEW too: HOP is VIEW's button now, not a mode to go to from MAIN (owner, 2026-12-03).
@@ -593,8 +596,9 @@ export function useKeyboard(): void {
         return
       }
       // C past the tour opens the CHAT, as its button does (owner, 2026-12-12: "C can be remapped to open the Chat"), in
-      // MAIN and VIEW alike. On the teaching list C keeps its own meanings (WALK's down, the black sun's view).
-      if (event.code === 'KeyC' && customModesApply() && !event.shiftKey) {
+      // MAIN and VIEW alike, Shift held or not (C pressed while running is still the CHAT, never the black sun's view).
+      // On the teaching list C keeps its own meanings (WALK's down, the black sun's view).
+      if (event.code === 'KeyC' && customModesApply()) {
         event.preventDefault()
         if (!event.repeat) useChat.setState({ open: true, unread: 0, mentionsUnread: 0, focusOnOpen: false })
         return
@@ -645,8 +649,10 @@ export function useKeyboard(): void {
         applyFlyKeys()
         return
       }
+      // Shift has no meaning in VIEW past the tour (owner, 2026-12-04): Shift with an arrow steps the cursor as the
+      // arrow does, and never turns the world.
       const arrow = VIEW_ARROW_KEYS[event.code]
-      if (viewKeys && arrow && !event.shiftKey) {
+      if (viewKeys && arrow) {
         event.preventDefault()
         store.moveCursor(moveDirection(axes, arrow))
         return
@@ -710,10 +716,11 @@ export function useKeyboard(): void {
         return
       }
 
-      // The spec-canonical "facing the black sun" orientation (section 11.3), on the teaching list.
-      // In WALK there C is down (answered above); past the tour C opens the CHAT (above).
+      // The spec-canonical "facing the black sun" orientation (section 11.3), on the teaching list only.
+      // In WALK there C is down (answered above); past the tour C opens the CHAT (above), and never gets here.
       if (event.code === 'KeyC') {
         event.preventDefault()
+        if (customModesApply()) return
         store.canonicalView()
         return
       }
@@ -799,10 +806,12 @@ export function useKeyboard(): void {
       // (lib/rotateKeys.ts); not in WALK or TERRAIN, not in the /demo tour
       // (a presenter's clicker sends arrows), not from a control that steps
       // with them, and not after a press in a panel they scroll. A held
-      // arrow turns once.
+      // arrow turns once. TERRAIN on is enough: looking back along the chain
+      // from MAIN (store/mainHistory.ts) walks nothing, and an arrow there
+      // must not tip GRAVITY's down either.
       const rotation = ROTATE_ARROWS[event.code]
       if (rotation) {
-        if (store.walking || useDemo.getState().active || event.defaultPrevented) return
+        if (store.walking || useTerrain.getState().active || useDemo.getState().active || event.defaultPrevented) return
         const target = event.target as HTMLElement | null
         if (target?.closest?.(ARROW_OWNERS) || lastPress?.closest?.(ARROW_OWNERS) || inScroller(lastPress)) return
         event.preventDefault()

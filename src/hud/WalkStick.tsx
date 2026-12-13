@@ -83,8 +83,8 @@ function Knob(): JSX.Element {
 
 /**
  * What stands in the walk pad's box: the faint ring at rest (fingers), or
- * W A S D and SHIFT RUN (a mouse or keys). `held`: the stick is held, so the
- * rest ring steps back.
+ * W A S D (a mouse or keys). `held`: the stick is held, so the rest ring
+ * steps back.
  */
 export function WalkStickHome({ finger, held, terrain }: { finger: boolean; held: boolean; terrain: boolean }): JSX.Element {
   if (!finger) {
@@ -97,8 +97,6 @@ export function WalkStickHome({ finger, held, terrain }: { finger: boolean; held
           <span className="walkstick-home__cap walkstick-home__cap--d">D</span>
         </span>
         <span className="walkstick-home__word">MOVE</span>
-        {/* Shift held runs (owner, 2026-12-01), printed where the keys are. */}
-        <span className="walkstick-home__word walkstick-home__word--run">SHIFT RUN</span>
       </div>
     )
   }

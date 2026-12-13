@@ -36,6 +36,7 @@ import { hotkeyMode } from '../store/padMode'
 import { MAIN_VIEW_MODES, customModesApply, useEffectiveModes } from '../store/modeOrder'
 import { openBagOnMake } from '../terrain/openBag'
 import { ROTATE_ARROWS } from '../lib/rotateKeys'
+import { useTerrain } from '../store/useTerrain'
 
 interface Props {
   onClose: () => void
@@ -60,7 +61,9 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
   // The arrow keys turn the world only on the teaching list, outside WALK, TERRAIN and its BUILD (lib/rotateKeys.ts):
   // their hint says so there. Past the tour MAIN walks and VIEW's arrows step the cursor (hooks/useKeyboard.ts).
   const walking = useCyberspace((s) => s.walking)
-  const arrowsTurn = !walking && !buildingNow && !customModesApply()
+  // TERRAIN on is enough to keep them still, MAIN's look back along the chain included (walking is off there).
+  const terrainOn = useTerrain((t) => t.active)
+  const arrowsTurn = !walking && !terrainOn && !buildingNow && !customModesApply()
   const keyHint = (key: string): string => (arrowsTurn ? ` (${key} key)` : '')
   // Mounted only while open, so it is a chip on the Escape stack for as long
   // as it lives (arkinox, 2026-10-01).

@@ -52,7 +52,7 @@ import { useMenuIsOpen } from '../useMenuOpen'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
 import { useScan } from '../../store/useScan'
-import { useWalk } from '../../store/useWalk'
+import { useWalk, walkDown } from '../../store/useWalk'
 import { useShards } from '../../store/useShards'
 import { useTutorial } from '../../store/useTutorial'
 import { useTv } from '../../store/useTv'
@@ -79,6 +79,7 @@ import { DOUBLE_PRESS_MS, resetDownPresses } from '../../store/downGravity'
 import { terrainInput } from '../../terrain/terrainInput'
 import { useGame, type GameState } from '../../store/useGame'
 import { useSurveyHold } from '../../terrain/surveyHold'
+import { inMainHistory } from '../../store/mainHistory'
 
 const S = () => useCyberspace.getState()
 
@@ -437,6 +438,34 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
     useChat.setState({ open: false })
   })
 
+  it('Shift+C opens the CHAT too, in MAIN and VIEW, and never resets the view (C pressed while running)', () => {
+    for (const where of ['main', 'view'] as const) {
+      if (where === 'main') inMain()
+      else inView()
+      S().rotate('down')
+      const view = S().view.clone()
+      const down = { ...walkDown() }
+      useChat.setState({ open: false, unread: 2, mentionsUnread: 1, focusOnOpen: false })
+      fire('keydown', 'KeyC', false, true)
+      expect(useChat.getState(), where).toMatchObject({ open: true, unread: 0, mentionsUnread: 0, focusOnOpen: false })
+      expect(S().view.equals(view), where).toBe(true)
+      expect(walkDown(), where).toEqual(down)
+      fire('keyup', 'KeyC')
+      useChat.setState({ open: false })
+      S().popView()
+    }
+  })
+
+  it('Shift+V switches to VIEW as V does (V pressed while running), and back to MAIN', () => {
+    inMain()
+    fire('keydown', 'KeyV', false, true)
+    expect(currentPadMode()).toBe('view')
+    fire('keyup', 'KeyV')
+    fire('keydown', 'KeyV', false, true)
+    expect(currentPadMode()).toBe('terrain')
+    fire('keyup', 'KeyV')
+  })
+
   it('Shift is nothing of its own: Shift with any of the six is that key, and W A S D with Shift no longer turn the view', () => {
     inView()
     fire('keydown', 'Space', false, true)
@@ -698,6 +727,23 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
         expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
       }
     }
+  })
+
+  it('Shift with an arrow steps the cursor as the arrow does and never turns the world (owner, 2026-12-04: Shift has no meaning in VIEW)', () => {
+    inView()
+    for (const [code, name] of [['ArrowUp', 'up'], ['ArrowDown', 'down'], ['ArrowLeft', 'left'], ['ArrowRight', 'right']] as const) {
+      const view = S().view.clone()
+      const axes = S().screenAxes ?? S().axes()
+      const from = { ...S().cursor }
+      const d = moveDirection(axes, name)
+      fire('keydown', code, false, true)
+      expect(S().cursor[d.axis] - from[d.axis], code).toBe(BigInt(d.dir) * (1n << BigInt(S().scaleExp)))
+      expect(S().view.equals(view), code).toBe(true)
+      expect(S().screenAxes ?? S().axes(), code).toEqual(axes)
+      expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
+      fire('keyup', code)
+    }
+    expect(currentPadMode()).toBe('view')
   })
 
   it('R and F fly up and down (owner, 2026-12-11), and step nothing; Q and E the zoom', () => {
@@ -1101,6 +1147,33 @@ describe('TERRAIN\'s own keys in MAIN (terrainKeys): T and Escape never leave MA
       expect(currentPadMode()).toBe('terrain')
       expect(useToast.getState().toast).toBeNull()
     } finally { stop() }
+  })
+})
+
+describe('the arrows in MAIN looking back along the chain (owner: the arrows never turn the world in TERRAIN or WALK)', () => {
+  it('an arrow there turns neither the world nor GRAVITY\'s down, and RETURN TO LATEST finds both as they were', () => {
+    inMain()
+    expect(S().walking).toBe(true)
+    // Looking back from MAIN, as one step back along a longer chain leaves it (hud/__tests__/historyKeepsMain.test.tsx):
+    // TERRAIN still on, the walk stopped, an action other than the latest shown.
+    useCyberspace.setState({ walking: false, exploreIndex: 0 })
+    expect(inMainHistory()).toBe(true)
+    expect(S().walking).toBe(false)
+    const view = S().view.clone()
+    const down = { ...walkDown() }
+    try {
+      for (const code of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) {
+        press(code)
+        fire('keyup', code)
+        expect(S().view.equals(view), code).toBe(true)
+        expect(walkDown(), code).toEqual(down)
+      }
+      expect(inMainHistory()).toBe(true)
+      press('End')
+      expect(inMainHistory()).toBe(false)
+      expect(S().view.equals(view)).toBe(true)
+      expect(walkDown()).toEqual(down)
+    } finally { S().explore(null) }
   })
 })
 

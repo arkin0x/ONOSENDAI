@@ -201,14 +201,16 @@ describe('H, V, Y', () => {
     expect(currentPadMode()).toBe('hop')
   })
 
-  it('are a field\'s letters while typing, and Ctrl or Shift with them is not ours', () => {
+  it('are a field\'s letters while typing, and Ctrl, or Shift with H and Y, is not ours; Shift+V is V (Shift is WALK\'s run)', () => {
     press('KeyV', field)
     press('KeyY', field)
     expect(currentPadMode()).toBe('hop')
     press('KeyV', target, { ctrlKey: true })
     press('KeyY', target, { metaKey: true })
-    press('KeyV', target, { shiftKey: true })
+    press('KeyY', target, { shiftKey: true })
     expect(currentPadMode()).toBe('hop')
+    press('KeyV', target, { shiftKey: true })
+    expect(currentPadMode()).toBe('view')
   })
 
   // WALK by Y is the teaching list's now: past the tour Y answers from any mode (hooks/__tests__/mainViewKeys.test.tsx).

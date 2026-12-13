@@ -8,7 +8,7 @@
  * and a subscription has to outlive any component.
  */
 
-import { ChainGapError, fetchChainEvents, mergeEvents, watchAuthor } from './chains'
+import { ChainGapError, askNewestAction, fetchChainEvents, mergeEvents, watchAuthor } from './chains'
 import { useCyberspace, type KnownStand } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
 import { buildChain, type NostrEvent } from './events'
@@ -66,6 +66,24 @@ function chainInHand(pubkey: string, known: KnownStand | null): NostrEvent[] {
   return known?.lastActive != null && head.createdAt < known.lastActive ? [] : held
 }
 
+/**
+ * Where `pubkey` stands by their newest action alone, asked of the relays as
+ * presence asks after someone quiet (lib/chains.ts askNewestAction: one REQ,
+ * limit 1, closed on its answer), or null when no relay holds one or none
+ * answered. Placed as the AVATARS list places an action (standingOf: a
+ * verdict already cached on their chain, else the action's own coordinate).
+ */
+export async function newestStand(pubkey: string): Promise<KnownStand | null> {
+  try {
+    const action = await askNewestAction(pubkey)
+    if (!action || action.pubkey !== pubkey) return null
+    const at = standingOf(action)
+    return { position: { ...at.position }, plane: at.plane, lastActive: action.createdAt }
+  } catch {
+    return null
+  }
+}
+
 let current: { pubkey: string; close: () => void } | null = null
 
 export async function spectate(pubkey: string, seed: NostrEvent[] = []): Promise<void> {
@@ -83,8 +101,9 @@ export async function spectate(pubkey: string, seed: NostrEvent[] = []): Promise
   const store = useCyberspace.getState()
   // In BUILD mode the build cursor's view stays up and is aimed at them, so
   // the mode carries on beside the spectation (store/useBuilder.ts).
-  // They start where they were last seen, if anywhere (knownStand), and
-  // FETCHING CHAIN says the rest is on its way.
+  // They start where they were last seen, if anywhere (knownStand), then
+  // where their newest action puts them (newestStand, below), and FETCHING
+  // CHAIN says the rest is on its way.
   const known = knownStand(pubkey)
   store.beginSpectate(pubkey, useBuilder.getState().active, known)
 
@@ -112,7 +131,20 @@ export async function spectate(pubkey: string, seed: NostrEvent[] = []): Promise
     events = mergeEvents(events, [ev])
     useCyberspace.getState().setSpectateChain(pubkey, events, partial ? 'partial' : fetching ? 'loading' : undefined)
   })
-  current = { pubkey, close }
+  const watching = { pubkey, close }
+  current = watching
+
+  // With no chain in hand, a whole chain can take many seconds to read (owner, 2026-12-12: "it loads arkinox's
+  // entire chain before I can see his current position; this takes like 10 seconds"). Their newest action, asked
+  // alone, says where they stand now: the scene goes there as soon as it is heard, and the chain, still being
+  // read, fills in their trail and has the last word. One small question, its REQ closed on its answer. Not asked
+  // of someone presence holds: it watches them live and has placed them already, a stop on their chain included,
+  // which a newest action alone knows nothing of.
+  if (events.length === 0 && !usePresence.getState().people[pubkey]) {
+    void newestStand(pubkey).then((at) => {
+      if (at && current === watching) useCyberspace.getState().setSpectateKnown(pubkey, at)
+    })
+  }
 
   try {
     const fetched = await fetchChainEvents(pubkey)

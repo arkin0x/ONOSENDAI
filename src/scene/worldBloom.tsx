@@ -10,18 +10,30 @@ import { Bloom } from '@react-three/postprocessing'
 import { BlendFunction, Effect, type BloomEffect, type EffectComposer as PostComposer } from 'postprocessing'
 
 /**
- * The last word on a tagged texel: alpha 1. The tag (colour with alpha 0)
- * is valid inside the composer's buffers but not on the canvas, which
- * composites premultiplied: a compositor is free to clamp colour to alpha,
- * and one did, drawing the faces black except where a halo lent them some.
+ * The last word on a texel's alpha: never less than its colour. The tag
+ * (colour with alpha 0) is valid inside the composer's buffers but not on
+ * the canvas, which composites premultiplied: a compositor is free to clamp
+ * colour to alpha, and one did, drawing the faces black except where a halo
+ * lent them some. So a tagged texel leaves with alpha 1.
+ *
+ * Light over the empty background is the same trouble: a flare's plume
+ * writes its colour with a faint alpha (flarePlume.ts LIT_ALPHA), and its
+ * bloom carries that faint alpha out across the black, so on that compositor
+ * the glow showed only over something solid and stopped at a hard black edge
+ * everywhere else (owner, 2026-12-11: "the bloom should smooth into the black
+ * background but it stops at a hard black edge"). Every texel leaves with
+ * alpha at least its brightest channel as the canvas will hold it (sRGB, the
+ * view's output), which is what an adding compositor shows anyway: the
+ * picture there differs only by the page's near-black under the glow.
  * Merged into the bloom's own pass by postprocessing, so it costs nothing.
- * Only the tag is touched; every other texel leaves exactly as it came.
  */
 const OPAQUE_TAGGED_FRAGMENT = `
 void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
   vec4 o = texture(inputBuffer, uv);
   float tagged = step(o.a, 0.0) * step(0.0005, max(o.r, max(o.g, o.b)));
-  outputColor = vec4(inputColor.rgb, max(inputColor.a, tagged));
+  float m = clamp(max(inputColor.r, max(inputColor.g, inputColor.b)), 0.0, 1.0);
+  float shown = m <= 0.0031308 ? m * 12.92 : 1.055 * pow(m, 1.0 / 2.4) - 0.055;
+  outputColor = vec4(inputColor.rgb, max(max(inputColor.a, tagged), shown));
 }`
 class OpaqueTaggedEffect extends Effect {
   constructor() {

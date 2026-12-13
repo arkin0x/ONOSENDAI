@@ -93,15 +93,19 @@ export function useTargets(): CyberTarget[] {
     // gets, dimmer, so a person shows at the screen's edge before they are in
     // the field, and passing one without knowing stops being the normal case.
     // Same plane rule as a target; your targets and you are already covered.
-    // A beacon flare burning in this plane (owner, 2026-12-11): its lighter marked as a target is, at the flare, with
-    // the flare's mark after the name; their presence marker gives way to it. Your own needs none. At most
-    // FLARE_MARKERS, the nearest (review of #1250, M2). Someone you target keeps one marker, theirs, with the mark.
+    // A beacon flare burning (owner, 2026-12-11): its lighter marked as a target is, at the flare, with the flare's
+    // mark after the name; their presence marker gives way to it. Your own needs none. At most FLARE_MARKERS, the
+    // nearest by the flare's own coordinate (review of #1250, M2). Someone you target keeps one marker, theirs, with
+    // the mark. In either plane (owner, 2026-12-12: a flare in I-space is seen from D-space and the other way round):
+    // one in the other plane carries the thin far line, as one out of its sector does (lib/flare/flareView.ts
+    // lineShown), and tapping it SPECTATEs as ever.
     const flaring = new Set<string>()
     const anchor = useCyberspace.getState().anchor
     const burning = shownFlares({ live: flaresLive, own: ownFlare }, me, blocked, Math.floor(Date.now() / 1000))
-      .filter((f) => !f.mine && f.plane === plane && f.pubkey !== focus)
+      .filter((f) => !f.mine && f.pubkey !== focus)
     for (const f of nearestFirst(burning, anchor, FLARE_MARKERS)) {
-      flaring.add(f.pubkey)
+      // Their presence marker here gives way only to a flare in this plane: one in the other plane is not where they are.
+      if (f.plane === plane) flaring.add(f.pubkey)
       const color = flareLook(f.block).color
       const mine = out.findIndex((t) => t.id === f.pubkey)
       if (mine >= 0) { out[mine] = { ...out[mine], flare: { pubkey: f.pubkey, plane: f.plane, color, line: false, onTarget: true } }; continue }

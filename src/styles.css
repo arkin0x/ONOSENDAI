@@ -10656,6 +10656,16 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
     "pin     earth cube"
     "zoomout hub   zoomin";
 }
+/* NUDGE's pad in VIEW past the tour (TouchControls.tsx arrowKeys): up and down, R and F, take the top corners, and
+   FAR and NEAR, W and S, the middle column (owner, 2026-12-11: "R and F should probably change to up and down icons,
+   while the up and down icons should change to the icons R and F are currently using. A little swap"). */
+.touchpad.touchpad--swap:not(.touchpad--scale) {
+  grid-template-areas:
+    "pin     earth  cube"
+    "up      away   down"
+    "left    toward right"
+    "zoomout hub    zoomin";
+}
 /* No colour of its own, which is what the cube key has always looked like in
    practice (see the note on --cube): these are the same kind of control, one
    frames the whole space and the other the planet, and the glyph tells them
@@ -18031,13 +18041,21 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 /* The Quarry Charges' slot, whichever slot it is in: the same orange; at 0 greyed out (DECK-0010 §8.6), its place and
    its count kept so nothing moves, and still a slot to choose, empty or move (owner, 2026-12-05). */
-.terrain-slot--quarry { --terrain-line: rgba(255, 154, 60, 0.75); color: #ffb36b; }
-.terrain-slot--quarry.is-on { --terrain-line: #ff9a3c; }
-.terrain-slot--quarry.is-out { --terrain-line: rgba(255, 255, 255, 0.22); color: rgba(255, 255, 255, 0.38); filter: none; }
-.terrain-kind--quarry { color: #ffb36b; }
-.terrain-kind--quarry .chamfer { --chamfer-line: rgba(255, 154, 60, 0.7); }
-.terrain-kind--quarry.is-out { color: rgba(255, 255, 255, 0.4); cursor: default; }
-.terrain-kind--quarry.is-out .chamfer { --chamfer-line: rgba(255, 255, 255, 0.2); }
+.terrain-slot--quarry,
+.terrain-slot--flare { --terrain-line: rgba(255, 154, 60, 0.75); color: #ffb36b; }
+.terrain-slot--quarry.is-on,
+.terrain-slot--flare.is-on { --terrain-line: #ff9a3c; }
+.terrain-slot--quarry.is-out,
+.terrain-slot--flare.is-out { --terrain-line: rgba(255, 255, 255, 0.22); color: rgba(255, 255, 255, 0.38); filter: none; }
+.terrain-kind--quarry,
+.terrain-kind--flare { color: #ffb36b; }
+.terrain-kind--quarry .chamfer,
+.terrain-kind--flare .chamfer { --chamfer-line: rgba(255, 154, 60, 0.7); }
+.terrain-kind--flare.is-on .chamfer { --chamfer-line: #ff9a3c; }
+.terrain-kind--quarry.is-out,
+.terrain-kind--flare.is-out { color: rgba(255, 255, 255, 0.4); cursor: default; }
+.terrain-kind--quarry.is-out .chamfer,
+.terrain-kind--flare.is-out .chamfer { --chamfer-line: rgba(255, 255, 255, 0.2); }
 .terrain-sheet__grid--tools { margin-bottom: 14px; }
 /* The Compiler's tile in MINING's TOOLS: the orange its slot wears, the head its slot shows drawn in it. */
 .terrain-kind--compiler { color: #ffb36b; }

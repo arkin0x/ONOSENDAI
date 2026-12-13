@@ -40,7 +40,7 @@ import { watchPortals } from './store/usePortals'
 import { PortalChip } from './hud/PortalChip'
 import { DemoCoach } from './hud/DemoCoach'
 import { TutorialCoach } from './hud/TutorialCoach'
-import { useTutorial, watchFirstArrival } from './store/useTutorial'
+import { useTutorial, useTutorialHidesFlares, watchFirstArrival } from './store/useTutorial'
 import { watchArrivalMode } from './store/arrivalMode'
 import { startModes } from './store/modeOrder'
 import { watchLastRing } from './store/padMode'
@@ -867,7 +867,7 @@ function TargetsHere(): JSX.Element {
   const targets = useTargets()
   const hide = useHideChoice()
   // No beacon flare markers, nor their taps, during the first-arrival tutorial (review of #1250).
-  const tutorial = useTutorial((s) => s.active)
+  const tutorial = useTutorialHidesFlares()
   const shown = useMemo(() => {
     const t = withoutHidden(targets, (pk) => hiddenIn(hide, pk), hidesAny(hide))
     return tutorial ? withoutFlares(t) : t

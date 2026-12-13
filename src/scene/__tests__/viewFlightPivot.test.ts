@@ -950,7 +950,7 @@ describe('2. a finger that landed on a HUD control never moves the camera', () =
 
   it("Scene.tsx's rig: the steer is steerToSpend's, the pivot runs after it and around the rig's update, never answering the tutorial's auto-rotate", () => {
     const src = readFileSync('src/scene/Scene.tsx', 'utf8')
-    const at = src.indexOf('\nfunction Rig(')
+    const at = src.search(/\n(export )?function Rig\(/)
     const body = src.slice(at, src.indexOf('\nfunction ', at + 1))
     const loop = body.slice(body.indexOf('useFrame((state, dt) =>'))
     expect(loop).toMatch(/const steer = steerToSpend\(\)/)

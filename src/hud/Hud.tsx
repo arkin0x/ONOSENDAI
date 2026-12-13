@@ -614,7 +614,6 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['PageUp / PageDown', 'placing cards: card before / after'],
       ['- / =', 'placing cards: focus ring to the option before / after'],
       ['Ctrl + Enter', 'placing cards: HIDE (their main button)'],
-      ['↑ ← ↓ →', 'rotate view 90° (the compass ROT arrows), not with a deploy lined up'],
       ['X', 'recall the build cursor to your avatar'],
       ['B', 'leave build mode'],
       ['N', 'scan mode, where the build cursor is'],

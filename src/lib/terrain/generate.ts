@@ -197,6 +197,13 @@ export const RARE_TARGET: Readonly<Record<number, number>> = {
 export const hardness = (k: number): number => Math.abs(k - 8)
 
 /**
+ * Whether a revision reads hardness folded, |K - 8| at either end of K
+ * (revision 4), rather than K itself (revisions 2 and 3): what gates its
+ * rare band, and what its survey card shows as hardness.
+ */
+export const hardnessFolded = (revision: GroundRevision): boolean => revision === 4
+
+/**
  * Revision 4's rare band, the owner's doubling curve (2026-12-06): average
  * hours of active surveying plus the hunt inside the chunk until one is in
  * your bag. Glowcore (about 1 hour) is a vein and keeps revision 3's roll.
@@ -440,10 +447,12 @@ export interface Generated {
   /** K at each corner of the coarse lattice, (i + 5 (k + 5 j)): a cell's cube K is its low corner's. */
   kInt: Uint8Array
   meanK: number
-  /** K of the chunk's costliest cube: what gates its rare blocks in revisions 2 and 3, and what the survey card shows. */
+  /** K of the chunk's costliest cube: what gates its rare blocks in revisions 2 and 3, and what their survey card shows. */
   maxK: number
-  /** The hardness (|K - 8|) of the chunk's most extreme cube: what gates its rare blocks in revision 4. */
+  /** The hardness (|K - 8|) of the chunk's most extreme cube: what gates its rare blocks in revision 4, and what its survey card shows. */
   maxHardness: number
+  /** The mean hardness over the chunk's 64 cubes, 0 to 8. */
+  meanHardness: number
   /** Places a tree could stand (Mossveil under open air, in temperate and karst ground): the chunks trees are counted over. */
   treeSites: number
   /** The chunk's own family (its corner's 2^11 digest; cells near a soft border may take a neighbour's). */
@@ -544,12 +553,13 @@ export function generate(base: ChunkBase, odds?: Odds | null, revision: GroundRe
   const fam0 = FAMILIES[L.d11[1] % FAMILIES.length]
   // The chunk's costliest cube: where the rare band is placed, and what gates it (revisions 2 and 3); and its most extreme
   // cube, which does both in revision 4: the greatest hardness, then the higher K, then the first in order.
-  let maxK = -1, maxCube = 0, sum = 0, maxH = -1, extremeK = -1, extremeCube = 0
+  let maxK = -1, maxCube = 0, sum = 0, sumH = 0, maxH = -1, extremeK = -1, extremeCube = 0
   for (let cy = 0; cy < 4; cy++) for (let cz = 0; cz < 4; cz++) for (let cx = 0; cx < 4; cx++) {
     const k = L.K[cx + 5 * (cz + 5 * cy)]
     sum += k
     if (k > maxK) { maxK = k; maxCube = cx + 4 * (cz + 4 * cy) }
     const h = hardness(k)
+    sumH += h
     if (h > maxH || (h === maxH && k > extremeK)) { maxH = h; extremeK = k; extremeCube = cx + 4 * (cz + 4 * cy) }
   }
   const meanK = sum / 64
@@ -675,13 +685,13 @@ export function generate(base: ChunkBase, odds?: Odds | null, revision: GroundRe
   if (maxK >= f.glowcore.minK && draws.chance(f.glowcore.t)) vein(B.GLOWCORE, 2 + (draws.u8() % (f.glowcore.size ?? 7)), f.glowcore.minK, maxCube)
   // 6. The rare band: one block (never a vein) per kind, rarer kinds needing more. Revisions 2 and 3: in the chunk's
   // costliest cube, gated on its K. Revision 4: in its most extreme cube, gated on that cube's hardness.
-  const folded = revision === 4
+  const folded = hardnessFolded(revision)
   for (const [id, least, p] of odds.rare) {
     if ((folded ? maxH : maxK) < least || !draws.chance(p)) continue
     const o = rockInCube(folded ? extremeCube : maxCube)
     if (o >= 0) out[o] = id
   }
-  return { blocks: out, kInt: Uint8Array.from(L.K), meanK, maxK, maxHardness: maxH, treeSites: sites.length, family: fam0.name, top: fam0.top, rind: fam0.rind }
+  return { blocks: out, kInt: Uint8Array.from(L.K), meanK, maxK, maxHardness: maxH, meanHardness: sumH / 64, treeSites: sites.length, family: fam0.name, top: fam0.top, rind: fam0.rind }
 }
 
 /** K of a chunk's costliest cube, from its 64 cube digests and the three it shares (a chunk lies inside one cell of 2^7 and up). */

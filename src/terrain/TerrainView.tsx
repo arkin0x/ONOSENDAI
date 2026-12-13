@@ -18,9 +18,10 @@
  *   your Crew (CrewPanel.tsx). The bag lists no keys: each is printed on its
  *   own button (owner, 2026-11-25: "get rid of the control hints on the
  *   inventory bag modal").
- * - The prize strip's TAKE ALL (K) and the RECORD strip's RECORD (R) and
- *   BACK (T), in the hint's slot: each has a key, so a captured mouse never
- *   has to be freed to use them.
+ * - The prize strip's TAKE ALL (K) and the RECORD strip's RECORD and
+ *   BACK (T), in the hint's slot. RECORD is its button only, the mouse
+ *   freed. SMASH is held on R (owner, 2026-12-12: "Remap R to smash"); F is
+ *   down, and its quick double press gravity (lib/walkKeys.ts).
  * - T or Esc goes back to the mode you came from (to the blueprint tool
  *   while recording one); the mode button goes on round the ring.
  *
@@ -29,13 +30,14 @@
  * key hints, the shared ✕, colons in copy.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Radar, ScrollText, SlidersHorizontal, Star, Users } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
+import { HeldFlare } from './HeldFlare'
 import { HeldShard } from './HeldShard'
 import quarryIcon from '../assets/quarry-charge.png'
 import compilerHead from '../assets/compiler-head.png'
-import { HINT_DONE, SURVEY_WAITS, cardChunkHere, developOffered, headNow, offsetOf, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
+import { SURVEY_WAITS, cardChunkHere, developOffered, headNow, offsetOf, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
 import { backToLatest, inMainHistory } from '../store/mainHistory'
 import { useWalk } from '../store/useWalk'
 import { terrainCursor } from '../scene/TerrainLayer'
@@ -57,15 +59,17 @@ import { placingOverBar } from '../store/hotbarPlace'
 import { ModalClose } from '../hud/ui/ModalClose'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { noCallout } from '../hooks/useRepeatable'
-import { remeasureCovers, useGuard } from '../hooks/useCover'
-import { keepHintPlaced } from './hintRoom'
+import { useGuard } from '../hooks/useCover'
 import { ShareLine } from './ShareLine'
 import { TerrainCrew, crewChipAsking } from './TerrainCrew'
 import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
 import { COMPILER_ID, QUARRY_ID, isCompiler, isQuarry } from '../lib/terrain/terrainDb'
+import { flareSlotOf } from '../lib/flare/flareItem'
+import { flaresHeld, heldFlareBlocks } from '../lib/flare/flareGrant'
+import { FlareFace } from '../hud/flare/FlareFace'
+import { useFlares } from '../store/useFlares'
 import { inventorySyncLine, localFor as inventoryLocalFor, nudgeInventory, useInventorySync } from '../store/inventorySync'
 import { useCyberspace } from '../store/useCyberspace'
-import { tutorialDeclined } from '../tutorial/gate'
 import { HeldCompiler } from './HeldCompiler'
 import { HeldHalo, HeldVignette, useHeldGlow } from './HeldGlow'
 import { useSmashHold } from './smashHold'
@@ -76,6 +80,8 @@ import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS } from '../lib/bluepri
 import { PrizeCard, PrizeFlights, PrizePicker, PrizeStrip, takeAllByKey, TAKE_ALL_CODE, usePrizesHere } from './PrizePanel'
 import { Key } from './TerrainKey'
 import { useBlueprintTool } from '../store/useBlueprintTool'
+import { useWorkshop } from '../store/useWorkshop'
+import { useGame } from '../store/useGame'
 import { recordAtCursor } from '../lib/blueprint/capture'
 import { previewColor, previewLine, useSmashPreview } from '../lib/blueprint/smashPreview'
 import { CAUSE_WORDS } from '../lib/blueprint/nearMiss'
@@ -112,23 +118,6 @@ export const CHORD_MS = 250
 export const LONG_PRESS_MS = 420
 /** How far a press may wander, CSS pixels, and still be a tap or a long press. */
 const TAP_SLOP = 8
-
-/** The first-visit hint's three steps, in plain words. */
-export const HINT_STEPS = [
-  'Mine a block: tap or click it (Q).',
-  'Place it back: PLACE, or right click (E).',
-  'Open your bag: the last slot of the bar (I).',
-] as const
-
-/**
- * Each step in a few words that keep the how, for the bottom row's free columns on a short screen (terrain/hintRoom.ts
- * 'row'): with a finger, and with a mouse, where PLACE gives way to the right button (styles.css shows the one that fits).
- */
-export const HINT_SHORT = [
-  ['Tap a block', 'Click a block'],
-  ['Tap PLACE', 'Right click'],
-  ['Tap BAG', 'Click BAG'],
-] as const
 
 /** The chunk you stand in, or null. */
 function hereKey(): string | null {
@@ -365,7 +354,11 @@ function BagResources(): JSX.Element {
   const refusal = useBagOpen((s) => s.refusal)
   const compiler = !!inv.compiler
   const charges = inv.charges !== undefined
-  const tools = compiler || charges
+  // Beacon flares, one tile per colour held (lib/flare/flareItem.ts), with a preview's granted ones (lib/flare/flareGrant.ts).
+  const flareBlocks = heldFlareBlocks(inv)
+  const me = useCyberspace((s) => s.identity.pubkey)
+  const burningNow = useFlares((s) => (s.own?.owner === me ? s.own.block : null))
+  const tools = compiler || charges || flareBlocks.length > 0
   return (
     <>
       {tools && (
@@ -386,6 +379,17 @@ function BagResources(): JSX.Element {
                 <span className="terrain-kind__count">{inv.charges}</span>
               </button>
             )}
+            {flareBlocks.map((block) => {
+              const id = flareSlotOf(block)
+              const free = Math.max(0, flaresHeld(inv, block) - (burningNow === block ? 1 : 0))
+              return (
+                <button key={id} className={`terrain-kind terrain-kind--flare${free === 0 ? ' is-out' : ''}${inv.hotbar[inv.slot] === id ? ' is-on' : ''}`} onClick={() => tileToSlot(id)} aria-label={`${blockName(block)} Beacon Flare, ${free}: ${inv.hotbar.includes(id) ? 'choose it' : 'equip it'}`}>
+                  <Chamfer size={64}><FlareFace block={block} size={44} lit={burningNow === block} /></Chamfer>
+                  <span className="terrain-kind__name">{blockName(block)} Flare</span>
+                  <span className="terrain-kind__count">{free}</span>
+                </button>
+              )
+            })}
           </div>
         </>
       )}
@@ -606,7 +610,7 @@ function useCompiling(): boolean {
  * build's "COMPILES: <name>" in mint, a recipe built wrong in the warning red ("MISSING A BLOCK", "NOT AIR GAPPED"),
  * UNKNOWN RESULT in grey for any other construction, BREAKS and the count for anything else. Its slot is always there, whether a ring is up or
  * not, so nothing moves when it or a hold comes and goes (styles.css --terrain-over-cross). Over the cross (beside the
- * ring on a screen on its side) it never covers the first-visit steps, SMASH or LOOK.
+ * ring on a screen on its side) it never covers SMASH or LOOK.
  */
 export function SmashPreviewLabel(): JSX.Element {
   const state = useSmashPreview((s) => s.state)
@@ -646,7 +650,7 @@ export function TerrainView({ covered = false }: { covered?: boolean }): JSX.Ele
   const charge = useTerrain((s) => isQuarry(s.inventory.hotbar[s.inventory.slot]))
   const owns = useTerrain((s) => !!s.inventory.compiler)
   const ownsCharges = useTerrain((s) => s.inventory.charges !== undefined)
-  return active ? <>{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{!charge && !compiler && <HeldBlock />}<HeldShard /><TerrainScreen covered={covered} /></> : null
+  return active ? <>{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{!charge && !compiler && <HeldBlock />}<HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
 }
 
 /** A press held longer than this is not a tap: it does not mine. */
@@ -1013,8 +1017,11 @@ useCyberspace.subscribe(() => {
   lookedBack = now
 })
 
-/** TERRAIN's keys that act on the blocks where you stand: in MAIN's history each comes back to the latest instead (store/mainHistory.ts). */
-const HISTORY_BACK_CODES = new Set(['KeyF', 'KeyG', 'KeyQ', 'KeyE'])
+/**
+ * TERRAIN's keys that act on the blocks where you stand: in MAIN's history each comes back to the latest instead
+ * (store/mainHistory.ts). R is SMASH (owner, 2026-12-12), and comes back as the SMASH button does.
+ */
+const HISTORY_BACK_CODES = new Set(['KeyR', 'KeyG', 'KeyQ', 'KeyE'])
 
 /**
  * TERRAIN's own keys, heard on `on` (the window, in capture) ahead of the rest:
@@ -1055,6 +1062,9 @@ export function terrainKeys(on: EventTarget): () => void {
     else toggleSavedChunks()
   }
   const down = (ev: Event): void => {
+    // The workshop open over TERRAIN, or a game: none of TERRAIN's keys (the bench keeps R, F, Q, E, G and 1 to 6, its
+    // own Esc closes it; a game answers its own keys, game/GameView.tsx). Nothing starts behind them.
+    if (useWorkshop.getState().open || useGame.getState().session) return
     const e = ev as KeyboardEvent
     if (e.metaKey || e.ctrlKey || e.altKey) return
     const target = e.target as HTMLElement | null
@@ -1075,7 +1085,7 @@ export function terrainKeys(on: EventTarget): () => void {
     // captured, where the chip's button cannot be pressed, and with the bag open. With the lock off it is left alone.
     if (e.code === UNLOCK_CODE && unlockByKey(e.repeat)) { take(); return }
     if (st.sheet) return
-    // Looking back along your chain from MAIN (store/mainHistory.ts): F (SMASH), G (SURVEY), Q and E come back to the
+    // Looking back along your chain from MAIN (store/mainHistory.ts): R (SMASH), G (SURVEY), Q and E come back to the
     // latest, and only that. The next press acts, at your head. G with the survey card open is the card's (it closes,
     // below), never a way back.
     const cardsG = e.code === 'KeyG' && useSurveyCard.getState().open !== null
@@ -1107,14 +1117,24 @@ export function terrainKeys(on: EventTarget): () => void {
     }
     // G held where DEVELOP is offered: Shift switches the hold to DEVELOP while it is down (the finger's slide up), and back on its release.
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && useSurveyHold.getState().since !== null && useSurveyHold.getState().offer && !useTutorial.getState().active) { take(); if (!e.repeat) switchSurveyHold('develop'); return }
-    if (e.code === 'KeyF') { take(); if (!e.repeat) holdSmash(); return }
-    if (e.code === 'KeyR' && useBlueprintTool.getState().capturing) { take(); if (!e.repeat) recordAtCursor(); return }
+    // R held is SMASH, as F was (owner, 2026-12-12: "Remap R to smash"); F is WALK's down (lib/walkKeys.ts). RECORD is
+    // its button only.
+    if (e.code === 'KeyR') { take(); if (!e.repeat) holdSmash(); return }
     if (e.code === 'KeyQ') { take(); if (!e.repeat) terrainInput.action = { kind: 'mine', at: null }; return }
     if (e.code === 'KeyE') { take(); if (!e.repeat) terrainInput.action = { kind: 'place', at: null } }
   }
   // G held: letting it up before the bar fills cancels the survey.
   const up = (ev: Event): void => {
     const code = (ev as KeyboardEvent).code
+    // Let go in the workshop or a game: a hold begun before it opened ends quietly (no card opens, nothing is smashed),
+    // and the chord forgets its keys.
+    if (useWorkshop.getState().open || useGame.getState().session) {
+      if (code === 'Space') spaceHeld = false
+      if (code === 'KeyG') { gHeld = false; gQuiet = false; abandonCard(); cancelSurveyHold() }
+      if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
+      if (code === 'KeyR') cancelSmashHold()
+      return
+    }
     if (code === 'Space') spaceHeld = false
     if (code === 'KeyG') {
       const quiet = gQuiet
@@ -1124,7 +1144,7 @@ export function terrainKeys(on: EventTarget): () => void {
       if (!quiet && !releaseCard()) cancelSurveyHold()
     }
     if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
-    if (code === 'KeyF') cancelSmashHold()
+    if (code === 'KeyR') cancelSmashHold()
   }
   const blur = (): void => { gHeld = false; gQuiet = false; spaceHeld = false; stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold() }
   on.addEventListener('keydown', down, true)
@@ -1142,21 +1162,15 @@ export function terrainKeys(on: EventTarget): () => void {
   }
 }
 
-/** TERRAIN on screen: its tools, hotbar, row, cross and step box (exported for the layout tests). */
+/** TERRAIN on screen: its tools, hotbar, row and cross (exported for the layout tests). */
 export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   // A target marker on the screen's edge stands clear of PLACE, SMASH and SURVEY (hooks/useCover useGuard).
   const toolsGuard = useGuard()
-  // The first visit's step box too: a scene label fades where it meets it (scene/WorldLabel.tsx, lib/labelClear.ts).
-  const hintGuard = useGuard()
-  // Its slot, placed on a short screen in the clear room at the top between the stack and the right column (hintRoom.ts).
-  const hintPlaced = useRef<(() => void) | null>(null)
-  const hintSlot = useCallback((el: HTMLDivElement | null) => { hintPlaced.current?.(); hintPlaced.current = el ? keepHintPlaced(el, remeasureCovers) : null }, [])
   // The bag open: on a phone it covers the screen as the menu does (styles.css .is-bag; App's crowded hides the rest).
   const bag = useTerrain((st) => st.sheet)
-  // The pad put away (on a phone the open chat takes its column, usePad): PLACE, SURVEY, the hotbar, the steps and the
+  // The pad put away (on a phone the open chat takes its column, usePad): PLACE, SURVEY, the hotbar, the strip and the
   // carried block go with it and LOOK (hud/WalkLookSphere.tsx), each keeping its place, and come back with CONTROLS.
   const folded = usePad((st) => !st.open)
-  const hint = useTerrain((s) => s.hint)
   const loading = useTerrain((s) => s.loading)
   const surveying = useTerrain((s) => s.surveying.length > 0)
   const { target, card, waits } = useSurveyTarget()
@@ -1187,12 +1201,6 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   const starredHere = useStarredChunks((s) => !!card && s.keys.has(card))
   // A SURVEY or SMASH hold the fold hides would never hear its finger lift: it ends there.
   useEffect(() => { if (folded) { stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold() } }, [folded])
-  // A tour run guides TERRAIN itself (the blocks steps, tutorial/terrainRoute.ts): its own three steps wait until after, their slot kept.
-  const touring = useTutorial((s) => s.active)
-  // Nor for a first arrival who closed the welcome with its ✕: no tutorial, and no steps in its place
-  // (tutorial/gate.ts tutorialDeclined). Read again each time a run starts or ends (touring) or the identity changes.
-  const pubkey = useCyberspace((s) => s.identity.pubkey)
-  const declined = useMemo(() => tutorialDeclined(pubkey), [pubkey, touring])
   // The /demo tour's walk step is MAIN for walking (tour-main-view PLAN.md 3.1): no blocks course card, and the tools
   // stand hidden in their slots (nothing moves when the tour ends).
   const demo = useDemo((s) => s.active)
@@ -1229,19 +1237,16 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
             it (terrain/HudLine.tsx). */}
         <HudLine idle={compiling ? 'COMPILING' : catching ? standing : null} kind={compiling ? 'compiling' : undefined} hidden={covered} />
 
-        {/* The first visit's three steps, the RECORD strip or the prize strip, in a slot of its own: over the tools on a
-            tall screen; on a short one at the top, in the clear room between the top-left stack and the right column,
-            measured (hintRoom.ts). While a SMASH or SURVEY hold's ring is up, the whole slot is hidden, its place kept. */}
-        <div ref={hintSlot} className={`terrain-hint${holding || smashing ? ' is-under-hold' : ''}`} aria-live="polite">
+        {/* The RECORD strip or the prize strip, in a slot of its own over the tools. While a SMASH or SURVEY hold's ring
+            is up, the whole slot is hidden, its place kept. */}
+        <div className={`terrain-hint${holding || smashing ? ' is-under-hold' : ''}`} aria-live="polite">
           {capturing ? (
             <span className="prize-strip prize-strip--record" role="group" aria-label="Record a blueprint">
               <span className="prize-strip__count">Aim at an air gapped build</span>
-              <button className="prize-strip__btn prize-strip__btn--go" onClick={recordAtCursor}>RECORD<Key>R</Key></button>
+              <button className="prize-strip__btn prize-strip__btn--go" onClick={recordAtCursor}>RECORD</button>
               <button className="prize-strip__btn" onClick={recordBack} aria-keyshortcuts="T" title="Back to the blueprint tool (T)">BACK<Key desktop>T</Key></button>
             </span>
-          ) : here.length > 0 ? <PrizeStrip here={here} /> : !loading && hint < HINT_DONE && !touring && !demo && !declined && (
-            <span ref={hintGuard} className="terrain-hint__box"><span className="terrain-hint__step">{hint + 1} of 3</span><span className="terrain-hint__words">{HINT_STEPS[hint]}</span><span className="terrain-hint__short" aria-hidden><span className="terrain-hint__touch">{HINT_SHORT[hint][0]}</span><span className="terrain-hint__mouse">{HINT_SHORT[hint][1]}</span></span></span>
-          )}
+          ) : here.length > 0 ? <PrizeStrip here={here} /> : null}
         </div>
 
         {/* The tools in two by two (owner, 2026-11-27: "place distance adjustment should be under place button; survey can
@@ -1270,10 +1275,10 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
               onPointerUp={cancelSmashHold}
               onPointerLeave={cancelSmashHold}
               onPointerCancel={cancelSmashHold}
-              title={bare ? 'Smash with bare hands (hold F)' : 'Smash with the Compiler (hold F)'}
-              aria-label="Hold to smash (hold F)"
+              title={bare ? 'Smash with bare hands (hold R)' : 'Smash with the Compiler (hold R)'}
+              aria-label="Hold to smash (hold R)"
             >
-              {bare ? <HandFist size={15} strokeWidth={2.25} aria-hidden data-icon="fist" /> : <Hammer size={15} strokeWidth={2.25} aria-hidden data-icon="hammer" />}{smashing ? 'Smashing' : 'SMASH'}<Key>F</Key>
+              {bare ? <HandFist size={15} strokeWidth={2.25} aria-hidden data-icon="fist" /> : <Hammer size={15} strokeWidth={2.25} aria-hidden data-icon="hammer" />}{smashing ? 'Smashing' : 'SMASH'}<Key>R</Key>
               <span className="terrain-act__bar" aria-hidden />
             </button>
             {/* DEVELOP, risen out of SURVEY into SMASH's place while a hold it is offered on runs (owner, 2026-11-28): the

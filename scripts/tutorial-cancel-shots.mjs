@@ -7,7 +7,8 @@
  *     menu's Tutorial panel, shoots;
  *   - accept: presses FIND IT, shoots.
  * After each step it prints what is on screen as a JSON line: the first visit's step box ("1 of 3"), the line over
- * the hotbar (the VIEW hint), the WHAT CHANGED card, the tutorial toast, the tutorial's coach, and any pulse.
+ * the hotbar (the VIEW hint), the WHAT CHANGED card (gone since 2026-12-11, so always false), the tutorial toast,
+ * the tutorial's coach, and any pulse.
  *
  * Nothing reaches a relay: every non-localhost request is refused, every socket is answered here (EOSE only), and
  * LOCAL is set before load.
@@ -74,7 +75,7 @@ async function runCancel() {
   log('welcome', await read(page))
   await page.screenshot({ path: `${OUT}/${PREFIX}-1-welcome.png` })
   await page.click('.tutorial-modal [aria-label="Close the tutorial"]')
-  // Past WHAT CHANGED's wait (4 s) and the terrain's load; then a moment on the scene, as a player looks around.
+  // Past the hints' wait (4 s) and the terrain's load; then a moment on the scene, as a player looks around.
   await page.waitForTimeout(9000)
   log('cancelled', await read(page))
   await page.screenshot({ path: `${OUT}/${PREFIX}-2-cancelled.png` })
@@ -82,16 +83,12 @@ async function runCancel() {
   const gotIt = page.locator('button', { hasText: 'GOT IT' })
   if (await gotIt.count()) { await gotIt.first().click(); await page.waitForTimeout(1200); log('card-answered', await read(page)); await page.screenshot({ path: `${OUT}/${PREFIX}-2b-card-answered.png` }) }
   await page.reload()
-  // Past the tutorial toast's idle (5 s) and WHAT CHANGED's wait.
+  // Past the tutorial toast's idle (5 s) and the hints' wait.
   await page.waitForTimeout(14000)
   log('reloaded', await read(page))
   await page.screenshot({ path: `${OUT}/${PREFIX}-3-reloaded.png` })
   // Opened again on purpose: the menu's Tutorial panel, RESTART TUTORIAL.
-  await page.evaluate(async () => {
-    const wc = (await import('/src/store/whatChanged.ts')).useWhatChanged
-    if (wc.getState().open) wc.getState().dismiss()
-    ;(await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(true)
-  })
+  await page.evaluate(async () => { (await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(true) })
   await page.waitForTimeout(1200)
   const restart = page.locator('button', { hasText: 'RESTART TUTORIAL' })
   await restart.scrollIntoViewIfNeeded()

@@ -78,8 +78,10 @@ describe('the survey card in the store', () => {
     const t0 = Math.floor(Date.now() / 1000)
     await T().survey(key)
     const slot = s.world.slotByKey(key)!
-    const g = generate(slot.base, null, slot.revision as 2 | 3)
-    expect(slot.ground).toEqual({ family: g.family, maxK: g.maxK, meanK: g.meanK, top: g.top })
+    const g = generate(slot.base, null, slot.revision as 2 | 3 | 4)
+    // A fresh survey is revision 4 (release 2): its facts carry hardness folded, |K - 8|, for the card.
+    expect(slot.revision).toBe(4)
+    expect(slot.ground).toEqual({ family: g.family, maxK: g.maxK, meanK: g.meanK, top: g.top, folded: { maxHardness: g.maxHardness, meanHardness: g.meanHardness } })
     expect(s.revisions.get(key)!.surveyed).toBeGreaterThanOrEqual(t0)
     // CARD: you stand in it, and it is surveyed.
     expect(cardChunkHere()).toBe(key)

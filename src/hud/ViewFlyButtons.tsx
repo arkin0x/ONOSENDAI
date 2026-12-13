@@ -17,7 +17,8 @@
  * VIEW: drag looks, pinch zooms, a tap puts the cursor; hooks/useViewTouch.ts):
  * the screen is the scene's there. Each wears the key that does the same: past the tour W and S (owner,
  * 2026-12-04: "WASD should move the camera forward left backward right respectively"; Shift flies nothing there),
- * in the tour's VIEW Space and Shift, as before (hooks/useKeyboard.ts).
+ * in the tour's VIEW Space and Shift, as before (hooks/useKeyboard.ts). Gone while NUDGE is open (owner, 2026-12-11),
+ * when W and S step the cursor instead.
  */
 
 import { useEffect, type PointerEvent as ReactPointerEvent } from 'react'
@@ -29,6 +30,7 @@ import { noCallout } from '../hooks/useRepeatable'
 import { ForwardArrow3D, ReverseArrow3D } from './ui/FlyArrows'
 import { useScan } from '../store/useScan'
 import { useViewDock, useViewTouch } from '../hooks/useViewTouch'
+import { useNudge } from '../store/nudge'
 
 /** Which of the fly's holds a press is: so far only the fly buttons. */
 type FlyHold = 'button'
@@ -80,7 +82,11 @@ export function ViewFlyButtons(): JSX.Element | null {
   // a tap on a touch laptop moves nothing (review of #1109). Elsewhere a finger's input still hides them.
   const viewTouch = useViewTouch()
   const viewDock = useViewDock()
-  const shown = useCyberspace((s) => canFly(s, building)) && !scanning && (viewDock || !viewTouch)
+  // Not with NUDGE open (owner, 2026-12-11: "when nudge is open, the two arrow buttons for W and S should disappear at
+  // the bottom of the screen because they are inactive"): W and S step the cursor then, and these stand fixed on the row,
+  // so nothing else moves when they go. A press held as NUDGE opens lets go of its fly (the effect below).
+  const nudging = useNudge((n) => n.open) && viewDock
+  const shown = useCyberspace((s) => canFly(s, building)) && !scanning && (viewDock || !viewTouch) && !nudging
   // Gone mid-press (RETURN, the mode ended): the fly stops with it.
   useEffect(() => { if (!shown) useViewFly.getState().setButton(0) }, [shown])
   useEffect(() => () => useViewFly.getState().setButton(0), [])

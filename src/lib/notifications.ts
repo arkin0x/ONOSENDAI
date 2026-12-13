@@ -35,6 +35,7 @@ import { AVATAR_KIND } from './avatar'
 import { ITEM_LISTING_KIND } from './itemListing'
 import { DNA_KIND, SEED_KIND, TEND_KIND } from './seeds/seedItem'
 import { CLIENT_NAME } from './client'
+import { FLARE_LIFE_S } from './flare/flareEvent'
 
 /** An object hidden by reference is its own addressable event (spec §7.6). */
 const OBJECT_KIND = 33331
@@ -111,12 +112,14 @@ export type NotifOn =
   | { type: 'comment'; id: string }
   /** A local chat line that tagged you: its inner event id (arkinox, 2026-10-13). */
   | { type: 'chat'; id: string }
+  /** A beacon flare lit (owner, 2026-12-11): its event id, and where it burns (its `C` coordinate and plane). */
+  | { type: 'flare'; id: string; coord: string; plane: number }
 
 export interface Notification {
   id: string
   from: string
   createdAt: number
-  what: 'reaction' | 'comment' | 'mention'
+  what: 'reaction' | 'comment' | 'mention' | 'flare'
   /** The reaction as written, the comment's words (the placeholder while sealed), or the chat line that tagged you. */
   content: string
   /** A NIP-30 custom emoji's image. */
@@ -130,6 +133,8 @@ export interface Notification {
   on: NotifOn
   /** Kept without proof that it is ONOSENDAI's (a target found nowhere): worded as a possibility. */
   guessed?: boolean
+  /** In the list only: it raises no toast and lights no dot (a flare heard too soon after the last that did, or during the first-arrival tutorial). */
+  quiet?: boolean
 }
 
 function kindOn(kind: number | null, id: string, lookupId?: string): NotifOn | null {
@@ -272,6 +277,41 @@ export function mergeNotifications(a: Notification[], b: Notification[]): Notifi
   return [...byId.values()].sort((x, y) => y.createdAt - x.createdAt || x.id.localeCompare(y.id))
 }
 
+/** Whether a notification was made on this device and is kept here (a chat tag, a flare lit), never read from the relays' notification filters. */
+export function madeHere(n: Pick<Notification, 'what'>): boolean {
+  return n.what === 'mention' || n.what === 'flare'
+}
+
+/** A beacon flare someone lit, as a notification: kept on this device as tags are (store/useNotifications.ts). */
+export function flareNotification(f: { id: string; pubkey: string; createdAt: number; coord: string; plane: number }, quiet = false): Notification {
+  return { id: f.id, from: f.pubkey, createdAt: f.createdAt, what: 'flare', content: '', sealed: false, ciphertext: null, bag: null, on: { type: 'flare', id: f.id, coord: f.coord, plane: f.plane }, ...(quiet ? { quiet: true } : {}) }
+}
+
+/** The most flare notifications kept: their own count, so a burst of flares never pushes a tag in chat out (review of #1250, M4). */
+export const FLARE_NOTES_KEPT = 20
+
+/**
+ * The list with every flare notification whose flare has burned out
+ * (FLARE_LIFE_S after it was lit) dropped, and the rest of them held to the
+ * newest FLARE_NOTES_KEPT. Nothing else is touched, and the order is kept.
+ */
+export function keepFlareNotes(list: readonly Notification[], nowS: number): Notification[] {
+  let flares = 0
+  return list.filter((n) => {
+    if (n.what !== 'flare') return true
+    if (nowS >= n.createdAt + FLARE_LIFE_S) return false
+    return ++flares <= FLARE_NOTES_KEPT
+  })
+}
+
+/** The least time between two flares that raise the toast (s): any flare sooner goes to the list quietly (review of #1250, M2). */
+export const FLARE_TOAST_GAP_S = 30
+
+/** Whether a flare heard at `nowS` raises the toast, the last that did at `lastS` (null for none). */
+export function flareToasts(lastS: number | null, nowS: number): boolean {
+  return lastS === null || nowS - lastS >= FLARE_TOAST_GAP_S
+}
+
 /**
  * A chat line that tagged you, as a notification (arkinox, 2026-10-13). Chat
  * is ephemeral, so no relay will ever hand these back: they are made here,
@@ -283,12 +323,12 @@ export function mentionNotification(line: { id: string; from: string; at: number
 
 /** The notifications a relay can be asked about again: everything but chat mentions, which no relay keeps. */
 export function fromRelays(list: readonly Notification[]): Notification[] {
-  return list.filter((n) => n.what !== 'mention')
+  return list.filter((n) => !madeHere(n))
 }
 
 /** How many arrived after you last looked. */
 export function unreadCount(list: Notification[], lastSeen: number): number {
-  return list.filter((n) => n.createdAt > lastSeen).length
+  return list.filter((n) => n.createdAt > lastSeen && !n.quiet).length
 }
 
 /** What hiddenRowFor needs of a row of yours (store/useShards MyDeployment). */
@@ -417,7 +457,7 @@ export type LandOn = { comment: string } | { reactions: true }
  * its own landing (the line in chat).
  */
 export function landingOf(n: Pick<Notification, 'id' | 'what' | 'on'>): LandOn | null {
-  if (n.what === 'mention') return null
+  if (n.what === 'mention' || n.what === 'flare') return null
   if (n.what === 'comment') return { comment: n.id }
   return n.on.type === 'comment' ? { comment: n.on.id } : { reactions: true }
 }

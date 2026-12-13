@@ -65,9 +65,11 @@ export type SnapRow = [number, number, number, number]
 export interface ChunkSnapshot {
   /** The ground's family ("volcanic"), or null when not known. */
   g: string | null
-  /** Hardness: terrain K of the costliest cube, and the mean, 0 to 16; null when not known. */
+  /** Hardness: terrain K of the costliest cube, and the mean, 0 to 16; null when not known. With `h`, folded: |K - 8| of the most extreme cube, and the mean, 0 to 8. */
   k: number | null
   m: number | null
+  /** 1 when `k` and `m` are folded hardness (revision 4 ground, DECK-0009 §3.9); absent for terrain K (revisions 2 and 3). */
+  h?: 1
   /** Every kind, rarest first, as the card lists them. */
   r: SnapRow[]
   /** The core sample: the kind each layer is mostly made of, bottom to top, as 64 hex characters (32 bytes). */
@@ -137,6 +139,7 @@ export function validSnapshot(o: unknown): ChunkSnapshot | undefined {
     g: typeof v.g === 'string' && FAMILY.test(v.g) ? v.g : null,
     k: okK(v.k) ? v.k : null,
     m: okK(v.m) ? v.m : null,
+    ...(v.h === 1 ? { h: 1 as const } : {}),
     r: rows,
     d: typeof v.d === 'string' && HEX64.test(v.d) ? v.d : '0'.repeat(64),
     v: okTime(v.v) ? v.v : 0,
@@ -166,7 +169,7 @@ export function validEntry(o: unknown): StarEntry | null {
 
 /** An entry as text in one fixed order, whatever order its fields were made in: for ties and comparisons. */
 function entryText(e: StarEntry): string {
-  const s = e.s ? [e.s.g, e.s.k, e.s.m, e.s.r, e.s.d, e.s.v] : null
+  const s = e.s ? [e.s.g, e.s.k, e.s.m, e.s.h ?? 0, e.s.r, e.s.d, e.s.v] : null
   return JSON.stringify([e.c, e.a, e.t, e.n ?? null, e.nt ?? null, s, e.st ?? null])
 }
 
@@ -177,7 +180,7 @@ function laterBy<T>(a: T, b: T, ta: number, tb: number, text: (v: T) => string =
 }
 
 const noteText = (v: { n?: string; nt: number }): string => JSON.stringify([v.n ?? null, v.nt])
-const snapText = (v: { s: ChunkSnapshot; st: number }): string => JSON.stringify([v.s.g, v.s.k, v.s.m, v.s.r, v.s.d, v.s.v, v.st])
+const snapText = (v: { s: ChunkSnapshot; st: number }): string => JSON.stringify([v.s.g, v.s.k, v.s.m, v.s.h ?? 0, v.s.r, v.s.d, v.s.v, v.st])
 
 /** Two entries for one chunk as one: each part the newer, the starred date from the newer entry. */
 export function mergeEntry(a: StarEntry, b: StarEntry): StarEntry {

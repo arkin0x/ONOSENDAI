@@ -56,6 +56,7 @@ export function snapshotOf(card: SurveyCardData, at: number | null): ChunkSnapsh
     g: card.ground?.family ?? null,
     k: card.hardness?.max ?? null,
     m: card.hardness ? Math.round(card.hardness.mean * 100) / 100 : null,
+    ...(card.hardness?.folded ? { h: 1 as const } : {}),
     r: rows,
     d: toHex(card.strata.length === 32 ? card.strata : new Uint8Array(32)),
     v: at && at > 0 ? Math.floor(at / 1000) : 0,
@@ -64,7 +65,7 @@ export function snapshotOf(card: SurveyCardData, at: number | null): ChunkSnapsh
 
 /** Whether two snapshots say the same (the date it was taken aside). */
 export function sameSnapshot(a: ChunkSnapshot | undefined, b: ChunkSnapshot | undefined): boolean {
-  const text = (s: ChunkSnapshot | undefined): string => (s ? JSON.stringify([s.g, s.k, s.m, s.r, s.d, s.v]) : '')
+  const text = (s: ChunkSnapshot | undefined): string => (s ? JSON.stringify([s.g, s.k, s.m, s.h ?? 0, s.r, s.d, s.v]) : '')
   return text(a) === text(b)
 }
 
@@ -83,7 +84,7 @@ export function cardOfSnapshot(s: ChunkSnapshot): SurveyCardData {
   })
   return {
     ground: groundOf(s.g),
-    hardness: s.k === null ? null : { max: s.k, mean: s.m ?? s.k },
+    hardness: s.k === null ? null : { max: s.k, mean: s.m ?? s.k, ...(s.h === 1 ? { folded: true } : {}) },
     finds: rows.filter((r) => !COMMON.has(r.id)),
     common: rows.filter((r) => COMMON.has(r.id)),
     notes: [],

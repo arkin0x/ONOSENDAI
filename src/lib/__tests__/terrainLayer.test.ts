@@ -21,6 +21,7 @@ import {
 } from '../terrain/blockLayer'
 import { readLayer, type KeyStatus, type ReadDeps } from '../terrain/layerReader'
 import V from './fixtures/deck0009-layer-vectors.json'
+import BLOCKS from './fixtures/deck0009-blocks-vectors.json'
 
 const ORIGIN = { x: 0n, y: 0n, z: 0n, plane: 0 }
 const origin = generate(ORIGIN).blocks
@@ -56,6 +57,13 @@ describe('the DECK vectors', () => {
 
   it('builder keys (§4.4)', () => {
     for (const c of V.builder_keys) expect(builderKeyValid(c.key, c.events), c.name).toBe(c.valid)
+  })
+
+  it('builder keys, as the spec\'s blocks-vectors.json has them since cyberspace #142: builder + b valid as builder alone, b alone void', () => {
+    for (const c of BLOCKS.builder_keys) expect(builderKeyValid(c.key, c.events), c.name).toBe(c.valid)
+    const names = BLOCKS.builder_keys.map((c) => c.name)
+    expect(names.some((n) => /index tag b/.test(n))).toBe(true)
+    expect(names.some((n) => /b tag alone names nothing/.test(n))).toBe(true)
   })
 
   it('the home (§7.2)', () => {

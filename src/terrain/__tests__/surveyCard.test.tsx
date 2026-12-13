@@ -90,8 +90,8 @@ async function hold(m: Mounted, ms: number): Promise<void> {
 
 const BASE: ChunkBase = { x: 0x1234567890abcdef12340n, y: 0xfedcba0987654321fed80n, z: 0x0f0f0f0f0f0f0f0f0f0e0n, plane: 0 }
 
-/** A field with one chunk: Gridstone, a buried Glowcore, an open layer on top; `edit` changes its blocks first; `own`, your own blocks there. */
-function fieldWithGlowcore(at: number | null, edit?: (b: Uint8Array) => void, own = false): string {
+/** A field with one chunk: Gridstone, a buried Glowcore, an open layer on top; `edit` changes its blocks first; `own`, your own blocks there; surveyed at `revision`. */
+function fieldWithGlowcore(at: number | null, edit?: (b: Uint8Array) => void, own = false, revision: 2 | 3 | 4 = 2): string {
   const world = new TerrainWorld(BASE, { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } })
   const slot = world.slotAt(0, 0, 0, true)!
   const b = new Uint8Array(CELLS).fill(1)
@@ -99,9 +99,11 @@ function fieldWithGlowcore(at: number | null, edit?: (b: Uint8Array) => void, ow
   b[idx(10, 10, 10)] = 42
   edit?.(b)
   world.setBlocks(slot.key, b, b.slice())
-  slot.ground = { family: 'volcanic', maxK: 11, meanK: 7.6, top: 7 }
-  if (own) { slot.own = b.slice(); slot.revision = 2 }
-  const revisions = new Map([[slot.key, { revision: 2, surveyed: at === null ? 0 : Math.floor(at / 1000) }]])
+  // Revision 4 folds hardness (DECK-0009 §3.9): this chunk's most extreme cube is K 2, hardness 6, though its costliest is K 11 (as the generator could never make: a test of the card alone).
+  slot.ground = { family: 'volcanic', maxK: 11, meanK: 7.6, top: 7, ...(revision === 4 ? { folded: { maxHardness: 6, meanHardness: 3.2 } } : {}) }
+  if (own || revision !== 2) slot.revision = revision
+  if (own) slot.own = b.slice()
+  const revisions = new Map([[slot.key, { revision, surveyed: at === null ? 0 : Math.floor(at / 1000) }]])
   setTerrainSession({ world, revisions, surveyedKeys: new Set([slot.key]), building: new Set() } as unknown as TerrainSession)
   return slot.key
 }
@@ -309,6 +311,44 @@ describe('the card', () => {
       await m.unmount()
     }
   })
+
+  // Release 2: revision 4's card shows hardness as the DECK defines it there, |K - 8| of the most extreme cube, 0 to 8.
+  for (const revision of [3, 4] as const) {
+    it(`a revision ${revision} chunk's hardness: ${revision === 4 ? '|K - 8|, out of 8, against an average of 3' : 'terrain K, out of 16, against an average of 10'}; never which cube`, async () => {
+      const key = fieldWithGlowcore(new Date(2026, 11, 11, 12).getTime(), undefined, false, revision)
+      openSurveyCard(key)
+      const m = await mount(createElement(SurveyCard))
+      try {
+        const meter = m.all().find((h) => h.props.role === 'meter')!
+        const cells = meter.children.filter((c) => typeof c !== 'string') as Host[]
+        if (revision === 4) {
+          expect(meter.props['aria-valuenow']).toBe(6)
+          expect(meter.props['aria-valuemax']).toBe(8)
+          expect(meter.props['aria-label']).toBe('Hardness 6 of 8')
+          expect(String(meter.props.className)).toContain('is-folded')
+          expect(cells).toHaveLength(8)
+          expect(cells.filter((c) => String(c.props.className).includes('is-on'))).toHaveLength(6)
+          expect(cells.findIndex((c) => String(c.props.className).includes('is-mean'))).toBe(2)
+          expect(m.says('6 / 8')).toBe(true)
+          expect(m.says('/ 16')).toBe(false)
+          expect(m.says('Richer than the average hardness of 3.')).toBe(true)
+        } else {
+          expect(meter.props['aria-valuenow']).toBe(11)
+          expect(meter.props['aria-label']).toBe('Hardness 11 of 16')
+          expect(String(meter.props.className)).not.toContain('is-folded')
+          expect(cells).toHaveLength(16)
+          expect(m.says('11 / 16')).toBe(true)
+          expect(m.says('Richer than the average hardness of 10.')).toBe(true)
+        }
+        expect(m.says(`Ground revision ${revision}`)).toBe(true)
+        // No new hint: no cube, no depth, no direction, no word for which end of K.
+        const pieces = m.all().filter((h) => h.children.every((c) => typeof c === 'string')).map(textOf).join(' | ')
+        expect(/cube|depth|deep|layer \d|cheap|costly|\bK\b|north|south|east|west/i.test(pieces)).toBe(false)
+      } finally {
+        await m.unmount()
+      }
+    })
+  }
 
   it('a card that cannot be read draws nothing and takes no Esc', async () => {
     setTerrainSession(null)

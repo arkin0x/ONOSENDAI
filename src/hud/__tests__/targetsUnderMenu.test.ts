@@ -41,7 +41,12 @@ describe('the target markers and the menu', () => {
     // No rule for a marker or any part of one gives taps back: .target,
     // .target__*, .target--*, and anything under the .targets layer. The
     // TARGETS panel's own rows (.targets__row and the like) are not markers.
-    expect(CSS).not.toMatch(/\.target(__[a-z-]+|--[a-z-]+)?[\s,:[{][^{}]*\{[^}]*pointer-events:\s*auto/)
+    // One part does, by the owner's later ruling (2026-12-11, beacon flares):
+    // a flare's marker VIEWs the flare when tapped (.target__tap, a small
+    // button at the marker's dot, still under every panel). Nothing else.
+    const css = CSS.replace(/\n\.target__tap \{[^}]*\}/, '')
+    expect(CSS.match(/\.target__tap \{[^}]*pointer-events:\s*auto/g) ?? []).toHaveLength(1)
+    expect(css).not.toMatch(/\.target(__[a-z-]+|--[a-z-]+)?[\s,:[{][^{}]*\{[^}]*pointer-events:\s*auto/)
     expect(CSS).not.toMatch(/\.targets[\s,:[{][^{}]*\{[^}]*pointer-events:\s*auto/)
   })
 })

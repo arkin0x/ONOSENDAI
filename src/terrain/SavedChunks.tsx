@@ -79,14 +79,14 @@ import {
 } from '../store/starredChunks'
 import { MAX_NOTE, type StarEntry } from '../lib/starredChunksRecord'
 import { parseChunkKey } from '../lib/terrain/coords'
-import { HARDNESS_MAX, AVERAGE_HARDNESS } from '../lib/terrain/assay'
+import { hardnessScale } from '../lib/terrain/assay'
 import {
   autoLabel, cardOfSnapshot, chunkCentre, chunkName, chunkWords, gibsonWords, groundOf, locatorPoint, rimPoint, savedDate, sunBearing, topFinds, whereIs, type Facing, type Where,
 } from '../lib/terrain/starredChunk'
 import { viewHeading } from '../lib/direction'
 import { cameraPose } from '../lib/cameraPose'
 import { stampDate } from './surveyCard'
-import { Core, Row, Section, tallyLine } from './SurveyCard'
+import { Core, HardnessRow, Row, Section, tallyLine } from './SurveyCard'
 import { Swatch } from './Swatch'
 import { backToList, closeSavedChunks, showSavedTab, useSavedChunksUi, type SavedTab } from './savedChunksUi'
 import { PlacesList, SaveHere } from './SavedPlaces'
@@ -109,7 +109,7 @@ export function rowSub(e: StarEntry): string {
   if (e.n) return autoLabel(e.s)
   const g = groundOf(e.s?.g ?? null)
   const k = e.s?.k
-  return [g ? `${g.name} ground` : null, k !== null && k !== undefined ? `Hardness ${k} / ${HARDNESS_MAX}` : null].filter(Boolean).join(' · ') || 'Card not counted yet'
+  return [g ? `${g.name} ground` : null, k !== null && k !== undefined ? `Hardness ${k} / ${hardnessScale(e.s?.h === 1).max}` : null].filter(Boolean).join(' · ') || 'Card not counted yet'
 }
 
 /** The block a row shows: its best find, else its ground's rock. */
@@ -374,17 +374,7 @@ function ChunkView({ e, w, plane, guide, sun }: { e: StarEntry; w: Where | null;
             </div>
             <span className="survey-card__stamp" aria-label={`Starred ${stampDate(e.a * 1000)}`}><span className="survey-card__stamp-word">STARRED</span><span className="survey-card__stamp-date">{stampDate(e.a * 1000)}</span></span>
           </div>
-          <div className="survey-card__hardness">
-            <span className="survey-card__label">HARDNESS</span>
-            {h ? (
-              <>
-                <span className="survey-meter" role="meter" aria-valuemin={0} aria-valuemax={HARDNESS_MAX} aria-valuenow={h.max} aria-label={`Hardness ${h.max} of ${HARDNESS_MAX}`}>
-                  {Array.from({ length: HARDNESS_MAX }, (_, i) => <span key={i} className={`survey-meter__cell${i < h.max ? ' is-on' : ''}${i === AVERAGE_HARDNESS - 1 ? ' is-mean' : ''}`} />)}
-                </span>
-                <span className="survey-card__value survey-card__value--num">{h.max}<small> / {HARDNESS_MAX}</small></span>
-              </>
-            ) : <span className="survey-card__value">Not known</span>}
-          </div>
+          <HardnessRow h={h} />
           <p className="survey-card__tally">{tallyLine(card.minedTotal, card.total)}</p>
           <Section name="FINDS" />
           {card.finds.length > 0

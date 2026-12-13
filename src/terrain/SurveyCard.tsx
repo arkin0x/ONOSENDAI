@@ -8,7 +8,8 @@
  * reports and core logs (references in the PR).
  *
  * What it says (lib/terrain/assay.ts): the ground type with its signature
- * rock, the hardness (terrain K, out of 16), a gentle line for each recipe
+ * rock, the hardness (terrain K out of 16; on revision 4 ground |K - 8| out
+ * of 8, DECK-0009 §3.9), a gentle line for each recipe
  * block here, then every kind in the chunk, rarest first, with how many you
  * MINED here and how many are LEFT, and under its name how many of what is
  * left you could see without digging and how many are buried (owner,
@@ -56,7 +57,7 @@ import { Chamfer } from '../hud/ui/Chamfer'
 import { Stacked, useModalStack } from '../hud/modalStack'
 import { useTerrain } from '../store/useTerrain'
 import { blockKind } from '../lib/terrain/blocks'
-import { AVERAGE_HARDNESS, HARDNESS_MAX, coreLayers, coreSliceAt, hardnessLine, type CardRow } from '../lib/terrain/assay'
+import { coreLayers, coreSliceAt, hardnessLine, hardnessScale, type CardRow, type SurveyCardData } from '../lib/terrain/assay'
 import { cardFor, closeSurveyCard, stampDate, useSurveyCard, watchCard, type CardFor } from './surveyCard'
 import { Swatch } from './Swatch'
 import { chunkHere, leaveStay, stayIn, useChunkStay, useStayKey } from './chunkStay'
@@ -103,6 +104,29 @@ export function Row({ row }: { row: CardRow }): JSX.Element {
 }
 
 /** A list's heading, with the two columns' names over the numbers. */
+/**
+ * The hardness row: a heat bar, the number and its scale. Revisions 2 and 3
+ * show terrain K of the costliest cube, out of 16; revision 4 shows hardness
+ * folded, |K - 8| of the most extreme cube, out of 8 (DECK-0009 §3.9), the
+ * number its rare band reads. Neither says which cube.
+ */
+export function HardnessRow({ h }: { h: SurveyCardData['hardness'] }): JSX.Element {
+  const { max, average } = hardnessScale(h?.folded)
+  return (
+    <div className="survey-card__hardness">
+      <span className="survey-card__label">HARDNESS</span>
+      {h ? (
+        <>
+          <span className={`survey-meter${h.folded ? ' is-folded' : ''}`} role="meter" aria-valuemin={0} aria-valuemax={max} aria-valuenow={h.max} aria-label={`Hardness ${h.max} of ${max}`}>
+            {Array.from({ length: max }, (_, i) => <span key={i} className={`survey-meter__cell${i < h.max ? ' is-on' : ''}${i === average - 1 ? ' is-mean' : ''}`} />)}
+          </span>
+          <span className="survey-card__value survey-card__value--num">{h.max}<small> / {max}</small></span>
+        </>
+      ) : <span className="survey-card__value">Not known</span>}
+    </div>
+  )
+}
+
 export function Section({ name }: { name: string }): JSX.Element {
   return (
     <h3 className="survey-card__section">
@@ -375,18 +399,8 @@ export function SurveyCard(): JSX.Element | null {
               </div>
               <span className="survey-card__stamp" aria-label={`${plot ? 'Developed' : 'Surveyed'} ${date}`}><span className="survey-card__stamp-word">{stampWord}</span><span className="survey-card__stamp-date">{date}</span></span>
             </div>
-            {!plot && <div className="survey-card__hardness">
-              <span className="survey-card__label">HARDNESS</span>
-              {h ? (
-                <>
-                  <span className="survey-meter" role="meter" aria-valuemin={0} aria-valuemax={HARDNESS_MAX} aria-valuenow={h.max} aria-label={`Hardness ${h.max} of ${HARDNESS_MAX}`}>
-                    {Array.from({ length: HARDNESS_MAX }, (_, i) => <span key={i} className={`survey-meter__cell${i < h.max ? ' is-on' : ''}${i === AVERAGE_HARDNESS - 1 ? ' is-mean' : ''}`} />)}
-                  </span>
-                  <span className="survey-card__value survey-card__value--num">{h.max}<small> / {HARDNESS_MAX}</small></span>
-                </>
-              ) : <span className="survey-card__value">Not known</span>}
-            </div>}
-            {!plot && h && <p className="survey-card__sub">{hardnessLine(h.max)}</p>}
+            {!plot && <HardnessRow h={h} />}
+            {!plot && h && <p className="survey-card__sub">{hardnessLine(h.max, h.folded)}</p>}
 
             {card.notes.length > 0 && (
               <ul className="survey-card__notes">

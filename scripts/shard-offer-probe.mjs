@@ -294,30 +294,6 @@ async function foldCase(page, size, tag) {
   if (backChip && a3) check(Math.abs(backChip.box.x - a3.x) < 1, `${tag} unfolded again: the chip's left edge is the arrow's (chip ${Math.round(backChip.box.x)}, arrow ${Math.round(a3.x)})`)
 }
 
-/** The first visit's step box (terrain/hintRoom.ts): in the same spot before the chip, while it shows, and after. */
-async function stepBoxCase(page, size, tag) {
-  await page.evaluate(async () => { const m = await import('/src/store/useTerrain.ts'); m.useTerrain.setState({ hint: 0 }) })
-  await page.evaluate(() => window.__shardOffer.setState({ offer: null }))
-  await settle(page, 800)
-  const box = () => page.evaluate(() => { const el = document.querySelector('.terrain-hint__box'); if (!el) return null; const b = el.getBoundingClientRect(); return b.width > 0 ? { x: b.left, y: b.top, w: b.width, h: b.height, room: el.closest('.terrain-hint')?.dataset.room ?? null } : null })
-  const before = await box()
-  if (!before) { check(false, `${tag}: the step box shows (1 of 3)`); return }
-  await page.evaluate((n) => window.__shardOffer.setState({ offer: { key: 'probe-shard', name: n } }), LONG)
-  await settle(page, 800)
-  const during = await box()
-  if (size.shot) await page.screenshot({ path: `${out}/${prefix}-${size.name}-stepbox.png` })
-  const chip = (await state(page)).chip
-  await page.evaluate(() => window.__shardOffer.setState({ offer: null }))
-  await settle(page, 800)
-  const after = await box()
-  const at = (b) => b ? `${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.w)}x${Math.round(b.h)} ${b.room}` : 'none'
-  const still = (a, b) => !!a && !!b && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.w - b.w) < 1
-  check(still(before, during) && still(before, after), `${tag}: the step box stays put before, during and after the chip (${at(before)} / ${at(during)} / ${at(after)})`)
-  if (chip && during) check(!hit(chip.box, during), `${tag}: the chip is not under the step box`)
-  await page.evaluate(async () => { const m = await import('/src/store/useTerrain.ts'); m.useTerrain.setState({ hint: m.HINT_DONE }) })
-  await settle(page, 300)
-}
-
 /**
  * No HUD on: a shard's chip brings the HUD back, with no card, and the HUD goes again once the chip is gone. No HUD only
  * applies at a desktop with the menu closed here: with a finger in MAIN (TERRAIN) or VIEW it steps aside anyway (away
@@ -452,7 +428,6 @@ for (const size of SIZES) {
     if (esc.offer !== null) console.log(`     after Escape: lock ${await page.evaluate(() => String(document.pointerLockElement?.tagName))} offer ${JSON.stringify(esc.offer)} chip ${JSON.stringify(esc.chip)}`)
     check(esc.offer === null, `${tag}: Escape clears it`)
 
-    if (mode === 'main') await stepBoxCase(page, { ...size, shot: true }, tag)
     if (mode === 'view') await noHudCase(page, { ...size, shot: true }, tag, canvas)
     for (const [label, name] of [['short', SHORT], ['long', LONG]]) {
       await page.evaluate(() => window.__shardOffer.setState({ offer: null }))

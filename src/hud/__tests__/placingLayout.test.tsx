@@ -3,7 +3,8 @@
  * "One placing layout") measured in a real browser with the app's own stylesheet, GO (over MAIN) and VIEW, at 390x844,
  * 360x800, 412x915 and 1014x622 (the owner's window), as the owner asked on 2026-12-11:
  *   5. "MOVE: ... the layout should be 3x2: forward (into screen), up, backward (out of screen), then the next row right
- *      below it: left, down, right" (as VIEW's NUDGE pad): FAR, up and NEAR straight over left, down and right; in VIEW
+ *      below it: left, down, right" (as VIEW's NUDGE pad): FAR, up and NEAR straight over left, down and right, and past
+ *      the tour in NUDGE's swapped places (#1263: up, FAR, down over left, NEAR, right); in VIEW
  *      the zoom beside the lower row, clear of every arrow; over MAIN the zoom hidden in its place;
  *   6. "Keep the place card categories as small icon buttons along the top": the pager one row of small icons over
  *      the cards, never the wide two-column list of names;
@@ -45,7 +46,7 @@ import { TouchControls } from '../TouchControls'
 import { DeployBar } from '../DeployBar'
 import { ViewHotbar } from '../../terrain/Hotbar'
 import { TerrainView } from '../../terrain/TerrainView'
-import { HINT_DONE, useTerrain } from '../../store/useTerrain'
+import { useTerrain } from '../../store/useTerrain'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
 import { useShards } from '../../store/useShards'
@@ -75,7 +76,7 @@ beforeAll(async () => {
   const inv = { ...emptyInventory(), counts: { 1: 12, 5: 4 }, hotbar: [1, 5, 0, 0, 0, 0, 0, 0, 0], held: [null, null, null, { kind: 'shard' as const, id: 'lantern-1', name: 'Lantern' }, null, null, null, null, null], slot: 3 }
   // GO: MAIN, walking, the cards up over it at an aim three cells off.
   useCyberspace.setState({ walking: true })
-  useTerrain.setState({ active: true, loading: false, sheet: false, hint: HINT_DONE, inventory: inv })
+  useTerrain.setState({ active: true, loading: false, sheet: false, inventory: inv })
   const p = useCyberspace.getState().position
   useCyberspace.setState({ placeAim: { x: p.x + 3n, y: p.y, z: p.z } })
   useShards.getState().startDeployShard('lantern-1')
@@ -144,29 +145,31 @@ describe.skipIf(!HAVE_CHROMIUM)('the one placing layout on a touch screen, GO an
       const where = `${scene === 'main' ? 'GO' : 'VIEW'}, ${w}x${h}`
       it(`${where}: MOVE's arrows 3 by 2 as NUDGE's pad, no distance, HIDE 3/4 and CANCEL 1/4, the categories small icons on top`, async () => {
         const m = await measure(scene, w, h)
-        // 5. FAR, up, NEAR on one row; left, down, right on the row right under it, column for column.
-        expect(m.moves.map((k) => k.name)).toEqual(['away', 'up', 'toward', 'left', 'down', 'right'])
-        const [far, up, near, left, down, right] = m.moves
+        // 5. Three on one row, three on the row right under it, column for column. Past the tour (as here) in NUDGE's
+        // swapped places (owner, 2026-12-11, #1263: up, FAR, down over left, NEAR, right), so the two pads match; the tour
+        // keeps FAR, up, NEAR over left, down, right.
+        expect(m.moves.map((k) => k.name)).toEqual(['up', 'away', 'down', 'left', 'toward', 'right'])
+        const [t1, t2, t3, b1, b2, b3] = m.moves
         for (const k of m.moves) {
           expect(k.shown, k.name).toBe(true)
           expect(k.r - k.l, `${k.name} wide`).toBeGreaterThanOrEqual(34)
           expect(k.b - k.t, `${k.name} tall`).toBeGreaterThanOrEqual(30)
           expect(k.l >= m.card.l - 0.5 && k.r <= m.card.r + 0.5 && k.t >= m.card.t - 0.5 && k.b <= m.card.b + 0.5, `${k.name} inside the card`).toBe(true)
         }
-        for (const k of [up, near]) expect(Math.abs(k.t - far.t), `${k.name} on FAR's row`).toBeLessThanOrEqual(1)
-        for (const k of [down, right]) expect(Math.abs(k.t - left.t), `${k.name} on left's row`).toBeLessThanOrEqual(1)
-        expect(far.r).toBeLessThan(up.l + 0.5)
-        expect(up.r).toBeLessThan(near.l + 0.5)
-        expect(left.t, 'the lower row under the top one').toBeGreaterThanOrEqual(far.b - 0.5)
-        expect(left.t - far.b, 'right below it').toBeLessThanOrEqual(8)
-        for (const [a, b] of [[far, left], [up, down], [near, right]]) expect(Math.abs(a.l - b.l), `${a.name} over ${b.name}`).toBeLessThanOrEqual(1)
+        for (const k of [t2, t3]) expect(Math.abs(k.t - t1.t), `${k.name} on the top row`).toBeLessThanOrEqual(1)
+        for (const k of [b2, b3]) expect(Math.abs(k.t - b1.t), `${k.name} on the lower row`).toBeLessThanOrEqual(1)
+        expect(t1.r).toBeLessThan(t2.l + 0.5)
+        expect(t2.r).toBeLessThan(t3.l + 0.5)
+        expect(b1.t, 'the lower row under the top one').toBeGreaterThanOrEqual(t1.b - 0.5)
+        expect(b1.t - t1.b, 'right below it').toBeLessThanOrEqual(8)
+        for (const [a, b] of [[t1, b1], [t2, b2], [t3, b3]]) expect(Math.abs(a.l - b.l), `${a.name} over ${b.name}`).toBeLessThanOrEqual(1)
         // The zoom (owner, 2026-12-11: "+/scale/-", "in their own column to the right of the original 6 buttons"): in
         // VIEW a column of its own right of the arrows, +, the scale and − top to bottom, as tall as the two rows; over
         // MAIN hidden in its place.
         expect(m.zoom.map((z) => z.name)).toEqual(['Coarser scale', 'Scale 2^0. Reset to 2^0', 'Finer scale'])
         for (const [i, z] of m.zoom.entries()) {
           expect(z.shown, `${z.name} shown`).toBe(scene === 'view')
-          expect(z.l, `${z.name} right of the arrows`).toBeGreaterThanOrEqual(near.r - 0.5)
+          expect(z.l, `${z.name} right of the arrows`).toBeGreaterThanOrEqual(t3.r - 0.5)
           expect(z.r, `${z.name} inside the card`).toBeLessThanOrEqual(m.card.r + 0.5)
           expect(z.b - z.t, `${z.name} a finger's size`).toBeGreaterThanOrEqual(24)
           expect(z.font, `${z.name}'s glyph not shrunk`).toBeGreaterThanOrEqual(13)
@@ -175,13 +178,13 @@ describe.skipIf(!HAVE_CHROMIUM)('the one placing layout on a touch screen, GO an
             expect(Math.abs(z.l - m.zoom[0].l), `${z.name} in the one column`).toBeLessThanOrEqual(0.5)
           }
         }
-        expect(m.zoom[0].t, 'the column from the top row').toBeGreaterThanOrEqual(far.t - 1)
-        expect(m.zoom[2].b, 'to the lower row').toBeLessThanOrEqual(right.b + 1)
+        expect(m.zoom[0].t, 'the column from the top row').toBeGreaterThanOrEqual(t1.t - 1)
+        expect(m.zoom[2].b, 'to the lower row').toBeLessThanOrEqual(b3.b + 1)
         // Nothing but the arrows on MOVE (owner: "the only thing that needs to be on this card is the arrow controls"):
         // no name, no count, no distance. And no extra space under them (owner: "shore this up").
         expect(m.words.replace(/\s+/g, ' ')).not.toMatch(/MOVE|AWAY|GIBSON|from your avatar|\d+\s*\/\s*\d+/i)
-        expect(m.card.b - Math.max(left.b, down.b, right.b), 'no extra space under the arrows').toBeLessThanOrEqual(8)
-        expect(far.t - m.card.t, 'none over them').toBeLessThanOrEqual(8)
+        expect(m.card.b - Math.max(b1.b, b2.b, b3.b), 'no extra space under the arrows').toBeLessThanOrEqual(8)
+        expect(t1.t - m.card.t, 'none over them').toBeLessThanOrEqual(8)
         // No card scrolls: every card's content inside its height.
         for (const c of m.spill) expect(c.by, `${c.name} runs past its height`).toBeLessThanOrEqual(1)
         // The categories flush with the cards' left edge (owner: "it should be flush with the left side").

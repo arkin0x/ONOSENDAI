@@ -15,10 +15,10 @@ import type { GroundRevision } from './generate'
 import { handleBlocks, type BlocksAnswer, type BlocksRequest } from './blocksJob'
 import type { Borders, ChunkMesh } from './mesh'
 
-export interface GroundAnswer { blocks: Uint8Array; top: number; rind: number; family: string; maxK: number; meanK: number }
+export interface GroundAnswer { blocks: Uint8Array; top: number; rind: number; family: string; maxK: number; meanK: number; maxHardness: number; meanHardness: number }
 
 export interface BlocksClient {
-  /** A chunk's generated ground at a revision (DECK-0009 §3.10), its family's top and rind ids, and its family and terrain K. */
+  /** A chunk's generated ground at a revision (DECK-0009 §3.10), its family's top and rind ids, and its family, terrain K and hardness |K - 8|. */
   generateChunk: (base: ChunkBase, revision: GroundRevision) => Promise<GroundAnswer>
   /** A chunk's mesh, from a copy of its blocks (the caller keeps its own). */
   meshChunkAsync: (blocks: Uint8Array, borders: Borders) => Promise<ChunkMesh>
@@ -83,7 +83,7 @@ export function makeBlocksClient(): BlocksClient {
       const a = await ask({ type: 'generate', id: nextId++, base, revision })
       if (a.type === 'error') throw new Error(a.message)
       if (a.type !== 'generate') throw new Error('unexpected answer')
-      return { blocks: a.blocks, top: a.top, rind: a.rind, family: a.family, maxK: a.maxK, meanK: a.meanK }
+      return { blocks: a.blocks, top: a.top, rind: a.rind, family: a.family, maxK: a.maxK, meanK: a.meanK, maxHardness: a.maxHardness, meanHardness: a.meanHardness }
     },
     async meshChunkAsync(blocks, borders) {
       const copy = blocks.slice()

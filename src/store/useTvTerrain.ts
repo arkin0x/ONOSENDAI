@@ -42,7 +42,8 @@
  */
 
 import { create } from 'zustand'
-import { CYBERSPACE_RELAY, queryAnyChecked, queryAnyUnverified } from '../lib/relay'
+import { CYBERSPACE_RELAY, queryAnyChecked, queryAnyUnverified, subscribeOne } from '../lib/relay'
+import { touchFirst } from '../lib/frameGate'
 import { verifyOnce } from '../lib/verifiedSigs'
 import { KeyChecks } from '../lib/terrain/builderStatus'
 import { makeBlocksClient, type BlocksClient } from '../lib/terrain/makeBlocksClient'
@@ -50,14 +51,19 @@ import { borderSlab, type Borders, type ChunkMesh } from '../lib/terrain/mesh'
 import { FOOT, aroundIndex, lightTables, shadedColumns } from '../lib/terrain/light'
 import { chunkInSpace, chunkKey, chunkOf, type ChunkBase } from '../lib/terrain/coords'
 import { isBroadcast } from '../lib/tv/broadcast'
-import { TvTerrainReader, type ChunkAsOf, type TvTerrainDeps } from '../lib/tv/terrainReader'
+import { TvTerrainReader, farReaderLimits, type ChunkAsOf, type TvReaderLimits, type TvTerrainDeps } from '../lib/tv/terrainReader'
 import { beatChunk, flagTerrainBeats, isTerrainShot, mayBeTerrain, neighbourhood, terrainStep, type TerrainCamera } from '../lib/tv/terrainShot'
 import type { TvVoxels } from '../lib/tv/terrainCamera'
 import { BURST_MS, DROP_MS, GHOST_AHEAD_S, diffBlocks, ghostCells, type BlockDiff, type CellList } from '../lib/tv/terrainEdits'
 import { pruneStays, shotOpensAt, type Shot, type SurveyFacts } from '../lib/tv/director'
 import { GROUND_LOOK } from '../lib/terrain/assay'
 import { OPEN_GROUND, type GroundRevision } from '../lib/terrain/groundRevision'
+import { hardnessFolded } from '../lib/terrain/generate'
 import type { Position } from '../lib/space'
+import type { Filter } from 'nostr-tools/filter'
+import type { NostrEvent } from '../lib/events'
+import { LAYER_KIND } from '../lib/terrain/blockLayer'
+import { tvIsOn } from './tvOn'
 import { useMutes } from './useMutes'
 import { useLayers } from './useLayers'
 
@@ -402,13 +408,17 @@ export function setTvTerrainSearchForTest(search: string | null): void {
   searchForTest = search
 }
 
-/** TV came on: a reader and a blocks worker of its own (none where TERRAIN is off on TV: tvTerrainOn). */
-export function startTvTerrain(): void {
+/**
+ * TV came on: a reader and a blocks worker of its own (none where TERRAIN is
+ * off on TV: tvTerrainOn). `limits`: the reader's (a far focus's are smaller:
+ * lib/tv/terrainReader.ts farReaderLimits); TV's own otherwise.
+ */
+export function startTvTerrain(limits?: TvReaderLimits): void {
   stopTvTerrain()
   if (!tvTerrainOn()) return
   client = makeBlocksClient()
   life = { ended: false }
-  reader = new TvTerrainReader({ ...liveDeps(life), ...override })
+  reader = new TvTerrainReader({ ...liveDeps(life), ...override }, limits)
 }
 
 /** TV went off: everything let go, the worker and TV's region keys too. */
@@ -596,18 +606,20 @@ export async function describeStays(shot: Shot, r: TvTerrainReader, id: number):
     let survey: SurveyFacts | undefined
     if (first && a) {
       const developed = a.baseRevision === OPEN_GROUND
-      let ground = 'Open', rock: number | null = null, hardness: number | null = null
+      let ground = 'Open', rock: number | null = null, hardness: number | null = null, folded = false
       if (!developed && a.baseRevision !== null && client) {
         try {
           const g = await client.generateChunk(chunk, a.baseRevision as GroundRevision)
           const look = GROUND_LOOK[g.family]
           ground = look?.name ?? g.family
           rock = look?.rock ?? g.top
-          hardness = g.maxK
+          // Revision 4 reads hardness folded, |K - 8| of the most extreme cube (out of 8), as its survey card does.
+          folded = hardnessFolded(a.baseRevision as GroundRevision)
+          hardness = folded ? g.maxHardness : g.maxK
         } catch { /* the card says what it knows */ }
       }
       if (id !== run) return
-      survey = { ground, rock, hardness, surveyed: plane!.surveyed, developed }
+      survey = { ground, rock, hardness, ...(folded ? { folded } : {}), surveyed: plane!.surveyed, developed }
     }
     b.edit = { kind: first ? 'survey' : d.removedAll > d.placedAll ? 'mine' : 'build', placed: d.placedAll, removed: d.removedAll, ...(survey ? { survey } : {}) }
   }
@@ -796,7 +808,7 @@ function pump(): void {
 }
 
 /** What the TERRAIN shot on screen draws now: the avatar's chunk and its neighbours as of tape time. */
-function drawFor(s: TvTerrainFrame, r: TvTerrainReader): void {
+function drawFor(s: TvTerrainFrame, r: TvTerrainReader, ownDraws?: (key: string) => boolean): void {
   const shot = s.shot
   const a = shot ? s.avatars[shot.pubkey] : undefined
   if (!terrainOn(s) || !shot || !a || s.tapeTime === null) {
@@ -813,7 +825,10 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader): void {
   const centre = chunkOf(a.position.x, a.position.y, a.position.z, a.plane)
   const muted = useMutes.getState().muted
   const lit = tvLighting()
-  const want = `${shot.id}|${s.tapeTime}|${chunkKey(centre)}|${r.version}|${meshVersion}|${lit}|${editVersion}`
+  // A far focus's: the chunks your own field draws are its (farTerrainTick), never drawn twice.
+  const ring = neighbourhood(centre, DRAW_RING)
+  const skipped = new Set(ownDraws ? ring.map(chunkKey).filter(ownDraws) : [])
+  const want = `${shot.id}|${s.tapeTime}|${chunkKey(centre)}|${r.version}|${meshVersion}|${lit}|${editVersion}|${[...skipped].join(',')}`
   if (want === lastWant && muted === lastMuted) return
   lastWant = want
   lastMuted = muted
@@ -830,12 +845,12 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader): void {
   const next: DrawnChunk[] = []
   const unread: ChunkBase[] = []
   const ghosted = new Set<string>()
-  const ring = neighbourhood(centre, DRAW_RING)
   // The drawn set and what its meshes and light read: never let go while it is drawn.
   const reads = distinct([...ring, ...ring.flatMap((b) => readsOf(b, lit))])
   r.pin(reads)
   for (const b of ring) {
     if (next.length >= MAX_DRAWN) break
+    if (skipped.has(chunkKey(b))) continue
     const asOf = asOfOnce(b)
     if (!asOf) unread.push(b)
     if (!asOf || (!asOf.surveyed && !asOf.cells)) continue
@@ -874,4 +889,169 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader): void {
   const was = useTvTerrain.getState().drawn
   shown = new Map(next.map((d) => [d.key, d]))
   if (was.length !== next.length || was.some((d, i) => d.meshKey !== next[i].meshKey || d.lightKey !== next[i].lightKey)) useTvTerrain.setState({ drawn: next })
+}
+
+// ---- FAR: the blocks round a far focus: the avatar you spectate (lib/spectator.ts), or VIEW away from your field ----
+
+/**
+ * What a far focus's tick says: whose or what focus (the spectated pubkey,
+ * or 'view'), where it is, and the chunks your own field already draws there
+ * (skipped: yours holds what you have not published yet).
+ */
+export interface FarTerrainFrame {
+  id: string
+  position: Position
+  plane: number
+  /** Unix seconds: the blocks as of now. */
+  now: number
+  ownDraws?: (key: string) => boolean
+}
+
+/** The reader this module made for a far focus, or null: never TV's own (startTvTerrain). */
+let farReader: TvTerrainReader | null = null
+/** The live subscription for layers in the chunks drawn round the far focus, and the chunk it is centred on. */
+let farLive: { close: () => void; want: string } | null = null
+/** When the live subscription was closed by the relay (not by us): it is opened again only FAR_LIVE_RETRY_MS later. */
+let farLiveLost = -Infinity
+/**
+ * For tests: how the live layers are heard (null: a subscription on the
+ * canonical relay alone, where the reads go: lib/relay.ts subscribeOne).
+ * `onClose`: the relay closed it.
+ */
+type FarSubscribe = (filter: Filter, onEvent: (ev: NostrEvent) => void, onClose: () => void) => () => void
+let farSubscribe: FarSubscribe | null = null
+export function setFarSubscribeForTest(sub: FarSubscribe | null): void { farSubscribe = sub }
+const canonicalSubscribe: FarSubscribe = (filter, onEvent, onClose) => {
+  const sub = subscribeOne(CYBERSPACE_RELAY, filter, { onevent: onEvent, oneose: () => {}, onclose: () => onClose() })
+  return () => sub.close()
+}
+
+/** How far back the live subscription asks (s): a layer published just before it opened is heard too, never a day of them. */
+export const FAR_LIVE_SINCE_S = 120
+/** Layers heard live are read again together, at most once each this long (ms). */
+export const FAR_REREAD_MS = 250
+/** After the relay closed the live subscription, how long before it is asked for again (ms). */
+export const FAR_LIVE_RETRY_MS = 10_000
+/**
+ * The drawing's time stands still while nothing changes (no read landed, no
+ * mesh, no new chunk), so the drawing is not worked out again every second;
+ * it moves on to now when something does, or after this long (s), for a
+ * layer dated a little ahead of this device's clock.
+ */
+export const FAR_TIME_STEP_S = 30
+
+/** Chunks a live layer landed in, read again together at the end of FAR_REREAD_MS. */
+let farDue = new Map<string, ChunkBase>()
+let farDueTimer: ReturnType<typeof setTimeout> | null = null
+/** The far focus's own-field test, as of the last tick: a chunk your field draws is never read again for the far layer. */
+let farOwnDraws: ((key: string) => boolean) | undefined
+/** The drawing's time and what it was worked out from (FAR_TIME_STEP_S). */
+let farTime = 0
+let farStamp = ''
+
+/** Let go of the re-reads waiting and the live subscription. */
+function farQuiet(): void {
+  farLive?.close()
+  farLive = null
+  if (farDueTimer !== null) clearTimeout(farDueTimer)
+  farDueTimer = null
+  farDue = new Map()
+  farTime = 0
+  farStamp = ''
+}
+
+/**
+ * A far focus began (scene/FarTerrain.tsx): a reader and a blocks
+ * worker of this module's own, as TV has, with a far focus's limits
+ * (farReaderLimits: smaller on a phone, a few batches out at once). Not
+ * while TV is on (TV has this module to itself), not on the stream, and not
+ * where TERRAIN is off on TV (tvTerrainOn).
+ */
+export function startFarTerrain(): void {
+  if (farReader || reader || tvIsOn() || isBroadcast()) return
+  startTvTerrain(farReaderLimits(touchFirst()))
+  farReader = reader
+}
+
+/** The far focus ended: everything let go, unless TV took the module over meanwhile. */
+export function stopFarTerrain(): void {
+  farQuiet()
+  farLiveLost = -Infinity
+  const mine = farReader
+  farReader = null
+  if (mine && reader === mine) stopTvTerrain()
+}
+
+/** Whether a far focus's reader is running (tests). */
+export function farTerrainOn(): boolean {
+  return farReader !== null && reader === farReader
+}
+
+/** The far focus's reader (tests). */
+export function farReaderForTest(): TvTerrainReader | null {
+  return farReader
+}
+
+/**
+ * From the far focus's tick (a few times a second, never per frame): the
+ * chunk the focus is in (the spectated avatar's, or VIEW's) and its 26
+ * neighbours as of now, read, meshed and handed to the scene as a TERRAIN
+ * shot's are (drawFor), less the chunks your own field draws; and one live
+ * subscription for layers (kind 33339) in those 27 chunks, on the canonical
+ * relay alone and from FAR_LIVE_SINCE_S back, so a layer published there is
+ * read again as it lands rather than when the focus moves on (those heard
+ * within FAR_REREAD_MS together, never a chunk your field draws). A new
+ * centre chunk closes the old subscription first: one at a time.
+ */
+export function farTerrainTick(f: FarTerrainFrame | null): void {
+  const r = farReader
+  if (!r || reader !== r || tvIsOn()) return
+  if (!f) {
+    // No focus (or none settled yet): nothing drawn and nothing heard.
+    farQuiet()
+    drawFor({ shot: null, tapeTime: null, avatars: {}, terrain: null }, r)
+    return
+  }
+  farOwnDraws = f.ownDraws
+  const centre = chunkOf(f.position.x, f.position.y, f.position.z, f.plane)
+  const want = chunkKey(centre)
+  // Its time moves on only when something it is drawn from changed (or now and then): otherwise drawFor has nothing to do.
+  const stamp = `${f.id}|${want}|${r.version}|${meshVersion}|${editVersion}`
+  if (stamp !== farStamp || f.now - farTime >= FAR_TIME_STEP_S) { farStamp = stamp; farTime = f.now }
+  const id = `far:${f.id}`
+  const shot = { id, pubkey: f.id, beats: [] } as unknown as Shot
+  drawFor({ shot, tapeTime: farTime, avatars: { [f.id]: { position: f.position, plane: f.plane } }, terrain: { shot: id } as TvTerrainFrame['terrain'] }, r, f.ownDraws)
+  pump()
+  if (farLive?.want === want) return
+  if (!farLive && performance.now() - farLiveLost < FAR_LIVE_RETRY_MS) return
+  farLive?.close()
+  farLive = null
+  // A new centre: the re-reads waiting for the old ring are let go with it.
+  if (farDueTimer !== null) clearTimeout(farDueTimer)
+  farDueTimer = null
+  farDue = new Map()
+  const ring = neighbourhood(centre, DRAW_RING)
+  const byLookup = new Map(ring.map((b) => [r.regionKey(b).lookupId, b]))
+  const sub = farSubscribe ?? canonicalSubscribe
+  let mine: { close: () => void; want: string } | null = null
+  const close = sub({ kinds: [LAYER_KIND], '#d': [...byLookup.keys()], since: f.now - FAR_LIVE_SINCE_S }, (ev) => {
+    const lookupId = ev.tags.find((t) => t[0] === 'd')?.[1]
+    const base = lookupId ? byLookup.get(lookupId) : undefined
+    if (!base || farReader !== r || farLive !== mine) return
+    if (farOwnDraws?.(chunkKey(base))) return
+    farDue.set(chunkKey(base), base)
+    if (farDueTimer === null) farDueTimer = setTimeout(() => {
+      farDueTimer = null
+      const due = [...farDue.values()].filter((b) => !farOwnDraws?.(chunkKey(b)))
+      farDue = new Map()
+      if (due.length && farReader === r) void r.readAgain(due)
+    }, FAR_REREAD_MS)
+  }, () => {
+    // The relay closed it: asked for again a while later, not at once (a relay that refuses is not asked twice a second).
+    if (farLive !== mine) return
+    farLive = null
+    farLiveLost = performance.now()
+  })
+  mine = { close, want }
+  farLive = mine
 }

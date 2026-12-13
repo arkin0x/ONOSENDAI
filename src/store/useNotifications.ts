@@ -28,7 +28,7 @@
 
 import { create } from 'zustand'
 import { relaysFor } from '../lib/inbox'
-import { classify, mergeNotifications, notificationFilters, resolve, unreadCount, type Candidate, type Known, type Notification, type Target } from '../lib/notifications'
+import { classify, keepFlareNotes, madeHere, mergeNotifications, notificationFilters, resolve, unreadCount, type Candidate, type Known, type Notification, type Target } from '../lib/notifications'
 import { GENERAL_RELAYS } from '../lib/contacts'
 import { onCanonicalSignIn, queryAny, queryAnyChecked, type ReadTrouble } from '../lib/relay'
 import { decryptForRegion } from '../lib/shardCrypto'
@@ -56,17 +56,20 @@ function loadSeen(me: string): number {
 const MENTIONS_KEY = (me: string): string => `onosendai:notif-mentions:${me}`
 export const MENTIONS_KEPT = 100
 
+const nowS = (): number => Math.floor(Date.now() / 1000)
+
 function loadMentions(me: string): Notification[] {
   try {
     const list = JSON.parse(localStorage.getItem(MENTIONS_KEY(me)) ?? '[]') as unknown
-    return Array.isArray(list) ? (list as Notification[]).filter((n) => n && n.what === 'mention' && typeof n.id === 'string') : []
+    return Array.isArray(list) ? keepFlareNotes((list as Notification[]).filter((n) => n && madeHere(n) && typeof n.id === 'string'), nowS()) : []
   } catch {
     return []
   }
 }
 
+/** Chat tags (MENTIONS_KEPT of them) and flares lit (their own few, while they burn: keepFlareNotes), each counted apart. */
 function saveMentions(me: string, items: readonly Notification[]): void {
-  const kept = items.filter((n) => n.what === 'mention').slice(0, MENTIONS_KEPT)
+  const kept = [...items.filter((n) => n.what === 'mention').slice(0, MENTIONS_KEPT), ...keepFlareNotes(items.filter((n) => n.what === 'flare'), nowS())]
   try { localStorage.setItem(MENTIONS_KEY(me), JSON.stringify(kept)) } catch { /* private mode: kept for this session */ }
 }
 
@@ -108,6 +111,10 @@ interface NotificationsState {
   markSeen: (upTo?: number) => void
   /** A chat line that tagged `me`, made on this device and kept with the rest. */
   addMention: (me: string, n: Notification) => void
+  /** Several at once: one merge and one write to this device for them all (flares heard together). */
+  addMentions: (me: string, ns: readonly Notification[]) => void
+  /** Drop the flare notifications whose flares have burned out (keepFlareNotes). */
+  dropSpentFlares: (nowS: number) => void
 }
 
 /**
@@ -359,14 +366,25 @@ export const useNotifications = create<NotificationsState>((set, get) => {
       try { localStorage.setItem(SEEN_KEY(me), String(lastSeen)) } catch { /* private mode */ }
     },
 
-    addMention: (me, n) => {
+    addMention: (me, n) => get().addMentions(me, [n]),
+    addMentions: (me, given) => {
       // Not the identity on show (it switched while the line was opened): kept
       // for when that identity's list next loads.
-      if (get().me !== me) { saveMentions(me, mergeNotifications(loadMentions(me), [n])); return }
-      if (get().items.some((x) => x.id === n.id)) return
-      const items = mergeNotifications(get().items, [n])
+      if (get().me !== me) { if (given.length) saveMentions(me, mergeNotifications(loadMentions(me), [...given])); return }
+      const have = new Set(get().items.map((x) => x.id))
+      const ns = given.filter((n) => !have.has(n.id))
+      if (!ns.length) return
+      const merged = mergeNotifications(get().items, ns)
+      const items = ns.some((n) => n.what === 'flare') ? keepFlareNotes(merged, nowS()) : merged
       set({ items })
       saveMentions(me, items)
+    },
+    dropSpentFlares: (now) => {
+      const { me, items } = get()
+      const kept = keepFlareNotes(items, now)
+      if (kept.length === items.length) return
+      set({ items: kept })
+      if (me) saveMentions(me, kept)
     },
   }
 })

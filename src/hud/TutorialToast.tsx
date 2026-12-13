@@ -48,8 +48,11 @@ function OfferedToast({ pubkey }: { pubkey: string }): JSX.Element | null {
       <span className="hyperbar__text" role="status">
         <span className="hyperbar__meta">{TUTORIAL_TOAST_TEXT}</span>
       </span>
-      <button className="hyperbar__end tutorialtoast__start" onClick={startFromTutorialToast}>START</button>
-      <button className="hyperbar__end tutorialtoast__later" onClick={dismissTutorialToast}>LATER</button>
+      {/* START and LATER as one piece: they wrap under the sentence together, never one beside it and one under. */}
+      <span className="tutorialtoast__acts">
+        <button className="hyperbar__end tutorialtoast__start" onClick={startFromTutorialToast}>START</button>
+        <button className="hyperbar__end tutorialtoast__later" onClick={dismissTutorialToast}>LATER</button>
+      </span>
     </div>
   )
 }

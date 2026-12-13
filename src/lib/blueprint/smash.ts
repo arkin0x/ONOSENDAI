@@ -44,6 +44,7 @@ import { BLUEPRINT_RECORD_KIND, BLUEPRINT_RELAY_READY, WINDOW_ABOVE, WINDOW_BELO
 import { keyOf } from './keyClient'
 import { COMPILER_RECIPE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, sameArrangement } from './recipes'
 import { QUARRY_LOOKUP, QUARRY_NAME } from './gameCard'
+import { FLARE_NAME, flareOf } from '../flare/flareRecipe'
 import type { NostrEvent } from '../events'
 
 /*
@@ -182,6 +183,11 @@ export async function compile(a: Arrangement, deps: SmashDeps): Promise<{ lookup
   // The Quarry Charge's recipe (§8.5) yields seven Quarry Charges from the client's own copy, and records under its lookup are never read (§6.1).
   if (sameArrangement(a, QUARRY_CHARGE_RECIPE)) return { lookup: QUARRY_LOOKUP, found: [{ prize: { type: 'tool', tool: 'quarry-charge', count: QUARRY_CHARGE_COUNT }, name: QUARRY_NAME, maker: 'game', lookup: QUARRY_LOOKUP, record: null }], offline: false, unknown: 0, more: false }
   const { key, lookup } = await keyOf(a)
+  // A beacon flare's recipe, one per block (lib/flare/flareRecipe.ts; owner, 2026-12-11), yields that block's flare from
+  // the client's own copy, as the Quarry Charge's does: an exact recipe found by its blocks, under its own lookup, and
+  // records under that lookup are never read.
+  const flare = flareOf(a)
+  if (flare !== null) return { lookup, found: [{ prize: { type: 'tool', tool: 'beacon-flare', block: flare }, name: FLARE_NAME, maker: 'game', lookup, record: null }], offline: false, unknown: 0, more: false }
   const unknown = { count: 0 }
   const more = { left: false }
   const keys: Array<{ key: Uint8Array; lookup: string }> = [{ key, lookup }]

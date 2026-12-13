@@ -248,7 +248,6 @@ describe('mining and placing', () => {
     expect(T().place({ cell: [x, y - 1, z], normal: [0, 1, 0], distance: 1 })).toBe(true)
     expect(s.world.blockCs(x, y, z)).toBe(id)
     expect(T().inventory.counts[id]).toBeUndefined()
-    expect(T().hint).toBe(2)
   })
 
   it('PLACE with the Compiler in hand places the first block you carry and chooses its slot; with none, says so', async () => {

@@ -904,9 +904,9 @@ function wishNow(now: number, gravity: boolean, g: AxisDirection): Vec {
   const cs = useCyberspace.getState()
   const axes = cs.screenAxes ?? cs.axes()
   const up: AxisName = gravity ? g.axis : axes.up.axis
-  // Gravity off, Space and C push along the view's up (against walkDown,
-  // which follows the view whether gravity is on or not), R and F the
-  // camera's (lib/walkKeys.ts).
+  // Gravity off, Space and C, R and F push along the view's up (against
+  // walkDown, which follows the view whether gravity is on or not;
+  // lib/walkKeys.ts).
   const vertical = gravity ? null : verticalAlong('up', d.view === true, axes, walkDown())
   // With no facing to go by (the first frame), the screen's axes, as a press took.
   const forward: Vec = walkFacing.valid ? walkFacing.forward : axisVec(moveDirection(axes, 'away'))

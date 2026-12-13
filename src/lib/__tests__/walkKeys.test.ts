@@ -1,8 +1,8 @@
 /**
  * walkKeys.test.ts - WALK's first-person keys: W forward, S back, A and D
  * sideways, Space or R up, C or F down; nothing with a modifier, no Ctrl.
- * Space and C go along the view's up, R and F along the camera's
- * (verticalAlong, arkinox 2026-11-24).
+ * Space and C go along the view's up (verticalAlong, arkinox 2026-11-24),
+ * and R and F with them (owner, 2026-12-11: "just like Space and C").
  */
 import { describe, expect, it } from 'vitest'
 import { Euler, Matrix4, Vector3, type Quaternion } from 'three'
@@ -62,14 +62,14 @@ describe('walkHeldDir: what each WALK key holds (store/walkHold.ts combines them
 })
 
 /**
- * Space and C go up and down as you see the world, R and F by where you
- * look (arkinox, 2026-11-24: "jump (space) should always go up relative to
- * the view, and down (c) should always go down. but R/F should continue to
- * be relative, like the WASD"). Every one of the 24 compass views (so every
+ * Space and C go up and down as you see the world (arkinox, 2026-11-24:
+ * "jump (space) should always go up relative to the view, and down (c)
+ * should always go down"), and R and F with them since 2026-12-11; the
+ * camera's own up (`view` false) is kept for nothing but the switch. Every one of the 24 compass views (so every
  * gravity direction, rolls included), with the camera level, pitched up,
  * pitched down, rolled and turned in it, as the scene's ScreenAxes reads it.
  */
-describe('verticalAlong: Space and C by the view, R and F by the camera', () => {
+describe('verticalAlong: the view\'s up (Space, C, R, F) and the camera\'s', () => {
   /** Every view the compass can reach: 90-degree turns from the canonical one. */
   function allViews(): Quaternion[] {
     const seen: Quaternion[] = [canonicalQuaternion()]
@@ -112,18 +112,18 @@ describe('verticalAlong: Space and C by the view, R and F by the camera', () => 
     expect(JUMP_FOLLOWS_VIEW).toBe(true)
   })
 
-  it('only Space and C are the view\'s keys; R and F are the camera\'s', () => {
+  it('Space and C, R and F are the view\'s keys (owner, 2026-12-11: R and F "just like Space and C"); W is not', () => {
     expect(viewVerticalKey('Space')).toBe(true)
     expect(viewVerticalKey('KeyC')).toBe(true)
-    expect(viewVerticalKey('KeyR')).toBe(false)
-    expect(viewVerticalKey('KeyF')).toBe(false)
+    expect(viewVerticalKey('KeyR')).toBe(true)
+    expect(viewVerticalKey('KeyF')).toBe(true)
     expect(viewVerticalKey('KeyW')).toBe(false)
     expect(walkHeldDir('up', true)).toEqual({ fwd: 0, strafe: 0, vert: 1, view: true })
     expect(walkHeldDir('down', true)).toEqual({ fwd: 0, strafe: 0, vert: -1, view: true })
     expect(walkHeldDir('up').view).toBeUndefined()
   })
 
-  it('gravity off, in every view and every look: Space is the view\'s up, C its down, R and F the camera\'s snapped up and down, as before', () => {
+  it('gravity off, in every view and every look: Space is the view\'s up, C its down, the camera\'s up (view false) snapped up and down', () => {
     const views = allViews()
     expect(views).toHaveLength(24)
     const ups = new Set<string>()
@@ -146,7 +146,7 @@ describe('verticalAlong: Space and C by the view, R and F by the camera', () => 
     expect(ups.size).toBe(6)
   })
 
-  it('the canonical view, worked by hand: level, R and Space agree; past 45 degrees R tips behind or ahead and Space stays up', () => {
+  it('the canonical view, worked by hand: level, the camera\'s up and the view\'s agree; past 45 degrees the camera\'s tips behind or ahead and the view\'s stays up', () => {
     const view = canonicalQuaternion()
     const local = viewAxes(view)
     const down = viewDown(view)

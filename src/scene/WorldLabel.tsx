@@ -6,7 +6,7 @@
  * to nothing as you pull the camera out, which is exactly when you most want to
  * read it.
  *
- * Where it meets the HUD on screen (the hotbar, the chips, the rows, the chat, the tutorial's step box) it fades out,
+ * Where it meets the HUD on screen (the hotbar, the chips, the rows, the chat) it fades out,
  * and back once clear (lib/labelClear.ts; owner, 2026-12-05): a scene label never stands under or against a control.
  *
  * `follow` exists because some labels are attached to things driven per frame

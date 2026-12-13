@@ -1814,7 +1814,8 @@ function rideStep(next: Position, items: readonly WallItem[]): void {
   const was = [r.q[0], r.q[1], r.q[2]]
   const to = [Number(next.x - r.start.x), Number(next.y - r.start.y), Number(next.z - r.start.z)]
   for (let k = 0; k < 3; k++) r.q[k] = u[k] !== 0 ? r.q[k] + (to[k] - Math.round(was[k])) : to[k]
-  for (let k = 0; k < 3; k++) r.lag[k] += was[k] - r.q[k] - (Math.round(was[k]) - Math.round(r.q[k]))
+  // The cursor moves the whole gibsons with it, so the eye keeps all of where the body was: it eases across, never pops a gibson.
+  for (let k = 0; k < 3; k++) r.lag[k] += was[k] - r.q[k]
   onto(r, on)
   r.held = null
   carried(r, next, cs.plane)

@@ -245,7 +245,8 @@ export function tickFluid(now: number = walkNow()): boolean {
   } else if (!same(st.anchor, cs.cursor)) {
     const delta = stepsBetween(st.anchor, cs.cursor, length)
     if (falling || st.wasFalling) delta[g.axis] = 0
-    if (AXES.some((a) => delta[a] !== 0)) glideOnto(delta)
+    // Carried by a moving object (store/useWalk.ts tickRide): the body's own point (walkRide) went across the gibson's edge with it, so the eye has nothing to glide.
+    if (!walkRide.active && AXES.some((a) => delta[a] !== 0)) glideOnto(delta)
     clearAsked()
   }
   st.anchor = { ...cs.cursor }
@@ -401,6 +402,47 @@ export function footHeight(): number | null {
  * Leaving fluid WALK, what it added glides off with the rest (GLIDE_TAU_S).
  */
 export function groundFluid(now: number = walkNow()): void {
+  const cs = useCyberspace.getState()
+  const riding = cs.walking && walkRide.active
+  if (riding) {
+    // In contact with a moving object, the rig draws the body's own feet (walkRide, store/useWalk.ts drawBody): nothing for the ground under the cursor.
+    resetFoot()
+    walkRise.offset = 0
+  } else groundWalker(now)
+  handOver(cs, riding)
+}
+
+/** The drawn walker's offset from the anchor at the end of the last frame (walkGlide plus walkRide, in steps), the anchor it was from, and whether it was riding then. */
+const drawnWas = { x: 0, y: 0, z: 0, anchor: null as Position | null, scaleExp: 0, riding: false }
+
+/**
+ * Contact with a moving object beginning or ending: the eye glides from
+ * where the walker was drawn (GLIDE_TAU_S), whichever of the body's feet
+ * (walkRide) and the ground under the cursor (groundWalker) drew it the
+ * frame before, so the hand-over never pops it.
+ */
+function handOver(cs: ReturnType<typeof useCyberspace.getState>, riding: boolean): void {
+  const k = 1 / 2 ** cs.scaleExp
+  const now = { x: walkGlide.x + (riding ? walkRide.x * k : 0), y: walkGlide.y + (riding ? walkRide.y * k : 0), z: walkGlide.z + (riding ? walkRide.z * k : 0) }
+  const was = drawnWas
+  if (riding !== was.riding && was.anchor && was.scaleExp === cs.scaleExp && cs.walking) {
+    const d = stepsBetween(was.anchor, cs.cursor, stepFor(cs.scaleExp))
+    const off = { x: was.x + d.x - now.x, y: was.y + d.y - now.y, z: was.z + d.z - now.z }
+    if (AXES.every((a) => Math.abs(off[a]) < GLIDE_MAX)) {
+      for (const a of AXES) { st.glide[a] += off[a]; walkGlide[a] += off[a]; now[a] += off[a] }
+      walkGlide.active = true
+    }
+  }
+  was.x = now.x
+  was.y = now.y
+  was.z = now.z
+  was.anchor = cs.walking ? { ...cs.cursor } : null
+  was.scaleExp = cs.scaleExp
+  was.riding = riding
+}
+
+/** groundFluid out of contact with a moving object: the feet on the ground under the cursor. */
+function groundWalker(now: number): void {
   const dt = foot.last === null ? 0 : Math.min(MAX_DT, Math.max(0, (now - foot.last) / 1000))
   foot.last = now
   const cs = useCyberspace.getState()
@@ -411,8 +453,7 @@ export function groundFluid(now: number = walkNow()): void {
     // eases onto a step.
     const sg = cs.walking && useWalk.getState().gravity ? walkDown() : WORLD_DOWN
     const su = upOf(sg)
-    // Riding a moving object, the rig draws the body's own feet (walkRide): nothing to add for the floor under the cursor.
-    const stepDrop = cs.walking && !walkRide.active ? stepWalkDrop(cs.cursor, cs.plane, cs.scaleExp, sg, now) : 0
+    const stepDrop = cs.walking ? stepWalkDrop(cs.cursor, cs.plane, cs.scaleExp, sg, now) : 0
     // Just left fluid WALK: the eye glides off the feet's height (and onto the step WALK's), as off the smooth position.
     if (foot.h !== null && cs.scaleExp === foot.scaleExp) {
       const stepG = 2 ** cs.scaleExp

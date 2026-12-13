@@ -18,7 +18,10 @@
  *   whole turn then a step off is one hop;
  * - a jump and a walk off the edge each end contact with one hop;
  * - a sweeping bar shoves a walker standing on a still floor, and the shove
- *   is one hop when it comes to rest.
+ *   is one hop when it comes to rest;
+ * - with fluid WALK on, the walker is drawn where its feet are, every frame,
+ *   with no pop as contact begins, as the carry takes it across a gibson's
+ *   edge, or as contact ends (store/walkFluid.ts groundFluid).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -58,7 +61,7 @@ import { fallState, rideClock, rideState, tickFall, tickRide, useWalk } from '..
 import { useShards, type WorldItem } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { clearWalls, setWallTime } from '../walkWalls'
-import { resetFluid } from '../walkFluid'
+import { groundFluid, resetFluid, tickFluid } from '../walkFluid'
 import { useFluidWalk } from '../fluidSwitch'
 import { useCalibration } from '../../lib/calibration'
 import { withConstrain, type Constrain } from '../../lib/walkConstrain'
@@ -66,7 +69,7 @@ import { withAnim } from '../../lib/anim'
 import { motionOffset } from '../../lib/walkMotion'
 import { readAnim } from '../../lib/anim'
 import { takeWalkTurn } from '../../lib/walkLook'
-import { walkFacing } from '../../lib/walkEye'
+import { walkFacing, walkGlide, walkRide } from '../../lib/walkEye'
 import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
 import { walkKeysReleased } from '../../hooks/useKeyboard'
 
@@ -378,3 +381,96 @@ describe('riding height', () => {
   })
 })
 
+
+describe('drawn where the feet are, with fluid WALK on', () => {
+  /** One frame as the rig runs it (scene/Scene.tsx): the ride, fluid WALK, the fall, the feet. */
+  function rigFrame(ms = 16): void {
+    clock += ms
+    worldT += ms / 1000
+    tickRide(worldT)
+    tickFluid(clock)
+    tickFall(clock)
+    groundFluid(clock)
+  }
+  /** Where the rig draws the walker's feet, in gibsons from `start` (at unit 0 a step is a gibson): the cursor, the fluid eye offset, the body's own feet. */
+  function drawn(): V3 {
+    const c = rel(start)
+    const r = walkRide.active ? walkRide : { x: 0, y: 0, z: 0 }
+    return [c[0] + walkGlide.x + r.x, c[1] + walkGlide.y + r.y, c[2] + walkGlide.z + r.z]
+  }
+
+  it('on a turntable, off its middle: on its top all the way round, and never a jump across a gibson edge', () => {
+    useFluidWalk.setState({ on: true, paused: false, resumedAt: 0 })
+    world(start, [withAnim(boxes('Turntable', 'all', [PLATFORM]), [['turn', 'y', 1, 8, 0]]).shard, [-2, -1, 0]], [boxes('Pit', 'all', [PIT]), [0, -1, 0]])
+    walk()
+    rigFrame()
+    expect(rideState()).not.toBeNull()
+    let was = drawn()
+    let worst = 0
+    let crossed = 0
+    let lastCell = rel(start).join()
+    for (let n = 0; n < 500; n++) {
+      rigFrame()
+      const d = drawn()
+      worst = Math.max(worst, Math.hypot(d[0] - was[0], d[1] - was[1], d[2] - was[2]))
+      // The turntable's top is 1 under the walker's start: the feet are drawn on it, never a gibson under it.
+      expect(Math.abs(d[1] - -1)).toBeLessThan(0.05)
+      if (rel(start).join() !== lastCell) { crossed++; lastCell = rel(start).join() }
+      was = d
+    }
+    expect(crossed).toBeGreaterThan(2)
+    // At 2 gibsons out, a whole turn in 8 s moves the feet about 0.025 a frame.
+    expect(worst).toBeLessThan(0.06)
+  })
+
+  it('a step pressed on a turntable is drawn as a step: the eye eases across, never a whole gibson in a frame', () => {
+    // Step WALK (fluid off): a press moves the cursor a whole gibson, the body with it.
+    world(start, [withAnim(boxes('Turntable', 'all', [PLATFORM]), [['turn', 'y', 1, 8, 0]]).shard, [-2, -1, 0]], [boxes('Pit', 'all', [PIT]), [0, -1, 0]])
+    walk()
+    rigFrame()
+    expect(rideState()).not.toBeNull()
+    let was = drawn()
+    let worst = 0
+    for (let n = 0; n < 40; n++) {
+      if (n === 10) useWalk.getState().press('left')
+      rigFrame()
+      const d = drawn()
+      worst = Math.max(worst, Math.hypot(d[0] - was[0], d[1] - was[1], d[2] - was[2]))
+      was = d
+    }
+    expect(rideState()).not.toBeNull()
+    expect(rel(start)[0]).toBeLessThan(0)
+    // A gibson eased over STEP_EASE_S: at most about a quarter of it in a 16 ms frame.
+    expect(worst).toBeLessThan(0.4)
+  })
+
+  it('on a lift: no pop as contact begins, and the feet follow its top down', () => {
+    useFluidWalk.setState({ on: true, paused: false, resumedAt: 0 })
+    // Standing on it first while it waits at its stop (phase 0 rests at the top for a moment), then it goes down.
+    platform(start, [['lift', 'y', -960, 10, 1, 8, 0]])
+    walk()
+    let was: V3 | null = null
+    let worst = 0
+    const m = { motions: readAnim([['lift', 'y', -960, 10, 1, 8, 0]]), unit: 0, pose: null }
+    for (let n = 0; n < 200; n++) {
+      rigFrame()
+      const d = drawn()
+      if (was) worst = Math.max(worst, Math.hypot(d[0] - was[0], d[1] - was[1], d[2] - was[2]))
+      was = d
+      if (n > 20) expect(Math.abs(d[1] - (-1 + motionOffset(m, worldT, false)[1]))).toBeLessThan(0.1)
+    }
+    expect(rideState()).not.toBeNull()
+    expect(worst).toBeLessThan(0.1)
+    // Contact ends (gravity off, it stays where it is): drawn where it was, then on the floor of its own gibson, gliding there.
+    useWalk.getState().setGravity(false)
+    expect(rideState()).toBeNull()
+    worst = 0
+    for (let n = 0; n < 60; n++) {
+      rigFrame()
+      const d = drawn()
+      worst = Math.max(worst, Math.hypot(d[0] - was![0], d[1] - was![1], d[2] - was![2]))
+      was = d
+    }
+    expect(worst).toBeLessThan(0.12)
+  })
+})

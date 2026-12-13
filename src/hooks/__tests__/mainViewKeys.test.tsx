@@ -79,7 +79,6 @@ import { DOUBLE_PRESS_MS, resetDownPresses } from '../../store/downGravity'
 import { terrainInput } from '../../terrain/terrainInput'
 import { useGame, type GameState } from '../../store/useGame'
 import { useSurveyHold } from '../../terrain/surveyHold'
-import { inMainHistory } from '../../store/mainHistory'
 
 const S = () => useCyberspace.getState()
 
@@ -1147,33 +1146,6 @@ describe('TERRAIN\'s own keys in MAIN (terrainKeys): T and Escape never leave MA
       expect(currentPadMode()).toBe('terrain')
       expect(useToast.getState().toast).toBeNull()
     } finally { stop() }
-  })
-})
-
-describe('the arrows in MAIN looking back along the chain (owner: the arrows never turn the world in TERRAIN or WALK)', () => {
-  it('an arrow there turns neither the world nor GRAVITY\'s down, and RETURN TO LATEST finds both as they were', () => {
-    inMain()
-    expect(S().walking).toBe(true)
-    // Looking back from MAIN, as one step back along a longer chain leaves it (hud/__tests__/historyKeepsMain.test.tsx):
-    // TERRAIN still on, the walk stopped, an action other than the latest shown.
-    useCyberspace.setState({ walking: false, exploreIndex: 0 })
-    expect(inMainHistory()).toBe(true)
-    expect(S().walking).toBe(false)
-    const view = S().view.clone()
-    const down = { ...walkDown() }
-    try {
-      for (const code of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) {
-        press(code)
-        fire('keyup', code)
-        expect(S().view.equals(view), code).toBe(true)
-        expect(walkDown(), code).toEqual(down)
-      }
-      expect(inMainHistory()).toBe(true)
-      press('End')
-      expect(inMainHistory()).toBe(false)
-      expect(S().view.equals(view)).toBe(true)
-      expect(walkDown()).toEqual(down)
-    } finally { S().explore(null) }
   })
 })
 

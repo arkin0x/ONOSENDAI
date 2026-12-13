@@ -806,12 +806,15 @@ export function useKeyboard(): void {
       // (lib/rotateKeys.ts); not in WALK or TERRAIN, not in the /demo tour
       // (a presenter's clicker sends arrows), not from a control that steps
       // with them, and not after a press in a panel they scroll. A held
-      // arrow turns once. TERRAIN on is enough: looking back along the chain
-      // from MAIN (store/mainHistory.ts) walks nothing, and an arrow there
-      // must not tip GRAVITY's down either.
+      // arrow turns once. Only in the tour: past it they never turn the world
+      // (VIEW's arrows step its cursor, above), wherever the pad is, so a look
+      // back along the chain from VIEW or MAIN, a spectation or any other
+      // state off the tour never tips GRAVITY's down (hud/ViewMenu.tsx
+      // arrowsTurn). TERRAIN on is enough in the tour: looking back along the
+      // chain from MAIN (store/mainHistory.ts) walks nothing.
       const rotation = ROTATE_ARROWS[event.code]
       if (rotation) {
-        if (store.walking || useTerrain.getState().active || useDemo.getState().active || event.defaultPrevented) return
+        if (customModesApply() || store.walking || useTerrain.getState().active || useDemo.getState().active || event.defaultPrevented) return
         const target = event.target as HTMLElement | null
         if (target?.closest?.(ARROW_OWNERS) || lastPress?.closest?.(ARROW_OWNERS) || inScroller(lastPress)) return
         event.preventDefault()

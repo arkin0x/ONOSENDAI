@@ -505,6 +505,17 @@ describe('U', () => {
 
 /** The arrows turn the world, as the compass's ROT arrows do; Shift no longer does (owner, 2026-12-01: Shift is WALK's run). */
 describe('the arrows turn the world', () => {
+  // Only in the tour: past it they never turn the world (merge-gate re-review of #1051; hud/ViewMenu.tsx arrowsTurn).
+  beforeEach(() => { useTutorial.setState({ active: true }) })
+  afterEach(() => { useTutorial.setState({ active: false }) })
+
+  it('past the tour they never turn the world, whatever the pad shows', () => {
+    useTutorial.setState({ active: false })
+    const view = S().view.clone()
+    for (const code of Object.keys(ROTATE_ARROWS)) press(code)
+    expect(S().view.equals(view)).toBe(true)
+  })
+
   it('each arrow fires the rotation of the ROT arrow drawn for it, once per press', () => {
     // The pad: ▲ fires 'down', ◀ 'right', ▶ 'left', ▼ 'up' (hud/ViewMenu.tsx: the pad steers the scene).
     expect(ROTATE_ARROWS).toEqual({ ArrowUp: 'down', ArrowLeft: 'right', ArrowRight: 'left', ArrowDown: 'up' })

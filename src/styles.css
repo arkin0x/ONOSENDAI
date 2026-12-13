@@ -13986,23 +13986,25 @@ html.tv-broadcast body { overflow: hidden; }
 /* Someone's profile, read whole (ProfileView), over the card that opened it. */
 .modal--profile { z-index: 320; }
 .profilev__banner {
-  display: block;
-  width: 100%;
+  /* Always this tall, with or without a banner, so nothing under it moves when the kind 0 lands (ProfileView). */
   height: 110px;
-  object-fit: cover;
   border-radius: 6px;
   margin-bottom: 10px;
+  overflow: hidden;
   background: rgba(0, 229, 255, 0.06);
 }
-.profilev__who { display: flex; align-items: center; gap: 12px; }
-.profilev__who--under-banner { margin-top: -38px; padding-left: 10px; }
-.profilev__pic { width: 72px; height: 72px; min-width: 72px; border: 2px solid #05070d; }
-.profilev__pic-fallback { display: inline-flex; border-radius: 50%; border: 2px solid #05070d; }
-.profilev__who--under-banner .profilev__names { margin-top: 38px; }
-.profilev__names { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.profilev__name { font-size: 15px; color: var(--fg); overflow-wrap: anywhere; }
-.profilev__handle { font-size: 10px; color: var(--dim); overflow-wrap: anywhere; }
-.profilev__names .secret__nip05 { overflow-wrap: anywhere; }
+.profilev__banner img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.profilev__who { display: flex; align-items: flex-start; gap: 12px; padding-left: 10px; }
+/* The picture over the banner's foot. */
+.profilev__pic { width: 72px; height: 72px; min-width: 72px; border: 2px solid #05070d; margin-top: -38px; }
+.profilev__pic-fallback { display: inline-flex; border-radius: 50%; border: 2px solid #05070d; margin-top: -38px; }
+/* Room for all four lines (name, @handle, NIP-05, npub), one line each, whichever show. */
+.profilev__names { display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 72px; }
+.profilev__names > span:not(.person__npub) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.profilev__name { font-size: 15px; line-height: 20px; color: var(--fg); }
+.profilev__handle { font-size: 10px; line-height: 14px; color: var(--dim); }
+.profilev__names .secret__nip05 { line-height: 14px; }
+.profilev__names .person__npub { height: 18px; }
 .profilev__about {
   margin: 12px 0 0;
   font-size: 11px;

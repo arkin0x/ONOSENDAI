@@ -7,8 +7,9 @@
  *   ask, a portal endpoint being picked, or something with no pose; never
  *   outside BUILD, nor in a field;
  * - Shift with W A S D no longer turns the view in BUILD, nor with a deploy
- *   lined up (it drives the deploy bar there), and never moves the build
- *   cursor; in HOP it still turns the view.
+ *   lined up, and never moves the build cursor; in HOP it no longer turns the
+ *   view either, it moves the cursor (owner, 2026-12-01: Shift is WALK's run,
+ *   the arrow keys turn the world).
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -319,15 +320,17 @@ describe('G, V and Tab in VIEW', () => {
 })
 
 describe('Shift with W A S D', () => {
-  it('turns the view in HOP, as before', () => {
+  it('no longer turns the view in HOP (the arrows do, owner 2026-12-01): W and D move the cursor', () => {
     const rotate = vi.fn()
-    const real = S().rotate
-    useCyberspace.setState({ rotate })
+    const moveCursor = vi.fn()
+    const real = { rotate: S().rotate, moveCursor: S().moveCursor }
+    useCyberspace.setState({ rotate, moveCursor })
     try {
       press('KeyW', target, { shiftKey: true })
       press('KeyD', target, { shiftKey: true })
-      expect(rotate.mock.calls).toEqual([['up'], ['right']])
-    } finally { useCyberspace.setState({ rotate: real }) }
+      expect(rotate).not.toHaveBeenCalled()
+      expect(moveCursor).toHaveBeenCalledTimes(2)
+    } finally { useCyberspace.setState(real) }
   })
 
   it('never in BUILD, with or without something lined up, and never moves the build cursor instead', () => {

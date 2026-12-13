@@ -35,10 +35,12 @@ describe('walkMove', () => {
     expect(walkMove(key('ControlRight', { ctrlKey: true }))).toBeNull()
   })
 
-  it('leaves every key with a modifier to the browser or the view', () => {
+  it('leaves every key with Ctrl, Alt or Cmd to the browser; Shift is the run, so Shift with a WALK key still walks it (owner, 2026-12-01)', () => {
     expect(walkMove(key('KeyW', { ctrlKey: true }))).toBeNull()
     expect(walkMove(key('KeyC', { ctrlKey: true }))).toBeNull()
-    expect(walkMove(key('KeyW', { shiftKey: true }))).toBeNull()
+    expect(walkMove(key('KeyW', { shiftKey: true }))).toBe(walkMove(key('KeyW')))
+    expect(walkMove(key('KeyD', { shiftKey: true }))).toBe(walkMove(key('KeyD')))
+    expect(walkMove(key('ShiftLeft', { shiftKey: true }))).toBeNull()
     expect(walkMove(key('KeyD', { metaKey: true }))).toBeNull()
     expect(walkMove(key('KeyR', { altKey: true }))).toBeNull()
   })

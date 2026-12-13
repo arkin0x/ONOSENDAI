@@ -18,6 +18,7 @@
  * | F | down one cell, the view's down; a quick double press switches gravity past the tour | DOWN |
  * | C / R | down / up one cell as Space and F, on the teaching list only, and R not on its TERRAIN steps, where it is SMASH (terrain/TerrainView.tsx); past the tour R is SMASH and C the CHAT (owner, 2026-12-12; hooks/useKeyboard.ts walkStep) | (none) |
  * | W or S with A or D held | 45 degrees to that side of the way you face | the stick pushed on a diagonal (the nearest of 8 ways, lib/walkStick.ts) |
+ * | Shift held | run (store/walkHold.ts runHeld; owner, 2026-12-01), with any of the above | the stick pushed to its edge (lib/walkStick.ts STICK_RUN_FROM) |
  *
  * Forward and back go the way you face, snapped to 8 directions: a diagonal
  * when the facing is 22.5 to 45 degrees off the nearest axis, one step on
@@ -111,8 +112,9 @@ export interface WalkKeyEvent {
 
 /** The step a keydown asks for in WALK, or null when it is not a WALK key. */
 export function walkMove(e: WalkKeyEvent): MoveName | null {
-  // A modifier makes it something else: a browser shortcut, or Shift's turn of the view.
-  if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return null
+  // A modifier makes it something else, a browser shortcut; but Shift is the
+  // run (owner, 2026-12-01), so Shift with a WALK key still walks it.
+  if (e.ctrlKey || e.altKey || e.metaKey) return null
   return WALK_KEYS[e.code] ?? null
 }
 

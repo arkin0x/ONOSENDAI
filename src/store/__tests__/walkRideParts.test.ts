@@ -303,12 +303,17 @@ describe('where a moving part\'s walls are', () => {
     expect(standing({ ...start, x: start.x + 2n, y: start.y + 32n }, at, true)).toBe(true)
   })
 
-  it('a part that turns holds no one: you fall through it', async () => {
+  it('a part that turns holds its walker: you ride it, publishing nothing', async () => {
     const asm = assembly('Carousel', [{ d: 'pit', at: [0, 0, 0] }, { d: 'disc', at: [0, 0, 0] }], { pit: boxes('Pit', 'all', [PIT]), disc: car([['turn', 'y', 1, 20, 0]]) })
     const items = world(start, [asm, [0, -1, 0]])
     await walk(items)
-    expect(useWalk.getState().falling).toBe(true)
-    expect(rideState()).toBeNull()
+    expect(useWalk.getState().falling).toBe(false)
+    frame()
+    expect(rideState()).not.toBeNull()
+    until(T0 + 5)
+    expect(rideState()).not.toBeNull()
+    expect(rel(start)).toEqual([0, 0, 0])
+    expect(posted).toHaveLength(0)
   })
 
   it('a big still composite asks nothing far from its moving part, and its walls stay put frame after frame at rest', async () => {
@@ -437,10 +442,10 @@ describe('riding a moving part', () => {
     expect(wallShift(by)).toEqual({ x: -3n, y: 16n, z: 0n })
   })
 
-  it('nested parts are rounded level by level: a carried part never sits a gibson off what carries it', async () => {
+  it('nested parts: a carried part moves exactly with what carries it, plus its own motion', async () => {
     // The sled slides 4 on X, the car on it 2/3 of a gibson on X, in step.
-    // When the sled is 2.4 over (nearest 2) the car adds 0.4 (nearest 0):
-    // rounded together that is 3, a gibson off the sled it rides on.
+    // When the sled is 2.4 over, the car is 2.4 + 0.4 = 2.8 over (nearest 3):
+    // its walls are its sled's and its own, never rounded level by level.
     const course = assembly('Nest', [{ d: 'sled', at: [0, 0, 0] }], {
       sled: { shard: withAnim(boxes('Sled', 'all', [[[-3, -2, -3], [3, -1, 3]]]), [['slide', 'x', 480, 1, 4, 0]]).shard, parts: [{ d: 'car', at: [0, 0, 0] }] },
       car: car([['slide', 'x', 80, 1, 4, 0]]),
@@ -451,7 +456,7 @@ describe('riding a moving part', () => {
     const t = T0 + (Math.asin(0.6) / (2 * Math.PI)) * 4
     setWallTime(t)
     expect(wallShift(sled)).toEqual({ x: 2n, y: 0n, z: 0n })
-    expect(wallShift(inner)).toEqual({ x: 2n, y: 0n, z: 0n })
+    expect(wallShift(inner)).toEqual({ x: 3n, y: 0n, z: 0n })
   })
 
   it('a part of a shard placed upright on the Earth moves as that shard would move placed on its own', async () => {

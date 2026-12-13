@@ -211,11 +211,11 @@ function walk(): void {
 }
 
 describe('where a moving object\'s walls are', () => {
-  it('only motions that move without turning carry walkers', () => {
+  it('every motion carries walkers, turning ones too (arkinox, 2026-12-13)', () => {
     expect(carriesWalkers(readAnim(LIFT))).toBe(true)
     expect(carriesWalkers(readAnim([['slide', 'x', 240, 1, 4, 0], ['path', 1, 10, 0, [0, 0, 0, 1], [240, 0, 0, 1]]]))).toBe(true)
-    expect(carriesWalkers(readAnim([['turn', 'y', 1, 20, 0]]))).toBe(false)
-    expect(carriesWalkers(readAnim([['lift', 'y', 1920, 20, 1, 15, 0], ['swing', 'x', 10, 1, 4, 0]]))).toBe(false)
+    expect(carriesWalkers(readAnim([['turn', 'y', 1, 20, 0]]))).toBe(true)
+    expect(carriesWalkers(readAnim([['lift', 'y', 1920, 20, 1, 15, 0], ['swing', 'x', 10, 1, 4, 0]]))).toBe(true)
     expect(carriesWalkers([])).toBe(false)
   })
 
@@ -252,11 +252,17 @@ describe('where a moving object\'s walls are', () => {
     expect(stepLimit(start, 'y', 1, 10n, at).reach).toBe(5n)
   })
 
-  it('an object that turns still stops no walker: you fall through it', () => {
+  it('an object that turns holds its walker: you stand on it and ride, publishing nothing', () => {
     world(start, [withAnim(boxes('Carousel', 'all', [CAR]), [['turn', 'y', 1, 20, 0]]).shard, [0, -1, 0]], [boxes('Pit', 'all', [PIT]), [0, -1, 0]])
     walk()
-    expect(useWalk.getState().falling).toBe(true)
-    expect(rideState()).toBeNull()
+    expect(useWalk.getState().falling).toBe(false)
+    frame()
+    expect(rideState()).not.toBeNull()
+    frames(5000)
+    expect(rideState()).not.toBeNull()
+    expect(useWalk.getState().falling).toBe(false)
+    expect(rel(start)).toEqual([0, 0, 0])
+    expect(posted).toHaveLength(0)
   })
 })
 

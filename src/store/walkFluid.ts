@@ -31,7 +31,7 @@ import {
 import { moveDirection } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
 import { walkNow } from '../lib/stallDt'
-import { walkEyeLead, walkFacing, walkFall, walkFallUp, walkGlide, walkRise } from '../lib/walkEye'
+import { walkEyeLead, walkFacing, walkFall, walkFallUp, walkGlide, walkRide, walkRise } from '../lib/walkEye'
 import { WORLD_DOWN, heightOf, raised, upOf } from '../lib/walkDown'
 import { useCyberspace } from './useCyberspace'
 import { fluidCross, fallState, setWalkerMoving, useWalk, walkDown } from './useWalk'
@@ -411,7 +411,8 @@ export function groundFluid(now: number = walkNow()): void {
     // eases onto a step.
     const sg = cs.walking && useWalk.getState().gravity ? walkDown() : WORLD_DOWN
     const su = upOf(sg)
-    const stepDrop = cs.walking ? stepWalkDrop(cs.cursor, cs.plane, cs.scaleExp, sg, now) : 0
+    // Riding a moving object, the rig draws the body's own feet (walkRide): nothing to add for the floor under the cursor.
+    const stepDrop = cs.walking && !walkRide.active ? stepWalkDrop(cs.cursor, cs.plane, cs.scaleExp, sg, now) : 0
     // Just left fluid WALK: the eye glides off the feet's height (and onto the step WALK's), as off the smooth position.
     if (foot.h !== null && cs.scaleExp === foot.scaleExp) {
       const stepG = 2 ** cs.scaleExp

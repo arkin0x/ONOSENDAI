@@ -227,9 +227,9 @@ describe('reading and writing the entry', () => {
     expect(withAnim(shard, shard.extra?.anim).shard).toBe(shard)
   })
 
-  it('a facing path turns the object, so WALK stands no walker on it (as a turn)', () => {
+  it('a facing path turns the object, and WALK still stands a walker on it (every motion does, arkinox 2026-12-13)', () => {
     expect(carriesWalkers(readAnim([SQUARE]))).toBe(true)
-    expect(carriesWalkers(readAnim([SQUARE, ['face', 'upright']]))).toBe(false)
+    expect(carriesWalkers(readAnim([SQUARE, ['face', 'upright']]))).toBe(true)
   })
 
   it('the turn is cached per motion object: an edited copy is worked out afresh', () => {

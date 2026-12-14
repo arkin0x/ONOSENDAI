@@ -31,7 +31,7 @@ import {
 import { moveDirection } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
 import { walkNow } from '../lib/stallDt'
-import { walkEyeLead, walkFacing, walkFall, walkFallUp, walkGlide, walkRise } from '../lib/walkEye'
+import { walkEyeLead, walkFacing, walkFall, walkFallUp, walkGlide, walkRide, walkRise } from '../lib/walkEye'
 import { WORLD_DOWN, heightOf, raised, upOf } from '../lib/walkDown'
 import { useCyberspace } from './useCyberspace'
 import { fluidCross, fallState, setWalkerMoving, useWalk, walkDown } from './useWalk'
@@ -248,7 +248,8 @@ export function tickFluid(now: number = walkNow()): boolean {
   } else if (!same(st.anchor, cs.cursor)) {
     const delta = stepsBetween(st.anchor, cs.cursor, length)
     if (falling || st.wasFalling) delta[g.axis] = 0
-    if (AXES.some((a) => delta[a] !== 0)) glideOnto(delta)
+    // Carried by a moving object (store/useWalk.ts tickRide): the body's own point (walkRide) went across the gibson's edge with it, so the eye has nothing to glide.
+    if (!walkRide.active && AXES.some((a) => delta[a] !== 0)) glideOnto(delta)
     clearAsked()
   }
   st.anchor = { ...cs.cursor }
@@ -407,6 +408,47 @@ export function footHeight(): number | null {
  * Leaving fluid WALK, what it added glides off with the rest (GLIDE_TAU_S).
  */
 export function groundFluid(now: number = walkNow()): void {
+  const cs = useCyberspace.getState()
+  const riding = cs.walking && walkRide.active
+  if (riding) {
+    // In contact with a moving object, the rig draws the body's own feet (walkRide, store/useWalk.ts drawBody): nothing for the ground under the cursor.
+    resetFoot()
+    walkRise.offset = 0
+  } else groundWalker(now)
+  handOver(cs, riding)
+}
+
+/** The drawn walker's offset from the anchor at the end of the last frame (walkGlide plus walkRide, in steps), the anchor it was from, and whether it was riding then. */
+const drawnWas = { x: 0, y: 0, z: 0, anchor: null as Position | null, scaleExp: 0, riding: false }
+
+/**
+ * Contact with a moving object beginning or ending: the eye glides from
+ * where the walker was drawn (GLIDE_TAU_S), whichever of the body's feet
+ * (walkRide) and the ground under the cursor (groundWalker) drew it the
+ * frame before, so the hand-over never pops it.
+ */
+function handOver(cs: ReturnType<typeof useCyberspace.getState>, riding: boolean): void {
+  const k = 1 / 2 ** cs.scaleExp
+  const now = { x: walkGlide.x + (riding ? walkRide.x * k : 0), y: walkGlide.y + (riding ? walkRide.y * k : 0), z: walkGlide.z + (riding ? walkRide.z * k : 0) }
+  const was = drawnWas
+  if (riding !== was.riding && was.anchor && was.scaleExp === cs.scaleExp && cs.walking) {
+    const d = stepsBetween(was.anchor, cs.cursor, stepFor(cs.scaleExp))
+    const off = { x: was.x + d.x - now.x, y: was.y + d.y - now.y, z: was.z + d.z - now.z }
+    if (AXES.every((a) => Math.abs(off[a]) < GLIDE_MAX)) {
+      for (const a of AXES) { st.glide[a] += off[a]; walkGlide[a] += off[a]; now[a] += off[a] }
+      walkGlide.active = true
+    }
+  }
+  was.x = now.x
+  was.y = now.y
+  was.z = now.z
+  was.anchor = cs.walking ? { ...cs.cursor } : null
+  was.scaleExp = cs.scaleExp
+  was.riding = riding
+}
+
+/** groundFluid out of contact with a moving object: the feet on the ground under the cursor. */
+function groundWalker(now: number): void {
   const dt = foot.last === null ? 0 : Math.min(MAX_DT, Math.max(0, (now - foot.last) / 1000))
   foot.last = now
   const cs = useCyberspace.getState()
@@ -535,7 +577,7 @@ export function groundFluid(now: number = walkNow()): void {
     // Falling past the foot of a wall, inside it: drawn short of it at the search's height, as standing.
     if (col === null && holdBack(cs.cursor, lead, from, items, g, pull)) col = groundUnder(cs.cursor, lead, items, g, rise, drop)
     if (col !== null) {
-      const floor = footGround(cs.cursor, lead, col, items, g)
+      const floor = footGround(cs.cursor, lead, col, items, g, undefined, undefined, footStill())
       if (h < floor) h = floor
     }
   }
@@ -642,7 +684,7 @@ export function stepFloor(lead: readonly [number, number, number], now: number =
   // at rest asks nothing. Its height matters only to a search that starts under the middle (below).
   const low = height + 1 < 0
   const q = (v: number): number => Math.round(v / GROUND_QUANT)
-  const fk = `${k}|${g.axis}${g.dir}|${ui === 0 ? '' : q(lead[0])},${ui === 1 ? '' : q(lead[1])},${ui === 2 ? '' : q(lead[2])}|${low ? q(height) : ''}`
+  const fk = `${k}|${walkRide.active ? 'ride' : ''}|${g.axis}${g.dir}|${ui === 0 ? '' : q(lead[0])},${ui === 1 ? '' : q(lead[1])},${ui === 2 ? '' : q(lead[2])}|${low ? q(height) : ''}`
   if (fk !== stepKeep.floorKey) {
     // Searched from the cursor's middle, which is clear: the eased point may be under the ground.
     const flat: [number, number, number] = [lead[0], lead[1], lead[2]]
@@ -654,7 +696,7 @@ export function stepFloor(lead: readonly [number, number, number], now: number =
       flat[ui] = (height + 1) * up.dir
       col = groundUnder(cs.cursor, flat, stepKeep.items, g, Number(STEP_UP_MAX), Number(STEP_DOWN_MAX + 1n), pending)
     }
-    stepKeep.floor = col === null ? null : footGround(cs.cursor, flat, col, stepKeep.items, g, pending)
+    stepKeep.floor = col === null ? null : footGround(cs.cursor, flat, col, stepKeep.items, g, pending, undefined, footStill())
     // A shard still being built is asked about again next frame.
     stepKeep.floorKey = pending.pending ? '' : fk
   }
@@ -751,13 +793,27 @@ function offWallSide(at: Position, lead: [number, number, number], col: number, 
 /** How far short of a face holdBack holds the drawn point, in gibsons. */
 const HOLD_MARGIN = 1 / 32
 
+/**
+ * Whether the footprint stands the drawn walker on still walls only
+ * (footGround `still`): out of contact, never on a moving object, a moving
+ * shard's own faces or a moving part placed inside a still shard. One that
+ * comes into the footprint pushes the walker (store/useWalk.ts bodyPushes)
+ * or is stood on once it is under the walker's middle; it never lifts the
+ * drawing onto itself first (a ring's rim swept in beside the feet). In
+ * contact the ride draws the walker (lib/walkEye.ts walkRide), on what it
+ * stands on.
+ */
+function footStill(): boolean {
+  return !walkRide.active
+}
+
 /** The ground under the footprint at the drawn point (store/walkWalls.ts footGround), kept while the anchor, the walls, the drawn point and the ground under it stay put. */
 function footAt(at: Position, lead: readonly [number, number, number], ground: number, items: readonly WallItem[], g: AxisDirection, downKey: string): number {
   const q = (v: number): number => Math.round(v / GROUND_QUANT)
-  const k = `${foot.itemsKey}|${at.x},${at.y},${at.z}|${downKey}|${q(lead[0])},${q(lead[1])},${q(lead[2])}|${q(ground)}`
+  const k = `${foot.itemsKey}|${walkRide.active ? 'ride' : ''}|${at.x},${at.y},${at.z}|${downKey}|${q(lead[0])},${q(lead[1])},${q(lead[2])}|${q(ground)}`
   if (k === foot.printKey) return foot.print
   const out = { pending: false }
-  foot.print = footGround(at, lead, ground, items, g, out)
+  foot.print = footGround(at, lead, ground, items, g, out, undefined, footStill())
   // A shard still being built is asked about again next frame.
   foot.printKey = out.pending ? '' : k
   return foot.print

@@ -3,61 +3,49 @@
  * "Walkers": "§1.12 tests an object's faces where the object is drawn. For a
  * moving object, that is where it is drawn at the moment of the step").
  *
- * WALK holds a walker at a moving object's faces, and carries a walker that
- * rides one (store/useWalk.ts, the ride), only for an object whose motions
- * all MOVE it without turning it: `slide`, `orbit`, `lift` and `path`
- * (lib/anim.ts), a path only when it does not face its travel. Such an
- * object's pose at any moment is its rest pose shifted, so its walls are
- * built once, at rest, and every question asks them from the walker's point
- * shifted back by the same amount
- * (store/walkWalls.ts). The same holds for such an object placed as a part
- * of another (DECK-0003 §1.9), at any depth: its walls, and those of all it
- * places, are built where it is placed at rest and moved by its motion
- * through its placed turn and size (WallMotion `frame`), plus the motion of
- * any moving part that places it (`outer`). An object that turns (`turn`,
- * `swing`, alone or with the others) still stops no walker, nor does
- * anything it places, as §1.14 asks of a client that does not test its
- * faces: "rather than hold its walker at faces where it does not draw
- * them".
- *
- * The shift is taken in whole gibsons, the nearest to where the object is
- * drawn: the walker is a point at the centre of a whole gibson and every
- * step is one, so a face on the lattice at rest stays on it, and WALK's
- * exact questions stay exact (bigint gibsons first, lib/walkConstrain.ts).
- * The object as drawn is within half a gibson of its walls.
+ * Every motion holds a walker (arkinox, 2026-12-13: "shards with motion don't
+ * support collision?!"): `turn`, `swing`, `slide`, `orbit`, `lift` and
+ * `path`, a facing path included, and any of them together. An object's
+ * walls are built once, at rest, and put where it is drawn each frame by one
+ * matrix (motionMatrix): its motions composed by lib/anim.ts composeRender,
+ * the very function the scene draws it with (scene/animMotion.ts), about its
+ * own origin, through the frame it is placed in. A part placed in another
+ * object (DECK-0003 §1.9) is carried by every moving part above it too
+ * (store/walkWalls.ts). Nothing is rebuilt per frame: a placement's corners
+ * are put where they stand only when a question comes near them
+ * (lib/walkConstrain.ts firstHit).
  *
  * The moment is the world clock's (lib/worldClock.ts, Unix time corrected
- * against the relay's), the clock the scene draws every `anim` by, so every
- * viewer whose clock agrees puts a platform at the same height. WALK reads
- * it once a frame (setWallTime, from the ride's frame): a step, a fall and
- * a ride within one frame all see the walls where that frame drew them.
- * Under reduced motion every object is met at its rest pose, as it is drawn
- * (§1.14 "Reduced motion").
+ * against the relay's), the clock the scene draws every `anim` by, read once
+ * a frame from the same reading (scene/Scene.tsx Rig hands tickRide the
+ * scene's own clock reading): a step, a fall and a ride within one frame all
+ * see the walls where that frame drew them. Under reduced motion every object
+ * is met at its rest pose, as it is drawn (§1.14 "Reduced motion").
+ *
+ * motionOffset and its kin below are the translation alone (no turn), kept
+ * for what reads an offset and not a pose.
  */
 
 import type { ShardModel } from 'sno-core/shards'
 import type { Pose } from 'sno-core/pose'
-import { animOf, motionPose, newPose, phaseAt, type Motion, type MotionPose } from './anim'
+import { animOf, composeRender, motionPose, newPose, phaseAt, type Motion, type MotionPose } from './anim'
 import { reducedMotionNow } from './reducedMotion'
 import { worldNow } from './worldClock'
 import type { Position } from './space'
-
-/** The motions that move an object without turning it: its walls are its rest walls, shifted. */
-const CARRY_WORDS: ReadonlySet<string> = new Set(['slide', 'orbit', 'lift', 'path'])
 
 /** A model unit in ticks (sno-core TICKS_PER_UNIT). */
 const TICKS = 120
 
 /**
- * Whether every motion moves without turning (so WALK can hold and carry a
- * walker on it); false for none. A path that faces its travel (lib/anim.ts
- * Motion.face) turns the object, so it stops no walker, as a turn does.
+ * Whether WALK holds and carries a walker on an object with these motions:
+ * every motion it can read does (any non-empty list). The name is kept from
+ * when only the motions that move without turning did.
  */
 export function carriesWalkers(motions: readonly Motion[]): boolean {
-  return motions.length > 0 && motions.every((m) => CARRY_WORDS.has(m.word) && !m.face)
+  return motions.length > 0
 }
 
-/** A model's motions when WALK can stand a walker on them (carriesWalkers), else null. */
+/** A model's motions when it moves at all, else null. */
 export function walkMotionOf(s: Pick<ShardModel, 'extra'>): readonly Motion[] | null {
   const motions = animOf(s)
   return carriesWalkers(motions) ? motions : null
@@ -142,33 +130,10 @@ function addOffset(m: WallMotion, t: number, out: [number, number, number]): voi
   } else { out[0] += vx; out[1] += vy; out[2] += vz }
 }
 
-/**
- * `m`'s own offset at `t` alone, without the moving objects that carry it
- * (`outer`), in cyberspace gibsons, into `out` (by default the shared array).
- * WALK rounds each level of a nest by itself and adds them (store/walkWalls.ts
- * Mover), so a part and the part that carries it are always the same whole
- * gibsons apart as they are at rest. Zero under reduced motion.
- */
-export function ownOffset(m: WallMotion, t: number, reduced: boolean = reducedMotionNow(), out: [number, number, number] = offsetOut): [number, number, number] {
-  out[0] = 0; out[1] = 0; out[2] = 0
-  if (!reduced) addOffset(m, t, out)
-  return out
-}
-
-/** motionOffset in whole gibsons: the nearest gibson on each axis (the walls' shift). */
+/** motionOffset in whole gibsons: the nearest gibson on each axis (for tests and the DEV handle; the walls themselves stand where the object is drawn). */
 export function motionShift(m: WallMotion, t: number, reduced?: boolean): Position {
   const o = motionOffset(m, t, reduced)
   return { x: BigInt(Math.round(o[0])), y: BigInt(Math.round(o[1])), z: BigInt(Math.round(o[2])) }
-}
-
-/**
- * Whether `shift` is already where `m` puts the object at `t` (motionShift),
- * asked without making anything: a frame of a still or resting platform
- * allocates nothing.
- */
-export function shiftHolds(m: WallMotion, t: number, shift: Position, reduced?: boolean): boolean {
-  const o = motionOffset(m, t, reduced)
-  return Math.round(o[0]) === Number(shift.x) && Math.round(o[1]) === Number(shift.y) && Math.round(o[2]) === Number(shift.z)
 }
 
 /** One cycle of the slowest of `m`'s motions, seconds: how long a held ride waits for its platform to come back, capped by store/useWalk.ts HELD_WAIT_MAX_S. */
@@ -184,3 +149,61 @@ export function longestCycle(m: Pick<WallMotion, 'motions'> & { outer?: WallMoti
  * clock now.
  */
 export const wallClock = { t: worldNow() }
+
+const poseScratch: MotionPose[] = []
+const aScratch = new Float64Array(16)
+const fInv = new Float64Array(16)
+const mScratch = new Float64Array(16)
+
+/** c = a · b, 4x4 column-major, into `out` (which may not alias a or b). */
+export function mul4(a: ArrayLike<number>, b: ArrayLike<number>, out: Float64Array): Float64Array {
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    out[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]
+  }
+  return out
+}
+
+/** The inverse of an affine 4x4 (column-major, last row 0 0 0 1), into `out`; the identity for a singular one. */
+export function invAffine(m: ArrayLike<number>, out: Float64Array): Float64Array {
+  const a = m[0], b = m[4], c = m[8], d = m[1], e = m[5], f = m[9], g = m[2], h = m[6], i = m[10]
+  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g
+  const det = a * A + b * B + c * C
+  if (!(Math.abs(det) > 0) || !Number.isFinite(det)) { out.fill(0); out[0] = out[5] = out[10] = out[15] = 1; return out }
+  const k = 1 / det
+  const r00 = A * k, r01 = -(b * i - c * h) * k, r02 = (b * f - c * e) * k
+  const r10 = B * k, r11 = (a * i - c * g) * k, r12 = -(a * f - c * d) * k
+  const r20 = C * k, r21 = -(a * h - b * g) * k, r22 = (a * e - b * d) * k
+  const tx = m[12], ty = m[13], tz = m[14]
+  out[0] = r00; out[4] = r01; out[8] = r02
+  out[1] = r10; out[5] = r11; out[9] = r12
+  out[2] = r20; out[6] = r21; out[10] = r22
+  out[3] = 0; out[7] = 0; out[11] = 0; out[15] = 1
+  out[12] = -(r00 * tx + r01 * ty + r02 * tz)
+  out[13] = -(r10 * tx + r11 * ty + r12 * tz)
+  out[14] = -(r20 * tx + r21 * ty + r22 * tz)
+  return out
+}
+
+/**
+ * Where `m`'s own motions move its walls at Unix time `t`, as a column-major
+ * 4x4 in the world shard's render frame and model units, into `out`:
+ * F · A(t) · F⁻¹, where A(t) is the motions composed exactly as the scene
+ * draws them (lib/anim.ts phaseAt, motionPose and composeRender, the scene's
+ * own functions: scene/animMotion.ts animMatrix) and F is the frame the
+ * object is placed in at rest (WallMotion `frame`: for the shard itself, its
+ * pose and the corner shift; for a part, its placement). So a point of the
+ * object at rest goes to where the scene draws it, turned about the object's
+ * own origin. The motion of the parts that carry it is not included (the
+ * walls compose that, store/walkWalls.ts). The identity under reduced motion,
+ * or without a frame.
+ */
+export function motionMatrix(m: WallMotion, t: number, reduced: boolean = reducedMotionNow(), out: Float64Array = new Float64Array(16)): Float64Array {
+  out.fill(0); out[0] = out[5] = out[10] = out[15] = 1
+  const f = m.frame
+  if (reduced || !f || m.motions.length === 0) return out
+  for (let i = 0; i < m.motions.length; i++) motionPose(m.motions[i], phaseAt(m.motions[i], t), (poseScratch[i] ??= newPose()))
+  composeRender(poseScratch, m.motions.length, aScratch)
+  mul4(f, aScratch, mScratch)
+  mul4(mScratch, invAffine(f, fInv), out)
+  return out
+}

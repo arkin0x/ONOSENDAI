@@ -32,8 +32,16 @@ vi.mock('../../hooks/useViewTouch', async (orig) => ({
   shardTapMovesCursor: (at: unknown) => { view.asked.push(at); return view.moves },
 }))
 
-import { clearShardOffer, installShardOfferTaps, offerShard, offerWords, setDrawnShards, takeShardOffer, useShardOffer } from '../shardOffer'
-import { openOfferedShard, ShardOfferChip, ShardOfferLine, useShardOfferWatch } from '../ShardOfferChip'
+// The captured mouse, held here: whether it is captured, and whether a card is up over the scene.
+const lock = vi.hoisted(() => ({ on: false, card: false }))
+vi.mock('../../hooks/useMouseLock', async (orig) => ({
+  ...(await orig() as object),
+  mouseLocked: () => lock.on,
+  cardOpen: () => lock.card,
+}))
+
+import { clearShardOffer, installShardOfferTaps, isShardOfferKey, offerShard, SHARD_OFFER_CODE, SHARD_OFFER_KEY, offerWords, setDrawnShards, takeShardOffer, useShardOffer } from '../shardOffer'
+import { openOfferByKey, openOfferedShard, ShardOfferChip, ShardOfferLine, useShardOfferWatch } from '../ShardOfferChip'
 import { AIM_EVERY_MS, placedAimAt, shardHitCell, tapPlaced } from '../../scene/WorldShards'
 import { useCyberspace } from '../../store/useCyberspace'
 import { cursorMovedBy, surfaceCell } from '../../lib/viewTap'
@@ -42,7 +50,7 @@ import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Ray, Sp
 import { useTv } from '../../store/useTv'
 import { noHudApplies } from '../noHud'
 import { useShards, type WorldItem } from '../../store/useShards'
-import { escapeTop } from '../../hooks/useEscape'
+import { escapeTop, pointerEscapeOpen, topEscape } from '../../hooks/useEscape'
 
 ;(globalThis as { window?: unknown }).window ??= globalThis
 
@@ -67,6 +75,8 @@ let world: WorldItem[] = WORLD
 const selectSecret = vi.fn((key: string | null) => useShards.setState({ selectedSecret: key }))
 
 beforeEach(() => {
+  lock.on = false
+  lock.card = false
   world = WORLD
   view.moves = false
   view.asked = []
@@ -348,6 +358,74 @@ describe('the chip', () => {
     expect(takeShardOffer()).toBeNull()
     openOfferedShard()
     expect(selectSecret).not.toHaveBeenCalled()
+  })
+})
+
+describe("the chip's key (owner, 2026-12-14: clicking a shard must keep the lock; \"let's do Y to open the shard chip toast\")", () => {
+  it('is Y, behind one constant', () => {
+    expect(SHARD_OFFER_CODE).toBe('KeyY')
+    expect(SHARD_OFFER_KEY).toBe('Y')
+    expect(isShardOfferKey('KeyY')).toBe(true)
+    expect(isShardOfferKey('Enter')).toBe(false)
+    expect(isShardOfferKey('KeyE')).toBe(false)
+  })
+
+  it('on the Escape stack it keeps the look: Esc still clears it, but it is no card for the captured mouse', async () => {
+    tapPlaced('tower')
+    const m = await mount(createElement(ShardOfferChip))
+    expect(topEscape()?.layer).toBe('chip')
+    expect(pointerEscapeOpen()).toBe(false)
+    expect(escapeTop()).toBe(true)
+    expect(useShardOffer.getState().offer).toBeNull()
+    await m.unmount()
+  })
+
+  it('opens the offered shard as the click does, captured or not, and the chip goes; a held key opens once', () => {
+    lock.on = true
+    offerShard('tower', 'Tower')
+    expect(openOfferByKey(false)).toBe(true)
+    expect(selectSecret).toHaveBeenCalledTimes(1)
+    expect(selectSecret).toHaveBeenCalledWith('tower')
+    expect(useShardOffer.getState().offer).toBeNull()
+    // Nothing offered: left alone.
+    expect(openOfferByKey(true)).toBe(false)
+    offerShard('arch', 'Arch')
+    expect(openOfferByKey(true)).toBe(true)
+    expect(selectSecret).toHaveBeenCalledTimes(1)
+    lock.on = false
+    expect(openOfferByKey(false)).toBe(true)
+    expect(selectSecret).toHaveBeenLastCalledWith('arch')
+  })
+
+  it('left alone with nothing offered, or under a card, a menu or a dialog', () => {
+    offerShard('tower', 'Tower')
+    lock.card = true
+    expect(openOfferByKey(false)).toBe(false)
+    lock.card = false
+    clearShardOffer()
+    expect(openOfferByKey(false)).toBe(false)
+    expect(selectSecret).not.toHaveBeenCalled()
+  })
+
+  it("printed as CHUNK LOCK prints J (the pad's tiny key at the bottom, with a mouse only); no words of instruction; the click still opens it", async () => {
+    tapPlaced('tower')
+    const m = await mount(createElement(ShardOfferChip))
+    const k = m.all().find((h) => String(h.props.className ?? '').includes('statchip__key'))!
+    expect(String(k.props.className)).toBe('touchpad__keyhint statchip__key')
+    expect(k.props['aria-hidden']).toBe(true)
+    expect(textOf(k)).toBe('Y')
+    const [b] = m.buttons('Open Tower')
+    expect(b.props['aria-keyshortcuts']).toBe('Y')
+    expect(b.props.title).toBe('Open Tower')
+    await m.press('Open Tower')
+    expect(selectSecret).toHaveBeenCalledWith('tower')
+    await m.unmount()
+  })
+
+  it('the key box shows with a mouse only, as CHUNK LOCK\'s', () => {
+    const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
+    expect(css).toMatch(/\.statchip--offer \.statchip__key \{ display: none; \}/)
+    expect(css).toMatch(/@media \(hover: hover\) and \(pointer: fine\) \{\n  \.statchip--offer \.statchip__key \{ display: block; bottom: 3px; \}/)
   })
 })
 

@@ -66,6 +66,7 @@ import { randomCoordHex } from '../lib/randomCoord'
 import { Dices } from 'lucide-react'
 import { useNewcomerView, useRevealClass } from '../newcomer/useNewcomer'
 import { say } from '../newcomer/names'
+import { SHARD_OFFER_KEY } from './shardOffer'
 
 /** The menu footer's version: VERSION 2.1, or the build stamp for a build with no simple version. */
 const SHOWN_VERSION = ((v) => (v ? `VERSION ${v}` : __ONOSENDAI_VERSION__))(appVersion())
@@ -551,6 +552,7 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['G', 'survey the chunk here or ahead; open or close its survey card'],
       ['T or G + Space', 'SAVED: your saved chunks and places'],
       ['J', 'unlock the chunk you stay in (UNLOCK on CHUNK LOCK), also with the mouse captured'],
+      [SHARD_OFFER_KEY, 'open the shard you clicked (OPEN on its chip), also with the mouse captured'],
       ['Z', 'gravity on / off'],
       ['C / F', 'down, with gravity off'],
       ['V / Tab', 'VIEW'],

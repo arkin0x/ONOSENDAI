@@ -11,13 +11,20 @@
  * 360px, so the chip there read OPEN… with no name, or wrapped the row and
  * pushed every chip under it down. A long name ends in an ellipsis: the chip
  * keeps one line and stays short of the compass (styles.css .statchip--offer).
+ *
+ * With the mouse captured in MAIN the chip is no card (owner, 2026-12-14: "clicking a shard will unlock your cursor
+ * automatically. it shouldnt do that"): the mouse keeps looking and no triangle comes up for it (useEscape keepsLook,
+ * hooks/useMouseLock.ts cardOpen), and its key (hud/shardOffer.ts SHARD_OFFER_CODE, Y) opens the shard instead, in
+ * MAIN, VIEW and WALK alike, printed on the chip as CHUNK LOCK prints J on UNLOCK (terrain/ChunkLockChip.tsx), with a
+ * mouse only (styles.css). With the mouse free a click on the chip opens it, as before; a finger taps it, as before.
  */
 
 import { useEffect, useRef } from 'react'
 import { ItemIcon } from './ItemIcon'
-import { clearShardOffer, installShardOfferTaps, offerWords, takeShardOffer, useShardOffer } from './shardOffer'
+import { clearShardOffer, installShardOfferTaps, offerWords, SHARD_OFFER_KEY, takeShardOffer, useShardOffer } from './shardOffer'
 import { useShards } from '../store/useShards'
-import { useEscape } from '../hooks/useEscape'
+import { KEEPS_LOOK, useEscape } from '../hooks/useEscape'
+import { cardOpen } from '../hooks/useMouseLock'
 import { useCyberspace } from '../store/useCyberspace'
 import { useTv } from '../store/useTv'
 
@@ -27,12 +34,25 @@ export function openOfferedShard(): void {
   if (key) useShards.getState().selectSecret(key)
 }
 
+/**
+ * The offer's key pressed (terrain/TerrainView.tsx terrainKeys in MAIN, hooks/useKeyboard.ts elsewhere): with a shard
+ * offered it opens that shard as the chip's click does, and a captured mouse stays captured (the card's triangle works
+ * it then). Left alone, false: nothing offered, or a card, the menu, a panel or a dialog up, which keeps its own keys,
+ * as the Crew chip's keys stand aside (terrain/TerrainCrew.tsx). A field with the caret never gets here (its callers).
+ * A held key opens once: its repeats are taken and do nothing.
+ */
+export function openOfferByKey(repeat: boolean): boolean {
+  if (useShardOffer.getState().offer === null || cardOpen()) return false
+  if (!repeat) openOfferedShard()
+  return true
+}
+
 export function ShardOfferChip(): JSX.Element | null {
   const offer = useShardOffer((s) => s.offer)
   // A shard deleted, muted or blocked since its tap offers nothing: the chip goes, as an open card closes (SecretModal).
   const gone = useShards((s) => (offer ? s.secretByEvent(offer.key) === null : false))
   useEffect(() => { if (offer && gone) clearShardOffer() }, [offer, gone])
-  useEscape('chip', offer !== null && !gone, clearShardOffer)
+  useEscape('chip', offer !== null && !gone, clearShardOffer, KEEPS_LOOK)
   if (!offer || gone) return null
   const words = offerWords(offer.name)
   return (
@@ -42,9 +62,11 @@ export function ShardOfferChip(): JSX.Element | null {
       onClick={openOfferedShard}
       title={words}
       aria-label={words}
+      aria-keyshortcuts={SHARD_OFFER_KEY}
     >
       <ItemIcon type="shard" size={13} />
       <span className="statchip__words">{words}</span>
+      <span className="touchpad__keyhint statchip__key" aria-hidden>{SHARD_OFFER_KEY}</span>
     </button>
   )
 }

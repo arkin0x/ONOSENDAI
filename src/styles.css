@@ -20055,6 +20055,13 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .statchip--offer svg { color: #5ff3ff; }
 .statchip__words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Its key (hud/shardOffer.ts SHARD_OFFER_KEY, Y): printed as CHUNK LOCK prints J on UNLOCK (.chunklock__key), tiny
+   at the bottom centre, with a mouse only. */
+.statchip--offer { position: relative; }
+.statchip--offer .statchip__key { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .statchip--offer .statchip__key { display: block; bottom: 3px; }
+}
 /* Its line: 7px more than the stack's gap under the arrow, so it starts 4px under the arrow's taller tap area
    (.chipfold::after reaches 11px under the plate): a press just under the arrow folds, one just over the chip opens.
    The stack's own 8px alone would put the chip's top inside that tap area. */

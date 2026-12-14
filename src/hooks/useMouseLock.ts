@@ -48,7 +48,7 @@
 import { useEffect } from 'react'
 import { flushSync } from 'react-dom'
 import { create } from 'zustand'
-import { topEscape } from './useEscape'
+import { pointerEscapeOpen } from './useEscape'
 import { walkLookBy } from '../lib/walkLook'
 import { guardLookMove, mouseLookGuard, noteLookFrame, resetLookSpikeGuard } from '../lib/lookSpike'
 import { SCENE_CANVAS } from '../scene/sceneCanvas'
@@ -167,9 +167,14 @@ export function lockBusy(): boolean {
   return cardOpen() || freesMouse()
 }
 
-/** Whether a card is open over the scene that the triangle works with the mouse kept captured: a menu, a panel, the chat, a dialog, or a mode's card. */
+/**
+ * Whether a card is open over the scene that the triangle works with the mouse kept captured: a menu, a panel, the
+ * chat, a dialog, or a mode's card. Not the shard's OPEN chip (owner, 2026-12-14: "clicking a shard will unlock your
+ * cursor automatically. it shouldnt do that"): it is on the Escape stack but keeps the look (useEscape keepsLook), and
+ * its key opens the shard with the mouse captured (hud/ShardOfferChip.tsx openOfferByKey).
+ */
 export function cardOpen(): boolean {
-  if (topEscape() !== null) return true
+  if (pointerEscapeOpen()) return true
   if (typeof document !== 'undefined' && document.querySelector?.('[aria-modal="true"]')) return true
   return claims.some((c) => c.card?.() === true)
 }

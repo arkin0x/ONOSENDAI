@@ -46,6 +46,8 @@ import { HoldRing } from './HoldRing'
 import { virtualCursorOn } from '../hooks/virtualCursor'
 import { claimMouseLock, closeAndRecapture, escFreedMouse, LOCKED_HINT, lockWanted, mouseLocked, recapture, watchMouseFree } from '../hooks/useMouseLock'
 import { escapeTop, topEscape, useEscape } from '../hooks/useEscape'
+import { isShardOfferKey } from '../hud/shardOffer'
+import { openOfferByKey } from '../hud/ShardOfferChip'
 import { leaveTerrain } from '../store/padMode'
 import { customModesApply } from '../store/modeOrder'
 import { useTutorial } from '../store/useTutorial'
@@ -1026,7 +1028,7 @@ const HISTORY_BACK_CODES = new Set(['KeyR', 'KeyG', 'KeyQ', 'KeyE'])
 /**
  * TERRAIN's own keys, heard on `on` (the window, in capture) ahead of the rest:
  * the tools, K (the prize strip's TAKE ALL, while it shows), J (CHUNK LOCK's
- * UNLOCK, while STAY IN THIS CHUNK is on), T and Esc (BACK to
+ * UNLOCK, while STAY IN THIS CHUNK is on), Y (the OPEN chip's shard, with the mouse captured too), T and Esc (BACK to
  * the blueprint tool while one is being recorded, as the RECORD strip's BACK; past the tour T is
  * left to the rest and Esc stays in MAIN, leaveOrBack);
  * G is a hold (surveyHold.ts), its repeats ignored and its
@@ -1084,6 +1086,9 @@ export function terrainKeys(on: EventTarget): () => void {
     // J: UNLOCK on the CHUNK LOCK chip, while STAY IN THIS CHUNK is on (chunkStay.ts unlockByKey); heard with the mouse
     // captured, where the chip's button cannot be pressed, and with the bag open. With the lock off it is left alone.
     if (e.code === UNLOCK_CODE && unlockByKey(e.repeat)) { take(); return }
+    // Y (hud/shardOffer.ts SHARD_OFFER_CODE): the shard a click offered opens, with the mouse captured too, where the
+    // OPEN chip cannot be clicked (hud/ShardOfferChip.tsx openOfferByKey). Nothing offered, or under a card, it is left alone.
+    if (isShardOfferKey(e.code) && openOfferByKey(e.repeat)) { take(); return }
     if (st.sheet) return
     // Looking back along your chain from MAIN (store/mainHistory.ts): R (SMASH), G (SURVEY), Q and E come back to the
     // latest, and only that. The next press acts, at your head. G with the survey card open is the card's (it closes,

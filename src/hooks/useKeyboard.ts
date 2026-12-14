@@ -78,6 +78,8 @@ import { showRoomHere } from '../store/useRoomOutline'
 import { toggleNudge, useNudge } from '../store/nudge'
 import { viewDockNow } from './useViewTouch'
 import { toggleRoutePlan } from '../store/routePlan'
+import { isShardOfferKey } from '../hud/shardOffer'
+import { openOfferByKey } from '../hud/ShardOfferChip'
 
 // Cyberspace TV is watching only: WALK's input is closed while it is on (store/walkInput.ts).
 addWalkInputCloser(() => useTv.getState().on)
@@ -530,6 +532,14 @@ export function useKeyboard(): void {
       if (event.code === 'KeyT' && !useTerrain.getState().active) {
         event.preventDefault()
         if (!event.repeat) enterTerrainMode()
+        return
+      }
+
+      // Y with a shard offered: its OPEN chip's shard opens, as the chip's click does (owner, 2026-12-14: "let's do Y to
+      // open the shard chip toast"; hud/ShardOfferChip.tsx openOfferByKey). MAIN hears it first (terrain/TerrainView.tsx
+      // terrainKeys); here VIEW and WALK. A card, the menu or a dialog up, or nothing offered, and Y goes on as before.
+      if (isShardOfferKey(event.code) && openOfferByKey(event.repeat)) {
+        event.preventDefault()
         return
       }
 

@@ -40,7 +40,7 @@
 import { recentreView } from '../hud/RecentreButton'
 import { useEffect } from 'react'
 import { escapeTop, modalUp } from './useEscape'
-import { escFreedMouse, mouseLocked } from './useMouseLock'
+import { escFreedMouse, mouseInUse, mouseLocked } from './useMouseLock'
 import { hopLinedUp, useCyberspace } from '../store/useCyberspace'
 import { closeScrubber, useHyperspace } from '../store/useHyperspace'
 import { useTv } from '../store/useTv'
@@ -608,9 +608,12 @@ export function useKeyboard(): void {
       // C past the tour opens the CHAT, as its button does (owner, 2026-12-12: "C can be remapped to open the Chat"), in
       // MAIN and VIEW alike, Shift held or not (C pressed while running is still the CHAT, never the black sun's view).
       // On the teaching list C keeps its own meanings (WALK's down, the black sun's view).
+      // With a mouse the caret goes into the line at once, so you can start typing (owner, 2026-12-14: "focus the
+      // message field immediately ... Not on mobile/touch"): this C is prevented here, so it is never typed there. With a
+      // finger the line waits for its tap, as ever, so no phone keyboard springs up.
       if (event.code === 'KeyC' && customModesApply()) {
         event.preventDefault()
-        if (!event.repeat) useChat.setState({ open: true, unread: 0, mentionsUnread: 0, focusOnOpen: false })
+        if (!event.repeat) useChat.setState({ open: true, unread: 0, mentionsUnread: 0, focusOnOpen: mouseInUse() })
         return
       }
 

@@ -7,6 +7,8 @@
  * MAIN or VIEW.
  */
 
+import { resetMouseLockForTests } from '../useMouseLock'
+import { setFingerInput } from '../useFingerInput'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 
@@ -435,6 +437,32 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
     expect(S().cursor).toEqual(at)
     expect(useChat.getState().open).toBe(true)
     useChat.setState({ open: false })
+  })
+
+  it('with a mouse, C puts the caret in the CHAT line at once; with a finger it waits for a tap (owner, 2026-12-14)', () => {
+    // The stubbed window (above) with a mouse's media query: a fine pointer that hovers.
+    const w = window as unknown as { matchMedia?: unknown }
+    const had = w.matchMedia
+    for (const where of ['main', 'view'] as const) {
+      if (where === 'main') inMain()
+      else inView()
+      w.matchMedia = () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })
+      resetMouseLockForTests()
+      setFingerInput(false)
+      useChat.setState({ open: false, focusOnOpen: false })
+      press('KeyC')
+      expect(useChat.getState(), where).toMatchObject({ open: true, focusOnOpen: true })
+      fire('keyup', 'KeyC')
+      useChat.setState({ open: false, focusOnOpen: false })
+      setFingerInput(true)
+      press('KeyC')
+      expect(useChat.getState(), where).toMatchObject({ open: true, focusOnOpen: false })
+      fire('keyup', 'KeyC')
+      useChat.setState({ open: false, focusOnOpen: false })
+    }
+    w.matchMedia = had
+    resetMouseLockForTests()
+    setFingerInput(false)
   })
 
   it('Shift+C opens the CHAT too, in MAIN and VIEW, and never resets the view (C pressed while running)', () => {

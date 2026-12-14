@@ -47,7 +47,7 @@ vi.mock('../../store/useGame', () => ({ useGame: (stores.game = create(() => ({ 
 
 import {
   FREED_HINT, FREE_ATTR, LOCKED_HINT, cardOpen, claimMouseLock, lockBusy, closeAndRecapture, escFreedMouse, freeMouse, lockSwallowedPress, lockWanted, mouseLocked,
-  lateCaptureAllowed, recapture, recaptureOnTap, recaptureSoon, resetMouseLockForTests, useMouseLock, watchMouseFree, PULSE_SHOWS_WHEN_FREE,
+  lateCaptureAllowed, onMouseFreedByUser, recapture, recaptureOnTap, recaptureSoon, resetMouseLockForTests, useMouseLock, watchMouseFree, PULSE_SHOWS_WHEN_FREE,
 } from '../useMouseLock'
 import { registerEscape } from '../useEscape'
 import { setFingerInput } from '../useFingerInput'
@@ -271,6 +271,47 @@ describe('a claim', () => {
     expect(doc.exitPointerLock).not.toHaveBeenCalled()
     expect(close).not.toHaveBeenCalled()
     off()
+  })
+
+  it('the CHAT unfolded and the OPEN chip are the chips that keep the look; every other chip is a card as ever (owner, 2026-12-14)', () => {
+    const src = (f: string): string => readFileSync(resolve(__dirname, '../../hud', f), 'utf8')
+    expect(src('ChatDock.tsx')).toMatch(/useEscape\('chip', open, \(\) => useChat\.getState\(\)\.setOpen\(false\), KEEPS_LOOK\)/)
+    expect(src('ShardOfferChip.tsx')).toMatch(/useEscape\('chip', offer !== null && !gone, clearShardOffer, KEEPS_LOOK\)/)
+    for (const f of ['NowPlaying.tsx', 'PresenceChip.tsx', 'LiveSwitch.tsx', 'ChainExplorer.tsx']) expect(src(f), f).not.toMatch(/KEEPS_LOOK/)
+  })
+
+  it("the player's Esc freeing the mouse is heard (the CHAT folds on it: the browser keeps that Esc from the page); the page's own letting go, WALK's click and a switch away are not", () => {
+    const heard = vi.fn()
+    const stop = onMouseFreedByUser(heard)
+    claimMouseLock()
+    doc.exitPointerLock()
+    expect(heard).toHaveBeenCalledTimes(1)
+    // The page lets go (MAIN's placing cards).
+    recapture()
+    freeMouse()
+    expect(mouseLocked()).toBe(false)
+    expect(heard).toHaveBeenCalledTimes(1)
+    // Another window took the focus.
+    recapture()
+    const w = doc as unknown as { hasFocus?: () => boolean }
+    w.hasFocus = () => false
+    doc.exitPointerLock()
+    delete w.hasFocus
+    expect(heard).toHaveBeenCalledTimes(1)
+    stop()
+    recapture()
+    doc.exitPointerLock()
+    expect(heard).toHaveBeenCalledTimes(1)
+  })
+
+  it("WALK's click that frees the mouse is no Esc: nothing hears it as one", () => {
+    const heard = vi.fn()
+    const stop = onMouseFreedByUser(heard)
+    claimMouseLock({ freeOnClick: true })
+    press()
+    expect(mouseLocked()).toBe(false)
+    expect(heard).not.toHaveBeenCalled()
+    stop()
   })
 
   it('freed with Esc while the OPEN chip shows, a click on the scene captures again: the chip is no card that holds the mouse free', () => {

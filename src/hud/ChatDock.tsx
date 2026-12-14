@@ -38,7 +38,8 @@ import { pressGuard } from './pressGuard'
 import { useProfile } from '../hooks/useProfile'
 import { formatCellSize } from 'sno-core/scale'
 import { MAX_CHAT_LENGTH } from '../lib/hidden'
-import { useEscape } from '../hooks/useEscape'
+import { KEEPS_LOOK, useEscape } from '../hooks/useEscape'
+import { onMouseFreedByUser } from '../hooks/useMouseLock'
 import { useGuard } from '../hooks/useCover'
 import { useViewDock } from '../hooks/useViewTouch'
 import { bottomChip } from '../lib/starred'
@@ -262,7 +263,15 @@ export function ChatDock(): JSX.Element {
   }, [open, revealId])
   // Unfolded, the dock is a chip on the Escape stack: Escape folds it when the
   // caret is elsewhere. In the line, the line's own Escape folds it first.
-  useEscape('chip', open, () => useChat.getState().setOpen(false))
+  // It keeps the look (owner, 2026-12-14: "When chat opens the cursor becomes unlocked. It should stay locked"): with
+  // the mouse captured it is typed into, never a card the triangle works, so the mouse keeps looking
+  // (hooks/useEscape.ts KEEPS_LOOK, hooks/useMouseLock.ts cardOpen).
+  useEscape('chip', open, () => useChat.getState().setOpen(false), KEEPS_LOOK)
+  // The Esc that frees the captured mouse folds it too (owner, 2026-12-14: "Pressing Escape closes chat first"): a
+  // desktop browser keeps that Esc from the page (hooks/useMouseLock.ts onMouseFreedByUser), so its line never hears
+  // it. The browser frees the mouse with it whatever the page does; the next click on the scene takes it back, and only
+  // that (terrain/TerrainView.tsx terrainPointer).
+  useEffect(() => (open ? onMouseFreedByUser(() => useChat.getState().setOpen(false)) : undefined), [open])
   // Folded, the chip drops its word to the bubble alone wherever the bottom row has no room for it (owner, 2026-11-24:
   // "at this size, Chat chip should lose 'chat' and just have the conversation bubble"): measured against what the
   // row keeps clear of it ([data-chat-avoid], TERRAIN's hotbar), never a breakpoint.

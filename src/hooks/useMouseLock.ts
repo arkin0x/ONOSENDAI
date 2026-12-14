@@ -108,6 +108,25 @@ export function lockWanted(): boolean {
   return claims.length > 0
 }
 
+/**
+ * Who wants to hear the player's Esc freeing the captured mouse. A desktop browser (Chrome, Brave) takes that Esc for
+ * itself: it lets the mouse go and the page never hears the key (Chromium's ExclusiveAccessManager handles it), so the
+ * capture ending is the only sign of it. The CHAT folds on it (hud/ChatDock.tsx; owner, 2026-12-14: "Pressing Escape
+ * closes chat first"), since that Esc never reaches its line.
+ */
+const userFreed = new Set<() => void>()
+
+/** Hear the player's Esc freeing the captured mouse (see userFreed), until the returned stop. */
+export function onMouseFreedByUser(f: () => void): () => void {
+  userFreed.add(f)
+  return () => { userFreed.delete(f) }
+}
+
+/** Whether the page has the focus: true where it cannot be asked. */
+function pageHasFocus(): boolean {
+  try { return typeof document === 'undefined' || typeof document.hasFocus !== 'function' || document.hasFocus() } catch { return true }
+}
+
 /** True when an Esc now is the one that just freed the mouse (the mode stays, nothing closes). */
 /**
  * Let the mouse go from the page, for something that needs the pointer at once (MAIN's placing cards,
@@ -446,6 +465,9 @@ function install(): () => void {
     } else if (held) {
       held = false
       if (!freeing) lockLostAt = performance.now()
+      // The player's own Esc: neither the page (freeMouse) nor WALK's click (swallowed) let it go, and the window still
+      // has the focus (a switch to another window or tab lets go too, and is no Esc).
+      if (!freeing && !swallowed && pageHasFocus()) for (const f of [...userFreed]) f()
     }
     freeing = false
     sync()

@@ -42,9 +42,9 @@ interface Entry {
 /** How an entry stands on the stack besides its layer. */
 export interface EscapeOptions {
   /**
-   * A chip worked by the keyboard with the mouse captured (the shard's OPEN chip, hud/ShardOfferChip.tsx): Esc still
-   * closes it, but it is no card over the scene, so the captured mouse keeps looking and no triangle stands in for it
-   * (hooks/useMouseLock.ts cardOpen).
+   * A chip worked by the keyboard with the mouse captured (the shard's OPEN chip, hud/ShardOfferChip.tsx; the CHAT,
+   * typed into, hud/ChatDock.tsx): Esc still closes it, but it is no card over the scene, so the captured mouse keeps
+   * looking and no triangle stands in for it (hooks/useMouseLock.ts cardOpen).
    */
   keepsLook?: boolean
 }

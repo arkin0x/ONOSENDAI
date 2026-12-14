@@ -287,7 +287,8 @@ describe('a held aim points over the thumb (owner, 2026-12-03: "offset it upward
 describe('the scene uses the lifted point for held aims only', () => {
   const LAYER = readFileSync(new URL('../../scene/ViewTapLayer.tsx', import.meta.url), 'utf8')
   it('a tap places at the finger; a held aim places at the lifted point; the frame aims the ghost the same way', () => {
-    expect(LAYER).toContain("if (end === 'tap') {\n        const aim = aimViewTap(st.camera, surface, e.clientX, e.clientY, st.internal.interaction)")
+    // A tap at the finger's own point (liftTap: the globe's place there, else the plane's cell there).
+    expect(LAYER).toContain("if (end === 'tap') { liftTap(st.camera, surface, e.clientX, e.clientY, st.internal.interaction); return }")
     expect(LAYER).toContain('const lifted = aimPoint(e.clientX, e.clientY, true, surface.getBoundingClientRect().top)')
     expect(LAYER).toContain('placeViewCursor(held.position)')
     expect(LAYER).toContain('const p = aimPoint(g.x, g.y, on && g.aiming, top)')

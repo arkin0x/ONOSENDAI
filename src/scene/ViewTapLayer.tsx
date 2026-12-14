@@ -16,15 +16,23 @@
  *   (TerrainLayer.tsx drawnOnly) neither catches the finger nor stands in its way.
  * - On a hyperspace block (within its fingertip reach, scene/blockTap.ts), as on a star: no ghost, no grid, and a
  *   held press is still a press on it; its click selects it, and the plane never takes it (owner, 2026-12-13).
- * - Anywhere else: the snapped work plane through where the view centres (flat
+ * - On the globe (the finger's ray meets Earth's WGS84 ground, while the globe is drawn): a tap is never the plane's
+ *   (owner, 2026-12-13: "this should basically be turned off when Earth's WGS84 is part of the hit ray"). It picks
+ *   the place on Earth (scene/Earth.tsx), or a block or a dot in reach there; no ghost and no grid while the finger
+ *   is down. A finger held there still aims on the plane ("Tap and hold can allow me to drag the cursor on the
+ *   place, but not for taps").
+ * - Anywhere else: the snapped work plane through the cursor (flat
  *   when the camera looks steeply down or up, else upright and facing the
  *   camera), a faint grid patch on it round a ghost cursor in the cell the tap
  *   lands in.
  *
- * Where the view centres is the cursor until the view is flown or panned off
- * it (lib/viewCamera.ts useViewCentre). The cursor no longer follows a fly
- * (owner item 58, 2026-12-10), so a tap after one is measured from where you
- * are looking, not from a cursor left far behind.
+ * The plane passes through the cursor's own cell, so a tap on the cursor leaves it where it is and a tap N cells off
+ * along the plane moves it N cells (owner, 2026-12-13: "every tap on the plane brings the cursor toward me at least 1
+ * cell"; it went through where the view centres, which a pan holds off the cursor, along the line of sight on a
+ * slanted view, and the camera follows the cursor with the pan kept, so every tap moved it again). After a fly it
+ * passes as far off the cursor as the view has flown (ViewOffset's flown part), and the tap's reach is measured from
+ * where the view centres, on that plane (lib/viewCamera.ts useViewCentre): the cursor no longer follows a fly (owner
+ * item 58, 2026-12-10), so a tap after one lands where you are looking, not held round a cursor left far behind.
  *
  * A tap (a quick lift that never moved) leaves its cell waiting
  * (viewTap.pending): a shard under the finger has the click first (its own
@@ -57,6 +65,9 @@ import { cellReaders, drawnOnly, drawnScale, fieldMatrix, fieldVisible } from '.
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { nearestTapClaim } from './TapTarget'
 import { stopUnder } from './blockTap'
+import { drawnGlobe, earthDrawReach, earthPlaceOnRay } from './Earth'
+import { viewOffset } from './ViewFly'
+import { rayEntersEarth } from '../lib/earthBody'
 
 /** Where a finger points: the cell the cursor would go to, its centre in render space, and the work plane it lies on (null on a block). */
 export interface ViewTapAim {
@@ -72,6 +83,48 @@ const field = new Matrix4()
 const inverse = new Matrix4()
 const from = new Vector3()
 const toward = new Vector3()
+
+/**
+ * The place on Earth under the finger at (clientX, clientY) on `canvas`, seen by `camera`: where its ray first meets
+ * the WGS84 ground of the globe as Earth draws it (scene/Earth.tsx drawnGlobe), or null where the ray misses the
+ * planet, the globe is not drawn, or the eye is inside it. A tap there is the globe's, never the plane's (see the
+ * file's head). Allocates only when it finds a place.
+ */
+export function earthUnderTap(camera: Camera, canvas: HTMLElement, clientX: number, clientY: number): { position: Position; label: string } | null {
+  const s = useCyberspace.getState()
+  const globe = drawnGlobe(s.anchor, s.scaleExp, s.anchorPlane, s.axes(), earthDrawReach())
+  if (!globe) return null
+  const rect = canvas.getBoundingClientRect()
+  if (!(rect.width > 0 && rect.height > 0)) return null
+  ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1)
+  ray.setFromCamera(ndc, camera)
+  return earthPlaceOnRay(ray.ray, globe, s.scaleExp, s.axes())
+}
+
+/**
+ * A tap lifted at (clientX, clientY): what it leaves for its click (App.tsx onSceneTap, useViewTouch placeViewTap).
+ * On the globe, the place on Earth it pointed at (viewTap.earth), never a cell of the plane; elsewhere the cell it
+ * points at (viewTap.pending, aimViewTap).
+ */
+export function liftTap(camera: Camera, canvas: HTMLElement, clientX: number, clientY: number, targets: ReadonlyArray<Object3D> = []): void {
+  const place = earthUnderTap(camera, canvas, clientX, clientY)
+  if (place) { viewTap.earth = place; return }
+  const aim = aimViewTap(camera, canvas, clientX, clientY, targets)
+  if (aim) viewTap.pending = aim.position
+}
+
+/** Whether the finger's ray meets the globe (earthUnderTap), with no place worked out: asked every frame a finger is down. */
+export function earthUnder(camera: Camera, canvas: HTMLElement, clientX: number, clientY: number): boolean {
+  const s = useCyberspace.getState()
+  const globe = drawnGlobe(s.anchor, s.scaleExp, s.anchorPlane, s.axes(), earthDrawReach())
+  if (!globe) return false
+  const rect = canvas.getBoundingClientRect()
+  if (!(rect.width > 0 && rect.height > 0)) return false
+  ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1)
+  ray.setFromCamera(ndc, camera)
+  const { origin: o, direction: d } = ray.ray
+  return rayEntersEarth(globe, o.x, o.y, o.z, d.x, d.y, d.z) !== null
+}
 
 /**
  * Where the finger at (clientX, clientY) on `canvas` points, seen by
@@ -132,12 +185,22 @@ export function aimViewTap(camera: Camera, canvas: HTMLElement, clientX: number,
   }
   if (shardAt && !behindBlock) return onShard()
 
-  // Open space: the work plane through where the view centres (the cursor, unless flown or panned off it).
+  // Open space: the work plane through the cursor's own cell, or as far off it along the plane's normal as the view
+  // has FLOWN (owner item 58: after a fly a tap lands where you are looking, the cursor left behind). Its reach is
+  // measured round where the view centres, on that plane. A pan is no part of the plane: the camera follows the cursor
+  // with the pan kept, so the plane through where a pan centred the view (a few cells off the cursor along the line of
+  // sight, on a slanted view) moved the cursor that far toward the eye at every tap, and again at the next (owner,
+  // 2026-12-13: "every tap on the plane brings the cursor toward me at least 1 cell").
   camera.getWorldDirection(forward)
   const plane = workPlaneAxis([forward.x, forward.y, forward.z])
-  const point = workPlanePoint(o, d, near, plane, MAX_TAP_CELLS)
+  const flown = Math.round(plane === 0 ? viewOffset.fx + viewOffset.kx : plane === 1 ? viewOffset.fy + viewOffset.ky : viewOffset.fz + viewOffset.kz) + 0
+  const onPlane: [number, number, number] = [near[0], near[1], near[2]]
+  onPlane[plane] = centre[plane] + flown
+  const point = workPlanePoint(o, d, onPlane, plane, MAX_TAP_CELLS)
   if (!point) return null
   const cells = cellsFrom(point, centre)
+  // On the plane, exactly: never a cell toward or away from the eye for a hair of rounding.
+  cells[plane] = flown
   return {
     position: cursorMovedBy(s.cursor, cells, axes, scale, moveStepOf(s)),
     render: [centre[0] + cells[0], centre[1] + cells[1], centre[2] + cells[2]],
@@ -220,12 +283,13 @@ export function ViewTapLayer(): JSX.Element {
       if (e.pointerType !== 'touch' || (e.target instanceof Node && surface.contains(e.target))) return
       g.hudDown(e.pointerId)
       viewTap.pending = null
+      viewTap.earth = null
     }
     const anyUp = (ev: Event): void => { g.hudUp((ev as PointerEvent).pointerId) }
     const down = (ev: Event): void => {
       const e = ev as PointerEvent
       // A new touch (or a mouse press) forgets what the last one left, every finger it kept included (ViewTapGesture.down).
-      if (e.isPrimary) { viewTap.pending = null; viewTap.aimed = false }
+      if (e.isPrimary) { viewTap.pending = null; viewTap.earth = null; viewTap.aimed = false }
       if (e.pointerType !== 'touch') { if (e.isPrimary) g.reset(); return }
       if (!viewTouchNow()) { g.clear(); return }
       g.down(e.pointerId, e.clientX, e.clientY, stamp(e), e.isPrimary)
@@ -243,11 +307,7 @@ export function ViewTapLayer(): JSX.Element {
       const end = g.up(e.pointerId, e.clientX, e.clientY, stamp(e), e.type === 'pointercancel')
       if (!end || !viewTouchNow()) return
       const st = get()
-      if (end === 'tap') {
-        const aim = aimViewTap(st.camera, surface, e.clientX, e.clientY, st.internal.interaction)
-        if (aim) viewTap.pending = aim.position
-        return
-      }
+      if (end === 'tap') { liftTap(st.camera, surface, e.clientX, e.clientY, st.internal.interaction); return }
       // A held press that stayed on a star, a coin or a message is a press on it: its click opens it, no cursor moves.
       if (g.still && opensUnder(st.camera, surface, e.clientX, e.clientY, st.internal.interaction)) return
       // A held aim places where it pointed, over the finger (aimPoint), not under it.
@@ -258,7 +318,7 @@ export function ViewTapLayer(): JSX.Element {
       viewTap.aimed = true
       placeViewCursor(held.position)
     }
-    const blur = (): void => { g.reset(); viewTap.pending = null }
+    const blur = (): void => { g.reset(); viewTap.pending = null; viewTap.earth = null }
     const hidden = (): void => { if (document.hidden) blur() }
     surface.addEventListener('pointerdown', down, { capture: true })
     surface.addEventListener('contextmenu', menu, { capture: true })
@@ -314,7 +374,8 @@ export function ViewTapLayer(): JSX.Element {
     const on = g.showing && viewTouchNow() && !(g.still && opensUnder(state.camera, gl.domElement, g.x, g.y, state.internal.interaction))
     const top = on && g.aiming ? gl.domElement.getBoundingClientRect().top : 0
     const p = aimPoint(g.x, g.y, on && g.aiming, top)
-    const aim = on ? aimViewTap(state.camera, gl.domElement, p.x, p.y, state.internal.interaction) : null
+    // A finger on the globe, not yet aiming, is a tap on the globe: no ghost and no grid on the plane behind it.
+    const aim = on && (g.aiming || !earthUnder(state.camera, gl.domElement, p.x, p.y)) ? aimViewTap(state.camera, gl.domElement, p.x, p.y, state.internal.interaction) : null
     if (mark) {
       const lifted = on && g.aiming && p.y < g.y
       mark.style.display = lifted ? 'block' : 'none'

@@ -21,12 +21,12 @@
  * selected block's marker. Coarser than the cells, the blocks keep the look
  * they had: the selected one the yellow marker, the fleet its orange one.
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 // TAP_SLOP_PX: a block keeps the tap a shard round it leaves it (TapTarget stopTakesTap), and the canvas's own.
 import { STOP_TAP, TAP_SLOP_PX } from './TapTarget'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
-import { Group, Mesh, NormalBlending, Vector3, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
+import { Group, Mesh, NormalBlending, Vector3, type MeshBasicMaterial, type Object3D, type PerspectiveCamera } from 'three'
 import { xyzToCoord } from 'cyberspace-core'
 import { GRID_RADIUS, markerCentre, type ViewAxes } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
@@ -44,6 +44,8 @@ import { earthInRender } from './Earth'
 import { useStopMarks } from '../store/useStopMarks'
 import { useDrawReach } from './buildZoom'
 import { blockRaycast, blockReachPx, nearerBlockUnder, reachYields } from './blockTap'
+import { behindEarth } from '../lib/earthBody'
+import { earthOccluderOn } from '../lib/earthSurface'
 import { fingerInput } from '../hooks/useFingerInput'
 
 /** The fleet: toned-down bitcoin orange. Only the chosen destination gets
@@ -198,6 +200,22 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
   globeRef.current = globe
   const cubeRaycast = useMemo(() => blockRaycast(() => screenHeight, () => blockReachPx(fingerInput()), () => globeRef.current), [screenHeight])
 
+  // Behind the planet, a block shows nothing, its name included, until you orbit round to it (owner, 2026-12-13: "i
+  // shouldnt be able to see blocks that are occluded by the wgs84"). The planet's depth hides most of a cube there
+  // (Earth.tsx); this hides all of it, the part a big marker reaching over the limb kept too, and its label, which is
+  // lifted clear of it on screen (WorldLabel occluder). The same test the tap net asks (blockRaycast).
+  // From 2^40 up, where the planet has a far side its depth hides (the globe, or the ground's patch: earthOccluderOn).
+  const occludes = earthOccluderOn(scaleExp)
+  const occludesRef = useRef(occludes)
+  occludesRef.current = occludes
+  const occluder = useCallback(() => (occludesRef.current ? globeRef.current : null), [])
+  const seen = useMemo(() => new Vector3(), [])
+  const hideBehindEarth = (o: Object3D, eye: Vector3): void => {
+    const gl = occluder()
+    if (gl !== null) o.getWorldPosition(seen)
+    const hidden = gl !== null && behindEarth(gl, eye.x, eye.y, eye.z, seen.x, seen.y, seen.z)
+    if (o.visible === hidden) o.visible = !hidden
+  }
   const spin = useRef<Group>(null)
   const fleet = useRef<Group>(null)
   // When each fleet cube first appeared, by height, for the fade-in. Kept
@@ -218,6 +236,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
         destPx = destCubePx(scaleExp, radiusPx)
       }
       for (const child of g.children) {
+        hideBehindEarth(child, camera.position)
         child.rotation.y += dt * 0.9
         child.rotation.x += dt * 0.45
         child.userData.stopLook = fitCube(child, camera.position, scratch, scaleExp, gibson, destPx, projScale) ? 'cube' : 'marker'
@@ -229,6 +248,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
     const present = new Set<number>()
     for (const child of f.children) {
       if (!(child instanceof Mesh)) continue
+      hideBehindEarth(child, camera.position)
       // At small scales gold, at the selected block's size (one cell, or its marker's 16 px in a wide view); coarser,
       // the fleet's small orange marker as before.
       const cube = fitCube(child, camera.position, scratch, scaleExp, cellCubes ? gibson : gibson * 0.5, cellCubes ? BLOCK_CUBE_MIN_PX : FLEET_CUBE_PX, projScale)
@@ -306,6 +326,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
             align="center"
             px={9}
             opacity={0.8}
+            occluder={occluder}
           />
         ))}
       <group ref={spin}>
@@ -341,6 +362,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
             align="center"
             px={11}
             opacity={0.95}
+            occluder={occluder}
           />
         ))}
     </>

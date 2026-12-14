@@ -302,6 +302,12 @@ export const viewTap = {
   pending: null as Position | null,
   /** An aim just placed on its lift: the click after it is no tap on whatever lies under the finger (scene/sceneEvents.ts). */
   aimed: false,
+  /**
+   * A tap that lifted on the globe: the place on Earth it pointed at, never a cell of the plane (owner, 2026-12-13:
+   * "this should basically be turned off when Earth's WGS84 is part of the hit ray"). The globe's own click picks it;
+   * should nothing claim the click, the page's tap picks it instead (takeEarthTap, App.tsx onSceneTap).
+   */
+  earth: null as { position: Position; label: string } | null,
 }
 
 /** Whether a finger is down as a tap or an aim: the scene draws every frame meanwhile (scene/frameDriver.tsx). */
@@ -314,6 +320,13 @@ export function takeViewTap(): Position | null {
   const p = viewTap.pending
   viewTap.pending = null
   return p
+}
+
+/** The place on Earth a tap on the globe pointed at, taken (or null, the tap was not on the globe). */
+export function takeEarthTap(): { position: Position; label: string } | null {
+  const e = viewTap.earth
+  viewTap.earth = null
+  return e
 }
 
 /**

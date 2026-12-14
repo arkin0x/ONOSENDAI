@@ -11,14 +11,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BufferGeometry, Float32BufferAttribute, Object3D, PerspectiveCamera, Points, Raycaster as ThreeRaycaster, Vector2, Vector3, type Intersection, type Ray, type Raycaster } from 'three'
 import { PICK_MIN_PX, fingerPick, type Globe } from '../StopField'
 import { aimViewTap, opensUnder } from '../ViewTapLayer'
-import { useCyberspace } from '../../store/useCyberspace'
+import { alignedOrigin, useCyberspace } from '../../store/useCyberspace'
 import { setTerrainSession, type TerrainSession } from '../../store/useTerrain'
 import { commitAnchor, commitScale } from '../../lib/renderFrame'
 import { TerrainWorld } from '../../lib/terrain/world'
 import { idx } from '../../lib/terrain/coords'
-import { MAX_TAP_CELLS } from '../../lib/viewTap'
+import { MAX_TAP_CELLS, workPlaneAxis } from '../../lib/viewTap'
 import { setViewCentre } from '../../lib/viewCamera'
-import type { ViewAxes } from '../../lib/space'
+import { viewOffset } from '../ViewFly'
+import { aimCentres, type ViewAxes } from '../../lib/space'
 
 vi.mock('../../lib/terrain/blocksClient', () => ({ meshChunkAsync: () => new Promise(() => {}) }))
 
@@ -161,6 +162,76 @@ describe('a tap in open space', () => {
     const aim = aimViewTap(camera([0, 40, 10], [0, 0, 10]), canvas, SIZE / 2, SIZE / 2)!
     expect(aim.plane).toBe(1)
   })
+})
+
+describe('a tap on the plane lands exactly where tapped (owner, 2026-12-13: "every tap on the plane brings the cursor toward me at least 1 cell")', () => {
+  // The plane went through where the view centres; a pan holds that a few cells off the cursor along the line of
+  // sight on a slanted view, and the camera follows the cursor with the pan kept, so every tap moved the cursor that
+  // far toward the eye. It goes through the cursor's own cell now (or where the view has flown, item 58), the view's
+  // centre only where the tap's reach is measured from.
+  /** Where a render point is on the 800 by 800 canvas. */
+  const onScreen = (cam: PerspectiveCamera, p: [number, number, number]): [number, number] => {
+    const v = new Vector3(...p).project(cam)
+    return [((v.x + 1) / 2) * SIZE, ((1 - v.y) / 2) * SIZE]
+  }
+  // Level, turned to x, steep from above, and two oblique ones, each from 12 or so cells off the cursor.
+  const LOOKS: Array<[number, number, number]> = [[0, 0, 12], [12, 1, 0], [0, 12, 3], [7, 4, 9], [-9, 3, -6]]
+
+  it('after a fly along the line of sight (owner item 58): the plane where the view has flown, the cursor left behind', () => {
+    // Flown 20 cells toward -z (away from a camera on +z), the camera 12 cells back from there.
+    viewOffset.fz = -20
+    setViewCentre(0, 0, -20)
+    try {
+      const cam = camera([0, 0, -8], [0, 0, -20])
+      const aim = aimViewTap(cam, canvas, SIZE / 2 + 80, SIZE / 2)!
+      expect(aim.plane).toBe(2)
+      expect(aim.render[2]).toBe(-20)
+      expect(aim.render[0]).toBeGreaterThan(0)
+    } finally {
+      viewOffset.fz = 0
+    }
+  })
+
+  for (const scale of [0, 20, 52]) {
+    for (const look of LOOKS) {
+      it(`at 2^${scale}, from ${look.join(', ')}: the cursor's own point leaves it there; 3 cells along the plane moves it 3`, () => {
+        // Far from any axis's end, so a move either way is never held at it.
+        const mid = { x: (1n << 80n) + 16n, y: (1n << 80n) + 16n, z: (1n << 80n) + 16n }
+        useCyberspace.setState({ anchor: mid, position: mid, cursor: mid, scaleExp: scale, buildStep: null })
+        commitAnchor(mid)
+        commitScale(scale)
+        const s = S()
+        const centre = aimCentres(s.cursor, alignedOrigin(s.anchor, scale), scale, axes).cell
+        const cam = camera([centre[0] + look[0], centre[1] + look[1], centre[2] + look[2]], centre)
+        const forward = cam.getWorldDirection(new Vector3())
+        const plane = workPlaneAxis([forward.x, forward.y, forward.z])
+        // A pan holds the view 3 cells off the cursor toward the eye, along the plane's normal, and a little to the side.
+        const toward = [0, 0, 0] as [number, number, number]
+        toward[plane] = Math.sign(look[plane]) * 3
+        toward[(plane + 1) % 3] = 1
+        setViewCentre(...toward)
+
+        const [cx, cy] = onScreen(cam, centre)
+        const still = aimViewTap(cam, canvas, cx, cy)!
+        expect(still.plane).toBe(plane)
+        expect(still.position).toEqual(s.cursor)
+
+        // Three cells along an axis of the plane: three cells over, on the plane.
+        const along = ((plane + 2) % 3) as 0 | 1 | 2
+        const to: [number, number, number] = [centre[0], centre[1], centre[2]]
+        to[along] += 3
+        const [tx, ty] = onScreen(cam, to)
+        const moved = aimViewTap(cam, canvas, tx, ty)!
+        const want: [number, number, number] = [0, 0, 0]
+        want[along] = 3
+        expect(moved.render.map((v, i) => Math.round(v - centre[i]) + 0)).toEqual(want)
+        const a = [axes.right, axes.up, axes.out][along]
+        const step = 1n << BigInt(scale)
+        expect(moved.position[a.axis] - s.cursor[a.axis]).toBe(BigInt(3 * a.dir) * step)
+        for (const o of [axes.right, axes.up, axes.out].filter((_, i) => i !== along)) expect(moved.position[o.axis]).toBe(s.cursor[o.axis])
+      })
+    }
+  }
 })
 
 /**

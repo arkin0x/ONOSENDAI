@@ -11,11 +11,17 @@
  * Checked (MODE=after): the tap selected a block; the zoom never went up; the orbit never grew past 2% over what it
  * was, nor the camera's distance from Earth's centre (the globe's size on screen). MODE=before records and photographs only.
  *
+ * On a phone it then plays the owner's test of 2026-12-13 (globeTap): compass EARTH again, a tap on the globe (the place
+ * on Earth, never VIEW's plane), a tap on open space beside the cursor (the plane through the cursor, never a cell
+ * toward the eye), then the globe again with the menu open (the View panel says its latitude and longitude), each
+ * photographed. Run it against a dev server started fresh: one that has hot-reloaded a module serves it to the page
+ * under a new URL, and the probe's own imports then load a second copy (a second store on window.__store).
+ *
  * Never publishes: LOCAL mode, and every EVENT the page sends over any socket is answered here with OK false and
  * never reaches a relay (REQ, COUNT and CLOSE pass).
  *
  * Usage: PLAYWRIGHT_BROWSERS_PATH=/data/claude/ms-playwright node scripts/block-tap-probe.mjs <dev server url> <out dir>
- * Env: MODE=before|after, TAG=<word> for the shot names (default MODE), SIZES=390x844,1440x900, EARTH=0 (the ports'
+ * Env: MODE=before|after, TAG=<word> for the shot names (default MODE), SIZES=390x844,1440x900, GLOBE=0 (no globe tap), EARTH=0 (the ports'
  * half only), PORTS=0 (the Earth half only), ZOOM=<the ports' zoom, default 20>.
  * Exits 1 when a check fails.
  */
@@ -163,8 +169,102 @@ async function run(size) {
   check(series.every((s) => s.scaleExp <= before.scaleExp), `${size.name}: the zoom never went up from 2^${before.scaleExp} (${series.map((s) => s.scaleExp).join(',')})`)
   check(series.every((s) => s.orbit <= before.orbit * 1.02), `${size.name}: the orbit never grew from ${before.orbit} (${series.map((s) => s.orbit).join(',')})`)
   check(series.every((s) => s.fromCentre <= before.fromCentre * 1.02), `${size.name}: the camera never backed off Earth (the globe never shrank) from ${before.fromCentre} (${series.map((s) => s.fromCentre).join(',')})`)
+  if (size.touch && process.env.GLOBE !== '0') await globeTap(page, size)
   if (size.touch && process.env.PORTS !== '0') await portTap(page, size)
   await ctx.close()
+}
+
+/** Where the globe is on screen (its middle and radius, CSS pixels), from Earth's tap shell. */
+const globeOnScreen = (page) => page.evaluate(() => {
+  const cam = window.__camera
+  let shell = null
+  window.__scene.traverse((o) => { if (o.isMesh && o.geometry?.type === 'SphereGeometry' && typeof o.__r3f?.handlers?.onClick === 'function') shell = o })
+  if (!shell) return null
+  const c = shell.getWorldPosition(shell.position.clone().set(0, 0, 0))
+  const v = c.clone().project(cam)
+  const r = Math.max(shell.scale.x, shell.scale.y, shell.scale.z)
+  const d = cam.position.distanceTo(c)
+  return { x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight, r: r / (d * Math.tan(cam.fov * Math.PI / 360)) * innerHeight / 2 }
+})
+
+/** The cursor, and where its cell is on screen. */
+const cursorAt = (page) => page.evaluate(async () => {
+  const s = window.__store.getState()
+  const { aimCentres } = await import('/src/lib/space.ts')
+  const { alignedOrigin } = await import('/src/store/useCyberspace.ts')
+  const c = aimCentres(s.cursor, alignedOrigin(s.anchor, s.scaleExp), s.scaleExp, s.axes()).cell
+  const v = window.__camera.position.clone().set(...c).project(window.__camera)
+  return { cursor: [s.cursor.x, s.cursor.y, s.cursor.z].map(String), x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight, scaleExp: s.scaleExp }
+})
+
+/**
+ * The owner's 2026-12-13 test on a phone: compass EARTH, a tap on the globe, then a tap on open space beside the
+ * cursor. The globe's tap picks the place (EARTH · lat lon) and the View panel says it; it never puts the cursor on
+ * VIEW's plane. The tap beside moves the cursor on the plane through it, never a cell toward the eye.
+ */
+async function globeTap(page, size) {
+  if (!(await compassEarth(page, size))) return
+  const name = `${TAG}-${size.name}-globe`
+  await page.screenshot({ path: `${OUT}/${name}-1-earth.png`, timeout: 120_000 })
+  const g = await globeOnScreen(page)
+  if (!g) { check(false, `${size.name}: the globe on screen`); return }
+  // A point on the globe, off its middle: what the finger means is the place there.
+  const at = { x: g.x + g.r * 0.4, y: g.y + g.r * 0.25 }
+  await tap(page, size, at.x, at.y)
+  await settle(page, 3000)
+  const picked = await look(page)
+  const placed = await page.evaluate(async () => {
+    const { onEarthSurface } = await import('/src/lib/hyperspace/interest.ts')
+    return onEarthSurface(window.__store.getState().cursor)
+  })
+  await page.screenshot({ path: `${OUT}/${name}-2-globe-tapped.png`, timeout: 120_000 })
+  console.log(`${size.name}: a tap on the globe: ${JSON.stringify(picked)}; the cursor on the ground ${placed}`)
+  check(/^EARTH · /.test(picked.focus ?? '') && placed, `${size.name}: a tap on the globe picks the place on Earth, the cursor on the ground (${picked.focus})`)
+  // Open space beside the cursor, off the globe: the plane through the cursor, along it only.
+  const c0 = await cursorAt(page)
+  const g2 = await globeOnScreen(page)
+  const side = g2 && c0.x < g2.x ? -1 : 1
+  const beside = { x: g2 ? g2.x + side * (g2.r + 45) : c0.x + 120, y: c0.y }
+  if (beside.x < 20 || beside.x > size.viewport.width - 20) { console.log(`${size.name}: no open space beside the globe on screen`); return }
+  await tap(page, size, beside.x, beside.y)
+  await settle(page, 2500)
+  const c1 = await cursorAt(page)
+  const moved = c0.cursor.map((v, i) => Number((BigInt(c1.cursor[i]) - BigInt(v)) >> BigInt(c0.scaleExp)))
+  await page.screenshot({ path: `${OUT}/${name}-4-plane-tapped.png`, timeout: 120_000 })
+  console.log(`${size.name}: a tap on open space beside: moved ${JSON.stringify(moved)} cells`)
+  // Along the plane only: the cursor's cell moves on screen toward the tap, and comes no nearer the eye.
+  const along = await page.evaluate(async ([a, b]) => {
+    const s = window.__store.getState()
+    const { aimCentres } = await import('/src/lib/space.ts')
+    const { alignedOrigin } = await import('/src/store/useCyberspace.ts')
+    const o = alignedOrigin(s.anchor, s.scaleExp)
+    const at = (p) => aimCentres({ x: BigInt(p[0]), y: BigInt(p[1]), z: BigInt(p[2]) }, o, s.scaleExp, s.axes()).cell
+    const fwd = window.__camera.getWorldDirection(window.__camera.position.clone())
+    const pa = at(a), pb = at(b)
+    return (pb[0] - pa[0]) * fwd.x + (pb[1] - pa[1]) * fwd.y + (pb[2] - pa[2]) * fwd.z
+  }, [c0.cursor, c1.cursor])
+  check(moved.some((m) => m !== 0) && along > -0.5, `${size.name}: a tap beside the cursor moves it on the plane, never toward the eye (moved ${JSON.stringify(moved)}, toward the eye ${(-along).toFixed(2)} cells)`)
+  // The View panel says the place (last: headless swiftshader at times loses its renderer as the menu opens over
+  // the scene): the globe tapped again, the menu opened, the panel read.
+  const g3 = (await globeOnScreen(page)) ?? g
+  await tap(page, size, g3.x + g3.r * 0.4, g3.y + g3.r * 0.25)
+  await settle(page, 3000)
+  const again = await look(page)
+  const menu = await page.evaluate(() => { const b = document.querySelector('.hamburger-menu'); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })
+  if (menu) {
+    await tap(page, size, menu.x, menu.y)
+    await settle(page, 1200)
+    const said = await page.evaluate(() => {
+      const panel = [...document.querySelectorAll('section.panel')].find((p) => p.querySelector('h2')?.textContent === 'View')
+      if (!panel) return null
+      panel.scrollIntoView({ block: 'start' })
+      const row = [...panel.querySelectorAll('dt')].find((d) => d.textContent === 'Surface')
+      return row ? row.nextElementSibling?.textContent ?? '' : ''
+    })
+    await settle(page, 600)
+    await page.screenshot({ path: `${OUT}/${name}-3-view-panel.png`, timeout: 120_000 })
+    check(!!said && (again.focus ?? '').endsWith(said), `${size.name}: the View panel says the place (${said})`)
+  }
 }
 
 /**

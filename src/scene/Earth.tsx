@@ -21,7 +21,7 @@
  */
 
 import { useTv } from '../store/useTv'
-import { useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { BackSide, BufferGeometry, Float32BufferAttribute } from 'three'
 import { COAST, EARTH, MERIDIAN } from '../lib/palette'
@@ -32,6 +32,7 @@ import { viewHyperspace } from '../store/useHyperspace'
 import { useCoastline } from '../hooks/useCoastline'
 import { WorldLabel } from './WorldLabel'
 import { useDrawReach } from './buildZoom'
+import { rayEntersEarth, wgs84Semi, type EarthBody } from '../lib/earthBody'
 
 /** §9.7: 1 km = 1000 * 2^33 gibsons. */
 const GIBSONS_PER_KM = 1000n * (1n << 33n)
@@ -59,8 +60,11 @@ function inCells(value: bigint, step: bigint): number {
   return Number((value * 10_000n) / step) / 10_000
 }
 
-/** Earth's globe in render space for a view (its centre and radius in cells, as Earth draws it); null off plane 0. */
-export function earthInRender(position: Position, scaleExp: number, plane: number, axes: ViewAxes): { centre: [number, number, number]; radius: number } | null {
+/** Earth in render space: its centre, mean radius and WGS84 semi-axes along the render axes, in cells (lib/earthBody.ts). */
+export type EarthInRender = { centre: [number, number, number]; radius: number; semi: [number, number, number] }
+
+/** Earth's globe in render space for a view (its centre, radius and semi-axes in cells, as Earth draws it); null off plane 0. */
+export function earthInRender(position: Position, scaleExp: number, plane: number, axes: ViewAxes): EarthInRender | null {
   // Ideaspace has no physical mapping at all (§9.1), so there is no planet in it.
   if (plane !== 0) return null
   const radius = inCells(RADIUS_GIBSONS, stepFor(scaleExp))
@@ -71,7 +75,64 @@ export function earthInRender(position: Position, scaleExp: number, plane: numbe
   const centre = [axes.right, axes.up, axes.out].map(
     (a) => (cellDelta(CENTRE, origin[a.axis], scaleExp) - 0.5) * a.dir,
   ) as [number, number, number]
-  return { centre, radius }
+  return { centre, radius, semi: wgs84Semi(radius, axes) }
+}
+
+/**
+ * The globe as Earth draws it, or null where it draws none: off plane 0, too big to read as a sphere or smaller than
+ * the unit you move in (the sector cage's cutoff), or off in the dark past `drawReach` (the reach every culled layer
+ * shares, buildZoom.ts). What a tap on the globe is asked against (scene/ViewTapLayer.tsx earthUnderTap).
+ */
+export function drawnGlobe(position: Position, scaleExp: number, plane: number, axes: ViewAxes, drawReach: number): EarthInRender | null {
+  const at = earthInRender(position, scaleExp, plane, axes)
+  if (!at) return null
+  const { centre, radius } = at
+  if (radius * 2 > GRID_RADIUS * 8 || radius * 2 < 1) return null
+  if (Math.hypot(...centre) > drawReach + radius) return null
+  return at
+}
+
+/** The reach Earth culls by (buildZoom.ts), never less than the least: the fog is black inside it. */
+export function earthDrawReach(): number {
+  return Math.max(GRID_RADIUS * 8, useDrawReach.getState().reach)
+}
+
+/** The body's size, as a share of the WGS84 ground: a hair under it, so the near side's lines and dots are never z-fought away. */
+export const EARTH_BODY_SHARE = 0.995
+/** The body takes no ray: the shell behind it does (see Earth). */
+const noRaycast = (): void => {}
+
+/** The body draws before every other solid (renderOrder), so its depth is in before they are tested against it. */
+export const EARTH_BODY_ORDER = -3
+
+/**
+ * Where the ray (render space) first meets the WGS84 ground of `globe`, as a place on Earth: its position in
+ * cyberspace, its latitude and longitude, and the label "EARTH · lat lon". Null when the ray misses the planet.
+ */
+export function earthPlaceOnRay(
+  ray: { origin: { x: number; y: number; z: number }; direction: { x: number; y: number; z: number } },
+  globe: EarthBody, scaleExp: number, axes: ViewAxes,
+): { position: Position; lat: number; lon: number; label: string } | null {
+  const { origin: o, direction: d } = ray
+  const t = rayEntersEarth(globe, o.x, o.y, o.z, d.x, d.y, d.z)
+  if (t === null) return null
+  const [cx, cy, cz] = globe.centre
+  const hit = surfaceHit([o.x + d.x * t - cx, o.y + d.y * t - cy, o.z + d.z * t - cz], scaleExp, axes)
+  return { position: hit.position, lat: hit.lat, lon: hit.lon, label: `EARTH · ${formatLatLonDeg(hit.lat, hit.lon)}` }
+}
+
+/**
+ * A tap on the globe: VIEW there, the cursor on the point tapped, named by its latitude and longitude. No pin: the
+ * cross marker is off (arkinox, 2026-11-11); the star marks a place. False when the ray misses the planet.
+ */
+export function pickEarthPlace(
+  ray: { origin: { x: number; y: number; z: number }; direction: { x: number; y: number; z: number } },
+  globe: EarthBody, scaleExp: number, axes: ViewAxes,
+): boolean {
+  const place = earthPlaceOnRay(ray, globe, scaleExp, axes)
+  if (!place) return false
+  viewHyperspace(place.position, 0, place.label, undefined, null)
+  return true
 }
 
 export function Earth({ axes }: Props): JSX.Element | null {
@@ -83,22 +144,10 @@ export function Earth({ axes }: Props): JSX.Element | null {
   // The reach every culled layer shares (buildZoom.ts), never less than the least: the fog is black inside it.
   const drawReach = useDrawReach((s) => Math.max(GRID_RADIUS * 8, s.reach))
 
-  const globe = useMemo(() => {
-    const at = earthInRender(position, scaleExp, plane, axes)
-    if (!at) return null
-    const { centre, radius } = at
-
-    // Too big to read as a sphere, or smaller than the unit you move in. Both
-    // ends are the same cutoff the sector cage uses, for the same reason.
-    if (radius * 2 > GRID_RADIUS * 8 || radius * 2 < 1) return null
-
-    // Off in the dark somewhere. Building a sphere nobody can see is wasted
-    // work, and at a random spawn this is the overwhelmingly common case.
-    const reach = drawReach + radius
-    if (Math.hypot(...centre) > reach) return null
-
-    return { centre, radius }
-  }, [position, scaleExp, plane, axes, drawReach])
+  // Too big to read as a sphere, smaller than the unit you move in (the sector cage's cutoff, for the same reason), or
+  // off in the dark somewhere: building a sphere nobody can see is wasted work, and at a random spawn that is the
+  // overwhelmingly common case (drawnGlobe).
+  const globe = useMemo(() => drawnGlobe(position, scaleExp, plane, axes, drawReach), [position, scaleExp, plane, axes, drawReach])
 
   // The graticule, replacing the old view-relative wireframe: a sphere
   // mesh's poles follow the camera's up axis, so its "meridians" were
@@ -160,6 +209,9 @@ export function Earth({ axes }: Props): JSX.Element | null {
     }
   }, [globe, position, scaleExp, axes, coast])
 
+  // Its labels hide behind it, as its lines do by its depth (WorldLabel occluder).
+  const behind = useCallback(() => globe, [globe])
+
   useEffect(() => () => {
     if (!graticule) return
     graticule.blue.dispose()
@@ -172,47 +224,50 @@ export function Earth({ axes }: Props): JSX.Element | null {
   return (
     <>
       <group position={globe.centre}>
-        {/* The planet's body: the oceans, and the solid the depth buffer
-            and the raycaster need. Back faces only, so the camera sees
-            INTO the globe but not THROUGH it and stops between the camera
-            and the centre stay readable; what that paints is the far
-            inner surface, which from outside reads as the planet's disc.
-            Slightly under the true radius so surface landfalls and the
-            graticule are not z-fought away. Opaque on purpose: a
-            transparent body would sort into the blended pass and stop
-            hiding the far side's dots. A click orbits the POINT clicked,
-            not the planet: the sphere of interest (interest.ts) is centred
-            there once you zoom in, and the EARTH button is what still
-            means the centre. */}
+        {/* The planet's body: the solid the depth buffer needs, and nothing
+            on screen of its own (colorWrite off), so the lines, the coast and
+            the landfalls on the near side are what show of it, as before.
+            Opaque (owner, 2026-12-13: "I dont know why I can see inside of
+            the earth. it should be opaque"; "i shouldnt be able to see blocks
+            that are occluded by the wgs84"): its FRONT faces, the WGS84
+            ellipsoid itself, flattened at the poles, so nothing inside the
+            planet or behind it shows through: not the far side's lines, dots
+            and blocks, not the hX boxes' edges or a cursor at the core. It
+            used to be its back faces only, so the camera saw into the globe
+            and only the far inner wall hid anything. Drawn first
+            (renderOrder), before every other solid, so its depth is in before
+            they are tested against it; a hair under the ground
+            (EARTH_BODY_SHARE) so the lines and dots on the near side are never
+            z-fought away. No raycast: the tap is the shell's, below. */}
         <mesh
+          renderOrder={EARTH_BODY_ORDER}
+          scale={[globe.semi[0] * EARTH_BODY_SHARE, globe.semi[1] * EARTH_BODY_SHARE, globe.semi[2] * EARTH_BODY_SHARE]}
+          raycast={noRaycast}
+        >
+          <sphereGeometry args={[1, 48, 24]} />
+          <meshBasicMaterial colorWrite={false} />
+        </mesh>
+        {/* The planet's tap: its back faces, drawn as nothing (no colour, no
+            depth), so the raycaster meets the planet where the ray LEAVES it,
+            after every block, dot and mark on the near side, which keep the
+            tap they always had (a finger's reach round a dot near the limb
+            reaches past where the ray enters the ground). A click picks the
+            POINT clicked, where the ray first meets the WGS84 ground
+            (earthPlaceOnRay), not the planet: the sphere of interest
+            (interest.ts) is centred there once you zoom in, and the EARTH
+            button is what still means the centre. */}
+        <mesh
+          scale={[globe.semi[0], globe.semi[1], globe.semi[2]]}
           onClick={(e) => {
             // Cyberspace TV is watching only: the globe takes no click.
             if (e.delta > 8 || useTv.getState().on) return
             e.stopPropagation()
             markSceneTapHandled()
-            // Back faces only, so the raycaster's hit is the FAR inner
-            // surface: where the ray leaves the planet, not the ground
-            // under the pointer. Re-intersect the same ray with the sphere
-            // at the true mean radius in the mesh's own frame, whose
-            // origin is the planet's centre, and take the NEAR root. The
-            // drawn body is inscribed in that sphere, so a hit on it
-            // guarantees the ray meets the sphere; the max is against a
-            // rounding hair below zero at the very limb.
-            const mesh = e.eventObject
-            const o = mesh.worldToLocal(e.ray.origin.clone())
-            const d = mesh.worldToLocal(e.ray.origin.clone().add(e.ray.direction)).sub(o).normalize()
-            const b = o.dot(d)
-            const disc = b * b - o.lengthSq() + globe.radius * globe.radius
-            const near = o.addScaledVector(d, -b - Math.sqrt(Math.max(0, disc)))
-            const hit = surfaceHit([near.x, near.y, near.z], scaleExp, axes)
-            const label = `EARTH · ${formatLatLonDeg(hit.lat, hit.lon)}`
-            // VIEW there, the cursor on the point clicked. No pin: the cross
-            // marker is off (arkinox, 2026-11-11); the star marks a place.
-            viewHyperspace(hit.position, 0, label, undefined, null)
+            pickEarthPlace(e.ray, globe, scaleExp, axes)
           }}
         >
-          <sphereGeometry args={[globe.radius * 0.995, 32, 16]} />
-          <meshBasicMaterial colorWrite={false} side={BackSide} />
+          <sphereGeometry args={[1, 32, 16]} />
+          <meshBasicMaterial colorWrite={false} depthWrite={false} side={BackSide} />
         </mesh>
         <WorldLabel
           text={`EARTH\nr 6371 km`}
@@ -222,6 +277,7 @@ export function Earth({ axes }: Props): JSX.Element | null {
           offset={[0, 0.8, 0]}
           px={11}
           opacity={0.9}
+          occluder={behind}
         />
       </group>
       <lineSegments geometry={graticule.blue} frustumCulled={false}>
@@ -235,8 +291,8 @@ export function Earth({ axes }: Props): JSX.Element | null {
       <lineSegments geometry={graticule.green} frustumCulled={false}>
         <lineBasicMaterial color={MERIDIAN} transparent opacity={0.75} toneMapped={false} />
       </lineSegments>
-      <WorldLabel text="EQUATOR" color={MERIDIAN} at={graticule.equatorAt} px={10} opacity={0.85} align="center" />
-      <WorldLabel text="PRIME MERIDIAN" color={MERIDIAN} at={graticule.meridianAt} px={10} opacity={0.85} align="center" />
+      <WorldLabel text="EQUATOR" color={MERIDIAN} at={graticule.equatorAt} px={10} opacity={0.85} align="center" occluder={behind} />
+      <WorldLabel text="PRIME MERIDIAN" color={MERIDIAN} at={graticule.meridianAt} px={10} opacity={0.85} align="center" occluder={behind} />
     </>
   )
 }

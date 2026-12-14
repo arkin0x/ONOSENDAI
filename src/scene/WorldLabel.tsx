@@ -22,6 +22,7 @@ import { Group, Quaternion, Vector3, type Object3D } from 'three'
 import { WORLD_FONT } from '../lib/font'
 import { CREDIT_FADE, LABEL_GAP_PX, MARK_RECEDE_FLOOR, NAME_FADE, fadeShare, labelLiftPx, projScaleOf, recedeShare, shapeTopPx, type LabelShape } from '../lib/markerSize'
 import { bearingDepth } from '../lib/bearing'
+import { behindEarth, type EarthBody } from '../lib/earthBody'
 import { headlampUniforms } from './headlamp'
 import { readGuards, setCoverWatch } from '../hooks/useCover'
 import { LABEL_HUD_AIR, LABEL_HUD_BACK_AIR, easeShare, farFromHud, meetsHud } from '../lib/labelClear'
@@ -254,6 +255,14 @@ interface Props {
    * `px` is not read with it, and it takes no `clear` or `recede`.
    */
   side?: number
+  /**
+   * The planet, when what this names can stand behind it (a hyperspace block, a landfall, a ruling on the globe): the
+   * label hides while the line from the eye to its anchor passes through the WGS84 ground (lib/earthBody.ts
+   * behindEarth), as what it names is hidden by the planet's depth (owner, 2026-12-13: "i shouldnt be able to see
+   * blocks that are occluded by the wgs84"). Asked every frame; a label is lifted clear of its mark on screen, so the
+   * planet's depth alone let a far-side block's name peek over the limb.
+   */
+  occluder?: () => EarthBody | null
 }
 
 /** How far under the name's middle its credit line's middle is, in the name's line heights. */
@@ -268,7 +277,7 @@ export function subBottom(subScale: number): number {
 
 export function WorldLabel({
   text, color, at, follow, offset = [0, 0, 0], offsetPx = [0, 0], px = 14, opacity = 1, fade, align = 'left',
-  small, smallScale = 0.68, sub, subScale = 0.72, subColor, subOpacity = 0.7, clear, fromCamera, recede, side,
+  small, smallScale = 0.68, sub, subScale = 0.72, subColor, subOpacity = 0.7, clear, fromCamera, recede, side, occluder,
 }: Props): JSX.Element {
   const group = useRef<Group>(null)
   const inner = useRef<Group>(null)
@@ -299,6 +308,14 @@ export function WorldLabel({
     }
 
     const cam = state.camera as unknown as { fov?: number; position: Vector3 }
+    // Behind the planet: hidden, as what it names is (`occluder`).
+    const globe = occluder?.()
+    if (globe) {
+      g.getWorldPosition(scratch)
+      const hidden = behindEarth(globe, cam.position.x, cam.position.y, cam.position.z, scratch.x, scratch.y, scratch.z)
+      if (g.visible === hidden) g.visible = !hidden
+      if (hidden) return
+    } else if (occluder && !g.visible) g.visible = true
     if (cam.fov === undefined) return
     const depth = Math.max(0.001, fromCamera ? bearingDepth(fromCamera, g.position) : cam.position.distanceTo(g.getWorldPosition(scratch)))
     const projScale = projScaleOf(state.size.height, cam.fov)

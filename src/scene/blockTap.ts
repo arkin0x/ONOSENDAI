@@ -24,14 +24,15 @@
 import { Mesh, Vector3, type Intersection, type Object3D, type PerspectiveCamera, type Ray, type Raycaster } from 'three'
 import { STOP_TAP, blockReachHit, type TapJudge } from './TapTarget'
 import { blockedNearer } from './TapOccluder'
+import { behindEarth, type EarthBody } from '../lib/earthBody'
 
 /** How far from a block's middle on screen a finger still takes it, CSS pixels: a 48 px target. */
 export const BLOCK_FINGER_REACH_PX = 24
 /** The same for a mouse, which lands where it is pointed: a 24 px target round a 10 px to 16 px cube. */
 export const BLOCK_MOUSE_REACH_PX = 12
 
-/** A globe in render space (Earth's centre and radius, in cells), which a block behind it is hidden by. */
-export interface BlockGlobe { centre: readonly [number, number, number]; radius: number }
+/** A globe in render space (Earth's centre, mean radius and WGS84 semi-axes, in cells), which a block behind it is hidden by. */
+export type BlockGlobe = EarthBody
 
 /** How far from a block's middle a tap still takes it, CSS pixels, by the input that made it. Pure. */
 export function blockReachPx(finger: boolean): number {
@@ -45,16 +46,9 @@ const toCentre = new Vector3()
 let probing = false
 const probeHit: Intersection = { distance: 0, distanceToRay: 0, point: new Vector3(), object: null as unknown as Object3D }
 
-/** Whether the line from the eye `o` to `p` passes inside the globe (a hair under its radius, so a block on the near crust stays seen). Pure. */
+/** Whether the line from the eye `o` to `p` passes inside the planet (a hair under its ground, so a block on the near crust stays seen; lib/earthBody.ts behindEarth). Pure. */
 export function hiddenByGlobe(g: BlockGlobe, o: Vector3, p: Vector3): boolean {
-  const [cx, cy, cz] = g.centre
-  const dx = p.x - o.x, dy = p.y - o.y, dz = p.z - o.z
-  const len2 = dx * dx + dy * dy + dz * dz
-  if (!(len2 > 0)) return false
-  const t = Math.max(0, Math.min(1, ((cx - o.x) * dx + (cy - o.y) * dy + (cz - o.z) * dz) / len2))
-  const qx = o.x + dx * t - cx, qy = o.y + dy * t - cy, qz = o.z + dz * t - cz
-  const r = g.radius * 0.99
-  return qx * qx + qy * qy + qz * qz < r * r
+  return behindEarth(g, o.x, o.y, o.z, p.x, p.y, p.z)
 }
 
 /**

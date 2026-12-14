@@ -16,7 +16,8 @@ import { useBuilder } from '../store/useBuilder'
 import { useScan } from '../store/useScan'
 import { useRegion } from '../store/useRegion'
 import { tvIsOn } from '../store/tvOn'
-import { viewTapOn } from '../lib/viewTap'
+import { takeEarthTap, takeViewTap, viewTapOn } from '../lib/viewTap'
+import { viewHyperspace } from '../store/useHyperspace'
 import { fingerInput, useFingerInput } from './useFingerInput'
 
 /** Whether VIEW's touch cursor is on now (lib/viewTap.ts viewTapOn), from the stores as they stand. */
@@ -78,6 +79,19 @@ export function placeViewCursor(p: Position): boolean {
   if (samePosition(p, s.cursor)) return false
   s.aimView(p, s.anchorPlane)
   return true
+}
+
+/**
+ * A tap in VIEW with a finger that nothing in the scene claimed (App.tsx onSceneTap): the cursor to the cell it
+ * pointed at (viewTap.pending); a tap on the globe, the place on Earth it pointed at instead, never the plane (owner,
+ * 2026-12-13: "this should basically be turned off when Earth's WGS84 is part of the hit ray"), should the globe's
+ * own click not have taken it (scene/ViewTapLayer.tsx liftTap).
+ */
+export function placeViewTap(): void {
+  const p = takeViewTap()
+  if (p) { placeViewCursor(p); return }
+  const earth = takeEarthTap()
+  if (earth && viewTouchNow()) viewHyperspace(earth.position, 0, earth.label, undefined, null)
 }
 
 /**

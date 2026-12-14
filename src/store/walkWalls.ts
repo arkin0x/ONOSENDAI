@@ -606,6 +606,38 @@ export function carEncloses(car: WallItem, base: Position, q: readonly number[])
   return enclosed(e.mesh, [px, py, pz], clip, part)
 }
 
+/**
+ * The moving part among `items` (their moving placements, where they stand
+ * now) one of whose closed solids holds the point `base` plus `q`
+ * (cyberspace gibsons), or null: a walker its motion, or its own walk, has
+ * put inside it (store/useWalk.ts, contact beginning). A shard whose walls
+ * are not built yet holds nothing.
+ */
+export function movingEncloses(items: readonly WallItem[], base: Position, q: readonly number[]): WallItem | null {
+  for (const w of items) {
+    if (w.inside) continue
+    const e = entries.get(w.key)
+    if (!e || e.first || e.movers.length === 0) continue
+    const g = 2 ** e.shard.unit
+    const { at, clip } = placeOf(e)
+    const px = (Number(base.x - at.x) + q[0]) / g, py = (Number(base.y - at.y) + q[1]) / g, pz = -(Number(base.z - at.z) + q[2]) / g
+    for (let n = 0; n < e.movers.length; n++) {
+      const v = e.movers[n]
+      if (px < v.min[0] || px > v.max[0] || py < v.min[1] || py > v.max[1] || pz < v.min[2] || pz > v.max[2]) continue
+      if (enclosed(e.mesh, [px, py, pz], clip, n)) return v.item
+    }
+  }
+  return null
+}
+
+/** Where `car`'s walls stood at the frame before this one (Mover `prev`), as carMatrix gives where they stand now. False when it is not built. */
+export function carPrevMatrix(car: WallItem, out: Float64Array): boolean {
+  const v = moverOf(car)
+  if (!v) return false
+  out.set(v.prev)
+  return true
+}
+
 /** Working space for carMatrixAt: the part's own motion, a product, and the chain of parts that carry it (carrier first). */
 const atOwn = new Float64Array(16), atNext = new Float64Array(16)
 const atChain: number[] = []

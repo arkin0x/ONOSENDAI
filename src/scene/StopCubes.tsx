@@ -43,7 +43,7 @@ import { destCubePx, planetRadiusPx } from '../lib/hyperspace/earthDots'
 import { earthInRender } from './Earth'
 import { useStopMarks } from '../store/useStopMarks'
 import { useDrawReach } from './buildZoom'
-import { blockRaycast, blockReachPx, nearerBlockUnder } from './blockTap'
+import { blockRaycast, blockReachPx, nearerBlockUnder, reachYields } from './blockTap'
 import { fingerInput } from '../hooks/useFingerInput'
 
 /** The fleet: toned-down bitcoin orange. Only the chosen destination gets
@@ -88,11 +88,14 @@ const FLEET_BLEND = { blending: NormalBlending } as const
 
 /**
  * A tap on a block's cube (its own faces or the wider net, blockTap.ts): selects the block, unless the press travelled
- * past the tap slop (a drag) or another block under the same tap lies nearer the ray on screen (that one has it).
+ * past the tap slop (a drag), another block under the same tap lies nearer the ray on screen (that one has it), or the
+ * cube was met only by its reach and another target claims the tap (a coin, a star, a shard round the block: theirs).
  */
 function tapCube(e: ThreeEvent<MouseEvent>, height: number): void {
   if (e.delta > TAP_SLOP_PX) return
-  if (nearerBlockUnder(e.intersections, e.object)) return
+  const own = e.intersections.find((i) => i.object === e.object)
+  if (nearerBlockUnder(e.intersections, e.object, own)) return
+  if (reachYields(e.intersections, e.object, own, e.ray)) return
   e.stopPropagation()
   markSceneTapHandled()
   selectStopInScene(height)

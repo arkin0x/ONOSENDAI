@@ -9,12 +9,14 @@
  *     tap (App onSceneTap: VIEW's plane, which moves the cursor) never runs;
  *   - a tap clearly off any block (70 px) selects nothing and leaves the tap to the plane;
  *   - a mouse takes 12 px, not a finger's 24;
- *   - between two blocks the one nearer the finger has the tap;
+ *   - between two blocks, a finger off both cubes' faces and within both reaches: the one nearer the finger has it;
+ *   - the reach never takes a tap another target claims (a coin, a star, a shard round the block): theirs, by the
+ *     click and by VIEW's finger; a shard keeps a tap the block's reach only grazes (TapTarget stopTakesTap);
  *   - VIEW's own finger (ViewTapLayer opensUnder) counts a block under it as a press on it (no ghost, no aim).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
-import { Vector3, type Mesh, type PerspectiveCamera } from 'three'
+import { Mesh, Raycaster, Vector2, Vector3, type Intersection, type PerspectiveCamera, type Ray } from 'three'
 import { xyzToCoord } from 'cyberspace-core'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import type { ViewAxes } from '../../lib/space'
@@ -38,6 +40,7 @@ import { setFingerInput } from '../../hooks/useFingerInput'
 import { BLOCK_FINGER_REACH_PX, BLOCK_MOUSE_REACH_PX } from '../blockTap'
 import { opensUnder } from '../ViewTapLayer'
 import { StopCubes } from '../StopCubes'
+import { STOP_TAP, stopTakesTap } from '../TapTarget'
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: -1 } }
 const ZOOM = 4
@@ -76,11 +79,11 @@ beforeEach(() => {
 afterEach(async () => { await r?.unmount() })
 
 /** A view of the place the block is at, at 2^zoom, nothing selected; StopCubes drawn, the camera `distance` cells off. */
-async function scene(size: { width: number; height: number }, height: number, zoom: number, distance: number): Promise<void> {
+async function scene(size: { width: number; height: number }, height: number, zoom: number, distance: number, extra: ReturnType<typeof createElement> | null = null): Promise<void> {
   r = await r3fRoot(size)
   viewStop(getStopByHeight(height)!, 'LOOK', zoom)
   useHyperspace.setState({ viewOwned: false, viewedStop: null })
-  await r.render(createElement(StopCubes, { axes: AXES }))
+  await r.render(createElement('group', null, createElement(StopCubes, { axes: AXES }), extra))
   const cam = r.state().camera as PerspectiveCamera
   cam.position.set(0, 0, distance)
   cam.updateMatrixWorld()
@@ -88,6 +91,31 @@ async function scene(size: { width: number; height: number }, height: number, zo
 }
 
 /** Where a block's cube is on screen, CSS pixels, and how wide. */
+function cubeMesh(height: number): Mesh {
+  let mesh: Mesh | null = null
+  r.state().scene.traverse((o) => { if ((o as Mesh).isMesh && o.userData.height === height) mesh = o as Mesh })
+  expect(mesh).not.toBeNull()
+  return mesh!
+}
+
+/** The ray a finger at (x, y) casts. */
+function rayAt(x: number, y: number): Raycaster {
+  const { width, height } = r.state().size
+  const ray = new Raycaster()
+  ray.setFromCamera(new Vector2((x / width) * 2 - 1, -(y / height) * 2 + 1), r.state().camera)
+  return ray
+}
+
+/** Whether a finger at (x, y) meets the block's cube on its own faces; and within its reach at all. */
+function meets(height: number, x: number, y: number): { face: boolean; reach: boolean } {
+  const m = cubeMesh(height)
+  const face: Intersection[] = []
+  Mesh.prototype.raycast.call(m, rayAt(x, y), face)
+  const any: Intersection[] = []
+  m.raycast(rayAt(x, y), any)
+  return { face: face.length > 0, reach: any.length > 0 }
+}
+
 function onScreen(height: number): { x: number; y: number; px: number } {
   let mesh: Mesh | null = null
   r.state().scene.traverse((o) => { if ((o as Mesh).isMesh && o.userData.height === height) mesh = o as Mesh })
@@ -158,21 +186,79 @@ describe('the reach', () => {
     expect(selected()).toBe(BLOCK)
   })
 
-  it('between two blocks, the one nearer the finger has the tap', async () => {
-    await scene(SIZES[0], BLOCK, ZOOM, 160)
-    const a = onScreen(BLOCK)
-    const n = onScreen(NEIGHBOUR)
-    const gap = Math.hypot(n.x - a.x, n.y - a.y)
-    // Close enough that one finger is within reach of both.
-    expect(gap).toBeLessThan(2 * BLOCK_FINGER_REACH_PX)
-    await r.tap(a.x + (n.x - a.x) * 0.7, a.y + (n.y - a.y) * 0.7)
+  it('between two blocks, a finger off both cubes and within both reaches: the one nearer the finger has the tap', async () => {
+    await scene(SIZES[0], BLOCK, ZOOM, 200)
+    /** A finger `f` of the way from BLOCK to NEIGHBOUR, 14 px off the line between them: off both cubes' faces. */
+    const between = (f: number): { x: number; y: number } => {
+      const a = onScreen(BLOCK)
+      const n = onScreen(NEIGHBOUR)
+      const gap = Math.hypot(n.x - a.x, n.y - a.y)
+      expect(gap).toBeGreaterThan(12)
+      expect(gap).toBeLessThan(26)
+      const px = -(n.y - a.y) / gap, py = (n.x - a.x) / gap
+      const at = { x: a.x + (n.x - a.x) * f + px * 14, y: a.y + (n.y - a.y) * f + py * 14 }
+      // Only the reach decides: neither cube is met on its faces, both are within reach.
+      for (const h of [BLOCK, NEIGHBOUR]) expect(meets(h, at.x, at.y)).toEqual({ face: false, reach: true })
+      return at
+    }
+    const toNeighbour = between(0.75)
+    await r.tap(toNeighbour.x, toNeighbour.y)
     expect(selected()).toBe(NEIGHBOUR)
     await deselect()
     // The view moved onto the neighbour with its selection (no rig here to follow it): where they are now.
-    const a2 = onScreen(BLOCK)
-    const n2 = onScreen(NEIGHBOUR)
-    await r.tap(a2.x + (n2.x - a2.x) * 0.3, a2.y + (n2.y - a2.y) * 0.3)
+    const toBlock = between(0.25)
+    await r.tap(toBlock.x, toBlock.y)
     expect(selected()).toBe(BLOCK)
+  })
+})
+
+/** A target that claims a tap (a coin, a star, a shard: TapTarget's judge on its userData), `px` across, at (x, y) on screen at the block's depth. */
+function claimer(at: Vector3, side: number, onTap: () => void, userData: Record<string, unknown> = {}): ReturnType<typeof createElement> {
+  return createElement('mesh', {
+    position: at.toArray(), scale: [side, side, side], onClick: onTap,
+    userData: { tapJudge: (_ray: Ray, d: number) => ({ distance: d, soft: false }), ...userData },
+  }, createElement('boxGeometry'))
+}
+
+/** The render point at (x, y) on screen at the depth of the block's cube. */
+function atScreen(height: number, x: number, y: number): Vector3 {
+  const cam = r.state().camera
+  const m = cubeMesh(height).getWorldPosition(new Vector3())
+  const z = m.clone().project(cam).z
+  const { width, height: h } = r.state().size
+  return new Vector3((x / width) * 2 - 1, -(y / h) * 2 + 1, z).unproject(cam)
+}
+
+describe('the reach never takes a tap another target claims', () => {
+  for (const [name, userData] of [['a coin or a star', {}], ['a shard round the block (it leaves the block its faces)', { yieldsToStops: true, aimAt: () => null }]] as const) {
+    it(`${name} 18 px off a small cube: the tap is the target's, by the click and by VIEW's finger; on the cube, the block's`, async () => {
+      // Where the target goes: found with the scene drawn once without it.
+      await scene(SIZES[0], BLOCK, ZOOM, 100)
+      const b = onScreen(BLOCK)
+      const where = atScreen(BLOCK, b.x, b.y - 18)
+      const side = where.distanceTo(atScreen(BLOCK, b.x + 6, b.y - 18))
+      await r.unmount()
+      let taps = 0
+      await scene(SIZES[0], BLOCK, ZOOM, 100, claimer(where, side, () => { taps++ }, userData))
+      expect(meets(BLOCK, b.x, b.y - 18)).toEqual({ face: false, reach: true })
+      await r.tap(b.x, b.y - 18)
+      expect(selected()).toBeNull()
+      expect(taps).toBe(1)
+      const st = r.state()
+      const canvas = { getBoundingClientRect: () => ({ left: 0, top: 0, width: st.size.width, height: st.size.height }) } as unknown as HTMLElement
+      // VIEW's finger there: the target's (a coin opens; a shard is aimed at, as without the block), never the block's.
+      expect(opensUnder(st.camera, canvas, b.x, b.y - 18, st.internal.interaction)).toBe(!('aimAt' in userData))
+      // On the cube itself: the block's.
+      await r.tap(b.x, b.y)
+      expect(selected()).toBe(BLOCK)
+    })
+  }
+
+  it("a shard keeps a tap the block's reach only grazes; one on the block's faces is the block's (stopTakesTap)", () => {
+    const cube = Object.assign(new Mesh(), { userData: { tapPriority: STOP_TAP } })
+    const shard = { userData: { tapJudge: () => ({ distance: 5, soft: false }), yieldsToStops: true } }
+    expect(stopTakesTap([{ object: shard as never, distance: 4 }, { object: cube, distance: 5, distanceToRay: 0.3 } as never], () => false)).toBe(false)
+    expect(stopTakesTap([{ object: shard as never, distance: 4 }, { object: cube, distance: 5 }], () => false)).toBe(true)
   })
 })
 

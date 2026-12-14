@@ -9,7 +9,7 @@
  * the camera's distance from what it orbits, the viewed block and the focus. Photographed before and after.
  *
  * Checked (MODE=after): the tap selected a block; the zoom never went up; the orbit never grew past 2% over what it
- * was. MODE=before records and photographs only.
+ * was, nor the camera's distance from Earth's centre (the globe's size on screen). MODE=before records and photographs only.
  *
  * Never publishes: LOCAL mode, and every EVENT the page sends over any socket is answered here with OK false and
  * never reaches a relay (REQ, COUNT and CLOSE pass).
@@ -39,13 +39,19 @@ const check = (ok, what) => { if (MODE === 'before') { console.log(`info ${what}
 const browser = await chromium.launch({ ...(process.env.CHANNEL ? { channel: process.env.CHANNEL } : {}), args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
 const settle = (page, ms = 600) => page.waitForTimeout(ms)
 
-/** The view as it stands: zoom, orbit distance, the viewed block, the focus. */
-const look = (page) => page.evaluate(() => {
+/** The view as it stands: zoom, orbit distance, the camera's distance from Earth's centre (the globe's size), the viewed block, the focus. */
+const look = (page) => page.evaluate(async () => {
   const h = window.__hyper.store.getState()
   const s = window.__store.getState()
   const rig = window.__rig?.()
   const orbit = rig ? Math.hypot(rig.position[0] - rig.target[0], rig.position[1] - rig.target[1], rig.position[2] - rig.target[2]) : null
-  return { scaleExp: s.scaleExp, orbit: orbit === null ? null : Math.round(orbit * 100) / 100, viewedStop: h.viewedStop, viewOwned: h.viewOwned, focus: s.focus?.label ?? null, branch: window.__rigLast?.branch ?? null }
+  const { earthInRender } = await import('/src/scene/Earth.tsx')
+  // In the frame the rig draws (a landing moves the drawn anchor a commit after the store's, lib/renderFrame.ts).
+  const { committedAnchor } = await import('/src/lib/renderFrame.ts')
+  const g = s.anchorPlane === 0 ? earthInRender(committedAnchor() ?? s.anchor, s.scaleExp, 0, s.axes()) : null
+  const fromCentre = rig && g ? Math.hypot(rig.position[0] - g.centre[0], rig.position[1] - g.centre[1], rig.position[2] - g.centre[2]) : null
+  const r2 = (v) => (v === null ? null : Math.round(v * 100) / 100)
+  return { scaleExp: s.scaleExp, orbit: r2(orbit), fromCentre: r2(fromCentre), viewedStop: h.viewedStop, viewOwned: h.viewOwned, focus: s.focus?.label ?? null, branch: window.__rigLast?.branch ?? null }
 })
 
 /**
@@ -156,6 +162,7 @@ async function run(size) {
   check(after.viewedStop !== null || (crowded && /^EARTH · /.test(after.focus ?? '')), `${size.name}: the tap selected a block, or on a crowded globe the place (${after.viewedStop}, ${after.focus})`)
   check(series.every((s) => s.scaleExp <= before.scaleExp), `${size.name}: the zoom never went up from 2^${before.scaleExp} (${series.map((s) => s.scaleExp).join(',')})`)
   check(series.every((s) => s.orbit <= before.orbit * 1.02), `${size.name}: the orbit never grew from ${before.orbit} (${series.map((s) => s.orbit).join(',')})`)
+  check(series.every((s) => s.fromCentre <= before.fromCentre * 1.02), `${size.name}: the camera never backed off Earth (the globe never shrank) from ${before.fromCentre} (${series.map((s) => s.fromCentre).join(',')})`)
   if (size.touch && process.env.PORTS !== '0') await portTap(page, size)
   await ctx.close()
 }

@@ -8,9 +8,10 @@
  *   - the zoom stays 2^52;
  *   - the orbit kept as it was (Scene's focus-glide before the fix) puts the camera the planet's radius farther from
  *     its centre: the zoom out, measured;
- *   - the hold (lib/hyperspace/planetHold.ts) eases the orbit IN, never out, and the camera stays as far from the
- *     planet's centre as it was, for a block facing the camera, on the limb, and turned away;
- *   - never nearer than the orbit's least (two cells), so a block one cell across is never passed.
+ *   - the hold (lib/hyperspace/planetHold.ts) keeps the camera as far from the planet's centre as it was: in for a
+ *     block facing the camera or on the limb, out for one turned away, never inside the planet;
+ *   - never nearer than the orbit's least (two cells), so a block one cell across is never passed, nor past its most.
+ * The rig itself (a pick, a scrub to the far side, EARTH again, a dolly during the hold) is earthHoldRig.test.tsx.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -26,12 +27,12 @@ import { getStopByHeight, getStopIndex, useHyperspace } from '../../store/useHyp
 import { appendStops, mergeAll } from '../../lib/hyperspace/compactIndex'
 import { landfallCoordApprox } from '../../lib/hyperspace/landfall'
 import { EARTH_SCALE_EXP } from '../../lib/hyperspace/interest'
-import { easeOrbitTo, planetHoldDistance, type Vec3 } from '../../lib/hyperspace/planetHold'
+import { PLANET_CLEARANCE, easeOrbitTo, planetFrameDistance, planetHoldDistance, type Vec3 } from '../../lib/hyperspace/planetHold'
 import { earthRadiusCells } from '../../lib/earthSurface'
 import { markerCentre, type ViewAxes } from '../../lib/space'
 import { selectStopInScene, stopPosition, viewEarth } from '../../hud/HyperspacePanel'
 import { earthInRender } from '../Earth'
-import { ORBIT_MIN_DISTANCE } from '../camera'
+import { ORBIT_MAX_DISTANCE, ORBIT_MIN_DISTANCE } from '../camera'
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: -1 } }
 const LAND = 720021
@@ -84,7 +85,7 @@ describe('compass > EARTH > a block tapped', () => {
     expect(len(sub(kept, earth.centre)) - ORBIT).toBeCloseTo(radius, 0)
 
     // The hold: the orbit comes in by the radius, the camera as far from the planet as it was.
-    const d = planetHoldDistance(target, offset, earth.centre, len(sub(cam, earth.centre)), ORBIT, ORBIT_MIN_DISTANCE)
+    const d = planetHoldDistance(target, offset, earth.centre, len(sub(cam, earth.centre)), radius, ORBIT_MIN_DISTANCE, ORBIT_MAX_DISTANCE)!
     expect(d).toBeLessThan(ORBIT)
     expect(d).toBeCloseTo(ORBIT - radius, 1)
     expect(len(sub(along(target, offset, d), earth.centre))).toBeCloseTo(ORBIT, 6)
@@ -96,28 +97,43 @@ describe('planetHoldDistance', () => {
   const C: Vec3 = [0, 0, 0]
 
   it('a block facing the camera: the orbit comes in by the radius', () => {
-    expect(planetHoldDistance([0, 0, R], [0, 0, 1], C, ORBIT, ORBIT, ORBIT_MIN_DISTANCE)).toBeCloseTo(ORBIT - R, 9)
+    expect(planetHoldDistance([0, 0, R], [0, 0, 1], C, ORBIT, R, ORBIT_MIN_DISTANCE, ORBIT_MAX_DISTANCE)).toBeCloseTo(ORBIT - R, 9)
   })
 
   it('a block on the limb: in a little, the camera as far from the planet as before', () => {
-    const d = planetHoldDistance([R, 0, 0], [0, 0, 1], C, ORBIT, ORBIT, ORBIT_MIN_DISTANCE)
+    const d = planetHoldDistance([R, 0, 0], [0, 0, 1], C, ORBIT, R, ORBIT_MIN_DISTANCE, ORBIT_MAX_DISTANCE)!
     expect(d).toBeCloseTo(Math.sqrt(ORBIT * ORBIT - R * R), 9)
     expect(d).toBeLessThan(ORBIT)
   })
 
-  it('a block turned away (where the line would need the camera farther off): the orbit it had, never more', () => {
-    expect(planetHoldDistance([0, 0, -R], [0, 0, 1], C, ORBIT, ORBIT, ORBIT_MIN_DISTANCE)).toBe(ORBIT)
+  it('a block turned away: the camera stays as far from the centre, on its side, the orbit through the planet', () => {
+    expect(planetHoldDistance([0, 0, -R], [0, 0, 1], C, ORBIT, R, ORBIT_MIN_DISTANCE, ORBIT_MAX_DISTANCE)).toBeCloseTo(ORBIT + R, 9)
   })
 
-  it('at every angle and depth: never farther than the orbit, never nearer than its least', () => {
+  it('after a pick held the orbit in (14 cells), a block turned away is still framed from outside the planet', () => {
+    // The review's case: the orbit at 14, the camera 26 from the centre; the far-side block 38 back, not 14 (3 cells
+    // from the centre, inside Earth).
+    expect(planetHoldDistance([0, 0, -R], [0, 0, 1], C, ORBIT, R, ORBIT_MIN_DISTANCE, ORBIT_MAX_DISTANCE)).toBeGreaterThan(ORBIT)
+  })
+
+  it('at every angle and depth: the camera outside the planet, as far from it as it was, within the orbit\'s limits', () => {
     for (let a = 0; a < 360; a += 15) {
       for (const D of [R + 0.5, R + 3, 26, 60, 96]) {
         const t: Vec3 = [R * Math.cos((a * Math.PI) / 180), 0, R * Math.sin((a * Math.PI) / 180)]
-        const d = planetHoldDistance(t, [0.3, 0.2, 1], C, D, ORBIT, ORBIT_MIN_DISTANCE)
-        expect(d).toBeLessThanOrEqual(ORBIT)
+        const dir: Vec3 = [0.3, 0.2, 1]
+        const d = planetHoldDistance(t, dir, C, D, R, ORBIT_MIN_DISTANCE, ORBIT_MAX_DISTANCE)!
+        expect(d).toBeLessThanOrEqual(ORBIT_MAX_DISTANCE)
         expect(d).toBeGreaterThanOrEqual(ORBIT_MIN_DISTANCE)
+        const at = len(along(t, dir, d))
+        expect(at).toBeGreaterThanOrEqual(R * PLANET_CLEARANCE - 1e-9)
+        if (d > ORBIT_MIN_DISTANCE && d < ORBIT_MAX_DISTANCE) expect(at).toBeCloseTo(Math.max(D, R * PLANET_CLEARANCE), 6)
       }
     }
+  })
+
+  it('EARTH frames the globe at its standard 26, never inside it', () => {
+    expect(planetFrameDistance(ORBIT, R, ORBIT_MIN_DISTANCE, ORBIT_MAX_DISTANCE)).toBe(ORBIT)
+    expect(planetFrameDistance(ORBIT, 40, ORBIT_MIN_DISTANCE, ORBIT_MAX_DISTANCE)).toBeCloseTo(40 * PLANET_CLEARANCE, 9)
   })
 
   it('the ease goes in smoothly and never past its mark', () => {

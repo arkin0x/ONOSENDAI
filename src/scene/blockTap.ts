@@ -14,10 +14,16 @@
  *
  * VIEW's own tap (scene/ViewTapLayer.tsx) asks stopUnder too: a finger on a block draws no ghost and no grid, and
  * held still it stays a press on the block, whose click selects it, as a press on a star does.
+ *
+ * The wider net is a guess at what the finger meant, so it never takes a tap another target claims (reachYields): a
+ * coin, a star, a message, a flare, an avatar, or a shard round the block (the Cyber City's pieces at block 500,000
+ * leave a block its tap only on its own faces, TapTarget stopTakesTap). opensUnder asks every frame a finger is held,
+ * so the net allocates nothing when asked from there.
  */
 
-import { Mesh, Vector3, type Intersection, type Object3D, type PerspectiveCamera, type Raycaster } from 'three'
-import { STOP_TAP } from './TapTarget'
+import { Mesh, Vector3, type Intersection, type Object3D, type PerspectiveCamera, type Ray, type Raycaster } from 'three'
+import { STOP_TAP, blockReachHit, type TapJudge } from './TapTarget'
+import { blockedNearer } from './TapOccluder'
 
 /** How far from a block's middle on screen a finger still takes it, CSS pixels: a 48 px target. */
 export const BLOCK_FINGER_REACH_PX = 24
@@ -34,6 +40,10 @@ export function blockReachPx(finger: boolean): number {
 
 const centre = new Vector3()
 const closest = new Vector3()
+const toCentre = new Vector3()
+// stopUnder's own: one hit, reused, while it asks (it reads the distance and lets go before the next).
+let probing = false
+const probeHit: Intersection = { distance: 0, distanceToRay: 0, point: new Vector3(), object: null as unknown as Object3D }
 
 /** Whether the line from the eye `o` to `p` passes inside the globe (a hair under its radius, so a block on the near crust stays seen). Pure. */
 export function hiddenByGlobe(g: BlockGlobe, o: Vector3, p: Vector3): boolean {
@@ -64,7 +74,7 @@ export function blockRaycast(
     if (!cam || !(cam as { isPerspectiveCamera?: boolean }).isPerspectiveCamera || !(height > 0)) return
     const ray = raycaster.ray
     this.getWorldPosition(centre)
-    const t = centre.clone().sub(ray.origin).dot(ray.direction)
+    const t = toCentre.subVectors(centre, ray.origin).dot(ray.direction)
     if (!(t > raycaster.near && t < raycaster.far)) return
     ray.at(t, closest)
     const miss = closest.distanceTo(centre)
@@ -72,7 +82,13 @@ export function blockRaycast(
     if (miss > reachPx() * perPx * t) return
     const g = globe()
     if (g && hiddenByGlobe(g, ray.origin, centre)) return
-    hits.push({ distance: t, distanceToRay: miss, point: closest.clone(), object: this })
+    if (probing) {
+      probeHit.distance = t
+      probeHit.distanceToRay = miss
+      probeHit.point.copy(closest)
+      probeHit.object = this
+      hits.push(probeHit)
+    } else hits.push({ distance: t, distanceToRay: miss, point: closest.clone(), object: this })
   }
 }
 
@@ -96,21 +112,51 @@ export function nearerBlockUnder(
   return intersections.some((i) => i.object !== self && i.object.userData?.tapPriority === STOP_TAP && offRay(i) < mine)
 }
 
+/**
+ * Whether a block's hit (`own`, `self`'s) is only its fingertip reach (TapTarget blockReachHit) and another target under
+ * the same tap claims it (`intersections`, R3F's, each tap target's own judge, as its click would; one the blocks hide
+ * claims nothing, TapOccluder): then the tap is that target's, and the block lets the event travel on to it. Pure.
+ */
+export function reachYields(
+  intersections: ReadonlyArray<{ object: Object3D; distance: number; distanceToRay?: number }>, self: Object3D, own: { object: unknown; distanceToRay?: number } | undefined, ray: Ray,
+): boolean {
+  if (!own || !blockReachHit(own)) return false
+  return intersections.some((i) => {
+    if (i.object === self) return false
+    const judge = i.object.userData?.tapJudge as TapJudge | undefined
+    const claim = judge?.(ray, i.distance)
+    return !!claim && !blockedNearer(intersections, claim.distance)
+  })
+}
+
 const stopHits: Intersection[] = []
+const found = { object: null as unknown as Object3D, distance: 0, reach: false }
 
 /**
  * The nearest hyperspace block a ray meets among `targets` (R3F's tap targets: a cube, the landfall dots, the nearest
- * port's dot), by each one's own raycast (the wider nets above and StopField's fingerPick), as its click would; null
- * when none. Read by VIEW's tap (ViewTapLayer opensUnder): a finger on a block is a press on it.
+ * port's dot), by each one's own raycast (the wider nets above and StopField's fingerPick), as its click would, and
+ * whether by a cube's reach only (TapTarget blockReachHit); null when none. Read by VIEW's tap (ViewTapLayer opensUnder)
+ * every frame a finger is held: a finger on a block is a press on it. The answer is reused by the next call.
  */
-export function stopUnder(raycaster: Raycaster, targets: ReadonlyArray<Object3D>): { object: Object3D; distance: number } | null {
-  let best: { object: Object3D; distance: number } | null = null
-  for (const o of targets) {
-    if (o.userData?.tapPriority !== STOP_TAP) continue
+export function stopUnder(raycaster: Raycaster, targets: ReadonlyArray<Object3D>): { readonly object: Object3D; readonly distance: number; readonly reach: boolean } | null {
+  let any = false
+  probing = true
+  try {
+    for (const o of targets) {
+      if (o.userData?.tapPriority !== STOP_TAP) continue
+      stopHits.length = 0
+      o.raycast(raycaster, stopHits)
+      for (const h of stopHits) {
+        if (any && h.distance >= found.distance) continue
+        any = true
+        found.object = o
+        found.distance = h.distance
+        found.reach = blockReachHit(h)
+      }
+    }
+  } finally {
+    probing = false
     stopHits.length = 0
-    o.raycast(raycaster, stopHits)
-    for (const h of stopHits) if (!best || h.distance < best.distance) best = { object: o, distance: h.distance }
   }
-  stopHits.length = 0
-  return best
+  return any ? found : null
 }

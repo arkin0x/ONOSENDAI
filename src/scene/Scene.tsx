@@ -76,7 +76,7 @@ import { EarthPatch } from './EarthPatch'
 import { SphereOfInterest } from './SphereOfInterest'
 import { EarthPin } from './EarthPin'
 import { interestSphere, onEarthSurface, sphereFrameDistance } from '../lib/hyperspace/interest'
-import { easeOrbitTo, planetHoldDistance } from '../lib/hyperspace/planetHold'
+import { easeOrbitTo, planetFrameDistance, planetHoldDistance } from '../lib/hyperspace/planetHold'
 import { Cursor } from './Cursor'
 import { HyperspaceCone } from './HyperspaceCone'
 import { CyberspaceLattice } from './CyberspaceLattice'
@@ -143,6 +143,8 @@ import { DollyEase, followBy, followTau, OrbitUndo, POLE_MARGIN } from '../lib/c
 
 /** Starting distance from the cursor, in cells. Orbit takes over from here. */
 const START_DISTANCE = 26
+/** Earth's centre on each axis (HyperspacePanel viewEarth, Earth.tsx): EARTH's focus. */
+const EARTH_CENTRE = 1n << 84n
 
 
 /**
@@ -749,10 +751,12 @@ export function Rig(): JSX.Element {
   // the previous focus effect saw, so the next one can tell a move within
   // the same view from a change of subject.
   const glideLeft = useRef(0)
-  // A pick on Earth at the zoom you are at (a block, a place): the camera keeps its distance from the planet and the
-  // orbit comes in, never out (lib/hyperspace/planetHold.ts; owner, 2026-12-13). 'armed' by the focus effect, measured
-  // on the next frame (the orbit to ease to), eased over the glide; given up when anything else takes the camera.
-  const planetHold = useRef<'armed' | { to: number } | null>(null)
+  // A pick on Earth at the zoom you are at (a block, a place): the camera keeps its distance from the planet's centre
+  // and the orbit changes instead (lib/hyperspace/planetHold.ts; owner, 2026-12-13); EARTH at the zoom you are at
+  // frames the globe at its standard distance. Armed by the focus effect ('pick', 'centre'), measured on the next frame
+  // (the orbit to ease to), eased over the glide. Given up the moment anything else moves the camera: a drag, a pinch or
+  // the wheel (the controls' start), a fly, WALK, a change of zoom, or any change of the orbit it did not make itself.
+  const planetHold = useRef<{ armed: 'pick' | 'centre' } | { to: number; last: number; scaleExp: number } | null>(null)
   const holdVec = useMemo(() => new Vector3(), [])
   // The camera's offset from its target as last drawn. A cut that keeps the
   // orbit reads it from here rather than from the controls at effect time: by
@@ -791,7 +795,7 @@ export function Rig(): JSX.Element {
   // the wheel alike): the tutorial's shots stand down and leave it with them.
   useEffect(() => {
     const c = controls.current as unknown as { addEventListener?: (t: string, f: () => void) => void; removeEventListener?: (t: string, f: () => void) => void } | null
-    const standDown = (): void => { clearTutorialZoom(); setTutorialFrame(null); setTutorialRestore(null) }
+    const standDown = (): void => { clearTutorialZoom(); setTutorialFrame(null); setTutorialRestore(null); planetHold.current = null }
     c?.addEventListener?.('start', standDown)
     return () => c?.removeEventListener?.('start', standDown)
   }, [])
@@ -914,8 +918,13 @@ export function Rig(): JSX.Element {
       if (cells < GLIDE_MAX_CELLS) {
         glideLeft.current = GLIDE_SECONDS
         // A block or a place picked on Earth: the orbit kept would carry the camera back from the planet by as far as
-        // the pick came forward (from EARTH's centre to the crust, the planet's radius), a zoom out. Held instead.
-        if (s.anchorPlane === 0 && s.focus !== null && onEarthSurface(s.focus.position)) planetHold.current = 'armed'
+        // the pick came forward (from EARTH's centre to the crust, the planet's radius), a zoom out. Held instead. EARTH
+        // itself (the planet's centre) frames the globe at its standard distance, as it does from any other zoom.
+        if (s.anchorPlane === 0 && s.focus !== null) {
+          const p = s.focus.position
+          if (p.x === EARTH_CENTRE && p.y === EARTH_CENTRE && p.z === EARTH_CENTRE) planetHold.current = { armed: 'centre' }
+          else if (onEarthSurface(p)) planetHold.current = { armed: 'pick' }
+        }
         return
       }
       const offset = keptOffset()
@@ -1321,15 +1330,21 @@ export function Rig(): JSX.Element {
 
     // A pick on Earth just made (planetHold, armed by the focus effect): the orbit to ease to, measured before the
     // camera moves with the pick, from its distance from the planet's centre now and the angle it looks from.
-    if (planetHold.current === 'armed') {
+    const armed = planetHold.current
+    if (armed !== null && 'armed' in armed) {
       const globe = earthInRender(drawnAnchor, s.scaleExp, s.anchorPlane, s.axes())
       const off = holdVec.copy(c.object.position).sub(smooth.current)
       const orbit = off.length()
+      const max = c.maxDistance
+      let to: number | null = null
       if (globe && orbit > 1e-4) {
         const [cx, cy, cz] = globe.centre
         const fromCentre = Math.hypot(c.object.position.x - cx, c.object.position.y - cy, c.object.position.z - cz)
-        planetHold.current = { to: planetHoldDistance([tx, ty, tz], [off.x, off.y, off.z], globe.centre, fromCentre, orbit, ORBIT_MIN_DISTANCE) }
-      } else planetHold.current = null
+        to = armed.armed === 'centre'
+          ? planetFrameDistance(START_DISTANCE, globe.radius, ORBIT_MIN_DISTANCE, max)
+          : planetHoldDistance([tx, ty, tz], [off.x, off.y, off.z], globe.centre, fromCentre, globe.radius, ORBIT_MIN_DISTANCE, max)
+      }
+      planetHold.current = to === null ? null : { to, last: orbit, scaleExp: s.scaleExp }
     }
 
     // The camera moves with what it is framing, by the same eased step, which
@@ -1337,16 +1352,20 @@ export function Rig(): JSX.Element {
     // never stands still and turns to watch the cursor.
     followBy(c.object.position, smooth.current, dx, dy, dz)
 
-    // ...but for a pick on Earth, whose orbit eases in to its hold over the glide, along the angle it has; a finger or
-    // the mouse on the scene, a fly or WALK takes the camera and ends it.
+    // ...but for a pick on Earth or EARTH itself, whose orbit eases to its hold over the glide, along the angle it has.
+    // Anything else that moved the orbit has the camera, and the hold lets go: a finger or the mouse on the scene, the
+    // wheel or a pinch (the controls' start, above), a fly, WALK, a new zoom, or an orbit not as the hold left it (a
+    // dolly in or out it never fights, however it came).
     const hold = planetHold.current
-    if (hold !== null && typeof hold === 'object') {
+    if (hold !== null && 'to' in hold) {
       const off = holdVec.copy(c.object.position).sub(smooth.current)
       const cur = off.length()
-      if (pressed() > 0 || viewRig.flying || s.walking || !(cur > 1e-4)) planetHold.current = null
+      if (pressed() > 0 || viewRig.flying || s.walking || s.scaleExp !== hold.scaleExp || !(cur > 1e-4) ||
+        Math.abs(cur - hold.last) > 1e-3 * Math.max(1, hold.last)) planetHold.current = null
       else {
         const nd = easeOrbitTo(cur, hold.to, handDt, GLIDE_TAU)
         c.object.position.copy(smooth.current).addScaledVector(off.divideScalar(cur), nd)
+        hold.last = nd
         if (Math.abs(nd - hold.to) < 0.01) planetHold.current = null
       }
     }

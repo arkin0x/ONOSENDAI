@@ -160,9 +160,10 @@ export function opensUnder(camera: Camera, canvas: HTMLElement, clientX: number,
   ray.setFromCamera(ndc, camera)
   const claim = nearestTapClaim(ray, targets)
   // A hyperspace block under the finger (blockTap.ts stopUnder, by its own wider net): its click selects it, unless a
-  // tap target stands in front of it that keeps the tap (a city piece round the block leaves it, TapTarget yieldsToStops).
+  // tap target stands in front of it that keeps the tap (a city piece round the block leaves it, TapTarget
+  // yieldsToStops), or the finger is only within the block's reach and any target claims the tap (blockTap reachYields).
   const block = stopUnder(ray, targets)
-  if (block && (!claim || block.distance <= claim.distance || claim.object.userData.yieldsToStops === true)) return true
+  if (block && (!claim || (!block.reach && (block.distance <= claim.distance || claim.object.userData.yieldsToStops === true)))) return true
   return claim !== null && !claim.object.userData.aimAt
 }
 

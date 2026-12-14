@@ -64,7 +64,7 @@ import { cameraPose } from '../lib/cameraPose'
 import { useTerrainVolume } from '../hooks/useTerrainVolume'
 import { useHyperspace } from '../store/useHyperspace'
 import { useWorkshop } from '../store/useWorkshop'
-import { useLayers } from '../store/useLayers'
+import { terrainVolumeWanted, useLayers } from '../store/useLayers'
 import { useViewWindow } from '../hooks/useViewWindow'
 import { useTargets } from '../hooks/useTargets'
 import { Avatar } from './Avatar'
@@ -96,6 +96,7 @@ import { RegionSelectBox } from './RegionSelectBox'
 import { Rooms } from './Rooms'
 import { SectorBox } from './SectorBox'
 import { ShaderPointField } from './ShaderPointField'
+import { TerrainNebula } from './TerrainNebula'
 import { SecretRegions } from './SecretRegions'
 import { SpawnMarker } from './SpawnMarker'
 import { TutorialBoxMark, TutorialTarget } from './TutorialTarget'
@@ -198,10 +199,17 @@ function FrameCommit(): null {
  * and World rendering all of them again at each landing was a long task per
  * step of a walk (owner's diag, 2026-11-21).
  */
-function TerrainField({ axes, idle }: { axes: ViewAxes; idle: boolean }): JSX.Element | null {
+function TerrainField({ axes, idle, dots, nebulas }: { axes: ViewAxes; idle: boolean; dots: boolean; nebulas: boolean }): JSX.Element | null {
   const win = useViewWindow()
   const volume = useTerrainVolume(win, axes, idle)
-  return idle ? null : <ShaderPointField volume={volume} win={win} />
+  if (idle) return null
+  return (
+    <>
+      {dots && <ShaderPointField volume={volume} win={win} />}
+      {/* Clouds where K is extreme, from the same volume (Settings > Nebulas). */}
+      {nebulas && <TerrainNebula volume={volume} win={win} />}
+    </>
+  )
 }
 
 /** The target and presence markers, which follow where you stand (useTargets): their own component, as TerrainField. */
@@ -224,12 +232,14 @@ export function World(): JSX.Element {
   const scrubbing = useHyperspace((s) => s.scrubHeight !== null)
   const offThing = useCyberspace((s) => s.focus?.view === true && !(s.focus.named !== undefined && samePosition(s.cursor, s.focus.named.position)))
   const hyperView = (owned && !offThing) || scrubbing
-  // The two layers the View panel can turn off (store/useLayers).
-  // The dots switched off suspend exactly as a hyperspace view does: no scans,
-  // no terrain runs queued, no per-frame uniforms. Only drawing changes.
+  // The layers the View panel can turn off (store/useLayers).
+  // The dots and the nebulas both switched off suspend exactly as a hyperspace
+  // view does: no scans, no terrain runs queued, no per-frame uniforms. Either
+  // one on keeps the volume both are drawn from. Only drawing changes.
   const dotsOn = useLayers((s) => s.dots)
+  const nebulasOn = useLayers((s) => s.nebulas)
   const boxesOn = useLayers((s) => s.boxes)
-  const dotsIdle = hyperView || !dotsOn
+  const fieldIdle = hyperView || !terrainVolumeWanted({ dots: dotsOn, nebulas: nebulasOn })
   // Cyberspace TV draws the tape, not today: the space itself stays, and
   // everything that is about now (you, your cursor, the people here, what
   // you have found) steps aside for the avatars on tape (TvLayer).
@@ -240,7 +250,7 @@ export function World(): JSX.Element {
       <group>
         <FrameCommit />
         <BlackSun axes={axes} />
-        <TerrainField axes={axes} idle={dotsIdle} />
+        <TerrainField axes={axes} idle={fieldIdle} dots={dotsOn} nebulas={nebulasOn} />
         {boxesOn && <Rooms axes={axes} />}
         <SectorBox axes={axes} />
         <Earth axes={axes} />
@@ -262,7 +272,7 @@ export function World(): JSX.Element {
       <HiddenAudio axes={axes} />
       {/* At infinity, so it draws behind everything regardless of tree order. */}
       <BlackSun axes={axes} />
-      <TerrainField axes={axes} idle={dotsIdle} />
+      <TerrainField axes={axes} idle={fieldIdle} dots={dotsOn} nebulas={nebulasOn} />
       {boxesOn && <Rooms axes={axes} />}
       <SectorBox axes={axes} />
       <Earth axes={axes} />

@@ -9,8 +9,8 @@
  * The rows sit under five subheadings with a thin rule between them, in the
  * owner's order (arkinox, 2026-11-22: "let's group the settings in the
  * Settings panel with subheadings and HRs"; SETTINGS_GROUPS below):
- * Protocol visualization (chain trail, chain settling, terrain dots, hX
- * boxes, hX boundaries, chunk outlines, chunk walls up close, region keys,
+ * Protocol visualization (chain trail, chain settling, terrain dots,
+ * nebulas, hX boxes, hX boundaries, chunk outlines, chunk walls up close, region keys,
  * spatial audio), Movement (gravity, hard mode gravity, fluid walk, optimize
  * chain), Interface (look sphere, ask before a wasted smash, no HUD, XOR
  * BITS), Effects (headlamp, glow, hide avatar,
@@ -138,8 +138,13 @@ export const CHUNK_OUTLINES_TITLE = 'Chunk outlines'
 export const CHUNK_WALLS_ROW = 'view-chunk-walls'
 export const CHUNK_WALLS_TITLE = 'Chunk walls up close'
 
+/** The Nebulas row (owner, 2026-12-14): clouds where terrain K is extreme. */
+export const NEBULAS_ROW = 'view-nebulas'
+export const NEBULAS_TITLE = 'Nebulas'
+export const NEBULAS_HINT = 'Clouds where terrain is extreme: blue is easy to hop to, red is hard.'
+
 export const SETTINGS_GROUPS: ReadonlyArray<{ id: string; title: string; rows: readonly string[] }> = [
-  { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', HX_WALLS_ROW, CHUNK_OUTLINES_ROW, CHUNK_WALLS_ROW, 'view-region-keys', 'view-spatial-audio'] },
+  { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', NEBULAS_ROW, 'view-hx-boxes', HX_WALLS_ROW, CHUNK_OUTLINES_ROW, CHUNK_WALLS_ROW, 'view-region-keys', 'view-spatial-audio'] },
   { id: 'movement', title: 'Movement', rows: ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', WALK_LIMITS_ROW] },
   { id: 'interface', title: 'Interface', rows: ['view-walk-look', 'view-smash-ask', 'view-no-hud', 'view-xor-bits'] },
   { id: 'effects', title: 'Effects', rows: ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx'] },
@@ -148,6 +153,7 @@ export const SETTINGS_GROUPS: ReadonlyArray<{ id: string; title: string; rows: r
 
 export function ViewPanel(): JSX.Element {
   const dots = useLayers((s) => s.dots)
+  const nebulas = useLayers((s) => s.nebulas)
   const boxes = useLayers((s) => s.boxes)
   const walkAvatarHidden = useLayers((s) => s.walkAvatarHidden)
   const walkLookSphere = useLayers((s) => s.walkLookSphere)
@@ -185,13 +191,22 @@ export function ViewPanel(): JSX.Element {
     // A dot's color is the terrain K of its cell, the height of the temporal
     // tree a hop there has to compute: navy for K 0 up through teal, green
     // and amber to hot pink at K 16 (ShaderPointField, palette TERRAIN_STOPS).
-    // Hiding them also stops the terrain scan (Scene, useTerrainVolume).
+    // Hiding them with the nebulas also stops the terrain scan (Scene, useTerrainVolume).
     {
       id: 'view-terrain-dots',
       title: 'Terrain dots',
       hint: 'Terrain difficulty: warmer dots cost more work to hop to.',
       on: dots,
       set: (v) => useLayers.getState().setLayer('dots', v),
+    },
+    // A cloud wherever K is extreme, blue at low K and red at high K, from the
+    // same volume as the dots (scene/TerrainNebula.tsx; arkinox, 2026-12-14).
+    {
+      id: NEBULAS_ROW,
+      title: NEBULAS_TITLE,
+      hint: NEBULAS_HINT,
+      on: nebulas,
+      set: (v) => useLayers.getState().setLayer('nebulas', v),
     },
     // The h of hX keeps its case under the label's capitals: h3, h4 and h5
     // name the heights of the nested cells.

@@ -146,7 +146,7 @@ import { clampAxis, stepFor, type AxisDirection, type AxisName, type Position } 
 import { WORLD_DOWN, atHeight, heightOf, raised, sameDir, upOf, viewDown } from '../lib/walkDown'
 import { AIM_CHANGED_MESSAGE, MAX_COMPUTE_HEIGHT, PLANE_WAITS_FALL, PLANE_WAITS_STEP, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace } from './useCyberspace'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
-import { STEP_DOWN_MAX, bodyRise, standing, walkStep, type WalkStep } from './walkStep'
+import { STEP_DOWN_MAX, STEP_UP_MAX, bodyRise, standing, walkStep, type WalkStep } from './walkStep'
 import { walkerBody } from './walkBody'
 import { planWalkMove, walkHeading, type Stepper, type WalkHeading } from '../lib/walkSlide'
 import { WALKER_HALF_WIDTH, anyBounce, bodyItems, bodySweep, carEncloses, carMatrix, carMatrixAt, carMotion, carMove, carNear, carOf, carPrevMatrix, floorPad, movesWalkers, movingEncloses, movingNear, pushesAt, setWallTime, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallMotionGen, wallsBuilt, wallsMove, warmWalls, type Push, type WallItem, type WallSkip } from './walkWalls'
@@ -155,7 +155,7 @@ import { longestCycle, wallClock } from '../lib/walkMotion'
 import { DOUBLE_JUMP_SPEED, JUMP_HEIGHT, JUMP_SPEED, WALK_GRAVITY, arcApex, arcHeight, arcPeak, arcSpeed, fallLimit, fallReach, jumpRise, launchSpeed, loadGravity, loadHardGravity, nothingCatches, canStillLand, reachedHeight, saveGravity, saveHardGravity, type FallLimit, type RescueBox } from './walkGravity'
 import { bounceStrength, launchHeight } from '../lib/walkBounce'
 import { sfx } from '../lib/sfx'
-import { walkFacing, walkFall, walkFallUp, walkGlide, walkRide } from '../lib/walkEye'
+import { walkFacing, walkFall, walkFallUp, walkFrac, walkGlide, walkRide } from '../lib/walkEye'
 import { walkTurnBy } from '../lib/walkLook'
 import { heldLevel, heldNow, holdReleaseAll } from './walkHold'
 import { noteWallContact } from './wallHint'
@@ -618,7 +618,9 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
   if (edgeSafe && stands && !stands(move.to) && stands(from)) return { kind: 'held', by: false }
   // A moving object across the way from where the walker is drawn to the gibson it crosses into: held, as by a wall, whatever the frame's
   // length (a run in a long frame crosses several gibsons at once, and a thin bar between two middles is met by no gibson's own check).
-  if (gravity && !ride && moverAcross(from, move.to, items, g)) return { kind: 'held', by: true }
+  // In contact at its side (pushed or stuck, not standing on it): from the body, as the ride has it.
+  const atSide = ride && !ride.on ? [Number(ride.start.x - from.x) + ride.q[0], Number(ride.start.y - from.y) + ride.q[1], Number(ride.start.z - from.z) + ride.q[2]] : null
+  if (gravity && (!ride || atSide) && moverAcross(from, move.to, items, g, atSide ?? drawnOffset(g, true))) return { kind: 'held', by: true }
   if (probe) return { kind: 'moved', from, to: move.to }
   if (move.by) wallChip(move.by)
   const next: Position = { ...move.to }
@@ -1915,8 +1917,11 @@ function board(item: WallItem, at: Position, on = true): Ride {
   const under = bodyGround(r, items, down, on ? passedThrough : item, BODY_HEAD)
   if (under && under.dist >= BODY_KNEE && under.dist <= BODY_STAND) r.stand = under.dist
   else if (on && under && under.dist < BODY_KNEE && movesWalkers(under.by)) {
+    // Its riding height over that face, a gibson: up by what the face is short of it (never down onto the face itself, its feet a gibson
+    // inside the object: a top just under the gibson's middle, a block to the waist, is stood on as fluid WALK draws the walker on it).
     const u = upVec(down)
-    for (let k = 0; k < 3; k++) r.q[k] -= u[k] * under.dist
+    const by = r.stand - under.dist
+    for (let k = 0; k < 3; k++) r.q[k] += u[k] * by
   }
   ride = r
   drawBody(r)
@@ -1977,6 +1982,7 @@ function endRide(final: Position): void {
 /** Forget a ride: it has made nothing (STOP, leaving WALK, a new WALK). */
 function dropRide(): void {
   ride = null
+  passedThrough = null
   drawBody(null)
   if (useWalk.getState().riding || useWalk.getState().rideHops !== 0) useWalk.setState({ riding: false, rideHops: 0 })
 }
@@ -2017,15 +2023,16 @@ function rideStep(next: Position, items: readonly WallItem[]): boolean {
   const cur = cs.cursor
   const step = [Number(next.x - cur.x), Number(next.y - cur.y), Number(next.z - cur.z)]
   const rise = step[0] * u[0] + step[1] * u[1] + step[2] * u[2]
-  // Stuck to a face at its side (Stick): held by it while the walk pushes into it, unless the step climbs it (the step as planned goes up: onto
-  // a raised platform's top); let go when the walk pushes with any part away from it. Asked of the push (levelWish), as stuckFrame asks it,
+  // Stuck to a face at its side (Stick): held by it while the walk pushes into it, unless the step climbs it (the step as planned goes up onto
+  // a riser's top: a raised platform's); let go when the walk pushes with any part away from it. Asked of the push (levelWish), as stuckFrame asks it,
   // never of the step: fluid WALK crosses a gibson an axis at a time, and on a face at a slant one axis's step goes along it or off it while
   // the push still goes into it.
   if (r.stick && !r.on) {
     const n = r.stick.nNow
     const w = levelWish(down)
     const into = w ? w[0] * n[0] + w[1] * n[1] + w[2] * n[2] < 0 : step[0] * n[0] + step[1] * n[1] + step[2] * n[2] < 0
-    if (rise <= 0 && into) return false
+    // The climb goes ahead only onto a riser (the face reaches down to the feet, lipAt): never up over a bar with room under it.
+    if (into && !(rise > 0 && lipAt(r, r.start, [-n[0], -n[1], -n[2]], r.item, items, u))) return false
     r.stick = null
   }
   const across = [step[0] - u[0] * rise, step[1] - u[1] * rise, step[2] - u[2] * rise]
@@ -2035,7 +2042,12 @@ function rideStep(next: Position, items: readonly WallItem[]): boolean {
   // The walls asked here were built for the step's plan (planWalkMove waited for them): nothing waits again.
   takeWallWait()
   const up = moveBody(r, [u[0] * lift, u[1] * lift, u[2] * lift], items, null) * lift
-  moveBody(r, across, items, null)
+  // Held on its way across (a moving bar in the way, at any height the step goes over): the step is held, as by a wall, never taken through.
+  // Across the top of what it stands on, that top is no wall: a ride low on a top under its gibson's middle has its knees in it.
+  if (moveBody(r, across, items, r.on ? r.item : null) < 1 - 1e-6) {
+    for (let k = 0; k < 3; k++) r.q[k] = was[k]
+    return false
+  }
   const reach = up + Number(STEP_DOWN_MAX) + r.stand + BODY_GLUE
   const h = bodySweep(r.start, [r.q[0], r.q[1], r.q[2]], [-u[0] * reach, -u[1] * reach, -u[2] * reach], items, passedThrough)
   takeWallWait()
@@ -2062,6 +2074,11 @@ function rideStep(next: Position, items: readonly WallItem[]): boolean {
   }
   const drop = h.s * reach - r.stand
   for (let k = 0; k < 3; k++) r.q[k] -= u[k] * drop
+  // Never set down inside a moving part (a long frame's step into a corner swept over the body, its floor met from within): held there.
+  if (stepInside(r, items, u)) {
+    for (let k = 0; k < 3; k++) r.q[k] = was[k]
+    return false
+  }
   // The cursor moves the whole gibsons with it, so the eye keeps all of where the body was: it eases across, never pops a gibson.
   for (let k = 0; k < 3; k++) r.lag[k] += was[k] - r.q[k]
   onto(r, h.by)
@@ -2083,6 +2100,37 @@ function onto(r: Ride, on: WallItem): void {
   if (on.key !== r.item.key || !r.on) carMatrix(on, r.mat)
   r.item = on
   r.on = true
+}
+
+/** The least a face's sweep across the body must move for a still wall that holds the body against it to let it through (bodyPushed), gibsons. */
+const PASS_MIN = 0.05
+
+/**
+ * A body a push left inside a moving part (a corner swept across it in a long frame carries it along the corner's way, never out of the
+ * solid): set just clear of it, where touchingMover finds the way out, and stuck to it there.
+ */
+function clearOf(r: Ride, items: readonly WallItem[], g: AxisDirection): void {
+  const u = upVec(g)
+  if (!stepInside(r, items, u)) return
+  const out = touchingMover(r, r.start, items, g, null)
+  if (!out) return
+  moveBody(r, out.out, items, out.by)
+  if (!r.on) stickTo(r, out.by, out.n)
+}
+
+/** How far the feet of a walker coming down a step go into a moving object's top under them before it lands on it (tickRide), gibsons. */
+const LAND_SINK = 0.05
+
+/** Working space for stepInside: a height of the body. */
+const insideQ = [0, 0, 0]
+
+/** Whether the body (r.q) has a moving part's solid at its knees, middle or chest (movingEncloses): a step must not put it there. */
+function stepInside(r: Ride, items: readonly WallItem[], u: readonly number[]): boolean {
+  for (const k of [-r.stand + BODY_KNEE, 0, BODY_HEAD / 2]) {
+    for (let n = 0; n < 3; n++) insideQ[n] = r.q[n] + u[n] * k
+    if (movingEncloses(items, r.start, insideQ)) return true
+  }
+  return false
 }
 
 /** Working space for a frame of the body: the car's matrix now, before a step of the carry and after it (a long frame's), its carry, and its turn. */
@@ -2110,7 +2158,9 @@ function bodyPushed(r: Ride, pushes: readonly Push[], items: readonly WallItem[]
     const went = moveBody(r, want, items, p.by)
     // Pressed against a still wall: the face goes on through the body (DECK-0003 §1.14: motion never shuts a walker in), and the object neither
     // pushes nor holds it until it is clear of it again (passedThrough).
-    if (went < 0.5) { passedThrough = p.by; continue }
+    // A sweep of a hair (a slow turn near its pivot) is no press: held by the floor's skin it is nothing, never a reason to let the object
+    // through the walker.
+    if (went < 0.5) { if (len > PASS_MIN) passedThrough = p.by; continue }
     any = true
     const rise = p.d[0] * u[0] + p.d[1] * u[1] + p.d[2] * u[2]
     // Its speed across up, as a push's momentum.
@@ -2131,6 +2181,7 @@ function bodyPushed(r: Ride, pushes: readonly Push[], items: readonly WallItem[]
       if (nl > 1e-9) stickTo(r, p.by, [nx / nl, ny / nl, nz / nl])
     }
   }
+  if (any) clearOf(r, items, g)
   return any
 }
 
@@ -2243,6 +2294,8 @@ export function tickRide(t: number = rideClock.now()): boolean {
     // Pushed: a moving face swept into the body (not the one it stands on, which carries it).
     const pushes = bodyPushes(r, r.start, q0, items, t, r.on ? r.item : released)
     if (pushes.length && bodyPushed(r, pushes, items, g)) r.pushed = t
+    // The face it left came on faster than the walk took the body away (an arm swinging after a walker who let go): it is never inside it.
+    else if (released) clearOf(r, items, g)
     // Coasting: its speed, into walls never.
     if (dt > 0 && (r.v[0] !== 0 || r.v[1] !== 0 || r.v[2] !== 0)) moveBody(r, [r.v[0] * dt, r.v[1] * dt, r.v[2] * dt], items, null)
     // The ground is what is under its knees: a moving part up in its body (a ring's rim swept in at the waist, pushing it) is never stood on.
@@ -2312,12 +2365,13 @@ export function tickRide(t: number = rideClock.now()): boolean {
   const items = wallItemsAt(cs.plane, at)
   // A face of a moving object swept into you: contact begins, and it pushes you (a bar at your knees shoves you; it never picks you up onto it).
   // The body where the walker is drawn: fluid WALK's smooth position, across up (drawnOffset).
-  const qd = drawnOffset(g)
+  const qd = drawnOffset(g, true)
   const probe = { q: qd, stand: BODY_STAND, start: at } as unknown as Ride
   // The moving object under the body's middle, its feet on it, is stood on, never a push: its top beside the feet (a turning cylinder's curve)
   // is the ground it carries the walker on.
   const under = kneeGround(probe, items, g)
-  const stood = under && movesWalkers(under.by) && under.dist <= BODY_STAND + STOOD_ON ? under.by : null
+  // Never one the body is inside (coming down beside it, or a long frame's step into it): that one sets it clear (touchingMover).
+  const stood = under && movesWalkers(under.by) && under.dist <= BODY_STAND + STOOD_ON && !stepInside(probe, items, upVec(g)) ? under.by : null
   const pushes = bodyPushes(probe, at, probe.q, bodyItems(items, at, probe.q, BODY_REACH), t, stood).filter((p) => drives(p, upVec(g)))
   if (pushes.length > 0) {
     const nr = board(pushes[0].by, at, false)
@@ -2337,6 +2391,17 @@ export function tickRide(t: number = rideClock.now()): boolean {
     takeDrawn(nr, qd)
     moveBody(nr, touch.out, items, touch.by)
     stickTo(nr, touch.by, touch.n)
+    return keepBody(nr, cs.plane)
+  }
+  // Coming down a step it walked off with its feet still over the moving object's top (its gibson's middle off it, the body not) and already
+  // going down into it (LAND_SINK, the object come under it): it lands there, on the object, never down through it.
+  if (stood && under && qd[AXIS_I[g.axis]] > 0 && under.dist < BODY_STAND - LAND_SINK) {
+    const nr = board(stood, at)
+    takeDrawn(nr, qd)
+    const u = upVec(g)
+    nr.stand = BODY_STAND
+    for (let k = 0; k < 3; k++) nr.q[k] -= u[k] * (under.dist - BODY_STAND)
+    drawBody(nr)
     return keepBody(nr, cs.plane)
   }
   takeWallWait()
@@ -2443,12 +2508,15 @@ function levelWish(g: AxisDirection): [number, number, number] | null {
   return Math.hypot(out[0], out[1], out[2]) > 1e-9 ? out : null
 }
 
-/** Where fluid WALK draws the walker from the middle of its gibson (lib/walkEye.ts walkGlide), cyberspace gibsons across up `g`; none for the step WALK. */
-function drawnOffset(g: AxisDirection): number[] {
+/** Where fluid WALK has the walker from the middle of its gibson (lib/walkEye.ts walkFrac: its smooth position, not the eye's glide), cyberspace gibsons across up `g`; none for the step WALK. */
+function drawnOffset(g: AxisDirection, high = false): number[] {
   if (!walkGlide.exact) return [0, 0, 0]
   const k = Number(stepFor(useCyberspace.getState().scaleExp))
-  const q = [walkGlide.x * k, walkGlide.y * k, walkGlide.z * k]
-  q[AXIS_I[g.axis]] = 0
+  const q = [walkFrac.x * k, walkFrac.y * k, walkFrac.z * k]
+  const ui = AXIS_I[g.axis]
+  // Up (`high`): the body over where it stands at rest, a gibson over its gibson's floor, by how much higher its feet are drawn (walkGlide is
+  // the drawn feet): still coming down a step it walked off, it is that high, never put down into the side of what it stepped off.
+  q[ui] = high ? Math.max(0, -g.dir * walkGlide[g.axis] * k + BODY_STAND) : 0
   return q
 }
 
@@ -2501,12 +2569,24 @@ const LIP_FOOT = 0.1
 /** How far past TOUCH_REACH lipAt looks at the feet for the same object: a platform's side may lean back a little. */
 const LIP_REACH = 0.5
 
-/** Whether `by`, met beside the body of `probe` along `v` at or under its middle, reaches down to its feet there: a lip the walk climbs (touchingMover). */
-function lipAt(probe: Ride, at: Position, v: readonly number[], by: WallItem, items: readonly WallItem[], u: readonly number[]): boolean {
+/** Whether `by`, met beside the body of `probe` along `v` at or under its middle (`near` away, TOUCH_REACH at most), reaches down to its feet there: a lip the walk climbs (touchingMover, moverAcross). */
+function lipAt(probe: Ride, at: Position, v: readonly number[], by: WallItem, items: readonly WallItem[], u: readonly number[], near: number = TOUCH_REACH): boolean {
   const k = -probe.stand + LIP_FOOT
   for (let n = 0; n < 3; n++) lipFoot[n] = probe.q[n] + u[n] * k
-  const r = TOUCH_REACH + LIP_REACH
+  const r = near + LIP_REACH
   return bodySweep(at, lipFoot, [v[0] * r, v[1] * r, v[2] * r], items, null, by) !== null
+}
+
+/**
+ * Whether `by`, met `dist` along the level way `v` from the body of `probe`, is a riser the walk's stair climbs onto: it reaches down to
+ * the feet (lipAt) and its top is no higher than the stair climbs over them (STEP_UP_MAX).
+ */
+function climbable(probe: Ride, at: Position, v: readonly number[], by: WallItem, items: readonly WallItem[], u: readonly number[], dist: number): boolean {
+  if (!lipAt(probe, at, v, by, items, u, dist)) return false
+  const over = -probe.stand + Number(STEP_UP_MAX) + RISER_OVER
+  for (let n = 0; n < 3; n++) { acrossBody.q[n] = probe.q[n] + u[n] * over; acrossWay[n] = v[n] * (dist + LIP_REACH) }
+  const top = bodySweep(at, acrossBody.q as number[], acrossWay, items, null)
+  return !top || top.by.key !== by.key
 }
 
 /** How far out of a moving object a body inside it looks for the way out, gibsons. */
@@ -2522,6 +2602,7 @@ const INSIDE_REACH = 16
 function touchingMover(probe: Ride, at: Position, items: readonly WallItem[], g: AxisDirection, stood: WallItem | null): { by: WallItem; out: number[]; n: number[] } | null {
   const u = upVec(g)
   const ways = roundBody(g)
+  const wish = levelWish(g)
   // Not what the feet stand on, by the face under the body's middle or under its knees (a floor up to the knees, as a corner origin's is).
   // A floor is under the middle: one with the middle or anything over it inside is not the floor but something the body is inside (an arm
   // that came across it in one long frame finds its own underside under the middle).
@@ -2554,8 +2635,12 @@ function touchingMover(probe: Ride, at: Position, items: readonly WallItem[], g:
       const h = bodySweep(at, p, [v[0] * TOUCH_REACH, v[1] * TOUCH_REACH, v[2] * TOUCH_REACH], items, null)
       if (!h || touchSkips(h.by, stood, floor, at, probe.q, u)) continue
       // Met at the middle or under it by a part that reaches down to the feet there (a raised platform's side, a lift beside the walker): a
-      // lip the walk climbs, never a touch. A bar with room under it is no lip: a touch, at any height.
-      if (k <= 0 && lipAt(probe, at, v, h.by, items, u)) continue
+      // lip the walk climbs, never a touch; met over the middle, so is one whose top the walk's stair climbs onto (climbable). A bar with room
+      // under it is no lip: a touch, at any height.
+      if (k <= 0 ? lipAt(probe, at, v, h.by, items, u) : climbable(probe, at, v, h.by, items, u, h.s * TOUCH_REACH)) continue
+      // A face the walk goes along or away from is no touch: walking off it is what lets a stuck walker go (stuckFrame), so touching it again
+      // as the walk leaves would begin contact again every frame.
+      if (wish && wish[0] * v[0] + wish[1] * v[1] + wish[2] * v[2] <= 0) continue
       const near = h.s * TOUCH_REACH
       if (touch !== null && touch.d <= near) continue
       const back = TOUCH_REACH - near + BODY_SKIN
@@ -2567,26 +2652,30 @@ function touchingMover(probe: Ride, at: Position, items: readonly WallItem[], g:
 }
 
 /**
- * The heights of the body moverAcross asks, gibsons over its middle: never at or under it, so the top of a moving floor stepped up onto (a
- * gibson's stair at most, its top no higher than the middle) is never across the way.
+ * The heights of the body moverAcross asks, gibsons from its middle: from the knees (useWalk bodyPoints at a riding height of a gibson) to
+ * the head. A part met there that reaches down to the feet (lipAt) is a riser the walk's own stair climbs, never across the way, at the
+ * middle or under it, or wherever the step rises onto it.
  */
-const ACROSS_POINTS = [0.1, BODY_HEAD / 2, BODY_HEAD]
+const ACROSS_POINTS = [-BODY_STAND + BODY_KNEE, (-BODY_STAND + BODY_KNEE) / 2, 0.1, BODY_HEAD / 2, BODY_HEAD]
+
+/** Working space for moverAcross: the walker as a body for lipAt, and the level way. */
+const acrossBody = { q: [0, 0, 0], stand: BODY_STAND } as unknown as Ride
+const acrossWay = [0, 0, 0]
 
 /** Working space for moverAcross: a height of the body, and the way from it. */
 const acrossQ = [0, 0, 0], acrossD = [0, 0, 0]
 
 /**
  * Whether a moving object (not passedThrough) stands across the way from
- * where fluid WALK draws the walker (drawnOffset) at `from` to the middle of
- * `to`, at the heights ACROSS_POINTS, its walls where they stand this frame,
+ * the body `qd` from `from` (where fluid WALK draws the walker, drawnOffset with its feet's height, or
+ * the body in contact at a side) to the middle of `to`, at the heights ACROSS_POINTS, its walls where they stand this frame,
  * with TOUCH_REACH more past the middle (fluidCross). Asked level first, at
  * the height the walker stands now, then straight to `to`: a step up a
  * stair goes level into the stair before it rises onto it, so a bar at the
  * chest is met there, never stepped up over.
  */
-function moverAcross(from: Position, to: Position, items: readonly WallItem[], g: AxisDirection): boolean {
+function moverAcross(from: Position, to: Position, items: readonly WallItem[], g: AxisDirection, qd: readonly number[]): boolean {
   const u = upVec(g)
-  const qd = drawnOffset(g)
   const d = [Number(to.x - from.x) - qd[0], Number(to.y - from.y) - qd[1], Number(to.z - from.z) - qd[2]]
   const du = d[0] * u[0] + d[1] * u[1] + d[2] * u[2]
   const len = Math.hypot(d[0], d[1], d[2])
@@ -2601,12 +2690,35 @@ function moverAcross(from: Position, to: Position, items: readonly WallItem[], g
     for (const h of ACROSS_POINTS) {
       for (let n = 0; n < 3; n++) acrossQ[n] = qd[n] + u[n] * h
       const hit = bodySweep(from, acrossQ, acrossD, near, null)
-      if (hit && movesWalkers(hit.by) && (passedThrough === null || hit.by.key !== passedThrough.key)) return true
+      if (!hit || !movesWalkers(hit.by) || (passedThrough !== null && hit.by.key === passedThrough.key)) continue
+      // A riser (it reaches down to the feet) whose top is no higher than the move rises to: the stair's to climb, never held.
+      if ((h <= 0 || du > 0) && riserAcross(from, qd, d, du, u, hit.by, near, hit.s * Math.hypot(acrossD[0], acrossD[1], acrossD[2]))) continue
+      return true
     }
-    if (Math.abs(du) < 1e-9) break
+    // A move down (the gibson it goes to lower than where the feet are drawn: off a low top) goes across, then down onto what is under it as
+    // any step settles: only the level way is asked.
+    if (du < 1e-9) break
   }
   return false
 }
+
+/** Whether `by`, met `dist` along the way `d` (rising `du`) from the drawn body `qd` at `from`, reaches down to the feet along its level way (lipAt) with its top no higher than the move rises to (RISER_OVER). */
+function riserAcross(from: Position, qd: readonly number[], d: readonly number[], du: number, u: readonly number[], by: WallItem, items: readonly WallItem[], dist: number): boolean {
+  for (let n = 0; n < 3; n++) acrossWay[n] = d[n] - u[n] * du
+  const l = Math.hypot(acrossWay[0], acrossWay[1], acrossWay[2])
+  if (!(l > 1e-9)) return false
+  for (let n = 0; n < 3; n++) { acrossWay[n] /= l; acrossBody.q[n] = qd[n] }
+  if (!lipAt(acrossBody, from, acrossWay, by, items, u, dist)) return false
+  // Its top no higher than the move rises to, or than the walk's stair climbs from a level step (STEP_UP_MAX, the next step goes up onto
+  // it): over that, it is a wall, met there.
+  const over = -BODY_STAND + Math.max(du, Number(STEP_UP_MAX)) + RISER_OVER
+  for (let n = 0; n < 3; n++) { acrossBody.q[n] = qd[n] + u[n] * over; acrossWay[n] *= dist + LIP_REACH }
+  const top = bodySweep(from, acrossBody.q as number[], acrossWay, items, null)
+  return !top || top.by.key !== by.key
+}
+
+/** How far over what a move rises to (riserAcross) a riser's top may be and still be climbed, gibsons: a hair, for a top flush with it. */
+const RISER_OVER = 0.05
 
 /** No offset from a whole gibson's middle. */
 const NO_Q: readonly number[] = [0, 0, 0]

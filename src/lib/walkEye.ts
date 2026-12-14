@@ -61,6 +61,13 @@ export const walkRide = { active: false, x: 0, y: 0, z: 0, took: false }
 export const walkGlide = { active: false, exact: false, x: 0, y: 0, z: 0 }
 
 /**
+ * Fluid WALK's smooth position from the anchor's middle, in steps (store/walkFluid.ts writeEye): walkGlide without the eye's glide onto a
+ * moved anchor. Where the walker is for contact with a moving object (store/useWalk.ts drawnOffset): the glide is the eye catching up, never
+ * where the body is.
+ */
+export const walkFrac = { x: 0, y: 0, z: 0 }
+
+/**
  * Fluid WALK's rise onto a riser (store/walkFluid.ts groundFluid): the
  * drawn feet are stood on a stair's top the frame they pass over its edge,
  * and the camera trails them by `offset` gibsons (zero or negative) along

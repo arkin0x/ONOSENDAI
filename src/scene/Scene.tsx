@@ -46,11 +46,12 @@ import { csDirection } from '../lib/pose'
 import { carryOrbit } from '../lib/zoomOrbit'
 import { AVATAR_LERP_MS, lerpRemaining } from '../lib/avatarLerp'
 import { takeCameraSnap } from '../lib/cameraSnap'
-import { setWalkFacing, walkBody, walkEye, walkFacing, walkFall, walkFallUp, walkGlide, walkRise } from '../lib/walkEye'
+import { setWalkFacing, walkBody, walkEye, walkFacing, walkFall, walkFallUp, walkGlide, walkRide, walkRise } from '../lib/walkEye'
 import { WalkEyeRig } from './walkEyeRig'
 import { useAvatars } from '../store/useAvatars'
 import { tryEyeFor } from '../store/tryEye'
-import { clearWalkLook, lookRadPerPx, takeWalkFace, takeWalkLook, takeWalkLookRad, walkLookBy } from '../lib/walkLook'
+import { clearWalkLook, lookRadPerPx, takeWalkFace, takeWalkLook, takeWalkLookRad, takeWalkTurn, walkLookBy } from '../lib/walkLook'
+import { readClock } from '../lib/worldClock'
 import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
@@ -658,6 +659,26 @@ function glideAxes(view: Quaternion): typeof glideFor {
   return glideFor
 }
 
+/**
+ * Turn `v` (render space, through `axes`) by `rad` about the cyberspace
+ * vector `axis` (unit), right-handed in cyberspace's own components, as
+ * store/useWalk.ts measures a carried turn (Rodrigues).
+ */
+function turnAbout(v: Vector3, axes: ViewAxes, axis: readonly number[], rad: number): void {
+  const basis = [axes.right, axes.up, axes.out]
+  const r = [v.x, v.y, v.z]
+  const c = [0, 0, 0]
+  for (let i = 0; i < 3; i++) c[AXIS_SLOT[basis[i].axis]] += basis[i].dir * r[i]
+  const k = axis, cos = Math.cos(rad), sin = Math.sin(rad)
+  const dot = k[0] * c[0] + k[1] * c[1] + k[2] * c[2]
+  const x = [k[1] * c[2] - k[2] * c[1], k[2] * c[0] - k[0] * c[2], k[0] * c[1] - k[1] * c[0]]
+  const o = [0, 1, 2].map((q) => c[q] * cos + x[q] * sin + k[q] * dot * (1 - cos))
+  v.set(basis[0].dir * o[AXIS_SLOT[basis[0].axis]], basis[1].dir * o[AXIS_SLOT[basis[1].axis]], basis[2].dir * o[AXIS_SLOT[basis[2].axis]])
+}
+
+/** A cyberspace axis's slot in an x, y, z triple. */
+const AXIS_SLOT: Record<AxisName, 0 | 1 | 2> = { x: 0, y: 1, z: 2 }
+
 /** OrbitControls as spendCoast needs it. */
 interface Coasting { enableDamping: boolean; update: () => void }
 
@@ -1040,8 +1061,12 @@ export function Rig(): JSX.Element {
     // the smooth position left it (groundFluid).
     // First of all, the ride (store/useWalk.ts tickRide): the moving
     // shards' walls go to where this frame draws them, and a walker riding
-    // one goes with it, before fluid WALK and the fall read either.
-    tickRide()
+    // one goes with it, before fluid WALK and the fall read either. Its
+    // moment is this frame's own reading of the world clock, the very one
+    // every moving object is drawn by (scene/animMotion.ts AnimGroups reads
+    // the same reading, kept for the frame): the walls and the drawn never
+    // stand at two moments.
+    tickRide(readClock(state.clock, state.clock.elapsedTime).t)
     tickFluid()
     tickFall()
     groundFluid()
@@ -1148,6 +1173,16 @@ export function Rig(): JSX.Element {
       tx += r.x[0] * walkGlide.x + r.y[0] * walkGlide.y + r.z[0] * walkGlide.z
       ty += r.x[1] * walkGlide.x + r.y[1] * walkGlide.y + r.z[1] * walkGlide.z
       tz += r.x[2] * walkGlide.x + r.y[2] * walkGlide.y + r.z[2] * walkGlide.z
+    }
+    // In contact with a moving object (store/useWalk.ts, the ride): the eye is
+    // the body itself, off the middle of the cursor's gibson by walkRide
+    // gibsons (by cyberspace axis), and followed exactly below.
+    if (s.walking && walkRide.active) {
+      const r = glideAxes(s.view)
+      const k = 1 / 2 ** s.scaleExp
+      tx += (r.x[0] * walkRide.x + r.y[0] * walkRide.y + r.z[0] * walkRide.z) * k
+      ty += (r.x[1] * walkRide.x + r.y[1] * walkRide.y + r.z[1] * walkRide.z) * k
+      tz += (r.x[2] * walkRide.x + r.y[2] * walkRide.y + r.z[2] * walkRide.z) * k
     }
     // How far the render frame moved since the last frame, for the offset to
     // tell a moved frame from a moved cursor; null when there is no path (a
@@ -1302,7 +1337,8 @@ export function Rig(): JSX.Element {
     // Fluid WALK is not eased at all: the eye is the smooth position, which
     // is already smooth. A jump of the target it did not make (more than a
     // few cells in one frame) still eases.
-    if (s.walking && walkGlide.exact && Math.abs(tx - smooth.current.x) + Math.abs(ty - smooth.current.y) + Math.abs(tz - smooth.current.z) < 3) {
+    // Nor is the body in contact with a moving object (walkRide): it moves as smoothly as what carries it.
+    if (s.walking && (walkGlide.exact || walkRide.active) && Math.abs(tx - smooth.current.x) + Math.abs(ty - smooth.current.y) + Math.abs(tz - smooth.current.z) < 3) {
       dx = tx - smooth.current.x
       dy = ty - smooth.current.y
       dz = tz - smooth.current.z
@@ -1316,8 +1352,9 @@ export function Rig(): JSX.Element {
     // The step WALK eases the walker point along a straight line between
     // gibsons, which runs under a hill's crown or a stair's nosing: lifted
     // onto the ground under its footprint (store/walkFluid.ts stepFloor), so
-    // the camera never drops into the ground with it.
-    if (s.walking && gibson && !walkGlide.exact) {
+    // the camera never drops into the ground with it. Riding (walkRide),
+    // the body already stands its height over the face that carries it.
+    if (s.walking && gibson && !walkGlide.exact && !walkRide.active) {
       const lead = csDirection(s.axes(), [smooth.current.x - gx, smooth.current.y - gy, smooth.current.z - gz])
       const lift = stepFloor([lead[0], lead[1], lead[2]])
       if (lift > 0) {
@@ -1364,6 +1401,9 @@ export function Rig(): JSX.Element {
         // A facing asked by the scene's stager (lib/walkLook.ts faceWalkToward: the tour's green box), once, before this frame's own turning.
         const face = takeWalkFace(s.axes())
         if (face) along.set(face[0], face[1], face[2])
+        // A moving object that carries you turns your facing with it (store/useWalk.ts, the ride): about your up, in cyberspace axes.
+        const turn = takeWalkTurn()
+        if (turn) turnAbout(along, s.axes(), turn.axis, turn.rad)
         const [lx, ly] = takeWalkLook(handDt)
         if (lx !== 0 || ly !== 0) along.copy(orbitOffset(along, lx, ly, lookRadPerPx(state.size.width)))
         // LOOK's drags (hud/WalkLookSphere.tsx), already in radians.

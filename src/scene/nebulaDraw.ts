@@ -17,6 +17,7 @@ import {
   ShaderMaterial,
   UnsignedByteType,
   Vector2,
+  Vector3,
   WebGLRenderTarget,
   type Camera,
   type Mesh,
@@ -99,6 +100,8 @@ export function puffMaterial(scale: number, radius: number): ShaderMaterial {
       uFadeRadius: { value: radius },
       // Cells from the camera: nothing nearer the first, full from the second (WALK walks through a cloud).
       uNearFade: { value: new Vector2(1.5, 4) },
+      // Cells from the volume's middle, where you are: a third of the light within the first, whole from the second.
+      uClear: { value: new Vector3(0.6, 2.2, 0.35) },
       uBlueFaint: { value: new Color().fromArray(NEBULA_COLOURS.blue.faint) },
       uBlueCore: { value: new Color().fromArray(NEBULA_COLOURS.blue.core) },
       uRedFaint: { value: new Color().fromArray(NEBULA_COLOURS.red.faint) },

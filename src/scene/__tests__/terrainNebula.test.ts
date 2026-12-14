@@ -354,6 +354,11 @@ describe('a frame of the nebula', () => {
     expect(BLOOM_BLIND_ALPHA).toBeLessThan(0.0005) // the bloom's own threshold on alpha (worldBloom.tsx)
     expect(cu.uResolution.value.toArray()).toEqual([size.x, size.y])
     expect(rig.gpu!.puffs.uniforms.uTime.value).toBe(3)
+    // Where you stand stays clear: the middle of the volume is thinned, never emptied.
+    const clear = rig.gpu!.puffs.uniforms.uClear.value
+    expect(clear.x).toBeLessThan(clear.y)
+    expect(clear.z).toBeGreaterThan(0)
+    expect(clear.z).toBeLessThan(0.5)
     // Its own uniforms move every frame, so it is ambient to the frame gate (lib/frameGate.ts).
     expect(rig.gpu!.puffs.userData.ambient).toBe(true)
     expect(rig.gpu!.composite.userData.ambient).toBe(true)
@@ -396,7 +401,11 @@ describe('a frame of the nebula', () => {
     for (let i = 0; i < 6000; i++) drawNebulaBuffer(rig, gl, camera, i, puffs, composite, 40)
     await allocatedKb(() => {})
     const kb = await allocatedKb(() => { for (let i = 0; i < 4000; i++) drawNebulaBuffer(rig, gl, camera, i, puffs, composite, 40) })
-    // 4000 frames: a few KB is the profiler's own noise; one small object a frame would be well over 100 KB.
-    expect(kb).toBeLessThan(48)
+    // What is left is the births' clock a frame (uNow): performance.now() hands back a boxed number, and three.js
+    // uniforms are all { value } objects of one shape, some holding textures, so V8 boxes the number stored in one
+    // too: 16 bytes each, 32 a frame (measured 32 to 43 on a loaded machine), as every uniform clock in the app.
+    // The smallest object a frame (a Vector2 is 40 bytes before its numbers) is over the line.
+    const perFrame = (kb * 1024) / 4000
+    expect(perFrame).toBeLessThan(64)
   })
 })

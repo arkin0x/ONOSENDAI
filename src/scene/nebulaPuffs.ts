@@ -318,6 +318,7 @@ export const PUFF_VERTEX = /* glsl */ `
   uniform float uFadeStart;
   uniform float uFadeRadius;
   uniform vec2 uNearFade;
+  uniform vec3 uClear;
   uniform vec3 uBlueFaint;
   uniform vec3 uBlueCore;
   uniform vec3 uRedFaint;
@@ -344,6 +345,9 @@ export const PUFF_VERTEX = /* glsl */ `
 
     vec4 mv = modelViewMatrix * vec4(aPuff.xyz, 1.0);
     fade *= smoothstep(uNearFade.x, uNearFade.y, -mv.z);
+    // The middle of the volume is where you are (the cursor, WALK's avatar): a cloud there thins, so it never
+    // washes them out (x: thinnest within, y: whole from, z: how thin).
+    fade *= mix(uClear.z, 1.0, smoothstep(uClear.x, uClear.y, rim));
 
     // Light by tier, between whole tiers for a merged group's mean.
     float lo = floor(level);

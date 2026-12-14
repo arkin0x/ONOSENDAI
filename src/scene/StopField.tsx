@@ -41,11 +41,12 @@
  * ports outside the cube as before (arkinox, 2026-10-15).
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 // TAP_SLOP_PX: the same tap-vs-drag slop as TapTarget and the canvas (useCanvasTap), so a drifting tap a shard round
 // a block leaves it is the block's, not lost.
 import { STOP_TAP, TAP_SLOP_PX } from './TapTarget'
+import { nearerBlockUnder } from './blockTap'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { BufferGeometry, Color, Float32BufferAttribute, Points, Vector3, type Intersection, type Mesh, type PerspectiveCamera, type PointsMaterial, type Ray, type Raycaster } from 'three'
 import { GRID_RADIUS, OCCUPANCY_SCALE_MAX, cellCentre, cellDelta, originShift, pointCentre, type Position, type ViewAxes } from '../lib/space'
@@ -71,6 +72,8 @@ import { stopCoordExact, stopsDrawn } from '../lib/hyperspace/stops'
 import { coordToXyz } from 'cyberspace-core'
 import { fingerInput } from '../hooks/useFingerInput'
 import { earthInRender } from './Earth'
+import { behindEarth } from '../lib/earthBody'
+import { earthOccluderOn } from '../lib/earthSurface'
 
 
 /** Same reach as WorldMessages and the sector cage: beyond this a stop is off-grid at this scale. */
@@ -145,7 +148,7 @@ const PICK_THRESHOLD = 0.35
 export const PICK_MIN_PX = FINGER_REACH_PX
 
 /** Earth in render space, for fingerPick: its centre and radius in cells. */
-export interface Globe { centre: [number, number, number]; radius: number }
+export interface Globe { centre: [number, number, number]; radius: number; semi?: readonly [number, number, number] }
 
 /**
  * The dots' own raycast. With a finger (hooks/useFingerInput.ts), a dot takes a tap within PICK_THRESHOLD of the ray
@@ -228,16 +231,9 @@ export function opensUnderTap(intersections: ReadonlyArray<Intersection>, ray: R
   return false
 }
 
-/** Whether the line from the eye `o` to `p` passes inside the globe (a hair under its radius, so a dot on the near crust stays seen). */
+/** Whether the line from the eye `o` to `p` passes inside the planet (a hair under its ground, so a dot on the near crust stays seen; lib/earthBody.ts). */
 function hiddenBy(g: Globe, o: Vector3, p: Vector3): boolean {
-  const [cx, cy, cz] = g.centre
-  const dx = p.x - o.x, dy = p.y - o.y, dz = p.z - o.z
-  const len2 = dx * dx + dy * dy + dz * dz
-  if (!(len2 > 0)) return false
-  const t = Math.max(0, Math.min(1, ((cx - o.x) * dx + (cy - o.y) * dy + (cz - o.z) * dz) / len2))
-  const qx = o.x + dx * t - cx, qy = o.y + dy * t - cy, qz = o.z + dz * t - cz
-  const r = g.radius * 0.99
-  return qx * qx + qy * qy + qz * qz < r * r
+  return behindEarth(g, o.x, o.y, o.z, p.x, p.y, p.z)
 }
 
 /**
@@ -382,6 +378,9 @@ export function nearestDot(intersections: ReadonlyArray<Pick<Intersection, 'obje
     // Any other target (an avatar, a chest) still ends the dots, as before.
     if (hit.object !== self) {
       if (hit.object.userData?.yieldsToStops === true) continue
+      // Another block (a cube over a dot, StopCubes) is no wall: it has left the tap to a dot nearer the ray (blockTap.ts
+      // nearerBlockUnder), and a dot beyond it is still on the near side.
+      if (hit.object.userData?.tapPriority === STOP_TAP) continue
       break
     }
     if (hit.index === undefined) continue
@@ -832,6 +831,11 @@ export function StopField({ axes }: Props): JSX.Element | null {
    * globe how many dots are drawn and how far apart they lie. Read by the raycast at a tap and by the marks.
    */
   const onScreen = useRef({ radiusPx: Infinity, drawn: 0, spacingPx: Infinity, dotPx: SPHERE_DOT_PX })
+  // A block's name behind the planet hides with it (WorldLabel occluder; owner, 2026-12-13: "i shouldnt be able to see
+  // blocks that are occluded by the wgs84"), from 2^40 up, where the planet has a far side its depth hides.
+  const occluderAt = useRef<Globe | null>(null)
+  occluderAt.current = earthOccluderOn(scaleExp) ? globe : null
+  const occluder = useCallback(() => occluderAt.current, [])
   const inSphere = useRef(false)
   inSphere.current = sphere !== null
   // Earth's landfalls take a tap by their own rule (earthDots.ts): none while they crowd the open globe, a finger
@@ -954,6 +958,9 @@ export function StopField({ axes }: Props): JSX.Element | null {
     if (height === undefined) return
     // A star, a coin or a message under the same tap has it (owner, 2026-12-10): leave the event to travel on to it.
     if (opensUnderTap(e.intersections, e.ray, globe)) return
+    // A block's cube nearer the ray on screen (its wider net, blockTap.ts) has the tap: leave the event to travel on to it.
+    const own = e.intersections.find((i) => i.object === e.eventObject && i.index === bestIndex)
+    if (own && nearerBlockUnder(e.intersections, e.eventObject, own)) return
     e.stopPropagation()
     markSceneTapHandled()
     selectStopInScene(height)
@@ -1018,7 +1025,7 @@ export function StopField({ axes }: Props): JSX.Element | null {
         </points>
       )}
       {built.cubeLabel && (
-        <WorldLabel text={built.cubeLabel.text} color={ACCENT} at={built.cubeLabel.at} px={11} opacity={0.9} align="center" />
+        <WorldLabel text={built.cubeLabel.text} color={ACCENT} at={built.cubeLabel.at} px={11} opacity={0.9} align="center" occluder={occluder} />
       )}
       {nearestAt && built.nearest && (
         <>
@@ -1031,6 +1038,7 @@ export function StopField({ axes }: Props): JSX.Element | null {
             align="center"
             px={10}
             opacity={0.95}
+            occluder={occluder}
           />
         </>
       )}

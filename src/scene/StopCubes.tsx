@@ -21,12 +21,12 @@
  * selected block's marker. Coarser than the cells, the blocks keep the look
  * they had: the selected one the yellow marker, the fleet its orange one.
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 // TAP_SLOP_PX: a block keeps the tap a shard round it leaves it (TapTarget stopTakesTap), and the canvas's own.
 import { STOP_TAP, TAP_SLOP_PX } from './TapTarget'
-import { useFrame } from '@react-three/fiber'
-import { Group, Mesh, NormalBlending, Vector3, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
+import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
+import { Group, Mesh, NormalBlending, Vector3, type MeshBasicMaterial, type Object3D, type PerspectiveCamera } from 'three'
 import { xyzToCoord } from 'cyberspace-core'
 import { GRID_RADIUS, markerCentre, type ViewAxes } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
@@ -43,12 +43,18 @@ import { destCubePx, planetRadiusPx } from '../lib/hyperspace/earthDots'
 import { earthInRender } from './Earth'
 import { useStopMarks } from '../store/useStopMarks'
 import { useDrawReach } from './buildZoom'
+import { blockRaycast, blockReachPx, nearerBlockUnder, reachYields } from './blockTap'
+import { behindEarth } from '../lib/earthBody'
+import { earthOccluderOn } from '../lib/earthSurface'
+import { fingerInput } from '../hooks/useFingerInput'
 
 /** The fleet: toned-down bitcoin orange. Only the chosen destination gets
  * v1's bright HYPERJUMP yellow, glowing and spinning, so one cube in the
  * scene means "this is where you are going" and nothing else competes. */
 const CUBE_COLOR = '#f7931a'
 const DEST_COLOR = '#ffff00'
+/** The selected cube over the planet draws after the see-through layers round it, the landfall dots among them. */
+const PICKED_OVER_ORDER = 2
 /** A block that is not selected, drawn as its cell-sized cube at small scales: gold, still, and no glow (owner,
  * 2026-12-11: "a more golden, non-glowing cube that isnt rotating, but still the same size"). */
 const GOLD_COLOR = '#d4a017'
@@ -83,6 +89,21 @@ function fitCube(
 const GOLD_BLEND = CRISP_LINE_BLEND
 /** The fleet marker's own blend, as it always was. */
 const FLEET_BLEND = { blending: NormalBlending } as const
+
+/**
+ * A tap on a block's cube (its own faces or the wider net, blockTap.ts): selects the block, unless the press travelled
+ * past the tap slop (a drag), another block under the same tap lies nearer the ray on screen (that one has it), or the
+ * cube was met only by its reach and another target claims the tap (a coin, a star, a shard round the block: theirs).
+ */
+function tapCube(e: ThreeEvent<MouseEvent>, height: number): void {
+  if (e.delta > TAP_SLOP_PX) return
+  const own = e.intersections.find((i) => i.object === e.object)
+  if (nearerBlockUnder(e.intersections, e.object, own)) return
+  if (reachYields(e.intersections, e.object, own, e.ray)) return
+  e.stopPropagation()
+  markSceneTapHandled()
+  selectStopInScene(height)
+}
 
 export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const anchor = useCyberspace((s) => s.anchor)
@@ -174,6 +195,29 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
     return out
   }, [indexVersion, anchor, anchorPlane, scaleExp, axes, scrubHeight, destination, selected, nearestMarked, reach, cellCubes])
 
+  // A cube takes a tap within a fingertip of its middle on screen (blockTap.ts; owner, 2026-12-13: "its hard to tap on a
+  // block because the plane-based tapping takes over"), never through Earth, and leaves it to a block nearer the ray.
+  const screenHeight = useThree((s) => s.size.height)
+  const globeRef = useRef(globe)
+  globeRef.current = globe
+  const cubeRaycast = useMemo(() => blockRaycast(() => screenHeight, () => blockReachPx(fingerInput()), () => globeRef.current), [screenHeight])
+
+  // Behind the planet, a block shows nothing, its name included, until you orbit round to it (owner, 2026-12-13: "i
+  // shouldnt be able to see blocks that are occluded by the wgs84"). The planet's depth hides most of a cube there
+  // (Earth.tsx); this hides all of it, the part a big marker reaching over the limb kept too, and its label, which is
+  // lifted clear of it on screen (WorldLabel occluder). The same test the tap net asks (blockRaycast).
+  // From 2^40 up, where the planet has a far side its depth hides (the globe, or the ground's patch: earthOccluderOn).
+  const occludes = earthOccluderOn(scaleExp)
+  const occludesRef = useRef(occludes)
+  occludesRef.current = occludes
+  const occluder = useCallback(() => (occludesRef.current ? globeRef.current : null), [])
+  const seen = useMemo(() => new Vector3(), [])
+  const hideBehindEarth = (o: Object3D, eye: Vector3): void => {
+    const gl = occluder()
+    if (gl !== null) o.getWorldPosition(seen)
+    const hidden = gl !== null && behindEarth(gl, eye.x, eye.y, eye.z, seen.x, seen.y, seen.z)
+    if (o.visible === hidden) o.visible = !hidden
+  }
   const spin = useRef<Group>(null)
   const fleet = useRef<Group>(null)
   // When each fleet cube first appeared, by height, for the fade-in. Kept
@@ -194,6 +238,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
         destPx = destCubePx(scaleExp, radiusPx)
       }
       for (const child of g.children) {
+        hideBehindEarth(child, camera.position)
         child.rotation.y += dt * 0.9
         child.rotation.x += dt * 0.45
         child.userData.stopLook = fitCube(child, camera.position, scratch, scaleExp, gibson, destPx, projScale) ? 'cube' : 'marker'
@@ -205,6 +250,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
     const present = new Set<number>()
     for (const child of f.children) {
       if (!(child instanceof Mesh)) continue
+      hideBehindEarth(child, camera.position)
       // At small scales gold, at the selected block's size (one cell, or its marker's 16 px in a wide view); coarser,
       // the fleet's small orange marker as before.
       const cube = fitCube(child, camera.position, scratch, scaleExp, cellCubes ? gibson : gibson * 0.5, cellCubes ? BLOCK_CUBE_MIN_PX : FLEET_CUBE_PX, projScale)
@@ -255,15 +301,10 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
               position={centre}
               // STOP_TAP: a shard the block stands in leaves it the tap (TapTarget stopTakesTap).
               userData={{ height: stop.height, tapPriority: STOP_TAP }}
-              // A cube is an exact target in a way the point cloud is not:
-              // the raycast hits its faces, so a click selects THIS stop and
-              // never a neighbour within some threshold of the ray.
-              onClick={(e) => {
-                if (e.delta > TAP_SLOP_PX) return
-                e.stopPropagation()
-                markSceneTapHandled()
-                selectStopInScene(stop.height)
-              }}
+              // Its faces, or a fingertip round its middle (blockTap.ts), and a block nearer the ray on screen has
+              // the tap before it: a click selects THIS stop, never a neighbour the finger was nearer.
+              raycast={cubeRaycast}
+              onClick={(e) => tapCube(e, stop.height)}
             >
               <boxGeometry args={[1, 1, 1]} />
               <meshBasicMaterial color={CUBE_COLOR} transparent opacity={0} />
@@ -287,6 +328,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
             align="center"
             px={9}
             opacity={0.8}
+            occluder={occluder}
           />
         ))}
       <group ref={spin}>
@@ -301,15 +343,16 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
               key={stop.height}
               position={centre}
               userData={{ height: stop.height, tapPriority: STOP_TAP }}
-              onClick={(e) => {
-                if (e.delta > TAP_SLOP_PX) return
-                e.stopPropagation()
-                markSceneTapHandled()
-                selectStopInScene(stop.height)
-              }}
+              raycast={cubeRaycast}
+              onClick={(e) => tapCube(e, stop.height)}
+              renderOrder={occludes ? PICKED_OVER_ORDER : 0}
             >
               <boxGeometry args={[1, 1, 1]} />
-              <meshBasicMaterial color={DEST_COLOR} toneMapped={false} />
+              {/* Whole over the planet: no depth test where the horizon test hides it (hideBehindEarth), so near the
+                  limb it never sinks into the body, nor dips its corners into it as it spins. One flat colour, so
+                  its own faces need no depth among themselves; drawn last (renderOrder, among the see-through), so
+                  the landfall dots round it never draw over it either. */}
+              <meshBasicMaterial key={occludes ? 'over' : 'in'} color={DEST_COLOR} toneMapped={false} depthTest={!occludes} transparent={occludes} />
             </mesh>
           ) : null,
         )}
@@ -326,6 +369,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
             align="center"
             px={11}
             opacity={0.95}
+            occluder={occluder}
           />
         ))}
     </>

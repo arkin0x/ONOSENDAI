@@ -325,6 +325,15 @@ export function solidYields(intersections: ReadonlyArray<TapHit>, self: unknown,
 export const STOP_TAP = 'stop'
 
 /**
+ * Whether a hit is a block's cube met only by its fingertip reach round its middle, not on its own faces (scene/blockTap.ts:
+ * a mesh's hit with a `distanceToRay`, which three gives only points and lines). Such a hit is a guess at what the finger
+ * meant, and leaves the tap to any other target that claims it (review of #1275). Pure.
+ */
+export function blockReachHit(i: { object: unknown; distanceToRay?: number }): boolean {
+  return (i.object as { isMesh?: boolean }).isMesh === true && (i.distanceToRay ?? 0) > 0
+}
+
+/**
  * Whether a hyperjump block under the same tap takes it from a shard (owner, 2026-12-10: tapping the block in the Cyber
  * City at block 500,000 opened the plaza tile or the haze it stands in). Only a block the ray really hit (its own
  * target among R3F's intersections, not hidden by blocks nearer), and only when the shard draws nothing solid in front
@@ -335,7 +344,8 @@ export const STOP_TAP = 'stop'
  * block behind it too, so `drawnBefore` is asked once. Pure.
  */
 export function stopTakesTap(intersections: ReadonlyArray<TapHit>, drawnBefore: (distance: number) => boolean): boolean {
-  const block = intersections.find((i) => i.object.userData?.tapPriority === STOP_TAP)
+  // A block's cube met only by its fingertip reach, not on its faces (blockReachHit), never takes a shard's tap.
+  const block = intersections.find((i) => i.object.userData?.tapPriority === STOP_TAP && !blockReachHit(i))
   if (!block) return false
   if (blockedNearer(intersections as ReadonlyArray<{ object: { userData?: Record<string, unknown> }; distance: number }>, block.distance)) return false
   // Another tap target met before the block that is not a shard (an avatar standing at the station, a chest, an

@@ -56,6 +56,7 @@ vi.mock('zustand', async (importOriginal) => {
 
 import { PositionPanel, ViewAtPanel } from '../Hud'
 import { useCyberspace } from '../../store/useCyberspace'
+import { surfacePosition } from '../../lib/earthSurface'
 
 const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
 const HAVE_CHROMIUM = (() => { try { return existsSync(chromium.executablePath()) } catch { return false } })()
@@ -140,7 +141,8 @@ describe.skipIf(!HAVE_CHROMIUM)('the K row in a real browser', () => {
             }
           })
           const first = await measure()
-          expect(first.cells).toBe(5)
+          // The View panel's sixth cell is its Surface, beside K (unseen off the ground; see below).
+          expect(first.cells).toBe(id === 'viewat' ? 6 : 5)
           expect(first.label).toBe('K')
           expect(first.value).toMatch(/^\d{1,2}$/)
           expect(first.labelAbove).toBe(true)
@@ -166,5 +168,66 @@ describe.skipIf(!HAVE_CHROMIUM)('the K row in a real browser', () => {
         }
       }, 30_000)
     }
+  }
+})
+
+describe.skipIf(!HAVE_CHROMIUM)('the View panel\'s Surface cell in a real browser', () => {
+  let browser: Browser
+  beforeAll(async () => { browser = await chromium.launch() }, 30_000)
+  afterAll(async () => { await browser?.close() })
+
+  for (const [name, viewport] of [['a 360x640 phone', { width: 360, height: 640 }], ['a 1440x900 desktop', { width: 1440, height: 900 }]] as const) {
+    it(`on ${name}: beside K, label over value like the rest, one line, and coming or going moves nothing`, async () => {
+      // A place on the ground as far from the prime meridian and the equator as a reading gets: its widest.
+      useCyberspace.getState().focusOn(surfacePosition(-89.95, -179.95), 0, 'EARTH', undefined, true)
+      const html = page(ViewAtPanel, 'viewat')
+      const ctx = await browser.newContext({ viewport, isMobile: viewport.width < 500, hasTouch: viewport.width < 500 })
+      try {
+        const p = await ctx.newPage()
+        await p.route('**/*', (r) => r.abort())
+        await p.setContent(html)
+        const measure = () => p.evaluate(() => {
+          const dl = document.querySelector('dl.stats--axes') as HTMLElement
+          const cells = Array.from(dl.children) as HTMLElement[]
+          const [k, surface] = [cells[4], cells[5]]
+          const box = (e: Element): number[] => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map((n) => Math.round(n * 10) / 10) }
+          const dd = surface.querySelector('dd') as HTMLElement
+          const panel = dl.closest('.panel') as HTMLElement
+          return {
+            label: surface.querySelector('dt')?.textContent ?? '',
+            value: dd.textContent ?? '',
+            seen: getComputedStyle(surface).visibility !== 'hidden',
+            sameRow: Math.abs(surface.getBoundingClientRect().top - k.getBoundingClientRect().top) < 0.5,
+            rightOfK: surface.getBoundingClientRect().left > k.getBoundingClientRect().right,
+            labelAbove: (surface.querySelector('dt') as HTMLElement).getBoundingClientRect().bottom <= dd.getBoundingClientRect().top + 0.5,
+            oneLine: Math.abs(dd.getBoundingClientRect().height - (k.querySelector('dd') as HTMLElement).getBoundingClientRect().height) < 0.5,
+            panelOverflow: panel.scrollWidth - panel.clientWidth,
+            rects: [dl, ...cells].map(box),
+            nextTop: Math.round((dl.nextElementSibling as HTMLElement).getBoundingClientRect().top * 10) / 10,
+          }
+        })
+        const shown = await measure()
+        expect(shown.label).toBe('Surface')
+        expect(shown.value).toMatch(/^\d+\.\d°[NS] \d+\.\d°[EW]$/)
+        expect(shown.seen).toBe(true)
+        expect(shown.sameRow).toBe(true)
+        expect(shown.rightOfK).toBe(true)
+        expect(shown.labelAbove).toBe(true)
+        expect(shown.oneLine).toBe(true)
+        expect(shown.panelOverflow).toBeLessThanOrEqual(0)
+        // Off the ground: the cell stays where it was, unseen, and nothing round it moves.
+        await p.evaluate(() => {
+          const cell = (document.querySelector('dl.stats--axes') as HTMLElement).children[5] as HTMLElement
+          cell.className = 'stats__unseen'
+          ;(cell.querySelector('button') as HTMLElement).textContent = '0.0°N 0.0°E'
+        })
+        const gone = await measure()
+        expect(gone.seen).toBe(false)
+        expect(gone.rects).toEqual(shown.rects)
+        expect(gone.nextTop).toBe(shown.nextTop)
+      } finally {
+        await ctx.close()
+      }
+    }, 30_000)
   }
 })

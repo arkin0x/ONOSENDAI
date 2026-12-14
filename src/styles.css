@@ -490,6 +490,12 @@ body {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+/* A cell held in place while it has nothing to say (the View panel's Surface off the ground), so nothing moves as it
+ * comes and goes. */
+.stats__unseen {
+  visibility: hidden;
+}
+
 /* ---------- Tags ---------- */
 
 .plane,

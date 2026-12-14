@@ -37,6 +37,8 @@ import { ChainPanel } from './ChainPanel'
 import { DerezzPanel } from './DerezzPanel'
 import { HyperspacePanel } from './HyperspacePanel'
 import { useHyperspace } from '../store/useHyperspace'
+import { csMetresToLatLon, formatLatLonDeg, originCsMetres } from '../lib/earthSurface'
+import { SURFACE_TOLERANCE_M } from '../lib/hyperspace/interest'
 import { RelaysPanel } from './RelaysPanel'
 import { TutorialPanel } from './TutorialPanel'
 import { GamesPanel } from './GamesPanel'
@@ -195,8 +197,11 @@ export function placeK(position: Position, plane: Plane): number {
  * K (arkinox, 2026-12-13: "at the very least the POSITION and VIEW panel
  * should show the k value of the coord") is at most two digits, in the grid's
  * fifth cell, so nothing moves as it changes.
+ * `surface` (the View panel's): the place's latitude and longitude on Earth's ground (surfaceReading) in the sixth
+ * cell, beside K, copied on a tap like the rest. The cell is always there, empty and unseen off the ground, so
+ * nothing moves as it comes and goes.
  */
-function PlaceReadout({ position, plane, sector, coordHex, linkHex }: { position: Position; plane: Plane; sector: string; coordHex: string; linkHex: string }): JSX.Element {
+function PlaceReadout({ position, plane, sector, coordHex, linkHex, surface }: { position: Position; plane: Plane; sector: string; coordHex: string; linkHex: string; surface?: string | null }): JSX.Element {
   const [copied, copy] = useCopied()
   // Four SHA-256 for a place, once per place (lib/terrainCache.ts measures it near 54 us).
   const k = useMemo(() => placeK(position, plane), [position, plane])
@@ -214,6 +219,9 @@ function PlaceReadout({ position, plane, sector, coordHex, linkHex }: { position
         {readout('z', 'Z', formatBig(position.z), position.z.toString())}
         {readout('sector', 'Sector', sector, sector)}
         {readout('k', 'K', String(k), String(k))}
+        {surface !== undefined && (surface !== null
+          ? readout('surface', 'Surface', surface, surface)
+          : <div key="surface" className="stats__unseen" aria-hidden="true"><dt>Surface</dt><dd><button className="copy" tabIndex={-1}>0.0°N 0.0°E</button></dd></div>)}
       </dl>
 
       <button className="hash copy" onClick={() => copy('coord', coordHex)} title="Tap to copy">
@@ -278,6 +286,13 @@ export function viewedPlace(s: Pick<CyberspaceState, 'position' | 'plane' | 'cur
   return { position: s.focus?.drive ? s.cursor : s.anchor, plane: s.anchorPlane }
 }
 
+/** A dataspace place on Earth's ground as its latitude and longitude ("37.8°N 122.4°W"); null anywhere else. Pure. */
+export function surfaceReading(position: Position, plane: Plane): string | null {
+  if (plane !== 0) return null
+  const { lat, lon, altM } = csMetresToLatLon(originCsMetres(position))
+  return Math.abs(altM) <= SURFACE_TOLERANCE_M ? formatLatLonDeg(lat, lon) : null
+}
+
 /**
  * The View panel (arkinox, 2026-11-02): exactly like Position, but its
  * figures are the view's (viewedPlace), and it holds the ways to look
@@ -285,6 +300,7 @@ export function viewedPlace(s: Pick<CyberspaceState, 'position' | 'plane' | 'cur
  * Position. Its layout id is `viewat` (store/usePanelLayout.ts). It leads the
  * menu while a free view or BUILD is up (Hud below).
  */
+
 export function ViewAtPanel(): JSX.Element {
   // Each a stable reference out of the store, so no selector makes a fresh object.
   const position = useCyberspace((s) => viewedPlace(s).position)
@@ -292,6 +308,7 @@ export function ViewAtPanel(): JSX.Element {
   // At your head the coordinate is the chain's own, plane bit included (coordHex).
   const coordHex = useCyberspace((s) => (s.atHead() ? s.coordHex() : placeHex(viewedPlace(s).position, viewedPlace(s).plane)))
   const sector = sectorTag(xyzToSectorId(position.x, position.y, position.z))
+  const surface = useMemo(() => surfaceReading(position, plane), [position, plane])
   // Decimals go to the plane on show: yours at your head, the view's in a view.
   const lookedPlane = useCyberspace((s) => (s.atHead() ? s.plane : s.anchorPlane))
   const viewText = useViewDraft((s) => s.text)
@@ -377,7 +394,11 @@ export function ViewAtPanel(): JSX.Element {
         <h2>View</h2>
         <PlaneTag plane={plane} />
       </header>
-      <PlaceReadout position={position} plane={plane} sector={sector} coordHex={coordHex} linkHex={coordHex} />
+      {/* A place on Earth's ground reads as its latitude and longitude, beside K: a tap on the globe picks one, a block
+          selected there stands on one (owner, 2026-12-13: "previous versions I was able to tap on earth to choose a
+          longlat; the view panel would show it"). It read on the VIEWING chip, which went from every VIEW on
+          2026-12-03 (#1093). */}
+      <PlaceReadout position={position} plane={plane} sector={sector} coordHex={coordHex} linkHex={coordHex} surface={surface} />
 
       {/* The free view: look at any place without walking there. Three axis
           values, or a coordinate as the tags carry it; the cursor comes along,

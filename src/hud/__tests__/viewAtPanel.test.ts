@@ -65,7 +65,8 @@ import { useStarred } from '../../store/useStarred'
 import { placeHex } from '../../lib/coordRoute'
 import { readRecentViews, saveRecentViews, showRecentViews } from '../../lib/viewAt'
 import { placeInput } from '../../lib/starred'
-import { formatLatLonDeg } from '../../lib/earthSurface'
+import { formatLatLonDeg, surfacePosition } from '../../lib/earthSurface'
+import { viewHyperspace } from '../../store/useHyperspace'
 
 function nameOf(k: ReactElement): string {
   const inner = k.type === PanelSlot ? (k as ReactElement<{ children: ReactElement }>).props.children : k
@@ -489,3 +490,37 @@ function placeOf(hex: string): { position: { x: bigint; y: bigint; z: bigint }; 
   }
   return { position: { x, y, z }, plane: Number(n & 1n) }
 }
+
+describe('a place on Earth reads in the View panel (owner, 2026-12-13: "previous versions I was able to tap on earth to choose a longlat; the view panel would show it")', () => {
+  // It read on the VIEWING chip, which went from every VIEW on 2026-12-03 (#1093): no panel said it after.
+  it('a tap on the globe (its place, as the globe\'s click views it): the panel says its latitude and longitude', () => {
+    const at = surfacePosition(48.8566, 2.3522)
+    viewHyperspace(at, 0, `EARTH · ${formatLatLonDeg(48.8566, 2.3522)}`, undefined, null)
+    const html = renderToString(createElement(ViewAtPanel))
+    expect(html).toContain('Surface')
+    expect(html).toContain(formatLatLonDeg(48.8566, 2.3522))
+    // In the place's own grid, the cell beside K, read and copied like the rest.
+    const grid = html.match(/<dl class="stats stats--axes">(.*?)<\/dl>/)![1]
+    expect(grid).toMatch(/<dt class="">K<\/dt>.*?<\/div><div><dt class="">Surface<\/dt><dd><button class="copy" title="Tap to copy">/)
+    expect(grid).toContain(formatLatLonDeg(48.8566, 2.3522))
+  })
+
+  it('a block selected on the globe: the place it stands on reads too', () => {
+    const at = surfacePosition(-33.8688, 151.2093)
+    viewHyperspace(at, 0, 'BLOCK 740001', 52, 740001)
+    const html = renderToString(createElement(ViewAtPanel))
+    expect(html).toContain(formatLatLonDeg(-33.8688, 151.2093))
+  })
+
+  it('nowhere off the ground: the cell held in place, unseen, saying nothing (a coordinate in the dark, ideaspace)', () => {
+    const unseen = /<div class="stats__unseen" aria-hidden="true"><dt>Surface<\/dt>/
+    cs().viewAt({ x: 123n, y: 456n, z: 789n }, 0, 'A COORD')
+    let html = renderToString(createElement(ViewAtPanel))
+    expect(html).toMatch(unseen)
+    expect(html).not.toContain('<dt class="">Surface</dt>')
+    cs().viewAt(surfacePosition(10, 10), 1, 'A COORD')
+    html = renderToString(createElement(ViewAtPanel))
+    expect(html).toMatch(unseen)
+    expect(html).not.toContain(formatLatLonDeg(10, 10))
+  })
+})

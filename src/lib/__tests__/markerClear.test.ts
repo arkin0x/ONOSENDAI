@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { boxesOverlap, edgePlace, hiddenByCover, keepOut, markerBox, type Reach } from '../markerClear'
+import { boxesOverlap, edgePlace, hiddenByCover, keepOut, markerBox, stackClear, STACK_GAP, type Reach } from '../markerClear'
 import type { Box } from '../coverBand'
 
 const CHEVRON: Reach = { left: -10, top: -10, right: 10, bottom: 10 }
@@ -151,5 +151,37 @@ describe('the picture middle on a cover edge', () => {
     const c: Box = { left: 0, top: 0, right: 630, bottom: 800 }
     const p = edgePlace(1280, 800, 640, 400, -5000, 400, INSET, [c], MARKER, CHEVRON)
     expect(p.x).toBe(INSET)
+  })
+})
+
+describe('two chevrons in one place stack clear of each other (owner phone, 2026-12-14: YOU over XOR1988)', () => {
+  const H = 915
+  it('the later one stands just above the first in the lower half, below it in the upper half, x kept', () => {
+    const low = markerBox(26, 840, MARKER)
+    const y = stackClear(26, 840, MARKER, [low], H)
+    expect(y).toBe(840 + MARKER.top - STACK_GAP - MARKER.bottom)
+    expect(boxesOverlap(markerBox(26, y, MARKER), low)).toBe(false)
+    const high = markerBox(26, 100, MARKER)
+    const y2 = stackClear(26, 100, MARKER, [high], H)
+    expect(y2).toBe(100 + MARKER.bottom + STACK_GAP - MARKER.top)
+    expect(boxesOverlap(markerBox(26, y2, MARKER), high)).toBe(false)
+  })
+
+  it('a third stacks past both; one nothing overlaps never moves', () => {
+    const first = markerBox(26, 840, MARKER)
+    const y2 = stackClear(26, 840, MARKER, [first], H)
+    const second = markerBox(26, y2, MARKER)
+    const y3 = stackClear(26, 836, MARKER, [first, second], H)
+    expect(boxesOverlap(markerBox(26, y3, MARKER), first)).toBe(false)
+    expect(boxesOverlap(markerBox(26, y3, MARKER), second)).toBe(false)
+    expect(stackClear(26, 400, MARKER, [first], H)).toBe(400)
+    expect(stackClear(26, 840, MARKER, [], H)).toBe(840)
+  })
+
+  it('a stack that would leave the screen stays where its bearing put it', () => {
+    const top = markerBox(26, 13, MARKER)
+    // Upper half, pushed down: room. Force the lower-half push off the top with a screen as short as the box.
+    expect(stackClear(26, 20, MARKER, [markerBox(26, 20, MARKER)], 30)).toBe(20)
+    expect(boxesOverlap(markerBox(26, stackClear(26, 13, MARKER, [top], H), MARKER), top)).toBe(false)
   })
 })

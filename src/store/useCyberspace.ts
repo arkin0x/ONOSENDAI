@@ -8070,6 +8070,12 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       focus: null,
       // RETURN ends the look, and the pin was the look's subject.
       pin: null,
+      // Back at a head, so out of history too. Every focus starts at the head (focusOn), and only the CHAIN chip
+      // stepped under a standing one (explore) puts it in history; left set, the anchor below was home but the chain
+      // was not, the pad stayed the old HOP's, and MAIN and VIEW would not open there (viewOrMain): no mode bar, no
+      // way back but a reload (owner, 2026-12-14). A history to come back to after a look is put back by whoever
+      // kept it (store/useTv.ts, lib/nearbyReturn.ts, useBuilder settleView).
+      exploreIndex: null,
       anchor: watched ? { ...watched.position } : position,
       anchorPlane: watched ? watched.plane : plane,
       // A cursor that went out with the view comes home with it, unless a

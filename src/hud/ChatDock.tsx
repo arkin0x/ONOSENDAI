@@ -141,6 +141,17 @@ function NoGoal(): null {
   return null
 }
 
+/**
+ * Whether the caret goes back into the line after a send (ChatDock sendKeepingCaret): `focus` when the dock is open and
+ * the caret is nowhere else (the page itself, or nothing), `wait` while the line is still shut, `leave` otherwise. A
+ * click somewhere while the line went out keeps what it took (review of #1278).
+ */
+export function caretBack(el: Pick<HTMLInputElement, 'disabled'> | null, open: boolean, active: unknown, body: unknown): 'focus' | 'wait' | 'leave' {
+  if (!el || !open) return 'leave'
+  if (active !== null && active !== undefined && active !== body && active !== el) return 'leave'
+  return el.disabled ? 'wait' : 'focus'
+}
+
 export function ChatDock(): JSX.Element {
   const open = useChat((s) => s.open)
   // A target marker on the screen's edge stands clear of the chat, open or folded to its chip (hooks/useCover useGuard).
@@ -329,9 +340,9 @@ export function ChatDock(): JSX.Element {
       // Once React has drawn the line open again: a frame, and once more a moment later should it still be shut.
       const back = (again: boolean): void => {
         const el = input.current
-        if (!el || !useChat.getState().open) return
-        if (!el.disabled) el.focus()
-        else if (again) window.setTimeout(() => back(false), 60)
+        const now = caretBack(el, useChat.getState().open, document.activeElement, document.body)
+        if (now === 'focus') el!.focus()
+        else if (now === 'wait' && again) window.setTimeout(() => back(false), 60)
       }
       requestAnimationFrame(() => back(true))
     })

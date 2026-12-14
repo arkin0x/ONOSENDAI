@@ -33,7 +33,7 @@ vi.mock('../../hooks/useViewTouch', async (orig) => ({
 }))
 
 import { clearShardOffer, installShardOfferTaps, isShardOfferKey, offerShard, SHARD_OFFER_CODE, SHARD_OFFER_KEY, offerWords, setDrawnShards, takeShardOffer, useShardOffer } from '../shardOffer'
-import { openOfferByKey, openOfferedShard, ShardOfferChip, ShardOfferLine, useShardOfferWatch } from '../ShardOfferChip'
+import { offerChipDrawn, openOfferByKey, openOfferedShard, ShardOfferChip, ShardOfferLine, useShardOfferWatch } from '../ShardOfferChip'
 import { AIM_EVERY_MS, placedAimAt, shardHitCell, tapPlaced } from '../../scene/WorldShards'
 import { useCyberspace } from '../../store/useCyberspace'
 import { cursorMovedBy, surfaceCell } from '../../lib/viewTap'
@@ -370,29 +370,57 @@ describe("the chip's key (owner, 2026-12-14: clicking a shard must keep the lock
     await m.unmount()
   })
 
-  it('opens the offered shard as the click does, and the chip goes; a held key opens once', () => {
+  it('opens the offered shard as the click does, and the chip goes; a held key opens once', async () => {
+    const m = await mount(createElement(ShardOfferLine))
     offerShard('tower', 'Tower')
+    await settled()
+    expect(offerChipDrawn()).toBe(true)
     expect(openOfferByKey(false)).toBe(true)
     expect(selectSecret).toHaveBeenCalledTimes(1)
     expect(selectSecret).toHaveBeenCalledWith('tower')
     expect(useShardOffer.getState().offer).toBeNull()
+    await settled()
     // Nothing offered: left alone.
     expect(openOfferByKey(true)).toBe(false)
     offerShard('arch', 'Arch')
+    await settled()
     expect(openOfferByKey(true)).toBe(true)
     expect(selectSecret).toHaveBeenCalledTimes(1)
+    await m.unmount()
   })
 
-  it('the chips on the Escape stack never stop it (review of #1278: VIEW\'s bar, the ride\'s, NOW PLAYING, who is here)', () => {
+  it('only while the chip is drawn (review of #1278): with the stack taken away (a shard being placed, HOSAKA\'s offer, a crowded screen) the offer stays and Y does nothing', async () => {
+    offerShard('tower', 'Tower')
+    // App draws no stack while deploying: no line, no chip.
+    expect(offerChipDrawn()).toBe(false)
+    expect(openOfferByKey(false)).toBe(false)
+    expect(selectSecret).not.toHaveBeenCalled()
+    expect(useShardOffer.getState().offer).not.toBeNull()
+    // The stack back, the chip with it: Y opens it.
+    const m = await mount(createElement(ShardOfferLine))
+    await settled()
+    expect(openOfferByKey(false)).toBe(true)
+    expect(selectSecret).toHaveBeenCalledWith('tower')
+    await m.unmount()
+    expect(offerChipDrawn()).toBe(false)
+  })
+
+  it('the chips on the Escape stack never stop it (review of #1278: VIEW\'s bar, the ride\'s, NOW PLAYING, who is here)', async () => {
+    const m = await mount(createElement(ShardOfferLine))
     const chips = [registerEscape('chip', () => {}), registerEscape('chip', () => {})]
     offerShard('tower', 'Tower')
+    await settled()
     expect(openOfferByKey(false)).toBe(true)
     expect(selectSecret).toHaveBeenCalledWith('tower')
     for (const off of chips) off()
+    await m.unmount()
   })
 
-  it('left alone under a dialog: a modal, the menu, or anything aria-modal (the FIELD SURVEY card)', () => {
+  it('left alone under a dialog: a modal, the menu, or anything aria-modal (the FIELD SURVEY card)', async () => {
+    const m = await mount(createElement(ShardOfferLine))
     offerShard('tower', 'Tower')
+    await settled()
+    expect(offerChipDrawn()).toBe(true)
     for (const layer of ['modal', 'menu'] as const) {
       const off = registerEscape(layer, () => {})
       expect(openOfferByKey(false), layer).toBe(false)
@@ -405,6 +433,7 @@ describe("the chip's key (owner, 2026-12-14: clicking a shard must keep the lock
     expect(useShardOffer.getState().offer).not.toBeNull()
     clearShardOffer()
     expect(openOfferByKey(false)).toBe(false)
+    await m.unmount()
   })
 
   it("printed as CHUNK LOCK prints J (the pad's tiny key at the bottom, with a mouse only); no words of instruction; the click still opens it", async () => {

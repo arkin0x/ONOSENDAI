@@ -47,7 +47,7 @@ vi.mock('../../lib/chains', async (importOriginal) => ({
 }))
 
 
-import { mount, type Mounted } from '../../test/elementRoot'
+import { mount, settled, type Mounted } from '../../test/elementRoot'
 import { clearFlyKeys, useKeyboard, walkMetaRelease } from '../useKeyboard'
 import { registerEscape } from '../useEscape'
 import { useMenuIsOpen } from '../useMenuOpen'
@@ -83,6 +83,7 @@ import { useGame, type GameState } from '../../store/useGame'
 import { useSurveyHold } from '../../terrain/surveyHold'
 import { FocusBar } from '../../hud/FocusBar'
 import { offerShard, useShardOffer } from '../../hud/shardOffer'
+import { ShardOfferLine } from '../../hud/ShardOfferChip'
 import { pointerEscapeOpen, topEscape } from '../useEscape'
 
 const S = () => useCyberspace.getState()
@@ -1190,13 +1191,25 @@ describe('MAIN reached another way', () => {
 describe('Y opens the OPEN chip\'s shard past the tour (owner, 2026-12-14: "let\'s do Y to open the shard chip toast")', () => {
   const opened: Array<string | null> = []
   let selectSecret: ((key: string | null) => void) | null = null
-  beforeEach(() => {
+  // The chip drawn, as App draws it in the stack: Y acts only on a chip you can see (offerChipDrawn).
+  let line: Mounted | null = null
+  const offer = async (key: string, name: string): Promise<void> => { offerShard(key, name); await settled() }
+  let secretByEvent: ReturnType<typeof useShards.getState>['secretByEvent'] | null = null
+  beforeEach(async () => {
     opened.length = 0
     selectSecret = useShards.getState().selectSecret
-    useShards.setState({ selectSecret: (k: string | null) => { opened.push(k) } })
+    secretByEvent = useShards.getState().secretByEvent
+    // The offered shards stand in the world, so the chip keeps them (a shard gone takes its chip with it).
+    useShards.setState({
+      selectSecret: (k: string | null) => { opened.push(k) },
+      secretByEvent: ((k: string) => (k === 'tower' || k === 'arch' ? { key: k } : null)) as unknown as typeof secretByEvent & object,
+    })
+    line = await mount(createElement(ShardOfferLine))
   })
-  afterEach(() => {
-    useShards.setState({ selectSecret: selectSecret! })
+  afterEach(async () => {
+    await line?.unmount()
+    line = null
+    useShards.setState({ selectSecret: selectSecret!, secretByEvent: secretByEvent! })
     useShardOffer.setState({ offer: null })
     useTutorial.setState({ active: false })
   })
@@ -1210,7 +1223,7 @@ describe('Y opens the OPEN chip\'s shard past the tour (owner, 2026-12-14: "let\
       // VIEW's bar is a chip on the Escape stack, one that needs the pointer: Y opens the shard all the same.
       expect(topEscape()?.layer).toBe('chip')
       expect(pointerEscapeOpen()).toBe(true)
-      offerShard('tower', 'Tower')
+      await offer('tower', 'Tower')
       const e = press('KeyY')
       expect(e.defaultPrevented).toBe(true)
       expect(opened).toEqual(['tower'])
@@ -1219,20 +1232,20 @@ describe('Y opens the OPEN chip\'s shard past the tour (owner, 2026-12-14: "let\
     } finally { await bar.unmount() }
   })
 
-  it('in MAIN, the walk, through TERRAIN\'s keys and through the rest alike; a held Y opens once', () => {
+  it('in MAIN, the walk, through TERRAIN\'s keys and through the rest alike; a held Y opens once', async () => {
     inMain()
     expect(S().walking).toBe(true)
-    offerShard('tower', 'Tower')
+    await offer('tower', 'Tower')
     press('KeyY')
     expect(opened).toEqual(['tower'])
     fire('keyup', 'KeyY')
     const stop = terrainKeys(window as unknown as EventTarget)
     try {
-      offerShard('arch', 'Arch')
+      await offer('arch', 'Arch')
       const e = fire('keydown', 'KeyY') as { defaultPrevented: boolean; stopped?: boolean }
       expect(e.defaultPrevented).toBe(true)
       expect(opened).toEqual(['tower', 'arch'])
-      offerShard('tower', 'Tower')
+      await offer('tower', 'Tower')
       fire('keydown', 'KeyY', true)
       expect(opened).toEqual(['tower', 'arch'])
       fire('keyup', 'KeyY')
@@ -1240,9 +1253,9 @@ describe('Y opens the OPEN chip\'s shard past the tour (owner, 2026-12-14: "let\
     expect(currentPadMode()).toBe('terrain')
   })
 
-  it('left alone under a dialog (a modal, the menu) and with nothing offered; then Y is nothing, as before', () => {
+  it('left alone under a dialog (a modal, the menu) and with nothing offered; then Y is nothing, as before', async () => {
     inMain()
-    offerShard('tower', 'Tower')
+    await offer('tower', 'Tower')
     for (const layer of ['modal', 'menu'] as const) {
       const off = registerEscape(layer, () => {})
       expect(press('KeyY').defaultPrevented, layer).toBe(false)
@@ -1255,10 +1268,10 @@ describe('Y opens the OPEN chip\'s shard past the tour (owner, 2026-12-14: "let\
     expect(currentPadMode()).toBe('terrain')
   })
 
-  it('on the teaching list Y is not the chip\'s: the tour keeps its own Y', () => {
+  it('on the teaching list Y is not the chip\'s: the tour keeps its own Y', async () => {
     useTutorial.setState({ active: true })
     expect(customModesApply()).toBe(false)
-    offerShard('tower', 'Tower')
+    await offer('tower', 'Tower')
     const stop = terrainKeys(window as unknown as EventTarget)
     try { press('KeyY'); fire('keyup', 'KeyY') } finally { stop() }
     expect(opened).toEqual([])
@@ -1284,6 +1297,8 @@ describe('the C that opens the CHAT, held (review of #1278)', () => {
       target.tagName = field.tagName
       try {
         for (let i = 0; i < 3; i++) expect(fire('keydown', 'KeyC', true).defaultPrevented, `repeat ${i}`).toBe(true)
+        // A fresh C with the flag still up (macOS sends no keyup for a C let go with Cmd held): never swallowed.
+        expect(fire('keydown', 'KeyC').defaultPrevented).toBe(false)
         fire('keyup', 'KeyC')
         // Up again: a C typed in the line is the field's, never stopped.
         expect(fire('keydown', 'KeyC').defaultPrevented).toBe(false)

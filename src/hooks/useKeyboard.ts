@@ -383,7 +383,9 @@ export function useKeyboard(): void {
       walkMetaRelease(event)
       // The C that opened the CHAT with the caret in its line, still held: its repeats land in the line, which never
       // reaches the field check below in time, so they are kept from typing c's until the C comes up (review of #1278).
-      if (event.code === 'KeyC' && chatByC) { event.preventDefault(); return }
+      // Its repeats only: a fresh C goes on as ever, so a keyup macOS never sent (C let go with Cmd held) cannot eat the
+      // next C or a Cmd+C copy.
+      if (event.code === 'KeyC' && event.repeat && chatByC) { event.preventDefault(); return }
       // Escape closes the top layer even from a field: a modal that focuses
       // its own input (ITEM FEED's search, a chest's name, the login box)
       // otherwise could not be closed from the keyboard at all (pre-class

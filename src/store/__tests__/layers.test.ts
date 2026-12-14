@@ -161,11 +161,25 @@ describe('scene layer switches', () => {
     expect(terrainVolumeWanted({ dots: false, nebulas: true })).toBe(true)
     expect(terrainVolumeWanted({ dots: true, nebulas: false })).toBe(true)
     expect(terrainVolumeWanted({ dots: false, nebulas: false })).toBe(false)
-    // Every device that saved its switches before the nebulas existed has no key for them: on, as the dots are.
-    for (const raw of [JSON.stringify({ dots: false, boxes: true, hxWalls: false }), JSON.stringify({ nebulas: 0 }), JSON.stringify({ nebulas: 'off' })]) {
+    // An odd stored value reads on, as every other switch's does.
+    for (const raw of [JSON.stringify({ dots: false, nebulas: 0 }), JSON.stringify({ nebulas: 'off' })]) {
       g.localStorage = memoryStorage({ [LAYERS_KEY]: raw })
       expect(loadLayers().nebulas, raw).toBe(true)
     }
+    // A device that saved its switches before the nebulas existed has no key for them: they follow its dots, so one
+    // that turned the dots off to spare its CPU keeps the terrain volume suspended (coordinator, 2026-12-14).
+    g.localStorage = memoryStorage({ [LAYERS_KEY]: JSON.stringify({ dots: false, boxes: true, hxWalls: false }) })
+    expect(loadLayers()).toMatchObject({ dots: false, nebulas: false })
+    expect(terrainVolumeWanted(loadLayers())).toBe(false)
+    g.localStorage = memoryStorage({ [LAYERS_KEY]: JSON.stringify({ dots: true, boxes: false }) })
+    expect(loadLayers()).toMatchObject({ dots: true, nebulas: true })
+    g.localStorage = memoryStorage({ [LAYERS_KEY]: JSON.stringify({ boxes: false }) })
+    expect(loadLayers().nebulas).toBe(true)
+    // Once saved, the nebulas' own choice stands, whatever the dots are.
+    g.localStorage = memoryStorage({ [LAYERS_KEY]: JSON.stringify({ dots: false, nebulas: true }) })
+    expect(loadLayers()).toMatchObject({ dots: false, nebulas: true })
+    g.localStorage = memoryStorage({ [LAYERS_KEY]: JSON.stringify({ dots: true, nebulas: false }) })
+    expect(loadLayers()).toMatchObject({ dots: true, nebulas: false })
   })
 
   it('hide Spatial Audio unless it is explicitly on, and remember turning it on (arkinox, 2026-11-22)', async () => {

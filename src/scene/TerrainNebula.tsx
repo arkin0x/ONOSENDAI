@@ -43,8 +43,15 @@ let births: NebulaBirths | null = null
 let spareBirths: Float32Array | null = null
 let birthRef: { origin: Position; scaleExp: number; axes: ViewAxes } | null = null
 
+/** A volume with everything the puffs are built from. */
+function wholeVolume(v: Partial<TerrainVolume> | null | undefined): v is TerrainVolume {
+  return !!v && typeof v.scaleExp === 'number' && !!v.values && v.values.length === VOLUME_SIZE ** 3 && !!v.centre && !!v.axes
+}
+
 /** The puffs of a volume as instanced geometry, with each cell's birth carried over from the last volume. */
-export function nebulaGeometry(volume: TerrainVolume): { geometry: InstancedBufferGeometry; count: number } {
+export function nebulaGeometry(volume: TerrainVolume): { geometry: InstancedBufferGeometry; count: number } | null {
+  // Not a whole volume (one still being made, or a test's stand-in): nothing to draw rather than a throw.
+  if (!wholeVolume(volume)) return null
   const N = VOLUME_SIZE
   const { values } = volume
   const now = performance.now() / 1000
@@ -92,23 +99,23 @@ interface Props {
   win: ViewWindow
 }
 
-export function TerrainNebula({ volume, win }: Props): JSX.Element {
+export function TerrainNebula({ volume, win }: Props): JSX.Element | null {
   const puffsRef = useRef<Mesh>(null)
   const compositeRef = useRef<Mesh>(null)
 
   const built = useMemo(() => nebulaGeometry(volume), [volume])
-  useEffect(() => () => built.geometry.dispose(), [built])
+  useEffect(() => () => built?.geometry.dispose(), [built])
 
   const rig = useMemo(() => newNebulaRig(VOLUME_RADIUS), [])
   useEffect(() => () => disposeNebulaRig(rig), [rig])
 
   // On their own layer, which only the nebula's own draw turns on.
-  useLayoutEffect(() => { puffsRef.current?.layers.set(NEBULA_LAYER) }, [])
+  useLayoutEffect(() => { puffsRef.current?.layers.set(NEBULA_LAYER) }, [built])
 
   useFrame((state) => {
     const puffs = puffsRef.current
     const composite = compositeRef.current
-    if (!puffs || !composite) return
+    if (!puffs || !composite || !built) return
     drawNebulaBuffer(rig, state.gl, state.camera, state.clock.elapsedTime, puffs, composite, built.count)
   }, NEBULA_PRIORITY)
 
@@ -118,6 +125,7 @@ export function TerrainNebula({ volume, win }: Props): JSX.Element {
     if (m?.uniforms?.uOn) m.uniforms.uOn.value = camera === rig.drawnFor ? 1 : 0
   }, [rig])
 
+  if (!built) return null
   return (
     <group position={[win.right, win.up, win.out]}>
       <mesh

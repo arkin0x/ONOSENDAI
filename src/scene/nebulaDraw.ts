@@ -218,6 +218,9 @@ export function drawNebulaBuffer(rig: NebulaRig, gl: NebulaRenderer, camera: Cam
     gl.setClearColor(0x000000, 0)
     gl.autoClear = false
     gl.clear(true, false, false)
+    // This frame's pose: a landing or a settled cursor moves the group, and the main render, which would bring its
+    // matrices up to date, comes after this one (as HxWall, PointBillboards and Flares do).
+    puffs.updateWorldMatrix(true, false)
     gl.render(puffs, camera)
     rig.drawnFor = camera
   } finally {

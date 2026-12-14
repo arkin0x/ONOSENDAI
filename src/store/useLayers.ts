@@ -129,8 +129,9 @@ export function loadLayers(): SceneLayers {
       blockShading: p?.blockShading !== false,
       // hX boundaries: on unless explicitly off.
       hxWalls: p?.hxWalls !== false,
-      // Nebulas: on unless explicitly off.
-      nebulas: p?.nebulas !== false,
+      // Nebulas: on unless explicitly off. Saved before they existed, they follow the dots: a device that turned
+      // the dots off to spare its CPU keeps the terrain volume suspended (Scene.tsx). New devices: on (above).
+      nebulas: p?.nebulas === undefined ? p?.dots !== false : p.nebulas !== false,
     }
   } catch {
     return { ...DEFAULT_LAYERS }

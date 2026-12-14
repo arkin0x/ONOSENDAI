@@ -230,6 +230,28 @@ describe('the puffs a volume becomes', () => {
     expect(seeds(turned)).toEqual(a)
   })
 
+  it('a cell\'s puffs sit at the same places in the world under any view: canonical, flipped or turned', () => {
+    const centre = { x: 1000n, y: 2000n, z: 3000n }
+    // One core cell, off the middle on every axis.
+    const k = (x: bigint, y: bigint, z: bigint): number => (x === 1002n && y === 1999n && z === 3003n ? 16 : 8)
+    const views: ViewAxes[] = [
+      CANON,
+      { right: { axis: 'x', dir: -1 }, up: { axis: 'y', dir: -1 }, out: { axis: 'z', dir: 1 } },
+      { right: { axis: 'z', dir: 1 }, up: { axis: 'x', dir: -1 }, out: { axis: 'y', dir: 1 } },
+    ]
+    const world = (axes: ViewAxes): string[] => puffsOf(buildNebulaPuffs(volumeOf(k, centre, axes), () => 0)).map((q) => {
+      // Screen offset s from the middle lies along world axis axes[s].axis, running its dir.
+      const at = { x: 0, y: 0, z: 0 }
+      const screen = [axes.right, axes.up, axes.out]
+      ;[q.x, q.y, q.z].forEach((v, s) => { at[screen[s].axis] += v * screen[s].dir })
+      return [at.x, at.y, at.z].map((n) => n.toFixed(4)).join(',')
+    }).sort()
+    const canon = world(CANON)
+    expect(canon).toHaveLength(NEBULA_PUFFS[4].puffs)
+    expect(canon).toContain(['2.0000', '-1.0000', '3.0000'].join(','))
+    for (const v of views.slice(1)) expect(world(v)).toEqual(canon)
+  })
+
   it('a rebuild that fits reuses the same arrays: walking makes no new ones', () => {
     const v = volumeOf((x, y, z) => (hash01(Number(x), Number(y), Number(z), 1) < 0.05 ? 2 : 8))
     const first = buildNebulaPuffs(v, () => 0)
@@ -400,11 +422,12 @@ describe('a frame of the nebula', () => {
     // which is V8's own cost for a few hundred frames after load, not the frame's.
     for (let i = 0; i < 6000; i++) drawNebulaBuffer(rig, gl, camera, i, puffs, composite, 40)
     await allocatedKb(() => {})
-    const kb = await allocatedKb(() => { for (let i = 0; i < 4000; i++) drawNebulaBuffer(rig, gl, camera, i, puffs, composite, 40) })
-    // What is left is the births' clock a frame (uNow): performance.now() hands back a boxed number, and three.js
-    // uniforms are all { value } objects of one shape, some holding textures, so V8 boxes the number stored in one
-    // too: 16 bytes each, 32 a frame (measured 32 to 43 on a loaded machine), as every uniform clock in the app.
-    // The smallest object a frame (a Vector2 is 40 bytes before its numbers) is over the line.
+    // The least of five runs: the sampling profiler only over-counts (another test's or the runner's work landing in
+    // the window on a loaded machine), so the floor is the frame's own cost.
+    let kb = Infinity
+    for (let run = 0; run < 5; run++) {
+      kb = Math.min(kb, await allocatedKb(() => { for (let i = 0; i < 4000; i++) drawNebulaBuffer(rig, gl, camera, i, puffs, composite, 40) }))
+    }
     const perFrame = (kb * 1024) / 4000
     expect(perFrame).toBeLessThan(64)
   })

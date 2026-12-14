@@ -176,6 +176,8 @@ export function buildNebulaPuffs(volume: Pick<TerrainVolume, 'values' | 'radius'
   let n = 0
   let merged = 0
   const w = [0, 0, 0]
+  /** A puff's offset from its cell, by world axis. */
+  const j = [0, 0, 0]
 
   /** World index (low bits) of volume index i on screen axis s. */
   const worldAt = (s: number, i: number): number => wrap(base[s] + i * dirs[s])
@@ -199,12 +201,16 @@ export function buildNebulaPuffs(volume: Pick<TerrainVolume, 'values' | 'radius'
     const count = opts.single ? 1 : spec.puffs
     for (let p = 0; p < count; p++) {
       const seed = hash01(w[0], w[1], w[2], p * 0x51ed27)
-      // The first puff sits on the cell; the others gather round it, within half a cell.
-      const jx = p === 0 ? 0 : (hash01(w[0], w[1], w[2], 0x1b873593 + p) - 0.5) * JITTER
-      const jy = p === 0 ? 0 : (hash01(w[0], w[1], w[2], 0x2c1b3c6d + p) - 0.5) * JITTER
-      const jz = p === 0 ? 0 : (hash01(w[0], w[1], w[2], 0x3c6ef372 + p) - 0.5) * JITTER
+      // The first puff sits on the cell; the others gather round it, within half a cell, each offset along a
+      // world axis (x, y, z) and only then laid on the screen's, so a turned or flipped view finds them where they were.
+      j[0] = p === 0 ? 0 : (hash01(w[0], w[1], w[2], 0x1b873593 + p) - 0.5) * JITTER
+      j[1] = p === 0 ? 0 : (hash01(w[0], w[1], w[2], 0x2c1b3c6d + p) - 0.5) * JITTER
+      j[2] = p === 0 ? 0 : (hash01(w[0], w[1], w[2], 0x3c6ef372 + p) - 0.5) * JITTER
       const rr = spec.radius * (p === 0 ? 1 : 0.7 + 0.3 * seed)
-      emit(c - R + jx, r - R + jy, d - R + jz, t, side, p === 0 ? 1 : 0.8, seed, rr, birth)
+      emit(
+        c - R + j[worldSlot[0]] * dirs[0], r - R + j[worldSlot[1]] * dirs[1], d - R + j[worldSlot[2]] * dirs[2],
+        t, side, p === 0 ? 1 : 0.8, seed, rr, birth,
+      )
     }
   }
 
@@ -370,7 +376,8 @@ export const PUFF_VERTEX = /* glsl */ `
     mat2 turn = mat2(cos(a), sin(a), -sin(a), cos(a));
     vec2 p = turn * position.xy;
     vUv = p * (0.34 + 0.12 * fract(seed * 5.3)) + vec2(seed * 13.7, seed * 7.9);
-    vUv2 = mat2(cos(-a * 1.3), sin(-a * 1.3), -sin(-a * 1.3), cos(-a * 1.3)) * position.xy * 0.55 + vec2(seed * 3.1, seed * 11.3) + uTime * 0.004;
+    // Its slow slide wraps at whole turns of the noise, which tiles at 1, so it never grows and never jumps.
+    vUv2 = mat2(cos(-a * 1.3), sin(-a * 1.3), -sin(-a * 1.3), cos(-a * 1.3)) * position.xy * 0.55 + vec2(seed * 3.1, seed * 11.3) + fract(uTime * 0.004);
     // Denser puffs keep more of their body; faint ones are mostly wisps.
     vErode = mix(0.42, 0.18, t);
 

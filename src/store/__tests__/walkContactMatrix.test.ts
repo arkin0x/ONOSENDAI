@@ -61,6 +61,17 @@ vi.mock('../../lib/relay', async (orig) => {
   return { ...mod, ...offlineRelay, publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []) }
 })
 
+// What useWalk asks of the walls, counted (the cost check: none of it with no moving object near).
+const wallCalls = vi.hoisted(() => ({ sweep: 0, items: 0 }))
+vi.mock('../walkWalls', async (orig) => {
+  const mod = await orig<typeof import('../walkWalls')>()
+  return {
+    ...mod,
+    bodySweep: (...a: Parameters<typeof mod.bodySweep>) => { wallCalls.sweep++; return mod.bodySweep(...a) },
+    bodyItems: (...a: Parameters<typeof mod.bodyItems>) => { wallCalls.items++; return mod.bodyItems(...a) },
+  }
+})
+
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { useCyberspace } from '../useCyberspace'
 import { rideClock, rideState, tickFall, tickRide, useWalk } from '../useWalk'
@@ -325,6 +336,10 @@ function runCase(c: Case, plain = false, base = 0): Result {
   let riding = rideState() !== null
   let insideFrames = 0
   let climbs = 0
+  let carried = 0
+  let firstHops = -1
+  let lastHops = -1
+  let carriedNow = 0
   let overTop = -Infinity
   let lastY = rel(start)[1]
   const trace = !plain && process.env.MATRIX_TRACE && process.env.MATRIX_TRACE_FILE && name(c).includes(process.env.MATRIX_TRACE) ? process.env.MATRIX_TRACE_FILE : ''
@@ -335,11 +350,14 @@ function runCase(c: Case, plain = false, base = 0): Result {
     t += dt
     const r = rideState()
     const p = body()
-    if (r && !riding) contacts++
+    if (r && !riding) { contacts++; if (firstHops < 0) firstHops = hops() }
     const cy = rel(start)[1]
     if (cy !== lastY) { climbs++; lastY = cy }
     // Nothing published while in contact (a long carry's waypoints aside: none here are long).
     if (r && riding && hops() !== h0) flag('hop', `hop while in contact at ${t.toFixed(2)} s`)
+    // The carried path's waypoints while standing on it (the ride's hops, published as it ends): the object's own path, as on v2.
+    if (r?.on) carriedNow = Math.max(carriedNow, r.hops?.length ?? 0)
+    if (!r && riding) { carried += carriedNow; carriedNow = 0; lastHops = hops() }
     riding = r !== null
     // On it: riding it, or (a ride begun and ended inside one long frame, fluid WALK's feet on the top as it crosses) its feet up on its top
     // (a lift's half a gibson lower at the bottom of its travel).
@@ -397,14 +415,21 @@ function runCase(c: Case, plain = false, base = 0): Result {
     if (end[0] * d[0] + end[2] * d[2] < P.far + 1) bad.push(`never off its far side (ended ${(end[0] * d[0] + end[2] * d[2]).toFixed(2)} along, far side ${P.far.toFixed(2)})`)
   }
   // No storm: few contacts, and no more hops than plain walking (one before, one after) and one per contact.
-  if (contacts > 3) bad.push(`${contacts} contacts`)
+  // One contact with a platform or a bar met head on (into it, across it, pushing into it); two walking along a face or with the arm, which
+  // comes round again.
+  const most = c.geom.kind === 'arm' || c.action === 'along' ? 2 : 1
+  if (contacts > most) bad.push(`${contacts} contacts`)
   const made = hops() - before
   if (!plain) {
-    // `base`: the same walk's hops over the bare floor, plain walking's.
-    // Each contact is one hop, and splits the walk's segment it happened in (one more segment after it); each change of height a step makes
-  // (onto a top, off it) begins a segment too; and as many again as plain walking's, for where the walk's own segments break differently
-  // after a step up or down (a slant walk's line starts over): a storm is many times that.
-  if (made > 2 * base + 2 * contacts + climbs + 3) bad.push(`${made} hops for ${contacts} contacts (plain walking: ${base})`)
+    // No storm. From the first contact to the end of the last: one hop as each contact ends (as many as are allowed), one for each segment of
+    // walk between them, the waypoints of a path the object carried the walker along standing on it (as v2's), and one for a step up or
+    // down in it. Before contact and after it the walk is plain walking (v2's own, unchanged here): with no contact at all, no more hops
+    // than plain walking over the bare floor (`base`), one for each change of height a step makes, and three for a moving object that
+    // held the walk as a wall does with no contact (its segments break round it, as v2's: a slider passing across the walk makes 6 for 3).
+    if (contacts > 0) {
+      const inContact = (lastHops < 0 ? hops() : lastHops) - firstHops
+      if (inContact > 2 * most + carried + carriedNow + 1) bad.push(`${inContact} hops in contact for ${contacts} contacts`)
+    } else if (made > base + climbs + 3) bad.push(`${made} hops for no contact (plain walking: ${base})`)
   }
   holdEnd('pad:forward')
   setRunKey(false)
@@ -445,6 +470,12 @@ geoms.forEach((geom, gi) => {
     cases.push({ geom, run: PACES[i % 2], ms: FRAMES[(gi + n * 5) % 6], angle: ANGLES[(gi + n) % 3], action: ACTIONS[(gi * 2 + n) % 5] })
   }
 })
+/** And in full where contact has gone wrong before: a wide turning top, at a stair's height and at its most, crossed and pushed into; and the arm. */
+const full = (geom: Geom, actions: Action[]): void => {
+  for (const run of PACES) for (const ms of FRAMES) for (const angle of ANGLES) for (const action of actions) cases.push({ geom, run, ms, angle, action })
+}
+for (const h of [1.3, 2]) full({ kind: 'platform', motion: 'turntable', h, w: 5 }, ['cross', 'push'])
+full({ kind: 'arm' }, ACTIONS)
 
 const name = (c: Case) => {
   const g = c.geom
@@ -460,10 +491,40 @@ const name = (c: Case) => {
 const KNOWN = new Map<string, string[]>([
   ['turntable 1.3 high 5 wide: cross, run, 250 ms frames, 60 deg', ['inside a moving part 1 frames']],
   ['turntable 2 high 5 wide: push, run, 250 ms frames, 60 deg', ['inside a moving part 1 frames']],
+  ['turntable 1.3 high 5 wide: push, run, 250 ms frames, 60 deg', ['inside a moving part 1 frames']],
+  ['turntable 2 high 5 wide: cross, run, 250 ms frames, 60 deg', ['inside a moving part 1 frames']],
 ])
 
+describe('contact with moving objects costs nothing with none near', () => {
+  // A city of still blocks: 2 high, a gibson square, every 4 gibsons, the walk's lane between them.
+  const city: Array<[V3, V3]> = []
+  for (let x = -16; x <= 16; x += 4) for (let z = -150; z <= 16; z += 4) if (x !== 0) city.push([[x - 0.5, -1, z - 0.5], [x + 0.5, 1, z + 0.5]])
+  for (const [what, blocks] of [['an empty floor', []], ['a city of still blocks', city]] as Array<[string, Array<[V3, V3]>]>) {
+    for (const run of PACES) {
+      it(`${run ? 'running' : 'walking'} 600 frames over ${what}: no line test, no wall pick`, () => {
+        clock = 1_000_000
+        worldT = T0
+        clearWalls()
+        setWallTime(T0)
+        world(start, [boxes('Floor', 'all', [[[-20, -2, -160], [20, -1, 20]], ...blocks]), [0, 0, 0]])
+        walk(true)
+        rig(16)
+        wallCalls.sweep = 0
+        wallCalls.items = 0
+        push([0, 0, -1], run)
+        for (let n = 0; n < 600; n++) rig(16)
+        holdEnd('pad:forward')
+        setRunKey(false)
+        expect(rel(start)[2]).toBeLessThan(-20)
+        expect(wallCalls).toEqual({ sweep: 0, items: 0 })
+      })
+    }
+  }
+})
+
 describe('contact with moving objects, a sampled matrix', () => {
-  for (const c of cases) {
+  // Each case once (the full sets meet some of the sampled ones).
+  for (const c of new Map(cases.map((c) => [name(c), c])).values()) {
     it(name(c), () => {
       const base = plainHops(c)
       const r = runCase(c, false, base)

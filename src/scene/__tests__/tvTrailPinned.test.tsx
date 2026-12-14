@@ -33,6 +33,13 @@ import { useTv } from '../../store/useTv'
 import { setBroadcastForTest } from '../../lib/tv/broadcast'
 import { TvLayer } from '../TvLayer'
 import { PathTrail } from '../PathTrail'
+import { chainTrail, chainTrailRecent } from '../../store/trailSwitch'
+
+/** The trail switches as Settings sets them: the whole trail, or none at all (store/trailSwitch.ts). */
+function setShowTrail(on: boolean): void {
+  chainTrail.set(on)
+  chainTrailRecent.set(on)
+}
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: -1 } }
 const BASE = 1n << 84n
@@ -45,7 +52,7 @@ afterEach(async () => {
   m = null
   setBroadcastForTest(null)
   useTv.setState({ avatars: {}, shot: null, tapeTime: null })
-  useCyberspace.getState().setShowTrail(true)
+  setShowTrail(true)
 })
 
 /** One avatar on tape, right by the anchor, that has been shown going three places. */
@@ -64,7 +71,7 @@ const lines = (mm: Mounted): number => mm.all().filter((h) => h.type === 'lineSe
 
 describe('Cyberspace TV and the Chain trail switch', () => {
   it('draws the tape\'s trails with the switch off, on the site', async () => {
-    useCyberspace.getState().setShowTrail(false)
+    setShowTrail(false)
     tapeWithATrail()
     m = await mount(createElement(TvLayer, { axes: AXES }))
     await settled()
@@ -73,7 +80,7 @@ describe('Cyberspace TV and the Chain trail switch', () => {
 
   it('and on the stream', async () => {
     setBroadcastForTest(true)
-    useCyberspace.getState().setShowTrail(false)
+    setShowTrail(false)
     tapeWithATrail()
     m = await mount(createElement(TvLayer, { axes: AXES }))
     await settled()
@@ -81,7 +88,7 @@ describe('Cyberspace TV and the Chain trail switch', () => {
   })
 
   it('draws them with the switch on too', async () => {
-    useCyberspace.getState().setShowTrail(true)
+    setShowTrail(true)
     tapeWithATrail()
     m = await mount(createElement(TvLayer, { axes: AXES }))
     await settled()
@@ -97,7 +104,7 @@ describe('outside TV, your own trail', () => {
   }
 
   it('is drawn with the switch on', async () => {
-    useCyberspace.getState().setShowTrail(true)
+    setShowTrail(true)
     ownChain()
     m = await mount(createElement(PathTrail, { axes: AXES, scaleExp: 0 }))
     await settled()
@@ -105,7 +112,7 @@ describe('outside TV, your own trail', () => {
   })
 
   it('is not drawn with the switch off', async () => {
-    useCyberspace.getState().setShowTrail(false)
+    setShowTrail(false)
     ownChain()
     m = await mount(createElement(PathTrail, { axes: AXES, scaleExp: 0 }))
     await settled()

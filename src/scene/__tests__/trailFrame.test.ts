@@ -107,9 +107,11 @@ describe('PathTrail on a walk', () => {
     const { mount } = await import('../../test/elementRoot')
     const { useCyberspace } = await import('../../store/useCyberspace')
     const { PathTrail } = await import('../PathTrail')
+    // The whole trail (store/trailSwitch.ts): the last 1,000 would draw this 400-move walk the same way.
+    ;(await import('../../store/trailSwitch')).chainTrail.set(true)
     const path = walk(400, 11)
     const axes = AXES[0]
-    const land = (k: number): void => useCyberspace.setState({ positionHistory: path.slice(0, k + 1), anchor: path[k], position: path[k], showTrail: true, spectate: null, focus: null, exploreIndex: null })
+    const land = (k: number): void => useCyberspace.setState({ positionHistory: path.slice(0, k + 1), anchor: path[k], position: path[k], spectate: null, focus: null, exploreIndex: null })
     land(300)
     const m = await mount(createElement(PathTrail, { axes, scaleExp: 0 }))
     const group = () => m.all().find((h) => h.type === 'group')!

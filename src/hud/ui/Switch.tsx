@@ -24,9 +24,9 @@ export function Switch({ className, ...props }: ComponentPropsWithoutRef<typeof 
  * A control with its label and a line saying what it does, the whole row
  * clickable through the label. `id` ties the label to the control.
  */
-export function Field({ id, label, hint, children }: { id: string; label: ReactNode; hint?: ReactNode; children: ReactNode }): JSX.Element {
+export function Field({ id, label, hint, className, children }: { id: string; label: ReactNode; hint?: ReactNode; className?: string; children: ReactNode }): JSX.Element {
   return (
-    <div className="ui-field">
+    <div className={`ui-field${className ? ` ${className}` : ''}`}>
       {children}
       <label className="ui-field__text" htmlFor={id}>
         <span className="ui-field__label">{label}</span>

@@ -72,7 +72,12 @@ function identity(): string {
   return useCyberspace.getState().identity.pubkey
 }
 
-function identitySwitch(prefix: string, byDefault: boolean): IdentitySwitch {
+/**
+ * A switch kept per identity under `prefix`. `byDefault` is what an identity
+ * with no record of its own gets: a value, or a function read each time (the
+ * Chain trail switches fall back on this device's older choice, store/trailSwitch.ts).
+ */
+export function identitySwitch(prefix: string, byDefault: boolean | (() => boolean)): IdentitySwitch {
   /** Choices that did not read back once written (storage refused, or none at all): kept for this page's life. */
   const unsaved = new Map<string, boolean>()
   /** Ticks when the switch is flipped, here or in another tab, so what reads it draws again. */
@@ -90,7 +95,7 @@ function identitySwitch(prefix: string, byDefault: boolean): IdentitySwitch {
     const kept = unsaved.get(pubkey)
     if (kept !== undefined) return kept
     const v = kvGet(prefix + pubkey)
-    return v === '1' ? true : v === '0' ? false : byDefault
+    return v === '1' ? true : v === '0' ? false : typeof byDefault === 'function' ? byDefault() : byDefault
   }
   return {
     onFor,

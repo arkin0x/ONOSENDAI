@@ -1222,9 +1222,6 @@ export interface CyberspaceState {
   /** Whether the regions you hold keys to are drawn in the scene. */
   showSecrets: boolean
   setShowSecrets: (show: boolean) => void
-  /** Whether the chain's trail (the line through its positions) is drawn in the scene. */
-  showTrail: boolean
-  setShowTrail: (show: boolean) => void
   cancel: () => void
   /** Continue a paused route: ask for the pending signature again, or restart the step. */
   resumePlan: () => void
@@ -1693,11 +1690,8 @@ const LIVE_MOVED_KEY = 'onosendai:live-moved'
 const MOVE_MODE_KEY = 'onosendai:moveMode'
 const SHOW_SECRETS_KEY = 'onosendai:showSecrets'
 
-const SHOW_TRAIL_KEY = 'onosendai:showTrail'
-
-function loadShowTrail(): boolean {
-  try { return localStorage.getItem(SHOW_TRAIL_KEY) !== '0' } catch { return true }
-}
+// The Chain trail switches are kept per identity in store/trailSwitch.ts (owner, 2026-12-14), which reads the old
+// device-wide onosendai:showTrail as the choice of an identity with none of its own.
 
 /**
  * Region keys' cages (scene/SecretRegions.tsx) are off unless turned on
@@ -7082,12 +7076,6 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     set({ showSecrets: show })
   },
 
-  setShowTrail: (show) => {
-    if (show === get().showTrail) return
-    try { localStorage.setItem(SHOW_TRAIL_KEY, show ? '1' : '0') } catch { /* private mode */ }
-    set({ showTrail: show })
-  },
-
   setMoveMode: (mode) => {
     if (mode === get().moveMode) return
     saveMoveMode(mode)
@@ -8916,7 +8904,6 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   cloudPrefs: loadCloudPrefs(),
   moveMode: loadMoveMode(),
   showSecrets: loadShowSecrets(),
-  showTrail: loadShowTrail(),
 
   approveCloud: () => {
     const { cloud } = get()

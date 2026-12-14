@@ -38,7 +38,8 @@ import { pressGuard } from './pressGuard'
 import { useProfile } from '../hooks/useProfile'
 import { formatCellSize } from 'sno-core/scale'
 import { MAX_CHAT_LENGTH } from '../lib/hidden'
-import { useEscape } from '../hooks/useEscape'
+import { KEEPS_LOOK, useEscape } from '../hooks/useEscape'
+import { onMouseFreedByUser } from '../hooks/useMouseLock'
 import { useGuard } from '../hooks/useCover'
 import { useViewDock } from '../hooks/useViewTouch'
 import { bottomChip } from '../lib/starred'
@@ -138,6 +139,17 @@ function PickRow({ c, active, onPick }: { c: Candidate; active: boolean; onPick:
 /** No GOAL on VIEW's row: ROUTE stands in its place over the row (hud/TouchControls.tsx routeButton). */
 function NoGoal(): null {
   return null
+}
+
+/**
+ * Whether the caret goes back into the line after a send (ChatDock sendKeepingCaret): `focus` when the dock is open and
+ * the caret is nowhere else (the page itself, or nothing), `wait` while the line is still shut, `leave` otherwise. A
+ * click somewhere while the line went out keeps what it took (review of #1278).
+ */
+export function caretBack(el: Pick<HTMLInputElement, 'disabled'> | null, open: boolean, active: unknown, body: unknown): 'focus' | 'wait' | 'leave' {
+  if (!el || !open) return 'leave'
+  if (active !== null && active !== undefined && active !== body && active !== el) return 'leave'
+  return el.disabled ? 'wait' : 'focus'
 }
 
 export function ChatDock(): JSX.Element {
@@ -262,7 +274,15 @@ export function ChatDock(): JSX.Element {
   }, [open, revealId])
   // Unfolded, the dock is a chip on the Escape stack: Escape folds it when the
   // caret is elsewhere. In the line, the line's own Escape folds it first.
-  useEscape('chip', open, () => useChat.getState().setOpen(false))
+  // It keeps the look (owner, 2026-12-14: "When chat opens the cursor becomes unlocked. It should stay locked"): with
+  // the mouse captured it is typed into, never a card the triangle works, so the mouse keeps looking
+  // (hooks/useEscape.ts KEEPS_LOOK, hooks/useMouseLock.ts cardOpen).
+  useEscape('chip', open, () => useChat.getState().setOpen(false), KEEPS_LOOK)
+  // The Esc that frees the captured mouse folds it too (owner, 2026-12-14: "Pressing Escape closes chat first"): a
+  // desktop browser keeps that Esc from the page (hooks/useMouseLock.ts onMouseFreedByUser), so its line never hears
+  // it. The browser frees the mouse with it whatever the page does; the next click on the scene takes it back, and only
+  // that (terrain/TerrainView.tsx terrainPointer).
+  useEffect(() => (open ? onMouseFreedByUser(() => useChat.getState().setOpen(false)) : undefined), [open])
   // Folded, the chip drops its word to the bubble alone wherever the bottom row has no room for it (owner, 2026-11-24:
   // "at this size, Chat chip should lose 'chat' and just have the conversation bubble"): measured against what the
   // row keeps clear of it ([data-chat-avoid], TERRAIN's hotbar), never a breakpoint.
@@ -311,6 +331,22 @@ export function ChatDock(): JSX.Element {
   }
 
   const busy = sendStatus === 'signing' || sendStatus === 'sending'
+  // The line is shut while a line goes out, so the caret falls to the page and W would walk you (review of #1278):
+  // a caret that was in the line comes back once the send is over, the dock still open.
+  const sendKeepingCaret = (): void => {
+    const had = typeof document !== 'undefined' && document.activeElement === input.current
+    void useChat.getState().send().finally(() => {
+      if (!had || !useChat.getState().open) return
+      // Once React has drawn the line open again: a frame, and once more a moment later should it still be shut.
+      const back = (again: boolean): void => {
+        const el = input.current
+        const now = caretBack(el, useChat.getState().open, document.activeElement, document.body)
+        if (now === 'focus') el!.focus()
+        else if (now === 'wait' && again) window.setTimeout(() => back(false), 60)
+      }
+      requestAnimationFrame(() => back(true))
+    })
+  }
   const trackCaret = (el: HTMLInputElement): void => setCaret(el.selectionStart ?? el.value.length)
   const pickMention = (c: Candidate): void => {
     if (!typing) return
@@ -376,7 +412,7 @@ export function ChatDock(): JSX.Element {
 
       <form
         className="chat__compose"
-        onSubmit={(e) => { e.preventDefault(); void useChat.getState().send() }}
+        onSubmit={(e) => { e.preventDefault(); sendKeepingCaret() }}
       >
         {/* The field's plate (styles.css "hud-style-3"): an input draws no ::before, so the line is its wrapper's. */}
         <span className="chat__field chamfered">

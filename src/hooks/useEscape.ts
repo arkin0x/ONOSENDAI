@@ -22,6 +22,9 @@
 
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 
+/** The options of an entry that keeps the look (EscapeOptions): one object, so an effect's dependencies hold still. */
+export const KEEPS_LOOK: EscapeOptions = Object.freeze({ keepsLook: true })
+
 /** Where a closer sits in the order: a modal before the menu before a chip. */
 export type EscapeLayer = 'modal' | 'menu' | 'chip'
 
@@ -32,6 +35,18 @@ interface Entry {
   /** When it opened: higher is more recent. */
   order: number
   close: () => void
+  /** It needs no pointer: the captured mouse keeps looking while it is up (EscapeOptions). */
+  keepsLook: boolean
+}
+
+/** How an entry stands on the stack besides its layer. */
+export interface EscapeOptions {
+  /**
+   * A chip worked by the keyboard with the mouse captured (the shard's OPEN chip, hud/ShardOfferChip.tsx; the CHAT,
+   * typed into, hud/ChatDock.tsx): Esc still closes it, but it is no card over the scene, so the captured mouse keeps
+   * looking and no triangle stands in for it (hooks/useMouseLock.ts cardOpen).
+   */
+  keepsLook?: boolean
 }
 
 const entries = new Set<Entry>()
@@ -59,8 +74,8 @@ export function nextEscapeOrder(): number {
  * Put a closer on the stack until the returned function takes it off. The
  * order defaults to now; useEscape passes the one it took at render.
  */
-export function registerEscape(layer: EscapeLayer, close: () => void, order: number = nextEscapeOrder()): () => void {
-  const entry: Entry = { layer, order, close }
+export function registerEscape(layer: EscapeLayer, close: () => void, order: number = nextEscapeOrder(), opts: EscapeOptions = {}): () => void {
+  const entry: Entry = { layer, order, close, keepsLook: opts.keepsLook === true }
   entries.add(entry)
   changed()
   return () => { if (entries.delete(entry)) changed() }
@@ -77,6 +92,18 @@ export function modalCount(): number {
   let n = 0
   for (const e of entries) if (e.layer === 'modal') n++
   return n
+}
+
+/** Whether a dialog is up: anything on the modal layer (a modal, a record, a sheet over the scene) or the menu. */
+export function dialogOpen(): boolean {
+  for (const e of entries) if (e.layer === 'modal' || e.layer === 'menu') return true
+  return false
+}
+
+/** Whether anything is open that needs the pointer: every entry but those that keep the look (EscapeOptions). */
+export function pointerEscapeOpen(): boolean {
+  for (const e of entries) if (!e.keepsLook) return true
+  return false
 }
 
 /** Hear every change of the stack, until the returned function stops it. */
@@ -130,7 +157,7 @@ export function escapeTop(): boolean {
  * closes over local state); the latest one is what Escape calls, and a new
  * closer never moves the entry's place in the order.
  */
-export function useEscape(layer: EscapeLayer, active: boolean, close: () => void): void {
+export function useEscape(layer: EscapeLayer, active: boolean, close: () => void, opts: EscapeOptions = {}): void {
   const latest = useRef(close)
   latest.current = close
   // Taken in render, on the render that opens it: see the header for why.
@@ -139,6 +166,6 @@ export function useEscape(layer: EscapeLayer, active: boolean, close: () => void
   else if (order.current === null) order.current = nextEscapeOrder()
   useEffect(() => {
     if (!active || order.current === null) return
-    return registerEscape(layer, () => latest.current(), order.current)
-  }, [active, layer])
+    return registerEscape(layer, () => latest.current(), order.current, opts)
+  }, [active, layer, opts.keepsLook]) // eslint-disable-line react-hooks/exhaustive-deps
 }

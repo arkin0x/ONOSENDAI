@@ -46,8 +46,8 @@ vi.mock('../../store/useWorkshop', () => ({ useWorkshop: (stores.workshop = crea
 vi.mock('../../store/useGame', () => ({ useGame: (stores.game = create(() => ({ session: null }))) }))
 
 import {
-  FREED_HINT, FREE_ATTR, LOCKED_HINT, claimMouseLock, closeAndRecapture, escFreedMouse, freeMouse, lockSwallowedPress, lockWanted, mouseLocked,
-  lateCaptureAllowed, recapture, recaptureOnTap, recaptureSoon, resetMouseLockForTests, useMouseLock, watchMouseFree, PULSE_SHOWS_WHEN_FREE,
+  FREED_HINT, FREE_ATTR, LOCKED_HINT, cardOpen, claimMouseLock, lockBusy, modeCardOpen, closeAndRecapture, escFreedMouse, freeMouse, lockSwallowedPress, lockWanted, mouseLocked,
+  lateCaptureAllowed, onMouseFreedByUser, recapture, recaptureOnTap, recaptureSoon, resetMouseLockForTests, useMouseLock, watchMouseFree, PULSE_SHOWS_WHEN_FREE,
 } from '../useMouseLock'
 import { registerEscape } from '../useEscape'
 import { setFingerInput } from '../useFingerInput'
@@ -241,6 +241,101 @@ describe('a claim', () => {
     expect(mouseLocked()).toBe(true)
     expect(canvas.requestPointerLock).toHaveBeenCalledTimes(1)
     expect(doc.exitPointerLock).not.toHaveBeenCalled()
+  })
+
+  it("the shard's OPEN chip keeps the look (owner, 2026-12-14: clicking a shard must not unlock the cursor): no triangle, the mouse turns the view, Esc's stack still holds it", () => {
+    claimMouseLock()
+    const close = vi.fn()
+    const off = registerEscape('chip', close, undefined, { keepsLook: true })
+    vi.advanceTimersByTime(20)
+    expect(mouseLocked()).toBe(true)
+    expect(virtualCursorOn()).toBe(false)
+    expect(cardOpen()).toBe(false)
+    expect(lockBusy()).toBe(false)
+    doc.fire('pointermove', { pointerType: 'mouse', movementX: 30, movementY: 0 })
+    expect(takeWalkLook(10)[0]).toBeCloseTo(30)
+    // Any other chip, menu or dialog with it is a card as ever: the triangle comes, the look stops.
+    const other = registerEscape('chip', () => {})
+    vi.advanceTimersByTime(20)
+    expect(cardOpen()).toBe(true)
+    expect(virtualCursorOn()).toBe(true)
+    other()
+    vi.advanceTimersByTime(20)
+    expect(virtualCursorOn()).toBe(false)
+    modal = true
+    vi.advanceTimersByTime(20)
+    expect(virtualCursorOn()).toBe(true)
+    modal = false
+    vi.advanceTimersByTime(20)
+    expect(virtualCursorOn()).toBe(false)
+    expect(doc.exitPointerLock).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
+    off()
+  })
+
+  it('the CHAT unfolded and the OPEN chip are the chips that keep the look; every other chip is a card as ever (owner, 2026-12-14)', () => {
+    const src = (f: string): string => readFileSync(resolve(__dirname, '../../hud', f), 'utf8')
+    expect(src('ChatDock.tsx')).toMatch(/useEscape\('chip', open, \(\) => useChat\.getState\(\)\.setOpen\(false\), KEEPS_LOOK\)/)
+    expect(src('ShardOfferChip.tsx')).toMatch(/useEscape\('chip', offer !== null && !gone, clearShardOffer, KEEPS_LOOK\)/)
+    for (const f of ['NowPlaying.tsx', 'PresenceChip.tsx', 'LiveSwitch.tsx', 'ChainExplorer.tsx']) expect(src(f), f).not.toMatch(/KEEPS_LOOK/)
+  })
+
+  it("the player's Esc freeing the mouse is heard (the CHAT folds on it: the browser keeps that Esc from the page); the page's own letting go, WALK's click and a switch away are not", () => {
+    const heard = vi.fn()
+    const stop = onMouseFreedByUser(heard)
+    claimMouseLock()
+    doc.exitPointerLock()
+    expect(heard).toHaveBeenCalledTimes(1)
+    // The page lets go (MAIN's placing cards).
+    recapture()
+    freeMouse()
+    expect(mouseLocked()).toBe(false)
+    expect(heard).toHaveBeenCalledTimes(1)
+    // Another window took the focus.
+    recapture()
+    const w = doc as unknown as { hasFocus?: () => boolean }
+    w.hasFocus = () => false
+    doc.exitPointerLock()
+    delete w.hasFocus
+    expect(heard).toHaveBeenCalledTimes(1)
+    stop()
+    recapture()
+    doc.exitPointerLock()
+    expect(heard).toHaveBeenCalledTimes(1)
+  })
+
+  it("WALK's click that frees the mouse is no Esc: nothing hears it as one", () => {
+    const heard = vi.fn()
+    const stop = onMouseFreedByUser(heard)
+    claimMouseLock({ freeOnClick: true })
+    press()
+    expect(mouseLocked()).toBe(false)
+    expect(heard).not.toHaveBeenCalled()
+    stop()
+  })
+
+  it("a mode's own card or reason to free the mouse is the mode's whatever the Escape stack holds (the chip's Y stands aside for it)", () => {
+    let sheet = false
+    let placing = false
+    claimMouseLock({ card: () => sheet, busy: () => placing })
+    const chip = registerEscape('chip', () => {})
+    expect(modeCardOpen()).toBe(false)
+    sheet = true
+    expect(modeCardOpen()).toBe(true)
+    sheet = false
+    placing = true
+    expect(modeCardOpen()).toBe(true)
+    chip()
+  })
+
+  it('freed with Esc while the OPEN chip shows, a click on the scene captures again: the chip is no card that holds the mouse free', () => {
+    claimMouseLock()
+    const off = registerEscape('chip', () => {}, undefined, { keepsLook: true })
+    doc.exitPointerLock()
+    expect(mouseLocked()).toBe(false)
+    expect(recapture()).toBe(true)
+    expect(mouseLocked()).toBe(true)
+    off()
   })
 
   it('while the triangle shows the mouse moves it, never the view; the card closed, the mouse looks again with no click', () => {

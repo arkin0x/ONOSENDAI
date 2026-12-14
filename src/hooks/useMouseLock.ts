@@ -48,7 +48,7 @@
 import { useEffect } from 'react'
 import { flushSync } from 'react-dom'
 import { create } from 'zustand'
-import { topEscape } from './useEscape'
+import { pointerEscapeOpen } from './useEscape'
 import { walkLookBy } from '../lib/walkLook'
 import { guardLookMove, mouseLookGuard, noteLookFrame, resetLookSpikeGuard } from '../lib/lookSpike'
 import { SCENE_CANVAS } from '../scene/sceneCanvas'
@@ -106,6 +106,25 @@ export function mouseLocked(): boolean {
 /** Whether a mode wants the mouse now. */
 export function lockWanted(): boolean {
   return claims.length > 0
+}
+
+/**
+ * Who wants to hear the player's Esc freeing the captured mouse. A desktop browser (Chrome, Brave) takes that Esc for
+ * itself: it lets the mouse go and the page never hears the key (Chromium's ExclusiveAccessManager handles it), so the
+ * capture ending is the only sign of it. The CHAT folds on it (hud/ChatDock.tsx; owner, 2026-12-14: "Pressing Escape
+ * closes chat first"), since that Esc never reaches its line.
+ */
+const userFreed = new Set<() => void>()
+
+/** Hear the player's Esc freeing the captured mouse (see userFreed), until the returned stop. */
+export function onMouseFreedByUser(f: () => void): () => void {
+  userFreed.add(f)
+  return () => { userFreed.delete(f) }
+}
+
+/** Whether the page has the focus: true where it cannot be asked. */
+function pageHasFocus(): boolean {
+  try { return typeof document === 'undefined' || typeof document.hasFocus !== 'function' || document.hasFocus() } catch { return true }
 }
 
 /** True when an Esc now is the one that just freed the mouse (the mode stays, nothing closes). */
@@ -167,11 +186,24 @@ export function lockBusy(): boolean {
   return cardOpen() || freesMouse()
 }
 
-/** Whether a card is open over the scene that the triangle works with the mouse kept captured: a menu, a panel, the chat, a dialog, or a mode's card. */
+/**
+ * Whether a card is open over the scene that the triangle works with the mouse kept captured: a menu, a panel, the
+ * chat, a dialog, or a mode's card. Not the shard's OPEN chip (owner, 2026-12-14: "clicking a shard will unlock your
+ * cursor automatically. it shouldnt do that"): it is on the Escape stack but keeps the look (useEscape keepsLook), and
+ * its key opens the shard with the mouse captured (hud/ShardOfferChip.tsx openOfferByKey).
+ */
 export function cardOpen(): boolean {
-  if (topEscape() !== null) return true
+  if (pointerEscapeOpen()) return true
   if (typeof document !== 'undefined' && document.querySelector?.('[aria-modal="true"]')) return true
   return claims.some((c) => c.card?.() === true)
+}
+
+/**
+ * Whether a mode's own card is up (TERRAIN's bag), or a mode's own reason to leave the mouse free is on (MAIN's
+ * placing cards, looking back along the chain): the mode's, whatever the Escape stack holds.
+ */
+export function modeCardOpen(): boolean {
+  return claims.some((c) => c.card?.() === true) || freesMouse()
 }
 
 /** Whether a mode's own reason to leave the mouse free is on. */
@@ -441,6 +473,9 @@ function install(): () => void {
     } else if (held) {
       held = false
       if (!freeing) lockLostAt = performance.now()
+      // The player's own Esc: neither the page (freeMouse) nor WALK's click (swallowed) let it go, and the window still
+      // has the focus (a switch to another window or tab lets go too, and is no Esc).
+      if (!freeing && !swallowed && pageHasFocus()) for (const f of [...userFreed]) f()
     }
     freeing = false
     sync()

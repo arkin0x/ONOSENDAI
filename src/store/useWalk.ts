@@ -2016,13 +2016,14 @@ function rideStep(next: Position, items: readonly WallItem[]): boolean {
   // carry (running against a turning cylinder) gains a whole gibson on it.
   const cur = cs.cursor
   const step = [Number(next.x - cur.x), Number(next.y - cur.y), Number(next.z - cur.z)]
-  // Stuck to a face at its side (Stick): a step into the face is held by it; a step with any part away from it leaves it.
+  const rise = step[0] * u[0] + step[1] * u[1] + step[2] * u[2]
+  // Stuck to a face at its side (Stick): a step into the face is held by it, unless the walk climbs it (the step as planned goes up: onto a
+  // raised platform's top); a step with any part away from it leaves it.
   if (r.stick && !r.on) {
     const n = r.stick.nNow
-    if (step[0] * n[0] + step[1] * n[1] + step[2] * n[2] < 0) return false
+    if (rise <= 0 && step[0] * n[0] + step[1] * n[1] + step[2] * n[2] < 0) return false
     r.stick = null
   }
-  const rise = step[0] * u[0] + step[1] * u[1] + step[2] * u[2]
   const across = [step[0] - u[0] * rise, step[1] - u[1] * rise, step[2] - u[2] * rise]
   // Over what is in the way as a step climbs (up to a gibson over the planned rise, never through a ceiling), across, then down onto what is
   // under it, as far as a step settles (STEP_DOWN_MAX): a lower or higher part of the same object, at whatever height, is still the object.
@@ -2513,6 +2514,9 @@ function touchingMover(probe: Ride, at: Position, items: readonly WallItem[], g:
       }
       continue
     }
+    // A face met only at the middle or under it is a lip the walk climbs (a raised platform's side, a lift beside the walker): never a touch.
+    // A face swept into the body is a push at any height (bodyPushes), so a bar at the knees still takes the walker.
+    if (k <= 0) continue
     for (const v of ways) {
       const h = bodySweep(at, p, [v[0] * TOUCH_REACH, v[1] * TOUCH_REACH, v[2] * TOUCH_REACH], items, null)
       if (!h || touchSkips(h.by, stood, floor, at, probe.q, u)) continue

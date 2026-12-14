@@ -454,6 +454,38 @@ describe('running into a thin turning bar in long frames (a slow machine)', () =
   }
 })
 
+describe('walking onto a raised moving platform (fluid WALK): its side is a lip the walk climbs, never a face to stick to', () => {
+  // A platform 3 across, its near side 1.5 ahead of the walker, its top h over the floor; the step WALK's climb boards it within a few
+  // frames of walking into it (v2: frame 15), never stuck to its side.
+  const cases: Array<[string, number, unknown[][]]> = []
+  for (const h of [0.5, 1, 2]) {
+    cases.push([`a turntable ${h} high`, h, [['turn', 'y', 1, 12, 0]]])
+    cases.push([`a slider ${h} high`, h, [['slide', 'x', 240, 1, 8, 0]]])
+  }
+  cases.push(['a lift going up beside the walker', 0.5, [['lift', 'y', 480, 10, 1, 8, 0]]])
+  cases.push(['a lift going down beside the walker', 1, [['lift', 'y', -480, 10, 1, 8, 0]]])
+  for (const [name, h, motion] of cases) {
+    it(`${name}: boarded about as soon as v2 boards it`, () => {
+      world(start, [boxes('Floor', 'all', [FLOOR]), [0, 0, 0]], [withAnim(boxes('P', 'all', [[[-1.5, -1, -1.5], [1.5, -1 + h, 1.5]]]), motion as never).shard, [0, 0, -3]])
+      walk(true)
+      face(0)
+      rig()
+      walkToward([0, 0, -1])
+      let on = -1
+      let stuck = 0
+      for (let k = 0; k < 120; k++) {
+        rig()
+        const r = rideState()
+        if (r?.stick) stuck++
+        if (r?.on) { on = k; break }
+      }
+      expect(on).toBeGreaterThanOrEqual(0)
+      expect(on).toBeLessThanOrEqual(25)
+      expect(stuck).toBeLessThanOrEqual(10)
+    })
+  }
+})
+
 describe('a tilting floor', () => {
   it(`holds the walker where it stands while it tilts up to ${STICK_TILT_MAX} degrees, and lets it go by gravity past that: one hop`, () => {
     // A floor 9 square tilting about x through its middle, 2 ahead of the walker: 20 degrees each way.

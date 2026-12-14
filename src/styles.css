@@ -11557,6 +11557,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 }
 /* The last row of a group sits close to the rule under it. */
 .view__group > .ui-field:last-child { margin-bottom: 10px; }
+/* A switch that belongs to the row above it (Show only last 1,000 movements under Chain trail): its switch under that
+   row's title, the switch's width and the gap in. Its own margins, so the rows round it keep their places. */
+.ui-field.ui-field--sub { margin-left: 46px; margin-top: -2px; }
 
 /* The h of hX keeps its case under the field label's capitals. */
 .view__hx { text-transform: none; }

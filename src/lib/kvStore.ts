@@ -140,6 +140,10 @@ export const MOVED_PREFIXES: readonly string[] = [
   'onosendai:avatar-hide:',
   // Settings > Interface > Field of view (portrait) per player (store/portraitFov.ts): degrees across, or default.
   'onosendai:portrait-fov:',
+  // Settings > Protocol visualization > Chain trail and Show only last 1,000 movements per player (store/trailSwitch.ts):
+  // on or off; unset, this device's older onosendai:showTrail choice, else the whole trail off and the last 1,000 on.
+  'onosendai:chain-trail:',
+  'onosendai:chain-trail-recent:',
 ]
 
 /**

@@ -49,6 +49,13 @@
  * a new frame, history or BUILD's scrub, a chain replaced or reorganized,
  * another chain on show, or a move no longer published. What is drawn is the
  * same either way.
+ *
+ * How much of the chain is drawn is Settings' choice (store/trailSwitch.ts;
+ * owner, 2026-12-14): the whole chain, its last 1,000 movements (the default),
+ * or none. None mounts nothing below PathTrail itself: no line is built, no
+ * action read off the chain and no frame callback runs. The last 1,000 read
+ * and build only those, so the work is bounded by 1,000 whatever the chain's
+ * length (scene/__tests__/trailMode.test.tsx counts it).
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
@@ -58,6 +65,7 @@ import type { Plane } from 'cyberspace-core'
 import { useCyberspace } from '../store/useCyberspace'
 import { useV1HopList } from '../hooks/useChainStop'
 import { useBuilder } from '../store/useBuilder'
+import { trailStart, useTrailMode, type TrailMode } from '../store/trailSwitch'
 import { CONTINUOUS_SCALE_MIN, anchorCentre, originShift, placeCentre, type Position, type ViewAxes } from '../lib/space'
 import { travelOffset } from '../lib/travel'
 import { alignedOrigin } from '../store/useCyberspace'
@@ -638,7 +646,19 @@ function TrailWarmup(): JSX.Element {
   )
 }
 
-export function PathTrail({ axes, scaleExp }: Props): JSX.Element | null {
+/**
+ * The trail as Settings has it (store/trailSwitch.ts). Off, nothing else is
+ * mounted, so nothing of the trail runs. A change of mode mounts the trail
+ * afresh (its lines let go), so no line or read is carried from one mode's
+ * slice of the chain to the other's.
+ */
+export function PathTrail(props: Props): JSX.Element | null {
+  const mode = useTrailMode()
+  if (mode === 'off') return null
+  return <ChainTrail key={mode} {...props} mode={mode} />
+}
+
+function ChainTrail({ axes, scaleExp, mode }: Props & { mode: Exclude<TrailMode, 'off'> }): JSX.Element | null {
   const ownHistory = useCyberspace((s) => s.positionHistory)
   const spectate = useCyberspace((s) => s.spectate)
   const anchor = useCyberspace((s) => s.anchor)
@@ -653,9 +673,6 @@ export function PathTrail({ axes, scaleExp }: Props): JSX.Element | null {
   const building = useBuilder((s) => s.active)
   const scrub = useBuilder((s) => s.scrub)
   const placed = building && focus?.drive === true
-  // Off from the Chain panel's switch (arkinox, 2026-10-01); read with the
-  // other hooks so the early return below stays after every one of them.
-  const showTrail = useCyberspace((s) => s.showTrail)
   const events = useCyberspace((s) => s.events)
   const published = useCyberspace((s) => s.published)
 
@@ -665,16 +682,20 @@ export function PathTrail({ axes, scaleExp }: Props): JSX.Element | null {
   // is (store focusStand; owner, 2026-11-13). The 5.13 list's arrival can
   // settle that, so it reads the trail again.
   const v1List = useV1HopList()
+  // The last 1,000 movements (store/trailSwitch.ts): from `start` on, and
+  // every index below counted from there. 0 for the whole chain, and for a
+  // chain no longer than that, which is then drawn exactly as the whole one.
+  const start = trailStart(spectate ? spectate.actions.length : ownHistory.length, mode)
   const positionHistory = useMemo(
     () => {
-      if (!spectate) return ownHistory
+      if (!spectate) return start > 0 ? ownHistory.slice(start) : ownHistory
       const s = useCyberspace.getState()
-      return spectate.actions.map((a, i) => s.focusStand(i)?.position ?? a.position)
+      return spectate.actions.slice(start).map((a, i) => s.focusStand(start + i)?.position ?? a.position)
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [spectate, ownHistory, v1List],
+    [spectate, ownHistory, v1List, start],
   )
-  const split = (placed ? scrub : exploreIndex) ?? positionHistory.length - 1
+  const split = ((placed ? scrub : exploreIndex) ?? start + positionHistory.length - 1) - start
   // Which positions are only on this device: your own chain's actions whose
   // events have not been published. The chain is parsed once per change by
   // the store; positionHistory is its positions in the same order.
@@ -684,9 +705,16 @@ export function PathTrail({ axes, scaleExp }: Props): JSX.Element | null {
   const local = useMemo(() => {
     if (spectate) return { flags: [] } as LocalRead
     const s = useCyberspace.getState()
-    lastLocal.current = readLocal(lastLocal.current, s.focusChain(), unsentOf(events, published), statusReader(published))
+    if (start > 0) {
+      // Only the last 1,000: what of them is unpublished, read off them alone.
+      const status = statusReader(published)
+      const recent = s.focusChain().slice(start)
+      lastLocal.current = readLocal(lastLocal.current, recent, recent.filter((a) => status(a.id) !== 'ok'), status)
+    } else {
+      lastLocal.current = readLocal(lastLocal.current, s.focusChain(), unsentOf(events, published), statusReader(published))
+    }
     return lastLocal.current
-  }, [spectate, events, published])
+  }, [spectate, events, published, start])
   // The plane each position is in, from the same chain in the same order,
   // and the game segments: within one bracket, from each game action that
   // carries a coordinate to the next one that does, skipping those without,
@@ -694,9 +722,10 @@ export function PathTrail({ axes, scaleExp }: Props): JSX.Element | null {
   // adds to them (readChain).
   const lastReads = useRef<ChainReads | null>(null)
   const reads = useMemo(() => {
-    lastReads.current = readChain(lastReads.current, useCyberspace.getState().focusChain())
+    const chain = useCyberspace.getState().focusChain()
+    lastReads.current = readChain(lastReads.current, start > 0 ? chain.slice(start) : chain)
     return lastReads.current
-  }, [spectate, events])
+  }, [spectate, events, start])
 
   // The render origin, and the frame the trail is laid out in (TrailFrame):
   // a landing moves the origin by whole cells and keeps the frame.
@@ -792,8 +821,8 @@ export function PathTrail({ axes, scaleExp }: Props): JSX.Element | null {
   // does too.
   // BUILD mode's view is the exception: it frames the chain at its true
   // place, and the riding vertex above stands down under any focus.
-  if (!trail) return showTrail && focus === null ? <TrailWarmup /> : null
-  if ((focus !== null && !placed) || !showTrail) return null
+  if (!trail) return focus === null ? <TrailWarmup /> : null
+  if (focus !== null && !placed) return null
 
   // Each line's color is per vertex (paintTrail), so the materials are white.
   // Laid out in the trail's frame, drawn shifted to the render origin now.

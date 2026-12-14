@@ -386,9 +386,13 @@ describe('a frame of the nebula', () => {
     expect(NEAR_VIEW[2]).toBeGreaterThanOrEqual(0.5)
     expect(NEAR_VIEW[1]).toBeLessThanOrEqual(2.5)
     expect(NEAR_WALK[2]).toBe(0)
-    drawNebulaBuffer(rig, gl, camera, 4, puffs, composite, 12, true)
+    drawNebulaBuffer(rig, gl, camera, 4, puffs, composite, 12, 1)
     expect(rig.gpu!.puffs.uniforms.uNearFade.value.toArray()).toEqual([...NEAR_WALK])
-    drawNebulaBuffer(rig, gl, camera, 5, puffs, composite, 12, false)
+    // Pressing WALK glides the camera onto the eye over several frames, and the range with it, never at once.
+    drawNebulaBuffer(rig, gl, camera, 4.5, puffs, composite, 12, 0.25)
+    const mid = rig.gpu!.puffs.uniforms.uNearFade.value.toArray()
+    for (let i = 0; i < 3; i++) expect(mid[i]).toBeCloseTo(NEAR_VIEW[i] + (NEAR_WALK[i] - NEAR_VIEW[i]) * 0.25, 6)
+    drawNebulaBuffer(rig, gl, camera, 5, puffs, composite, 12, 0)
     expect(rig.gpu!.puffs.uniforms.uNearFade.value.toArray()).toEqual([...NEAR_VIEW])
     // Its own uniforms move every frame, so it is ambient to the frame gate (lib/frameGate.ts).
     expect(rig.gpu!.puffs.userData.ambient).toBe(true)

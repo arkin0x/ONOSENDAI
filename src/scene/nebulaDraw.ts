@@ -201,7 +201,7 @@ export type NebulaRenderer = Pick<WebGLRenderer, 'getDrawingBufferSize' | 'getCo
  * composite shown or hidden. Nothing while there are no puffs. Leaves the
  * renderer's target, clear colour and autoClear as it found them.
  */
-export function drawNebulaBuffer(rig: NebulaRig, gl: NebulaRenderer, camera: Camera, time: number, puffs: Mesh, composite: Mesh, count: number, walking = false): void {
+export function drawNebulaBuffer(rig: NebulaRig, gl: NebulaRenderer, camera: Camera, time: number, puffs: Mesh, composite: Mesh, count: number, walk = 0): void {
   const empty = count === 0
   if (composite.visible === empty) composite.visible = !empty
   rig.drawnFor = null
@@ -224,8 +224,14 @@ export function drawNebulaBuffer(rig: NebulaRig, gl: NebulaRenderer, camera: Cam
 
   const pu = g.puffs.uniforms
   pu.uTime.value = time
-  const near = walking ? NEAR_WALK : NEAR_VIEW
-  ;(pu.uNearFade.value as Vector3).set(near[0], near[1], near[2])
+  // VIEW's near range to WALK's as the camera glides onto the eye (walk: camera.ts walkEyeMix, 0 to 1), never in one
+  // frame: the walking flag flips at once while the camera takes several to arrive.
+  const k = walk <= 0 ? 0 : walk >= 1 ? 1 : walk
+  ;(pu.uNearFade.value as Vector3).set(
+    NEAR_VIEW[0] + (NEAR_WALK[0] - NEAR_VIEW[0]) * k,
+    NEAR_VIEW[1] + (NEAR_WALK[1] - NEAR_VIEW[1]) * k,
+    NEAR_VIEW[2] + (NEAR_WALK[2] - NEAR_VIEW[2]) * k,
+  )
   // The births' clock (TerrainNebula nebulaGeometry), which the r3f clock is not.
   pu.uNow.value = performance.now() / 1000
   g.composite.uniforms.uResolution.value.copy(rig.size)

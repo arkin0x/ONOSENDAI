@@ -35,7 +35,7 @@ import type { ViewWindow } from '../hooks/useViewWindow'
 import { UNKNOWN } from '../lib/terrainUnknown'
 import { stepFor, type Position, type ViewAxes } from '../lib/space'
 import { bornAt } from './ShaderPointField'
-import { useCyberspace } from '../store/useCyberspace'
+import { walkEyeMix } from './camera'
 import { buildNebulaPuffs, PUFF_STRIDE, type NebulaBirths } from './nebulaPuffs'
 import { disposeNebulaRig, drawNebulaBuffer, NEBULA_LAYER, NEBULA_ORDER, NEBULA_PRIORITY, newNebulaRig, QUAD } from './nebulaDraw'
 
@@ -117,7 +117,7 @@ export function TerrainNebula({ volume, win }: Props): JSX.Element | null {
     const puffs = puffsRef.current
     const composite = compositeRef.current
     if (!puffs || !composite || !built) return
-    drawNebulaBuffer(rig, state.gl, state.camera, state.clock.elapsedTime, puffs, composite, built.count, useCyberspace.getState().walking)
+    drawNebulaBuffer(rig, state.gl, state.camera, state.clock.elapsedTime, puffs, composite, built.count, walkEyeMix.value)
   }, NEBULA_PRIORITY)
 
   // Shown in the view the buffer was drawn for and nowhere else (a portal's camera sees nothing of it).

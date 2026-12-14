@@ -131,7 +131,7 @@ import { TvLayer } from './TvLayer'
 import { TvScreenEffect } from './TvScreenEffect'
 import { useTv } from '../store/useTv'
 import { PortraitFovLens } from './PortraitFovLens'
-import { CAMERA_FAR, CAMERA_NEAR, FOV, ORBIT_MAX_DISTANCE, ORBIT_MIN_DISTANCE } from './camera'
+import { CAMERA_FAR, CAMERA_NEAR, FOV, ORBIT_MAX_DISTANCE, ORBIT_MIN_DISTANCE, walkEyeMix } from './camera'
 import { headlampReach, headlampUniforms } from './headlamp'
 import { lineFade } from './nearFade'
 import { COMPOSER_SAMPLES, useComposerBufferType } from './composerBudget'
@@ -1427,6 +1427,7 @@ export function Rig(): JSX.Element {
       // way out, over the same beat as the distance.
       const mixTo = s.walking ? 1 : 0
       eyeMix.current = mixTo + (eye.current.mixFrom - mixTo) * lerpRemaining(t)
+      walkEyeMix.value = eyeMix.current
       eyeRig.offset({
         // SET EYE's TRY WALK looks from the workshop shard's eye, unpublished (store/tryEye.ts).
         shard: tryEyeFor(s.focusPubkey()) ?? useAvatars.getState().shards[s.focusPubkey()] ?? null,
@@ -1453,7 +1454,7 @@ export function Rig(): JSX.Element {
       walkBody.copy(eyeRig.body)
       c.object.position.copy(smooth.current).add(eyeShift.current).addScaledVector(along.normalize(), d)
       c.minDistance = Math.min(ORBIT_MIN_DISTANCE, d * 0.5)
-      if (t >= 1 && !s.walking) { eye.current = null; c.minDistance = ORBIT_MIN_DISTANCE; eyeMix.current = 0; eyeShift.current.set(0, 0, 0) }
+      if (t >= 1 && !s.walking) { eye.current = null; c.minDistance = ORBIT_MIN_DISTANCE; eyeMix.current = 0; walkEyeMix.value = 0; eyeShift.current.set(0, 0, 0) }
     }
     walkEye.copy(smooth.current)
 

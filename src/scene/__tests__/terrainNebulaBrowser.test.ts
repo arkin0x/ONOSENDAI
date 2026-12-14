@@ -56,7 +56,7 @@ function volume(k) {
   for (let d = 0; d < N; d++) for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) values[(d * N + r) * N + c] = k(c - R, r - R, d - R)
   return { values, radius: R, centre: { x: 1000n, y: 2000n, z: 3000n }, axes, scaleExp: 0 }
 }
-function draw(vol, cam, bufCam = camera, walking = false, withBox = true) {
+function draw(vol, cam, bufCam = camera, walk = 0, withBox = true) {
   const built = buildNebulaPuffs(vol, () => -10)
   const g = new InstancedBufferGeometry()
   g.setAttribute('position', QUAD.getAttribute('position').clone())
@@ -81,7 +81,7 @@ function draw(vol, cam, bufCam = camera, walking = false, withBox = true) {
   const scene = new Scene()
   scene.add(group)
   scene.updateMatrixWorld()
-  drawNebulaBuffer(rig, renderer, bufCam, 1, puffs, composite, built.count, walking)
+  drawNebulaBuffer(rig, renderer, bufCam, 1, puffs, composite, built.count, walk)
   renderer.setRenderTarget(frame)
   renderer.setClearColor(0x000000, 0)
   renderer.clear()
@@ -113,11 +113,11 @@ window.__nebula = {
   spark: draw(volume((c, r, d) => (c === 4 && r === 0 && d === 0 ? 0 : 8)), camera),
   portal: draw(volume((c, r, d) => (inBall(c, r, d, 5) ? 14 : 8)), portal, camera),
   // A spark on the cursor (the volume's middle), from the usual orbit and from 1.7 cells (zoomed in to it).
-  sparkAtCursor: draw(volume((c, r, d) => (c === 0 && r === 0 && d === 0 ? 0 : 8)), camera, camera, false, false),
-  sparkClose: draw(volume((c, r, d) => (c === 0 && r === 0 && d === 0 ? 0 : 8)), close, close, false, false),
+  sparkAtCursor: draw(volume((c, r, d) => (c === 0 && r === 0 && d === 0 ? 0 : 8)), camera, camera, 0, false),
+  sparkClose: draw(volume((c, r, d) => (c === 0 && r === 0 && d === 0 ? 0 : 8)), close, close, 0, false),
   // Inside a dense cloud: in VIEW a haze all round; in WALK clear at the eye.
-  insideView: draw(volume((c, r, d) => (inBall(c, r, d, 8) ? 2 : 8)), inside, inside, false, false),
-  insideWalk: draw(volume((c, r, d) => (inBall(c, r, d, 8) ? 2 : 8)), inside, inside, true, false),
+  insideView: draw(volume((c, r, d) => (inBall(c, r, d, 8) ? 2 : 8)), inside, inside, 0, false),
+  insideWalk: draw(volume((c, r, d) => (inBall(c, r, d, 8) ? 2 : 8)), inside, inside, 1, false),
   none: draw(volume(() => 8), camera),
   webgl2: renderer.capabilities.isWebGL2,
 }

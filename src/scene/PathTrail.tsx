@@ -63,6 +63,7 @@ import { travelOffset } from '../lib/travel'
 import { alignedOrigin } from '../store/useCyberspace'
 import { statusReader } from '../lib/publishMap'
 import { unsentOf } from '../lib/unsent'
+import { knownPrefix } from '../lib/appendLineage'
 import type { ActionEvent } from '../lib/events'
 import { GAME, GAME_DIM, TRAIL_DATASPACE_DIM, TRAIL_IDEASPACE_DIM } from '../lib/palette'
 
@@ -352,6 +353,8 @@ export interface GrownTrail {
 /** Whether `next` begins with every element of `prev`, the same ones in the same order. */
 function grownFrom<T>(prev: readonly T[], next: readonly T[]): boolean {
   if (next.length < prev.length) return false
+  // Made by appending to `prev` (the store's positions and the chain's parse, lib/appendLineage.ts): no pass over the trail at every step.
+  if (knownPrefix(prev, next)) return true
   for (let i = 0; i < prev.length; i++) if (next[i] !== prev[i]) return false
   return true
 }

@@ -30,6 +30,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 import { getEventHash, verifiedSymbol } from 'nostr-tools/pure'
 import type { NostrEvent } from './events'
+import { knownPrefix } from './appendLineage'
 
 /** An `mp` shorter than this is kept as it is: the placeholder would save nothing. */
 export const SLIM_MIN_CHARS = 256
@@ -129,6 +130,43 @@ export function isSlim(ev: NostrEvent): boolean {
 }
 
 /**
+ * Settle `ev` when slimOf would hand it back as it is for want of a long `mp`
+ * (slim already, or never long): what slimOf notes for it, without the rest of
+ * slimOf. True when it is settled now. A load reads every action back as a
+ * new object, none of them settled yet; the diet settles them with this a
+ * slice at a time (store dietOnce), rather than in one pass inside its first.
+ */
+export function settleIfShort(ev: NostrEvent): boolean {
+  const memo = slimMemo.get(ev)
+  if (memo) return memo === ev
+  if (ev.kind !== ACTION_KIND || !Array.isArray(ev.tags)) return false
+  const at = mpAt(ev)
+  const tag = at >= 0 ? ev.tags[at] : null
+  if (tag && tag.length === 2 && typeof tag[1] === 'string' && tag[1].length >= SLIM_MIN_CHARS) return false
+  slimMemo.set(ev, ev)
+  return true
+}
+
+/** The last chain settledLead read, and how many of its first actions are settled. */
+let lead: { events: WeakRef<readonly NostrEvent[]>; length: number; settled: number } | null = null
+
+/**
+ * How many of a chain's first actions are settled (slimSettled), counted
+ * from where the last count of a chain it grew from stopped
+ * (lib/appendLineage.ts). An action once settled stays so, so the count
+ * only ever moves on. The diet passes over the whole chain every couple of
+ * seconds of a walk; on a chain of thousands, all but the newest few are
+ * settled, and this is where those passes start instead of at the spawn.
+ */
+export function settledLead(events: readonly NostrEvent[]): number {
+  const before = lead?.events.deref()
+  let n = before && lead!.length === before.length && knownPrefix(before, events) ? Math.min(lead!.settled, events.length) : 0
+  while (n < events.length && slimSettled(events[n])) n++
+  lead = { events: new WeakRef(events), length: events.length, settled: n }
+  return n
+}
+
+/**
  * The chain with every action due slimmed, and the ids slimmed; the same array
  * when none is due. Due: a relay has it (`onRelay`), this page has checked it
  * (`checked`), and it is not among the newest `fullTail`, which stay whole for
@@ -137,7 +175,7 @@ export function isSlim(ev: NostrEvent): boolean {
 export function slimmedChain(events: NostrEvent[], onRelay: (id: string) => boolean, checked: (e: NostrEvent) => boolean, fullTail: number): { events: NostrEvent[]; ids: string[] } {
   let out: NostrEvent[] | null = null
   const ids: string[] = []
-  for (let i = 0; i < events.length - fullTail; i++) {
+  for (let i = settledLead(events); i < events.length - fullTail; i++) {
     const e = events[i]
     // Settled first: on a long chain all but the newest few are, and slimOf would hand them back unchanged anyway.
     if (slimSettled(e) || !onRelay(e.id) || !checked(e) || !soundId(e)) continue

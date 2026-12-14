@@ -444,14 +444,16 @@ describe('fluid WALK with a bunker (arkinox, 2026-11-18: "I can\'t explore for m
 })
 
 describe('a remote signer\'s answer and the landing (owner, 2026-11-21: "smooth until I\'m getting movements back from the signer")', () => {
-  it('the hop\'s own check and the landing run in a task of their own after a remote signer answers, not inside its message', async () => {
+  it('the hop\'s own check and the landing run in a task of their own after any signer answers, not inside its message', async () => {
     const fs = await import('node:fs')
     const path = await import('node:path')
     const text = fs.readFileSync(path.resolve(__dirname, '../useCyberspace.ts'), 'utf8')
     const at = text.indexOf('event = await get().signEvent(lane.template!)')
     expect(at).toBeGreaterThan(0)
     const after = text.slice(at, at + 2_000)
-    expect(after).toMatch(/if \(currentSigner\.kind !== 'local'\) await yieldTask\('land'\)\n\s*if \(!live\(\)\) return/)
+    // Every signer, the local key too (owner's diag, 2026-12-14: on a long chain one step was one long task).
+    expect(after).toMatch(/\n\s*await yieldTask\('land'\)\n\s*if \(!live\(\)\) return/)
+    expect(after).not.toMatch(/currentSigner\.kind !== 'local'\) await yieldTask/)
     expect(after.indexOf("yieldTask('land')")).toBeGreaterThan(0)
     expect(after.indexOf("yieldTask('land')")).toBeLessThan(after.indexOf('localHopFailures('))
     // A WALK sidestep's check too (lib/walkSidestep.ts).

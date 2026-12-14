@@ -30,6 +30,7 @@
 
 import { create } from 'zustand'
 import type { ActionEvent } from '../events'
+import { growingScan } from '../appendLineage'
 import type { Hidden } from '../hidden'
 import { gameLive } from './flag'
 import { implementedGames } from './registry'
@@ -72,11 +73,17 @@ export function noteFoundGame(identity: string, pubkey: string): void {
   useFoundGames.setState((s) => ({ version: s.version + 1 }))
 }
 
+/**
+ * The games entered up to some action of a chain, in the order first entered:
+ * read once per chain and, for a chain grown by a step, only for what the step
+ * added (lib/appendLineage.ts). store/foundGames.ts asks at every landing, and
+ * on a chain of thousands that was a pass over all of it each WALK step.
+ */
+const enteredScan = growingScan<ActionEvent, readonly string[]>([], (out, a) => (a.role === 'enter' && a.game?.pubkey && !out.includes(a.game.pubkey) ? [...out, a.game.pubkey] : out))
+
 /** The games a chain has entered: the pubkey of every enter-virtual on it. */
 export function enteredOnChain(chain: readonly ActionEvent[]): string[] {
-  const out = new Set<string>()
-  for (const a of chain) if (a.role === 'enter' && a.game?.pubkey) out.add(a.game.pubkey)
-  return [...out]
+  return [...enteredScan(chain)]
 }
 
 /** The games among `games` with a world bag in `finds`: an item signed by the game's key, inside its region. */

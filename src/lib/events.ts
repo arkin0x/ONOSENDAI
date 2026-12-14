@@ -26,6 +26,7 @@ import {
 import { xyzOfHex } from './coordFast'
 import type { Position } from './space'
 import { CLIENT_NAME } from './client'
+import { appendOne, growingScan } from './appendLineage'
 
 /** §8.1: every movement action, spawn included, is this one kind. */
 export const ACTION_KIND = 3333
@@ -1224,7 +1225,7 @@ export function namedIds(events: readonly NostrEvent[], into: Set<string> = new 
 export function extendChain(chain: ActionEvent[], events: NostrEvent[], ev: NostrEvent, named?: ReadonlySet<string> | (() => ReadonlySet<string>)): ActionEvent[] | null {
   if (chain.length === 0 || ev.kind !== ACTION_KIND || carriesSpawn(ev)) return null
   const spawn = chain[0]
-  if (spawn.fork !== undefined || chain.some((a) => a.breaks)) return null
+  if (spawn.fork !== undefined || breakIndexOf(chain) >= 0) return null
   const link = actionLink(ev)
   // Not of this chain: buildChain leaves it out, and the chain is as it was.
   if (!link || link.genesisId !== spawn.id || link.pubkey !== spawn.pubkey) return chain
@@ -1233,18 +1234,16 @@ export function extendChain(chain: ActionEvent[], events: NostrEvent[], ev: Nost
   // An event already here that names `ev` (any e tag, so a child of every kind): the walk would go on.
   if (named) { if ((typeof named === 'function' ? named() : named).has(ev.id)) return null }
   else for (const e of events) for (const t of e.tags) if (t[0] === 'e' && t[1] === ev.id) return null
-  let open: ActionEvent | null = null
-  for (let i = chain.length - 1; i >= 0; i--) {
-    if (chain[i].role === 'exit') break
-    if (chain[i].role === 'enter') { open = chain[i]; break }
-  }
+  // The newest enter or exit: an enter there is the bracket still open.
+  const edge = lastBracketEdgeOf(chain)
+  const open: ActionEvent | null = edge >= 0 && chain[edge].role === 'enter' ? chain[edge] : null
   let entry = placeInChain(ev, link, head, open)
   if (entry.type === 'hyperjump' && !entry.breaks) {
     const ride = rideBreak(entry, lookBack(chain, chain.length), ev)
     if (ride) entry = { ...entry, breaks: ride }
   }
   if (entry.breaks) return null
-  return chain.concat([entry])
+  return appendOne(chain, entry)
 }
 
 /**
@@ -1471,6 +1470,23 @@ function placeByName(ev: NostrEvent, link: ActionLink, before: ActionEvent, open
 }
 
 /**
+ * The index of a chain's first action that breaks a rule, or -1: read once
+ * per chain, and for a chain made by extendChain from one already read, only
+ * its new action (lib/appendLineage.ts). Every WALK step asks it several times
+ * (the next step's checks, the panels), and on a chain of thousands each ask
+ * was a pass over all of it.
+ */
+const breakIndexOf = growingScan<ActionEvent, number>(-1, (at, a, i) => (at >= 0 ? at : a.breaks !== undefined ? i : -1))
+
+/**
+ * The index of the newest enter-virtual or exit-virtual of a chain, or -1:
+ * extendChain's look back for an open bracket, read once per chain and then
+ * only for what a step adds. Without one (most chains) the look went back
+ * over every action at every step.
+ */
+const lastBracketEdgeOf = growingScan<ActionEvent, number>(-1, (at, a, i) => (a.role === 'exit' || a.role === 'enter' ? i : at))
+
+/**
  * The first event of `chain` that breaks a rule this client can see, and
  * where it is: a verifier treats the chain as invalid from there. Null when
  * the chain shows no such event. `lastValid` is the event before it, whose
@@ -1479,7 +1495,7 @@ function placeByName(ev: NostrEvent, link: ActionLink, before: ActionEvent, open
  * spawn coordinate, which is that broken spawn's position.
  */
 export function firstBreak(chain: ActionEvent[]): { index: number; action: ActionEvent; lastValid: ActionEvent | null } | null {
-  const index = chain.findIndex((a) => a.breaks !== undefined)
+  const index = breakIndexOf(chain)
   return index < 0 ? null : { index, action: chain[index], lastValid: index > 0 ? chain[index - 1] : null }
 }
 

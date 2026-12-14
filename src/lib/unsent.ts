@@ -16,6 +16,7 @@
  */
 import type { NostrEvent } from './events'
 import { statusReader } from './publishMap'
+import { knownPrefix } from './appendLineage'
 
 /** What a publish status map holds for one action: anything but 'ok' is not on a relay. */
 export type PublishedMap = Readonly<Record<string, string>>
@@ -34,6 +35,8 @@ export function grownFrom(before: readonly NostrEvent[], events: readonly NostrE
   if (events.length < before.length) return false
   const known = grownAnswers.get(events)
   if (known?.before === before) return known.grown
+  // Made by appending to `before` (lib/appendLineage.ts): no pass over the chain at every WALK step.
+  if (knownPrefix(before, events)) return true
   let grown = true
   for (let i = 0; i < before.length; i++) if (events[i] !== before[i]) { grown = false; break }
   grownAnswers.set(events, { before, grown })

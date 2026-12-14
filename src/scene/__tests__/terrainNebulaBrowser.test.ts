@@ -42,13 +42,21 @@ const portal = camera.clone()
 portal.position.set(-30, 10, 20)
 portal.lookAt(0, 0, 0)
 portal.updateMatrixWorld()
+const close = camera.clone()
+close.position.set(0.8, 0.6, 1.4)
+close.lookAt(0, 0, 0)
+close.updateMatrixWorld()
+const inside = camera.clone()
+inside.position.set(0.3, 0.2, 0.4)
+inside.lookAt(4, 0, -6)
+inside.updateMatrixWorld()
 const axes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: -1 } }
 function volume(k) {
   const values = new Uint8Array(N * N * N)
   for (let d = 0; d < N; d++) for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) values[(d * N + r) * N + c] = k(c - R, r - R, d - R)
   return { values, radius: R, centre: { x: 1000n, y: 2000n, z: 3000n }, axes, scaleExp: 0 }
 }
-function draw(vol, cam) {
+function draw(vol, cam, bufCam = camera, walking = false, withBox = true) {
   const built = buildNebulaPuffs(vol, () => -10)
   const g = new InstancedBufferGeometry()
   g.setAttribute('position', QUAD.getAttribute('position').clone())
@@ -68,11 +76,12 @@ function draw(vol, cam) {
   // An opaque shard face in the middle of the cloud, drawn at the usual order.
   const box = new Mesh(new BoxGeometry(2, 2, 2), new MeshBasicMaterial({ color: 0x00ff00 }))
   const group = new Group()
-  group.add(puffs, composite, box)
+  group.add(puffs, composite)
+  if (withBox) group.add(box)
   const scene = new Scene()
   scene.add(group)
   scene.updateMatrixWorld()
-  drawNebulaBuffer(rig, renderer, camera, 1, puffs, composite, built.count)
+  drawNebulaBuffer(rig, renderer, bufCam, 1, puffs, composite, built.count, walking)
   renderer.setRenderTarget(frame)
   renderer.setClearColor(0x000000, 0)
   renderer.clear()
@@ -80,13 +89,14 @@ function draw(vol, cam) {
   const px = new Float32Array(W * H * 4)
   renderer.readRenderTargetPixels(frame, 0, 0, W, H, px)
   renderer.setRenderTarget(null)
-  let lit = 0, red = 0, blue = 0, tagged = 0, bloomed = 0, boxPx = 0, boxWrong = 0, cornerDrawn = 0
+  let peak = 0, lit = 0, red = 0, blue = 0, tagged = 0, bloomed = 0, boxPx = 0, boxWrong = 0, cornerDrawn = 0
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const i = (y * W + x) * 4
     const r = px[i], gg = px[i + 1], b = px[i + 2], a = px[i + 3]
     const isBox = a > 0.99
     if (isBox) { boxPx++; if (Math.abs(r) > 1e-6 || Math.abs(gg - 1) > 1e-6 || Math.abs(b) > 1e-6) boxWrong++; continue }
     const m = Math.max(r, gg, b)
+    if (m > peak) peak = m
     if (m > 0.002) {
       lit++; red += r; blue += b
       if (a <= 0) tagged++
@@ -94,14 +104,20 @@ function draw(vol, cam) {
     }
     if ((x < 6 || x >= W - 6) && (y < 6 || y >= H - 6) && (m > 0 || a > 0)) cornerDrawn++
   }
-  return { count: built.count, lit, red, blue, tagged, bloomed, boxPx, boxWrong, cornerDrawn, shown: composite.visible }
+  return { peak, count: built.count, lit, red, blue, tagged, bloomed, boxPx, boxWrong, cornerDrawn, shown: composite.visible }
 }
 const inBall = (c, r, d, rad) => c * c + r * r + d * d <= rad * rad
 window.__nebula = {
   red: draw(volume((c, r, d) => (inBall(c, r, d, 5) ? 14 : 8)), camera),
   blue: draw(volume((c, r, d) => (inBall(c, r, d, 5) ? 2 : 8)), camera),
   spark: draw(volume((c, r, d) => (c === 4 && r === 0 && d === 0 ? 0 : 8)), camera),
-  portal: draw(volume((c, r, d) => (inBall(c, r, d, 5) ? 14 : 8)), portal),
+  portal: draw(volume((c, r, d) => (inBall(c, r, d, 5) ? 14 : 8)), portal, camera),
+  // A spark on the cursor (the volume's middle), from the usual orbit and from 1.7 cells (zoomed in to it).
+  sparkAtCursor: draw(volume((c, r, d) => (c === 0 && r === 0 && d === 0 ? 0 : 8)), camera, camera, false, false),
+  sparkClose: draw(volume((c, r, d) => (c === 0 && r === 0 && d === 0 ? 0 : 8)), close, close, false, false),
+  // Inside a dense cloud: in VIEW a haze all round; in WALK clear at the eye.
+  insideView: draw(volume((c, r, d) => (inBall(c, r, d, 8) ? 2 : 8)), inside, inside, false, false),
+  insideWalk: draw(volume((c, r, d) => (inBall(c, r, d, 8) ? 2 : 8)), inside, inside, true, false),
   none: draw(volume(() => 8), camera),
   webgl2: renderer.capabilities.isWebGL2,
 }
@@ -124,7 +140,7 @@ beforeAll(async () => {
 
 afterAll(async () => { await browser?.close() })
 
-type Read = { count: number; lit: number; red: number; blue: number; tagged: number; bloomed: number; boxPx: number; boxWrong: number; cornerDrawn: number; shown: boolean }
+type Read = { peak: number; count: number; lit: number; red: number; blue: number; tagged: number; bloomed: number; boxPx: number; boxWrong: number; cornerDrawn: number; shown: boolean }
 
 describe.skipIf(!HAVE_CHROMIUM)('the nebulas, drawn and read back', () => {
   it('red high, blue low, a lone spark lit; bloom blind and never a tag; the shard box untouched; nothing outside the ball; nothing for another camera or no K', async () => {
@@ -163,6 +179,17 @@ describe.skipIf(!HAVE_CHROMIUM)('the nebulas, drawn and read back', () => {
       expect(n[k].cornerDrawn, k).toBe(0)
       expect(n[k].shown, k).toBe(true)
     }
+
+    // Steering in (owner, 2026-12-14): a spark the cursor is on stays, and stays nearly as bright from 1.7 cells as from the
+    // orbit (a billboard's light per pixel does not fall with distance); it was a third and then near nothing.
+    expect(n.sparkAtCursor.peak).toBeGreaterThan(0.02)
+    expect(n.sparkClose.peak).toBeGreaterThan(n.sparkAtCursor.peak * 0.6)
+    expect(n.sparkClose.lit).toBeGreaterThan(n.sparkAtCursor.lit)
+    // Inside a dense cloud in VIEW it is still a cloud, most of the screen lit, and still under the bloom's line.
+    expect(n.insideView.lit).toBeGreaterThan(200 * 300 * 0.5)
+    expect(n.insideView.bloomed).toBe(0)
+    // WALK in the same cloud: clear round the eye, so less of it, and fainter.
+    expect(n.insideWalk.blue).toBeLessThan(n.insideView.blue)
 
     // A portal's camera, or a volume with no extreme K, sees no cloud at all.
     expect(n.portal.lit).toBe(0)

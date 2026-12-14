@@ -323,7 +323,7 @@ export const PUFF_VERTEX = /* glsl */ `
   uniform float uTime;
   uniform float uFadeStart;
   uniform float uFadeRadius;
-  uniform vec2 uNearFade;
+  uniform vec3 uNearFade;
   uniform vec3 uClear;
   uniform vec3 uBlueFaint;
   uniform vec3 uBlueCore;
@@ -350,7 +350,12 @@ export const PUFF_VERTEX = /* glsl */ `
     fade *= grow * grow * (3.0 - 2.0 * grow);
 
     vec4 mv = modelViewMatrix * vec4(aPuff.xyz, 1.0);
-    fade *= smoothstep(uNearFade.x, uNearFade.y, -mv.z);
+    // Up close (owner, 2026-12-14: steering inside a nebula, it must not vanish): a puff the camera is inside of is
+    // its own quad's worth of nothing, so it fades as the camera enters it; the cloud nearer than uNearFade.y thins
+    // toward uNearFade.z (VIEW: a haze round you, denser out toward the core; WALK: clear round your eye).
+    float depth = -mv.z;
+    fade *= smoothstep(radius * 0.3, radius, depth);
+    fade *= mix(uNearFade.z, 1.0, smoothstep(uNearFade.x, uNearFade.y, depth));
     // The middle of the volume is where you are (the cursor, WALK's avatar): a cloud there thins, so it never
     // washes them out (x: thinnest within, y: whole from, z: how thin).
     fade *= mix(uClear.z, 1.0, smoothstep(uClear.x, uClear.y, rim));

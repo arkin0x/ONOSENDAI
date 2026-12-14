@@ -69,6 +69,26 @@ export const NEBULA_LEVEL = 0.35
  */
 export const LOW_PRECISION_SCALE = 0.25
 
+/**
+ * The cloud near the camera, in cells: thinnest nearer than the first, whole
+ * from the second, and how much is left at its thinnest. In VIEW a haze stays
+ * all round you, so a cloud you steer into stays a cloud (owner, 2026-12-14:
+ * "the nebulas disappear when you zoom closer to them ... I'm trying to
+ * navigate inside of a nebula"); in WALK your eye is clear and the cloud
+ * gathers a few cells out, so walking through one never fogs the way.
+ */
+export const NEAR_VIEW: readonly [number, number, number] = [0.4, 2.5, 0.5]
+export const NEAR_WALK: readonly [number, number, number] = [0.8, 3.5, 0]
+
+/**
+ * The cloud round the cursor (the volume's middle), in cells: thinnest within
+ * the first, whole from the second, and how much is left. Barely thinned: a
+ * puff on the cursor keeps most of its light, so a spark you put the cursor on
+ * stays (it was a third, and read as gone), and the cursor, drawn over it,
+ * keeps its edge.
+ */
+export const NEBULA_CLEAR: readonly [number, number, number] = [0.3, 1.2, 0.8]
+
 /** The composite's alpha in a half-float buffer: above 0, so not a shard face's tag, and under the bloom's 0.0005 (COMPOSITE_FRAGMENT). */
 export const BLOOM_BLIND_ALPHA = 0.0002
 
@@ -98,10 +118,10 @@ export function puffMaterial(scale: number, radius: number): ShaderMaterial {
       // The dots' own ball (ShaderPointField): full out to here, nothing by the volume's radius.
       uFadeStart: { value: radius * 0.45 },
       uFadeRadius: { value: radius },
-      // Cells from the camera: nothing nearer the first, full from the second (WALK walks through a cloud).
-      uNearFade: { value: new Vector2(1.5, 4) },
-      // Cells from the volume's middle, where you are: a third of the light within the first, whole from the second.
-      uClear: { value: new Vector3(0.6, 2.2, 0.35) },
+      // Cells from the camera: thinnest within x, whole from y, and how thin (PUFF_VERTEX); VIEW's or WALK's, each frame.
+      uNearFade: { value: new Vector3(...NEAR_VIEW) },
+      // Cells from the volume's middle, where your cursor is (NEBULA_CLEAR).
+      uClear: { value: new Vector3(...NEBULA_CLEAR) },
       uBlueFaint: { value: new Color().fromArray(NEBULA_COLOURS.blue.faint) },
       uBlueCore: { value: new Color().fromArray(NEBULA_COLOURS.blue.core) },
       uRedFaint: { value: new Color().fromArray(NEBULA_COLOURS.red.faint) },
@@ -181,7 +201,7 @@ export type NebulaRenderer = Pick<WebGLRenderer, 'getDrawingBufferSize' | 'getCo
  * composite shown or hidden. Nothing while there are no puffs. Leaves the
  * renderer's target, clear colour and autoClear as it found them.
  */
-export function drawNebulaBuffer(rig: NebulaRig, gl: NebulaRenderer, camera: Camera, time: number, puffs: Mesh, composite: Mesh, count: number): void {
+export function drawNebulaBuffer(rig: NebulaRig, gl: NebulaRenderer, camera: Camera, time: number, puffs: Mesh, composite: Mesh, count: number, walking = false): void {
   const empty = count === 0
   if (composite.visible === empty) composite.visible = !empty
   rig.drawnFor = null
@@ -204,6 +224,8 @@ export function drawNebulaBuffer(rig: NebulaRig, gl: NebulaRenderer, camera: Cam
 
   const pu = g.puffs.uniforms
   pu.uTime.value = time
+  const near = walking ? NEAR_WALK : NEAR_VIEW
+  ;(pu.uNearFade.value as Vector3).set(near[0], near[1], near[2])
   // The births' clock (TerrainNebula nebulaGeometry), which the r3f clock is not.
   pu.uNow.value = performance.now() / 1000
   g.composite.uniforms.uResolution.value.copy(rig.size)

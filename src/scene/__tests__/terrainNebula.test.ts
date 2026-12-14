@@ -16,7 +16,7 @@ import {
   NOISE_SIZE, PUFF_STRIDE,
 } from '../nebulaPuffs'
 import {
-  BLOOM_BLIND_ALPHA, disposeNebulaRig, drawNebulaBuffer, LOW_PRECISION_SCALE, NEBULA_DIV, NEBULA_LAYER, NEBULA_ORDER, NEBULA_PRIORITY, newNebulaRig, QUAD,
+  BLOOM_BLIND_ALPHA, NEAR_VIEW, NEAR_WALK, disposeNebulaRig, drawNebulaBuffer, LOW_PRECISION_SCALE, NEBULA_DIV, NEBULA_LAYER, NEBULA_ORDER, NEBULA_PRIORITY, newNebulaRig, QUAD,
   type NebulaRenderer,
 } from '../nebulaDraw'
 import { UNKNOWN } from '../../lib/terrainUnknown'
@@ -376,11 +376,20 @@ describe('a frame of the nebula', () => {
     expect(BLOOM_BLIND_ALPHA).toBeLessThan(0.0005) // the bloom's own threshold on alpha (worldBloom.tsx)
     expect(cu.uResolution.value.toArray()).toEqual([size.x, size.y])
     expect(rig.gpu!.puffs.uniforms.uTime.value).toBe(3)
-    // Where you stand stays clear: the middle of the volume is thinned, never emptied.
+    // Where your cursor is, the cloud is barely thinned: a spark you put the cursor on stays (owner, 2026-12-14).
     const clear = rig.gpu!.puffs.uniforms.uClear.value
     expect(clear.x).toBeLessThan(clear.y)
-    expect(clear.z).toBeGreaterThan(0)
-    expect(clear.z).toBeLessThan(0.5)
+    expect(clear.z).toBeGreaterThanOrEqual(0.75)
+    expect(clear.z).toBeLessThan(1)
+    // VIEW keeps a haze all round the camera; WALK clears the eye.
+    expect(rig.gpu!.puffs.uniforms.uNearFade.value.toArray()).toEqual([...NEAR_VIEW])
+    expect(NEAR_VIEW[2]).toBeGreaterThanOrEqual(0.5)
+    expect(NEAR_VIEW[1]).toBeLessThanOrEqual(2.5)
+    expect(NEAR_WALK[2]).toBe(0)
+    drawNebulaBuffer(rig, gl, camera, 4, puffs, composite, 12, true)
+    expect(rig.gpu!.puffs.uniforms.uNearFade.value.toArray()).toEqual([...NEAR_WALK])
+    drawNebulaBuffer(rig, gl, camera, 5, puffs, composite, 12, false)
+    expect(rig.gpu!.puffs.uniforms.uNearFade.value.toArray()).toEqual([...NEAR_VIEW])
     // Its own uniforms move every frame, so it is ambient to the frame gate (lib/frameGate.ts).
     expect(rig.gpu!.puffs.userData.ambient).toBe(true)
     expect(rig.gpu!.composite.userData.ambient).toBe(true)

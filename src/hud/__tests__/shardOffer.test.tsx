@@ -436,11 +436,14 @@ describe("the chip's key (owner, 2026-12-14: clicking a shard must keep the lock
     await m.unmount()
   })
 
-  it("printed as CHUNK LOCK prints J (the pad's tiny key at the bottom, with a mouse only); no words of instruction; the click still opens it", async () => {
+  it("printed as a keycap right of the name, as GO prints V (owner, 2026-12-14); no words of instruction; the click still opens it", async () => {
     tapPlaced('tower')
     const m = await mount(createElement(ShardOfferChip))
     const k = m.all().find((h) => String(h.props.className ?? '').includes('statchip__key'))!
-    expect(String(k.props.className)).toBe('touchpad__keyhint statchip__key')
+    expect(String(k.props.className)).toBe('statchip__key')
+    expect(k.type).toBe('kbd')
+    const kids = m.all().filter((h) => /statchip__(words|key)/.test(String(h.props.className ?? '')))
+    expect(kids.map((h) => String(h.props.className))).toEqual(['statchip__words', 'statchip__key'])
     expect(k.props['aria-hidden']).toBe(true)
     expect(textOf(k)).toBe('Y')
     const [b] = m.buttons('Open Tower')
@@ -451,10 +454,14 @@ describe("the chip's key (owner, 2026-12-14: clicking a shard must keep the lock
     await m.unmount()
   })
 
-  it('the key box shows with a mouse only, as CHUNK LOCK\'s', () => {
+  it('the keycap shows with a mouse only, in the fold chip\'s U grey, line and letter alike', () => {
     const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
     expect(css).toMatch(/\.statchip--offer \.statchip__key \{ display: none; \}/)
-    expect(css).toMatch(/@media \(hover: hover\) and \(pointer: fine\) \{\n  \.statchip--offer \.statchip__key \{ display: block; bottom: 3px; \}/)
+    const rule = css.slice(css.indexOf('@media (hover: hover) and (pointer: fine) {\n  .statchip--offer .statchip__key {'))
+    const body = rule.slice(0, rule.indexOf('}'))
+    expect(body).toMatch(/display: inline-block;/)
+    expect(body).toMatch(/border: 1px solid var\(--dim\);/)
+    expect(body).toMatch(/color: var\(--dim\);/)
   })
 })
 

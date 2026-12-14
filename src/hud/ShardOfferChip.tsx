@@ -87,7 +87,7 @@ export function ShardOfferChip(): JSX.Element | null {
     >
       <ItemIcon type="shard" size={13} />
       <span className="statchip__words">{words}</span>
-      <span className="touchpad__keyhint statchip__key" aria-hidden>{SHARD_OFFER_KEY}</span>
+      <kbd className="statchip__key" aria-hidden>{SHARD_OFFER_KEY}</kbd>
     </button>
   )
 }

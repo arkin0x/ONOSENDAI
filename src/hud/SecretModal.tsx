@@ -29,7 +29,8 @@
  */
 
 import { fetchRef } from '../lib/parts'
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCloseByOfferKey } from './shardCardKey'
 import { Copy, CopyPlus, DraftingCompass, GitFork, Move3d, PackagePlus, Pencil, Rotate3d, Target, TvMinimal } from 'lucide-react'
 import type { FeedObject } from 'sno-core/feed'
 import { nip19 } from 'nostr-tools'
@@ -181,7 +182,7 @@ export function SecretModal(): JSX.Element | null {
   useMutes((s) => s.muted)
   const item = useShards((s) => (s.selectedSecret ? s.secretByEvent(s.selectedSecret) : null))
   const author = item?.author ?? ''
-  const close = (): void => useShards.getState().selectSecret(null)
+  const close = useCallback((): void => useShards.getState().selectSecret(null), [])
   // A selection that no longer resolves (deleted, scrolled out) closes itself.
   useEffect(() => { if (selected && !item) useShards.getState().selectSecret(null) }, [selected, item])
   // Opened: READ and no longer NEW for a message, an item or a sound; chests and doors keep NEARBY's own rule (hooks/useHiddenState useMarkOpened).
@@ -189,6 +190,7 @@ export function SecretModal(): JSX.Element | null {
   // Escape closes it as a tap outside does (arkinox, 2026-10-01); over a
   // modal that opened it (notifications), which is there again when it closes (modalStack).
   useModalStack(item !== null && author !== '', close)
+  useCloseByOfferKey(item !== null && author !== '', close)
   if (!item || !author) return null
   return <Stacked><ItemCard item={item} onClose={close} /></Stacked>
 }

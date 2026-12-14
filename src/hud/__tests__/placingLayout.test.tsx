@@ -220,3 +220,15 @@ describe.skipIf(!HAVE_CHROMIUM)('the one placing layout on a touch screen, GO an
     }
   }
 })
+
+describe('the chat open over a placement', () => {
+  it('BAG and the GO/VIEW toggle over the cards go with the rest of the HUD under the chat, never left live over it', () => {
+    // styles.css "While the chat is open": one list of what goes. The toggle row stands outside the bar (hud/DeployBar.tsx
+    // PlacingTop), above the chat's dock, so it must be named itself (review of #1266).
+    const at = CSS.indexOf('.app:has(section.chatdock) :is(')
+    expect(at, 'the chat-open rule').toBeGreaterThanOrEqual(0)
+    const list = CSS.slice(at, CSS.indexOf(')', CSS.indexOf(':is(', at)))
+    expect(list).toContain('.deploybar,')
+    expect(list).toContain('.deploybar__over')
+  })
+})

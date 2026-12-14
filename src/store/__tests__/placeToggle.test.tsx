@@ -154,7 +154,7 @@ afterEach(() => {
   useBuilder.setState({ active: false, quiet: false, via: null, leftAvatar: false, scrub: null })
   useHotbarReturn.setState({ on: false, terrainFrom: null })
   useStash.getState().close()
-  useCyberspace.setState({ placeAim: null, focus: null })
+  useCyberspace.setState({ placeAim: null, focus: null, spectate: null, exploreIndex: null, transit: null })
   setTerrainSession(null)
   terrainCursor.hit = null
   terrainCursor.ahead = null
@@ -440,5 +440,60 @@ describe('7. VIEW to GO always comes back to first person', () => {
     await toggle()
     expect(pad.mode).toBe('view')
     expect(placedPointNow()).toEqual(you)
+  })
+})
+
+describe('7, watching. VIEW to GO never refuses while watching someone or looking back along a chain', () => {
+  /** VIEW's placing session, from MAIN's cards by the toggle. */
+  async function inView(): Promise<unknown> {
+    await overMain()
+    await toggle()
+    expect(pad.mode).toBe('view')
+    expect(placeToggleWay()).toBe('go')
+    return useShards.getState().pending
+  }
+
+  /** GO came, the very placement still lined up over MAIN, and nothing in the way of the next crossing. */
+  function landedInGo(p: unknown): void {
+    expect(pad.mode).toBe('terrain')
+    expect(useTerrain.getState().active).toBe(true)
+    expect(useShards.getState().pending).toBe(p)
+    expect(mainPlacing()).toBe(true)
+    expect(useCyberspace.getState().spectate).toBeNull()
+    expect(useCyberspace.getState().exploreIndex).toBeNull()
+    expect(placeToggleWay()).toBe('view')
+  }
+
+  it('a spectate begun during the session: the toggle ends it and lands in GO, the placement kept', async () => {
+    const p = await inView()
+    useCyberspace.setState({ spectate: { pubkey: 'f'.repeat(64), returnView: useCyberspace.getState().view } as never })
+    expect(placeToggleWay()).toBe('go')
+    await toggle()
+    landedInGo(p)
+  })
+
+  it('looking back along the chain ends VIEW\'s session on its own (useBuilder: the view no longer stands), so the toggle is off, never a refusal', async () => {
+    await inView()
+    useCyberspace.setState({ exploreIndex: 0 })
+    await settle()
+    // No session for the toggle to take across: history is never met by a crossing (toGo still comes back to the head
+    // first, endSpectate clearing exploreIndex with the spectate, should the two ever stand together).
+    expect(useBuilder.getState().active).toBe(false)
+    expect(placeToggleWay()).toBeNull()
+    await toggle()
+    expect(pad.mode).toBe('view')
+  })
+
+  it('on a ride (transit), which cannot be ended: the toggle is off, and a press leaves the session as it is', async () => {
+    const p = await inView()
+    useCyberspace.setState({ transit: {} as never })
+    expect(placeToggleWay()).toBeNull()
+    await toggle()
+    expect(pad.mode).toBe('view')
+    expect(useBuilder.getState().active).toBe(true)
+    expect(useHotbarReturn.getState().on).toBe(true)
+    expect(useShards.getState().pending).toBe(p)
+    useCyberspace.setState({ transit: null })
+    expect(placeToggleWay()).toBe('go')
   })
 })

@@ -18,7 +18,8 @@
  *     gives me an error 'too close to you'. this should never happen"): where MAIN could not aim there, the placement
  *     stays lined up where it was.
  *
- * Only for the hotbar's own placement, and never while it is being sent: anything else lined up keeps the toggle off.
+ * Only for the hotbar's own placement, and never while it is being sent or on a ride: anything else lined up keeps the
+ * toggle off. Watching someone, or looking back along a chain, VIEW to GO comes back to your own head first.
  */
 
 import { useCyberspace } from './useCyberspace'
@@ -38,6 +39,9 @@ import { shardDeployPoint, type Position } from '../lib/space'
 export function placeToggleWay(): 'view' | 'go' | null {
   const sh = useShards.getState()
   if (placeCrossing() || sh.pending === null || sh.deployStatus === 'working' || tourBuildsNothing()) return null
+  // On a ride there is no head of yours to walk from, and a ride cannot be ended: the toggle is off until it lands,
+  // never a press that is refused (TERRAIN's "Wait until the ride lands", useTerrain.ts terrainRefusal).
+  if (useCyberspace.getState().transit !== null) return null
   if (!linedUpHeld()) return null
   if (mainPlacing()) return 'view'
   return useHotbarReturn.getState().on && useBuilder.getState().active ? 'go' : null
@@ -125,6 +129,11 @@ async function toGo(): Promise<void> {
   // off first, so VIEW going is not read as the view ending under a live session.
   useHotbarReturn.setState({ on: false, terrainFrom: null })
   useBuilder.setState({ active: false, quiet: false, via: null, leftAvatar: false, scrub: null })
+  // Watching someone, or looking back along a chain, since the session began: back to your own live head first, the
+  // view staying where it is (useCyberspace endSpectate under a driven view), so TERRAIN never refuses with "Stop
+  // watching first" or "Back to your live head first" (useTerrain.ts terrainRefusal).
+  const now = useCyberspace.getState()
+  if (now.spectate !== null || now.exploreIndex !== null) now.endSpectate()
   // VIEW from MAIN, so VIEW again is MAIN, with TERRAIN's way back as it was (viewToggle.ts pressView).
   useViewToggle.setState({ fromMain: true, terrainFrom })
   pressView()

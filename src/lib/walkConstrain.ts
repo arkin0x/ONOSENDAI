@@ -52,8 +52,8 @@ import { partMatrix, type Placed } from 'sno-core/parts'
 import type { Box } from './clip'
 import { renderPose, type Pose } from './pose'
 import { bounceOf, springboardOf, type Bounce } from './walkBounce'
-import { hasAnim } from './anim'
-import { walkMotionOf, type WallMotion } from './walkMotion'
+import { animOf, hasAnim } from './anim'
+import { type WallMotion } from './walkMotion'
 import { unseenObject } from './pointLook'
 import { isPortal } from './portal'
 
@@ -313,13 +313,21 @@ export interface WallPlacement {
    * writing where it is into `f`, `min` and `max`.
    */
   mover?: number
+  /**
+   * The shard's own faces, held as a placement because the shard itself
+   * moves (WallMesh `movers`, SELF_MOVER): cut at the region's walls, as
+   * the shard's own triangles are, wherever the motion takes them.
+   */
+  own?: boolean
 }
 
 /**
- * A part that moves without turning (lib/walkMotion.ts), placed inside a
- * shard (DECK-0003 §1.9): its walls and those of everything it places are
- * placements of the shard's mesh, built where they are at rest, and moved
- * with it by WALK (store/walkWalls.ts).
+ * A part that moves (lib/anim.ts, any motion: turning ones too), placed
+ * inside a shard (DECK-0003 §1.9), or the shard itself when it moves
+ * (SELF_MOVER): its walls and those of everything it places are placements
+ * of the shard's mesh, built where they are at rest, and put where they are
+ * drawn by WALK each frame (store/walkWalls.ts), through the same motion
+ * matrix the scene draws them with.
  */
 export interface WallMover {
   /**
@@ -339,6 +347,9 @@ export interface WallMover {
   /** The moving part that places it (an index into `movers`, always an earlier one), or -1 for none. */
   parent: number
 }
+
+/** The key of a shard's own motion among its moving parts (WallMover `key`): the shard itself, moving. */
+export const SELF_MOVER = '~'
 
 /**
  * The faces that stop a walker, in the shard's render frame in its own model
@@ -370,7 +381,7 @@ export interface WallMesh {
   /** The bounds of every corner of every triangle, own and placed, or null for no triangles. */
   min: [number, number, number] | null
   max: [number, number, number] | null
-  /** The parts that move without turning (built only for WALK, `moving`), each with the placements that move with it. */
+  /** The parts that move (built only for WALK, `moving`), the shard itself first when it moves (SELF_MOVER), each with the placements that move with it. */
   movers?: WallMover[]
   /** The bounds of the triangles that never move with a part (its own, and still placements), or null for none: with `movers`, what WALK widens by where they are now. */
   stillMin?: [number, number, number] | null
@@ -395,13 +406,15 @@ export function wallMesh(shard: ShardModel, placed: readonly Placed[], pose?: Po
   // The shard's own corners take the pose through their ticks, as flatten does.
   let tris = new Float64Array(0)
   // An object with `anim` (lib/anim.ts) is drawn moving, and these walls
-  // stand at its rest pose. WALK (`moving`) builds them for an object that
-  // moves without turning, shard or part, and asks them shifted to where it
-  // is now (lib/walkMotion.ts, store/walkWalls.ts; a part's as WallMover);
-  // anything else that moves, and everything it places, stops no walker.
-  if (hasAnim(shard) && !(opts?.moving && walkMotionOf(shard))) return { tris, own: 0, ownWalls: null, ownBounce: 0, ownSpringboard: false, placements: [], min: null, max: null }
+  // stand at its rest pose. WALK (`moving`) builds them for every motion,
+  // shard or part, and puts them where the object is drawn each frame
+  // (store/walkWalls.ts, as WallMover); outside WALK an object that moves,
+  // and everything it places, stops no walker.
+  const selfMoves = hasAnim(shard)
+  if (selfMoves && !opts?.moving) return { tris, own: 0, ownWalls: null, ownBounce: 0, ownSpringboard: false, placements: [], min: null, max: null }
   const ownWalls = blocks(shard) ? wallsOf(shard) : null
-  if (ownWalls) {
+  // A shard that moves holds its own faces as a placement of itself (SELF_MOVER), moved with it below.
+  if (ownWalls && !selfMoves) {
     const pts = shard.vertices.map((v) => toRender(posed(ticksOf(v), pose)))
     if (shift) for (const p of pts) { p[0] += shift[0]; p[1] += shift[1]; p[2] += shift[2] }
     const own = ownWalls.tris
@@ -426,6 +439,40 @@ export function wallMesh(shard: ShardModel, placed: readonly Placed[], pose?: Po
   const root = pose ? Array.from(renderPose(pose).elements) : [...IDENTITY]
   // The shift after the turn: a translation on the left of every placement's matrix.
   if (shift) { root[12] += shift[0]; root[13] += shift[1]; root[14] += shift[2] }
+  /** Where a placement's walls reach, `f` applied to its used corners, into `at`, and the mesh's bounds widened. */
+  const bound = (at: WallPlacement): void => {
+    const { corners: c, used } = at.walls
+    const f = at.f
+    for (let u = 0; u < used.length; u++) {
+      const q = used[u] * 3
+      const r0 = c[q], r1 = c[q + 1], r2 = c[q + 2]
+      // The same arithmetic, in the same order, as the triangles firstHit makes from it.
+      const x = f[0] * r0 + f[4] * r1 + f[8] * r2 + f[12]
+      const y = f[1] * r0 + f[5] * r1 + f[9] * r2 + f[13]
+      const z = f[2] * r0 + f[6] * r1 + f[10] * r2 + f[14]
+      if (x < at.min[0]) at.min[0] = x
+      if (x > at.max[0]) at.max[0] = x
+      if (y < at.min[1]) at.min[1] = y
+      if (y > at.max[1]) at.max[1] = y
+      if (z < at.min[2]) at.min[2] = z
+      if (z > at.max[2]) at.max[2] = z
+    }
+    for (let k = 0; k < 3; k++) { if (at.min[k] < min[k]) min[k] = at.min[k]; if (at.max[k] > max[k]) max[k] = at.max[k] }
+  }
+  // The shard itself moves: it is its own first moving part, its own faces
+  // a placement of it (cut at the region as its own triangles are), and
+  // everything it places moves with it.
+  let top = -1
+  if (selfMoves) {
+    top = 0
+    movers.push({ key: SELF_MOVER, model: shard, motion: { motions: animOf(shard), unit: shard.unit, pose: null, frame: Float64Array.from(root) }, placements: [], parent: -1 })
+    if (ownWalls && ownWalls.tris.length) {
+      const at: WallPlacement = { walls: ownWalls, f: Float64Array.from(root), min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity], bounce: bounceOf(shard), springboard: springboardOf(shard), unseen: unseenObject(shard), own: true, mover: 0 }
+      bound(at)
+      movers[0].placements.push(placements.length)
+      placements.push(at)
+    }
+  }
   const place = (parent: ShardModel, list: readonly Placed[], frame: M4, mover: number): void => {
     for (let n = 0; n < list.length; n++) {
       const p = list[n]
@@ -433,13 +480,12 @@ export function wallMesh(shard: ShardModel, placed: readonly Placed[], pose?: Po
       if (!m || m.unit + p.part.step < 0 || m.unit + p.part.step > MAX_UNIT) continue
       const f = mul(frame, partMatrix(p.part, parent.unit, m.unit))
       // A placed object that moves carries what it places. WALK (`moving`)
-      // moves the walls of one that moves without turning, and of all it
-      // places, with it (WallMover); one that turns, and all it places, stops
-      // no walker (see above).
+      // moves its walls, and those of all it places, with it (WallMover);
+      // outside WALK it stops no walker (see above).
       let moves = mover
       if (hasAnim(m)) {
-        const motions = opts?.moving ? walkMotionOf(m) : null
-        if (!motions) continue
+        if (!opts?.moving) continue
+        const motions = animOf(m)
         moves = movers.length
         movers.push({ key: `${[...path, n].join('.')}@${p.ref[1]}`, model: m, motion: { motions, unit: shard.unit, pose: null, frame: Float64Array.from(f), ...(mover >= 0 ? { outer: movers[mover].motion } : {}) }, placements: [], parent: mover })
       }
@@ -447,22 +493,7 @@ export function wallMesh(shard: ShardModel, placed: readonly Placed[], pose?: Po
         const walls = wallsOf(m)
         if (walls.tris.length) {
           const at: WallPlacement = { walls, f: Float64Array.from(f), min: [Infinity, Infinity, Infinity] as [number, number, number], max: [-Infinity, -Infinity, -Infinity] as [number, number, number], bounce: bounceOf(m), springboard: springboardOf(m), unseen: unseenObject(m) }
-          const c = walls.corners
-          for (let u = 0; u < walls.used.length; u++) {
-            const q = walls.used[u] * 3
-            const r0 = c[q], r1 = c[q + 1], r2 = c[q + 2]
-            // The same arithmetic, in the same order, as the triangles firstHit makes from it.
-            const x = f[0] * r0 + f[4] * r1 + f[8] * r2 + f[12]
-            const y = f[1] * r0 + f[5] * r1 + f[9] * r2 + f[13]
-            const z = f[2] * r0 + f[6] * r1 + f[10] * r2 + f[14]
-            if (x < at.min[0]) at.min[0] = x
-            if (x > at.max[0]) at.max[0] = x
-            if (y < at.min[1]) at.min[1] = y
-            if (y > at.max[1]) at.max[1] = y
-            if (z < at.min[2]) at.min[2] = z
-            if (z > at.max[2]) at.max[2] = z
-          }
-          for (let k = 0; k < 3; k++) { if (at.min[k] < min[k]) min[k] = at.min[k]; if (at.max[k] > max[k]) max[k] = at.max[k] }
+          bound(at)
           if (moves >= 0) { at.mover = moves; movers[moves].placements.push(placements.length) }
           else for (let k = 0; k < 3; k++) { if (at.min[k] < stillMin[k]) stillMin[k] = at.min[k]; if (at.max[k] > stillMax[k]) stillMax[k] = at.max[k] }
           placements.push(at)
@@ -471,7 +502,7 @@ export function wallMesh(shard: ShardModel, placed: readonly Placed[], pose?: Po
       if (p.children.length) { path.push(n); place(m, p.children, f, moves); path.pop() }
     }
   }
-  place(shard, placed, root, -1)
+  place(shard, placed, root, top)
   const any = tris.length > 0 || placements.length > 0
   const mesh: WallMesh = { tris, own: tris.length / 9, ownWalls, ownBounce: bounceOf(shard), ownSpringboard: springboardOf(shard), ownUnseen: unseenObject(shard), placements, min: any ? min : null, max: any ? max : null }
   if (movers.length) {
@@ -757,7 +788,8 @@ export function firstHit(mesh: WallMesh, o: readonly [number, number, number], i
     ownerSpring = p.springboard ?? false
     ownerUnseen = p.unseen ?? false
     ownerMover = p.mover ?? -1
-    for (let n = 0; n < tris.length; n += 3) test(scratch, tris[n] * 3, tris[n + 1] * 3, tris[n + 2] * 3, false)
+    const own = p.own === true
+    for (let n = 0; n < tris.length; n += 3) test(scratch, tris[n] * 3, tris[n + 1] * 3, tris[n + 2] * 3, own)
   }
   if (who) {
     who.bounce = best === null ? 0 : bestBounce; who.springboard = best !== null && bestSpring
@@ -782,9 +814,11 @@ const UPWARD: readonly [number, number, number] = [0.0173, 1, 0.0237]
  * Whether `p` (the shard's render frame, model units) is inside one of the
  * closed solids of `mesh` (solidsOf): its ray crosses that solid an odd
  * number of times. Open surfaces never enclose. With `clip`, the shard's own
- * solids enclose only inside the region box, where they are drawn.
+ * solids enclose only inside the region box, where they are drawn. With
+ * `only`, moving part `only`'s solids alone are asked (WallPlacement
+ * `mover`), where they stand now.
  */
-export function enclosed(mesh: WallMesh, p: readonly [number, number, number], clip?: Box): boolean {
+export function enclosed(mesh: WallMesh, p: readonly [number, number, number], clip?: Box, only = -1): boolean {
   const d = UPWARD
   // Moller and Trumbore, counting crossings strictly ahead of `p`.
   const crosses = (t: Float64Array, a: number, b: number, c: number): boolean => {
@@ -825,8 +859,9 @@ export function enclosed(mesh: WallMesh, p: readonly [number, number, number], c
     return parity.some((x) => x === 1)
   }
   const inClip = !clip || p.every((v, q) => v >= clip.min[q] - EDGE_SLACK && v <= clip.max[q] + EDGE_SLACK)
-  if (mesh.ownWalls && mesh.own > 0 && inClip && odd(mesh.ownWalls, mesh.tris, 9, null)) return true
+  if (only < 0 && mesh.ownWalls && mesh.own > 0 && inClip && odd(mesh.ownWalls, mesh.tris, 9, null)) return true
   for (const pl of mesh.placements) {
+    if (only >= 0 && pl.mover !== only) continue
     // A point outside a placement's bounds is inside none of its solids.
     if (p.some((v, q) => v < pl.min[q] - NEAR || v > pl.max[q] + NEAR)) continue
     const { corners, tris } = pl.walls
@@ -838,6 +873,8 @@ export function enclosed(mesh: WallMesh, p: readonly [number, number, number], c
       scratch[q + 1] = f[1] * r0 + f[5] * r1 + f[9] * r2 + f[13]
       scratch[q + 2] = f[2] * r0 + f[6] * r1 + f[10] * r2 + f[14]
     }
+    // A moving shard's own faces (WallPlacement `own`) enclose only inside the region box, as its own triangles do.
+    if (pl.own && !inClip) continue
     if (odd(pl.walls, scratch, 3, tris)) return true
   }
   return false
@@ -864,8 +901,10 @@ function triMeetsBox(t: Float64Array, a: number, b: number, c: number, lo: reado
  * `clip`, the shard's own triangles wholly outside the region box are left
  * out, where they are not drawn; one that crosses the region's wall is kept
  * whole, which can only hold the eye further back, never let it through.
+ * With `still`, every moving part's placements (WallPlacement `mover`) are
+ * left out: the still walls alone.
  */
-export function trianglesNear(mesh: WallMesh, lo: readonly number[], hi: readonly number[], clip?: Box): Float64Array {
+export function trianglesNear(mesh: WallMesh, lo: readonly number[], hi: readonly number[], clip?: Box, still = false): Float64Array {
   const out: number[] = []
   const take = (t: Float64Array, a: number, b: number, c: number): void => {
     out.push(t[a], t[a + 1], t[a + 2], t[b], t[b + 1], t[b + 2], t[c], t[c + 1], t[c + 2])
@@ -881,6 +920,7 @@ export function trianglesNear(mesh: WallMesh, lo: readonly number[], hi: readonl
   if (picked < 0) for (let n = 0; n < t.length; n += 9) near(n)
   else for (let q = 0; q < picked; q++) near(gridPick[q] * 9)
   for (const p of mesh.placements) {
+    if (still && p.mover !== undefined) continue
     let apart = false
     for (let q = 0; q < 3; q++) if (hi[q] < p.min[q] - NEAR || lo[q] > p.max[q] + NEAR) apart = true
     if (apart) continue
@@ -895,7 +935,10 @@ export function trianglesNear(mesh: WallMesh, lo: readonly number[], hi: readonl
     }
     for (let n = 0; n < tris.length; n += 3) {
       const a = tris[n] * 3, b = tris[n + 1] * 3, c = tris[n + 2] * 3
-      if (triMeetsBox(eyeScratch, a, b, c, lo, hi)) take(eyeScratch, a, b, c)
+      if (!triMeetsBox(eyeScratch, a, b, c, lo, hi)) continue
+      // A moving shard's own faces (WallPlacement `own`) are cut at the region box, as its own triangles are.
+      if (clip && p.own && !triMeetsBox(eyeScratch, a, b, c, clip.min, clip.max)) continue
+      take(eyeScratch, a, b, c)
     }
   }
   return Float64Array.from(out)
@@ -948,6 +991,148 @@ export function segmentHit(tris: Float64Array, o: readonly [number, number, numb
   }
   return best
 }
+
+/** A face a straight segment meets (sweepHit): how far along it, the face's unit normal (render frame), and the moving part it moves with (-1 for none). */
+export interface SweepHit { s: number; n: [number, number, number]; mover: number }
+
+/** One placement's corners where it stands, for sweepHit: its own, so they never share firstHit's or the eye's. */
+let sweepScratch = new Float64Array(0)
+
+/**
+ * The first face of `mesh` a straight segment `o + s * d` (the shard's render
+ * frame, model units) meets for `s` in (`minS`, 1], in any direction: the
+ * WALK body's own question while a moving object carries or pushes it
+ * (store/walkBody.ts), which unlike a step need not run along an axis. The
+ * shard's own faces count only inside `clip` (where they are drawn), its own
+ * triangles and a moving shard's own placement alike. `skip` leaves out
+ * every moving part (SKIP_MOVERS) or one by its index, as firstHit's does;
+ * `only` (a moving part's index) asks that part's placements alone. Null
+ * when it meets nothing.
+ */
+export function sweepHit(mesh: WallMesh, o: readonly [number, number, number], d: readonly [number, number, number], minS: number, clip?: Box, skip: number = SKIP_NONE, only = -1): SweepHit | null {
+  const len = Math.hypot(d[0], d[1], d[2])
+  if (!(len > 0)) return null
+  let best: SweepHit | null = null
+  let ownerMover = -1
+  const lo = [0, 1, 2].map((k) => Math.min(o[k], o[k] + d[k]) - NEAR)
+  const hi = [0, 1, 2].map((k) => Math.max(o[k], o[k] + d[k]) + NEAR)
+  const test = (t: Float64Array, a: number, b: number, c: number, own: boolean): void => {
+    // The segment's box beside the triangle's: it cannot meet it.
+    for (let q = 0; q < 3; q++) {
+      if (Math.max(t[a + q], t[b + q], t[c + q]) < lo[q] || Math.min(t[a + q], t[b + q], t[c + q]) > hi[q]) return
+    }
+    const e1x = t[b] - t[a], e1y = t[b + 1] - t[a + 1], e1z = t[b + 2] - t[a + 2]
+    const e2x = t[c] - t[a], e2y = t[c + 1] - t[a + 1], e2z = t[c + 2] - t[a + 2]
+    const px = d[1] * e2z - d[2] * e2y, py = d[2] * e2x - d[0] * e2z, pz = d[0] * e2y - d[1] * e2x
+    const det = e1x * px + e1y * py + e1z * pz
+    const size = Math.hypot(e1x, e1y, e1z) * Math.hypot(e2x, e2y, e2z)
+    if (!(Math.abs(det) > FLAT * size * len)) return
+    const tx = o[0] - t[a], ty = o[1] - t[a + 1], tz = o[2] - t[a + 2]
+    const u = (tx * px + ty * py + tz * pz) / det
+    if (u < -EDGE_SLACK || u > 1 + EDGE_SLACK) return
+    const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x
+    const v = (d[0] * qx + d[1] * qy + d[2] * qz) / det
+    if (v < -EDGE_SLACK || u + v > 1 + EDGE_SLACK) return
+    const sh = (e2x * qx + e2y * qy + e2z * qz) / det
+    if (!(sh > minS) || sh > 1) return
+    if (best !== null && sh >= best.s) return
+    if (clip && own) {
+      for (let q = 0; q < 3; q++) {
+        const h = o[q] + d[q] * sh
+        if (h < clip.min[q] - EDGE_SLACK || h > clip.max[q] + EDGE_SLACK) return
+      }
+    }
+    const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x
+    const nl = Math.hypot(nx, ny, nz)
+    best = { s: sh, n: [nx / nl, ny / nl, nz / nl], mover: ownerMover }
+  }
+  if (only < 0) {
+    const t = mesh.tris
+    const picked = gridNear(t, lo, hi)
+    if (picked < 0) for (let n = 0; n < t.length; n += 9) test(t, n, n + 3, n + 6, true)
+    else for (let q = 0; q < picked; q++) { const n = gridPick[q] * 9; test(t, n, n + 3, n + 6, true) }
+  }
+  for (const p of mesh.placements) {
+    if (only >= 0 ? p.mover !== only : skip !== SKIP_NONE && p.mover !== undefined && (skip === SKIP_MOVERS || p.mover === skip)) continue
+    let apart = false
+    for (let q = 0; q < 3; q++) if (hi[q] < p.min[q] - NEAR || lo[q] > p.max[q] + NEAR) apart = true
+    if (apart) continue
+    const { corners, tris } = p.walls
+    const f = p.f
+    if (sweepScratch.length < corners.length) sweepScratch = new Float64Array(Math.max(corners.length, sweepScratch.length * 2))
+    for (let q = 0; q < corners.length; q += 3) {
+      const r0 = corners[q], r1 = corners[q + 1], r2 = corners[q + 2]
+      sweepScratch[q] = f[0] * r0 + f[4] * r1 + f[8] * r2 + f[12]
+      sweepScratch[q + 1] = f[1] * r0 + f[5] * r1 + f[9] * r2 + f[13]
+      sweepScratch[q + 2] = f[2] * r0 + f[6] * r1 + f[10] * r2 + f[14]
+    }
+    ownerMover = p.mover ?? -1
+    const own = p.own === true
+    for (let n = 0; n < tris.length; n += 3) test(sweepScratch, tris[n] * 3, tris[n + 1] * 3, tris[n + 2] * 3, own)
+  }
+  return best
+}
+
+/**
+ * Where moving part `only` of `mesh` crosses the band a line sweeps in a
+ * frame: from `o` to `o + d` (its foot, where it was), and on to where it
+ * is now (`o + w`, the foot, and `o + w + d`, the head). An edge of one of
+ * the part's triangles through the band is a part that came across the
+ * line between two frames, too thin to be met by the line where it was or
+ * where it is (a bar at the knees faster than its own thickness a frame).
+ * How far along the line it crosses (0 the foot, 1 the head), the lowest
+ * crossing, or null.
+ */
+export function bandHit(mesh: WallMesh, o: readonly [number, number, number], d: readonly [number, number, number], w: readonly [number, number, number], only: number): number | null {
+  const dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+  if (!(dd > 0)) return null
+  // The band as two triangles: foot then, foot now, head now; foot then, head now, head then.
+  const band = bandScratch, lo = bandLo, hi = bandHi
+  for (let k = 0; k < 3; k++) {
+    const f1 = o[k] + w[k], h1 = f1 + d[k], h0 = o[k] + d[k]
+    band[k] = o[k]; band[3 + k] = f1; band[6 + k] = h1; band[9 + k] = o[k]; band[12 + k] = h1; band[15 + k] = h0
+    lo[k] = Math.min(o[k], f1, h1, h0)
+    hi[k] = Math.max(o[k], f1, h1, h0)
+  }
+  let best: number | null = null
+  const from = bandFrom, e = bandEdge
+  const edge = (t: Float64Array, a: number, b: number): void => {
+    for (let q = 0; q < 3; q++) if (Math.max(t[a + q], t[b + q]) < lo[q] || Math.min(t[a + q], t[b + q]) > hi[q]) return
+    for (let q = 0; q < 3; q++) { from[q] = t[a + q]; e[q] = t[b + q] - t[a + q] }
+    const h = segmentHit(band, from, e, 0)
+    if (!h || h.s > 1) return
+    const px = t[a] + e[0] * h.s - o[0], py = t[a + 1] + e[1] * h.s - o[1], pz = t[a + 2] + e[2] * h.s - o[2]
+    const along = Math.min(1, Math.max(0, (px * d[0] + py * d[1] + pz * d[2]) / dd))
+    if (best === null || along < best) best = along
+  }
+  for (const p of mesh.placements) {
+    if (p.mover !== only) continue
+    let apart = false
+    for (let q = 0; q < 3; q++) if (hi[q] < p.min[q] - NEAR || lo[q] > p.max[q] + NEAR) apart = true
+    if (apart) continue
+    const { corners, tris } = p.walls
+    const f = p.f
+    if (sweepScratch.length < corners.length) sweepScratch = new Float64Array(Math.max(corners.length, sweepScratch.length * 2))
+    for (let q = 0; q < corners.length; q += 3) {
+      const r0 = corners[q], r1 = corners[q + 1], r2 = corners[q + 2]
+      sweepScratch[q] = f[0] * r0 + f[4] * r1 + f[8] * r2 + f[12]
+      sweepScratch[q + 1] = f[1] * r0 + f[5] * r1 + f[9] * r2 + f[13]
+      sweepScratch[q + 2] = f[2] * r0 + f[6] * r1 + f[10] * r2 + f[14]
+    }
+    for (let n = 0; n < tris.length; n += 3) {
+      const a = tris[n] * 3, b = tris[n + 1] * 3, c = tris[n + 2] * 3
+      edge(sweepScratch, a, b)
+      edge(sweepScratch, b, c)
+      edge(sweepScratch, c, a)
+    }
+  }
+  return best
+}
+
+/** Working space for bandHit, reused (a frame of the ride asks it for every side of the body): the band's two triangles, its bounds, and an edge. */
+const bandScratch = new Float64Array(18)
+const bandLo = [0, 0, 0], bandHi = [0, 0, 0]
+const bandFrom: [number, number, number] = [0, 0, 0], bandEdge: [number, number, number] = [0, 0, 0]
 
 /** triangleDistance's nearest point, which it does not keep. */
 const closestScratch = [0, 0, 0]

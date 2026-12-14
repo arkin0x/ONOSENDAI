@@ -113,12 +113,39 @@ export function takeWalkLookRad(dt: number): [number, number] {
   return take(spherePending, dt)
 }
 
+/**
+ * A turn of the walker's facing about its up, in radians, by a moving object
+ * that carries it (store/useWalk.ts, the ride: a turntable turns you with
+ * it), not yet taken by the rig: right-handed about `axis` in cyberspace
+ * axes (any length; a turn about another up than the last one asked
+ * replaces it). The rig turns the line it looks down by it, all at once, in
+ * the frame it takes it (takeWalkTurn).
+ */
+const turnPending = { rad: 0, axis: [0, 1, 0] as [number, number, number] }
+
+/** Turn WALK's facing by `rad` about the cyberspace vector `axis` (the walker's up). */
+export function walkTurnBy(rad: number, axis: readonly number[]): void {
+  if (!Number.isFinite(rad)) return
+  const same = axis[0] === turnPending.axis[0] && axis[1] === turnPending.axis[1] && axis[2] === turnPending.axis[2]
+  if (!same) { turnPending.rad = 0; turnPending.axis = [axis[0], axis[1], axis[2]] }
+  turnPending.rad += rad
+}
+
+/** The turn asked since the last frame (walkTurnBy), once: radians and the cyberspace axis, or null for none. */
+export function takeWalkTurn(): { rad: number; axis: readonly [number, number, number] } | null {
+  if (turnPending.rad === 0) return null
+  const out = { rad: turnPending.rad, axis: turnPending.axis }
+  turnPending.rad = 0
+  return out
+}
+
 /** Forget a drag not yet spent: leaving WALK must not turn the view outside it. */
 export function clearWalkLook(): void {
   scenePending.x = 0
   scenePending.y = 0
   spherePending.x = 0
   spherePending.y = 0
+  turnPending.rad = 0
 }
 
 /**

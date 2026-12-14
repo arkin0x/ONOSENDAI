@@ -39,6 +39,16 @@ export const walkBody = new Quaternion()
 export const walkFall = { active: false, offset: 0 }
 
 /**
+ * The WALK body in contact with a moving object (store/useWalk.ts, the
+ * ride): while `active`, the walker is drawn `x`, `y`, `z` gibsons (by
+ * cyberspace axis) from the middle of the cursor's gibson, where the body
+ * really is, and the rig follows it exactly every frame, never easing: a
+ * lift lowers you as smoothly as it lowers itself. Written once a frame by
+ * tickRide, read once a frame by the rig.
+ */
+export const walkRide = { active: false, x: 0, y: 0, z: 0 }
+
+/**
  * Fluid WALK (store/walkFluid.ts): the eye is `x`, `y`, `z` steps (2^zoom
  * gibsons) from the cursor's middle, by cyberspace axis, while `active`.
  * While `exact` (fluid WALK running) the rig follows it exactly every frame,

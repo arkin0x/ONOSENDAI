@@ -46,7 +46,7 @@ vi.mock('../../lib/relay', async (orig) => {
 
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { useCyberspace } from '../useCyberspace'
-import { fallState, rideClock, rideState, tickFall, tickRide, useWalk } from '../useWalk'
+import { BODY_HEAD, fallState, rideClock, rideState, tickFall, tickRide, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { WALKER_HALF_WIDTH, clearWalls, setWallTime } from '../walkWalls'
@@ -366,6 +366,54 @@ describe('a tab asleep for longer than the catch-up on a moving object', () => {
     }
     for (let n = 0; n < 30; n++) { frame(); expect(rideState()).not.toBeNull() }
     expect(useWalk.getState().queue).toEqual([])
+  })
+})
+
+describe('the inside of a moving object', () => {
+  it('a bar 7 long and 2 thick turning about its length, the tab asleep a half turn: the body is not inside it after, and a jump leaves it', () => {
+    // Its axis 2 under the walker, its top 1 under it: a half turn takes the point under the feet to its underside, under the bar.
+    const BAR: [V3, V3] = [[-3.5, -1, -1], [3.5, 1, 1]]
+    world(start, [withAnim(boxes('Bar', 'all', [BAR]), [['turn', 'x', 1, 8, 0]]).shard, [0, -2, 0]], [boxes('Pit', 'all', [PIT]), [0, -1, 0]])
+    walk()
+    frame()
+    expect(rideState()).not.toBeNull()
+    // Asleep 4 s: half of its 8 s turn with no frame.
+    frame(4000)
+    // A half turn leaves its square end where it was: inside it is within 1 of its axis across, on both sides.
+    const inBar = (y: number, z: number): boolean => Math.abs(y - -2) < 1 - 1e-6 && Math.abs(z) < 1 - 1e-6
+    const r = rideState()
+    if (r) expect(inBar(r.q[1] + (BODY_HEAD - r.stand) / 2, r.q[2])).toBe(false)
+    expect(inBar(rel(start)[1], rel(start)[2])).toBe(false)
+    // A jump leaves it: never refused by its own face over the body.
+    useWalk.getState().press('up')
+    expect(useWalk.getState().falling).toBe(true)
+  })
+
+  it('a cabin with its own roof, rising under a still ceiling: held under the ceiling as its floor goes on up, then rides its floor again when the floor comes back under it', () => {
+    const motion = [['lift', 'y', 480, 10, 1, 8, 0]]
+    const m = { motions: readAnim(motion), unit: 0, pose: null }
+    // The cabin: its floor 1 thick under the walker and its roof 6 over the floor, both one moving object; a still ceiling inside it, 1.5 over
+    // the walker's middle, that the floor rises up through and the walker cannot.
+    const ROOF: [V3, V3] = [[-3.5, 6, -3.5], [3.5, 6.5, 3.5]]
+    world(start,
+      [withAnim(boxes('Cabin', 'all', [PLATFORM, ROOF]), motion).shard, [0, -1, 0]],
+      [boxes('Pit', 'all', [PIT]), [0, -1, 0]],
+      [boxes('Ceiling', 'all', [[[-1, 2.5, -1], [1, 3, 1]]]), [0, -1, 0]])
+    walk()
+    frame()
+    expect(rideState()).not.toBeNull()
+    const top = (): number => -1 + motionOffset(m, worldT, false)[1]
+    let held = false
+    let rodeAfter = 0
+    while (worldT < T0 + 9) {
+      frame()
+      const r = rideState()
+      if (r && r.held !== null) held = true
+      // Back on its floor after waiting under the ceiling: carried on its top, never hanging in the air under the ceiling.
+      if (held && r && r.held === null && r.on && Math.abs(r.q[1] - r.stand - top()) < 0.05) rodeAfter++
+    }
+    expect(held).toBe(true)
+    expect(rodeAfter).toBeGreaterThan(30)
   })
 })
 

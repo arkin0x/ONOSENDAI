@@ -814,9 +814,11 @@ const UPWARD: readonly [number, number, number] = [0.0173, 1, 0.0237]
  * Whether `p` (the shard's render frame, model units) is inside one of the
  * closed solids of `mesh` (solidsOf): its ray crosses that solid an odd
  * number of times. Open surfaces never enclose. With `clip`, the shard's own
- * solids enclose only inside the region box, where they are drawn.
+ * solids enclose only inside the region box, where they are drawn. With
+ * `only`, moving part `only`'s solids alone are asked (WallPlacement
+ * `mover`), where they stand now.
  */
-export function enclosed(mesh: WallMesh, p: readonly [number, number, number], clip?: Box): boolean {
+export function enclosed(mesh: WallMesh, p: readonly [number, number, number], clip?: Box, only = -1): boolean {
   const d = UPWARD
   // Moller and Trumbore, counting crossings strictly ahead of `p`.
   const crosses = (t: Float64Array, a: number, b: number, c: number): boolean => {
@@ -857,8 +859,9 @@ export function enclosed(mesh: WallMesh, p: readonly [number, number, number], c
     return parity.some((x) => x === 1)
   }
   const inClip = !clip || p.every((v, q) => v >= clip.min[q] - EDGE_SLACK && v <= clip.max[q] + EDGE_SLACK)
-  if (mesh.ownWalls && mesh.own > 0 && inClip && odd(mesh.ownWalls, mesh.tris, 9, null)) return true
+  if (only < 0 && mesh.ownWalls && mesh.own > 0 && inClip && odd(mesh.ownWalls, mesh.tris, 9, null)) return true
   for (const pl of mesh.placements) {
+    if (only >= 0 && pl.mover !== only) continue
     // A point outside a placement's bounds is inside none of its solids.
     if (p.some((v, q) => v < pl.min[q] - NEAR || v > pl.max[q] + NEAR)) continue
     const { corners, tris } = pl.walls

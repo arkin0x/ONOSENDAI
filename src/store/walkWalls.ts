@@ -584,6 +584,28 @@ export function carNear(car: WallItem, base: Position, q: readonly number[], pad
   return px >= v.min[0] - p && px <= v.max[0] + p && py >= v.min[1] - p && py <= v.max[1] + p && pz >= v.min[2] - p && pz <= v.max[2] + p
 }
 
+/**
+ * Whether the point `base` plus `q` (cyberspace gibsons) is inside one of
+ * `car`'s closed solids where they stand now (enclosed, its part alone): a
+ * ray from it crosses that solid an odd number of times, so a face of it
+ * overhead met from its inner side, never one met from outside (a roof over
+ * a cabin, a canopy over a turntable). The ride's question for a body the
+ * object may have come into (store/useWalk.ts). False when it is not built,
+ * or gone.
+ */
+export function carEncloses(car: WallItem, base: Position, q: readonly number[]): boolean {
+  const e = car.host !== undefined ? entries.get(car.host) : undefined
+  const v = moverOf(car)
+  if (!e || !v || e.first) return false
+  const part = e.movers.indexOf(v)
+  if (part < 0) return false
+  const g = 2 ** e.shard.unit
+  const { at, clip } = placeOf(e)
+  const px = (Number(base.x - at.x) + q[0]) / g, py = (Number(base.y - at.y) + q[1]) / g, pz = -(Number(base.z - at.z) + q[2]) / g
+  if (px < v.min[0] || px > v.max[0] || py < v.min[1] || py > v.max[1] || pz < v.min[2] || pz > v.max[2]) return false
+  return enclosed(e.mesh, [px, py, pz], clip, part)
+}
+
 /** Working space for carMatrixAt: the part's own motion, a product, and the chain of parts that carry it (carrier first). */
 const atOwn = new Float64Array(16), atNext = new Float64Array(16)
 const atChain: number[] = []

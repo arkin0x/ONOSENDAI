@@ -149,7 +149,7 @@ import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { STEP_DOWN_MAX, bodyRise, standing, walkStep, type WalkStep } from './walkStep'
 import { walkerBody } from './walkBody'
 import { planWalkMove, walkHeading, type Stepper, type WalkHeading } from '../lib/walkSlide'
-import { WALKER_HALF_WIDTH, anyBounce, bodyItems, bodySweep, carMatrix, carMatrixAt, carMotion, carMove, carNear, carOf, floorPad, movesWalkers, movingNear, pushesAt, setWallTime, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallMotionGen, wallsBuilt, wallsMove, warmWalls, type Push, type WallItem, type WallSkip } from './walkWalls'
+import { WALKER_HALF_WIDTH, anyBounce, bodyItems, bodySweep, carEncloses, carMatrix, carMatrixAt, carMotion, carMove, carNear, carOf, floorPad, movesWalkers, movingNear, pushesAt, setWallTime, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallMotionGen, wallsBuilt, wallsMove, warmWalls, type Push, type WallItem, type WallSkip } from './walkWalls'
 import { worldNow } from '../lib/worldClock'
 import { longestCycle, wallClock } from '../lib/walkMotion'
 import { DOUBLE_JUMP_SPEED, JUMP_HEIGHT, JUMP_SPEED, WALK_GRAVITY, arcApex, arcHeight, arcPeak, arcSpeed, fallLimit, fallReach, jumpRise, launchSpeed, loadGravity, loadHardGravity, nothingCatches, canStillLand, reachedHeight, saveGravity, saveHardGravity, type FallLimit, type RescueBox } from './walkGravity'
@@ -2115,6 +2115,7 @@ export function tickRide(t: number = rideClock.now()): boolean {
         // steps between ask nothing of the face under it: they carry that point, held only by the walls on the way).
         const ground = bodyGround(r, items, g)
         const feet = ground && ground.by.key === fresh.key ? ground.dist : r.stand
+        for (let k = 0; k < 3; k++) sleepWas[k] = r.q[k]
         for (let n = 1; n <= steps; n++) {
           const to = n < steps && carMatrixAt(fresh, t0 + (gap * n) / steps, carMid) ? carMid : carNow
           const at = [r.q[0] - u[0] * feet, r.q[1] - u[1] * feet, r.q[2] - u[2] * feet]
@@ -2131,6 +2132,12 @@ export function tickRide(t: number = rideClock.now()): boolean {
           if (Math.hypot(r.q[0] - near[0], r.q[1] - near[1], r.q[2] - near[2]) > 1) { items = bodyItems(all, r.start, r.q, reach); near = [r.q[0], r.q[1], r.q[2]] }
           // A wall held the carry: the object goes on without the body, which is carried no further this frame.
           if (held) break
+        }
+        // Carried inside the object (it turned over onto the body between frames): back where it was, as sleepCarry does.
+        if (bodyInside(r, fresh, g)) {
+          for (let k = 0; k < 3; k++) { r.q[k] = sleepWas[k]; r.v[k] = 0 }
+          reseat(r, fresh, all, reach, g, t)
+          items = bodyItems(all, r.start, r.q, reach)
         }
       } else if (r.on && r.held === null) {
         // Past CATCH_UP_MAX_S (a tab asleep) the path the object took is not replayed: the point under the feet goes, as a point of the
@@ -2151,7 +2158,7 @@ export function tickRide(t: number = rideClock.now()): boolean {
     if (r.held !== null) {
       // Under a ceiling: the object went on through you. It is back when its face is under you again, at your riding height or lower.
       // Never a face of it the body is inside (the inside of a thick floor that rose through it): that is not its top.
-      const back = ground && ground.by.key === r.item.key && ground.dist >= r.stand - 0.05 && !carOver(r, r.item, items, g)
+      const back = ground && ground.by.key === r.item.key && ground.dist >= r.stand - 0.05 && !bodyInside(r, r.item, g)
       const motion = carMotion(r.item)
       if (!back && !(ground && !movesWalkers(ground.by)) && motion && t - r.held <= Math.min(longestCycle(motion), HELD_WAIT_MAX_S)) return keepBody(r, cs.plane)
       r.held = null
@@ -2236,7 +2243,7 @@ export function tickRide(t: number = rideClock.now()): boolean {
 /** No offset from a whole gibson's middle. */
 const NO_Q: readonly number[] = [0, 0, 0]
 
-/** Working space for sleepCarry: where the body was before it. */
+/** Working space for the carry after a long frame (tickRide, sleepCarry): where the body was before it. */
 const sleepWas = [0, 0, 0]
 
 /**
@@ -2258,17 +2265,31 @@ function sleepCarry(r: Ride, car: WallItem, feet: number, all: readonly WallItem
   for (let k = 0; k < 3; k++) sleepWas[k] = r.q[k]
   if (len > 1e-9) moveBody(r, carryBy, bodyItems(all, r.start, r.q, reach + len), car)
   const short = Math.hypot(sleepWas[0] + carryBy[0] - r.q[0], sleepWas[1] + carryBy[1] - r.q[1], sleepWas[2] + carryBy[2] - r.q[2]) > 1e-6
-  if (!short) {
+  // Carried the whole way and not inside the object: kept. An object that turned over about a level axis (a bar turning over, a swing past level)
+  // takes the point under the feet round to its underside, and the upright body there is inside it: that carry is not kept.
+  if (!short && !bodyInside(r, car, g)) {
     const yaw = yawOf(carTurn, u)
     if (Math.abs(yaw) > 1e-9) walkTurnBy(yaw, u)
     return
   }
-  // Held short: back where it was, its speed gone, and onto the object's top if the object is up in the body now.
+  // Held short, or inside it: back where it was, its speed gone, and onto the object's top if the object is up in the body now.
   for (let k = 0; k < 3; k++) { r.q[k] = sleepWas[k]; r.v[k] = 0 }
+  reseat(r, car, all, reach, g, t)
+}
+
+/**
+ * The body back where it was before a carry that did not hold (sleepCarry,
+ * and the catch-up's carry ending inside the object in tickRide), against
+ * `car` where it stands now: inside it (it rose through the body), the body
+ * waits there as under a ceiling until the object comes back under it (Ride
+ * `held`); with the object's top up in the body, lifted onto it, a still
+ * ceiling holding the lift as any rise held there does.
+ */
+function reseat(r: Ride, car: WallItem, all: readonly WallItem[], reach: number, g: AxisDirection, t: number): void {
+  const u = upVec(g)
   const near = bodyItems(all, r.start, r.q, reach)
-  // The body inside the object (it rose through it): it waits there, as under a ceiling, until the object comes back under it.
-  if (carOver(r, car, near, g)) { r.held = t; return }
-  // The object's top up in the body, from over its head down to its feet: lifted onto it, a still ceiling holding the lift.
+  if (bodyInside(r, car, g)) { r.held = t; return }
+  // The object's top up in the body, from over its head down to its feet.
   const len2 = BODY_HEAD + r.stand
   const h = bodySweep(r.start, [r.q[0] + u[0] * BODY_HEAD, r.q[1] + u[1] * BODY_HEAD, r.q[2] + u[2] * BODY_HEAD], [-u[0] * len2, -u[1] * len2, -u[2] * len2], near, null, car)
   if (!h) return
@@ -2278,17 +2299,22 @@ function sleepCarry(r: Ride, car: WallItem, feet: number, all: readonly WallItem
   if (went < 1 && lift * (1 - went) > 0.25) r.held = t
 }
 
-/** How far over the body's middle a face of the object in contact means the body is inside it (carOver), gibsons. */
-const CAR_OVER_REACH = 8
+/** Working space for bodyInside: the body's middle. */
+const insideAt = [0, 0, 0]
 
 /**
- * Whether a face of `car` is over the body's middle, within CAR_OVER_REACH:
- * the body is inside it (the inside of a thick floor that rose through it),
- * so what is under the body is its inside, never its top.
+ * Whether the body's middle, halfway from its feet to its head, is inside
+ * one of `car`'s closed solids (carEncloses): the first face of it overhead
+ * is met from its inner side. The body is then inside the object (a thick
+ * floor that rose through it, a bar turned over onto it), so what is under
+ * it is the object's inside, never its top. A face of it met from outside
+ * (a cabin's roof, a turntable's canopy) is never this.
  */
-function carOver(r: Ride, car: WallItem, items: readonly WallItem[], g: AxisDirection): boolean {
+function bodyInside(r: Ride, car: WallItem, g: AxisDirection): boolean {
   const u = upVec(g)
-  return bodySweep(r.start, r.q, [u[0] * CAR_OVER_REACH, u[1] * CAR_OVER_REACH, u[2] * CAR_OVER_REACH], items, null, car) !== null
+  const mid = (BODY_HEAD - r.stand) / 2
+  for (let k = 0; k < 3; k++) insideAt[k] = r.q[k] + u[k] * mid
+  return carEncloses(car, r.start, insideAt)
 }
 
 /** How far under the feet a moving object's top still has the walker standing on it as contact begins (tickRide), gibsons. */

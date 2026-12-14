@@ -200,7 +200,9 @@ const MOTIONS: Array<[string, unknown[][], number]> = [
   ['slide', [['slide', 'x', 240, 1, 6, 0]], 6],
   ['orbit', [['orbit', 'y', 240, 1, 8, 0]], 8],
   ['lift', [['lift', 'y', -960, 10, 1, 8, 0]], 8],
-  ['path', [['path', 1, 8, 0, [0, 0, 0, 1], [240, 0, 0, 1], [240, 120, 240, 1]]], 8],
+  // A path's loop starts on its leg from its last point to its first: the first point last, so the platform starts where it rests, under the
+  // walker's feet, and not 1 higher with the walker inside it.
+  ['path', [['path', 1, 8, 0, [240, 0, 0, 1], [240, 120, 240, 1], [0, 0, 0, 1]]], 8],
   ['path facing its way', [['path', 1, 8, 0, [0, 0, 0, 1], [240, 0, 0, 1], [240, 0, 240, 1]], ['face', 'path']], 8],
   ['turn and lift together', [['turn', 'y', 1, 8, 0], ['lift', 'y', 480, 10, 1, 8, 0]], 8],
 ]

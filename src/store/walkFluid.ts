@@ -252,6 +252,9 @@ export function tickFluid(now: number = walkNow()): boolean {
     if (!walkRide.active && AXES.some((a) => delta[a] !== 0)) glideOnto(delta)
     clearAsked()
   }
+  // Contact with a moving object began with the body where this walk drew the walker (store/useWalk.ts tickRide): the body has the smooth
+  // position now, so it is let go here, never drawn twice.
+  if (walkRide.took) { walkRide.took = false; st.frac = zero(); st.v = zero(); clearAsked() }
   st.anchor = { ...cs.cursor }
   st.scaleExp = cs.scaleExp
   // Under gravity, up and down are the fall's: nothing smooth along it.

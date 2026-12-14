@@ -44,9 +44,11 @@ export const walkFall = { active: false, offset: 0 }
  * cyberspace axis) from the middle of the cursor's gibson, where the body
  * really is, and the rig follows it exactly every frame, never easing: a
  * lift lowers you as smoothly as it lowers itself. Written once a frame by
- * tickRide, read once a frame by the rig.
+ * tickRide, read once a frame by the rig. `took` is set when contact began
+ * with the body where fluid WALK drew the walker (its smooth position taken
+ * into the body), for fluid WALK to let its own go (store/walkFluid.ts).
  */
-export const walkRide = { active: false, x: 0, y: 0, z: 0 }
+export const walkRide = { active: false, x: 0, y: 0, z: 0, took: false }
 
 /**
  * Fluid WALK (store/walkFluid.ts): the eye is `x`, `y`, `z` steps (2^zoom

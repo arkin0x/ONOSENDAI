@@ -46,7 +46,7 @@ vi.mock('../../store/useWorkshop', () => ({ useWorkshop: (stores.workshop = crea
 vi.mock('../../store/useGame', () => ({ useGame: (stores.game = create(() => ({ session: null }))) }))
 
 import {
-  FREED_HINT, FREE_ATTR, LOCKED_HINT, cardOpen, claimMouseLock, lockBusy, closeAndRecapture, escFreedMouse, freeMouse, lockSwallowedPress, lockWanted, mouseLocked,
+  FREED_HINT, FREE_ATTR, LOCKED_HINT, cardOpen, claimMouseLock, lockBusy, modeCardOpen, closeAndRecapture, escFreedMouse, freeMouse, lockSwallowedPress, lockWanted, mouseLocked,
   lateCaptureAllowed, onMouseFreedByUser, recapture, recaptureOnTap, recaptureSoon, resetMouseLockForTests, useMouseLock, watchMouseFree, PULSE_SHOWS_WHEN_FREE,
 } from '../useMouseLock'
 import { registerEscape } from '../useEscape'
@@ -312,6 +312,20 @@ describe('a claim', () => {
     expect(mouseLocked()).toBe(false)
     expect(heard).not.toHaveBeenCalled()
     stop()
+  })
+
+  it("a mode's own card or reason to free the mouse is the mode's whatever the Escape stack holds (the chip's Y stands aside for it)", () => {
+    let sheet = false
+    let placing = false
+    claimMouseLock({ card: () => sheet, busy: () => placing })
+    const chip = registerEscape('chip', () => {})
+    expect(modeCardOpen()).toBe(false)
+    sheet = true
+    expect(modeCardOpen()).toBe(true)
+    sheet = false
+    placing = true
+    expect(modeCardOpen()).toBe(true)
+    chip()
   })
 
   it('freed with Esc while the OPEN chip shows, a click on the scene captures again: the chip is no card that holds the mouse free', () => {

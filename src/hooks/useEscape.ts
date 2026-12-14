@@ -94,6 +94,12 @@ export function modalCount(): number {
   return n
 }
 
+/** Whether a dialog is up: anything on the modal layer (a modal, a record, a sheet over the scene) or the menu. */
+export function dialogOpen(): boolean {
+  for (const e of entries) if (e.layer === 'modal' || e.layer === 'menu') return true
+  return false
+}
+
 /** Whether anything is open that needs the pointer: every entry but those that keep the look (EscapeOptions). */
 export function pointerEscapeOpen(): boolean {
   for (const e of entries) if (!e.keepsLook) return true

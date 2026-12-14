@@ -198,6 +198,14 @@ export function cardOpen(): boolean {
   return claims.some((c) => c.card?.() === true)
 }
 
+/**
+ * Whether a mode's own card is up (TERRAIN's bag), or a mode's own reason to leave the mouse free is on (MAIN's
+ * placing cards, looking back along the chain): the mode's, whatever the Escape stack holds.
+ */
+export function modeCardOpen(): boolean {
+  return claims.some((c) => c.card?.() === true) || freesMouse()
+}
+
 /** Whether a mode's own reason to leave the mouse free is on. */
 function freesMouse(): boolean {
   return claims.some((c) => c.busy?.() === true)

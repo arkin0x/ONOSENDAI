@@ -589,6 +589,7 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['Q / E', 'scale step out / in (zoom)'],
       ['N', 'SCAN on / off'],
       ['T', 'SAVED: your saved chunks and places'],
+      [SHARD_OFFER_KEY, 'open the shard you clicked (OPEN on its chip)'],
     ],
     hint: 'VIEW is a free look from your head. W A S D fly the view level, the way the camera faces, Space or R flies it up and F down; the cursor waits, and comes to the middle of the view once you stop. Open NUDGE and the same keys step the cursor a cell at a time, W and S FAR and NEAR; the arrow keys always do. Hold Enter (or HOP HERE) to hop to the cursor: let go before the bar is full and nothing happens, and Shift+Enter hops at once. X, or RECALL on the pad, brings the cursor home and VIEW stays; Esc, V or Tab go back to MAIN. The Region button picks a region for a private speakeasy.',
   },

@@ -32,14 +32,6 @@ vi.mock('../../hooks/useViewTouch', async (orig) => ({
   shardTapMovesCursor: (at: unknown) => { view.asked.push(at); return view.moves },
 }))
 
-// The captured mouse, held here: whether it is captured, and whether a card is up over the scene.
-const lock = vi.hoisted(() => ({ on: false, card: false }))
-vi.mock('../../hooks/useMouseLock', async (orig) => ({
-  ...(await orig() as object),
-  mouseLocked: () => lock.on,
-  cardOpen: () => lock.card,
-}))
-
 import { clearShardOffer, installShardOfferTaps, isShardOfferKey, offerShard, SHARD_OFFER_CODE, SHARD_OFFER_KEY, offerWords, setDrawnShards, takeShardOffer, useShardOffer } from '../shardOffer'
 import { openOfferByKey, openOfferedShard, ShardOfferChip, ShardOfferLine, useShardOfferWatch } from '../ShardOfferChip'
 import { AIM_EVERY_MS, placedAimAt, shardHitCell, tapPlaced } from '../../scene/WorldShards'
@@ -50,7 +42,7 @@ import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Ray, Sp
 import { useTv } from '../../store/useTv'
 import { noHudApplies } from '../noHud'
 import { useShards, type WorldItem } from '../../store/useShards'
-import { escapeTop, pointerEscapeOpen, topEscape } from '../../hooks/useEscape'
+import { escapeTop, pointerEscapeOpen, registerEscape, topEscape } from '../../hooks/useEscape'
 
 ;(globalThis as { window?: unknown }).window ??= globalThis
 
@@ -75,8 +67,6 @@ let world: WorldItem[] = WORLD
 const selectSecret = vi.fn((key: string | null) => useShards.setState({ selectedSecret: key }))
 
 beforeEach(() => {
-  lock.on = false
-  lock.card = false
   world = WORLD
   view.moves = false
   view.asked = []
@@ -380,8 +370,7 @@ describe("the chip's key (owner, 2026-12-14: clicking a shard must keep the lock
     await m.unmount()
   })
 
-  it('opens the offered shard as the click does, captured or not, and the chip goes; a held key opens once', () => {
-    lock.on = true
+  it('opens the offered shard as the click does, and the chip goes; a held key opens once', () => {
     offerShard('tower', 'Tower')
     expect(openOfferByKey(false)).toBe(true)
     expect(selectSecret).toHaveBeenCalledTimes(1)
@@ -392,19 +381,30 @@ describe("the chip's key (owner, 2026-12-14: clicking a shard must keep the lock
     offerShard('arch', 'Arch')
     expect(openOfferByKey(true)).toBe(true)
     expect(selectSecret).toHaveBeenCalledTimes(1)
-    lock.on = false
-    expect(openOfferByKey(false)).toBe(true)
-    expect(selectSecret).toHaveBeenLastCalledWith('arch')
   })
 
-  it('left alone with nothing offered, or under a card, a menu or a dialog', () => {
+  it('the chips on the Escape stack never stop it (review of #1278: VIEW\'s bar, the ride\'s, NOW PLAYING, who is here)', () => {
+    const chips = [registerEscape('chip', () => {}), registerEscape('chip', () => {})]
     offerShard('tower', 'Tower')
-    lock.card = true
-    expect(openOfferByKey(false)).toBe(false)
-    lock.card = false
+    expect(openOfferByKey(false)).toBe(true)
+    expect(selectSecret).toHaveBeenCalledWith('tower')
+    for (const off of chips) off()
+  })
+
+  it('left alone under a dialog: a modal, the menu, or anything aria-modal (the FIELD SURVEY card)', () => {
+    offerShard('tower', 'Tower')
+    for (const layer of ['modal', 'menu'] as const) {
+      const off = registerEscape(layer, () => {})
+      expect(openOfferByKey(false), layer).toBe(false)
+      off()
+    }
+    const doc = (globalThis as { document?: unknown }).document
+    ;(globalThis as { document?: unknown }).document = { querySelector: (q: string) => (q.includes('aria-modal') ? {} : null) }
+    try { expect(openOfferByKey(false)).toBe(false) } finally { (globalThis as { document?: unknown }).document = doc }
+    expect(selectSecret).not.toHaveBeenCalled()
+    expect(useShardOffer.getState().offer).not.toBeNull()
     clearShardOffer()
     expect(openOfferByKey(false)).toBe(false)
-    expect(selectSecret).not.toHaveBeenCalled()
   })
 
   it("printed as CHUNK LOCK prints J (the pad's tiny key at the bottom, with a mouse only); no words of instruction; the click still opens it", async () => {

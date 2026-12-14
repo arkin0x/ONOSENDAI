@@ -128,6 +128,13 @@ export function escapeKey(event: Pick<KeyboardEvent, 'code' | 'defaultPrevented'
   return true
 }
 
+/**
+ * The C that opened the CHAT with the caret in its line is still down (hooks/useKeyboard.ts, its C): its repeats are
+ * swallowed until it comes up, or the window loses the focus (no keyup comes then).
+ */
+let chatByC = false
+const forgetChatByC = (): void => { chatByC = false }
+
 /** Whether `code` is either Shift key. */
 const isShift = (code: string): boolean => code === 'ShiftLeft' || code === 'ShiftRight'
 
@@ -374,6 +381,9 @@ export function useKeyboard(): void {
     const onKeyDown = (event: KeyboardEvent) => {
       // Cmd swallows keyups on macOS: let go of every held walk first.
       walkMetaRelease(event)
+      // The C that opened the CHAT with the caret in its line, still held: its repeats land in the line, which never
+      // reaches the field check below in time, so they are kept from typing c's until the C comes up (review of #1278).
+      if (event.code === 'KeyC' && chatByC) { event.preventDefault(); return }
       // Escape closes the top layer even from a field: a modal that focuses
       // its own input (ITEM FEED's search, a chest's name, the login box)
       // otherwise could not be closed from the keyboard at all (pre-class
@@ -538,7 +548,8 @@ export function useKeyboard(): void {
       // Y with a shard offered: its OPEN chip's shard opens, as the chip's click does (owner, 2026-12-14: "let's do Y to
       // open the shard chip toast"; hud/ShardOfferChip.tsx openOfferByKey). MAIN hears it first (terrain/TerrainView.tsx
       // terrainKeys); here VIEW and WALK. A card, the menu or a dialog up, or nothing offered, and Y goes on as before.
-      if (isShardOfferKey(event.code) && openOfferByKey(event.repeat)) {
+      // Past the tour only: on the teaching list Y is still WALK's (store/padMode.ts MODE_HOTKEYS).
+      if (isShardOfferKey(event.code) && customModesApply() && openOfferByKey(event.repeat)) {
         event.preventDefault()
         return
       }
@@ -613,7 +624,11 @@ export function useKeyboard(): void {
       // finger the line waits for its tap, as ever, so no phone keyboard springs up.
       if (event.code === 'KeyC' && customModesApply()) {
         event.preventDefault()
-        if (!event.repeat) useChat.setState({ open: true, unread: 0, mentionsUnread: 0, focusOnOpen: mouseInUse() })
+        if (!event.repeat) {
+          const focus = mouseInUse()
+          chatByC = focus
+          useChat.setState({ open: true, unread: 0, mentionsUnread: 0, focusOnOpen: focus })
+        }
         return
       }
 
@@ -856,6 +871,7 @@ export function useKeyboard(): void {
     }
 
     const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code === 'KeyC') chatByC = false
       walkKeyUp(event.code, event.shiftKey)
       walkMetaRelease(event)
       // A flying key let go: its part of VIEW's fly stops.
@@ -875,6 +891,7 @@ export function useKeyboard(): void {
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('pointerdown', notePress, { capture: true, passive: true })
     window.addEventListener('blur', walkKeysReleased)
+    window.addEventListener('blur', forgetChatByC)
     window.addEventListener('blur', flyKeysReleased)
     const unwatch = watchFlySwitches()
     // A page hidden (a tab switch, a phone's home button) sends no keyup.
@@ -889,6 +906,7 @@ export function useKeyboard(): void {
       window.removeEventListener('pointerdown', notePress, { capture: true })
       lastPress = null
       window.removeEventListener('blur', walkKeysReleased)
+      window.removeEventListener('blur', forgetChatByC)
     }
   }, [])
 }

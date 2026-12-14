@@ -1088,7 +1088,8 @@ export function terrainKeys(on: EventTarget): () => void {
     if (e.code === UNLOCK_CODE && unlockByKey(e.repeat)) { take(); return }
     // Y (hud/shardOffer.ts SHARD_OFFER_CODE): the shard a click offered opens, with the mouse captured too, where the
     // OPEN chip cannot be clicked (hud/ShardOfferChip.tsx openOfferByKey). Nothing offered, or under a card, it is left alone.
-    if (isShardOfferKey(e.code) && openOfferByKey(e.repeat)) { take(); return }
+    // Past the tour only: on the teaching list Y is still WALK's (store/padMode.ts MODE_HOTKEYS).
+    if (isShardOfferKey(e.code) && customModesApply() && openOfferByKey(e.repeat)) { take(); return }
     if (st.sheet) return
     // Looking back along your chain from MAIN (store/mainHistory.ts): R (SMASH), G (SURVEY), Q and E come back to the
     // latest, and only that. The next press acts, at your head. G with the survey card open is the card's (it closes,

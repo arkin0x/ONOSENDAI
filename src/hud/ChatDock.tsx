@@ -320,6 +320,22 @@ export function ChatDock(): JSX.Element {
   }
 
   const busy = sendStatus === 'signing' || sendStatus === 'sending'
+  // The line is shut while a line goes out, so the caret falls to the page and W would walk you (review of #1278):
+  // a caret that was in the line comes back once the send is over, the dock still open.
+  const sendKeepingCaret = (): void => {
+    const had = typeof document !== 'undefined' && document.activeElement === input.current
+    void useChat.getState().send().finally(() => {
+      if (!had || !useChat.getState().open) return
+      // Once React has drawn the line open again: a frame, and once more a moment later should it still be shut.
+      const back = (again: boolean): void => {
+        const el = input.current
+        if (!el || !useChat.getState().open) return
+        if (!el.disabled) el.focus()
+        else if (again) window.setTimeout(() => back(false), 60)
+      }
+      requestAnimationFrame(() => back(true))
+    })
+  }
   const trackCaret = (el: HTMLInputElement): void => setCaret(el.selectionStart ?? el.value.length)
   const pickMention = (c: Candidate): void => {
     if (!typing) return
@@ -385,7 +401,7 @@ export function ChatDock(): JSX.Element {
 
       <form
         className="chat__compose"
-        onSubmit={(e) => { e.preventDefault(); void useChat.getState().send() }}
+        onSubmit={(e) => { e.preventDefault(); sendKeepingCaret() }}
       >
         {/* The field's plate (styles.css "hud-style-3"): an input draws no ::before, so the line is its wrapper's. */}
         <span className="chat__field chamfered">

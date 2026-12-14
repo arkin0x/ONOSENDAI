@@ -23,8 +23,8 @@ import { useEffect, useRef } from 'react'
 import { ItemIcon } from './ItemIcon'
 import { clearShardOffer, installShardOfferTaps, offerWords, SHARD_OFFER_KEY, takeShardOffer, useShardOffer } from './shardOffer'
 import { useShards } from '../store/useShards'
-import { KEEPS_LOOK, useEscape } from '../hooks/useEscape'
-import { cardOpen } from '../hooks/useMouseLock'
+import { dialogOpen, KEEPS_LOOK, useEscape } from '../hooks/useEscape'
+import { modeCardOpen } from '../hooks/useMouseLock'
 import { useCyberspace } from '../store/useCyberspace'
 import { useTv } from '../store/useTv'
 
@@ -35,14 +35,17 @@ export function openOfferedShard(): void {
 }
 
 /**
- * The offer's key pressed (terrain/TerrainView.tsx terrainKeys in MAIN, hooks/useKeyboard.ts elsewhere): with a shard
- * offered it opens that shard as the chip's click does, and a captured mouse stays captured (the card's triangle works
- * it then). Left alone, false: nothing offered, or a card, the menu, a panel or a dialog up, which keeps its own keys,
- * as the Crew chip's keys stand aside (terrain/TerrainCrew.tsx). A field with the caret never gets here (its callers).
- * A held key opens once: its repeats are taken and do nothing.
+ * The offer's key pressed (terrain/TerrainView.tsx terrainKeys in MAIN, hooks/useKeyboard.ts elsewhere, both past the
+ * tour): with a shard offered it opens that shard as the chip's click does, and a captured mouse stays captured (the
+ * card's triangle works it then). Left alone, false: nothing offered, or a dialog up (the modal layer or the menu,
+ * anything aria-modal, the FIELD SURVEY card among them), or a mode's own card (the bag, MAIN's placing cards), which
+ * keep their own keys. The chips on the Escape stack never stop it (review of #1278: VIEW's bar, the ride's bar, BUILD's,
+ * NOW PLAYING and who is here are always up there). A field with the caret never gets here (its callers). A held key
+ * opens once: its repeats are taken and do nothing.
  */
 export function openOfferByKey(repeat: boolean): boolean {
-  if (useShardOffer.getState().offer === null || cardOpen()) return false
+  if (useShardOffer.getState().offer === null || dialogOpen() || modeCardOpen()) return false
+  if (typeof document !== 'undefined' && document.querySelector?.('[aria-modal="true"]')) return false
   if (!repeat) openOfferedShard()
   return true
 }

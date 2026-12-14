@@ -1,5 +1,5 @@
 import { signerWaiting } from '../lib/authOpen'
-import { hopLanding, yieldTask } from '../lib/hopStage'
+import { frameBudget, hopLanding, yieldTask } from '../lib/hopStage'
 import { statusMap, statusReader, withStatus, withStatuses } from '../lib/publishMap'
 import { countingLanes, laneNow, laneProofDone, laneRecord, laneSidestepDone, laneSince } from '../lib/walkLaneStats'
 import { flyLanding } from '../lib/viewFly'
@@ -110,7 +110,7 @@ import { eventDbAvailable } from '../lib/eventDb/client'
 import type { ChainRead, ChainSource } from '../lib/eventDb/chainRows'
 import { checkSignatures } from '../lib/sigCheck'
 import { checkedElsewhere, signedHere } from '../lib/verifiedSigs'
-import { isSlim, slimOf, slimSettled, slimmedChain, wantedWhole } from '../lib/slimEvent'
+import { isSlim, settleIfShort, settledLead, slimOf, slimSettled, slimmedChain, wantedWhole } from '../lib/slimEvent'
 import type { RelayAnswer } from '../lib/relayOutcome'
 import { auditCanonical, canonicalHolds, noteCanonicalHolds, setCanonicalWritable } from '../lib/canonicalHeld'
 import {
@@ -221,6 +221,7 @@ import { forgetUnsent, grownFrom, unsentOf } from '../lib/unsent'
 import { newestEventOnRelays as newestOnRelaysOf } from '../lib/newestOnRelays'
 import { forgetOwnWatchMoves, freshenOwnWatch, ownWatchState, unexplainedMoves } from '../lib/ownWatch'
 import { kvGet, kvSet } from '../lib/kvStore'
+import { appendOne, knownPrefix } from '../lib/appendLineage'
 
 /**
  * The explored chain, parsed once per events change rather than on every
@@ -230,7 +231,8 @@ let actionsFor: { events: NostrEvent[]; actions: ActionEvent[]; named: Set<strin
 function parsedChain(events: NostrEvent[]): ActionEvent[] {
   if (!actionsFor || actionsFor.events !== events) {
     const grown = appendedTo(actionsFor, events)
-    actionsFor = grown ?? { events, actions: builtAlready.get(events) ?? buildChain(events), named: null }
+    actionsFor = grown ?? { events, actions: builtAlready.get(events) ?? buildChain(events), named: namedCarried.get(events) ?? null }
+    if (!actionsFor.named) gatherNamedSoon(actionsFor)
     // Noted by its array too (builtAlready), so another chain asked for in
     // between (a take-back's, a game's) does not cost this one a whole build
     // again when it is asked next: on the owner's 20,000-move chain one build is
@@ -272,7 +274,34 @@ function carryParse(from: NostrEvent[], to: NostrEvent[], ids: readonly string[]
   const slimMp = new Map<string, string | undefined>()
   for (const e of to) if (fresh.has(e.id)) slimMp.set(e.id, e.tags.find((t) => t[0] === 'mp')?.[1])
   builtAlready.set(to, actions.map((a) => ('mp' in a && slimMp.has(a.id) ? { ...a, mp: slimMp.get(a.id) } : a)))
+  // The ids the chain names, handed on too: slimming changes no e tag, and gathered again from every tag of the
+  // chain they were the next step's one pass over all of it after each diet (2026-12-14).
+  if (actionsFor?.events === from && actionsFor.named) { namedCarried.set(to, actionsFor.named); actionsFor.named = null }
 }
+
+/**
+ * The ids a parse's chain names, gathered a slice at a time between tasks once
+ * the chain is parsed whole (a load, an adoption), so the first WALK step after
+ * it does not gather them all inside its own landing (appendedTo). A step that
+ * comes first gathers them itself, as before; a parse replaced meanwhile is let go.
+ */
+const NAMED_SLICE = 2_000
+function gatherNamedSoon(memo: { events: NostrEvent[]; named: Set<string> | null }): void {
+  const into = new Set<string>()
+  let at = 0
+  const next = (): void => {
+    if (actionsFor !== memo || memo.named) return
+    const end = Math.min(memo.events.length, at + NAMED_SLICE)
+    for (let i = at; i < end; i++) namedIds([memo.events[i]], into)
+    at = end
+    if (at < memo.events.length) void yieldTask('named').then(next)
+    else memo.named = into
+  }
+  void yieldTask('named').then(next)
+}
+
+/** The named ids of a parse, handed on to the slimmed chain that replaces it (carryParse), for parsedChain to take. */
+const namedCarried = new WeakMap<NostrEvent[], Set<string>>()
 
 /**
  * The chain of `events` from the one memoized, when `events` are its events
@@ -281,7 +310,8 @@ function carryParse(from: NostrEvent[], to: NostrEvent[], ids: readonly string[]
  */
 function appendedTo(memo: { events: NostrEvent[]; actions: ActionEvent[]; named: Set<string> | null } | null, events: NostrEvent[]): { events: NostrEvent[]; actions: ActionEvent[]; named: Set<string> } | null {
   if (!memo || events.length !== memo.events.length + 1) return null
-  for (let i = 0; i < memo.events.length; i++) if (events[i] !== memo.events[i]) return null
+  // Made by appending to the memo's events (lib/appendLineage.ts): known at once, not by a pass over the chain.
+  if (!knownPrefix(memo.events, events)) for (let i = 0; i < memo.events.length; i++) if (events[i] !== memo.events[i]) return null
   // The ids the chain's e tags name, gathered once after a full parse and then
   // grown by each event added: whether the new one is already named is one
   // lookup (extendChain), not a pass over every tag of the chain.
@@ -2068,7 +2098,7 @@ function saveChain(events: NostrEvent[], published: Record<string, PublishStatus
     // used to leave exactly that (2026-11-30). Unmarked, that load reads the
     // rows anyway, and the relays bring back what did not land.
     const marked = rowsMarked(pubkey)
-    tailOnSave(pubkey, () => events.filter((e) => status(e.id) !== 'ok'))
+    tailOnSave(pubkey, () => unsentOf(events, published).slice())
     saveRows(pubkey, { events, isPublished: (id) => status(id) === 'ok', nip01Of: (e) => (verifiedSigs.has(sigKey(e)) ? 1 : 0), canonicalHeld: canonicalHolds, held: held ?? heldNow(pubkey), stats: { ...stats }, savedAt, ...(marked ? {} : { onCommitted: () => { if (!rowsMarked(pubkey)) setMarker(pubkey, storedMark(pubkey)); if (events.length >= PERSIST_FROM) askToKeepStorage() } }) })
     markForOldTabs(pubkey, events)
     return
@@ -5033,13 +5063,13 @@ async function signGameEvent(
   // The chain may have moved on while a remote signer thought about it.
   if (get().prevEventId !== prevEventId || get().identity.pubkey !== before.identity.pubkey) return { refused: GAME_MOVED_MESSAGE }
   const published: Record<string, PublishStatus> = withStatus(get().published, event.id, 'queued')
-  const nextEvents = [...get().events, event]
+  const nextEvents = appendOne(get().events, event)
   set({
     events: nextEvents,
     prevEventId: event.id,
     published,
     // None of a game's events moves you (spec §8.11.4 rules 1 and 2): the position stays.
-    positionHistory: [...get().positionHistory, { ...get().position }],
+    positionHistory: appendOne(get().positionHistory, { ...get().position }),
   })
   saveChain(nextEvents, published, get().chain)
   return { event }
@@ -6576,7 +6606,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       totalHashes: now.chain.totalHashes + (side ? msg.totalOps : 0),
       totalMs: now.chain.totalMs + msg.elapsedMs,
     }
-    const nextEvents = [...now.events, event]
+    const nextEvents = appendOne(now.events, event)
     const nextPublished = withStatus(now.published, event.id, 'queued')
     set({
       position: lane.to,
@@ -6586,7 +6616,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       prevEventId: event.id,
       published: nextPublished,
       chain: stats,
-      positionHistory: [...now.positionHistory, lane.to],
+      positionHistory: appendOne(now.positionHistory, lane.to),
     })
     saveChain(nextEvents, nextPublished, stats)
     lanes.lastDone = msg
@@ -6714,8 +6744,12 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // reply): the hop's own check and the landing (a store update, its
       // renders and the save) go in a task of their own, not inside it
       // (owner, 2026-11-21: "smooth until I'm getting movements back from
-      // the signer"). A local key signs at once, and has no such message.
-      if (currentSigner.kind !== 'local') await yieldTask('land')
+      // the signer"). A local key signs at once, inside the task of the head
+      // look's relay reply: its check and landing get a task of their own as
+      // well, so one step is never the look, the signature, the check, the
+      // landing and its renders all in one long task (owner's diag of
+      // 2026-12-14: one task of 150 to 977 ms per step on a long chain).
+      await yieldTask('land')
       if (!live()) return
       // The steps after it were proved from this very id.
       if (event.id !== lane.id) { failLanes(WALK_SIGNED_OTHER_MESSAGE); return }
@@ -7449,7 +7483,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // Cloud wall time is HOSAKA's, not this machine's compute.
       totalMs: now.chain.totalMs + (msg.source === 'cloud' ? 0 : msg.elapsedMs),
     }
-    const nextEvents = [...now.events, event]
+    const nextEvents = appendOne(now.events, event)
     const nextPublished = withStatus(now.published, event.id, 'queued')
 
     const following = now.atHead()
@@ -7486,7 +7520,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       prevEventId: event.id,
       published: nextPublished,
       chain: stats,
-      positionHistory: [...now.positionHistory, newPosition],
+      positionHistory: appendOne(now.positionHistory, newPosition),
     })
 
     saveChain(nextEvents, nextPublished, stats)
@@ -8139,12 +8173,12 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (get().identity.pubkey !== pubkey) return null
     if (get().prevEventId !== prevEventId) return headMovedWords(get().events, 'Board again from where you are now.')
     const published: Record<string, PublishStatus> = withStatus(get().published, event.id, 'queued')
-    const nextEvents = [...get().events, event]
+    const nextEvents = appendOne(get().events, event)
     set({
       events: nextEvents,
       prevEventId: event.id,
       published,
-      positionHistory: [...get().positionHistory, { ...position }],
+      positionHistory: appendOne(get().positionHistory, { ...position }),
       transit: { stage: 'boarded', enterEventId: event.id, enterCoordHex: here },
     })
     saveChain(nextEvents, published, get().chain)
@@ -8248,7 +8282,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const dest = coordToXyz(hexToCoord(ride.toCoordHex))
     const newPosition: Position = { x: dest.x, y: dest.y, z: dest.z }
     const published: Record<string, PublishStatus> = withStatus(get().published, event.id, 'queued')
-    const nextEvents = [...get().events, event]
+    const nextEvents = appendOne(get().events, event)
     const chain: ChainStats = { ...get().chain, ...rideStatsOf(buildChain(nextEvents)) }
     set({
       events: nextEvents,
@@ -8259,7 +8293,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       cursor: { ...newPosition },
       plane: dest.plane,
       headPlane: dest.plane,
-      positionHistory: [...get().positionHistory, newPosition],
+      positionHistory: appendOne(get().positionHistory, newPosition),
       anchor: { ...newPosition },
       anchorPlane: dest.plane,
       transit: null,
@@ -9751,6 +9785,24 @@ async function dietOnce(): Promise<void> {
   s = useCyberspace.getState()
   if (s.identity.pubkey !== pubkey || s.events[0]?.pubkey !== pubkey) return
   if (dietWaits(pubkey, s)) { dietSoon(); return }
+  // What is settled already (compact, or never long), a slice at a time with
+  // the thread given back between: after a load none of the chain is known
+  // settled yet, and the first pass below read all of it in one task, inside
+  // the first seconds of a walk (2026-12-14). Every pass after starts where
+  // the settled actions end (slimEvent.ts settledLead).
+  {
+    const pause = frameBudget(8, () => yieldTask('diet'))
+    const at = s.events
+    for (let i = settledLead(at), end = at.length - FULL_TAIL, n = 0; i < end; i++) {
+      settleIfShort(at[i])
+      if (++n % 500 === 0) {
+        await pause()
+        if (useCyberspace.getState().events !== at) { dietSoon(); return }
+      }
+    }
+    s = useCyberspace.getState()
+    if (s.events !== at || s.identity.pubkey !== pubkey || dietWaits(pubkey, s)) { dietSoon(); return }
+  }
   // Due: a relay took it, nothing here may still send it, this page checked
   // it, and the canonical relay is known to hold it (lib/canonicalHeld.ts).
   const status = statusReader(s.published)
@@ -9759,7 +9811,8 @@ async function dietOnce(): Promise<void> {
   const { events, ids } = slimmedChain(s.events, (id) => sent(id) && canonicalHolds(id), checked, FULL_TAIL)
   // Due but for the canonical relay's word: asked by COUNT, and the diet comes back for what it holds.
   const unproven: string[] = []
-  for (let i = 0; i < s.events.length - FULL_TAIL && unproven.length < AUDIT_MAX; i++) {
+  // From the first action not settled (slimEvent.ts settledLead), not from the spawn at every pass.
+  for (let i = settledLead(s.events); i < s.events.length - FULL_TAIL && unproven.length < AUDIT_MAX; i++) {
     const e = s.events[i]
     if (!slimSettled(e) && sent(e.id) && !canonicalHolds(e.id) && checked(e) && slimOf(e) !== e) unproven.push(e.id)
   }

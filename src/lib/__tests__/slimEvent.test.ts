@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey, verifiedSymbol } from 'nostr-tools/pure'
 import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { buildChain, hopProofForm, hopTemplate, parseAction, positionHex, spawnTemplate, type NostrEvent } from '../events'
-import { compactAnswers, eventBytes, isSlim, slimmedChain, slimOf, SLIM_MIN_CHARS } from '../slimEvent'
+import { compactAnswers, eventBytes, isSlim, settledLead, settleIfShort, slimmedChain, slimOf, slimSettled, SLIM_MIN_CHARS } from '../slimEvent'
 import { auditCanonical, canonicalHolds, flushCanonicalNotes, noteCanonicalHolds, pendingNotes, resetCanonicalHeld, setCanonicalWritable } from '../canonicalHeld'
 import { verifyOnce } from '../verifiedSigs'
 
@@ -128,6 +128,21 @@ describe('slimmedChain', () => {
     for (const id of ids) expect(isSlim(events.find((e) => e.id === id)!)).toBe(true)
     // Nothing due: the same array.
     expect(slimmedChain(events, (id) => !unsent.has(id), (e) => !unchecked.has(e.id), 64).events).toBe(events)
+  })
+})
+
+describe('settleIfShort (the diet settles a loaded chain a slice at a time)', () => {
+  it('settles what slimOf would hand back as it is, and nothing slimOf would slim', () => {
+    const chain = chainOf(6)
+    // As a load reads them back: new objects, none settled yet.
+    const loaded = [copy(chain[0]), copy(slimOf(chain[1])), copy(slimOf(chain[2])), copy(chain[3]), copy(chain[4]), copy(chain[5])]
+    expect(loaded.map(slimSettled)).toEqual([false, false, false, false, false, false])
+    expect(loaded.map(settleIfShort)).toEqual([true, true, true, false, false, false])
+    expect(loaded.map(slimSettled)).toEqual([true, true, true, false, false, false])
+    for (const e of loaded.slice(0, 3)) expect(slimOf(e)).toBe(e)
+    for (const e of loaded.slice(3)) expect(isSlim(slimOf(e))).toBe(true)
+    // The settled run at the front, for the next pass to start after.
+    expect(settledLead(loaded)).toBe(3)
   })
 })
 

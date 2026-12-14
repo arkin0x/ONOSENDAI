@@ -107,7 +107,8 @@ const page = ctx.pages()[0] ?? await ctx.newPage()
 const errors = []
 page.on('crash', () => log('PAGE CRASHED'))
 page.on('pageerror', (e) => { if (!/Failed to fetch/.test(e.message)) errors.push(e.message.slice(0, 300)) })
-page.on('console', (m) => { const t = m.text(); if (/\[chain\]|QuotaExceeded|out of memory/i.test(t)) log('console:', t.slice(0, 200)) })
+page.on('console', (m) => { const t = m.text(); if (process.env.DIAG ? !/\[vite\]|Download the React/.test(t) : /\[chain\]|QuotaExceeded|out of memory/i.test(t)) log('console:', m.type(), t.slice(0, 300)) })
+if (process.env.DIAG) await page.addInitScript(() => { window.__diag = true })
 await page.addInitScript(([pk, ns]) => {
   try {
     localStorage.setItem('onosendai:live', '0')
@@ -125,7 +126,11 @@ const cdp = await ctx.newCDPSession(page)
 await cdp.send('Performance.enable')
 const metrics = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]))
 const heapMB = async (gc) => { if (gc) { await cdp.send('HeapProfiler.enable'); await cdp.send('HeapProfiler.collectGarbage') } const h = await cdp.send('Runtime.getHeapUsage'); return Math.round(h.usedSize / 1048576) }
-const state = () => page.evaluate(() => { const s = window.__store?.getState(); return s ? { events: s.events.length, sync: s.chainSync?.status ?? null, catchUp: !!s.chainCatchUp, me: s.identity.pubkey.slice(0, 8), live: s.live } : null }).catch(() => null)
+// A probe past 2 GB of heap is stopped: the machine is shared, and a page that large has already failed.
+const HEAP_STOP_MB = Number(process.env.HEAP_STOP_MB ?? 2048)
+const heapGuard = setInterval(() => { heapMB(false).then((h) => { if (h > HEAP_STOP_MB) { log('ABORT heap', h, 'MB over', HEAP_STOP_MB); process.exit(3) } }).catch(() => {}) }, 5000)
+heapGuard.unref()
+const state = () => page.evaluate(() => { const s = window.__store?.getState(); return s ? { events: s.events.length, sync: s.chainSync?.status ?? null, catchUp: !!s.chainCatchUp, me: s.identity.pubkey.slice(0, 8), live: s.live, ...(window.__diag ? { load: s.chainLoad?.phase ?? null, held: s.held, check: s.selfCheck?.status ?? null } : {}) } : null }).catch(() => null)
 
 const navAt = Date.now()
 if (MODE === 'measure' && process.env.PROFILE_BOOT) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start') }

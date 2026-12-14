@@ -952,11 +952,13 @@ export function Rig(): JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, genesisId, focusPubkey, focusPoint, exploreIndex])
 
+  // DEV: the anchor the last frame drew the camera against, for probes that place things in the camera's own frame.
+  const drewAnchor = useRef<Position | null>(null)
   useEffect(() => {
     if (!import.meta.env.DEV) return
     ;(window as unknown as { __rig?: unknown }).__rig = () => {
       const c = controls.current
-      return c ? { position: c.object.position.toArray(), target: c.target.toArray() } : null
+      return c ? { position: c.object.position.toArray(), target: c.target.toArray(), anchor: drewAnchor.current } : null
     }
   }, [])
 
@@ -1120,6 +1122,7 @@ export function Rig(): JSX.Element {
     // moves a commit after the store (lib/renderFrame.ts). The frame change
     // is absorbed when the scene makes it, not before.
     const drawnAnchor = committedAnchor() ?? s.anchor
+    if (import.meta.env.DEV) drewAnchor.current = drawnAnchor
     const origin = alignedOrigin(drawnAnchor, s.scaleExp)
     const cur = { anchor: s.anchor, plane: s.anchorPlane, scaleExp: s.scaleExp }
     const was = lastSeen.current

@@ -46,9 +46,9 @@ const look = (page) => page.evaluate(async () => {
   const rig = window.__rig?.()
   const orbit = rig ? Math.hypot(rig.position[0] - rig.target[0], rig.position[1] - rig.target[1], rig.position[2] - rig.target[2]) : null
   const { earthInRender } = await import('/src/scene/Earth.tsx')
-  // In the frame the rig draws (a landing moves the drawn anchor a commit after the store's, lib/renderFrame.ts).
-  const { committedAnchor } = await import('/src/lib/renderFrame.ts')
-  const g = s.anchorPlane === 0 ? earthInRender(committedAnchor() ?? s.anchor, s.scaleExp, 0, s.axes()) : null
+  // In the frame the rig last drew the camera in (Scene.tsx __rig anchor): between a pick's commit and the next frame the
+  // store's anchor is already the new one, the camera still in the old frame.
+  const g = s.anchorPlane === 0 ? earthInRender(rig?.anchor ?? s.anchor, s.scaleExp, 0, s.axes()) : null
   const fromCentre = rig && g ? Math.hypot(rig.position[0] - g.centre[0], rig.position[1] - g.centre[1], rig.position[2] - g.centre[2]) : null
   const r2 = (v) => (v === null ? null : Math.round(v * 100) / 100)
   return { scaleExp: s.scaleExp, orbit: r2(orbit), fromCentre: r2(fromCentre), viewedStop: h.viewedStop, viewOwned: h.viewOwned, focus: s.focus?.label ?? null, branch: window.__rigLast?.branch ?? null }

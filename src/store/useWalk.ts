@@ -616,6 +616,9 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
     return { kind: 'held', by: move.by !== null }
   }
   if (edgeSafe && stands && !stands(move.to) && stands(from)) return { kind: 'held', by: false }
+  // A moving object across the way from where the walker is drawn to the gibson it crosses into: held, as by a wall, whatever the frame's
+  // length (a run in a long frame crosses several gibsons at once, and a thin bar between two middles is met by no gibson's own check).
+  if (gravity && !ride && moverAcross(from, move.to, items, g)) return { kind: 'held', by: true }
   if (probe) return { kind: 'moved', from, to: move.to }
   if (move.by) wallChip(move.by)
   const next: Position = { ...move.to }
@@ -2167,7 +2170,7 @@ export function tickRide(t: number = rideClock.now()): boolean {
     // Stuck to a face at its side (Stick): carried as the point it touched, and nothing else this frame, until something releases it.
     let released: WallItem | null = null
     if (r.stick && !r.on && fresh) {
-      if (stuckFrame(r, fresh, all, reach, g, dt, t)) { carMatrix(fresh, r.mat); return keepBody(r, cs.plane) }
+      if (stuckFrame(r, fresh, all, reach, g, dt, gap, t)) { carMatrix(fresh, r.mat); return keepBody(r, cs.plane) }
       // Released this frame: the face it left is not felt again this frame (moving away, the body has not gone yet).
       released = fresh
     }
@@ -2353,7 +2356,7 @@ const stuckTurn = [1, 0, 0, 0, 1, 0, 0, 0, 1]
  * else carried to where the point it touched puts it (true). Nothing is
  * published either way.
  */
-function stuckFrame(r: Ride, car: WallItem, all: readonly WallItem[], reach: number, g: AxisDirection, dt: number, t: number): boolean {
+function stuckFrame(r: Ride, car: WallItem, all: readonly WallItem[], reach: number, g: AxisDirection, dt: number, gap: number, t: number): boolean {
   const s = r.stick
   if (!s || !carMatrix(car, stuckNow)) { r.stick = null; return false }
   const u = upVec(g)
@@ -2370,7 +2373,9 @@ function stuckFrame(r: Ride, car: WallItem, all: readonly WallItem[], reach: num
   for (let k = 0; k < 3; k++) s.atWas[k] = at[k]
   const items = bodyItems(all, r.start, r.q, reach + Math.hypot(moved[0], moved[1], moved[2]))
   // The object's motion takes the face off the body: the touched point goes away from it along the face's normal.
-  if (dt > 0 && moved[0] * s.nNow[0] + moved[1] * s.nNow[1] + moved[2] * s.nNow[2] < -STICK_LEAVE_SPEED * dt) { r.stick = null; return false }
+  // `moved` spans the whole gap since the last frame (a hitch, a catch-up), so the speed is asked over that gap.
+  const span = Math.max(gap, dt)
+  if (span > 0 && moved[0] * s.nNow[0] + moved[1] * s.nNow[1] + moved[2] * s.nNow[2] < -STICK_LEAVE_SPEED * span) { r.stick = null; return false }
   // The walker moves away: the walk pushed with any part away from the face.
   const w = levelWish(g)
   if (w && w[0] * s.nNow[0] + w[1] * s.nNow[1] + w[2] * s.nNow[2] >= 0) { r.stick = null; return false }
@@ -2383,13 +2388,20 @@ function stuckFrame(r: Ride, car: WallItem, all: readonly WallItem[], reach: num
   if (du < 0) for (let k = 0; k < 3; k++) d[k] -= u[k] * du
   const len = Math.hypot(d[0], d[1], d[2])
   const went = moveBody(r, d, items, car)
-  if (dt > 0) for (let k = 0; k < 3; k++) r.v[k] = (d[k] * went) / dt
+  // The carried speed: this frame's move over the time it spans (the whole gap, never the capped step), at most PUSH_MAX_SPEED; none after a
+  // tab asleep (past CATCH_UP_MAX_S), as sleepCarry leaves it, so a release after a phone lock flings nothing.
+  if (gap > CATCH_UP_MAX_S || span <= 0) { r.v[0] = 0; r.v[1] = 0; r.v[2] = 0 }
+  else {
+    for (let k = 0; k < 3; k++) r.v[k] = (d[k] * went) / span
+    const sp = Math.hypot(r.v[0], r.v[1], r.v[2])
+    if (sp > PUSH_MAX_SPEED) for (let k = 0; k < 3; k++) r.v[k] *= PUSH_MAX_SPEED / sp
+  }
   // Still geometry in the way: it wins. The body stays at it, and the object goes on through (passedThrough) without it.
   if (len > 1e-6 && went < 1 - 1e-6) { r.stick = null; passedThrough = car; return false }
   // Kept at its riding height over the floor under it, as on any floor.
-  const gap = r.stand - ground.dist
-  if (gap > 1e-6) moveBody(r, [u[0] * gap, u[1] * gap, u[2] * gap], items, ground.by)
-  else if (gap < -1e-6) for (let k = 0; k < 3; k++) r.q[k] += u[k] * gap
+  const rise = r.stand - ground.dist
+  if (rise > 1e-6) moveBody(r, [u[0] * rise, u[1] * rise, u[2] * rise], items, ground.by)
+  else if (rise < -1e-6) for (let k = 0; k < 3; k++) r.q[k] += u[k] * rise
   r.pushed = t
   r.air = 0
   return true
@@ -2429,19 +2441,36 @@ function takeDrawn(r: Ride, qd: readonly number[]): void {
 }
 
 /** The eight ways round the body across up, as unit vectors, for touchingMover (by the axis of up). */
+const roundWays = new Map<string, Array<[number, number, number]>>()
 function roundBody(g: AxisDirection): Array<[number, number, number]> {
+  const had = roundWays.get(g.axis)
+  if (had) return had
   const ui = AXIS_I[g.axis]
   const a = (ui + 1) % 3, b = (ui + 2) % 3
-  return Array.from({ length: 8 }, (_, n) => {
+  const ways = Array.from({ length: 8 }, (_, n) => {
     const v: [number, number, number] = [0, 0, 0]
     v[a] = Math.cos((n * Math.PI) / 4); v[b] = Math.sin((n * Math.PI) / 4)
     return v
   })
+  roundWays.set(g.axis, ways)
+  return ways
 }
 
 /** Working space for touchingMover: an object's walls at the last frame and now, and how a point of it moved between. */
 const touchWas = new Float64Array(16), touchNow = new Float64Array(16)
 const touchBy: [number, number, number] = [0, 0, 0]
+
+/**
+ * Whether touchingMover leaves `w` out: not a moving object; the one stood on (`stood`) or the floor under the middle (`floor`);
+ * passedThrough; or one coming down onto the body from over it (a point of it at the body went mostly down since the last frame), which goes
+ * on through the walker, never driving it down (drives), and takes it on its top.
+ */
+function touchSkips(w: WallItem, stood: WallItem | null, floor: WallItem | null, at: Position, q: readonly number[], u: readonly number[]): boolean {
+  if (!movesWalkers(w) || (stood !== null && w.key === stood.key) || (floor !== null && w.key === floor.key) || (passedThrough !== null && w.key === passedThrough.key)) return true
+  if (!carPrevMatrix(w, touchWas) || !carMatrix(w, touchNow) || !carMove(w, touchWas, touchNow, at, q, touchBy)) return false
+  const l = Math.hypot(touchBy[0], touchBy[1], touchBy[2])
+  return l > 1e-9 && touchBy[0] * u[0] + touchBy[1] * u[1] + touchBy[2] * u[2] < -0.7 * l
+}
 
 /** How far out of a moving object a body inside it looks for the way out, gibsons. */
 const INSIDE_REACH = 16
@@ -2468,20 +2497,14 @@ function touchingMover(probe: Ride, at: Position, items: readonly WallItem[], g:
       if (inside !== null && inside.key === floor.key) { floor = null; break }
     }
   }
-  // Nor one coming down onto it from over it: that goes on through the walker, never driving it down (drives), and takes it on its top.
-  const down = (w: WallItem): boolean => {
-    if (!carPrevMatrix(w, touchWas) || !carMatrix(w, touchNow) || !carMove(w, touchWas, touchNow, at, probe.q, touchBy)) return false
-    const l = Math.hypot(touchBy[0], touchBy[1], touchBy[2])
-    return l > 1e-9 && touchBy[0] * u[0] + touchBy[1] * u[1] + touchBy[2] * u[2] < -0.7 * l
-  }
-  const skip = (w: WallItem): boolean => !movesWalkers(w) || (stood !== null && w.key === stood.key) || (floor !== null && w.key === floor.key) || (passedThrough !== null && w.key === passedThrough.key) || down(w)
+  // What it leaves out: touchSkips.
   // The way out of a moving object the body is inside, the shortest across up; else the nearest face touching it.
   let out: { by: WallItem; out: number[]; n: number[]; d: number } | null = null
   let touch: { by: WallItem; out: number[]; n: number[]; d: number } | null = null
   for (const k of bodyPoints(probe)) {
     const p = [probe.q[0] + u[0] * k, probe.q[1] + u[1] * k, probe.q[2] + u[2] * k]
     const inside = movingEncloses(items, at, p)
-    if (inside && !skip(inside)) {
+    if (inside && !touchSkips(inside, stood, floor, at, probe.q, u)) {
       for (const v of ways) {
         const h = bodySweep(at, p, [v[0] * INSIDE_REACH, v[1] * INSIDE_REACH, v[2] * INSIDE_REACH], items, null, inside)
         if (!h) continue
@@ -2492,7 +2515,7 @@ function touchingMover(probe: Ride, at: Position, items: readonly WallItem[], g:
     }
     for (const v of ways) {
       const h = bodySweep(at, p, [v[0] * TOUCH_REACH, v[1] * TOUCH_REACH, v[2] * TOUCH_REACH], items, null)
-      if (!h || skip(h.by)) continue
+      if (!h || touchSkips(h.by, stood, floor, at, probe.q, u)) continue
       const near = h.s * TOUCH_REACH
       if (touch !== null && touch.d <= near) continue
       const back = TOUCH_REACH - near + BODY_SKIN
@@ -2501,6 +2524,48 @@ function touchingMover(probe: Ride, at: Position, items: readonly WallItem[], g:
   }
   const best = out ?? touch
   return best ? { by: best.by, out: best.out, n: best.n } : null
+}
+
+/**
+ * The heights of the body moverAcross asks, gibsons over its middle: never at or under it, so the top of a moving floor stepped up onto (a
+ * gibson's stair at most, its top no higher than the middle) is never across the way.
+ */
+const ACROSS_POINTS = [0.1, BODY_HEAD / 2, BODY_HEAD]
+
+/** Working space for moverAcross: a height of the body, and the way from it. */
+const acrossQ = [0, 0, 0], acrossD = [0, 0, 0]
+
+/**
+ * Whether a moving object (not passedThrough) stands across the way from
+ * where fluid WALK draws the walker (drawnOffset) at `from` to the middle of
+ * `to`, at the heights ACROSS_POINTS, its walls where they stand this frame,
+ * with TOUCH_REACH more past the middle (fluidCross). Asked level first, at
+ * the height the walker stands now, then straight to `to`: a step up a
+ * stair goes level into the stair before it rises onto it, so a bar at the
+ * chest is met there, never stepped up over.
+ */
+function moverAcross(from: Position, to: Position, items: readonly WallItem[], g: AxisDirection): boolean {
+  const u = upVec(g)
+  const qd = drawnOffset(g)
+  const d = [Number(to.x - from.x) - qd[0], Number(to.y - from.y) - qd[1], Number(to.z - from.z) - qd[2]]
+  const du = d[0] * u[0] + d[1] * u[1] + d[2] * u[2]
+  const len = Math.hypot(d[0], d[1], d[2])
+  if (!(len > 1e-9)) return false
+  const near = bodyItems(items, from, qd, len + TOUCH_REACH + BODY_REACH)
+  for (const level of [true, false]) {
+    for (let n = 0; n < 3; n++) acrossD[n] = level ? d[n] - u[n] * du : d[n]
+    const l = Math.hypot(acrossD[0], acrossD[1], acrossD[2])
+    if (!(l > 1e-9)) continue
+    const k = (l + TOUCH_REACH) / l
+    for (let n = 0; n < 3; n++) acrossD[n] *= k
+    for (const h of ACROSS_POINTS) {
+      for (let n = 0; n < 3; n++) acrossQ[n] = qd[n] + u[n] * h
+      const hit = bodySweep(from, acrossQ, acrossD, near, null)
+      if (hit && movesWalkers(hit.by) && (passedThrough === null || hit.by.key !== passedThrough.key)) return true
+    }
+    if (Math.abs(du) < 1e-9) break
+  }
+  return false
 }
 
 /** No offset from a whole gibson's middle. */

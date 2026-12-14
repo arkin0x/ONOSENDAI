@@ -297,6 +297,50 @@ describe('a spinning arm with a ball at its tip sweeps into a walker standing st
     }
   })
 
+  it('after a hitch (300 ms) or a catch-up (400 ms) the carried speed is the arm\'s own, never the gap\'s move over a capped step', () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, 0, 0]], [arm(), [0, 0, -6]])
+    walk(true)
+    face(0)
+    rig()
+    let n = 0
+    while (!rideState() && n++ < 800) rig()
+    for (let k = 0; k < 30; k++) rig()
+    expect(rideState()?.stick).toBeTruthy()
+    const r0 = Math.hypot(body()[0], body()[2] + 6)
+    const own = (2 * Math.PI * r0) / 12
+    for (const ms of [300, 400]) {
+      rig(ms)
+      const r = rideState()!
+      expect(r).not.toBeNull()
+      expect(Math.hypot(r.v[0], r.v[1], r.v[2])).toBeLessThan(own * 1.3)
+      for (let k = 0; k < 10; k++) rig()
+    }
+  })
+
+  it('a phone locked for 3 s with a still pillar ahead: the walker is not flung on release, it stays by the pillar', () => {
+    world(start,
+      [boxes('Floor', 'all', [FLOOR, [[5.5, -1, -6.6], [7, 2, -5.4]], [[-7, -1, -6.6], [-5.5, 2, -5.4]]]), [0, 0, 0]],
+      [arm(), [0, 0, -6]])
+    walk(true)
+    face(0)
+    rig()
+    let n = 0
+    while (!rideState() && n++ < 800) rig()
+    for (let k = 0; k < 10; k++) rig()
+    expect(rideState()?.stick).toBeTruthy()
+    rig(3000)
+    // Held at the pillar through the lock: the arm went on through, and nothing of its speed is kept.
+    const r = rideState()
+    if (r) expect(Math.hypot(r.v[0], r.v[1], r.v[2])).toBe(0)
+    const at = body()
+    for (let k = 0; k < 60; k++) {
+      rig()
+      // Never flung: contact ends where it was held (the body settles on its gibson as any contact's end does, under one gibson's diagonal).
+      const p = body()
+      expect(Math.hypot(p[0] - at[0], p[2] - at[2])).toBeLessThan(0.75)
+    }
+  })
+
   it('carried into a still pillar: released at the pillar, never inside either, the arm goes on through, and contact ends with one hop', () => {
     // A still pillar on the walker's arc a quarter turn on, whichever way the arm turns it.
     world(start,
@@ -382,6 +426,28 @@ describe('walking into a thin turning bar', () => {
         const p = body()
         // Every point between the last frame and this one, at every height of the body.
         for (let s = 1; s <= 4; s++) expect(insideMoving([was[0] + ((p[0] - was[0]) * s) / 4, p[1], was[2] + ((p[2] - was[2]) * s) / 4])).toBe(false)
+        was = p
+      }
+    })
+  }
+})
+
+describe('running into a thin turning bar in long frames (a slow machine)', () => {
+  const BAR: [V3, V3] = [[-4, -0.4, -0.15], [4, 0.3, 0.15]]
+  for (const ms of [120, 250]) for (const phase of [0, 0.5, 1, 1.5, 2, 2.5, 3]) {
+    it(`${ms} ms frames, from phase ${phase} s: never through it, never inside it`, () => {
+      world(start, [boxes('Floor', 'all', [FLOOR]), [0, 0, 0]], [withAnim(boxes('Bar', 'all', [BAR]), [['turn', 'y', 1, 6, 0]]).shard, [2, 0, -5]])
+      worldT = T0 + phase
+      walk(true)
+      face(0)
+      rig()
+      setRunKey(true)
+      holdStart('pad:forward', { fwd: 1, strafe: 0, vert: 0 })
+      let was = body()
+      for (let k = 0; k < 2400 / ms; k++) {
+        rig(ms)
+        const p = body()
+        for (let s = 1; s <= 8; s++) expect(insideMoving([was[0] + ((p[0] - was[0]) * s) / 8, p[1], was[2] + ((p[2] - was[2]) * s) / 8])).toBe(false)
         was = p
       }
     })

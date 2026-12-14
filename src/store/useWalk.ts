@@ -2017,11 +2017,15 @@ function rideStep(next: Position, items: readonly WallItem[]): boolean {
   const cur = cs.cursor
   const step = [Number(next.x - cur.x), Number(next.y - cur.y), Number(next.z - cur.z)]
   const rise = step[0] * u[0] + step[1] * u[1] + step[2] * u[2]
-  // Stuck to a face at its side (Stick): a step into the face is held by it, unless the walk climbs it (the step as planned goes up: onto a
-  // raised platform's top); a step with any part away from it leaves it.
+  // Stuck to a face at its side (Stick): held by it while the walk pushes into it, unless the step climbs it (the step as planned goes up: onto
+  // a raised platform's top); let go when the walk pushes with any part away from it. Asked of the push (levelWish), as stuckFrame asks it,
+  // never of the step: fluid WALK crosses a gibson an axis at a time, and on a face at a slant one axis's step goes along it or off it while
+  // the push still goes into it.
   if (r.stick && !r.on) {
     const n = r.stick.nNow
-    if (rise <= 0 && step[0] * n[0] + step[1] * n[1] + step[2] * n[2] < 0) return false
+    const w = levelWish(down)
+    const into = w ? w[0] * n[0] + w[1] * n[1] + w[2] * n[2] < 0 : step[0] * n[0] + step[1] * n[1] + step[2] * n[2] < 0
+    if (rise <= 0 && into) return false
     r.stick = null
   }
   const across = [step[0] - u[0] * rise, step[1] - u[1] * rise, step[2] - u[2] * rise]
@@ -2036,8 +2040,23 @@ function rideStep(next: Position, items: readonly WallItem[]): boolean {
   const h = bodySweep(r.start, [r.q[0], r.q[1], r.q[2]], [-u[0] * reach, -u[1] * reach, -u[2] * reach], items, passedThrough)
   takeWallWait()
   if (!h || !movesWalkers(h.by)) {
-    // Off it (onto a still floor, or over nothing): contact ends where the step goes, as any step there would.
+    // Off it (onto a still floor, or over nothing): contact ends where the step goes, as any step there would. A level step along the still
+    // floor that leaves the body beside the object it touched (besideMover) keeps contact: the walk moves the body there, and contact ends
+    // once it is clear, one hop for the whole of it, never a hop and a new contact each step along the object.
     for (let k = 0; k < 3; k++) r.q[k] = was[k]
+    if (rise === 0 && !r.on) {
+      moveBody(r, across, items, null)
+      if (besideMover(r, items, down)) {
+        for (let k = 0; k < 3; k++) r.lag[k] += was[k] - r.q[k]
+        r.held = null
+        const cell = bodyCell(r)
+        carried(r, cell, cs.plane)
+        drawBody(r)
+        useCyberspace.setState({ cursor: cell })
+        return true
+      }
+      for (let k = 0; k < 3; k++) r.q[k] = was[k]
+    }
     endRide(next)
     return true
   }
@@ -2473,6 +2492,23 @@ function touchSkips(w: WallItem, stood: WallItem | null, floor: WallItem | null,
   return l > 1e-9 && touchBy[0] * u[0] + touchBy[1] * u[1] + touchBy[2] * u[2] < -0.7 * l
 }
 
+/** Working space for lipAt: a point at the feet. */
+const lipFoot = [0, 0, 0]
+
+/** How high over the feet lipAt asks, gibsons: under any bar with room under it worth the name, over the floor's own top. */
+const LIP_FOOT = 0.1
+
+/** How far past TOUCH_REACH lipAt looks at the feet for the same object: a platform's side may lean back a little. */
+const LIP_REACH = 0.5
+
+/** Whether `by`, met beside the body of `probe` along `v` at or under its middle, reaches down to its feet there: a lip the walk climbs (touchingMover). */
+function lipAt(probe: Ride, at: Position, v: readonly number[], by: WallItem, items: readonly WallItem[], u: readonly number[]): boolean {
+  const k = -probe.stand + LIP_FOOT
+  for (let n = 0; n < 3; n++) lipFoot[n] = probe.q[n] + u[n] * k
+  const r = TOUCH_REACH + LIP_REACH
+  return bodySweep(at, lipFoot, [v[0] * r, v[1] * r, v[2] * r], items, null, by) !== null
+}
+
 /** How far out of a moving object a body inside it looks for the way out, gibsons. */
 const INSIDE_REACH = 16
 
@@ -2514,12 +2550,12 @@ function touchingMover(probe: Ride, at: Position, items: readonly WallItem[], g:
       }
       continue
     }
-    // A face met only at the middle or under it is a lip the walk climbs (a raised platform's side, a lift beside the walker): never a touch.
-    // A face swept into the body is a push at any height (bodyPushes), so a bar at the knees still takes the walker.
-    if (k <= 0) continue
     for (const v of ways) {
       const h = bodySweep(at, p, [v[0] * TOUCH_REACH, v[1] * TOUCH_REACH, v[2] * TOUCH_REACH], items, null)
       if (!h || touchSkips(h.by, stood, floor, at, probe.q, u)) continue
+      // Met at the middle or under it by a part that reaches down to the feet there (a raised platform's side, a lift beside the walker): a
+      // lip the walk climbs, never a touch. A bar with room under it is no lip: a touch, at any height.
+      if (k <= 0 && lipAt(probe, at, v, h.by, items, u)) continue
       const near = h.s * TOUCH_REACH
       if (touch !== null && touch.d <= near) continue
       const back = TOUCH_REACH - near + BODY_SKIN

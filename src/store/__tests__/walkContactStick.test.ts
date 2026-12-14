@@ -341,6 +341,40 @@ describe('a spinning arm with a ball at its tip sweeps into a walker standing st
     }
   })
 
+  for (const deg of [0, 30, 60]) {
+    it(`pushing into the arm ${deg} degrees off its face's normal for 5 s: still stuck, never inside, nothing published`, () => {
+      world(start, [boxes('Floor', 'all', [FLOOR]), [0, 0, 0]], [arm(), [0, 0, -6]])
+      walk(true)
+      face(0)
+      rig()
+      const before = hops()
+      let n = 0
+      while (!rideState() && n++ < 800) rig()
+      expect(rideState()?.stick).toBeTruthy()
+      const c = Math.cos((deg * Math.PI) / 180), sn = Math.sin((deg * Math.PI) / 180)
+      const press = () => {
+        const m = rideState()?.stick?.nNow
+        if (!m) return
+        // Into the face: against its normal, turned deg about up.
+        const x = -m[0], z = -m[2]
+        const l = Math.hypot(x * c - z * sn, x * sn + z * c)
+        walkFacing.forward = { x: (x * c - z * sn) / l, y: 0, z: (x * sn + z * c) / l }
+        walkFacing.right = { x: -walkFacing.forward.z, y: 0, z: walkFacing.forward.x }
+        walkFacing.valid = true
+      }
+      press()
+      holdStart('pad:forward', { fwd: 1, strafe: 0, vert: 0 })
+      for (let k = 0; k < 312; k++) {
+        rig()
+        press()
+        expect(rideState()?.stick).toBeTruthy()
+        expect(insideMoving()).toBe(false)
+        expect(hops()).toBe(before)
+      }
+      holdEnd('pad:forward')
+    })
+  }
+
   it('carried into a still pillar: released at the pillar, never inside either, the arm goes on through, and contact ends with one hop', () => {
     // A still pillar on the walker's arc a quarter turn on, whichever way the arm turns it.
     world(start,
@@ -450,6 +484,26 @@ describe('running into a thin turning bar in long frames (a slow machine)', () =
         for (let s = 1; s <= 8; s++) expect(insideMoving([was[0] + ((p[0] - was[0]) * s) / 8, p[1], was[2] + ((p[2] - was[2]) * s) / 8])).toBe(false)
         was = p
       }
+    })
+  }
+})
+
+describe('walking into a moving bar with room under it (at the knees, at the waist)', () => {
+  // A bar 8 long across the way, turning slowly about its middle (once a minute), 3 ahead; its height from the body's middle.
+  for (const [name, lo, hi] of [['knee', -0.7, -0.4], ['waist', -0.5, -0.1]] as Array<[string, number, number]>) {
+    it(`a ${name} bar: never inside it, the walker stuck to it or stopped at it`, () => {
+      world(start, [boxes('Floor', 'all', [FLOOR]), [0, 0, 0]], [withAnim(boxes('Bar', 'all', [[[-4, lo, -0.2], [4, hi, 0.2]]]), [['turn', 'y', 1, 60, 0]]).shard, [0, 0, -3]])
+      walk(true)
+      face(0)
+      rig()
+      walkToward([0, 0, -1])
+      for (let k = 0; k < 150; k++) {
+        rig()
+        expect(insideMoving()).toBe(false)
+        // Never past it.
+        expect(body()[2]).toBeGreaterThan(-3)
+      }
+      holdEnd('pad:forward')
     })
   }
 })

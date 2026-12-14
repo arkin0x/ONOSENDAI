@@ -151,3 +151,27 @@ export function hiddenByCover(x: number, y: number, cx: number, cy: number, cove
   }
   return false
 }
+
+/** The gap kept between two chevrons stacked clear of each other, px. */
+export const STACK_GAP = 4
+
+/**
+ * Where a chevron's point stands up or down the screen, clear of the chevrons `placed` before it: two targets in much
+ * the same direction (you and someone near you, seen from a far view) put their chevrons in one place, and the names
+ * and distances drew over each other (owner phone, 2026-12-14: "YOU" over "XOR1988"). The later one stands just above
+ * the first in the lower half of a `height` screen, just below it in the upper half, toward the middle, its bearing
+ * unchanged. A chevron nothing overlaps stays exactly where it is. Where the stack would leave the screen it stays put.
+ */
+export function stackClear(x: number, y: number, reach: Reach, placed: readonly Box[], height: number, gap: number = STACK_GAP): number {
+  if (placed.length === 0) return y
+  const up = y > height / 2
+  let at = y
+  // Each placed box can push it once at most; one more look confirms it is clear.
+  for (let i = 0; i <= placed.length; i++) {
+    const me = markerBox(x, at, reach)
+    const hit = placed.find((b) => me.left < b.right + gap && b.left - gap < me.right && me.top < b.bottom + gap && b.top - gap < me.bottom)
+    if (!hit) return at + reach.top >= 0 && at + reach.bottom <= height ? at : y
+    at = up ? hit.top - gap - reach.bottom : hit.bottom + gap - reach.top
+  }
+  return y
+}

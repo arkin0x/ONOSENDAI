@@ -36,6 +36,8 @@
  * right side its name stands left of the chevron, on the screen. Chevrons
  * for targets in front are placed exactly as before: none of this moves
  * them, so a toast in the chip stack or the chat opening never slides one.
+ * Only another chevron in the same place does: the later one stands clear of
+ * it, up or down the screen toward the middle (lib/markerClear stackClear).
  */
 
 import { useEffect, useRef } from 'react'
@@ -43,7 +45,7 @@ import { formatDistance } from 'sno-core/scale'
 import { targetScreens, viewAxis, viewLens, type CyberTarget, type TargetScreen } from '../lib/targets'
 import { labelDrop } from '../lib/avatarLabel'
 import { Flame } from 'lucide-react'
-import { edgePlace, hiddenByCover, markerBox, type Reach } from '../lib/markerClear'
+import { edgePlace, hiddenByCover, markerBox, stackClear, type Reach } from '../lib/markerClear'
 import { backDirection, backMode, edgeRect, flipFrom, mirrorReach, onFrame, perimeterClear, perimeterOf, pickSide, type BackSide } from '../lib/behindMarker'
 import type { Box, Cover } from '../lib/coverBand'
 import { readCovers, readGuards, setCoverWatch, type Guard } from '../hooks/useCover'
@@ -276,6 +278,8 @@ export function Targets({ targets }: Props): JSX.Element {
       // Markers not moved along the edge (chevrons, and any stopped beside a
       // panel), which the markers behind you on the edge keep clear of.
       let others: Box[] | null = null
+      // The chevrons for targets in front placed so far, which a later one in the same place stacks clear of (stackClear).
+      let fronts: Box[] | null = null
       for (const t of targets) {
         const s = targetScreens[t.id]
         if (!s) continue
@@ -370,6 +374,12 @@ export function Targets({ targets }: Props): JSX.Element {
           // A chevron, or a marker behind you stopped beside a panel: the
           // markers behind you on the edge keep clear of it.
           if (side) m.flip = px > flipFrom(w, m.reach)
+          else if (Number.isFinite(px) && Number.isFinite(py)) {
+            // Two chevrons in one place (you and someone near you, from a far view): the later stands clear of the
+            // first, up or down the screen, its bearing kept (lib/markerClear stackClear).
+            if (fronts) plan.py = py = stackClear(px, py, m.reach, fronts, h)
+            ;(fronts ??= []).push(markerBox(px, py, m.reach))
+          }
           ;(others ??= []).push(markerBox(px, py, m.flip ? mirrorReach(m.reach) : m.reach))
         }
       }

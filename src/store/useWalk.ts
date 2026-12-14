@@ -1020,7 +1020,9 @@ function jump(from: Position): void {
   const items = wallItemsAt(cs.plane, from)
   const g = down
   takeWallWait()
-  const stands = standing(from, items, true, g)
+  // Carried on a moving object, the feet are on it wherever it is within its gibson (between two whole gibsons on a lift): a jump always
+  // escapes it, never refused for the gibson's floor not being where the object is.
+  const stands = (ride !== null && ride.on && ride.held === null) || standing(from, items, true, g)
   if (waitedForWalls(() => jump(from))) return
   if (!stands) return
   const afford = affordIn(cs.plane)
@@ -1553,10 +1555,11 @@ const BODY_MAX_DT = 0.1
  * up on: the object's walls are put where they stood at each BODY_MAX_DT of
  * the gap (walkWalls carMatrixAt) and the body is carried step by step, each
  * step held by the still walls on its way. Past it (a tab put to sleep, a
- * phone locked) nothing of the gap is carried: the body stays where it was
- * and the ground under it is asked again, so contact goes on if the object
- * is still under it and ends there if not. Replaying many cycles of a turn
- * after a long sleep would be a guess at a path nobody saw.
+ * phone locked) the path is not replayed, which would be a guess at a path
+ * nobody saw: the point under the feet goes straight to where the object
+ * has taken it by its whole move (sleepCarry), so the body is where it was
+ * on the object, never inside it; held short of that by a still wall, it
+ * stays where it was, set on the object's top if the object rose into it.
  */
 const CATCH_UP_MAX_S = 1
 /** Below this speed across up, gibsons a second, a body on a still floor has come to rest: contact ends. */
@@ -2103,7 +2106,7 @@ export function tickRide(t: number = rideClock.now()): boolean {
     if (fresh && carMatrix(fresh, carNow)) {
       // Its walls first built this frame: carried from here on, never by the whole way from rest.
       if (!r.matOk) { r.mat.set(carNow); r.matOk = true }
-      // A long frame's carry is taken BODY_MAX_DT at a time, each step held by the walls on its way; past CATCH_UP_MAX_S none is (a tab asleep).
+      // A long frame's carry is taken BODY_MAX_DT at a time, each step held by the walls on its way; past CATCH_UP_MAX_S (a tab asleep), its whole move at once (sleepCarry).
       if (r.on && r.held === null && gap <= CATCH_UP_MAX_S) {
         const steps = Math.max(1, Math.ceil(gap / BODY_MAX_DT - 1e-9))
         carFrom.set(r.mat)
@@ -2129,6 +2132,12 @@ export function tickRide(t: number = rideClock.now()): boolean {
           // A wall held the carry: the object goes on without the body, which is carried no further this frame.
           if (held) break
         }
+      } else if (r.on && r.held === null) {
+        // Past CATCH_UP_MAX_S (a tab asleep) the path the object took is not replayed: the point under the feet goes, as a point of the
+        // object, by its whole move since the last frame, straight there and held by the still walls on the way (sleepCarry).
+        const ground = bodyGround(r, items, g)
+        sleepCarry(r, fresh, ground && ground.by.key === fresh.key ? ground.dist : r.stand, all, reach, g, t)
+        items = bodyItems(all, r.start, r.q, reach)
       }
       r.mat.set(carNow)
     }
@@ -2141,7 +2150,8 @@ export function tickRide(t: number = rideClock.now()): boolean {
     const ground = kneeGround(r, items, g)
     if (r.held !== null) {
       // Under a ceiling: the object went on through you. It is back when its face is under you again, at your riding height or lower.
-      const back = ground && ground.by.key === r.item.key && ground.dist >= r.stand - 0.05
+      // Never a face of it the body is inside (the inside of a thick floor that rose through it): that is not its top.
+      const back = ground && ground.by.key === r.item.key && ground.dist >= r.stand - 0.05 && !carOver(r, r.item, items, g)
       const motion = carMotion(r.item)
       if (!back && !(ground && !movesWalkers(ground.by)) && motion && t - r.held <= Math.min(longestCycle(motion), HELD_WAIT_MAX_S)) return keepBody(r, cs.plane)
       r.held = null
@@ -2225,6 +2235,61 @@ export function tickRide(t: number = rideClock.now()): boolean {
 
 /** No offset from a whole gibson's middle. */
 const NO_Q: readonly number[] = [0, 0, 0]
+
+/** Working space for sleepCarry: where the body was before it. */
+const sleepWas = [0, 0, 0]
+
+/**
+ * The carry after a gap longer than CATCH_UP_MAX_S (tickRide): the point
+ * under the feet, `feet` gibsons under the body, goes as a point of `car`
+ * by the car's whole move since the last frame (r.mat to carNow), so the
+ * body ends where it was on the object, on its top or beside one of its
+ * posts as before, never inside it. The straight way there is held by the
+ * still walls; held short of it, the body stays where it was instead, and is
+ * set on the object's top if the object has come up into it, waiting under
+ * a still ceiling as any rise held there does (Ride `held`). The facing
+ * turns with the object's whole turn.
+ */
+function sleepCarry(r: Ride, car: WallItem, feet: number, all: readonly WallItem[], reach: number, g: AxisDirection, t: number): void {
+  const u = upVec(g)
+  const at = [r.q[0] - u[0] * feet, r.q[1] - u[1] * feet, r.q[2] - u[2] * feet]
+  if (!carMove(car, r.mat, carNow, r.start, at, carryBy, carTurn)) return
+  const len = Math.hypot(carryBy[0], carryBy[1], carryBy[2])
+  for (let k = 0; k < 3; k++) sleepWas[k] = r.q[k]
+  if (len > 1e-9) moveBody(r, carryBy, bodyItems(all, r.start, r.q, reach + len), car)
+  const short = Math.hypot(sleepWas[0] + carryBy[0] - r.q[0], sleepWas[1] + carryBy[1] - r.q[1], sleepWas[2] + carryBy[2] - r.q[2]) > 1e-6
+  if (!short) {
+    const yaw = yawOf(carTurn, u)
+    if (Math.abs(yaw) > 1e-9) walkTurnBy(yaw, u)
+    return
+  }
+  // Held short: back where it was, its speed gone, and onto the object's top if the object is up in the body now.
+  for (let k = 0; k < 3; k++) { r.q[k] = sleepWas[k]; r.v[k] = 0 }
+  const near = bodyItems(all, r.start, r.q, reach)
+  // The body inside the object (it rose through it): it waits there, as under a ceiling, until the object comes back under it.
+  if (carOver(r, car, near, g)) { r.held = t; return }
+  // The object's top up in the body, from over its head down to its feet: lifted onto it, a still ceiling holding the lift.
+  const len2 = BODY_HEAD + r.stand
+  const h = bodySweep(r.start, [r.q[0] + u[0] * BODY_HEAD, r.q[1] + u[1] * BODY_HEAD, r.q[2] + u[2] * BODY_HEAD], [-u[0] * len2, -u[1] * len2, -u[2] * len2], near, null, car)
+  if (!h) return
+  const lift = r.stand - (h.s * len2 - BODY_HEAD)
+  if (!(lift > 1e-6)) return
+  const went = moveBody(r, [u[0] * lift, u[1] * lift, u[2] * lift], near, car)
+  if (went < 1 && lift * (1 - went) > 0.25) r.held = t
+}
+
+/** How far over the body's middle a face of the object in contact means the body is inside it (carOver), gibsons. */
+const CAR_OVER_REACH = 8
+
+/**
+ * Whether a face of `car` is over the body's middle, within CAR_OVER_REACH:
+ * the body is inside it (the inside of a thick floor that rose through it),
+ * so what is under the body is its inside, never its top.
+ */
+function carOver(r: Ride, car: WallItem, items: readonly WallItem[], g: AxisDirection): boolean {
+  const u = upVec(g)
+  return bodySweep(r.start, r.q, [u[0] * CAR_OVER_REACH, u[1] * CAR_OVER_REACH, u[2] * CAR_OVER_REACH], items, null, car) !== null
+}
 
 /** How far under the feet a moving object's top still has the walker standing on it as contact begins (tickRide), gibsons. */
 const STOOD_ON = 0.25

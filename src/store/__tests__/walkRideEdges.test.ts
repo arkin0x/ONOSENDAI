@@ -259,6 +259,116 @@ describe('a long frame, and a body pressed against a still wall', () => {
   }
 })
 
+describe('a tab asleep for longer than the catch-up on a moving object', () => {
+  /** A slab 7 by 7 and 3 thick, its top 1 under the walker when its origin is 1 under the walker. */
+  const SLAB: [V3, V3] = [[-3.5, -3, -3.5], [3.5, 0, 3.5]]
+  /** Whether the whole gibson `y` (from the walker's start) has its middle inside the slab whose top is at `top`. */
+  const inSlab = (y: number, top: number): boolean => y < top - 1e-6 && y > top - 3 + 1e-6
+
+  for (const travel of [480, -480]) {
+    it(`E: a thick lift ${travel > 0 ? 'rising' : 'falling'} 4 gibsons, the tab asleep 2 s mid-travel: the feet are on its top after, never inside it, and a jump leaves it`, () => {
+      const motion = [['lift', 'y', travel, 10, 1, 8, 0]]
+      const m = { motions: readAnim(motion), unit: 0, pose: null }
+      world(start, [withAnim(boxes('Slab', 'all', [SLAB]), motion).shard, [0, -1, 0]], [boxes('Pit', 'all', [[[-20, -41, -20], [20, -40, 20]]]), [0, -1, 0]])
+      walk()
+      frame()
+      until(T0 + 0.9)
+      expect(rideState()).not.toBeNull()
+      // Asleep 2 s: the lift travels most of its 4 gibsons with no frame.
+      frame(2000)
+      const top = (): number => -1 + motionOffset(m, worldT, false)[1]
+      const moved = top() - -1
+      expect(Math.abs(moved)).toBeGreaterThan(2)
+      // Still on it, its feet on its top, nothing queued: carried by the whole move of the point under its feet.
+      for (let n = 0; n < 5; n++) {
+        const r = rideState()
+        expect(r).not.toBeNull()
+        expect(Math.abs(r!.q[1] - r!.stand - top())).toBeLessThan(0.05)
+        expect(inSlab(rel(start)[1], top())).toBe(false)
+        frame()
+      }
+      expect(useWalk.getState().queue).toEqual([])
+      // A jump leaves it: up out of the lift, and wherever it comes down, never inside the slab.
+      useWalk.getState().press('up')
+      expect(useWalk.getState().falling).toBe(true)
+      let peak = -Infinity
+      for (let n = 0; n < 400 && (fallState() || n < 3); n++) {
+        frame()
+        peak = Math.max(peak, rel(start)[1])
+        expect(inSlab(rel(start)[1], top())).toBe(false)
+        const r = rideState()
+        if (r) expect(r.q[1] - r.stand).toBeGreaterThanOrEqual(top() - 0.05)
+      }
+      expect(inSlab(rel(start)[1], top())).toBe(false)
+    })
+  }
+
+  it('E3: the same rising lift under a still ceiling, the tab asleep 2 s: held short, the walker waits inside it and is never carried on its inside, then rides its top when it comes back', () => {
+    const motion = [['lift', 'y', 480, 10, 1, 8, 0]]
+    const m = { motions: readAnim(motion), unit: 0, pose: null }
+    // A still ceiling 1.5 over the walker's middle: the lift rises through it, and the walker cannot.
+    world(start,
+      [withAnim(boxes('Slab', 'all', [SLAB]), motion).shard, [0, -1, 0]],
+      [boxes('Pit', 'all', [[[-20, -41, -20], [20, -40, 20]]]), [0, -1, 0]],
+      [boxes('Ceiling', 'all', [[[-1, 2.5, -1], [1, 3, 1]]]), [0, -1, 0]])
+    walk()
+    frame()
+    until(T0 + 0.9)
+    expect(rideState()).not.toBeNull()
+    frame(2000)
+    const top = (): number => -1 + motionOffset(m, worldT, false)[1]
+    // Through the rest of the cycle and the next: whenever it is carried (in contact, not waiting), its feet are on the lift's top.
+    let rode = 0
+    while (worldT < T0 + 18) {
+      frame()
+      const r = rideState()
+      if (r && r.held === null && r.on) {
+        // On its top: never its inside, 3 under it. Pressed up under the ceiling, the lift comes a quarter of a gibson into the body before the
+        // ride waits (Ride `held`), as at every frame.
+        const off = r.q[1] - r.stand - top()
+        expect(off).toBeLessThan(0.05)
+        expect(off).toBeGreaterThan(-0.3)
+        rode++
+      }
+    }
+    expect(rode).toBeGreaterThan(0)
+  })
+
+  it('E2: a turntable with posts, the tab asleep 2 s: carried a quarter turn round its middle, on its top, and never inside a post', () => {
+    // A disc whose middle is 2 to the walker's left, with two posts on it: whichever way it turns, the straight line from where the walker is to
+    // where a quarter turn takes it runs through one of them.
+    const POSTS: Array<[V3, V3]> = [[[0.7, 0, 0.7], [1.3, 2, 1.3]], [[0.7, 0, -1.3], [1.3, 2, -0.7]]]
+    world(start, [withAnim(boxes('Disc', 'all', [PLATFORM, ...POSTS]), [['turn', 'y', 1, 8, 0]]).shard, [-2, -1, 0]], [boxes('Pit', 'all', [PIT]), [0, -1, 0]])
+    walk()
+    frame()
+    until(T0 + 0.5)
+    const r0 = rideState()
+    expect(r0).not.toBeNull()
+    const was = [r0!.q[0] + 2, r0!.q[2]]
+    const a0 = Math.atan2(was[1], was[0])
+    frame(2000)
+    const r = rideState()
+    expect(r).not.toBeNull()
+    const now = [r!.q[0] + 2, r!.q[2]]
+    // Round the disc's middle at the radius it had, a quarter turn on (one way or the other), its feet on the disc's top.
+    expect(Math.hypot(now[0], now[1])).toBeCloseTo(Math.hypot(was[0], was[1]), 2)
+    const turned = Math.abs(Math.atan2(Math.sin(Math.atan2(now[1], now[0]) - a0), Math.cos(Math.atan2(now[1], now[0]) - a0)))
+    expect(turned).toBeCloseTo(Math.PI / 2, 1)
+    expect(Math.abs(r!.q[1] - r!.stand - -1)).toBeLessThan(0.05)
+    // Never inside a post, wherever the turn has taken them: the walker's place on the disc is where it was on it.
+    const c = Math.cos(turned), sn = Math.sin(turned)
+    for (const [lo, hi] of POSTS) {
+      const mid = [(lo[0] + hi[0]) / 2, (lo[2] + hi[2]) / 2]
+      for (const sg of [1, -1]) {
+        const px = mid[0] * c - sg * mid[1] * sn, pz = sg * mid[0] * sn + mid[1] * c
+        expect(Math.hypot(now[0] - px, now[1] - pz)).toBeGreaterThan(0.4)
+      }
+    }
+    for (let n = 0; n < 30; n++) { frame(); expect(rideState()).not.toBeNull() }
+    expect(useWalk.getState().queue).toEqual([])
+  })
+})
+
 describe('a long fall onto a moving floor', () => {
   it('D: a platform 40 under a falling walker slides out from under it during the fall: the walker never lands where it was', () => {
     // The walker stands on a small still ledge; the platform slides 8 gibsons along X, 40 below, over a deep pit.

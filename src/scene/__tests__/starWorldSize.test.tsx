@@ -16,8 +16,8 @@ import { createElement, type MutableRefObject } from 'react'
 import { Fog, type Object3D } from 'three'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import type { Position, ViewAxes } from '../../lib/space'
-import { STAR_CELLS } from '../../lib/starMark'
-import { WALK_FOG_FAR, WALK_FOG_NEAR } from '../fog'
+import { starSide } from '../../lib/starMark'
+import { fogFar, fogNear, WALK_FOG_FAR, WALK_FOG_NEAR } from '../fog'
 
 vi.hoisted(() => {
   const g = globalThis as unknown as Record<string, unknown>
@@ -65,8 +65,13 @@ async function standBack(root: R3fRoot, cells: number): Promise<void> {
 const shownNow = (): boolean => useStarsShown.getState().shown.has(starKey(firstPlace()))
 const firstPlace = () => useStarred.getState().places[0]
 
-/** A star `cells` straight ahead of the camera at 2^`scaleExp` (the star's place is `cells` * 2^scaleExp gibsons off), after a few frames. */
-async function starAhead(gibsons: number, scaleExp = 0): Promise<R3fRoot> {
+/**
+ * A star `gibsons` straight ahead of the camera at 2^`scaleExp` (so
+ * `gibsons` / 2^scaleExp cells off), after a few frames, in `fog`. With
+ * `cameraCells` the star stands at the anchor and the camera that many cells
+ * back from it (VIEW's orbit round the cursor).
+ */
+async function starAhead(gibsons: number, scaleExp = 0, fog: [number, number] = [WALK_FOG_NEAR, WALK_FOG_FAR], cameraCells?: number): Promise<R3fRoot> {
   useCyberspace.setState({ anchor: HOME, anchorPlane: 0, scaleExp })
   // The layers' reach in WALK (buildZoom.ts: 384 beyond WALK's fog), so a star 25 nm off is placed and the fog alone hides it.
   useDrawReach.setState({ reach: 384 })
@@ -75,9 +80,9 @@ async function starAhead(gibsons: number, scaleExp = 0): Promise<R3fRoot> {
   const root = await r3fRoot({ width: 390, height: 844 })
   r = root
   await root.render(createElement(StarredMarks, { axes: AXES }))
-  root.state().scene.fog = new Fog(0x000000, WALK_FOG_NEAR, WALK_FOG_FAR)
+  root.state().scene.fog = new Fog(0x000000, fog[0], fog[1])
   const g = starGroup(root)
-  root.state().camera.position.set(g.position.x, g.position.y, g.position.z + gibsons / 2 ** scaleExp)
+  root.state().camera.position.set(g.position.x, g.position.y, g.position.z + (cameraCells ?? gibsons / 2 ** scaleExp))
   root.state().camera.lookAt(g.position)
   for (let i = 0; i < 3; i++) await root.frame()
   return root
@@ -90,8 +95,8 @@ describe('a starred place in WALK at 2^0', () => {
     expect(g.visible).toBe(true)
     expect(g.userData.starShare).toBe(1)
     // A size in the world, not held on screen: within the breathing's 7%.
-    expect(g.scale.x).toBeGreaterThan(STAR_CELLS * 0.92)
-    expect(g.scale.x).toBeLessThan(STAR_CELLS * 1.08)
+    expect(g.scale.x).toBeGreaterThan(starSide(0) * 0.92)
+    expect(g.scale.x).toBeLessThan(starSide(0) * 1.08)
     expect(labels.at(-1)?.fade?.current).toBe(1)
     await root.tap(195, 422)
     expect(useStarred.getState().selected?.input).toBe(useStarred.getState().places[0].input)
@@ -101,7 +106,7 @@ describe('a starred place in WALK at 2^0', () => {
     const root = await starAhead(5 * NM)
     const g = starGroup(root)
     expect(g.visible).toBe(true)
-    expect(g.scale.x).toBeLessThan(STAR_CELLS * 1.08)
+    expect(g.scale.x).toBeLessThan(starSide(0) * 1.08)
     // 20 px off the star's middle, inside the 44 px fingertip though the star is under 20 px across.
     await root.tap(195 + 18, 422)
     expect(useStarred.getState().selected).not.toBeNull()
@@ -166,13 +171,41 @@ describe('faint, far or up close (review of #1215)', () => {
   })
 })
 
-describe('zoomed out', () => {
-  it('the place 25 nm off stands 13 cells off at 2^4: whole, one cell across, tappable', async () => {
+describe('zoomed out: one gibson, faded by its distance in gibsons (arkinox, 2026-12-11)', () => {
+  it('the place 25 nm off, 13 cells off at 2^4, is still 25 nm off: not drawn, no tap', async () => {
     const root = await starAhead(25 * NM, 4)
     const g = starGroup(root)
-    expect(g.visible).toBe(true)
-    expect(g.scale.x).toBeLessThan(STAR_CELLS * 1.08)
+    expect(g.visible).toBe(false)
+    expect(labels.at(-1)?.fade?.current).toBe(0)
     await root.tap(195, 422)
-    expect(useStarred.getState().selected).not.toBeNull()
+    expect(useStarred.getState().selected).toBeNull()
+  })
+
+  /** A star at the VIEW cursor, the camera at the usual 26-cell orbit with the orbit's fog, at 2^`exp`. */
+  const atCursor = (exp: number) => starAhead(0, exp, [fogNear('orbit', 26), fogFar('orbit', 26)], 26)
+
+  it('VIEW at 2^0: whole and the cursor\'s size', async () => {
+    const g = starGroup(await atCursor(0))
+    expect(g.visible).toBe(true)
+    expect(g.scale.x).toBeGreaterThan(0.92)
+    expect(g.scale.x).toBeLessThan(1.08)
+  })
+
+  it('VIEW at 2^1: whole and half the cursor', async () => {
+    const g = starGroup(await atCursor(1))
+    expect(g.visible).toBe(true)
+    expect(g.scale.x).toBeGreaterThan(starSide(1) * 0.92)
+    expect(g.scale.x).toBeLessThan(starSide(1) * 1.08)
+  })
+
+  it('VIEW at 2^84, the owner\'s screenshot: not drawn, its name gone, a tap on the cursor does nothing', async () => {
+    const root = await atCursor(84)
+    const g = starGroup(root)
+    expect(g.visible).toBe(false)
+    expect(g.userData.starShare).toBe(0)
+    expect(labels.at(-1)?.fade?.current).toBe(0)
+    expect(shownNow()).toBe(false)
+    await root.tap(195, 422)
+    expect(useStarred.getState().selected).toBeNull()
   })
 })

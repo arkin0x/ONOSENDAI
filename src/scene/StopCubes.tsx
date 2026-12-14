@@ -11,13 +11,22 @@
  * framed whole (coarser than 2^49) the destination's size is twice the
  * hyperjump dot it marks, never wider than the planet's radius on screen
  * (lib/hyperspace/earthDots.ts destCubePx; owner, 2026-12-10).
+ *
+ * At small scales (2^33 and finer) a block is a cube one cell across, never
+ * under one gibson (lib/hyperspace/blockCube.ts; owner, 2026-12-11): the
+ * selected block, however it was selected (a tap in the scene, the scrubber, a
+ * destination), bright yellow, glowing and spinning; every other block near
+ * gold, still and unlit by the bloom, the same size. In a wide view, where one
+ * cell is under 16 px on screen, the cube is held at 16 px instead, the
+ * selected block's marker. Coarser than the cells, the blocks keep the look
+ * they had: the selected one the yellow marker, the fleet its orange one.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 // TAP_SLOP_PX: a block keeps the tap a shard round it leaves it (TapTarget stopTakesTap), and the canvas's own.
 import { STOP_TAP, TAP_SLOP_PX } from './TapTarget'
 import { useFrame } from '@react-three/fiber'
-import { Group, Mesh, Vector3, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
+import { Group, Mesh, NormalBlending, Vector3, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
 import { xyzToCoord } from 'cyberspace-core'
 import { GRID_RADIUS, markerCentre, type ViewAxes } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
@@ -27,6 +36,9 @@ import { LANDFALL_DETAIL_SCALE_MAX, stopsDrawn, type Stop } from '../lib/hypersp
 import { selectStopInScene, stopPlane, stopPosition } from '../hud/HyperspacePanel'
 import { WorldLabel } from './WorldLabel'
 import { DEST_CUBE_PX, FLEET_CUBE_PX, markerSide, projScaleOf } from '../lib/markerSize'
+import { BLOCK_CUBE_MIN_PX, BLOCK_CUBE_SCALE_MAX, blockCubeShown, blockCubeSide } from '../lib/hyperspace/blockCube'
+import { selectedBlockOf } from '../hud/LineScrubber'
+import { CRISP_LINE_BLEND } from './shardFaces'
 import { destCubePx, planetRadiusPx } from '../lib/hyperspace/earthDots'
 import { earthInRender } from './Earth'
 import { useStopMarks } from '../store/useStopMarks'
@@ -37,6 +49,9 @@ import { useDrawReach } from './buildZoom'
  * scene means "this is where you are going" and nothing else competes. */
 const CUBE_COLOR = '#f7931a'
 const DEST_COLOR = '#ffff00'
+/** A block that is not selected, drawn as its cell-sized cube at small scales: gold, still, and no glow (owner,
+ * 2026-12-11: "a more golden, non-glowing cube that isnt rotating, but still the same size"). */
+const GOLD_COLOR = '#d4a017'
 /** At most this many cubes; the point field carries the rest. */
 const MAX_CUBES = 24
 /** The anti-clump filter's floor on a cube's footprint, in cells (only the filter; drawn size is in pixels). */
@@ -49,14 +64,25 @@ const FADE_SECONDS = 0.3
 const FLEET_OPACITY = 0.75
 const REACH = GRID_RADIUS * 8
 
-/** Hold a cube at its size on screen from its own depth (lib/markerSize.ts); allocation-free, for useFrame. */
+/**
+ * Size a cube from its own depth: one cell, never under a gibson, while that
+ * is shown (lib/hyperspace/blockCube.ts), and otherwise the marker held at
+ * `px` on screen (lib/markerSize.ts). Says which. Allocation-free, for useFrame.
+ */
 function fitCube(
   child: { getWorldPosition: (v: Vector3) => Vector3; scale: Vector3 },
-  eye: Vector3, scratch: Vector3, trueSide: number, px: number, projScale: number,
-): void {
+  eye: Vector3, scratch: Vector3, scaleExp: number, trueSide: number, px: number, projScale: number,
+): boolean {
   const depth = eye.distanceTo(child.getWorldPosition(scratch))
-  child.scale.setScalar(markerSide(trueSide, px, depth, projScale))
+  const cube = blockCubeShown(scaleExp, depth, projScale)
+  child.scale.setScalar(cube ? blockCubeSide(scaleExp) : markerSide(trueSide, px, depth, projScale))
+  return cube
 }
+
+/** The gold cube's blend: its colour written with no alpha, so the bloom passes it by (shardFaces.ts). */
+const GOLD_BLEND = CRISP_LINE_BLEND
+/** The fleet marker's own blend, as it always was. */
+const FLEET_BLEND = { blending: NormalBlending } as const
 
 export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const anchor = useCyberspace((s) => s.anchor)
@@ -65,8 +91,13 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const indexVersion = useHyperspace((s) => s.indexVersion)
   const scrubHeight = useHyperspace((s) => s.scrubHeight)
   const destination = useHyperspace((s) => s.destination)
-  // StopField's NEAREST cube stands where that stop is; the fleet leaves it be.
+  // StopField's NEAREST cube stands where that stop is; the fleet leaves it be, but at small scales.
   const nearestMarked = useStopMarks((s) => s.nearest)
+  // The block selected by a tap in the scene: the one the HYPERSPACE chip names (LineScrubber BlockHyperspaceLine).
+  const viewed = useHyperspace((s) => (s.viewOwned ? s.viewedStop : null))
+  const selected = useCyberspace((s) => selectedBlockOf(viewed !== null, viewed, s.focus, s.cursor, s.anchorPlane))
+  // At 2^33 and finer, every block near is a cube of the selected block's size (lib/hyperspace/blockCube.ts).
+  const cellCubes = scaleExp <= BLOCK_CUBE_SCALE_MAX
   // With Earth framed whole the selected cube is twice the hyperjump dot it marks (1/60 of the planet's radius on
   // screen), never wider than that radius (owner, 2026-12-10); at 2^49 and finer, DEST_CUBE_PX as everywhere else.
   const globe = useMemo(() => earthInRender(anchor, scaleExp, anchorPlane, axes), [anchor, scaleExp, anchorPlane, axes])
@@ -95,19 +126,23 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
       seen.add(stop.height)
       candidates.push(stop)
     }
-    // The stop being viewed and the chosen destination always get a cube.
+    // The stop being viewed, the chosen destination and the selected block always get a cube.
     consider(scrubHeight !== null ? getStopByHeight(scrubHeight) : undefined)
     consider(destination !== null ? getStopByHeight(destination) : undefined)
+    consider(selected !== null ? getStopByHeight(selected) : undefined)
     // The nearest-stop fleet exists for ideaspace, where ports are sparse
     // landmarks worth making solid and clickable. On the landfall shell the
     // dots ARE the landmarks, and a fleet keyed on the anchor just trails
     // the selection around the globe; only the viewed stop and the
-    // destination earn a cube there.
-    if (anchorPlane === 1) {
+    // destination earn a marker there. At small scales every block near is
+    // a gold cube in either plane (owner, 2026-12-11).
+    if (anchorPlane === 1 || cellCubes) {
       for (const near of nearestStops(index, anchorCoord, MAX_CUBES * 2)) consider(near.stop)
     }
 
-    const out: Array<{ stop: Stop; centre: [number, number, number] }> = []
+    // unnumbered: a block that gets a cube only at small scales, and then no number over it: a landfall's (the dots carry
+    // the shell) and the NEAREST stop's (StopField's own marker and name stand there).
+    const out: Array<{ stop: Stop; centre: [number, number, number]; unnumbered: boolean }> = []
     // A cube that would sit against one already placed adds nothing but
     // clutter: the point field already says stops are there, and a clump of
     // cubes around the selection reads as selection spill. The viewed stop
@@ -118,7 +153,9 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
     for (const stop of candidates) {
       if (out.length >= MAX_CUBES) break
       if (stopPlane(stop) !== anchorPlane) continue
-      if (stop.height === nearestMarked && stop.height !== destination && stop.height !== scrubHeight) continue
+      const picked = stop.height === destination || stop.height === scrubHeight || stop.height === selected
+      const unnumbered = !picked && (anchorPlane === 0 || stop.height === nearestMarked)
+      if (unnumbered && !cellCubes) continue
       const centre = markerCentre(stopPosition(stop), origin, scaleExp, axes)
       if (Math.abs(centre[0]) > reach || Math.abs(centre[1]) > reach || Math.abs(centre[2]) > reach) continue
       let crowded = false
@@ -132,10 +169,10 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
         }
       }
       if (crowded) continue
-      out.push({ stop, centre })
+      out.push({ stop, centre, unnumbered })
     }
     return out
-  }, [indexVersion, anchor, anchorPlane, scaleExp, axes, scrubHeight, destination, nearestMarked, reach])
+  }, [indexVersion, anchor, anchorPlane, scaleExp, axes, scrubHeight, destination, selected, nearestMarked, reach, cellCubes])
 
   const spin = useRef<Group>(null)
   const fleet = useRef<Group>(null)
@@ -159,29 +196,41 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
       for (const child of g.children) {
         child.rotation.y += dt * 0.9
         child.rotation.x += dt * 0.45
-        fitCube(child, camera.position, scratch, gibson, destPx, projScale)
+        child.userData.stopLook = fitCube(child, camera.position, scratch, scaleExp, gibson, destPx, projScale) ? 'cube' : 'marker'
       }
     }
     const f = fleet.current
     if (!f) return
-    for (const child of f.children) fitCube(child, camera.position, scratch, gibson * 0.5, FLEET_CUBE_PX, projScale)
     const now = clock.elapsedTime
     const present = new Set<number>()
     for (const child of f.children) {
       if (!(child instanceof Mesh)) continue
+      // At small scales gold, at the selected block's size (one cell, or its marker's 16 px in a wide view); coarser,
+      // the fleet's small orange marker as before.
+      const cube = fitCube(child, camera.position, scratch, scaleExp, cellCubes ? gibson : gibson * 0.5, cellCubes ? BLOCK_CUBE_MIN_PX : FLEET_CUBE_PX, projScale)
+      const gold = cellCubes
+      child.userData.stopLook = gold ? (cube ? 'gold' : 'gold-marker') : 'marker'
+      const material = child.material as MeshBasicMaterial
+      if (material.userData.gold !== gold) {
+        material.userData.gold = gold
+        material.color.set(gold ? GOLD_COLOR : CUBE_COLOR)
+        Object.assign(material, gold ? GOLD_BLEND : FLEET_BLEND)
+      }
       const height = child.userData.height as number
       present.add(height)
       let t0 = born.current.get(height)
       if (t0 === undefined) { t0 = now; born.current.set(height, now) }
       const k = Math.min(1, (now - t0) / FADE_SECONDS)
-      ;(child.material as MeshBasicMaterial).opacity = FLEET_OPACITY * k
+      material.opacity = (gold ? 1 : FLEET_OPACITY) * k
     }
     for (const height of born.current.keys()) if (!present.has(height)) born.current.delete(height)
   })
   // The labels follow the cubes in after the fade rather than popping ahead
   // of them: one state update per batch, not one per frame.
+  // Picked: the destination, the scrubbed block or the selected one, however it was selected: the yellow cube.
+  const isPicked = (stop: Stop): boolean => stop.height === destination || stop.height === scrubHeight || stop.height === selected
   const fleetKey = cubes
-    .filter(({ stop }) => stop.height !== destination && stop.height !== scrubHeight)
+    .filter(({ stop, unnumbered }) => !isPicked(stop) && !unnumbered)
     .map(({ stop }) => stop.height)
     .join(',')
   const [labelled, setLabelled] = useState('')
@@ -200,7 +249,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
     <>
       <group ref={fleet}>
         {cubes.map(({ stop, centre }) =>
-          stop.height === destination || stop.height === scrubHeight ? null : (
+          isPicked(stop) ? null : (
             <mesh
               key={stop.height}
               position={centre}
@@ -227,14 +276,14 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
           other. Unlabelled, a clump of orange cubes around the selection
           was a mystery. */}
       {cubes
-        .filter(({ stop }) => stop.height !== destination && stop.height !== scrubHeight && labelledSet.has(stop.height))
+        .filter(({ stop, unnumbered }) => !isPicked(stop) && !unnumbered && labelledSet.has(stop.height))
         .map(({ stop, centre }) => (
           <WorldLabel
             key={`f${stop.height}`}
             text={String(stop.height)}
             color={CUBE_COLOR}
             at={centre}
-            clear={{ trueSide: gibson * 0.5, minPx: FLEET_CUBE_PX }}
+            clear={cellCubes ? { trueSide: blockCubeSide(scaleExp), minPx: BLOCK_CUBE_MIN_PX } : { trueSide: gibson * 0.5, minPx: FLEET_CUBE_PX }}
             align="center"
             px={9}
             opacity={0.8}
@@ -243,10 +292,11 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
       <group ref={spin}>
         {/* The scrubbed block earns the selected look too (yellow, spinning,
             no burst): stepping the line one block at a time on Earth needs
-            the current block to stand out of the crowd. Only the chosen
-            destination keeps the label. */}
+            the current block to stand out of the crowd. So does a block
+            selected by a tap, with the scrubber shut (owner, 2026-12-11).
+            Only the chosen destination keeps the label. */}
         {cubes.map(({ stop, centre }) =>
-          stop.height === destination || stop.height === scrubHeight ? (
+          isPicked(stop) ? (
             <mesh
               key={stop.height}
               position={centre}
@@ -272,7 +322,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
             text={`BLOCK ${stop.height}`}
             color={DEST_COLOR}
             at={centre}
-            clear={{ trueSide: gibson, minPx: globe ? destCubePx(scaleExp, Infinity) : DEST_CUBE_PX }}
+            clear={{ trueSide: cellCubes ? blockCubeSide(scaleExp) : gibson, minPx: globe ? destCubePx(scaleExp, Infinity) : DEST_CUBE_PX }}
             align="center"
             px={11}
             opacity={0.95}

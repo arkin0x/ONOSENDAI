@@ -10,6 +10,11 @@
  * Gravity off: the button is DOWN, a press steps down as it always did, and a
  * second press within DOUBLE_PRESS_MS of the first turns gravity on instead
  * of stepping (the first press's step has been made; the second is not one).
+ *
+ * The keyboard's F is the same DOWN past the tour (owner, 2026-12-12: "We
+ * should make a rapid F-double-tap turn on gravity. While gravity is on, a
+ * double tap turns it off again. While gravity is on, pressing F does
+ * nothing."): gravity off it is pressDown, gravity on pressDownUnderGravity.
  */
 
 import { useWalk } from './useWalk'
@@ -54,6 +59,23 @@ export function pressGravityOff(now: number = performance.now()): boolean {
   lastDown = -Infinity
   useWalk.getState().setGravity(false)
   return true
+}
+
+/**
+ * F pressed while gravity is on (hooks/useKeyboard.ts walkKeyDown): true when
+ * it is the second of a quick double press, and gravity has been turned off.
+ * A single press does nothing. Not within DOUBLE_PRESS_MS of a double press
+ * that turned gravity on: a quick third tap is ignored, as GRAVITY's is.
+ */
+export function pressDownUnderGravity(now: number = performance.now()): boolean {
+  if (now - turnedOnAt <= DOUBLE_PRESS_MS) { lastDown = -Infinity; return false }
+  if (now - lastDown <= DOUBLE_PRESS_MS) {
+    lastDown = -Infinity
+    useWalk.getState().setGravity(false)
+    return true
+  }
+  lastDown = now
+  return false
 }
 
 /** Any other key of the pad pressed (JUMP): it breaks a double press, so DOWN, JUMP, DOWN is two steps, not gravity. */

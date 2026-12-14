@@ -36,7 +36,7 @@ import { FlareWork } from '../hud/flare/FlareWork'
 import { useCyberspace } from '../store/useCyberspace'
 import { heldAt, isTool, slotEmpty } from '../lib/terrain/hotbarSlots'
 import { blockName } from '../lib/terrain/blocks'
-import { resolveHeld, placeHeldFromView } from '../store/hotbarPlace'
+import { resolveHeld, placeHeldFromView, placingOverBar, slotOffWhilePlacing, useHotbarReturn, usePlacingOverBar } from '../store/hotbarPlace'
 import { useWorkshop } from '../store/useWorkshop'
 import { slotKey } from './terrainInput'
 import { Key } from './TerrainKey'
@@ -65,9 +65,12 @@ export function sayInView(words: string): void {
 
 /**
  * A tap on slot `i`: a MOVE waiting goes there; otherwise the slot is chosen, in MAIN and in VIEW alike. Nothing is
- * armed from VIEW: a tool or a block only works once PLACE HERE has taken it back to MAIN.
+ * armed from VIEW: a tool or a block only works once PLACE HERE has taken it back to MAIN. While the placing cards are
+ * up, a slot holding anything but a shard does nothing, crossed out in its place (owner, 2026-12-11: "id prefer it
+ * ignore or cross out non-shards"). The number keys come here too.
  */
 export function tapSlot(i: number, _view = false): void {
+  if (placingOverBar() && slotOffWhilePlacing(useTerrain.getState().inventory, i)) return
   const m = useSlotMenu.getState()
   if (m.moving !== null) {
     useSlotMenu.setState({ open: null, moving: null })
@@ -89,6 +92,10 @@ export function tapSlot(i: number, _view = false): void {
  */
 export function pressSlot(i: number, view = false): void {
   const st = useTerrain.getState()
+  // While placing: a crossed-out slot does nothing (tapSlot); an empty one opens the bag on SHARDS, the placement
+  // going on under it (store/hotbarPlace.ts keeps it lined up with nothing typed in hand).
+  const placing = placingOverBar()
+  if (placing && slotOffWhilePlacing(st.inventory, i)) return
   const moving = useSlotMenu.getState().moving !== null
   const opens = !moving && slotEmpty(st.inventory, i)
   tapSlot(i, view)
@@ -98,7 +105,7 @@ export function pressSlot(i: number, view = false): void {
     return
   }
   if (!opens) return
-  aimBagAtEmpty()
+  aimBagAtEmpty(placing)
   useTerrain.getState().setSheet(true)
 }
 
@@ -123,8 +130,11 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   const working = useFlares((s) => flareBlock !== null && flareWorking(s.own, useCyberspace.getState().identity.pubkey, flareBlock))
   const left = isQuarry(id) ? inv.charges ?? 0 : flareBlock !== null ? Math.max(0, flaresHeld(inv, flareBlock) - (burningNow === flareBlock ? 1 : 0)) : null
   const thing = e ? resolveHeld(e) : null
-  // Blocks place and tools work in first person only: in VIEW their slots are greyed with the slash, in place.
+  // Blocks place and tools work in first person only: in VIEW their slots are greyed with the slash, in place. While the
+  // placing cards are up, in GO as in VIEW, anything but a shard is (tapSlot).
+  const placing = usePlacingOverBar()
   const offInView = view && !!id
+  const crossed = placing ? slotOffWhilePlacing(inv, i) : offInView
   // Only a slot holding something has the menu: an empty one has nothing to empty or move. A tool's has it too.
   const menuable = !!id || !!e
   const flareName = flareBlock !== null ? `${blockName(flareBlock)} Beacon Flare` : ''
@@ -158,7 +168,7 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   if (e) cls.push('terrain-slot--held')
   if (i === inv.slot) cls.push('is-on')
   if ((id && !tool && n === 0) || ((isQuarry(id) || flareBlock !== null) && left === 0) || thing?.missing) cls.push('is-out')
-  if (offInView) cls.push('is-view-off')
+  if (crossed) cls.push('is-view-off')
   if (menuOpen) cls.push('is-menu')
   if (moving !== null) cls.push(moving === i ? 'is-moving' : 'is-move-target')
   if (over || (bagLoad && bagDropTakes(bagLoad, inv, i))) cls.push('is-over')
@@ -190,7 +200,7 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
       <SlotFace inv={inv} i={i} />
       {working && <FlareWork />}
       <SlotCount id={id} n={id ? left ?? n : null} />
-      {offInView && <span className="terrain-slot__slash" aria-hidden />}
+      {crossed && <span className="terrain-slot__slash" aria-hidden />}
     </button>
   )
 }
@@ -301,7 +311,8 @@ export function ViewHotbar(): JSX.Element | null {
       const i = slotKey(ev.code)
       if (i !== null) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!ev.repeat) tapSlot(i, true); return }
       // E places a typed slot at the cursor; with a block or nothing in hand it is left to VIEW's zoom, as before.
-      if (ev.code === 'KeyE' && heldAt(useTerrain.getState().inventory, useTerrain.getState().inventory.slot)) {
+      // With cards up, E is theirs (hud/DeployBar.tsx usePlaceKey presses HIDE).
+      if (ev.code === 'KeyE' && !useHotbarReturn.getState().on && heldAt(useTerrain.getState().inventory, useTerrain.getState().inventory.slot)) {
         ev.preventDefault(); ev.stopImmediatePropagation()
         if (!ev.repeat) placeHeldFromView(sayInView)
       }

@@ -88,6 +88,7 @@ import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { useTerrain } from '../../store/useTerrain'
 import { emptyInventory } from '../../lib/terrain/terrainDb'
 import { withHeld } from '../../lib/terrain/hotbarSlots'
+import { useNudge } from '../../store/nudge'
 
 const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
 const CHAMFER = readFileSync(fileURLToPath(new URL('../ui/chamfer.css', import.meta.url)), 'utf8')
@@ -116,6 +117,8 @@ let markup = ''
 let homeMarkup = ''
 /** The same VIEW while placing (#1105's quiet session, store/placeSession.ts): the cards up, the hotbar down. */
 let placingMarkup = ''
+/** The same VIEW with NUDGE open: the pad up over NUDGE, the fly buttons gone (owner, 2026-12-11). */
+let nudgeMarkup = ''
 
 beforeAll(async () => {
   await placeSpawn()
@@ -130,6 +133,9 @@ beforeAll(async () => {
   // Something VIEW places in the slot chosen, so PLACE HERE shows (it hides with nothing placeable in hand).
   useTerrain.setState({ inventory: withHeld({ ...emptyInventory(), slot: 0 }, { kind: 'item', id: 'k', name: 'Key' }, 0) })
   markup = [TouchControls, ViewHotbar, ChatDock, ViewFlyButtons].map((c) => renderToString(createElement(c))).join('')
+  useNudge.setState({ open: true })
+  nudgeMarkup = [TouchControls, ViewHotbar, ChatDock, ViewFlyButtons].map((c) => renderToString(createElement(c))).join('')
+  useNudge.setState({ open: false })
   const off = useCyberspace.getState().cursor
   useCyberspace.setState({ cursor: { ...useCyberspace.getState().position } })
   homeMarkup = [TouchControls, ViewHotbar, ChatDock, ViewFlyButtons].map((c) => renderToString(createElement(c))).join('')
@@ -146,7 +152,7 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(async () => { await browser?.close() })
 
-type Measured = { boxes: Box[]; rowLeft: number; barLeft: number; plates: Record<string, Box | undefined>; cards: { act: Box[]; steps: Box[]; moves: Array<Box & { inCard: boolean }>; eye: Box | null; local: Array<Box & { shown: boolean }>; faces: Array<{ name: string; spill: number; controls: boolean }>; spill: [number, number] } | null }
+type Measured = { boxes: Box[]; rowLeft: number; barLeft: number; plates: Record<string, Box | undefined>; cards: { act: Box[]; steps: Box[]; moves: Array<Box & { inCard: boolean; cardH: number }>; eye: Box | null; local: Array<Box & { shown: boolean }>; faces: Array<{ name: string; spill: number; controls: boolean }>; spill: [number, number] } | null }
 
 /** Every part of VIEW's bottom on screen, the row's plates, and the row's and the hotbar's left edges. */
 async function measure(width: number, height: number, touch: boolean, menu: boolean, html: string = markup): Promise<Measured> {
@@ -193,7 +199,7 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
       // direction, not the zoom's keys under them (#1194).
       moves: [...deck.querySelectorAll('.dmove__key[data-cell]')].map((e) => {
         const c = e.closest('.dcard')!.getBoundingClientRect()
-        return { ...box(e, `arrow ${(e as HTMLElement).dataset.cell}`), inCard: e.getBoundingClientRect().left >= c.left - 0.5 && e.getBoundingClientRect().right <= c.right + 0.5 && e.getBoundingClientRect().top >= c.top - 0.5 && e.getBoundingClientRect().bottom <= c.bottom + 0.5 }
+        return { ...box(e, `arrow ${(e as HTMLElement).dataset.cell}`), cardH: c.height, inCard: e.getBoundingClientRect().left >= c.left - 0.5 && e.getBoundingClientRect().right <= c.right + 0.5 && e.getBoundingClientRect().top >= c.top - 0.5 && e.getBoundingClientRect().bottom <= c.bottom + 0.5 }
       }),
       // What is being placed, and LOCAL (nothing published) when it is: drawn, whatever the room (review of #1109, round 8).
       eye: (() => { const e = deck.querySelector('.deploybar__eye'); return e ? box(e, 'the item\'s icon') : null })(),
@@ -333,6 +339,53 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
     }, 30_000)
   }
 
+  // NUDGE open (owner, 2026-12-11): the fly buttons for W and S go from the row, which W and S no longer fly, and nothing
+  // else on it moves; the pad stands over NUDGE with its four swapped ("A little swap"): up (R), FAR (W), down (F) over
+  // left, NEAR (S), right, each with its icon and its key.
+  for (const [name, w, h] of [['1440 desktop', 1440, 900], ['1024 desktop', 1024, 768], ['1920 desktop', 1920, 1080]] as Array<[string, number, number]>) {
+    it(`${name}: NUDGE open, the fly buttons gone and nothing else moves; the pad swapped, its keys on it`, async () => {
+      const shut = await measure(w, h, false, false)
+      const open = await measure(w, h, false, false, nudgeMarkup)
+      const at = (m: Measured, n: string): Box | undefined => m.boxes.find((b) => b.name === n)
+      expect(at(shut, 'flyorb--fwd') && at(shut, 'flyorb--back'), 'the fly buttons with NUDGE shut').toBeTruthy()
+      expect(open.boxes.some((b) => b.name.startsWith('flyorb--')), 'no fly buttons with NUDGE open').toBe(false)
+      for (const n of ['MENU', 'CHAT', 'star', 'BAG', 'NUDGE', 'SCAN', 'PLACE HERE', 'ROUTE', 'HOP HERE', 'touchops__cancel', 'slot 1', 'slot 4', 'slot 5', 'slot 9']) {
+        const a = at(shut, n), b = at(open, n)
+        expect(a && b, n).toBeTruthy()
+        expect(Math.abs(a!.l - b!.l) + Math.abs(a!.t - b!.t) + Math.abs(a!.r - b!.r), `${n} moved`).toBeLessThanOrEqual(0.5)
+      }
+      expect(overlaps(open.boxes)).toEqual([])
+      // The pad's six: where each stands, what it wears and the key printed on it.
+      const ctx = await browser!.newContext({ viewport: { width: w, height: h } })
+      const tab = await ctx.newPage()
+      await tab.route('**/*', (r) => r.abort())
+      await tab.setContent(page(nudgeMarkup, false))
+      const keys = await tab.evaluate(() => Object.fromEntries(['up', 'away', 'down', 'left', 'toward', 'right'].map((c) => {
+        const e = document.querySelector(`.touchpad.is-open .touchpad__key--${c}`)!
+        const r = e.getBoundingClientRect()
+        return [c, { x: Math.round(r.left), y: Math.round(r.top), svg: !!e.querySelector('svg'), text: (e.firstChild?.textContent ?? ''), key: e.querySelector('.touchpad__keyhint')?.textContent ?? '' }]
+      })))
+      await ctx.close()
+      // Top row up, FAR, down; under it left, NEAR, right; columns shared.
+      expect(keys.up.y).toBe(keys.away.y)
+      expect(keys.away.y).toBe(keys.down.y)
+      expect(keys.left.y).toBe(keys.toward.y)
+      expect(keys.toward.y).toBe(keys.right.y)
+      expect(keys.left.y).toBeGreaterThan(keys.up.y)
+      expect(keys.up.x).toBe(keys.left.x)
+      expect(keys.away.x).toBe(keys.toward.x)
+      expect(keys.down.x).toBe(keys.right.x)
+      expect(keys.up.x).toBeLessThan(keys.away.x)
+      expect(keys.away.x).toBeLessThan(keys.down.x)
+      expect(keys.up).toMatchObject({ svg: false, text: '▲', key: 'R' })
+      expect(keys.away).toMatchObject({ svg: true, key: 'W' })
+      expect(keys.down).toMatchObject({ svg: false, text: '▼', key: 'F' })
+      expect(keys.left).toMatchObject({ text: '◀', key: '←' })
+      expect(keys.toward).toMatchObject({ svg: true, key: 'S' })
+      expect(keys.right).toMatchObject({ text: '▶', key: '→' })
+    }, 30_000)
+  }
+
   // Placing in VIEW (review of #1109, rounds 3 to 5): the hotbar stands down, and the row and MENU stay exactly where
   // they stood; NUDGE and SCAN stand down (owner, 2026-12-05), and the cards stand just over the row, on nothing, clear
   // of the top, whole, the MOVE card's six arrows with them. A grid of phones on
@@ -406,16 +459,22 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
         expect(b.r - b.l, 'a step key wide').toBeGreaterThanOrEqual(36)
         expect(b.b - b.t, 'a step key tall').toBeGreaterThanOrEqual(36)
       }
-      expect(cards!.moves.map((m) => m.name)).toEqual(['away', 'up', 'toward', 'left', 'down', 'right'].map((c) => `arrow ${c}`))
+      expect(cards!.moves.map((m) => m.name)).toEqual(['up', 'away', 'down', 'left', 'toward', 'right'].map((c) => `arrow ${c}`))
       for (const m of cards!.moves) {
         expect(m.inCard, `${m.name} inside its card`).toBe(true)
         expect(m.r - m.l, `${m.name} wide`).toBeGreaterThanOrEqual(36)
-        expect(m.b - m.t, `${m.name} tall`).toBeGreaterThanOrEqual(36)
+        // A finger's 36px, but on a compact card (124px or less: a phone on its side with its browser's bars, a short
+        // window) the pad's two rows share what height there is, 28px each at the least (owner, 2026-12-11: 3 by 2 at
+        // every size, never one row).
+        expect(m.b - m.t, `${m.name} tall`).toBeGreaterThanOrEqual(m.cardH > 124 ? 36 : 28)
       }
       expect(overlaps(cards!.moves), 'the arrows apart').toEqual([])
-      // One 3 by 2 pad where there are two rows (re-review of #1149): the rows as far apart as the columns, within 2px.
-      const [ma, mu, , ml] = cards!.moves
-      if (ml.t > ma.b) expect(Math.abs((ml.t - ma.b) - (mu.l - ma.r)), 'the arrows\' rows as far apart as their columns').toBeLessThanOrEqual(2)
+      // One 3 by 2 pad at every size, a short card's too (re-review of #1149; owner, 2026-12-11: "the layout should be
+      // 3x2"): FAR, up and NEAR over left, down and right, the rows as far apart as the columns, within 2px.
+      const [ma, mu, mt, ml, md, mr] = cards!.moves
+      expect(ml.t, 'left, down and right under FAR, up and NEAR').toBeGreaterThan(ma.b)
+      for (const [a, b] of [[ma, ml], [mu, md], [mt, mr]]) expect(Math.abs(a.l - b.l), `${a.name} over ${b.name}`).toBeLessThanOrEqual(2)
+      expect(Math.abs((ml.t - ma.b) - (mu.l - ma.r)), 'the arrows\' rows as far apart as their columns').toBeLessThanOrEqual(2)
       expect(cards!.spill[0], 'nothing clipped across').toBeLessThanOrEqual(1)
       expect(cards!.spill[1], 'nothing clipped down').toBeLessThanOrEqual(1)
       // The item's icon and LOCAL in view in the cards, at every size (review of #1109, round 8: under 202px of cards

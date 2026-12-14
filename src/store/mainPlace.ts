@@ -38,7 +38,7 @@ import { cellAt, mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
 import { airProblem, bodyCells } from '../lib/terrain/airPlace'
 import { solid as isSolid } from '../lib/terrain/blocks'
 import { freeMouse, mouseLocked, recapture, recaptureSoon } from '../hooks/useMouseLock'
-import { aimFrom, releaseAim, setStepGuard } from './cursorStep'
+import { aimFrom, holdAimAt, releaseAim, setStepGuard } from './cursorStep'
 import { backToLatest, inMainHistory } from './mainHistory'
 
 /** Whether the cards are up over MAIN now (or SEED's composer, opened from MAIN's PLACE, before them). */
@@ -131,6 +131,18 @@ export function beginMainPlacing(): string | null {
   }
   releaseMouse()
   return null
+}
+
+/**
+ * The cards over MAIN with the aim on `at` exactly, whatever the crosshair says (no TOO_CLOSE): what the placing cards'
+ * GO/VIEW toggle brings from VIEW (store/placeToggle.ts). The aim then follows the look at that offset from the cross,
+ * as if the MOVE card's arrows had put it there (store/cursorStep.ts holdAimAt).
+ */
+export function placeMainAt(at: Position): void {
+  releaseAim()
+  holdAimAt(at)
+  useCyberspace.setState({ placeAim: { ...at } })
+  releaseMouse()
 }
 
 /** The mouse let go for the cards, taken back when they close. */

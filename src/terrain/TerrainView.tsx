@@ -18,9 +18,10 @@
  *   your Crew (CrewPanel.tsx). The bag lists no keys: each is printed on its
  *   own button (owner, 2026-11-25: "get rid of the control hints on the
  *   inventory bag modal").
- * - The prize strip's TAKE ALL (K) and the RECORD strip's RECORD (R) and
- *   BACK (T), in the hint's slot: each has a key, so a captured mouse never
- *   has to be freed to use them.
+ * - The prize strip's TAKE ALL (K) and the RECORD strip's RECORD and
+ *   BACK (T), in the hint's slot. RECORD is its button only, the mouse
+ *   freed. SMASH is held on R (owner, 2026-12-12: "Remap R to smash"); F is
+ *   down, and its quick double press gravity (lib/walkKeys.ts).
  * - T or Esc goes back to the mode you came from (to the blueprint tool
  *   while recording one); the mode button goes on round the ring.
  *
@@ -54,6 +55,7 @@ import { resetTerrainInput, slotKey, terrainInput } from './terrainInput'
 import { blockKind, blockName } from '../lib/terrain/blocks'
 import { tileUrl } from '../lib/terrain/tiles'
 import { tapTarget } from '../lib/terrain/hotbarSlots'
+import { placingOverBar } from '../store/hotbarPlace'
 import { ModalClose } from '../hud/ui/ModalClose'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { noCallout } from '../hooks/useRepeatable'
@@ -78,6 +80,8 @@ import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS } from '../lib/bluepri
 import { PrizeCard, PrizeFlights, PrizePicker, PrizeStrip, takeAllByKey, TAKE_ALL_CODE, usePrizesHere } from './PrizePanel'
 import { Key } from './TerrainKey'
 import { useBlueprintTool } from '../store/useBlueprintTool'
+import { useWorkshop } from '../store/useWorkshop'
+import { useGame } from '../store/useGame'
 import { recordAtCursor } from '../lib/blueprint/capture'
 import { previewColor, previewLine, useSmashPreview } from '../lib/blueprint/smashPreview'
 import { CAUSE_WORDS } from '../lib/blueprint/nearMiss'
@@ -194,6 +198,9 @@ export function terrainWheel(on: EventTarget): () => void {
     if (virtualCursorOn() || (!mouseLocked() && !onScene(e))) return
     const st = useTerrain.getState()
     if (st.sheet) return
+    // While the placing cards are up the wheel does nothing: a stray turn never swaps the piece being placed or ends it
+    // (owner, 2026-12-11: "i imagine an errant scrollwheel would kick you out unexpectedly too").
+    if (placingOverBar()) { acc = 0; return }
     const d = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1)
     // A mouse's notch is one slot, however many pixels it says; a trackpad's small deltas add up to one.
     acc = Math.abs(d) >= WHEEL_STEP ? Math.sign(d) * WHEEL_STEP : acc + d
@@ -1010,8 +1017,11 @@ useCyberspace.subscribe(() => {
   lookedBack = now
 })
 
-/** TERRAIN's keys that act on the blocks where you stand: in MAIN's history each comes back to the latest instead (store/mainHistory.ts). */
-const HISTORY_BACK_CODES = new Set(['KeyF', 'KeyG', 'KeyQ', 'KeyE'])
+/**
+ * TERRAIN's keys that act on the blocks where you stand: in MAIN's history each comes back to the latest instead
+ * (store/mainHistory.ts). R is SMASH (owner, 2026-12-12), and comes back as the SMASH button does.
+ */
+const HISTORY_BACK_CODES = new Set(['KeyR', 'KeyG', 'KeyQ', 'KeyE'])
 
 /**
  * TERRAIN's own keys, heard on `on` (the window, in capture) ahead of the rest:
@@ -1052,6 +1062,9 @@ export function terrainKeys(on: EventTarget): () => void {
     else toggleSavedChunks()
   }
   const down = (ev: Event): void => {
+    // The workshop open over TERRAIN, or a game: none of TERRAIN's keys (the bench keeps R, F, Q, E, G and 1 to 6, its
+    // own Esc closes it; a game answers its own keys, game/GameView.tsx). Nothing starts behind them.
+    if (useWorkshop.getState().open || useGame.getState().session) return
     const e = ev as KeyboardEvent
     if (e.metaKey || e.ctrlKey || e.altKey) return
     const target = e.target as HTMLElement | null
@@ -1072,7 +1085,7 @@ export function terrainKeys(on: EventTarget): () => void {
     // captured, where the chip's button cannot be pressed, and with the bag open. With the lock off it is left alone.
     if (e.code === UNLOCK_CODE && unlockByKey(e.repeat)) { take(); return }
     if (st.sheet) return
-    // Looking back along your chain from MAIN (store/mainHistory.ts): F (SMASH), G (SURVEY), Q and E come back to the
+    // Looking back along your chain from MAIN (store/mainHistory.ts): R (SMASH), G (SURVEY), Q and E come back to the
     // latest, and only that. The next press acts, at your head. G with the survey card open is the card's (it closes,
     // below), never a way back.
     const cardsG = e.code === 'KeyG' && useSurveyCard.getState().open !== null
@@ -1104,14 +1117,24 @@ export function terrainKeys(on: EventTarget): () => void {
     }
     // G held where DEVELOP is offered: Shift switches the hold to DEVELOP while it is down (the finger's slide up), and back on its release.
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && useSurveyHold.getState().since !== null && useSurveyHold.getState().offer && !useTutorial.getState().active) { take(); if (!e.repeat) switchSurveyHold('develop'); return }
-    if (e.code === 'KeyF') { take(); if (!e.repeat) holdSmash(); return }
-    if (e.code === 'KeyR' && useBlueprintTool.getState().capturing) { take(); if (!e.repeat) recordAtCursor(); return }
+    // R held is SMASH, as F was (owner, 2026-12-12: "Remap R to smash"); F is WALK's down (lib/walkKeys.ts). RECORD is
+    // its button only.
+    if (e.code === 'KeyR') { take(); if (!e.repeat) holdSmash(); return }
     if (e.code === 'KeyQ') { take(); if (!e.repeat) terrainInput.action = { kind: 'mine', at: null }; return }
     if (e.code === 'KeyE') { take(); if (!e.repeat) terrainInput.action = { kind: 'place', at: null } }
   }
   // G held: letting it up before the bar fills cancels the survey.
   const up = (ev: Event): void => {
     const code = (ev as KeyboardEvent).code
+    // Let go in the workshop or a game: a hold begun before it opened ends quietly (no card opens, nothing is smashed),
+    // and the chord forgets its keys.
+    if (useWorkshop.getState().open || useGame.getState().session) {
+      if (code === 'Space') spaceHeld = false
+      if (code === 'KeyG') { gHeld = false; gQuiet = false; abandonCard(); cancelSurveyHold() }
+      if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
+      if (code === 'KeyR') cancelSmashHold()
+      return
+    }
     if (code === 'Space') spaceHeld = false
     if (code === 'KeyG') {
       const quiet = gQuiet
@@ -1121,7 +1144,7 @@ export function terrainKeys(on: EventTarget): () => void {
       if (!quiet && !releaseCard()) cancelSurveyHold()
     }
     if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
-    if (code === 'KeyF') cancelSmashHold()
+    if (code === 'KeyR') cancelSmashHold()
   }
   const blur = (): void => { gHeld = false; gQuiet = false; spaceHeld = false; stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold() }
   on.addEventListener('keydown', down, true)
@@ -1220,7 +1243,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
           {capturing ? (
             <span className="prize-strip prize-strip--record" role="group" aria-label="Record a blueprint">
               <span className="prize-strip__count">Aim at an air gapped build</span>
-              <button className="prize-strip__btn prize-strip__btn--go" onClick={recordAtCursor}>RECORD<Key>R</Key></button>
+              <button className="prize-strip__btn prize-strip__btn--go" onClick={recordAtCursor}>RECORD</button>
               <button className="prize-strip__btn" onClick={recordBack} aria-keyshortcuts="T" title="Back to the blueprint tool (T)">BACK<Key desktop>T</Key></button>
             </span>
           ) : here.length > 0 ? <PrizeStrip here={here} /> : null}
@@ -1252,10 +1275,10 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
               onPointerUp={cancelSmashHold}
               onPointerLeave={cancelSmashHold}
               onPointerCancel={cancelSmashHold}
-              title={bare ? 'Smash with bare hands (hold F)' : 'Smash with the Compiler (hold F)'}
-              aria-label="Hold to smash (hold F)"
+              title={bare ? 'Smash with bare hands (hold R)' : 'Smash with the Compiler (hold R)'}
+              aria-label="Hold to smash (hold R)"
             >
-              {bare ? <HandFist size={15} strokeWidth={2.25} aria-hidden data-icon="fist" /> : <Hammer size={15} strokeWidth={2.25} aria-hidden data-icon="hammer" />}{smashing ? 'Smashing' : 'SMASH'}<Key>F</Key>
+              {bare ? <HandFist size={15} strokeWidth={2.25} aria-hidden data-icon="fist" /> : <Hammer size={15} strokeWidth={2.25} aria-hidden data-icon="hammer" />}{smashing ? 'Smashing' : 'SMASH'}<Key>R</Key>
               <span className="terrain-act__bar" aria-hidden />
             </button>
             {/* DEVELOP, risen out of SURVEY into SMASH's place while a hold it is offered on runs (owner, 2026-11-28): the

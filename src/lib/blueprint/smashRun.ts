@@ -51,7 +51,7 @@ const slotWord = (at: number): string => (at >= 0 ? `: slot ${at + 1}` : '')
 
 /** Start the smash hold at the block under the cross: COMPILER_HOLD_MS with the Compiler, BARE_HOLD_MS bare (lib/blueprint/smash.ts). */
 export function holdSmash(): void {
-  // The tour builds nothing (store/tourBuilds.ts): F starts no hold and no swing.
+  // The tour builds nothing (store/tourBuilds.ts): R starts no hold and no swing.
   if (tourBuildsNothing()) { useTerrain.getState().say(TOUR_BUILDS_NOTHING); return }
   const s = terrainSession
   const hit = terrainCursor.hit

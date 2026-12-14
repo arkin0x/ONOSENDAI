@@ -14,9 +14,11 @@
  *
  * | Number | Value | Why |
  * |---|---|---|
- * | FLUID_MAX_SPEED | 12.5 steps/s | the one number for how fast WALK goes (arkinox, 2026-11-18: "my walk speed seems slow ... maybe we should increase it"); it was 9.09, the step WALK's held key (one step every WALK_HOLD_MS, 110 ms) |
- * | FLUID_ACCEL | FLUID_MAX_SPEED / 0.2 s (62.5 steps/s^2) | full speed in 0.2 s: quick, but you feel it pick up |
- * | FLUID_DECEL | FLUID_MAX_SPEED / 0.15 s (83 steps/s^2) | stops from full speed in 0.15 s, coasting under a step (0.94) |
+ * | FLUID_WALK_SPEED | 9.5 steps/s | how fast WALK walks (owner, 2026-12-01: "let's slow down the max walk speed a bit"): a quarter under the 12.5 it was, a little over the 9.09 of the step WALK's held key |
+ * | FLUID_RUN_SPEED | 12.5 steps/s | how fast it runs with SHIFT held or the stick at its edge (owner, 2026-12-01: "remap SHIFT so that it actually makes you run"): the walk speed of 2026-11-18 to 12-01, measured to keep up with the chain |
+ * | RUN_EASE_S | 0.35 s | the cap eases between the two (smoothstep) over this long, both ways: no snap into a run or out of one |
+ * | FLUID_ACCEL | FLUID_RUN_SPEED / 0.2 s (62.5 steps/s^2) | full run in 0.2 s, a walk in 0.15: quick, but you feel it pick up |
+ * | FLUID_DECEL | FLUID_RUN_SPEED / 0.15 s (83 steps/s^2) | stops from a run in 0.15 s, coasting under a step (0.94; 0.54 from a walk) |
  * | FLUID_AIR_ACCEL / FLUID_AIR_DECEL | 30 / 8 steps/s^2 | steering in the air is softer, and a running jump keeps its speed (so it goes as much further as the walk is faster) |
  * | FLUID_NUDGE_STEPS / FLUID_NUDGE_MS | 0.78 of a step / 119 ms | a tap pushes just long enough to go about three quarters of a step, into the next gibson from the middle of one and never two on (140 ms at 9.09) |
  *
@@ -28,27 +30,60 @@ import type { AxisDirection, AxisName, Position } from './space'
 
 /**
  * The walking speed, in steps per second, straight or diagonal alike (the
- * way to go is never longer than 1: wishOf). The one number to change for a
- * faster or slower walk: the pick-up, the stop and the drawn feet's drop
- * (store/walkFluid.ts FOOT_DROP_SPEED) follow it, so the walk feels the same,
- * only faster.
+ * way to go is never longer than 1: wishOf). The one number for a faster or
+ * slower walk.
  *
- * 12.5 since 2026-11-18 (arkinox: "my walk speed seems slow ... maybe we
- * should increase it"), 37.5% faster than the 9.09 it was (1000 / 110, the
- * step WALK's held key, one step every store/walkHold.ts WALK_HOLD_MS).
- * Measured with phone proof times (300 ms a proof, more for a long hop), a
- * walk that goes straight, turns or zigzags stays well under FLUID_EASE_FROM
- * events ahead, so neither the fluid pause nor the parked slowdown comes into a normal walk
- * (store/__tests__/walkFluid.test.ts, the speed tests). A running jump keeps its speed in the air, so it goes 37.5%
- * further too: about 9.7 gibsons on the flat, from 7.
+ * 9.5 since 2026-12-01 (owner: "let's slow down the max walk speed a bit and
+ * remap SHIFT so that it actually makes you run"): 24% under the 12.5 it was
+ * from 2026-11-18, which is now the run (FLUID_RUN_SPEED). A calm walk, a
+ * little quicker than the 9.09 (1000 / 110, the step WALK's held key, one
+ * step every store/walkHold.ts WALK_HOLD_MS) that felt slow on 2026-11-18,
+ * so the walk is unhurried and the run is clearly faster.
  */
-export const FLUID_MAX_SPEED = 12.5
+export const FLUID_WALK_SPEED = 9.5
 
-/** How fast the walk picks up, in steps per second per second: full speed in 0.2 s. */
-export const FLUID_ACCEL = FLUID_MAX_SPEED / 0.2
+/**
+ * The running speed, in steps per second: SHIFT held, or the phone's stick
+ * pushed into its outer edge (lib/walkStick.ts STICK_RUN_FROM). 12.5, the
+ * walk speed from 2026-11-18 to 12-01, so a run makes no more moves a
+ * second than walking did then. Measured with phone proof times (300 ms a
+ * proof, more for a long hop), a run that goes straight, turns or zigzags
+ * stays well under FLUID_EASE_FROM events ahead, so neither the fluid pause
+ * nor the parked slowdown comes into a normal run
+ * (store/__tests__/walkFluid.test.ts, the speed tests). A running jump keeps
+ * its speed in the air: about 9.7 gibsons on the flat, from about 7.4 at a
+ * walk. The pick-up, the stop and the drawn feet's drop
+ * (store/walkFluid.ts FOOT_DROP_SPEED) are set from it, the top speed.
+ */
+export const FLUID_RUN_SPEED = 12.5
 
-/** How fast it slows with nothing held, in steps per second per second: from full speed to a stop in 0.15 s. */
-export const FLUID_DECEL = FLUID_MAX_SPEED / 0.15
+/**
+ * How long, in seconds, the speed cap takes to ease from the walk to the run
+ * when SHIFT goes down (or the stick reaches its edge), and back when it is
+ * let go: a smoothstep, so the run builds and fades instead of snapping.
+ */
+export const RUN_EASE_S = 0.35
+
+/**
+ * The run's share `blend` (0 walking, 1 running) moved `dt` seconds toward
+ * `on`, at 1 / RUN_EASE_S a second either way, kept within 0 and 1.
+ */
+export function easeRun(blend: number, on: boolean, dt: number): number {
+  const step = Math.max(0, dt) / RUN_EASE_S
+  return on ? Math.min(1, blend + step) : Math.max(0, blend - step)
+}
+
+/** The speed cap, in steps per second, for the run's share `blend`: FLUID_WALK_SPEED at 0, FLUID_RUN_SPEED at 1, eased (smoothstep) in between. */
+export function capFor(blend: number): number {
+  const b = Math.max(0, Math.min(1, blend))
+  return FLUID_WALK_SPEED + (FLUID_RUN_SPEED - FLUID_WALK_SPEED) * b * b * (3 - 2 * b)
+}
+
+/** How fast the walk picks up, in steps per second per second: a full run in 0.2 s, a walk in 0.15 s. */
+export const FLUID_ACCEL = FLUID_RUN_SPEED / 0.2
+
+/** How fast it slows with nothing held, in steps per second per second: from a run to a stop in 0.15 s. */
+export const FLUID_DECEL = FLUID_RUN_SPEED / 0.15
 
 /** Steering in the air: softer than on the ground. */
 export const FLUID_AIR_ACCEL = 30
@@ -62,8 +97,8 @@ export const FLUID_NUDGE_STEPS = 0.78
 /**
  * How long a tap pushes, in ms: just long enough to go FLUID_NUDGE_STEPS,
  * picking up at FLUID_ACCEL for that long and then coasting to rest at
- * FLUID_DECEL (it never reaches full speed), so a tap goes as far whatever
- * FLUID_MAX_SPEED is: about 119 ms at 12.5 steps a second, 140 at 9.09.
+ * FLUID_DECEL (it never reaches the walk speed), so a tap goes as far
+ * whatever the speeds are: about 119 ms.
  */
 export const FLUID_NUDGE_MS = 1000 * Math.sqrt(FLUID_NUDGE_STEPS / (FLUID_ACCEL / 2 + (FLUID_ACCEL * FLUID_ACCEL) / (2 * FLUID_DECEL)))
 

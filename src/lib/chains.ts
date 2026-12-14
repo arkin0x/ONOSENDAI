@@ -751,6 +751,25 @@ export function watchOwnChain(pubkey: string, onEvent: (ev: NostrEvent) => void,
   return subscribe({ kinds: [KIND], authors: [pubkey], limit: HEAD_LIMIT }, onEvent, onEose)
 }
 
+/**
+ * One identity's newest placing action, alone: one stored event per relay, and the REQ closed on its answer. What
+ * presence asks to confirm someone quiet (store/usePresence.ts confirmEach), and what SPECTATE asks to show
+ * someone where they stand before their chain is in (lib/spectator.ts).
+ */
+export function newestActionFilter(pubkey: string): Filter {
+  return { kinds: [KIND], authors: [pubkey], '#A': PLACING_ACTIONS, limit: 1 }
+}
+
+/**
+ * `pubkey`'s newest placing action, from every read relay at once (newestActionFilter), or null when no relay
+ * holds one or none answered. Its signature is checked as any read's is; its place on the chain is not.
+ */
+export async function askNewestAction(pubkey: string): Promise<ActionEvent | null> {
+  const answers = await queryEach(newestActionFilter(pubkey))
+  const newest = answers.flatMap((a) => a.events).filter((e) => e.pubkey === pubkey).sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1))[0]
+  return newest ? parseAction(newest) : null
+}
+
 /** Accepts an npub, an nprofile (its relay hints dropped) or 64-char hex; returns hex, or null when it is none of them. */
 export function parsePubkey(input: string): string | null {
   const v = input.trim()

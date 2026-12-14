@@ -212,7 +212,7 @@ describe('the cards up in VIEW: SCAN and NUDGE stand down (owner, 2026-12-05)', 
 })
 
 describe('the MOVE card has NUDGE\'s six arrows', () => {
-  it('in NUDGE\'s order with NUDGE\'s keys, each stepping the cursor exactly as the same key of NUDGE\'s pad does', () => {
+  it('in NUDGE\'s places, each stepping the cursor exactly as the same key of NUDGE\'s pad does, each printing the key that steps it there', () => {
     setFingerInput(true)
     // NUDGE's pad first, the cards down.
     useNudge.setState({ open: true })
@@ -236,44 +236,50 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
     lineUp()
     const cardEls = tree(() => DeployBar({ pad: true }))
     const keys = all(cardEls, 'dmove__key').filter((k) => k.props['data-cell'])
-    expect(keys.map((k) => k.props['data-cell'])).toEqual([...order])
+    // In NUDGE's swapped places past the tour (owner, 2026-12-11, "A little swap"): up, FAR, down over left, NEAR, right.
+    expect(keys.map((k) => k.props['data-cell'])).toEqual(['up', 'away', 'down', 'left', 'toward', 'right'])
+    // NUDGE's pad prints the keys that step each with it open: R and F up and down (as Space and C), W and S FAR and NEAR.
+    expect(padHints).toEqual({ up: 'R', away: 'W', down: 'F', left: '←', toward: 'S', right: '→' })
+    // The cards shut NUDGE, so there R and F fly and W and S fly: up and down print the arrow keys, FAR and NEAR nothing.
+    const cardHints: Record<string, unknown> = { up: '↑', away: undefined, down: '↓', left: '←', toward: undefined, right: '→' }
     for (const key of keys) {
       const cell = key.props['data-cell'] as string
       const start = { ...S().cursor }
       tap(key)
       expect(delta(start, S().cursor), cell).toBe(pad[cell])
       useCyberspace.setState({ cursor: start })
-      // The same key printed under it (shown with a mouse only, styles.css .dmove__keyhint).
+      // The key printed under it (shown with a mouse only, styles.css .dmove__keyhint).
       const hint = under(key).find((c) => has(c, 'dmove__keyhint'))
-      expect(padHints[cell], cell).toBeTruthy()
-      expect(hint?.props.children, cell).toBe(padHints[cell])
+      expect(hint?.props.children, cell).toBe(cardHints[cell])
     }
-    // NEAR and FAR are gone (owner, 2026-12-07: "they are useless"); the distance stays.
+    // NEAR and FAR are gone (owner, 2026-12-07: "they are useless"), and so is the distance from your avatar (owner,
+    // 2026-12-11: "We don't need the 'away from avatar' text+count, that is useless").
     const words = renderToString(createElement(DeployBar, { pad: true }))
     expect(words).not.toContain('>NEAR<')
     expect(words).not.toContain('>FAR<')
-    expect(words).toContain('GIBSONS AWAY')
+    expect(words).not.toContain('AWAY')
+    expect(words).not.toContain('from your avatar')
   })
 
-  it('under the arrows, the zoom: − finer, the scale (back to 2^0) and + coarser (owner, 2026-12-07)', () => {
+  it('the zoom in NUDGE\'s order: + coarser, the scale (back to 2^0) and − finer (owner, 2026-12-07, 2026-12-11)', () => {
     lineUp()
     S().adjustScale(3 - S().scaleExp)
     const zoom = (): El[] => all(tree(() => DeployBar({ pad: true })), 'dmove__zoom')
-    expect(zoom().map((k) => k.props['aria-label'])).toEqual(['Finer scale', 'Scale 2^3. Reset to 2^0', 'Coarser scale'])
-    tap(zoom()[0])
-    expect(S().scaleExp).toBe(2)
+    expect(zoom().map((k) => k.props['aria-label'])).toEqual(['Coarser scale', 'Scale 2^3. Reset to 2^0', 'Finer scale'])
     tap(zoom()[2])
+    expect(S().scaleExp).toBe(2)
+    tap(zoom()[0])
     expect(S().scaleExp).toBe(3)
     tap(zoom()[1])
     expect(S().scaleExp).toBe(0)
     // At 2^0, nothing finer and nothing to reset.
-    expect(zoom().map((k) => !!k.props.disabled)).toEqual([true, true, false])
+    expect(zoom().map((k) => !!k.props.disabled)).toEqual([false, true, true])
   })
 
   it('the − key prints E only where E zooms: not while a placement from the hotbar is up, where E is HIDE', () => {
     setFingerInput(false)
     lineUp()
-    const hint = (): unknown => under(all(tree(() => DeployBar({ pad: true })), 'dmove__zoom')[0]).find((c) => has(c, 'dmove__keyhint'))?.props.children
+    const hint = (): unknown => under(all(tree(() => DeployBar({ pad: true })), 'dmove__zoom')[2]).find((c) => has(c, 'dmove__keyhint'))?.props.children
     expect(hint()).toBe('E')
     useHotbarReturn.setState({ on: true })
     try {
@@ -355,7 +361,8 @@ describe('STEP zooms out at the zoom while placing (review of #1149: NUDGE\'s + 
 
 describe('the MOVE card in AIM into a chest and in portal SELECT (review of #1149: no way to step the cursor there)', () => {
   const sixIn = (): string[] => all(tree(() => DeployBar({ pad: true })), 'dmove__key').filter((k) => k.props['data-cell']).map((k) => k.props['data-cell'] as string)
-  const order = ['away', 'up', 'toward', 'left', 'down', 'right']
+  // NUDGE's swapped places past the tour (owner, 2026-12-11).
+  const order = ['up', 'away', 'down', 'left', 'toward', 'right']
   afterEach(() => { portal.on = false; usePortalDraft.setState({ selecting: null }) })
 
   it('AIM into a chest: the MOVE card first, its six arrows stepping the cursor', () => {

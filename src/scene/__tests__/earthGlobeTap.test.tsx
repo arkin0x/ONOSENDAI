@@ -26,10 +26,10 @@ vi.hoisted(() => {
     }
   }
 })
-// Labels as WorldLabel builds them, each line a plain group in its place (no font is fetched).
+// Labels as WorldLabel builds them, each line a plain mesh with a material of its own in its place (no font is fetched).
 vi.mock('@react-three/drei', async () => {
   const { createElement: h, forwardRef } = await import('react')
-  return { Text: forwardRef((props: { position?: unknown; children?: unknown }, ref) => h('group', { name: `text:${String(props.children)}`, ref, position: props.position })) }
+  return { Text: forwardRef((props: { position?: unknown; children?: unknown }, ref) => h('mesh', { name: `text:${String(props.children)}`, ref, position: props.position }, h('meshBasicMaterial'))) }
 })
 vi.mock('../../hooks/useCoastline', () => ({ useCoastline: () => null }))
 
@@ -49,7 +49,8 @@ import { placeViewTap, viewTouchNow } from '../../hooks/useViewTouch'
 import { viewTap } from '../../lib/viewTap'
 import { rayEntersEarth } from '../../lib/earthBody'
 import { markerCentre, type ViewAxes } from '../../lib/space'
-import { EARTH_BODY_ORDER, EARTH_BODY_SHARE, Earth, earthInRender } from '../Earth'
+import { EARTH_BODY_ORDER, EARTH_BODY_SHARE, Earth, drawnEarth, earthInRender } from '../Earth'
+import { BG } from '../../lib/palette'
 import { aimViewTap, liftTap } from '../ViewTapLayer'
 import { StopCubes } from '../StopCubes'
 
@@ -162,6 +163,25 @@ describe('a tap on the globe is never the plane\'s', () => {
     const [x, y] = onGlobe(cam, [0.1, 0.1])
     expect(aimViewTap(cam, canvas, x, y)!.plane).not.toBeNull()
   })
+
+  it('the tap asks the globe Earth has on screen, and nothing where Earth draws none', async () => {
+    await r.render(createElement(Earth, { axes }))
+    const cam = frame([0.2, -0.3, 1])
+    await r.frame()
+    // The very globe Earth drew (one object, worked out once by its render, read by every frame a finger is down).
+    expect(drawnEarth.current).not.toBeNull()
+    expect(drawnEarth.current!.centre).toEqual(globe().centre)
+    const [x, y] = onGlobe(cam, [0.25, 0.25])
+    liftTap(cam, canvas, x, y)
+    expect(viewTap.earth).not.toBeNull()
+    // Earth gone from the scene: the same finger, the same camera, is a tap on the plane.
+    viewTap.earth = null
+    await r.render(createElement('group'))
+    expect(drawnEarth.current).toBeNull()
+    liftTap(cam, canvas, x, y)
+    expect(viewTap.earth).toBeNull()
+    expect(viewTap.pending).not.toBeNull()
+  })
 })
 
 describe('Earth is opaque', () => {
@@ -199,7 +219,8 @@ describe('Earth is opaque', () => {
     const cam = frame(dirRender)
     for (let i = 0; i < 3; i++) await r.frame()
 
-    // The body: front faces only, depth written, no colour, drawn before anything else, a hair under the ground.
+    // The body: front faces only, depth written, painted the page's background (so a cloud drawn behind the scene with
+    // no depth test is covered too), drawn before anything else, a hair under the ground.
     let body: Mesh | null = null
     r.state().scene.traverse((o: Object3D) => { if ((o as Mesh).isMesh && o.renderOrder === EARTH_BODY_ORDER) body = o as Mesh })
     expect(body).not.toBeNull()
@@ -207,7 +228,11 @@ describe('Earth is opaque', () => {
     expect(m.side).toBe(FrontSide)
     expect(m.depthWrite).toBe(true)
     expect(m.depthTest).toBe(true)
-    expect(m.colorWrite).toBe(false)
+    expect(m.colorWrite).toBe(true)
+    expect(`#${m.color.getHexString()}`).toBe(BG)
+    expect(m.transparent).toBe(false)
+    expect(m.fog).toBe(false)
+    expect(m.toneMapped).toBe(false)
     r.state().scene.traverse((o: Object3D) => { if (o !== body && ((o as Mesh).isMesh || (o as { isPoints?: boolean }).isPoints || (o as { isLineSegments?: boolean }).isLineSegments)) expect(o.renderOrder).toBeGreaterThan(EARTH_BODY_ORDER) })
     const g = globe()
     expect(body!.scale.toArray()).toEqual(g.semi.map((v) => v * EARTH_BODY_SHARE))
@@ -246,6 +271,19 @@ describe('Earth is opaque', () => {
       return t!.parent!.parent!.parent!
     }
     expect(label().visible).toBe(true)
+    // Drawn whole over the body, never cut by it: the labels the horizon hides take no depth test, nor does the
+    // selected cube; the horizon test alone hides them.
+    const textOf = (name: string): Mesh => {
+      let t: Mesh | null = null
+      r.state().scene.traverse((o: Object3D) => { if (o.name === `text:${name}`) t = o as Mesh })
+      expect(t).not.toBeNull()
+      return t!
+    }
+    for (const name of ['BLOCK 760001', 'EQUATOR', 'PRIME MERIDIAN', 'EARTH\nr 6371 km']) {
+      expect((textOf(name).material as MeshBasicMaterial).depthTest, name).toBe(false)
+    }
+    expect((nearCube.material as MeshBasicMaterial).depthTest).toBe(false)
+    expect(nearCube.renderOrder).toBeGreaterThan(0)
 
     // Orbit round to the far block: now it shows, and the other is hidden, its name with it.
     frame([-dirRender[0], -dirRender[1], -dirRender[2]])
@@ -253,5 +291,7 @@ describe('Earth is opaque', () => {
     expect(farCube.visible).toBe(true)
     expect(nearCube.visible).toBe(false)
     expect(label().visible).toBe(false)
+    // The planet's own name, over its pole, is never hidden by the horizon: it names the planet, from either side.
+    expect(textOf('EARTH\nr 6371 km').parent!.parent!.parent!.visible).toBe(true)
   })
 })

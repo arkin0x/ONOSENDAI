@@ -53,6 +53,8 @@ import { fingerInput } from '../hooks/useFingerInput'
  * scene means "this is where you are going" and nothing else competes. */
 const CUBE_COLOR = '#f7931a'
 const DEST_COLOR = '#ffff00'
+/** The selected cube over the planet draws after the see-through layers round it, the landfall dots among them. */
+const PICKED_OVER_ORDER = 2
 /** A block that is not selected, drawn as its cell-sized cube at small scales: gold, still, and no glow (owner,
  * 2026-12-11: "a more golden, non-glowing cube that isnt rotating, but still the same size"). */
 const GOLD_COLOR = '#d4a017'
@@ -343,9 +345,14 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
               userData={{ height: stop.height, tapPriority: STOP_TAP }}
               raycast={cubeRaycast}
               onClick={(e) => tapCube(e, stop.height)}
+              renderOrder={occludes ? PICKED_OVER_ORDER : 0}
             >
               <boxGeometry args={[1, 1, 1]} />
-              <meshBasicMaterial color={DEST_COLOR} toneMapped={false} />
+              {/* Whole over the planet: no depth test where the horizon test hides it (hideBehindEarth), so near the
+                  limb it never sinks into the body, nor dips its corners into it as it spins. One flat colour, so
+                  its own faces need no depth among themselves; drawn last (renderOrder, among the see-through), so
+                  the landfall dots round it never draw over it either. */}
+              <meshBasicMaterial key={occludes ? 'over' : 'in'} color={DEST_COLOR} toneMapped={false} depthTest={!occludes} transparent={occludes} />
             </mesh>
           ) : null,
         )}

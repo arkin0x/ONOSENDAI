@@ -65,7 +65,7 @@ import { cellReaders, drawnOnly, drawnScale, fieldMatrix, fieldVisible } from '.
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { nearestTapClaim } from './TapTarget'
 import { stopUnder } from './blockTap'
-import { drawnGlobe, earthDrawReach, earthPlaceOnRay } from './Earth'
+import { drawnEarth, earthPlaceOnRay } from './Earth'
 import { viewOffset } from './ViewFly'
 import { rayEntersEarth } from '../lib/earthBody'
 
@@ -86,14 +86,14 @@ const toward = new Vector3()
 
 /**
  * The place on Earth under the finger at (clientX, clientY) on `canvas`, seen by `camera`: where its ray first meets
- * the WGS84 ground of the globe as Earth draws it (scene/Earth.tsx drawnGlobe), or null where the ray misses the
- * planet, the globe is not drawn, or the eye is inside it. A tap there is the globe's, never the plane's (see the
- * file's head). Allocates only when it finds a place.
+ * the WGS84 ground of the globe Earth has on screen (scene/Earth.tsx drawnEarth), or null where the ray misses the
+ * planet, no globe is drawn, or the eye is inside it. A tap there is the globe's, never the plane's (see the file's
+ * head). Asked once, as a tap lifts: the place found is a new object, and so is the canvas's rectangle.
  */
 export function earthUnderTap(camera: Camera, canvas: HTMLElement, clientX: number, clientY: number): { position: Position; label: string } | null {
-  const s = useCyberspace.getState()
-  const globe = drawnGlobe(s.anchor, s.scaleExp, s.anchorPlane, s.axes(), earthDrawReach())
+  const globe = drawnEarth.current
   if (!globe) return null
+  const s = useCyberspace.getState()
   const rect = canvas.getBoundingClientRect()
   if (!(rect.width > 0 && rect.height > 0)) return null
   ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1)
@@ -113,10 +113,13 @@ export function liftTap(camera: Camera, canvas: HTMLElement, clientX: number, cl
   if (aim) viewTap.pending = aim.position
 }
 
-/** Whether the finger's ray meets the globe (earthUnderTap), with no place worked out: asked every frame a finger is down. */
+/**
+ * Whether the finger's ray meets the globe on screen (earthUnderTap), with no place worked out: asked every frame a
+ * finger is down, so it reads the globe Earth already worked out (drawnEarth) and reuses its ray. The canvas's
+ * rectangle is the browser's one allocation, as for aimViewTap's own frame.
+ */
 export function earthUnder(camera: Camera, canvas: HTMLElement, clientX: number, clientY: number): boolean {
-  const s = useCyberspace.getState()
-  const globe = drawnGlobe(s.anchor, s.scaleExp, s.anchorPlane, s.axes(), earthDrawReach())
+  const globe = drawnEarth.current
   if (!globe) return false
   const rect = canvas.getBoundingClientRect()
   if (!(rect.width > 0 && rect.height > 0)) return false

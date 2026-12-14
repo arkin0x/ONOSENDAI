@@ -3,7 +3,7 @@
  * ray's entry into the ground, and whether the planet hides a point from the eye.
  */
 import { describe, expect, it } from 'vitest'
-import { behindEarth, rayEntersEarth, wgs84Semi, type EarthBody } from '../earthBody'
+import { EARTH_BODY_SHARE, behindEarth, rayEntersEarth, wgs84Semi, type EarthBody } from '../earthBody'
 import { WGS84_A_M, WGS84_B_M } from '../earthSurface'
 
 const R = 100
@@ -48,5 +48,15 @@ describe('what the planet hides', () => {
     expect(behindEarth(ball, 0, 0, 300, 150, 0, -100)).toBe(false)
     // The eye inside: the drawn body has only an outside.
     expect(behindEarth(ball, 0, 0, 10, 0, 0, -100)).toBe(false)
+  })
+
+  it('by the drawn body\'s own size: no sliver at the limb where a far-side label peeks past a test smaller than it', () => {
+    // A line from the eye past the limb that grazes the body (0.995 of the ground) and clears 0.99 of it.
+    const graze = R * 0.993
+    expect(graze).toBeLessThan(R * EARTH_BODY_SHARE)
+    expect(behindEarth(ball, graze, 0, 1000, graze, 0, -1000)).toBe(true)
+    expect(behindEarth(ball, graze, 0, 1000, graze, 0, -1000, EARTH_BODY_SHARE)).toBe(true)
+    // Just outside the body: seen.
+    expect(behindEarth(ball, R * 0.996, 0, 1000, R * 0.996, 0, -1000)).toBe(false)
   })
 })

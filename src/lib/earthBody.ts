@@ -17,6 +17,13 @@
 import { EARTH_RADIUS_KM, WGS84_A_M, WGS84_B_M } from './earthSurface'
 import type { ViewAxes } from './space'
 
+/**
+ * The drawn body's size, as a share of the WGS84 ground: a hair under it, so the lines and dots on the near side are
+ * never z-fought away (scene/Earth.tsx). The horizon test hides by the same share (behindEarth), so nothing behind the
+ * body peeks out at its limb and nothing in front of it is hidden.
+ */
+export const EARTH_BODY_SHARE = 0.995
+
 /** Earth in render space: its centre, its mean radius, and its semi-axes along the render axes (right, up, out). */
 export interface EarthBody {
   centre: readonly [number, number, number]
@@ -61,11 +68,11 @@ export function rayEntersEarth(
 
 /**
  * Whether the line from the eye (ox, oy, oz) to the point (px, py, pz) passes inside the planet scaled by `share`: a
- * point the planet hides. A hair under the ground by default, so a block or a label on the near crust stays seen. The
- * eye inside the planet hides nothing (the drawn body has only an outside). Pure.
+ * point the planet hides. The drawn body by default (EARTH_BODY_SHARE, a hair under the ground), so a block or a label on
+ * the near crust stays seen. The eye inside the planet hides nothing (the drawn body has only an outside). Pure.
  */
 export function behindEarth(
-  g: EarthBody, ox: number, oy: number, oz: number, px: number, py: number, pz: number, share = 0.99,
+  g: EarthBody, ox: number, oy: number, oz: number, px: number, py: number, pz: number, share = EARTH_BODY_SHARE,
 ): boolean {
   const [sx, sy, sz] = g.semi ?? [g.radius, g.radius, g.radius]
   const qx = (ox - g.centre[0]) / (sx * share), qy = (oy - g.centre[1]) / (sy * share), qz = (oz - g.centre[2]) / (sz * share)

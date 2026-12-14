@@ -499,6 +499,10 @@ describe('a place on Earth reads in the View panel (owner, 2026-12-13: "previous
     const html = renderToString(createElement(ViewAtPanel))
     expect(html).toContain('Surface')
     expect(html).toContain(formatLatLonDeg(48.8566, 2.3522))
+    // In the place's own grid, the cell beside K, read and copied like the rest.
+    const grid = html.match(/<dl class="stats stats--axes">(.*?)<\/dl>/)![1]
+    expect(grid).toMatch(/<dt class="">K<\/dt>.*?<\/div><div><dt class="">Surface<\/dt><dd><button class="copy" title="Tap to copy">/)
+    expect(grid).toContain(formatLatLonDeg(48.8566, 2.3522))
   })
 
   it('a block selected on the globe: the place it stands on reads too', () => {
@@ -508,10 +512,15 @@ describe('a place on Earth reads in the View panel (owner, 2026-12-13: "previous
     expect(html).toContain(formatLatLonDeg(-33.8688, 151.2093))
   })
 
-  it('nowhere off the ground: no line (a coordinate in the dark, ideaspace)', () => {
+  it('nowhere off the ground: the cell held in place, unseen, saying nothing (a coordinate in the dark, ideaspace)', () => {
+    const unseen = /<div class="stats__unseen" aria-hidden="true"><dt>Surface<\/dt>/
     cs().viewAt({ x: 123n, y: 456n, z: 789n }, 0, 'A COORD')
-    expect(renderToString(createElement(ViewAtPanel))).not.toContain('Surface')
+    let html = renderToString(createElement(ViewAtPanel))
+    expect(html).toMatch(unseen)
+    expect(html).not.toContain('<dt class="">Surface</dt>')
     cs().viewAt(surfacePosition(10, 10), 1, 'A COORD')
-    expect(renderToString(createElement(ViewAtPanel))).not.toContain('Surface')
+    html = renderToString(createElement(ViewAtPanel))
+    expect(html).toMatch(unseen)
+    expect(html).not.toContain(formatLatLonDeg(10, 10))
   })
 })

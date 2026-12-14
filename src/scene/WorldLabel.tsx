@@ -15,10 +15,10 @@
  * lag behind the cube it is supposed to be stuck to.
  */
 
-import { useEffect, useMemo, useRef, type MutableRefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, type MutableRefObject } from 'react'
 import { Text } from '@react-three/drei'
 import { useFrame, type RootState } from '@react-three/fiber'
-import { Group, Quaternion, Vector3, type Object3D } from 'three'
+import { Group, Quaternion, Vector3, type Material, type Object3D } from 'three'
 import { WORLD_FONT } from '../lib/font'
 import { CREDIT_FADE, LABEL_GAP_PX, MARK_RECEDE_FLOOR, NAME_FADE, fadeShare, labelLiftPx, projScaleOf, recedeShare, shapeTopPx, type LabelShape } from '../lib/markerSize'
 import { bearingDepth } from '../lib/bearing'
@@ -121,6 +121,13 @@ function fadeTo(t: FadingText | null, base: number, alpha: number): void {
   if (!shown) return
   if (t.fillOpacity !== base * alpha) t.fillOpacity = base * alpha
   if (t.outlineOpacity !== alpha) t.outlineOpacity = alpha
+}
+
+/** Whether a line is tested against the depth buffer: its fill and its outline both (troika draws them as two materials). */
+function depthTested(t: Object3D | null, on: boolean): void {
+  const m = (t as { material?: Material | Material[] } | null)?.material
+  if (!m) return
+  for (const x of Array.isArray(m) ? m : [m]) if (x.depthTest !== on) x.depthTest = on
 }
 
 /**
@@ -260,9 +267,16 @@ interface Props {
    * label hides while the line from the eye to its anchor passes through the WGS84 ground (lib/earthBody.ts
    * behindEarth), as what it names is hidden by the planet's depth (owner, 2026-12-13: "i shouldnt be able to see
    * blocks that are occluded by the wgs84"). Asked every frame; a label is lifted clear of its mark on screen, so the
-   * planet's depth alone let a far-side block's name peek over the limb.
+   * planet's depth alone let a far-side block's name peek over the limb. Such a label takes no depth test: it is a
+   * flat card at its mark's depth, so over the disc the body cut it in half ("PRIME M|ERIDIAN"); the horizon test is
+   * what hides it, whole.
    */
   occluder?: () => EarthBody | null
+  /**
+   * Whether it is tested against the depth buffer: by default, unless the horizon hides it (`occluder`). Off for a
+   * label that names a solid it stands on or over and should never be cut by (the planet's own EARTH, over its pole).
+   */
+  depthTest?: boolean
 }
 
 /** How far under the name's middle its credit line's middle is, in the name's line heights. */
@@ -278,6 +292,7 @@ export function subBottom(subScale: number): number {
 export function WorldLabel({
   text, color, at, follow, offset = [0, 0, 0], offsetPx = [0, 0], px = 14, opacity = 1, fade, align = 'left',
   small, smallScale = 0.68, sub, subScale = 0.72, subColor, subOpacity = 0.7, clear, fromCamera, recede, side, occluder,
+  depthTest,
 }: Props): JSX.Element {
   const group = useRef<Group>(null)
   const inner = useRef<Group>(null)
@@ -285,6 +300,13 @@ export function WorldLabel({
   const line = useRef<FadingText>(null)
   const second = useRef<FadingText>(null)
   const caption = useRef<FadingText>(null)
+  // A label the planet's horizon hides (`occluder`) draws over the body, whole, and never through it (see occluder).
+  const overBody = depthTest === undefined ? occluder !== undefined : !depthTest
+  const hasSmall = small !== undefined
+  const hasSub = sub !== undefined
+  useLayoutEffect(() => {
+    for (const t of [line.current, second.current, caption.current]) depthTested(t, !overBody)
+  }, [overBody, hasSmall, hasSub])
   const scratch = useMemo(() => new Vector3(), [])
   const parentTurn = useMemo(() => new Quaternion(), [])
   // How much of it shows where it stands against the HUD: 1 clear, 0 against a control, eased between.

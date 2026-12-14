@@ -21,10 +21,10 @@
  */
 
 import { useTv } from '../store/useTv'
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { BackSide, BufferGeometry, Float32BufferAttribute } from 'three'
-import { COAST, EARTH, MERIDIAN } from '../lib/palette'
+import { BG, COAST, EARTH, MERIDIAN } from '../lib/palette'
 import { GRID_RADIUS, cellDelta, stepFor, type Position, type ViewAxes } from '../lib/space'
 import { EARTH_RADIUS_KM, formatLatLonDeg, originCsMetres, surfaceHit, surfaceVertex } from '../lib/earthSurface'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
@@ -32,7 +32,7 @@ import { viewHyperspace } from '../store/useHyperspace'
 import { useCoastline } from '../hooks/useCoastline'
 import { WorldLabel } from './WorldLabel'
 import { useDrawReach } from './buildZoom'
-import { rayEntersEarth, wgs84Semi, type EarthBody } from '../lib/earthBody'
+import { EARTH_BODY_SHARE, rayEntersEarth, wgs84Semi, type EarthBody } from '../lib/earthBody'
 
 /** §9.7: 1 km = 1000 * 2^33 gibsons. */
 const GIBSONS_PER_KM = 1000n * (1n << 33n)
@@ -97,13 +97,20 @@ export function earthDrawReach(): number {
   return Math.max(GRID_RADIUS * 8, useDrawReach.getState().reach)
 }
 
-/** The body's size, as a share of the WGS84 ground: a hair under it, so the near side's lines and dots are never z-fought away. */
-export const EARTH_BODY_SHARE = 0.995
+// The body's size as a share of the WGS84 ground, the share the horizon test hides by too (lib/earthBody.ts).
+export { EARTH_BODY_SHARE }
 /** The body takes no ray: the shell behind it does (see Earth). */
 const noRaycast = (): void => {}
 
 /** The body draws before every other solid (renderOrder), so its depth is in before they are tested against it. */
 export const EARTH_BODY_ORDER = -3
+
+/**
+ * The globe Earth draws now (drawnGlobe, as its own render computed it), or null while it draws none: what a tap in
+ * VIEW asks whether the finger is on the planet (scene/ViewTapLayer.tsx earthUnder, earthUnderTap), so the tap is
+ * tested against exactly the globe on screen, and a finger held down asks every frame without working it out again.
+ */
+export const drawnEarth: { current: EarthInRender | null } = { current: null }
 
 /**
  * Where the ray (render space) first meets the WGS84 ground of `globe`, as a place on Earth: its position in
@@ -212,6 +219,13 @@ export function Earth({ axes }: Props): JSX.Element | null {
   // Its labels hide behind it, as its lines do by its depth (WorldLabel occluder).
   const behind = useCallback(() => globe, [globe])
 
+  // The globe on screen, for a tap to be asked against (drawnEarth).
+  const shown = globe && graticule ? globe : null
+  useLayoutEffect(() => {
+    drawnEarth.current = shown
+    return () => { if (drawnEarth.current === shown) drawnEarth.current = null }
+  }, [shown])
+
   useEffect(() => () => {
     if (!graticule) return
     graticule.blue.dispose()
@@ -224,9 +238,12 @@ export function Earth({ axes }: Props): JSX.Element | null {
   return (
     <>
       <group position={globe.centre}>
-        {/* The planet's body: the solid the depth buffer needs, and nothing
-            on screen of its own (colorWrite off), so the lines, the coast and
-            the landfalls on the near side are what show of it, as before.
+        {/* The planet's body: the solid the depth buffer needs, painted the
+            page's own background (BG, no fog, no tone mapping), so it looks
+            like the empty space it always did and the lines, the coast and the
+            landfalls on the near side are what show of it, as before. Painted,
+            not depth alone: anything drawn behind the scene with no depth test
+            (a nebula's cloud, composited first) is covered by it too.
             Opaque (owner, 2026-12-13: "I dont know why I can see inside of
             the earth. it should be opaque"; "i shouldnt be able to see blocks
             that are occluded by the wgs84"): its FRONT faces, the WGS84
@@ -245,7 +262,7 @@ export function Earth({ axes }: Props): JSX.Element | null {
           raycast={noRaycast}
         >
           <sphereGeometry args={[1, 48, 24]} />
-          <meshBasicMaterial colorWrite={false} />
+          <meshBasicMaterial color={BG} fog={false} toneMapped={false} />
         </mesh>
         {/* The planet's tap: its back faces, drawn as nothing (no colour, no
             depth), so the raycaster meets the planet where the ray LEAVES it,
@@ -269,6 +286,8 @@ export function Earth({ axes }: Props): JSX.Element | null {
           <sphereGeometry args={[1, 32, 16]} />
           <meshBasicMaterial colorWrite={false} depthWrite={false} side={BackSide} />
         </mesh>
+        {/* The planet's name, over its north pole: never hidden by the horizon (from most sides the pole stands just
+            behind the limb, and the name is the planet's, not a place's on it), nor cut by the body (no depth test). */}
         <WorldLabel
           text={`EARTH\nr 6371 km`}
           color={EARTH}
@@ -277,7 +296,7 @@ export function Earth({ axes }: Props): JSX.Element | null {
           offset={[0, 0.8, 0]}
           px={11}
           opacity={0.9}
-          occluder={behind}
+          depthTest={false}
         />
       </group>
       <lineSegments geometry={graticule.blue} frustumCulled={false}>

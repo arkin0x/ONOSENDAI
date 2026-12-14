@@ -169,7 +169,7 @@ async function run(size) {
   check(series.every((s) => s.scaleExp <= before.scaleExp), `${size.name}: the zoom never went up from 2^${before.scaleExp} (${series.map((s) => s.scaleExp).join(',')})`)
   check(series.every((s) => s.orbit <= before.orbit * 1.02), `${size.name}: the orbit never grew from ${before.orbit} (${series.map((s) => s.orbit).join(',')})`)
   check(series.every((s) => s.fromCentre <= before.fromCentre * 1.02), `${size.name}: the camera never backed off Earth (the globe never shrank) from ${before.fromCentre} (${series.map((s) => s.fromCentre).join(',')})`)
-  if (size.touch && process.env.GLOBE !== '0') await globeTap(page, size)
+  if (size.touch && process.env.GLOBE !== '0') { await globeTap(page, size); await limbCube(page, size); await viewPanel(page, size) }
   if (size.touch && process.env.PORTS !== '0') await portTap(page, size)
   await ctx.close()
 }
@@ -244,9 +244,17 @@ async function globeTap(page, size) {
     return (pb[0] - pa[0]) * fwd.x + (pb[1] - pa[1]) * fwd.y + (pb[2] - pa[2]) * fwd.z
   }, [c0.cursor, c1.cursor])
   check(moved.some((m) => m !== 0) && along > -0.5, `${size.name}: a tap beside the cursor moves it on the plane, never toward the eye (moved ${JSON.stringify(moved)}, toward the eye ${(-along).toFixed(2)} cells)`)
+}
+
+/**
+ * The View panel says the place: the globe tapped once more, the menu opened, its Surface read and photographed. Last
+ * of all: headless swiftshader under a loaded machine at times loses its renderer as the menu opens over the scene.
+ */
+async function viewPanel(page, size) {
   // The View panel says the place (last: headless swiftshader at times loses its renderer as the menu opens over
   // the scene): the globe tapped again, the menu opened, the panel read.
-  const g3 = (await globeOnScreen(page)) ?? g
+  const g3 = await globeOnScreen(page)
+  if (!g3) { check(false, `${size.name}: the globe on screen for the View panel`); return }
   await tap(page, size, g3.x + g3.r * 0.4, g3.y + g3.r * 0.25)
   await settle(page, 3000)
   const again = await look(page)
@@ -262,9 +270,88 @@ async function globeTap(page, size) {
       return row ? row.nextElementSibling?.textContent ?? '' : ''
     })
     await settle(page, 600)
-    await page.screenshot({ path: `${OUT}/${name}-3-view-panel.png`, timeout: 120_000 })
+    await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-globe-3-view-panel.png`, timeout: 120_000 })
     check(!!said && (again.focus ?? '').endsWith(said), `${size.name}: the View panel says the place (${said})`)
   }
+}
+
+/**
+ * The selected block near the limb (review of round 4): compass EARTH once more, and the landfall nearest 85% of the
+ * globe's radius off its middle on screen, on the near side, made the scrubbed block and the destination (the yellow
+ * cube, spinning, its BLOCK n over it). Whole over the planet: drawn with no depth test, so it never sinks into the
+ * body; its label whole too. Photographed with the EQUATOR and PRIME MERIDIAN labels over the disc.
+ */
+async function limbCube(page, size) {
+  // The menu the View panel was read in, shut.
+  const open = await page.evaluate(() => !!document.querySelector('.hud--menu'))
+  if (open) {
+    const menu = await page.evaluate(() => { const b = document.querySelector('.hamburger-menu'); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })
+    if (menu) { await tap(page, size, menu.x, menu.y); await settle(page, 1200) }
+  }
+  if (!(await compassEarth(page, size))) return
+  const g = await globeOnScreen(page)
+  if (!g) { check(false, `${size.name}: the globe on screen for the limb cube`); return }
+  // The planet's own labels, as they stand: shown or not, on screen where, and whether the body's depth can cut them.
+  const named = await page.evaluate(() => {
+    const cam = window.__camera
+    const out = []
+    window.__scene.traverse((o) => {
+      if (typeof o.text !== 'string' || !/^(EARTH\n|EQUATOR|PRIME MERIDIAN)/.test(o.text)) return
+      let shown = true
+      for (let p = o; p; p = p.parent) if (!p.visible) shown = false
+      const v = o.getWorldPosition(o.position.clone()).project(cam)
+      out.push({ text: o.text.replace('\n', ' '), shown, x: Math.round((v.x + 1) / 2 * innerWidth), y: Math.round((1 - v.y) / 2 * innerHeight), depthTest: [].concat(o.material).map((m) => m.depthTest) })
+    })
+    return out
+  })
+  console.log(`${size.name}: the planet's labels ${JSON.stringify(named)}`)
+  check(named.length > 0 && named.every((l) => l.depthTest.every((d) => d === false)), `${size.name}: the planet's labels draw over its body, never cut by it`)
+  const pick = await page.evaluate(async ([gx, gy, gr]) => {
+    const { getStopByHeight, useHyperspace } = await import('/src/store/useHyperspace.ts')
+    const { stopPosition } = await import('/src/hud/HyperspacePanel.tsx')
+    const { markerCentre } = await import('/src/lib/space.ts')
+    const { alignedOrigin } = await import('/src/store/useCyberspace.ts')
+    const s = window.__store.getState()
+    const cam = window.__camera
+    const o = alignedOrigin(s.anchor, s.scaleExp)
+    const tip = useHyperspace.getState().tipHeight ?? 0
+    let shell = null
+    window.__scene.traverse((m) => { if (m.isMesh && m.geometry?.type === 'SphereGeometry' && typeof m.__r3f?.handlers?.onClick === 'function') shell = m })
+    const middle = shell.getWorldPosition(shell.position.clone())
+    let best = null
+    for (let h = tip; h > tip - 20000 && h > 0; h--) {
+      const stop = getStopByHeight(h)
+      if (!stop || stop.kind !== 'landfall') continue
+      const c = markerCentre(stopPosition(stop), o, s.scaleExp, s.axes())
+      const w = cam.position.clone().set(c[0], c[1], c[2])
+      const v = w.clone().project(cam)
+      const x = (v.x + 1) / 2 * innerWidth, y = (1 - v.y) / 2 * innerHeight
+      const off = Math.hypot(x - gx, y - gy) / gr
+      // The near side: nearer the eye than the planet's middle is.
+      if (cam.position.distanceTo(w) >= cam.position.distanceTo(middle)) continue
+      const score = Math.abs(off - 0.85) + (y < 200 || y > innerHeight - 300 ? 1 : 0)
+      if (!best || score < best.score) best = { height: h, x: Math.round(x), y: Math.round(y), off: Math.round(off * 100) / 100, score }
+    }
+    if (best) useHyperspace.setState({ scrubHeight: best.height, destination: best.height })
+    return best
+  }, [g.x, g.y, g.r])
+  if (!pick) { check(false, `${size.name}: a landfall near the limb`); return }
+  await settle(page, 2500)
+  const seen = await page.evaluate((h) => {
+    let cube = null
+    let label = null
+    window.__scene.traverse((o) => {
+      if (o.isMesh && o.userData?.height === h && o.material?.color?.getHexString?.() === 'ffff00') cube = o
+      if (o.text === `BLOCK ${h}`) label = o
+    })
+    const shown = (o) => { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true }
+    const depthOff = (o) => [].concat(o.material).every((m) => m.depthTest === false)
+    return { cube: !!cube, cubeShown: cube ? shown(cube) : null, cubeDepthOff: cube ? depthOff(cube) : null, label: !!label, labelShown: label ? shown(label) : null, labelDepthOff: label ? depthOff(label) : null }
+  }, pick.height)
+  await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-globe-5-limb-cube.png`, timeout: 120_000 })
+  console.log(`${size.name}: the selected cube near the limb: ${JSON.stringify(pick)} ${JSON.stringify(seen)}`)
+  check(seen.cube && seen.cubeShown && seen.cubeDepthOff, `${size.name}: the selected cube near the limb drawn whole, over the body (${JSON.stringify(seen)})`)
+  check(seen.label && seen.labelShown && seen.labelDepthOff, `${size.name}: its BLOCK label drawn whole, over the body`)
 }
 
 /**

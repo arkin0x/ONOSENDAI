@@ -102,7 +102,7 @@ async function open(size) {
     window.__store.setState({ focusChain: () => chain, events: [...s.events] })
   }, PAD)
   await page.waitForTimeout(600)
-  // A returning player's WHAT CHANGED card (store/whatChanged.ts) over everything: GOT IT.
+  // Any card over everything (a tour toast): its GOT IT.
   await dismissCard(page)
   return { ctx, page }
 }

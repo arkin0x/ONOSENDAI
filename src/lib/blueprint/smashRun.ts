@@ -35,6 +35,8 @@ import { heldFromEntry } from '../inventory'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, compiles, dropStep, missLine, relayAsker, smashGroup, type Found, type SmashDeps } from './smash'
 import { readRecord, toolCount, type Prize, type RecordEvent } from './format'
 import { isCompiler, isQuarry } from '../terrain/terrainDb'
+import { blockName } from '../terrain/blocks'
+import { flareSlotOf } from '../flare/flareItem'
 import type { ToyRow } from './blueprintDb'
 import { noteMining } from '../../store/miningStats'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from '../../store/tourBuilds'
@@ -49,7 +51,7 @@ const slotWord = (at: number): string => (at >= 0 ? `: slot ${at + 1}` : '')
 
 /** Start the smash hold at the block under the cross: COMPILER_HOLD_MS with the Compiler, BARE_HOLD_MS bare (lib/blueprint/smash.ts). */
 export function holdSmash(): void {
-  // The tour builds nothing (store/tourBuilds.ts): F starts no hold and no swing.
+  // The tour builds nothing (store/tourBuilds.ts): R starts no hold and no swing.
   if (tourBuildsNothing()) { useTerrain.getState().say(TOUR_BUILDS_NOTHING); return }
   const s = terrainSession
   const hit = terrainCursor.hit
@@ -249,7 +251,11 @@ export function takeToy(rowKey: string): boolean {
   if (toy.prize.type === 'tool' && (!field || field.owner !== (me || 'local') || !fieldLoaded(field))) { useTerrain.getState().say(NOT_LOADED_LINE); return false }
   // With no storage here the inventory is this visit's alone: said once the tool is in it.
   const memoryOnly = toy.prize.type === 'tool' && field?.kept === 'memory'
-  if (toy.prize.type === 'tool' && toy.prize.tool === 'quarry-charge') {
+  if (toy.prize.type === 'tool' && toy.prize.tool === 'beacon-flare') {
+    // One flare in the colour it was built with, kept for good (lib/flare/flareItem.ts).
+    useTerrain.getState().gainFlare(toy.prize.block)
+    useTerrain.getState().say(`${blockName(toy.prize.block)} Beacon Flare${slotWord(useTerrain.getState().inventory.hotbar.indexOf(flareSlotOf(toy.prize.block)))}.`)
+  } else if (toy.prize.type === 'tool' && toy.prize.tool === 'quarry-charge') {
     // No cap: each compile adds its count (DECK-0010 §8.6). The line names the slot they are in, wherever it is (any
     // slot takes anything: owner, 2026-12-05), or none when every slot is full and they are off the bar.
     const n = toolCount(toy.prize)

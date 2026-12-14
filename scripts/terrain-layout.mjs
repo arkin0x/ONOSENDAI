@@ -70,13 +70,12 @@ const BOXES = {
   jump: '.walkside',
   look: '.orbsquare',
   commit: '.touchops',
-  hint: '.terrain-hint__box',
   air: '.terrain-air',
   airhint: '.terrain-air__hint',
   stay: '.chunklock',
 }
 /** TERRAIN's own HUD: with the menu open none may stand over its columns (hidden under it on a phone, as WALK's pad is). */
-const TERRAIN = { hotbar: '.terrain-hotbar', survey: '.terrain-tools__slot--survey', place: '.terrain-act--place', hint: '.terrain-hint__box', cross: '.terrain-crosshair', air: '.terrain-air' }
+const TERRAIN = { hotbar: '.terrain-hotbar', survey: '.terrain-tools__slot--survey', place: '.terrain-act--place', cross: '.terrain-crosshair', air: '.terrain-air' }
 // The carried block (.terrain-held) is under everything by design, menu included, so it is not measured.
 
 /** What stands round the cross: the smash preview's line, the message's text, the hold ring and its name plate. */

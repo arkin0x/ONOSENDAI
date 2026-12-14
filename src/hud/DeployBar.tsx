@@ -137,7 +137,8 @@ import { useBuilder } from '../store/useBuilder'
 import { mainPlacing } from '../store/mainPlace'
 import { canStepCursor, stepCursor } from '../store/cursorStep'
 import type { MoveName } from '../lib/moves'
-import { cursorMoveKeys, type CursorMoveKey } from './cursorMoves'
+import { cursorMoveKeys, swappedMoveKeys, type CursorMoveKey } from './cursorMoves'
+import { MAIN_VIEW_MODES, useEffectiveModes } from '../store/modeOrder'
 import { Key } from '../terrain/TerrainKey'
 import { useWorkshop } from '../store/useWorkshop'
 import { ItemIcon } from './ItemIcon'
@@ -515,6 +516,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // The main button, for Ctrl+Enter (pressMain); none while HOSAKA's ask has its row.
   const mainRef = useRef<HTMLButtonElement | null>(null)
   const pending = useShards((s) => s.pending)
+  // Past the tour (only MAIN and VIEW): the MOVE card's arrows stand in NUDGE's swapped places (moveCard, below).
+  const pastTour = useEffectiveModes() === MAIN_VIEW_MODES
   const shard = useShards((s) => (s.pending?.type === 'shard' ? s.pendingShard() : null))
   // EDIT: a shard you hid, being moved. Its old region (a string, so the bar
   // re-renders only when it changes) says whether the move leaves its bag,
@@ -960,9 +963,12 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // under the 6 direction buttons"). NUDGE's pad, its + and − with it, stands down while the cards are up.
   // A VIEW places at any distance, so the number has no cap and no warning colour. The nine keys stand as one 3 by 3 pad
   // where the card's picture stands on the others, so the card is no taller than any other.
-  // Their keys are printed with a mouse in VIEW (the arrow keys, R, F, Q and E); over MAIN those keys walk, so nothing
-  // is printed.
-  const moves = cursorMoveKeys((_letter, arrow) => arrow)
+  // Their keys are printed with a mouse in VIEW (the arrow keys, Q and E); over MAIN those keys walk, so nothing is
+  // printed. FAR and NEAR print none: R and F fly up and down in VIEW now, as Space and C (owner, 2026-12-11), and W and
+  // S, which step FAR and NEAR with NUDGE open, fly while the cards are up (NUDGE shuts under them).
+  // Past the tour in NUDGE's swapped places (owner, 2026-12-11: up, FAR, down over left, NEAR, right), so the two pads match.
+  const sixKeys = cursorMoveKeys((_letter, arrow) => arrow, { away: '', toward: '' })
+  const moves = pastTour ? swappedMoveKeys(sixKeys) : sixKeys
   // E zooms in VIEW, except while a placement from the hotbar is up, when it presses HIDE (usePlaceKey, above).
   const zoomInKey = !overMain && !fromHotbar
   // Never over MAIN, which stays at 2^0 (the row is hidden there too).
@@ -973,7 +979,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const moveKey = (k: CursorMoveKey): JSX.Element => (
     <button key={k.cell} type="button" className={`dcard__btn dmove__key dmove__key--${k.cell} chamfered`} data-cell={k.cell} {...bind(() => stepCursor(k.cell))} disabled={stuck.split(' ').includes(k.cell)} title={overMain ? k.title.replace(/ \(.*\)$/, '') : k.title} aria-label={k.title.replace(/ \(.*\)$/, '')}>
       {k.glyph}
-      {!overMain && <span className="dmove__keyhint" aria-hidden>{k.keyHint}</span>}
+      {!overMain && k.keyHint && <span className="dmove__keyhint" aria-hidden>{k.keyHint}</span>}
     </button>
   )
   const moveCard: DeployCardSpec | null = reachOn ? {

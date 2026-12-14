@@ -53,6 +53,7 @@
  * round"; never the words for upright posture.
  */
 
+import { FLARE_RECIPE, fitsGuide, flareOf } from '../flare/flareRecipe'
 import { arrangementFrom, fitsIsolated, gather, type Cell, type Gathered } from './arrangement'
 import { cellAt, type Arrangement } from './format'
 import { CINDERROCK, COMPILER_RECIPE, GLOWCORE, QUARRY_CHARGE_RECIPE, sameArrangement } from './recipes'
@@ -62,7 +63,7 @@ import { PRIZED } from '../terrain/assay'
 type Read = (x: number, y: number, z: number) => number
 
 /** Which game recipe. */
-export type RecipeId = 'compiler' | 'quarry'
+export type RecipeId = 'compiler' | 'quarry' | 'flare'
 
 /** A game recipe built but not compiling, and why. */
 export interface NearMiss {
@@ -89,12 +90,14 @@ interface Pose {
 const RECIPES: ReadonlyArray<{ id: RecipeId; name: string; recipe: Arrangement }> = [
   { id: 'compiler', name: 'the Compiler', recipe: COMPILER_RECIPE },
   { id: 'quarry', name: 'the Quarry Charge', recipe: QUARRY_CHARGE_RECIPE },
+  // The beacon flare's guide: its centre (the unknown block) takes any block here, in this hint only (fitsGuide).
+  { id: 'flare', name: 'the Beacon Flare', recipe: FLARE_RECIPE },
 ]
 
 /** What a recipe makes, in a sentence: "Won't make Quarry Charges". */
-const MAKES: Readonly<Record<RecipeId, string>> = { compiler: 'the Compiler', quarry: 'Quarry Charges' }
+const MAKES: Readonly<Record<RecipeId, string>> = { compiler: 'the Compiler', quarry: 'Quarry Charges', flare: 'a Beacon Flare' }
 /** The label a near miss's line starts with after the smash: "No Compiler: touching the ground." */
-const NO_PRIZE: Readonly<Record<RecipeId, string>> = { compiler: 'No Compiler', quarry: 'No Quarry Charges' }
+const NO_PRIZE: Readonly<Record<RecipeId, string>> = { compiler: 'No Compiler', quarry: 'No Quarry Charges', flare: 'No Beacon Flare' }
 
 function blocksOf(a: Arrangement): Array<readonly [number, number, number, number]> {
   const out: Array<readonly [number, number, number, number]> = []
@@ -149,6 +152,7 @@ const RECIPE_REACH = 3
 export function recipeOf(a: Arrangement | null): RecipeId | null {
   if (!a) return null
   for (const r of RECIPES) if (sameArrangement(a, r.recipe)) return r.id
+  if (flareOf(a) !== null) return 'flare'
   return null
 }
 
@@ -200,7 +204,7 @@ export function arrangementMiss(a: Arrangement): NearMiss | null {
       for (const [x, y, z, id] of mine) {
         const should = want.get(`${x + ox},${y + oy},${z + oz}`)
         if (should === undefined) { extra = true; break }
-        if (should !== id) wrong.push({ is: id, should })
+        if (!fitsGuide(should, id)) wrong.push({ is: id, should })
       }
       const missing = pose.blocks.length - mine.length
       // Wrong and missing together within the limit, so a label never hides a second fault (review of #982).
@@ -272,9 +276,9 @@ function touchingAt(read: Read, at: Cell, natural?: (x: number, y: number, z: nu
   const hitId = read(at[0], at[1], at[2])
   let best: NearMiss | null = null
   for (const r of allPoses()) for (const pose of r.poses) for (const b of pose.blocks) {
-    if (b[3] !== hitId) continue
+    if (!fitsGuide(b[3], hitId)) continue
     const lo = [at[0] - b[0], at[1] - b[1], at[2] - b[2]] as const
-    if (!pose.blocks.every(([x, y, z, id]) => read(lo[0] + x, lo[1] + y, lo[2] + z) === id)) continue
+    if (!pose.blocks.every(([x, y, z, id]) => fitsGuide(id, read(lo[0] + x, lo[1] + y, lo[2] + z)))) continue
     const touching = touchOf(read, lo, pose, natural)
     if (!touching && !pose.turned) return 'recipe'
     // A natural formation alone is never a recipe built wrong (review of #982).

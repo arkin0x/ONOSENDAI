@@ -20,9 +20,11 @@
  * carries it back with its light winding down. With reduced motion it comes
  * forward, charges and dips, with no streak and few sparks.
  *
- * Everything that glows is light added to the picture (it writes no alpha),
- * so it brightens the world behind it instead of covering it. The sparks are
- * one pool of points, moved in place: nothing is made per frame.
+ * Everything that glows is light over the picture (terrain/compilerGlow.ts),
+ * so it lights the dark world behind it (over bright blocks see there): each
+ * pixel's alpha is its brightest channel, never 0 under a colour, or the
+ * browser may drop the light wherever the hammer's body is not under it. The
+ * sparks are one pool of points, moved in place: nothing is made per frame.
  */
 
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
@@ -30,8 +32,8 @@ import { heldDpr } from '../scene/renderBudget'
 import { useCanvasKept } from '../scene/canvasKeep'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AddEquation, BoxGeometry, BufferAttribute, BufferGeometry, CustomBlending, DoubleSide, DynamicDrawUsage, OneFactor, PlaneGeometry, ShaderMaterial, TorusGeometry,
-  Vector3, type Group, type Mesh, type PerspectiveCamera, type PointLight, type Points,
+  BoxGeometry, BufferAttribute, BufferGeometry, DynamicDrawUsage, PlaneGeometry, TorusGeometry,
+  Vector3, type Group, type Mesh, type PerspectiveCamera, type PointLight, type Points, type ShaderMaterial,
 } from 'three'
 import type { ShardModel } from 'sno-core/shards'
 import { ShardMesh } from '../scene/ShardMesh'
@@ -41,6 +43,7 @@ import { compilerModel } from '../lib/blueprint/compilerModel'
 import { SWING_MS } from '../lib/blueprint/smash'
 import { hammerBusy, hammerPose, newPose, phaseAt, smooth, type HammerPhase } from '../lib/blueprint/hammerAnim'
 import { linearRgb } from '../lib/blueprint/shatter'
+import { BAR_FRAGMENT, BAR_VERTEX, HALO_FRAGMENT, QUAD_VERTEX, SPARK_FRAGMENT, SPARK_VERTEX, TRAIL_FRAGMENT, TRAIL_VERTEX, addMaterial } from './compilerGlow'
 import { preloadSmashSounds } from '../lib/blueprint/smashSound'
 import { useSmashHold } from './smashHold'
 import { hammerClock } from './hammerClock'
@@ -66,83 +69,6 @@ const COLUMN = 1.15
 const SPARKS = { phone: { pool: 160, rate: 140, burst: 50 }, desktop: { pool: 260, rate: 200, burst: 80 } } as const
 const SPARK_FALL = 3.4
 
-/** Light added to the picture, writing no alpha: over the page it brightens what is behind it. */
-const ADD = { blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneFactor } as const
-
-const BAR_VERTEX = /* glsl */ `
-  void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
-`
-const BAR_FRAGMENT = /* glsl */ `
-  uniform vec3 uColor;
-  uniform float uLevel;
-  void main() { gl_FragColor = vec4(uColor * uLevel, 0.0); }
-`
-const QUAD_VERTEX = /* glsl */ `
-  varying vec2 vUv;
-  void main() { vUv = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
-`
-/** A round glow with a white-hot core; uStar adds the four thin rays of a flash. */
-const HALO_FRAGMENT = /* glsl */ `
-  uniform vec3 uColor;
-  uniform float uLevel;
-  uniform float uStar;
-  varying vec2 vUv;
-  void main() {
-    float r2 = dot(vUv, vUv);
-    if (r2 > 1.0) discard;
-    float edge = 1.0 - r2;
-    float core = exp(-r2 * 34.0);
-    float rays = (exp(-abs(vUv.y) * 60.0) * exp(-abs(vUv.x) * 2.6) + exp(-abs(vUv.x) * 60.0) * exp(-abs(vUv.y) * 3.4)) * uStar;
-    float s = (exp(-r2 * 7.0) * 0.55 + core * 1.1 + rays) * edge * uLevel;
-    gl_FragColor = vec4(mix(uColor, vec3(1.0, 0.97, 0.9), min(1.0, core + rays)) * s, 0.0);
-  }
-`
-const SPARK_VERTEX = /* glsl */ `
-  attribute float aFade;
-  attribute float aSize;
-  uniform float uPx;
-  varying float vFade;
-  void main() {
-    vFade = aFade;
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = aFade > 0.0 ? max(1.5, aSize * (0.45 + 0.55 * aFade) * uPx / max(0.05, -mv.z)) : 0.0;
-    gl_Position = projectionMatrix * mv;
-  }
-`
-const SPARK_FRAGMENT = /* glsl */ `
-  varying float vFade;
-  void main() {
-    vec2 d = gl_PointCoord * 2.0 - 1.0;
-    float r2 = dot(d, d);
-    if (r2 > 1.0 || vFade <= 0.0) discard;
-    // White-hot when new, orange, then a dull red as it dies.
-    vec3 c = mix(vec3(0.9, 0.12, 0.02), vec3(1.0, 0.55, 0.12), smoothstep(0.0, 0.5, vFade));
-    c = mix(c, vec3(1.0, 0.96, 0.85), smoothstep(0.55, 1.0, vFade));
-    float s = (exp(-r2 * 5.0) * 0.6 + exp(-r2 * 40.0)) * (1.0 - r2) * min(1.0, vFade * 3.0);
-    gl_FragColor = vec4(c * s * 1.6, 0.0);
-  }
-`
-const TRAIL_VERTEX = /* glsl */ `
-  attribute float aFade;
-  varying float vFade;
-  varying float vSide;
-  void main() { vFade = aFade; vSide = uv.x; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
-`
-const TRAIL_FRAGMENT = /* glsl */ `
-  uniform float uLevel;
-  varying float vFade;
-  varying float vSide;
-  void main() {
-    // White-hot down the middle, orange at the edges.
-    float mid = 1.0 - abs(vSide * 2.0 - 1.0);
-    vec3 c = mix(vec3(1.0, 0.4, 0.06), vec3(1.0, 0.95, 0.85), smoothstep(0.35, 1.0, mid));
-    gl_FragColor = vec4(c * smoothstep(0.0, 0.5, mid) * vFade * vFade * uLevel, 0.0);
-  }
-`
-
-function addMaterial(vertexShader: string, fragmentShader: string, uniforms: Record<string, { value: unknown }>): ShaderMaterial {
-  return new ShaderMaterial({ vertexShader, fragmentShader, uniforms, transparent: true, depthWrite: false, toneMapped: false, side: DoubleSide, ...ADD })
-}
 const tint = (hex: string): Vector3 => new Vector3(...linearRgb(hex))
 
 /** The streak's length, in frames of the head's path. */

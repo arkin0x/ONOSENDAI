@@ -170,6 +170,21 @@ describe('the naming walk, read thinned, comes to the same', () => {
     expect(statuses[0].get(never)).toBe('void')
   })
 
+  it('a naming with the b index tag far past the pages: found by one #b filter either way, and a b alone names nothing (cyberspace #142)', { timeout: 60_000 }, async () => {
+    const sk = generateSecretKey()
+    const author = getPublicKey(sk)
+    const [indexed, bOnly] = [getPublicKey(generateSecretKey()), getPublicKey(generateSecretKey())]
+    // Oldest first: the naming with b at the very start, a b alone for the other key, then 12,000 moves (past the 10,000 the pages read).
+    const held = Array.from({ length: 12_002 }, (_, i) => action(sk, T0 - 20_000 + i, i === 1 ? [['builder', indexed], ['b', indexed]] : i === 2 ? [['b', bOnly]] : []))
+    const statuses = await sameBothWays([{ author, keys: [indexed], at: T0, held }])
+    expect(statuses[0].get(indexed)).toBe('valid')
+    const asked = relay.asked as Filter[]
+    expect(asked.filter((f) => (f as Record<string, unknown>)['#b'])).toHaveLength(1)
+    expect(asked.filter((f) => f.limit === NAMING_PAGE && !(f as Record<string, unknown>)['#b'])).toHaveLength(0)
+    const bAlone = await sameBothWays([{ author, keys: [bOnly], at: T0, held: held.slice(0, 300) }])
+    expect(bAlone[0].get(bOnly)).toBe('void')
+  })
+
   it('a relay in trouble is trouble either way, and a key\'s own layers are still asked as before', async () => {
     const author = getPublicKey(generateSecretKey())
     relay.trouble = 'unreachable'
@@ -205,6 +220,8 @@ describe('what is kept whole is what the walk decides on', () => {
       ['an `all`', { ...base, tags: [['builder-retire', 'all']] }, true],
       ['a bare tag name', { ...base, tags: [['builder']] }, true],
       ['an R tag alone', { ...base, tags: [['R', 'k']] }, false],
+      ['a naming with its b', { ...base, tags: [['A', 'hop'], ['builder', 'k'], ['b', 'k']] }, true],
+      ['a b tag alone', { ...base, tags: [['b', 'k']] }, false],
       ['a near name', { ...base, tags: [['builders', 'k'], ['Builder', 'k']] }, false],
       ['no tags', { ...base, tags: [] }, false],
       ['tags not a list', { ...base, tags: 'builder' }, false],

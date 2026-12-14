@@ -83,7 +83,7 @@ describe('where the line stands (planLine)', () => {
     expect(r.top >= 160 + LINE_CLEAR || r.left >= 284 + LINE_CLEAR || r.right <= 284 - LINE_CLEAR).toBe(true)
   })
 
-  it('a first visit\'s steps over the bar, reaching toward the cross: the line goes round them, never above the cut', () => {
+  it('the strip over the bar, reaching toward the cross: the line goes round it, never above the cut', () => {
     const hotbar = box(9, 700, 342, 44)
     const steps = box(20, 470, 320, 60)
     const s = plan({ vw: 360, vh: 800 }, hotbar, [hotbar], null, [], [{ ...steps, kind: 'steps' as const }], TEXT)!
@@ -103,7 +103,7 @@ describe('where the line stands (planLine)', () => {
     expect(planLine({ vw: 412, vh: 915 }, phoneBar, [phoneBar, box(0, 864, 412, 51)], tall, [], [], TEXT)).toBe(LINE_HOLD)
   })
 
-  it('no room round the first visit\'s steps: in their place, and they give way while it shows', () => {
+  it('no room round the strip over the tools: in its place, and it gives way while the line shows', () => {
     const hotbar = box(9, 700, 342, 44)
     // The steps fill the only room under the cut; controls on either side and under them.
     const steps = box(8, 470, 344, 70)

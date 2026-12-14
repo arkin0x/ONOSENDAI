@@ -60,6 +60,13 @@ export function fingerInput(): boolean {
 /** Set by hand (tests, the layout script). */
 export function setFingerInput(on: boolean): void { set(on) }
 
+/** Hear every change of fingerInput (the centre reticle's free mark, hooks/useMouseLock.ts); returns what stops it. */
+export function onFingerInputChange(l: () => void): () => void {
+  attach()
+  listeners.add(l)
+  return () => { listeners.delete(l) }
+}
+
 /** fingerInput, re-rendered whenever it changes. */
 export function useFingerInput(): boolean {
   return useSyncExternalStore(

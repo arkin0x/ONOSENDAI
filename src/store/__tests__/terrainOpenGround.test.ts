@@ -69,6 +69,7 @@ import { LayerCache, type LayerCacheLike } from '../../lib/terrain/layerCache'
 import { builderRecord, forgetBuilderRecords } from '../../lib/terrain/builderKey'
 import { CELLS, chunkKey, chunkOf, type ChunkBase } from '../../lib/terrain/coords'
 import { generate } from '../../lib/terrain/generate'
+import { GROUND_WRITE_REVISION } from '../../lib/terrain/groundRevision'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { readLayer, type KeyStatus } from '../../lib/terrain/layerReader'
 import { LAYER_KIND, builderKeyValid, changesOf, encodePlane, encodeRuns, inHome, layerTags, parsePlaintext, plaintextJson, type LayerPlaintext, type PlaneObject, type StackLayer } from '../../lib/terrain/blockLayer'
@@ -323,7 +324,7 @@ describe('in a home whose owner developed after you surveyed', () => {
     const mine = published.filter((e) => e.kind === LAYER_KIND)
     expect(mine.length).toBeGreaterThan(0)
     const p = await opened(mine.at(-1)!, base)
-    expect(p.planes.find((x) => x.plane === base.plane)).toMatchObject({ survey: true, ground: 3 })
+    expect(p.planes.find((x) => x.plane === base.plane)).toMatchObject({ survey: true, ground: GROUND_WRITE_REVISION })
     expect(await noOpenGroundWritten(mine, base)).toEqual(mine.map(() => true))
   })
 })
@@ -391,7 +392,7 @@ describe('your own plane, developed by a later build on this device', () => {
     expect(out).toHaveLength(1)
     const p = await opened(out[0], base)
     expect(p.planes.map((x) => x.plane)).toEqual([0, 1])
-    expect(p.planes[0]).toMatchObject({ survey: true, ground: 3 })
+    expect(p.planes[0]).toMatchObject({ survey: true, ground: GROUND_WRITE_REVISION })
     expect(p.planes[1]).toEqual(twin)
   })
 })
@@ -413,7 +414,7 @@ describe('a new key and your other key\'s develop', () => {
     expect(out.length).toBeGreaterThan(0)
     const p = await opened(out[0], base)
     expect(p.planes.map((x) => x.plane)).toEqual([0, 1])
-    expect(p.planes[0]).toMatchObject({ survey: true, ground: 3 })
+    expect(p.planes[0]).toMatchObject({ survey: true, ground: GROUND_WRITE_REVISION })
     expect(p.planes[1]).toMatchObject({ plane: 1, survey: true, ground: 0, surveyed: 1_790_000_050, form: 'diff' })
     expect(useShare.getState().words).not.toContain(NEWER_NEEDED)
   })
@@ -613,11 +614,11 @@ describe('DEVELOP: the write (§3.10a)', () => {
     await readChunks([base, { ...base, y: base.y + 32n }])
     const s = terrainSession!
     await T().survey(key)
-    expect(s.revisions.get(key)!.revision).toBe(3)
+    expect(s.revisions.get(key)!.revision).toBe(GROUND_WRITE_REVISION)
     expect(developOffered(key)).toBe(false)
     await T().develop(key)
-    expect(s.revisions.get(key)!.revision).toBe(3)
-    expect(s.world.slotByKey(key)!.revision).toBe(3)
+    expect(s.revisions.get(key)!.revision).toBe(GROUND_WRITE_REVISION)
+    expect(s.world.slotByKey(key)!.revision).toBe(GROUND_WRITE_REVISION)
     await T().develop(next)
     expect(s.revisions.get(next)!.revision).toBe(0)
     await T().survey(next)
@@ -678,7 +679,7 @@ describe('where DEVELOP is offered (§3.10a rule 1)', () => {
     expect(terrainSession!.surveyedKeys.has(key)).toBe(false)
     // A survey there takes the newest revision, never the stranger's 2 (release 1's follow-up 8).
     await T().survey(key)
-    expect(terrainSession!.revisions.get(key)!.revision).toBe(3)
+    expect(terrainSession!.revisions.get(key)!.revision).toBe(GROUND_WRITE_REVISION)
   })
 
   it('not in someone else\'s home where they built, and not where your other key claims the plane, even at a ground this build does not know', async () => {
@@ -887,7 +888,7 @@ describe('review of #986', () => {
     expect(T().mine({ cell: at(rocks[rocks.length - 1]), normal: [0, 1, 0], distance: 1 })).toBe(true)
     await settle(50)
     await flush('test')
-    expect((await opened(published.filter((e) => e.kind === LAYER_KIND).at(-1)!, base)).planes[0]).toMatchObject({ ground: 3 })
+    expect((await opened(published.filter((e) => e.kind === LAYER_KIND).at(-1)!, base)).planes[0]).toMatchObject({ ground: GROUND_WRITE_REVISION })
     // Before either saw the other, your other device's key surveyed this plane at revision 2, earlier.
     const other = generateSecretKey()
     await holdLayer(me(), other, base, { planes: [surveyOnly(base, 2, 1_790_000_000)], cobuilders: [] }, 1_790_000_100)
@@ -930,14 +931,14 @@ describe('review of #986', () => {
     const own = slot.own!.slice()
     await terrainShareHost.rebase('f'.repeat(64), key, 0, 1, new Set())
     await terrainShareHost.adopt('f'.repeat(64), key, new Map([[5, 9]]))
-    expect(slot.revision).toBe(3)
+    expect(slot.revision).toBe(GROUND_WRITE_REVISION)
     expect(Array.from(slot.own!)).toEqual(Array.from(own))
-    expect(s.revisions.get(key)!.revision).toBe(3)
+    expect(s.revisions.get(key)!.revision).toBe(GROUND_WRITE_REVISION)
   })
 })
 
 describe('the same-key publish waits only where open ground is involved (re-review of #986)', () => {
-  it('a revision 3 publish goes out though another key of yours cannot be checked yet, and asks nothing about it', async () => {
+  it('a survey publish (a revision, the newest: GROUND_WRITE_REVISION) goes out though another key of yours cannot be checked yet, and asks nothing about it', async () => {
     const { base } = await named(HEAD)
     const key = chunkKey(base)
     await T().survey(key)
@@ -958,7 +959,7 @@ describe('the same-key publish waits only where open ground is involved (re-revi
     await flush('test')
     const out = published.filter((e) => e.kind === LAYER_KIND)
     expect(out).toHaveLength(2)
-    expect((await opened(out[1], base)).planes[0]).toMatchObject({ survey: true, ground: 3 })
+    expect((await opened(out[1], base)).planes[0]).toMatchObject({ survey: true, ground: GROUND_WRITE_REVISION })
     expect(useShare.getState().words).not.toContain(HOLD_OTHER_KEYS)
   })
 
@@ -1065,7 +1066,7 @@ describe('a chunk drawn from the device\'s copy alone (review of #1086)', () => 
     expect(shownFromCopy(key)).toBe(false)
     expect(surveyWaits(key)).toBe(false)
     await T().survey(key)
-    expect(terrainSession!.revisions.get(key)!.revision).toBe(3)
+    expect(terrainSession!.revisions.get(key)!.revision).toBe(GROUND_WRITE_REVISION)
   })
 })
 

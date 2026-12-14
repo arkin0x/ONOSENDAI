@@ -51,7 +51,6 @@ for (const size of SIZES) {
     const pm = await import('/src/store/padMode.ts'); pm.enterTerrainMode()
   })
   await page.waitForTimeout(4000)
-  await page.evaluate(async () => { const t = await import('/src/store/useTerrain.ts'); t.useTerrain.setState({ hint: t.HINT_DONE }) })
   await page.getByRole('button', { name: 'LATER' }).click({ timeout: 2000 }).catch(() => {})
 
   if (size.scene) {

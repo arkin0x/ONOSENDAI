@@ -82,7 +82,7 @@ afterEach(() => {
 /** The body of Scene.tsx's Rig, up to the next top-level function. */
 const rigBody = (): string => {
   const src = readFileSync('src/scene/Scene.tsx', 'utf8')
-  const at = src.indexOf('\nfunction Rig(')
+  const at = src.search(/\n(export )?function Rig\(/)
   const end = src.indexOf('\nfunction ', at + 1)
   return src.slice(at, end)
 }

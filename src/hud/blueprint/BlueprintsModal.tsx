@@ -58,7 +58,8 @@ import {
   type FinderView, type RecordView,
 } from '../../lib/blueprint/format'
 import { takeToy } from '../../lib/blueprint/smashRun'
-import { GAME_MAKER, gameNoDeploy, gamePrizeName, isGameCard, isQuarryPrize, toolWhat } from '../../lib/blueprint/gameCard'
+import { GAME_MAKER, gameNoDeploy, gamePrizeName, isGameCard, isFlarePrize, isQuarryPrize, toolWhat } from '../../lib/blueprint/gameCard'
+import { flareModel } from '../../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { ITEM_ORANGE, isItemBlueprint } from '../../lib/blueprint/itemMark'
 import { startPlaceBlueprint } from '../../lib/blueprint/place'
@@ -392,6 +393,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
 /** A prize's model, when it is a shard. */
 function prizeModel(toy: ToyRow): ReturnType<typeof fromPayload> | null {
   if (isQuarryPrize(toy.prize)) return quarryModelNow()
+  if (isFlarePrize(toy.prize)) return flareModel(toy.prize.block)
   if (toy.prize.type !== 'sno') return null
   const s = fromPayload(toy.prize.payload, toy.rowKey)
   return s ? keepOwnTable(s, toy.maker) : null

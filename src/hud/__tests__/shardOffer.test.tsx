@@ -41,7 +41,6 @@ import { canonicalQuaternion, viewAxes } from '../../lib/space'
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Ray, Sprite, SpriteMaterial, Vector3 } from 'three'
 import { useTv } from '../../store/useTv'
 import { noHudApplies } from '../noHud'
-import { STACK_SKIP } from '../../terrain/hintRoom'
 import { useShards, type WorldItem } from '../../store/useShards'
 import { escapeTop } from '../../hooks/useEscape'
 
@@ -467,7 +466,7 @@ describe('a chip for where you no longer are goes', () => {
   })
 })
 
-describe('No HUD and the step box', () => {
+describe('No HUD', () => {
   it('No HUD gives way while a shard is offered, so its chip shows, and comes back once the chip is gone', () => {
     const scene = { on: true, menuOpen: false, menuReachable: true, guided: false, task: false, elsewhere: false, waiting: false }
     expect(noHudApplies(scene)).toBe(true)
@@ -475,10 +474,6 @@ describe('No HUD and the step box', () => {
     const app = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8')
     expect(app).toMatch(/const shardOffered = useShardOffer\(\(s\) => s\.offer !== null\)/)
     expect(app).toMatch(/waiting: chipStops \|\| noticeUp \|\| shardOffered,/)
-  })
-
-  it('the first visit\'s step box leaves the chip out of the stack it measures, so the box never moves for it', () => {
-    expect(STACK_SKIP.split(',').map((x) => x.trim())).toContain('.shardoffer-line')
   })
 })
 

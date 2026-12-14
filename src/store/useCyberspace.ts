@@ -540,7 +540,11 @@ export interface SpectateState {
    * nowhere was. The scene stands there until their chain says otherwise, and
    * stays there if the chain never comes, instead of their spawn (owner,
    * 2026-11-14: "i saw this avatar moving at block 101 yes when i hit
-   * spectate it puts me all the way at his spawn").
+   * spectate it puts me all the way at his spawn"). Where nothing was, or
+   * only something older, their newest action asked alone replaces it as
+   * soon as it is heard (setSpectateKnown; owner, 2026-12-12: "I should be
+   * able to show his current position immediately from the most recent
+   * event in the chain").
    */
   known?: KnownStand | null
 }
@@ -1263,6 +1267,13 @@ export interface CyberspaceState {
    * still being asked (lib/spectator.ts), so FETCHING CHAIN stays up.
    */
   setSpectateChain: (pubkey: string, events: NostrEvent[], status?: 'loading' | 'live' | 'empty' | 'error' | 'partial') => void
+  /**
+   * Where the spectated avatar stands by their newest action, heard before
+   * their chain (lib/spectator.ts): the scene goes there at once, unless
+   * their chain is already in hand, what was known is as new, or you moved
+   * the view off where the spectation began.
+   */
+  setSpectateKnown: (pubkey: string, known: KnownStand) => void
   /** Back to your own head; with a driven view standing (BUILD mode), the view stays where it is. */
   endSpectate: () => void
   /**
@@ -7896,6 +7907,28 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       exploreIndex: keep ? get().exploreIndex : null,
       anchor,
       anchorPlane: moved ? to.plane : get().anchorPlane,
+    })
+  },
+
+  setSpectateKnown: (pubkey, known) => {
+    const prev = get().spectate
+    if (!prev || prev.pubkey !== pubkey || prev.actions.length > 0) return
+    if (prev.known?.lastActive != null && (known.lastActive == null || known.lastActive <= prev.known.lastActive)) return
+    // Where the spectation began (beginSpectate): the view moves on only from there.
+    const was = prev.known ?? spawnOf(pubkey)
+    const next: KnownStand = { ...known, position: { ...known.position } }
+    const lastActive = known.lastActive ?? prev.lastActive
+    if (get().focus?.drive) {
+      const s = get()
+      set({ spectate: { ...prev, known: next, lastActive } })
+      if (samePosition(s.cursor, was.position) && s.anchorPlane === was.plane) s.aimView(next.position, next.plane)
+      return
+    }
+    const s = get()
+    const stays = samePosition(s.anchor, was.position) && s.anchorPlane === was.plane
+    set({
+      spectate: { ...prev, known: next, lastActive },
+      ...(stays ? { anchor: { ...next.position }, anchorPlane: next.plane } : {}),
     })
   },
 

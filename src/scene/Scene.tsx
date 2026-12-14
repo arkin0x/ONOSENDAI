@@ -105,8 +105,10 @@ import { PresenceAvatars } from './PresenceAvatars'
 import { PortalMirrors } from './PortalMirrors'
 import { WorldShards } from './WorldShards'
 import { TerrainLayer } from './TerrainLayer'
+import { FarTerrain } from './FarTerrain'
 import { HxWall } from './HxWall'
 import { PrizeToys } from './PrizeToys'
+import { Flares } from './Flares'
 import { WorldSeeds } from './WorldSeeds'
 import { FarShardDots } from './FarShardDots'
 import { WorldMessages } from './WorldMessages'
@@ -245,6 +247,8 @@ export function World(): JSX.Element {
         <Earth axes={axes} />
         <CyberspaceLattice axes={axes} />
         <TvLayer axes={axes} />
+        {/* Beacon flares burning where TV looks (Flares.tsx). */}
+        <Flares axes={axes} />
       </group>
     )
   }
@@ -292,10 +296,14 @@ export function World(): JSX.Element {
       <PortalMirrors axes={axes} />
       {/* The blocks of the chunks you surveyed, in every mode, and TERRAIN's marks (TerrainLayer). */}
       <TerrainLayer axes={axes} />
+      {/* A far focus (spectating someone, or VIEW away from your field): the blocks round it as of now, where your own field holds none (FarTerrain). */}
+      <FarTerrain axes={axes} />
       {/* In first person, a wall at each nearby 2^X line above h12, in its hX box's colour and named by its height (Settings > hX boundaries). */}
       <HxWall axes={axes} />
       {/* What a smash compiled, waiting where the build stood (PrizeToys). */}
       <PrizeToys axes={axes} />
+      {/* Beacon flares: the fuse while one is lit, then its plume (Flares.tsx). */}
+      <Flares axes={axes} />
       {/* Each seed's bloom, grown here from its DNA and the blocks since it was planted (DECK-0008). */}
       <WorldSeeds axes={axes} />
       {/* The world shards and seeds too small on screen to draw, one dot each; also where their size cull runs (farCull.ts). */}
@@ -330,7 +338,8 @@ export function World(): JSX.Element {
  * Keeps the cursor's controls aligned with what you can actually see.
  *
  * WASD moves along the axes of the snapped `view` frame. That was fine when the
- * only way to change viewpoint was Shift+WASD, which changes that frame. With
+ * only way to change viewpoint was the 90 degree turn (Shift+WASD then, the
+ * arrow keys and the compass's ROT arrows now), which changes that frame. With
  * free orbit the camera can end up anywhere, and orbiting 180 degrees leaves the
  * controls inverted: you press right and the cursor goes left.
  *
@@ -610,7 +619,7 @@ function LensShift(): null {
  * Orbit around the cursor, with the axis views as snap-backs.
  *
  * Free orbit and the 90° axis remapping are both worth having and they do
- * different jobs: orbit is for looking, `Shift+WASD` is for recovering a precise,
+ * different jobs: orbit is for looking, the 90 degree turn (the arrow keys) is for recovering a precise,
  * axis-aligned view once you have finished looking. So changing `view` does not
  * merely remap the axes, it also returns the camera to straight-on.
  */
@@ -666,7 +675,8 @@ function spendCoast(c: Coasting): void {
   c.enableDamping = damping
 }
 
-function Rig(): JSX.Element {
+/** Exported for the test that the black sun stands on the reticle at load (scene/__tests__/blackSunCentred.test.tsx). */
+export function Rig(): JSX.Element {
   const view = useCyberspace((s) => s.view)
   const genesisId = useCyberspace((s) => s.genesisId)
   const focusPubkey = useCyberspace((s) => s.focusPubkey())
@@ -1262,16 +1272,18 @@ function Rig(): JSX.Element {
       // position from CONTINUOUS_SCALE_MIN up, the cursor's rescaled offset
       // when it is away from you. The camera carries by exactly that jump,
       // locked or not, so the orbit's distance and angle survive every zoom
-      // (lib/zoomOrbit.ts; arkinox, 2026-10-01). On the first frame there is
-      // no previous framing to keep.
-      if (prevScale.current >= 0) {
-        const [x, y, z] = carryOrbit(
-          [c.object.position.x, c.object.position.y, c.object.position.z],
-          [smooth.current.x, smooth.current.y, smooth.current.z],
-          [tx, ty, tz],
-        )
-        c.object.position.set(x, y, z)
-      }
+      // (lib/zoomOrbit.ts; arkinox, 2026-10-01). The first frame carries it
+      // too: the boot's framing (straight on, facing the black sun) is kept,
+      // where the target's first move, such as a walker's feet half a cell
+      // under the cursor's middle, used to tip the camera about 1.1 degrees
+      // down, which MAIN's eye then kept, so the sun sat above the reticle
+      // (owner, 2026-12-11).
+      const [x, y, z] = carryOrbit(
+        [c.object.position.x, c.object.position.y, c.object.position.z],
+        [smooth.current.x, smooth.current.y, smooth.current.z],
+        [tx, ty, tz],
+      )
+      c.object.position.set(x, y, z)
       smooth.current.set(tx, ty, tz)
     }
 

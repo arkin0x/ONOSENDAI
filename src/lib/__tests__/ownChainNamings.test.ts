@@ -16,7 +16,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import type { Filter } from 'nostr-tools/filter'
-import { CATCH_UP_OVERLAP_S, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_PAGE, NAMING_PAGES, keyStatusOn, ownChainReader, type AskRelay, type AuthorWalk, type KeyHints, type OwnChain } from '../terrain/builderStatus'
+import { CATCH_UP_OVERLAP_S, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_INDEX_PER_KEY, NAMING_PAGE, NAMING_PAGES, keyStatusOn, ownChainReader, type AskRelay, type AuthorWalk, type KeyHints, type OwnChain } from '../terrain/builderStatus'
 import { eventBytes } from '../slimEvent'
 import { isActionRead, thinAction } from '../terrain/namingPage'
 import type { NostrEvent } from '../events'
@@ -33,8 +33,8 @@ const yes = (): boolean => true
 /** What a relay was asked, and what it handed back. */
 interface Count { asked: Filter[]; events: number; bytes: number }
 const counter = (): Count => ({ asked: [], events: 0, bytes: 0 })
-/** Pages of the author's moves: the questions with a limit (the `#R` ones have none). */
-const pagesOf = (c: Count): Filter[] => c.asked.filter((f) => f.kinds?.[0] === 3333 && f.limit !== undefined)
+/** Pages of the author's moves: the questions with a limit and no tag filter (the `#R` ones have no limit; the `#b` one has one, and is no page). */
+const pagesOf = (c: Count): Filter[] => c.asked.filter((f) => f.kinds?.[0] === 3333 && f.limit !== undefined && !Object.keys(f).some((k) => k.startsWith('#')))
 /** The pages from the newest: limit NAMING_PAGE, no `since` (a catch-up has one). */
 const fromNewest = (c: Count): Filter[] => pagesOf(c).filter((f) => f.limit === NAMING_PAGE && f.since === undefined)
 
@@ -154,11 +154,13 @@ describe('own keys from the own chain: the same answer as the relay', () => {
     })
     // The newest naming of a key named twice is the one kept.
     expect(viaChain.named.get(`${s.author}|${s.k.twice}`)).toBe(T0 + (3_000 - 3) * 30)
-    // Asked: the two `#R` questions, as on every check; whether anything is older than the spawn (noted after); then what
-    // is newer than the confirmed move, from the overlap before it; never the pages from the newest.
-    expect(c.asked.slice(0, 4)).toEqual([
+    // Asked: the two `#R` questions, as on every check; the one `#b` question for the keys they leave (these namings carry
+    // no b, so it finds none: cyberspace #142); whether anything is older than the spawn (noted after); then what is newer
+    // than the confirmed move, from the overlap before it; never the pages from the newest.
+    expect(c.asked.slice(0, 5)).toEqual([
       { kinds: [3333], authors: [s.author], '#R': keys.filter((kk) => HEX.test(kk)) },
       { kinds: [3333], authors: [s.author], '#R': ['all'] },
+      { kinds: [3333], authors: [s.author], '#b': keys.filter((kk) => kk !== s.k.retiredR && kk !== s.k.lateRetired), limit: 7 * NAMING_INDEX_PER_KEY },
       { kinds: [3333], authors: [s.author], until: T0, limit: 2 },
       { kinds: [3333], authors: [s.author], limit: NAMING_PAGE, since: s.chain[s.chain.length - 1].created_at - CATCH_UP_OVERLAP_S },
     ])
@@ -471,11 +473,11 @@ describe('what checking your own key costs on a 20,000-move chain (owner, 2026-1
 
     expect(fromNewest(before)).toHaveLength(NAMING_PAGES)
     expect(before.events).toBeGreaterThanOrEqual(10_000)
-    // The two `#R` questions (a few events at most); the catch-up: one page of what is newer, and one that brings nothing
-    // new (a page short of the limit is not taken as the end).
-    expect(after.asked).toHaveLength(4)
+    // The two `#R` questions (a few events at most); the one `#b` question (this naming carries no b, cyberspace #142); the
+    // catch-up: one page of what is newer, and one that brings nothing new (a page short of the limit is not taken as the end).
+    expect(after.asked).toHaveLength(5)
     expect(pagesOf(after)).toHaveLength(2)
-    expect(firstLoad.asked).toHaveLength(5)
+    expect(firstLoad.asked).toHaveLength(6)
     // Twenty moves 30 s apart in the overlap, the oldest of them again on the closing page, and the spawn on the first load.
     expect(after.events).toBe(Math.floor(CATCH_UP_OVERLAP_S / 30) + 2)
     expect(firstLoad.events).toBe(after.events + 1)

@@ -7,9 +7,19 @@
  * until HOP HERE commits the hop (Enter held in VIEW, or Shift+Enter at once).
  *
  * WALK has its own keys, first-person style (lib/walkKeys.ts): W forward,
- * S back, A and D sideways, Space or R up, C or F down, every press a step
- * (Space and C up and down as you see the world, R and F by where you look);
- * W or S with A or D held steps diagonally, 45 degrees to that side. A held
+ * S back, A and D sideways, Space up, F down, every press a step, up and down as you see the world. On the
+ * teaching list R and C are up and down too, but on its TERRAIN steps R is SMASH (terrain/TerrainView.tsx, heard
+ * first); past the tour R is SMASH and C the CHAT, and
+ * a quick double press of F switches GRAVITY (owner, 2026-12-12: "We should make a rapid F-double-tap turn on gravity.
+ * While gravity is on, a double tap turns it off again. While gravity is on, pressing F does nothing. C can be
+ * remapped to open the Chat. Remap R to smash.");
+ * W or S with A or D held steps diagonally, 45 degrees to that side. Shift
+ * held runs (store/walkHold.ts setRunKey; owner, 2026-12-01: "remap SHIFT so
+ * that it actually makes you run. SHIFT's current function of re-orienting
+ * the world doesn't need a keyboard shortcut"), in WALK and TERRAIN alike,
+ * GRAVITY on or off. Shift with W A S D no longer turns the world 90 degrees
+ * in any mode: the arrow keys do in the tour's HOP, VIEW and SCAN only, never in BUILD, WALK or TERRAIN
+ * (lib/rotateKeys.ts), and the compass's ROT arrows (hud/ViewMenu.tsx) everywhere. A held
  * key walks from the press on (store/walkHold.ts): the keyboard's own
  * repeats, which came after a pause, are ignored. They are answered before anything else, so in WALK Space never
  * commits, scrolls or presses a focused button. Z switches WALK's GRAVITY
@@ -17,9 +27,12 @@
  * from here, since nothing of WALK's is answered with the workshop open.
  *
  * BUILD's Z turns what is lined up a quarter about Y (store/buildTurnKey.ts).
- * Shift with W A S D turns the view 90 degrees on the teaching list (the tour,
- * the newcomer view), but not in its BUILD or with a deploy lined up. Past the tour Shift
+ * The arrow keys turn the view 90 degrees where nothing else owns them (the
+ * teaching list's modes), but not in its BUILD, WALK or TERRAIN (MAIN's look
+ * back along the chain included) or with a deploy lined up; in VIEW past the
+ * tour they step the cursor on screen, Shift held or not. Past the tour Shift
  * has no meaning in VIEW (owner, 2026-12-04): W A S D with Shift are W A S D,
+ * the arrows with Shift are the arrows,
  * the deploy bar pages with PageUp and PageDown and picks with - and =
  * (hud/deploy/DeployCards.tsx), and Shift+Enter is HOP HERE at once.
  */
@@ -33,17 +46,19 @@ import { closeScrubber, useHyperspace } from '../store/useHyperspace'
 import { useTv } from '../store/useTv'
 import { useWorkshop } from '../store/useWorkshop'
 import { useGame } from '../store/useGame'
+import { useDemo } from '../store/useDemo'
 import { useShards } from '../store/useShards'
 import { stepChain, useBuilder, walkChain } from '../store/useBuilder'
 import { useChat } from '../store/useChat'
 import { nextAction, useOffer } from '../store/useOffer'
 import { moveDirection, type MoveName } from '../lib/moves'
-import type { RotateDirection } from '../lib/space'
+import { ARROW_OWNERS, ROTATE_ARROWS, inScroller } from '../lib/rotateKeys'
 import { stepBuild } from '../store/buildStep'
 import { turnByKey } from '../store/buildTurnKey'
 import { useWalk } from '../store/useWalk'
-import { viewVerticalKey, walkHeldDir, walkMove } from '../lib/walkKeys'
-import { holdEnd, holdReleaseAll, holdStart } from '../store/walkHold'
+import { viewVerticalKey, walkHeldDir, walkMove, type WalkKeyEvent } from '../lib/walkKeys'
+import { otherPadPress, pressDown, pressDownUnderGravity } from '../store/downGravity'
+import { holdEnd, holdReleaseAll, holdStart, setRunKey } from '../store/walkHold'
 import { addWalkInputCloser, setWalkMenuCovering, walkMenuCovering } from '../store/walkInput'
 import { canFly, stopFlyHere, useViewFly, type FlyDir } from '../lib/viewFly'
 import { useRegion } from '../store/useRegion'
@@ -53,7 +68,7 @@ import { scanBuying, scanSpace, useScan } from '../store/useScan'
 import { useTerrain } from '../store/useTerrain'
 import { backToLatest, inMainHistory } from '../store/mainHistory'
 import { enterTerrainMode } from '../store/padMode'
-import { oldKeyAnswer, toggleScanVisor, viewKey } from '../store/viewToggle'
+import { toggleScanVisor, viewKey } from '../store/viewToggle'
 import { buildKey } from '../terrain/openBag'
 import { savedByKey } from '../terrain/savedActs'
 import { customModesApply } from '../store/modeOrder'
@@ -76,11 +91,11 @@ const MOVE_KEYS: Record<string, MoveName> = {
   KeyF: 'toward',
 }
 
-const ROTATE_KEYS: Record<string, RotateDirection> = {
-  KeyW: 'up',
-  KeyS: 'down',
-  KeyA: 'left',
-  KeyD: 'right',
+/** What the pointer last pressed: a press inside a panel that scrolls leaves the arrows to it (lib/rotateKeys.ts inScroller). */
+let lastPress: Element | null = null
+const notePress = (e: Event): void => {
+  const t = e.target as Element | null
+  lastPress = t && typeof t.closest === 'function' ? t : null
 }
 
 /**
@@ -111,10 +126,28 @@ export function escapeKey(event: Pick<KeyboardEvent, 'code' | 'defaultPrevented'
   return true
 }
 
+/** Whether `code` is either Shift key. */
+const isShift = (code: string): boolean => code === 'ShiftLeft' || code === 'ShiftRight'
+
+/**
+ * Past the tour R and C are no WALK keys (owner, 2026-12-12): R is SMASH (terrain/TerrainView.tsx, heard first) and C
+ * opens the CHAT. On the teaching list they stay up and down, except R wherever TERRAIN is on (its tour steps): there
+ * TERRAIN hears R first, as SMASH, and it never reaches WALK.
+ */
+const MAIN_NOT_WALK: ReadonlySet<string> = new Set(['KeyR', 'KeyC'])
+
+/** The WALK step a keydown asks for here, or null (lib/walkKeys.ts walkMove, less R and C past the tour). */
+function walkStep(event: WalkKeyEvent): MoveName | null {
+  if (MAIN_NOT_WALK.has(event.code) && customModesApply()) return null
+  return walkMove(event)
+}
+
 /**
  * WALK's own keys (lib/walkKeys.ts), answered before anything else: true
  * when the key was one of them. Only while walking, with the scene not
  * covered and the workshop shut, so the bench keeps its own Z (undo).
+ * Shift is the run (store/walkHold.ts setRunKey), read from every key
+ * going down, so a Shift let go unheard (a lost keyup) ends at the next key.
  */
 export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey' | 'preventDefault'> & { repeat?: boolean }): boolean {
   if (walkMenuCovering() || useWorkshop.getState().open || useGame.getState().session) return false
@@ -122,30 +155,43 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
   // The next press walks, from your head.
   if (inMainHistory()) {
     const plainZ = event.code === 'KeyZ' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
-    if (!walkMove(event) && event.code !== 'Space' && !plainZ) return false
+    if (!walkStep(event) && event.code !== 'Space' && !plainZ) return false
     event.preventDefault()
     if (!event.repeat) backToLatest()
     return true
   }
   if (!useCyberspace.getState().walking) return false
-  const step = walkMove(event)
+  // Not with Cmd: that lets everything go (walkMetaRelease), the run too.
+  if (!event.metaKey) setRunKey(event.shiftKey || isShift(event.code))
+  // Shift itself: the run, and nothing else (never VIEW's fly back or a turn of the view).
+  if (isShift(event.code)) { event.preventDefault(); return true }
+  const step = walkStep(event)
   if (step) {
     event.preventDefault()
+    // F past the tour, DOWN's double press on the keyboard (store/downGravity.ts, as the pad's DOWN; owner, 2026-12-12):
+    // gravity off, F steps down and a quick second F turns gravity on instead of stepping; gravity on, a quick double F
+    // turns it off. A single F under gravity steps nothing, as down never does there; held just before landing on a
+    // bounce it still absorbs it (store/useWalk.ts (E)).
+    if (event.code === 'KeyF' && customModesApply() && !event.repeat) {
+      if (useWalk.getState().gravity ? pressDownUnderGravity() : pressDown() === 'gravity') return true
+    } else if (event.code === 'Space' && !event.repeat) otherPadPress()
     // Held, the key walks from the press on (store/walkHold.ts), so the
     // keyboard's repeats, which begin after a pause, add nothing. With the
     // input closed (a modal up) the key is still WALK's, and holds nothing.
-    // Space and C go up and down as you see the world, R and F by the camera (lib/walkKeys.ts).
+    // Space and C, R and F go up and down as you see the world (lib/walkKeys.ts).
     if (!event.repeat) holdStart(`key:${event.code}`, walkHeldDir(step, viewVerticalKey(event.code)))
     return true
   }
   // Space is WALK's up even when it is not a step (a modifier held):
   // never a commit, a scroll or a press of whatever has focus.
   if (event.code === 'Space') { event.preventDefault(); return true }
-  // GRAVITY on or off. A modifier makes it something else (Ctrl+Z); a
-  // held Z switches it once, not once per repeat.
-  if (event.code === 'KeyZ' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+  // GRAVITY on or off, running or not. A modifier makes it something else
+  // (Ctrl+Z); a held Z switches it once, not once per repeat.
+  if (event.code === 'KeyZ' && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault()
     if (event.repeat) return true
+    // Z breaks an F double press, as Space does: F, Z, F is two Fs apart, never a second gravity switch.
+    otherPadPress()
     const walk = useWalk.getState()
     walk.setGravity(!walk.gravity)
     return true
@@ -153,9 +199,14 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
   return false
 }
 
-/** A key let go: it stops walking, and is no longer held into a diagonal (store/walkHold.ts). */
-export function walkKeyUp(code: string): void {
+/**
+ * A key let go: it stops walking, and is no longer held into a diagonal
+ * (store/walkHold.ts). Shift let go, or any key let go without Shift held,
+ * ends the run.
+ */
+export function walkKeyUp(code: string, shiftKey = false): void {
   holdEnd(`key:${code}`)
+  if (isShift(code) || !shiftKey) setRunKey(false)
 }
 
 /**
@@ -205,7 +256,8 @@ export function walkCancel(): void {
 
 /**
  * VIEW's flying keys past the tour (owner, 2026-12-04: "WASD should move the camera forward left backward right
- * respectively, and SPACE should move UP and C should move DOWN. This is identical to the MAIN mode movement"), and
+ * respectively, and SPACE should move UP and C should move DOWN. This is identical to the MAIN mode movement"; R and F
+ * up and down as Space and C, owner, 2026-12-11), and
  * what each steps the cursor by with NUDGE open (owner, 2026-12-04: "if you open it, WASDC Space will move 1 unit at a
  * time instead of continuous"): the pad's own six arrows, W its FAR and S its NEAR (hud/TouchControls.tsx pad).
  */
@@ -215,7 +267,11 @@ export const VIEW_FLY_KEYS: Readonly<Record<string, { axis: 'key' | 'strafe' | '
   KeyA: { axis: 'strafe', dir: -1, step: 'left' },
   KeyD: { axis: 'strafe', dir: 1, step: 'right' },
   Space: { axis: 'vert', dir: 1, step: 'up' },
-  KeyC: { axis: 'vert', dir: -1, step: 'down' },
+  // R and F are screen-up and screen-down (owner, 2026-12-11: "R and F should do screen-UP and screen-DOWN just like
+  // Space and C (respectively) in both modes, Go and View"). C is the CHAT's now (owner, 2026-12-12), so F alone is
+  // down. FAR and NEAR are W and S with NUDGE open.
+  KeyR: { axis: 'vert', dir: 1, step: 'up' },
+  KeyF: { axis: 'vert', dir: -1, step: 'down' },
 }
 
 /** The arrow keys in VIEW past the tour: the cursor one cell on screen, as the pad's four arrows, NUDGE open or shut. */
@@ -232,7 +288,7 @@ export function tourFlyUp(dir: 1 | -1): void {
   if (f.key === dir && !flyHeld.has('KeyW') && !flyHeld.has('KeyS')) f.setKey(0)
 }
 
-/** VIEW's flying keys held now: held W and S together cancel, as A and D, Space and C. */
+/** VIEW's flying keys held now: held W and S together cancel, as A and D, Space and C (R with Space is still one up). */
 const flyHeld = new Set<string>()
 /**
  * Flying keys a switch stopped while they were down (NUDGE opened, SCAN turned on or off, VIEW left; review of #1118,
@@ -242,17 +298,12 @@ const flyDead = new Set<string>()
 /** Space was VIEW's (a fly or a step) on its way down: its keyup is no press of a focused button. */
 let spaceTaken = false
 
-/**
- * The tour's rotate keys (W A S D) held now. In the tour's VIEW Shift flies the view back, but Shift with W A S D
- * rotates it; while a rotate key is down Shift does not fly (review, 2026-11-11; restored, review of #1118, 7).
- */
-const rotateHeld = new Set<string>()
-
 /** The view's fly from the keys held (lib/viewFly.ts setKeys). */
 function applyFlyKeys(): void {
   const sum = { key: 0, strafe: 0, vert: 0 }
   for (const code of flyHeld) { const k = VIEW_FLY_KEYS[code]; if (k) sum[k.axis] += k.dir }
-  useViewFly.getState().setKeys(sum.key as FlyDir, sum.strafe as FlyDir, sum.vert as FlyDir)
+  // Space and R held together are one up, not two (C and F one down).
+  useViewFly.getState().setKeys(Math.sign(sum.key) as FlyDir, Math.sign(sum.strafe) as FlyDir, Math.sign(sum.vert) as FlyDir)
 }
 
 /** A flying key let go in VIEW: its part of the fly stops; the others held keep theirs. */
@@ -270,7 +321,6 @@ export function clearFlyKeys(dead = false): void {
   if (dead) for (const code of flyHeld) flyDead.add(code)
   else flyDead.clear()
   flyHeld.clear()
-  rotateHeld.clear()
   useViewFly.getState().setKeys(0, 0, 0)
 }
 
@@ -487,17 +537,11 @@ export function useKeyboard(): void {
       // off in MODES or not, as B and N go (store/padMode.ts hotkeyMode,
       // modeKeyAllowed). A held key goes once.
       const hotkey = MODE_HOTKEYS[event.code]
-      // H and Y in MAIN and VIEW (owner, 2026-12-03: only the two): an answer with where the thing went. H opens VIEW
-      // from MAIN too, where HOP HERE is. V stays VIEW's key.
-      // Past the tour from any mode, not only MAIN and VIEW: H and Y never reach HOP or WALK as modes.
-      if (hotkey && hotkey !== 'view' && !event.shiftKey && customModesApply()) {
-        event.preventDefault()
-        if (event.repeat) return
-        if (hotkey === 'hop' && currentPadMode() === 'terrain') viewKey(hotkeyMode)
-        oldKeyAnswer(event.code)
-        return
-      }
-      if (hotkey && !event.shiftKey) {
+      // Past the tour H and Y do nothing at all (owner, 2026-12-12: "Y and H don't actually do anything useful, so we
+      // can unmap those"): no mode, no VIEW, no toast. V stays VIEW's key.
+      if (hotkey && hotkey !== 'view' && customModesApply()) return
+      // V with Shift held is V (Shift is WALK's run, so V pressed while running still opens VIEW); H and Y want no Shift.
+      if (hotkey && (!event.shiftKey || hotkey === 'view')) {
         event.preventDefault()
         // V in a VIEW opened from MAIN goes back to MAIN, as the lit VIEW does (store/viewToggle.ts viewKey). H in MAIN
         // opens VIEW too: HOP is VIEW's button now, not a mode to go to from MAIN (owner, 2026-12-03).
@@ -551,6 +595,14 @@ export function useKeyboard(): void {
         useChat.setState({ open: true, unread: 0, focusOnOpen: true })
         return
       }
+      // C past the tour opens the CHAT, as its button does (owner, 2026-12-12: "C can be remapped to open the Chat"), in
+      // MAIN and VIEW alike, Shift held or not (C pressed while running is still the CHAT, never the black sun's view).
+      // On the teaching list C keeps its own meanings (WALK's down, the black sun's view).
+      if (event.code === 'KeyC' && customModesApply()) {
+        event.preventDefault()
+        if (!event.repeat) useChat.setState({ open: true, unread: 0, mentionsUnread: 0, focusOnOpen: false })
+        return
+      }
 
       // HOP HERE on Enter (owner, 2026-12-03: "the hold-to-hop key should be ENTER and spacebar can be the forward key
       // for VIEW mode"; PROPOSAL-v2.md 2.1; store/hopHold.ts): held in VIEW, the bar fills over two seconds and a
@@ -597,8 +649,10 @@ export function useKeyboard(): void {
         applyFlyKeys()
         return
       }
+      // Shift has no meaning in VIEW past the tour (owner, 2026-12-04): Shift with an arrow steps the cursor as the
+      // arrow does, and never turns the world.
       const arrow = VIEW_ARROW_KEYS[event.code]
-      if (viewKeys && arrow && !event.shiftKey) {
+      if (viewKeys && arrow) {
         event.preventDefault()
         store.moveCursor(moveDirection(axes, arrow))
         return
@@ -662,10 +716,11 @@ export function useKeyboard(): void {
         return
       }
 
-      // The spec-canonical "facing the black sun" orientation (section 11.3).
-      // In WALK, C is down, and in VIEW past the tour it flies down (both answered above).
+      // The spec-canonical "facing the black sun" orientation (section 11.3), on the teaching list only.
+      // In WALK there C is down (answered above); past the tour C opens the CHAT (above), and never gets here.
       if (event.code === 'KeyC') {
         event.preventDefault()
+        if (customModesApply()) return
         store.canonicalView()
         return
       }
@@ -712,8 +767,9 @@ export function useKeyboard(): void {
 
       // R and F travel along the axis perpendicular to the screen, which is
       // otherwise unreachable without rotating the view first. FAR and NEAR,
-      // one cell at a time, in VIEW as everywhere else (arkinox, 2026-11-11:
-      // "R = FAR, F = NEAR again"); flying the view is the fly buttons and W A S D, Space and C in VIEW (the tour's: Space and Shift); Enter held is HOP HERE.
+      // one cell at a time (arkinox, 2026-11-11: "R = FAR, F = NEAR again"), on the teaching list only: past the tour
+      // they are VIEW's screen-up and screen-down (owner, 2026-12-11; VIEW_FLY_KEYS, answered above), R is SMASH in
+      // MAIN (2026-12-12), and FAR and NEAR are W and S with NUDGE open. Enter held is HOP HERE.
       if (event.code === 'KeyR' || event.code === 'KeyF') {
         event.preventDefault()
         // In WALK R and F are up and down, answered above.
@@ -734,48 +790,61 @@ export function useKeyboard(): void {
         }
       }
 
-      // Which of the tour's rotate keys are held, so its Shift can fly only when none is.
-      if (ROTATE_KEYS[event.code] && !viewKeys) rotateHeld.add(event.code)
-
       // Shift alone flies nothing (owner, 2026-12-04: "SHIFT doesnt have a purpose in VIEW mode anymore"): S flies
       // back past the tour. In the tour's VIEW it still flies back while held, as the Back button does, the first
-      // press only (Windows and Linux repeat a held Shift; review of #1110, round 2), and not while a rotate key is
-      // down: Shift with W A S D rotates there, and a rotate must not also drift the view back (2026-11-11).
+      // press only (Windows and Linux repeat a held Shift; review of #1110, round 2). Shift with W A S D no longer
+      // rotates anywhere (owner, 2026-12-01: the arrows do), so no rotate key holds the fly off. In WALK Shift is the
+      // run, answered first (walkKeyDown).
       if ((event.code === 'ShiftLeft' || event.code === 'ShiftRight') && (flies || viewKeys)) {
         event.preventDefault()
-        if (event.repeat || viewKeys || customModesApply() || rotateHeld.size > 0) return
+        if (event.repeat || viewKeys || customModesApply()) return
         useViewFly.getState().setKey(-1)
         return
       }
 
-      if (event.shiftKey) {
-        const rotation = ROTATE_KEYS[event.code]
-        if (!rotation) return
+      // The arrows turn the world 90 degrees, as the compass's ROT arrows do
+      // (lib/rotateKeys.ts); not in WALK or TERRAIN, not in the /demo tour
+      // (a presenter's clicker sends arrows), not from a control that steps
+      // with them, and not after a press in a panel they scroll. A held
+      // arrow turns once. Only in the tour: past it they never turn the world
+      // (VIEW's arrows step its cursor, above), wherever the pad is, so a look
+      // back along the chain from VIEW or MAIN, a spectation or any other
+      // state off the tour never tips GRAVITY's down (hud/ViewMenu.tsx
+      // arrowsTurn). TERRAIN on is enough in the tour: looking back along the
+      // chain from MAIN (store/mainHistory.ts) walks nothing.
+      const rotation = ROTATE_ARROWS[event.code]
+      if (rotation) {
+        if (customModesApply() || store.walking || useTerrain.getState().active || useDemo.getState().active || event.defaultPrevented) return
+        const target = event.target as HTMLElement | null
+        if (target?.closest?.(ARROW_OWNERS) || lastPress?.closest?.(ARROW_OWNERS) || inScroller(lastPress)) return
         event.preventDefault()
         // Not in BUILD, nor with a deploy lined up (owner, 2026-12-03: "Shift+WASD
-        // still rotates the world in BUILD. Remove it in BUILD"): there Shift with
-        // A and D moves the deploy bar's focus ring (hud/deploy/DeployCards.tsx; its
-        // cards page with PageUp and PageDown).
+        // still rotates the world in BUILD. Remove it in BUILD"; the arrows took
+        // over the turn from Shift+WASD, so the ruling holds for them).
         if (building || useShards.getState().pending) return
         // Starting a rotate ends any backward fly Shift had begun in the tour, so you steer
         // by rotation without the view sliding back under you.
         useViewFly.getState().setKey(0)
-        store.rotate(rotation)
+        if (!event.repeat) store.rotate(rotation)
         return
       }
 
+      // Shift is VIEW's fly back and WALK's run: with W A S D it no longer
+      // turns the world (the arrows do), and the letters go on as themselves,
+      // but not in BUILD or with a deploy lined up, where Shift with W A S D
+      // never moves the build cursor (#1082; the deploy bar's keys took it).
       const screenDir = MOVE_KEYS[event.code]
       if (!screenDir) return
       event.preventDefault()
+      if (event.shiftKey && (building || useShards.getState().pending)) return
       // WALK's own letters were answered above; nothing else moves a walk.
       if (store.walking) return
       store.moveCursor(moveDirection(axes, screenDir))
     }
 
     const onKeyUp = (event: KeyboardEvent) => {
-      walkKeyUp(event.code)
+      walkKeyUp(event.code, event.shiftKey)
       walkMetaRelease(event)
-      if (ROTATE_KEYS[event.code]) rotateHeld.delete(event.code)
       // A flying key let go: its part of VIEW's fly stops.
       flyKeyUp(event.code)
       // VIEW's Space came up: a focused button activates on Space's keyup, and that Space was VIEW's (review of #1118, 8).
@@ -791,6 +860,7 @@ export function useKeyboard(): void {
     }
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('pointerdown', notePress, { capture: true, passive: true })
     window.addEventListener('blur', walkKeysReleased)
     window.addEventListener('blur', flyKeysReleased)
     const unwatch = watchFlySwitches()
@@ -803,6 +873,8 @@ export function useKeyboard(): void {
       window.removeEventListener('blur', flyKeysReleased)
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('pointerdown', notePress, { capture: true })
+      lastPress = null
       window.removeEventListener('blur', walkKeysReleased)
     }
   }, [])

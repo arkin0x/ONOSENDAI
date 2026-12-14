@@ -12,10 +12,12 @@
  *   - it sits on the row's first line whenever the row has room for it, and wraps only when it has not;
  *   - its box never changes as the count goes from 1 to 2, or MUTE ALL turns on;
  *   - open, its list keeps one width whatever plays, and a long title ends in an ellipsis;
- * and at 360 and 390, in MAIN and VIEW, nothing under the row (the notice line, TAP FOR SOUND, the fold arrow) moves
- * as NEARBY, its +N, who is here or NOW PLAYING come and go, and in VIEW the fullest row (NEARBY 168 +12) is one
- * line with no height kept for a second (fitStatusRow: tight before it wraps, a kept height only beside TERRAIN's big
- * compass).
+ * and at 360 and 390, in MAIN and VIEW, what is under the row (the notice line, TAP FOR SOUND, the fold arrow) starts
+ * right under the row's lowest chip as NEARBY, its +N, who is here or NOW PLAYING come and go: in VIEW the fullest row
+ * (NEARBY 168 +12) is one line with no height kept for a second, so nothing under it moves (fitStatusRow: tight before
+ * it wraps, a kept height only beside TERRAIN's big compass); in MAIN the room kept for a second line is given back
+ * while that line is empty (owner, 2026-12-11, HYPERSPACE READY's gap; InstrumentStack.tsx liftFoldArrow), so what is
+ * under the row moves only with a chip wrapping onto that line or leaving it, by the fold's glide in the app.
  * Nothing is fetched: the page is set from a string, every request but data: refused. With NOWPLAYING_SHOTS=1 each
  * case is also saved as a picture (onosendai/screenshots-audio-chip/after-*.png). Skipped, saying so, where
  * Playwright's Chromium is not installed.
@@ -46,7 +48,7 @@ vi.mock('zustand', async (importOriginal) => {
 
 import { NowPlayingChip } from '../NowPlaying'
 import { useStatusPanel } from '../statusPanels'
-import { fitStatusRow } from '../InstrumentStack'
+import { boxesIn, fitStatusRow, flareChipFits, liftFoldArrow, readFoldLift, topIn } from '../InstrumentStack'
 import { cardKey, useHiddenAudio, worldKey, type AudioEntry } from '../../store/useHiddenAudio'
 import { useSoundMutes } from '../../store/useSoundMutes'
 import { useTvMusic } from '../../store/useTvMusic'
@@ -71,7 +73,7 @@ const two: Record<string, AudioEntry> = { ...one, [cardKey('c1')]: { phase: 'pla
 
 const markup: Record<string, string> = {}
 
-type Chips = { nearby: false | number | 'plus'; people: boolean }
+type Chips = { nearby: false | number | 'plus'; people: boolean; flare?: boolean }
 const ALL: Chips = { nearby: 4, people: true }
 
 /**
@@ -84,7 +86,10 @@ const stack = (audio: string, view: boolean, chips: Chips = ALL): string => '<di
   + '<span class="explorer__bar"><i></i></span><span class="livedot livedot--live"></span><svg class="explorer__chev" width="12" height="12"></svg></button>'
   + (chips.nearby === false ? '' : `<button class="statchip statchip--nearby chamfered${chips.nearby === 'plus' ? ' is-fresh' : ''}"><svg width="13" height="13"></svg><span class="statchip__n">${chips.nearby === 'plus' ? 168 : chips.nearby}</span>${chips.nearby === 'plus' ? '<span class="statchip__plus">+12</span>' : ''}</button>`)
   + (chips.people ? '<div class="statchip-wrap" role="status"><button class="statchip statchip--presence chamfered"><svg width="13" height="13"></svg><span class="statchip__n">2</span></button></div>' : '')
-  + `${audio}</div></div>`
+  + audio
+  // A beacon flare's chip after NOW PLAYING (hud/FlareChip.tsx): the lighter's face, the flame, +N for the others.
+  + (chips.flare ? '<button class="statchip statchip--flare chamfered"><span class="pfp pfp--fallback" style="width:18px;height:18px"></span><span class="flare-mark"><svg width="13" height="13"></svg></span><span class="statchip__plus">+3</span></button>' : '')
+  + '</div></div>'
   + '<div class="hudnotices" role="status"><div class="hudnotices__first"><button class="hudnotice hudnotice--warn chamfered"><span class="hudnotice__words">PUBLISHING PAUSED</span></button></div></div></div>'
   + '<div class="instruments__group instruments__group--return"></div><div class="instruments__group instruments__group--status">'
   + '<div class="hyperbar presence hyperbar--found" role="status"><button class="presence__head"><svg width="12" height="12"></svg><span class="hyperbar__label">TAP FOR SOUND 1</span></button></div></div>'
@@ -115,11 +120,13 @@ afterAll(async () => { await browser?.close() })
 
 type Box = { l: number; t: number; r: number; b: number }
 
-/** The stack drawn, then the row fitted to its fullest case, as the app's useStatusRowHeight does on every change. */
+/** The stack drawn, then the row fitted to its fullest case and what follows it placed, as the app's useStatusRowHeight does on every change. */
 async function setStack(tab: Page, html: string): Promise<void> {
   await tab.evaluate((h) => { document.querySelector('.app')!.innerHTML = h }, html)
-  await tab.evaluate(`(() => { const row = document.querySelector('.statusrow'); const fit = (${fitStatusRow.toString()})(row);`
-    + ` row.classList.toggle('statusrow--tight', fit.tight); row.style.minHeight = fit.reserve > 0 ? fit.reserve + 'px' : '' })()`)
+  await tab.evaluate(`(() => { ${[boxesIn, topIn, readFoldLift, liftFoldArrow].map((f) => f.toString()).join('\n')}`
+    + ` const row = document.querySelector('.statusrow'); const fit = (${fitStatusRow.toString()})(row);`
+    + ` row.classList.toggle('statusrow--tight', fit.tight); row.style.minHeight = fit.reserve > 0 ? fit.reserve + 'px' : '';`
+    + ` liftFoldArrow(document.querySelector('.instruments')) })()`)
 }
 type Look = { h: string; pad: string; font: string; chamfer: string }
 type Measured = {
@@ -169,8 +176,8 @@ async function measure(w: number, h: number, mode: 'MAIN' | 'VIEW'): Promise<Rec
 }
 
 describe('NOW PLAYING is in the status row', () => {
-  it('App hands it to the row with NEARBY and who is here, last, and no longer draws it among the statuses', () => {
-    expect(APP).toContain('beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /></>}')
+  it('App hands it to the row with NEARBY and who is here, after them (a flare\'s chip after it), and no longer draws it among the statuses', () => {
+    expect(APP).toContain('beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /><FlareChip /></>}')
     expect(APP.match(/<NowPlayingChip \/>/g)).toHaveLength(1)
   })
 })
@@ -226,24 +233,24 @@ const STATES: { name: string; chips: Chips; audio: boolean }[] = [
   { name: 'nothing but CHAIN', chips: { nearby: false, people: false }, audio: false },
 ]
 
-describe.skipIf(!HAVE_CHROMIUM)('nothing under the status row moves as its chips come and go', () => {
+describe.skipIf(!HAVE_CHROMIUM)('what is under the status row starts right under its lowest chip as its chips come and go', () => {
   for (const { name, w, h } of SIZES.filter((s) => s.w < 400)) {
     for (const mode of ['MAIN', 'VIEW'] as const) {
-      it(`${name} ${mode}: the notice line, TAP FOR SOUND and the fold arrow stay put`, async () => {
+      it(`${name} ${mode}: the notice line, TAP FOR SOUND and the fold arrow under the lowest chip, still in VIEW`, async () => {
         const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true })
         const tab = await ctx.newPage()
         await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
         await tab.setContent('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
           + `<style>${CHAMFER}\n${CSS}\n*{transition:none !important; animation:none !important}</style></head><body><div class="app"></div></body></html>`)
         const under: Record<string, number[]> = {}
-        const rows: Record<string, { h: number; kept: string; tight: boolean; tops: number[]; widths: number[] }> = {}
+        const rows: Record<string, { h: number; kept: string; tight: boolean; tops: number[]; widths: number[]; foot: number }> = {}
         for (const st of STATES) {
           await setStack(tab, stack(st.audio ? markup.one! : '', mode === 'VIEW', st.chips))
           under[st.name] = await tab.evaluate(() => ['.hudnotices', '.instruments__group--status > *', '.chipfold'].map((q) => document.querySelector(q)!.getBoundingClientRect().top))
           rows[st.name] = await tab.evaluate(() => {
             const row = document.querySelector('.statusrow') as HTMLElement
             const kids = [...row.querySelectorAll('.explorer__toggle--compact, .statchip')].map((k) => k.getBoundingClientRect())
-            return { h: row.getBoundingClientRect().height, kept: row.style.minHeight, tight: row.classList.contains('statusrow--tight'), tops: kids.map((k) => k.top), widths: [...row.querySelectorAll('.statchip--presence, .statchip--audio')].map((k) => k.getBoundingClientRect().width) }
+            return { h: row.getBoundingClientRect().height, kept: row.style.minHeight, tight: row.classList.contains('statusrow--tight'), tops: kids.map((k) => k.top), widths: [...row.querySelectorAll('.statchip--presence, .statchip--audio')].map((k) => k.getBoundingClientRect().width), foot: Math.max(...kids.map((k) => k.bottom)) }
           })
           if (SHOTS && (st.name === 'all, audio playing' || st.name === 'nothing but CHAIN' || st.name === 'NEARBY with +12 and three figures')) {
             const what = st.name === 'nothing but CHAIN' ? 'chain-only' : st.name.startsWith('NEARBY with') ? 'fullest' : 'all'
@@ -264,10 +271,59 @@ describe.skipIf(!HAVE_CHROMIUM)('nothing under the status row moves as its chips
           expect(rows[STATES[0].name].kept, 'VIEW keeps no second line').toBe('')
           expect(fullest.h).toBeCloseTo(44, 0)
         }
+        // The notice line right under the row's lowest chip, the stack's 8px gap between, in every state.
+        for (const st of STATES) expect(Math.abs(under[st.name][0] - (rows[st.name].foot + 8)), `${st.name}: the notice line at ${under[st.name][0]}, the lowest chip's foot ${rows[st.name].foot}`).toBeLessThanOrEqual(0.5)
+        // Everything under the row moves together, and only as far as the row's lowest chip does: in VIEW, not at all.
         const first = under[STATES[0].name]
+        const firstFoot = rows[STATES[0].name].foot
         for (const st of STATES) {
-          under[st.name].forEach((t, i) => expect(Math.abs(t - first[i]), `${st.name}: ${['the notice line', 'TAP FOR SOUND', 'the fold arrow'][i]} at ${t}, was ${first[i]}`).toBeLessThanOrEqual(0.5))
+          const by = rows[st.name].foot - firstFoot
+          if (mode === 'VIEW') expect(Math.abs(by), `${st.name}: VIEW's row keeps one line`).toBeLessThanOrEqual(0.5)
+          under[st.name].forEach((t, i) => expect(Math.abs(t - first[i] - by), `${st.name}: ${['the notice line', 'TAP FOR SOUND', 'the fold arrow'][i]} at ${t}, was ${first[i]}, the row's foot moved ${by}`).toBeLessThanOrEqual(0.5))
         }
+      }, 60_000)
+    }
+  }
+})
+
+describe.skipIf(!HAVE_CHROMIUM)('a beacon flare\'s chip after NOW PLAYING (review of #1250)', () => {
+  for (const { name, w, h } of SIZES.filter((s) => s.w < 400)) {
+    for (const mode of ['MAIN', 'VIEW'] as const) {
+      it(`${name} ${mode}: every chip showing, NOW PLAYING and everything under the row stay where they were`, async () => {
+        const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true })
+        const tab = await ctx.newPage()
+        await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+        await tab.setContent('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
+          + `<style>${CHAMFER}\n${CSS}\nbody{background:linear-gradient(160deg,#0a2a3a,#03070c)} *{transition:none !important; animation:none !important}</style></head><body><div class="app"></div></body></html>`)
+        const look = async (flare: boolean): Promise<{ audio: Box; under: number[]; flare: Box | null; chain: Box; drawn: boolean }> => {
+          await setStack(tab, stack(markup.one!, mode === 'VIEW', { nearby: 'plus', people: true, flare }))
+          // The chip drawn only where it fits, as hud/FlareChip.tsx does before paint.
+          await tab.evaluate(`(() => { const c = document.querySelector('.statchip--flare'); if (c) c.style.display = (${flareChipFits.toString()})(c) ? '' : 'none' })()`)
+          return tab.evaluate(() => {
+            const box = (e: Element | null): { l: number; t: number; r: number; b: number } | null => {
+              if (!e) return null
+              const r = e.getBoundingClientRect()
+              return { l: r.left, t: r.top, r: r.right, b: r.bottom }
+            }
+            return {
+              audio: box(document.querySelector('.statchip--audio'))!,
+              chain: box(document.querySelector('.explorer__toggle--compact'))!,
+              flare: box(document.querySelector('.statchip--flare')),
+              drawn: !!document.querySelector('.statchip--flare') && (document.querySelector('.statchip--flare') as HTMLElement).style.display !== 'none',
+              under: ['.hudnotices', '.instruments__group--status > *', '.chipfold'].map((q) => document.querySelector(q)!.getBoundingClientRect().top),
+            }
+          })
+        }
+        const without = await look(false)
+        const withFlare = await look(true)
+        if (SHOTS || process.env.FLARE_ROW_SHOTS) await tab.screenshot({ path: `${process.env.FLARE_ROW_SHOTS ?? SHOTS}/row-every-chip-${w}x${h}-${mode.toLowerCase()}.png` })
+        await ctx.close()
+        console.log(`flare chip ${name} ${mode}: ${withFlare.drawn ? `drawn, top ${withFlare.flare!.t} (CHAIN ${withFlare.chain.t}), right ${withFlare.flare!.r} of ${w}` : 'no room: not drawn'}`)
+        expect(withFlare.audio, 'NOW PLAYING never moves for the flare chip').toEqual(without.audio)
+        if (withFlare.drawn) expect(withFlare.flare!.r, 'the flare chip inside the screen').toBeLessThanOrEqual(w)
+        // MAIN keeps a second line on a phone: the chip has room there.
+        if (mode === 'MAIN') expect(withFlare.drawn, 'MAIN draws it').toBe(true)
+        withFlare.under.forEach((t, i) => expect(Math.abs(t - without.under[i]), `${['the notice line', 'TAP FOR SOUND', 'the fold arrow'][i]} at ${t}, was ${without.under[i]}`).toBeLessThanOrEqual(0.5))
       }, 60_000)
     }
   }

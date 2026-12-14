@@ -10,12 +10,14 @@
  *
  * It is a size in the world, not on screen (arkinox, 2026-12-10: "stars
  * should not be the same size regardless of distance ... this star is about
- * 25nm away and it shouldnt even be visible at this distance"): one render
- * cell across, the cursor's size at every zoom, so it shrinks with distance
- * as everything round it does, and it fades out with the fog, gone half way
- * from the fog's start to its end, its name with it (lib/starMark.ts has the
- * rule). While it shows clearly its tap target is a fingertip at least, the
- * star itself once that is larger; faint in the fog, or a speck, it takes
+ * 25nm away and it shouldnt even be visible at this distance"): one gibson
+ * across at every zoom, a coin's size, so it shrinks with distance as
+ * everything round it does, and it fades out with the fog, gone half way
+ * from the fog's start to its end counted in gibsons, its name with it, so
+ * zoomed out it is gone (arkinox, 2026-12-11, of a star filling the cursor at
+ * 2^84: "I thought we gave them a definite size and fade out"; lib/starMark.ts
+ * has the rule). While it shows clearly its tap target is a fingertip at
+ * least, the star itself once that is larger; faint in the fog, or a speck, it takes
  * no taps, and the Earth pin keeps its own name (useStarsShown, EarthPin
  * starNamesPin). Standing in the starred cell itself, the eye is inside the
  * tap box and its front faces miss: a known low, left so (review of #1215: a
@@ -49,7 +51,7 @@ import { TapTarget } from './TapTarget'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { useDrawReach } from './buildZoom'
 import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES } from './shardFaces'
-import { STAR_CELLS, TAP_PX, starShare, starShownNext } from '../lib/starMark'
+import { TAP_PX, starShareAt, starShownNext, starSide } from '../lib/starMark'
 
 /** The reach the hidden messages are drawn to, in cells. The pin reads it
  * to know whether a star stands under it (EarthPin.tsx starNamesPin). */
@@ -92,8 +94,10 @@ export const GLOW_SWING = 0.125
 /** The star's fill and outline opacity, whole. */
 const FILL_OPACITY = 0.95
 const EDGE_OPACITY = 0.9
-/** The shape its name stands clear of: the star's points at the top of its pulse. */
-const STAR_CLEAR = { shape: { radius: (STAR_CELLS / 2) * 1.07, height: (STAR_CELLS / 2) * 1.07 } }
+/** The shape its name stands clear of, for a star `side` across: its points at the top of its pulse. */
+function starClear(side: number): { shape: { radius: number; height: number } } {
+  return { shape: { radius: (side / 2) * 1.07, height: (side / 2) * 1.07 } }
+}
 
 /** A five-pointed star one unit across, point up. */
 function starShape(): Shape {
@@ -152,6 +156,8 @@ function setGlow(halo: Mesh | null, opacity: number, turn: number): void {
 
 interface MarkProps {
   at: [number, number, number]
+  /** The zoom, 2^scaleExp: the star is one gibson across (lib/starMark.ts starSide) and fades by its distance in gibsons. */
+  scaleExp: number
   phase: number
   still: boolean
   /** How much of it shows this frame, written here for its name to read (WorldLabel `fade`). */
@@ -160,7 +166,7 @@ interface MarkProps {
   onShown: (shown: boolean) => void
 }
 
-function StarMark({ at, phase, still, share, onShown }: MarkProps): JSX.Element {
+function StarMark({ at, scaleExp, phase, still, share, onShown }: MarkProps): JSX.Element {
   const group = useRef<Group>(null)
   const fill = useRef<MeshBasicMaterial>(null)
   const edge = useRef<LineBasicMaterial>(null)
@@ -173,9 +179,9 @@ function StarMark({ at, phase, still, share, onShown }: MarkProps): JSX.Element 
   useFrame((state) => {
     const g = group.current
     if (!g) return
-    // Faded with the fog, by its distance from the eye (lib/starMark.ts starShare); the scene's one Fog, moved every frame (Scene.tsx SceneFog).
+    // Faded with the fog, by its distance from the eye in gibsons (lib/starMark.ts starShareAt); the scene's one Fog, moved every frame (Scene.tsx SceneFog).
     const fog = state.scene.fog as Fog | null
-    const k = fog && 'far' in fog ? starShare(state.camera.position.distanceTo(g.position), fog.near, fog.far) : 1
+    const k = fog && 'far' in fog ? starShareAt(state.camera.position.distanceTo(g.position), scaleExp, fog.near, fog.far) : 1
     share.current = k
     g.userData.starShare = k
     g.visible = k > 0
@@ -187,8 +193,8 @@ function StarMark({ at, phase, still, share, onShown }: MarkProps): JSX.Element 
     if (k <= 0) return
     const t = state.clock.elapsedTime
     const pulse = still ? 1 : 1 + 0.07 * Math.sin(t * 2.2 + phase)
-    // A size in the world: STAR_CELLS render cells, the cursor's size at every zoom.
-    g.scale.setScalar(STAR_CELLS * pulse)
+    // A size in the world: one gibson at every zoom (starSide), a coin's size.
+    g.scale.setScalar(starSide(scaleExp) * pulse)
     if (fill.current) fill.current.opacity = FILL_OPACITY * k
     if (edge.current) edge.current.opacity = EDGE_OPACITY * k
     const opacity = (still ? GLOW_REST : GLOW_BASE + GLOW_SWING * (0.5 + 0.5 * Math.sin(t * 1.6 + phase * 1.7))) * k
@@ -224,21 +230,23 @@ function StarMark({ at, phase, still, share, onShown }: MarkProps): JSX.Element 
 }
 
 /** One place: its star, its name over it, and its tap target while it shows. */
-function StarPlace({ place, at, phase, still }: { place: StarredPlace; at: [number, number, number]; phase: number; still: boolean }): JSX.Element {
+function StarPlace({ place, at, scaleExp, phase, still }: { place: StarredPlace; at: [number, number, number]; scaleExp: number; phase: number; still: boolean }): JSX.Element {
   const share = useRef(0)
   const [shown, setShown] = useState(false)
   const words = sceneLabel(place)
   const key = starKey(place)
+  const side = starSide(scaleExp)
+  const clear = useMemo(() => starClear(side), [side])
   useEffect(() => {
     markShown(key, shown)
     return () => markShown(key, false)
   }, [key, shown])
   return (
     <group>
-      <StarMark at={at} phase={phase} still={still} share={share} onShown={setShown} />
-      {words && <WorldLabel text={words} color={STAR_YELLOW} at={at} align="center" px={11} clear={STAR_CLEAR} fade={share} />}
+      <StarMark at={at} scaleExp={scaleExp} phase={phase} still={still} share={share} onShown={setShown} />
+      {words && <WorldLabel text={words} color={STAR_YELLOW} at={at} align="center" px={11} clear={clear} fade={share} />}
       {/* A speck under a few pixels takes no taps either (`minVisible`), asked at the tap itself, so nothing flickers. */}
-      {shown && <TapTarget px={TAP_PX} side={STAR_CELLS} minVisible at={at} onTap={() => useStarred.getState().select(place)} />}
+      {shown && <TapTarget px={TAP_PX} side={side} minVisible at={at} onTap={() => useStarred.getState().select(place)} />}
     </group>
   )
 }
@@ -262,7 +270,7 @@ export function StarredMarks({ axes }: { axes: ViewAxes }): JSX.Element | null {
     <>
       {placed.map(({ place, at }) => {
         const key = starKey(place)
-        return <StarPlace key={key} place={place} at={at} phase={phaseOf(key)} still={still} />
+        return <StarPlace key={key} place={place} at={at} scaleExp={scaleExp} phase={phaseOf(key)} still={still} />
       })}
     </>
   )

@@ -52,8 +52,9 @@ import { topEscape } from './useEscape'
 import { walkLookBy } from '../lib/walkLook'
 import { guardLookMove, mouseLookGuard, noteLookFrame, resetLookSpikeGuard } from '../lib/lookSpike'
 import { SCENE_CANVAS } from '../scene/sceneCanvas'
-import { fingerInput } from './useFingerInput'
-import { armVirtualCursor, setVirtualCursorFreeMouse, startVirtualCursor, stopVirtualCursor, virtualCursorOn, virtualEventSending } from './virtualCursor'
+import { fingerInput, onFingerInputChange } from './useFingerInput'
+import { handLock, handUnlock, installHandoff, resetHandoffForTests } from './cursorHandoff'
+import { armVirtualCursor, setVirtualCursorFreeMouse, startVirtualCursor, stopVirtualCursor, virtualCursorAt, virtualCursorOn, virtualCursorShown, virtualEventSending } from './virtualCursor'
 
 /** What TERRAIN says (once) and WALK shows (calmly) the first time the mouse is captured. */
 export const LOCKED_HINT = 'Esc to free the mouse'
@@ -116,8 +117,41 @@ export function lockWanted(): boolean {
 export function freeMouse(): void {
   if (!mouseLocked()) return
   freeing = true
-  try { document.exitPointerLock() } catch { freeing = false }
+  if (!letGo()) freeing = false
 }
+
+/**
+ * The page lets the captured mouse go (a mode's own reason, freeMouse): where the drawn triangle stood over a card, and
+ * whether it was up, are kept for the handoff before it is taken down (review of #1239: PLACE from the bag took it down
+ * first, and the yellow copy started from the centre). When it was up, the reticle is held hidden until the browser
+ * says the mouse is free (pointerlockchange comes a moment later in a browser), so it never flashes between. Asked
+ * again before the browser answers (PLACE from the bag asks twice in one press), what was kept stays: the triangle is
+ * down by then, and keeping it again would start the copy from the centre. True when asked.
+ */
+function letGo(): boolean {
+  if (!leaving) {
+    leaving = { from: virtualCursorShown() ? virtualCursorAt() : undefined, drawn: virtualCursorOn() }
+    // Should the browser never say so, nothing is held for long.
+    leavingTimer = setTimeout(clearLeaving, LEAVING_MS)
+  }
+  stopVirtualCursor()
+  syncFreeMark()
+  try { document.exitPointerLock(); return true } catch { clearLeaving(); return false }
+}
+
+/** Forget the page's letting go (letGo): the browser answered, never will, or no mode wants the mouse now. */
+function clearLeaving(): void {
+  if (leavingTimer !== null) clearTimeout(leavingTimer)
+  leavingTimer = null
+  if (!leaving) return
+  leaving = null
+  syncFreeMark()
+}
+
+/** The page's own letting go under way (letGo), until the browser's pointerlockchange: what the drawn triangle was. */
+let leaving: { from: { x: number; y: number } | undefined; drawn: boolean } | null = null
+let leavingTimer: ReturnType<typeof setTimeout> | null = null
+const LEAVING_MS = 1000
 
 export function escFreedMouse(now: number = performance.now()): boolean {
   return now - lockLostAt < 400
@@ -152,36 +186,126 @@ function freesMouse(): boolean {
  * change of the capture.
  */
 export function syncCursor(): void {
-  markFree(capturedOnce && claims.length > 0 && !mouseLocked() && !freesMouse() && !fingerInput())
+  syncFreeMark()
   if (!mouseLocked()) { stopVirtualCursor(); return }
-  if (freesMouse()) { stopVirtualCursor(); document.exitPointerLock(); return }
+  // Once: the browser's answer comes a moment later.
+  if (freesMouse()) { if (!leaving) letGo(); return }
   if (cardOpen()) startVirtualCursor()
   else stopVirtualCursor()
 }
 
 /**
- * The attribute on the page's root while a mode wants the mouse and it is free again after a capture (Esc, the menu or a
- * card up after Esc), no mode's own reason freed it, and the last input was not a finger: MAIN's centre reticle hides
- * then (styles.css), so the real cursor is the only triangle (2026-12-10). Free, the reticle aims at nothing: a click
- * on the scene only takes the mouse back, a right click places under the pointer, and the aim follows the pointer
- * (terrain/TerrainView.tsx terrainPointer). Never on touch: a claim is only made for a mouse (canLockMouse), and a
- * finger used last on a touch-screen laptop keeps the reticle. Before the page's first capture (a capture asked with no
- * gesture is refused at load) it is not marked, so a new player sees the aim; and the tutorial's pulse on the reticle
- * keeps it shown (styles.css).
+ * The attribute on the page's root while the mouse is free (owner, 2026-12-11: "if I free the mouse, the reticle should
+ * disappear. right now I have 2 yellow triangles when the mouse is free on desktop"): MAIN's centre reticle hides then
+ * (styles.css), so the real cursor, the yellow triangle, is the only triangle. Whenever a mouse or a trackpad (a fine
+ * pointer that hovers) is used last and the scene does not hold it captured: before the page's first capture, after
+ * Esc, while a mode's own reason frees it (MAIN's placing cards, looking back along the chain), with no mode claiming
+ * it at all. Free, the reticle aims at nothing: a click on the scene only takes the mouse back, a right click places
+ * under the pointer, and the aim follows the pointer (terrain/TerrainView.tsx terrainPointer). Never on touch, nor after
+ * a finger on a touch-screen laptop: the reticle shows there as ever. The tutorial's pulse on the reticle (the MINE
+ * step, .demo-pulse) hides with it, unless PULSE_SHOWS_WHEN_FREE (styles.css).
+ *
+ * Kept by watchMouseFree on every change of the capture, of the last input (finger or mouse) and of the pointer, and
+ * by syncCursor every frame while a mode wants the mouse, so it never goes stale whether a mode claims the mouse or not.
  */
 export const FREE_ATTR = 'data-mouse-free'
+/**
+ * Whether the tutorial's pulse on the reticle (the MINE step, .demo-pulse) keeps it shown while the mouse is free. Off
+ * (the coordinator's recommendation to the owner, 2026-12-11): free, only the yellow cursor shows, pulse or not. On,
+ * the root's mark says so (FREE_ATTR="keep-pulse") and the pulsing reticle shows beside the cursor (styles.css).
+ */
+export const PULSE_SHOWS_WHEN_FREE = false
 let markedFree = false
-/** Whether the mouse has been captured since the page loaded: before that the reticle stays, so a new player sees the aim. */
-let capturedOnce = false
 
-/** Mark the page's root while the mouse is free in a mode that wants it. */
+/** Mark the page's root while the mouse is free. */
 function markFree(on: boolean): void {
   if (on === markedFree) return
   markedFree = on
   const root = typeof document !== 'undefined' ? document.documentElement : null
   if (!root || typeof root.setAttribute !== 'function') return
-  if (on) root.setAttribute(FREE_ATTR, '')
+  if (on) root.setAttribute(FREE_ATTR, PULSE_SHOWS_WHEN_FREE ? 'keep-pulse' : '')
   else root.removeAttribute(FREE_ATTR)
+}
+
+/** The query for a mouse or a trackpad: a fine pointer that hovers (the triangle cursor's own, styles.css). */
+const MOUSE_QUERY = '(pointer: fine) and (hover: hover)'
+
+/** The query's list, made once (it is read every frame while a mode wants the mouse). */
+let mouseQuery: MediaQueryList | null | undefined
+
+function mouseMedia(): MediaQueryList | null {
+  if (mouseQuery !== undefined) return mouseQuery
+  try { mouseQuery = typeof window !== 'undefined' ? window.matchMedia?.(MOUSE_QUERY) ?? null : null } catch { mouseQuery = null }
+  return mouseQuery
+}
+
+/** Whether this device's pointer is a mouse or a trackpad, used last (not a finger on a touch-screen laptop). */
+export function mouseInUse(): boolean {
+  return mouseMedia()?.matches === true && !fingerInput()
+}
+
+/** The free mark squared up with the pointer and the capture now. */
+export function syncFreeMark(): void {
+  // Held while the page lets go of a drawn triangle only: let go from the reticle, the reticle plays its own fade.
+  markFree(mouseInUse() && (!mouseLocked() || leaving?.drawn === true))
+}
+
+let watching: (() => void) | null = null
+
+/** Whether MAIN's centre reticle is on the page and not under the phone's open menu (terrain/TerrainView.tsx). */
+function reticleHere(): boolean {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return false
+  const r = document.querySelector('.terrain-crosshair')
+  return !!r && !r.classList?.contains('is-covered')
+}
+
+/** Whether the reticle is drawn now, the free mark aside: here, and not under the bag (styles.css .terrainview.is-bag). */
+function reticleShows(): boolean {
+  return reticleHere() && !document.querySelector('.terrainview.is-bag')
+}
+
+/**
+ * Keep the free mark (and the handoff between the yellow cursor and the reticle, hooks/cursorHandoff.ts) for the page:
+ * on every change of the capture, whoever asked for it, of the last input and of the pointer. Once for the page (TERRAIN's
+ * screen, where the reticle is, and every claim call it); it stays.
+ */
+export function watchMouseFree(): void {
+  if (watching || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return
+  let was = mouseLocked()
+  const change = (): void => {
+    const locked = mouseLocked()
+    if (locked !== was) {
+      was = locked
+      // The handoff first, so the reticle letting go is still drawn in the same style change that marks the mouse free.
+      // Only in MAIN, where the reticle is: WALK has none, and its capture and free stay instant (review of #1239).
+      const plays = mouseInUse() && reticleHere()
+      // The page's own letting go (letGo) took the drawn triangle down already: what it was is kept there.
+      const left = leaving
+      leaving = null
+      clearLeaving()
+      if (locked) handLock(plays, virtualCursorOn() || cardOpen(), reticleShows())
+      // Over a card the drawn triangle stood in and the reticle was hidden: it stays hidden, nothing lets go, and the
+      // yellow copy leaves from where the drawn triangle was (kept by letGo when the page let go: it is down by now).
+      else {
+        const drawn = left ? left.drawn : virtualCursorOn()
+        const from = left ? left.from : virtualCursorShown() ? virtualCursorAt() : undefined
+        handUnlock(plays, reticleShows() && !drawn, from)
+      }
+    }
+    syncFreeMark()
+  }
+  document.addEventListener('pointerlockchange', change)
+  const offFinger = onFingerInputChange(syncFreeMark)
+  const media = mouseMedia()
+  media?.addEventListener?.('change', syncFreeMark)
+  const offHandoff = installHandoff(mouseLocked)
+  syncFreeMark()
+  watching = () => {
+    document.removeEventListener('pointerlockchange', change)
+    offFinger()
+    media?.removeEventListener?.('change', syncFreeMark)
+    offHandoff()
+  }
 }
 
 /** The main scene's canvas, by its mark (scene/sceneCanvas.ts). */
@@ -311,7 +435,6 @@ function install(): () => void {
     if (mouseLocked()) {
       if (!raf && typeof requestAnimationFrame === 'function') raf = requestAnimationFrame(frame)
       held = true
-      capturedOnce = true
       const first = !hinted
       hinted = true
       for (const c of [...claims]) c.onLocked?.(first)
@@ -379,7 +502,8 @@ function releaseSoon(): void {
     uninstall?.()
     uninstall = null
     swallowed = false
-    markFree(false)
+    clearLeaving()
+    syncFreeMark()
     useMouseLock.setState({ wanted: false, locked: false })
     if (mouseLocked()) document.exitPointerLock()
   })
@@ -389,6 +513,7 @@ function releaseSoon(): void {
 export function claimMouseLock(claim: MouseLockClaim = {}): () => void {
   if (!canLockMouse()) return () => {}
   claims.push(claim)
+  watchMouseFree()
   armVirtualCursor()
   // A picker under the triangle frees the mouse as the page does (no Esc), so no Esc after it is swallowed.
   setVirtualCursorFreeMouse(freeMouse)
@@ -415,9 +540,15 @@ export function resetMouseLockForTests(): void {
   claims.length = 0
   uninstall?.()
   uninstall = null
+  watching?.()
+  watching = null
+  if (leavingTimer !== null) clearTimeout(leavingTimer)
+  leavingTimer = null
+  leaving = null
+  resetHandoffForTests()
+  mouseQuery = undefined
   markFree(false)
   markedFree = false
-  capturedOnce = false
   releasing = false
   lockLostAt = -Infinity
   freeing = false

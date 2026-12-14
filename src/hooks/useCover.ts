@@ -264,8 +264,8 @@ export function setCoverWatch(on: boolean, who = 'lens'): void {
 }
 
 /**
- * Measures again now, if anyone watches: for HUD that has just moved without changing size (the tutorial's step box
- * put in its room on a short screen, terrain/hintRoom.ts), which no ResizeObserver hears.
+ * Measures again now, if anyone watches: for HUD that has just moved without changing size, which no ResizeObserver
+ * hears.
  */
 export function remeasureCovers(): void {
   remeasure()

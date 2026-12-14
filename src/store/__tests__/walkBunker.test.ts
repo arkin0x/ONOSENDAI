@@ -11,7 +11,7 @@
  * confirmation takes a relay round trip, and the proofs take a phone's time.
  *
  * - the events ahead stay well under the slowdown (FLUID_EASE_FROM) on a
- *   straight, turning or zigzag walk at full speed with an 800 ms bunker;
+ *   straight, turning or zigzag run (Shift held, the top speed) with an 800 ms bunker;
  * - several signatures are out at once, and replies that come back out of
  *   order are put on the chain, and sent to the relays, in chain order;
  * - every event names the one before it, the chain reads whole, and every
@@ -216,7 +216,11 @@ async function walkWith(signMs: number, jitter: number, drive: (ms: number) => v
   await frame()
   await wallsBuilt()
   face(0)
-  walkKeyDown(key('KeyW'))
+  // Shift held: the run, WALK's top speed (owner, 2026-12-01), the most events a second a walk makes.
+  // At a walk (9.5 a second) a 300 ms bunker keeps up with one signature out
+  // at a time, so the walk would not show several out at once.
+  walkKeyDown({ ...key('ShiftLeft'), shiftKey: true })
+  walkKeyDown({ ...key('KeyW'), shiftKey: true })
   const t0 = clock
   const run: Run = { most: 0, at15: null, at20: null, landed: 0 }
   const events0 = S().events.length
@@ -228,7 +232,8 @@ async function walkWith(signMs: number, jitter: number, drive: (ms: number) => v
     if (n > FLUID_EASE_FROM && run.at15 === null) run.at15 = clock - t0
     if (n >= FLUID_HOLD_AT && run.at20 === null) run.at20 = clock - t0
   }
-  walkKeyUp('KeyW')
+  walkKeyUp('KeyW', true)
+  walkKeyUp('ShiftLeft', false)
   for (let t = 0; t < 60_000; t += 16) {
     await frame()
     const w = useWalk.getState()

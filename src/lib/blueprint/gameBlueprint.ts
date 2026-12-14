@@ -38,7 +38,8 @@ import { collectedFor, useInventorySync } from '../../store/inventorySync'
 import { bytesFromCells, recordTemplate, sealPrize, sheetShape, toBase64, type Arrangement, type Prize, type PrizeView, type RecordEvent } from './format'
 import { hexToBytes } from '../events'
 import { CINDERROCK, COMPILER_RECIPE, FERROVEIN, GLOWCORE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, RUSTBAND, UMBERSLATE } from './recipes'
-import { COMPILER_CARD_ID, GAME_MAKER, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP } from './gameCard'
+import { COMPILER_CARD_ID, FLARE_CARD_ID, FLARE_KEY_HEX, FLARE_LOOKUP, GAME_MAKER, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP } from './gameCard'
+import { CANOPY_GLASS, COBALTINE, FLARE_RECIPE, LUMENWOOD, GLOWCORE as FLARE_GLOWCORE } from '../flare/flareRecipe'
 
 export { COMPILER_CARD_ID, GAME_MAKER, GAME_NO_DEPLOY, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP, QUARRY_NO_DEPLOY, gameNoDeploy, isGameCard } from './gameCard'
 
@@ -69,6 +70,8 @@ export interface GameGift {
   types: readonly number[]
   found: string
   draw: () => Promise<Pictures>
+  /** Its prize hidden on the card (the beacon flare's guide: which flare a build makes is its centre block's). */
+  hidePrize?: boolean
   /**
    * When its pictures' look was made, as its record's created_at (unix
    * seconds): a card whose record is older shows an older look, and is drawn
@@ -100,8 +103,29 @@ export const QUARRY_GIFT: GameGift = {
   draw: () => drawModel(async () => (await import('./quarryModel')).quarryModel()),
 }
 
+/** The block types that earn the beacon flare's blueprint: any one of its four fixed ones. */
+export const FLARE_TYPES: readonly number[] = [COBALTINE, LUMENWOOD, FLARE_GLOWCORE, CANOPY_GLASS]
+/** What the toast says when it arrives. */
+export const FLARE_FOUND = 'You found the Beacon Flare blueprint'
+
+/**
+ * The beacon flare's (owner, 2026-12-11): one guide for every flare recipe, its centre the unknown block (any block
+ * of your choice goes there), its prize hidden, never matched against (lib/flare/flareRecipe.ts). Granted as the
+ * others are, the first time an identity holds one of the recipe's known blocks, a Cobaltine, Lumenwood, Glowcore or
+ * Canopy glass ("you should get the flare blueprint only when you've collected one of the known blocks in the recipe,
+ * not ANY block"): the centre is never among its types, so no other block, the unknown one included, reveals it.
+ */
+export const FLARE_GIFT: GameGift = {
+  cardId: FLARE_CARD_ID, title: 'Beacon Flare', text: 'A beacon flare in the colour of the block in the bottom centre. Place it to light it.',
+  recipe: FLARE_RECIPE, keyHex: FLARE_KEY_HEX, lookup: FLARE_LOOKUP, prize: { type: 'tool', tool: 'beacon-flare', block: FLARE_GLOWCORE },
+  types: FLARE_TYPES, found: FLARE_FOUND, hidePrize: true,
+  // Its prize hidden (owner, 2026-12-11): no picture is drawn, and the sealed one is never opened; a smash of a recipe
+  // makes that recipe's own flare (smash.ts).
+  draw: async () => ({}),
+}
+
 /** The game's gifts, in the order they are checked. */
-export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT]
+export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLARE_GIFT]
 
 /** A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). */
 export async function giftRecord(gift: GameGift, views: Pictures): Promise<RecordEvent> {
@@ -109,9 +133,11 @@ export async function giftRecord(gift: GameGift, views: Pictures): Promise<Recor
   const sheet = {
     ...sheetShape(gift.recipe, () => true),
     lock: 'standard' as const,
-    prize: shown
-      ? { reveal: 'render' as const, name: gift.title, views }
-      : { reveal: 'description' as const, text: gift.text, name: gift.title },
+    prize: gift.hidePrize
+      ? { reveal: 'hidden' as const, name: gift.title }
+      : shown
+        ? { reveal: 'render' as const, name: gift.title, views }
+        : { reveal: 'description' as const, text: gift.text, name: gift.title },
   }
   const sealed = await sealPrize(hexToBytes(gift.keyHex), gift.prize)
   const t = recordTemplate({ lookup: gift.lookup, sheet, sealed, title: gift.title, createdAt: gift.lookAt ?? 1_795_000_000 })

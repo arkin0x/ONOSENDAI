@@ -28,7 +28,7 @@
  * not the block.
  */
 
-import { blockKind, type BlockKind } from '../terrain/blocks'
+import { KINDS, blockKind, type BlockKind } from '../terrain/blocks'
 import { tileUrl } from '../terrain/tiles'
 import { cellAt, cellIndex, type FinderView } from './format'
 
@@ -739,6 +739,13 @@ const images = new Map<string, HTMLImageElement>()
 const listeners = new Set<() => void>()
 let notifying = false
 
+/** How long the any-block cell shows each block, ms. */
+export const ANY_CYCLE_MS = 900
+
+function reducedMotion(): boolean {
+  try { return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches } catch { return false }
+}
+
 function loaded(): void {
   if (notifying) return
   notifying = true
@@ -770,5 +777,18 @@ export const TILE_IMAGES: TileImages & { onLoad(fn: () => void): () => void } = 
   onLoad(fn: () => void): () => void {
     listeners.add(fn)
     return () => { listeners.delete(fn) }
+  },
+}
+
+/**
+ * The tiles for the beacon flare's guide blueprint alone (lib/flare/flareRecipe.ts isFlareGuideView): its centre, the
+ * unknown id (255, never placed) standing for "a block of your choice", cycles slowly through the known blocks while
+ * the picture is drawn again; still under reduced motion, as the hatched unknown tile. Every other picture draws 255
+ * as the hatched tile, as it always has.
+ */
+export const CYCLING_TILES: TileImages = {
+  get(id: number, face: number): CanvasImageSource | null {
+    if (id === 255 && !reducedMotion()) id = KINDS[Math.floor(Date.now() / ANY_CYCLE_MS) % KINDS.length].id
+    return TILE_IMAGES.get(id, face)
   },
 }

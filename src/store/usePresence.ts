@@ -49,7 +49,7 @@ import { xyzToSectorId } from 'cyberspace-core'
 import type { Filter } from 'nostr-tools/filter'
 import { ACTION_KIND, parseAction, type NostrEvent, type ActionType, type ActionEvent } from '../lib/events'
 import type { Plane } from 'cyberspace-core'
-import { PLACING_ACTIONS } from '../lib/chains'
+import { PLACING_ACTIONS, newestActionFilter } from '../lib/chains'
 import { cachedVerdict, forgetNeighborChains, forgetNeighborEvents, readChain, type ChainVerdict } from '../lib/neighborChains'
 import { onResume, queryEach, subscribe } from '../lib/relay'
 import { forgetActors, knownActors, scanNeighborhood, type ScanResult } from '../lib/presenceScan'
@@ -704,7 +704,7 @@ async function confirmEach(persons: Person[]): Promise<void> {
       // reconnecting, and query() hands back an empty list for "nobody
       // answered", which read as "no actions" and dropped him; idle, he
       // never came back. With no relay answering, he is kept for the next sweep.
-      const answers = await queryEach({ kinds: [ACTION_KIND], authors: [person.pubkey], '#A': PLACING_ACTIONS, limit: 1 })
+      const answers = await queryEach(newestActionFilter(person.pubkey))
       if (!answers.some((a) => a.outcome === 'answered')) continue
       const newest = answers.flatMap((a) => a.events).sort((a, b) => b.created_at - a.created_at)[0]
       const action = newest ? parseAction(newest) : null

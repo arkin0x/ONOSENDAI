@@ -18,7 +18,7 @@
  * A hidden row stays listed and counted, dimmed, so it can be shown again.
  */
 
-import { setStatusPanel, useStatusPanel, useStatusPanelOpen } from './statusPanels'
+import { setStatusPanel, useDropUnderChip, useStatusPanel, useStatusPanelOpen } from './statusPanels'
 import { useEffect, useRef, useState } from 'react'
 import { ModalClose } from './ui/ModalClose'
 import { Eye, EyeOff, Users } from 'lucide-react'
@@ -223,6 +223,8 @@ export function PresenceChip(): JSX.Element | null {
   // Open, every one counted, nearest first, the order steady for REORDER_MS at a time (coordinator, 2026-12-03).
   const listed = useListOrder(others, open)
   const hide = useHideChoice()
+  // The open list right under this chip, wherever the chip sits in the row (statusPanels.ts placeDropUnderChip).
+  const dropRef = useDropUnderChip()
   // Gone when there is nothing to say and nobody is reading it. Open, it
   // stays until closed, whatever the scan does meanwhile.
   if (away) return null
@@ -232,7 +234,7 @@ export function PresenceChip(): JSX.Element | null {
   const title = "Tap for what this is doing. An arrival lights this chip"
     + (muted ? "; the sound is off, which is the chat's mute." : " and chimes; the chat's mute silences it.")
   // Compact, in the status row (owner, 2026-12-03): the people icon and the count. Open, the names drop
-  // under the row (anchored to the row, styles.css .presence--drop), so the row itself never grows or moves.
+  // under the chip (laid over the row, styles.css .presence--drop), so the row itself never grows or moves.
   return (
     <div className={`statchip-wrap${open ? ' is-open' : ''}`} role="status">
       <button
@@ -247,7 +249,7 @@ export function PresenceChip(): JSX.Element | null {
         <span className="statchip__n">{others.length > 0 ? others.length : loading ? '…' : stopped ? '?' : 0}</span>
       </button>
       {open && (
-        <div className="hyperbar presence is-open presence--drop hudplate hudpanel chamfered">
+        <div ref={dropRef} className="hyperbar presence is-open presence--drop hudplate hudpanel chamfered">
           <div className="presence__droptop">
             <span className="hyperbar__label">{label}</span>
             <span className="presence__dropacts">

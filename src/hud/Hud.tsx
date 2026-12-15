@@ -66,6 +66,7 @@ import { randomCoordHex } from '../lib/randomCoord'
 import { Dices } from 'lucide-react'
 import { useNewcomerView, useRevealClass } from '../newcomer/useNewcomer'
 import { say } from '../newcomer/names'
+import { SHARD_OFFER_KEY } from './shardOffer'
 
 /** The menu footer's version: VERSION 2.1, or the build stamp for a build with no simple version. */
 const SHOWN_VERSION = ((v) => (v ? `VERSION ${v}` : __ONOSENDAI_VERSION__))(appVersion())
@@ -551,6 +552,7 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['G', 'survey the chunk here or ahead; open or close its survey card'],
       ['T or G + Space', 'SAVED: your saved chunks and places'],
       ['J', 'unlock the chunk you stay in (UNLOCK on CHUNK LOCK), also with the mouse captured'],
+      [SHARD_OFFER_KEY, 'open the shard you clicked (OPEN on its chip), also with the mouse captured'],
       ['Z', 'gravity on / off'],
       ['C / F', 'down, with gravity off'],
       ['V / Tab', 'VIEW'],
@@ -587,6 +589,7 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['Q / E', 'scale step out / in (zoom)'],
       ['N', 'SCAN on / off'],
       ['T', 'SAVED: your saved chunks and places'],
+      [SHARD_OFFER_KEY, 'open the shard you clicked (OPEN on its chip)'],
     ],
     hint: 'VIEW is a free look from your head. W A S D fly the view level, the way the camera faces, Space or R flies it up and F down; the cursor waits, and comes to the middle of the view once you stop. Open NUDGE and the same keys step the cursor a cell at a time, W and S FAR and NEAR; the arrow keys always do. Hold Enter (or HOP HERE) to hop to the cursor: let go before the bar is full and nothing happens, and Shift+Enter hops at once. X, or RECALL on the pad, brings the cursor home and VIEW stays; Esc, V or Tab go back to MAIN. The Region button picks a region for a private speakeasy.',
   },

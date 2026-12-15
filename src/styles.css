@@ -6979,7 +6979,6 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   opacity: 0;
   transition: opacity 320ms ease;
 }
-.fluidnote.is-resumed { --fluidnote-line: rgba(0, 229, 255, 0.7); --fluidnote-fill: linear-gradient(90deg, rgba(0, 40, 48, 0.92), rgba(6, 14, 22, 0.86)); }
 .fluidnote.is-on { opacity: 1; animation: fluidnote-in 320ms ease; }
 @keyframes fluidnote-in { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
@@ -11557,6 +11556,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 }
 /* The last row of a group sits close to the rule under it. */
 .view__group > .ui-field:last-child { margin-bottom: 10px; }
+/* A switch that belongs to the row above it (Show only last 1,000 movements under Chain trail): its switch under that
+   row's title, the switch's width and the gap in. Its own margins, so the rows round it keep their places. */
+.ui-field.ui-field--sub { margin-left: 46px; margin-top: -2px; }
 
 /* The h of hX keeps its case under the field label's capitals. */
 .view__hx { text-transform: none; }
@@ -20055,6 +20057,24 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .statchip--offer svg { color: #5ff3ff; }
 .statchip__words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Its key (hud/shardOffer.ts SHARD_OFFER_KEY, Y), a keycap right of the name as GO prints V (owner, 2026-12-14), in the
+   fold chip's U grey (.chipfold__key, var(--dim)), line and letter alike; with a mouse only. */
+.statchip--offer .statchip__key { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .statchip--offer .statchip__key {
+    display: inline-block;
+    flex: none;
+    margin-left: 2px;
+    padding: 1px 4px;
+    border: 1px solid var(--dim);
+    border-radius: 3px;
+    font-family: var(--mono);
+    font-size: 8px;
+    line-height: 1.3;
+    letter-spacing: 0.06em;
+    color: var(--dim);
+  }
+}
 /* Its line: 7px more than the stack's gap under the arrow, so it starts 4px under the arrow's taller tap area
    (.chipfold::after reaches 11px under the plate): a press just under the arrow folds, one just over the chip opens.
    The stack's own 8px alone would put the chip's top inside that tap area. */

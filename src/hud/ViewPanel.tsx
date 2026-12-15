@@ -9,8 +9,9 @@
  * The rows sit under five subheadings with a thin rule between them, in the
  * owner's order (arkinox, 2026-11-22: "let's group the settings in the
  * Settings panel with subheadings and HRs"; SETTINGS_GROUPS below):
- * Protocol visualization (chain trail, chain settling, terrain dots,
- * nebulas, hX boxes, hX boundaries, chunk outlines, chunk walls up close, region keys,
+ * Protocol visualization (chain trail and, while it is off, show only last
+ * 1,000 movements under it, chain settling, terrain dots, nebulas, hX
+ * boxes, hX boundaries, chunk outlines, chunk walls up close, region keys,
  * spatial audio), Movement (gravity, hard mode gravity, fluid walk, optimize
  * chain), Interface (look sphere, ask before a wasted smash, no HUD, XOR
  * BITS), Effects (headlamp, glow, hide avatar,
@@ -29,7 +30,8 @@
  *
  * Every switch writes the same store flag its old control did, kept on this
  * device as before (store/useLayers.ts for the dots, boxes and headlamp, useCyberspace
- * showTrail and showSecrets for the trail and region keys). The view rows
+ * showSecrets for the region keys). The trail's two switches are kept per
+ * identity (store/trailSwitch.ts; owner, 2026-12-14). The view rows
  * change only what this device draws: nothing here changes a proof, a move,
  * the cursor or the chain.
  *
@@ -62,6 +64,7 @@ import { useStarredChunks } from '../store/starredChunks'
 import { setSfxOn, useSfxOn } from '../store/sfxSwitch'
 import { setChainSettleShown, useChainSettleShown } from '../store/chainSettleSwitch'
 import { setSmashAsking, useSmashAsking } from '../lib/blueprint/smashConfirm'
+import { chainTrail, chainTrailRecent } from '../store/trailSwitch'
 import { chunkOutlines, chunkWalls, noHud, useChunkOutlines, useChunkWalls, useNoHud, useXorBits, xorBits } from '../store/hudSwitches'
 import { Field, Switch } from './ui/Switch'
 import { Explanation } from './Explanation'
@@ -78,6 +81,8 @@ interface ViewRow {
   hint?: string
   on: boolean
   set: (on: boolean) => void
+  /** Indented under the row above it, a switch of its own that only applies while that one is off. */
+  sub?: boolean
 }
 
 /** The sync limit's title (arkinox, 2026-11-22: "optimize chain (pause fluid walk)"). */
@@ -128,6 +133,14 @@ export const HX_WALLS_ROW = 'view-hx-walls'
 export const HX_WALLS_HINT = 'In first person, walls on the faces of h13 and larger boxes.'
 
 /**
+ * The switch under Chain trail, shown only while Chain trail is off (owner, 2026-12-14: "if you turn off chain trail in
+ * the settings it should reveal a sub toggle that's on by default and it says 'show only last 1,000 movements'";
+ * store/trailSwitch.ts). No gray line: the title says it.
+ */
+export const CHAIN_TRAIL_RECENT_ROW = 'view-chain-trail-recent'
+export const CHAIN_TRAIL_RECENT_TITLE = 'Show only last 1,000 movements'
+
+/**
  * The chunk rows (owner, item #49, 2026-12-10: "we need a setting to turn off the chunk outlines and another setting for
  * chunk walls when you get near them"; store/hudSwitches.ts). No gray line: the titles say it. In Protocol visualization
  * since item #49b (owner, 2026-12-10: "the chunk visualization settings should be in the visualization category, not the
@@ -144,7 +157,7 @@ export const NEBULAS_TITLE = 'Nebulas'
 export const NEBULAS_HINT = 'Clouds where terrain is extreme: blue is easy to hop to, red is hard.'
 
 export const SETTINGS_GROUPS: ReadonlyArray<{ id: string; title: string; rows: readonly string[] }> = [
-  { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', NEBULAS_ROW, 'view-hx-boxes', HX_WALLS_ROW, CHUNK_OUTLINES_ROW, CHUNK_WALLS_ROW, 'view-region-keys', 'view-spatial-audio'] },
+  { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', CHAIN_TRAIL_RECENT_ROW, 'view-chain-settle', 'view-terrain-dots', NEBULAS_ROW, 'view-hx-boxes', HX_WALLS_ROW, CHUNK_OUTLINES_ROW, CHUNK_WALLS_ROW, 'view-region-keys', 'view-spatial-audio'] },
   { id: 'movement', title: 'Movement', rows: ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', WALK_LIMITS_ROW] },
   { id: 'interface', title: 'Interface', rows: ['view-walk-look', 'view-smash-ask', 'view-no-hud', 'view-xor-bits'] },
   { id: 'effects', title: 'Effects', rows: ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx'] },
@@ -167,7 +180,8 @@ export function ViewPanel(): JSX.Element {
   const hardGravity = useWalk((s) => s.hardGravity)
   const fluidWalk = useFluidWalk((s) => s.on)
   const fluidPaused = useFluidWalk((s) => s.on && s.paused)
-  const showTrail = useCyberspace((s) => s.showTrail)
+  const trailFull = chainTrail.use()
+  const trailRecent = chainTrailRecent.use()
   const showSecrets = useCyberspace((s) => s.showSecrets)
   const hidesSync = useHidesSync((s) => s.enabled)
   const hidesStatus = useHidesSync((s) => s.status)
@@ -287,13 +301,22 @@ export function ViewPanel(): JSX.Element {
       on: walkLimits,
       set: (v) => useLayers.getState().setLayer('walkLimits', v),
     },
+    // The whole chain's trail, off by default since 2026-12-14; while it is off, the switch under it draws the last
+    // 1,000 movements (on by default) or, off too, no trail at all (store/trailSwitch.ts). Both kept per identity.
     {
       id: 'view-chain-trail',
       title: 'Chain trail',
       hint: 'The red line of your movement history.',
-      on: showTrail,
-      set: (v) => useCyberspace.getState().setShowTrail(v),
+      on: trailFull,
+      set: (v) => chainTrail.set(v),
     },
+    ...(trailFull ? [] : [{
+      id: CHAIN_TRAIL_RECENT_ROW,
+      title: CHAIN_TRAIL_RECENT_TITLE,
+      on: trailRecent,
+      set: (v: boolean) => chainTrailRecent.set(v),
+      sub: true,
+    }]),
     // The outline of you at your chain's proven head while WALK runs ahead,
     // and the box lit round each move as it lands (scene/Avatar.tsx,
     // scene/CrossingFlash.tsx). Off by default (owner, 2026-12-02), kept per
@@ -475,7 +498,7 @@ export function ViewPanel(): JSX.Element {
             <h3 className="view__subhead" id={`view-group-${g.id}`}>{g.title}</h3>
             {g.id === 'interface' && <NewcomerSetting />}
             {g.rows.map((id) => byId.get(id)).filter((r): r is ViewRow => r !== undefined).map((r) => (
-              <Field key={r.id} id={r.id} label={r.title} hint={r.hint}>
+              <Field key={r.id} id={r.id} label={r.title} hint={r.hint} className={r.sub ? 'ui-field--sub' : undefined}>
                 <Switch id={r.id} checked={r.on} onCheckedChange={r.set} />
               </Field>
             ))}
@@ -489,7 +512,10 @@ export function ViewPanel(): JSX.Element {
         device. Protocol visualization draws what the protocol is doing around
         you. It changes only what this device draws: nothing there moves you
         or your cursor, or changes a proof or your chain. Chain trail draws
-        your movement history as a red line. Chain settling shows your moves
+        your whole movement history as a red line. While it is off, Show only
+        last 1,000 movements draws just your last 1,000 moves; turn that off
+        too and no trail is drawn or worked out at all. Both are kept for
+        each identity you sign in as. Chain settling shows your moves
         landing on your chain: while you walk ahead of it, a faint outline of
         you stands where your chain is, and each move that lands lights
         the box its proof covered. It is off unless you turn it on, and kept

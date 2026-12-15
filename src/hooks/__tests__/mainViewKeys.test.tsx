@@ -7,6 +7,8 @@
  * MAIN or VIEW.
  */
 
+import { resetMouseLockForTests } from '../useMouseLock'
+import { setFingerInput } from '../useFingerInput'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 
@@ -45,7 +47,7 @@ vi.mock('../../lib/chains', async (importOriginal) => ({
 }))
 
 
-import { mount, type Mounted } from '../../test/elementRoot'
+import { mount, settled, type Mounted } from '../../test/elementRoot'
 import { clearFlyKeys, useKeyboard, walkMetaRelease } from '../useKeyboard'
 import { registerEscape } from '../useEscape'
 import { useMenuIsOpen } from '../useMenuOpen'
@@ -79,6 +81,10 @@ import { DOUBLE_PRESS_MS, resetDownPresses } from '../../store/downGravity'
 import { terrainInput } from '../../terrain/terrainInput'
 import { useGame, type GameState } from '../../store/useGame'
 import { useSurveyHold } from '../../terrain/surveyHold'
+import { FocusBar } from '../../hud/FocusBar'
+import { offerShard, useShardOffer } from '../../hud/shardOffer'
+import { ShardOfferLine } from '../../hud/ShardOfferChip'
+import { pointerEscapeOpen, topEscape } from '../useEscape'
 
 const S = () => useCyberspace.getState()
 
@@ -435,6 +441,32 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
     expect(S().cursor).toEqual(at)
     expect(useChat.getState().open).toBe(true)
     useChat.setState({ open: false })
+  })
+
+  it('with a mouse, C puts the caret in the CHAT line at once; with a finger it waits for a tap (owner, 2026-12-14)', () => {
+    // The stubbed window (above) with a mouse's media query: a fine pointer that hovers.
+    const w = window as unknown as { matchMedia?: unknown }
+    const had = w.matchMedia
+    for (const where of ['main', 'view'] as const) {
+      if (where === 'main') inMain()
+      else inView()
+      w.matchMedia = () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })
+      resetMouseLockForTests()
+      setFingerInput(false)
+      useChat.setState({ open: false, focusOnOpen: false })
+      press('KeyC')
+      expect(useChat.getState(), where).toMatchObject({ open: true, focusOnOpen: true })
+      fire('keyup', 'KeyC')
+      useChat.setState({ open: false, focusOnOpen: false })
+      setFingerInput(true)
+      press('KeyC')
+      expect(useChat.getState(), where).toMatchObject({ open: true, focusOnOpen: false })
+      fire('keyup', 'KeyC')
+      useChat.setState({ open: false, focusOnOpen: false })
+    }
+    w.matchMedia = had
+    resetMouseLockForTests()
+    setFingerInput(false)
   })
 
   it('Shift+C opens the CHAT too, in MAIN and VIEW, and never resets the view (C pressed while running)', () => {
@@ -1153,5 +1185,129 @@ describe('MAIN reached another way', () => {
   it('switchMode still lands where it is asked (the tour and /demo keep their list)', () => {
     switchMode('view')
     expect(currentPadMode()).toBe('view')
+  })
+})
+
+describe('Y opens the OPEN chip\'s shard past the tour (owner, 2026-12-14: "let\'s do Y to open the shard chip toast")', () => {
+  const opened: Array<string | null> = []
+  let selectSecret: ((key: string | null) => void) | null = null
+  // The chip drawn, as App draws it in the stack: Y acts only on a chip you can see (offerChipDrawn).
+  let line: Mounted | null = null
+  const offer = async (key: string, name: string): Promise<void> => { offerShard(key, name); await settled() }
+  let secretByEvent: ReturnType<typeof useShards.getState>['secretByEvent'] | null = null
+  beforeEach(async () => {
+    opened.length = 0
+    selectSecret = useShards.getState().selectSecret
+    secretByEvent = useShards.getState().secretByEvent
+    // The offered shards stand in the world, so the chip keeps them (a shard gone takes its chip with it).
+    useShards.setState({
+      selectSecret: (k: string | null) => { opened.push(k) },
+      secretByEvent: ((k: string) => (k === 'tower' || k === 'arch' ? { key: k } : null)) as unknown as typeof secretByEvent & object,
+    })
+    line = await mount(createElement(ShardOfferLine))
+  })
+  afterEach(async () => {
+    await line?.unmount()
+    line = null
+    useShards.setState({ selectSecret: selectSecret!, secretByEvent: secretByEvent! })
+    useShardOffer.setState({ offer: null })
+    useTutorial.setState({ active: false })
+  })
+
+  it('in VIEW with VIEW\'s bar on the Escape stack (FocusBar mounted; review of #1278), Y opens it', async () => {
+    inMain()
+    press('KeyV')
+    expect(currentPadMode()).toBe('view')
+    const bar = await mount(createElement(FocusBar))
+    try {
+      // VIEW's bar is a chip on the Escape stack, one that needs the pointer: Y opens the shard all the same.
+      expect(topEscape()?.layer).toBe('chip')
+      expect(pointerEscapeOpen()).toBe(true)
+      await offer('tower', 'Tower')
+      const e = press('KeyY')
+      expect(e.defaultPrevented).toBe(true)
+      expect(opened).toEqual(['tower'])
+      expect(useShardOffer.getState().offer).toBeNull()
+      fire('keyup', 'KeyY')
+    } finally { await bar.unmount() }
+  })
+
+  it('in MAIN, the walk, through TERRAIN\'s keys and through the rest alike; a held Y opens once', async () => {
+    inMain()
+    expect(S().walking).toBe(true)
+    await offer('tower', 'Tower')
+    press('KeyY')
+    expect(opened).toEqual(['tower'])
+    fire('keyup', 'KeyY')
+    const stop = terrainKeys(window as unknown as EventTarget)
+    try {
+      await offer('arch', 'Arch')
+      const e = fire('keydown', 'KeyY') as { defaultPrevented: boolean; stopped?: boolean }
+      expect(e.defaultPrevented).toBe(true)
+      expect(opened).toEqual(['tower', 'arch'])
+      await offer('tower', 'Tower')
+      fire('keydown', 'KeyY', true)
+      expect(opened).toEqual(['tower', 'arch'])
+      fire('keyup', 'KeyY')
+    } finally { stop() }
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('left alone under a dialog (a modal, the menu) and with nothing offered; then Y is nothing, as before', async () => {
+    inMain()
+    await offer('tower', 'Tower')
+    for (const layer of ['modal', 'menu'] as const) {
+      const off = registerEscape(layer, () => {})
+      expect(press('KeyY').defaultPrevented, layer).toBe(false)
+      fire('keyup', 'KeyY')
+      off()
+    }
+    expect(opened).toEqual([])
+    useShardOffer.setState({ offer: null })
+    expect(press('KeyY').defaultPrevented).toBe(false)
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('on the teaching list Y is not the chip\'s: the tour keeps its own Y', async () => {
+    useTutorial.setState({ active: true })
+    expect(customModesApply()).toBe(false)
+    await offer('tower', 'Tower')
+    const stop = terrainKeys(window as unknown as EventTarget)
+    try { press('KeyY'); fire('keyup', 'KeyY') } finally { stop() }
+    expect(opened).toEqual([])
+    expect(useShardOffer.getState().offer).not.toBeNull()
+  })
+})
+
+describe('the C that opens the CHAT, held (review of #1278)', () => {
+  it('with a mouse its repeats are swallowed until it comes up, so no c lands in the line; then C is C again', () => {
+    inMain()
+    const w = window as unknown as { matchMedia?: unknown }
+    const had = w.matchMedia
+    w.matchMedia = () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })
+    resetMouseLockForTests()
+    setFingerInput(false)
+    try {
+      useChat.setState({ open: false, focusOnOpen: false })
+      press('KeyC')
+      expect(useChat.getState()).toMatchObject({ open: true, focusOnOpen: true })
+      // The caret is in the line now: the repeats come from the field.
+      const field = { tagName: 'INPUT', closest: () => null }
+      const prev = target.tagName
+      target.tagName = field.tagName
+      try {
+        for (let i = 0; i < 3; i++) expect(fire('keydown', 'KeyC', true).defaultPrevented, `repeat ${i}`).toBe(true)
+        // A fresh C with the flag still up (macOS sends no keyup for a C let go with Cmd held): never swallowed.
+        expect(fire('keydown', 'KeyC').defaultPrevented).toBe(false)
+        fire('keyup', 'KeyC')
+        // Up again: a C typed in the line is the field's, never stopped.
+        expect(fire('keydown', 'KeyC').defaultPrevented).toBe(false)
+        fire('keyup', 'KeyC')
+      } finally { target.tagName = prev }
+    } finally {
+      w.matchMedia = had
+      resetMouseLockForTests()
+      useChat.setState({ open: false, focusOnOpen: false })
+    }
   })
 })

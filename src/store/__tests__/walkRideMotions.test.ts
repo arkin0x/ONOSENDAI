@@ -17,12 +17,12 @@
  * - a turntable carries the walker round and turns its facing with it, and a
  *   whole turn then a step off is one hop;
  * - a jump and a walk off the edge each end contact with one hop;
- * - a sweeping bar shoves a walker standing on a still floor, and the shove
- *   is one hop when it comes to rest;
- * - a thin bar at the ankles, knees, waist or head shoves the walker too
- *   (the whole body is pushed, never only its feet), with one hop, and so
- *   is a thin post that comes past beside the body's middle, and a bar so
- *   fast it crosses the body between two frames;
+ * - a sweeping bar takes a walker standing on a still floor stuck to the
+ *   point it touched, and a step away ends contact with one hop;
+ * - a thin bar at the ankles, knees, waist or head takes the walker too
+ *   (the whole body is touched, never only its feet), and a thin post that
+ *   comes past beside the body's middle, and a bar so fast it crosses the
+ *   body between two frames, move it along, never through it;
  * - a moving part already up in the legs (a frame came late) pushes the
  *   walker along the floor and is never stood on;
  * - a step onto a lower or higher part of the moving object it stands on
@@ -193,6 +193,26 @@ function walk(): void {
   useCyberspace.setState({ screenAxes: AXES })
 }
 
+/** Frames until contact begins (8 s at most), then `s` seconds of it stuck to the object's face (store/useWalk.ts Stick), nothing queued or published. */
+function stuckFor(s: number, each?: () => void): void {
+  for (let n = 0; n < 500 && !rideState(); n++) frame()
+  expect(rideState()?.stick).toBeTruthy()
+  until(worldT + s, () => {
+    expect(rideState()?.stick).toBeTruthy()
+    expect(useWalk.getState().queue).toEqual([])
+    expect(posted).toHaveLength(0)
+    each?.()
+  })
+}
+
+/** A press away from the face the body is stuck to (its normal's larger part across): out of contact. */
+function stepAway(): void {
+  for (let k = 0; k < 4 && rideState(); k++) {
+    const n = rideState()!.stick?.nNow ?? [1, 0, 0]
+    useWalk.getState().press(Math.abs(n[0]) >= Math.abs(n[2]) ? (n[0] > 0 ? 'right' : 'left') : n[2] > 0 ? 'toward' : 'away')
+  }
+}
+
 /** Every motion of DECK-0003 §1.14, once, and two together; each with a cycle of `b` seconds. */
 const MOTIONS: Array<[string, unknown[][], number]> = [
   ['turn', [['turn', 'y', 1, 8, 0]], 8],
@@ -322,29 +342,21 @@ describe('contact ends with one hop', () => {
     expect(rel(start)[1]).toBe(-30)
   })
 
-  it('a sweeping bar shoves a walker on a still floor: the walker goes with it, never inside it, and the shove is one hop', () => {
+  it('a sweeping bar stuck to a walker on a still floor: carried with it, never inside it, nothing published; a step away ends contact with one hop', () => {
     // A bar from 0.5 to 5 gibsons out of its axis, across the walker's middle, turning once in 4 s about an axis 3 to the walker's left, starting pointed away from it.
     const bar = withAnim(boxes('Bar', 'all', [[[0.5, 0.5, -0.4], [5, 1.5, 0.4]]]), [['turn', 'y', 1, 4, 180]]).shard
     world(start, [bar, [-3, -1, 0]], [boxes('Floor', 'all', [[[-20, -1, -20], [20, 0, 20]]]), [0, -1, 0]])
     walk()
     frame()
     expect(rideState()).toBeNull()
-    let contact = false
-    let q: Position[] | null = null
-    until(T0 + 8, () => {
-      if (q) return
-      if (rideState()) {
-        contact = true
-        expect(useWalk.getState().queue).toEqual([])
-        expect(posted).toHaveLength(0)
-      } else if (contact) q = [...useWalk.getState().queue]
-    })
-    expect(contact).toBe(true)
-    // Shoved along: ONE hop, from where it stood to where the shove came to rest, at least a gibson on.
+    // Stuck to it (arkinox, 2026-12-14: "my avatar should basically be stuck to the point it touched"): a second of it, nothing queued.
+    stuckFor(1)
+    expect(Math.abs(rel(start)[0]) + Math.abs(rel(start)[2])).toBeGreaterThanOrEqual(1)
+    stepAway()
+    expect(rideState()).toBeNull()
+    const q = useWalk.getState().queue
     expect(q).toHaveLength(1)
-    const first = q![0]
-    expect(Math.abs(Number(first.x - start.x)) + Math.abs(Number(first.z - start.z))).toBeGreaterThanOrEqual(1)
-    expect(first.y).toBe(start.y)
+    expect(q[0].y).toBe(start.y)
   })
 
   it('a slow steady pusher makes one contact and one hop, not one a frame', () => {
@@ -373,31 +385,23 @@ describe('contact ends with one hop', () => {
   })
 })
 
-describe('the whole body is pushed, feet to head', () => {
-  // A thin bar, a fifth of a gibson thick, at each height over the feet (the floor is 1 under the walker's middle), sweeping as the bar above does: never through the legs or over the head, always a shove.
+describe('the whole body is touched, feet to head', () => {
+  // A thin bar, a fifth of a gibson thick, at each height over the feet (the floor is 1 under the walker's middle), sweeping as the bar above does: never through the legs or over the head, always stuck to it.
   for (const [name, lo, hi] of [['at the ankles', 0.08, 0.28], ['at the knees', 0.42, 0.62], ['at the waist', 0.72, 0.92], ['at the head', 1.62, 1.82]] as Array<[string, number, number]>) {
-    it(`a thin bar ${name} shoves the walker, and the shove is one hop`, () => {
+    it(`a thin bar ${name} carries the walker stuck to it along the floor, and a step away ends contact with one hop`, () => {
       const bar = withAnim(boxes('Thin bar', 'all', [[[0.5, lo, -0.4], [5, hi, 0.4]]]), [['turn', 'y', 1, 4, 180]]).shard
       world(start, [bar, [-3, -1, 0]], [boxes('Floor', 'all', [[[-20, -1, -20], [20, 0, 20]]]), [0, -1, 0]])
       walk()
       frame()
       expect(rideState()).toBeNull()
-      let contact = false
-      let q: Position[] | null = null
-      until(T0 + 8, () => {
-        if (q) return
-        if (rideState()) {
-          contact = true
-          expect(useWalk.getState().queue).toEqual([])
-          // Shoved along the floor, never lifted onto the bar: the body's middle stays a gibson over the floor, give or take a lip.
-          expect(Math.abs(rideState()!.q[1])).toBeLessThan(0.3)
-        } else if (contact) q = [...useWalk.getState().queue]
-      })
-      expect(contact).toBe(true)
+      // Carried along the floor, never lifted onto the bar: the body's middle stays a gibson over the floor, give or take a lip.
+      stuckFor(1, () => expect(Math.abs(rideState()!.q[1])).toBeLessThan(0.3))
+      expect(Math.abs(rel(start)[0]) + Math.abs(rel(start)[2])).toBeGreaterThanOrEqual(1)
+      stepAway()
+      expect(rideState()).toBeNull()
+      const q = useWalk.getState().queue
       expect(q).toHaveLength(1)
-      const first = q![0]
-      expect(Math.abs(Number(first.x - start.x)) + Math.abs(Number(first.z - start.z))).toBeGreaterThanOrEqual(1)
-      expect(first.y).toBe(start.y)
+      expect(q[0].y).toBe(start.y)
       expect(posted.length).toBeLessThanOrEqual(1)
     })
   }

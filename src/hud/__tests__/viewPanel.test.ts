@@ -66,6 +66,8 @@ import { SFX_PREFIX, forgetSfxSwitch, sfxOn } from '../../store/sfxSwitch'
 import { kvGet, movesToKv } from '../../lib/kvStore'
 import { CHAIN_SETTLE_PREFIX, chainSettleShown, forgetChainSettleSwitch } from '../../store/chainSettleSwitch'
 import { CHAIN_SETTLE_HINT, CHAIN_SETTLE_TITLE } from '../ViewPanel'
+import { CHAIN_TRAIL_PREFIX, CHAIN_TRAIL_RECENT_PREFIX, chainTrail, chainTrailRecent, trailMode } from '../../store/trailSwitch'
+import { CHAIN_TRAIL_RECENT_ROW, CHAIN_TRAIL_RECENT_TITLE } from '../ViewPanel'
 import { CHUNK_OUTLINES_PREFIX, CHUNK_WALLS_PREFIX, NO_HUD_PREFIX, XOR_BITS_PREFIX, chunkOutlines, chunkWalls, noHud, xorBits } from '../../store/hudSwitches'
 
 type SwitchEl = ReactElement<{ id: string; checked: boolean; onCheckedChange: (v: boolean) => void }>
@@ -117,6 +119,8 @@ const ROWS: Array<[string, string, string]> = [
   ['view-walk-fluid', 'Fluid WALK', 'Hold to glide. Moves still land on whole gibsons.'],
   ['view-walk-limits', 'Optimize chain', WALK_LIMITS_HINT],
   ['view-chain-trail', 'Chain trail', 'The red line of your movement history.'],
+  // Under Chain trail while it is off (owner, 2026-12-14), as it is by default: no gray line.
+  ['view-chain-trail-recent', 'Show only last 1,000 movements', ''],
   ['view-chain-settle', 'Chain settling', 'An outline and a box as each move lands on your chain.'],
   ['view-region-keys', 'Region keys', 'Green cages on the regions you hold keys for.'],
   ['view-headlamp', 'Headlamp', 'Light shards and nearby blocks from your view.'],
@@ -133,7 +137,7 @@ const ROWS: Array<[string, string, string]> = [
 /** The owner's groups (arkinox, 2026-11-22; Hide avatar moved to Effects the same day): [subheading, switch ids in order]. */
 const GROUPS: Array<[string, string[]]> = [
   // The two chunk rows moved here from Interface (owner, item #49b, 2026-12-10: "the chunk visualization settings should be in the visualization category").
-  ['Protocol visualization', ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-nebulas', 'view-hx-boxes', 'view-hx-walls', 'view-chunk-outlines', 'view-chunk-walls', 'view-region-keys', 'view-spatial-audio']],
+  ['Protocol visualization', ['view-chain-trail', 'view-chain-trail-recent', 'view-chain-settle', 'view-terrain-dots', 'view-nebulas', 'view-hx-boxes', 'view-hx-walls', 'view-chunk-outlines', 'view-chunk-walls', 'view-region-keys', 'view-spatial-audio']],
   ['Movement', ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', 'view-walk-limits']],
   ['Interface', ['view-walk-look', 'view-smash-ask', 'view-no-hud', 'view-xor-bits']],
   ['Effects', ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx']],
@@ -153,7 +157,7 @@ describe('the Settings panel', () => {
     expect(html).toMatch(/^<section class="panel panel--view">/)
     expect(html).toContain('<h2>Settings</h2>')
     expect(html).not.toContain('<h2>View</h2>')
-    expect(html.match(/class="ui-field"/g)).toHaveLength(ROWS.length)
+    expect(html.match(/class="ui-field( ui-field--sub)?"/g)).toHaveLength(ROWS.length)
     expect(html.match(/role="switch"/g)).toHaveLength(ROWS.length)
     let at = 0
     for (const [id, title, hint] of IN_ORDER) {
@@ -355,18 +359,75 @@ describe('the Settings panel', () => {
     expect(localStorage.getItem(HARD_GRAVITY_KEY)).toBe('off')
   })
 
-  it('Chain trail drives showTrail, remembered on this device', () => {
-    expect(useCyberspace.getState().showTrail).toBe(true)
-    expect(switchTag(view(), 'view-chain-trail')).toContain('aria-checked="true"')
+  it('Chain trail starts off with Show only last 1,000 movements on under it; both kept for each identity on its own (owner, 2026-12-14)', () => {
+    const me = useCyberspace.getState().identity
+    const other = { pubkey: 'c7'.repeat(32), npub: 'npub-other' }
+    expect(CHAIN_TRAIL_RECENT_TITLE).toBe('Show only last 1,000 movements')
+    expect(movesToKv(CHAIN_TRAIL_PREFIX + me.pubkey)).toBe(true)
+    expect(movesToKv(CHAIN_TRAIL_RECENT_PREFIX + me.pubkey)).toBe(true)
+    // The new default: the whole trail off, the last 1,000 on, and the row under it indented, the same switch.
+    expect(trailMode()).toBe('recent')
+    let html = view()
+    expect(switchTag(html, 'view-chain-trail')).toContain('aria-checked="false"')
+    expect(switchTag(html, CHAIN_TRAIL_RECENT_ROW)).toContain('aria-checked="true"')
+    expect(html).toContain(`<div class="ui-field ui-field--sub"><button type="button" role="switch" aria-checked="true"`)
+    expect(html.indexOf(`id="${CHAIN_TRAIL_RECENT_ROW}"`)).toBeGreaterThan(html.indexOf('id="view-chain-trail"'))
+    expect(html.indexOf(`id="${CHAIN_TRAIL_RECENT_ROW}"`)).toBeLessThan(html.indexOf('id="view-chain-settle"'))
 
-    viewSwitch('view-chain-trail').props.onCheckedChange(false)
-    expect(useCyberspace.getState().showTrail).toBe(false)
-    expect(localStorage.getItem('onosendai:showTrail')).toBe('0')
-    expect(switchTag(view(), 'view-chain-trail')).toContain('aria-checked="false"')
+    // Both off: no trail at all.
+    viewSwitch(CHAIN_TRAIL_RECENT_ROW).props.onCheckedChange(false)
+    expect(trailMode()).toBe('off')
+    expect(kvGet(CHAIN_TRAIL_RECENT_PREFIX + me.pubkey)).toBe('0')
+    expect(switchTag(view(), CHAIN_TRAIL_RECENT_ROW)).toContain('aria-checked="false"')
 
+    // The whole trail on: the row under it goes, its choice kept.
     viewSwitch('view-chain-trail').props.onCheckedChange(true)
-    expect(useCyberspace.getState().showTrail).toBe(true)
-    expect(localStorage.getItem('onosendai:showTrail')).toBe('1')
+    expect(trailMode()).toBe('full')
+    expect(kvGet(CHAIN_TRAIL_PREFIX + me.pubkey)).toBe('1')
+    html = view()
+    expect(switchTag(html, 'view-chain-trail')).toContain('aria-checked="true"')
+    expect(html).not.toContain(`id="${CHAIN_TRAIL_RECENT_ROW}"`)
+    expect(html).not.toContain('ui-field--sub')
+
+    // Another identity has its own: the defaults.
+    useCyberspace.setState({ identity: other })
+    try {
+      expect(trailMode()).toBe('recent')
+      expect(kvGet(CHAIN_TRAIL_PREFIX + other.pubkey)).toBeNull()
+    } finally {
+      useCyberspace.setState({ identity: me })
+    }
+    // Read again from storage, as a fresh load does.
+    chainTrail.forget()
+    chainTrailRecent.forget()
+    expect(trailMode()).toBe('full')
+    viewSwitch('view-chain-trail').props.onCheckedChange(false)
+    expect(trailMode()).toBe('off')
+    viewSwitch(CHAIN_TRAIL_RECENT_ROW).props.onCheckedChange(true)
+    expect(trailMode()).toBe('recent')
+    // The old device-wide record is never written.
+    expect(localStorage.getItem('onosendai:showTrail')).toBeNull()
+  })
+
+  it('an identity with no trail record of its own keeps the choice this device made with the old switch', () => {
+    const fresh = { pubkey: 'c8'.repeat(32), npub: 'npub-fresh' }
+    const me = useCyberspace.getState().identity
+    useCyberspace.setState({ identity: fresh })
+    try {
+      // Turned off with the old switch: no trail at all, not the last 1,000.
+      localStorage.setItem('onosendai:showTrail', '0')
+      expect(trailMode()).toBe('off')
+      // Turned back on with it: the whole trail, as before.
+      localStorage.setItem('onosendai:showTrail', '1')
+      expect(trailMode()).toBe('full')
+      // A choice of its own wins over the device's.
+      chainTrail.set(false)
+      expect(trailMode()).toBe('recent')
+      localStorage.removeItem('onosendai:showTrail')
+      expect(trailMode()).toBe('recent')
+    } finally {
+      useCyberspace.setState({ identity: me })
+    }
   })
 
   it('Region keys drives showSecrets, the flag the scene draws the cages from, off until turned on, remembered on this device', () => {
@@ -493,7 +554,8 @@ describe('the Settings panel', () => {
   it('touches no other flag: each switch changes only its own', () => {
     // From every switch on (Region keys starts off: turned on first).
     useCyberspace.getState().setShowSecrets(true)
-    const flags = () => ({ ...useLayers.getState(), trail: useCyberspace.getState().showTrail, keys: useCyberspace.getState().showSecrets })
+    chainTrail.set(true)
+    const flags = () => ({ ...useLayers.getState(), trail: chainTrail.on(), keys: useCyberspace.getState().showSecrets })
     const pick = ({ dots, boxes, trail, keys }: ReturnType<typeof flags>) => ({ dots, boxes, trail, keys })
     const all = { dots: true, boxes: true, trail: true, keys: true }
     expect(pick(flags())).toEqual(all)
@@ -505,6 +567,8 @@ describe('the Settings panel', () => {
       expect(pick(flags()), id).toEqual({ ...all, [flag]: false })
       viewSwitch(id).props.onCheckedChange(true)
     }
+    // Back to the default, the whole trail off, for the tests after.
+    chainTrail.set(false)
   })
 })
 

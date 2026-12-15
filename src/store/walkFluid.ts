@@ -31,7 +31,7 @@ import {
 import { moveDirection } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
 import { walkNow } from '../lib/stallDt'
-import { walkEyeLead, walkFacing, walkFall, walkFallUp, walkGlide, walkRide, walkRise } from '../lib/walkEye'
+import { walkEyeLead, walkFacing, walkFall, walkFallUp, walkGlide, walkFrac, walkRide, walkRise } from '../lib/walkEye'
 import { WORLD_DOWN, heightOf, raised, upOf } from '../lib/walkDown'
 import { useCyberspace } from './useCyberspace'
 import { fluidCross, fallState, setWalkerMoving, useWalk, walkDown } from './useWalk'
@@ -164,6 +164,9 @@ export function resetFluid(): void {
   st.last = null
   st.lastReal = null
   st.wasFalling = false
+  // Nor a hand-over from contact that ended with the walk before (handOver): it would glide from where that walk left the walker.
+  drawnWas.anchor = null
+  drawnWas.riding = false
   clearAsked()
   writeEye(false)
 }
@@ -179,6 +182,9 @@ function writeEye(exact: boolean): void {
   walkGlide.x = st.frac.x + st.glide.x
   walkGlide.y = st.frac.y + st.glide.y
   walkGlide.z = st.frac.z + st.glide.z
+  walkFrac.x = st.frac.x
+  walkFrac.y = st.frac.y
+  walkFrac.z = st.frac.z
   walkGlide.exact = exact
   walkGlide.active = exact || Math.abs(walkGlide.x) + Math.abs(walkGlide.y) + Math.abs(walkGlide.z) > 1e-4
 }
@@ -252,6 +258,9 @@ export function tickFluid(now: number = walkNow()): boolean {
     if (!walkRide.active && AXES.some((a) => delta[a] !== 0)) glideOnto(delta)
     clearAsked()
   }
+  // Contact with a moving object began with the body where this walk drew the walker (store/useWalk.ts tickRide): the body has the smooth
+  // position now, so it is let go here, never drawn twice.
+  if (walkRide.took) { walkRide.took = false; st.frac = zero(); st.v = zero(); clearAsked() }
   st.anchor = { ...cs.cursor }
   st.scaleExp = cs.scaleExp
   // Under gravity, up and down are the fall's: nothing smooth along it.

@@ -32,8 +32,8 @@ vi.mock('../../hooks/useViewTouch', async (orig) => ({
   shardTapMovesCursor: (at: unknown) => { view.asked.push(at); return view.moves },
 }))
 
-import { clearShardOffer, installShardOfferTaps, offerShard, offerWords, setDrawnShards, takeShardOffer, useShardOffer } from '../shardOffer'
-import { openOfferedShard, ShardOfferChip, ShardOfferLine, useShardOfferWatch } from '../ShardOfferChip'
+import { clearShardOffer, installShardOfferTaps, isShardOfferKey, offerShard, SHARD_OFFER_CODE, SHARD_OFFER_KEY, offerWords, setDrawnShards, takeShardOffer, useShardOffer } from '../shardOffer'
+import { offerChipDrawn, openOfferByKey, openOfferedShard, ShardOfferChip, ShardOfferLine, useShardOfferWatch } from '../ShardOfferChip'
 import { AIM_EVERY_MS, placedAimAt, shardHitCell, tapPlaced } from '../../scene/WorldShards'
 import { useCyberspace } from '../../store/useCyberspace'
 import { cursorMovedBy, surfaceCell } from '../../lib/viewTap'
@@ -42,7 +42,7 @@ import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Ray, Sp
 import { useTv } from '../../store/useTv'
 import { noHudApplies } from '../noHud'
 import { useShards, type WorldItem } from '../../store/useShards'
-import { escapeTop } from '../../hooks/useEscape'
+import { escapeTop, pointerEscapeOpen, registerEscape, topEscape } from '../../hooks/useEscape'
 
 ;(globalThis as { window?: unknown }).window ??= globalThis
 
@@ -348,6 +348,120 @@ describe('the chip', () => {
     expect(takeShardOffer()).toBeNull()
     openOfferedShard()
     expect(selectSecret).not.toHaveBeenCalled()
+  })
+})
+
+describe("the chip's key (owner, 2026-12-14: clicking a shard must keep the lock; \"let's do Y to open the shard chip toast\")", () => {
+  it('is Y, behind one constant', () => {
+    expect(SHARD_OFFER_CODE).toBe('KeyY')
+    expect(SHARD_OFFER_KEY).toBe('Y')
+    expect(isShardOfferKey('KeyY')).toBe(true)
+    expect(isShardOfferKey('Enter')).toBe(false)
+    expect(isShardOfferKey('KeyE')).toBe(false)
+  })
+
+  it('on the Escape stack it keeps the look: Esc still clears it, but it is no card for the captured mouse', async () => {
+    tapPlaced('tower')
+    const m = await mount(createElement(ShardOfferChip))
+    expect(topEscape()?.layer).toBe('chip')
+    expect(pointerEscapeOpen()).toBe(false)
+    expect(escapeTop()).toBe(true)
+    expect(useShardOffer.getState().offer).toBeNull()
+    await m.unmount()
+  })
+
+  it('opens the offered shard as the click does, and the chip goes; a held key opens once', async () => {
+    const m = await mount(createElement(ShardOfferLine))
+    offerShard('tower', 'Tower')
+    await settled()
+    expect(offerChipDrawn()).toBe(true)
+    expect(openOfferByKey(false)).toBe(true)
+    expect(selectSecret).toHaveBeenCalledTimes(1)
+    expect(selectSecret).toHaveBeenCalledWith('tower')
+    expect(useShardOffer.getState().offer).toBeNull()
+    await settled()
+    // Nothing offered: left alone.
+    expect(openOfferByKey(true)).toBe(false)
+    offerShard('arch', 'Arch')
+    await settled()
+    expect(openOfferByKey(true)).toBe(true)
+    expect(selectSecret).toHaveBeenCalledTimes(1)
+    await m.unmount()
+  })
+
+  it('only while the chip is drawn (review of #1278): with the stack taken away (a shard being placed, HOSAKA\'s offer, a crowded screen) the offer stays and Y does nothing', async () => {
+    offerShard('tower', 'Tower')
+    // App draws no stack while deploying: no line, no chip.
+    expect(offerChipDrawn()).toBe(false)
+    expect(openOfferByKey(false)).toBe(false)
+    expect(selectSecret).not.toHaveBeenCalled()
+    expect(useShardOffer.getState().offer).not.toBeNull()
+    // The stack back, the chip with it: Y opens it.
+    const m = await mount(createElement(ShardOfferLine))
+    await settled()
+    expect(openOfferByKey(false)).toBe(true)
+    expect(selectSecret).toHaveBeenCalledWith('tower')
+    await m.unmount()
+    expect(offerChipDrawn()).toBe(false)
+  })
+
+  it('the chips on the Escape stack never stop it (review of #1278: VIEW\'s bar, the ride\'s, NOW PLAYING, who is here)', async () => {
+    const m = await mount(createElement(ShardOfferLine))
+    const chips = [registerEscape('chip', () => {}), registerEscape('chip', () => {})]
+    offerShard('tower', 'Tower')
+    await settled()
+    expect(openOfferByKey(false)).toBe(true)
+    expect(selectSecret).toHaveBeenCalledWith('tower')
+    for (const off of chips) off()
+    await m.unmount()
+  })
+
+  it('left alone under a dialog: a modal, the menu, or anything aria-modal (the FIELD SURVEY card)', async () => {
+    const m = await mount(createElement(ShardOfferLine))
+    offerShard('tower', 'Tower')
+    await settled()
+    expect(offerChipDrawn()).toBe(true)
+    for (const layer of ['modal', 'menu'] as const) {
+      const off = registerEscape(layer, () => {})
+      expect(openOfferByKey(false), layer).toBe(false)
+      off()
+    }
+    const doc = (globalThis as { document?: unknown }).document
+    ;(globalThis as { document?: unknown }).document = { querySelector: (q: string) => (q.includes('aria-modal') ? {} : null) }
+    try { expect(openOfferByKey(false)).toBe(false) } finally { (globalThis as { document?: unknown }).document = doc }
+    expect(selectSecret).not.toHaveBeenCalled()
+    expect(useShardOffer.getState().offer).not.toBeNull()
+    clearShardOffer()
+    expect(openOfferByKey(false)).toBe(false)
+    await m.unmount()
+  })
+
+  it("printed as a keycap right of the name, as GO prints V (owner, 2026-12-14); no words of instruction; the click still opens it", async () => {
+    tapPlaced('tower')
+    const m = await mount(createElement(ShardOfferChip))
+    const k = m.all().find((h) => String(h.props.className ?? '').includes('statchip__key'))!
+    expect(String(k.props.className)).toBe('statchip__key')
+    expect(k.type).toBe('kbd')
+    const kids = m.all().filter((h) => /statchip__(words|key)/.test(String(h.props.className ?? '')))
+    expect(kids.map((h) => String(h.props.className))).toEqual(['statchip__words', 'statchip__key'])
+    expect(k.props['aria-hidden']).toBe(true)
+    expect(textOf(k)).toBe('Y')
+    const [b] = m.buttons('Open Tower')
+    expect(b.props['aria-keyshortcuts']).toBe('Y')
+    expect(b.props.title).toBe('Open Tower')
+    await m.press('Open Tower')
+    expect(selectSecret).toHaveBeenCalledWith('tower')
+    await m.unmount()
+  })
+
+  it('the keycap shows with a mouse only, in the fold chip\'s U grey, line and letter alike', () => {
+    const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
+    expect(css).toMatch(/\.statchip--offer \.statchip__key \{ display: none; \}/)
+    const rule = css.slice(css.indexOf('@media (hover: hover) and (pointer: fine) {\n  .statchip--offer .statchip__key {'))
+    const body = rule.slice(0, rule.indexOf('}'))
+    expect(body).toMatch(/display: inline-block;/)
+    expect(body).toMatch(/border: 1px solid var\(--dim\);/)
+    expect(body).toMatch(/color: var\(--dim\);/)
   })
 })
 

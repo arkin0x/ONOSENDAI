@@ -4,8 +4,9 @@
  *
  * - "Fluid paused while the chain catches up" for as long as the pause
  *   lasts, set off by the walk's own count reaching 21;
- * - "Fluid back on" once it comes back by itself, briefly, then it leaves
- *   the page; a switch by hand says nothing;
+ * - once it comes back by itself, the paused words fade and the standard
+ *   WALK toast says FLUID WALK, BACK ON (arkinox, 2026-12-14: not its own
+ *   tag), never over a toast that waits; a switch by hand says nothing;
  * - never out of WALK, or on a chain not yours to walk;
  * - the chip is untouched by it, and the stylesheet keeps it out of the
  *   layout: absolutely placed beside the chip, no pointer events, a fade by
@@ -29,7 +30,8 @@ vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publi
 vi.mock('../../hooks/useSocial', () => ({ useActionComments: () => ({ comments: [], loading: false, refresh: () => {} }) }))
 
 import { ChainExplorer } from '../ChainExplorer'
-import { FLUID_NOTICE_FADE_MS, FLUID_PAUSED_TEXT, FLUID_RESUMED_TEXT, fluidNotice } from '../FluidPauseNotice'
+import { FLUID_NOTICE_FADE_MS, FLUID_PAUSED_TEXT, FLUID_RESUMED_TOAST, fluidNotice, toastFluidBackOn } from '../FluidPauseNotice'
+import { BRIEF_TOAST_MS, useToast } from '../../store/useToast'
 import { FLUID_RESUME_NOTICE_MS, useFluidWalk } from '../../store/fluidSwitch'
 import { useChainUi } from '../../store/useChainUi'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -58,6 +60,7 @@ const chipOf = (all: Host[]): Host => all.find((h) => h.type === 'button' && Str
 beforeEach(() => {
   useFluidWalk.setState({ on: true, paused: false, resumedAt: 0 })
   useLayers.setState({ walkLimits: true })
+  useToast.setState({ toast: null })
 })
 
 afterEach(() => {
@@ -65,6 +68,7 @@ afterEach(() => {
   useCyberspace.setState({ walking: false, focusChain: realChain, events: [], spectate: null, exploreIndex: null, forkNotice: null })
   useChainUi.setState({ explorerOpen: false })
   useFluidWalk.setState({ on: false, paused: false, resumedAt: 0 })
+  useToast.setState({ toast: null })
 })
 
 describe('what it says', () => {
@@ -79,8 +83,29 @@ describe('what it says', () => {
 
   it('in plain words with no em dash', () => {
     expect(FLUID_PAUSED_TEXT).toBe('Fluid paused while the chain catches up')
-    expect(FLUID_RESUMED_TEXT).toBe('Fluid back on')
-    for (const w of [FLUID_PAUSED_TEXT, FLUID_RESUMED_TEXT]) expect(w).not.toMatch(/\u2014/)
+    expect(FLUID_RESUMED_TOAST).toEqual({ label: 'FLUID WALK', meta: 'BACK ON' })
+    for (const w of [FLUID_PAUSED_TEXT, FLUID_RESUMED_TOAST.label, FLUID_RESUMED_TOAST.meta]) expect(w).not.toMatch(/\u2014/)
+  })
+
+  it('back on is the standard WALK toast, brief, over nothing or a brief WALK word only', () => {
+    toastFluidBackOn()
+    expect(useToast.getState().toast).toMatchObject({ label: 'FLUID WALK', meta: 'BACK ON', mark: 'walk', ms: BRIEF_TOAST_MS })
+    // Over a brief WALK word (GRAVITY ON) it takes its place.
+    useToast.getState().show({ label: 'GRAVITY', meta: 'ON', mark: 'walk', ms: BRIEF_TOAST_MS })
+    toastFluidBackOn()
+    expect(useToast.getState().toast?.label).toBe('FLUID WALK')
+    // Never over anything still to be read: an error's 10 s toast, a longer WALK word, a sticky or held one.
+    const unread = [
+      { label: 'OLDER SAVE COULD NOT BE READ', meta: 'Moves go on from here. It keeps trying.', mark: 'block' as const },
+      { label: 'WALK STOPPED', meta: 'why', mark: 'walk' as const, ms: BRIEF_TOAST_MS * 2 },
+      { label: 'BLOCK', meta: 'x', mark: 'place' as const, sticky: true },
+      { label: 'HIDING', meta: 'x', mark: 'walk' as const, held: true },
+    ]
+    for (const t of unread) {
+      useToast.getState().show(t)
+      toastFluidBackOn()
+      expect(useToast.getState().toast?.label).toBe(t.label)
+    }
   })
 })
 
@@ -104,16 +129,16 @@ describe('beside the CHAIN chip', () => {
     expect(textOf(note(m.all())!)).toBe(FLUID_PAUSED_TEXT)
     walkAt(15); await settled()
     expect(useFluidWalk.getState().paused).toBe(false)
-    expect(textOf(note(m.all())!)).toBe(FLUID_RESUMED_TEXT)
-    expect(String(note(m.all())!.props.className)).toContain('is-resumed is-on')
-    // Briefly: then it fades (still on the page, no longer on), then it leaves.
-    await new Promise((r) => setTimeout(r, FLUID_RESUME_NOTICE_MS + 80))
-    await settled()
+    // Back on: the standard WALK toast says so, once; the tag only fades its paused words, then leaves.
+    expect(useToast.getState().toast).toMatchObject({ label: 'FLUID WALK', meta: 'BACK ON', mark: 'walk' })
+    const first = useToast.getState().toast!.id
     const fading = note(m.all())
     if (fading) {
       expect(String(fading.props.className)).not.toContain('is-on')
-      expect(textOf(fading)).toBe(FLUID_RESUMED_TEXT)
+      expect(textOf(fading)).toBe(FLUID_PAUSED_TEXT)
     }
+    walkAt(14); await settled()
+    expect(useToast.getState().toast!.id).toBe(first)
     await new Promise((r) => setTimeout(r, FLUID_NOTICE_FADE_MS + 80))
     await settled()
     expect(note(m.all())).toBeUndefined()
@@ -132,6 +157,7 @@ describe('beside the CHAIN chip', () => {
     expect(note(m.all())).toBeUndefined()
     walkAt(3); await settled()
     expect(note(m.all())).toBeUndefined()
+    expect(useToast.getState().toast).toBeNull()
     await m.unmount()
   })
 

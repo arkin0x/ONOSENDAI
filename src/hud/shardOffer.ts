@@ -32,6 +32,22 @@
 import { create } from 'zustand'
 import { isSceneTarget, MAX_MS, SLOP } from '../hooks/useCanvasTap'
 
+/**
+ * The key that opens the offered shard, as the chip's click does (owner, 2026-12-14: "when the shard chip appears, we
+ * should have a keyboard command to trigger it", and "let's do Y to open the shard chip toast"), as
+ * KeyboardEvent.code and as printed on the chip. Y was free everywhere past the tour (owner, 2026-12-12: "Y and H
+ * don't actually do anything useful, so we can unmap those"). The one place to change it: TERRAIN's keys hear it in
+ * MAIN, with the mouse captured or not (terrain/TerrainView.tsx terrainKeys), the rest hear it in VIEW and WALK
+ * (hooks/useKeyboard.ts), the chip prints it (hud/ShardOfferChip.tsx) and the controls list names it (hud/Hud.tsx).
+ */
+export const SHARD_OFFER_CODE = 'KeyY'
+export const SHARD_OFFER_KEY = 'Y'
+
+/** Whether a keydown's `code` is the offer's key. */
+export function isShardOfferKey(code: string): boolean {
+  return code === SHARD_OFFER_CODE
+}
+
 /** A shard a tap hit: its item key (useShards selectSecret's) and its name. */
 export interface ShardOffer {
   key: string

@@ -8,12 +8,13 @@ import { isShardOfferKey } from './shardOffer'
  */
 export function useCloseByOfferKey(open: boolean, close: () => void): void {
   useEffect(() => {
-    if (!open) return
+    // No window to listen on (a server render, or a test's stubbed window): nothing to do.
+    if (!open || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
     const onKey = (e: KeyboardEvent): void => {
       if (!isShardOfferKey(e.code) || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
       const t = e.target as HTMLElement | null
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return
-      if (document.querySelectorAll('[aria-modal="true"]').length > 1) return
+      if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function' && document.querySelectorAll('[aria-modal="true"]').length > 1) return
       e.preventDefault()
       e.stopPropagation()
       close()

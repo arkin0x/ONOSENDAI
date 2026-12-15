@@ -6979,7 +6979,6 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   opacity: 0;
   transition: opacity 320ms ease;
 }
-.fluidnote.is-resumed { --fluidnote-line: rgba(0, 229, 255, 0.7); --fluidnote-fill: linear-gradient(90deg, rgba(0, 40, 48, 0.92), rgba(6, 14, 22, 0.86)); }
 .fluidnote.is-on { opacity: 1; animation: fluidnote-in 320ms ease; }
 @keyframes fluidnote-in { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {

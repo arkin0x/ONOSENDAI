@@ -7,7 +7,7 @@
  * | State (store/fluidSwitch.ts) | Shown |
  * |---|---|
  * | paused | "Fluid paused while the chain catches up", for as long as it is |
- * | back on by itself | "Fluid back on", for FLUID_RESUME_NOTICE_MS, then it fades |
+ * | back on by itself | the paused words fade, and a WALK toast says FLUID WALK, BACK ON |
  * | anything else, out of WALK, or a chain not yours to walk | nothing |
  *
  * Calm on purpose: small white words with a dark edge, on a thin chamfered
@@ -20,6 +20,12 @@
  * for its fade). Its words are a polite live region, so a screen reader
  * hears the pause and the return.
  *
+ * Back on is not this tag (arkinox, 2026-12-14: "The fluid back on toast
+ * notification is out of place. It's not using the standard chip toast
+ * formula."): it is the standard toast chip (hud/ToastChip.tsx), WALK's
+ * footprints, FLUID WALK over BACK ON, BRIEF_TOAST_MS, as GRAVITY ON is. It
+ * never replaces a toast that waits for a tap or for work under way.
+ *
  * Drawn after FUI status tags (HUD callouts set beside the readout they
  * explain, on Dribbble and Behance "sci-fi HUD" boards) and augmented-ui's
  * clipped corners, without the dependency.
@@ -28,9 +34,21 @@
 import { memo, useEffect, useLayoutEffect, useReducer, useRef } from 'react'
 import { FLUID_RESUME_NOTICE_MS, useFluidWalk } from '../store/fluidSwitch'
 import { useCyberspace } from '../store/useCyberspace'
+import { BRIEF_TOAST_MS, useToast } from '../store/useToast'
 
 export const FLUID_PAUSED_TEXT = 'Fluid paused while the chain catches up'
-export const FLUID_RESUMED_TEXT = 'Fluid back on'
+/** Back on, as the standard WALK toast says it: FLUID WALK over BACK ON, as GRAVITY over ON. */
+export const FLUID_RESUMED_TOAST = { label: 'FLUID WALK', meta: 'BACK ON' } as const
+
+/** Say fluid is back on with the standard WALK toast, unless the toast up now waits for a tap or for work under way. */
+export function toastFluidBackOn(): void {
+  const up = useToast.getState().toast
+  if (up && (up.sticky || up.held)) return
+  useToast.getState().show({ ...FLUID_RESUMED_TOAST, mark: 'walk', ms: BRIEF_TOAST_MS })
+}
+
+/** The return last said with the toast (useFluidWalk resumedAt), kept across remounts of the chip row. */
+let toastedAt = 0
 
 /** What the notice says now, or null for nothing: `now` in performance.now ms. */
 export function fluidNotice(s: { paused: boolean; resumedAt: number }, walking: boolean, own: boolean, now: number): 'paused' | 'resumed' | null {
@@ -49,17 +67,16 @@ export const FluidPauseNotice = memo(function FluidPauseNotice({ own }: { own: b
   const resumedAt = useFluidWalk((s) => s.resumedAt)
   const walking = useCyberspace((s) => s.walking)
   const [, tick] = useReducer((x: number) => x + 1, 0)
-  // Once back on: render again when the brief notice is over, to fade it.
+  const notice = fluidNotice({ paused, resumedAt }, walking, own, performance.now())
+  // Back on: once for each return (a remount of the chip row says it no second time), the standard WALK toast says so.
   useEffect(() => {
-    if (paused || resumedAt === 0) return
-    const left = resumedAt + FLUID_RESUME_NOTICE_MS - performance.now()
-    if (left <= 0) return
-    const t = setTimeout(tick, left + 20)
-    return () => clearTimeout(t)
-  }, [paused, resumedAt])
-  const say = fluidNotice({ paused, resumedAt }, walking, own, performance.now())
-  // Done, it keeps the last words it said while it fades out, then leaves the page.
-  const last = useRef<'paused' | 'resumed' | null>(null)
+    if (notice !== 'resumed' || toastedAt === resumedAt) return
+    toastedAt = resumedAt
+    toastFluidBackOn()
+  }, [notice, resumedAt])
+  const say = notice === 'paused' ? 'paused' : null
+  // Done, it keeps the words it said while it fades out, then leaves the page.
+  const last = useRef<'paused' | null>(null)
   useLayoutEffect(() => {
     if (say) { last.current = say; return }
     if (last.current === null) return
@@ -70,7 +87,7 @@ export const FluidPauseNotice = memo(function FluidPauseNotice({ own }: { own: b
   if (shown === null) return null
   return (
     <span className={`fluidnote is-${shown}${say ? ' is-on' : ''}`} role="status" aria-live="polite">
-      {shown === 'paused' ? FLUID_PAUSED_TEXT : FLUID_RESUMED_TEXT}
+      {FLUID_PAUSED_TEXT}
     </span>
   )
 })

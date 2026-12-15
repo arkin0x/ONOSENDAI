@@ -11,7 +11,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
-import { CustomBlending, NormalBlending, ZeroFactor, type Mesh, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
+import { CustomBlending, EquirectangularReflectionMapping, NormalBlending, ZeroFactor, type Mesh, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
 import { xyzToCoord } from 'cyberspace-core'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import type { ViewAxes } from '../../lib/space'
@@ -34,6 +34,7 @@ import { selectedBlockOf } from '../../hud/LineScrubber'
 import { markerSide, projScaleOf, DEST_CUBE_PX, FLEET_CUBE_PX } from '../../lib/markerSize'
 import { BLOCK_CUBE_MIN_PX, blockCubeSide } from '../../lib/hyperspace/blockCube'
 import { StopCubes } from '../StopCubes'
+import { goldEnv } from '../goldEnv'
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: -1 } }
 const ZOOM = 4
@@ -156,7 +157,21 @@ describe('a selected hyperjump block at a small scale', () => {
     // Its alpha is never written: the bloom reads a texel without alpha as dark (worldBloom.tsx).
     expect(mat.blendDstAlpha).toBe(ZeroFactor)
     expect(mat.blendSrcAlpha).toBe(ZeroFactor)
+    // Polished gold (owner, 2026-12-14): it reflects the one shared gold studio, past the tone map, its own colour white.
+    expect(mat.envMap).toBe(goldEnv())
+    expect(mat.envMap?.mapping).toBe(EquirectangularReflectionMapping)
+    expect(mat.toneMapped).toBe(false)
+    expect(colourOf(n)).toBe('#ffffff')
     expect(await spins(n)).toBe(false)
+  })
+
+  it('every gold cube shares the one studio texture: nothing made per cube or per frame', async () => {
+    lookAtBlock()
+    await draw()
+    const made = goldEnv()
+    for (const m of cubes().values()) expect((m.material as MeshBasicMaterial).envMap).toBe(made)
+    await r.frame()
+    expect(goldEnv()).toBe(made)
   })
 
   it('nothing selected: every block is gold, none yellow', async () => {
@@ -227,6 +242,9 @@ describe('coarser than the cells (2^40): the blocks keep their markers', () => {
     expect(n.userData.stopLook).toBe('marker')
     expect(colourOf(n)).toBe('#f7931a')
     expect((n.material as MeshBasicMaterial).blending).toBe(NormalBlending)
+    // No gold studio on the orange fleet marker; it goes through the tone map as it always did.
+    expect((n.material as MeshBasicMaterial).envMap).toBeNull()
+    expect((n.material as MeshBasicMaterial).toneMapped).toBe(true)
     expect(n.scale.x).toBeCloseTo(markerSide(2 ** -COARSE * 0.5, FLEET_CUBE_PX, depth(n), proj), 6)
   })
 })

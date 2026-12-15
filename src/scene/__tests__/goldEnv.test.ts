@@ -3,15 +3,15 @@
  * block properly metallic golden ... a static image that isn't dynamic ... whatever keeps the perf"; 2026-12-15: this
  * world's own sky, not studio bands): one texture made once and shared; this world's sky in it, the black sun at
  * +Z_cs a dark disc in its purple ring at the radii scene/BlackSun.tsx draws (by the shader, crisp), soft light overhead, a dim horizon glow,
- * the dark below, nothing stripey under a dense seeded sparkle of points, streaks and broken glints (2026-12-15: "more
- * dense and chaotic. maybe put some dots"); the sun also as rough metal shows it, a blurred dark spot in a broad violet
- * halo ("i also dont see the black sun in the reflection"); gold everywhere but the sun's ring, never white; turned into the view by a
+ * the dark below, nothing stripey; dense crisp glints made by the shader from the reflected direction, never baked
+ * (2026-12-15: "more dense and chaotic. maybe put some dots"); the sun also as rough metal shows it, a dark spot of about
+ * 7 degrees with a thin violet fringe, gold staying gold ("i also dont see the black sun in the reflection"); gold everywhere but the sun's ring, never white; turned into the view by a
  * matrix set only when the view's axes change; reflected per pixel by one shared shader with fresnel and a gold rim,
  * the sky bound on every compile.
  */
 import { describe, expect, it } from 'vitest'
 import { EquirectangularReflectionMapping, MeshBasicMaterial, ShaderLib, SRGBColorSpace, UniformsUtils, Vector3, type WebGLProgramParametersWithUniforms } from 'three'
-import { GOLD_ENV_H, GOLD_ENV_W, GOLD_DEFINES, GOLD_HOT, GOLD_METAL, GOLD_SKY_FRAME, SPARKLE_SEED, SUN_INNER, SUN_OUTER, SUN_RING, SUN_ROUGH_DARK, SUN_ROUGH_HALO, goldEnv, goldEnvPixels, goldSkyColour, goldSkyLight, setGoldSkyAxes, skyAt, texelDirection } from '../goldEnv'
+import { GOLD_ENV_H, GOLD_ENV_W, GOLD_DEFINES, GOLD_HOT, GOLD_METAL, GOLD_SKY_FRAME, GLINT_OCTAVES, SUN_INNER, SUN_OUTER, SUN_RING, SUN_ROUGH_DARK, SUN_ROUGH_HALO, SUN_ROUGH_HALO_STRENGTH, goldEnv, goldEnvPixels, goldSkyColour, setGoldSkyAxes, skyAt, texelDirection } from '../goldEnv'
 import { renderDirection, type ViewAxes } from '../../lib/space'
 
 const deg = Math.PI / 180
@@ -23,7 +23,7 @@ describe('the gold sky', () => {
     const t = goldEnv()
     expect(goldEnv()).toBe(t)
     expect(t.image.width * t.image.height).toBe(GOLD_ENV_W * GOLD_ENV_H)
-    expect(GOLD_ENV_W * GOLD_ENV_H).toBeLessThanOrEqual(512 * 256)
+    expect(GOLD_ENV_W * GOLD_ENV_H).toBeLessThanOrEqual(256 * 128)
     expect(t.mapping).toBe(EquirectangularReflectionMapping)
     expect(t.colorSpace).toBe(SRGBColorSpace)
     expect(t.generateMipmaps).toBe(false)
@@ -45,12 +45,16 @@ describe('the gold sky', () => {
     expect(SUN_RING[0]).toBeGreaterThan(SUN_RING[1])
     expect(Math.max(...SUN_RING)).toBeLessThan(1)
     expect(s.fragmentShader.indexOf('vec3 gold = min(')).toBeLessThan(s.fragmentShader.indexOf('float sunA'))
-    // As rough metal shows it: a blurred dark spot out to SUN_ROUGH_DARK[1] (about 17 degrees) and a broad violet halo
+    // As rough metal shows it: a blurred dark spot out to SUN_ROUGH_DARK[1] (about 7 degrees) and a broad violet halo
     // round it, so a face turned roughly toward the sun shows it, not only at the mirror angle.
-    expect(SUN_ROUGH_DARK[1]).toBeGreaterThan(SUN_OUTER * 2.5)
-    expect(SUN_ROUGH_HALO[0]).toBeGreaterThan(SUN_ROUGH_DARK[0])
+    // About 7 degrees, a thin fringe, low strength: a dark spot with a violet edge on a gold face, never a violet face.
+    expect(SUN_ROUGH_DARK[1]).toBeGreaterThan(SUN_OUTER)
+    expect(SUN_ROUGH_DARK[1]).toBeLessThan(8 * deg)
+    expect(SUN_ROUGH_HALO[1]).toBeLessThan(2 * deg)
+    expect(SUN_ROUGH_HALO_STRENGTH).toBeLessThanOrEqual(0.4)
+    expect(s.fragmentShader).toContain(`${SUN_ROUGH_HALO_STRENGTH.toFixed(2)} * roughHalo`)
     expect(s.fragmentShader).toContain(`float roughDark = 1.0 - smoothstep(${SUN_ROUGH_DARK[0].toFixed(3)}, ${SUN_ROUGH_DARK[1].toFixed(3)}, sunA);`)
-    expect(s.fragmentShader).toContain(`exp(-pow((sunA - ${SUN_ROUGH_HALO[0].toFixed(3)}) / ${SUN_ROUGH_HALO[1].toFixed(3)}, 2.0))`)
+    expect(s.fragmentShader).toContain(`exp(-pow((sunA - ${SUN_ROUGH_HALO[0].toFixed(3)}) / ${SUN_ROUGH_HALO[1].toFixed(4)}, 2.0))`)
     expect(s.fragmentShader).toContain('gold *= 1.0 - 0.9 * roughDark;')
     // The rough spot first, the crisp disc and ring over it.
     expect(s.fragmentShader.indexOf('roughDark;')).toBeLessThan(s.fragmentShader.indexOf('gold *= mix(0.04, 1.0, sunIn);'))
@@ -76,40 +80,34 @@ describe('the gold sky', () => {
     }
   })
 
-  it('a dense, irregular sparkle all over: many glints, of many sizes, in every quarter and at every height, seeded', () => {
-    const W = GOLD_ENV_W
-    const H = GOLD_ENV_H
-    const bare = new Float32Array(W * H)
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) bare[y * W + x] = skyAt(...texelDirection(x, y))
-    const lit = goldSkyLight()
-    // Seeded: the same every time; another seed, another scatter.
-    expect(goldSkyLight()).toEqual(lit)
-    expect(goldSkyLight(SPARKLE_SEED + 1)).not.toEqual(lit)
-    // A glint: a texel the sparkle lifts by more than 0.2.
-    const glint = (i: number): boolean => lit[i] - bare[i] > 0.2
-    let total = 0
-    const cells = new Map<string, number>()
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      if (!glint(y * W + x)) continue
-      total++
-      const key = `${Math.floor((x / W) * 4)}|${Math.floor((y / H) * 4)}`
-      cells.set(key, (cells.get(key) ?? 0) + 1)
+  it('crisp dense glints, made by the shader from the reflected direction: two octaves, sharp edged, pale gold', () => {
+    const s = { uniforms: {} as Record<string, { value: unknown }>, vertexShader: ShaderLib.basic.vertexShader, fragmentShader: ShaderLib.basic.fragmentShader }
+    GOLD_METAL.onBeforeCompile(s as unknown as WebGLProgramParametersWithUniforms)
+    // Declared before main, called once per pixel on the reflected ray, toward pale gold (never white).
+    expect(s.fragmentShader.indexOf('float goldGlints(vec3 d)')).toBeLessThan(s.fragmentShader.indexOf('void main'))
+    expect(s.fragmentShader).toContain(`gold = mix(gold, vec3(${GOLD_HOT.map((v) => v.toFixed(3)).join(', ')}), goldGlints(normalize(gR)));`)
+    // Edged by the pixel's own footprint: crisp at any distance, never a blur.
+    expect(s.fragmentShader).toContain('length(fwidth(d))')
+    for (const o of GLINT_OCTAVES) expect(s.fragmentShader).toContain(`goldGlintOctave(d, ${o.cells.toFixed(1)}, ${o.keep.toFixed(3)}`)
+    expect(GLINT_OCTAVES.length).toBeGreaterThanOrEqual(2)
+    for (const o of GLINT_OCTAVES) {
+      // Tiny points (a few tenths of a degree), many of them (a fair share of cells keep one).
+      expect(o.radius[1]).toBeLessThan(0.006)
+      expect(o.radius[0]).toBeGreaterThan(0)
+      expect(o.keep).toBeGreaterThan(0.3)
+      // Each point stays inside its cell, so none is cut by a cell's edge.
+      expect(o.radius[1] * o.cells).toBeLessThan(0.2)
     }
-    // Dense: a few percent of the sky glints.
-    expect(total / (W * H)).toBeGreaterThan(0.02)
-    // Everywhere: every one of the 16 cells (4 headings by 4 heights) has glints.
-    expect(cells.size).toBe(16)
-    for (const n of cells.values()) expect(n).toBeGreaterThan(50)
-    // Varied: faint glints and bright ones (past full light, the pale gold core).
-    let faint = 0
-    let bright = 0
-    for (let i = 0; i < lit.length; i++) {
-      const d = lit[i] - bare[i]
-      if (d > 0.2 && d < 0.5) faint++
-      if (lit[i] > 1.1) bright++
+    // Glints before the sun's spot: under it they go dark like the rest.
+    expect(s.fragmentShader.indexOf('goldGlints(normalize(gR))')).toBeLessThan(s.fragmentShader.indexOf('roughDark;'))
+    // Nothing baked: the texture is the soft sky alone.
+    const px = goldEnvPixels()
+    let jumps = 0
+    for (let y = 0; y < GOLD_ENV_H; y++) for (let x = 1; x < GOLD_ENV_W; x++) {
+      const i = (y * GOLD_ENV_W + x) * 4
+      if (Math.abs(px[i] - px[i - 4]) > 24) jumps++
     }
-    expect(faint).toBeGreaterThan(500)
-    expect(bright).toBeGreaterThan(200)
+    expect(jumps).toBe(0)
   })
 
   it('every texel is gold, deep bronze to pale gold, and none white', () => {
@@ -131,7 +129,7 @@ describe('the gold sky', () => {
 
   it('texel (x, y) is the direction the shader reads there', () => {
     // The shader: u = atan(z, x) / 2pi + 0.5, v = asin(y) / pi + 0.5.
-    for (const [x, y] of [[0, 0], [100, 40], [383, 128], [511, 255]]) {
+    for (const [x, y] of [[0, 0], [100, 40], [191, 64], [255, 127]]) {
       const [dx, dy, dz] = texelDirection(x, y)
       expect(Math.atan2(dz, dx) / (2 * Math.PI) + 0.5).toBeCloseTo((x + 0.5) / GOLD_ENV_W, 6)
       expect(Math.asin(dy) / Math.PI + 0.5).toBeCloseTo((y + 0.5) / GOLD_ENV_H, 6)

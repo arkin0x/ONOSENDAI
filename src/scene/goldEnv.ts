@@ -4,7 +4,7 @@
  * properly metallic golden? ... The reflection can be a static image that
  * isn't dynamic, or a very low-res dynamic image. Whatever keeps the perf.").
  *
- * What it reflects is this world's own sky, baked once into a 512 x 256
+ * What it reflects is this world's own sky, baked once into a 256 x 128
  * equirectangular texture the first time a gold cube is drawn and shared by
  * every cube (owner, 2026-12-15: the studio's bands looked stripey; the cubes
  * should read as part of this world):
@@ -15,9 +15,9 @@
  * | soft light overhead | a broad glow toward +Y_cs | faces turned up bright gold |
  * | a dim horizon glow | round the XZ plane, gently brighter away from the sun | faces seen level a deep warm bronze |
  * | the dark below | -Y_cs | faces turned down near black bronze |
- * | sparkle | a seeded scatter of points of light, short streaks and broken glints all over (goldSkyLight) | every face full of glints that slide as the view turns |
+ * | glints | a dense scatter of tiny points of light all over, made by the shader from the reflected direction (GLINT_OCTAVES), never baked | crisp pin points on every face at any distance, sliding as the view turns |
  *
- * The sky under the sparkle is soft: no bands, nothing stripey. The sky is baked in
+ * The baked sky is only the soft glow: no bands, nothing stripey. It is baked in
  * cyberspace's frame and the shader turns each reflected ray into it with
  * GOLD_SKY_FRAME (setGoldSkyAxes), a 3 x 3 matrix set only when the view's
  * axes change, so the sun in the gold stands where the sun in the sky does.
@@ -36,8 +36,8 @@ import { DataTexture, EquirectangularReflectionMapping, LinearFilter, Matrix3, R
 import { BLACK_SUN } from '../lib/palette'
 import type { ViewAxes } from '../lib/space'
 
-export const GOLD_ENV_W = 512
-export const GOLD_ENV_H = 256
+export const GOLD_ENV_W = 256
+export const GOLD_ENV_H = 128
 
 /** Gold lit by white light (linear): deep, warm and saturated, not brass or beige. */
 const GOLD: readonly [number, number, number] = [1.0, 0.6, 0.13]
@@ -52,11 +52,16 @@ export const SUN_OUTER = Math.atan(450 / 4000)
 
 /**
  * The sun as a slightly rough metal shows it, around the crisp disc (owner, 2026-12-15: "i also dont see the black sun
- * in the reflection"): a blurred dark spot fading out between these angles from +Z_cs, and a broad violet halo
- * centred at the first angle with the second its width (radians), so a face turned roughly toward the sun shows it.
+ * in the reflection"): a blurred dark spot of about 7 degrees fading out between these angles from +Z_cs, and a thin
+ * soft violet fringe round it, centred at the first angle with the second its width (radians), so a face turned
+ * toward the sun shows a dark spot with a violet edge on gold, never a violet face.
  */
-export const SUN_ROUGH_DARK: readonly [number, number] = [0.1, 0.3]
-export const SUN_ROUGH_HALO: readonly [number, number] = [0.34, 0.09]
+export const SUN_ROUGH_DARK: readonly [number, number] = [0.06, 0.13]
+export const SUN_ROUGH_HALO: readonly [number, number] = [0.13, 0.012]
+/** How much of the halo's violet goes into the gold at its peak: a fringe, never a violet face. */
+export const SUN_ROUGH_HALO_STRENGTH = 0.1
+/** How far the reflected sun's violet rim goes over the gold: a violet edge on gold, never a flat violet slab. */
+export const SUN_RING_MIX = 0.6
 
 /** How soft the sun's edges are, in radians. */
 const SUN_SOFT = '0.004'
@@ -115,95 +120,33 @@ export function texelDirection(x: number, y: number): [number, number, number] {
   return [Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)]
 }
 
-/** A small seeded random source (mulberry32): the same sparkle on every device and every load. */
-function seeded(seed: number): () => number {
-  let t = seed >>> 0
-  return () => {
-    t = (t + 0x6d2b79f5) >>> 0
-    let r = Math.imul(t ^ (t >>> 15), 1 | t)
-    r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r
-    return ((r ^ (r >>> 14)) >>> 0) / 4294967296
-  }
-}
-
-/** The sparkle's seed: change it and every gold cube's glints change. */
-export const SPARKLE_SEED = 0x0b5e_da1
-/** How many points of light, short streaks and broken glints the sparkle scatters over the sky. */
-export const SPARKLE_COUNTS = { points: 9000, streaks: 900, glints: 260 } as const
-
-/**
- * The sky's light, texel by texel (row 0 the bottom), before it is gold: skyAt, then the sparkle scattered over it (owner,
- * 2026-12-15: "more dense and chaotic. maybe put some dots"): points of light of every size and brightness, as the
- * scene's star and point field would show in the metal, short streaks, and broken glints (a streak with gaps). Seeded,
- * so the same everywhere; a point's width is widened toward the poles so it stays round on the sphere.
- */
-export function goldSkyLight(seed = SPARKLE_SEED): Float32Array {
-  const W = GOLD_ENV_W
-  const H = GOLD_ENV_H
-  const light = new Float32Array(W * H)
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const [dx, dy, dz] = texelDirection(x, y)
-    light[y * W + x] = skyAt(dx, dy, dz)
-  }
-  const rand = seeded(seed)
-  /** Add a soft round spot at texel (cx, cy), radius r texels (on the sphere), peak a. */
-  const spot = (cx: number, cy: number, r: number, a: number): void => {
-    const el = ((cy + 0.5) / H - 0.5) * Math.PI
-    const rx = Math.min(W / 4, r / Math.max(0.15, Math.cos(el)))
-    for (let y = Math.max(0, Math.floor(cy - r - 1)); y <= Math.min(H - 1, Math.ceil(cy + r + 1)); y++) {
-      for (let xi = Math.floor(cx - rx - 1); xi <= Math.ceil(cx + rx + 1); xi++) {
-        const ddx = (xi - cx) / rx
-        const ddy = (y - cy) / r
-        const d2 = ddx * ddx + ddy * ddy
-        if (d2 > 2.2) continue
-        const x = ((xi % W) + W) % W
-        light[y * W + x] += a * Math.exp(-2.2 * d2)
-      }
-    }
-  }
-  /** Where a point falls: uniform over the sphere (equal area), as texel coordinates. */
-  const where = (): [number, number] => [rand() * W, (Math.asin(rand() * 2 - 1) / Math.PI + 0.5) * H - 0.5]
-  // Points: mostly faint and fine, a few large and bright (a heavy tail).
-  for (let i = 0; i < SPARKLE_COUNTS.points; i++) {
-    const [cx, cy] = where()
-    const k = rand()
-    spot(cx, cy, 0.32 + 0.9 * k ** 4, 0.25 + 1.4 * rand() ** 2.5)
-  }
-  // Short streaks: a line of spots at a random slant, brightest in the middle.
-  const line = (cx: number, cy: number, len: number, ang: number, a: number, broken: boolean): void => {
-    const steps = Math.max(2, Math.round(len * 1.5))
-    for (let j = 0; j <= steps; j++) {
-      const t = j / steps - 0.5
-      if (broken && Math.floor((t + 0.5) * 7 + 0.5) % 2 === 1) continue
-      spot(cx + Math.cos(ang) * len * t, cy + Math.sin(ang) * len * t * 0.6, 0.35, a * (1 - 1.6 * t * t))
-    }
-  }
-  for (let i = 0; i < SPARKLE_COUNTS.streaks; i++) {
-    const [cx, cy] = where()
-    line(cx, cy, 3 + 10 * rand(), (rand() - 0.5) * 1.2, 0.3 + 1.0 * rand() ** 2, false)
-  }
-  // Broken glints: longer, dashed, a little brighter.
-  for (let i = 0; i < SPARKLE_COUNTS.glints; i++) {
-    const [cx, cy] = where()
-    line(cx, cy, 10 + 18 * rand(), (rand() - 0.5) * 2.4, 0.5 + 1.0 * rand(), true)
-  }
-  return light
-}
-
-/** The sky's texels, RGBA sRGB bytes, row 0 the bottom: goldSkyLight made gold (goldSkyColour). */
+/** The sky's texels, RGBA sRGB bytes, row 0 the bottom: skyAt made gold (goldSkyColour). The glints are not here: the shader makes them, crisp at any size. */
 export function goldEnvPixels(): Uint8Array<ArrayBuffer> {
-  const light = goldSkyLight()
   const data = new Uint8Array(GOLD_ENV_W * GOLD_ENV_H * 4)
-  for (let p = 0; p < light.length; p++) {
-    const [r, g, b] = goldSkyColour(light[p])
-    const i = p * 4
-    data[i] = srgb8(r)
-    data[i + 1] = srgb8(g)
-    data[i + 2] = srgb8(b)
-    data[i + 3] = 255
+  for (let y = 0; y < GOLD_ENV_H; y++) {
+    for (let x = 0; x < GOLD_ENV_W; x++) {
+      const [r, g, b] = goldSkyColour(skyAt(...texelDirection(x, y)))
+      const i = (y * GOLD_ENV_W + x) * 4
+      data[i] = srgb8(r)
+      data[i + 1] = srgb8(g)
+      data[i + 2] = srgb8(b)
+      data[i + 3] = 255
+    }
   }
   return data
 }
+
+/**
+ * The glints (owner, 2026-12-15: "more dense and chaotic. maybe put some dots"): two octaves of a grid over the
+ * reflected direction, `cells` cells per unit, a point in each cell kept with chance `keep`, its radius between the
+ * two given (radians) and its brightness its own. A point is a fixed direction, so it is as sharp on a far face as on
+ * a near one (a flat mirror shows a direction at the same size on screen), edged by the pixel's own footprint
+ * (fwidth): crisp, never a blur. Pale gold, never white; under the black sun's dark spot, dark like the rest.
+ */
+export const GLINT_OCTAVES: ReadonlyArray<{ cells: number; keep: number; radius: readonly [number, number]; bright: number }> = [
+  { cells: 60, keep: 0.55, radius: [0.0012, 0.0026], bright: 1.0 },
+  { cells: 150, keep: 0.45, radius: [0.0008, 0.0013], bright: 0.7 },
+]
 
 let env: DataTexture | null = null
 
@@ -249,11 +192,34 @@ const VERTEX = `
 
 /**
  * The fragment lines, after the basic material has its colour: the sky reflected per pixel and turned into
- * cyberspace's frame, clamped under GOLD_HOT; fresnel toward gold at grazing angles; a thin gold rim round the face's
+ * cyberspace's frame, clamped under GOLD_HOT; the glints (GLINT_OCTAVES) toward pale gold; fresnel toward gold at grazing angles; a thin gold rim round the face's
  * edge; then the black sun where the reflected ray meets +Z_cs: first as rough metal shows it, a blurred dark spot
  * in a broad violet halo (SUN_ROUGH_DARK, SUN_ROUGH_HALO), then crisp: dark inside its inner radius, its ring
  * BLACK_SUN's purple, a faint corona; times the material's colour (white).
  */
+/** The glint function, declared before main: GLINT_OCTAVES as GLSL. */
+const GLINT_FUNCTIONS = `
+float goldHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+vec3 goldHash3(vec3 p) { return vec3(goldHash(p), goldHash(p + 17.31), goldHash(p + 41.17)); }
+float goldGlintOctave(vec3 d, float cells, float keep, float r0, float r1, float bright) {
+  vec3 q = d * cells;
+  vec3 cell = floor(q);
+  vec3 h = goldHash3(cell);
+  vec3 at = cell + 0.2 + 0.6 * h;
+  // Radians from the point (cells are 1 / cells radians across near the sphere).
+  float dist = length(q - at) / cells;
+  float r = mix(r0, r1, goldHash(cell + 7.7));
+  // The pixel's footprint from the smooth ray (not dist, which jumps at a cell's edge): a hard edge, no seams.
+  float w = max(length(fwidth(d)), 1e-5);
+  float on = step(goldHash(cell + 3.3), keep);
+  return on * bright * (0.45 + 0.55 * h.x) * (1.0 - smoothstep(r - w, r + w, dist));
+}
+float goldGlints(vec3 d) {
+  float g = 0.0;
+${GLINT_OCTAVES.map((o) => `  g = max(g, goldGlintOctave(d, ${o.cells.toFixed(1)}, ${o.keep.toFixed(3)}, ${o.radius[0].toFixed(4)}, ${o.radius[1].toFixed(4)}, ${o.bright.toFixed(2)}));`).join('\n')}
+  return g;
+}`
+
 const FRAGMENT = `
   #ifdef ONOSENDAI_GOLD
   {
@@ -262,6 +228,7 @@ const FRAGMENT = `
     vec3 gR = goldSkyFrame * reflect(gI, gN);
     vec2 gUv = vec2(atan(gR.z, gR.x) * RECIPROCAL_PI2 + 0.5, asin(clamp(gR.y, -1.0, 1.0)) * RECIPROCAL_PI + 0.5);
     vec3 gold = min(texture2D(goldEnvMap, gUv).rgb, ${vec3(GOLD_HOT)});
+    gold = mix(gold, ${vec3(GOLD_HOT)}, goldGlints(normalize(gR)));
     float fres = pow(1.0 - clamp(dot(-gI, gN), 0.0, 1.0), 5.0);
     float edge = min(min(vGoldUv.x, 1.0 - vGoldUv.x), min(vGoldUv.y, 1.0 - vGoldUv.y));
     float rim = 1.0 - smoothstep(0.012, 0.045, edge);
@@ -269,14 +236,14 @@ const FRAGMENT = `
     gold = mix(gold, ${vec3(GOLD_HOT)}, rim * 0.7);
     float sunA = acos(clamp(gR.z, -1.0, 1.0));
     float roughDark = 1.0 - smoothstep(${SUN_ROUGH_DARK[0].toFixed(3)}, ${SUN_ROUGH_DARK[1].toFixed(3)}, sunA);
-    float roughHalo = exp(-pow((sunA - ${SUN_ROUGH_HALO[0].toFixed(3)}) / ${SUN_ROUGH_HALO[1].toFixed(3)}, 2.0));
+    float roughHalo = exp(-pow((sunA - ${SUN_ROUGH_HALO[0].toFixed(3)}) / ${SUN_ROUGH_HALO[1].toFixed(4)}, 2.0));
     gold *= 1.0 - 0.9 * roughDark;
-    gold = mix(gold, ${vec3(SUN_RING.map((v) => v * 0.75))}, 0.55 * roughHalo);
+    gold = mix(gold, ${vec3(SUN_RING.map((v) => v * 0.75))}, ${SUN_ROUGH_HALO_STRENGTH.toFixed(2)} * roughHalo);
     float sunIn = smoothstep(${SUN_INNER.toFixed(5)} - ${SUN_SOFT}, ${SUN_INNER.toFixed(5)} + ${SUN_SOFT}, sunA);
     float sunRing = sunIn * (1.0 - smoothstep(${SUN_OUTER.toFixed(5)} - ${SUN_SOFT}, ${SUN_OUTER.toFixed(5)} + ${SUN_SOFT}, sunA));
-    float corona = 0.18 * exp(-max(0.0, sunA - ${SUN_OUTER.toFixed(5)}) / 0.02) * smoothstep(${SUN_OUTER.toFixed(5)} - ${SUN_SOFT}, ${SUN_OUTER.toFixed(5)} + ${SUN_SOFT}, sunA);
+    float corona = 0.12 * exp(-max(0.0, sunA - ${SUN_OUTER.toFixed(5)}) / 0.012) * smoothstep(${SUN_OUTER.toFixed(5)} - ${SUN_SOFT}, ${SUN_OUTER.toFixed(5)} + ${SUN_SOFT}, sunA);
     gold *= mix(0.04, 1.0, sunIn);
-    gold = mix(gold, ${vec3(SUN_RING)}, min(1.0, sunRing + corona));
+    gold = mix(gold, ${vec3(SUN_RING)}, ${SUN_RING_MIX.toFixed(2)} * min(1.0, sunRing + corona));
     outgoingLight = gold * diffuseColor.rgb;
   }
   #endif`
@@ -294,7 +261,7 @@ function goldMetal(shader: WebGLProgramParametersWithUniforms): void {
     .replace('#include <common>', '#include <common>\nvarying vec3 vGoldPos;\nvarying vec3 vGoldNormal;\nvarying vec2 vGoldUv;')
     .replace('#include <project_vertex>', `#include <project_vertex>${VERTEX}`)
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', '#include <common>\nuniform sampler2D goldEnvMap;\nuniform mat3 goldSkyFrame;\nvarying vec3 vGoldPos;\nvarying vec3 vGoldNormal;\nvarying vec2 vGoldUv;')
+    .replace('#include <common>', `#include <common>\nuniform sampler2D goldEnvMap;\nuniform mat3 goldSkyFrame;\nvarying vec3 vGoldPos;\nvarying vec3 vGoldNormal;\nvarying vec2 vGoldUv;${GLINT_FUNCTIONS}`)
     .replace('#include <envmap_fragment>', `#include <envmap_fragment>${FRAGMENT}`)
 }
 
@@ -304,7 +271,7 @@ function goldMetal(shader: WebGLProgramParametersWithUniforms): void {
  */
 export const GOLD_METAL = {
   onBeforeCompile: goldMetal,
-  customProgramCacheKey: (): string => 'onosendai-gold-metal-3',
+  customProgramCacheKey: (): string => 'onosendai-gold-metal-4',
 } as const
 
 /** The define that turns the gold on in GOLD_METAL's shader. */

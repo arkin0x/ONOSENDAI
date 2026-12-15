@@ -107,7 +107,7 @@ async function run(size) {
   await step(page, async () => { const s = window.__store.getState(); s.rotate('right'); window.__store.getState().rotate('right') })
   await settle(page, 4000)
   // A normal play angle: a few blocks spread in front, the sun somewhere behind the camera.
-  await addStops([[k(0.1), k(-0.06), k(0.55)], [k(-0.16), k(0.04), k(0.45)], [k(0.2), k(0.1), k(0.35)], [k(-0.06), k(-0.14), k(0.6)], [k(0.02), k(0.12), k(0.25)], [1, -1, k(0.72)]], 900030)
+  await addStops([[k(0.1), k(-0.06), k(0.55)], [k(-0.16), k(0.04), k(0.45)], [k(0.2), k(0.1), k(0.35)], [k(-0.06), k(-0.14), k(0.6)], [k(0.02), k(0.12), k(0.25)], [0, -1, k(0.68)]], 900030)
   await settle(page, 4000)
   await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-gold-sun-play.png` })
   await addStops([[0, 0, Math.round((D ?? 26) - 4.6)]], 900020)

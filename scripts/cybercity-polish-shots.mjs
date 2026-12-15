@@ -3,7 +3,8 @@
  *   - Fluid WALK back on: the paused tag beside the CHAIN chip, then GRAVITY ON's toast and fluid coming back on by
  *     itself (the owner's phone: the old "Fluid back on" tag laid over the toast);
  *   - hyperjump blocks at a small scale: gold cubes not selected (polished gold after), close, one mirroring the black
- *     sun (the view turned to look along -Z), and one selected (yellow).
+ *     sun (the view turned to look along -Z), a normal play angle with the sun behind the camera, and one selected
+ *     (yellow).
  *
  * Offline on purpose: every request and socket that is not localhost is refused, so nothing reaches a relay and no
  * EVENT can leave. The blocks are put in the hyperspace index by hand, in ideaspace, round a place at 2^ZOOM.
@@ -105,6 +106,10 @@ async function run(size) {
   // whose face toward the camera mirrors it.
   await step(page, async () => { const s = window.__store.getState(); s.rotate('right'); window.__store.getState().rotate('right') })
   await settle(page, 4000)
+  // A normal play angle: a few blocks spread in front, the sun somewhere behind the camera.
+  await addStops([[k(0.1), k(-0.06), k(0.55)], [k(-0.16), k(0.04), k(0.45)], [k(0.2), k(0.1), k(0.35)], [k(-0.06), k(-0.14), k(0.6)], [k(0.02), k(0.12), k(0.25)], [1, -1, k(0.72)]], 900030)
+  await settle(page, 4000)
+  await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-gold-sun-play.png` })
   await addStops([[0, 0, Math.round((D ?? 26) - 4.6)]], 900020)
   await settle(page, 4000)
   await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-gold-sun-close.png` })

@@ -4,38 +4,39 @@
  * properly metallic golden? ... The reflection can be a static image that
  * isn't dynamic, or a very low-res dynamic image. Whatever keeps the perf.").
  *
- * A tiny studio, baked once into a 64 x 32 equirectangular texture the first
- * time a gold cube is drawn and shared by every cube: a warm bright sky, two
- * softboxes and a strip light above, a dark band just under the horizon and a
- * deep bronze floor, every colour already gold (the reflectance of gold,
- * cream where a light is brightest). The cube's MeshBasicMaterial reflects
- * it (envMap, its colour white, so the texture is the whole colour): each
- * face catches a different part of the studio and turns from deep bronze to
- * pale highlight as the view moves, which is what reads as metal. No lights,
- * no render target, nothing per frame: one texture, one lookup per pixel.
+ * A dark studio with hard bright softboxes, baked once into a 256 x 128
+ * equirectangular texture the first time a gold cube is drawn and shared by
+ * every cube: near-black bronze all round, a thin bright line on the horizon,
+ * hard-edged horizontal softboxes above it at different headings, a bright
+ * panel overhead, every texel already gold (a light's core pale gold, never
+ * white). The cube reflects it per pixel (GOLD_METAL, a few lines added to
+ * the MeshBasicMaterial's shader), so each face shows a sharp highlight streak
+ * that slides as the view turns, a face turned away goes near black, a face
+ * seen edge on brightens (fresnel), and a thin bright bevel runs round every
+ * face's edge. No lights, no render target, nothing per frame: one texture
+ * lookup and a little arithmetic per pixel.
  *
- * Its brightest texel stays under white, it is drawn past the tone map (so
- * gold stays gold, not the beige ACES makes of it), and the cube keeps its
- * blend that writes no alpha, so the bloom passes it by and it never blows
- * out.
+ * The colour is clamped under GOLD_HOT, never white; the cube is drawn past
+ * the tone map (so gold stays gold) and keeps its blend that writes no alpha,
+ * so the bloom passes it by and it never blows out.
  */
-import { DataTexture, EquirectangularReflectionMapping, LinearFilter, RGBAFormat, SRGBColorSpace, UnsignedByteType } from 'three'
+import { DataTexture, EquirectangularReflectionMapping, LinearFilter, RGBAFormat, SRGBColorSpace, UnsignedByteType, type WebGLProgramParametersWithUniforms } from 'three'
 
-export const GOLD_ENV_W = 64
-export const GOLD_ENV_H = 32
+export const GOLD_ENV_W = 256
+export const GOLD_ENV_H = 128
 
-/** Gold lit by white light (linear): deep and warm, not brass. */
-const GOLD: readonly [number, number, number] = [1.0, 0.56, 0.12]
-/** Where a light is brightest gold goes pale, toward cream (linear). */
-const CREAM: readonly [number, number, number] = [1.0, 0.78, 0.4]
+/** Gold lit by white light (linear): deep, warm and saturated, not brass or beige. */
+const GOLD: readonly [number, number, number] = [1.0, 0.6, 0.13]
+/** A light's hot core: pale gold, still clearly gold (linear). The shader clamps to it too. */
+export const GOLD_HOT: readonly [number, number, number] = [1.0, 0.72, 0.28]
 
 const smooth = (a: number, b: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
   return t * t * (3 - 2 * t)
 }
 
-/** A soft rectangle of light: 1 inside, falling to 0 over `soft` at its edges. Angles in radians; azimuth wraps. */
-function box(az: number, el: number, azMid: number, azHalf: number, el0: number, el1: number, soft: number): number {
+/** A hard-edged panel of light: 1 inside, 0 outside, over `soft` at its edges. Angles in radians; azimuth wraps. */
+function panel(az: number, el: number, azMid: number, azHalf: number, el0: number, el1: number, soft: number): number {
   const d = Math.abs(Math.atan2(Math.sin(az - azMid), Math.cos(az - azMid)))
   const inAz = 1 - smooth(azHalf, azHalf + soft, d)
   const inEl = smooth(el0 - soft, el0, el) * (1 - smooth(el1, el1 + soft, el))
@@ -43,30 +44,32 @@ function box(az: number, el: number, azMid: number, azHalf: number, el0: number,
 }
 
 /**
- * How much light comes from (azimuth, elevation), before it is gold: 0 black, 1 full, over 1 a light's hot core.
- * The same all the way round, so a block looks like metal from any side: above the horizon a sky that brightens to
- * the top, four softboxes and four strip lights between them; just under it a dark band, the line a polished edge
- * shows; under that a dim warm floor.
+ * How much light comes from (azimuth, elevation), before it is gold: near 0 the dark studio, 1 full gold, over 1 a
+ * light's core. The same in every quarter, so a block is metal from any side.
  */
 export function goldStudioLight(az: number, el: number): number {
   const deg = Math.PI / 180
-  let l = el >= 0
-    ? 0.5 + 0.35 * smooth(0, 80 * deg, el)
-    : 0.1 + 0.2 * smooth(-30 * deg, -85 * deg, el)
-  // The horizon is a soft edge, not a cut: a few degrees of blend.
-  if (Math.abs(el) < 3 * deg) l = 0.1 + (0.5 - 0.1) * smooth(-3 * deg, 3 * deg, el)
+  // The dark: near-black bronze, a touch lighter up high.
+  let l = 0.025 + 0.05 * smooth(0, 90 * deg, el)
+  // A thin bright line on the horizon, all the way round: the classic polished edge.
+  l += 0.85 * panel(az, el, 0, Math.PI, -1.2 * deg, 1.2 * deg, 0.8 * deg)
   for (let i = 0; i < 4; i++) {
-    l += 0.75 * box(az, el, (i * 90 + 20) * deg, 16 * deg, 6 * deg, 40 * deg, 8 * deg)
-    l += 0.55 * box(az, el, (i * 90 + 65) * deg, 3 * deg, -12 * deg, 70 * deg, 3 * deg)
+    const q = i * 90 * deg
+    // Hard horizontal softboxes at staggered heights and headings.
+    l += 1.5 * panel(az, el, q + 25 * deg, 28 * deg, 9 * deg, 17 * deg, 1.2 * deg)
+    l += 1.2 * panel(az, el, q + 70 * deg, 16 * deg, 26 * deg, 32 * deg, 1.2 * deg)
+    l += 0.9 * panel(az, el, q + 50 * deg, 22 * deg, -16 * deg, -12 * deg, 1.2 * deg)
   }
+  // A bright panel overhead, for faces turned up.
+  l += 0.85 * smooth(52 * deg, 56 * deg, el)
   return l
 }
 
-/** One texel's colour (linear 0..1): gold times the light, going toward cream past full. */
+/** One texel's colour (linear 0..1): gold times the light, going toward pale gold past full, never past GOLD_HOT. */
 export function goldOf(light: number): [number, number, number] {
   const base = Math.min(light, 1)
-  const hot = smooth(1.0, 1.6, light)
-  return [0, 1, 2].map((i) => Math.min(0.97, GOLD[i] * base * (1 - hot) + CREAM[i] * hot)) as [number, number, number]
+  const hot = smooth(1.0, 1.5, light)
+  return [0, 1, 2].map((i) => Math.min(GOLD_HOT[i], GOLD[i] * base * (1 - hot) + GOLD_HOT[i] * hot)) as [number, number, number]
 }
 
 /** Linear to sRGB, 0..255. */
@@ -75,7 +78,7 @@ function srgb8(c: number): number {
   return Math.round(Math.min(1, Math.max(0, v)) * 255)
 }
 
-/** The studio's texels, RGBA sRGB bytes, row 0 the bottom (straight down), as three reads an equirect DataTexture. */
+/** The studio's texels, RGBA sRGB bytes, row 0 the bottom (straight down), as the shader reads them. */
 export function goldEnvPixels(): Uint8Array<ArrayBuffer> {
   const data = new Uint8Array(GOLD_ENV_W * GOLD_ENV_H * 4)
   for (let y = 0; y < GOLD_ENV_H; y++) {
@@ -108,3 +111,48 @@ export function goldEnv(): DataTexture {
   env = t
   return t
 }
+
+const vec3 = (c: readonly number[]): string => `vec3(${c.map((v) => v.toFixed(3)).join(', ')})`
+
+/** The vertex lines: where the pixel is in the world, its face's normal and its place on the face, for the fragment. */
+const VERTEX = `
+  vGoldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+  vGoldNormal = normalize(mat3(modelMatrix) * normal);
+  vGoldUv = uv;`
+
+/**
+ * The fragment lines, after the basic material has its colour: the studio reflected per pixel (a sharp streak, not a
+ * blur across the face), fresnel toward pale gold at grazing angles, a thin bright bevel round the face's edge,
+ * times the material's colour (white), clamped under GOLD_HOT.
+ */
+const FRAGMENT = `
+  {
+    vec3 gN = normalize(vGoldNormal);
+    vec3 gI = normalize(vGoldPos - cameraPosition);
+    vec3 gR = reflect(gI, gN);
+    vec2 gUv = vec2(atan(gR.z, gR.x) * RECIPROCAL_PI2 + 0.5, asin(clamp(gR.y, -1.0, 1.0)) * RECIPROCAL_PI + 0.5);
+    vec3 gold = texture2D(goldEnvMap, gUv).rgb;
+    float fres = pow(1.0 - clamp(dot(-gI, gN), 0.0, 1.0), 5.0);
+    float edge = min(min(vGoldUv.x, 1.0 - vGoldUv.x), min(vGoldUv.y, 1.0 - vGoldUv.y));
+    float bevel = 1.0 - smoothstep(0.012, 0.045, edge);
+    gold = mix(gold, ${vec3(GOLD)}, fres * 0.6);
+    gold = mix(gold, ${vec3(GOLD_HOT)}, bevel * 0.75);
+    outgoingLight = min(gold * diffuseColor.rgb, ${vec3(GOLD_HOT)});
+  }`
+
+/** Turn a MeshBasicMaterial's shader into polished gold (see FRAGMENT). Compiled once and shared (GOLD_METAL's key). */
+function goldMetal(shader: WebGLProgramParametersWithUniforms): void {
+  shader.uniforms.goldEnvMap = { value: goldEnv() }
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vGoldPos;\nvarying vec3 vGoldNormal;\nvarying vec2 vGoldUv;')
+    .replace('#include <project_vertex>', `#include <project_vertex>${VERTEX}`)
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform sampler2D goldEnvMap;\nvarying vec3 vGoldPos;\nvarying vec3 vGoldNormal;\nvarying vec2 vGoldUv;')
+    .replace('#include <envmap_fragment>', `#include <envmap_fragment>${FRAGMENT}`)
+}
+
+/** Assign to a MeshBasicMaterial (with needsUpdate) to make it polished gold: one program for every gold cube. */
+export const GOLD_METAL = {
+  onBeforeCompile: goldMetal,
+  customProgramCacheKey: (): string => 'onosendai-gold-metal-1',
+} as const

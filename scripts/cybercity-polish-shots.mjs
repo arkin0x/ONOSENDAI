@@ -96,6 +96,10 @@ async function run(size) {
   await addStops([[k(0.06), k(-0.05), k(0.75)], [k(-0.12), k(0.05), k(0.6)], [k(0.15), k(0.08), k(0.5)], [k(-0.2), k(-0.12), k(0.4)], [k(0.02), k(0.16), k(0.3)], [k(0.3), k(-0.08), k(0.2)]], 900001)
   await settle(page, 6000)
   await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-gold.png` })
+  // Close: one block about three cells from the camera, a little to the side and below, a third of the frame.
+  await addStops([[-1, -1, Math.round((D ?? 26) - 4.6)]], 900010)
+  await settle(page, 4000)
+  await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-gold-close.png` })
   await step(page, async () => (await import('/src/hud/HyperspacePanel.tsx')).selectStopInScene(900002))
   await settle(page, 2500)
   await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-gold-one-selected.png` })

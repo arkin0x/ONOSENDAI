@@ -17,7 +17,7 @@
  * selected block, however it was selected (a tap in the scene, the scrubber, a
  * destination), bright yellow, glowing and spinning; every other block near
  * gold, still and unlit by the bloom, the same size, and polished: it reflects
- * a tiny gold studio baked once (scene/goldEnv.ts; owner, 2026-12-14:
+ * a small dark gold studio baked once (scene/goldEnv.ts; owner, 2026-12-14:
  * "properly metallic golden"). In a wide view, where one
  * cell is under 16 px on screen, the cube is held at 16 px instead, the
  * selected block's marker. Coarser than the cells, the blocks keep the look
@@ -28,7 +28,7 @@ import { markSceneTapHandled } from '../hooks/useCanvasTap'
 // TAP_SLOP_PX: a block keeps the tap a shard round it leaves it (TapTarget stopTakesTap), and the canvas's own.
 import { STOP_TAP, TAP_SLOP_PX } from './TapTarget'
 import { useFrame } from '@react-three/fiber'
-import { Group, Mesh, NormalBlending, Vector3, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
+import { Group, Material, Mesh, NormalBlending, Vector3, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
 import { xyzToCoord } from 'cyberspace-core'
 import { GRID_RADIUS, markerCentre, type ViewAxes } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
@@ -41,7 +41,7 @@ import { DEST_CUBE_PX, FLEET_CUBE_PX, markerSide, projScaleOf } from '../lib/mar
 import { BLOCK_CUBE_MIN_PX, BLOCK_CUBE_SCALE_MAX, blockCubeShown, blockCubeSide } from '../lib/hyperspace/blockCube'
 import { selectedBlockOf } from '../hud/LineScrubber'
 import { CRISP_LINE_BLEND } from './shardFaces'
-import { goldEnv } from './goldEnv'
+import { GOLD_METAL } from './goldEnv'
 import { destCubePx, planetRadiusPx } from '../lib/hyperspace/earthDots'
 import { earthInRender } from './Earth'
 import { useStopMarks } from '../store/useStopMarks'
@@ -87,6 +87,8 @@ function fitCube(
 const GOLD_BLEND = CRISP_LINE_BLEND
 /** The fleet marker's own blend, as it always was. */
 const FLEET_BLEND = { blending: NormalBlending } as const
+/** The basic material's own shader again, for a gold cube that goes back to the fleet's marker. */
+const PLAIN = { onBeforeCompile: Material.prototype.onBeforeCompile, customProgramCacheKey: Material.prototype.customProgramCacheKey }
 
 export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const anchor = useCyberspace((s) => s.anchor)
@@ -219,8 +221,8 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
         material.userData.gold = gold
         material.color.set(gold ? GOLD_COLOR : CUBE_COLOR)
         Object.assign(material, gold ? GOLD_BLEND : FLEET_BLEND)
-        // Polished gold: the shared studio, one lookup a pixel (a shader change, so once each way, never per frame).
-        material.envMap = gold ? goldEnv() : null
+        // Polished gold: the shared studio reflected per pixel (a shader change, so once each way, never per frame).
+        Object.assign(material, gold ? GOLD_METAL : PLAIN)
         // Past the tone map, gold stays gold (ACES makes it beige); the bloom still passes it by (no alpha written).
         material.toneMapped = !gold
         material.needsUpdate = true

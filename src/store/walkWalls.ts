@@ -409,7 +409,11 @@ function moveMovers(e: Entry, t: number, reduced: boolean = reducedMotionNow()):
   return moved
 }
 
-/** Whether `e`'s walls, through their whole motion, come within `margin` gibsons of `at` (its plane is not asked). */
+/**
+ * Whether `e`'s walls, through their whole motion, come within `margin` gibsons of `at` (its plane is not asked). A moving part with no
+ * walls of its own (decoration, constrain off) stops no walker and is never near: a part that carries others counts only through the
+ * carried parts that have walls, whose swept boxes already hold the carrier's motion.
+ */
 function sweptNear(e: Entry, at: Position, margin: number): boolean {
   const g = 2 ** e.shard.unit
   const p = e.place.at
@@ -417,6 +421,7 @@ function sweptNear(e: Entry, at: Position, margin: number): boolean {
   const pad = margin / g
   for (let n = 0; n < e.movers.length; n++) {
     const v = e.movers[n]
+    if (v.m.placements.length === 0) continue
     if (ox >= v.sweptMin[0] - pad && ox <= v.sweptMax[0] + pad && oy >= v.sweptMin[1] - pad && oy <= v.sweptMax[1] + pad && oz >= v.sweptMin[2] - pad && oz <= v.sweptMax[2] + pad) return true
   }
   return false
@@ -1150,7 +1155,9 @@ function build(w: WallItem, placed: readonly Placed[], starved = false, first = 
   const e: Entry = { item: w, starved, first, walk: walkNo, shard: w.shard, missingAt, where: whereOf(w), mesh, clip, reach: reachOf(mesh, w.shard.unit), place: { at: w.at, clip }, gen: 0, movers: moversOf(w, mesh) }
   // Its moving parts (itself first, when it moves) where they are drawn now.
   moveMovers(e, wallClock.t)
-  if (e.movers.length) {
+  // A moving shard joins the moving set only when some moving part has walls: one that moves and stops no walker (decoration,
+  // constrain off) is never a moving collider, so it never wakes the ride's contact checks (store/useWalk.ts tickRide).
+  if (e.movers.some((v) => v.m.placements.length > 0)) {
     e.gen = ++motionGen
     moving.add(e)
   }

@@ -17,13 +17,13 @@
  * selected block, however it was selected (a tap in the scene, the scrubber, a
  * destination), bright yellow, glowing and spinning; every other block near
  * gold, still and unlit by the bloom, the same size, and polished: it reflects
- * a small dark gold studio baked once (scene/goldEnv.ts; owner, 2026-12-14:
+ * this world's own sky, black sun and all, baked once (scene/goldEnv.ts; owner, 2026-12-14:
  * "properly metallic golden"). In a wide view, where one
  * cell is under 16 px on screen, the cube is held at 16 px instead, the
  * selected block's marker. Coarser than the cells, the blocks keep the look
  * they had: the selected one the yellow marker, the fleet its orange one.
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 // TAP_SLOP_PX: a block keeps the tap a shard round it leaves it (TapTarget stopTakesTap), and the canvas's own.
 import { STOP_TAP, TAP_SLOP_PX } from './TapTarget'
@@ -41,7 +41,7 @@ import { DEST_CUBE_PX, FLEET_CUBE_PX, markerSide, projScaleOf } from '../lib/mar
 import { BLOCK_CUBE_MIN_PX, BLOCK_CUBE_SCALE_MAX, blockCubeShown, blockCubeSide } from '../lib/hyperspace/blockCube'
 import { selectedBlockOf } from '../hud/LineScrubber'
 import { CRISP_LINE_BLEND } from './shardFaces'
-import { GOLD_DEFINES, GOLD_METAL } from './goldEnv'
+import { GOLD_DEFINES, GOLD_METAL, setGoldSkyAxes } from './goldEnv'
 import { destCubePx, planetRadiusPx } from '../lib/hyperspace/earthDots'
 import { earthInRender } from './Earth'
 import { useStopMarks } from '../store/useStopMarks'
@@ -53,7 +53,7 @@ import { useDrawReach } from './buildZoom'
 const CUBE_COLOR = '#f7931a'
 const DEST_COLOR = '#ffff00'
 /** A block that is not selected, drawn as its cell-sized cube at small scales: gold, still, and no glow (owner,
- * 2026-12-11: "a more golden, non-glowing cube that isnt rotating, but still the same size"). Its gold is the studio it
+ * 2026-12-11: "a more golden, non-glowing cube that isnt rotating, but still the same size"). Its gold is the sky it
  * reflects (scene/goldEnv.ts), so the material's own colour is white: nothing between. */
 const GOLD_COLOR = '#ffffff'
 /** At most this many cubes; the point field carries the rest. */
@@ -178,6 +178,9 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
     return out
   }, [indexVersion, anchor, anchorPlane, scaleExp, axes, scrubHeight, destination, selected, nearestMarked, reach, cellCubes])
 
+  // The gold's sky turned as the scene's sky stands (the black sun at +Z_cs): only when the view's axes change.
+  useLayoutEffect(() => setGoldSkyAxes(axes), [axes])
+
   const spin = useRef<Group>(null)
   const fleet = useRef<Group>(null)
   // When each fleet cube first appeared, by height, for the fade-in. Kept
@@ -219,8 +222,8 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
         material.userData.gold = gold
         material.color.set(gold ? GOLD_COLOR : CUBE_COLOR)
         Object.assign(material, gold ? GOLD_BLEND : FLEET_BLEND)
-        // Polished gold: the shared studio reflected per pixel. One shader that can be gold, its define on or off: a
-        // program each, compiled once each, the studio bound in both (goldEnv.ts goldMetal). Never per frame.
+        // Polished gold: the shared sky reflected per pixel. One shader that can be gold, its define on or off: a
+        // program each, compiled once each, the sky bound in both (goldEnv.ts goldMetal). Never per frame.
         if (material.onBeforeCompile !== GOLD_METAL.onBeforeCompile) Object.assign(material, GOLD_METAL)
         material.defines = gold ? { ...GOLD_DEFINES } : {}
         // Past the tone map, gold stays gold (ACES makes it beige); the bloom still passes it by (no alpha written).

@@ -11,7 +11,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
-import { CustomBlending, NormalBlending, ZeroFactor, type Mesh, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
+import { CustomBlending, NormalBlending, Vector3, ZeroFactor, type Mesh, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
 import { xyzToCoord } from 'cyberspace-core'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import type { ViewAxes } from '../../lib/space'
@@ -34,7 +34,8 @@ import { selectedBlockOf } from '../../hud/LineScrubber'
 import { markerSide, projScaleOf, DEST_CUBE_PX, FLEET_CUBE_PX } from '../../lib/markerSize'
 import { BLOCK_CUBE_MIN_PX, blockCubeSide } from '../../lib/hyperspace/blockCube'
 import { StopCubes } from '../StopCubes'
-import { GOLD_DEFINES, GOLD_METAL } from '../goldEnv'
+import { GOLD_DEFINES, GOLD_METAL, GOLD_SKY_FRAME } from '../goldEnv'
+import { renderDirection } from '../../lib/space'
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: -1 } }
 const ZOOM = 4
@@ -161,6 +162,9 @@ describe('a selected hyperjump block at a small scale', () => {
     expect(mat.onBeforeCompile).toBe(GOLD_METAL.onBeforeCompile)
     expect(mat.customProgramCacheKey()).toBe(GOLD_METAL.customProgramCacheKey())
     expect(mat.defines).toEqual(GOLD_DEFINES)
+    // Its sky turned as the scene's: the render direction the black sun is drawn at reads +Z_cs.
+    const sun = new Vector3(...renderDirection(AXES, 'z')).applyMatrix3(GOLD_SKY_FRAME)
+    expect([sun.x + 0, sun.y + 0, sun.z + 0]).toEqual([0, 0, 1])
     expect(mat.toneMapped).toBe(false)
     expect(colourOf(n)).toBe('#ffffff')
     expect(await spins(n)).toBe(false)

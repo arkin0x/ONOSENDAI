@@ -13,7 +13,12 @@
  * - a carrier with no walls that carries a part that blocks: near, through
  *   the carried part;
  * - a lone animated piece that blocks, beside the walker: near, moved, and
- *   the contact checks run (unchanged).
+ *   the contact checks run (unchanged);
+ * - a shard that moves itself with constrain off, placing a still part that
+ *   blocks: near, the contact checks run, and the walker rides it;
+ * - a blocking carrier that carries a decorative part: near;
+ * - a decorative mover beside the walker and a blocking one far off in the
+ *   same shard: the broad phase moves nothing and leaves it stale.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -56,7 +61,7 @@ vi.mock('../walkWalls', async (orig) => {
 
 import { newShard, toPayload, type ShardModel } from 'sno-core/shards'
 import { useCyberspace } from '../useCyberspace'
-import { rideClock, tickRide, useWalk } from '../useWalk'
+import { rideClock, rideState, tickFall, tickRide, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { clearWalls, entryFor, movingNear, setWallTime, type WallItem } from '../walkWalls'
@@ -210,6 +215,23 @@ const FLOOR: [V3, V3] = [[-10, -1, -10], [1, 0, 10]]
 const floor = (): ShardModel => boxes('Floor', 'all', [FLOOR])
 const lifted = (name: string, c: Constrain): ShardModel => withAnim(boxes(name, c, [BESIDE]), LIFT).shard
 
+/** A 3 by 3 pad under the walker, its top level with the walker's floor. */
+const PAD: [V3, V3] = [[-1.5, -1, -1.5], [1.5, 0, 1.5]]
+/** Far below, so a walker that slips off lands somewhere. */
+const PIT: [V3, V3] = [[-30, -31, -30], [30, -30, 30]]
+
+/** Frames of the ride and the fall, as the rig runs them, until world time `t`; the contact checks they ran. */
+function rideUntil(t: number): number {
+  const before = contact.calls
+  while (worldT + 1e-9 < t) {
+    clock += 16
+    worldT += 0.016
+    tickRide(worldT)
+    tickFall(clock)
+  }
+  return contact.calls - before
+}
+
 /** `n` frames of the ride alone, counting the contact checks they ran. */
 function rideFrames(n: number): number {
   const before = contact.calls
@@ -279,5 +301,51 @@ describe('a moving piece that blocks is a moving collider, as before', () => {
     expect(movingNear(start, plane)).toBe(true)
     setWallTime(T0)
     expect(rideFrames(120)).toBeGreaterThan(0)
+  })
+})
+
+describe('moving pieces mixed with walls', () => {
+  it('a shard that moves itself with constrain off, placing a still part that blocks: near, contact checks run, the walker rides it', async () => {
+    const host = withAnim(assembly('Moving deck', [{ d: 'pad', at: [0, 0, 0] }], { pad: boxes('Pad', 'all', [PAD]) }), LIFT).shard
+    const items = world(start, [host, [0, -1, 0]], [boxes('Pit', 'all', [PIT]), [0, -1, 0]])
+    await walk(items)
+    const plane = useCyberspace.getState().plane
+    expect(useWalk.getState().falling).toBe(false)
+    expect(movingNear(start, plane)).toBe(true)
+    expect(rideUntil(T0 + 5.25)).toBeGreaterThan(0)
+    expect(rideState()?.item.host).toBe(items[0].key)
+    expect(Number(useCyberspace.getState().cursor.y - start.y)).toBe(8)
+    expect(useWalk.getState().falling).toBe(false)
+    expect(posted).toHaveLength(0)
+  })
+
+  it('a blocking carrier that carries a decorative part: still near, and the contact checks run', async () => {
+    const carrier = lifted('Carrier', 'all')
+    const asm = assembly('Carrier and trim', [{ d: 'floor', at: [0, 0, 0] }, { d: 'carrier', at: [0, 0, 0] }], { floor: floor(), carrier: { shard: carrier, parts: [{ d: 'trim', at: [0, 0, 0] }] }, trim: withAnim(boxes('Trim', 'off', [[[2, 0, -1], [4, 1, 1]]]), [['turn', 'y', 1, 20, 0]]).shard })
+    const items = world(start, [asm, [0, -1, 0]])
+    await walk(items)
+    const plane = useCyberspace.getState().plane
+    // Two moving parts: the carrier (walls) and the trim it carries (none).
+    expect(entryFor(items[0]).movers.length).toBe(2)
+    expect(movingNear(start, plane)).toBe(true)
+    expect(setWallTime(T0 + 5.25, false, { at: start, plane })).toBe(true)
+    setWallTime(T0)
+    expect(rideFrames(120)).toBeGreaterThan(0)
+  })
+
+  it('a decorative mover beside the walker and a blocking one far off: the broad phase moves nothing and leaves the shard stale', async () => {
+    const far = 60 * 120
+    const asm = assembly('Split yard', [{ d: 'floor', at: [0, 0, 0] }, { d: 'decor', at: [0, 0, 0] }, { d: 'car', at: [far, 0, 0] }], { floor: floor(), decor: lifted('Decor', 'off'), car: lifted('Car', 'all') })
+    const items = world(start, [asm, [0, -1, 0]])
+    await built(items)
+    const plane = useCyberspace.getState().plane
+    const e = entryFor(items[0])
+    expect(e.movers.length).toBe(2)
+    expect(e.stale).toBeFalsy()
+    expect(movingNear(start, plane)).toBe(false)
+    expect(setWallTime(T0 + 5.25, false, { at: start, plane })).toBe(false)
+    expect(e.stale).toBe(true)
+    // Beside the far car, the same frame moves it.
+    expect(setWallTime(T0 + 5.5, false, { at: { ...start, x: start.x + 60n }, plane })).toBe(true)
   })
 })

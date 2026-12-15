@@ -28,6 +28,14 @@ export const CAMERA_FAR = 6000
 export const ORBIT_MIN_DISTANCE = 2
 
 /**
+ * How far the camera is onto WALK's eye: 0 out of WALK, 1 in it, glided
+ * between with the camera (Scene.tsx eyeMix, written each frame it moves).
+ * Read by what must follow the glide rather than the walking flag, which
+ * flips in one frame (the nebulas' near range, nebulaDraw.ts).
+ */
+export const walkEyeMix = { value: 0 }
+
+/**
  * The orbit's farthest pull-back outside BUILD, in render cells (OrbitControls'
  * maxDistance in Scene.tsx): HOP, VIEW, spectating and TV's shots. BUILD goes
  * further at fine zooms (buildZoom.ts orbitMaxDistance).

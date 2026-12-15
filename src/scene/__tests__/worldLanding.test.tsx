@@ -53,6 +53,7 @@ vi.mock('../RegionSelectBox', async (real) => ({ ...(await real<object>()), Regi
 vi.mock('../Rooms', async (real) => ({ ...(await real<object>()), Rooms: stub('Rooms') }))
 vi.mock('../SectorBox', async (real) => ({ ...(await real<object>()), SectorBox: stub('SectorBox') }))
 vi.mock('../ShaderPointField', async (real) => ({ ...(await real<object>()), ShaderPointField: stub('ShaderPointField') }))
+vi.mock('../TerrainNebula', async (real) => ({ ...(await real<object>()), TerrainNebula: stub('TerrainNebula') }))
 vi.mock('../SecretRegions', async (real) => ({ ...(await real<object>()), SecretRegions: stub('SecretRegions') }))
 vi.mock('../SpawnMarker', async (real) => ({ ...(await real<object>()), SpawnMarker: stub('SpawnMarker') }))
 vi.mock('../TutorialTarget', async (real) => ({ ...(await real<object>()), TutorialTarget: stub('TutorialTarget'), TutorialBoxMark: stub('TutorialBoxMark') }))
@@ -98,7 +99,7 @@ function land(x: bigint): void {
 }
 
 describe('a landing in the world', () => {
-  it('re-renders the point field and the target markers, and none of the other parts of the world', async () => {
+  it('re-renders the point field, the nebulas and the target markers, and none of the other parts of the world', async () => {
     useCyberspace.setState({ walking: true })
     land(1000n)
     m = await mount(createElement(World))
@@ -107,16 +108,16 @@ describe('a landing in the world', () => {
     for (let i = 1n; i <= 5n; i++) { land(1000n + i); await settled() }
     const again = [...rendered].filter(([name, n]) => n !== before.get(name)).map(([name]) => name).sort()
     // Each of these follows the landing by itself in the app; mocked here, nothing of theirs moves them.
-    expect(again).toEqual(['ShaderPointField', 'TargetProjector'])
+    expect(again).toEqual(['ShaderPointField', 'TargetProjector', 'TerrainNebula'])
   })
 
-  it('under Cyberspace TV re-renders only the point field', async () => {
+  it('under Cyberspace TV re-renders only the point field and the nebulas', async () => {
     useTv.setState({ on: true })
     land(2000n)
     m = await mount(createElement(World))
     const before = new Map(rendered)
     expect(before.get('TvLayer')).toBe(1)
     for (let i = 1n; i <= 5n; i++) { land(2000n + i); await settled() }
-    expect([...rendered].filter(([name, n]) => n !== before.get(name)).map(([name]) => name)).toEqual(['ShaderPointField'])
+    expect([...rendered].filter(([name, n]) => n !== before.get(name)).map(([name]) => name).sort()).toEqual(['ShaderPointField', 'TerrainNebula'])
   })
 })

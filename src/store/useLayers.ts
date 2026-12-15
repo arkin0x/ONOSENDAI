@@ -31,7 +31,11 @@
  * "hX boundaries" (owner, 2026-12-06: "show an hX wall whenever it's above h12
  * in first person"), draws a wall in WALK at each nearby 2^X line with X 13 or
  * more, in its hX box's colour and labelled with its height
- * (scene/HxWall.tsx); it defaults on. These are view
+ * (scene/HxWall.tsx); it defaults on. A tenth, nebulas, the
+ * Settings row "Nebulas" (arkinox, 2026-12-14), draws a cloud wherever the
+ * terrain's K is extreme, blue at low K and red at high K, from the same
+ * volume the dots draw (scene/TerrainNebula.tsx); it defaults on, and the
+ * volume is scanned while either the dots or the nebulas are on. These are view
  * preferences only: nothing about the proof, the movement, the cursor or the
  * chain reads them.
  *
@@ -53,13 +57,13 @@
 
 import { create } from 'zustand'
 
-export type SceneLayer = 'dots' | 'boxes' | 'walkAvatarHidden' | 'walkLookSphere' | 'headlamp' | 'spatialAudio' | 'glow' | 'walkLimits' | 'blockShading' | 'hxWalls'
+export type SceneLayer = 'dots' | 'boxes' | 'walkAvatarHidden' | 'walkLookSphere' | 'headlamp' | 'spatialAudio' | 'glow' | 'walkLimits' | 'blockShading' | 'hxWalls' | 'nebulas'
 
 export type SceneLayers = Record<SceneLayer, boolean>
 
 export const LAYERS_KEY = 'onosendai:layers'
 
-export const DEFAULT_LAYERS: SceneLayers = { dots: true, boxes: true, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true, hxWalls: true }
+export const DEFAULT_LAYERS: SceneLayers = { dots: true, boxes: true, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true, hxWalls: true, nebulas: true }
 
 /**
  * Spatial Audio as stored: on only when the Spatial Audio switch itself was
@@ -90,6 +94,15 @@ export function walkLookSphereStored(p: Partial<Record<string, unknown>> | null 
   return p.walkLookSphere !== false
 }
 
+/**
+ * Whether the terrain volume is wanted at all: the dots and the nebulas are
+ * drawn from the same one (scene/Scene.tsx TerrainField), so either keeps it
+ * scanned, and only both off suspends it, as a hyperspace view does.
+ */
+export function terrainVolumeWanted(l: Pick<SceneLayers, 'dots' | 'nebulas'>): boolean {
+  return l.dots || l.nebulas
+}
+
 /** The stored choice, or the defaults when there is none or it cannot be read. */
 export function loadLayers(): SceneLayers {
   try {
@@ -116,6 +129,9 @@ export function loadLayers(): SceneLayers {
       blockShading: p?.blockShading !== false,
       // hX boundaries: on unless explicitly off.
       hxWalls: p?.hxWalls !== false,
+      // Nebulas: on unless explicitly off. Saved before they existed, they follow the dots: a device that turned
+      // the dots off to spare its CPU keeps the terrain volume suspended (Scene.tsx). New devices: on (above).
+      nebulas: p?.nebulas === undefined ? p?.dots !== false : p.nebulas !== false,
     }
   } catch {
     return { ...DEFAULT_LAYERS }
@@ -133,7 +149,7 @@ interface LayersState extends SceneLayers {
 
 export const useLayers = create<LayersState>((set, get) => {
   const put = (layer: SceneLayer, on: boolean): void => {
-    const next = { dots: get().dots, boxes: get().boxes, walkAvatarHidden: get().walkAvatarHidden, walkLookSphere: get().walkLookSphere, headlamp: get().headlamp, spatialAudio: get().spatialAudio, glow: get().glow, walkLimits: get().walkLimits, blockShading: get().blockShading, hxWalls: get().hxWalls, [layer]: on }
+    const next = { dots: get().dots, boxes: get().boxes, walkAvatarHidden: get().walkAvatarHidden, walkLookSphere: get().walkLookSphere, headlamp: get().headlamp, spatialAudio: get().spatialAudio, glow: get().glow, walkLimits: get().walkLimits, blockShading: get().blockShading, hxWalls: get().hxWalls, nebulas: get().nebulas, [layer]: on }
     set({ [layer]: on })
     saveLayers(next)
   }

@@ -132,7 +132,7 @@ async function run(size) {
     await new Promise((r) => setTimeout(r, 50))
     const { useFluidWalk } = await import('/src/store/fluidSwitch.ts')
     const f = useFluidWalk.getState()
-    if (f.resumedAt > 0 && document.querySelector('.fluidnote.is-resumed')) useFluidWalk.setState({ resumedAt: performance.now() + 120_000 })
+    if (f.resumedAt > 0) useFluidWalk.setState({ resumedAt: performance.now() + 120_000 })
     const t = useToast.getState().toast
     if (t) useToast.setState({ toast: { ...t, ms: 120_000 } })
   })

@@ -28,7 +28,7 @@ import { markSceneTapHandled } from '../hooks/useCanvasTap'
 // TAP_SLOP_PX: a block keeps the tap a shard round it leaves it (TapTarget stopTakesTap), and the canvas's own.
 import { STOP_TAP, TAP_SLOP_PX } from './TapTarget'
 import { useFrame } from '@react-three/fiber'
-import { Group, Material, Mesh, NormalBlending, Vector3, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
+import { Group, Mesh, NormalBlending, Vector3, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
 import { xyzToCoord } from 'cyberspace-core'
 import { GRID_RADIUS, markerCentre, type ViewAxes } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
@@ -41,7 +41,7 @@ import { DEST_CUBE_PX, FLEET_CUBE_PX, markerSide, projScaleOf } from '../lib/mar
 import { BLOCK_CUBE_MIN_PX, BLOCK_CUBE_SCALE_MAX, blockCubeShown, blockCubeSide } from '../lib/hyperspace/blockCube'
 import { selectedBlockOf } from '../hud/LineScrubber'
 import { CRISP_LINE_BLEND } from './shardFaces'
-import { GOLD_METAL } from './goldEnv'
+import { GOLD_DEFINES, GOLD_METAL } from './goldEnv'
 import { destCubePx, planetRadiusPx } from '../lib/hyperspace/earthDots'
 import { earthInRender } from './Earth'
 import { useStopMarks } from '../store/useStopMarks'
@@ -87,8 +87,6 @@ function fitCube(
 const GOLD_BLEND = CRISP_LINE_BLEND
 /** The fleet marker's own blend, as it always was. */
 const FLEET_BLEND = { blending: NormalBlending } as const
-/** The basic material's own shader again, for a gold cube that goes back to the fleet's marker. */
-const PLAIN = { onBeforeCompile: Material.prototype.onBeforeCompile, customProgramCacheKey: Material.prototype.customProgramCacheKey }
 
 export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const anchor = useCyberspace((s) => s.anchor)
@@ -221,8 +219,10 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
         material.userData.gold = gold
         material.color.set(gold ? GOLD_COLOR : CUBE_COLOR)
         Object.assign(material, gold ? GOLD_BLEND : FLEET_BLEND)
-        // Polished gold: the shared studio reflected per pixel (a shader change, so once each way, never per frame).
-        Object.assign(material, gold ? GOLD_METAL : PLAIN)
+        // Polished gold: the shared studio reflected per pixel. One shader that can be gold, its define on or off: a
+        // program each, compiled once each, the studio bound in both (goldEnv.ts goldMetal). Never per frame.
+        if (material.onBeforeCompile !== GOLD_METAL.onBeforeCompile) Object.assign(material, GOLD_METAL)
+        material.defines = gold ? { ...GOLD_DEFINES } : {}
         // Past the tone map, gold stays gold (ACES makes it beige); the bloom still passes it by (no alpha written).
         material.toneMapped = !gold
         material.needsUpdate = true

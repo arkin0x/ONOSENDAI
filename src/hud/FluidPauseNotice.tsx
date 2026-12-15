@@ -24,7 +24,8 @@
  * notification is out of place. It's not using the standard chip toast
  * formula."): it is the standard toast chip (hud/ToastChip.tsx), WALK's
  * footprints, FLUID WALK over BACK ON, BRIEF_TOAST_MS, as GRAVITY ON is. It
- * never replaces a toast that waits for a tap or for work under way.
+ * shows over nothing or over another brief WALK word only, never over a toast
+ * still to be read.
  *
  * Drawn after FUI status tags (HUD callouts set beside the readout they
  * explain, on Dribbble and Behance "sci-fi HUD" boards) and augmented-ui's
@@ -34,16 +35,19 @@
 import { memo, useEffect, useLayoutEffect, useReducer, useRef } from 'react'
 import { FLUID_RESUME_NOTICE_MS, useFluidWalk } from '../store/fluidSwitch'
 import { useCyberspace } from '../store/useCyberspace'
-import { BRIEF_TOAST_MS, useToast } from '../store/useToast'
+import { BRIEF_TOAST_MS, TOAST_MS, useToast } from '../store/useToast'
 
 export const FLUID_PAUSED_TEXT = 'Fluid paused while the chain catches up'
 /** Back on, as the standard WALK toast says it: FLUID WALK over BACK ON, as GRAVITY over ON. */
 export const FLUID_RESUMED_TOAST = { label: 'FLUID WALK', meta: 'BACK ON' } as const
 
-/** Say fluid is back on with the standard WALK toast, unless the toast up now waits for a tap or for work under way. */
+/**
+ * Say fluid is back on with the standard WALK toast, only over nothing or over another brief WALK word (GRAVITY ON):
+ * never over anything else still to be read (an error's 10 s toast, a /C/ link's block, a hide under way).
+ */
 export function toastFluidBackOn(): void {
   const up = useToast.getState().toast
-  if (up && (up.sticky || up.held)) return
+  if (up && !(up.mark === 'walk' && !up.sticky && !up.held && (up.ms ?? TOAST_MS) <= BRIEF_TOAST_MS)) return
   useToast.getState().show({ ...FLUID_RESUMED_TOAST, mark: 'walk', ms: BRIEF_TOAST_MS })
 }
 

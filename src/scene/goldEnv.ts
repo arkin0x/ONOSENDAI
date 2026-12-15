@@ -9,8 +9,8 @@
  * every cube: near-black bronze all round, a thin bright line on the horizon,
  * hard-edged horizontal softboxes above it at different headings, a bright
  * panel overhead, every texel already gold (a light's core pale gold, never
- * white). The cube reflects it per pixel (GOLD_METAL, a few lines added to
- * the MeshBasicMaterial's shader), so each face shows a sharp highlight streak
+ * white). The cube reflects it per pixel (GOLD_METAL with GOLD_DEFINES, a
+ * few lines added to the MeshBasicMaterial's shader), so each face shows a sharp highlight streak
  * that slides as the view turns, a face turned away goes near black, a face
  * seen edge on brightens (fresnel), and a thin bright bevel runs round every
  * face's edge. No lights, no render target, nothing per frame: one texture
@@ -116,9 +116,11 @@ const vec3 = (c: readonly number[]): string => `vec3(${c.map((v) => v.toFixed(3)
 
 /** The vertex lines: where the pixel is in the world, its face's normal and its place on the face, for the fragment. */
 const VERTEX = `
+  #ifdef ONOSENDAI_GOLD
   vGoldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
   vGoldNormal = normalize(mat3(modelMatrix) * normal);
-  vGoldUv = uv;`
+  vGoldUv = uv;
+  #endif`
 
 /**
  * The fragment lines, after the basic material has its colour: the studio reflected per pixel (a sharp streak, not a
@@ -126,6 +128,7 @@ const VERTEX = `
  * times the material's colour (white), clamped under GOLD_HOT.
  */
 const FRAGMENT = `
+  #ifdef ONOSENDAI_GOLD
   {
     vec3 gN = normalize(vGoldNormal);
     vec3 gI = normalize(vGoldPos - cameraPosition);
@@ -138,9 +141,15 @@ const FRAGMENT = `
     gold = mix(gold, ${vec3(GOLD)}, fres * 0.6);
     gold = mix(gold, ${vec3(GOLD_HOT)}, bevel * 0.75);
     outgoingLight = min(gold * diffuseColor.rgb, ${vec3(GOLD_HOT)});
-  }`
+  }
+  #endif`
 
-/** Turn a MeshBasicMaterial's shader into polished gold (see FRAGMENT). Compiled once and shared (GOLD_METAL's key). */
+/**
+ * A MeshBasicMaterial's shader with the gold in it, drawn only with GOLD_DEFINES set: off, it is the plain basic
+ * shader. The uniform is added on every compile, gold or plain, because three keeps the uniforms of a material's
+ * LAST compile when it switches back to a program it compiled before (WebGLRenderer getProgram, r169): a material
+ * that went gold, plain, then gold again would otherwise draw the gold program with no studio bound.
+ */
 function goldMetal(shader: WebGLProgramParametersWithUniforms): void {
   shader.uniforms.goldEnvMap = { value: goldEnv() }
   shader.vertexShader = shader.vertexShader
@@ -151,8 +160,14 @@ function goldMetal(shader: WebGLProgramParametersWithUniforms): void {
     .replace('#include <envmap_fragment>', `#include <envmap_fragment>${FRAGMENT}`)
 }
 
-/** Assign to a MeshBasicMaterial (with needsUpdate) to make it polished gold: one program for every gold cube. */
+/**
+ * Assign once to a MeshBasicMaterial that is sometimes gold: the shader that can be (goldMetal). Then set its
+ * `defines` to GOLD_DEFINES for gold or to {} for plain (with needsUpdate); three keeps one program for each.
+ */
 export const GOLD_METAL = {
   onBeforeCompile: goldMetal,
-  customProgramCacheKey: (): string => 'onosendai-gold-metal-1',
+  customProgramCacheKey: (): string => 'onosendai-gold-metal-2',
 } as const
+
+/** The define that turns the gold on in GOLD_METAL's shader. */
+export const GOLD_DEFINES: Readonly<Record<string, string>> = { ONOSENDAI_GOLD: '' }

@@ -11,7 +11,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
-import { CustomBlending, Material, NormalBlending, ZeroFactor, type Mesh, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
+import { CustomBlending, NormalBlending, ZeroFactor, type Mesh, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
 import { xyzToCoord } from 'cyberspace-core'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import type { ViewAxes } from '../../lib/space'
@@ -34,7 +34,7 @@ import { selectedBlockOf } from '../../hud/LineScrubber'
 import { markerSide, projScaleOf, DEST_CUBE_PX, FLEET_CUBE_PX } from '../../lib/markerSize'
 import { BLOCK_CUBE_MIN_PX, blockCubeSide } from '../../lib/hyperspace/blockCube'
 import { StopCubes } from '../StopCubes'
-import { GOLD_METAL } from '../goldEnv'
+import { GOLD_DEFINES, GOLD_METAL } from '../goldEnv'
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: -1 } }
 const ZOOM = 4
@@ -160,6 +160,7 @@ describe('a selected hyperjump block at a small scale', () => {
     // Polished gold (owner, 2026-12-14): the shared gold shader (the studio per pixel), past the tone map, colour white.
     expect(mat.onBeforeCompile).toBe(GOLD_METAL.onBeforeCompile)
     expect(mat.customProgramCacheKey()).toBe(GOLD_METAL.customProgramCacheKey())
+    expect(mat.defines).toEqual(GOLD_DEFINES)
     expect(mat.toneMapped).toBe(false)
     expect(colourOf(n)).toBe('#ffffff')
     expect(await spins(n)).toBe(false)
@@ -168,7 +169,10 @@ describe('a selected hyperjump block at a small scale', () => {
   it('every gold cube shares the one gold shader: nothing made per cube or per frame', async () => {
     lookAtBlock()
     await draw()
-    for (const m of cubes().values()) expect((m.material as MeshBasicMaterial).onBeforeCompile).toBe(GOLD_METAL.onBeforeCompile)
+    for (const m of cubes().values()) {
+      expect((m.material as MeshBasicMaterial).onBeforeCompile).toBe(GOLD_METAL.onBeforeCompile)
+      expect((m.material as MeshBasicMaterial).defines).toEqual(GOLD_DEFINES)
+    }
     const versions = [...cubes().values()].map((m) => (m.material as MeshBasicMaterial).version)
     await r.frame()
     await r.frame()
@@ -243,8 +247,9 @@ describe('coarser than the cells (2^40): the blocks keep their markers', () => {
     expect(n.userData.stopLook).toBe('marker')
     expect(colourOf(n)).toBe('#f7931a')
     expect((n.material as MeshBasicMaterial).blending).toBe(NormalBlending)
-    // No gold shader on the orange fleet marker; it goes through the tone map as it always did.
-    expect((n.material as MeshBasicMaterial).onBeforeCompile).toBe(Material.prototype.onBeforeCompile)
+    // The orange fleet marker draws the plain shader (no gold define; the shader that can be gold keeps the studio
+    // bound either way, goldEnv.test.ts); it goes through the tone map as it always did.
+    expect((n.material as MeshBasicMaterial).defines ?? {}).not.toHaveProperty('ONOSENDAI_GOLD')
     expect((n.material as MeshBasicMaterial).toneMapped).toBe(true)
     expect(n.scale.x).toBeCloseTo(markerSide(2 ** -COARSE * 0.5, FLEET_CUBE_PX, depth(n), proj), 6)
   })

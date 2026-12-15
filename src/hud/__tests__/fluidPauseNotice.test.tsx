@@ -87,17 +87,24 @@ describe('what it says', () => {
     for (const w of [FLUID_PAUSED_TEXT, FLUID_RESUMED_TOAST.label, FLUID_RESUMED_TOAST.meta]) expect(w).not.toMatch(/\u2014/)
   })
 
-  it('back on is the standard WALK toast, brief, and never over a toast that waits', () => {
+  it('back on is the standard WALK toast, brief, over nothing or a brief WALK word only', () => {
     toastFluidBackOn()
     expect(useToast.getState().toast).toMatchObject({ label: 'FLUID WALK', meta: 'BACK ON', mark: 'walk', ms: BRIEF_TOAST_MS })
-    // Over a brief one (GRAVITY ON) it takes its place, as any new toast does.
+    // Over a brief WALK word (GRAVITY ON) it takes its place.
     useToast.getState().show({ label: 'GRAVITY', meta: 'ON', mark: 'walk', ms: BRIEF_TOAST_MS })
     toastFluidBackOn()
     expect(useToast.getState().toast?.label).toBe('FLUID WALK')
-    for (const waits of [{ sticky: true }, { held: true }]) {
-      useToast.getState().show({ label: 'BLOCK', meta: 'x', mark: 'place', ...waits })
+    // Never over anything still to be read: an error's 10 s toast, a longer WALK word, a sticky or held one.
+    const unread = [
+      { label: 'OLDER SAVE COULD NOT BE READ', meta: 'Moves go on from here. It keeps trying.', mark: 'block' as const },
+      { label: 'WALK STOPPED', meta: 'why', mark: 'walk' as const, ms: BRIEF_TOAST_MS * 2 },
+      { label: 'BLOCK', meta: 'x', mark: 'place' as const, sticky: true },
+      { label: 'HIDING', meta: 'x', mark: 'walk' as const, held: true },
+    ]
+    for (const t of unread) {
+      useToast.getState().show(t)
       toastFluidBackOn()
-      expect(useToast.getState().toast?.label).toBe('BLOCK')
+      expect(useToast.getState().toast?.label).toBe(t.label)
     }
   })
 })

@@ -2,7 +2,8 @@
  * cybercity-polish-shots.mjs: before and after shots of two owner fixes (arkinox, 2026-12-14), offline:
  *   - Fluid WALK back on: the paused tag beside the CHAIN chip, then GRAVITY ON's toast and fluid coming back on by
  *     itself (the owner's phone: the old "Fluid back on" tag laid over the toast);
- *   - hyperjump blocks at a small scale: gold cubes not selected (polished gold after), one selected (yellow).
+ *   - hyperjump blocks at a small scale: gold cubes not selected (polished gold after), close, one mirroring the black
+ *     sun (the view turned to look along -Z), and one selected (yellow).
  *
  * Offline on purpose: every request and socket that is not localhost is refused, so nothing reaches a relay and no
  * EVENT can leave. The blocks are put in the hyperspace index by hand, in ideaspace, round a place at 2^ZOOM.
@@ -100,6 +101,13 @@ async function run(size) {
   await addStops([[-1, -1, Math.round((D ?? 26) - 4.6)]], 900010)
   await settle(page, 4000)
   await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-gold-close.png` })
+  // The black sun in the gold: the view turned to look along -Z, the sun behind the camera, a block close in front
+  // whose face toward the camera mirrors it.
+  await step(page, async () => { const s = window.__store.getState(); s.rotate('right'); window.__store.getState().rotate('right') })
+  await settle(page, 4000)
+  await addStops([[0, 0, Math.round((D ?? 26) - 4.6)]], 900020)
+  await settle(page, 4000)
+  await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-gold-sun-close.png` })
   await step(page, async () => (await import('/src/hud/HyperspacePanel.tsx')).selectStopInScene(900002))
   await settle(page, 2500)
   await page.screenshot({ path: `${OUT}/${TAG}-${size.name}-gold-one-selected.png` })

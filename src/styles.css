@@ -21498,8 +21498,31 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   opacity: 0.85;
 }
 :is(.touchops--viewdock > .touchops__cancel, .viewhop, .routebtn, .nudgebtn, .scanvisor, .viewstar, .scanorbs) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
-/* HOP HERE's ↵ takes the button's own colour, so it reads on the lit fill as on the dark one. */
+/* HOP HERE's key (SPACE, or ↵ on the tour) takes the button's own colour, so it reads on the lit fill as on the dark one. */
 .viewhop .terrain-key { color: currentColor; border-color: currentColor; opacity: 0.7; }
+/* CHAT's Enter (↵, past the tour) printed as the row's other keys, in black (owner, 2026-12-16: "chat button needs the
+   enter key hint (black)"): in the corner of its slot on MAIN's and VIEW's row, after the word on the plain chip. Its
+   unread dot and @ move to the other corner while it shows, so neither hides the other. A touch screen shows none. */
+.chatdock__chip .terrain-key {
+  display: inline-block;
+  margin-left: 2px;
+  padding: 0 3px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 3px;
+  background: #000;
+  font: inherit;
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  line-height: 1.3;
+  color: #fff;
+}
+.app:is(:has(.terrainview), :has(.terraindock--view)) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .app:is(:has(.terrainview), :has(.terraindock--view)) .chatdock__chip:not(.goalgroup, .starchip, .goalchip):has(.terrain-key) :is(.chatdock__dot, .chatdock__at) { right: auto; left: 5px; }
+}
+@media (hover: none), (pointer: coarse) {
+  .chatdock__chip .terrain-key--desktop { display: none; }
+}
 .app .touchops.touchops--viewdock > .touchops__commit.is-view { display: flex; align-items: center; justify-content: center; gap: 7px; }
 @media (hover: none), (pointer: coarse) {
   :is(.touchops--viewdock, .nudgebtn, .scanvisor, .routebtn, .viewstar, .terraindock--view, .scanorbs) .terrain-key--desktop { display: none; }

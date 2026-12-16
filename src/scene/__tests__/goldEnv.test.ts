@@ -84,10 +84,11 @@ describe('the gold sky', () => {
     const s = { uniforms: {} as Record<string, { value: unknown }>, vertexShader: ShaderLib.basic.vertexShader, fragmentShader: ShaderLib.basic.fragmentShader }
     GOLD_METAL.onBeforeCompile(s as unknown as WebGLProgramParametersWithUniforms)
     // Declared before main, called once per pixel on the reflected ray, toward pale gold (never white).
-    expect(s.fragmentShader.indexOf('float goldGlints(vec3 d)')).toBeLessThan(s.fragmentShader.indexOf('void main'))
-    expect(s.fragmentShader).toContain(`gold = mix(gold, vec3(${GOLD_HOT.map((v) => v.toFixed(3)).join(', ')}), goldGlints(normalize(gR)));`)
-    // Edged by the pixel's own footprint: crisp at any distance, never a blur.
-    expect(s.fragmentShader).toContain('length(fwidth(d))')
+    expect(s.fragmentShader.indexOf('float goldGlints(vec3 d, float w)')).toBeLessThan(s.fragmentShader.indexOf('void main'))
+    expect(s.fragmentShader).toContain(`gold = mix(gold, vec3(${GOLD_HOT.map((v) => v.toFixed(3)).join(', ')}), goldGlints(normalize(gR), w));`)
+    // Edged by the pixel's own footprint on the reflected ray: crisp at any distance, never a blur. Worked out by the
+    // caller (goldGlints takes it), so a caller in a branch can work it out before (terrain/terrainMaterial.ts).
+    expect(s.fragmentShader).toContain('float w = max(length(fwidth(normalize(gR))), 1e-5);')
     for (const o of GLINT_OCTAVES) expect(s.fragmentShader).toContain(`goldGlintOctave(d, ${o.cells.toFixed(1)}, ${o.keep.toFixed(3)}`)
     expect(GLINT_OCTAVES.length).toBeGreaterThanOrEqual(2)
     for (const o of GLINT_OCTAVES) {
@@ -99,7 +100,7 @@ describe('the gold sky', () => {
       expect(o.radius[1] * o.cells).toBeLessThan(0.2)
     }
     // Glints before the sun's spot: under it they go dark like the rest.
-    expect(s.fragmentShader.indexOf('goldGlints(normalize(gR))')).toBeLessThan(s.fragmentShader.indexOf('roughDark;'))
+    expect(s.fragmentShader.indexOf('goldGlints(normalize(gR), w)')).toBeLessThan(s.fragmentShader.indexOf('roughDark;'))
     // Nothing baked: the texture is the soft sky alone.
     const px = goldEnvPixels()
     let jumps = 0

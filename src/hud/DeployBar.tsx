@@ -1012,7 +1012,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // The nine keys stand as one 3 by 3 pad where the card's picture stands on the others, so the card is no taller than
   // any other.
   // Their keys are printed with a mouse in VIEW (the arrow keys, Q and E); over MAIN those keys walk, so nothing is
-  // printed. FAR and NEAR print none: R and F fly up and down in VIEW now, as Space and C (owner, 2026-12-11), and W and
+  // printed. FAR and NEAR print none: R and F fly up and down in VIEW now (owner, 2026-12-11; C down too, 2026-12-15), and W and
   // S, which step FAR and NEAR with NUDGE open, fly while the cards are up (NUDGE shuts under them).
   // Past the tour in NUDGE's swapped places (owner, 2026-12-11: up, FAR, down over left, NEAR, right), so the two pads match.
   const sixKeys = cursorMoveKeys((_letter, arrow) => arrow, { away: '', toward: '' })

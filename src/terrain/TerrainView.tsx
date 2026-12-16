@@ -20,8 +20,9 @@
  *   inventory bag modal").
  * - The prize strip's TAKE ALL (K) and the RECORD strip's RECORD and
  *   BACK (T), in the hint's slot. RECORD is its button only, the mouse
- *   freed. SMASH is held on R (owner, 2026-12-12: "Remap R to smash"); F is
- *   down, and its quick double press gravity (lib/walkKeys.ts).
+ *   freed. SMASH is held on F (owner, 2026-12-15: "F should be smash. C should
+ *   be down. R - unmapped."; it was R's from 2026-12-12); C is down, and its quick double press gravity
+ *   (hooks/useKeyboard.ts walkKeyDown).
  * - T or Esc goes back to the mode you came from (to the blueprint tool
  *   while recording one); the mode button goes on round the ring.
  *
@@ -39,6 +40,9 @@ import { useSwarm } from '../store/useSwarm'
 import { LAUNCH_SPINUP_MS } from '../lib/swarm/swarmRules'
 import { HeldFlare } from './HeldFlare'
 import { HeldShard } from './HeldShard'
+import { HeldGenesis, genesisInHand } from './HeldGenesis'
+import { DIP_MS, useThrottledBump } from './heldDip'
+import { GOLD_BLOCK_ID, GOLD_TILE } from './terrainMaterial'
 import quarryIcon from '../assets/quarry-charge.png'
 import compilerHead from '../assets/compiler-head.png'
 import { SURVEY_WAITS, cardChunkHere, developOffered, headNow, offsetOf, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
@@ -149,6 +153,7 @@ export function surveyTarget(): string | null {
  * the world and never blooms. It sways while a walk is under way and dips
  * when a block is mined or placed. Hidden with an empty slot or none left.
  * A glowing block glows in hand, and tints the screen's edges (HeldGlow.tsx).
+ * The Genesis shard's cube is drawn as the placed block is instead (HeldGenesis.tsx).
  */
 export function HeldBlock(): JSX.Element | null {
   const inv = useTerrain((s) => s.inventory)
@@ -161,6 +166,9 @@ export function HeldBlock(): JSX.Element | null {
   const dip = useThrottledBump(inv.counts, DIP_MS)
   const glow = useHeldGlow(k ? k.id : null)
   if (!k) return null
+  // The Genesis shard: its gold strips reflect the sky, which a picture cannot, so its canvas draws it as the placed
+  // block is (HeldGenesis.tsx, mounted by TerrainView while you own one); here only its glow.
+  if (k.index === GOLD_TILE) return <>{glow && <HeldVignette look={glow} />}{glow && <HeldHalo look={glow} />}</>
   const face = (f: number): CSSProperties => ({ backgroundColor: k.color, backgroundImage: `url(${tileUrl(k, f)})` })
   return (
     <>
@@ -228,28 +236,8 @@ export function terrainWheel(on: EventTarget): () => void {
   return () => on.removeEventListener('wheel', wheel)
 }
 
-/** The carried block's dip, ms (styles.css terrain-held-dip). */
-export const DIP_MS = 220
-
-/**
- * A number that goes up each time `value` changes, at most once each `ms`
- * (a change sooner is let pass): so an animation started on it plays out
- * whole, even under a stream of changes.
- */
-export function useThrottledBump<T>(value: T, ms: number): number {
-  const was = useRef(value)
-  const at = useRef(-Infinity)
-  const [n, setN] = useState(0)
-  useEffect(() => {
-    if (was.current === value) return
-    was.current = value
-    const t = performance.now()
-    if (t - at.current < ms) return
-    at.current = t
-    setN((v) => v + 1)
-  }, [value, ms])
-  return n
-}
+// The carried block's dip and its throttle, in a module of their own so HeldGenesis.tsx shares them without importing this file.
+export { DIP_MS, useThrottledBump } from './heldDip'
 
 /** A count's bump, ms (styles.css terrain-count-bump). */
 const BUMP_MS = 280
@@ -666,7 +654,15 @@ export function TerrainView({ covered = false }: { covered?: boolean }): JSX.Ele
   const ownsCharges = useTerrain((s) => s.inventory.charges !== undefined)
   const pod = useTerrain((s) => isPod(s.inventory.hotbar[s.inventory.slot]))
   const ownsPod = useTerrain((s) => ownsPodOf(s.inventory))
-  return active ? <>{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !pod && <HeldBlock />}<HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
+  // The Genesis shard in hand (HeldGenesis.tsx): mounted from the first time you own one this visit, only hidden for
+  // another slot (or the last one placed), so its canvas is not made again on every pass of the wheel; it lets its
+  // canvas go after a while hidden (scene/canvasKeep.ts). After HeldBlock, which draws its glow (the halo and the
+  // edges' tint, added light): drawn before the block, the halo stays behind it, as with the carried cube.
+  const ownsNow = useTerrain((s) => (s.inventory.counts[GOLD_BLOCK_ID] ?? 0) > 0)
+  const [ownsGenesis, setOwnsGenesis] = useState(ownsNow)
+  useEffect(() => { if (ownsNow) setOwnsGenesis(true) }, [ownsNow])
+  const genesis = useTerrain((s) => genesisInHand(s.inventory))
+  return active ? <>{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !pod && <HeldBlock />}{ownsGenesis && <HeldGenesis shown={genesis} />}<HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
 }
 
 /** A press held longer than this is not a tap: it does not mine. */
@@ -1035,9 +1031,9 @@ useCyberspace.subscribe(() => {
 
 /**
  * TERRAIN's keys that act on the blocks where you stand: in MAIN's history each comes back to the latest instead
- * (store/mainHistory.ts). R is SMASH (owner, 2026-12-12), and comes back as the SMASH button does.
+ * (store/mainHistory.ts). F is SMASH (owner, 2026-12-15), and comes back as the SMASH button does.
  */
-const HISTORY_BACK_CODES = new Set(['KeyR', 'KeyG', 'KeyQ', 'KeyE'])
+const HISTORY_BACK_CODES = new Set(['KeyF', 'KeyG', 'KeyQ', 'KeyE'])
 
 /**
  * TERRAIN's own keys, heard on `on` (the window, in capture) ahead of the rest:
@@ -1105,7 +1101,7 @@ export function terrainKeys(on: EventTarget): () => void {
     // Past the tour only: on the teaching list Y is still WALK's (store/padMode.ts MODE_HOTKEYS).
     if (isShardOfferKey(e.code) && customModesApply() && openOfferByKey(e.repeat)) { take(); return }
     if (st.sheet) return
-    // Looking back along your chain from MAIN (store/mainHistory.ts): R (SMASH), G (SURVEY), Q and E come back to the
+    // Looking back along your chain from MAIN (store/mainHistory.ts): F (SMASH), G (SURVEY), Q and E come back to the
     // latest, and only that. The next press acts, at your head. G with the survey card open is the card's (it closes,
     // below), never a way back.
     const cardsG = e.code === 'KeyG' && useSurveyCard.getState().open !== null
@@ -1137,9 +1133,9 @@ export function terrainKeys(on: EventTarget): () => void {
     }
     // G held where DEVELOP is offered: Shift switches the hold to DEVELOP while it is down (the finger's slide up), and back on its release.
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && useSurveyHold.getState().since !== null && useSurveyHold.getState().offer && !useTutorial.getState().active) { take(); if (!e.repeat) switchSurveyHold('develop'); return }
-    // R held is SMASH, as F was (owner, 2026-12-12: "Remap R to smash"); F is WALK's down (lib/walkKeys.ts). RECORD is
-    // its button only.
-    if (e.code === 'KeyR') { take(); if (!e.repeat) holdSmash(); return }
+    // F held is SMASH (owner, 2026-12-15: "F should be smash"; R's from 2026-12-12, and R is nothing now); C is WALK's
+    // down (hooks/useKeyboard.ts). On the tour's TERRAIN steps too: SMASH has one key. RECORD is its button only.
+    if (e.code === 'KeyF') { take(); if (!e.repeat) holdSmash(); return }
     if (e.code === 'KeyQ') { take(); if (!e.repeat) terrainInput.action = { kind: 'mine', at: null }; return }
     if (e.code === 'KeyE') { take(); if (!e.repeat) terrainInput.action = { kind: 'place', at: null } }
   }
@@ -1152,7 +1148,7 @@ export function terrainKeys(on: EventTarget): () => void {
       if (code === 'Space') spaceHeld = false
       if (code === 'KeyG') { gHeld = false; gQuiet = false; abandonCard(); cancelSurveyHold() }
       if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
-      if (code === 'KeyR') cancelSmashHold()
+      if (code === 'KeyF') cancelSmashHold()
       return
     }
     if (code === 'Space') spaceHeld = false
@@ -1164,7 +1160,7 @@ export function terrainKeys(on: EventTarget): () => void {
       if (!quiet && !releaseCard()) cancelSurveyHold()
     }
     if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
-    if (code === 'KeyR') cancelSmashHold()
+    if (code === 'KeyF') cancelSmashHold()
   }
   const blur = (): void => { gHeld = false; gQuiet = false; spaceHeld = false; stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold() }
   on.addEventListener('keydown', down, true)
@@ -1301,10 +1297,10 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
               onPointerUp={cancelSmashHold}
               onPointerLeave={cancelSmashHold}
               onPointerCancel={cancelSmashHold}
-              title={launching ? 'Launch (hold R)' : bare ? 'Smash with bare hands (hold R)' : 'Smash with the Compiler (hold R)'}
-              aria-label={launching ? 'Hold to launch (hold R)' : 'Hold to smash (hold R)'}
+              title={launching ? 'Launch (hold F)' : bare ? 'Smash with bare hands (hold F)' : 'Smash with the Compiler (hold F)'}
+              aria-label={launching ? 'Hold to launch (hold F)' : 'Hold to smash (hold F)'}
             >
-              {launching ? <><Rocket size={15} strokeWidth={2.25} aria-hidden data-icon="launch" />LAUNCH</> : <>{bare ? <HandFist size={15} strokeWidth={2.25} aria-hidden data-icon="fist" /> : <Hammer size={15} strokeWidth={2.25} aria-hidden data-icon="hammer" />}{smashing ? 'Smashing' : 'SMASH'}</>}<Key>R</Key>
+              {launching ? <><Rocket size={15} strokeWidth={2.25} aria-hidden data-icon="launch" />LAUNCH</> : <>{bare ? <HandFist size={15} strokeWidth={2.25} aria-hidden data-icon="fist" /> : <Hammer size={15} strokeWidth={2.25} aria-hidden data-icon="hammer" />}{smashing ? 'Smashing' : 'SMASH'}</>}<Key>F</Key>
               <span className="terrain-act__bar" aria-hidden />
             </button>
             {/* DEVELOP, risen out of SURVEY into SMASH's place while a hold it is offered on runs (owner, 2026-11-28): the

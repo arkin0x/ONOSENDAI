@@ -29,7 +29,7 @@
  *
  * The landing is off now (owner item 58, 2026-12-10; lib/viewFly.ts
  * viewFollow): the cursor stays where it was left however the view flies,
- * pans or zooms, and the view stays flown, like a pan. Enter or HOP HERE
+ * pans or zooms, and the view stays flown, like a pan. Space or HOP HERE
  * brings the cursor to where the landing would have put it (bringNow), and
  * keeps it there every frame while held (before), the camera never moving
  * for it. A zoom carries the view's centre to the new zoom (carryZoom)
@@ -366,7 +366,7 @@ export class ViewRigOffset {
     // the room immediately because my cursor appeared way off from where the
     // camera stopped"). Before the landing below is worked out from it.
     const moving = flies && viewOffset.moving
-    // A held Enter or HOP HERE has kept every frame of the fly (bring), so nothing is flown here: the view comes in all
+    // A held Space or HOP HERE has kept every frame of the fly (bring), so nothing is flown here: the view comes in all
     // the same, and the cursor with it, just ahead of the camera as a press brings it.
     if (this.wasMoving && !moving && flies && (viewOffset.flown || bringingCursor())) this.comeNear(cam)
     this.wasMoving = moving
@@ -394,7 +394,7 @@ export class ViewRigOffset {
       } else viewOffset.releaseFly()
       this.landing = null
     }
-    // Enter or HOP HERE held (lib/viewFly.ts bringCursorDown): the cursor stays with the view, so a fly drags it.
+    // Space or HOP HERE held (lib/viewFly.ts bringCursorDown): the cursor stays with the view, so a fly drags it.
     if (bringingCursor() && flies) this.bring()
     cursorGlide.share = viewOffset.glide
     // A zoom's frame has the flown view waiting to be framed again (carry): still flown, so nothing reading it blinks.
@@ -701,7 +701,7 @@ export class ViewRigOffset {
   }
 
   /**
-   * Enter or HOP HERE pressed (lib/viewFly.ts bringCursorDown): the cursor comes to where the view is, as the old
+   * Space or HOP HERE pressed (lib/viewFly.ts bringCursorDown): the cursor comes to where the view is, as the old
    * landing put it, the camera not moving. A coast still running stops just ahead of the camera first, as a pad
    * press stopped it (settle).
    */
@@ -755,7 +755,7 @@ export const viewRig = new ViewRigOffset()
 // BUILD entering lands an unlanded fly before it reads the cursor (useBuilder enter, review N6); RECALL too, going home.
 setFlyLander((home) => viewRig.landNow(home))
 setFlyStopper(() => viewRig.stopHere())
-// Enter's or HOP HERE's press brings the cursor to the view (owner item 58).
+// Space's or HOP HERE's press brings the cursor to the view (owner item 58).
 setCursorBringer(() => viewRig.bringNow())
 
 type Listening = Pick<EventTarget, 'addEventListener' | 'removeEventListener'>

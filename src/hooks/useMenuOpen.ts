@@ -96,8 +96,8 @@ export function menuFocusFollows(cause: MenuFocusCause): void {
 /**
  * Keyboard focus across the menu's open and close (reviews of #1130 and #1134). The menu button is the ✕ while the
  * menu is open (hud/MenuButton.tsx), so: opened by the button or M, focus goes to it. Closed by a key (M, Escape, or
- * Enter or Space on the focused ✕), focus leaves it and the keys go back to the game, so the next Enter is HOP HERE
- * and never opens the menu again (held, it no longer opens and shuts it over and over). Closed by a pointer's click,
+ * Enter or Space on the focused ✕), focus leaves it and the keys go back to the game, so the next Enter is the CHAT
+ * (HOP HERE on the tour) and never opens the menu again (held, it no longer opens and shuts it over and over). Closed by a pointer's click,
  * focus stays on the button, where the click put it. Returns the ref the button takes.
  */
 export function useMenuFocus(open: boolean): (el: HTMLElement | null) => void {

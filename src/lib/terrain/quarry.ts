@@ -130,6 +130,11 @@ export interface Drop {
   id: number
   /** Date.now() when it evaporates. */
   expires: number
+  /**
+   * A preview test drop (the swarm grant's sandbox, store/useTerrain.ts strike): it floats and is picked up as any
+   * other, but carries nothing and is never kept on the device (review of #1301, H1 and H2).
+   */
+  test?: boolean
 }
 
 /** A cell's key: where a drop floats, and where a body is. */

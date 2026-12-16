@@ -41,7 +41,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import {
   AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DataTexture, DoubleSide, FloatType, Group, InstancedBufferAttribute, InstancedBufferGeometry,
-  Matrix4, NearestFilter, OneFactor, PlaneGeometry, RGBAFormat, ShaderMaterial,
+  Matrix4, NearestFilter, OneFactor, PlaneGeometry, RGBAFormat, ShaderMaterial, WebGLRenderTarget,
 } from 'three'
 import { terrainSession, useTerrain, podInHand } from '../store/useTerrain'
 import { useCyberspace } from '../store/useCyberspace'
@@ -52,7 +52,7 @@ import { NO_BLOOM_BLEND } from './shardFaces'
 import { MAX_SCALE, drawnAnchor, drawnScale, fieldMatrix } from './TerrainLayer'
 import { blockKind } from '../lib/terrain/blocks'
 import { linearRgb } from '../lib/blueprint/shatter'
-import { PATH_FLOATS } from '../lib/swarm/swarmFlight'
+import { PATH_FLOATS, WOBBLE_WAVES } from '../lib/swarm/swarmFlight'
 import { tuningNow } from '../lib/swarm/swarmTuning'
 import { swarmGranted } from '../lib/swarm/swarmGrant'
 import type { ViewAxes } from '../lib/space'
@@ -63,7 +63,8 @@ const GLOW_ADD = {
 
 /** Seconds: the hot trail's length in time, the smoke's, a spark's life, the debris's. */
 const TRAIL_S = 0.16
-const SMOKE_S = 0.9
+/** The smoke lasts half again as long as it did, and far fainter (owner, 2026-12-16 after his preview test). */
+const SMOKE_S = 1.35
 const SPARK_S = 0.4
 const DEBRIS_S = 0.9
 /** How long after its hit a flight still draws something (the smoke clearing). */
@@ -75,15 +76,15 @@ const SEGMENTS = 18
 export interface SwarmBudget { pool: number; sparks: number; debris: number; perBlock: number; ring: boolean }
 export function swarmBudget(profile: 'desktop' | 'phone' = glowProfile()): SwarmBudget {
   return profile === 'desktop'
-    ? { pool: POOL_DESKTOP, sparks: 10, debris: 480, perBlock: 6, ring: true }
-    : { pool: POOL_PHONE, sparks: 5, debris: 192, perBlock: 3, ring: false }
+    ? { pool: POOL_DESKTOP, sparks: 6, debris: 720, perBlock: 3, ring: true }
+    : { pool: POOL_PHONE, sparks: 3, debris: 288, perBlock: 2, ring: false }
 }
 
 /** The frame time over which, held for a second while firing, the swarm halves itself, ms. */
 export const PROTECT_MS = 20
 
 /** What one frame of the swarm costs in JS, for the preview's numbers (window.__swarmPerf on a preview). */
-export const swarmPerf = { frames: 0, jsMs: 0, maxMs: 0, protecting: false, reset(): void { this.frames = 0; this.jsMs = 0; this.maxMs = 0 } }
+export const swarmPerf = { frames: 0, jsMs: 0, maxMs: 0, protecting: false, programs: 0, reset(): void { this.frames = 0; this.jsMs = 0; this.maxMs = 0 } }
 
 /* ---- the shaders ---- */
 
@@ -111,9 +112,10 @@ const PATH_GLSL = /* glsl */ `
     vec3 ax = normalize(p.d.xyz - p.a.xyz + vec3(1e-4));
     vec3 o1 = normalize(cross(ax, abs(ax.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
     vec3 o2 = cross(ax, o1);
+    // One plane per missile (its seed's angle round the axis): a snake, never a corkscrew (owner, 2026-12-16).
     float env = sin(3.14159 * u) * (1.0 + uGrowth * smoothstep(0.15, 0.6, u)) * (1.0 - smoothstep(0.82, 1.0, u));
-    float ph = p.c.w * 40.0;
-    q += p.e.w * env * (sin(u * 19.0 + ph) * o1 + cos(u * 23.0 + ph * 1.3) * o2);
+    float th = p.c.w * 6.2832;
+    q += p.e.w * env * sin(u * ${WOBBLE_WAVES.toFixed(1)} + p.c.w * 40.0) * (cos(th) * o1 + sin(th) * o2);
     return q;
   }
   float uAt(Path p, float t) { return pow(clamp(t / max(p.b.w, 1e-3), 0.0, 1.0), uExp); }
@@ -146,7 +148,7 @@ const BODY_VERTEX = /* glsl */ `
     float c = cos(r), s = sin(r);
     vec2 xy = vec2(c * position.x - s * position.y, s * position.x + c * position.y);
     vec2 nxy = vec2(c * normal.x - s * normal.y, s * normal.x + c * normal.y);
-    vec3 w = at + (side * xy.x + up * xy.y + fwd * position.z) * out0 * 0.8;
+    vec3 w = at + (side * xy.x + up * xy.y + fwd * position.z) * out0;
     vN = normalize(normalMatrix * (side * nxy.x + up * nxy.y + fwd * normal.z));
     vec4 mv = modelViewMatrix * vec4(w, 1.0);
     vView = normalize(-mv.xyz);
@@ -170,8 +172,9 @@ const BODY_FRAGMENT = /* glsl */ `
       vec3 c = uTip * (1.6 + 0.8 * rim);
       gl_FragColor = vec4(c, 1.0);
     } else {
-      // The Basaltine body, a cold steel rim: the shard faces' tag, so it never blooms.
-      vec3 c = uBody * lit * 1.6 + vec3(0.25, 0.28, 0.36) * rim * 0.5;
+      // The Basaltine body with a cold steel edge of its own light, so it reads against smoke and sky: the shard
+      // faces' tag, so it never blooms.
+      vec3 c = uBody * lit * 1.8 + vec3(0.55, 0.62, 0.78) * rim * 1.1;
       gl_FragColor = vec4(c, 0.0);
     }
   }
@@ -236,9 +239,11 @@ const TRAIL_FRAGMENT = /* glsl */ `
     float across = exp(-vSide * vSide * 4.0);
     float k = pow(1.0 - vS, 1.4) * across * vNear;
     if (k < 0.002) discard;
-    // White-hot at the dart, cooling through a pale lilac to violet.
-    vec3 c = mix(vec3(1.0, 0.95, 0.88) * 3.0, vec3(0.62, 0.42, 1.0) * 1.4, smoothstep(0.0, 0.35, vS));
-    c = mix(c, vec3(0.32, 0.08, 0.9), smoothstep(0.35, 0.9, vS));
+    // Warm at the dart, cooling to a grey violet: a thin exhaust, never brighter than the dart it follows (owner,
+    // 2026-12-16 after his preview test: "so bright I can't really see the missile").
+    vec3 c = mix(vec3(1.0, 0.9, 0.8) * 0.9, vec3(0.55, 0.5, 0.7) * 0.45, smoothstep(0.0, 0.35, vS));
+    c = mix(c, vec3(0.35, 0.3, 0.5) * 0.3, smoothstep(0.35, 0.9, vS));
+    k *= 0.45;
     gl_FragColor = vec4(c * k, min(1.0, k));
   }
 `
@@ -256,9 +261,9 @@ const SMOKE_FRAGMENT = /* glsl */ `
     float across = exp(-vSide * vSide * (3.0 - 1.5 * vAge));
     float n = vnoise(vS * 9.0) * 0.6 + vnoise(vS * 23.0 + vSide * 2.0) * 0.4;
     float wisp = smoothstep(0.15 + 0.35 * vAge, 0.85, n + 0.35 * (1.0 - vAge));
-    float a = uLevel * 0.2 * pow(1.0 - clamp(vAge, 0.0, 1.0), 1.5) * across * wisp * smoothstep(0.0, 0.05, vS) * vNear;
+    float a = uLevel * 0.1 * pow(1.0 - clamp(vAge, 0.0, 1.0), 1.5) * across * wisp * smoothstep(0.0, 0.05, vS) * vNear;
     if (a < 0.003) discard;
-    gl_FragColor = vec4(vec3(0.78, 0.79, 0.82), a);
+    gl_FragColor = vec4(vec3(0.56, 0.57, 0.6), a);
   }
 `
 
@@ -334,7 +339,9 @@ const FLASH_VERTEX = /* glsl */ `
     vClose = smoothstep(2.0, 6.0, far / max(cell, 1e-4));
     size *= 0.35 + 0.65 * vClose;
     mv.xyz *= 1.0 - min(1.0 * cell, far * 0.5) / max(far, 1e-4);
-    mv.xy += position.xy * size * cell;
+    // Never taller than 15% of the screen, however close (DESIGN §2.4; review of #1301).
+    float most = 0.15 * max(-mv.z, 1e-3) / projectionMatrix[1][1];
+    mv.xy += position.xy * min(size * cell, most);
     gl_Position = projectionMatrix * mv;
   }
 `
@@ -361,7 +368,7 @@ const FLASH_FRAGMENT = /* glsl */ `
       c += vec3(1.0, 0.85, 0.7) * exp(-x * x) * uRing * (1.0 - vT) * 0.6;
     } else {
       // The launch puff: a short white-violet bloom at the shoulder.
-      c = (vec3(1.0, 0.95, 1.0) * core * 1.2 + vec3(0.55, 0.3, 1.0) * halo * 0.6) * fade;
+      c = (vec3(1.0, 0.95, 1.0) * core * 0.6 + vec3(0.55, 0.3, 1.0) * halo * 0.3) * fade;
     }
     c *= (uCalm > 0.5 ? 0.45 : 1.0) * vClose;
     float a = min(1.0, max(c.r, max(c.g, c.b)));
@@ -484,7 +491,7 @@ function makeFx(budget: SwarmBudget): Fx {
   const path = (): Record<string, { value: unknown }> => ({ uPaths: { value: tex }, uNow: { value: 0 }, uExp: { value: 1.35 }, uGrowth: { value: 2.5 }, uThin: { value: 0 } })
   const glow = { transparent: true, depthWrite: false, toneMapped: false, ...GLOW_ADD }
   const body = new ShaderMaterial({ vertexShader: BODY_VERTEX, fragmentShader: BODY_FRAGMENT, uniforms: { ...path(), uRoll: { value: 1 }, uBody: { value: linearRgb('#22232b') }, uTip: { value: linearRgb('#a24bff') } }, toneMapped: false })
-  const trail = new ShaderMaterial({ vertexShader: RIBBON_VERTEX, fragmentShader: TRAIL_FRAGMENT, uniforms: { ...path(), uLen: { value: TRAIL_S }, uWidth: { value: 0.045 }, uSmoke: { value: 0 } }, side: DoubleSide, ...glow })
+  const trail = new ShaderMaterial({ vertexShader: RIBBON_VERTEX, fragmentShader: TRAIL_FRAGMENT, uniforms: { ...path(), uLen: { value: TRAIL_S }, uWidth: { value: 0.03 }, uSmoke: { value: 0 } }, side: DoubleSide, ...glow })
   const smoke = new ShaderMaterial({ vertexShader: RIBBON_VERTEX, fragmentShader: SMOKE_FRAGMENT, uniforms: { ...path(), uLen: { value: SMOKE_S }, uWidth: { value: 0.1 }, uSmoke: { value: 1 }, uLevel: { value: 1 } }, side: DoubleSide, transparent: true, depthWrite: false, ...NO_BLOOM_BLEND })
   const spark = new ShaderMaterial({ vertexShader: SPARK_VERTEX, fragmentShader: SPARK_FRAGMENT, uniforms: { ...path(), uPer: { value: budget.sparks }, uPx: { value: 600 } }, ...glow })
   const flash = new ShaderMaterial({ vertexShader: FLASH_VERTEX, fragmentShader: FLASH_FRAGMENT, uniforms: { ...path(), uRing: { value: budget.ring ? 1 : 0 }, uCalm: { value: 0 } }, side: DoubleSide, ...glow })
@@ -563,8 +570,19 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
       seen.current.compiled = true
       const was = f.visible
       f.visible = true
-      try { gl.compile(f, camera) } catch { /* compiled on first draw instead */ }
-      f.visible = was
+      // Twice: for the canvas, and with a render target bound, as the world's composer draws the scene (its programs
+      // differ: no tone mapping, linear output), so the first launch compiles nothing either way (review of #1301, M2).
+      const prev = gl.getRenderTarget()
+      const rt = new WebGLRenderTarget(1, 1)
+      try {
+        gl.compile(f, camera)
+        gl.setRenderTarget(rt)
+        gl.compile(f, camera)
+      } catch { /* compiled on first draw instead */ } finally {
+        gl.setRenderTarget(prev)
+        rt.dispose()
+        f.visible = was
+      }
     }
     if (podInHand()) compile()
     return useTerrain.subscribe((t, prev) => { if (t.inventory !== prev.inventory && podInHand(t.inventory)) compile() })
@@ -634,6 +652,7 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
     if (!firing && swarmPerf.protecting && now > sn.until - AFTER_S) swarmPerf.protecting = false
     u.uThin.value = swarmPerf.protecting ? 1 : 0
     const ms = performance.now() - t0
+    swarmPerf.programs = gl.info.programs?.length ?? 0
     swarmPerf.frames++
     swarmPerf.jsMs += ms
     if (ms > swarmPerf.maxMs) swarmPerf.maxMs = ms

@@ -142,11 +142,11 @@ export const POD_GIFT: GameGift = {
   types: [CHRONITE], found: POD_FOUND, draw: async () => ({}),
 }
 
-/** The missile's: shown once you hold a swarm pod, made or (on a preview build) granted. */
+/** The missile's: shown once you hold a swarm pod you made; never for a preview's granted pod, which leaves no card behind (review of #1301). */
 export const MISSILE_GIFT: GameGift = {
   cardId: MISSILE_CARD_ID, title: 'Missiles', text: 'Ten missiles for the Swarm Pod.',
   recipe: MISSILE_RECIPE, keyHex: MISSILE_KEY_HEX, lookup: MISSILE_LOOKUP, prize: { type: 'tool', tool: 'missile', count: MISSILE_COUNT },
-  types: [], found: MISSILE_FOUND, draw: async () => ({}), dueWith: (inv) => inv.pod === 'made' || inv.pod === 'granted',
+  types: [], found: MISSILE_FOUND, draw: async () => ({}), dueWith: (inv) => inv.pod === 'made',
 }
 
 /** The game's gifts, in the order they are checked. */

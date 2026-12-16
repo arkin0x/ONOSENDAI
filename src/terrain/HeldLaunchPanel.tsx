@@ -30,7 +30,9 @@ import { missilesInHand } from '../store/useTerrain'
 import { useSwarm } from '../store/useSwarm'
 import { useWalk } from '../store/useWalk'
 import { useReducedMotion } from '../hooks/useReducedMotion'
-import { PanelMotion, type PanelPose } from '../lib/swarm/panelMotion'
+import { PanelMotion, type PanelInput, type PanelPose } from '../lib/swarm/panelMotion'
+import { READY_LIGHT_MS } from '../lib/swarm/swarmRules'
+import { readyNow } from '../lib/swarm/swarmTuning'
 import { HELD_FOV, VIEW_SHARE } from './HeldCharge'
 
 const FOV = HELD_FOV
@@ -149,9 +151,14 @@ function Panel({ parts, motion, still }: { parts: Parts; motion: PanelMotion; st
   const haloL = useRef<THREE.Sprite>(null)
   const invalidate = useThree((s) => s.invalidate)
   const pose = useRef<PanelPose | null>(null)
+  // One input and one pose, written every frame: a frame makes no object (review of #1301).
+  const input = useRef<PanelInput>({ phase: 'idle', since: null, firingAt: null, lastLaunchAt: null, ammo: 0, reduced: false, readyMs: READY_LIGHT_MS })
+  const out = useRef<PanelPose>({ state: 'idle', cover: 0, toggle: 0, light: 0, button: 0 })
   useFrame(() => {
     const st = useSwarm.getState()
-    const p = motion.step({ phase: st.phase, since: st.since, firingAt: st.firingAt, lastLaunchAt: st.lastLaunchAt, ammo: missilesInHand(), reduced: still }, performance.now())
+    const i = input.current
+    i.phase = st.phase; i.since = st.since; i.firingAt = st.firingAt; i.lastLaunchAt = st.lastLaunchAt; i.ammo = missilesInHand(); i.reduced = still; i.readyMs = readyNow()
+    const p = motion.step(i, performance.now(), out.current)
     pose.current = p
     if (cover.current) cover.current.rotation.x = -p.cover * COVER_OPEN
     if (lever.current) lever.current.rotation.x = 0.5 - p.toggle

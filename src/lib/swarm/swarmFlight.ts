@@ -10,10 +10,19 @@
  *   look, drawn on the missile's own side SIDE_BIAS of the time, so the swarm
  *   opens like a flower from both shoulders with a few crossing over;
  * - P2 = T + 0.35 (P1 - T) + j: the approach, each turning in from its own
- *   side, j square to (T - P1);
+ *   side, j square to the line from launcher to target (the axis);
  * - and two motions the shader adds (scene/SwarmFx.tsx): a wobble that grows
  *   through the middle of the flight and is gone at the hit, and now and then
  *   a late course correction, a sideways jink that has settled by the end.
+ *   Both are square to the axis, and the wobble keeps to one plane per
+ *   missile: a snake, never a corkscrew (owner, 2026-12-16 after his preview
+ *   test: "little swirlies in looped loops" read as "comically bad").
+ *
+ * Never a loop: along the axis, P0 is 0, P1 a little behind (the sweep peels
+ * back), P2 and P3 ahead and in order, and the jitter, the jink and the
+ * wobble are all square to the axis, so the progress toward the target falls
+ * once, through the sweep, and from there only rises (one turn, no loop;
+ * swarmFlight.test.ts samples it).
  *
  * The timing is mechanical (owner, 2026-12-16: "the timing to feel really
  * consistent and mechanical, but the trajectory ... a little chaotic and
@@ -61,10 +70,15 @@ export interface FlightTuning {
   correction: number
 }
 
+/** The defaults (owner, 2026-12-16 after his preview test: half as wild; wobble, approach jitter and jink halved). */
 export const DEFAULT_TUNING: Readonly<FlightTuning> = {
-  sweep: 0.3, sideBias: 0.8, exponent: 1.35, flightBase: 0.55, speed: 45, wobble: 0.06,
-  angleChaos: 0.55, lengthChaos: 0.35, approach: 0.12, wobbleGrowth: 2.5, correction: 0.3,
+  sweep: 0.3, sideBias: 0.8, exponent: 1.35, flightBase: 0.55, speed: 45, wobble: 0.03,
+  angleChaos: 0.55, lengthChaos: 0.35, approach: 0.06, wobbleGrowth: 2.5, correction: 0.3,
 }
+
+/** The late correction's jink at its largest: this share of the distance, at most JINK_MAX cells (halved 12-16). */
+export const JINK_SHARE = 0.05
+export const JINK_MAX = 1.25
 
 /** Floats a missile's path takes in the data texture: five vec4s. */
 export const PATH_FLOATS = 20
@@ -132,13 +146,17 @@ export function planFlight(out: Float32Array, at: number, o: { p0: readonly numb
       -0.5 * F[2] + Math.cos(phi) * R[2] + Math.sin(phi) * U[2] + 0.25 * U[2],
     ])
     for (let a = 0; a < 3; a++) p1[a] = p0[a] + len * s[a]
-    // The approach jitter: square to (T - P1), up to `approach` of D.
-    const dir = norm([p3[0] - p1[0], p3[1] - p1[1], p3[2] - p1[2]])
-    const j = perpendicular(dir, rand, D * tun.approach * Math.sqrt(rand()))
+    // Never past half way along the axis (launcher to target): a sweep longer than a near target is far would carry
+    // the missile beyond it and back, a turn back on itself.
+    const axis = norm([p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2]])
+    const ahead = (p1[0] - p0[0]) * axis[0] + (p1[1] - p0[1]) * axis[1] + (p1[2] - p0[2]) * axis[2]
+    if (ahead > 0.5 * D) for (let a = 0; a < 3; a++) p1[a] -= (ahead - 0.5 * D) * axis[a]
+    // The approach jitter: square to the axis, up to `approach` of D, so it never sets the missile back along its way.
+    const j = perpendicular(axis, rand, D * tun.approach * Math.sqrt(rand()))
     for (let a = 0; a < 3; a++) p2[a] = p3[a] + 0.35 * (p1[a] - p3[a]) + j[a]
-    // Now and then a late course correction: a sideways jink, up to a tenth of D, at most 2.5 cells.
+    // Now and then a late course correction: a sideways jink, square to the axis, up to JINK_SHARE of D.
     if (rand() < tun.correction) {
-      const k = perpendicular(dir, rand, Math.min(2.5, D * 0.1) * (0.5 + 0.5 * rand()))
+      const k = perpendicular(axis, rand, Math.min(JINK_MAX, D * JINK_SHARE) * (0.5 + 0.5 * rand()))
       jink[0] = k[0]; jink[1] = k[1]; jink[2] = k[2]
     }
   }
@@ -162,6 +180,27 @@ export function pathPoint(p: Float32Array, at: number, u: number, out: number[])
   const b0 = v * v * v, b1 = 3 * v * v * u, b2 = 3 * v * u * u, b3 = u * u * u
   const bump = smooth(0.45, 0.65, u) * (1 - smooth(0.8, 1, u))
   for (let a = 0; a < 3; a++) out[a] = b0 * p[at + a] + b1 * p[at + 4 + a] + b2 * p[at + 8 + a] + b3 * p[at + 12 + a] + bump * p[at + 16 + a]
+  return out
+}
+
+/** The wobble's waves over the flight (u 0 to 1), in radians of its sine: about two and a half side to side. */
+export const WOBBLE_WAVES = 15
+
+/**
+ * The point the shader draws at u (scene/SwarmFx.tsx pathPos), wobble included, into `out`: the curve and its jink
+ * (pathPoint), and the wobble, in the one plane square to the axis that the missile's seed picks. Kept in step with
+ * the shader by hand; the tests read it.
+ */
+export function drawnPoint(p: Float32Array, at: number, u: number, growth: number, out: number[]): number[] {
+  pathPoint(p, at, u, out)
+  const ax = norm([p[at + 12] - p[at] + 1e-4, p[at + 13] - p[at + 1] + 1e-4, p[at + 14] - p[at + 2] + 1e-4])
+  const a = Math.abs(ax[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]
+  const o1 = norm([ax[1] * a[2] - ax[2] * a[1], ax[2] * a[0] - ax[0] * a[2], ax[0] * a[1] - ax[1] * a[0]])
+  const o2 = [ax[1] * o1[2] - ax[2] * o1[1], ax[2] * o1[0] - ax[0] * o1[2], ax[0] * o1[1] - ax[1] * o1[0]]
+  const seed = p[at + 11], th = seed * 6.2832
+  const env = Math.sin(Math.PI * u) * (1 + growth * smooth(0.15, 0.6, u)) * (1 - smooth(0.82, 1, u))
+  const w = p[at + 19] * env * Math.sin(u * WOBBLE_WAVES + seed * 40)
+  for (let k = 0; k < 3; k++) out[k] += w * (Math.cos(th) * o1[k] + Math.sin(th) * o2[k])
   return out
 }
 

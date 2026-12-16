@@ -277,7 +277,7 @@ export function takeToy(rowKey: string): boolean {
     const n = toolCount(toy.prize)
     useTerrain.getState().gainCharges(n)
     useTerrain.getState().say(`+${n} Quarry Charges${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isQuarry))}.`)
-  } else if (toy.prize.type === 'tool') {
+  } else if (toy.prize.type === 'tool' && toy.prize.tool === 'compiler') {
     const had = useTerrain.getState().inventory.compiler === 'made'
     useTerrain.getState().gainCompiler()
     const at = useTerrain.getState().inventory.hotbar.findIndex(isCompiler)

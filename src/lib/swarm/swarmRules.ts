@@ -25,14 +25,16 @@
 /* ---- The owner's tuning. Each ruling changes one line. ---- */
 /** The spin-up, ms: the hold bar fills over it before the first missile (RULED 12-14). */
 export const LAUNCH_SPINUP_MS = 3000
-/** From one missile to the next while LAUNCH is held, ms: 5 a second (RULED 12-14: about 10 in 2 s). */
-export const LAUNCH_EVERY_MS = 200
+/** How long before the first missile the big red button lights, ms: the ready cue (owner, 2026-12-16). */
+export const READY_LIGHT_MS = 500
+/** From one missile to the next while LAUNCH is held, ms: 20 a second (owner, 2026-12-16 after his preview test: 50 ms). */
+export const LAUNCH_EVERY_MS = 50
 /** Missiles one compile of the missile recipe makes (RULED 12-14). */
 export const MISSILE_COUNT = 10
 /** The die a strike rolls: its sides (RULED 12-14: a tunable, D6 to start). */
 export const MISSILE_DIE = 6
-/** How far from the reticle's block a missile may aim, in cells (owner, 2026-12-16: "an eight or sixteen block radius"). */
-export const MISSILE_SCATTER = 8
+/** How far from the reticle's block a missile may aim, in cells (owner, 2026-12-16 after his preview test: halved, 4, or 8 at most). */
+export const MISSILE_SCATTER = 4
 /** Salvage tier I (RULED 12-14): the share of strikes that bring the struck block back as a drop. */
 export const SALVAGE_SHARE = 0.25
 /**

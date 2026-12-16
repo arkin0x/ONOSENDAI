@@ -74,6 +74,10 @@ export class VoicePool {
 }
 
 export const flightPool = new VoicePool(FLIGHT_VOICES)
+/** Launch thumps sounding at once: at 20 a second each is short, so three is plenty. */
+export const LAUNCH_VOICES = 3
+export const launchPool = new VoicePool(LAUNCH_VOICES)
+const launchStops: Array<(() => void) | null> = new Array(LAUNCH_VOICES).fill(null)
 export const impactPool = new VoicePool(IMPACT_VOICES)
 const flightStops: Array<(() => void) | null> = new Array(FLIGHT_VOICES).fill(null)
 const impactStops: Array<(() => void) | null> = new Array(IMPACT_VOICES).fill(null)
@@ -239,20 +243,33 @@ export function armClick(): void {
 export function launch(side: 1 | -1): void {
   const ac = ctx()
   if (!ac) return
+  // At 20 a second (owner, 2026-12-16): a short, light thump each, LAUNCH_VOICES at most sounding, so the barrage is a
+  // run of distinct knocks, never a machine gun's roar; the rush of air only every RUSH_EVERY missiles.
+  const { voice, stolen } = launchPool.take()
+  if (stolen) { const old = launchStops[voice]; launchStops[voice] = null; old?.() }
   try {
-    const t = ac.currentTime, b = bus(ac, side * 0.65, 0.8), k = between(0.9, 1.12)
-    tone(ac, b, t, 0.13, 120 * k, 42, 0.36, 'sine', 0.002)
-    noise(ac, b, t, 0.2, 700 * k, 3600 * k, 0.14, 'bandpass', 0.01, 1.2)
-    noise(ac, b, t, 0.05, 5000, 2200, 0.06, 'highpass', 0.001)
-  } catch { /* silent */ }
+    const t = ac.currentTime, b = bus(ac, side * 0.65, 0.55), k = between(0.92, 1.1)
+    const srcs: AudioScheduledSourceNode[] = [tone(ac, b, t, 0.05, 150 * k, 70, 0.22, 'sine', 0.001), noise(ac, b, t, 0.03, 4200, 2600, 0.035, 'highpass', 0.001)]
+    if (++launches % RUSH_EVERY === 0) srcs.push(noise(ac, b, t, 0.16, 700 * k, 3200 * k, 0.07, 'bandpass', 0.01, 1.2))
+    const done = (): void => { if (launchStops[voice] === stop) { launchStops[voice] = null; launchPool.free(voice) } }
+    const stop = (): void => { for (const x of srcs) { try { x.stop() } catch { /* over */ } } done() }
+    launchStops[voice] = stop
+    let left = srcs.length
+    for (const x of srcs) x.onended = () => { if (--left <= 0) done() }
+  } catch { launchPool.free(voice) }
 }
+
+/** Missiles a launch's rush of air waits for: one in four, five a second at 50 ms. */
+export const RUSH_EVERY = 4
+let launches = 0
 
 /** A missile's hiss for its flight of `tf` s, panned from its shoulder toward `endPan`, rising as it closes in. */
 export function flight(side: 1 | -1, endPan: number, tf: number): void {
   const ac = ctx()
   if (!ac) return
   const { voice, stolen } = flightPool.take()
-  if (stolen) flightStops[voice]?.()
+  // The oldest gives way: let go of first, so its stop does not free the voice the new one now holds.
+  if (stolen) { const old = flightStops[voice]; flightStops[voice] = null; old?.() }
   try {
     const t = ac.currentTime, end = t + tf
     const g = ac.createGain()
@@ -288,14 +305,23 @@ export function flight(side: 1 | -1, endPan: number, tf: number): void {
   } catch { flightPool.free(voice) }
 }
 
+/** The least time between two whole impacts, s. */
+export const IMPACT_GAP_S = 0.09
+let lastImpact = -Infinity
+
 const BREAKS = ['shatter-1', 'shatter-2', 'shatter-3', 'shatter-4', 'shatter-5', 'shatter-6'] as const
 
 /** A strike lands (`burst`: in the air, nothing hit): a crack and a boom at its own pitch and level, panned to `pan`. */
 export function impact(burst: boolean, pan: number): void {
   const ac = ctx()
   if (!ac) return
+  // Strikes land up to 20 a second: one whole impact per IMPACT_GAP_S at most, the rest left to the flashes, so the
+  // recordings never smear into noise (owner, 2026-12-16).
+  if (ac.currentTime - lastImpact < IMPACT_GAP_S) return
+  lastImpact = ac.currentTime
   const { voice, stolen } = impactPool.take()
-  if (stolen) impactStops[voice]?.()
+  // The oldest gives way: let go of first, so its stop does not free the voice the new one now holds.
+  if (stolen) { const old = impactStops[voice]; impactStops[voice] = null; old?.() }
   try {
     const t = ac.currentTime, b = bus(ac, pan * 0.85, burst ? 0.55 : 0.8)
     const bufs = smashBuffersNow()

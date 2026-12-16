@@ -796,6 +796,18 @@ export async function readDestroyed(db: IDBDatabase, owner: string, chunk: strin
   return Array.isArray(v) ? v.filter((c): c is number => Number.isInteger(c) && c >= 0 && c < 32768) : []
 }
 
+/**
+ * Whether any identity on this device has a destroyed cell kept (only a swarm pod's strike writes one): what
+ * lib/swarm/swarmGrant.ts scanSwarmLeftovers looks for on a preview host.
+ */
+export async function anyDestroyedKept(timeoutMs: number = OPEN_TIMEOUT_MS): Promise<boolean> {
+  const db = await openTerrainDb(timeoutMs)
+  try {
+    const keys = await request(db.transaction(META, 'readonly').objectStore(META).getAllKeys()) as IDBValidKey[]
+    return keys.some((k) => typeof k === 'string' && k.includes('|destroyed|'))
+  } finally { db.close() }
+}
+
 /** Keep a chunk's destroyed cells (the whole list, as it now stands). */
 export function writeDestroyed(db: IDBDatabase, owner: string, chunk: string, cells: Iterable<number>): Promise<void> {
   return putMany(db, META, [{ key: destroyedKey(owner, chunk), value: [...cells] }])

@@ -4,7 +4,7 @@
  * the paths, scene/SwarmFx.tsx draws them, lib/swarm/swarmSound.ts sounds them).
  *
  * With the pod's slot chosen, SMASH reads LAUNCH (terrain/TerrainView.tsx) and
- * holding it (or R) runs:
+ * holding it (or F, SMASH's key) runs:
  *
  *   idle      nothing held;
  *   spinning  the hold bar fills over LAUNCH_SPINUP_MS (terrain/smashHold.ts,
@@ -25,6 +25,9 @@
  * else bursts. A strike is planned (the die) and written through
  * store/useTerrain.ts strike, strikes within STRIKE_COALESCE_MS sharing one
  * write; its loose blocks float as Quarry Charge drops (store/useQuarry.ts).
+ *
+ * Under the preview grant (lib/swarm/swarmGrant.ts) a strike changes the field only, never recorded, and nothing
+ * counts in MINING (store/useTerrain.ts strike, the grant's sandbox): nothing done under it can ever be published.
  *
  * The tour writes nothing (store/tourBuilds.ts): there missiles fly and burst,
  * nothing is spent and nothing written. A missile launched in another field or
@@ -49,6 +52,7 @@ import { makeDrop, type Drop } from '../lib/terrain/quarry'
 import { LAUNCH_EVERY_MS, LAUNCH_RANGE, LAUNCH_SPINUP_MS, OVERSHOOT_CELLS, STRIKE_COALESCE_MS, missileSeed, planStrike, scatterOffset, seeded } from '../lib/swarm/swarmRules'
 import { PATH_FLOATS, arrival, frameOf, launcherAt, planFlight, type Vec3 } from '../lib/swarm/swarmFlight'
 import { scatterNow, tuningNow } from '../lib/swarm/swarmTuning'
+import { swarmGranted } from '../lib/swarm/swarmGrant'
 import { prefersReducedMotion } from '../hooks/useReducedMotion'
 import * as sound from '../lib/swarm/swarmSound'
 
@@ -70,9 +74,15 @@ export const useSwarm = create<SwarmState>(() => ({ phase: 'idle', since: null, 
 
 /* ---- the pool the scene draws from ---- */
 
-/** The most flights the pool holds, smoke tails included: a slot is reused once its smoke has cleared. */
-export const POOL_PHONE = 16
-export const POOL_DESKTOP = 24
+/**
+ * The most flights the pool holds, smoke tails included. At 20 a second with flights of up to FLIGHT_MAX_S (2 s), up
+ * to 40 are in the air at once: both sizes hold that, so a missile still flying never gives its slot up; a slot is
+ * reused once its smoke has cleared (SLOT_CLEAR_MS), or, on a phone at the longest ranges, once it has landed.
+ */
+export const POOL_PHONE = 48
+export const POOL_DESKTOP = 64
+/** From a missile's hit until its smoke has cleared (scene/SwarmFx.tsx AFTER_S), ms. */
+export const SLOT_CLEAR_MS = 1400
 
 /** One flight's bookkeeping beside its packed path. */
 interface Flight {
@@ -99,6 +109,10 @@ export const swarmPool = {
   next: 0,
   /** Bumped at every write: the scene uploads the texture again only then. */
   version: 0,
+  /** Flights that took a slot whose missile was still flying (never, sized as the pool is): the probe reads it. */
+  cut: 0,
+  /** The most missiles in the air at once since the last reset (the probe's). */
+  peak: 0,
 }
 
 /** The pool's size for this device (the scene sets it once: phone or desktop). */
@@ -164,7 +178,18 @@ function beginFiring(now: number = performance.now()): void {
   tick(0)
 }
 
-/** One beat of the barrage, the `n`th since it began firing: a launch, then the next beat at exactly firingAt + (n + 1) × LAUNCH_EVERY_MS. */
+/**
+ * The beat after beat `n` of a barrage that began firing at `firingAt`: `n + 1`, at firingAt + (n + 1) ×
+ * LAUNCH_EVERY_MS, unless that time has gone by (a hitch: a busy frame, a tab in the background), when it is the first
+ * beat still to come. The beats missed are skipped, never fired late in a burst (review of #1301, M1).
+ */
+export function nextBeat(firingAt: number, n: number, now: number): { n: number; at: number } {
+  let next = n + 1
+  if (firingAt + next * LAUNCH_EVERY_MS <= now) next = Math.floor((now - firingAt) / LAUNCH_EVERY_MS) + 1
+  return { n: next, at: firingAt + next * LAUNCH_EVERY_MS }
+}
+
+/** One beat of the barrage, the `n`th since it began firing: a launch, then the next beat on the grid (nextBeat). */
 function tick(n: number): void {
   fireTimer = null
   const st = useSwarm.getState()
@@ -174,8 +199,9 @@ function tick(n: number): void {
   launchOne()
   if (useSwarm.getState().phase !== 'firing') return
   if (missilesInHand() <= 0 && !tourBuildsNothing()) { stopFiring(); return }
-  const due = st.firingAt + (n + 1) * LAUNCH_EVERY_MS
-  fireTimer = setTimeout(() => tick(n + 1), Math.max(0, due - performance.now()))
+  const now = performance.now()
+  const beat = nextBeat(st.firingAt, n, now)
+  fireTimer = setTimeout(() => tick(beat.n), Math.max(0, beat.at - now))
 }
 
 /* ---- one missile ---- */
@@ -223,9 +249,12 @@ export function launchOne(now: number = performance.now()): boolean {
   const from = side
   side = side === 1 ? -1 : 1
   launcherAt(eyeD, frame, from, p0)
-  // The pool's next slot (its smoke has cleared by now: the pool is sized for that).
-  const slot = swarmPool.next
+  // A slot for it: never one whose missile is still flying (freeSlot).
+  const slot = freeSlot(now)
   swarmPool.next = (slot + 1) % swarmPool.size
+  let flying = 1
+  for (const g of swarmPool.flights) if (g.timer !== null) flying++
+  if (flying > swarmPool.peak) swarmPool.peak = flying
   const f = swarmPool.flights[slot]
   if (f.timer !== null) clearTimeout(f.timer)
   const tf = planFlight(swarmPool.paths, slot * PATH_FLOATS, { p0, p3, frame, side: from, launchS: swarmClock(now), seed, reduced: prefersReducedMotion(), tuning: tuningNow() })
@@ -239,10 +268,31 @@ export function launchOne(now: number = performance.now()): boolean {
   f.timer = setTimeout(() => { f.timer = null; arrive(slot) }, tf * 1000)
   swarmPool.version++
   useSwarm.setState({ launched: index + 1, lastLaunchAt: now })
-  if (!touring) noteMining({ type: 'missile' }, s.owner)
+  // A preview's missiles count for nothing in MINING (review of #1301).
+  if (!touring && !swarmGranted()) noteMining({ type: 'missile' }, s.owner)
   sound.launch(from)
-  sound.flight(from, panOf(p3, eyeD, frame), tf)
+  // One hiss for every RUSH_EVERY missiles (five a second): twenty would only be noise.
+  if (index % sound.RUSH_EVERY === 0) sound.flight(from, panOf(p3, eyeD, frame), tf)
   return true
+}
+
+/**
+ * The slot the next flight takes, looking round from `swarmPool.next`: the first whose smoke has cleared, else the
+ * first that has landed (its smoke cut short), else, never with the pool sized as it is, the one landing soonest.
+ */
+export function freeSlot(now: number = performance.now()): number {
+  const n = swarmPool.size
+  let landed = -1, soonest = -1
+  for (let k = 0; k < n; k++) {
+    const i = (swarmPool.next + k) % n
+    const f = swarmPool.flights[i]
+    if (!f.live || (f.timer === null && now >= f.hitAt + SLOT_CLEAR_MS)) return i
+    if (f.timer === null && landed < 0) landed = i
+    if (soonest < 0 || f.hitAt < swarmPool.flights[soonest].hitAt) soonest = i
+  }
+  if (landed >= 0) return landed
+  swarmPool.cut++
+  return soonest
 }
 
 /** Where a point sits left to right of the look, -1 to 1, for the sounds. */
@@ -272,7 +322,7 @@ function arrive(slot: number): void {
   const burst = !same || !cell
   sound.impact(burst, impactPan(point))
   if (burst) { noteImpact({ at: point, blocks: [], t: swarmClock(), burst: true }); return }
-  queueStrike(cell!, f.seed, point)
+  queueStrike(cell!, f.seed, point, f.field!, f.me)
 }
 
 function impactPan(p: readonly number[]): number {
@@ -283,12 +333,13 @@ function impactPan(p: readonly number[]): number {
 
 /* ---- strikes, coalesced ---- */
 
-const queued: Array<{ cell: [number, number, number]; seed: number; point: Vec3 }> = []
+/** Strikes waiting for the batch, each with the field and the identity it was launched in. */
+const queued: Array<{ cell: [number, number, number]; seed: number; point: Vec3; field: TerrainSession; me: string }> = []
 let lastFlush = -Infinity
 let flushTimer: ReturnType<typeof setTimeout> | null = null
 
-function queueStrike(cell: [number, number, number], seed: number, point: Vec3): void {
-  queued.push({ cell, seed, point })
+function queueStrike(cell: [number, number, number], seed: number, point: Vec3, field: TerrainSession, me: string): void {
+  queued.push({ cell, seed, point, field, me })
   if (flushTimer !== null) return
   const wait = lastFlush + STRIKE_COALESCE_MS - performance.now()
   if (wait <= 0) flushStrikes()
@@ -300,7 +351,11 @@ export function flushStrikes(): void {
   flushTimer = null
   lastFlush = performance.now()
   const s = terrainSession
-  const list = queued.splice(0)
+  // A strike whose field or identity changed before the batch is written bursts, writing nothing (review of #1301).
+  const me = useCyberspace.getState().identity.pubkey
+  const all = queued.splice(0)
+  const list = all.filter((q) => q.field === s && q.me === me)
+  for (const q of all) if (q.field !== s || q.me !== me) noteImpact({ at: q.point, blocks: [], t: swarmClock(), burst: true })
   if (!s || !list.length) return
   const read = (x: number, y: number, z: number): number => s.world.blockCs(x, y, z)
   const cells: Array<{ at: [number, number, number]; loose: boolean }> = []
@@ -314,11 +369,19 @@ export function flushStrikes(): void {
   const taken = useTerrain.getState().strike(cells)
   for (const i of shown) noteImpact(i)
   if (!taken.length) return
-  noteMining({ type: 'strike', cells: taken.length }, s.owner)
+  // The preview grant's strikes (its sandbox) count for nothing in MINING (review of #1301).
+  const real = taken.filter((t) => !t.test).length
+  if (real) noteMining({ type: 'strike', cells: real }, s.owner)
   const o = s.world.origin
   const now = Date.now()
   const made: Drop[] = []
-  for (const t of taken) if (t.loose && t.carry > 0) made.push(makeDrop(o.x + BigInt(t.at[0]), o.y + BigInt(t.at[1]), o.z + BigInt(t.at[2]), s.plane, t.carry, now))
+  for (const t of taken) {
+    if (!t.loose || t.carry <= 0) continue
+    const d = makeDrop(o.x + BigInt(t.at[0]), o.y + BigInt(t.at[1]), o.z + BigInt(t.at[2]), s.plane, t.carry, now)
+    // A test drop floats and carries nothing (lib/terrain/quarry.ts Drop.test).
+    if (t.test) d.test = true
+    made.push(d)
+  }
   if (made.length) useQuarry.getState().addLoose(s.owner, made)
 }
 

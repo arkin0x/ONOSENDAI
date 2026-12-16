@@ -112,10 +112,10 @@ describe('when the blueprints show', () => {
     expect(holdsTypeOf(POD_GIFT, { [CHRONITE]: 1 })).toBe(true)
   })
 
-  it('the missile\'s once you hold a pod, made or granted, and not by any block', () => {
+  it('the missile\'s once you hold a pod you made, never for a preview\'s granted pod, and not by any block', () => {
     expect(holdsTypeOf(MISSILE_GIFT, { [CINDERROCK]: 5, [PRISMITE]: 5 })).toBe(false)
     expect(MISSILE_GIFT.dueWith?.({})).toBe(false)
     expect(MISSILE_GIFT.dueWith?.({ pod: 'made' })).toBe(true)
-    expect(MISSILE_GIFT.dueWith?.({ pod: 'granted' })).toBe(true)
+    expect(MISSILE_GIFT.dueWith?.({ pod: 'granted' })).toBe(false)
   })
 })

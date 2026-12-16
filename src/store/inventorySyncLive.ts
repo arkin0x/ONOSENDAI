@@ -5,6 +5,7 @@
  * writes (the page going hidden). Started once from App, beside MINING's.
  */
 
+import { swarmHeld, whenSwarmScanned } from '../lib/swarm/swarmGrant'
 import { CYBERSPACE_RELAY, publishMany, queryChecked, relaySet, subscribe } from '../lib/relay'
 import { useCyberspace } from './useCyberspace'
 import { tutorialRunFor } from './useTutorial'
@@ -22,7 +23,8 @@ export function startInventorySync(): void {
   started = true
   const deps: Partial<InventoryDeps> = {
     self: () => useCyberspace.getState().identity.pubkey,
-    live: () => useCyberspace.getState().live,
+    // Held on a preview that ever held the swarm grant (lib/swarm/swarmGrant.ts swarmHeld): LIVE switches, nothing publishes.
+    live: () => useCyberspace.getState().live && !swarmHeld(),
     tutorial: (me) => tutorialRunFor(me),
     crypto: () => {
       const c = useCyberspace.getState().selfCrypto()
@@ -44,6 +46,8 @@ export function startInventorySync(): void {
   }
   setInventoryDeps(deps)
 
+  // The preview's look for swarm leftovers held publishing until done (lib/swarm/swarmGrant.ts): LIVE goes on from there.
+  whenSwarmScanned(() => { if (useCyberspace.getState().live) { watchInventory(); schedule(); nudgeInventory('read') } })
   useCyberspace.subscribe((s, prev) => {
     if (s.identity.pubkey !== prev.identity.pubkey) identityChanged()
     // LIVE again: what LOCAL held back, and what the other devices did meanwhile.

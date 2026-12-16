@@ -60,6 +60,7 @@
  */
 
 import { NO_BROADCAST, holdingBroadcast, withNoBroadcast } from '../lib/noBroadcast'
+import { swarmHeld } from '../lib/swarm/swarmGrant'
 import { create } from 'zustand'
 import { CELLS, chunkKey, chunkOf, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
 import { fieldRing } from '../terrain/fieldRing'
@@ -1436,7 +1437,8 @@ export const LEAVING_WAIT_MS = 8_000
  */
 export async function identityLeaving(owner: string, wasLive: boolean): Promise<void> {
   const s = session
-  if (!s || s.owner !== owner || !wasLive || s.closed) return
+  // Held on a preview that ever held the swarm grant (lib/swarm/swarmGrant.ts swarmHeld): nothing goes, as in LOCAL.
+  if (!s || s.owner !== owner || !wasLive || s.closed || swarmHeld()) return
   if (waitingTotal(s) === 0 && !s.republish) return
   s.leaving = true
   // A flush already under way (TERRAIN closing on the switch) stopped at the identity check: this one starts after it.

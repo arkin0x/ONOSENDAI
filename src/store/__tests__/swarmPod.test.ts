@@ -6,7 +6,9 @@
  * that finds no block bursts in the air and writes nothing; strikes write
  * through your own layer with no inventory and no mining credit, loose blocks
  * floating as drops, and destroyed cells never read as mined; the tour writes
- * nothing.
+ * nothing. Under the preview grant nothing is recorded at all (the grant's
+ * sandbox), the wall mints nothing, and `?swarm=0` undoes what the grant did
+ * (review of #1301).
  */
 
 import 'fake-indexeddb/auto'
@@ -34,16 +36,19 @@ vi.mock('../../lib/relay', () => ({
 
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { destroyedIn, setTerrainSession, strikeResists, terrainSession, useTerrain } from '../useTerrain'
+import { destroyedIn, grantedSwarm, sandboxed, setTerrainSession, strikeResists, terrainSession, useTerrain } from '../useTerrain'
 import { useQuarry } from '../useQuarry'
 import { setTouring } from '../tourBuilds'
-import { flushStrikes, holdLaunch, launchOne, releaseLaunch, resetSwarmForTest, swarmImpacts, swarmPool, useSwarm } from '../useSwarm'
+import { POOL_DESKTOP, POOL_PHONE, flushStrikes, freeSlot, holdLaunch, launchOne, nextBeat, releaseLaunch, resetSwarmForTest, swarmImpacts, swarmPool, useSwarm } from '../useSwarm'
+import { FLIGHT_MAX_S } from '../../lib/swarm/swarmFlight'
+import { MISSILE_GIFT } from '../../lib/blueprint/gameBlueprint'
+import { makeDrop } from '../../lib/terrain/quarry'
 import { miningRecordFor } from '../miningStats'
-import { isPod } from '../../lib/terrain/terrainDb'
+import { POD_ID, emptyInventory, isPod } from '../../lib/terrain/terrainDb'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { terrainCursor } from '../../lib/terrain/terrainCursor'
-import { LAUNCH_EVERY_MS, LAUNCH_SPINUP_MS, planStrike, seeded } from '../../lib/swarm/swarmRules'
+import { LAUNCH_EVERY_MS, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, planStrike, seeded } from '../../lib/swarm/swarmRules'
 import { PATH_FLOATS } from '../../lib/swarm/swarmFlight'
 import { useSwarmTuning } from '../../lib/swarm/swarmTuning'
 import { setSwarmGrantForTest } from '../../lib/swarm/swarmGrant'
@@ -114,7 +119,7 @@ beforeEach(async () => {
 afterEach(() => { resetSwarmForTest(); vi.useRealTimers(); setSwarmGrantForTest(false) })
 
 describe('LAUNCH (DESIGN §1.2)', () => {
-  it('spins up for 3 s with nothing spent, then fires every 200 ms exactly, right then left, one missile each', async () => {
+  it('spins up for 3 s with nothing spent, then fires every 50 ms exactly, right then left, one missile each', async () => {
     await openWithPod(10)
     aimDownAt(16, 16)
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
@@ -135,7 +140,7 @@ describe('LAUNCH (DESIGN §1.2)', () => {
       expect(useSwarm.getState().launched).toBe(n)
       times.push(useSwarm.getState().lastLaunchAt! - t0)
     }
-    expect(times).toEqual([3000, 3200, 3400, 3600, 3800])
+    expect(times).toEqual([0, 1, 2, 3, 4].map((i) => LAUNCH_SPINUP_MS + i * LAUNCH_EVERY_MS))
     expect(T().inventory.missiles).toBe(5)
     // Strictly alternating shoulders: 1 right, -1 left (the side is packed with each path).
     const sides = [0, 1, 2, 3, 4].map((i) => swarmPool.paths[i * PATH_FLOATS + 15])
@@ -228,21 +233,63 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
     expect((await destroyedIn(key)).has(s.world.locate(...g).cell)).toBe(false)
   })
 
-  it('a barrage\'s strikes land, coalesced, as drops for the loose ones, with the strike counted as its own stat', async () => {
+  it('a barrage\'s strikes land as drops for the loose ones, with the strike counted as its own stat', async () => {
     await openWithPod(10)
-    const g = aimDownAt(12, 12)
-    setSwarmGrantForTest(true)
-    useSwarmTuning.getState().set({ scatter: 0 })
+    aimDownAt(12, 12)
+    const before = pendingOps()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
     for (let i = 0; i < 4; i++) { expect(launchOne()).toBe(true); vi.advanceTimersByTime(LAUNCH_EVERY_MS) }
     vi.advanceTimersByTime(3000)
     flushStrikes()
     vi.useRealTimers()
-    expect(terrainSession!.world.blockCs(...g)).toBe(EMPTY)
-    expect(counter('missiles')).toBeGreaterThanOrEqual(4)
+    // Looking straight down, every ray finds the ground: each missile struck, written through your layer.
+    expect(pendingOps()).toBeGreaterThan(before)
+    expect(counter('missiles')).toBe(4)
     expect(counter('struck')).toBeGreaterThan(0)
     expect(counter('mined')).toBe(0)
     expect(T().inventory.missiles).toBe(6)
+  })
+
+  it('at 20 a second, strikes are written in batches: one strike (one recordMany) per STRIKE_COALESCE_MS, never one a missile', async () => {
+    await openWithPod(20)
+    aimDownAt(12, 12)
+    const real = T().strike
+    const batches: number[] = []
+    useTerrain.setState({ strike: (cells) => { batches.push(cells.length); return real(cells) } })
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      for (let i = 0; i < 12; i++) { expect(launchOne()).toBe(true); vi.advanceTimersByTime(LAUNCH_EVERY_MS) }
+      vi.advanceTimersByTime(3000)
+      flushStrikes()
+      vi.useRealTimers()
+    } finally { useTerrain.setState({ strike: real }) }
+    // Twelve strikes over about 600 ms: the first written as it lands, the rest in batches a STRIKE_COALESCE_MS apart.
+    expect(batches.length).toBeGreaterThan(1)
+    expect(batches.length).toBeLessThanOrEqual(Math.ceil((12 * LAUNCH_EVERY_MS) / STRIKE_COALESCE_MS) + 2)
+    expect(T().inventory.missiles).toBe(8)
+    expect(counter('missiles')).toBe(12)
+  })
+
+  it('a strike whose identity changed before its batch is written bursts, writing nothing', async () => {
+    await openWithPod(10)
+    const s = terrainSession!
+    const g = aimDownAt(12, 12)
+    setSwarmGrantForTest(true)
+    useSwarmTuning.getState().set({ scatter: 0 })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    // Two at once, on one path: the first strike is written as it lands, the second waits for the next batch.
+    expect(launchOne()).toBe(true)
+    expect(launchOne()).toBe(true)
+    vi.advanceTimersByTime(Math.ceil(swarmPool.flights[0].hitAt - performance.now()) + 1)
+    const below: [number, number, number] = [g[0], g[1] - 1, g[2]]
+    const under = s.world.blockCs(...below)
+    as('e'.repeat(64))
+    vi.advanceTimersByTime(1000)
+    vi.useRealTimers()
+    const last = swarmImpacts.list[swarmImpacts.list.length - 1]
+    expect(last.burst).toBe(true)
+    expect(last.blocks).toHaveLength(0)
+    expect(s.world.blockCs(...below)).toBe(under)
   })
 
   it('a missile that finds no block on its ray bursts in the air: spent, nothing written', async () => {
@@ -272,8 +319,8 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
     expect(T().inventory.missiles).toBe(10 - left)
     const bursts = swarmImpacts.list.filter((i) => i.burst && i.blocks.length === 0).length
     expect(bursts).toBeGreaterThan(0)
-    // At most the lone block changed (its neighbours are air): the open sky wrote nothing.
-    expect(pendingOps() - before).toBeLessThanOrEqual(1)
+    // Under the preview grant nothing is recorded at all (the lone block's strike included): the open sky wrote nothing.
+    expect(pendingOps()).toBe(before)
   })
 
   it('griefing: your own blocks and the commons never resist; rule A resists nothing', async () => {
@@ -296,5 +343,203 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
       expect(launchOne()).toBe(true)
       expect(T().inventory.missiles).toBe(10)
     } finally { setTouring(false) }
+  })
+})
+
+describe('the preview grant: nothing it does can publish (review of #1301)', () => {
+  /** Your head, in the field's cs offsets. */
+  const head = (): [number, number, number] => {
+    const o = terrainSession!.world.origin
+    return [Number(HEAD.x - o.x), Number(HEAD.y - o.y), Number(HEAD.z - o.z)]
+  }
+  /** The aiming wall `ahead` cells along +X from your head: the cells it holds (the grant's sandbox). */
+  function wallAt(ahead: number): Array<[number, number, number]> {
+    const h = head()
+    terrainCursor.eye = h
+    terrainCursor.look = [1, 0, 0]
+    expect(T().testWall(ahead)).toBeGreaterThan(0)
+    const cells: Array<[number, number, number]> = []
+    for (let w = -8; w <= 8; w++) for (let up = -5; up <= 5; up++) {
+      const c: [number, number, number] = [h[0] + ahead, h[1] + up, h[2] + w]
+      if (sandboxed(terrainSession!, c)) cells.push(c)
+    }
+    return cells
+  }
+  const layersPublished = (): number => relay.published.filter((e) => (e as { kind?: number }).kind === 33339).length
+
+  it('under the grant, the WALL and a barrage change the field only: no op, no row, no stat; LIVE on publishes nothing', async () => {
+    await openWithPod(10)
+    const s = terrainSession!
+    setSwarmGrantForTest(true)
+    const before = pendingOps(), waiting = T().waiting
+    expect(wallAt(4).length).toBeGreaterThan(0)
+    const g = aimDownAt(12, 12)
+    useSwarmTuning.getState().set({ scatter: 0 })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    for (let i = 0; i < 4; i++) { expect(launchOne()).toBe(true); vi.advanceTimersByTime(LAUNCH_EVERY_MS) }
+    vi.advanceTimersByTime(3000)
+    flushStrikes()
+    vi.useRealTimers()
+    // Struck in the field ...
+    expect(s.world.blockCs(...g)).toBe(EMPTY)
+    // ... and nothing recorded: no op, nothing waiting to be shared, no destroyed row, nothing in MINING.
+    expect(pendingOps()).toBe(before)
+    expect(T().waiting).toBe(waiting)
+    expect((await destroyedIn(s.world.slotAtCs(...g)!.key)).size).toBe(0)
+    expect(counter('missiles')).toBe(0)
+    expect(counter('struck')).toBe(0)
+    // LIVE on: nothing of it goes out.
+    useCyberspace.setState({ live: true })
+    await settle(200)
+    expect(layersPublished()).toBe(0)
+    // The control: a strike without the grant is recorded (the measure above can see one).
+    setSwarmGrantForTest(false)
+    T().strike([{ at: groundAt(20, 20), loose: false }])
+    expect(pendingOps()).toBe(before + 1)
+  })
+
+  it('the WALL mints nothing: common blocks only; mined, blasted, struck or smashed, it yields nothing', async () => {
+    await openWithPod(10)
+    setSwarmGrantForTest(true)
+    const cells = wallAt(3)
+    expect(cells.length).toBeGreaterThan(4)
+    const s = terrainSession!
+    for (const c of cells) expect([1, 2, 5, 9]).toContain(s.world.blockCs(...c))
+    const counts = { ...T().inventory.counts }
+    const before = pendingOps()
+    // Mined: gone, carrying nothing.
+    expect(T().mine({ cell: cells[0], normal: [-1, 0, 0], distance: 3 })).toBe(true)
+    expect(s.world.blockCs(...cells[0])).toBe(EMPTY)
+    // Blasted: carrying nothing.
+    const blasted = T().blast([cells[1]])
+    expect(blasted.every((b) => b.carry === 0)).toBe(true)
+    // Smashed: refused, so no recipe is ever compiled from it.
+    expect(T().clear([cells[2]])).toBe('Nothing to smash.')
+    // Struck with the grant off: still the sandbox's, a test drop that carries nothing when picked up.
+    setSwarmGrantForTest(false)
+    const struck = T().strike([{ at: cells[3], loose: true }])
+    expect(struck).toHaveLength(1)
+    expect(struck[0].test).toBe(true)
+    const o = s.world.origin
+    const drop = makeDrop(o.x + BigInt(cells[3][0]), o.y + BigInt(cells[3][1]), o.z + BigInt(cells[3][2]), s.plane, struck[0].carry, Date.now())
+    drop.test = true
+    useQuarry.getState().addLoose(s.owner, [drop])
+    expect(useQuarry.getState().collectDrops([drop])).toBe(0)
+    expect(useQuarry.getState().drops).toHaveLength(0)
+    expect(T().inventory.counts).toEqual(counts)
+    expect(pendingOps()).toBe(before)
+  })
+
+  it('?swarm=0, then LIVE: the grant left nothing to publish; its wall is gone with the field', async () => {
+    await openWithPod(10)
+    setSwarmGrantForTest(true)
+    const cells = wallAt(4)
+    const was = cells.map((c) => c)
+    const before = pendingOps()
+    expect(before).toBe(pendingOps())
+    // `?swarm=0` is a new page: the grant off, the field read again from what was kept.
+    setSwarmGrantForTest(false)
+    await T().exit()
+    setTerrainSession(null)
+    useTerrain.setState({ active: false, loading: false })
+    await T().enter()
+    await settle()
+    const s = terrainSession!
+    expect(was.some((c) => sandboxed(s, c))).toBe(false)
+    expect(pendingOps()).toBe(0)
+    useCyberspace.setState({ live: true })
+    await settle(200)
+    expect(layersPublished()).toBe(0)
+  })
+
+  it('?swarm=0 undoes the grant: the bar as it was, and LIVE again when the grant switched it off', () => {
+    const inv0 = { ...emptyInventory(), hotbar: [1000, 5, 9, 0, 0, 0, 0, 0, 0], slot: 2, counts: { 5: 3, 9: 2 } }
+    useCyberspace.setState({ live: true })
+    setSwarmGrantForTest(true, true)
+    const granted = grantedSwarm(inv0, A)
+    expect(granted.hotbar).toContain(POD_ID)
+    expect(granted.hotbar).not.toEqual(inv0.hotbar)
+    expect(useCyberspace.getState().live).toBe(false)
+    setSwarmGrantForTest(false)
+    const back = grantedSwarm(granted, A)
+    expect(back.hotbar).toEqual(inv0.hotbar)
+    expect(back.slot).toBe(inv0.slot)
+    expect(back.pod).toBeUndefined()
+    expect(back.testMissiles).toBeUndefined()
+    expect(useCyberspace.getState().live).toBe(true)
+  })
+
+  it('a bar changed since the grant keeps its changes: only the pod leaves it', () => {
+    const inv0 = { ...emptyInventory(), hotbar: [1000, 5, 9, 0, 0, 0, 0, 0, 0], slot: 1, counts: { 5: 3, 9: 2, 7: 1 } }
+    setSwarmGrantForTest(true)
+    const granted = grantedSwarm(inv0, A)
+    const changed = { ...granted, hotbar: granted.hotbar.map((id, i) => (i === 8 ? 7 : id)) }
+    setSwarmGrantForTest(false)
+    const back = grantedSwarm(changed, A)
+    expect(back.hotbar).not.toContain(POD_ID)
+    expect(back.hotbar[8]).toBe(7)
+  })
+
+  it('the Missile blueprint is never given for a granted pod, only a made one', () => {
+    expect(MISSILE_GIFT.dueWith?.({ pod: 'granted' })).toBe(false)
+    expect(MISSILE_GIFT.dueWith?.({ pod: 'made' })).toBe(true)
+  })
+})
+
+describe('the beat (review of #1301, M1)', () => {
+  it('on time: the next beat on the 50 ms grid', () => {
+    expect(nextBeat(1000, 4, 1000 + 4 * LAUNCH_EVERY_MS + 5)).toEqual({ n: 5, at: 1000 + 5 * LAUNCH_EVERY_MS })
+  })
+
+  it('after a 1 s stall: the first beat still to come, the missed ones skipped (no burst)', () => {
+    const firingAt = 1000
+    const now = firingAt + 4 * LAUNCH_EVERY_MS + 1000 + 10
+    const next = nextBeat(firingAt, 4, now)
+    expect(next.at).toBeGreaterThan(now)
+    expect(next.at - now).toBeLessThanOrEqual(LAUNCH_EVERY_MS)
+    expect((next.at - firingAt) % LAUNCH_EVERY_MS).toBe(0)
+    // One beat fires at that time, and the one after it is a whole beat later: never two at once.
+    const after = nextBeat(firingAt, next.n, next.at)
+    expect(after.at - next.at).toBe(LAUNCH_EVERY_MS)
+  })
+
+  it('a barrage held through a stall launches once per beat, never in a burst', async () => {
+    await openWithPod(30)
+    aimDownAt(12, 12)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    const launchedAt: number[] = []
+    const unsub = useSwarm.subscribe((st, prev) => { if (st.launched > prev.launched) launchedAt.push(performance.now()) })
+    holdLaunch()
+    vi.advanceTimersByTime(LAUNCH_SPINUP_MS + 1)
+    vi.advanceTimersByTime(LAUNCH_EVERY_MS * 3)
+    // A 1 s stall: the clock jumps with no timer run, as a frozen tab's would.
+    const real = performance.now.bind(performance)
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => real() + 1000)
+    vi.advanceTimersByTime(LAUNCH_EVERY_MS * 3)
+    spy.mockRestore()
+    releaseLaunch()
+    unsub()
+    vi.useRealTimers()
+    for (let i = 1; i < launchedAt.length; i++) expect(launchedAt[i] - launchedAt[i - 1]).toBeGreaterThanOrEqual(LAUNCH_EVERY_MS - 1)
+  })
+})
+
+describe('the pool at 20 a second (owner, 2026-12-16)', () => {
+  it('holds every missile that can be in the air at once, on a phone too', () => {
+    const inAir = Math.ceil((FLIGHT_MAX_S * 1000) / LAUNCH_EVERY_MS)
+    expect(POOL_PHONE).toBeGreaterThan(inAir)
+    expect(POOL_DESKTOP).toBeGreaterThan(inAir)
+  })
+
+  it('a new flight never takes the slot of one still flying: a landed one first, even with its smoke still there', () => {
+    const now = 10_000
+    const timers: Array<ReturnType<typeof setTimeout>> = []
+    for (const f of swarmPool.flights) { f.live = true; f.timer = setTimeout(() => {}, 1e6); timers.push(f.timer); f.hitAt = now + 500 }
+    const landed = (swarmPool.next + 17) % swarmPool.size
+    swarmPool.flights[landed].timer = null
+    swarmPool.flights[landed].hitAt = now - 10
+    expect(freeSlot(now)).toBe(landed)
+    for (const t of timers) clearTimeout(t)
+    for (const f of swarmPool.flights) { f.timer = null; f.live = false }
   })
 })

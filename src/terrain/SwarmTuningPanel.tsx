@@ -19,6 +19,7 @@ export function SwarmTuningPanel(): JSX.Element | null {
   const open = useSwarmTuning((s) => s.open)
   const tuning = useSwarmTuning((s) => s.tuning)
   const scatter = useSwarmTuning((s) => s.scatter)
+  const ready = useSwarmTuning((s) => s.ready)
   if (!pod || !swarmGranted()) return null
   const set = useSwarmTuning.getState().set
   return (
@@ -29,7 +30,7 @@ export function SwarmTuningPanel(): JSX.Element | null {
       {open && (
         <div className="swarm-tune__card chamfered" role="group" aria-label="Swarm tuning">
           {TUNING_SLIDERS.map((sl) => {
-            const value = sl.key === 'scatter' ? scatter : tuning[sl.key]
+            const value = sl.key === 'scatter' ? scatter : sl.key === 'ready' ? ready : tuning[sl.key]
             return (
               <label key={sl.key} className="swarm-tune__row">
                 <span className="swarm-tune__name">{sl.label}</span>

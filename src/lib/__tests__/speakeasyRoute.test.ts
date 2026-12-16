@@ -31,7 +31,7 @@ vi.hoisted(() => {
   }
 })
 import {
-  KIND_ROUTES, SPEAKEASY_KEPT, bindComposed, boundTo, composedIn, eventClass, forgetBindings, isSpeakeasyRelay, kindClass,
+  KIND_ROUTES, SPEAKEASY_HELD, SPEAKEASY_KEPT, bindComposed, boundTo, composedIn, eventClass, isSpeakeasyRelay, kindClass, setBindingStore, type BindingStore,
   noteSpeakeasyAuthRefused, noteSpeakeasyRefusal, noteSpeakeasyUnreachable, onSpeakeasySwitch, refusesYou, routeRead, routeReadOne, routeWrite,
   setSpeakeasyHeadSource, withoutSpeakeasies,
 } from '../speakeasyRoute'
@@ -47,8 +47,30 @@ const OTHER: Speakeasy = { region: 'ab', name: 'backroom', url: 'wss://relay.ono
 const INSIDE = REGION + '0'.repeat(61)
 const OUTSIDE = 'f'.repeat(64)
 
+const ME = 'b'.repeat(64)
 let n = 0
-const ev = (kind: number, tags: string[][] = []): { id: string; kind: number; tags: string[][] } => ({ id: (++n).toString(16).padStart(64, '0'), kind, tags })
+const ev = (kind: number, tags: string[][] = []): { id: string; pubkey: string; kind: number; tags: string[][] } => ({ id: (++n).toString(16).padStart(64, '0'), pubkey: ME, kind, tags })
+/** An event signed now, as the store's signEvent binds it: to the speakeasy active as signing began. */
+const composed = (kind: number, tags: string[][] = []): ReturnType<typeof ev> => bindComposed(ev(kind, tags), composedIn())
+
+/** The device's storage for bindings, in memory: one record per event, under its identity. */
+const kept = {
+  rows: new Map<string, string>(),
+  loads: 0,
+  puts: 0,
+  fail: false,
+  gate: null as Promise<void> | null,
+  store: null as unknown as BindingStore,
+}
+kept.store = {
+  load: async (owner) => { kept.loads++; return [...kept.rows].filter(([k]) => k.startsWith(`${owner}|`)).map(([k, relay]) => ({ id: k.slice(owner.length + 1), relay })) },
+  put: async (owner, id, relay) => {
+    kept.puts++
+    if (kept.gate) await kept.gate
+    if (kept.fail) throw new Error('QuotaExceededError')
+    kept.rows.set(`${owner}|${id}`, relay)
+  },
+}
 
 function enter(s: Speakeasy = ROOM, head = INSIDE): void {
   setSpeakeasyHere(head, [s, OTHER].filter((x, i, a) => a.findIndex((y) => y.url === x.url) === i))
@@ -62,7 +84,13 @@ beforeEach(() => {
   deviceHead = null
   useSpeakeasyMode.setState({ place: null, here: [], active: null })
   useToast.setState({ toast: null })
-  forgetBindings()
+  kept.rows.clear()
+  kept.loads = 0
+  kept.puts = 0
+  kept.fail = false
+  kept.gate = null
+  localStorage.clear()
+  setBindingStore(kept.store)
 })
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -90,14 +118,19 @@ describe('the kind table', () => {
     const missing: string[] = []
     for (const file of files) {
       const text = readFileSync(file, 'utf8')
-      for (const m of text.matchAll(/\bconst ([A-Z_]*KIND[A-Z_]*)\s*(?::\s*number)?\s*=\s*(\d+)\b/g)) {
+      const num = (t: string): number => Number(t.replace(/_/g, ''))
+      const note = (k: number, where: string): void => { if (k !== 5 && !KIND_ROUTES.some((r) => r.kind === k)) missing.push(`${relative(SRC, file)}: ${where}`) }
+      for (const m of text.matchAll(/\bconst ([A-Z_]*KIND[A-Z_]*)\s*(?::\s*number)?\s*=\s*(\d[\d_]*)\b/g)) {
         if (NOT_A_KIND.has(m[1])) continue
-        const k = Number(m[2])
-        if (k !== 5 && !KIND_ROUTES.some((r) => r.kind === k)) missing.push(`${relative(SRC, file)}: ${m[1]} = ${k}`)
+        note(num(m[2]), `${m[1]} = ${m[2]}`)
       }
-      for (const m of text.matchAll(/\bkind:\s*(\d+)\b/g)) {
-        const k = Number(m[1])
-        if (k !== 5 && !KIND_ROUTES.some((r) => r.kind === k)) missing.push(`${relative(SRC, file)}: kind: ${k}`)
+      for (const m of text.matchAll(/\bkind:\s*(\d[\d_]*)\b/g)) note(num(m[1]), `kind: ${m[1]}`)
+      // A filter's kinds written out: kinds: [1, 7] (named constants are read above).
+      for (const m of text.matchAll(/\bkinds:\s*\[([^\]]*)\]/g)) {
+        for (const part of m[1].split(',')) {
+          const t = part.trim()
+          if (/^\d[\d_]*$/.test(t)) note(num(t), `kinds: [${m[1]}]`)
+        }
       }
     }
     expect(missing).toEqual([])
@@ -149,106 +182,162 @@ describe('the kind table', () => {
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('publishing', () => {
-  it('with no speakeasy active, goes exactly where it was asked, every class', () => {
+  it('with no speakeasy active, goes exactly where it was asked, every class', async () => {
     const relays = [MAIN, OWN]
     for (const k of [3333, 0, 3, 30078, 23334, 13334, 33330, 33339, 7, 1111, 23330, 1984]) {
-      const r = routeWrite(ev(k), relays)
+      const r = await routeWrite(ev(k), relays)
       expect(r).toEqual({ relays, speakeasy: null })
       // The same array, untouched.
       expect('relays' in r && r.relays).toBe(relays)
     }
+    // An identity that never bound anything never opens the bindings' storage.
+    expect(kept.loads).toBe(0)
   })
 
-  it('while active: 3333 and account data stay on the main relays; spatial content and flares go to the speakeasy only', () => {
+  it('while active: 3333 and account data stay on the main relays; spatial content and flares composed inside go to the speakeasy only', async () => {
     enter()
     const relays = [MAIN, OWN]
-    for (const k of [3333, 0, 3, 10000, 30078, 10019, 1059, 10050, 23334]) expect(routeWrite(ev(k), relays)).toEqual({ relays, speakeasy: null })
+    for (const k of [3333, 0, 3, 10000, 30078, 10019, 1059, 10050, 23334]) expect(await routeWrite(composed(k), relays)).toEqual({ relays, speakeasy: null })
     for (const k of [13334, 33330, 33331, 33335, 33339, 23330, 7, 1111, 3351, 33340, 1984]) {
-      const r = routeWrite(ev(k), relays)
+      const r = await routeWrite(composed(k), relays)
       expect('relays' in r && r.relays).toEqual([ROOM.url])
     }
   })
 
-  it('3333 always goes to the main relays, inside or out', () => {
+  it('3333 always goes to the main relays, inside or out', async () => {
     const relays = [MAIN]
-    expect(routeWrite(ev(3333), relays)).toEqual({ relays, speakeasy: null })
+    expect(await routeWrite(composed(3333), relays)).toEqual({ relays, speakeasy: null })
     enter()
-    expect(routeWrite(ev(3333), relays)).toEqual({ relays, speakeasy: null })
+    expect(await routeWrite(composed(3333), relays)).toEqual({ relays, speakeasy: null })
     exitSpeakeasy()
-    expect(routeWrite(ev(3333), relays)).toEqual({ relays, speakeasy: null })
+    expect(await routeWrite(composed(3333), relays)).toEqual({ relays, speakeasy: null })
   })
 
-  it('a spatial event sent inside is bound: after EXIT it is refused, never sent to main, and the toast says so', () => {
+  it('a spatial event composed inside is bound: after EXIT it is refused, never sent to main, and the toast says so', async () => {
     enter()
-    const bag = ev(33330)
-    expect(routeWrite(bag, [MAIN])).toMatchObject({ relays: [ROOM.url] })
+    const bag = composed(33330)
+    expect(await routeWrite(bag, [MAIN])).toMatchObject({ relays: [ROOM.url] })
     expect(boundTo(bag.id)).toBe(ROOM.url)
     exitSpeakeasy()
-    expect(routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
+    expect(await routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
     expect(useToast.getState().toast?.label).toBe('NOTHING PUBLISHED')
     // Its retry finds it bound still: nowhere but its speakeasy, also after a switch to another.
     enter(OTHER)
-    expect(routeWrite(bag, [MAIN, OWN])).toEqual({ refused: SPEAKEASY_KEPT })
+    expect(await routeWrite(bag, [MAIN, OWN])).toEqual({ refused: SPEAKEASY_KEPT })
     enter(ROOM)
-    expect(routeWrite(bag, [MAIN])).toMatchObject({ relays: [ROOM.url] })
+    expect(await routeWrite(bag, [MAIN])).toMatchObject({ relays: [ROOM.url] })
   })
 
-  it('a spatial event composed inside goes there or nowhere, even when EXIT lands before it is sent', () => {
+  it('a spatial event composed inside goes there or nowhere, even when EXIT lands before it is sent', async () => {
     enter()
     const room = composedIn()
     exitSpeakeasy()
-    const bag = bindComposed({ id: 'f'.repeat(64), kind: 33330, tags: [] }, room)
-    expect(routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
+    const bag = bindComposed({ id: 'f'.repeat(64), pubkey: ME, kind: 33330, tags: [] }, room)
+    expect(await routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
     // Account data composed inside is not bound: it goes to main, as ever.
-    const profile = bindComposed({ id: 'e'.repeat(64), kind: 0, tags: [] }, room)
+    const profile = bindComposed({ id: 'e'.repeat(64), pubkey: ME, kind: 0, tags: [] }, room)
     expect(boundTo(profile.id)).toBeNull()
-    expect(routeWrite(profile, [MAIN])).toEqual({ relays: [MAIN], speakeasy: null })
+    expect(await routeWrite(profile, [MAIN])).toEqual({ relays: [MAIN], speakeasy: null })
   })
 
-  it('nothing is bound in normal cyberspace', () => {
-    const bag = bindComposed({ id: 'd'.repeat(64), kind: 33330, tags: [] }, composedIn())
+  it('nothing is bound in normal cyberspace', async () => {
+    const bag = bindComposed({ id: 'd'.repeat(64), pubkey: ME, kind: 33330, tags: [] }, composedIn())
     expect(boundTo(bag.id)).toBeNull()
-    expect(routeWrite(bag, [MAIN])).toEqual({ relays: [MAIN], speakeasy: null })
+    expect(await routeWrite(bag, [MAIN])).toEqual({ relays: [MAIN], speakeasy: null })
+    expect(kept.puts).toBe(0)
   })
 
-  it('fails closed: placed outside at the moment of publishing, nothing is sent, you are back in normal cyberspace, and the toast says so', () => {
+  it('made outside and put out again while inside (a copy, a retry): not sent into the speakeasy, not to main meanwhile; to main once back, with no toast', async () => {
+    const copy = ev(33331)
     enter()
+    expect(await routeWrite(copy, [MAIN])).toEqual({ refused: SPEAKEASY_HELD, held: true })
+    expect(boundTo(copy.id)).toBeNull()
+    expect(activeSpeakeasy()).not.toBeNull()
+    expect(useToast.getState().toast).toBeNull()
+    exitSpeakeasy()
+    expect(await routeWrite(copy, [MAIN])).toEqual({ relays: [MAIN], speakeasy: null })
+    expect(useToast.getState().toast).toBeNull()
+  })
+
+  it('fails closed: placed outside at the moment of publishing, nothing is sent, you are back in normal cyberspace, and the toast says so', async () => {
+    enter()
+    const bag = composed(33330)
     // The relay's placement moved out before the quiet exit landed.
     useSpeakeasyMode.setState({ place: OUTSIDE })
-    const bag = ev(33330)
-    expect(routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
+    expect(await routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
     expect(activeSpeakeasy()).toBeNull()
     expect(useToast.getState().toast?.label).toBe('NOTHING PUBLISHED')
     // And stays unsent: the retry is refused too.
-    expect(routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
+    expect(await routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
   })
 
-  it('the ack window: a hop out not yet on the relays already stops spatial events (the unsent head is checked too)', () => {
+  it('the ack window: a hop out not yet on the relays already stops spatial events (the unsent head is checked too)', async () => {
     enter()
     deviceHead = INSIDE
-    expect(routeWrite(ev(33330), [MAIN])).toMatchObject({ relays: [ROOM.url] })
+    expect(await routeWrite(composed(33330), [MAIN])).toMatchObject({ relays: [ROOM.url] })
     // Hopped out; the relays have not taken the move, so the published place is still inside.
     deviceHead = OUTSIDE
-    const bag = ev(33330)
-    expect(routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
+    const bag = composed(33330)
+    expect(await routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
     expect(activeSpeakeasy()).toBeNull()
     expect(useToast.getState().toast?.label).toBe('NOTHING PUBLISHED')
     // Nothing went to main, then or after.
-    expect(routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
+    expect(await routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
     // Account data and the move itself go to main as ever.
-    expect(routeWrite(ev(3333), [MAIN])).toEqual({ relays: [MAIN], speakeasy: null })
+    expect(await routeWrite(composed(3333), [MAIN])).toEqual({ relays: [MAIN], speakeasy: null })
+  })
+
+  it('a binding is on the device before its event can be sent (write-ahead), one record per event, under its identity', async () => {
+    enter()
+    let release: () => void = () => {}
+    kept.gate = new Promise<void>((r) => { release = r })
+    const bag = composed(33331)
+    let route: unknown = null
+    const p = routeWrite(bag, [MAIN]).then((r) => { route = r })
+    await new Promise((r) => setTimeout(r, 10))
+    // Not routed while its binding is being written.
+    expect(route).toBeNull()
+    release()
+    await p
+    expect(route).toMatchObject({ relays: [ROOM.url] })
+    expect(kept.rows.get(`${ME}|${bag.id}`)).toBe(ROOM.url)
+  })
+
+  it('a binding that cannot be kept fails closed: sent nowhere at all, inside or out', async () => {
+    enter()
+    kept.fail = true
+    const bag = composed(33331)
+    expect(await routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
+    expect(useToast.getState().toast?.label).toBe('NOTHING PUBLISHED')
+    exitSpeakeasy()
+    expect(await routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
+  })
+
+  it('no storage for bindings at all fails closed too; normal cyberspace still publishes', async () => {
+    setBindingStore(null)
+    expect(await routeWrite(composed(33331), [MAIN])).toEqual({ relays: [MAIN], speakeasy: null })
+    enter()
+    expect(await routeWrite(composed(33331), [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
   })
 
   it('bindings survive a reload: a queue sending it again later still finds it bound', async () => {
     enter()
-    const bag = ev(33331)
-    routeWrite(bag, [MAIN])
+    const bag = composed(33331)
+    await routeWrite(bag, [MAIN])
     exitSpeakeasy()
-    // A fresh module, reading what this device kept.
-    vi.resetModules()
-    const fresh = await import('../speakeasyRoute')
-    expect(fresh.boundTo(bag.id)).toBe(ROOM.url)
-    expect(fresh.routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
+    // This page gone: only what the device kept.
+    setBindingStore(kept.store)
+    expect(boundTo(bag.id)).toBeNull()
+    expect(await routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
+    expect(boundTo(bag.id)).toBe(ROOM.url)
+  })
+
+  it('bindings of the first preview build (localStorage) are still honoured', async () => {
+    const id = '9'.repeat(64)
+    localStorage.setItem('onosendai:speakeasy:bound', JSON.stringify([[id, ROOM.url]]))
+    setBindingStore(kept.store)
+    expect(await routeWrite({ id, pubkey: ME, kind: 33330, tags: [] }, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
+    localStorage.removeItem('onosendai:speakeasy:bound')
   })
 })
 
@@ -317,7 +406,7 @@ describe('reading', () => {
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('old speakeasy addresses in a relay list', () => {
-  it('are kept out of the main relays, inside or out; the list is the same array when there is none', () => {
+  it('are kept out of the main relays, inside or out; the list is the same array when there is none', async () => {
     const list = [MAIN, OWN]
     expect(withoutSpeakeasies(list)).toBe(list)
     expect(withoutSpeakeasies([MAIN, ROOM.url, 'wss://relay.onosendai.tech/backroom', OWN])).toEqual([MAIN, OWN])
@@ -325,8 +414,8 @@ describe('old speakeasy addresses in a relay list', () => {
     expect(isSpeakeasyRelay(`${MAIN}/`)).toBe(false)
     expect(isSpeakeasyRelay(ROOM.url)).toBe(true)
     // A publish of anything asked of such a list never reaches the speakeasy in normal cyberspace.
-    expect(routeWrite(ev(33330), [MAIN, ROOM.url])).toEqual({ relays: [MAIN], speakeasy: null })
-    expect(routeWrite(ev(0), [MAIN, OTHER.url])).toEqual({ relays: [MAIN], speakeasy: null })
+    expect(await routeWrite(ev(33330), [MAIN, ROOM.url])).toEqual({ relays: [MAIN], speakeasy: null })
+    expect(await routeWrite(ev(0), [MAIN, OTHER.url])).toEqual({ relays: [MAIN], speakeasy: null })
   })
 })
 
@@ -368,12 +457,23 @@ describe('a speakeasy that turns you away or is gone', () => {
     expect(useToast.getState().toast).toBeNull()
   })
 
-  it('a write still refused for want of AUTH after signing in returns you too; one kind it does not take does not', () => {
+  it('a signer still answering is no refusal: you stay inside, and what waits stays unsent and bound', async () => {
+    enter()
+    const bag = composed(33330)
+    for (const why of ['auth-required: the signer has not answered', 'auth-required: this relay only serves readers it can place; authenticate first', 'auth failed: the signer did not answer']) {
+      noteSpeakeasyRefusal(ROOM.url, why, 'publish')
+      noteSpeakeasyRefusal(ROOM.url, why, 'read')
+      expect(refusesYou(why)).toBe(false)
+    }
+    expect(activeSpeakeasy()).not.toBeNull()
+    expect(boundTo(bag.id)).toBe(ROOM.url)
+    expect(await routeWrite(bag, [MAIN])).toMatchObject({ relays: [ROOM.url] })
+  })
+
+  it('one kind it does not take ("blocked:") is no verdict on you', () => {
     enter()
     noteSpeakeasyRefusal(ROOM.url, 'blocked: kind 1984 is not accepted here', 'publish')
     expect(activeSpeakeasy()).not.toBeNull()
-    noteSpeakeasyRefusal(ROOM.url, 'auth-required: this relay only serves readers it can place; authenticate first', 'publish')
-    expect(activeSpeakeasy()).toBeNull()
   })
 
   it('unreachable while discovery still lists it: stays; once discovery no longer lists it (deleted, expired): returns you', () => {

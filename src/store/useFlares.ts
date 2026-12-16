@@ -37,7 +37,8 @@
  * the flare's mark after the name (hooks/useTargets.ts).
  */
 
-import { onSpeakeasySwitch } from '../lib/speakeasyRoute'
+import { composedIn, onSpeakeasySwitch, sameRoom } from '../lib/speakeasyRoute'
+import type { ActiveSpeakeasy } from './speakeasyMode'
 import { create } from 'zustand'
 import { FLARE_BITS, FLARE_KIND, FLARE_LIFE_S, FlareBook, burning, flareTemplate, nextFlareAt, outTemplate, workHolds, type Flare } from '../lib/flare/flareEvent'
 import { nonceTagged, type MineTemplate } from '../lib/avatarMine'
@@ -64,6 +65,12 @@ export interface OwnFlare {
   event?: NostrEvent
   /** Whether the event went to the relays (a relay took it). */
   published?: boolean
+  /**
+   * SPEAKEASY MODE: the speakeasy active when its work began, or null (normal
+   * cyberspace). It is signed and sent only there: a switch or EXIT while it
+   * mines puts it out, and its out marker goes only there too.
+   */
+  room?: ActiveSpeakeasy | null
 }
 
 /** A flare drawn: someone else's from the relays, or your own. */
@@ -242,7 +249,7 @@ export function lightFlare(block: number, at: Position, plane: Plane, deps: Ligh
   if (own && own.owner === deps.owner) return ALREADY_LIT
   const next = nextFlareAt(lastLit(deps.owner))
   if (now < next) return tooSoonWords(next, now)
-  const f: OwnFlare = { owner: deps.owner, block, at: { ...at }, plane, createdAt: now, phase: 'mining' }
+  const f: OwnFlare = { owner: deps.owner, block, at: { ...at }, plane, createdAt: now, phase: 'mining', room: composedIn() }
   bump({ own: f })
   fizzOut()
   try { stopFizz = sounds.fizz() } catch { stopFizz = null }
@@ -280,6 +287,8 @@ async function mine(f: OwnFlare, deps: LightDeps): Promise<void> {
   clearTimeout(restart)
   if (job === j) job = null
   if (useFlares.getState().own !== f) return
+  // Mined in one place, never signed in another (store signEvent binds it to where signing begins): out, back in the bag.
+  if (!sameRoom(f.room ?? null)) { fizzOut(); bump({ own: null }); return }
   const mined = nonceTagged(template, found.nonce, bits)
   let event: NostrEvent = { ...mined, id: found.id, pubkey: deps.owner, sig: '' }
   let published = false
@@ -317,6 +326,8 @@ async function mine(f: OwnFlare, deps: LightDeps): Promise<void> {
 }
 
 async function putOutOnRelays(f: OwnFlare, deps: Pick<LightDeps, 'sign' | 'publish'>): Promise<void> {
+  // Its out marker goes where it burns: from anywhere else, it burns out there by itself.
+  if (!sameRoom(f.room ?? null)) return
   try {
     const out = await deps.sign(outTemplate(Math.max(clock(), f.createdAt + 1)))
     await deps.publish(out)
@@ -457,6 +468,9 @@ const heardBefore = new Set<string>()
  * was already told is not told again.
  */
 onSpeakeasySwitch(() => {
+  // Your flare still mining was begun somewhere else: its work stops, and it goes out, back in the bag (mine).
+  const own = useFlares.getState().own
+  if (own?.phase === 'mining' && !sameRoom(own.room ?? null) && job) job.cancel()
   for (const f of book.live(clock())) heardBefore.add(f.id)
   if (heardBefore.size > 2000) heardBefore.clear()
   book.clear()

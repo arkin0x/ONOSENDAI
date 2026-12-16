@@ -33,10 +33,28 @@
  */
 
 import { activeSpeakeasy } from './speakeasyMode'
+import { composedIn, onSpeakeasySwitch, sameRoom } from '../lib/speakeasyRoute'
 import { beginSelect, confirmSelect, draftDestination, holdsNoPortal, leadsToItself, pasteRefused, placesPortal, portalDraftKey, selectEndpoint, selectWaits, usePortalDraft, type PortalSelecting } from './portalDraft'
 import { readPortalTag, withPortalTag, type PortalTo } from '../lib/portal'
 import { findCashuToken } from '../lib/cashu'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
+
+/**
+ * SPEAKEASY MODE: whether your bags may change now. Not while a speakeasy is
+ * active: a region's bag of yours has one address, outside and inside, and
+ * your list (`mine`) is one list, so a bag rewritten inside would carry what
+ * you placed outside into the speakeasy, and the next rewrite outside would
+ * carry what you placed inside out to the main relays. Until the list is kept
+ * apart per speakeasy, placing, moving, editing, sealing, broadcasting and
+ * deleting your bags are refused inside one (a deploy lined up stands down
+ * quietly), and nothing read inside prunes or claims rows of your list.
+ */
+export function bagsInside(): boolean {
+  return activeSpeakeasy() === null
+}
+
+/** What a refused bag action says inside a speakeasy: the plain fact. */
+export const SPEAKEASY_BAGS = 'Bags stay outside speakeasies.'
 
 /**
  * Every publish this store makes, the tour's refusal under it (store/tourBuilds.ts): /demo publishes nothing, take-downs
@@ -44,6 +62,8 @@ import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
  */
 function publishMany(...args: Parameters<typeof relayPublishMany>): ReturnType<typeof relayPublishMany> {
   if (tourBuildsNothing()) return Promise.reject(new Error(TOUR_BUILDS_NOTHING))
+  // Nor inside a speakeasy (bagsInside): each action refuses first; this catches any path that does not.
+  if (!bagsInside()) return Promise.reject(new Error(SPEAKEASY_BAGS))
   return relayPublishMany(...args)
 }
 import { hasNftLink } from '../lib/nftLink'
@@ -3487,6 +3507,7 @@ export const useShards = create<ShardsState>((set, get) => {
    * doors.
    */
   function pruneGoneRows(lookupId: string, held: ReadonlySet<string>, bagAt: number, opts?: { doorsOnly?: boolean }, owner = cyber().identity.pubkey): void {
+    if (!bagsInside()) return
     let changed = false
     const mine = rowsOf(owner).flatMap((d) => {
       if (d.lookupId !== lookupId) return [d]
@@ -3529,6 +3550,8 @@ export const useShards = create<ShardsState>((set, get) => {
    * What is already listed or deleted here stays as it is.
    */
   function claimOwn(items: Hidden[]): void {
+    // Nor claims rows from it: a copy of a bag deleted since would come back into your list (bagsInside).
+    if (!bagsInside()) return
     const me = cyber().identity.pubkey
     // A bag read just now says what it holds: a door of yours no longer in it was changed elsewhere.
     // Only doors: a scan's finds may be some of a bag's entries, not all (pruneGoneRows).
@@ -4844,6 +4867,7 @@ export const useShards = create<ShardsState>((set, get) => {
     },
     hideAgain: async (eventId) => {
       if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
+      if (!bagsInside()) return SPEAKEASY_BAGS
       const cs = cyber()
       const owner = cs.identity.pubkey
       const d = rowsOf(owner).find((m) => m.eventId === eventId)
@@ -4883,6 +4907,7 @@ export const useShards = create<ShardsState>((set, get) => {
     },
     resealChest: async (eventId, draft) => {
       if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
+      if (!bagsInside()) return SPEAKEASY_BAGS
       const d = get().mine.find((m) => m.eventId === eventId)
       if (!d?.chest || d.inner.pubkey !== cyber().identity.pubkey) return 'Only the chest’s hider can change it.'
       if (!draft.name.trim()) return 'Name the chest.'
@@ -4919,6 +4944,7 @@ export const useShards = create<ShardsState>((set, get) => {
     },
     sealIntoRoom: async (doorId, eventIds) => {
       if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
+      if (!bagsInside()) return SPEAKEASY_BAGS
       const cs = cyber()
       const me = cs.identity.pubkey
       const door = get().mine.find((d) => d.eventId === doorId)
@@ -4937,6 +4963,7 @@ export const useShards = create<ShardsState>((set, get) => {
     },
     resealDoor: async (eventId, draft) => {
       if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
+      if (!bagsInside()) return SPEAKEASY_BAGS
       const cs = cyber()
       const me = cs.identity.pubkey
       const d = get().mine.find((m) => m.eventId === eventId)
@@ -5064,6 +5091,7 @@ export const useShards = create<ShardsState>((set, get) => {
     },
     deleteDoor: async (eventId, contents) => {
       if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
+      if (!bagsInside()) return SPEAKEASY_BAGS
       const me = cyber().identity.pubkey
       const d = get().mine.find((m) => m.eventId === eventId)
       if (!d?.chest || d.chest.door === undefined || d.inner.pubkey !== me) return 'Only the door\u2019s hider can remove it.'
@@ -5110,6 +5138,7 @@ export const useShards = create<ShardsState>((set, get) => {
     },
     convertToDoor: async (eventId) => {
       if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
+      if (!bagsInside()) return SPEAKEASY_BAGS
       const cs = cyber()
       const me = cs.identity.pubkey
       const d = get().mine.find((m) => m.eventId === eventId)
@@ -5366,6 +5395,10 @@ export const useShards = create<ShardsState>((set, get) => {
       if (deployHeld?.()) return
       // The tour builds nothing (store/tourBuilds.ts): nothing is signed or sent while it runs.
       if (tourBuildsNothing()) { if (get().pending) get().cancelDeploy(); return }
+      // Nor inside a speakeasy (bagsInside): it stands down, quietly.
+      if (!bagsInside()) { if (get().pending) get().cancelDeploy(); return }
+      // Where its work begins (normal cyberspace, as above): a seed mined here is never signed in a speakeasy entered meanwhile.
+      const room = composedIn()
       // The room under the placement, joined now, whatever the subscriptions saw last.
       // During SELECT the cursor is at the endpoint, not the portal: CONFIRM below puts it back first.
       if (!selectingNow()) get().syncRoomSnap()
@@ -5834,6 +5867,7 @@ export const useShards = create<ShardsState>((set, get) => {
           const stand = { turn: [...deployTurn] as Turns, up: deployUp && seedSnapOffered(plane), spin: wrapSpin(deploySpin) }
           const planted = await plantedTemplate(pending, { at, plane, createdAt, owner, live: cs.live, sign: signAsOwner, current, stand, note: (n) => { if (current()) set({ deployNote: n }) }, mining: (on) => { if (current()) set({ deployMining: on }) } })
           if (!current()) return
+          if (!sameRoom(room)) throw new Error(SPEAKEASY_BAGS)
           innerTemplate = planted
           still()
         }
@@ -6354,6 +6388,7 @@ export const useShards = create<ShardsState>((set, get) => {
      * back from LIVE to LOCAL for something already sent.
      */
     broadcast: (lookupId) => {
+      if (!bagsInside()) { set({ broadcastError: SPEAKEASY_BAGS, broadcastFailed: lookupId }); return Promise.resolve(false) }
       // One bag rewrite at a time beside a hide: PLACE waits for this one (holdBags).
       if (get().deployStatus === 'working' || bagWork) {
         set({ broadcastError: BROADCAST_BUSY, broadcastFailed: lookupId })
@@ -6396,6 +6431,8 @@ export const useShards = create<ShardsState>((set, get) => {
     },
 
     honorRetractions: (lookupIds, bags, deletions) => {
+      // A speakeasy's copy of your bags is not where they live: nothing read inside one prunes your list (bagsInside).
+      if (!bagsInside()) return
       const me = cyber().identity.pubkey
       const standing = new Set(bags.map(bagAddressOf))
       for (const address of get().ownDoorAddresses(lookupIds)) {
@@ -6408,6 +6445,7 @@ export const useShards = create<ShardsState>((set, get) => {
     deleteInstance: async (eventId, opts) => {
       // The tour publishes nothing, take-downs included (store/tourBuilds.ts).
       if (tourBuildsNothing()) { useToast.getState().show({ label: 'NOT DELETED', meta: TOUR_BUILDS_NOTHING, mark: 'build' }); return }
+      if (!bagsInside()) { useToast.getState().show({ label: 'NOT DELETED', meta: SPEAKEASY_BAGS, mark: 'build' }); return }
       // A failed move's old version goes back first, so the retraction
       // below is judged against what the relays really hold.
       if (get().mine.find((d) => d.eventId === eventId)?.putBack) {
@@ -6522,6 +6560,7 @@ export const useShards = create<ShardsState>((set, get) => {
 
     removeFromChest: async (eventId) => {
       if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
+      if (!bagsInside()) return SPEAKEASY_BAGS
       // A thing revealed from a chest is not a bag entry but part of the
       // chest's sealed contents, so DELETE's rewrite of the bag's entries
       // could never reach it (arkinox, 2026-10-10: "delete just does
@@ -7008,6 +7047,13 @@ useShards.subscribe((s, prev) => {
 // The tour builds nothing (store/tourBuilds.ts): a deploy lined up while it runs, from wherever it came (the
 // workshop's DEPLOY, the inventory's PLACE, a chest's AIM, SEED), stands down at once, before anything is signed.
 useShards.subscribe((s) => {
-  if (!tourBuildsNothing() || s.pending === null || s.deployStatus === 'working') return
+  if ((!tourBuildsNothing() && bagsInside()) || s.pending === null || s.deployStatus === 'working') return
   s.cancelDeploy()
+})
+
+// SPEAKEASY MODE: entering one with a deploy lined up stands it down too, quietly (bagsInside); one already sending
+// finishes where its work began, or nowhere (lib/speakeasyRoute.ts).
+onSpeakeasySwitch((now) => {
+  const s = useShards.getState()
+  if (now && s.pending !== null && s.deployStatus !== 'working') s.cancelDeploy()
 })

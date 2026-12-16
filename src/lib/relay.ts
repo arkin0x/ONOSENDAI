@@ -21,14 +21,14 @@ import type { Filter } from 'nostr-tools/filter'
 import type { EventTemplate, VerifiedEvent } from 'nostr-tools/core'
 import type { NostrEvent } from './events'
 import { currentRelays, DEFAULT_RELAY, PINNED_RELAYS, READ_FALLBACK_RELAY, isReadFallbackRelay, isRetiredRelay, readRelays } from '../store/useRelays'
-import { LiveRegistry, type Transport } from './liveSub'
+import { LiveRegistry, type Handlers, type Transport } from './liveSub'
 import { signerHeld } from './authOpen'
-import { AUTH_STALLED, classifyClose, mergeAnswers, type RelayAnswer } from './relayOutcome'
+import { AUTH_STALLED, classifyClose, isRefusal, mergeAnswers, type RelayAnswer } from './relayOutcome'
 import { normalizeURL } from 'nostr-tools/utils'
 import { useCyberspace } from '../store/useCyberspace'
 import { askAgain, onSignerAnswered, SignerTimeout } from './signWithin'
 import { countingTasks, relayFrameLabel, timeRestOfTask } from './taskStats'
-import { noteSpeakeasyAuthRefused, noteSpeakeasyRefusal, noteSpeakeasyUnreachable, onSpeakeasySwitch, routeRead, routeReadOne, routeWrite, withoutSpeakeasies, type ReadAsk } from './speakeasyRoute'
+import { activeRelay, noteSpeakeasyAuthRefused, noteSpeakeasyRefusal, noteSpeakeasyUnreachable, onSpeakeasySwitch, routeRead, routeReadOne, routeWrite, withoutSpeakeasies, type ReadAsk } from './speakeasyRoute'
 
 /** The canonical relay, always present: useRelays DEFAULT_RELAY itself, re-exported so the network code and the panels can name it. */
 export const CYBERSPACE_RELAY = DEFAULT_RELAY
@@ -923,12 +923,13 @@ function settleAuth(relay: AuthRelay, key: string, challenge: string, lib: Promi
     if (authedFor.get(key) !== relay.challenge && !isDead(relay) && relay.connected !== false) {
       markDead(relay)
       noteAuth(key, false, err)
+      // SPEAKEASY MODE: the active speakeasy's relay itself answered the AUTH
+      // no (its OK false, a refusal's "prefix: reason"; not "try again", not a
+      // timeout, a closed socket or the signer, which marked the socket dead
+      // before this): back to normal cyberspace, quietly (lib/speakeasyRoute.ts).
+      const why = err instanceof Error ? err.message : String(err)
+      if (isRefusal(why) && !/try again/i.test(why) && !/^auth-required:/i.test(why)) noteSpeakeasyAuthRefused(key)
     }
-    // SPEAKEASY MODE: the active speakeasy's relay itself answered no (an OK
-    // false, a NIP-01 "prefix: reason"; not a timeout or a closed socket):
-    // back to normal cyberspace, quietly (lib/speakeasyRoute.ts).
-    const why = err instanceof Error ? err.message : String(err)
-    if (/^[a-z-]+:/i.test(why)) noteSpeakeasyAuthRefused(key)
     throw err
   })
 }
@@ -1416,7 +1417,7 @@ async function publishOnce(asked: string[], event: NostrEvent, onAccept?: (url: 
   if (event.kind === CARD_KIND_NEVER_ALONE) return { ok: false, reason: CARD_ALONE_REASON }
   // SPEAKEASY MODE: every send passes here, so nothing spatial made inside a
   // speakeasy reaches another relay, whoever asked (lib/speakeasyRoute.ts).
-  const route = routeWrite(event, asked)
+  const route = await routeWrite(event, asked)
   if ('refused' in route) return { ok: false, reason: route.refused, byRelay: new Map(asked.map((url) => [url, route.refused])) }
   const listed = route.relays
   if (listed.length === 0) return { ok: false, reason: 'no relays configured' }
@@ -1476,8 +1477,9 @@ async function publishOnce(asked: string[], event: NostrEvent, onAccept?: (url: 
 export async function publishMany(asked: string[], event: NostrEvent, onAccept?: (url: string) => void): Promise<PublishResult> {
   // Where it goes (lib/speakeasyRoute.ts), before anything is retried: a
   // relay it was never sent to is never dropped or dialled again for it.
-  const route = routeWrite(event, asked)
-  if ('refused' in route) return { ok: false, reason: route.refused, refused: true }
+  const route = await routeWrite(event, asked)
+  // Held (made outside, a speakeasy active): no refusal, so a queue sends it again once back in normal cyberspace.
+  if ('refused' in route) return { ok: false, reason: route.refused, ...(route.held ? {} : { refused: true }) }
   const relays = route.relays
   if (relays.length === 0) return { ok: false, reason: 'no relays configured' }
   const started = Date.now()
@@ -1613,7 +1615,7 @@ export function countMost(filter: Filter, maxWait = MAX_WAIT_MS): Promise<number
  */
 export async function publishLight(event: NostrEvent): Promise<boolean> {
   if (event.kind === CARD_KIND_NEVER_ALONE) return false
-  const route = routeWrite(event, [CYBERSPACE_RELAY])
+  const route = await routeWrite(event, [CYBERSPACE_RELAY])
   if ('refused' in route || route.relays.length !== 1) return false
   const url = normalizeURL(route.relays[0])
   if (!pool?.listConnectionStatus().get(url) || authPending(url)) return false
@@ -2234,8 +2236,15 @@ export type ReadTrouble = 'auth' | 'unreachable'
 
 export function troubleOf(answers: RelayAnswer[]): ReadTrouble | null {
   const canon = answers.find((a) => a.url === normalizeURL(CYBERSPACE_RELAY))
-  if (!canon || canon.outcome === 'answered') return null
-  return canon.outcome === 'refused' && /^auth-required:/i.test(canon.reason) ? 'auth' : 'unreachable'
+  const troubled = (a: RelayAnswer): ReadTrouble => (a.outcome === 'refused' && /^auth-required:/i.test(a.reason) ? 'auth' : 'unreachable')
+  if (canon && canon.outcome !== 'answered') return troubled(canon)
+  // SPEAKEASY MODE: the active speakeasy holds the spatial part of every read,
+  // as the canonical relay does outside: its answer counts the same, so a
+  // "restricted: ... try again" is never filed as nothing there.
+  const room = activeRelay()
+  const speak = room ? answers.find((a) => a.url === room) : undefined
+  if (speak && speak.outcome !== 'answered') return troubled(speak)
+  return null
 }
 
 /**
@@ -2622,6 +2631,10 @@ export interface AnyOptions { offThread?: boolean; check?: KeepOptions; onAnswer
  */
 export function answersWhole(answers: readonly RelayAnswer[]): boolean {
   const canon = answers.find((a) => a.url === normalizeURL(CYBERSPACE_RELAY))
+  // SPEAKEASY MODE: the active speakeasy's answer counts as the canonical relay's does (troubleOf).
+  const room = activeRelay()
+  const speak = room ? answers.find((a) => a.url === room) : undefined
+  if (speak && speak.outcome !== 'answered') return false
   return canon ? canon.outcome === 'answered' : answers.every((a) => a.outcome === 'answered')
 }
 
@@ -2634,7 +2647,8 @@ export function answersWhole(answers: readonly RelayAnswer[]): boolean {
  * 33331 in 774 ms on the owner's phone). The same events are kept or dropped.
  */
 export async function queryAny(given: string[], filter: Filter, maxWait?: number, opts: AnyOptions = {}): Promise<NostrEvent[]> {
-  const relays = plannedUrls(given, filter)
+  // SPEAKEASY MODE: who is asked (lib/speakeasyRoute.ts routeRead); with none active, `given` as it came.
+  const relays = activeRelay() ? plannedUrls(given, filter) : given
   const up = await reachable(relays)
   const told = (answers: RelayAnswer[]): RelayAnswer[] => {
     if (!opts.onAnswers) return answers
@@ -2677,11 +2691,43 @@ const liveTransport: Transport = {
       },
     }
     const same = [...plan.values()].every((f) => f === filter)
+    const room = activeRelay()
+    if (room && plan.has(room) && plan.size > 1) return openSplit(plan, room, handlers, onClose)
     const sub = same
       ? getPool().subscribe(relays, filter, params)
       : getPool().subscribeMap([...plan].map(([url, f]) => ({ url, filter: f as Filter })), params)
     return () => sub.close()
   },
+}
+
+/**
+ * SPEAKEASY MODE: a live feed asked of the speakeasy and of the main relays
+ * at once, as two subscriptions: nostr-tools tells a close only once EVERY
+ * relay of one has ended it, so the speakeasy's CLOSED (a refusal, the
+ * speakeasy gone) would never be heard while a main relay kept the feed
+ * open. Either one ending ends both, and the registry asks the whole feed
+ * again. EOSE once both have sent theirs.
+ */
+function openSplit(plan: Map<string, Filter | Filter[]>, room: string, handlers: Handlers, onClose: (reason: string) => void): () => void {
+  let ended = false
+  let eosed = 0
+  const subs: Array<{ close: () => void }> = []
+  const end = (reasons: { url: string; reason: string }[]): void => {
+    if (ended) return
+    ended = true
+    for (const r of reasons) noteSpeakeasyRefusal(r.url, r.reason, 'read')
+    for (const sub of subs) sub.close()
+    onClose(reasons.map((r) => r.reason).join('; '))
+  }
+  const part = (entries: Array<[string, Filter | Filter[]]>): { close: () => void } => getPool().subscribeMap(entries.map(([url, f]) => ({ url, filter: f as Filter })), {
+    onevent: (ev: NostrEvent) => { if (!ended) handlers.onEvent(ev) },
+    oneose: () => { if (!ended && ++eosed === 2) handlers.onEose?.() },
+    onauth: authSign,
+    onclose: end,
+  })
+  subs.push(part([...plan].filter(([url]) => url !== room)))
+  subs.push(part([[room, plan.get(room)!]]))
+  return () => { ended = true; for (const sub of subs) sub.close() }
 }
 
 // While the canonical relay's sign-in has failed, a feed it closed waits for

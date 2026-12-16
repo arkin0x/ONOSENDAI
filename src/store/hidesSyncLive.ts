@@ -9,6 +9,8 @@ import { adoptEntries } from '../lib/hidesAdopt'
 import { useCyberspace } from './useCyberspace'
 import { useShards } from './useShards'
 import { tutorialRunFor } from './useTutorial'
+import { activeSpeakeasy } from './speakeasyMode'
+import { onSpeakeasySwitch, sourceEpoch } from '../lib/speakeasyRoute'
 import { noteListChange, requestSync, setHidesDeps, type HidesDeps } from './hidesSync'
 
 const sameRelay = (a: string, b: string): boolean => a.trim().toLowerCase().replace(/\/+$/, '') === b.trim().toLowerCase().replace(/\/+$/, '')
@@ -25,6 +27,8 @@ export function startHidesSync(): void {
     live: () => useCyberspace.getState().live,
     // The whole run, folded or not: the no-broadcast tag pauses while the card is folded, this does not.
     tutorial: (me) => tutorialRunFor(me),
+    paused: () => activeSpeakeasy() !== null,
+    epoch: () => sourceEpoch(),
     crypto: () => {
       const c = useCyberspace.getState().selfCrypto()
       return { nip44Encrypt: c.nip44Encrypt, nip44Decrypt: c.nip44Decrypt }
@@ -61,5 +65,7 @@ export function startHidesSync(): void {
     else if (s.live && !prev.live) requestSync()
   })
   onResume(() => requestSync(1500))
+  // Back in normal cyberspace: what waited while a speakeasy was active (HidesDeps.paused).
+  onSpeakeasySwitch((now) => { if (!now) requestSync(1500) })
   requestSync(2500)
 }

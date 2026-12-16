@@ -17,7 +17,7 @@ import { useSmashPreview } from './smashPreview'
 import { knownNow } from '../../store/knownBuildsNow'
 import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { useTerrain, terrainSession, cellInReach, compilerInHand, fieldLoaded } from '../../store/useTerrain'
+import { useTerrain, terrainSession, cellInReach, compilerInHand, fieldLoaded, buildsInside } from '../../store/useTerrain'
 import { useSmashFx } from '../../store/useSmashFx'
 import { setVerifyBusy, useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -53,6 +53,8 @@ const slotWord = (at: number): string => (at >= 0 ? `: slot ${at + 1}` : '')
 export function holdSmash(): void {
   // The tour builds nothing (store/tourBuilds.ts): R starts no hold and no swing.
   if (tourBuildsNothing()) { useTerrain.getState().say(TOUR_BUILDS_NOTHING); return }
+  // Nor inside a speakeasy (store/useTerrain.ts buildsInside): nothing, quietly.
+  if (!buildsInside()) return
   const s = terrainSession
   const hit = terrainCursor.hit
   // Nothing to hit, or out of reach: a brief downswing at nothing, no words (owner, 2026-12-03, decision 3 (b): SMASH is
@@ -161,7 +163,7 @@ export async function strike(target: readonly [number, number, number], bare: bo
   // What goes is the smash set (a construction whole, else the reach's box round the hit), spent whether or not it
   // compiles (DECK-0010 §4.3); what compiles is the gather's arrangement.
   const refused = useTerrain.getState().clear(g.smash)
-  if (refused) { useTerrain.getState().say(refused); return }
+  if (refused !== null) { if (refused) useTerrain.getState().say(refused); return }
   noteMining({ type: 'smash', bare, blocks: g.smash.length }, s.owner)
   const centre: [number, number, number] = [0, 0, 0]
   for (const c of g.smash) for (let a = 0; a < 3; a++) centre[a] += c[a] + 0.5

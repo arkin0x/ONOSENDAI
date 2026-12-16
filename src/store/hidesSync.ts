@@ -106,6 +106,14 @@ export interface HidesDeps {
   live: () => boolean
   /** A tutorial run is active for this identity. */
   tutorial: (me: string) => boolean
+  /**
+   * SPEAKEASY MODE: a speakeasy is active. Nothing is read, adopted,
+   * tombstoned or written meanwhile: your bags live on the main relays, and a
+   * read inside one would find none of them there. It syncs again on EXIT.
+   */
+  paused?: () => boolean
+  /** SPEAKEASY MODE: how many times the source changed (lib/speakeasyRoute.ts sourceEpoch): a sync that saw one change believes nothing it read. */
+  epoch?: () => number
   crypto: () => SelfNip44
   /** Read the relays; `trouble` when the canonical relay refused or was not heard from. */
   fetch: (filter: Filter) => Promise<{ events: NostrEvent[]; trouble: boolean }>
@@ -398,20 +406,22 @@ const NO_NIP44 = 'Your signer has no NIP-44 encryption, so your list of hidden t
 
 /** Whether writing is still allowed now: LIVE, no tutorial run, the switch on, the same identity. */
 function mayWrite(D: HidesDeps, me: string): boolean {
-  return D.self() === me && D.live() && !D.tutorial(me) && useHidesSync.getState().enabled
+  return D.self() === me && D.live() && !D.tutorial(me) && !D.paused?.() && useHidesSync.getState().enabled
 }
 
 async function syncOnce(D: HidesDeps): Promise<Outcome> {
   const me = D.self()
   const st = useHidesSync.getState()
-  if (!me) return { wrote: 0, note: null }
+  if (!me || D.paused?.()) return { wrote: 0, note: null }
+  const epochAt = D.epoch?.()
+  const moved = (): boolean => !!D.paused?.() || D.epoch?.() !== epochAt
   if (!st.enabled) { useHidesSync.setState({ status: 'off', note: null }); return { wrote: 0, note: null } }
   const crypto = D.crypto()
   const done = (status: HidesStatus, note: string | null): Outcome => { useHidesSync.setState({ status, note }); return { wrote: 0, note } }
   if (!crypto.nip44Decrypt) return done('unsupported', NO_NIP44)
   useHidesSync.setState({ status: 'syncing' })
   const remote = await readRemote(me, crypto, D)
-  if (D.self() !== me) return { wrote: 0, note: null }
+  if (D.self() !== me || moved()) return { wrote: 0, note: null }
   if (remote.unsupported) return done('unsupported', NO_NIP44)
   if (!remote.trouble && !remote.broken) noteMarks(me, D, remote.ats)
 
@@ -428,7 +438,8 @@ async function syncOnce(D: HidesDeps): Promise<Outcome> {
   if (ask.length > 0) {
     let states: Record<string, 'holds' | 'gone' | 'unknown'> = {}
     try { states = await D.adopt(ask, me) } catch { /* the next sync asks again */ }
-    if (D.self() !== me) return { wrote: 0, note: null }
+    // A speakeasy entered while it asked: its answers may be the speakeasy's, so none is believed.
+    if (D.self() !== me || moved()) return { wrote: 0, note: null }
     for (const e of missing) if (states[e.l] === 'gone') skip.add(e.l)
     const left = leftEntries(me, D)
     const gone = pendingGone(me, D)

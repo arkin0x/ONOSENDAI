@@ -40,6 +40,8 @@ const net = vi.hoisted(() => {
     /** How the speakeasy answers an EVENT (OK false) and a REQ ('' : EOSE). */
     speakWrite: 'blocked: this test relay keeps nothing',
     speakRead: '',
+    /** How the speakeasy answers an AUTH ('' : OK true). */
+    speakAuth: '',
   }
   const isSpeak = (url: string): boolean => new URL(url).pathname.replace(/\/+$/, '') !== ''
   let challenges = 0
@@ -75,7 +77,8 @@ const net = vi.hoisted(() => {
         state.events.push({ url, kind: ev.kind, id: ev.id })
         this.deliver(['OK', ev.id, false, isSpeak(url) ? state.speakWrite : 'blocked: this test relay keeps nothing'])
       } else if (msg[0] === 'AUTH') {
-        this.deliver(['OK', (msg[1] as { id: string }).id, true, ''])
+        const no = isSpeak(url) ? state.speakAuth : ''
+        this.deliver(['OK', (msg[1] as { id: string }).id, !no, no])
       } else if (msg[0] === 'REQ') {
         const id = msg[1] as string
         state.reqs.push({ url, id, filters: msg.slice(2) as Array<Record<string, unknown>> })
@@ -120,7 +123,15 @@ async function page() {
   net.state.closes.length = 0
   net.state.speakWrite = 'blocked: this test relay keeps nothing'
   net.state.speakRead = ''
+  net.state.speakAuth = ''
   localStorage.clear()
+  const route = await import('../speakeasyRoute')
+  // The device's storage for bindings (IndexedDB in the app), in memory.
+  const kept = new Map<string, string>()
+  route.setBindingStore({
+    load: async (owner) => [...kept].filter(([k]) => k.startsWith(`${owner}|`)).map(([k, relay]) => ({ id: k.slice(owner.length + 1), relay })),
+    put: async (owner, id, relay) => { kept.set(`${owner}|${id}`, relay) },
+  })
   const { useCyberspace } = await import('../../store/useCyberspace')
   const relay = await import('../relay')
   const mode = await import('../../store/speakeasyMode')
@@ -128,11 +139,13 @@ async function page() {
   const { useRelays } = await import('../../store/useRelays')
   const sk = generateSecretKey()
   await useCyberspace.getState().useNsec(nip19.nsecEncode(sk))
-  const make = (kind: number, tags: string[][] = []): NostrEvent => finalizeEvent({ kind, created_at: Math.floor(Date.now() / 1000), tags, content: 'x' }, sk) as unknown as NostrEvent
+  const made = (kind: number, tags: string[][] = []): NostrEvent => finalizeEvent({ kind, created_at: Math.floor(Date.now() / 1000), tags, content: 'x' }, sk) as unknown as NostrEvent
+  // Signed now, bound as the store's signEvent binds it: to the speakeasy active as signing began.
+  const make = (kind: number, tags: string[][] = []): NostrEvent => route.bindComposed(made(kind, tags), route.composedIn())
   const enter = (): void => { mode.setSpeakeasyHere(INSIDE, [ROOM]); expect(mode.enterSpeakeasy(ROOM)).toBe(true) }
   const eventsAt = (url: string): number[] => net.state.events.filter((e) => e.url === url).map((e) => e.kind)
   const reqsAt = (url: string): Array<Record<string, unknown>> => net.state.reqs.filter((r) => r.url === url).flatMap((r) => r.filters)
-  return { useCyberspace, relay, mode, useToast, useRelays, make, enter, eventsAt, reqsAt }
+  return { useCyberspace, relay, mode, useToast, useRelays, make, made, enter, eventsAt, reqsAt }
 }
 
 let current: Awaited<ReturnType<typeof page>> | null = null
@@ -210,6 +223,37 @@ describe('publishing', () => {
     expect(net.state.events.filter((e) => e.id === bag.id)).toEqual([])
   })
 
+  it('made outside and put out again inside (a copy, a retry): sent nowhere while inside, no refusal, no toast; to main after EXIT', async () => {
+    const { relay, made, enter, mode, eventsAt, useToast } = current!
+    const copy = made(33331)
+    enter()
+    const r = await relay.publishMany(relay.relaySet(), copy)
+    expect(r.ok).toBe(false)
+    expect('refused' in r && r.refused).toBeFalsy()
+    expect(mode.activeSpeakeasy()).not.toBeNull()
+    expect(useToast.getState().toast).toBeNull()
+    await wait()
+    expect(net.state.events).toEqual([])
+    mode.exitSpeakeasy()
+    await relay.publishMany(relay.relaySet(), copy)
+    await wait()
+    expect(eventsAt(MAIN)).toEqual([33331])
+    expect(eventsAt(ROOM.url)).toEqual([])
+  })
+
+  it('the speakeasy turning the AUTH itself down: back to normal cyberspace, quietly, nothing sent to main', async () => {
+    const { relay, make, enter, mode, eventsAt } = current!
+    net.state.speakAuth = 'restricted: no movement chain found for your pubkey'
+    enter()
+    const bag = make(33330)
+    await relay.publishMany(relay.relaySet(), bag)
+    await until(() => mode.activeSpeakeasy() === null)
+    expect(mode.activeSpeakeasy()).toBeNull()
+    await relay.publishMany(relay.relaySet(), bag)
+    await wait()
+    expect(eventsAt(MAIN)).toEqual([])
+  })
+
   it('an old speakeasy address in the relay list is never written to, in normal cyberspace', async () => {
     const { relay, useRelays, make, eventsAt } = current!
     useRelays.setState({ relays: ['wss://relay.onosendai.tech', ROOM.url] })
@@ -263,7 +307,34 @@ describe('reading', () => {
   })
 })
 
+describe('a speakeasy read that did not answer', () => {
+  it('counts as trouble, as the canonical relay\'s does: "try again" is never filed as nothing there, and you stay inside', async () => {
+    const { relay, enter, mode } = current!
+    net.state.speakRead = 'restricted: relay busy verifying chains, try again'
+    enter()
+    const r = await relay.queryChecked({ kinds: [33330] })
+    expect(r.trouble).toBe('unreachable')
+    expect(mode.activeSpeakeasy()).not.toBeNull()
+  })
+
+  it('normal cyberspace: the trouble is the canonical relay\'s alone, as before', async () => {
+    const { relay } = current!
+    expect(relay.troubleOf([{ url: 'wss://relay.onosendai.tech/C/abc', outcome: 'refused', reason: 'restricted: x', events: [] }])).toBeNull()
+  })
+})
+
 describe('switching and EXIT', () => {
+  it('a live feed asked of main and the speakeasy at once still hears the speakeasy close it (a refusal): back to normal cyberspace', async () => {
+    const { relay, enter, mode, reqsAt } = current!
+    net.state.speakRead = OUTSIDE_VERDICT
+    enter()
+    const stop = relay.subscribe({ kinds: [3333, 33330], since: 100 }, () => {})
+    await until(() => mode.activeSpeakeasy() === null)
+    expect(mode.activeSpeakeasy()).toBeNull()
+    expect(reqsAt(MAIN).some((f) => JSON.stringify(f.kinds) === '[3333]')).toBe(true)
+    stop()
+  })
+
   it('a live feed closes and asks the new source again, whole; EXIT brings it back to main', async () => {
     const { relay, enter, mode, reqsAt } = current!
     const stop = relay.subscribe({ kinds: [33330], since: 100 }, () => {})

@@ -60,7 +60,7 @@
  */
 
 import { activeSpeakeasy } from './speakeasyMode'
-import { bindComposed, composedIn } from '../lib/speakeasyRoute'
+import { onSpeakeasySwitch } from '../lib/speakeasyRoute'
 import { NO_BROADCAST, holdingBroadcast, withNoBroadcast } from '../lib/noBroadcast'
 import { create } from 'zustand'
 import { CELLS, chunkKey, chunkOf, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
@@ -1221,6 +1221,18 @@ export async function terrainClosed(): Promise<void> {
 }
 
 /** The field is being let go (another identity, another plane, far away). */
+/**
+ * Every change noted so far is on its row (noteChanges finishes on the row's
+ * read): for a field let go right after a change (SPEAKEASY MODE: entering
+ * one, switching or EXIT), so the change still waits on the device.
+ */
+export async function rowsSettled(): Promise<void> {
+  const s = session
+  if (!s) return
+  await Promise.all([...s.loading.values()]).catch(() => undefined)
+  await Promise.resolve()
+}
+
 export function fieldClosing(): void {
   if (session) closeSession(session)
   session = null
@@ -1420,8 +1432,15 @@ export function retireDeviceKey(): boolean {
 
 /** Whether a session's layers may go out now: its identity on screen and LIVE, or its identity being left while it was LIVE. */
 function mayPublish(s: Session): boolean {
+  // SPEAKEASY MODE: nothing is built inside one (store/useTerrain.ts), and what
+  // waits was built outside: it waits, signed for nothing, until normal
+  // cyberspace (the EXIT below sends it), so it never goes into the speakeasy.
+  if (activeSpeakeasy()) return false
   return s.leaving || (current().live() && current().me() === s.owner)
 }
+
+// Back in normal cyberspace: what waited while a speakeasy was active goes out, as LIVE sends it.
+onSpeakeasySwitch((now) => { if (!now) void flush('speakeasy') })
 
 /** How long a switch of identity waits for the identity left to publish what waited (ms); whatever is left goes out on its next visit. */
 export const LEAVING_WAIT_MS = 8_000
@@ -1517,8 +1536,6 @@ export function signedLayerTags(o: { lookupId: string; author: string; encrypted
 
 async function signLayer(o: { plaintext: LayerPlaintext; author: string; base: ChunkBase; sec: string; createdAt: number; from: ReadonlyArray<LayerPlaintext | null>; grants?: readonly DevelopGrant[]; held?: boolean }): Promise<NostrEvent> {
   try { assertOpenGroundCarried(o.plaintext, o.from, o.grants) } catch { throw new Held(NEWER_NEEDED) }
-  // SPEAKEASY MODE: a layer composed inside one goes there or nowhere (lib/speakeasyRoute.ts bindComposed).
-  const room = composedIn()
   const { key, lookupId } = chunkRegionKey(o.base)
   const encrypted = await encryptForRegion(key, plaintextJson(o.plaintext))
   const tags = signedLayerTags({ lookupId, author: o.author, encrypted, held: o.held })
@@ -1527,7 +1544,7 @@ async function signLayer(o: { plaintext: LayerPlaintext; author: string; base: C
   const ev = await localSigner(sk).signEvent({ kind: LAYER_KIND, created_at: o.createdAt, tags, content: LAYER_CONTENT })
   if (serializedBytes(ev) > LAYER_MAX_BYTES) throw new Held('This chunk holds more than one layer can carry: undo some changes here.')
   if (!freeTextWithinBounds(ev)) throw new Held('Something here could not be written.')
-  return bindComposed(ev, room)
+  return ev
 }
 
 async function publishChunk(s: Session, key: string): Promise<void> {

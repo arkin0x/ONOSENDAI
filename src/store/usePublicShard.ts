@@ -12,6 +12,7 @@
  * no DELETE, and its comments public (PublicComments), as the object is.
  */
 
+import { onSpeakeasySwitch } from '../lib/speakeasyRoute'
 import { create } from 'zustand'
 import { FEED_RELAYS, SNO_KIND, objectFromEvent, type FeedObject } from 'sno-core/feed'
 import type { Filter } from 'nostr-tools'
@@ -79,3 +80,6 @@ export async function openPublishedShard(at: { address?: string; id: string | nu
   if (wanted()) usePublicShard.getState().open(object)
   return null
 }
+
+// SPEAKEASY MODE: a shard's card read from the last source closes on entering, switching or EXIT (lib/speakeasyRoute.ts).
+onSpeakeasySwitch(() => { if (usePublicShard.getState().object) usePublicShard.getState().close() })

@@ -25,7 +25,7 @@ import { decideSelfCheck } from '../chainHold'
 import { actionEvent, hopEvent } from './chainFixtures'
 
 const CAP = 500
-const relay = vi.hoisted(() => ({ events: [] as NostrEvent[], reqs: 0 }))
+const relay = vi.hoisted(() => ({ events: [] as NostrEvent[], reqs: 0, limits: [] as Array<number | undefined> }))
 
 function matches(f: Filter, e: NostrEvent): boolean {
   if (f.kinds && !f.kinds.includes(e.kind)) return false
@@ -42,6 +42,7 @@ function matches(f: Filter, e: NostrEvent): boolean {
 function answer(filter: Filter | Filter[]): NostrEvent[] {
   relay.reqs++
   const fs = Array.isArray(filter) ? filter : [filter]
+  for (const f of fs) if (!f.ids) relay.limits.push(f.limit)
   return relay.events
     .filter((e) => fs.some((f) => matches(f, e)))
     .sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? 1 : -1))
@@ -69,7 +70,7 @@ vi.mock('../relay', async (importOriginal) => {
   }
 })
 
-const { askChainEvents, confirmChainEvents, fetchChainEvents } = await import('../chains')
+const { askChainEvents, confirmChainEvents, fetchChainEvents, resetPageSize, CATCH_UP_PAGE, CATCH_UP_PAGE_MIN, MAX_CHAIN_PAGES, PLAIN_MAX_PAGES } = await import('../chains')
 const { DEFAULT_RELAY } = await import('../../store/useRelays')
 
 const pk = 'ab'.repeat(32)
@@ -93,7 +94,7 @@ function chainOf(n: number, split: number): NostrEvent[] {
 
 const headOf = (events: NostrEvent[]): string | undefined => chainHead(buildChain(events, pk))?.id
 
-beforeEach(() => { relay.reqs = 0 })
+beforeEach(() => { relay.reqs = 0; relay.limits = [] })
 
 describe('catching up past the relay cap of 500 per REQ', () => {
   for (const gap of [458, 600, 1200]) {
@@ -104,8 +105,8 @@ describe('catching up past the relay cap of 500 per REQ', () => {
       const since = have[have.length - 1].created_at
       const got = await fetchChainEvents(pk, spawn.id, have, since)
       expect(headOf([...have, ...got])).toBe(all[all.length - 1].id)
-      // Pages, not the whole chain again: the REQs grow with the gap, never with the chain.
-      expect(relay.reqs).toBeLessThanOrEqual(3 + Math.ceil(gap / CAP) * 2)
+      // Pages, not the whole chain again: the REQs grow with the gap, never with the chain (link-sized pages, plainPageAsk).
+      expect(relay.reqs).toBeLessThanOrEqual(3 + Math.ceil(gap / CATCH_UP_PAGE) * 2)
     })
   }
 
@@ -160,5 +161,24 @@ describe('catching up past the relay cap of 500 per REQ', () => {
     const have = all.slice(0, 2168)
     const got = await fetchChainEvents(pk, spawn.id, have, have[have.length - 1].created_at)
     expect(headOf([...have, ...got])).toBe(all[2167 + 115].id)
+  })
+})
+
+// Owner's relay trouble, 2026-12-09: another player's chain was read in pages of the relay's cap (500 moves, about
+// 4 MB), and what was urgent on the same socket waited behind each one. Now in link-sized pages (plainPageAsk).
+describe('another player\'s chain, read in link-sized pages', () => {
+  it('a first look at a long chain is read whole, never asking for more than a link-sized page', { timeout: 60_000 }, async () => {
+    resetPageSize()
+    const all = chainOf(3_000, 10)
+    relay.events = all
+    const got = await fetchChainEvents(pk)
+    expect(headOf(got)).toBe(all[all.length - 1].id)
+    expect(got).toHaveLength(all.length)
+    expect(relay.limits.length).toBeGreaterThan(0)
+    for (const limit of relay.limits) expect(limit).toBe(CATCH_UP_PAGE)
+  })
+
+  it('reaches as far as the relay cap did before (MAX_CHAIN_PAGES of 500)', () => {
+    expect(PLAIN_MAX_PAGES * CATCH_UP_PAGE_MIN).toBeGreaterThanOrEqual(MAX_CHAIN_PAGES * CAP)
   })
 })

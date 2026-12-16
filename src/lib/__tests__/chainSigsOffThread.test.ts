@@ -150,7 +150,7 @@ describe('where it is used', () => {
     const chains = fs.readFileSync(path.join(SRC, 'lib/chains.ts'), 'utf8')
     // Both: every relay, even a hung one (CHAIN_READ, #556), and off the main thread.
     expect(chains).toMatch(/const CHAIN_READ = \{ evenHung: true, perRelay: true \}/)
-    expect(chains).toMatch(/gatherChain\(\(f\) => query\(f, \{ \.\.\.CHAIN_READ, offThread: true, onAnswers: opts\.onAnswers \}\)/)
+    expect(chains).toMatch(/plainPageAsk\(\(f\) => query\(f, \{ \.\.\.CHAIN_READ, offThread: true, onAnswers: opts\.onAnswers \}\)\)/)
     // A catch-up's every question on both paths (chains.ts catchUpAsker): the first, the pages, a missing event by id.
     expect(chains).toMatch(/firstQuestion\(f, maxWait, \{ \.\.\.read, offThread: true, untilSilent: silent\(FIRST_SILENT\), onAnswers: opts\.onAnswers \}/)
     // A page's answers go to onPageAnswers first (selfSync.ts compacts the canonical relay's), then onAnswers.

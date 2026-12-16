@@ -54,7 +54,7 @@ vi.mock('../relay', () => ({
   subscribe: () => () => {},
 }))
 
-const { ChainGapError, askChainEvents, fetchChainEvents, MAX_CHAIN_PAGES } = await import('../chains')
+const { ChainGapError, askChainEvents, fetchChainEvents, PLAIN_MAX_PAGES } = await import('../chains')
 
 const sk = generateSecretKey()
 const pk = getPublicKey(sk)
@@ -138,7 +138,8 @@ describe('fetching a chain by its genesis', () => {
   })
 
   it('a chain longer than the paging budget is reported as partial too', async () => {
-    const chain = chainOf(3 * (MAX_CHAIN_PAGES + 4))
+    // A plain read's budget (PLAIN_MAX_PAGES): more pages than MAX_CHAIN_PAGES, as they are link-sized (plainPageAsk).
+    const chain = chainOf(3 * (PLAIN_MAX_PAGES + 4))
     relays = one(chain)
     await expect(fetchChainEvents(pk)).rejects.toBeInstanceOf(ChainGapError)
   })

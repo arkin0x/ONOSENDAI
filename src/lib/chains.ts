@@ -434,9 +434,32 @@ export async function fetchChainEvents(pubkey: string, knownSpawnId?: string, ha
     if (!whole) throw new ChainGapError(got)
     return got
   }
-  const { got, whole } = await gatherChain((f) => query(f, { ...CHAIN_READ, offThread: true, onAnswers: opts.onAnswers }), (e) => e, mergeEvents, pubkey, knownSpawnId, have, ownEvents, since)
+  // Link-sized pages (plainPageAsk), and pages enough that a chain as long as the relay's cap allowed before still fits.
+  const ask = plainPageAsk((f) => query(f, { ...CHAIN_READ, offThread: true, onAnswers: opts.onAnswers }))
+  const { got, whole } = await gatherChain(ask, (e) => e, mergeEvents, pubkey, knownSpawnId, have, ownEvents, since,
+    undefined, { ask, maxPages: PLAIN_MAX_PAGES })
   if (!whole) throw new ChainGapError(got)
   return got
+}
+
+/**
+ * The most pages a plain chain read asks (fetchChainEvents with no deadline): MAX_CHAIN_PAGES pages of the relay's
+ * cap (500) before, so the same reach at the smallest link-sized page (CATCH_UP_PAGE_MIN).
+ */
+export const PLAIN_MAX_PAGES = Math.ceil((MAX_CHAIN_PAGES * 500) / CATCH_UP_PAGE_MIN)
+
+/**
+ * A plain chain read (another player's chain: a neighbor's, a spectated or tracked one; and the look before
+ * publishing) in link-sized pages (owner's relay trouble, 2026-12-09). It asked with no limit, so every relay sent
+ * its cap, 500 moves (about 4 MB), and the relay answers one socket in order: a move's OK, the move check and
+ * comments waited behind the whole page, timed out, and read as a dead socket. Now each question asks for
+ * catchUpPageSize moves (your own catch-up's page: 150 to start, fitted to the link it measured), so what is urgent
+ * waits behind one small page. A chain is whole by its links (events.ts chainGap), not by a page's size: the hole
+ * loop asks the next, older page, so a smaller page only means more of them. A read of missing events by id is left
+ * as it was.
+ */
+export function plainPageAsk<T>(ask: (f: Filter) => Promise<T>): (f: Filter) => Promise<T> {
+  return (f) => ask(f.ids ? f : { ...f, limit: catchUpPageSize() })
 }
 
 /** `p` (when there is one), or PAGING_WAIT_MS, whichever ends first. Never rejects. */

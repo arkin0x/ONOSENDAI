@@ -150,9 +150,13 @@ export const GLINT_OCTAVES: ReadonlyArray<{ cells: number; keep: number; radius:
 
 let env: DataTexture | null = null
 
-/** The one gold sky texture, made the first time it is asked for and shared by every gold cube from then on. */
-export function goldEnv(): DataTexture {
-  if (env) return env
+/**
+ * A gold sky texture of its own, for a canvas that comes and goes (terrain/HeldGenesis.tsx): its owner disposes it
+ * with its renderer. The shared one (goldEnv) lives as long as the page, and every renderer that ever draws it adds a
+ * dispose listener to it that renderer.dispose() never takes off (three r169), so a canvas made and let go would leave
+ * its renderer's state hanging on it.
+ */
+export function makeGoldEnv(): DataTexture {
   const t = new DataTexture(goldEnvPixels(), GOLD_ENV_W, GOLD_ENV_H, RGBAFormat, UnsignedByteType)
   t.mapping = EquirectangularReflectionMapping
   t.colorSpace = SRGBColorSpace
@@ -160,8 +164,13 @@ export function goldEnv(): DataTexture {
   t.minFilter = LinearFilter
   t.generateMipmaps = false
   t.needsUpdate = true
-  env = t
   return t
+}
+
+/** The one gold sky texture, made the first time it is asked for and shared by every gold cube from then on. */
+export function goldEnv(): DataTexture {
+  env ??= makeGoldEnv()
+  return env
 }
 
 /** Render space to cyberspace's frame for a direction, shared by every gold program (a uniform's value): set by setGoldSkyAxes. */
@@ -201,7 +210,7 @@ const VERTEX = `
 const GLINT_FUNCTIONS = `
 float goldHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
 vec3 goldHash3(vec3 p) { return vec3(goldHash(p), goldHash(p + 17.31), goldHash(p + 41.17)); }
-float goldGlintOctave(vec3 d, float cells, float keep, float r0, float r1, float bright) {
+float goldGlintOctave(vec3 d, float cells, float keep, float r0, float r1, float bright, float w) {
   vec3 q = d * cells;
   vec3 cell = floor(q);
   vec3 h = goldHash3(cell);
@@ -209,14 +218,14 @@ float goldGlintOctave(vec3 d, float cells, float keep, float r0, float r1, float
   // Radians from the point (cells are 1 / cells radians across near the sphere).
   float dist = length(q - at) / cells;
   float r = mix(r0, r1, goldHash(cell + 7.7));
-  // The pixel's footprint from the smooth ray (not dist, which jumps at a cell's edge): a hard edge, no seams.
-  float w = max(length(fwidth(d)), 1e-5);
   float on = step(goldHash(cell + 3.3), keep);
   return on * bright * (0.45 + 0.55 * h.x) * (1.0 - smoothstep(r - w, r + w, dist));
 }
-float goldGlints(vec3 d) {
+// w: the pixel's footprint on the smooth ray, max(length(fwidth(d)), 1e-5) (not dist, which jumps at a cell's edge): a
+// hard edge, no seams. The caller works it out where derivatives are defined (uniform control flow), never in a branch.
+float goldGlints(vec3 d, float w) {
   float g = 0.0;
-${GLINT_OCTAVES.map((o) => `  g = max(g, goldGlintOctave(d, ${o.cells.toFixed(1)}, ${o.keep.toFixed(3)}, ${o.radius[0].toFixed(4)}, ${o.radius[1].toFixed(4)}, ${o.bright.toFixed(2)}));`).join('\n')}
+${GLINT_OCTAVES.map((o) => `  g = max(g, goldGlintOctave(d, ${o.cells.toFixed(1)}, ${o.keep.toFixed(3)}, ${o.radius[0].toFixed(4)}, ${o.radius[1].toFixed(4)}, ${o.bright.toFixed(2)}, w));`).join('\n')}
   return g;
 }`
 
@@ -226,9 +235,10 @@ const FRAGMENT = `
     vec3 gN = normalize(vGoldNormal);
     vec3 gI = normalize(vGoldPos - cameraPosition);
     vec3 gR = goldSkyFrame * reflect(gI, gN);
+    float w = max(length(fwidth(normalize(gR))), 1e-5);
     vec2 gUv = vec2(atan(gR.z, gR.x) * RECIPROCAL_PI2 + 0.5, asin(clamp(gR.y, -1.0, 1.0)) * RECIPROCAL_PI + 0.5);
     vec3 gold = min(texture2D(goldEnvMap, gUv).rgb, ${vec3(GOLD_HOT)});
-    gold = mix(gold, ${vec3(GOLD_HOT)}, goldGlints(normalize(gR)));
+    gold = mix(gold, ${vec3(GOLD_HOT)}, goldGlints(normalize(gR), w));
     float fres = pow(1.0 - clamp(dot(-gI, gN), 0.0, 1.0), 5.0);
     float edge = min(min(vGoldUv.x, 1.0 - vGoldUv.x), min(vGoldUv.y, 1.0 - vGoldUv.y));
     float rim = 1.0 - smoothstep(0.012, 0.045, edge);
@@ -247,6 +257,47 @@ const FRAGMENT = `
     outgoingLight = gold * diffuseColor.rgb;
   }
   #endif`
+
+/**
+ * The same gold as a GLSL function for a shader of its own, the terrain's Genesis shard (terrain/terrainMaterial.ts;
+ * owner, 2026-12-16: "can you make the gold on the genesis block have the same gold look as the hyperspace blocks?"):
+ * `goldAt(gI, gN, edge, w)`, the eye's ray to the pixel and the face's normal in render space, how far the pixel is
+ * from its face's nearest edge (0 to 0.5), and the glints' footprint (goldGlints: worked out by the caller before any
+ * branch, as derivatives are undefined inside one), gives the linear colour FRAGMENT gives a cube, step for step: the
+ * sky, the glints, fresnel, the rim and the black sun. Declares its own uniforms (goldEnvMap, goldSkyFrame): bind them
+ * with goldUniforms(). The cubes' own program (FRAGMENT) is not changed by it.
+ */
+export const GOLD_FUNCTIONS = `
+uniform sampler2D goldEnvMap;
+uniform mat3 goldSkyFrame;
+${GLINT_FUNCTIONS}
+vec3 goldAt(vec3 gI, vec3 gN, float edge, float w) {
+  vec3 gR = goldSkyFrame * reflect(gI, gN);
+  vec2 gUv = vec2(atan(gR.z, gR.x) * 0.15915494309189535 + 0.5, asin(clamp(gR.y, -1.0, 1.0)) * 0.3183098861837907 + 0.5);
+  // Level 0 always: the sky has no mipmaps, and an implicit-gradient lookup in a branch is undefined on some drivers.
+  vec3 gold = min(textureLod(goldEnvMap, gUv, 0.0).rgb, ${vec3(GOLD_HOT)});
+  gold = mix(gold, ${vec3(GOLD_HOT)}, goldGlints(normalize(gR), w));
+  float fres = pow(1.0 - clamp(dot(-gI, gN), 0.0, 1.0), 5.0);
+  float rim = 1.0 - smoothstep(0.012, 0.045, edge);
+  gold = mix(gold, ${vec3(GOLD)}, fres * 0.5);
+  gold = mix(gold, ${vec3(GOLD_HOT)}, rim * 0.7);
+  float sunA = acos(clamp(gR.z, -1.0, 1.0));
+  float roughDark = 1.0 - smoothstep(${SUN_ROUGH_DARK[0].toFixed(3)}, ${SUN_ROUGH_DARK[1].toFixed(3)}, sunA);
+  float roughHalo = exp(-pow((sunA - ${SUN_ROUGH_HALO[0].toFixed(3)}) / ${SUN_ROUGH_HALO[1].toFixed(4)}, 2.0));
+  gold *= 1.0 - 0.9 * roughDark;
+  gold = mix(gold, ${vec3(SUN_RING.map((v) => v * 0.75))}, ${SUN_ROUGH_HALO_STRENGTH.toFixed(2)} * roughHalo);
+  float sunIn = smoothstep(${SUN_INNER.toFixed(5)} - ${SUN_SOFT}, ${SUN_INNER.toFixed(5)} + ${SUN_SOFT}, sunA);
+  float sunRing = sunIn * (1.0 - smoothstep(${SUN_OUTER.toFixed(5)} - ${SUN_SOFT}, ${SUN_OUTER.toFixed(5)} + ${SUN_SOFT}, sunA));
+  float corona = 0.12 * exp(-max(0.0, sunA - ${SUN_OUTER.toFixed(5)}) / 0.012) * smoothstep(${SUN_OUTER.toFixed(5)} - ${SUN_SOFT}, ${SUN_OUTER.toFixed(5)} + ${SUN_SOFT}, sunA);
+  gold *= mix(0.04, 1.0, sunIn);
+  gold = mix(gold, ${vec3(SUN_RING)}, ${SUN_RING_MIX.toFixed(2)} * min(1.0, sunRing + corona));
+  return gold;
+}`
+
+/** GOLD_FUNCTIONS' uniforms, for a material's `uniforms`: the shared sky and its frame (set by setGoldSkyAxes). */
+export function goldUniforms(): { goldEnvMap: { value: DataTexture }; goldSkyFrame: { value: Matrix3 } } {
+  return { goldEnvMap: { value: goldEnv() }, goldSkyFrame: { value: GOLD_SKY_FRAME } }
+}
 
 /**
  * A MeshBasicMaterial's shader with the gold in it, drawn only with GOLD_DEFINES set: off, it is the plain basic

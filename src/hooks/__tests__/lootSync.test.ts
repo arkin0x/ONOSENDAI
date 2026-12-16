@@ -44,9 +44,12 @@ vi.mock('../../lib/relay', () => ({
     asked.push(f)
     const kinds = (f.kinds as number[]) ?? []
     const since = typeof f.since === 'number' ? f.since : -Infinity
+    const until = typeof f.until === 'number' ? f.until : Infinity
+    const limit = typeof f.limit === 'number' ? f.limit : Infinity
     const from = kinds.includes(5) ? held.deletions : held.bags
     if (failBags && !kinds.includes(5)) return { events: [], trouble: 'unreachable' }
-    return { events: from.filter((e) => e.created_at >= since), trouble: null }
+    // As a relay answers: newest first, `since` and `until` inclusive, at most `limit`.
+    return { events: from.filter((e) => e.created_at >= since && e.created_at <= until).sort((a, b) => b.created_at - a.created_at).slice(0, limit), trouble: null }
   }),
   subscribe: vi.fn(() => () => {}),
   onCanonicalSignIn: vi.fn(() => () => {}),
@@ -59,7 +62,7 @@ vi.mock('../../lib/loot', async () => {
   return { ...actual, summarizeBag: (ev: Ev) => ({ key: `${ev.pubkey}:${ev.d}`, bagId: ev.id, author: ev.pubkey, lookupId: ev.d, createdAt: ev.created_at, bytes: 10, sector: null } as never) }
 })
 
-import { deletedKeys, ensureLoot, keptMarks, lootIdleCheck, LOOT_IDLE_AFTER_MS, LOOT_IDLE_FULL_EVERY_MS, LOOT_SINCE_MARGIN_S, LOOT_SYNC_KEY, refreshLoot, useLootStore } from '../useLoot'
+import { deletedKeys, ensureLoot, keptMarks, lootIdleCheck, LOOT_BACKFILL, LOOT_MAX_PAGES, LOOT_IDLE_AFTER_MS, LOOT_IDLE_FULL_EVERY_MS, LOOT_SINCE_MARGIN_S, LOOT_SYNC_KEY, refreshLoot, useLootStore } from '../useLoot'
 import { HIDDEN_KIND } from '../../lib/hidden'
 import { readCached, WRITE_DELAY_MS } from '../../lib/deviceCache'
 
@@ -84,11 +87,11 @@ beforeEach(() => {
 })
 
 /** A first visit to a fresh relay set: the whole read, answered. */
-async function firstVisit(): Promise<string> {
+async function firstVisit(pages = 1): Promise<string> {
   const source = `wss://sync${n}`
   ensureLoot([source])
   await vi.waitFor(() => { expect(useLootStore.getState().status).toBe('ready') })
-  await vi.waitFor(() => { expect(bagReads().length).toBe(1) })
+  await vi.waitFor(() => { expect(bagReads().length).toBe(pages) })
   return source
 }
 
@@ -136,15 +139,29 @@ describe('the bag list asks only for what changed', () => {
     })
   })
 
-  it('reads every bag again when what changed fills a whole page', async () => {
+  // Owner, 2026-12-10: page past 500. What changed filling a page reads the next, older page, not every bag again.
+  it('pages on when what changed fills a whole page, and reads every bag again only past the last page', async () => {
     const now = Math.floor(Date.now() / 1000)
     await firstVisit()
-    for (let i = 0; i < 500; i++) held.bags.push(bag(`m${i}`, 'busy', `d${i}`, now))
+    for (let i = 0; i < 700; i++) held.bags.push(bag(`m${i}`, 'busy', `d${i}`, now - i))
     refreshLoot()
-    // The read of what changed came back full, so the next one is whole (no since).
     await vi.waitFor(() => { expect(bagReads().length).toBe(3) })
     expect(bagReads()[1].since).toBeDefined()
-    expect(bagReads()[2].since).toBeUndefined()
+    expect(bagReads()[2]).toMatchObject({ since: bagReads()[1].since, until: now - (LOOT_BACKFILL - 1), limit: LOOT_BACKFILL })
+    await vi.waitFor(() => { expect(keys().filter((k) => k.startsWith('busy:'))).toHaveLength(700) })
+    // No whole read after it: the pages came to an end.
+    await new Promise((r) => setTimeout(r, 50))
+    expect(bagReads()).toHaveLength(3)
+  })
+
+  it('reads every bag again when what changed fills every page it may read', async () => {
+    const now = Math.floor(Date.now() / 1000)
+    await firstVisit()
+    for (let i = 0; i < LOOT_BACKFILL * LOOT_MAX_PAGES + 1; i++) held.bags.push(bag(`m${i}`, 'busy', `d${i}`, now - Math.floor(i / 2)))
+    refreshLoot()
+    await vi.waitFor(() => { expect(bagReads().length).toBeGreaterThanOrEqual(1 + LOOT_MAX_PAGES + 1) })
+    expect(bagReads()[LOOT_MAX_PAGES].since).toBeDefined()
+    expect(bagReads()[LOOT_MAX_PAGES + 1].since).toBeUndefined()
   })
 })
 
@@ -236,14 +253,31 @@ describe('the kept marks', () => {
   })
 })
 
-describe('a whole read that fills its page', () => {
-  it('is not taken for a whole answer: the next read is whole again', async () => {
+describe('a whole read past one page (owner, 2026-12-10: "just do the later step now")', () => {
+  it('reads the next, older page until one comes back short: every bag, and a whole answer', async () => {
     const now = Math.floor(Date.now() / 1000)
-    for (let i = 0; i < 500; i++) held.bags.push(bag(`m${i}`, 'many', `d${i}`, now - 100))
-    await firstVisit()
+    // Signed two days ago: past the margin, so the read of what changed after it brings none of them again.
+    const then = now - 2 * 86_400
+    for (let i = 0; i < 1200; i++) held.bags.push(bag(`m${i}`, 'many', `d${i}`, then - i))
+    await firstVisit(3)
+    expect(keys()).toHaveLength(1200)
+    // Three pages, each from the second the one before ended on (that bag again, kept once): 500, 499 new, then the rest.
+    expect(bagReads().map((f) => f.until)).toEqual([undefined, then - 499, then - 998])
+    // A whole answer: the next read asks only what changed.
     refreshLoot()
-    await vi.waitFor(() => { expect(bagReads().length).toBe(2) })
-    expect(bagReads()[1].since).toBeUndefined()
+    await vi.waitFor(() => { expect(bagReads().length).toBe(4) })
+    expect(bagReads()[3].since).toBeDefined()
+  })
+
+  it('cut short at its last page, is not taken for a whole answer, and drops nothing: the next read is whole again', async () => {
+    const now = Math.floor(Date.now() / 1000)
+    for (let i = 0; i < LOOT_BACKFILL * LOOT_MAX_PAGES + 10; i++) held.bags.push(bag(`m${i}`, 'many', `d${i}`, now - 100 - i))
+    await firstVisit(LOOT_MAX_PAGES)
+    // Every page but the first repeats the bag at its boundary second.
+    expect(keys()).toHaveLength(LOOT_BACKFILL * LOOT_MAX_PAGES - (LOOT_MAX_PAGES - 1))
+    refreshLoot()
+    await vi.waitFor(() => { expect(bagReads().length).toBe(LOOT_MAX_PAGES * 2) })
+    expect(bagReads()[LOOT_MAX_PAGES].since).toBeUndefined()
   })
 })
 
@@ -253,5 +287,45 @@ describe('deletedKeys', () => {
     expect([...deletedKeys([deletion('d', 'alice', 'a1', 10)] as never, items)]).toEqual(['alice:a1'])
     expect([...deletedKeys([deletion('d', 'alice', 'a1', 9)] as never, items)]).toEqual([])
     expect([...deletedKeys([deletion('d', 'eve', 'b1', 20)] as never, items)]).toEqual([])
+  })
+})
+
+describe('what a whole read drops (paged)', () => {
+  /** An idle whole read now, the clock moved on past any earlier try (module state, as on a real page). */
+  let hours = 50
+  const idleWholeRead = (): void => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      hours += 50
+      vi.setSystemTime(Date.now() + hours * LOOT_IDLE_FULL_EVERY_MS)
+      lootIdleCheck()
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+
+  it('complete over every page: a bag the relay no longer has goes', async () => {
+    const then = Math.floor(Date.now() / 1000) - 2 * 86_400
+    for (let i = 0; i < 1200; i++) held.bags.push(bag(`m${i}`, 'many', `d${i}`, then - i))
+    held.bags.push(bag('g', 'alice', 'gone', then - 5_000))
+    await firstVisit(3)
+    expect(keys()).toContain('alice:gone')
+    held.bags.pop()
+    idleWholeRead()
+    await vi.waitFor(() => { expect(bagReads().length).toBe(6) })
+    await vi.waitFor(() => { expect(keys()).not.toContain('alice:gone') })
+    expect(keys()).toHaveLength(1200)
+  })
+
+  it('cut short at its last page: nothing goes', async () => {
+    const then = Math.floor(Date.now() / 1000) - 2 * 86_400
+    held.bags.push(bag('g', 'alice', 'gone', then - 50_000))
+    await firstVisit()
+    held.bags.pop()
+    for (let i = 0; i < LOOT_BACKFILL * LOOT_MAX_PAGES + 10; i++) held.bags.push(bag(`m${i}`, 'many', `d${i}`, then - i))
+    idleWholeRead()
+    await vi.waitFor(() => { expect(bagReads().length).toBe(1 + LOOT_MAX_PAGES) })
+    await vi.waitFor(() => { expect(keys().length).toBeGreaterThan(LOOT_BACKFILL * (LOOT_MAX_PAGES - 1)) })
+    expect(keys()).toContain('alice:gone')
   })
 })

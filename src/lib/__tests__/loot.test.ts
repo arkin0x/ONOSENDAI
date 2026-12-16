@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import type { NostrEvent } from '../events'
-import { formatBytes, mergeLoot, payloadBytes, regionLabel, summarizeBag, afterBackfill, type LootItem, hintBoxLabel, hintSearchExponent } from '../loot'
+import { formatBytes, mergeLoot, payloadBytes, readPages, regionLabel, summarizeBag, hintBoxLabel, hintSearchExponent } from '../loot'
 
 const pk = (n: number): string => n.toString(16).padStart(64, '0')
 const lookup = (n: number): string => (n + 1).toString(16).padStart(64, 'a')
@@ -57,25 +57,6 @@ describe('payloadBytes', () => {
   })
 })
 
-const row = (key: string, createdAt = 10): LootItem => ({ bagId: key, key, author: 'a'.repeat(64), lookupId: 'b'.repeat(64), height: 8, createdAt, bytes: 10, riddle: '', sector: null, hint: null })
-
-describe('afterBackfill', () => {
-  it('drops what a complete answer left out, and keeps everything when the answer was cut short', () => {
-    const had = [row('one'), row('two')]
-    // Under the limit: the relay has spoken in full, so "two" is gone.
-    expect(afterBackfill(had, [row('one')], 500).map((i) => i.key)).toEqual(['one'])
-    // At the limit: the answer was truncated and proves nothing about "two".
-    const full = Array.from({ length: 3 }, (_, i) => row(`f${i}`))
-    expect(afterBackfill(had, full, 3).map((i) => i.key).sort()).toEqual(['f0', 'f1', 'f2', 'one', 'two'])
-  })
-
-  it('takes the newer copy of a bag that was rewritten', () => {
-    const older = { ...row('same', 10), bagId: 'old' }
-    const newer = { ...row('same', 20), bagId: 'new' }
-    expect(afterBackfill([older], [newer], 500)).toEqual([newer])
-  })
-})
-
 describe('mergeLoot', () => {
   const a = summarizeBag(bag({ id: 'a', created_at: 10 }))!
   const b = summarizeBag(bag({ id: 'b', pubkey: pk(2), created_at: 30 }))!
@@ -118,5 +99,52 @@ describe('the hint box on a row', () => {
   })
   it('is null when the bag carries no well-formed hint', () => {
     expect(summarizeBag(bag({ content: '', h: '12', cipher: 'Zm9v' }))?.hint).toBeNull()
+  })
+})
+
+describe('readPages (a list read past one page)', () => {
+  const ev = (id: string, at: number) => ({ id, created_at: at }) as never
+  // A relay of these events, newest first, `until` inclusive, at most `limit`.
+  const relay = (all: Array<{ id: string; created_at: number }>) => vi.fn(async (f: { kinds?: number[]; limit?: number; until?: number }) => ({
+    events: all.filter((e) => f.until === undefined || e.created_at <= f.until).sort((a, b) => b.created_at - a.created_at).slice(0, f.limit) as never[],
+    trouble: null,
+  }))
+
+  it('one short page: complete, one read', async () => {
+    const ask = relay([ev('a', 3), ev('b', 2)])
+    const r = await readPages(ask, { kinds: [1] }, 5, 4)
+    expect(r).toMatchObject({ complete: true, trouble: null })
+    expect(r.events).toHaveLength(2)
+    expect(ask).toHaveBeenCalledTimes(1)
+  })
+
+  it('pages on from the oldest second, keeping the rest of that second', async () => {
+    // Two in second 5: a page of 3 ends on the first of them, and the next page starts at 5, so d is not skipped.
+    const all = [ev('a', 9), ev('b', 8), ev('c', 5), ev('d', 5), ev('e', 1)]
+    const r = await readPages(relay(all), {}, 3, 10)
+    expect(r.complete).toBe(true)
+    expect(r.events.map((e) => e.id).sort()).toEqual(['a', 'b', 'c', 'd', 'e'])
+  })
+
+  it('stops, not complete, at a full page that adds nothing (a page signed in one second)', async () => {
+    const ask = relay([ev('a', 5), ev('b', 5), ev('c', 5)])
+    const r = await readPages(ask, {}, 2, 10)
+    expect(r.complete).toBe(false)
+    expect(ask).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops, not complete, at the last page it may read', async () => {
+    const all = Array.from({ length: 20 }, (_, i) => ev(`e${i}`, 100 - i))
+    const r = await readPages(relay(all), {}, 5, 2)
+    expect(r.complete).toBe(false)
+    expect(r.events.length).toBe(9)
+  })
+
+  it('a page not answered: its trouble, what came before kept, not complete', async () => {
+    let n = 0
+    const ask = vi.fn(async () => (n++ === 0 ? { events: [ev('a', 9), ev('b', 8)] as never[], trouble: null } : { events: [], trouble: 'unreachable' as const }))
+    const r = await readPages(ask, {}, 2, 5)
+    expect(r).toMatchObject({ trouble: 'unreachable', complete: false })
+    expect(r.events).toHaveLength(2)
   })
 })

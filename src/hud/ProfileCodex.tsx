@@ -11,8 +11,23 @@ import { entryById, type CodexEntry } from '../lib/codex'
 import { readLandfallPlaces } from '../lib/codexPlaces'
 import { CodexArt } from './CodexArt'
 
-/** Places already read this session, by player and heights: a profile opened again draws its points at once. */
+/**
+ * Places already read this session, by player and heights: a profile opened again draws its points at once. Only a
+ * read that found the player's chain is kept (a relay that did not answer is asked again next time), and only the
+ * READ_KEPT most recent, the oldest going first.
+ */
 const read = new Map<string, Record<number, string>>()
+export const READ_KEPT = 200
+export function keepPlaces(key: string, at: Record<number, string>): void {
+  read.delete(key)
+  read.set(key, at)
+  while (read.size > READ_KEPT) read.delete(read.keys().next().value as string)
+}
+
+/** Places kept for a player and heights, if read this session. */
+export function keptPlaces(key: string): Record<number, string> | undefined {
+  return read.get(key)
+}
 
 /** For tests: forget the places read. */
 export function forgetProfilePlaces(): void {
@@ -31,7 +46,7 @@ export function ProfileCodex({ pubkey, pins }: { pubkey: string; pins: readonly 
     // Closed (or another profile) before the relay answers: the answer is kept for next time, and nothing is drawn.
     let alive = true
     readLandfallPlaces(pubkey, key.split(',').map(Number))
-      .then((at) => { read.set(whose, at); if (alive) setPlaces({ key: whose, at }) })
+      .then(({ at, chainFound }) => { if (chainFound) keepPlaces(whose, at); if (alive) setPlaces({ key: whose, at }) })
       .catch(() => { /* the main relay down: the tiles keep no point, and it is asked again next time */ })
     return () => { alive = false }
   }, [pubkey, key, whose])

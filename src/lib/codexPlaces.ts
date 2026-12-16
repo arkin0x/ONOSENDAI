@@ -17,11 +17,14 @@ import { CYBERSPACE_RELAY, queryAny } from './relay'
 /** How long the main relay is given to answer, as the profile's own read. */
 const PLACES_WAIT_MS = 5000
 /**
- * The most rides asked for, per height. A relay answers newest first under a limit, so a player who rode to the same
- * height more often than this could have their earliest ride there cut off, and the point would be a later landfall
- * at that height (on the same chain, so on Earth all the same). Enough for any player so far.
+ * The most rides asked for, per height (one request each). A relay answers newest first under a limit, so a player
+ * who rode to the same height more often than this could have their earliest ride there cut off, and the point would
+ * be a later landfall at that height (on the current chain, so on Earth all the same). Enough for any player so far.
  */
 export const RIDES_PER_HEIGHT = 50
+/** The most heights asked about (a profile shows at most 12 pins), and how many requests are open at once. */
+export const MAX_HEIGHTS = 12
+const AT_ONCE = 3
 
 /** The chain an action belongs to: its genesis, or itself when it is the spawn that begins one. */
 export function chainOf(a: ActionEvent | null): string | null {
@@ -55,12 +58,25 @@ function newestAction(events: readonly NostrEvent[], pubkey: string): ActionEven
   return best
 }
 
-/** The places of `pubkey`'s landfalls at `heights` on their current chain, asked of the main relay; none known when it does not answer. */
-export async function readLandfallPlaces(pubkey: string, heights: readonly number[]): Promise<Record<number, string>> {
-  if (!heights.length) return {}
-  const [newest, rides] = await Promise.all([
-    queryAny([CYBERSPACE_RELAY], { kinds: [ACTION_KIND], authors: [pubkey], limit: 1 }, PLACES_WAIT_MS),
-    queryAny([CYBERSPACE_RELAY], { kinds: [ACTION_KIND], authors: [pubkey], '#B': heights.map(String), limit: RIDES_PER_HEIGHT * heights.length }, PLACES_WAIT_MS),
-  ])
-  return placesOf(rides, pubkey, heights, chainOf(newestAction(newest, pubkey)))
+/** What a read found: each height's place, and whether the player's chain was found (a read worth keeping). */
+export interface LandfallPlaces { at: Record<number, string>; chainFound: boolean }
+
+/**
+ * The places of `pubkey`'s landfalls at `heights` (the first MAX_HEIGHTS) on their current chain, asked of the main
+ * relay: their newest action, and one request per height for their rides there, AT_ONCE at a time. None known when
+ * the relay does not answer; `chainFound` false then, so the caller asks again another time.
+ */
+export async function readLandfallPlaces(pubkey: string, heights: readonly number[]): Promise<LandfallPlaces> {
+  const asked = [...new Set(heights)].slice(0, MAX_HEIGHTS)
+  if (!asked.length) return { at: {}, chainFound: false }
+  const newest = await queryAny([CYBERSPACE_RELAY], { kinds: [ACTION_KIND], authors: [pubkey], limit: 1 }, PLACES_WAIT_MS)
+  const chain = chainOf(newestAction(newest, pubkey))
+  if (!chain) return { at: {}, chainFound: false }
+  const rides: NostrEvent[] = []
+  for (let i = 0; i < asked.length; i += AT_ONCE) {
+    const answers = await Promise.all(asked.slice(i, i + AT_ONCE).map((h) =>
+      queryAny([CYBERSPACE_RELAY], { kinds: [ACTION_KIND], authors: [pubkey], '#B': [String(h)], limit: RIDES_PER_HEIGHT }, PLACES_WAIT_MS)))
+    for (const a of answers) rides.push(...a)
+  }
+  return { at: placesOf(rides, pubkey, asked, chain), chainFound: true }
 }

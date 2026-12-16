@@ -94,8 +94,12 @@ export function globePoint(view: CodexView, p: Vec): { x: number; y: number; fro
   return { x: GLOBE_C + GLOBE_R * q.x, y: GLOBE_C - GLOBE_R * q.y, front: q.toward >= 0 }
 }
 
-/** The black sun's mark, the same in both pictures: past the globe's rim on the upper right diagonal, where +Z points. */
-export const SUN_MARK = { x: GLOBE_C + (GLOBE_R + 6) * Math.SQRT1_2, y: GLOBE_C - (GLOBE_R + 6) * Math.SQRT1_2, r: 2.6 }
+/**
+ * The black sun's mark, the same in both pictures: on the upper right diagonal, where +Z points, past the globe's rim
+ * and the cube's far corner, inside the padded box.
+ */
+const SUN_OUT = 10.5
+export const SUN_MARK = { x: GLOBE_C + (GLOBE_R + SUN_OUT) * Math.SQRT1_2, y: GLOBE_C - (GLOBE_R + SUN_OUT) * Math.SQRT1_2, r: 2.6 }
 
 function SunMark({ found }: { found: boolean }): JSX.Element {
   return (
@@ -171,12 +175,12 @@ function GlobeArt({ found, spot }: { found: boolean; spot: { lat: number; lon: n
 
 /**
  * All of cyberspace in the same view as the globe, with a mild perspective (the eye GRID_EYE half sides from the
- * centre, so the near corner is larger than the far one), fitted to the tile clear of the sun mark. `p` is -1 to 1 on
+ * centre, so the near corner is larger than the far one), centred in the tile at the globe's scale. `p` is -1 to 1 on
  * each whole axis (axisUnit).
  */
 export const GRID_EYE = 5
-/** Half the cube's drawn width and height, tile units: room left at the upper right for the sun mark. */
-const GRID_HALF = 18.5
+/** Half the cube's drawn width and height, tile units: the globe's radius, so both are drawn at one scale. */
+const GRID_HALF = GLOBE_R
 const gridRaw = (p: Vec): { x: number; y: number } => {
   const q = viewOf(DEFAULT_VIEW, p)
   const k = (GRID_EYE - 1) / (GRID_EYE - q.toward)

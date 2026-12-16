@@ -4,10 +4,16 @@
  * another height, ideaspace or an abandoned chain.
  */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+const relay = vi.hoisted(() => ({ filters: [] as Array<Record<string, unknown>>, answer: (_f: Record<string, unknown>): unknown[] => [] }))
+vi.mock('../relay', () => ({
+  CYBERSPACE_RELAY: 'wss://main-relay.test',
+  queryAny: vi.fn(async (_relays: string[], f: Record<string, unknown>) => { relay.filters.push(f); return relay.answer(f) }),
+}))
 import { hyperjumpTemplate, positionHex, type NostrEvent } from '../events'
 import { surfacePosition } from '../earthSurface'
-import { chainOf, placesOf } from '../codexPlaces'
+import { MAX_HEIGHTS, RIDES_PER_HEIGHT, chainOf, placesOf, readLandfallPlaces } from '../codexPlaces'
 import { parseAction } from '../events'
 
 const ME = 'a'.repeat(64)
@@ -45,5 +51,26 @@ describe('a pinned landfall\'s place', () => {
   it('the current chain is the newest action\'s genesis', () => {
     expect(chainOf(parseAction(ride(5, MPLS, 300)))).toBe(NOW)
     expect(chainOf(null)).toBeNull()
+  })
+})
+
+describe('asking the main relay', () => {
+  it('the newest action first, then one request per height, each its own limit; at most MAX_HEIGHTS', async () => {
+    relay.filters = []
+    relay.answer = (f) => (f.limit === 1 ? [ride(1, MPLS, 900)] : (f['#B'] as string[])[0] === '873402' ? [ride(873_402, MPLS, 100)] : [])
+    const heights = Array.from({ length: 15 }, (_, i) => 873_402 + i)
+    const got = await readLandfallPlaces(ME, heights)
+    expect(got).toEqual({ at: { 873402: MPLS }, chainFound: true })
+    expect(relay.filters[0]).toEqual({ kinds: [3333], authors: [ME], limit: 1 })
+    const per = relay.filters.slice(1)
+    expect(per).toHaveLength(MAX_HEIGHTS)
+    for (const [i, f] of per.entries()) expect(f).toEqual({ kinds: [3333], authors: [ME], '#B': [String(873_402 + i)], limit: RIDES_PER_HEIGHT })
+  })
+
+  it('no newest action (the relay silent): nothing asked per height, and nothing worth keeping', async () => {
+    relay.filters = []
+    relay.answer = () => []
+    expect(await readLandfallPlaces(ME, [873_402])).toEqual({ at: {}, chainFound: false })
+    expect(relay.filters).toHaveLength(1)
   })
 })

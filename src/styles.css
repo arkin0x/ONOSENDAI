@@ -16315,6 +16315,119 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .terrain-sheet__head { display: flex; align-items: center; gap: 8px; color: var(--terrain); }
 .terrain-sheet__head h2 { flex: 1; margin: 0; font-size: 13px; letter-spacing: 0.14em; color: var(--terrain); }
 
+/* ---- The bag's CODEX (terrain/BagCodex.tsx; owner, 2026-12-14): a field guide. GROUND, MINING and LANDMARKS as the
+   bag's chips over a list that scrolls under them; GROUND and LANDMARKS keep the PIN line (the bag's EQUIP and PLACE
+   line, terrain/BagPick.tsx) over tiles of the shared 80px chamfered picture, three to a row on a phone, each tile its
+   picture, its name and the day you first found it. Drawn after field-guide grids in sci-fi games (Mass Effect's codex,
+   No Man's Sky's discoveries: dark frames that light up once found) in the house chamfer. No sparkle: a found frame is
+   white-lined, an unfound one a dark silhouette. ---- */
+.codex { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.codex__bar { flex: none; padding: 2px 0 6px; }
+.codex__section { min-width: 0; font-weight: 700; }
+.codex__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-right: -10px;
+  padding: 4px 10px 12px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 12px);
+}
+.codex__group + .codex__group { margin-top: 14px; }
+.codex__head { margin-bottom: 6px; }
+.codex__count { flex: none; font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; color: #fff; font-variant-numeric: tabular-nums; }
+.codex__grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 10px 6px;
+}
+.codex__tile { min-width: 0; }
+.codex__hit {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 2px;
+  border: 0;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.codex__tile.is-dark .codex__hit { cursor: default; }
+.codex__name {
+  max-width: 100%;
+  height: 15px;
+  font-size: 11px;
+  line-height: 15px;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Not found: no name, only a dim bar in its place, as long as any. */
+.codex__name--dark { width: 46px; height: 4px; margin: 6px 0 5px; background: rgba(255, 255, 255, 0.1); }
+/* One line kept whether it says anything or not, so the tiles line up and nothing moves as one is found. */
+.codex__first { height: 14px; font-size: 10px; line-height: 14px; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.78); white-space: nowrap; }
+.codex__tile.is-picked .codex__hit { background: rgba(124, 255, 196, 0.08); }
+.codex__hit:focus-visible { outline: none; }
+.codex__hit:focus-visible .chamfer { --chamfer-line: #fff; }
+/* The frame: white-lined when found, mint when pinned, white and thicker when picked; a silhouette's dim. */
+.codex-frame { --chamfer-line: rgba(255, 255, 255, 0.34); }
+.codex-frame.is-dark { --chamfer-line: rgba(255, 255, 255, 0.12); --chamfer-fill: #03070c; }
+.codex-frame.is-pinned { --chamfer-line: var(--terrain, #7cffc4); }
+.codex__tile.is-picked .codex-frame { --chamfer-line: #fff; --chamfer-line-w: 2px; }
+.codex-frame .chamfer__in { overflow: hidden; }
+/* The pin's mark: the frame's top right, mint on the card's dark. */
+.codex-frame__pin {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  color: var(--terrain, #7cffc4);
+  filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.9));
+}
+.codex-art { position: relative; display: grid; place-items: center; width: 100%; height: 100%; }
+.codex-art--nebula { background-repeat: no-repeat; filter: blur(1.5px); }
+.codex-art--nebula.is-dark { filter: blur(2px); }
+.codex-art__dark-block { width: 44px; height: 44px; background: #0b1118; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1) inset; }
+.codex-art--cube { grid-template-rows: auto auto; align-content: center; gap: 2px; }
+.codex-cube__top, .codex-cube__left, .codex-cube__right { stroke: #ffc94a; stroke-width: 1.4; stroke-linejoin: round; }
+.codex-cube__top { fill: rgba(255, 201, 74, 0.34); }
+.codex-cube__left { fill: rgba(255, 201, 74, 0.16); }
+.codex-cube__right { fill: rgba(255, 201, 74, 0.08); }
+.codex-art--cube:not(.is-dark) svg { filter: drop-shadow(0 0 5px rgba(255, 201, 74, 0.45)); }
+.codex-art--cube.is-dark :is(.codex-cube__top, .codex-cube__left, .codex-cube__right) { stroke: rgba(255, 255, 255, 0.16); fill: rgba(255, 255, 255, 0.03); }
+.codex-art__height { font-family: var(--mono); font-size: 9px; letter-spacing: 0.06em; color: #ffe3a1; font-variant-numeric: tabular-nums; }
+.codex-globe__disc { fill: rgba(0, 229, 255, 0.07); stroke: rgba(0, 229, 255, 0.7); stroke-width: 1.2; }
+.codex-globe__grid { fill: none; stroke: rgba(0, 229, 255, 0.32); stroke-width: 0.8; }
+.codex-globe__glow { fill: rgba(255, 201, 74, 0.35); }
+.codex-globe__dot { fill: #ffd27d; }
+.codex-art--globe.is-dark .codex-globe__disc { fill: rgba(255, 255, 255, 0.03); stroke: rgba(255, 255, 255, 0.14); }
+.codex-art--globe.is-dark .codex-globe__grid { stroke: rgba(255, 255, 255, 0.06); }
+/* PIN: the bag's PLACE look, its icon before its word, one width whatever it says. */
+.codex__pin { min-width: 96px; }
+/* MINING in the CODEX: the menu's tiles as they were, scrolling under the chips. */
+.codex__scroll--mining { padding-top: 2px; }
+.mining-stats > .explain { margin-top: 10px; }
+
+/* A profile's CODEX pins (hud/ProfileView.tsx): the codex's own tiles, under who they are. */
+.profilev__codex { margin: 10px 0 4px; }
+.profilev__codex-head { margin: 0 0 4px; font-size: 10px; font-weight: 700; letter-spacing: 0.18em; color: #fff; }
+.profilev__codex-grid .codex__hit { cursor: default; }
 /* ---- The bag's SHARDS (terrain/BagShards.tsx): the search and the folders pinned over tiles of the 80px picture ----
    Inspired by sci-fi inventories that keep the filter rail fixed over a grid of framed tiles (Destiny 2's inventory,
    Deus Ex's grid of framed items), drawn with the house chamfer. */
@@ -16327,7 +16440,7 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 }
 /* SHARDS: the bar stands still and only the tiles scroll, under it, so the bar needs no fill of its own and matches the
    card whatever its fill (VIEW's is lighter); the tiles fade out at its edge (review of #1133). */
-.terrain-sheet__body:has(> .bagshards, > .bagitems, > .bagmake) {
+.terrain-sheet__body:has(> .bagshards, > .bagitems, > .bagmake, > .codex) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -16713,7 +16826,7 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   .terrain-sheet__card--bag { width: min(640px, 100%); }
   .terrain-sheet__card--bag .terrain-sheet__tab { height: 40px; font-size: 10px; letter-spacing: 0.04em; }
   /* One scroll for the whole body: nothing inside it keeps a scroll of its own. */
-  .terrain-sheet__body:has(> .bagshards, > .bagitems, > .bagmake) {
+  .terrain-sheet__body:has(> .bagshards, > .bagitems, > .bagmake, > .codex) {
     display: block;
     overflow-y: auto;
     margin-right: -10px;

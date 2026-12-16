@@ -41,6 +41,8 @@ import { EventData } from './EventData'
 import { PersonActions } from './PersonModal'
 import { ModalClose } from './ui/ModalClose'
 import { copyText } from '../lib/copyText'
+import { entryById, heightWords, pinsOf } from '../lib/codex'
+import { CodexArt } from './CodexArt'
 
 /** How long to wait on the relays for the kind 0, as the editor does. */
 const FETCH_WAIT_MS = 5000
@@ -111,6 +113,7 @@ export function ProfileCardView({ pubkey, event, loading, onClose }: { pubkey: s
   const showBanner = banner !== null && isHttpUrl(banner) && brokenBanner !== banner
   const operatorProfile = useProfile(operator)
   const mine = pubkey === me
+  const pins = pinsOf(content)
 
   const copy = (what: string, value: string): void => {
     // The clipboard, or the old copy command where it is refused (lib/copyText).
@@ -166,6 +169,26 @@ export function ProfileCardView({ pubkey, event, loading, onClose }: { pubkey: s
         )}
 
         {about && <p className="profilev__about">{about}</p>}
+
+        {/* What they pinned from their CODEX (terrain/BagCodex.tsx; lib/codex.ts PIN_FIELD), once the kind 0 is here. */}
+        {pins.length > 0 && (
+          <section className="profilev__codex" aria-label="Codex">
+            <h3 className="profilev__codex-head">CODEX</h3>
+            <ul className="codex__grid profilev__codex-grid">
+              {pins.map((id) => {
+                const entry = entryById(id)
+                return entry && (
+                  <li key={id} className="codex__tile" title={entry.kind === 'famous' ? `${entry.name} · Block ${heightWords(entry.height)}` : entry.name}>
+                    <span className="codex__hit">
+                      <CodexArt entry={entry} found />
+                      <span className="codex__name">{entry.name}</span>
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
+        )}
 
         {(website || lightning || operator) && (
           <dl className="profilev__facts">

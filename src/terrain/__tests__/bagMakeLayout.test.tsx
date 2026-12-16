@@ -253,9 +253,9 @@ function onlyTheHotbar(m: Measure, w: number, h: number): void {
   expect(b).toBeLessThanOrEqual(Math.min(...m.slots.map((s) => s.top)))
 }
 
-/** Five worded tabs on one line, each whole and inside the card; MAKE's B printed with a mouse only. */
+/** Six worded tabs on one line (CODEX joined, 2026-12-16), each whole and inside the card; MAKE's B printed with a mouse only. */
 function fiveTabs(m: Measure, touch: boolean): void {
-  expect(m.tabs.map((x) => x.word)).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'MAKE'])
+  expect(m.tabs.map((x) => x.word)).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'CODEX', 'MAKE'])
   expect(m.tabs.filter((x) => !x.fits).map((x) => x.word)).toEqual([])
   expect(new Set(m.tabs.map((x) => x.top)).size).toBe(1)
   for (const x of m.tabs) {

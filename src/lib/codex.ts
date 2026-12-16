@@ -1,0 +1,206 @@
+/**
+ * codex.ts - the CODEX's entries, and what your own chain proves you found (owner, 2026-12-14: "codex sounds
+ * amazing"; living cyberspace, the codex section; rulings of 2026-12-14: a tab in the Bag, private by default with
+ * pin-to-profile, firsts DERIVED from the chains that already exist, no claim event).
+ *
+ * THE ENTRIES. Geology only: what follows from the coordinates and the Bitcoin blocks, the same for everyone.
+ * - GROUND: the nebula tiers (scene/nebulaPuffs.ts NEBULA_TIERS, #1276), blue and red, by hardness |K - 8|; and the
+ *   rare band (lib/sfxFiles.ts RARE_TIERS), Glowcore to Genesis shard.
+ * - LANDMARKS: the famous blocks (Bitcoin's genesis block, the halvings, the Cyber City at 500,000), and every
+ *   Bitcoin landfall you have arrived at.
+ *
+ * WHAT COUNTS AS FOUND, and when first.
+ * - A nebula tier: you stood in it. Every action of your chain stands somewhere (ActionEvent.coordHex); the terrain K
+ *   there (cyberspace-core terrainK, the K every hop proof reads) gives its tier and side. First found is the
+ *   created_at of the first action that stood there.
+ * - A landmark: a hyperjump of your chain arrived at that block (its `B` tag). First found is that ride's created_at.
+ *   An arrival in dataspace (plane 0) is a landfall; in ideaspace, a port.
+ * - A rare block: you mined one (your MINING record, store/miningStats.ts; its date is the record's first of that
+ *   kind, `rare<id>`, kept from the first one mined after the codex shipped).
+ * Only the chain up to its first break counts (events.ts: a verifier treats the chain as invalid from there).
+ * Nothing here is published: the chain is already public and the MINING record is yours, encrypted.
+ *
+ * PINS. An entry pinned shows on your profile (store/codexPins.ts): a list of entry ids in your kind 0 under
+ * PIN_FIELD. Anyone can read them; what they name is not checked here.
+ */
+
+import { terrainK } from 'cyberspace-core'
+import { xyzOfHex } from './coordFast'
+import type { ActionEvent } from './events'
+import { RARE_TIERS } from './sfxFiles'
+
+export type CodexSection = 'ground' | 'mining' | 'landmarks'
+
+/** The sections, in the tab's order. */
+export const CODEX_SECTIONS: ReadonlyArray<{ id: CodexSection; word: string }> = [
+  { id: 'ground', word: 'GROUND' },
+  { id: 'mining', word: 'MINING' },
+  { id: 'landmarks', word: 'LANDMARKS' },
+]
+
+export type NebulaSide = 'blue' | 'red'
+
+/** One thing the codex can hold. `id` is what a pin names. */
+export type CodexEntry =
+  | { kind: 'nebula'; id: string; name: string; side: NebulaSide; tier: 1 | 2 | 3 | 4 }
+  | { kind: 'rare'; id: string; name: string; block: number; tier: number }
+  | { kind: 'famous'; id: string; name: string; height: number }
+  | { kind: 'landfall'; id: string; name: string; height: number }
+
+/** The tiers' words (scene/nebulaPuffs.ts NEBULA_TIERS: faint haze, soft, bright, core). */
+const NEBULA_NAMES: Record<NebulaSide, readonly [string, string, string, string]> = {
+  blue: ['Faint blue haze', 'Soft blue nebula', 'Bright blue nebula', 'Blue nebula core'],
+  red: ['Faint red haze', 'Soft red nebula', 'Bright red nebula', 'Red nebula core'],
+}
+
+export const nebulaId = (side: NebulaSide, tier: number): string => `nebula:${side}:${tier}`
+
+/** The nebula tiers, blue then red, faintest first. */
+export const NEBULA_ENTRIES: ReadonlyArray<Extract<CodexEntry, { kind: 'nebula' }>> = (['blue', 'red'] as const).flatMap((side) =>
+  ([1, 2, 3, 4] as const).map((tier) => ({ kind: 'nebula' as const, id: nebulaId(side, tier), name: NEBULA_NAMES[side][tier - 1], side, tier })))
+
+export const rareId = (block: number): string => `rare:${block}`
+
+/** The rare band, commonest first. */
+export const RARE_ENTRIES: ReadonlyArray<Extract<CodexEntry, { kind: 'rare' }>> = RARE_TIERS.map((t, i) => ({ kind: 'rare' as const, id: rareId(t.id), name: t.name, block: t.id, tier: i }))
+
+/** The MINING record's first (store/miningStats.ts) for a rare block kind: when the first one was mined. */
+export const rareFirstKey = (block: number): string => `rare${block}`
+
+export const blockId = (height: number): string => `block:${height}`
+
+/** The famous blocks (living cyberspace, the codex: genesis, the halvings, 500,000), by height. */
+export const FAMOUS_BLOCKS: ReadonlyArray<Extract<CodexEntry, { kind: 'famous' }>> = ([
+  [0, 'Genesis block'],
+  [210_000, 'First halving'],
+  [420_000, 'Second halving'],
+  [500_000, 'Cyber City'],
+  [630_000, 'Third halving'],
+  [840_000, 'Fourth halving'],
+] as const).map(([height, name]) => ({ kind: 'famous' as const, id: blockId(height), name, height }))
+
+const FAMOUS_BY_HEIGHT: ReadonlyMap<number, Extract<CodexEntry, { kind: 'famous' }>> = new Map(FAMOUS_BLOCKS.map((e) => [e.height, e]))
+
+/** A block height as people read it. */
+export const heightWords = (h: number): string => h.toLocaleString('en-US')
+
+/** A landfall's entry (any height that is not a famous block). */
+export function landfallEntry(height: number): Extract<CodexEntry, { kind: 'landfall' }> {
+  return { kind: 'landfall', id: blockId(height), name: `Block ${heightWords(height)}`, height }
+}
+
+/** The entry a pin names, or null when this client has none by that id. */
+export function entryById(id: string): CodexEntry | null {
+  const fixed = [...NEBULA_ENTRIES, ...RARE_ENTRIES].find((e) => e.id === id)
+  if (fixed) return fixed
+  const m = /^block:(\d{1,9})$/.exec(id)
+  if (!m) return null
+  const h = Number(m[1])
+  return FAMOUS_BY_HEIGHT.get(h) ?? landfallEntry(h)
+}
+
+/** The nebula tier and side of terrain K (0 to 16): tier 0 for none (K 4 to 12). As scene/nebulaPuffs.ts nebulaTier. */
+export function nebulaOfK(k: number): { side: NebulaSide; tier: 1 | 2 | 3 | 4 } | null {
+  if (!(k >= 0 && k <= 16)) return null
+  const tier = Math.abs(k - 8) - 4
+  if (tier < 1) return null
+  return { side: k < 8 ? 'blue' : 'red', tier: tier as 1 | 2 | 3 | 4 }
+}
+
+/** A block your chain arrived at: when first, and whether it was a landfall (plane 0) or a port. */
+export interface Arrival { height: number; first: number; landfall: boolean; coordHex: string }
+
+/**
+ * What your chain proves, as far as it has been read: firsts by entry id (unix seconds) and every block arrived at.
+ * `count` actions read, the last of them `lastId`; `stopped` once the chain's first break was met (nothing after it
+ * counts, so nothing more is read).
+ */
+export interface ChainFinds {
+  count: number
+  lastId: string | null
+  stopped: boolean
+  firsts: Record<string, number>
+  arrivals: Record<number, Arrival>
+}
+
+export function emptyFinds(): ChainFinds {
+  return { count: 0, lastId: null, stopped: false, firsts: {}, arrivals: {} }
+}
+
+/** The terrain K at a coordinate (hex), or null when it is not one. */
+export function kAtHex(coordHex: string): number | null {
+  const p = xyzOfHex(coordHex)
+  return p ? terrainK(p.x, p.y, p.z, p.plane) : null
+}
+
+/**
+ * `finds` with `actions[from..to)` read into it (a new object; `finds` is left as it was). `kOf` gives the terrain K at
+ * a coordinate (kAtHex; a test's own), asked once per coordinate per call. A chain is read oldest first, so the first
+ * seen is the first found; an earlier one is kept all the same.
+ */
+export function readFinds(finds: ChainFinds, actions: readonly ActionEvent[], from: number, to: number, kOf: (coordHex: string) => number | null = kAtHex): ChainFinds {
+  const out: ChainFinds = { ...finds, firsts: { ...finds.firsts }, arrivals: { ...finds.arrivals } }
+  if (out.stopped) return out
+  const seen = new Map<string, number | null>()
+  const note = (id: string, at: number): void => {
+    const had = out.firsts[id]
+    if (had === undefined || at < had) out.firsts[id] = at
+  }
+  const end = Math.min(to, actions.length)
+  for (let i = from; i < end; i++) {
+    const a = actions[i]!
+    out.count = i + 1
+    out.lastId = a.id
+    if (a.breaks) { out.stopped = true; break }
+    let k = seen.get(a.coordHex)
+    if (k === undefined) { k = kOf(a.coordHex); seen.set(a.coordHex, k) }
+    const neb = k === null ? null : nebulaOfK(k)
+    if (neb) note(nebulaId(neb.side, neb.tier), a.createdAt)
+    if (a.type === 'hyperjump' && a.toHeight !== undefined) {
+      const was = out.arrivals[a.toHeight]
+      if (!was || a.createdAt < was.first) out.arrivals[a.toHeight] = { height: a.toHeight, first: a.createdAt, landfall: a.plane === 0, coordHex: a.coordHex }
+      note(blockId(a.toHeight), was ? Math.min(was.first, a.createdAt) : a.createdAt)
+    }
+  }
+  return out
+}
+
+/** Whether `finds` were read from this chain (its first `count` actions end with `lastId`), so only the rest is new. */
+export function findsFit(finds: ChainFinds, actions: readonly ActionEvent[]): boolean {
+  if (finds.count === 0) return true
+  return finds.count <= actions.length && actions[finds.count - 1]?.id === finds.lastId
+}
+
+/** The landfalls arrived at (not the famous blocks, which have entries of their own), first visit first. */
+export function landfallsOf(finds: ChainFinds): Arrival[] {
+  return Object.values(finds.arrivals).filter((a) => a.landfall && !FAMOUS_BY_HEIGHT.has(a.height)).sort((a, b) => a.first - b.first || a.height - b.height)
+}
+
+// -- pins ---------------------------------------------------------------------
+
+/** The kind 0 field that holds the pinned entries' ids (store/codexPins.ts). */
+export const PIN_FIELD = 'onosendai_codex'
+/** The most entries pinned at once. */
+export const MAX_PINS = 12
+const PIN_ID = /^(?:nebula:(?:blue|red):[1-4]|rare:\d{1,3}|block:\d{1,9})$/
+
+/** The pinned ids a kind 0's content names, known ones only, each once, at most MAX_PINS. */
+export function pinsOf(content: Record<string, unknown> | null): string[] {
+  const raw = content?.[PIN_FIELD]
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  for (const id of raw) {
+    if (typeof id !== 'string' || !PIN_ID.test(id) || out.includes(id) || !entryById(id)) continue
+    out.push(id)
+    if (out.length >= MAX_PINS) break
+  }
+  return out
+}
+
+/** The content with `pins` as its pinned ids (the field removed when none), everything else as it was. */
+export function withPins(content: Record<string, unknown>, pins: readonly string[]): Record<string, unknown> {
+  const next = { ...content }
+  if (pins.length) next[PIN_FIELD] = [...pins]
+  else delete next[PIN_FIELD]
+  return next
+}

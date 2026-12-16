@@ -282,7 +282,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with its five tabs in a real browser', 
       const first = seen[0]!
       for (const [i, m] of seen.entries()) {
         const t = TABS[i]
-        expect(m.tabs.map((x) => x.word), t).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'MAKE'])
+        expect(m.tabs.map((x) => x.word), t).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'CODEX', 'MAKE'])
         expect(m.tabs.filter((x) => !x.fits).map((x) => x.word), `${t}: words cut`).toEqual([])
         expect(new Set(m.tabs.map((x) => x.top)).size, `${t}: one line`).toBe(1)
         for (const x of m.tabs) {

@@ -1,0 +1,223 @@
+/**
+ * bagCodex.test.tsx - the BAG's CODEX (terrain/BagCodex.tsx; owner, 2026-12-14): GROUND, MINING and LANDMARKS; found
+ * entries with their picture, name and first date, unfound ones a silhouette with no name; MINING the menu's stats
+ * moved whole (the same store); PIN on a found entry picked.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+;(globalThis as { window?: unknown }).window ??= globalThis
+;(globalThis as { addEventListener?: unknown }).addEventListener ??= () => {}
+;(globalThis as { removeEventListener?: unknown }).removeEventListener ??= () => {}
+if (typeof localStorage === 'undefined') {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) },
+    clear: () => { mem.clear() },
+    key: () => null,
+    get length() { return mem.size },
+  }
+}
+
+// The chain is set by each test (useCodexFinds), not read from the store's own (empty) one.
+vi.mock('../../store/codexFinds', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../store/codexFinds')>()), readCodexFinds: vi.fn(async () => {}) }))
+// The test's own pin deps stand: the live ones are never lent.
+vi.mock('../../store/codexPinsLive', () => ({ startCodexPins: () => {} }))
+vi.mock('../../lib/contacts', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/contacts')>()), followsOf: vi.fn(async () => []) }))
+
+import { createElement } from 'react'
+import { mount, textOf, type Host, type Mounted } from '../../test/elementRoot'
+import { useTerrain } from '../../store/useTerrain'
+import { useCyberspace } from '../../store/useCyberspace'
+import { emptyInventory } from '../../lib/terrain/terrainDb'
+import { InventorySheet } from '../TerrainView'
+import { bagClosed, useBagOpen } from '../bagOpen'
+import { resetCodexSection } from '../BagCodex'
+import { useCodexFinds } from '../../store/codexFinds'
+import { forgetPins, setPinDeps, useCodexPins } from '../../store/codexPins'
+import { localFor, miningRecordFor, noteMining, setMiningDeps } from '../../store/miningStats'
+import { totalsOf } from '../../lib/miningRecord'
+import { emptyFinds, readFinds, PIN_FIELD } from '../../lib/codex'
+import type { ActionEvent, NostrEvent } from '../../lib/events'
+
+const ME = useCyberspace.getInitialState().identity.pubkey
+const cls = (h: Host): string => String(h.props.className ?? '')
+const has = (h: Host, c: string): boolean => cls(h).split(' ').includes(c)
+const tiles = (m: Mounted): Host[] => m.all().filter((h) => h.type === 'li' && has(h, 'codex__tile'))
+const found = (m: Mounted): Host[] => tiles(m).filter((h) => !has(h, 'is-dark'))
+const dark = (m: Mounted): Host[] => tiles(m).filter((h) => has(h, 'is-dark'))
+/** Show a section by its chip (MINING is a bag tab's word too). */
+async function section(m: Mounted, word: string): Promise<void> {
+  const chip = m.all().find((h) => h.type === 'button' && has(h, 'codex__section') && textOf(h) === word)!
+  ;(chip.props.onClick as () => void)()
+  await new Promise((r) => setTimeout(r, 5))
+}
+const heads = (m: Mounted): string[] => m.all().filter((h) => has(h, 'codex__head')).map((h) => textOf(h))
+
+/** A coordinate (hex) standing for a place of terrain K `k`. */
+const at = (k: number, n = 0): string => (k.toString(16).padStart(2, '0') + n.toString(16).padStart(6, '0')).padEnd(64, '0')
+const kOf = (hex: string): number => parseInt(hex.slice(0, 2), 16)
+let seq = 0
+const act = (o: Partial<ActionEvent> & { coordHex: string; createdAt: number }): ActionEvent => ({ id: `a${++seq}`, pubkey: ME, type: 'hop', name: 'hop', role: 'base', plane: 0, position: { x: 0n, y: 0n, z: 0n }, prevCoordHex: null, genesisId: null, previousId: null, proofHash: null, sector: '', ...o }) as ActionEvent
+
+/** Dec 14, 2026 (UTC noon), and a day later. */
+const DEC14 = Date.UTC(2026, 11, 14, 12) / 1000
+const DEC15 = DEC14 + 86_400
+
+/** A chain that stood in a faint blue haze and a red core, and rode to the Cyber City and a landfall. */
+function chain(): ActionEvent[] {
+  return [
+    act({ type: 'spawn', coordHex: at(8), createdAt: DEC14 - 100 }),
+    act({ coordHex: at(3), createdAt: DEC14 }),
+    act({ coordHex: at(16), createdAt: DEC15 }),
+    act({ type: 'hyperjump', fromHeight: 1, toHeight: 500_000, coordHex: at(8, 1), createdAt: DEC14, plane: 1 }),
+    act({ type: 'hyperjump', fromHeight: 500_000, toHeight: 873_402, coordHex: at(8, 2), createdAt: DEC15, plane: 0 }),
+  ]
+}
+
+let store: Map<string, string>
+let sent: NostrEvent[]
+let profile: NostrEvent
+
+beforeEach(() => {
+  resetCodexSection()
+  forgetPins()
+  store = new Map()
+  setMiningDeps({ self: () => ME, live: () => false, now: () => DEC14 * 1000, storage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => { store.set(k, v) }, removeItem: (k) => { store.delete(k) } }, prefs: null })
+  for (let i = 0; i < 37; i++) noteMining({ type: 'survey', chunk: `c${i}` })
+  noteMining({ type: 'mine', kind: 42 })
+  noteMining({ type: 'mine', kind: 42 })
+  noteMining({ type: 'mine', kind: 1 })
+  useCodexFinds.setState({ owner: ME, finds: readFinds(emptyFinds(), chain(), 0, 99, kOf), reading: false })
+  sent = []
+  profile = { id: 'p', pubkey: ME, kind: 0, created_at: 1, tags: [], content: JSON.stringify({ name: 'me' }), sig: 's' }
+  setPinDeps({
+    self: () => ME,
+    live: () => true,
+    readProfile: async () => ({ event: profile, trouble: false }),
+    sign: async (t) => ({ ...t, id: `s${sent.length}`, pubkey: ME, sig: 's' }),
+    publish: async (ev) => { sent.push(ev); profile = ev; return { ok: true } },
+    now: () => DEC15 * 1000,
+  })
+  useCyberspace.setState({ live: true })
+  useTerrain.setState({ sheet: true, inventory: emptyInventory() })
+  useBagOpen.setState({ tab: 'codex' })
+})
+afterEach(() => {
+  useTerrain.setState({ sheet: false, inventory: emptyInventory() })
+  bagClosed()
+  setMiningDeps(null)
+  setPinDeps(null)
+})
+
+describe('the CODEX tab', () => {
+  it('is a worded tab in the bag, after ITEMS and before MAKE, and opens on GROUND with its three sections as chips', async () => {
+    const m = await mount(createElement(InventorySheet))
+    try {
+      const worded = m.all().filter((h) => h.type === 'button' && has(h, 'terrain-sheet__tab')).map((h) => [h.props.children].flat().filter((c) => typeof c === 'string').join(''))
+      expect(worded).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'CODEX', 'MAKE'])
+      const chips = m.all().filter((h) => h.type === 'button' && has(h, 'codex__section'))
+      expect(chips.map(textOf)).toEqual(['GROUND', 'MINING', 'LANDMARKS'])
+      // A lucide icon on each, no emoji anywhere.
+      for (const c of chips) expect(c.children.some((k) => typeof k !== 'string' && k.type === 'svg')).toBe(true)
+      expect(chips.filter((h) => has(h, 'is-on')).map(textOf)).toEqual(['GROUND'])
+      expect(m.all().map(textOf).join(' ')).not.toMatch(/[\u{1F300}-\u{1FAFF}]/u)
+    } finally { await m.unmount() }
+  })
+
+  it('GROUND: NEBULAS and RARE BLOCKS with how many of each are found; found ones by picture, name and first date', async () => {
+    const m = await mount(createElement(InventorySheet))
+    try {
+      expect(heads(m)).toEqual(['NEBULAS2 / 8', 'RARE BLOCKS1 / 8'])
+      expect(tiles(m)).toHaveLength(16)
+      const words = found(m).map((h) => textOf(h))
+      expect(words).toEqual(['Faint blue hazeDec 14, 2026', 'Red nebula coreDec 15, 2026', 'GlowcoreDec 14, 2026'])
+      // Every found tile has the 80px chamfered picture.
+      for (const t of found(m)) expect(t.children.length).toBe(1)
+      expect(m.all().filter((h) => has(h, 'chamfer') && has(h, 'codex-frame')).every((h) => (h.props.style as Record<string, string>)['--chamfer-size'] === '80px')).toBe(true)
+    } finally { await m.unmount() }
+  })
+
+  it('an unfound entry is a silhouette: no name, no date, nothing to press, and its name said nowhere', async () => {
+    const m = await mount(createElement(InventorySheet))
+    try {
+      expect(dark(m)).toHaveLength(13)
+      for (const t of dark(m)) {
+        expect(textOf(t)).toBe('')
+        expect(t.props['aria-label']).toBe('Not found yet')
+        const inside: Host[] = []
+        const walk = (h: Host): void => { inside.push(h); for (const c of h.children) if (typeof c !== 'string') walk(c) }
+        walk(t)
+        expect(inside.some((h) => h.type === 'button')).toBe(false)
+        expect(inside.some((h) => has(h, 'is-dark'))).toBe(true)
+      }
+      for (const name of ['Soft blue nebula', 'Blue nebula core', 'Voidpearl', 'Genesis shard', 'Relic shard']) expect(m.says(name), name).toBe(false)
+      for (const words of [/\bTap\b/, /\bHold\b/, /to pin/i, /coming soon/i, /SPRITES|SEEDS|ANIMALS/]) expect(m.all().map(textOf).join(' ')).not.toMatch(words)
+    } finally { await m.unmount() }
+  })
+
+  it('LANDMARKS: the famous blocks you arrived at, and every landfall, by height and first visit', async () => {
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await section(m, 'LANDMARKS')
+      expect(heads(m)).toEqual(['FAMOUS BLOCKS1 / 6', 'LANDFALLS1'])
+      expect(found(m).map((h) => textOf(h))).toEqual(['500,000Cyber CityDec 14, 2026', 'Block 873,402Dec 15, 2026'])
+      expect(dark(m)).toHaveLength(5)
+      expect(m.says('Genesis block')).toBe(false)
+      expect(m.says('210,000')).toBe(false)
+    } finally { await m.unmount() }
+  })
+
+  it('MINING: the menu\'s stats, from the same record and store, SAVED CHUNKS over them and the sync line under', async () => {
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await section(m, 'MINING')
+      // MINING the bag tab and MINING the section: the section's chip is the one on.
+      expect(m.all().filter((h) => has(h, 'codex__section') && has(h, 'is-on')).map(textOf)).toEqual(['MINING'])
+      const rec = miningRecordFor(ME)
+      expect(totalsOf(rec).c.surveys).toBe(37)
+      const tilesOf = m.all().filter((h) => has(h, 'mining__tile')).map(textOf)
+      expect(tilesOf).toContain('37Surveys')
+      expect(tilesOf).toContain('3Blocks mined')
+      expect(m.says('Glowcore')).toBe(true)
+      expect(m.says('SAVED CHUNKS (')).toBe(true)
+      expect(m.all().some((h) => has(h, 'mining__sync'))).toBe(true)
+      expect(m.all().some((h) => has(h, 'panel--mining'))).toBe(false)
+    } finally { await m.unmount() }
+  })
+
+  it('a rare block\'s first date is the MINING record\'s, kept from the first one mined', () => {
+    const rec = localFor(ME, undefined, false).rec
+    expect(rec.first.rare42).toBe(DEC14)
+    expect(rec.first.rare1).toBeUndefined()
+  })
+})
+
+describe('PIN', () => {
+  it('stands off with nothing picked; a found tile picked turns it on, and it pins to your profile: one kind 0, the pin\'s mark on the tile, UNPIN', async () => {
+    const m = await mount(createElement(InventorySheet))
+    try {
+      const pin = (): Host => m.all().find((h) => h.type === 'button' && has(h, 'codex__pin'))!
+      expect(pin().props.disabled).toBe(true)
+      expect(textOf(pin())).toBe('PIN')
+      const glow = m.all().find((h) => h.type === 'button' && has(h, 'codex__hit') && textOf(h).startsWith('Glowcore'))!
+      ;(glow.props.onClick as (e: unknown) => void)({})
+      await new Promise((r) => setTimeout(r, 5))
+      expect(pin().props.disabled).toBe(false)
+      expect(m.all().find((h) => has(h, 'codex__pinline'))!.children.map(textOf).join('|')).toMatch(/^Glowcore\|/)
+      await m.press(/^PIN$/)
+      expect(sent).toHaveLength(1)
+      expect(sent[0]!.kind).toBe(0)
+      expect(JSON.parse(sent[0]!.content)).toEqual({ name: 'me', [PIN_FIELD]: ['rare:42'] })
+      expect(useCodexPins.getState().pins).toEqual(['rare:42'])
+      expect(textOf(pin())).toBe('UNPIN')
+      expect(tiles(m).filter((h) => has(h, 'is-pinned')).map((h) => textOf(h))).toEqual(['GlowcoreDec 14, 2026'])
+      expect(m.all().some((h) => has(h, 'codex-frame__pin'))).toBe(true)
+      await m.press(/^UNPIN$/)
+      expect(useCodexPins.getState().pins).toEqual([])
+      expect(PIN_FIELD in JSON.parse(sent[1]!.content)).toBe(false)
+    } finally { await m.unmount() }
+  })
+})

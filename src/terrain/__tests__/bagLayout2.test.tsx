@@ -139,11 +139,11 @@ afterEach(() => {
 
 describe('the tabs', () => {
   it('MINING, BLUEPRINTS, SHARDS, ITEMS, then MAKE; RESOURCES is said nowhere, the menu\'s heading included', async () => {
-    expect(BAG_TABS.map((t) => t.word)).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'MAKE'])
+    expect(BAG_TABS.map((t) => t.word)).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'CODEX', 'MAKE'])
     expect(RESOURCES_LABEL).toBe('MINING')
     const m = await mount(createElement(InventorySheet))
     try {
-      expect(tabWords(m)).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'MAKE'])
+      expect(tabWords(m)).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'CODEX', 'MAKE'])
       for (const t of BAG_TABS) {
         await m.press(new RegExp(`^${t.word}`))
         expect(allText(m), `${t.word}`).not.toMatch(/RESOURCES/)

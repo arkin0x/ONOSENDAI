@@ -58,8 +58,8 @@ describe('the bag\'s tabs', () => {
     try {
       const worded = tabs(m).filter((h) => cls(h).split(' ').includes('terrain-sheet__tab'))
       // MAKE last, its B printed for a mouse (unified BAG plan, PR 6).
-      expect(worded.map((h) => [h.props.children].flat().filter((c) => typeof c === 'string').join(''))).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'MAKE'])
-      expect(String(worded[4]!.props.title)).toMatch(/\(B\)$/)
+      expect(worded.map((h) => [h.props.children].flat().filter((c) => typeof c === 'string').join(''))).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'CODEX', 'MAKE'])
+      expect(String(worded[5]!.props.title)).toMatch(/\(B\)$/)
       // CREW and ADVANCED: a lucide icon each, their word for assistive tech and as the tooltip.
       const icons = tabs(m).filter((h) => cls(h).split(' ').includes('terrain-sheet__icontab'))
       expect(icons.map(textOf)).toEqual(['CREW', 'ADVANCED'])

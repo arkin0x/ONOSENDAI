@@ -27,8 +27,9 @@
  *     asks: the timer, or the page going hidden or unloading (best effort,
  *     for when a hidden page's timer never fires), held to the same
  *     HIDE_FLOOR_MS since the last try.
- *   - Opening MINING only reads (to show the other devices), and only once
- *     the panel is unfolded and on screen, no more than once a READ_FLOOR_MS.
+ *   - Opening MINING (the Bag's CODEX, hud/MiningPanel.tsx) only reads (to
+ *     show the other devices), and only once it is on screen, no more than
+ *     once a READ_FLOOR_MS.
  * One write is one sign, plus one encrypt only the first time (to wrap a new
  * record key; one key a load, however many tries that first save takes). A
  * load costs one decrypt, at the first sync, which waits for the panel on
@@ -57,6 +58,8 @@ import {
   type Counter, type MiningRecord,
 } from '../lib/miningRecord'
 import type { PublishResult } from '../lib/relay'
+import { rareFirstKey } from '../lib/codex'
+import { rareTierOf } from '../lib/sfxFiles'
 
 /** At most one write in this long, however much changes. */
 export const WRITE_EVERY_MS = 10 * 60_000
@@ -260,6 +263,8 @@ export function noteMining(ev: MiningEvent, who?: string): void {
     case 'mine':
       add('mined')
       if (ev.kind > 0 && ev.kind < 256) k[String(ev.kind)] = (k[String(ev.kind)] ?? 0) + 1
+      // The CODEX's date for a rare block (lib/codex.ts rareFirstKey): when the first of its kind was mined.
+      if (rareTierOf(ev.kind) >= 0) { const key = rareFirstKey(ev.kind); first[key] = Math.min(first[key] ?? nowS, nowS) }
       break
     case 'place': add('placed'); if (ev.air) add('placedAir'); break
     case 'smash': add('smashes'); add(ev.bare ? 'smashBare' : 'smashCompiler'); add('smashed', ev.blocks); break
@@ -505,9 +510,9 @@ export function schedule(wait = QUIET_MS): void {
 
 /**
  * The page is going (hidden or unloading): write now when dirty, no sooner
- * than HIDE_FLOOR_MS after the last try. MINING on screen (unfolded, in
+ * than HIDE_FLOOR_MS after the last try. MINING on screen (in the CODEX, in
  * view): read only, to show the other devices, no more than once a
- * READ_FLOOR_MS; never a write, so opening the menu costs no signature.
+ * READ_FLOOR_MS; never a write, so opening it costs no signature.
  */
 export function nudgeMining(why: 'hide' | 'panel'): void {
   const D = deps

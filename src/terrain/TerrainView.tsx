@@ -104,6 +104,7 @@ import { HotbarSlots, tapSlot } from './Hotbar'
 import { mainPlacing } from '../store/mainPlace'
 import { HudLine } from './HudLine'
 import { BagShards } from './BagShards'
+import { BagCodex } from './BagCodex'
 import { bagDragProps, escapeBagDrag, useBagDrag, useBagDragGuards, useLifted, type BagLoad } from './bagDrag'
 import { BagDragGhost } from './BagDragGhost'
 import { bagClosed, noteFilled, noteRefused, showTab, useBagOpen, type BagTab, type FillTab } from './bagOpen'
@@ -424,17 +425,19 @@ function lent(tab: LentTab): () => JSX.Element | null {
 
 /**
  * The bag's tabs, as data (owner, 2026-12-03 and 2026-12-05; unified BAG plan, PR 5 and PR 6): what you have, then
- * what you can make, in one row of five worded tabs that fits a 360px phone, each as wide as its word needs. Their
+ * what you can make, in one row of worded tabs that fits a 360px phone, each as wide as its word needs. Their
  * order is the owner's (2026-12-05 evening: "So, MINING, BLUEPRINTS, SHARDS, ITEMS"), MAKE (hud/BagMake.tsx) last:
  * the blocks and tools (MINING; its id stays 'resources', never shown), the blueprints, the shards, the items. The
  * first four fill a slot (`fills`): SHARDS, ITEMS and BLUEPRINTS draw EQUIP and PLACE over their list
- * (terrain/BagPick.tsx), and MINING's tap equips.
+ * (terrain/BagPick.tsx), and MINING's tap equips. CODEX (terrain/BagCodex.tsx; owner, 2026-12-14: "the codex lives as
+ * a tab in the Bag") comes after what you have, before MAKE: what you have found.
  */
-export const BAG_TABS: ReadonlyArray<{ id: FillTab | 'make'; word: string; Panel: () => JSX.Element | null; fills: boolean }> = [
+export const BAG_TABS: ReadonlyArray<{ id: FillTab | 'codex' | 'make'; word: string; Panel: () => JSX.Element | null; fills: boolean }> = [
   { id: 'resources', word: 'MINING', Panel: BagResources, fills: true },
   { id: 'blueprints', word: 'BLUEPRINTS', Panel: lent('blueprints'), fills: true },
   { id: 'shards', word: 'SHARDS', Panel: BagShards, fills: true },
   { id: 'items', word: 'ITEMS', Panel: lent('items'), fills: true },
+  { id: 'codex', word: 'CODEX', Panel: BagCodex, fills: false },
   { id: 'make', word: 'MAKE', Panel: lent('make'), fills: false },
 ]
 

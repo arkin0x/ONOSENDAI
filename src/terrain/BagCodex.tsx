@@ -1,0 +1,204 @@
+/**
+ * BagCodex.tsx - the BAG's CODEX tab: your field guide to cyberspace (owner, 2026-12-14: "codex sounds amazing"; the
+ * living cyberspace page's codex section; rulings of 2026-12-14). What your own chain and your own records prove you
+ * have found, filled in as you explore (lib/codex.ts).
+ *
+ * Three sections, as buttons that act as tabs (hud/ui/ChipTabs.tsx, the bag's one look for a row under its tabs):
+ * - GROUND: the nebula tiers you have stood in, blue and red, faint haze to core (#1276), and the rare blocks you
+ *   have mined, Glowcore to Genesis shard.
+ * - MINING: the menu's MINING stats, moved here whole (hud/MiningPanel.tsx MiningStats): the same numbers, the same
+ *   store and sync (store/miningStats.ts), SAVED CHUNKS over them.
+ * - LANDMARKS: the famous blocks (genesis, the halvings, the Cyber City) and every Bitcoin landfall you arrived at.
+ *
+ * An entry found: its picture, its name, and when you first found it. Not found: its silhouette alone, the name kept
+ * back (hud/CodexArt.tsx). Every tile keeps the same lines whatever it holds, so nothing moves as entries are proven
+ * (the chain is read a slice at a time when the tab opens: store/codexFinds.ts).
+ *
+ * Private by default: nothing here is published. A found entry tapped is picked; PIN in the line over the tiles puts
+ * it on your profile, UNPIN takes it off (store/codexPins.ts: one signature, your kind 0, the main relay alone).
+ */
+
+import { useEffect, useState } from 'react'
+import { Landmark, Layers, Pickaxe, Pin, PinOff } from 'lucide-react'
+import {
+  CODEX_SECTIONS, FAMOUS_BLOCKS, NEBULA_ENTRIES, RARE_ENTRIES, heightWords, landfallEntry, landfallsOf, rareFirstKey,
+  type CodexEntry, type CodexSection,
+} from '../lib/codex'
+import { totalsOf } from '../lib/miningRecord'
+import { useCyberspace } from '../store/useCyberspace'
+import { useCodexFinds, readCodexFinds } from '../store/codexFinds'
+import { loadPins, togglePin, useCodexPins } from '../store/codexPins'
+import { startCodexPins } from '../store/codexPinsLive'
+import { miningRecordFor, useMiningStats } from '../store/miningStats'
+import { ChipTabs, type ChipTab } from '../hud/ui/ChipTabs'
+import { CodexArt } from '../hud/CodexArt'
+import { MiningStats, dateWords } from '../hud/MiningPanel'
+import { useEscape } from '../hooks/useEscape'
+
+const ICONS = { ground: Layers, mining: Pickaxe, landmarks: Landmark } as const
+
+const SECTION_TABS: ReadonlyArray<ChipTab<CodexSection>> = CODEX_SECTIONS.map((s) => ({ id: s.id, label: s.word, icon: ICONS[s.id] }))
+
+/** The section shown, kept for the page while the bag closes and opens. */
+let lastSection: CodexSection = 'ground'
+
+/** For tests: the next CODEX opens on GROUND. */
+export function resetCodexSection(): void {
+  lastSection = 'ground'
+}
+
+/** PIN's tooltip with nothing found picked. */
+export const PICK_FIRST = 'Choose something you found'
+
+/** One tile: an entry, whether found and when, its place (a landfall's), whether pinned. */
+interface Tile { entry: CodexEntry; first: number | null; found: boolean; coordHex?: string }
+
+export function BagCodex(): JSX.Element {
+  const [section, setSection] = useState<CodexSection>(lastSection)
+  const [picked, setPicked] = useState<string | null>(null)
+  const show = (s: CodexSection): void => { lastSection = s; setSection(s); setPicked(null) }
+  const me = useCyberspace((s) => s.identity.pubkey)
+  const events = useCyberspace((s) => s.events)
+  // What the chain proves, read from where it was left as it grows.
+  useEffect(() => {
+    if (me) void readCodexFinds(me, useCyberspace.getState().actions())
+  }, [me, events])
+  // Your pins, as your profile says (a read, never a signature).
+  useEffect(() => { startCodexPins(); void loadPins() }, [me])
+  useEscape('modal', picked !== null, () => setPicked(null))
+  return (
+    <div className="codex">
+      <div className="codex__bar">
+        <ChipTabs tabs={SECTION_TABS} value={section} onChange={show} label="Codex sections" className="codex__sections" tabClass="bagshards__chip codex__section" dataName="section" />
+      </div>
+      {section === 'mining'
+        ? <div className="codex__scroll codex__scroll--mining"><MiningStats /></div>
+        : <EntriesSection section={section} picked={picked} onPick={setPicked} />}
+    </div>
+  )
+}
+
+/** GROUND or LANDMARKS: the pin line, then the entries in their groups. */
+function EntriesSection({ section, picked, onPick }: { section: Exclude<CodexSection, 'mining'>; picked: string | null; onPick: (id: string | null) => void }): JSX.Element {
+  const me = useCyberspace((s) => s.identity.pubkey)
+  const owner = useCodexFinds((s) => s.owner)
+  const finds = useCodexFinds((s) => s.finds)
+  useMiningStats((s) => s.flips)
+  const ours = owner === me
+  const firsts = ours ? finds.firsts : {}
+  const groups: Array<{ word: string; tiles: Tile[]; total: number | null }> = []
+  if (section === 'ground') {
+    const rec = miningRecordFor(me)
+    const mined = totalsOf(rec).k
+    groups.push({ word: 'NEBULAS', total: NEBULA_ENTRIES.length, tiles: NEBULA_ENTRIES.map((e) => ({ entry: e, first: firsts[e.id] ?? null, found: firsts[e.id] !== undefined })) })
+    groups.push({
+      word: 'RARE BLOCKS',
+      total: RARE_ENTRIES.length,
+      tiles: RARE_ENTRIES.map((e) => {
+        const first = rec.first[rareFirstKey(e.block)] ?? null
+        return { entry: e, first, found: (mined[e.block] ?? 0) > 0 || first !== null }
+      }),
+    })
+  } else {
+    groups.push({ word: 'FAMOUS BLOCKS', total: FAMOUS_BLOCKS.length, tiles: FAMOUS_BLOCKS.map((e) => ({ entry: e, first: firsts[e.id] ?? null, found: firsts[e.id] !== undefined })) })
+    const landfalls = ours ? landfallsOf(finds) : []
+    groups.push({ word: 'LANDFALLS', total: null, tiles: landfalls.map((a) => ({ entry: landfallEntry(a.height), first: a.first, found: true, coordHex: a.coordHex })) })
+  }
+  const pick = groups.flatMap((g) => g.tiles).find((t) => t.found && t.entry.id === picked) ?? null
+  return (
+    <>
+      <PinLine pick={pick?.entry ?? null} />
+      <div className="codex__scroll">
+        {groups.map((g) => {
+          const found = g.tiles.filter((t) => t.found).length
+          return (
+            <section key={g.word} className="codex__group" aria-label={g.word}>
+              <h3 className="bagsection codex__head">
+                <span className="bagsection__word">{g.word}</span>
+                <span className="bagsection__rule" aria-hidden="true" />
+                <span className="codex__count">{g.total === null ? heightWords(found) : `${found} / ${g.total}`}</span>
+              </h3>
+              {g.tiles.length > 0 && (
+                <ul className="codex__grid">
+                  {g.tiles.map((t) => <CodexTile key={t.entry.id} tile={t} picked={picked === t.entry.id} onPick={onPick} />)}
+                </ul>
+              )}
+            </section>
+          )
+        })}
+      </div>
+    </>
+  )
+}
+
+/** A found entry's line under its name: when you first found it ('' when the date was never kept). */
+function firstWords(first: number | null): string {
+  return first === null ? '' : dateWords(first) ?? ''
+}
+
+function CodexTile({ tile, picked, onPick }: { tile: Tile; picked: boolean; onPick: (id: string | null) => void }): JSX.Element {
+  const pinned = useCodexPins((s) => s.pins.includes(tile.entry.id))
+  const { entry, found } = tile
+  if (!found) {
+    return (
+      <li className="codex__tile is-dark" aria-label="Not found yet">
+        <span className="codex__hit">
+          <CodexArt entry={entry} found={false} />
+          <span className="codex__name codex__name--dark" aria-hidden />
+          <span className="codex__first" />
+        </span>
+      </li>
+    )
+  }
+  const when = firstWords(tile.first)
+  const where = entry.kind === 'famous' || entry.kind === 'landfall' ? `Block ${heightWords(entry.height)}` : ''
+  return (
+    <li className={`codex__tile${picked ? ' is-picked' : ''}${pinned ? ' is-pinned' : ''}`}>
+      <button
+        type="button"
+        className="codex__hit"
+        aria-pressed={picked}
+        title={[entry.name, where !== entry.name ? where : '', when ? `First found ${when}` : ''].filter(Boolean).join(' · ')}
+        onClick={(ev) => { ev?.currentTarget?.blur?.(); onPick(picked ? null : entry.id) }}
+      >
+        <CodexArt entry={entry} found coordHex={tile.coordHex ?? null} pinned={pinned} />
+        <span className="codex__name">{entry.name}</span>
+        <span className="codex__first">{when}</span>
+      </button>
+    </li>
+  )
+}
+
+/**
+ * The line over the entries, its height kept whatever it holds: the entry picked, by name, and PIN (UNPIN when it is
+ * pinned) at the right; for a moment, why a pin did not go, in the name's place.
+ */
+function PinLine({ pick }: { pick: CodexEntry | null }): JSX.Element {
+  const said = useCodexPins((s) => s.said)
+  const busy = useCodexPins((s) => s.busy)
+  const loaded = useCodexPins((s) => s.loaded)
+  const live = useCyberspace((s) => s.live)
+  const pinned = useCodexPins((s) => (pick ? s.pins.includes(pick.id) : false))
+  // In LOCAL the button stays pressable, to say why nothing can be pinned there; LIVE, once your pins are read.
+  const ready = pick !== null && busy === null && (!live || loaded)
+  const Icon = pinned ? PinOff : Pin
+  return (
+    <div className={`terrain-sheet__sub bagpick codex__pinline${pick ? ' is-picked' : ''}`} role="status">
+      {said
+        ? <span className="bagpick__words">{said}</span>
+        : <span className="bagpick__name">{pick?.name ?? ''}</span>}
+      <span className="bagpick__acts">
+        <button
+          type="button"
+          className="bagpick__btn bagpick__place chamfered codex__pin"
+          disabled={!ready}
+          title={!pick ? PICK_FIRST : pinned ? 'Take it off your profile' : 'Show it on your profile'}
+          onClick={(ev) => { ev?.currentTarget?.blur?.(); if (pick) void togglePin(pick.id) }}
+        >
+          <Icon size={13} strokeWidth={2.25} aria-hidden />
+          {busy !== null && busy === pick?.id ? 'SIGNING' : pinned ? 'UNPIN' : 'PIN'}
+        </button>
+      </span>
+    </div>
+  )
+}

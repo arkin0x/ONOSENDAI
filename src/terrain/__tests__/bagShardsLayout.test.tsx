@@ -182,7 +182,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with SHARDS in a real browser', () => {
   for (const [name, w, h, touch] of sizes) {
     it(`${name}: five tabs that fit, search and folders over 80px tiles (three to a row from 360), nothing cut, white words; only the hotbar beside it`, async () => {
       const m = await open(shardsBag, w, h, touch, SHOTS && `${SHOTS}/after-main-shards-${name}.png`)
-      expect(m.tabs.map((t) => t.word)).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'MAKE'])
+      expect(m.tabs.map((t) => t.word)).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'CODEX', 'MAKE'])
       expect(m.tabs.filter((t) => !t.fits)).toEqual([])
       onlyTheHotbar(m, w, h)
       expect(m.bar).toBe(true)

@@ -294,9 +294,37 @@ export function buildAtlas(): Uint8Array<ArrayBuffer> {
   return data
 }
 
+/**
+ * The Genesis shard's strips in its HUD picture: a saturated warm gold, flat (no glow), the middle bar's two columns a
+ * darker and a lighter gold so the bar reads as a polished edge. In the scene the strips are the hyperspace gold
+ * (terrain/terrainMaterial.ts goldStrip), but drawn from the atlas tile into a 40 px hotbar slot they glowed to white
+ * over the white facets. Owner, 2026-12-16: "the icon in the bag and in the hot bar is impossible to distinguish: the
+ * white and the gold just bleed together into what looks like a white square ... Even if it's just a gold color, it
+ * doesn't have to be reflective in the hot bar".
+ */
+export const GENESIS_ICON_GOLD: Rgb = [214, 150, 26]
+export const GENESIS_ICON_GOLD_DARK: Rgb = [168, 106, 12]
+export const GENESIS_ICON_GOLD_LIGHT: Rgb = [236, 178, 52]
+
+/**
+ * A kind's tile as the HUD draws it (tileUrl: the hotbar, the bag, cards): makeTile's, except the Genesis shard's gold
+ * strips, which are GENESIS_ICON_GOLD with no glow. The atlas (buildAtlas), so every placed or held block, keeps
+ * makeTile's own pixels.
+ */
+export function makeIconTile(kind: BlockKind, face: number): Px[] {
+  const t = makeTile(kind, face)
+  if (kind === UNKNOWN_KIND || kind.id !== 197) return t
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    if (!(x === y || x + y === 15 || x === 7 || x === 8)) continue
+    const c = x === 7 ? GENESIS_ICON_GOLD_DARK : x === 8 ? GENESIS_ICON_GOLD_LIGHT : GENESIS_ICON_GOLD
+    t[y * 16 + x] = [c[0], c[1], c[2], 0]
+  }
+  return t
+}
+
 const urls = new Map<string, string>()
 
-/** A kind's tile as a picture for the HUD (a data URL), drawn once; '' where there is no canvas. */
+/** A kind's tile as a picture for the HUD (a data URL, makeIconTile), drawn once; '' where there is no canvas. */
 export function tileUrl(kind: BlockKind, face = 1): string {
   const key = `${kind.index}:${face}`
   const had = urls.get(key)
@@ -308,7 +336,7 @@ export function tileUrl(kind: BlockKind, face = 1): string {
     const ctx = canvas.getContext('2d')
     if (ctx) {
       const img = ctx.createImageData(TILE, TILE)
-      makeTile(kind, face).forEach((p, i) => {
+      makeIconTile(kind, face).forEach((p, i) => {
         // The glow brightens the picture, as the scene draws it.
         const g = 1 + p[3] * 0.6
         img.data[i * 4] = Math.min(255, p[0] * g); img.data[i * 4 + 1] = Math.min(255, p[1] * g); img.data[i * 4 + 2] = Math.min(255, p[2] * g); img.data[i * 4 + 3] = 255

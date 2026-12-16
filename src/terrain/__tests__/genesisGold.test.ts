@@ -7,7 +7,7 @@
  * the gold; and a Z+ face, seen straight on, shows the black sun in its strips.
  */
 import { describe, expect, it } from 'vitest'
-import { ATLAS, CELL, PER_ROW, buildAtlas, makeTile } from '../../lib/terrain/tiles'
+import { ATLAS, CELL, PER_ROW, TILE_KINDS, buildAtlas, makeIconTile, makeTile } from '../../lib/terrain/tiles'
 import { KINDS } from '../../lib/terrain/blocks'
 import { Matrix3, Matrix4, Vector3, type WebGLProgramParametersWithUniforms } from 'three'
 import { GOLD_FUNCTIONS, GOLD_METAL, GOLD_SKY_FRAME, SUN_INNER, goldEnv, setGoldSkyAxes } from '../../scene/goldEnv'
@@ -192,5 +192,42 @@ describe('the Genesis shard in the hyperspace gold', () => {
     }
     expect(moat + blooms).toBe(256 - 60)
     expect(blooms).toBeGreaterThan(moat)
+  })
+
+  // Owner, 2026-12-16, of the preview: "the icon in the bag and in the hot bar is impossible to distinguish: the white
+  // and the gold just bleed together into what looks like a white square ... Even if it's just a gold color, it doesn't
+  // have to be reflective in the hot bar". The HUD picture (tileUrl) draws the strips a flat saturated gold; the atlas,
+  // so every placed or held block, keeps the tile's own pixels.
+  it('the HUD picture draws the strips a gold that stands off the white, and only the HUD picture', () => {
+    // As tileUrl draws a pixel: the glow brightens it.
+    const shown = (p: readonly number[]): number[] => [0, 1, 2].map((i) => Math.min(255, p[i] * (1 + p[3] * 0.6)))
+    const strip = (x: number, y: number): boolean => x === y || x + y === 15 || x === 7 || x === 8
+    for (let face = 0; face < 3; face++) {
+      const icon = makeIconTile(GENESIS, face), tile = makeTile(GENESIS, face)
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+        const i = y * 16 + x
+        if (!strip(x, y)) { expect(icon[i], `facet ${x},${y}`).toEqual(tile[i]); continue }
+        const [r, g, b] = shown(icon[i])
+        expect(icon[i][3], `flat at ${x},${y}`).toBe(0)
+        // Saturated and warm, and far darker than the facets (which show near white): it reads at 40 px.
+        expect(r - b, `gold at ${x},${y}`).toBeGreaterThan(150)
+        expect(r).toBeGreaterThan(g)
+        expect(lum([r, g, b]), `darker at ${x},${y}`).toBeLessThan(0.75)
+        // The old picture's strip glowed to near white: that is what bled into the facets.
+        expect(lum(shown(tile[i]))).toBeGreaterThan(0.9)
+      }
+    }
+    // Every other kind's HUD picture is its tile, as before.
+    for (const k of TILE_KINDS) if (k.id !== 197) for (let face = 0; face < 3; face++) expect(makeIconTile(k, face)).toEqual(makeTile(k, face))
+    // The atlas is the tile's own pixels (the strips glowing as drawn), never the HUD gold: the placed and held block are as they were.
+    const atlas = buildAtlas()
+    for (let face = 0; face < 3; face++) {
+      const t = makeTile(GENESIS, face), ti = GENESIS.index * 3 + face
+      const ox = (ti % PER_ROW) * CELL + 8, oy = Math.floor(ti / PER_ROW) * CELL + 8
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+        const o = ((oy + y) * ATLAS + ox + x) * 4, p = t[y * 16 + x]
+        expect([atlas[o], atlas[o + 1], atlas[o + 2], atlas[o + 3]]).toEqual([...[0, 1, 2].map((c) => Math.round(p[c])), Math.round(255 * (1 - p[3]))])
+      }
+    }
   })
 })

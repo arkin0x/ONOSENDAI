@@ -35,7 +35,7 @@
  * moves anything under the row.
  */
 
-import { useEffect } from 'react'
+import { useEffect, useId } from 'react'
 import { Check, DoorClosed, DoorOpen, LogOut } from 'lucide-react'
 import { useSpeakeasies } from '../hooks/useSpeakeasies'
 import { useRelayPlacement } from '../hooks/useRelayPlacement'
@@ -77,12 +77,13 @@ function Row({ s, on }: { s: Speakeasy; on: boolean }): JSX.Element {
   const label = speakeasyLabel(s)
   const meta = s.name ? `${shortRegion(s.region)} · ${speakeasySize(s)}` : speakeasySize(s)
   return (
-    <li className={`presence__row speakeasylist__row${on ? ' is-active' : ''}`}>
+    <div className={`presence__row speakeasylist__row${on ? ' is-active' : ''}`}>
       <button
         type="button"
+        role="radio"
         className="speakeasylist__pick"
         onClick={() => { enterSpeakeasy(s) }}
-        aria-pressed={on}
+        aria-checked={on}
         title={on ? `Inside ${label}` : `Enter ${label}`}
       >
         <span className="speakeasylist__mark" aria-hidden>{on ? <DoorOpen size={13} strokeWidth={2.25} /> : <DoorClosed size={13} strokeWidth={2.25} />}</span>
@@ -92,7 +93,7 @@ function Row({ s, on }: { s: Speakeasy; on: boolean }): JSX.Element {
         </span>
         {on && <Check className="speakeasylist__on" size={13} strokeWidth={2.5} aria-hidden />}
       </button>
-    </li>
+    </div>
   )
 }
 
@@ -111,6 +112,7 @@ export function SpeakeasyChip(): JSX.Element | null {
   useEffect(() => () => setStatusPanel('speakeasy', false), [])
   // The open list right under this chip, wherever it sits in the row (statusPanels.ts placeDropUnderChip).
   const dropRef = useDropUnderChip()
+  const listId = useId()
   if (!shown) return null
   const rows = speakeasyRows(here, active)
   const name = active ? active.label : speakeasyLabel(rows[0])
@@ -125,6 +127,7 @@ export function SpeakeasyChip(): JSX.Element | null {
         className={`statchip statchip--speakeasy chamfered${active ? ' is-active' : ''}${open ? ' is-open' : ''}`}
         onClick={() => setStatusPanel('speakeasy', !open)}
         aria-expanded={open}
+        aria-controls={open ? listId : undefined}
         aria-label={label}
         title={active ? `Speakeasy: ${name}` : rows.map(speakeasyLabel).join(', ')}
       >
@@ -133,22 +136,25 @@ export function SpeakeasyChip(): JSX.Element | null {
         {more > 0 && <span className="statchip__plus">+{more}</span>}
       </button>
       {open && (
-        <div ref={dropRef} className="hyperbar presence is-open hudplate hudpanel chamfered speakeasylist">
+        <div ref={dropRef} id={listId} className="hyperbar presence is-open hudplate hudpanel chamfered speakeasylist">
           <div className="presence__droptop">
             <span className="hyperbar__label">{rows.length === 1 ? 'SPEAKEASY' : `${rows.length} SPEAKEASIES`}</span>
             <span className="presence__dropacts"><ModalClose onClose={close} title="Close (Esc)" /></span>
           </div>
-          <ul className="presence__list speakeasylist__list">
-            {rows.map((s) => <Row key={s.url} s={s} on={active?.relay === s.url} />)}
+          <div className="presence__list speakeasylist__list">
+            {/* One speakeasy at a time: a radio group, the active one checked; EXIT after it, a plain button. */}
+            <div className="speakeasylist__group" role="radiogroup" aria-label="Speakeasies here">
+              {rows.map((s) => <Row key={s.url} s={s} on={active?.relay === s.url} />)}
+            </div>
             {active && (
-              <li className="presence__row speakeasylist__row speakeasylist__row--exit">
+              <div className="presence__row speakeasylist__row speakeasylist__row--exit">
                 <button type="button" className="speakeasylist__pick" onClick={exitSpeakeasy} title="Back to normal cyberspace">
                   <span className="speakeasylist__mark" aria-hidden><LogOut size={13} strokeWidth={2.25} /></span>
                   <span className="presence__who"><span className="presence__name">EXIT</span></span>
                 </button>
-              </li>
+              </div>
             )}
-          </ul>
+          </div>
         </div>
       )}
     </div>

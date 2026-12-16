@@ -20071,6 +20071,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   --hudpanel-top: calc(var(--chip-foot, var(--statusrow-h, var(--row-h, 44px))) + 6px);
 }
 .speakeasylist .presence__list { margin-top: 4px; max-height: min(220px, 34vh); }
+/* The radio group lays its rows out in the list's own column, as if it were not there. */
+.speakeasylist__group { display: contents; }
 .speakeasylist__row.is-active { box-shadow: inset 2px 0 0 var(--speakeasy-red); }
 .speakeasylist__pick {
   flex: 1 1 auto; min-width: 0; min-height: 34px;

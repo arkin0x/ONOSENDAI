@@ -12,12 +12,12 @@ const NONE: Speakeasy[] = []
 
 /**
  * The speakeasies holding `coord` (null: none, and nothing asked), longest
- * region first. `watching`: the list is open, so a head that stays put is
+ * region first. `watching`: the list is open, so a place that stays put is
  * asked about again when its answer expires.
  *
  * The lookup's list is filtered against `coord` here, at render: the Hud
  * unmounts when the menu closes, and the first render after it mounts again
- * comes before the effect that tells the lookup where the head is now. Without
+ * comes before the effect that tells the lookup where the place is now. Without
  * this, a speakeasy left while the menu was closed flashed back for a frame.
  */
 export function useSpeakeasies(coord: string | null, watching = false, from: SpeakeasyLookup = lookup): Speakeasy[] {

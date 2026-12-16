@@ -255,9 +255,7 @@ export function PositionPanel(): JSX.Element {
         the coordinate of your chain head. K is the place's terrain height,
         0 to 16: the higher it is, the more work a hop there takes. Tap any
         figure to copy it. LINK copies a link that opens ONOSENDAI looking at your avatar. To look
-        somewhere else without moving, use the View panel. While LIVE and
-        inside a speakeasy, a private relay for that region, a red door shows
-        at the top left: tap it to enter.
+        somewhere else without moving, use the View panel.
       </Explanation>
     </section>
   )

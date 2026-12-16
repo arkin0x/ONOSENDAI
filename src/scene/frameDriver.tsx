@@ -15,6 +15,7 @@
 import { useSmashFx } from '../store/useSmashFx'
 import { fuseBurning, useQuarry } from '../store/useQuarry'
 import { flaresAnimating } from './flareFrames'
+import { glintsRamping } from './glintRamp'
 import { useFlares } from '../store/useFlares'
 import { dropsFlying } from '../store/quarryHoming'
 import { portalsAnimating } from './portalRegistry'
@@ -75,6 +76,8 @@ export function viewBusy(): boolean {
   // A beacon flare's fuse or plume near and on screen: it moves every frame (scene/flareFrames.ts; still under reduced
   // motion). One further off, or off screen, holds still and asks for nothing.
   if (flaresAnimating()) return true
+  // A far glint easing in after it appeared or the zoom changed (scene/FarShardGlints.tsx GLINT_RAMP_MS).
+  if (glintsRamping(performance.now())) return true
   for (const _ in useOpenCeremony.getState().playing) return true
   return false
 }

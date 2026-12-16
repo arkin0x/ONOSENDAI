@@ -22,12 +22,13 @@ import { projScaleOf } from '../../lib/markerSize'
 import { r3fRoot } from '../../test/r3fRoot'
 import { FOV } from '../camera'
 import { DOT_STEP_PX, DOT_STEPS_MIN, FarCull, farCullEntry, setShard, shardColour, type FarCullEntry } from '../farCull'
-import { FIRST_GLINTS, FarShardGlints, GLINT_FLARE_GLSL, MAX_CATCHES, STAR_PX, glintBuffers, glintCatches, glintFlare, glintMaterial, writeGlints, type GlintBuffers, type GlintShard } from '../FarShardGlints'
+import { FIRST_GLINTS, FarShardGlints, GLINT_FLARE_GLSL, GLINT_RAMP_MS, MAX_CATCHES, STAR_PX, glintBuffers, glintCatches, glintFlare, glintMaterial, glintRamp, groupGlints, writeGlints, type GlintBuffers, type GlintEye, type GlintShard } from '../FarShardGlints'
+import { glintsRamping } from '../glintRamp'
 import { farCullDoublings } from '../TapTarget'
 import { culledForSize, drawableShards, farCullUnits, farGlintShards, nearEdge, placeShard } from '../WorldShards'
 
 /** The attributes a glint writes. */
-const ATTRS = ['position', 'aColor', 'aSteps', 'aCatch0', 'aCatch1', 'aCatch2'] as const
+const ATTRS = ['position', 'aColor', 'aSteps', 'aCatch0', 'aCatch1', 'aCatch2', 'aBirth'] as const
 
 /** GLSL's smoothstep, for running the shader's text. */
 function smoothstepRef(e0: number, e1: number, x: number): number {
@@ -247,6 +248,15 @@ describe('the glints\' buffers', () => {
 
 describe('the flare', () => {
   const keysN = Array.from({ length: 200 }, (_, i) => (i * 2654435761 >>> 0).toString(16).padStart(64, '0'))
+  /** A desktop's aspect and a tall phone's. */
+  const ASPECTS = [1440 / 900, 390 / 844]
+  /** How far the screen reaches along a line's normal at `angle`, at `aspect`. */
+  const reach = (angle: number, aspect: number) => Math.abs(Math.cos(angle)) * aspect + Math.abs(Math.sin(angle))
+  /** The point of catch `k` nearest the screen's centre. */
+  const onLine = (c: Float32Array, k: number, aspect: number): [number, number] => {
+    const a = c[k * 4]!, o = c[k * 4 + 1]! * reach(a, aspect)
+    return [o * Math.cos(a), o * Math.sin(a)]
+  }
 
   it('the shader\'s text and glintFlare give the same answers', () => {
     // GLINT_FLARE_GLSL run as JavaScript: its types dropped, its built-ins named.
@@ -254,61 +264,163 @@ describe('the flare', () => {
       .replace(/\b(?:float|vec2|vec4)\s+(\w+)\s*\(/g, 'function $1(')
       .replace(/\b(?:float|vec2|vec4)\s+(\w+)/g, '$1')
       .replace(/\b(abs|cos|sin)\(/g, 'Math.$1(')
-    const run = new Function('smoothstep', `${js}\nreturn glintFlare`)(smoothstepRef) as (p: { x: number; y: number }, ...c: Array<{ x: number; y: number; z: number; w: number }>) => number
+    const run = new Function('smoothstep', `${js}\nreturn glintFlare`)(smoothstepRef) as (p: { x: number; y: number }, a: object, b: object, c: object, aspect: number) => number
     const v4 = (c: Float32Array, k: number) => ({ x: c[k * 4]!, y: c[k * 4 + 1]!, z: c[k * 4 + 2]!, w: c[k * 4 + 3]! })
     let flared = 0
-    for (const key of keysN) {
-      const c = glintCatches(key)
-      for (let i = 0; i < 40; i++) {
-        const x = Math.sin(i * 12.9898) * 1.6, y = Math.cos(i * 78.233)
-        const a = glintFlare(x, y, c)
-        const b = run({ x, y }, v4(c, 0), v4(c, 1), v4(c, 2))
-        expect(Math.abs(a - b)).toBeLessThan(1e-9)
-        if (a > 0) flared++
+    for (const aspect of ASPECTS) {
+      for (const key of keysN) {
+        const c = glintCatches(key)
+        for (let i = 0; i < 40; i++) {
+          const x = Math.sin(i * 12.9898) * aspect, y = Math.cos(i * 78.233)
+          const a = glintFlare(x, y, c, aspect)
+          const b = run({ x, y }, v4(c, 0), v4(c, 1), v4(c, 2), aspect)
+          expect(Math.abs(a - b)).toBeLessThan(1e-9)
+          if (a > 0) flared++
+        }
+        const [x, y] = onLine(c, 0, aspect)
+        expect(Math.abs(glintFlare(x, y, c, aspect) - run({ x, y }, v4(c, 0), v4(c, 1), v4(c, 2), aspect))).toBeLessThan(1e-9)
       }
     }
     expect(flared).toBeGreaterThan(0)
   })
 
   it('is a full star on a glint\'s first catch line, and 0 away from all of them', () => {
-    for (const key of keysN.slice(0, 50)) {
-      const c = glintCatches(key)
-      const [ang, off] = [c[0]!, c[1]!]
-      // The point of the first line nearest the centre.
-      expect(glintFlare(off * Math.cos(ang), off * Math.sin(ang), c)).toBeCloseTo(1, 5)
-      // Far off every line: a point.
-      const far = (x: number, y: number) => [0, 1, 2].every((k) => Math.abs(x * Math.cos(c[k * 4]!) + y * Math.sin(c[k * 4]!) - c[k * 4 + 1]!) >= c[k * 4 + 2]! || c[k * 4 + 3] === 0)
-      let found = 0
-      for (let i = 0; i < 200 && found < 5; i++) {
-        const x = Math.sin(i * 3.1) * 1.5, y = Math.cos(i * 1.7) * 0.95
-        if (!far(x, y)) continue
-        expect(glintFlare(x, y, c)).toBe(0)
-        found++
+    for (const aspect of ASPECTS) {
+      for (const key of keysN.slice(0, 50)) {
+        const c = glintCatches(key)
+        const [px, py] = onLine(c, 0, aspect)
+        expect(glintFlare(px, py, c, aspect)).toBeCloseTo(1, 5)
+        // Far off every line: a point.
+        const far = (x: number, y: number) => [0, 1, 2].every((k) => c[k * 4 + 3] === 0 || Math.abs(x * Math.cos(c[k * 4]!) + y * Math.sin(c[k * 4]!) - c[k * 4 + 1]! * reach(c[k * 4]!, aspect)) >= c[k * 4 + 2]!)
+        let found = 0
+        for (let i = 0; i < 200 && found < 5; i++) {
+          const x = Math.sin(i * 3.1) * aspect * 0.95, y = Math.cos(i * 1.7) * 0.95
+          if (!far(x, y)) continue
+          expect(glintFlare(x, y, c, aspect)).toBe(0)
+          found++
+        }
+        expect(found).toBeGreaterThan(0)
       }
-      expect(found).toBeGreaterThan(0)
+    }
+  })
+
+  it('every catch line crosses the screen, a tall phone\'s too, so every glint can flare', () => {
+    for (const aspect of [...ASPECTS, 0.3, 3]) {
+      for (let i = 0; i < 300; i++) {
+        const c = glintCatches(`shard-${i}`)
+        for (let k = 0; k < MAX_CATCHES; k++) {
+          const strength = c[k * 4 + 3]!
+          if (strength === 0) continue
+          // Along the line, some place on screen is its full catch.
+          const [px, py] = onLine(c, k, aspect)
+          const tx = -Math.sin(c[k * 4]!), ty = Math.cos(c[k * 4]!)
+          let best = 0
+          for (let t = -4; t <= 4; t += 0.005) {
+            const x = px + t * tx, y = py + t * ty
+            if (Math.abs(x) > aspect || Math.abs(y) > 1) continue
+            const one = new Float32Array(12)
+            one.set(c.subarray(k * 4, k * 4 + 4))
+            one[6] = 1; one[10] = 1
+            best = Math.max(best, glintFlare(x, y, one, aspect))
+          }
+          expect(best, `shard-${i} line ${k} at aspect ${aspect}`).toBeCloseTo(strength, 3)
+        }
+      }
     }
   })
 
   it('leaves most of the screen a point: a glint is a star over a small share of where it can stand', () => {
-    let star = 0, total = 0
-    for (const key of keysN) {
-      const c = glintCatches(key)
-      for (let y = -0.95; y <= 0.95; y += 0.1) for (let x = -1.55; x <= 1.55; x += 0.1) { total++; if (glintFlare(x, y, c) > 0) star++ }
+    for (const aspect of ASPECTS) {
+      let star = 0, total = 0
+      for (const key of keysN) {
+        const c = glintCatches(key)
+        for (let y = -0.95; y <= 0.95; y += 0.05) for (let x = -aspect * 0.97; x <= aspect * 0.97; x += 0.05) { total++; if (glintFlare(x, y, c, aspect) > 0) star++ }
+      }
+      expect(star / total).toBeGreaterThan(0.01)
+      expect(star / total).toBeLessThan(0.2)
     }
-    expect(star / total).toBeGreaterThan(0.01)
-    expect(star / total).toBeLessThan(0.15)
   })
 
   it('rises and falls smoothly as a glint crosses its line: no step between nearby places', () => {
     const c = glintCatches(keysN[3]!)
-    const [ang, off] = [c[0]!, c[1]!]
-    const nx = Math.cos(ang), ny = Math.sin(ang)
-    let last = glintFlare((off - 0.2) * nx, (off - 0.2) * ny, c)
+    const [px, py] = onLine(c, 0, 1)
+    const nx = Math.cos(c[0]!), ny = Math.sin(c[0]!)
+    let last = glintFlare(px - 0.2 * nx, py - 0.2 * ny, c)
     for (let t = -0.2; t <= 0.2; t += 0.001) {
-      const f = glintFlare((off + t) * nx, (off + t) * ny, c)
+      const f = glintFlare(px + t * nx, py + t * ny, c)
       expect(Math.abs(f - last)).toBeLessThan(0.05)
       last = f
     }
+  })
+})
+
+describe('easing in', () => {
+  it('is 0 at birth and the whole flare from GLINT_RAMP_MS, rising smoothly between', () => {
+    expect(glintRamp(0)).toBe(0)
+    expect(glintRamp(-50)).toBe(0)
+    expect(glintRamp(GLINT_RAMP_MS)).toBe(1)
+    expect(glintRamp(GLINT_RAMP_MS * 10)).toBe(1)
+    let last = 0
+    for (let t = 0; t <= GLINT_RAMP_MS; t += 5) {
+      const r = glintRamp(t)
+      expect(r).toBeGreaterThanOrEqual(last)
+      expect(r - last).toBeLessThan(0.05)
+      last = r
+    }
+    // The shader's ramp is the same smoothstep.
+    expect(glintMaterial().vertexShader).toContain('smoothstep(0.0, uRampMs, uNow - aBirth)')
+  })
+
+  it('starts when a glint appears and when the zoom changes; a glint that stays keeps its birth', () => {
+    const g = (key: string): GlintShard => ({ key, centre: [0, 0, 0], color: [1, 1, 1] })
+    let buf = writeGlints([g('a'), g('b')], glintBuffers(FIRST_GLINTS), { now: 1000, zoom: 22 })
+    expect(Array.from(buf.births.subarray(0, 2))).toEqual([1000, 1000])
+    expect(glintsRamping(1000 + GLINT_RAMP_MS - 1)).toBe(true)
+    buf = writeGlints([g('b'), g('a'), g('c')], buf, { now: 2000, zoom: 22 })
+    expect(Array.from(buf.births.subarray(0, 3))).toEqual([1000, 1000, 2000])
+    expect(glintsRamping(2000 + GLINT_RAMP_MS - 1)).toBe(true)
+    expect(glintsRamping(2000 + GLINT_RAMP_MS)).toBe(false)
+    buf = writeGlints([g('b'), g('a'), g('c')], buf, { now: 3000, zoom: 23 })
+    expect(Array.from(buf.births.subarray(0, 3))).toEqual([3000, 3000, 3000])
+    // Gone and back: born again.
+    buf = writeGlints([g('a')], buf, { now: 4000, zoom: 23 })
+    buf = writeGlints([g('a'), g('b')], buf, { now: 5000, zoom: 23 })
+    expect(Array.from(buf.births.subarray(0, 2))).toEqual([3000, 5000])
+  })
+})
+
+describe('glints stacked on one spot', () => {
+  const eye: GlintEye = { x: 0, y: 0, z: 10, radPerPx: 1 / projScaleOf(900, FOV) }
+  const stack = Array.from({ length: 30 }, (_, i): GlintShard => ({ key: `town-${i}`, centre: [1e-6 * i, -1e-6 * i, 0], color: [1, 1, 1] }))
+
+  it('flare as one: at any place on screen, at most one of 30 is a star', () => {
+    const buf = writeGlints(stack, glintBuffers(FIRST_GLINTS), { eye })
+    const own = (i: number): Float32Array => {
+      const out = new Float32Array(12)
+      for (let k = 0; k < MAX_CATCHES; k++) out.set(buf.catches[k]!.subarray(i * 4, i * 4 + 4), k * 4)
+      return out
+    }
+    let somewhere = 0
+    for (const aspect of [1.6, 0.46]) {
+      for (let y = -0.98; y <= 0.98; y += 0.02) {
+        for (let x = -aspect; x <= aspect; x += 0.02) {
+          let stars = 0
+          for (let i = 0; i < stack.length; i++) if (glintFlare(x, y, own(i), aspect) > 0) stars++
+          expect(stars).toBeLessThanOrEqual(1)
+          if (stars) somewhere++
+        }
+      }
+    }
+    // The leader still flares.
+    expect(somewhere).toBeGreaterThan(0)
+  })
+
+  it('apart, every glint keeps its own lines', () => {
+    const apart = Array.from({ length: 10 }, (_, i): GlintShard => ({ key: `far-${i}`, centre: [i - 5, (i % 3) - 1, 0], color: [1, 1, 1] }))
+    expect(Array.from(groupGlints(apart, eye))).toEqual(apart.map((_, i) => i))
+    expect(Array.from(groupGlints(stack, eye)).every((l) => l === 0)).toBe(true)
+    // Without a camera, nothing is grouped.
+    expect(Array.from(groupGlints(stack, undefined))).toEqual(stack.map((_, i) => i))
   })
 })
 

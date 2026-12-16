@@ -379,7 +379,7 @@ export function WorldShards({ axes }: Props): JSX.Element | null {
   return (
     <>
       {placed.map((w) => <PlacedShard key={w.key} w={w} birth={births[w.key]} moving={w.key === moving} occludes hidden={nearEdge(w) > reach} cull />)}
-      <FarShardGlints glints={glints} />
+      <FarShardGlints glints={glints} zoom={scaleExp} />
     </>
   )
 }

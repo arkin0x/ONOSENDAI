@@ -24,10 +24,19 @@
  * view moves every glint across the screen, each crossing its own lines at
  * its own moments, so no two flare together and nothing falls on a grid.
  *
+ * Nothing pops. A glint that appears (its shard just too small, or just
+ * found), and every glint when the zoom changes (each jumps to a new place on
+ * screen), eases its flare in from nothing over GLINT_RAMP_MS: a dot does not
+ * turn into a star in one frame. And glints stacked on one spot (a whole town
+ * a few pixels across) share one flare: only the first of them has catch
+ * lines (groupGlints), so the stack is a point, then a star, then a point, as
+ * one glint is, and never a star for good.
+ *
  * Every glint is one point in one points draw. The flare is worked out in the
  * vertex shader from where the glint lands on screen, which three's matrices
- * already give: no uniform and no buffer is written for it in a frame. The
- * list (with each glint's catch lines) is written only when it changes
+ * already give, and the time: the one thing written in a frame is the time
+ * uniform, a whole number of ms (no allocation). The list (with each glint's
+ * catch lines, birth time and group) is written only when it changes
  * (WorldShards works it out when the anchor, the zoom, the view or the world
  * changes), and only the part of each buffer in use is sent. The buffers grow
  * by doubling and are never made smaller, so shards coming and going reuse
@@ -35,11 +44,15 @@
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { BufferAttribute, DynamicDrawUsage, Vector2, type BufferGeometry, type Points, type ShaderMaterial, type WebGLRenderer } from 'three'
+import { useThree } from '@react-three/fiber'
+import { BufferAttribute, DynamicDrawUsage, Vector2, type BufferGeometry, type PerspectiveCamera, type Points, type ShaderMaterial, type WebGLRenderer } from 'three'
 import { createDiscMaterial, sizeDisc } from './pointDisc'
 import { DOTS_ORDER } from './shardFaces'
 import { DOT_STEP_PX, DOT_STEPS_MIN } from './farCull'
 import { DISC_SIZE_LINE, FAR_SHARD_DOT, dotBuffers, type DotBuffers } from './FarShardDots'
+import { glintsRampUntil } from './glintRamp'
+import { projScaleOf } from '../lib/markerSize'
+import { FOV } from './camera'
 
 /** One shard drawn as a glint: where it stands in the render frame, and its colour (farCull shardColour), 0..1. */
 export interface GlintShard {
@@ -58,10 +71,19 @@ export const STAR_PX = 28
 /** A catch line's half-width, in screen heights over two (the screen is 2 tall), narrowest and widest: about 16 to 32 px on a 900 px tall screen. */
 export const CATCH_WIDTH_MIN = 0.035
 export const CATCH_WIDTH_MAX = 0.07
-/** How far a catch line's middle sits from the screen's centre, at most, in the same units: on screen at every aspect. */
+/**
+ * How far a catch line's middle sits from the screen's centre, at most, as a
+ * share of how far the screen reaches along the line's normal (its half-width
+ * times the aspect along x, 1 along y): so every line crosses the screen at
+ * every aspect, a tall phone's included, and every glint can flare.
+ */
 export const CATCH_OFFSET_MAX = 0.8
 /** The weakest catch: a glint's first catch is a full star, its others from this to full. */
 export const CATCH_STRENGTH_MIN = 0.45
+/** How long a glint's flare takes to ease in after it appears or the zoom changes, ms. */
+export const GLINT_RAMP_MS = 350
+/** Glints closer together than this on screen, CSS px, share one flare (groupGlints). */
+export const GROUP_PX = 4
 
 /** FNV-1a of a string, 32 bits. */
 function fnv1a(s: string): number {
@@ -89,8 +111,9 @@ function seeded(seed: number): () => number {
  * A glint's catch lines, from its shard's key alone, so a shard catches the
  * light at the same turns every time: one to three of them, each four numbers
  * (its normal's angle, radians; its distance from the screen's centre along
- * that normal; its half-width; its strength), in screen units where the
- * screen is 2 tall and as wide as its aspect makes it. The first is a full
+ * that normal, as a share of the screen's reach that way; its half-width; its
+ * strength), in screen units where the screen is 2 tall and as wide as its
+ * aspect makes it. The first is a full
  * star; a missing one is all zeros but its width (strength 0, never catches).
  */
 export function glintCatches(key: string): Float32Array {
@@ -110,20 +133,23 @@ export function glintCatches(key: string): Float32Array {
 
 /**
  * The flare, 0 (a point) to 1 (a full star), for a glint at `p` on screen
- * (x times the aspect, y; the screen 2 tall) with catch lines `a`, `b`, `c`
- * (glintCatches). Each line gives a smooth bump, its strength where the glint
+ * (x times the aspect, y; the screen 2 tall) of aspect `aspect` (width over
+ * height) with catch lines `a`, `b`, `c` (glintCatches). A line's place is a
+ * share of the screen's reach along its normal (|cos| times the aspect plus
+ * |sin|), so it crosses the screen at every aspect. Each line gives a smooth bump, its strength where the glint
  * is on the line and 0 from its width out; the bumps combine as lights do
  * (one less the product of what each leaves), so two catching at once never
  * pass 1 and nothing pops. The one source of the rule: the shader is this
  * text, and glintFlare below is held to it by a test (farGlints.test.ts).
  */
 export const GLINT_FLARE_GLSL = /* glsl */ `
-float glintCatch(vec2 p, vec4 c) {
-  float u = abs(p.x * cos(c.x) + p.y * sin(c.x) - c.y) / c.z;
+float glintCatch(vec2 p, vec4 c, float aspect) {
+  float reach = abs(cos(c.x)) * aspect + abs(sin(c.x));
+  float u = abs(p.x * cos(c.x) + p.y * sin(c.x) - c.y * reach) / c.z;
   return c.w * (1.0 - smoothstep(0.0, 1.0, u));
 }
-float glintFlare(vec2 p, vec4 a, vec4 b, vec4 c) {
-  return 1.0 - (1.0 - glintCatch(p, a)) * (1.0 - glintCatch(p, b)) * (1.0 - glintCatch(p, c));
+float glintFlare(vec2 p, vec4 a, vec4 b, vec4 c, float aspect) {
+  return 1.0 - (1.0 - glintCatch(p, a, aspect)) * (1.0 - glintCatch(p, b, aspect)) * (1.0 - glintCatch(p, c, aspect));
 }
 `
 
@@ -132,15 +158,25 @@ function smoothstep(e0: number, e1: number, x: number): number {
   return t * t * (3 - 2 * t)
 }
 
-/** GLINT_FLARE_GLSL's glintFlare, for a glint at (`x`, `y`) on screen with catches `c` (glintCatches). */
-export function glintFlare(x: number, y: number, c: ArrayLike<number>): number {
+/** GLINT_FLARE_GLSL's glintFlare, for a glint at (`x`, `y`) on a screen of `aspect` with catches `c` (glintCatches). */
+export function glintFlare(x: number, y: number, c: ArrayLike<number>, aspect = 1): number {
   let left = 1
   for (let k = 0; k < MAX_CATCHES; k++) {
     const j = k * 4
-    const u = Math.abs(x * Math.cos(c[j]!) + y * Math.sin(c[j]!) - c[j + 1]!) / c[j + 2]!
+    const reach = Math.abs(Math.cos(c[j]!)) * aspect + Math.abs(Math.sin(c[j]!))
+    const u = Math.abs(x * Math.cos(c[j]!) + y * Math.sin(c[j]!) - c[j + 1]! * reach) / c[j + 2]!
     left *= 1 - c[j + 3]! * (1 - smoothstep(0, 1, u))
   }
   return 1 - left
+}
+
+/**
+ * How much of its flare a glint `ageMs` old shows: 0 at its birth, all of it
+ * from GLINT_RAMP_MS, eased between. The shader's ramp, in its words:
+ * smoothstep(0.0, uRampMs, uNow - aBirth).
+ */
+export function glintRamp(ageMs: number): number {
+  return smoothstep(0, GLINT_RAMP_MS, ageMs)
 }
 
 /** The far dot's size line, as dotMaterial writes it: the glint's core is the dot at its smallest, to the pixel. */
@@ -160,12 +196,17 @@ export function glintMaterial(): ShaderMaterial {
   const m = createDiscMaterial(FAR_SHARD_DOT, 1, true)
   m.uniforms.uStarPx = { value: STAR_PX }
   m.uniforms.uPointMax = { value: 64 }
+  m.uniforms.uNow = { value: 0 }
+  m.uniforms.uRampMs = { value: GLINT_RAMP_MS }
   const vs = m.vertexShader
     .replace('attribute vec3 aColor;', `attribute vec3 aColor;
   attribute float aSteps;
   attribute vec4 aCatch0;
   attribute vec4 aCatch1;
   attribute vec4 aCatch2;
+  attribute float aBirth;
+  uniform float uNow;
+  uniform float uRampMs;
   uniform float uStarPx;
   uniform float uPointMax;
   varying float vFlare;
@@ -176,7 +217,8 @@ ${GLINT_FLARE_GLSL}`)
     float flare = 0.0;
     if (glintClip.w > 0.0) {
       vec2 ndc = glintClip.xy / glintClip.w;
-      flare = glintFlare(vec2(ndc.x * projectionMatrix[1][1] / projectionMatrix[0][0], ndc.y), aCatch0, aCatch1, aCatch2);
+      float aspect = projectionMatrix[1][1] / projectionMatrix[0][0];
+      flare = glintFlare(vec2(ndc.x * aspect, ndc.y), aCatch0, aCatch1, aCatch2, aspect) * smoothstep(0.0, uRampMs, uNow - aBirth);
     }
     vFlare = flare;
     vCorePx = corePx;
@@ -205,25 +247,86 @@ ${GLINT_FLARE_GLSL}`)
   for (const [was, now] of [[m.vertexShader, vs], [m.fragmentShader, fs]]) if (was === now) throw new Error('glintMaterial: the disc shader changed under it')
   m.vertexShader = vs
   m.fragmentShader = fs
-  m.customProgramCacheKey = () => 'far-glints-1'
+  m.customProgramCacheKey = () => 'far-glints-2'
   return m
 }
 
-/** The glints' buffers: the far dots' (dotBuffers) and each glint's catch lines, with how many glints were last written. */
+/**
+ * The glints' buffers: the far dots' (dotBuffers), each glint's catch lines
+ * and birth time, how many glints were last written, when each shard's glint
+ * was born (by key, the glints last written only), and the zoom they were
+ * written for.
+ */
 export interface GlintBuffers extends DotBuffers {
   catches: [Float32Array, Float32Array, Float32Array]
+  births: Float32Array
   count: number
+  born: Map<string, number>
+  zoom: unknown
 }
 
-export function glintBuffers(capacity: number): GlintBuffers {
+export function glintBuffers(capacity: number, from?: Pick<GlintBuffers, 'born' | 'zoom'>): GlintBuffers {
   const dots = dotBuffers(capacity)
   const catches: [Float32Array, Float32Array, Float32Array] = [new Float32Array(capacity * 4), new Float32Array(capacity * 4), new Float32Array(capacity * 4)]
   catches.forEach((arr, k) => dots.geometry.setAttribute(`aCatch${k}`, new BufferAttribute(arr, 4).setUsage(DynamicDrawUsage)))
-  return { ...dots, catches, count: 0 }
+  const births = new Float32Array(capacity)
+  dots.geometry.setAttribute('aBirth', new BufferAttribute(births, 1).setUsage(DynamicDrawUsage))
+  return { ...dots, catches, births, count: 0, born: from?.born ?? new Map(), zoom: from?.zoom }
 }
 
 /** The attributes the glints write, by name. */
-const ATTRS = ['position', 'aColor', 'aSteps', 'aCatch0', 'aCatch1', 'aCatch2'] as const
+const ATTRS = ['position', 'aColor', 'aSteps', 'aCatch0', 'aCatch1', 'aCatch2', 'aBirth'] as const
+
+/** Where the camera stands when the glints are written, and radians per CSS px at the screen's centre: what groupGlints groups by. */
+export interface GlintEye {
+  x: number
+  y: number
+  z: number
+  radPerPx: number
+}
+
+/**
+ * Each glint's group leader (its own index when it leads): glints within
+ * GROUP_PX of a leader as seen from `eye` (the angle between their directions
+ * from the eye) follow it. Directions are put on a grid of that angle and
+ * each glint looks for a leader in its own cell and the cells round it, so
+ * two on either side of a cell's edge still meet. Only a leader has catch
+ * lines (writeGlints), so a stack of glints on one spot flares as one glint.
+ * Without an eye every glint leads itself. Worked out when the glints are
+ * written, never in a frame.
+ */
+export function groupGlints(glints: readonly GlintShard[], eye: GlintEye | undefined): Int32Array {
+  const n = glints.length
+  const lead = new Int32Array(n)
+  for (let i = 0; i < n; i++) lead[i] = i
+  if (!eye || !(eye.radPerPx > 0) || n < 2) return lead
+  const cell = eye.radPerPx * GROUP_PX
+  // Within `cell` of each other: the cosine of the angle between them at least this.
+  const near = Math.cos(cell)
+  const dirs = new Float64Array(n * 3)
+  const cells = new Map<string, number>()
+  for (let i = 0; i < n; i++) {
+    const c = glints[i]!.centre
+    const dx = c[0] - eye.x, dy = c[1] - eye.y, dz = c[2] - eye.z
+    const len = Math.sqrt(dx * dx + dy * dy + dz * dz)
+    if (!(len > 0)) continue
+    const ux = dx / len, uy = dy / len, uz = dz / len
+    dirs[i * 3] = ux; dirs[i * 3 + 1] = uy; dirs[i * 3 + 2] = uz
+    const ix = Math.floor(ux / cell), iy = Math.floor(uy / cell), iz = Math.floor(uz / cell)
+    let found = -1
+    for (let a = -1; a <= 1 && found < 0; a++) for (let b = -1; b <= 1 && found < 0; b++) for (let d = -1; d <= 1 && found < 0; d++) {
+      const j = cells.get(`${ix + a},${iy + b},${iz + d}`)
+      if (j !== undefined && ux * dirs[j * 3]! + uy * dirs[j * 3 + 1]! + uz * dirs[j * 3 + 2]! >= near) found = j
+    }
+    if (found >= 0) { lead[i] = found; continue }
+    const own = `${ix},${iy},${iz}`
+    if (!cells.has(own)) cells.set(own, i)
+  }
+  return lead
+}
+
+/** No catch line at all: a glint that is not its group's leader. */
+const NO_CATCH = new Float32Array([0, 0, 1, 0])
 
 /** Sends the first `n` glints' part of each attribute, and nothing past it. */
 function sendUsed(geometry: BufferGeometry, n: number): void {
@@ -247,21 +350,31 @@ function catchesOf(key: string): Float32Array {
 }
 
 /**
- * `glints` written into `buf`: places, colours, widths and catch lines, the
- * used part of each attribute sent, and the draw range set to their count.
+ * `glints` written into `buf`: places, colours, widths, catch lines (a
+ * group's leader's only, groupGlints from `eye`) and birth times, the used
+ * part of each attribute sent, and the draw range set to their count. A glint
+ * already there keeps its birth; a new one is born `now` (performance.now(),
+ * whole ms), and so is every glint when `zoom` is not the zoom last written.
  * Nothing at all when there were none and are none. Returns the buffers to
  * draw: `buf` itself while the glints fit, new ones of twice the room or more
  * (the old geometry disposed) when they outgrow it.
  */
-export function writeGlints(glints: readonly GlintShard[], buf: GlintBuffers): GlintBuffers {
+export function writeGlints(glints: readonly GlintShard[], buf: GlintBuffers, { now = 0, zoom, eye }: { now?: number; zoom?: unknown; eye?: GlintEye } = {}): GlintBuffers {
   const n = glints.length
   if (n === 0 && buf.count === 0) return buf
   if (n > buf.capacity) {
     let capacity = buf.capacity
     while (capacity < n) capacity *= 2
     buf.geometry.dispose()
-    buf = glintBuffers(capacity)
+    buf = glintBuffers(capacity, buf)
   }
+  const rezoomed = zoom !== buf.zoom
+  buf.zoom = zoom
+  const was = buf.born
+  const born = new Map<string, number>()
+  const births = buf.births
+  const lead = groupGlints(glints, eye)
+  let fresh = false
   const pos = buf.positions
   const col = buf.colors
   const sizes = buf.sizes
@@ -272,12 +385,20 @@ export function writeGlints(glints: readonly GlintShard[], buf: GlintBuffers): G
     pos[j] = g.centre[0]; pos[j + 1] = g.centre[1]; pos[j + 2] = g.centre[2]
     col[j] = g.color[0]; col[j + 1] = g.color[1]; col[j + 2] = g.color[2]
     sizes[i] = DOT_STEPS_MIN
-    const c = catchesOf(g.key)
+    const kept = rezoomed ? undefined : was.get(g.key)
+    const at = kept ?? now
+    if (kept === undefined) fresh = true
+    born.set(g.key, at)
+    births[i] = at
+    const c = lead[i] === i ? catchesOf(g.key) : null
     const k = i * 4
-    c0.set(c.subarray(0, 4), k)
-    c1.set(c.subarray(4, 8), k)
-    c2.set(c.subarray(8, 12), k)
+    c0.set(c ? c.subarray(0, 4) : NO_CATCH, k)
+    c1.set(c ? c.subarray(4, 8) : NO_CATCH, k)
+    c2.set(c ? c.subarray(8, 12) : NO_CATCH, k)
   }
+  buf.born = born
+  // Frames while one eases in (frameDriver viewBusy).
+  if (fresh && n > 0) glintsRampUntil(now + GLINT_RAMP_MS)
   if (n > 0) sendUsed(buf.geometry, n)
   buf.geometry.setDrawRange(0, n)
   buf.count = n
@@ -290,7 +411,8 @@ function noRaycast(): void {}
 /** The canvas's CSS size, read into one vector. */
 const canvasSize = new Vector2()
 
-export function FarShardGlints({ glints }: { glints: readonly GlintShard[] }): JSX.Element {
+export function FarShardGlints({ glints, zoom }: { glints: readonly GlintShard[]; zoom?: unknown }): JSX.Element {
+  const get = useThree((s) => s.get)
   const points = useRef<Points>(null)
   const buf = useRef<GlintBuffers | null>(null)
   buf.current ??= glintBuffers(FIRST_GLINTS)
@@ -298,8 +420,11 @@ export function FarShardGlints({ glints }: { glints: readonly GlintShard[] }): J
   // The canvas's size each frame, as the far dots'; the GPU's largest point once.
   const fit = useMemo(() => {
     let asked = false
+    const now = material.uniforms.uNow!
     return (renderer: WebGLRenderer) => {
       sizeDisc(material, renderer.getPixelRatio(), renderer.getSize(canvasSize).y)
+      // The ramp's clock: whole ms, so the write allocates nothing.
+      now.value = performance.now() | 0
       if (asked) return
       asked = true
       const range = renderer.getContext().getParameter(0x846d /* ALIASED_POINT_SIZE_RANGE */) as Float32Array | null
@@ -308,13 +433,16 @@ export function FarShardGlints({ glints }: { glints: readonly GlintShard[] }): J
   }, [material])
 
   useLayoutEffect(() => {
-    const now = writeGlints(glints, buf.current!)
+    const s = get()
+    const cam = s.camera as PerspectiveCamera
+    const eye: GlintEye = { x: cam.position.x, y: cam.position.y, z: cam.position.z, radPerPx: 1 / projScaleOf(s.size.height || 1, cam.fov ?? FOV) }
+    const now = writeGlints(glints, buf.current!, { now: performance.now() | 0, zoom, eye })
     buf.current = now
     const p = points.current
     if (!p) return
     if (p.geometry !== now.geometry) p.geometry = now.geometry
     p.visible = glints.length > 0
-  }, [glints])
+  }, [glints, zoom, get])
 
   useEffect(() => () => { buf.current?.geometry.dispose() }, [])
   useEffect(() => () => material.dispose(), [material])

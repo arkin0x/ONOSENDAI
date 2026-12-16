@@ -143,7 +143,7 @@ describe('a first arrival, MAIN mounted through the welcome', () => {
 describe('a returning player who skipped the tutorial, its toast up', () => {
   beforeEach(async () => {
     minted.onLoad = false
-    useCyberspace.setState({ events: [{ id: 'e'.repeat(64) } as never], selfCheck: { pubkey: pubkey(), status: 'found' } })
+    useCyberspace.setState({ events: [{ id: 'e'.repeat(64), tags: [] } as never], selfCheck: { pubkey: pubkey(), status: 'found' } })
     // Skipped at the mine step: START picks the run up there.
     writeProgress(pubkey(), { step: MINE.id, ended: 'skipped' })
     screen = await mainScreen()

@@ -122,7 +122,7 @@ async function reload(): Promise<void> {
 /** A player with a chain of their own, found on the relays: not a first arrival. */
 function withChain(): void {
   minted.onLoad = false
-  useCyberspace.setState({ events: [{ id: 'e'.repeat(64) } as never], selfCheck: { pubkey: pubkey(), status: 'found' } })
+  useCyberspace.setState({ events: [{ id: 'e'.repeat(64), tags: [] } as never], selfCheck: { pubkey: pubkey(), status: 'found' } })
 }
 
 let n = 0
@@ -170,7 +170,7 @@ describe('a first arrival closes the welcome with its ✕', () => {
     expect(T().active).toBe(false)
     expect(nags()).toEqual({ toast: false })
     // A chain of its own since (it moved): still nothing.
-    useCyberspace.setState({ events: [{ id: 'e'.repeat(64) } as never] })
+    useCyberspace.setState({ events: [{ id: 'e'.repeat(64), tags: [] } as never] })
     expect(nags()).toEqual({ toast: false })
   })
 

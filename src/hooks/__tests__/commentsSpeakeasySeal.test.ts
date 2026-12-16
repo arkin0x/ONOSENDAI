@@ -160,7 +160,7 @@ describe('a quiet return while a comment is sealed', () => {
     useToast.setState({ toast: null })
   })
 
-  it('written inside, the speakeasy lost while it is sealed: nothing signed or published, and the toast says so', async () => {
+  it('written inside, the speakeasy lost while it is sealed: nothing signed or published, and the section line says so', async () => {
     const subject = subjectAt(25, bytesToHex(BAG_KEY))
     const state = await settle(subject)
     enter()
@@ -169,9 +169,9 @@ describe('a quiet return while a comment is sealed', () => {
     expect(await state.post('said inside', undefined, written)).toBe(false)
     expect(signed).toEqual([])
     expect(relay.published).toHaveLength(0)
-    expect(useToast.getState().toast).toMatchObject({ label: 'NOT SENT', meta: 'Kept in backroom' })
-    // No toast chip on screen here (an item card open): the section's own line says it too.
+    // Said once, in the section's own line (it is often under a modal that covers the toast chip), not the toast.
     expect((await settle(subject)).error).toBe('Not sent. Kept in backroom.')
+    expect(useToast.getState().toast).toBeNull()
   })
 
   it('written and sealed inside, still inside: it goes out', async () => {

@@ -23,7 +23,7 @@ import type { NostrEvent } from './events'
 import { currentRelays, DEFAULT_RELAY, PINNED_RELAYS, READ_FALLBACK_RELAY, isReadFallbackRelay, isRetiredRelay, readRelays } from '../store/useRelays'
 import { LiveRegistry, type Handlers, type Transport } from './liveSub'
 import { signerHeld } from './authOpen'
-import { AUTH_STALLED, classifyClose, isRefusal, mergeAnswers, type RelayAnswer } from './relayOutcome'
+import { AUTH_SIGNER_REFUSED, AUTH_STALLED, classifyClose, isRefusal, mergeAnswers, type RelayAnswer } from './relayOutcome'
 import { normalizeURL } from 'nostr-tools/utils'
 import { useCyberspace } from '../store/useCyberspace'
 import { askAgain, onSignerAnswered, SignerTimeout } from './signWithin'
@@ -1466,7 +1466,9 @@ async function sendRouted(listed: string[], speakeasy: ActiveSpeakeasy | null, e
   const why = (r: PromiseSettledResult<string>, i: number): string | null => {
     const f = failed(r)
     // A socket that took the EVENT and never said OK is the socket, not the signer: retried as before.
-    return f !== null && r.status === 'rejected' && !/publish timed out/.test(f) && signerHolds(relays[i]) ? AUTH_STALLED : f
+    if (f === null || r.status !== 'rejected' || /publish timed out/.test(f) || !signerHolds(relays[i])) return f
+    // In a speakeasy, a signer that said no is said so (lib/speakeasyRoute.ts speakeasyWords): both read as auth-required.
+    return speakeasy && authFailed.get(normalizeURL(relays[i]))?.bySigner === 'refused' ? AUTH_SIGNER_REFUSED : AUTH_STALLED
   }
   const reasons = results.map(why)
   // The speakeasy turned you away: back to normal cyberspace, and the toast says nothing was published there.

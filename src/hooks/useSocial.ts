@@ -20,7 +20,6 @@ import type { CommentsState } from './useComments'
 import { useMutes } from '../store/useMutes'
 import { pruneThread, withoutMuted } from '../lib/muteList'
 import { composedIn, failWords, mayGoHere, type WrittenIn } from '../lib/speakeasyRoute'
-import { toastChipShown } from '../store/useToast'
 
 const now = (): number => Math.floor(Date.now() / 1000)
 
@@ -135,9 +134,9 @@ export function useActionComments(action: SocialTarget | null): CommentsState {
     setPosting(true); setError(null)
     try {
       // SPEAKEASY MODE: signed only where it was written (lib/speakeasyRoute.ts mayGoHere), looked at as the signer is asked.
-      const may = mayGoHere(written)
-      // Said by the toast; in the section's own line too when no toast chip is on screen (an item card open).
-      if (!may.go) { if (!toastChipShown()) setError(`Not sent. ${may.words}.`); return false }
+      const may = mayGoHere(written, { toast: false })
+      // Said once, in the section's own line (it is often under a modal that covers the toast chip).
+      if (!may.go) { setError(`Not sent. ${may.words}.`); return false }
       const room = composedIn()
       const event = await useCyberspace.getState().signEvent(actionCommentTemplate(action, text, now(), parent))
       const result = await publishTo(event, [action.pubkey, ...(parent ? [parent.pubkey] : [])])

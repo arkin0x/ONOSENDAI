@@ -36,6 +36,7 @@ import {
   failWords, speakeasyWords, noteSpeakeasyAuthRefused, noteSpeakeasyRefusal, noteSpeakeasyUnreachable, onSpeakeasySwitch, refusesYou, routeRead, routeReadOne, routeWrite,
   setSpeakeasyHeadSource, withoutSpeakeasies,
 } from '../speakeasyRoute'
+import { AUTH_SIGNER_REFUSED, AUTH_STALLED } from '../relayOutcome'
 import { activeSpeakeasy, enterSpeakeasy, exitSpeakeasy, setSpeakeasyHere, useSpeakeasyMode } from '../../store/speakeasyMode'
 import { useToast } from '../../store/useToast'
 import type { Speakeasy } from '../speakeasy'
@@ -660,10 +661,19 @@ describe('a failed publish in plain words', () => {
     expect(speakeasyWords(SPEAKEASY_UNCHECKED, null)).toBe(SPEAKEASY_UNCHECKED)
     expect(speakeasyWords("restricted: your cyberspace position is outside this relay's region", room)).toBe('The speakeasy refused it.')
     expect(speakeasyWords('blocked: kind not accepted here', room)).toBe('The speakeasy refused it.')
-    // No verdict: a signer still asking, a relay too busy to look or not answering.
-    expect(speakeasyWords('auth-required: the signer has not answered', room)).toBe('Your signer did not answer, so it was not sent.')
-    expect(speakeasyWords('restricted: could not look up your chain, try again', room)).toBe('The speakeasy did not answer, so it was not sent.')
-    expect(speakeasyWords('publish timed out', room)).toBe('The speakeasy did not answer, so it was not sent.')
+    // The signer: still asking, or said no.
+    expect(speakeasyWords(AUTH_STALLED, room)).toBe('Your signer did not answer, so it was not sent.')
+    expect(speakeasyWords(AUTH_SIGNER_REFUSED, room)).toBe('Your signer refused it, so it was not sent.')
+    expect(speakeasyWords('auth-required: the user rejected the request', room)).toBe('Your signer refused it, so it was not sent.')
+    expect(speakeasyWords('auth-required: this relay only serves readers it can place; authenticate first', room)).toBe('Not signed in to the speakeasy, so it was not sent.')
+    // No verdict: busy, never reached.
+    expect(speakeasyWords('restricted: could not look up your chain, try again', room)).toBe('The speakeasy was busy, so it was not sent.')
+    expect(speakeasyWords('connection failure: wss://relay.onosendai.tech/C/abc', room)).toBe('The speakeasy did not answer, so it was not sent.')
+    // Sent, and no answer: whether it took it is not known, so not said either way.
+    expect(speakeasyWords('publish timed out', room)).toBe('The speakeasy did not answer.')
+    expect(speakeasyWords('relay hung, left alone for now', room)).toBe('The speakeasy did not answer.')
+    // Its own error, a rate limit: not sent, said plainly.
+    expect(speakeasyWords('error: could not save', room)).toBe('Not sent.')
     expect(speakeasyWords('rate-limited: slow down', room)).toBe('Not sent.')
   })
 

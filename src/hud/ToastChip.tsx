@@ -18,14 +18,11 @@
 import { useCyberspace } from '../store/useCyberspace'
 import { useEffect } from 'react'
 import { Ban, Check, Footprints, Goal, LoaderCircle, MapPin, Star, TriangleAlert, UserX, Wrench } from 'lucide-react'
-import { noteToastChip, toastClockMs, useToast } from '../store/useToast'
+import { toastClockMs, useToast } from '../store/useToast'
 
 export function ToastChip(): JSX.Element | null {
   const provider = useCyberspace((s) => s.cloud.provider)
   const toast = useToast((s) => s.toast)
-
-  // On screen: a toast is seen (store/useToast.ts toastChipShown).
-  useEffect(() => noteToastChip(), [])
 
   useEffect(() => {
     const ms = toast ? toastClockMs(toast) : null

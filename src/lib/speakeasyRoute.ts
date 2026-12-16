@@ -612,23 +612,39 @@ export function activeRelay(): string | null {
 
 /**
  * Where text in a box was written: the speakeasy, null for normal cyberspace,
- * undefined while the box is empty, or LetIn: written in normal cyberspace
- * and let into one speakeasy after it was held once there.
+ * undefined while the box is empty, LetIn (written in normal cyberspace and
+ * let into one speakeasy after it was held once there, never edited inside),
+ * or Mixed (edited in more than one speakeasy).
  */
-export type WrittenIn = ActiveSpeakeasy | null | undefined | LetIn
+export type WrittenIn = ActiveSpeakeasy | null | undefined | LetIn | Mixed
 
 /** Written in normal cyberspace, held once inside `into` (a speakeasy's address) and let in there: still written outside. */
 export interface LetIn { outside: true; into: string }
 
+/** Edited in more than one speakeasy: it goes nowhere until the box is emptied. */
+export interface Mixed { mixed: true }
+
 const isLetIn = (w: WrittenIn): w is LetIn => !!w && 'outside' in w
+const isMixed = (w: WrittenIn): w is Mixed => !!w && 'mixed' in w
 
 /** The label of the toast that says a box's text was held. */
 export const NOT_SENT = 'NOT SENT'
 
-/** Where text typed into a box was written: taken when the box goes from empty to not, kept until it is empty again. */
+/**
+ * Where a box's text counts as written after an edit (typing, a paste, a
+ * deletion: anything that changed it) to `text`. Taken when the box goes from
+ * empty to not, and ANY edit made inside a speakeasy ties the box to it: text
+ * written outside and touched inside is written inside from then on (the one
+ * way rule, mayGoHere). Edited in a second speakeasy, it is Mixed. Edits made
+ * outside change nothing. Emptied, it is free again.
+ */
 export function noteWritten(was: WrittenIn, text: string): WrittenIn {
   if (text.trim() === '') return undefined
-  return was === undefined ? composedIn() : was
+  const here = composedIn()
+  if (was === undefined) return here
+  if (here === null || isMixed(was)) return was
+  if (was === null || isLetIn(was)) return here
+  return norm(was.relay) === norm(here.relay) ? was : { mixed: true }
 }
 
 /**
@@ -641,11 +657,19 @@ export function noteWritten(was: WrittenIn, text: string): WrittenIn {
  * else. Text written outside is held once inside a speakeasy (it was meant
  * for normal cyberspace) and may go in there on a later press, which leaks
  * nothing; it is still written outside (LetIn), so back in normal cyberspace
- * it goes as ever, and it is never "Kept in" a speakeasy.
+ * it goes as ever, and it is never "Kept in" a speakeasy. Edited inside
+ * (noteWritten), it is written inside. Text edited in two speakeasies goes
+ * nowhere until the box is emptied. `toast: false`: the caller says it in its
+ * own line instead (a comment section, under a modal).
  */
-export function mayGoHere(written: WrittenIn): { go: true } | { go: false; written: WrittenIn; words: string } {
+export function mayGoHere(written: WrittenIn, { toast = true }: { toast?: boolean } = {}): { go: true } | { go: false; written: WrittenIn; words: string } {
   if (written === undefined) return { go: true }
+  const held = (words: string, next: WrittenIn): { go: false; written: WrittenIn; words: string } => {
+    if (toast) useToast.getState().show({ label: NOT_SENT, meta: words, mark: 'block', ms: BRIEF_TOAST_MS })
+    return { go: false, written: next, words }
+  }
   const here = activeRelay()
+  if (isMixed(written)) return held('Written in more than one speakeasy', written)
   if (isLetIn(written)) {
     if (here === null || here === written.into) return { go: true }
     return held('Written outside the speakeasy', { outside: true, into: here })
@@ -653,11 +677,6 @@ export function mayGoHere(written: WrittenIn): { go: true } | { go: false; writt
   if (sameRoom(written)) return { go: true }
   if (written) return held(`Kept in ${written.label}`, written)
   return held('Written outside the speakeasy', { outside: true, into: here! })
-}
-
-function held(words: string, written: WrittenIn): { go: false; written: WrittenIn; words: string } {
-  useToast.getState().show({ label: NOT_SENT, meta: words, mark: 'block', ms: BRIEF_TOAST_MS })
-  return { go: false, written, words }
 }
 
 /** Whether a box's text was just held (its NOT_SENT toast still up): sending waits, so a double tap or a held key sends nothing. */
@@ -676,11 +695,22 @@ export function heldShowing(): boolean {
 export function speakeasyWords(reason: string, room: ActiveSpeakeasy | null): string | null {
   if (reason === SPEAKEASY_KEPT || reason === SPEAKEASY_HELD || reason === SPEAKEASY_UNCHECKED) return reason
   if (!room) return null
-  // A signer still asking (an extension prompt, a bunker): no verdict of the speakeasy's.
-  if (/^auth-required:/i.test(reason)) return 'Your signer did not answer, so it was not sent.'
-  // A verdict: it does not take this, or does not place you. "restricted: ... try again" is none (busy, timed out).
-  if (/^(restricted|blocked|invalid|pow):/i.test(reason) && !/try again/i.test(reason)) return 'The speakeasy refused it.'
-  if (/try again|timed out|connection failure|^error:/i.test(reason)) return 'The speakeasy did not answer, so it was not sent.'
+  if (/^auth-required:/i.test(reason)) {
+    // The signer said no (relayOutcome.ts AUTH_SIGNER_REFUSED, or its own words), still asking or out of time
+    // (AUTH_STALLED), or nothing signed in at all (the speakeasy's own "authenticate first").
+    if (/refused|declined|rejected|denied/i.test(reason)) return 'Your signer refused it, so it was not sent.'
+    if (/answer|timed out|waiting/i.test(reason)) return 'Your signer did not answer, so it was not sent.'
+    return 'Not signed in to the speakeasy, so it was not sent.'
+  }
+  // "restricted: ... try again": busy, or a lookup that timed out; no verdict, and it did not take it.
+  if (/try again/i.test(reason)) return 'The speakeasy was busy, so it was not sent.'
+  // A verdict: it does not take this, or does not place you.
+  if (/^(restricted|blocked|invalid|pow):/i.test(reason)) return 'The speakeasy refused it.'
+  // Never reached: no socket, so nothing went.
+  if (/connection failure/i.test(reason)) return 'The speakeasy did not answer, so it was not sent.'
+  // Sent, or left alone as hung, and no answer: whether it took it is not known.
+  if (/timed out|hung/i.test(reason)) return 'The speakeasy did not answer.'
+  // "error:" (its storage, for the moment), a rate limit, anything else.
   return 'Not sent.'
 }
 

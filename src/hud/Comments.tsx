@@ -14,9 +14,9 @@
 
 import { BackupTrouble, RelayTrouble } from './RelayTrouble'
 import { useRef, useState } from 'react'
-import { heldShowing, mayGoHere, noteWritten, type WrittenIn } from '../lib/speakeasyRoute'
-import { useHeldNow } from './useHeldNow'
-import { toastChipShown } from '../store/useToast'
+import { mayGoHere, noteWritten, type WrittenIn } from '../lib/speakeasyRoute'
+import { useUntil } from './useHeldNow'
+import { BRIEF_TOAST_MS } from '../store/useToast'
 import { nip19 } from 'nostr-tools'
 import { MAX_COMMENT_LENGTH, commentParent, countComments, type Comment, type CommentParent, type CommentSubject } from '../lib/comments'
 import { formatAgo, formatStamp } from '../lib/time'
@@ -33,25 +33,27 @@ import { CyberspaceLinkText } from './CyberspaceLinkText'
 
 function Composer({ placeholder, busy, onPost, onCancel }: { placeholder: string; busy: boolean; onPost: (text: string, written: WrittenIn) => Promise<boolean>; onCancel?: () => void }): JSX.Element {
   const [text, setText] = useState('')
-  // SPEAKEASY MODE: where the comment was written, taken when typing begins (lib/speakeasyRoute.ts noteWritten). ONE WAY
-  // (mayGoHere): written inside a speakeasy, it is posted only there, however often POST is pressed; only emptying the
-  // box lets it go anywhere else. Written outside, it is held once and may go in on a later POST. The post itself looks
-  // again once the comment is sealed, before the signer is asked (hooks/useComments.ts). As the chat's line.
+  // SPEAKEASY MODE: where the comment was written, taken when typing begins and tied to a speakeasy by any edit made in
+  // one (lib/speakeasyRoute.ts noteWritten). ONE WAY (mayGoHere): written inside a speakeasy, it is posted only there,
+  // however often POST is pressed; only emptying the box lets it go anywhere else. Written outside and not edited
+  // inside, it is held once and may go in on a later POST. The post itself looks again once the comment is sealed,
+  // before the signer is asked (hooks/useComments.ts). As the chat's line.
   const room = useRef<WrittenIn>(undefined)
-  const held = useHeldNow()
-  // Why it was held, in the section's own line, when no toast chip is on screen to say it (an item card open).
-  const [heldWhy, setHeldWhy] = useState<string | null>(null)
+  // Why it was held, said once, in the section's own line (not the toast): a comment section is often under a modal
+  // (an action, a key item) that covers the toast chip. POST waits while it is fresh, so a double tap posts nothing.
+  const [heldWhy, setHeldWhy] = useState<{ words: string; until: number } | null>(null)
+  const held = useUntil(heldWhy?.until ?? 0)
   const type = (next: string): void => {
     room.current = noteWritten(room.current, next)
     setHeldWhy(null)
     setText(next)
   }
   const send = async (): Promise<void> => {
-    if (heldShowing()) return
-    const may = mayGoHere(room.current)
+    if (heldWhy && Date.now() < heldWhy.until) return
+    const may = mayGoHere(room.current, { toast: false })
     if (!may.go) {
       room.current = may.written
-      setHeldWhy(toastChipShown() ? null : `Not sent. ${may.words}.`)
+      setHeldWhy({ words: `Not sent. ${may.words}.`, until: Date.now() + BRIEF_TOAST_MS })
       return
     }
     setHeldWhy(null)
@@ -73,7 +75,7 @@ function Composer({ placeholder, busy, onPost, onCancel }: { placeholder: string
         {onCancel && <button className="secret__act" onClick={onCancel} disabled={busy}>CANCEL</button>}
         <button className="secret__act comments__post" onClick={() => void send()} disabled={busy || !text.trim() || held}>{busy ? 'POSTING…' : 'POST'}</button>
       </div>
-      {heldWhy && <p className="comments__error">{heldWhy}</p>}
+      {heldWhy && <p className="comments__error">{heldWhy.words}</p>}
     </div>
   )
 }

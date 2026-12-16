@@ -39,12 +39,17 @@ type PlaceRef = Pick<RecentView, 'input' | 'plane'>
 
 interface StarredState {
   places: StarredPlace[]
-  /** Star a spot: it goes to the top of the list, replacing an earlier copy of the same place. */
-  add: (spot: StarSpot, scaleExp?: number) => void
+  /**
+   * Star a spot: it goes to the top of the list, replacing an earlier copy of
+   * the same place. False, with nothing changed, when the record it is synced
+   * in has no room left for it (store/starredChunks.ts starPlaceWhy); callers
+   * that only star may ignore it.
+   */
+  add: (spot: StarSpot, scaleExp?: number) => boolean
   /** Take a place off the list, matched on its text and plane. */
   remove: (entry: PlaceRef) => void
-  /** Star the spot, or take it off when it is already starred. Says which happened. */
-  toggle: (spot: StarSpot, scaleExp?: number) => 'added' | 'removed'
+  /** Star the spot, or take it off when it is already starred. Says which happened ('full': not starred, no room left). */
+  toggle: (spot: StarSpot, scaleExp?: number) => 'added' | 'removed' | 'full'
   /** Give a place a nickname, cleaned (cleanNickname); an empty one takes the nickname away. */
   rename: (entry: PlaceRef, typed: string) => void
   /** The place just taken off with UNDO offered (`removeUndoable`), until `until` (ms); null when there is none. */
@@ -71,8 +76,9 @@ export const useStarred = create<StarredState>((set, get) => ({
     const place: StarredPlace = { input: spot.input, label: spot.label, plane: spot.plane, at: Date.now() }
     if (scaleExp !== undefined) place.scaleExp = scaleExp
     // Kept in the record, which shows it here (the subscription below); nobody signed in: this visit only.
-    if (keepsPlaces()) starPlace(place)
-    else set({ places: addPlace(get().places, place) })
+    if (keepsPlaces()) return starPlace(place)
+    set({ places: addPlace(get().places, place) })
+    return true
   },
   remove: (entry) => {
     if (keepsPlaces()) unstarPlace(entry)
@@ -82,8 +88,7 @@ export const useStarred = create<StarredState>((set, get) => ({
   },
   toggle: (spot, scaleExp) => {
     if (isStarred(get().places, spot)) { get().remove(spot); return 'removed' }
-    get().add(spot, scaleExp)
-    return 'added'
+    return get().add(spot, scaleExp) ? 'added' : 'full'
   },
   rename: (entry, typed) => {
     const nickname = cleanNickname(typed)

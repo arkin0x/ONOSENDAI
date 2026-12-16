@@ -16,9 +16,12 @@
  * When that spot is your avatar's own coordinate, plane included, there is
  * nothing to star and the CHAT chip stays.
  *
- * The list is per device, not per identity: a place is a coordinate, and a
- * coordinate means the same thing whoever is signed in, so switching keys
- * keeps the places you starred.
+ * The list is each identity's own (owner ruling, 2026-11-19): a new identity
+ * starts with none, and each finds its own again when it signs back in. It is
+ * kept in the same private record as your saved chunks and synced with them,
+ * so every device signed in as you lists the same places (owner, 2026-12-12:
+ * "wednesday: we should sync saved chunks and coordinates";
+ * store/useStarred.ts, store/starredChunks.ts).
  */
 
 import type { Plane } from 'cyberspace-core'
@@ -114,8 +117,13 @@ export interface StarSpot {
 /** Where builds before 2026-11-19 kept the list, once per device; now only read, to adopt (legacyPlaces). */
 export const STARRED_KEY = 'onosendai:starred-places'
 
-/** The most places kept. Starring past this drops the oldest. */
-export const MAX_STARRED = 100
+/**
+ * The most places kept. Starring past this drops the oldest. The synced record
+ * holds the same number (lib/starredChunksRecord.ts MAX_STARRED_PLACES), so
+ * the list and the record agree, and that many places beside a full list of
+ * saved chunks still fit one event.
+ */
+export const MAX_STARRED = 150
 
 /** The parts of the scene's state the star reads. */
 export interface StarSource {

@@ -18,12 +18,16 @@ import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nos
 import { matchFilter } from 'nostr-tools/filter'
 import { v2 as nip44 } from 'nostr-tools/nip44'
 import { hexToBytes, type NostrEvent } from '../../lib/events'
-import { STARRED_D, STARRED_KIND, decodeRecord, encodeRecord, openRecord, placeId, planRecord, recordContent, recordTemplate, sealRecord, type ChunkSnapshot } from '../../lib/starredChunksRecord'
+import {
+  MAX_STARRED_PLACES, STARRED_D, STARRED_KIND, decodeRecord, encodeRecord, openRecord, placeId, planRecord, recordContent, recordTemplate, sameRecord, sealRecord,
+  type ChunkSnapshot,
+} from '../../lib/starredChunksRecord'
+import { MAX_STARRED } from '../../lib/starred'
 import type { StarredPlace } from '../../lib/starred'
 import { chunkKey } from '../../lib/terrain/coords'
 import {
   HIDE_FLOOR_MS, QUIET_MS, UNDO_MS, WRITE_EVERY_MS, endGuide, expireUndo, guideTo, identityChanged, isDirty, localFor, migratePlaces, nudgeStarred, refreshSnapshot,
-  renameChunk, renamePlace, resetStarredChunks, restorePlace, setHudTarget, setStarredDeps, setWaypoint, starChunk, starPlace, starredWrites, syncStarred, undoRemove,
+  renameChunk, renamePlace, resetStarredChunks, restorePlace, setHudTarget, setStarredDeps, setWaypoint, starChunk, starPlace, starPlaceWhy, starredWrites, syncStarred, undoRemove,
   unstarChunk, unstarPlace, useStarredChunks, type StarredDeps,
 } from '../starredChunks'
 import { crossed } from '../starredChunksLive'
@@ -485,5 +489,58 @@ describe('starred places', () => {
     expect(onRelay()!.rec.px![placeId(0, '1007, 2, 3')]).toBeGreaterThan(0)
     // Nobody signed in: nothing kept.
     expect(migratePlaces('', before)).toBe(false)
+  })
+
+  it('keeps at most MAX_STARRED places, the list\'s own cap: starring past it takes the oldest off with a tombstone', () => {
+    vi.useFakeTimers({ now: T0 })
+    as(device(), { live: () => false })
+    expect(MAX_STARRED_PLACES).toBe(MAX_STARRED)
+    expect(MAX_STARRED).toBe(150)
+    for (let i = 0; i < MAX_STARRED; i++) expect(starPlace(P(i))).toBe(true)
+    expect(useStarredChunks.getState().places).toHaveLength(MAX_STARRED)
+    expect(starPlace(P(MAX_STARRED))).toBe(true)
+    const r = localFor(me).rec
+    expect(Object.keys(r.p!)).toHaveLength(MAX_STARRED)
+    expect(r.p![placeId(0, '1000, 2, 3')]).toBeUndefined()
+    expect(r.px![placeId(0, '1000, 2, 3')]).toBeGreaterThan(0)
+    expect(shown()[0]).toBe(`${1000 + MAX_STARRED}, 2, 3`)
+    expect(shown()[MAX_STARRED - 1]).toBe('1001, 2, 3')
+  })
+
+  it('a place that would not fit one event beside the saved chunks is refused at the star, nothing changed, and the record stays whole', () => {
+    vi.useFakeTimers({ now: T0 })
+    as(device(), { live: () => false })
+    let seed = 9
+    const rnd = (n: number): number => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n }
+    const worst = (): ChunkSnapshot => ({ g: 'volcanic', k: 14, m: 11, r: Array.from({ length: 16 }, (_, i) => [i + 1, rnd(1e9), rnd(1e9), 1] as [number, number, number, 1]), d: Array.from({ length: 64 }, () => '0123456789abcdef'[rnd(16)]).join(''), v: 0 })
+    // Chunks with the fullest cards until one is refused: the record is all but full.
+    for (let i = 0; i < 150; i++) if (!starChunk(K(1000 + i * 7919), worst())) break
+    const text = (n: number): string => Array.from({ length: n }, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[rnd(36)]).join('')
+    const digits = (): string => Array.from({ length: 26 }, () => String(rnd(10))).join('')
+    let refused = 0
+    for (let i = 0; i < 40 && !refused; i++) {
+      const before = localFor(me)
+      const shownBefore = useStarredChunks.getState().places
+      const why = starPlaceWhy({ input: `${digits()}, ${digits()}, ${digits()}`, label: text(110), plane: 0, at: Date.now() })
+      if (why === 'full') {
+        refused++
+        expect(sameRecord(localFor(me).rec, before.rec)).toBe(true)
+        expect(localFor(me).real).toBe(before.real)
+        expect(useStarredChunks.getState().places).toBe(shownBefore)
+      } else expect(why).toBe('ok')
+    }
+    expect(refused).toBe(1)
+    expect(() => planRecord(localFor(me).rec)).not.toThrow()
+  })
+
+  it('a place the old list holds is not folded in over a removal on this device as new as its star (an entry would win the tie)', () => {
+    vi.useFakeTimers({ now: T0 })
+    as(device(), { live: () => false })
+    starPlace(P(1))
+    unstarPlace(P(1))
+    const gone = localFor(me).rec.px![placeId(0, '1001, 2, 3')]
+    expect(migratePlaces(me, [{ ...P(1), at: gone * 1000 + 500 }])).toBe(true)
+    expect(shown()).toEqual([])
+    expect(localFor(me).pm).toEqual({ [placeId(0, '1001, 2, 3')]: gone * 1000 + 500 })
   })
 })

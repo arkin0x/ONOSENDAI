@@ -284,8 +284,8 @@ describe('starred places in the record', () => {
     const digits = (n: number): string => Array.from({ length: n }, () => String(rnd(10))).join('')
     const text = (n: number): string => Array.from({ length: n }, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[rnd(36)]).join('')
     const now = 1_796_000_000
-    // As many places as the list keeps, each with a long name: more than one event carries.
-    const ps: PlaceEntry[] = Array.from({ length: MAX_STARRED_PLACES }, (_, i) => ({
+    // Two devices' lists merged, each place with a long name: more than one event carries.
+    const ps: PlaceEntry[] = Array.from({ length: Math.round(MAX_STARRED_PLACES * 1.5) }, (_, i) => ({
       i: `${digits(26)}, ${digits(26)}, ${digits(26)}`, l: text(110), p: (i % 2) as 0 | 1, a: (now - 5000 + i * 20) * 1000 + rnd(999), n: text(30), t: now - 5000 + i * 20,
     }))
     const es = Array.from({ length: 20 }, (_, i) => entry(1000 + i * 7, now - 5000 + i * 200 + 7))

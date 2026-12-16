@@ -43,8 +43,9 @@
  * the list the app draws; it now shows what is kept here (`places`) and
  * changes it through starPlace, unstarPlace, renamePlace and restorePlace.
  * The places each identity kept on this device before (store/personalLists.ts
- * `starred-places`) are folded in once (migratePlaces), and that old list is
- * left as it was (owner, 2026-11-19: never delete local data).
+ * `starred-places`) are folded in (migratePlaces), each place once at the time
+ * it was starred, and that old list is left as it was (owner, 2026-11-19:
+ * never delete local data).
  *
  * WRITING. Every write reads the relays first and merges (tombstones keep a
  * removal removed). Nothing is written:
@@ -52,7 +53,7 @@
  *   - while a tutorial run is going;
  *   - when the canonical relay did not answer, or the record on it did not
  *     open with your signer;
- *   - with Settings' "Sync starred chunks" off, or a signer without NIP-44.
+ *   - with Settings' "Sync saved chunks and places" off, or a signer without NIP-44.
  * After signing, the relays are read again, and if another device wrote
  * meanwhile, nothing is sent and the sync runs again.
  */
@@ -133,8 +134,14 @@ export interface StarredLocal {
   syncedAt: number
   /** created_at of this device's last write: a read older than it is a stale copy. */
   wroteAt: number
-  /** 1 once the places this identity kept on this device before (personalLists `starred-places`) were folded in (migratePlaces). */
-  pm?: 1
+  /**
+   * The places folded in from the list this identity kept on this device
+   * before (personalLists `starred-places`; migratePlaces): per placeId, the
+   * newest `at` (ms) folded. A place starred there again later (a tab of a
+   * build from before left open, or a rollback) has a newer `at`, and is
+   * folded in on the next read; one folded already is never folded again.
+   */
+  pm?: Record<string, number>
 }
 
 export type StarredStatus = 'idle' | 'syncing' | 'synced' | 'off' | 'local' | 'unsupported' | 'error'
@@ -245,6 +252,15 @@ function readRecord(o: unknown): StarredRecord {
   return mergeRecords(out, emptyRecord())
 }
 
+/** The folded places' (placeId, `at`) pairs as stored; anything malformed dropped alone. */
+function readMigrated(o: object): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const [id, at] of Object.entries(o as Record<string, unknown>)) {
+    if (isPlaceId(id) && typeof at === 'number' && Number.isSafeInteger(at) && at >= 0) out[id] = at
+  }
+  return out
+}
+
 /** A stored list as text, read; an empty one when there is none. A record that does not read is kept aside, never written over. */
 function parseLocal(raw: string | null, me: string, D: StarredDeps): StarredLocal {
   if (!raw) return fresh()
@@ -253,7 +269,7 @@ function parseLocal(raw: string | null, me: string, D: StarredDeps): StarredLoca
     const num = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0)
     return {
       v: 1, rec: readRecord(v.rec), rev: num(v.rev), real: num(v.real), syncedReal: num(v.syncedReal), triedAt: num(v.triedAt), syncedAt: num(v.syncedAt), wroteAt: num(v.wroteAt),
-      ...(v.pm === 1 ? { pm: 1 as const } : {}),
+      ...(v.pm && typeof v.pm === 'object' ? { pm: readMigrated(v.pm) } : {}),
     }
   } catch {
     try { D.storage?.setItem(`${recordKey(me)}:unread:${D.now()}`, raw) } catch { /* full */ }
@@ -500,22 +516,46 @@ function withPlace(rec: StarredRecord, id: string, entry: PlaceEntry, now: numbe
 }
 
 /**
- * Star a place: it goes to the top of the list (its time made newer than every
- * other place's, so two stars in one millisecond still list in the order
- * pressed), replacing an earlier copy of the same place. False when nobody is
- * signed in or it does not read as a place.
+ * Whether `next` still goes to the relay whole in one event (fitRecord): old
+ * tombstones may be left out, never a saved chunk, its card, or a place. A
+ * star that would leave something out is refused at the star, as a chunk's is
+ * (starChunkWhy), never later and silently at every write.
  */
-export function starPlace(place: StarredPlace): boolean {
+function fitsWhole(next: StarredRecord, now: number): boolean {
+  const fit = fitRecord(next, now)
+  return !fit.folded && !fit.dropped && !fit.places
+}
+
+/** Why a place's star did or did not take: taken, no room left in the record, nobody signed in, or not a place. */
+export type PlaceResult = 'ok' | 'full' | 'no-identity' | 'invalid'
+
+/**
+ * Star a place, and say why when it does not take: it goes to the top of the
+ * list (its time made newer than every other place's, so two stars in one
+ * millisecond still list in the order pressed), replacing an earlier copy of
+ * the same place. Refused, with nothing changed, when the record would no
+ * longer fit one event whole.
+ */
+export function starPlaceWhy(place: StarredPlace): PlaceResult {
+  if (!deps.self()) return 'no-identity'
   const id = placeId(place.plane, place.input)
-  return edit(true, (rec, now) => {
+  let invalid = false
+  const ok = edit(true, (rec, now) => {
     const was = rec.p?.[id]
     // Newer than anything it replaces, even against a clock that ran ahead elsewhere.
     const entry = placeEntry(place, Math.max(now, (was?.t ?? -1) + 1, (rec.px?.[id] ?? -1) + 1))
-    if (!entry) return null
+    if (!entry) { invalid = true; return null }
     const newest = placeEntriesOf(rec)[0]
     if (newest && entry.a <= newest.a) entry.a = newest.a + 1
-    return withPlace(rec, id, entry, now)
+    const next = withPlace(rec, id, entry, now)
+    return fitsWhole(next, now) ? next : null
   })
+  return ok ? 'ok' : invalid ? 'invalid' : 'full'
+}
+
+/** starPlaceWhy, as yes or no. */
+export function starPlace(place: StarredPlace): boolean {
+  return starPlaceWhy(place) === 'ok'
 }
 
 /** Take a place off the list, a tombstone left so no other device's older copy brings it back. False when it is not on it. */
@@ -544,24 +584,35 @@ export function renamePlace(ref: PlaceRef, nickname: string): boolean {
   })
 }
 
-/** UNDO: a place just removed back as it was (its name, zoom and date), newer than its tombstone. False when it is on the list already. */
+/**
+ * UNDO: a place just removed back as it was (its name, zoom and date), newer
+ * than its tombstone. False when it is on the list already, or when the
+ * record would no longer fit one event whole (nothing changed then).
+ */
 export function restorePlace(place: StarredPlace): boolean {
   const id = placeId(place.plane, place.input)
   return edit(true, (rec, now) => {
     if (rec.p?.[id]) return null
     const entry = placeEntry(place, Math.max(now, (rec.px?.[id] ?? -1) + 1))
-    return entry ? withPlace(rec, id, entry, now) : null
+    if (!entry) return null
+    const next = withPlace(rec, id, entry, now)
+    return fitsWhole(next, now) ? next : null
   })
 }
 
 /**
  * The places `owner` kept on this device before they were synced
  * (store/personalLists.ts `starred-places`, the device-wide list before that
- * included), folded into `owner`'s record once: each at the time it was
- * starred, so a removal another device made since (a newer tombstone) still
- * holds, and an edit there is kept. Written with the next sync like any star.
- * The old list is only read, never changed or deleted. False when there was
- * nothing to do (no one, nothing listed, or done already).
+ * included), folded into `owner`'s record: each at the time it was starred,
+ * so a removal another device made since (a newer tombstone) still holds, and
+ * an edit there is kept. Each (place, `at`) is folded once (StarredLocal
+ * `pm`), so a place taken off since never comes back from the old list, while
+ * one starred there later (a tab of a build from before, left open through
+ * the deploy, or a rollback) is folded in on the next read. A place with a
+ * tombstone on this device as new as its star is not folded at all (merging
+ * alone would keep it, an entry winning a tie). Written with the next sync
+ * like any star. The old list is only read, never changed or deleted. False
+ * when there was nothing new to fold.
  */
 export function migratePlaces(owner: string, places: readonly StarredPlace[]): boolean {
   const D = deps
@@ -571,14 +622,24 @@ export function migratePlaces(owner: string, places: readonly StarredPlace[]): b
     const entry = placeEntry(place, Math.floor(Math.max(0, place.at) / 1000))
     if (!entry) continue
     const id = placeId(entry.p, entry.i)
-    if (!old[id] || entry.t > old[id].t) old[id] = entry
+    if (!old[id] || entry.a > old[id].a) old[id] = entry
   }
   const nowS = Math.floor(D.now() / 1000)
   const next = commit(owner, D, (l) => {
-    if (l.pm) return null
-    const rec = mergeRecords(l.rec, { e: {}, x: {}, p: old, px: {} }, nowS)
+    const pm = { ...(l.pm ?? {}) }
+    const add: Record<string, PlaceEntry> = {}
+    let fresh = false
+    for (const [id, e] of Object.entries(old)) {
+      if ((pm[id] ?? -1) >= e.a) continue
+      pm[id] = e.a
+      fresh = true
+      if ((l.rec.px?.[id] ?? -1) >= e.t) continue
+      add[id] = e
+    }
+    if (!fresh) return null
+    const rec = mergeRecords(l.rec, { e: {}, x: {}, p: add, px: {} }, nowS)
     const changed = !sameRecord(rec, l.rec)
-    return { ...l, rec, pm: 1, rev: l.rev + 1, real: l.real + (changed ? 1 : 0) }
+    return { ...l, rec, pm, rev: l.rev + 1, real: l.real + (changed ? 1 : 0) }
   })
   if (!next) return false
   if (owner === D.self()) {
@@ -621,10 +682,10 @@ function keysFor(me: string): Map<string, Uint8Array> {
 
 const FILTER = (me: string): Filter => ({ kinds: [STARRED_KIND], authors: [me], '#d': [STARRED_D] })
 
-const NOT_ANSWERED = 'The relay did not answer, so your saved chunks were not saved to it this time.'
-const NOT_OPENED = 'Your saved chunks on the relay did not open with your signer, so they were left as they are.'
-const STALE = 'The relay answered with an older copy of your saved chunks, so they were left as they are for now.'
-const NO_NIP44 = 'Your signer has no NIP-44 encryption, so your saved chunks stay on this device.'
+const NOT_ANSWERED = 'The relay did not answer, so your saved chunks and places were not saved to it this time.'
+const NOT_OPENED = 'Your saved chunks and places on the relay did not open with your signer, so they were left as they are.'
+const STALE = 'The relay answered with an older copy of your saved chunks and places, so they were left as they are for now.'
+const NO_NIP44 = 'Your signer has no NIP-44 encryption, so your saved chunks and places stay on this device.'
 /** A read older than this device's own last write is not written over for this long. */
 const STALE_PATIENCE_S = 86_400
 /** The furthest past this device's clock an event is dated. */
@@ -737,7 +798,7 @@ async function syncLocked(D: StarredDeps, me: string, write: boolean, floor: boo
     const k = newRecordKey()
     let wrapped: string
     try { wrapped = await crypto.nip44Encrypt(bytesToHex(k)) } catch (err) {
-      return /no NIP-44/i.test(err instanceof Error ? err.message : String(err)) ? done('unsupported', NO_NIP44) : done('error', `Your signer did not encrypt your saved chunks: ${err instanceof Error ? err.message : String(err)}`)
+      return /no NIP-44/i.test(err instanceof Error ? err.message : String(err)) ? done('unsupported', NO_NIP44) : done('error', `Your signer did not encrypt your saved chunks and places: ${err instanceof Error ? err.message : String(err)}`)
     }
     key = { wrapped, key: k }
     keysFor(me).set(wrapped, k)
@@ -748,7 +809,7 @@ async function syncLocked(D: StarredDeps, me: string, write: boolean, floor: boo
   const createdAt = ahead ? nowS : Math.max(nowS, remote.createdAt + 1)
   let ev: NostrEvent
   try { ev = await D.sign(recordTemplate(sealRecord(text, key.key, key.wrapped), createdAt)) } catch (err) {
-    return done('error', `Your saved chunks were not signed: ${err instanceof Error ? err.message : String(err)}`)
+    return done('error', `Your saved chunks and places were not signed: ${err instanceof Error ? err.message : String(err)}`)
   }
   if (ev.pubkey !== me || !mayWrite(D, me)) return quit()
   // A signer may take minutes: another device's write meanwhile means read, merge and sign again.
@@ -757,7 +818,7 @@ async function syncLocked(D: StarredDeps, me: string, write: boolean, floor: boo
   if ((newestRecord(again.events.filter((e) => D.verify(e)), me)?.id ?? null) !== remote.id) return { wrote: false, raced: true }
   if (!mayWrite(D, me)) return quit()
   const res = await D.publish(ev)
-  if (!res.ok) return done('error', `Your saved chunks were not saved to the relay (${res.reason}).`)
+  if (!res.ok) return done('error', `Your saved chunks and places were not saved to the relay (${res.reason}).`)
   const at = D.now()
   commit(me, D, (l) => ({ ...l, syncedReal: Math.max(l.syncedReal, real), syncedAt: at, wroteAt: Math.max(l.wroteAt, ev.created_at) }))
   await writes

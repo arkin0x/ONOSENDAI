@@ -468,13 +468,15 @@ export function ViewPanel(): JSX.Element {
       on: inventorySync,
       set: (v) => useInventorySync.getState().setEnabled(v),
     },
-    // The chunks you starred on a survey card, saved to the relay encrypted to
-    // you, so every device signed in as you lists them (store/starredChunks.ts;
-    // owner, 2026-11-28). On by default; off keeps them on this device.
+    // The chunks you starred on a survey card and the places you starred, saved
+    // to the relay encrypted to you, so every device signed in as you lists
+    // them (store/starredChunks.ts; owner, 2026-11-28, and 2026-12-12:
+    // "wednesday: we should sync saved chunks and coordinates"). On by
+    // default; off keeps them on this device.
     {
       id: 'view-starred-sync',
-      title: 'Sync starred chunks',
-      hint: starredSync && (starredStatus === 'unsupported' || starredStatus === 'error') && starredNote ? starredNote : 'Your saved chunks on every device signed in as you.',
+      title: 'Sync saved chunks and places',
+      hint: starredSync && (starredStatus === 'unsupported' || starredStatus === 'error') && starredNote ? starredNote : 'Your saved chunks and places on every device signed in as you.',
       on: starredSync,
       set: (v) => useStarredChunks.getState().setEnabled(v),
     },
@@ -594,9 +596,10 @@ export function ViewPanel(): JSX.Element {
         can open what is in it. Nothing is saved while you are LOCAL. If your
         signer cannot encrypt for you (it has no NIP-44), the list stays on
         this device. Turn it off to keep the list on this device only.
-        Sync mining stats and Sync starred chunks save your MINING numbers and
-        the chunks you starred the same way, encrypted so only you can read
-        them; where a starred chunk is never leaves the sealed record.
+        Sync mining stats and Sync saved chunks and places save your MINING
+        numbers and the chunks and places you saved the same way, encrypted so
+        only you can read them; where a saved chunk or place is never leaves
+        the sealed record.
       </Explanation>
     </section>
   )

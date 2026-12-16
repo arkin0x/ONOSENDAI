@@ -44,8 +44,9 @@
  * visit on a device that has not heard of a removal yet never brings the chunk
  * back. Inside an entry each part is its own: the note by when it was written
  * (`nt`), the snapshot by when it was taken (`st`), so a rename on one device
- * and a fresh snapshot on another both survive. Commutative, associative and idempotent. Tombstones are bounded
- * (pruneGone): the newest MAX_TOMBSTONES, none older than TOMBSTONE_MAX_AGE_S.
+ * and a fresh snapshot on another both survive. Commutative, associative and
+ * idempotent. Tombstones are bounded (pruneGone): the newest MAX_TOMBSTONES,
+ * none older than TOMBSTONE_MAX_AGE_S.
  * Places merge the same way with their own tombstones (`px`), the whole entry
  * by its time (`t`: when it was starred, restored or renamed): a place has
  * nothing that changes on its own the way a chunk's card does, so the newest
@@ -56,7 +57,7 @@ import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import type { EventTemplate, NostrEvent } from './events'
 import { fromBase64, newRecordKey, openShard, sealShard, shardContent, toBase64 } from './hidesRecord'
 import { parseChunkKey } from './terrain/coords'
-import { cleanNickname, type StarredPlace } from './starred'
+import { MAX_STARRED, cleanNickname, type StarredPlace } from './starred'
 
 export { newRecordKey, openShard as openRecord, sealShard as sealRecord, shardContent as recordContent }
 
@@ -74,8 +75,12 @@ export const TOMBSTONE_MAX_AGE_S = 400 * 86_400
 export const MAX_NOTE = 48
 /** The most kinds a snapshot carries: the rarest first, so a card's finds are always kept (a chunk rarely holds more). */
 export const MAX_ROWS = 16
-/** The most starred places kept: starring past it takes the oldest off (store/starredChunks.ts starPlace), as the list always has. */
-export const MAX_STARRED_PLACES = 200
+/**
+ * The most starred places kept: starring past it takes the oldest off
+ * (store/starredChunks.ts starPlace), as the list always has. The list's own
+ * cap (lib/starred.ts MAX_STARRED), so the two agree.
+ */
+export const MAX_STARRED_PLACES = MAX_STARRED
 /** A place's "x, y, z" text: three 85-bit axes in decimal are some 80 characters; anything far past that is not a place. */
 export const MAX_PLACE_INPUT = 200
 /** A place's label is the name it was starred under (a place on Earth, an avatar, a shard), or its shortened axes. */

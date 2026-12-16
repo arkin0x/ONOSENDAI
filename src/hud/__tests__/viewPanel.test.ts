@@ -131,7 +131,7 @@ const ROWS: Array<[string, string, string]> = [
   ['view-hides-sync', 'Sync hidden list', 'Your hidden things on every device signed in as you.'],
   ['view-mining-sync', 'Sync mining stats', 'Your MINING stats on every device signed in as you.'],
   ['view-inventory-sync', 'Sync inventory', 'Your TERRAIN blocks, Compiler and Quarry Charges on every device signed in as you.'],
-  ['view-starred-sync', 'Sync starred chunks', 'Your saved chunks on every device signed in as you.'],
+  ['view-starred-sync', 'Sync saved chunks and places', 'Your saved chunks and places on every device signed in as you.'],
 ]
 
 /** The owner's groups (arkinox, 2026-11-22; Hide avatar moved to Effects the same day): [subheading, switch ids in order]. */

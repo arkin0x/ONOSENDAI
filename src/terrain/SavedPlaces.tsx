@@ -107,10 +107,10 @@ export function SaveHere({ onAdded }: { onAdded: (key: string) => void }): JSX.E
   const saveCoord = (): void => {
     const now = hereOf().spot
     showSavedTab('places')
-    // REMOVE THIS COORD leaves the row as one line with UNDO (a place here is on this device only, and the button was
-    // SAVE a moment ago, so a double tap must not lose it).
+    // REMOVE THIS COORD leaves the row as one line with UNDO (the button was SAVE a moment ago, so a double tap must
+    // not lose it).
     if (isStarred(useStarred.getState().places, now)) { useStarred.getState().removeUndoable(now); return }
-    useStarred.getState().add(now, useCyberspace.getState().scaleExp)
+    if (!useStarred.getState().add(now, useCyberspace.getState().scaleExp)) { useToast.getState().show({ label: 'No room left in your saved places', meta: 'They share one private record with your saved chunks. Remove one to save this one.', mark: 'star', ms: BRIEF_TOAST_MS }); return }
     const name = placeName(useStarred.getState().places.find((p) => p.input === now.input && p.plane === now.plane) ?? now)
     play('coord')
     useToast.getState().show({ label: 'Added to your Starred Places', meta: name, mark: 'star', ms: BRIEF_TOAST_MS })

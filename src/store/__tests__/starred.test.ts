@@ -50,6 +50,8 @@ const kvMem = new Map<string, string>()
 const kv = { getItem: (k: string) => kvMem.get(k) ?? null, setItem: (k: string, v: string) => { kvMem.set(k, v) }, removeItem: (k: string) => { kvMem.delete(k) } }
 /** What the engine stores in: the working store, one that throws (as `broken`), or none at all. */
 let engineStorage: typeof kv | typeof broken | null = kv
+/** The engine's read-change-write on the stored record (kvStore kvUpdate in the app); by default one over `engineStorage`. */
+let engineUpdate: ((key: string, fn: (stored: string | null) => string | null) => Promise<string | null>) | undefined
 /** Who is signed in, as the engine reads it (useCyberspace's identity in the app). */
 let self = ME
 async function load(owner = ME): Promise<Mod['useStarred']> {
@@ -60,7 +62,7 @@ async function load(owner = ME): Promise<Mod['useStarred']> {
   vi.resetModules()
   self = owner
   chunks = await import('../starredChunks')
-  chunks.setStarredDeps({ self: () => self, live: () => false, storage: engineStorage, prefs: null })
+  chunks.setStarredDeps({ self: () => self, live: () => false, storage: engineStorage, prefs: null, ...(engineUpdate ? { update: engineUpdate } : {}) })
   current = await import('../useStarred')
   lists = await import('../personalLists')
   await current.starredList.setOwner(owner)
@@ -81,7 +83,7 @@ describe('Starred Places', () => {
   beforeEach(() => {
     lists?.stopHearingOtherTabs(); lists = null
     mem.clear(); g.localStorage = working; current = null
-    kvMem.clear(); engineStorage = kv; chunks = null; self = ME
+    kvMem.clear(); engineStorage = kv; engineUpdate = undefined; chunks = null; self = ME
     ;(globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory()
     vi.spyOn(console, 'warn').mockImplementation(() => { /* the tests check what happened */ })
   })
@@ -150,15 +152,35 @@ describe('Starred Places', () => {
     expect((await load(OTHER)).getState().places.map((p) => p.input)).toEqual(['2, 2, 3'])
   })
 
-  it('a star made while a switch is still reading is kept for the identity it was made for', async () => {
+  it('a star made while a switch is still reading is kept for the identity it was made for, and loses nothing already stored for it', async () => {
+    // OTHER's list as another tab stored it: in the database, not yet in this tab's copy in memory (kvStore's mirror
+    // hears of another tab's write late). That is the read still under way when the star lands.
+    vi.resetModules()
+    const tab2 = await import('../starredChunks')
+    tab2.setStarredDeps({ self: () => OTHER, live: () => false, storage: kv, prefs: null })
+    tab2.starPlace({ input: '5, 2, 3', label: '5, 2, 3', plane: 0, at: 1 })
+    await tab2.starredWrites()
+    const mirror = new Map<string, string>()
+    engineStorage = { getItem: (k: string) => mirror.get(k) ?? null, setItem: (k: string, v: string) => { mirror.set(k, v) }, removeItem: (k: string) => { mirror.delete(k) } }
+    engineUpdate = async (key, fn) => {
+      const next = fn(kvMem.get(key) ?? null)
+      if (next === null) { kvMem.delete(key); mirror.delete(key) } else { kvMem.set(key, next); mirror.set(key, next) }
+      return next
+    }
     const S = await load(ME)
     S.getState().add(spot(1n))
     const switching = switchTo(OTHER)
     S.getState().add(spot(3n))
-    await switching
+    // At once: the new star, on the new identity's list, and nothing of ME's.
     expect(S.getState().places.map((p) => p.input)).toEqual(['3, 2, 3'])
+    await switching
+    await chunks!.starredWrites()
+    // Written into OTHER's stored list, not over it.
+    expect(S.getState().places.map((p) => p.input)).toEqual(['3, 2, 3', '5, 2, 3'])
+    engineStorage = kv
+    engineUpdate = undefined
     expect((await load(ME)).getState().places.map((p) => p.input)).toEqual(['1, 2, 3'])
-    expect((await load(OTHER)).getState().places.map((p) => p.input)).toEqual(['3, 2, 3'])
+    expect((await load(OTHER)).getState().places.map((p) => p.input)).toEqual(['3, 2, 3', '5, 2, 3'])
   })
 
   it('the list kept once per device goes to the identity signed in when first read, once, and stays in localStorage', async () => {
@@ -296,7 +318,7 @@ describe('Starred Places', () => {
     // In the record, waiting for the next write (LOCAL here), at the time each was starred.
     expect(chunks!.isDirty(ME)).toBe(true)
     expect(chunks!.localFor(ME).rec.p!['0:1, 2, 3']).toMatchObject({ n: 'Home', t: 1_795_000_000 })
-    expect(chunks!.localFor(ME).pm).toBe(1)
+    expect(chunks!.localFor(ME).pm).toEqual({ '0:1, 2, 3': kept[0].at, '1:4, 5, 6': kept[1].at })
     // Another identity on this device has none of them.
     expect((await load(OTHER)).getState().places).toEqual([])
     // Removed after the move: it does not come back on the next load, though the old list still holds it.
@@ -306,6 +328,24 @@ describe('Starred Places', () => {
     await current!.starredList.flush()
     const d2 = await db.openPersonalDb()
     expect(await db.readList(d2, ME, 'starred-places')).toEqual(kept)
+  })
+
+  it('a place a build from before stars in the old list after the move is folded in on the next load; one moved and removed since stays removed', async () => {
+    const db = await import('../../lib/personalDb')
+    const home = { input: '1, 2, 3', label: 'home', plane: 0, at: 1_795_000_000_000 }
+    await db.writeList(await db.openPersonalDb(), ME, 'starred-places', [home])
+    const S = await load(ME)
+    expect(S.getState().places.map((p) => p.input)).toEqual(['1, 2, 3'])
+    S.getState().remove({ input: '1, 2, 3', plane: 0 })
+    await chunks!.starredWrites()
+    // A tab of the build from before, left open through the deploy, stars a place: it writes only the old list.
+    const cafe = { input: '7, 8, 9', label: 'cafe', plane: 1, at: 1_795_200_000_000 }
+    await db.writeList(await db.openPersonalDb(), ME, 'starred-places', [cafe, home])
+    const again = await load(ME)
+    expect(again.getState().places.map((p) => p.input)).toEqual(['7, 8, 9'])
+    expect(chunks!.isDirty(ME)).toBe(true)
+    // Read again with nothing new in it: nothing folded, nothing back.
+    expect((await load(ME)).getState().places.map((p) => p.input)).toEqual(['7, 8, 9'])
   })
 
   it('keeps at most MAX_STARRED, dropping the oldest', () => {

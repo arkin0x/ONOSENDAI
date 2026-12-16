@@ -174,7 +174,7 @@ const BODY_FRAGMENT = /* glsl */ `
     } else {
       // The Basaltine body with a cold steel edge of its own light, so it reads against smoke and sky: the shard
       // faces' tag, so it never blooms.
-      vec3 c = uBody * lit * 1.8 + vec3(0.55, 0.62, 0.78) * rim * 1.1;
+      vec3 c = uBody * lit * 1.8 + vec3(0.45, 0.5, 0.62) * rim * 0.35;
       gl_FragColor = vec4(c, 0.0);
     }
   }

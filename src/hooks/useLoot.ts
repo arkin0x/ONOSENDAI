@@ -44,14 +44,15 @@
  * nothing outstanding, at most hourly (LOOT_IDLE_FULL_EVERY_MS): a bag signed
  * long ago and only now made live carries its old date, and only a whole read
  * finds it (owner, 2026-12-09). Whole regardless once a day
- * (LOOT_FULL_EVERY_MS), and when what changed fills a whole page.
+ * (LOOT_FULL_EVERY_MS), and when what changed fills every page it may read
+ * (LOOT_MAX_PAGES).
  */
 
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import { xyzToSectorId } from 'cyberspace-core'
 import { HIDDEN_KIND } from '../lib/hidden'
-import { afterBackfill, mergeLoot, summarizeBag, type LootItem } from '../lib/loot'
+import { mergeLoot, readPages, summarizeBag, type LootItem } from '../lib/loot'
 import { CYBERSPACE_RELAY, onCanonicalSignIn, onResume, queryChecked, subscribe, unansweredFor, type ReadTrouble } from '../lib/relay'
 import { useRelays } from '../store/useRelays'
 import { useShards } from '../store/useShards'
@@ -98,8 +99,14 @@ export function sectorFirst(items: LootItem[], sector: string | null): { here: L
   return { here, elsewhere }
 }
 
-/** The relay holds a few dozen bags today; this leaves room without paging. */
+/** One page of bags (the relay's cap); 325 bags on 2026-12-10, so one page today. */
 export const LOOT_BACKFILL = 500
+/**
+ * The most pages of LOOT_BACKFILL one read goes to (lib/loot.ts readPages): past one page the whole read pages on
+ * (owner, 2026-12-10). A bag is about 17 KB, so 6 pages are 3,000 bags and about 50 MB from each relay read; past
+ * them a read is not whole, as one full page was not before.
+ */
+export const LOOT_MAX_PAGES = 6
 
 interface LootState extends Loot {
   /** The relay set the current subscription and backfill belong to. */
@@ -302,6 +309,14 @@ const summarize = (events: Parameters<typeof summarizeBag>[0][]): LootItem[] => 
  */
 /** The next backfill reads every bag, whatever the mark says (an idle whole read). */
 let wholeNext = false
+/** How long a whole read stopped by trouble may be gone on with (resume), rather than begun again. */
+export const LOOT_RESUME_MS = 10 * 60_000
+/**
+ * A whole read stopped by trouble partway (review of #1290): its retry goes on from the page not answered, not from
+ * the newest page again, which on a relay that fails at the same page every time downloaded the same pages at every
+ * retry. `keys`: the bags its answered pages brought (their rows are in the list), counted as brought when it is done.
+ */
+let resume: { source: string; until: number; pages: number; keys: Set<string>; askedAt: number; at: number } | null = null
 /** When an idle whole read was last tried (ms), answered or not: tried at most every LOOT_IDLE_FULL_EVERY_MS. */
 let idleTriedAt = 0
 
@@ -319,26 +334,38 @@ function backfill(source: string): void {
 }
 
 function read(source: string, sector: string | null, done: () => void): void {
-  const none = Promise.resolve({ events: [], trouble: null })
+  const none = Promise.resolve({ events: [], trouble: null, complete: true })
   const mark = marks[source]
-  const askedAt = Math.floor(Date.now() / 1000)
   // Only what changed since the last answer, once a whole read for this relay set is in and fresh.
   const idle = wholeNext
   const since = !wholeNext && mark && Date.now() - mark.fullAt < LOOT_FULL_EVERY_MS ? mark.answeredAt - LOOT_SINCE_MARGIN_S : undefined
   wholeNext = false
-  const newestAsk = since === undefined ? queryChecked({ kinds: [HIDDEN_KIND], limit: LOOT_BACKFILL }) : queryChecked({ kinds: [HIDDEN_KIND], since, limit: LOOT_BACKFILL })
-  const deletionsAsk = since === undefined ? none : queryChecked({ kinds: [5], '#k': [String(HIDDEN_KIND)], since, limit: LOOT_BACKFILL })
+  // A whole read goes on from where one stopped by trouble left off, while that is fresh.
+  const from = since === undefined && resume !== null && resume.source === source && Date.now() - resume.at < LOOT_RESUME_MS ? resume : null
+  if (since !== undefined || from === null) resume = null
+  // A read gone on with dates from when it began: what was signed since is asked for by the next read of what changed.
+  const askedAt = from ? from.askedAt : Math.floor(Date.now() / 1000)
+  // Paged past LOOT_BACKFILL (readPages): a whole read is complete when its last page comes back short.
+  const newestFilter = since !== undefined ? { kinds: [HIDDEN_KIND], since } : from ? { kinds: [HIDDEN_KIND], until: from.until } : { kinds: [HIDDEN_KIND] }
+  const newestAsk = readPages(queryChecked, newestFilter, LOOT_BACKFILL, from ? Math.max(1, LOOT_MAX_PAGES - from.pages) : LOOT_MAX_PAGES)
+  const deletionsAsk = since === undefined ? none : readPages(queryChecked, { kinds: [5], '#k': [String(HIDDEN_KIND)], since }, LOOT_BACKFILL, LOOT_MAX_PAGES)
   Promise.all([newestAsk, sector ? queryChecked(sectorFilter(sector)) : none, deletionsAsk]).then(
-    ([{ events, trouble: newestTrouble }, near, deletions]) => {
+    ([{ events, trouble: newestTrouble, complete, next, pages }, near, deletions]) => {
       if (useLootStore.getState().source !== source) return
       const found = summarize(events)
+      // A whole read stopped by trouble partway: the next goes on from the page not answered.
+      if (since === undefined) {
+        resume = newestTrouble && next !== undefined && (from?.pages ?? 0) + pages > 0
+          ? { source, until: next, pages: (from?.pages ?? 0) + pages, keys: new Set([...(from?.keys ?? []), ...found.map((it) => it.key)]), askedAt, at: from?.at ?? Date.now() }
+          : null
+      }
       // A read of what changed is answered only when its deletions were too: a bag taken down must not stay listed.
       const newest = newestTrouble ?? deletions.trouble
       if (!newest) {
-        // A whole read that filled its page was cut short: what it left out is not known, so it is not a whole answer.
-        if (since === undefined) setMark(source, { answeredAt: askedAt, fullAt: events.length >= LOOT_BACKFILL ? (mark?.fullAt ?? 0) : Date.now() })
-        // So much changed that the page is full: what is missing below it is not known, so the next read is whole.
-        else if (events.length >= LOOT_BACKFILL || deletions.events.length >= LOOT_BACKFILL) { setMark(source, { answeredAt: askedAt, fullAt: 0 }); again = true }
+        // A whole read cut short (LOOT_MAX_PAGES full pages): what it left out is not known, so it is not a whole answer.
+        if (since === undefined) setMark(source, { answeredAt: askedAt, fullAt: complete ? Date.now() : (mark?.fullAt ?? 0) })
+        // So much changed that even the pages ran out: what is missing below them is not known, so the next read is whole.
+        else if (!complete || !deletions.complete) { setMark(source, { answeredAt: askedAt, fullAt: 0 }); again = true }
         else setMark(source, { answeredAt: askedAt, fullAt: mark.fullAt })
       }
       if (sector !== null) noteSectorRead(sector, near.trouble)
@@ -358,7 +385,10 @@ function read(source: string, sector: string | null, done: () => void): void {
         const here = sector !== null && sector === s.sector && !near.trouble ? summarize(near.events) : s.items.filter((it) => s.sector !== null && it.sector === s.sector)
         // Without the canonical relay's answer nothing is known to be gone: keep every row, add what came.
         // A read of what changed adds it, and takes down what its deletions name; only a whole read drops what it did not bring.
-        const merged = mergeLoot(newest || since !== undefined ? mergeLoot(s.items, found) : afterBackfill(s.items, found, LOOT_BACKFILL), here)
+        // A whole read drops what it did not bring only when it is complete: cut short, it only adds. What it brought
+        // counts the pages an earlier try of it brought (resume), and a bag signed since it began (the live feed's) stays.
+        const kept = (it: LootItem): boolean => (from?.keys.has(it.key) ?? false) || it.createdAt >= askedAt
+        const merged = mergeLoot(newest || since !== undefined || !complete ? mergeLoot(s.items, found) : mergeLoot(s.items.filter(kept), found), here)
         const gone = deletedKeys(deletions.events, merged)
         const items = standing(gone.size > 0 ? merged.filter((it) => !gone.has(it.key)) : merged)
         writeCache(items)

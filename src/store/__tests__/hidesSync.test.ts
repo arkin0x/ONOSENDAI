@@ -496,3 +496,34 @@ describe('review of this PR: races, stale reads and refusals', () => {
     expect(relay.events).toHaveLength(0)
   })
 })
+
+describe('SPEAKEASY MODE: paused while a speakeasy is active', () => {
+  it('reads, adopts, tombstones and writes nothing while paused, and syncs as ever once back', async () => {
+    const r1 = row('home', me)
+    hidden(r1)
+    const a = device([r1])
+    let paused = true
+    let fetched = 0
+    as(a, { paused: () => paused, fetch: async (f) => { fetched++; return relay.fetch(f) } })
+    expect((await syncHides()).wrote).toBe(0)
+    expect(fetched).toBe(0)
+    expect(relay.events).toHaveLength(0)
+    paused = false
+    expect((await syncHides()).wrote).toBe(1)
+  })
+
+  it('a switch while it reads: nothing it read is believed, nothing adopted or written', async () => {
+    const r1 = row('there', me)
+    hidden(r1)
+    await (async () => { const a = device([r1]); as(a); await syncHides() })()
+    const b = device()
+    resetHidesSync()
+    let epoch = 0
+    as(b, { epoch: () => epoch, fetch: async (f) => { epoch++; return relay.fetch(f) } })
+    const before = relay.events.map((e) => e.id).join()
+    expect((await syncHides()).wrote).toBe(0)
+    expect(b.adopted).toHaveLength(0)
+    expect(b.signs).toBe(0)
+    expect(relay.events.map((e) => e.id).join()).toBe(before)
+  })
+})

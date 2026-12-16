@@ -26,6 +26,7 @@
  * target cannot be found.
  */
 
+import { onSpeakeasySwitch, sourceEpoch } from '../lib/speakeasyRoute'
 import { create } from 'zustand'
 import { relaysFor } from '../lib/inbox'
 import { classify, keepFlareNotes, madeHere, mergeNotifications, notificationFilters, resolve, unreadCount, type Candidate, type Known, type Notification, type Target } from '../lib/notifications'
@@ -267,9 +268,11 @@ function watchSignIn(): void {
 
 export const useNotifications = create<NotificationsState>((set, get) => {
   /** Merge a page in, unless the identity changed while it was in flight. */
-  const take = async (me: string, page: Notification[]): Promise<number> => {
+  // SPEAKEASY MODE: a page asked before a switch (lib/speakeasyRoute.ts sourceEpoch) is the last source's: dropped.
+  const fresh = (me: string, at: number): boolean => get().me === me && sourceEpoch() === at
+  const take = async (me: string, page: Notification[], at: number): Promise<number> => {
     const opened = await openSealed(page, me)
-    if (get().me !== me) return 0
+    if (!fresh(me, at)) return 0
     const before = get().items.length
     set((s) => ({ items: mergeNotifications(s.items, page), opened: { ...s.opened, ...opened } }))
     return get().items.length - before
@@ -294,11 +297,12 @@ export const useNotifications = create<NotificationsState>((set, get) => {
       watchSignIn()
       if (get().me === me) return
       set({ me, items: mergeNotifications([], loadMentions(me)), opened: {}, lastSeen: loadSeen(me), loading: true, done: false, cursors: FROM_THE_TOP, newest: 0, floor: null, trouble: null })
+      const at = sourceEpoch()
       try {
         const { page, trouble, cursors, newest, floor } = await fetchPage(me, FROM_THE_TOP)
-        await take(me, page)
+        await take(me, page, at)
         // A page the canonical relay did not answer is not the end of the list.
-        if (get().me === me) set({ done: cursors.every((c) => c === null), cursors, newest: Math.max(get().newest, newest), floor, trouble })
+        if (fresh(me, at)) set({ done: cursors.every((c) => c === null), cursors, newest: Math.max(get().newest, newest), floor, trouble })
       } catch { /* offline: the next poll tries again */ } finally {
         if (get().me === me) set({ loading: false })
       }
@@ -312,16 +316,17 @@ export const useNotifications = create<NotificationsState>((set, get) => {
       // can be days behind the likes on notes read and dropped since.
       // Nothing read whole yet (the first page was refused): read it again, as start does.
       const since = get().newest
+      const at = sourceEpoch()
       try {
         if (!since) {
           const { page, trouble, cursors, newest, floor } = await fetchPage(me, FROM_THE_TOP)
-          await take(me, page)
-          if (get().me === me && !get().newest) set({ trouble, cursors, newest, floor, done: cursors.every((c) => c === null) })
+          await take(me, page, at)
+          if (fresh(me, at) && !get().newest) set({ trouble, cursors, newest, floor, done: cursors.every((c) => c === null) })
           return
         }
         const { page, trouble, newest } = await fetchNew(me, since)
-        await take(me, page)
-        if (get().me === me) set({ trouble, newest: Math.max(get().newest, newest) })
+        await take(me, page, at)
+        if (fresh(me, at)) set({ trouble, newest: Math.max(get().newest, newest) })
       } catch { /* next time */ }
     },
 
@@ -329,13 +334,14 @@ export const useNotifications = create<NotificationsState>((set, get) => {
       const { me, loading, done } = get()
       if (!me || loading || done) return
       set({ loading: true })
+      const at = sourceEpoch()
       try {
         // Pages that keep nothing (all someone else's traffic) are read past,
         // a few at a time; the modal asks again while its end is in view.
         for (let i = 0; i < EMPTY_PAGES; i += 1) {
           const { page, trouble, cursors, newest, floor } = await fetchPage(me, get().cursors, get().floor)
-          const added = await take(me, page)
-          if (get().me !== me) return
+          const added = await take(me, page, at)
+          if (!fresh(me, at)) return
           const ended = cursors.every((c) => c === null)
           set({ trouble, cursors, newest: Math.max(get().newest, newest), floor, ...(ended ? { done: true } : {}) })
           if (added > 0 || ended || trouble) break
@@ -387,4 +393,16 @@ export const useNotifications = create<NotificationsState>((set, get) => {
       if (me) saveMentions(me, kept)
     },
   }
+})
+
+/**
+ * SPEAKEASY MODE: entering one, switching or EXIT reads the list again, of
+ * the new source: reactions and comments are spatial, read only from the
+ * speakeasy while one is active (lib/speakeasyRoute.ts).
+ */
+onSpeakeasySwitch(() => {
+  const me = useNotifications.getState().me
+  if (!me) return
+  useNotifications.setState({ me: null })
+  void useNotifications.getState().start(me)
 })

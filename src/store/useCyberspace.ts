@@ -1,4 +1,5 @@
 import { signerWaiting } from '../lib/authOpen'
+import { bindComposed, composedIn, setSpeakeasyHeadSource } from '../lib/speakeasyRoute'
 import { frameBudget, hopLanding, yieldTask } from '../lib/hopStage'
 import { statusMap, statusReader, withStatus, withStatuses } from '../lib/publishMap'
 import { countingLanes, laneNow, laneProofDone, laneRecord, laneSidestepDone, laneSince } from '../lib/walkLaneStats'
@@ -2598,7 +2599,19 @@ function otherAccount(pubkey: string): void {
   useToast.getState().show({ label: 'SIGNER ON ANOTHER ACCOUNT', meta: 'Switch your signer back, or log in again.', mark: 'signer', sticky: true })
 }
 
+/**
+ * Sign `template`. SPEAKEASY MODE: a spatial event is bound, as it is signed,
+ * to the speakeasy active when signing began (lib/speakeasyRoute.ts
+ * bindComposed): it goes there or nowhere, even when EXIT lands before it is
+ * sent. With no speakeasy active, nothing is bound.
+ */
 async function signEvent(template: EventTemplate, patienceMs?: number, signer: Signer = currentSigner, late?: (signed: NostrEvent) => void): Promise<NostrEvent> {
+  const room = composedIn()
+  const signed = await signEventNow(template, patienceMs, signer, late && ((ev: NostrEvent) => late(bindComposed(ev, room))))
+  return bindComposed(signed, room)
+}
+
+async function signEventNow(template: EventTemplate, patienceMs?: number, signer: Signer = currentSigner, late?: (signed: NostrEvent) => void): Promise<NostrEvent> {
   // While the tutorial runs, a public Cyberspace event asks not to be
   // broadcast (spec §8.13, lib/noBroadcast.ts): every path signs through
   // here, so none can forget it. Never on a sealed entry, an item, a list,
@@ -10013,3 +10026,14 @@ export function alignedOrigin(position: Position, scaleExp: number): Position {
     z: alignTo(position.z, scaleExp),
   }
 }
+
+// SPEAKEASY MODE: your chain's head as this device has it, unsent moves
+// included, for the check at the moment of publishing (lib/speakeasyRoute.ts
+// placedInside): a hop out of the region not yet on the relays already keeps
+// spatial events from being sent inside. Null when not LIVE or no chain.
+setSpeakeasyHeadSource(() => {
+  const s = useCyberspace.getState()
+  if (!s.live) return null
+  const chain = s.actions()
+  return chain.length > 0 ? chain[chain.length - 1].coordHex : null
+})

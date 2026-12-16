@@ -31,6 +31,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { nip19 } from 'nostr-tools'
 import { MessageSquare, SendHorizontal, Trash2, Volume2, VolumeX, ChevronDown, Bot, AtSign } from 'lucide-react'
 import { linesInPlane, listeningPlane, useChat, sendKey, type ChatLine } from '../store/useChat'
+import { useHeldNow } from './useHeldNow'
 import { useCyberspace } from '../store/useCyberspace'
 import { useSecrets } from '../store/useSecrets'
 import { ProfilePic, ProfileTap } from './ProfileBadge'
@@ -141,6 +142,11 @@ function NoGoal(): null {
   return null
 }
 
+/** An Enter the key's auto-repeat made (a key held down): it sends nothing, so one press sends at most one line. */
+export function repeatedEnter(e: { key: string; repeat: boolean }): boolean {
+  return e.key === 'Enter' && e.repeat
+}
+
 /**
  * Whether the caret goes back into the line after a send (ChatDock sendKeepingCaret): `focus` when the dock is open and
  * the caret is nowhere else (the page itself, or nothing), `wait` while the line is still shut, `leave` otherwise. A
@@ -171,6 +177,8 @@ export function ChatDock(): JSX.Element {
   const muted = useChat((s) => s.muted)
   const draft = useChat((s) => s.draft)
   const sendStatus = useChat((s) => s.sendStatus)
+  // SPEAKEASY MODE: a line just held back (its toast up): SEND waits, so a double tap sends nothing (useChat send).
+  const heldNow = useHeldNow()
   const sendError = useChat((s) => s.sendError)
   const current = useSecrets((s) => s.current)
   const atHead = useCyberspace((s) => s.atHead())
@@ -423,6 +431,9 @@ export function ChatDock(): JSX.Element {
           onChange={(e) => { useChat.getState().setDraft(e.target.value); trackCaret(e.target) }}
           onSelect={(e) => trackCaret(e.currentTarget)}
           onKeyDown={(e) => {
+            // A held Enter repeats: one line goes out per press, never one per repeat (SPEAKEASY MODE: a line held
+            // back is never sent by a key left down).
+            if (repeatedEnter(e)) { e.preventDefault(); return }
             // With the @ list open, the arrows move through it, Enter or Tab
             // picks, and Escape shuts the list before it folds the dock.
             if (picking) {
@@ -448,7 +459,7 @@ export function ChatDock(): JSX.Element {
           aria-autocomplete="list"
         />
         </span>
-        <button className="chat__send chamfered" type="submit" disabled={busy || !atHead || draft.trim() === '' || !key} aria-label="Send" title={busy ? 'Sending' : 'Send (Enter)'}>
+        <button className="chat__send chamfered" type="submit" disabled={busy || !atHead || draft.trim() === '' || !key || heldNow} aria-label="Send" title={busy ? 'Sending' : 'Send (Enter)'}>
           <SendHorizontal size={15} strokeWidth={2.25} aria-hidden />
         </button>
       </form>

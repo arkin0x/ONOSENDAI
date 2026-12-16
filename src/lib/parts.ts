@@ -51,6 +51,7 @@ import { fromPayload, type Ref, type ShardModel } from 'sno-core/shards'
 import { GENERAL_RELAYS } from './contacts'
 import { queryAny, relaySet } from './relay'
 import { onRescan } from './rescanSignal'
+import { onSpeakeasySwitch } from './speakeasyRoute'
 import { localPiece, onPieceKeys, onPiecesForgotten, readSealedPiece, setPieceCache } from './pieceKeys'
 
 const SNO_KIND = 33331
@@ -220,6 +221,14 @@ export function primeRef(ref: Ref, payload: unknown): void {
  * places it fetches that version rather than the one held here. Ported from
  * snocrash's forgetRef.
  */
+// SPEAKEASY MODE: the objects fetched are the last source's (33331 is spatial): entering, switching or EXIT fetches
+// each again from the new one (lib/speakeasyRoute.ts).
+onSpeakeasySwitch(() => {
+  cache.clear()
+  settled.clear()
+  settledChanged()
+})
+
 export function forgetRef(ref: Ref): void {
   cache.delete(refKey(ref))
   settled.delete(refKey(ref))

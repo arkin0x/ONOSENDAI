@@ -55,6 +55,13 @@ export const PARTIAL_CHAIN_REASON = 'the relays returned only part of this chain
  */
 export const AUTH_STALLED = 'auth-required: the signer has not answered'
 
+/**
+ * As AUTH_STALLED, when the signer said no to the AUTH (relay.ts authFailed,
+ * bySigner 'refused'): a publish to a speakeasy says so, not that it did not
+ * answer (lib/speakeasyRoute.ts speakeasyWords).
+ */
+export const AUTH_SIGNER_REFUSED = 'auth-required: the signer refused to sign in'
+
 /** True when a close reason is a relay's own refusal rather than a dropped connection. */
 export function isRefusal(reason: string): boolean {
   return REFUSAL.test(reason.trim())

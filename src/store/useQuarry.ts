@@ -35,7 +35,7 @@
  */
 
 import { create } from 'zustand'
-import { blastReady, fieldLoaded, headNow, offsetOf, syncTerrain, terrainSession, useTerrain, type TerrainSession } from './useTerrain'
+import { blastReady, buildsInside, fieldLoaded, headNow, offsetOf, syncTerrain, terrainSession, useTerrain, type TerrainSession } from './useTerrain'
 import { quarryHooks } from './quarryHooks'
 import { useCyberspace } from './useCyberspace'
 import { useSmashFx } from './useSmashFx'
@@ -74,6 +74,8 @@ export interface ArmedCharge {
 export const FIZZLED = 'The charge fizzled: you changed identity or place.'
 /** The words when a charge is too far from where you are for its blast to land exactly (a jump of trillions of gibsons). */
 export const FIZZLED_FAR = 'The charge fizzled: you went too far from it.'
+/** The words when a charge goes off inside a speakeasy, where nothing is built: it is back in your bag. */
+export const CHARGE_KEPT = 'The charge went back in your bag.'
 /** The words when the blocks a charge would clear never load (BLAST_WAIT_MAX_MS). */
 export const FIZZLED_UNLOADED = 'The charge fizzled: its blocks never loaded.'
 /** The words when a charge kept from earlier ended too long ago to blast now (lib/terrain/quarry.ts KEPT_STALE_MS). */
@@ -370,6 +372,24 @@ export const useQuarry = create<QuarryState>((set, get) => ({
       const o = s.world.origin
       const x = exactOffset(charge.x, o.x), y = exactOffset(charge.y, o.y), z = exactOffset(charge.z, o.z)
       return x === null || y === null || z === null ? null : [x, y, z]
+    }
+    // SPEAKEASY MODE: nothing is built inside one (store/useTerrain.ts buildsInside). A charge armed outside that goes
+    // off inside is not spent: no blast, no sound, no shatter, and it is back in your bag. Taken from storage first, as
+    // a blast is, so only one tab gives it back.
+    if (!buildsInside()) {
+      fuse?.stop()
+      const keptHere = await (keeping.get(charge.key) ?? Promise.resolve(false))
+      const db = terrainSession
+      if (keptHere && db?.db && mine(db)) {
+        let took: boolean
+        try { took = await takeCharge(db.db, charge.owner, charge.key) } catch { putOff(charge); return }
+        if (!took) { keeping.delete(charge.key); gone(); return }
+      }
+      keeping.delete(charge.key)
+      if (!get().charges.some((c) => c.id === id)) return
+      gone()
+      if (mine(terrainSession)) { useTerrain.getState().gainCharges(1); useTerrain.getState().say(CHARGE_KEPT) }
+      return
     }
     const far = (): void => { fuse?.stop(); gone(); fizzle(charge); useTerrain.getState().say(FIZZLED_FAR) }
     const first = centreIn(terrainSession)

@@ -30,6 +30,7 @@ import { dnaResolver, nthTipThisVisit, refreshTrustedTip } from '../lib/seeds/se
 import { clockAtAnchor } from '../lib/seeds/seedClock'
 import { DNA_KIND, type SeedStand } from '../lib/seeds/seedItem'
 import { knownPublicDna, listedDnaName } from '../lib/seeds/heldDna'
+import { bindingOf, onSpeakeasySwitch } from '../lib/speakeasyRoute'
 
 /** The name a seed draft goes by: its DNA's, or its title. Parsed once per text (plant.ts readDnaText). */
 export function seedDraftName(draft: SeedDraft): string {
@@ -107,7 +108,10 @@ export async function dnaFor(draft: SeedDraft, owner: string, live: boolean, cre
   // One of yours this device signed before, LOCAL or not, kept in IndexedDB: no second copy after a reload.
   if (!ev) {
     const stored = await idbDnaCache.all().catch(() => [] as NostrEvent[])
-    ev = stored.filter((e) => e.pubkey === owner && dnaMatches(e, draft.text, draft.caps) && checkDna(e, e.id).state === 'ok').sort((a, b) => a.created_at - b.created_at)[0]
+    const fits = stored.filter((e) => e.pubkey === owner && dnaMatches(e, draft.text, draft.caps) && checkDna(e, e.id).state === 'ok').sort((a, b) => a.created_at - b.created_at)
+    // SPEAKEASY MODE: one signed inside a speakeasy stays there (lib/speakeasyRoute.ts bindingOf), and one the device
+    // cannot say of (its bindings unread) is treated so too: outside, only one known to be bound nowhere is named again.
+    for (const e of fits) if ((await bindingOf(owner, e.id)) === null) { ev = e; break }
   }
   if (!ev && live) {
     // One of yours already out there with this text and these caps: no second copy.
@@ -190,6 +194,9 @@ export async function plantedTemplate(pending: { type: 'seed'; seed: SeedDraft }
     o.mining(false)
   }
 }
+
+// SPEAKEASY MODE: the DNAs kept this session are the last source's: entering, switching or EXIT forgets them.
+onSpeakeasySwitch(() => { kept.clear() })
 
 /** For tests: forget the DNAs kept this session. */
 export function forgetKeptDnas(): void {

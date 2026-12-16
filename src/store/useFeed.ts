@@ -18,6 +18,7 @@
  * another tab) does not read the relays again. REFRESH starts it over.
  */
 
+import { onSpeakeasySwitch } from '../lib/speakeasyRoute'
 import { create } from 'zustand'
 import { FEED_RELAYS, createFeed, type Feed, type FeedListing, type FeedObject } from 'sno-core/feed'
 import { authForRead, connectRelay, relaySet, subscribeOne } from '../lib/relay'
@@ -45,6 +46,12 @@ export function feedRelays(): string[] {
 }
 
 let feed: Feed | null = null
+
+/**
+ * SPEAKEASY MODE: another source, another Shard Feed. Read again from the
+ * new one when it was open (lib/speakeasyRoute.ts).
+ */
+onSpeakeasySwitch(() => { if (useFeed.getState().started) useFeed.getState().refresh() })
 
 export const useFeed = create<FeedStore>((set, get) => ({
   objects: [],

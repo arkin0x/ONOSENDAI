@@ -14,6 +14,8 @@
  * The signed events are not kept; they are said and gone, as the kind says.
  */
 
+import { composedIn, failWords, heldShowing, mayGoHere, noteWritten, onSpeakeasySwitch, type WrittenIn } from '../lib/speakeasyRoute'
+import { activeSpeakeasy } from './speakeasyMode'
 import { buzzGate } from '../lib/buzz'
 import { create } from 'zustand'
 import { chatInnerTemplate, chatInners, chatRumor, bagTemplate, CHAT_BAG_KIND, MAX_CHAT_LENGTH } from '../lib/hidden'
@@ -79,6 +81,8 @@ let clearedAt: number | null = null
 
 /** Kept on the device in IndexedDB, never localStorage (arkinox, 2026-11-17). */
 function saveLines(lines: ChatLine[]): void {
+  // Never a speakeasy's lines: the kept history is normal cyberspace's (SPEAKEASY MODE).
+  if (activeSpeakeasy()) return
   writeCachedSoon(CHAT_CACHE_KEY, lines.slice(-CHAT_MAX))
 }
 
@@ -222,12 +226,16 @@ export const useChat = create<ChatState>((set, get) => ({
   },
 
   // An emptied draft forgets its picks, so a later "@Al" typed by hand is not taken for one.
-  setDraft: (draft) => set({ draft: draft.slice(0, MAX_CHAT_LENGTH), picked: draft.trim() === '' ? [] : get().picked }),
+  setDraft: (draft) => {
+    noteDraftRoom(draft)
+    set({ draft: draft.slice(0, MAX_CHAT_LENGTH), picked: draft.trim() === '' ? [] : get().picked })
+  },
 
   pick: (mention) => set({ picked: [...get().picked.filter((m) => m.pubkey !== mention.pubkey), mention] }),
 
   startTo: (mention) => {
     const next = prependMention(get().draft, get().picked, mention, MAX_CHAT_LENGTH)
+    noteDraftRoom(next.draft)
     set({ draft: next.draft, picked: next.picked, open: true, unread: 0, mentionsUnread: 0, focusOnOpen: true, caretOnOpen: next.caret })
   },
 
@@ -248,6 +256,8 @@ export const useChat = create<ChatState>((set, get) => ({
       set({ sendStatus: 'error', sendError: 'Too long once the mentions are written out. Shorten the line.' })
       return
     }
+    // SPEAKEASY MODE: written in one place, never sent from another (writtenHere); nothing while a hold is showing.
+    if (heldShowing() || !writtenHere()) return
     const cyber = useCyberspace.getState()
     const now = Math.floor(Date.now() / 1000)
     try {
@@ -274,6 +284,10 @@ export const useChat = create<ChatState>((set, get) => ({
         set({ sendStatus: 'error', sendError: CHAT_SWITCHED })
         return
       }
+      // Looked at again before the signer is asked: a speakeasy entered, left or switched while it was sealed.
+      if (!writtenHere()) { set({ sendStatus: 'idle', sendError: null }); return }
+      // Where it goes: the speakeasy signing begins in (the store's signEvent binds it there), or normal cyberspace.
+      const sentIn = composedIn()
       const outer = await cyber.signEvent(sealed)
       if (outer.pubkey !== inner.pubkey || useCyberspace.getState().identity.pubkey !== inner.pubkey) {
         set({ sendStatus: 'error', sendError: CHAT_SWITCHED })
@@ -281,7 +295,8 @@ export const useChat = create<ChatState>((set, get) => ({
       }
       const result = await publishMany(relaySet(), outer)
       if (!result.ok) {
-        set({ sendStatus: 'error', sendError: `Not sent: ${result.reason}` })
+        // A speakeasy's reasons, and a relay's refusal there, in plain words (failWords); otherwise as ever.
+        set({ sendStatus: 'error', sendError: failWords('Not sent', result.reason, sentIn) })
         return
       }
       // Your own line goes straight in: an ephemeral event is not echoed back
@@ -289,6 +304,7 @@ export const useChat = create<ChatState>((set, get) => ({
       const line: ChatLine = { id: inner.id, from: inner.pubkey, text: inner.content, at: inner.created_at, region: key.lookupId, height: key.height, mine: true, mentions: pTagged(inner.tags), plane: cyber.headPlane }
       const lines = mergeLines(get().lines, [line])
       saveLines(lines)
+      draftRoom = undefined
       set({ lines, draft: '', picked: [], sendStatus: 'idle', sendError: null })
     } catch (err) {
       set({ sendStatus: 'error', sendError: err instanceof Error ? err.message : String(err) })
@@ -353,6 +369,53 @@ export const useChat = create<ChatState>((set, get) => ({
     set({ lines: [], unread: 0, mentionsUnread: 0, revealId: null })
   },
 }))
+
+/**
+ * SPEAKEASY MODE: where the line in the box was written, taken when typing
+ * starts (undefined: the box is empty; lib/speakeasyRoute.ts noteWritten).
+ * ONE WAY (mayGoHere): a line written inside a speakeasy goes only there,
+ * however often Enter is pressed after a switch, an EXIT or a quiet return;
+ * it stays in the box with a short toast, and only emptying the box lets
+ * what is typed next go anywhere else. A line written outside is held once
+ * and may go in on a later Enter; it stays written outside (LetIn), so after
+ * EXIT it goes as ever. While the toast is up, Enter sends nothing
+ * (heldShowing), so a double tap or a held key never sends it.
+ */
+let draftRoom: WrittenIn
+
+function noteDraftRoom(draft: string): void {
+  draftRoom = noteWritten(draftRoom, draft)
+}
+
+/** Whether the line in the box may go out where you are now (mayGoHere). */
+function writtenHere(): boolean {
+  const may = mayGoHere(draftRoom)
+  if (may.go) return true
+  draftRoom = may.written
+  return false
+}
+
+/** For tests: the box's beginning forgotten. */
+export function forgetDraftRoomForTest(): void {
+  draftRoom = undefined
+}
+
+/**
+ * SPEAKEASY MODE: entering one, switching or EXIT empties the dock, and the
+ * feed asks the new source again (lib/relay.ts restarts every live feed).
+ * Back in normal cyberspace, its kept history comes back; a speakeasy's lines
+ * are never kept on the device (saveLines).
+ */
+onSpeakeasySwitch((room) => {
+  useChat.setState({ lines: [], unread: 0, mentionsUnread: 0, revealId: null })
+  if (room) return
+  void readCached(CHAT_CACHE_KEY).then((data) => {
+    if (activeSpeakeasy()) return
+    const cur = useChat.getState().lines
+    const lines = mergeLines(keptLines(data), cur)
+    if (lines !== cur) useChat.setState({ lines })
+  }, () => undefined)
+})
 
 if (import.meta.env.DEV && typeof window !== 'undefined') {
   ;(window as unknown as { __chat: typeof useChat }).__chat = useChat

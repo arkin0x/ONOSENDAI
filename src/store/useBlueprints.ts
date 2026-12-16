@@ -28,6 +28,7 @@
  * cards are never deleted (they would only come back from the inventory).
  */
 
+import { onSpeakeasySwitch } from '../lib/speakeasyRoute'
 import { create } from 'zustand'
 import { useCyberspace } from './useCyberspace'
 import {
@@ -143,6 +144,8 @@ async function persist(fn: (d: IDBDatabase) => Promise<void>): Promise<void> {
 
 /** Memory of records seen while the database is unavailable. */
 const seenMemory = new Map<string, NostrEvent>()
+// SPEAKEASY MODE: records seen are the last source's: entering, switching or EXIT forgets them (lib/speakeasyRoute.ts).
+onSpeakeasySwitch(() => { seenMemory.clear() })
 
 export const useBlueprints = create<BlueprintsState>((set, get) => ({
   owner: '',

@@ -45,6 +45,8 @@
  * where the walk has taken you.
  */
 
+import { activeSpeakeasy } from './speakeasyMode'
+import { onSpeakeasySwitch } from '../lib/speakeasyRoute'
 import type { PadMode } from './padMode'
 import { create } from 'zustand'
 import { useCyberspace, type CyberspaceState } from './useCyberspace'
@@ -83,7 +85,7 @@ import type { Position, ViewAxes } from '../lib/space'
 import type { RayHit } from '../lib/terrain/raycast'
 import { airProblem, bodyCells, placeTarget, type Cell } from '../lib/terrain/airPlace'
 import {
-  addExplicit, applyCarried, connectShareHost, explicitCells, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, READ_RING, identityLeaving,
+  addExplicit, applyCarried, connectShareHost, explicitCells, fieldClosing, rowsSettled, liveChanged, noteChange, noteChanges, noteMove, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, READ_RING, identityLeaving,
   drawLook, readNear, sharedKeys, shownFromBase, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
   authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, shownFromCopy,
 } from './terrainShare'
@@ -127,6 +129,8 @@ const CS_AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 
 export interface TerrainSession {
   owner: string
   plane: number
+  /** SPEAKEASY MODE: the speakeasy active when the field was made, or '' (normal cyberspace). Another is another field. */
+  room?: string
   world: TerrainWorld
   /** Changes per chunk not yet folded: seq and the change. */
   pending: Map<string, Array<{ seq: number; change: Change }>>
@@ -577,6 +581,8 @@ async function claimChunk(key: string, choice: 'survey' | 'develop', taken?: () 
   if (!s || st.surveying.includes(key)) return
   // The tour builds nothing (store/tourBuilds.ts): a claim is shared like any change.
   if (tourBuildsNothing()) { st.say(TOUR_BUILDS_NOTHING); return }
+  // Nor does a speakeasy (buildsInside): nothing, quietly.
+  if (!buildsInside()) return
   const refused = claimRefused(key, choice)
   if (refused) { st.say(refused); return }
   // A first claim's base comes from others' layers: never from the device's copy before the relay has answered.
@@ -620,6 +626,19 @@ async function claimChunk(key: string, choice: 'survey' | 'develop', taken?: () 
   } finally {
     useTerrain.setState({ surveying: useTerrain.getState().surveying.filter((k) => k !== key) })
   }
+}
+
+/**
+ * SPEAKEASY MODE: whether terrain may be changed now. Not while a speakeasy
+ * is active: your blocks live in one world per identity, and a change made
+ * inside would ride out to the main relays with the next layer of that chunk
+ * signed outside. Mining, placing a block or a charge, a blast, a smash and a
+ * survey or develop are quiet no-ops inside; a flare is lit as anywhere. What
+ * waits from before stays unsigned until normal cyberspace (terrainShare.ts
+ * mayPublish).
+ */
+export function buildsInside(): boolean {
+  return activeSpeakeasy() === null
 }
 
 /** Said once a chunk is developed: the plot is yours to build on. */
@@ -695,6 +714,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (!s || !hit) return false
     // The tour builds nothing (store/tourBuilds.ts): a scene tap or Q mines nothing, and nothing waits to be sent.
     if (tourBuildsNothing()) { get().say(TOUR_BUILDS_NOTHING); return false }
+    if (!buildsInside()) return false
     if (!cellInReach(s, hit.cell)) { get().say(OUT_OF_REACH); return false }
     const [dx, dy, dz] = hit.cell
     const id = s.world.blockCs(dx, dy, dz)
@@ -760,6 +780,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
         return false
       }
     }
+    // Inside a speakeasy only a flare is lit (buildsInside): a block, a charge or the Compiler places nothing, quietly.
+    if (!buildsInside() && !isFlareSlot(id)) return false
     // PLACE with the Compiler in hand places the first block you carry, its slot chosen, rather than a word about
     // choosing one (owner, 2026-12-05: no line explaining a dead end a button can fix).
     if (isCompiler(id)) {
@@ -933,7 +955,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const s = terrainSession
     const out: Array<{ at: [number, number, number]; id: number; carry: number }> = []
     // The tour builds nothing (store/tourBuilds.ts): a charge armed before it takes nothing while it runs.
-    if (!s || tourBuildsNothing()) return out
+    if (!s || tourBuildsNothing() || !buildsInside()) return out
     const changes: Change[] = []
     const head = from ?? headNow()
     for (const c of cells) {
@@ -961,6 +983,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (!s) return 'Nothing to clear here.'
     // The tour builds nothing (store/tourBuilds.ts): a smash clears nothing.
     if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
+    // Inside a speakeasy: refused, and nothing said (buildsInside).
+    if (!buildsInside()) return ''
     if (cells.some((c) => !cellInReach(s, c))) return OUT_OF_REACH
     const slots = new Set<ChunkSlot | null>(cells.map((c) => s.world.slotAtCs(c[0], c[1], c[2])))
     for (const sl of slots) if (lockedHere(s, sl)) return NEWER_NEEDED
@@ -1295,6 +1319,10 @@ let again = false
  * let go. Follows you as you walk, in any direction, for good. Runs one at a
  * time; a call while one runs runs again after it.
  */
+// SPEAKEASY MODE: entering one, switching or EXIT makes a new field, as another identity does: others' layers are
+// read again from the new source, and none of the last one's stay drawn (lib/speakeasyRoute.ts).
+onSpeakeasySwitch(() => { if (terrainSession) void syncTerrain() })
+
 export function syncTerrain(): Promise<TerrainSession | null> {
   if (syncing) { again = true; return syncing }
   syncing = (async () => {
@@ -1358,17 +1386,21 @@ async function syncOnce(): Promise<TerrainSession | null> {
   const cs = useCyberspace.getState()
   const owner = cs.identity.pubkey || 'local'
   const plane = cs.plane
+  const room = activeSpeakeasy()?.relay ?? ''
   const at = headNow()
   let s = terrainSession
   let made = false
   const far = s ? offsetOf(s, at).some((v) => Math.abs(v) > FAR) : false
-  if (!s || s.owner !== owner || s.plane !== plane || far) {
+  if (!s || s.owner !== owner || s.plane !== plane || (s.room ?? '') !== room || far) {
     const old = s
     // Another identity: what the one left changed goes out first while its field is still here, if it is LIVE (its own setting; DECK-0009 §5.7).
     // LIVE as it was in memory while that identity was on screen, never read back from storage (a save that failed would read LIVE); unknown is LOCAL.
     if (old && old.owner !== owner && old.owner !== 'local') await identityLeaving(old.owner, liveSeen.get(old.owner) ?? false).catch(() => undefined)
+    // SPEAKEASY MODE: a change made a moment before entering, switching or EXIT is on its row first, so it still waits.
+    else if (old && (old.room ?? '') !== room) await rowsSettled()
     if (old) fieldClosing()
     s = makeField(owner, plane, at)
+    s.room = room
     terrainSession = s
     lookHeld.clear()
     if (old) await closeField(old)

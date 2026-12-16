@@ -13,7 +13,10 @@
  */
 
 import { BackupTrouble, RelayTrouble } from './RelayTrouble'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { mayGoHere, noteWritten, type WrittenIn } from '../lib/speakeasyRoute'
+import { useUntil } from './useHeldNow'
+import { BRIEF_TOAST_MS } from '../store/useToast'
 import { nip19 } from 'nostr-tools'
 import { MAX_COMMENT_LENGTH, commentParent, countComments, type Comment, type CommentParent, type CommentSubject } from '../lib/comments'
 import { formatAgo, formatStamp } from '../lib/time'
@@ -28,9 +31,34 @@ import { ProfilePic, ProfileTap } from './ProfileBadge'
 import { useLandOn } from '../store/useModalFocus'
 import { CyberspaceLinkText } from './CyberspaceLinkText'
 
-function Composer({ placeholder, busy, onPost, onCancel }: { placeholder: string; busy: boolean; onPost: (text: string) => Promise<boolean>; onCancel?: () => void }): JSX.Element {
+function Composer({ placeholder, busy, onPost, onCancel }: { placeholder: string; busy: boolean; onPost: (text: string, written: WrittenIn) => Promise<boolean>; onCancel?: () => void }): JSX.Element {
   const [text, setText] = useState('')
-  const send = async (): Promise<void> => { if (await onPost(text)) { setText(''); onCancel?.() } }
+  // SPEAKEASY MODE: where the comment was written, taken when typing begins and tied to a speakeasy by any edit made in
+  // one (lib/speakeasyRoute.ts noteWritten). ONE WAY (mayGoHere): written inside a speakeasy, it is posted only there,
+  // however often POST is pressed; only emptying the box lets it go anywhere else. Written outside and not edited
+  // inside, it is held once and may go in on a later POST. The post itself looks again once the comment is sealed,
+  // before the signer is asked (hooks/useComments.ts). As the chat's line.
+  const room = useRef<WrittenIn>(undefined)
+  // Why it was held, said once, in the section's own line (not the toast): a comment section is often under a modal
+  // (an action, a key item) that covers the toast chip. POST waits while it is fresh, so a double tap posts nothing.
+  const [heldWhy, setHeldWhy] = useState<{ words: string; until: number } | null>(null)
+  const held = useUntil(heldWhy?.until ?? 0)
+  const type = (next: string): void => {
+    room.current = noteWritten(room.current, next)
+    setHeldWhy(null)
+    setText(next)
+  }
+  const send = async (): Promise<void> => {
+    if (heldWhy && Date.now() < heldWhy.until) return
+    const may = mayGoHere(room.current, { toast: false })
+    if (!may.go) {
+      room.current = may.written
+      setHeldWhy({ words: `Not sent. ${may.words}.`, until: Date.now() + BRIEF_TOAST_MS })
+      return
+    }
+    setHeldWhy(null)
+    if (await onPost(text, room.current)) { room.current = undefined; setText(''); onCancel?.() }
+  }
   return (
     <div className="comments__form">
       <textarea
@@ -40,13 +68,14 @@ function Composer({ placeholder, busy, onPost, onCancel }: { placeholder: string
         placeholder={placeholder}
         rows={2}
         disabled={busy}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send() }}
+        onChange={(e) => type(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.repeat) void send() }}
       />
       <div className="comments__row">
         {onCancel && <button className="secret__act" onClick={onCancel} disabled={busy}>CANCEL</button>}
-        <button className="secret__act comments__post" onClick={() => void send()} disabled={busy || !text.trim()}>{busy ? 'POSTING…' : 'POST'}</button>
+        <button className="secret__act comments__post" onClick={() => void send()} disabled={busy || !text.trim() || held}>{busy ? 'POSTING…' : 'POST'}</button>
       </div>
+      {heldWhy && <p className="comments__error">{heldWhy.words}</p>}
     </div>
   )
 }
@@ -63,7 +92,7 @@ function Author({ pubkey, mine }: { pubkey: string; mine: boolean }): JSX.Elemen
   )
 }
 
-function CommentRow({ c, me, depth, posting, onPost }: { c: Comment; me: string; depth: number; posting: boolean; onPost: (text: string, parent: CommentParent) => Promise<boolean> }): JSX.Element {
+function CommentRow({ c, me, depth, posting, onPost }: { c: Comment; me: string; depth: number; posting: boolean; onPost: (text: string, parent: CommentParent, written: WrittenIn) => Promise<boolean> }): JSX.Element {
   const [replying, setReplying] = useState(false)
   // VIEW on a notification about this comment lands here, and it glows (store/useModalFocus).
   const { ref, lit } = useLandOn<HTMLDivElement>({ comment: c.id })
@@ -77,7 +106,7 @@ function CommentRow({ c, me, depth, posting, onPost }: { c: Comment; me: string;
       <p className={`comment__text ${c.sealed ? 'comment__text--sealed' : ''}`}>{c.sealed ? c.text : <CyberspaceLinkText text={c.text} />}</p>
       {!replying && <button className="comment__reply" onClick={() => setReplying(true)}>REPLY</button>}
       </div>
-      {replying && <Composer placeholder="Your reply" busy={posting} onPost={(t) => onPost(t, commentParent(c))} onCancel={() => setReplying(false)} />}
+      {replying && <Composer placeholder="Your reply" busy={posting} onPost={(t, w) => onPost(t, commentParent(c), w)} onCancel={() => setReplying(false)} />}
       {c.replies.length > 0 && (
         <ul className="comments__list">
           {c.replies.map((r) => <CommentRow key={r.id} c={r} me={me} depth={depth + 1} posting={posting} onPost={onPost} />)}
@@ -116,7 +145,7 @@ function CommentSection({ state, placeholder, note }: { state: CommentsState; pl
           {comments.map((c) => <CommentRow key={c.id} c={c} me={me} depth={0} posting={posting} onPost={post} />)}
         </ul>
       )}
-      <Composer placeholder={placeholder} busy={posting} onPost={(t) => post(t)} />
+      <Composer placeholder={placeholder} busy={posting} onPost={(t, w) => post(t, undefined, w)} />
       {error && <p className="comments__error">{error}</p>}
       {/* Background, not status: folded behind EXPLAIN like every panel's
           prose (arkinox, 2026-10-06), so the section ends at its buttons. */}

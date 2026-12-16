@@ -49,6 +49,7 @@
  */
 
 import { useEffect } from 'react'
+import { activeSpeakeasy, useActiveSpeakeasy } from '../store/speakeasyMode'
 import { create } from 'zustand'
 import { xyzToSectorId } from 'cyberspace-core'
 import { HIDDEN_KIND } from '../lib/hidden'
@@ -142,6 +143,8 @@ function readCache(): LootItem[] {
 
 /** Kept on the device in IndexedDB (lib/deviceCache.ts), never localStorage (arkinox, 2026-11-17). */
 function writeCache(items: LootItem[]): void {
+  // Never what a speakeasy holds: the list kept on the device is normal cyberspace's (SPEAKEASY MODE).
+  if (activeSpeakeasy()) return
   writeCachedSoon(LOOT_CACHE_KEY, items.slice(0, CACHE_MAX))
 }
 
@@ -249,9 +252,15 @@ let close: (() => void) | null = null
 
 /** Start (or restart, for a new relay set) the backfill and the subscription. */
 export function ensureLoot(relays: string[]): void {
-  const source = relays.join(',')
-  if (useLootStore.getState().source === source) return
+  // SPEAKEASY MODE: the active speakeasy is part of the source, and another
+  // speakeasy, or none, is another list: nothing of the last one stays.
+  const room = activeSpeakeasy()
+  const source = relays.join(',') + (room ? `|${room.relay}` : '')
+  const was = useLootStore.getState().source
+  if (was === source) return
   close?.()
+  const roomOf = (src: string): string => src.split('|')[1] ?? ''
+  if (was && roomOf(was) !== roomOf(source)) useLootStore.setState({ items: [], trouble: null })
 
   const known = useLootStore.getState().items
   // Anything already known stays on screen while the new relays are read, so
@@ -516,12 +525,13 @@ export function lootIdleCheck(): void {
 
 export function useLoot(): Loot {
   const relays = useRelays((s) => s.relays)
+  const room = useActiveSpeakeasy()
   const items = useLootStore((s) => s.items)
   const status = useLootStore((s) => s.status)
   const trouble = useLootStore((s) => s.trouble)
   // Where you stand: your chain head's sector, read again as it changes.
   const sector = useCyberspace((s) => sectorOf(s.position))
-  useEffect(() => { ensureLoot(relays) }, [relays])
+  useEffect(() => { ensureLoot(relays) }, [relays, room])
   useEffect(() => { setLootSector(sector) }, [sector])
   return { items, status, trouble, sector }
 }

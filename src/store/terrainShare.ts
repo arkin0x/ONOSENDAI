@@ -59,6 +59,8 @@
  * that would rebuild it holds (NEWER_NEEDED).
  */
 
+import { activeSpeakeasy } from './speakeasyMode'
+import { onSpeakeasySwitch } from '../lib/speakeasyRoute'
 import { NO_BROADCAST, holdingBroadcast, withNoBroadcast } from '../lib/noBroadcast'
 import { create } from 'zustand'
 import { CELLS, chunkKey, chunkOf, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
@@ -1219,6 +1221,18 @@ export async function terrainClosed(): Promise<void> {
 }
 
 /** The field is being let go (another identity, another plane, far away). */
+/**
+ * Every change noted so far is on its row (noteChanges finishes on the row's
+ * read): for a field let go right after a change (SPEAKEASY MODE: entering
+ * one, switching or EXIT), so the change still waits on the device.
+ */
+export async function rowsSettled(): Promise<void> {
+  const s = session
+  if (!s) return
+  await Promise.all([...s.loading.values()]).catch(() => undefined)
+  await Promise.resolve()
+}
+
 export function fieldClosing(): void {
   if (session) closeSession(session)
   session = null
@@ -1418,8 +1432,15 @@ export function retireDeviceKey(): boolean {
 
 /** Whether a session's layers may go out now: its identity on screen and LIVE, or its identity being left while it was LIVE. */
 function mayPublish(s: Session): boolean {
+  // SPEAKEASY MODE: nothing is built inside one (store/useTerrain.ts), and what
+  // waits was built outside: it waits, signed for nothing, until normal
+  // cyberspace (the EXIT below sends it), so it never goes into the speakeasy.
+  if (activeSpeakeasy()) return false
   return s.leaving || (current().live() && current().me() === s.owner)
 }
+
+// Back in normal cyberspace: what waited while a speakeasy was active goes out, as LIVE sends it.
+onSpeakeasySwitch((now) => { if (!now) void flush('speakeasy') })
 
 /** How long a switch of identity waits for the identity left to publish what waited (ms); whatever is left goes out on its next visit. */
 export const LEAVING_WAIT_MS = 8_000
@@ -2195,7 +2216,8 @@ function loadCached(s: Session, chunks: ReadonlyArray<readonly [string, ChunkBas
   const fresh: string[] = []
   for (const [id] of chunks) if (!s.cacheLoads.has(id)) fresh.push(id)
   if (fresh.length) {
-    const cache = d.cache
+    // SPEAKEASY MODE: the device's copy is normal cyberspace's, never read inside a speakeasy.
+    const cache = activeSpeakeasy() ? null : d.cache
     const p = !cache ? Promise.resolve() : (async () => {
       const t0 = performance.now()
       let got: Awaited<ReturnType<LayerCacheLike['load']>>
@@ -2254,7 +2276,7 @@ async function drawCached(s: Session, bases: readonly ChunkBase[]): Promise<void
   while (s.arrived.size > 1000) s.arrived.delete(s.arrived.keys().next().value as string)
   // What the session holds per lookup id, bounded on a long trip (the oldest first; one let go is read again when met).
   for (const m of [s.visited, s.cacheLoads, s.readAt, s.fullAt, s.cached] as Array<Map<string, unknown>>) while (m.size > SESSION_IDS_MAX) m.delete(m.keys().next().value as string)
-  if (pairs.length === 0 || !current().cache) return
+  if (pairs.length === 0 || !current().cache || activeSpeakeasy()) return
   await loadCached(s, pairs)
   for (const [id, base] of pairs) {
     if (s.closed) return
@@ -2288,7 +2310,8 @@ function cachedStatus(s: Session, author: string, key: string, now: number): Key
  */
 function keepCopy(s: Session, ids: readonly string[]): void {
   const d = current()
-  const cache = d.cache
+  // SPEAKEASY MODE: what a speakeasy holds is never kept on the device.
+  const cache = activeSpeakeasy() ? null : d.cache
   if (!cache || s.closed) return
   const now = d.now()
   // This device's own keys' layers are never kept here: their blocks are drawn from the device (candidates).

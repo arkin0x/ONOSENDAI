@@ -22,6 +22,7 @@
  * that next ask to find (owner item #46, 2026-12-10: the Cyber City's 390 objects).
  */
 
+import { onSpeakeasySwitch } from './speakeasyRoute'
 import { queryAny } from './relay'
 import { readRelays } from '../store/useRelays'
 import { entryKey, type Reference } from './hidden'
@@ -263,6 +264,9 @@ export function tallyingResolver(tally: { unsure: number }): (ref: Reference) =>
 export function forgetReference(ref: Reference): void {
   drop(entryKey(ref))
 }
+
+// SPEAKEASY MODE: another source, another answer: nothing read from the last one is handed back (lib/speakeasyRoute.ts).
+onSpeakeasySwitch(() => { forgetReferences() })
 
 /** Forget every cached answer, and say how many there were: in tests, where `bytes` sets the bound. */
 export function forgetReferences(bytes: number = REFERENCES_KEPT_BYTES): number {

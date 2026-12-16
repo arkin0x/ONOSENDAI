@@ -25,11 +25,13 @@ import type { ShardModel } from 'sno-core/shards'
 import { heldDpr } from '../scene/renderBudget'
 import { useCanvasKept } from '../scene/canvasKeep'
 import { ShardMesh } from '../scene/ShardMesh'
+import { OwnPartsContext } from '../lib/parts'
 import { ShardLights } from '../scene/shardLight'
 import { heldInHand, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import type { HiddenType } from '../lib/hidden'
 import { useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
+import { ownThumbKey } from '../store/localObjects'
 import { useInventory } from '../store/useInventory'
 import { useWalk } from '../store/useWalk'
 import { useShards } from '../store/useShards'
@@ -44,14 +46,18 @@ type Box = { min: readonly number[]; max: readonly number[] }
 /** A box for a thing that draws nothing yet (its parts still on their way): one block. */
 const UNIT: Box = { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] }
 
-/** Each model's bounds with its parts, measured once (useItemModel measureModel) and kept while the model lives. */
-const measured = new WeakMap<ShardModel, Box>()
+/**
+ * Each model's bounds with its parts, measured (useItemModel measureModel) and kept while the model lives, with the
+ * stamp of your own pieces it was measured with (store/localObjects.ts ownThumbKey; '' for a shard drawn from the
+ * relays alone): a piece of yours edited since is a new stamp, so it is measured again (review, 2026-12-16).
+ */
+const measured = new WeakMap<ShardModel, { stamp: string; box: Box }>()
 /** Each model's bounds from its own points, worked out once, for the moment before the measurement arrives. */
 const ownBounds = new WeakMap<ShardModel, Box>()
 
 /** Its bounds now: as measured with its parts once that is known, else its own points (sno-core placedBounds). */
 export function heldShardBox(shard: ShardModel): Box {
-  const known = measured.get(shard) ?? ownBounds.get(shard)
+  const known = measured.get(shard)?.box ?? ownBounds.get(shard)
   if (known) return known
   const own = placedBounds(shard, [])
   const box = own && [...own.min, ...own.max].every(Number.isFinite) ? own : UNIT
@@ -201,29 +207,36 @@ function useHeldRoom(): [(el: HTMLDivElement | null) => void, HeldRoom] {
 }
 
 /** Its bounds, measured with its parts once (async), the own points meanwhile; worked out again only when they change. */
-function useHeldBox(shard: ShardModel | null): Box | null {
+function useHeldBox(shard: ShardModel | null, own: boolean): Box | null {
   const [got, bump] = useState(0)
+  // Your own pieces as they stand: a string, so only an edit to one of them draws this again.
+  const stamp = useWorkshop(() => (own && shard ? ownThumbKey(shard) : ''))
   useEffect(() => {
-    if (!shard || measured.has(shard)) return
+    if (!shard || measured.get(shard)?.stamp === stamp) return
     let live = true
-    void measureModel(shard).then((x) => {
-      if (!x) return
-      measured.set(shard, { min: x.centre.map((c, k) => c - x.half[k]), max: x.centre.map((c, k) => c + x.half[k]) })
-      if (live) bump((n) => n + 1)
+    void measureModel(shard, own).then((x) => {
+      if (!x || !live) return
+      measured.set(shard, { stamp, box: { min: x.centre.map((c, k) => c - x.half[k]), max: x.centre.map((c, k) => c + x.half[k]) } })
+      bump((n) => n + 1)
     }).catch(() => {})
     return () => { live = false }
-  }, [shard])
+  }, [shard, own, stamp])
   return useMemo(() => (shard ? heldShardBox(shard) : null), [shard, got])
 }
 
-/** The model in hand, if the thing has a 3D form: a shard of yours, an ITEMS row's shard, a key's model. */
-function useHeldModel(e: HeldEntry | null): ShardModel | null {
+/**
+ * The model in hand, if the thing has a 3D form: a shard of yours, an ITEMS row's shard, a key's model. `own` when it
+ * is a shard from your workshop: its pieces are drawn from there first (lib/parts.ts fetchOwnFirst), as its BAG SHARDS
+ * tile and the workshop's MENU draw them. Read from the relays alone, a composite whose pieces no relay holds was only placeholder boxes in hand
+ * (owner, 2026-12-15). What you found or were given is drawn as everyone sees it.
+ */
+function useHeldModel(e: HeldEntry | null): { shard: ShardModel | null; own: boolean } {
   const own = useWorkshop((s) => (e?.kind === 'shard' ? heldShard(s, e.id) : null))
   // The library is read when something shows it: the shard in hand (boot.tsx).
   useEffect(() => { if (e?.kind === 'shard') needWorkshop() }, [e?.kind])
   const item = useInventory((s) => (e?.kind === 'item' ? s.items[e.id] ?? null : null))
   const worn = useItemModel(item && !item.shard ? item.key?.model ?? null : null)
-  return own ?? item?.shard ?? worn?.shard ?? null
+  return { shard: own ?? item?.shard ?? worn?.shard ?? null, own: own !== null }
 }
 
 /** The icon a thing without a form is held as. */
@@ -239,13 +252,15 @@ function Pacer({ on, stamp }: { on: boolean; stamp: readonly unknown[] }): null 
   return null
 }
 
-function Held({ shard, box, room }: { shard: ShardModel; box: Box; room: HeldRoom }): JSX.Element {
+function Held({ shard, own, box, room }: { shard: ShardModel; own: boolean; box: Box; room: HeldRoom }): JSX.Element {
   const fit = useMemo(() => heldShardFit(box, room), [box, room])
   return (
     <group position={[fit.shift, fit.lift, -fit.depth]} rotation={[TILT, TURN, LEAN, 'XYZ']}>
       <group scale={fit.scale}>
         <group position={[-fit.centre[0], -fit.centre[1], -fit.centre[2]]}>
-          <ShardMesh shard={shard} lit still />
+          <OwnPartsContext.Provider value={own}>
+            <ShardMesh shard={shard} lit still />
+          </OwnPartsContext.Provider>
         </group>
       </group>
     </group>
@@ -275,8 +290,8 @@ export function HeldShard(): JSX.Element | null {
   const e = useTerrain((s) => heldInHand(s.inventory))
   const walking = useWalk((w) => w.behind > 0 || w.open !== null)
   const itemType = useInventory((s) => (e?.kind === 'item' ? s.items[e.id]?.type : undefined))
-  const shard = useHeldModel(e)
-  const box = useHeldBox(shard)
+  const { shard, own } = useHeldModel(e)
+  const box = useHeldBox(shard, own)
   const [roomRef, room] = useHeldRoom()
   // The box, once made, stays for the visit (hidden for another slot); its canvas only while something shows in it and
   // a while after (scene/canvasKeep.ts), so a change of slot and back keeps its WebGL context, and a block in hand does
@@ -299,7 +314,7 @@ export function HeldShard(): JSX.Element | null {
               <Canvas dpr={heldDpr()} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={{ fov: HELD_FOV, near: 0.05, far: 40, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
                 <Pacer on={on} stamp={[shard, box, room]} />
                 <ShardLights />
-                {on && <Held shard={shard!} box={box!} room={room} />}
+                {on && <Held shard={shard!} own={own} box={box!} room={room} />}
               </Canvas>
               )}
             </div>

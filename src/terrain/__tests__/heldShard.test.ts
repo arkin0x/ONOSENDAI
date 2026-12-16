@@ -189,4 +189,12 @@ describe('the held shard in MAIN', () => {
     expect(SRC).toContain("visibility: 'hidden'")
     expect(SRC).not.toMatch(/requestAnimationFrame/)
   })
+  // Owner, 2026-12-15: a composite shard on the hotbar "only shows the boxes and nothing else". A shard of yours in
+  // hand is drawn and measured with its pieces from your workshop first, as its SHARDS row is; what you found or were
+  // given is drawn as everyone sees it.
+  it('a shard of yours is drawn and measured with your own pieces; an item\'s shard with the relays\' alone', () => {
+    expect(SRC).toMatch(/<OwnPartsContext\.Provider value=\{own\}>\s*<ShardMesh shard=\{shard\} lit still \/>/)
+    expect(SRC).toContain('measureModel(shard, own)')
+    expect(SRC).toContain('own: own !== null')
+  })
 })

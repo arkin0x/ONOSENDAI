@@ -7,6 +7,7 @@
  * use. Posting shows at once; a failed publish says so and changes nothing.
  */
 
+import { useSpeakeasySource } from './useSpeakeasySource'
 import { useCallback, useEffect, useState } from 'react'
 import { threadUnder, type CommentParent } from '../lib/comments'
 import type { NostrEvent } from '../lib/events'
@@ -39,6 +40,8 @@ export function useReactions(target: SocialTarget | null, alsoTell: string[] = [
   const id = target?.id ?? null
   const author = target?.pubkey ?? null
   const address = target?.address ?? null
+  // SPEAKEASY MODE: entering one, switching or EXIT reads them again, of the new source.
+  const room = useSpeakeasySource()
 
   useEffect(() => {
     if (!id || !author) { setEvents([]); return }
@@ -63,7 +66,7 @@ export function useReactions(target: SocialTarget | null, alsoTell: string[] = [
       }
     })()
     return () => { alive = false }
-  }, [id, author, address])
+  }, [id, author, address, room])
 
   const authorOf = new Map(events.filter((e) => e.kind === REACTION_KIND).map((e) => [e.id, e.pubkey]))
   // Nobody blocked is counted among who reacted (store/useMutes).
@@ -106,6 +109,8 @@ export function useActionComments(action: SocialTarget | null): CommentsState {
   const author = action?.pubkey ?? null
   // An addressable thing (a published shard): its thread is its address, across its edits.
   const address = action?.address ?? null
+  // SPEAKEASY MODE: entering one, switching or EXIT reads them again, of the new source.
+  const room = useSpeakeasySource()
 
   useEffect(() => {
     if (!id || !author) { setEvents([]); return }
@@ -117,7 +122,7 @@ export function useActionComments(action: SocialTarget | null): CommentsState {
       .catch((err: unknown) => { if (alive) setError(err instanceof Error ? err.message : String(err)) })
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [id, author, address, tick])
+  }, [id, author, address, tick, room])
 
   // Refused for want of AUTH: read again once the relay signs this visit in.
   useEffect(() => (trouble ? onCanonicalSignIn(() => setTick((t) => t + 1)) : undefined), [trouble])

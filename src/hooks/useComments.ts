@@ -18,6 +18,7 @@
  * shown at once; a failed publish says so and keeps the text.
  */
 
+import { useSpeakeasySource } from './useSpeakeasySource'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { MAX_COMMENT_LENGTH, commentsFilter, itemParent, openComments, sealedComment, threadComments, type Comment, type CommentParent, type CommentSubject } from '../lib/comments'
 import { hexToBytes, type NostrEvent } from '../lib/events'
@@ -91,6 +92,7 @@ export function useComments(subject: CommentSubject | null): CommentsState {
   // Derived and still refused (the worker failed): no key, as above the limit.
   const failed = !held && !!derived && derived.key === key && !derived.regionKey
   const waiting = !!subject && !regionKey && !unavailable && !failed
+  const room = useSpeakeasySource()
 
   useEffect(() => {
     if (!subject || !regionKey) return
@@ -102,7 +104,8 @@ export function useComments(subject: CommentSubject | null): CommentsState {
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, tick, regionKey])
+    // SPEAKEASY MODE: entering one, switching or EXIT reads the thread again, of the new source.
+  }, [key, tick, regionKey, room])
 
   // Refused for want of AUTH: read again once the relay signs this visit in.
   useEffect(() => (trouble ? onCanonicalSignIn(() => setTick((t) => t + 1)) : undefined), [trouble])

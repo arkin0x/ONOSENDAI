@@ -59,6 +59,8 @@
  * that would rebuild it holds (NEWER_NEEDED).
  */
 
+import { activeSpeakeasy } from './speakeasyMode'
+import { bindComposed, composedIn } from '../lib/speakeasyRoute'
 import { NO_BROADCAST, holdingBroadcast, withNoBroadcast } from '../lib/noBroadcast'
 import { create } from 'zustand'
 import { CELLS, chunkKey, chunkOf, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
@@ -1515,6 +1517,8 @@ export function signedLayerTags(o: { lookupId: string; author: string; encrypted
 
 async function signLayer(o: { plaintext: LayerPlaintext; author: string; base: ChunkBase; sec: string; createdAt: number; from: ReadonlyArray<LayerPlaintext | null>; grants?: readonly DevelopGrant[]; held?: boolean }): Promise<NostrEvent> {
   try { assertOpenGroundCarried(o.plaintext, o.from, o.grants) } catch { throw new Held(NEWER_NEEDED) }
+  // SPEAKEASY MODE: a layer composed inside one goes there or nowhere (lib/speakeasyRoute.ts bindComposed).
+  const room = composedIn()
   const { key, lookupId } = chunkRegionKey(o.base)
   const encrypted = await encryptForRegion(key, plaintextJson(o.plaintext))
   const tags = signedLayerTags({ lookupId, author: o.author, encrypted, held: o.held })
@@ -1523,7 +1527,7 @@ async function signLayer(o: { plaintext: LayerPlaintext; author: string; base: C
   const ev = await localSigner(sk).signEvent({ kind: LAYER_KIND, created_at: o.createdAt, tags, content: LAYER_CONTENT })
   if (serializedBytes(ev) > LAYER_MAX_BYTES) throw new Held('This chunk holds more than one layer can carry: undo some changes here.')
   if (!freeTextWithinBounds(ev)) throw new Held('Something here could not be written.')
-  return ev
+  return bindComposed(ev, room)
 }
 
 async function publishChunk(s: Session, key: string): Promise<void> {
@@ -2195,7 +2199,8 @@ function loadCached(s: Session, chunks: ReadonlyArray<readonly [string, ChunkBas
   const fresh: string[] = []
   for (const [id] of chunks) if (!s.cacheLoads.has(id)) fresh.push(id)
   if (fresh.length) {
-    const cache = d.cache
+    // SPEAKEASY MODE: the device's copy is normal cyberspace's, never read inside a speakeasy.
+    const cache = activeSpeakeasy() ? null : d.cache
     const p = !cache ? Promise.resolve() : (async () => {
       const t0 = performance.now()
       let got: Awaited<ReturnType<LayerCacheLike['load']>>
@@ -2254,7 +2259,7 @@ async function drawCached(s: Session, bases: readonly ChunkBase[]): Promise<void
   while (s.arrived.size > 1000) s.arrived.delete(s.arrived.keys().next().value as string)
   // What the session holds per lookup id, bounded on a long trip (the oldest first; one let go is read again when met).
   for (const m of [s.visited, s.cacheLoads, s.readAt, s.fullAt, s.cached] as Array<Map<string, unknown>>) while (m.size > SESSION_IDS_MAX) m.delete(m.keys().next().value as string)
-  if (pairs.length === 0 || !current().cache) return
+  if (pairs.length === 0 || !current().cache || activeSpeakeasy()) return
   await loadCached(s, pairs)
   for (const [id, base] of pairs) {
     if (s.closed) return
@@ -2288,7 +2293,8 @@ function cachedStatus(s: Session, author: string, key: string, now: number): Key
  */
 function keepCopy(s: Session, ids: readonly string[]): void {
   const d = current()
-  const cache = d.cache
+  // SPEAKEASY MODE: what a speakeasy holds is never kept on the device.
+  const cache = activeSpeakeasy() ? null : d.cache
   if (!cache || s.closed) return
   const now = d.now()
   // This device's own keys' layers are never kept here: their blocks are drawn from the device (candidates).

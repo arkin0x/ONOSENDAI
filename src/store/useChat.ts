@@ -14,6 +14,8 @@
  * The signed events are not kept; they are said and gone, as the kind says.
  */
 
+import { onSpeakeasySwitch } from '../lib/speakeasyRoute'
+import { activeSpeakeasy } from './speakeasyMode'
 import { buzzGate } from '../lib/buzz'
 import { create } from 'zustand'
 import { chatInnerTemplate, chatInners, chatRumor, bagTemplate, CHAT_BAG_KIND, MAX_CHAT_LENGTH } from '../lib/hidden'
@@ -79,6 +81,8 @@ let clearedAt: number | null = null
 
 /** Kept on the device in IndexedDB, never localStorage (arkinox, 2026-11-17). */
 function saveLines(lines: ChatLine[]): void {
+  // Never a speakeasy's lines: the kept history is normal cyberspace's (SPEAKEASY MODE).
+  if (activeSpeakeasy()) return
   writeCachedSoon(CHAT_CACHE_KEY, lines.slice(-CHAT_MAX))
 }
 
@@ -353,6 +357,23 @@ export const useChat = create<ChatState>((set, get) => ({
     set({ lines: [], unread: 0, mentionsUnread: 0, revealId: null })
   },
 }))
+
+/**
+ * SPEAKEASY MODE: entering one, switching or EXIT empties the dock, and the
+ * feed asks the new source again (lib/relay.ts restarts every live feed).
+ * Back in normal cyberspace, its kept history comes back; a speakeasy's lines
+ * are never kept on the device (saveLines).
+ */
+onSpeakeasySwitch((room) => {
+  useChat.setState({ lines: [], unread: 0, mentionsUnread: 0, revealId: null })
+  if (room) return
+  void readCached(CHAT_CACHE_KEY).then((data) => {
+    if (activeSpeakeasy()) return
+    const cur = useChat.getState().lines
+    const lines = mergeLines(keptLines(data), cur)
+    if (lines !== cur) useChat.setState({ lines })
+  }, () => undefined)
+})
 
 if (import.meta.env.DEV && typeof window !== 'undefined') {
   ;(window as unknown as { __chat: typeof useChat }).__chat = useChat

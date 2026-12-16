@@ -26,6 +26,7 @@
  * target cannot be found.
  */
 
+import { onSpeakeasySwitch } from '../lib/speakeasyRoute'
 import { create } from 'zustand'
 import { relaysFor } from '../lib/inbox'
 import { classify, keepFlareNotes, madeHere, mergeNotifications, notificationFilters, resolve, unreadCount, type Candidate, type Known, type Notification, type Target } from '../lib/notifications'
@@ -387,4 +388,16 @@ export const useNotifications = create<NotificationsState>((set, get) => {
       if (me) saveMentions(me, kept)
     },
   }
+})
+
+/**
+ * SPEAKEASY MODE: entering one, switching or EXIT reads the list again, of
+ * the new source: reactions and comments are spatial, read only from the
+ * speakeasy while one is active (lib/speakeasyRoute.ts).
+ */
+onSpeakeasySwitch(() => {
+  const me = useNotifications.getState().me
+  if (!me) return
+  useNotifications.setState({ me: null })
+  void useNotifications.getState().start(me)
 })

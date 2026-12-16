@@ -18,6 +18,8 @@
  * kept for the session only, as they always were.
  */
 
+import { onSpeakeasySwitch } from '../lib/speakeasyRoute'
+import { activeSpeakeasy } from './speakeasyMode'
 import { create } from 'zustand'
 import type { NostrEvent } from '../lib/events'
 import type { Hidden, RegionOrigin } from '../lib/hidden'
@@ -152,7 +154,7 @@ function rememberWaiting(owner: string): void {
 
 /** A bag that opened: kept, unless the row already holds this or a newer version seen recently. */
 function remember(outer: NostrEvent, keyHex: string, items: Hidden[], refs: Record<string, NostrEvent>, height: number | undefined, origin: RegionOrigin | undefined, watched: boolean): void {
-  const owner = useCyberspace.getState().identity.pubkey
+  const owner = foundOwner()
   const state = useFound.getState()
   if (watched && (state.owner !== owner || state.storage === 'loading')) {
     waiting.push({ owner, args: [outer, keyHex, items, refs, height, origin, watched] })
@@ -224,6 +226,18 @@ function dropRows(keys: string[]): void {
 
 let watching = false
 
+/**
+ * Whose finds these are on this device: your pubkey, and while a speakeasy is
+ * active, that speakeasy too (SPEAKEASY MODE). What opened inside a speakeasy
+ * is kept apart from what opened outside it, and neither is ever handed back
+ * in the other (lib/speakeasyRoute.ts). With none active, your pubkey, as before.
+ */
+function foundOwner(): string {
+  const pubkey = useCyberspace.getState().identity.pubkey
+  const active = activeSpeakeasy()
+  return active ? `${pubkey}@${active.relay}` : pubkey
+}
+
 export const useFound = create<FoundState>((set, get) => ({
   owner: '',
   storage: 'loading',
@@ -238,10 +252,18 @@ export const useFound = create<FoundState>((set, get) => ({
         useShards.setState({ discovered: {} })
         // And what scans opened under the last one, so nothing of it is handed back.
         forgetOpened()
-        void get().load(s.identity.pubkey)
+        void get().load(foundOwner())
+      })
+      // SPEAKEASY MODE: another source, the same as another identity. What the
+      // last one showed goes, and the finds kept for the new one come back
+      // (lib/speakeasyRoute.ts; a speakeasy's finds are kept apart, foundOwner).
+      onSpeakeasySwitch(() => {
+        useShards.setState({ discovered: {} })
+        forgetOpened()
+        void get().load(foundOwner())
       })
     }
-    const owner = ownerArg ?? useCyberspace.getState().identity.pubkey
+    const owner = ownerArg ?? foundOwner()
     if (owner !== get().owner) { rows.clear(); opened.clear(); set({ owner, storage: 'loading' }) }
     const d = await database()
     if (get().owner !== owner) return

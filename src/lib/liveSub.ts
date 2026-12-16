@@ -55,6 +55,8 @@ export interface Live {
   closer: (() => void) | null
   timer: ReturnType<typeof setTimeout> | null
   opening: boolean
+  /** Opening when the source changed (restartAll): asked again once that open is done. */
+  restart?: boolean
 }
 
 /**
@@ -133,6 +135,28 @@ export class LiveRegistry {
   }
 
   /**
+   * Close everything and ask it again whole, as if just subscribed: the
+   * source changed (SPEAKEASY MODE: entering one, switching, EXIT), so what
+   * was seen before says nothing of what the new source holds, and `since`
+   * is not moved up to it. A record still opening is asked again once that
+   * open is done.
+   */
+  restartAll(): void {
+    for (const live of this.records.values()) {
+      if (live.closed) continue
+      if (live.timer) { clearTimeout(live.timer); live.timer = null }
+      live.lastSeen = null
+      live.attempts = 0
+      live.reopens++
+      if (live.opening) { live.restart = true; continue }
+      const closer = live.closer
+      live.closer = null
+      try { closer?.() } catch { /* already closed */ }
+      void this.open(live)
+    }
+  }
+
+  /**
    * Reopen now the subscriptions waiting out a backoff, and leave the open
    * ones be: the relay that kept closing them can now be asked (it signed
    * this visit in). Their backoff stands, so a relay that closes them again
@@ -181,8 +205,16 @@ export class LiveRegistry {
         },
       )
       if (live.closed) { closer(); return }
+      if (live.restart) {
+        // The source changed while this was opening: what it opened is the old source's.
+        live.restart = false
+        try { closer() } catch { /* already closed */ }
+        queueMicrotask(() => { void this.open(live) })
+        return
+      }
       live.closer = closer
     } catch {
+      live.restart = false
       this.scheduleReopen(live)
     } finally {
       live.opening = false

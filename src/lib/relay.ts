@@ -28,6 +28,7 @@ import { normalizeURL } from 'nostr-tools/utils'
 import { useCyberspace } from '../store/useCyberspace'
 import { askAgain, onSignerAnswered, SignerTimeout } from './signWithin'
 import { countingTasks, relayFrameLabel, timeRestOfTask } from './taskStats'
+import { noteSpeakeasyAuthRefused, noteSpeakeasyRefusal, noteSpeakeasyUnreachable, onSpeakeasySwitch, routeRead, routeReadOne, routeWrite, withoutSpeakeasies, type ReadAsk } from './speakeasyRoute'
 
 /** The canonical relay, always present: useRelays DEFAULT_RELAY itself, re-exported so the network code and the panels can name it. */
 export const CYBERSPACE_RELAY = DEFAULT_RELAY
@@ -923,6 +924,11 @@ function settleAuth(relay: AuthRelay, key: string, challenge: string, lib: Promi
       markDead(relay)
       noteAuth(key, false, err)
     }
+    // SPEAKEASY MODE: the active speakeasy's relay itself answered no (an OK
+    // false, a NIP-01 "prefix: reason"; not a timeout or a closed socket):
+    // back to normal cyberspace, quietly (lib/speakeasyRoute.ts).
+    const why = err instanceof Error ? err.message : String(err)
+    if (/^[a-z-]+:/i.test(why)) noteSpeakeasyAuthRefused(key)
     throw err
   })
 }
@@ -1272,7 +1278,8 @@ export function signInOwed(url: string): boolean {
 
 /** The relays every cyberspace write fans out across, right now: the canonical relay and the player's own. */
 export function relaySet(): string[] {
-  return currentRelays()
+  // Never a speakeasy, though an old ADD RELAY put one in the list (lib/speakeasyRoute.ts withoutSpeakeasies).
+  return withoutSpeakeasies(currentRelays())
 }
 
 /**
@@ -1281,7 +1288,7 @@ export function relaySet(): string[] {
  * READ_FALLBACK_RELAY). Never a place to publish to.
  */
 export function readRelaySet(): string[] {
-  return readRelays()
+  return withoutSpeakeasies(readRelays())
 }
 
 /**
@@ -1405,8 +1412,14 @@ const plain = (r: OnceResult): PublishResult => (r.ok ? r : { ok: false, reason:
 export const CARD_KIND_NEVER_ALONE = 3343
 export const CARD_ALONE_REASON = 'a blueprint card goes only inside a bag'
 
-async function publishOnce(listed: string[], event: NostrEvent, onAccept?: (url: string) => void): Promise<OnceResult> {
+async function publishOnce(asked: string[], event: NostrEvent, onAccept?: (url: string) => void): Promise<OnceResult> {
   if (event.kind === CARD_KIND_NEVER_ALONE) return { ok: false, reason: CARD_ALONE_REASON }
+  // SPEAKEASY MODE: every send passes here, so nothing spatial made inside a
+  // speakeasy reaches another relay, whoever asked (lib/speakeasyRoute.ts).
+  const route = routeWrite(event, asked)
+  if ('refused' in route) return { ok: false, reason: route.refused, byRelay: new Map(asked.map((url) => [url, route.refused])) }
+  const listed = route.relays
+  if (listed.length === 0) return { ok: false, reason: 'no relays configured' }
   const relays = skipHung(listed)
   if (relays.length === 0) return { ok: false, reason: HUNG_REASON }
   // Protected events (the `-` tag) are only accepted from an authenticated
@@ -1444,6 +1457,12 @@ async function publishOnce(listed: string[], event: NostrEvent, onAccept?: (url:
     return f !== null && r.status === 'rejected' && !/publish timed out/.test(f) && signerHolds(relays[i]) ? AUTH_STALLED : f
   }
   const reasons = results.map(why)
+  // The speakeasy turned you away: back to normal cyberspace, and the toast says nothing was published there.
+  if (route.speakeasy) reasons.forEach((r, i) => {
+    if (!r) return
+    if (r.startsWith(CONNECTION_FAILURE)) noteSpeakeasyUnreachable(relays[i])
+    else noteSpeakeasyRefusal(relays[i], r, 'publish')
+  })
   const reason = reasons.find(Boolean)
   return { ok: false, reason: reason || 'no relay accepted it', byRelay: new Map(relays.map((url, i) => [url, reasons[i] ?? null])) }
 }
@@ -1454,7 +1473,12 @@ async function publishOnce(listed: string[], event: NostrEvent, onAccept?: (url:
  * socket), the sockets are presumed dead: they are dropped and the event is
  * sent once more over fresh ones.
  */
-export async function publishMany(relays: string[], event: NostrEvent, onAccept?: (url: string) => void): Promise<PublishResult> {
+export async function publishMany(asked: string[], event: NostrEvent, onAccept?: (url: string) => void): Promise<PublishResult> {
+  // Where it goes (lib/speakeasyRoute.ts), before anything is retried: a
+  // relay it was never sent to is never dropped or dialled again for it.
+  const route = routeWrite(event, asked)
+  if ('refused' in route) return { ok: false, reason: route.refused, refused: true }
+  const relays = route.relays
   if (relays.length === 0) return { ok: false, reason: 'no relays configured' }
   const started = Date.now()
   const first = await publishOnce(relays, event, onAccept)
@@ -1525,7 +1549,14 @@ export async function countRelay(url: string, filter: Filter, maxWait = MAX_WAIT
  * when no socket opened or no answer came within `maxWait`. A relay that
  * refuses still answers; lib/countAcross gives up only on silence.
  */
-export async function countRelayWhy(url: string, filter: Filter, maxWait = MAX_WAIT_MS, onSent?: () => void): Promise<CountOutcome> {
+export async function countRelayWhy(asked: string, given: Filter, maxWait = MAX_WAIT_MS, onSent?: () => void): Promise<CountOutcome> {
+  // SPEAKEASY MODE (lib/speakeasyRoute.ts routeReadOne): with none active, `asked` counts `given`, as before. Nothing
+  // left to ask there counts 0; a count split between the speakeasy and the main relays is not one number.
+  const asks = routeReadOne(asked, given, CYBERSPACE_RELAY)
+  if (asks.length === 0) { onSent?.(); return 0 }
+  if (asks.length > 1 || Array.isArray(asks[0].filter)) return 'silent'
+  const url = asks[0].url
+  const filter = asks[0].filter as Filter
   const norm = normalizeURL(url)
   const deadline = Date.now() + maxWait
   const left = (): number => Math.max(0, deadline - Date.now())
@@ -1582,7 +1613,9 @@ export function countMost(filter: Filter, maxWait = MAX_WAIT_MS): Promise<number
  */
 export async function publishLight(event: NostrEvent): Promise<boolean> {
   if (event.kind === CARD_KIND_NEVER_ALONE) return false
-  const url = normalizeURL(CYBERSPACE_RELAY)
+  const route = routeWrite(event, [CYBERSPACE_RELAY])
+  if ('refused' in route || route.relays.length !== 1) return false
+  const url = normalizeURL(route.relays[0])
   if (!pool?.listConnectionStatus().get(url) || authPending(url)) return false
   await paceSends([url], event.kind)
   // Looked at again after the wait: the socket may have gone, or an AUTH begun, meanwhile, and this never opens one or signs in (#396).
@@ -2058,8 +2091,10 @@ interface AskAll extends ReadOptions, Pick<AskOptions, 'deferChecks'> {
  * signer does not double the read. The deadline is ours and is the only
  * timer that ends a wait (see NOSTR_TOOLS_EOSE_MS).
  */
-async function queryRelays(relays: string[], filter: Filter, maxWait = MAX_WAIT_MS, opts: AskAll = {}): Promise<RelayAnswer[]> {
-  const urls = [...new Set(relays.map((r) => normalizeURL(r)))]
+async function queryRelays(relays: string[], filter: Filter | Filter[], maxWait = MAX_WAIT_MS, opts: AskAll = {}): Promise<RelayAnswer[]> {
+  // Who is asked what (lib/speakeasyRoute.ts routeRead): with no speakeasy active, every relay the filter as given.
+  const plan = plannedAsks(relays, filter)
+  const urls = [...plan.keys()]
   const asked = opts.evenHung ? urls : skipHung(urls)
   const signInMs = Math.min(maxWait, SIGN_IN_WAIT_MS)
   const began = Date.now()
@@ -2079,8 +2114,10 @@ async function queryRelays(relays: string[], filter: Filter, maxWait = MAX_WAIT_
   // nothing has passed yet when it lands.
   const shared = new Map<string, NostrEvent>()
   const answers = await Promise.all(urls.map((url): Promise<RelayAnswer> => asked.includes(url)
-    ? signInWithin(url, signInMs).then((signedIn) => askOne(url, filter, deadlineFor(url, signedIn), { decides: !!(opts.perRelay || opts.written), deferChecks: opts.deferChecks, shared: opts.deferChecks || opts.written || opts.perRelay ? undefined : shared, stop: early.signal, ...(opts.stream ? { quietMs: opts.stream.quietMs, capAt: Date.now() + opts.stream.capMs } : {}), ...(opts.untilSilent ? { untilSilent: opts.untilSilent } : {}), ...(opts.frames ? { frames: framesOf(opts.frames, url) } : {}), ...(opts.late ? { lateWindow: opts.late } : {}) })).then((a) => {
+    ? signInWithin(url, signInMs).then((signedIn) => askOne(url, plan.get(url)!, deadlineFor(url, signedIn), { decides: !!(opts.perRelay || opts.written), deferChecks: opts.deferChecks, shared: opts.deferChecks || opts.written || opts.perRelay ? undefined : shared, stop: early.signal, ...(opts.stream ? { quietMs: opts.stream.quietMs, capAt: Date.now() + opts.stream.capMs } : {}), ...(opts.untilSilent ? { untilSilent: opts.untilSilent } : {}), ...(opts.frames ? { frames: framesOf(opts.frames, url) } : {}), ...(opts.late ? { lateWindow: opts.late } : {}) })).then((a) => {
       if (opts.graceMs !== undefined && a.outcome === 'answered' && pinned.includes(url)) setTimeout(() => early.abort(), opts.graceMs)
+      if (a.outcome === 'refused') noteSpeakeasyRefusal(url, a.reason, 'read')
+      else if (a.outcome === 'unreachable' && a.reason !== NO_ANSWER && a.reason !== HUNG_REASON) noteSpeakeasyUnreachable(url)
       opts.onAnswer?.(a)
       return a
     })
@@ -2088,6 +2125,26 @@ async function queryRelays(relays: string[], filter: Filter, maxWait = MAX_WAIT_
   // Silent for a whole full-length question, with nothing sent: it hung. A short question says nothing.
   if (maxWait >= CONNECT_MS && !early.signal.aborted) for (const a of answers) if (a.outcome === 'unreachable' && a.reason === NO_ANSWER && a.events.length === 0 && !opts.frames?.get(a.url)?.length && !shortened.has(a.url)) noteTimeout(a.url)
   return answers
+}
+
+/**
+ * A read's relays, normalized and each once, with what each is asked
+ * (lib/speakeasyRoute.ts routeRead): with no speakeasy active, every relay
+ * the filter as given, as before.
+ */
+function plannedAsks(relays: readonly string[], filter: Filter | Filter[]): Map<string, Filter | Filter[]> {
+  const urls = [...new Set(relays.map((r) => normalizeURL(r)))]
+  const plan = new Map<string, Filter | Filter[]>()
+  for (const ask of routeRead(urls, filter)) {
+    const url = normalizeURL(ask.url)
+    if (!plan.has(url)) plan.set(url, ask.filter)
+  }
+  return plan
+}
+
+/** The relays a read will ask (plannedAsks), for the reads that see which are reachable first. */
+function plannedUrls(relays: readonly string[], filter: Filter | Filter[]): string[] {
+  return [...plannedAsks(relays, filter).keys()]
 }
 
 /** This relay's list in a question's frames (AskAll `frames`), made empty when it is asked. */
@@ -2217,7 +2274,7 @@ export function emptyAnswerTrusted(url: string): boolean {
 
 /** `queryAny`, the same way. */
 export async function queryAnyChecked(relays: string[], filter: Filter, maxWait?: number): Promise<CheckedRead> {
-  const urls = [...new Set(relays.map((r) => normalizeURL(r)))]
+  const urls = plannedUrls(relays, filter)
   const up = await reachable(urls)
   const down: RelayAnswer[] = urls.filter((u) => !up.includes(u)).map((url) => ({ url, outcome: 'unreachable', reason: 'connection failed', events: [] }))
   const answers = up.length ? await queryRelays(up, filter, maxWait ?? LIST_WAIT_MS, { stream: LIST_STREAM }) : []
@@ -2235,7 +2292,7 @@ export async function queryAnyChecked(relays: string[], filter: Filter, maxWait?
  * asker has checked it.
  */
 export async function queryAnyUnverified(relays: string[], filter: Filter, maxWait?: number): Promise<CheckedRead> {
-  const urls = [...new Set(relays.map((r) => normalizeURL(r)))]
+  const urls = plannedUrls(relays, filter)
   const up = await reachable(urls)
   const down: RelayAnswer[] = urls.filter((u) => !up.includes(u)).map((url) => ({ url, outcome: 'unreachable', reason: 'connection failed', events: [] }))
   const answers = up.length ? await queryRelays(up, filter, maxWait ?? LIST_WAIT_MS, { stream: LIST_STREAM, deferChecks: true }) : []
@@ -2258,7 +2315,7 @@ export interface FramedAnswer { url: string; events: NostrEvent[]; frames: strin
  * has checked it.
  */
 export async function queryAnyFrames(relays: string[], filter: Filter, maxWait?: number): Promise<{ answers: FramedAnswer[]; trouble: ReadTrouble | null }> {
-  const urls = [...new Set(relays.map((r) => normalizeURL(r)))]
+  const urls = plannedUrls(relays, filter)
   const up = await reachable(urls)
   const down: RelayAnswer[] = urls.filter((u) => !up.includes(u)).map((url) => ({ url, outcome: 'unreachable', reason: 'connection failed', events: [] }))
   const frames = new Map<string, string[]>()
@@ -2303,7 +2360,49 @@ export function authForRead(url: string): Promise<void> {
  * deadline of ours (NOSTR_TOOLS_EOSE_MS), so "finished" always means the relay
  * said so.
  */
-export function subscribeOne(url: string, filter: Filter | Filter[], handlers: { onevent: (ev: NostrEvent) => void; oneose: () => void; onclose: (reason?: string) => void }): { close: () => void } {
+export function subscribeOne(url: string, filter: Filter | Filter[], handlers: OneHandlers): { close: () => void } {
+  // SPEAKEASY MODE (lib/speakeasyRoute.ts routeReadOne): with none active, `url` is asked `filter`, as before.
+  const asks = routeReadOne(url, filter, CYBERSPACE_RELAY)
+  if (asks.length === 1 && asks[0].url === url && asks[0].filter === filter) return subscribeOneAt(url, filter, handlers)
+  return subscribeAsks(asks, handlers)
+}
+
+type OneHandlers = { onevent: (ev: NostrEvent) => void; oneose: () => void; onclose: (reason?: string) => void }
+
+/**
+ * subscribeOne over the relays a speakeasy route asks, as one subscription:
+ * every event handed over, EOSE once every one has sent its own, and closed
+ * (the others too) when any one ends. Nothing to ask: EOSE at once.
+ */
+function subscribeAsks(asks: ReadAsk[], handlers: OneHandlers): { close: () => void } {
+  let closed = false
+  let eosed = 0
+  const subs: Array<{ close: () => void }> = []
+  const closeAll = (): void => {
+    closed = true
+    for (const sub of subs) sub.close()
+  }
+  if (asks.length === 0) {
+    queueMicrotask(() => { if (!closed) handlers.oneose() })
+    return { close: () => { closed = true } }
+  }
+  for (const ask of asks) {
+    subs.push(subscribeOneAt(ask.url, ask.filter, {
+      onevent: (ev) => { if (!closed) handlers.onevent(ev) },
+      oneose: () => { if (!closed && ++eosed === asks.length) handlers.oneose() },
+      onclose: (reason) => {
+        if (closed) return
+        noteSpeakeasyRefusal(ask.url, reason ?? '', 'read')
+        closeAll()
+        handlers.onclose(reason)
+      },
+    }))
+  }
+  return { close: () => { if (!closed) closeAll() } }
+}
+
+/** subscribeOne, of exactly this relay and this filter. */
+function subscribeOneAt(url: string, filter: Filter | Filter[], handlers: OneHandlers): { close: () => void } {
   let closed = false
   let sub: OpenSub | null = null
   let authTried = false
@@ -2372,7 +2471,8 @@ export function queryEachSettled(
   waitFor: string[],
   opts: { onSent?: () => void; stop?: AbortSignal; onLate?: (answer: RelayAnswer) => void } = {},
 ): Promise<RelayAnswer[]> {
-  const urls = [...new Set(relays.map((r) => normalizeURL(r)))]
+  const plan = plannedAsks(relays, filter)
+  const urls = [...plan.keys()]
   const main = normalizeURL(primary)
   const held = new Set(waitFor.map((r) => normalizeURL(r)).filter((url) => urls.includes(url) && url !== main))
   // Not in by the end, with the signer holding its AUTH up: not read, rather than silent (review of #570).
@@ -2415,8 +2515,9 @@ export function queryEachSettled(
       // Each relay authenticates inside its own time, so one that is slow to
       // connect or whose signer is slow to answer holds nobody else.
       void Promise.race([authRelay(url), new Promise<void>((r) => setTimeout(r, left()))])
-        .then(() => askOne(url, filter, deadline, ask))
+        .then(() => askOne(url, plan.get(url)!, deadline, ask))
         .then((answer) => {
+          if (answer.outcome === 'refused') noteSpeakeasyRefusal(url, answer.reason, 'read')
           if (settled) { opts.onLate?.(answer); return }
           answers.set(url, answer)
           if (url === main && answer.outcome === 'answered') {
@@ -2440,7 +2541,7 @@ async function reachable(relays: string[]): Promise<string[]> {
   const out: string[] = []
   await Promise.all(skipHung(relays).map(async (url) => {
     if ((deadUntil.get(url) ?? 0) > now) return
-    try { await getPool().ensureRelay(url); out.push(url) } catch { noteRefused(url, now) }
+    try { await getPool().ensureRelay(url); out.push(url) } catch { noteRefused(url, now); noteSpeakeasyUnreachable(url) }
   }))
   return out
 }
@@ -2462,6 +2563,21 @@ export async function askRelay(
   onEvent: (ev: NostrEvent) => void,
   opts: { maxWait?: number; skipDead?: boolean } = {},
 ): Promise<RelayAnswer> {
+  // SPEAKEASY MODE (lib/speakeasyRoute.ts routeReadOne): with none active, `url` is asked `filter`, as before.
+  const asks = routeReadOne(url, filter, CYBERSPACE_RELAY)
+  if (asks.length === 1 && asks[0].url === url && asks[0].filter === filter) return askRelayAt(url, filter, onEvent, opts)
+  if (asks.length === 0) return { url: normalizeURL(url), outcome: 'answered', events: [] }
+  const answers = await Promise.all(asks.map((a) => askRelayAt(a.url, a.filter, onEvent, opts)))
+  return answers.length === 1 ? answers[0] : { ...answers[0], events: mergeAnswers(answers) }
+}
+
+/** askRelay, of exactly this relay and this filter. */
+async function askRelayAt(
+  url: string,
+  filter: Filter | Filter[],
+  onEvent: (ev: NostrEvent) => void,
+  opts: { maxWait?: number; skipDead?: boolean } = {},
+): Promise<RelayAnswer> {
   const maxWait = opts.maxWait ?? MAX_WAIT_MS
   const norm = normalizeURL(url)
   const deadline = Date.now() + maxWait
@@ -2476,7 +2592,9 @@ export async function askRelay(
     }
   }
   await Promise.race([authRelay(norm), new Promise<void>((r) => setTimeout(r, left()))])
-  return askOne(norm, filter, deadline, { answerMs: maxWait, onEvent })
+  const answer = await askOne(norm, filter, deadline, { answerMs: maxWait, onEvent })
+  if (answer.outcome === 'refused') noteSpeakeasyRefusal(norm, answer.reason, 'read')
+  return answer
 }
 
 /** askRelay across a set, every relay at once and on its own; resolves when each has answered or given up. */
@@ -2486,8 +2604,8 @@ export function askEach(
   onEvent: (ev: NostrEvent) => void,
   opts: { maxWait?: number; skipDead?: boolean } = {},
 ): Promise<RelayAnswer[]> {
-  const urls = [...new Set(relays.map((r) => normalizeURL(r)))]
-  return Promise.all(urls.map((url) => askRelay(url, filter, onEvent, opts)))
+  const plan = plannedAsks(relays, filter)
+  return Promise.all([...plan].map(([url, f]) => askRelayAt(url, f, onEvent, opts)))
 }
 
 /**
@@ -2515,7 +2633,8 @@ export function answersWhole(answers: readonly RelayAnswer[]): boolean {
  * a Schnorr check on the main thread (perf findings of 2026-12-06: 192 of kind
  * 33331 in 774 ms on the owner's phone). The same events are kept or dropped.
  */
-export async function queryAny(relays: string[], filter: Filter, maxWait?: number, opts: AnyOptions = {}): Promise<NostrEvent[]> {
+export async function queryAny(given: string[], filter: Filter, maxWait?: number, opts: AnyOptions = {}): Promise<NostrEvent[]> {
+  const relays = plannedUrls(given, filter)
   const up = await reachable(relays)
   const told = (answers: RelayAnswer[]): RelayAnswer[] => {
     if (!opts.onAnswers) return answers
@@ -2537,20 +2656,30 @@ export async function queryAny(relays: string[], filter: Filter, maxWait?: numbe
  */
 const liveTransport: Transport = {
   open: async (filter, handlers, onClose) => {
-    const relays = readRelaySet()
+    // Who is asked what (lib/speakeasyRoute.ts routeRead): with no speakeasy active, every read relay the filter as given.
+    const plan = plannedAsks(readRelaySet(), filter)
+    const relays = [...plan.keys()]
     // Authenticate first where the relay gates; a live subscription opened on
     // an unauthed socket there is closed by the relay before it delivers
     // anything. Anywhere else it is signed in only when it says
     // "auth-required:" (onauth below).
     await authAll(skipHung(relays))
-    const sub = getPool().subscribe(relays, filter, {
+    if (relays.length === 0) return () => {}
+    const params = {
       onevent: handlers.onEvent,
       oneose: handlers.onEose,
       onauth: authSign,
       // Fires once every relay in the set has ended it: for the one relay we
       // run on, once, and that is the socket dying under us.
-      onclose: (reasons) => onClose(reasons.map((r) => r.reason).join('; ')),
-    })
+      onclose: (reasons: { url: string; reason: string }[]) => {
+        for (const r of reasons) noteSpeakeasyRefusal(r.url, r.reason, 'read')
+        onClose(reasons.map((r) => r.reason).join('; '))
+      },
+    }
+    const same = [...plan.values()].every((f) => f === filter)
+    const sub = same
+      ? getPool().subscribe(relays, filter, params)
+      : getPool().subscribeMap([...plan].map(([url, f]) => ({ url, filter: f as Filter })), params)
     return () => sub.close()
   },
 }
@@ -2564,6 +2693,12 @@ const live = new LiveRegistry(liveTransport, () => signInFailed(CYBERSPACE_RELAY
 // idle, and the feed reopened on a new socket with a new AUTH, one more
 // request to a bunker (review of #600, round 2). It reopens on the sign-in.
 onCanonicalSignIn(() => live.retryWaiting())
+
+// SPEAKEASY MODE: entering one, switching, or EXIT closes every live
+// subscription and asks it again whole of the new source: nothing from the
+// one before stays open, and nothing is asked only since the last event seen
+// there (lib/speakeasyRoute.ts).
+onSpeakeasySwitch(() => live.restartAll())
 
 /**
  * A live subscription that stays open for the life of its closer: reissued

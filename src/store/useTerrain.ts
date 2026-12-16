@@ -45,6 +45,8 @@
  * where the walk has taken you.
  */
 
+import { activeSpeakeasy } from './speakeasyMode'
+import { onSpeakeasySwitch } from '../lib/speakeasyRoute'
 import type { PadMode } from './padMode'
 import { create } from 'zustand'
 import { useCyberspace, type CyberspaceState } from './useCyberspace'
@@ -127,6 +129,8 @@ const CS_AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 
 export interface TerrainSession {
   owner: string
   plane: number
+  /** SPEAKEASY MODE: the speakeasy active when the field was made, or '' (normal cyberspace). Another is another field. */
+  room?: string
   world: TerrainWorld
   /** Changes per chunk not yet folded: seq and the change. */
   pending: Map<string, Array<{ seq: number; change: Change }>>
@@ -1295,6 +1299,10 @@ let again = false
  * let go. Follows you as you walk, in any direction, for good. Runs one at a
  * time; a call while one runs runs again after it.
  */
+// SPEAKEASY MODE: entering one, switching or EXIT makes a new field, as another identity does: others' layers are
+// read again from the new source, and none of the last one's stay drawn (lib/speakeasyRoute.ts).
+onSpeakeasySwitch(() => { if (terrainSession) void syncTerrain() })
+
 export function syncTerrain(): Promise<TerrainSession | null> {
   if (syncing) { again = true; return syncing }
   syncing = (async () => {
@@ -1358,17 +1366,19 @@ async function syncOnce(): Promise<TerrainSession | null> {
   const cs = useCyberspace.getState()
   const owner = cs.identity.pubkey || 'local'
   const plane = cs.plane
+  const room = activeSpeakeasy()?.relay ?? ''
   const at = headNow()
   let s = terrainSession
   let made = false
   const far = s ? offsetOf(s, at).some((v) => Math.abs(v) > FAR) : false
-  if (!s || s.owner !== owner || s.plane !== plane || far) {
+  if (!s || s.owner !== owner || s.plane !== plane || (s.room ?? '') !== room || far) {
     const old = s
     // Another identity: what the one left changed goes out first while its field is still here, if it is LIVE (its own setting; DECK-0009 §5.7).
     // LIVE as it was in memory while that identity was on screen, never read back from storage (a save that failed would read LIVE); unknown is LOCAL.
     if (old && old.owner !== owner && old.owner !== 'local') await identityLeaving(old.owner, liveSeen.get(old.owner) ?? false).catch(() => undefined)
     if (old) fieldClosing()
     s = makeField(owner, plane, at)
+    s.room = room
     terrainSession = s
     lookHeld.clear()
     if (old) await closeField(old)

@@ -37,6 +37,7 @@
  * the flare's mark after the name (hooks/useTargets.ts).
  */
 
+import { onSpeakeasySwitch } from '../lib/speakeasyRoute'
 import { create } from 'zustand'
 import { FLARE_BITS, FLARE_KIND, FLARE_LIFE_S, FlareBook, burning, flareTemplate, nextFlareAt, outTemplate, workHolds, type Flare } from '../lib/flare/flareEvent'
 import { nonceTagged, type MineTemplate } from '../lib/avatarMine'
@@ -387,7 +388,7 @@ export function takeFlareEvent(ev: NostrEvent): 'lit' | 'out' | null {
   const now = clock()
   const r = book.add(ev, now, bits)
   if (!r) return null
-  if (r === 'lit') { const f = book.get(ev.pubkey); if (f) pending.push(f) }
+  if (r === 'lit') { const f = book.get(ev.pubkey); if (f && !heardBefore.has(f.id)) pending.push(f) }
   // At most one store update (and one round of listeners) each FLARE_BATCH_MS: the first at once, those that follow
   // within the window together at its end, so a flood redraws the HUD and the scene, and writes the notification
   // list, a few times a second at most (review of #1250).
@@ -441,6 +442,28 @@ export function startFlares(): void {
   }, 5_000)
 }
 
+/**
+ * Flares already told to the listeners before the source last changed: read
+ * again from the new source, they come back to the book without being told
+ * as lit again.
+ */
+const heardBefore = new Set<string>()
+
+/**
+ * SPEAKEASY MODE: entering one, switching or EXIT. Inside, the speakeasy's
+ * flares and main's are both seen (decision 3); out of it, none of the
+ * speakeasy's may stay. The book is emptied and the feed (restarted by
+ * lib/relay.ts on the same switch) fills it again from the new source; what
+ * was already told is not told again.
+ */
+onSpeakeasySwitch(() => {
+  for (const f of book.live(clock())) heardBefore.add(f.id)
+  if (heardBefore.size > 2000) heardBefore.clear()
+  book.clear()
+  pending = []
+  bump({ live: [] })
+})
+
 /** Stop listening (tests). */
 export function stopFlares(): void {
   stop?.()
@@ -457,6 +480,7 @@ export function resetFlaresForTest(): void {
   stopTimers()
   fizzOut()
   book.clear()
+  heardBefore.clear()
   listeners.clear()
   batchListeners.clear()
   if (flushTimer !== null) clearTimeout(flushTimer)

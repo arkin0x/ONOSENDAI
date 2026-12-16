@@ -18,6 +18,8 @@
  * (owner item #46, 2026-12-10).
  */
 
+import { onSpeakeasySwitch } from '../lib/speakeasyRoute'
+import { activeSpeakeasy } from '../store/speakeasyMode'
 import { useEffect, useRef, useState } from 'react'
 import { CYBERSPACE_RELAY, query, queryEach, relaySet, troubleOf } from '../lib/relay'
 import { mergeAnswers, type RelayAnswer } from '../lib/relayOutcome'
@@ -86,6 +88,8 @@ export function useDiscovery(): void {
   // around you appears without a step.
   const [guideVersion, setGuideVersion] = useState(0)
   useEffect(() => onGuideBags(() => { lastSig.current = null; answered.current.at.clear(); forgetRegionAsks(); setGuideVersion((v) => v + 1) }), [])
+  // SPEAKEASY MODE: entering one, switching or EXIT asks where you stand again, of the new source (lib/speakeasyRoute.ts).
+  useEffect(() => onSpeakeasySwitch(() => { lastSig.current = null; answered.current.at.clear(); forgetRegionAsks(); setGuideVersion((v) => v + 1) }), [])
 
   useEffect(() => {
     worker.current = new Worker(new URL('../workers/region.worker.ts', import.meta.url), { type: 'module' })
@@ -288,7 +292,7 @@ export function useDiscovery(): void {
       }
 
       // Another set of relays, or another identity, has had no answer yet.
-      const relaysNow = (): string => `${useCyberspace.getState().identity?.pubkey ?? ''}|${relaySet().join(',')}`
+      const relaysNow = (): string => `${useCyberspace.getState().identity?.pubkey ?? ''}|${relaySet().join(',')}${activeSpeakeasy() ? `|${activeSpeakeasy()!.relay}` : ''}`
       const relays = relaysNow()
       if (answered.current.relays !== relays) answered.current = { relays, at: new Map() }
       // A region left keeps its answer until it goes stale, as one stayed in

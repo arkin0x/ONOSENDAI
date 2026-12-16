@@ -32,6 +32,7 @@
  * sealed as it is.
  */
 
+import { activeSpeakeasy } from './speakeasyMode'
 import { beginSelect, confirmSelect, draftDestination, holdsNoPortal, leadsToItself, pasteRefused, placesPortal, portalDraftKey, selectEndpoint, selectWaits, usePortalDraft, type PortalSelecting } from './portalDraft'
 import { readPortalTag, withPortalTag, type PortalTo } from '../lib/portal'
 import { findCashuToken } from '../lib/cashu'
@@ -6369,7 +6370,8 @@ export const useShards = create<ShardsState>((set, get) => {
     rescan: (lookupId, keyHex, opts) => {
       // Per identity and set of relays: another of either has asked nothing yet (lib/regionAsks.ts).
       // The relays a read asks (readRelaySet: the player's, and the former canonical relay while it is retired), as queryChecked does.
-      const scope = `${cyber().identity?.pubkey ?? ''}|${readRelaySet().join(',')}`
+      // SPEAKEASY MODE: the active speakeasy is part of the scope, so nothing read outside it is reused inside, or back.
+      const scope = `${cyber().identity?.pubkey ?? ''}|${readRelaySet().join(',')}|${activeSpeakeasy()?.relay ?? ''}`
       if (opts?.reuseFresh) {
         const fresh = freshRescan(scope, lookupId, keyHex, Date.now())
         if (fresh) return fresh

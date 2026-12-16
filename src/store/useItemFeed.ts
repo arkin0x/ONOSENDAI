@@ -11,6 +11,7 @@
  * the button, behind its confirmation, is the decision.
  */
 
+import { onSpeakeasySwitch } from '../lib/speakeasyRoute'
 import { create } from 'zustand'
 import { onCanonicalSignIn, publishMany, queryChecked, relaySet, type ReadTrouble } from '../lib/relay'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
@@ -60,6 +61,21 @@ let ensuredAt = 0
 /** Every listing read this session, by event id, so a re-read never loses one a relay forgot. */
 const seen = new Map<string, import('../lib/events').NostrEvent>()
 
+/**
+ * SPEAKEASY MODE: another source, another feed. What was read from the last
+ * one goes, and the feed is read again when it was read before
+ * (lib/speakeasyRoute.ts).
+ */
+let source = 0
+onSpeakeasySwitch(() => {
+  source++
+  seen.clear()
+  const was = useItemFeed.getState().readAt > 0
+  useItemFeed.setState({ listings: [], readAt: 0, trouble: null })
+  ensuredAt = 0
+  if (was) { useItemFeed.setState({ loading: false }); void useItemFeed.getState().load().catch(() => {}) }
+})
+
 export const useItemFeed = create<ItemFeedState>((set, get) => ({
   listings: [],
   loading: false,
@@ -71,15 +87,18 @@ export const useItemFeed = create<ItemFeedState>((set, get) => ({
     watchSignIn()
     if (get().loading) return
     set({ loading: true })
+    const from = source
     try {
       const { events, trouble } = await queryChecked({ kinds: [ITEM_LISTING_KIND], limit: FEED_LIMIT })
+      // Read from a source left since (SPEAKEASY MODE): dropped, never mixed in.
+      if (from !== source) return
       for (const ev of events) seen.set(ev.id, ev)
       set({ listings: feedListings([...seen.values()]), trouble, ...(trouble ? {} : { readAt: Date.now() }) })
     } catch {
       // Unreachable relays leave what was read; the picker says so.
       set({ trouble: 'unreachable' })
     } finally {
-      set({ loading: false })
+      if (from === source) set({ loading: false })
     }
   },
 

@@ -3,10 +3,10 @@
  *
  * THE PLATE. The HUD plate's fill and the house chamfer (hud/ui/chamfer.css: class "chamfered", never a clip-path
  * here), cut a little deeper than a toast's, its line in the blueprint's own colour (an item blueprint's orange,
- * lib/blueprint/itemMark.ts). Inlays, all drawn by hand: a soft bevel of light along the top, the picture's well a
- * shade darker than the plate, a hairline under NEW BLUEPRINT that ends in a solid cap, and OPEN as a small cut plate
- * of its own. The name is white with a dark shadow. Nothing here moves another chip: the plate is the toast group's
- * own box, its size the same in every state.
+ * lib/blueprint/itemMark.ts). Inlays, all drawn by hand: a soft bevel of light along the top, a wash of the
+ * blueprint's colour from the corner, a hairline under NEW BLUEPRINT that ends in a solid cap, and OPEN as a small cut plate
+ * of its own. The name is white with a dark shadow. Nothing here moves another chip: the plate stands on the stack's
+ * last line (.bpunlock-line), with nothing laid out after it, and is one width and one height for every blueprint.
  *
  * THE MOMENT (.is-revealing, about 1.5 s, lib/blueprint/unlockReveal.ts REVEAL_MS; the picture's blocks come out of
  * the smoke in its canvas meanwhile):
@@ -19,8 +19,16 @@
   --bpu: var(--bp-item-orange, #f47000);
   position: relative;
   pointer-events: auto;
-  /* Stops short of the 3D compass, top right, as every chip in the stack does (.hyperbar). */
+  /* One width for every blueprint, so the next one waiting never moves its right edge; narrower only where the screen
+     is (short of the 3D compass, top right, as every chip in the stack: .hyperbar). */
+  width: 240px;
   max-width: calc(100vw - var(--instruments-left) - var(--compass-reserve) - var(--hud-shift-l) - var(--hud-shift-r));
+}
+/* Its line, the stack's last (App.tsx): under the fold arrow and the lines above with the gap they keep (.shardoffer-line). */
+.bpunlock-line {
+  display: flex;
+  margin-top: 7px;
+  pointer-events: none;
 }
 /* A blueprint that makes no item: the house cyan. */
 .bp-unlock:not([data-item]) { --bpu: var(--accent, #00e5ff); }
@@ -56,14 +64,13 @@
 .bp-unlock__open:focus-visible { outline: none; }
 .bp-unlock__plate:has(.bp-unlock__open:focus-visible) { --border-c: #fff; --border-w: 2px; }
 
-/* The picture's well: a shade darker than the plate, so the frame reads as set into it. */
+/* The picture, set in from the plate's edge. No ground of its own: a square one showed behind the frame's two cut
+   corners, and the frame has its own fill. */
 .bp-unlock__thumb {
   flex: none;
   display: grid;
   place-items: center;
   padding: 3px;
-  background: rgba(0, 0, 0, 0.42);
-  box-shadow: inset 0 1px 0 rgba(0, 0, 0, 0.6), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
 }
 
 .bp-unlock__text {
@@ -142,6 +149,17 @@
 .bp-unlock__go > svg { flex: none; }
 .bp-unlock__open:active .bp-unlock__go { background: color-mix(in srgb, var(--bpu) 70%, #fff); }
 /* Its key (hud/shardOffer.ts SHARD_OFFER_KEY, Y), a keycap as the OPEN chip's, with a mouse only. */
+/* Its place among several raised together: a plain count at the row's far end. */
+.bp-unlock__count {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 12px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
 .bp-unlock__key { display: none; }
 @media (hover: hover) and (pointer: fine) {
   .bp-unlock__key {

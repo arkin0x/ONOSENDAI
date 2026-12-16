@@ -5,8 +5,10 @@
  * - raised once for each blueprint newly granted, in the order granted, and never for one already held;
  * - nothing on a reload: the card is the mark, so a page that loads it again raises nothing;
  * - the chip stays (no clock), plays its moment once, and is at rest after it, and when mounted again;
- * - a tap or click opens the bag on BLUEPRINTS at that card and the chip goes; ✕ only puts it away;
- * - the offer's key opens it too, only while the chip is drawn;
+ * - a tap or click opens the bag on BLUEPRINTS at that card and the chip goes; ✕ and Esc only put it away;
+ * - no fanfare for a card already seen: the BLUEPRINTS list opened, or a grant landing while it is open;
+ * - the offer's key opens it, only while the chip is drawn, after a shard on offer; again, it closes that bag;
+ * - the keycap follows the modes live; the status region is there empty first, then says the words;
  * - under reduced motion nothing moves: the picture is whole from the start;
  * - no instruction text on it, and no toast any more.
  */
@@ -37,21 +39,38 @@ vi.mock('../blueprint/BlueprintModel', async () => {
   }
 })
 
-import { createElement } from 'react'
+// EXAMINE draws on canvases: here it is a mark saying whose sheet is up, closed by a press.
+vi.mock('../blueprint/BlueprintsModal', async (actual) => {
+  const { createElement: h } = await import('react')
+  return {
+    ...(await actual<typeof import('../blueprint/BlueprintsModal')>()),
+    BlueprintExamine: ({ card, onClose }: { card: { rowKey: string }; onClose: () => void }) => h('button', { 'data-examine': card.rowKey, onClick: onClose }, 'close examine'),
+  }
+})
+
+import { Fragment, createElement } from 'react'
+import { escapeTop } from '../../hooks/useEscape'
+import { blueprintSeenAs } from '../../lib/itemsSeen'
+import { useDemo } from '../../store/useDemo'
+import { useItemsSeen } from '../../store/useItemsSeen'
+import { useShards } from '../../store/useShards'
+import { useTutorial } from '../../store/useTutorial'
+import { offerShard, useShardOffer } from '../shardOffer'
+import { ShardOfferLine } from '../ShardOfferChip'
 import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useTerrain } from '../../store/useTerrain'
 import { useToast } from '../../store/useToast'
 import { useBagOpen } from '../../terrain/bagOpen'
-import { holdBlueprintUnlocks, raiseBlueprintUnlock, resetBlueprintUnlocks, useBlueprintUnlock } from '../../store/blueprintUnlock'
+import { CATCH_UP_MAX, catchUpCards, catchUpDone, holdBlueprintUnlocks, raiseBlueprintUnlock, resetBlueprintUnlocks, runBlueprintCatchUp, useBlueprintUnlock } from '../../store/blueprintUnlock'
 import { COMPILER_CARD_ID, COMPILER_FOUND, COMPILER_GIFT, QUARRY_CARD_ID, grantCompilerIfDue, grantQuarryIfDue } from '../../lib/blueprint/gameBlueprint'
 import { FERROVEIN, GLOWCORE, RUSTBAND } from '../../lib/blueprint/recipes'
 import { fullView } from '../../lib/blueprint/format'
 import { hiddenCount } from '../../lib/blueprint/draw'
 import { REVEAL_MS, REVEAL_STEPS, assembledView, assemblyOrder, firstStep } from '../../lib/blueprint/unlockReveal'
 import { sfx } from '../../lib/sfx'
-import { BlueprintUnlockChip, NEW_BLUEPRINT_LABEL, OPEN_LABEL, openUnlockByKey } from '../BlueprintUnlockChip'
+import { BlueprintUnlockExamine, BlueprintUnlockLine, NEW_BLUEPRINT_LABEL, OPEN_LABEL, bagOpenedByChip, closeBagOpenedByChip, openOfferedByKey, openUnlockByKey, resetUnlockAnnounced, useBlueprintUnlockWatch } from '../BlueprintUnlockChip'
 
 const pic = 'data:image/png;base64,iVBORw0KGgo='
 const draw = async () => ({ iso: pic, z: pic })
@@ -70,10 +89,29 @@ const picture = (m: Mounted): { shown: number; smoke: number; still: boolean } =
 }
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
+/** As App has them: the watch, for as long as the page is up, and the stack's last line. */
+function Stack(): JSX.Element {
+  useBlueprintUnlockWatch()
+  return createElement(Fragment, null, createElement(BlueprintUnlockLine), createElement(BlueprintUnlockExamine))
+}
+const examined = (m: Mounted): string | undefined => m.all().find((h) => 'data-examine' in h.props)?.props['data-examine'] as string | undefined
+/** As if earned before this version: nothing on this page or this device remembers a moment for it. */
+const forgetMoments = (pk: string): void => { resetBlueprintUnlocks(); localStorage.removeItem(`onosendai:blueprint-raised:${pk}`) }
+const status = (m: Mounted): Host => m.all().find((h) => h.props.role === 'status')!
+const keycap = (m: Mounted): Host | undefined => m.all().find((h) => h.type === 'kbd')
+const cardOf = (rowKey: string) => useBlueprints.getState().cards.find((c) => c.rowKey === rowKey)!
+/** This identity's seen record read, nothing seen since NEW began. */
+const seenReady = (pk: string): void => useItemsSeen.setState({ owner: pk, ready: true, seen: { through: { keys: 0, loot: 0, blueprints: 0 }, ids: [] } as never })
+
 let played: ReturnType<typeof vi.spyOn>
 beforeEach(() => {
   motion.reduced = false
   resetBlueprintUnlocks()
+  resetUnlockAnnounced()
+  useItemsSeen.setState({ owner: '', ready: false })
+  useShardOffer.setState({ offer: null })
+  useDemo.setState({ active: false })
+  useTutorial.setState({ active: false })
   useToast.setState({ toast: null })
   useTerrain.setState({ sheet: false })
   useBagOpen.setState({ tab: 'resources', focus: null })
@@ -113,7 +151,7 @@ describe('a blueprint earned raises its moment once', () => {
     expect(useBlueprints.getState().cards.some((c) => c.rowKey === `${pk}/${COMPILER_CARD_ID}`)).toBe(true)
     expect(await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)).toBe(false)
     expect(waiting()).toEqual([])
-    const m = await mount(createElement(BlueprintUnlockChip))
+    const m = await mount(createElement(Stack))
     expect(chip(m)).toBeUndefined()
     expect(played).not.toHaveBeenCalled()
     await m.unmount()
@@ -144,7 +182,7 @@ describe('the NEW BLUEPRINT chip', () => {
     const pk = fresh()
     await as(pk)
     await grantCompilerIfDue(pk, { [GLOWCORE]: 1 }, draw)
-    const m = await mount(createElement(BlueprintUnlockChip), { strict: true })
+    const m = await mount(createElement(Stack), { strict: true })
     const words = textOf(chip(m)!)
     expect(words).toContain(NEW_BLUEPRINT_LABEL)
     expect(words).toContain(COMPILER_GIFT.title)
@@ -169,7 +207,7 @@ describe('the NEW BLUEPRINT chip', () => {
     expect(played).toHaveBeenCalledTimes(1)
     // Folded away and brought back: at rest, silent.
     await m.unmount()
-    const again = await mount(createElement(BlueprintUnlockChip))
+    const again = await mount(createElement(Stack))
     expect(chip(again)).toBeDefined()
     expect(revealing(again)).toBe(false)
     expect(picture(again)).toMatchObject({ smoke: 0, still: true })
@@ -177,50 +215,230 @@ describe('the NEW BLUEPRINT chip', () => {
     await again.unmount()
   }, 15_000)
 
-  it('a tap opens the bag on BLUEPRINTS at that card, and the next one waiting takes its turn', async () => {
+  it('a tap opens the bag on BLUEPRINTS at that card; the list is every card looked at, so nothing waits after it', async () => {
     const pk = fresh()
     await as(pk)
     await grantCompilerIfDue(pk, { [RUSTBAND]: 1 }, draw)
     await grantQuarryIfDue(pk, { [RUSTBAND]: 1 }, draw)
-    const m = await mount(createElement(BlueprintUnlockChip))
+    const m = await mount(createElement(Stack))
     expect(chip(m)!.props['data-unlock']).toBe(`${pk}/${COMPILER_CARD_ID}`)
     await m.press(OPEN_LABEL)
     expect(useTerrain.getState().sheet).toBe(true)
     expect(useBagOpen.getState()).toMatchObject({ tab: 'blueprints', focus: `${pk}/${COMPILER_CARD_ID}`, forSlot: false })
-    // The Quarry Charge's now, with a moment of its own.
+    // Its EXAMINE sheet is up over the bag: the whole blueprint, not only its row.
+    expect(examined(m)).toBe(`${pk}/${COMPILER_CARD_ID}`)
+    // Closed by hand: the bag is still there on that row.
+    await m.press('close examine')
+    expect(examined(m)).toBeUndefined()
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState().tab).toBe('blueprints')
+    // The Quarry Charge's is in that list too: seen there, so no chip and no fanfare for it, now or after the bag shuts.
+    expect(chip(m)).toBeUndefined()
+    expect(waiting()).toEqual([])
+    useTerrain.setState({ sheet: false })
+    useBagOpen.setState({ tab: 'resources', focus: null })
+    await settled()
+    expect(chip(m)).toBeUndefined()
+    expect(played).toHaveBeenCalledTimes(1)
+    await m.unmount()
+  })
+
+  it('✕ puts it away and opens nothing, and the next one waiting takes its turn with a moment of its own; Esc does the same', async () => {
+    const pk = fresh()
+    await as(pk)
+    await grantCompilerIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    await grantQuarryIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    const m = await mount(createElement(Stack))
+    await m.press('✕')
+    expect(useTerrain.getState().sheet).toBe(false)
     expect(chip(m)!.props['data-unlock']).toBe(`${pk}/${QUARRY_CARD_ID}`)
     expect(revealing(m)).toBe(true)
     expect(played).toHaveBeenCalledTimes(2)
-    // ✕ puts it away and opens nothing.
-    useTerrain.setState({ sheet: false })
-    useBagOpen.setState({ tab: 'resources', focus: null })
-    await m.press('✕')
+    // Esc: the chip is on the Escape stack, and its closer only puts it away.
+    expect(escapeTop()).toBe(true)
+    await settled()
     expect(chip(m)).toBeUndefined()
     expect(waiting()).toEqual([])
     expect(useTerrain.getState().sheet).toBe(false)
     expect(useBagOpen.getState().tab).toBe('resources')
-    // Still held, in the bag.
-    expect(useBlueprints.getState().cards.some((c) => c.rowKey === `${pk}/${QUARRY_CARD_ID}`)).toBe(true)
+    // Nothing left on the stack for it, and both cards still held.
+    expect(escapeTop()).toBe(false)
+    expect(useBlueprints.getState().cards.filter((c) => c.owner === pk)).toHaveLength(2)
     await m.unmount()
   })
 
-  it('the offer key opens it only while the chip is drawn, once for a held key', async () => {
+  it('no fanfare for a card already seen: looked at in the BLUEPRINTS list before its turn', async () => {
+    const pk = fresh()
+    await as(pk)
+    seenReady(pk)
+    await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
+    expect(waiting()).toHaveLength(1)
+    // Seen with no chip on screen (the menu or the bag over the stack): BLUEPRINTS opened marks every card in it.
+    useItemsSeen.getState().markKind('blueprints', [blueprintSeenAs(cardOf(`${pk}/${COMPILER_CARD_ID}`))])
+    const m = await mount(createElement(Stack))
+    expect(chip(m)).toBeUndefined()
+    expect(waiting()).toEqual([])
+    expect(played).not.toHaveBeenCalled()
+    expect(textOf(status(m))).toBe('')
+    await m.unmount()
+  })
+
+  it('a grant landing while the bag shows BLUEPRINTS plays nothing after it shuts; one landing under another tab still has its moment', async () => {
+    const pk = fresh()
+    await as(pk)
+    seenReady(pk)
+    const m = await mount(createElement(Stack))
+    useBagOpen.setState({ tab: 'blueprints' })
+    useTerrain.setState({ sheet: true })
+    await settled()
+    await grantCompilerIfDue(pk, { [GLOWCORE]: 1 }, draw)
+    await settled()
+    expect(waiting()).toEqual([])
+    expect(chip(m)).toBeUndefined()
+    useTerrain.setState({ sheet: false })
+    useBagOpen.setState({ tab: 'resources' })
+    await settled()
+    expect(chip(m)).toBeUndefined()
+    expect(played).not.toHaveBeenCalled()
+    // The bag on MINING: the card is not looked at, so it is still NEW and its chip waits.
+    useTerrain.setState({ sheet: true })
+    await settled()
+    await grantQuarryIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    await settled()
+    expect(waiting()).toEqual([`${pk}/${QUARRY_CARD_ID}`])
+    useTerrain.setState({ sheet: false })
+    await settled()
+    expect(chip(m)!.props['data-unlock']).toBe(`${pk}/${QUARRY_CARD_ID}`)
+    expect(played).toHaveBeenCalledTimes(1)
+    await m.unmount()
+  })
+
+  it('the offer key opens it only while the chip is drawn, once for a held key; the key again closes that bag', async () => {
     const pk = fresh()
     await as(pk)
     await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
-    // Waiting but not on screen (the stack folded, the menu over it): the key is left alone.
+    // Waiting but not on screen (the stack taken away): the key is left alone.
     expect(openUnlockByKey(false)).toBe(false)
     expect(useTerrain.getState().sheet).toBe(false)
-    const m = await mount(createElement(BlueprintUnlockChip))
+    const m = await mount(createElement(Stack))
     // A repeat is taken and does nothing.
-    expect(openUnlockByKey(true)).toBe(true)
+    expect(openOfferedByKey(true)).toBe(true)
     expect(useTerrain.getState().sheet).toBe(false)
-    expect(openUnlockByKey(false)).toBe(true)
+    expect(bagOpenedByChip()).toBe(false)
+    expect(closeBagOpenedByChip()).toBe(false)
+    expect(openOfferedByKey(false)).toBe(true)
     await settled()
     expect(useTerrain.getState().sheet).toBe(true)
     expect(useBagOpen.getState()).toMatchObject({ tab: 'blueprints', focus: `${pk}/${COMPILER_CARD_ID}` })
     expect(chip(m)).toBeUndefined()
     expect(openUnlockByKey(false)).toBe(false)
+    // EXAMINE is up, over the bag the chip opened, still on that card: the key closes both.
+    expect(examined(m)).toBe(`${pk}/${COMPILER_CARD_ID}`)
+    expect(bagOpenedByChip()).toBe(true)
+    expect(closeBagOpenedByChip()).toBe(true)
+    await settled()
+    expect(examined(m)).toBeUndefined()
+    expect(useTerrain.getState().sheet).toBe(false)
+    // Once: with the bag shut the key is nobody's.
+    expect(closeBagOpenedByChip()).toBe(false)
+    await m.unmount()
+  })
+
+  it('the key closes only the bag the chip opened, while it stays on that card', async () => {
+    const pk = fresh()
+    await as(pk)
+    await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
+    const m = await mount(createElement(Stack))
+    // A bag opened some other way, on BLUEPRINTS: not the chip's.
+    useBagOpen.setState({ tab: 'blueprints', focus: null })
+    useTerrain.setState({ sheet: true })
+    expect(closeBagOpenedByChip()).toBe(false)
+    expect(useTerrain.getState().sheet).toBe(true)
+    useTerrain.setState({ sheet: false })
+    useBagOpen.setState({ tab: 'resources' })
+    await settled()
+    // The chip is gone (the list was open), so open it as the chip does, then look at another tab.
+    await grantQuarryIfDue(pk, { [FERROVEIN]: 1 }, draw)
+    await settled()
+    await m.press(OPEN_LABEL)
+    expect(bagOpenedByChip()).toBe(true)
+    useBagOpen.setState({ tab: 'make' })
+    await settled()
+    expect(bagOpenedByChip()).toBe(false)
+    expect(closeBagOpenedByChip()).toBe(false)
+    expect(useTerrain.getState().sheet).toBe(true)
+    // Back on BLUEPRINTS by hand: still not the chip's bag any more.
+    useBagOpen.setState({ tab: 'blueprints' })
+    await settled()
+    expect(closeBagOpenedByChip()).toBe(false)
+    await m.unmount()
+  })
+
+  it('a shard on offer takes the key ahead of the blueprint chip', async () => {
+    const pk = fresh()
+    await as(pk)
+    await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
+    const was = useShards.getState()
+    const selectSecret = vi.fn()
+    useShards.setState({ secretByEvent: ((k: string) => (k === 'tower' ? { key: 'tower' } : null)) as never, selectSecret: selectSecret as never })
+    const m = await mount(createElement('div', null, createElement(ShardOfferLine), createElement(Stack)))
+    offerShard('tower', 'Tower')
+    await settled()
+    expect(chip(m)).toBeDefined()
+    // The first press is the shard's: its card opens, the bag stays shut, the blueprint's chip stays.
+    expect(openOfferedByKey(false)).toBe(true)
+    await settled()
+    expect(selectSecret).toHaveBeenCalledWith('tower')
+    expect(useShardOffer.getState().offer).toBeNull()
+    expect(useTerrain.getState().sheet).toBe(false)
+    expect(chip(m)).toBeDefined()
+    // With nothing else offered the next press is the blueprint's.
+    expect(openOfferedByKey(false)).toBe(true)
+    await settled()
+    expect(selectSecret).toHaveBeenCalledTimes(1)
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState().focus).toBe(`${pk}/${COMPILER_CARD_ID}`)
+    await m.unmount()
+    useShards.setState({ secretByEvent: was.secretByEvent, selectSecret: was.selectSecret })
+  })
+
+  it('the keycap follows the modes live: printed while the key is the offer\'s, gone while the tour runs', async () => {
+    const pk = fresh()
+    await as(pk)
+    await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
+    // /demo stands on the modes past the tour for everyone: the key is the offer's.
+    useDemo.setState({ active: true })
+    const m = await mount(createElement(Stack))
+    expect(textOf(keycap(m)!)).toBe('Y')
+    // The tour running: Y is WALK's on the teaching list, so no keycap, with no remount.
+    useDemo.setState({ active: false })
+    useTutorial.setState({ active: true })
+    await settled()
+    expect(chip(m)).toBeDefined()
+    expect(keycap(m)).toBeUndefined()
+    useTutorial.setState({ active: false })
+    useDemo.setState({ active: true })
+    await settled()
+    expect(textOf(keycap(m)!)).toBe('Y')
+    await m.unmount()
+  })
+
+  it('the status region is on the page empty first, then says the words once the chip is up, once', async () => {
+    const pk = fresh()
+    await as(pk)
+    const m = await mount(createElement(Stack))
+    // Mounted with nothing to say.
+    expect(status(m)).toBeDefined()
+    expect(textOf(status(m))).toBe('')
+    expect(chip(m)).toBeUndefined()
+    const region = status(m)
+    await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
+    await settled()
+    // The same region, its words changed: that is what a screen reader announces.
+    expect(status(m)).toBe(region)
+    expect(textOf(status(m))).toBe(COMPILER_FOUND)
+    await m.press('✕')
+    expect(textOf(status(m))).toBe('')
     await m.unmount()
   })
 
@@ -228,7 +446,7 @@ describe('the NEW BLUEPRINT chip', () => {
     const a = fresh(), b = fresh()
     await as(a)
     await grantCompilerIfDue(a, { [FERROVEIN]: 1 }, draw)
-    const m = await mount(createElement(BlueprintUnlockChip))
+    const m = await mount(createElement(Stack))
     expect(chip(m)).toBeDefined()
     await as(b)
     await settled()
@@ -249,7 +467,7 @@ describe('the NEW BLUEPRINT chip', () => {
     const pk = fresh()
     await as(pk)
     await grantCompilerIfDue(pk, { [GLOWCORE]: 1 }, draw)
-    const m = await mount(createElement(BlueprintUnlockChip))
+    const m = await mount(createElement(Stack))
     expect(chip(m)).toBeDefined()
     expect(revealing(m)).toBe(false)
     expect(picture(m)).toMatchObject({ smoke: 0, still: true })
@@ -288,5 +506,150 @@ describe('the picture coming together', () => {
     expect(firstStep(false, false)).toBe(0)
     expect(firstStep(true, false)).toBe(REVEAL_STEPS)
     expect(firstStep(false, true)).toBe(REVEAL_STEPS)
+  })
+})
+
+describe('every blueprint obtained raises it, a found card too', () => {
+  /** A record somebody else made, as a chest or a bag hands it over: the Compiler's own, from another identity's card. */
+  const someRecord = async (): Promise<{ record: ReturnType<typeof cardOf>['record']; title: string }> => {
+    const maker = fresh()
+    await as(maker)
+    await grantCompilerIfDue(maker, { [FERROVEIN]: 1 }, draw)
+    return { record: cardOf(`${maker}/${COMPILER_CARD_ID}`).record, title: COMPILER_GIFT.title }
+  }
+
+  it('a found card raises it once; taken again while held, nothing; nothing on a reload', async () => {
+    const { record, title } = await someRecord()
+    const pk = fresh()
+    await as(pk)
+    resetBlueprintUnlocks()
+    const card = useBlueprints.getState().addFound(record, 'someone')
+    expect(card?.source).toBe('found')
+    expect(waiting()).toEqual([card!.rowKey])
+    expect(useBlueprintUnlock.getState().queue[0]).toMatchObject({ owner: pk, found: `You found the ${title} blueprint`, played: false })
+    // Held already: TAKE A COPY again adds nothing and raises nothing.
+    expect(useBlueprints.getState().addFound(record, 'someone')).toBeNull()
+    expect(waiting()).toHaveLength(1)
+    // Its chip, as any other.
+    const m = await mount(createElement(Stack))
+    expect(chip(m)!.props['data-unlock']).toBe(card!.rowKey)
+    expect(played).toHaveBeenCalledTimes(1)
+    await m.unmount()
+    // A reload: the page's memory gone, the cards read again. Held, so nothing is taken and nothing raised.
+    await settled(30)
+    resetBlueprintUnlocks()
+    useBlueprints.setState({ owner: '', loadedFor: '', cards: [] })
+    await as(pk)
+    expect(useBlueprints.getState().addFound(record, 'someone')).toBeNull()
+    const again = await mount(createElement(Stack))
+    expect(waiting()).toEqual([])
+    expect(chip(again)).toBeUndefined()
+    expect(played).toHaveBeenCalledTimes(1)
+    await again.unmount()
+  })
+})
+
+describe('the catch-up for blueprints held from before', () => {
+  const card = (owner: string, i: number, source = 'found', archived = false) => ({ rowKey: `${owner}/${i}`, owner, source, at: 1000 + i, archived })
+
+  it('is the 8 most recent found or game cards, the oldest of them first; made and archived ones are left out', () => {
+    const cards = [...Array(12).keys()].map((i) => card('me', i))
+    const due = catchUpCards([...cards, card('me', 50, 'made'), card('me', 51, 'found', true), card('you', 52), card('me', 53, 'game')], 'me')
+    expect(due).toHaveLength(CATCH_UP_MAX)
+    expect(CATCH_UP_MAX).toBe(8)
+    expect(due.map((c) => c.rowKey)).toEqual(['me/5', 'me/6', 'me/7', 'me/8', 'me/9', 'me/10', 'me/11', 'me/53'])
+    expect(catchUpCards(cards, 'me', new Set(['me/11']))[7].rowKey).toBe('me/10')
+  })
+
+  it('runs once for an identity, with a count on each; a second identity has its own; the cap of 8 holds', () => {
+    const a = fresh(), b = fresh()
+    const mine = [...Array(11).keys()].map((i) => card(a, i))
+    expect(catchUpDone(a)).toBe(false)
+    expect(runBlueprintCatchUp(a, mine, (c) => `found ${c.rowKey}`)).toBe(true)
+    expect(waiting()).toEqual([3, 4, 5, 6, 7, 8, 9, 10].map((i) => `${a}/${i}`))
+    expect(useBlueprintUnlock.getState().queue[0]).toMatchObject({ catchUp: true, of: { n: 1, total: 8 }, found: `found ${a}/3`, played: false })
+    expect(useBlueprintUnlock.getState().queue[7].of).toEqual({ n: 8, total: 8 })
+    expect(catchUpDone(a)).toBe(true)
+    // Never again: on this page, or after a reload (the page's memory gone, the marker still on the device).
+    expect(runBlueprintCatchUp(a, mine, () => '')).toBe(false)
+    resetBlueprintUnlocks()
+    expect(runBlueprintCatchUp(a, mine, () => '')).toBe(false)
+    expect(waiting()).toEqual([])
+    // Another identity on this device: its own, once. One card alone carries no count.
+    expect(catchUpDone(b)).toBe(false)
+    expect(runBlueprintCatchUp(b, [card(b, 1)], () => 'one')).toBe(true)
+    expect(waiting()).toEqual([`${b}/1`])
+    expect(useBlueprintUnlock.getState().queue[0].of).toBeUndefined()
+    expect(runBlueprintCatchUp(b, [card(b, 1)], () => 'one')).toBe(false)
+  })
+
+  it('on the page: waits out the tour, then each held card has its moment though it was looked at long ago; never after a reload', async () => {
+    const pk = fresh()
+    await as(pk)
+    await grantCompilerIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    await grantQuarryIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    forgetMoments(pk)
+    // Both looked at long ago.
+    seenReady(pk)
+    useItemsSeen.getState().markKind('blueprints', useBlueprints.getState().cards.map(blueprintSeenAs))
+    // The tour running: nothing yet, and nothing marked.
+    useTutorial.setState({ active: true })
+    const m = await mount(createElement(Stack))
+    expect(chip(m)).toBeUndefined()
+    expect(catchUpDone(pk)).toBe(false)
+    useTutorial.setState({ active: false })
+    await settled()
+    expect(catchUpDone(pk)).toBe(true)
+    expect(waiting()).toHaveLength(2)
+    expect(textOf(chip(m)!)).toContain('1 / 2')
+    expect(revealing(m)).toBe(true)
+    expect(played).toHaveBeenCalledTimes(1)
+    // ✕ puts that one away; the next has its turn. Esc puts that one away too.
+    await m.press('✕')
+    expect(textOf(chip(m)!)).toContain('2 / 2')
+    expect(played).toHaveBeenCalledTimes(2)
+    expect(escapeTop()).toBe(true)
+    await settled()
+    expect(chip(m)).toBeUndefined()
+    await m.unmount()
+    // A reload: nothing.
+    resetBlueprintUnlocks()
+    useBlueprints.setState({ owner: '', loadedFor: '', cards: [] })
+    await as(pk)
+    const again = await mount(createElement(Stack))
+    expect(waiting()).toEqual([])
+    expect(chip(again)).toBeUndefined()
+    expect(played).toHaveBeenCalledTimes(2)
+    await again.unmount()
+  })
+
+  it('leaves out a card whose moment was raised live before it ran, and opening one keeps the rest waiting', async () => {
+    const pk = fresh()
+    await as(pk)
+    await grantCompilerIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    await grantQuarryIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    // Earned live (during the tour, say), then the page reloaded before normal play: no second moment for them.
+    resetBlueprintUnlocks()
+    const m = await mount(createElement(Stack))
+    expect(catchUpDone(pk)).toBe(true)
+    expect(waiting()).toEqual([])
+    await m.unmount()
+    // Another identity, both held from before: opening the first one's sheet keeps the second for after the bag.
+    const other = fresh()
+    await as(other)
+    await grantCompilerIfDue(other, { [RUSTBAND]: 1 }, draw)
+    await grantQuarryIfDue(other, { [RUSTBAND]: 1 }, draw)
+    forgetMoments(other)
+    const n2 = await mount(createElement(Stack))
+    expect(waiting()).toHaveLength(2)
+    await n2.press(OPEN_LABEL)
+    expect(chip(n2)).toBeUndefined()
+    expect(waiting()).toHaveLength(1)
+    useBlueprintUnlock.setState({ examineFor: null })
+    useTerrain.setState({ sheet: false })
+    useBagOpen.setState({ tab: 'resources', focus: null })
+    await settled()
+    expect(textOf(chip(n2)!)).toContain('2 / 2')
+    await n2.unmount()
   })
 })

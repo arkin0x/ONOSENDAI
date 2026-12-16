@@ -3,15 +3,18 @@
  * (hud/BlueprintUnlockChip.tsx; owner, 2026-12-16: "Right now you get a toast that goes away silently and tapping it
  * does literally nothing").
  *
- * The game's own blueprints raise one here the moment they are granted (lib/blueprint/gameBlueprint.ts), once each:
- * a card already held is never granted again, so nothing is raised on a reload, and a row key raised once on this
+ * Every blueprint obtained raises one here (owner, 2026-12-16): the game's own the moment they are granted
+ * (lib/blueprint/gameBlueprint.ts), and a card found in a chest, behind a door, in a bag or a feed the moment it is
+ * taken into OBTAINED (store/useBlueprints.ts addFound). Once each: a card already held is never granted or taken
+ * again, so nothing is raised on a reload, and a row key raised once on this
  * page is never raised twice. They wait in the order they came, one chip at a time, with no clock: the chip stays
- * until it is opened (the bag on BLUEPRINTS, that row lit and picked: terrain/openBag.ts) or put away with its ✕.
+ * until it is opened (the bag on BLUEPRINTS, that row lit and picked: terrain/openBag.ts), put away with its ✕ or
+ * Esc, or its card is seen some other way (the BLUEPRINTS list opened: dropBlueprintUnlocks), which is no moment.
  * Its moment (the picture coming together, the sound) plays once, the first time it is on screen (`played`), so a
  * chip folded away and brought back, or one waiting behind the menu, is drawn at rest.
  *
- * Only this page's memory: nothing is written anywhere. After a reload the card is in the bag, marked NEW
- * (store/useItemsSeen.ts), as any card not looked at yet.
+ * What waits is only this page's memory. After a reload the card is in the bag, marked NEW (store/useItemsSeen.ts),
+ * as any card not looked at yet. The one thing kept on the device is the catch-up's marker (below).
  */
 
 import { create } from 'zustand'
@@ -25,14 +28,25 @@ export interface BlueprintUnlock {
   found: string
   /** Its moment has played. */
   played: boolean
+  /**
+   * One of the catch-up (catchUpCards): a card held from before the moment existed. It has its moment though its card
+   * was looked at long ago, and it waits through the BLUEPRINTS list being opened.
+   */
+  catchUp?: boolean
+  /** Its place among several raised together, printed on the plate as a plain count ("2 / 5"). */
+  of?: { n: number; total: number }
 }
 
 interface UnlockState {
   /** Waiting, the oldest first. */
   queue: readonly BlueprintUnlock[]
+  /** The card the chip opened the bag on, while the bag stays on it: its key closes the bag again. Null otherwise. */
+  openedFor: string | null
+  /** The card whose EXAMINE the chip opened, while that sheet is up (hud/BlueprintUnlockChip.tsx BlueprintUnlockExamine). Null otherwise. */
+  examineFor: string | null
 }
 
-export const useBlueprintUnlock = create<UnlockState>(() => ({ queue: [] }))
+export const useBlueprintUnlock = create<UnlockState>(() => ({ queue: [], openedFor: null, examineFor: null }))
 
 /** Every row key raised on this page, so none is raised twice. */
 const raised = new Set<string>()
@@ -45,9 +59,76 @@ let heldBack: BlueprintUnlock[] = []
 export function raiseBlueprintUnlock(u: Omit<BlueprintUnlock, 'played'>): boolean {
   if (raised.has(u.rowKey)) return false
   raised.add(u.rowKey)
+  if (!u.catchUp) noteRaisedLive(u.owner, u.rowKey)
   const unlock = { ...u, played: false }
   if (holds > 0) heldBack.push(unlock)
   else useBlueprintUnlock.setState((s) => ({ queue: [...s.queue, unlock] }))
+  return true
+}
+
+/**
+ * THE CATCH-UP (owner, 2026-12-16: "let's give existing users with existing blueprints the juice for found blueprints,
+ * don't want them to miss out"). The first time an identity is in normal play on this device with this version, each
+ * blueprint it already holds in OBTAINED, and each of the game's own it was already given, has its moment once: the
+ * CATCH_UP_MAX most recent, the oldest of them first. Then a marker is kept for that identity on this device
+ * (CATCH_UP_KEY), so it never runs again, here or after a reload. A card whose moment was raised live before the
+ * catch-up ran (earned during the tour, say) is remembered beside it and left out.
+ */
+export const CATCH_UP_MAX = 8
+const CATCH_UP_KEY = 'onosendai:blueprint-catchup'
+const RAISED_LIVE_KEY = 'onosendai:blueprint-raised'
+
+function stored(key: string): string | null {
+  try { return typeof localStorage === 'undefined' ? null : localStorage.getItem(key) } catch { return null }
+}
+function store(key: string, value: string): void {
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem(key, value) } catch { /* private mode: this page still knows */ }
+}
+
+/** Whether this identity's catch-up has run on this device. */
+export function catchUpDone(owner: string): boolean {
+  return stored(`${CATCH_UP_KEY}:${owner}`) === '1'
+}
+
+function raisedLive(owner: string): string[] {
+  try {
+    const v: unknown = JSON.parse(stored(`${RAISED_LIVE_KEY}:${owner}`) ?? '[]')
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+  } catch { return [] }
+}
+
+/** A moment raised live before this identity's catch-up ran: the catch-up leaves that card out. */
+function noteRaisedLive(owner: string, rowKey: string): void {
+  if (!owner || catchUpDone(owner)) return
+  const was = raisedLive(owner)
+  if (!was.includes(rowKey)) store(`${RAISED_LIVE_KEY}:${owner}`, JSON.stringify([...was, rowKey].slice(-64)))
+}
+
+/** What the catch-up needs of a card (store/useBlueprints.ts BlueprintCard). */
+export interface CatchUpCard { rowKey: string; owner: string; source: string; at: number; archived?: number | boolean }
+
+/**
+ * The cards the catch-up is for: `owner`'s, found or the game's own, not archived, not in `skip`; the CATCH_UP_MAX
+ * most recent, the oldest of them first. Older ones stay as they are.
+ */
+export function catchUpCards<C extends CatchUpCard>(cards: readonly C[], owner: string, skip: ReadonlySet<string> = new Set()): C[] {
+  const mine = cards.filter((c) => c.owner === owner && (c.source === 'found' || c.source === 'game') && !c.archived && !skip.has(c.rowKey))
+  return mine.map((c, i) => ({ c, i })).sort((a, b) => b.c.at - a.c.at || a.i - b.i).slice(0, CATCH_UP_MAX).reverse().map((x) => x.c)
+}
+
+/**
+ * Run `owner`'s catch-up over the cards it holds (read from this device already), once: nothing, and false, when it
+ * has run before. `found` gives each card's words for a screen reader.
+ */
+export function runBlueprintCatchUp<C extends CatchUpCard>(owner: string, cards: readonly C[], found: (card: C) => string): boolean {
+  if (!owner || catchUpDone(owner)) return false
+  const skip = new Set([...raisedLive(owner), ...raised])
+  const due = catchUpCards(cards, owner, skip)
+  // The marker first: whatever happens next, it never runs twice.
+  store(`${CATCH_UP_KEY}:${owner}`, '1')
+  due.forEach((c, i) => {
+    raiseBlueprintUnlock({ rowKey: c.rowKey, owner, found: found(c), catchUp: true, ...(due.length > 1 ? { of: { n: i + 1, total: due.length } } : {}) })
+  })
   return true
 }
 
@@ -80,6 +161,24 @@ export function dismissBlueprintUnlock(rowKey: string): void {
   useBlueprintUnlock.setState((s) => (s.queue.some((u) => u.rowKey === rowKey) ? { queue: s.queue.filter((u) => u.rowKey !== rowKey) } : s))
 }
 
+/**
+ * Seen without the chip: each of these cards is let go, with no moment later (the BLUEPRINTS list was opened, which is
+ * looking at every card in it: store/useItemsSeen.ts). The same state when none of them waits.
+ */
+export function dropBlueprintUnlocks(rowKeys: ReadonlySet<string>): void {
+  useBlueprintUnlock.setState((s) => (s.queue.some((u) => rowKeys.has(u.rowKey)) ? { queue: s.queue.filter((u) => !rowKeys.has(u.rowKey)) } : s))
+}
+
+/** The bag the chip opened: which card it was opened on, or null once the bag is shut or shows something else. */
+export function noteOpenedFor(rowKey: string | null): void {
+  if (useBlueprintUnlock.getState().openedFor !== rowKey) useBlueprintUnlock.setState({ openedFor: rowKey })
+}
+
+/** The EXAMINE sheet the chip opened: which card it is of, or null once it is closed. */
+export function noteExamineFor(rowKey: string | null): void {
+  if (useBlueprintUnlock.getState().examineFor !== rowKey) useBlueprintUnlock.setState({ examineFor: rowKey })
+}
+
 /** Another identity on screen: what waited for the last one is let go. */
 export function keepUnlocksOf(owner: string): void {
   useBlueprintUnlock.setState((s) => (s.queue.every((u) => u.owner === owner) ? s : { queue: s.queue.filter((u) => u.owner === owner) }))
@@ -90,7 +189,7 @@ export function resetBlueprintUnlocks(): void {
   raised.clear()
   holds = 0
   heldBack = []
-  useBlueprintUnlock.setState({ queue: [] })
+  useBlueprintUnlock.setState({ queue: [], openedFor: null, examineFor: null })
 }
 
 // DEV window handle, the house pattern (__store, __shards, __shardOffer): the browser probe reads what waits.

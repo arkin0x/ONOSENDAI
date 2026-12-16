@@ -79,8 +79,7 @@ import { toggleNudge, useNudge } from '../store/nudge'
 import { viewDockNow } from './useViewTouch'
 import { toggleRoutePlan } from '../store/routePlan'
 import { isShardOfferKey } from '../hud/shardOffer'
-import { openOfferByKey } from '../hud/ShardOfferChip'
-import { openUnlockByKey } from '../hud/BlueprintUnlockChip'
+import { openOfferedByKey } from '../hud/BlueprintUnlockChip'
 
 // Cyberspace TV is watching only: WALK's input is closed while it is on (store/walkInput.ts).
 addWalkInputCloser(() => useTv.getState().on)
@@ -552,12 +551,9 @@ export function useKeyboard(): void {
       // open the shard chip toast"; hud/ShardOfferChip.tsx openOfferByKey). MAIN hears it first (terrain/TerrainView.tsx
       // terrainKeys); here VIEW and WALK. A card, the menu or a dialog up, or nothing offered, and Y goes on as before.
       // Past the tour only: on the teaching list Y is still WALK's (store/padMode.ts MODE_HOTKEYS).
-      if (isShardOfferKey(event.code) && customModesApply() && openOfferByKey(event.repeat)) {
-        event.preventDefault()
-        return
-      }
-      // The same key with no shard offered and a NEW BLUEPRINT chip up: that blueprint opens in the bag (hud/BlueprintUnlockChip.tsx).
-      if (isShardOfferKey(event.code) && customModesApply() && openUnlockByKey(event.repeat)) {
+      // With no shard offered and a NEW BLUEPRINT chip up, that blueprint opens in the bag (hud/BlueprintUnlockChip.tsx
+      // openOfferedByKey: the shard first).
+      if (isShardOfferKey(event.code) && customModesApply() && openOfferedByKey(event.repeat)) {
         event.preventDefault()
         return
       }

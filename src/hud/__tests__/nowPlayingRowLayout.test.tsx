@@ -352,7 +352,7 @@ for (const door of ['door', 'doorActive', 'doorShort'] as const) {
 }
 
 describe.skipIf(!HAVE_CHROMIUM)('the speakeasy door in the status row (review of #1293)', () => {
-  for (const { name, w, h } of SIZES.filter((s) => s.w < 400)) {
+  for (const { name, w, h } of SIZES) {
     for (const mode of ['MAIN', 'VIEW'] as const) {
       it(`${name} ${mode}: the door never wraps, and nothing under the row moves as it opens, closes or the counts come and go`, async () => {
         const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true })
@@ -382,7 +382,27 @@ describe.skipIf(!HAVE_CHROMIUM)('the speakeasy door in the status row (review of
           const shot = process.env.SPEAKEASY_ROW_SHOTS
           if (shot && st.name.endsWith('NEARBY with +12 and three figures')) await tab.screenshot({ path: `${shot}/row-${st.name.split(':')[0]}-${w}x${h}-${mode.toLowerCase()}.png` })
         }
+        // A beacon flare's chip too, every other chip showing, drawn only where it fits (hud/FlareChip.tsx).
+        const withFlare = async (flare: boolean): Promise<{ door: DOMRect; chain: DOMRect; audio: DOMRect; under: number[]; drawn: boolean }> => {
+          await setStack(tab, stack(markup.one!, mode === 'VIEW', { nearby: 'plus', people: true, flare, door: markup.doorActive }))
+          await tab.evaluate(`(() => { const c = document.querySelector('.statchip--flare'); if (c) c.style.display = (${flareChipFits.toString()})(c) ? '' : 'none' })()`)
+          return tab.evaluate(() => ({
+            door: document.querySelector('.statchip--speakeasy')!.getBoundingClientRect().toJSON(),
+            chain: document.querySelector('.explorer__toggle--compact')!.getBoundingClientRect().toJSON(),
+            audio: document.querySelector('.statchip--audio')!.getBoundingClientRect().toJSON(),
+            under: ['.hudnotices', '.instruments__group--status > *', '.chipfold'].map((q) => document.querySelector(q)!.getBoundingClientRect().top),
+            drawn: !!document.querySelector('.statchip--flare') && (document.querySelector('.statchip--flare') as HTMLElement).style.display !== 'none',
+          }))
+        }
+        const noFlare = await withFlare(false)
+        const flared = await withFlare(true)
+        if (process.env.SPEAKEASY_ROW_SHOTS) await tab.screenshot({ path: `${process.env.SPEAKEASY_ROW_SHOTS}/row-door-flare-${w}x${h}-${mode.toLowerCase()}.png` })
         await ctx.close()
+        console.log(`speakeasy door with a flare ${name} ${mode}: flare chip ${flared.drawn ? 'drawn' : 'no room: not drawn'}`)
+        expect(Math.abs(flared.door.top - flared.chain.top), 'with a flare: the door on CHAIN\'s line').toBeLessThanOrEqual(0.5)
+        expect(flared.door, 'the door never moves for the flare chip').toEqual(noFlare.door)
+        expect(flared.audio, 'NOW PLAYING never moves for the flare chip').toEqual(noFlare.audio)
+        flared.under.forEach((t, i) => expect(Math.abs(t - noFlare.under[i]), `with a flare: what is under the row`).toBeLessThanOrEqual(0.5))
         const fullest = seen['doorActive: NEARBY with +12 and three figures']
         console.log(`speakeasy door ${name} ${mode}: tight ${fullest.tight}, kept height ${fullest.kept || 'none'}, door ${fullest.doorW}px`)
         for (const st of DOOR_STATES) {

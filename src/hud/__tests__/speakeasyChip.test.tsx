@@ -370,6 +370,13 @@ describe('the red door chip', () => {
     expect(byClass(m, 'statchip--speakeasy')[0].props.className).toContain('is-active')
     expect(textOf(byClass(m, 'statchip--speakeasy')[0])).toBe(BIG)
     expect(m.says('EXIT')).toBe(true)
+    // One choice at a time, said as one: a radio group, the active one checked, the chip naming the list it opens.
+    const radios = m.all().filter((h) => h.props.role === 'radio')
+    expect(radios.map((r) => r.props['aria-checked'])).toEqual([false, true])
+    expect(m.all().filter((h) => h.props.role === 'radiogroup')).toHaveLength(1)
+    const listId = byClass(m, 'speakeasylist')[0].props.id
+    expect(listId).toBeTruthy()
+    expect(byClass(m, 'statchip--speakeasy')[0].props['aria-controls']).toBe(listId)
 
     // Switch to the named one: only it is marked.
     await m.press('backroom')

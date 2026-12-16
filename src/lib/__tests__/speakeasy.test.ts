@@ -17,9 +17,9 @@ import {
   createSpeakeasyLookup,
   fetchSpeakeasies,
   lookupUrl,
-  ownPublishedHeadHex,
+  ownPublishedLength,
+  publishedLength,
   parseSpeakeasies,
-  publishedHeadHex,
   speakeasyBase,
   speakeasyLabel,
 } from '../speakeasy'
@@ -143,28 +143,45 @@ describe('reading the answer', () => {
   })
 })
 
-describe('the head that is asked about', () => {
+describe('the published part of a chain, the part the relay places', () => {
   const chain = [{ id: 's', coordHex: 'c0' }, { id: 'h1', coordHex: 'c1' }, { id: 'h2', coordHex: 'c2' }]
 
-  it('is the last action of the published run from the spawn', () => {
-    expect(publishedHeadHex(chain, { s: 'ok', h1: 'ok', h2: 'ok' })).toBe('c2')
-    expect(publishedHeadHex(chain, { s: 'ok', h1: 'ok', h2: 'sending' })).toBe('c1')
-    expect(publishedHeadHex(chain, { s: 'ok', h1: 'ok' })).toBe('c1')
+  it('is the published run from the spawn', () => {
+    expect(publishedLength(chain, { s: 'ok', h1: 'ok', h2: 'ok' })).toBe(3)
+    expect(publishedLength(chain, { s: 'ok', h1: 'ok', h2: 'sending' })).toBe(2)
+    expect(publishedLength(chain, { s: 'ok', h1: 'ok' })).toBe(2)
   })
 
   it('stops at the first event not on the relays, whatever comes after it', () => {
-    expect(publishedHeadHex(chain, { s: 'ok', h1: 'queued', h2: 'ok' })).toBe('c0')
+    expect(publishedLength(chain, { s: 'ok', h1: 'queued', h2: 'ok' })).toBe(1)
   })
 
   it('is nothing when nothing is published', () => {
-    expect(publishedHeadHex(chain, {})).toBeNull()
-    expect(publishedHeadHex([], {})).toBeNull()
+    expect(publishedLength(chain, {})).toBe(0)
+    expect(publishedLength([], {})).toBe(0)
+  })
+
+  it('an unsent event off the chain (a held branch of a fork) is read once per change of the chain, events or statuses, not per call', () => {
+    forgetUnsent()
+    const long = Array.from({ length: 2000 }, (_, i) => ({ id: `a${i}`, coordHex: `c${i}` }))
+    const held = { id: 'held-branch', coordHex: 'x' }
+    const events = [...long, held] as unknown as Parameters<typeof ownPublishedLength>[1]
+    const sent = Object.fromEntries(long.map((a) => [a.id, 'ok']))
+    const going = { ...sent, a5: 'sending' }
+    const read = vi.fn()
+    const watched = new Proxy(long, { get: (t, k, r) => { if (k === 'length') read(); return Reflect.get(t, k, r) } })
+    expect(ownPublishedLength(watched, events, going)).toBe(5)
+    const once = read.mock.calls.length
+    for (let i = 0; i < 100; i++) expect(ownPublishedLength(watched, events, going)).toBe(5)
+    expect(read.mock.calls.length).toBe(once)
+    // A status that moves on is read again.
+    expect(ownPublishedLength(watched, events, sent)).toBe(2000)
   })
 
   it('read off the kept backlog (the store\'s own chain, every WALK step) it is the same answer as the pass from the spawn', () => {
     const statuses = ['ok', 'queued', 'sending', 'failed', undefined] as const
     const long = Array.from({ length: 40 }, (_, i) => ({ id: `a${i}`, coordHex: `c${i}` }))
-    const events = long as unknown as Parameters<typeof ownPublishedHeadHex>[1]
+    const events = long as unknown as Parameters<typeof ownPublishedLength>[1]
     let seed = 7
     const rnd = (): number => { seed = (seed * 1103515245 + 12345) % 2 ** 31; return seed / 2 ** 31 }
     for (let round = 0; round < 300; round++) {
@@ -177,7 +194,7 @@ describe('the head that is asked about', () => {
       })
       // Any map at all here, an 'ok' going back included: only a fold does that, and it forgets the backlog (lib/unsent.ts).
       forgetUnsent()
-      expect(ownPublishedHeadHex(long, events, published)).toBe(publishedHeadHex(long, published))
+      expect(ownPublishedLength(long, events, published)).toBe(publishedLength(long, published))
     }
     // As the store has it: the chain grows, and a status only moves on toward 'ok'.
     forgetUnsent()
@@ -186,11 +203,11 @@ describe('the head that is asked about', () => {
       const chainNow = long.slice(0, n)
       published = { ...published, [chainNow[n - 1].id]: 'queued' }
       for (const a of chainNow) if (published[a.id] !== 'ok' && rnd() < 0.3) published = { ...published, [a.id]: published[a.id] === 'queued' ? 'sending' : 'ok' }
-      expect(ownPublishedHeadHex(chainNow, chainNow as unknown as typeof events, published)).toBe(publishedHeadHex(chainNow, published))
+      expect(ownPublishedLength(chainNow, chainNow as unknown as typeof events, published)).toBe(publishedLength(chainNow, published))
     }
     forgetUnsent()
-    expect(ownPublishedHeadHex(chain, chain as unknown as typeof events, { s: 'ok', h1: 'queued', h2: 'ok' })).toBe('c0')
-    expect(ownPublishedHeadHex([], [], {})).toBeNull()
+    expect(ownPublishedLength(chain, chain as unknown as typeof events, { s: 'ok', h1: 'queued', h2: 'ok' })).toBe(1)
+    expect(ownPublishedLength([], [], {})).toBe(0)
   })
 })
 
@@ -351,6 +368,59 @@ describe('the lookup: debounced, cached per cell', () => {
     const n = fetchFn.mock.calls.length
     await vi.advanceTimersByTimeAsync(REASK_MS * 4)
     expect(fetchFn).toHaveBeenCalledTimes(n)
+  })
+
+  it('a move inside the cell while its first ask is out is asked about once that answer lands, in its turn', async () => {
+    const SMALL = A_SAME_CELL
+    let release = (): void => undefined
+    const fetchFn = vi.fn((url: string) => {
+      const coord = new URL(url).searchParams.get('coord') ?? ''
+      const body = JSON.stringify({ speakeasies: coord.startsWith(SMALL) ? [entry(SMALL)] : [] })
+      // The first answer is slow: the head moves before it lands.
+      if (fetchFn.mock.calls.length === 1) return new Promise<Response>((r) => { release = () => r(new Response(body, { status: 200 })) })
+      return Promise.resolve(new Response(body, { status: 200 }))
+    })
+    const lookup = make(fetchFn)
+    lookup.update(A)
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    // Into SMALL, the same cell, and settled there while A's ask is still out: its own ask is held back.
+    lookup.update(A_SAME_CELL)
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    release()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(lookup.current()).toEqual([])
+    // Not dropped: asked in the cell's turn.
+    await vi.advanceTimersByTimeAsync(REASK_MS)
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+    expect(String(fetchFn.mock.calls[1][0])).toContain(`coord=${A_SAME_CELL}`)
+    expect(lookup.current().map((s) => s.region)).toEqual([SMALL])
+  })
+
+  it('a failed re-ask keeps the cell\'s last good answer, and no re-ask stretches the cell\'s life', async () => {
+    let fail = false
+    const fetchFn = vi.fn(async (_url: string) => (fail ? new Response('{}', { status: 500 }) : new Response(JSON.stringify({ speakeasies: [entry(REGION)] }), { status: 200 })))
+    const lookup = make(fetchFn)
+    lookup.update(A)
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
+    const answeredAt = Date.now()
+    expect(lookup.current().map((s) => s.region)).toEqual([REGION])
+    // Twenty places in the cell, each settled and asked in its turn, every other ask failing: the answer stays.
+    for (let i = 0; i < 20; i++) {
+      fail = i % 2 === 0
+      lookup.update(A.slice(0, 60) + (0x2000 + i).toString(16))
+      await vi.advanceTimersByTimeAsync(REASK_MS)
+      expect(lookup.current().map((s) => s.region), `place ${i}`).toEqual([REGION])
+    }
+    expect(fetchFn.mock.calls.length).toBe(21)
+    fail = false
+    // Just past the first answer's life (the good re-asks did not stretch it): back at A, asked afresh.
+    await vi.advanceTimersByTimeAsync(answeredAt + ANSWER_TTL_MS + 1000 - Date.now())
+    lookup.update(A)
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
+    expect(fetchFn.mock.calls.length).toBe(22)
+    expect(String(fetchFn.mock.calls.at(-1)![0])).toContain(`coord=${A}`)
   })
 
   it('while a new cell waits to be asked, a region that still holds the head stays shown', async () => {

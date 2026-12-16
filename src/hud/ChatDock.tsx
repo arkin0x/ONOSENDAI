@@ -53,6 +53,7 @@ import { activeMention, buildCandidates, filterCandidates, insertMention, mentio
 import { useMutes } from '../store/useMutes'
 import { hidesThing } from '../lib/muteList'
 import { CyberspaceLinkText } from './CyberspaceLinkText'
+import { customModesApply } from '../store/modeOrder'
 
 /** How many lines the unfolded dock shows; the rest are a scroll away. */
 const SHOWN = 200
@@ -316,7 +317,7 @@ export function ChatDock(): JSX.Element {
         onPointerDown={(e) => chipPress.press(e.timeStamp)}
         onClick={(e) => { if (chipPress.real(e.detail, e.timeStamp)) useChat.setState({ open: true, unread: 0, mentionsUnread: 0, focusOnOpen: false }) }}
         aria-label={mentionsUnread > 0 ? `Open chat, ${mentionsUnread} ${mentionsUnread === 1 ? 'line tags' : 'lines tag'} you` : unread > 0 ? `Open chat, ${unread} new` : 'Open chat'}
-        title="Chat with whoever is standing here (/)"
+        title={customModesApply() ? 'Chat with whoever is standing here (Enter or /)' : 'Chat with whoever is standing here (/)'}
       >
         <MessageSquare size={11} strokeWidth={2.25} aria-hidden /><span className="chatdock__word"> CHAT</span>
         {/* A tag outranks a plain line: the @ with how many, in place of the dot. */}

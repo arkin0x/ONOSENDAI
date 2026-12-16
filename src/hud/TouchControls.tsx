@@ -173,8 +173,9 @@ export function padKeyReveal(cell: string): RevealId {
 }
 
 /**
- * The keys NUDGE's pad prints in VIEW past the tour, where W A S D, Space and C fly with it shut and step with it open
- * (hooks/useKeyboard.ts): up and down are R and F, as Space and C (owner, 2026-12-11), FAR and NEAR W and S.
+ * The keys NUDGE's pad prints in VIEW past the tour, where W A S D, R, F and C fly with it shut and step with it open
+ * (hooks/useKeyboard.ts): up and down are R and F (owner, 2026-12-11; 2026-12-15: "R/F already do up/down"; C steps
+ * down too), FAR and NEAR W and S. Space holds HOP HERE there.
  */
 const VIEW_PAD_KEYS: Partial<Record<MoveName, string>> = { up: 'R', down: 'F', away: 'W', toward: 'S' }
 
@@ -213,15 +214,15 @@ export interface PadKey {
  * | Key | Keyboard |
  * |---|---|
  * | JUMP | Space |
- * | DOWN | F (past the tour a quick double press of F switches gravity, as DOWN's) |
+ * | DOWN | C (past the tour a quick double press of C switches gravity, as DOWN's) |
  *
- * (owner, 2026-12-12: R is SMASH and C the CHAT past the tour; on the
- * teaching list R and C are up and down too, except R on its TERRAIN steps,
- * where it is SMASH.)
+ * (owner, 2026-12-15: "F should be smash. C should be down. R - unmapped."
+ * Past the tour F is SMASH and R nothing; on the teaching list R and F are up
+ * and down too, except F on its TERRAIN steps, where it is SMASH.)
  *
  * Under GRAVITY JUMP is a jump, and DOWN's button is GRAVITY: a single tap
  * (no repeat) turns gravity off (store/downGravity.ts). Absorbing a bounce is
- * the keyboard's alone now (F held, store/useWalk.ts (E), ruled D5). JUMP
+ * the keyboard's alone now (C held, store/useWalk.ts (E), ruled D5). JUMP
  * pressed again in the air is a double jump (store/useWalk.ts (F)). With
  * gravity off, JUMP and DOWN are one cell up and down, and a quick double
  * press of DOWN turns gravity on. Both stand on the right of the screen
@@ -229,11 +230,12 @@ export interface PadKey {
  *
  * Each key holds its direction while pressed (store/walkHold.ts).
  */
-export function walkPad(gravity: boolean, move: (name: MoveName) => () => void, fTwice: boolean = customModesApply()): PadKey[] {
-  // The keyboard's F twice switches gravity past the tour only (hooks/useKeyboard.ts walkKeyDown): on the teaching list F
+export function walkPad(gravity: boolean, move: (name: MoveName) => () => void, cTwice: boolean = customModesApply()): PadKey[] {
+  // The keyboard's C twice switches gravity past the tour only (hooks/useKeyboard.ts walkKeyDown): on the teaching list C
   // is a plain step, so the hint names Z alone there.
-  const keys = fTwice ? '(Z, or F twice)' : '(Z)'
-  // JUMP and DOWN are Space and F: up and down as you see the world, not tipped by LOOK (lib/walkKeys.ts).
+  const keys = cTwice ? '(Z, or C twice)' : '(Z)'
+  // JUMP and DOWN are Space and C: up and down as you see the world, not tipped by LOOK (lib/walkKeys.ts). C is down on
+  // the teaching list too, so DOWN prints C everywhere (owner, 2026-12-15: "C should be down").
   const key = (name: MoveName, view = false): Pick<PadKey, 'act' | 'hold'> => ({ act: move(name), hold: walkHeldDir(name, view) })
   return [
     { cell: 'jump', glyph: <ArrowBigUpDash size={24} strokeWidth={2} aria-hidden />, sub: 'JUMP', title: gravity ? 'Jump (Space). Press again in the air to double jump.' : 'Jump: up one cell (Space)', keyHint: 'SPACE', ...key('up', true) },
@@ -241,7 +243,7 @@ export function walkPad(gravity: boolean, move: (name: MoveName) => () => void, 
     // off; DOWN while it is off, a quick double press turns it on.
     downFace(gravity) === 'gravity'
       ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'GRAVITY', title: `Gravity is on. Tap to turn it off ${keys}`, label: 'Gravity is on. Tap to turn it off', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true }
-      : { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: `Down one cell (F). Double press to turn gravity on ${keys}`, label: 'Down. Double press to turn gravity on', keyHint: 'F', onPress: () => pressDown() === 'gravity', ...key('down', true) },
+      : { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: `Down one cell (C). Double press to turn gravity on ${keys}`, label: 'Down. Double press to turn gravity on', keyHint: 'C', onPress: () => pressDown() === 'gravity', ...key('down', true) },
   ]
 }
 
@@ -534,9 +536,9 @@ export function TouchControls(): JSX.Element {
 
   // Six directions plus the two scale steps: exactly nine things, which is
   // exactly how many cells a 3x3 pad has. WALK's are its own (walkPad).
-  // VIEW past the tour, SCAN's visor and a placing session in it too: W A S D, Space and C fly the camera (with NUDGE
+  // VIEW past the tour, SCAN's visor and a placing session in it too: W A S D, R, F and C fly the camera (with NUDGE
   // open they step these same arrows), so the four screen arrows print the arrow keys that always step them
-  // (hooks/useKeyboard.ts VIEW_ARROW_KEYS). There R and F step up and down as Space and C do, and W and S FAR and NEAR
+  // (hooks/useKeyboard.ts VIEW_ARROW_KEYS). There R and F step up and down (C down too), and W and S FAR and NEAR
   // (owner, 2026-12-11), so up and down print R and F and FAR and NEAR W and S, and the four swap places (styles.css
   // .touchpad--swap; owner, 2026-12-11: "A little swap"). The tour's BUILD and SCAN, and /demo, keep the letters, which
   // still step the cursor there, and R and F on FAR and NEAR.
@@ -661,10 +663,10 @@ export function TouchControls(): JSX.Element {
   // full bar hops to the view's cursor and VIEW stays, before, during and after (store/useCyberspace.ts hopHome), or for
   // a route with a HOSAKA step opens today's HOSAKA card; let go early and nothing happens. Never disabled: a press where
   // no hop can go shows why in the panel. The proof's progress while it runs (RECALL beside it is STOP then).
-  // Its corner mark: with a mouse or a trackpad its key (↵, as RECALL's X and VIEW's V), with a finger a press glyph in
-  // the same spot and box (owner, 2026-12-10: no HOLD word under it; no instruction word anywhere). One signal picks
-  // between them (the last input, hooks/useFingerInput.ts), never a media query, so an iPad with a trackpad shows the ↵
-  // and exactly one of the two always shows. Held, a bar along its foot fills over the hold (HOP_HOLD_MS, the panel's
+  // Its corner mark: with a mouse or a trackpad its key (SPACE past the tour, ↵ on the teaching list, as RECALL's X and
+  // VIEW's V), with a finger a press glyph in the same spot and box (owner, 2026-12-10: no HOLD word under it; no
+  // instruction word anywhere). One signal picks between them (the last input, hooks/useFingerInput.ts), never a media
+  // query, so an iPad with a trackpad shows the key and exactly one of the two always shows. Held, a bar along its foot fills over the hold (HOP_HOLD_MS, the panel's
   // own ease), as MAIN's SURVEY and SMASH fill theirs.
   const hopInView = viewing && !building && !scanning && !spectating
   // Lined up: the cursor off your avatar, or on it in the other plane (a plane switch: the view turned with P hops to
@@ -687,6 +689,10 @@ export function TouchControls(): JSX.Element {
   const hopShown = hopArmed || bringTo !== null || pressed || holding || computing
   // HOP HERE gone from under a finger (SCAN on, BUILD, VIEW left): its press ends there too.
   useEffect(() => { if (!hopInView) bringCursorUp('pointer') }, [hopInView])
+  // Its key: Space held past the tour and in /demo (owner, 2026-12-15: "hold SPACE to HOP in VIEW mode"), printed SPACE
+  // as SCAN's orb prints its Space; Enter held, printed ↵, on the teaching list, whose Space still flies forward.
+  const hopBySpace = modes === MAIN_VIEW_MODES
+  const hopKeyWord = hopBySpace ? 'Space' : 'Enter'
   const hopButton = hopInView ? (
     <button
       key="view-hop"
@@ -696,11 +702,11 @@ export function TouchControls(): JSX.Element {
       tabIndex={hopShown ? undefined : -1}
       style={HOLD_FILL}
       aria-label={computing ? 'A move is being proved' : 'Hop here: press and hold'}
-      aria-keyshortcuts="Enter"
+      aria-keyshortcuts={hopKeyWord}
       title={computing ? 'A move is being proved: RECALL stops it (X)'
         : hopTooFar ? 'Higher than anyone computes: bring the cursor nearer, or ride hyperspace'
-        : hopOffload ? 'This route needs HOSAKA: hold, and a full bar opens its card (hold Enter)'
-        : 'Hold to hop to the cursor, still in VIEW (hold Enter, or Shift+Enter at once)'}
+        : hopOffload ? `This route needs HOSAKA: hold, and a full bar opens its card (hold ${hopKeyWord})`
+        : `Hold to hop to the cursor, still in VIEW (hold ${hopKeyWord}, or Shift+${hopKeyWord} at once)`}
       {...noCallout}
       onPointerDown={(e) => {
         e.preventDefault(); e.stopPropagation()
@@ -714,7 +720,7 @@ export function TouchControls(): JSX.Element {
       onPointerUp={() => liftHopHold('pointer')}
       onPointerCancel={() => liftHopHold('pointer')}
       onLostPointerCapture={() => liftHopHold('pointer')}
-    >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span>{finger ? <span className="viewhop__mark" aria-hidden><Fingerprint size={9} strokeWidth={2.25} /></span> : <Key>↵</Key>}<span className="viewhop__bar" aria-hidden /></>}</button>
+    >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span>{finger ? <span className="viewhop__mark" aria-hidden><Fingerprint size={9} strokeWidth={2.25} /></span> : <Key>{hopBySpace ? 'SPACE' : '↵'}</Key>}<span className="viewhop__bar" aria-hidden /></>}</button>
   ) : null
 
   // ROUTE, left of HOP (owner, 2026-12-07, items 11 and 18; store/routePlan.ts): a toggle. On, the route plan stands

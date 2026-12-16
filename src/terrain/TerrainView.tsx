@@ -20,8 +20,9 @@
  *   inventory bag modal").
  * - The prize strip's TAKE ALL (K) and the RECORD strip's RECORD and
  *   BACK (T), in the hint's slot. RECORD is its button only, the mouse
- *   freed. SMASH is held on R (owner, 2026-12-12: "Remap R to smash"); F is
- *   down, and its quick double press gravity (lib/walkKeys.ts).
+ *   freed. SMASH is held on F (owner, 2026-12-15: "F should be smash. C should
+ *   be down. R - unmapped."; it was R's from 2026-12-12); C is down, and its quick double press gravity
+ *   (hooks/useKeyboard.ts walkKeyDown).
  * - T or Esc goes back to the mode you came from (to the blueprint tool
  *   while recording one); the mode button goes on round the ring.
  *
@@ -1021,9 +1022,9 @@ useCyberspace.subscribe(() => {
 
 /**
  * TERRAIN's keys that act on the blocks where you stand: in MAIN's history each comes back to the latest instead
- * (store/mainHistory.ts). R is SMASH (owner, 2026-12-12), and comes back as the SMASH button does.
+ * (store/mainHistory.ts). F is SMASH (owner, 2026-12-15), and comes back as the SMASH button does.
  */
-const HISTORY_BACK_CODES = new Set(['KeyR', 'KeyG', 'KeyQ', 'KeyE'])
+const HISTORY_BACK_CODES = new Set(['KeyF', 'KeyG', 'KeyQ', 'KeyE'])
 
 /**
  * TERRAIN's own keys, heard on `on` (the window, in capture) ahead of the rest:
@@ -1091,7 +1092,7 @@ export function terrainKeys(on: EventTarget): () => void {
     // Past the tour only: on the teaching list Y is still WALK's (store/padMode.ts MODE_HOTKEYS).
     if (isShardOfferKey(e.code) && customModesApply() && openOfferByKey(e.repeat)) { take(); return }
     if (st.sheet) return
-    // Looking back along your chain from MAIN (store/mainHistory.ts): R (SMASH), G (SURVEY), Q and E come back to the
+    // Looking back along your chain from MAIN (store/mainHistory.ts): F (SMASH), G (SURVEY), Q and E come back to the
     // latest, and only that. The next press acts, at your head. G with the survey card open is the card's (it closes,
     // below), never a way back.
     const cardsG = e.code === 'KeyG' && useSurveyCard.getState().open !== null
@@ -1123,9 +1124,9 @@ export function terrainKeys(on: EventTarget): () => void {
     }
     // G held where DEVELOP is offered: Shift switches the hold to DEVELOP while it is down (the finger's slide up), and back on its release.
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && useSurveyHold.getState().since !== null && useSurveyHold.getState().offer && !useTutorial.getState().active) { take(); if (!e.repeat) switchSurveyHold('develop'); return }
-    // R held is SMASH, as F was (owner, 2026-12-12: "Remap R to smash"); F is WALK's down (lib/walkKeys.ts). RECORD is
-    // its button only.
-    if (e.code === 'KeyR') { take(); if (!e.repeat) holdSmash(); return }
+    // F held is SMASH (owner, 2026-12-15: "F should be smash"; R's from 2026-12-12, and R is nothing now); C is WALK's
+    // down (hooks/useKeyboard.ts). On the tour's TERRAIN steps too: SMASH has one key. RECORD is its button only.
+    if (e.code === 'KeyF') { take(); if (!e.repeat) holdSmash(); return }
     if (e.code === 'KeyQ') { take(); if (!e.repeat) terrainInput.action = { kind: 'mine', at: null }; return }
     if (e.code === 'KeyE') { take(); if (!e.repeat) terrainInput.action = { kind: 'place', at: null } }
   }
@@ -1138,7 +1139,7 @@ export function terrainKeys(on: EventTarget): () => void {
       if (code === 'Space') spaceHeld = false
       if (code === 'KeyG') { gHeld = false; gQuiet = false; abandonCard(); cancelSurveyHold() }
       if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
-      if (code === 'KeyR') cancelSmashHold()
+      if (code === 'KeyF') cancelSmashHold()
       return
     }
     if (code === 'Space') spaceHeld = false
@@ -1150,7 +1151,7 @@ export function terrainKeys(on: EventTarget): () => void {
       if (!quiet && !releaseCard()) cancelSurveyHold()
     }
     if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
-    if (code === 'KeyR') cancelSmashHold()
+    if (code === 'KeyF') cancelSmashHold()
   }
   const blur = (): void => { gHeld = false; gQuiet = false; spaceHeld = false; stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold() }
   on.addEventListener('keydown', down, true)
@@ -1281,10 +1282,10 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
               onPointerUp={cancelSmashHold}
               onPointerLeave={cancelSmashHold}
               onPointerCancel={cancelSmashHold}
-              title={bare ? 'Smash with bare hands (hold R)' : 'Smash with the Compiler (hold R)'}
-              aria-label="Hold to smash (hold R)"
+              title={bare ? 'Smash with bare hands (hold F)' : 'Smash with the Compiler (hold F)'}
+              aria-label="Hold to smash (hold F)"
             >
-              {bare ? <HandFist size={15} strokeWidth={2.25} aria-hidden data-icon="fist" /> : <Hammer size={15} strokeWidth={2.25} aria-hidden data-icon="hammer" />}{smashing ? 'Smashing' : 'SMASH'}<Key>R</Key>
+              {bare ? <HandFist size={15} strokeWidth={2.25} aria-hidden data-icon="fist" /> : <Hammer size={15} strokeWidth={2.25} aria-hidden data-icon="hammer" />}{smashing ? 'Smashing' : 'SMASH'}<Key>F</Key>
               <span className="terrain-act__bar" aria-hidden />
             </button>
             {/* DEVELOP, risen out of SURVEY into SMASH's place while a hold it is offered on runs (owner, 2026-11-28): the

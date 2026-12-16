@@ -98,7 +98,8 @@ function EntriesSection({ section, picked, onPick }: { section: Exclude<CodexSec
   return (
     <>
       <PinLine pick={pick?.entry ?? null} />
-      <div className="codex__scroll">
+      {/* Its own list per section (key): another section opens at its top, never at the last one's scroll. */}
+      <div className="codex__scroll" key={section}>
         {groups.map((g) => {
           const found = g.total === null ? g.count : g.tiles.filter((t) => t.found).length
           return (

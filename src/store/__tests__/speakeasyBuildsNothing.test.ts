@@ -69,6 +69,8 @@ import { confirmTags, flush, resetShare, sceneDraws, setShareDeps } from '../ter
 import { useShards } from '../useShards'
 import '../useBuilder'
 import { useToast } from '../useToast'
+import { CHARGE_KEPT, useQuarry } from '../useQuarry'
+import { useSmashFx } from '../useSmashFx'
 import '../usePublished'
 import '../useItemFeed'
 import { useHotbarReturn } from '../hotbarPlace'
@@ -218,6 +220,31 @@ describe('inside a speakeasy, terrain and your bags change nothing', () => {
     await settle(150)
     expect(pendingOps()).toBe(before)
     expect(sent.length).toBe(sentBefore)
+  })
+
+  it('a charge armed outside that goes off inside is not spent: no blast, no sound or shatter, and it is back in the bag', async () => {
+    const g = groundInReach()
+    const block = terrainSession!.world.blockCs(...g)
+    expect(useQuarry.getState().arm([g[0], g[1] + 1, g[2]])).toBe(true)
+    const [charge] = useQuarry.getState().charges
+    const charges = T().inventory.charges ?? 0
+    const shows = vi.spyOn(useSmashFx.getState(), 'start')
+    enter()
+    await settle(200)
+    const before = pendingOps()
+    await useQuarry.getState().detonate(charge.id)
+    await settle(50)
+    expect(useQuarry.getState().charges).toEqual([])
+    expect(shows).not.toHaveBeenCalled()
+    expect(T().inventory.charges ?? 0).toBe(charges + 1)
+    expect(T().message).toBe(CHARGE_KEPT)
+    expect(terrainSession!.world.blockCs(...g)).toBe(block)
+    expect(pendingOps()).toBe(before)
+    shows.mockRestore()
+    // Taken from storage: a reload outside never lights it again.
+    exitSpeakeasy()
+    await settle(150)
+    expect(useQuarry.getState().charges).toEqual([])
   })
 
   it('your bags: a deploy stands down quietly; every bag action says the plain fact; nothing is published', async () => {

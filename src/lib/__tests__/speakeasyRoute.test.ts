@@ -31,7 +31,7 @@ vi.hoisted(() => {
   }
 })
 import {
-  KIND_ROUTES, SPEAKEASY_HELD, SPEAKEASY_KEPT, bindComposed, boundTo, composedIn, eventClass, isSpeakeasyRelay, kindClass, setBindingStore, type BindingStore,
+  BOUND_KEEP_MS, KIND_ROUTES, SPEAKEASY_HELD, SPEAKEASY_KEPT, SPEAKEASY_UNCHECKED, bindComposed, boundSent, boundTo, composedIn, eventClass, isSpeakeasyRelay, kindClass, setBindingStore, type BindingStore,
   noteSpeakeasyAuthRefused, noteSpeakeasyRefusal, noteSpeakeasyUnreachable, onSpeakeasySwitch, refusesYou, routeRead, routeReadOne, routeWrite,
   setSpeakeasyHeadSource, withoutSpeakeasies,
 } from '../speakeasyRoute'
@@ -56,14 +56,25 @@ const composed = (kind: number, tags: string[][] = []): ReturnType<typeof ev> =>
 /** The device's storage for bindings, in memory: one record per event, under its identity. */
 const kept = {
   rows: new Map<string, string>(),
+  sent: new Set<string>(),
   loads: 0,
   puts: 0,
   fail: false,
+  /** Reads fail (a database that will not open). */
+  readFail: false,
+  /** Reads wait on this (a database that never answers). */
+  readGate: null as Promise<void> | null,
   gate: null as Promise<void> | null,
   store: null as unknown as BindingStore,
 }
 kept.store = {
-  load: async (owner) => { kept.loads++; return [...kept.rows].filter(([k]) => k.startsWith(`${owner}|`)).map(([k, relay]) => ({ id: k.slice(owner.length + 1), relay })) },
+  get: async (owner, id) => {
+    kept.loads++
+    if (kept.readGate) await kept.readGate
+    if (kept.readFail) throw new Error('UnknownError')
+    return kept.rows.get(`${owner}|${id}`) ?? null
+  },
+  sent: async (owner, id) => { kept.sent.add(`${owner}|${id}`) },
   put: async (owner, id, relay) => {
     kept.puts++
     if (kept.gate) await kept.gate
@@ -88,6 +99,9 @@ beforeEach(() => {
   kept.loads = 0
   kept.puts = 0
   kept.fail = false
+  kept.readFail = false
+  kept.readGate = null
+  kept.sent.clear()
   kept.gate = null
   localStorage.clear()
   setBindingStore(kept.store)
@@ -338,6 +352,91 @@ describe('publishing', () => {
     setBindingStore(kept.store)
     expect(await routeWrite({ id, pubkey: ME, kind: 33330, tags: [] }, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
     localStorage.removeItem('onosendai:speakeasy:bound')
+  })
+
+  it('a bindings read that fails holds spatial content, never main; the failure is remembered; 3333 and account data go on', async () => {
+    enter()
+    const bag = composed(33331)
+    await routeWrite(bag, [MAIN])
+    exitSpeakeasy()
+    // A reload, and the database will not open.
+    setBindingStore(kept.store)
+    kept.readFail = true
+    kept.loads = 0
+    expect(await routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_UNCHECKED, held: true })
+    // Made outside, but the device cannot say so: it waits too.
+    expect(await routeWrite(ev(33330), [MAIN])).toEqual({ refused: SPEAKEASY_UNCHECKED, held: true })
+    expect(await routeWrite(ev(13334), [MAIN])).toEqual({ refused: SPEAKEASY_UNCHECKED, held: true })
+    // Asked once: the next sends wait at once, none asks the database again.
+    expect(kept.loads).toBe(1)
+    for (const k of [3333, 0, 30078, 33338]) expect(await routeWrite(ev(k), [MAIN])).toEqual({ relays: [MAIN], speakeasy: null })
+    expect(kept.loads).toBe(1)
+  })
+
+  it('a bindings read that never answers times out to held, never main; 3333 never waits on it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    try {
+      enter()
+      const bag = composed(33331)
+      await routeWrite(bag, [MAIN])
+      exitSpeakeasy()
+      setBindingStore(kept.store)
+      kept.readGate = new Promise<void>(() => { /* never */ })
+      kept.loads = 0
+      let spatial: unknown = 'waiting'
+      void routeWrite(bag, [MAIN]).then((r) => { spatial = r })
+      // A move while the read hangs: main at once, the database never asked for it.
+      let move: unknown = 'waiting'
+      void routeWrite(ev(3333), [MAIN]).then((r) => { move = r })
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(move).toEqual({ relays: [MAIN], speakeasy: null })
+      expect(spatial).toBe('waiting')
+      expect(kept.loads).toBe(1)
+      await vi.advanceTimersByTimeAsync(4_000)
+      expect(spatial).toEqual({ refused: SPEAKEASY_UNCHECKED, held: true })
+      // Remembered: the next spatial send is held at once.
+      let next: unknown = 'waiting'
+      void routeWrite(ev(33330), [MAIN]).then((r) => { next = r })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(next).toEqual({ refused: SPEAKEASY_UNCHECKED, held: true })
+      expect(kept.loads).toBe(1)
+      // Asked again later: a read that works lets what was made outside go.
+      kept.readGate = null
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(await routeWrite(ev(33330), [MAIN])).toEqual({ relays: [MAIN], speakeasy: null })
+      expect(await routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('chain, account and global events never read bindings, so nothing about them waits', async () => {
+    enter()
+    await routeWrite(composed(33331), [MAIN])
+    exitSpeakeasy()
+    setBindingStore(kept.store)
+    kept.loads = 0
+    for (const k of [3333, 0, 3, 10002, 30078, 1059, 33338, 30063]) await routeWrite(ev(k), [MAIN])
+    expect(kept.loads).toBe(0)
+  })
+
+  it('what the speakeasy took is marked sent, so its record can go once old; old records are pruned once a page', async () => {
+    const prunes: number[] = []
+    setBindingStore({ ...kept.store, prune: async (_owner, before) => { prunes.push(before) } })
+    enter()
+    const bag = composed(33331)
+    await routeWrite(bag, [MAIN])
+    boundSent(bag)
+    await Promise.resolve()
+    expect(kept.sent.has(`${ME}|${bag.id}`)).toBe(true)
+    exitSpeakeasy()
+    setBindingStore({ ...kept.store, prune: async (_owner, before) => { prunes.push(before) } })
+    await routeWrite(bag, [MAIN])
+    await routeWrite(ev(33330), [MAIN])
+    expect(prunes).toHaveLength(1)
+    expect(Date.now() - prunes[0]).toBeGreaterThanOrEqual(BOUND_KEEP_MS)
+    expect(Date.now() - prunes[0]).toBeLessThan(BOUND_KEEP_MS + 60_000)
   })
 })
 

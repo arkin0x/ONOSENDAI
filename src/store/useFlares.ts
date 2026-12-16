@@ -37,7 +37,7 @@
  * the flare's mark after the name (hooks/useTargets.ts).
  */
 
-import { composedIn, onSpeakeasySwitch, sameRoom } from '../lib/speakeasyRoute'
+import { bindingLost, composedIn, onSpeakeasySwitch, sameRoom } from '../lib/speakeasyRoute'
 import type { ActiveSpeakeasy } from './speakeasyMode'
 import { create } from 'zustand'
 import { FLARE_BITS, FLARE_KIND, FLARE_LIFE_S, FlareBook, burning, flareTemplate, nextFlareAt, outTemplate, workHolds, type Flare } from '../lib/flare/flareEvent'
@@ -168,7 +168,9 @@ function keepLast(pubkey: string, at: number): void {
 function keepOwn(f: OwnFlare | null, owner: string): void {
   try {
     if (!f || f.phase !== 'lit') { localStorage.removeItem(OWN_KEY(owner)); return }
-    localStorage.setItem(OWN_KEY(owner), JSON.stringify({ block: f.block, x: f.at.x.toString(), y: f.at.y.toString(), z: f.at.z.toString(), plane: f.plane, createdAt: f.createdAt, event: f.event ?? null, published: !!f.published }))
+    // SPEAKEASY MODE: the speakeasy it was lit in, kept with it (only then), so after a reload it is yours there and nowhere else.
+    const room = f.room ? { room: f.room } : {}
+    localStorage.setItem(OWN_KEY(owner), JSON.stringify({ block: f.block, x: f.at.x.toString(), y: f.at.y.toString(), z: f.at.z.toString(), plane: f.plane, createdAt: f.createdAt, event: f.event ?? null, published: !!f.published, ...room }))
   } catch { /* private mode: it burns this visit only */ }
 }
 
@@ -182,7 +184,12 @@ export function readOwn(owner: string, nowS: number): OwnFlare | null {
     if (!Number.isInteger(createdAt) || nowS >= createdAt + FLARE_LIFE_S || !Number.isInteger(block)) return null
     const at = { x: BigInt(String(raw.x)), y: BigInt(String(raw.y)), z: BigInt(String(raw.z)) }
     const event = raw.event && typeof raw.event === 'object' ? raw.event as NostrEvent : undefined
-    return { owner, block, at, plane: (raw.plane === 1 ? 1 : 0) as Plane, createdAt, phase: 'lit', event, published: raw.published === true }
+    const lit: OwnFlare = { owner, block, at, plane: (raw.plane === 1 ? 1 : 0) as Plane, createdAt, phase: 'lit', event, published: raw.published === true }
+    if (raw.room === undefined) return lit
+    const room = raw.room as Partial<ActiveSpeakeasy> | null
+    // Lit in a speakeasy and its record unreadable: never taken for one lit outside.
+    if (!room || typeof room !== 'object' || typeof room.relay !== 'string') return null
+    return { ...lit, room: room as ActiveSpeakeasy }
   } catch { return null }
 }
 
@@ -315,8 +322,9 @@ async function mine(f: OwnFlare, deps: LightDeps): Promise<void> {
   }
   const lit: OwnFlare = { ...f, phase: 'lit', event, published }
   // Its ten minutes before the next mirror every reader's one-per-pubkey hold on the relays: in LOCAL nothing was
-  // published, so nothing holds the next back (review of #1250).
-  if (deps.live) keepLast(deps.owner, f.createdAt)
+  // published, so nothing holds the next back (review of #1250). Nor when lit in a speakeasy and its binding could not
+  // be kept on the device: it was sent nowhere (lib/speakeasyRoute.ts bindingLost).
+  if (deps.live && !bindingLost(event.id)) keepLast(deps.owner, f.createdAt)
   keepOwn(lit, deps.owner)
   // It goes off: the fizz gives way to the sizzle, as the plume comes up.
   fizzOut()
@@ -375,9 +383,20 @@ export function restoreOwn(owner: string): void {
   if (job) { job.cancel(); job = null }
   stopTimers()
   fizzOut()
-  const kept = owner ? readOwn(owner, now) : null
+  const kept = owner ? keptHere(owner, now) : null
   bump({ own: kept })
   if (kept) burnUntilOut(kept)
+}
+
+/**
+ * Your flare kept on this device, unless it was lit in a speakeasy you are not
+ * in now: that one is yours only inside it. One lit outside burns on the main
+ * relays, which every speakeasy's flares are read beside, so it is yours
+ * everywhere.
+ */
+function keptHere(owner: string, now: number): OwnFlare | null {
+  const kept = readOwn(owner, now)
+  return kept && (!kept.room || sameRoom(kept.room)) ? kept : null
 }
 
 // ---- everyone's ----
@@ -471,6 +490,14 @@ onSpeakeasySwitch(() => {
   // Your flare still mining was begun somewhere else: its work stops, and it goes out, back in the bag (mine).
   const own = useFlares.getState().own
   if (own?.phase === 'mining' && !sameRoom(own.room ?? null) && job) job.cancel()
+  // Your flare burning was lit in another speakeasy: it burns on there, kept on this device, and is not yours here (its
+  // out marker goes only to where it burns, putOutOnRelays). Back where it was lit, it is yours again.
+  if (own?.phase === 'lit' && own.room && !sameRoom(own.room)) { stopTimers(); bump({ own: null }) }
+  else if (!own) {
+    const me = useCyberspace.getState().identity.pubkey
+    const kept = me ? keptHere(me, clock()) : null
+    if (kept) { bump({ own: kept }); burnUntilOut(kept) }
+  }
   for (const f of book.live(clock())) heardBefore.add(f.id)
   if (heardBefore.size > 2000) heardBefore.clear()
   book.clear()

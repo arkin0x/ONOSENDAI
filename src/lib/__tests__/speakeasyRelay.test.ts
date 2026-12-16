@@ -39,6 +39,8 @@ const net = vi.hoisted(() => {
     closes: [] as Array<{ url: string; id: string }>,
     /** How the speakeasy answers an EVENT (OK false) and a REQ ('' : EOSE). */
     speakWrite: 'blocked: this test relay keeps nothing',
+    /** How the main relay answers an EVENT (OK false). */
+    mainWrite: 'blocked: this test relay keeps nothing',
     speakRead: '',
     /** How the speakeasy answers an AUTH ('' : OK true). */
     speakAuth: '',
@@ -75,7 +77,7 @@ const net = vi.hoisted(() => {
       if (msg[0] === 'EVENT') {
         const ev = msg[1] as { id: string; kind: number }
         state.events.push({ url, kind: ev.kind, id: ev.id })
-        this.deliver(['OK', ev.id, false, isSpeak(url) ? state.speakWrite : 'blocked: this test relay keeps nothing'])
+        this.deliver(['OK', ev.id, false, isSpeak(url) ? state.speakWrite : state.mainWrite])
       } else if (msg[0] === 'AUTH') {
         const no = isSpeak(url) ? state.speakAuth : ''
         this.deliver(['OK', (msg[1] as { id: string }).id, !no, no])
@@ -122,14 +124,17 @@ async function page() {
   net.state.reqs.length = 0
   net.state.closes.length = 0
   net.state.speakWrite = 'blocked: this test relay keeps nothing'
+  net.state.mainWrite = 'blocked: this test relay keeps nothing'
   net.state.speakRead = ''
   net.state.speakAuth = ''
   localStorage.clear()
   const route = await import('../speakeasyRoute')
   // The device's storage for bindings (IndexedDB in the app), in memory.
   const kept = new Map<string, string>()
+  /** Reads of the device's bindings: how many, and a gate they wait on (null: none). */
+  const reads = { n: 0, gate: null as Promise<void> | null }
   route.setBindingStore({
-    load: async (owner) => [...kept].filter(([k]) => k.startsWith(`${owner}|`)).map(([k, relay]) => ({ id: k.slice(owner.length + 1), relay })),
+    get: async (owner, id) => { reads.n++; if (reads.gate) await reads.gate; return kept.get(`${owner}|${id}`) ?? null },
     put: async (owner, id, relay) => { kept.set(`${owner}|${id}`, relay) },
   })
   const { useCyberspace } = await import('../../store/useCyberspace')
@@ -145,11 +150,12 @@ async function page() {
   const enter = (): void => { mode.setSpeakeasyHere(INSIDE, [ROOM]); expect(mode.enterSpeakeasy(ROOM)).toBe(true) }
   const eventsAt = (url: string): number[] => net.state.events.filter((e) => e.url === url).map((e) => e.kind)
   const reqsAt = (url: string): Array<Record<string, unknown>> => net.state.reqs.filter((r) => r.url === url).flatMap((r) => r.filters)
-  return { useCyberspace, relay, mode, useToast, useRelays, make, made, enter, eventsAt, reqsAt }
+  return { useCyberspace, relay, mode, useToast, useRelays, make, made, enter, eventsAt, reqsAt, reads }
 }
 
 let current: Awaited<ReturnType<typeof page>> | null = null
-beforeEach(async () => { current = await page() })
+// A fresh page imports the whole store: under a loaded machine its first, cold import can take longer than 10 s.
+beforeEach(async () => { current = await page() }, 30_000)
 afterEach(() => { try { current?.relay.dropRelays([MAIN, ROOM.url, 'wss://cyberspace.nostr1.com/']) } catch { /* none open */ } })
 
 describe('publishing', () => {
@@ -221,6 +227,37 @@ describe('publishing', () => {
     await wait()
     expect(eventsAt(MAIN)).toEqual([33330])
     expect(net.state.events.filter((e) => e.id === bag.id)).toEqual([])
+  })
+
+  it('a send is routed once: the retry over a fresh socket goes where the first went, without asking again', async () => {
+    const { relay, make, made, enter, mode, eventsAt, reads } = current!
+    // An identity that bound something: its spatial sends read the device's bindings.
+    enter()
+    await relay.publishMany(relay.relaySet(), make(33331))
+    mode.exitSpeakeasy()
+    net.state.mainWrite = 'the socket hiccuped'
+    reads.n = 0
+    await relay.publishMany(relay.relaySet(), made(33330))
+    await wait()
+    // Sent twice (the first try and the retry), read once.
+    expect(eventsAt(MAIN)).toEqual([33330, 33330])
+    expect(reads.n).toBe(1)
+  })
+
+  it('3333 never waits on the bindings: sent while their read hangs', async () => {
+    const { relay, make, made, enter, mode, eventsAt, reads } = current!
+    enter()
+    await relay.publishMany(relay.relaySet(), make(33331))
+    mode.exitSpeakeasy()
+    reads.gate = new Promise<void>(() => { /* never */ })
+    reads.n = 0
+    const started = Date.now()
+    await relay.publish(made(3333))
+    await relay.publishMany(relay.relaySet(), made(0))
+    expect(Date.now() - started).toBeLessThan(2_000)
+    await wait()
+    expect(eventsAt(MAIN)).toEqual([3333, 0])
+    expect(reads.n).toBe(0)
   })
 
   it('made outside and put out again inside (a copy, a retry): sent nowhere while inside, no refusal, no toast; to main after EXIT', async () => {

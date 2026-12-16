@@ -5865,7 +5865,12 @@ export const useShards = create<ShardsState>((set, get) => {
           // TURN, SNAP TO EARTH and FINE ROTATION, as the seed's tags write them (§5.7): turns in Cyberspace's axes, as the bar
           // turns a shard, so as they are; standing on Earth only in dataspace.
           const stand = { turn: [...deployTurn] as Turns, up: deployUp && seedSnapOffered(plane), spin: wrapSpin(deploySpin) }
-          const planted = await plantedTemplate(pending, { at, plane, createdAt, owner, live: cs.live, sign: signAsOwner, current, stand, note: (n) => { if (current()) set({ deployNote: n }) }, mining: (on) => { if (current()) set({ deployMining: on }) } })
+          // Its DNA and the seed are signed only in the room the deploy began in: never bound into a speakeasy entered meanwhile.
+          const signHere = (t: EventTemplate): Promise<NostrEvent> => {
+            if (!sameRoom(room)) throw new Error(SPEAKEASY_BAGS)
+            return signAsOwner(t)
+          }
+          const planted = await plantedTemplate(pending, { at, plane, createdAt, owner, live: cs.live, sign: signHere, current, stand, note: (n) => { if (current()) set({ deployNote: n }) }, mining: (on) => { if (current()) set({ deployMining: on }) } })
           if (!current()) return
           if (!sameRoom(room)) throw new Error(SPEAKEASY_BAGS)
           innerTemplate = planted

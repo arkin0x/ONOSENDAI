@@ -14,8 +14,8 @@
  * The signed events are not kept; they are said and gone, as the kind says.
  */
 
-import { onSpeakeasySwitch } from '../lib/speakeasyRoute'
-import { activeSpeakeasy } from './speakeasyMode'
+import { composedIn, onSpeakeasySwitch, sameRoom, tellNotSent } from '../lib/speakeasyRoute'
+import { activeSpeakeasy, type ActiveSpeakeasy } from './speakeasyMode'
 import { buzzGate } from '../lib/buzz'
 import { create } from 'zustand'
 import { chatInnerTemplate, chatInners, chatRumor, bagTemplate, CHAT_BAG_KIND, MAX_CHAT_LENGTH } from '../lib/hidden'
@@ -226,12 +226,16 @@ export const useChat = create<ChatState>((set, get) => ({
   },
 
   // An emptied draft forgets its picks, so a later "@Al" typed by hand is not taken for one.
-  setDraft: (draft) => set({ draft: draft.slice(0, MAX_CHAT_LENGTH), picked: draft.trim() === '' ? [] : get().picked }),
+  setDraft: (draft) => {
+    noteDraftRoom(draft)
+    set({ draft: draft.slice(0, MAX_CHAT_LENGTH), picked: draft.trim() === '' ? [] : get().picked })
+  },
 
   pick: (mention) => set({ picked: [...get().picked.filter((m) => m.pubkey !== mention.pubkey), mention] }),
 
   startTo: (mention) => {
     const next = prependMention(get().draft, get().picked, mention, MAX_CHAT_LENGTH)
+    noteDraftRoom(next.draft)
     set({ draft: next.draft, picked: next.picked, open: true, unread: 0, mentionsUnread: 0, focusOnOpen: true, caretOnOpen: next.caret })
   },
 
@@ -252,6 +256,8 @@ export const useChat = create<ChatState>((set, get) => ({
       set({ sendStatus: 'error', sendError: 'Too long once the mentions are written out. Shorten the line.' })
       return
     }
+    // SPEAKEASY MODE: written in one place, never sent from another (writtenHere).
+    if (!writtenHere()) return
     const cyber = useCyberspace.getState()
     const now = Math.floor(Date.now() / 1000)
     try {
@@ -278,6 +284,8 @@ export const useChat = create<ChatState>((set, get) => ({
         set({ sendStatus: 'error', sendError: CHAT_SWITCHED })
         return
       }
+      // Looked at again before the signer is asked: a speakeasy entered, left or switched while it was sealed.
+      if (!writtenHere()) { set({ sendStatus: 'idle', sendError: null }); return }
       const outer = await cyber.signEvent(sealed)
       if (outer.pubkey !== inner.pubkey || useCyberspace.getState().identity.pubkey !== inner.pubkey) {
         set({ sendStatus: 'error', sendError: CHAT_SWITCHED })
@@ -293,6 +301,7 @@ export const useChat = create<ChatState>((set, get) => ({
       const line: ChatLine = { id: inner.id, from: inner.pubkey, text: inner.content, at: inner.created_at, region: key.lookupId, height: key.height, mine: true, mentions: pTagged(inner.tags), plane: cyber.headPlane }
       const lines = mergeLines(get().lines, [line])
       saveLines(lines)
+      draftRoom = undefined
       set({ lines, draft: '', picked: [], sendStatus: 'idle', sendError: null })
     } catch (err) {
       set({ sendStatus: 'error', sendError: err instanceof Error ? err.message : String(err) })
@@ -357,6 +366,33 @@ export const useChat = create<ChatState>((set, get) => ({
     set({ lines: [], unread: 0, mentionsUnread: 0, revealId: null })
   },
 }))
+
+/**
+ * SPEAKEASY MODE: where the line in the box was begun, taken when typing
+ * starts (undefined: the box is empty). A speakeasy entered, left or
+ * switched before Enter (a quiet return after a refusal, too) holds the line:
+ * it stays in the box, unsent, with a short toast. Enter again sends it where
+ * you are then.
+ */
+let draftRoom: ActiveSpeakeasy | null | undefined
+
+function noteDraftRoom(draft: string): void {
+  if (draft.trim() === '') draftRoom = undefined
+  else if (draftRoom === undefined) draftRoom = composedIn()
+}
+
+/** Whether the line in the box may go out where you are now; when not, the toast says so and Enter again sends it here. */
+function writtenHere(): boolean {
+  if (draftRoom === undefined || sameRoom(draftRoom)) return true
+  tellNotSent(draftRoom)
+  draftRoom = composedIn()
+  return false
+}
+
+/** For tests: the box's beginning forgotten. */
+export function forgetDraftRoomForTest(): void {
+  draftRoom = undefined
+}
 
 /**
  * SPEAKEASY MODE: entering one, switching or EXIT empties the dock, and the

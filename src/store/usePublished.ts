@@ -29,6 +29,8 @@ import type { ShardModel } from 'sno-core/shards'
 import { SNO_KIND, objectAddress } from 'sno-core/feed'
 import { publishMany, relaySet } from '../lib/relay'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
+import { activeSpeakeasy } from './speakeasyMode'
+import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { shardRefusal } from '../lib/hidden'
 import { forgetRef } from '../lib/parts'
 import { forgetItemModel } from '../hooks/useItemModel'
@@ -129,6 +131,23 @@ export function refreshFeed(): void {
   if (feed.started) feed.refresh()
 }
 
+/**
+ * SPEAKEASY MODE: whether shards may be published or retracted now: never
+ * inside a speakeasy. The ledger is one record, for normal cyberspace, of
+ * what this key has published; a publish or a take-down inside would change
+ * it for outside too, or go nowhere (as bags: store/useShards.ts bagsInside).
+ */
+export function shardsInside(): boolean {
+  return activeSpeakeasy() === null
+}
+
+/** The words when a shard is not published or retracted inside a speakeasy. */
+export const SPEAKEASY_SHARDS = 'Shards are published outside speakeasies.'
+
+function tellShardsOutside(label: string): void {
+  useToast.getState().show({ label, meta: SPEAKEASY_SHARDS, mark: 'build', ms: BRIEF_TOAST_MS })
+}
+
 export const usePublished = create<PublishedState>((set, get) => ({
   ledger: loadLedger(),
   publishing: false,
@@ -155,6 +174,8 @@ export const usePublished = create<PublishedState>((set, get) => ({
     if (refusal) return { ok: false, message: refusal, detail: refusal }
     // The tour publishes nothing (store/tourBuilds.ts).
     if (tourBuildsNothing()) return { ok: false, message: TOUR_BUILDS_NOTHING, detail: TOUR_BUILDS_NOTHING }
+    // Nor inside a speakeasy: what is published is one list for normal cyberspace (shardsInside).
+    if (!shardsInside()) { tellShardsOutside('NOT PUBLISHED'); return { ok: false, message: SPEAKEASY_SHARDS, detail: SPEAKEASY_SHARDS } }
     const cs = useCyberspace.getState()
     const relays = relaySet()
     try {
@@ -190,6 +211,8 @@ export const usePublished = create<PublishedState>((set, get) => ({
     if (get().retracting) return false
     // The tour publishes nothing, take-downs included (store/tourBuilds.ts).
     if (tourBuildsNothing()) { say(TOUR_BUILDS_NOTHING); return false }
+    // Nor inside a speakeasy (shardsInside).
+    if (!shardsInside()) { say(SPEAKEASY_SHARDS); tellShardsOutside('NOT RETRACTED'); return false }
     const cs = useCyberspace.getState()
     const me = cs.identity.pubkey
     const rec = get().ledger[shard.id]
@@ -226,6 +249,8 @@ export const usePublished = create<PublishedState>((set, get) => ({
   },
 
   learn: (events) => {
+    // What a speakeasy holds is not what normal cyberspace has published (shardsInside).
+    if (!shardsInside()) return
     const me = useCyberspace.getState().identity.pubkey
     let ledger = get().ledger
     for (const ev of events) {

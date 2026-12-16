@@ -159,8 +159,12 @@ export function eventClass(event: { kind: number; tags?: string[][] }): KindClas
 /** Whether a class stays on the main relays while a speakeasy is active. */
 const MAIN = (cls: KindClass): boolean => cls === 'chain' || cls === 'account' || cls === 'global'
 
-/** The reason a spatial event made inside a speakeasy is not sent elsewhere: a refusal (lib/relay.ts REFUSED), so nothing retries it. */
-export const SPEAKEASY_KEPT = 'restricted: made inside a speakeasy, sent nowhere else'
+/**
+ * The reason a spatial event made inside a speakeasy is not sent elsewhere,
+ * in the app's words (it may reach the HUD: a chat line's "Not sent: ...").
+ * A refusal all the same: publishMany says `refused`, so nothing retries it.
+ */
+export const SPEAKEASY_KEPT = 'Made in a speakeasy, it stays there.'
 
 const norm = (url: string): string => {
   try { return normalizeURL(url) } catch { return url }
@@ -173,36 +177,57 @@ const norm = (url: string): string => {
 // routeWrite waits for it): a reload, or a queue sending the event again
 // tomorrow, still finds it bound. A write that fails (or does not finish in
 // BIND_WRITE_MS) fails closed: the event is sent nowhere at all.
+//
+// Read one event at a time (bindingOf), never every record into memory, and
+// only for an identity that ever bound anything (ANY_KEY). A read that fails
+// or times out fails closed too: the spatial event waits (SPEAKEASY_HELD),
+// never to main, and the failure is remembered for READ_RETRY_MS so no send
+// waits on the database again meanwhile. A record whose event the speakeasy
+// took (boundSent) is dropped once it is BOUND_KEEP_MS old (pruned once a
+// page, in the background, one record at a time).
 
 /** A binding: the speakeasy, and whether it reached the device's storage (false: failed; a promise: still being written). */
-interface Binding { relay: string; kept: boolean | Promise<boolean> }
+interface Binding { relay: string; kept: boolean | Promise<boolean>; sent?: true }
 
 /** Where bindings are kept. IndexedDB in the app; tests hand in their own (setBindingStore). */
 export interface BindingStore {
-  load: (owner: string) => Promise<Array<{ id: string; relay: string }>>
+  /** The speakeasy `id` (signed by `owner`) is bound to, or null. */
+  get: (owner: string, id: string) => Promise<string | null>
   put: (owner: string, id: string, relay: string) => Promise<void>
+  /** The speakeasy took `id`: its record may be pruned once old. */
+  sent?: (owner: string, id: string) => Promise<void>
+  /** Drop `owner`'s records of events the speakeasy took, written before `before` (ms). */
+  prune?: (owner: string, before: number) => Promise<void>
 }
 
 const DB_NAME = 'onosendai-speakeasy'
 const STORE = 'bound'
 /** How long a binding's write may take before the event it binds is held back for good (fail closed). */
 const BIND_WRITE_MS = 4_000
-/** How long reading an identity's bindings may take before routing goes on without them. */
+/** How long reading a binding may take before the event waits (fail closed: held, never main). */
 const BIND_LOAD_MS = 4_000
+/** How long a failed read is remembered: sends meanwhile wait at once, and none waits on the database again. */
+const READ_RETRY_MS = 30_000
+/** How long the record of a binding whose event the speakeasy took is kept. */
+export const BOUND_KEEP_MS = 30 * 24 * 3600_000
 /** Set per identity once any binding was written, so an identity that never entered a speakeasy never opens the database. */
 const ANY_KEY = (owner: string): string => `onosendai:speakeasy:any:${owner}`
 /** Where the first version of this (one preview build) kept its bindings: read, never written. */
 const LEGACY_KEY = 'onosendai:speakeasy:bound'
 
 const bound = new Map<string, Binding>()
-const loads = new Map<string, Promise<void>>()
+/** Identities whose bindings could not be read, until when (ms): their spatial sends wait. */
+const unreadable = new Map<string, number>()
+/** Identities whose old records were pruned this page. */
+const pruned = new Set<string>()
 let legacyRead = false
 
 function storage(): Storage | null {
   try { return typeof localStorage === 'undefined' ? null : localStorage } catch { return null }
 }
 
-function idbStore(): BindingStore | null {
+/** The IndexedDB store (exported for its own test), or null where there is none. */
+export function idbStore(): BindingStore | null {
   if (typeof indexedDB === 'undefined') return null
   let opening: Promise<IDBDatabase> | null = null
   const open = (): Promise<IDBDatabase> => {
@@ -216,24 +241,55 @@ function idbStore(): BindingStore | null {
     return opening
   }
   const key = (owner: string, id: string): string => `${owner}|${id}`
+  type Row = { id: string; relay: string; at: number; sent?: boolean }
+  const done = (tx: IDBTransaction): Promise<void> => new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+    tx.onabort = () => reject(tx.error ?? new Error('aborted'))
+  })
   return {
-    load: async (owner) => {
+    get: async (owner, id) => {
       const db = await open()
       return new Promise((resolve, reject) => {
-        const req = db.transaction(STORE, 'readonly').objectStore(STORE).getAll(IDBKeyRange.bound(`${owner}|`, `${owner}|\uffff`))
-        req.onsuccess = () => resolve((req.result as Array<{ id: string; relay: string }>).filter((r) => r && typeof r.id === 'string' && typeof r.relay === 'string'))
+        const req = db.transaction(STORE, 'readonly').objectStore(STORE).get(key(owner, id))
+        req.onsuccess = () => {
+          const r = req.result as Row | undefined
+          resolve(r && typeof r.relay === 'string' ? r.relay : null)
+        }
         req.onerror = () => reject(req.error)
       })
     },
     put: async (owner, id, relay) => {
       const db = await open()
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE, 'readwrite')
-        tx.objectStore(STORE).put({ id, relay, at: Date.now() }, key(owner, id))
-        tx.oncomplete = () => resolve()
-        tx.onerror = () => reject(tx.error)
-        tx.onabort = () => reject(tx.error ?? new Error('aborted'))
-      })
+      const tx = db.transaction(STORE, 'readwrite')
+      const row: Row = { id, relay, at: Date.now() }
+      tx.objectStore(STORE).put(row, key(owner, id))
+      await done(tx)
+    },
+    sent: async (owner, id) => {
+      const db = await open()
+      const tx = db.transaction(STORE, 'readwrite')
+      const os = tx.objectStore(STORE)
+      const req = os.get(key(owner, id))
+      req.onsuccess = () => {
+        const r = req.result as Row | undefined
+        if (r && !r.sent) os.put({ ...r, sent: true }, key(owner, id))
+      }
+      await done(tx)
+    },
+    prune: async (owner, before) => {
+      const db = await open()
+      const tx = db.transaction(STORE, 'readwrite')
+      // A cursor, one record at a time: never every record in memory at once.
+      const req = tx.objectStore(STORE).openCursor(IDBKeyRange.bound(`${owner}|`, `${owner}|￿`))
+      req.onsuccess = () => {
+        const c = req.result
+        if (!c) return
+        const r = c.value as Row | undefined
+        if (r?.sent === true && typeof r.at === 'number' && r.at < before) c.delete()
+        c.continue()
+      }
+      await done(tx)
     },
   }
 }
@@ -248,9 +304,7 @@ function bindingStore(): BindingStore | null {
 /** Tests: where bindings are kept (null: nowhere, so every binding fails closed), and everything in memory forgotten. */
 export function setBindingStore(store: BindingStore | null): void {
   backend = store
-  bound.clear()
-  loads.clear()
-  legacyRead = false
+  forgetBindings()
 }
 
 const within = <T>(p: Promise<T>, ms: number): Promise<T> => new Promise<T>((resolve, reject) => {
@@ -269,24 +323,39 @@ function readLegacy(): void {
 }
 
 /**
- * Have `owner`'s bindings in memory: read once a page, and only for an
- * identity that ever bound anything (ANY_KEY), so normal cyberspace for
- * everyone else never touches the database.
+ * The speakeasy event `id`, signed by `owner`, is bound to: its address, null
+ * when it is bound to none, or undefined when the device cannot say (the
+ * read failed or timed out: fail closed, never treated as unbound). Only an
+ * identity that ever bound anything (ANY_KEY) touches the database, so normal
+ * cyberspace for everyone else never does.
  */
-export function bindingsReady(owner: string | undefined): Promise<void> {
+export async function bindingOf(owner: string | undefined, id: string | undefined): Promise<string | null | undefined> {
   readLegacy()
-  if (!owner) return Promise.resolve()
-  let p = loads.get(owner)
-  if (p) return p
+  if (!id) return null
+  const b = bound.get(id)
+  if (b) return b.relay
+  if (!owner || storage()?.getItem(ANY_KEY(owner)) !== '1') return null
   const store = bindingStore()
-  if (!store || storage()?.getItem(ANY_KEY(owner)) !== '1') p = Promise.resolve()
-  else {
-    p = within(store.load(owner), BIND_LOAD_MS).then((rows) => {
-      for (const r of rows) if (!bound.has(r.id)) bound.set(r.id, { relay: r.relay, kept: true })
-    }, () => { loads.delete(owner) })
+  // Bound on this device before, and nowhere to read it now: fail closed.
+  if (!store) return undefined
+  const until = unreadable.get(owner)
+  if (until !== undefined && Date.now() < until) return undefined
+  try {
+    const relay = await within(store.get(owner, id), BIND_LOAD_MS)
+    unreadable.delete(owner)
+    if (relay && !bound.has(id)) bound.set(id, { relay: norm(relay), kept: true })
+    pruneOnce(owner, store)
+    return bound.get(id)?.relay ?? null
+  } catch {
+    unreadable.set(owner, Date.now() + READ_RETRY_MS)
+    return undefined
   }
-  loads.set(owner, p)
-  return p
+}
+
+function pruneOnce(owner: string, store: BindingStore): void {
+  if (pruned.has(owner) || !store.prune) return
+  pruned.add(owner)
+  void store.prune(owner, Date.now() - BOUND_KEEP_MS).catch(() => { /* the next page prunes */ })
 }
 
 /** Bind `id`, signed by `owner`, to `relay`: in memory at once, on the device before it can be sent (routeWrite waits). */
@@ -307,6 +376,23 @@ function bind(owner: string, id: string, relay: string): void {
   void kept.then((ok) => { b.kept = ok })
 }
 
+/** The speakeasy took `event`, bound to it: its record may go once old (BOUND_KEEP_MS). */
+export function boundSent(event: { id?: string; pubkey?: string }): void {
+  const b = event.id ? bound.get(event.id) : undefined
+  if (!b || b.sent || !event.pubkey) return
+  b.sent = true
+  void bindingStore()?.sent?.(event.pubkey, event.id!).catch(() => { /* kept as not sent: never pruned, still bound */ })
+}
+
+/**
+ * Whether `id` was bound and its binding could not be kept on the device: it
+ * is sent nowhere (routeWrite), so nothing that follows a send (a flare's ten
+ * minutes) should start for it.
+ */
+export function bindingLost(id: string | undefined): boolean {
+  return !!id && bound.get(id)?.kept === false
+}
+
 /** The speakeasy an event was composed inside, or null (as far as this page has read; routeWrite reads first). */
 export function boundTo(id: string | undefined): string | null {
   readLegacy()
@@ -316,7 +402,8 @@ export function boundTo(id: string | undefined): string | null {
 /** Forget every binding in memory (tests). */
 export function forgetBindings(): void {
   bound.clear()
-  loads.clear()
+  unreadable.clear()
+  pruned.clear()
   legacyRead = false
 }
 
@@ -402,8 +489,15 @@ function tellNotPublished(label: string, id: string | undefined, outside = true)
  */
 export type WriteRoute = { relays: string[]; speakeasy: ActiveSpeakeasy | null } | { refused: string; held?: true }
 
-/** Why an event made outside is not sent while a speakeasy is active: not a refusal (no "prefix:" a relay uses), so a queue sends it again after EXIT. */
-export const SPEAKEASY_HELD = 'speakeasy active: made outside it, sent once back in normal cyberspace'
+/**
+ * Why a spatial event made outside is not sent while a speakeasy is active,
+ * in the app's words: not a refusal (no "prefix:" a relay uses), so a queue
+ * sends it again after EXIT.
+ */
+export const SPEAKEASY_HELD = 'Not sent yet: it goes out once you leave the speakeasy.'
+
+/** Why a spatial event waits when the device cannot say where it was made (bindingOf): held as SPEAKEASY_HELD is. */
+export const SPEAKEASY_UNCHECKED = 'Not sent yet: this device could not check where it was made.'
 
 /**
  * Where `event` goes when asked of `relays`. With no speakeasy active and the
@@ -415,7 +509,10 @@ export const SPEAKEASY_HELD = 'speakeasy active: made outside it, sent once back
  * inside it; otherwise it is dropped, never sent to the main relays, and the
  * standard toast says nothing was published there. Placed outside at the
  * moment of publishing also returns you to normal cyberspace (decision 1). A
- * binding that could not be kept on the device sends it nowhere at all.
+ * binding that could not be kept on the device sends it nowhere at all, and
+ * one the device cannot read holds it (SPEAKEASY_UNCHECKED), never to main.
+ * Chain, account and global events return at once: no binding is read for
+ * them, so a move never waits on the database.
  *
  * A spatial event NOT composed inside (signed before entering: a copy put out
  * again, a queue's retry) is not sent into the speakeasy, and not to the main
@@ -423,8 +520,12 @@ export const SPEAKEASY_HELD = 'speakeasy active: made outside it, sent once back
  * the main relays once you are back in normal cyberspace.
  */
 export async function routeWrite(event: { id?: string; pubkey?: string; kind: number; tags?: string[][] }, relays: string[]): Promise<WriteRoute> {
-  await bindingsReady(event.pubkey)
-  const b = event.id ? bound.get(event.id) : undefined
+  // Chain, account and global: main, always, and never bound (bindComposed), so nothing is read or waited on for them.
+  if (MAIN(eventClass(event))) return { relays: withoutSpeakeasies(relays), speakeasy: null }
+  const where = await bindingOf(event.pubkey, event.id)
+  // The device cannot say where it was made: it waits, never to main (fail closed).
+  if (where === undefined) return { refused: SPEAKEASY_UNCHECKED, held: true }
+  const b = where !== null && event.id ? bound.get(event.id) : undefined
   if (b) {
     // Composed inside a speakeasy: there, or nowhere. Kept on the device first (write-ahead), or nowhere at all.
     const kept = await b.kept
@@ -442,8 +543,7 @@ export async function routeWrite(event: { id?: string; pubkey?: string; kind: nu
     tellNotPublished(labelOf(b.relay), event.id)
     return { refused: SPEAKEASY_KEPT }
   }
-  const active = activeSpeakeasy()
-  if (!active || MAIN(eventClass(event))) return { relays: withoutSpeakeasies(relays), speakeasy: null }
+  if (!activeSpeakeasy()) return { relays: withoutSpeakeasies(relays), speakeasy: null }
   return { refused: SPEAKEASY_HELD, held: true }
 }
 
@@ -483,6 +583,15 @@ export function bindComposed<E extends { id: string; pubkey: string; kind: numbe
 export function activeRelay(): string | null {
   const a = activeSpeakeasy()
   return a ? norm(a.relay) : null
+}
+
+/**
+ * The toast for a line written in one place and not sent from another (a
+ * speakeasy entered, left or switched while it was typed): it stays in the
+ * box. Short, nothing to do.
+ */
+export function tellNotSent(room: ActiveSpeakeasy | null): void {
+  useToast.getState().show({ label: 'NOT SENT', meta: room ? `Written in ${room.label}` : 'Written outside the speakeasy', mark: 'block', ms: BRIEF_TOAST_MS })
 }
 
 /** Whether the speakeasy active now is `room` (both null: normal cyberspace both times): work begun in one is finished only there. */

@@ -13,7 +13,9 @@
  */
 
 import { BackupTrouble, RelayTrouble } from './RelayTrouble'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { composedIn, sameRoom, tellNotSent } from '../lib/speakeasyRoute'
+import type { ActiveSpeakeasy } from '../store/speakeasyMode'
 import { nip19 } from 'nostr-tools'
 import { MAX_COMMENT_LENGTH, commentParent, countComments, type Comment, type CommentParent, type CommentSubject } from '../lib/comments'
 import { formatAgo, formatStamp } from '../lib/time'
@@ -30,7 +32,23 @@ import { CyberspaceLinkText } from './CyberspaceLinkText'
 
 function Composer({ placeholder, busy, onPost, onCancel }: { placeholder: string; busy: boolean; onPost: (text: string) => Promise<boolean>; onCancel?: () => void }): JSX.Element {
   const [text, setText] = useState('')
-  const send = async (): Promise<void> => { if (await onPost(text)) { setText(''); onCancel?.() } }
+  // SPEAKEASY MODE: where the comment was begun (undefined: the box is empty). Written in one place, it is never posted
+  // from another: a speakeasy entered, left or switched before POST keeps it in the box, with a short toast, and POST
+  // again posts it where you are then (as the chat's line, store/useChat.ts).
+  const room = useRef<ActiveSpeakeasy | null | undefined>(undefined)
+  const type = (next: string): void => {
+    if (next.trim() === '') room.current = undefined
+    else if (room.current === undefined) room.current = composedIn()
+    setText(next)
+  }
+  const send = async (): Promise<void> => {
+    if (room.current !== undefined && !sameRoom(room.current)) {
+      tellNotSent(room.current)
+      room.current = composedIn()
+      return
+    }
+    if (await onPost(text)) { room.current = undefined; setText(''); onCancel?.() }
+  }
   return (
     <div className="comments__form">
       <textarea
@@ -40,7 +58,7 @@ function Composer({ placeholder, busy, onPost, onCancel }: { placeholder: string
         placeholder={placeholder}
         rows={2}
         disabled={busy}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => type(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send() }}
       />
       <div className="comments__row">

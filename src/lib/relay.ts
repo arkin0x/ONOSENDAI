@@ -28,7 +28,8 @@ import { normalizeURL } from 'nostr-tools/utils'
 import { useCyberspace } from '../store/useCyberspace'
 import { askAgain, onSignerAnswered, SignerTimeout } from './signWithin'
 import { countingTasks, relayFrameLabel, timeRestOfTask } from './taskStats'
-import { activeRelay, noteSpeakeasyAuthRefused, noteSpeakeasyRefusal, noteSpeakeasyUnreachable, onSpeakeasySwitch, routeRead, routeReadOne, routeWrite, withoutSpeakeasies, type ReadAsk } from './speakeasyRoute'
+import { activeRelay, boundSent, noteSpeakeasyAuthRefused, noteSpeakeasyRefusal, noteSpeakeasyUnreachable, onSpeakeasySwitch, routeRead, routeReadOne, routeWrite, withoutSpeakeasies, type ReadAsk } from './speakeasyRoute'
+import type { ActiveSpeakeasy } from '../store/speakeasyMode'
 
 /** The canonical relay, always present: useRelays DEFAULT_RELAY itself, re-exported so the network code and the panels can name it. */
 export const CYBERSPACE_RELAY = DEFAULT_RELAY
@@ -1415,11 +1416,17 @@ export const CARD_ALONE_REASON = 'a blueprint card goes only inside a bag'
 
 async function publishOnce(asked: string[], event: NostrEvent, onAccept?: (url: string) => void): Promise<OnceResult> {
   if (event.kind === CARD_KIND_NEVER_ALONE) return { ok: false, reason: CARD_ALONE_REASON }
-  // SPEAKEASY MODE: every send passes here, so nothing spatial made inside a
-  // speakeasy reaches another relay, whoever asked (lib/speakeasyRoute.ts).
+  // SPEAKEASY MODE: every send passes here or through publishMany, so nothing
+  // spatial made inside a speakeasy reaches another relay, whoever asked
+  // (lib/speakeasyRoute.ts).
   const route = await routeWrite(event, asked)
   if ('refused' in route) return { ok: false, reason: route.refused, byRelay: new Map(asked.map((url) => [url, route.refused])) }
-  const listed = route.relays
+  return sendRouted(route.relays, route.speakeasy, event, onAccept)
+}
+
+/** One send to `listed`, already routed (routeWrite): `speakeasy`, the speakeasy it goes to, when it does. */
+async function sendRouted(listed: string[], speakeasy: ActiveSpeakeasy | null, event: NostrEvent, onAccept?: (url: string) => void): Promise<OnceResult> {
+  if (event.kind === CARD_KIND_NEVER_ALONE) return { ok: false, reason: CARD_ALONE_REASON }
   if (listed.length === 0) return { ok: false, reason: 'no relays configured' }
   const relays = skipHung(listed)
   if (relays.length === 0) return { ok: false, reason: HUNG_REASON }
@@ -1448,7 +1455,11 @@ async function publishOnce(asked: string[], event: NostrEvent, onAccept?: (url: 
     else if (failed(r) === null) noteAnswered(relays[i])
   })
   const accepted = relays.filter((_, i) => results[i] !== undefined && failed(results[i]) === null).map((r) => normalizeURL(r))
-  if (accepted.length > 0) return { ok: true, accepted }
+  if (accepted.length > 0) {
+    // The speakeasy took it: its binding's record may go once old (lib/speakeasyRoute.ts boundSent).
+    if (speakeasy) boundSent(event)
+    return { ok: true, accepted }
+  }
   // Turned away while the signer holds its AUTH up (a relay that challenges
   // only on the EVENT fails with the signer's own words): said so, so the
   // retry does not ask the signer again over a fresh socket (review of #570).
@@ -1459,7 +1470,7 @@ async function publishOnce(asked: string[], event: NostrEvent, onAccept?: (url: 
   }
   const reasons = results.map(why)
   // The speakeasy turned you away: back to normal cyberspace, and the toast says nothing was published there.
-  if (route.speakeasy) reasons.forEach((r, i) => {
+  if (speakeasy) reasons.forEach((r, i) => {
     if (!r) return
     if (r.startsWith(CONNECTION_FAILURE)) noteSpeakeasyUnreachable(relays[i])
     else noteSpeakeasyRefusal(relays[i], r, 'publish')
@@ -1483,7 +1494,8 @@ export async function publishMany(asked: string[], event: NostrEvent, onAccept?:
   const relays = route.relays
   if (relays.length === 0) return { ok: false, reason: 'no relays configured' }
   const started = Date.now()
-  const first = await publishOnce(relays, event, onAccept)
+  // Routed once, above: each try below sends where that said, and never asks again.
+  const first = await sendRouted(relays, route.speakeasy, event, onAccept)
   if (first.ok) return plain(first)
   // Only the others are asked again, over fresh sockets, as on v2, a relay
   // that turned its AUTH down among them. A relay the signer holds up is not:
@@ -1503,7 +1515,7 @@ export async function publishMany(asked: string[], event: NostrEvent, onAccept?:
   // settles the second (nostr-tools waits on the event's id), so nothing is
   // published twice and no read on it is lost.
   dropRelays(again, { unlessBusySince: started })
-  const second = await publishOnce(again, event, onAccept)
+  const second = await sendRouted(again, route.speakeasy, event, onAccept)
   if (second.ok) return plain(second)
   const ownAgain = (url: string): string => second.byRelay?.get(url) ?? (again.length === 1 ? second.reason : '')
   const definite = (url: string): boolean => kept(url) || (again.includes(url) && (refused(ownAgain(url)) || RATE_LIMITED.test(ownAgain(url))))

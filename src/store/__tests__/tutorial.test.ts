@@ -692,7 +692,7 @@ describe('the engine', () => {
     expect(progressOf(steps, 0)).toBeCloseTo(1 / 3)
     expect(progressOf(steps, 3)).toBe(1)
     expect(progressOf(steps, 2)).toBe(1)
-  })
+  }, 30_000) // Its first dynamic import loads the whole coach: past 5 s on a busy machine, though the checks themselves are instant.
 })
 
 /**

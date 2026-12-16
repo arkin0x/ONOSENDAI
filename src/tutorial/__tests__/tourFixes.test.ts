@@ -291,6 +291,10 @@ describe('the tour steps that wait on a press', () => {
       [{}, 'place'],
       [{ lined: true }, 'confirm'],
       [{ main: false, view: true }, 'placehere'],
+      // NUDGE open hides PLACE HERE (owner, 2026-12-15): shut it first; the cards up still come first.
+      [{ main: false, view: true, nudging: true }, 'nudge'],
+      [{ main: false, view: true, nudging: true, lined: true }, 'confirm'],
+      [{ nudging: true }, 'place'],
       [{ main: false, view: true, lined: true }, 'confirm'],
       [{ menuOpen: true }, 'menu'],
       [{ bagOpen: true }, 'bag'],
@@ -316,6 +320,8 @@ describe('the tour steps that wait on a press', () => {
     // With a mouse MAIN has no PLACE button: E, the shard's slot glowing.
     expect(buildPointer('place', 'Trampoline', 4, false).glow).toBe('.terrain-hotbar [data-hotbar-slot="4"]')
     expect(buildPointer('confirm', 'Trampoline', 4).glow).toBe('.deploybar__deploy:not(.deploybar__decline)')
+    expect(buildPointer('nudge', 'Trampoline', 4, true)).toEqual({ note: 'Close NUDGE to bring PLACE HERE back.', glow: '.nudgebtn' })
+    expect(buildPointer('nudge', 'Trampoline', 4, false).note).toBe('Close NUDGE (Z) to bring PLACE HERE back.')
   })
 })
 

@@ -31,6 +31,7 @@ import { bagClosed, useBagOpen } from '../bagOpen'
 import { SLOT_DRAG_TYPE, SlotStrip, ToSlotButton, sendByKey, slotDropProps, suggestSlot, useSlotPick } from '../SlotStrip'
 import { backFromPlacing, distanceWords, placeHeldFromMain, placeHeldFromView, useHotbarReturn } from '../../store/hotbarPlace'
 import { useViewToggle } from '../../store/viewToggle'
+import { useNudge } from '../../store/nudge'
 import { LONG_PRESS_MS } from '../TerrainView'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useShards } from '../../store/useShards'
@@ -435,6 +436,36 @@ describe('the hotbar in VIEW', () => {
     await m.unmount()
     useCyberspace.setState({ viewing: realViewing })
     useViewToggle.setState({ fromMain: false, terrainFrom: null })
+  })
+
+  // Owner, 2026-12-15: "when in view mode, if the nudge panel is open, E should only reduce zoom, not activate PLACE".
+  it('with NUDGE open, E with a typed slot in hand is left to VIEW\'s zoom: not taken, nothing placed', async () => {
+    const realViewing = useCyberspace.getState().viewing
+    const keys: Array<(e: unknown) => void> = []
+    vi.stubGlobal('window', { innerWidth: 412, innerHeight: 915, addEventListener: (t: string, f: (e: unknown) => void) => { if (t === 'keydown') keys.push(f) }, removeEventListener: () => {}, setInterval: () => 0, clearInterval: () => {}, setTimeout: (f: () => void, ms: number) => setTimeout(f, ms), clearTimeout: (t: ReturnType<typeof setTimeout>) => clearTimeout(t) })
+    vi.stubGlobal('document', { querySelector: () => null })
+    useCyberspace.setState({ viewing: () => true })
+    useViewToggle.setState({ fromMain: true, terrainFrom: null })
+    useTerrain.setState({ inventory: withHeld({ ...bar([5]), slot: 2 }, shardEntry, 2) })
+    const m = await mount(createElement(ViewHotbar))
+    let taken = 0
+    const press = (): void => { for (const f of keys) f({ ...fakeEvent, stopImmediatePropagation: () => { taken++ }, code: 'KeyE', metaKey: false, ctrlKey: false, altKey: false, repeat: false, target: null }) }
+    try {
+      expect(keys.length).toBeGreaterThan(0)
+      useNudge.setState({ open: true })
+      press()
+      expect(taken).toBe(0)
+      expect(useHotbarReturn.getState().on).toBe(false)
+      // Shut, the same E is the hotbar's again: taken, so the case above tested a slot E would place.
+      useNudge.setState({ open: false })
+      press()
+      expect(taken).toBe(1)
+    } finally {
+      useNudge.setState({ open: false })
+      await m.unmount()
+      useCyberspace.setState({ viewing: realViewing })
+      useViewToggle.setState({ fromMain: false, terrainFrom: null })
+    }
   })
 })
 

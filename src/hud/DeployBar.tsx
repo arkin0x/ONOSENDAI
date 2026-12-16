@@ -118,6 +118,7 @@ import { formatCellSize, formatDistance } from 'sno-core/scale'
 import { clampWhole, fadeCap, fadeEndCap, fadeEndChosen, fadeEndRange, fadeStartRange, inscribedRadius, placingSpheres, sourceLocal, typedWhole, type AudioItem, type WholeRange } from '../lib/audioItem'
 import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, ownDoors, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, isProtected, pendingCorner, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards, goesByReference, PORTAL_TOO_BIG, sentModel } from '../store/useShards'
 import { leadsToItself, portalDraftKey, usePlacesPortal, usePortalDraft } from '../store/portalDraft'
+import { useNudge } from '../store/nudge'
 import { cancelPortalSelect, confirmPortalSelect } from '../store/usePortals'
 import { usePortalCards } from './deploy/portalCards'
 import { aimedPoint } from '../lib/chests'
@@ -228,7 +229,7 @@ function PlacingTop({ inView }: { inView: boolean }): JSX.Element {
 /**
  * E presses the main button while a placement lined up from the hotbar in VIEW is up (PLACE HERE's E), as it does over
  * MAIN (terrain/TerrainLayer.tsx placeHeldFromMain). Ahead of VIEW's own E (zoom, hooks/useKeyboard.ts), never while
- * typing or with a modifier.
+ * typing or with a modifier, and never with NUDGE open: then E only zooms (owner, 2026-12-15).
  */
 export function usePlaceKey(on: boolean, main: { current: HTMLButtonElement | null }): void {
   useEffect(() => {
@@ -237,6 +238,7 @@ export function usePlaceKey(on: boolean, main: { current: HTMLButtonElement | nu
       if (ev.code !== 'KeyE' || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return
       const t = ev.target as HTMLElement | null
       if (t?.closest?.('input, textarea, select, [contenteditable="true"]')) return
+      if (useNudge.getState().open) return
       ev.preventDefault(); ev.stopImmediatePropagation()
       if (!ev.repeat) pressMain(main.current)
     }

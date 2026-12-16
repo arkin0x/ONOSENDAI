@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { deployBarClass, usePlaceKey } from '../DeployBar'
 import { mountHook, settle } from '../../test/hookRoot'
 import { CardValue } from '../deploy/DeployCards'
+import { useNudge } from '../../store/nudge'
 
 const BAR = readFileSync(join(__dirname, '..', 'DeployBar.tsx'), 'utf8')
 const APP = readFileSync(join(__dirname, '..', '..', 'App.tsx'), 'utf8')
@@ -120,6 +121,30 @@ describe('one placing flow from MAIN and from VIEW (owner, 2026-12-05: "as unifo
       expect(keys).toHaveLength(0)
       await h.unmount()
     } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+  // Owner, 2026-12-15: "when in view mode, if the nudge panel is open, E should only reduce zoom, not activate PLACE".
+  it('usePlaceKey: with NUDGE open, E is left to VIEW\'s zoom: no click, nothing stopped', async () => {
+    const keys: Array<(e: unknown) => void> = []
+    vi.stubGlobal('window', { addEventListener: (t: string, f: (e: unknown) => void, cap?: boolean) => { if (t === 'keydown' && cap) keys.push(f) }, removeEventListener: (_t: string, f: (e: unknown) => void) => { const i = keys.indexOf(f); if (i >= 0) keys.splice(i, 1) } })
+    let clicks = 0
+    let stopped = 0
+    const main = { current: { disabled: false, click: () => { clicks++ } } as unknown as HTMLButtonElement }
+    const press = (): void => { for (const f of [...keys]) f({ code: 'KeyE', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, repeat: false, target: null, preventDefault: () => {}, stopImmediatePropagation: () => { stopped++ } }) }
+    try {
+      const h = mountHook((on: boolean) => usePlaceKey(on, main), true as boolean)
+      await settle()
+      useNudge.setState({ open: true })
+      press()
+      expect(clicks).toBe(0)
+      expect(stopped).toBe(0)
+      useNudge.setState({ open: false })
+      press()
+      expect(clicks).toBe(1)
+      await h.unmount()
+    } finally {
+      useNudge.setState({ open: false })
       vi.unstubAllGlobals()
     }
   })

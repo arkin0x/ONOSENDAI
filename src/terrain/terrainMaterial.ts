@@ -354,13 +354,38 @@ export const AO_DARK = 0.15
 export const SEAM_LIGHT = 0.5
 
 /**
- * The Genesis shard's tile: drawn in the hyperspace blocks' polished gold (scene/goldEnv.ts GOLD_FUNCTIONS), plain as
- * theirs, never blooming (owner, 2026-12-16: "can you make the gold on the genesis block have the same
- * gold look as the hyperspace blocks?").
+ * The Genesis shard's tile: its own design, a white glowing crystal (lib/terrain/tiles.ts case 197), whose gold strips
+ * (the two diagonals and the bar down the middle) are the hyperspace blocks' polished gold (scene/goldEnv.ts
+ * GOLD_FUNCTIONS), reflecting this world's sky and its black sun, and never bloom; the white facets glow as before.
+ * Owner, 2026-12-16: "can you make the gold on the genesis block have the same gold look as the hyperspace blocks?",
+ * then, of a first try that drew the whole block as a cube: "I liked the previous design, but I just wanted the gold
+ * parts of the previous design to reflect like the hyperspace block. so, a white glowing block with reflective strips
+ * of gold; the black sun should be seen in the reflection on the strips on the Z+ side ... not to look exactly like a
+ * hyperspace block". The strips are found by the tile's own rule (GOLD_STRIP_GLSL), pixel for pixel.
  */
 export const GOLD_TILE = KINDS.find((k) => k.id === 197)!.index
 /** How dark the gold gets with no light round it (Block shading): dimmed, never black, as a cube in the dark still shows. */
 export const GOLD_DARK_FLOOR = 0.45
+/**
+ * Whether a pixel of the tile (0 to 15 each way, as lib/terrain/tiles.ts draws it) is one of the Genesis shard's gold
+ * strips: the tile's own test, `x === y || x + y === 15 || x === 7 || x === 8` (goldStrip); and whether a pixel is
+ * next to one, side by side or above and below (goldStripBeside).
+ *
+ * A white facet pixel next to a strip is drawn glowing as ever but feeds no bloom. The world bloom is strong
+ * (scene/worldBloom.tsx), and its halo from the glowing facets lay over the strips, which are one tile pixel wide on
+ * the diagonals: they read as grey smudges, and the sun in them was lost. Held back a pixel, the halo stops at the
+ * strips' edge, so the gold and the sun in it read crisp while the block still glows white.
+ */
+export const GOLD_STRIP_GLSL = /* glsl */ `
+bool goldStrip(vec2 fc) {
+  vec2 p = min(floor(fc * 16.0), vec2(15.0));
+  return p.x == p.y || p.x + p.y == 15.0 || p.x == 7.0 || p.x == 8.0;
+}
+bool goldStripBeside(vec2 fc) {
+  vec2 k = vec2(${(1 / 16).toFixed(4)}, 0.0);
+  return goldStrip(fc + k) || goldStrip(fc - k) || goldStrip(fc + k.yx) || goldStrip(fc - k.yx);
+}
+`
 
 const vertex = /* glsl */ `
 attribute float tile;
@@ -492,6 +517,7 @@ varying float vSeam;
 varying vec3 vGoldPos;
 varying vec3 vGoldNormal;
 ${GOLD_FUNCTIONS}
+${GOLD_STRIP_GLSL}
 #ifdef TV_CUTAWAY
 // Cyberspace TV's ant-farm cutaway (lib/tv/terrainCamera.ts): the cut-out the game's camera uses (game/occlusion.ts cutShare), term for term.
 varying vec3 vCutWorld;
@@ -566,13 +592,15 @@ void main() {
     shine *= mix(${AO_DARK.toFixed(3)}, 1.0, l.a);
   }
   vec3 col = tex.rgb * vShade * lamp * shine * (1.0 - em) + tex.rgb * em * 1.15;
-  // The Genesis shard: the hyperspace blocks' polished gold, reflecting this world's sky (GOLD_TILE), plain as theirs
-  // (its tile's facets are its picture's, not drawn here); the light round it dims it, never to black; it never blooms
-  // (lit below).
+  // The Genesis shard's gold strips: the hyperspace blocks' polished gold, reflecting this world's sky (GOLD_TILE); its
+  // white facets stay as drawn, glowing. The light round a strip dims it, never to black; a strip never blooms (lit).
   // t is the atlas's tile: three a kind (lib/terrain/tiles.ts buildAtlas: index * 3 + face).
-  bool gilded = abs(floor(t / 3.0) - ${GOLD_TILE.toFixed(1)}) < 0.5;
+  vec2 fc = fract(c);
+  bool genesis = abs(floor(t / 3.0) - ${GOLD_TILE.toFixed(1)}) < 0.5;
+  bool gilded = genesis && goldStrip(fc);
+  // A white facet pixel beside a strip (goldStripBeside): drawn glowing as ever, but feeds no bloom (lit).
+  bool moat = genesis && !gilded && goldStripBeside(fc);
   if (gilded) {
-    vec2 fc = fract(c);
     float edge = min(min(fc.x, 1.0 - fc.x), min(fc.y, 1.0 - fc.y));
     vec3 gold = goldAt(normalize(vGoldPos - cameraPosition), normalize(vGoldNormal), edge);
     float around = shading > 0.5 ? clamp(max(shine.r, max(shine.g, shine.b)), 0.0, 1.0) : 1.0;
@@ -585,7 +613,7 @@ void main() {
   col = mix(col, bg, fog);
   // Rock writes the world's untagged colour (alpha 0): the world bloom passes it by, as it passes a shard's face.
   // A glowing texel writes alpha 1 while GLOW is on, and blooms.
-  float lit = gilded ? 0.0 : step(0.35, em) * glow * (1.0 - fog);
+  float lit = (gilded || moat) ? 0.0 : step(0.35, em) * glow * (1.0 - fog);
   gl_FragColor = seeThrough > 0.5 ? vec4(col, 0.55) : vec4(col, lit);
 }
 `

@@ -1,19 +1,38 @@
 /**
- * genesisGold.test.ts - the Genesis shard in the hyperspace blocks' polished gold (owner, 2026-12-16: "can you make the
- * gold on the genesis block have the same gold look as the hyperspace blocks?"): the terrain shader draws its tile with
- * scene/goldEnv.ts's own gold (GOLD_FUNCTIONS: the same shared sky, glints, rim and black sun), plain as the cubes',
- * never blooming, step for step the cubes' own program; its tile, wherever a picture of it is shown, is in the gold's
- * own tones, with no glow.
+ * genesisGold.test.ts - the Genesis shard's gold strips in the hyperspace blocks' polished gold (owner, 2026-12-16:
+ * "a white glowing block with reflective strips of gold ... not to look exactly like a hyperspace block"): its tile is
+ * its own design, unchanged; the terrain shader draws only the strips (found by the tile's own rule) with
+ * scene/goldEnv.ts's gold (the same shared sky, glints, rim and black sun), step for step the cubes' own program, and
+ * the strips never bloom; the white facets glow as drawn, those beside a strip feeding no bloom so its halo stays off
+ * the gold; and a Z+ face, seen straight on, shows the black sun in its strips.
  */
 import { describe, expect, it } from 'vitest'
-import { makeTile } from '../../lib/terrain/tiles'
+import { ATLAS, CELL, PER_ROW, buildAtlas, makeTile } from '../../lib/terrain/tiles'
 import { KINDS } from '../../lib/terrain/blocks'
-import type { WebGLProgramParametersWithUniforms } from 'three'
-import { GOLD_FUNCTIONS, GOLD_METAL, GOLD_SKY_FRAME, goldEnv } from '../../scene/goldEnv'
-import { GOLD_TILE, makeTerrainMaterial } from '../terrainMaterial'
+import { Matrix3, Matrix4, Vector3, type WebGLProgramParametersWithUniforms } from 'three'
+import { GOLD_FUNCTIONS, GOLD_METAL, GOLD_SKY_FRAME, SUN_INNER, goldEnv, setGoldSkyAxes } from '../../scene/goldEnv'
+import { fieldMatrix } from '../../scene/TerrainLayer'
+import { renderDirection, type AxisDirection, type ViewAxes } from '../../lib/space'
+import { GOLD_STRIP_GLSL, GOLD_TILE, makeTerrainMaterial } from '../terrainMaterial'
 
 const GENESIS = KINDS.find((k) => k.id === 197)!
 const lum = (p: readonly number[]): number => (0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2]) / 255
+/** GOLD_STRIP_GLSL's goldStrip, as the test below reads it written. */
+const goldStrip = (fc: readonly [number, number]): boolean => {
+  const x = Math.min(Math.floor(fc[0] * 16), 15), y = Math.min(Math.floor(fc[1] * 16), 15)
+  return x === y || x + y === 15 || x === 7 || x === 8
+}
+const fract = (v: number): number => v - Math.floor(v)
+/** Every view frame there is: each of the three screen slots a signed cyberspace axis, all different. */
+function everyAxes(): ViewAxes[] {
+  const perms = [['x', 'y', 'z'], ['x', 'z', 'y'], ['y', 'x', 'z'], ['y', 'z', 'x'], ['z', 'x', 'y'], ['z', 'y', 'x']] as const
+  const out: ViewAxes[] = []
+  for (const p of perms) for (let s = 0; s < 8; s++) {
+    const a = (i: number): AxisDirection => ({ axis: p[i], dir: (s >> i) & 1 ? -1 : 1 })
+    out.push({ right: a(0), up: a(1), out: a(2) })
+  }
+  return out
+}
 
 describe('the Genesis shard in the hyperspace gold', () => {
   it('the gold tile is the Genesis shard\'s, read as the atlas numbers its tiles (three a kind)', () => {
@@ -21,12 +40,14 @@ describe('the Genesis shard in the hyperspace gold', () => {
     const m = makeTerrainMaterial()
     try {
       const frag = m.material.fragmentShader
-      expect(frag).toContain(`abs(floor(t / 3.0) - ${GOLD_TILE.toFixed(1)}) < 0.5`)
+      // Only the Genesis tile's strips: the rest of it is its own white facets, as drawn.
+      expect(frag).toContain(`bool genesis = abs(floor(t / 3.0) - ${GOLD_TILE.toFixed(1)}) < 0.5;`)
+      expect(frag).toContain('bool gilded = genesis && goldStrip(fc);')
+      expect(frag).toContain('bool goldStrip(vec2 fc)')
       expect(frag).toContain('goldAt(normalize(vGoldPos - cameraPosition), normalize(vGoldNormal), edge)')
-      // Plain, as the cubes are: nothing of the tile drawn over the gold (owner asked for their look).
-      expect(frag).not.toMatch(/float facet|smoothstep\(0\.88/)
-      // Never blooms: a gold texel writes no tag.
-      expect(frag).toContain('float lit = gilded ? 0.0 :')
+      // Never blooms: a gold texel writes no tag, nor does a white one beside a strip (the moat, below).
+      expect(frag).toContain('bool moat = genesis && !gilded && goldStripBeside(fc);')
+      expect(frag).toContain('float lit = (gilded || moat) ? 0.0 :')
       expect(m.material.vertexShader).toContain('vGoldNormal = mat3(modelMatrix) * vNormal;')
     } finally {
       m.dispose()
@@ -67,20 +88,105 @@ describe('the Genesis shard in the hyperspace gold', () => {
     for (const line of body) expect(cubes, line).toContain(line)
   })
 
-  it('its tile (its picture): gold tones, no glow, the facet lines the brightest', () => {
+  it('its tile is its own design (a white glowing crystal), and the shader\'s strips are its gold strips, pixel for pixel', () => {
+    // The GLSL rule, read as written, run here for every pixel.
+    const rule = GOLD_STRIP_GLSL.match(/return (.*);/)![1]
+    expect(rule).toBe('p.x == p.y || p.x + p.y == 15.0 || p.x == 7.0 || p.x == 8.0')
+    const strip = (x: number, y: number): boolean => x === y || x + y === 15 || x === 7 || x === 8
     for (let face = 0; face < 3; face++) {
       const t = makeTile(GENESIS, face)
       for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
         const p = t[y * 16 + x]
-        expect(p[3], `glow at ${x},${y}`).toBe(0)
-        for (let k = 0; k < 3; k++) expect(p[k]).toBeGreaterThanOrEqual(0)
-        for (let k = 0; k < 3; k++) expect(p[k]).toBeLessThanOrEqual(255)
-        // Gold: red over green over blue.
-        expect(p[0]).toBeGreaterThan(p[1])
-        expect(p[1]).toBeGreaterThan(p[2])
-        // The facet lines the brightest.
-        if (x === y || x + y === 15) expect(lum(p), `line ${x},${y}`).toBeGreaterThanOrEqual(0.9)
+        // The tile draws its strips at full glow and its facets at less (lib/terrain/tiles.ts case 197): the strips the
+        // shader gilds are exactly the tile's.
+        const full = p[3] === Math.max(...Array.from({ length: 256 }, (_, i) => t[i][3]))
+        expect(full, `strip at ${x},${y}`).toBe(strip(x, y))
+        // White and glowing: every pixel glows, the facets pale.
+        expect(p[3], `glow at ${x},${y}`).toBeGreaterThan(0)
+        if (!strip(x, y)) expect(lum(p), `facet ${x},${y}`).toBeGreaterThan(0.6)
       }
     }
+  })
+
+  // The shader finds a strip from fract(c), the same two numbers it reads the atlas by (uv), on every face whichever
+  // way the face turns c (a side's -y, a top's z): here each of the six faces, every pixel, the atlas texel the shader
+  // reads against the strip it gilds. The atlas holds the tile's glow as 1 - alpha, so a strip (glow 1) is alpha 0.
+  it('the gilded pixels are the tile\'s strips on all six faces, read through the shader\'s own uv', () => {
+    const frag = makeTerrainMaterial()
+    try {
+      expect(frag.material.fragmentShader).toContain('vec2 uv = (cell + 8.0 + fract(c) * 16.0) / ')
+      expect(frag.material.fragmentShader).toContain('vec2 fc = fract(c);')
+    } finally { frag.dispose() }
+    const atlas = buildAtlas()
+    const faces: Array<[number, number, number]> = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]]
+    const block: [number, number, number] = [5, 9, 13]
+    for (const n of faces) {
+      const k = n.findIndex((v) => v !== 0)
+      const [a, b] = [0, 1, 2].filter((i) => i !== k)
+      for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) {
+        // A point in pixel (i, j) of the face, in the chunk's blocks (vLocal).
+        const p: [number, number, number] = [...block]
+        p[k] += n[k] > 0 ? 1 : 0
+        p[a] += (i + 0.5) / 16
+        p[b] += (j + 0.5) / 16
+        // The shader's c: x and z on a top or bottom, z and -y on an x side, x and -y on a z side.
+        const c: [number, number] = k === 1 ? [p[0], p[2]] : k === 0 ? [p[2], -p[1]] : [p[0], -p[1]]
+        const fc: [number, number] = [fract(c[0]), fract(c[1])]
+        for (let f = 0; f < 3; f++) {
+          const t = GOLD_TILE * 3 + f
+          const tx = (t % PER_ROW) * CELL + 8 + Math.floor(fc[0] * 16), ty = Math.floor(t / PER_ROW) * CELL + 8 + Math.floor(fc[1] * 16)
+          expect(tx).toBeLessThan(ATLAS)
+          const alpha = atlas[(ty * ATLAS + tx) * 4 + 3]
+          expect(goldStrip(fc), `face ${n} tile ${f} pixel ${i},${j}`).toBe(alpha === 0)
+        }
+      }
+    }
+  })
+
+  // Owner, 2026-12-16: "the black sun should be seen in the reflection on the strips on the Z+ side". The sun stands at
+  // +Z_cs (scene/BlackSun.tsx renderDirection(axes, 'z')), and a block's Z+ face looks that way: seen straight on from
+  // its +Z side, the eye's ray comes back off it toward +Z, so the gold shows the sun at its heart, in every view frame.
+  it('a Z+ face seen straight on reflects the black sun, wherever the view\'s axes put it', () => {
+    const was = GOLD_SKY_FRAME.clone()
+    try {
+      for (const axes of everyAxes()) {
+        setGoldSkyAxes(axes)
+        // The face's normal in render space as the vertex shader gives it (mat3(modelMatrix) * vNormal), the chunk's
+        // frame its field's (scene/TerrainLayer.tsx fieldMatrix).
+        const model = fieldMatrix({ world: { origin: { x: 0n, y: 0n, z: 0n, plane: 0 } } } as never, axes, 0, new Matrix4())
+        const nR = new Vector3(0, 0, 1).applyMatrix3(new Matrix3().setFromMatrix4(model)).normalize()
+        // It faces the sun as the scene draws it.
+        const sun = renderDirection(axes, 'z')
+        expect(nR.toArray().map((v) => v + 0), JSON.stringify(axes)).toEqual(sun)
+        // The eye on its +Z side looking straight at it (gI along -n): goldAt's reflected ray, in cyberspace's frame.
+        const gI = nR.clone().negate()
+        const gR = gI.clone().sub(nR.clone().multiplyScalar(2 * gI.dot(nR))).applyMatrix3(GOLD_SKY_FRAME)
+        expect(gR.z).toBeCloseTo(1)
+        // Inside the sun's dark disc (goldAt's sunA under SUN_INNER), and still at a few degrees off straight on.
+        for (const off of [0, 0.03, 0.06]) {
+          const tilt = gI.clone().add(new Vector3(...renderDirection(axes, 'x')).multiplyScalar(off)).normalize()
+          const r = tilt.clone().sub(nR.clone().multiplyScalar(2 * tilt.dot(nR))).applyMatrix3(GOLD_SKY_FRAME)
+          expect(Math.acos(Math.min(1, r.z))).toBeLessThan(SUN_INNER)
+        }
+      }
+    } finally {
+      GOLD_SKY_FRAME.copy(was)
+    }
+  })
+
+  // The world bloom's halo lay over the one-pixel strips and greyed them (first shots, 2026-12-16): the white pixels
+  // right beside a strip feed no bloom. Only those: the rest of the white still blooms, so the block still glows.
+  it('only the white pixels right beside a strip are kept from the bloom, and most of the white still blooms', () => {
+    expect(GOLD_STRIP_GLSL).toContain('vec2 k = vec2(0.0625, 0.0);')
+    expect(GOLD_STRIP_GLSL).toContain('return goldStrip(fc + k) || goldStrip(fc - k) || goldStrip(fc + k.yx) || goldStrip(fc - k.yx);')
+    const at = (x: number, y: number): boolean => x >= 0 && x < 16 && y >= 0 && y < 16 && goldStrip([(x + 0.5) / 16, (y + 0.5) / 16])
+    let moat = 0, blooms = 0
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      if (at(x, y)) continue
+      if (at(x + 1, y) || at(x - 1, y) || at(x, y + 1) || at(x, y - 1)) moat++
+      else blooms++
+    }
+    expect(moat + blooms).toBe(256 - 60)
+    expect(blooms).toBeGreaterThan(moat)
   })
 })

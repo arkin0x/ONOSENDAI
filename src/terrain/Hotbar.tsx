@@ -28,7 +28,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { create } from 'zustand'
 import { ArrowLeftRight, Eraser } from 'lucide-react'
 import { useTerrain } from '../store/useTerrain'
-import { isCompiler, isQuarry } from '../lib/terrain/terrainDb'
+import { isCompiler, isPod, isQuarry, missilesHeld } from '../lib/terrain/terrainDb'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
 import { flaresHeld } from '../lib/flare/flareGrant'
 import { flareWorking, useFlares } from '../store/useFlares'
@@ -129,7 +129,7 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   const burningNow = useFlares((s) => (flareBlock !== null && s.own?.owner === useCyberspace.getState().identity.pubkey ? s.own.block : null))
   // Its work still running (the fuse): a thin arc turns round the slot until it goes off (hud/flare/FlareWork.tsx).
   const working = useFlares((s) => flareBlock !== null && flareWorking(s.own, useCyberspace.getState().identity.pubkey, flareBlock))
-  const left = isQuarry(id) ? inv.charges ?? 0 : flareBlock !== null ? Math.max(0, flaresHeld(inv, flareBlock) - (burningNow === flareBlock ? 1 : 0)) : null
+  const left = isQuarry(id) ? inv.charges ?? 0 : isPod(id) ? missilesHeld(inv) : flareBlock !== null ? Math.max(0, flaresHeld(inv, flareBlock) - (burningNow === flareBlock ? 1 : 0)) : null
   const thing = e ? resolveHeld(e) : null
   // Blocks place and tools work in first person only: in VIEW their slots are greyed with the slash, in place. While the
   // placing cards are up, in GO as in VIEW, anything but a shard is (tapSlot).
@@ -141,12 +141,14 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   const flareName = flareBlock !== null ? `${blockName(flareBlock)} Beacon Flare` : ''
   const label = isCompiler(id) ? `The Compiler, slot ${i + 1}`
     : isQuarry(id) ? `Quarry Charges, ${left} left, slot ${i + 1}`
+    : isPod(id) ? `The Swarm Pod, ${left} missiles, slot ${i + 1}`
     : flareBlock !== null ? `${flareName}, ${left === 0 ? 'lit' : `${left} free`}, slot ${i + 1}`
       : id ? `${blockName(id)}, ${n} carried, slot ${i + 1}`
         : thing ? `${thing.name}, slot ${i + 1}` : `Empty slot ${i + 1}: open the bag to equip something`
-  const title = offInView && tool ? `${isCompiler(id) ? 'The Compiler' : flareBlock !== null ? flareName : 'Quarry Charges'}: works in MAIN, VIEW takes you back there (${i + 1})`
+  const title = offInView && tool ? `${isCompiler(id) ? 'The Compiler' : isPod(id) ? 'The Swarm Pod' : flareBlock !== null ? flareName : 'Quarry Charges'}: works in MAIN, VIEW takes you back there (${i + 1})`
     : flareBlock !== null ? `${flareName} (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isCompiler(id) ? `The Compiler: hold SMASH (${i + 1}). Hold for EMPTY SLOT or MOVE`
+    : isPod(id) ? `The Swarm Pod: ${left} missiles (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isQuarry(id) ? (left ? `Quarry Charges: ${left}. PLACE one to loosen a 7x7x7 area (${i + 1}). Hold for EMPTY SLOT or MOVE` : `No Quarry Charges left: compile more (${i + 1}). Hold for EMPTY SLOT or MOVE`)
       : offInView ? `${blockName(id)}: places in MAIN, VIEW takes you back there (${i + 1})`
         : id ? `${blockName(id)}: ${n} (${i + 1})`
@@ -164,11 +166,11 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   const endPress = (): void => { if (press.current && !press.current.long) clearTimeout(press.current.timer) }
   const cls = ['terrain-slot']
   if (isCompiler(id)) cls.push('terrain-slot--compiler')
-  if (isQuarry(id)) cls.push('terrain-slot--quarry')
+  if (isQuarry(id) || isPod(id)) cls.push('terrain-slot--quarry')
   if (flareBlock !== null) cls.push('terrain-slot--flare')
   if (e) cls.push('terrain-slot--held')
   if (i === inv.slot) cls.push('is-on')
-  if ((id && !tool && n === 0) || ((isQuarry(id) || flareBlock !== null) && left === 0) || thing?.missing) cls.push('is-out')
+  if ((id && !tool && n === 0) || ((isQuarry(id) || isPod(id) || flareBlock !== null) && left === 0) || thing?.missing) cls.push('is-out')
   if (crossed) cls.push('is-view-off')
   if (menuOpen) cls.push('is-menu')
   if (moving !== null) cls.push(moving === i ? 'is-moving' : 'is-move-target')

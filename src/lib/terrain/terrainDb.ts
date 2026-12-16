@@ -46,6 +46,7 @@ import { OPEN_GROUND, storedRevision, type BaseGround } from './groundRevision'
 import type { KeptCharge } from './quarry'
 import { flareBlockOfSlot, isFlareSlot, tidyFlares } from '../flare/flareItem'
 import { flaresHeld } from '../flare/flareGrant'
+import { previewHost } from '../blueprint/devGrant'
 import { attachHeld, freeSlot, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
 
 export const TERRAIN_DB = 'onosendai:terrain'
@@ -168,6 +169,20 @@ export interface Inventory {
    * compile, never spent by a lighting. Absent until the first one.
    */
   flares?: Record<number, number>
+  /**
+   * The swarm pod (owner, 2026-12-14; DESIGN-2026-12-16 §1.1): 'made' when this identity compiled it, 'granted' when a
+   * preview build handed it one to test with (lib/swarm/swarmGrant.ts; production never does, and only 'made' is
+   * synced). Built once, never spent. On the bar as POD_ID: an older build reads that slot as 0 and leaves the pod in
+   * the bag (hotbarSlots.ts keptTools).
+   */
+  pod?: 'made' | 'granted'
+  /** Missiles held, once any were compiled: 10 a compile, 1 a launch, no cap. Shown on the pod's slot. Synced as `missile`. */
+  missiles?: number
+  /**
+   * Test missiles a preview build gave (lib/swarm/swarmGrant.ts), spent before real ones: never synced, and never read
+   * on the production host (tidyInventory drops them there).
+   */
+  testMissiles?: number
 }
 
 /** A device's entry in the synced inventory, as the TERRAIN row keeps it (lib/inventoryRecord.ts DeviceInventory). */
@@ -197,6 +212,8 @@ export const HOTBAR_SLOTS = 9
 export const COMPILER_ID = 1000
 /** The Quarry Charges' place in the hotbar: never a block id either. */
 export const QUARRY_ID = 1001
+/** The swarm pod's place in the hotbar (DESIGN-2026-12-16 §1.1): after the Compiler's and the charges'. */
+export const POD_ID = 1002
 
 /**
  * `n` more blocks of kind `id` carried: a kind newly carried takes the first
@@ -222,10 +239,28 @@ export const isCompiler = (id: number): boolean => id === COMPILER_ID
 /** Whether a hotbar entry is the Quarry Charges. */
 export const isQuarry = (id: number): boolean => id === QUARRY_ID
 
+/** Whether a hotbar entry is the swarm pod. */
+export const isPod = (id: number): boolean => id === POD_ID
+
+/** Whether an inventory owns the swarm pod (made, or granted on a preview build). */
+export const ownsPod = (inv: Pick<Inventory, 'pod'>): boolean => inv.pod === 'made' || (inv.pod === 'granted' && previewHost())
+
+/** Missiles an inventory holds for LAUNCH: its own, and test missiles on a preview build. */
+export function missilesHeld(inv: Pick<Inventory, 'missiles' | 'testMissiles'>): number {
+  return Math.max(0, inv.missiles ?? 0) + (previewHost() ? Math.max(0, inv.testMissiles ?? 0) : 0)
+}
+
+/** One missile spent: a test missile first, then a real one. Unchanged with none. */
+export function spentMissile(inv: Inventory): Inventory {
+  if (previewHost() && (inv.testMissiles ?? 0) > 0) return { ...inv, testMissiles: (inv.testMissiles ?? 0) - 1 }
+  if ((inv.missiles ?? 0) > 0) return { ...inv, missiles: (inv.missiles ?? 0) - 1 }
+  return inv
+}
+
 /** What PLACE would put down from the chosen slot: a block with some left, the charges with some left, or null. */
 export function placeable(inv: Inventory): number | null {
   const id = inv.hotbar[inv.slot]
-  if (!id || isCompiler(id)) return null
+  if (!id || isCompiler(id) || isPod(id)) return null
   if (isQuarry(id)) return (inv.charges ?? 0) > 0 ? id : null
   if (isFlareSlot(id)) return flaresHeld(inv, flareBlockOfSlot(id)) > 0 ? id : null
   return (inv.counts[id] ?? 0) > 0 ? id : null
@@ -246,7 +281,7 @@ function fitBar(list: Shifted[]): Shifted[] {
   const out = [...list]
   while (out.length > HOTBAR_SLOTS) {
     let k = out.length - 1
-    while (k >= 0 && (isCompiler(out[k].id) || isQuarry(out[k].id))) k--
+    while (k >= 0 && (isCompiler(out[k].id) || isQuarry(out[k].id) || isPod(out[k].id))) k--
     out.splice(k < 0 ? out.length - 1 : k, 1)
   }
   while (out.length < HOTBAR_SLOTS) out.push({ id: 0, from: -1 })
@@ -323,6 +358,47 @@ function withChargesIds(inv: Inventory, n: number): Inventory {
   return { ...inv, hotbar, slot: chosen < 0 ? at : slot, charges: n }
 }
 
+/**
+ * The swarm pod is yours (DESIGN-2026-12-16 §1.1). Made (or granted) for the first time it joins the bar right after
+ * the last tool (the Compiler, the charges), the slots from there shifted one along into the first empty one (with
+ * none empty, the last that is not a tool is pushed off the bar; its blocks stay in the bag). Already yours, only how it came changes
+ * (made beats granted), its slot left as it is.
+ */
+export function withPod(inv: Inventory, how: 'made' | 'granted' = 'made'): Inventory {
+  const pod = inv.pod === 'made' ? 'made' : how
+  if (inv.pod === 'made' || inv.pod === 'granted') return inv.pod === pod ? inv : { ...inv, pod }
+  return shiftWithHeld(inv, (i) => withPodIds(i, pod))
+}
+
+function withPodIds(inv: Inventory, pod: 'made' | 'granted'): Inventory {
+  if (inv.hotbar.includes(POD_ID)) return { ...inv, pod }
+  // Right after the last tool (the Compiler, the charges), the slots from there shifted one along into the first empty
+  // one, or, with none empty, the last that is not a tool pushed off the bar (its blocks stay in the bag).
+  let last = -1
+  inv.hotbar.forEach((id, i) => { if (isCompiler(id) || isQuarry(id)) last = i })
+  const at = Math.min(HOTBAR_SLOTS - 1, last + 1)
+  const slots = inv.hotbar.map((id, from) => ({ id, from }))
+  const free = slots.findIndex((_, i) => i >= at && slotEmpty(inv, i))
+  const after = free >= 0 ? [...slots.slice(at, free), ...slots.slice(free + 1)] : slots.slice(at)
+  // The chosen slot follows what it held; an empty one chosen, the pod is chosen.
+  const chosen = slotEmpty(inv, inv.slot) ? -1 : inv.slot
+  const { hotbar, slot } = settleShift(inv, [...slots.slice(0, at), { id: POD_ID, from: -1 }, ...after], chosen)
+  return { ...inv, pod, hotbar, slot: chosen < 0 ? at : slot }
+}
+
+/** The swarm pod off the bar and no longer yours (a preview's grant switched off, or a production page): its slot empties. */
+export function withoutPod(inv: Inventory): Inventory {
+  if (!inv.pod && !inv.hotbar.includes(POD_ID) && inv.testMissiles === undefined) return inv
+  const { pod: _pod, testMissiles: _test, ...rest } = inv
+  return { ...rest, hotbar: inv.hotbar.map((id) => (isPod(id) ? 0 : id)) }
+}
+
+/** The missiles, `n` of them (0 or more): only the count; the pod's slot shows it. */
+export function withMissiles(inv: Inventory, n: number): Inventory {
+  const m = Math.max(0, Math.floor(n))
+  return inv.missiles === m ? inv : { ...inv, missiles: m }
+}
+
 /** Everything one identity has kept. */
 export interface Kept {
   ops: OpRow[]
@@ -380,12 +456,19 @@ export function tidyInventory(v: unknown): Inventory {
   // unpinned saved the Compiler in slot 1 and the charges after it, so an old bar reads exactly as it was, and nothing
   // is moved or pushed off the bar on reading.
   const flares = tidyFlares(v.flares)
-  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, flare: (b) => flaresHeld({ flares }, b) > 0 })
+  // The swarm pod, made or (on a preview build only) granted, its missiles and a preview's test missiles.
+  const pod = v.pod === 'made' || (v.pod === 'granted' && previewHost()) ? v.pod : null
+  const missiles = Number.isInteger(v.missiles) && (v.missiles as number) >= 0 ? v.missiles as number : null
+  const testMissiles = previewHost() && Number.isInteger(v.testMissiles) && (v.testMissiles as number) >= 0 ? v.testMissiles as number : null
+  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null })
   const slot = Number.isInteger(v.slot) && v.slot >= 0 && v.slot < HOTBAR_SLOTS ? v.slot : 0
   const out: Inventory = { counts, hotbar, slot }
   if (flares) out.flares = flares
   if (compiler) out.compiler = compiler
   if (charges !== null) out.charges = charges
+  if (pod) out.pod = pod
+  if (missiles !== null) out.missiles = missiles
+  if (testMissiles !== null) out.testMissiles = testMissiles
   // The synced inventory's entry for this device, when kept.
   const own = tidyOwn(v.own)
   return own ? { ...out, own } : out
@@ -696,4 +779,24 @@ export function foldChunk(db: IDBDatabase, owner: string, chunk: string, layer: 
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB fold failed'))
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB fold aborted'))
   })
+}
+
+/**
+ * The cells a swarm pod's strikes destroyed in one chunk (DESIGN-2026-12-16 §1.5), kept on this device only, never
+ * published: `<owner>|destroyed|<chunk>`, a list of cell indices. The survey card's "you mined" leaves them out
+ * (lib/terrain/assay.ts minedBlocks), since your layer cannot tell a mined cell from a destroyed one. On another device
+ * they read as mined, which costs nothing.
+ */
+export const destroyedKey = (owner: string, chunk: string): string => `${owner}|destroyed|${chunk}`
+
+/** The destroyed cells kept for a chunk, or an empty list. */
+export async function readDestroyed(db: IDBDatabase, owner: string, chunk: string): Promise<number[]> {
+  const row = await request(db.transaction(META, 'readonly').objectStore(META).get(destroyedKey(owner, chunk))) as { value?: unknown } | undefined
+  const v = row?.value
+  return Array.isArray(v) ? v.filter((c): c is number => Number.isInteger(c) && c >= 0 && c < 32768) : []
+}
+
+/** Keep a chunk's destroyed cells (the whole list, as it now stands). */
+export function writeDestroyed(db: IDBDatabase, owner: string, chunk: string, cells: Iterable<number>): Promise<void> {
+  return putMany(db, META, [{ key: destroyedKey(owner, chunk), value: [...cells] }])
 }

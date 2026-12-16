@@ -22298,3 +22298,21 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .flare-work circle { stroke-dasharray: 74 26; opacity: 0.85; }
 }
 @media (prefers-reduced-motion: reduce) { .flare-face__flame { animation: none; } }
+
+/* The swarm pod's preview tuning (terrain/SwarmTuningPanel.tsx): only on a preview with its grant on, never in
+   production. A small sliders button at the left edge, the card opening beside it; white text over a dark glass. */
+.swarm-tune { position: fixed; left: 12px; top: 38%; z-index: 3; display: flex; align-items: flex-start; gap: 6px; pointer-events: auto; }
+.swarm-tune__toggle { width: 34px; height: 34px; display: grid; place-items: center; color: #fff; background: rgba(8, 10, 14, 0.62); border: 1px solid rgba(255, 255, 255, 0.22); clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px); cursor: pointer; }
+.swarm-tune.is-open .swarm-tune__toggle { border-color: #ff9a3c; color: #ffb36b; }
+.swarm-tune__card { width: 250px; padding: 10px 12px; background: rgba(8, 10, 14, 0.78); color: #fff; font-size: 11px; letter-spacing: 0.04em; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); display: grid; gap: 6px; }
+.swarm-tune__row { display: grid; grid-template-columns: 92px 1fr 38px; align-items: center; gap: 6px; }
+.swarm-tune__row input { width: 100%; accent-color: #ff9a3c; }
+.swarm-tune__value { text-align: right; font-variant-numeric: tabular-nums; opacity: 0.85; }
+.swarm-tune__acts { display: flex; gap: 6px; margin-top: 4px; }
+.swarm-tune__btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; color: #fff; background: rgba(255, 154, 60, 0.16); border: 1px solid rgba(255, 154, 60, 0.6); font: inherit; font-weight: 700; letter-spacing: 0.08em; cursor: pointer; }
+/* The swarm pod's slot and tile: its rocket in the tools' orange. */
+.terrain-slot__pod { pointer-events: none; }
+.terrain-kind__pod { color: #ffb36b; }
+.terrain-kind--pod.is-out .terrain-kind__pod { opacity: 0.35; }
+/* LAUNCH with no missiles: dimmed, still holdable (the cover opens, nothing fires). */
+.terrain-act--smash.is-launch.is-out { opacity: 0.5; }

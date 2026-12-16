@@ -2456,6 +2456,37 @@ export function homeOwnerHere(key: string): boolean {
 }
 
 /**
+ * Whose layer a cell shows, as the chunk was last drawn (the Stack's winner, §7): an author's pubkey, or null where it
+ * shows the base (nobody changed it) or the chunk has not been drawn. Your own blocks show as yours (the identity).
+ * The swarm pod asks it (store/useTerrain.ts strikeResists): someone else's block resists a missile.
+ */
+export function cellAuthor(key: string, cell: number): string | null {
+  const v = sessionFor()?.views.get(key)
+  if (!v) return null
+  const i = v.from[cell]
+  return i >= 0 ? v.layers[i]?.author ?? null : null
+}
+
+/**
+ * Whether a chunk is in someone else's home (§7.2), as far as this device can tell: any author whose layers it has
+ * read anywhere round you, other than those in `not` (you), whose 27-chunk home holds the chunk. The swarm pod's
+ * griefing rule C asks it (lib/swarm/swarmRules.ts GRIEF_RULE). A home whose owner has never built near is unknown here,
+ * and the strike lands as a standard take.
+ */
+export function othersHomeHere(key: string, not: readonly string[] = []): boolean {
+  const s = sessionFor()
+  const base = parseChunkKey(key)
+  if (!s || !base) return false
+  const seen = new Set<string>(not)
+  for (const c of s.others.values()) for (const l of c.layers) {
+    if (seen.has(l.author)) continue
+    seen.add(l.author)
+    if (inHome(l.author, base)) return true
+  }
+  return false
+}
+
+/**
  * Whether the develop this device made at a chunk (dated `developed`) was
  * published again as a survey of the same date by an earlier build of this
  * app (cyberspace #130's Note): the develop then goes out again

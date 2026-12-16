@@ -31,8 +31,12 @@
  */
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Radar, ScrollText, SlidersHorizontal, Star, Users } from 'lucide-react'
+import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Rocket, Radar, ScrollText, SlidersHorizontal, Star, Users } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
+import { HeldLaunchPanel } from './HeldLaunchPanel'
+import { SwarmTuningPanel } from './SwarmTuningPanel'
+import { useSwarm } from '../store/useSwarm'
+import { LAUNCH_SPINUP_MS } from '../lib/swarm/swarmRules'
 import { HeldFlare } from './HeldFlare'
 import { HeldShard } from './HeldShard'
 import quarryIcon from '../assets/quarry-charge.png'
@@ -65,7 +69,7 @@ import { useGuard } from '../hooks/useCover'
 import { ShareLine } from './ShareLine'
 import { TerrainCrew, crewChipAsking } from './TerrainCrew'
 import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
-import { COMPILER_ID, QUARRY_ID, isCompiler, isQuarry } from '../lib/terrain/terrainDb'
+import { COMPILER_ID, POD_ID, QUARRY_ID, isCompiler, isPod, isQuarry, missilesHeld, ownsPod as ownsPodOf } from '../lib/terrain/terrainDb'
 import { flareSlotOf } from '../lib/flare/flareItem'
 import { flaresHeld, heldFlareBlocks } from '../lib/flare/flareGrant'
 import { FlareFace } from '../hud/flare/FlareFace'
@@ -360,7 +364,8 @@ function BagResources(): JSX.Element {
   const flareBlocks = heldFlareBlocks(inv)
   const me = useCyberspace((s) => s.identity.pubkey)
   const burningNow = useFlares((s) => (s.own?.owner === me ? s.own.block : null))
-  const tools = compiler || charges || flareBlocks.length > 0
+  const pod = ownsPodOf(inv)
+  const tools = compiler || charges || pod || flareBlocks.length > 0
   return (
     <>
       {tools && (
@@ -379,6 +384,13 @@ function BagResources(): JSX.Element {
                 <Chamfer size={64}><img className="terrain-kind__charge" src={quarryIcon} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Quarry Charge</span>
                 <span className="terrain-kind__count">{inv.charges}</span>
+              </button>
+            )}
+            {pod && (
+              <button className={`terrain-kind terrain-kind--quarry terrain-kind--pod${missilesHeld(inv) === 0 ? ' is-out' : ''}${isPod(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(POD_ID)} aria-label={`The Swarm Pod, ${missilesHeld(inv)} missiles: ${inv.hotbar.some(isPod) ? 'choose it' : 'equip it'}`}>
+                <Chamfer size={64}><Rocket className="terrain-kind__pod" size={34} strokeWidth={1.5} aria-hidden /></Chamfer>
+                <span className="terrain-kind__name">Swarm Pod</span>
+                <span className="terrain-kind__count">{missilesHeld(inv)}</span>
               </button>
             )}
             {flareBlocks.map((block) => {
@@ -652,7 +664,9 @@ export function TerrainView({ covered = false }: { covered?: boolean }): JSX.Ele
   const charge = useTerrain((s) => isQuarry(s.inventory.hotbar[s.inventory.slot]))
   const owns = useTerrain((s) => !!s.inventory.compiler)
   const ownsCharges = useTerrain((s) => s.inventory.charges !== undefined)
-  return active ? <>{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{!charge && !compiler && <HeldBlock />}<HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
+  const pod = useTerrain((s) => isPod(s.inventory.hotbar[s.inventory.slot]))
+  const ownsPod = useTerrain((s) => ownsPodOf(s.inventory))
+  return active ? <>{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !pod && <HeldBlock />}<HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
 }
 
 /** A press held longer than this is not a tap: it does not mine. */
@@ -1196,6 +1210,10 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   const smashing = useSmashHold((s) => s.since !== null)
   const smashMs = useSmashHold((s) => s.ms)
   const bare = useTerrain((s) => !isCompiler(s.inventory.hotbar[s.inventory.slot]))
+  // The swarm pod in hand: SMASH reads LAUNCH (store/useSwarm.ts), its bar the spin-up, full while firing.
+  const launching = useTerrain((s) => isPod(s.inventory.hotbar[s.inventory.slot]))
+  const launchPhase = useSwarm((s) => s.phase)
+  const missilesLeft = useTerrain((s) => missilesHeld(s.inventory))
   const compiling = useCompiling()
   const here = usePrizesHere()
   const capturing = useBlueprintTool((s) => s.capturing)
@@ -1235,6 +1253,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         <HoldRing />
         {/* What a smash at the cross would do, just over the ring's place, or beside it on a screen on its side (it stays put whether a ring is up or not). */}
         <SmashPreviewLabel />
+        <SwarmTuningPanel />
         {/* A smash that would waste recipe materials without compiling asks first (lib/blueprint/smashConfirm.ts). */}
         <SmashConfirm />
 
@@ -1266,10 +1285,11 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
               with the Compiler in hand, a fist with a bare hand (owner, 2026-11-27). Its slot is always there. */}
           <span className={`terrain-tools__slot terrain-tools__slot--smash${offering ? ' is-developing' : ''}`}>
             <button
-              className={`terrain-act terrain-act--smash${smashing ? ' is-holding' : ''}${bare ? ' is-bare' : ''}`}
+              className={`terrain-act terrain-act--smash${smashing || (launching && launchPhase !== 'idle') ? ' is-holding' : ''}${bare && !launching ? ' is-bare' : ''}${launching ? ' is-launch' : ''}${launching && launchPhase === 'firing' ? ' is-firing' : ''}${launching && missilesLeft <= 0 ? ' is-out' : ''}`}
               aria-hidden={offering || undefined}
+              aria-disabled={(launching && missilesLeft <= 0) || undefined}
               tabIndex={offering ? -1 : undefined}
-              style={{ ['--hold-ms' as string]: `${smashMs || (bare ? BARE_HOLD_MS : COMPILER_HOLD_MS)}ms` }}
+              style={{ ['--hold-ms' as string]: `${launching ? LAUNCH_SPINUP_MS : smashMs || (bare ? BARE_HOLD_MS : COMPILER_HOLD_MS)}ms` }}
               {...noCallout}
               onPointerDown={(e) => {
                 e.preventDefault(); e.stopPropagation()
@@ -1281,10 +1301,10 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
               onPointerUp={cancelSmashHold}
               onPointerLeave={cancelSmashHold}
               onPointerCancel={cancelSmashHold}
-              title={bare ? 'Smash with bare hands (hold R)' : 'Smash with the Compiler (hold R)'}
-              aria-label="Hold to smash (hold R)"
+              title={launching ? 'Launch (hold R)' : bare ? 'Smash with bare hands (hold R)' : 'Smash with the Compiler (hold R)'}
+              aria-label={launching ? 'Hold to launch (hold R)' : 'Hold to smash (hold R)'}
             >
-              {bare ? <HandFist size={15} strokeWidth={2.25} aria-hidden data-icon="fist" /> : <Hammer size={15} strokeWidth={2.25} aria-hidden data-icon="hammer" />}{smashing ? 'Smashing' : 'SMASH'}<Key>R</Key>
+              {launching ? <><Rocket size={15} strokeWidth={2.25} aria-hidden data-icon="launch" />LAUNCH</> : <>{bare ? <HandFist size={15} strokeWidth={2.25} aria-hidden data-icon="fist" /> : <Hammer size={15} strokeWidth={2.25} aria-hidden data-icon="hammer" />}{smashing ? 'Smashing' : 'SMASH'}</>}<Key>R</Key>
               <span className="terrain-act__bar" aria-hidden />
             </button>
             {/* DEVELOP, risen out of SURVEY into SMASH's place while a hold it is offered on runs (owner, 2026-11-28): the

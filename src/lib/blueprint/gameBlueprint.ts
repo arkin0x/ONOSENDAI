@@ -37,8 +37,10 @@ import { useToast } from '../../store/useToast'
 import { collectedFor, useInventorySync } from '../../store/inventorySync'
 import { bytesFromCells, recordTemplate, sealPrize, sheetShape, toBase64, type Arrangement, type Prize, type PrizeView, type RecordEvent } from './format'
 import { hexToBytes } from '../events'
-import { CINDERROCK, COMPILER_RECIPE, FERROVEIN, GLOWCORE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, RUSTBAND, UMBERSLATE } from './recipes'
-import { COMPILER_CARD_ID, FLARE_CARD_ID, FLARE_KEY_HEX, FLARE_LOOKUP, GAME_MAKER, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP } from './gameCard'
+import { CHRONITE, CINDERROCK, COMPILER_RECIPE, FERROVEIN, GLOWCORE, MISSILE_RECIPE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, RUSTBAND, SWARM_POD_RECIPE, UMBERSLATE } from './recipes'
+import { COMPILER_CARD_ID, FLARE_CARD_ID, FLARE_KEY_HEX, FLARE_LOOKUP, GAME_MAKER, MISSILE_CARD_ID, MISSILE_KEY_HEX, MISSILE_LOOKUP, POD_CARD_ID, POD_KEY_HEX, POD_LOOKUP, POD_NAME, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP } from './gameCard'
+import { MISSILE_COUNT } from '../swarm/swarmRules'
+import type { Inventory } from '../terrain/terrainDb'
 import { CANOPY_GLASS, COBALTINE, FLARE_RECIPE, LUMENWOOD, GLOWCORE as FLARE_GLOWCORE } from '../flare/flareRecipe'
 
 export { COMPILER_CARD_ID, GAME_MAKER, GAME_NO_DEPLOY, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP, QUARRY_NO_DEPLOY, gameNoDeploy, isGameCard } from './gameCard'
@@ -78,6 +80,8 @@ export interface GameGift {
    * again (redrawIfStale). The record's tags stay the spec's own.
    */
   lookAt?: number
+  /** Due by something other than a block held (the missile's: a swarm pod held). */
+  dueWith?: (inv: Pick<Inventory, 'pod'>) => boolean
 }
 
 /** The pictures of a model, as a render (empty where there is no canvas). */
@@ -124,8 +128,29 @@ export const FLARE_GIFT: GameGift = {
   draw: async () => ({}),
 }
 
+/** What the toasts say when the swarm pod's and the missile's blueprints arrive. */
+export const POD_FOUND = 'You found the Swarm Pod blueprint'
+export const MISSILE_FOUND = 'You found the Missile blueprint'
+
+/**
+ * The swarm pod's (owner, 2026-12-14; DESIGN-2026-12-16 §1.1, taken as recommended): shown once you hold a Chronite,
+ * its one crown block. Gridstone is everywhere, so the usual "any of its blocks" rule would show it to everyone at once.
+ */
+export const POD_GIFT: GameGift = {
+  cardId: POD_CARD_ID, title: POD_NAME, text: 'The Swarm Pod: a missile launcher worn on your back. Hold LAUNCH with it.',
+  recipe: SWARM_POD_RECIPE, keyHex: POD_KEY_HEX, lookup: POD_LOOKUP, prize: { type: 'tool', tool: 'swarm-pod' },
+  types: [CHRONITE], found: POD_FOUND, draw: async () => ({}),
+}
+
+/** The missile's: shown once you hold a swarm pod, made or (on a preview build) granted. */
+export const MISSILE_GIFT: GameGift = {
+  cardId: MISSILE_CARD_ID, title: 'Missiles', text: 'Ten missiles for the Swarm Pod.',
+  recipe: MISSILE_RECIPE, keyHex: MISSILE_KEY_HEX, lookup: MISSILE_LOOKUP, prize: { type: 'tool', tool: 'missile', count: MISSILE_COUNT },
+  types: [], found: MISSILE_FOUND, draw: async () => ({}), dueWith: (inv) => inv.pod === 'made' || inv.pod === 'granted',
+}
+
 /** The game's gifts, in the order they are checked. */
-export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLARE_GIFT]
+export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLARE_GIFT, POD_GIFT, MISSILE_GIFT]
 
 /** A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). */
 export async function giftRecord(gift: GameGift, views: Pictures): Promise<RecordEvent> {
@@ -164,7 +189,7 @@ const granting = new Set<string>()
  * that owner, a block of its recipe held, and no such card yet. Returns
  * whether it granted. `draw` makes the pictures (tests pass their own).
  */
-export async function grantGiftIfDue(gift: GameGift, owner: string, counts: Readonly<Record<number, number>>, draw: () => Promise<Pictures> = gift.draw): Promise<boolean> {
+export async function grantGiftIfDue(gift: GameGift, owner: string, counts: Readonly<Record<number, number>>, draw: () => Promise<Pictures> = gift.draw, inv: Pick<Inventory, 'pod'> = {}): Promise<boolean> {
   const bp = useBlueprints.getState()
   const busy = `${gift.cardId}|${owner}`
   if (!owner || bp.owner !== owner || bp.loadedFor !== owner || granting.has(busy)) return false
@@ -172,7 +197,7 @@ export async function grantGiftIfDue(gift: GameGift, owner: string, counts: Read
   const had = bp.cards.find((c) => c.rowKey === rowKey)
   // Already granted: drawn again if its pictures show an older look, and never granted twice.
   if (had) { if (staleLook(gift, had.record)) void redrawIfStale(gift, owner, draw); return false }
-  if (!holdsTypeOf(gift, counts)) return false
+  if (!holdsTypeOf(gift, counts) && !gift.dueWith?.(inv)) return false
   granting.add(busy)
   try {
     const record = await giftRecord(gift, await draw())
@@ -234,9 +259,10 @@ export function startCompilerGrant(draw?: () => Promise<Pictures>): void {
     // device arrives here too, even with those blocks spent since.
     const counts = { ...collectedFor(me), ...useTerrain.getState().inventory.counts }
     // One after the other, so two toasts never race for the same moment.
-    void (async () => { for (const g of GAME_GIFTS) await grantGiftIfDue(g, me, counts, draw) })()
+    const inv = useTerrain.getState().inventory
+    void (async () => { for (const g of GAME_GIFTS) await grantGiftIfDue(g, me, counts, draw, inv) })()
   }
-  useTerrain.subscribe((t, prev) => { if (t.inventory.counts !== prev.inventory.counts) check() })
+  useTerrain.subscribe((t, prev) => { if (t.inventory.counts !== prev.inventory.counts || t.inventory.pod !== prev.inventory.pod) check() })
   useBlueprints.subscribe((b, prev) => { if (b.loadedFor !== prev.loadedFor) check() })
   useInventorySync.subscribe((v, prev) => { if (v.flips !== prev.flips) check() })
   check()

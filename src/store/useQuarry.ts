@@ -108,6 +108,11 @@ export interface QuarryState {
   collectDrops: (drops: readonly Drop[], flying?: boolean) => number
   /** Evaporate the drops past their time. */
   prune: (now?: number) => void
+  /**
+   * Blocks a swarm pod's strike loosened (store/useSwarm.ts), floating where they were for `owner`, exactly as a blast's
+   * drops do: kept on this device, never published, collected by walking into them or homing in.
+   */
+  addLoose: (owner: string, made: readonly Drop[]) => void
 }
 
 let nextId = 0
@@ -416,6 +421,16 @@ export const useQuarry = create<QuarryState>((set, get) => ({
   },
 
   collect: (keys) => (keys.size ? take((d) => keys.has(d.key), false) : 0),
+
+  addLoose: (owner, made) => {
+    if (!made.length) return
+    const st = get()
+    const drops = st.owner === owner ? [...st.drops, ...made] : [...made]
+    set({ owner, drops, version: st.version + 1 })
+    keepDrops(owner, made)
+    schedulePrune()
+    collectWhereYouAre(null)
+  },
 
   collectDrops: (drops, flying = false) => {
     if (!drops.length) return 0

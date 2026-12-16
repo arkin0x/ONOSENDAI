@@ -17,7 +17,8 @@ import { useSmashPreview } from './smashPreview'
 import { knownNow } from '../../store/knownBuildsNow'
 import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { useTerrain, terrainSession, cellInReach, compilerInHand, fieldLoaded } from '../../store/useTerrain'
+import { useTerrain, terrainSession, cellInReach, compilerInHand, fieldLoaded, podInHand } from '../../store/useTerrain'
+import { holdLaunch, releaseLaunch, useSwarm } from '../../store/useSwarm'
 import { useSmashFx } from '../../store/useSmashFx'
 import { setVerifyBusy, useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -34,7 +35,7 @@ import { readItem, SHARD_KIND } from '../hidden'
 import { heldFromEntry } from '../inventory'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, compiles, dropStep, missLine, relayAsker, smashGroup, type Found, type SmashDeps } from './smash'
 import { readRecord, toolCount, type Prize, type RecordEvent } from './format'
-import { isCompiler, isQuarry } from '../terrain/terrainDb'
+import { isCompiler, isPod, isQuarry } from '../terrain/terrainDb'
 import { blockName } from '../terrain/blocks'
 import { flareSlotOf } from '../flare/flareItem'
 import type { ToyRow } from './blueprintDb'
@@ -51,6 +52,8 @@ const slotWord = (at: number): string => (at >= 0 ? `: slot ${at + 1}` : '')
 
 /** Start the smash hold at the block under the cross: COMPILER_HOLD_MS with the Compiler, BARE_HOLD_MS bare (lib/blueprint/smash.ts). */
 export function holdSmash(): void {
+  // The swarm pod in hand: SMASH is LAUNCH (store/useSwarm.ts). In a tour its missiles fly and burst, writing nothing.
+  if (podInHand()) { holdLaunch(); return }
   // The tour builds nothing (store/tourBuilds.ts): R starts no hold and no swing.
   if (tourBuildsNothing()) { useTerrain.getState().say(TOUR_BUILDS_NOTHING); return }
   const s = terrainSession
@@ -97,6 +100,8 @@ export function swingAtNothing(now: number = performance.now()): boolean {
 
 /** Let go before the end: nothing is spent. */
 export function cancelSmashHold(): void {
+  // LAUNCH let go: the spin-up empties or the barrage ends.
+  if (useSwarm.getState().phase !== 'idle') { releaseLaunch(); return }
   if (useSmashHold.getState().since === null) return
   humStop(true)
   cancelHold()
@@ -255,6 +260,17 @@ export function takeToy(rowKey: string): boolean {
     // One flare in the colour it was built with, kept for good (lib/flare/flareItem.ts).
     useTerrain.getState().gainFlare(toy.prize.block)
     useTerrain.getState().say(`${blockName(toy.prize.block)} Beacon Flare${slotWord(useTerrain.getState().inventory.hotbar.indexOf(flareSlotOf(toy.prize.block)))}.`)
+  } else if (toy.prize.type === 'tool' && toy.prize.tool === 'swarm-pod') {
+    // Built once, like the Compiler (DESIGN §1.1): made again while off the bar, it comes back to the bar.
+    const had = useTerrain.getState().inventory.pod === 'made'
+    useTerrain.getState().gainPod()
+    const at = useTerrain.getState().inventory.hotbar.findIndex(isPod)
+    useTerrain.getState().say(had ? `You already have the Swarm Pod${slotWord(at)}.` : `The Swarm Pod${slotWord(at)}.`)
+  } else if (toy.prize.type === 'tool' && toy.prize.tool === 'missile') {
+    // A count like the charges, shown on the pod's slot (DESIGN §1.1): no slot of its own.
+    const n = toolCount(toy.prize)
+    useTerrain.getState().gainMissiles(n)
+    useTerrain.getState().say(`+${n} missiles${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isPod))}.`)
   } else if (toy.prize.type === 'tool' && toy.prize.tool === 'quarry-charge') {
     // No cap: each compile adds its count (DECK-0010 §8.6). The line names the slot they are in, wherever it is (any
     // slot takes anything: owner, 2026-12-05), or none when every slot is full and they are off the bar.

@@ -70,6 +70,7 @@ import { reducedMotionNow } from '../lib/reducedMotion'
 import type { Motion } from '../lib/anim'
 import { SELF_MOVER, SKIP_MOVERS, SKIP_NONE, bandHit, constrainOf, enclosed, firstHit, segmentHit, sweepHit, triangleClosest, triangleDistance, triangleNormal, trianglesNear, walkerShift, wallMesh, type WallMesh, type WallMover } from '../lib/walkConstrain'
 import type { Bounce } from '../lib/walkBounce'
+import { buildWallGrid, queryWallGrid, type WallGrid } from './wallGrid'
 import { useShards, type WorldItem } from './useShards'
 import { useCyberspace } from './useCyberspace'
 import { openedByHand } from './useOpenedChests'
@@ -479,11 +480,19 @@ export function wallMotionGen(): number {
  * number that rises whenever any of them moves: a ground answer kept for a
  * walker there (store/walkFluid.ts) is asked again only when a platform it
  * could meet moved, not when one in another region did. 0 with none.
+ *
+ * With `margin` (gibsons: how far from `at` the answers kept under this key
+ * reach), only those whose moving walls can come that near `at` through
+ * their whole motion (Mover `sweptMin`, `sweptMax`): one region holds a whole
+ * city, and a lift across it moves every frame, which asked every kept
+ * answer again every frame (owner, 2026-12-16). Its still walls never move,
+ * so a shard whose moving walls stay further off changes no answer here.
  */
-export function motionKeyAt(at: Position, plane: number): number {
+export function motionKeyAt(at: Position, plane: number, margin?: number): number {
   let k = 0
   for (const e of moving) {
     if (e.item.plane !== plane || !regionHolds(e.item, at)) continue
+    if (margin !== undefined && !sweptNear(e, at, margin)) continue
     k += e.gen
   }
   return k
@@ -619,7 +628,11 @@ export function carEncloses(car: WallItem, base: Position, q: readonly number[])
  * are not built yet holds nothing.
  */
 export function movingEncloses(items: readonly WallItem[], base: Position, q: readonly number[]): WallItem | null {
-  for (const w of items) {
+  // Only moving walls hold, and those are never filed (wallsNear): the still shards near or far are passed by below.
+  const close = q.every(Number.isFinite) ? wallsNear(items, { x: base.x + BigInt(Math.round(q[0])), y: base.y + BigInt(Math.round(q[1])), z: base.z + BigInt(Math.round(q[2])) }, ZERO3, ZERO3) : null
+  const count = close ? close.list.length : items.length
+  for (let k = 0; k < count; k++) {
+    const w = items[close ? close.list[k] : k]
     if (w.inside) continue
     const e = entries.get(w.key)
     if (!e || e.first || e.movers.length === 0) continue
@@ -743,7 +756,12 @@ export function carMove(car: WallItem, from: ArrayLike<number>, to: ArrayLike<nu
 export function bodyItems(items: readonly WallItem[], base: Position, q: readonly number[], pad: number): WallItem[] {
   const cell = { x: base.x + BigInt(Math.round(q[0])), y: base.y + BigInt(Math.round(q[1])), z: base.z + BigInt(Math.round(q[2])) }
   const out: WallItem[] = []
-  for (const w of items) {
+  // Only the shards whose walls' box comes within the pad (wallsNear), as reachNear measures it.
+  const bp = Math.ceil(pad)
+  const close = wallsNear(items, cell, [-bp, -bp, -bp], [bp, bp, bp])
+  const count = close ? close.list.length : items.length
+  for (let k = 0; k < count; k++) {
+    const w = items[close ? close.list[k] : k]
     if (w.inside) continue
     // Its walls' bounds first, the cheaper question that turns most away; then its region.
     const held = entries.get(w.host ?? w.key)
@@ -775,7 +793,11 @@ export function bodySweep(base: Position, q: readonly number[], d: readonly numb
   const pad = Math.ceil(len) + 2
   // The whole gibson the segment starts in: what the region and box tests ask.
   const cell = { x: base.x + BigInt(Math.round(q[0])), y: base.y + BigInt(Math.round(q[1])), z: base.z + BigInt(Math.round(q[2])) }
-  for (const w of items) {
+  // Only the shards whose walls' box comes within the segment's pad of that gibson (wallsNear), as the box test below asks.
+  const close = wallsNear(items, cell, [-pad, -pad, -pad], [pad, pad, pad])
+  const count = close ? close.list.length : items.length
+  for (let k = 0; k < count; k++) {
+    const w = items[close ? close.list[k] : k]
     if (w.inside) continue
     if (only !== null && only.host !== w.key) continue
     if (!regionReached(w, cell)) continue
@@ -837,7 +859,11 @@ export function pushesAt(base: Position, q0: readonly number[], q: readonly numb
   const cell = { x: base.x + BigInt(Math.round(q[0])), y: base.y + BigInt(Math.round(q[1])), z: base.z + BigInt(Math.round(q[2])) }
   // The span's way in the shard's frame (its z turned), per gibson of the shard's unit below.
   const su = span ? [span.u[0] * span.len, span.u[1] * span.len, -span.u[2] * span.len] : null
-  for (const w of items) {
+  // Only moving walls push, and those are never filed (wallsNear): the still shards near or far are passed by below.
+  const close = wallsNear(items, cell, ZERO3, ZERO3)
+  const count = close ? close.list.length : items.length
+  for (let k = 0; k < count; k++) {
+    const w = items[close ? close.list[k] : k]
     if (w.inside || !regionReached(w, cell)) continue
     const held = entries.get(w.key)
     if (!held || held.movers.length === 0) continue
@@ -901,6 +927,188 @@ const spanEx = [0, 0, 0, 0, 0, 0]
 export const MAX_PUSH_DT = 0.25
 
 const entries = new Map<string, Entry>()
+
+/**
+ * Rises whenever `entries` changes (a shard's walls built, built again, let
+ * go, or all forgotten): a WallIndex made before is made again (wallIndex).
+ * What an entry already standing does in place (its first build failing,
+ * a retry clearing its miss) never turns an item wallsNear leaves out into
+ * one it must visit: such an entry is never indexed (indexable).
+ */
+let entriesEpoch = 0
+
+/**
+ * WALK's broad phase (owner, 2026-12-16: "optimize the collision detection
+ * logic so it's very light and holds great performance in the cyber city
+ * where there's a lot of shards"). Every question about the walls (a step,
+ * the ground, the eye, the body) used to look at every shard in the world in
+ * bigint, many times a frame: about 500 in the Cyber City. Now the walls
+ * already built, still, and standing as their item asks are filed once per
+ * list of walls in a grid (store/wallGrid.ts), as float boxes from an origin
+ * near the walker, and a question looks only at those near what it asks
+ * about, plus every shard that is not filed. Each one looked at is asked
+ * exactly as before, in the list's own order, so every answer, every tie
+ * and every wait is what looking at all of them gave.
+ *
+ * Left out, a filed shard is one the question would have passed by before
+ * it did anything: its walls' box (Entry `reach`, from its coordinate) is
+ * further from what is asked than any pad the question allows. So the
+ * question's own test turns it away, and its entryFor (it is built, the same
+ * build, not waiting, not missing a part, not starved, never moving) would
+ * have changed nothing.
+ *
+ * Not filed, so always looked at: a shard not built yet, or whose first
+ * build is on its way, or missing a part, or cut short, or built for another
+ * copy of the item; one with walls that move (its walls are not where its
+ * reach says, and asking it moves them: setWallTime); a door slab holding
+ * the walker (WallItem `inside`); a moving part (WallItem `host`); and one
+ * further than INDEX_FAR from the origin, past what a float holds exactly.
+ */
+interface WallIndex {
+  /** The `entries` it was made against (entriesEpoch). */
+  epoch: number
+  /** Where its boxes are measured from: the walker when it was made. */
+  origin: Position
+  /** The items always looked at, by index into the list, ascending. */
+  always: number[]
+  grid: WallGrid
+  /** The largest of the filed shards' mesh reach in gibsons (tolerance's `reach`): the pads questions allow grow with it. */
+  maxReach: number
+  /** Every item's key: measureStep's world, the shards whose walls are kept. */
+  keys: Set<string>
+}
+
+/** The indexes made, by list: the same list asked again finds its own. */
+const indexes = new WeakMap<readonly WallItem[], WallIndex>()
+
+/** A list shorter than this is looked at whole: filing it costs more than it saves (a frame's body list, store/useWalk.ts). */
+export const INDEX_MIN = 32
+let indexMin = INDEX_MIN
+
+/** How far from an index's origin, in gibsons, a box or a question is measured in floats; past it, it is looked at the old way. 2^50, well inside a float's 2^53. */
+const INDEX_FAR = 2 ** 50
+const INDEX_FAR_N = 2n ** 50n
+
+/** How much wider than its own test allows a question looks, in gibsons: float rounding in the tests themselves never meets it. */
+const INDEX_SLACK = 4
+
+/** Whether `e`, standing for `w`, can be filed (WallIndex): built, still, and nothing about it that asking would change. */
+function indexable(w: WallItem, e: Entry | undefined): e is Entry & { reach: NonNullable<Entry['reach']> } {
+  if (!e || w.inside || w.host !== undefined) return false
+  // The build entryFor would hand back for this very item, from now on (`seen` changes with every list, so it is not relied on).
+  if (e.shard !== w.shard || !(e.item === w || e.where === whereOf(w))) return false
+  if (e.first || !e.reach || e.missingAt !== null || e.starved || e.nextWalk || e.stale) return false
+  // Moving walls are not where `reach` was measured, and asking for them moves them (freshen).
+  for (let n = 0; n < e.movers.length; n++) if (e.movers[n].m.placements.length > 0) return false
+  return true
+}
+
+/**
+ * Whether `w`, not indexable, can be filed by its region instead: every question about the walls asks first whether
+ * its region meets what it asks about, and does nothing else with a shard whose region does not (never builds it,
+ * never waits on it). Not a look drawn whole (`uncut`, no region), a door slab holding the walker, a moving part, or
+ * a shard with walls that move (movingEncloses asks those without a region).
+ */
+function regionFiled(w: WallItem, e: Entry | undefined): boolean {
+  if (w.uncut || w.inside || w.host !== undefined) return false
+  if (e) for (let n = 0; n < e.movers.length; n++) if (e.movers[n].m.placements.length > 0) return false
+  return true
+}
+
+/** The index of `items`, made now if it has none, if `entries` changed since, or if `from` is too far from its origin. */
+function wallIndex(items: readonly WallItem[], from: Position): WallIndex {
+  const held = indexes.get(items)
+  if (held && held.epoch === entriesEpoch && farFrom(held.origin, from) < INDEX_FAR) return held
+  const origin = { x: from.x, y: from.y, z: from.z }
+  const lo = new Float64Array(items.length * 3), hi = new Float64Array(items.length * 3)
+  const filed: number[] = []
+  const always: number[] = []
+  const keys = new Set<string>()
+  let maxReach = 0
+  items.forEach((w, i) => {
+    keys.add(w.key)
+    const e = entries.get(w.key)
+    let box: bigint[]
+    const walls = indexable(w, e)
+    if (walls) {
+      const at = e.place.at
+      box = [at.x + e.reach.lo.x - origin.x, at.y + e.reach.lo.y - origin.y, at.z + e.reach.lo.z - origin.z, at.x + e.reach.hi.x - origin.x, at.y + e.reach.hi.y - origin.y, at.z + e.reach.hi.z - origin.z]
+    } else if (regionFiled(w, e)) {
+      // Not built yet, waiting, missing a part or cut short: every question asks its region first, before anything
+      // else (regionReached, regionMeets), so its region (a gibson either side, as they ask it) is where it can matter.
+      const h = BigInt(w.height)
+      const base = { x: (w.at.x >> h) << h, y: (w.at.y >> h) << h, z: (w.at.z >> h) << h }
+      const side = 1n << h
+      box = [base.x - 1n - origin.x, base.y - 1n - origin.y, base.z - 1n - origin.z, base.x + side - origin.x, base.y + side - origin.y, base.z + side - origin.z]
+    } else { always.push(i); return }
+    if (box.some((v) => v < -INDEX_FAR_N || v > INDEX_FAR_N)) { always.push(i); return }
+    for (let q = 0; q < 3; q++) { lo[i * 3 + q] = Number(box[q]); hi[i * 3 + q] = Number(box[3 + q]) }
+    filed.push(i)
+    if (!walls) return
+    const m = e.mesh
+    const reach = m.min && m.max ? Math.max(...m.min.map(Math.abs), ...m.max.map(Math.abs)) * 2 ** e.shard.unit : 0
+    if (reach > maxReach) maxReach = reach
+  })
+  const made: WallIndex = { epoch: entriesEpoch, origin, always, grid: buildWallGrid(lo, hi, filed), maxReach, keys }
+  indexes.set(items, made)
+  return made
+}
+
+/** The larger axis distance between two places, as a float (only ever compared with INDEX_FAR). */
+function farFrom(a: Position, b: Position): number {
+  const dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z
+  return Math.max(Math.abs(Number(dx)), Math.abs(Number(dy)), Math.abs(Number(dz)))
+}
+
+/**
+ * Whether wallsNear picks at all (off, every question looks at every shard, as before), and from how long a list
+ * (INDEX_MIN). For tests: they compare the two, and file their small scenes too.
+ */
+let indexOn = true
+export function setWallIndex(on: boolean, min: number = INDEX_MIN): void {
+  indexOn = on
+  indexMin = min
+}
+
+/** How many questions wallsNear picked for, how many shards they looked at, and how many their lists held: for tests. */
+const looked = { asked: 0, looked: 0, of: 0 }
+export function wallsLookedAt(): Readonly<typeof looked> {
+  return { ...looked }
+}
+
+/** A box of no size: a question about one point (wallsNear). */
+const ZERO3: readonly number[] = [0, 0, 0]
+
+/** What wallsNear hands back: the items to look at, and the world they were picked from. */
+interface Near { list: number[]; keys: Set<string> }
+
+/**
+ * The items of `items` a question about the box `from` plus `lo`..`hi`
+ * (gibsons, per cyberspace axis; the question's whole reach, every pad its
+ * own test allows included) must look at, by index, ascending: every item
+ * but the filed ones whose walls' box is further from it than INDEX_SLACK
+ * (WallIndex). With `tolFor`, a pad that grows with a shard's measuring
+ * tolerance (tolerance) for a step that long is allowed too: the box is
+ * widened by twice the largest any filed shard can have. Null when the list is
+ * short (INDEX_MIN) or the question reaches past INDEX_FAR: look at them
+ * all, as before.
+ */
+function wallsNear(items: readonly WallItem[], from: Position, lo: readonly number[], hi: readonly number[], tolFor: number | null = null): Near | null {
+  if (!indexOn || items.length < indexMin) return null
+  const ix = wallIndex(items, from)
+  const fx = Number(from.x - ix.origin.x), fy = Number(from.y - ix.origin.y), fz = Number(from.z - ix.origin.z)
+  // Twice the tolerance: a step's test pads both its box and its own length by it (measureStep).
+  const pad = INDEX_SLACK + (tolFor === null ? 0 : 2 * Math.ceil(Math.max(ON_FACE, (ix.maxReach + tolFor) * 2 ** -48)))
+  const qlo = [fx + lo[0] - pad, fy + lo[1] - pad, fz + lo[2] - pad]
+  const qhi = [fx + hi[0] + pad, fy + hi[1] + pad, fz + hi[2] + pad]
+  for (let q = 0; q < 3; q++) if (!(Math.abs(qlo[q]) < INDEX_FAR && Math.abs(qhi[q]) < INDEX_FAR)) return null
+  const list = queryWallGrid(ix.grid, qlo, qhi, ix.always.slice())
+  list.sort((a, b) => a - b)
+  looked.asked++
+  looked.looked += list.length
+  looked.of += items.length
+  return { list, keys: ix.keys }
+}
 
 /** The share reserved for your own shards and those of authors you follow: no stranger can spend it. */
 export const TRUSTED_BUDGET = 60_000
@@ -1180,6 +1388,7 @@ export function entryFor(w: WallItem): Entry {
   }
   const e = build(w, [], false, !!w.shard.parts?.length)
   entries.set(w.key, e)
+  entriesEpoch++
   // What the build it replaces held comes back: it stands no more.
   const back = release(held?.spend)
   resolveInto(w, e, true)
@@ -1258,7 +1467,7 @@ function resolveInto(w: WallItem, e: Entry, quick = false): void {
     // nothing outstanding, it is walkable until budget comes back.
     if (e.first && poolBusy(pool)) { e.deferred = true; return }
     e.deferred = false
-    if (entries.get(w.key) === e) entries.set(w.key, build(w, [], true))
+    if (entries.get(w.key) === e) { entries.set(w.key, build(w, [], true)); entriesEpoch++ }
     landed()
     return
   }
@@ -1320,7 +1529,7 @@ function resolveInto(w: WallItem, e: Entry, quick = false): void {
     const next = build(w, placed, starved)
     if (nextWalk) next.nextWalk = true
     // It stands, and holds what it spent; or it was replaced meanwhile, and what it spent goes back.
-    if (entries.get(w.key) === e) { next.spend = spend; entries.set(w.key, next) }
+    if (entries.get(w.key) === e) { next.spend = spend; entries.set(w.key, next); entriesEpoch++ }
     else release(spend)
     landed()
     // Replaced or taken away meanwhile: what it gave back still goes to the
@@ -1437,6 +1646,7 @@ function later(fn: (idle?: IdleDeadline) => void): void {
 /** Forget every shard's walls: for tests, and an identity switch has no need of them either. */
 export function clearWalls(): void {
   entries.clear()
+  entriesEpoch++
   restEntries.clear()
   moving.clear()
   restBytes = 0
@@ -1684,9 +1894,15 @@ function widthHit(mesh: WallMesh, o: readonly [number, number, number], i: 0 | 1
   return t
 }
 
+/**
+ * The world measureStep last let go the walls of shards outside of (`keys`), and `entries` as it was then
+ * (entriesEpoch): asked of the same world with the walls unchanged, there is nothing more to let go. A world
+ * gathered by one measure (a short list) is never the same set again, so it is always asked, as before.
+ */
+const swept: { keys: Set<string> | null; epoch: number } = { keys: null, epoch: -1 }
+
 /** stepLimit's measure, before it is turned into whole gibsons. */
 function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint, items: readonly WallItem[], stand: boolean | AxisDirection, skip: WallSkip = null, up: AxisDirection | null = null, rise = 0): StepMeasure {
-  const keep = new Set<string>()
   let best: number | null = null
   /** Whether the face that stops the step belongs to an object no one can see, the shard itself or a part it places. */
   let bestUnseen = false
@@ -1708,8 +1924,19 @@ function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint
   const gravity = stand === true ? WORLD_DOWN : stand || null
   // GRAVITY's question: this step goes down.
   const down = gravity !== null && axis === gravity.axis && dir === gravity.dir
-  for (const w of items) {
-    keep.add(w.key)
+  // Only the shards near the step (wallsNear): its gibsons along `axis`, and the box test's pad (rise's gibson, and the
+  // tolerance's, which wallsNear adds twice: once across, once past the end of the step it lengthens).
+  const reachAlong = dir * (Number(length) + 1)
+  const qlo = [-1, -1, -1], qhi = [1, 1, 1]
+  qlo[i] = Math.min(0, reachAlong) - 1
+  qhi[i] = Math.max(0, reachAlong) + 1
+  const near = wallsNear(items, from, qlo, qhi, Number(length))
+  // The shards in the world, whose walls are kept (below): the list's own, or gathered as they are looked at.
+  const keep = near ? near.keys : new Set<string>()
+  const count = near ? near.list.length : items.length
+  for (let k = 0; k < count; k++) {
+    const w = items[near ? near.list[k] : k]
+    if (!near) keep.add(w.key)
     // A shard whose region this step cannot enter cannot hold it: not built,
     // and nothing it places resolved, until a step can.
     if (!regionReached(w, from, axis, dir, length)) continue
@@ -1777,10 +2004,15 @@ function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint
   }
   // A face in your own plane holds you when the space a hair above you is open.
   if (planes.length > 0 && openAbove(from, items, { axis, dir: dir < 0 ? 1 : -1 })) { best = 0; bestTol = planes[0].tol; by = planes[0].w; bestUnseen = planes[0].unseen }
-  // Shards no longer in the world: what their builds held of this WALK's pools comes back.
-  const back = new Set<Pool>()
-  for (const [k, gone] of entries) if (!keep.has(k)) { entries.delete(k); for (const p of release(gone.spend)) back.add(p) }
-  for (const p of back) reviveStarved(p)
+  // Shards no longer in the world: what their builds held of this WALK's pools comes back. Asked again only when the
+  // world or the walls changed since the last time it was asked of this world: nothing is let go twice.
+  if (keep !== swept.keys || swept.epoch !== entriesEpoch) {
+    const back = new Set<Pool>()
+    for (const [k, gone] of entries) if (!keep.has(k)) { entries.delete(k); entriesEpoch++; for (const p of release(gone.spend)) back.add(p) }
+    swept.keys = keep
+    swept.epoch = entriesEpoch
+    for (const p of back) reviveStarved(p)
+  }
   return { best, bestTol, by, bestUnseen, wait, middle }
 }
 
@@ -1914,7 +2146,14 @@ function eyeCore(from: Position, lead: readonly [number, number, number], eye: r
   const near: EyeNear[] = []
   const nrm = [0, 0, 0]
   let reach = len
-  for (const w of items) {
+  // Only the shards near the lines (wallsNear): their box as apartBy measures it, with the widest band, and a shard's
+  // tolerance, which wallsNear allows for.
+  const qlo = [0, 1, 2].map((q) => Math.min(lead[q], lead[q] + ext[q], 0) - margin - extra - 1)
+  const qhi = [0, 1, 2].map((q) => Math.max(lead[q], lead[q] + ext[q], 0) + margin + extra + 1)
+  const close = wallsNear(items, from, qlo, qhi, 0)
+  const count = close ? close.list.length : items.length
+  for (let k = 0; k < count; k++) {
+    const w = items[close ? close.list[k] : k]
     if (!regionMeets(w, wide.lo, wide.hi)) continue
     const e = entryFor(w)
     // Its first build is on its way: the eye waits at the walker, as a step waits (stepLimit), if it meets the line.
@@ -2208,7 +2447,12 @@ function groundNear(from: Position, lo: readonly number[], hi: readonly number[]
   const bhi = { x: from.x + BigInt(Math.ceil(hi[0])), y: from.y + BigInt(Math.ceil(hi[1])), z: from.z + BigInt(Math.ceil(hi[2])) }
   const near: GroundNear[] = []
   let tol = 0
-  for (const w of items) {
+  // WALK's own walls: only the shards near the box (wallsNear), its test's gibson either side included. Another
+  // lookup (restDrop's) keeps walls of its own, so it looks at every shard, as before.
+  const close = lookup === entryFor ? wallsNear(items, from, [lo[0] - 1, lo[1] - 1, lo[2] - 1], [hi[0] + 1, hi[1] + 1, hi[2] + 1]) : null
+  const count = close ? close.list.length : items.length
+  for (let k = 0; k < count; k++) {
+    const w = items[close ? close.list[k] : k]
     if (w.inside || !regionMeets(w, blo, bhi)) continue
     const e = lookup(w)
     if (e.first) { if (out) out.pending = true; return null }
@@ -2675,7 +2919,11 @@ export function underSolid(from: Position, items: readonly WallItem[], down: Axi
   const i = AXIS_INDEX[up.axis]
   const s = renderSign(up)
   let face: WallItem | null = null
-  for (const w of items) {
+  // Only the shards whose walls' box holds `from` can (wallsNear).
+  const close = wallsNear(items, from, ZERO3, ZERO3)
+  const count = close ? close.list.length : items.length
+  for (let k = 0; k < count; k++) {
+    const w = items[close ? close.list[k] : k]
     // As stepLimit: only a shard whose region you are in, and one whose first
     // build is on its way is waited for (takeWallWait) rather than passed.
     // A door slab holding the walker: its faces let them go (WallItem `inside`).
@@ -2705,7 +2953,11 @@ export function underSolid(from: Position, items: readonly WallItem[], down: Axi
 function openAbove(from: Position, items: readonly WallItem[], up: AxisDirection = UP_Y): boolean {
   const i = AXIS_INDEX[up.axis]
   const s = renderSign(up)
-  for (const w of items) {
+  // Only the shards whose walls' box holds `from` can (wallsNear).
+  const close = wallsNear(items, from, ZERO3, ZERO3)
+  const count = close ? close.list.length : items.length
+  for (let k = 0; k < count; k++) {
+    const w = items[close ? close.list[k] : k]
     // A door slab holding the walker: its faces let them go (WallItem `inside`).
     if (w.inside || !regionReached(w, from)) continue
     const e = entryFor(w)
@@ -2847,12 +3099,35 @@ export function wallItemsAt(plane: number, from: Position): WallItem[] {
   const all = wallItems(plane)
   // Only a door closed with CLOSE, a built-in look or a door depends on where
   // the walker stands; where none of them lets the walker go or holds them,
-  // the walls are wallItems' own list, with nothing copied.
-  if (!all.some((w) => closedDoorLets(w, from) || ((w.uncut || w.door) && enclosesWalker(w, from)))) return all
-  return all
+  // the walls are wallItems' own list, with nothing copied. Those are picked
+  // out once per list (a frame asks this many times), and each is asked here
+  // as before.
+  let at = doorsAt
+  if (!at || at.all !== all) {
+    const doors: number[] = []
+    all.forEach((w, i) => { if (w.closedRoom !== undefined || w.uncut || w.door) doors.push(i) })
+    at = doorsAt = { all, doors, says: '', out: all }
+  }
+  let says = ''
+  for (const i of at.doors) {
+    const w = all[i]
+    const lets = closedDoorLets(w, from)
+    const holds = !lets && (w.uncut || w.door) && enclosesWalker(w, from)
+    if (lets || holds) says += `${i}${lets ? 'L' : 'H'},`
+  }
+  if (says === '') return all
+  // The same doors letting the walker go and holding it as the last time: the same list, so a frame's questions find
+  // the index made for it (wallsNear), and a caller holding it holds one that is still right.
+  if (says === at.says) return at.out
+  at.says = says
+  at.out = all
     .filter((w) => !closedDoorLets(w, from))
     .map((w) => ((w.uncut || w.door) && enclosesWalker(w, from) ? { ...w, inside: true } : w))
+  return at.out
 }
+
+/** wallItemsAt's picks from the list it last read: which of its items are doors and looks, and the list it gave for which of them let the walker go or held it. */
+let doorsAt: { all: WallItem[]; doors: number[]; says: string; out: WallItem[] } | null = null
 
 /**
  * The boxes the walls of `items` have resolved, in whole gibsons, absolute

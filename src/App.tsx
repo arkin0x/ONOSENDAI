@@ -75,6 +75,7 @@ import { parseDemoRoute } from './lib/demoRoute'
 import { startWorkshopRoute } from './lib/workshopRoute'
 import { restoreAfterUnfinishedTour, useDemo } from './store/useDemo'
 import { ToastChip } from './hud/ToastChip'
+import { BlueprintUnlockChip } from './hud/BlueprintUnlockChip'
 import { SignerStuckChip, SignerUiHost } from './hud/SignerControls'
 import { TutorialToast } from './hud/TutorialToast'
 import { watchTutorialToast } from './tutorial/toast'
@@ -673,6 +674,8 @@ export default function App(): JSX.Element {
             toast: <>
               {/* A remote signer that let a move run out of time: LOG OUT or PAIR AGAIN from here (SignerControls.tsx). */}
               <SignerStuckChip />
+              {/* A blueprint just earned: its picture, its name and OPEN, until opened or put away (hud/BlueprintUnlockChip.tsx). */}
+              <BlueprintUnlockChip />
               <ToastChip />
               {/* Haven't finished the tutorial yet? START or LATER (tutorial/toast.ts). */}
               <TutorialToast />

@@ -48,6 +48,7 @@ import { claimMouseLock, closeAndRecapture, escFreedMouse, LOCKED_HINT, lockWant
 import { escapeTop, topEscape, useEscape } from '../hooks/useEscape'
 import { isShardOfferKey } from '../hud/shardOffer'
 import { openOfferByKey } from '../hud/ShardOfferChip'
+import { openUnlockByKey } from '../hud/BlueprintUnlockChip'
 import { leaveTerrain } from '../store/padMode'
 import { customModesApply } from '../store/modeOrder'
 import { useTutorial } from '../store/useTutorial'
@@ -1090,6 +1091,8 @@ export function terrainKeys(on: EventTarget): () => void {
     // OPEN chip cannot be clicked (hud/ShardOfferChip.tsx openOfferByKey). Nothing offered, or under a card, it is left alone.
     // Past the tour only: on the teaching list Y is still WALK's (store/padMode.ts MODE_HOTKEYS).
     if (isShardOfferKey(e.code) && customModesApply() && openOfferByKey(e.repeat)) { take(); return }
+    // The same key with no shard offered and a NEW BLUEPRINT chip up: that blueprint opens in the bag (hud/BlueprintUnlockChip.tsx).
+    if (isShardOfferKey(e.code) && customModesApply() && openUnlockByKey(e.repeat)) { take(); return }
     if (st.sheet) return
     // Looking back along your chain from MAIN (store/mainHistory.ts): R (SMASH), G (SURVEY), Q and E come back to the
     // latest, and only that. The next press acts, at your head. G with the survey card open is the card's (it closes,

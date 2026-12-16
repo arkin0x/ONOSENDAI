@@ -13,6 +13,8 @@
 @import './hud/ui/chamfer.css';
 /* The deploy cards' animations, each scoped to its own SVG (hud/deploy/cardArt.tsx). */
 @import './hud/deploy/cardArt.css';
+/* NEW BLUEPRINT: the chip for a blueprint just earned and its one moment (hud/BlueprintUnlockChip.tsx). */
+@import './hud/blueprint/unlock.css';
 
 :root {
   --bg: #05070d;

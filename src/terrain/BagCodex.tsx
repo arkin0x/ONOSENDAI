@@ -15,21 +15,25 @@
  * (the chain is read a slice at a time when the tab opens: store/codexFinds.ts).
  *
  * Private by default: nothing here is published. A found entry tapped is picked; PIN in the line over the tiles puts
- * it on your profile, UNPIN takes it off (store/codexPins.ts: one signature, your kind 0, the main relay alone).
+ * it on your profile, UNPIN takes it off (store/codexPins.ts: one signature, your kind 0, the main relay alone). PIN
+ * is offered in LIVE alone, once your pins are read; in LOCAL it stands off, with nothing said.
+ *
+ * LANDFALLS shows the LANDFALLS_SHOWN most recent, newest first, under the count of them all: a long chain may have
+ * hundreds, and each is a globe drawn. Tiles are drawn again only when what they show changed (memo).
  */
 
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { Landmark, Layers, Pickaxe, Pin, PinOff } from 'lucide-react'
 import {
   CODEX_SECTIONS, FAMOUS_BLOCKS, NEBULA_ENTRIES, RARE_ENTRIES, heightWords, landfallEntry, landfallsOf, rareFirstKey,
-  type CodexEntry, type CodexSection,
+  type ChainFinds, type CodexEntry, type CodexSection,
 } from '../lib/codex'
 import { totalsOf } from '../lib/miningRecord'
 import { useCyberspace } from '../store/useCyberspace'
-import { useCodexFinds, readCodexFinds } from '../store/codexFinds'
+import { useCodexFinds, readCodexFinds, stopCodexFinds } from '../store/codexFinds'
 import { loadPins, togglePin, useCodexPins } from '../store/codexPins'
 import { startCodexPins } from '../store/codexPinsLive'
-import { miningRecordFor, useMiningStats } from '../store/miningStats'
+import { miningRecordFor, nudgeMining, useMiningStats } from '../store/miningStats'
 import { ChipTabs, type ChipTab } from '../hud/ui/ChipTabs'
 import { CodexArt } from '../hud/CodexArt'
 import { MiningStats, dateWords } from '../hud/MiningPanel'
@@ -47,8 +51,8 @@ export function resetCodexSection(): void {
   lastSection = 'ground'
 }
 
-/** PIN's tooltip with nothing found picked. */
-export const PICK_FIRST = 'Choose something you found'
+/** The most landfalls drawn: the most recent. */
+export const LANDFALLS_SHOWN = 24
 
 /** One tile: an entry, whether found and when, its place (a landfall's), whether pinned. */
 interface Tile { entry: CodexEntry; first: number | null; found: boolean; coordHex?: string }
@@ -59,12 +63,16 @@ export function BagCodex(): JSX.Element {
   const show = (s: CodexSection): void => { lastSection = s; setSection(s); setPicked(null) }
   const me = useCyberspace((s) => s.identity.pubkey)
   const events = useCyberspace((s) => s.events)
-  // What the chain proves, read from where it was left as it grows.
+  const live = useCyberspace((s) => s.live)
+  // What the chain proves, read from where it was left as it grows; the read stops when the CODEX closes.
   useEffect(() => {
     if (me) void readCodexFinds(me, useCyberspace.getState().actions())
+    return () => stopCodexFinds()
   }, [me, events])
-  // Your pins, as your profile says (a read, never a signature).
-  useEffect(() => { startCodexPins(); void loadPins() }, [me])
+  // Your pins, as your profile says (a read, never a signature): again on going LIVE, so PIN comes on there.
+  useEffect(() => { startCodexPins(); void loadPins() }, [me, live])
+  // The rare blocks' dates are the MINING record's: the other devices' read in (never a write), as MINING does.
+  useEffect(() => { if (me) nudgeMining('panel') }, [me])
   useEscape('modal', picked !== null, () => setPicked(null))
   return (
     <div className="codex">
@@ -83,34 +91,16 @@ function EntriesSection({ section, picked, onPick }: { section: Exclude<CodexSec
   const me = useCyberspace((s) => s.identity.pubkey)
   const owner = useCodexFinds((s) => s.owner)
   const finds = useCodexFinds((s) => s.finds)
-  useMiningStats((s) => s.flips)
+  const flips = useMiningStats((s) => s.flips)
   const ours = owner === me
-  const firsts = ours ? finds.firsts : {}
-  const groups: Array<{ word: string; tiles: Tile[]; total: number | null }> = []
-  if (section === 'ground') {
-    const rec = miningRecordFor(me)
-    const mined = totalsOf(rec).k
-    groups.push({ word: 'NEBULAS', total: NEBULA_ENTRIES.length, tiles: NEBULA_ENTRIES.map((e) => ({ entry: e, first: firsts[e.id] ?? null, found: firsts[e.id] !== undefined })) })
-    groups.push({
-      word: 'RARE BLOCKS',
-      total: RARE_ENTRIES.length,
-      tiles: RARE_ENTRIES.map((e) => {
-        const first = rec.first[rareFirstKey(e.block)] ?? null
-        return { entry: e, first, found: (mined[e.block] ?? 0) > 0 || first !== null }
-      }),
-    })
-  } else {
-    groups.push({ word: 'FAMOUS BLOCKS', total: FAMOUS_BLOCKS.length, tiles: FAMOUS_BLOCKS.map((e) => ({ entry: e, first: firsts[e.id] ?? null, found: firsts[e.id] !== undefined })) })
-    const landfalls = ours ? landfallsOf(finds) : []
-    groups.push({ word: 'LANDFALLS', total: null, tiles: landfalls.map((a) => ({ entry: landfallEntry(a.height), first: a.first, found: true, coordHex: a.coordHex })) })
-  }
+  const groups = useMemo(() => groupsOf(section, me, ours ? finds : null), [section, me, ours, finds, flips])
   const pick = groups.flatMap((g) => g.tiles).find((t) => t.found && t.entry.id === picked) ?? null
   return (
     <>
       <PinLine pick={pick?.entry ?? null} />
       <div className="codex__scroll">
         {groups.map((g) => {
-          const found = g.tiles.filter((t) => t.found).length
+          const found = g.total === null ? g.count : g.tiles.filter((t) => t.found).length
           return (
             <section key={g.word} className="codex__group" aria-label={g.word}>
               <h3 className="bagsection codex__head">
@@ -131,12 +121,44 @@ function EntriesSection({ section, picked, onPick }: { section: Exclude<CodexSec
   )
 }
 
+interface Group { word: string; tiles: Tile[]; total: number | null; count: number }
+
+/** A section's groups and their tiles: `finds` null when the chain read is not yours (yet). */
+function groupsOf(section: Exclude<CodexSection, 'mining'>, me: string, finds: ChainFinds | null): Group[] {
+  const firsts = finds?.firsts ?? {}
+  const groups: Group[] = []
+  if (section === 'ground') {
+    const rec = miningRecordFor(me)
+    const mined = totalsOf(rec).k
+    groups.push({ word: 'NEBULAS', total: NEBULA_ENTRIES.length, count: 0, tiles: NEBULA_ENTRIES.map((e) => ({ entry: e, first: firsts[e.id] ?? null, found: firsts[e.id] !== undefined })) })
+    groups.push({
+      word: 'RARE BLOCKS',
+      total: RARE_ENTRIES.length,
+      count: 0,
+      tiles: RARE_ENTRIES.map((e) => {
+        const first = rec.first[rareFirstKey(e.block)] ?? null
+        return { entry: e, first, found: (mined[e.block] ?? 0) > 0 || first !== null }
+      }),
+    })
+  } else {
+    groups.push({ word: 'FAMOUS BLOCKS', total: FAMOUS_BLOCKS.length, count: 0, tiles: FAMOUS_BLOCKS.map((e) => ({ entry: e, first: firsts[e.id] ?? null, found: firsts[e.id] !== undefined })) })
+    const landfalls = finds ? landfallsOf(finds) : []
+    const recent = landfalls.slice(-LANDFALLS_SHOWN).reverse()
+    groups.push({ word: 'LANDFALLS', total: null, count: landfalls.length, tiles: recent.map((a) => ({ entry: landfallEntry(a.height), first: a.first, found: true, coordHex: a.coordHex })) })
+  }
+  return groups
+}
+
 /** A found entry's line under its name: when you first found it ('' when the date was never kept). */
 function firstWords(first: number | null): string {
   return first === null ? '' : dateWords(first) ?? ''
 }
 
-function CodexTile({ tile, picked, onPick }: { tile: Tile; picked: boolean; onPick: (id: string | null) => void }): JSX.Element {
+/** Drawn again only when what it shows changed: a read of the chain hands back new tiles each time it is shown. */
+const sameTile = (a: Tile, b: Tile): boolean => a.entry.id === b.entry.id && a.first === b.first && a.found === b.found && a.coordHex === b.coordHex
+const CodexTile = memo(CodexTileOf, (a, b) => a.picked === b.picked && a.onPick === b.onPick && sameTile(a.tile, b.tile))
+
+function CodexTileOf({ tile, picked, onPick }: { tile: Tile; picked: boolean; onPick: (id: string | null) => void }): JSX.Element {
   const pinned = useCodexPins((s) => s.pins.includes(tile.entry.id))
   const { entry, found } = tile
   if (!found) {
@@ -179,8 +201,8 @@ function PinLine({ pick }: { pick: CodexEntry | null }): JSX.Element {
   const loaded = useCodexPins((s) => s.loaded)
   const live = useCyberspace((s) => s.live)
   const pinned = useCodexPins((s) => (pick ? s.pins.includes(pick.id) : false))
-  // In LOCAL the button stays pressable, to say why nothing can be pinned there; LIVE, once your pins are read.
-  const ready = pick !== null && busy === null && (!live || loaded)
+  // LIVE alone, once your pins are read; in LOCAL it stands off, with nothing said.
+  const ready = pick !== null && busy === null && live && loaded
   const Icon = pinned ? PinOff : Pin
   return (
     <div className={`terrain-sheet__sub bagpick codex__pinline${pick ? ' is-picked' : ''}`} role="status">
@@ -192,7 +214,7 @@ function PinLine({ pick }: { pick: CodexEntry | null }): JSX.Element {
           type="button"
           className="bagpick__btn bagpick__place chamfered codex__pin"
           disabled={!ready}
-          title={!pick ? PICK_FIRST : pinned ? 'Take it off your profile' : 'Show it on your profile'}
+          title={!ready ? undefined : pinned ? 'Take it off your profile' : 'Show it on your profile'}
           onClick={(ev) => { ev?.currentTarget?.blur?.(); if (pick) void togglePin(pick.id) }}
         >
           <Icon size={13} strokeWidth={2.25} aria-hidden />

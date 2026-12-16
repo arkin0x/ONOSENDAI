@@ -34,12 +34,12 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { emptyInventory } from '../../lib/terrain/terrainDb'
 import { InventorySheet } from '../TerrainView'
 import { bagClosed, useBagOpen } from '../bagOpen'
-import { resetCodexSection } from '../BagCodex'
+import { LANDFALLS_SHOWN, resetCodexSection } from '../BagCodex'
 import { useCodexFinds } from '../../store/codexFinds'
 import { forgetPins, setPinDeps, useCodexPins } from '../../store/codexPins'
 import { localFor, miningRecordFor, noteMining, setMiningDeps } from '../../store/miningStats'
 import { totalsOf } from '../../lib/miningRecord'
-import { emptyFinds, readFinds, PIN_FIELD } from '../../lib/codex'
+import { emptyFinds, readFinds, PIN_FIELD, type ChainFinds } from '../../lib/codex'
 import type { ActionEvent, NostrEvent } from '../../lib/events'
 
 const ME = useCyberspace.getInitialState().identity.pubkey
@@ -96,7 +96,7 @@ beforeEach(() => {
   setPinDeps({
     self: () => ME,
     live: () => true,
-    readProfile: async () => ({ event: profile, trouble: false }),
+    readProfile: async () => ({ event: profile, trouble: false, heard: true }),
     sign: async (t) => ({ ...t, id: `s${sent.length}`, pubkey: ME, sig: 's' }),
     publish: async (ev) => { sent.push(ev); profile = ev; return { ok: true } },
     now: () => DEC15 * 1000,
@@ -220,4 +220,42 @@ describe('PIN', () => {
       expect(PIN_FIELD in JSON.parse(sent[1]!.content)).toBe(false)
     } finally { await m.unmount() }
   })
+
+  it('in LOCAL PIN stands off with a found entry picked, and nothing is said; going LIVE turns it on without opening the CODEX again', async () => {
+    useCyberspace.setState({ live: false })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      const pin = (): Host => m.all().find((h) => h.type === 'button' && has(h, 'codex__pin'))!
+      expect(pin().props.title).toBeUndefined()
+      const glow = m.all().find((h) => h.type === 'button' && has(h, 'codex__hit') && textOf(h).startsWith('Glowcore'))!
+      ;(glow.props.onClick as (e: unknown) => void)({})
+      await new Promise((r) => setTimeout(r, 5))
+      expect(pin().props.disabled).toBe(true)
+      expect(pin().props.title).toBeUndefined()
+      expect(m.all().find((h) => has(h, 'codex__pinline'))!.children.map(textOf).join('|')).toMatch(/^Glowcore\|PIN$/)
+      expect(m.all().map(textOf).join(' ')).not.toMatch(/LIVE|Switch|Choose|try again|in a moment/i)
+      expect(sent).toHaveLength(0)
+      useCyberspace.setState({ live: true })
+      await new Promise((r) => setTimeout(r, 20))
+      expect(pin().props.disabled).toBe(false)
+    } finally { await m.unmount() }
+  })
 })
+
+describe('LANDFALLS', () => {
+  it('a long chain\'s hundreds of landfalls: the most recent drawn, newest first, under the count of them all', async () => {
+    const finds: ChainFinds = { ...emptyFinds(), count: 1, arrivals: {} }
+    for (let i = 0; i < 300; i++) finds.arrivals[700_000 + i] = { height: 700_000 + i, first: DEC14 + i, landfall: true, coordHex: at(8, i) }
+    useCodexFinds.setState({ owner: ME, finds, reading: false })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await section(m, 'LANDMARKS')
+      expect(heads(m)).toEqual(['FAMOUS BLOCKS0 / 6', 'LANDFALLS300'])
+      const shown = found(m)
+      expect(shown).toHaveLength(LANDFALLS_SHOWN)
+      expect(textOf(shown[0]!)).toMatch(/^Block 700,299/)
+      expect(textOf(shown[LANDFALLS_SHOWN - 1]!)).toMatch(new RegExp(`^Block 700,${300 - LANDFALLS_SHOWN}`))
+    } finally { await m.unmount() }
+  })
+})
+

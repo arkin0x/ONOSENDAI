@@ -3,7 +3,7 @@
  * the app's own stylesheet, at 360x800 and 412x915 phones, 844x390 and 740x360 phones on their side, and a 1280x800
  * desktop:
  *
- * - the five worded tabs (MINING, BLUEPRINTS, SHARDS, ITEMS, MAKE) stand on one line, each word whole, inside the
+ * - the six worded tabs (MINING, BLUEPRINTS, SHARDS, ITEMS, CODEX, MAKE) stand on one line, each word whole, inside the
  *   card; MAKE's B printed with a mouse only;
  * - on MAKE the card stands exactly where it stands on MINING (no jump), on the screen and above the hotbar, with
  *   only the hotbar beside it; every tile wears an 80px picture, its word whole, none past the card's sides; PLACED BY
@@ -254,7 +254,7 @@ function onlyTheHotbar(m: Measure, w: number, h: number): void {
 }
 
 /** Six worded tabs on one line (CODEX joined, 2026-12-16), each whole and inside the card; MAKE's B printed with a mouse only. */
-function fiveTabs(m: Measure, touch: boolean): void {
+function sixTabs(m: Measure, touch: boolean): void {
   expect(m.tabs.map((x) => x.word)).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'CODEX', 'MAKE'])
   expect(m.tabs.filter((x) => !x.fits).map((x) => x.word)).toEqual([])
   expect(new Set(m.tabs.map((x) => x.top)).size).toBe(1)
@@ -268,10 +268,10 @@ function fiveTabs(m: Measure, touch: boolean): void {
 
 describe.skipIf(!HAVE_CHROMIUM)('the BAG with MAKE in a real browser', () => {
   for (const [name, w, h, touch] of SIZES) {
-    it(`${name}: MAKE where MINING stands, five whole tabs, 80px tiles with whole words, PLACED BY YOU in reach, only the hotbar beside it`, async () => {
+    it(`${name}: MAKE where MINING stands, six whole tabs, 80px tiles with whole words, PLACED BY YOU in reach, only the hotbar beside it`, async () => {
       const m = await open(makeBag, w, h, touch, SHOTS && `${SHOTS}/after-make-${name}.png`)
       const r = await open(resourcesBag, w, h, touch, null)
-      fiveTabs(m, touch)
+      sixTabs(m, touch)
       onlyTheHotbar(m, w, h)
       expect(m.card, 'the card does not move or resize').toEqual(r.card)
       expect(m.tiles.map((t) => t.word)).toEqual(['SHARD', 'MESSAGE', 'AUDIO', 'ITEM', 'CHEST', 'DOOR', 'SEED', 'BLUEPRINT', 'CASHU', 'AGAIN'])
@@ -305,7 +305,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with MAKE in a real browser', () => {
     it(`${name}: SHARDS › FEED: MINE and FEED over the feed, the card where it stood, every tile inside it`, async () => {
       const m = await open(feedBag, w, h, touch, SHOTS && `${SHOTS}/after-feed-${name}.png`)
       const r = await open(resourcesBag, w, h, touch, null)
-      fiveTabs(m, touch)
+      sixTabs(m, touch)
       onlyTheHotbar(m, w, h)
       expect(m.card).toEqual(r.card)
       expect(m.sources).toEqual(['MINE', 'FEED'])
@@ -329,7 +329,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with MAKE in a real browser', () => {
 
     it(`${name}: MAKE in VIEW, only the hotbar beside it`, async () => {
       const m = await open(viewMake, w, h, touch, SHOTS && `${SHOTS}/after-view-make-${name}.png`)
-      fiveTabs(m, touch)
+      sixTabs(m, touch)
       onlyTheHotbar(m, w, h)
       expect(m.tiles.length).toBe(10)
     }, 30_000)

@@ -197,6 +197,23 @@ export function pinsOf(content: Record<string, unknown> | null): string[] {
   return out
 }
 
+/**
+ * Every pinned id a kind 0's content names, as it is: those this version knows and those it does not (a later
+ * version's entries), each once, at most MAX_PINS. What a pin or an unpin writes back, so an id this version cannot
+ * draw is never dropped by it.
+ */
+export function pinListOf(content: Record<string, unknown> | null): string[] {
+  const raw = content?.[PIN_FIELD]
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  for (const id of raw) {
+    if (typeof id !== 'string' || out.includes(id)) continue
+    out.push(id)
+    if (out.length >= MAX_PINS) break
+  }
+  return out
+}
+
 /** The content with `pins` as its pinned ids (the field removed when none), everything else as it was. */
 export function withPins(content: Record<string, unknown>, pins: readonly string[]): Record<string, unknown> {
   const next = { ...content }

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import type { ActionEvent } from '../events'
 import {
   FAMOUS_BLOCKS, MAX_PINS, NEBULA_ENTRIES, PIN_FIELD, RARE_ENTRIES, blockId, emptyFinds, entryById, findsFit, kAtHex,
-  landfallsOf, nebulaId, nebulaOfK, pinsOf, readFinds, withPins,
+  landfallsOf, nebulaId, nebulaOfK, pinListOf, pinsOf, readFinds, withPins,
 } from '../codex'
 import { RARE_TIERS } from '../sfxFiles'
 import { NEBULA_TIERS, nebulaTier } from '../../scene/nebulaPuffs'
@@ -135,6 +135,13 @@ describe('pins in a kind 0', () => {
     expect(pinsOf({ [PIN_FIELD]: Array.from({ length: 30 }, (_, i) => `block:${i}`) })).toHaveLength(MAX_PINS)
     expect(pinsOf(null)).toEqual([])
     expect(pinsOf({ [PIN_FIELD]: 'rare:197' })).toEqual([])
+  })
+
+  it('the list written back keeps every string as it is, this version\'s or not, each once, at most MAX_PINS', () => {
+    expect(pinListOf({ [PIN_FIELD]: ['sprite:fox', 'rare:197', 'sprite:fox', 7, null, 'Seed Oak!', 'rare:197'] })).toEqual(['sprite:fox', 'rare:197', 'Seed Oak!'])
+    expect(pinListOf({ [PIN_FIELD]: Array.from({ length: 30 }, (_, i) => `later:${i}`) })).toEqual(Array.from({ length: MAX_PINS }, (_, i) => `later:${i}`))
+    expect(pinListOf(null)).toEqual([])
+    expect(pinListOf({ [PIN_FIELD]: 'rare:197' })).toEqual([])
   })
 
   it('writes only its own field: every other field kept, the field gone when nothing is pinned', () => {

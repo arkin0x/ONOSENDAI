@@ -94,8 +94,9 @@ function GlobeArt({ found, coordHex }: { found: boolean; coordHex: string | null
       <svg viewBox="0 0 52 52" width="52" height="52" aria-hidden>
         <circle className="codex-globe__disc" cx={c} cy={c} r={R} />
         <path className="codex-globe__grid" d={[...meridians, ...parallels, `M${c - R} ${c}H${c + R}`, `M${c} ${c - R}V${c + R}`].join('')} />
-        {found && <circle className="codex-globe__glow" cx={c} cy={dotY} r={5} />}
-        {found && <circle className="codex-globe__dot" cx={c} cy={dotY} r={2.2} />}
+        {/* The spot, where it is known: a landfall pinned on a profile carries its height alone. */}
+        {found && p && <circle className="codex-globe__glow" cx={c} cy={dotY} r={5} />}
+        {found && p && <circle className="codex-globe__dot" cx={c} cy={dotY} r={2.2} />}
       </svg>
     </span>
   )

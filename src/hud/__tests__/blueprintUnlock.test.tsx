@@ -63,7 +63,7 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useTerrain } from '../../store/useTerrain'
 import { useToast } from '../../store/useToast'
 import { useBagOpen } from '../../terrain/bagOpen'
-import { CATCH_UP_MAX, catchUpCards, catchUpDone, holdBlueprintUnlocks, raiseBlueprintUnlock, resetBlueprintUnlocks, runBlueprintCatchUp, useBlueprintUnlock } from '../../store/blueprintUnlock'
+import { CATCH_UP_MAX, batchBlueprintUnlocks, dismissBlueprintBatch, catchUpCards, catchUpDone, holdBlueprintUnlocks, raiseBlueprintUnlock, resetBlueprintUnlocks, runBlueprintCatchUp, useBlueprintUnlock } from '../../store/blueprintUnlock'
 import { COMPILER_CARD_ID, COMPILER_FOUND, COMPILER_GIFT, QUARRY_CARD_ID, grantCompilerIfDue, grantQuarryIfDue } from '../../lib/blueprint/gameBlueprint'
 import { FERROVEIN, GLOWCORE, RUSTBAND } from '../../lib/blueprint/recipes'
 import { fullView } from '../../lib/blueprint/format'
@@ -651,5 +651,102 @@ describe('the catch-up for blueprints held from before', () => {
     await settled()
     expect(textOf(chip(n2)!)).toContain('2 / 2')
     await n2.unmount()
+  })
+})
+
+describe('several taken at once (TAKE ALL) are one batch', () => {
+  it('each carries its place among them, capped at the 8 most recent; one alone has no count', () => {
+    const end = batchBlueprintUnlocks()
+    for (let i = 0; i < 11; i++) raiseBlueprintUnlock({ rowKey: `t/${i}`, owner: 't', found: `f${i}` })
+    // Nothing until the whole take is done.
+    expect(waiting()).toEqual([])
+    end()
+    end()
+    expect(waiting()).toEqual([3, 4, 5, 6, 7, 8, 9, 10].map((i) => `t/${i}`))
+    const q = useBlueprintUnlock.getState().queue
+    expect(q[0].of).toEqual({ n: 1, total: 8 })
+    expect(q[7].of).toEqual({ n: 8, total: 8 })
+    expect(new Set(q.map((u) => u.batch)).size).toBe(1)
+    // The three past the cap have no plate, now or later: they stay NEW in the bag.
+    expect(raiseBlueprintUnlock({ rowKey: 't/0', owner: 't', found: 'f0' })).toBe(false)
+    // One card taken by itself: no count.
+    const one = batchBlueprintUnlocks()
+    raiseBlueprintUnlock({ rowKey: 't/20', owner: 't', found: 'f20' })
+    one()
+    expect(useBlueprintUnlock.getState().queue[8]).toMatchObject({ rowKey: 't/20' })
+    expect(useBlueprintUnlock.getState().queue[8].of).toBeUndefined()
+  })
+
+  it('Esc puts away every plate waiting from that batch at once, and only that batch; ✕ only the one', async () => {
+    const end = batchBlueprintUnlocks()
+    for (let i = 0; i < 3; i++) raiseBlueprintUnlock({ rowKey: `e/${i}`, owner: 'e', found: '' })
+    end()
+    raiseBlueprintUnlock({ rowKey: 'e/alone', owner: 'e', found: '' })
+    // ✕ is dismissBlueprintUnlock: one.
+    dismissBlueprintBatch('nothing')
+    expect(waiting()).toHaveLength(4)
+    dismissBlueprintBatch('e/0')
+    expect(waiting()).toEqual(['e/alone'])
+    dismissBlueprintBatch('e/alone')
+    expect(waiting()).toEqual([])
+    // The game's gifts granted under one hold are a batch too; on the page, one Esc and none is left.
+    const pk = fresh()
+    await as(pk)
+    const release = holdBlueprintUnlocks()
+    await grantCompilerIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    await grantQuarryIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    release()
+    const m = await mount(createElement(Stack))
+    expect(waiting()).toHaveLength(2)
+    expect(chip(m)).toBeDefined()
+    expect(escapeTop()).toBe(true)
+    await settled()
+    expect(chip(m)).toBeUndefined()
+    expect(waiting()).toEqual([])
+    expect(useBlueprints.getState().cards.filter((c) => c.owner === pk)).toHaveLength(2)
+    expect(played).toHaveBeenCalledTimes(1)
+    await m.unmount()
+  })
+})
+
+describe('storage that keeps nothing (full, or refusing)', () => {
+  const real = globalThis.localStorage
+  /** Reads what it held before; every write throws, as a full quota does. */
+  const full = (): void => {
+    ;(globalThis as { localStorage?: unknown }).localStorage = { ...real, getItem: (k: string) => real.getItem(k), setItem: () => { throw new Error('QuotaExceededError') }, removeItem: () => { /* kept */ } }
+  }
+  afterEach(() => { (globalThis as { localStorage?: unknown }).localStorage = real })
+  const card = (owner: string, i: number) => ({ rowKey: `${owner}/${i}`, owner, source: 'found', at: 1000 + i })
+
+  it('the marker did not stick: no catch-up on that load, or the next, so nothing replays across reloads', () => {
+    const pk = fresh()
+    full()
+    expect(runBlueprintCatchUp(pk, [card(pk, 1), card(pk, 2)], () => '')).toBe(false)
+    expect(waiting()).toEqual([])
+    expect(catchUpDone(pk)).toBe(false)
+    // Asked again on the same page, and after a reload with storage still full: nothing, every time.
+    expect(runBlueprintCatchUp(pk, [card(pk, 1), card(pk, 2)], () => '')).toBe(false)
+    resetBlueprintUnlocks()
+    expect(runBlueprintCatchUp(pk, [card(pk, 1), card(pk, 2)], () => '')).toBe(false)
+    expect(waiting()).toEqual([])
+    // Storage working again on a later load: it runs, once.
+    ;(globalThis as { localStorage?: unknown }).localStorage = real
+    resetBlueprintUnlocks()
+    expect(runBlueprintCatchUp(pk, [card(pk, 1), card(pk, 2)], () => '')).toBe(true)
+    expect(waiting()).toHaveLength(2)
+    resetBlueprintUnlocks()
+    expect(runBlueprintCatchUp(pk, [card(pk, 1), card(pk, 2)], () => '')).toBe(false)
+  })
+
+  it('a live moment that could not be noted: no catch-up on that load, so its card is not replayed', () => {
+    const pk = fresh()
+    full()
+    expect(raiseBlueprintUnlock({ rowKey: `${pk}/1`, owner: pk, found: '' })).toBe(true)
+    expect(waiting()).toEqual([`${pk}/1`])
+    // Storage back within the same load: still no catch-up here, which would have counted that card as never raised.
+    ;(globalThis as { localStorage?: unknown }).localStorage = real
+    expect(runBlueprintCatchUp(pk, [card(pk, 1), card(pk, 2)], () => '')).toBe(false)
+    expect(waiting()).toEqual([`${pk}/1`])
+    expect(catchUpDone(pk)).toBe(false)
   })
 })

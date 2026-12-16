@@ -35,6 +35,8 @@ export interface BlueprintUnlock {
   catchUp?: boolean
   /** Its place among several raised together, printed on the plate as a plain count ("2 / 5"). */
   of?: { n: number; total: number }
+  /** The ones raised together with it (the catch-up, a TAKE ALL, the game's gifts granted at once): Esc puts them all away. */
+  batch?: number
 }
 
 interface UnlockState {
@@ -61,9 +63,42 @@ export function raiseBlueprintUnlock(u: Omit<BlueprintUnlock, 'played'>): boolea
   raised.add(u.rowKey)
   if (!u.catchUp) noteRaisedLive(u.owner, u.rowKey)
   const unlock = { ...u, played: false }
-  if (holds > 0) heldBack.push(unlock)
-  else useBlueprintUnlock.setState((s) => ({ queue: [...s.queue, unlock] }))
+  if (batching > 0) batched.push(unlock)
+  else enqueue([unlock])
   return true
+}
+
+/** Into the queue, or behind the hold while one stands (holdBlueprintUnlocks). */
+function enqueue(unlocks: BlueprintUnlock[]): void {
+  if (unlocks.length === 0) return
+  if (holds > 0) heldBack.push(...unlocks)
+  else useBlueprintUnlock.setState((s) => ({ queue: [...s.queue, ...unlocks] }))
+}
+
+/** Each group raised together has a number of its own. */
+let batches = 0
+let batching = 0
+let batched: BlueprintUnlock[] = []
+
+/**
+ * Several taken at once (TAKE ALL on a chest, a bag's finds: hud/ItemRows.tsx takeContents, store/useShards.ts
+ * takeFound): what is raised until the returned function is called is one batch. Capped as the catch-up is, the
+ * CATCH_UP_MAX most recent of them (the last taken); the rest have no plate and stay NEW in the bag. More than one,
+ * and each carries its place among them ("2 / 5"), as the catch-up's do.
+ */
+export function batchBlueprintUnlocks(): () => void {
+  batching += 1
+  let ended = false
+  return () => {
+    if (ended) return
+    ended = true
+    batching -= 1
+    if (batching > 0 || batched.length === 0) return
+    const now = batched.slice(-CATCH_UP_MAX)
+    batched = []
+    const batch = ++batches
+    enqueue(now.map((u, i) => ({ ...u, batch, ...(now.length > 1 ? { of: { n: i + 1, total: now.length } } : {}) })))
+  }
 }
 
 /**
@@ -101,8 +136,14 @@ function raisedLive(owner: string): string[] {
 function noteRaisedLive(owner: string, rowKey: string): void {
   if (!owner || catchUpDone(owner)) return
   const was = raisedLive(owner)
-  if (!was.includes(rowKey)) store(`${RAISED_LIVE_KEY}:${owner}`, JSON.stringify([...was, rowKey].slice(-64)))
+  if (was.includes(rowKey)) return
+  store(`${RAISED_LIVE_KEY}:${owner}`, JSON.stringify([...was, rowKey].slice(-64)))
+  // Read back: storage that is full or refuses keeps nothing, and a catch-up run on what it kept would replay this card.
+  if (!raisedLive(owner).includes(rowKey)) forgetful.add(owner)
 }
+
+/** Identities whose storage did not keep a note on this page: no catch-up for them on this load. */
+const forgetful = new Set<string>()
 
 /** What the catch-up needs of a card (store/useBlueprints.ts BlueprintCard). */
 export interface CatchUpCard { rowKey: string; owner: string; source: string; at: number; archived?: number | boolean }
@@ -121,13 +162,16 @@ export function catchUpCards<C extends CatchUpCard>(cards: readonly C[], owner: 
  * has run before. `found` gives each card's words for a screen reader.
  */
 export function runBlueprintCatchUp<C extends CatchUpCard>(owner: string, cards: readonly C[], found: (card: C) => string): boolean {
-  if (!owner || catchUpDone(owner)) return false
+  if (!owner || catchUpDone(owner) || forgetful.has(owner)) return false
   const skip = new Set([...raisedLive(owner), ...raised])
   const due = catchUpCards(cards, owner, skip)
-  // The marker first: whatever happens next, it never runs twice.
+  // The marker first, and read back: whatever happens next, it never runs twice. Storage that did not keep it (full,
+  // or refusing) would let it run again on every load, so there is no catch-up on this load.
   store(`${CATCH_UP_KEY}:${owner}`, '1')
+  if (!catchUpDone(owner)) { forgetful.add(owner); return false }
+  const batch = ++batches
   due.forEach((c, i) => {
-    raiseBlueprintUnlock({ rowKey: c.rowKey, owner, found: found(c), catchUp: true, ...(due.length > 1 ? { of: { n: i + 1, total: due.length } } : {}) })
+    raiseBlueprintUnlock({ rowKey: c.rowKey, owner, found: found(c), catchUp: true, batch, ...(due.length > 1 ? { of: { n: i + 1, total: due.length } } : {}) })
   })
   return true
 }
@@ -145,7 +189,9 @@ export function holdBlueprintUnlocks(): () => void {
     released = true
     holds -= 1
     if (holds > 0 || heldBack.length === 0) return
-    const now = heldBack
+    // Raised one after another under one hold (the game's gifts): one batch, where they had none of their own.
+    const batch = heldBack.some((u) => u.batch === undefined) && heldBack.length > 1 ? ++batches : undefined
+    const now = heldBack.map((u) => (u.batch === undefined && batch !== undefined ? { ...u, batch } : u))
     heldBack = []
     useBlueprintUnlock.setState((s) => ({ queue: [...s.queue, ...now] }))
   }
@@ -159,6 +205,17 @@ export function markUnlockPlayed(rowKey: string): void {
 /** Put away, unopened: the card stays in the bag, marked NEW. */
 export function dismissBlueprintUnlock(rowKey: string): void {
   useBlueprintUnlock.setState((s) => (s.queue.some((u) => u.rowKey === rowKey) ? { queue: s.queue.filter((u) => u.rowKey !== rowKey) } : s))
+}
+
+/**
+ * Esc on the plate: it and every one waiting that was raised with it are put away, unopened (owner, 2026-12-16). Their
+ * cards stay in the bag, marked NEW. One raised alone is put away alone.
+ */
+export function dismissBlueprintBatch(rowKey: string): void {
+  const { queue } = useBlueprintUnlock.getState()
+  const it = queue.find((u) => u.rowKey === rowKey)
+  if (!it) return
+  useBlueprintUnlock.setState({ queue: queue.filter((u) => u.rowKey !== rowKey && (it.batch === undefined || u.batch !== it.batch || u.owner !== it.owner)) })
 }
 
 /**
@@ -187,8 +244,11 @@ export function keepUnlocksOf(owner: string): void {
 /** For tests: nothing waiting and nothing remembered. */
 export function resetBlueprintUnlocks(): void {
   raised.clear()
+  forgetful.clear()
   holds = 0
   heldBack = []
+  batching = 0
+  batched = []
   useBlueprintUnlock.setState({ queue: [], openedFor: null, examineFor: null })
 }
 

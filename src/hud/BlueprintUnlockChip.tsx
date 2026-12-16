@@ -5,7 +5,8 @@
  *
  * WHAT IT IS. A plate with the blueprint's own picture, the 80px chamfered model its row and tile have (orange for an
  * item blueprint, with its hammer tab), NEW BLUEPRINT, its name, and OPEN. It stays until it is opened or put away
- * with its ✕ or Esc: no clock (store/blueprintUnlock.ts). Several earned at once wait their turn, one chip at a time.
+ * with its ✕ (that one) or Esc (it and every one raised with it: a TAKE ALL, the catch-up): no clock
+ * (store/blueprintUnlock.ts). Several earned at once wait their turn, one chip at a time.
  *
  * WHERE. The instrument stack's very last line (BlueprintUnlockLine, App.tsx), under the fold arrow, the shard's OPEN
  * line and the block's HYPERSPACE line, folded or not: nothing is laid out after it, so its coming and going moves no
@@ -51,7 +52,7 @@ import { sfx } from '../lib/sfx'
 import type { BlueprintCard } from '../lib/blueprint/blueprintDb'
 import { REVEAL_MS, REVEAL_START_MS, REVEAL_STEPS, REVEAL_STEP_MS, assembledView, firstStep } from '../lib/blueprint/unlockReveal'
 import { isNewBlueprint, type ItemsSeen } from '../lib/itemsSeen'
-import { dismissBlueprintUnlock, dropBlueprintUnlocks, keepUnlocksOf, markUnlockPlayed, noteExamineFor, noteOpenedFor, runBlueprintCatchUp, useBlueprintUnlock, type BlueprintUnlock } from '../store/blueprintUnlock'
+import { dismissBlueprintBatch, dismissBlueprintUnlock, dropBlueprintUnlocks, keepUnlocksOf, markUnlockPlayed, noteExamineFor, noteOpenedFor, runBlueprintCatchUp, useBlueprintUnlock, type BlueprintUnlock } from '../store/blueprintUnlock'
 import { readRecord } from '../lib/blueprint/format'
 import { useDemo } from '../store/useDemo'
 import { customModesApply, useCustomModesApply } from '../store/modeOrder'
@@ -312,8 +313,8 @@ function UnlockPlate({ unlock, card, views }: { unlock: BlueprintUnlock; card: B
     drawnChips += 1
     return () => { drawnChips -= 1 }
   }, [])
-  // Esc puts it away and opens nothing; the mouse keeps looking with it up.
-  useEscape('chip', true, () => dismissBlueprintUnlock(unlock.rowKey), KEEPS_LOOK)
+  // Esc puts it away, with every one waiting that was raised with it, and opens nothing; the mouse keeps looking with it up.
+  useEscape('chip', true, () => dismissBlueprintBatch(unlock.rowKey), KEEPS_LOOK)
 
   useEffect(() => {
     // Read live, not from the render: a mount's effect may run twice (StrictMode), and the sound plays once.

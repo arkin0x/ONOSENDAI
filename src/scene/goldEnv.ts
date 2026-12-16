@@ -263,7 +263,8 @@ ${GLINT_FUNCTIONS}
 vec3 goldAt(vec3 gI, vec3 gN, float edge) {
   vec3 gR = goldSkyFrame * reflect(gI, gN);
   vec2 gUv = vec2(atan(gR.z, gR.x) * 0.15915494309189535 + 0.5, asin(clamp(gR.y, -1.0, 1.0)) * 0.3183098861837907 + 0.5);
-  vec3 gold = min(texture(goldEnvMap, gUv).rgb, ${vec3(GOLD_HOT)});
+  // Level 0 always: the sky has no mipmaps, and an implicit-gradient lookup in a branch is undefined on some drivers.
+  vec3 gold = min(textureLod(goldEnvMap, gUv, 0.0).rgb, ${vec3(GOLD_HOT)});
   gold = mix(gold, ${vec3(GOLD_HOT)}, goldGlints(normalize(gR)));
   float fres = pow(1.0 - clamp(dot(-gI, gN), 0.0, 1.0), 5.0);
   float rim = 1.0 - smoothstep(0.012, 0.045, edge);

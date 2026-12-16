@@ -111,7 +111,7 @@ import { DITHER_GLSL } from '../game/occlusion'
 import { DISTANCE_FLOOR, FALL_SHARE, NEAR_SHARE } from '../scene/headlamp'
 import { DROP_GROUP, GROUPS_PER_SIDE, SEAM_FACE } from '../lib/terrain/mesh'
 import { KINDS } from '../lib/terrain/blocks'
-import { GOLD_FUNCTIONS, GOLD_HOT, goldUniforms } from '../scene/goldEnv'
+import { GOLD_FUNCTIONS, goldUniforms } from '../scene/goldEnv'
 import { BASE_RING, edgeFarOf, edgeNearOf, fieldEdge } from './fieldRing'
 
 /** Where the fog starts and is whole, in blocks from the eye, for Cyberspace TV's blocks; your own field takes the scene's fog (setReach). */
@@ -354,17 +354,11 @@ export const AO_DARK = 0.15
 export const SEAM_LIGHT = 0.5
 
 /**
- * The Genesis shard's tile: drawn in the hyperspace blocks' polished gold (scene/goldEnv.ts GOLD_FUNCTIONS), its facets
- * light and dark in it, never blooming (owner, 2026-12-16: "can you make the gold on the genesis block have the same
+ * The Genesis shard's tile: drawn in the hyperspace blocks' polished gold (scene/goldEnv.ts GOLD_FUNCTIONS), plain as
+ * theirs, never blooming (owner, 2026-12-16: "can you make the gold on the genesis block have the same
  * gold look as the hyperspace blocks?").
  */
 export const GOLD_TILE = KINDS.find((k) => k.id === 197)!.index
-/**
- * The crystal's facet lines (the tile's diagonals, its brightest texels, lib/terrain/tiles.ts 197) drawn over the gold
- * in GOLD_HOT, the cubes' rim colour, this much of it: the cubes' gold with a faint crystal X on every face.
- */
-export const GOLD_LINE: readonly number[] = GOLD_HOT
-export const GOLD_LINE_MIX = 0.3
 /** How dark the gold gets with no light round it (Block shading): dimmed, never black, as a cube in the dark still shows. */
 export const GOLD_DARK_FLOOR = 0.45
 
@@ -572,17 +566,16 @@ void main() {
     shine *= mix(${AO_DARK.toFixed(3)}, 1.0, l.a);
   }
   vec3 col = tex.rgb * vShade * lamp * shine * (1.0 - em) + tex.rgb * em * 1.15;
-  // The Genesis shard: the hyperspace blocks' polished gold, reflecting this world's sky (GOLD_TILE), with its tile's
-  // facet lines in the rim's pale gold; the light round it dims it, never to black; it never blooms (lit below).
+  // The Genesis shard: the hyperspace blocks' polished gold, reflecting this world's sky (GOLD_TILE), plain as theirs
+  // (its tile's facets are its picture's, not drawn here); the light round it dims it, never to black; it never blooms
+  // (lit below).
   // t is the atlas's tile: three a kind (lib/terrain/tiles.ts buildAtlas: index * 3 + face).
   bool gilded = abs(floor(t / 3.0) - ${GOLD_TILE.toFixed(1)}) < 0.5;
   if (gilded) {
     vec2 fc = fract(c);
     float edge = min(min(fc.x, 1.0 - fc.x), min(fc.y, 1.0 - fc.y));
     vec3 gold = goldAt(normalize(vGoldPos - cameraPosition), normalize(vGoldNormal), edge);
-    float facet = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
     float around = shading > 0.5 ? clamp(max(shine.r, max(shine.g, shine.b)), 0.0, 1.0) : 1.0;
-    gold = mix(gold, vec3(${GOLD_LINE.map((v) => v.toFixed(3)).join(', ')}), ${GOLD_LINE_MIX.toFixed(2)} * smoothstep(0.88, 0.905, facet));
     col = gold * mix(${GOLD_DARK_FLOOR.toFixed(2)}, 1.0, around);
   }
   // Dimmed toward the fog across the band before the block drops (edgeShare): Chebyshev from the nearer of you and the look centre, as the chunks are held.

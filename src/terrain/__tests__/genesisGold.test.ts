@@ -1,14 +1,15 @@
 /**
  * genesisGold.test.ts - the Genesis shard in the hyperspace blocks' polished gold (owner, 2026-12-16: "can you make the
  * gold on the genesis block have the same gold look as the hyperspace blocks?"): the terrain shader draws its tile with
- * scene/goldEnv.ts's own gold (GOLD_FUNCTIONS: the same shared sky, glints, rim and black sun), its facet lines faint in
- * the rim's pale gold, never blooming; its tile, wherever a picture of it is shown, is in the gold's own tones, with no
- * glow. The facet lines are found in the shader by the tile's brightness, so the tile is checked against that window.
+ * scene/goldEnv.ts's own gold (GOLD_FUNCTIONS: the same shared sky, glints, rim and black sun), plain as the cubes',
+ * never blooming, step for step the cubes' own program; its tile, wherever a picture of it is shown, is in the gold's
+ * own tones, with no glow.
  */
 import { describe, expect, it } from 'vitest'
 import { makeTile } from '../../lib/terrain/tiles'
 import { KINDS } from '../../lib/terrain/blocks'
-import { GOLD_FUNCTIONS, GOLD_SKY_FRAME, goldEnv } from '../../scene/goldEnv'
+import type { WebGLProgramParametersWithUniforms } from 'three'
+import { GOLD_FUNCTIONS, GOLD_METAL, GOLD_SKY_FRAME, goldEnv } from '../../scene/goldEnv'
 import { GOLD_TILE, makeTerrainMaterial } from '../terrainMaterial'
 
 const GENESIS = KINDS.find((k) => k.id === 197)!
@@ -22,6 +23,8 @@ describe('the Genesis shard in the hyperspace gold', () => {
       const frag = m.material.fragmentShader
       expect(frag).toContain(`abs(floor(t / 3.0) - ${GOLD_TILE.toFixed(1)}) < 0.5`)
       expect(frag).toContain('goldAt(normalize(vGoldPos - cameraPosition), normalize(vGoldNormal), edge)')
+      // Plain, as the cubes are: nothing of the tile drawn over the gold (owner asked for their look).
+      expect(frag).not.toMatch(/float facet|smoothstep\(0\.88/)
       // Never blooms: a gold texel writes no tag.
       expect(frag).toContain('float lit = gilded ? 0.0 :')
       expect(m.material.vertexShader).toContain('vGoldNormal = mat3(modelMatrix) * vNormal;')
@@ -44,13 +47,27 @@ describe('the Genesis shard in the hyperspace gold', () => {
     }
   })
 
-  it('the gold function needs nothing a ShaderMaterial lacks (three\'s <common> is not in it)', () => {
+  it('the gold function needs nothing a ShaderMaterial lacks (three\'s <common> is not in it), and reads the sky at level 0', () => {
     expect(GOLD_FUNCTIONS).toContain('vec3 goldAt(vec3 gI, vec3 gN, float edge)')
     expect(GOLD_FUNCTIONS).toContain('goldGlints(')
+    expect(GOLD_FUNCTIONS).toContain('textureLod(goldEnvMap, gUv, 0.0)')
     expect(GOLD_FUNCTIONS).not.toMatch(/RECIPROCAL_PI|texture2D/)
   })
 
-  it('its tile: gold tones, no glow, and only the facet lines in the shader\'s brightness window', () => {
+  // Review of #1288: the gold is written twice (the cubes' program, and goldAt for the terrain). Every step of goldAt
+  // is in the cubes' program, word for word but for the two spellings a ShaderMaterial needs, so a tweak to one alone fails here.
+  it('goldAt is the cubes\' own gold, step for step', () => {
+    const shader = { uniforms: {}, vertexShader: '#include <common>\n#include <project_vertex>', fragmentShader: '#include <common>\n#include <envmap_fragment>' } as unknown as WebGLProgramParametersWithUniforms
+    GOLD_METAL.onBeforeCompile(shader)
+    const cubes = shader.fragmentShader.split('\n').map((l) => l.trim())
+    const body = GOLD_FUNCTIONS.slice(GOLD_FUNCTIONS.indexOf('vec3 goldAt(')).split('\n').slice(1).map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('//') && l !== '}' && !l.startsWith('return '))
+      .map((l) => l.replace('textureLod(goldEnvMap, gUv, 0.0)', 'texture2D(goldEnvMap, gUv)').replace('0.15915494309189535', 'RECIPROCAL_PI2').replace('0.3183098861837907', 'RECIPROCAL_PI'))
+    expect(body.length).toBeGreaterThan(15)
+    for (const line of body) expect(cubes, line).toContain(line)
+  })
+
+  it('its tile (its picture): gold tones, no glow, the facet lines the brightest', () => {
     for (let face = 0; face < 3; face++) {
       const t = makeTile(GENESIS, face)
       for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
@@ -61,9 +78,8 @@ describe('the Genesis shard in the hyperspace gold', () => {
         // Gold: red over green over blue.
         expect(p[0]).toBeGreaterThan(p[1])
         expect(p[1]).toBeGreaterThan(p[2])
-        const line = x === y || x + y === 15
-        if (line) expect(lum(p), `line ${x},${y}`).toBeGreaterThanOrEqual(0.905)
-        else expect(lum(p), `facet ${x},${y}`).toBeLessThanOrEqual(0.88)
+        // The facet lines the brightest.
+        if (x === y || x + y === 15) expect(lum(p), `line ${x},${y}`).toBeGreaterThanOrEqual(0.9)
       }
     }
   })

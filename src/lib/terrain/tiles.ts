@@ -254,9 +254,10 @@ export function makeTile(kind: BlockKind, face: number): Px[] {
       }
       break
     case 197: // Genesis shard: a crystal in the hyperspace blocks' polished gold (scene/goldEnv.ts), faceted
-      // Owner, 2026-12-16: "the same gold look as the hyperspace blocks". The gold's own tones, sRGB: GOLD_HOT on the
-      // facet lines and the facet lit from above, GOLD and GOLD_DEEP on the sides, bronze below. No glow:
-      // in the world the block is the cubes' reflecting gold (terrain/terrainMaterial.ts GOLD_TILE), and gold never blooms.
+      // Owner, 2026-12-16: "the same gold look as the hyperspace blocks". Its picture (the bag, the hotbar, cards) in the
+      // gold's own tones, sRGB: GOLD_HOT on the facet lines and the facet lit from above, GOLD and GOLD_DEEP on the sides,
+      // bronze below. No glow. In the world it is drawn as the cubes' plain reflecting gold (terrain/terrainMaterial.ts
+      // GOLD_TILE), and gold never blooms.
       for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
         const f = (x > y ? 1 : 0) + (x + y > 15 ? 2 : 0)
         const facets: Rgb[] = [[255, 203, 101], [255, 220, 145], [196, 128, 40], [255, 173, 63]]

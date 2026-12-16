@@ -35,7 +35,8 @@
  * Every glint is one point in one points draw. The flare is worked out in the
  * vertex shader from where the glint lands on screen, which three's matrices
  * already give, and the time: the one thing written in a frame is the time
- * uniform, a whole number of ms (no allocation). The list (with each glint's
+ * uniform, whole ms since the list was last written (glintClock; no
+ * allocation, and exact however long the view is up). The list (with each glint's
  * catch lines, birth time and group) is written only when it changes
  * (WorldShards works it out when the anchor, the zoom, the view or the world
  * changes), and only the part of each buffer in use is sent. The buffers grow
@@ -262,16 +263,20 @@ export interface GlintBuffers extends DotBuffers {
   births: Float32Array
   count: number
   born: Map<string, number>
+  /** Whether each shard's glint led its group (had catch lines) when last written: a change is a new birth. */
+  led: Map<string, boolean>
+  /** performance.now() when last written: the births and the shader's clock count from it (glintClock). */
+  base: number
   zoom: unknown
 }
 
-export function glintBuffers(capacity: number, from?: Pick<GlintBuffers, 'born' | 'zoom'>): GlintBuffers {
+export function glintBuffers(capacity: number, from?: Pick<GlintBuffers, 'born' | 'led' | 'base' | 'zoom'>): GlintBuffers {
   const dots = dotBuffers(capacity)
   const catches: [Float32Array, Float32Array, Float32Array] = [new Float32Array(capacity * 4), new Float32Array(capacity * 4), new Float32Array(capacity * 4)]
   catches.forEach((arr, k) => dots.geometry.setAttribute(`aCatch${k}`, new BufferAttribute(arr, 4).setUsage(DynamicDrawUsage)))
   const births = new Float32Array(capacity)
   dots.geometry.setAttribute('aBirth', new BufferAttribute(births, 1).setUsage(DynamicDrawUsage))
-  return { ...dots, catches, births, count: 0, born: from?.born ?? new Map(), zoom: from?.zoom }
+  return { ...dots, catches, births, count: 0, born: from?.born ?? new Map(), led: from?.led ?? new Map(), base: from?.base ?? 0, zoom: from?.zoom }
 }
 
 /** The attributes the glints write, by name. */
@@ -285,15 +290,25 @@ export interface GlintEye {
   radPerPx: number
 }
 
+/** The lowest key first: the order groupGlints makes leaders in. */
+function byKey(glints: readonly GlintShard[]): Int32Array {
+  const order = Int32Array.from({ length: glints.length }, (_, i) => i)
+  order.sort((a, b) => { const ka = glints[a]!.key, kb = glints[b]!.key; return ka < kb ? -1 : ka > kb ? 1 : a - b })
+  return order
+}
+
 /**
  * Each glint's group leader (its own index when it leads): glints within
  * GROUP_PX of a leader as seen from `eye` (the angle between their directions
- * from the eye) follow it. Directions are put on a grid of that angle and
- * each glint looks for a leader in its own cell and the cells round it, so
- * two on either side of a cell's edge still meet. Only a leader has catch
- * lines (writeGlints), so a stack of glints on one spot flares as one glint.
- * Without an eye every glint leads itself. Worked out when the glints are
- * written, never in a frame.
+ * from the eye) follow it. Glints are taken lowest key first, each following
+ * the first leader near enough or else leading, so a group's leader is its
+ * lowest key, and the same stack keeps the same leader however the list is
+ * ordered or written again. Directions are put on a grid of that angle (cells
+ * numbered, every leader in a cell kept), and each glint looks in its own
+ * cell and the cells round it, so a stack across a cell's edge is still one
+ * group. Only a leader has catch lines (writeGlints), so a stack of glints on
+ * one spot flares as one glint. Without an eye every glint leads itself.
+ * Worked out when the glints are written, never in a frame.
  */
 export function groupGlints(glints: readonly GlintShard[], eye: GlintEye | undefined): Int32Array {
   const n = glints.length
@@ -301,28 +316,55 @@ export function groupGlints(glints: readonly GlintShard[], eye: GlintEye | undef
   for (let i = 0; i < n; i++) lead[i] = i
   if (!eye || !(eye.radPerPx > 0) || n < 2) return lead
   const cell = eye.radPerPx * GROUP_PX
+  // Cells along each axis of the unit sphere, so a cell's number is exact (under 2^53) in a double.
+  const side = 2 * Math.ceil(1 / cell) + 5
+  if (!(side ** 3 < Number.MAX_SAFE_INTEGER)) return lead
+  const half = (side - 1) / 2
   // Within `cell` of each other: the cosine of the angle between them at least this.
   const near = Math.cos(cell)
   const dirs = new Float64Array(n * 3)
-  const cells = new Map<string, number>()
-  for (let i = 0; i < n; i++) {
+  const cells = new Map<number, number[]>()
+  const order = byKey(glints)
+  for (let o = 0; o < n; o++) {
+    const i = order[o]!
     const c = glints[i]!.centre
     const dx = c[0] - eye.x, dy = c[1] - eye.y, dz = c[2] - eye.z
     const len = Math.sqrt(dx * dx + dy * dy + dz * dz)
     if (!(len > 0)) continue
     const ux = dx / len, uy = dy / len, uz = dz / len
     dirs[i * 3] = ux; dirs[i * 3 + 1] = uy; dirs[i * 3 + 2] = uz
-    const ix = Math.floor(ux / cell), iy = Math.floor(uy / cell), iz = Math.floor(uz / cell)
+    const ix = Math.floor(ux / cell) + half, iy = Math.floor(uy / cell) + half, iz = Math.floor(uz / cell) + half
     let found = -1
     for (let a = -1; a <= 1 && found < 0; a++) for (let b = -1; b <= 1 && found < 0; b++) for (let d = -1; d <= 1 && found < 0; d++) {
-      const j = cells.get(`${ix + a},${iy + b},${iz + d}`)
-      if (j !== undefined && ux * dirs[j * 3]! + uy * dirs[j * 3 + 1]! + uz * dirs[j * 3 + 2]! >= near) found = j
+      const there = cells.get(((ix + a) * side + (iy + b)) * side + (iz + d))
+      if (!there) continue
+      for (const j of there) if (ux * dirs[j * 3]! + uy * dirs[j * 3 + 1]! + uz * dirs[j * 3 + 2]! >= near) { found = j; break }
     }
     if (found >= 0) { lead[i] = found; continue }
-    const own = `${ix},${iy},${iz}`
-    if (!cells.has(own)) cells.set(own, i)
+    const own = (ix * side + iy) * side + iz
+    const there = cells.get(own)
+    if (there) there.push(i)
+    else cells.set(own, [i])
   }
   return lead
+}
+
+/**
+ * The furthest the glints' clock and births reach from the base, ms: far
+ * more than an ease (GLINT_RAMP_MS) needs, and small enough to be whole in
+ * a float and a 32-bit integer.
+ */
+export const GLINT_CLOCK_SPAN = 1_000_000
+
+/**
+ * The shader's clock (uNow) at `now` (performance.now()): ms since the
+ * glints were last written (`base`), whole, and held to GLINT_CLOCK_SPAN. A
+ * view up for weeks (the 24/7 stream) keeps it small, so an ease is as exact
+ * on its thirtieth day as on its first.
+ */
+export function glintClock(now: number, base: number): number {
+  const t = now - base
+  return t < 0 ? 0 : t > GLINT_CLOCK_SPAN ? GLINT_CLOCK_SPAN : t | 0
 }
 
 /** No catch line at all: a glint that is not its group's leader. */
@@ -353,8 +395,11 @@ function catchesOf(key: string): Float32Array {
  * `glints` written into `buf`: places, colours, widths, catch lines (a
  * group's leader's only, groupGlints from `eye`) and birth times, the used
  * part of each attribute sent, and the draw range set to their count. A glint
- * already there keeps its birth; a new one is born `now` (performance.now(),
- * whole ms), and so is every glint when `zoom` is not the zoom last written.
+ * already there keeps its birth; a new one is born `now` (performance.now()),
+ * and so is every glint when `zoom` is not the zoom last written, and one
+ * that leads its group now and did not then, or the other way (its catch
+ * lines are new to it). Births are written as ms from `now`, the new base of
+ * the shader's clock (glintClock).
  * Nothing at all when there were none and are none. Returns the buffers to
  * draw: `buf` itself while the glints fit, new ones of twice the room or more
  * (the old geometry disposed) when they outgrow it.
@@ -371,7 +416,10 @@ export function writeGlints(glints: readonly GlintShard[], buf: GlintBuffers, { 
   const rezoomed = zoom !== buf.zoom
   buf.zoom = zoom
   const was = buf.born
+  const wasLed = buf.led
   const born = new Map<string, number>()
+  const led = new Map<string, boolean>()
+  buf.base = now
   const births = buf.births
   const lead = groupGlints(glints, eye)
   let fresh = false
@@ -385,18 +433,22 @@ export function writeGlints(glints: readonly GlintShard[], buf: GlintBuffers, { 
     pos[j] = g.centre[0]; pos[j + 1] = g.centre[1]; pos[j + 2] = g.centre[2]
     col[j] = g.color[0]; col[j + 1] = g.color[1]; col[j + 2] = g.color[2]
     sizes[i] = DOT_STEPS_MIN
-    const kept = rezoomed ? undefined : was.get(g.key)
+    const leads = lead[i] === i
+    const kept = rezoomed || wasLed.get(g.key) !== leads ? undefined : was.get(g.key)
     const at = kept ?? now
-    if (kept === undefined) fresh = true
+    if (kept === undefined && leads) fresh = true
     born.set(g.key, at)
-    births[i] = at
-    const c = lead[i] === i ? catchesOf(g.key) : null
+    led.set(g.key, leads)
+    // From the base, held to the clock's span: as whole and as small as the clock.
+    births[i] = Math.max(-GLINT_CLOCK_SPAN, at - now)
+    const c = leads ? catchesOf(g.key) : null
     const k = i * 4
     c0.set(c ? c.subarray(0, 4) : NO_CATCH, k)
     c1.set(c ? c.subarray(4, 8) : NO_CATCH, k)
     c2.set(c ? c.subarray(8, 12) : NO_CATCH, k)
   }
   buf.born = born
+  buf.led = led
   // Frames while one eases in (frameDriver viewBusy).
   if (fresh && n > 0) glintsRampUntil(now + GLINT_RAMP_MS)
   if (n > 0) sendUsed(buf.geometry, n)
@@ -423,8 +475,8 @@ export function FarShardGlints({ glints, zoom }: { glints: readonly GlintShard[]
     const now = material.uniforms.uNow!
     return (renderer: WebGLRenderer) => {
       sizeDisc(material, renderer.getPixelRatio(), renderer.getSize(canvasSize).y)
-      // The ramp's clock: whole ms, so the write allocates nothing.
-      now.value = performance.now() | 0
+      // The ramp's clock: whole ms from the last write, so the write allocates nothing and stays exact.
+      now.value = glintClock(performance.now(), buf.current!.base)
       if (asked) return
       asked = true
       const range = renderer.getContext().getParameter(0x846d /* ALIASED_POINT_SIZE_RANGE */) as Float32Array | null
@@ -436,7 +488,7 @@ export function FarShardGlints({ glints, zoom }: { glints: readonly GlintShard[]
     const s = get()
     const cam = s.camera as PerspectiveCamera
     const eye: GlintEye = { x: cam.position.x, y: cam.position.y, z: cam.position.z, radPerPx: 1 / projScaleOf(s.size.height || 1, cam.fov ?? FOV) }
-    const now = writeGlints(glints, buf.current!, { now: performance.now() | 0, zoom, eye })
+    const now = writeGlints(glints, buf.current!, { now: performance.now(), zoom, eye })
     buf.current = now
     const p = points.current
     if (!p) return

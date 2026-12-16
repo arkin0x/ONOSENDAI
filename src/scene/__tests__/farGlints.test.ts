@@ -22,13 +22,16 @@ import { projScaleOf } from '../../lib/markerSize'
 import { r3fRoot } from '../../test/r3fRoot'
 import { FOV } from '../camera'
 import { DOT_STEP_PX, DOT_STEPS_MIN, FarCull, farCullEntry, setShard, shardColour, type FarCullEntry } from '../farCull'
-import { FIRST_GLINTS, FarShardGlints, GLINT_FLARE_GLSL, GLINT_RAMP_MS, MAX_CATCHES, STAR_PX, glintBuffers, glintCatches, glintFlare, glintMaterial, glintRamp, groupGlints, writeGlints, type GlintBuffers, type GlintEye, type GlintShard } from '../FarShardGlints'
+import { FIRST_GLINTS, FarShardGlints, GLINT_CLOCK_SPAN, GLINT_FLARE_GLSL, GLINT_RAMP_MS, GROUP_PX, glintClock, MAX_CATCHES, STAR_PX, glintBuffers, glintCatches, glintFlare, glintMaterial, glintRamp, groupGlints, writeGlints, type GlintBuffers, type GlintEye, type GlintShard } from '../FarShardGlints'
 import { glintsRamping } from '../glintRamp'
 import { farCullDoublings } from '../TapTarget'
 import { culledForSize, drawableShards, farCullUnits, farGlintShards, nearEdge, placeShard } from '../WorldShards'
 
 /** The attributes a glint writes. */
 const ATTRS = ['position', 'aColor', 'aSteps', 'aCatch0', 'aCatch1', 'aCatch2', 'aBirth'] as const
+
+/** A shuffle key for a string. */
+function fnvLike(s: string): number { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0 }
 
 /** GLSL's smoothstep, for running the shader's text. */
 function smoothstepRef(e0: number, e1: number, x: number): number {
@@ -373,19 +376,36 @@ describe('easing in', () => {
 
   it('starts when a glint appears and when the zoom changes; a glint that stays keeps its birth', () => {
     const g = (key: string): GlintShard => ({ key, centre: [0, 0, 0], color: [1, 1, 1] })
+    // Births are written as ms from the write (the clock's base).
     let buf = writeGlints([g('a'), g('b')], glintBuffers(FIRST_GLINTS), { now: 1000, zoom: 22 })
-    expect(Array.from(buf.births.subarray(0, 2))).toEqual([1000, 1000])
+    expect(Array.from(buf.births.subarray(0, 2))).toEqual([0, 0])
     expect(glintsRamping(1000 + GLINT_RAMP_MS - 1)).toBe(true)
     buf = writeGlints([g('b'), g('a'), g('c')], buf, { now: 2000, zoom: 22 })
-    expect(Array.from(buf.births.subarray(0, 3))).toEqual([1000, 1000, 2000])
+    expect(Array.from(buf.births.subarray(0, 3))).toEqual([-1000, -1000, 0])
     expect(glintsRamping(2000 + GLINT_RAMP_MS - 1)).toBe(true)
     expect(glintsRamping(2000 + GLINT_RAMP_MS)).toBe(false)
     buf = writeGlints([g('b'), g('a'), g('c')], buf, { now: 3000, zoom: 23 })
-    expect(Array.from(buf.births.subarray(0, 3))).toEqual([3000, 3000, 3000])
+    expect(Array.from(buf.births.subarray(0, 3))).toEqual([0, 0, 0])
     // Gone and back: born again.
     buf = writeGlints([g('a')], buf, { now: 4000, zoom: 23 })
     buf = writeGlints([g('a'), g('b')], buf, { now: 5000, zoom: 23 })
-    expect(Array.from(buf.births.subarray(0, 2))).toEqual([3000, 5000])
+    expect(Array.from(buf.births.subarray(0, 2))).toEqual([-2000, 0])
+  })
+
+  it('works the same after 30 days up: the clock counts from the last write, small and whole', () => {
+    const DAY = 86_400_000
+    const base = 30 * DAY + 0.37
+    const buf = writeGlints([{ key: 'a', centre: [0, 0, 0], color: [1, 1, 1] }], glintBuffers(FIRST_GLINTS), { now: base, zoom: 1 })
+    expect(buf.births[0]).toBe(0)
+    for (const t of [0, 1, 100, 175, 349, 350, 400]) {
+      // As the GPU sees them: floats.
+      const age = Math.fround(glintClock(base + t + 0.37, buf.base)) - Math.fround(buf.births[0]!)
+      expect(Math.abs(glintRamp(age) - glintRamp(t))).toBeLessThan(0.01)
+    }
+    // Held small and never below 0, however long since the write.
+    expect(glintClock(base + 90 * DAY, buf.base)).toBe(GLINT_CLOCK_SPAN)
+    expect(glintClock(base - 5, buf.base)).toBe(0)
+    expect(Number.isInteger(glintClock(base + 123.9, buf.base))).toBe(true)
   })
 })
 
@@ -415,10 +435,50 @@ describe('glints stacked on one spot', () => {
     expect(somewhere).toBeGreaterThan(0)
   })
 
+  const leaderOf = (buf: GlintBuffers, list: GlintShard[]): string[] => list.filter((_, i) => buf.catches[0]![i * 4 + 3]! > 0).map((g) => g.key)
+
+  it('keep the same leader, the lowest key, however the list is ordered or written again', () => {
+    let buf = writeGlints(stack, glintBuffers(FIRST_GLINTS), { now: 1000, zoom: 25, eye })
+    expect(leaderOf(buf, stack)).toEqual(['town-0'])
+    const shuffled = [...stack].sort((a, b) => (fnvLike(a.key) - fnvLike(b.key)))
+    buf = writeGlints(shuffled, buf, { now: 2000, zoom: 25, eye })
+    expect(leaderOf(buf, shuffled)).toEqual(['town-0'])
+    // Its birth kept: no new ease, no pop.
+    expect(buf.births[shuffled.findIndex((g) => g.key === 'town-0')]).toBe(-1000)
+  })
+
+  it('ease in again when the leader changes, never take over at full flare', () => {
+    let buf = writeGlints(stack, glintBuffers(FIRST_GLINTS), { now: 1000, zoom: 25, eye })
+    const rest = stack.slice(1)
+    buf = writeGlints(rest, buf, { now: 5000, zoom: 25, eye })
+    expect(leaderOf(buf, rest)).toEqual(['town-1'])
+    // The new leader is born now (0 from the write), not 4 s ago.
+    expect(buf.births[0]).toBe(0)
+    expect(glintRamp(Math.fround(glintClock(5000, buf.base)) - buf.births[0]!)).toBe(0)
+    expect(glintsRamping(5000 + GLINT_RAMP_MS - 1)).toBe(true)
+  })
+
+  it('are one group across a grid cell\'s edge: 30 glints within a pixel, one flare', () => {
+    const cell = eye.radPerPx * GROUP_PX
+    // Straddling the edge between cells 3 and 4 in x, 10 units out along -z.
+    const edge = 4 * cell
+    const across = Array.from({ length: 30 }, (_, i): GlintShard => {
+      const ux = edge + (i - 15) * cell * 0.01
+      const t = 10 / Math.sqrt(1 - ux * ux)
+      return { key: `edge-${String(i).padStart(2, '0')}`, centre: [eye.x + ux * t, eye.y, eye.z - Math.sqrt(1 - ux * ux) * t], color: [1, 1, 1] }
+    })
+    const ix = across.map((g) => Math.floor((g.centre[0] - eye.x) / Math.hypot(g.centre[0] - eye.x, g.centre[2] - eye.z) / cell))
+    expect(new Set(ix).size).toBe(2)
+    const lead = groupGlints(across, eye)
+    expect(new Set(Array.from(lead)).size).toBe(1)
+    const buf = writeGlints(across, glintBuffers(FIRST_GLINTS), { now: 0, zoom: 25, eye })
+    expect(leaderOf(buf, across)).toEqual(['edge-00'])
+  })
+
   it('apart, every glint keeps its own lines', () => {
     const apart = Array.from({ length: 10 }, (_, i): GlintShard => ({ key: `far-${i}`, centre: [i - 5, (i % 3) - 1, 0], color: [1, 1, 1] }))
     expect(Array.from(groupGlints(apart, eye))).toEqual(apart.map((_, i) => i))
-    expect(Array.from(groupGlints(stack, eye)).every((l) => l === 0)).toBe(true)
+    expect(new Set(Array.from(groupGlints(stack, eye))).size).toBe(1)
     // Without a camera, nothing is grouped.
     expect(Array.from(groupGlints(stack, undefined))).toEqual(stack.map((_, i) => i))
   })

@@ -110,6 +110,8 @@ import { SHADE } from '../lib/terrain/mesh'
 import { DITHER_GLSL } from '../game/occlusion'
 import { DISTANCE_FLOOR, FALL_SHARE, NEAR_SHARE } from '../scene/headlamp'
 import { DROP_GROUP, GROUPS_PER_SIDE, SEAM_FACE } from '../lib/terrain/mesh'
+import { KINDS } from '../lib/terrain/blocks'
+import { GOLD_FUNCTIONS, GOLD_HOT, goldUniforms } from '../scene/goldEnv'
 import { BASE_RING, edgeFarOf, edgeNearOf, fieldEdge } from './fieldRing'
 
 /** Where the fog starts and is whole, in blocks from the eye, for Cyberspace TV's blocks; your own field takes the scene's fog (setReach). */
@@ -351,6 +353,21 @@ export const AO_DARK = 0.15
  */
 export const SEAM_LIGHT = 0.5
 
+/**
+ * The Genesis shard's tile: drawn in the hyperspace blocks' polished gold (scene/goldEnv.ts GOLD_FUNCTIONS), its facets
+ * light and dark in it, never blooming (owner, 2026-12-16: "can you make the gold on the genesis block have the same
+ * gold look as the hyperspace blocks?").
+ */
+export const GOLD_TILE = KINDS.find((k) => k.id === 197)!.index
+/**
+ * The crystal's facet lines (the tile's diagonals, its brightest texels, lib/terrain/tiles.ts 197) drawn over the gold
+ * in GOLD_HOT, the cubes' rim colour, this much of it: the cubes' gold with a faint crystal X on every face.
+ */
+export const GOLD_LINE: readonly number[] = GOLD_HOT
+export const GOLD_LINE_MIX = 0.3
+/** How dark the gold gets with no light round it (Block shading): dimmed, never black, as a cube in the dark still shows. */
+export const GOLD_DARK_FLOOR = 0.45
+
 const vertex = /* glsl */ `
 attribute float tile;
 attribute float face;
@@ -384,6 +401,9 @@ uniform float appear;
 /** The point less you, and less the look centre, in blocks, for the dimming across the band. */
 varying vec3 vRel;
 varying vec3 vLookRel;
+/** Where the pixel is in render space and its face's normal there, for the Genesis shard's gold (GOLD_TILE). */
+varying vec3 vGoldPos;
+varying vec3 vGoldNormal;
 ${EDGE_HASH_GLSL}
 void main() {
   // The tile, and the drop group riding on it (lib/terrain/mesh.ts): 256 per group.
@@ -429,6 +449,8 @@ void main() {
   vShade = shades[f];
   vec3 normals[6] = vec3[6](vec3(-1.0, 0.0, 0.0), vec3(1.0, 0.0, 0.0), vec3(0.0, -1.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, -1.0), vec3(0.0, 0.0, 1.0));
   vNormal = normals[f];
+  vGoldPos = (modelMatrix * vec4(position, 1.0)).xyz;
+  vGoldNormal = mat3(modelMatrix) * vNormal;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   // Straight-line distance from the eye, as the scene's fog and the headlamp take it (scene/radialFog.ts).
   vDist = length(mv.xyz);
@@ -473,6 +495,9 @@ varying float vShade;
 varying float vDist;
 varying vec3 vNormal;
 varying float vSeam;
+varying vec3 vGoldPos;
+varying vec3 vGoldNormal;
+${GOLD_FUNCTIONS}
 #ifdef TV_CUTAWAY
 // Cyberspace TV's ant-farm cutaway (lib/tv/terrainCamera.ts): the cut-out the game's camera uses (game/occlusion.ts cutShare), term for term.
 varying vec3 vCutWorld;
@@ -547,6 +572,19 @@ void main() {
     shine *= mix(${AO_DARK.toFixed(3)}, 1.0, l.a);
   }
   vec3 col = tex.rgb * vShade * lamp * shine * (1.0 - em) + tex.rgb * em * 1.15;
+  // The Genesis shard: the hyperspace blocks' polished gold, reflecting this world's sky (GOLD_TILE), with its tile's
+  // facet lines in the rim's pale gold; the light round it dims it, never to black; it never blooms (lit below).
+  // t is the atlas's tile: three a kind (lib/terrain/tiles.ts buildAtlas: index * 3 + face).
+  bool gilded = abs(floor(t / 3.0) - ${GOLD_TILE.toFixed(1)}) < 0.5;
+  if (gilded) {
+    vec2 fc = fract(c);
+    float edge = min(min(fc.x, 1.0 - fc.x), min(fc.y, 1.0 - fc.y));
+    vec3 gold = goldAt(normalize(vGoldPos - cameraPosition), normalize(vGoldNormal), edge);
+    float facet = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
+    float around = shading > 0.5 ? clamp(max(shine.r, max(shine.g, shine.b)), 0.0, 1.0) : 1.0;
+    gold = mix(gold, vec3(${GOLD_LINE.map((v) => v.toFixed(3)).join(', ')}), ${GOLD_LINE_MIX.toFixed(2)} * smoothstep(0.88, 0.905, facet));
+    col = gold * mix(${GOLD_DARK_FLOOR.toFixed(2)}, 1.0, around);
+  }
   // Dimmed toward the fog across the band before the block drops (edgeShare): Chebyshev from the nearer of you and the look centre, as the chunks are held.
   vec3 edgeD = abs(vRel);
   vec3 edgeL = abs(vLookRel);
@@ -554,7 +592,7 @@ void main() {
   col = mix(col, bg, fog);
   // Rock writes the world's untagged colour (alpha 0): the world bloom passes it by, as it passes a shard's face.
   // A glowing texel writes alpha 1 while GLOW is on, and blooms.
-  float lit = step(0.35, em) * glow * (1.0 - fog);
+  float lit = gilded ? 0.0 : step(0.35, em) * glow * (1.0 - fog);
   gl_FragColor = seeThrough > 0.5 ? vec4(col, 0.55) : vec4(col, lit);
 }
 `
@@ -690,6 +728,8 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
       edgeFar: { value: 2e9 },
       // Every chunk in, unless its own (forChunk) says otherwise.
       appear: { value: 1 },
+      // The Genesis shard's gold: the hyperspace blocks' shared sky (scene/goldEnv.ts).
+      ...goldUniforms(),
     },
   })
   // Rock is a face to the bloom (tagged with alpha 0, or alpha 1 where it

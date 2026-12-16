@@ -249,6 +249,45 @@ const FRAGMENT = `
   #endif`
 
 /**
+ * The same gold as a GLSL function for a shader of its own, the terrain's Genesis shard (terrain/terrainMaterial.ts;
+ * owner, 2026-12-16: "can you make the gold on the genesis block have the same gold look as the hyperspace blocks?"):
+ * `goldAt(gI, gN, edge)`, the eye's ray to the pixel and the face's normal in render space, and how far the pixel is
+ * from its face's nearest edge (0 to 0.5), gives the linear colour FRAGMENT gives a cube, step for step: the sky, the
+ * glints, fresnel, the rim and the black sun. Declares its own uniforms (goldEnvMap, goldSkyFrame): bind them with
+ * goldUniforms(). The cubes' own program (FRAGMENT) is not changed by it.
+ */
+export const GOLD_FUNCTIONS = `
+uniform sampler2D goldEnvMap;
+uniform mat3 goldSkyFrame;
+${GLINT_FUNCTIONS}
+vec3 goldAt(vec3 gI, vec3 gN, float edge) {
+  vec3 gR = goldSkyFrame * reflect(gI, gN);
+  vec2 gUv = vec2(atan(gR.z, gR.x) * 0.15915494309189535 + 0.5, asin(clamp(gR.y, -1.0, 1.0)) * 0.3183098861837907 + 0.5);
+  vec3 gold = min(texture(goldEnvMap, gUv).rgb, ${vec3(GOLD_HOT)});
+  gold = mix(gold, ${vec3(GOLD_HOT)}, goldGlints(normalize(gR)));
+  float fres = pow(1.0 - clamp(dot(-gI, gN), 0.0, 1.0), 5.0);
+  float rim = 1.0 - smoothstep(0.012, 0.045, edge);
+  gold = mix(gold, ${vec3(GOLD)}, fres * 0.5);
+  gold = mix(gold, ${vec3(GOLD_HOT)}, rim * 0.7);
+  float sunA = acos(clamp(gR.z, -1.0, 1.0));
+  float roughDark = 1.0 - smoothstep(${SUN_ROUGH_DARK[0].toFixed(3)}, ${SUN_ROUGH_DARK[1].toFixed(3)}, sunA);
+  float roughHalo = exp(-pow((sunA - ${SUN_ROUGH_HALO[0].toFixed(3)}) / ${SUN_ROUGH_HALO[1].toFixed(4)}, 2.0));
+  gold *= 1.0 - 0.9 * roughDark;
+  gold = mix(gold, ${vec3(SUN_RING.map((v) => v * 0.75))}, ${SUN_ROUGH_HALO_STRENGTH.toFixed(2)} * roughHalo);
+  float sunIn = smoothstep(${SUN_INNER.toFixed(5)} - ${SUN_SOFT}, ${SUN_INNER.toFixed(5)} + ${SUN_SOFT}, sunA);
+  float sunRing = sunIn * (1.0 - smoothstep(${SUN_OUTER.toFixed(5)} - ${SUN_SOFT}, ${SUN_OUTER.toFixed(5)} + ${SUN_SOFT}, sunA));
+  float corona = 0.12 * exp(-max(0.0, sunA - ${SUN_OUTER.toFixed(5)}) / 0.012) * smoothstep(${SUN_OUTER.toFixed(5)} - ${SUN_SOFT}, ${SUN_OUTER.toFixed(5)} + ${SUN_SOFT}, sunA);
+  gold *= mix(0.04, 1.0, sunIn);
+  gold = mix(gold, ${vec3(SUN_RING)}, ${SUN_RING_MIX.toFixed(2)} * min(1.0, sunRing + corona));
+  return gold;
+}`
+
+/** GOLD_FUNCTIONS' uniforms, for a material's `uniforms`: the shared sky and its frame (set by setGoldSkyAxes). */
+export function goldUniforms(): { goldEnvMap: { value: DataTexture }; goldSkyFrame: { value: Matrix3 } } {
+  return { goldEnvMap: { value: goldEnv() }, goldSkyFrame: { value: GOLD_SKY_FRAME } }
+}
+
+/**
  * A MeshBasicMaterial's shader with the gold in it, drawn only with GOLD_DEFINES set: off, it is the plain basic
  * shader. The uniforms are added on every compile, gold or plain, because three keeps the uniforms of a material's
  * LAST compile when it switches back to a program it compiled before (WebGLRenderer getProgram, r169): a material

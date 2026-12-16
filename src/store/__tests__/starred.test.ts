@@ -7,6 +7,14 @@
  * identity's own (owner ruling, 2026-11-19); the list builds before kept in
  * localStorage once per device goes to the identity signed in when it is
  * first read, and is left where it was.
+ *
+ * Since the places sync (owner, 2026-12-12: "wednesday: we should sync saved
+ * chunks and coordinates"), the list is kept by store/starredChunks.ts in the
+ * saved chunks' record, per identity, in the device's key-value store
+ * (kvStore in the app, `kv` here, which a page load keeps as the database
+ * does). A page load sets that engine's identity as starredChunksLive does,
+ * and a switch moves both it and the old personal list, which is now only
+ * read, to fold its places in once.
  */
 
 import 'fake-indexeddb/auto'
@@ -36,15 +44,35 @@ type Mod = typeof import('../useStarred')
 let current: Mod | null = null
 /** A page load signed in as `owner`: what the last one wrote is on disk first. */
 let lists: typeof import('../personalLists') | null = null
+let chunks: typeof import('../starredChunks') | null = null
+/** The device's key-value store, where the synced record is kept per identity (kvStore in the app). */
+const kvMem = new Map<string, string>()
+const kv = { getItem: (k: string) => kvMem.get(k) ?? null, setItem: (k: string, v: string) => { kvMem.set(k, v) }, removeItem: (k: string) => { kvMem.delete(k) } }
+/** What the engine stores in: the working store, one that throws (as `broken`), or none at all. */
+let engineStorage: typeof kv | typeof broken | null = kv
+/** The engine's read-change-write on the stored record (kvStore kvUpdate in the app); by default one over `engineStorage`. */
+let engineUpdate: ((key: string, fn: (stored: string | null) => string | null) => Promise<string | null>) | undefined
+/** Who is signed in, as the engine reads it (useCyberspace's identity in the app). */
+let self = ME
 async function load(owner = ME): Promise<Mod['useStarred']> {
   await current?.starredList.flush()
+  await chunks?.starredWrites()
   // The page before is closed, as a reload closes it.
   lists?.stopHearingOtherTabs()
   vi.resetModules()
+  self = owner
+  chunks = await import('../starredChunks')
+  chunks.setStarredDeps({ self: () => self, live: () => false, storage: engineStorage, prefs: null, ...(engineUpdate ? { update: engineUpdate } : {}) })
   current = await import('../useStarred')
   lists = await import('../personalLists')
   await current.starredList.setOwner(owner)
   return current.useStarred
+}
+/** Sign in as `owner` on this page: the engine's identity (starredChunksLive) and the old list's (personalStart) follow. */
+function switchTo(owner: string): Promise<void> {
+  self = owner
+  chunks!.identityChanged()
+  return current!.starredList.setOwner(owner)
 }
 
 const spot = (x: bigint, plane: 0 | 1 = 0, label = `${x}, 2, 3`): StarSpot => ({
@@ -55,6 +83,7 @@ describe('Starred Places', () => {
   beforeEach(() => {
     lists?.stopHearingOtherTabs(); lists = null
     mem.clear(); g.localStorage = working; current = null
+    kvMem.clear(); engineStorage = kv; engineUpdate = undefined; chunks = null; self = ME
     ;(globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory()
     vi.spyOn(console, 'warn').mockImplementation(() => { /* the tests check what happened */ })
   })
@@ -115,23 +144,43 @@ describe('Starred Places', () => {
   it('a new identity starts with none, and each finds its own again (the switch the owner asked for)', async () => {
     const S = await load(ME)
     S.getState().add(spot(1n))
-    await current!.starredList.setOwner(OTHER)
+    await switchTo(OTHER)
     expect(S.getState().places).toEqual([])
     S.getState().add(spot(2n))
-    await current!.starredList.setOwner(ME)
+    await switchTo(ME)
     expect(S.getState().places.map((p) => p.input)).toEqual(['1, 2, 3'])
     expect((await load(OTHER)).getState().places.map((p) => p.input)).toEqual(['2, 2, 3'])
   })
 
-  it('a star made while a switch is still reading is kept for the identity it was made for', async () => {
+  it('a star made while a switch is still reading is kept for the identity it was made for, and loses nothing already stored for it', async () => {
+    // OTHER's list as another tab stored it: in the database, not yet in this tab's copy in memory (kvStore's mirror
+    // hears of another tab's write late). That is the read still under way when the star lands.
+    vi.resetModules()
+    const tab2 = await import('../starredChunks')
+    tab2.setStarredDeps({ self: () => OTHER, live: () => false, storage: kv, prefs: null })
+    tab2.starPlace({ input: '5, 2, 3', label: '5, 2, 3', plane: 0, at: 1 })
+    await tab2.starredWrites()
+    const mirror = new Map<string, string>()
+    engineStorage = { getItem: (k: string) => mirror.get(k) ?? null, setItem: (k: string, v: string) => { mirror.set(k, v) }, removeItem: (k: string) => { mirror.delete(k) } }
+    engineUpdate = async (key, fn) => {
+      const next = fn(kvMem.get(key) ?? null)
+      if (next === null) { kvMem.delete(key); mirror.delete(key) } else { kvMem.set(key, next); mirror.set(key, next) }
+      return next
+    }
     const S = await load(ME)
     S.getState().add(spot(1n))
-    const switching = current!.starredList.setOwner(OTHER)
+    const switching = switchTo(OTHER)
     S.getState().add(spot(3n))
-    await switching
+    // At once: the new star, on the new identity's list, and nothing of ME's.
     expect(S.getState().places.map((p) => p.input)).toEqual(['3, 2, 3'])
+    await switching
+    await chunks!.starredWrites()
+    // Written into OTHER's stored list, not over it.
+    expect(S.getState().places.map((p) => p.input)).toEqual(['3, 2, 3', '5, 2, 3'])
+    engineStorage = kv
+    engineUpdate = undefined
     expect((await load(ME)).getState().places.map((p) => p.input)).toEqual(['1, 2, 3'])
-    expect((await load(OTHER)).getState().places.map((p) => p.input)).toEqual(['3, 2, 3'])
+    expect((await load(OTHER)).getState().places.map((p) => p.input)).toEqual(['3, 2, 3', '5, 2, 3'])
   })
 
   it('the list kept once per device goes to the identity signed in when first read, once, and stays in localStorage', async () => {
@@ -158,7 +207,9 @@ describe('Starred Places', () => {
   it('drops malformed rows and unreadable JSON instead of failing', async () => {
     mem.set(STARRED_KEY, JSON.stringify([{ input: '1, 2, 3', label: 'ok', plane: 0, at: 1 }, { input: 5 }, null, { input: 'x', label: 'y', plane: 3, at: 1 }]))
     expect((await load()).getState().places.map((p) => p.label)).toEqual(['ok'])
+    // A fresh database: the personal lists and the record kept beside them both start empty.
     ;(globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory()
+    kvMem.clear()
     current = null
     mem.set(STARRED_KEY, '{not json')
     expect((await load()).getState().places).toEqual([])
@@ -166,6 +217,7 @@ describe('Starred Places', () => {
 
   it('works for the visit when storage cannot be read or written', async () => {
     g.localStorage = broken
+    engineStorage = broken
     const S = await load()
     expect(S.getState().places).toEqual([])
     expect(() => S.getState().add(spot(9n))).not.toThrow()
@@ -176,6 +228,7 @@ describe('Starred Places', () => {
 
   it('works when there is no storage at all', async () => {
     g.localStorage = undefined
+    engineStorage = null
     const S = await load()
     expect(() => S.getState().add(spot(9n))).not.toThrow()
     expect(S.getState().places).toHaveLength(1)
@@ -231,12 +284,19 @@ describe('Starred Places', () => {
     S.getState().add(spot(6n))
     S.getState().add(spot(7n))
     S.getState().removeUndoable({ input: '6, 2, 3', plane: 0 })
-    await current!.starredList.flush()
-    await current!.starredList.reread()
+    await chunks!.starredWrites()
+    // Another tab of this device stars a place: this tab's list is read again (kvStore's `storage` event) and shows it.
+    vi.resetModules()
+    const tab2 = await import('../starredChunks')
+    tab2.setStarredDeps({ self: () => ME, live: () => false, storage: kv, prefs: null })
+    tab2.starPlace({ input: '8, 2, 3', label: '8, 2, 3', plane: 0, at: Date.now() })
+    await tab2.starredWrites()
+    chunks!.heardElsewhere(null)
+    expect(S.getState().places.map((p) => p.input)).toContain('8, 2, 3')
     expect(S.getState().removed?.place.input).toBe('6, 2, 3')
     expect(S.getState().undoRemove()).toBe(true)
     S.getState().removeUndoable({ input: '6, 2, 3', plane: 0 })
-    await current!.starredList.setOwner(OTHER)
+    await switchTo(OTHER)
     expect(S.getState().removed).toBeNull()
   })
 
@@ -246,6 +306,46 @@ describe('Starred Places', () => {
     S.getState().select({ input: '3, 2, 3', plane: 0 })
     S.getState().remove({ input: '3, 2, 3', plane: 0 })
     expect(S.getState().selected).toBeNull()
+  })
+
+  it('the places an identity kept on this device before are folded into its synced record once, and the old list is left as it was', async () => {
+    const kept = [{ input: '1, 2, 3', label: 'home', plane: 0, at: 1_795_000_000_000, nickname: 'Home' }, { input: '4, 5, 6', label: 'mill', plane: 1, at: 1_795_100_000_000 }]
+    const db = await import('../../lib/personalDb')
+    const d = await db.openPersonalDb()
+    await db.writeList(d, ME, 'starred-places', kept)
+    const S = await load(ME)
+    expect(S.getState().places).toEqual([kept[1], kept[0]])
+    // In the record, waiting for the next write (LOCAL here), at the time each was starred.
+    expect(chunks!.isDirty(ME)).toBe(true)
+    expect(chunks!.localFor(ME).rec.p!['0:1, 2, 3']).toMatchObject({ n: 'Home', t: 1_795_000_000 })
+    expect(chunks!.localFor(ME).pm).toEqual({ '0:1, 2, 3': kept[0].at, '1:4, 5, 6': kept[1].at })
+    // Another identity on this device has none of them.
+    expect((await load(OTHER)).getState().places).toEqual([])
+    // Removed after the move: it does not come back on the next load, though the old list still holds it.
+    const again = await load(ME)
+    again.getState().remove({ input: '1, 2, 3', plane: 0 })
+    expect((await load(ME)).getState().places.map((p) => p.input)).toEqual(['4, 5, 6'])
+    await current!.starredList.flush()
+    const d2 = await db.openPersonalDb()
+    expect(await db.readList(d2, ME, 'starred-places')).toEqual(kept)
+  })
+
+  it('a place a build from before stars in the old list after the move is folded in on the next load; one moved and removed since stays removed', async () => {
+    const db = await import('../../lib/personalDb')
+    const home = { input: '1, 2, 3', label: 'home', plane: 0, at: 1_795_000_000_000 }
+    await db.writeList(await db.openPersonalDb(), ME, 'starred-places', [home])
+    const S = await load(ME)
+    expect(S.getState().places.map((p) => p.input)).toEqual(['1, 2, 3'])
+    S.getState().remove({ input: '1, 2, 3', plane: 0 })
+    await chunks!.starredWrites()
+    // A tab of the build from before, left open through the deploy, stars a place: it writes only the old list.
+    const cafe = { input: '7, 8, 9', label: 'cafe', plane: 1, at: 1_795_200_000_000 }
+    await db.writeList(await db.openPersonalDb(), ME, 'starred-places', [cafe, home])
+    const again = await load(ME)
+    expect(again.getState().places.map((p) => p.input)).toEqual(['7, 8, 9'])
+    expect(chunks!.isDirty(ME)).toBe(true)
+    // Read again with nothing new in it: nothing folded, nothing back.
+    expect((await load(ME)).getState().places.map((p) => p.input)).toEqual(['7, 8, 9'])
   })
 
   it('keeps at most MAX_STARRED, dropping the oldest', () => {

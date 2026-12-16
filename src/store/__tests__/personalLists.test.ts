@@ -6,6 +6,11 @@
  * again; the lists builds before kept once per device go to the identity
  * signed in when they are first read and stay in localStorage untouched; a
  * full localStorage changes nothing, since nothing here writes it.
+ *
+ * Starred places are kept in the synced starred record since 2026-12-12
+ * (store/starredChunks.ts; owner: "wednesday: we should sync saved chunks and
+ * coordinates"), which follows the identity the way starredChunksLive wires
+ * it; the old personal list is folded into it once.
  */
 
 import 'fake-indexeddb/auto'
@@ -38,9 +43,21 @@ const { recentViewsList } = await import('../recentViewsList')
 const { readRecentViews, addRecentView } = await import('../../lib/viewAt')
 const { personalListsMade } = await import('../personalLists')
 const { startPersonalLists } = await import('../personalStart')
+const { identityChanged, setStarredDeps, starredWrites } = await import('../starredChunks')
+
+// The starred record's engine, wired as starredChunksLive wires it (its own key-value store; LOCAL, so nothing reaches a relay).
+const kvMem = new Map<string, string>()
+setStarredDeps({
+  self: () => useCyberspace.getState().identity.pubkey,
+  live: () => false,
+  storage: { getItem: (k) => kvMem.get(k) ?? null, setItem: (k, v) => { kvMem.set(k, v) }, removeItem: (k) => { kvMem.delete(k) } },
+  prefs: null,
+})
+useCyberspace.subscribe((s, prev) => { if (s.identity.pubkey !== prev.identity.pubkey) identityChanged() })
 
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 4; i++) for (const l of personalListsMade()) await l.flush()
+  await starredWrites()
 }
 const signIn = async (pubkey: string): Promise<void> => {
   useCyberspace.setState({ identity: { pubkey, npub: '' } })

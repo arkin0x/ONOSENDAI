@@ -30,6 +30,7 @@ import { useMutes } from '../store/useMutes'
 import { pruneThread } from '../lib/muteList'
 import { bagKeyFor } from '../store/bagKeys'
 import { composedIn, failWords, mayGoHere, type WrittenIn } from '../lib/speakeasyRoute'
+import { toastChipShown } from '../store/useToast'
 
 export interface CommentsState {
   comments: Comment[]
@@ -128,7 +129,9 @@ export function useComments(subject: CommentSubject | null): CommentsState {
       if (useCyberspace.getState().identity.pubkey !== author) { setError(COMMENT_SWITCHED); return false }
       // SPEAKEASY MODE: where it was written (the box's, taken when typing began), looked at again once it is sealed,
       // before the signer is asked: a quiet return or a switch while it was sealed sends nothing (mayGoHere).
-      if (!mayGoHere(written).go) return false
+      const may = mayGoHere(written)
+      // Said by the toast; in the section's own line too when no toast chip is on screen (an item card open).
+      if (!may.go) { if (!toastChipShown()) setError(`Not sent. ${may.words}.`); return false }
       const room = composedIn()
       const event = await useCyberspace.getState().signEvent(template)
       // And once the signature is back: an extension or a bunker can answer

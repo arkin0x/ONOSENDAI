@@ -20,7 +20,7 @@ vi.mock('../../lib/relay', async (real) => ({ ...(await real<typeof import('../.
 
 import { mount, type Mounted } from '../../test/elementRoot'
 import { ActionComments } from '../Comments'
-import { useToast } from '../../store/useToast'
+import { noteToastChip, useToast } from '../../store/useToast'
 import { enterSpeakeasy, exitSpeakeasy, setSpeakeasyHere, useSpeakeasyMode } from '../../store/speakeasyMode'
 import type { Speakeasy } from '../../lib/speakeasy'
 
@@ -63,6 +63,8 @@ describe('a comment and a speakeasy', () => {
     expect(posted).toEqual([])
     expect(box(mounted).props.value).toBe('nice spot')
     expect(useToast.getState().toast).toMatchObject({ label: 'NOT SENT', meta: 'Kept in backroom' })
+    // No toast chip on screen here (as with an item card open): the section's own line says it too.
+    expect(mounted.says('Not sent. Kept in backroom.')).toBe(true)
     // POST waits while the toast is up: a double tap posts nothing.
     expect(mounted.buttons('POST')[0].props.disabled).toBe(true)
     // Pressed again once it is gone, edited or not: still never posted outside its speakeasy.
@@ -80,6 +82,30 @@ describe('a comment and a speakeasy', () => {
     await mounted.press('POST')
     expect(posted).toEqual(['nice spot!'])
     expect(box(mounted).props.value).toBe('')
+  })
+
+  it('POST waits only while the toast is within its time: one left up with nothing to dismiss it does not hold POST for good', async () => {
+    mounted = await mount(<ActionComments action={target} />)
+    await type(mounted, 'later')
+    useToast.setState({ toast: { id: 'x', label: 'NOT SENT', meta: 'Kept in backroom', mark: 'block', ms: 4_000, at: Date.now() - 10_000 } })
+    await new Promise((r) => setTimeout(r, 5))
+    await mounted.press('POST')
+    expect(posted).toEqual(['later'])
+  })
+
+  it('with a toast chip on screen, the toast alone says it', async () => {
+    const leave = noteToastChip()
+    try {
+      mounted = await mount(<ActionComments action={target} />)
+      enter()
+      await type(mounted, 'inside')
+      exitSpeakeasy()
+      await mounted.press('POST')
+      expect(posted).toEqual([])
+      expect(mounted.says('Not sent.')).toBe(false)
+    } finally {
+      leave()
+    }
   })
 
   it('a held Cmd+Enter posts once, never per repeat', async () => {

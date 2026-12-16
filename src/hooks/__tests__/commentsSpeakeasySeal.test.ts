@@ -170,7 +170,8 @@ describe('a quiet return while a comment is sealed', () => {
     expect(signed).toEqual([])
     expect(relay.published).toHaveLength(0)
     expect(useToast.getState().toast).toMatchObject({ label: 'NOT SENT', meta: 'Kept in backroom' })
-    expect((await settle(subject)).error).toBeNull()
+    // No toast chip on screen here (an item card open): the section's own line says it too.
+    expect((await settle(subject)).error).toBe('Not sent. Kept in backroom.')
   })
 
   it('written and sealed inside, still inside: it goes out', async () => {

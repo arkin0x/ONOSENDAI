@@ -97,6 +97,7 @@ export const KIND_ROUTES: readonly KindRoute[] = [
   { kind: 24133, cls: 'account', what: 'remote signer (NIP-46), on the signer pool, never routed' },
   { kind: 22242, cls: 'account', what: 'relay sign-in (NIP-42 AUTH), never published' },
   { kind: 24242, cls: 'account', what: 'Blossom upload auth (an HTTP header, never sent to a relay)' },
+  { kind: 27235, cls: 'account', what: 'HTTP auth (NIP-98, HOSAKA: lib/hosaka.ts nip98.getToken; an HTTP header, never sent to a relay)' },
   { kind: 30078, cls: 'account', what: 'app data: inventory, hides, mining stats, starred places (sealed to yourself)' },
   { kind: 11333, cls: 'account', what: 'avatar look', unsure: 'your one look, replaceable: kept on main so it never goes stale, so the room sees the same avatar as outside' },
   { kind: 3367, cls: 'account', what: 'palette (workshop colours, DECK-0003)', unsure: 'a palette has no place in space; kept on main with your account' },
@@ -609,8 +610,17 @@ export function activeRelay(): string | null {
 
 // ---- Text in a box (a chat line, a comment): it goes only where it was written.
 
-/** Where text in a box was written: the speakeasy, null for normal cyberspace, undefined while the box is empty. */
-export type WrittenIn = ActiveSpeakeasy | null | undefined
+/**
+ * Where text in a box was written: the speakeasy, null for normal cyberspace,
+ * undefined while the box is empty, or LetIn: written in normal cyberspace
+ * and let into one speakeasy after it was held once there.
+ */
+export type WrittenIn = ActiveSpeakeasy | null | undefined | LetIn
+
+/** Written in normal cyberspace, held once inside `into` (a speakeasy's address) and let in there: still written outside. */
+export interface LetIn { outside: true; into: string }
+
+const isLetIn = (w: WrittenIn): w is LetIn => !!w && 'outside' in w
 
 /** The label of the toast that says a box's text was held. */
 export const NOT_SENT = 'NOT SENT'
@@ -622,18 +632,32 @@ export function noteWritten(was: WrittenIn, text: string): WrittenIn {
 }
 
 /**
- * Whether text written in `room` may go out now (where you are), and when
- * not, what it counts as written in from now on. ONE WAY: text written inside
- * a speakeasy goes only there, however often it is sent again; only emptying
- * the box lets it go anywhere else. Text written outside is held once with
- * the toast (it was meant for normal cyberspace), and may go in on a later
- * press: that leaks nothing. Held, the toast says so (NOT_SENT): a fact,
- * nothing to do.
+ * Whether text written in `written` may go out now (where you are), and when
+ * not, the words said (the toast, NOT_SENT: a fact, nothing to do) and what
+ * the box counts as from now on.
+ *
+ * ONE WAY: text written inside a speakeasy goes only there, however often it
+ * is sent again ("Kept in <name>"); only emptying the box lets it go anywhere
+ * else. Text written outside is held once inside a speakeasy (it was meant
+ * for normal cyberspace) and may go in there on a later press, which leaks
+ * nothing; it is still written outside (LetIn), so back in normal cyberspace
+ * it goes as ever, and it is never "Kept in" a speakeasy.
  */
-export function mayGoHere(room: WrittenIn): { go: true } | { go: false; room: WrittenIn } {
-  if (room === undefined || sameRoom(room)) return { go: true }
-  useToast.getState().show({ label: NOT_SENT, meta: room ? `Kept in ${room.label}` : 'Written outside the speakeasy', mark: 'block', ms: BRIEF_TOAST_MS })
-  return { go: false, room: room ?? composedIn() }
+export function mayGoHere(written: WrittenIn): { go: true } | { go: false; written: WrittenIn; words: string } {
+  if (written === undefined) return { go: true }
+  const here = activeRelay()
+  if (isLetIn(written)) {
+    if (here === null || here === written.into) return { go: true }
+    return held('Written outside the speakeasy', { outside: true, into: here })
+  }
+  if (sameRoom(written)) return { go: true }
+  if (written) return held(`Kept in ${written.label}`, written)
+  return held('Written outside the speakeasy', { outside: true, into: here! })
+}
+
+function held(words: string, written: WrittenIn): { go: false; written: WrittenIn; words: string } {
+  useToast.getState().show({ label: NOT_SENT, meta: words, mark: 'block', ms: BRIEF_TOAST_MS })
+  return { go: false, written, words }
 }
 
 /** Whether a box's text was just held (its NOT_SENT toast still up): sending waits, so a double tap or a held key sends nothing. */
@@ -645,13 +669,19 @@ export function heldShowing(): boolean {
 /**
  * A failed publish's reason in plain words when a speakeasy has a part in it,
  * or null: the speakeasy's own reasons are whole sentences and stand alone;
- * a relay's refusal while a speakeasy was where it went is said plainly,
- * never in the relay's words. `room`: the speakeasy it was made in, or null.
+ * a relay's answer while a speakeasy was where it went is said plainly and
+ * accurately (a refusal, no answer, a signer still asking), never in the
+ * relay's words. `room`: the speakeasy it was sent in, or null.
  */
 export function speakeasyWords(reason: string, room: ActiveSpeakeasy | null): string | null {
   if (reason === SPEAKEASY_KEPT || reason === SPEAKEASY_HELD || reason === SPEAKEASY_UNCHECKED) return reason
-  if (room && /^[a-z-]+:/i.test(reason)) return 'The speakeasy refused it.'
-  return null
+  if (!room) return null
+  // A signer still asking (an extension prompt, a bunker): no verdict of the speakeasy's.
+  if (/^auth-required:/i.test(reason)) return 'Your signer did not answer, so it was not sent.'
+  // A verdict: it does not take this, or does not place you. "restricted: ... try again" is none (busy, timed out).
+  if (/^(restricted|blocked|invalid|pow):/i.test(reason) && !/try again/i.test(reason)) return 'The speakeasy refused it.'
+  if (/try again|timed out|connection failure|^error:/i.test(reason)) return 'The speakeasy did not answer, so it was not sent.'
+  return 'Not sent.'
 }
 
 /** The words for a failed publish in the HUD: speakeasyWords, or as ever `${prefix}: ${reason}`. */

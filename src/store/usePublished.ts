@@ -146,9 +146,13 @@ export const SPEAKEASY_SHARDS = 'Shards are published outside speakeasies.'
 /** The words when a shard is not retracted inside a speakeasy. */
 export const SPEAKEASY_RETRACT = 'Shards are retracted outside speakeasies.'
 
-/** Said once, in the toast only (not the Workshop's line as well). */
+/**
+ * Said once: on the Workshop's own line while the Workshop is open (it covers
+ * the screen, the toast chip behind it), in the toast otherwise.
+ */
 function tellShardsOutside(label: string, meta: string): void {
-  useToast.getState().show({ label, meta, mark: 'build', ms: BRIEF_TOAST_MS })
+  if (useWorkshop.getState().open) say(meta)
+  else useToast.getState().show({ label, meta, mark: 'build', ms: BRIEF_TOAST_MS })
 }
 
 export const usePublished = create<PublishedState>((set, get) => ({
@@ -158,7 +162,7 @@ export const usePublished = create<PublishedState>((set, get) => ({
 
   publish: async (shard, withCarried = false) => {
     if (get().publishing) return false
-    // Inside a speakeasy (shardsInside): said once, in the toast; send says it for its other callers (an import).
+    // Inside a speakeasy (shardsInside): said once (tellShardsOutside); send says it for its other callers (an import).
     if (!shardsInside()) { tellShardsOutside('NOT PUBLISHED', SPEAKEASY_SHARDS); return false }
     set({ publishing: true })
     try {

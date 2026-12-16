@@ -54,6 +54,20 @@ export function toastClockMs(toast: Pick<Toast, 'ms' | 'sticky' | 'held'>): numb
 /** Counts the toasts shown, so two in the same millisecond still have ids of their own (store/deployToast.ts tells its own by id). */
 let shown = 0
 
+/** How many toast chips are on screen now (App.tsx draws one or none, by what is open). */
+let chipsOnScreen = 0
+
+/** A toast chip came on screen; the function returned is called when it leaves (hud/ToastChip.tsx). */
+export function noteToastChip(): () => void {
+  chipsOnScreen++
+  return () => { chipsOnScreen-- }
+}
+
+/** Whether a toast chip is on screen to show a toast: none while an item card or the like has the screen. */
+export function toastChipShown(): boolean {
+  return chipsOnScreen > 0
+}
+
 export const useToast = create<ToastState>((set) => ({
   toast: null,
   show: (toast) => {

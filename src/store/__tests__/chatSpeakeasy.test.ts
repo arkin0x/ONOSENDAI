@@ -38,6 +38,7 @@ import type { Speakeasy } from '../../lib/speakeasy'
 const region = 'dd'.repeat(32)
 const keyHex = '11'.repeat(32)
 const ROOM: Speakeasy = { region: 'abc', name: 'backroom', url: 'wss://relay.onosendai.tech/C/abc', created_at: 1 }
+const OTHER: Speakeasy = { region: 'ab', name: 'cellar', url: 'wss://relay.onosendai.tech/C/ab', created_at: 1 }
 
 function enter(): void {
   setSpeakeasyHere('abc' + '0'.repeat(61), [ROOM])
@@ -117,12 +118,43 @@ describe('a chat line and a speakeasy', () => {
     expect(publishMany).toHaveBeenCalledTimes(1)
   })
 
+  it('typed outside, held once inside, then EXIT: still written outside, it goes as ever, never "Kept in" a speakeasy', async () => {
+    useChat.getState().setDraft('for out here')
+    enter()
+    await useChat.getState().send()
+    expect(useToast.getState().toast).toMatchObject({ meta: 'Written outside the speakeasy' })
+    useToast.setState({ toast: null })
+    exitSpeakeasy()
+    await useChat.getState().send()
+    expect(publishMany).toHaveBeenCalledTimes(1)
+    expect(useToast.getState().toast).toBeNull()
+  })
+
+  it('typed outside and let into one speakeasy: in another it is held again as written outside', async () => {
+    useChat.getState().setDraft('for out here')
+    enter()
+    await useChat.getState().send()
+    useToast.setState({ toast: null })
+    setSpeakeasyHere('ab' + '0'.repeat(62), [OTHER])
+    expect(enterSpeakeasy(OTHER)).toBe(true)
+    await useChat.getState().send()
+    expect(publishMany).not.toHaveBeenCalled()
+    expect(useToast.getState().toast).toMatchObject({ label: 'NOT SENT', meta: 'Written outside the speakeasy' })
+  })
+
   it('a speakeasy refusal reads plainly, never in the relay\'s words', async () => {
     vi.mocked(publishMany).mockResolvedValueOnce({ ok: false, reason: "restricted: your cyberspace position is outside this relay's region" } as never)
     enter()
     useChat.getState().setDraft('hello in here')
     await useChat.getState().send()
     expect(useChat.getState().sendError).toBe('The speakeasy refused it.')
+    // No verdict: a signer still asking, a speakeasy too busy to look. Said as what happened.
+    vi.mocked(publishMany).mockResolvedValueOnce({ ok: false, reason: 'auth-required: the signer has not answered' } as never)
+    await useChat.getState().send()
+    expect(useChat.getState().sendError).toBe('Your signer did not answer, so it was not sent.')
+    vi.mocked(publishMany).mockResolvedValueOnce({ ok: false, reason: 'restricted: could not look up your chain, try again' } as never)
+    await useChat.getState().send()
+    expect(useChat.getState().sendError).toBe('The speakeasy did not answer, so it was not sent.')
     vi.mocked(publishMany).mockResolvedValueOnce({ ok: false, reason: SPEAKEASY_KEPT, refused: true } as never)
     await useChat.getState().send()
     expect(useChat.getState().sendError).toBe(SPEAKEASY_KEPT)

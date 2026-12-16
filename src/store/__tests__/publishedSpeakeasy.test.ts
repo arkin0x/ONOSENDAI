@@ -83,6 +83,25 @@ describe('shards and a speakeasy', () => {
     expect(usePublished.getState().ledger[s.id]).toBeUndefined()
   }, 20_000)
 
+  it('with the Workshop open (it covers the toast chip): said on the Workshop\'s own line, once', async () => {
+    const s = step('floor-c')
+    expect(await usePublished.getState().publish(s)).toBe(true)
+    useWorkshop.setState({ open: true } as never)
+    useToast.setState({ toast: null })
+    try {
+      enter()
+      expect(await usePublished.getState().retract(s)).toBe(false)
+      expect(useWorkshop.getState().notice).toBe(SPEAKEASY_RETRACT)
+      expect(useToast.getState().toast).toBeNull()
+      expect(await usePublished.getState().publish(step('floor-d'))).toBe(false)
+      expect(useWorkshop.getState().notice).toBe(SPEAKEASY_SHARDS)
+      expect(useToast.getState().toast).toBeNull()
+    } finally {
+      useWorkshop.setState({ open: false } as never)
+      exitSpeakeasy()
+    }
+  }, 20_000)
+
   it('PUBLISH inside: nothing sent, nothing recorded as published for normal cyberspace; the toast says why', async () => {
     const s = step('floor-b')
     enter()

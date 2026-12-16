@@ -14,8 +14,9 @@
 
 import { BackupTrouble, RelayTrouble } from './RelayTrouble'
 import { useRef, useState } from 'react'
-import { NOT_SENT, heldShowing, mayGoHere, noteWritten, type WrittenIn } from '../lib/speakeasyRoute'
-import { useToast } from '../store/useToast'
+import { heldShowing, mayGoHere, noteWritten, type WrittenIn } from '../lib/speakeasyRoute'
+import { useHeldNow } from './useHeldNow'
+import { toastChipShown } from '../store/useToast'
 import { nip19 } from 'nostr-tools'
 import { MAX_COMMENT_LENGTH, commentParent, countComments, type Comment, type CommentParent, type CommentSubject } from '../lib/comments'
 import { formatAgo, formatStamp } from '../lib/time'
@@ -37,15 +38,23 @@ function Composer({ placeholder, busy, onPost, onCancel }: { placeholder: string
   // box lets it go anywhere else. Written outside, it is held once and may go in on a later POST. The post itself looks
   // again once the comment is sealed, before the signer is asked (hooks/useComments.ts). As the chat's line.
   const room = useRef<WrittenIn>(undefined)
-  const held = useToast((s) => s.toast?.label === NOT_SENT)
+  const held = useHeldNow()
+  // Why it was held, in the section's own line, when no toast chip is on screen to say it (an item card open).
+  const [heldWhy, setHeldWhy] = useState<string | null>(null)
   const type = (next: string): void => {
     room.current = noteWritten(room.current, next)
+    setHeldWhy(null)
     setText(next)
   }
   const send = async (): Promise<void> => {
     if (heldShowing()) return
     const may = mayGoHere(room.current)
-    if (!may.go) { room.current = may.room; return }
+    if (!may.go) {
+      room.current = may.written
+      setHeldWhy(toastChipShown() ? null : `Not sent. ${may.words}.`)
+      return
+    }
+    setHeldWhy(null)
     if (await onPost(text, room.current)) { room.current = undefined; setText(''); onCancel?.() }
   }
   return (
@@ -64,6 +73,7 @@ function Composer({ placeholder, busy, onPost, onCancel }: { placeholder: string
         {onCancel && <button className="secret__act" onClick={onCancel} disabled={busy}>CANCEL</button>}
         <button className="secret__act comments__post" onClick={() => void send()} disabled={busy || !text.trim() || held}>{busy ? 'POSTING…' : 'POST'}</button>
       </div>
+      {heldWhy && <p className="comments__error">{heldWhy}</p>}
     </div>
   )
 }

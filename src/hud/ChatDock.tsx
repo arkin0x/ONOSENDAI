@@ -31,8 +31,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { nip19 } from 'nostr-tools'
 import { MessageSquare, SendHorizontal, Trash2, Volume2, VolumeX, ChevronDown, Bot, AtSign } from 'lucide-react'
 import { linesInPlane, listeningPlane, useChat, sendKey, type ChatLine } from '../store/useChat'
-import { useToast } from '../store/useToast'
-import { NOT_SENT } from '../lib/speakeasyRoute'
+import { useHeldNow } from './useHeldNow'
 import { useCyberspace } from '../store/useCyberspace'
 import { useSecrets } from '../store/useSecrets'
 import { ProfilePic, ProfileTap } from './ProfileBadge'
@@ -179,7 +178,7 @@ export function ChatDock(): JSX.Element {
   const draft = useChat((s) => s.draft)
   const sendStatus = useChat((s) => s.sendStatus)
   // SPEAKEASY MODE: a line just held back (its toast up): SEND waits, so a double tap sends nothing (useChat send).
-  const heldNow = useToast((s) => s.toast?.label === NOT_SENT)
+  const heldNow = useHeldNow()
   const sendError = useChat((s) => s.sendError)
   const current = useSecrets((s) => s.current)
   const atHead = useCyberspace((s) => s.atHead())

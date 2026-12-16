@@ -16,6 +16,7 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import * as nip98 from 'nostr-tools/nip98'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // A device's storage: the bindings are kept there.
@@ -32,7 +33,7 @@ vi.hoisted(() => {
 })
 import {
   BOUND_KEEP_MS, KIND_ROUTES, SPEAKEASY_HELD, SPEAKEASY_KEPT, SPEAKEASY_UNCHECKED, bindComposed, boundSent, boundTo, composedIn, eventClass, isSpeakeasyRelay, kindClass, setBindingStore, type BindingStore,
-  noteSpeakeasyAuthRefused, noteSpeakeasyRefusal, noteSpeakeasyUnreachable, onSpeakeasySwitch, refusesYou, routeRead, routeReadOne, routeWrite,
+  failWords, speakeasyWords, noteSpeakeasyAuthRefused, noteSpeakeasyRefusal, noteSpeakeasyUnreachable, onSpeakeasySwitch, refusesYou, routeRead, routeReadOne, routeWrite,
   setSpeakeasyHeadSource, withoutSpeakeasies,
 } from '../speakeasyRoute'
 import { activeSpeakeasy, enterSpeakeasy, exitSpeakeasy, setSpeakeasyHere, useSpeakeasyMode } from '../../store/speakeasyMode'
@@ -148,6 +149,22 @@ describe('the kind table', () => {
       }
     }
     expect(missing).toEqual([])
+  })
+
+  it('names the kinds nostr-tools makes for this app: NIP-98 HTTP auth (nip98.getToken, HOSAKA) is account data, never bound', async () => {
+    const users = files.filter((f) => /\bnip98\.getToken\(/.test(readFileSync(f, 'utf8')))
+    expect(users.length).toBeGreaterThan(0)
+    // The token's event as nostr-tools makes it: its kind is in the table, as account data.
+    let made: { kind: number } | null = null
+    await nip98.getToken('https://hosaka.example/x', 'post', async (t) => { made = t; return { ...t, id: 'a'.repeat(64), pubkey: ME, sig: 'b'.repeat(128) } as never })
+    expect(made!.kind).toBe(27235)
+    expect(KIND_ROUTES.some((r) => r.kind === made!.kind)).toBe(true)
+    expect(kindClass(made!.kind)).toBe('account')
+    // Signed inside a speakeasy: never bound, so no binding record is written for a token.
+    enter()
+    const token = bindComposed({ id: 'c'.repeat(64), pubkey: ME, kind: made!.kind, tags: [] }, composedIn())
+    expect(boundTo(token.id)).toBeNull()
+    expect(kept.puts).toBe(0)
   })
 
   it('has every kind once', () => {
@@ -630,5 +647,29 @@ describe('switching', () => {
     exitSpeakeasy()
     stop()
     expect(heard).toEqual([ROOM.url, OTHER.url, null])
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+
+describe('a failed publish in plain words', () => {
+  const room = { region: REGION, name: null, relay: ROOM.url, label: 'C/abc' } as never
+  it('the speakeasy\'s own reasons stand alone; a relay\'s answer there is said as what happened', () => {
+    expect(speakeasyWords(SPEAKEASY_KEPT, null)).toBe(SPEAKEASY_KEPT)
+    expect(speakeasyWords(SPEAKEASY_HELD, room)).toBe(SPEAKEASY_HELD)
+    expect(speakeasyWords(SPEAKEASY_UNCHECKED, null)).toBe(SPEAKEASY_UNCHECKED)
+    expect(speakeasyWords("restricted: your cyberspace position is outside this relay's region", room)).toBe('The speakeasy refused it.')
+    expect(speakeasyWords('blocked: kind not accepted here', room)).toBe('The speakeasy refused it.')
+    // No verdict: a signer still asking, a relay too busy to look or not answering.
+    expect(speakeasyWords('auth-required: the signer has not answered', room)).toBe('Your signer did not answer, so it was not sent.')
+    expect(speakeasyWords('restricted: could not look up your chain, try again', room)).toBe('The speakeasy did not answer, so it was not sent.')
+    expect(speakeasyWords('publish timed out', room)).toBe('The speakeasy did not answer, so it was not sent.')
+    expect(speakeasyWords('rate-limited: slow down', room)).toBe('Not sent.')
+  })
+
+  it('normal cyberspace: a relay\'s words as ever', () => {
+    expect(speakeasyWords('blocked: no', null)).toBeNull()
+    expect(failWords('Not sent', 'blocked: no', null)).toBe('Not sent: blocked: no')
+    expect(failWords('Not sent', SPEAKEASY_KEPT, null)).toBe(SPEAKEASY_KEPT)
   })
 })

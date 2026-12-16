@@ -14,7 +14,7 @@
  * The signed events are not kept; they are said and gone, as the kind says.
  */
 
-import { failWords, heldShowing, mayGoHere, noteWritten, onSpeakeasySwitch, type WrittenIn } from '../lib/speakeasyRoute'
+import { composedIn, failWords, heldShowing, mayGoHere, noteWritten, onSpeakeasySwitch, type WrittenIn } from '../lib/speakeasyRoute'
 import { activeSpeakeasy } from './speakeasyMode'
 import { buzzGate } from '../lib/buzz'
 import { create } from 'zustand'
@@ -286,6 +286,8 @@ export const useChat = create<ChatState>((set, get) => ({
       }
       // Looked at again before the signer is asked: a speakeasy entered, left or switched while it was sealed.
       if (!writtenHere()) { set({ sendStatus: 'idle', sendError: null }); return }
+      // Where it goes: the speakeasy signing begins in (the store's signEvent binds it there), or normal cyberspace.
+      const sentIn = composedIn()
       const outer = await cyber.signEvent(sealed)
       if (outer.pubkey !== inner.pubkey || useCyberspace.getState().identity.pubkey !== inner.pubkey) {
         set({ sendStatus: 'error', sendError: CHAT_SWITCHED })
@@ -294,7 +296,7 @@ export const useChat = create<ChatState>((set, get) => ({
       const result = await publishMany(relaySet(), outer)
       if (!result.ok) {
         // A speakeasy's reasons, and a relay's refusal there, in plain words (failWords); otherwise as ever.
-        set({ sendStatus: 'error', sendError: failWords('Not sent', result.reason, draftRoom ?? null) })
+        set({ sendStatus: 'error', sendError: failWords('Not sent', result.reason, sentIn) })
         return
       }
       // Your own line goes straight in: an ephemeral event is not echoed back
@@ -375,7 +377,8 @@ export const useChat = create<ChatState>((set, get) => ({
  * however often Enter is pressed after a switch, an EXIT or a quiet return;
  * it stays in the box with a short toast, and only emptying the box lets
  * what is typed next go anywhere else. A line written outside is held once
- * and may go in on a later Enter. While the toast is up, Enter sends nothing
+ * and may go in on a later Enter; it stays written outside (LetIn), so after
+ * EXIT it goes as ever. While the toast is up, Enter sends nothing
  * (heldShowing), so a double tap or a held key never sends it.
  */
 let draftRoom: WrittenIn
@@ -388,7 +391,7 @@ function noteDraftRoom(draft: string): void {
 function writtenHere(): boolean {
   const may = mayGoHere(draftRoom)
   if (may.go) return true
-  draftRoom = may.room
+  draftRoom = may.written
   return false
 }
 

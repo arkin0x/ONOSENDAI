@@ -329,8 +329,12 @@ function commit(me: string, D: StarredDeps, fn: (l: StarredLocal) => StarredLoca
     const l = fn(parseLocal(stored, me, D))
     return l ? JSON.stringify(l) : stored
   })).then((raw) => {
-    // What is stored now is this tab's copy from here on.
-    cache.set(me, { raw, local: parseLocal(raw, me, D) })
+    // What is stored now is this tab's copy from here on, unless a later change of this tab's is still on its way:
+    // then this tab's copy (which holds it) stays, against the stored text, until that change lands too. Taking the
+    // stored copy here showed the list without the later change, and lost it from this tab if its write then failed
+    // (two places folded in at once, the owner's test of #1292).
+    const later = writes !== p
+    cache.set(me, { raw, local: later ? cache.get(me)?.local ?? parseLocal(raw, me, D) : parseLocal(raw, me, D) })
     if (me === D.self()) publishList()
   }, () => { /* storage refused: this tab keeps its copy, and the next change tries again */ })
   writes = p
@@ -341,10 +345,13 @@ function commit(me: string, D: StarredDeps, fn: (l: StarredLocal) => StarredLoca
 async function readStored(me: string, D: StarredDeps): Promise<StarredLocal> {
   await writes
   if (!D.storage) return localFor(me, D)
+  const before = writes
   const raw = await D.update(recordKey(me), (stored) => stored).catch(() => undefined)
   if (raw === undefined) return localFor(me, D)
   const local = parseLocal(raw, me, D)
-  cache.set(me, { raw: D.storage ? raw : null, local })
+  // A change made in this tab while the stored copy was read is not in it, and is still on its way: this tab's copy,
+  // which holds it, stays (a read never takes away what this tab has and has not written yet).
+  cache.set(me, { raw: D.storage ? raw : null, local: writes !== before ? cache.get(me)?.local ?? local : local })
   return local
 }
 

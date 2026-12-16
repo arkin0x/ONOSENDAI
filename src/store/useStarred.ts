@@ -18,8 +18,15 @@
  * `starred-places`, and the device-wide list builds before that kept) are
  * read once more through `starredList` and folded into that identity's record
  * once (starredChunks.ts migratePlaces). That old list is never written or
- * deleted again (owner: never delete local data). With nobody signed in, a
- * change is kept for the visit only, as before.
+ * deleted again (owner: never delete local data).
+ *
+ * BEFORE THE IDENTITY IS KNOWN. Until store/starredChunks.ts knows who is
+ * signed in (the app still starting while the identity is already restored,
+ * a signer still answering), a star is kept here (`unowned`), and folded into
+ * the record of the identity that arrives, never replaced by that record's
+ * list: a place that only exists here is never taken away by a read (the
+ * owner's test of #1292, 2026-12-16: "starring doesn't sync"; a star made in
+ * that moment vanished when the record arrived and was never written).
  *
  * Two short-lived things ride along, neither of them stored:
  * - `removed`: the place just taken off from SAVED (terrain/SavedPlaces.tsx),
@@ -70,61 +77,73 @@ const find = (list: StarredPlace[], e: PlaceRef): StarredPlace | undefined =>
 
 export const STARRED_LIST = 'starred-places'
 
-export const useStarred = create<StarredState>((set, get) => ({
-  places: useStarredChunks.getState().places,
-  add: (spot, scaleExp) => {
-    const place: StarredPlace = { input: spot.input, label: spot.label, plane: spot.plane, at: Date.now() }
-    if (scaleExp !== undefined) place.scaleExp = scaleExp
-    // Kept in the record, which shows it here (the subscription below); nobody signed in: this visit only.
-    if (keepsPlaces()) return starPlace(place)
-    set({ places: addPlace(get().places, place) })
-    return true
-  },
-  remove: (entry) => {
-    if (keepsPlaces()) unstarPlace(entry)
-    else set({ places: removePlace(get().places, entry) })
-    const { selected } = get()
-    if (selected && selected.input === entry.input && selected.plane === entry.plane) set({ selected: null })
-  },
-  toggle: (spot, scaleExp) => {
-    if (isStarred(get().places, spot)) { get().remove(spot); return 'removed' }
-    return get().add(spot, scaleExp) ? 'added' : 'full'
-  },
-  rename: (entry, typed) => {
-    const nickname = cleanNickname(typed)
-    if (keepsPlaces()) { renamePlace(entry, nickname); return }
-    set({
-      places: get().places.map((p) => {
+/**
+ * The places starred while the engine knew no identity (keepsPlaces false),
+ * as this store shows them: folded into the record of the identity that
+ * arrives (the subscription below). While nobody is known, this is the list.
+ */
+let unowned: StarredPlace[] = []
+
+export const useStarred = create<StarredState>((set, get) => {
+  /** Nobody known yet: the list here is the only copy, kept for the identity that arrives. */
+  const keepHere = (places: StarredPlace[]): void => { unowned = places; set({ places }) }
+  return {
+    places: useStarredChunks.getState().places,
+    add: (spot, scaleExp) => {
+      const place: StarredPlace = { input: spot.input, label: spot.label, plane: spot.plane, at: Date.now() }
+      if (scaleExp !== undefined) place.scaleExp = scaleExp
+      // Kept in the record, which shows it here (the subscription below); no identity known yet: here, for the one that arrives.
+      if (keepsPlaces()) return starPlace(place)
+      // Newer than every place here, as the record makes it (starPlaceWhy), so the order is the same once folded in.
+      const newest = get().places.reduce((m, p) => Math.max(m, p.at), -1)
+      if (place.at <= newest) place.at = newest + 1
+      keepHere(addPlace(get().places, place))
+      return true
+    },
+    remove: (entry) => {
+      if (keepsPlaces()) unstarPlace(entry)
+      else keepHere(removePlace(get().places, entry))
+      const { selected } = get()
+      if (selected && selected.input === entry.input && selected.plane === entry.plane) set({ selected: null })
+    },
+    toggle: (spot, scaleExp) => {
+      if (isStarred(get().places, spot)) { get().remove(spot); return 'removed' }
+      return get().add(spot, scaleExp) ? 'added' : 'full'
+    },
+    rename: (entry, typed) => {
+      const nickname = cleanNickname(typed)
+      if (keepsPlaces()) { renamePlace(entry, nickname); return }
+      keepHere(get().places.map((p) => {
         if (p.input !== entry.input || p.plane !== entry.plane) return p
         const { nickname: _old, ...rest } = p
         return nickname ? { ...rest, nickname } : rest
-      }),
-    })
-  },
-  removed: null,
-  removeUndoable: (entry, now = Date.now()) => {
-    const place = find(get().places, entry)
-    if (!place) return false
-    get().remove(place)
-    set({ removed: { place, until: now + UNDO_MS } })
-    return true
-  },
-  undoRemove: () => {
-    const r = get().removed
-    if (!r) return false
-    set({ removed: null })
-    if (find(get().places, r.place)) return false
-    if (keepsPlaces()) return restorePlace(r.place)
-    set({ places: [...get().places, r.place].sort((a, b) => b.at - a.at) })
-    return true
-  },
-  expireUndo: (now = Date.now()) => {
-    const r = get().removed
-    if (r && now >= r.until) set({ removed: null })
-  },
-  selected: null,
-  select: (entry) => set({ selected: entry ? { input: entry.input, plane: entry.plane } : null }),
-}))
+      }))
+    },
+    removed: null,
+    removeUndoable: (entry, now = Date.now()) => {
+      const place = find(get().places, entry)
+      if (!place) return false
+      get().remove(place)
+      set({ removed: { place, until: now + UNDO_MS } })
+      return true
+    },
+    undoRemove: () => {
+      const r = get().removed
+      if (!r) return false
+      set({ removed: null })
+      if (find(get().places, r.place)) return false
+      if (keepsPlaces()) return restorePlace(r.place)
+      keepHere([...get().places, r.place].sort((a, b) => b.at - a.at))
+      return true
+    },
+    expireUndo: (now = Date.now()) => {
+      const r = get().removed
+      if (r && now >= r.until) set({ removed: null })
+    },
+    selected: null,
+    select: (entry) => set({ selected: entry ? { input: entry.input, plane: entry.plane } : null }),
+  }
+})
 
 /** Whose list the store shows now: an UNDO lasts across a re-read of the same identity's list, never a switch. */
 let shownOwner = useStarredChunks.getState().placesOwner
@@ -137,15 +156,24 @@ let shownOwner = useStarredChunks.getState().placesOwner
  */
 useStarredChunks.subscribe((s, prev) => {
   if (s.places === prev.places && s.placesOwner === prev.placesOwner) return
+  // The identity is known now: what was starred before it was is folded into its record, as it was (its date, zoom
+  // and name), oldest first, before the record's list is shown, never dropped for it. Each fold shows itself (a
+  // nested call of this); the list shown is then read afresh.
+  if (s.placesOwner && unowned.length) {
+    const held = unowned
+    unowned = []
+    for (const p of [...held].reverse()) restorePlace(p)
+  }
+  const { places, placesOwner } = useStarredChunks.getState()
   const { selected, removed } = useStarred.getState()
   // Another identity's list: the last one's UNDO is not for it. The same identity's list read again (another tab, a
   // sync) keeps it (review of #1095).
-  const same = s.placesOwner === shownOwner
-  shownOwner = s.placesOwner
+  const same = placesOwner === shownOwner
+  shownOwner = placesOwner
   useStarred.setState({
-    places: s.places,
+    places,
     removed: same ? removed : null,
-    selected: selected && find(s.places, selected) ? selected : null,
+    selected: selected && find(places, selected) ? selected : null,
   })
 })
 

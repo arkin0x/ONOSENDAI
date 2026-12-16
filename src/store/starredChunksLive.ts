@@ -26,7 +26,7 @@ import { cardFor } from '../terrain/surveyCard'
 import { chunkName, snapshotOf } from '../lib/terrain/starredChunk'
 import { chunkKey } from '../lib/terrain/coords'
 import {
-  endGuide, heardElsewhere, identityChanged, nudgeStarred, refreshSnapshot, schedule, setStarredDeps, starredEntry, useStarredChunks, type StarredDeps,
+  endGuide, heardElsewhere, identityChanged, nudgeStarred, refreshSnapshot, schedule, setStarredDeps, starredEntry, syncStarred, useStarredChunks, type StarredDeps,
 } from './starredChunks'
 
 const sameRelay = (a: string, b: string): boolean => a.trim().toLowerCase().replace(/\/+$/, '') === b.trim().toLowerCase().replace(/\/+$/, '')
@@ -93,10 +93,18 @@ export function startStarredChunks(): void {
   setStarredDeps(deps)
 
   let here = headChunk()
+  // Read (never write) the record so another device's stars, chunks and places, come in without opening SAVED (owner's
+  // test of #1292, 2026-12-16: "starring doesn't sync, refreshing doesnt help"; only SAVED's opening read it), as the
+  // inventory's sync does (store/inventorySyncLive.ts). When the page loads, the identity changes or LIVE comes back,
+  // always: that is the first read of this identity on this page (one decrypt, the record key is opened once a load),
+  // so a refresh always reads. When the tab comes back into sight or the window gets the focus, at most once a
+  // READ_FLOOR_MS (nudgeStarred).
+  const readNow = (): void => { void syncStarred(false) }
+  const read = (): void => nudgeStarred('panel')
   useCyberspace.subscribe((s, prev) => {
-    if (s.identity.pubkey !== prev.identity.pubkey) identityChanged()
+    if (s.identity.pubkey !== prev.identity.pubkey) { identityChanged(); readNow() }
     // LIVE again: what LOCAL held back.
-    else if (s.live && !prev.live) schedule()
+    else if (s.live && !prev.live) { schedule(); readNow() }
     if (s.position === prev.position && s.cursor === prev.cursor && s.walking === prev.walking && s.headPlane === prev.headPlane) return
     const now = headChunk()
     if (now === here) return
@@ -108,9 +116,13 @@ export function startStarredChunks(): void {
   // Another tab starred, renamed or removed (kvStore raises `storage` for a record another tab wrote): this tab's list follows.
   if (typeof window !== 'undefined') window.addEventListener('storage', (e: StorageEvent) => heardElsewhere(e.key))
   if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') nudgeStarred('hide') })
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') nudgeStarred('hide'); else read() })
   }
-  if (typeof window !== 'undefined') window.addEventListener('pagehide', () => nudgeStarred('hide'))
-  // Anything left from the last visit.
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', () => nudgeStarred('hide'))
+    window.addEventListener('focus', read)
+  }
+  // Anything left from the last visit, and what other devices saved since.
   schedule()
+  readNow()
 }

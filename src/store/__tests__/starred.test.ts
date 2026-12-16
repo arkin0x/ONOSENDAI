@@ -348,6 +348,27 @@ describe('Starred Places', () => {
     expect((await load(ME)).getState().places.map((p) => p.input)).toEqual(['7, 8, 9'])
   })
 
+  it('a star made before the engine knows the identity (the app still starting) is folded into that identity\'s record when it arrives, never dropped for the record\'s list', async () => {
+    // The owner's test of #1292 (2026-12-16: "starring doesn't sync"): the identity was restored, the sync not yet told.
+    const S = await load('')
+    S.getState().add(spot(1n), 12)
+    S.getState().add(spot(2n))
+    S.getState().rename({ input: '1, 2, 3', plane: 0 }, 'Mill')
+    const before = S.getState().places
+    expect(before.map((p) => p.input)).toEqual(['2, 2, 3', '1, 2, 3'])
+    // The identity reaches the sync (starredChunksLive: its deps, then identityChanged).
+    self = ME
+    chunks!.identityChanged()
+    expect(S.getState().places).toEqual(before)
+    // In the record, so it is written with the next sync, and kept across a reload.
+    expect(Object.keys(chunks!.localFor(ME).rec.p ?? {}).sort()).toEqual(['0:1, 2, 3', '0:2, 2, 3'])
+    expect(chunks!.isDirty(ME)).toBe(true)
+    // A read of the relay (nothing there yet) takes none of it away.
+    await chunks!.syncStarred(false)
+    expect(S.getState().places).toEqual(before)
+    expect((await load(ME)).getState().places).toEqual(before)
+  })
+
   it('keeps at most MAX_STARRED, dropping the oldest', () => {
     let list: StarredPlace[] = []
     for (let i = 0; i < MAX_STARRED + 5; i++) list = addPlace(list, { input: `${i}, 0, 0`, label: `${i}`, plane: 0, at: i })

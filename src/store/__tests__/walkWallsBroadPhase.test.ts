@@ -265,6 +265,38 @@ describe('proportional to what is near', () => {
     expect((after.of - before.of) / (after.asked - before.asked)).toBe(2001)
   })
 
+  it('decoration (collision off) round the step is never looked at, but the body still lists it, as before', () => {
+    const r = rng(11)
+    const items: WallItem[] = []
+    items.push({ key: 'floor', at: { ...AT }, height: 11, plane: 1, shard: boxes('floor', 'all', [[[-100, -1, -100], [100, 0, 100]]], 0) })
+    // Three hundred pieces of decoration right round the walker, still and spinning, and a few walls.
+    for (let k = 0; k < 300; k++) {
+      const o = [Math.round((r() - 0.5) * 20), 0, Math.round((r() - 0.5) * 20)].map(BigInt)
+      const deco = boxes(`d${k}`, 'off', [[[-0.5, 0, -0.5], [0.5, 2, 0.5]]])
+      items.push({ key: `d${k}`, at: { x: AT.x + o[0], y: AT.y, z: AT.z + o[2] }, height: 11, plane: 1, shard: k % 3 === 0 ? withAnim(deco, SPIN).shard : deco })
+    }
+    for (let k = 0; k < 10; k++) {
+      const o = [Math.round((r() - 0.5) * 30), 0, Math.round((r() - 0.5) * 30)].map(BigInt)
+      items.push({ key: `w${k}`, at: { x: AT.x + o[0], y: AT.y, z: AT.z + o[2] }, height: 11, plane: 1, shard: boxes(`w${k}`, 'all', [[[-1, 0, -1], [1, 3, 1]]]) })
+    }
+    for (const w of items) entryFor(w)
+    const from = { ...AT, y: AT.y + 1n }
+    stepLimit(from, 'x', 1, 1n, items)
+    for (let n = 0; n < 30; n++) {
+      const at = { ...from, x: from.x + BigInt((n % 7) - 3), z: from.z + BigInt((n % 5) - 2) }
+      const axis = pick(r, AXES), dir = dirOf(r)
+      const before = wallsLookedAt()
+      const [s0, s1] = both(() => stepLimit(at, axis, dir, 2n, items, true))
+      expect({ ...s1, by: s1.by?.key ?? null }).toEqual({ ...s0, by: s0.by?.key ?? null })
+      // The floor and the walls near the step: never the three hundred pieces of decoration.
+      const after = wallsLookedAt()
+      expect((after.looked - before.looked) / (after.asked - before.asked)).toBeLessThan(12)
+      const [b0, b1] = both(() => bodyItems(items, at, [0, 0, 0], 2).map((w) => w.key))
+      expect(b1).toEqual(b0)
+      expect(b0.some((k) => k.startsWith('d'))).toBe(true)
+    }
+  })
+
   it('a short list is looked at whole, and so is every list with the grid off', () => {
     expect(INDEX_MIN).toBeGreaterThan(1)
     const items = scene(rng(5), INDEX_MIN - 1, 20)

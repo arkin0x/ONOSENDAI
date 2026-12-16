@@ -758,7 +758,8 @@ export function bodyItems(items: readonly WallItem[], base: Position, q: readonl
   const out: WallItem[] = []
   // Only the shards whose walls' box comes within the pad (wallsNear), as reachNear measures it.
   const bp = Math.ceil(pad)
-  const close = wallsNear(items, cell, [-bp, -bp, -bp], [bp, bp, bp])
+  // A shard with no walls is in its list too (reachNear holds it near), so those are asked for (`hollow`).
+  const close = wallsNear(items, cell, [-bp, -bp, -bp], [bp, bp, bp], null, true)
   const count = close ? close.list.length : items.length
   for (let k = 0; k < count; k++) {
     const w = items[close ? close.list[k] : k]
@@ -957,12 +958,19 @@ let entriesEpoch = 0
  * build, not waiting, not missing a part, not starved, never moving) would
  * have changed nothing.
  *
- * Not filed, so always looked at: a shard not built yet, or whose first
- * build is on its way, or missing a part, or cut short, or built for another
- * copy of the item; one with walls that move (its walls are not where its
- * reach says, and asking it moves them: setWallTime); a door slab holding
- * the walker (WallItem `inside`); a moving part (WallItem `host`); and one
- * further than INDEX_FAR from the origin, past what a float holds exactly.
+ * A shard not built yet, or whose first build is on its way, or missing a
+ * part, or cut short, or built for another copy of the item, is filed by its
+ * region instead: every question asks that first, and does nothing with a
+ * shard whose region it does not meet. A shard built with no walls at all
+ * (collision off: decoration) is filed apart, and only bodyItems looks at it:
+ * every other question passes it by once built.
+ *
+ * Not filed, so always looked at: one with walls that move (its walls are
+ * not where its reach says, and asking it moves them: setWallTime); a door
+ * slab holding the walker (WallItem `inside`); a moving part (WallItem
+ * `host`); a look drawn whole (`uncut`, no region) until it is built; and
+ * one further than INDEX_FAR from the origin, past what a float holds
+ * exactly.
  */
 interface WallIndex {
   /** The `entries` it was made against (entriesEpoch). */
@@ -972,6 +980,16 @@ interface WallIndex {
   /** The items always looked at, by index into the list, ascending. */
   always: number[]
   grid: WallGrid
+  /**
+   * The shards built with no walls at all (Entry `reach` null: a shard with
+   * collision off, decoration), still, and standing as their item asks: by
+   * index, filed by their region (`hollowGrid`), or always (`hollowAlways`)
+   * where that is too wide to file. Every question but bodyItems passes such
+   * a shard by once it is built (`!e.reach`), and asking for it changes
+   * nothing, so only bodyItems looks at them (wallsNear `hollow`).
+   */
+  hollowAlways: number[]
+  hollowGrid: WallGrid
   /** The largest of the filed shards' mesh reach in gibsons (tolerance's `reach`): the pads questions allow grow with it. */
   maxReach: number
   /** Every item's key: measureStep's world, the shards whose walls are kept. */
@@ -992,15 +1010,40 @@ const INDEX_FAR_N = 2n ** 50n
 /** How much wider than its own test allows a question looks, in gibsons: float rounding in the tests themselves never meets it. */
 const INDEX_SLACK = 4
 
-/** Whether `e`, standing for `w`, can be filed (WallIndex): built, still, and nothing about it that asking would change. */
-function indexable(w: WallItem, e: Entry | undefined): e is Entry & { reach: NonNullable<Entry['reach']> } {
+/** Whether `e`, standing for `w`, is built and nothing about it would change by asking for it (entryFor). */
+function settledFor(w: WallItem, e: Entry | undefined): e is Entry {
   if (!e || w.inside || w.host !== undefined) return false
   // The build entryFor would hand back for this very item, from now on (`seen` changes with every list, so it is not relied on).
   if (e.shard !== w.shard || !(e.item === w || e.where === whereOf(w))) return false
-  if (e.first || !e.reach || e.missingAt !== null || e.starved || e.nextWalk || e.stale) return false
+  return !e.first && e.missingAt === null && !e.starved && !e.nextWalk && !e.stale
+}
+
+/** Whether `e`, standing for `w`, can be filed (WallIndex): built, still, and nothing about it that asking would change. */
+function indexable(w: WallItem, e: Entry | undefined): e is Entry & { reach: NonNullable<Entry['reach']> } {
+  if (!settledFor(w, e) || !e.reach) return false
   // Moving walls are not where `reach` was measured, and asking for them moves them (freshen).
   for (let n = 0; n < e.movers.length; n++) if (e.movers[n].m.placements.length > 0) return false
   return true
+}
+
+/**
+ * Whether `e`, standing for `w`, is built with no walls, and asking for it would change nothing (WallIndex
+ * `hollowGrid`). A part of it may turn (decoration), but with no walls it holds, pushes and encloses nothing
+ * (#1282: never a moving collider).
+ */
+function hollowFor(w: WallItem, e: Entry | undefined): boolean {
+  if (!settledFor(w, e) || e.reach) return false
+  for (let n = 0; n < e.movers.length; n++) if (e.movers[n].m.placements.length > 0) return false
+  return true
+}
+
+/** `w`'s region (its cube at its height, and the gibson either side every region test allows) from `origin`, or null for an uncut look. */
+function regionFrom(w: WallItem, origin: Position): bigint[] | null {
+  if (w.uncut) return null
+  const h = BigInt(w.height)
+  const side = 1n << h
+  const bx = (w.at.x >> h) << h, by = (w.at.y >> h) << h, bz = (w.at.z >> h) << h
+  return [bx - 1n - origin.x, by - 1n - origin.y, bz - 1n - origin.z, bx + side - origin.x, by + side - origin.y, bz + side - origin.z]
 }
 
 /**
@@ -1023,25 +1066,32 @@ function wallIndex(items: readonly WallItem[], from: Position): WallIndex {
   const lo = new Float64Array(items.length * 3), hi = new Float64Array(items.length * 3)
   const filed: number[] = []
   const always: number[] = []
+  const hollowFiled: number[] = []
+  const hollowAlways: number[] = []
   const keys = new Set<string>()
   let maxReach = 0
+  const far = (box: bigint[] | null): box is bigint[] => box !== null && box.every((v) => v >= -INDEX_FAR_N && v <= INDEX_FAR_N)
   items.forEach((w, i) => {
     keys.add(w.key)
     const e = entries.get(w.key)
-    let box: bigint[]
+    let box: bigint[] | null
     const walls = indexable(w, e)
     if (walls) {
       const at = e.place.at
       box = [at.x + e.reach.lo.x - origin.x, at.y + e.reach.lo.y - origin.y, at.z + e.reach.lo.z - origin.z, at.x + e.reach.hi.x - origin.x, at.y + e.reach.hi.y - origin.y, at.z + e.reach.hi.z - origin.z]
+    } else if (hollowFor(w, e)) {
+      // No walls: only bodyItems looks, and it asks the region first (regionReached).
+      const r = regionFrom(w, origin)
+      if (!far(r)) { hollowAlways.push(i); return }
+      for (let q = 0; q < 3; q++) { lo[i * 3 + q] = Number(r[q]); hi[i * 3 + q] = Number(r[3 + q]) }
+      hollowFiled.push(i)
+      return
     } else if (regionFiled(w, e)) {
       // Not built yet, waiting, missing a part or cut short: every question asks its region first, before anything
       // else (regionReached, regionMeets), so its region (a gibson either side, as they ask it) is where it can matter.
-      const h = BigInt(w.height)
-      const base = { x: (w.at.x >> h) << h, y: (w.at.y >> h) << h, z: (w.at.z >> h) << h }
-      const side = 1n << h
-      box = [base.x - 1n - origin.x, base.y - 1n - origin.y, base.z - 1n - origin.z, base.x + side - origin.x, base.y + side - origin.y, base.z + side - origin.z]
+      box = regionFrom(w, origin)
     } else { always.push(i); return }
-    if (box.some((v) => v < -INDEX_FAR_N || v > INDEX_FAR_N)) { always.push(i); return }
+    if (!far(box)) { always.push(i); return }
     for (let q = 0; q < 3; q++) { lo[i * 3 + q] = Number(box[q]); hi[i * 3 + q] = Number(box[3 + q]) }
     filed.push(i)
     if (!walls) return
@@ -1049,7 +1099,7 @@ function wallIndex(items: readonly WallItem[], from: Position): WallIndex {
     const reach = m.min && m.max ? Math.max(...m.min.map(Math.abs), ...m.max.map(Math.abs)) * 2 ** e.shard.unit : 0
     if (reach > maxReach) maxReach = reach
   })
-  const made: WallIndex = { epoch: entriesEpoch, origin, always, grid: buildWallGrid(lo, hi, filed), maxReach, keys }
+  const made: WallIndex = { epoch: entriesEpoch, origin, always, grid: buildWallGrid(lo, hi, filed), hollowAlways, hollowGrid: buildWallGrid(lo, hi, hollowFiled), maxReach, keys }
   indexes.set(items, made)
   return made
 }
@@ -1089,11 +1139,12 @@ interface Near { list: number[]; keys: Set<string> }
  * but the filed ones whose walls' box is further from it than INDEX_SLACK
  * (WallIndex). With `tolFor`, a pad that grows with a shard's measuring
  * tolerance (tolerance) for a step that long is allowed too: the box is
- * widened by twice the largest any filed shard can have. Null when the list is
+ * widened by twice the largest any filed shard can have. With `hollow`, the
+ * shards built with no walls near it too (WallIndex `hollowGrid`). Null when the list is
  * short (INDEX_MIN) or the question reaches past INDEX_FAR: look at them
  * all, as before.
  */
-function wallsNear(items: readonly WallItem[], from: Position, lo: readonly number[], hi: readonly number[], tolFor: number | null = null): Near | null {
+function wallsNear(items: readonly WallItem[], from: Position, lo: readonly number[], hi: readonly number[], tolFor: number | null = null, hollow = false): Near | null {
   if (!indexOn || items.length < indexMin) return null
   const ix = wallIndex(items, from)
   const fx = Number(from.x - ix.origin.x), fy = Number(from.y - ix.origin.y), fz = Number(from.z - ix.origin.z)
@@ -1103,6 +1154,10 @@ function wallsNear(items: readonly WallItem[], from: Position, lo: readonly numb
   const qhi = [fx + hi[0] + pad, fy + hi[1] + pad, fz + hi[2] + pad]
   for (let q = 0; q < 3; q++) if (!(Math.abs(qlo[q]) < INDEX_FAR && Math.abs(qhi[q]) < INDEX_FAR)) return null
   const list = queryWallGrid(ix.grid, qlo, qhi, ix.always.slice())
+  if (hollow) {
+    for (const n of ix.hollowAlways) list.push(n)
+    queryWallGrid(ix.hollowGrid, qlo, qhi, list)
+  }
   list.sort((a, b) => a - b)
   looked.asked++
   looked.looked += list.length

@@ -18,7 +18,7 @@ import { useEffect, useState } from 'react'
 import { flatten, fromPayload, type ShardModel } from 'sno-core/shards'
 import { parseAddress, placedBounds, resolveParts, type Placed } from 'sno-core/parts'
 import { keepOwnTable } from '../lib/carried'
-import { fetchRef } from '../lib/parts'
+import { fetchOwnFirst, fetchRef } from '../lib/parts'
 import { extentOf, type ItemModelRef, type ModelExtent } from '../lib/itemModel'
 
 /** A model, ready to draw: the shard and how far it reaches about its centre. */
@@ -39,13 +39,14 @@ const loaded = new Map<string, LoadedModel>()
  * them). A one-part wrapper (an object placed from the feed) has no points
  * of its own, so it is measured by its part alone. Null when nothing is
  * there at all. Also measures the objects that float out of a chest
- * (scene/ChestLoot).
+ * (scene/ChestLoot). `own`: a shard of yours from your workshop, its pieces
+ * read from there first (lib/parts.ts fetchOwnFirst), as the hand draws it.
  */
-export async function measureModel(shard: ShardModel): Promise<ModelExtent | null> {
+export async function measureModel(shard: ShardModel, own = false): Promise<ModelExtent | null> {
   let placed: Placed[] = []
   if (shard.refs?.length && shard.parts?.length) {
     const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), PARTS_WAIT_MS))
-    placed = (await Promise.race([resolveParts(shard, fetchRef).catch(() => null), timeout])) ?? []
+    placed = (await Promise.race([resolveParts(shard, own ? fetchOwnFirst : fetchRef).catch(() => null), timeout])) ?? []
   }
   const parts = shard.parts?.length ? placedBounds({ ...shard, vertices: [] }, placed) : null
   return extentOf(flatten(shard).positions, parts)

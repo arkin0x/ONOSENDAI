@@ -102,7 +102,9 @@ export function HeldFace({ e, size = SLOT_ART_PX }: { e: HeldEntry; size?: numbe
   // A message: the world's sealed letter, the small one (the letter alone: a slot is small whatever size it is drawn
   // at), as ITEMS' rows show it (hud/MessageThumb.tsx, #1156); a coin is drawn by the lent picture, as its row is.
   const icon = type === 'message' ? <MessageFace size={size} small className="terrain-slot__thumb" /> : <ItemIcon type={type} size={size} className="terrain-slot__icon" />
-  const face = shard ? <ShardThumb shard={shard} size={size} className="terrain-slot__thumb" />
+  // Your own shard, so its pieces come from your workshop first, as its SHARDS row draws them: a composite whose
+  // pieces no relay holds showed only placeholder boxes here (owner, 2026-12-15).
+  const face = shard ? <ShardThumb shard={shard} size={size} className="terrain-slot__thumb" own />
     : Art ? <Art id={e.id} size={size} fallback={icon} />
       : icon
   return <span ref={box} className={fit ? 'terrain-slot__art is-fitted' : 'terrain-slot__art'} data-art={e.kind} style={fitStyle(fit)}>{face}</span>

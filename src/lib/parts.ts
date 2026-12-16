@@ -128,7 +128,8 @@ export function touchedKeys(placed: readonly Placed[], into: Set<string> = new S
 /**
  * Your own object from your workshop, else what the relays hold (fetchRef).
  * For authoring views only: the bench (through OwnPartsContext), the
- * workshop's pictures of your shards. The world never asks this way: what is
+ * workshop's pictures of your shards, and a shard of yours on your hotbar,
+ * in its slot and in your hand. The world never asks this way: what is
  * hidden there is drawn from what everyone else can fetch, so you see what
  * finders see (arkinox, 2026-10-25: "inline SNO fixes this once it ships
  * because then everyone sees the same data").

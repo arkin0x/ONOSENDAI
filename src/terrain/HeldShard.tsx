@@ -25,6 +25,7 @@ import type { ShardModel } from 'sno-core/shards'
 import { heldDpr } from '../scene/renderBudget'
 import { useCanvasKept } from '../scene/canvasKeep'
 import { ShardMesh } from '../scene/ShardMesh'
+import { OwnPartsContext } from '../lib/parts'
 import { ShardLights } from '../scene/shardLight'
 import { heldInHand, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import type { HiddenType } from '../lib/hidden'
@@ -201,29 +202,34 @@ function useHeldRoom(): [(el: HTMLDivElement | null) => void, HeldRoom] {
 }
 
 /** Its bounds, measured with its parts once (async), the own points meanwhile; worked out again only when they change. */
-function useHeldBox(shard: ShardModel | null): Box | null {
+function useHeldBox(shard: ShardModel | null, own: boolean): Box | null {
   const [got, bump] = useState(0)
   useEffect(() => {
     if (!shard || measured.has(shard)) return
     let live = true
-    void measureModel(shard).then((x) => {
+    void measureModel(shard, own).then((x) => {
       if (!x) return
       measured.set(shard, { min: x.centre.map((c, k) => c - x.half[k]), max: x.centre.map((c, k) => c + x.half[k]) })
       if (live) bump((n) => n + 1)
     }).catch(() => {})
     return () => { live = false }
-  }, [shard])
+  }, [shard, own])
   return useMemo(() => (shard ? heldShardBox(shard) : null), [shard, got])
 }
 
-/** The model in hand, if the thing has a 3D form: a shard of yours, an ITEMS row's shard, a key's model. */
-function useHeldModel(e: HeldEntry | null): ShardModel | null {
+/**
+ * The model in hand, if the thing has a 3D form: a shard of yours, an ITEMS row's shard, a key's model. `own` when it
+ * is a shard from your workshop: its pieces are drawn from there first (lib/parts.ts fetchOwnFirst), as its SHARDS row
+ * draws them. Read from the relays alone, a composite whose pieces no relay holds was only placeholder boxes in hand
+ * (owner, 2026-12-15). What you found or were given is drawn as everyone sees it.
+ */
+function useHeldModel(e: HeldEntry | null): { shard: ShardModel | null; own: boolean } {
   const own = useWorkshop((s) => (e?.kind === 'shard' ? heldShard(s, e.id) : null))
   // The library is read when something shows it: the shard in hand (boot.tsx).
   useEffect(() => { if (e?.kind === 'shard') needWorkshop() }, [e?.kind])
   const item = useInventory((s) => (e?.kind === 'item' ? s.items[e.id] ?? null : null))
   const worn = useItemModel(item && !item.shard ? item.key?.model ?? null : null)
-  return own ?? item?.shard ?? worn?.shard ?? null
+  return { shard: own ?? item?.shard ?? worn?.shard ?? null, own: own !== null }
 }
 
 /** The icon a thing without a form is held as. */
@@ -239,13 +245,15 @@ function Pacer({ on, stamp }: { on: boolean; stamp: readonly unknown[] }): null 
   return null
 }
 
-function Held({ shard, box, room }: { shard: ShardModel; box: Box; room: HeldRoom }): JSX.Element {
+function Held({ shard, own, box, room }: { shard: ShardModel; own: boolean; box: Box; room: HeldRoom }): JSX.Element {
   const fit = useMemo(() => heldShardFit(box, room), [box, room])
   return (
     <group position={[fit.shift, fit.lift, -fit.depth]} rotation={[TILT, TURN, LEAN, 'XYZ']}>
       <group scale={fit.scale}>
         <group position={[-fit.centre[0], -fit.centre[1], -fit.centre[2]]}>
-          <ShardMesh shard={shard} lit still />
+          <OwnPartsContext.Provider value={own}>
+            <ShardMesh shard={shard} lit still />
+          </OwnPartsContext.Provider>
         </group>
       </group>
     </group>
@@ -275,8 +283,8 @@ export function HeldShard(): JSX.Element | null {
   const e = useTerrain((s) => heldInHand(s.inventory))
   const walking = useWalk((w) => w.behind > 0 || w.open !== null)
   const itemType = useInventory((s) => (e?.kind === 'item' ? s.items[e.id]?.type : undefined))
-  const shard = useHeldModel(e)
-  const box = useHeldBox(shard)
+  const { shard, own } = useHeldModel(e)
+  const box = useHeldBox(shard, own)
   const [roomRef, room] = useHeldRoom()
   // The box, once made, stays for the visit (hidden for another slot); its canvas only while something shows in it and
   // a while after (scene/canvasKeep.ts), so a change of slot and back keeps its WebGL context, and a block in hand does
@@ -299,7 +307,7 @@ export function HeldShard(): JSX.Element | null {
               <Canvas dpr={heldDpr()} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={{ fov: HELD_FOV, near: 0.05, far: 40, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
                 <Pacer on={on} stamp={[shard, box, room]} />
                 <ShardLights />
-                {on && <Held shard={shard!} box={box!} room={room} />}
+                {on && <Held shard={shard!} own={own} box={box!} room={room} />}
               </Canvas>
               )}
             </div>

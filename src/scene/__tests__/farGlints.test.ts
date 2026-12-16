@@ -16,11 +16,28 @@ import { canonicalQuaternion, viewAxes, type Position } from '../../lib/space'
 import { setGuideBags } from '../../tutorial/guideBags'
 import { useShards } from '../../store/useShards'
 import { useMutes } from '../../store/useMutes'
-import { DOT_STEP_PX, DOT_STEPS_MIN, shardColour } from '../farCull'
-import { dotBuffers } from '../FarShardDots'
-import { FIRST_GLINTS, writeGlints, type GlintShard } from '../FarShardGlints'
+import { createElement } from 'react'
+import { Group, type BufferAttribute, type Points } from 'three'
+import { projScaleOf } from '../../lib/markerSize'
+import { r3fRoot } from '../../test/r3fRoot'
+import { FOV } from '../camera'
+import { DOT_STEP_PX, DOT_STEPS_MIN, FarCull, farCullEntry, setShard, shardColour, type FarCullEntry } from '../farCull'
+import { FIRST_GLINTS, FarShardGlints, GLINT_FLARE_GLSL, MAX_CATCHES, STAR_PX, glintBuffers, glintCatches, glintFlare, glintMaterial, writeGlints, type GlintBuffers, type GlintShard } from '../FarShardGlints'
 import { farCullDoublings } from '../TapTarget'
-import { culledForSize, drawableShards, farGlintShards, nearEdge, placeShard } from '../WorldShards'
+import { culledForSize, drawableShards, farCullUnits, farGlintShards, nearEdge, placeShard } from '../WorldShards'
+
+/** The attributes a glint writes. */
+const ATTRS = ['position', 'aColor', 'aSteps', 'aCatch0', 'aCatch1', 'aCatch2'] as const
+
+/** GLSL's smoothstep, for running the shader's text. */
+function smoothstepRef(e0: number, e1: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)))
+  return t * t * (3 - 2 * t)
+}
+
+/** The id newShard gives a shard named `name` in these fixtures: the shard's own (cube keeps newShard's id). */
+const ids = new Map<string, string>()
+function cubeId(name: string): string { return ids.get(name)! }
 
 const axes = viewAxes(canonicalQuaternion())
 const anchor: Position = { x: 1n << 60n, y: 1n << 60n, z: 1n << 60n }
@@ -29,8 +46,10 @@ const REACH = 768
 /** A solid shard `extent` units each way at `unit`, in one colour. */
 function cube(name: string, extent = 16, unit = 0, c: [number, number, number] = [1, 0.5, 0]): ShardModel {
   const v = (x: number, y: number, z: number) => ({ p: [x, y, z] as [number, number, number], c })
+  const base = newShard(name)
+  ids.set(name, base.id)
   return {
-    ...newShard(name), unit, extent, mode: 'solid',
+    ...base, unit, extent, mode: 'solid',
     vertices: [v(-extent, -extent, -extent), v(extent, -extent, -extent), v(0, extent, -extent), v(0, 0, extent)],
     faces: [[0, 1, 2], [0, 1, 3], [1, 2, 3], [2, 0, 3]],
   }
@@ -158,10 +177,11 @@ describe('what gets no glint', () => {
 describe('the glints\' buffers', () => {
   const glint = (i: number): GlintShard => ({ key: `g${i}`, centre: [i, -i, 2 * i], color: [i / 100, 0.5, 1] })
   const list = (n: number): GlintShard[] => Array.from({ length: n }, (_, i) => glint(i))
+  const versions = (b: GlintBuffers): number[] => ATTRS.map((a) => (b.geometry.getAttribute(a) as BufferAttribute).version)
 
   it('are reused while the glints fit, as shards come and go', () => {
-    const buf = dotBuffers(FIRST_GLINTS)
-    const { geometry, positions, colors, sizes } = buf
+    const buf = glintBuffers(FIRST_GLINTS)
+    const { geometry, positions, colors, sizes, catches } = buf
     for (const n of [10, 3, 0, 40, FIRST_GLINTS, 1]) {
       const now = writeGlints(list(n), buf)
       expect(now).toBe(buf)
@@ -169,13 +189,38 @@ describe('the glints\' buffers', () => {
       expect(now.positions).toBe(positions)
       expect(now.colors).toBe(colors)
       expect(now.sizes).toBe(sizes)
+      expect(now.catches).toBe(catches)
       expect(geometry.getAttribute('position').array).toBe(positions)
       expect(geometry.drawRange.count).toBe(n)
     }
   })
 
+  it('send only the part in use', () => {
+    const buf = writeGlints(list(5), glintBuffers(FIRST_GLINTS))
+    for (const a of ATTRS) {
+      const attr = buf.geometry.getAttribute(a) as BufferAttribute
+      expect(attr.updateRanges, a).toEqual([{ start: 0, count: 5 * attr.itemSize }])
+    }
+  })
+
+  it('are not written at all when there were no glints and are none', () => {
+    const buf = glintBuffers(FIRST_GLINTS)
+    const before = versions(buf)
+    writeGlints([], buf)
+    expect(versions(buf)).toEqual(before)
+    writeGlints(list(2), buf)
+    const some = versions(buf)
+    expect(some.every((v, i) => v > before[i]!)).toBe(true)
+    // From some to none is written (the draw range goes to 0); none to none again is not.
+    writeGlints([], buf)
+    expect(buf.geometry.drawRange.count).toBe(0)
+    const none = versions(buf)
+    writeGlints([], buf)
+    expect(versions(buf)).toEqual(none)
+  })
+
   it('grow by doubling when outgrown, and are kept at that size when the glints are fewer again', () => {
-    let buf = dotBuffers(FIRST_GLINTS)
+    let buf = glintBuffers(FIRST_GLINTS)
     buf = writeGlints(list(FIRST_GLINTS + 1), buf)
     expect(buf.capacity).toBe(FIRST_GLINTS * 2)
     const grown = buf
@@ -189,12 +234,168 @@ describe('the glints\' buffers', () => {
     expect(grown).not.toBe(big)
   })
 
-  it('hold each glint\'s place and colour, every one the far dot at its smallest (2 CSS px)', () => {
-    const buf = writeGlints(list(3), dotBuffers(FIRST_GLINTS))
+  it('hold each glint\'s place, colour and catch lines, every one the far dot at its smallest (2 CSS px)', () => {
+    const buf = writeGlints(list(3), glintBuffers(FIRST_GLINTS))
     expect(Array.from(buf.positions.subarray(0, 9)).map((x) => x + 0)).toEqual([0, 0, 0, 1, -1, 2, 2, -2, 4])
     expect(Array.from(buf.colors.subarray(0, 9)).map((x) => +x.toFixed(3))).toEqual([0, 0.5, 1, 0.01, 0.5, 1, 0.02, 0.5, 1])
     expect(Array.from(buf.sizes.subarray(0, 3))).toEqual([DOT_STEPS_MIN, DOT_STEPS_MIN, DOT_STEPS_MIN])
     expect(DOT_STEPS_MIN * DOT_STEP_PX).toBe(2)
+    const c = glintCatches('g1')
+    for (let k = 0; k < MAX_CATCHES; k++) expect(Array.from(buf.catches[k]!.subarray(4, 8))).toEqual(Array.from(c.subarray(k * 4, k * 4 + 4)))
+  })
+})
+
+describe('the flare', () => {
+  const keysN = Array.from({ length: 200 }, (_, i) => (i * 2654435761 >>> 0).toString(16).padStart(64, '0'))
+
+  it('the shader\'s text and glintFlare give the same answers', () => {
+    // GLINT_FLARE_GLSL run as JavaScript: its types dropped, its built-ins named.
+    const js = GLINT_FLARE_GLSL
+      .replace(/\b(?:float|vec2|vec4)\s+(\w+)\s*\(/g, 'function $1(')
+      .replace(/\b(?:float|vec2|vec4)\s+(\w+)/g, '$1')
+      .replace(/\b(abs|cos|sin)\(/g, 'Math.$1(')
+    const run = new Function('smoothstep', `${js}\nreturn glintFlare`)(smoothstepRef) as (p: { x: number; y: number }, ...c: Array<{ x: number; y: number; z: number; w: number }>) => number
+    const v4 = (c: Float32Array, k: number) => ({ x: c[k * 4]!, y: c[k * 4 + 1]!, z: c[k * 4 + 2]!, w: c[k * 4 + 3]! })
+    let flared = 0
+    for (const key of keysN) {
+      const c = glintCatches(key)
+      for (let i = 0; i < 40; i++) {
+        const x = Math.sin(i * 12.9898) * 1.6, y = Math.cos(i * 78.233)
+        const a = glintFlare(x, y, c)
+        const b = run({ x, y }, v4(c, 0), v4(c, 1), v4(c, 2))
+        expect(Math.abs(a - b)).toBeLessThan(1e-9)
+        if (a > 0) flared++
+      }
+    }
+    expect(flared).toBeGreaterThan(0)
+  })
+
+  it('is a full star on a glint\'s first catch line, and 0 away from all of them', () => {
+    for (const key of keysN.slice(0, 50)) {
+      const c = glintCatches(key)
+      const [ang, off] = [c[0]!, c[1]!]
+      // The point of the first line nearest the centre.
+      expect(glintFlare(off * Math.cos(ang), off * Math.sin(ang), c)).toBeCloseTo(1, 5)
+      // Far off every line: a point.
+      const far = (x: number, y: number) => [0, 1, 2].every((k) => Math.abs(x * Math.cos(c[k * 4]!) + y * Math.sin(c[k * 4]!) - c[k * 4 + 1]!) >= c[k * 4 + 2]! || c[k * 4 + 3] === 0)
+      let found = 0
+      for (let i = 0; i < 200 && found < 5; i++) {
+        const x = Math.sin(i * 3.1) * 1.5, y = Math.cos(i * 1.7) * 0.95
+        if (!far(x, y)) continue
+        expect(glintFlare(x, y, c)).toBe(0)
+        found++
+      }
+      expect(found).toBeGreaterThan(0)
+    }
+  })
+
+  it('leaves most of the screen a point: a glint is a star over a small share of where it can stand', () => {
+    let star = 0, total = 0
+    for (const key of keysN) {
+      const c = glintCatches(key)
+      for (let y = -0.95; y <= 0.95; y += 0.1) for (let x = -1.55; x <= 1.55; x += 0.1) { total++; if (glintFlare(x, y, c) > 0) star++ }
+    }
+    expect(star / total).toBeGreaterThan(0.01)
+    expect(star / total).toBeLessThan(0.15)
+  })
+
+  it('rises and falls smoothly as a glint crosses its line: no step between nearby places', () => {
+    const c = glintCatches(keysN[3]!)
+    const [ang, off] = [c[0]!, c[1]!]
+    const nx = Math.cos(ang), ny = Math.sin(ang)
+    let last = glintFlare((off - 0.2) * nx, (off - 0.2) * ny, c)
+    for (let t = -0.2; t <= 0.2; t += 0.001) {
+      const f = glintFlare((off + t) * nx, (off + t) * ny, c)
+      expect(Math.abs(f - last)).toBeLessThan(0.05)
+      last = f
+    }
+  })
+})
+
+describe('each glint\'s catch lines', () => {
+  it('are the same for the same shard every time, and its own', () => {
+    expect(Array.from(glintCatches('abc'))).toEqual(Array.from(glintCatches('abc')))
+    expect(Array.from(glintCatches('abc'))).not.toEqual(Array.from(glintCatches('abd')))
+    // The same shard keeps its lines wherever it falls in the list.
+    const a = writeGlints([{ key: 'x', centre: [0, 0, 0], color: [1, 1, 1] }, { key: 'y', centre: [1, 1, 1], color: [1, 1, 1] }], glintBuffers(FIRST_GLINTS))
+    const b = writeGlints([{ key: 'y', centre: [1, 1, 1], color: [1, 1, 1] }, { key: 'x', centre: [0, 0, 0], color: [1, 1, 1] }], glintBuffers(FIRST_GLINTS))
+    expect(Array.from(a.catches[0]!.subarray(0, 4))).toEqual(Array.from(b.catches[0]!.subarray(4, 8)))
+  })
+
+  it('are one to three, spread over every direction and place, never on a grid', () => {
+    const counts = [0, 0, 0, 0]
+    const angles = new Set<number>()
+    for (let i = 0; i < 300; i++) {
+      const c = glintCatches(`shard-${i}`)
+      let n = 0
+      for (let k = 0; k < MAX_CATCHES; k++) if (c[k * 4 + 3]! > 0) { n++; angles.add(Math.round(c[k * 4]! * 1000)) }
+      counts[n]!++
+      expect(c[3]).toBe(1)
+    }
+    expect(counts[0]).toBe(0)
+    expect(counts[1]).toBeGreaterThan(50)
+    expect(counts[2]).toBeGreaterThan(50)
+    expect(counts[3]).toBeGreaterThan(50)
+    expect(angles.size).toBeGreaterThan(500)
+  })
+})
+
+describe('the glints\' material', () => {
+  it('is the far dot at rest: the disc\'s measures are against the core, which is the dot\'s own size', () => {
+    const m = glintMaterial()
+    expect(m.vertexShader).toContain('float glintFlare(')
+    expect(m.vertexShader).toContain(': corePx;')
+    expect(m.fragmentShader).toContain('* (vPx / vCorePx)')
+    expect(m.fragmentShader).toContain('if (vFlare > 0.0)')
+    expect(m.uniforms.uStarPx!.value).toBe(STAR_PX)
+    m.dispose()
+  })
+})
+
+describe('a frame', () => {
+  it('writes nothing: the glints are sent when the list changes, and the flare is the shader\'s', async () => {
+    const root = await r3fRoot()
+    const list: GlintShard[] = [{ key: 'a', centre: [0, 0, -5], color: [1, 1, 1] }, { key: 'b', centre: [1, 0, -5], color: [1, 0, 0] }]
+    await root.render(createElement(FarShardGlints, { glints: list }))
+    let pts: Points | undefined
+    root.state().scene.traverse((o) => { if (o.name === 'far-shard-glints') pts = o as Points })
+    expect(pts).toBeDefined()
+    const ver = (): number[] => ATTRS.map((a) => (pts!.geometry.getAttribute(a) as BufferAttribute).version)
+    const before = ver()
+    expect(before.every((v) => v > 0)).toBe(true)
+    for (let i = 0; i < 10; i++) {
+      root.state().camera.rotation.y += 0.1
+      await root.frame()
+    }
+    expect(ver()).toEqual(before)
+    // The same list handed again: nothing written.
+    await root.render(createElement(FarShardGlints, { glints: list }))
+    expect(ver()).toEqual(before)
+    await root.unmount()
+  })
+})
+
+describe('the far dot of a shard that shows nothing', () => {
+  function entry(cull: FarCull, shard: ShardModel): FarCullEntry {
+    const e = farCullEntry(shard.id)
+    setShard(e, shard, farCullUnits(shard))
+    const at = new Group(), group = new Group(), drawn = new Group()
+    group.add(drawn); at.add(group)
+    e.at = at; e.group = group; e.drawn = drawn
+    cull.add(e)
+    return e
+  }
+
+  it('is not drawn: opacity 0, or points of size 0, with no glow; a glow still gets one', () => {
+    const cull = new FarCull()
+    const plain = entry(cull, cube('plain', 1))
+    const clear = entry(cull, { ...cube('clear', 1), opacity: 0 } as ShardModel)
+    const none = entry(cull, withPointSize({ ...cube('none', 1), mode: 'points' } as ShardModel, 0))
+    const glowing = entry(cull, withGlow({ ...cube('glowing', 1), mode: 'points', opacity: 0 } as ShardModel, { style: 'light', radius: 4, strength: 80 }))
+    cull.frame({ x: 0, y: 0, z: 1e7 }, projScaleOf(1000, FOV), 100_000)
+    expect([plain, clear, none, glowing].map((e) => e.hidden)).toEqual([true, true, true, true])
+    expect([plain, clear, none, glowing].map((e) => e.dotted)).toEqual([true, false, false, true])
+    expect(cull.dots.slice(0, cull.dotCount).map((e) => e!.key).sort()).toEqual(['glowing', 'plain'].map((n) => cubeId(n)).sort())
   })
 })
 

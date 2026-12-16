@@ -23,8 +23,8 @@ import { useCeremony } from '../store/useCeremony'
 import { editingId, useShards, type WorldItem } from '../store/useShards'
 import { WALL_BREATH_SECONDS } from './Rooms'
 import { WalkContactHint } from './WalkContactHint'
-import { glowReachDoublings, pointLookOf, unseenObject } from '../lib/pointLook'
-import { farCull, farCullEntry, setForm, setShard, shardColour, type FarCullEntry } from './farCull'
+import { glowReachDoublings, pointLookOf } from '../lib/pointLook'
+import { farCull, farCullEntry, noFarSpeck, setForm, setShard, shardColour, type FarCullEntry } from './farCull'
 import { FarShardGlints, type GlintShard } from './FarShardGlints'
 import { FarLod } from './farLod'
 import { ShardMesh } from './ShardMesh'
@@ -254,15 +254,17 @@ export function drawableShards(items: Array<Pick<WorldItem, 'key' | 'type' | 'at
  * within `reach` of the render origin (the reach the world's shards are shown
  * to, not the one they are kept mounted to), and a place that is a number.
  * Left out as well, since nothing of them is seen up close either: a shard the
- * tutorial's mark draws in its place (drawnByMark) and one no one can see
- * (unseenObject: opacity 0, or points of size 0 with no glow). Muted authors,
- * closed rooms, chests and the tour's curation are already out of `items`
- * (useShards drawnItems), as they are for the shards drawn.
+ * tutorial's mark draws in its place (drawnByMark) and one that shows nothing
+ * of itself (farCull noFarSpeck: opacity 0 or points of size 0, with no
+ * glow). Muted authors, closed rooms, chests and the tour's curation are
+ * already out of `items` (useShards drawnItems), as they are for the shards
+ * drawn.
  *
  * So a shard in the plane and within the reach is either drawn (and below a
- * few pixels a dot, scene/farCull.ts) or a glint, never both and never
- * neither. Worked out when the anchor, the zoom, the view or the world
- * changes, never in a frame.
+ * few pixels a dot, scene/farCull.ts) or a glint, never both. It is neither
+ * only when it shows nothing (noFarSpeck, which gets no far dot either) or
+ * the tutorial's mark draws it. Worked out when the anchor, the zoom, the
+ * view or the world changes, never in a frame.
  */
 export function farGlintShards(items: ReadonlyArray<Pick<WorldItem, 'key' | 'type' | 'at' | 'plane'> & { shard?: ShardModel }>, anchor: Position, plane: number, scaleExp: number, axes: ViewAxes, reach = REACH): GlintShard[] {
   const origin = alignedOrigin(anchor, scaleExp)
@@ -270,7 +272,7 @@ export function farGlintShards(items: ReadonlyArray<Pick<WorldItem, 'key' | 'typ
   for (const w of items) {
     const shard = w.shard
     if (w.type !== 'shard' || !shard || w.plane !== plane) continue
-    if (!culledForSize(shard, scaleExp) || drawnByMark(w.key) || unseenObject(shard)) continue
+    if (!culledForSize(shard, scaleExp) || drawnByMark(w.key) || noFarSpeck(shard)) continue
     const scale = shardScale(shard.unit, scaleExp)
     if (!Number.isFinite(scale)) continue
     const centre = shardOrigin(w.at, origin, scaleExp, axes, originIsCorner(shard))

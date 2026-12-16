@@ -62,7 +62,7 @@ import { Box3, type Object3D } from 'three'
 import { drawnOpacity, type ShardModel } from 'sno-core/shards'
 import { SHARD_DECODE_MS } from '../lib/decode'
 import { animOf } from '../lib/anim'
-import { pointLookOf } from '../lib/pointLook'
+import { pointLookOf, unseenObject } from '../lib/pointLook'
 import { drawnByMark, isGuideAuthor, passesTaps } from '../tutorial/guideBags'
 
 /** Under this many pixels of radius on screen, a shown shard is hidden. */
@@ -126,6 +126,8 @@ export interface FarCullEntry {
    * call can be a fresh heap number each time).
    */
   dotSteps: number
+  /** It shows nothing from afar (noFarSpeck): no dot is drawn for it. */
+  speckless: boolean
   /** Its dot's colour, 0..1. */
   r: number
   g: number
@@ -165,7 +167,7 @@ export interface FarCullEntry {
 /** A fresh entry, with nothing attached yet. */
 export function farCullEntry(key: string): FarCullEntry {
   return {
-    key, container: undefined, group: null, at: null, drawn: null, shard: null, scale: 1, ownUnits: 0, places: false, measuredUnits: 0, measured: false, moving: false, birth: undefined, dotSteps: DOT_STEPS_MIN, r: 1, g: 1, b: 1, hidden: false, dotted: false,
+    key, container: undefined, group: null, at: null, drawn: null, shard: null, scale: 1, ownUnits: 0, places: false, measuredUnits: 0, measured: false, moving: false, birth: undefined, dotSteps: DOT_STEPS_MIN, speckless: false, r: 1, g: 1, b: 1, hidden: false, dotted: false,
     tier: TIER_FULL, detail: true, boxable: false, boxMeasured: false, bx0: 0, by0: 0, bz0: 0, bx1: 0, by1: 0, bz1: 0, fr: 1, fg: 1, fb: 1, fade: 0, boxed: false, form: undefined, cut: undefined,
   }
 }
@@ -248,10 +250,21 @@ export function boxableShard(shard: ShardModel): boolean {
   return ok
 }
 
+/**
+ * Whether a shard shows nothing of itself from any distance: no face, line or
+ * point (opacity 0, or POINTS at point size 0; pointLook unseenObject) and no
+ * glow. No far dot is drawn for it, and no glint (FarShardGlints.tsx): a speck
+ * would show where something no one can see stands.
+ */
+export function noFarSpeck(shard: ShardModel): boolean {
+  return unseenObject(shard) && pointLookOf(shard).glow === undefined
+}
+
 /** Points the entry at a model (and a measured box no longer, when the model is new). */
 export function setShard(e: FarCullEntry, shard: ShardModel, ownUnits: number): void {
   if (e.shard !== shard) {
     e.shard = shard
+    e.speckless = noFarSpeck(shard)
     e.measuredUnits = 0
     e.measured = false
     e.boxMeasured = false
@@ -479,7 +492,8 @@ export class FarCull {
         if (e.drawn) showDetail(e.drawn, detail)
       }
       const drawn = at.visible !== false
-      const dotted = tier === TIER_DOT && drawn
+      // A shard that shows nothing gets no dot either (noFarSpeck).
+      const dotted = tier === TIER_DOT && drawn && !e.speckless
       if (dotted !== e.dotted) { e.dotted = dotted; changed = true }
       const boxed = fade > 0 && drawn
       if (boxed !== e.boxed) { e.boxed = boxed; boxesChanged = true }

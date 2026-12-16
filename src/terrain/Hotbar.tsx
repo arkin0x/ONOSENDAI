@@ -51,6 +51,7 @@ import { useViewBag, useViewSays } from './TerrainDock'
 import { aimBagAtEmpty, aimOpenBagAtEmpty } from './bagOpen'
 import { closeCrewLayer } from './CrewPanel'
 import { bagDropTakes, escapeBagDrag, useBagDrag } from './bagDrag'
+import { useNudge } from '../store/nudge'
 
 /** A slot's long-press menu: which slot it is open on, and a MOVE waiting for the slot it goes to. */
 export const useSlotMenu = create<{ open: number | null; moving: number | null }>(() => ({ open: null, moving: null }))
@@ -259,9 +260,13 @@ export function HotbarSlots({ view = false, after }: { view?: boolean; after?: J
  * PLACE HERE beside the bar in VIEW: a typed slot at the view's cursor, at any distance (E). Shown only while the slot
  * chosen holds something it places (owner, 2026-12-07: "PLACE HERE only when placeable"): with nothing, a block or a
  * tool in hand it is hidden in its place, so nothing beside it moves (terrain/HudLine.tsx keeps its spot clear).
+ * Hidden the same way while NUDGE is open (owner, 2026-12-15: "the place button should not show when nudge is open"):
+ * the arrows move the cursor then, and E only zooms.
  */
 function PlaceHere(): JSX.Element {
-  const typed = useTerrain((s) => heldAt(s.inventory, s.inventory.slot) !== null)
+  const held = useTerrain((s) => heldAt(s.inventory, s.inventory.slot) !== null)
+  const nudging = useNudge((s) => s.open)
+  const typed = held && !nudging
   return (
     <button
       type="button"
@@ -311,8 +316,9 @@ export function ViewHotbar(): JSX.Element | null {
       const i = slotKey(ev.code)
       if (i !== null) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!ev.repeat) tapSlot(i, true); return }
       // E places a typed slot at the cursor; with a block or nothing in hand it is left to VIEW's zoom, as before.
-      // With cards up, E is theirs (hud/DeployBar.tsx usePlaceKey presses HIDE).
-      if (ev.code === 'KeyE' && !useHotbarReturn.getState().on && heldAt(useTerrain.getState().inventory, useTerrain.getState().inventory.slot)) {
+      // With cards up, E is theirs (hud/DeployBar.tsx usePlaceKey presses HIDE). With NUDGE open E only zooms, never
+      // places (owner, 2026-12-15: "if the nudge panel is open, E should only reduce zoom, not activate PLACE").
+      if (ev.code === 'KeyE' && !useNudge.getState().open && !useHotbarReturn.getState().on && heldAt(useTerrain.getState().inventory, useTerrain.getState().inventory.slot)) {
         ev.preventDefault(); ev.stopImmediatePropagation()
         if (!ev.repeat) placeHeldFromView(sayInView)
       }

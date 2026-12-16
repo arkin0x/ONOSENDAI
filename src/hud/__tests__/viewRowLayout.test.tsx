@@ -506,6 +506,21 @@ describe('PLACE HERE only when placeable (owner, 2026-12-07)', () => {
     expect(placeHere(draw())).not.toContain('is-hidden')
     expect(placeHere(draw())).not.toBe('')
   })
+  // Owner, 2026-12-15: "the place button should not show when nudge is open".
+  it('hidden in its place while NUDGE is open, with something VIEW places in hand', () => {
+    const draw = (): string => renderToString(createElement(ViewHotbar))
+    const placeHere = (html: string): string => /<button[^>]*terrain-placehere[^>]*>/.exec(html)?.[0] ?? ''
+    useTerrain.setState({ inventory: withHeld({ ...emptyInventory(), slot: 0 }, { kind: 'item', id: 'k', name: 'Key' }, 0) })
+    try {
+      useNudge.setState({ open: true })
+      expect(placeHere(draw())).toContain('is-hidden')
+      expect(placeHere(draw())).toContain('tabindex="-1"')
+      useNudge.setState({ open: false })
+      expect(placeHere(draw())).not.toContain('is-hidden')
+    } finally {
+      useNudge.setState({ open: false })
+    }
+  })
 })
 
 describe('ROUTE, HOP HERE and RECALL on VIEW\'s bar (owner, 2026-12-07, items 18 to 20)', () => {

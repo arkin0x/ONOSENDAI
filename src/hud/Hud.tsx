@@ -598,8 +598,8 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
     rows: [
       ['W A S D', 'walk: forward, left, back, right'],
       ['Shift', 'run (hold)'],
-      ['Space / R', 'jump (gravity on) or up a cell'],
-      ['C / F', 'down a cell, or absorb a bounce'],
+      ['Space', 'jump (gravity on) or up a cell'],
+      ['C', 'down a cell, or absorb a bounce'],
       ['Z', 'gravity on / off'],
       ['X', 'stop the walk, or leave WALK for the mode you came from'],
       ['Compass', 'click or tap, then ROT: rotate the world 90° (gravity follows)'],

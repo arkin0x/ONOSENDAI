@@ -7,12 +7,19 @@
  * until HOP HERE commits the hop (past the tour Space held in VIEW, or Shift+Space at once; on the teaching list Enter
  * held, or Shift+Enter).
  *
+ * The keys past the tour (owner, 2026-12-15: "F should be smash. C should be down. R - unmapped. Enter should be
+ * Chat. Instead of Enter for HOP, hold SPACE to HOP in VIEW mode ... SPACE should still do up in GO mode"):
+ * - MAIN (GO): WALK's W A S D, Space up, C down (a quick double C switches GRAVITY, as F's did from 2026-12-12),
+ *   F held is SMASH (terrain/TerrainView.tsx, heard first), R does nothing, Enter opens the CHAT.
+ * - VIEW: W A S D fly, R up, F and C down (with NUDGE open each steps the cursor a cell), the arrows step the cursor,
+ *   Space held is HOP HERE (Shift+Space at once), Enter opens the CHAT.
+ * The teaching list keeps its own: Enter held is HOP HERE and Space flies forward in VIEW, R and F are FAR and NEAR
+ * off WALK, C is the black sun's view, and SMASH is F there too.
+ *
  * WALK has its own keys, first-person style (lib/walkKeys.ts): W forward,
  * S back, A and D sideways, Space up, C down, every press a step, up and down as you see the world. On the
- * teaching list R and F are up and down too, but on its TERRAIN steps F is SMASH (terrain/TerrainView.tsx, heard
- * first); past the tour F is SMASH, R is nothing, Enter opens the CHAT, and
- * a quick double press of C switches GRAVITY (owner, 2026-12-15: "F should be smash. C should be down. R - unmapped.
- * Enter should be Chat."; the double press that was F's since 2026-12-12 went with down to C).
+ * teaching list R and F are up and down too, but on its TERRAIN steps F is SMASH; past the tour R and F are no WALK
+ * keys (walkStep).
  * W or S with A or D held steps diagonally, 45 degrees to that side. Shift
  * held runs (store/walkHold.ts setRunKey; owner, 2026-12-01: "remap SHIFT so
  * that it actually makes you run. SHIFT's current function of re-orienting
@@ -95,10 +102,28 @@ const MOVE_KEYS: Record<string, MoveName> = {
 
 /** What the pointer last pressed: a press inside a panel that scrolls leaves the arrows to it (lib/rotateKeys.ts inScroller). */
 let lastPress: Element | null = null
+
+/** The controls that keep their own Space and Enter when focused (a press of the control), but see below. */
+const CONTROLS = 'button, a[href], select, summary, [role="switch"], [role="checkbox"], [role="button"], [role="menuitem"], [role="tab"]'
+
+/**
+ * The control the pointer last pressed, so focused by a click: it keeps no Enter past the tour, which opens the CHAT
+ * (review of #1297: a clicked CHAT chip or panel title held the focus and ate the Enter). A control reached from the
+ * keyboard (Tab) keeps its Enter: Tab forgets this one.
+ */
+let clickFocused: Element | null = null
 const notePress = (e: Event): void => {
   const t = e.target as Element | null
   lastPress = t && typeof t.closest === 'function' ? t : null
+  clickFocused = lastPress?.closest(CONTROLS) ?? null
 }
+
+/**
+ * A Space that went down outside any field is still held (a hop's hold, a walk's up): if the focus lands in a field
+ * meanwhile (Enter opening the CHAT with the caret in its line), its repeats would type spaces there, so they are
+ * swallowed until it comes up (review of #1297).
+ */
+let spaceHeldOutside = false
 
 /**
  * Whether the menu covers the scene (a phone with the panels open). The
@@ -134,7 +159,7 @@ export function escapeKey(event: Pick<KeyboardEvent, 'code' | 'defaultPrevented'
  * the line. It was C's until C became down (owner, 2026-12-15).
  */
 let chatByEnter = false
-const forgetChatByEnter = (): void => { chatByEnter = false }
+const forgetChatByEnter = (): void => { chatByEnter = false; spaceHeldOutside = false }
 
 /** Whether a key event is Enter (either Enter key). */
 const isEnter = (event: Pick<KeyboardEvent, 'code' | 'key'>): boolean => event.key === 'Enter' || event.code === 'Enter' || event.code === 'NumpadEnter'
@@ -402,6 +427,17 @@ export function useKeyboard(): void {
       // #1278, when it was C). Its repeats only: a fresh Enter goes on as ever, so a keyup macOS never sent (Enter let go
       // with Cmd held) cannot eat the next Enter.
       if (isEnter(event) && event.repeat && chatByEnter) { event.preventDefault(); return }
+      // Tab moves the focus by keyboard: the control it reaches keeps its Enter (clickFocused).
+      if (event.code === 'Tab') clickFocused = null
+      const inField = (() => {
+        const t = event.target as HTMLElement | null
+        return t?.tagName === 'INPUT' || t?.tagName === 'TEXTAREA' || t?.tagName === 'SELECT' || Boolean(t?.isContentEditable)
+      })()
+      // A Space held from outside a field, its repeats now landing in one: swallowed (spaceHeldOutside).
+      if (event.code === 'Space') {
+        if (event.repeat && spaceHeldOutside && inField) { event.preventDefault(); return }
+        if (!event.repeat) spaceHeldOutside = !inField
+      }
       // Escape closes the top layer even from a field: a modal that focuses
       // its own input (ITEM FEED's search, a chest's name, the login box)
       // otherwise could not be closed from the keyboard at all (pre-class
@@ -416,8 +452,7 @@ export function useKeyboard(): void {
       // Cyberspace TV is watching only: no key moves, zooms or commits.
       if (useTv.getState().on) return
       // Typing into a field, or building on the bench: not ours.
-      const tag = (event.target as HTMLElement | null)?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (event.target as HTMLElement | null)?.isContentEditable) return
+      if (inField) return
       // WALK's keys first, so Space and the letters it takes over never reach
       // their HOP meanings below.
       if (walkKeyDown(event)) return
@@ -438,11 +473,15 @@ export function useKeyboard(): void {
       // their shortcuts with a control focused.
       // VIEW's Space is HOP HERE's hold past the tour (owner, 2026-12-15), whatever button has the focus (review of
       // #1118, 8, when it was VIEW's up); a field never gets here (above). Its keyup is kept from the button too (onKeyUp).
-      if ((event.code === 'Space' || event.key === 'Enter') && (event.target as HTMLElement | null)?.closest?.('button, a[href], select, summary, [role="switch"], [role="checkbox"], [role="button"], [role="menuitem"], [role="tab"]')
-        && !(event.code === 'Space' && viewKeysApply() && !useShards.getState().pending && !useScan.getState().active
-          // A dialog's own buttons keep their Space: a modal up, or the focus in a dialog, menu or tab row (review of
-          // #1118 round 2, A), so Space never flies the view behind a dialog.
-          && !modalUp() && !(event.target as HTMLElement | null)?.closest?.('[role="dialog"], [aria-modal="true"], [role="menu"], [role="tablist"]'))) return
+      // Enter past the tour is the CHAT's on a control the pointer focused (a click leaves the focus there), as VIEW's
+      // Space is; a control reached by Tab keeps its Enter (review of #1297; clickFocused).
+      const control = (event.target as HTMLElement | null)?.closest?.(CONTROLS) ?? null
+      // A dialog's own buttons keep their Space and Enter: a modal up, or the focus in a dialog, menu or tab row (review
+      // of #1118 round 2, A), so Space never hops and Enter never opens the CHAT behind a dialog.
+      const outsideDialogs = (): boolean => !modalUp() && !(event.target as HTMLElement | null)?.closest?.('[role="dialog"], [aria-modal="true"], [role="menu"], [role="tablist"]')
+      const spaceIsView = event.code === 'Space' && viewKeysApply() && !useShards.getState().pending && !useScan.getState().active && outsideDialogs()
+      const enterIsChat = isEnter(event) && customModesApply() && control !== null && control === clickFocused && outsideDialogs()
+      if ((event.code === 'Space' || isEnter(event)) && control && !spaceIsView && !enterIsChat) return
       if (useWorkshop.getState().open) return
       // In a game its own keys answer (game/GameView.tsx): nothing here moves you in cyberspace meanwhile.
       if (useGame.getState().session) return
@@ -912,6 +951,7 @@ export function useKeyboard(): void {
 
     const onKeyUp = (event: KeyboardEvent) => {
       if (isEnter(event)) chatByEnter = false
+      if (event.code === 'Space') spaceHeldOutside = false
       walkKeyUp(event.code, event.shiftKey)
       walkMetaRelease(event)
       // A flying key let go: its part of VIEW's fly stops.
@@ -946,7 +986,7 @@ export function useKeyboard(): void {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('pointerdown', notePress, { capture: true })
-      lastPress = null
+      lastPress = null; clickFocused = null
       window.removeEventListener('blur', walkKeysReleased)
       window.removeEventListener('blur', forgetChatByEnter)
     }

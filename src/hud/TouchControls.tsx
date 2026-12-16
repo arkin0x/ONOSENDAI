@@ -43,7 +43,7 @@
  * WALK's pad is its own (arkinox, 2026-11-02): no scale keys, one large
  * FORWARD where FAR, up and NEAR were, BACKWARD where down was, JUMP where
  * + and the scale readout were, and DOWN where - was. The keys are the same
- * as before (lib/walkKeys.ts): W, S, A, D, Space or R, C or F.
+ * as before (lib/walkKeys.ts): W, S, A, D, Space, C (and R and F on the teaching list only).
  *
  * WALK's keys walk while held, from the press on, and what is held
  * combines (store/walkHold.ts; play test of 2026-11-10): FORWARD or BACK
@@ -991,7 +991,7 @@ export function TouchControls(): JSX.Element {
             className={`touchops__cancel touchops__walk ${walking && !terrainOn ? 'is-on' : 'is-dim'}${veil('pad.recall')}${cham}`}
             aria-pressed={walking && !terrainOn}
             title={walking
-              ? `Walking: every press is a step, proved behind you. Keys: W forward, S back, A and D sideways, Space or R jump, C or F down. Press to go back to ${MODE_WORD[backMode]} (X)`
+              ? `Walking: every press is a step, proved behind you. Keys: W forward, S back, A and D sideways, Space jump, C down. Press to go back to ${MODE_WORD[backMode]} (X)`
               : walkHeld ? 'Place or cancel what is lined up first'
               : 'Walk: first person, every press a step'}
             aria-label={walking ? `Walking. Press to go back to ${MODE_WORD[backMode]}` : 'Walk: first person, every press a step'}

@@ -309,6 +309,66 @@ describe('Space held in VIEW: HOP HERE (owner, 2026-12-15: "Instead of Enter for
     } finally { target.closest = onButton }
   })
 
+  it('Enter on a control the pointer focused opens the CHAT (review of #1297); one reached by Tab, or in a dialog, keeps its Enter', () => {
+    inMain()
+    const onButton = target.closest
+    const chip = { closest: (q: string) => (q.startsWith('button') ? chip : null) }
+    const pointerDown = (t: unknown): void => { for (const f of listeners.get('pointerdown:capture') ?? []) f({ target: t }) }
+    try {
+      target.closest = ((q: string) => (q.startsWith('button') ? chip : null)) as typeof target.closest
+      // Focused by a click (the CHAT chip, a panel title): Enter is the CHAT's.
+      pointerDown(chip)
+      useChat.setState({ open: false })
+      expect(press('Enter').defaultPrevented).toBe(true)
+      expect(useChat.getState().open).toBe(true)
+      fire('keyup', 'Enter')
+      // The same control under a dialog keeps its Enter.
+      useChat.setState({ open: false })
+      const off = registerEscape('modal', () => {})
+      expect(press('Enter').defaultPrevented).toBe(false)
+      off()
+      expect(useChat.getState().open).toBe(false)
+      fire('keyup', 'Enter')
+      // Tab moves the focus by keyboard: the control it reaches keeps its Enter, no CHAT.
+      fire('keydown', 'Tab')
+      fire('keyup', 'Tab')
+      useChat.setState({ open: false })
+      expect(press('Enter').defaultPrevented).toBe(false)
+      expect(useChat.getState().open).toBe(false)
+      fire('keyup', 'Enter')
+      // Another control than the one clicked (focus moved by keyboard some other way) keeps its Enter too.
+      pointerDown(chip)
+      const other = { closest: (q: string) => (q.startsWith('button') ? other : null) }
+      target.closest = ((q: string) => (q.startsWith('button') ? other : null)) as typeof target.closest
+      expect(press('Enter').defaultPrevented).toBe(false)
+      expect(useChat.getState().open).toBe(false)
+      fire('keyup', 'Enter')
+    } finally { target.closest = onButton; useChat.setState({ open: false }) }
+  })
+
+  it('Space held for a hop, then Enter into the CHAT line: the held Space\'s repeats type nothing there (review of #1297)', () => {
+    inMain()
+    press('KeyV')
+    S().moveCursor(moveDirection(S().axes(), 'right'))
+    press('Space')
+    expect(useHopHold.getState().phase).toBe('holding')
+    useChat.setState({ open: false })
+    press('Enter')
+    expect(useChat.getState().open).toBe(true)
+    fire('keyup', 'Enter')
+    const prev = target.tagName
+    target.tagName = 'INPUT'
+    try {
+      // The caret is in the line now: the held Space's repeats come from the field, and are swallowed.
+      for (let i = 0; i < 3; i++) expect(fire('keydown', 'Space', true).defaultPrevented, `repeat ${i}`).toBe(true)
+      fire('keyup', 'Space')
+      // Up again: a Space typed in the line is the field's, repeats and all.
+      expect(fire('keydown', 'Space').defaultPrevented).toBe(false)
+      expect(fire('keydown', 'Space', true).defaultPrevented).toBe(false)
+      fire('keyup', 'Space')
+    } finally { target.tagName = prev; useChat.setState({ open: false }) }
+  })
+
   it('Shift+Space from rest commits at once: its Shift flies nothing, a fly still coasting stops, the cursor stays', async () => {
     inMain()
     press('KeyV')

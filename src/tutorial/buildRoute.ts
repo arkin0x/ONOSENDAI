@@ -50,12 +50,13 @@ import type { Inventory } from '../lib/terrain/terrainDb'
 import { copyTutorialShards } from './director'
 import { inMain, inView } from './mainView'
 import { touchCapable } from '../terrain/TerrainDock'
+import { useNudge } from '../store/nudge'
 
 /** Where the player is in placing the shard. */
-export type BuildStage = 'menu' | 'bag' | 'ready' | 'none' | 'refused' | 'slot' | 'place' | 'placehere' | 'main' | 'confirm'
+export type BuildStage = 'menu' | 'bag' | 'ready' | 'none' | 'refused' | 'slot' | 'place' | 'placehere' | 'nudge' | 'main' | 'confirm'
 
 /** Every stage, in the order a run on script meets them. */
-export const BUILD_STAGE_IDS: readonly BuildStage[] = ['ready', 'slot', 'place', 'confirm', 'placehere', 'menu', 'bag', 'main', 'none', 'refused']
+export const BUILD_STAGE_IDS: readonly BuildStage[] = ['ready', 'slot', 'place', 'confirm', 'placehere', 'nudge', 'menu', 'bag', 'main', 'none', 'refused']
 
 /** What buildStage reads: the player's real state, nothing the tour keeps. */
 export interface BuildFacts {
@@ -75,6 +76,8 @@ export interface BuildFacts {
   view: boolean
   /** Something lined up to place: the cards are up. */
   lined: boolean
+  /** NUDGE open in VIEW: PLACE HERE is hidden then (owner, 2026-12-15), so it is shut first. */
+  nudging?: boolean
 }
 
 /** The next press, from what the player has done, the latest first so any order of doing it lands right. Pure. */
@@ -85,7 +88,7 @@ export function buildStage(f: BuildFacts): BuildStage {
   if (!f.main && !f.view) return 'main'
   if (f.slot === null) return f.refused ? 'refused' : f.none ? 'none' : 'ready'
   if (f.chosen !== f.slot) return 'slot'
-  return f.view ? 'placehere' : 'place'
+  return f.view ? (f.nudging ? 'nudge' : 'placehere') : 'place'
 }
 
 /** The cards' main button (hud/DeployBar.tsx): never NOT NOW, which shares its class on HOSAKA's ask. */
@@ -112,6 +115,8 @@ export function buildPointer(stage: BuildStage, name: string, slot: number | nul
       ? { note: `Your ${name} is in your hotbar. Look where it should go, then tap PLACE.`, glow: '.terrain-act--place' }
       : { note: `Your ${name} is in slot ${(slot ?? 0) + 1}. Look where it should go, then press E (or right click).`, glow: slot === null ? null : `.terrain-hotbar [data-hotbar-slot="${slot}"]` }
     case 'placehere': return { note: `Your ${name} is in your hotbar. Tap PLACE HERE to put it at the cursor.`, glow: '.terrain-placehere' }
+    // PLACE HERE hides while NUDGE is open (owner, 2026-12-15): shut it, and PLACE HERE is back.
+    case 'nudge': return { note: touch ? 'Close NUDGE to bring PLACE HERE back.' : 'Close NUDGE (Z) to bring PLACE HERE back.', glow: '.nudgebtn' }
     case 'confirm': return { note: `Move it with the arrows if you like, then tap ${verb}.`, glow: CARDS_PLACE }
   }
 }
@@ -201,6 +206,7 @@ registerTutorialEffect('teach-build', () => {
       // Only the VIEW that shows PLACE HERE and the hotbar: opened from MAIN, SCAN and BUILD off (TerrainDock useViewBag).
       view: inView() && useViewToggle.getState().fromMain && !useBuilder.getState().active && !useScan.getState().active,
       lined: useShards.getState().pending !== null,
+      nudging: useNudge.getState().open,
     }
     // Taken off the hotbar by hand: put back on the next change.
     if (mine && slot < 0) mine = null
@@ -225,6 +231,7 @@ registerTutorialEffect('teach-build', () => {
     useScan.subscribe((s, prev) => { if (s.active !== prev.active) point() }),
     useBuilder.subscribe((s, prev) => { if (s.active !== prev.active) point() }),
     useWorkshop.subscribe((s, prev) => { if (s.shards !== prev.shards) point() }),
+    useNudge.subscribe((s, prev) => { if (s.open !== prev.open) point() }),
   ]
   // The saved hotbar is read a moment after MAIN opens, with no change of its own to hear: looked at again until then.
   const poll = setInterval(() => { if (mine === null && !refused) point() }, 400)

@@ -456,6 +456,10 @@ describe('the hotbar in VIEW', () => {
       press()
       expect(taken).toBe(0)
       expect(useHotbarReturn.getState().on).toBe(false)
+      // Shut, the same E is the hotbar's again: taken, so the case above tested a slot E would place.
+      useNudge.setState({ open: false })
+      press()
+      expect(taken).toBe(1)
     } finally {
       useNudge.setState({ open: false })
       await m.unmount()

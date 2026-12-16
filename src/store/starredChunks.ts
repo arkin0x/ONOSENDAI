@@ -31,6 +31,11 @@
  *     after the change (so a star and its rename are one write), or as soon as
  *     the last try is WRITE_EVERY_MS old. Hiding the page writes a dirty
  *     record too, held to the same floor since the last try.
+ *   - With a key held on this device (a local signer, StarredDeps `cheap`) a
+ *     signature costs nothing and prompts no one, so there is no
+ *     WRITE_EVERY_MS floor: a dirty record is written QUIET_MS after the last
+ *     change, as the inventory's sync does (store/inventorySync.ts). Removals
+ *     follow the same rule. Extension and bunker signers keep the floor.
  * So an hour of play costs at most about six signatures, and a player who
  * never stars a chunk is never asked. One write is one sign, plus one encrypt
  * only the first time (to wrap a new record key); a load costs one decrypt.
@@ -116,6 +121,8 @@ export interface StarredDeps {
   /** The device's own switch (localStorage, like the hidden list's). */
   prefs: Pick<Storage, 'getItem' | 'setItem'> | null
   verify: (ev: NostrEvent) => boolean
+  /** The signer is a key held on this device: a signature costs nothing and prompts no one, so writes have no WRITE_EVERY_MS floor. */
+  cheap: () => boolean
 }
 
 /** This identity's list, as kept on this device. */
@@ -737,7 +744,12 @@ async function readRemote(me: string, crypto: SelfNip44, D: StarredDeps): Promis
   return out
 }
 
-type Outcome = { wrote: boolean; raced?: boolean }
+type Outcome = { wrote: boolean; raced?: boolean; trouble?: boolean }
+
+/** The floor between two tries of a write: none for a key held here (StarredDeps `cheap`), else WRITE_EVERY_MS. */
+function floorMs(D: StarredDeps): number {
+  return D.cheap() ? 0 : WRITE_EVERY_MS
+}
 
 function mayWrite(D: StarredDeps, me: string): boolean {
   return D.self() === me && D.live() && !D.tutorial(me) && useStarredChunks.getState().enabled
@@ -764,13 +776,18 @@ async function syncLocked(D: StarredDeps, me: string, write: boolean, floor: boo
   if (D.tutorial(me)) return done('idle')
   const crypto = D.crypto()
   if (!crypto.nip44Decrypt) return done('unsupported', NO_NIP44)
-  useStarredChunks.setState({ status: 'syncing' })
+  // A failed write's error stays shown (its note too) until a write succeeds or a read finds nothing left to write:
+  // a read, or a write the floor holds back, never clears it (review of 908660d8: a read a minute later cleared it from Settings).
+  const shown = useStarredChunks.getState()
+  const keepError = shown.status === 'error' ? shown.note : undefined
+  const waits = (): Outcome => keepError !== undefined ? done('error', keepError) : done('idle')
+  if (write || keepError === undefined) useStarredChunks.setState({ status: 'syncing' })
   // Stopped part way (another identity, LOCAL, the tutorial, the switch): never left saying "syncing".
   const quit = (): Outcome => { if (D.self() === me) useStarredChunks.setState({ status: 'idle' }); return none }
   const remote = await readRemote(me, crypto, D)
   if (D.self() !== me) return none
   if (remote.unsupported) return done('unsupported', NO_NIP44)
-  if (remote.trouble) return done('error', NOT_ANSWERED)
+  if (remote.trouble) { done('error', NOT_ANSWERED); return { wrote: false, trouble: true } }
   if (remote.why) return done('error', remote.why)
   const nowS = Math.floor(D.now() / 1000)
   // The list as stored, with every tab's changes: never this tab's copy alone.
@@ -786,9 +803,9 @@ async function syncLocked(D: StarredDeps, me: string, write: boolean, floor: boo
   if (!behind) return done('synced')
   // Behind by fresh snapshots alone: they wait for a real change. Only reading: what is new waits for the write.
   if (local.real <= local.syncedReal) return done('synced')
-  if (!write || !mayWrite(D, me)) return done('idle')
+  if (!write || !mayWrite(D, me)) return waits()
   // Another tab tried within the window: its write counts for both, and this one waits.
-  if (floor && stored.triedAt > 0 && D.now() - stored.triedAt < WRITE_EVERY_MS) return done('idle')
+  if (floor && stored.triedAt > 0 && D.now() - stored.triedAt < floorMs(D)) return waits()
   if (remote.createdAt < local.wroteAt && nowS - local.wroteAt < STALE_PATIENCE_S) return done('error', STALE)
   // Always one event: whatever does not fit is left out of this write and kept on the device (fitRecord).
   const fit = fitRecord(merged, nowS)
@@ -874,6 +891,36 @@ function cancelTimer(): void {
   timerAt = 0
 }
 
+/** A read after a load's read the relay did not answer: once, this long after. */
+export const READ_RETRY_MS = 30_000
+let readRun: Promise<Outcome> | null = null
+let readRetry: ReturnType<typeof setTimeout> | null = null
+
+function cancelReadRetry(): void {
+  if (readRetry) clearTimeout(readRetry)
+  readRetry = null
+}
+
+/**
+ * One read of the relay (never a write), joined by every read asked for
+ * while it runs: coming back to the tab raises both `visibilitychange` and
+ * `focus`, and both passed the floor before the first read ended (review of
+ * 908660d8). With `retry` (the read on load, on a new identity, on LIVE
+ * again): when the relay did not answer and nothing here waits to be
+ * written (which schedules its own retry), read once more READ_RETRY_MS
+ * later, so another device's saves are not left out until the next focus.
+ */
+export function readStarred(retry = false): Promise<Outcome> {
+  const run = readRun ?? (readRun = syncStarred(false).finally(() => { readRun = null }))
+  if (!retry) return run
+  return run.then((out) => {
+    if (out.trouble && !isDirty(deps.self()) && !readRetry) {
+      readRetry = setTimeout(() => { readRetry = null; void readStarred(false) }, READ_RETRY_MS)
+    }
+    return out
+  })
+}
+
 /**
  * The next write, when there is something to write: QUIET_MS after now (or
  * `wait`), and no sooner than WRITE_EVERY_MS after the last try. Not in
@@ -884,8 +931,11 @@ export function schedule(wait = QUIET_MS): void {
   const me = D.self()
   if (!me || !useStarredChunks.getState().enabled || !D.live() || !isDirty(me, D)) return
   const now = D.now()
-  const due = Math.max(now + Math.max(wait, QUIET_MS), localFor(me, D).triedAt + WRITE_EVERY_MS)
-  if (timer && timerAt <= due) return
+  const due = Math.max(now + Math.max(wait, QUIET_MS), localFor(me, D).triedAt + floorMs(D))
+  // A key held here: QUIET_MS after the last change (each change moves the write on), so a star and its name are
+  // still one write. A retry after a failure (a longer wait) keeps the sooner of the two.
+  const moveOn = D.cheap() && wait <= QUIET_MS
+  if (timer && !moveOn && timerAt <= due) return
   cancelTimer()
   timerAt = due
   timer = setTimeout(() => { timer = null; timerAt = 0; void syncStarred(true) }, due - now)
@@ -903,15 +953,16 @@ export function nudgeStarred(why: 'hide' | 'panel'): void {
   const local = localFor(me, D)
   const now = D.now()
   if (why === 'hide') {
-    if (local.real > local.syncedReal && now - local.triedAt >= HIDE_FLOOR_MS) { cancelTimer(); void syncStarred(true) }
+    if (local.real > local.syncedReal && now - local.triedAt >= (D.cheap() ? 0 : HIDE_FLOOR_MS)) { cancelTimer(); void syncStarred(true) }
     return
   }
-  if (now - local.syncedAt >= READ_FLOOR_MS) void syncStarred(false)
+  if (readRun || now - local.syncedAt >= READ_FLOOR_MS) void readStarred()
 }
 
 /** Another identity on screen: its own list, its own timer, and no guide carried over. */
 export function identityChanged(): void {
   cancelTimer()
+  cancelReadRetry()
   useStarredChunks.setState({ status: 'idle', note: null, guide: null, removed: null })
   publishList()
   schedule()
@@ -952,6 +1003,7 @@ const offline: StarredDeps = {
   lock: webLock,
   prefs: ls(),
   verify: (ev) => verifyEvent({ ...ev } as Parameters<typeof verifyEvent>[0]),
+  cheap: () => false,
 }
 
 let deps: StarredDeps = offline
@@ -977,5 +1029,7 @@ export function resetStarredChunks(): void {
   verifyTimer = null
   queue = Promise.resolve()
   writes = Promise.resolve()
+  readRun = null
+  cancelReadRetry()
   useStarredChunks.setState({ status: 'idle', note: null, entries: [], keys: new Set(), guide: null, removed: null, places: [], placesOwner: '' })
 }

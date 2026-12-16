@@ -26,8 +26,8 @@ import { MAX_STARRED } from '../../lib/starred'
 import type { StarredPlace } from '../../lib/starred'
 import { chunkKey } from '../../lib/terrain/coords'
 import {
-  HIDE_FLOOR_MS, QUIET_MS, UNDO_MS, WRITE_EVERY_MS, endGuide, expireUndo, guideTo, identityChanged, isDirty, localFor, migratePlaces, nudgeStarred, refreshSnapshot,
-  renameChunk, renamePlace, resetStarredChunks, restorePlace, setHudTarget, setStarredDeps, setWaypoint, starChunk, starPlace, starPlaceWhy, starredWrites, syncStarred, undoRemove,
+  HIDE_FLOOR_MS, QUIET_MS, READ_RETRY_MS, RETRY_MS, UNDO_MS, WRITE_EVERY_MS, endGuide, expireUndo, guideTo, identityChanged, isDirty, localFor, migratePlaces, nudgeStarred, refreshSnapshot,
+  renameChunk, renamePlace, resetStarredChunks, restorePlace, setHudTarget, setStarredDeps, setWaypoint, starChunk, starPlace, starPlaceWhy, starredWrites, readStarred, syncStarred, undoRemove,
   unstarChunk, unstarPlace, useStarredChunks, type StarredDeps,
 } from '../starredChunks'
 import { crossed } from '../starredChunksLive'
@@ -542,5 +542,84 @@ describe('starred places', () => {
     expect(migratePlaces(me, [{ ...P(1), at: gone * 1000 + 500 }])).toBe(true)
     expect(shown()).toEqual([])
     expect(localFor(me).pm).toEqual({ [placeId(0, '1001, 2, 3')]: gone * 1000 + 500 })
+  })
+})
+
+describe('after the review of 908660d8', () => {
+  it('a failed write\'s error stays in Settings through a read, until a write succeeds', async () => {
+    vi.useFakeTimers({ now: 1_795_800_000_000 })
+    const d = device()
+    let refuse = true
+    as(d, { publish: async (ev) => refuse ? { ok: false as const, reason: 'blocked' } : relay.publish(ev) })
+    starChunk(K(1), snap())
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
+    const failed = useStarredChunks.getState()
+    expect(failed.status).toBe('error')
+    expect(failed.note).toMatch(/not saved to the relay \(blocked\)/)
+    // A read a minute later (the list on screen): the error and its note stay.
+    await vi.advanceTimersByTimeAsync(60_000)
+    await syncStarred(false)
+    expect(useStarredChunks.getState()).toMatchObject({ status: 'error', note: failed.note })
+    // The relay takes it: the retry writes and the error goes.
+    refuse = false
+    await vi.advanceTimersByTimeAsync(WRITE_EVERY_MS)
+    expect(useStarredChunks.getState()).toMatchObject({ status: 'synced', note: null })
+    expect(onRelay()!.rec.e[K(1)]).toBeTruthy()
+  })
+
+  it('coming back to the tab (visibilitychange and focus together) reads the relay once', async () => {
+    vi.useFakeTimers({ now: 1_795_800_000_000 })
+    const d = device()
+    let reads = 0
+    as(d, { fetch: (f) => { reads++; return relay.fetch(f) } })
+    nudgeStarred('panel')
+    nudgeStarred('panel')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(reads).toBe(1)
+    expect(useStarredChunks.getState().status).toBe('synced')
+  })
+
+  it('a load read the relay did not answer is tried once more READ_RETRY_MS later, with nothing waiting to be written', async () => {
+    vi.useFakeTimers({ now: 1_795_800_000_000 })
+    const d = device()
+    let reads = 0
+    as(d, { fetch: (f) => { reads++; return relay.fetch(f) } })
+    relay.trouble = true
+    await readStarred(true)
+    expect(reads).toBe(1)
+    expect(useStarredChunks.getState().status).toBe('error')
+    relay.trouble = false
+    await vi.advanceTimersByTimeAsync(READ_RETRY_MS + 100)
+    expect(reads).toBe(2)
+    expect(useStarredChunks.getState().status).toBe('synced')
+    // Once: no more reads after.
+    await vi.advanceTimersByTimeAsync(RETRY_MS * 5)
+    expect(reads).toBe(2)
+  })
+
+  it('with a key held on this device, every change (a removal too) is written QUIET_MS after the last one, with no ten-minute floor', async () => {
+    vi.useFakeTimers({ now: 1_795_800_000_000 })
+    const d = device()
+    as(d, { cheap: () => true })
+    starChunk(K(1), snap())
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
+    expect(d.signed).toBe(1)
+    starChunk(K(2), snap())
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
+    expect(d.signed).toBe(2)
+    unstarChunk(K(1))
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
+    expect(d.signed).toBe(3)
+    expect(Object.keys(onRelay()!.rec.e)).toEqual([K(2)])
+    // A change within QUIET_MS of the last moves the write on: two changes, one signature.
+    starChunk(K(3), snap())
+    await vi.advanceTimersByTimeAsync(QUIET_MS - 5_000)
+    starPlace({ input: '9, 9, 9', label: '9, 9, 9', plane: 0, at: Date.now() })
+    await vi.advanceTimersByTimeAsync(5_100)
+    expect(d.signed).toBe(3)
+    await vi.advanceTimersByTimeAsync(QUIET_MS)
+    expect(d.signed).toBe(4)
+    expect(Object.keys(onRelay()!.rec.p ?? {})).toEqual([placeId(0, '9, 9, 9')])
+    expect(isDirty(me)).toBe(false)
   })
 })

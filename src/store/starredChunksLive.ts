@@ -26,7 +26,7 @@ import { cardFor } from '../terrain/surveyCard'
 import { chunkName, snapshotOf } from '../lib/terrain/starredChunk'
 import { chunkKey } from '../lib/terrain/coords'
 import {
-  endGuide, heardElsewhere, identityChanged, nudgeStarred, refreshSnapshot, schedule, setStarredDeps, starredEntry, syncStarred, useStarredChunks, type StarredDeps,
+  endGuide, heardElsewhere, identityChanged, nudgeStarred, readStarred, refreshSnapshot, schedule, setStarredDeps, starredEntry, useStarredChunks, type StarredDeps,
 } from './starredChunks'
 
 const sameRelay = (a: string, b: string): boolean => a.trim().toLowerCase().replace(/\/+$/, '') === b.trim().toLowerCase().replace(/\/+$/, '')
@@ -83,6 +83,8 @@ export function startStarredChunks(): void {
     },
     fetch: async (filter) => { const r = await queryChecked(filter); return { events: r.events, trouble: !!r.trouble } },
     sign: (template) => useCyberspace.getState().signEvent(template, SIGN_PATIENCE_MS),
+    // A key held here signs without asking anyone: no ten-minute floor between writes (store/starredChunks.ts).
+    cheap: () => useCyberspace.getState().signerKind === 'local',
     // Saved means the canonical relay took it, as for the hidden list.
     publish: async (event) => {
       const res = await publishMany(relaySet(), event)
@@ -98,8 +100,9 @@ export function startStarredChunks(): void {
   // inventory's sync does (store/inventorySyncLive.ts). When the page loads, the identity changes or LIVE comes back,
   // always: that is the first read of this identity on this page (one decrypt, the record key is opened once a load),
   // so a refresh always reads. When the tab comes back into sight or the window gets the focus, at most once a
-  // READ_FLOOR_MS (nudgeStarred).
-  const readNow = (): void => { void syncStarred(false) }
+  // READ_FLOOR_MS (nudgeStarred), and the two together are one read. A load read the relay did not answer is tried once
+  // more READ_RETRY_MS later (readStarred).
+  const readNow = (): void => { void readStarred(true) }
   const read = (): void => nudgeStarred('panel')
   useCyberspace.subscribe((s, prev) => {
     if (s.identity.pubkey !== prev.identity.pubkey) { identityChanged(); readNow() }

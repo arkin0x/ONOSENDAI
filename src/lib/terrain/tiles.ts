@@ -307,9 +307,9 @@ export const GENESIS_ICON_GOLD_DARK: Rgb = [168, 106, 12]
 export const GENESIS_ICON_GOLD_LIGHT: Rgb = [236, 178, 52]
 
 /**
- * A kind's tile as the HUD draws it (tileUrl: the hotbar, the bag, cards): makeTile's, except the Genesis shard's gold
- * strips, which are GENESIS_ICON_GOLD with no glow. The atlas (buildAtlas), so every placed or held block, keeps
- * makeTile's own pixels.
+ * A kind's tile as the HUD draws it (tileUrl: the hotbar, the bag, cards, and the blueprint drawings, lib/blueprint/draw.ts,
+ * hud/blueprint/BlueprintTool.tsx and ExamineSheet.tsx): makeTile's, except the Genesis shard's gold strips, which are
+ * GENESIS_ICON_GOLD with no glow. The atlas (buildAtlas), so every placed or held block, keeps makeTile's own pixels.
  */
 export function makeIconTile(kind: BlockKind, face: number): Px[] {
   const t = makeTile(kind, face)

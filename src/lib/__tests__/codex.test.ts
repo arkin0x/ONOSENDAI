@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import type { ActionEvent } from '../events'
 import {
   FAMOUS_BLOCKS, MAX_PINS, NEBULA_ENTRIES, PIN_FIELD, RARE_ENTRIES, blockId, emptyFinds, entryById, findsFit, kAtHex,
-  landfallsOf, nebulaId, nebulaOfK, pinListOf, pinsOf, readFinds, withPins,
+  landfallsOf, nebulaId, nebulaOfK, pinListOf, pinsOf, readFinds, togglePinIn, withPins,
 } from '../codex'
 import { RARE_TIERS } from '../sfxFiles'
 import { NEBULA_TIERS, nebulaTier } from '../../scene/nebulaPuffs'
@@ -96,6 +96,21 @@ describe('what a chain proves (firsts derived, no claim event)', () => {
     expect(landfallsOf(f).map((a) => a.height)).not.toContain(3)
   })
 
+  it('a block reached in ideaspace first and later as a landfall is a landfall, at the landfall\'s place, from the first visit', () => {
+    const chain = [
+      act({ type: 'spawn', coordHex: at(8), createdAt: 10 }),
+      act({ type: 'hyperjump', toHeight: 700_001, fromHeight: 1, coordHex: at(8, 9), createdAt: 20, plane: 1 }),
+      act({ type: 'hyperjump', toHeight: 2, fromHeight: 700_001, coordHex: at(8, 3), createdAt: 30, plane: 1 }),
+      act({ type: 'hyperjump', toHeight: 700_001, fromHeight: 2, coordHex: at(8, 4), createdAt: 40, plane: 0 }),
+    ]
+    const whole = readFinds(emptyFinds(), chain, 0, chain.length, kOf)
+    expect(landfallsOf(whole)).toEqual([{ height: 700_001, first: 20, landfall: true, coordHex: at(8, 4) }])
+    // Read a step at a time, the same.
+    let f = emptyFinds()
+    for (let i = 0; i < chain.length; i++) f = readFinds(f, chain, i, i + 1, kOf)
+    expect(landfallsOf(f)).toEqual(landfallsOf(whole))
+  })
+
   it('nothing from the chain\'s first break on counts, and nothing more is read', () => {
     const chain = [
       act({ type: 'spawn', coordHex: at(8), createdAt: 1 }),
@@ -137,11 +152,16 @@ describe('pins in a kind 0', () => {
     expect(pinsOf({ [PIN_FIELD]: 'rare:197' })).toEqual([])
   })
 
-  it('the list written back keeps every string as it is, this version\'s or not, each once, at most MAX_PINS', () => {
-    expect(pinListOf({ [PIN_FIELD]: ['sprite:fox', 'rare:197', 'sprite:fox', 7, null, 'Seed Oak!', 'rare:197'] })).toEqual(['sprite:fox', 'rare:197', 'Seed Oak!'])
-    expect(pinListOf({ [PIN_FIELD]: Array.from({ length: 30 }, (_, i) => `later:${i}`) })).toEqual(Array.from({ length: MAX_PINS }, (_, i) => `later:${i}`))
+  it('the list written back is the list as it was: every entry, anything, repeats and past MAX_PINS; a pin adds one id, an unpin takes every copy of one', () => {
+    const raw = ['sprite:fox', 'rare:197', 'sprite:fox', 7, null, { a: 1 }, 'Seed Oak!', 'rare:197']
+    expect(pinListOf({ [PIN_FIELD]: raw })).toEqual(raw)
+    const long = Array.from({ length: 30 }, (_, i) => `later:${i}`)
+    expect(pinListOf({ [PIN_FIELD]: long })).toEqual(long)
     expect(pinListOf(null)).toEqual([])
     expect(pinListOf({ [PIN_FIELD]: 'rare:197' })).toEqual([])
+    expect(togglePinIn(raw, 'rare:197')).toEqual(['sprite:fox', 'sprite:fox', 7, null, { a: 1 }, 'Seed Oak!'])
+    expect(togglePinIn(raw, 'rare:42')).toEqual([...raw, 'rare:42'])
+    expect(togglePinIn(long, 'later:3')).toHaveLength(29)
   })
 
   it('writes only its own field: every other field kept, the field gone when nothing is pinned', () => {

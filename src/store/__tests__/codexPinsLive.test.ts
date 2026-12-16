@@ -24,6 +24,7 @@ import { CYBERSPACE_RELAY } from '../../lib/relay'
 import { GENERAL_RELAYS } from '../../lib/contacts'
 import type { NostrEvent } from '../../lib/events'
 import { LIVE_PIN_DEPS } from '../codexPinsLive'
+import { PIN_WORDS, forgetPins, setPinDeps, togglePin, useCodexPins } from '../codexPins'
 import { useProfiles } from '../useProfiles'
 
 const ME = 'c'.repeat(64)
@@ -65,4 +66,24 @@ describe('the live pin wiring', () => {
     expect(useProfiles.getState().profiles[ME]).toMatchObject({ at: 1_800_000_000 })
     expect(LIVE_PIN_DEPS.cached(ME)).toEqual({ at: 1_800_000_000, id: 'f'.repeat(64) })
   })
+
+  it('a speakeasy or a relay you added answering is not a general relay heard: with only those and the main relay, the pin is refused unsigned', async () => {
+    calls.answers = [
+      { url: MAIN, outcome: 'answered', events: [k0(10, 'a')] },
+      { url: normalizeURL(SPEAKEASY), outcome: 'answered', events: [k0(10, 'a')] },
+      { url: 'wss://my-own.relay.test/', outcome: 'answered', events: [] },
+      ...GENERAL_RELAYS.map((u) => ({ url: normalizeURL(u), outcome: 'unreachable', reason: 'connection failed', events: [] })),
+    ]
+    const r = await LIVE_PIN_DEPS.readProfile(ME)
+    expect(r).toMatchObject({ trouble: false, heard: false })
+    const signed: unknown[] = []
+    forgetPins()
+    setPinDeps({ ...LIVE_PIN_DEPS, self: () => ME, live: () => true, cached: () => null, sign: async (t) => { signed.push(t); return { ...t, id: 'x', pubkey: ME, sig: 's' } } })
+    await togglePin('rare:42')
+    expect(signed).toHaveLength(0)
+    expect(calls.sent).toHaveLength(0)
+    expect(useCodexPins.getState().said).toBe(PIN_WORDS.unread)
+    setPinDeps(null)
+  })
 })
+

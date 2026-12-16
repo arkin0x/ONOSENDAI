@@ -11,29 +11,32 @@
  * is added to or taken from its list; it is signed (one signature) and sent; the signed one is kept in this device's
  * profile cache (store/useProfiles.ts), so the next read can tell an older copy from it. Nothing is sent:
  * - in LOCAL (PIN is not offered there);
- * - when the main relay did not answer the read, or no relay but the main one did (a profile edited in another
- *   client may live only on the general relays: a read that heard none of them could put an old profile back);
+ * - when the main relay did not answer the read, or none of the general relays did (a profile edited in another
+ *   client may live only there: a read that heard none of them could put an old profile back; a speakeasy or a
+ *   relay you added does not count, as it may be the main relay's own server);
  * - when the copy read is older than the one this device already holds (the cache: the newest one seen or sent);
  * - when no kind 0 of yours was found at all: a profile is never made from nothing here, so a read that missed it
  *   can never put an empty profile over your real one;
  * - when the profile would be over the main relay's size for a kind 0;
  * - while another pin is still on its way.
- * The ids pinned that this version does not know (a later version's entries) are written back as they were.
+ * The pinned list is written back as it was but for the one id added or taken: entries this version does not know
+ * (a later version's, another client's), repeats and all, and a list already past MAX_PINS (the cap only stops a new
+ * pin). The result of a send is dropped when another identity came on screen meanwhile.
  * Reading your pins (when the CODEX opens) costs no signature.
  */
 
 import { create } from 'zustand'
 import type { EventTemplate, NostrEvent } from '../lib/events'
 import type { PublishResult } from '../lib/relay'
-import { MAX_PINS, pinListOf, pinsOf, withPins } from '../lib/codex'
+import { MAX_PINS, pinListOf, pinsOf, togglePinIn, withPins } from '../lib/codex'
 import { parseContent, profileTemplate } from '../lib/profileEdit'
 
 export interface PinDeps {
   self: () => string
   live: () => boolean
   /**
-   * Your newest kind 0 on the profile relays; whether the main relay failed to answer (`trouble`); whether any relay
-   * but the main one answered (`heard`).
+   * Your newest kind 0 on the profile relays; whether the main relay failed to answer (`trouble`); whether any of the
+   * general relays answered (`heard`).
    */
   readProfile: (me: string) => Promise<{ event: NostrEvent | null; trouble: boolean; heard: boolean }>
   /** The kind 0 of yours this device holds (store/useProfiles.ts): its created_at and id. */
@@ -158,16 +161,15 @@ export async function togglePin(id: string): Promise<void> {
     if (!content) { say(PIN_WORDS.unread); return }
     const was = pinListOf(content)
     const shown = pinsOf(content)
-    const pinned = was.includes(id)
-    if (!pinned && was.length >= MAX_PINS) { useCodexPins.setState({ pins: shown, loaded: true }); say(PIN_WORDS.full); return }
-    const next = pinned ? was.filter((p) => p !== id) : [...was, id]
-    const written = withPins(content, next)
+    if (!was.includes(id) && was.length >= MAX_PINS) { useCodexPins.setState({ pins: shown, loaded: true }); say(PIN_WORDS.full); return }
+    const written = withPins(content, togglePinIn(was, id))
     const template = profileTemplate(written, Math.floor(D.now() / 1000), event)
     if (signedBytes(template) > KIND0_MAX_BYTES) { say(PIN_WORDS.tooBig); return }
     let signed: NostrEvent
     try { signed = await D.sign(template) } catch { say(PIN_WORDS.unsigned); return }
     if (D.self() !== me) return
     const res = await D.publish(signed)
+    if (D.self() !== me) return
     if (!res.ok) { useCodexPins.setState({ pins: shown, loaded: true }); say(SIZE_REFUSAL.test(res.reason) ? PIN_WORDS.tooBig : PIN_WORDS.refused); return }
     D.remember(signed)
     useCodexPins.setState({ owner: me, pins: pinsOf(written), loaded: true })

@@ -25,6 +25,8 @@ if (typeof localStorage === 'undefined') {
 vi.mock('../../store/codexFinds', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../store/codexFinds')>()), readCodexFinds: vi.fn(async () => {}) }))
 // The test's own pin deps stand: the live ones are never lent.
 vi.mock('../../store/codexPinsLive', () => ({ startCodexPins: () => {} }))
+// Whether opening the CODEX reads the MINING record in (a decrypt for a signer elsewhere).
+vi.mock('../../store/miningStats', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../store/miningStats')>()), nudgeMining: vi.fn() }))
 vi.mock('../../lib/contacts', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/contacts')>()), followsOf: vi.fn(async () => []) }))
 
 import { createElement } from 'react'
@@ -34,12 +36,12 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { emptyInventory } from '../../lib/terrain/terrainDb'
 import { InventorySheet } from '../TerrainView'
 import { bagClosed, useBagOpen } from '../bagOpen'
-import { LANDFALLS_SHOWN, resetCodexSection } from '../BagCodex'
+import { LANDFALLS_SHOWN, heldLandfalls, resetCodexSection } from '../BagCodex'
 import { useCodexFinds } from '../../store/codexFinds'
 import { forgetPins, setPinDeps, useCodexPins } from '../../store/codexPins'
-import { localFor, miningRecordFor, noteMining, setMiningDeps } from '../../store/miningStats'
+import { localFor, miningRecordFor, noteMining, nudgeMining, setMiningDeps } from '../../store/miningStats'
 import { totalsOf } from '../../lib/miningRecord'
-import { emptyFinds, readFinds, PIN_FIELD, type ChainFinds } from '../../lib/codex'
+import { emptyFinds, readFinds, PIN_FIELD, type Arrival, type ChainFinds } from '../../lib/codex'
 import type { ActionEvent, NostrEvent } from '../../lib/events'
 
 const ME = useCyberspace.getInitialState().identity.pubkey
@@ -256,6 +258,39 @@ describe('LANDFALLS', () => {
       expect(textOf(shown[0]!)).toMatch(/^Block 700,299/)
       expect(textOf(shown[LANDFALLS_SHOWN - 1]!)).toMatch(new RegExp(`^Block 700,${300 - LANDFALLS_SHOWN}`))
     } finally { await m.unmount() }
+  })
+})
+
+describe('while the chain is read', () => {
+  const arr = (h: number): Arrival => ({ height: h, first: h, landfall: true, coordHex: at(8, h) })
+
+  it('the landfalls shown keep their places, a new one joins at the end, and they are put in order once the read is done', () => {
+    const first = heldLandfalls({ owner: '', list: [] }, ME, [arr(1), arr(2)], true)
+    expect(first.shown.map((a) => a.height)).toEqual([2, 1])
+    const more = heldLandfalls({ owner: ME, list: first.shown }, ME, [arr(1), arr(2), arr(3)], true)
+    expect(more.shown.map((a) => a.height)).toEqual([2, 1, 3])
+    expect(more.count).toBe(3)
+    const done = heldLandfalls({ owner: ME, list: more.shown }, ME, [arr(1), arr(2), arr(3)], false)
+    expect(done.shown.map((a) => a.height)).toEqual([3, 2, 1])
+    // Full: nothing joins until the read is done.
+    const full = Array.from({ length: LANDFALLS_SHOWN }, (_, i) => arr(100 + i))
+    const held = heldLandfalls({ owner: ME, list: full }, ME, [...full, arr(999)], true)
+    expect(held.shown).toEqual(full)
+    expect(held.count).toBe(LANDFALLS_SHOWN + 1)
+  })
+})
+
+describe('the MINING record read on opening', () => {
+  it('a key held here reads it in at once; a signer elsewhere (bunker, Amber, an extension) is not asked to decrypt until MINING is shown', async () => {
+    for (const [kind, reads] of [['local', true], ['nip46', false], ['nip07', false]] as const) {
+      vi.mocked(nudgeMining).mockClear()
+      useCyberspace.setState({ signerKind: kind })
+      const m = await mount(createElement(InventorySheet))
+      try {
+        expect(vi.mocked(nudgeMining).mock.calls.length > 0, kind).toBe(reads)
+      } finally { await m.unmount() }
+    }
+    useCyberspace.setState({ signerKind: 'local' })
   })
 })
 

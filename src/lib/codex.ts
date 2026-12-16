@@ -108,6 +108,10 @@ export function nebulaOfK(k: number): { side: NebulaSide; tier: 1 | 2 | 3 | 4 } 
 }
 
 /** A block your chain arrived at: when first, and whether it was a landfall (plane 0) or a port. */
+/**
+ * A block arrived at: the first time, whether any arrival there was a landfall (plane 0; an arrival in ideaspace at
+ * the same height first does not hide a later landfall), and where: the landfall's place when there was one.
+ */
 export interface Arrival { height: number; first: number; landfall: boolean; coordHex: string }
 
 /**
@@ -158,7 +162,13 @@ export function readFinds(finds: ChainFinds, actions: readonly ActionEvent[], fr
     if (neb) note(nebulaId(neb.side, neb.tier), a.createdAt)
     if (a.type === 'hyperjump' && a.toHeight !== undefined) {
       const was = out.arrivals[a.toHeight]
-      if (!was || a.createdAt < was.first) out.arrivals[a.toHeight] = { height: a.toHeight, first: a.createdAt, landfall: a.plane === 0, coordHex: a.coordHex }
+      const fell = a.plane === 0
+      if (!was) out.arrivals[a.toHeight] = { height: a.toHeight, first: a.createdAt, landfall: fell, coordHex: a.coordHex }
+      else {
+        // The landfall's place wins; between two of a kind, the earlier.
+        const takeHere = (fell && !was.landfall) || (fell === was.landfall && a.createdAt < was.first)
+        out.arrivals[a.toHeight] = { height: a.toHeight, first: Math.min(was.first, a.createdAt), landfall: was.landfall || fell, coordHex: takeHere ? a.coordHex : was.coordHex }
+      }
       note(blockId(a.toHeight), was ? Math.min(was.first, a.createdAt) : a.createdAt)
     }
   }
@@ -198,24 +208,22 @@ export function pinsOf(content: Record<string, unknown> | null): string[] {
 }
 
 /**
- * Every pinned id a kind 0's content names, as it is: those this version knows and those it does not (a later
- * version's entries), each once, at most MAX_PINS. What a pin or an unpin writes back, so an id this version cannot
- * draw is never dropped by it.
+ * The pinned list in a kind 0's content exactly as it is: every entry, strings this version knows or not, anything
+ * else, repeats, and past MAX_PINS, untouched (a later version's or another client's), so a pin or an unpin here
+ * changes nothing but the one id it adds or takes. Not a list: none.
  */
-export function pinListOf(content: Record<string, unknown> | null): string[] {
+export function pinListOf(content: Record<string, unknown> | null): unknown[] {
   const raw = content?.[PIN_FIELD]
-  if (!Array.isArray(raw)) return []
-  const out: string[] = []
-  for (const id of raw) {
-    if (typeof id !== 'string' || out.includes(id)) continue
-    out.push(id)
-    if (out.length >= MAX_PINS) break
-  }
-  return out
+  return Array.isArray(raw) ? [...raw] : []
+}
+
+/** `list` with `id` added at its end, or every copy of it taken off when it is there (MAX_PINS is the caller's). */
+export function togglePinIn(list: readonly unknown[], id: string): unknown[] {
+  return list.includes(id) ? list.filter((p) => p !== id) : [...list, id]
 }
 
 /** The content with `pins` as its pinned ids (the field removed when none), everything else as it was. */
-export function withPins(content: Record<string, unknown>, pins: readonly string[]): Record<string, unknown> {
+export function withPins(content: Record<string, unknown>, pins: readonly unknown[]): Record<string, unknown> {
   const next = { ...content }
   if (pins.length) next[PIN_FIELD] = [...pins]
   else delete next[PIN_FIELD]

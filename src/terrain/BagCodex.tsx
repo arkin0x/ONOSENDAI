@@ -19,14 +19,16 @@
  * is offered in LIVE alone, once your pins are read; in LOCAL it stands off, with nothing said.
  *
  * LANDFALLS shows the LANDFALLS_SHOWN most recent, newest first, under the count of them all: a long chain may have
- * hundreds, and each is a globe drawn. Tiles are drawn again only when what they show changed (memo).
+ * hundreds, and each is a globe drawn. While the chain is still being read, the tiles shown stay where they are and a
+ * new one only joins at the end; they are put in order again once the read is done (heldLandfalls). Tiles are drawn
+ * again only when what they show changed (memo).
  */
 
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { Landmark, Layers, Pickaxe, Pin, PinOff } from 'lucide-react'
 import {
   CODEX_SECTIONS, FAMOUS_BLOCKS, NEBULA_ENTRIES, RARE_ENTRIES, heightWords, landfallEntry, landfallsOf, rareFirstKey,
-  type ChainFinds, type CodexEntry, type CodexSection,
+  type Arrival, type ChainFinds, type CodexEntry, type CodexSection,
 } from '../lib/codex'
 import { totalsOf } from '../lib/miningRecord'
 import { useCyberspace } from '../store/useCyberspace'
@@ -71,8 +73,10 @@ export function BagCodex(): JSX.Element {
   }, [me, events])
   // Your pins, as your profile says (a read, never a signature): again on going LIVE, so PIN comes on there.
   useEffect(() => { startCodexPins(); void loadPins() }, [me, live])
-  // The rare blocks' dates are the MINING record's: the other devices' read in (never a write), as MINING does.
-  useEffect(() => { if (me) nudgeMining('panel') }, [me])
+  // The rare blocks' dates are the MINING record's: the other devices' read in (never a write), as MINING does. Only
+  // for a key held here: a signer elsewhere (a bunker, Amber, an extension) would be asked to decrypt it, so for one
+  // the record is read when MINING is shown, as before.
+  useEffect(() => { if (me && useCyberspace.getState().signerKind === 'local') nudgeMining('panel') }, [me])
   useEscape('modal', picked !== null, () => setPicked(null))
   return (
     <div className="codex">
@@ -91,9 +95,16 @@ function EntriesSection({ section, picked, onPick }: { section: Exclude<CodexSec
   const me = useCyberspace((s) => s.identity.pubkey)
   const owner = useCodexFinds((s) => s.owner)
   const finds = useCodexFinds((s) => s.finds)
+  const reading = useCodexFinds((s) => s.reading)
   const flips = useMiningStats((s) => s.flips)
   const ours = owner === me
-  const groups = useMemo(() => groupsOf(section, me, ours ? finds : null), [section, me, ours, finds, flips])
+  const held = useRef<Held>({ owner: '', list: [] })
+  const groups = useMemo(() => {
+    const mine = ours ? finds : null
+    const landfalls = heldLandfalls(held.current, me, mine ? landfallsOf(mine) : [], reading)
+    held.current = { owner: me, list: landfalls.shown }
+    return groupsOf(section, me, mine, landfalls)
+  }, [section, me, ours, finds, flips, reading])
   const pick = groups.flatMap((g) => g.tiles).find((t) => t.found && t.entry.id === picked) ?? null
   return (
     <>
@@ -124,8 +135,26 @@ function EntriesSection({ section, picked, onPick }: { section: Exclude<CodexSec
 
 interface Group { word: string; tiles: Tile[]; total: number | null; count: number }
 
+/** The landfalls drawn last time, and whose. */
+interface Held { owner: string; list: Arrival[] }
+
+/**
+ * The landfalls to draw out of `all` (first visit first): the LANDFALLS_SHOWN most recent, newest first. While the
+ * chain is being read (`reading`), those drawn last time keep their places and one newly read only joins at the end,
+ * while there is room; the read done, they are put in order.
+ */
+export function heldLandfalls(held: Held, owner: string, all: readonly Arrival[], reading: boolean): { shown: Arrival[]; count: number } {
+  const ordered = all.slice(-LANDFALLS_SHOWN).reverse()
+  if (!reading || held.owner !== owner) return { shown: ordered, count: all.length }
+  const byHeight = new Map(all.map((a) => [a.height, a]))
+  const kept = held.list.map((a) => byHeight.get(a.height)).filter((a): a is Arrival => a !== undefined)
+  const have = new Set(kept.map((a) => a.height))
+  const joined = [...kept, ...ordered.filter((a) => !have.has(a.height)).reverse()].slice(0, LANDFALLS_SHOWN)
+  return { shown: joined, count: all.length }
+}
+
 /** A section's groups and their tiles: `finds` null when the chain read is not yours (yet). */
-function groupsOf(section: Exclude<CodexSection, 'mining'>, me: string, finds: ChainFinds | null): Group[] {
+function groupsOf(section: Exclude<CodexSection, 'mining'>, me: string, finds: ChainFinds | null, landfalls: { shown: Arrival[]; count: number }): Group[] {
   const firsts = finds?.firsts ?? {}
   const groups: Group[] = []
   if (section === 'ground') {
@@ -143,9 +172,7 @@ function groupsOf(section: Exclude<CodexSection, 'mining'>, me: string, finds: C
     })
   } else {
     groups.push({ word: 'FAMOUS BLOCKS', total: FAMOUS_BLOCKS.length, count: 0, tiles: FAMOUS_BLOCKS.map((e) => ({ entry: e, first: firsts[e.id] ?? null, found: firsts[e.id] !== undefined })) })
-    const landfalls = finds ? landfallsOf(finds) : []
-    const recent = landfalls.slice(-LANDFALLS_SHOWN).reverse()
-    groups.push({ word: 'LANDFALLS', total: null, count: landfalls.length, tiles: recent.map((a) => ({ entry: landfallEntry(a.height), first: a.first, found: true, coordHex: a.coordHex })) })
+    groups.push({ word: 'LANDFALLS', total: null, count: landfalls.count, tiles: landfalls.shown.map((a) => ({ entry: landfallEntry(a.height), first: a.first, found: true, coordHex: a.coordHex })) })
   }
   return groups
 }
@@ -174,14 +201,12 @@ function CodexTileOf({ tile, picked, onPick }: { tile: Tile; picked: boolean; on
     )
   }
   const when = firstWords(tile.first)
-  const where = entry.kind === 'famous' || entry.kind === 'landfall' ? `Block ${heightWords(entry.height)}` : ''
   return (
     <li className={`codex__tile${picked ? ' is-picked' : ''}${pinned ? ' is-pinned' : ''}`}>
       <button
         type="button"
         className="codex__hit"
         aria-pressed={picked}
-        title={[entry.name, where !== entry.name ? where : '', when ? `First found ${when}` : ''].filter(Boolean).join(' · ')}
         onClick={(ev) => { ev?.currentTarget?.blur?.(); onPick(picked ? null : entry.id) }}
       >
         <CodexArt entry={entry} found coordHex={tile.coordHex ?? null} pinned={pinned} />
@@ -215,7 +240,6 @@ function PinLine({ pick }: { pick: CodexEntry | null }): JSX.Element {
           type="button"
           className="bagpick__btn bagpick__place chamfered codex__pin"
           disabled={!ready}
-          title={!ready ? undefined : pinned ? 'Take it off your profile' : 'Show it on your profile'}
           onClick={(ev) => { ev?.currentTarget?.blur?.(); if (pick) void togglePin(pick.id) }}
         >
           <Icon size={13} strokeWidth={2.25} aria-hidden />

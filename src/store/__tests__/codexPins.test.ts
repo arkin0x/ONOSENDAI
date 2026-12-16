@@ -87,16 +87,16 @@ describe('pinning to your profile', () => {
     expect(w.signed).toHaveLength(0)
   })
 
-  it('a later version\'s pins are written back as they were, on a pin and on an unpin, and count toward the 12', async () => {
-    const w = world({ profile: kind0({ name: 'x', [PIN_FIELD]: ['sprite:fox', 'block:500000', 7, 'seed:oak'] }) })
+  it('the list is written back as it was, a later version\'s ids, other entries and repeats and all, on a pin and on an unpin', async () => {
+    const w = world({ profile: kind0({ name: 'x', [PIN_FIELD]: ['sprite:fox', 'block:500000', 7, 'seed:oak', 'sprite:fox'] }) })
     await togglePin('rare:42')
-    expect(JSON.parse(w.signed[0]!.content)[PIN_FIELD]).toEqual(['sprite:fox', 'block:500000', 'seed:oak', 'rare:42'])
+    expect(JSON.parse(w.signed[0]!.content)[PIN_FIELD]).toEqual(['sprite:fox', 'block:500000', 7, 'seed:oak', 'sprite:fox', 'rare:42'])
     expect(useCodexPins.getState().pins).toEqual(['block:500000', 'rare:42'])
     await togglePin('block:500000')
-    expect(JSON.parse(w.signed[1]!.content)[PIN_FIELD]).toEqual(['sprite:fox', 'seed:oak', 'rare:42'])
+    expect(JSON.parse(w.signed[1]!.content)[PIN_FIELD]).toEqual(['sprite:fox', 7, 'seed:oak', 'sprite:fox', 'rare:42'])
   })
 
-  it('12 at most, unknown ones counted: the 13th is refused unsigned, and an unpin still goes', async () => {
+  it('12 at most, everything in the list counted: a new pin past it is refused unsigned; an unpin still goes and drops nothing else', async () => {
     const twelve = [...Array.from({ length: 6 }, (_, i) => `sprite:${i}`), 'rare:42', 'rare:193', 'rare:194', 'nebula:blue:1', 'nebula:red:1', 'block:0']
     expect(twelve).toHaveLength(MAX_PINS)
     const w = world({ profile: kind0({ name: 'x', [PIN_FIELD]: twelve }) })
@@ -104,7 +104,16 @@ describe('pinning to your profile', () => {
     expect(w.signed).toHaveLength(0)
     expect(useCodexPins.getState()).toMatchObject({ said: PIN_WORDS.full, pins: ['rare:42', 'rare:193', 'rare:194', 'nebula:blue:1', 'nebula:red:1', 'block:0'] })
     await togglePin('rare:42')
-    expect(JSON.parse(w.signed[0]!.content)[PIN_FIELD]).toHaveLength(MAX_PINS - 1)
+    expect(JSON.parse(w.signed[0]!.content)[PIN_FIELD]).toEqual(twelve.filter((p) => p !== 'rare:42'))
+  })
+
+  it('a list already past 12 (another client\'s) is kept whole on an unpin; a new pin is refused', async () => {
+    const twenty = Array.from({ length: 20 }, (_, i) => (i === 3 ? 'rare:42' : `later:${i}`))
+    const w = world({ profile: kind0({ name: 'x', [PIN_FIELD]: twenty }) })
+    await togglePin('rare:193')
+    expect(w.signed).toHaveLength(0)
+    await togglePin('rare:42')
+    expect(JSON.parse(w.signed[0]!.content)[PIN_FIELD]).toEqual(twenty.filter((p) => p !== 'rare:42'))
   })
 
   it('nothing is signed or sent in LOCAL (and nothing said), with no profile found, or when the main relay did not answer', async () => {
@@ -200,5 +209,29 @@ describe('pinning to your profile', () => {
     expect(w.sent).toHaveLength(0)
     expect(w.remembered).toHaveLength(0)
     expect(useCodexPins.getState().busy).toBeNull()
+  })
+
+  it('another identity on screen while the relay answers: the answer is dropped, taken or refused', async () => {
+    for (const take of [true, false] as const) {
+      forgetPins()
+      let go!: () => void
+      const w = world({ take })
+      const gate = new Promise<void>((r) => { go = r })
+      setPinDeps({
+        self: () => w.self, live: () => true, now: () => 1_800_000_000_000, cached: () => null,
+        remember: (ev) => { w.remembered.push(ev) },
+        readProfile: async () => ({ event: w.profile, trouble: false, heard: true }),
+        sign: async (t) => ({ ...t, id: 'x', pubkey: ME, sig: 's' }),
+        publish: async () => { await gate; return take ? { ok: true, accepted: [MAIN] } : { ok: false, reason: 'blocked' } },
+      })
+      useCodexPins.setState({ owner: ME, pins: [], loaded: true })
+      const pin = togglePin('rare:42')
+      await new Promise((r) => setTimeout(r, 0))
+      w.self = YOU
+      go()
+      await pin
+      expect(w.remembered, String(take)).toHaveLength(0)
+      expect(useCodexPins.getState(), String(take)).toMatchObject({ pins: [], said: null, busy: null })
+    }
   })
 })

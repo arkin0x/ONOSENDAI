@@ -16418,6 +16418,11 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .codex-globe__dot { fill: #ffd27d; }
 .codex-art--globe.is-dark .codex-globe__disc { fill: rgba(255, 255, 255, 0.03); stroke: rgba(255, 255, 255, 0.14); }
 .codex-art--globe.is-dark .codex-globe__grid { stroke: rgba(255, 255, 255, 0.06); }
+/* A block with no place on Earth to show: the hyperspace ring, plain (hud/CodexArt.tsx RingArt). */
+.codex-ring__outer { fill: rgba(0, 229, 255, 0.05); stroke: rgba(0, 229, 255, 0.7); stroke-width: 1.4; }
+.codex-ring__inner { fill: none; stroke: rgba(0, 229, 255, 0.35); stroke-width: 1; }
+.codex-art--ring.is-dark .codex-ring__outer { fill: rgba(255, 255, 255, 0.03); stroke: rgba(255, 255, 255, 0.14); }
+.codex-art--ring.is-dark .codex-ring__inner { stroke: rgba(255, 255, 255, 0.06); }
 /* PIN: the bag's PLACE look, its icon before its word, one width whatever it says. */
 .codex__pin { min-width: 96px; }
 /* MINING in the CODEX: the menu's tiles as they were, scrolling under the chips. */

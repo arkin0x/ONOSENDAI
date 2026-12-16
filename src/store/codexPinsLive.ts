@@ -1,7 +1,7 @@
 /**
  * codexPinsLive.ts - the live side of store/codexPins.ts: your kind 0 read from the relays profiles live on (as the
- * profile editor reads it, hud/ProfileModal.tsx), each relay's answer kept so a read that heard only the main relay
- * is told apart; checked against the copy this device holds (store/useProfiles.ts); signed by your signer; sent to
+ * profile editor reads it, hud/ProfileModal.tsx), each relay's answer kept so a read that heard none of the general
+ * relays is told apart; checked against the copy this device holds (store/useProfiles.ts); signed by your signer; sent to
  * the main relay alone, and kept in that cache once it took it. Lent the first time the CODEX is drawn, so nothing
  * of it runs for a player who never opens it.
  */
@@ -31,11 +31,13 @@ export const LIVE_PIN_DEPS: PinDeps = {
   readProfile: async (me) => {
     const relays = [...new Set([...GENERAL_RELAYS, ...relaySet()].map((u) => normalizeURL(u)))]
     const answers = await queryEachAt(relays, { kinds: [0], authors: [me] }, READ_WAIT_MS)
-    const main = normalizeURL(CYBERSPACE_RELAY)
+    // Heard: one of the general relays answered (not a speakeasy or a relay you added, which may be the main
+    // relay's own server and hold no other copy).
+    const general = new Set(GENERAL_RELAYS.map((u) => normalizeURL(u)))
     return {
       event: newest(mergeAnswers(answers), me, 0),
       trouble: troubleOf(answers) !== null,
-      heard: answers.some((a) => a.outcome === 'answered' && a.url !== main),
+      heard: answers.some((a) => a.outcome === 'answered' && general.has(normalizeURL(a.url))),
     }
   },
   cached: (me) => {

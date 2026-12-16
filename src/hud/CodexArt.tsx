@@ -2,11 +2,14 @@
  * CodexArt.tsx - a CODEX entry's picture, inside the shared 80px chamfered frame (hud/ui/Chamfer.tsx), drawn by hand
  * from what the entry is, with no file to fetch (terrain/BagCodex.tsx; the profile's pins, hud/ProfileView.tsx).
  *
- * - A nebula tier: a soft cloud in the nebula's own colours (scene/nebulaPuffs.ts NEBULA_COLOURS, faint to core),
- *   fuller and hotter toward the core.
+ * - A nebula tier: a soft cloud in the tier's own colour, read straight from the scene's (scene/nebulaPuffs.ts
+ *   NEBULA_COLOURS, faint haze to core, so a change there is a change here), with more puffs toward the core. No
+ *   colour of its own.
  * - A rare block: the block itself (terrain/Swatch.tsx), glowing as it does on the hotbar.
  * - A famous block: the hyperspace block's gold cube, its height under it.
- * - A landfall: the Earth turned to face the landfall, a gold point where it fell.
+ * - A landfall on Earth: a fixed globe, the whole world on one face (longitude across, latitude up), a gold point at
+ *   the landfall's latitude and longitude. A block not known to be on Earth (no place, or a place off its surface;
+ *   a pin on a profile carries the height alone): a plain hyperspace ring, which says nothing of Earth.
  * Not found: the same shape, dark, nothing else. A silhouette says that something is there, never what or where.
  */
 
@@ -25,32 +28,30 @@ function srgb(c: readonly number[]): [number, number, number] {
   return c.map((v) => Math.round(255 * Math.min(1, Math.max(0, v)) ** (1 / 2.2))) as [number, number, number]
 }
 
-/** The nebula's colour at a tier (1 faint haze to 4 core), as an rgba() at `a`. */
-function nebulaColour(side: 'blue' | 'red', tier: number, a: number): string {
+/**
+ * A nebula tier's colour (1 faint haze to 4 core) as sRGB 0 to 255: NEBULA_COLOURS' faint and core, and the two
+ * between them evenly, as the scene blends them. Nothing of its own.
+ */
+export function nebulaSwatch(side: 'blue' | 'red', tier: number): [number, number, number] {
   const { faint, core } = NEBULA_COLOURS[side]
-  const t = (tier - 1) / 3
-  const [r, g, b] = srgb(faint.map((f, i) => f + (core[i]! - f) * t))
-  return `rgba(${r}, ${g}, ${b}, ${a.toFixed(2)})`
+  const t = (Math.min(4, Math.max(1, tier)) - 1) / 3
+  return srgb(faint.map((f, i) => f + (core[i]! - f) * t))
 }
 
 /** Where a cloud's puffs sit (percent), and how far each reaches: the same lumpy cloud for every tier. */
-const PUFFS: ReadonlyArray<readonly [number, number, number, number]> = [
-  [46, 50, 1, 44],
-  [64, 40, 0.8, 34],
-  [58, 66, 0.7, 32],
-  [30, 60, 0.6, 30],
-  [34, 36, 0.5, 26],
+const PUFFS: ReadonlyArray<readonly [number, number, number]> = [
+  [46, 50, 44],
+  [64, 40, 34],
+  [58, 66, 32],
+  [30, 60, 30],
+  [34, 36, 26],
 ]
 
 function NebulaArt({ side, tier, found }: { side: 'blue' | 'red'; tier: number; found: boolean }): JSX.Element {
-  const strength = 0.35 + 0.16 * tier
-  const layers = PUFFS.slice(0, 2 + tier).map(([x, y, w, r]) => {
-    const c = found ? nebulaColour(side, tier, strength * w) : `rgba(150, 168, 190, ${(0.2 * w).toFixed(2)})`
-    return `radial-gradient(circle at ${x}% ${y}%, ${c} 0, transparent ${r}%)`
-  })
-  // The core's hot knot, where the cloud is thickest.
-  if (found && tier >= 3) layers.unshift(`radial-gradient(circle at 47% 50%, ${nebulaColour(side, 4, 0.55 + 0.2 * (tier - 3))} 0, transparent 14%)`)
-  return <span className={`codex-art codex-art--nebula${found ? '' : ' is-dark'}`} style={{ backgroundImage: layers.join(', ') } as CSSProperties} />
+  const [r, g, b] = nebulaSwatch(side, tier)
+  const c = found ? `rgb(${r}, ${g}, ${b})` : 'rgba(150, 168, 190, 0.2)'
+  const layers = PUFFS.slice(0, 1 + tier).map(([x, y, reach]) => `radial-gradient(circle at ${x}% ${y}%, ${c} 0, transparent ${reach}%)`)
+  return <span className={`codex-art codex-art--nebula${found ? '' : ' is-dark'}`} data-colour={found ? `${r},${g},${b}` : undefined} style={{ backgroundImage: layers.join(', ') } as CSSProperties} />
 }
 
 function CubeArt({ found, height }: { found: boolean; height: number }): JSX.Element {
@@ -66,37 +67,68 @@ function CubeArt({ found, height }: { found: boolean; height: number }): JSX.Ele
   )
 }
 
-/** The angle a turn is folded into, -180 to 180. */
-const fold = (d: number): number => ((((d + 180) % 360) + 360) % 360) - 180
+/** The globe's centre and radius, in its 52-unit box. */
+export const GLOBE_C = 26
+export const GLOBE_R = 22
+/** Off Earth's surface by more than this (metres), a place is not a landfall on Earth. */
+const SURFACE_M = 100_000
 
-function GlobeArt({ found, coordHex }: { found: boolean; coordHex: string | null }): JSX.Element {
+/** A place's latitude and longitude when it is on Earth's surface; null when it is not a place, or is off it. */
+export function earthSpot(coordHex: string | null): { lat: number; lon: number } | null {
   const p = coordHex ? xyzOfHex(coordHex) : null
-  const at = p ? axesToLatLon(p.x, p.y, p.z) : { lat: 0, lon: 0 }
-  const R = 22
-  const c = 26
+  if (!p || p.plane !== 0) return null
+  const at = axesToLatLon(p.x, p.y, p.z)
+  return Number.isFinite(at.lat) && Number.isFinite(at.lon) && Math.abs(at.altM) <= SURFACE_M ? { lat: at.lat, lon: at.lon } : null
+}
+
+/**
+ * Where a latitude and longitude sit on the fixed globe: the whole world on one face, the meridians as half ellipses
+ * (longitude 0 the upright line, 180 east and west the rim), the parallels level lines.
+ */
+export function globePoint(lat: number, lon: number): { x: number; y: number } {
   const rad = Math.PI / 180
-  // The globe faces the landfall's longitude, from the equator: parallels are level lines, meridians half ellipses.
+  return { x: GLOBE_C + GLOBE_R * (lon / 180) * Math.cos(lat * rad), y: GLOBE_C - GLOBE_R * Math.sin(lat * rad) }
+}
+
+/** The fixed globe's lines: a meridian every 30 degrees, the parallels at 30 and 60, the equator. */
+const GLOBE_GRID = ((): string => {
+  const c = GLOBE_C
+  const R = GLOBE_R
+  const rad = Math.PI / 180
   const meridians: string[] = []
-  for (let m = -180; m < 180; m += 30) {
-    const d = fold(m - at.lon)
-    if (Math.abs(d) >= 90 || Math.abs(d) < 1) continue
-    const rx = Math.abs(R * Math.sin(d * rad))
-    meridians.push(`M${c} ${c - R}A${rx.toFixed(2)} ${R} 0 0 ${d > 0 ? 1 : 0} ${c} ${c + R}`)
+  for (let m = 30; m < 180; m += 30) {
+    const rx = (R * m / 180).toFixed(2)
+    meridians.push(`M${c} ${c - R}A${rx} ${R} 0 0 1 ${c} ${c + R}`, `M${c} ${c - R}A${rx} ${R} 0 0 0 ${c} ${c + R}`)
   }
   const parallels = [-60, -30, 30, 60].map((lat) => {
     const y = c - R * Math.sin(lat * rad)
     const w = R * Math.cos(lat * rad)
     return `M${(c - w).toFixed(2)} ${y.toFixed(2)}H${(c + w).toFixed(2)}`
   })
-  const dotY = c - R * Math.sin(at.lat * rad)
+  return [...meridians, ...parallels, `M${c - R} ${c}H${c + R}`, `M${c} ${c - R}V${c + R}`].join('')
+})()
+
+function GlobeArt({ found, spot }: { found: boolean; spot: { lat: number; lon: number } }): JSX.Element {
+  const dot = globePoint(spot.lat, spot.lon)
   return (
     <span className={`codex-art codex-art--globe${found ? '' : ' is-dark'}`}>
       <svg viewBox="0 0 52 52" width="52" height="52" aria-hidden>
-        <circle className="codex-globe__disc" cx={c} cy={c} r={R} />
-        <path className="codex-globe__grid" d={[...meridians, ...parallels, `M${c - R} ${c}H${c + R}`, `M${c} ${c - R}V${c + R}`].join('')} />
-        {/* The spot, where it is known: a landfall pinned on a profile carries its height alone. */}
-        {found && p && <circle className="codex-globe__glow" cx={c} cy={dotY} r={5} />}
-        {found && p && <circle className="codex-globe__dot" cx={c} cy={dotY} r={2.2} />}
+        <circle className="codex-globe__disc" cx={GLOBE_C} cy={GLOBE_C} r={GLOBE_R} />
+        <path className="codex-globe__grid" d={GLOBE_GRID} />
+        {found && <circle className="codex-globe__glow" cx={dot.x} cy={dot.y} r={5} />}
+        {found && <circle className="codex-globe__dot" cx={dot.x} cy={dot.y} r={2.2} />}
+      </svg>
+    </span>
+  )
+}
+
+/** A block with no place on Earth to show: the hyperspace ring, plain. */
+function RingArt({ found }: { found: boolean }): JSX.Element {
+  return (
+    <span className={`codex-art codex-art--ring${found ? '' : ' is-dark'}`}>
+      <svg viewBox="0 0 52 52" width="52" height="52" aria-hidden>
+        <circle className="codex-ring__outer" cx="26" cy="26" r="19" />
+        <circle className="codex-ring__inner" cx="26" cy="26" r="11" />
       </svg>
     </span>
   )
@@ -109,7 +141,7 @@ function BlockArt({ id, found }: { id: number; found: boolean }): JSX.Element {
 }
 
 /**
- * An entry's picture in its frame. `coordHex`: a landfall's place, to turn the globe to it. `pinned`: the pin's mark
+ * An entry's picture in its frame. `coordHex`: a landfall's place, for its point on the globe (none: the ring). `pinned`: the pin's mark
  * in the frame's corner.
  */
 export function CodexArt({ entry, found, coordHex = null, pinned = false }: { entry: CodexEntry; found: boolean; coordHex?: string | null; pinned?: boolean }): JSX.Element {
@@ -117,7 +149,10 @@ export function CodexArt({ entry, found, coordHex = null, pinned = false }: { en
   if (entry.kind === 'nebula') art = <NebulaArt side={entry.side} tier={entry.tier} found={found} />
   else if (entry.kind === 'rare') art = <BlockArt id={entry.block} found={found} />
   else if (entry.kind === 'famous') art = <CubeArt found={found} height={entry.height} />
-  else art = <GlobeArt found={found} coordHex={coordHex} />
+  else {
+    const spot = earthSpot(coordHex)
+    art = spot ? <GlobeArt found={found} spot={spot} /> : <RingArt found={found} />
+  }
   return (
     <Chamfer className={`codex-frame${found ? ' is-found' : ' is-dark'}${pinned ? ' is-pinned' : ''}`}>
       {art}

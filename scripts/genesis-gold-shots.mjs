@@ -12,7 +12,7 @@
  *   PLAYWRIGHT_BROWSERS_PATH=/data/claude/ms-playwright node scripts/genesis-gold-shots.mjs [http://localhost:5419/] [out dir]
  * Env: EYE_Y (the row's height over the floor's top layer, default 1), NEAR (blocks from your head to the row, default 3),
  * WORLD_NEAR (the same for the turned shot, default 5), GLOW=0 (GLOW off, to see the strips with no bloom over them),
- * ONLY=phone|desktop.
+ * ONLY=phone|desktop, HELD=1 (instead, a Genesis shard in hand with the placed one in view: held-<size>.png).
  */
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
@@ -24,6 +24,7 @@ const EYE_Y = Number(process.env.EYE_Y ?? 1)
 const NEAR = Number(process.env.NEAR ?? 3)
 const GLOW_OFF = process.env.GLOW === '0'
 const WORLD_NEAR = Number(process.env.WORLD_NEAR ?? 5)
+const HELD = process.env.HELD === '1'
 mkdirSync(OUT, { recursive: true })
 const SIZES = [
   { name: 'phone', w: 390, h: 844, touch: true },
@@ -46,6 +47,8 @@ for (const size of SIZES) {
   await page.getByRole('button', { name: 'LATER' }).click({ timeout: 2000 }).catch(() => {})
   await page.evaluate(async () => { const pm = await import('/src/store/padMode.ts'); pm.enterTerrainMode() })
   await page.waitForTimeout(4000)
+  // The side panels shut, if they came up (they cover the carried block's corner on a desktop).
+  await page.getByRole('button', { name: 'Hide panels' }).click({ timeout: 1500 }).catch(() => {})
   /** Lays the field: the row `near` blocks behind you; faces you toward -z (the row) when `face`. */
   const lay = (near, face) => page.evaluate(async ([EYE_Y, NEAR, GLOW_OFF, face]) => {
     const t = await import('/src/store/useTerrain.ts')
@@ -85,6 +88,18 @@ for (const size of SIZES) {
   console.log(`${size.name}: laid ${await lay(size.touch ? 2 : NEAR, true)}`)
   await page.waitForTimeout(9000)
   if (size.touch) { await turn(16, -8); await page.waitForTimeout(2500) }
+  if (HELD) {
+    // A Genesis shard in hand (terrain/HeldGenesis.tsx), the placed one in view: the hotbar's second slot, chosen.
+    await page.evaluate(async () => {
+      const t = await import('/src/store/useTerrain.ts')
+      t.useTerrain.setState((st) => { const hotbar = [...st.inventory.hotbar]; hotbar[1] = 197; return { inventory: { ...st.inventory, hotbar, counts: { ...st.inventory.counts, 197: 5 }, slot: 1 } } })
+    })
+    await page.waitForTimeout(6000)
+    await page.screenshot({ path: `${OUT}/held-${size.name}.png` })
+    console.log(`${size.name}: held shot in ${OUT}`)
+    await ctx.close()
+    continue
+  }
   await page.screenshot({ path: `${OUT}/z-plus-face-${size.name}.png` })
   // From further off and turned a little: the Genesis shards with the Glowcore beside them.
   console.log(`${size.name}: laid ${await lay(WORLD_NEAR, false)}`)

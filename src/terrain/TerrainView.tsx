@@ -35,6 +35,8 @@ import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Radar, Scro
 import { HeldCharge } from './HeldCharge'
 import { HeldFlare } from './HeldFlare'
 import { HeldShard } from './HeldShard'
+import { HeldGenesis } from './HeldGenesis'
+import { GOLD_TILE } from './terrainMaterial'
 import quarryIcon from '../assets/quarry-charge.png'
 import compilerHead from '../assets/compiler-head.png'
 import { SURVEY_WAITS, cardChunkHere, developOffered, headNow, offsetOf, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
@@ -145,6 +147,7 @@ export function surveyTarget(): string | null {
  * the world and never blooms. It sways while a walk is under way and dips
  * when a block is mined or placed. Hidden with an empty slot or none left.
  * A glowing block glows in hand, and tints the screen's edges (HeldGlow.tsx).
+ * The Genesis shard is drawn as the placed block is instead (HeldGenesis.tsx).
  */
 export function HeldBlock(): JSX.Element | null {
   const inv = useTerrain((s) => s.inventory)
@@ -157,6 +160,8 @@ export function HeldBlock(): JSX.Element | null {
   const dip = useThrottledBump(inv.counts, DIP_MS)
   const glow = useHeldGlow(k ? k.id : null)
   if (!k) return null
+  // The Genesis shard: its gold strips reflect the sky, which a picture cannot, so it is drawn as the placed block is.
+  if (k.index === GOLD_TILE) return <>{glow && <HeldVignette look={glow} />}{glow && <HeldHalo look={glow} />}<HeldGenesis walking={walking} dip={dip} /></>
   const face = (f: number): CSSProperties => ({ backgroundColor: k.color, backgroundImage: `url(${tileUrl(k, f)})` })
   return (
     <>

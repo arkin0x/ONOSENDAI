@@ -364,6 +364,8 @@ export const SEAM_LIGHT = 0.5
  * hyperspace block". The strips are found by the tile's own rule (GOLD_STRIP_GLSL), pixel for pixel.
  */
 export const GOLD_TILE = KINDS.find((k) => k.id === 197)!.index
+/** The Genesis shard's block id in a chunk (lib/terrain/blocks.ts DECK_TO_KIND): one carried is drawn as placed (HeldGenesis.tsx). */
+export const GOLD_BLOCK_ID = 197
 /** How dark the gold gets with no light round it (Block shading): dimmed, never black, as a cube in the dark still shows. */
 export const GOLD_DARK_FLOOR = 0.45
 /**

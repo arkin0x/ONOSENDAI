@@ -22,14 +22,17 @@ beforeEach(() => forgetCodexFinds())
 describe('reading the chain for the CODEX', () => {
   it('gives the thread back once FRAME_MS have gone: no stretch of reading is much longer, however long the chain', async () => {
     const chain = Array.from({ length: 600 }, (_, i) => act(at(8, i), i))
+    // Counted in K reads, each at least 0.2 ms, not in wall time: a busy machine pausing the test makes a stretch
+    // longer in time but never longer in reads, so the bound holds however loaded the machine is.
     const stretches: number[] = []
-    let since = performance.now()
-    const yieldNow = async (): Promise<void> => { stretches.push(performance.now() - since); await new Promise((r) => setTimeout(r, 0)); since = performance.now() }
-    await readCodexFinds('me', chain, slowK(0.2), yieldNow)
+    let reads = 0
+    const counted = (h: string): number => { reads++; return slowK(0.2)(h) }
+    const yieldNow = async (): Promise<void> => { stretches.push(reads); reads = 0; await new Promise((r) => setTimeout(r, 0)) }
+    await readCodexFinds('me', chain, counted, yieldNow)
     expect(useCodexFinds.getState().finds.count).toBe(600)
     expect(stretches.length).toBeGreaterThan(5)
-    // At most the budget plus one step's reading (STEP actions of 0.2 ms), with slack for a busy machine.
-    for (const ms of stretches) expect(ms).toBeLessThan(FRAME_MS + STEP * 0.2 + 12)
+    // At most the budget's worth of reads plus one step's.
+    for (const n of stretches) expect(n).toBeLessThanOrEqual(Math.ceil(FRAME_MS / 0.2) + STEP)
   })
 
   it('a short chain is read at once, with no yield and the store told once at the end', async () => {

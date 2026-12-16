@@ -16413,15 +16413,21 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .codex-art--cube.is-dark :is(.codex-cube__top, .codex-cube__left, .codex-cube__right) { stroke: rgba(255, 255, 255, 0.16); fill: rgba(255, 255, 255, 0.03); }
 .codex-art__height { font-family: var(--mono); font-size: 9px; letter-spacing: 0.06em; color: #ffe3a1; font-variant-numeric: tabular-nums; }
 .codex-globe__disc { fill: rgba(0, 229, 255, 0.07); stroke: rgba(0, 229, 255, 0.7); stroke-width: 1.2; }
-.codex-globe__grid { fill: none; stroke: rgba(0, 229, 255, 0.32); stroke-width: 0.8; }
+.codex-globe__grid { fill: none; stroke: rgba(0, 229, 255, 0.28); stroke-width: 0.6; }
+/* The equator and the prime meridian: a little brighter and heavier than the grid; their back halves faint. */
+.codex-globe__ref { fill: none; stroke: rgba(120, 240, 255, 0.75); stroke-width: 0.95; stroke-linecap: round; }
+.codex-globe__ref--back { stroke: rgba(0, 229, 255, 0.12); stroke-width: 0.6; }
+/* The black sun's mark, the TV minimap's look: a solid black face, a violet rim, a soft glow. */
+.codex-sun__glow { fill: rgba(180, 92, 255, 0.22); }
+.codex-sun__disc { fill: #000; stroke-width: 1; }
 .codex-globe__glow { fill: rgba(255, 201, 74, 0.35); }
 .codex-globe__dot { fill: #ffd27d; }
 .codex-art--globe.is-dark .codex-globe__disc { fill: rgba(255, 255, 255, 0.03); stroke: rgba(255, 255, 255, 0.14); }
 .codex-art--globe.is-dark .codex-globe__grid { stroke: rgba(255, 255, 255, 0.06); }
+.codex-art--globe.is-dark .codex-globe__ref { stroke: rgba(255, 255, 255, 0.1); }
 /* A block with no place on Earth to show: all of cyberspace head on (hud/CodexArt.tsx GridArt; colours from lib/cyberspaceShape.ts). */
 .codex-grid__lattice { fill: none; stroke-width: 0.7; stroke-linecap: round; }
 .codex-grid__edge { fill: none; stroke-width: 0.6; opacity: 0.45; }
-.codex-grid__sun { fill: #000; stroke-width: 1; }
 .codex-grid__drop { stroke: rgba(255, 210, 125, 0.45); stroke-width: 0.6; stroke-dasharray: 1.4 1.4; }
 /* PIN: the bag's PLACE look, its icon before its word, one width whatever it says. */
 .codex__pin { min-width: 96px; }

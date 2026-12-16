@@ -1,8 +1,9 @@
 /**
  * ProfileCodex.tsx - what a player pinned from their CODEX (terrain/BagCodex.tsx; lib/codex.ts PIN_FIELD), on their
  * profile (hud/ProfileView.tsx). A pinned landfall carries its height alone, so its place is read from the player's
- * own chain (lib/codexPlaces.ts) and drawn on the globe as in their CODEX; until it is here, or when it cannot be
- * found, the tile shows all of cyberspace with no point. No hover words: each tile's name and picture are on it.
+ * own current chain (lib/codexPlaces.ts; read once a session for each player) and drawn on the globe as in their
+ * CODEX; until it is here, or when it cannot be found, the tile shows all of cyberspace with no point. No hover words:
+ * each tile's name and picture are on it.
  */
 
 import { useEffect, useState } from 'react'
@@ -10,23 +11,33 @@ import { entryById, type CodexEntry } from '../lib/codex'
 import { readLandfallPlaces } from '../lib/codexPlaces'
 import { CodexArt } from './CodexArt'
 
+/** Places already read this session, by player and heights: a profile opened again draws its points at once. */
+const read = new Map<string, Record<number, string>>()
+
+/** For tests: forget the places read. */
+export function forgetProfilePlaces(): void {
+  read.clear()
+}
+
 export function ProfileCodex({ pubkey, pins }: { pubkey: string; pins: readonly string[] }): JSX.Element | null {
   const entries = pins.map(entryById).filter((e): e is CodexEntry => e !== null)
   const heights = entries.flatMap((e) => (e.kind === 'landfall' ? [e.height] : []))
   const key = heights.join(',')
+  const whose = `${pubkey}|${key}`
   const [places, setPlaces] = useState<{ key: string; at: Record<number, string> }>({ key: '', at: {} })
 
   useEffect(() => {
-    if (!key) return
+    if (!key || read.has(whose)) return
+    // Closed (or another profile) before the relay answers: the answer is kept for next time, and nothing is drawn.
     let alive = true
     readLandfallPlaces(pubkey, key.split(',').map(Number))
-      .then((at) => { if (alive) setPlaces({ key: `${pubkey}|${key}`, at }) })
-      .catch(() => { /* the main relay down: the tiles keep no point */ })
+      .then((at) => { read.set(whose, at); if (alive) setPlaces({ key: whose, at }) })
+      .catch(() => { /* the main relay down: the tiles keep no point, and it is asked again next time */ })
     return () => { alive = false }
-  }, [pubkey, key])
+  }, [pubkey, key, whose])
 
   if (!entries.length) return null
-  const at = places.key === `${pubkey}|${key}` ? places.at : {}
+  const at = read.get(whose) ?? (places.key === whose ? places.at : {})
   return (
     <section className="profilev__codex" aria-label="Codex">
       <h3 className="profilev__codex-head">CODEX</h3>

@@ -13,7 +13,7 @@ vi.mock('../../lib/codexPlaces', () => ({
 }))
 
 import { mount, settled, type Host, type Mounted } from '../../test/elementRoot'
-import { ProfileCodex } from '../ProfileCodex'
+import { ProfileCodex, forgetProfilePlaces } from '../ProfileCodex'
 import { positionHex } from '../../lib/events'
 import { surfacePosition } from '../../lib/earthSurface'
 
@@ -25,7 +25,7 @@ function hasAncestor(root: Host, node: Host): boolean {
   return root === node || root.children.some((c) => typeof c !== 'string' && hasAncestor(c, node))
 }
 
-afterEach(() => { asked.calls = []; asked.places = {} })
+afterEach(() => { asked.calls = []; asked.places = {}; forgetProfilePlaces() })
 
 describe('pinned on a profile', () => {
   it('a landfall found in their chain is on the globe; one not found keeps the cube; the famous block asks nothing', async () => {
@@ -41,6 +41,33 @@ describe('pinned on a profile', () => {
       expect(within(m, t[3]!, 'codex-globe__dot')).toBe(false)
       expect(t.every((h) => h.props.title === undefined)).toBe(true)
     } finally { await m.unmount() }
+  })
+
+  it('read once a session for each player: opened again, the point is drawn at once and nothing is asked', async () => {
+    asked.places = { 873402: positionHex(surfacePosition(44.97, -93.26), 0) }
+    const first = await mount(createElement(ProfileCodex, { pubkey: PK, pins: ['block:873402'] }))
+    await settled()
+    await first.unmount()
+    const again = await mount(createElement(ProfileCodex, { pubkey: PK, pins: ['block:873402'] }))
+    try {
+      expect(asked.calls).toHaveLength(1)
+      expect(within(again, tiles(again)[0]!, 'codex-globe__dot')).toBe(true)
+    } finally { await again.unmount() }
+  })
+
+  it('closed before the relay answers: nothing drawn on the closed card, and the answer kept for next time', async () => {
+    let answer: (v: Record<number, string>) => void = () => {}
+    const { readLandfallPlaces } = await import('../../lib/codexPlaces')
+    vi.mocked(readLandfallPlaces).mockImplementationOnce((pubkey, heights) => { asked.calls.push({ pubkey, heights }); return new Promise((r) => { answer = r }) })
+    const m = await mount(createElement(ProfileCodex, { pubkey: PK, pins: ['block:873402'] }))
+    await m.unmount()
+    answer({ 873402: positionHex(surfacePosition(44.97, -93.26), 0) })
+    await settled()
+    const again = await mount(createElement(ProfileCodex, { pubkey: PK, pins: ['block:873402'] }))
+    try {
+      expect(asked.calls).toHaveLength(1)
+      expect(within(again, tiles(again)[0]!, 'codex-art--globe')).toBe(true)
+    } finally { await again.unmount() }
   })
 
   it('nothing pinned: nothing drawn, nothing asked', async () => {

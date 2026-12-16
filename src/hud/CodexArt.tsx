@@ -7,11 +7,12 @@
  *   colour of its own.
  * - A rare block: the block itself (terrain/Swatch.tsx), glowing as it does on the hotbar.
  * - A famous block: the hyperspace block's gold cube, its height under it.
- * - A landfall on Earth: a fixed globe, the whole world on one face (longitude across, latitude up), a gold point at
- *   the landfall's latitude and longitude. A block not known to be on Earth (no place, or a place off its surface;
- *   a pin on a profile carries the height alone): the canonical shape of all of cyberspace (lib/cyberspaceShape.ts,
- *   the TV minimap's and the 2^85 view's lattices), seen head on with +Z into the screen, a gold point where the
- *   block's place is in it when that is known.
+ * - A landfall on Earth: the globe in the CODEX's 45 degree view (lib/codexView.ts; +Z and the black sun to the upper
+ *   right), the equator and the prime meridian picked out, a gold point at the landfall. A place on the far side
+ *   turns the globe to a view that shows it (globeViewFor). A block not known to be on Earth (no place, or a place
+ *   off its surface; a pin on a profile carries the height alone): the canonical shape of all of cyberspace
+ *   (lib/cyberspaceShape.ts, the TV minimap's and the 2^85 view's lattices) in the same view, a gold point where the
+ *   block's place is in it when that is known. Both carry the black sun as a mark at the upper right.
  * Not found: the same shape, dark, nothing else. A silhouette says that something is there, never what or where.
  */
 
@@ -22,6 +23,7 @@ import { heightWords } from '../lib/codex'
 import { xyzOfHex } from '../lib/coordFast'
 import { axesToLatLon } from '../lib/hyperspace/landfall'
 import { SHAPE_BOTTOM, SHAPE_CENTRE, SHAPE_DIVISIONS, SHAPE_SUN, SHAPE_TOP, axisUnit } from '../lib/cyberspaceShape'
+import { DEFAULT_VIEW, earthUnit, globeViewFor, viewOf, type CodexView, type Vec } from '../lib/codexView'
 import { NEBULA_COLOURS } from '../scene/nebulaPuffs'
 import { Swatch } from '../terrain/Swatch'
 import { Chamfer } from './ui/Chamfer'
@@ -70,11 +72,13 @@ function CubeArt({ found, height }: { found: boolean; height: number }): JSX.Ele
   )
 }
 
-/** The globe's centre and radius, in its 52-unit box. */
+/** The globe's centre and radius, in its 52-unit box (drawn with 3 units' room round it, for a point's glow). */
 export const GLOBE_C = 26
 export const GLOBE_R = 22
 /** Off Earth's surface by more than this (metres), a place is not a landfall on Earth. */
 const SURFACE_M = 100_000
+/** The picture's box: the 52-unit tile with 3 units' room all round, so nothing near an edge is cut. */
+const VIEW_BOX = '-3 -3 58 58'
 
 /** A place's latitude and longitude when it is on Earth's surface; null when it is not a place, or is off it. */
 export function earthSpot(coordHex: string | null): { lat: number; lon: number } | null {
@@ -84,82 +88,130 @@ export function earthSpot(coordHex: string | null): { lat: number; lon: number }
   return Number.isFinite(at.lat) && Number.isFinite(at.lon) && Math.abs(at.altM) <= SURFACE_M ? { lat: at.lat, lon: at.lon } : null
 }
 
-/**
- * Where a latitude and longitude sit on the fixed globe: the whole world on one face, the meridians as half ellipses
- * (longitude 0 the upright line, 180 east and west the rim), the parallels level lines.
- */
-export function globePoint(lat: number, lon: number): { x: number; y: number } {
-  const rad = Math.PI / 180
-  return { x: GLOBE_C + GLOBE_R * (lon / 180) * Math.cos(lat * rad), y: GLOBE_C - GLOBE_R * Math.sin(lat * rad) }
+/** A point on the globe in a view: where on the tile, and whether it faces the viewer. */
+export function globePoint(view: CodexView, p: Vec): { x: number; y: number; front: boolean } {
+  const q = viewOf(view, p)
+  return { x: GLOBE_C + GLOBE_R * q.x, y: GLOBE_C - GLOBE_R * q.y, front: q.toward >= 0 }
 }
 
-/** The fixed globe's lines: a meridian every 30 degrees, the parallels at 30 and 60, the equator. */
-const GLOBE_GRID = ((): string => {
-  const c = GLOBE_C
-  const R = GLOBE_R
-  const rad = Math.PI / 180
-  const meridians: string[] = []
-  for (let m = 30; m < 180; m += 30) {
-    const rx = (R * m / 180).toFixed(2)
-    meridians.push(`M${c} ${c - R}A${rx} ${R} 0 0 1 ${c} ${c + R}`, `M${c} ${c - R}A${rx} ${R} 0 0 0 ${c} ${c + R}`)
+/** The black sun's mark, the same in both pictures: past the globe's rim on the upper right diagonal, where +Z points. */
+export const SUN_MARK = { x: GLOBE_C + (GLOBE_R + 6) * Math.SQRT1_2, y: GLOBE_C - (GLOBE_R + 6) * Math.SQRT1_2, r: 2.6 }
+
+function SunMark({ found }: { found: boolean }): JSX.Element {
+  return (
+    <g className="codex-sun">
+      {found && <circle className="codex-sun__glow" cx={SUN_MARK.x} cy={SUN_MARK.y} r={SUN_MARK.r + 1.6} />}
+      <circle className="codex-sun__disc" cx={SUN_MARK.x} cy={SUN_MARK.y} r={SUN_MARK.r} stroke={found ? SHAPE_SUN : 'rgba(255, 255, 255, 0.14)'} />
+    </g>
+  )
+}
+
+/** A curve on the globe as two paths, the part facing the viewer and the part behind. */
+function curvePaths(view: CodexView, pts: readonly Vec[]): { front: string; back: string } {
+  const front: string[] = []
+  const back: string[] = []
+  let was: boolean | null = null
+  for (const p of pts) {
+    const g = globePoint(view, p)
+    const at = `${g.x.toFixed(2)} ${g.y.toFixed(2)}`
+    const into = g.front ? front : back
+    // A curve passing the rim joins both sides there, so neither half shows a gap.
+    if (was === g.front) into.push(`L${at}`)
+    else { if (was !== null) (g.front ? back : front).push(`L${at}`); into.push(`M${at}`) }
+    was = g.front
   }
-  const parallels = [-60, -30, 30, 60].map((lat) => {
-    const y = c - R * Math.sin(lat * rad)
-    const w = R * Math.cos(lat * rad)
-    return `M${(c - w).toFixed(2)} ${y.toFixed(2)}H${(c + w).toFixed(2)}`
-  })
-  return [...meridians, ...parallels, `M${c - R} ${c}H${c + R}`, `M${c} ${c - R}V${c + R}`].join('')
-})()
+  return { front: front.join(''), back: back.join('') }
+}
+
+const STEP = 5
+const meridian = (lon: number): Vec[] => Array.from({ length: 180 / STEP + 1 }, (_, i) => earthUnit(-90 + i * STEP, lon))
+const parallel = (lat: number): Vec[] => Array.from({ length: 360 / STEP + 1 }, (_, i) => earthUnit(lat, -180 + i * STEP))
+
+interface GlobeLines { grid: string; equator: { front: string; back: string }; prime: { front: string; back: string } }
+const globeLines = new Map<string, GlobeLines>()
+
+/** The globe's lines in a view: a meridian every 30 degrees and the parallels at 30 and 60 (their front halves), and the equator and the prime meridian, picked out. */
+function linesFor(view: CodexView): GlobeLines {
+  const key = `${view.turn}${view.sunFront ? 'f' : 'b'}`
+  const had = globeLines.get(key)
+  if (had) return had
+  const curves = [
+    ...Array.from({ length: 11 }, (_, i) => meridian(-150 + i * 30)).filter((_, i) => i !== 5),
+    ...[-60, -30, 30, 60].map(parallel),
+  ]
+  const lines: GlobeLines = {
+    grid: curves.map((c) => curvePaths(view, c).front).join(''),
+    equator: curvePaths(view, parallel(0)),
+    prime: curvePaths(view, meridian(0)),
+  }
+  globeLines.set(key, lines)
+  return lines
+}
 
 function GlobeArt({ found, spot }: { found: boolean; spot: { lat: number; lon: number } }): JSX.Element {
-  const dot = globePoint(spot.lat, spot.lon)
+  const p = earthUnit(spot.lat, spot.lon)
+  const view = found ? globeViewFor(p) : DEFAULT_VIEW
+  const lines = linesFor(view)
+  const dot = globePoint(view, p)
   return (
-    <span className={`codex-art codex-art--globe${found ? '' : ' is-dark'}`}>
-      <svg viewBox="-3 -3 58 58" width="58" height="58" aria-hidden>
+    <span className={`codex-art codex-art--globe${found ? '' : ' is-dark'}`} data-view={`${view.turn}${view.sunFront ? 'f' : 'b'}`}>
+      <svg viewBox={VIEW_BOX} width="58" height="58" aria-hidden>
+        <SunMark found={found} />
         <circle className="codex-globe__disc" cx={GLOBE_C} cy={GLOBE_C} r={GLOBE_R} />
-        <path className="codex-globe__grid" d={GLOBE_GRID} />
-        {found && <circle className="codex-globe__glow" cx={dot.x} cy={dot.y} r={5} />}
-        {found && <circle className="codex-globe__dot" cx={dot.x} cy={dot.y} r={2.2} />}
+        <path className="codex-globe__ref codex-globe__ref--back" d={lines.equator.back + lines.prime.back} />
+        <path className="codex-globe__grid" d={lines.grid} />
+        <path className="codex-globe__ref codex-globe__equator" d={lines.equator.front} />
+        <path className="codex-globe__ref codex-globe__prime" d={lines.prime.front} />
+        {found && dot.front && <circle className="codex-globe__glow" cx={dot.x} cy={dot.y} r={5} />}
+        {found && dot.front && <circle className="codex-globe__dot" cx={dot.x} cy={dot.y} r={2.2} />}
       </svg>
     </span>
   )
 }
 
 /**
- * The cube of all of cyberspace seen head on, +Z into the screen: one point perspective about the tile's centre, the
- * eye GRID_EYE half sides in front of the centre (a mild angle), the near face GRID_NEAR across each way from the
- * centre and the far face smaller. `x`, `y`, `z` are -1 to 1 over each whole axis (axisUnit).
+ * All of cyberspace in the same view as the globe, with a mild perspective (the eye GRID_EYE half sides from the
+ * centre, so the near corner is larger than the far one), fitted to the tile clear of the sun mark. `p` is -1 to 1 on
+ * each whole axis (axisUnit).
  */
-export const GRID_EYE = 4
-export const GRID_NEAR = 21
-export function gridPoint(x: number, y: number, z: number): { x: number; y: number } {
-  const k = (GRID_EYE - 1) / (GRID_EYE + z)
-  return { x: GLOBE_C + x * GRID_NEAR * k, y: GLOBE_C - y * GRID_NEAR * k }
+export const GRID_EYE = 5
+/** Half the cube's drawn width and height, tile units: room left at the upper right for the sun mark. */
+const GRID_HALF = 18.5
+const gridRaw = (p: Vec): { x: number; y: number } => {
+  const q = viewOf(DEFAULT_VIEW, p)
+  const k = (GRID_EYE - 1) / (GRID_EYE - q.toward)
+  return { x: q.x * k, y: q.y * k }
 }
+const CORNERS: Vec[] = [-1, 1].flatMap((x) => [-1, 1].flatMap((y) => [-1, 1].map((z) => [x, y, z] as Vec)))
+const GRID_FIT = ((): { cx: number; cy: number; s: number } => {
+  const pts = CORNERS.map(gridRaw)
+  const [x0, x1] = [Math.min(...pts.map((p) => p.x)), Math.max(...pts.map((p) => p.x))]
+  const [y0, y1] = [Math.min(...pts.map((p) => p.y)), Math.max(...pts.map((p) => p.y))]
+  return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, s: GRID_HALF / Math.max((x1 - x0) / 2, (y1 - y0) / 2) }
+})()
+export function gridPoint(p: Vec): { x: number; y: number } {
+  const r = gridRaw(p)
+  return { x: GLOBE_C + (r.x - GRID_FIT.cx) * GRID_FIT.s, y: GLOBE_C - (r.y - GRID_FIT.cy) * GRID_FIT.s }
+}
+
+const seg = (a: { x: number; y: number }, b: { x: number; y: number }): string => `M${a.x.toFixed(2)} ${a.y.toFixed(2)}L${b.x.toFixed(2)} ${b.y.toFixed(2)}`
 
 /** The lattices drawn small: every other line of the scene's eight, so they stay apart at 80px; the centre lines apart. */
 const GRID_STEPS = SHAPE_DIVISIONS / 2
 function latticePaths(y: number): { rest: string; centre: string } {
   const rest: string[] = []
   const centre: string[] = []
-  const seg = (a: { x: number; y: number }, b: { x: number; y: number }): string => `M${a.x.toFixed(2)} ${a.y.toFixed(2)}L${b.x.toFixed(2)} ${b.y.toFixed(2)}`
   for (let i = 0; i <= GRID_STEPS; i++) {
     const v = -1 + (2 * i) / GRID_STEPS
-    const lines = [seg(gridPoint(v, y, -1), gridPoint(v, y, 1)), seg(gridPoint(-1, y, v), gridPoint(1, y, v))]
+    const lines = [seg(gridPoint([v, y, -1]), gridPoint([v, y, 1])), seg(gridPoint([-1, y, v]), gridPoint([1, y, v]))]
     ;(i === GRID_STEPS / 2 ? centre : rest).push(...lines)
   }
   return { rest: rest.join(''), centre: centre.join('') }
 }
 const GRID_TOP = latticePaths(1)
 const GRID_FLOOR = latticePaths(-1)
-/** The cube's upright edges, near and far, faint: head on, they make the two lattices one box rather than two slabs. */
-const GRID_EDGES = [-1, 1].flatMap((z) => [-1, 1].map((x) => {
-  const a = gridPoint(x, -1, z)
-  const b = gridPoint(x, 1, z)
-  return `M${a.x.toFixed(2)} ${a.y.toFixed(2)}V${b.y.toFixed(2)}`
-})).join('')
-/** The black sun, past +Z: head on, behind the middle of the far face. */
-const GRID_SUN = gridPoint(0, 0, 1.75)
+/** The cube's four upright edges, faint: they make the two lattices one box rather than two slabs. */
+const GRID_EDGES = [-1, 1].flatMap((z) => [-1, 1].map((x) => seg(gridPoint([x, -1, z]), gridPoint([x, 1, z])))).join('')
 
 /** Where a place is in the cube, each axis -1 to 1; null when it is not a place. */
 export function cubeSpot(coordHex: string | null): { x: number; y: number; z: number } | null {
@@ -169,21 +221,21 @@ export function cubeSpot(coordHex: string | null): { x: number; y: number; z: nu
 
 /** A block with no place on Earth to show: all of cyberspace, its place a gold point in it when known. */
 function GridArt({ found, spot }: { found: boolean; spot: { x: number; y: number; z: number } | null }): JSX.Element {
-  const dot = spot ? gridPoint(spot.x, spot.y, spot.z) : null
-  const floor = spot ? gridPoint(spot.x, -1, spot.z) : null
+  const dot = spot ? gridPoint([spot.x, spot.y, spot.z]) : null
+  const floor = spot ? gridPoint([spot.x, -1, spot.z]) : null
   const ink = (c: string): string => (found ? c : 'rgba(255, 255, 255, 0.12)')
   return (
     <span className={`codex-art codex-art--grid${found ? '' : ' is-dark'}`}>
-      <svg viewBox="0 0 52 52" width="58" height="58" aria-hidden>
-        <circle className="codex-grid__sun" cx={GRID_SUN.x} cy={GRID_SUN.y} r={3} stroke={ink(SHAPE_SUN)} />
+      <svg viewBox={VIEW_BOX} width="58" height="58" aria-hidden>
+        <SunMark found={found} />
         <path className="codex-grid__edge" d={GRID_EDGES} stroke={ink(SHAPE_CENTRE)} />
         <path className="codex-grid__lattice" d={GRID_FLOOR.rest} stroke={ink(SHAPE_BOTTOM)} />
         <path className="codex-grid__lattice" d={GRID_FLOOR.centre} stroke={ink(SHAPE_CENTRE)} />
         <path className="codex-grid__lattice" d={GRID_TOP.rest} stroke={ink(SHAPE_TOP)} />
         <path className="codex-grid__lattice" d={GRID_TOP.centre} stroke={ink(SHAPE_CENTRE)} />
         {found && dot && floor && <line className="codex-grid__drop" x1={dot.x} y1={dot.y} x2={floor.x} y2={floor.y} />}
-        {found && dot && <circle className="codex-globe__glow" cx={dot.x} cy={dot.y} r={4.5} />}
-        {found && dot && <circle className="codex-globe__dot" cx={dot.x} cy={dot.y} r={2} />}
+        {found && dot && <circle className="codex-globe__glow" cx={dot.x} cy={dot.y} r={5} />}
+        {found && dot && <circle className="codex-globe__dot" cx={dot.x} cy={dot.y} r={2.2} />}
       </svg>
     </span>
   )

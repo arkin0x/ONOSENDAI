@@ -79,7 +79,7 @@ export const PIN_WORDS = {
   tooBig: 'Your profile is too large for the relay',
   refused: 'The relay did not take it',
   unsigned: 'Not signed, so nothing changed',
-  foreign: 'Your profile holds pins in another form',
+  foreign: 'Your profile\'s pins were saved in another format',
 } as const
 
 /** The most a kind 0 may weigh on the main relay, signed (its limit, 8 KB). */

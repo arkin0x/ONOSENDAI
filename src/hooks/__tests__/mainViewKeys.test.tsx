@@ -247,6 +247,22 @@ describe('Space held in VIEW: HOP HERE (owner, 2026-12-15: "Instead of Enter for
     useChat.setState({ open: false })
   })
 
+  it('Enter toggles the CHAT: open with nothing typed (the caret out of its line), Enter folds it; with a line typed it stays open (owner, 2026-12-16)', () => {
+    inMain()
+    useChat.setState({ open: false, draft: '' })
+    press('Enter')
+    fire('keyup', 'Enter')
+    expect(useChat.getState().open).toBe(true)
+    press('Enter')
+    fire('keyup', 'Enter')
+    expect(useChat.getState().open).toBe(false)
+    useChat.setState({ open: true, draft: 'half a line' })
+    press('Enter')
+    fire('keyup', 'Enter')
+    expect(useChat.getState().open).toBe(true)
+    useChat.setState({ open: false, draft: '' })
+  })
+
   it('in MAIN Space is still up (a jump), never HOP HERE (owner, 2026-12-15: "SPACE should still do up in GO mode")', () => {
     inMain()
     useWalk.getState().setGravity(false)

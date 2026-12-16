@@ -436,6 +436,41 @@ export function closeAndRecapture(close: () => void): boolean {
   return false
 }
 
+/** The armed next-key recapture's stop (recaptureOnNextKey), or nothing. */
+let nextKeyOff: (() => void) | null = null
+
+/**
+ * Take the mouse back at the player's next key press, where nothing could take it at once: the Esc that folded the
+ * CHAT freed it too (hud/ChatDock.tsx; owner, 2026-12-16: "pressing ESC while chat is open unlocks the mouse AND closes
+ * chat. it should only close chat"). An Esc gives the page no gesture to capture with, and a desktop browser keeps it
+ * from the page; a capture a moment later (recaptureSoon) works only while an earlier press's gesture lasts (Chrome and
+ * Safari, a few seconds), never in Firefox. Any other key is a gesture, so the next one takes the mouse within its own
+ * handler, before its meaning runs. Called off by a press of the pointer (the freed mouse is in use), another Esc, the
+ * capture coming back by itself, or the page hidden. A chord with Cmd, Ctrl or Alt (the browser's) waits for the next.
+ */
+export function recaptureOnNextKey(): void {
+  nextKeyOff?.()
+  if (typeof window === 'undefined' || !lockWanted() || mouseLocked()) return
+  const off = (): void => {
+    window.removeEventListener('keydown', key, true)
+    window.removeEventListener('pointerdown', off, true)
+    document.removeEventListener('pointerlockchange', off)
+    document.removeEventListener('visibilitychange', off)
+    if (nextKeyOff === off) nextKeyOff = null
+  }
+  const key = (ev: Event): void => {
+    const e = ev as KeyboardEvent
+    if (e.key !== 'Escape' && (e.metaKey || e.ctrlKey || e.altKey)) return
+    off()
+    if (e.key !== 'Escape') recapture()
+  }
+  window.addEventListener('keydown', key, true)
+  window.addEventListener('pointerdown', off, true)
+  document.addEventListener('pointerlockchange', off)
+  document.addEventListener('visibilitychange', off)
+  nextKeyOff = off
+}
+
 /**
  * WALK's tap on open scene (App's scene tap, after the scene's own targets
  * have had their say): with a mouse, it takes the mouse again instead of
@@ -572,6 +607,7 @@ export function useMouseLockClaim(on: boolean, claim: MouseLockClaim): void {
 
 /** Tests only: forget every claim and flag. */
 export function resetMouseLockForTests(): void {
+  nextKeyOff?.()
   claims.length = 0
   uninstall?.()
   uninstall = null

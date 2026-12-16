@@ -39,7 +39,7 @@ import { useProfile } from '../hooks/useProfile'
 import { formatCellSize } from 'sno-core/scale'
 import { MAX_CHAT_LENGTH } from '../lib/hidden'
 import { KEEPS_LOOK, useEscape } from '../hooks/useEscape'
-import { onMouseFreedByUser } from '../hooks/useMouseLock'
+import { closeAndRecapture, mouseLocked, onMouseFreedByUser, recaptureOnNextKey } from '../hooks/useMouseLock'
 import { useGuard } from '../hooks/useCover'
 import { useViewDock } from '../hooks/useViewTouch'
 import { bottomChip } from '../lib/starred'
@@ -54,9 +54,13 @@ import { useMutes } from '../store/useMutes'
 import { hidesThing } from '../lib/muteList'
 import { CyberspaceLinkText } from './CyberspaceLinkText'
 import { customModesApply } from '../store/modeOrder'
+import { Key } from '../terrain/TerrainKey'
 
 /** How many lines the unfolded dock shows; the rest are a scroll away. */
 const SHOWN = 200
+
+/** Fold the dock away. */
+const fold = (): void => useChat.getState().setOpen(false)
 
 function whenLabel(at: number, now: number): string {
   const s = Math.max(0, now - at)
@@ -281,9 +285,16 @@ export function ChatDock(): JSX.Element {
   useEscape('chip', open, () => useChat.getState().setOpen(false), KEEPS_LOOK)
   // The Esc that frees the captured mouse folds it too (owner, 2026-12-14: "Pressing Escape closes chat first"): a
   // desktop browser keeps that Esc from the page (hooks/useMouseLock.ts onMouseFreedByUser), so its line never hears
-  // it. The browser frees the mouse with it whatever the page does; the next click on the scene takes it back, and only
-  // that (terrain/TerrainView.tsx terrainPointer).
-  useEffect(() => (open ? onMouseFreedByUser(() => useChat.getState().setOpen(false)) : undefined), [open])
+  // it. The browser frees the mouse with it whatever the page does, and that Esc should only fold the chat (owner,
+  // 2026-12-16: "pressing ESC while chat is open unlocks the mouse AND closes chat. it should only close chat"), so the
+  // mouse is taken back as the dock folds: at once where the browser still holds an earlier press's gesture (Chrome,
+  // Safari: closeAndRecapture, recaptureSoon), else at the next key press (recaptureOnNextKey; Firefox always, since it
+  // takes a capture only inside a press's own handler, and an Esc is no gesture in any browser).
+  useEffect(() => (open ? onMouseFreedByUser(() => { closeAndRecapture(fold); recaptureOnNextKey() }) : undefined), [open])
+  // Whether the mouse was captured as the dock unfolded: Enter on an empty line folds it as Esc does, and takes the
+  // mouse back only if it had it (a mouse the player freed before stays free).
+  const heldAtOpen = useRef(false)
+  useEffect(() => { if (open) heldAtOpen.current = mouseLocked() }, [open])
   // Folded, the chip drops its word to the bubble alone wherever the bottom row has no room for it (owner, 2026-11-24:
   // "at this size, Chat chip should lose 'chat' and just have the conversation bubble"): measured against what the
   // row keeps clear of it ([data-chat-avoid], TERRAIN's hotbar), never a breakpoint.
@@ -320,6 +331,9 @@ export function ChatDock(): JSX.Element {
         title={customModesApply() ? 'Chat with whoever is standing here (Enter or /)' : 'Chat with whoever is standing here (/)'}
       >
         <MessageSquare size={11} strokeWidth={2.25} aria-hidden /><span className="chatdock__word"> CHAT</span>
+        {/* Enter's key past the tour (owner, 2026-12-16: "chat button needs the enter key hint (black)"), as the row's
+            other keys are printed; a keyboard's only, so a touch screen shows none. */}
+        {customModesApply() && <Key desktop>↵</Key>}
         {/* A tag outranks a plain line: the @ with how many, in place of the dot. */}
         {mentionsUnread > 0
           ? <span className="chatdock__at" aria-hidden="true">@{mentionsUnread > 1 ? mentionsUnread : ''}</span>
@@ -436,7 +450,16 @@ export function ChatDock(): JSX.Element {
               }
               if (matches.length > 0 && (e.key === 'Enter' || e.key === 'Tab')) { e.preventDefault(); pickMention(matches[highlight] ?? matches[0]); return }
             }
-            if (e.key === 'Escape') { e.preventDefault(); useChat.getState().setOpen(false) }
+            // Enter on an empty line folds the dock, so Enter is its toggle (owner, 2026-12-16: "pressing ENTER when there
+            // is no text in the chat box should close the chat, so ENTER is a toggle switch for it"), the mouse kept
+            // captured as Esc keeps it. A held Enter's repeats (the one that unfolded it) fold nothing. With text,
+            // Enter sends as ever and the dock stays open.
+            if (e.key === 'Enter' && draft.trim() === '' && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              if (!e.repeat) { if (heldAtOpen.current) closeAndRecapture(fold); else fold() }
+              return
+            }
+            if (e.key === 'Escape') { e.preventDefault(); fold() }
           }}
           placeholder={!atHead ? 'Come back to your head to talk' : key ? 'Say something here, @ to mention' : 'Waiting for the scan of where you stand'}
           maxLength={MAX_CHAT_LENGTH}

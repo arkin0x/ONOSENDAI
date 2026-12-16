@@ -686,6 +686,10 @@ export function useKeyboard(): void {
         if (modalUp()) return
         event.preventDefault()
         if (!event.repeat) {
+          // Already open with nothing typed (the caret out of its line): Enter folds it, its toggle (owner, 2026-12-16:
+          // "ENTER is a toggle switch for it"; in the line, the line's own Enter does, hud/ChatDock.tsx).
+          const chat = useChat.getState()
+          if (chat.open && chat.draft.trim() === '') { chat.setOpen(false); return }
           const focus = mouseInUse()
           chatByEnter = focus
           useChat.setState({ open: true, unread: 0, mentionsUnread: 0, focusOnOpen: focus })

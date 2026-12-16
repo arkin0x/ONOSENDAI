@@ -1,8 +1,9 @@
 /**
  * speakeasyBindingsIdb.test.ts - SPEAKEASY MODE: the bindings' IndexedDB
  * store (lib/speakeasyRoute.ts idbStore). One record read at a time, never
- * every record; a record whose event the speakeasy took is pruned once old;
- * one it never took is kept, however old, so its event stays bound.
+ * every record; a record is pruned BOUND_KEEP_MS after the speakeasy took its
+ * event (not after it was written); one it never took is kept, however old,
+ * so its event stays bound.
  * fake-indexeddb stands in for the browser's; nothing opens a socket.
  */
 import 'fake-indexeddb/auto'
@@ -24,25 +25,39 @@ describe('the bindings kept in IndexedDB', () => {
     expect(await store.get(ME, '2'.repeat(64))).toBeNull()
   })
 
-  it('prunes what the speakeasy took once old; keeps what it never took, and anything newer', async () => {
+  it('prunes from when the speakeasy took it: old sends go; never-sent, recent sends and other identities stay', async () => {
     const store = idbStore()!
     const old = Date.now() - BOUND_KEEP_MS - 60_000
+    // Written long ago, all of them.
     vi.useFakeTimers({ toFake: ['Date'], now: old })
-    await store.put(ME, 'a'.repeat(64), ROOM)
-    await store.put(ME, 'b'.repeat(64), ROOM)
+    for (const id of ['a', 'b', 'd', 'f']) await store.put(ME, id.repeat(64), ROOM)
     await store.put(YOU, 'c'.repeat(64), ROOM)
-    vi.useRealTimers()
-    await store.put(ME, 'd'.repeat(64), ROOM)
-    // Taken by the speakeasy: a (old), c (old, another identity), d (new). b never was.
+    // Taken long ago: a, and c (another identity).
     await store.sent!(ME, 'a'.repeat(64))
     await store.sent!(YOU, 'c'.repeat(64))
+    vi.useRealTimers()
+    // Taken just now, though written long ago: d. Never taken: b. f is taken now too.
     await store.sent!(ME, 'd'.repeat(64))
+    await store.sent!(ME, 'f'.repeat(64))
     await store.prune!(ME, Date.now() - BOUND_KEEP_MS)
     expect(await store.get(ME, 'a'.repeat(64))).toBeNull()
     expect(await store.get(ME, 'b'.repeat(64))).toBe(ROOM)
     expect(await store.get(ME, 'd'.repeat(64))).toBe(ROOM)
+    expect(await store.get(ME, 'f'.repeat(64))).toBe(ROOM)
     // Another identity's records are its own page's to prune.
     expect(await store.get(YOU, 'c'.repeat(64))).toBe(ROOM)
+  })
+
+  it('marked sent twice: the first time it was taken counts', async () => {
+    const store = idbStore()!
+    const old = Date.now() - BOUND_KEEP_MS - 60_000
+    await store.put(ME, '7'.repeat(64), ROOM)
+    vi.useFakeTimers({ toFake: ['Date'], now: old })
+    await store.sent!(ME, '7'.repeat(64))
+    vi.useRealTimers()
+    await store.sent!(ME, '7'.repeat(64))
+    await store.prune!(ME, Date.now() - BOUND_KEEP_MS)
+    expect(await store.get(ME, '7'.repeat(64))).toBeNull()
   })
 
   it('marking a record sent that is not there writes nothing', async () => {

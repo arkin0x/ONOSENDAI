@@ -19,6 +19,7 @@ import { useCyberspace } from '../store/useCyberspace'
 import type { CommentsState } from './useComments'
 import { useMutes } from '../store/useMutes'
 import { pruneThread, withoutMuted } from '../lib/muteList'
+import { composedIn, failWords, mayGoHere, type WrittenIn } from '../lib/speakeasyRoute'
 
 const now = (): number => Math.floor(Date.now() / 1000)
 
@@ -81,9 +82,10 @@ export function useReactions(target: SocialTarget | null, alsoTell: string[] = [
     try {
       const mine = groups.find((g) => g.content === content)?.ids.get(me)
       const template = mine ? unreactTemplate(mine, now()) : reactionTemplate(target, content, now(), alsoTell)
+      const room = composedIn()
       const event = await useCyberspace.getState().signEvent(template)
       const result = await publishTo(event, [target.pubkey, ...alsoTell])
-      if (!result.ok) { setError(`Not published: ${result.reason}`); return }
+      if (!result.ok) { setError(failWords('Not published', result.reason, room)); return }
       setEvents((prev) => [...prev, event])
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -127,13 +129,16 @@ export function useActionComments(action: SocialTarget | null): CommentsState {
   // Refused for want of AUTH: read again once the relay signs this visit in.
   useEffect(() => (trouble ? onCanonicalSignIn(() => setTick((t) => t + 1)) : undefined), [trouble])
 
-  const post = useCallback(async (text: string, parent?: CommentParent): Promise<boolean> => {
+  const post = useCallback(async (text: string, parent?: CommentParent, written?: WrittenIn): Promise<boolean> => {
     if (!action) return false
     setPosting(true); setError(null)
     try {
+      // SPEAKEASY MODE: signed only where it was written (lib/speakeasyRoute.ts mayGoHere), looked at as the signer is asked.
+      if (!mayGoHere(written).go) return false
+      const room = composedIn()
       const event = await useCyberspace.getState().signEvent(actionCommentTemplate(action, text, now(), parent))
       const result = await publishTo(event, [action.pubkey, ...(parent ? [parent.pubkey] : [])])
-      if (!result.ok) { setError(`Not published: ${result.reason}`); return false }
+      if (!result.ok) { setError(failWords('Not published', result.reason, room)); return false }
       setEvents((prev) => [...prev, event])
       return true
     } catch (err) {

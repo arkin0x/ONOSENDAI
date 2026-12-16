@@ -1,9 +1,11 @@
 /**
  * chatSpeakeasy.test.ts - SPEAKEASY MODE: a chat line is sent only where it
- * was begun (store/useChat.ts draftRoom). Typed inside a speakeasy and sent
- * after a quiet return to normal cyberspace (or the other way round), it is
- * held: it stays in the box, nothing is sent, and a short toast says so.
- * Enter again sends it where you are then. No relay is touched.
+ * was written (store/useChat.ts draftRoom), ONE WAY. Typed inside a
+ * speakeasy and sent after a quiet return, it stays in the box, nothing is
+ * sent, and a short toast says so, however often Enter is pressed; only
+ * emptying the box frees it. Typed outside and sent inside, it is held once,
+ * then may go in. A double tap while the toast is up sends nothing. No relay
+ * is touched.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -26,6 +28,7 @@ vi.mock('../../lib/relay', () => ({
 }))
 
 import { publishMany } from '../../lib/relay'
+import { SPEAKEASY_KEPT } from '../../lib/speakeasyRoute'
 import { forgetDraftRoomForTest, useChat } from '../useChat'
 import { useSecrets } from '../useSecrets'
 import { useToast } from '../useToast'
@@ -51,7 +54,7 @@ describe('a chat line and a speakeasy', () => {
     forgetDraftRoomForTest()
   })
 
-  it('typed inside, sent after the quiet return: held in the box, nothing sent, a short toast; Enter again sends it here', async () => {
+  it('typed inside, sent after the quiet return: kept in the box and never sent elsewhere, however often Enter is pressed', async () => {
     enter()
     useChat.getState().setDraft('meet at the bar')
     // The speakeasy turned you away meanwhile: back in normal cyberspace, quietly.
@@ -60,11 +63,42 @@ describe('a chat line and a speakeasy', () => {
     expect(publishMany).not.toHaveBeenCalled()
     expect(useChat.getState().draft).toBe('meet at the bar')
     expect(useChat.getState().sendError).toBeNull()
-    expect(useToast.getState().toast).toMatchObject({ label: 'NOT SENT', meta: 'Written in backroom' })
-    // Seen, and sent again on purpose: it goes out where you are now.
+    expect(useToast.getState().toast).toMatchObject({ label: 'NOT SENT', meta: 'Kept in backroom' })
+    // A double tap, a held key: nothing while the toast is up.
+    await useChat.getState().send()
+    await useChat.getState().send()
+    expect(publishMany).not.toHaveBeenCalled()
+    // Pressed again once the toast is gone, as often as you like: still never sent outside its speakeasy.
+    for (let i = 0; i < 3; i++) {
+      useToast.setState({ toast: null })
+      await useChat.getState().send()
+    }
+    expect(publishMany).not.toHaveBeenCalled()
+    expect(useChat.getState().draft).toBe('meet at the bar')
+    // Edited, not emptied: still written inside.
+    useChat.getState().setDraft('meet at the bar now')
+    useToast.setState({ toast: null })
+    await useChat.getState().send()
+    expect(publishMany).not.toHaveBeenCalled()
+    // Back inside its speakeasy: it goes there.
+    useToast.setState({ toast: null })
+    enter()
     await useChat.getState().send()
     expect(publishMany).toHaveBeenCalledTimes(1)
     expect(useChat.getState().draft).toBe('')
+  })
+
+  it('typed inside, emptied and typed again outside: the new line goes out here', async () => {
+    enter()
+    useChat.getState().setDraft('inside words')
+    exitSpeakeasy()
+    await useChat.getState().send()
+    expect(publishMany).not.toHaveBeenCalled()
+    useChat.getState().setDraft('')
+    useChat.getState().setDraft('outside words')
+    useToast.setState({ toast: null })
+    await useChat.getState().send()
+    expect(publishMany).toHaveBeenCalledTimes(1)
   })
 
   it('typed outside, a speakeasy entered before Enter: held the same way', async () => {
@@ -74,6 +108,32 @@ describe('a chat line and a speakeasy', () => {
     expect(publishMany).not.toHaveBeenCalled()
     expect(useChat.getState().draft).toBe('hello out there')
     expect(useToast.getState().toast).toMatchObject({ label: 'NOT SENT', meta: 'Written outside the speakeasy' })
+    // A double tap while the toast is up: nothing.
+    await useChat.getState().send()
+    expect(publishMany).not.toHaveBeenCalled()
+    // Pressed again once it is gone: written outside, it may go in (it leaks nothing).
+    useToast.setState({ toast: null })
+    await useChat.getState().send()
+    expect(publishMany).toHaveBeenCalledTimes(1)
+  })
+
+  it('a speakeasy refusal reads plainly, never in the relay\'s words', async () => {
+    vi.mocked(publishMany).mockResolvedValueOnce({ ok: false, reason: "restricted: your cyberspace position is outside this relay's region" } as never)
+    enter()
+    useChat.getState().setDraft('hello in here')
+    await useChat.getState().send()
+    expect(useChat.getState().sendError).toBe('The speakeasy refused it.')
+    vi.mocked(publishMany).mockResolvedValueOnce({ ok: false, reason: SPEAKEASY_KEPT, refused: true } as never)
+    await useChat.getState().send()
+    expect(useChat.getState().sendError).toBe(SPEAKEASY_KEPT)
+    // Normal cyberspace: a relay's reason as ever.
+    exitSpeakeasy()
+    useChat.getState().setDraft('')
+    useChat.getState().setDraft('plain')
+    useToast.setState({ toast: null })
+    vi.mocked(publishMany).mockResolvedValueOnce({ ok: false, reason: 'blocked: no' } as never)
+    await useChat.getState().send()
+    expect(useChat.getState().sendError).toBe('Not sent: blocked: no')
   })
 
   it('typed and sent in one place: as ever, no toast', async () => {

@@ -11,7 +11,7 @@
  * the button, behind its confirmation, is the decision.
  */
 
-import { onSpeakeasySwitch } from '../lib/speakeasyRoute'
+import { composedIn, onSpeakeasySwitch, speakeasyWords } from '../lib/speakeasyRoute'
 import { create } from 'zustand'
 import { onCanonicalSignIn, publishMany, queryChecked, relaySet, type ReadTrouble } from '../lib/relay'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
@@ -118,9 +118,10 @@ export const useItemFeed = create<ItemFeedState>((set, get) => ({
     const me = cs.identity.pubkey
     set({ publishing: key.itemPubkey })
     try {
+      const room = composedIn()
       const signed = await cs.signEvent(listingTemplate(key, me, Math.floor(Date.now() / 1000)))
       const result = await publishMany(relaySet(), signed)
-      if (!result.ok) return `No relay took the listing: ${result.reason}`
+      if (!result.ok) return speakeasyWords(result.reason, room) ?? `No relay took the listing: ${result.reason}`
       seen.set(signed.id, signed)
       set({ listings: feedListings([...seen.values()]) })
       return null

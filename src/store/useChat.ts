@@ -14,8 +14,8 @@
  * The signed events are not kept; they are said and gone, as the kind says.
  */
 
-import { composedIn, onSpeakeasySwitch, sameRoom, tellNotSent } from '../lib/speakeasyRoute'
-import { activeSpeakeasy, type ActiveSpeakeasy } from './speakeasyMode'
+import { failWords, heldShowing, mayGoHere, noteWritten, onSpeakeasySwitch, type WrittenIn } from '../lib/speakeasyRoute'
+import { activeSpeakeasy } from './speakeasyMode'
 import { buzzGate } from '../lib/buzz'
 import { create } from 'zustand'
 import { chatInnerTemplate, chatInners, chatRumor, bagTemplate, CHAT_BAG_KIND, MAX_CHAT_LENGTH } from '../lib/hidden'
@@ -256,8 +256,8 @@ export const useChat = create<ChatState>((set, get) => ({
       set({ sendStatus: 'error', sendError: 'Too long once the mentions are written out. Shorten the line.' })
       return
     }
-    // SPEAKEASY MODE: written in one place, never sent from another (writtenHere).
-    if (!writtenHere()) return
+    // SPEAKEASY MODE: written in one place, never sent from another (writtenHere); nothing while a hold is showing.
+    if (heldShowing() || !writtenHere()) return
     const cyber = useCyberspace.getState()
     const now = Math.floor(Date.now() / 1000)
     try {
@@ -293,7 +293,8 @@ export const useChat = create<ChatState>((set, get) => ({
       }
       const result = await publishMany(relaySet(), outer)
       if (!result.ok) {
-        set({ sendStatus: 'error', sendError: `Not sent: ${result.reason}` })
+        // A speakeasy's reasons, and a relay's refusal there, in plain words (failWords); otherwise as ever.
+        set({ sendStatus: 'error', sendError: failWords('Not sent', result.reason, draftRoom ?? null) })
         return
       }
       // Your own line goes straight in: an ephemeral event is not echoed back
@@ -368,24 +369,26 @@ export const useChat = create<ChatState>((set, get) => ({
 }))
 
 /**
- * SPEAKEASY MODE: where the line in the box was begun, taken when typing
- * starts (undefined: the box is empty). A speakeasy entered, left or
- * switched before Enter (a quiet return after a refusal, too) holds the line:
- * it stays in the box, unsent, with a short toast. Enter again sends it where
- * you are then.
+ * SPEAKEASY MODE: where the line in the box was written, taken when typing
+ * starts (undefined: the box is empty; lib/speakeasyRoute.ts noteWritten).
+ * ONE WAY (mayGoHere): a line written inside a speakeasy goes only there,
+ * however often Enter is pressed after a switch, an EXIT or a quiet return;
+ * it stays in the box with a short toast, and only emptying the box lets
+ * what is typed next go anywhere else. A line written outside is held once
+ * and may go in on a later Enter. While the toast is up, Enter sends nothing
+ * (heldShowing), so a double tap or a held key never sends it.
  */
-let draftRoom: ActiveSpeakeasy | null | undefined
+let draftRoom: WrittenIn
 
 function noteDraftRoom(draft: string): void {
-  if (draft.trim() === '') draftRoom = undefined
-  else if (draftRoom === undefined) draftRoom = composedIn()
+  draftRoom = noteWritten(draftRoom, draft)
 }
 
-/** Whether the line in the box may go out where you are now; when not, the toast says so and Enter again sends it here. */
+/** Whether the line in the box may go out where you are now (mayGoHere). */
 function writtenHere(): boolean {
-  if (draftRoom === undefined || sameRoom(draftRoom)) return true
-  tellNotSent(draftRoom)
-  draftRoom = composedIn()
+  const may = mayGoHere(draftRoom)
+  if (may.go) return true
+  draftRoom = may.room
   return false
 }
 

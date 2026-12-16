@@ -141,11 +141,14 @@ export function shardsInside(): boolean {
   return activeSpeakeasy() === null
 }
 
-/** The words when a shard is not published or retracted inside a speakeasy. */
+/** The words when a shard is not published inside a speakeasy. */
 export const SPEAKEASY_SHARDS = 'Shards are published outside speakeasies.'
+/** The words when a shard is not retracted inside a speakeasy. */
+export const SPEAKEASY_RETRACT = 'Shards are retracted outside speakeasies.'
 
-function tellShardsOutside(label: string): void {
-  useToast.getState().show({ label, meta: SPEAKEASY_SHARDS, mark: 'build', ms: BRIEF_TOAST_MS })
+/** Said once, in the toast only (not the Workshop's line as well). */
+function tellShardsOutside(label: string, meta: string): void {
+  useToast.getState().show({ label, meta, mark: 'build', ms: BRIEF_TOAST_MS })
 }
 
 export const usePublished = create<PublishedState>((set, get) => ({
@@ -155,6 +158,8 @@ export const usePublished = create<PublishedState>((set, get) => ({
 
   publish: async (shard, withCarried = false) => {
     if (get().publishing) return false
+    // Inside a speakeasy (shardsInside): said once, in the toast; send says it for its other callers (an import).
+    if (!shardsInside()) { tellShardsOutside('NOT PUBLISHED', SPEAKEASY_SHARDS); return false }
     set({ publishing: true })
     try {
       const outcome = await get().send(shard, true, withCarried)
@@ -175,7 +180,7 @@ export const usePublished = create<PublishedState>((set, get) => ({
     // The tour publishes nothing (store/tourBuilds.ts).
     if (tourBuildsNothing()) return { ok: false, message: TOUR_BUILDS_NOTHING, detail: TOUR_BUILDS_NOTHING }
     // Nor inside a speakeasy: what is published is one list for normal cyberspace (shardsInside).
-    if (!shardsInside()) { tellShardsOutside('NOT PUBLISHED'); return { ok: false, message: SPEAKEASY_SHARDS, detail: SPEAKEASY_SHARDS } }
+    if (!shardsInside()) return { ok: false, message: SPEAKEASY_SHARDS, detail: SPEAKEASY_SHARDS }
     const cs = useCyberspace.getState()
     const relays = relaySet()
     try {
@@ -212,7 +217,7 @@ export const usePublished = create<PublishedState>((set, get) => ({
     // The tour publishes nothing, take-downs included (store/tourBuilds.ts).
     if (tourBuildsNothing()) { say(TOUR_BUILDS_NOTHING); return false }
     // Nor inside a speakeasy (shardsInside).
-    if (!shardsInside()) { say(SPEAKEASY_SHARDS); tellShardsOutside('NOT RETRACTED'); return false }
+    if (!shardsInside()) { tellShardsOutside('NOT RETRACTED', SPEAKEASY_RETRACT); return false }
     const cs = useCyberspace.getState()
     const me = cs.identity.pubkey
     const rec = get().ledger[shard.id]

@@ -29,6 +29,7 @@ import { MAX_COMPUTE_HEIGHT, useCyberspace } from '../store/useCyberspace'
 import { useMutes } from '../store/useMutes'
 import { pruneThread } from '../lib/muteList'
 import { bagKeyFor } from '../store/bagKeys'
+import { composedIn, failWords, mayGoHere, type WrittenIn } from '../lib/speakeasyRoute'
 
 export interface CommentsState {
   comments: Comment[]
@@ -42,8 +43,11 @@ export interface CommentsState {
    * its height is above what this machine computes. Absent for public comments.
    */
   unavailable?: boolean
-  /** Post a comment on the item, or a reply to one of its comments. Resolves true when a relay accepted it. */
-  post: (text: string, parent?: CommentParent) => Promise<boolean>
+  /**
+   * Post a comment on the item, or a reply to one of its comments. Resolves true when a relay accepted it.
+   * `written`: where the text was written (hud/Comments.tsx; lib/speakeasyRoute.ts WrittenIn): signed only there.
+   */
+  post: (text: string, parent?: CommentParent, written?: WrittenIn) => Promise<boolean>
   refresh: () => void
 }
 
@@ -110,7 +114,7 @@ export function useComments(subject: CommentSubject | null): CommentsState {
   // Refused for want of AUTH: read again once the relay signs this visit in.
   useEffect(() => (trouble ? onCanonicalSignIn(() => setTick((t) => t + 1)) : undefined), [trouble])
 
-  const post = useCallback(async (text: string, parent?: CommentParent): Promise<boolean> => {
+  const post = useCallback(async (text: string, parent?: CommentParent, written?: WrittenIn): Promise<boolean> => {
     if (!subject || !regionKey) return false
     setPosting(true); setError(null)
     // Who wrote it. Sealing takes a moment, and the comment is signed by
@@ -122,13 +126,17 @@ export function useComments(subject: CommentSubject | null): CommentsState {
       const body = text.trim().slice(0, MAX_COMMENT_LENGTH)
       const template = await sealedComment(subject, parent ?? itemParent(subject), body, Math.floor(Date.now() / 1000), regionKey)
       if (useCyberspace.getState().identity.pubkey !== author) { setError(COMMENT_SWITCHED); return false }
+      // SPEAKEASY MODE: where it was written (the box's, taken when typing began), looked at again once it is sealed,
+      // before the signer is asked: a quiet return or a switch while it was sealed sends nothing (mayGoHere).
+      if (!mayGoHere(written).go) return false
+      const room = composedIn()
       const event = await useCyberspace.getState().signEvent(template)
       // And once the signature is back: an extension or a bunker can answer
       // for the old identity after the switch, and published then, the old
       // identity's comment went out over relays signed in as the new one.
       if (useCyberspace.getState().identity.pubkey !== author) { setError(COMMENT_SWITCHED); return false }
       const result = await publish(event)
-      if (!result.ok) { setError(`Not published: ${result.reason}`); return false }
+      if (!result.ok) { setError(failWords('Not published', result.reason, room)); return false }
       setEvents((prev) => [...prev, event])
       setOpened((prev) => new Map(prev).set(event.id, body))
       return true

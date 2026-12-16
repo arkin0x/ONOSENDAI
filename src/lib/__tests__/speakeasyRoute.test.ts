@@ -354,6 +354,39 @@ describe('publishing', () => {
     localStorage.removeItem('onosendai:speakeasy:bound')
   })
 
+  it('a binding that could not be written on a device that never wrote one: the flag comes down, normal cyberspace is not held', async () => {
+    kept.fail = true
+    enter()
+    const bag = composed(33331)
+    expect(await routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
+    expect(localStorage.getItem(`onosendai:speakeasy:any:${ME}`)).toBeNull()
+    exitSpeakeasy()
+    kept.loads = 0
+    // Made outside: goes, and the database is never asked.
+    expect(await routeWrite(ev(33330), [MAIN])).toEqual({ relays: [MAIN], speakeasy: null })
+    expect(kept.loads).toBe(0)
+    // What failed is still sent nowhere on this page.
+    expect(await routeWrite(bag, [MAIN])).toEqual({ refused: SPEAKEASY_KEPT })
+  })
+
+  it('a later write that fails leaves the flag up when one was ever written', async () => {
+    enter()
+    await routeWrite(composed(33331), [MAIN])
+    // A reload: the flag was up before this page.
+    setBindingStore(kept.store)
+    kept.fail = true
+    await routeWrite(composed(33331), [MAIN])
+    expect(localStorage.getItem(`onosendai:speakeasy:any:${ME}`)).toBe('1')
+    // And on the same page: one write that worked keeps it up whatever fails after.
+    localStorage.clear()
+    setBindingStore(kept.store)
+    kept.fail = false
+    await routeWrite(composed(33331), [MAIN])
+    kept.fail = true
+    await routeWrite(composed(33331), [MAIN])
+    expect(localStorage.getItem(`onosendai:speakeasy:any:${ME}`)).toBe('1')
+  })
+
   it('a bindings read that fails holds spatial content, never main; the failure is remembered; 3333 and account data go on', async () => {
     enter()
     const bag = composed(33331)

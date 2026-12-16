@@ -161,10 +161,10 @@ const MAIN = (cls: KindClass): boolean => cls === 'chain' || cls === 'account' |
 
 /**
  * The reason a spatial event made inside a speakeasy is not sent elsewhere,
- * in the app's words (it may reach the HUD: a chat line's "Not sent: ...").
+ * in the app's words, a plain fact that stands alone in the HUD (failWords).
  * A refusal all the same: publishMany says `refused`, so nothing retries it.
  */
-export const SPEAKEASY_KEPT = 'Made in a speakeasy, it stays there.'
+export const SPEAKEASY_KEPT = 'Kept in the speakeasy it was made in.'
 
 const norm = (url: string): string => {
   try { return normalizeURL(url) } catch { return url }
@@ -183,8 +183,10 @@ const norm = (url: string): string => {
 // or times out fails closed too: the spatial event waits (SPEAKEASY_HELD),
 // never to main, and the failure is remembered for READ_RETRY_MS so no send
 // waits on the database again meanwhile. A record whose event the speakeasy
-// took (boundSent) is dropped once it is BOUND_KEEP_MS old (pruned once a
-// page, in the background, one record at a time).
+// took (boundSent) is dropped BOUND_KEEP_MS after the speakeasy took it
+// (from when it was sent, not written: one written long before and sent late
+// is kept its full time), pruned once a page in the background, one record
+// at a time.
 
 /** A binding: the speakeasy, and whether it reached the device's storage (false: failed; a promise: still being written). */
 interface Binding { relay: string; kept: boolean | Promise<boolean>; sent?: true }
@@ -196,7 +198,7 @@ export interface BindingStore {
   put: (owner: string, id: string, relay: string) => Promise<void>
   /** The speakeasy took `id`: its record may be pruned once old. */
   sent?: (owner: string, id: string) => Promise<void>
-  /** Drop `owner`'s records of events the speakeasy took, written before `before` (ms). */
+  /** Drop `owner`'s records of events the speakeasy took before `before` (ms). */
   prune?: (owner: string, before: number) => Promise<void>
 }
 
@@ -208,7 +210,7 @@ const BIND_WRITE_MS = 4_000
 const BIND_LOAD_MS = 4_000
 /** How long a failed read is remembered: sends meanwhile wait at once, and none waits on the database again. */
 const READ_RETRY_MS = 30_000
-/** How long the record of a binding whose event the speakeasy took is kept. */
+/** How long the record of a binding is kept after the speakeasy took its event. */
 export const BOUND_KEEP_MS = 30 * 24 * 3600_000
 /** Set per identity once any binding was written, so an identity that never entered a speakeasy never opens the database. */
 const ANY_KEY = (owner: string): string => `onosendai:speakeasy:any:${owner}`
@@ -220,6 +222,9 @@ const bound = new Map<string, Binding>()
 const unreadable = new Map<string, number>()
 /** Identities whose old records were pruned this page. */
 const pruned = new Set<string>()
+/** Identities whose "bound something" flag this page raised, and those with a binding written this page. */
+const flagRaised = new Set<string>()
+const wroteFor = new Set<string>()
 let legacyRead = false
 
 function storage(): Storage | null {
@@ -241,7 +246,8 @@ export function idbStore(): BindingStore | null {
     return opening
   }
   const key = (owner: string, id: string): string => `${owner}|${id}`
-  type Row = { id: string; relay: string; at: number; sent?: boolean }
+  /** `at`: when written; `sentAt`: when the speakeasy took its event (pruned BOUND_KEEP_MS after that, never before). */
+  type Row = { id: string; relay: string; at: number; sent?: boolean; sentAt?: number }
   const done = (tx: IDBTransaction): Promise<void> => new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve()
     tx.onerror = () => reject(tx.error)
@@ -273,7 +279,7 @@ export function idbStore(): BindingStore | null {
       const req = os.get(key(owner, id))
       req.onsuccess = () => {
         const r = req.result as Row | undefined
-        if (r && !r.sent) os.put({ ...r, sent: true }, key(owner, id))
+        if (r && typeof r.sentAt !== 'number') os.put({ ...r, sent: true, sentAt: Date.now() }, key(owner, id))
       }
       await done(tx)
     },
@@ -286,7 +292,7 @@ export function idbStore(): BindingStore | null {
         const c = req.result
         if (!c) return
         const r = c.value as Row | undefined
-        if (r?.sent === true && typeof r.at === 'number' && r.at < before) c.delete()
+        if (typeof r?.sentAt === 'number' && r.sentAt < before) c.delete()
         c.continue()
       }
       await done(tx)
@@ -364,12 +370,25 @@ function bind(owner: string, id: string, relay: string): void {
   const store = bindingStore()
   const kept: Promise<boolean> = (async () => {
     if (!store) return false
+    // The flag goes up before the record is written (a record never stands without it), and comes down again when
+    // this page raised it and no write of this identity's ever reached the database: the event is sent nowhere either
+    // way (fail closed), and an identity whose IndexedDB will not open is not held in normal cyberspace for good
+    // (bindingOf reads nothing for it, so its spatial events are not waiting on a read that cannot work).
+    let raised = false
     try {
-      if (storage()?.getItem(ANY_KEY(owner)) !== '1') storage()?.setItem(ANY_KEY(owner), '1')
+      if (storage()?.getItem(ANY_KEY(owner)) !== '1') { storage()?.setItem(ANY_KEY(owner), '1'); raised = true; flagRaised.add(owner) }
       if (storage()?.getItem(ANY_KEY(owner)) !== '1') return false
       await within(store.put(owner, id, relay), BIND_WRITE_MS)
+      wroteFor.add(owner)
+      // Another write's failure may have taken the flag down meanwhile: up again, for the record now written.
+      if (storage()?.getItem(ANY_KEY(owner)) !== '1') storage()?.setItem(ANY_KEY(owner), '1')
       return true
-    } catch { return false }
+    } catch {
+      if ((raised || flagRaised.has(owner)) && !wroteFor.has(owner)) {
+        try { storage()?.removeItem(ANY_KEY(owner)) } catch { /* left up: reads fail closed */ }
+      }
+      return false
+    }
   })()
   const b: Binding = { relay, kept }
   bound.set(id, b)
@@ -404,6 +423,8 @@ export function forgetBindings(): void {
   bound.clear()
   unreadable.clear()
   pruned.clear()
+  flagRaised.clear()
+  wroteFor.clear()
   legacyRead = false
 }
 
@@ -491,13 +512,14 @@ export type WriteRoute = { relays: string[]; speakeasy: ActiveSpeakeasy | null }
 
 /**
  * Why a spatial event made outside is not sent while a speakeasy is active,
- * in the app's words: not a refusal (no "prefix:" a relay uses), so a queue
- * sends it again after EXIT.
+ * in the app's words, a plain fact (failWords): not a refusal (no "prefix:"
+ * a relay uses), so a queue sends it again after EXIT. Nothing typed (a chat
+ * line, a comment, a reaction) is sent again, so it says only what happened.
  */
-export const SPEAKEASY_HELD = 'Not sent yet: it goes out once you leave the speakeasy.'
+export const SPEAKEASY_HELD = 'Made outside the speakeasy, so not sent in it.'
 
 /** Why a spatial event waits when the device cannot say where it was made (bindingOf): held as SPEAKEASY_HELD is. */
-export const SPEAKEASY_UNCHECKED = 'Not sent yet: this device could not check where it was made.'
+export const SPEAKEASY_UNCHECKED = 'This device could not check where it was made, so it was not sent.'
 
 /**
  * Where `event` goes when asked of `relays`. With no speakeasy active and the
@@ -585,13 +607,56 @@ export function activeRelay(): string | null {
   return a ? norm(a.relay) : null
 }
 
+// ---- Text in a box (a chat line, a comment): it goes only where it was written.
+
+/** Where text in a box was written: the speakeasy, null for normal cyberspace, undefined while the box is empty. */
+export type WrittenIn = ActiveSpeakeasy | null | undefined
+
+/** The label of the toast that says a box's text was held. */
+export const NOT_SENT = 'NOT SENT'
+
+/** Where text typed into a box was written: taken when the box goes from empty to not, kept until it is empty again. */
+export function noteWritten(was: WrittenIn, text: string): WrittenIn {
+  if (text.trim() === '') return undefined
+  return was === undefined ? composedIn() : was
+}
+
 /**
- * The toast for a line written in one place and not sent from another (a
- * speakeasy entered, left or switched while it was typed): it stays in the
- * box. Short, nothing to do.
+ * Whether text written in `room` may go out now (where you are), and when
+ * not, what it counts as written in from now on. ONE WAY: text written inside
+ * a speakeasy goes only there, however often it is sent again; only emptying
+ * the box lets it go anywhere else. Text written outside is held once with
+ * the toast (it was meant for normal cyberspace), and may go in on a later
+ * press: that leaks nothing. Held, the toast says so (NOT_SENT): a fact,
+ * nothing to do.
  */
-export function tellNotSent(room: ActiveSpeakeasy | null): void {
-  useToast.getState().show({ label: 'NOT SENT', meta: room ? `Written in ${room.label}` : 'Written outside the speakeasy', mark: 'block', ms: BRIEF_TOAST_MS })
+export function mayGoHere(room: WrittenIn): { go: true } | { go: false; room: WrittenIn } {
+  if (room === undefined || sameRoom(room)) return { go: true }
+  useToast.getState().show({ label: NOT_SENT, meta: room ? `Kept in ${room.label}` : 'Written outside the speakeasy', mark: 'block', ms: BRIEF_TOAST_MS })
+  return { go: false, room: room ?? composedIn() }
+}
+
+/** Whether a box's text was just held (its NOT_SENT toast still up): sending waits, so a double tap or a held key sends nothing. */
+export function heldShowing(): boolean {
+  const t = useToast.getState().toast
+  return !!t && t.label === NOT_SENT && Date.now() - t.at < (t.ms ?? BRIEF_TOAST_MS)
+}
+
+/**
+ * A failed publish's reason in plain words when a speakeasy has a part in it,
+ * or null: the speakeasy's own reasons are whole sentences and stand alone;
+ * a relay's refusal while a speakeasy was where it went is said plainly,
+ * never in the relay's words. `room`: the speakeasy it was made in, or null.
+ */
+export function speakeasyWords(reason: string, room: ActiveSpeakeasy | null): string | null {
+  if (reason === SPEAKEASY_KEPT || reason === SPEAKEASY_HELD || reason === SPEAKEASY_UNCHECKED) return reason
+  if (room && /^[a-z-]+:/i.test(reason)) return 'The speakeasy refused it.'
+  return null
+}
+
+/** The words for a failed publish in the HUD: speakeasyWords, or as ever `${prefix}: ${reason}`. */
+export function failWords(prefix: string, reason: string, room: ActiveSpeakeasy | null): string {
+  return speakeasyWords(reason, room) ?? `${prefix}: ${reason}`
 }
 
 /** Whether the speakeasy active now is `room` (both null: normal cyberspace both times): work begun in one is finished only there. */

@@ -29,7 +29,8 @@ vi.mock('../../lib/relay', () => ({
 
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { publishMany } from '../../lib/relay'
-import { SPEAKEASY_SHARDS, usePublished } from '../usePublished'
+import { SPEAKEASY_RETRACT, SPEAKEASY_SHARDS, usePublished } from '../usePublished'
+import { useWorkshop } from '../useWorkshop'
 import { useCyberspace } from '../useCyberspace'
 import { useToast } from '../useToast'
 import { enterSpeakeasy, exitSpeakeasy, setSpeakeasyHere, useSpeakeasyMode } from '../speakeasyMode'
@@ -53,6 +54,7 @@ function enter(): void {
 
 beforeEach(() => {
   vi.mocked(publishMany).mockClear()
+  useWorkshop.setState({ notice: null } as never)
   useSpeakeasyMode.setState({ place: null, here: [], active: null })
   useToast.setState({ toast: null })
 })
@@ -70,7 +72,10 @@ describe('shards and a speakeasy', () => {
     expect(publishMany).not.toHaveBeenCalled()
     expect(signed).not.toHaveBeenCalled()
     expect(usePublished.getState().ledger[s.id]).toEqual(rec)
-    expect(useToast.getState().toast).toMatchObject({ label: 'NOT RETRACTED', meta: SPEAKEASY_SHARDS })
+    expect(useToast.getState().toast).toMatchObject({ label: 'NOT RETRACTED', meta: SPEAKEASY_RETRACT })
+    // Said once: in the toast, not the Workshop's line as well.
+    expect(useWorkshop.getState().notice).not.toBe(SPEAKEASY_RETRACT)
+    expect(useWorkshop.getState().notice).not.toBe(SPEAKEASY_SHARDS)
     signed.mockRestore()
     exitSpeakeasy()
     expect(await usePublished.getState().retract(s)).toBe(true)
@@ -85,6 +90,7 @@ describe('shards and a speakeasy', () => {
     expect(publishMany).not.toHaveBeenCalled()
     expect(usePublished.getState().ledger[s.id]).toBeUndefined()
     expect(useToast.getState().toast).toMatchObject({ label: 'NOT PUBLISHED', meta: SPEAKEASY_SHARDS })
+    expect(useWorkshop.getState().notice).not.toBe(SPEAKEASY_SHARDS)
     // What a speakeasy's feed shows of yours is not learned as published either.
     usePublished.getState().learn([{ id: 'e'.repeat(64), kind: 33331, pubkey: useCyberspace.getState().identity.pubkey, created_at: 1, tags: [['d', s.id]] }])
     expect(usePublished.getState().ledger[s.id]).toBeUndefined()

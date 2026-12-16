@@ -51,6 +51,9 @@ export function InstrumentStack({ groups, folded = false }: { groups: Partial<Re
  * (styles.css .statusrow--tight: less padding, a narrower gap and CHAIN bar, count chips 40px wide at the least), which
  * puts it on one line in VIEW on a phone. Only where even tight it wraps (beside TERRAIN's big compass) does the row
  * keep its fullest case's height, `reserve` px; otherwise `reserve` is 0. Chips that come and go only fill that space.
+ * While the speakeasy door is drawn (hud/SpeakeasyChip.tsx, the only way into a speakeasy, so never hidden for room),
+ * the fullest case holds it too, at its one width (styles.css .statchip--speakeasy): it never wraps the row, and
+ * the row is fitted again as it comes and goes (fitRowNow's key), which is only as you cross a region's edge.
  * Self-contained (it runs in a page as it is, nowPlayingRowLayout.test.tsx).
  */
 export function fitStatusRow(row: HTMLElement): { tight: boolean; reserve: number } {
@@ -60,7 +63,8 @@ export function fitStatusRow(row: HTMLElement): { tight: boolean; reserve: numbe
   ghost.setAttribute('aria-hidden', 'true')
   ghost.style.cssText = 'position:absolute;left:0;top:0;width:max-content;min-height:0;visibility:hidden;pointer-events:none'
   const lead = row.firstElementChild
-  const counted = (e: Element): boolean => e.matches('.statchip--nearby, .statchip--audio') || !!e.querySelector(':scope > .statchip--presence, :scope > .statchip--audio')
+  const counted = (e: Element): boolean => e.matches('.statchip--nearby, .statchip--audio, .statchip--speakeasy')
+    || !!e.querySelector(':scope > .statchip--presence, :scope > .statchip--audio, :scope > .statchip--speakeasy')
   if (lead && !counted(lead)) {
     const copy = lead.cloneNode(true) as HTMLElement
     // A lead chip with its panel open: the panel is not the chip's width.
@@ -69,7 +73,12 @@ export function fitStatusRow(row: HTMLElement): { tight: boolean; reserve: numbe
   }
   const chip = (plus: boolean): string => '<span class="statchip chamfered"><svg width="13" height="13"></svg><span class="statchip__n">999</span>'
     + (plus ? '<span class="statchip__plus">+99</span>' : '') + '</span>'
-  ghost.insertAdjacentHTML('beforeend', chip(true) + chip(false) + chip(false))
+  // The door at its widest: open, a name longer than its cap (styles.css .statchip--speakeasy.is-active).
+  const door = row.querySelector(':scope > .statchip--speakeasy, :scope > .statchip-wrap > .statchip--speakeasy')
+    ? '<span class="statchip statchip--speakeasy chamfered is-active"><svg width="13" height="13"></svg><span class="statchip__words statchip__speakeasy">'
+      + 'M'.repeat(40) + '</span></span>'
+    : ''
+  ghost.insertAdjacentHTML('beforeend', door + chip(true) + chip(false) + chip(false))
   ;(row.parentElement ?? row).appendChild(ghost)
   const line = Math.max(...[...ghost.children].map((c) => (c as HTMLElement).offsetHeight))
   const full = ghost.offsetHeight
@@ -201,7 +210,7 @@ export function liftFoldArrow(stack: HTMLElement, glide = false): void {
   }
 }
 
-/** What fitStatusRow found for each row, kept until its width or its lead chip changes. */
+/** What fitStatusRow found for each row, kept until its width, its lead chip or the speakeasy door's presence changes. */
 const rowFits = new WeakMap<HTMLElement, { key: string; tight: boolean; reserve: number }>()
 
 /**
@@ -212,7 +221,8 @@ const rowFits = new WeakMap<HTMLElement, { key: string; tight: boolean; reserve:
  */
 export function fitRowNow(row: HTMLElement): void {
   const lead = row.firstElementChild
-  const key = `${getComputedStyle(row).maxWidth}|${lead?.className.replace(/\bis-\S+/g, '') ?? ''}|${lead ? lead.childElementCount : 0}`
+  const door = row.querySelector(':scope > .statchip--speakeasy, :scope > .statchip-wrap > .statchip--speakeasy') ? 1 : 0
+  const key = `${getComputedStyle(row).maxWidth}|${lead?.className.replace(/\bis-\S+/g, '') ?? ''}|${lead ? lead.childElementCount : 0}|${door}`
   let fit = rowFits.get(row)
   if (!fit || fit.key !== key) {
     fit = { key, ...fitStatusRow(row) }

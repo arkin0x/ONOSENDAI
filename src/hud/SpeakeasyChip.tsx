@@ -4,10 +4,13 @@
  * hud. Clicking on it reveals the speakeasy overlay and it displays the
  * speakeasies you are currently inside").
  *
- * The chip stands first after CHAIN in the status row, only while your
- * published head is inside at least one speakeasy (or one is active). A
- * closed red door, and the count when more than one holds you; inside one, an
- * open red door and its name (or its region, shortened), on a red line.
+ * The chip stands first after CHAIN in the status row, only while the relay
+ * places your published chain inside at least one speakeasy (or one is
+ * active). One width always, whatever it says: a closed red door and the
+ * name of the innermost speakeasy holding you, dim, +N for the others;
+ * inside one, an open red door and its name, bright, on a red line. A long
+ * name ends in an ellipsis. So entering, switching and leaving move nothing
+ * beside it; only the door coming and going (crossing a region's edge) does.
  *
  * Tapped, it opens downward in place as who is here does (hud/statusPanels.ts,
  * one panel at a time): one row per speakeasy holding you, longest region
@@ -18,35 +21,44 @@
  * replaced the Position panel's speakeasy line and its ADD RELAY).
  *
  * The state is store/speakeasyMode.ts; SpeakeasyWatch feeds it for the whole
- * app: your published head while LIVE (the relay checks the head, and only a
- * coordinate already on the relays is ever sent: lib/speakeasy.ts
- * publishedHeadHex) and what discovery says holds it, cached by cell
+ * app: where the relay places your published chain while LIVE (hooks/
+ * useRelayPlacement.ts: the relay admits by that point, which is your head
+ * unless it stopped the chain short of it; only a coordinate already on the
+ * relays is ever sent) and what discovery says holds it, cached by cell
  * (hooks/useSpeakeasies.ts), never per frame. Leaving the region while one is
  * active quietly returns you to normal cyberspace (decision 1): the chip
  * changes, nothing else says so.
+ *
+ * Its width is counted in the row's fullest case while it is drawn
+ * (InstrumentStack.tsx fitStatusRow), so it never wraps the row: entering a
+ * speakeasy fits the row once, and nothing coming and going after the door
+ * moves anything under the row.
  */
 
 import { useEffect } from 'react'
 import { Check, DoorClosed, DoorOpen, LogOut } from 'lucide-react'
-import { useCyberspace } from '../store/useCyberspace'
 import { useSpeakeasies } from '../hooks/useSpeakeasies'
-import { ownPublishedHeadHex, speakeasyLabel, speakeasySize, type Speakeasy, type SpeakeasyLookup } from '../lib/speakeasy'
+import { useRelayPlacement } from '../hooks/useRelayPlacement'
+import { speakeasyLabel, speakeasySize, type Speakeasy, type SpeakeasyLookup } from '../lib/speakeasy'
 import { enterSpeakeasy, exitSpeakeasy, setSpeakeasyHere, useSpeakeasyMode, type ActiveSpeakeasy } from '../store/speakeasyMode'
 import { setStatusPanel, useDropUnderChip, useStatusPanelOpen } from './statusPanels'
 import { useEscape } from '../hooks/useEscape'
 import { ModalClose } from './ui/ModalClose'
 
 /**
- * Keeps store/speakeasyMode.ts told where your published head is and which
- * speakeasies hold it. Draws nothing; mounted once, for the whole app.
+ * Keeps store/speakeasyMode.ts told where the relay places your published
+ * chain and which speakeasies hold that place. Draws nothing; mounted once,
+ * for the whole app. While the place cannot be said yet (the 5.13 list
+ * loading) nothing is told, so nothing shows or ends on a guess.
  */
 export function SpeakeasyWatch({ lookup }: { lookup?: SpeakeasyLookup }): null {
-  // Your published head, and only while LIVE: a string, so the selector is stable.
-  const head = useCyberspace((s) => (s.live ? ownPublishedHeadHex(s.actions(), s.events, s.published) : null))
-  // Open, a head that stays put is asked about again when its answer expires.
+  const placement = useRelayPlacement()
+  const known = placement !== undefined
+  const place = placement?.coordHex ?? null
+  // Open, a place that stays put is asked about again when its answer expires.
   const open = useStatusPanelOpen('speakeasy')
-  const here = useSpeakeasies(head, open, lookup)
-  useEffect(() => { setSpeakeasyHere(head, here) }, [head, here])
+  const here = useSpeakeasies(known ? place : null, open, lookup)
+  useEffect(() => { if (known) setSpeakeasyHere(place, here) }, [known, place, here])
   return null
 }
 
@@ -78,7 +90,7 @@ function Row({ s, on }: { s: Speakeasy; on: boolean }): JSX.Element {
           <span className="presence__name">{s.name ? label : shortRegion(s.region)}</span>
           <span className="presence__meta">{meta}</span>
         </span>
-        {on && <Check className="speakeasylist__on" size={13} strokeWidth={2.5} aria-label="Active" />}
+        {on && <Check className="speakeasylist__on" size={13} strokeWidth={2.5} aria-hidden />}
       </button>
     </li>
   )
@@ -101,10 +113,11 @@ export function SpeakeasyChip(): JSX.Element | null {
   const dropRef = useDropUnderChip()
   if (!shown) return null
   const rows = speakeasyRows(here, active)
-  const name = active ? active.label : null
+  const name = active ? active.label : speakeasyLabel(rows[0])
+  const more = active ? 0 : rows.length - 1
   const label = active
     ? `Inside the speakeasy ${name}. Show the speakeasies here.`
-    : rows.length === 1 ? 'You are in a speakeasy. Show it.' : `You are in ${rows.length} speakeasies. Show them.`
+    : rows.length === 1 ? `You are in the speakeasy ${name}. Show it.` : `You are in ${rows.length} speakeasies. Show them.`
   return (
     <div className={`statchip-wrap${open ? ' is-open' : ''}`}>
       <button
@@ -113,12 +126,11 @@ export function SpeakeasyChip(): JSX.Element | null {
         onClick={() => setStatusPanel('speakeasy', !open)}
         aria-expanded={open}
         aria-label={label}
-        title={active ? `Speakeasy: ${name}` : 'Speakeasy'}
+        title={active ? `Speakeasy: ${name}` : rows.map(speakeasyLabel).join(', ')}
       >
         {active ? <DoorOpen size={13} strokeWidth={2.25} aria-hidden /> : <DoorClosed size={13} strokeWidth={2.25} aria-hidden />}
-        {active
-          ? <span className="statchip__words statchip__speakeasy">{name}</span>
-          : rows.length > 1 && <span className="statchip__n">{rows.length}</span>}
+        <span className="statchip__words statchip__speakeasy">{name}</span>
+        {more > 0 && <span className="statchip__plus">+{more}</span>}
       </button>
       {open && (
         <div ref={dropRef} className="hyperbar presence is-open hudplate hudpanel chamfered speakeasylist">

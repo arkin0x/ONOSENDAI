@@ -20048,14 +20048,20 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* A flare's time left (hud/flare/FlareClock.tsx): small monospaced digits, one width whatever they read. */
 .flare-clock { flex: none; font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 10px; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; color: var(--fg); min-width: 4ch; text-align: right; }
 .statchip__clock { font-size: 10px; min-width: 4ch; opacity: 0.9; }
-/* SPEAKEASY MODE's red door (hud/SpeakeasyChip.tsx; owner, 2026-12-12: "a red door icon chip"): a count chip whose door
-   is red. Inside one, the door stands open on a red line and the speakeasy's name follows it, ending in an ellipsis
-   where it is long, so the chip never grows past 140px. */
-.statchip--speakeasy svg { color: var(--speakeasy-red); }
-.statchip--speakeasy.is-active { --border-c: rgba(255, 45, 61, 0.85); max-width: 140px; justify-content: flex-start; }
+/* SPEAKEASY MODE's red door (hud/SpeakeasyChip.tsx; owner, 2026-12-12: "a red door icon chip"): a count chip's plate,
+   its door red, one width always (84px), whatever it says: closed, the innermost speakeasy's name dim and +N for the
+   others; inside one, the door open on a red line and its name bright. A long name ends in an ellipsis. One width, so
+   entering, switching and leaving move nothing beside it, and the row's fullest case holds it at that width while it
+   is drawn (InstrumentStack fitStatusRow): it never wraps the row, and stays on CHAIN's line at 360 wide beside the big
+   compass (204px: CHAIN's 112, the gap, 84). */
+.statchip--speakeasy,
+.statusrow--tight .statchip--speakeasy { width: 84px; min-width: 84px; justify-content: flex-start; gap: 4px; padding: 0 7px; }
+.statchip--speakeasy svg { flex: none; color: var(--speakeasy-red); }
+.statchip--speakeasy.is-active { --border-c: rgba(255, 45, 61, 0.85); }
 .statchip--speakeasy.is-active.is-open { --border-c: var(--accent, #00e5ff); }
-.statchip--speakeasy svg { flex: none; }
-.statchip__speakeasy { font-size: 9px; letter-spacing: 0.12em; text-transform: uppercase; }
+.statchip__speakeasy { flex: 0 1 auto; font-size: 9px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); }
+.statchip--speakeasy.is-active .statchip__speakeasy { color: #fff; }
+.statchip--speakeasy .statchip__plus { flex: none; }
 /* Its list, under its own chip as who is here's is (statusPanels.ts placeDropUnderChip): one width whatever it lists, a
    few rows high at most, scrolling inside. Each row one button filling it: the door, the name or region over the
    region's size, the active one's check and red mark at the left. */

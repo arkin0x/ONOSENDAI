@@ -13,8 +13,8 @@ import {
   DEBOUNCE_MS,
   FAILURE_TTL_MS,
   FETCH_TIMEOUT_MS,
+  REASK_MS,
   createSpeakeasyLookup,
-  dashboardUrl,
   fetchSpeakeasies,
   lookupUrl,
   ownPublishedHeadHex,
@@ -50,9 +50,8 @@ describe('the relay base and the URLs', () => {
     expect(speakeasyBase('ws://localhost:7777/')).toBe('http://localhost:7777')
   })
 
-  it('asks the well-known path with the coordinate, and links the region page', () => {
+  it('asks the well-known path with the coordinate', () => {
     expect(lookupUrl(A)).toBe(`${BASE}/.well-known/cyberspace-speakeasies?coord=${A}`)
-    expect(dashboardUrl(REGION)).toBe(`${BASE}/C/${REGION}`)
   })
 
   it('labels by name, else by a short region', () => {
@@ -296,6 +295,62 @@ describe('the lookup: debounced, cached per cell', () => {
     lookup.update(A_SAME_CELL)
     expect(lookup.current().map((s) => s.region)).toEqual([REGION])
     expect(fetchFn).toHaveBeenCalledTimes(1)
+  })
+
+  it('a speakeasy smaller than a cell is seen when the head settles in it without leaving the cell', async () => {
+    // SMALL holds A_SAME_CELL and not A; the relay lists it only for a coordinate it holds.
+    const SMALL = A_SAME_CELL
+    expect(SMALL.length).toBeGreaterThan(CACHE_PREFIX_HEX)
+    expect(A.startsWith(SMALL)).toBe(false)
+    const fetchFn = vi.fn(async (url: string) => {
+      const coord = new URL(url).searchParams.get('coord') ?? ''
+      return new Response(JSON.stringify({ speakeasies: [entry(REGION), ...(coord.startsWith(SMALL) ? [entry(SMALL)] : [])] }), { status: 200 })
+    })
+    const lookup = make(fetchFn)
+    lookup.update(A)
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
+    expect(lookup.current().map((s) => s.region)).toEqual([REGION])
+    // Into SMALL, the same cell: the cached answer at once, then asked once the cell's turn comes.
+    lookup.update(A_SAME_CELL)
+    expect(lookup.current().map((s) => s.region)).toEqual([REGION])
+    await vi.advanceTimersByTimeAsync(REASK_MS)
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+    expect(lookup.current().map((s) => s.region)).toEqual([SMALL, REGION])
+    // Out of it and back, within the answer's life: from the cache, nothing asked.
+    lookup.update(A)
+    expect(lookup.current().map((s) => s.region)).toEqual([REGION])
+    lookup.update(A_SAME_CELL)
+    expect(lookup.current().map((s) => s.region)).toEqual([SMALL, REGION])
+    await vi.advanceTimersByTimeAsync(REASK_MS * 2)
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+  })
+
+  it('moving about inside one cell asks at most once every REASK_MS, for where the head settles; standing still asks nothing', async () => {
+    const fetchFn = answering({ speakeasies: [] })
+    const lookup = make(fetchFn)
+    lookup.update(A)
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    // A walk inside the cell: a new place every half second for a minute.
+    for (let i = 0; i < 120; i++) {
+      lookup.update(A.slice(0, 60) + i.toString(16).padStart(4, '0'))
+      await vi.advanceTimersByTimeAsync(500)
+    }
+    // Every place a move away from the last before the debounce: none settled, so none asked.
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    // Settled on the last: asked once, when the cell's turn comes.
+    await vi.advanceTimersByTimeAsync(REASK_MS)
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+    // Hops that settle each time, faster than REASK_MS: one ask per REASK_MS at most.
+    for (let i = 0; i < 6; i++) {
+      lookup.update(A.slice(0, 60) + (0x1000 + i).toString(16))
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MS + 1000)
+    }
+    await vi.advanceTimersByTimeAsync(REASK_MS)
+    expect(fetchFn.mock.calls.length).toBeLessThanOrEqual(4)
+    const n = fetchFn.mock.calls.length
+    await vi.advanceTimersByTimeAsync(REASK_MS * 4)
+    expect(fetchFn).toHaveBeenCalledTimes(n)
   })
 
   it('while a new cell waits to be asked, a region that still holds the head stays shown', async () => {

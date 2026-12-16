@@ -222,7 +222,8 @@ function ShardTile({ s, entry, query }: { s: ShardModel; entry: HeldEntry | null
         onClick={(ev) => { ev?.currentTarget?.blur?.(); if (entry) tapShard(s, entry) }}
         {...bagDragProps(entry && { kind: 'held', entry }, (slot) => { if (entry) shardToSlot(entry, slot) }, () => { if (entry) tapShard(s, entry) })}
       >
-        <ItemThumb type="shard" shard={s} />
+        {/* Your workshop's shard: its pieces from there first, as in its hotbar slot (owner, 2026-12-15). */}
+        <ItemThumb type="shard" shard={s} own />
         <span className="terrain-kind__name bagshard__name"><Highlight text={name} query={query} /></span>
         {/* One line kept for it whether it says anything or not, so tiles line up and nothing moves as it changes. */}
         <span className="bagshard__status">{status}</span>

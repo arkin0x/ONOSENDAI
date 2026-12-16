@@ -42,6 +42,7 @@ import { useSlotArt } from './bagPanels'
 import { fitStyle, useSlotFit } from './slotFit'
 import { Swatch } from './Swatch'
 import { ShardThumb } from '../hud/ShardThumb'
+import { ownThumbKey } from '../store/localObjects'
 import { ItemIcon } from '../hud/ItemIcon'
 import type { HiddenType } from '../lib/hidden'
 import { needWorkshop } from '../store/workshopStorage'
@@ -92,6 +93,9 @@ export const SLOT_ART_PX = 64
 export function HeldFace({ e, size = SLOT_ART_PX }: { e: HeldEntry; size?: number }): JSX.Element {
   // One shard looked up by id for its picture (never a list of them, which draws through ShardFolders).
   const shard = useWorkshop((s) => (e.kind === 'shard' ? heldShard(s, e.id) : null))
+  // The picture's key follows your pieces' versions (store/localObjects.ts ownThumbKey): read here, as a string, so a
+  // piece edited in the workshop draws the slot again, not only the shard itself (review, 2026-12-16).
+  useWorkshop(() => (shard ? ownThumbKey(shard) : ''))
   // The library is read when something shows it: this slot's picture (boot.tsx).
   useEffect(() => { if (e.kind === 'shard') needWorkshop() }, [e.kind])
   const Art = useSlotArt((s) => (e.kind === 'item' || e.kind === 'blueprint' ? s[e.kind] : undefined))
@@ -102,7 +106,7 @@ export function HeldFace({ e, size = SLOT_ART_PX }: { e: HeldEntry; size?: numbe
   // A message: the world's sealed letter, the small one (the letter alone: a slot is small whatever size it is drawn
   // at), as ITEMS' rows show it (hud/MessageThumb.tsx, #1156); a coin is drawn by the lent picture, as its row is.
   const icon = type === 'message' ? <MessageFace size={size} small className="terrain-slot__thumb" /> : <ItemIcon type={type} size={size} className="terrain-slot__icon" />
-  // Your own shard, so its pieces come from your workshop first, as its SHARDS row draws them: a composite whose
+  // Your own shard, so its pieces come from your workshop first, as the workshop's MENU draws them: a composite whose
   // pieces no relay holds showed only placeholder boxes here (owner, 2026-12-15).
   const face = shard ? <ShardThumb shard={shard} size={size} className="terrain-slot__thumb" own />
     : Art ? <Art id={e.id} size={size} fallback={icon} />

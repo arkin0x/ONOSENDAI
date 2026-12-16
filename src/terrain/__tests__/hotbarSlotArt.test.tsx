@@ -43,7 +43,9 @@ import { HeldFace, SLOT_ART_PX } from '../SlotStrip'
 import { useSlotArt, type SlotArt } from '../bagPanels'
 import { fitOf, fitStyle } from '../slotFit'
 import { MESSAGE_PICTURE, MESSAGE_PICTURE_SMALL } from '../../hud/MessageThumb'
-import { heldThumbProps } from '../../hud/ItemThumb'
+import { ItemThumb, heldThumbProps } from '../../hud/ItemThumb'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useThumbs } from '../../store/useThumbs'
 import { useInventory } from '../../store/useInventory'
@@ -62,6 +64,7 @@ import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
 
 const SHARD_PNG = 'data:image/png;base64,c2hhcmQ='
 const KEY_PNG = 'data:image/png;base64,a2V5'
+const BAG_SHARDS = readFileSync(join(__dirname, '..', 'BagShards.tsx'), 'utf8')
 const OWN_PNG = 'data:image/png;base64,b3du'
 const BOXES_PNG = 'data:image/png;base64,Ym94ZXM='
 const GATE: Arrangement = { size: [3, 3, 1], cells: Uint16Array.from([12, 0, 12, 12, 0, 12, 7, 7, 7]) }
@@ -140,6 +143,26 @@ describe('a typed hotbar slot\'s picture', () => {
       const html = face({ kind: 'shard', id: 'gate', name: 'Gate' })
       expect(html).toContain(`src="${OWN_PNG}"`)
       expect(html).not.toContain(BOXES_PNG)
+    } finally {
+      useCyberspace.setState({ identity: was.identity })
+      useWorkshop.setState({ shards: was.shards })
+      useThumbs.setState({ urls: was.urls })
+    }
+  })
+
+  // BAG SHARDS' MINE tiles are your workshop's shards: drawn with your pieces too (review, 2026-12-16).
+  it('ItemThumb `own`: a composite of yours with your pieces; without it, as the world draws it', () => {
+    const me = 'e'.repeat(64)
+    const was = { identity: useCyberspace.getState().identity, shards: useWorkshop.getState().shards, urls: useThumbs.getState().urls }
+    const pillar: ShardModel = { ...fromPayload({ v: 2, name: 'Pillar', unit: 0, mode: 'solid', vertices: [[0, 0, 0], [1, 0, 0], [0, 6, 0], [0, 0, 1]], colors: [0, 0, 0, 0], faces: [[0, 1, 2], [0, 2, 3], [0, 3, 1], [1, 3, 2]] }, 'pillar')!, updatedAt: 100 }
+    const gate: ShardModel = { ...fromPayload({ v: 2, name: 'Gate', unit: 0, mode: 'solid', vertices: [], colors: [], faces: [] }, 'gate')!, refs: [['a', `33331:${me}:pillar`]], parts: [{ ref: 0, at: [0, 0, 0], turn: [0, 0, 0], step: 0 }], updatedAt: 100 }
+    try {
+      useCyberspace.setState({ identity: { ...was.identity, pubkey: me } })
+      useWorkshop.setState({ shards: [pillar, gate] })
+      useThumbs.setState({ urls: { [ownThumbKey(gate)]: OWN_PNG, [thumbKeyOf(gate)]: BOXES_PNG } })
+      expect(renderToString(createElement(ItemThumb, { type: 'shard', shard: gate, own: true }))).toContain(`src="${OWN_PNG}"`)
+      expect(renderToString(createElement(ItemThumb, { type: 'shard', shard: gate }))).toContain(`src="${BOXES_PNG}"`)
+      expect(BAG_SHARDS).toContain('<ItemThumb type="shard" shard={s} own />')
     } finally {
       useCyberspace.setState({ identity: was.identity })
       useWorkshop.setState({ shards: was.shards })

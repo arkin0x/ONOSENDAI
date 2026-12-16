@@ -312,6 +312,7 @@ const FLASH_VERTEX = /* glsl */ `
   varying vec2 vUv;
   varying float vT;
   varying float vKind;
+  varying float vClose;
   void main() {
     Path p = pathOf(int(aSlot));
     float t = uNow - p.a.w, tf = p.b.w;
@@ -320,7 +321,7 @@ const FLASH_VERTEX = /* glsl */ `
     if (tf <= 0.0 || since < 0.0 || since > dur) { ${OFF} return; }
     // The puff a little out of the pack (never on your shoulder, in your face); the flash at the hit.
     vec3 at = aKind > 0.5 ? p.d.xyz : p.a.xyz + normalize(p.b.xyz - p.a.xyz + vec3(1e-4)) * 1.6;
-    float size = aKind > 0.5 ? mix(0.6, 1.4, sqrt(since / dur)) : 0.25 + 0.2 * since / dur;
+    float size = aKind > 0.5 ? mix(0.4, 0.9, sqrt(since / dur)) : 0.25 + 0.2 * since / dur;
     size *= uCalm > 0.5 ? 0.7 : 1.0;
     vUv = position.xy;
     vT = since / dur;
@@ -329,6 +330,9 @@ const FLASH_VERTEX = /* glsl */ `
     vec4 mv = modelViewMatrix * vec4(at, 1.0);
     // Drawn a little toward the eye, so the block it hits does not cut it.
     float far = length(mv.xyz);
+    // A hit right beside you never fills the view: within a few cells it shrinks and fades out.
+    vClose = smoothstep(2.0, 6.0, far / max(cell, 1e-4));
+    size *= 0.35 + 0.65 * vClose;
     mv.xyz *= 1.0 - min(1.0 * cell, far * 0.5) / max(far, 1e-4);
     mv.xy += position.xy * size * cell;
     gl_Position = projectionMatrix * mv;
@@ -341,6 +345,7 @@ const FLASH_FRAGMENT = /* glsl */ `
   varying vec2 vUv;
   varying float vT;
   varying float vKind;
+  varying float vClose;
   void main() {
     float r2 = dot(vUv, vUv);
     if (r2 > 1.0) discard;
@@ -353,12 +358,12 @@ const FLASH_FRAGMENT = /* glsl */ `
       c = (vec3(1.0, 0.96, 0.9) * core * 2.2 + vec3(1.0, 0.42, 0.08) * halo * 1.1) * fade;
       float d = sqrt(r2);
       float x = (d - mix(0.2, 0.95, vT)) / 0.04;
-      c += vec3(1.0, 0.85, 0.7) * exp(-x * x) * uRing * (1.0 - vT) * 1.2;
+      c += vec3(1.0, 0.85, 0.7) * exp(-x * x) * uRing * (1.0 - vT) * 0.6;
     } else {
       // The launch puff: a short white-violet bloom at the shoulder.
       c = (vec3(1.0, 0.95, 1.0) * core * 1.2 + vec3(0.55, 0.3, 1.0) * halo * 0.6) * fade;
     }
-    c *= uCalm > 0.5 ? 0.45 : 1.0;
+    c *= (uCalm > 0.5 ? 0.45 : 1.0) * vClose;
     float a = min(1.0, max(c.r, max(c.g, c.b)));
     if (a < 0.002) discard;
     gl_FragColor = vec4(c, a);

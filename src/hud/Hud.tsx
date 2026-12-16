@@ -58,7 +58,6 @@ import { jobInProgress } from '../lib/cloud'
 import { useMutes } from '../store/useMutes'
 import { MuteListModal } from './MuteListModal'
 import { useCover } from '../hooks/useCover'
-import { SpeakeasyLine } from './SpeakeasyLine'
 import { appVersion } from '../lib/tv/upgradeAnnounce'
 import { CopyValue } from './ui/CopyValue'
 import { copyText } from '../lib/copyText'
@@ -251,17 +250,14 @@ export function PositionPanel(): JSX.Element {
         <PlaneTag plane={plane} />
       </header>
       <PlaceReadout position={position} plane={plane} sector={sector} coordHex={coordHex} linkHex={coordHex} />
-      <SpeakeasyLine />
       <Explanation>
         Where your avatar stands: its X, Y and Z, the sector they fall in, and
         the coordinate of your chain head. K is the place's terrain height,
         0 to 16: the higher it is, the more work a hop there takes. Tap any
         figure to copy it. LINK copies a link that opens ONOSENDAI looking at your avatar. To look
-        somewhere else without moving, use the View panel. While LIVE,
-        SPEAKEASY shows up when you are inside one: a private relay for that
-        region. ADD RELAY adds it to your relays. The relay goes by the last
-        point of your chain it accepts, so if your chain stops before your
-        head, it shows where, with RESPAWN when only a respawn gets you in.
+        somewhere else without moving, use the View panel. While LIVE and
+        inside a speakeasy, a private relay for that region, a red door shows
+        at the top left: tap it to enter.
       </Explanation>
     </section>
   )

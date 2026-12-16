@@ -21,6 +21,8 @@
   --accent: #00e5ff;
   --warn: #ffb020;
   --danger: #ff3b6b;
+  /* SPEAKEASY MODE's red: the door chip (hud/SpeakeasyChip.tsx). */
+  --speakeasy-red: #ff2d3d;
   /* The LOSING SYNC warning's red (.syncwarn): the walk has reached its limit. */
   --limit: #ff2323;
   --sidestep: #c07dff;
@@ -5205,92 +5207,6 @@ select.avatars__input option:checked {
   font-size: 8px;
   letter-spacing: 0.14em;
   color: var(--dim);
-}
-
-/* ---------- Speakeasy (Position panel) ----------
- * The speakeasy your chain head stands in: one quiet line under the
- * coordinate, its name linking to the region's page, then ADD RELAY or JOINED.
- */
-.speakeasy {
-  margin-top: 10px;
-}
-
-.speakeasy__list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.speakeasy__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 3px 0;
-  font-size: 10px;
-}
-
-.speakeasy__name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--fg);
-  text-decoration: none;
-}
-
-.speakeasy__name:hover {
-  color: var(--accent);
-  text-decoration: underline;
-}
-
-.speakeasy__add {
-  font-family: inherit;
-  font-size: 8px;
-  letter-spacing: 0.14em;
-  padding: 0 8px;
-  height: 22px;
-  border-radius: 3px;
-  color: var(--accent);
-  background: rgba(0, 229, 255, 0.06);
-  border: 1px solid rgba(0, 229, 255, 0.28);
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.speakeasy__add:hover {
-  background: rgba(0, 229, 255, 0.16);
-}
-
-.speakeasy__joined {
-  font-size: 8px;
-  letter-spacing: 0.14em;
-  color: var(--ok);
-  flex-shrink: 0;
-}
-
-/* Your head is in it, but the relay placed you outside it (lib/relayPlacement):
-   a short warning under the name, and RESPAWN when only that fixes it. */
-.speakeasy__row--stopped {
-  flex-wrap: wrap;
-}
-
-.speakeasy__respawn {
-  color: var(--warn);
-  background: rgba(255, 176, 32, 0.06);
-  border-color: rgba(255, 176, 32, 0.32);
-}
-
-.speakeasy__respawn:hover {
-  background: rgba(255, 176, 32, 0.16);
-}
-
-.speakeasy__stopped {
-  flex-basis: 100%;
-  margin: 0;
-  color: var(--warn);
-  line-height: 1.4;
 }
 
 /* ---------- Derezz ----------
@@ -20088,7 +20004,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The names, laid over what is under the row, from its left edge (.hudpanel: above every chip, nothing moves). The
    HUD plate, as the chips: the amber is the people icon's accent and the heading's, not a frame. The list scrolls
    inside the panel's height. */
-.presence--drop, .nowplaying__drop, .flarelist {
+.presence--drop, .nowplaying__drop, .flarelist, .speakeasylist {
   position: absolute;
   /* Under the whole row, wrapped or not (the row is its containing block). */
   top: calc(100% + 6px);
@@ -20132,6 +20048,40 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* A flare's time left (hud/flare/FlareClock.tsx): small monospaced digits, one width whatever they read. */
 .flare-clock { flex: none; font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 10px; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; color: var(--fg); min-width: 4ch; text-align: right; }
 .statchip__clock { font-size: 10px; min-width: 4ch; opacity: 0.9; }
+/* SPEAKEASY MODE's red door (hud/SpeakeasyChip.tsx; owner, 2026-12-12: "a red door icon chip"): a count chip's plate,
+   its door red, one width always (84px), whatever it says: closed, the innermost speakeasy's name dim and +N for the
+   others; inside one, the door open on a red line and its name bright. A long name ends in an ellipsis. One width, so
+   entering, switching and leaving move nothing beside it, and the row's fullest case holds it at that width while it
+   is drawn (InstrumentStack fitStatusRow): it never wraps the row, and stays on CHAIN's line at 360 wide beside the big
+   compass (204px: CHAIN's 112, the gap, 84). */
+.statchip--speakeasy,
+.statusrow--tight .statchip--speakeasy { width: 84px; min-width: 84px; justify-content: flex-start; gap: 4px; padding: 0 7px; }
+.statchip--speakeasy svg { flex: none; color: var(--speakeasy-red); }
+.statchip--speakeasy.is-active { --border-c: rgba(255, 45, 61, 0.85); }
+.statchip--speakeasy.is-active.is-open { --border-c: var(--accent, #00e5ff); }
+.statchip__speakeasy { flex: 0 1 auto; font-size: 9px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); }
+.statchip--speakeasy.is-active .statchip__speakeasy { color: #fff; }
+.statchip--speakeasy .statchip__plus { flex: none; }
+/* Its list, under its own chip as who is here's is (statusPanels.ts placeDropUnderChip): one width whatever it lists, a
+   few rows high at most, scrolling inside. Each row one button filling it: the door, the name or region over the
+   region's size, the active one's check and red mark at the left. */
+.speakeasylist { width: min(260px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px))); }
+.speakeasylist {
+  top: calc(var(--chip-foot, 100%) + 6px);
+  --hudpanel-top: calc(var(--chip-foot, var(--statusrow-h, var(--row-h, 44px))) + 6px);
+}
+.speakeasylist .presence__list { margin-top: 4px; max-height: min(220px, 34vh); }
+.speakeasylist__row.is-active { box-shadow: inset 2px 0 0 var(--speakeasy-red); }
+.speakeasylist__pick {
+  flex: 1 1 auto; min-width: 0; min-height: 34px;
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 0 0 6px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.speakeasylist__mark { flex: none; display: inline-grid; place-items: center; width: 16px; color: var(--speakeasy-red); }
+.speakeasylist__row--exit .speakeasylist__mark { color: var(--dim); }
+.speakeasylist__pick:hover .presence__name, .speakeasylist__pick:focus-visible .presence__name { color: #fff; }
+.speakeasylist__row.is-active .presence__name { color: #fff; }
+.speakeasylist__on { flex: none; color: var(--speakeasy-red); }
 .notif__clock { margin-left: 8px; color: var(--dim); }
 /* The sector list keeps one width whatever it lists (owner rule: no layout jumps): a name, a distance or "now" turning
    into "1m ago" never resizes it, so the eyes and the ✕ never move. A long name or line ends in an ellipsis. */
@@ -21940,10 +21890,13 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .instruments:has(.explorer__chiprow ~ .explorer__body, .presence--drop, .nowplaying__drop, .livechip__drop, .hudnotices__rest, .linescrub .explorer__body, .bits__grid) { visibility: hidden; }
 /* The flare list (hud/FlareChip.tsx) as any other: open, the rest hidden; another open, the flare chip with the rest. */
 .instruments:has(.flarelist) { visibility: hidden; }
+/* The speakeasies' list (hud/SpeakeasyChip.tsx) as any other. */
+.instruments:has(.speakeasylist) { visibility: hidden; }
 .instruments:has(.explorer__chiprow ~ .explorer__body) :is(.explorer__toggle--compact, .explorer__chiprow ~ .explorer__body),
 .instruments:has(.presence--drop) :is(.statchip--presence, .presence--drop),
 .instruments:has(.nowplaying__drop) :is(.statchip--audio, .nowplaying__drop),
 .instruments:has(.flarelist) :is(.statchip--flare, .flarelist),
+.instruments:has(.speakeasylist) :is(.statchip--speakeasy, .speakeasylist),
 .instruments:has(.livechip__drop) :is(.statchip--live, .livechip__drop),
 .instruments:has(.hudnotices__rest) .hudnotices,
 .instruments:has(.linescrub .explorer__body) .linescrub,

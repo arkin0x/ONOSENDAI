@@ -7,7 +7,7 @@
  * playing (NowPlayingChip), NEARBY
  * (useShards `nearbyOpen`), the notice line's +N list (NoticeLine) and, where
  * the chain chip is not drawn (BUILD, the tour), the LIVE dot's switch (LiveChip),
- * the beacon flares burning (FlareChip);
+ * the beacon flares burning (FlareChip), the speakeasies holding you (SpeakeasyChip);
  * and under the row, the hyperspace line scrubber (useHyperspace
  * `scrubHeight`, which H and the view menu's HYPERSPACE drive) and the opened
  * XOR BITS readout (BitReadout).
@@ -23,7 +23,7 @@ import { useChainUi } from '../store/useChainUi'
 import { useShards } from '../store/useShards'
 import { closeScrubber, useHyperspace } from '../store/useHyperspace'
 
-export type StatusPanel = 'chain' | 'people' | 'audio' | 'nearby' | 'notices' | 'live' | 'scrub' | 'bits' | 'flares'
+export type StatusPanel = 'chain' | 'people' | 'audio' | 'nearby' | 'notices' | 'live' | 'scrub' | 'bits' | 'flares' | 'speakeasy'
 
 /** Which status-row panel is open, or null. */
 export const useStatusPanel = create<{ open: StatusPanel | null }>(() => ({ open: null }))

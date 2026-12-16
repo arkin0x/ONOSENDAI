@@ -47,6 +47,8 @@ vi.mock('zustand', async (importOriginal) => {
 })
 
 import { NowPlayingChip } from '../NowPlaying'
+import { SpeakeasyChip } from '../SpeakeasyChip'
+import { useSpeakeasyMode, toActive } from '../../store/speakeasyMode'
 import { useStatusPanel } from '../statusPanels'
 import { boxesIn, fitStatusRow, flareChipFits, liftFoldArrow, readFoldLift, topIn } from '../InstrumentStack'
 import { cardKey, useHiddenAudio, worldKey, type AudioEntry } from '../../store/useHiddenAudio'
@@ -73,7 +75,7 @@ const two: Record<string, AudioEntry> = { ...one, [cardKey('c1')]: { phase: 'pla
 
 const markup: Record<string, string> = {}
 
-type Chips = { nearby: false | number | 'plus'; people: boolean; flare?: boolean }
+type Chips = { nearby: false | number | 'plus'; people: boolean; flare?: boolean; door?: string }
 const ALL: Chips = { nearby: 4, people: true }
 
 /**
@@ -84,6 +86,8 @@ const stack = (audio: string, view: boolean, chips: Chips = ALL): string => '<di
   + '<div class="instruments__group instruments__group--row"><div class="explorer"><div class="explorer__chiprow statusrow">'
   + '<button class="explorer__toggle explorer__toggle--compact chamfered is-ok"><svg class="explorer__icon" width="13" height="13"></svg><span class="explorer__words">CHAIN</span>'
   + '<span class="explorer__bar"><i></i></span><span class="livedot livedot--live"></span><svg class="explorer__chev" width="12" height="12"></svg></button>'
+  // The speakeasy door first after CHAIN (hud/SpeakeasyChip.tsx), while the relay places you inside one.
+  + (chips.door ?? '')
   + (chips.nearby === false ? '' : `<button class="statchip statchip--nearby chamfered${chips.nearby === 'plus' ? ' is-fresh' : ''}"><svg width="13" height="13"></svg><span class="statchip__n">${chips.nearby === 'plus' ? 168 : chips.nearby}</span>${chips.nearby === 'plus' ? '<span class="statchip__plus">+12</span>' : ''}</button>`)
   + (chips.people ? '<div class="statchip-wrap" role="status"><button class="statchip statchip--presence chamfered"><svg width="13" height="13"></svg><span class="statchip__n">2</span></button></div>' : '')
   + audio
@@ -113,6 +117,18 @@ beforeAll(async () => {
   useHiddenAudio.setState({ entries: one })
   markup.openOne = renderToString(createElement(NowPlayingChip))
   useStatusPanel.setState({ open: null })
+  // The door: inside two speakeasies, then inside the named one, its name longer than the chip's cap.
+  const here = [
+    { region: '0fe6b3deeb67e952f852e8c1df15', name: 'fiatjafs-speakeasy-upstairs', url: 'wss://relay.onosendai.tech/C/0fe6b3deeb67e952f852e8c1df15', created_at: 1 },
+    { region: '0fe6', name: null, url: 'wss://relay.onosendai.tech/C/0fe6', created_at: 1 },
+  ]
+  useSpeakeasyMode.setState({ place: here[0].region + 'a'.repeat(36), here, active: null })
+  markup.door = renderToString(createElement(SpeakeasyChip))
+  useSpeakeasyMode.setState({ active: toActive(here[0]) })
+  markup.doorActive = renderToString(createElement(SpeakeasyChip))
+  useSpeakeasyMode.setState({ active: toActive(here[1]) })
+  markup.doorShort = renderToString(createElement(SpeakeasyChip))
+  useSpeakeasyMode.setState({ place: null, here: [], active: null })
   if (HAVE_CHROMIUM) browser = await chromium.launch()
 }, 90_000)
 let browser: Browser | null = null
@@ -177,7 +193,7 @@ async function measure(w: number, h: number, mode: 'MAIN' | 'VIEW'): Promise<Rec
 
 describe('NOW PLAYING is in the status row', () => {
   it('App hands it to the row with NEARBY and who is here, after them (a flare\'s chip after it), and no longer draws it among the statuses', () => {
-    expect(APP).toContain('beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /><FlareChip /></>}')
+    expect(APP).toContain('beside={<><SpeakeasyChip /><NearbyChip /><PresenceChip /><NowPlayingChip /><FlareChip /></>}')
     expect(APP.match(/<NowPlayingChip \/>/g)).toHaveLength(1)
   })
 })
@@ -325,6 +341,75 @@ describe.skipIf(!HAVE_CHROMIUM)('a beacon flare\'s chip after NOW PLAYING (revie
         if (mode === 'MAIN') expect(withFlare.drawn, 'MAIN draws it').toBe(true)
         withFlare.under.forEach((t, i) => expect(Math.abs(t - without.under[i]), `${['the notice line', 'TAP FOR SOUND', 'the fold arrow'][i]} at ${t}, was ${without.under[i]}`).toBeLessThanOrEqual(0.5))
       }, 60_000)
+    }
+  }
+})
+
+/** The door's states (closed with a count, open with a long name, open with a short one) under every other chip state. */
+const DOOR_STATES: { name: string; chips: Chips; audio: boolean }[] = []
+for (const door of ['door', 'doorActive', 'doorShort'] as const) {
+  for (const st of STATES) DOOR_STATES.push({ name: `${door}: ${st.name}`, chips: { ...st.chips, door }, audio: st.audio })
+}
+
+describe.skipIf(!HAVE_CHROMIUM)('the speakeasy door in the status row (review of #1293)', () => {
+  for (const { name, w, h } of SIZES.filter((s) => s.w < 400)) {
+    for (const mode of ['MAIN', 'VIEW'] as const) {
+      it(`${name} ${mode}: the door never wraps, and nothing under the row moves as it opens, closes or the counts come and go`, async () => {
+        const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true })
+        const tab = await ctx.newPage()
+        await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+        await tab.setContent('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
+          + `<style>${CHAMFER}\n${CSS}\nbody{background:linear-gradient(160deg,#0a2a3a,#03070c)} *{transition:none !important; animation:none !important}</style></head><body><div class="app"></div></body></html>`)
+        type Seen = { tight: boolean; kept: string; door: DOMRect; chain: DOMRect; foot: number; under: number[]; doorW: number; right: number }
+        const seen: Record<string, Seen> = {}
+        for (const st of DOOR_STATES) {
+          await setStack(tab, stack(st.audio ? markup.one! : '', mode === 'VIEW', { ...st.chips, door: markup[st.chips.door!] }))
+          seen[st.name] = await tab.evaluate(() => {
+            const row = document.querySelector('.statusrow') as HTMLElement
+            const kids = [...row.querySelectorAll('.explorer__toggle--compact, .statchip')].map((k) => k.getBoundingClientRect())
+            const door = document.querySelector('.statchip--speakeasy')!.getBoundingClientRect()
+            return {
+              tight: row.classList.contains('statusrow--tight'),
+              kept: row.style.minHeight,
+              door: door.toJSON(),
+              chain: document.querySelector('.explorer__toggle--compact')!.getBoundingClientRect().toJSON(),
+              foot: Math.max(...kids.map((k) => k.bottom)),
+              under: ['.hudnotices', '.instruments__group--status > *', '.chipfold'].map((q) => document.querySelector(q)!.getBoundingClientRect().top),
+              doorW: door.width,
+              right: Math.max(...kids.map((k) => k.right)),
+            }
+          })
+          const shot = process.env.SPEAKEASY_ROW_SHOTS
+          if (shot && st.name.endsWith('NEARBY with +12 and three figures')) await tab.screenshot({ path: `${shot}/row-${st.name.split(':')[0]}-${w}x${h}-${mode.toLowerCase()}.png` })
+        }
+        await ctx.close()
+        const fullest = seen['doorActive: NEARBY with +12 and three figures']
+        console.log(`speakeasy door ${name} ${mode}: tight ${fullest.tight}, kept height ${fullest.kept || 'none'}, door ${fullest.doorW}px`)
+        for (const st of DOOR_STATES) {
+          const s = seen[st.name]
+          // The door on CHAIN's line, right after it, in every state: it never wraps.
+          expect(Math.abs(s.door.top - s.chain.top), `${st.name}: the door on CHAIN's line`).toBeLessThanOrEqual(0.5)
+          expect(s.door.left).toBeGreaterThan(s.chain.right)
+          // One width, closed or open, whatever the name.
+          expect(s.doorW, `${st.name}: the door's width`).toBeCloseTo(84, 0)
+          // Tight or not is the fullest case's, the door counted: no chip resizes as another comes or goes.
+          expect(s.tight, `${st.name}: tight as the fullest case decided`).toBe(fullest.tight)
+          expect(s.right, `${st.name}: inside the screen`).toBeLessThanOrEqual(w)
+          // Never more lines than the fullest case keeps room for.
+          expect(s.foot - s.chain.top, `${st.name}: within the row's kept height`).toBeLessThanOrEqual((parseFloat(fullest.kept) || 44) + 0.5)
+          // The notice line right under the row's lowest chip.
+          expect(Math.abs(s.under[0] - (s.foot + 8)), `${st.name}: the notice line under the lowest chip`).toBeLessThanOrEqual(0.5)
+        }
+        // Entering, switching and leaving (closed, open with a long or a short name) move nothing in the row or under it.
+        for (const st of STATES) {
+          const closed = seen[`door: ${st.name}`]
+          for (const open of [seen[`doorActive: ${st.name}`], seen[`doorShort: ${st.name}`]]) {
+            expect(Math.abs(open.foot - closed.foot), `${st.name}: the row's foot as the door opens`).toBeLessThanOrEqual(0.5)
+            expect(Math.abs(open.right - closed.right), `${st.name}: the chips after the door as it opens`).toBeLessThanOrEqual(0.5)
+            open.under.forEach((t, i) => expect(Math.abs(t - closed.under[i]), `${st.name}: what is under the row as the door opens`).toBeLessThanOrEqual(0.5))
+          }
+        }
+      }, 120_000)
     }
   }
 })

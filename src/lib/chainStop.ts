@@ -1,7 +1,7 @@
 /**
  * chainStop.ts - where your chain stops, by every rule ONOSENDAI can check
  * without redoing proof work: the one answer the broken-chain chip, its
- * notice, RESPAWN, Derezz, the speakeasy line's RESPAWN and every move
+ * notice, RESPAWN, Derezz and every move
  * (store whyNoMove) read (the owner's ruling of 2026-11-12: "make our chain
  * checks match the relay's, app-wide").
  *
@@ -26,7 +26,7 @@
  */
 
 import { firstBreak, type ActionEvent } from './events'
-import { scanFormStops, type RelayStop } from './relayPlacement'
+import { scanFormStops, type RelayPlacement, type RelayStop } from './relayPlacement'
 import { loadV1HopList } from './v1HopList'
 
 /** The first stop on a chain: a structural break, or a form stop. */
@@ -161,6 +161,31 @@ export function chainStopOf(chain: Chain, slot = 'own'): ChainStop | null | unde
   if (stop) return { source: 'relay', stop }
   if (broken) return { source: 'rules', broken }
   return tall ? { source: 'relay', stop: tall } : null
+}
+
+/**
+ * Where a speakeasy's relay places the first `published` actions of `chain`
+ * (lib/relayPlacement.ts relayPlacement, the same answer), read off the stops
+ * kept in `slot` as the chain grows, so a move reads only the rows it
+ * appended, never the whole chain again: the relay stops at the first of the
+ * structural break, the first hop above its ceiling and the first rejected
+ * proof, and places you where the action before it left you. Null with
+ * nothing published; undefined while only the unloaded 5.13 list can say
+ * (and then it starts loading it), so nothing is placed on a guess.
+ */
+export function relayPlacementOf(chain: Chain, published: number, slot = 'own'): RelayPlacement | null | undefined {
+  const n = Math.min(published, chain.length)
+  if (n <= 0) return null
+  const { broken, tall, stop, scanned, unknown } = stopsOf(chain, slot)
+  const structural: RelayStop | null = broken
+    ? { index: broken.index, action: broken.action, lastValid: broken.lastValid, kind: 'broken', rule: 'chain-rule', reason: broken.action.breaks ?? 'it breaks a chain rule' }
+    : null
+  let first: RelayStop | null = null
+  for (const s of [tall, stop, structural]) if (s && s.index < n && (!first || s.index < first.index)) first = s
+  // The scan waited for the list at `scanned`: what is before it is known, what is from it on is not.
+  if (unknown && scanned < n && (!first || first.index > scanned)) { ensureV1HopList(); return undefined }
+  if (!first) return { coordHex: chain[n - 1].coordHex, stop: null }
+  return { coordHex: first.lastValid ? first.lastValid.coordHex : chain[0].coordHex, stop: first }
 }
 
 /**

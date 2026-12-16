@@ -15,10 +15,12 @@
  * 200 with {"speakeasies":[{region, name, url, created_at}]}, longest prefix
  * first, and 400 for a bad coord.
  *
- * Asked only when the head moves into another cell of CACHE_PREFIX_HEX, never
+ * Asked when the head settles in another cell of CACHE_PREFIX_HEX, never
  * per frame: a change of coordinate waits DEBOUNCE_MS for the head to settle,
- * and each cell's answer is kept for a while. A failure shows nothing and says
- * nothing.
+ * and each cell's answer is kept for a while. A head settling on a new place
+ * inside a cell already asked is asked about once more, at most once every
+ * REASK_MS for that cell, so a speakeasy smaller than a cell is seen when you
+ * hop into it. A failure shows nothing and says nothing.
  *
  * Only a coordinate already on the relays is ever sent (publishedHeadHex): the
  * head of the published part of your chain, and only while LIVE. A move kept
@@ -28,6 +30,8 @@
 import type { NostrEvent } from './events'
 import { unsentOf } from './unsent'
 import { DEFAULT_RELAY, normalizeRelay } from '../store/useRelays'
+import { prefixRegion } from './coordRoute'
+import { formatCellSize } from 'sno-core/scale'
 
 /** One speakeasy as the relay lists it. */
 export interface Speakeasy {
@@ -42,12 +46,23 @@ export interface Speakeasy {
 
 /**
  * How many leading hex characters name a cached cell: 33, a cube whose side
- * is 2^41 gibsons (256 m at 2^33 to the meter). A move inside one cell asks
- * nothing; a move into another asks again. A speakeasy smaller than a cell
- * that you walk into without leaving the cell is seen when the cell's answer
- * expires. One you walk out of is dropped at once (inRegion).
+ * is 2^41 gibsons (256 m at 2^33 to the meter). A move into another cell asks
+ * again. Every speakeasy of CACHE_PREFIX_HEX hex or fewer holds the whole
+ * cell, so one answer lists it for anywhere in it; a smaller one is listed
+ * only for a coordinate it holds, so a head settling on a new place in the
+ * cell is asked about again (REASK_MS), and what that answer adds is kept with
+ * the cell's. One you walk out of is dropped at once (inRegion).
  */
 export const CACHE_PREFIX_HEX = 33
+/**
+ * The least time between two asks for one cell when the head settles on a new
+ * place inside it (for a speakeasy smaller than a cell). A place waiting for
+ * its turn is asked when the time is up, if the head is still there; standing
+ * still asks nothing.
+ */
+export const REASK_MS = 15_000
+/** Places remembered as asked in one cell; past this the cell is asked about anew. */
+const MAX_ASKED = 64
 /** How long the head must stay in a new cell before it is asked about. */
 export const DEBOUNCE_MS = 2000
 /** How long a cell's answer is kept. */
@@ -83,13 +98,19 @@ export function publishedHeadHex(chain: ReadonlyArray<{ id: string; coordHex: st
  * among the unsent events, found from the newest end.
  */
 export function ownPublishedHeadHex(chain: ReadonlyArray<{ id: string; coordHex: string }>, events: readonly NostrEvent[], published: Readonly<Record<string, string>>): string | null {
+  const n = ownPublishedLength(chain, events, published)
+  return n > 0 ? chain[n - 1].coordHex : null
+}
+
+/** publishedLength for the store's own chain, read off its kept backlog as ownPublishedHeadHex is. */
+export function ownPublishedLength(chain: ReadonlyArray<{ id: string }>, events: readonly NostrEvent[], published: Readonly<Record<string, string>>): number {
   const unsent = unsentOf(events, published)
   let n = chain.length
   if (unsent.length > 0) {
     const left = new Set(unsent.map((e) => e.id))
     for (let i = chain.length - 1; i >= 0 && left.size > 0; i--) if (left.delete(chain[i].id)) n = i
   }
-  return n > 0 ? chain[n - 1].coordHex : null
+  return n
 }
 
 /** How many actions from the spawn the relays took, every one of them: the published part of a chain. */
@@ -109,19 +130,23 @@ export function lookupUrl(coord: string, base: string = speakeasyBase()): string
   return `${base}/.well-known/cyberspace-speakeasies?coord=${coord}`
 }
 
-/** The region's page on the relay, in a browser: <base>/C/<region>. */
-export function dashboardUrl(region: string, base: string = speakeasyBase()): string {
-  return `${base}/C/${region}`
-}
-
 /** What a speakeasy is called on screen: its name, or its region shortened. */
 export function speakeasyLabel(s: Speakeasy): string {
   if (s.name) return s.name
   return s.region.length > 12 ? `${s.region.slice(0, 6)}…${s.region.slice(-4)}` : s.region
 }
 
+/**
+ * How big the speakeasy's region is, on screen: the side of the box its /C/
+ * prefix fixes (coordRoute prefixRegion, the shared prefix math), its longest
+ * axis where the three differ by a bit. A full 64 hex region is one gibson.
+ */
+export function speakeasySize(s: Pick<Speakeasy, 'region'>): string {
+  return formatCellSize(s.region.length >= 64 ? 0 : prefixRegion(s.region).maxHeight)
+}
+
 /** Whether the coordinate is inside the speakeasy's region. */
-export function inRegion(s: Speakeasy, coord: string): boolean {
+export function inRegion(s: Pick<Speakeasy, 'region'>, coord: string): boolean {
   return coord.startsWith(s.region)
 }
 
@@ -130,7 +155,7 @@ export function inRegion(s: Speakeasy, coord: string): boolean {
  * at all, else the entries that hold up, longest region first, one per url.
  * An entry is dropped when its region is not hex, is not a prefix of `coord`,
  * or its url is not exactly wss://<relay host>/C/<region>, with a capital C:
- * a press of ADD RELAY adds that url, and the relay always lists
+ * entering a speakeasy (store/speakeasyMode.ts) uses that url as its relay, and the relay always lists
  * public_url/C/<region> (the owner, 2026-11-09). A /<name> path, a bare
  * /<region>, a lowercase /c/ or the bare host (the default relay) is dropped.
  * A name not in ruling D3's form is shown as the short region.
@@ -196,7 +221,7 @@ export interface SpeakeasyLookup {
   current: () => Speakeasy[]
   subscribe: (fn: () => void) => () => void
   /**
-   * Someone is looking (the panel is open): while any watch is held, a head
+   * Someone is looking (the door chip's list is open): while any watch is held, a head
    * that stays put is asked about again when its cell's answer expires.
    * Returns the release.
    */
@@ -213,7 +238,8 @@ export function createSpeakeasyLookup(opts: SpeakeasyLookupOptions): SpeakeasyLo
   const now = opts.now ?? Date.now
   const debounceMs = opts.debounceMs ?? DEBOUNCE_MS
   const base = (): string => opts.base ?? speakeasyBase()
-  const cells = new Map<string, { list: Speakeasy[]; until: number }>()
+  /** Each cell's answer: what holds it (or places asked in it), until when, when last asked, and which places were. */
+  const cells = new Map<string, { list: Speakeasy[]; until: number; at: number; asked: Set<string> }>()
   const asking = new Set<string>()
   const listeners = new Set<() => void>()
   let coord: string | null = null
@@ -229,17 +255,43 @@ export function createSpeakeasyLookup(opts: SpeakeasyLookupOptions): SpeakeasyLo
     for (const fn of [...listeners]) fn()
   }
 
-  const fresh = (cell: string): Speakeasy[] | null => {
+  const freshCell = (cell: string): { list: Speakeasy[]; until: number; at: number; asked: Set<string> } | null => {
     const hit = cells.get(cell)
     if (!hit) return null
-    if (hit.until > now()) return hit.list
+    if (hit.until > now()) return hit
     cells.delete(cell)
     return null
   }
+  const fresh = (cell: string): Speakeasy[] | null => freshCell(cell)?.list ?? null
 
-  const keep = (cell: string, list: Speakeasy[], ttl: number): void => {
+  /**
+   * The answer for `at` kept for its cell. Over a cell still fresh it is
+   * merged: the answer is the whole truth for regions that hold the cell, and
+   * the smaller ones earlier answers listed stay (each is shown only where it
+   * holds the head). A failure over a fresh cell keeps what it had.
+   */
+  const keep = (cell: string, at: string, list: Speakeasy[] | null): void => {
+    const was = freshCell(cell)
+    let next: Speakeasy[]
+    let until: number
+    let asked: Set<string>
+    if (was && was.asked.size < MAX_ASKED) {
+      asked = new Set(was.asked).add(at)
+      if (list) {
+        const seen = new Set(list.map((s) => s.url))
+        next = [...list, ...was.list.filter((s) => s.region.length > CACHE_PREFIX_HEX && !seen.has(s.url))].sort((a, b) => b.region.length - a.region.length)
+        until = now() + ANSWER_TTL_MS
+      } else {
+        next = was.list
+        until = was.until
+      }
+    } else {
+      asked = new Set([at])
+      next = list ?? NONE
+      until = now() + (list ? ANSWER_TTL_MS : FAILURE_TTL_MS)
+    }
     cells.delete(cell)
-    cells.set(cell, { list, until: now() + ttl })
+    cells.set(cell, { list: next.length ? next : NONE, until, at: now(), asked })
     while (cells.size > MAX_CELLS) cells.delete(cells.keys().next().value as string)
   }
 
@@ -252,14 +304,17 @@ export function createSpeakeasyLookup(opts: SpeakeasyLookupOptions): SpeakeasyLo
     refresh = setTimeout(() => { refresh = null; if (coord && watchers > 0) ask(coord) }, Math.max(0, hit.until - now()))
   }
 
-  const ask = (at: string): void => {
+  /** Ask about `at`; `again`: its cell is fresh, but not for this place. */
+  const ask = (at: string, again = false): void => {
     const cell = at.slice(0, CACHE_PREFIX_HEX)
-    if (asking.has(cell) || fresh(cell)) return
+    if (asking.has(cell)) return
+    const hit = freshCell(cell)
+    if (hit && (!again || hit.asked.has(at))) return
     asking.add(cell)
     void fetchSpeakeasies(at, opts.fetchFn, base()).then((list) => {
       asking.delete(cell)
-      keep(cell, list ?? NONE, list ? ANSWER_TTL_MS : FAILURE_TTL_MS)
-      if (coord && coord.slice(0, CACHE_PREFIX_HEX) === cell) { show(list ?? NONE); plan() }
+      keep(cell, at, list)
+      if (coord && coord.slice(0, CACHE_PREFIX_HEX) === cell) { show(fresh(cell) ?? NONE); plan() }
     })
   }
 
@@ -270,8 +325,14 @@ export function createSpeakeasyLookup(opts: SpeakeasyLookupOptions): SpeakeasyLo
       coord = c
       if (timer) { clearTimeout(timer); timer = null }
       if (!c) { show(NONE); plan(); return }
-      const hit = fresh(c.slice(0, CACHE_PREFIX_HEX))
-      if (hit) { show(hit); plan(); return }
+      const hit = freshCell(c.slice(0, CACHE_PREFIX_HEX))
+      if (hit) {
+        show(hit.list)
+        plan()
+        // A new place in a cell already asked: asked about too once the head settles there and the cell's turn comes.
+        if (!hit.asked.has(c)) timer = setTimeout(() => { timer = null; if (coord === c) ask(c, true) }, Math.max(debounceMs, hit.at + REASK_MS - now()))
+        return
+      }
       plan()
       // Not asked yet: what was shown stays while it still holds the head.
       show(shown)

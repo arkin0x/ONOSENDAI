@@ -44,7 +44,11 @@ describe('the Genesis shard in the hyperspace gold', () => {
       expect(frag).toContain(`bool genesis = abs(floor(t / 3.0) - ${GOLD_TILE.toFixed(1)}) < 0.5;`)
       expect(frag).toContain('bool gilded = genesis && goldStrip(fc);')
       expect(frag).toContain('bool goldStrip(vec2 fc)')
-      expect(frag).toContain('goldAt(normalize(vGoldPos - cameraPosition), normalize(vGoldNormal), edge)')
+      expect(frag).toContain('goldAt(gI, gN, edge, gW)')
+      // The glints' footprint (fwidth) in uniform control flow, before the gilded branch: never inside it, nor in goldAt.
+      expect(frag.indexOf('float gW = max(length(fwidth(normalize(goldSkyFrame * reflect(gI, gN)))), 1e-5);')).toBeGreaterThan(-1)
+      expect(frag.lastIndexOf('fwidth(')).toBeLessThan(frag.indexOf('if (gilded)'))
+      expect(GOLD_FUNCTIONS.replace(/\/\/.*$/gm, '')).not.toContain('fwidth')
       // Never blooms: a gold texel writes no tag, nor does a white one beside a strip (the moat, below).
       expect(frag).toContain('bool moat = genesis && !gilded && goldStripBeside(fc);')
       expect(frag).toContain('float lit = (gilded || moat) ? 0.0 :')
@@ -69,7 +73,7 @@ describe('the Genesis shard in the hyperspace gold', () => {
   })
 
   it('the gold function needs nothing a ShaderMaterial lacks (three\'s <common> is not in it), and reads the sky at level 0', () => {
-    expect(GOLD_FUNCTIONS).toContain('vec3 goldAt(vec3 gI, vec3 gN, float edge)')
+    expect(GOLD_FUNCTIONS).toContain('vec3 goldAt(vec3 gI, vec3 gN, float edge, float w)')
     expect(GOLD_FUNCTIONS).toContain('goldGlints(')
     expect(GOLD_FUNCTIONS).toContain('textureLod(goldEnvMap, gUv, 0.0)')
     expect(GOLD_FUNCTIONS).not.toMatch(/RECIPROCAL_PI|texture2D/)

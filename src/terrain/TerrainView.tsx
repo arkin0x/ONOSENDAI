@@ -35,8 +35,9 @@ import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Radar, Scro
 import { HeldCharge } from './HeldCharge'
 import { HeldFlare } from './HeldFlare'
 import { HeldShard } from './HeldShard'
-import { HeldGenesis } from './HeldGenesis'
-import { GOLD_TILE } from './terrainMaterial'
+import { HeldGenesis, genesisInHand } from './HeldGenesis'
+import { DIP_MS, useThrottledBump } from './heldDip'
+import { GOLD_BLOCK_ID, GOLD_TILE } from './terrainMaterial'
 import quarryIcon from '../assets/quarry-charge.png'
 import compilerHead from '../assets/compiler-head.png'
 import { SURVEY_WAITS, cardChunkHere, developOffered, headNow, offsetOf, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
@@ -147,7 +148,7 @@ export function surveyTarget(): string | null {
  * the world and never blooms. It sways while a walk is under way and dips
  * when a block is mined or placed. Hidden with an empty slot or none left.
  * A glowing block glows in hand, and tints the screen's edges (HeldGlow.tsx).
- * The Genesis shard is drawn as the placed block is instead (HeldGenesis.tsx).
+ * The Genesis shard's cube is drawn as the placed block is instead (HeldGenesis.tsx).
  */
 export function HeldBlock(): JSX.Element | null {
   const inv = useTerrain((s) => s.inventory)
@@ -160,8 +161,9 @@ export function HeldBlock(): JSX.Element | null {
   const dip = useThrottledBump(inv.counts, DIP_MS)
   const glow = useHeldGlow(k ? k.id : null)
   if (!k) return null
-  // The Genesis shard: its gold strips reflect the sky, which a picture cannot, so it is drawn as the placed block is.
-  if (k.index === GOLD_TILE) return <>{glow && <HeldVignette look={glow} />}{glow && <HeldHalo look={glow} />}<HeldGenesis walking={walking} dip={dip} /></>
+  // The Genesis shard: its gold strips reflect the sky, which a picture cannot, so its canvas draws it as the placed
+  // block is (HeldGenesis.tsx, mounted by TerrainView while you own one); here only its glow.
+  if (k.index === GOLD_TILE) return <>{glow && <HeldVignette look={glow} />}{glow && <HeldHalo look={glow} />}</>
   const face = (f: number): CSSProperties => ({ backgroundColor: k.color, backgroundImage: `url(${tileUrl(k, f)})` })
   return (
     <>
@@ -229,28 +231,8 @@ export function terrainWheel(on: EventTarget): () => void {
   return () => on.removeEventListener('wheel', wheel)
 }
 
-/** The carried block's dip, ms (styles.css terrain-held-dip). */
-export const DIP_MS = 220
-
-/**
- * A number that goes up each time `value` changes, at most once each `ms`
- * (a change sooner is let pass): so an animation started on it plays out
- * whole, even under a stream of changes.
- */
-export function useThrottledBump<T>(value: T, ms: number): number {
-  const was = useRef(value)
-  const at = useRef(-Infinity)
-  const [n, setN] = useState(0)
-  useEffect(() => {
-    if (was.current === value) return
-    was.current = value
-    const t = performance.now()
-    if (t - at.current < ms) return
-    at.current = t
-    setN((v) => v + 1)
-  }, [value, ms])
-  return n
-}
+// The carried block's dip and its throttle, in a module of their own so HeldGenesis.tsx shares them without importing this file.
+export { DIP_MS, useThrottledBump } from './heldDip'
 
 /** A count's bump, ms (styles.css terrain-count-bump). */
 const BUMP_MS = 280
@@ -657,7 +639,15 @@ export function TerrainView({ covered = false }: { covered?: boolean }): JSX.Ele
   const charge = useTerrain((s) => isQuarry(s.inventory.hotbar[s.inventory.slot]))
   const owns = useTerrain((s) => !!s.inventory.compiler)
   const ownsCharges = useTerrain((s) => s.inventory.charges !== undefined)
-  return active ? <>{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{!charge && !compiler && <HeldBlock />}<HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
+  // The Genesis shard in hand (HeldGenesis.tsx): mounted from the first time you own one this visit, only hidden for
+  // another slot (or the last one placed), so its canvas is not made again on every pass of the wheel; it lets its
+  // canvas go after a while hidden (scene/canvasKeep.ts). After HeldBlock, which draws its glow (the halo and the
+  // edges' tint, added light): drawn before the block, the halo stays behind it, as with the carried cube.
+  const ownsNow = useTerrain((s) => (s.inventory.counts[GOLD_BLOCK_ID] ?? 0) > 0)
+  const [ownsGenesis, setOwnsGenesis] = useState(ownsNow)
+  useEffect(() => { if (ownsNow) setOwnsGenesis(true) }, [ownsNow])
+  const genesis = useTerrain((s) => genesisInHand(s.inventory))
+  return active ? <>{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{!charge && !compiler && <HeldBlock />}{ownsGenesis && <HeldGenesis shown={genesis} />}<HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
 }
 
 /** A press held longer than this is not a tap: it does not mine. */

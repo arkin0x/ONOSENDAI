@@ -598,13 +598,18 @@ void main() {
   // white facets stay as drawn, glowing. The light round a strip dims it, never to black; a strip never blooms (lit).
   // t is the atlas's tile: three a kind (lib/terrain/tiles.ts buildAtlas: index * 3 + face).
   vec2 fc = fract(c);
+  // The gold's eye ray and normal, and its glints' footprint (goldAt's w), here before any branch: fwidth inside the
+  // gilded branch would be undefined (derivatives need every pixel of the quad on the same path).
+  vec3 gI = normalize(vGoldPos - cameraPosition);
+  vec3 gN = normalize(vGoldNormal);
+  float gW = max(length(fwidth(normalize(goldSkyFrame * reflect(gI, gN)))), 1e-5);
   bool genesis = abs(floor(t / 3.0) - ${GOLD_TILE.toFixed(1)}) < 0.5;
   bool gilded = genesis && goldStrip(fc);
   // A white facet pixel beside a strip (goldStripBeside): drawn glowing as ever, but feeds no bloom (lit).
   bool moat = genesis && !gilded && goldStripBeside(fc);
   if (gilded) {
     float edge = min(min(fc.x, 1.0 - fc.x), min(fc.y, 1.0 - fc.y));
-    vec3 gold = goldAt(normalize(vGoldPos - cameraPosition), normalize(vGoldNormal), edge);
+    vec3 gold = goldAt(gI, gN, edge, gW);
     float around = shading > 0.5 ? clamp(max(shine.r, max(shine.g, shine.b)), 0.0, 1.0) : 1.0;
     col = gold * mix(${GOLD_DARK_FLOOR.toFixed(2)}, 1.0, around);
   }

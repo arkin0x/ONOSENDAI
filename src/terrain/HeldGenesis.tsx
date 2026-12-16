@@ -9,26 +9,39 @@
  * blocks' gold, pixel for pixel as placed, and the world's own bloom over it (workshop/benchBloom.tsx), so the facets
  * glow and the strips never bloom, as placed.
  *
- * Its canvas sits where a Quarry Charge's does (HeldCharge.tsx: the carried block's box, the same tilt, sway and
- * dip). That canvas has a camera of its own that never turns, so the gold's sky frame is this material's own:
- * GOLD_SKY_FRAME times the world camera's turn (lib/cameraPose.ts), so the gold turns with your look as a placed
- * block's does and the black sun stands where it stands in the world. It draws when the world camera turns or the
- * layers change, never otherwise.
+ * Its canvas sits where a Quarry Charge's does, and lives as that one does (HeldCharge.tsx): the carried block's box,
+ * the same tilt, sway and dip; mounted by TerrainView while you own one and only hidden for another slot, its canvas
+ * kept a while hidden (scene/canvasKeep.ts), so a pass of the wheel over the slot makes no WebGL context again
+ * (review of #1288). That canvas has a camera of its own that never turns, so the gold's sky frame is this
+ * material's own: GOLD_SKY_FRAME times the world camera's turn (lib/cameraPose.ts), so the gold turns with your look
+ * as a placed block's does and the black sun stands where it stands in the world. It draws only while shown, and
+ * then only when the world camera turns, the sky's frame or a layer changes (heldFollow). Its gold sky is a texture
+ * of its own (goldEnv.ts makeGoldEnv), disposed with it, so a renderer let go leaves nothing on the shared one.
  */
 
 import { Canvas, useThree } from '@react-three/fiber'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { BufferAttribute, BufferGeometry, InterleavedBuffer, InterleavedBufferAttribute, Matrix3, Matrix4, Quaternion } from 'three'
 import { heldDpr } from '../scene/renderBudget'
 import { useCanvasKept } from '../scene/canvasKeep'
 import { cameraPose } from '../lib/cameraPose'
-import { GOLD_SKY_FRAME } from '../scene/goldEnv'
+import { GOLD_SKY_FRAME, makeGoldEnv } from '../scene/goldEnv'
 import { BenchBloom } from '../workshop/benchBloom'
 import { FLOATS_PER_VERTEX, meshChunk } from '../lib/terrain/mesh'
 import { tileTable } from '../lib/terrain/blocks'
+import type { Inventory } from '../lib/terrain/terrainDb'
 import { useLayers } from '../store/useLayers'
+import { useTerrain } from '../store/useTerrain'
+import { useWalk } from '../store/useWalk'
+import { DIP_MS, useThrottledBump } from './heldDip'
 import { GOLD_BLOCK_ID, makeTerrainMaterial, type TerrainMaterial } from './terrainMaterial'
 import { HELD_FOV, LEAN, TILT, TURN, heldChargeFit } from './HeldCharge'
+
+/** Whether the chosen slot is a Genesis shard you have one of: then it is in hand. */
+export function genesisInHand(inv: Pick<Inventory, 'hotbar' | 'slot' | 'counts'>): boolean {
+  const id = inv.hotbar[inv.slot]
+  return id === GOLD_BLOCK_ID && (inv.counts[id] ?? 0) > 0
+}
 
 /** One block, its corner at the origin. */
 const BLOCK = { min: [0, 0, 0], max: [1, 1, 1] } as const
@@ -59,9 +72,13 @@ export function heldGenesisGeometry(): BufferGeometry {
 export function heldGenesisMaterial(): TerrainMaterial & { frame: Matrix3 } {
   const made = makeTerrainMaterial()
   const frame = new Matrix3()
-  made.material.uniforms.goldSkyFrame = { value: frame }
+  const sky = makeGoldEnv()
+  for (const m of [made.material, made.clearMaterial]) {
+    m.uniforms.goldSkyFrame = { value: frame }
+    m.uniforms.goldEnvMap = { value: sky }
+  }
   heldSkyFrame(cameraPose, frame)
-  return { ...made, frame }
+  return { ...made, frame, dispose: () => { made.dispose(); sky.dispose() } }
 }
 
 const turn = new Matrix3()
@@ -72,41 +89,63 @@ export function heldSkyFrame(pose: Quaternion, out: Matrix3): Matrix3 {
   return out.multiplyMatrices(GOLD_SKY_FRAME, turn)
 }
 
-/** Draws again when the world camera turns, the sky's frame changes or the layers do; never otherwise. */
-function Follow({ made }: { made: ReturnType<typeof heldGenesisMaterial> }): null {
+/**
+ * The held canvas's redraws: tick() once a frame while shown. It draws (heldSkyFrame, then invalidate) only when
+ * something changed (the world camera's turn, the sky's frame, or a layer: dirty()) and the canvas can be seen
+ * (`visible`: the bag open or the pad put away hide it with CSS); a change while unseen waits until it is seen.
+ */
+export function heldFollow(frame: Matrix3, invalidate: () => void, visible: () => boolean): { tick: () => void; dirty: () => void } {
+  const pose = new Quaternion(0, 0, 0, 0)
+  const sky = new Matrix3().set(0, 0, 0, 0, 0, 0, 0, 0, 0)
+  let stale = true
+  return {
+    dirty: () => { stale = true },
+    tick: () => {
+      if (!pose.equals(cameraPose) || !sky.equals(GOLD_SKY_FRAME)) { pose.copy(cameraPose); sky.copy(GOLD_SKY_FRAME); stale = true }
+      if (!stale || !visible()) return
+      stale = false
+      heldSkyFrame(cameraPose, frame)
+      invalidate()
+    },
+  }
+}
+
+/** Whether the box can be seen: not hidden by its own style or by the page's (the bag open, the pad put away). */
+function seen(el: unknown): boolean {
+  if (typeof Element === 'undefined' || !(el instanceof Element)) return true
+  return getComputedStyle(el).visibility !== 'hidden'
+}
+
+/** Runs heldFollow while shown, never while hidden. */
+function Follow({ made, shown, box }: { made: ReturnType<typeof heldGenesisMaterial>; shown: boolean; box: { current: unknown } }): null {
   const invalidate = useThree((s) => s.invalidate)
   const glow = useLayers((l) => l.glow)
   const shading = useLayers((l) => l.blockShading)
   const headlamp = useLayers((l) => l.headlamp)
-  useEffect(() => { made.setView(HELD_UNIT, glow, shading, headlamp); invalidate() }, [made, glow, shading, headlamp, invalidate])
-  const was = useMemo(() => ({ pose: new Quaternion(0, 0, 0, 0), sky: new Matrix3().set(0, 0, 0, 0, 0, 0, 0, 0, 0) }), [])
+  const follow = useMemo(() => heldFollow(made.frame, invalidate, () => seen(box.current)), [made, invalidate, box])
+  useEffect(() => { made.setView(HELD_UNIT, glow, shading, headlamp); follow.dirty() }, [made, follow, glow, shading, headlamp])
   useEffect(() => {
+    if (!shown) return
+    follow.dirty()
     let raf = 0
-    const tick = (): void => {
-      if (!was.pose.equals(cameraPose) || !was.sky.equals(GOLD_SKY_FRAME)) {
-        was.pose.copy(cameraPose); was.sky.copy(GOLD_SKY_FRAME)
-        heldSkyFrame(cameraPose, made.frame)
-        invalidate()
-      }
-      raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
+    const loop = (): void => { follow.tick(); raf = requestAnimationFrame(loop) }
+    raf = requestAnimationFrame(loop)
     return () => cancelAnimationFrame(raf)
-  }, [made, was, invalidate])
+  }, [follow, shown])
   return null
 }
 
-function Held(): JSX.Element {
+function Held({ shown, box }: { shown: boolean; box: { current: unknown } }): JSX.Element {
   const made = useMemo(() => heldGenesisMaterial(), [])
   const geo = useMemo(() => heldGenesisGeometry(), [])
   useEffect(() => () => { geo.dispose(); made.dispose() }, [geo, made])
   return (
     <>
-      <Follow made={made} />
+      <Follow made={made} shown={shown} box={box} />
       <group position={[0, 0, -FIT.depth]} rotation={[TILT, TURN, LEAN, 'XYZ']}>
         <group scale={FIT.scale}>
           <group position={[-FIT.centre[0], -FIT.centre[1], -FIT.centre[2]]}>
-            <mesh geometry={geo} material={made.material} />
+            <mesh geometry={geo} material={made.material} dispose={null} />
           </group>
         </group>
       </group>
@@ -115,17 +154,25 @@ function Held(): JSX.Element {
   )
 }
 
-/** The carried Genesis shard, in the carried block's box: TerrainView.tsx HeldBlock draws it in place of the CSS cube. */
-export function HeldGenesis({ walking, dip }: { walking: boolean; dip: number }): JSX.Element {
-  const kept = useCanvasKept(true)
+/**
+ * The carried Genesis shard's canvas (TerrainView.tsx mounts it while you own one; HeldBlock draws only its glow).
+ * Hidden in its place for another slot, its canvas kept (scene/canvasKeep.ts), as HeldCharge's is.
+ */
+export function HeldGenesis({ shown = true }: { shown?: boolean }): JSX.Element {
+  const walking = useWalk((w) => w.behind > 0 || w.open !== null)
+  const counts = useTerrain((s) => s.inventory.counts)
+  // A dip each time what you carry changes by a mine or a place, as the carried block's (TerrainView.tsx HeldBlock).
+  const dip = useThrottledBump(counts, DIP_MS)
+  const kept = useCanvasKept(shown)
+  const box = useRef<unknown>(null)
   return (
-    <div className={`terrain-held terrain-held--genesis${walking ? ' is-walking' : ''}`} aria-hidden>
+    <div ref={box as never} className={`terrain-held terrain-held--genesis${walking ? ' is-walking' : ''}`} aria-hidden style={shown ? undefined : { visibility: 'hidden' }}>
       <div className={`terrain-held-charge__dip${dip ? (dip % 2 ? ' is-dip-a' : ' is-dip-b') : ''}`}>
         <div className="terrain-held-charge__sway">
           <div className="terrain-held-charge__view">
             {kept && (
             <Canvas dpr={heldDpr()} frameloop="demand" gl={{ alpha: true, antialias: false, premultipliedAlpha: true, stencil: true }} camera={{ fov: HELD_FOV, near: 0.05, far: 40, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
-              <Held />
+              <Held shown={shown} box={box} />
             </Canvas>
             )}
           </div>

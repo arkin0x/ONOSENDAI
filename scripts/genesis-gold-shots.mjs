@@ -12,7 +12,8 @@
  *   PLAYWRIGHT_BROWSERS_PATH=/data/claude/ms-playwright node scripts/genesis-gold-shots.mjs [http://localhost:5419/] [out dir]
  * Env: EYE_Y (the row's height over the floor's top layer, default 1), NEAR (blocks from your head to the row, default 3),
  * WORLD_NEAR (the same for the turned shot, default 5), GLOW=0 (GLOW off, to see the strips with no bloom over them),
- * ONLY=phone|desktop, HELD=1 (instead, a Genesis shard in hand with the placed one in view: held-<size>.png).
+ * ONLY=phone|desktop, HELD=1 (instead, a Genesis shard in hand with the placed one in view: held-<size>.png, after
+ * another slot and back, held-away-<size>.png between).
  */
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
@@ -95,7 +96,15 @@ for (const size of SIZES) {
       t.useTerrain.setState((st) => { const hotbar = [...st.inventory.hotbar]; hotbar[1] = 197; return { inventory: { ...st.inventory, hotbar, counts: { ...st.inventory.counts, 197: 5 }, slot: 1 } } })
     })
     await page.waitForTimeout(6000)
+    await page.getByRole('button', { name: 'Hide panels' }).click({ timeout: 1500, force: true }).catch((e) => console.log(`panels: ${e.message.split('\n')[0]}`))
+    await page.waitForTimeout(1000)
+    // Another slot and back (the wheel over it): hidden, then shown again, its one canvas kept.
+    const pick = (n) => page.evaluate(async (n) => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().selectSlot(n) }, n)
+    await pick(2); await page.waitForTimeout(1500)
+    await page.screenshot({ path: `${OUT}/held-away-${size.name}.png` })
+    await pick(1); await page.waitForTimeout(2500)
     await page.screenshot({ path: `${OUT}/held-${size.name}.png` })
+    console.log(`${size.name}: canvases ${await page.evaluate(() => document.querySelectorAll('canvas').length)}`)
     console.log(`${size.name}: held shot in ${OUT}`)
     await ctx.close()
     continue

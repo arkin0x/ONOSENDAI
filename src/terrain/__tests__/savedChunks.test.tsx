@@ -196,7 +196,7 @@ describe('the survey card\'s star', () => {
 })
 
 describe('SAVED CHUNKS', () => {
-  it('the CODEX\'s MINING button says how many and opens the list', async () => {
+  it('the CODEX\'s STATS button says how many and opens the list', async () => {
     starChunk(at(0, 0, 3), snap())
     starChunk(at(2, 0, 0), snap())
     const m = await mount(createElement(MiningStats))

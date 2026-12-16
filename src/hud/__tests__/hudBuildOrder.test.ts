@@ -243,7 +243,7 @@ describe('the saved panel layout (arkinox, 2026-10-10)', () => {
     usePanelLayout.setState({ order: moveBefore(moveBefore(defaultOrder(), 'relays', 'identity', 'left'), 'hidden', null, 'right') })
     const { left, right } = columns()
     expect(left).toEqual(['Brand', 'RelaysPanel', 'IdentityPanel', 'InventoryPanel', 'GamesPanel', 'AgentsPanel', 'AvatarsPanel', 'ShardsPanel', 'DiscoveredPanel', 'TargetsPanel', 'LinksPanel'])
-    // MINING is no longer in the menu: it moved into the Bag's CODEX (owner, 2026-12-14).
+    // MINING is no longer in the menu: it moved into the Bag's CODEX, under STATS (owner, 2026-12-14 and 2026-12-16).
     expect([...left, ...right]).not.toContain('MiningPanel')
     expect([...left, ...right]).not.toContain('MiningStats')
     // TUTORIAL is drawn for everyone since the tutorial went on by default (2026-11-13).

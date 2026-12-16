@@ -1,6 +1,6 @@
 /**
- * bagCodex.test.tsx - the BAG's CODEX (terrain/BagCodex.tsx; owner, 2026-12-14): GROUND, MINING and LANDMARKS; found
- * entries with their picture, name and first date, unfound ones a silhouette with no name; MINING the menu's stats
+ * bagCodex.test.tsx - the BAG's CODEX (terrain/BagCodex.tsx; owner, 2026-12-14): GROUND, STATS and LANDMARKS; found
+ * entries with their picture, name and first date, unfound ones a silhouette with no name; STATS the menu's mining stats
  * moved whole (the same store); PIN on a found entry picked.
  */
 
@@ -50,7 +50,7 @@ const has = (h: Host, c: string): boolean => cls(h).split(' ').includes(c)
 const tiles = (m: Mounted): Host[] => m.all().filter((h) => h.type === 'li' && has(h, 'codex__tile'))
 const found = (m: Mounted): Host[] => tiles(m).filter((h) => !has(h, 'is-dark'))
 const dark = (m: Mounted): Host[] => tiles(m).filter((h) => has(h, 'is-dark'))
-/** Show a section by its chip (MINING is a bag tab's word too). */
+/** Show a section by its chip. */
 async function section(m: Mounted, word: string): Promise<void> {
   const chip = m.all().find((h) => h.type === 'button' && has(h, 'codex__section') && textOf(h) === word)!
   ;(chip.props.onClick as () => void)()
@@ -121,7 +121,7 @@ describe('the CODEX tab', () => {
       const worded = m.all().filter((h) => h.type === 'button' && has(h, 'terrain-sheet__tab')).map((h) => [h.props.children].flat().filter((c) => typeof c === 'string').join(''))
       expect(worded).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'CODEX', 'MAKE'])
       const chips = m.all().filter((h) => h.type === 'button' && has(h, 'codex__section'))
-      expect(chips.map(textOf)).toEqual(['GROUND', 'MINING', 'LANDMARKS'])
+      expect(chips.map(textOf)).toEqual(['GROUND', 'STATS', 'LANDMARKS'])
       // A lucide icon on each, no emoji anywhere.
       for (const c of chips) expect(c.children.some((k) => typeof k !== 'string' && k.type === 'svg')).toBe(true)
       expect(chips.filter((h) => has(h, 'is-on')).map(textOf)).toEqual(['GROUND'])
@@ -172,12 +172,13 @@ describe('the CODEX tab', () => {
     } finally { await m.unmount() }
   })
 
-  it('MINING: the menu\'s stats, from the same record and store, SAVED CHUNKS over them and the sync line under', async () => {
+  it('STATS: the menu\'s mining stats, from the same record and store, SAVED CHUNKS over them and the sync line under', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
-      await section(m, 'MINING')
-      // MINING the bag tab and MINING the section: the section's chip is the one on.
-      expect(m.all().filter((h) => has(h, 'codex__section') && has(h, 'is-on')).map(textOf)).toEqual(['MINING'])
+      await section(m, 'STATS')
+      // The section is STATS, not a second MINING beside the bag's MINING tab (owner, 2026-12-16).
+      expect(m.all().filter((h) => has(h, 'codex__section') && has(h, 'is-on')).map(textOf)).toEqual(['STATS'])
+      expect(m.all().filter((h) => has(h, 'codex__section')).map(textOf)).not.toContain('MINING')
       const rec = miningRecordFor(ME)
       expect(totalsOf(rec).c.surveys).toBe(37)
       const tilesOf = m.all().filter((h) => has(h, 'mining__tile')).map(textOf)
@@ -281,7 +282,7 @@ describe('while the chain is read', () => {
 })
 
 describe('the MINING record read on opening', () => {
-  it('a key held here reads it in at once; a signer elsewhere (bunker, Amber, an extension) is not asked to decrypt until MINING is shown', async () => {
+  it('a key held here reads it in at once; a signer elsewhere (bunker, Amber, an extension) is not asked to decrypt until STATS is shown', async () => {
     for (const [kind, reads] of [['local', true], ['nip46', false], ['nip07', false]] as const) {
       vi.mocked(nudgeMining).mockClear()
       useCyberspace.setState({ signerKind: kind })

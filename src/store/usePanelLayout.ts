@@ -66,7 +66,7 @@ export const COLUMNS: readonly Column[] = ['left', 'right']
  *
  * `mining` was MINING (hud/MiningPanel.tsx; owner, 2026-11-27), right under
  * CREATE. It moved into the Bag's CODEX (owner, 2026-12-14: "the mining stats
- * panel moves into the codex, off the menu"): a saved order that names it
+ * panel moves into the codex, off the menu"; its STATS section, 2026-12-16): a saved order that names it
  * loses it on read (mergeOrder drops an id the defaults do not know).
  *
  * `modes` was the MODES settings panel (hud/ModesPanel.tsx, removed with it; owner, 2026-11-24). It is gone (owner, 2026-12-03:

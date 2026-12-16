@@ -41,8 +41,8 @@ import { EventData } from './EventData'
 import { PersonActions } from './PersonModal'
 import { ModalClose } from './ui/ModalClose'
 import { copyText } from '../lib/copyText'
-import { entryById, heightWords, pinsOf } from '../lib/codex'
-import { CodexArt } from './CodexArt'
+import { pinsOf } from '../lib/codex'
+import { ProfileCodex } from './ProfileCodex'
 
 /** How long to wait on the relays for the kind 0, as the editor does. */
 const FETCH_WAIT_MS = 5000
@@ -170,25 +170,8 @@ export function ProfileCardView({ pubkey, event, loading, onClose }: { pubkey: s
 
         {about && <p className="profilev__about">{about}</p>}
 
-        {/* What they pinned from their CODEX (terrain/BagCodex.tsx; lib/codex.ts PIN_FIELD), once the kind 0 is here. */}
-        {pins.length > 0 && (
-          <section className="profilev__codex" aria-label="Codex">
-            <h3 className="profilev__codex-head">CODEX</h3>
-            <ul className="codex__grid profilev__codex-grid">
-              {pins.map((id) => {
-                const entry = entryById(id)
-                return entry && (
-                  <li key={id} className="codex__tile" title={entry.kind === 'famous' ? `${entry.name} · Block ${heightWords(entry.height)}` : entry.name}>
-                    <span className="codex__hit">
-                      <CodexArt entry={entry} found />
-                      <span className="codex__name">{entry.name}</span>
-                    </span>
-                  </li>
-                )
-              })}
-            </ul>
-          </section>
-        )}
+        {/* What they pinned from their CODEX, once the kind 0 is here. */}
+        <ProfileCodex pubkey={pubkey} pins={pins} />
 
         {(website || lightning || operator) && (
           <dl className="profilev__facts">

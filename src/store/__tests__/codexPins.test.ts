@@ -2,7 +2,8 @@
  * codexPins.test.ts - pinning a CODEX entry to your profile (store/codexPins.ts): your newest kind 0 with one more
  * field, everything else in it kept (a later version's pins too), signed once, sent to the main relay and kept in
  * this device's profile cache. Nothing is signed in LOCAL, with no profile found, when the main relay or every other
- * relay went unheard, when the copy read is older than the one held, past 12 pins, over the relay's size, or while
+ * relay went unheard, when the copy read is older than the one held, past 12 pins, over the relay's size, when the
+ * pins field is there and not a list, or while
  * a pin is on its way; an identity switched mid-sign sends nothing.
  */
 
@@ -114,6 +115,17 @@ describe('pinning to your profile', () => {
     expect(w.signed).toHaveLength(0)
     await togglePin('rare:42')
     expect(JSON.parse(w.signed[0]!.content)[PIN_FIELD]).toEqual(twenty.filter((p) => p !== 'rare:42'))
+  })
+
+  it('a pins field that is not a list (another client\'s) is never replaced: refused unsigned, and said so', async () => {
+    for (const odd of ['rare:42', { a: 1 }, null, 7]) {
+      forgetPins()
+      const w = world({ profile: kind0({ name: 'x', [PIN_FIELD]: odd }) })
+      await togglePin('rare:42')
+      expect(w.signed).toHaveLength(0)
+      expect(w.sent).toHaveLength(0)
+      expect(useCodexPins.getState().said).toBe(PIN_WORDS.foreign)
+    }
   })
 
   it('nothing is signed or sent in LOCAL (and nothing said), with no profile found, or when the main relay did not answer', async () => {

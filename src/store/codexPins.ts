@@ -79,6 +79,7 @@ export const PIN_WORDS = {
   tooBig: 'Your profile is too large for the relay',
   refused: 'The relay did not take it',
   unsigned: 'Not signed, so nothing changed',
+  foreign: 'Your profile holds pins in another form',
 } as const
 
 /** The most a kind 0 may weigh on the main relay, signed (its limit, 8 KB). */
@@ -160,6 +161,7 @@ export async function togglePin(id: string): Promise<void> {
     const content = parseContent(event.content)
     if (!content) { say(PIN_WORDS.unread); return }
     const was = pinListOf(content)
+    if (!was) { say(PIN_WORDS.foreign); return }
     const shown = pinsOf(content)
     if (!was.includes(id) && was.length >= MAX_PINS) { useCodexPins.setState({ pins: shown, loaded: true }); say(PIN_WORDS.full); return }
     const written = withPins(content, togglePinIn(was, id))

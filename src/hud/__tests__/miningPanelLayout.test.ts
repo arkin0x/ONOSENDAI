@@ -65,7 +65,7 @@ function seed(): void {
 function page(): string {
   const panel = renderToString(createElement(MiningStats))
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${CSS}</style></head>`
-    + `<body><div class="terrain-sheet"><div class="terrain-sheet__card terrain-sheet__card--bag chamfered"><div class="terrain-sheet__body terrain-sheet__body--codex"><div class="codex"><div class="codex__scroll codex__scroll--mining">${panel}</div></div></div></div></div></body></html>`
+    + `<body><div class="terrain-sheet"><div class="terrain-sheet__card terrain-sheet__card--bag chamfered"><div class="terrain-sheet__body terrain-sheet__body--codex"><div class="codex"><div class="codex__scroll codex__scroll--stats">${panel}</div></div></div></div></div></body></html>`
 }
 
 describe('MINING renders the numbers', () => {

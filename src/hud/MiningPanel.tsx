@@ -1,5 +1,5 @@
 /**
- * MiningPanel.tsx - MINING, now the CODEX's MINING section in the Bag (owner, 2026-12-14: "the mining stats panel
+ * MiningPanel.tsx - MINING, now the CODEX's STATS section in the Bag (owner, 2026-12-14: "the mining stats panel
  * moves into the codex, off the menu"; terrain/BagCodex.tsx). It was a panel in the menu (owner, 2026-11-27: "Add a
  * Mining panel in the menu. track how many surveys we've done. think of other helpful stats we could track. track
  * them in 30078 so they are accessible on any device"); the numbers, the store and the sync are the same.
@@ -104,7 +104,7 @@ function Group({ icon, title, pairs = false, children }: { icon: ReactNode; titl
   )
 }
 
-/** MINING's stats, the SAVED CHUNKS button over them and the sync line under them: the CODEX's MINING section. */
+/** MINING's stats, the SAVED CHUNKS button over them and the sync line under them: the CODEX's STATS section. */
 export function MiningStats(): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
   const live = useCyberspace((s) => s.live)

@@ -29,12 +29,12 @@ import { xyzOfHex } from './coordFast'
 import type { ActionEvent } from './events'
 import { RARE_TIERS } from './sfxFiles'
 
-export type CodexSection = 'ground' | 'mining' | 'landmarks'
+export type CodexSection = 'ground' | 'stats' | 'landmarks'
 
 /** The sections, in the tab's order. */
 export const CODEX_SECTIONS: ReadonlyArray<{ id: CodexSection; word: string }> = [
   { id: 'ground', word: 'GROUND' },
-  { id: 'mining', word: 'MINING' },
+  { id: 'stats', word: 'STATS' },
   { id: 'landmarks', word: 'LANDMARKS' },
 ]
 
@@ -210,11 +210,13 @@ export function pinsOf(content: Record<string, unknown> | null): string[] {
 /**
  * The pinned list in a kind 0's content exactly as it is: every entry, strings this version knows or not, anything
  * else, repeats, and past MAX_PINS, untouched (a later version's or another client's), so a pin or an unpin here
- * changes nothing but the one id it adds or takes. Not a list: none.
+ * changes nothing but the one id it adds or takes. No field: empty. A field that is not a list: null, and the caller
+ * refuses to pin, so what another client wrote there is never replaced.
  */
-export function pinListOf(content: Record<string, unknown> | null): unknown[] {
-  const raw = content?.[PIN_FIELD]
-  return Array.isArray(raw) ? [...raw] : []
+export function pinListOf(content: Record<string, unknown> | null): unknown[] | null {
+  if (!content || !(PIN_FIELD in content)) return []
+  const raw = content[PIN_FIELD]
+  return Array.isArray(raw) ? [...raw] : null
 }
 
 /** `list` with `id` added at its end, or every copy of it taken off when it is there (MAX_PINS is the caller's). */

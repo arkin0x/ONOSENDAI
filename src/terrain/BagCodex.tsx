@@ -6,8 +6,9 @@
  * Three sections, as buttons that act as tabs (hud/ui/ChipTabs.tsx, the bag's one look for a row under its tabs):
  * - GROUND: the nebula tiers you have stood in, blue and red, faint haze to core (#1276), and the rare blocks you
  *   have mined, Glowcore to Genesis shard.
- * - MINING: the menu's MINING stats, moved here whole (hud/MiningPanel.tsx MiningStats): the same numbers, the same
- *   store and sync (store/miningStats.ts), SAVED CHUNKS over them.
+ * - STATS: the menu's MINING stats, moved here whole (hud/MiningPanel.tsx MiningStats): the same numbers, the same
+ *   store and sync (store/miningStats.ts), SAVED CHUNKS over them. Named STATS so it is not a second MINING beside
+ *   the bag's MINING tab (owner, 2026-12-16). The section shown is kept in memory only, so no saved state names it.
  * - LANDMARKS: the famous blocks (genesis, the halvings, the Cyber City) and every Bitcoin landfall you arrived at.
  *
  * An entry found: its picture, its name, and when you first found it. Not found: its silhouette alone, the name kept
@@ -25,7 +26,7 @@
  */
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { Landmark, Layers, Pickaxe, Pin, PinOff } from 'lucide-react'
+import { ChartColumn, Landmark, Layers, Pin, PinOff } from 'lucide-react'
 import {
   CODEX_SECTIONS, FAMOUS_BLOCKS, NEBULA_ENTRIES, RARE_ENTRIES, heightWords, landfallEntry, landfallsOf, rareFirstKey,
   type Arrival, type ChainFinds, type CodexEntry, type CodexSection,
@@ -41,7 +42,7 @@ import { CodexArt } from '../hud/CodexArt'
 import { MiningStats, dateWords } from '../hud/MiningPanel'
 import { useEscape } from '../hooks/useEscape'
 
-const ICONS = { ground: Layers, mining: Pickaxe, landmarks: Landmark } as const
+const ICONS = { ground: Layers, stats: ChartColumn, landmarks: Landmark } as const
 
 const SECTION_TABS: ReadonlyArray<ChipTab<CodexSection>> = CODEX_SECTIONS.map((s) => ({ id: s.id, label: s.word, icon: ICONS[s.id] }))
 
@@ -73,9 +74,9 @@ export function BagCodex(): JSX.Element {
   }, [me, events])
   // Your pins, as your profile says (a read, never a signature): again on going LIVE, so PIN comes on there.
   useEffect(() => { startCodexPins(); void loadPins() }, [me, live])
-  // The rare blocks' dates are the MINING record's: the other devices' read in (never a write), as MINING does. Only
+  // The rare blocks' dates are the MINING record's: the other devices' read in (never a write), as STATS does. Only
   // for a key held here: a signer elsewhere (a bunker, Amber, an extension) would be asked to decrypt it, so for one
-  // the record is read when MINING is shown, as before.
+  // the record is read when STATS is shown, as before.
   useEffect(() => { if (me && useCyberspace.getState().signerKind === 'local') nudgeMining('panel') }, [me])
   useEscape('modal', picked !== null, () => setPicked(null))
   return (
@@ -83,15 +84,15 @@ export function BagCodex(): JSX.Element {
       <div className="codex__bar">
         <ChipTabs tabs={SECTION_TABS} value={section} onChange={show} label="Codex sections" className="codex__sections" tabClass="bagshards__chip codex__section" dataName="section" />
       </div>
-      {section === 'mining'
-        ? <div className="codex__scroll codex__scroll--mining"><MiningStats /></div>
+      {section === 'stats'
+        ? <div className="codex__scroll codex__scroll--stats"><MiningStats /></div>
         : <EntriesSection section={section} picked={picked} onPick={setPicked} />}
     </div>
   )
 }
 
 /** GROUND or LANDMARKS: the pin line, then the entries in their groups. */
-function EntriesSection({ section, picked, onPick }: { section: Exclude<CodexSection, 'mining'>; picked: string | null; onPick: (id: string | null) => void }): JSX.Element {
+function EntriesSection({ section, picked, onPick }: { section: Exclude<CodexSection, 'stats'>; picked: string | null; onPick: (id: string | null) => void }): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
   const owner = useCodexFinds((s) => s.owner)
   const finds = useCodexFinds((s) => s.finds)
@@ -154,7 +155,7 @@ export function heldLandfalls(held: Held, owner: string, all: readonly Arrival[]
 }
 
 /** A section's groups and their tiles: `finds` null when the chain read is not yours (yet). */
-function groupsOf(section: Exclude<CodexSection, 'mining'>, me: string, finds: ChainFinds | null, landfalls: { shown: Arrival[]; count: number }): Group[] {
+function groupsOf(section: Exclude<CodexSection, 'stats'>, me: string, finds: ChainFinds | null, landfalls: { shown: Arrival[]; count: number }): Group[] {
   const firsts = finds?.firsts ?? {}
   const groups: Group[] = []
   if (section === 'ground') {

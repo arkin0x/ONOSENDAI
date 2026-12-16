@@ -209,12 +209,12 @@ interface ViewFlyState {
   strafe: FlyDir
   vert: FlyDir
   /**
-   * Enter or HOP HERE held, bringing the cursor along (bringCursorDown; owner item 58): HOP HERE keeps its look while
+   * Space or HOP HERE held, bringing the cursor along (bringCursorDown; owner item 58): HOP HERE keeps its look while
    * pressed, wherever the cursor lands (hud/TouchControls.tsx). Null when neither holds it.
    */
   bring: 'key' | 'pointer' | null
   /**
-   * Where a press of Enter or HOP HERE would put the cursor now: the gibson the view centres on, while the view is a
+   * Where a press of Space or HOP HERE would put the cursor now: the gibson the view centres on, while the view is a
    * cell or more off the cursor and the cursor does not follow it (scene/ViewFly.ts); null otherwise. HOP HERE stands
    * ready, and says TOO FAR, for this; the recenter button shows while it is set.
    */
@@ -354,14 +354,14 @@ export const viewFollow = { cursor: false }
 
 /**
  * Bring the cursor to where the view is (scene/ViewFly.ts registers how): what a fly would have landed it on, the
- * camera staying exactly where it is. Asked on Enter's or HOP HERE's press, before the hop's hold works its route out.
+ * camera staying exactly where it is. Asked on Space's or HOP HERE's press, before the hop's hold works its route out.
  */
 let bringer: (() => void) | null = null
 export function setCursorBringer(fn: (() => void) | null): void {
   bringer = fn
 }
 
-/** Enter or HOP HERE went down: the cursor comes to the view now, and stays with it while held (scene/ViewFly.ts). */
+/** Space or HOP HERE went down: the cursor comes to the view now, and stays with it while held (scene/ViewFly.ts). */
 export function bringCursorDown(via: 'key' | 'pointer'): void {
   if (useViewFly.getState().bring !== via) useViewFly.setState({ bring: via })
   bringer?.()
@@ -378,7 +378,7 @@ export function bringCursorUp(via?: 'key' | 'pointer'): void {
   if (held !== null && (via === undefined || held === via)) useViewFly.setState({ bring: null })
 }
 
-/** Whether Enter or HOP HERE holds the cursor with the camera now. */
+/** Whether Space or HOP HERE holds the cursor with the camera now. */
 export function bringingCursor(): boolean {
   return useViewFly.getState().bring !== null
 }

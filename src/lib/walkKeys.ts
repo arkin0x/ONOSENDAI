@@ -15,8 +15,8 @@
  * | S | back | the stick pushed down |
  * | A / D | left / right | the stick pushed left or right |
  * | Space | up one cell, the view's up | JUMP (hud/TouchControls.tsx walkPad) |
- * | F | down one cell, the view's down; a quick double press switches gravity past the tour | DOWN |
- * | C / R | down / up one cell as Space and F, on the teaching list only, and R not on its TERRAIN steps, where it is SMASH (terrain/TerrainView.tsx); past the tour R is SMASH and C the CHAT (owner, 2026-12-12; hooks/useKeyboard.ts walkStep) | (none) |
+ * | C | down one cell, the view's down; a quick double press switches gravity past the tour | DOWN |
+ * | F / R | down / up one cell as C and Space, on the teaching list only, and F not on its TERRAIN steps, where it is SMASH (terrain/TerrainView.tsx); past the tour F is SMASH and R nothing (owner, 2026-12-15: "F should be smash. C should be down. R - unmapped."; hooks/useKeyboard.ts walkStep) | (none) |
  * | W or S with A or D held | 45 degrees to that side of the way you face | the stick pushed on a diagonal (the nearest of 8 ways, lib/walkStick.ts) |
  * | Shift held | run (store/walkHold.ts runHeld; owner, 2026-12-01), with any of the above | the stick pushed to its edge (lib/walkStick.ts STICK_RUN_FROM) |
  *
@@ -70,7 +70,7 @@ export interface HeldDir {
  */
 export const JUMP_FOLLOWS_VIEW = true
 
-/** The keys whose vertical is the view's: Space and F, and R and C where they are up and down (the teaching list, less R on its TERRAIN steps). */
+/** The keys whose vertical is the view's: Space and C, and R and F where they are up and down (the teaching list, less F on its TERRAIN steps). */
 const VIEW_VERTICAL_KEYS: ReadonlySet<string> = new Set(['Space', 'KeyC', 'KeyR', 'KeyF'])
 
 /** Whether the WALK key `code` moves along the view's up (Space, C, R, F) rather than the camera's (none now). */

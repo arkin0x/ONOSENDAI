@@ -92,11 +92,12 @@ describe('the tour\'s Space and Shift fly the view in VIEW; past it W A S D, Spa
     // R and F just move the cursor, no fly branch.
     expect(src).toMatch(/if \(event\.code === 'KeyR' \|\| event\.code === 'KeyF'\) \{[\s\S]*?store\.moveCursor\(moveDirection\(axes, MOVE_KEYS\[event\.code\]\)\)/)
     expect(src).not.toMatch(/canFly\(store, building\)\) \{\s*useViewFly\.getState\(\)\.setKey\(event\.code === 'KeyR'/)
-    // Keyup and blur release the key fly; HOP HERE's hold ends on Enter's keyup (store/hopHold.ts).
+    // Keyup and blur release the key fly; HOP HERE's hold ends on its key's keyup (store/hopHold.ts): Space past the
+    // tour, Enter on it (owner, 2026-12-15).
     expect(src).toMatch(/flyKeyUp\(event\.code\)\n/)
     expect(src).toMatch(/if \(event\.code === 'Space'\) tourFlyUp\(1\)\n/)
-    // Enter let go: the hold ends and the cursor stays where it was left (store/hopHold.ts liftHopHold, owner item 58).
-    expect(src).toMatch(/event\.code === 'Enter'[^\n]*\) liftHopHold\('key'\)/)
+    // The hold's key let go: the hold ends and the cursor stays where it was left (store/hopHold.ts liftHopHold, owner item 58).
+    expect(src).toMatch(/const up = event\.code === 'Space' \? 'Space' : isEnter\(event\) \? 'Enter' : null\n\s*if \(up !== null && up === hopKey\) \{ hopKey = null; liftHopHold\('key'\) \}/)
     expect(src).toMatch(/window\.addEventListener\('blur', flyKeysReleased\)/)
   })
 

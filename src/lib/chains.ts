@@ -425,8 +425,8 @@ const CHAIN_READ = { evenHung: true, perRelay: true }
 export async function fetchChainEvents(pubkey: string, knownSpawnId?: string, have: NostrEvent[] = [], since?: number, opts: ChainPageOptions = {}): Promise<NostrEvent[]> {
   // Only your own catch-up (it gives a deadline) asks as a catch-up
   // (catchUpAsker); every other read of a chain (a neighbor's, a spectated
-  // one, a tracked one, the look before publishing) keeps the plain pages
-  // and MAX_CHAIN_PAGES.
+  // one, a tracked one, compareUnpublished) asks plain pages, link-sized
+  // (plainPageAsk), from the relays that hold it, up to PLAIN_MAX_PAGES.
   if (opts.deadline !== undefined) {
     const ask = catchUpAsker(pubkey, { ...opts, maxPages: opts.maxPages ?? CATCH_UP_MAX_PAGES })
     const { got, whole } = await gatherChain(async (f) => mergeAnswers(await ask(f, CHAIN_CHECK_MS, CHAIN_READ)), (e) => e, mergeEvents, pubkey, knownSpawnId, have, ownEvents, since,
@@ -435,9 +435,17 @@ export async function fetchChainEvents(pubkey: string, knownSpawnId?: string, ha
     return got
   }
   // Link-sized pages (plainPageAsk), and pages enough that a chain as long as the relay's cap allowed before still fits.
-  const ask = plainPageAsk((f) => query(f, { ...CHAIN_READ, offThread: true, onAnswers: opts.onAnswers }))
+  // The pages ask only the relays that sent some of this chain (review of #1291): more, smaller pages must not each
+  // wait for a relay that holds none of it, or one that hung (CHAIN_READ asks even those).
+  const holders = new Set<string>()
+  const read = (only?: string[]) => (f: Filter): Promise<NostrEvent[]> => query(f, {
+    ...CHAIN_READ, offThread: true, ...(only ? { only } : {}),
+    onAnswers: (answers) => { for (const a of answers) if (a.events.length > 0) holders.add(a.url); opts.onAnswers?.(answers) },
+  })
+  const ask = plainPageAsk(read())
+  const pageAsk = plainPageAsk((f) => read(holders.size > 0 ? [...holders] : undefined)(f))
   const { got, whole } = await gatherChain(ask, (e) => e, mergeEvents, pubkey, knownSpawnId, have, ownEvents, since,
-    undefined, { ask, maxPages: PLAIN_MAX_PAGES })
+    undefined, { ask: pageAsk, maxPages: PLAIN_MAX_PAGES })
   if (!whole) throw new ChainGapError(got)
   return got
 }
@@ -449,17 +457,19 @@ export async function fetchChainEvents(pubkey: string, knownSpawnId?: string, ha
 export const PLAIN_MAX_PAGES = Math.ceil((MAX_CHAIN_PAGES * 500) / CATCH_UP_PAGE_MIN)
 
 /**
- * A plain chain read (another player's chain: a neighbor's, a spectated or tracked one; and the look before
- * publishing) in link-sized pages (owner's relay trouble, 2026-12-09). It asked with no limit, so every relay sent
+ * A plain chain read (another player's chain: a neighbor's, a spectated or tracked one; and the comparison of your
+ * own chain with one unpublished, selfSync.ts compareUnpublished) in link-sized pages (owner's relay trouble, 2026-12-09). It asked with no limit, so every relay sent
  * its cap, 500 moves (about 4 MB), and the relay answers one socket in order: a move's OK, the move check and
  * comments waited behind the whole page, timed out, and read as a dead socket. Now each question asks for
- * catchUpPageSize moves (your own catch-up's page: 150 to start, fitted to the link it measured), so what is urgent
+ * catchUpPageSize moves (your own catch-up's page, fitted to the link it measured; 150 at most), so what is urgent
  * waits behind one small page. A chain is whole by its links (events.ts chainGap), not by a page's size: the hole
  * loop asks the next, older page, so a smaller page only means more of them. A read of missing events by id is left
  * as it was.
  */
 export function plainPageAsk<T>(ask: (f: Filter) => Promise<T>): (f: Filter) => Promise<T> {
-  return (f) => ask(f.ids ? f : { ...f, limit: catchUpPageSize() })
+  // At most CATCH_UP_PAGE: the size is fitted to your own catch-up's pages from the canonical relay alone, and a plain
+  // read asks every relay holding the chain at once over the same link (review of #1291).
+  return (f) => ask(f.ids ? f : { ...f, limit: Math.min(catchUpPageSize(), CATCH_UP_PAGE) })
 }
 
 /** `p` (when there is one), or PAGING_WAIT_MS, whichever ends first. Never rejects. */

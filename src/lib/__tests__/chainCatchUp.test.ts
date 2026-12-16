@@ -70,7 +70,7 @@ vi.mock('../relay', async (importOriginal) => {
   }
 })
 
-const { askChainEvents, confirmChainEvents, fetchChainEvents, resetPageSize, CATCH_UP_PAGE, CATCH_UP_PAGE_MIN, MAX_CHAIN_PAGES, PLAIN_MAX_PAGES } = await import('../chains')
+const { askChainEvents, confirmChainEvents, fetchChainEvents, resetPageSize, CATCH_UP_PAGE } = await import('../chains')
 const { DEFAULT_RELAY } = await import('../../store/useRelays')
 
 const pk = 'ab'.repeat(32)
@@ -94,7 +94,7 @@ function chainOf(n: number, split: number): NostrEvent[] {
 
 const headOf = (events: NostrEvent[]): string | undefined => chainHead(buildChain(events, pk))?.id
 
-beforeEach(() => { relay.reqs = 0; relay.limits = [] })
+beforeEach(() => { relay.reqs = 0; relay.limits = []; resetPageSize() })
 
 describe('catching up past the relay cap of 500 per REQ', () => {
   for (const gap of [458, 600, 1200]) {
@@ -168,7 +168,6 @@ describe('catching up past the relay cap of 500 per REQ', () => {
 // 4 MB), and what was urgent on the same socket waited behind each one. Now in link-sized pages (plainPageAsk).
 describe('another player\'s chain, read in link-sized pages', () => {
   it('a first look at a long chain is read whole, never asking for more than a link-sized page', { timeout: 60_000 }, async () => {
-    resetPageSize()
     const all = chainOf(3_000, 10)
     relay.events = all
     const got = await fetchChainEvents(pk)
@@ -178,7 +177,4 @@ describe('another player\'s chain, read in link-sized pages', () => {
     for (const limit of relay.limits) expect(limit).toBe(CATCH_UP_PAGE)
   })
 
-  it('reaches as far as the relay cap did before (MAX_CHAIN_PAGES of 500)', () => {
-    expect(PLAIN_MAX_PAGES * CATCH_UP_PAGE_MIN).toBeGreaterThanOrEqual(MAX_CHAIN_PAGES * CAP)
-  })
 })

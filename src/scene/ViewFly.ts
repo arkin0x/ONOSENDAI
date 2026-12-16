@@ -67,7 +67,7 @@ import { alignedOrigin, samePosition, useCyberspace } from '../store/useCyberspa
 import { useBuilder } from '../store/useBuilder'
 import { useTv } from '../store/useTv'
 import { aimCentres, GRID_RADIUS, placeCentre, type AxisName, type Position, type ViewAxes } from '../lib/space'
-import { bringingCursor, canFly, flyAsked, flyDir, FlyGesture, flySight, landingOf, PINCH_SLOP_PX, setCursorBringer, setFlyLander, setFlyLanding, setFlyStopper, takeSteer, useViewFly, viewFollow } from '../lib/viewFly'
+import { bringingCursor, canFly, flyAsked, flyDir, FlyGesture, landingOf, PINCH_SLOP_PX, setCursorBringer, setFlyLander, setFlyLanding, setFlyStopper, takeSteer, useViewFly, viewFollow } from '../lib/viewFly'
 import { cursorGlide, ease, FlightPivot, nearShift, OFFSET_EPS, PanGesture, PIVOT_EASE_MS, sceneTouch, setViewCentre, setViewPanned, ViewOffset, type Vec3Out } from '../lib/viewCamera'
 import { ORBIT_MIN_DISTANCE } from './camera'
 
@@ -305,27 +305,25 @@ export class ViewRigOffset {
     }
 
     const dir = flies ? flyDir() : 0
-    // "Identical to the MAIN mode movement" (owner, 2026-12-04), and MAIN walks level: keyboard and mouse fly along the
-    // ground the camera faces, its yaw and never its pitch (W and S, and a fly button pressed with a mouse; looking
-    // straight down, the way the top of the screen points; review of #1118 round 2, B: the orb that says W goes where
-    // W goes). Touch flies along the line of sight, pitch and all, as before #1118 (owner, 2026-12-04, revised: touch
-    // has no Space or C, so on a phone you look down and fly to descend): a two- or three-finger fly, the pad's FAR and
-    // NEAR held, and a fly button pressed by a finger (lib/viewFly.ts flySight, per press). A and D (strafe) go along
-    // the camera's right laid level; Space and C (vert) straight up and down the view's up (render y, the compass up,
-    // as MAIN's Space and C). All of them one line, so a diagonal is no faster than a straight fly.
+    // Forward and back go where you look, pitch and all, from every input: W and S, the fly buttons (finger, mouse or
+    // pen), the pad's FAR and NEAR and a two- or three-finger fly (owner, 2026-12-15: "in VIEW mode, when NUDGE is
+    // closed, my forward and backward should go in the direction I'm looking. Right now it only goes forward/backward
+    // along the XZ plane"; W and S flew level since 2026-12-04, touch never did). With NUDGE open W and S step the
+    // cursor instead (hooks/useKeyboard.ts), as before. A and D (strafe) go along the camera's right laid level;
+    // Space, R and F (vert) straight up and down the view's up (render y, the compass up, as MAIN's). All of them one
+    // line, so a diagonal is no faster than a straight fly.
     const f = useViewFly.getState()
     const strafe = flies ? f.strafe : 0
     const vert = flies ? f.vert : 0
     this.flying = dir !== 0 || strafe !== 0 || vert !== 0
     if (this.flying) {
       move.set(0, 0, 0)
-      const sight = dir !== 0 && flySight(f)
-      if (sight) {
+      if (dir !== 0) {
         // The line of sight, pitch and all.
         look.copy(cam.target).sub(cam.position)
         if (look.lengthSq() > 0) move.addScaledVector(look.normalize(), dir)
       }
-      if ((dir !== 0 && !sight) || strafe !== 0) {
+      if (strafe !== 0) {
         // The ground the camera faces: its line of sight laid level, or straight down, the top of its screen laid level.
         look.copy(cam.target).sub(cam.position).setY(0)
         if (look.lengthSq() < 1e-6 * Math.max(1, cam.position.distanceToSquared(cam.target))) look.set(0, 1, 0).applyQuaternion(cam.quaternion).setY(0)
@@ -333,7 +331,7 @@ export class ViewRigOffset {
           look.normalize()
           // Right is the ground direction turned a quarter: forward x up.
           right.set(-look.z, 0, look.x)
-          move.addScaledVector(look, sight ? 0 : dir).addScaledVector(right, strafe)
+          move.addScaledVector(right, strafe)
         }
       }
       move.y += vert

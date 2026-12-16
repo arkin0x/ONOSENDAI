@@ -209,12 +209,6 @@ interface ViewFlyState {
   strafe: FlyDir
   vert: FlyDir
   /**
-   * The fly button's press came from a finger (pointerType 'touch'), so it flies along the line of sight; a mouse's
-   * or a pen's flies level, as W and S do (owner, 2026-12-04, revised on #1118: touch has no Space or C, so on a
-   * phone you look down and fly to descend). Set per press from the input that started it, not from the device.
-   */
-  buttonTouch: boolean
-  /**
    * Space or HOP HERE held, bringing the cursor along (bringCursorDown; owner item 58): HOP HERE keeps its look while
    * pressed, wherever the cursor lands (hud/TouchControls.tsx). Null when neither holds it.
    */
@@ -227,8 +221,8 @@ interface ViewFlyState {
   bringTo: Position | null
   setBringTo: (to: Position | null) => void
   setFlown: (flown: boolean) => void
-  /** The fly button's way, and whether a finger pressed it (buttonTouch). */
-  setButton: (dir: FlyDir, touch?: boolean) => void
+  /** The fly button's way. */
+  setButton: (dir: FlyDir) => void
   setPad: (dir: FlyDir) => void
   setKey: (dir: FlyDir) => void
   setTouch: (dir: FlyDir) => void
@@ -244,7 +238,6 @@ export const useViewFly = create<ViewFlyState>((set, get) => ({
   flown: false,
   strafe: 0,
   vert: 0,
-  buttonTouch: false,
   bring: null,
   bringTo: null,
   setBringTo: (bringTo) => {
@@ -253,11 +246,7 @@ export const useViewFly = create<ViewFlyState>((set, get) => ({
     set({ bringTo })
   },
   setFlown: (flown) => { if (get().flown !== flown) set({ flown }) },
-  setButton: (button, touch = false) => {
-    const buttonTouch = button !== 0 && touch
-    const g = get()
-    if (g.button !== button || g.buttonTouch !== buttonTouch) set({ button, buttonTouch })
-  },
+  setButton: (button) => { if (get().button !== button) set({ button }) },
   setPad: (pad) => { if (get().pad !== pad) set({ pad }) },
   setKey: (key) => { if (get().key !== key) set({ key }) },
   setTouch: (touch) => { if (get().touch !== touch) set({ touch }) },
@@ -267,19 +256,6 @@ export const useViewFly = create<ViewFlyState>((set, get) => ({
 /** The way being flown now, from whichever asks. */
 export function flyDir(s: Pick<ViewFlyState, 'button' | 'touch'> & Partial<Pick<ViewFlyState, 'pad' | 'key'>> = useViewFly.getState()): FlyDir {
   return s.button || s.pad || s.key || s.touch || 0
-}
-
-/**
- * Whether the way being flown (flyDir) goes along the line of sight, pitch and all, rather than level along the ground
- * the camera faces (owner, 2026-12-04, revised on #1118). Touch input flies the line of sight, as before #1118: a two-
- * or three-finger fly, the pad's FAR and NEAR held, and a fly button pressed by a finger. Keyboard and mouse fly level:
- * W and S, and a fly button pressed with a mouse. Decided by whichever source flyDir takes, so per press.
- */
-export function flySight(s: Pick<ViewFlyState, 'button' | 'touch'> & Partial<Pick<ViewFlyState, 'pad' | 'key' | 'buttonTouch'>> = useViewFly.getState()): boolean {
-  if (s.button) return s.buttonTouch ?? false
-  if (s.pad) return true
-  if (s.key) return false
-  return s.touch !== 0
 }
 
 /**

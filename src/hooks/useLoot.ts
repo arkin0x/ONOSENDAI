@@ -355,7 +355,7 @@ function read(source: string, sector: string | null, done: () => void): void {
       const found = summarize(events)
       // A whole read stopped by trouble partway: the next goes on from the page not answered.
       if (since === undefined) {
-        resume = newestTrouble && next !== undefined && pages > 0
+        resume = newestTrouble && next !== undefined && (from?.pages ?? 0) + pages > 0
           ? { source, until: next, pages: (from?.pages ?? 0) + pages, keys: new Set([...(from?.keys ?? []), ...found.map((it) => it.key)]), askedAt, at: from?.at ?? Date.now() }
           : null
       }

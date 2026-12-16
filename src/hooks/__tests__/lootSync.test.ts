@@ -357,3 +357,40 @@ describe('a whole read stopped by trouble partway (review of #1290)', () => {
     expect(bagReads()[before].since).toBeDefined()
   })
 })
+
+describe('a resumed whole read, held in place', () => {
+  it('failing again on its first page keeps its place: the next try still goes on from it', async () => {
+    const then = Math.floor(Date.now() / 1000) - 2 * 86_400
+    for (let i = 0; i < 1200; i++) held.bags.push(bag(`m${i}`, 'many', `d${i}`, then - i))
+    failNextPage = true
+    ensureLoot([`wss://sync${n}`])
+    await vi.waitFor(() => { expect(bagReads().length).toBe(2) })
+    await vi.waitFor(() => { expect(useLootStore.getState().trouble).toBe('unreachable') })
+    const stoppedAt = bagReads()[1].until
+    failNextPage = true
+    refreshLoot()
+    await vi.waitFor(() => { expect(bagReads().length).toBe(3) })
+    await new Promise((r) => setTimeout(r, 20))
+    refreshLoot()
+    await vi.waitFor(() => { expect(keys()).toHaveLength(1200) })
+    expect(bagReads().slice(1).map((f) => f.until)).toEqual([stoppedAt, stoppedAt, stoppedAt, expect.any(Number)])
+  })
+
+  it('complete, keeps a bag signed since it began (the live feed\'s), and drops one the relay no longer has', async () => {
+    const now = Math.floor(Date.now() / 1000)
+    held.bags.push(bag('g', 'alice', 'gone', now - 5 * 86_400))
+    await firstVisit()
+    held.bags.pop()
+    // A bag the live feed brought, signed after the read below begins, that the relay's answer does not hold.
+    useLootStore.setState((s) => ({ items: [...s.items, { key: 'bob:live', bagId: 'l', author: 'bob', lookupId: 'live', createdAt: now + 3_600, bytes: 10, sector: null } as never] }))
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 500 * LOOT_IDLE_FULL_EVERY_MS)
+      lootIdleCheck()
+    } finally {
+      vi.useRealTimers()
+    }
+    await vi.waitFor(() => { expect(keys()).not.toContain('alice:gone') })
+    expect(keys()).toContain('bob:live')
+  })
+})

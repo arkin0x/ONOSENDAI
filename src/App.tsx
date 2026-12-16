@@ -118,6 +118,7 @@ import { RecentreButton } from './hud/RecentreButton'
 import { PlaneChip } from './hud/PlaneChip'
 import { PresenceChip } from './hud/PresenceChip'
 import { FlareChip, useFlaresLoop } from './hud/FlareChip'
+import { SpeakeasyChip, SpeakeasyWatch } from './hud/SpeakeasyChip'
 import { startPresence } from './store/usePresence'
 import { hydrateRoster } from './store/useRoster'
 import { ChatDock } from './hud/ChatDock'
@@ -590,6 +591,8 @@ export default function App(): JSX.Element {
   return (
     <div className={`app${bagOpen ? ' app--bag' : ''}${noHudHides ? ' app--nohud' : ''}${noHudHides && menuShown ? ' app--nohud-shown' : ''}`}>
       <WorldScans />
+      {/* Which speakeasies hold your head, and leaving the active one's region (store/speakeasyMode.ts). */}
+      <SpeakeasyWatch />
       <OfferWatch hidden={crowded || secretOpen} onChange={setOfferUp} />
       {/* A 3D view that cannot start (no WebGL 2 context on an old iPad, say)
           shows why, over the rest of the screen, instead of a black page. */}
@@ -613,7 +616,10 @@ export default function App(): JSX.Element {
                 {/* NOW PLAYING after the counts, so its coming and going moves no chip before it (owner, 2026-12-06: one row,
                     one size); a flare's chip after it, so a flare coming and going never moves NOW PLAYING (review of #1250). */}
                 {/* Unpublished work is not said in the /demo tour or on TV (quiet; owner item 24), nor in the tutorial above. */}
-                <ChainExplorer quiet={touring || tvOn} beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /><FlareChip /></>} />
+                {/* The red door first, right after CHAIN, while your head is inside a speakeasy (hud/SpeakeasyChip.tsx;
+                    owner, 2026-12-12): it comes and goes only as you cross a region's edge, and the counts after it
+                    coming and going never move it. */}
+                <ChainExplorer quiet={touring || tvOn} beside={<><SpeakeasyChip /><NearbyChip /><PresenceChip /><NowPlayingChip /><FlareChip /></>} />
                 {/* What needs you, one notice at a time under the row, +N for the rest (hud/NoticeLine.tsx). */}
                 <NoticeLine />
               </>,

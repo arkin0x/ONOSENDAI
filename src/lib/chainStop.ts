@@ -1,7 +1,7 @@
 /**
  * chainStop.ts - where your chain stops, by every rule ONOSENDAI can check
  * without redoing proof work: the one answer the broken-chain chip, its
- * notice, RESPAWN, Derezz, the speakeasy line's RESPAWN and every move
+ * notice, RESPAWN, Derezz and every move
  * (store whyNoMove) read (the owner's ruling of 2026-11-12: "make our chain
  * checks match the relay's, app-wide").
  *

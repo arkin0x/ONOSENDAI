@@ -7,8 +7,9 @@
  * the 5.13 list (lib/v1HopList). The list is the app's one copy
  * (lib/chainStop.ts), so a panel mounted again has it on its first render and
  * shows nothing stale. Null when
- * nothing is published, not LIVE, or `watching` is off (the Position panel is
- * folded): then nothing is loaded or walked at all.
+ * nothing is published, not LIVE, or `watching` is off: then nothing is
+ * loaded or walked at all. Its one reader, the Position panel's speakeasy
+ * line, went with decision 4 (2026-12-12); kept for the speakeasy work after it.
  *
  * A fork the relays cannot see is not the relay's stop: a branch still held
  * or on its way never reached them. buildChain marks the fork from every

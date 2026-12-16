@@ -28,6 +28,8 @@
 import type { NostrEvent } from './events'
 import { unsentOf } from './unsent'
 import { DEFAULT_RELAY, normalizeRelay } from '../store/useRelays'
+import { prefixRegion } from './coordRoute'
+import { formatCellSize } from 'sno-core/scale'
 
 /** One speakeasy as the relay lists it. */
 export interface Speakeasy {
@@ -120,8 +122,17 @@ export function speakeasyLabel(s: Speakeasy): string {
   return s.region.length > 12 ? `${s.region.slice(0, 6)}…${s.region.slice(-4)}` : s.region
 }
 
+/**
+ * How big the speakeasy's region is, on screen: the side of the box its /C/
+ * prefix fixes (coordRoute prefixRegion, the shared prefix math), its longest
+ * axis where the three differ by a bit. A full 64 hex region is one gibson.
+ */
+export function speakeasySize(s: Pick<Speakeasy, 'region'>): string {
+  return formatCellSize(s.region.length >= 64 ? 0 : prefixRegion(s.region).maxHeight)
+}
+
 /** Whether the coordinate is inside the speakeasy's region. */
-export function inRegion(s: Speakeasy, coord: string): boolean {
+export function inRegion(s: Pick<Speakeasy, 'region'>, coord: string): boolean {
   return coord.startsWith(s.region)
 }
 
@@ -130,7 +141,7 @@ export function inRegion(s: Speakeasy, coord: string): boolean {
  * at all, else the entries that hold up, longest region first, one per url.
  * An entry is dropped when its region is not hex, is not a prefix of `coord`,
  * or its url is not exactly wss://<relay host>/C/<region>, with a capital C:
- * a press of ADD RELAY adds that url, and the relay always lists
+ * entering a speakeasy (store/speakeasyMode.ts) uses that url as its relay, and the relay always lists
  * public_url/C/<region> (the owner, 2026-11-09). A /<name> path, a bare
  * /<region>, a lowercase /c/ or the bare host (the default relay) is dropped.
  * A name not in ruling D3's form is shown as the short region.
@@ -196,7 +207,7 @@ export interface SpeakeasyLookup {
   current: () => Speakeasy[]
   subscribe: (fn: () => void) => () => void
   /**
-   * Someone is looking (the panel is open): while any watch is held, a head
+   * Someone is looking (the door chip's list is open): while any watch is held, a head
    * that stays put is asked about again when its cell's answer expires.
    * Returns the release.
    */

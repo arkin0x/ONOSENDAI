@@ -19,7 +19,7 @@ const NONE: Speakeasy[] = []
 
 /**
  * The speakeasies holding `coord` (null: none, and nothing asked), longest
- * region first. `watching`: the panel is open, so a head that stays put is
+ * region first. `watching`: the list is open, so a head that stays put is
  * asked about again when its answer expires.
  *
  * The lookup's list is filtered against `coord` here, at render: the Hud

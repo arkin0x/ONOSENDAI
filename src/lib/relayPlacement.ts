@@ -8,7 +8,9 @@
  * it left you. A frozen identity stays there until it respawns, so a speakeasy
  * admits you by that point, not by your head (2026-11-12: the owner's chain
  * stops at a version 1 sidestep of 2026-09-04, one cube from midwest), so the
- * speakeasy line asks this module instead of reading the head.
+ * Position panel's speakeasy line asked this module instead of reading the head
+ * (that line is gone since the red door chip, decision 4 of 2026-12-12; the
+ * chip goes by the head, hud/SpeakeasyChip.tsx).
  *
  * The same form rules are ONOSENDAI's own since the owner's ruling of
  * 2026-11-12 ("make our chain checks match the relay's, app-wide"):

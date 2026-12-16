@@ -37,12 +37,37 @@ export const useBlueprintUnlock = create<UnlockState>(() => ({ queue: [] }))
 /** Every row key raised on this page, so none is raised twice. */
 const raised = new Set<string>()
 
+/** How many are holding the chip back (holdBlueprintUnlocks), and what was raised meanwhile. */
+let holds = 0
+let heldBack: BlueprintUnlock[] = []
+
 /** A blueprint was just earned. False when it was raised already. */
 export function raiseBlueprintUnlock(u: Omit<BlueprintUnlock, 'played'>): boolean {
   if (raised.has(u.rowKey)) return false
   raised.add(u.rowKey)
-  useBlueprintUnlock.setState((s) => ({ queue: [...s.queue, { ...u, played: false }] }))
+  const unlock = { ...u, played: false }
+  if (holds > 0) heldBack.push(unlock)
+  else useBlueprintUnlock.setState((s) => ({ queue: [...s.queue, unlock] }))
   return true
+}
+
+/**
+ * Hold the chip back while more blueprints may be on their way (the game's gifts are checked one after another, and
+ * each one's pictures are drawn first: lib/blueprint/gameBlueprint.ts), so the first one's moment never plays while
+ * the next one's pictures are still being drawn. What is raised meanwhile waits, in order, for the release it returns.
+ */
+export function holdBlueprintUnlocks(): () => void {
+  holds += 1
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    holds -= 1
+    if (holds > 0 || heldBack.length === 0) return
+    const now = heldBack
+    heldBack = []
+    useBlueprintUnlock.setState((s) => ({ queue: [...s.queue, ...now] }))
+  }
 }
 
 /** Its moment has played (or was skipped under reduced motion): never again. */
@@ -63,6 +88,8 @@ export function keepUnlocksOf(owner: string): void {
 /** For tests: nothing waiting and nothing remembered. */
 export function resetBlueprintUnlocks(): void {
   raised.clear()
+  holds = 0
+  heldBack = []
   useBlueprintUnlock.setState({ queue: [] })
 }
 

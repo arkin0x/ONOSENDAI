@@ -33,7 +33,7 @@ import type { NostrEvent } from '../events'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
 import { terrainSession, useTerrain } from '../../store/useTerrain'
-import { raiseBlueprintUnlock } from '../../store/blueprintUnlock'
+import { holdBlueprintUnlocks, raiseBlueprintUnlock } from '../../store/blueprintUnlock'
 import { collectedFor, useInventorySync } from '../../store/inventorySync'
 import { bytesFromCells, recordTemplate, sealPrize, sheetShape, toBase64, type Arrangement, type Prize, type PrizeView, type RecordEvent } from './format'
 import { hexToBytes } from '../events'
@@ -218,6 +218,9 @@ export const grantCompilerIfDue = (owner: string, counts: Readonly<Record<number
 /** The Quarry Charge's blueprint, if it is due. */
 export const grantQuarryIfDue = (owner: string, counts: Readonly<Record<number, number>>, draw?: () => Promise<Pictures>): Promise<boolean> => grantGiftIfDue(QUARRY_GIFT, owner, counts, draw)
 
+/** The longest the NEW BLUEPRINT chip is held back for the gifts still being checked. */
+const UNLOCK_HOLD_MS = 8000
+
 let started = false
 
 /**
@@ -236,7 +239,11 @@ export function startCompilerGrant(draw?: () => Promise<Pictures>): void {
     // device arrives here too, even with those blocks spent since.
     const counts = { ...collectedFor(me), ...useTerrain.getState().inventory.counts }
     // One after the other, so they wait in the order they are checked (store/blueprintUnlock.ts).
-    void (async () => { for (const g of GAME_GIFTS) await grantGiftIfDue(g, me, counts, draw) })()
+    // The chip waits for the last of them: no moment plays while the next one's pictures are still being drawn.
+    // Never for long: pictures that do not come (a model's code not fetched) let the chip up all the same.
+    const release = holdBlueprintUnlocks()
+    const giveUp = setTimeout(release, UNLOCK_HOLD_MS)
+    void (async () => { try { for (const g of GAME_GIFTS) await grantGiftIfDue(g, me, counts, draw) } finally { clearTimeout(giveUp); release() } })()
   }
   useTerrain.subscribe((t, prev) => { if (t.inventory.counts !== prev.inventory.counts) check() })
   useBlueprints.subscribe((b, prev) => { if (b.loadedFor !== prev.loadedFor) check() })

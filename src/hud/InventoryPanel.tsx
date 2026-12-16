@@ -265,7 +265,8 @@ export function useRowActions(id: string, name: string, shown = true): { button:
   useEscape('modal', open, () => {
     const focused = typeof document === 'undefined' ? null : document.activeElement
     close()
-    if (focused?.closest?.(`#${gid}`)) document.getElementById(`${gid}-toggle`)?.focus()
+    // By id, never a selector: a game blueprint's row key holds '/' and ':', which no '#' selector takes (it threw here).
+    if (focused && document.getElementById(gid)?.contains(focused)) document.getElementById(`${gid}-toggle`)?.focus()
   })
   useEffect(() => {
     if (!open || typeof document === 'undefined') return

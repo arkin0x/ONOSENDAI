@@ -89,7 +89,8 @@
 .bp-unlock__rule {
   position: relative;
   height: 1px;
-  margin: 5px 0 7px;
+  /* Short of the ✕, as the words over it. */
+  margin: 4px 30px 5px 0;
   background: linear-gradient(90deg, color-mix(in srgb, var(--bpu) 85%, transparent), color-mix(in srgb, var(--bpu) 18%, transparent));
   transform-origin: left center;
 }
@@ -109,7 +110,7 @@
   line-height: 16px;
   color: #fff;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 6px rgba(0, 0, 0, 0.7);
-  /* Two lines at the most; the plate never grows past them. */
+  /* Two lines at the most, and the words with two never stand taller than the picture: the plate is one height for every name. */
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -120,7 +121,7 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  margin-top: 8px;
+  margin-top: 6px;
 }
 /* OPEN: a small cut plate of its own, the blueprint's colour, dark letters. */
 .bp-unlock__go {

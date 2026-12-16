@@ -44,7 +44,7 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useTerrain } from '../../store/useTerrain'
 import { useToast } from '../../store/useToast'
 import { useBagOpen } from '../../terrain/bagOpen'
-import { resetBlueprintUnlocks, useBlueprintUnlock } from '../../store/blueprintUnlock'
+import { holdBlueprintUnlocks, raiseBlueprintUnlock, resetBlueprintUnlocks, useBlueprintUnlock } from '../../store/blueprintUnlock'
 import { COMPILER_CARD_ID, COMPILER_FOUND, COMPILER_GIFT, QUARRY_CARD_ID, grantCompilerIfDue, grantQuarryIfDue } from '../../lib/blueprint/gameBlueprint'
 import { FERROVEIN, GLOWCORE, RUSTBAND } from '../../lib/blueprint/recipes'
 import { fullView } from '../../lib/blueprint/format'
@@ -117,6 +117,25 @@ describe('a blueprint earned raises its moment once', () => {
     expect(chip(m)).toBeUndefined()
     expect(played).not.toHaveBeenCalled()
     await m.unmount()
+  })
+})
+
+describe('several earned together', () => {
+  it('wait for the last to be granted, then come up in order; a release twice changes nothing', () => {
+    const release = holdBlueprintUnlocks()
+    const other = holdBlueprintUnlocks()
+    expect(raiseBlueprintUnlock({ rowKey: 'a/1', owner: 'a', found: 'one' })).toBe(true)
+    expect(raiseBlueprintUnlock({ rowKey: 'a/2', owner: 'a', found: 'two' })).toBe(true)
+    expect(raiseBlueprintUnlock({ rowKey: 'a/1', owner: 'a', found: 'one' })).toBe(false)
+    expect(waiting()).toEqual([])
+    release()
+    release()
+    expect(waiting()).toEqual([])
+    other()
+    expect(waiting()).toEqual(['a/1', 'a/2'])
+    // Nothing held now: the next comes up at once.
+    expect(raiseBlueprintUnlock({ rowKey: 'a/3', owner: 'a', found: 'three' })).toBe(true)
+    expect(waiting()).toEqual(['a/1', 'a/2', 'a/3'])
   })
 })
 

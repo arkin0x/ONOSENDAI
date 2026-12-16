@@ -119,20 +119,6 @@ export function mergeLoot(prev: LootItem[], incoming: LootItem[]): LootItem[] {
 }
 
 /**
- * The list after a backfill.
- *
- * A backfill that came back under its limit is the whole answer for that
- * relay set, so a bag missing from it is a bag the relay no longer has and it
- * goes. The list used to be the union of everything ever seen, kept on disk,
- * so a bag its hider took down stayed on screen for good and survived a
- * reload. An answer that hit the limit was cut short and says nothing about
- * what is missing, so nothing is dropped from it.
- */
-export function afterBackfill(prev: LootItem[], found: LootItem[], limit: number): LootItem[] {
-  return mergeLoot(found.length < limit ? [] : prev, found)
-}
-
-/**
  * The region a bag is encrypted to, as a size: a single gibson at height 0,
  * else the side of the aligned cube. Deliberately not "within X": on someone
  * else's bag that reads as a distance from the viewer, and where the bag is
@@ -148,4 +134,50 @@ export function regionLabel(height: number | null): string {
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   return `${(bytes / 1024).toFixed(1)} KB`
+}
+
+/** What a paged read came to (readPages). */
+export interface PagedRead {
+  events: NostrEvent[]
+  /** The trouble of the first page not answered, if any: what came before it is kept. */
+  trouble: 'auth' | 'unreachable' | null
+  /** Every page answered and the last one short of `page`: nothing older is left out. */
+  complete: boolean
+  /** Stopped by trouble: the `until` of the page not answered, so a later read can go on from it. */
+  next?: number
+  /** The pages answered. */
+  pages: number
+}
+
+/**
+ * A list read past one page (owner, 2026-12-10, of the bag lists' whole read: "just do the later step now or we'll
+ * forget and never do it"). One read of `page` events stopped at the newest `page`: past it, what was left out was not
+ * known, so the list was never whole. Here a full page is followed by the next, older one, until a page comes back
+ * short: then the read is complete. It stops short, not complete, at `maxPages`, at a page not answered (its trouble
+ * and its `until` given, what came before kept), or at a full page that adds nothing new.
+ *
+ * `ask` reads several relays and merges their answers (queryChecked), so a page can hold more than `page` events,
+ * and one relay can send a full page while another sends a short one reaching further back (review of #1290). The
+ * next page starts at the second of the page's `page`-th newest event, inclusive (the rest of that second comes too;
+ * repeats are dropped by id): a relay that sent a full page sent `page` events at or after its own oldest second, so
+ * this is never below it, and nothing it holds is skipped. A merged page short of `page` means every relay's was.
+ */
+export async function readPages<F extends { limit?: number; until?: number }>(
+  ask: (filter: F) => Promise<{ events: NostrEvent[]; trouble: 'auth' | 'unreachable' | null }>,
+  filter: F,
+  page: number,
+  maxPages: number,
+): Promise<PagedRead> {
+  const byId = new Map<string, NostrEvent>()
+  let until: number | undefined = filter.until
+  for (let n = 0; n < maxPages; n++) {
+    const { events, trouble } = await ask({ ...filter, limit: page, ...(until === undefined ? {} : { until }) })
+    if (trouble) return { events: [...byId.values()], trouble, complete: false, pages: n, ...(until === undefined ? {} : { next: until }) }
+    let added = 0
+    for (const e of events) if (!byId.has(e.id)) { byId.set(e.id, e); added++ }
+    if (events.length < page) return { events: [...byId.values()], trouble: null, complete: true, pages: n + 1 }
+    if (added === 0) return { events: [...byId.values()], trouble: null, complete: false, pages: n + 1 }
+    until = events.map((e) => e.created_at).sort((a, b) => b - a)[page - 1]
+  }
+  return { events: [...byId.values()], trouble: null, complete: false, pages: maxPages }
 }

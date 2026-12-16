@@ -36,6 +36,8 @@ const asked: Array<Record<string, unknown>> = []
 let owes = 0
 /** The next bag reads fail as unreachable while set. */
 let failBags = false
+/** The next page past the first (a read with `until`) fails as unreachable, once. */
+let failNextPage = false
 
 vi.mock('../../lib/relay', () => ({
   CYBERSPACE_RELAY: 'wss://relay.onosendai.tech/',
@@ -48,6 +50,7 @@ vi.mock('../../lib/relay', () => ({
     const limit = typeof f.limit === 'number' ? f.limit : Infinity
     const from = kinds.includes(5) ? held.deletions : held.bags
     if (failBags && !kinds.includes(5)) return { events: [], trouble: 'unreachable' }
+    if (failNextPage && !kinds.includes(5) && typeof f.until === 'number') { failNextPage = false; return { events: [], trouble: 'unreachable' } }
     // As a relay answers: newest first, `since` and `until` inclusive, at most `limit`.
     return { events: from.filter((e) => e.created_at >= since && e.created_at <= until).sort((a, b) => b.created_at - a.created_at).slice(0, limit), trouble: null }
   }),
@@ -82,6 +85,7 @@ beforeEach(() => {
   asked.length = 0
   owes = 0
   failBags = false
+  failNextPage = false
   n++
   useLootStore.setState({ items: [], status: 'loading', source: '', trouble: null, sector: null })
 })
@@ -327,5 +331,29 @@ describe('what a whole read drops (paged)', () => {
     await vi.waitFor(() => { expect(bagReads().length).toBe(1 + LOOT_MAX_PAGES) })
     await vi.waitFor(() => { expect(keys().length).toBeGreaterThan(LOOT_BACKFILL * (LOOT_MAX_PAGES - 1)) })
     expect(keys()).toContain('alice:gone')
+  })
+})
+
+describe('a whole read stopped by trouble partway (review of #1290)', () => {
+  it('goes on from the page not answered when asked again, not from the newest page, and ends whole', async () => {
+    const then = Math.floor(Date.now() / 1000) - 2 * 86_400
+    for (let i = 0; i < 1200; i++) held.bags.push(bag(`m${i}`, 'many', `d${i}`, then - i))
+    failNextPage = true
+    ensureLoot([`wss://sync${n}`])
+    await vi.waitFor(() => { expect(bagReads().length).toBe(2) })
+    await vi.waitFor(() => { expect(useLootStore.getState().trouble).toBe('unreachable') })
+    // The first page's rows are kept.
+    expect(keys()).toHaveLength(500)
+    refreshLoot()
+    // Asked again: the failed page, then the rest; the newest page is not read again.
+    await vi.waitFor(() => { expect(keys()).toHaveLength(1200) })
+    expect(bagReads()[2].until).toBe(bagReads()[1].until)
+    expect(bagReads().slice(1).every((f) => typeof f.until === 'number')).toBe(true)
+    expect(useLootStore.getState().trouble).toBe(null)
+    // Whole: the next read asks only what changed.
+    const before = bagReads().length
+    refreshLoot()
+    await vi.waitFor(() => { expect(bagReads().length).toBe(before + 1) })
+    expect(bagReads()[before].since).toBeDefined()
   })
 })

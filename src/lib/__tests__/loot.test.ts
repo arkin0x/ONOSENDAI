@@ -126,6 +126,29 @@ describe('readPages (a list read past one page)', () => {
     expect(r.events.map((e) => e.id).sort()).toEqual(['a', 'b', 'c', 'd', 'e'])
   })
 
+  // Review of #1290: queryChecked merges several relays. One sent a full page, another a short one reaching further
+  // back: the next page must start where the full one stopped, or what it holds in between is skipped.
+  it('over two relays, one full and one short reaching further back, skips nothing', async () => {
+    const a = Array.from({ length: 8 }, (_, i) => ev(`a${i}`, 100 - i))
+    const b = [ev('b0', 10)]
+    const ask = vi.fn(async (f: { limit?: number; until?: number }) => {
+      const one = (all: Array<{ id: string; created_at: number }>) => all.filter((e) => f.until === undefined || e.created_at <= f.until).sort((x, y) => y.created_at - x.created_at).slice(0, f.limit)
+      return { events: [...one(a), ...one(b)] as never[], trouble: null }
+    })
+    const r = await readPages(ask, {}, 5, 10)
+    expect(r.complete).toBe(true)
+    expect(r.events.map((e) => e.id).sort()).toEqual([...(a as Array<{ id: string }>).map((e) => e.id), 'b0'].sort())
+    // The second page starts at the full relay's oldest second, not the short relay's.
+    expect(ask.mock.calls[1][0].until).toBe(96)
+  })
+
+  it('stopped by trouble, gives the page not answered to go on from', async () => {
+    let calls = 0
+    const ask = vi.fn(async (f: { limit?: number; until?: number }) => (calls++ === 1 ? { events: [] as never[], trouble: 'auth' as const } : { events: [ev('a', 9), ev('b', 8)].filter((e) => f.until === undefined || (e as unknown as { created_at: number }).created_at <= f.until) as never[], trouble: null }))
+    const r = await readPages(ask, {}, 2, 5)
+    expect(r).toMatchObject({ trouble: 'auth', complete: false, next: 8, pages: 1 })
+  })
+
   it('stops, not complete, at a full page that adds nothing (a page signed in one second)', async () => {
     const ask = relay([ev('a', 5), ev('b', 5), ev('c', 5)])
     const r = await readPages(ask, {}, 2, 10)

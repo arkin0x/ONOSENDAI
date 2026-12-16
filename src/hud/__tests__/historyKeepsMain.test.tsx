@@ -8,7 +8,7 @@
  *   the globe and cube, the 2^n hub); MAIN's tools, hotbar and bottom row are drawn; the folded chat stays CHAT.
  * - RETURN TO LATEST, the go-to-head step and closing the chip each bring MAIN back walking at your head.
  * - A press of a MAIN control in history comes back to the latest and does nothing else, nothing queued, mined or
- *   published: JUMP, DOWN, the stick's tap, W, Space, Z, GRAVITY, F, G, Q, E and the PLACE, SMASH and SURVEY buttons.
+ *   published: JUMP, DOWN, the stick's tap, W, Space, Z, C, GRAVITY, F, G, Q, E and the PLACE, SMASH and SURVEY buttons.
  *   A tap on the scene mines nothing, and the mouse is left free.
  * - A placement asked for from anywhere while MAIN looks back (the BAG's PLACE, ITEMS', BLUEPRINTS', the workshop's)
  *   lines nothing up and comes back; cards already up stand down, and a slot change under them lines nothing up.
@@ -313,8 +313,8 @@ describe('MAIN in history (owner, 2026-12-05)', () => {
       expect((stick!.props.onLand as () => boolean)()).toBe(true)
       cameBack()
     } finally { finger.on = false }
-    // WALK's keys: W, Space, Z, and F (down). R is SMASH and C the CHAT past the tour (owner, 2026-12-12), TERRAIN's below.
-    for (const code of ['KeyW', 'Space', 'KeyZ', 'KeyF']) {
+    // WALK's keys: W, Space, Z, and C (down). F is SMASH (TERRAIN's, below) and R nothing past the tour (owner, 2026-12-15).
+    for (const code of ['KeyW', 'Space', 'KeyZ', 'KeyC']) {
       stepChain(-1)
       expect(walkKeyDown(key(code))).toBe(true)
       cameBack()
@@ -325,11 +325,11 @@ describe('MAIN in history (owner, 2026-12-05)', () => {
     ;(btn(tree(() => GravityChip()), 'terrain-gravity').props.onClick as (e: unknown) => void)({ currentTarget: { blur: () => {} } })
     expect(useWalk.getState().gravity).toBe(false)
     cameBack()
-    // TERRAIN's keys: R (SMASH since 2026-12-12), G, Q, E (heard on the window in capture). F is WALK's down (owner, 2026-12-11).
+    // TERRAIN's keys: F (SMASH since 2026-12-15), G, Q, E (heard on the window in capture). C is WALK's down.
     const win = new EventTarget()
     const stop = terrainKeys(win)
     try {
-      for (const code of ['KeyR', 'KeyG', 'KeyQ', 'KeyE']) {
+      for (const code of ['KeyF', 'KeyG', 'KeyQ', 'KeyE']) {
         stepChain(-1)
         const e = keyEvent('keydown', code)
         win.dispatchEvent(e)

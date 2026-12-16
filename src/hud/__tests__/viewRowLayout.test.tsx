@@ -740,7 +740,7 @@ describe('VIEW\'s slot mid-hop, ROUTE\'s light and HOP HERE\'s hold', () => {
     }
   })
 
-  it('HOP HERE with a finger: a press mark in the corner where a mouse sees ↵, no HOLD word, and a bar along its foot that fills over the hold', () => {
+  it('HOP HERE with a finger: a press mark in the corner where a mouse sees SPACE (its key past the tour, owner 2026-12-15), no HOLD word, and a bar along its foot that fills over the hold', () => {
     setFingerInput(true)
     try {
       const hop = button(draw(), 'viewhop')
@@ -752,7 +752,8 @@ describe('VIEW\'s slot mid-hop, ROUTE\'s light and HOP HERE\'s hold', () => {
       setFingerInput(false)
     }
     const hop = button(draw(), 'viewhop')
-    expect(hop).toContain('<kbd class="terrain-key">↵</kbd>')
+    expect(hop).toContain('<kbd class="terrain-key">SPACE</kbd>')
+    expect(hop).toContain('aria-keyshortcuts="Space"')
     expect(hop).not.toContain('viewhop__mark')
     expect(CSS).toContain('.viewhop.is-holding .viewhop__bar::after { animation: terrain-hold var(--hold-ms, 2000ms) var(--hold-ease, linear) forwards; }')
   })

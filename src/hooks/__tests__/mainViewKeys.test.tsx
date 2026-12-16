@@ -1,6 +1,7 @@
 /**
  * mainViewKeys.test.tsx - the keys once there are only MAIN and VIEW (owner, 2026-12-03; PROPOSAL-v2.md 8 phases 6
- * and 7): Enter held in VIEW is HOP HERE and its release lets go, Shift+Enter commits at once, Space flies forward; N
+ * and 7): Space held in VIEW is HOP HERE and its release lets go, Shift+Space commits at once (owner, 2026-12-15; Enter
+ * on the teaching list), Enter opens the CHAT, F is SMASH and C down in MAIN, R nothing there; N
  * opens VIEW with SCAN on from MAIN and turns the visor off and on in VIEW; VIEW again (V, Tab, the lit VIEW) from SCAN
  * goes to MAIN; H, B and Y answer once with where the thing went and change no mode (H opens VIEW from MAIN, where HOP
  * HERE is), from any mode the pad is in; T is no mode key past the tour (it is to open SAVED) and changes nothing in
@@ -65,7 +66,7 @@ import { MAIN_VIEW_MODES, customModesApply, effectiveModes, resetModes } from '.
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { useToast } from '../../store/useToast'
 import { pressView, toggleScanVisor } from '../../store/viewToggle'
-import { resetHopHold, useHopHold } from '../../store/hopHold'
+import { HOP_HOLD_MS, hopHoldProgress, resetHopHold, useHopHold } from '../../store/hopHold'
 import { moveDirection } from '../../lib/moves'
 import { terrainKeys } from '../../terrain/TerrainView'
 import { closeSavedChunks, useSavedChunksUi } from '../../terrain/savedChunksUi'
@@ -150,42 +151,144 @@ describe('the pad: only MAIN and VIEW', () => {
   })
 })
 
-describe('Enter held in VIEW: HOP HERE (owner, 2026-12-03: "the hold-to-hop key should be ENTER and spacebar can be the forward key for VIEW mode")', () => {
-  it('a press starts the hold, the release lets go, a held key starts nothing twice', () => {
+describe('Space held in VIEW: HOP HERE (owner, 2026-12-15: "Instead of Enter for HOP, hold SPACE to HOP in VIEW mode because R/F already do up/down so we don\'t need SPACE to do up in VIEW mode")', () => {
+  it('a press starts the hold, the release lets go, a held key starts nothing twice; Space flies nothing', () => {
     inMain()
     press('KeyV')
     expect(currentPadMode()).toBe('view')
     S().moveCursor(moveDirection(S().axes(), 'right'))
-    press('Enter')
+    press('Space')
     expect(useHopHold.getState()).toMatchObject({ phase: 'holding', via: 'key' })
+    expect(useViewFly.getState()).toMatchObject({ key: 0, strafe: 0, vert: 0 })
     const at = useHopHold.getState().startedAt
-    fire('keydown', 'Enter', true)
+    fire('keydown', 'Space', true)
     expect(useHopHold.getState().startedAt).toBe(at)
-    fire('keyup', 'Enter')
+    fire('keyup', 'Space')
     expect(useHopHold.getState().phase).toBeNull()
   })
 
-  it('a tap of Enter sends nothing', async () => {
+  it('held, the bar fills over HOP_HOLD_MS; let go before it is full and nothing is sent', async () => {
     inMain()
     press('KeyV')
     S().moveCursor(moveDirection(S().axes(), 'right'))
     vi.mocked(postProof).mockClear()
-    press('Enter')
-    fire('keyup', 'Enter')
+    vi.useFakeTimers()
+    try {
+      press('Space')
+      const startedAt = useHopHold.getState().startedAt!
+      expect(startedAt).not.toBeNull()
+      // The panel's bar is the time held: part way, part full.
+      vi.advanceTimersByTime(HOP_HOLD_MS / 2)
+      expect(useHopHold.getState().phase).toBe('holding')
+      expect(hopHoldProgress(Date.now() - startedAt)).toBeGreaterThan(0)
+      expect(hopHoldProgress(Date.now() - startedAt)).toBeLessThan(1)
+      // Early release: the hold ends, and the bar's timer never fires.
+      fire('keyup', 'Space')
+      expect(useHopHold.getState().phase).toBeNull()
+      vi.advanceTimersByTime(HOP_HOLD_MS * 2)
+    } finally { vi.useRealTimers() }
     await new Promise((r) => setTimeout(r, 0))
     expect(useHopHold.getState().phase).toBeNull()
     expect(vi.mocked(postProof)).not.toHaveBeenCalled()
   })
 
-  it('Space never hops: it flies the view up, and its keyup stops the fly', () => {
+  it('held to a full bar, it hops to the cursor and VIEW stays', async () => {
     inMain()
     press('KeyV')
     S().moveCursor(moveDirection(S().axes(), 'right'))
-    press('Space')
-    expect(useHopHold.getState().phase).toBeNull()
-    expect(useViewFly.getState().vert).toBe(1)
+    const aimed = { ...S().cursor }
+    vi.mocked(postProof).mockClear()
+    vi.useFakeTimers()
+    try {
+      press('Space')
+      expect(useHopHold.getState().phase).toBe('holding')
+      vi.advanceTimersByTime(HOP_HOLD_MS - 50)
+      expect(vi.mocked(postProof)).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(60)
+    } finally { vi.useRealTimers() }
+    await new Promise((r) => setTimeout(r, 0))
+    expect(useHopHold.getState().phase).toBe('done')
+    expect(vi.mocked(postProof)).toHaveBeenCalledTimes(1)
+    expect((vi.mocked(postProof).mock.calls[0][0] as { to: unknown }).to).toEqual(aimed)
+    expect(currentPadMode()).toBe('view')
     fire('keyup', 'Space')
-    expect(useViewFly.getState().vert).toBe(0)
+    S().cancel()
+  })
+
+  it('a tap of Space sends nothing', async () => {
+    inMain()
+    press('KeyV')
+    S().moveCursor(moveDirection(S().axes(), 'right'))
+    vi.mocked(postProof).mockClear()
+    press('Space')
+    fire('keyup', 'Space')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(useHopHold.getState().phase).toBeNull()
+    expect(vi.mocked(postProof)).not.toHaveBeenCalled()
+  })
+
+  it('Enter never hops past the tour: it opens the CHAT, and its keyup leaves a Space hold held', () => {
+    inMain()
+    press('KeyV')
+    S().moveCursor(moveDirection(S().axes(), 'right'))
+    useChat.setState({ open: false })
+    press('Enter')
+    expect(useHopHold.getState().phase).toBeNull()
+    expect(useChat.getState().open).toBe(true)
+    fire('keyup', 'Enter')
+    useChat.setState({ open: false })
+    press('Space')
+    expect(useHopHold.getState().phase).toBe('holding')
+    press('Enter')
+    fire('keyup', 'Enter')
+    expect(useHopHold.getState().phase, 'only Space\'s keyup lets the hold go').toBe('holding')
+    fire('keyup', 'Space')
+    expect(useHopHold.getState().phase).toBeNull()
+    useChat.setState({ open: false })
+  })
+
+  it('Enter toggles the CHAT: open with nothing typed (the caret out of its line), Enter folds it; with a line typed it stays open (owner, 2026-12-16)', () => {
+    inMain()
+    useChat.setState({ open: false, draft: '' })
+    press('Enter')
+    fire('keyup', 'Enter')
+    expect(useChat.getState().open).toBe(true)
+    press('Enter')
+    fire('keyup', 'Enter')
+    expect(useChat.getState().open).toBe(false)
+    useChat.setState({ open: true, draft: 'half a line' })
+    press('Enter')
+    fire('keyup', 'Enter')
+    expect(useChat.getState().open).toBe(true)
+    useChat.setState({ open: false, draft: '' })
+  })
+
+  it('in MAIN Space is still up (a jump), never HOP HERE (owner, 2026-12-15: "SPACE should still do up in GO mode")', () => {
+    inMain()
+    useWalk.getState().setGravity(false)
+    const from = { ...S().cursor }
+    press('Space')
+    fire('keyup', 'Space')
+    expect(useHopHold.getState().phase).toBeNull()
+    expect(S().cursor).not.toEqual(from)
+  })
+
+  it('in the tour\'s VIEW Enter is still HOP HERE\'s hold, and Space still flies forward', () => {
+    useTutorial.setState({ active: true })
+    try {
+      S().viewHere()
+      S().moveCursor(moveDirection(S().axes(), 'right'))
+      useChat.setState({ open: false })
+      press('Enter')
+      expect(useHopHold.getState()).toMatchObject({ phase: 'holding', via: 'key' })
+      expect(useChat.getState().open).toBe(false)
+      fire('keyup', 'Enter')
+      expect(useHopHold.getState().phase).toBeNull()
+      press('Space')
+      expect(useHopHold.getState().phase).toBeNull()
+      expect(useViewFly.getState().key).toBe(1)
+      fire('keyup', 'Space')
+    } finally { useTutorial.setState({ active: false }) }
   })
 
   it('nothing while a dialog or sheet is over the scene, or under NO HUD (review of #1093)', () => {
@@ -193,32 +296,96 @@ describe('Enter held in VIEW: HOP HERE (owner, 2026-12-03: "the hold-to-hop key 
     press('KeyV')
     S().moveCursor(moveDirection(S().axes(), 'right'))
     const off = registerEscape('modal', () => {})
-    press('Enter')
+    press('Space')
+    fire('keyup', 'Space')
     expect(useHopHold.getState().phase).toBeNull()
     off()
     const doc = document as unknown as { querySelector: (q: string) => unknown }
     doc.querySelector = (q: string) => (q.includes('.app--nohud') ? {} : null)
-    press('Enter')
+    press('Space')
+    fire('keyup', 'Space')
     expect(useHopHold.getState().phase).toBeNull()
     doc.querySelector = () => null
-    press('Enter')
+    press('Space')
     expect(useHopHold.getState().phase).toBe('holding')
-    fire('keyup', 'Enter')
+    fire('keyup', 'Space')
   })
 
-  it('an Enter on a focused control is the control\'s: no hold starts', () => {
+  it('an Enter on a focused control is the control\'s: no hold starts, and no CHAT opens', () => {
     inMain()
     press('KeyV')
     S().moveCursor(moveDirection(S().axes(), 'right'))
+    useChat.setState({ open: false })
     const onButton = target.closest
     target.closest = (() => ({})) as typeof target.closest
     try {
-      press('Enter')
+      expect(press('Enter').defaultPrevented).toBe(false)
       expect(useHopHold.getState().phase).toBeNull()
+      expect(useChat.getState().open).toBe(false)
     } finally { target.closest = onButton }
   })
 
-  it('Shift+Enter from rest commits at once: its Shift flies nothing, a fly still coasting stops, the cursor stays', async () => {
+  it('Enter on a control the pointer focused opens the CHAT (review of #1297); one reached by Tab, or in a dialog, keeps its Enter', () => {
+    inMain()
+    const onButton = target.closest
+    const chip = { closest: (q: string) => (q.startsWith('button') ? chip : null) }
+    const pointerDown = (t: unknown): void => { for (const f of listeners.get('pointerdown:capture') ?? []) f({ target: t }) }
+    try {
+      target.closest = ((q: string) => (q.startsWith('button') ? chip : null)) as typeof target.closest
+      // Focused by a click (the CHAT chip, a panel title): Enter is the CHAT's.
+      pointerDown(chip)
+      useChat.setState({ open: false })
+      expect(press('Enter').defaultPrevented).toBe(true)
+      expect(useChat.getState().open).toBe(true)
+      fire('keyup', 'Enter')
+      // The same control under a dialog keeps its Enter.
+      useChat.setState({ open: false })
+      const off = registerEscape('modal', () => {})
+      expect(press('Enter').defaultPrevented).toBe(false)
+      off()
+      expect(useChat.getState().open).toBe(false)
+      fire('keyup', 'Enter')
+      // Tab moves the focus by keyboard: the control it reaches keeps its Enter, no CHAT.
+      fire('keydown', 'Tab')
+      fire('keyup', 'Tab')
+      useChat.setState({ open: false })
+      expect(press('Enter').defaultPrevented).toBe(false)
+      expect(useChat.getState().open).toBe(false)
+      fire('keyup', 'Enter')
+      // Another control than the one clicked (focus moved by keyboard some other way) keeps its Enter too.
+      pointerDown(chip)
+      const other = { closest: (q: string) => (q.startsWith('button') ? other : null) }
+      target.closest = ((q: string) => (q.startsWith('button') ? other : null)) as typeof target.closest
+      expect(press('Enter').defaultPrevented).toBe(false)
+      expect(useChat.getState().open).toBe(false)
+      fire('keyup', 'Enter')
+    } finally { target.closest = onButton; useChat.setState({ open: false }) }
+  })
+
+  it('Space held for a hop, then Enter into the CHAT line: the held Space\'s repeats type nothing there (review of #1297)', () => {
+    inMain()
+    press('KeyV')
+    S().moveCursor(moveDirection(S().axes(), 'right'))
+    press('Space')
+    expect(useHopHold.getState().phase).toBe('holding')
+    useChat.setState({ open: false })
+    press('Enter')
+    expect(useChat.getState().open).toBe(true)
+    fire('keyup', 'Enter')
+    const prev = target.tagName
+    target.tagName = 'INPUT'
+    try {
+      // The caret is in the line now: the held Space's repeats come from the field, and are swallowed.
+      for (let i = 0; i < 3; i++) expect(fire('keydown', 'Space', true).defaultPrevented, `repeat ${i}`).toBe(true)
+      fire('keyup', 'Space')
+      // Up again: a Space typed in the line is the field's, repeats and all.
+      expect(fire('keydown', 'Space').defaultPrevented).toBe(false)
+      expect(fire('keydown', 'Space', true).defaultPrevented).toBe(false)
+      fire('keyup', 'Space')
+    } finally { target.tagName = prev; useChat.setState({ open: false }) }
+  })
+
+  it('Shift+Space from rest commits at once: its Shift flies nothing, a fly still coasting stops, the cursor stays', async () => {
     inMain()
     press('KeyV')
     S().moveCursor(moveDirection(S().axes(), 'right'))
@@ -227,10 +394,10 @@ describe('Enter held in VIEW: HOP HERE (owner, 2026-12-03: "the hold-to-hop key 
     const stopped = vi.fn()
     setFlyStopper(stopped)
     try {
-      // A real keyboard: Shift goes down first (nothing in VIEW now), then Enter with Shift held.
+      // A real keyboard: Shift goes down first (nothing in VIEW now), then Space with Shift held.
       fire('keydown', 'ShiftLeft', false, true)
       expect(useViewFly.getState().key).toBe(0)
-      fire('keydown', 'Enter', false, true)
+      fire('keydown', 'Space', false, true)
       await new Promise((r) => setTimeout(r, 0))
       expect(useHopHold.getState().phase).toBe('done')
       expect(vi.mocked(postProof)).toHaveBeenCalledTimes(1)
@@ -242,33 +409,33 @@ describe('Enter held in VIEW: HOP HERE (owner, 2026-12-03: "the hold-to-hop key 
       expect(currentPadMode()).toBe('view')
     } finally {
       setFlyStopper(null)
-      fire('keyup', 'Enter')
+      fire('keyup', 'Space')
       fire('keyup', 'ShiftLeft')
       S().cancel()
     }
   })
 
-  it('Shift pressed while Enter holds HOP HERE commits at once and does not fly (a real keyboard: only Enter repeats while it is down)', async () => {
+  it('Shift pressed while Space holds HOP HERE commits at once and does not fly (a real keyboard: only Space repeats while it is down)', async () => {
     inMain()
     press('KeyV')
     S().moveCursor(moveDirection(S().axes(), 'right'))
     const aimed = { ...S().cursor }
     vi.mocked(postProof).mockClear()
-    press('Enter')
-    fire('keydown', 'Enter', true)
-    fire('keydown', 'Enter', true)
+    press('Space')
+    fire('keydown', 'Space', true)
+    fire('keydown', 'Space', true)
     expect(useHopHold.getState().phase).toBe('holding')
     fire('keydown', 'ShiftLeft', false, true)
     expect(useViewFly.getState().key).toBe(0)
-    // Enter's repeats now carry Shift: still only repeats, and ignored.
-    fire('keydown', 'Enter', true, true)
+    // Space's repeats now carry Shift: still only repeats, and ignored.
+    fire('keydown', 'Space', true, true)
     await new Promise((r) => setTimeout(r, 0))
     expect(useHopHold.getState().phase).toBe('done')
     expect(vi.mocked(postProof)).toHaveBeenCalledTimes(1)
     expect((vi.mocked(postProof).mock.calls[0][0] as { to: unknown }).to).toEqual(aimed)
     expect(useViewFly.getState().key).toBe(0)
     expect(S().cursor).toEqual(aimed)
-    fire('keyup', 'Enter')
+    fire('keyup', 'Space')
     fire('keyup', 'ShiftLeft')
     S().cancel()
   })
@@ -279,10 +446,10 @@ describe('Enter held in VIEW: HOP HERE (owner, 2026-12-03: "the hold-to-hop key 
     S().moveCursor(moveDirection(S().axes(), 'right'))
     const aimed = { ...S().cursor }
     vi.mocked(postProof).mockClear()
-    // Shift+Enter from rest, then Shift held on: its repeats.
+    // Shift+Space from rest, then Shift held on: its repeats.
     fire('keydown', 'ShiftLeft', false, true)
-    fire('keydown', 'Enter', false, true)
-    fire('keyup', 'Enter')
+    fire('keydown', 'Space', false, true)
+    fire('keyup', 'Space')
     fire('keydown', 'ShiftLeft', true, true)
     fire('keydown', 'ShiftLeft', true, true)
     expect(useViewFly.getState().key).toBe(0)
@@ -291,17 +458,17 @@ describe('Enter held in VIEW: HOP HERE (owner, 2026-12-03: "the hold-to-hop key 
     expect(S().cursor).toEqual(aimed)
     fire('keyup', 'ShiftLeft')
     S().cancel()
-    // Shift pressed during an Enter hold, then held on: the same.
+    // Shift pressed during a Space hold, then held on: the same.
     useHopHold.setState({ phase: null })
-    press('Enter')
+    press('Space')
     expect(useHopHold.getState().phase).toBe('holding')
     fire('keydown', 'ShiftLeft', false, true)
     fire('keydown', 'ShiftLeft', true, true)
-    fire('keydown', 'Enter', true, true)
+    fire('keydown', 'Space', true, true)
     fire('keydown', 'ShiftLeft', true, true)
     expect(useHopHold.getState().phase).toBe('done')
     expect(useViewFly.getState().key).toBe(0)
-    fire('keyup', 'Enter')
+    fire('keyup', 'Space')
     fire('keyup', 'ShiftLeft')
     S().cancel()
   })
@@ -350,15 +517,17 @@ describe('Enter held in VIEW: HOP HERE (owner, 2026-12-03: "the hold-to-hop key 
     } finally { useTutorial.setState({ active: false }) }
   })
 
-  it('Shift+Enter under a dialog, or on your avatar, sends nothing', async () => {
+  it('Shift+Space under a dialog, or on your avatar, sends nothing', async () => {
     inMain()
     press('KeyV')
     vi.mocked(postProof).mockClear()
-    fire('keydown', 'Enter', false, true)
+    fire('keydown', 'Space', false, true)
     expect(useHopHold.getState()).toMatchObject({ phase: 'refused', refusal: 'home' })
+    fire('keyup', 'Space')
     S().moveCursor(moveDirection(S().axes(), 'right'))
     const off = registerEscape('modal', () => {})
-    fire('keydown', 'Enter', false, true)
+    fire('keydown', 'Space', false, true)
+    fire('keyup', 'Space')
     off()
     await new Promise((r) => setTimeout(r, 0))
     expect(vi.mocked(postProof)).not.toHaveBeenCalled()
@@ -367,14 +536,15 @@ describe('Enter held in VIEW: HOP HERE (owner, 2026-12-03: "the hold-to-hop key 
   it('on your avatar: the reason, and nothing held', () => {
     inMain()
     press('KeyV')
-    press('Enter')
+    press('Space')
     expect(useHopHold.getState()).toMatchObject({ phase: 'refused', refusal: 'home' })
+    fire('keyup', 'Space')
   })
 })
 
-describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F fly (C the CHAT since 2026-12-12); with NUDGE open they step', () => {
+describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, R, F and C fly (2026-12-15: Space is HOP HERE, Enter the CHAT); with NUDGE open they step', () => {
   const fly = () => { const f = useViewFly.getState(); return { key: f.key, strafe: f.strafe, vert: f.vert } }
-  afterEach(() => { useNudge.setState({ open: false }); for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyC', 'KeyR', 'KeyF']) fire('keyup', code) })
+  afterEach(() => { useNudge.setState({ open: false }); for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyC', 'KeyR', 'KeyF', 'Enter']) fire('keyup', code) })
 
   function inView(): void {
     inMain()
@@ -391,8 +561,9 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
       ['KeyS', { key: -1, strafe: 0, vert: 0 }],
       ['KeyA', { key: 0, strafe: -1, vert: 0 }],
       ['KeyD', { key: 0, strafe: 1, vert: 0 }],
-      ['Space', { key: 0, strafe: 0, vert: 1 }],
+      ['KeyR', { key: 0, strafe: 0, vert: 1 }],
       ['KeyF', { key: 0, strafe: 0, vert: -1 }],
+      ['KeyC', { key: 0, strafe: 0, vert: -1 }],
     ]
     for (const [code, want] of cases) {
       press(code)
@@ -411,7 +582,7 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
     inView()
     press('KeyW')
     press('KeyD')
-    press('Space')
+    press('KeyR')
     expect(fly()).toEqual({ key: 1, strafe: 1, vert: 1 })
     press('KeyS')
     expect(fly()).toEqual({ key: 0, strafe: 1, vert: 1 })
@@ -419,31 +590,55 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
     expect(fly()).toEqual({ key: -1, strafe: 1, vert: 1 })
     fire('keyup', 'KeyS')
     fire('keyup', 'KeyD')
-    fire('keyup', 'Space')
+    fire('keyup', 'KeyR')
     expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
   })
 
-  it('C opens the CHAT in VIEW, as its button does, and flies nothing (owner, 2026-12-12: "C can be remapped to open the Chat")', () => {
+  it('Enter opens the CHAT in VIEW, as its button does, and flies, steps and hops nothing (owner, 2026-12-15: "Enter should be Chat")', () => {
     inView()
     useChat.setState({ open: false, unread: 2, focusOnOpen: false })
     const before = S().screenAxes
     const at = { ...S().cursor }
-    press('KeyC')
+    press('Enter')
     expect(useChat.getState()).toMatchObject({ open: true, unread: 0, focusOnOpen: false })
     expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
+    expect(useHopHold.getState().phase).toBeNull()
     expect(S().screenAxes).toBe(before)
     expect(S().cursor).toEqual(at)
-    fire('keyup', 'KeyC')
-    // With NUDGE open C steps nothing either.
+    fire('keyup', 'Enter')
+    // With NUDGE open Enter steps nothing either.
     useChat.setState({ open: false })
     useNudge.setState({ open: true })
-    press('KeyC')
+    press('Enter')
     expect(S().cursor).toEqual(at)
     expect(useChat.getState().open).toBe(true)
     useChat.setState({ open: false })
   })
 
-  it('with a mouse, C puts the caret in the CHAT line at once; with a finger it waits for a tap (owner, 2026-12-14)', () => {
+  it('C no longer opens the CHAT: it flies down in VIEW (owner, 2026-12-15: "C should be down")', () => {
+    inView()
+    useChat.setState({ open: false })
+    press('KeyC')
+    expect(useChat.getState().open).toBe(false)
+    expect(fly()).toEqual({ key: 0, strafe: 0, vert: -1 })
+    fire('keyup', 'KeyC')
+    expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
+  })
+
+  it('a dialog up keeps its Enter: no CHAT opens behind it', () => {
+    for (const where of ['main', 'view'] as const) {
+      if (where === 'main') inMain()
+      else inView()
+      useChat.setState({ open: false })
+      const off = registerEscape('modal', () => {})
+      try {
+        expect(press('Enter').defaultPrevented, where).toBe(false)
+        expect(useChat.getState().open, where).toBe(false)
+      } finally { off(); fire('keyup', 'Enter') }
+    }
+  })
+
+  it('with a mouse, Enter puts the caret in the CHAT line at once; with a finger it waits for a tap (owner, 2026-12-14)', () => {
     // The stubbed window (above) with a mouse's media query: a fine pointer that hovers.
     const w = window as unknown as { matchMedia?: unknown }
     const had = w.matchMedia
@@ -454,14 +649,14 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
       resetMouseLockForTests()
       setFingerInput(false)
       useChat.setState({ open: false, focusOnOpen: false })
-      press('KeyC')
+      press('Enter')
       expect(useChat.getState(), where).toMatchObject({ open: true, focusOnOpen: true })
-      fire('keyup', 'KeyC')
+      fire('keyup', 'Enter')
       useChat.setState({ open: false, focusOnOpen: false })
       setFingerInput(true)
-      press('KeyC')
+      press('Enter')
       expect(useChat.getState(), where).toMatchObject({ open: true, focusOnOpen: false })
-      fire('keyup', 'KeyC')
+      fire('keyup', 'Enter')
       useChat.setState({ open: false, focusOnOpen: false })
     }
     w.matchMedia = had
@@ -469,7 +664,7 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
     setFingerInput(false)
   })
 
-  it('Shift+C opens the CHAT too, in MAIN and VIEW, and never resets the view (C pressed while running)', () => {
+  it('Shift+Enter opens the CHAT too, in MAIN and VIEW, and never resets the view or hops (Enter pressed while running)', () => {
     for (const where of ['main', 'view'] as const) {
       if (where === 'main') inMain()
       else inView()
@@ -477,11 +672,12 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
       const view = S().view.clone()
       const down = { ...walkDown() }
       useChat.setState({ open: false, unread: 2, mentionsUnread: 1, focusOnOpen: false })
-      fire('keydown', 'KeyC', false, true)
+      fire('keydown', 'Enter', false, true)
       expect(useChat.getState(), where).toMatchObject({ open: true, unread: 0, mentionsUnread: 0, focusOnOpen: false })
       expect(S().view.equals(view), where).toBe(true)
       expect(walkDown(), where).toEqual(down)
-      fire('keyup', 'KeyC')
+      expect(useHopHold.getState().phase, where).toBeNull()
+      fire('keyup', 'Enter')
       useChat.setState({ open: false })
       S().popView()
     }
@@ -499,9 +695,12 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
 
   it('Shift is nothing of its own: Shift with any of the six is that key, and W A S D with Shift no longer turn the view', () => {
     inView()
-    fire('keydown', 'Space', false, true)
+    fire('keydown', 'KeyR', false, true)
     expect(fly()).toEqual({ key: 0, strafe: 0, vert: 1 })
-    fire('keyup', 'Space')
+    fire('keyup', 'KeyR')
+    fire('keydown', 'KeyC', false, true)
+    expect(fly()).toEqual({ key: 0, strafe: 0, vert: -1 })
+    fire('keyup', 'KeyC')
     const before = S().screenAxes ?? S().axes()
     fire('keydown', 'KeyA', false, true)
     expect(fly()).toEqual({ key: 0, strafe: -1, vert: 0 })
@@ -527,7 +726,7 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
     fire('keydown', 'MetaLeft')
     expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
     fire('keyup', 'MetaLeft')
-    press('Space')
+    press('KeyR')
     expect(fly().vert).toBe(1)
     walkMetaRelease({ code: 'KeyQ', metaKey: true })
     expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
@@ -618,23 +817,24 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
     } finally { useBuilder.setState({ active: false, quiet: false }) }
   })
 
-  it('Space on a dialog\'s button is the button\'s: a modal up, or the focus in a dialog, menu or tab row, and nothing flies', () => {
+  it('Space on a dialog\'s button is the button\'s: a modal up, or the focus in a dialog, menu or tab row, and no hold starts', () => {
     inView()
     const onButton = target.closest
     try {
       // The focus on a button inside a dialog.
       target.closest = ((q: string) => (q.includes('role="dialog"') || q.startsWith('button') ? {} : null)) as typeof target.closest
-      press('Space')
-      expect(fly().vert).toBe(0)
+      expect(press('Space').defaultPrevented).toBe(false)
+      expect(useHopHold.getState().phase).toBeNull()
       // A button outside any dialog, with a modal up.
       target.closest = ((q: string) => (q.startsWith('button') ? {} : null)) as typeof target.closest
       const off = registerEscape('modal', () => {})
-      press('Space')
+      expect(press('Space').defaultPrevented).toBe(false)
       off()
-      expect(fly().vert).toBe(0)
-      // No modal, no dialog: VIEW's Space.
+      expect(useHopHold.getState().phase).toBeNull()
+      // No modal, no dialog: VIEW's Space, HOP HERE's hold.
       press('Space')
-      expect(fly().vert).toBe(1)
+      expect(useHopHold.getState().phase).toBe('holding')
+      expect(fly().vert).toBe(0)
     } finally { target.closest = onButton; fire('keyup', 'Space') }
   })
 
@@ -667,17 +867,17 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
     }
   })
 
-  it('Space with a HUD button focused still flies up, and its keyup is kept from the button', () => {
+  it('Space with a HUD button focused still holds HOP HERE, and its keyup is kept from the button and lets the hold go', () => {
     inView()
     const onButton = target.closest
     target.closest = ((q: string) => (q.startsWith('button') ? {} : null)) as typeof target.closest
     try {
       press('Space')
-      expect(fly().vert).toBe(1)
+      expect(useHopHold.getState().phase).toBe('holding')
       const up = { code: 'Space', key: ' ', target, repeat: false, defaultPrevented: false, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, preventDefault() { this.defaultPrevented = true }, stopPropagation() {}, stopImmediatePropagation() {} }
       for (const f of listeners.get('keyup') ?? []) f(up)
       expect(up.defaultPrevented).toBe(true)
-      expect(fly().vert).toBe(0)
+      expect(useHopHold.getState().phase).toBeNull()
     } finally { target.closest = onButton }
   })
 
@@ -689,11 +889,11 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
     expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
   })
 
-  it('NUDGE open: each press steps the cursor one cell (W FAR, S NEAR, A left, D right, Space up, F down), and nothing flies', () => {
+  it('NUDGE open: each press steps the cursor one cell (W FAR, S NEAR, A left, D right, R up, F and C down), and nothing flies', () => {
     inView()
     useNudge.setState({ open: true })
     const steps: Array<[string, 'away' | 'toward' | 'left' | 'right' | 'up' | 'down']> = [
-      ['KeyW', 'away'], ['KeyS', 'toward'], ['KeyA', 'left'], ['KeyD', 'right'], ['Space', 'up'], ['KeyF', 'down'],
+      ['KeyW', 'away'], ['KeyS', 'toward'], ['KeyA', 'left'], ['KeyD', 'right'], ['KeyR', 'up'], ['KeyF', 'down'], ['KeyC', 'down'],
     ]
     for (const [code, name] of steps) {
       const from = { ...S().cursor }
@@ -713,11 +913,27 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
     expect(S().cursor[d.axis] - from[d.axis]).toBe(BigInt(d.dir) * 2n * (1n << BigInt(S().scaleExp)))
   })
 
-  it('NUDGE open: R steps the cursor up as Space, F down; W and S stay FAR and NEAR (owner, 2026-12-11)', () => {
+  it('NUDGE open: Space holds HOP HERE and steps nothing; Enter opens the CHAT and steps nothing (owner, 2026-12-15)', () => {
+    inView()
+    useNudge.setState({ open: true })
+    const at = { ...S().cursor }
+    press('Space')
+    expect(S().cursor).toEqual(at)
+    expect(useHopHold.getState().phase).toBe('holding')
+    fire('keyup', 'Space')
+    expect(useHopHold.getState().phase).toBeNull()
+    useChat.setState({ open: false })
+    press('Enter')
+    expect(S().cursor).toEqual(at)
+    expect(useChat.getState().open).toBe(true)
+    useChat.setState({ open: false })
+  })
+
+  it('NUDGE open: C steps the cursor down as F, R up; W and S stay FAR and NEAR (owner, 2026-12-11)', () => {
     inView()
     useNudge.setState({ open: true })
     const axes = () => S().screenAxes ?? S().axes()
-    for (const [code, twin, name] of [['KeyR', 'Space', 'up'], ['KeyF', 'KeyF', 'down'], ['KeyW', 'KeyW', 'away'], ['KeyS', 'KeyS', 'toward']] as const) {
+    for (const [code, twin, name] of [['KeyR', 'KeyR', 'up'], ['KeyC', 'KeyF', 'down'], ['KeyW', 'KeyW', 'away'], ['KeyS', 'KeyS', 'toward']] as const) {
       const from = { ...S().cursor }
       const d = moveDirection(axes(), name)
       press(code)
@@ -789,12 +1005,12 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
       expect(fly(), code).toEqual({ key: 0, strafe: 0, vert: 0 })
     }
     expect(S().cursor).toEqual(from)
-    // Held with Space, one up, not two; R with F cancel, as Space with F.
-    press('Space'); press('KeyR')
-    expect(fly().vert).toBe(1)
-    fire('keyup', 'Space')
-    expect(fly().vert).toBe(1)
-    press('KeyF')
+    // F held with C, one down, not two; R with F cancel, as R with C.
+    press('KeyC'); press('KeyF')
+    expect(fly().vert).toBe(-1)
+    fire('keyup', 'KeyC')
+    expect(fly().vert).toBe(-1)
+    press('KeyR')
     expect(fly().vert).toBe(0)
     fire('keyup', 'KeyR'); fire('keyup', 'KeyF')
     expect(fly().vert).toBe(0)
@@ -805,12 +1021,12 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
     expect(S().scaleExp).toBe(z)
   })
 
-  it('Enter held still hops (the bar), and the keys still fly while it fills', async () => {
+  it('Space held hops (the bar); let go early, nothing is sent', async () => {
     inView()
     vi.mocked(postProof).mockClear()
-    press('Enter')
+    press('Space')
     expect(useHopHold.getState().phase).toBe('holding')
-    fire('keyup', 'Enter')
+    fire('keyup', 'Space')
     expect(useHopHold.getState().phase).toBeNull()
     expect(vi.mocked(postProof)).not.toHaveBeenCalled()
   })
@@ -819,12 +1035,17 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
     inView()
     const at = { ...S().cursor }
     const was = target.tagName
+    useChat.setState({ open: false })
     for (const tag of ['INPUT', 'TEXTAREA']) {
       target.tagName = tag
       try {
-        for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyC', 'ArrowUp']) press(code)
+        for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyC', 'KeyR', 'KeyF', 'ArrowUp']) press(code)
         expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
         expect(S().cursor).toEqual(at)
+        expect(useHopHold.getState().phase, tag).toBeNull()
+        // Enter in a field is the field's (the chat's send): never prevented, no CHAT toggled.
+        expect(press('Enter').defaultPrevented, tag).toBe(false)
+        expect(useChat.getState().open, tag).toBe(false)
       } finally { target.tagName = was }
     }
   })
@@ -844,13 +1065,17 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and F f
     press('Space')
     expect(fly().vert).toBe(0)
     fire('keyup', 'Space')
-    // R and F fly up and down there too: screen-up and screen-down, while Space keeps its scan.
+    expect(useHopHold.getState().phase, 'SCAN keeps Space: no HOP HERE').toBeNull()
+    // R, F and C fly up and down there too: screen-up and screen-down, while Space keeps its scan.
     press('KeyR')
     expect(fly().vert).toBe(1)
     fire('keyup', 'KeyR')
     press('KeyF')
     expect(fly().vert).toBe(-1)
     fire('keyup', 'KeyF')
+    press('KeyC')
+    expect(fly().vert).toBe(-1)
+    fire('keyup', 'KeyC')
     toggleScanVisor()
   })
 })
@@ -1004,8 +1229,9 @@ describe('TERRAIN\'s own keys in MAIN (terrainKeys): T and Escape never leave MA
 
   // Owner, 2026-12-12: "F is already DOWN. We should make a rapid F-double-tap turn on gravity. While gravity is on, a
   // double tap turns it off again. While gravity is on, pressing F does nothing. C can be remapped to open the Chat.
-  // Remap R to smash. Remap Q to take block again."
-  it('MAIN (GO), gravity off: Space up, F down; R held is SMASH (a swing at nothing here) and steps nothing; Q mines; C opens the CHAT', () => {
+  // Remap R to smash. Remap Q to take block again." Then 2026-12-15: "F should be smash. C should be down. R -
+  // unmapped. Enter should be Chat." The double press went with down to C.
+  it('MAIN (GO), gravity off: Space up, C down; F held is SMASH (a swing at nothing here) and steps nothing; R does nothing; Q mines; Enter opens the CHAT', () => {
     inMain()
     useWalk.getState().setGravity(false)
     resetDownPresses()
@@ -1021,12 +1247,20 @@ describe('TERRAIN\'s own keys in MAIN (terrainKeys): T and Escape never leave MA
       const up = tap('Space')
       expect(up).not.toBe(home)
       later()
-      expect(tap('KeyF'), 'F steps down, back home').toBe(home)
-      // R held: SMASH, as F was. Nothing under the cross in a test: its swing at nothing (lib/blueprint/smashRun.ts).
+      expect(tap('KeyC'), 'C steps down, back home').toBe(home)
+      // F held: SMASH, as R was. Nothing under the cross in a test: its swing at nothing (lib/blueprint/smashRun.ts).
+      useSmashHold.setState({ since: null, target: null, swingAt: null })
+      later()
+      press('KeyF')
+      expect(useSmashHold.getState().swingAt, 'F swings').not.toBeNull()
+      fire('keyup', 'KeyF')
+      expect(at(), 'F steps nothing').toBe(home)
+      // R: nothing at all now, no swing and no step.
       useSmashHold.setState({ since: null, target: null, swingAt: null })
       later()
       press('KeyR')
-      expect(useSmashHold.getState().swingAt, 'R swings').not.toBeNull()
+      expect(useSmashHold.getState().swingAt, 'R swings nothing').toBeNull()
+      expect(useSmashHold.getState().since, 'R holds nothing').toBeNull()
       fire('keyup', 'KeyR')
       expect(at(), 'R steps nothing').toBe(home)
       // Q mines again (owner, 2026-12-12: "Remap Q to take block again").
@@ -1035,17 +1269,18 @@ describe('TERRAIN\'s own keys in MAIN (terrainKeys): T and Escape never leave MA
       expect((terrainInput.action as { kind: string } | null)?.kind).toBe('mine')
       fire('keyup', 'KeyQ')
       terrainInput.action = null
-      // C: the CHAT, as its button opens it; no step.
+      // Enter: the CHAT, as its button opens it; no step. C no longer opens it.
       useChat.setState({ open: false, unread: 3, mentionsUnread: 1 })
-      press('KeyC')
+      press('Enter')
       expect(useChat.getState()).toMatchObject({ open: true, unread: 0, mentionsUnread: 0, focusOnOpen: false })
-      fire('keyup', 'KeyC')
-      expect(at(), 'C steps nothing').toBe(home)
-      // While a blueprint records, R is still SMASH, and the RECORD strip's button the only way to record.
+      fire('keyup', 'Enter')
+      expect(at(), 'Enter steps nothing').toBe(home)
+      expect(useHopHold.getState().phase, 'Enter holds no HOP HERE').toBeNull()
+      // While a blueprint records, F is still SMASH, and the RECORD strip's button the only way to record.
       useBlueprintTool.getState().set({ capturing: true })
       const before = useBlueprintTool.getState()
       later()
-      expect(tap('KeyR')).toBe(home)
+      expect(tap('KeyF')).toBe(home)
       expect(useBlueprintTool.getState()).toEqual(before)
       expect(currentPadMode()).toBe('terrain')
     } finally {
@@ -1054,7 +1289,7 @@ describe('TERRAIN\'s own keys in MAIN (terrainKeys): T and Escape never leave MA
     }
   })
 
-  it('MAIN (GO): a quick double F turns gravity on; under gravity one F does nothing and a quick double F turns it off', () => {
+  it('MAIN (GO): a quick double C turns gravity on; under gravity one C does nothing and a quick double C turns it off', () => {
     inMain()
     useWalk.getState().setGravity(false)
     // No floor in a test: Hard Mode Gravity keeps gravity on over nothing, so what the keys set is what is read.
@@ -1063,17 +1298,17 @@ describe('TERRAIN\'s own keys in MAIN (terrainKeys): T and Escape never leave MA
     resetDownPresses()
     const at = (): string => { const c = S().cursor; return `${c.x},${c.y},${c.z}` }
     const now = vi.spyOn(performance, 'now')
-    const tapAt = (ms: number): void => { now.mockReturnValue(ms); press('KeyF'); fire('keyup', 'KeyF') }
+    const tapAt = (ms: number): void => { now.mockReturnValue(ms); press('KeyC'); fire('keyup', 'KeyC') }
     try {
       const home = at()
-      // Two F, DOUBLE_PRESS_MS apart and more: two steps down, gravity stays off.
+      // Two C, DOUBLE_PRESS_MS apart and more: two steps down, gravity stays off.
       tapAt(20_000)
       const one = at()
       expect(one).not.toBe(home)
       tapAt(20_000 + DOUBLE_PRESS_MS + 1)
       expect(at()).not.toBe(one)
       expect(useWalk.getState().gravity).toBe(false)
-      // A quick double F: the first steps, the second turns gravity on instead of stepping.
+      // A quick double C: the first steps, the second turns gravity on instead of stepping.
       tapAt(30_000)
       const before = at()
       tapAt(30_000 + 200)
@@ -1082,21 +1317,21 @@ describe('TERRAIN\'s own keys in MAIN (terrainKeys): T and Escape never leave MA
       // A third tap just after is ignored (no half of a double press that would turn it straight off).
       tapAt(30_000 + 300)
       expect(useWalk.getState().gravity).toBe(true)
-      // Under gravity one F does nothing.
+      // Under gravity one C does nothing.
       tapAt(40_000)
       expect(useWalk.getState().gravity).toBe(true)
-      // Space between two F breaks the double press, as JUMP between two DOWN.
+      // Space between two C breaks the double press, as JUMP between two DOWN.
       now.mockReturnValue(40_100); press('Space'); fire('keyup', 'Space')
       tapAt(40_200)
       expect(useWalk.getState().gravity).toBe(true)
-      // A quick double F turns it off again.
+      // A quick double C turns it off again.
       tapAt(50_000)
       tapAt(50_000 + 200)
       expect(useWalk.getState().gravity).toBe(false)
     } finally { now.mockRestore(); useWalk.getState().setGravity(false); useWalk.getState().setHardGravity(hard); resetDownPresses() }
   })
 
-  it('F, Z, F inside DOUBLE_PRESS_MS: Z breaks the double press, as Space does, so gravity stays on (review of #1263)', () => {
+  it('C, Z, C inside DOUBLE_PRESS_MS: Z breaks the double press, as Space does, so gravity stays on (review of #1263)', () => {
     inMain()
     useWalk.getState().setGravity(false)
     const hard = useWalk.getState().hardGravity
@@ -1105,16 +1340,16 @@ describe('TERRAIN\'s own keys in MAIN (terrainKeys): T and Escape never leave MA
     const now = vi.spyOn(performance, 'now')
     const tapAt = (ms: number, code: string): void => { now.mockReturnValue(ms); press(code); fire('keyup', code) }
     try {
-      tapAt(60_000, 'KeyF')
+      tapAt(60_000, 'KeyC')
       tapAt(60_100, 'KeyZ')
       expect(useWalk.getState().gravity, 'Z turns gravity on').toBe(true)
-      tapAt(60_200, 'KeyF')
-      expect(useWalk.getState().gravity, 'the second F is a single F under gravity').toBe(true)
+      tapAt(60_200, 'KeyC')
+      expect(useWalk.getState().gravity, 'the second C is a single C under gravity').toBe(true)
     } finally { now.mockRestore(); useWalk.getState().setGravity(false); useWalk.getState().setHardGravity(hard); resetDownPresses() }
   })
 
   // Review of #1263 (blocker): with the workshop open over MAIN, TERRAIN's keys (heard first, capture) took R, F, Q, E,
-  // G and 1 to 6 from the bench, and R started a SMASH hold on the block behind it.
+  // G and 1 to 6 from the bench, and R (F since 2026-12-15) started a SMASH hold on the block behind it.
   it('the workshop open over MAIN: R, F, Q, E, G and 1 to 6 reach the bench, nothing of TERRAIN starts, and Esc closes the workshop', () => {
     inMain()
     const stop = terrainKeys(window as unknown as EventTarget)
@@ -1151,14 +1386,14 @@ describe('TERRAIN\'s own keys in MAIN (terrainKeys): T and Escape never leave MA
     }
   })
 
-  it('in a game R starts no SMASH, and Q, E and G nothing of TERRAIN\'s', () => {
+  it('in a game F starts no SMASH, and R, Q, E and G nothing of TERRAIN\'s', () => {
     inMain()
     const stop = terrainKeys(window as unknown as EventTarget)
     useSmashHold.setState({ since: null, target: null, swingAt: null })
     terrainInput.action = null
     useGame.setState({ session: {} as unknown as GameState['session'] })
     try {
-      for (const code of ['KeyR', 'KeyQ', 'KeyE', 'KeyG']) { press(code); fire('keyup', code) }
+      for (const code of ['KeyF', 'KeyR', 'KeyQ', 'KeyE', 'KeyG']) { press(code); fire('keyup', code) }
       expect(useSmashHold.getState().swingAt).toBeNull()
       expect(useSmashHold.getState().since).toBeNull()
       expect(useSurveyHold.getState().since).toBeNull()
@@ -1279,8 +1514,8 @@ describe('Y opens the OPEN chip\'s shard past the tour (owner, 2026-12-14: "let\
   })
 })
 
-describe('the C that opens the CHAT, held (review of #1278)', () => {
-  it('with a mouse its repeats are swallowed until it comes up, so no c lands in the line; then C is C again', () => {
+describe('the Enter that opens the CHAT, held (review of #1278, when it was C)', () => {
+  it('with a mouse its repeats are swallowed until it comes up, so none sends the line; then Enter is Enter again', () => {
     inMain()
     const w = window as unknown as { matchMedia?: unknown }
     const had = w.matchMedia
@@ -1289,20 +1524,20 @@ describe('the C that opens the CHAT, held (review of #1278)', () => {
     setFingerInput(false)
     try {
       useChat.setState({ open: false, focusOnOpen: false })
-      press('KeyC')
+      press('Enter')
       expect(useChat.getState()).toMatchObject({ open: true, focusOnOpen: true })
       // The caret is in the line now: the repeats come from the field.
       const field = { tagName: 'INPUT', closest: () => null }
       const prev = target.tagName
       target.tagName = field.tagName
       try {
-        for (let i = 0; i < 3; i++) expect(fire('keydown', 'KeyC', true).defaultPrevented, `repeat ${i}`).toBe(true)
-        // A fresh C with the flag still up (macOS sends no keyup for a C let go with Cmd held): never swallowed.
-        expect(fire('keydown', 'KeyC').defaultPrevented).toBe(false)
-        fire('keyup', 'KeyC')
-        // Up again: a C typed in the line is the field's, never stopped.
-        expect(fire('keydown', 'KeyC').defaultPrevented).toBe(false)
-        fire('keyup', 'KeyC')
+        for (let i = 0; i < 3; i++) expect(fire('keydown', 'Enter', true).defaultPrevented, `repeat ${i}`).toBe(true)
+        // A fresh Enter with the flag still up (macOS sends no keyup for an Enter let go with Cmd held): never swallowed.
+        expect(fire('keydown', 'Enter').defaultPrevented).toBe(false)
+        fire('keyup', 'Enter')
+        // Up again: an Enter in the line is the field's (its send), never stopped.
+        expect(fire('keydown', 'Enter').defaultPrevented).toBe(false)
+        fire('keyup', 'Enter')
       } finally { target.tagName = prev }
     } finally {
       w.matchMedia = had

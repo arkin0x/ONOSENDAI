@@ -18,11 +18,13 @@ import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nos
 import { matchFilter } from 'nostr-tools/filter'
 import { v2 as nip44 } from 'nostr-tools/nip44'
 import { hexToBytes, type NostrEvent } from '../../lib/events'
-import { STARRED_D, STARRED_KIND, decodeRecord, openRecord, planRecord, recordContent, type ChunkSnapshot } from '../../lib/starredChunksRecord'
+import { STARRED_D, STARRED_KIND, decodeRecord, encodeRecord, openRecord, placeId, planRecord, recordContent, recordTemplate, sealRecord, type ChunkSnapshot } from '../../lib/starredChunksRecord'
+import type { StarredPlace } from '../../lib/starred'
 import { chunkKey } from '../../lib/terrain/coords'
 import {
-  HIDE_FLOOR_MS, QUIET_MS, UNDO_MS, WRITE_EVERY_MS, endGuide, expireUndo, guideTo, identityChanged, isDirty, localFor, nudgeStarred, refreshSnapshot, renameChunk,
-  resetStarredChunks, setHudTarget, setStarredDeps, setWaypoint, starChunk, starredWrites, syncStarred, undoRemove, unstarChunk, useStarredChunks, type StarredDeps,
+  HIDE_FLOOR_MS, QUIET_MS, UNDO_MS, WRITE_EVERY_MS, endGuide, expireUndo, guideTo, identityChanged, isDirty, localFor, migratePlaces, nudgeStarred, refreshSnapshot,
+  renameChunk, renamePlace, resetStarredChunks, restorePlace, setHudTarget, setStarredDeps, setWaypoint, starChunk, starPlace, starredWrites, syncStarred, undoRemove,
+  unstarChunk, unstarPlace, useStarredChunks, type StarredDeps,
 } from '../starredChunks'
 import { crossed } from '../starredChunksLive'
 import { useToast } from '../useToast'
@@ -351,5 +353,137 @@ describe('the guide', () => {
     setHudTarget(K(1), true)
     unstarChunk(K(1))
     expect(useStarredChunks.getState().guide).toBeNull()
+  })
+})
+
+/**
+ * Starred places sync in the same record (owner, 2026-12-12: "wednesday: we
+ * should sync saved chunks and coordinates"): two devices signed in as the
+ * same identity, each with its own storage, one relay.
+ */
+describe('starred places', () => {
+  const P = (i: number, plane: 0 | 1 = 0): StarredPlace => ({ input: `${1000 + i}, 2, 3`, label: `${1000 + i}, 2, 3`, plane, at: Date.now() })
+  const shown = (): string[] => useStarredChunks.getState().places.map((p) => p.input)
+  const T0 = 1_795_800_000_000
+  /** The next write window on whichever device is on screen. */
+  const later = (): void => { vi.setSystemTime(Date.now() + WRITE_EVERY_MS + 1000) }
+
+  it('a place starred on one device shows on the other; removed on one it stays removed, never back from the other\'s older copy; a rename survives', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const a = device()
+    const b = device()
+    as(a)
+    expect(starPlace(P(1))).toBe(true)
+    expect(starPlace({ ...P(2), scaleExp: 40 })).toBe(true)
+    expect(shown()).toEqual(['1002, 2, 3', '1001, 2, 3'])
+    await syncStarred()
+    expect(Object.keys(onRelay()!.rec.p!).sort()).toEqual([placeId(0, '1001, 2, 3'), placeId(0, '1002, 2, 3')])
+
+    // B reads them, and names one.
+    as(b)
+    await syncStarred(false)
+    expect(shown()).toEqual(['1002, 2, 3', '1001, 2, 3'])
+    expect(useStarredChunks.getState().places[0].scaleExp).toBe(40)
+    expect(renamePlace(P(2), 'Rooftop')).toBe(true)
+    await syncStarred()
+    expect(b.signed).toBe(1)
+
+    // A, which still holds both unnamed, removes one in its next window: it reads B's rename first.
+    as(a)
+    later()
+    expect(unstarPlace(P(1))).toBe(true)
+    await syncStarred()
+    expect(a.signed).toBe(2)
+    expect(shown()).toEqual(['1002, 2, 3'])
+    expect(useStarredChunks.getState().places[0].nickname).toBe('Rooftop')
+
+    // B still holds 1001 from before: the removal wins, and B's next write does not bring it back.
+    as(b)
+    expect(localFor(me).rec.p![placeId(0, '1001, 2, 3')]).toBeDefined()
+    await syncStarred(false)
+    expect(shown()).toEqual(['1002, 2, 3'])
+    later()
+    starPlace(P(3))
+    await syncStarred()
+    const r = onRelay()!.rec
+    expect(Object.keys(r.p!).sort()).toEqual([placeId(0, '1002, 2, 3'), placeId(0, '1003, 2, 3')])
+    expect(r.px![placeId(0, '1001, 2, 3')]).toBeGreaterThan(0)
+    expect(r.p![placeId(0, '1002, 2, 3')].n).toBe('Rooftop')
+    // And A agrees.
+    as(a)
+    await syncStarred(false)
+    expect(shown()).toEqual(['1003, 2, 3', '1002, 2, 3'])
+  })
+
+  it('UNDO brings a removed place back as it was, newer than its tombstone; places work and wait in LOCAL like a chunk', () => {
+    vi.useFakeTimers({ now: T0 })
+    as(device(), { live: () => false })
+    starPlace({ ...P(1), scaleExp: 9 })
+    renamePlace(P(1), 'Mill')
+    const was = useStarredChunks.getState().places[0]
+    vi.advanceTimersByTime(1000)
+    unstarPlace(P(1))
+    expect(shown()).toEqual([])
+    const gone = localFor(me).rec.px![placeId(0, '1001, 2, 3')]
+    expect(restorePlace(was)).toBe(true)
+    expect(useStarredChunks.getState().places[0]).toEqual(was)
+    expect(localFor(me).rec.p![placeId(0, '1001, 2, 3')].t).toBeGreaterThan(gone)
+    expect(restorePlace(was)).toBe(false)
+    expect(isDirty(me)).toBe(true)
+    // The other plane is another place.
+    starPlace(P(1, 1))
+    expect(useStarredChunks.getState().places).toHaveLength(2)
+  })
+
+  it('a build from before that writes the record with its chunks alone never deletes this device\'s places, and the next write puts them back', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const a = device()
+    as(a)
+    starChunk(K(1), snap())
+    starPlace(P(1))
+    await syncStarred()
+    // The older build reads the chunks, stars one more, and writes back chunks alone (it knows nothing of `p`).
+    const { ev, rec } = onRelay()!
+    const c = recordContent(ev.content)!
+    const key = hexToBytes(nip44.decrypt(c.wrapped, selfKey))
+    const oldText = encodeRecord({ e: { ...rec.e }, x: rec.x })
+    const old = finalizeEvent(recordTemplate(sealRecord(oldText, key, c.wrapped), ev.created_at + 5), sk) as unknown as NostrEvent
+    await relay.publish(old)
+    expect(onRelay()!.rec.p).toEqual({})
+    as(a)
+    vi.setSystemTime(Date.now() + 10_000)
+    await syncStarred(false)
+    expect(shown()).toEqual(['1001, 2, 3'])
+    later()
+    starChunk(K(2), snap())
+    await syncStarred()
+    expect(Object.keys(onRelay()!.rec.p!)).toEqual([placeId(0, '1001, 2, 3')])
+  })
+
+  it('the places kept on this device before are folded in once, at the time each was starred, and written; a removal made since on another device holds', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const a = device()
+    as(a)
+    starPlace(P(7))
+    unstarPlace(P(7))
+    await syncStarred()
+    // Another device, with its old list: one place it starred long ago (removed on A since), one new to the record.
+    const b = device()
+    as(b)
+    const before: StarredPlace[] = [{ input: '1007, 2, 3', label: 'old', plane: 0, at: T0 - 86_400_000 }, { input: '9, 9, 9', label: 'home', plane: 1, at: T0 - 3_600_000, nickname: 'Home' }]
+    expect(migratePlaces(me, before)).toBe(true)
+    // Before it has heard of A's removal it lists both, newest first, each as it was kept.
+    expect(shown()).toEqual(['9, 9, 9', '1007, 2, 3'])
+    expect(useStarredChunks.getState().places).toEqual([before[1], before[0]])
+    expect(localFor(me).rec.p![placeId(1, '9, 9, 9')].t).toBe(Math.floor((T0 - 3_600_000) / 1000))
+    expect(isDirty(me)).toBe(true)
+    // Once per identity on this device.
+    expect(migratePlaces(me, before)).toBe(false)
+    await syncStarred()
+    expect(shown()).toEqual(['9, 9, 9'])
+    expect(Object.keys(onRelay()!.rec.p!)).toEqual([placeId(1, '9, 9, 9')])
+    expect(onRelay()!.rec.px![placeId(0, '1007, 2, 3')]).toBeGreaterThan(0)
+    // Nobody signed in: nothing kept.
+    expect(migratePlaces('', before)).toBe(false)
   })
 })

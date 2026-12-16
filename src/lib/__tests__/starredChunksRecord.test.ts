@@ -8,11 +8,14 @@
 import { describe, expect, it } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { v2 as nip44 } from 'nostr-tools/nip44'
+import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import {
-  MAX_RECORD_CHARS, MAX_ROWS, MAX_STARRED_CHUNKS, TOMBSTONE_KEEP_S, fitRecord, STARRED_D, STARRED_KIND, cleanNote, decodeRecord, emptyRecord, encodeRecord, mergeRecords, newRecordKey,
-  newestRecord, openRecord, planRecord, recordContent, recordTemplate, sameRecord, sealRecord, validEntry,
-  type ChunkSnapshot, type StarEntry, type StarredRecord,
+  MAX_RECORD_CHARS, MAX_ROWS, MAX_STARRED_CHUNKS, MAX_STARRED_PLACES, TOMBSTONE_KEEP_S, fitRecord, STARRED_D, STARRED_KIND, cleanNote, decodeRecord, emptyRecord, encodeRecord,
+  mergeRecords, newRecordKey, newestRecord, openRecord, placeEntriesOf, placeEntry, placeId, placeOf, planRecord, recordContent, recordTemplate, sameRecord, sealRecord,
+  validEntry, validPlace,
+  type ChunkSnapshot, type PlaceEntry, type StarEntry, type StarredRecord,
 } from '../starredChunksRecord'
+import { fromBase64, toBase64 } from '../hidesRecord'
 import { bytesToHex, type NostrEvent } from '../events'
 import { chunkKey } from '../terrain/coords'
 
@@ -183,5 +186,135 @@ describe('the sealed event', () => {
   it('an empty record still seals to a valid event', () => {
     const text = planRecord(emptyRecord())
     expect(sameRecord(decodeRecord(text), emptyRecord())).toBe(true)
+  })
+})
+
+/**
+ * Starred places ride in the same record (owner, 2026-12-12: "wednesday: we
+ * should sync saved chunks and coordinates"): their own entries and
+ * tombstones, merged exactly as the chunks are, and a record from before
+ * (chunks alone) reads as one with no places and never as "remove them".
+ */
+describe('starred places in the record', () => {
+  const AXIS = '41234567890123456789012345'
+  const input = (i: number): string => `${AXIS}${i}, 2${i}, 3${i}`
+  const place = (i: number, t: number, extra: Partial<PlaceEntry> = {}): PlaceEntry => ({ i: input(i), l: `spot ${i}`, p: 0, a: t * 1000, t, ...extra })
+  const id = (v: PlaceEntry): string => placeId(v.p, v.i)
+  const withPlaces = (r: StarredRecord, p: PlaceEntry[], px: Array<[string, number]> = []): StarredRecord => ({ ...r, p: Object.fromEntries(p.map((v) => [id(v), v])), px: Object.fromEntries(px) })
+
+  it('round-trips through its text beside the chunks, and reads back as the list shows a place', () => {
+    const r = withPlaces(rec([entry(1, 100)]), [place(1, 200, { z: 37, n: 'Rooftop' }), place(2, 300, { p: 1 })], [[placeId(0, input(9)), 400]])
+    const back = decodeRecord(encodeRecord(r))
+    expect(sameRecord(back, r)).toBe(true)
+    expect(placeEntriesOf(back).map((v) => v.l)).toEqual(['spot 2', 'spot 1'])
+    expect(placeOf(back.p![id(place(1, 200))])).toEqual({ input: input(1), label: 'spot 1', plane: 0, at: 200_000, scaleExp: 37, nickname: 'Rooftop' })
+    // A place as the list holds it, to an entry and back, is the same place.
+    const sp = { input: input(5), label: 'the mill', plane: 1 as const, at: 1_795_800_000_123, scaleExp: 12, nickname: 'Mill' }
+    expect(placeOf(placeEntry(sp, 1)!)).toEqual(sp)
+  })
+
+  it('a record from before (chunks only) reads as no places, and a list of chunks alone is written exactly as before', () => {
+    const old = toBase64(deflateSync(strToU8(JSON.stringify({ v: 1, e: [entry(1, 100)], x: [[key(2), 90]] })), { level: 9 }))
+    const back = decodeRecord(old)
+    expect(back.p).toEqual({})
+    expect(back.px).toEqual({})
+    expect(back.e[key(1)]).toBeDefined()
+    const raw = JSON.parse(strFromU8(inflateSync(fromBase64(encodeRecord(rec([entry(1, 100)])))))) as Record<string, unknown>
+    expect(Object.keys(raw).sort()).toEqual(['e', 'v', 'x'])
+  })
+
+  it('a side without places (a record from before, or a build from before that wrote its chunks alone) takes no place away', () => {
+    const mine = withPlaces(rec([entry(1, 100)]), [place(1, 200)])
+    const oldWrite = rec([entry(1, 100), entry(2, 300)])
+    for (const m of [mergeRecords(mine, oldWrite), mergeRecords(oldWrite, mine)]) {
+      expect(Object.keys(m.p!)).toEqual([id(place(1, 200))])
+      expect(Object.keys(m.e).sort()).toEqual([key(1), key(2)].sort())
+    }
+  })
+
+  it('merges as the chunks do: a union; a newer tombstone removes; an older does not; an entry wins a tie; the newer edit wins', () => {
+    const one = place(1, 100)
+    const gone = (t: number): StarredRecord => withPlaces(emptyRecord(), [], [[id(one), t]])
+    expect(Object.keys(mergeRecords(withPlaces(emptyRecord(), [one]), withPlaces(emptyRecord(), [place(2, 50)])).p!).sort()).toEqual([id(one), id(place(2, 50))].sort())
+    expect(mergeRecords(withPlaces(emptyRecord(), [one]), gone(150)).p![id(one)]).toBeUndefined()
+    expect(mergeRecords(withPlaces(emptyRecord(), [one]), gone(150)).px![id(one)]).toBe(150)
+    expect(mergeRecords(withPlaces(emptyRecord(), [one]), gone(50)).p![id(one)]).toEqual(one)
+    expect(mergeRecords(withPlaces(emptyRecord(), [one]), gone(100)).p![id(one)]).toEqual(one)
+    // Renamed on one device after the star on another: the rename is the place.
+    const renamed = place(1, 100, { n: 'Rooftop', t: 160 })
+    expect(mergeRecords(withPlaces(emptyRecord(), [one]), withPlaces(emptyRecord(), [renamed])).p![id(one)].n).toBe('Rooftop')
+    expect(mergeRecords(withPlaces(emptyRecord(), [renamed]), withPlaces(emptyRecord(), [one])).p![id(one)].n).toBe('Rooftop')
+    // Starred again after a removal: the new star holds.
+    expect(mergeRecords(withPlaces(emptyRecord(), [place(1, 200)]), gone(150)).p![id(one)]?.t).toBe(200)
+  })
+
+  it('is commutative, associative and idempotent with places and chunks together', () => {
+    const a = withPlaces(rec([entry(1, 100)], [[key(3), 90]]), [place(1, 100), place(2, 120, { n: 'a' })], [[id(place(3, 0)), 90]])
+    const b = withPlaces(rec([entry(3, 80)]), [place(2, 130, { n: 'b' }), place(3, 80)], [[id(place(1, 0)), 150]])
+    const c = withPlaces(rec([entry(4, 300)]), [place(4, 300), place(2, 130, { n: 'c' })], [[id(place(2, 0)), 125]])
+    expect(sameRecord(mergeRecords(a, b), mergeRecords(b, a))).toBe(true)
+    expect(sameRecord(mergeRecords(mergeRecords(a, b), c), mergeRecords(a, mergeRecords(b, c)))).toBe(true)
+    expect(sameRecord(mergeRecords(b, c), mergeRecords(c, b))).toBe(true)
+    const ab = mergeRecords(a, b)
+    expect(sameRecord(mergeRecords(ab, ab), ab)).toBe(true)
+    expect(ab.p![id(place(1, 0))]).toBeUndefined()
+    expect(ab.p![id(place(2, 0))].n).toBe('b')
+    // Records that differ only in a place are not the same.
+    expect(sameRecord(withPlaces(emptyRecord(), [place(1, 100)]), withPlaces(emptyRecord(), [place(1, 100, { n: 'x' })]))).toBe(false)
+  })
+
+  it('drops a malformed place or place tombstone alone, never throwing', () => {
+    expect(validPlace({ i: '', l: 'x', p: 0, a: 1, t: 1 })).toBeNull()
+    expect(validPlace({ i: '1, 2, 3', l: 'x', p: 2, a: 1, t: 1 })).toBeNull()
+    expect(validPlace({ i: '1, 2, 3', l: 'x', p: 0, a: -1, t: 1 })).toBeNull()
+    expect(validPlace({ i: '1, 2, 3', l: 5, p: 0, a: 1, t: 1 })).toBeNull()
+    expect(validPlace({ i: 'x'.repeat(500), l: 'x', p: 0, a: 1, t: 1 })).toBeNull()
+    expect(validPlace({ i: '1, 2, 3', l: 'x', p: 0, a: 1, t: 1, z: 'far', n: '   the   old\n mill ' })).toEqual({ i: '1, 2, 3', l: 'x', p: 0, a: 1, t: 1, n: 'the old mill' })
+    const text = toBase64(deflateSync(strToU8(JSON.stringify({
+      v: 1, e: [], x: [], p: [null, 5, { i: '1, 2, 3', l: 'ok', p: 0, a: 1000, t: 1 }, { i: '4, 5, 6', p: 0 }], px: [['bad', 3], [placeId(1, '7, 8, 9'), 'x'], [placeId(1, '9, 9, 9'), 4]],
+    })), { level: 9 }))
+    const back = decodeRecord(text)
+    expect(Object.keys(back.p!)).toEqual([placeId(0, '1, 2, 3')])
+    expect(back.px).toEqual({ [placeId(1, '9, 9, 9')]: 4 })
+  })
+
+  it('fitting one event: whatever is left out is the oldest starred, chunk or place, never a newer one', () => {
+    let seed = 11
+    const rnd = (n: number): number => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n }
+    const digits = (n: number): string => Array.from({ length: n }, () => String(rnd(10))).join('')
+    const text = (n: number): string => Array.from({ length: n }, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[rnd(36)]).join('')
+    const now = 1_796_000_000
+    // As many places as the list keeps, each with a long name: more than one event carries.
+    const ps: PlaceEntry[] = Array.from({ length: MAX_STARRED_PLACES }, (_, i) => ({
+      i: `${digits(26)}, ${digits(26)}, ${digits(26)}`, l: text(110), p: (i % 2) as 0 | 1, a: (now - 5000 + i * 20) * 1000 + rnd(999), n: text(30), t: now - 5000 + i * 20,
+    }))
+    const es = Array.from({ length: 20 }, (_, i) => entry(1000 + i * 7, now - 5000 + i * 200 + 7))
+    const r = withPlaces(rec(es), ps)
+    expect(encodeRecord(r).length).toBeGreaterThan(MAX_RECORD_CHARS)
+    const fit = fitRecord(r, now)
+    expect(fit.text.length).toBeLessThanOrEqual(MAX_RECORD_CHARS)
+    expect(fit.places).toBeGreaterThan(0)
+    const back = decodeRecord(fit.text)
+    const when = (kind: 'c' | 'p', v: StarEntry | PlaceEntry): number => kind === 'c' ? (v as StarEntry).a : Math.floor((v as PlaceEntry).a / 1000)
+    const kept = [...es.filter((v) => back.e[v.c]).map((v) => when('c', v)), ...ps.filter((v) => back.p![id(v)]).map((v) => when('p', v))]
+    const left = [...es.filter((v) => !back.e[v.c]).map((v) => when('c', v)), ...ps.filter((v) => !back.p![id(v)]).map((v) => when('p', v))]
+    expect(left.length).toBe(fit.dropped + fit.places)
+    expect(Math.min(...kept)).toBeGreaterThanOrEqual(Math.max(...left))
+    // The newest place is always written.
+    expect(back.p![id(ps[ps.length - 1])]).toEqual(ps[ps.length - 1])
+  })
+
+  it('no place is in the clear in the sealed event', () => {
+    const sk = generateSecretKey()
+    const me = getPublicKey(sk)
+    const self = nip44.utils.getConversationKey(sk, me)
+    const rk = newRecordKey()
+    const wrapped = nip44.encrypt(bytesToHex(rk), self)
+    const r = withPlaces(emptyRecord(), [place(1, 100, { n: 'Rooftop' })])
+    const ev = finalizeEvent(recordTemplate(sealRecord(planRecord(r), rk, wrapped), 1795800000), sk) as unknown as NostrEvent
+    expect(ev.tags).toEqual([['d', STARRED_D]])
+    const text = JSON.stringify(ev)
+    for (const part of [AXIS, 'Rooftop', 'spot 1']) expect(text.includes(part)).toBe(false)
+    expect(sameRecord(decodeRecord(openRecord(recordContent(ev.content)!.body, rk)), r)).toBe(true)
   })
 })

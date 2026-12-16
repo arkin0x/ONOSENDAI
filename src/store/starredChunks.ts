@@ -35,6 +35,17 @@
  * never stars a chunk is never asked. One write is one sign, plus one encrypt
  * only the first time (to wrap a new record key); a load costs one decrypt.
  *
+ * YOUR STARRED PLACES TOO (owner, 2026-12-12: "wednesday: we should sync
+ * saved chunks and coordinates"). The coordinates you starred ride in the same
+ * record (lib/starredChunksRecord.ts), so they are kept here the same way:
+ * per identity, local first, written on the same schedule and under the same
+ * limits, and every rule above holds for them. store/useStarred.ts is still
+ * the list the app draws; it now shows what is kept here (`places`) and
+ * changes it through starPlace, unstarPlace, renamePlace and restorePlace.
+ * The places each identity kept on this device before (store/personalLists.ts
+ * `starred-places`) are folded in once (migratePlaces), and that old list is
+ * left as it was (owner, 2026-11-19: never delete local data).
+ *
  * WRITING. Every write reads the relays first and merges (tombstones keep a
  * removal removed). Nothing is written:
  *   - in LOCAL (nothing is read then either);
@@ -52,10 +63,11 @@ import type { Filter } from 'nostr-tools/filter'
 import { bytesToHex, hexToBytes, type EventTemplate, type NostrEvent } from '../lib/events'
 import { kvStorage, kvUpdate } from '../lib/kvStore'
 import {
-  MAX_STARRED_CHUNKS, STARRED_D, STARRED_KIND, cleanNote, decodeRecord, emptyRecord, entriesOf, fitRecord, mergeRecords, newRecordKey, newestRecord, openRecord,
-  recordContent, recordTemplate, sameRecord, sealRecord, validEntry,
-  type ChunkSnapshot, type StarEntry, type StarredRecord,
+  MAX_STARRED_CHUNKS, MAX_STARRED_PLACES, STARRED_D, STARRED_KIND, cleanNote, decodeRecord, emptyRecord, entriesOf, fitRecord, isPlaceId, mergeRecords, newRecordKey,
+  newestRecord, openRecord, placeEntriesOf, placeEntry, placeId, placeOf, recordContent, recordTemplate, sameRecord, sealRecord, validEntry, validPlace,
+  type ChunkSnapshot, type PlaceEntry, type StarEntry, type StarredRecord,
 } from '../lib/starredChunksRecord'
+import type { StarredPlace } from '../lib/starred'
 import { sameSnapshot } from '../lib/terrain/starredChunk'
 import type { PublishResult } from '../lib/relay'
 
@@ -121,6 +133,8 @@ export interface StarredLocal {
   syncedAt: number
   /** created_at of this device's last write: a read older than it is a stale copy. */
   wroteAt: number
+  /** 1 once the places this identity kept on this device before (personalLists `starred-places`) were folded in (migratePlaces). */
+  pm?: 1
 }
 
 export type StarredStatus = 'idle' | 'syncing' | 'synced' | 'off' | 'local' | 'unsupported' | 'error'
@@ -144,6 +158,10 @@ interface StarredState {
   guide: ChunkGuide | null
   /** The chunk just removed, for UNDO, until `until` (ms). */
   removed: { entry: StarEntry; until: number } | null
+  /** The identity on screen's starred places, newest starred first, as store/useStarred.ts shows them. */
+  places: StarredPlace[]
+  /** Whose places those are ('' for nobody): useStarred keeps a place's UNDO across a re-read of the same identity's, never a switch. */
+  placesOwner: string
   setEnabled: (on: boolean) => void
 }
 
@@ -159,6 +177,8 @@ export const useStarredChunks = create<StarredState>((set) => ({
   keys: new Set(),
   guide: null,
   removed: null,
+  places: [],
+  placesOwner: '',
   setEnabled: (on) => {
     try { deps.prefs?.setItem(SETTING_KEY, on ? '1' : '0') } catch { /* private mode */ }
     set({ enabled: on, status: on ? 'idle' : 'off', note: null })
@@ -167,14 +187,27 @@ export const useStarredChunks = create<StarredState>((set) => ({
   },
 }))
 
+/** Each place entry's StarredPlace, made once: an entry is never changed in place, so an unchanged place is the same object, and the list on screen is only replaced when a place changed. */
+const placeObjects = new WeakMap<PlaceEntry, StarredPlace>()
+function placesFrom(rec: StarredRecord): StarredPlace[] {
+  return placeEntriesOf(rec).map((e) => {
+    let o = placeObjects.get(e)
+    if (!o) { o = placeOf(e); placeObjects.set(e, o) }
+    return o
+  })
+}
+
 /** The list on screen again, from what is kept for the identity on screen. */
 function publishList(): void {
   const me = deps.self()
-  const entries = me ? entriesOf(localFor(me, deps).rec) : []
+  const rec = me ? localFor(me, deps).rec : null
+  const entries = rec ? entriesOf(rec) : []
   const keys = new Set(entries.map((e) => e.c))
   // A guide whose chunk left the list (removed here or on another device) ends: nothing would be left to switch it off.
-  const guide = useStarredChunks.getState().guide
-  useStarredChunks.setState({ entries, keys, ...(guide && !keys.has(guide.key) ? { guide: null } : {}) })
+  const { guide, places: was, placesOwner } = useStarredChunks.getState()
+  const places = rec ? placesFrom(rec) : []
+  const samePlaces = placesOwner === me && places.length === was.length && places.every((p, i) => p === was[i])
+  useStarredChunks.setState({ entries, keys, ...(guide && !keys.has(guide.key) ? { guide: null } : {}), ...(samePlaces ? {} : { places, placesOwner: me }) })
 }
 
 // -- this device's side ------------------------------------------------------
@@ -186,11 +219,11 @@ function fresh(): StarredLocal {
   return { v: 1, rec: emptyRecord(), rev: 0, real: 0, syncedReal: 0, triedAt: 0, syncedAt: 0, wroteAt: 0 }
 }
 
-/** Every entry and tombstone of `o` that reads; anything malformed dropped alone. */
+/** Every entry and tombstone of `o` that reads, the places' too; anything malformed dropped alone. */
 function readRecord(o: unknown): StarredRecord {
   const out = emptyRecord()
   if (!o || typeof o !== 'object') return out
-  const v = o as { e?: unknown; x?: unknown }
+  const v = o as { e?: unknown; x?: unknown; p?: unknown; px?: unknown }
   for (const raw of Object.values(v.e && typeof v.e === 'object' ? (v.e as Record<string, unknown>) : {})) {
     const e = validEntry(raw)
     if (e) out.e[e.c] = e
@@ -198,6 +231,17 @@ function readRecord(o: unknown): StarredRecord {
   for (const [c, t] of Object.entries(v.x && typeof v.x === 'object' ? (v.x as Record<string, unknown>) : {})) {
     if (typeof t === 'number' && Number.isInteger(t) && t >= 0) out.x[c] = t
   }
+  const p: Record<string, PlaceEntry> = {}
+  const px: Record<string, number> = {}
+  for (const raw of Object.values(v.p && typeof v.p === 'object' ? (v.p as Record<string, unknown>) : {})) {
+    const e = validPlace(raw)
+    if (e) p[placeId(e.p, e.i)] = e
+  }
+  for (const [id, t] of Object.entries(v.px && typeof v.px === 'object' ? (v.px as Record<string, unknown>) : {})) {
+    if (isPlaceId(id) && typeof t === 'number' && Number.isInteger(t) && t >= 0) px[id] = t
+  }
+  out.p = p
+  out.px = px
   return mergeRecords(out, emptyRecord())
 }
 
@@ -207,7 +251,10 @@ function parseLocal(raw: string | null, me: string, D: StarredDeps): StarredLoca
   try {
     const v = JSON.parse(raw) as Partial<StarredLocal>
     const num = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0)
-    return { v: 1, rec: readRecord(v.rec), rev: num(v.rev), real: num(v.real), syncedReal: num(v.syncedReal), triedAt: num(v.triedAt), syncedAt: num(v.syncedAt), wroteAt: num(v.wroteAt) }
+    return {
+      v: 1, rec: readRecord(v.rec), rev: num(v.rev), real: num(v.real), syncedReal: num(v.syncedReal), triedAt: num(v.triedAt), syncedAt: num(v.syncedAt), wroteAt: num(v.wroteAt),
+      ...(v.pm === 1 ? { pm: 1 as const } : {}),
+    }
   } catch {
     try { D.storage?.setItem(`${recordKey(me)}:unread:${D.now()}`, raw) } catch { /* full */ }
     return fresh()
@@ -217,8 +264,9 @@ function parseLocal(raw: string | null, me: string, D: StarredDeps): StarredLoca
 /** This identity's list as this tab knows it: the stored copy (refreshed when another tab writes it), with this tab's changes on their way. */
 export function localFor(me: string, D: StarredDeps = deps): StarredLocal {
   let raw: string | null = null
-  try { raw = D.storage?.getItem(recordKey(me)) ?? null } catch { /* unreadable: as new */ }
   const was = cache.get(me)
+  // Unreadable: this tab's copy when it has one (a storage that throws keeps the list for the visit), else as new.
+  try { raw = D.storage?.getItem(recordKey(me)) ?? null } catch { if (was) return was.local }
   if (was && was.raw === raw) return was.local
   const local = parseLocal(raw, me, D)
   cache.set(me, { raw: D.storage ? raw : null, local })
@@ -334,10 +382,10 @@ export function starChunkWhy(key: string, snapshot: ChunkSnapshot | undefined): 
     if (snapshot) { entry.s = snapshot; entry.st = now }
     const x = { ...rec.x }
     delete x[key]
-    const next = { e: { ...rec.e, [key]: entry }, x }
+    const next = { ...rec, e: { ...rec.e, [key]: entry }, x }
     // Never past what one event carries whole: refused here, at the star, never later at every write.
     const fit = fitRecord(next, now)
-    return fit.folded || fit.dropped ? null : next
+    return fit.folded || fit.dropped || fit.places ? null : next
   })
   if (!ok) return 'full'
   clearUndoFor(key)
@@ -363,7 +411,7 @@ export function unstarChunk(key: string): StarEntry | null {
     const e = { ...rec.e }
     delete e[key]
     // Past the entry as stored (another tab may have renamed it since), so the tombstone wins.
-    return { e, x: { ...rec.x, [key]: Math.max(now, (rec.e[key]?.t ?? was.t) + 1, rec.x[key] ?? 0) } }
+    return { ...rec, e, x: { ...rec.x, [key]: Math.max(now, (rec.e[key]?.t ?? was.t) + 1, rec.x[key] ?? 0) } }
   })
   useStarredChunks.setState({ removed: { entry: was, until: deps.now() + UNDO_MS } })
   if (useStarredChunks.getState().guide?.key === key) useStarredChunks.setState({ guide: null })
@@ -379,7 +427,7 @@ export function undoRemove(): boolean {
     const x = { ...rec.x }
     delete x[r.entry.c]
     const back: StarEntry = { ...r.entry, t: Math.max(now, (rec.x[r.entry.c] ?? 0) + 1) }
-    return { e: { ...rec.e, [r.entry.c]: back }, x }
+    return { ...rec, e: { ...rec.e, [r.entry.c]: back }, x }
   })
 }
 
@@ -415,6 +463,129 @@ export function refreshSnapshot(key: string, snapshot: ChunkSnapshot): boolean {
     // Its own time only: the entry's (which a tombstone is weighed against) stays as it was.
     return { ...rec, e: { ...rec.e, [key]: { ...was, s: snapshot, st: Math.max(now, was.st ?? 0) } } }
   })
+}
+
+// -- starred places ------------------------------------------------------------
+
+/** A place as the list matches it: its "x, y, z" text and its plane. */
+export type PlaceRef = Pick<StarredPlace, 'input' | 'plane'>
+
+/**
+ * Whether places are kept here now: someone is signed in. With nobody signed
+ * in, store/useStarred.ts keeps its list for the visit alone, as it always has.
+ */
+export function keepsPlaces(): boolean {
+  return !!deps.self()
+}
+
+/**
+ * `rec` with `entry` on the list under `id`, its tombstone gone, and no more
+ * than MAX_STARRED_PLACES: past that the oldest starred are taken off, each
+ * with a tombstone so another device's copy does not bring it back (the list
+ * always dropped its oldest past its cap, lib/starred.ts addPlace).
+ */
+function withPlace(rec: StarredRecord, id: string, entry: PlaceEntry, now: number): StarredRecord {
+  const p = { ...(rec.p ?? {}), [id]: entry }
+  const px = { ...(rec.px ?? {}) }
+  delete px[id]
+  const live = Object.keys(p)
+  if (live.length > MAX_STARRED_PLACES) {
+    const oldest = live.filter((k) => k !== id).sort((u, v) => p[u].a - p[v].a || (u < v ? -1 : 1))
+    for (const k of oldest.slice(0, live.length - MAX_STARRED_PLACES)) {
+      px[k] = Math.max(now, p[k].t + 1, px[k] ?? 0)
+      delete p[k]
+    }
+  }
+  return { ...rec, p, px }
+}
+
+/**
+ * Star a place: it goes to the top of the list (its time made newer than every
+ * other place's, so two stars in one millisecond still list in the order
+ * pressed), replacing an earlier copy of the same place. False when nobody is
+ * signed in or it does not read as a place.
+ */
+export function starPlace(place: StarredPlace): boolean {
+  const id = placeId(place.plane, place.input)
+  return edit(true, (rec, now) => {
+    const was = rec.p?.[id]
+    // Newer than anything it replaces, even against a clock that ran ahead elsewhere.
+    const entry = placeEntry(place, Math.max(now, (was?.t ?? -1) + 1, (rec.px?.[id] ?? -1) + 1))
+    if (!entry) return null
+    const newest = placeEntriesOf(rec)[0]
+    if (newest && entry.a <= newest.a) entry.a = newest.a + 1
+    return withPlace(rec, id, entry, now)
+  })
+}
+
+/** Take a place off the list, a tombstone left so no other device's older copy brings it back. False when it is not on it. */
+export function unstarPlace(ref: PlaceRef): boolean {
+  const id = placeId(ref.plane, ref.input)
+  return edit(true, (rec, now) => {
+    const was = rec.p?.[id]
+    if (!was) return null
+    const p = { ...rec.p }
+    delete p[id]
+    return { ...rec, p, px: { ...(rec.px ?? {}), [id]: Math.max(now, was.t + 1, rec.px?.[id] ?? 0) } }
+  })
+}
+
+/** A place's nickname, already cleaned (lib/starred.ts cleanNickname); empty takes it away. False when the place is not on the list or nothing changed. */
+export function renamePlace(ref: PlaceRef, nickname: string): boolean {
+  const id = placeId(ref.plane, ref.input)
+  return edit(true, (rec, now) => {
+    const was = rec.p?.[id]
+    if (!was || (was.n ?? '') === nickname) return null
+    // Newer than the entry it changes, so the rename is what every device keeps.
+    const entry: PlaceEntry = { ...was, t: Math.max(now, was.t + 1) }
+    if (nickname) entry.n = nickname
+    else delete entry.n
+    return { ...rec, p: { ...rec.p, [id]: entry } }
+  })
+}
+
+/** UNDO: a place just removed back as it was (its name, zoom and date), newer than its tombstone. False when it is on the list already. */
+export function restorePlace(place: StarredPlace): boolean {
+  const id = placeId(place.plane, place.input)
+  return edit(true, (rec, now) => {
+    if (rec.p?.[id]) return null
+    const entry = placeEntry(place, Math.max(now, (rec.px?.[id] ?? -1) + 1))
+    return entry ? withPlace(rec, id, entry, now) : null
+  })
+}
+
+/**
+ * The places `owner` kept on this device before they were synced
+ * (store/personalLists.ts `starred-places`, the device-wide list before that
+ * included), folded into `owner`'s record once: each at the time it was
+ * starred, so a removal another device made since (a newer tombstone) still
+ * holds, and an edit there is kept. Written with the next sync like any star.
+ * The old list is only read, never changed or deleted. False when there was
+ * nothing to do (no one, nothing listed, or done already).
+ */
+export function migratePlaces(owner: string, places: readonly StarredPlace[]): boolean {
+  const D = deps
+  if (!owner || places.length === 0) return false
+  const old: Record<string, PlaceEntry> = {}
+  for (const place of places) {
+    const entry = placeEntry(place, Math.floor(Math.max(0, place.at) / 1000))
+    if (!entry) continue
+    const id = placeId(entry.p, entry.i)
+    if (!old[id] || entry.t > old[id].t) old[id] = entry
+  }
+  const nowS = Math.floor(D.now() / 1000)
+  const next = commit(owner, D, (l) => {
+    if (l.pm) return null
+    const rec = mergeRecords(l.rec, { e: {}, x: {}, p: old, px: {} }, nowS)
+    const changed = !sameRecord(rec, l.rec)
+    return { ...l, rec, pm: 1, rev: l.rev + 1, real: l.real + (changed ? 1 : 0) }
+  })
+  if (!next) return false
+  if (owner === D.self()) {
+    publishList()
+    if (useStarredChunks.getState().enabled) schedule()
+  }
+  return true
 }
 
 // -- the guide ---------------------------------------------------------------
@@ -590,7 +761,11 @@ async function syncLocked(D: StarredDeps, me: string, write: boolean, floor: boo
   const at = D.now()
   commit(me, D, (l) => ({ ...l, syncedReal: Math.max(l.syncedReal, real), syncedAt: at, wroteAt: Math.max(l.wroteAt, ev.created_at) }))
   await writes
-  useStarredChunks.setState({ status: 'synced', note: fit.dropped ? `${fit.dropped} saved ${fit.dropped === 1 ? 'chunk is' : 'chunks are'} too many for the relay and stay on this device.` : null })
+  const left = [
+    fit.dropped ? `${fit.dropped} saved ${fit.dropped === 1 ? 'chunk' : 'chunks'}` : '',
+    fit.places ? `${fit.places} starred ${fit.places === 1 ? 'place' : 'places'}` : '',
+  ].filter(Boolean)
+  useStarredChunks.setState({ status: 'synced', note: left.length ? `${left.join(' and ')} ${fit.dropped + fit.places === 1 ? 'is' : 'are'} too many for the relay and stay on this device.` : null })
   return { wrote: true }
 }
 
@@ -734,5 +909,5 @@ export function resetStarredChunks(): void {
   verifyTimer = null
   queue = Promise.resolve()
   writes = Promise.resolve()
-  useStarredChunks.setState({ status: 'idle', note: null, entries: [], keys: new Set(), guide: null, removed: null })
+  useStarredChunks.setState({ status: 'idle', note: null, entries: [], keys: new Set(), guide: null, removed: null, places: [], placesOwner: '' })
 }

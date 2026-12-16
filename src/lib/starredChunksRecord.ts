@@ -23,6 +23,19 @@
  * hardness, every kind with how many are left and how many you mined, the core
  * sample), so the saved card reads anywhere, even far from the chunk.
  *
+ * AND YOUR STARRED PLACES (owner, 2026-12-12: "wednesday: we should sync
+ * saved chunks and coordinates"). The coordinates you starred
+ * (lib/starred.ts, store/useStarred.ts) ride in the same record, beside the
+ * chunks, rather than a record of their own: one event, one signature, one
+ * sync for everything you saved. Each place is keyed by placeId (its plane,
+ * then its "x, y, z" text, what the list matches a place on), and the key, like
+ * a chunk's, names where it is, so it too is only ever inside the sealed
+ * body. A record from before (no `p`, no `px`) reads as one with no places,
+ * and a build from before reads a record with places as its chunks alone and
+ * writes back only those; every device keeps its places itself and merges
+ * them back in, so that costs a place nothing (a record without places is
+ * never read as "remove them").
+ *
  * MERGING. Merge, never replace (mergeRecords), as the hidden list does: a
  * chunk taken off your list leaves a tombstone `{ c, t }`, so another device's
  * older copy does not bring it back; the newer of an entry and a tombstone
@@ -33,12 +46,17 @@
  * (`nt`), the snapshot by when it was taken (`st`), so a rename on one device
  * and a fresh snapshot on another both survive. Commutative, associative and idempotent. Tombstones are bounded
  * (pruneGone): the newest MAX_TOMBSTONES, none older than TOMBSTONE_MAX_AGE_S.
+ * Places merge the same way with their own tombstones (`px`), the whole entry
+ * by its time (`t`: when it was starred, restored or renamed): a place has
+ * nothing that changes on its own the way a chunk's card does, so the newest
+ * edit of it is the place.
  */
 
 import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import type { EventTemplate, NostrEvent } from './events'
 import { fromBase64, newRecordKey, openShard, sealShard, shardContent, toBase64 } from './hidesRecord'
 import { parseChunkKey } from './terrain/coords'
+import { cleanNickname, type StarredPlace } from './starred'
 
 export { newRecordKey, openShard as openRecord, sealShard as sealRecord, shardContent as recordContent }
 
@@ -56,6 +74,12 @@ export const TOMBSTONE_MAX_AGE_S = 400 * 86_400
 export const MAX_NOTE = 48
 /** The most kinds a snapshot carries: the rarest first, so a card's finds are always kept (a chunk rarely holds more). */
 export const MAX_ROWS = 16
+/** The most starred places kept: starring past it takes the oldest off (store/starredChunks.ts starPlace), as the list always has. */
+export const MAX_STARRED_PLACES = 200
+/** A place's "x, y, z" text: three 85-bit axes in decimal are some 80 characters; anything far past that is not a place. */
+export const MAX_PLACE_INPUT = 200
+/** A place's label is the name it was starred under (a place on Earth, an avatar, a shard), or its shortened axes. */
+export const MAX_PLACE_LABEL = 120
 const FORMAT = 1
 
 /** One kind on a saved card: [block id, how many are left, how many you mined, how many of those left you could see without digging]. */
@@ -96,14 +120,36 @@ export interface StarEntry {
   st?: number
 }
 
-/** The record: entries and tombstones, each by chunk key. */
+/** One starred place (a coordinate, lib/starred.ts StarredPlace). Short keys, as a chunk's. */
+export interface PlaceEntry {
+  /** The canonical "x, y, z" text the place is kept under. */
+  i: string
+  /** The label it was starred under. */
+  l: string
+  /** The plane it is read on. */
+  p: 0 | 1
+  /** When it was starred, in MILLISECONDS (StarredPlace.at, kept exact so the list reads the same on every device). */
+  a: number
+  /** The zoom it was starred at. */
+  z?: number
+  /** The nickname you gave it. */
+  n?: string
+  /** When it was last starred, restored or renamed, unix seconds: the newer of an entry and a tombstone wins. */
+  t: number
+}
+
+/** The record: entries and tombstones, each by chunk key; and the starred places with their own tombstones, each by placeId. */
 export interface StarredRecord {
   e: Record<string, StarEntry>
   /** Tombstones: chunk key to when it left the list. */
   x: Record<string, number>
+  /** Starred places, by placeId. Absent in a record from before places were kept here: none. */
+  p?: Record<string, PlaceEntry>
+  /** Place tombstones: placeId to when it left the list, unix seconds. Absent: none. */
+  px?: Record<string, number>
 }
 
-export function emptyRecord(): StarredRecord { return { e: {}, x: {} } }
+export function emptyRecord(): StarredRecord { return { e: {}, x: {}, p: {}, px: {} } }
 
 function okTime(t: unknown): t is number { return typeof t === 'number' && Number.isInteger(t) && t >= 0 && t < 1e11 }
 function okCount(n: unknown): n is number { return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 }
@@ -167,6 +213,63 @@ export function validEntry(o: unknown): StarEntry | null {
   return out
 }
 
+/**
+ * The key a starred place is kept under: its plane, then its "x, y, z" text,
+ * exactly what the list matches a place on (lib/starred.ts isStarred). It
+ * names a location, so it is only ever inside the sealed body.
+ */
+export function placeId(plane: 0 | 1, input: string): string {
+  return `${plane}:${input}`
+}
+
+/** Whether a string is a placeId this client reads. */
+export function isPlaceId(id: unknown): id is string {
+  return typeof id === 'string' && id.length <= MAX_PLACE_INPUT + 2 && /^[01]:./.test(id)
+}
+
+function okMs(n: unknown): n is number { return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n < 1e14 }
+
+/** A starred place's entry as read, or null: one malformed entry is dropped alone, never a throw. */
+export function validPlace(o: unknown): PlaceEntry | null {
+  if (!o || typeof o !== 'object') return null
+  const v = o as Record<string, unknown>
+  if (typeof v.i !== 'string' || v.i === '' || v.i.length > MAX_PLACE_INPUT) return null
+  if (v.p !== 0 && v.p !== 1) return null
+  if (typeof v.l !== 'string' || !okMs(v.a) || !okTime(v.t)) return null
+  const out: PlaceEntry = { i: v.i, l: v.l.slice(0, MAX_PLACE_LABEL), p: v.p, a: v.a, t: v.t }
+  if (typeof v.z === 'number' && Number.isFinite(v.z)) out.z = v.z
+  if (typeof v.n === 'string') {
+    const n = cleanNickname(v.n)
+    if (n) out.n = n
+  }
+  return out
+}
+
+/** A place as the list holds it (lib/starred.ts StarredPlace), as an entry at time `t` (seconds); null when it does not read. */
+export function placeEntry(place: StarredPlace, t: number): PlaceEntry | null {
+  const at = typeof place.at === 'number' && Number.isFinite(place.at) && place.at >= 0 ? Math.floor(place.at) : 0
+  return validPlace({ i: place.input, l: place.label, p: place.plane, a: at, z: place.scaleExp, n: place.nickname, t })
+}
+
+/** An entry as the list shows it: exactly a StarredPlace, nothing more. */
+export function placeOf(e: PlaceEntry): StarredPlace {
+  const out: StarredPlace = { input: e.i, label: e.l, plane: e.p, at: e.a }
+  if (e.z !== undefined) out.scaleExp = e.z
+  if (e.n !== undefined) out.nickname = e.n
+  return out
+}
+
+/** A place entry as text in one fixed order, for ties and comparisons. */
+function placeText(e: PlaceEntry): string {
+  return JSON.stringify([e.i, e.l, e.p, e.a, e.z ?? null, e.n ?? null, e.t])
+}
+
+/** The starred places' entries, newest starred first (ties by key, so every device shows one order). */
+export function placeEntriesOf(r: StarredRecord): PlaceEntry[] {
+  const p = r.p ?? {}
+  return Object.keys(p).sort((u, v) => p[v].a - p[u].a || (u < v ? -1 : 1)).map((k) => p[k])
+}
+
 /** An entry as text in one fixed order, whatever order its fields were made in: for ties and comparisons. */
 function entryText(e: StarEntry): string {
   const s = e.s ? [e.s.g, e.s.k, e.s.m, e.s.h ?? 0, e.s.r, e.s.d, e.s.v] : null
@@ -221,13 +324,31 @@ export function mergeRecords(a: StarredRecord, b: StarredRecord, now?: number): 
     else if (gone >= 0) out.x[c] = gone
   }
   out.x = pruneGone(out.x, now)
+  // The places the same way. A side without any (a record from before, or a build from before that wrote only its
+  // chunks) adds nothing and takes nothing away: only a tombstone removes a place.
+  const ap = a.p ?? {}, bp = b.p ?? {}, ax = a.px ?? {}, bx = b.px ?? {}
+  const p: Record<string, PlaceEntry> = {}
+  const px: Record<string, number> = {}
+  for (const id of new Set([...Object.keys(ap), ...Object.keys(bp), ...Object.keys(ax), ...Object.keys(bx)])) {
+    const pa = ap[id]
+    const pb = bp[id]
+    const entry = pa && pb ? laterBy(pa, pb, pa.t, pb.t, placeText) : pa ?? pb
+    const gone = Math.max(ax[id] ?? -1, bx[id] ?? -1)
+    if (entry && entry.t >= gone) p[id] = entry
+    else if (gone >= 0) px[id] = gone
+  }
+  out.p = p
+  out.px = pruneGone(px, now)
   return out
 }
 
 function canonical(r: StarredRecord): string {
   const e = Object.keys(r.e).sort().map((c) => entryText(r.e[c]))
   const x = Object.keys(r.x).sort().map((c) => [c, r.x[c]])
-  return JSON.stringify([e, x])
+  const pp = r.p ?? {}, ppx = r.px ?? {}
+  const p = Object.keys(pp).sort().map((id) => [id, placeText(pp[id])])
+  const px = Object.keys(ppx).sort().map((id) => [id, ppx[id]])
+  return JSON.stringify([e, x, p, px])
 }
 
 /** Whether two records say the same thing. */
@@ -246,12 +367,16 @@ export function entriesOf(r: StarredRecord): StarEntry[] {
 export function encodeRecord(r: StarredRecord): string {
   const e = Object.keys(r.e).sort().map((c) => r.e[c])
   const x = Object.keys(r.x).sort().map((c) => [c, r.x[c]])
-  return toBase64(deflateSync(strToU8(JSON.stringify({ v: FORMAT, e, x })), { level: 9 }))
+  // Places only when there are any, so a list of chunks alone is written exactly as before.
+  const pp = r.p ?? {}, ppx = r.px ?? {}
+  const p = Object.keys(pp).sort().map((id) => pp[id])
+  const px = Object.keys(ppx).sort().map((id) => [id, ppx[id]])
+  return toBase64(deflateSync(strToU8(JSON.stringify({ v: FORMAT, e, x, ...(p.length ? { p } : {}), ...(px.length ? { px } : {}) })), { level: 9 }))
 }
 
 /** The record's text, read back. Throws when it is not a starred record at all; drops malformed entries one by one. */
 export function decodeRecord(text: string): StarredRecord {
-  const raw = JSON.parse(strFromU8(inflateSync(fromBase64(text)))) as { v?: unknown; e?: unknown; x?: unknown }
+  const raw = JSON.parse(strFromU8(inflateSync(fromBase64(text)))) as { v?: unknown; e?: unknown; x?: unknown; p?: unknown; px?: unknown }
   if (raw.v !== FORMAT) throw new Error('not a starred chunks record this client reads')
   const rec = emptyRecord()
   for (const o of Array.isArray(raw.e) ? raw.e : []) {
@@ -262,12 +387,26 @@ export function decodeRecord(text: string): StarredRecord {
     if (!Array.isArray(o) || !isChunkKey(o[0]) || !okTime(o[1])) continue
     rec.x[o[0]] = Math.max(rec.x[o[0]] ?? 0, o[1])
   }
+  const p: Record<string, PlaceEntry> = {}
+  const px: Record<string, number> = {}
+  for (const o of Array.isArray(raw.p) ? raw.p : []) {
+    const e = validPlace(o)
+    if (!e) continue
+    const id = placeId(e.p, e.i)
+    p[id] = p[id] ? laterBy(p[id], e, p[id].t, e.t, placeText) : e
+  }
+  for (const o of Array.isArray(raw.px) ? raw.px : []) {
+    if (!Array.isArray(o) || !isPlaceId(o[0]) || !okTime(o[1])) continue
+    px[o[0]] = Math.max(px[o[0]] ?? 0, o[1])
+  }
+  rec.p = p
+  rec.px = px
   // A tombstone newer than its entry, as merging decides.
   return mergeRecords(rec, emptyRecord())
 }
 
 export class StarredTooLarge extends Error {
-  constructor() { super('Your saved chunks are too many to save to the relay.') }
+  constructor() { super('Your saved chunks and places are too many to save to the relay.') }
 }
 
 /** The record's text, checked against MAX_RECORD_CHARS. */
@@ -283,41 +422,53 @@ export const TOMBSTONE_KEEP_S = 30 * 86_400
 /** What a record had to leave out to fit one event (the device keeps all of it). */
 export interface Fitted {
   text: string
-  /** Tombstones left out, oldest first, never one younger than TOMBSTONE_KEEP_S. */
+  /** Tombstones left out (chunks' and places'), oldest first, never one younger than TOMBSTONE_KEEP_S. */
   tombstones: number
   /** Saved chunks written without their card (oldest starred first). */
   folded: number
   /** Saved chunks left out altogether (oldest starred first): kept on this device only. */
   dropped: number
+  /** Starred places left out altogether (oldest starred first, with the chunks): kept on this device only. */
+  places: number
 }
 
 /**
  * The record as one event, whatever its size, so a sync is never stuck (two
  * devices' full lists merged can be twice what fits). Left out in this order,
  * a tenth at a time, until it fits MAX_RECORD_CHARS: tombstones older than
- * TOMBSTONE_KEEP_S (oldest first), then the oldest saved chunks' cards, then
- * the oldest saved chunks themselves, then younger tombstones. Nothing is
- * taken off the device: what is left out here is written again once there is room.
+ * TOMBSTONE_KEEP_S (oldest first, chunks' and places' together), then the
+ * oldest saved chunks' cards, then the oldest saved chunks and starred places
+ * themselves (one line by when each was starred, so it is never a newer one
+ * before an older), then younger tombstones. Nothing is taken off the device:
+ * what is left out here is written again once there is room.
  */
 export function fitRecord(r: StarredRecord, nowS: number): Fitted {
-  const out: Fitted = { text: encodeRecord(r), tombstones: 0, folded: 0, dropped: 0 }
+  const out: Fitted = { text: encodeRecord(r), tombstones: 0, folded: 0, dropped: 0, places: 0 }
   if (out.text.length <= MAX_RECORD_CHARS) return out
   const e = { ...r.e }
   const x = { ...r.x }
-  const oldGone = Object.entries(x).filter(([, t]) => t < nowS - TOMBSTONE_KEEP_S).sort((p, q) => p[1] - q[1]).map(([c]) => c)
+  const p = { ...(r.p ?? {}) }
+  const px = { ...(r.px ?? {}) }
+  type Item = { take: () => void; t: number; k: string }
+  const goneOf = (young: boolean): Item[] => [
+    ...Object.entries(x).map(([c, t]) => ({ t, k: `c${c}`, take: () => { delete x[c]; out.tombstones++ } })),
+    ...Object.entries(px).map(([id, t]) => ({ t, k: `p${id}`, take: () => { delete px[id]; out.tombstones++ } })),
+  ].filter((v) => (v.t >= nowS - TOMBSTONE_KEEP_S) === young)
+  const byTime = (u: Item, v: Item): number => u.t - v.t || (u.k < v.k ? -1 : 1)
+  const oldGone = goneOf(false).sort(byTime)
+  const youngGone = goneOf(true).sort(byTime)
   const oldest = entriesOf(r).reverse().map((v) => v.c)
-  const youngGone = Object.entries(x).filter(([, t]) => t >= nowS - TOMBSTONE_KEEP_S).sort((p, q) => p[1] - q[1]).map(([c]) => c)
-  const steps: Array<{ keys: string[]; take: (c: string) => void }> = [
-    { keys: oldGone, take: (c) => { delete x[c]; out.tombstones++ } },
-    { keys: oldest.slice(), take: (c) => { const v = e[c]; if (v?.s) { const { s: _s, st: _st, ...rest } = v; e[c] = rest; out.folded++ } } },
-    { keys: oldest.slice(), take: (c) => { if (e[c]) { delete e[c]; out.dropped++ } } },
-    { keys: youngGone, take: (c) => { delete x[c]; out.tombstones++ } },
-  ]
-  for (const step of steps) {
-    const batch = Math.max(1, Math.ceil(step.keys.length / 10))
-    for (let i = 0; i < step.keys.length; i += batch) {
-      for (const c of step.keys.slice(i, i + batch)) step.take(c)
-      out.text = encodeRecord({ e, x })
+  const cards: Item[] = oldest.map((c, n) => ({ t: n, k: c, take: () => { const v = e[c]; if (v?.s) { const { s: _s, st: _st, ...rest } = v; e[c] = rest; out.folded++ } } }))
+  // A chunk's starred time is in seconds, a place's in milliseconds: one line in seconds.
+  const saved: Item[] = [
+    ...oldest.map((c) => ({ t: r.e[c].a, k: `c${c}`, take: () => { if (e[c]) { delete e[c]; out.dropped++ } } })),
+    ...placeEntriesOf(r).map((v) => { const id = placeId(v.p, v.i); return { t: Math.floor(v.a / 1000), k: `p${id}`, take: () => { if (p[id]) { delete p[id]; out.places++ } } } }),
+  ].sort(byTime)
+  for (const step of [oldGone, cards, saved, youngGone]) {
+    const batch = Math.max(1, Math.ceil(step.length / 10))
+    for (let i = 0; i < step.length; i += batch) {
+      for (const v of step.slice(i, i + batch)) v.take()
+      out.text = encodeRecord({ e, x, p, px })
       if (out.text.length <= MAX_RECORD_CHARS) return out
     }
   }

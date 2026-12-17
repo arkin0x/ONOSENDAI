@@ -38,7 +38,7 @@ import { holdsDoorKey, offerFor, useGame, type GameSession } from '../store/useG
 import { useInventory } from '../store/useInventory'
 import { ModelInMotion } from '../scene/ItemModel'
 import { loadItemModel, modelFromPayload, useItemModel, type LoadedModel } from '../hooks/useItemModel'
-import { animationOf, isLookWear, wearOf, type ItemModelRef } from '../lib/itemModel'
+import { isLookWear, wearOf, type ItemModelRef } from '../lib/itemModel'
 import { keyItemOf, type Hidden } from '../lib/hidden'
 import { keyItemHeld, sceneNow } from '../lib/games/keyDoor'
 import { newestAt } from '../lib/games/source'
@@ -218,13 +218,12 @@ async function gameModel(game: GameDef, ref: ItemModelRef): Promise<LoadedModel 
  * #1325: one reading for what an item wears, lib/itemModel.ts wearOf).
  */
 function KeyItemMark({ game, item }: { game: GameDef; item: Hidden }): JSX.Element {
-  const wear = useMemo(() => {
-    const key = item.inner ? keyItemOf(item.inner) : null
-    return wearOf(key, item.inner?.pubkey ?? item.author, item.keyHex)
-  }, [item])
+  const key = useMemo(() => (item.inner ? keyItemOf(item.inner) : null), [item])
+  const wear = useMemo(() => wearOf(key, item.inner?.pubkey ?? item.author, item.keyHex), [key, item])
   const ref = wear && !isLookWear(wear) ? wear : null
   const byLook = useItemModel(wear && isLookWear(wear) ? wear : null)
-  const animation = useMemo(() => animationOf(item.inner?.tags ?? []), [item])
+  // Its motions as the key reads them (keyItemOf): only with a model or a look that passes (review of #1325).
+  const animation = useMemo(() => key?.animation ?? [], [key])
   const [byAddress, setModel] = useState<LoadedModel | null>(null)
   const model = wear && isLookWear(wear) ? byLook : byAddress
   useEffect(() => {

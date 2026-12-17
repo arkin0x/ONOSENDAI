@@ -232,6 +232,10 @@ export function lookTagsSize(tags: readonly string[][]): { bytes: number; sealed
 
 // ---- an item's look (DECK-0004 §2.5) -----------------------------------------
 
+/** The words a MOVE uses when no relay takes a key's sealed look: the key is not moved. */
+export const KEY_LOOK_NOT_SENT_MOVE = "No relay took the item's model. It stays where it was."
+/** The words a MOVE uses when no relay takes a chest's sealed look: the chest is not moved. */
+export const CHEST_LOOK_NOT_SENT_MOVE = "No relay took the chest's model. It stays where it was."
 /** The words BROADCAST uses when no relay takes a key's sealed look its bag names. */
 export const KEY_LOOK_NOT_BROADCAST = "No relay took an item's model this bag names. Try again when one is reachable."
 /** The words a hide uses when no relay takes a key's sealed look. */

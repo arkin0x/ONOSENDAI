@@ -14,6 +14,9 @@
  * - A MOVE within the same bag of a key hidden while LOCAL seals nothing new:
  *   its sealed look, kept on the row, comes with it, and BROADCAST sends the
  *   object its key names (review of #1325: it was lost, and the key a cube).
+ *   So does PLACE from ITEMS into the same bag, from whichever row holds it.
+ * - A LIVE write of a bag that still holds a LOCAL row sends that row's sealed
+ *   look before the bag that marks it published.
  *
  * Relays are mocked; no network. Synthetic models only.
  */
@@ -232,5 +235,81 @@ describe('a key with a look of its own', () => {
     if (bag >= 0) expect(at).toBeLessThan(bag)
     const moved = S().mine.find((m) => m.type === 'key')!
     expect(moved.lookObjects).toBeUndefined()
+  })
+
+  const addressOf = (o: NostrEvent): string => `${o.kind}:${o.pubkey}:${o.tags.find((t) => t[0] === 'd')![1]}`
+  const sentNow = (): NostrEvent[] => vi.mocked(publishMany).mock.calls.flatMap((c) => [c[1]].flat() as NostrEvent[])
+
+  it('PLACE from ITEMS into the same bag, LIVE now, sends the sealed look the LOCAL original kept, before the bag', async () => {
+    const d = await hide(payloadOf(sized('Datashard', 40)))
+    const [address] = sealedLookAddresses([lookTag(d.inner)!], C().identity.pubkey)
+    S().takeFound([d.eventId])
+    useCyberspace.setState({ live: true })
+    vi.mocked(publishMany).mockClear()
+    standAt(NEAR)
+    expect(S().placeFromItems(d.eventId)).toBeNull()
+    S().setDeployHeight(4)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    const copy = S().mine.find((m) => m.type === 'key' && m.eventId !== d.eventId)!
+    expect(copy.keyHex).toBe(d.keyHex)
+    expect(sealedLookAddresses([lookTag(copy.inner)!], C().identity.pubkey)).toEqual([address])
+    const sent = sentNow()
+    const at = sent.findIndex((e) => e.kind === 33331 && addressOf(e) === address)
+    expect(at).toBeGreaterThanOrEqual(0)
+    const bag = sent.findIndex((e) => e.kind === 33330)
+    expect(bag).toBeGreaterThan(at)
+  })
+
+  it('PLACE from ITEMS into the same bag while LOCAL keeps the look on the copy: the original gone, BROADCAST still sends it', async () => {
+    const d = await hide(payloadOf(sized('Datashard', 40)))
+    const [address] = sealedLookAddresses([lookTag(d.inner)!], C().identity.pubkey)
+    S().takeFound([d.eventId])
+    standAt(NEAR)
+    expect(S().placeFromItems(d.eventId)).toBeNull()
+    S().setDeployHeight(4)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    S().cancelDeploy()
+    const copy = S().mine.find((m) => m.type === 'key' && m.eventId !== d.eventId)!
+    expect(copy.lookObjects?.map(addressOf)).toEqual([address])
+    await S().deleteInstance(d.eventId)
+    expect(S().mine.some((m) => m.eventId === d.eventId && m.lookObjects?.length)).toBe(false)
+    vi.mocked(publishMany).mockClear()
+    expect(await S().broadcast(copy.lookupId)).toBe(true)
+    expect(sentNow().filter((e) => e.kind === 33331).map(addressOf)).toContain(address)
+  })
+
+  it('a LIVE hide into a bag that still holds a LOCAL key sends that key\'s sealed look before the bag', async () => {
+    const d = await hide(payloadOf(sized('Datashard', 40)))
+    const [address] = sealedLookAddresses([lookTag(d.inner)!], C().identity.pubkey)
+    useCyberspace.setState({ live: true })
+    vi.mocked(publishMany).mockClear()
+    standAt(NEAR)
+    S().startDeployKey({ ...forgeKey('Plain Key') })
+    S().setDeployHeight(4)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    const plain = S().mine.find((m) => m.type === 'key' && m.eventId !== d.eventId)!
+    expect(plain.lookupId).toBe(d.lookupId)
+    const sent = sentNow()
+    const at = sent.findIndex((e) => e.kind === 33331 && addressOf(e) === address)
+    expect(at).toBeGreaterThanOrEqual(0)
+    expect(sent.findIndex((e) => e.kind === 33330)).toBeGreaterThan(at)
+    // The LOCAL key is published with the bag now, naming what the relays have.
+    expect(S().mine.find((m) => m.eventId === d.eventId)?.published).toBe(true)
+  })
+
+  it('a MOVE whose sealed look no relay takes is not made: the key stays where it was, and says so', async () => {
+    const d = await hide(payloadOf(sized('Datashard', 40)))
+    useCyberspace.setState({ live: true })
+    vi.mocked(publishMany).mockImplementation(async (_relays, e) => ([e].flat() as NostrEvent[]).some((x) => x.kind === 33331) ? { ok: false, reason: 'refused' } as never : { ok: true } as never)
+    standAt(NEAR)
+    S().startMoveItem(d.eventId)
+    S().setDeployHeight(4)
+    await S().deploy()
+    expect(S().deployError).toContain('It stays where it was.')
+    expect(S().mine.find((m) => m.type === 'key')?.eventId).toBe(d.eventId)
+    vi.mocked(publishMany).mockImplementation(async () => ({ ok: true }) as never)
   })
 })

@@ -148,7 +148,7 @@ import { ROOM_BAG_SETTINGS, inRoom, innermostRoomAt, newDoorSecret, roomDoorAt, 
 import { commitDoorSecret, doorSecret, keepDoorSecret } from './doorSecrets'
 import { entriesIn, isListed, noteStored, onHiddenChange, reloadLocalView, saveRows, saveRowsResult, UNCLAIMED, type SaveResult, type SaveTrouble } from './hiddenStorage'
 import { builtInLook, builtInLookTags, doorHeightOf, isDoor, keptInChest, lookOf, lookTags, lookTagsOf, posedLook, posedWrapper, setSealedLookFetch, wireLook, wireOpenLook, type LookName, type LookPose } from '../lib/looks'
-import { inlineKeyLook, keyLookTag, KEY_LOOK_NOT_BROADCAST, KEY_LOOK_NOT_SENT, openSealedLookPayload, sealKeyLook, sealLookTags, sealedLookAddresses, sealedLookLimit } from '../lib/sealedLooks'
+import { CHEST_LOOK_NOT_SENT_MOVE, inlineKeyLook, keyLookTag, KEY_LOOK_NOT_BROADCAST, KEY_LOOK_NOT_SENT, KEY_LOOK_NOT_SENT_MOVE, openSealedLookPayload, sealKeyLook, sealLookTags, sealedLookAddresses, sealedLookLimit } from '../lib/sealedLooks'
 import { dropPiece, forgetPieceKeys, notePieceKey, primePiece, notePieceKeys, pieceAddresses, setLocalPieces } from '../lib/pieceKeys'
 import { carryPiecesInline, openOnePiece, pieceRefusal, planPieces, planPiecesNow, sealedPiecesOf, type PlannedPiece } from '../lib/pieces'
 import { useCeremony } from './useCeremony'
@@ -411,6 +411,27 @@ async function fetchLookObject(ref: string[]): Promise<NostrEvent | null> {
   return resolveReference(ref)
 }
 setSealedLookFetch(fetchLookObject)
+
+/** The address a sealed look (or any addressable object) answers to: kind:pubkey:d. */
+const lookAddressOf = (o: NostrEvent): string => `${o.kind}:${o.pubkey}:${o.tags.find((t) => t[0] === 'd')?.[1] ?? ''}`
+
+/**
+ * A sealed look of `owner`'s that one of your rows still carries (signed while LOCAL, never sent), by address, as
+ * fetchLookObject finds it first: what a MOVE or a PLACE from ITEMS into the same bag must carry onto its new row, or
+ * the only copy is lost and the bag names what no relay has (review of #1325).
+ */
+function ownLookObject(address: string, owner: string): NostrEvent | null {
+  for (const d of useShards.getState().mine) {
+    for (const o of d.lookObjects ?? []) if (o.pubkey === owner && lookAddressOf(o) === address) return o
+  }
+  return null
+}
+
+/** Sealed looks sent this page (by event id): a LIVE bag write and BROADCAST send each once. */
+const looksSent = new Set<string>()
+
+/** The words when a LIVE write of a bag cannot send a sealed look one of its LOCAL rows names. */
+const LOCAL_LOOK_NOT_SENT = 'No relay took a model this bag names. Nothing was sent. Try again when one is reachable.'
 
 /**
  * Your workshop's shard at an address of yours, as a hide seals it (OPAQUE where
@@ -3105,9 +3126,30 @@ export const useShards = create<ShardsState>((set, get) => {
    * whose bag may have been stored after all (a timeout) wait for the next
    * write of that bag (unsettledSealed).
    */
+  /**
+   * The sealed looks (a key's, a chest's) the bag's own LOCAL rows carry, hidden while LOCAL and never sent, sent before
+   * a LIVE write of the bag: each once a page (looksSent). False when no relay took one.
+   */
+  async function sendLocalLooks(event: NostrEvent): Promise<boolean> {
+    const me = cyber().identity.pubkey
+    const lookupId = dOf(event)
+    for (const d of rowsOf(me)) {
+      if (d.lookupId !== lookupId || d.published || !d.lookObjects?.length || !inItsBag(d)) continue
+      for (const o of d.lookObjects) {
+        if (o.pubkey !== me || looksSent.has(o.id)) continue
+        if (!(await republish(o))) return false
+        looksSent.add(o.id)
+      }
+    }
+    return true
+  }
+
   async function sendBag(event: NostrEvent, relays: string[] = relaySet()): Promise<{ ok: boolean; reason?: string }> {
     // Never a bag that carries a blueprint card, until blueprints go live (cardsInBag): it stays as the LOCAL record.
     if (cardBags.has(event)) { settleSealed(event, false); return { ok: false, reason: CARDS_LOCAL_NOTE } }
+    // The bag marks every row it holds published: the sealed looks its LOCAL rows carry go out first, as BROADCAST
+    // sends them, or a row would stand published naming what no relay has (review of #1325).
+    if (!(await sendLocalLooks(event))) { settleSealed(event, false); return { ok: false, reason: LOCAL_LOOK_NOT_SENT } }
     const extra = bagSealed.get(event)
     try {
       if (!extra || (extra.sealed.length === 0 && extra.dropped.length === 0)) {
@@ -4520,6 +4562,7 @@ export const useShards = create<ShardsState>((set, get) => {
         for (const object of d.lookObjects ?? []) {
           if (object.pubkey !== me) continue
           const took = await republish(object)
+          if (took) looksSent.add(object.id)
           if (!took) {
             set({ broadcasting: null, broadcastError: d.type === 'key' ? KEY_LOOK_NOT_BROADCAST : "No relay took a chest's model this bag names. Try again when one is reachable.", broadcastFailed: lookupId })
             return false
@@ -5902,7 +5945,7 @@ export const useShards = create<ShardsState>((set, get) => {
               if (!live) return ''
               still()
               const took = await republish(object)
-              if (!took) throw new Error('No relay took the chest\'s model. Nothing was hidden.')
+              if (!took) throw new Error(movedChest ? CHEST_LOOK_NOT_SENT_MOVE : 'No relay took the chest\'s model. Nothing was hidden.')
               lookSent.push(object)
               return took
             },
@@ -5916,7 +5959,7 @@ export const useShards = create<ShardsState>((set, get) => {
           if (live) {
             for (const o of carried) {
               still()
-              if (!(await republish(o))) throw new Error('No relay took the chest\'s model. Nothing was hidden.')
+              if (!(await republish(o))) throw new Error(movedChest ? CHEST_LOOK_NOT_SENT_MOVE : 'No relay took the chest\'s model. Nothing was hidden.')
             }
           }
           lookObjects = live ? [] : [...sealedLook.objects, ...carried]
@@ -5940,7 +5983,7 @@ export const useShards = create<ShardsState>((set, get) => {
               if (!live) return ''
               still()
               const took = await republish(object)
-              if (!took) throw new Error(KEY_LOOK_NOT_SENT)
+              if (!took) throw new Error(movedItem ? KEY_LOOK_NOT_SENT_MOVE : KEY_LOOK_NOT_SENT)
               lookSent.push(object)
               return took
             },
@@ -5948,16 +5991,17 @@ export const useShards = create<ShardsState>((set, get) => {
             // PLACE from ITEMS of a key whose bag this device no longer knows the key of: its sealed look is refused, not carried.
             unknownSource: !!pending.copy && !fromKeyHex,
           })
-          // A moved key's own sealed look still named (one kept within its bag while LOCAL, never sent: a MOVE in
-          // the same bag seals nothing new) comes along, as a moved chest's does, or the only copy of it is lost and
-          // BROADCAST names what no relay will ever have (review of #1325).
+          // A sealed look still named and kept on one of your rows (hidden while LOCAL, never sent: a MOVE, or a PLACE
+          // from ITEMS, into the same bag seals nothing new) comes along, from whichever row holds it, as a moved
+          // chest's does; or the only copy is lost and the bag names what no relay will ever have (review of #1325).
           const named = sealedLookAddresses([keyLookTag(sealed.template.tags) ?? []], owner)
-          const carried = (movedItem?.lookObjects ?? []).filter((o) => named.includes(`${o.kind}:${o.pubkey}:${dOf(o)}`))
+          const carried = named.flatMap((a) => { const o = sealed.objects.some((s) => lookAddressOf(s) === a) ? null : ownLookObject(a, owner); return o ? [o] : [] })
           // LIVE now, a LOCAL key's own goes out first, or its bag would name what no relay has.
           if (live) {
             for (const o of carried) {
               still()
-              if (!(await republish(o))) throw new Error(KEY_LOOK_NOT_SENT)
+              if (!(await republish(o))) throw new Error(movedItem ? KEY_LOOK_NOT_SENT_MOVE : KEY_LOOK_NOT_SENT)
+              looksSent.add(o.id)
             }
           }
           if (sealed.objects.length > 0 || sealed.template !== innerTemplate) {

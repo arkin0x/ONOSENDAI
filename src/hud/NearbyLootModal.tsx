@@ -69,6 +69,7 @@ import { sealBroken, useMessagesRead } from '../store/useMessagesRead'
 import { useWaveforms } from '../store/useWaveforms'
 import { clockWords } from '../lib/waveform'
 import { nameLabel } from '../lib/nameLabel'
+import { wearOf } from '../lib/itemModel'
 
 /**
  * INFO on a row: the thing's own card, the one a tap on it in the world opens
@@ -87,7 +88,7 @@ function CardButton({ item }: { item: NearbyItem }): JSX.Element {
 
 /** Where a nearby item was found, for what is taken out of a chest here. */
 function placeOf(item: NearbyItem): HeldPlace {
-  return { lookupId: item.lookupId ?? '', bagId: item.bagId ?? '', at: { x: item.at.x.toString(), y: item.at.y.toString(), z: item.at.z.toString() }, plane: item.plane, height: item.height, ...(item.author ? { author: item.author } : {}) }
+  return { lookupId: item.lookupId ?? '', bagId: item.bagId ?? '', at: { x: item.at.x.toString(), y: item.at.y.toString(), z: item.at.z.toString() }, plane: item.plane, height: item.height, ...(item.author ? { author: item.author } : {}), ...(item.bagKeyHex ? { keyHex: item.bagKeyHex } : {}) }
 }
 
 /** A seed row's seed, read once per event (the list re-renders as blooms grow). */
@@ -182,7 +183,7 @@ export function Row({ item, me, onView }: { item: NearbyItem; me: string; onView
   // Revealed from a chest unsigned: who forged it is a claim (Hidden `claim`), said on the card as UNSIGNED.
   const claim = useShards((s) => !!s.discovered[item.key]?.claim)
   const info = useMemo((): KeyInfoSource | null => (key && item.keyItem
-    ? { id: item.key, event: item.event, key: item.keyItem, forger: item.event?.pubkey ?? author, verified: !claim, hider: author || null, guide: isGuideKey(author), subject: subjectOfWorldItem(item) }
+    ? { id: item.key, event: item.event, key: item.keyItem, forger: item.event?.pubkey ?? author, verified: !claim, hider: author || null, guide: isGuideKey(author), subject: subjectOfWorldItem(item), ...(item.bagKeyHex ? { keyHex: item.bagKeyHex } : {}) }
     : null), [key, item, author, claim])
   // A message (not a coin) and a sound read as two lines of words, as their cards do (direction 6 and 7).
   const letter = item.type === 'message' && !coin
@@ -196,7 +197,7 @@ export function Row({ item, me, onView }: { item: NearbyItem; me: string; onView
         coin={coin}
         shard={item.type === 'shard' ? item.shard : undefined}
         image={item.keyItem?.image}
-        model={item.keyItem?.model}
+        model={wearOf(item.keyItem, item.event?.sig ? item.event.pubkey : null, item.bagKeyHex) ?? undefined}
         letter={letter ? { colour: authorColour(author), initial: sealInitial(profile?.name, safeNpub(author)), broken } : undefined}
         audio={sound ? { hash: item.audio?.hash || item.key } : undefined}
       />

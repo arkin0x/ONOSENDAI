@@ -161,6 +161,12 @@ export interface SealLooksIo {
   sealAll?: boolean
   /** Opens a sealed look under its old key (openSealedLookPayload by default). */
   open?: (address: string, keyHex: string) => Promise<{ payload: string; public?: false } | { public: true } | null>
+  /**
+   * An item placed from elsewhere (PLACE from ITEMS) whose old bag's key is
+   * not known here: a sealed look of the owner's is then refused, in words,
+   * not carried into a bag it would never open in (sealKeyLook).
+   */
+  unknownSource?: boolean
 }
 
 /** The tags as they go into the chest, the objects sealed for them (sent already, or kept for BROADCAST while LOCAL), and the sealed looks they no longer name. */
@@ -220,4 +226,72 @@ export function lookTagsSize(tags: readonly string[][]): { bytes: number; sealed
   let bytes = 0
   for (const t of tags) if (t[0] === LOOK_TAG && typeof t[1] === 'string') bytes = Math.max(bytes, bytesOf(t[1]))
   return { bytes, sealed: sealsLook(bytes) }
+}
+
+// ---- an item's look (DECK-0004 §2.5) -----------------------------------------
+
+/** The words a hide uses when no relay takes a key's sealed look. */
+export const KEY_LOOK_NOT_SENT = "No relay took the item's model. Nothing was hidden."
+/** The words used when a key's sealed look cannot be opened to carry it on. */
+export const KEY_LOOK_NOT_FETCHED = "This item's model could not be fetched from your relays, so it was not placed. Try again when a relay answers."
+/** The words used when a key's sealed look was found where this device no longer knows the bag's key. */
+export const KEY_LOOK_NO_KEY = "This item's model is sealed to the bag it was found in, and this device does not know that bag's key. TAKE it again from there, then place it."
+/** The words used when a key's look is too large to ride inside a chest. */
+export const KEY_LOOK_CHEST_SIZE = "This item's model is too large to go inside a chest. Hide the item in a bag instead, where it is sealed as its own object."
+
+/** The index of an item's counted `look` tag (DECK-0004 §2.5: the first of exactly two elements), or -1. */
+function keyLookIndex(tags: readonly unknown[]): number {
+  return tags.findIndex((t) => Array.isArray(t) && t.length === 2 && t[0] === LOOK_TAG && typeof t[1] === 'string')
+}
+
+/** An item's counted `look` tag, or null. */
+export function keyLookTag(tags: readonly unknown[]): string[] | null {
+  const i = keyLookIndex(tags)
+  return i < 0 ? null : (tags[i] as string[])
+}
+
+/**
+ * An item's template with its look as it goes into a bag (DECK-0004 §2.5): a
+ * look over what a tag carries sealed as its own hidden object with the bag's
+ * key (sealLookTags, as a chest's), and a sealed look under another bag's key
+ * (`fromKeyHex`) opened and sealed again under this one. Only the counted tag
+ * changes; every other tag stays where it was. A sealed look of the owner's
+ * that came from another bag with no key to open it is refused in words:
+ * carried as it is, it would never open here.
+ */
+export async function sealKeyLook(template: EventTemplate, io: SealLooksIo): Promise<{ template: EventTemplate; objects: NostrEvent[]; dropped: string[] }> {
+  const i = keyLookIndex(template.tags)
+  if (i < 0) return { template, objects: [], dropped: [] }
+  const tag = template.tags[i]
+  if (!io.fromKeyHex && wrapperAddress(tag[1], io.owner) && io.unknownSource) throw new Error(KEY_LOOK_NO_KEY)
+  const sealed = await sealLookTags([tag], { ...io, open: io.open ?? openSealedLookPayload })
+  const next = sealed.tags[0]
+  if (sealed.objects.length === 0 && next[1] === tag[1]) return { template, objects: [], dropped: [] }
+  return { template: { ...template, tags: template.tags.map((t, j) => (j === i ? next : t)) }, objects: sealed.objects, dropped: sealed.dropped }
+}
+
+/**
+ * An item's template with its look as it goes into a chest: carried in its
+ * tag, never sealed on its own there (ONOSENDAI seals no look inside a chest,
+ * so a chest moved to another bag carries nothing that must be sealed again).
+ * A sealed look of the owner's is opened with the key of the bag it was
+ * found in (`fromKeyHex`) and carried inline; one over what a tag carries is
+ * refused in words, as is one with no key to open it.
+ */
+export async function inlineKeyLook(template: EventTemplate, owner: string, fromKeyHex: string | undefined, open: (address: string, keyHex: string) => Promise<{ payload: string; public?: false } | { public: true } | null> = openSealedLookPayload): Promise<EventTemplate> {
+  const i = keyLookIndex(template.tags)
+  if (i < 0) return template
+  let payload = template.tags[i][1]
+  const address = wrapperAddress(payload, owner)
+  if (address) {
+    if (!fromKeyHex) throw new Error(KEY_LOOK_NO_KEY)
+    const opened = await open(address, fromKeyHex)
+    if (!opened) throw new Error(KEY_LOOK_NOT_FETCHED)
+    // A FEED look of your own published object: a live placement, carried as it is.
+    if (opened.public) return template
+    payload = opened.payload
+  }
+  if (sealsLook(bytesOf(payload))) throw new Error(KEY_LOOK_CHEST_SIZE)
+  if (payload === template.tags[i][1]) return template
+  return { ...template, tags: template.tags.map((t, j) => (j === i ? [LOOK_TAG, payload] : t)) }
 }

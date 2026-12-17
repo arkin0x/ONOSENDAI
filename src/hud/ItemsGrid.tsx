@@ -21,7 +21,7 @@
 
 import { useMemo } from 'react'
 import { cashuLabel, readCashuToken } from '../lib/cashu'
-import type { HeldItem } from '../lib/inventory'
+import { heldWear, type HeldItem } from '../lib/inventory'
 import { GRID_SLOTS, gridOf, isNewItem, type ItemsKind } from '../lib/itemsSeen'
 import { useInventory } from '../store/useInventory'
 import { useItemsSeen } from '../store/useItemsSeen'
@@ -46,7 +46,7 @@ function ItemTile({ item, fresh, onOpen }: { item: HeldItem; fresh: boolean; onO
   return (
     <button type="button" className={`items-tile${fresh ? ' is-new' : ''}`} data-tile={item.id} onClick={() => onOpen(item)} title={name} aria-label={fresh ? `${name}, new` : name}>
       {item.type === 'key'
-        ? <ItemThumb type="key" image={item.key?.image} model={item.key?.model} size={TILE_PX} lazy />
+        ? <ItemThumb type="key" image={item.key?.image} model={heldWear(item)} size={TILE_PX} lazy />
         : <ItemThumb type={item.type} coin={coin} shard={item.type === 'shard' ? item.shard : undefined} size={TILE_PX} audio={item.type === 'audio' ? item.audio : undefined} picture />}
       {fresh && <span className="items-tile__new" aria-hidden="true">{NEW_MARK}</span>}
     </button>

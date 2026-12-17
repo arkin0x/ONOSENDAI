@@ -253,7 +253,8 @@ export const useInventory = create<InventoryState>((set, get) => {
     for (const it of Object.values(items)) {
       // Its own, however it was picked up: TAKE in the world holds one as found.
       if (it.event.pubkey !== it.owner || (itemLineage(it.event) ?? it.id) !== lineage) continue
-      items[it.id] = { ...it, place }
+      // Its event is the one it was held as, so its sealed look still opens with the key it was read under (HeldPlace keyHex).
+      items[it.id] = { ...it, place: it.place?.keyHex && !place.keyHex ? { ...place, keyHex: it.place.keyHex } : place }
       changed.push(items[it.id])
     }
     if (changed.length === 0) return

@@ -37,6 +37,7 @@ import { useWalk } from '../store/useWalk'
 import { useShards } from '../store/useShards'
 import { heldShard } from '../store/hotbarPlace'
 import { measureModel, useItemModel } from '../hooks/useItemModel'
+import { heldWear } from '../lib/inventory'
 import { ItemIcon } from '../hud/ItemIcon'
 import { HELD_FOV, LEAN, TILT, TURN, VIEW_SHARE, heldChargeFit } from './HeldCharge'
 import { needWorkshop } from '../store/workshopStorage'
@@ -235,7 +236,7 @@ function useHeldModel(e: HeldEntry | null): { shard: ShardModel | null; own: boo
   // The library is read when something shows it: the shard in hand (boot.tsx).
   useEffect(() => { if (e?.kind === 'shard') needWorkshop() }, [e?.kind])
   const item = useInventory((s) => (e?.kind === 'item' ? s.items[e.id] ?? null : null))
-  const worn = useItemModel(item && !item.shard ? item.key?.model ?? null : null)
+  const worn = useItemModel(item && !item.shard ? heldWear(item) : null)
   return { shard: own ?? item?.shard ?? worn?.shard ?? null, own: own !== null }
 }
 

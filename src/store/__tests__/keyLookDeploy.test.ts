@@ -1,0 +1,182 @@
+/**
+ * keyLookDeploy.test.ts: hiding a key item that carries its own model
+ * (DECK-0004 §2.5), through the store's real deploy.
+ *
+ * - A look a tag carries rides inline in the key, inside the sealed bag: no
+ *   object of its own, nothing sent but the bag.
+ * - A larger look goes as its own hidden object sealed with the bag's key and
+ *   signed by the key's signer; the key names it. LIVE, every object sent is
+ *   encrypted and the model's payload is in none of them in the clear.
+ * - TAKE keeps the bag's key on the held row, so the hand and ITEMS draw the
+ *   key as the world does.
+ * - PLACE from ITEMS at another place, under another key, seals it again
+ *   under the new key; MOVE does the same.
+ *
+ * Relays are mocked; no network. Synthetic models only.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+if (typeof localStorage === 'undefined') {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) },
+    clear: () => { mem.clear() },
+  }
+}
+
+vi.mock('../../lib/relay', () => ({
+  publishMany: vi.fn(async () => ({ ok: true })),
+  query: vi.fn(async () => []),
+  queryAny: vi.fn(async () => []),
+  relaySet: () => ['wss://relay.test'],
+}))
+
+import { toPayload, type ShardModel } from 'sno-core/shards'
+import type { NostrEvent } from '../../lib/events'
+import { publishMany } from '../../lib/relay'
+import { forgeKey } from '../../lib/chests'
+import { heldWear } from '../../lib/inventory'
+import { keyItemOf } from '../../lib/hidden'
+import { forgetSealedLooks, MAX_LOOK_BYTES } from '../../lib/looks'
+import { sealedLookAddresses } from '../../lib/sealedLooks'
+import type { ItemLookRef } from '../../lib/itemModel'
+import { lookModel } from '../../hooks/useItemModel'
+import type { Position } from '../../lib/space'
+import { useBuilder } from '../useBuilder'
+import { useCyberspace } from '../useCyberspace'
+import { useInventory } from '../useInventory'
+import { useShards } from '../useShards'
+
+const S = () => useShards.getState()
+const I = () => useInventory.getState()
+const C = () => useCyberspace.getState()
+const HERE: Position = { x: (1n << 70n) + 0x1d3c5a7f9n, y: (1n << 60n) + 0x2b4n, z: (1n << 72n) + 0x7e5n }
+const THERE: Position = { ...HERE, x: HERE.x + (1n << 40n) }
+
+function standAt(p: Position): void {
+  useCyberspace.setState({ position: p, anchor: p, cursor: p, spectate: null, exploreIndex: null, transit: null })
+}
+
+/** A model whose payload is about `kb` kilobytes. */
+function sized(name: string, kb: number): ShardModel {
+  const vertices: ShardModel['vertices'] = []
+  const base = JSON.stringify(toPayload({ id: name, name, unit: 0, extent: 8, mode: 'solid', up: false, spin: 0, updatedAt: 0, vertices: [], faces: [] })).length
+  let n = 0
+  while (base + n * 14 < kb * 1024) n++
+  for (let i = 0; i < n; i++) vertices.push({ p: [(i % 60) - 30, Math.floor(i / 60) % 60, Math.floor(i / 3600)], c: [1, 0.5, 0] })
+  return { id: name, name, unit: 0, extent: 64, mode: 'solid', up: false, spin: 0, updatedAt: 0, vertices, faces: [[0, 1, 2]] }
+}
+const payloadOf = (m: ShardModel): string => JSON.stringify(toPayload(m))
+const lookTag = (e: { tags: string[][] }): string[] | undefined => e.tags.find((t) => t[0] === 'look')
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 0))
+}
+
+beforeEach(() => {
+  useShards.setState({ mine: [], discovered: {}, deleted: {}, pending: null, placedLast: null, deployHeight: 0, deployStatus: 'idle', deployError: null })
+  useBuilder.getState().exit()
+  useBuilder.setState({ itemDraft: null, messageDraft: null })
+  useInventory.setState({ owner: C().identity.pubkey, items: {}, storage: 'memory' })
+  useCyberspace.setState({ live: false })
+  standAt(HERE)
+  forgetSealedLooks()
+  vi.mocked(publishMany).mockClear()
+  vi.spyOn(console, 'warn').mockImplementation(() => { /* IndexedDB is absent here; items stay in memory */ })
+})
+
+async function hide(look: string): Promise<ReturnType<typeof S>['mine'][number]> {
+  S().startDeployKey({ ...forgeKey('Shard Key'), look, animation: ['spin-y'] })
+  S().setDeployHeight(4)
+  await S().deploy()
+  expect(S().deployError).toBeNull()
+  S().cancelDeploy()
+  return S().mine.find((m) => m.type === 'key')!
+}
+
+describe('a key with a look of its own', () => {
+  it('a small look rides inline in the key, and nothing else is signed for it', async () => {
+    const look = payloadOf(sized('Plate', 4))
+    const d = await hide(look)
+    expect(lookTag(d.inner)).toEqual(['look', look])
+    expect(d.inner.tags.some((t) => t[0] === 'model')).toBe(false)
+    expect(d.lookObjects).toBeUndefined()
+    expect(keyItemOf(d.inner)?.animation).toEqual(['spin-y'])
+  })
+
+  it('a large look is sealed with the bag key as its own object; held, it draws with that key', async () => {
+    const model = sized('Datashard', 40)
+    const look = payloadOf(model)
+    expect(new TextEncoder().encode(look).length).toBeGreaterThan(MAX_LOOK_BYTES)
+    const d = await hide(look)
+    // LOCAL: the sealed object is kept on the row for BROADCAST, and the key names it.
+    expect(d.lookObjects).toHaveLength(1)
+    const object = d.lookObjects![0]
+    expect(object.pubkey).toBe(C().identity.pubkey)
+    expect(object.tags.find((t) => t[0] === 'encrypted')?.[3]).toBe('cyberspace:region')
+    expect(JSON.stringify(object)).not.toContain('Datashard')
+    const tag = lookTag(d.inner)!
+    expect(sealedLookAddresses([tag], C().identity.pubkey)).toEqual([`33331:${object.pubkey}:${object.tags.find((t) => t[0] === 'd')![1]}`])
+    // TAKE keeps the bag's key on the row: the hand and ITEMS open it as the world does.
+    S().takeFound([d.eventId])
+    const held = I().items[d.eventId]
+    expect(held.place?.keyHex).toBe(d.keyHex)
+    const wear = heldWear(held) as ItemLookRef
+    expect(wear.keyHex).toBe(d.keyHex)
+    lookModel(wear)
+    await settle()
+    expect(lookModel(wear)?.vertices.length).toBe(model.vertices.length)
+  })
+
+  it('LIVE, the sealed look goes out first and encrypted; the model is in nothing sent in the clear', async () => {
+    useCyberspace.setState({ live: true })
+    const d = await hide(payloadOf(sized('Datashard', 40)))
+    const sent = vi.mocked(publishMany).mock.calls.flatMap((c) => [c[1]].flat() as NostrEvent[])
+    const objects = sent.filter((e) => e.kind === 33331)
+    expect(objects).toHaveLength(1)
+    for (const e of sent) expect(JSON.stringify(e)).not.toContain('Datashard')
+    expect(objects[0].tags.some((t) => t[0] === 'encrypted')).toBe(true)
+    // LIVE, the relays hold it: nothing kept on the row.
+    expect(d.lookObjects).toBeUndefined()
+  })
+
+  it('PLACE from ITEMS under another key seals it again under that key', async () => {
+    const d = await hide(payloadOf(sized('Datashard', 40)))
+    S().takeFound([d.eventId])
+    standAt(THERE)
+    expect(S().placeFromItems(d.eventId)).toBeNull()
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    const copy = S().mine.find((m) => m.type === 'key' && m.eventId !== d.eventId)!
+    expect(copy.keyHex).not.toBe(d.keyHex)
+    const [was] = sealedLookAddresses([lookTag(d.inner)!], C().identity.pubkey)
+    const [now] = sealedLookAddresses([lookTag(copy.inner)!], C().identity.pubkey)
+    expect(now).toBeDefined()
+    expect(now).not.toBe(was)
+    expect(copy.lookObjects).toHaveLength(1)
+    const wear: ItemLookRef = { look: lookTag(copy.inner)![1], author: C().identity.pubkey, keyHex: copy.keyHex }
+    lookModel(wear)
+    await settle()
+    expect(lookModel(wear)?.name).toBe('Datashard')
+  })
+
+  it('MOVE to a place under another key seals it again under that key', async () => {
+    const d = await hide(payloadOf(sized('Datashard', 40)))
+    standAt(THERE)
+    S().startMoveItem(d.eventId)
+    S().setDeployHeight(4)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    const moved = S().mine.find((m) => m.type === 'key')!
+    expect(moved.keyHex).not.toBe(d.keyHex)
+    const [was] = sealedLookAddresses([lookTag(d.inner)!], C().identity.pubkey)
+    const [now] = sealedLookAddresses([lookTag(moved.inner)!], C().identity.pubkey)
+    expect(now).not.toBe(was)
+    const wear: ItemLookRef = { look: lookTag(moved.inner)![1], author: C().identity.pubkey, keyHex: moved.keyHex }
+    lookModel(wear)
+    await settle()
+    expect(lookModel(wear)?.name).toBe('Datashard')
+  })
+})

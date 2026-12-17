@@ -41,6 +41,7 @@ import { regionBox, type Box } from '../lib/clip'
 import { useItemModel } from '../hooks/useItemModel'
 import { useMutes } from '../store/useMutes'
 import { findHidden } from '../store/useShards'
+import { wearOf, wearsSomething } from '../lib/itemModel'
 
 const REACH = GRID_RADIUS * 8
 /** No motion, one array (WorldMessages NO_MOTION). */
@@ -281,8 +282,8 @@ export function TvFinds({ axes }: { axes: ViewAxes }): JSX.Element | null {
         text: itemMarkText({ type: h.type, keyItem: h.key, chest: h.chest }),
         author: h.author,
         centre: itemCentre(h.at, origin, scaleExp, axes),
-        wears: h.type === 'key' && h.key?.model ? { model: h.key.model, animation: h.key.animation ?? NO_MOTION } : undefined,
-        region: h.type === 'key' && h.key?.model ? regionBox(h.at, h.height, 0, axes) : null,
+        wears: h.type === 'key' && wearsSomething(h.key) ? { model: wearOf(h.key, h.claim ? null : h.inner?.pubkey ?? h.author, h.keyHex)!, animation: h.key!.animation ?? NO_MOTION } : undefined,
+        region: h.type === 'key' && wearsSomething(h.key) ? regionBox(h.at, h.height, 0, axes) : null,
       }))
       .filter((m) => Math.hypot(...m.centre) <= REACH)
   }, [shown, anchor, plane, scaleExp, axes])

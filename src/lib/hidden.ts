@@ -54,7 +54,7 @@
  * and finished events only.
  */
 
-import { doorHeightOf, isDoor } from './looks'
+import { doorHeightOf, isDoor, lookPayloadPasses } from './looks'
 import { doorRefusal } from './doors'
 import { getEventHash, getPublicKey } from 'nostr-tools/pure'
 import { verifyOnce } from './verifiedSigs'
@@ -381,10 +381,12 @@ export function keyItemOf(ev: Pick<NostrEvent, 'kind' | 'content' | 'tags'>): Ke
   // fetch (lib/itemModel.ts); motions with no model move nothing, and are
   // not read. A look that counts by its shape comes first, and then the
   // model is not read at all, whatever the look turns out to hold
-  // (DECK-0004 §2.5, A model or a look).
+  // (DECK-0004 §2.5, A model or a look). Its motions are read only when the
+  // look's payload passes (lib/looks.ts lookPayloadPasses): a look that reads
+  // as nothing moves nothing.
   const look = itemLookOf(ev.tags)
   const model = look === null ? modelOf(ev.tags) : null
-  const animation = model || look !== null ? animationOf(ev.tags) : []
+  const animation = model || (look !== null && lookPayloadPasses(look)) ? animationOf(ev.tags) : []
   return {
     name: nameOf(ev.tags, 'key'), about, itemPubkey, secretHex,
     ...(picture ? { image: picture.image, imageDim: picture.dim } : {}),

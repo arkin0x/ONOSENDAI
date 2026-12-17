@@ -40,6 +40,8 @@ import { ItemModelPreview } from '../scene/ItemModelPreview'
 import { Field, Switch } from './ui/Switch'
 import type { FeedObject } from 'sno-core/feed'
 import { nip19 } from 'nostr-tools'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 import { MAX_ITEM_NAME, type KeyItem } from '../lib/hidden'
 import { MAX_PICTURE_SIDE, MAX_PICTURE_URI, fitWithin, type PictureDim } from '../lib/itemPicture'
 import { shortHex } from '../lib/time'
@@ -107,9 +109,9 @@ const bytesOf = (s: string): number => new TextEncoder().encode(s).length
  * setting written as the bench shows it. Never posed: an item's look stands
  * exactly as a model does. Throws with lookRefusal's words past `limit`.
  */
-export function itemLookPayload(model: ShardModel, me: string | null, limit: number): string {
+export function itemLookPayload(model: ShardModel, me: string | null, limit: number, refuse: (bytes: number, limit: number) => string | null = lookRefusal): string {
   const payload = JSON.stringify(toPayload(withAuthoredConstrain(chestModelOf(model, me))))
-  const refusal = lookRefusal(bytesOf(payload), limit)
+  const refusal = refuse(bytesOf(payload), limit)
   if (refusal) throw new Error(refusal)
   return payload
 }
@@ -139,7 +141,7 @@ function useForgedLook(look: string | undefined, me: string | null): LoadedModel
  * `onChange` takes an update of the item as it stands (a state setter fits).
  * `idPrefix` keeps the motion switches' ids apart from another composer's.
  */
-export function ItemForgeFields({ item: key, onChange: setKey, idPrefix = 'item', lookLimit = sealedLookLimit() }: {
+export function ItemForgeFields({ item: key, onChange: setKey, idPrefix = 'item', lookLimit = sealedLookLimit(), refuseLook = lookRefusal }: {
   item: KeyItem
   onChange: (update: (k: KeyItem) => KeyItem) => void
   idPrefix?: string
@@ -150,6 +152,8 @@ export function ItemForgeFields({ item: key, onChange: setKey, idPrefix = 'item'
    * an item's on its own.
    */
   lookLimit?: number
+  /** The words for a look over `lookLimit`: inside a chest, that it is too large to go inside one (chestLookRefusal). */
+  refuseLook?: (bytes: number, limit: number) => string | null
 }): JSX.Element {
   // The PICTURE control: the hidden file input, and the sentence when a file
   // was refused (the previous picture, if any, stays).
@@ -166,8 +170,10 @@ export function ItemForgeFields({ item: key, onChange: setKey, idPrefix = 'item'
   const byLook = useForgedLook(key.look, me)
   const model = key.look ? byLook : byAddress
   const wearsOne = !!key.look || !!key.model
-  // The icon's name in the thumb queue: the model's address, or the look itself.
-  const iconName = key.look ? iconKey(`look:${key.itemPubkey}:${key.look.length}:${key.look.slice(-24)}`) : key.model ? iconKey(key.model.address) : null
+  // The icon's name in the thumb queue: the model's address, or the look's own hash (two looks of one length and one
+  // ending never share a picture: review of #1325). Hashed once per look, never per render.
+  const lookHash = useMemo(() => (key.look ? bytesToHex(sha256(utf8ToBytes(key.look))) : null), [key.look])
+  const iconName = lookHash ? iconKey(`look:${key.itemPubkey}:${lookHash}`) : key.model ? iconKey(key.model.address) : null
   const [iconWanted, setIconWanted] = useState(false)
   const iconUrl = useThumbs((s) => (iconName ? s.urls[iconName] : undefined))
   const iconQueued = useThumbs((s) => (iconName ? s.queue.some((j) => j.key === iconName) : false))
@@ -217,7 +223,7 @@ export function ItemForgeFields({ item: key, onChange: setKey, idPrefix = 'item'
     const shard = lookModelOf({ from: 'mine', shardId })
     if (!shard) { setPictureNote('That model is no longer in your workshop.'); return }
     let look: string
-    try { look = itemLookPayload(shard, me, lookLimit) } catch (err) { setPictureNote(err instanceof Error ? err.message : String(err)); return }
+    try { look = itemLookPayload(shard, me, lookLimit, refuseLook) } catch (err) { setPictureNote(err instanceof Error ? err.message : String(err)); return }
     setPictureNote(null)
     setPicking(false)
     setIconWanted(false)

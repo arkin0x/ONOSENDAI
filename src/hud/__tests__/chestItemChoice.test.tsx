@@ -413,7 +413,7 @@ describe('MODEL: a model of yours or one from the feed, as a chest\u2019s look (
     await type(m, 'Item name', 'Heavy Key')
     await m.press('MODEL')
     await m.press(/Big Piece/)
-    expect(m.says('over the size limit')).toBe(true)
+    expect(m.says('too large to go inside a chest')).toBe(true)
     expect(m.says('CHANGE MODEL')).toBe(false)
     await m.unmount()
   })

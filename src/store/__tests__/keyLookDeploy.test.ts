@@ -11,6 +11,9 @@
  *   key as the world does.
  * - PLACE from ITEMS at another place, under another key, seals it again
  *   under the new key; MOVE does the same.
+ * - A MOVE within the same bag of a key hidden while LOCAL seals nothing new:
+ *   its sealed look, kept on the row, comes with it, and BROADCAST sends the
+ *   object its key names (review of #1325: it was lost, and the key a cube).
  *
  * Relays are mocked; no network. Synthetic models only.
  */
@@ -54,6 +57,7 @@ const I = () => useInventory.getState()
 const C = () => useCyberspace.getState()
 const HERE: Position = { x: (1n << 70n) + 0x1d3c5a7f9n, y: (1n << 60n) + 0x2b4n, z: (1n << 72n) + 0x7e5n }
 const THERE: Position = { ...HERE, x: HERE.x + (1n << 40n) }
+const NEAR: Position = { ...HERE, x: HERE.x + 3n }
 
 function standAt(p: Position): void {
   useCyberspace.setState({ position: p, anchor: p, cursor: p, spectate: null, exploreIndex: null, transit: null })
@@ -178,5 +182,55 @@ describe('a key with a look of its own', () => {
     lookModel(wear)
     await settle()
     expect(lookModel(wear)?.name).toBe('Datashard')
+  })
+
+  it('MOVE within the same bag while LOCAL keeps the sealed look, and BROADCAST sends what the key names', async () => {
+    const d = await hide(payloadOf(sized('Datashard', 40)))
+    const [address] = sealedLookAddresses([lookTag(d.inner)!], C().identity.pubkey)
+    // A step along, at the same height: the same bag, the same key.
+    standAt(NEAR)
+    S().startMoveItem(d.eventId)
+    S().setDeployHeight(4)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    S().cancelDeploy()
+    const moved = S().mine.find((m) => m.type === 'key')!
+    expect(moved.eventId).not.toBe(d.eventId)
+    expect(moved.keyHex).toBe(d.keyHex)
+    // The same sealed look, named still, and its only copy kept on the new row.
+    expect(sealedLookAddresses([lookTag(moved.inner)!], C().identity.pubkey)).toEqual([address])
+    expect(moved.lookObjects?.map((o) => `${o.kind}:${o.pubkey}:${o.tags.find((t) => t[0] === 'd')![1]}`)).toEqual([address])
+    // BROADCAST sends it, so a finder can fetch what the key names.
+    vi.mocked(publishMany).mockClear()
+    expect(await S().broadcast(moved.lookupId)).toBe(true)
+    const sent = vi.mocked(publishMany).mock.calls.flatMap((c) => [c[1]].flat() as NostrEvent[])
+    const objects = sent.filter((e) => e.kind === 33331).map((o) => `${o.kind}:${o.pubkey}:${o.tags.find((t) => t[0] === 'd')![1]}`)
+    expect(objects).toContain(address)
+    // And it still draws, under the bag's key.
+    const wear: ItemLookRef = { look: lookTag(moved.inner)![1], author: C().identity.pubkey, keyHex: moved.keyHex }
+    lookModel(wear)
+    await settle()
+    expect(lookModel(wear)?.name).toBe('Datashard')
+  })
+
+  it('MOVE within the same bag, LIVE now, of a key hidden while LOCAL sends its sealed look first', async () => {
+    const d = await hide(payloadOf(sized('Datashard', 40)))
+    const [address] = sealedLookAddresses([lookTag(d.inner)!], C().identity.pubkey)
+    useCyberspace.setState({ live: true })
+    vi.mocked(publishMany).mockClear()
+    // A step along, at the same height: the same bag, the same key.
+    standAt(NEAR)
+    S().startMoveItem(d.eventId)
+    S().setDeployHeight(4)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    const sent = vi.mocked(publishMany).mock.calls.flatMap((c) => [c[1]].flat() as NostrEvent[])
+    const at = sent.findIndex((e) => e.kind === 33331 && `${e.kind}:${e.pubkey}:${e.tags.find((t) => t[0] === 'd')![1]}` === address)
+    expect(at).toBeGreaterThanOrEqual(0)
+    // Before the bag that names the key.
+    const bag = sent.findIndex((e) => e.kind === 33330)
+    if (bag >= 0) expect(at).toBeLessThan(bag)
+    const moved = S().mine.find((m) => m.type === 'key')!
+    expect(moved.lookObjects).toBeUndefined()
   })
 })

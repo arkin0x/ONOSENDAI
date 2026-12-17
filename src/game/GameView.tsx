@@ -37,11 +37,11 @@ import { OcclusionFade } from './occlusion'
 import { holdsDoorKey, offerFor, useGame, type GameSession } from '../store/useGame'
 import { useInventory } from '../store/useInventory'
 import { ModelInMotion } from '../scene/ItemModel'
-import { loadItemModel, modelFromPayload, type LoadedModel } from '../hooks/useItemModel'
-import { animationOf, modelOf, type ItemModelRef } from '../lib/itemModel'
+import { loadItemModel, modelFromPayload, useItemModel, type LoadedModel } from '../hooks/useItemModel'
+import { animationOf, isLookWear, wearOf, type ItemModelRef } from '../lib/itemModel'
+import { keyItemOf, type Hidden } from '../lib/hidden'
 import { keyItemHeld, sceneNow } from '../lib/games/keyDoor'
 import { newestAt } from '../lib/games/source'
-import type { Hidden } from '../lib/hidden'
 import type { HeldItem } from '../lib/inventory'
 import type { Box } from '../lib/clip'
 import { placeShard } from '../scene/WorldShards'
@@ -212,11 +212,21 @@ async function gameModel(game: GameDef, ref: ItemModelRef): Promise<LoadedModel 
   try { return await modelFromPayload(ref.address, JSON.parse(ev.content)) } catch { return null }
 }
 
-/** A key item lying in the world: the model it wears, in its motion, its centre on its point (DECK-0004 §2.5). */
+/**
+ * A key item lying in the world: what it wears, in its motion, its centre on its point (DECK-0004 §2.5). A look it
+ * carries is drawn as its look (opened with its bag's key when sealed), never its `model` tag in its place (review of
+ * #1325: one reading for what an item wears, lib/itemModel.ts wearOf).
+ */
 function KeyItemMark({ game, item }: { game: GameDef; item: Hidden }): JSX.Element {
-  const ref = useMemo(() => modelOf(item.inner?.tags ?? []), [item])
+  const wear = useMemo(() => {
+    const key = item.inner ? keyItemOf(item.inner) : null
+    return wearOf(key, item.inner?.pubkey ?? item.author, item.keyHex)
+  }, [item])
+  const ref = wear && !isLookWear(wear) ? wear : null
+  const byLook = useItemModel(wear && isLookWear(wear) ? wear : null)
   const animation = useMemo(() => animationOf(item.inner?.tags ?? []), [item])
-  const [model, setModel] = useState<LoadedModel | null>(null)
+  const [byAddress, setModel] = useState<LoadedModel | null>(null)
+  const model = wear && isLookWear(wear) ? byLook : byAddress
   useEffect(() => {
     if (!ref) return
     let live = true

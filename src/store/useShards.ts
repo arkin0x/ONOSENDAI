@@ -148,7 +148,7 @@ import { ROOM_BAG_SETTINGS, inRoom, innermostRoomAt, newDoorSecret, roomDoorAt, 
 import { commitDoorSecret, doorSecret, keepDoorSecret } from './doorSecrets'
 import { entriesIn, isListed, noteStored, onHiddenChange, reloadLocalView, saveRows, saveRowsResult, UNCLAIMED, type SaveResult, type SaveTrouble } from './hiddenStorage'
 import { builtInLook, builtInLookTags, doorHeightOf, isDoor, keptInChest, lookOf, lookTags, lookTagsOf, posedLook, posedWrapper, setSealedLookFetch, wireLook, wireOpenLook, type LookName, type LookPose } from '../lib/looks'
-import { inlineKeyLook, keyLookTag, KEY_LOOK_NOT_SENT, openSealedLookPayload, sealKeyLook, sealLookTags, sealedLookAddresses, sealedLookLimit } from '../lib/sealedLooks'
+import { inlineKeyLook, keyLookTag, KEY_LOOK_NOT_BROADCAST, KEY_LOOK_NOT_SENT, openSealedLookPayload, sealKeyLook, sealLookTags, sealedLookAddresses, sealedLookLimit } from '../lib/sealedLooks'
 import { dropPiece, forgetPieceKeys, notePieceKey, primePiece, notePieceKeys, pieceAddresses, setLocalPieces } from '../lib/pieceKeys'
 import { carryPiecesInline, openOnePiece, pieceRefusal, planPieces, planPiecesNow, sealedPiecesOf, type PlannedPiece } from '../lib/pieces'
 import { useCeremony } from './useCeremony'
@@ -4459,7 +4459,8 @@ export const useShards = create<ShardsState>((set, get) => {
       // before: one ITEMS row per keypair (review of #595); one you never
       // picked up stays not held (arkinox, 2026-11-06). In the items of the
       // identity that hid it, whoever is signed in by now (review of #599).
-      if (d.key) void useInventory.getState().holdAgain(inner, d.key, { lookupId: d.lookupId, bagId: event.id, at: d.at, plane: d.plane, height: d.height }, owner)
+      // Its bag's key goes with it, so a sealed look on the new copy opens from ITEMS (HeldPlace keyHex).
+      if (d.key) void useInventory.getState().holdAgain(inner, d.key, { lookupId: d.lookupId, bagId: event.id, at: d.at, plane: d.plane, height: d.height, keyHex: d.keyHex }, owner)
       return null
     } catch (err) {
       return err instanceof Error ? err.message : String(err)
@@ -4520,7 +4521,7 @@ export const useShards = create<ShardsState>((set, get) => {
           if (object.pubkey !== me) continue
           const took = await republish(object)
           if (!took) {
-            set({ broadcasting: null, broadcastError: "No relay took a chest's model this bag names. Try again when one is reachable.", broadcastFailed: lookupId })
+            set({ broadcasting: null, broadcastError: d.type === 'key' ? KEY_LOOK_NOT_BROADCAST : "No relay took a chest's model this bag names. Try again when one is reachable.", broadcastFailed: lookupId })
             return false
           }
         }
@@ -5947,15 +5948,27 @@ export const useShards = create<ShardsState>((set, get) => {
             // PLACE from ITEMS of a key whose bag this device no longer knows the key of: its sealed look is refused, not carried.
             unknownSource: !!pending.copy && !fromKeyHex,
           })
+          // A moved key's own sealed look still named (one kept within its bag while LOCAL, never sent: a MOVE in
+          // the same bag seals nothing new) comes along, as a moved chest's does, or the only copy of it is lost and
+          // BROADCAST names what no relay will ever have (review of #1325).
+          const named = sealedLookAddresses([keyLookTag(sealed.template.tags) ?? []], owner)
+          const carried = (movedItem?.lookObjects ?? []).filter((o) => named.includes(`${o.kind}:${o.pubkey}:${dOf(o)}`))
+          // LIVE now, a LOCAL key's own goes out first, or its bag would name what no relay has.
+          if (live) {
+            for (const o of carried) {
+              still()
+              if (!(await republish(o))) throw new Error(KEY_LOOK_NOT_SENT)
+            }
+          }
           if (sealed.objects.length > 0 || sealed.template !== innerTemplate) {
             set({ deployNote: 'Sealing its model' })
             innerTemplate = sealed.template
             // The row's key is the item as it goes out: its tag now names the sealed look.
             key = keyItemOf({ kind: KEY_KIND, content: innerTemplate.content, tags: innerTemplate.tags }) ?? key
-            // Kept on the row only while LOCAL, for BROADCAST to send: LIVE, the relays have them.
-            if (!live) lookObjects = [...sealed.objects]
             set({ deployNote: 'Sealing and publishing' })
           }
+          // Kept on the row only while LOCAL, for BROADCAST to send: LIVE, the relays have them.
+          if (!live) lookObjects = [...sealed.objects, ...carried]
         }
         // A split build moved into a bag with another key: every sealed piece
         // is opened with the old key and sealed again under this one, at a

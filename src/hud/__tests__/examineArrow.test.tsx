@@ -20,8 +20,8 @@ const had = w.matchMedia
 const touchScreen = (coarse: boolean): void => { w.matchMedia = (q: string) => ({ matches: coarse && q === '(pointer: coarse)' }) }
 afterEach(() => { w.matchMedia = had })
 
-const arrowOf = (m: { all: () => Host[] }): Host | undefined => m.all().find((h) => h.props.className === 'bp-ex__hint')
-const stripOf = (m: { all: () => Host[] }): Host => m.all().find((h) => h.props.className === 'bp-ex__wrap')!
+const arrowOf = (m: { all: () => Host[] }): Host | undefined => m.all().find((h) => /^bp-ex__hint( |$)/.test(String(h.props.className)))
+const stripOf = (m: { all: () => Host[] }): Host => m.all().find((h) => /^bp-ex__wrap( |$)/.test(String(h.props.className)))!
 
 describe('the › on a touch screen', () => {
   it('is a button, pressable (no pointer-events trick), with a name for a screen reader', async () => {
@@ -85,8 +85,8 @@ describe('moreToRight and nextStep', () => {
 })
 
 describe('a mouse drags the strip', () => {
-  type Ev = { pointerId: number; pointerType: string; button: number; clientX: number; clientY: number; target: unknown; currentTarget: unknown }
-  const ev = (x: number, y: number, more: Partial<Ev> = {}): Ev => ({ pointerId: 1, pointerType: 'mouse', button: 0, clientX: x, clientY: y, target: null, currentTarget: null, ...more })
+  type Ev = { pointerId: number; pointerType: string; button: number; buttons: number; clientX: number; clientY: number; target: unknown; currentTarget: unknown }
+  const ev = (x: number, y: number, more: Partial<Ev> = {}): Ev => ({ pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: y, target: null, currentTarget: null, ...more })
   const call = (h: Host, name: string, e: unknown): void => { (h.props[name] as (e: unknown) => void)(e) }
 
   it('a press and a drag left moves the strip on by as much, and the click it ends in presses nothing', async () => {
@@ -98,9 +98,14 @@ describe('a mouse drags the strip', () => {
     call(strip, 'onPointerMove', ev(500 - PAN_SLOP_PX + 1, 300))
     expect(strip.scrollLeft).toBe(100)
     call(strip, 'onPointerMove', ev(300, 310))
+    await settled()
     expect(strip.scrollLeft).toBe(300)
     expect(strip.scrollTop).toBe(-10)
-    call(strip, 'onPointerUp', ev(300, 310))
+    // While it drags, the strip selects no text (styles.css .is-panning).
+    expect(String(stripOf(m).props.className)).toContain('is-panning')
+    call(strip, 'onPointerUp', ev(300, 310, { buttons: 0 }))
+    await settled()
+    expect(String(stripOf(m).props.className)).not.toContain('is-panning')
     let stopped = 0
     call(strip, 'onClickCapture', { preventDefault: () => { stopped++ }, stopPropagation: () => { stopped++ } })
     expect(stopped).toBe(2)
@@ -123,6 +128,54 @@ describe('a mouse drags the strip', () => {
     call(strip, 'onPointerDown', ev(500, 300, { target: { closest: (q: string) => (q.includes('button') ? {} : null) } }))
     call(strip, 'onPointerMove', ev(200, 300))
     expect(strip.scrollLeft).toBe(0)
+    await m.unmount()
+  })
+})
+
+describe('a mouse drag that loses its button, or meets a picture', () => {
+  type Ev = { pointerId: number; pointerType: string; button: number; buttons: number; clientX: number; clientY: number; target: unknown; currentTarget: unknown }
+  const ev = (x: number, y: number, more: Partial<Ev> = {}): Ev => ({ pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: y, target: null, currentTarget: null, ...more })
+  const call = (h: Host, name: string, e: unknown): void => { (h.props[name] as (e: unknown) => void)(e) }
+
+  it('a move with the button up (let go outside the window) ends the drag, and no click is swallowed after', async () => {
+    touchScreen(false)
+    const m = await mount(createElement(ExamineSheet, { bp: BP, onClose: noop }))
+    const strip = stripOf(m) as Host & { scrollLeft: number; scrollTop: number }
+    Object.assign(strip, { scrollLeft: 0, scrollTop: 0, clientWidth: 680, scrollWidth: 2400 })
+    call(strip, 'onPointerDown', ev(500, 300))
+    call(strip, 'onPointerMove', ev(400, 300))
+    expect(strip.scrollLeft).toBe(100)
+    call(strip, 'onPointerMove', ev(200, 300, { buttons: 0 }))
+    expect(strip.scrollLeft).toBe(100)
+    call(strip, 'onPointerMove', ev(100, 300))
+    expect(strip.scrollLeft).toBe(100)
+    let stopped = 0
+    call(strip, 'onClickCapture', { preventDefault: () => { stopped++ }, stopPropagation: () => { stopped++ } })
+    expect(stopped).toBe(0)
+    await m.unmount()
+  })
+
+  it('the strip never lets a picture be lifted (the browser\'s image drag would cancel the pointer)', async () => {
+    touchScreen(false)
+    const m = await mount(createElement(ExamineSheet, { bp: BP, onClose: noop }))
+    let prevented = false
+    call(stripOf(m), 'onDragStart', { preventDefault: () => { prevented = true } })
+    expect(prevented).toBe(true)
+    await m.unmount()
+  })
+})
+
+describe('the › once the strip has moved', () => {
+  it('stops nudging but stays a button while there is more', async () => {
+    touchScreen(true)
+    const m = await mount(createElement(ExamineSheet, { bp: BP, onClose: noop }))
+    expect(String(arrowOf(m)!.props.className)).not.toContain('is-still')
+    const strip = stripOf(m)
+    Object.assign(strip, { scrollLeft: 300, clientWidth: 680, scrollWidth: 2400 })
+    ;(strip.props.onScroll as () => void)()
+    await settled()
+    expect(arrowOf(m)!.type).toBe('button')
+    expect(String(arrowOf(m)!.props.className)).toContain('is-still')
     await m.unmount()
   })
 })

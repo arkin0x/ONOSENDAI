@@ -17996,6 +17996,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .bp-ex__smoke { animation: bp-ex-drift 14s linear infinite; }
 }
 @keyframes bp-ex-nudge { 50% { transform: translateX(6px); } }
+/* Once the strip has moved, the › sits still: the swipe has been found. */
+.bp-ex__hint.is-still { animation: none; }
+/* A mouse dragging the strip (ExamineSheet useMousePan) selects no text, and never lifts a copy of a picture. */
+.bp-ex__wrap.is-panning, .bp-ex__wrap.is-panning * { -webkit-user-select: none; user-select: none; }
+.bp-ex__wrap img { -webkit-user-drag: none; }
 @keyframes bp-ex-drift { 0% { background-position: 0% 0%, 100% 100%, 0 0; } 50% { background-position: 100% 60%, 0% 30%, 0 0; } 100% { background-position: 0% 0%, 100% 100%, 0 0; } }
 @media (max-width: 520px) {
   .bp-ex { padding: 8px; }

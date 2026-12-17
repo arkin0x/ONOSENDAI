@@ -17988,8 +17988,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__tbgrid div { padding: 5px 9px; border-bottom: 1px solid rgba(234, 246, 255, 0.3); overflow-wrap: anywhere; }
 .bp-ex__tbgrid div:nth-child(odd) { border-right: 1px solid rgba(234, 246, 255, 0.3); }
 .bp-ex__tbgrid div:nth-last-child(-n + 2) { border-bottom: 0; }
-/* The scroll hint: touch screens only, until the first swipe (the component drops it). */
-.bp-ex__hint { position: absolute; right: 10px; top: 55%; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: rgba(5, 12, 24, 0.85); border: 1px solid var(--bp-cyan); color: var(--bp-cyan); box-shadow: 0 0 14px rgba(0, 229, 255, 0.3); pointer-events: none; }
+/* The ›: touch screens only, while the strip has more to the right; a press moves it on (the component drops it at the end). */
+.bp-ex__hint { position: absolute; right: 10px; top: 55%; width: 34px; height: 34px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(5, 12, 24, 0.85); border: 1px solid var(--bp-cyan); color: var(--bp-cyan); box-shadow: 0 0 14px rgba(0, 229, 255, 0.3); touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.bp-ex__hint::before { content: ''; position: absolute; inset: -8px; border-radius: 50%; }
 @media (prefers-reduced-motion: no-preference) {
   .bp-ex__hint { animation: bp-ex-nudge 1.1s ease-in-out infinite; }
   .bp-ex__smoke { animation: bp-ex-drift 14s linear infinite; }

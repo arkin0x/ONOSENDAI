@@ -344,11 +344,16 @@ export function ExamineSheet({ bp, maker, onClose }: { bp: ExamineBlueprint; mak
     else runRef.current()
   }
 
-  /* ---------- the scroll hint, on touch screens until the first swipe ---------- */
-  const [hint, setHint] = useState(() => {
+  /* ---------- the › on touch screens: a button that moves the strip on, shown while there is more to the right ---------- */
+  const [coarse] = useState(() => {
     try { return typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches } catch { return false }
   })
-  const onScroll = (): void => { if (hint) setHint(false) }
+  const [more, setMore] = useState(true)
+  const onScroll = (): void => { const w = wrap.current; if (w) setMore(moreToRight(w)) }
+  useEffect(() => { const w = wrap.current; if (w) setMore(moreToRight(w)) }, [])
+  const hint = coarse && more
+  const pan = useMousePan(wrap)
+  const onNext = (): void => { wrap.current?.scrollBy?.({ left: nextStep(wrap.current), behavior: reducedRef.current ? 'auto' : 'smooth' }) }
 
   /* ---------- the drawings ---------- */
   const paintIso = useCallback<Paint>((ctx, f) => {
@@ -431,7 +436,7 @@ export function ExamineSheet({ bp, maker, onClose }: { bp: ExamineBlueprint; mak
               <button type="button" role="radio" aria-checked={asMaker} className={`bp-ex__asbtn${asMaker ? ' is-on' : ''}`} onClick={() => setAs('maker')} title="Every block and the prize, as you made it"><PencilRuler size={13} strokeWidth={2.25} aria-hidden /><b>MAKER:</b> everything</button>
             </div>
           )}
-          <div className="bp-ex__wrap" ref={wrap} onScroll={onScroll}>
+          <div className="bp-ex__wrap" ref={wrap} onScroll={onScroll} {...pan}>
             <div className={`bp-ex__sheet${asMaker ? ' bp-ex__sheet--maker' : ''}`} data-mark={asMaker ? "MAKER'S VIEW · EVERY BLOCK" : undefined}>
               {/* 1. Title and settings */}
               <section className="bp-ex__panel bp-ex__panel--title">
@@ -583,11 +588,83 @@ export function ExamineSheet({ bp, maker, onClose }: { bp: ExamineBlueprint; mak
               </section>
             </div>
           </div>
-          {hint && <div className="bp-ex__hint" aria-hidden><ChevronRight size={18} strokeWidth={2.25} /></div>}
+          {hint && <button type="button" className="bp-ex__hint" onClick={onNext} aria-label="Move the sheet on to the right"><ChevronRight size={18} strokeWidth={2.25} aria-hidden /></button>}
         </div>
       </div>
     </Stacked>
   )
+}
+
+/** The strip's scroll box, as the › reads it. */
+type Strip = Pick<HTMLElement, 'scrollLeft' | 'clientWidth' | 'scrollWidth'>
+
+/** True while the strip has more past its right edge (a strip not laid out yet counts as having more). */
+export function moreToRight(w: Strip): boolean {
+  if (!(w.scrollWidth > 0) || !(w.clientWidth > 0)) return true
+  return w.scrollLeft + w.clientWidth < w.scrollWidth - 8
+}
+
+/** How far one press of the › moves the strip: most of a screen, so the panel cut at the edge comes fully in. */
+export function nextStep(w: Strip): number {
+  return Math.max(160, Math.round((w.clientWidth || 0) * 0.8))
+}
+
+/** How far a mouse moves, CSS pixels, with its button down on the strip before it drags the strip, not clicks. */
+export const PAN_SLOP_PX = 4
+
+/** What a press on the strip needs of its event. */
+type PanEvent = Pick<PointerEvent, 'pointerId' | 'pointerType' | 'button' | 'clientX' | 'clientY'> & { target: EventTarget | null; currentTarget: EventTarget | null }
+
+/**
+ * A mouse drags the strip as a finger swipes it (owner, 2026-12-17: "I can't drag"): the sheet hides its scrollbar,
+ * so without this a mouse had no way to move it sideways but a sideways wheel. A finger and a pen are the browser's
+ * own (its native scroll); a press on a button is the button's. A drag past PAN_SLOP_PX is not a click.
+ */
+export function useMousePan(wrap: { current: (Strip & { scrollTop: number }) | null }): {
+  onPointerDown: (e: PanEvent) => void
+  onPointerMove: (e: PanEvent) => void
+  onPointerUp: (e: PanEvent) => void
+  onPointerCancel: (e: PanEvent) => void
+  onClickCapture: (e: { preventDefault: () => void; stopPropagation: () => void }) => void
+} {
+  const drag = useRef<{ id: number; x: number; y: number; left: number; top: number; moved: boolean } | null>(null)
+  const swallow = useRef(false)
+  return {
+    onPointerDown: (e) => {
+      swallow.current = false
+      const w = wrap.current
+      if (!w || e.pointerType !== 'mouse' || e.button !== 0) return
+      if ((e.target as Element | null)?.closest?.('button, a, input, select, textarea')) return
+      drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, left: w.scrollLeft, top: w.scrollTop, moved: false }
+    },
+    onPointerMove: (e) => {
+      const d = drag.current
+      const w = wrap.current
+      if (!d || !w || e.pointerId !== d.id) return
+      const dx = e.clientX - d.x
+      const dy = e.clientY - d.y
+      if (!d.moved) {
+        if (Math.hypot(dx, dy) < PAN_SLOP_PX) return
+        d.moved = true
+        try { (e.currentTarget as Element | null)?.setPointerCapture?.(d.id) } catch { /* not an active pointer */ }
+      }
+      w.scrollLeft = d.left - dx
+      w.scrollTop = d.top - dy
+    },
+    onPointerUp: (e) => {
+      const d = drag.current
+      if (!d || e.pointerId !== d.id) return
+      swallow.current = d.moved
+      drag.current = null
+    },
+    onPointerCancel: () => { drag.current = null },
+    onClickCapture: (e) => {
+      if (!swallow.current) return
+      swallow.current = false
+      e.preventDefault()
+      e.stopPropagation()
+    },
+  }
 }
 
 /** A view along an axis, on its own canvas. */

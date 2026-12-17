@@ -32,7 +32,8 @@ import {
 import { composerBufferType } from './composerBudget'
 import { BG } from '../lib/palette'
 import {
-  COMPOSITE_FRAGMENT, COMPOSITE_FRONT_FRAGMENT, COMPOSITE_VERTEX, makeNoise, NEBULA_COLOURS, NEBULA_PUFFS, NOISE_SIZE, PUFF_FRAGMENT, PUFF_VERTEX,
+  COMPOSITE_FRAGMENT, COMPOSITE_FRONT_FRAGMENT, COMPOSITE_VERTEX, makeNoise, NEBULA_COLOURS, NEBULA_PUFFS, nebulaColour, NOISE_SIZE,
+  PUFF_FRAGMENT, PUFF_VERTEX, type NebulaImmersion,
 } from './nebulaPuffs'
 import { MARK_ORDER } from './shardFaces'
 
@@ -132,13 +133,21 @@ export const OUT_FADE: readonly [number, number] = [0.5, 0.78]
 export const LAST_FADE: readonly [number, number] = [0.4, 0.8]
 export const ONLY_FADE: readonly [number, number] = [0.45, 1]
 
-/** Level `level`'s shell (uShell: in from x to y, out from z to w, in render cells from your cursor) with `top` the outermost level drawn. */
-export function shellOf(level: number, top: number, radius: number, out: Vector4): Vector4 {
+/**
+ * Level `level`'s shell (uShell: in from x to y, out from z to w, in render cells from your cursor) with `top` the
+ * outermost level drawn. `alone` (0 to 1): how far the far levels have gone out inside a strong nebula (INSIDE_FADE_S),
+ * the volume's own cloud going out as it does with no far level at all (ONLY_FADE).
+ */
+export function shellOf(level: number, top: number, radius: number, out: Vector4, alone = 0): Vector4 {
   const r = radius * 2 ** level
   const inner = radius * 2 ** (level - 1)
   // Indexed, not destructured: a destructure takes an iterator, and this runs for every level every frame.
   const ends = level !== top ? OUT_FADE : top === 0 ? ONLY_FADE : LAST_FADE
-  const a = ends[0], b = ends[1]
+  let a = ends[0], b = ends[1]
+  if (level === 0 && alone > 0) {
+    a += (ONLY_FADE[0] - a) * alone
+    b += (ONLY_FADE[1] - b) * alone
+  }
   return level === 0
     ? out.set(-2, -1, r * a, r * b)
     : out.set(inner * OUT_FADE[0], inner * OUT_FADE[1], r * a, r * b)
@@ -177,6 +186,55 @@ export function farKeep(far: number): number {
   return far > FAR_BUDGET ? FAR_BUDGET / far : 1
 }
 
+/**
+ * Inside a strong nebula (12-17 review of pass 2: the cloud all round cost the
+ * most exactly where the sky is already full). Where the soft tier and
+ * stronger is at least INSIDE_ON of the ball round you (nebulaImmersion), and
+ * until it falls under INSIDE_OFF, the far levels go out over INSIDE_FADE_S
+ * and a sky of the nebula's own deep colour comes in behind everything in
+ * their place, its hue at SKY_LEVEL and darker toward the screen's edges
+ * (nebulaSky, SKY_EDGE), drawn by the page under the canvas, so it costs no
+ * pixel. The composites then cover only the ball round you again, as before
+ * pass 2. A strong nebula is about seven tenths of its ball, a weak one about
+ * a tenth.
+ */
+export const INSIDE_ON = 0.5
+export const INSIDE_OFF = 0.35
+export const INSIDE_FADE_S = 0.8
+export const SKY_LEVEL = 0.09
+export const SKY_EDGE = 0.5
+
+/**
+ * The sky inside a nebula, linear, at the middle of the screen: its side's
+ * colour half way from its mean tier to the core, so deep, its hue at
+ * SKY_LEVEL (about what the far levels' cloud summed to there; a third of
+ * the thickest cloud's). SKY_EDGE of it at the screen's corners.
+ */
+export function nebulaSky(immersion: Pick<NebulaImmersion, 'side' | 'tier'>, out: Color): Color {
+  const c = nebulaColour(immersion.tier + (4 - immersion.tier) / 2, immersion.side)
+  const k = SKY_LEVEL / Math.max(c[0], c[1], c[2])
+  return out.setRGB(c[0] * k, c[1] * k, c[2] * k)
+}
+
+/**
+ * The shards and blocks drawn now, by whoever draws them (WorldShards): with
+ * none, there is nothing opaque for the cloud to be in front of, and the
+ * front composite is not drawn at all (the first carries the whole cloud).
+ */
+const frontOwners = new Map<object, number>()
+let frontTotal = 0
+export function setNebulaFrontTargets(owner: object, count: number): void {
+  frontTotal += count - (frontOwners.get(owner) ?? 0)
+  if (count > 0) frontOwners.set(owner, count)
+  else frontOwners.delete(owner)
+}
+export function nebulaFrontTargets(): number {
+  return frontTotal
+}
+
+/** The page's own colour behind the canvas, linear. */
+const PAGE = new Color(BG)
+
 /** Fog distances that never darken anything: where the scene has no fog. */
 const NO_FOG = 1e9
 
@@ -212,6 +270,8 @@ export function puffMaterial(scale: number, radius: number): ShaderMaterial {
       uCentre: { value: new Vector3() },
       // The share of this level's puffs drawn (farKeep): 1 for the volume's own, set each frame for a far level's.
       uFarKeep: { value: 1 },
+      // This level's light: 1, or a far level's going out inside a strong nebula (INSIDE_FADE_S).
+      uFade: { value: 1 },
       // Darker past the volume's own radius, as (radius / distance from your cursor) to this power (FAR_DIM).
       uDistance: { value: new Vector2(radius, FAR_DIM) },
       // The scene's fog (near, far), straight out from the camera; none, far beyond anything, where the scene has none.
@@ -324,13 +384,37 @@ export interface NebulaRig {
   centre: Vector3
   /** The camera the buffer was drawn from this frame: the composites show it only in that camera's view, never a portal's. */
   drawnFor: Camera | null
+  /** How far inside a strong nebula the view is drawn: 0 the far levels whole, 1 gone and the sky in (INSIDE_FADE_S). */
+  inside: number
+  /** The last frame's performance.now() seconds (0: none yet), for `inside`'s step; in an array, so a frame's store boxes nothing. */
+  insideAt: Float64Array
+  /** The last strong nebula's sky (nebulaSky), kept to fade out with. */
+  skyColour: Color
+  /** The sky behind everything this frame, linear: skyColour times `inside`; black outside a strong nebula. */
+  sky: Color
+  /** The page's own colour, linear, and under it the sky (the 8-bit composite's floor). */
+  floor: Color
 }
 
 export function newNebulaRig(radius: number): NebulaRig {
-  return { gpu: null, radius, size: new Vector2(), clear: new Color(), centre: new Vector3(), drawnFor: null }
+  return {
+    gpu: null, radius, size: new Vector2(), clear: new Color(), centre: new Vector3(), drawnFor: null,
+    inside: 0, insideAt: new Float64Array(1), skyColour: new Color(0, 0, 0), sky: new Color(0, 0, 0), floor: PAGE.clone(),
+  }
+}
+
+/** What a frame is told besides its meshes, kept by the caller and changed in place (a frame allocates nothing). */
+export interface NebulaFrameState {
+  /** Shards or blocks are drawn (nebulaFrontTargets): the front composite has something to lie over. */
+  fronts: boolean
+  /** Inside a strong nebula, its sky (nebulaSky); null outside one. */
+  inside: Color | null
 }
 
 export function disposeNebulaRig(rig: NebulaRig): void {
+  rig.inside = 0
+  rig.insideAt[0] = 0
+  rig.sky.setRGB(0, 0, 0)
   rig.gpu?.target.dispose()
   for (const m of rig.gpu?.levels ?? []) m.dispose()
   rig.gpu?.composite.dispose()
@@ -365,17 +449,39 @@ export type NebulaRenderer = Pick<WebGLRenderer, 'getDrawingBufferSize' | 'getCo
  * One frame: the puffs of every level added into the nebula buffer from
  * `camera`, and the composites shown or hidden. `puffs` is the volume's own
  * mesh, or every level's (each its level in userData.nebulaLevel); `front`
- * the front composite, if there is one; `fog` the scene's. Nothing while
- * there are no puffs. Leaves the renderer's target, clear colour and
- * autoClear as it found them.
+ * the front composite, if there is one; `fog` the scene's; `state` whether
+ * there is anything for the front composite to lie over and whether the view
+ * is inside a strong nebula (none: drawn as if there is and it is not).
+ * Nothing while there are no puffs. Sets rig.sky, the sky behind everything.
+ * Leaves the renderer's target, clear colour and autoClear as it found them.
  */
 export function drawNebulaBuffer(
   rig: NebulaRig, gl: NebulaRenderer, camera: Camera, time: number, puffs: Mesh | readonly Mesh[], composite: Mesh, count: number,
-  walk = 0, front: Mesh | null = null, fog: NebulaFog = null,
+  walk = 0, front: Mesh | null = null, fog: NebulaFog = null, state: NebulaFrameState | null = null,
 ): void {
   const empty = count === 0
   if (composite.visible === empty) composite.visible = !empty
   rig.drawnFor = null
+  // The births' clock (TerrainNebula nebulaGeometry), which the r3f clock is not; and the far levels' fade's.
+  const now = performance.now() / 1000
+  // Into a strong nebula the far levels go out and its sky comes in; out of one, the other way, over INSIDE_FADE_S of
+  // real time, so a view that drew no frames for a while is where it would have been.
+  // Each stored only when it changes, as the uniforms below: a frame that stores a new fraction boxes it.
+  const inside = !empty && !!state?.inside
+  let changed = false
+  if (state?.inside && !rig.skyColour.equals(state.inside)) {
+    rig.skyColour.copy(state.inside)
+    changed = true
+  }
+  const at = rig.insideAt[0]
+  const step = at > 0 ? (now - at) / INSIDE_FADE_S : 1
+  rig.insideAt[0] = now
+  const next = inside ? Math.min(1, rig.inside + step) : Math.max(0, rig.inside - step)
+  if (next !== rig.inside) {
+    rig.inside = next
+    changed = true
+  }
+  if (changed) rig.sky.copy(rig.skyColour).multiplyScalar(rig.inside)
   if (empty) {
     if (front && front.visible) front.visible = false
     return
@@ -395,8 +501,9 @@ export function drawNebulaBuffer(
   const g = rig.gpu
   if (g.target.width !== w || g.target.height !== h) g.target.setSize(w, h)
   if (composite.material !== g.composite) composite.material = g.composite
-  // The front composite only where the buffer can carry the cloud's depth; there the open shows the two together.
-  const fronted = !!front && !g.low
+  // The front composite only where the buffer can carry the cloud's depth, and only while there are shards or blocks
+  // for it to lie over; there the open shows the two together.
+  const fronted = !!front && !g.low && (state ? state.fronts : true)
   if (front) {
     if (front.visible !== fronted) front.visible = fronted
     if (front.material !== g.front) front.material = g.front
@@ -405,19 +512,29 @@ export function drawNebulaBuffer(
   const keep = fronted ? KEEP_FRONTED : 1
   if (g.composite.uniforms.uKeep.value !== keep) g.composite.uniforms.uKeep.value = keep
 
-  // The outermost level drawn, and your cursor in the world (the composite sits on it).
+  // The outermost level drawn, and your cursor in the world (the composite sits on it). Inside a strong nebula, once
+  // the far levels have gone out, none are drawn: the volume's own cloud alone, in its own ball, over the sky.
   const list = Array.isArray(puffs) ? (puffs as readonly Mesh[]) : null
   const n = list ? list.length : 1
+  const farOn = rig.inside < 1
   let top = 0, far = 0
   for (let i = 0; i < n; i++) {
     const mesh = list ? list[i] : (puffs as Mesh)
     const l = levelOf(mesh)
+    if (l > 0 && !farOn) continue
     if (l > top) top = l
     if (l > 0) far += (mesh.geometry as InstancedBufferGeometry).instanceCount ?? 0
   }
   const share = farKeep(far)
+  const farLight = 1 - rig.inside
   composite.updateWorldMatrix(true, false)
   rig.centre.setFromMatrixPosition(composite.matrixWorld)
+  if (g.low) {
+    // The 8-bit composite shows its faint tail opaque, so lifts it to what is under it: the page, and the sky over that.
+    rig.floor.copy(PAGE).add(rig.sky)
+    const fl = g.composite.uniforms.uFloor.value as Color
+    if (!fl.equals(rig.floor)) fl.copy(rig.floor)
+  }
   const ball = ballOf(top, rig.radius)
   if (g.composite.uniforms.uBallRadius.value !== ball) g.composite.uniforms.uBallRadius.value = ball
   if (g.front.uniforms.uBallRadius.value !== ball) g.front.uniforms.uBallRadius.value = ball
@@ -427,8 +544,6 @@ export function drawNebulaBuffer(
   // VIEW's near range to WALK's as the camera glides onto the eye (walk: camera.ts walkEyeMix, 0 to 1), never in one
   // frame: the walking flag flips at once while the camera takes several to arrive.
   const k = walk <= 0 ? 0 : walk >= 1 ? 1 : walk
-  // The births' clock (TerrainNebula nebulaGeometry), which the r3f clock is not.
-  const now = performance.now() / 1000
   const fogNear = fog ? fog.near : NO_FOG
   const fogFar = fog ? Math.max(fog.far, fogNear + 1e-3) : NO_FOG * 2
   // What every level's material shares (levelMaterial), set once for them all.
@@ -456,12 +571,15 @@ export function drawNebulaBuffer(
     for (let i = 0; i < n; i++) {
       const mesh = list ? list[i] : (puffs as Mesh)
       const level = levelOf(mesh)
+      if (level > 0 && !farOn) continue
       let m = g.levels[level]
       if (!m) m = g.levels[level] = levelMaterial(g.puffs, g.scale, rig.radius)
       if (mesh.material !== m) mesh.material = m
-      shellOf(level, top, rig.radius, m.uniforms.uShell.value as Vector4)
+      shellOf(level, top, rig.radius, m.uniforms.uShell.value as Vector4, rig.inside)
       const k1 = level === 0 ? 1 : share
       if (m.uniforms.uFarKeep.value !== k1) m.uniforms.uFarKeep.value = k1
+      const f1 = level === 0 ? 1 : farLight
+      if (m.uniforms.uFade.value !== f1) m.uniforms.uFade.value = f1
       // This frame's pose: a landing or a settled cursor moves the group, and the main render, which would bring its
       // matrices up to date, comes after this one (as HxWall, PointBillboards and Flares do).
       mesh.updateWorldMatrix(true, false)

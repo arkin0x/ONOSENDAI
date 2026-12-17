@@ -35,11 +35,17 @@
  * Measured against the other ways (puffs drawn at full size; a raymarch of
  * the volume) in the PR: at a phone's 390x844 the buffer keeps the worst
  * cloud found, a whole view of it, to about a sixteenth of the pixels.
+ *
+ * Two savings keep a frame inside a strong nebula near what it cost before
+ * the far levels: there the far levels go out and the nebula's own colour
+ * fills the sky from the page under the canvas instead (nebulaDraw INSIDE_ON,
+ * nebulaSky), and the front composite is drawn only while shards or blocks
+ * are on show (nebulaFrontTargets).
  */
 
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { InstancedBufferAttribute, InstancedBufferGeometry, type Camera, type Fog, type Mesh, type ShaderMaterial } from 'three'
+import { Color, InstancedBufferAttribute, InstancedBufferGeometry, type Camera, type Fog, type Mesh, type ShaderMaterial } from 'three'
 import { useNebulaFar, type FarVolume } from '../hooks/useNebulaFar'
 import { VOLUME_RADIUS, VOLUME_SIZE, type TerrainVolume } from '../hooks/useTerrainVolume'
 import type { ViewWindow } from '../hooks/useViewWindow'
@@ -48,8 +54,12 @@ import { stepFor, type Position, type ViewAxes } from '../lib/space'
 import { useCyberspace } from '../store/useCyberspace'
 import { bornAt } from './ShaderPointField'
 import { walkEyeMix } from './camera'
-import { buildNebulaPuffs, PUFF_STRIDE, type BuildOptions, type NebulaBirths } from './nebulaPuffs'
-import { disposeNebulaRig, drawNebulaBuffer, NEBULA_FRONT_ORDER, NEBULA_LAYER, NEBULA_ORDER, NEBULA_PRIORITY, newNebulaRig, QUAD } from './nebulaDraw'
+import { BG } from '../lib/palette'
+import { buildNebulaPuffs, nebulaImmersion, PUFF_STRIDE, type BuildOptions, type NebulaBirths } from './nebulaPuffs'
+import {
+  disposeNebulaRig, drawNebulaBuffer, INSIDE_OFF, INSIDE_ON, NEBULA_FRONT_ORDER, NEBULA_LAYER, NEBULA_ORDER, NEBULA_PRIORITY, nebulaFrontTargets, nebulaSky,
+  newNebulaRig, QUAD, SKY_EDGE, type NebulaFrameState,
+} from './nebulaDraw'
 
 /** Births by cell, kept across rebuilds and landings exactly as the dots keep theirs (ShaderPointField): one book per level. */
 export interface BirthBook {
@@ -141,6 +151,29 @@ export function nebulaGeometry(volume: TerrainVolume, book: BirthBook = own, opt
   return { geometry, count: built.count }
 }
 
+/** Whether the view is inside a strong nebula, from how much of the ball round you is its stronger cloud: in from INSIDE_ON, out under INSIDE_OFF. */
+export function insideNebula(was: boolean, share: number): boolean {
+  return was ? share >= INSIDE_OFF : share >= INSIDE_ON
+}
+
+/** The page's colour, linear, which the sky is laid over; and scratch colours for the sums. */
+const PAGE = new Color(BG)
+const pageAndSky = new Color()
+const pageAndEdge = new Color()
+
+/** The sky as the canvas's own background: its colour in the middle, SKY_EDGE of it at the corners; none (the page's) when `hex` is -1. */
+function paintSky(el: HTMLCanvasElement, sky: Color, hex: number): void {
+  if (hex < 0) {
+    el.style.backgroundColor = ''
+    el.style.backgroundImage = ''
+    return
+  }
+  const css = (h: number): string => `#${h.toString(16).padStart(6, '0')}`
+  const edge = css(pageAndEdge.copy(sky).multiplyScalar(SKY_EDGE).add(PAGE).getHex())
+  el.style.backgroundColor = edge
+  el.style.backgroundImage = `radial-gradient(closest-corner circle at 50% 50%, ${css(hex)} 0%, ${edge} 100%)`
+}
+
 /** A far level drawn: its volume, its puffs, and where its middle is from the volume round you's, in render cells. */
 interface FarBuilt { level: number; volume: FarVolume; geometry: InstancedBufferGeometry; count: number }
 
@@ -191,6 +224,16 @@ export function TerrainNebula({ volume, win, idle = false }: Props): JSX.Element
   const rig = useMemo(() => newNebulaRig(VOLUME_RADIUS), [])
   useEffect(() => () => disposeNebulaRig(rig), [rig])
 
+  // How deep in a nebula the volume round you is, and its sky if it is a strong one.
+  const immersion = useMemo(() => (wholeVolume(volume) ? nebulaImmersion(volume, FAR_MIN_TIER) : null), [volume])
+  const sky = useMemo(() => (immersion ? nebulaSky(immersion, new Color()) : null), [immersion])
+  const frame = useRef<NebulaFrameState>({ fronts: true, inside: null })
+  const inside = useRef(false)
+  // The sky is the page's colour under the canvas: wherever the canvas draws nothing it shows, and it costs no pixel.
+  const skyHex = useRef(-1)
+  const canvas = useRef<HTMLCanvasElement | null>(null)
+  useEffect(() => () => { if (canvas.current) paintSky(canvas.current, rig.sky, -1) }, [rig])
+
   // Every level's mesh, the volume's first, as drawNebulaBuffer takes them; made again only when a level comes or goes.
   const farMeshes = useRef(new Map<number, Mesh>())
   const meshes = useRef<Mesh[]>([])
@@ -209,7 +252,19 @@ export function TerrainNebula({ volume, win, idle = false }: Props): JSX.Element
   useFrame((state) => {
     const composite = compositeRef.current
     if (!composite || !built || meshes.current.length === 0) return
-    drawNebulaBuffer(rig, state.gl, state.camera, state.clock.elapsedTime, meshes.current, composite, count, walkEyeMix.value, frontRef.current, state.scene.fog as Fog | null)
+    inside.current = insideNebula(inside.current, immersion?.share ?? 0)
+    const f = frame.current
+    f.fronts = nebulaFrontTargets() > 0
+    f.inside = inside.current ? sky : null
+    drawNebulaBuffer(rig, state.gl, state.camera, state.clock.elapsedTime, meshes.current, composite, count, walkEyeMix.value, frontRef.current, state.scene.fog as Fog | null, f)
+    // Set on the canvas only when it changes; none at all (the page's own) outside a strong nebula.
+    const el = state.gl.domElement
+    canvas.current = el
+    const hex = rig.inside > 0 ? pageAndSky.copy(PAGE).add(rig.sky).getHex() : -1
+    if (hex !== skyHex.current) {
+      skyHex.current = hex
+      paintSky(el, rig.sky, hex)
+    }
   }, NEBULA_PRIORITY)
 
   // Shown in the view the buffer was drawn for and nowhere else (a portal's camera sees nothing of it).

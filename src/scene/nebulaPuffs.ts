@@ -72,23 +72,116 @@ export function nebulaSide(k: number): -1 | 0 | 1 {
  * and the lighter nebulas were the weak ones ... A light blue to a full blue.
  * A light red or pink to a full red."). The faint haze is a light tint of
  * its hue, light blue or pink; the core is the full hue, deep blue or deep
- * red; the tiers between run from one to the other. Never toward white: the
- * tint keeps its hue channel at full and the others low enough that, on the
- * screen (sRGB), they stay under about half of it, dim or bright; and every
+ * red; the tiers between run from one to the other. The tint is pale: on
+ * the screen (sRGB) its other channels are well over half of its hue's, so a
+ * weak cloud reads light where a strong one reads deep (a tint whose others
+ * stayed under half read as a dark maroon or navy, not light: 12-17 review),
+ * and it glows a little brighter (PALE_LIFT). Never toward white: the others
+ * stay under about seven tenths of the hue, dim or bright; and every
  * darkening after this (the distance, the shoulder) scales all three
  * channels alike, so a tier reads by its colour at any brightness.
  */
 export const NEBULA_COLOURS = {
-  blue: { faint: [0.12, 0.38, 1.0], core: [0.007, 0.045, 1.0] },
-  red: { faint: [1.0, 0.15, 0.32], core: [1.0, 0.006, 0.012] },
+  blue: { faint: [0.33, 0.55, 1.0], core: [0.007, 0.045, 1.0] },
+  red: { faint: [1.0, 0.42, 0.55], core: [1.0, 0.006, 0.012] },
 } as const
 
-/** A tier's (or a merged group's mean tier's) colour, linear, before any light: the faint tint at tier 1 to the full hue at 4. PUFF_VERTEX mixes it the same way. */
-export function nebulaColour(level: number, side: -1 | 1): [number, number, number] {
+/**
+ * A pale cloud's lift: where a texel's colour is as pale as the faint tint
+ * (its weakest channel PALE_REF of its strongest, the faint blue's) the
+ * composites take its light at 1 + PALE_GLOW times their exposure, so a
+ * thin haze is already light, and show it at up to 1 + PALE_LIFT times
+ * their level; none at all where it is under PALE_FROM of that (the soft
+ * tier and deeper, or a strong cloud with haze about it), and smoothly
+ * between. So the weak haze reads light and the strong cloud deep, side by
+ * side, and the thickest cloud is still a deep glow, never a wash
+ * (nebulaShown is the same sum in TypeScript).
+ */
+export const PALE_LIFT = 0.8
+export const PALE_GLOW = 1
+export const PALE_REF = 0.33
+export const PALE_FROM = 0.5
+
+/** How far a tier is from the faint tint (0) to the core's full hue (1): past half way at the soft tier, so the faint haze is the pale one. */
+export function tierDepth(level: number): number {
   const t = Math.min(1, Math.max(0, (level - 1) / 3))
+  return 1 - (1 - t) ** 2
+}
+
+/**
+ * What a texel of summed light `c` (linear) shows as on the screen, linear,
+ * before the front composite's share: the composites' shoulder on its
+ * brightest channel, the same scale on all three, so a thick cloud keeps its
+ * hue, times the level, lifted where it is pale (PALE_LIFT). `exposure` and
+ * `level` are the composites' (nebulaDraw NEBULA_EXPOSURE, NEBULA_LEVEL).
+ */
+export function nebulaShown(c: readonly [number, number, number], exposure: number, level: number): [number, number, number] {
+  const m = Math.max(c[0], c[1], c[2])
+  if (m <= 0) return [0, 0, 0]
+  const lo = Math.min(c[0], c[1], c[2])
+  const x = Math.min(1, Math.max(0, (lo / m / PALE_REF - PALE_FROM) / (1 - PALE_FROM)))
+  const pale = x * x * (3 - 2 * x)
+  const k = ((1 - Math.exp(-m * exposure * (1 + PALE_GLOW * pale))) / m) * level * (1 + PALE_LIFT * pale)
+  return [c[0] * k, c[1] * k, c[2] * k]
+}
+
+/** The composites' shoulder and pale lift, as nebulaShown: `shown` from `c` and `m`, its brightest channel. */
+const SHOWN_GLSL = /* glsl */ `
+    float lo = min(c.r, min(c.g, c.b));
+    float pale = smoothstep(${PALE_FROM.toFixed(3)}, 1.0, lo / max(m, 1e-4) / ${PALE_REF.toFixed(3)});
+    vec3 shown = c.rgb * ((1.0 - exp(-m * uExposure * (1.0 + ${PALE_GLOW.toFixed(3)} * pale))) / max(m, 1e-4)) * uLevel * (1.0 + ${PALE_LIFT.toFixed(3)} * pale)`
+
+/** A tier's (or a merged group's mean tier's) colour, linear, before any light: the faint tint at tier 1 to the full hue at 4 (tierDepth). PUFF_VERTEX mixes it the same way. */
+export function nebulaColour(level: number, side: -1 | 1): [number, number, number] {
+  const t = tierDepth(level)
   const c = side < 0 ? NEBULA_COLOURS.blue : NEBULA_COLOURS.red
   // Weighted from both ends, so tier 1 is the tint and tier 4 the full colour exactly.
   return [0, 1, 2].map((i) => c.faint[i] * (1 - t) + c.core[i] * t) as [number, number, number]
+}
+
+/** How much of the ball round you is the stronger cloud, and which and how strong (nebulaImmersion). */
+export interface NebulaImmersion {
+  /** Cells of the soft tier or stronger over the cells known, inside the volume's ball; 0 while under half of it is known. */
+  share: number
+  /** The side most of that cloud is: -1 blue, 1 red. */
+  side: -1 | 1
+  /** Its mean tier (2 to 4). */
+  tier: number
+}
+
+/**
+ * How deep in a nebula the volume round you is: the share of its ball that is
+ * the soft tier or stronger, the cloud the far levels draw (TerrainNebula
+ * FAR_MIN_TIER). A wide strong nebula is most of it; a weak one, a tenth.
+ */
+export function nebulaImmersion(volume: Pick<TerrainVolume, 'values' | 'radius'>, minTier = 2): NebulaImmersion {
+  const { values, radius: R } = volume
+  const N = R * 2 + 1
+  let known = 0, all = 0
+  const count = [0, 0], tiers = [0, 0]
+  for (let d = 0; d < N; d++) {
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N; c++) {
+        const x = c - R, y = r - R, z = d - R
+        if (x * x + y * y + z * z >= R * R) continue
+        all++
+        const k = values[(d * N + r) * N + c]
+        if (k === UNKNOWN) continue
+        known++
+        const t = nebulaTier(k)
+        if (t < minTier) continue
+        const s = k < 8 ? 0 : 1
+        count[s]++
+        tiers[s] += t
+      }
+    }
+  }
+  const s = count[1] > count[0] ? 1 : 0
+  return {
+    share: known * 2 >= all && known > 0 ? (count[0] + count[1]) / known : 0,
+    side: s ? 1 : -1,
+    tier: count[s] ? tiers[s] / count[s] : minTier,
+  }
 }
 
 /**
@@ -389,6 +482,7 @@ export const PUFF_VERTEX = /* glsl */ `
   uniform vec2 uFog;
   uniform vec2 uDistance;
   uniform float uFarKeep;
+  uniform float uFade;
   uniform vec3 uNearFade;
   uniform vec3 uClear;
   uniform vec3 uBlueFaint;
@@ -420,6 +514,8 @@ export const PUFF_VERTEX = /* glsl */ `
     // Farther than the volume round you, darker with distance (owner, 2026-12-16: a dark fade that keeps the hue): the
     // far levels' cloud, dense as the near one, would otherwise fill the sky with as much light as the cloud beside you.
     fade *= pow(min(1.0, uDistance.x / max(rim, 1e-3)), uDistance.y);
+    // A far level going out while you are inside a strong nebula, and coming back as you leave it (nebulaDraw INSIDE).
+    fade *= uFade;
 
     vec4 mv = viewMatrix * world;
     // Up close (owner, 2026-12-14: steering inside a nebula, it must not vanish): a puff the camera is inside of is
@@ -445,8 +541,9 @@ export const PUFF_VERTEX = /* glsl */ `
     int il = int(lo);
     int ih = int(hiL);
     float light = mix(uLight[il], uLight[ih], f) * boost * fade;
-    // The faint tint at tier 1 to the full hue at the core (nebulaColour).
-    float t = clamp((level - 1.0) / 3.0, 0.0, 1.0);
+    // The faint tint at tier 1 to the full hue at the core, past half way at the soft tier (nebulaColour, tierDepth).
+    float tl = clamp((level - 1.0) / 3.0, 0.0, 1.0);
+    float t = 1.0 - (1.0 - tl) * (1.0 - tl);
     vec3 colour = side < 0.0 ? mix(uBlueFaint, uBlueCore, t) : mix(uRedFaint, uRedCore, t);
     vColour = colour * light;
     vInvDepth = 1.0 / max(depth, 0.05);
@@ -465,7 +562,7 @@ export const PUFF_VERTEX = /* glsl */ `
     // Its slow slide wraps at whole turns of the noise, which tiles at 1, so it never grows and never jumps.
     vUv2 = mat2(cos(-a * 1.3), sin(-a * 1.3), -sin(-a * 1.3), cos(-a * 1.3)) * position.xy * 0.55 + vec2(seed * 3.1, seed * 11.3) + fract(uTime * 0.004);
     // Denser puffs keep more of their body; faint ones are mostly wisps.
-    vErode = mix(0.42, 0.18, t);
+    vErode = mix(0.42, 0.18, tl);
 
     gl_Position = projectionMatrix * mv;
   }
@@ -549,10 +646,12 @@ export const COMPOSITE_FRAGMENT = /* glsl */ `
 
   void main() {
     vec3 c = texture2D(uNebula, gl_FragCoord.xy / uResolution).rgb;
-    // The shoulder on the brightest channel, the same scale on all three, so a thick cloud keeps its hue instead of going white.
+    // The shoulder on the brightest channel, the same scale on all three, so a thick cloud keeps its hue instead of
+    // going white; lifted where the colour is pale (nebulaShown).
     float m = max(c.r, max(c.g, c.b));
+${SHOWN_GLSL};
     // uKeep: what the front composite does not add back in the open (1 - NEBULA_FRONT; 1 where there is no front composite).
-    vec3 shown = c * ((1.0 - exp(-m * uExposure)) / max(m, 1e-4)) * uLevel * uOn * uKeep;
+    shown *= uOn * uKeep;
     float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
     shown = max(shown + grain * (1.0 / 255.0) * step(0.004, max(shown.r, max(shown.g, shown.b))), 0.0);
     // Its alpha: a mark too small for the bloom to see (it reads alpha under
@@ -594,7 +693,7 @@ export const COMPOSITE_FRONT_FRAGMENT = /* glsl */ `
     float z = -vProj.x * depth + vProj.y;
     float w = -vProj.z * depth + vProj.w;
     gl_FragDepth = clamp((z / w) * 0.5 + 0.5, 0.0, 1.0);
-    vec3 shown = c.rgb * ((1.0 - exp(-m * uExposure)) / max(m, 1e-4)) * uLevel * uFront;
+${SHOWN_GLSL} * uFront;
     gl_FragColor = vec4(shown, 0.0);
   }
 `

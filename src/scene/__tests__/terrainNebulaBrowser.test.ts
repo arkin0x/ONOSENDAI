@@ -272,7 +272,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the nebulas, drawn and read back', () => {
     expect(n.strong.blue).toBeGreaterThan(n.strong.red * 5)
     expect(n.weak.blue).toBeGreaterThan(n.weak.red)
     expect(purity(n.strong)).toBeGreaterThan(0.9)
-    expect(purity(n.weak)).toBeGreaterThan(0.4)
+    expect(purity(n.weak)).toBeGreaterThan(0.3)
     expect(purity(n.weak)).toBeLessThan(0.75)
     expect(total(n.strongFog)).toBeLessThan(total(n.strong) * 0.75)
     expect(total(n.weakFog)).toBeLessThan(total(n.weak) * 0.75)

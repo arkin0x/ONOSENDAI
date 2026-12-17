@@ -46,7 +46,7 @@ import { forgeKey } from '../../lib/chests'
 import { heldWear } from '../../lib/inventory'
 import { keyItemOf } from '../../lib/hidden'
 import { forgetSealedLooks, MAX_LOOK_BYTES } from '../../lib/looks'
-import { sealedLookAddresses } from '../../lib/sealedLooks'
+import { KEY_LOOK_NOT_FETCHED, sealedLookAddresses } from '../../lib/sealedLooks'
 import type { ItemLookRef } from '../../lib/itemModel'
 import { lookModel } from '../../hooks/useItemModel'
 import type { Position } from '../../lib/space'
@@ -298,6 +298,91 @@ describe('a key with a look of its own', () => {
     expect(sent.findIndex((e) => e.kind === 33330)).toBeGreaterThan(at)
     // The LOCAL key is published with the bag now, naming what the relays have.
     expect(S().mine.find((m) => m.eventId === d.eventId)?.published).toBe(true)
+  })
+
+  /** Every look the placed copy names was sent, each before the bag. */
+  const namesOnlySent = (copy: { inner: { tags: string[][] } }): void => {
+    const named = sealedLookAddresses([lookTag(copy.inner)!], C().identity.pubkey)
+    expect(named.length).toBe(1)
+    const sent = sentNow()
+    const bag = sent.findIndex((e) => e.kind === 33330)
+    expect(bag).toBeGreaterThanOrEqual(0)
+    for (const a of named) {
+      const at = sent.findIndex((e) => e.kind === 33331 && addressOf(e) === a)
+      expect(at).toBeGreaterThanOrEqual(0)
+      expect(at).toBeLessThan(bag)
+    }
+  }
+
+  it('TAKEN while LOCAL, its row deleted, then PLACE from ITEMS into the same bag LIVE: the held copy\'s look goes first', async () => {
+    const d = await hide(payloadOf(sized('Datashard', 40)))
+    S().takeFound([d.eventId])
+    expect(I().items[d.eventId]?.place?.lookObjects?.length).toBe(1)
+    await S().deleteInstance(d.eventId)
+    expect(S().mine.some((m) => m.lookObjects?.length)).toBe(false)
+    useCyberspace.setState({ live: true })
+    vi.mocked(publishMany).mockClear()
+    standAt(NEAR)
+    expect(S().placeFromItems(d.eventId)).toBeNull()
+    S().setDeployHeight(4)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    namesOnlySent(S().mine.find((m) => m.type === 'key')!)
+  })
+
+  it('TAKEN while LOCAL, its row deleted, PLACE from ITEMS while LOCAL: BROADCAST sends the look', async () => {
+    const d = await hide(payloadOf(sized('Datashard', 40)))
+    S().takeFound([d.eventId])
+    await S().deleteInstance(d.eventId)
+    standAt(NEAR)
+    expect(S().placeFromItems(d.eventId)).toBeNull()
+    S().setDeployHeight(4)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    S().cancelDeploy()
+    const copy = S().mine.find((m) => m.type === 'key')!
+    vi.mocked(publishMany).mockClear()
+    expect(await S().broadcast(copy.lookupId)).toBe(true)
+    namesOnlySent(copy)
+  })
+
+  it('TAKEN while LOCAL, MOVED to another bag, then the ITEMS copy PLACED back LIVE: what it names goes first', async () => {
+    const d = await hide(payloadOf(sized('Datashard', 40)))
+    S().takeFound([d.eventId])
+    standAt(THERE)
+    S().startMoveItem(d.eventId)
+    S().setDeployHeight(4)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    S().cancelDeploy()
+    const held = Object.values(I().items).find((it) => it.type === 'key')!
+    useCyberspace.setState({ live: true })
+    vi.mocked(publishMany).mockClear()
+    standAt(NEAR)
+    expect(S().placeFromItems(held.id)).toBeNull()
+    S().setDeployHeight(4)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    const back = S().mine.find((m) => m.type === 'key' && m.lookupId === d.lookupId)!
+    namesOnlySent(back)
+  })
+
+  it('a look held nowhere here and on no relay is refused: no bag names what nobody has', async () => {
+    const d = await hide(payloadOf(sized('Datashard', 40)))
+    S().takeFound([d.eventId])
+    const it0 = I().items[d.eventId]!
+    // A copy held before looks were kept with it.
+    const { lookObjects: _gone, ...place } = it0.place!
+    useInventory.setState({ items: { ...I().items, [d.eventId]: { ...it0, place } } })
+    await S().deleteInstance(d.eventId)
+    useCyberspace.setState({ live: true })
+    vi.mocked(publishMany).mockClear()
+    standAt(NEAR)
+    expect(S().placeFromItems(d.eventId)).toBeNull()
+    S().setDeployHeight(4)
+    await S().deploy()
+    expect(S().deployError).toBe(KEY_LOOK_NOT_FETCHED)
+    expect(sentNow().some((e) => e.kind === 33330)).toBe(false)
   })
 
   it('a MOVE whose sealed look no relay takes is not made: the key stays where it was, and says so', async () => {

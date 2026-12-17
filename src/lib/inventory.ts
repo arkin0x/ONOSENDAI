@@ -65,6 +65,14 @@ export interface HeldPlace {
    * was kept.
    */
   keyHex?: string
+  /**
+   * The sealed looks (DECK-0004 §2.5) its event names that were never sent: a
+   * key of yours hidden while LOCAL and TAKEN. Its row may be deleted, or its
+   * key moved to another bag, and this is then the only copy: PLACE from
+   * ITEMS carries it into the bag, and sends it first when LIVE (review of
+   * #1325). Kept on this device only, like the rest.
+   */
+  lookObjects?: NostrEvent[]
 }
 
 /** The chest a taken item came out of. */

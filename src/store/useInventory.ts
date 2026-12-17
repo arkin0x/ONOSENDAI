@@ -254,7 +254,9 @@ export const useInventory = create<InventoryState>((set, get) => {
       // Its own, however it was picked up: TAKE in the world holds one as found.
       if (it.event.pubkey !== it.owner || (itemLineage(it.event) ?? it.id) !== lineage) continue
       // Its event is the one it was held as, so its sealed look still opens with the key it was read under (HeldPlace keyHex).
-      items[it.id] = { ...it, place: it.place?.keyHex && !place.keyHex ? { ...place, keyHex: it.place.keyHex } : place }
+      // So do the unsent sealed looks it names (HeldPlace lookObjects): moved, the old row's copy of them is gone (review of #1325).
+      const kept = { ...(it.place?.keyHex && !place.keyHex ? { keyHex: it.place.keyHex } : {}), ...(it.place?.lookObjects?.length && !place.lookObjects ? { lookObjects: it.place.lookObjects } : {}) }
+      items[it.id] = { ...it, place: { ...place, ...kept } }
       changed.push(items[it.id])
     }
     if (changed.length === 0) return

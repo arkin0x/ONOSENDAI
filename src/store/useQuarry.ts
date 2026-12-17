@@ -108,6 +108,11 @@ export interface QuarryState {
   collectDrops: (drops: readonly Drop[], flying?: boolean) => number
   /** Evaporate the drops past their time. */
   prune: (now?: number) => void
+  /**
+   * Blocks a swarm pod's strike loosened (store/useSwarm.ts), floating where they were for `owner`, exactly as a blast's
+   * drops do: kept on this device, never published, collected by walking into them or homing in.
+   */
+  addLoose: (owner: string, made: readonly Drop[]) => void
 }
 
 let nextId = 0
@@ -284,10 +289,16 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
   const left: Drop[] = []
   const taken: Drop[] = []
   for (const d of st.drops) {
-    if (d.expires > now && match(d)) { got.set(d.id, (got.get(d.id) ?? 0) + 1); taken.push(d) }
+    // A preview test drop is picked up, carrying nothing (lib/terrain/quarry.ts Drop.test).
+    if (d.expires > now && match(d)) { if (!d.test) got.set(d.id, (got.get(d.id) ?? 0) + 1); taken.push(d) }
     else left.push(d)
   }
-  if (!got.size) return 0
+  if (!taken.length) return 0
+  if (!got.size) {
+    useQuarry.setState({ drops: left, version: st.version + 1 })
+    pickupSound()
+    return 0
+  }
   let n = 0
   const before = useTerrain.getState().inventory
   let inv = before
@@ -416,6 +427,17 @@ export const useQuarry = create<QuarryState>((set, get) => ({
   },
 
   collect: (keys) => (keys.size ? take((d) => keys.has(d.key), false) : 0),
+
+  addLoose: (owner, made) => {
+    if (!made.length) return
+    const st = get()
+    const drops = st.owner === owner ? [...st.drops, ...made] : [...made]
+    set({ owner, drops, version: st.version + 1 })
+    // Test drops (the preview WALL's) are never kept on the device.
+    keepDrops(owner, made.filter((d) => !d.test))
+    schedulePrune()
+    collectWhereYouAre(null)
+  },
 
   collectDrops: (drops, flying = false) => {
     if (!drops.length) return 0

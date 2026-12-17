@@ -61,6 +61,7 @@ import { hidesThing, type Muted } from '../lib/muteList'
 import { isGuideKey, subjectOfHidden } from '../lib/commentSubjects'
 import { KeyInfo, type KeyInfoSource } from './KeyItemInfo'
 import { useBlueprints } from '../store/useBlueprints'
+import { batchBlueprintUnlocks } from '../store/blueprintUnlock'
 import { finderView, readRecord } from '../lib/blueprint/format'
 import type { NostrEvent } from '../lib/events'
 import { BlueprintModel } from './blueprint/BlueprintModel'
@@ -139,10 +140,14 @@ function cardPlacer(entry: ChestEntry, place: HeldPlace | null): string | undefi
 /** A chest's contents taken: cards into BLUEPRINTS, everything else into ITEMS (useInventory take). */
 export function takeContents(entries: ChestEntry[], from: HeldFrom, place: HeldPlace | null): void {
   const rest: ChestEntry[] = []
-  for (const e of entries) {
-    if (e.body.type === 'blueprint') { if (e.body.blueprint) useBlueprints.getState().addFound(e.body.blueprint.record, cardPlacer(e, place)) }
-    else rest.push(e)
-  }
+  // Cards taken together are one batch of NEW BLUEPRINT plates, counted and capped (store/blueprintUnlock.ts).
+  const endBatch = batchBlueprintUnlocks()
+  try {
+    for (const e of entries) {
+      if (e.body.type === 'blueprint') { if (e.body.blueprint) useBlueprints.getState().addFound(e.body.blueprint.record, cardPlacer(e, place)) }
+      else rest.push(e)
+    }
+  } finally { endBatch() }
   if (rest.length > 0) useInventory.getState().take(rest, from, place)
 }
 

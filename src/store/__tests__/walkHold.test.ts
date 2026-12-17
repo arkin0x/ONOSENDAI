@@ -68,6 +68,8 @@ import { registerEscape } from '../../hooks/useEscape'
 import { useWorkshop } from '../useWorkshop'
 import { useFluidWalk } from '../fluidSwitch'
 import { padHold, walkPad, type PadKey } from '../../hud/TouchControls'
+import { forgetHoldLooks } from '../../terrain/holdLook'
+import { useTerrain } from '../useTerrain'
 import type { Position, ViewAxes } from '../../lib/space'
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { withConstrain } from '../../lib/walkConstrain'
@@ -344,6 +346,70 @@ describe('a pad hold', () => {
       vi.advanceTimersByTime(WALK_HOLD_MS * 5)
       expect(moved(start)[2]).toBe(before - 3)
     }
+  })
+})
+
+describe('JUMP and DOWN in TERRAIN with a finger (terrain/holdLook.ts; owner, 2026-12-17)', () => {
+  /** The window as an event target, for the finger's lift, which the button hears on the window. */
+  const g = globalThis as unknown as { addEventListener?: unknown; removeEventListener?: unknown }
+  const touchOn = (id: number) => ({ ...pointer(), pointerId: id, pointerType: 'touch', clientY: 600, currentTarget: { setPointerCapture: vi.fn(), contains: () => false } }) as unknown as React.PointerEvent
+  const send = (t: EventTarget, type: string, id: number) => t.dispatchEvent(Object.assign(new Event(type), { pointerId: id, clientX: 0, clientY: 0 }))
+  let saved: { add: unknown; remove: unknown }
+  let win: EventTarget
+  beforeEach(() => {
+    saved = { add: g.addEventListener, remove: g.removeEventListener }
+    win = new EventTarget()
+    g.addEventListener = win.addEventListener.bind(win)
+    g.removeEventListener = win.removeEventListener.bind(win)
+    useTerrain.setState({ active: true })
+  })
+  afterEach(() => {
+    forgetHoldLooks()
+    useTerrain.setState({ active: false })
+    g.addEventListener = saved.add
+    g.removeEventListener = saved.remove
+  })
+
+  for (const cell of ['jump', 'down'] as const) {
+    it(`${cell.toUpperCase()}: sliding off (leave, a lost capture) holds on; the lift anywhere lets go`, () => {
+      walk()
+      face(0)
+      const h = padHold(pad(cell))
+      const e = touchOn(11)
+      h.onPointerDown(e)
+      expect(holding()).toBe(true)
+      expect(heldNow().vert).toBe(cell === 'jump' ? 1 : -1)
+      h.onPointerLeave(e)
+      h.onLostPointerCapture(e)
+      expect(holding()).toBe(true)
+      send(win, 'pointerup', 11)
+      expect(holding()).toBe(false)
+    })
+  }
+
+  it('a pointercancel lets go', () => {
+    walk()
+    face(0)
+    const h = padHold(pad('jump'))
+    h.onPointerDown(touchOn(12))
+    expect(holding()).toBe(true)
+    send(win, 'pointercancel', 12)
+    expect(holding()).toBe(false)
+  })
+
+  it('a mouse, and a finger outside TERRAIN, are as before: sliding off lets go', () => {
+    walk()
+    face(0)
+    const h = padHold(pad('jump'))
+    const mouse = { ...pointer(), pointerId: 1, pointerType: 'mouse' } as unknown as React.PointerEvent
+    h.onPointerDown(mouse)
+    h.onPointerLeave(mouse)
+    expect(holding()).toBe(false)
+    useTerrain.setState({ active: false })
+    const e = touchOn(13)
+    h.onPointerDown(e)
+    h.onPointerLeave(e)
+    expect(holding()).toBe(false)
   })
 })
 

@@ -74,7 +74,9 @@ import { TapOccluder } from './TapOccluder'
 import { tapClaimNearer } from './TapTarget'
 import { SmashFx } from './SmashFx'
 import { QuarryFx } from './QuarryFx'
+import { SwarmFx } from './SwarmFx'
 import { SmashKick } from './SmashKick'
+import { LaunchKick } from './LaunchKick'
 import { SmashPreview } from './SmashPreview'
 import { pickToy } from './toySpots'
 import { usePrizePick } from '../store/usePrizePick'
@@ -776,6 +778,8 @@ const pressAir: AirScratch = { cell: [0, 0, 0], eye: [0, 0, 0] }
 const aheadCell: Cell = [0, 0, 0]
 /** The eye in the field's cells, for the body MAIN's placing never aims into (store/mainPlace.ts bodyNow). */
 const eyeNow: [number, number, number] = [0, 0, 0]
+/** Where the cross looks, unit, in the field's frame (terrainCursor `look`). */
+const lookNow: [number, number, number] = [0, 0, 1]
 const followCell: Cell = [0, 0, 0]
 
 /**
@@ -885,6 +889,9 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     terrainCursor.ahead = airCellInto(aheadCell, from.x - 0.5, from.y - 0.5, from.z - 0.5, toward.x, toward.y, toward.z, airDistance) ? aheadCell : null
     eyeNow[0] = from.x - 0.5; eyeNow[1] = from.y - 0.5; eyeNow[2] = from.z - 0.5
     terrainCursor.eye = eyeNow
+    const lookLen = Math.hypot(toward.x, toward.y, toward.z) || 1
+    lookNow[0] = toward.x / lookLen; lookNow[1] = toward.y / lookLen; lookNow[2] = toward.z / lookLen
+    terrainCursor.look = lookNow
     const act = terrainInput.action
     const now = performance.now()
     if (act) {
@@ -1024,7 +1031,9 @@ export function TerrainLayer({ axes }: { axes: ViewAxes }): JSX.Element {
       <StarredChunkMarks axes={axes} />
       <SmashFx axes={axes} />
       <QuarryFx axes={axes} />
+      <SwarmFx axes={axes} />
       <SmashKick />
+      <LaunchKick />
       {/* What the blocks hide takes no tap, in every mode; in TERRAIN a tap on them mines (TapOccluder.tsx). */}
       <TapOccluder distance={(r) => (swallowed() ? 0 : blockOcclusion(terrainSession, axes, r))} claims={terrainClaims} />
     </>

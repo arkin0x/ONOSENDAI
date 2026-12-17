@@ -50,7 +50,7 @@ import { setWalkFacing, walkBody, walkEye, walkFacing, walkFall, walkFallUp, wal
 import { WalkEyeRig } from './walkEyeRig'
 import { useAvatars } from '../store/useAvatars'
 import { tryEyeFor } from '../store/tryEye'
-import { clearWalkLook, lookRadPerPx, takeWalkFace, takeWalkLook, takeWalkLookRad, takeWalkTurn, walkLookBy } from '../lib/walkLook'
+import { clearWalkLook, lookRadPerPx, takeWalkFace, takeWalkLook, takeWalkLookRad, takeWalkTurn, walkLookPointerDone, walkLookByPointer } from '../lib/walkLook'
 import { readClock } from '../lib/worldClock'
 import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
@@ -985,7 +985,7 @@ export function Rig(): JSX.Element {
     let held: { id: number; x: number; y: number } | null = null
     const down = (e: PointerEvent): void => {
       // The same pointer down again means its release was missed: a new drag.
-      if (held && e.pointerId !== held.id) { held = null; return }
+      if (held && e.pointerId !== held.id) { walkLookPointerDone(held.id); held = null; return }
       if (!useCyberspace.getState().walking || (e.pointerType === 'mouse' && e.button !== 0)) return
       held = { id: e.pointerId, x: e.clientX, y: e.clientY }
     }
@@ -993,12 +993,13 @@ export function Rig(): JSX.Element {
       if (!held || e.pointerId !== held.id) return
       // A release this listener never heard (the button let go off the page)
       // must not leave a bare mouse turning the view.
-      if (!useCyberspace.getState().walking || (e.pointerType === 'mouse' && (e.buttons & 1) === 0)) { held = null; return }
-      walkLookBy(e.clientX - held.x, e.clientY - held.y)
+      if (!useCyberspace.getState().walking || (e.pointerType === 'mouse' && (e.buttons & 1) === 0)) { walkLookPointerDone(held.id); held = null; return }
+      // One finger turns at a time: a finger holding a TERRAIN button and dragging may be turning too (terrain/holdLook.ts).
+      walkLookByPointer(held.id, e.clientX - held.x, e.clientY - held.y)
       held.x = e.clientX
       held.y = e.clientY
     }
-    const up = (e: PointerEvent): void => { if (held && e.pointerId === held.id) held = null }
+    const up = (e: PointerEvent): void => { if (held && e.pointerId === held.id) { walkLookPointerDone(held.id); held = null } }
     surface.addEventListener('pointerdown', down)
     // On the document, as OrbitControls listens: the drag keeps turning when
     // it passes over the HUD, until the pointer lifts. In the capture phase,

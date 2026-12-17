@@ -45,7 +45,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { Archive, Hammer, PackageCheck, DraftingCompass, Trash2, Undo2 } from 'lucide-react'
+import { Archive, Hammer, PackageCheck, Rocket, DraftingCompass, Trash2, Undo2 } from 'lucide-react'
 import { fromPayload } from 'sno-core/shards'
 import { useProfile } from '../../hooks/useProfile'
 import { keepOwnTable } from '../../lib/carried'
@@ -58,7 +58,7 @@ import {
   type FinderView, type RecordView,
 } from '../../lib/blueprint/format'
 import { takeToy } from '../../lib/blueprint/smashRun'
-import { GAME_MAKER, gameNoDeploy, gamePrizeName, isGameCard, isFlarePrize, isQuarryPrize, toolWhat } from '../../lib/blueprint/gameCard'
+import { GAME_MAKER, gameNoDeploy, gamePrizeName, isGameCard, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, toolWhat } from '../../lib/blueprint/gameCard'
 import { flareModel } from '../../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { ITEM_ORANGE, isItemBlueprint } from '../../lib/blueprint/itemMark'
@@ -410,7 +410,7 @@ export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
     <li className="secrets__row held__row held__row--loot bp-items__row bp-items__row--prize" data-prize={toy.rowKey}>
       {shard
         ? <ItemThumb type="shard" shard={shard} />
-        : <Chamfer className="bp-items__thumb"><Hammer className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden /></Chamfer>}
+        : <Chamfer className="bp-items__thumb">{isPodPrize(toy.prize) || isMissilePrize(toy.prize) ? <Rocket className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden /> : <Hammer className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden />}</Chamfer>}
       <span className="item__line held__line">
         <span className="item__name" title={toy.name}>{toy.name}</span>
         <span className="item__meta held__meta">

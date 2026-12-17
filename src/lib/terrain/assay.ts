@@ -265,14 +265,20 @@ export function chunkAssay(world: TerrainWorld, slot: ChunkSlot, ground: Around 
  * from `generated`, or it is one of your explicit cells, DECK-0009 §5.4): what
  * mining there carried was the base you were shown (store/useTerrain.ts
  * yieldOf), so it is the base's kind that is counted.
+ *
+ * A cell a swarm pod's missile destroyed (`destroyed`, as this device kept
+ * them: store/useTerrain.ts strike) is never counted: nothing came back from
+ * it, so you did not mine it (DESIGN-2026-12-16 §1.5). A block a strike
+ * loosened, that floats back to you as a drop, counts, as a Quarry Charge's do.
  */
-export function minedBlocks(own: Uint8Array, base: Uint8Array, generated: Uint8Array | null = null, explicit: ReadonlySet<number> | null = null): Uint32Array {
+export function minedBlocks(own: Uint8Array, base: Uint8Array, generated: Uint8Array | null = null, explicit: ReadonlySet<number> | null = null, destroyed: ReadonlySet<number> | null = null): Uint32Array {
   const mined = new Uint32Array(256)
   const other = generated && generated !== base ? generated : null
   for (let c = 0; c < CELLS; c++) {
     const b = base[c], o = own[c]
     if (b === 0 || o === b) continue
     if (other && o === other[c] && !explicit?.has(c)) continue
+    if (destroyed?.has(c)) continue
     mined[b]++
   }
   return mined
@@ -287,14 +293,14 @@ let keptMined = new WeakMap<ChunkSlot, { stamp: string; own: Uint8Array; generat
  * no blocks of your own there (you never surveyed or built in it).
  * `base` is the ground at `baseRevision` (store/useTerrain.ts groundFor).
  */
-export function chunkMined(slot: ChunkSlot, base: Uint8Array, baseRevision: number, explicit: ReadonlySet<number> | null = null): Uint32Array | null {
+export function chunkMined(slot: ChunkSlot, base: Uint8Array, baseRevision: number, explicit: ReadonlySet<number> | null = null, destroyed: ReadonlySet<number> | null = null): Uint32Array | null {
   const own = slot.own
   if (!own) return null
   const generated = (slot.revision ?? 2) === baseRevision ? null : slot.generated
-  const stamp = `${slot.revision ?? 2}|${baseRevision}|${slot.version}|${explicit ? explicit.size : '-'}`
+  const stamp = `${slot.revision ?? 2}|${baseRevision}|${slot.version}|${explicit ? explicit.size : '-'}|${destroyed ? destroyed.size : '-'}`
   const k = keptMined.get(slot)
   if (k && k.stamp === stamp && k.own === own && k.generated === generated) return k.mined
-  const mined = minedBlocks(own, base, generated, generated ? explicit : null)
+  const mined = minedBlocks(own, base, generated, generated ? explicit : null, destroyed && destroyed.size ? destroyed : null)
   keptMined.set(slot, { stamp, own, generated, mined })
   return mined
 }

@@ -63,6 +63,11 @@ export type SmashBuffers = Partial<Record<SmashFile, AudioBuffer>>
 const buffers: SmashBuffers = {}
 let loading: Promise<void> | null = null
 
+/** The recordings loaded so far (the swarm pod's impacts lay the boom and the crack too: lib/swarm/swarmSound.ts). */
+export function smashBuffersNow(): Readonly<SmashBuffers> {
+  return buffers
+}
+
 /** Where a recording is served from. */
 export function smashFileUrl(name: SmashFile): string {
   return `${import.meta.env.BASE_URL}audio/smash/${name}.mp3`

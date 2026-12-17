@@ -13,6 +13,7 @@
  * rule stays as it was: the stored total has no record of where it was spent.
  */
 
+import { swarmHeld, whenSwarmScanned } from '../lib/swarm/swarmGrant'
 import { CYBERSPACE_RELAY, publishMany, queryChecked, relaySet } from '../lib/relay'
 import { useCyberspace } from './useCyberspace'
 import { hereSurveyedBy, terrainSession, useTerrain } from './useTerrain'
@@ -53,7 +54,8 @@ export function startMiningStats(): void {
   started = true
   const deps: Partial<MiningDeps> = {
     self: () => useCyberspace.getState().identity.pubkey,
-    live: () => useCyberspace.getState().live,
+    // Held on a preview that ever held the swarm grant (lib/swarm/swarmGrant.ts swarmHeld): LIVE switches, nothing publishes.
+    live: () => useCyberspace.getState().live && !swarmHeld(),
     tutorial: (me) => tutorialRunFor(me),
     crypto: () => {
       const c = useCyberspace.getState().selfCrypto()
@@ -82,6 +84,8 @@ export function startMiningStats(): void {
   sampleWhile(useTerrain.getState().active)
   useTerrain.subscribe((t, prev) => { if (t.active !== prev.active) { tick(); sampleWhile(t.active) } })
 
+  // The preview's look for swarm leftovers held publishing until done (lib/swarm/swarmGrant.ts): LIVE goes on from there.
+  whenSwarmScanned(() => { if (useCyberspace.getState().live) schedule() })
   useCyberspace.subscribe((s, prev) => {
     if (s.identity.pubkey !== prev.identity.pubkey) { tick(); identityChanged() }
     // LIVE again: what LOCAL held back.

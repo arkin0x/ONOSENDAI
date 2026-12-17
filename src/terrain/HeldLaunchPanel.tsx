@@ -37,7 +37,7 @@ import { PANEL_TIMING, PanelMotion, type PanelInput, type PanelPose } from '../l
 import { panelTimingNow } from '../lib/swarm/swarmTuning'
 import { preloadWarmUp } from '../lib/swarm/swarmSound'
 import { HELD_FOV, VIEW_SHARE } from './HeldCharge'
-import { placeHeld, placePanel, type Box } from '../lib/swarm/panelPlace'
+import { placeCorner, placeHeld, placePanel, type Box } from '../lib/swarm/panelPlace'
 import { HUD_LINE_UNDER } from './HudLine'
 
 const FOV = HELD_FOV
@@ -286,19 +286,39 @@ function usePanelPlace(ref: RefObject<HTMLDivElement>, shown: boolean): void {
     const el = ref.current
     if (!el || !shown) return
     let last = ''
+    let lastLayout = ''
+    let lastTouch: Box | null = null
     const place = (): void => {
       const w = window.innerWidth, h = window.innerHeight
-      // With a finger, held where the Compiler is (owner, 2026-12-17, his foldable); with a mouse, over the hotbar.
+      // With a finger, in the bottom right corner below JUMP and DOWN (owner, 2026-12-17); with a mouse, over the hotbar.
       const touch = typeof matchMedia === 'function' && matchMedia('(hover: none), (pointer: coarse)').matches
       const bar = document.querySelector('.terrain-hotbar')
       const hb = bar ? drawn(bar) : null
       const controls: Box[] = []
-      if (!touch) for (const e of document.querySelectorAll(PANEL_AVOID)) {
+      for (const e of document.querySelectorAll(PANEL_AVOID)) {
         if (el.contains(e) || e.closest('.terrain-held')) continue
         const r = drawn(e)
         if (r) controls.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom })
       }
-      const b = touch ? placeHeld(w, h) : placePanel(w, h, hb ? { left: hb.left, top: hb.top, right: hb.right, bottom: hb.bottom } : null, controls)
+      let b: Box
+      if (touch) {
+        // Placed again only when the controls round it moved (a search over the corner, not every half second).
+        const layout = `${w}x${h}|${controls.map((c) => `${c.left | 0},${c.top | 0},${c.right | 0},${c.bottom | 0}`).join(';')}`
+        if (layout === lastLayout && lastTouch) b = lastTouch
+        else {
+          let below: number | null = null
+          for (const q of ['.touchpad__key--jump', '.touchpad__key--down']) {
+            const k = document.querySelector(q)
+            const r = k ? drawn(k) : null
+            // Under JUMP's foot (DOWN, beside it and lower, is kept clear as every control is).
+            if (r) below = Math.min(below ?? Infinity, r.bottom)
+          }
+          const held = placeHeld(w, h)
+          b = placeCorner(w, h, controls, below, held.right - held.left) ?? held
+          lastLayout = layout
+          lastTouch = b
+        }
+      } else b = placePanel(w, h, hb ? { left: hb.left, top: hb.top, right: hb.right, bottom: hb.bottom } : null, controls)
       const key = `${b.left},${b.top},${b.right - b.left}`
       if (key === last) return
       last = key

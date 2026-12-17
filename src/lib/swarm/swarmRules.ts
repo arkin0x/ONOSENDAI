@@ -32,8 +32,11 @@
 export const LAUNCH_SPINUP_MS = 3000
 /** From one missile to the next while LAUNCH is held, ms: 20 a second (owner, 2026-12-16 after his preview test: 50 ms). */
 export const LAUNCH_EVERY_MS = 50
-/** Missiles one compile of the missile recipe makes (RULED 12-14). */
-export const MISSILE_COUNT = 10
+/**
+ * Missiles one compile of the missile recipe makes (owner, 2026-12-17: "I think the blueprint should yield 50
+ * missiles"; was 10, RULED 12-14). The compile reads it here (lib/blueprint/smash.ts), never from a saved card.
+ */
+export const MISSILE_COUNT = 50
 /** The die a strike rolls: its sides (RULED 12-14: a tunable, D6 to start). */
 export const MISSILE_DIE = 6
 /** How far from the reticle's block a missile may aim, in cells (owner, 2026-12-16 after his preview test: halved, 4, or 8 at most). */

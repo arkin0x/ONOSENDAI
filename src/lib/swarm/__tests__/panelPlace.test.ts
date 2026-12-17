@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { COVER_RISE, HELD_INSET, HELD_SHARE, PANEL_GAP, PANEL_MAX, PANEL_MIN, boxesMeet, heldSpot, placeHeld, placePanel, room, type Box } from '../panelPlace'
+import { COVER_RISE, HELD_INSET, HELD_SHARE, PANEL_GAP, PANEL_MAX, PANEL_MIN, TOUCH_MIN, boxesMeet, drawnOf, heldSpot, placeCorner, placeHeld, placePanel, room, type Box } from '../panelPlace'
 
 const box = (left: number, top: number, w: number, h: number): Box => ({ left, top, right: left + w, bottom: top + h })
 const onScreen = (b: Box, w: number, h: number): boolean => { const r = room(b); return r.left >= 0 && r.top >= 0 && r.right <= w && r.bottom <= h }
@@ -65,5 +65,34 @@ describe('with a finger: held where the Compiler is (owner, 2026-12-17, his fold
     expect(placeHeld(884, 925).right - placeHeld(884, 925).left).toBe(Math.round(HELD_SHARE * (925 + 2 * HELD_INSET)))
     expect(placeHeld(844, 390).right - placeHeld(844, 390).left).toBe(PANEL_MIN)
     expect(placeHeld(1366, 2048).right - placeHeld(1366, 2048).left).toBe(PANEL_MAX)
+  })
+})
+
+describe('with a finger: the remote in the bottom right corner, below JUMP and DOWN (owner, 2026-12-17)', () => {
+  // The controls as the app draws them (scripts/swarm-panel-layout.mjs measured them): the action column, JUMP, DOWN,
+  // the hotbar's slots and GO.
+  const phone = { w: 390, h: 844, controls: [box(188, 587, 58, 150), box(254, 584, 64, 64), box(324, 612, 52, 52), box(6, 745, 377, 44), box(301, 794, 82, 44)], below: 648 }
+  const fold = { w: 884, h: 925, controls: [box(674, 668, 66, 150), box(748, 709, 64, 64), box(818, 737, 52, 52), box(245, 826, 394, 44), box(553, 875, 86, 44)], below: 773 }
+  const flat = { w: 844, h: 390, controls: [box(634, 133, 66, 150), box(708, 174, 64, 64), box(778, 202, 52, 52), box(225, 291, 394, 44), box(533, 340, 86, 44)], below: 238 }
+  for (const [name, at] of Object.entries({ phone, fold, flat })) {
+    it(`${name}: what is drawn, its lid open, is whole on the screen, under no control, below JUMP, at least TOUCH_MIN`, () => {
+      const b = placeCorner(at.w, at.h, at.controls, at.below, placeHeld(at.w, at.h).right - placeHeld(at.w, at.h).left)!
+      expect(b).not.toBeNull()
+      const d = drawnOf(b)
+      expect(b.right - b.left).toBeGreaterThanOrEqual(TOUCH_MIN)
+      expect(d.left).toBeGreaterThanOrEqual(0)
+      expect(d.right).toBeLessThanOrEqual(at.w)
+      expect(d.bottom).toBeLessThanOrEqual(at.h)
+      expect(d.top).toBeGreaterThanOrEqual(at.below)
+      for (const c of at.controls) expect(boxesMeet(d, c)).toBe(false)
+      expect((d.left + d.right) / 2).toBeGreaterThan(at.w / 2)
+    })
+  }
+  it('no room below JUMP: the lowest clear place right of the middle, never under a control', () => {
+    const controls = [...phone.controls, box(0, 650, 390, 200)]
+    const b = placeCorner(390, 844, controls, 648, 166)!
+    const d = drawnOf(b)
+    for (const c of controls) expect(boxesMeet(d, c)).toBe(false)
+    expect(d.bottom).toBeLessThanOrEqual(650)
   })
 })

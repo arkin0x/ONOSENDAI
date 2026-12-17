@@ -11,10 +11,12 @@
  * Each place is tried at the full size and smaller, down to PANEL_MIN. With no clear place at all (a tiny window),
  * the first place at PANEL_MIN.
  *
- * That is the rule with a mouse. With a finger (placeHeld) the panel is held where the Compiler is (owner, 2026-12-17,
- * on his unfolded foldable, the panel "pretty out there" and the Compiler "fine"): the hammer's own place at rest, low
- * on the right, partly behind JUMP and DOWN and off the edge, at the hammer's own scale. Like the hammer it is under
- * every control and never takes a tap, so it is not kept clear of them.
+ * That is the rule with a mouse. With a finger (placeCorner; owner, 2026-12-17: JUMP hid the lights and the button
+ * while firing, "move it down below the jump and down buttons in that corner area"), the remote goes in the bottom
+ * right corner below JUMP and DOWN, all of it as drawn (DRAWN, the lid open) on the screen and under no control; with
+ * no room there, the lowest place right of the middle where it is clear. Only with no clear place at all is it held
+ * where the Compiler is (placeHeld: the hammer's own place at rest, low on the right, at its scale; the earlier rule,
+ * from his unfolded foldable), and that size is the largest the corner's remote may be.
  *
  * The box is the panel's plate; the cover, swung open, stands above it by up to COVER_RISE of its height, so that
  * much over it must be clear too.
@@ -115,6 +117,58 @@ export function placeHeld(w: number, h: number): Box {
   const cx = x + HELD_SHIFT[0] * ch, cy = y + HELD_SHIFT[1] * ch
   const left = Math.round(cx - side / 2), top = Math.round(cy - side / 2)
   return { left, top, right: left + side, bottom: top + side }
+}
+
+/**
+ * What of the remote is drawn, its lid open, as shares of the box's side from its top left corner (measured from the
+ * picture: its canvas is 220% of the box, and the open lid stands half a side over it).
+ */
+export const DRAWN: Readonly<Box> = { left: 0.07, top: -0.52, right: 0.88, bottom: 0.64 }
+/** With a finger, never smaller than this, px: the lid, the light and the button still read. */
+export const TOUCH_MIN = 64
+/** With a finger, room kept round what is drawn, px. */
+const TOUCH_GAP = 4
+/** With a finger, how far each try moves, px. */
+const TOUCH_STEP = 4
+
+/** What of the remote is drawn when its box is `b`. */
+export function drawnOf(b: Box): Box {
+  const side = b.right - b.left
+  return { left: b.left + DRAWN.left * side, top: b.top + DRAWN.top * side, right: b.left + DRAWN.right * side, bottom: b.top + DRAWN.bottom * side }
+}
+
+/**
+ * With a finger: the remote's box in the bottom right corner (owner, 2026-12-17). First below JUMP and DOWN (what is
+ * drawn starts under `below`, the higher of their feet), the largest that fits, as low and as far right as it goes; with no
+ * room there at TOUCH_MIN, the lowest place right of the middle, the largest that fits there. What is drawn is always
+ * whole on the screen and clear of every control and of the cross. `max` is the largest it may be (placeHeld's size).
+ * Null when nothing fits at TOUCH_MIN.
+ */
+export function placeCorner(w: number, h: number, controls: readonly Box[], below: number | null, max: number): Box | null {
+  const cross: Box = { left: w / 2 - CROSS_CLEAR, top: h / 2 - CROSS_CLEAR, right: w / 2 + CROSS_CLEAR, bottom: h / 2 + CROSS_CLEAR }
+  const blocked = [...controls, cross]
+  const dw = DRAWN.right - DRAWN.left, dh = DRAWN.bottom - DRAWN.top
+  const clear = (d: Box): boolean => {
+    const r = { left: d.left - TOUCH_GAP, top: d.top - TOUCH_GAP, right: d.right + TOUCH_GAP, bottom: d.bottom + TOUCH_GAP }
+    if (r.left < 0 || r.top < 0 || r.right > w || r.bottom > h) return false
+    return !blocked.some((c) => meets(r, c))
+  }
+  const search = (top: number): Box | null => {
+    for (let side = Math.floor(max); side >= TOUCH_MIN; side -= 2) {
+      const sw = dw * side, sh = dh * side
+      // The drawn picture's foot from the screen's foot up, its right edge from the screen's right edge leftward.
+      for (let foot = h - TOUCH_GAP; foot - sh >= top; foot -= TOUCH_STEP) {
+        for (let right = w - TOUCH_GAP; right - sw >= w / 2; right -= TOUCH_STEP) {
+          const d = { left: right - sw, top: foot - sh, right, bottom: foot }
+          if (!clear(d)) continue
+          const left = Math.round(d.left - DRAWN.left * side), boxTop = Math.round(d.top - DRAWN.top * side)
+          return { left, top: boxTop, right: left + side, bottom: boxTop + side }
+        }
+      }
+    }
+    return null
+  }
+  return (below !== null ? search(below + TOUCH_GAP) : null) ?? search(h / 2)
 }
 
 /** Whether two boxes overlap (the layout test's check, exported for it). */

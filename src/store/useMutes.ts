@@ -189,7 +189,12 @@ interface MutesState {
   unblock: (pubkey: string) => Promise<EditResult>
   muteItem: (id: string) => Promise<EditResult>
   unmuteItem: (id: string) => Promise<EditResult>
+  /** Mute one Aurora, an owner's in one room and its twin (DECK-0010 §8.8.8): in the private half only. */
+  muteAurora: (owner: string, lookupId: string) => Promise<EditResult>
+  unmuteAurora: (owner: string, lookupId: string) => Promise<EditResult>
 }
+
+const NONE: ReadonlySet<string> = new Set()
 
 function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   if (a.size !== b.size) return false
@@ -217,7 +222,7 @@ export const useMutes = create<MutesState>((set, get) => {
     const privateTags = kept.privateTags ?? kept.lastPrivate
     const next = mutedBy([...publicTags, ...privateTags], pubkey)
     const prev = get().muted
-    const muted = get().pubkey === pubkey && sameSet(prev.pubkeys, next.pubkeys) && sameSet(prev.items, next.items) ? prev : next
+    const muted = get().pubkey === pubkey && sameSet(prev.pubkeys, next.pubkeys) && sameSet(prev.items, next.items) && sameSet(prev.auroras ?? NONE, next.auroras ?? NONE) ? prev : next
     return { pubkey, event: kept.event, publicTags, privateTags, locked, muted }
   }
 
@@ -245,6 +250,8 @@ export const useMutes = create<MutesState>((set, get) => {
       const value = edit.tag[1].trim().toLowerCase()
       // Only a real id or pubkey is an entry anything can hide by (review of #464, B2).
       if (!isHex64(value)) return { ok: false, reason: edit.tag[0] === 'e' ? WORDS.notAnItem : 'That is not a pubkey. Nothing was changed.' }
+      // An Aurora's tag names its room by lookup id (DECK-0010 §8.8.8), and is never public.
+      if (edit.tag[0] === 'aurora' && (!isHex64((edit.tag as string[])[2].trim().toLowerCase()) || (edit.op === 'add' && !edit.private))) return { ok: false, reason: 'That is not an Aurora. Nothing was changed.' }
       if (edit.tag[0] === 'p' && edit.op === 'add' && value === me) return { ok: false, reason: 'You cannot block yourself.' }
       try {
         let fetched: { answers: RelayAnswer[]; writeRelays: string[] }
@@ -327,6 +334,8 @@ export const useMutes = create<MutesState>((set, get) => {
     unblock: (pubkey) => edit({ op: 'remove', tag: ['p', pubkey] }),
     muteItem: (id) => edit({ op: 'add', tag: ['e', id], private: true }),
     unmuteItem: (id) => edit({ op: 'remove', tag: ['e', id] }),
+    muteAurora: (owner, lookupId) => edit({ op: 'add', tag: ['aurora', owner, lookupId], private: true }),
+    unmuteAurora: (owner, lookupId) => edit({ op: 'remove', tag: ['aurora', owner, lookupId] }),
   }
 })
 

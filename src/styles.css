@@ -20145,6 +20145,102 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   --chamfer: 3px;
   background: var(--flare, var(--fg));
 }
+/* ---------- The Aurora (hud/AuroraChip.tsx; DECK-0010 §8.8, owner 2026-12-16) ----------
+ * The chip: a Sparkles in the colour of the Aurora you see, its glow rising and falling over seven seconds; still
+ * under reduced motion. The list: the flare list's plate and rows, each with a swatch of its colour; yours with COLOR
+ * and PICK UP, the others with a switch and a mute mark that opens MUTE and BLOCK. The picker: the sky as it will
+ * look, eight colours, a hue rail and SET. */
+.statchip--aurora { gap: 4px; }
+.aurora-mark {
+  display: inline-flex;
+  color: var(--aurora, #fff);
+  filter: drop-shadow(0 0 2px var(--aurora, #fff));
+  animation: aurora-mark-glow 7s ease-in-out infinite;
+}
+@keyframes aurora-mark-glow {
+  0%, 100% { filter: drop-shadow(0 0 1px var(--aurora, #fff)); opacity: 0.86; }
+  50% { filter: drop-shadow(0 0 5px var(--aurora, #fff)); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .aurora-mark { animation: none; filter: drop-shadow(0 0 3px var(--aurora, #fff)); opacity: 1; }
+}
+.auroralist { width: min(280px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px))); }
+.auroralist .presence__list { margin-top: 4px; max-height: min(220px, 36vh); }
+.auroralist__row { gap: 8px; flex-wrap: wrap; min-height: 32px; }
+.auroralist__row.is-off .auroralist__swatch, .auroralist__row.is-muted .auroralist__swatch { opacity: 0.35; }
+.auroralist__row.is-muted .auroralist__name { color: var(--dim); }
+.auroralist__name { flex: 1 1 auto; min-width: 0; }
+.auroralist__swatch {
+  flex: none; width: 10px; height: 10px;
+  --chamfer: 3px;
+  background: var(--aurora, var(--fg));
+  box-shadow: 0 0 6px var(--aurora, transparent);
+}
+.auroralist__acts { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.auroralist__act {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-width: 28px; height: 28px; padding: 0 4px;
+  border: 0; background: none; color: var(--fg); font: inherit; font-size: 10px; font-weight: 700; letter-spacing: 0.06em;
+  cursor: pointer; opacity: 0.85;
+}
+.auroralist__act:hover, .auroralist__act:focus-visible, .auroralist__act.is-on { opacity: 1; color: var(--accent, #00e5ff); }
+.auroralist__act:disabled { opacity: 0.4; cursor: default; }
+.auroralist__switch { transform: scale(0.85); }
+.auroralist__ask { flex: 1 0 100%; display: flex; justify-content: flex-end; gap: 6px; padding: 2px 0 4px; }
+.auroralist__choice {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 26px; padding: 0 10px;
+  --chamfer: 5px; --fill: var(--hudplate-fill); --border-c: var(--hudplate-line);
+  border: 0; background: none; color: var(--fg); font: inherit; font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; cursor: pointer;
+}
+.auroralist__choice--danger { --border-c: rgba(255, 79, 123, 0.75); color: #ff8aa6; }
+.auroralist__choice:disabled { opacity: 0.5; cursor: default; }
+.auroralist__refusal, .aurorapick__refusal { flex: 1 0 100%; font-size: 10.5px; color: #ffb547; }
+.aurorapick { display: flex; flex-direction: column; gap: 10px; padding: 8px 10px 10px; }
+/* The sky as it will look: the colour as drawn at its brightest, to black at the horizon. */
+.aurorapick__sky {
+  height: 54px; --chamfer: 6px;
+  background: linear-gradient(to bottom, var(--sky) 0%, var(--sky) 18%, #000 100%);
+}
+.aurorapick__swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
+.aurorapick__swatch {
+  aspect-ratio: 1; min-height: 22px; --chamfer: 4px;
+  border: 0; padding: 0; cursor: pointer;
+  background: var(--swatch);
+  opacity: 0.8;
+}
+.aurorapick__swatch.is-on { opacity: 1; outline: 2px solid #fff; outline-offset: -2px; box-shadow: 0 0 8px var(--swatch); }
+.aurorapick__hue {
+  -webkit-appearance: none; appearance: none;
+  width: 100%; height: 14px; margin: 0; background: transparent; cursor: pointer;
+}
+.aurorapick__hue::-webkit-slider-runnable-track {
+  height: 6px;
+  background: linear-gradient(to right, #ff1f1f, #ffd21f, #45ff1f, #1fffd2, #1f45ff, #d21fff, #ff1f1f);
+  clip-path: polygon(3px 0, 100% 0, 100% calc(100% - 3px), calc(100% - 3px) 100%, 0 100%, 0 3px);
+}
+.aurorapick__hue::-moz-range-track {
+  height: 6px;
+  background: linear-gradient(to right, #ff1f1f, #ffd21f, #45ff1f, #1fffd2, #1f45ff, #d21fff, #ff1f1f);
+}
+.aurorapick__hue::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 10px; height: 16px; margin-top: -5px;
+  background: var(--swatch); border: 2px solid #fff;
+  clip-path: polygon(3px 0, 100% 0, 100% calc(100% - 3px), calc(100% - 3px) 100%, 0 100%, 0 3px);
+}
+.aurorapick__hue::-moz-range-thumb { width: 10px; height: 16px; border-radius: 0; background: var(--swatch); border: 2px solid #fff; }
+.aurorapick__acts { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.aurorapick__hex { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 10.5px; letter-spacing: 0.06em; color: var(--dim); }
+.aurorapick__set {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-width: 72px; height: 30px; padding: 0 12px;
+  --chamfer: 6px; --fill: var(--hudplate-fill); --border-c: var(--accent, #00e5ff);
+  border: 0; background: none; color: #fff; font: inherit; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; cursor: pointer;
+}
+.aurorapick__set:disabled { --border-c: var(--hudplate-line); color: var(--dim); cursor: default; }
+.aurorapick__wait { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-variant-numeric: tabular-nums; }
+
 /* A flare's time left (hud/flare/FlareClock.tsx): small monospaced digits, one width whatever they read. */
 .flare-clock { flex: none; font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 10px; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; color: var(--fg); min-width: 4ch; text-align: right; }
 .statchip__clock { font-size: 10px; min-width: 4ch; opacity: 0.9; }
@@ -21980,10 +22076,13 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .instruments:has(.explorer__chiprow ~ .explorer__body, .presence--drop, .nowplaying__drop, .livechip__drop, .hudnotices__rest, .linescrub .explorer__body, .bits__grid) { visibility: hidden; }
 /* The flare list (hud/FlareChip.tsx) as any other: open, the rest hidden; another open, the flare chip with the rest. */
 .instruments:has(.flarelist) { visibility: hidden; }
+/* The Aurora list (hud/AuroraChip.tsx) the same way. */
+.instruments:has(.auroralist) { visibility: hidden; }
 .instruments:has(.explorer__chiprow ~ .explorer__body) :is(.explorer__toggle--compact, .explorer__chiprow ~ .explorer__body),
 .instruments:has(.presence--drop) :is(.statchip--presence, .presence--drop),
 .instruments:has(.nowplaying__drop) :is(.statchip--audio, .nowplaying__drop),
 .instruments:has(.flarelist) :is(.statchip--flare, .flarelist),
+.instruments:has(.auroralist) :is(.statchip--aurora, .auroralist),
 .instruments:has(.livechip__drop) :is(.statchip--live, .livechip__drop),
 .instruments:has(.hudnotices__rest) .hudnotices,
 .instruments:has(.linescrub .explorer__body) .linescrub,
@@ -22363,6 +22462,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The Swarm Pod's slot and tile: the remote, a picture drawn once from its own model (assets/swarm-pod.png; owner,
    2026-12-17), as the Quarry Charge's and the Compiler's are. */
 .terrain-slot__pod-art { width: 34px; height: 34px; margin: -6px 0 -3px; object-fit: contain; pointer-events: none; }
+/* The Aurora's slot and bag tile (store/useAuroras.ts): its Sparkles, glowing a little in the night's violet. */
+.terrain-slot__aurora, .terrain-kind__aurora { display: inline-flex; color: #b9b2ff; filter: drop-shadow(0 0 4px rgba(90, 76, 255, 0.85)); pointer-events: none; }
 .slotstrip__slot .terrain-slot__pod-art { width: 18px; height: 18px; margin: 0; }
 .terrain-kind__pod-art { width: 58px; height: 58px; object-fit: contain; pointer-events: none; }
 .terrain-slot--quarry.is-out .terrain-slot__pod-art,

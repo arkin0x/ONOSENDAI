@@ -70,7 +70,7 @@ import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
 import { EMPTY, blockName, kindId, solid as isSolid } from '../lib/terrain/blocks'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeSwarmWall,
+  AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeSwarmWall,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
@@ -79,6 +79,7 @@ import { TEST_MISSILES, whenSwarmScanned, noteForcedLocal, noteGrantBar, swarmAs
 import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareItem'
 import { flaresHeld } from '../lib/flare/flareGrant'
 import { lightFlare, ownFlareAt, putOutFlare, setFlareSay } from './useFlares'
+import { ownAuroraStandingAt, pickUpAurora, placeAurora, setAuroraSay } from './useAuroras'
 import type { Plane } from 'cyberspace-core'
 import type { Position, ViewAxes } from '../lib/space'
 import type { RayHit } from '../lib/terrain/raycast'
@@ -261,6 +262,8 @@ export interface TerrainState {
   gainCharges: (n: number) => void
   /** The swarm pod is yours (made from its recipe: lib/blueprint/smash.ts): built once; made again while off the bar, it comes back to the first empty slot. */
   gainPod: () => void
+  /** One more Aurora (DECK-0010 §8.8): on the bar in the first empty slot when it is not there yet. */
+  gainAurora: () => void
   /** `n` more missiles (a compile of their recipe gives 10): a count shown on the pod's slot. */
   gainMissiles: (n: number) => void
   /** One missile spent at a launch (store/useSwarm.ts): a preview's test missile first. False with none left. */
@@ -375,7 +378,7 @@ export function compilerInHand(): boolean {
  */
 export function pickUpHand(inv: Pick<Inventory, 'counts'>, id: number | undefined): boolean {
   if (!id) return true
-  if (isFlareSlot(id)) return true
+  if (isFlareSlot(id) || isAurora(id)) return true
   if (isCompiler(id) || isQuarry(id) || isPod(id)) return false
   return !((inv.counts[id] ?? 0) > 0)
 }
@@ -831,6 +834,12 @@ export const useTerrain = create<TerrainState>((set, get) => ({
         if (pickUpHand(inv, id) && cellInReach(s, target.cell)) { putOutFlare(); return true }
         return false
       }
+      // Your own Aurora where PLACE aims, the same way: picked up, back in the bag (DECK-0010 §8.8.6).
+      const auroraRoom = ownAuroraStandingAt(at, s.plane as Plane)
+      if (auroraRoom) {
+        if (pickUpHand(inv, id) && cellInReach(s, target.cell)) { void pickUpAurora(auroraRoom); return true }
+        return false
+      }
     }
     // PLACE with the Compiler in hand places the first block you carry, its slot chosen, rather than a word about
     // choosing one (owner, 2026-12-05: no line explaining a dead end a button can fix).
@@ -842,7 +851,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     }
     if (isQuarry(id) && !((inv.charges ?? 0) > 0)) { get().say(NO_CHARGES); return false }
     if (isFlareSlot(id) && flaresHeld(inv, flareBlockOfSlot(id)) <= 0) return false
-    if (!isQuarry(id) && !isFlareSlot(id) && (!id || !(inv.counts[id] > 0))) { get().say(id ? `No ${blockName(id)} left.` : 'Nothing to place: mine a block.'); return false }
+    if (isAurora(id) && aurorasHeld(inv) <= 0) return false
+    if (!isQuarry(id) && !isFlareSlot(id) && !isAurora(id) && (!id || !(inv.counts[id] > 0))) { get().say(id ? `No ${blockName(id)} left.` : 'Nothing to place: mine a block.'); return false }
     const cell = target.cell
     const [dx, dy, dz] = cell
     if (target.kind === 'air') {
@@ -865,6 +875,15 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       const o = s.world.origin
       const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
       const why = lightFlare(flareBlockOfSlot(id), at, s.plane as Plane)
+      if (why) { get().say(why); return false }
+      return true
+    }
+    if (isAurora(id)) {
+      // An Aurora stands in the cell like a flare and writes no block: it goes into your bag of the room as an entry
+      // (store/useAuroras.ts placeAurora). Only near where you stand (DECK-0010 §8.8.3: 16 gibsons on each axis).
+      const o = s.world.origin
+      const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
+      const why = placeAurora(at, s.plane as Plane, headNow(), aurorasHeld(inv))
       if (why) { get().say(why); return false }
       return true
     }
@@ -1007,6 +1026,13 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     let next = withPod(inv, 'made')
     if (had && !next.hotbar.some(isPod)) next = backOnBar(next, POD_ID)
     if (next !== inv) saveInventory(next)
+  },
+
+  gainAurora: () => {
+    const inv = get().inventory
+    let next: Inventory = { ...inv, auroras: (inv.auroras ?? 0) + 1 }
+    if (!next.hotbar.includes(AURORA_ID)) next = backOnBar(next, AURORA_ID)
+    saveInventory(next)
   },
 
   gainMissiles: (n) => {
@@ -1169,6 +1195,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
 
 // A flare whose work or signing failed says so on TERRAIN's own line (store/useFlares.ts WENT_OUT).
 setFlareSay((w) => useTerrain.getState().say(w))
+// An Aurora's words on the same line (store/useAuroras.ts).
+setAuroraSay((w) => useTerrain.getState().say(w))
 
 /** The zoom back as it was before TERRAIN. */
 function restoreZoom(): void {
@@ -1199,6 +1227,8 @@ export function airRefusal(s: TerrainSession, air: AirAim): string | null {
   // A beacon flare in hand stands anywhere in reach: it writes no block (place).
   const inv = useTerrain.getState().inventory
   if (isFlareSlot(inv.hotbar[inv.slot])) return null
+  // An Aurora in hand too, within its 16 gibsons (store/useAuroras.ts).
+  if (isAurora(inv.hotbar[inv.slot])) return null
   const slot = s.world.slotAtCs(air.cell[0], air.cell[1], air.cell[2])
   if (!slot) return 'Survey this chunk first.'
   if (lockedHere(s, slot)) return NEWER_NEEDED
@@ -1647,6 +1677,8 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       else if (!compilerGranted() && inventory.compiler === 'granted') inventory = withoutCompiler(inventory)
       // A preview build's swarm pod and test missiles (lib/swarm/swarmGrant.ts), the same way: never on production.
       inventory = grantedSwarm(inventory, owner)
+      // A preview build's Auroras to test with (lib/aurora/auroraGrant.ts): on the bar once, never synced.
+      if (aurorasHeld(inventory) > 0 && inventory.auroras === undefined && !inventory.hotbar.includes(AURORA_ID)) inventory = backOnBar(inventory, AURORA_ID)
       useTerrain.setState({ inventory })
       // What the load changed (this device's entry beside the counts, the totals across your devices) is kept in the row at
       // once, not only at the next change: the entry is what stops a lost sync record from counting the bag twice (review of #972).

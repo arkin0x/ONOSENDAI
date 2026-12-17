@@ -32,7 +32,8 @@ import { MessageFace } from '../hud/MessageThumb'
 import { fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
 import { useInventory } from '../store/useInventory'
-import { isCompiler, isPod, isQuarry, type Inventory } from '../lib/terrain/terrainDb'
+import { isAurora, isCompiler, isPod, isQuarry, type Inventory } from '../lib/terrain/terrainDb'
+import { Sparkles } from 'lucide-react'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
 import { blockName } from '../lib/terrain/blocks'
 import { FlareFace } from '../hud/flare/FlareFace'
@@ -125,6 +126,8 @@ export function SlotFace({ inv, i, size }: { inv: Inventory; i: number; size?: n
   // The remote, drawn once from its model (assets/swarm-pod.png), as the charges' picture is.
   if (isPod(id)) return <img className="terrain-slot__pod-art" src={podIcon} alt="" aria-hidden draggable={false} />
   if (isFlareSlot(id)) return <FlareFace block={flareBlockOfSlot(id)} size={size ?? 34} />
+  // The Aurora: its Sparkles, in the colour you last gave one (store/useAuroras.ts lastColor).
+  if (isAurora(id)) return <span className="terrain-slot__aurora" aria-hidden><Sparkles size={Math.round((size ?? 34) * 0.62)} strokeWidth={1.75} /></span>
   if (id) return <Swatch id={id} />
   const e = heldAt(inv, i)
   return e ? <HeldFace e={e} size={size} /> : null
@@ -136,6 +139,7 @@ export function slotWords(inv: Inventory, i: number): string {
   if (isCompiler(id)) return 'the Compiler'
   if (isQuarry(id)) return 'the Quarry Charges'
   if (isPod(id)) return 'the Swarm Pod'
+  if (isAurora(id)) return 'the Aurora'
   if (isFlareSlot(id)) return `the ${blockName(flareBlockOfSlot(id))} Beacon Flare`
   if (id) return 'blocks'
   const e = heldAt(inv, i)

@@ -46,7 +46,7 @@ import { backToLatest, inMainHistory } from '../store/mainHistory'
 import { useWalk } from '../store/useWalk'
 import { terrainCursor } from '../scene/TerrainLayer'
 import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, cancelSurveyHold, flashSurvey, startSurveyHold, switchSurveyHold, useSurveyHold } from './surveyHold'
-import { holdLook, holdLookHeld, holdLooks, type HoldLookPress } from './holdLook'
+import { forgetHoldLooks, holdLook, holdLookHeld, holdLookLooking, holdLooks, type HoldLookPress } from './holdLook'
 import { HoldRing } from './HoldRing'
 import { virtualCursorOn } from '../hooks/virtualCursor'
 import { claimMouseLock, closeAndRecapture, escFreedMouse, LOCKED_HINT, lockWanted, mouseLocked, recapture, watchMouseFree } from '../hooks/useMouseLock'
@@ -889,32 +889,45 @@ export function fingerZone(x: number, y: number, survey: Box4, develop: Box4 | n
   return x >= survey.left - slop && x <= survey.right + slop && y >= survey.top - slop && y <= survey.bottom + slop ? 'survey' : 'off'
 }
 
+/** The last move's zone (surveyZone), kept for the other listener that hears the same move. */
+let zoneOf: { e: object; zone: 'survey' | 'develop' | 'off' | null } | null = null
+
 /**
- * Where a finger at (x, y) is over SURVEY (`surveyEl`) and DEVELOP, as
- * fingerZone reads it for the hold as it is now; null while no hold DEVELOP
- * is offered on runs (only such a hold is followed past SURVEY's box).
+ * Where a finger at this move (`e`) is over SURVEY (`surveyEl`) and DEVELOP,
+ * as fingerZone reads it for the hold as it is now; null while no hold
+ * DEVELOP is offered on runs (only such a hold is followed past SURVEY's
+ * box). Worked out once per move: followFinger and surveyFinger both ask.
  */
-export function surveyZone(x: number, y: number, surveyEl: HTMLElement): 'survey' | 'develop' | 'off' | null {
+export function surveyZone(e: { clientX: number; clientY: number }, surveyEl: HTMLElement): 'survey' | 'develop' | 'off' | null {
+  if (zoneOf?.e === e) return zoneOf.zone
   const st = useSurveyHold.getState()
-  if (st.since === null || !st.offer) return null
-  const dev = typeof document !== 'undefined' ? document.querySelector<HTMLElement>('.terrain-act--develop') : null
-  return fingerZone(x, y, surveyEl.getBoundingClientRect(), dev ? dev.getBoundingClientRect() : null, st.mode)
+  let zone: 'survey' | 'develop' | 'off' | null = null
+  if (st.since !== null && st.offer) {
+    const dev = typeof document !== 'undefined' ? document.querySelector<HTMLElement>('.terrain-act--develop') : null
+    zone = fingerZone(e.clientX, e.clientY, surveyEl.getBoundingClientRect(), dev ? dev.getBoundingClientRect() : null, st.mode)
+  }
+  zoneOf = { e, zone }
+  return zone
 }
 
 /**
  * The finger that pressed SURVEY (or CARD) drags to look until it lifts
  * (holdLook.ts; owner, 2026-12-17). Its lift ends the hold as SURVEY's own
- * lift does, and a cancel as SURVEY's cancel. In the SURVEY and DEVELOP
- * column, while DEVELOP is offered, sliding up and down chooses between them
- * (followFinger) and turns the view left and right only. A CARD press whose
- * finger has turned the view opens no card as it lifts (lookedCard): it was a
- * look, not a tap. A mouse is left alone.
+ * lift does, and a cancel as SURVEY's cancel. While DEVELOP is offered, a
+ * finger that has not begun to look chooses in their column as ever: sliding
+ * up and down switches between them (followFinger), turning nothing. Once it
+ * has left the column and looks, it only looks, and the hold stays the one it
+ * was (owner: "I'm still counted as holding that button"). A CARD press whose
+ * finger dragged past HOLD_LOOK_DRAG_PX opens no card as it lifts
+ * (lookedCard): it was a drag, not a tap; a sloppy tap still opens it.
+ * Called before the press starts its hold, so a missed lift's hold ends first.
+ * A mouse is left alone.
  */
 export function surveyFinger(press: HoldLookPress, surveyEl: HTMLElement): boolean {
   return holdLook(press, surveyEl, {
     up: () => { stopFinger(); if (!releaseCard()) cancelSurveyHold() },
     cancel: () => { stopFinger(); abandonCard(); cancelSurveyHold() },
-    level: (x, y) => { const z = surveyZone(x, y, surveyEl); return z === 'survey' || z === 'develop' },
+    choosing: (e) => { const z = surveyZone(e, surveyEl); return z === 'survey' || z === 'develop' },
     looked: lookedCard,
   })
 }
@@ -942,9 +955,11 @@ export function followFinger(id: number, surveyEl: HTMLElement, keep: boolean = 
   const move = (ev: Event): void => {
     const e = ev as PointerEvent
     if (e.pointerId !== id) return
-    const zone = surveyZone(e.clientX, e.clientY, surveyEl)
+    const zone = surveyZone(e, surveyEl)
     if (zone === null) return
-    // Off both: a mouse cancels; a finger (`keep`, holdLook.ts) holds on, looking, until it lifts or comes back.
+    // A finger (`keep`, holdLook.ts) that has begun to look only looks: the hold stays the one it was, wherever it goes.
+    if (keep && holdLookLooking(id)) return
+    // Off both: a mouse cancels; a finger holds on, and looks from here, until it lifts.
     if (zone === 'off') { if (keep) return; stopFinger(); abandonCard(); cancelSurveyHold(); return }
     switchSurveyHold(zone)
   }
@@ -1186,7 +1201,8 @@ export function terrainKeys(on: EventTarget): () => void {
     if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
     if (code === 'KeyF') cancelSmashHold()
   }
-  const blur = (): void => { gHeld = false; gQuiet = false; spaceHeld = false; stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold() }
+  // The holds end, and the fingers on their buttons are forgotten (holdLook.ts): no lift may come back to this window.
+  const blur = (): void => { gHeld = false; gQuiet = false; spaceHeld = false; stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold(); forgetHoldLooks() }
   on.addEventListener('keydown', down, true)
   on.addEventListener('keyup', up, true)
   const win = typeof window !== 'undefined' ? window : null
@@ -1312,8 +1328,9 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
                 if (!holdLooks(e)) try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
                 // In MAIN's history a press comes back to the latest, and only that (store/mainHistory.ts).
                 if (backToLatest()) return
-                holdSmash()
+                // Followed before the hold starts, so a missed lift's hold ends first (holdLook.ts).
                 holdLook(e, e.currentTarget, { up: cancelSmashHold })
+                holdSmash()
               }}
               onPointerUp={cancelSmashHold}
               onPointerLeave={(e) => { if (!holdLookHeld(e.pointerId)) cancelSmashHold() }}
@@ -1367,11 +1384,12 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
                   if (surveying) return
                   // In MAIN's history a press comes back to the latest, and only that (store/mainHistory.ts).
                   if (backToLatest()) return
+                  // A finger is followed before the hold starts, so a missed lift's hold ends first (surveyFinger).
+                  surveyFinger(e, e.currentTarget)
                   if (showCard) pressCard()
                   else holdSurvey()
                   // Where DEVELOP is offered, the finger is followed past SURVEY's box: up onto DEVELOP and back.
                   followFinger(e.pointerId, e.currentTarget, holdLooks(e))
-                  surveyFinger(e, e.currentTarget)
                 }}
                 onPointerUp={() => { stopFinger(); if (!releaseCard()) cancelSurveyHold() }}
                 onPointerLeave={(e) => { if (!useSurveyHold.getState().offer && !holdLookHeld(e.pointerId)) { stopFinger(); abandonCard(); cancelSurveyHold() } }}

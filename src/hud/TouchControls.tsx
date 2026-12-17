@@ -308,8 +308,9 @@ export function padHold(b: PadKey): {
       // Any other key of the pad is no half of DOWN's double press (store/downGravity.ts).
       if (b.cell !== 'down') otherPadPress()
       if (b.onPress?.()) return
-      holdStart(source, hold)
+      // Followed before the hold starts, so a missed lift's hold ends first (terrain/holdLook.ts).
       if (useTerrain.getState().active) holdLook(e, e.currentTarget, { up: end })
+      holdStart(source, hold)
     },
     onPointerUp: end,
     onPointerCancel: end,

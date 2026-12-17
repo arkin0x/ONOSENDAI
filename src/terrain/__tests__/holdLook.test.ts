@@ -21,7 +21,7 @@ vi.hoisted(() => {
   }
 })
 
-import { HOLD_LOOK_CLICK_MS, HOLD_LOOK_DEAD_PX, forgetHoldLooks, holdLook, holdLookHeld, holdLooks, type HoldLookWindow } from '../holdLook'
+import { HOLD_LOOK_CLICK_MS, HOLD_LOOK_DEAD_PX, HOLD_LOOK_DRAG_PX, forgetHoldLooks, holdLook, holdLookHeld, holdLookLooking, holdLooks, type HoldLookWindow } from '../holdLook'
 import { LOOK_FINGER_KEEP_MS, clearWalkLook, takeWalkLook, walkLookByPointer, walkLookPointerDone } from '../../lib/walkLook'
 import { useCyberspace } from '../../store/useCyberspace'
 
@@ -98,17 +98,23 @@ describe('holding a button and dragging turns the view', () => {
     expect(turned()).toEqual([0, 0])
   })
 
-  it('in SURVEY and DEVELOP\'s column (level), the drag turns left and right only', () => {
+  it('while the finger chooses (SURVEY and DEVELOP\'s column) it turns nothing; out of it, it looks, and then looks only', () => {
     const win = fakeWindow()
-    holdLook(touch(1, 0, 100), button(), { up: () => {}, level: (_x, y) => y > 40 }, win, now)
-    win.send('pointermove', touch(1, 0, 90))
-    win.send('pointermove', touch(1, 10, 50))
+    // The column: x within 0 to 40.
+    holdLook(touch(1, 20, 100), button(), { up: () => {}, choosing: (e) => e.clientX < 40 }, win, now)
+    win.send('pointermove', touch(1, 20, 60))
+    win.send('pointermove', touch(1, 30, 20))
+    expect(turned()).toEqual([0, 0])
+    expect(holdLookLooking(1)).toBe(false)
+    // Out of the column: it begins to look, from where it is.
+    win.send('pointermove', touch(1, 50, 20))
+    expect(holdLookLooking(1)).toBe(true)
+    expect(turned()).toEqual([0, 0])
+    // Back over the column, it looks on, both ways.
+    win.send('pointermove', touch(1, 20, 60))
     const [dx, dy] = turned()
-    expect(dx).toBeCloseTo(10, 6)
-    expect(dy).toBe(0)
-    // Out of the column, up and down turn too, from where the finger is: nothing stored up from inside it.
-    win.send('pointermove', touch(1, 10, 20))
-    expect(turned()[1]).toBeCloseTo(-30, 6)
+    expect(dx).toBeCloseTo(-30, 6)
+    expect(dy).toBeCloseTo(40, 6)
   })
 })
 
@@ -125,10 +131,23 @@ describe('the dead zone', () => {
     expect(turned()).toEqual([0, 0])
     expect(looked).not.toHaveBeenCalled()
     win.send('pointermove', touch(1, 210, 200))
-    expect(looked).toHaveBeenCalledTimes(1)
     expect(turned()).toEqual([0, 0])
     win.send('pointermove', touch(1, 215, 200))
     expect(turned()[0]).toBeCloseTo(5, 6)
+  })
+
+  it('a sloppy tap rolling 8 to 14 px is still a tap; past HOLD_LOOK_DRAG_PX it is a drag (looked, once)', () => {
+    expect(HOLD_LOOK_DRAG_PX).toBe(15)
+    const win = fakeWindow()
+    const looked = vi.fn()
+    holdLook(touch(1, 200, 200), button(), { up: () => {}, looked }, win, now)
+    win.send('pointermove', touch(1, 208, 200))
+    win.send('pointermove', touch(1, 210, 205))
+    win.send('pointermove', touch(1, 200, 214))
+    expect(looked).not.toHaveBeenCalled()
+    win.send('pointermove', touch(1, 200, 216))
+    win.send('pointermove', touch(1, 230, 230))
+    expect(looked).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -171,6 +190,33 @@ describe('the hold ends only when the finger lifts', () => {
   })
 })
 
+describe('a missed lift and a lost focus', () => {
+  it('the same pointer down again ends the old hold as a lift, once, before following the new press', () => {
+    const win = fakeWindow()
+    const order: string[] = []
+    holdLook(touch(1, 0, 0), button(), { up: () => order.push('old up') }, win, now)
+    holdLook(touch(1, 50, 50), button(), { up: () => order.push('new up') }, win, now)
+    expect(order).toEqual(['old up'])
+    expect(holdLookHeld(1)).toBe(true)
+    win.send('pointerup', touch(1, 50, 50))
+    expect(order).toEqual(['old up', 'new up'])
+  })
+
+  it('forgetHoldLooks (the window lost focus) lets every finger go: its later moves and lift do nothing', () => {
+    const win = fakeWindow()
+    const up = vi.fn()
+    holdLook(touch(1, 0, 0), button(), { up }, win, now)
+    holdLook(touch(2, 0, 0), button(), { up }, win, now)
+    forgetHoldLooks()
+    expect(holdLookHeld(1)).toBe(false)
+    expect(holdLookHeld(2)).toBe(false)
+    win.send('pointermove', touch(1, 100, 0))
+    win.send('pointerup', touch(1, 100, 0))
+    expect(turned()).toEqual([0, 0])
+    expect(up).not.toHaveBeenCalled()
+  })
+})
+
 describe('lifting over another button presses nothing', () => {
   it('the click the lift makes outside the button is swallowed; one on the button, a far one and a late one are not', () => {
     vi.useFakeTimers()
@@ -193,6 +239,17 @@ describe('lifting over another button presses nothing', () => {
     win.send('pointerup', touch(3, 50, 50))
     clock += HOLD_LOOK_CLICK_MS + 1
     expect(win.send('click', { clientX: 50, clientY: 50, target: { name: 'other' } }).defaultPrevented).toBe(false)
+  })
+
+  it('the swallow is short, and ends at the next pointerdown anywhere: a deliberate next tap is never eaten', () => {
+    expect(HOLD_LOOK_CLICK_MS).toBeLessThanOrEqual(350)
+    vi.useFakeTimers()
+    const win = fakeWindow()
+    holdLook(touch(1, 0, 0), button(), { up: () => {} }, win, now)
+    win.send('pointerup', touch(1, 80, 80))
+    // A new tap, right where the finger lifted, at once: its own click is its own.
+    win.send('pointerdown', touch(2, 80, 80))
+    expect(win.send('click', { clientX: 80, clientY: 80, target: { name: 'other button' } }).defaultPrevented).toBe(false)
   })
 })
 

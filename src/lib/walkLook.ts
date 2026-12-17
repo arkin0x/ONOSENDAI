@@ -105,8 +105,8 @@ export function walkLookBy(dx: number, dy: number): void {
  */
 export const LOOK_FINGER_KEEP_MS = 120
 
-/** The pointer turning the view now (walkLookByPointer) and when it last moved, or null. */
-let looker: { id: number; at: number } | null = null
+/** The pointer turning the view now (walkLookByPointer; null for none) and when it last moved: updated in place, every move. */
+const looker: { id: number | null; at: number } = { id: null, at: 0 }
 
 /**
  * Turn WALK's view by pointer `id`'s drag of dx, dy CSS pixels, as
@@ -115,15 +115,16 @@ let looker: { id: number; at: number } | null = null
  * way, so a finger that takes the turn over goes on from where it is, no jump.
  */
 export function walkLookByPointer(id: number, dx: number, dy: number, now: number = performance.now()): boolean {
-  if (looker !== null && looker.id !== id && now - looker.at < LOOK_FINGER_KEEP_MS) return false
-  looker = { id, at: now }
+  if (looker.id !== null && looker.id !== id && now - looker.at < LOOK_FINGER_KEEP_MS) return false
+  looker.id = id
+  looker.at = now
   walkLookBy(dx, dy)
   return true
 }
 
 /** Pointer `id` lifted (or its drag ended): another finger may turn the view at once. */
 export function walkLookPointerDone(id: number): void {
-  if (looker?.id === id) looker = null
+  if (looker.id === id) looker.id = null
 }
 
 /** This frame's share of the scene's drags, in CSS pixels (lookRadPerPx turns them). */
@@ -179,7 +180,7 @@ export function clearWalkLook(): void {
   spherePending.x = 0
   spherePending.y = 0
   turnPending.rad = 0
-  looker = null
+  looker.id = null
 }
 
 /**

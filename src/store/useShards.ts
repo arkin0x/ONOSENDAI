@@ -54,7 +54,7 @@ import { create } from 'zustand'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
 import { publishMany as relayPublishMany, query, queryChecked, queryEach, readRelaySet, relaySet } from '../lib/relay'
 import { forgetRegionAsks, freshRescan, noteRescan } from '../lib/regionAsks'
-import { forgetReference, resolveReference } from '../lib/references'
+import { forgetReference, resolveReference, resolveReferenceSure, UNSURE_MISS_MS } from '../lib/references'
 import { unbagRemembered } from '../lib/foundCache'
 import { bagAddressOf, bagsToOpen, retractedAt, staleFinds } from '../lib/bagVersions'
 import { itemTargetOf, type ItemTarget } from '../lib/comments'
@@ -598,7 +598,7 @@ export type ChestContent =
    * (arkinox, 2026-11-06).
    */
   /** `keyHex`: for a copy from ITEMS, the key of the bag it stood in, which opens its sealed look to carry it inline (lib/sealedLooks.ts inlineKeyLook). */
-  | { kind: 'key'; key: KeyItem; copy?: NostrEvent; keyHex?: string }
+  | { kind: 'key'; key: KeyItem; copy?: NostrEvent; keyHex?: string; copyLooks?: NostrEvent[] }
   /** Hidden audio, its file already encrypted and uploaded (AudioCompose): sealed in at the chest's place. */
   | { kind: 'audio'; audio: AudioItem }
   /**
@@ -1491,7 +1491,7 @@ export function chestCopyOf(item: Pick<HeldItem, 'type' | 'event' | 'verified' |
   if (item.archived) return PLACE_ARCHIVED
   const p = placeCopyOf(item, me)
   if (typeof p === 'string') return p
-  return p.type === 'key' && p.copy ? { kind: 'key', key: p.key, copy: p.copy, ...(p.copyKeyHex ? { keyHex: p.copyKeyHex } : {}) } : PLACE_ITEM_ONLY
+  return p.type === 'key' && p.copy ? { kind: 'key', key: p.key, copy: p.copy, ...(p.copyKeyHex ? { keyHex: p.copyKeyHex } : {}), ...(p.copyLooks ? { copyLooks: p.copyLooks } : {}) } : PLACE_ITEM_ONLY
 }
 
 /** Why FROM MY ITEMS leaves a row out, beyond placeCopyOf's reasons. */
@@ -3790,7 +3790,8 @@ export const useShards = create<ShardsState>((set, get) => {
         // A copy from ITEMS is the same key as this identity made it: one made by another (a draft outlives a switch) is not signed again as yours.
         if (c.copy && c.copy.pubkey !== cs.identity.pubkey) throw new Error('An item in this chest was made by another identity. Take it out and add it again.')
         // Its look rides in its tag inside a chest, a sealed one opened and carried inline (DECK-0004 §2.5).
-        const event = await signAsOwner(await inlineKeyLook(chestKeyTemplate(c, at, plane, createdAt), owner, c.keyHex, (address, keyHex) => openSealedLookPayload(address, keyHex, fetchLookObject)))
+        // The ITEMS copy's own unsent look first (HeldPlace lookObjects): its row may be gone (review of #1325).
+        const event = await signAsOwner(await inlineKeyLook(chestKeyTemplate(c, at, plane, createdAt), owner, c.keyHex, (address, keyHex) => openSealedLookPayload(address, keyHex, async (ref) => c.copyLooks?.find((o) => lookAddressOf(o) === ref[1]) ?? fetchLookObject(ref))))
         signed.push(event)
         forged.push({ event, key: c.key })
       }
@@ -6006,9 +6007,14 @@ export const useShards = create<ShardsState>((set, get) => {
             if (sealed.objects.some((s) => lookAddressOf(s) === a)) continue
             const o = heldLook(a)
             if (o) { carried.push(o); continue }
+            // A published row's look went out with it: the relays have it.
+            if (movedItem?.published) continue
             // Held nowhere here: the relays must have it, or the bag would name a look nobody holds. Never sent so.
-            const ev = await resolveReference(['a', a, '']).catch(() => null)
-            if (!ev || lookAddressOf(ev) !== a) throw new Error(KEY_LOOK_NOT_FETCHED)
+            // Asked afresh after a miss the relays were unsure of, and a refusal forgets its answer, so "Try again"
+            // asks again rather than reading back the miss for a minute (review of #1325).
+            const ref: Reference = ['a', a, '']
+            const ev = (await resolveReferenceSure(ref, UNSURE_MISS_MS).catch(() => ({ event: null }))).event
+            if (!ev || lookAddressOf(ev) !== a) { forgetReference(ref); throw new Error(KEY_LOOK_NOT_FETCHED) }
           }
           // LIVE now, a LOCAL key's own goes out first, or its bag would name what no relay has.
           if (live) {

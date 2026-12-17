@@ -41,19 +41,19 @@ vi.mock('../../lib/relay', () => ({
 
 import { toPayload, type ShardModel } from 'sno-core/shards'
 import type { NostrEvent } from '../../lib/events'
-import { publishMany } from '../../lib/relay'
+import { publishMany, queryAny } from '../../lib/relay'
 import { forgeKey } from '../../lib/chests'
 import { heldWear } from '../../lib/inventory'
 import { keyItemOf } from '../../lib/hidden'
 import { forgetSealedLooks, MAX_LOOK_BYTES } from '../../lib/looks'
-import { KEY_LOOK_NOT_FETCHED, sealedLookAddresses } from '../../lib/sealedLooks'
+import { KEY_LOOK_CHEST_SIZE, KEY_LOOK_NOT_FETCHED, sealedLookAddresses } from '../../lib/sealedLooks'
 import type { ItemLookRef } from '../../lib/itemModel'
 import { lookModel } from '../../hooks/useItemModel'
 import type { Position } from '../../lib/space'
 import { useBuilder } from '../useBuilder'
 import { useCyberspace } from '../useCyberspace'
 import { useInventory } from '../useInventory'
-import { useShards } from '../useShards'
+import { chestCopyOf, useShards } from '../useShards'
 
 const S = () => useShards.getState()
 const I = () => useInventory.getState()
@@ -383,6 +383,25 @@ describe('a key with a look of its own', () => {
     await S().deploy()
     expect(S().deployError).toBe(KEY_LOOK_NOT_FETCHED)
     expect(sentNow().some((e) => e.kind === 33330)).toBe(false)
+    // Try again: the relays are asked afresh, not the miss read back for a minute.
+    const asked = vi.mocked(queryAny).mock.calls.length
+    await S().deploy()
+    expect(S().deployError).toBe(KEY_LOOK_NOT_FETCHED)
+    expect(vi.mocked(queryAny).mock.calls.length).toBeGreaterThan(asked)
+  })
+
+  it('TAKEN while LOCAL, its row deleted, then put in a chest: refused as too large for a chest, not as not fetched', async () => {
+    const d = await hide(payloadOf(sized('Datashard', 40)))
+    S().takeFound([d.eventId])
+    await S().deleteInstance(d.eventId)
+    const copy = chestCopyOf(I().items[d.eventId]!, C().identity.pubkey)
+    if (typeof copy === 'string') throw new Error(copy)
+    const lock = forgeKey('Wind Key')
+    standAt(NEAR)
+    S().startDeployChest({ name: 'Wind Chest', lock: { pubkey: lock.itemPubkey, label: 'Wind Key' }, requires: 'the Wind Key', contents: [copy] })
+    S().setDeployHeight(4)
+    await S().deploy()
+    expect(S().deployError).toBe(KEY_LOOK_CHEST_SIZE)
   })
 
   it('a MOVE whose sealed look no relay takes is not made: the key stays where it was, and says so', async () => {

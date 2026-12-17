@@ -257,11 +257,15 @@ describe('the flows that used to end in HOP', () => {
 })
 
 describe('left alone', () => {
-  it('spectating, history, a ride, a move proving, a deploy lined up: no move', () => {
+  it('spectating, history under a look, a ride, a move proving, a deploy lined up: no move', () => {
     expect(strandedInHop()).toBe(true)
+    // Your own history alone is MAIN's, never the old HOP's (owner, 2026-12-14: no mode bar, only a reload got out):
+    // stranded, so the watcher brings it back to the latest and MAIN. Under a look it is the look's, left alone.
     useCyberspace.setState({ exploreIndex: 0 })
+    expect(strandedInHop()).toBe(true)
+    useCyberspace.setState({ focus: { position: { ...S().position }, plane: S().plane, label: 'A SHARD' } })
     expect(strandedInHop()).toBe(false)
-    useCyberspace.setState({ exploreIndex: null, proof: { ...S().proof, status: 'computing' } })
+    useCyberspace.setState({ exploreIndex: null, focus: null, proof: { ...S().proof, status: 'computing' } })
     expect(strandedInHop()).toBe(false)
     useCyberspace.setState({ proof: { ...S().proof, status: 'idle' } })
     useShards.setState({ pending: { type: 'message', text: 'hi' } as never })

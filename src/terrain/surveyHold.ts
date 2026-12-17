@@ -2,8 +2,9 @@
  * surveyHold.ts - SURVEY is a hold, so it is never pressed by accident
  * (owner, 2026-11-24: "Hold for 5 seconds to survey - a bar fills up under
  * the button and it says 'surveying'"). The button and the G key start the
- * hold; letting go, a finger sliding off, or G coming up before the end
- * cancels it, and nothing is surveyed. When the hold completes, `done` runs
+ * hold; letting go, the mouse sliding off, or G coming up before the end
+ * cancels it, and nothing is surveyed. A finger holds on till it lifts,
+ * wherever it slides, and drags to look meanwhile (holdLook.ts). When the hold completes, `done` runs
  * once, with the hold's chunk.
  *
  * The chunk is chosen as the hold starts (TerrainView.tsx holdSurvey asks

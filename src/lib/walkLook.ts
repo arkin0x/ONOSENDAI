@@ -93,6 +93,40 @@ export function walkLookBy(dx: number, dy: number): void {
   add(scenePending, dx, dy)
 }
 
+/**
+ * How long a finger that is turning the view keeps the turn after its last
+ * move, in ms (owner, 2026-12-17: a finger holding SURVEY, SMASH, JUMP or
+ * DOWN drags to look too; terrain/holdLook.ts). Two fingers turning at once
+ * would add up and turn twice as far, so one finger turns at a time: the one
+ * already turning keeps it while it moves, and another finger's drag turns
+ * nothing until that one lifts or rests this long. Short enough that a
+ * thumb taking over never waits, long enough to span a moving finger's
+ * pointermoves (about 8 to 17 ms apart).
+ */
+export const LOOK_FINGER_KEEP_MS = 120
+
+/** The pointer turning the view now (walkLookByPointer; null for none) and when it last moved: updated in place, every move. */
+const looker: { id: number | null; at: number } = { id: null, at: 0 }
+
+/**
+ * Turn WALK's view by pointer `id`'s drag of dx, dy CSS pixels, as
+ * walkLookBy, unless another pointer is turning it (LOOK_FINGER_KEEP_MS).
+ * Returns whether it turned. The caller keeps its own last position either
+ * way, so a finger that takes the turn over goes on from where it is, no jump.
+ */
+export function walkLookByPointer(id: number, dx: number, dy: number, now: number = performance.now()): boolean {
+  if (looker.id !== null && looker.id !== id && now - looker.at < LOOK_FINGER_KEEP_MS) return false
+  looker.id = id
+  looker.at = now
+  walkLookBy(dx, dy)
+  return true
+}
+
+/** Pointer `id` lifted (or its drag ended): another finger may turn the view at once. */
+export function walkLookPointerDone(id: number): void {
+  if (looker.id === id) looker.id = null
+}
+
 /** This frame's share of the scene's drags, in CSS pixels (lookRadPerPx turns them). */
 export function takeWalkLook(dt: number): [number, number] {
   return take(scenePending, dt)
@@ -146,6 +180,7 @@ export function clearWalkLook(): void {
   spherePending.x = 0
   spherePending.y = 0
   turnPending.rad = 0
+  looker.id = null
 }
 
 /**

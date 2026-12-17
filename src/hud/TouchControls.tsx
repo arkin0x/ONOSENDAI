@@ -95,6 +95,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Eye, Fingerprint, Globe, Move, Octagon, RotateCcw, Route, Scan, ScanSearch, Star, Undo2 } from 'lucide-react'
 import { Key } from '../terrain/TerrainKey'
+import { holdLook, holdLookHeld } from '../terrain/holdLook'
 import { toggleSavedChunks, useSavedChunksUi } from '../terrain/savedChunksUi'
 import { useHereSaved } from '../terrain/savedHere'
 import { useViewDock } from '../hooks/useViewTouch'
@@ -281,14 +282,17 @@ export function padTap(b: PadKey): {
 
 /**
  * A WALK key's handlers: held from pointerdown to pointerup, pointercancel
- * or leave, walking all the while (store/walkHold.ts).
+ * or leave, walking all the while (store/walkHold.ts). In TERRAIN a finger
+ * on JUMP or DOWN holds it till it lifts, wherever it slides, and drags to
+ * look meanwhile (terrain/holdLook.ts; owner, 2026-12-17): its leave and the
+ * capture it keeps are no let-go; its lift and a pointercancel are.
  */
 export function padHold(b: PadKey): {
   onPointerDown: (e: React.PointerEvent) => void
   onPointerUp: () => void
   onPointerCancel: () => void
-  onPointerLeave: () => void
-  onLostPointerCapture: () => void
+  onPointerLeave: (e?: { pointerId: number }) => void
+  onLostPointerCapture: (e?: { pointerId: number }) => void
   onContextMenu: (e: React.MouseEvent) => void
 } {
   const source = `pad:${b.cell}`
@@ -304,12 +308,14 @@ export function padHold(b: PadKey): {
       // Any other key of the pad is no half of DOWN's double press (store/downGravity.ts).
       if (b.cell !== 'down') otherPadPress()
       if (b.onPress?.()) return
+      // Followed before the hold starts, so a missed lift's hold ends first (terrain/holdLook.ts).
+      if (useTerrain.getState().active) holdLook(e, e.currentTarget, { up: end })
       holdStart(source, hold)
     },
     onPointerUp: end,
     onPointerCancel: end,
-    onPointerLeave: end,
-    onLostPointerCapture: end,
+    onPointerLeave: (e) => { if (!e || !holdLookHeld(e.pointerId)) end() },
+    onLostPointerCapture: (e) => { if (!e || !holdLookHeld(e.pointerId)) end() },
     ...noCallout,
   }
 }

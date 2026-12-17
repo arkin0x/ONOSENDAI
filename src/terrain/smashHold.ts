@@ -2,8 +2,9 @@
  * smashHold.ts - SMASH is a hold, like SURVEY (terrain/surveyHold.ts), so it
  * is never done by accident: COMPILER_HOLD_MS with the Compiler in hand,
  * BARE_HOLD_MS with a bare hand (lib/blueprint/smash.ts; the owner tunes them). The bar fills as SURVEY's does; letting go,
- * a finger sliding off, or F coming up before the end cancels with nothing
- * spent. The block hit is fixed when the hold starts. When the hold completes
+ * the mouse sliding off, or F coming up before the end cancels with nothing
+ * spent. A finger holds on till it lifts, wherever it slides, and drags to
+ * look meanwhile (holdLook.ts). The block hit is fixed when the hold starts. When the hold completes
  * `done` runs once, and the swing begins (`swingAt`) unless `done` says false:
  * a smash that asks first (lib/blueprint/smashConfirm.ts) swings only on its
  * SMASH, through `startSwing`.

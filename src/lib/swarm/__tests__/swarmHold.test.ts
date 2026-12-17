@@ -1,7 +1,8 @@
 /**
  * swarmHold.test.ts - on a preview origin where the swarm grant is on, or
  * ever was, or where an earlier build left a strike's destroyed cell on the
- * device, nothing of this device's own is published: TERRAIN's layers, the
+ * device (an untagged destroyed cell, one tagged grant, or the grant's aiming
+ * wall), nothing of this device's own is published: TERRAIN's layers, the
  * inventory record and the MINING record all read LIVE as off, while the LIVE
  * switch itself still switches (review of #1301, H1). Elsewhere nothing is held.
  */
@@ -28,7 +29,7 @@ vi.mock('../../relay', () => ({
 }))
 
 import { markSwarmHeld, scanSwarmLeftovers, setSwarmGrantForTest, swarmHeld } from '../swarmGrant'
-import { META, destroyedKey, openTerrainDb, readDestroyed, writeDestroyed } from '../../terrain/terrainDb'
+import { META, destroyedKey, openTerrainDb, readDestroyed, readDestroyedRow, swarmWallKey, writeDestroyed, writeSwarmWall } from '../../terrain/terrainDb'
 import { putMany, request } from '../../idb'
 import { liveShareDeps } from '../../../store/terrainShareLive'
 import { useCyberspace } from '../../../store/useCyberspace'
@@ -87,6 +88,32 @@ describe('the hold on a preview that held the swarm grant', () => {
     expect(swarmHeld()).toBe(false)
     expect(localStorage.getItem(HELD_KEY)).toBe(null)
     expect(liveShareDeps().live()).toBe(true)
+  })
+
+  it('a strike under the grant (its rows tagged grant) holds the device, localStorage cleared or not (review of 475faa81)', async () => {
+    const db = await openTerrainDb()
+    const owner = 'd'.repeat(64)
+    await writeDestroyed(db, owner, '7,8,9', [3], true)
+    expect(await readDestroyedRow(db, owner, '7,8,9')).toEqual({ cells: [3], grant: true })
+    db.close()
+    await scanSwarmLeftovers()
+    expect(swarmHeld()).toBe(true)
+    expect(liveShareDeps().live()).toBe(false)
+    const db2 = await openTerrainDb()
+    await request(db2.transaction(META, 'readwrite').objectStore(META).delete(destroyedKey(owner, '7,8,9')))
+    db2.close()
+  })
+
+  it('the grant\'s aiming wall kept on the device holds it too, even emptied', async () => {
+    const db = await openTerrainDb()
+    const owner = 'c'.repeat(64)
+    await writeSwarmWall(db, owner, {})
+    db.close()
+    await scanSwarmLeftovers()
+    expect(swarmHeld()).toBe(true)
+    const db2 = await openTerrainDb()
+    await request(db2.transaction(META, 'readwrite').objectStore(META).delete(swarmWallKey(owner)))
+    db2.close()
   })
 
   it('production is never held, whatever is kept', async () => {

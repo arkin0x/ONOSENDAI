@@ -56,10 +56,10 @@ import { POD_ID, emptyInventory, isPod, readKept } from '../../lib/terrain/terra
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { terrainCursor } from '../../lib/terrain/terrainCursor'
-import { LAUNCH_EVERY_MS, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, planStrike, seeded } from '../../lib/swarm/swarmRules'
+import { LAUNCH_EVERY_MS, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, planStrike, plusAround, seeded } from '../../lib/swarm/swarmRules'
 import { PATH_FLOATS } from '../../lib/swarm/swarmFlight'
 import { useSwarmTuning } from '../../lib/swarm/swarmTuning'
-import { setSwarmGrantForTest, swarmHeld } from '../../lib/swarm/swarmGrant'
+import { scanSwarmLeftovers, setSwarmGrantForTest, swarmHeld } from '../../lib/swarm/swarmGrant'
 import { solid } from '../../lib/terrain/blocks'
 import type { Position } from '../../lib/space'
 
@@ -226,8 +226,8 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
     const mined = counter('mined'), quarried = counter('quarried')
     const before = pendingOps()
     // A strike whose struck block does not come loose: every cell destroyed.
-    let plan = planStrike(g, read, solid, () => false, seeded(1))
-    for (let seed = 2; plan.cells.some((c) => c.loose) || plan.cells.length < 3; seed++) plan = planStrike(g, read, solid, () => false, seeded(seed))
+    let plan = planStrike(g, [0, 1, 0], read, solid, () => false, seeded(1))
+    for (let seed = 2; plan.cells.some((c) => c.loose) || plan.cells.length < 3; seed++) plan = planStrike(g, [0, 1, 0], read, solid, () => false, seeded(seed))
     const taken = T().strike(plan.cells)
     expect(taken.length).toBe(plan.cells.length)
     for (const c of plan.cells) expect(read(...c.at)).toBe(EMPTY)
@@ -238,6 +238,45 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
     const key = s.world.slotAtCs(g[0], g[1], g[2])!.key
     const destroyed = await destroyedIn(key)
     for (const c of plan.cells) expect(destroyed.has(s.world.locate(...c.at).cell)).toBe(true)
+  })
+
+  it('the 3D plus at the field\'s edge: a cell where nothing may be written is skipped, the rest go; a locked chunk: nothing (rule C: the home test below)', async () => {
+    await openWithPod(10)
+    const s = terrainSession!
+    const read = (x: number, y: number, z: number): number => s.world.blockCs(x, y, z)
+    const up: [number, number, number] = [0, 1, 0]
+    // A cell in the ground on the field's +X edge (the test field is one chunk, 32 across), struck from above, its
+    // back and side neighbours inside solid; the one over the edge in no chunk you may write.
+    let hit: [number, number, number] | null = null
+    for (let z = 4; z < 28 && !hit; z++) {
+      for (let y = 26; y >= 2 && !hit; y--) {
+        const c: [number, number, number] = [31, y, z]
+        const around = plusAround(c, up)
+        if (read(...c) !== EMPTY && around.every((n) => n[0] === 32 || read(...n) !== EMPTY)) hit = c
+      }
+    }
+    expect(hit).not.toBeNull()
+    const h = hit!
+    const six = (): number => 0.99
+    const plan = planStrike(h, up, read, solid, (c) => strikeResists(c, s), six)
+    expect(plan.roll).toBe(6)
+    // The cell in front (above) is never in it.
+    expect(plan.cells.some((c) => c.at[1] === h[1] + 1 && c.at[0] === h[0] && c.at[2] === h[2])).toBe(false)
+    const mine = plan.cells.filter((c) => c.at[0] <= 31)
+    expect(mine).toHaveLength(5)
+    // A chunk this release cannot write (its stored revision unknown: locked, DECK-0009 §3.10): the strike writes nothing there.
+    const key = s.world.slotAtCs(...h)!.key
+    s.unknown.add(key)
+    const before = pendingOps()
+    expect(T().strike(mine)).toEqual([])
+    for (const c of mine) expect(read(...c.at)).not.toBe(EMPTY)
+    expect(pendingOps()).toBe(before)
+    s.unknown.delete(key)
+    // Writable: the five inside go, in one batch; the one over the edge is passed over.
+    const taken = T().strike([...mine, { at: [32, h[1], h[2]], loose: false }])
+    expect(taken).toHaveLength(5)
+    for (const c of mine) expect(read(...c.at)).toBe(EMPTY)
+    expect(pendingOps()).toBe(before + 5)
   })
 
   it('a loose block floats as a drop and is not kept as destroyed; the drop is a Quarry drop', async () => {
@@ -519,6 +558,30 @@ describe('the preview grant: nothing it does can publish (review of #1301)', () 
     expect(swarmHeld()).toBe(true)
     await settle(200)
     expect(layersPublished()).toBe(0)
+  })
+
+  it('localStorage cleared, IndexedDB kept: a reload finds the grant\'s leftovers, holds, and LIVE publishes nothing; the wall still mints nothing', async () => {
+    await openWithPod(10)
+    setSwarmGrantForTest(true)
+    const cells = wallAt(4)
+    T().strike([{ at: groundAt(12, 12), loose: false }])
+    await settle(100)
+    const counts = { ...T().inventory.counts }
+    // Every flag the grant left in localStorage gone; what IndexedDB holds kept. A new page: not held until the look is done.
+    for (const k of ['onosendai:swarm-held', 'onosendai:swarm-grant', 'onosendai:swarm-grant-undo', `onosendai:swarm-wall:${A}`]) localStorage.removeItem(k)
+    setSwarmGrantForTest(false, false, { held: false, scanned: false })
+    await reload()
+    await scanSwarmLeftovers()
+    expect(swarmHeld()).toBe(true)
+    useCyberspace.setState({ live: true })
+    await settle(200)
+    expect(layersPublished()).toBe(0)
+    // The wall, read back from IndexedDB: still the wall's, so it yields nothing.
+    const r = terrainSession!
+    const left = cells.filter((c) => sandboxed(r, c))
+    expect(left.length).toBe(cells.length)
+    expect(T().mine({ cell: left[0], normal: [-1, 0, 0], distance: 3 })).toBe(true)
+    expect(T().inventory.counts).toEqual(counts)
   })
 
   it('production: no grant, no wall, never held; a strike is an ordinary edit, kept and waiting to be shared', async () => {

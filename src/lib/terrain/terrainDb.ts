@@ -787,39 +787,75 @@ export function foldChunk(db: IDBDatabase, owner: string, chunk: string, layer: 
  * (lib/terrain/assay.ts minedBlocks), since your layer cannot tell a mined cell from a destroyed one. On another device
  * they read as mined, which costs nothing.
  *
- * Written as `{ cells, real: true }`: a real strike's, from a pod you made. A bare list is an older preview build's,
- * whose strikes under the preview grant were written too; only those hold a preview origin (anyDestroyedKept).
+ * Written as `{ cells, real: true }`: this build's. A strike made under a preview's swarm grant is tagged as well,
+ * `grant: true` (once a chunk's row has it, it keeps it): those cells are kept on the device too (owner, 2026-12-17: a
+ * reload keeps the craters) but must never be published. A bare list is an older preview build's, whose grant strikes
+ * were written too. Both hold a preview origin (anyDestroyedKept); a real strike's alone does not.
  */
 export const destroyedKey = (owner: string, chunk: string): string => `${owner}|destroyed|${chunk}`
 
-/** The destroyed cells kept for a chunk, or an empty list. */
-export async function readDestroyed(db: IDBDatabase, owner: string, chunk: string): Promise<number[]> {
+/** The destroyed cells kept for a chunk, or an empty list; and whether a strike under the preview grant made any. */
+export async function readDestroyedRow(db: IDBDatabase, owner: string, chunk: string): Promise<{ cells: number[]; grant: boolean }> {
   const row = await request(db.transaction(META, 'readonly').objectStore(META).get(destroyedKey(owner, chunk))) as { value?: unknown } | undefined
   const v = row?.value
   const list = Array.isArray(v) ? v : v && typeof v === 'object' && Array.isArray((v as { cells?: unknown }).cells) ? (v as { cells: unknown[] }).cells : []
-  return list.filter((c): c is number => Number.isInteger(c) && c >= 0 && c < 32768)
+  const grant = !!v && typeof v === 'object' && !Array.isArray(v) && (v as { grant?: unknown }).grant === true
+  return { cells: list.filter((c): c is number => Number.isInteger(c) && c >= 0 && c < 32768), grant }
+}
+
+/** The destroyed cells kept for a chunk, or an empty list. */
+export async function readDestroyed(db: IDBDatabase, owner: string, chunk: string): Promise<number[]> {
+  return (await readDestroyedRow(db, owner, chunk)).cells
 }
 
 /**
- * Whether any identity on this device has an older preview build's destroyed cells kept (a bare list: that build
- * wrote its grant's strikes too), what lib/swarm/swarmGrant.ts scanSwarmLeftovers looks for on a preview host. A
- * real strike's (tagged `real`) is no leftover.
+ * The preview grant's aiming wall, per identity (store/useTerrain.ts markWall): the cells it filled and the block it
+ * left in each, `<owner>|swarm-wall`, next to the copy in localStorage. Kept here so a reload never lets the wall be
+ * mined into blocks when localStorage was refused or cleared, and so the device stays held (anyDestroyedKept).
+ */
+export const swarmWallKey = (owner: string): string => `${owner}|swarm-wall`
+export type SwarmWallRow = Record<string, Array<[number, number]>>
+
+export async function readSwarmWall(db: IDBDatabase, owner: string): Promise<SwarmWallRow> {
+  const row = await request(db.transaction(META, 'readonly').objectStore(META).get(swarmWallKey(owner))) as { value?: unknown } | undefined
+  const v = row?.value as { chunks?: unknown } | undefined
+  const out: SwarmWallRow = {}
+  if (!v || typeof v.chunks !== 'object' || !v.chunks) return out
+  for (const [chunk, cells] of Object.entries(v.chunks as Record<string, unknown>)) {
+    if (!Array.isArray(cells)) continue
+    out[chunk] = cells.filter((c): c is [number, number] => Array.isArray(c) && Number.isInteger(c[0]) && Number.isInteger(c[1]))
+  }
+  return out
+}
+
+/** Keep the wall's cells (all of them, as they now stand). The row stays, emptied, once a wall was ever built: it holds. */
+export function writeSwarmWall(db: IDBDatabase, owner: string, chunks: SwarmWallRow): Promise<void> {
+  return putMany(db, META, [{ key: swarmWallKey(owner), value: { grant: true, chunks } }])
+}
+
+/**
+ * Whether any identity on this device kept something the preview's swarm grant made, what lib/swarm/swarmGrant.ts
+ * scanSwarmLeftovers looks for on a preview host: destroyed cells of a strike under the grant (tagged `grant`, or an
+ * older preview build's bare list), or the grant's aiming wall. Then the device stays held even with localStorage
+ * cleared (review of 475faa81). A real strike's (tagged `real` alone) is no leftover.
  */
 export async function anyDestroyedKept(timeoutMs: number = OPEN_TIMEOUT_MS): Promise<boolean> {
   const db = await openTerrainDb(timeoutMs)
   try {
     const keys = (await request(db.transaction(META, 'readonly').objectStore(META).getAllKeys()) as IDBValidKey[])
-      .filter((k): k is string => typeof k === 'string' && k.includes('|destroyed|'))
+      .filter((k): k is string => typeof k === 'string' && (k.includes('|destroyed|') || k.endsWith('|swarm-wall')))
     for (const k of keys) {
+      if (k.endsWith('|swarm-wall')) return true
       const row = await request(db.transaction(META, 'readonly').objectStore(META).get(k)) as { value?: unknown } | undefined
       const v = row?.value
-      if (!(v && typeof v === 'object' && !Array.isArray(v) && (v as { real?: unknown }).real === true)) return true
+      const tagged = v && typeof v === 'object' && !Array.isArray(v) ? v as { real?: unknown; grant?: unknown } : null
+      if (!tagged || tagged.real !== true || tagged.grant === true) return true
     }
     return false
   } finally { db.close() }
 }
 
-/** Keep a chunk's destroyed cells (the whole list, as it now stands). */
-export function writeDestroyed(db: IDBDatabase, owner: string, chunk: string, cells: Iterable<number>): Promise<void> {
-  return putMany(db, META, [{ key: destroyedKey(owner, chunk), value: { cells: [...cells], real: true } }])
+/** Keep a chunk's destroyed cells (the whole list, as it now stands); `grant` when a strike under the preview grant made any. */
+export function writeDestroyed(db: IDBDatabase, owner: string, chunk: string, cells: Iterable<number>, grant = false): Promise<void> {
+  return putMany(db, META, [{ key: destroyedKey(owner, chunk), value: grant ? { cells: [...cells], real: true, grant: true } : { cells: [...cells], real: true } }])
 }

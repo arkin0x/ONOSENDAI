@@ -49,7 +49,7 @@ import { terrainCursor } from '../lib/terrain/terrainCursor'
 import { raycast, aimTest } from '../lib/terrain/raycast'
 import { solid as isSolid } from '../lib/terrain/blocks'
 import { makeDrop, type Drop } from '../lib/terrain/quarry'
-import { LAUNCH_EVERY_MS, LAUNCH_RANGE, LAUNCH_SPINUP_MS, OVERSHOOT_CELLS, STRIKE_COALESCE_MS, missileSeed, planStrike, scatterOffset, seeded } from '../lib/swarm/swarmRules'
+import { LAUNCH_EVERY_MS, LAUNCH_RANGE, LAUNCH_SPINUP_MS, OVERSHOOT_CELLS, STRIKE_COALESCE_MS, STRIKE_SALT, faceAgainst, missileSeed, planStrike, scatterOffset, seeded, strikeRoll } from '../lib/swarm/swarmRules'
 import { PATH_FLOATS, arrival, frameOf, launcherAt, planFlight, type Vec3 } from '../lib/swarm/swarmFlight'
 import { scatterNow, tuningNow } from '../lib/swarm/swarmTuning'
 import { swarmGranted } from '../lib/swarm/swarmGrant'
@@ -93,6 +93,8 @@ interface Flight {
   hitAt: number
   /** The cell it strikes (cs offsets), or null for a burst in the air. */
   cell: [number, number, number] | null
+  /** The face of `cell` it meets (the raycast's normal, one axis), or null when not known: the plus leaves out the cell in front of it. */
+  face: [number, number, number] | null
   seed: number
   field: TerrainSession | null
   me: string
@@ -106,7 +108,9 @@ export const swarmClock = (now: number = performance.now()): number => (now - SW
 export const swarmPool = {
   size: POOL_DESKTOP,
   paths: new Float32Array(POOL_DESKTOP * PATH_FLOATS),
-  flights: Array.from({ length: POOL_DESKTOP }, (): Flight => ({ live: false, at: 0, hitAt: 0, cell: null, seed: 0, field: null, me: '', timer: null })),
+  /** Each slot's strike roll (swarmRules strikeRoll), for the impact flash. */
+  rolls: new Float32Array(POOL_DESKTOP).fill(1),
+  flights: Array.from({ length: POOL_DESKTOP }, (): Flight => ({ live: false, at: 0, hitAt: 0, cell: null, face: null, seed: 0, field: null, me: '', timer: null })),
   next: 0,
   /** Bumped at every write: the scene uploads the texture again only then. */
   version: 0,
@@ -246,7 +250,12 @@ export function launchOne(now: number = performance.now()): boolean {
   const along = Math.hypot(dir[0], dir[1], dir[2])
   const struck = along > 1e-3 ? raycast([eye[0], eye[1], eye[2]], dir as Vec3, along + LAUNCH_RANGE, aimTest(read)) : hit
   let cell: [number, number, number] | null = null
-  if (struck) { cell = [struck.cell[0], struck.cell[1], struck.cell[2]]; faceCentre(struck.cell, struck.normal, rand, p3) } else { p3[0] = aim[0]; p3[1] = aim[1]; p3[2] = aim[2] }
+  let face: [number, number, number] | null = null
+  if (struck) {
+    cell = [struck.cell[0], struck.cell[1], struck.cell[2]]
+    if (Math.abs(struck.normal[0]) + Math.abs(struck.normal[1]) + Math.abs(struck.normal[2]) === 1) face = [struck.normal[0], struck.normal[1], struck.normal[2]]
+    faceCentre(struck.cell, struck.normal, rand, p3)
+  } else { p3[0] = aim[0]; p3[1] = aim[1]; p3[2] = aim[2] }
   const from = side
   side = side === 1 ? -1 : 1
   launcherAt(eyeD, frame, from, p0)
@@ -263,7 +272,10 @@ export function launchOne(now: number = performance.now()): boolean {
   f.at = now
   f.hitAt = now + tf * 1000
   f.cell = cell
+  f.face = face
   f.seed = seed
+  // The die this missile's strike will roll (the same seed): its impact flash grows with it.
+  swarmPool.rolls[slot] = strikeRoll(seed)
   f.field = s
   f.me = useCyberspace.getState().identity.pubkey
   f.timer = setTimeout(() => { f.timer = null; arrive(slot) }, tf * 1000)
@@ -313,17 +325,21 @@ function arrive(slot: number): void {
   const s = terrainSession
   const same = !!s && f.field === s && f.me === useCyberspace.getState().identity.pubkey
   let cell = f.cell
+  let face = f.face
   if (same && cell && s.world.blockCs(cell[0], cell[1], cell[2]) <= 0) {
     // Its cell went to an earlier missile: on along its approach to the next block, or a burst.
     arrival(swarmPool.paths, slot * PATH_FLOATS, arrivalDir)
     const read = (i: number, j: number, k: number): number => s.world.blockCs(i, j, k)
     const on = raycast([point[0] - 0.5, point[1] - 0.5, point[2] - 0.5], [arrivalDir[0], arrivalDir[1], arrivalDir[2]], OVERSHOOT_CELLS, aimTest(read, true))
     cell = on ? [on.cell[0], on.cell[1], on.cell[2]] : null
+    face = on && Math.abs(on.normal[0]) + Math.abs(on.normal[1]) + Math.abs(on.normal[2]) === 1 ? [on.normal[0], on.normal[1], on.normal[2]] : null
   }
+  // The face not known (a lock from inside a block): the one the missile meets, flying as it arrives.
+  if (cell && !face) { arrival(swarmPool.paths, slot * PATH_FLOATS, arrivalDir); face = faceAgainst(arrivalDir) }
   const burst = !same || !cell
   sound.impact(burst, impactPan(point))
   if (burst) { noteImpact({ at: point, blocks: [], t: swarmClock(), burst: true }); return }
-  queueStrike(cell!, f.seed, point, f.field!, f.me)
+  queueStrike(cell!, face!, f.seed, point, f.field!, f.me)
 }
 
 function impactPan(p: readonly number[]): number {
@@ -335,12 +351,12 @@ function impactPan(p: readonly number[]): number {
 /* ---- strikes, coalesced ---- */
 
 /** Strikes waiting for the batch, each with the field and the identity it was launched in. */
-const queued: Array<{ cell: [number, number, number]; seed: number; point: Vec3; field: TerrainSession; me: string }> = []
+const queued: Array<{ cell: [number, number, number]; face: [number, number, number]; seed: number; point: Vec3; field: TerrainSession; me: string }> = []
 let lastFlush = -Infinity
 let flushTimer: ReturnType<typeof setTimeout> | null = null
 
-function queueStrike(cell: [number, number, number], seed: number, point: Vec3, field: TerrainSession, me: string): void {
-  queued.push({ cell, seed, point, field, me })
+function queueStrike(cell: [number, number, number], face: [number, number, number], seed: number, point: Vec3, field: TerrainSession, me: string): void {
+  queued.push({ cell, face, seed, point, field, me })
   if (flushTimer !== null) return
   const wait = lastFlush + STRIKE_COALESCE_MS - performance.now()
   if (wait <= 0) flushStrikes()
@@ -362,7 +378,7 @@ export function flushStrikes(): void {
   const cells: Array<{ at: [number, number, number]; loose: boolean }> = []
   const shown: SwarmImpact[] = []
   for (const q of list) {
-    const plan = planStrike(q.cell, read, isSolid, (c) => strikeResists(c, s), seeded(q.seed ^ 0x27d4eb2f))
+    const plan = planStrike(q.cell, q.face, read, isSolid, (c) => strikeResists(c, s), seeded(q.seed ^ STRIKE_SALT))
     const blocks = plan.cells.map((c) => ({ at: c.at, id: read(c.at[0], c.at[1], c.at[2]) }))
     shown.push({ at: q.point, blocks, t: swarmClock(), burst: plan.burst })
     cells.push(...plan.cells)

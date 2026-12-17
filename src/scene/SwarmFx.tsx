@@ -72,6 +72,9 @@ const SPARK_S = 0.4
  */
 export const IMPACT_GROW = 1.4
 export const IMPACT_LONG = 1.5
+/** How much bigger the impact flash is for each pip of the strike's roll over 1 (owner, 2026-12-17: the 3D plus). */
+export const ROLL_GROW = 0.07
+
 /** The impact flash's life, and the debris's, s. */
 const IMPACT_FLASH_S = 0.32 * IMPACT_LONG
 const DEBRIS_S = 0.9 * IMPACT_LONG
@@ -321,6 +324,7 @@ const FLASH_VERTEX = /* glsl */ `
   ${PATH_GLSL}
   attribute float aSlot;
   attribute float aKind;
+  attribute float aRoll;
   uniform float uCalm;
   varying vec2 vUv;
   varying float vT;
@@ -334,7 +338,8 @@ const FLASH_VERTEX = /* glsl */ `
     if (tf <= 0.0 || since < 0.0 || since > dur) { ${OFF} return; }
     // The puff a little out of the pack (never on your shoulder, in your face); the flash at the hit.
     vec3 at = aKind > 0.5 ? p.d.xyz : p.a.xyz + normalize(p.b.xyz - p.a.xyz + vec3(1e-4)) * 1.6;
-    float size = aKind > 0.5 ? mix(0.4, 0.9, sqrt(since / dur)) * ${IMPACT_GROW.toFixed(2)} : 0.25 + 0.2 * since / dur;
+    // The impact flash grows a little with the strike's roll (how much of the plus it smashes): a 6 is ${(1 + 5 * ROLL_GROW).toFixed(2)} times a 1.
+    float size = aKind > 0.5 ? mix(0.4, 0.9, sqrt(since / dur)) * ${IMPACT_GROW.toFixed(2)} * (1.0 + ${ROLL_GROW.toFixed(2)} * (aRoll - 1.0)) : 0.25 + 0.2 * since / dur;
     size *= uCalm > 0.5 ? 0.7 : 1.0;
     vUv = position.xy;
     vT = since / dur;
@@ -500,8 +505,8 @@ function makeFx(budget: SwarmBudget): Fx {
   const path = (): Record<string, { value: unknown }> => ({ uPaths: { value: tex }, uNow: { value: 0 }, uExp: { value: 1.35 }, uGrowth: { value: 2.5 }, uThin: { value: 0 } })
   const glow = { transparent: true, depthWrite: false, toneMapped: false, ...GLOW_ADD }
   const body = new ShaderMaterial({ vertexShader: BODY_VERTEX, fragmentShader: BODY_FRAGMENT, uniforms: { ...path(), uRoll: { value: 1 }, uBody: { value: linearRgb('#f4f6fa') }, uFin: { value: linearRgb('#d4202c') }, uTip: { value: linearRgb('#a24bff') } }, toneMapped: false })
-  const trail = new ShaderMaterial({ vertexShader: RIBBON_VERTEX, fragmentShader: TRAIL_FRAGMENT, uniforms: { ...path(), uLen: { value: TRAIL_S }, uWidth: { value: 0.03 }, uSmoke: { value: 0 } }, side: DoubleSide, transparent: true, depthWrite: false, toneMapped: false, ...NO_BLOOM_BLEND })
-  const smoke = new ShaderMaterial({ vertexShader: RIBBON_VERTEX, fragmentShader: SMOKE_FRAGMENT, uniforms: { ...path(), uLen: { value: SMOKE_S }, uWidth: { value: 0.1 }, uSmoke: { value: 1 }, uLevel: { value: 1 } }, side: DoubleSide, transparent: true, depthWrite: false, ...NO_BLOOM_BLEND })
+  const trail = new ShaderMaterial({ vertexShader: RIBBON_VERTEX, fragmentShader: TRAIL_FRAGMENT, uniforms: { ...path(), uLen: { value: TRAIL_S }, uWidth: { value: 0.03 }, uSmoke: { value: 0 } }, side: DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, toneMapped: false, ...NO_BLOOM_BLEND })
+  const smoke = new ShaderMaterial({ vertexShader: RIBBON_VERTEX, fragmentShader: SMOKE_FRAGMENT, uniforms: { ...path(), uLen: { value: SMOKE_S }, uWidth: { value: 0.1 }, uSmoke: { value: 1 }, uLevel: { value: 1 } }, side: DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, ...NO_BLOOM_BLEND })
   const spark = new ShaderMaterial({ vertexShader: SPARK_VERTEX, fragmentShader: SPARK_FRAGMENT, uniforms: { ...path(), uPer: { value: budget.sparks }, uPx: { value: 600 } }, ...glow })
   const flash = new ShaderMaterial({ vertexShader: FLASH_VERTEX, fragmentShader: FLASH_FRAGMENT, uniforms: { ...path(), uRing: { value: budget.ring ? 1 : 0 }, uCalm: { value: 0 } }, side: DoubleSide, ...glow })
   const debris = new ShaderMaterial({ vertexShader: DEBRIS_VERTEX, fragmentShader: DEBRIS_FRAGMENT, uniforms: { uNow: { value: 0 } }, side: DoubleSide, ...glow })
@@ -512,7 +517,7 @@ function makeFx(budget: SwarmBudget): Fx {
   const bodyG = instanced(dartGeometry(), n, { aSlot: { size: 1, data: slots(n) } })
   const trailG = instanced(ribbonGeometry(), n, { aSlot: { size: 1, data: slots(n) } })
   const quad = new PlaneGeometry(2, 2)
-  const flashG = instanced(quad, n * 2, { aSlot: { size: 1, data: slots(n, 2) }, aKind: { size: 1, data: Float32Array.from({ length: n * 2 }, (_, i) => i % 2) } })
+  const flashG = instanced(quad, n * 2, { aSlot: { size: 1, data: slots(n, 2) }, aKind: { size: 1, data: Float32Array.from({ length: n * 2 }, (_, i) => i % 2) }, aRoll: { size: 1, data: new Float32Array(n * 2).fill(1) } })
   const sparkG = new BufferGeometry()
   const ids = Float32Array.from({ length: n * budget.sparks }, (_, i) => i)
   sparkG.setAttribute('position', new BufferAttribute(new Float32Array(ids.length * 3), 3))
@@ -528,7 +533,7 @@ function makeFx(budget: SwarmBudget): Fx {
   return { tex, body, trail, smoke, spark, flash, debris, bodyG, trailG, flashG, sparkG, debrisG, debrisNext: 0 }
 }
 
-/** Write a strike's broken blocks into the debris ring: a few triangles a block, each its own way. */
+/** Write a strike's broken blocks into the debris ring: a few triangles a block, each its own way (so a bigger roll, more blocks, more debris). */
 function writeDebris(fx: Fx, blocks: ReadonlyArray<{ at: readonly number[]; id: number }>, t: number, per: number): void {
   const g = fx.debrisG
   const start = g.getAttribute('aStart') as InstancedBufferAttribute, motion = g.getAttribute('aMotion') as InstancedBufferAttribute
@@ -616,6 +621,11 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
     if (swarmPool.version !== sn.paths) {
       sn.paths = swarmPool.version
       fx.tex.needsUpdate = true
+      // Each slot's roll on its impact flash (the odd instances): a few floats, no draw call.
+      const ra = fx.flashG.getAttribute('aRoll') as InstancedBufferAttribute
+      const RA = ra.array as Float32Array
+      for (let i = 0; i < budget.pool; i++) RA[i * 2 + 1] = swarmPool.rolls[i] || 1
+      ra.needsUpdate = true
       for (let i = 0; i < swarmPool.size; i++) {
         const end = swarmPool.paths[i * PATH_FLOATS + 3] + swarmPool.paths[i * PATH_FLOATS + 7] + AFTER_S
         if (end > sn.until) sn.until = end
@@ -661,7 +671,7 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
     if (!firing && swarmPerf.protecting && now > sn.until - AFTER_S) swarmPerf.protecting = false
     u.uThin.value = swarmPerf.protecting ? 1 : 0
     const ms = performance.now() - t0
-    swarmPerf.programs = gl.info.programs?.length ?? 0
+    swarmPerf.programs = gl.info?.programs?.length ?? 0
     // A dev server's probes name the programs (never in a production build).
     if (import.meta.env.DEV) (swarmPerf as { renderer?: unknown }).renderer = gl
     swarmPerf.frames++

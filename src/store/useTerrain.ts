@@ -70,7 +70,7 @@ import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
 import { EMPTY, blockName, kindId, solid as isSolid } from '../lib/terrain/blocks'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyed, writeDestroyed,
+  COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeSwarmWall, readDestroyed,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
@@ -1062,6 +1062,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const head = offsetOf(s, headNow())
     const [hx, hy, hz] = TerrainWorld.chunkOf(head[0], head[1], head[2])
     const gone = new Map<string, number[]>()
+    // The cells the grant's strikes destroyed, kept apart: their rows are tagged, so the device stays held (review of 475faa81).
+    const goneGrant = new Map<string, number[]>()
     for (const { at: c, loose } of cells) {
       // Only the ring you publish from (DESIGN §1.4: the real range of a missile).
       const [cx, cy, cz] = TerrainWorld.chunkOf(c[0], c[1], c[2])
@@ -1080,7 +1082,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
         const k = kindId(id)
         out.push({ at: [c[0], c[1], c[2]], id, carry: k === 255 ? 0 : k, loose, test: true })
         // Carries nothing: destroyed, so it never reads as mined on the survey card.
-        const l = gone.get(change.chunk) ?? []; l.push(change.cell); gone.set(change.chunk, l)
+        const l = goneGrant.get(change.chunk) ?? []; l.push(change.cell); goneGrant.set(change.chunk, l)
         continue
       }
       const k = yours > EMPTY ? kindId(yours) : 0
@@ -1091,6 +1093,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     }
     recordMany(s, changes)
     for (const [chunk, list] of gone) noteDestroyed(s, chunk, list)
+    for (const [chunk, list] of goneGrant) noteDestroyed(s, chunk, list, true)
     return out
   },
 
@@ -1299,13 +1302,33 @@ function wallOf(owner: string): Map<string, Map<number, number>> | null {
   return w
 }
 
-function keepWall(owner: string, w: Map<string, Map<number, number>>): void {
+/**
+ * The wall's cells kept: in localStorage (read at once) and in IndexedDB (terrainDb.ts writeSwarmWall), so a refused or
+ * cleared localStorage never lets a reload mint wall blocks, and the IndexedDB row holds the device (review of
+ * 475faa81).
+ */
+function keepWall(s: TerrainSession, w: Map<string, Map<number, number>>): void {
+  const out: Record<string, Array<[number, number]>> = {}
+  for (const [chunk, m] of w) if (m.size) out[chunk] = [...m]
   try {
-    const out: Record<string, Array<[number, number]>> = {}
-    for (const [chunk, m] of w) if (m.size) out[chunk] = [...m]
-    if (Object.keys(out).length) localStorage.setItem(WALL_KEY + owner, JSON.stringify(out))
-    else localStorage.removeItem(WALL_KEY + owner)
-  } catch { /* kept for this visit */ }
+    if (Object.keys(out).length) localStorage.setItem(WALL_KEY + s.owner, JSON.stringify(out))
+    else localStorage.removeItem(WALL_KEY + s.owner)
+  } catch { /* the IndexedDB copy below */ }
+  if (s.db) keep(writeSwarmWall(s.db, s.owner, out))
+}
+
+/** At load: the wall's cells kept in IndexedDB joined to what localStorage held (either may have been lost). */
+async function loadWall(s: TerrainSession, db: IDBDatabase): Promise<void> {
+  const w = wallOf(s.owner)
+  if (!w) return
+  const kept = await readSwarmWall(db, s.owner).catch(() => ({} as Record<string, Array<[number, number]>>))
+  let added = false
+  for (const [chunk, cells] of Object.entries(kept)) {
+    const m = w.get(chunk) ?? new Map<number, number>()
+    for (const [cell, id] of cells) if (!m.has(cell)) { m.set(cell, id); added = true }
+    w.set(chunk, m)
+  }
+  if (added) keepWall(s, w)
 }
 
 /** The wall's blocks, just recorded, kept as the wall's. */
@@ -1317,7 +1340,7 @@ function markWall(s: TerrainSession, changes: readonly Change[]): void {
     m.set(c.cell, c.id)
     w.set(c.chunk, m)
   }
-  keepWall(s.owner, w)
+  keepWall(s, w)
 }
 
 /** Whether a cell (cs offsets) still shows the block the aiming wall left there. */
@@ -1336,7 +1359,7 @@ function unsandbox(s: TerrainSession, changes: readonly Change[]): void {
   if (!w || !w.size) return
   let any = false
   for (const c of changes) if (w.get(c.chunk)?.delete(c.cell)) any = true
-  if (any) keepWall(s.owner, w)
+  if (any) keepWall(s, w)
 }
 
 /** For tests: the walls read again from the device, as a reload would. */
@@ -1345,19 +1368,25 @@ export function forgetWallsForTest(): void { walls.clear() }
 /** The destroyed cells per chunk this field has read or made (DESIGN §1.5), by field. */
 const destroyedOf = new WeakMap<TerrainSession, Map<string, Set<number>>>()
 
-/** Cells destroyed in a chunk: kept in memory and on the device, never published. */
-function noteDestroyed(s: TerrainSession, chunk: string, cells: readonly number[]): void {
+/** The chunks whose destroyed cells a strike under the preview grant made some of, by field: their rows stay tagged. */
+const grantDestroyedOf = new WeakMap<TerrainSession, Set<string>>()
+
+/** Cells destroyed in a chunk: kept in memory and on the device, never published; `grant` for a strike under the preview grant. */
+function noteDestroyed(s: TerrainSession, chunk: string, cells: readonly number[], grant = false): void {
   const all = destroyedOf.get(s) ?? new Map<string, Set<number>>()
   destroyedOf.set(s, all)
+  const granted = grantDestroyedOf.get(s) ?? new Set<string>()
+  grantDestroyedOf.set(s, granted)
+  if (grant) granted.add(chunk)
   const had = all.get(chunk)
   const set = had ?? new Set<number>()
   for (const c of cells) set.add(c)
   all.set(chunk, set)
-  // Read what was kept before the first write, so nothing kept is written over.
+  // Read what was kept before the first write, so nothing kept is written over (its grant tag included).
   const db = s.db
   if (!db) return
-  void (had ? Promise.resolve() : readDestroyed(db, s.owner, chunk).then((k) => { for (const c of k) set.add(c) }, () => undefined))
-    .then(() => writeDestroyed(db, s.owner, chunk, set)).catch(() => { /* kept in memory for this visit */ })
+  void (had ? Promise.resolve() : readDestroyedRow(db, s.owner, chunk).then((k) => { for (const c of k.cells) set.add(c); if (k.grant) granted.add(chunk) }, () => undefined))
+    .then(() => writeDestroyed(db, s.owner, chunk, set, granted.has(chunk))).catch(() => { /* kept in memory for this visit */ })
 }
 
 /** The cells a swarm pod's strikes destroyed in a chunk, as this device kept them (the survey card reads them). */
@@ -1585,6 +1614,8 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       s.nextSeq = Math.max(s.nextSeq, kept.nextSeq)
       s.db = db
       await loadBuilder(db, owner).catch(() => undefined)
+      // The preview grant's wall as kept in IndexedDB too, before anything can be mined (review of 475faa81).
+      await loadWall(s, db).catch(() => undefined)
       // A preview build's Compiler to test with (lib/blueprint/devGrant.ts): on when the preview grants it, off again when not. Production never grants.
       // The record across your devices (store/inventorySync.ts): what this device held counted once, the totals shown.
       let inventory = loadedInventory(owner, kept.inventory) ?? kept.inventory

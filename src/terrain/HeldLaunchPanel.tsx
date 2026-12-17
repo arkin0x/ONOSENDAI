@@ -34,7 +34,7 @@ import { PanelMotion, type PanelInput, type PanelPose } from '../lib/swarm/panel
 import { READY_LIGHT_MS } from '../lib/swarm/swarmRules'
 import { readyNow } from '../lib/swarm/swarmTuning'
 import { HELD_FOV, VIEW_SHARE } from './HeldCharge'
-import { placePanel, type Box } from '../lib/swarm/panelPlace'
+import { placeHeld, placePanel, type Box } from '../lib/swarm/panelPlace'
 import { HUD_LINE_UNDER } from './HudLine'
 
 const FOV = HELD_FOV
@@ -276,15 +276,17 @@ function usePanelPlace(ref: RefObject<HTMLDivElement>, shown: boolean): void {
     let last = ''
     const place = (): void => {
       const w = window.innerWidth, h = window.innerHeight
+      // With a finger, held where the Compiler is (owner, 2026-12-17, his foldable); with a mouse, over the hotbar.
+      const touch = typeof matchMedia === 'function' && matchMedia('(hover: none), (pointer: coarse)').matches
       const bar = document.querySelector('.terrain-hotbar')
       const hb = bar ? drawn(bar) : null
       const controls: Box[] = []
-      for (const e of document.querySelectorAll(PANEL_AVOID)) {
+      if (!touch) for (const e of document.querySelectorAll(PANEL_AVOID)) {
         if (el.contains(e) || e.closest('.terrain-held')) continue
         const r = drawn(e)
         if (r) controls.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom })
       }
-      const b = placePanel(w, h, hb ? { left: hb.left, top: hb.top, right: hb.right, bottom: hb.bottom } : null, controls)
+      const b = touch ? placeHeld(w, h) : placePanel(w, h, hb ? { left: hb.left, top: hb.top, right: hb.right, bottom: hb.bottom } : null, controls)
       const key = `${b.left},${b.top},${b.right - b.left}`
       if (key === last) return
       last = key

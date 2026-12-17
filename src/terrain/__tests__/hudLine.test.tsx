@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { HUD_LINE_GAP, HUD_LINE_MAX, HudLine, LINE_BESIDE, LINE_CLEAR, LINE_HOLD, planLine, type LineSpot } from '../HudLine'
+import { HUD_LINE_DECK, HUD_LINE_GAP, HUD_LINE_MAX, HUD_LINE_UNDER, HUD_LINE_WATCH, HudLine, LINE_BESIDE, LINE_CLEAR, LINE_HOLD, planLine, readLine, type LineSpot } from '../HudLine'
 import { sayInView } from '../Hotbar'
 import { useTerrain } from '../../store/useTerrain'
 import { mount, settled, textOf } from '../../test/elementRoot'
@@ -220,5 +220,78 @@ describe('one line, one style', () => {
     } finally {
       await m.unmount()
     }
+  })
+})
+
+describe('the line with the swarm pod in hand (review of #1319)', () => {
+  type Held = [cls: string, left: number, top: number, width: number, height: number]
+  /** A selector list's parts at its top level (commas inside :is() and :not() stay). */
+  function parts(list: string): string[] {
+    const out: string[] = []
+    let depth = 0, from = 0
+    for (let i = 0; i < list.length; i++) {
+      if (list[i] === '(') depth++
+      else if (list[i] === ')') depth--
+      else if (list[i] === ',' && depth === 0) { out.push(list.slice(from, i).trim()); from = i + 1 }
+    }
+    return [...out, list.slice(from).trim()]
+  }
+  /** Whether classes `has` match one part: only `.a.b:not(.c)` forms (all these elements could match; the rest are other things). */
+  function matchesPart(has: string[], part: string): boolean {
+    const m = /^((?:\.[\w-]+)+)((?::not\(\.[\w-]+\))*)$/.exec(part)
+    if (!m) return false
+    const need = m[1].split('.').filter(Boolean)
+    const never = [...m[2].matchAll(/:not\(\.([\w-]+)\)/g)].map((x) => x[1])
+    return need.every((c) => has.includes(c)) && !never.some((c) => has.includes(c))
+  }
+  /** A page element of `cls` at a box of the screen, shown (no page here, so its box is given). */
+  function el([cls, left, top, width, height]: Held) {
+    const has = cls.split(' ')
+    return {
+      matches: (list: string) => parts(list).some((p) => matchesPart(has, p)),
+      contains: () => false,
+      parentElement: null,
+      getBoundingClientRect: () => ({ left, top, right: left + width, bottom: top + height, width, height }),
+    }
+  }
+  /** The line's spot on a 1440 by 900 screen with the hotbar and whatever `held` is in hand, for the list `under`. */
+  function spotWith(held: Held[], under = HUD_LINE_UNDER): LineSpot {
+    const all = [el(['terrain-hotbar', 488, 784, 464, 48]), ...held.map(el)]
+    const doc = { querySelectorAll: (list: string) => all.filter((e) => e.matches(list)) } as unknown as Document
+    const win = { innerWidth: 1440, innerHeight: 900, getComputedStyle: () => ({ visibility: 'visible', display: 'block', opacity: '1' }) } as unknown as Window
+    const s = readLine(doc, win, null, null, planLine, { under, deck: HUD_LINE_DECK })
+    if (s === null || s === LINE_HOLD) throw new Error(`no spot: ${String(s)}`)
+    return s
+  }
+  // The pod's box as HeldLaunchPanel.tsx draws it: the whole screen and 16px past every edge (styles.css .terrain-held--pod).
+  const POD: Held = ['terrain-held terrain-held--pod', -16, -16, 1472, 932]
+
+  it('the pod\'s whole-screen box is not in the line\'s way: the same spot and width as with nothing in hand', () => {
+    const bare = spotWith([])
+    const pod = spotWith([POD])
+    expect(pod).toEqual(bare)
+    // Its words on one line (240px here), not wrapped into a narrow column.
+    expect(pod.width).toBeGreaterThanOrEqual(240)
+    expect(pod.small).toBeFalsy()
+  })
+
+  it('counted as in the way (the list before the fix), the same box leaves the line no clear place', () => {
+    const before = HUD_LINE_UNDER.replace('.terrain-held:not(.terrain-held--pod)', '.terrain-held')
+    expect(before).not.toBe(HUD_LINE_UNDER)
+    expect(spotWith([POD], before)).not.toEqual(spotWith([]))
+  })
+
+  it('a block or a Charge in hand still is in the way, and is still watched; the pod is neither', () => {
+    // A carried thing standing where the line would be, over the hotbar's middle.
+    const block: Held = ['terrain-held', 600, 560, 240, 200]
+    expect(spotWith([block])).not.toEqual(spotWith([]))
+    for (const list of [HUD_LINE_UNDER, HUD_LINE_WATCH]) {
+      expect(el(block).matches(list)).toBe(true)
+      expect(el(POD).matches(list)).toBe(false)
+    }
+  })
+
+  it('the pod keeps the carried block\'s class, so its hiding rules still reach it', () => {
+    expect(readFileSync(join(__dirname, '..', 'HeldLaunchPanel.tsx'), 'utf8')).toContain('className={`terrain-held terrain-held--pod')
   })
 })

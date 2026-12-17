@@ -22375,8 +22375,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .swarm-tune__acts { display: flex; gap: 6px; margin-top: 4px; }
 .swarm-tune__btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; color: #fff; background: rgba(255, 154, 60, 0.16); border: 1px solid rgba(255, 154, 60, 0.6); font: inherit; font-weight: 700; letter-spacing: 0.08em; cursor: pointer; }
 /* The swarm pod's slot and tile: its rocket in the tools' orange. */
-/* The Swarm Pod's slot and tile: the stick's head, a picture drawn once from its own model (assets/swarm-pod.png, by
-   scripts/swarm-pod-icon.mjs; owner, 2026-12-17), as the Quarry Charge's and the Compiler's are. */
+/* The Swarm Pod's slot and tile: the Hex Hive launcher, a picture drawn once from the pod's own model
+   (assets/swarm-pod.png, by scripts/swarm-pod-icon.mjs; owner, 2026-12-17), as the Quarry Charge's and the Compiler's are. */
 .terrain-slot__pod-art { width: 34px; height: 34px; margin: -6px 0 -3px; object-fit: contain; pointer-events: none; }
 .slotstrip__slot .terrain-slot__pod-art { width: 18px; height: 18px; margin: 0; }
 .terrain-kind__pod-art { width: 58px; height: 58px; object-fit: contain; pointer-events: none; }

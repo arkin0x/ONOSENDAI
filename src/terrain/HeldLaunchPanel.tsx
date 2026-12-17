@@ -15,6 +15,11 @@
  * armClick with the warm-up recording, and coverClose, played by
  * store/useSwarm.ts.
  *
+ * What is held is now the fighter's stick (owner, 2026-12-17: "It would be
+ * really cool to have it look like a fighter jet joystick"): HeldJoystick.tsx
+ * and swarmJoystick.ts, on the same timeline, in the same hold (PodHold). The
+ * plate below (LaunchPanelScene) is no longer mounted.
+ *
  * Held as the Compiler is (owner, 2026-12-17: "make it behave exactly like the
  * hammer"): one rest pose low in the bottom right corner, about the carried
  * block's size, the same at every screen size; it comes up and turns toward you
@@ -41,6 +46,7 @@ import { PANEL_TIMING, PanelMotion, type PanelInput, type PanelPose } from '../l
 import { panelTimingNow } from '../lib/swarm/swarmTuning'
 import { preloadWarmUp } from '../lib/swarm/swarmSound'
 import { HELD_FOV } from './HeldCharge'
+import { JOYSTICK_SPOTS, JoystickScene } from './HeldJoystick'
 import { POD_REST, liftAt, liftMoving, liftToward, newLift, podPlace, podPose } from '../lib/swarm/panelPose'
 
 const FOV = HELD_FOV
@@ -155,7 +161,7 @@ function Panel({ parts, motion, still }: { parts: Parts; motion: PanelMotion; st
   const pose = useRef<PanelPose | null>(null)
   // One input and one pose, written every frame: a frame makes no object (review of #1301).
   const input = useRef<PanelInput>({ phase: 'idle', since: null, firingAt: null, lastLaunchAt: null, ammo: 0, reduced: false, timing: PANEL_TIMING })
-  const out = useRef<PanelPose>({ state: 'idle', cover: 0, toggle: 0, light: 0, button: 0, press: 0 })
+  const out = useRef<PanelPose>({ state: 'idle', cover: 0, toggle: 0, light: 0, button: 0, press: 0, trigger: 0, fill: 0 })
   useFrame(() => {
     const st = useSwarm.getState()
     const i = input.current
@@ -329,8 +335,8 @@ export function HeldLaunchPanel({ shown = true, camera = LAUNCH_PANEL_CAMERA, dp
         {kept && (
           <Canvas dpr={dpr} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={camera} style={{ pointerEvents: 'none' }}>
             <LaunchPanelLights />
-            <PodHold still={still} spots={LAUNCH_PANEL_SPOTS}>
-              <LaunchPanelScene still={still} lights={false} />
+            <PodHold still={still} spots={JOYSTICK_SPOTS}>
+              <JoystickScene still={still} />
             </PodHold>
           </Canvas>
         )}

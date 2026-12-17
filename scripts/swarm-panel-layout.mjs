@@ -6,7 +6,8 @@
  * at rest and with LAUNCH held, once the lift has settled, and checks that neither is under JUMP, DOWN or LAUNCH (nor
  * within GAP px of them), that both are on the screen, and that the lifted remote is higher than the resting one and
  * clear of the cross. Sizes: a phone (390x844, 412x915) and the foldable unfolded (884x925) with a finger, a laptop
- * (1440x900) with a mouse. SIZES=390x844t,1440x900 picks others (t: with a finger). With SHOTS=<dir>, each state's
+ * (1440x900) with a mouse and a touch screen, as the owner's is (with a mouse alone there are no thumb buttons to be
+ * under: TerrainDock.tsx touchCapable). SIZES=390x844t,1440x900 picks others (t: with a finger). With SHOTS=<dir>, each state's
  * screen is saved there (swarm-remote-<size>-<rest|lifted>.png). Nothing reaches a relay: every socket is answered here.
  * Exit 1 on any failure.
  *
@@ -44,7 +45,7 @@ const buttons = () => {
 
 const browser = await chromium.launch({ headless: false, args: ['--no-sandbox', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 for (const size of SIZES) {
-  const ctx = await browser.newContext(size.touch ? { viewport: { width: size.w, height: size.h }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 } : { viewport: { width: size.w, height: size.h }, deviceScaleFactor: 1 })
+  const ctx = await browser.newContext(size.touch ? { viewport: { width: size.w, height: size.h }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 } : { viewport: { width: size.w, height: size.h }, deviceScaleFactor: 1, hasTouch: true })
   await ctx.route((u) => !/^https?:\/\/(localhost|127\.0\.0\.1)/.test(u.toString()), (r) => r.abort())
   await ctx.routeWebSocket(/.*/, (ws) => {
     if (/^wss?:\/\/(localhost|127\.0\.0\.1)/.test(ws.url())) { ws.connectToServer(); return }
@@ -58,14 +59,16 @@ for (const size of SIZES) {
   await page.waitForFunction(() => !!window.__terrainBlocks && !!window.__swarm, null, { timeout: 240_000 })
   await page.waitForTimeout(3000)
   for (let i = 0; i < 3; i++) { const got = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((el) => /GOT IT/.test(el.textContent)); if (b) b.click(); return !!b }); if (!got) break; await page.waitForTimeout(400) }
-  if (!size.touch) { await page.keyboard.press('KeyM'); await page.waitForTimeout(800) }
   await page.waitForFunction(() => !!window.__terrainBlocks.session() && window.__terrainBlocks.state().active, null, { timeout: 120_000 }).catch(() => {})
+  // With a mouse the menu starts open over the HUD: M shuts it.
+  if (!size.touch && await page.evaluate(() => [...document.querySelectorAll('*')].some((e) => e.children.length === 0 && /^IDENTITY$/i.test(e.textContent.trim()) && e.getBoundingClientRect().width > 0))) { await page.keyboard.press('KeyM'); await page.waitForTimeout(800) }
   await page.evaluate(() => { const st = window.__terrainBlocks.state(); st.selectSlot(st.inventory.hotbar.findIndex((id) => id === 1002)) })
   await page.mouse.move(size.w / 2, size.h / 2)
   await page.waitForTimeout(2500)
   const seen = {}
   for (const state of ['rest', 'lifted']) {
     if (state === 'lifted') { await page.evaluate(() => window.__swarm.holdLaunch()); await page.waitForTimeout(1200) }
+    await page.waitForFunction(() => !!window.__podSpots, null, { timeout: 20_000 }).catch(() => {})
     const spots = await page.evaluate(() => window.__podSpots ?? null)
     const ctl = await page.evaluate(buttons)
     seen[state] = spots
@@ -73,7 +76,7 @@ for (const size of SIZES) {
     check(!!spots, `${size.name} ${state}: the remote reports where it is`)
     if (!spots) continue
     check(state === 'rest' ? spots.lift === 0 : Math.abs(spots.lift - 1) < 0.02, `${size.name} ${state}: settled (lift ${Number(spots.lift).toFixed(2)})`)
-    check(['JUMP', 'LAUNCH'].every((k) => ctl[k]) && (size.touch ? !!ctl.DOWN : true), `${size.name} ${state}: JUMP${size.touch ? ', DOWN' : ''} and LAUNCH found (${Object.keys(ctl).join(', ')})`)
+    check(['JUMP', 'DOWN', 'LAUNCH'].every((k) => ctl[k]), `${size.name} ${state}: JUMP, DOWN and LAUNCH found (${Object.keys(ctl).join(', ')})`)
     for (const name of MUST_SHOW) {
       const [x, y] = spots[name]
       const under = Object.entries(ctl).filter(([, r]) => x > r[0] - GAP && x < r[2] + GAP && y > r[1] - GAP && y < r[3] + GAP).map(([k]) => k)

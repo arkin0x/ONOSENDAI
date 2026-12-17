@@ -85,4 +85,30 @@ describe('one change a minute (§8.8.10)', () => {
     g.tick(60_000)
     expect(g.applied('o')).toBeNull()
   })
+
+  it('a first meet with nothing standing is no change: what follows is applied at once', () => {
+    const g = new ChangeGate()
+    expect(g.offer('o', null, 0)).toBeNull()
+    expect(g.offer('o', S('#111111'), 3_000)!.color).toBe('#111111')
+    expect(g.nextDue()).toBeNull()
+  })
+
+  it('an owner let go is met anew', () => {
+    const g = new ChangeGate()
+    g.offer('o', S('#111111'), 0)
+    g.forget('o')
+    expect(g.owners()).toEqual([])
+    expect(g.offer('o', S('#222222'), 1_000)!.color).toBe('#222222')
+  })
+
+  it('mixOklab writes into the frame loop\'s own array when given one, the same colour as a new one', () => {
+    const out: [number, number, number] = [0, 0, 0]
+    const a = hexToLin('#3a2fd0')
+    const b = hexToLin('#ffb020')
+    for (const t of [0, 0.25, 0.5, 1]) {
+      const into = mixOklab(a, b, t, out)
+      expect(into).toBe(out)
+      expect([...into]).toEqual([...mixOklab(a, b, t)])
+    }
+  })
 })

@@ -208,6 +208,37 @@ describe('the room\'s sky (§8.8.7, §8.8.8)', () => {
     expect(useAuroras.getState().sky).toBe('#00ff00')
   })
 
+  it('an owner met before but gone from a later read has none: their sky fades out', async () => {
+    const s = nowS()
+    let push: ((ev: NostrEvent) => void) | null = null
+    setAuroraDeps({ readBags: async () => [bagOf(A_SK, '#ff0000', s - 100)], subscribeBags: (_l, _s, on) => { push = on; return () => {} }, now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
+    enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
+    await flush(); await flush()
+    expect(useAuroras.getState().sky).toBe('#ff0000')
+    // A's newer bag no longer holds the entry (rewritten without it): not a pick-up, simply absent.
+    now += 61_000
+    const without = finalizeEvent({ kind: 33330, created_at: nowS(), content: 'sealed', tags: [['d', LOOKUP]] }, A_SK) as NostrEvent
+    opened.set(without.id, [finalizeEvent({ kind: 3330, created_at: nowS(), content: 'a shard', tags: [] }, A_SK)])
+    push!(without)
+    await evaluateNowForTest()
+    expect(useAuroras.getState().sky).toBeNull()
+    expect(useAuroras.getState().standing).toEqual([])
+  })
+
+  it('a room\'s first read finding yours picked up never holds back placing it again', async () => {
+    const s = nowS()
+    const mine = bagOf(MY_SK, '#3a2fd0', s - 300, s - 200, true)
+    setAuroraDeps({ readBags: async () => [mine], now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), subscribeBags: () => () => {}, openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
+    enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
+    await flush(); await flush()
+    expect(useAuroras.getState().sky).toBeNull()
+    now += 3_000
+    expect(placeAurora(HEAD, 0, HEAD, 1)).toBeNull()
+    await flush(); await flush()
+    expect(useAuroras.getState().seen).toBe(ME)
+    expect(useAuroras.getState().sky).toBe('#3a2fd0')
+  })
+
   it('an older bag of an author is never taken once a newer was seen', () => {
     const c = { lookupId: LOOKUP, bags: new Map<string, NostrEvent>() }
     const newer = bagOf(A_SK, '#ff0000', 1000, 2000)

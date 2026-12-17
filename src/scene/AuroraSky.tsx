@@ -30,7 +30,7 @@ import { useTutorial } from '../store/useTutorial'
 import { useMutes } from '../store/useMutes'
 import { auroraMuteKey } from '../lib/muteList'
 import {
-  BLACK, CHANGE_FADE_MS, ENTER_FADE_MS, HORIZON, cappedZenith, fadeAt, fadeDone, fadeToward, shimmerAt, type Fade, type Lin,
+  BLACK, CHANGE_FADE_MS, ENTER_FADE_MS, HORIZON, cappedZenith, fadeAt, fadeDone, fadeToward, shimmerAt, type Fade, type Lin, type LinOut,
 } from '../lib/aurora/auroraSky'
 import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 
@@ -112,12 +112,14 @@ export function AuroraSky({ axes }: { axes: ViewAxes }): JSX.Element {
   last.current = { entered, room, viewing, at }
 
   const offset = useMemo(() => new Vector3(), [])
+  // The colour drawn this frame, written in place (lib/aurora/auroraSky.ts mixOklab): a fade allocates nothing per frame.
+  const drawn = useMemo<LinOut>(() => [0, 0, 0], [])
   useFrame((state) => {
     const g = group.current
     const f = fade.current
     if (!g || !f) return
     const t = performance.now()
-    const c = fadeAt(f, t)
+    const c = fadeAt(f, t, drawn)
     const on = !(fadeDone(f, t) && isBlack(c))
     if (made.mesh.visible !== on) made.mesh.visible = on
     if (!on) return

@@ -54,6 +54,7 @@
  * and finished events only.
  */
 
+import { AURORA_KIND } from './aurora/auroraEntry'
 import { doorHeightOf, isDoor } from './looks'
 import { doorRefusal } from './doors'
 import { getEventHash, getPublicKey } from 'nostr-tools/pure'
@@ -1295,6 +1296,8 @@ export interface BagReading {
   skipped?: number
   /** Sealed entries found and refused (spec §7.6 Reading, rules 1 and 4): another signer's, a nested one, a door. */
   refused?: number
+  /** Auroras held (DECK-0010 §8.8): readable, counted in `readable`, but seen in the room's sky rather than as items. */
+  auroras?: number
 }
 const readings = new Map<string, BagReading>()
 const readingListeners = new Set<() => void>()
@@ -1360,7 +1363,7 @@ export async function unbag(outer: NostrEvent, regionKey: Uint8Array, resolve?: 
   const refs = entries.map((e, i) => [e, i] as const).filter(([e]) => isReference(e))
   const fetched = refs.slice(0, MAX_REFERENCES_PER_BAG)
   const skipped = resolve ? refs.length - fetched.length : 0
-  const tally = { refused: 0 }
+  const tally = { refused: 0, auroras: 0 }
   // Every reference is asked for at once, so a batching resolver
   // (lib/references.ts) fetches a bag's sealed entries in a few queries; they
   // are then opened a few at a time. An entry that cannot be fetched or opened
@@ -1392,7 +1395,10 @@ export async function unbag(outer: NostrEvent, regionKey: Uint8Array, resolve?: 
     const opened = claimableHeld(out.filter((h): h is Hidden => h !== null).map((h) => h.inner))
     facts.bag.money = bagSettingsOf(outer, regionHeight, { cashu: Math.max(before.cashu, opened.cashu), nft: Math.max(before.nft, opened.nft) }).money
   }
-  noteReading(outer.id, { entries: entries.length, readable: items.length, opaque: false, ...(skipped > 0 ? { skipped } : {}), ...(tally.refused > 0 ? { refused: tally.refused } : {}) })
+  // An Aurora (DECK-0010 §8.8) is read, not shown as an item: it colours the room's sky (store/useAuroras.ts), so
+  // it counts as readable here and a bag holding one is never called unreadable.
+  const auroras = entries.filter((e) => !!e && typeof e === 'object' && !Array.isArray(e) && (e as Rumor).kind === AURORA_KIND).length + tally.auroras
+  noteReading(outer.id, { entries: entries.length, readable: items.length + auroras, opaque: false, ...(auroras > 0 ? { auroras } : {}), ...(skipped > 0 ? { skipped } : {}), ...(tally.refused > 0 ? { refused: tally.refused } : {}) })
   return items
 }
 
@@ -1480,7 +1486,7 @@ export function forgetParsedObjects(budget: number = PARSED_KEPT_CHARS): number 
  * someone else's object is a placement, attributed to the bag's author, while
  * the content stays that event's own (spec §7.6).
  */
-async function fromReference(ref: Reference, outer: NostrEvent, regionKey: Uint8Array, keyHex: string, resolve: ResolveReference, facts: BagFacts, origin?: RegionOrigin, heightKnown = true, tally?: { refused: number }): Promise<Hidden | null> {
+async function fromReference(ref: Reference, outer: NostrEvent, regionKey: Uint8Array, keyHex: string, resolve: ResolveReference, facts: BagFacts, origin?: RegionOrigin, heightKnown = true, tally?: { refused: number; auroras?: number }): Promise<Hidden | null> {
   // Another signer's sealed entry is never fetched (spec §7.6 Reading, rule 1).
   if (foreignSealed(ref, outer.pubkey)) { if (tally) tally.refused++; return null }
   const target = await resolve(ref)
@@ -1563,7 +1569,7 @@ async function fromReference(ref: Reference, outer: NostrEvent, regionKey: Uint8
  * the bag vouches for, its own `C` for its place, its own id for its identity.
  * The reference's coordinate is only for a reader that could not fetch it.
  */
-async function fromSealed(ref: Reference, target: NostrEvent, outer: NostrEvent, regionKey: Uint8Array, keyHex: string, facts: BagFacts, origin: RegionOrigin | undefined, heightKnown: boolean, tally?: { refused: number }): Promise<Hidden | null> {
+async function fromSealed(ref: Reference, target: NostrEvent, outer: NostrEvent, regionKey: Uint8Array, keyHex: string, facts: BagFacts, origin: RegionOrigin | undefined, heightKnown: boolean, tally?: { refused: number; auroras?: number }): Promise<Hidden | null> {
   const why = sealedEventRefusal(target, outer.pubkey)
   if (why === 'signer') { if (tally) tally.refused++; return null }
   if (why) return null
@@ -1573,6 +1579,8 @@ async function fromSealed(ref: Reference, target: NostrEvent, outer: NostrEvent,
   if (!payload.item) { if (tally) tally.refused++; return null }
   const item = payload.item as Rumor
   const read = fromInner(item, outer, keyHex, facts, heightKnown, origin)
+  // A sealed Aurora: read for the sky, not an item here (unbag counts it readable).
+  if (!read && item.kind === AURORA_KIND && tally) tally.auroras = (tally.auroras ?? 0) + 1
   if (!read) return null
   rememberSealed(sealedAddress(target.pubkey, tag(target, 'd') ?? ''), payload.item, target)
   return { ...read, sealedRef: ref, sealedEvent: target }

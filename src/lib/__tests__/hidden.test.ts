@@ -5,6 +5,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
+import { unreadableTitle } from '../../hud/DiscoveredPanel'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { bytesToHex } from '../events'
 import { encryptForRegion, regionKeyAt } from '../shardCrypto'
@@ -179,6 +180,14 @@ describe('what opening a bag found (spec 7.6: the reader is told)', () => {
     const outer = await bag([m, odd])
     expect(await unbag(outer, rk.key)).toHaveLength(1)
     expect(bagReading(outer.id)).toEqual({ entries: 2, readable: 1, opaque: false })
+  })
+
+  it('counts an Aurora as read (DECK-0010 §8.8): seen in the sky, not an item, never called unreadable', async () => {
+    const aurora = finalizeEvent({ kind: 3344, created_at: 4, content: '', tags: [['version', '1'], ['color', '#3a2fd0']] }, sk)
+    const outer = await bag([aurora])
+    expect(await unbag(outer, rk.key)).toHaveLength(0)
+    expect(bagReading(outer.id)).toEqual({ entries: 1, readable: 1, opaque: false, auroras: 1 })
+    expect(unreadableTitle(outer.id)).toBe("Opened: an Aurora, seen in this room's sky")
   })
 
   it('notes an opaque payload, and leaves no reading for a key that did not open the bag', async () => {

@@ -10,7 +10,7 @@
  * owner's face and name, a swatch of its colour, and
  *   - for someone else's: a switch (off sets it aside for this session) and a mute mark, which opens the row's two
  *     choices: MUTE (this Aurora, private) and BLOCK (its owner, private);
- *   - for yours: COLOR (the picker) and PICK UP.
+ *   - for yours: COLOUR (the picker) and PICK UP.
  * Those muted one by one in this room stay listed, dimmed, with UNMUTE. No instruction text.
  *
  * The picker: the sky as it will look (the colour capped as it is drawn, black under it), a row of colours, a hue
@@ -93,7 +93,7 @@ function AuroraPicker({ from, onDone }: { from: string; onDone: () => void }): J
   }
   return (
     <div className="aurorapick">
-      <div className="aurorapick__sky chamfer-clip" style={{ ['--sky' as string]: sky }} aria-label="The sky in this color" role="img" />
+      <div className="aurorapick__sky chamfer-clip" style={{ ['--sky' as string]: sky }} aria-label="The sky in this colour" role="img" />
       <div className="aurorapick__swatches" role="radiogroup" aria-label="Colors">
         {AURORA_SWATCHES.map((c) => (
           <button
@@ -154,7 +154,7 @@ function AuroraRow({ a, me, lookupId, onColor }: { a: RoomAurora; me: string; lo
       <span className="auroralist__swatch chamfer-clip" aria-hidden />
       {mine ? (
         <span className="auroralist__acts">
-          <button type="button" className="auroralist__act" onClick={onColor} aria-label="Change the color" title="Color"><Palette size={14} strokeWidth={2.25} aria-hidden /></button>
+          <button type="button" className="auroralist__act" onClick={onColor} aria-label="Change the colour" title="Colour"><Palette size={14} strokeWidth={2.25} aria-hidden /></button>
           <button type="button" className="auroralist__act" onClick={() => void pickUpAurora(lookupId)} aria-label="Pick it up" title="Pick up"><ArrowDownToLine size={14} strokeWidth={2.25} aria-hidden /></button>
         </span>
       ) : muted ? (
@@ -275,7 +275,7 @@ export function AuroraChip(): JSX.Element | null {
       {open && (
         <div className="hyperbar presence is-open hudplate hudpanel chamfered auroralist">
           <div className="presence__droptop">
-            <span className="hyperbar__label">{picking ? 'COLOR' : active.length === 1 ? '1 AURORA' : `${active.length} AURORAS`}</span>
+            <span className="hyperbar__label">{picking ? 'COLOUR' : active.length === 1 ? '1 AURORA' : `${active.length} AURORAS`}</span>
             <span className="presence__dropacts"><ModalClose onClose={() => (picking ? setPicking(false) : setStatusPanel('auroras', false))} title="Close (Esc)" /></span>
           </div>
           {picking && own ? (

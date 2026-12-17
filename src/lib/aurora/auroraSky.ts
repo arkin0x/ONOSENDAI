@@ -123,14 +123,47 @@ export function oklabToLin(c: Lab): Lin {
   ]
 }
 
-/** `a` to `b` by `t` (0 to 1), interpolated in OKLab. */
-export function mixOklab(a: Lin, b: Lin, t: number): Lin {
+/** A colour written in place: the frame loop's own, so a fade allocates nothing per frame. */
+export type LinOut = [number, number, number]
+
+// Scratch for mixOklab: the two ends in OKLab, written in place each call.
+const P: [number, number, number] = [0, 0, 0]
+const Q: [number, number, number] = [0, 0, 0]
+
+/** linToOklab without allocating: into `o`. */
+function labInto(c: Lin, o: [number, number, number]): void {
+  const l = Math.cbrt(0.4122214708 * c[0] + 0.5363325363 * c[1] + 0.0514459929 * c[2])
+  const m = Math.cbrt(0.2119034982 * c[0] + 0.6806995451 * c[1] + 0.1073969566 * c[2])
+  const s = Math.cbrt(0.0883024619 * c[0] + 0.2817188376 * c[1] + 0.6299787005 * c[2])
+  o[0] = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+  o[1] = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+  o[2] = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+}
+
+/**
+ * `a` to `b` by `t` (0 to 1), interpolated in OKLab. Written into `out` when given (nothing allocated: the sky's
+ * frame loop passes its own), else into a new array.
+ */
+export function mixOklab(a: Lin, b: Lin, t: number, out?: LinOut): Lin {
   const k = clamp01(t)
-  if (k <= 0) return a
-  if (k >= 1) return b
-  const p = linToOklab(a)
-  const q = linToOklab(b)
-  return oklabToLin([p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k])
+  const o: LinOut = out ?? [0, 0, 0]
+  if (k <= 0 || k >= 1) {
+    const e = k <= 0 ? a : b
+    o[0] = e[0]; o[1] = e[1]; o[2] = e[2]
+    return o
+  }
+  labInto(a, P)
+  labInto(b, Q)
+  const L = P[0] + (Q[0] - P[0]) * k
+  const A = P[1] + (Q[1] - P[1]) * k
+  const B = P[2] + (Q[2] - P[2]) * k
+  const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3
+  const m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3
+  const s = (L - 0.0894841775 * A - 1.2914855480 * B) ** 3
+  o[0] = Math.max(0, 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s)
+  o[1] = Math.max(0, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s)
+  o[2] = Math.max(0, -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s)
+  return o
 }
 
 // ---- the fade ----
@@ -143,10 +176,9 @@ export interface Fade {
   ms: number
 }
 
-/** The colour a fade draws at `now` (ms). */
-export function fadeAt(f: Fade, now: number): Lin {
-  if (f.ms <= 0) return f.to
-  return mixOklab(f.from, f.to, (now - f.start) / f.ms)
+/** The colour a fade draws at `now` (ms), into `out` when given (nothing allocated per frame). */
+export function fadeAt(f: Fade, now: number, out?: LinOut): Lin {
+  return mixOklab(f.from, f.to, f.ms <= 0 ? 1 : (now - f.start) / f.ms, out)
 }
 
 /** Whether a fade is done at `now`. */
@@ -200,7 +232,9 @@ export class ChangeGate<T extends Shown = Shown> {
   offer(owner: string, shown: T | null, now: number): T | null {
     const row = this.rows.get(owner)
     if (!row) {
-      this.rows.set(owner, { applied: shown, at: now, wants: false })
+      // Met with nothing standing: no change was shown, so none counts toward the minute (a room's first read finding
+      // your picked-up entry never holds back the placing that follows it).
+      this.rows.set(owner, { applied: shown, at: shown ? now : Number.NEGATIVE_INFINITY, wants: false })
       return shown
     }
     if (sameShown(row.applied, shown)) {
@@ -234,6 +268,12 @@ export class ChangeGate<T extends Shown = Shown> {
     }
     return changed
   }
+
+  /** An owner let go as never met (muted: left out of the read, so met anew when unmuted). */
+  forget(owner: string): void { this.rows.delete(owner) }
+
+  /** Every owner met. */
+  owners(): string[] { return [...this.rows.keys()] }
 
   /** When the next waiting change is due (ms), or null. */
   nextDue(): number | null {

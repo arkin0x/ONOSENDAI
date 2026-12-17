@@ -360,7 +360,7 @@ function BagResources(): JSX.Element {
   useAuroras((st) => st.version)
   const auroraHeld = aurorasHeld(inv)
   const auroraFree = aurorasFree(auroraHeld, useCyberspace.getState().identity.pubkey)
-  const tools = compiler || charges || pod || flareBlocks.length > 0
+  const tools = compiler || charges || pod || flareBlocks.length > 0 || auroraHeld > 0
   return (
     <>
       {tools && (

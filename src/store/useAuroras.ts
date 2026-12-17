@@ -36,7 +36,7 @@ import { verifyOnce } from '../lib/verifiedSigs'
 import { bytesToHex, hexToBytes, positionHex, type EventTemplate, type NostrEvent } from '../lib/events'
 import type { Position } from '../lib/space'
 import {
-  AURORA_HEIGHT, AURORA_KIND, DEFAULT_AURORA_COLOR, auroraTemplate, inRoom, pickUpFields, placingFields, readAuroraEntry,
+  AURORA_HEIGHT, AURORA_KIND, DEFAULT_AURORA_COLOR, auroraTemplate, inRoom, mutedHere, pickUpFields, placingFields, readAuroraEntry,
   readRoom, recolourFields, roomBaseOf, viewerSees, type Aurora, type AuroraFields, type AuroraMutes, type ReadContext,
 } from '../lib/aurora/auroraEntry'
 import { CHANGE_GAP_MS, ChangeGate } from '../lib/aurora/auroraSky'
@@ -75,9 +75,14 @@ export const useAuroras = create<AurorasState>(() => ({ room: null, standing: []
 
 /** How near where you stand an Aurora is placed, gibsons on each axis (DECK-0010 §8.8.3: ONOSENDAI's 16). */
 export const PLACE_NEAR = 16n
-/** A bag page and the most pages read (the bag lists' own, hooks/useLoot.ts). */
+/** A bag page (the bag lists' own, hooks/useLoot.ts). */
 const PAGE = 500
-const MAX_PAGES = 6
+/**
+ * A room's bags are read until a page brings nothing new (§8.8.7: every bag of the room is read; lib/loot.ts
+ * readPages stops at a short page or at a full one adding nothing). This is only a safety cap against a relay that
+ * pages forever, far above any real room: 400 pages of 500 is 200,000 bags, one per author.
+ */
+const MAX_PAGES = 400
 
 /** Words on TERRAIN's line. */
 export const TOO_FAR = 'Place it near you.'
@@ -280,6 +285,13 @@ async function evaluate(c: Current): Promise<void> {
   }
   const now = deps.now()
   for (const [owner, a] of read.owners) gate.offer(owner, a ? { ...a, c: positionHex(a.at, a.plane) } : null, now)
+  // An owner met before but absent from this read: muted ones were left out of it (§8.8.8), so they are let go and met
+  // anew when unmuted; any other (their bag lost the entry, or fell past the cap) has none now, and their sky fades out.
+  for (const owner of gate.owners()) {
+    if (read.owners.has(owner)) continue
+    if (owner !== me && mutedHere(owner, mutes)) gate.forget(owner)
+    else gate.offer(owner, null, now)
+  }
   publish(c)
 }
 
@@ -435,7 +447,7 @@ export function recolourAurora(color: string): string | null {
   const own = ownHere()
   const c = current
   if (!me || !own || !c) return NOT_YOURS
-  if (!/^#[0-9a-f]{6}$/.test(color)) return 'That is not a color.'
+  if (!/^#[0-9a-f]{6}$/.test(color)) return 'That is not a colour.'
   if (writing) return BUSY
   const wait = colorWaitMs(c.lookupId)
   if (wait > 0) return nextChangeWords(wait)

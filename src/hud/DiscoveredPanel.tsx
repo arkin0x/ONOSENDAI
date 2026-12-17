@@ -68,6 +68,8 @@ export function unreadableTitle(bagId: string): string {
   const r = bagReading(bagId)
   if (!r) return 'Opened'
   if (r.opaque) return 'Opened: this bag holds something other than a list of items'
+  // An Aurora is read, but seen in the room's sky, not as an item (DECK-0010 §8.8).
+  if (r.auroras && r.readable >= r.entries) return `Opened: ${r.auroras === 1 ? 'an Aurora' : `${r.auroras} Auroras`}, seen in this room's sky${beyondRead(r)}`
   return `Opened: ${r.entries === 0 ? 'nothing inside' : `none of its ${r.entries} entries can be read by this client`}${beyondRead(r)}`
 }
 

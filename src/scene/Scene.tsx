@@ -72,12 +72,12 @@ import { Avatar } from './Avatar'
 import { BlackSun } from './BlackSun'
 import { CoveringBox } from './CoveringBox'
 import { CrossingFlash } from './CrossingFlash'
-import { Earth } from './Earth'
+import { Earth, earthInRender } from './Earth'
 import { EarthPatch } from './EarthPatch'
 import { SphereOfInterest } from './SphereOfInterest'
 import { EarthPin } from './EarthPin'
 import { interestSphere, sphereFrameDistance } from '../lib/hyperspace/interest'
-import { keepAboveGround, reframeOffset, surfaceUp, toRender, type V3 } from '../lib/hyperspace/landfallCamera'
+import { groundRadiusCells, reframeOffset, skyTurns, surfaceUp, zoomGroundClamp } from '../lib/hyperspace/landfallCamera'
 import { Cursor } from './Cursor'
 import { HyperspaceCone } from './HyperspaceCone'
 import { CyberspaceLattice } from './CyberspaceLattice'
@@ -952,6 +952,13 @@ export function Rig(): JSX.Element {
       return
     }
     trace('reframe')
+    // A point on Earth's surface whose radial points down the screen cannot
+    // be framed from above with the sky up while the camera's up is the
+    // screen's: the view turns first, by the arrow keys' 90 degree steps
+    // (kept in the view history), and this effect frames it again in the
+    // turned view (lib/hyperspace/landfallCamera.ts skyTurns).
+    const skyUp = surfaceUp(s.focus)
+    if (skyUp !== null) for (const d of skyTurns(skyUp, useCyberspace.getState().view)) useCyberspace.getState().rotate(d)
     glideLeft.current = 0
     viewRig.reset()
     const [x, y, z] = s.cursorOffset()
@@ -960,7 +967,7 @@ export function Rig(): JSX.Element {
     // Straight on along the screen's out axis, or, for a point on Earth's
     // surface, up from the ground at a 3/4 lean (lib/hyperspace/landfallCamera.ts):
     // straight on put a stop link's camera across or inside the planet.
-    const [ox, oy, oz] = reframeOffset(s.focus, s.axes(), startDistance(interestSphere(s.focus, s.scaleExp) !== null, (c.object as { fov?: number }).fov))
+    const [ox, oy, oz] = reframeOffset(s.focus, useCyberspace.getState().axes(), startDistance(interestSphere(s.focus, s.scaleExp) !== null, (c.object as { fov?: number }).fov))
     c.object.position.set(x + ox, y + oy, z + oz)
     prevOrigin.current = null
     c.update()
@@ -1326,17 +1333,14 @@ export function Rig(): JSX.Element {
       c.object.position.set(x, y, z)
       smooth.current.set(tx, ty, tz)
       // Looking at a point on Earth's surface, the carried orbit may now be
-      // under the ground (a larger planet in cells round the same offset):
-      // the camera keeps its distance and bearing and rises above it
+      // inside the planet (a larger planet in cells round the same offset):
+      // only then the camera keeps its distance and bearing and rises above
+      // the ground under the target; an orbit outside keeps its angle
       // (lib/hyperspace/landfallCamera.ts). WALK's eye owns its own camera.
-      const up = !s.walking && !eye.current && s.anchorPlane === 0 ? surfaceUp(s.focus) : null
-      if (up !== null && s.focus !== null) {
-        const axes = s.axes()
-        const n = toRender(up, axes)
-        const f = placeCentre(s.focus.position, origin, s.scaleExp, axes)
-        const off: V3 = [x - tx, y - ty, z - tz]
-        const kept = keepAboveGround(off, n, (tx - f[0]) * n[0] + (ty - f[1]) * n[1] + (tz - f[2]) * n[2])
-        if (kept !== off) c.object.position.set(tx + kept[0], ty + kept[1], tz + kept[2])
+      if (!s.walking && !eye.current && s.focus !== null && surfaceUp(s.focus) !== null) {
+        const earth = earthInRender(drawnAnchor, s.scaleExp, s.anchorPlane, s.axes())
+        const raised = earth && zoomGroundClamp([x, y, z], [tx, ty, tz], earth.centre, groundRadiusCells(s.focus.position, s.scaleExp))
+        if (raised) c.object.position.set(raised[0], raised[1], raised[2])
       }
     }
 

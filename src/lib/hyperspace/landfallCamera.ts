@@ -12,24 +12,32 @@
  * at 2^49, where Earth is 97 cells in radius, the same offset was deep inside
  * the planet (owner's queue item 44, found 2026-12-10).
  *
- * Two rules fix it, both decided here in plain numbers so they can be tested
- * without a canvas:
+ * Three rules fix it, all decided here in plain numbers so they can be
+ * tested without a canvas:
  *
  * - The reframe onto a surface point stands the camera up from the ground:
  *   along the outward radial at the point (Earth's centre through the point),
- *   tilted LANDFALL_TILT_DEG toward the viewer's side for a 3/4 look, so the
- *   point sits mid screen with the planet's curve and limb behind it.
- * - A zoom with a surface point in view never leaves the camera under the
- *   ground: the camera keeps its distance and its bearing round the point,
- *   and only its elevation is raised, to at least GROUND_MIN_ELEVATION_DEG
- *   above the ground's tangent plane at the point. Everything above the
- *   tangent plane is outside the planet, at every zoom.
+ *   leaned LANDFALL_TILT_DEG for a 3/4 look, so the point sits mid screen
+ *   with the planet's curve and limb behind it.
+ * - The camera's up is the screen's (render +y) for every view, so a point
+ *   whose radial points down the screen (Earth's southern part in the usual
+ *   view) cannot be seen from above with the sky up, and about 50 degrees
+ *   down the lean looks straight along the camera's up. Such a point first
+ *   turns the view by 90 degree steps (the arrow keys' turn, kept in the
+ *   view history) until its radial points up the screen (skyTurns).
+ * - A zoom never leaves the camera inside the planet: only when the camera
+ *   ends up inside the ground's sphere, or within GROUND_CLEARANCE_CELLS of
+ *   it, does it rise (same distance, same bearing round the target) to
+ *   GROUND_MIN_ELEVATION_DEG above the ground under the target. An orbit
+ *   that stays outside keeps its angle through every zoom (2026-10-01 rule),
+ *   however low it is.
  *
  * Anything else (a port, a coordinate in ideaspace or in open dataspace,
  * Earth's centre) gets exactly the framing it always had.
  */
 
-import type { Position, ViewAxes } from '../space'
+import type { Quaternion } from 'three'
+import { rotateView, viewAxes, type Position, type RotateDirection, type ViewAxes } from '../space'
 import { onEarthSurface, type FocusLike } from './interest'
 
 export type V3 = [number, number, number]
@@ -45,8 +53,26 @@ const CENTRE = 1n << 84n
 export const LANDFALL_TILT_DEG = 40
 
 /**
- * The least elevation above the ground's tangent plane at the point a zoom
- * leaves the camera at, degrees. At the rig's 26 cell start that is about 9
+ * How far the point's radial may point below the screen's level before the
+ * view turns, degrees. Above it the lean keeps the sky up on screen and the
+ * line of sight at least 30 degrees off the camera's up (the lean's line of
+ * sight is (radial elevation - tilt) off level, and turns about the up axis).
+ */
+export const SKY_MIN_DEG = -20
+
+/** A turned view's radial must point at least this far up the screen, degrees, for a single turn to do. */
+const SKY_TURN_DEG = 20
+
+/**
+ * How near the ground's sphere, in cells, a zoom may leave the camera before
+ * the clamp raises it: about the half cell a target can sit off the point,
+ * and a cell more.
+ */
+export const GROUND_CLEARANCE_CELLS = 1.5
+
+/**
+ * The elevation above the ground's tangent plane under the target that the
+ * zoom clamp raises a camera to, degrees. At the rig's 26 cell start that is about 9
  * cells of clearance; at the orbit's 2 cell minimum, 0.7 cells, still well
  * clear of the near plane.
  */
@@ -145,4 +171,61 @@ export function keepAboveGround(offset: V3, up: V3, targetHeight = 0, minElevati
   const sin = Math.max(-1, need)
   const cos = Math.sqrt(Math.max(0, 1 - sin * sin))
   return [(cos * flat[0] + sin * up[0]) * l, (cos * flat[1] + sin * up[1]) * l, (cos * flat[2] + sin * up[2]) * l]
+}
+
+/** Where the render radial points on screen: its height up the screen, render y, for the view `q`. */
+function upScreen(up: V3, q: Quaternion): number {
+  return toRender(up, viewAxes(q))[1]
+}
+
+/**
+ * The 90 degree turns (rotateView, in order) that bring a surface point's
+ * radial `up` (cyberspace axes, unit length) to point up the screen, so its
+ * landfall framing has the sky up; none when it already points no lower
+ * than SKY_MIN_DEG. One turn when one gets it SKY_TURN_DEG up the screen,
+ * else the two that put its strongest axis straight up.
+ */
+export function skyTurns(up: V3, view: Quaternion): RotateDirection[] {
+  if (upScreen(up, view) >= Math.sin(SKY_MIN_DEG * RAD)) return []
+  const dirs: RotateDirection[] = ['up', 'down', 'left', 'right']
+  let best: RotateDirection[] = []
+  let bestY = -Infinity
+  for (const a of dirs) {
+    const y = upScreen(up, rotateView(view, a))
+    if (y > bestY) { bestY = y; best = [a] }
+  }
+  if (bestY >= Math.sin(SKY_TURN_DEG * RAD)) return best
+  for (const a of dirs) {
+    const qa = rotateView(view, a)
+    for (const b of dirs) {
+      const y = upScreen(up, rotateView(qa, b))
+      if (y > bestY + 1e-9) { bestY = y; best = [a, b] }
+    }
+  }
+  return best
+}
+
+/** The ground's radius at a surface point, in cells at `scaleExp`: its own distance from Earth's centre. */
+export function groundRadiusCells(p: Position, scaleExp: number): number {
+  const v = [p.x - CENTRE, p.y - CENTRE, p.z - CENTRE].map(Number)
+  return Math.hypot(v[0], v[1], v[2]) / 2 ** scaleExp
+}
+
+/**
+ * After a zoom, with a surface point in view: the camera's new place when it
+ * is inside the ground's sphere (Earth's centre `centre`, radius
+ * `groundRadius`, render cells) or within GROUND_CLEARANCE_CELLS of it, else
+ * null, so an orbit outside keeps its angle. The ground under the target is
+ * the sphere's, along the radial through the target.
+ */
+export function zoomGroundClamp(camera: V3, target: V3, centre: V3, groundRadius: number): V3 | null {
+  const fromCentre: V3 = [camera[0] - centre[0], camera[1] - centre[1], camera[2] - centre[2]]
+  if (len(fromCentre) >= groundRadius + GROUND_CLEARANCE_CELLS) return null
+  const t: V3 = [target[0] - centre[0], target[1] - centre[1], target[2] - centre[2]]
+  const tl = len(t)
+  if (!(tl > 0)) return null
+  const up: V3 = [t[0] / tl, t[1] / tl, t[2] / tl]
+  const off: V3 = [camera[0] - target[0], camera[1] - target[1], camera[2] - target[2]]
+  const kept = keepAboveGround(off, up, tl - groundRadius)
+  return kept === off ? null : [target[0] + kept[0], target[1] + kept[1], target[2] + kept[2]]
 }

@@ -2178,8 +2178,9 @@ setCardSlots({
 })
 
 // The page hidden or going away: a barrage's spends held back are written first (flushSpends).
-if (typeof window !== 'undefined') window.addEventListener('pagehide', () => flushSpends())
-if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSpends() })
+// Only where there are listeners to add: a test's stubbed window or document may have none.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('pagehide', () => flushSpends())
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSpends() })
 
 // Development only: the field, for browser probes (never in a production build).
 if (import.meta.env.DEV && typeof window !== 'undefined') {

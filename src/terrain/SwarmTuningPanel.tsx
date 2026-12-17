@@ -24,7 +24,7 @@ export function SwarmTuningPanel(): JSX.Element | null {
   const set = useSwarmTuning.getState().set
   return (
     <div className={`swarm-tune${open ? ' is-open' : ''}`}>
-      <button type="button" className="swarm-tune__toggle" onClick={() => useSwarmTuning.getState().setOpen(!open)} aria-expanded={open} aria-label="Swarm tuning" title="Swarm tuning (preview only)">
+      <button type="button" className="swarm-tune__toggle chamfered" onClick={() => useSwarmTuning.getState().setOpen(!open)} aria-expanded={open} aria-label="Swarm tuning" title="Swarm tuning (preview only)">
         <SlidersHorizontal size={15} strokeWidth={2} aria-hidden />
       </button>
       {open && (

@@ -22327,8 +22327,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The swarm pod's preview tuning (terrain/SwarmTuningPanel.tsx): only on a preview with its grant on, never in
    production. A small sliders button at the left edge, the card opening beside it; white text over a dark glass. */
 .swarm-tune { position: fixed; left: 12px; top: 38%; z-index: 3; display: flex; align-items: flex-start; gap: 6px; pointer-events: auto; }
-.swarm-tune__toggle { width: 34px; height: 34px; display: grid; place-items: center; color: #fff; background: rgba(8, 10, 14, 0.62); border: 1px solid rgba(255, 255, 255, 0.22); clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px); cursor: pointer; }
-.swarm-tune.is-open .swarm-tune__toggle { border-color: #ff9a3c; color: #ffb36b; }
+/* The house chamfer (hud/ui/chamfer.css, class chamfered): its line drawn whole round both cuts. */
+.swarm-tune__toggle { width: 34px; height: 34px; display: grid; place-items: center; color: #fff; background: rgba(8, 10, 14, 0.62); border: 0; --chamfer: 6px; --border-c: rgba(255, 255, 255, 0.22); cursor: pointer; }
+.swarm-tune.is-open .swarm-tune__toggle { --border-c: #ff9a3c; color: #ffb36b; }
 .swarm-tune__card { width: 250px; padding: 10px 12px; background: rgba(8, 10, 14, 0.78); color: #fff; font-size: 11px; letter-spacing: 0.04em; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); display: grid; gap: 6px; }
 .swarm-tune__row { display: grid; grid-template-columns: 92px 1fr 38px; align-items: center; gap: 6px; }
 .swarm-tune__row input { width: 100%; accent-color: #ff9a3c; }

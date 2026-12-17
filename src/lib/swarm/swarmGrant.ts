@@ -15,10 +15,11 @@
  * not been changed since), and LIVE again when the grant was what switched it
  * to LOCAL.
  *
- * Nothing done under the grant is ever recorded or published: a strike and the
- * aiming wall change the field only (store/useTerrain.ts, the grant's
- * sandbox), and the Missile blueprint is never given for a granted pod (lib/
- * blueprint/gameBlueprint.ts MISSILE_GIFT).
+ * Nothing done under the grant is ever published: a strike and the aiming
+ * wall are kept on this device (a reload keeps them; owner, 2026-12-17), and
+ * the preview's hold below keeps them there; the wall yields nothing and no
+ * strike counts in MINING (store/useTerrain.ts); the Missile blueprint is
+ * never given for a granted pod (lib/blueprint/gameBlueprint.ts MISSILE_GIFT).
  *
  * And on a preview origin where the grant is on, or ever was, this device
  * publishes nothing more of its own (`swarmHeld`): no TERRAIN layer, no
@@ -44,7 +45,7 @@ const UNDO_KEY = 'onosendai:swarm-grant-undo'
 /** This origin has held the grant: kept for good, `?swarm=0` included. */
 const HELD_KEY = 'onosendai:swarm-held'
 /** How many test missiles a grant gives (and tops back up to). */
-export const TEST_MISSILES = 300
+export const TEST_MISSILES = 3000
 
 let granted = false
 /** Whether this page's address asked for the grant (and so for LOCAL). */

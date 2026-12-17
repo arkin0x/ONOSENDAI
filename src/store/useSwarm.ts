@@ -26,8 +26,8 @@
  * store/useTerrain.ts strike, strikes within STRIKE_COALESCE_MS sharing one
  * write; its loose blocks float as Quarry Charge drops (store/useQuarry.ts).
  *
- * Under the preview grant (lib/swarm/swarmGrant.ts) a strike changes the field only, never recorded, and nothing
- * counts in MINING (store/useTerrain.ts strike, the grant's sandbox): nothing done under it can ever be published.
+ * Under the preview grant (lib/swarm/swarmGrant.ts) a strike is kept on the device (a reload keeps the craters), and
+ * nothing counts in MINING (store/useTerrain.ts strike); nothing of a preview that held the grant is ever published.
  *
  * The tour writes nothing (store/tourBuilds.ts): there missiles fly and burst,
  * nothing is spent and nothing written. A missile launched in another field or
@@ -370,7 +370,7 @@ export function flushStrikes(): void {
   const taken = useTerrain.getState().strike(cells)
   for (const i of shown) noteImpact(i)
   if (!taken.length) return
-  // The preview grant's strikes (its sandbox) count for nothing in MINING (review of #1301).
+  // The preview grant's strikes count for nothing in MINING (review of #1301).
   const real = taken.filter((t) => !t.test).length
   if (real) noteMining({ type: 'strike', cells: real }, s.owner)
   const o = s.world.origin

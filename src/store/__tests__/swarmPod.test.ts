@@ -6,9 +6,9 @@
  * that finds no block bursts in the air and writes nothing; strikes write
  * through your own layer with no inventory and no mining credit, loose blocks
  * floating as drops, and destroyed cells never read as mined; the tour writes
- * nothing. Under the preview grant nothing is recorded at all (the grant's
- * sandbox), the wall mints nothing, and `?swarm=0` undoes what the grant did
- * (review of #1301).
+ * nothing. Under the preview grant strikes and the wall are kept on the
+ * device (a reload keeps them) and never published (the preview's hold), the
+ * wall mints nothing, and `?swarm=0` undoes the grant's bar (review of #1301).
  */
 
 import 'fake-indexeddb/auto'
@@ -32,7 +32,8 @@ vi.mock('../terrainShare', async (orig) => {
   return { ...real, othersHomeHere: (key: string, not: readonly string[] = []) => (homes.others ? homes.others(key, not) : real.othersHomeHere(key, not)) }
 })
 // The preview's host (lib/blueprint/devGrant.ts): a test has no location, which reads as production.
-vi.mock('../../lib/blueprint/devGrant', async (orig) => ({ ...(await orig<typeof import('../../lib/blueprint/devGrant')>()), previewHost: () => true }))
+const host = vi.hoisted(() => ({ preview: true }))
+vi.mock('../../lib/blueprint/devGrant', async (orig) => ({ ...(await orig<typeof import('../../lib/blueprint/devGrant')>()), previewHost: () => host.preview }))
 vi.mock('../../lib/relay', () => ({
   publishMany: vi.fn(async (events: unknown[]) => { relay.published.push(...events); return { ok: true } }),
   publish: vi.fn(async (e: unknown) => { relay.published.push(e); return { ok: true } }),
@@ -42,7 +43,7 @@ vi.mock('../../lib/relay', () => ({
 
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { destroyedIn, flushSpends, grantedSwarm, sandboxed, setTerrainSession, strikeResists, terrainSession, useTerrain } from '../useTerrain'
+import { destroyedIn, flushSpends, forgetWallsForTest, grantedSwarm, sandboxed, setTerrainSession, strikeResists, terrainSession, useTerrain } from '../useTerrain'
 import { SPEND_BATCH_MS, inventoryRecordFor, inventorySettled, setInventoryDeps } from '../inventorySync'
 import { useQuarry } from '../useQuarry'
 import { setTouring } from '../tourBuilds'
@@ -58,7 +59,7 @@ import { terrainCursor } from '../../lib/terrain/terrainCursor'
 import { LAUNCH_EVERY_MS, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, planStrike, seeded } from '../../lib/swarm/swarmRules'
 import { PATH_FLOATS } from '../../lib/swarm/swarmFlight'
 import { useSwarmTuning } from '../../lib/swarm/swarmTuning'
-import { setSwarmGrantForTest } from '../../lib/swarm/swarmGrant'
+import { setSwarmGrantForTest, swarmHeld } from '../../lib/swarm/swarmGrant'
 import { solid } from '../../lib/terrain/blocks'
 import type { Position } from '../../lib/space'
 
@@ -123,7 +124,17 @@ beforeEach(async () => {
   as(A)
 })
 
-afterEach(() => { resetSwarmForTest(); vi.useRealTimers(); setSwarmGrantForTest(false); homes.others = null })
+afterEach(() => { resetSwarmForTest(); vi.useRealTimers(); setSwarmGrantForTest(false); homes.others = null; host.preview = true })
+
+/** A reload: TERRAIN closed, the page gone, the field read again from what the device kept (the wall's cells too). */
+async function reload(): Promise<void> {
+  await T().exit()
+  setTerrainSession(null)
+  useTerrain.setState({ active: false, loading: false })
+  forgetWallsForTest()
+  await T().enter()
+  await settle()
+}
 
 describe('LAUNCH (DESIGN §1.2)', () => {
   it('spins up for 3 s with nothing spent, then fires every 50 ms exactly, right then left, one missile each', async () => {
@@ -371,8 +382,9 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
     expect(T().inventory.missiles).toBe(10 - left)
     const bursts = swarmImpacts.list.filter((i) => i.burst && i.blocks.length === 0).length
     expect(bursts).toBeGreaterThan(0)
-    // Under the preview grant nothing is recorded at all (the lone block's strike included): the open sky wrote nothing.
-    expect(pendingOps()).toBe(before)
+    // The open sky wrote nothing: only the lone block's strike is recorded (on the device; the preview is held).
+    const struck = swarmImpacts.list.filter((i) => !i.burst).reduce((n, i) => n + i.blocks.length, 0)
+    expect(pendingOps()).toBe(before + struck)
   })
 
   it('griefing: your own blocks and the commons never resist; rule A resists nothing', async () => {
@@ -404,7 +416,7 @@ describe('the preview grant: nothing it does can publish (review of #1301)', () 
     const o = terrainSession!.world.origin
     return [Number(HEAD.x - o.x), Number(HEAD.y - o.y), Number(HEAD.z - o.z)]
   }
-  /** The aiming wall `ahead` cells along +X from your head: the cells it holds (the grant's sandbox). */
+  /** The aiming wall `ahead` cells along +X from your head: the cells it holds (kept as the wall's). */
   function wallAt(ahead: number): Array<[number, number, number]> {
     const h = head()
     terrainCursor.eye = h
@@ -419,12 +431,13 @@ describe('the preview grant: nothing it does can publish (review of #1301)', () 
   }
   const layersPublished = (): number => relay.published.filter((e) => (e as { kind?: number }).kind === 33339).length
 
-  it('under the grant, the WALL and a barrage change the field only: no op, no row, no stat; LIVE on publishes nothing', async () => {
+  it('under the grant, the WALL and a barrage are kept on the device: a reload keeps them; no stat; LIVE on publishes nothing', async () => {
     await openWithPod(10)
     const s = terrainSession!
     setSwarmGrantForTest(true)
-    const before = pendingOps(), waiting = T().waiting
-    expect(wallAt(4).length).toBeGreaterThan(0)
+    const before = pendingOps()
+    const wall = wallAt(4)
+    expect(wall.length).toBeGreaterThan(0)
     const g = aimDownAt(12, 12)
     useSwarmTuning.getState().set({ scatter: 0 })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
@@ -432,22 +445,25 @@ describe('the preview grant: nothing it does can publish (review of #1301)', () 
     vi.advanceTimersByTime(3000)
     flushStrikes()
     vi.useRealTimers()
-    // Struck in the field ...
+    // Struck, and recorded on the device like any strike (owner, 2026-12-17: a refresh must keep the craters) ...
     expect(s.world.blockCs(...g)).toBe(EMPTY)
-    // ... and nothing recorded: no op, nothing waiting to be shared, no destroyed row, nothing in MINING.
-    expect(pendingOps()).toBe(before)
-    expect(T().waiting).toBe(waiting)
-    expect((await destroyedIn(s.world.slotAtCs(...g)!.key)).size).toBe(0)
+    expect(pendingOps()).toBeGreaterThan(before + wall.length)
+    // ... destroyed (never read as mined), and nothing in MINING.
+    expect((await destroyedIn(s.world.slotAtCs(...g)!.key)).has(s.world.locate(...g).cell)).toBe(true)
     expect(counter('missiles')).toBe(0)
     expect(counter('struck')).toBe(0)
-    // LIVE on: nothing of it goes out.
+    // LIVE on: the preview is held, so nothing of it goes out.
     useCyberspace.setState({ live: true })
+    expect(swarmHeld()).toBe(true)
     await settle(200)
     expect(layersPublished()).toBe(0)
-    // The control: a strike without the grant is recorded (the measure above can see one).
-    setSwarmGrantForTest(false)
-    T().strike([{ at: groundAt(20, 20), loose: false }])
-    expect(pendingOps()).toBe(before + 1)
+    useCyberspace.setState({ live: false })
+    // A reload: the crater and the wall are still there.
+    await reload()
+    const r = terrainSession!
+    expect(r.world.blockCs(...g)).toBe(EMPTY)
+    for (const c of wall) expect(r.world.blockCs(...c)).toBeGreaterThan(EMPTY)
+    expect(wall.every((c) => sandboxed(r, c))).toBe(true)
   })
 
   it('the WALL mints nothing: common blocks only; mined, blasted, struck or smashed, it yields nothing', async () => {
@@ -459,7 +475,7 @@ describe('the preview grant: nothing it does can publish (review of #1301)', () 
     for (const c of cells) expect([1, 2, 5, 9]).toContain(s.world.blockCs(...c))
     const counts = { ...T().inventory.counts }
     const before = pendingOps()
-    // Mined: gone, carrying nothing.
+    // Mined: gone, recorded, carrying nothing.
     expect(T().mine({ cell: cells[0], normal: [-1, 0, 0], distance: 3 })).toBe(true)
     expect(s.world.blockCs(...cells[0])).toBe(EMPTY)
     // Blasted: carrying nothing.
@@ -467,7 +483,7 @@ describe('the preview grant: nothing it does can publish (review of #1301)', () 
     expect(blasted.every((b) => b.carry === 0)).toBe(true)
     // Smashed: refused, so no recipe is ever compiled from it.
     expect(T().clear([cells[2]])).toBe('Nothing to smash.')
-    // Struck with the grant off: still the sandbox's, a test drop that carries nothing when picked up.
+    // Struck with the grant off: still the wall's, a test drop that carries nothing when picked up.
     setSwarmGrantForTest(false)
     const struck = T().strike([{ at: cells[3], loose: true }])
     expect(struck).toHaveLength(1)
@@ -479,29 +495,46 @@ describe('the preview grant: nothing it does can publish (review of #1301)', () 
     expect(useQuarry.getState().collectDrops([drop])).toBe(0)
     expect(useQuarry.getState().drops).toHaveLength(0)
     expect(T().inventory.counts).toEqual(counts)
-    expect(pendingOps()).toBe(before)
+    expect(pendingOps()).toBeGreaterThan(before)
+    // After a reload too: what is left of it still yields nothing.
+    await reload()
+    const r = terrainSession!
+    const left = cells.slice(4).filter((c) => sandboxed(r, c))
+    expect(left.length).toBeGreaterThan(0)
+    expect(T().mine({ cell: left[0], normal: [-1, 0, 0], distance: 3 })).toBe(true)
+    expect(T().blast([left[1] ?? left[0]]).every((b) => b.carry === 0)).toBe(true)
+    expect(T().inventory.counts).toEqual(counts)
   })
 
-  it('?swarm=0, then LIVE: the grant left nothing to publish; its wall is gone with the field', async () => {
+  it('?swarm=0 and a reload on that preview: the wall is still there and yields nothing; LIVE publishes nothing (held for good)', async () => {
     await openWithPod(10)
     setSwarmGrantForTest(true)
     const cells = wallAt(4)
-    const was = cells.map((c) => c)
-    const before = pendingOps()
-    expect(before).toBe(pendingOps())
-    // `?swarm=0` is a new page: the grant off, the field read again from what was kept.
-    setSwarmGrantForTest(false)
-    await T().exit()
-    setTerrainSession(null)
-    useTerrain.setState({ active: false, loading: false })
-    await T().enter()
-    await settle()
+    // `?swarm=0` is a new page: the grant off, the hold kept (swarmGrant.ts markSwarmHeld), the field read again.
+    setSwarmGrantForTest(false, false, { held: true })
+    await reload()
     const s = terrainSession!
-    expect(was.some((c) => sandboxed(s, c))).toBe(false)
-    expect(pendingOps()).toBe(0)
+    expect(cells.every((c) => sandboxed(s, c))).toBe(true)
     useCyberspace.setState({ live: true })
+    expect(swarmHeld()).toBe(true)
     await settle(200)
     expect(layersPublished()).toBe(0)
+  })
+
+  it('production: no grant, no wall, never held; a strike is an ordinary edit, kept and waiting to be shared', async () => {
+    host.preview = false
+    await openWithPod(10)
+    setSwarmGrantForTest(true)
+    terrainCursor.eye = [0, 0, 0]
+    terrainCursor.look = [1, 0, 0]
+    expect(T().testWall(4)).toBe(0)
+    expect(swarmHeld()).toBe(false)
+    const g = groundAt(14, 14)
+    const waiting = T().waiting
+    const out = T().strike([{ at: g, loose: false }])
+    expect(out).toHaveLength(1)
+    expect(out[0].test).toBeUndefined()
+    expect(T().waiting).toBeGreaterThan(waiting)
   })
 
   it('?swarm=0 undoes the grant: the bar as it was, and LIVE again when the grant switched it off', () => {
@@ -642,12 +675,12 @@ describe('a strike is drawn at once, standing still (owner, 2026-12-17: "the vis
     expect(fireAndSee(groundAt(12, 12))).toEqual({ gone: true, moved: true, dirty: true })
   })
 
-  it('ground under the preview grant (drawn only, never recorded): drawn at once too', async () => {
+  it('ground under the preview grant (kept on the device, never published): drawn at once too', async () => {
     await openWithPod(10)
     setSwarmGrantForTest(true)
     const before = pendingOps()
     expect(fireAndSee(groundAt(12, 12))).toEqual({ gone: true, moved: true, dirty: true })
-    expect(pendingOps()).toBe(before)
+    expect(pendingOps()).toBeGreaterThan(before)
   })
 
   it('the WALL under the grant: its block struck goes at once, and the wall itself showed at once', async () => {
@@ -719,6 +752,31 @@ describe('a strike is drawn at once, standing still (owner, 2026-12-17: "the vis
     expect(terrainSession!.world.blockCs(...hit)).toBe(id)
     expect(terrainSession!.version).toBe(version)
     expect(swarmImpacts.list.at(-1)?.burst).toBe(true)
+  })
+})
+
+describe('a real strike is kept (owner, 2026-12-17: "refreshing returns it to its prior state")', () => {
+  it('struck, written to the device, read again after a reload: still gone; and it waits for the settle like mining', async () => {
+    await openWithPod(10)
+    const s = terrainSession!
+    const g = groundAt(16, 16)
+    const key = s.world.slotAtCs(...g)!.key
+    const cell = s.world.locate(...g).cell
+    const waiting = T().waiting
+    const out = T().strike([{ at: g, loose: false }])
+    expect(out).toHaveLength(1)
+    expect(out[0].test).toBeUndefined()
+    expect(s.world.blockCs(...g)).toBe(EMPTY)
+    // In the normal settle path: a change waiting to be shared (published on LIVE, like mining, when not held).
+    expect(T().waiting).toBeGreaterThan(waiting)
+    // The op is on the device.
+    const kept = await readKept(s.db!, s.owner, [key])
+    expect(JSON.stringify(kept)).toContain(key)
+    await reload()
+    const r = terrainSession!
+    expect(r.world.slotByKey(key)).not.toBeNull()
+    expect(r.world.blockCs(...g)).toBe(EMPTY)
+    expect((await destroyedIn(key)).has(cell)).toBe(true)
   })
 })
 

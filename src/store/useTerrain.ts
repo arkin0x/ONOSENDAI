@@ -74,7 +74,7 @@ import {
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
-import { compilerGranted } from '../lib/blueprint/devGrant'
+import { compilerGranted, previewHost } from '../lib/blueprint/devGrant'
 import { TEST_MISSILES, whenSwarmScanned, noteForcedLocal, noteGrantBar, swarmAskedThisVisit, swarmGranted, swarmLocalDone, takeForcedLocal, takeGrantBar } from '../lib/swarm/swarmGrant'
 import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareItem'
 import { flaresHeld } from '../lib/flare/flareGrant'
@@ -271,14 +271,14 @@ export interface TerrainState {
    * publish from (DRAW_RING round you), a chunk you can build in, a cell holding a block. Carries nothing and counts
    * nothing as mined: each cell's `carry` is what a drop would hold (0 for nothing), and the cells not coming back as
    * a drop are kept as destroyed for the survey card (DESIGN §1.5). The tour writes nothing. Under the preview grant,
-   * and on any cell the grant's sandbox left, it changes the field only, never recorded: those rows come back `test`,
-   * their drops carrying nothing (review of #1301).
+   * and on any cell the aiming wall left, it is recorded on the device all the same (a reload keeps it) and never
+   * published (the preview's hold): those rows come back `test`, their drops carrying nothing, every cell destroyed.
    */
   /**
    * The preview's aiming wall (DESIGN-2026-12-16 §2.5): a wall of common blocks `ahead` cells in front of you, square
    * to where you look, for the swarm pod to be tried on. Only on a preview build with its grant on, and only while
-   * LOCAL. In the field only (the grant's sandbox): never recorded, never carried, never smashed into a prize. Returns
-   * how many blocks it set.
+   * LOCAL. Recorded on the device like any edit (a reload keeps it), never published (the preview's hold), and its
+   * cells kept as the wall's: never carried, never smashed into a prize. Returns how many blocks it set.
    */
   testWall: (ahead?: number) => number
   strike: (cells: ReadonlyArray<{ at: readonly [number, number, number]; loose: boolean }>) => Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; test?: boolean }>
@@ -769,10 +769,10 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const at = s.world.locate(dx, dy, dz)
     if (lockedHere(s, at.slot)) { get().say(NEWER_NEEDED); return false }
     if (!surveyShown(s, at.slot)) { get().say('Survey this chunk first.'); return false }
-    // The preview grant's sandbox (the aiming wall): it goes, in the field only, and yields nothing (review of #1301, H2).
+    // The preview grant's aiming wall: it goes, recorded like any edit, and yields nothing (review of #1301, H2).
     if (sandboxed(s, hit.cell)) {
       const gone = s.world.setCs(dx, dy, dz, EMPTY)
-      if (gone) sandbox(s, [gone])
+      if (gone) record(s, gone)
       return !!gone
     }
     // What is yours in that cell: someone else's block mined is gone for you (and for whoever ranks you first), never carried; the base you were shown is.
@@ -1031,7 +1031,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (!s || !look || !eye || !swarmGranted() || useCyberspace.getState().live || tourBuildsNothing()) return 0
     // Square to the look along the ground: 17 wide, 11 tall, the middle level with the eye, in common blocks only
     // (Gridstone, Basaltine, Umberslate, Rustband): no rare block, and no Prismite, so no column of it is a recipe.
-    // In the field only (the grant's sandbox): never recorded, never carried, never smashed into anything.
+    // Recorded on the device, never published (the preview's hold); never carried, never smashed into anything.
     const fl = Math.hypot(look[0], look[2]) || 1
     const fx = look[0] / fl, fz = look[2] / fl
     const rx = -fz, rz = fx
@@ -1045,7 +1045,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       const change = s.world.setCs(x, y, z, id)
       if (change) changes.push(change)
     }
-    sandbox(s, changes)
+    recordMany(s, changes)
+    markWall(s, changes)
     return changes.length
   },
 
@@ -1053,8 +1054,9 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const s = terrainSession
     const out: Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; test?: boolean }> = []
     if (!s || tourBuildsNothing()) return out
-    // Under the preview grant, LIVE or LOCAL: the field only, never recorded (the grant's sandbox; review of #1301, H1).
-    // A loose block still floats, as a test drop that carries nothing (`test`, its kind for the look).
+    // Under the preview grant: recorded on the device like any strike, so a reload keeps the craters (owner,
+    // 2026-12-17), never published (the preview's hold, swarmGrant.ts swarmHeld), carrying nothing and counted in no
+    // MINING stat. A loose block still floats, as a test drop that carries nothing (`test`, its kind for the look).
     const test = swarmGranted()
     const changes: Change[] = []
     const head = offsetOf(s, headNow())
@@ -1073,21 +1075,21 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       const change = s.world.setCs(c[0], c[1], c[2], EMPTY)
       if (!change) continue
       changes.push(change)
+      noteDug(s.owner, change.chunk)
       if (test || left) {
         const k = kindId(id)
         out.push({ at: [c[0], c[1], c[2]], id, carry: k === 255 ? 0 : k, loose, test: true })
+        // Carries nothing: destroyed, so it never reads as mined on the survey card.
+        const l = gone.get(change.chunk) ?? []; l.push(change.cell); gone.set(change.chunk, l)
         continue
       }
-      noteDug(s.owner, change.chunk)
       const k = yours > EMPTY ? kindId(yours) : 0
       const carry = k === 255 ? 0 : k
       out.push({ at: [c[0], c[1], c[2]], id, carry, loose })
       // Destroyed: no drop comes back for it, so it never reads as mined.
       if (!loose || carry <= 0) { const l = gone.get(change.chunk) ?? []; l.push(change.cell); gone.set(change.chunk, l) }
     }
-    // Each change has its row in `out`, in order: the sandbox's kept in the field, the rest recorded.
-    sandbox(s, changes.filter((_, i) => out[i].test))
-    recordMany(s, changes.filter((_, i) => !out[i].test))
+    recordMany(s, changes)
     for (const [chunk, list] of gone) noteDestroyed(s, chunk, list)
     return out
   },
@@ -1106,10 +1108,10 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       if (id <= EMPTY) continue
       const at = s.world.locate(c[0], c[1], c[2])
       if (lockedHere(s, at.slot) || !surveyShown(s, at.slot)) continue
-      // The preview grant's sandbox (the aiming wall): gone in the field only, carrying nothing (review of #1301, H2).
+      // The preview grant's aiming wall: gone, recorded with the rest, carrying nothing (review of #1301, H2).
       if (sandboxed(s, c)) {
         const gone = s.world.setCs(c[0], c[1], c[2], EMPTY)
-        if (gone) { sandbox(s, [gone]); out.push({ at: [c[0], c[1], c[2]], id, carry: 0 }) }
+        if (gone) { changes.push(gone); out.push({ at: [c[0], c[1], c[2]], id, carry: 0 }) }
         continue
       }
       // What is yours in that cell: someone else's block taken is gone for you, never carried; the base you were shown is.
@@ -1273,48 +1275,72 @@ function recordMany(s: TerrainSession, changes: readonly Change[]): void {
 }
 
 /**
- * The preview grant's sandbox (lib/swarm/swarmGrant.ts; review of #1301, H1 and H2): what a strike or the aiming wall
- * changes while the grant is on is drawn in the field only. It is never recorded (no op, no layer, no row, no destroyed
- * cell, no mining stat), so nothing done under the grant can ever be published, LIVE or later, and a reload (or
- * `?swarm=0`) puts the ground back. Each cell holds the block the sandbox left there: while it still shows that, it
- * yields nothing (mined, blasted, struck) and nothing is smashed from it, so the wall mints nothing.
+ * The preview grant's aiming wall (lib/swarm/swarmGrant.ts; review of #1301, H2): its blocks are recorded in your
+ * layer on this device like any edit (owner, 2026-12-17: craters and the wall must survive a reload), and nothing of a
+ * preview that held the grant is ever published (swarmGrant.ts swarmHeld: the hold is for good on that origin). The
+ * cells it filled are kept too, per identity, next to it on the device: while a cell still shows the block the wall
+ * left there it yields nothing (mined, blasted, struck) and nothing is smashed from it, so the wall mints nothing,
+ * after a reload as well. Only ever on a preview host.
  */
-const sandboxOf = new WeakMap<TerrainSession, Map<string, Map<number, number>>>()
+const WALL_KEY = 'onosendai:swarm-wall:'
+const walls = new Map<string, Map<string, Map<number, number>>>()
 
-/**
- * Keep `changes` in the field only, as the grant's sandbox, and draw them now: the field's version moves on, so the
- * chunks they touched are meshed again on the next frame (scene/TerrainLayer.tsx looks at its chunks only when it
- * moves). Without it a struck block went on showing until you crossed into another chunk, though missiles already flew
- * through it (owner, 2026-12-17: "the visuals were not updated").
- */
-function sandbox(s: TerrainSession, changes: readonly Change[]): void {
-  if (!changes.length) return
-  const all = sandboxOf.get(s) ?? new Map<string, Map<number, number>>()
-  sandboxOf.set(s, all)
-  for (const c of changes) {
-    const m = all.get(c.chunk) ?? new Map<number, number>()
-    m.set(c.cell, c.id)
-    all.set(c.chunk, m)
-  }
-  s.version++
+/** The wall's cells for `owner` (chunk, then cell, then the block it left), read from the device the first time. */
+function wallOf(owner: string): Map<string, Map<number, number>> | null {
+  if (!previewHost()) return null
+  const had = walls.get(owner)
+  if (had) return had
+  const w = new Map<string, Map<number, number>>()
+  try {
+    const raw = localStorage.getItem(WALL_KEY + owner)
+    if (raw) for (const [chunk, cells] of Object.entries(JSON.parse(raw) as Record<string, Array<[number, number]>>)) w.set(chunk, new Map(cells))
+  } catch { /* none kept: none to hold back */ }
+  walls.set(owner, w)
+  return w
 }
 
-/** Whether a cell (cs offsets) shows what the grant's sandbox left there. */
+function keepWall(owner: string, w: Map<string, Map<number, number>>): void {
+  try {
+    const out: Record<string, Array<[number, number]>> = {}
+    for (const [chunk, m] of w) if (m.size) out[chunk] = [...m]
+    if (Object.keys(out).length) localStorage.setItem(WALL_KEY + owner, JSON.stringify(out))
+    else localStorage.removeItem(WALL_KEY + owner)
+  } catch { /* kept for this visit */ }
+}
+
+/** The wall's blocks, just recorded, kept as the wall's. */
+function markWall(s: TerrainSession, changes: readonly Change[]): void {
+  const w = wallOf(s.owner)
+  if (!w || !changes.length) return
+  for (const c of changes) {
+    const m = w.get(c.chunk) ?? new Map<number, number>()
+    m.set(c.cell, c.id)
+    w.set(c.chunk, m)
+  }
+  keepWall(s.owner, w)
+}
+
+/** Whether a cell (cs offsets) still shows the block the aiming wall left there. */
 export function sandboxed(s: TerrainSession, cell: readonly [number, number, number] | readonly number[]): boolean {
-  const all = sandboxOf.get(s)
-  if (!all) return false
+  const w = wallOf(s.owner)
+  if (!w || !w.size) return false
   const at = s.world.locate(cell[0], cell[1], cell[2])
   if (!at.slot) return false
-  const left = all.get(at.slot.key)?.get(at.cell)
+  const left = w.get(at.slot.key)?.get(at.cell)
   return left !== undefined && s.world.blockCs(cell[0], cell[1], cell[2]) === left
 }
 
-/** A recorded change is a real edit: its cell leaves the sandbox. */
+/** A change recorded over a wall cell: the cell is no longer the wall's. */
 function unsandbox(s: TerrainSession, changes: readonly Change[]): void {
-  const all = sandboxOf.get(s)
-  if (!all) return
-  for (const c of changes) all.get(c.chunk)?.delete(c.cell)
+  const w = wallOf(s.owner)
+  if (!w || !w.size) return
+  let any = false
+  for (const c of changes) if (w.get(c.chunk)?.delete(c.cell)) any = true
+  if (any) keepWall(s.owner, w)
 }
+
+/** For tests: the walls read again from the device, as a reload would. */
+export function forgetWallsForTest(): void { walls.clear() }
 
 /** The destroyed cells per chunk this field has read or made (DESIGN §1.5), by field. */
 const destroyedOf = new WeakMap<TerrainSession, Map<string, Set<number>>>()

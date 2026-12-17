@@ -34,9 +34,8 @@ import { useBlueprints } from '../store/useBlueprints'
 import { prizeName, setToyProjector, usePrizePick } from '../store/usePrizePick'
 import { keepOwnTable } from '../lib/carried'
 import { authorColour } from '../lib/authorColour'
-import { compilerModel } from '../lib/blueprint/compilerModel'
-import { quarryModel } from '../lib/blueprint/quarryModel'
-import { isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize } from '../lib/blueprint/gameCard'
+import { toyModelFor } from '../lib/blueprint/toyModel'
+import { isFlarePrize } from '../lib/blueprint/gameCard'
 import { flareModel } from '../lib/flare/flareModel'
 import { RING_MAX } from '../lib/blueprint/smash'
 import { prizeChime } from '../lib/blueprint/smashSound'
@@ -92,7 +91,7 @@ function glow(): CanvasTexture | null {
   return glowTexture
 }
 
-/** A toy's model: the prize's own shard (its maker counts for its carried parts), or the Compiler. */
+/** A toy's model: the prize's own shard (its maker counts for its carried parts), or the tool's built-in one (toyModel.ts). */
 function useToyModel(toy: ToyRow): ShardModel | null {
   const [tool, setTool] = useState<ShardModel | null>(null)
   const sno = useMemo(() => {
@@ -103,10 +102,11 @@ function useToyModel(toy: ToyRow): ShardModel | null {
   useEffect(() => {
     if (toy.prize.type !== 'tool') return
     if (isFlarePrize(toy.prize)) { setTool(flareModel(toy.prize.block)); return }
-    // The swarm pod and its missiles have no model yet (phase 1): their card and row show the pod's mark instead.
-    if (isPodPrize(toy.prize) || isMissilePrize(toy.prize)) return
+    // The swarm pod stands as the Hex Hive (owner, 2026-12-17); the missiles have no model, so their toy shows none.
+    const read = toyModelFor(toy.prize)
+    if (!read) return
     let live = true
-    void (isQuarryPrize(toy.prize) ? quarryModel() : compilerModel()).then((m) => { if (live) setTool(m) })
+    void read().then((m) => { if (live) setTool(m) })
     return () => { live = false }
   }, [toy])
   return sno ?? tool

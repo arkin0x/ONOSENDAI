@@ -63,7 +63,7 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useTerrain } from '../../store/useTerrain'
 import { useToast } from '../../store/useToast'
 import { useBagOpen } from '../../terrain/bagOpen'
-import { CATCH_UP_MAX, batchBlueprintUnlocks, dismissBlueprintBatch, catchUpCards, catchUpDone, holdBlueprintUnlocks, raiseBlueprintUnlock, resetBlueprintUnlocks, runBlueprintCatchUp, useBlueprintUnlock } from '../../store/blueprintUnlock'
+import { CATCH_UP_MAX, batchBlueprintUnlocks, markUnlockPlayed, orderQueue, dismissBlueprintBatch, catchUpCards, catchUpDone, holdBlueprintUnlocks, raiseBlueprintUnlock, resetBlueprintUnlocks, runBlueprintCatchUp, useBlueprintUnlock } from '../../store/blueprintUnlock'
 import { COMPILER_CARD_ID, COMPILER_FOUND, COMPILER_GIFT, QUARRY_CARD_ID, grantCompilerIfDue, grantQuarryIfDue } from '../../lib/blueprint/gameBlueprint'
 import { FERROVEIN, GLOWCORE, RUSTBAND } from '../../lib/blueprint/recipes'
 import { fullView } from '../../lib/blueprint/format'
@@ -748,5 +748,56 @@ describe('storage that keeps nothing (full, or refusing)', () => {
     expect(runBlueprintCatchUp(pk, [card(pk, 1), card(pk, 2)], () => '')).toBe(false)
     expect(waiting()).toEqual([`${pk}/1`])
     expect(catchUpDone(pk)).toBe(false)
+  })
+})
+
+describe('tool blueprints first (owner, 2026-12-17: "tool blueprints should be prioritized over all others")', () => {
+  const tool = (owner: string, id: string): string => `${owner}/game:${id}`
+
+  it('raised together under one hold, the tools come up first, Compiler, Quarry Charge, Beacon Flare, Swarm Pod, Missile, then the rest as they came', () => {
+    const release = holdBlueprintUnlocks()
+    for (const k of ['h/aa', tool('h', 'missile'), 'h/bb', tool('h', 'swarm-pod'), tool('h', 'compiler'), tool('h', 'beacon-flare'), tool('h', 'quarry-charge')]) raiseBlueprintUnlock({ rowKey: k, owner: 'h', found: k })
+    release()
+    expect(waiting()).toEqual([tool('h', 'compiler'), tool('h', 'quarry-charge'), tool('h', 'beacon-flare'), tool('h', 'swarm-pod'), tool('h', 'missile'), 'h/aa', 'h/bb'])
+  })
+
+  it('a tool raised after others are waiting goes ahead of them, but never ahead of the one on screen', () => {
+    raiseBlueprintUnlock({ rowKey: 'w/aa', owner: 'w', found: 'aa' })
+    raiseBlueprintUnlock({ rowKey: 'w/bb', owner: 'w', found: 'bb' })
+    markUnlockPlayed('w/aa')
+    raiseBlueprintUnlock({ rowKey: tool('w', 'swarm-pod'), owner: 'w', found: 'pod' })
+    expect(waiting()).toEqual(['w/aa', tool('w', 'swarm-pod'), 'w/bb'])
+    raiseBlueprintUnlock({ rowKey: tool('w', 'compiler'), owner: 'w', found: 'compiler' })
+    expect(waiting()).toEqual(['w/aa', tool('w', 'compiler'), tool('w', 'swarm-pod'), 'w/bb'])
+  })
+
+  it('orderQueue keeps the order of everything that is not a tool', () => {
+    const u = (rowKey: string, played = false) => ({ rowKey, owner: 'o', found: '', played })
+    expect(orderQueue([u('o/3'), u('o/1'), u(tool('o', 'missile')), u('o/2')]).map((x) => x.rowKey)).toEqual([tool('o', 'missile'), 'o/3', 'o/1', 'o/2'])
+  })
+
+  it('a batch (TAKE ALL) puts its tools first and numbers them so; the tools are kept within the cap of 8', () => {
+    const end = batchBlueprintUnlocks()
+    for (let i = 0; i < 10; i++) raiseBlueprintUnlock({ rowKey: `b/${i}`, owner: 'b', found: `f${i}` })
+    raiseBlueprintUnlock({ rowKey: tool('b', 'swarm-pod'), owner: 'b', found: 'pod' })
+    raiseBlueprintUnlock({ rowKey: tool('b', 'compiler'), owner: 'b', found: 'compiler' })
+    end()
+    expect(waiting()).toEqual([tool('b', 'compiler'), tool('b', 'swarm-pod'), 'b/4', 'b/5', 'b/6', 'b/7', 'b/8', 'b/9'])
+    const q = useBlueprintUnlock.getState().queue
+    expect(q[0].of).toEqual({ n: 1, total: 8 })
+    expect(q[1].of).toEqual({ n: 2, total: 8 })
+  })
+
+  it('the catch-up: the tools first, always among the 8, then the most recent of the rest, oldest first', () => {
+    const card = (rowKey: string, at: number, source = 'found') => ({ rowKey, owner: 'c', source, at })
+    const finds = [...Array(10).keys()].map((i) => card(`c/${i}`, 2000 + i))
+    // The tools held long before every find.
+    const tools = [card(tool('c', 'swarm-pod'), 10, 'game'), card(tool('c', 'compiler'), 30, 'game'), card(tool('c', 'quarry-charge'), 20, 'game')]
+    const due = catchUpCards([...finds, ...tools], 'c')
+    expect(due.map((c) => c.rowKey)).toEqual([tool('c', 'compiler'), tool('c', 'quarry-charge'), tool('c', 'swarm-pod'), 'c/5', 'c/6', 'c/7', 'c/8', 'c/9'])
+    const a = fresh()
+    expect(runBlueprintCatchUp(a, [card(`${a}/x`, 5000), { ...card(tool(a, 'swarm-pod'), 10, 'game'), owner: a }, { ...card(`${a}/y`, 4000), owner: a }].map((c) => ({ ...c, owner: a })), () => '')).toBe(true)
+    expect(waiting()).toEqual([tool(a, 'swarm-pod'), `${a}/y`, `${a}/x`])
+    expect(useBlueprintUnlock.getState().queue[0].of).toEqual({ n: 1, total: 3 })
   })
 })

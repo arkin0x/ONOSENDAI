@@ -11,8 +11,9 @@
  * | 1 | MENU | App's own menu button, moved here in TERRAIN by styles.css; this row draws its plate |
  * | 2 | CHAT | ChatDock's folded chip, moved here likewise; this row draws its plate |
  * | 3 | the star: SAVED (T), gold while where you are is saved | terrain/savedChunksUi.ts (T, G + Space) |
- * | 4 and 5 | empty, kept so nothing moves: GO (was VIEW) is MAIN's only mode button (owner, 2026-12-03); in VIEW the mode button stands here | hud/TouchControls.tsx |
- * | 6 | the pinned blueprint (`), only while one is pinned; STOP, only while the walk is still being proved, in column 5 then | store/pinnedBlueprint.ts; the pad's STOP (store/useWalk.ts stopPressed) |
+ * | 4 | empty, kept so nothing moves: GO (was VIEW) is MAIN's only mode button (owner, 2026-12-03) | |
+ * | 5 | STOP, only while the walk is still being proved; VIEW's STOP and RESET in the same column | the pad's STOP (store/useWalk.ts stopPressed); hud/TouchControls.tsx |
+ * | 6 | the pinned blueprint (`), only while one is pinned | store/pinnedBlueprint.ts |
  * | 7 | BAG (I), out of the hotbar; VIEW's row has it in the same column | the inventory sheet (useTerrain setSheet) |
  * | 8 and 9 | GO, the mode you are in, lit; a tap goes to VIEW | store/viewToggle.ts: the pad's TERRAIN mode block is gone from MAIN |
  *
@@ -76,8 +77,7 @@ function DockStop(): JSX.Element {
 /**
  * Columns 4 and 5, kept empty so nothing moves (owner, 2026-12-03: "there's a hop button at the bottom of the screen in
  * main mode. We don't need this. The view button is all we need"). The dim way back to the ring that stood here went:
- * VIEW is MAIN's only mode button. In VIEW these same columns are held empty too, for HOP HERE (hud/TouchControls.tsx
- * reservedSlot).
+ * VIEW is MAIN's only mode button. STOP stands in column 5 while the walk is proved (DockStop), over this cell.
  */
 function DockBack(): JSX.Element {
   return <span className="terraindock__cell terraindock__cell--back" aria-hidden />
@@ -155,8 +155,9 @@ export function DockBag(): JSX.Element {
 /**
  * The pinned blueprint (`), just left of BAG, there only while a blueprint is pinned (owner, 2026-12-17: "the pinned
  * blueprint button can go left of the bag button under the hotbar when it is present"), lit while its sheet is up
- * (store/pinnedBlueprint.ts). Its column is STOP's: with a pin, STOP stands a column further left (styles.css), so
- * neither ever covers the other and nothing moves while you walk. MAIN's row and VIEW's alike (hud/TouchControls.tsx).
+ * (store/pinnedBlueprint.ts). Column 6 is its own: STOP stands in column 5, pin or no pin (styles.css), so neither
+ * covers the other and nothing moves when the pin comes or goes, STOP up or not. MAIN's row and VIEW's alike
+ * (hud/TouchControls.tsx).
  */
 export function DockPinned(): JSX.Element | null {
   const rowKey = usePinnedBlueprint((s) => s.rowKey)

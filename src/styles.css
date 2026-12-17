@@ -20546,21 +20546,20 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terraindock__btn--star { grid-column: 3; color: var(--accent, #00e5ff); }
 /* Gold only while the chunk you are in or the gibson you stand on is saved (owner, 2026-12-03). */
 .terraindock__btn--star.is-saved { color: #ffd84d; }
-.terraindock__cell--stop { grid-column: 6; display: block; height: var(--dock-row); }
+/* STOP in column 5, so column 6 is the pinned blueprint's (DockPinned): neither moves when the other comes or goes. */
+.terraindock__cell--stop { grid-column: 5; display: block; height: var(--dock-row); }
 .terraindock__btn--stop { width: 100%; flex-direction: column; gap: 2px; font-size: 7px; letter-spacing: 0.1em; color: #ffb020; --border-c: rgba(255, 176, 32, 0.7); }
 /* Green in MAIN's row and VIEW's alike (owner, 2026-12-07): VIEW's row is not inside .terrainview, whose --terrain left
    it white there, so the root's TERRAIN colour. */
 .terraindock__btn--bag { grid-column: 7; color: var(--terrain-mode); --border-c: rgba(var(--terrain-mode-rgb), 0.5); }
 .terraindock__btn--view { grid-column: 8 / span 2; }
 /* The pinned blueprint (`), just left of BAG, only while one is pinned (TerrainDock.tsx DockPinned; owner, 2026-12-17),
-   in BAG's mint. The column is STOP's: with a pin, MAIN's STOP and VIEW's STOP stand one column further left (in VIEW
-   that column is HOP HERE's, which is never up while that STOP is), so neither covers the other. */
+   in BAG's mint. Column 6 is its own: MAIN's STOP and VIEW's STOP and RESET stand in column 5, pin or no pin, so
+   nothing moves when the pin comes or goes. */
 .terraindock__btn--pinned { grid-column: 6; color: var(--terrain-mode); --border-c: rgba(var(--terrain-mode-rgb), 0.5); }
-/* One row, always: STOP's cell in column 5 lies over the empty cell held for HOP HERE, and without a row of its own the
-   grid would open a second row for one of them, dropping the row's right end (measured: BAG fell 44px). */
+/* One row, always: STOP's cell in column 5 lies over the empty cells of columns 4 and 5 (DockBack), and without a row of
+   its own the grid would open a second row for one of them, dropping the row's right end (measured: BAG fell 44px). */
 .terraindock > * { grid-row: 1; }
-.terraindock:has(> .terraindock__btn--pinned) > .terraindock__cell--stop { grid-column: 5; }
-.app:has(.terraindock--view > .terraindock__btn--pinned) .touchops.touchops--viewdock > .touchops__cancel:not(.touchops__recall) { grid-column: 5; }
 /* GO: MAIN's mode button says the mode you are in, lit in TERRAIN's mint as DOWN's GRAVITY face is (owner, 2026-12-11:
    "while in GO mode the VIEW button was supposed to be GO with an appropriate icon that is not footsteps. probably a
    person silhouette. and green, like the gravity on button color"), as VIEW's own is lit in VIEW's yellow there. */
@@ -20812,8 +20811,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .app .touchops.touchops--viewdock > .touchops__commit { grid-column: 8 / span 2; grid-row: 1; }
 /* RECALL in MAIN's STOP column, so MAIN's BAG keeps column 7 in VIEW too (owner, 2026-12-05: "view mode needs the bag
-   button too"; TouchControls.tsx). */
-.app .touchops.touchops--viewdock > .touchops__cancel { grid-column: 6; grid-row: 1; min-width: 0; padding: 0; display: flex; align-items: center; justify-content: center; }
+   button too"; TouchControls.tsx), and column 6 is the pinned blueprint's (TerrainDock.tsx DockPinned). */
+.app .touchops.touchops--viewdock > .touchops__cancel { grid-column: 5; grid-row: 1; min-width: 0; padding: 0; display: flex; align-items: center; justify-content: center; }
 /* Its word for a screen reader only: the icon and the key show (TouchControls.tsx). */
 .touchops__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Hidden in its place over the placing cards: VIEW with a placement lined up, RECALL with the cursor on you

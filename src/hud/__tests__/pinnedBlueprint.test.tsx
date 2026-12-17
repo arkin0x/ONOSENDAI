@@ -50,6 +50,8 @@ import { pinBlueprint, pinnedList, togglePinned, unpinBlueprint, usePinnedBluepr
 import { BlueprintRow, cardViews } from '../blueprint/BlueprintsModal'
 import { PinnedBlueprint } from '../blueprint/PinnedBlueprint'
 import { DockPinned } from '../../terrain/TerrainDock'
+import { useEscape } from '../../hooks/useEscape'
+import { useTerrain } from '../../store/useTerrain'
 
 const ARR: Arrangement = { size: [2, 1, 1], cells: Uint16Array.from([1, 42]) }
 let me = ''
@@ -228,6 +230,67 @@ describe('` and the button left of BAG', () => {
     expect(btn()).toBeUndefined()
     await sheet.unmount()
     await dock.unmount()
+  })
+})
+
+/** A window on the modal layer, as SecretModal or another EXAMINE registers (hooks/useEscape). */
+function OtherModal(): null {
+  useEscape('modal', true, () => {})
+  return null
+}
+
+describe('` never opens over another window', () => {
+  it('over another modal it does nothing and leaves the key alone; over the bag alone it opens', async () => {
+    const a = made('Arch', SEEN_SINCE + 1)
+    hold([a])
+    pinBlueprint(a.rowKey)
+    const m = await mount(createElement(PinnedBlueprint))
+    const other = await mount(createElement(OtherModal))
+    expect(key('Backquote').prevented).toBe(false)
+    await settled()
+    expect(sheetOf(m)).toBeUndefined()
+    // The bag is on the modal layer too. Open, with another window over it: two windows, and nothing opens.
+    useTerrain.setState({ sheet: true })
+    const bag = await mount(createElement(OtherModal))
+    expect(key('Backquote').prevented).toBe(false)
+    // The bag alone: the sheet comes up over it.
+    await other.unmount()
+    expect(key('Backquote').prevented).toBe(true)
+    await settled()
+    expect(sheetOf(m)).toBeDefined()
+    // Up, ` always puts it away.
+    key('Backquote')
+    await settled()
+    expect(sheetOf(m)).toBeUndefined()
+    useTerrain.setState({ sheet: false })
+    await bag.unmount()
+    await m.unmount()
+  })
+})
+
+describe('the sheet keeps its view', () => {
+  it('your own blueprint switched to MAKER reopens in MAKER; a new pin opens as a finder sees it', async () => {
+    const a = made('Arch', SEEN_SINCE + 1)
+    const b = made('Bridge', SEEN_SINCE + 2)
+    hold([b, a])
+    pinBlueprint(a.rowKey)
+    const m = await mount(createElement(PinnedBlueprint))
+    togglePinned()
+    await settled()
+    expect(sheetOf(m)?.props['data-as']).toBe('finder')
+    await m.press(/MAKER:/)
+    expect(sheetOf(m)?.props['data-as']).toBe('maker')
+    togglePinned()
+    await settled()
+    togglePinned()
+    await settled()
+    expect(sheetOf(m)?.props['data-as']).toBe('maker')
+    togglePinned()
+    pinBlueprint(b.rowKey)
+    togglePinned()
+    await settled()
+    expect(sheetOf(m)?.props['data-as']).toBe('finder')
+    await m.unmount()
   })
 })
 

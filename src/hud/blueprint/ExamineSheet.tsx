@@ -223,16 +223,20 @@ function partsOf(view: FinderView): Array<[number, number]> {
 /** Where the strip was scrolled, CSS pixels. */
 export interface StripScroll { left: number; top: number }
 
+/** Whose view the sheet shows: what a finder gets, or (your own blueprint) every block as you made it. */
+export type SheetView = 'finder' | 'maker'
+
 /**
- * A sheet whose scroll is kept by its holder (the pinned blueprint, store/pinnedBlueprint.ts): where it opens, and told
- * where it is scrolled to from then on.
+ * A sheet whose place is kept by its holder (the pinned blueprint, store/pinnedBlueprint.ts): where it opens, scrolled
+ * and in which view, and told of every scroll and every switch from then on.
  */
-export interface KeptScroll { at: StripScroll | null; save: (at: StripScroll) => void }
+export interface KeptScroll { at: StripScroll | null; save: (at: StripScroll) => void; view?: SheetView; saveView?: (view: SheetView) => void }
 
 export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprint; maker?: ExamineMaker; onClose: () => void; keep?: KeptScroll }): JSX.Element {
   useModalStack(true, onClose)
   const reduced = useReducedMotion()
-  const [as, setAs] = useState<'finder' | 'maker'>('finder')
+  const [as, setAsHere] = useState<SheetView>(() => keep?.view ?? 'finder')
+  const setAs = (v: SheetView): void => { setAsHere(v); keep?.saveView?.(v) }
   const asMaker = !!maker && as === 'maker'
   // What a finder gets, whichever view is drawn: the settings and the meter always speak of it.
   const finder = bp.view

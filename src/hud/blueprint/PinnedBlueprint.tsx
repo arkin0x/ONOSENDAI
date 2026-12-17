@@ -12,7 +12,9 @@
 
 import { useEffect } from 'react'
 import { closeAndRecapture } from '../../hooks/useMouseLock'
-import { closePinned, keepPinnedScroll, togglePinned, usePinnedBlueprint } from '../../store/pinnedBlueprint'
+import { modalCount } from '../../hooks/useEscape'
+import { closePinned, keepPinnedScroll, keepPinnedView, togglePinned, usePinnedBlueprint } from '../../store/pinnedBlueprint'
+import { useTerrain } from '../../store/useTerrain'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useGame } from '../../store/useGame'
 import { useWorkshop } from '../../store/useWorkshop'
@@ -21,15 +23,29 @@ import { BlueprintExamine, cardViews } from './BlueprintsModal'
 /** The key that shows and hides the pinned blueprint. */
 export const PINNED_KEY = 'Backquote'
 
-/** What the ` key does: the sheet up, or down with the mouse taken back as I closing the bag does. */
+/**
+ * Whether the pinned sheet may come up now: over nothing, or over the bag alone (BAG > BLUEPRINTS is where it is
+ * pinned), never over another window (another EXAMINE, a message, an action, a notice, a find). As VIEW's I asks
+ * (terrain/Hotbar.tsx ViewHotbar): the modal layer and what is open with aria-modal, the bag's own sheet aside.
+ */
+export function pinnedMayOpen(): boolean {
+  const bag = useTerrain.getState().sheet
+  if (modalCount() > (bag ? 1 : 0)) return false
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return true
+  return [...document.querySelectorAll('[aria-modal="true"]')].every((el) => !!el.closest?.('.terrain-sheet'))
+}
+
+/** What the ` key does: the sheet down, with the mouse taken back as I closing the bag does, or up where it may come up. */
 export function pinnedByKey(): boolean {
   if (usePinnedBlueprint.getState().open) { closeAndRecapture(closePinned); return true }
+  if (!pinnedMayOpen()) return false
   return togglePinned()
 }
 
 /**
  * ` anywhere but in a field (CHAT's box, a search, any input): never with a modifier, never held down to repeat, and
- * not over the workshop's bench or a game, which answer their own keys. Nothing pinned, and it is left alone.
+ * not over the workshop's bench or a game, which answer their own keys. It opens over the bag, never over another
+ * window (pinnedMayOpen), and always closes its own sheet. Nothing pinned, and it is left alone.
  */
 export function usePinnedKey(): void {
   useEffect(() => {
@@ -40,6 +56,8 @@ export function usePinnedKey(): void {
       if (t?.closest?.('input, textarea, select, [contenteditable="true"]')) return
       if (useWorkshop.getState().open || useGame.getState().session) return
       if (!usePinnedBlueprint.getState().rowKey) return
+      // Another window up (not the bag): the key is that window's, and nothing opens over it.
+      if (!usePinnedBlueprint.getState().open && !pinnedMayOpen()) return
       ev.preventDefault(); ev.stopImmediatePropagation()
       if (!ev.repeat) pinnedByKey()
     }
@@ -56,7 +74,7 @@ export function PinnedBlueprint(): JSX.Element | null {
   const card = useBlueprints((s) => (rowKey ? s.cards.find((c) => c.rowKey === rowKey) : undefined))
   const views = card && !card.archived ? cardViews(card) : null
   if (!open || !card || !views) return null
-  // Read once as it opens: where it was scrolled when it was last put away.
-  const at = usePinnedBlueprint.getState().scroll
-  return <BlueprintExamine key={rowKey} card={card} views={views} onClose={closePinned} keep={{ at, save: keepPinnedScroll }} />
+  // Read once as it opens: where it was scrolled, and in which view, when it was last put away.
+  const { scroll: at, view } = usePinnedBlueprint.getState()
+  return <BlueprintExamine key={rowKey} card={card} views={views} onClose={closePinned} keep={{ at, save: keepPinnedScroll, view, saveView: keepPinnedView }} />
 }

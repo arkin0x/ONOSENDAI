@@ -11,11 +11,13 @@
  *   the pinned card's EXAMINE sheet itself (hud/blueprint/PinnedBlueprint.tsx).
  * - Where the sheet was scrolled is kept while the pin stands, so closing and
  *   opening it lands exactly where it was (owner: "any scroll location should be
- *   preserved"). Memory only: a reload opens it at its start.
+ *   preserved"), and so is its view, FINDER or MAKER, on your own blueprint.
+ *   Memory only: a reload opens it at its start, as a finder sees it.
  * - A pinned card archived or deleted takes its pin with it.
  */
 
 import { create } from 'zustand'
+import type { SheetView } from '../hud/blueprint/ExamineSheet'
 import { useBlueprints } from './useBlueprints'
 import { personalList } from './personalLists'
 
@@ -33,9 +35,11 @@ interface PinnedState {
   open: boolean
   /** Where its sheet was last scrolled; null for its start. */
   scroll: SheetScroll | null
+  /** Which view its sheet was last in, FINDER or MAKER (your own blueprint's switch). */
+  view: SheetView
 }
 
-export const usePinnedBlueprint = create<PinnedState>(() => ({ owner: '', rowKey: '', open: false, scroll: null }))
+export const usePinnedBlueprint = create<PinnedState>(() => ({ owner: '', rowKey: '', open: false, scroll: null, view: 'finder' }))
 
 export const pinnedList = personalList<string>({
   name: PINNED_BLUEPRINT_LIST,
@@ -48,21 +52,21 @@ export const pinnedList = personalList<string>({
   show: (rowKey, owner) => {
     const was = usePinnedBlueprint.getState()
     const same = was.owner === owner && was.rowKey === rowKey
-    usePinnedBlueprint.setState({ owner, rowKey, open: same && was.open, scroll: same ? was.scroll : null })
+    usePinnedBlueprint.setState({ owner, rowKey, open: same && was.open, scroll: same ? was.scroll : null, view: same ? was.view : 'finder' })
   },
 })
 
 /** Pin `rowKey`, in place of any pin before it. */
 export function pinBlueprint(rowKey: string): void {
   if (!rowKey || usePinnedBlueprint.getState().rowKey === rowKey) return
-  usePinnedBlueprint.setState({ rowKey, open: false, scroll: null })
+  usePinnedBlueprint.setState({ rowKey, open: false, scroll: null, view: 'finder' })
   pinnedList.save(rowKey)
 }
 
 /** No pin. */
 export function unpinBlueprint(): void {
   if (!usePinnedBlueprint.getState().rowKey) return
-  usePinnedBlueprint.setState({ rowKey: '', open: false, scroll: null })
+  usePinnedBlueprint.setState({ rowKey: '', open: false, scroll: null, view: 'finder' })
   pinnedList.save('')
 }
 
@@ -91,6 +95,11 @@ export function keepPinnedScroll(at: SheetScroll): void {
   const was = usePinnedBlueprint.getState().scroll
   if (was && was.left === at.left && was.top === at.top) return
   usePinnedBlueprint.setState({ scroll: { left: at.left, top: at.top } })
+}
+
+/** Which view the pinned sheet is in now. */
+export function keepPinnedView(view: SheetView): void {
+  if (usePinnedBlueprint.getState().view !== view) usePinnedBlueprint.setState({ view })
 }
 
 /**

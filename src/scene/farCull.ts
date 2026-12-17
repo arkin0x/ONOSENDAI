@@ -415,11 +415,13 @@ export class FarCull {
     if (e.dotted) { if (e.glint) this.glintsStale = true; else this.stale = true }
     if (e.boxed) this.boxesStale = true
     shownAgain(e)
+    // Its glint's slot is freed by the glints (it is no longer dotted); added again, it takes a new one.
+    e.glintSlot = -1
   }
 
   /** Every shard shown again, and no dots or boxes: the pass is going away. */
   restore(): void {
-    for (const e of this.entries) shownAgain(e)
+    for (const e of this.entries) { shownAgain(e); e.glintSlot = -1 }
     this.dots.fill(null)
     this.dotCount = 0
     this.boxes.fill(null)

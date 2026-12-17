@@ -293,7 +293,8 @@ export function FarShardDots(): JSX.Element {
     const gp = glintPoints.current
     if (gp) {
       if (gp.geometry !== glintBuf.geometry) gp.geometry = glintBuf.geometry
-      const anyGlints = g.used > 0
+      // Drawn while any slot is: a freed slot's width 0 must reach the GPU (three sends nothing for points it does not draw).
+      const anyGlints = g.slots > 0
       if (gp.visible !== anyGlints) gp.visible = anyGlints
     }
     const p = points.current

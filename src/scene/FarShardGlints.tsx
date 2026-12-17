@@ -511,13 +511,18 @@ export const GLINT_CHANGES_MAX = 64
  *   changes: only the shards that came and went. One that is shown again
  *   frees its slot (its width set to 0, which the shader skips); if it led a
  *   group, the lowest key left in the group leads it now and eases its flare
- *   in. One that is hidden takes a free slot and joins the first leader
- *   within GROUP_PX of it, or leads itself and eases in. Nothing is grouped
- *   again, nothing is sorted, no list is built.
+ *   in. Its own star goes at once: its shard is drawn again in that frame (4
+ *   px across), as when zooming in hands a glint back, and a fade would keep
+ *   a slot alive after its shard is gone. One that is hidden takes a free
+ *   slot and joins the group of the first glint within GROUP_PX of it, or
+ *   leads itself and eases in. Nothing is grouped again, nothing is sorted,
+ *   no list is built; groups follow the camera only on the slow path.
  *
  * Each frame the hidden shards' glints follow their shards (a landing), and
- * only the slots that changed are sent. A frame where nothing changed writes
- * and allocates nothing.
+ * only the slots that changed are sent, merged with any not sent yet (three
+ * sends nothing for points it does not draw, so the points are drawn while
+ * any slot is in use: `slots`). A frame where nothing changed writes and
+ * allocates nothing.
  */
 export class FarGlints {
   buf: GlintBuffers
@@ -676,7 +681,7 @@ export class FarGlints {
     glintsRampUntil(now + GLINT_RAMP_MS)
   }
 
-  /** A hidden shard's glint in slot `i`: where it is, its colour and width, and its group (the first leader within GROUP_PX, or its own). */
+  /** A hidden shard's glint in slot `i`: where it is, its colour and width, and its group (that of the first glint within GROUP_PX, or its own). */
   private place(i: number, e: FarCullEntry, eye: GlintEye, now: number): void {
     const b = this.buf
     const p = e.at!.position
@@ -697,10 +702,10 @@ export class FarGlints {
         dx /= len; dy /= len; dz /= len
         const pos = b.positions
         for (let o = 0; o < this.high; o++) {
-          if (o === i || this.keys[o] === null || this.lead[o] !== o) continue
+          if (o === i || this.keys[o] === null || this.keys[o] === undefined) continue
           const ox = pos[o * 3]! - eye.x, oy = pos[o * 3 + 1]! - eye.y, oz = pos[o * 3 + 2]! - eye.z
           const ol = Math.sqrt(ox * ox + oy * oy + oz * oz)
-          if (ol > 0 && (dx * ox + dy * oy + dz * oz) / ol >= near) { leader = o; break }
+          if (ol > 0 && (dx * ox + dy * oy + dz * oz) / ol >= near) { leader = this.lead[o]!; break }
         }
       }
     }
@@ -754,6 +759,11 @@ export class FarGlints {
     this.hi = this.posHi = this.sizeHi = -1
   }
 
+  /** The end of the used part: the points are drawn while it is over 0, so freed slots are sent too. */
+  get slots(): number {
+    return this.high
+  }
+
   /** Slot `i`'s key, or null (for the tests). */
   keyAt(i: number): string | null {
     return this.keys[i] ?? null
@@ -773,9 +783,17 @@ function sendRange(geometry: BufferGeometry, name: string, lo: number, hi: numbe
   const attr = geometry.getAttribute(name) as BufferAttribute
   let r = ranges.get(attr)
   if (!r) ranges.set(attr, (r = { start: 0, count: 0 }))
-  r.start = lo * attr.itemSize
-  r.count = (hi - lo + 1) * attr.itemSize
+  let start = lo * attr.itemSize
+  let end = (hi + 1) * attr.itemSize
+  // Ranges not sent yet (three sends them, then clears them, only while the points are drawn): merged in, never dropped.
   const list = attr.updateRanges
+  for (let k = 0; k < list.length; k++) {
+    const p = list[k]!
+    if (p.start < start) start = p.start
+    if (p.start + p.count > end) end = p.start + p.count
+  }
+  r.start = start
+  r.count = end - start
   if (list.length !== 1 || list[0] !== r) { list.length = 0; list.push(r) }
   attr.needsUpdate = true
 }

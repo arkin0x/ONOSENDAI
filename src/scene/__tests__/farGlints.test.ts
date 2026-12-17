@@ -687,6 +687,8 @@ describe('the hand-off from a shard to its glint', () => {
     g.frame(cull, eyeAt(30), 1000)
     expect(g.used).toBe(8)
     const attr = (a: string) => g.buf.geometry.getAttribute(a) as BufferAttribute
+    // Sent, as three sends a drawn frame's ranges and clears them.
+    for (const a of ATTRS) attr(a).clearUpdateRanges()
     const before = Object.fromEntries(ATTRS.map((a) => [a, attr(a).version]))
     const e = cull.entries[3]!
     e.at!.position.set(1, 2, 3)
@@ -814,6 +816,98 @@ describe('shards crossing 2 px a few at a time (the fast path)', () => {
     expect(g.used).toBe(GLINT_CHANGES_MAX + 10)
     expect(g.buf.base).toBe(2000)
     expect(g.buf.geometry.drawRange.count).toBe(GLINT_CHANGES_MAX + 10)
+  })
+})
+
+describe('freed slots and remounts', () => {
+  /** What the GPU holds of each attribute, sent as three sends it: the pending ranges, or all of it, then the ranges cleared. */
+  function gpu(g: FarGlints) {
+    const held = new Map<string, Float32Array>()
+    const seen = new Map<string, number>()
+    return {
+      send(): void {
+        for (const name of ATTRS) {
+          const attr = g.buf.geometry.getAttribute(name) as BufferAttribute
+          const arr = attr.array as Float32Array
+          let h = held.get(name)
+          if (!h || h.length !== arr.length) { h = new Float32Array(arr.length); held.set(name, h); seen.set(name, -1) }
+          if (attr.version === seen.get(name)) continue
+          if (attr.updateRanges.length === 0) h.set(arr)
+          for (const r of attr.updateRanges) h.set(arr.subarray(r.start, r.start + r.count), r.start)
+          attr.clearUpdateRanges()
+          seen.set(name, attr.version)
+        }
+      },
+      steps: () => held.get('aSteps')!,
+    }
+  }
+
+  it('leaves no ghost: every glint freed while the points were not drawn, then one shard hidden again, only its slot drawn', () => {
+    publishCulledGlints([], undefined)
+    const cull = new FarCull()
+    const g = new FarGlints()
+    const big = cube('gb', 46), small = cube('gs', 2)
+    const list = Array.from({ length: 10 }, (_, i) => liveEntry(cull, `g${i}`, i === 7 ? small : big, [i * 0.01, 0, 0], 2 ** -10))
+    const card = gpu(g)
+    const step = (d: number, t: number) => { cull.frame({ x: 0, y: 0, z: d }, PROJ, 100_000); g.frame(cull, eyeAt(d), t) }
+    // Far: all ten glints, sent.
+    step(200, 1000)
+    expect(g.used).toBe(10)
+    card.send()
+    // Near: every shard drawn again, every slot freed; the points still drawn, so the freed widths will be sent.
+    step(0.5, 1100)
+    expect(g.used).toBe(0)
+    expect(g.slots).toBe(10)
+    // Not sent (as if the points were not drawn), and the small one hidden again.
+    step(10, 1200)
+    expect(list.map((e) => e.hidden)).toEqual(list.map((_, i) => i === 7))
+    card.send()
+    const live = [...card.steps().subarray(0, g.slots)].map((w, i) => (w > 0 ? i : -1)).filter((i) => i >= 0)
+    expect(live).toEqual([list[7]!.glintSlot])
+  })
+
+  it('a shard hidden after the far pass is mounted again gets its glint (its old slot let go)', () => {
+    publishCulledGlints([], undefined)
+    const cull = new FarCull()
+    const e = liveEntry(cull, 'again', cube('again', 2), [0, 0, 0], 2 ** -10)
+    const g1 = new FarGlints()
+    cull.frame({ x: 0, y: 0, z: 200 }, PROJ, 100_000)
+    g1.frame(cull, eyeAt(200), 1000)
+    expect(e.glintSlot).toBeGreaterThanOrEqual(0)
+    // FarShardDots gone (restore) and back with a new pass: first drawn, then hidden again on the fast path.
+    cull.restore()
+    expect(e.glintSlot).toBe(-1)
+    const g2 = new FarGlints()
+    cull.frame({ x: 0, y: 0, z: 0.5 }, PROJ, 100_000)
+    g2.frame(cull, eyeAt(0.5), 2000)
+    expect(g2.used).toBe(0)
+    cull.frame({ x: 0, y: 0, z: 200 }, PROJ, 100_000)
+    g2.frame(cull, eyeAt(200), 2100)
+    expect(glintKeys(g2)).toEqual(['again'])
+    // Taken out of the pass, its slot is let go too.
+    cull.remove(e)
+    expect(e.glintSlot).toBe(-1)
+  })
+
+  it('a new glint near any glint of a group joins that group, not only near its leader', () => {
+    publishCulledGlints([], undefined)
+    const cull = new FarCull()
+    const g = new FarGlints()
+    // At 100 away one group is about 0.46 across: j1 is near j0, j2 near j1 but not j0.
+    const tiny = cube('jt', 2)
+    const lead = liveEntry(cull, 'j0', tiny, [0, 0, 0], 2 ** -20)
+    const follow = liveEntry(cull, 'j1', tiny, [0.35, 0, 0], 2 ** -20)
+    const late = liveEntry(cull, 'j2', tiny, [0.7, 0, 0], 2 ** -20)
+    late.at!.visible = false
+    cull.frame({ x: 0, y: 0, z: 100 }, PROJ, 100_000)
+    g.frame(cull, eyeAt(100), 1000)
+    expect(g.leaderOf(follow.glintSlot)).toBe(lead.glintSlot)
+    late.at!.visible = true
+    cull.frame({ x: 0, y: 0, z: 100 }, PROJ, 100_000)
+    g.frame(cull, eyeAt(100), 1100)
+    expect(g.buf.base).toBe(1000)
+    expect(g.leaderOf(late.glintSlot)).toBe(lead.glintSlot)
+    expect(g.buf.catches[0][late.glintSlot * 4 + 3]).toBe(0)
   })
 })
 

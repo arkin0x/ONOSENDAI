@@ -76,15 +76,21 @@ export const IMPACT_LONG = 1.5 * 0.85
  * The impact flash against the strike's roll (owner, 2026-12-17: "I want the hot core of the explosion to be larger.
  * scale it with the d6 roll too!"), each against the 12-16 sizes times IMPACT_GROW: the white-hot core 1.6 times at a 1
  * growing to 2.4 at a 6; the orange flash round it 1.15 to 1.4. The flash is never taller than FLASH_CAP_1 of the
- * screen at a 1, FLASH_CAP_6 at a 6 (between, by the roll): at 15% a 6's bigger flash was cut to a 1's from about 17
- * cells in, so the cap grows with it.
+ * screen at a 1, FLASH_CAP_6 at a 6 (between, by the roll). After his test of f2574d09 ("the explosions still look
+ * small when im very close"), 45% to 60%: up close an explosion keeps its size in the world, and only a hit closer
+ * than NEAR_FULL cells (within a cell or so of your eye) shrinks and fades. Its white-hot core stays a disc inside it.
  */
 export const CORE_AT_1 = 1.6
 export const CORE_AT_6 = 2.4
 export const FLASH_AT_1 = 1.15
 export const FLASH_AT_6 = 1.4
-export const FLASH_CAP_1 = 0.15
-export const FLASH_CAP_6 = 0.22
+export const FLASH_CAP_1 = 0.45
+export const FLASH_CAP_6 = 0.6
+/** Cells from the eye: nearer than NEAR_FADE an impact flash is gone, from NEAR_FULL on it is whole (was 2 and 6). */
+export const NEAR_FADE = 0.75
+export const NEAR_FULL = 2
+/** The fireball's band between the white core and the orange edge (owner, after f2574d09: "a teensy bit more orange"). */
+export const FIREBALL_MID = '#ff8a2a'
 
 /** The impact flash's life, and the debris's, s. */
 const IMPACT_FLASH_S = 0.32 * IMPACT_LONG
@@ -366,10 +372,10 @@ const FLASH_VERTEX = /* glsl */ `
     // Drawn a little toward the eye, so the block it hits does not cut it.
     float far = length(mv.xyz);
     // A hit right beside you never fills the view: within a few cells it shrinks and fades out.
-    vClose = smoothstep(2.0, 6.0, far / max(cell, 1e-4));
-    size *= 0.35 + 0.65 * vClose;
+    vClose = smoothstep(${NEAR_FADE.toFixed(2)}, ${NEAR_FULL.toFixed(2)}, far / max(cell, 1e-4));
+    size *= 0.5 + 0.5 * vClose;
     mv.xyz *= 1.0 - min(1.0 * cell, far * 0.5) / max(far, 1e-4);
-    // Never taller than 15% of the screen at a 1, 22% at a 6, however close (DESIGN §2.4; review of #1301).
+    // Never taller than 45% of the screen at a 1, 60% at a 6, however close (DESIGN §2.4; owner, 2026-12-17).
     float cap = aKind > 0.5 ? mix(${FLASH_CAP_1.toFixed(2)}, ${FLASH_CAP_6.toFixed(2)}, r6) : ${FLASH_CAP_1.toFixed(2)};
     float most = cap * max(-mv.z, 1e-3) / projectionMatrix[1][1];
     mv.xy += position.xy * min(size * cell, most);
@@ -379,6 +385,7 @@ const FLASH_VERTEX = /* glsl */ `
 
 const FLASH_FRAGMENT = /* glsl */ `
   uniform float uRing;
+  uniform vec3 uMid;
   uniform float uCalm;
   varying vec2 vUv;
   varying float vT;
@@ -393,8 +400,10 @@ const FLASH_FRAGMENT = /* glsl */ `
     float halo = exp(-r2 * 6.0) * 0.45;
     vec3 c;
     if (vKind > 0.5) {
-      // The impact: a white core in an orange halo, and on a desktop a thin ring spreading.
-      c = (vec3(1.0, 0.96, 0.9) * core * 2.2 + vec3(1.0, 0.42, 0.08) * halo * 1.1) * fade;
+      // The impact: a white-hot disc, the band round it orange (FIREBALL_MID) rather than yellow-white, in an orange
+      // halo, and on a desktop a thin ring spreading. The disc is the core sharpened; what it gives up is the band.
+      float hot = core * core * (3.0 - 2.0 * core);
+      c = (vec3(1.0, 0.96, 0.9) * hot * 2.2 + uMid * max(0.0, core - hot) * 2.6 + vec3(1.0, 0.42, 0.08) * halo * 1.1) * fade;
       float d = sqrt(r2);
       float x = (d - mix(0.2, 0.95, vT)) / 0.04;
       c += vec3(1.0, 0.85, 0.7) * exp(-x * x) * uRing * (1.0 - vT) * 0.6;
@@ -527,7 +536,7 @@ function makeFx(budget: SwarmBudget): Fx {
   const trail = new ShaderMaterial({ vertexShader: RIBBON_VERTEX, fragmentShader: TRAIL_FRAGMENT, uniforms: { ...path(), uLen: { value: TRAIL_S }, uWidth: { value: 0.03 }, uSmoke: { value: 0 } }, side: DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, toneMapped: false, ...NO_BLOOM_BLEND })
   const smoke = new ShaderMaterial({ vertexShader: RIBBON_VERTEX, fragmentShader: SMOKE_FRAGMENT, uniforms: { ...path(), uLen: { value: SMOKE_S }, uWidth: { value: 0.1 }, uSmoke: { value: 1 }, uLevel: { value: 1 } }, side: DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, ...NO_BLOOM_BLEND })
   const spark = new ShaderMaterial({ vertexShader: SPARK_VERTEX, fragmentShader: SPARK_FRAGMENT, uniforms: { ...path(), uPer: { value: budget.sparks }, uPx: { value: 600 } }, ...glow })
-  const flash = new ShaderMaterial({ vertexShader: FLASH_VERTEX, fragmentShader: FLASH_FRAGMENT, uniforms: { ...path(), uRing: { value: budget.ring ? 1 : 0 }, uCalm: { value: 0 } }, side: DoubleSide, ...glow })
+  const flash = new ShaderMaterial({ vertexShader: FLASH_VERTEX, fragmentShader: FLASH_FRAGMENT, uniforms: { ...path(), uRing: { value: budget.ring ? 1 : 0 }, uCalm: { value: 0 }, uMid: { value: linearRgb(FIREBALL_MID) } }, side: DoubleSide, ...glow })
   const debris = new ShaderMaterial({ vertexShader: DEBRIS_VERTEX, fragmentShader: DEBRIS_FRAGMENT, uniforms: { uNow: { value: 0 } }, side: DoubleSide, ...glow })
   // Shared uniform objects: the clock and the paths set once a frame for all of them.
   for (const m of [trail, smoke, spark, flash]) for (const k of ['uPaths', 'uNow', 'uExp', 'uGrowth', 'uThin']) m.uniforms[k] = body.uniforms[k]

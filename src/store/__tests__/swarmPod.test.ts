@@ -52,7 +52,7 @@ import { FLIGHT_MAX_S } from '../../lib/swarm/swarmFlight'
 import { MISSILE_GIFT } from '../../lib/blueprint/gameBlueprint'
 import { makeDrop } from '../../lib/terrain/quarry'
 import { miningRecordFor } from '../miningStats'
-import { POD_ID, emptyInventory, isPod, readKept } from '../../lib/terrain/terrainDb'
+import { POD_ID, emptyInventory, isPod, readDestroyedRow, readKept } from '../../lib/terrain/terrainDb'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { terrainCursor } from '../../lib/terrain/terrainCursor'
@@ -840,6 +840,29 @@ describe('a real strike is kept (owner, 2026-12-17: "refreshing returns it to it
     expect(r.world.slotByKey(key)).not.toBeNull()
     expect(r.world.blockCs(...g)).toBe(EMPTY)
     expect((await destroyedIn(key)).has(cell)).toBe(true)
+  })
+
+  it('a chunk the grant struck stays tagged: read again after a reload (the survey card), then a real strike there, the row keeps grant (review of 6ff6703e)', async () => {
+    await openWithPod(10)
+    const s = terrainSession!
+    const g = groundAt(16, 16), h = groundAt(18, 18)
+    const key = s.world.slotAtCs(...g)!.key
+    expect(s.world.slotAtCs(...h)!.key).toBe(key)
+    setSwarmGrantForTest(true)
+    T().strike([{ at: g, loose: false }])
+    await settle(100)
+    expect((await readDestroyedRow(s.db!, s.owner, key)).grant).toBe(true)
+    setSwarmGrantForTest(false, false, { held: true, scanned: true })
+    await reload()
+    const r = terrainSession!
+    // The survey card reads the chunk first: the `had` path for the strike after.
+    expect((await destroyedIn(key)).has(s.world.locate(...g).cell)).toBe(true)
+    T().strike([{ at: h, loose: false }])
+    await settle(100)
+    const row = await readDestroyedRow(r.db!, r.owner, key)
+    expect(row.grant).toBe(true)
+    expect(row.cells).toContain(r.world.locate(...h).cell)
+    expect(row.cells).toContain(r.world.locate(...g).cell)
   })
 })
 

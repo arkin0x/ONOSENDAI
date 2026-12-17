@@ -5,7 +5,8 @@
  * reads with its parts carried inside it (no fetch); both cards draw their
  * iso, z, y and x pictures, the missile's from the swarm's own dart; a card
  * saved before, described with no pictures, is made again once with them;
- * and the pod's prize toy stands as the Hex Hive, the missiles' as none.
+ * and the pod's prize toy stands as the Hex Hive, the missiles' as the dart (owner, 2026-12-17: "the missile model
+ * does not show up in the prize bubble").
  */
 
 import 'fake-indexeddb/auto'
@@ -34,7 +35,7 @@ vi.mock('../prizeViews', () => ({
 
 import podJson from '../swarmPodHexHive.sno.json'
 import { POD_AUTHOR, podModel } from '../podModel'
-import { toyModelFor } from '../toyModel'
+import { toyGeometryFor, toyModelFor } from '../toyModel'
 import { compilerModel } from '../compilerModel'
 import { quarryModel } from '../quarryModel'
 import { COMPILER_GIFT, FLARE_GIFT, GAME_GIFTS, MISSILE_GIFT, POD_GIFT, QUARRY_GIFT, giftRecord, grantGiftIfDue, redrawIfStale, staleLook } from '../gameBlueprint'
@@ -179,9 +180,11 @@ describe('the Missile blueprint card', () => {
 })
 
 describe('the prize toy', () => {
-  it('stands as the Hex Hive for a pod, none for the missiles, and as before for the rest', () => {
+  it('stands as the Hex Hive for a pod, the dart for the missiles, and as before for the rest', () => {
     expect(toyModelFor({ type: 'tool', tool: 'swarm-pod' })).toBe(podModel)
     expect(toyModelFor({ type: 'tool', tool: 'missile' })).toBeNull()
+    expect(toyGeometryFor({ type: 'tool', tool: 'missile' })).toBe(missileGeometry)
+    expect(toyGeometryFor({ type: 'tool', tool: 'swarm-pod' })).toBeNull()
     expect(toyModelFor({ type: 'tool', tool: 'quarry-charge' })).toBe(quarryModel)
     expect(toyModelFor({ type: 'tool', tool: 'compiler' })).toBe(compilerModel)
   })

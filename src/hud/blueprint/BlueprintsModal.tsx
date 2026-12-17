@@ -45,7 +45,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { Archive, Hammer, PackageCheck, Rocket, DraftingCompass, Trash2, Undo2 } from 'lucide-react'
+import { Archive, Hammer, PackageCheck, Pin, PinOff, Rocket, DraftingCompass, Trash2, Undo2 } from 'lucide-react'
 import { fromPayload } from 'sno-core/shards'
 import { useProfile } from '../../hooks/useProfile'
 import { keepOwnTable } from '../../lib/carried'
@@ -58,7 +58,7 @@ import {
   type FinderView, type RecordView,
 } from '../../lib/blueprint/format'
 import { takeToy } from '../../lib/blueprint/smashRun'
-import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, toolWhat } from '../../lib/blueprint/gameCard'
+import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
 import { flareModel } from '../../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../../lib/blueprint/podModel'
@@ -79,7 +79,8 @@ import { NewChip, useOpenActions, useRowActions } from '../InventoryPanel'
 import { Chamfer, THUMB_PX } from '../ui/Chamfer'
 import { BlueprintModel } from './BlueprintModel'
 import { BlueprintGrid, BlueprintKind } from '../ItemRows'
-import { ExamineSheet, constructionWords, materialsWords, prizeShort } from './ExamineSheet'
+import { ExamineSheet, constructionWords, materialsWords, prizeShort, type KeptScroll } from './ExamineSheet'
+import { pinBlueprint, unpinBlueprint, usePinnedBlueprint } from '../../store/pinnedBlueprint'
 
 /** Why the game's own blueprint is not placed, in the bag's line (its row says the whole of it). */
 const BAG_GAME_CARD = "Everyone has this one: it isn't placed."
@@ -213,13 +214,14 @@ export function useNarrow(): boolean {
  * EXAMINE for a card held: what a finder gets, and for your own the switch to
  * every block. BLUEPRINTS' rows and the BLUEPRINT tool's first page open this.
  */
-export function BlueprintExamine({ card, views, onClose }: { card: BlueprintCard; views: CardViews; onClose: () => void }): JSX.Element {
+export function BlueprintExamine({ card, views, onClose, keep }: { card: BlueprintCard; views: CardViews; onClose: () => void; keep?: KeptScroll }): JSX.Element {
   const makerName = useProfile(card.record.pubkey === GAME_MAKER ? null : card.record.pubkey)?.name
   const me = useCyberspace((s) => s.identity.pubkey)
   const prize = views.record.sheet.prize
   return (
     <ExamineSheet
       onClose={onClose}
+      keep={keep}
       maker={views.full ? { view: views.full, prizeName: views.record.prizeName } : undefined}
       bp={{
         name: views.record.title,
@@ -336,6 +338,9 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
     if (on) onArchive?.()
   }
   const game = isGameCard(card)
+  // The one blueprint held to hand (store/pinnedBlueprint.ts): ` or the button left of BAG shows it. Never an archived one.
+  const pinned = usePinnedBlueprint((s) => s.rowKey === card.rowKey) && !card.archived
+  const pin = (): void => { actions.close(); if (pinned) unpinBlueprint(); else pinBlueprint(card.rowKey) }
   // What the bag's EQUIP and PLACE act on (terrain/BagPick.tsx): never an archived card, never the game's own.
   const slotEntry: HeldEntry | null = !card.archived && !game ? { kind: 'blueprint', id: card.rowKey, name } : null
   const bag = useBagRow('blueprints', card.rowKey, name, slotEntry, card.archived ? BAG_ARCHIVED : game ? BAG_GAME_CARD : undefined, focused)
@@ -345,6 +350,11 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
   const acts = (
     <>
       <button className="chest__act" onClick={() => setExamining(true)} title="Every clue on one drafting sheet">EXAMINE</button>
+      {!card.archived && (
+        <button className={`chest__act bp-items__pin${pinned ? ' is-on' : ''}`} aria-pressed={pinned} onClick={pin} title={pinned ? 'Unpin it' : 'Pin it to hand (`)'}>
+          {pinned ? <PinOff size={12} strokeWidth={2.25} aria-hidden /> : <Pin size={12} strokeWidth={2.25} aria-hidden />}{pinned ? 'UNPIN' : 'PIN'}
+        </button>
+      )}
       {/* The game's own is never placed: a plain line where PUT IN A CHEST would be. */}
       {!card.archived && game && <span className="bp-items__gameline">{gameNoDeploy(card)}</span>}
       {!card.archived && !game && <button className="chest__act" onClick={putInChest} title="Put a copy in a new chest of yours">PUT IN A CHEST</button>}
@@ -377,6 +387,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
         </span>
         <span className="held__chips">
           {fresh && <NewChip />}
+          {pinned && <span className="item__chip bp-items__pinned" title="Pinned (`)">PINNED</span>}
           {!!card.built && <span className="item__chip secrets__found" title="Times you have built it">BUILT {card.built === 1 ? 'ONCE' : `${card.built} TIMES`}</span>}
           {card.archived && <span className="item__chip item__chip--dim" title="Filed away under ARCHIVED">ARCHIVED</span>}
         </span>
@@ -457,17 +468,21 @@ function UndoLine({ undo, onUndo }: { undo: Undo; onUndo: (u: Undo) => void }): 
 /** A card with what it draws, or nothing when its record does not read. */
 interface Listed { card: BlueprintCard; views: CardViews }
 
-/** Every card that reads, newest first. */
-export function useListedCards(): Listed[] {
+/**
+ * Every card that reads: the tool blueprints first (gameCard.ts TOOL_CARD_ORDER; owner, 2026-12-17: "tool blueprints
+ * should be prioritized over all others"), then the rest newest first. `newest` lists them all newest first, for
+ * ITEMS' grid of your newest blueprints.
+ */
+export function useListedCards(order: 'tools' | 'newest' = 'tools'): Listed[] {
   const cards = useBlueprints((s) => s.cards)
   return useMemo(() => {
     const out: Listed[] = []
-    for (const card of [...cards].sort((a, b) => b.at - a.at)) {
+    for (const card of [...cards].sort((a, b) => (order === 'tools' ? toolsFirst(a, b) : 0) || b.at - a.at)) {
       const views = cardViews(card)
       if (views) out.push({ card, views })
     }
     return out
-  }, [cards])
+  }, [cards, order])
 }
 
 /**

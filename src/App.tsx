@@ -76,6 +76,7 @@ import { startWorkshopRoute } from './lib/workshopRoute'
 import { restoreAfterUnfinishedTour, useDemo } from './store/useDemo'
 import { ToastChip } from './hud/ToastChip'
 import { BlueprintUnlockExamine, BlueprintUnlockLine, useBlueprintUnlockWatch } from './hud/BlueprintUnlockChip'
+import { PinnedBlueprint } from './hud/blueprint/PinnedBlueprint'
 import { SignerStuckChip, SignerUiHost } from './hud/SignerControls'
 import { TutorialToast } from './hud/TutorialToast'
 import { watchTutorialToast } from './tutorial/toast'
@@ -789,6 +790,8 @@ export default function App(): JSX.Element {
         <SignerUiHost />
         {/* EXAMINE opened from the NEW BLUEPRINT chip, over the bag (hud/BlueprintUnlockChip.tsx). */}
         <BlueprintUnlockExamine />
+        {/* The pinned blueprint's EXAMINE, shown and hidden with ` or the button left of BAG (hud/blueprint/PinnedBlueprint.tsx). */}
+        <PinnedBlueprint />
         <SecretModal />
         <PublicShardModal />
         <ActionModal />

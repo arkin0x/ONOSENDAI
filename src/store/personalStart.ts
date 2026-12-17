@@ -11,6 +11,7 @@ import './useStarred'
 import './recentViewsList'
 import './useItemsSeen'
 import './useMessagesRead'
+import './pinnedBlueprint'
 
 let started = false
 

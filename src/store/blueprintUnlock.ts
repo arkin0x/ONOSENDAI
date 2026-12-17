@@ -7,9 +7,12 @@
  * (lib/blueprint/gameBlueprint.ts), and a card found in a chest, behind a door, in a bag or a feed the moment it is
  * taken into OBTAINED (store/useBlueprints.ts addFound). Once each: a card already held is never granted or taken
  * again, so nothing is raised on a reload, and a row key raised once on this
- * page is never raised twice. They wait in the order they came, one chip at a time, with no clock: the chip stays
+ * page is never raised twice. They wait one chip at a time, with no clock, the tool blueprints first and the rest in the
+ * order they came; the one on screen keeps its place (orderQueue). The chip stays
  * until it is opened (the bag on BLUEPRINTS, that row lit and picked: terrain/openBag.ts), put away with its ✕ or
  * Esc, or its card is seen some other way (the BLUEPRINTS list opened: dropBlueprintUnlocks), which is no moment.
+ * A tool blueprint's, and one of the catch-up's, are never let go that way: theirs always plays (hud/BlueprintUnlockChip.tsx
+ * keepsItsMoment).
  * Its moment (the picture coming together, the sound) plays once, the first time it is on screen (`played`), so a
  * chip folded away and brought back, or one waiting behind the menu, is drawn at rest.
  *
@@ -18,6 +21,7 @@
  */
 
 import { create } from 'zustand'
+import { toolRank, toolsFirst } from '../lib/blueprint/gameCard'
 
 export interface BlueprintUnlock {
   /** The card's row key (store/useBlueprints.ts): what the bag is opened on. */
@@ -68,11 +72,40 @@ export function raiseBlueprintUnlock(u: Omit<BlueprintUnlock, 'played'>): boolea
   return true
 }
 
+/** The unlock whose chip is drawn now (hud/BlueprintUnlockChip.tsx BlueprintUnlockLine), or null. */
+let onScreen: string | null = null
+
+/** The chip drawn now, or none: nothing is reordered ahead of it (orderQueue). */
+export function noteUnlockOnScreen(rowKey: string | null): void {
+  onScreen = rowKey
+}
+
+/**
+ * The queue as it waits: the tool blueprints ahead of every other (owner, 2026-12-17: "tool blueprints should be
+ * prioritized over all others"; lib/blueprint/gameCard.ts TOOL_CARD_ORDER), otherwise in the order they came. The one
+ * on screen (`pinned`, drawn even before its moment has played) and any whose moment has played keep their place at
+ * the front: a tool raised meanwhile waits behind them.
+ */
+export function orderQueue(queue: readonly BlueprintUnlock[], pinned: string | null = onScreen): BlueprintUnlock[] {
+  const fixed = (u: BlueprintUnlock): number => Number(u.played || u.rowKey === pinned)
+  return queue.map((u, i) => ({ u, i })).sort((a, b) => fixed(b.u) - fixed(a.u) || toolsFirst(a.u, b.u) || a.i - b.i).map((x) => x.u)
+}
+
 /** Into the queue, or behind the hold while one stands (holdBlueprintUnlocks). */
 function enqueue(unlocks: BlueprintUnlock[]): void {
   if (unlocks.length === 0) return
   if (holds > 0) heldBack.push(...unlocks)
-  else useBlueprintUnlock.setState((s) => ({ queue: [...s.queue, ...unlocks] }))
+  else useBlueprintUnlock.setState((s) => ({ queue: orderQueue([...s.queue, ...unlocks]) }))
+}
+
+/**
+ * At most `max` of `items` (in the order they came), the tools always among them: the tools first, in their order,
+ * then the last `max` less that many of the rest, in the order they came.
+ */
+function toolsThenLast<T extends { rowKey: string }>(items: readonly T[], max: number): T[] {
+  const tools = items.filter((u) => toolRank(u.rowKey) >= 0).sort(toolsFirst).slice(0, max)
+  const rest = items.filter((u) => toolRank(u.rowKey) < 0)
+  return [...tools, ...(max > tools.length ? rest.slice(-(max - tools.length)) : [])]
 }
 
 /** Each group raised together has a number of its own. */
@@ -83,8 +116,9 @@ let batched: BlueprintUnlock[] = []
 /**
  * Several taken at once (TAKE ALL on a chest, a bag's finds: hud/ItemRows.tsx takeContents, store/useShards.ts
  * takeFound): what is raised until the returned function is called is one batch. Capped as the catch-up is, the
- * CATCH_UP_MAX most recent of them (the last taken); the rest have no plate and stay NEW in the bag. More than one,
- * and each carries its place among them ("2 / 5"), as the catch-up's do.
+ * tools first and always kept, then the most recent of the rest (the last taken), CATCH_UP_MAX in all; the rest have
+ * no plate and stay NEW in the bag. More than one, and each carries its place among them ("2 / 5"), as the
+ * catch-up's do.
  */
 export function batchBlueprintUnlocks(): () => void {
   batching += 1
@@ -94,7 +128,7 @@ export function batchBlueprintUnlocks(): () => void {
     ended = true
     batching -= 1
     if (batching > 0 || batched.length === 0) return
-    const now = batched.slice(-CATCH_UP_MAX)
+    const now = toolsThenLast(batched, CATCH_UP_MAX)
     batched = []
     const batch = ++batches
     enqueue(now.map((u, i) => ({ ...u, batch, ...(now.length > 1 ? { of: { n: i + 1, total: now.length } } : {}) })))
@@ -105,7 +139,7 @@ export function batchBlueprintUnlocks(): () => void {
  * THE CATCH-UP (owner, 2026-12-16: "let's give existing users with existing blueprints the juice for found blueprints,
  * don't want them to miss out"). The first time an identity is in normal play on this device with this version, each
  * blueprint it already holds in OBTAINED, and each of the game's own it was already given, has its moment once: the
- * CATCH_UP_MAX most recent, the oldest of them first. Then a marker is kept for that identity on this device
+ * tools first, then the most recent of the rest, oldest first, CATCH_UP_MAX in all. Then a marker is kept for that identity on this device
  * (CATCH_UP_KEY), so it never runs again, here or after a reload. A card whose moment was raised live before the
  * catch-up ran (earned during the tour, say) is remembered beside it and left out.
  */
@@ -149,12 +183,15 @@ const forgetful = new Set<string>()
 export interface CatchUpCard { rowKey: string; owner: string; source: string; at: number; archived?: number | boolean }
 
 /**
- * The cards the catch-up is for: `owner`'s, found or the game's own, not archived, not in `skip`; the CATCH_UP_MAX
- * most recent, the oldest of them first. Older ones stay as they are.
+ * The cards the catch-up is for: `owner`'s, found or the game's own, not archived, not in `skip`: the tools first, in
+ * their order, then the most recent of the rest, the oldest of them first, CATCH_UP_MAX in all. Older ones stay as
+ * they are.
  */
 export function catchUpCards<C extends CatchUpCard>(cards: readonly C[], owner: string, skip: ReadonlySet<string> = new Set()): C[] {
   const mine = cards.filter((c) => c.owner === owner && (c.source === 'found' || c.source === 'game') && !c.archived && !skip.has(c.rowKey))
-  return mine.map((c, i) => ({ c, i })).sort((a, b) => b.c.at - a.c.at || a.i - b.i).slice(0, CATCH_UP_MAX).reverse().map((x) => x.c)
+  // The oldest first, then the tools ahead of the rest and always kept (toolsThenLast): the rest are the most recent.
+  const oldestFirst = mine.map((c, i) => ({ c, i })).sort((a, b) => a.c.at - b.c.at || b.i - a.i).map((x) => x.c)
+  return toolsThenLast(oldestFirst, CATCH_UP_MAX)
 }
 
 /**
@@ -193,7 +230,7 @@ export function holdBlueprintUnlocks(): () => void {
     const batch = heldBack.some((u) => u.batch === undefined) && heldBack.length > 1 ? ++batches : undefined
     const now = heldBack.map((u) => (u.batch === undefined && batch !== undefined ? { ...u, batch } : u))
     heldBack = []
-    useBlueprintUnlock.setState((s) => ({ queue: [...s.queue, ...now] }))
+    useBlueprintUnlock.setState((s) => ({ queue: orderQueue([...s.queue, ...now]) }))
   }
 }
 
@@ -244,6 +281,7 @@ export function keepUnlocksOf(owner: string): void {
 /** For tests: nothing waiting and nothing remembered. */
 export function resetBlueprintUnlocks(): void {
   raised.clear()
+  onScreen = null
   forgetful.clear()
   holds = 0
   heldBack = []

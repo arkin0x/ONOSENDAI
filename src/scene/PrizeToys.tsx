@@ -18,11 +18,18 @@
  * no turn of its own: the field's frame can be a mirror image of the view,
  * and a toy or its name must never read backwards. With reduced motion there
  * is no orbit and a toy simply fades in.
+ *
+ * Always in front of blocks (owner, 2026-12-17: "item bubbles behind blocks -
+ * please fix. they need to be in front"): drawn at the very front of the depth
+ * range, so the toys hide only one another, under your avatar and the cursor
+ * (scene/toyOverlay.ts); a tap on one takes it, whatever stands in front
+ * (toySpots.ts pickToy). Never drawn into a portal's live view, where nothing
+ * at the far end could stand in front of it.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { CanvasTexture, Matrix4, Vector3, type Camera, type Group, type Sprite, type SpriteMaterial } from 'three'
+import { BufferAttribute, BufferGeometry, CanvasTexture, DoubleSide, Matrix4, Vector3, type Camera, type Group, type Sprite, type SpriteMaterial } from 'three'
 import { fromPayload, type ShardModel } from 'sno-core/shards'
 import { ShardMesh } from './ShardMesh'
 import { WorldLabel } from './WorldLabel'
@@ -34,7 +41,7 @@ import { useBlueprints } from '../store/useBlueprints'
 import { prizeName, setToyProjector, usePrizePick } from '../store/usePrizePick'
 import { keepOwnTable } from '../lib/carried'
 import { authorColour } from '../lib/authorColour'
-import { toyModelFor } from '../lib/blueprint/toyModel'
+import { geometryFrame, toyGeometryFor, toyModelFor, type ToyGeometry } from '../lib/blueprint/toyModel'
 import { isFlarePrize } from '../lib/blueprint/gameCard'
 import { flareModel } from '../lib/flare/flareModel'
 import { RING_MAX } from '../lib/blueprint/smash'
@@ -44,8 +51,11 @@ import { decodeText } from '../lib/decode'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import type { ToyRow } from '../lib/blueprint/blueprintDb'
 import type { ViewAxes } from '../lib/space'
-import { looks, spots, TOY_SIDE } from './toySpots'
-import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES } from './shardFaces'
+import { looks, spots, TOY_NEAR, TOY_SIDE } from './toySpots'
+import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES, litFaceProps } from './shardFaces'
+import { keepToyDepth } from './toyOverlay'
+import { keepOutOfViews } from './portalRegistry'
+import { SHARD_FACES_TONE_MAPPED } from './shardLight'
 
 /** Between one toy's burst and the next's. */
 export const TOY_STAGGER_MS = 150
@@ -53,11 +63,11 @@ export const TOY_STAGGER_MS = 150
 const RISE_MS = 520
 /** Walking this near a toy takes it (gibsons, from the eye's cell to the toy). */
 export const WALK_TAKE = 0.95
-/** Toys this far from you (gibsons) are not drawn: left behind. */
-const NEAR = 64
 /** Radians a second round the ring. */
 const ORBIT = 0.22
 const NAME_MS = 700
+/** How often a toy's materials are looked at again for its whole life (a model's parts, a material made later): a changed one is skipped. */
+const DEPTH_LOOK_MS = 1000
 
 /** When each toy was first drawn this session: its burst plays once. */
 const born = new Map<string, number>()
@@ -102,7 +112,7 @@ function useToyModel(toy: ToyRow): ShardModel | null {
   useEffect(() => {
     if (toy.prize.type !== 'tool') return
     if (isFlarePrize(toy.prize)) { setTool(flareModel(toy.prize.block)); return }
-    // The swarm pod stands as the Hex Hive (owner, 2026-12-17); the missiles have no model, so their toy shows none.
+    // The swarm pod stands as the Hex Hive (owner, 2026-12-17); the missiles' toy is a geometry (useToyGeometry).
     const read = toyModelFor(toy.prize)
     if (!read) return
     let live = true
@@ -110,6 +120,37 @@ function useToyModel(toy: ToyRow): ShardModel | null {
     return () => { live = false }
   }, [toy])
   return sno ?? tool
+}
+
+/** A toy made in code, not read from a shard (toyModel.ts toyGeometryFor: the missiles' dart), made once per toy. */
+function useToyGeometry(toy: ToyRow): ToyGeometry | null {
+  return useMemo(() => {
+    if (toy.prize.type !== 'tool') return null
+    const make = toyGeometryFor(toy.prize)
+    return make ? make() : null
+  }, [toy])
+}
+
+/**
+ * A toy geometry drawn as a shard's faces are on the bench (ShardMesh `lit`): flat Lambert, its corners' colours, both
+ * sides, as the card's pictures of it show (lib/blueprint/prizeViews.ts geometryImages).
+ */
+function ToyGeometryMesh({ g }: { g: ToyGeometry }): JSX.Element {
+  const geometry = useMemo(() => {
+    const b = new BufferGeometry()
+    b.setAttribute('position', new BufferAttribute(g.positions, 3))
+    b.setAttribute('color', new BufferAttribute(g.colors, 3))
+    b.setIndex(g.index)
+    b.computeVertexNormals()
+    return b
+  }, [g])
+  useEffect(() => () => geometry.dispose(), [geometry])
+  return (
+    <mesh name="prize-toy-geometry" geometry={geometry} frustumCulled={false}>
+      {/* One pass for both sides, as ShardMesh's faces: three draws a see-through double-sided face twice otherwise. */}
+      <meshLambertMaterial vertexColors flatShading side={DoubleSide} forceSinglePass toneMapped={SHARD_FACES_TONE_MAPPED} {...litFaceProps(1, false)} />
+    </mesh>
+  )
 }
 
 /** The field's frame this frame (set by PrizeToys before its toys run). */
@@ -122,12 +163,21 @@ const view: { cam: Camera | null; w: number; h: number } = { cam: null, w: 1, h:
 
 function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; count: number; centre: readonly [number, number, number]; calm: boolean }): JSX.Element {
   const shard = useToyModel(toy)
+  const made = useToyGeometry(toy)
   const group = useRef<Group>(null)
+  /** When its materials were last looked at for the depth sliver (keepToyDepth, about once a second). */
+  const depthLooked = useRef(0)
   const spin = useRef<Group>(null)
   // The glow, twice: over open space and over rock or a face, split by the stencil (shardFaces.ts ADDITIVE_OFF_FACES).
   const halo = useRef<Sprite>(null)
   const haloOver = useRef<Sprite>(null)
   const [fit, setFit] = useState<{ scale: number; centre: [number, number, number] } | null>(null)
+  // A geometry's frame is known at once: no parts to wait for.
+  const madeFit = useMemo(() => {
+    if (!made) return null
+    const f = geometryFrame(made)
+    return { scale: TOY_SIDE / Math.max(0.001, 2 * f.reach), centre: f.centre }
+  }, [made])
   const [name, setName] = useState('')
   const colour = toy.maker === 'game' ? '#ff9a3c' : authorColour(toy.maker)
   const label = prizeName(toy)
@@ -163,6 +213,8 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
     const g = group.current
     if (!g) return
     const now = performance.now()
+    // In front of blocks (toyOverlay.ts): about once a second, any material not yet changed (one already is, skipped).
+    if (now - depthLooked.current >= DEPTH_LOOK_MS) { depthLooked.current = now; keepToyDepth(g) }
     const e = now - start
     const spot = ringSpot(index, count, now / 1000, calm)
     const rise = start === -Infinity ? 1 : Math.max(0, Math.min(1, e / RISE_MS))
@@ -184,6 +236,14 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
     looks.set(toy.rowKey, { colour, name: label })
   })
   useEffect(() => () => { spots.delete(toy.rowKey); looks.delete(toy.rowKey); born.delete(toy.rowKey); bornAt.delete(toy.rowKey) }, [toy.rowKey])
+  // In front of blocks (toyOverlay.ts): its materials are changed when it mounts or changes, before it is drawn, then
+  // looked at about once a second for its life in the frame above (a model's parts arrive later: ThumbStage.tsx
+  // PARTS_WAIT_MS), never more.
+  const named = name !== ''
+  useEffect(() => {
+    const g = group.current
+    if (g) keepToyDepth(g)
+  }, [shard, fit, made, madeFit, named])
   const tex = glow()
   return (
     <group ref={group} visible={false}>
@@ -201,6 +261,13 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
             </group>
           </group>
         )}
+        {!shard && made && madeFit && (
+          <group scale={madeFit.scale}>
+            <group position={[-madeFit.centre[0], -madeFit.centre[1], -madeFit.centre[2]]}>
+              <ToyGeometryMesh g={made} />
+            </group>
+          </group>
+        )}
       </group>
       {name && <WorldLabel text={name} color="#ffffff" at={[0, TOY_SIDE * 0.9, 0]} px={13} align="center" sub={toy.maker === 'game' ? 'a starter recipe' : undefined} />}
     </group>
@@ -210,6 +277,8 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
 /** The toys near you, in the field's frame. */
 export function PrizeToys({ axes }: { axes: ViewAxes }): JSX.Element {
   const frame = useRef<Group>(null)
+  // Never in a portal's live view (portalRegistry.ts): drawn in front of everything, it would float over the far end.
+  useEffect(() => (frame.current ? keepOutOfViews(frame.current) : undefined), [])
   const toys = useBlueprints((s) => s.toys)
   const plane = useCyberspace((s) => s.plane)
   const calm = useReducedMotion()
@@ -235,7 +304,7 @@ export function PrizeToys({ axes }: { axes: ViewAxes }): JSX.Element {
       const list = toys.filter((t) => {
         if (t.at.plane !== plane) return false
         const o = offsetOf(s, { x: BigInt(t.at.x), y: BigInt(t.at.y), z: BigInt(t.at.z) })
-        return Math.max(Math.abs(o[0] - head[0]), Math.abs(o[1] - head[1]), Math.abs(o[2] - head[2])) <= NEAR
+        return Math.max(Math.abs(o[0] - head[0]), Math.abs(o[1] - head[1]), Math.abs(o[2] - head[2])) <= TOY_NEAR
       })
       setNear((was) => (was.length === list.length && was.every((t, i) => t === list[i]) ? was : list))
     }

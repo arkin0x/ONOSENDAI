@@ -299,11 +299,11 @@ describe('CHAT, the star and GOAL in VIEW with a finger', () => {
 })
 
 describe('the lit VIEW in MAIN\'s VIEW slot', () => {
-  it('columns 8 and 9 of the same nine-slot row, RECALL in them off your avatar, STOP in 6 (MAIN\'s STOP column) and MAIN\'s BAG in 7; HOP HERE on the top bar', () => {
+  it('columns 8 and 9 of the same nine-slot row, RECALL in them off your avatar, STOP in 5 (MAIN\'s STOP column), the pinned blueprint in 6, and MAIN\'s BAG in 7; HOP HERE on the top bar', () => {
     expect(rule('.app .touchops.touchops--viewdock > .touchops__commit')).toContain('grid-column: 8 / span 2;')
     expect(rule('.terraindock__btn--view')).toContain('grid-column: 8 / span 2;')
-    expect(rule('.app .touchops.touchops--viewdock > .touchops__cancel')).toContain('grid-column: 6;')
-    expect(rule('.terraindock__cell--stop')).toContain('grid-column: 6;')
+    expect(rule('.app .touchops.touchops--viewdock > .touchops__cancel')).toContain('grid-column: 5;')
+    expect(rule('.terraindock__cell--stop')).toContain('grid-column: 5;')
     expect(rule('.terraindock__btn--bag')).toContain('grid-column: 7;')
     expect(rule('.app .touchops.touchops--viewdock > .touchops__cancel.touchops__recall')).toContain('grid-column: 8 / span 2;')
     expect(rule('.viewhop')).toContain('right: calc(50% - var(--dock-w, 386px) / 2);')

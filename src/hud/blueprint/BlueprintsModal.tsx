@@ -58,7 +58,7 @@ import {
   type FinderView, type RecordView,
 } from '../../lib/blueprint/format'
 import { takeToy } from '../../lib/blueprint/smashRun'
-import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, toolWhat } from '../../lib/blueprint/gameCard'
+import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
 import { flareModel } from '../../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../../lib/blueprint/podModel'
@@ -468,17 +468,21 @@ function UndoLine({ undo, onUndo }: { undo: Undo; onUndo: (u: Undo) => void }): 
 /** A card with what it draws, or nothing when its record does not read. */
 interface Listed { card: BlueprintCard; views: CardViews }
 
-/** Every card that reads, newest first. */
-export function useListedCards(): Listed[] {
+/**
+ * Every card that reads: the tool blueprints first (gameCard.ts TOOL_CARD_ORDER; owner, 2026-12-17: "tool blueprints
+ * should be prioritized over all others"), then the rest newest first. `newest` lists them all newest first, for
+ * ITEMS' grid of your newest blueprints.
+ */
+export function useListedCards(order: 'tools' | 'newest' = 'tools'): Listed[] {
   const cards = useBlueprints((s) => s.cards)
   return useMemo(() => {
     const out: Listed[] = []
-    for (const card of [...cards].sort((a, b) => b.at - a.at)) {
+    for (const card of [...cards].sort((a, b) => (order === 'tools' ? toolsFirst(a, b) : 0) || b.at - a.at)) {
       const views = cardViews(card)
       if (views) out.push({ card, views })
     }
     return out
-  }, [cards])
+  }, [cards, order])
 }
 
 /**

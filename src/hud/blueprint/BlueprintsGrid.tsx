@@ -23,7 +23,8 @@ import { openBagOn } from '../../terrain/openBag'
 
 export function BlueprintsGrid(): JSX.Element {
   const owner = useBlueprints((s) => s.owner)
-  const listed = useListedCards().filter((l) => !l.card.archived)
+  // Your newest, as its label says: the tools come first in the lists, not here.
+  const listed = useListedCards('newest').filter((l) => !l.card.archived)
   // No NEW mark until this identity's record has been read, so a seen card never blinks NEW.
   const seen = useItemsSeen((s) => (s.ready && !!owner && s.owner === owner ? s.seen : null))
   const { shown, more, empty: blanks } = gridOf(listed, GRID_SLOTS)

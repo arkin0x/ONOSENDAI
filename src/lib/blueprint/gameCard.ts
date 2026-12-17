@@ -88,3 +88,22 @@ export function toolWhat(p: { type: string; tool?: string; count?: number }): st
   const n = p.count ?? 1
   return `${n === 7 ? 'Seven' : n} Quarry Charges. They join your hotbar: PLACE one and it clears the blocks round it.`
 }
+
+/**
+ * The tool blueprints, first in every list of blueprints and first among NEW BLUEPRINT chips raised together (owner,
+ * 2026-12-17: "tool blueprints should be prioritized over all others"), in this order. A tool blueprint is one of the
+ * game's own (gameBlueprint.ts GAME_GIFTS): its row key is `${owner}/${card id}`.
+ */
+export const TOOL_CARD_ORDER: readonly string[] = [COMPILER_CARD_ID, QUARRY_CARD_ID, FLARE_CARD_ID, POD_CARD_ID, MISSILE_CARD_ID]
+
+/** A card's place among the tools by its row key, or -1 for every other blueprint. */
+export function toolRank(rowKey: string): number {
+  return TOOL_CARD_ORDER.indexOf(rowKey.slice(rowKey.indexOf('/') + 1))
+}
+
+/** Tools first, in TOOL_CARD_ORDER; 0 between two others, so a stable sort keeps their order as it was. */
+export function toolsFirst(a: { rowKey: string }, b: { rowKey: string }): number {
+  const ra = toolRank(a.rowKey)
+  const rb = toolRank(b.rowKey)
+  return (ra < 0 ? TOOL_CARD_ORDER.length : ra) - (rb < 0 ? TOOL_CARD_ORDER.length : rb)
+}

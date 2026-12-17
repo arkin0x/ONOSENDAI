@@ -21,7 +21,7 @@
  *   box glides (LAND_LERP_MS) there, and only when it gets there does the
  *   cursor itself (what BUILD, DEPLOY and the coordinates read) move. That
  *   landing is off now (owner item 58, 2026-12-10; lib/viewFly.ts viewFollow):
- *   the view stays flown, like a pan, until Enter or HOP HERE brings the
+ *   the view stays flown, like a pan, until Space or HOP HERE brings the
  *   cursor to it, a recentre takes it back, or the cursor moves.
  * - PANNED: a two-finger drag (PanGesture), or a right or Shift drag of the
  *   mouse. It never moves the cursor and never lands, and it stays: the
@@ -320,7 +320,7 @@ export class ViewOffset {
     this.fx = this.fy = this.fz = 0
     this.glideAt = 0
     this.glideTo = 0
-    // A held Enter or HOP HERE keeps every frame of a fly (scene/ViewFly.ts bring, `stop` false): the fly flies on at
+    // A held Space or HOP HERE keeps every frame of a fly (scene/ViewFly.ts bring, `stop` false): the fly flies on at
     // its speed rather than starting its ease-in again each frame.
     if (!stop) return
     this.vel = 0
@@ -329,7 +329,7 @@ export class ViewOffset {
 
   /**
    * What a landing kept goes back into what is flown, the camera staying put, as the next fly takes it up (fly): the
-   * cursor brought along by a held Enter or HOP HERE lands from all of it, not just this frame's flight (scene/ViewFly.ts
+   * cursor brought along by a held Space or HOP HERE lands from all of it, not just this frame's flight (scene/ViewFly.ts
    * bring).
    */
   foldKept(): void {

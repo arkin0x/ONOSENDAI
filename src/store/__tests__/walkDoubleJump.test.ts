@@ -356,17 +356,17 @@ describe('the double jump', () => {
     walk()
     tap('Space')
     frame(100)
-    walkKeyDown(key('KeyF'))
+    walkKeyDown(key('KeyC'))
     tap('Space')
     expect(fallState()!.doubled).toBe(true)
     fallOut()
     // Down still held, on the floor: JUMP is cancelled by it, as before.
     tap('Space')
     expect(fallState()).toBeNull()
-    walkKeyUp('KeyF')
+    walkKeyUp('KeyC')
   })
 
-  // R is SMASH past the tour (owner, 2026-12-12): Space alone is JUMP's key.
+  // R is nothing past the tour (owner, 2026-12-15; SMASH from 2026-12-12): Space alone is JUMP's key.
   it('Space and the pad\'s JUMP double jump', () => {
     world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
     walk()

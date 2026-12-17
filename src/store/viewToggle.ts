@@ -27,7 +27,8 @@ import { create } from 'zustand'
 import { buildHeld, currentPadMode, enterTerrainMode, recall, switchMode, type PadMode } from './padMode'
 import { useBuilder } from './useBuilder'
 import { customModesApply, terrainTaught, type ModeId } from './modeOrder'
-import { useTerrain } from './useTerrain'
+import { lookingBack, useTerrain } from './useTerrain'
+import { exitHyperspaceView, useHyperspace } from './useHyperspace'
 import { useScan } from './useScan'
 import { samePosition, useCyberspace, VIEW_FOCUS_LABEL, type ViewHow } from './useCyberspace'
 import { flyAsked, useViewFly, viewFollow } from '../lib/viewFly'
@@ -154,6 +155,10 @@ export function viewKey(hotkey: (to: ModeId) => boolean): void {
     if (!flyAsked(useViewFly.getState())) { recall(); return }
   }
   if (cur === 'view' || cur === 'scan') { pressView(); return }
+  // A look with the CHAIN chip stepped back under it (VIEW, a block view, the ride's look): the pad is the old HOP's
+  // there, and V did nothing, so GO could not be reached (owner, 2026-12-14). V goes back as from any VIEW: RETURN TO
+  // AVATAR, MAIN.
+  if (cur === 'hop' && lookOverHistory()) { returnToAvatar(); return }
   hotkey('view')
   if (cur === 'terrain' && currentPadMode() === 'view') notePadMode('terrain', 'view')
 }
@@ -178,12 +183,21 @@ export function toggleScanVisor(): boolean {
 /**
  * Past the tour, where the old HOP would be left standing (a RETURN, the ride's look ended, a goal lined up): VIEW on
  * the cursor when it is off your avatar, so HOP HERE is ready there, and MAIN when it is on you (owner, 2026-12-03:
- * only MAIN and VIEW). Nothing while spectating, riding, walking or exploring history, which own the screen, and
+ * only MAIN and VIEW). Nothing while spectating, riding, walking or under a look, which own the screen, and
  * nothing on the teaching list, whose HOP is a mode. Returns the pad's mode after, or null when it did nothing.
+ *
+ * Your own history with nothing else on screen (useTerrain lookingBack) is MAIN's alone (store/mainHistory.ts): past
+ * the tour it is never the old HOP's. Left standing with MAIN shut (a look ended under it, TV put it back), it had no
+ * mode bar and no way back but the CHAIN chip's RETURN TO LATEST, which nobody saw (owner, 2026-12-14: only a reload
+ * got out). So it comes back to the latest first, and MAIN or VIEW opens there.
  */
 export function viewOrMain(): PadMode | null {
   if (!customModesApply() || currentPadMode() !== 'hop') return null
-  const cs = useCyberspace.getState()
+  let cs = useCyberspace.getState()
+  if (cs.exploreIndex !== null && lookingBack(cs)) {
+    cs.explore(null)
+    cs = useCyberspace.getState()
+  }
   if (cs.spectate !== null || cs.transit !== null || cs.walking || cs.exploreIndex !== null) return null
   const home = cs.cursor.x === cs.position.x && cs.cursor.y === cs.position.y && cs.cursor.z === cs.position.z && cs.plane === cs.headPlane
   if (home) enterTerrainMode()
@@ -192,9 +206,30 @@ export function viewOrMain(): PadMode | null {
 }
 
 /**
+ * RETURN TO AVATAR, the one way back from any look (owner, 2026-12-14: "RETURN TO AVATAR from ANY view state always
+ * restores the full interface and the mode the player was in"): the VIEWING bar's RETURN and its Escape, the ride's
+ * look's RETURN, and V under a look over your history (viewKey). A hyperspace view lets go, the look ends with any history
+ * stepped to under it (useCyberspace clearFocus), and past the tour MAIN or VIEW opens (viewOrMain). Returns the pad's
+ * mode after.
+ */
+export function returnToAvatar(): PadMode {
+  if (useHyperspace.getState().viewOwned) exitHyperspaceView()
+  const cs = useCyberspace.getState()
+  if (cs.focus !== null) cs.clearFocus()
+  viewOrMain()
+  return currentPadMode()
+}
+
+/** Past the tour, a look standing over your own history: the CHAIN chip stepped back under a VIEW, a block view or a look. */
+export function lookOverHistory(): boolean {
+  const cs = useCyberspace.getState()
+  return customModesApply() && cs.exploreIndex !== null && cs.spectate === null && (cs.focus !== null || useHyperspace.getState().viewOwned)
+}
+
+/**
  * The cursor onto `target` for a hop there: past the tour VIEW opens on it (from MAIN as the bottom row's VIEW does),
- * so holding HOP HERE or Enter hops there; on the teaching list the cursor moves at your head, HOP's way. Returns
- * whether VIEW holds it.
+ * so holding HOP HERE or Space (owner, 2026-12-15) hops there; on the teaching list the cursor moves at your head,
+ * HOP's way. Returns whether VIEW holds it.
  */
 export function lineUpHop(target: Position, plane: Plane): boolean {
   if (!customModesApply()) return false
@@ -206,8 +241,8 @@ export function lineUpHop(target: Position, plane: Plane): boolean {
 
 /**
  * VIEW there, the cursor on it and HOP HERE ready (owner, 2026-12-03: only MAIN and VIEW; a saved chunk, a GOAL or a
- * place you go to opens VIEW with the cursor set, and holding HOP HERE or Enter hops there). From MAIN, VIEW opens as
- * the bottom row's VIEW does, so VIEW again comes back. Nothing is signed.
+ * place you go to opens VIEW with the cursor set, and holding HOP HERE or Space hops there; Enter on the teaching
+ * list). From MAIN, VIEW opens as the bottom row's VIEW does, so VIEW again comes back. Nothing is signed.
  */
 export function openViewAt(position: Position, plane: Plane, label: string, scaleExp?: number, how?: ViewHow): void {
   if (currentPadMode() === 'terrain') pressView()

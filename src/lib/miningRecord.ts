@@ -90,6 +90,10 @@ export const COUNTERS = [
   'quarried',
   /** Chunks developed (DECK-0009 §3.10a): open plots, never counted as surveys. */
   'develops',
+  /** Swarm pod missiles launched (DESIGN-2026-12-16 §1.5): never a block mined. */
+  'missiles',
+  /** Cells missiles emptied: struck, picked by the die, or loosened. Never mined. */
+  'struck',
 ] as const
 export type Counter = (typeof COUNTERS)[number]
 

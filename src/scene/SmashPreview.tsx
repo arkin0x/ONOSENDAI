@@ -24,7 +24,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { BufferAttribute, BufferGeometry, DoubleSide, MeshBasicMaterial, type Mesh } from 'three'
-import { cellInReach, compilerInHand, headNow, terrainSession, useTerrain, type TerrainSession } from '../store/useTerrain'
+import { cellInReach, compilerInHand, headNow, podInHand, terrainSession, useTerrain, type TerrainSession } from '../store/useTerrain'
 import { useCyberspace } from '../store/useCyberspace'
 import { walkMenuCovering } from '../store/walkInput'
 import { modalUp } from '../hooks/useEscape'
@@ -62,6 +62,8 @@ export function previewAim(out: PreviewAim, now: number, s: TerrainSession | nul
   const st = useTerrain.getState()
   if (!s || !st.active || s.plane !== useCyberspace.getState().plane) return null
   if (st.sheet || walkMenuCovering() || modalUp()) return null
+  // The swarm pod in hand: its LAUNCH hold breaks nothing at the cross, so there is nothing to preview.
+  if (podInHand(st.inventory)) return null
   const hold = useSmashHold.getState()
   // From the swing to the shatter's main burst, the hammer's flash has the screen.
   if (hold.swingAt !== null && now >= hold.swingAt && now - hold.swingAt < SWING_MS + RESOLVE_AFTER_MS) return null

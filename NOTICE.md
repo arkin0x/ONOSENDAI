@@ -19,6 +19,7 @@ The legal code of each license supersedes any summary given here.
 ## Third-party material
 
 - **Fonts.** Monaspace Argon and Monaspace Krypton (`public/fonts/`) are © 2023 GitHub, under the SIL Open Font License 1.1, whose text is in `public/fonts/Monaspace-OFL.txt`. Goldman and the Noto Sans JP kana subset (`tools/fonts/`, used to draw images at build time) are under the same license; their texts are beside them.
+- **Sound effects.** `public/audio/swarm/pod-warmup.mp3` (the swarm pod warming up) is under the Mixkit Sound Effects Free License (https://mixkit.co/license/#sfxFree), not the code license, and is excluded from it: it may not be redistributed on its own as a sound file. See `public/audio/swarm/CREDITS.md`.
 - **Music.** Cyberspace TV plays music streamed from where it is hosted (media.basspistol.com). None of it is in this repository, and none of it is copied by it. It plays with the label's permission, and each track's title and artist show while it plays. The music is not covered by the code license.
 - **Packages.** The npm packages ONOSENDAI is built with keep their own licenses (see `package-lock.json`). One of them, `@fontsource/monaspace-krypton`, is a font under the SIL Open Font License 1.1.
 

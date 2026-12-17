@@ -93,6 +93,7 @@ import { PlacesList, SaveHere } from './SavedPlaces'
 import { useHere } from './savedHere'
 import { viewThere } from './savedActs'
 import { useStarred } from '../store/useStarred'
+import { customModesApply } from '../store/modeOrder'
 
 const PLANE_NAME = ['dataspace', 'ideaspace'] as const
 
@@ -190,7 +191,7 @@ export function TargetAct({ name, on, row, onPress }: { name: string; on: boolea
 
 /** VIEW, the eye: VIEW there, the cursor on it and HOP HERE ready. */
 export function ViewAct({ name, row, onPress }: { name: string; row?: boolean; onPress: () => void }): JSX.Element {
-  return <Act icon={Eye} word="VIEW" row={row} onPress={onPress} label={`View ${name}`} title="VIEW there, the cursor on it: hold HOP HERE or Enter to hop there" />
+  return <Act icon={Eye} word="VIEW" row={row} onPress={onPress} label={`View ${name}`} title={`VIEW there, the cursor on it: hold HOP HERE or ${customModesApply() ? 'Space' : 'Enter'} to hop there`} />
 }
 
 function ListRow({ e, w, guide, here, onOpen }: { e: StarEntry; w: Where | null; guide: ChunkGuide | null; here: boolean; onOpen: () => void }): JSX.Element {

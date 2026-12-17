@@ -13,6 +13,8 @@
 @import './hud/ui/chamfer.css';
 /* The deploy cards' animations, each scoped to its own SVG (hud/deploy/cardArt.tsx). */
 @import './hud/deploy/cardArt.css';
+/* NEW BLUEPRINT: the chip for a blueprint just earned and its one moment (hud/BlueprintUnlockChip.tsx). */
+@import './hud/blueprint/unlock.css';
 
 :root {
   --bg: #05070d;
@@ -1084,12 +1086,16 @@ body {
 /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) never folds: it glides with the arrow, as the working bars do. */
 .instruments--leaving .shardoffer-line,
 .instruments--leaving .blockchip-line,
+.instruments--leaving .bpunlock-line,
 .instruments--arriving .shardoffer-line,
-.instruments--arriving .blockchip-line { translate: 0 var(--fold-dy, 0px); }
+.instruments--arriving .blockchip-line,
+.instruments--arriving .bpunlock-line { translate: 0 var(--fold-dy, 0px); }
 .instruments--leaving .shardoffer-line,
-.instruments--leaving .blockchip-line { transition: translate 300ms var(--fold-glide) 40ms; }
+.instruments--leaving .blockchip-line,
+.instruments--leaving .bpunlock-line { transition: translate 300ms var(--fold-glide) 40ms; }
 .instruments--entering .shardoffer-line,
-.instruments--entering .blockchip-line { transition: translate 320ms var(--fold-glide); }
+.instruments--entering .blockchip-line,
+.instruments--entering .bpunlock-line { transition: translate 320ms var(--fold-glide); }
 
 /* The plate: the status row's chip (the house chamfer, the HUD plate's line and fill: .hudplate), the chevron the way
    it goes (owner, 2026-12-03: "I want every hud element to have the same style"). */
@@ -1169,8 +1175,10 @@ body {
   .chipfold__icon { transition: none; }
   .instruments--leaving .shardoffer-line,
   .instruments--leaving .blockchip-line,
+  .instruments--leaving .bpunlock-line,
   .instruments--arriving .shardoffer-line,
-  .instruments--arriving .blockchip-line { translate: none; }
+  .instruments--arriving .blockchip-line,
+  .instruments--arriving .bpunlock-line { translate: none; }
 }
 /* A sticky toast's way out: the whole chip dismisses, the ✕ says so. */
 .toast__dismiss {
@@ -17462,6 +17470,8 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 @media (min-width: 1101px) {
   .terrain-held { --held: 180px; }
 }
+/* The swarm pod's launch panel (terrain/HeldLaunchPanel.tsx) is placed by script, in the free space over the hotbar's
+   right end, clear of every control (lib/swarm/panelPlace.ts); this is only where it starts. */
 .terrain-held__dip { width: 100%; height: 100%; transform-style: preserve-3d; }
 .terrain-held__dip.is-dipping { animation: terrain-held-dip 220ms ease-out; }
 /* The same dip under a second name, so the next starts again without the cube being made again (TerrainView HeldBlock). */
@@ -20720,7 +20730,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) keeps the arrow's column, clear of the ring, while the arrow
      stands there; with the chips folded the arrow is back in the corner and the chip under it with it. */
   .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out)) > .shardoffer-line,
-  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out)) > .blockchip-line {
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out)) > .blockchip-line,
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out)) > .bpunlock-line {
     --offer-indent: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));
     margin-left: var(--offer-indent);
   }
@@ -21498,8 +21509,31 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   opacity: 0.85;
 }
 :is(.touchops--viewdock > .touchops__cancel, .viewhop, .routebtn, .nudgebtn, .scanvisor, .viewstar, .scanorbs) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
-/* HOP HERE's ↵ takes the button's own colour, so it reads on the lit fill as on the dark one. */
+/* HOP HERE's key (SPACE, or ↵ on the tour) takes the button's own colour, so it reads on the lit fill as on the dark one. */
 .viewhop .terrain-key { color: currentColor; border-color: currentColor; opacity: 0.7; }
+/* CHAT's Enter (↵, past the tour) printed as the row's other keys, in black (owner, 2026-12-16: "chat button needs the
+   enter key hint (black)"): in the corner of its slot on MAIN's and VIEW's row, after the word on the plain chip. Its
+   unread dot and @ move to the other corner while it shows, so neither hides the other. A touch screen shows none. */
+.chatdock__chip .terrain-key {
+  display: inline-block;
+  margin-left: 2px;
+  padding: 0 3px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 3px;
+  background: #000;
+  font: inherit;
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  line-height: 1.3;
+  color: #fff;
+}
+.app:is(:has(.terrainview), :has(.terraindock--view)) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .app:is(:has(.terrainview), :has(.terraindock--view)) .chatdock__chip:not(.goalgroup, .starchip, .goalchip):has(.terrain-key) :is(.chatdock__dot, .chatdock__at) { right: auto; left: 5px; }
+}
+@media (hover: none), (pointer: coarse) {
+  .chatdock__chip .terrain-key--desktop { display: none; }
+}
 .app .touchops.touchops--viewdock > .touchops__commit.is-view { display: flex; align-items: center; justify-content: center; gap: 7px; }
 @media (hover: none), (pointer: coarse) {
   :is(.touchops--viewdock, .nudgebtn, .scanvisor, .routebtn, .viewstar, .terraindock--view, .scanorbs) .terrain-key--desktop { display: none; }
@@ -22298,3 +22332,34 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .flare-work circle { stroke-dasharray: 74 26; opacity: 0.85; }
 }
 @media (prefers-reduced-motion: reduce) { .flare-face__flame { animation: none; } }
+
+/* The swarm pod's preview tuning (terrain/SwarmTuningPanel.tsx): only on a preview with its grant on, never in
+   production. A small sliders button at the left edge, the card opening beside it; white text over a dark glass. */
+.swarm-tune { position: fixed; left: 12px; top: 38%; z-index: 3; display: flex; align-items: flex-start; gap: 6px; pointer-events: auto; }
+/* The house chamfer (hud/ui/chamfer.css, class chamfered): its line drawn whole round both cuts. */
+.swarm-tune__toggle { width: 34px; height: 34px; display: grid; place-items: center; color: #fff; background: rgba(8, 10, 14, 0.62); border: 0; --chamfer: 6px; --border-c: rgba(255, 255, 255, 0.22); cursor: pointer; }
+.swarm-tune.is-open .swarm-tune__toggle { --border-c: #ff9a3c; color: #ffb36b; }
+.swarm-tune__card { width: 250px; padding: 10px 12px; background: rgba(8, 10, 14, 0.78); color: #fff; font-size: 11px; letter-spacing: 0.04em; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; }
+/* The sliders scroll inside the card, held to the room it has (terrain/SwarmTuningPanel.tsx useCardRoom; owner,
+   2026-12-17: the lower sliders ran off his foldable's screen). A finger dragged up or down anywhere scrolls; dragged
+   across a slider, it moves it. WALL and RESET stay at the card's foot. */
+.swarm-tune__rows { display: grid; gap: 6px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: thin; scrollbar-color: rgba(255, 154, 60, 0.6) transparent; padding-right: 4px; }
+.swarm-tune__rows input[type='range'] { touch-action: pan-y; }
+.swarm-tune__acts { flex: none; }
+/* Open, it is over the MOVE stick (.walkstick, 99), which otherwise takes a finger on the card's lower part. */
+.swarm-tune.is-open { z-index: 100; }
+.swarm-tune__row { display: grid; grid-template-columns: 92px 1fr 38px; align-items: center; gap: 6px; }
+.swarm-tune__row input { width: 100%; accent-color: #ff9a3c; }
+.swarm-tune__value { text-align: right; font-variant-numeric: tabular-nums; opacity: 0.85; }
+.swarm-tune__acts { display: flex; gap: 6px; margin-top: 4px; }
+.swarm-tune__btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; color: #fff; background: rgba(255, 154, 60, 0.16); border: 1px solid rgba(255, 154, 60, 0.6); font: inherit; font-weight: 700; letter-spacing: 0.08em; cursor: pointer; }
+/* The swarm pod's slot and tile: its rocket in the tools' orange. */
+/* The Swarm Pod's slot and tile: the remote, a picture drawn once from its own model (assets/swarm-pod.png; owner,
+   2026-12-17), as the Quarry Charge's and the Compiler's are. */
+.terrain-slot__pod-art { width: 34px; height: 34px; margin: -6px 0 -3px; object-fit: contain; pointer-events: none; }
+.slotstrip__slot .terrain-slot__pod-art { width: 18px; height: 18px; margin: 0; }
+.terrain-kind__pod-art { width: 58px; height: 58px; object-fit: contain; pointer-events: none; }
+.terrain-slot--quarry.is-out .terrain-slot__pod-art,
+.terrain-kind--pod.is-out .terrain-kind__pod-art { filter: grayscale(1) brightness(1.2); opacity: 0.28; }
+/* LAUNCH with no missiles: dimmed, still holdable (the cover opens, nothing fires). */
+.terrain-act--smash.is-launch.is-out { opacity: 0.5; }

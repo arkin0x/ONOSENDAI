@@ -16,7 +16,7 @@
  */
 
 import { create } from 'zustand'
-import { groundFor, groundRevisionFor, terrainSession, useTerrain, type TerrainSession } from '../store/useTerrain'
+import { destroyedIn, groundFor, groundRevisionFor, terrainSession, useTerrain, type TerrainSession } from '../store/useTerrain'
 import { explicitCells, othersRevision } from '../store/terrainShare'
 import { baseClaimAt, firstSurveyedAt } from '../store/terrainShare'
 import { useTutorial } from '../store/useTutorial'
@@ -140,7 +140,10 @@ export async function cardFor(key: string, keep?: Iterable<number>): Promise<Car
   if (!assay) return null
   // Your explicit cells matter only where your blocks sit on another revision's ground than the one shown.
   const explicit = (slot.revision ?? 2) !== ground.revision ? explicitCells(key) : null
-  const mined = chunkMined(slot, ground.blocks, ground.revision, explicit)
+  // The cells a swarm pod's missiles destroyed here never read as mined (DESIGN-2026-12-16 §1.5).
+  const destroyed = await destroyedIn(key, s)
+  if (terrainSession !== s) return null
+  const mined = chunkMined(slot, ground.blocks, ground.revision, explicit, destroyed)
   const card = surveyCard(assay, ground.facts, { ownsCompiler: !!useTerrain.getState().inventory.compiler, mined, keep })
   // When: for a plot, the develop that decides its base (DECK-0009 §3.10a), never a survey of yours under it; else your
   // own first survey's date where you surveyed it (0, as older rows can carry, is unknown); else the earliest

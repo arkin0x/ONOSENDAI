@@ -228,6 +228,9 @@ export type MiningEvent =
   | { type: 'blueprint'; what: 'made' | 'placed' | 'found' }
   | { type: 'charge' }
   | { type: 'blast'; blocks: number }
+  /** A swarm pod missile launched, and the cells a strike emptied: their own stats, never mining (DESIGN-2026-12-16 §1.5). */
+  | { type: 'missile' }
+  | { type: 'strike'; cells: number }
 
 /** Whether a chunk is new to this device's dedupe set (and adds it): one small record per chunk, salted, never published. */
 function newChunk(me: string, salt: string, chunk: string, D: MiningDeps): boolean {
@@ -269,6 +272,8 @@ export function noteMining(ev: MiningEvent, who?: string): void {
     case 'blueprint': add(ev.what === 'made' ? 'bpMade' : ev.what === 'placed' ? 'bpPlaced' : 'bpFound'); break
     case 'charge': add('charges'); break
     case 'blast': add('quarried', ev.blocks); break
+    case 'missile': add('missiles'); break
+    case 'strike': add('struck', ev.cells); break
   }
   // A day with any mining: making and finding blueprints is not mining.
   const active = ev.type !== 'blueprint'

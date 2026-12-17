@@ -88,13 +88,15 @@ export function RouteOverlay(): JSX.Element | null {
   const atHead = useCyberspace((s) => s.atHead())
   const plan = useCyberspace((s) => s.plan)
   const computing = useCyberspace((s) => s.proof.status === 'computing')
-  const preview = useRoutePreview()
   // Not in WALK. There the cursor is the walk's predicted head, out ahead of
   // the chain, so between two steps' proofs (no plan, nothing computing) it
   // read as a route lined up and the list flashed up, vanished as the next
   // proof started, and came back after it (arkinox, 2026-10-13). A walk's
   // feedback is the LOSING SYNC warning and a stop's reason, nothing else.
+  // So in WALK nothing is planned for it either (routePreview.ts): planning a
+  // route nobody sees was most of a walking frame in the Cyber City.
   const walking = useCyberspace((s) => s.walking)
+  const preview = useRoutePreview(!walking)
   // VIEW's ROUTE, on: over VIEW's row (useViewDock), not while SCAN, BUILD or HOP HERE's hold has the screen, nor while
   // a HOSAKA job runs (its own pulse stands over the bar).
   const routeOn = useRoutePlan((r) => r.on)

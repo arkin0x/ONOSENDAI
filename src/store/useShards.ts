@@ -121,6 +121,7 @@ import { BLUEPRINT_RELAY_READY, readRecord } from '../lib/blueprint/format'
 import type { BlueprintCard } from '../lib/blueprint/blueprintDb'
 import { noteMining } from './miningStats'
 import { useBlueprints } from './useBlueprints'
+import { batchBlueprintUnlocks } from './blueprintUnlock'
 import { dnaTextRefusal, draftPrice, seedWorkHolds, type SeedDraft } from '../lib/seeds/plant'
 import { MineCancelled } from '../lib/avatarWorker'
 import { cancelMining, isMining, plantedTemplate, seedDraftName } from './plantSeed'
@@ -6685,10 +6686,14 @@ export const useShards = create<ShardsState>((set, get) => {
       const finds = eventIds.map((id) => discovered[id]).filter((h): h is Hidden => !!h && h.type === 'key' && !findHidden(h, muted, me))
       // A blueprint card is copied into BLUEPRINTS, never ITEMS, and stays where it is for the next finder
       // (DECK-0010 §7.4): left here by its bag's or chest's signer.
-      for (const id of eventIds) {
-        const h = discovered[id]
-        if (h?.type === 'blueprint' && h.blueprint && !findHidden(h, muted, me)) useBlueprints.getState().addFound(h.blueprint.record, h.author)
-      }
+      // Taken together, they are one batch of NEW BLUEPRINT plates, counted and capped (store/blueprintUnlock.ts).
+      const endBatch = batchBlueprintUnlocks()
+      try {
+        for (const id of eventIds) {
+          const h = discovered[id]
+          if (h?.type === 'blueprint' && h.blueprint && !findHidden(h, muted, me)) useBlueprints.getState().addFound(h.blueprint.record, h.author)
+        }
+      } finally { endBatch() }
       const playedIds = playedFinds(me)
       const inPlay = finds.filter((h) => playedIds.has(h.eventId))
       const watchedOnly = finds.filter((h) => !playedIds.has(h.eventId))

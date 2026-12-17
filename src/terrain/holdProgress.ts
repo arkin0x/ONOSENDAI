@@ -15,7 +15,7 @@
 /** A press-and-hold action, as the ring shows it. */
 export interface HoldAction {
   /** Which hold. */
-  id: 'smash' | 'survey' | 'develop'
+  id: 'smash' | 'launch' | 'survey' | 'develop'
   /** The word under the ring. */
   label: string
   /** The ring's colour. */
@@ -28,6 +28,8 @@ export const DEVELOP_BLUE = '#4da3ff'
 /** Every hold in TERRAIN: SMASH in the Compiler's orange, SURVEY in TERRAIN's mint, DEVELOP in a plot's blue. */
 export const HOLD_ACTIONS: Readonly<Record<HoldAction['id'], HoldAction>> = {
   smash: { id: 'smash', label: 'SMASH', colour: '#ff9a3c' },
+  // The swarm pod's spin-up (store/useSwarm.ts): SMASH's own hold, named for its button.
+  launch: { id: 'launch', label: 'LAUNCH', colour: '#ff9a3c' },
   survey: { id: 'survey', label: 'SURVEY', colour: '#7cffc4' },
   develop: { id: 'develop', label: 'DEVELOP', colour: DEVELOP_BLUE },
 }

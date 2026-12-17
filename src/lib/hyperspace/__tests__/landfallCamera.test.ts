@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest'
 import { earthInRender } from '../../../scene/Earth'
 import { surfacePosition } from '../../earthSurface'
 import { Quaternion } from 'three'
-import { canonicalQuaternion, placeCentre, rotateView, viewAxes, type Position, type ViewAxes } from '../../space'
+import { canonicalQuaternion, pointCentre, rotateView, viewAxes, type Position, type ViewAxes } from '../../space'
 import { alignedOrigin } from '../../../store/useCyberspace'
 import { landfallXyz } from '../landfall'
 import {
@@ -22,6 +22,7 @@ import {
   LANDFALL_TILT_DEG,
   groundRadiusCells,
   keepAboveGround,
+  SKY_MIN_DEG,
   skyTurns,
   zoomGroundClamp,
   landfallOffset,
@@ -63,10 +64,10 @@ function groundCells(p: Position, scaleExp: number): number {
   return Math.hypot(v[0], v[1], v[2]) / 2 ** scaleExp
 }
 
-/** A view of `p` at a zoom as the rig draws it: the target (the point's cell) and Earth's centre, render cells. */
+/** A view of `p` at a zoom as the rig draws it: the target (a focus frames its point, useCyberspace cursorOffset) and Earth's centre, render cells. */
 function frame(p: Position, scaleExp: number, axes: ViewAxes): { target: V3; centre: V3; point: V3 } {
   const origin = alignedOrigin(p, scaleExp)
-  const target = placeCentre(p, origin, scaleExp, axes)
+  const target = pointCentre(p, origin, scaleExp, axes)
   const earth = earthInRender(p, scaleExp, 0, axes)!
   // The point itself, continuous: Earth's centre plus the exact radial in cells.
   const v = [p.x - CENTRE, p.y - CENTRE, p.z - CENTRE].map((d) => Number(d) / 2 ** scaleExp) as V3
@@ -169,7 +170,7 @@ const VIEWS: Array<[string, Quaternion]> = [
 const LONS = [-180, -120, -60, 0, 45, 90, 150]
 
 describe('every latitude and longitude', () => {
-  it('frames from above with the sky up on screen, never looking along the camera\'s up, and stays outside at every zoom', () => {
+  it('a stop link (the view turned where it must) frames from above with the sky up on screen, never looking along the camera\'s up, and stays outside at every zoom', () => {
     const Y: V3 = [0, 1, 0]
     for (const [viewName, q] of VIEWS) {
       for (let lat = -90; lat <= 90; lat += 5) {
@@ -201,6 +202,31 @@ describe('every latitude and longitude', () => {
     }
   })
 
+  it('with no turn (Cyberspace TV, a block picked in the scene): outside, in sight, never looking along the camera\'s up, sky up wherever the radial is not low on screen', () => {
+    const Y: V3 = [0, 1, 0]
+    for (const [viewName, q] of VIEWS) {
+      const axes = viewAxes(q)
+      for (let lat = -90; lat <= 90; lat += 5) {
+        for (const lon of LONS) {
+          const p = surfacePosition(lat, lon)
+          const where = `${viewName} view, ${lat}, ${lon}`
+          const off = reframeOffset({ position: p, plane: 0 }, axes, START)
+          const f = frame(p, 52, axes)
+          const camera = add(f.target, off)
+          const up = sub(f.point, f.centre)
+          const n: V3 = [up[0] / len(up), up[1] / len(up), up[2] / len(up)]
+          expect(len(sub(camera, f.centre)) - groundRadiusCells(p, 52), where).toBeGreaterThan(5)
+          expect(dot(sub(camera, f.point), n), where).toBeGreaterThan(5)
+          const v: V3 = [-off[0] / len(off), -off[1] / len(off), -off[2] / len(off)]
+          const along = dot(Y, v)
+          expect(Math.abs(along), where).toBeLessThan(Math.cos((25 * Math.PI) / 180))
+          const u: V3 = [Y[0] - along * v[0], Y[1] - along * v[1], Y[2] - along * v[2]]
+          if (n[1] >= Math.sin((SKY_MIN_DEG * Math.PI) / 180)) expect(dot(n, u) / len(u), where).toBeGreaterThan(0.5)
+        }
+      }
+    }
+  })
+
   it('turns the view only where the sky would be down: never for the north in the canonical view', () => {
     for (let lat = -15; lat <= 90; lat += 5) {
       for (const lon of LONS) expect(skyTurns(surfaceUp({ position: surfacePosition(lat, lon), plane: 0 })!, canonicalQuaternion()), `${lat}, ${lon}`).toEqual([])
@@ -219,21 +245,29 @@ describe('an orbit outside the planet keeps its angle through every zoom', () =>
   // A bearing along the ground.
   const flat = ((): V3 => { const t: V3 = [1 - n[0] * n[0], -n[0] * n[1], -n[0] * n[2]]; const l = len(t); return [t[0] / l, t[1] / l, t[2] / l] })()
 
-  it('a deliberate low orbit, 8 degrees over the ground, is never touched from 2^52 to 2^40', () => {
-    const e = (8 * Math.PI) / 180
-    const low: V3 = [(Math.cos(e) * flat[0] + Math.sin(e) * n[0]) * START, (Math.cos(e) * flat[1] + Math.sin(e) * n[1]) * START, (Math.cos(e) * flat[2] + Math.sin(e) * n[2]) * START]
-    for (const z of [...zoomed(TEXAS, axes, low, IN), ...zoomed(TEXAS, axes, low, OUT)]) {
-      expect(z.raised, `2^${z.s}`).toBe(false)
-      expect(sub(z.camera, z.target)).toEqual(low)
-    }
-  })
+  /** An orbit `e` degrees over the ground at the start distance, or `height` cells over it along the ground. */
+  const orbit = (e: number): V3 => {
+    const r = (e * Math.PI) / 180
+    return [(Math.cos(r) * flat[0] + Math.sin(r) * n[0]) * START, (Math.cos(r) * flat[1] + Math.sin(r) * n[1]) * START, (Math.cos(r) * flat[2] + Math.sin(r) * n[2]) * START]
+  }
+  for (const [name, low] of [
+    ['2 degrees over the ground', orbit(2)],
+    ['1 cell over the ground, looking along it', orbit((Math.asin(1 / START) * 180) / Math.PI)],
+  ] as const) {
+    it(`a deliberate low orbit, ${name}, is never touched from 2^52 to 2^40 or out to 2^56`, () => {
+      for (const z of [...zoomed(TEXAS, axes, low, IN), ...zoomed(TEXAS, axes, low, OUT)]) {
+        expect(z.raised, `2^${z.s}`).toBe(false)
+        sub(z.camera, z.target).forEach((c, i) => expect(c, `2^${z.s}`).toBeCloseTo(low[i], 6))
+      }
+    })
+  }
 
   it('a look from Earth\'s far side at 2^56 keeps its angle while it is outside, and rises only once it would be inside', () => {
     const below: V3 = [-n[0] * START, -n[1] * START, -n[2] * START]
     const run = zoomed(TEXAS, axes, below, [56, 55, 54, 53, 52, 51, 50, 49, 48, 44, 40])
     for (const z of run.filter((r) => r.s >= 53)) {
       expect(z.raised, `2^${z.s}`).toBe(false)
-      expect(sub(z.camera, z.target)).toEqual(below)
+      sub(z.camera, z.target).forEach((c, i) => expect(c, `2^${z.s}`).toBeCloseTo(below[i], 6))
     }
     expect(run.some((r) => r.raised)).toBe(true)
     for (const z of run) expect(len(sub(z.camera, z.centre)) - groundRadiusCells(TEXAS, z.s), `2^${z.s}`).toBeGreaterThan(GROUND_CLEARANCE_CELLS)

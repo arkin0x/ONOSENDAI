@@ -77,7 +77,7 @@ import { EarthPatch } from './EarthPatch'
 import { SphereOfInterest } from './SphereOfInterest'
 import { EarthPin } from './EarthPin'
 import { interestSphere, sphereFrameDistance } from '../lib/hyperspace/interest'
-import { groundRadiusCells, reframeOffset, skyTurns, surfaceUp, zoomGroundClamp } from '../lib/hyperspace/landfallCamera'
+import { groundRadiusCells, reframeOffset, surfaceUp, zoomGroundClamp } from '../lib/hyperspace/landfallCamera'
 import { Cursor } from './Cursor'
 import { HyperspaceCone } from './HyperspaceCone'
 import { CyberspaceLattice } from './CyberspaceLattice'
@@ -952,13 +952,6 @@ export function Rig(): JSX.Element {
       return
     }
     trace('reframe')
-    // A point on Earth's surface whose radial points down the screen cannot
-    // be framed from above with the sky up while the camera's up is the
-    // screen's: the view turns first, by the arrow keys' 90 degree steps
-    // (kept in the view history), and this effect frames it again in the
-    // turned view (lib/hyperspace/landfallCamera.ts skyTurns).
-    const skyUp = surfaceUp(s.focus)
-    if (skyUp !== null) for (const d of skyTurns(skyUp, useCyberspace.getState().view)) useCyberspace.getState().rotate(d)
     glideLeft.current = 0
     viewRig.reset()
     const [x, y, z] = s.cursorOffset()
@@ -967,7 +960,7 @@ export function Rig(): JSX.Element {
     // Straight on along the screen's out axis, or, for a point on Earth's
     // surface, up from the ground at a 3/4 lean (lib/hyperspace/landfallCamera.ts):
     // straight on put a stop link's camera across or inside the planet.
-    const [ox, oy, oz] = reframeOffset(s.focus, useCyberspace.getState().axes(), startDistance(interestSphere(s.focus, s.scaleExp) !== null, (c.object as { fov?: number }).fov))
+    const [ox, oy, oz] = reframeOffset(s.focus, s.axes(), startDistance(interestSphere(s.focus, s.scaleExp) !== null, (c.object as { fov?: number }).fov))
     c.object.position.set(x + ox, y + oy, z + oz)
     prevOrigin.current = null
     c.update()

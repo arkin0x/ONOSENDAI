@@ -41,6 +41,7 @@ import { MAX_SCALE_EXP, type Position } from '../lib/space'
 import { useCyberspace } from './useCyberspace'
 import { getStopIndex, stopScale, useHyperspace, viewHyperspace } from './useHyperspace'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
+import { armLandfallTurn, turnForLandfall } from './landfallTurn'
 
 /** A prefix link's region. It has no plane: the box is the same in both. */
 export interface RouteRegion extends PrefixRegion {
@@ -243,7 +244,13 @@ function landOnStop(stop: Stop, keepZoom: boolean): void {
   // (HyperspacePanel selectStopInScene); RETURN goes home, not back to the
   // raw coordinate the link held.
   useCoordRoute.setState({ label })
+  // A landfall on Earth's far southern side is seen with the sky up only from
+  // a turned view: the link turns it once, before it frames the landfall, and
+  // leaving the landfall puts it back (store/landfallTurn.ts). Not for a
+  // /demo step, which brings its own camera.
+  const turned = stop.kind === 'landfall' && !keepZoom && turnForLandfall(at.position, at.plane)
   viewHyperspace(at.position, at.plane, label, keepZoom ? undefined : stopScale(stop), stop.height)
+  if (turned) armLandfallTurn(label)
   // arkinox's words (2026-10-14). The title names the kind of stop, which
   // also says where the view is, whether or not it had to move there.
   useToast.getState().show(blockToast(stop))

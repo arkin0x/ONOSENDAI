@@ -21,10 +21,11 @@
  *   with the planet's curve and limb behind it.
  * - The camera's up is the screen's (render +y) for every view, so a point
  *   whose radial points down the screen (Earth's southern part in the usual
- *   view) cannot be seen from above with the sky up, and about 50 degrees
- *   down the lean looks straight along the camera's up. Such a point first
- *   turns the view by 90 degree steps (the arrow keys' turn, kept in the
- *   view history) until its radial points up the screen (skyTurns).
+ *   view) cannot be seen from above with the sky up. Such a point leans the
+ *   other way (toward the screen's up), which keeps the line of sight well
+ *   off the camera's up; the sky is then down on screen. A stop link turns
+ *   the view first instead (skyTurns, store/landfallTurn.ts), once, so its
+ *   landfall is seen with the sky up; nothing else turns the view.
  * - A zoom never leaves the camera inside the planet: only when the camera
  *   ends up inside the ground's sphere, or within GROUND_CLEARANCE_CELLS of
  *   it, does it rise (same distance, same bearing round the target) to
@@ -53,10 +54,10 @@ const CENTRE = 1n << 84n
 export const LANDFALL_TILT_DEG = 40
 
 /**
- * How far the point's radial may point below the screen's level before the
- * view turns, degrees. Above it the lean keeps the sky up on screen and the
- * line of sight at least 30 degrees off the camera's up (the lean's line of
- * sight is (radial elevation - tilt) off level, and turns about the up axis).
+ * How far the point's radial may point below the screen's level, degrees,
+ * before the lean flips toward the screen's up (behind) and a stop link turns
+ * the view (skyTurns). Above it the lean keeps the sky up on screen and the
+ * line of sight at least 30 degrees off the camera's up.
  */
 export const SKY_MIN_DEG = -20
 
@@ -65,10 +66,10 @@ const SKY_TURN_DEG = 20
 
 /**
  * How near the ground's sphere, in cells, a zoom may leave the camera before
- * the clamp raises it: about the half cell a target can sit off the point,
- * and a cell more.
+ * the clamp raises it: a quarter cell, so even an orbit skimming the ground
+ * a cell up, or a degree or two over it, keeps its angle.
  */
-export const GROUND_CLEARANCE_CELLS = 1.5
+export const GROUND_CLEARANCE_CELLS = 0.25
 
 /**
  * The elevation above the ground's tangent plane under the target that the
@@ -107,17 +108,26 @@ export function toRender(v: V3, axes: ViewAxes): V3 {
 }
 
 /**
- * The ground's "behind" direction for a camera whose up is the screen's: the
- * screen up laid flat on the ground at `up` and reversed, so a camera leaning
- * that way looks forward and down with the sky above the point. Straight
- * over a pole of the screen (up along render y) there is no such direction,
- * and the lean goes toward the viewer (render +z) instead.
+ * Which way along the ground the landfall framing leans, unit length, render
+ * axes, for a camera whose up is the screen's (render +y).
+ *
+ * Normally away from the screen's up laid flat on the ground, so the camera
+ * looks forward and down with the sky above the point; its line of sight is
+ * then (radial elevation - tilt) off level. For a radial pointing more than
+ * SKY_MIN_DEG below level that comes within 30 degrees of the camera's up
+ * (exactly along it about 50 degrees down), so there the lean goes toward
+ * the screen's up instead: the line of sight is then (radial elevation +
+ * tilt) off level, at least 40 degrees off the camera's up, and the sky is
+ * down on screen, which no lean can avoid without turning the view. Straight
+ * along the screen's up or down there is no such direction, and the lean goes
+ * toward the viewer (render +z).
  */
 function behind(up: V3): V3 {
   const k = up[1]
   const t: V3 = [-up[0] * k, 1 - up[1] * k, -up[2] * k]
   const l = len(t)
-  if (l > 1e-6) return [-t[0] / l, -t[1] / l, -t[2] / l]
+  const sign = k < Math.sin(SKY_MIN_DEG * RAD) ? 1 : -1
+  if (l > 1e-6) return [(sign * t[0]) / l, (sign * t[1]) / l, (sign * t[2]) / l]
   const kz = up[2]
   const z: V3 = [-up[0] * kz, -up[1] * kz, 1 - up[2] * kz]
   const lz = len(z)
@@ -127,7 +137,7 @@ function behind(up: V3): V3 {
 /**
  * The offset from a surface point to the camera, render cells: `distance`
  * out from it, along `up` (the outward radial, render axes, unit length)
- * leaned LANDFALL_TILT_DEG toward the ground's behind.
+ * leaned LANDFALL_TILT_DEG along the ground (behind).
  */
 export function landfallOffset(up: V3, distance: number, tiltDeg = LANDFALL_TILT_DEG): V3 {
   const b = behind(up)

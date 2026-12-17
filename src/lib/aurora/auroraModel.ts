@@ -10,9 +10,10 @@ import { rgb } from '../flare/flareModel'
 
 type V3 = [number, number, number]
 
-const DEEP = rgb(DEFAULT_AURORA_COLOR)
-const PALE: V3 = [0.78, 0.74, 1]
-const FOOT: V3 = [0.1, 0.07, 0.3]
+// The Aurora's violet (DEFAULT_AURORA_COLOR), lifted so the crystal reads against a dark tile and the prize's glow.
+const DEEP: V3 = rgb(DEFAULT_AURORA_COLOR).map((c, i) => Math.min(1, c * 1.5 + [0.12, 0.1, 0.05][i])) as V3
+const PALE: V3 = [0.93, 0.91, 1]
+const FOOT: V3 = [0.2, 0.15, 0.55]
 
 /** A six-sided bipyramid: its tip at `top`, its girdle `r` across at `girdle`, its foot at `foot`, leaning by `lean`. */
 function crystal(v: ShardVertex[], f: V3[], at: V3, top: number, girdle: number, foot: number, r: number, lean: [number, number]): void {

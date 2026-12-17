@@ -1,6 +1,6 @@
 /**
  * panelMotion.test.ts - the held launch panel's timeline (owner, 2026-12-17), from the start of the hold: the lid
- * flips open over 500 ms; at 1 s the toggle flips on and the yellow light comes on; at 2 s the red button blinks 250
+ * flips open over 150 ms (owner, 2026-12-17); at 1 s the toggle flips on and the yellow light comes on; at 2 s the red button blinks 250
  * ms on, 250 ms off; at 3 s the salvo, the button pushed in for all of it; let go at any point, the lid comes down
  * taking the toggle off with it, the light goes off, the button comes up. Reduced motion: the same, no blink.
  */
@@ -16,7 +16,7 @@ const salvo = (t: number, more: Partial<PanelInput> = {}): PanelInput => ({ ...i
 
 describe('the held launch panel\'s timeline (owner, 2026-12-17)', () => {
   it('the timings are the owner\'s, and the 3 s spin-up and 50 ms beat are unchanged', () => {
-    expect(PANEL_TIMING).toEqual({ lidOpenMs: 500, switchAtMs: 1000, blinkAtMs: 2000, blinkMs: 250 })
+    expect(PANEL_TIMING).toEqual({ lidOpenMs: 150, switchAtMs: 1000, blinkAtMs: 2000, blinkMs: 250 })
     expect(LAUNCH_SPINUP_MS).toBe(3000)
     expect(LAUNCH_EVERY_MS).toBe(50)
   })
@@ -25,20 +25,21 @@ describe('the held launch panel\'s timeline (owner, 2026-12-17)', () => {
     expect(new PanelMotion().step(idle, 0)).toEqual({ state: 'idle', cover: 0, toggle: 0, light: 0, button: 0, press: 0 })
   })
 
-  it('0.25 s: the lid half way through its 500 ms flip; the toggle off, the light and the button dark', () => {
-    const p = new PanelMotion().step(spin(), 250)
+  it('75 ms: the lid half way through its 150 ms flip; the toggle off, the light and the button dark', () => {
+    const p = new PanelMotion().step(spin(), 75)
     expect(p.state).toBe('opening')
     expect(p.cover).toBeGreaterThan(0.6)
     expect(p.cover).toBeLessThan(1.15)
     expect(p).toMatchObject({ toggle: 0, light: 0, button: 0, press: 0 })
   })
 
-  it('the lid is open by 500 ms, overshooting a little as it seats, and stays open', () => {
+  it('the lid is open by 150 ms, overshooting a little as it seats, and stays open; the rest keeps its times', () => {
     const m = new PanelMotion()
     let peak = 0
-    for (let t = 0; t <= 500; t += 10) peak = Math.max(peak, m.step(spin(), t).cover)
+    for (let t = 0; t <= 150; t += 5) peak = Math.max(peak, m.step(spin(), t).cover)
     expect(peak).toBeGreaterThan(1)
     expect(peak).toBeLessThan(1.15)
+    expect(m.step(spin(), 150).cover).toBeCloseTo(1)
     expect(m.step(spin(), 500).cover).toBeCloseTo(1)
     expect(m.step(spin(), 900).cover).toBeCloseTo(1)
     expect(m.step(spin(), 999)).toMatchObject({ state: 'opening', toggle: 0, light: 0 })
@@ -108,14 +109,14 @@ describe('the held launch panel\'s timeline (owner, 2026-12-17)', () => {
     expect(m.step(idle, 1500 + COVER_CLOSE_MS).state).toBe('idle')
   })
 
-  it('released mid-flip (0.25 s): the lid closes from that point, never from fully open', () => {
+  it('released mid-flip (60 ms): the lid closes from that point, never from fully open', () => {
     const m = new PanelMotion()
-    const part = m.step(spin(), 200).cover
+    const part = m.step(spin(), 60).cover
     expect(part).toBeLessThan(1)
-    const c = m.step(idle, 200)
+    const c = m.step(idle, 60)
     expect(c.state).toBe('closing')
     expect(c.cover).toBeCloseTo(part)
-    expect(m.step(idle, 200 + COVER_CLOSE_MS / 2).cover).toBeLessThan(part)
+    expect(m.step(idle, 60 + COVER_CLOSE_MS / 2).cover).toBeLessThan(part)
   })
 
   it('reduced motion: the same states, no overshoot, and no blink: steady from 2 s and while firing', () => {
@@ -123,7 +124,7 @@ describe('the held launch panel\'s timeline (owner, 2026-12-17)', () => {
     let peak = 0
     for (let t = 0; t <= 1000; t += 10) peak = Math.max(peak, m.step(spin({ reduced: true }), t).cover)
     expect(peak).toBeLessThanOrEqual(1)
-    expect(m.step(spin({ reduced: true }), 500).cover).toBeCloseTo(1)
+    expect(m.step(spin({ reduced: true }), 150).cover).toBeCloseTo(1)
     expect(m.step(spin({ reduced: true }), 1000)).toMatchObject({ state: 'switched', light: 1 })
     for (const t of [2000, 2100, 2300, 2600, 2999]) expect(m.step(spin({ reduced: true }), t).button).toBe(BUTTON_STEADY)
     expect(m.step(salvo(3010, { reduced: true }), 3010).button).toBe(BUTTON_STEADY)

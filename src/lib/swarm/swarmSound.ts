@@ -148,8 +148,18 @@ function tone(ac: BaseAudioContext, out: AudioNode, t0: number, dur: number, fro
 
 let spin: { bus: GainNode; oscs: OscillatorNode[] } | null = null
 
-/** The spin-up's whine, rising over `ms`. */
-export function spinStart(ms: number): void {
+/** The warm-up recording's length, s (public/audio/swarm/pod-warmup.mp3): the whine steps aside for it. */
+export const WARMUP_S = 1.24
+/** The whine's level: as it starts, while it steps aside for the warm-up, and at the salvo. */
+export const SPIN_LEVELS = { start: 0.028, aside: 0.008, top: 0.06 } as const
+
+/**
+ * The spin-up's whine, rising over `ms` (owner, 2026-12-17: "the startup sound needs work still"): a soft turbine, two
+ * triangles a few cents apart and a sine an octave over, through a gentle lowpass, climbing 70 to 440 Hz. It no
+ * longer doubles the warm-up recording: from `asideAtMs` (the toggle) it drops to a murmur under the recording for
+ * its WARMUP_S, then swells into the salvo. With no recording to hand (not fetched yet) it stays as it is.
+ */
+export function spinStart(ms: number, asideAtMs: number | null = null): void {
   spinStop(false)
   const ac = ctx()
   if (!ac) return
@@ -159,22 +169,30 @@ export function spinStart(ms: number): void {
     const b = bus(ac, 0, 0.5)
     const lp = ac.createBiquadFilter()
     lp.type = 'lowpass'
-    lp.Q.setValueAtTime(4, t)
-    lp.frequency.setValueAtTime(400, t)
-    lp.frequency.exponentialRampToValueAtTime(5200, end)
+    lp.Q.setValueAtTime(1.2, t)
+    lp.frequency.setValueAtTime(320, t)
+    lp.frequency.exponentialRampToValueAtTime(2800, end)
     const g = ac.createGain()
+    const L = SPIN_LEVELS
     g.gain.setValueAtTime(0.0001, t)
-    g.gain.exponentialRampToValueAtTime(0.03, t + 0.25)
-    g.gain.exponentialRampToValueAtTime(0.085, end)
+    g.gain.exponentialRampToValueAtTime(L.start, t + 0.3)
+    const aside = asideAtMs !== null && warmBuf ? t + asideAtMs / 1000 : null
+    if (aside !== null && aside > t + 0.35 && aside + WARMUP_S < end - 0.1) {
+      // Under the warm-up: down as it begins, back up as it ends, then the climb.
+      g.gain.setValueAtTime(L.start, aside - 0.05)
+      g.gain.exponentialRampToValueAtTime(L.aside, aside + 0.1)
+      g.gain.setValueAtTime(L.aside, aside + WARMUP_S - 0.25)
+      g.gain.exponentialRampToValueAtTime(L.start, aside + WARMUP_S)
+    }
+    g.gain.exponentialRampToValueAtTime(L.top, end)
     lp.connect(g); g.connect(b)
     const oscs: OscillatorNode[] = []
-    // A turbine: a saw pair a few cents apart, and a thin sine an octave and a fifth over it, all climbing.
-    for (const [type, mul, detune] of [['sawtooth', 1, -7], ['sawtooth', 1, 7], ['sine', 3, 0]] as const) {
+    for (const [type, mul, detune] of [['triangle', 1, -6], ['triangle', 1, 6], ['sine', 2, 0]] as const) {
       const o = ac.createOscillator()
       o.type = type
       o.detune.setValueAtTime(detune, t)
-      o.frequency.setValueAtTime(90 * mul, t)
-      o.frequency.exponentialRampToValueAtTime(620 * mul, end)
+      o.frequency.setValueAtTime(70 * mul, t)
+      o.frequency.exponentialRampToValueAtTime(440 * mul, end)
       o.connect(lp)
       o.start(t)
       oscs.push(o)

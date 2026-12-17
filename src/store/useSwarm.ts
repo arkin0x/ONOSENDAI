@@ -56,6 +56,10 @@ import { swarmGranted } from '../lib/swarm/swarmGrant'
 import { prefersReducedMotion } from '../hooks/useReducedMotion'
 import * as sound from '../lib/swarm/swarmSound'
 import { COVER_CLOSE_MS } from '../lib/swarm/panelMotion'
+import { KickLog } from '../lib/swarm/launchKick'
+
+/** Every launch's moment and side, for the view's kick (scene/LaunchKick.tsx; owner, 2026-12-17). */
+export const launchKicks = new KickLog()
 
 export type SwarmPhase = 'idle' | 'spinning' | 'firing'
 
@@ -159,7 +163,8 @@ export function holdLaunch(now: number = performance.now()): void {
   // The held panel's timeline (owner, 2026-12-17): the lid flips open now; at switchAtMs the toggle clicks on and the
   // pod warms up; the salvo at the spin-up's end, as ever.
   const timing = panelTimingNow()
-  sound.spinStart(LAUNCH_SPINUP_MS)
+  // The whine steps aside for the warm-up recording (from the toggle to its end), then climbs into the salvo.
+  sound.spinStart(LAUNCH_SPINUP_MS, timing.switchAtMs)
   sound.coverOpen(timing.lidOpenMs)
   sound.preloadWarmUp()
   if (switchTimer !== null) clearTimeout(switchTimer)
@@ -307,6 +312,7 @@ export function launchOne(now: number = performance.now()): boolean {
   f.timer = setTimeout(() => { f.timer = null; arrive(slot) }, tf * 1000)
   swarmPool.version++
   useSwarm.setState({ launched: index + 1, lastLaunchAt: now })
+  launchKicks.note(now, from)
   // A preview's missiles count for nothing in MINING (review of #1301).
   if (!touring && !swarmGranted()) noteMining({ type: 'missile' }, s.owner)
   sound.launch(from)
@@ -437,6 +443,7 @@ export function resetSwarmForTest(): void {
   switchTimer = null
   if (closeTimer !== null) clearTimeout(closeTimer)
   closeTimer = null
+  launchKicks.clear()
   if (flushTimer !== null) clearTimeout(flushTimer)
   flushTimer = null
   queued.length = 0

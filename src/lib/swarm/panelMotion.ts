@@ -8,7 +8,8 @@
  * The owner's timeline (2026-12-17), from the start of the hold, every time a
  * tunable (PanelTiming, lib/swarm/swarmTuning.ts on a preview):
  *
- *   opening   0 s: the lid flips open over `lidOpenMs` (500 ms), eased, a
+ *   opening   0 s: the lid flips open over `lidOpenMs` (150 ms; owner,
+ *             2026-12-17: "nice and snappy"), eased, a
  *             slight overshoot as it seats; all dark;
  *   switched  `switchAtMs` (1 s): the toggle under the lid flips on and the
  *             yellow light comes on at once (store/useSwarm.ts plays the click
@@ -46,7 +47,7 @@ export interface PanelTiming {
   blinkMs: number
 }
 
-export const PANEL_TIMING: Readonly<PanelTiming> = { lidOpenMs: 500, switchAtMs: 1000, blinkAtMs: 2000, blinkMs: 250 }
+export const PANEL_TIMING: Readonly<PanelTiming> = { lidOpenMs: 150, switchAtMs: 1000, blinkAtMs: 2000, blinkMs: 250 }
 
 export interface PanelInput {
   phase: 'idle' | 'spinning' | 'firing'

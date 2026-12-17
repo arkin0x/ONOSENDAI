@@ -118,11 +118,16 @@ export function podSize(pose: PodPose, h: number): number {
   return Math.min(SIZE_MAX, Math.max(SIZE_MIN, pose.size * h))
 }
 
-/** Where the plate's middle is on a `w` by `h` screen, px from its top left corner. */
-export function podSpot(pose: PodPose, w: number, h: number): [number, number] {
+/** Where the plate's middle is on a `w` by `h` screen, px from its top left corner, written into `out` when given. */
+export function podSpot(pose: PodPose, w: number, h: number, out: [number, number] = [0, 0]): [number, number] {
   const s = podSize(pose, h)
-  return [w - pose.right * s, h - (pose.up + pose.narrowUp * narrowness(w, h)) * s]
+  out[0] = w - pose.right * s
+  out[1] = h - (pose.up + pose.narrowUp * narrowness(w, h)) * s
+  return out
 }
+
+/** podPlace's own spot, written every call: a frame makes no object. */
+const SPOT: [number, number] = [0, 0]
 
 /** The panel in its camera's space: its middle and its scale (the plate is one unit wide). */
 export interface PodPlace { x: number; y: number; z: number; scale: number }
@@ -135,7 +140,8 @@ export interface PodPlace { x: number; y: number; z: number; scale: number }
 export function podPlace(pose: PodPose, w: number, h: number, bleed: number, halfTan: number, depth: number, out: PodPlace): PodPlace {
   const cw = w + 2 * bleed, ch = h + 2 * bleed
   const perUnit = ch / (2 * depth * halfTan)
-  const [sx, sy] = podSpot(pose, w, h)
+  podSpot(pose, w, h, SPOT)
+  const sx = SPOT[0], sy = SPOT[1]
   out.x = (sx + bleed - cw / 2) / perUnit
   out.y = (ch / 2 - (sy + bleed)) / perUnit
   out.z = -depth

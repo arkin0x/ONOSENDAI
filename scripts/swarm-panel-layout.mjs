@@ -5,7 +5,7 @@
  * light and switch land on the screen (window.__podSpots, written by a dev build's PodHold, terrain/HeldLaunchPanel.tsx)
  * at rest and with LAUNCH held, once the lift has settled, and checks that neither is under JUMP, DOWN or LAUNCH (nor
  * within GAP px of them), that both are on the screen, and that the lifted remote is higher than the resting one and
- * clear of the cross. Sizes: a phone (390x844, 412x915) and the foldable unfolded (884x925) with a finger, a laptop
+ * clear of the cross. Sizes: a phone (390x844, 412x915; on its side, 844x390) and the foldable unfolded (884x925) with a finger, a laptop
  * (1440x900) with a mouse and a touch screen, as the owner's is (with a mouse alone there are no thumb buttons to be
  * under: TerrainDock.tsx touchCapable). SIZES=390x844t,1440x900 picks others (t: with a finger). With SHOTS=<dir>, each state's
  * screen is saved there (swarm-remote-<size>-<rest|lifted>.png). Nothing reaches a relay: every socket is answered here.
@@ -20,14 +20,14 @@ import { mkdirSync } from 'node:fs'
 const URL = (process.argv[2] ?? 'http://localhost:5385/').replace(/\/?$/, '/') + '?swarm=1'
 const SHOTS = process.env.SHOTS
 if (SHOTS) mkdirSync(SHOTS, { recursive: true })
-const SIZES = (process.env.SIZES ?? '390x844t,412x915t,884x925t,1440x900').split(',').map((s) => {
+const SIZES = (process.env.SIZES ?? '390x844t,412x915t,844x390t,884x925t,1440x900').split(',').map((s) => {
   const touch = s.endsWith('t')
   const [w, h] = s.replace(/t$/, '').split('x').map(Number)
   return { name: `${w}x${h}`, w, h, touch }
 })
 /** Room kept between the light or the switch and a button, px; and round the cross. */
 const GAP = 6, CROSS = 56
-/** What must show: the remote's light and its switch (HeldLaunchPanel.tsx LAUNCH_PANEL_SPOTS). */
+/** What must show: the stick's warning light and its switch (HeldJoystick.tsx JOYSTICK_SPOTS). */
 const MUST_SHOW = ['light', 'switch']
 const fails = []
 const check = (ok, what) => { if (!ok) fails.push(what); console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`) }
@@ -67,7 +67,7 @@ for (const size of SIZES) {
   await page.waitForTimeout(2500)
   const seen = {}
   for (const state of ['rest', 'lifted']) {
-    if (state === 'lifted') { await page.evaluate(() => window.__swarm.holdLaunch()); await page.waitForTimeout(1200) }
+    if (state === 'lifted') { await page.evaluate(() => window.__swarm.holdLaunch()); await page.waitForFunction(() => Math.abs((window.__podSpots?.lift ?? 0) - 1) < 0.02, null, { timeout: 20_000 }).catch(() => {}) }
     await page.waitForFunction(() => !!window.__podSpots, null, { timeout: 20_000 }).catch(() => {})
     const spots = await page.evaluate(() => window.__podSpots ?? null)
     const ctl = await page.evaluate(buttons)

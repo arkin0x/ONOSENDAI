@@ -483,7 +483,10 @@ export function makeJoystick(style: JoystickStyle = HIVE): Joystick {
   fill.visible = false
   // Its glow: the same strip, a little larger, added over it.
   const barGlowMat = keep(new THREE.MeshBasicMaterial({ map: barMap, color: '#ffffff', toneMapped: false, side: THREE.DoubleSide, transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false }))
-  const fillGlow = mesh(fillGeo, barGlowMat, bar)
+  // (Its geometry is the strip's own, kept and disposed of once.)
+  const fillGlow = new THREE.Mesh(fillGeo, barGlowMat)
+  bar.add(fillGlow)
+  tris += 2; draws++
   fillGlow.position.x = 0.012
   fillGlow.visible = false
 

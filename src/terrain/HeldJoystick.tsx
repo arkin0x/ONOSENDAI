@@ -63,7 +63,6 @@ export function JoystickScene({ still }: { still: boolean }): JSX.Element {
     joy.apply(joystickLook(p, sim.look))
     if (p.state !== 'idle') invalidate()
   })
-  // A hold starting wakes it.
-  useEffect(() => useSwarm.subscribe(() => invalidate()), [invalidate])
+  // A hold starting wakes it: PodHold, which holds it in the same canvas, asks for that frame.
   return <primitive object={joy.root} />
 }

@@ -12,18 +12,18 @@
  * proportions kept, its middle on the box's (heldShardFit). A seed, a blueprint or a flat item is its icon, held on a
  * card where the block would be.
  *
- * Cheap on a phone: the canvas is made the first time something with a form is held, and kept while it shows and a
- * while after (scene/canvasKeep.ts: 8 s on a phone), so a change of slot and back makes no WebGL context again while
- * a block or a card in hand holds none; it draws on demand, once when the thing changes (and when its parts arrive),
- * never every frame: the sway is CSS. Each thing's bounds are measured once and kept.
+ * Cheap on a phone: its scene is drawn in the one canvas every held thing shares (scene/heldStage.tsx), kept from the
+ * first time something with a form is held while it shows and a while after (scene/canvasKeep.ts: 8 s on a phone), so
+ * a change of slot and back makes nothing again while a block or a card in hand holds nothing; it draws on demand, once
+ * when the thing changes (and when its parts arrive), never every frame: the sway is CSS. Each thing's bounds are
+ * measured once and kept.
  */
 
-import { Canvas, useThree } from '@react-three/fiber'
+import { useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useState } from 'react'
 import { placedBounds } from 'sno-core/parts'
 import type { ShardModel } from 'sno-core/shards'
-import { heldDpr } from '../scene/renderBudget'
-import { useCanvasKept } from '../scene/canvasKeep'
+import { HeldView } from '../scene/heldStage'
 import { ShardMesh } from '../scene/ShardMesh'
 import { OwnPartsContext } from '../lib/parts'
 import { ShardLights } from '../scene/shardLight'
@@ -38,7 +38,7 @@ import { useShards } from '../store/useShards'
 import { heldShard } from '../store/hotbarPlace'
 import { measureModel, useItemModel } from '../hooks/useItemModel'
 import { ItemIcon } from '../hud/ItemIcon'
-import { HELD_FOV, LEAN, TILT, TURN, VIEW_SHARE, heldChargeFit } from './HeldCharge'
+import { HELD_CAMERA, HELD_FOV, LEAN, TILT, TURN, VIEW_SHARE, heldChargeFit } from './HeldCharge'
 import { needWorkshop } from '../store/workshopStorage'
 
 type Box = { min: readonly number[]; max: readonly number[] }
@@ -293,13 +293,12 @@ export function HeldShard(): JSX.Element | null {
   const { shard, own } = useHeldModel(e)
   const box = useHeldBox(shard, own)
   const [roomRef, room] = useHeldRoom()
-  // The box, once made, stays for the visit (hidden for another slot); its canvas only while something shows in it and
-  // a while after (scene/canvasKeep.ts), so a change of slot and back keeps its WebGL context, and a block in hand does
-  // not hold one for nothing.
+  // The box, once made, stays for the visit (hidden for another slot); its scene only while something shows in it and
+  // a while after (scene/canvasKeep.ts, scene/heldStage.tsx), so a change of slot and back makes nothing again, and a
+  // block in hand holds nothing.
   const [made, setMade] = useState(false)
   useEffect(() => { if (shard && !made) setMade(true) }, [shard, made])
   const on = !!shard && !!box
-  const kept = useCanvasKept(on)
   const walk = walking ? ' is-walking' : ''
   const dip = useHeldDip(e !== null)
   const dipCls = dip ? (dip % 2 ? ' is-dip-a' : ' is-dip-b') : ''
@@ -309,15 +308,11 @@ export function HeldShard(): JSX.Element | null {
         <div ref={roomRef} className={`terrain-held terrain-held--shard${walk}`} aria-hidden style={on ? undefined : { visibility: 'hidden' }} data-held={on ? e?.kind : undefined}>
           <div className={`terrain-held-charge__dip${dipCls}`}>
           <div className="terrain-held-charge__sway">
-            <div className="terrain-held-charge__view">
-              {kept && (
-              <Canvas dpr={heldDpr()} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={{ fov: HELD_FOV, near: 0.05, far: 40, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
-                <Pacer on={on} stamp={[shard, box, room]} />
-                <ShardLights />
-                {on && <Held shard={shard!} own={own} box={box!} room={room} />}
-              </Canvas>
-              )}
-            </div>
+            <HeldView shown={on} camera={HELD_CAMERA} className="terrain-held-charge__view">
+              <Pacer on={on} stamp={[shard, box, room]} />
+              <ShardLights />
+              {on && <Held shard={shard!} own={own} box={box!} room={room} />}
+            </HeldView>
           </div>
           </div>
         </div>

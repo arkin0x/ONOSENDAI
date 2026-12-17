@@ -226,8 +226,11 @@ describe('the view uses it', () => {
     expect(driver).toMatch(/state\.setDpr\(ratio\)/)
     expect(driver).toMatch(/state\.setSize\(width, height/)
   })
-  it('the held Compiler and Quarry Charge draw at the held range', () => {
-    expect(read('../../terrain/HeldCompiler.tsx')).toMatch(/<Canvas dpr=\{heldDpr\(\)\}/)
-    expect(read('../../terrain/HeldCharge.tsx')).toMatch(/<Canvas dpr=\{heldDpr\(\)\}/)
+  it('the held things draw at the held range, in the one canvas they share', () => {
+    expect(read('../heldStage.tsx')).toMatch(/root\.configure\(\{ gl: GL, dpr: heldDpr\(\)/)
+    for (const f of ['HeldCompiler', 'HeldCharge', 'HeldFlare', 'HeldShard', 'HeldGenesis', 'HeldLaunchPanel']) {
+      expect(read(`../../terrain/${f}.tsx`)).toMatch(/<HeldView shown=/)
+      expect(read(`../../terrain/${f}.tsx`)).not.toMatch(/<Canvas/)
+    }
   })
 })

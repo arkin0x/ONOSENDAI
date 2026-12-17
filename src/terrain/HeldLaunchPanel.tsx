@@ -24,11 +24,10 @@
  * while LAUNCH is held or the cover is moving; at rest, once.
  */
 
-import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 import * as THREE from 'three'
-import { heldDpr } from '../scene/renderBudget'
-import { useCanvasKept } from '../scene/canvasKeep'
+import { HeldView, type HeldCamera } from '../scene/heldStage'
 import { missilesInHand } from '../store/useTerrain'
 import { useSwarm } from '../store/useSwarm'
 import { useWalk } from '../store/useWalk'
@@ -337,26 +336,22 @@ function usePanelPlace(ref: RefObject<HTMLDivElement>, shown: boolean): void {
 }
 
 /**
- * The held launch panel (TerrainView.tsx mounts it while the pod is owned): a thin wrapper, its own canvas in the
- * carried block's box, as the Quarry Charge's is. The camera and the pixel ratio are passed in.
+ * The held launch panel (TerrainView.tsx mounts it while the pod is owned): a thin wrapper, its view in the carried
+ * block's box, as the Quarry Charge's is, drawn in the one canvas every held thing shares (scene/heldStage.tsx, which
+ * also sets the pixel ratio). The camera is passed in.
  */
-export function HeldLaunchPanel({ shown = true, camera = LAUNCH_PANEL_CAMERA, dpr = heldDpr() }: { shown?: boolean; camera?: typeof LAUNCH_PANEL_CAMERA; dpr?: number | [number, number] }): JSX.Element {
+export function HeldLaunchPanel({ shown = true, camera = LAUNCH_PANEL_CAMERA }: { shown?: boolean; camera?: HeldCamera }): JSX.Element {
   const walking = useWalk((w) => w.behind > 0 || w.open !== null)
   const still = useReducedMotion()
-  const kept = useCanvasKept(shown)
   const box = useRef<HTMLDivElement>(null)
   usePanelPlace(box, shown)
   return (
     <div ref={box} className={`terrain-held terrain-held--charge terrain-held--pod${walking ? ' is-walking' : ''}`} aria-hidden style={shown ? undefined : { visibility: 'hidden' }}>
       <div className="terrain-held-charge__dip">
         <div className="terrain-held-charge__sway">
-          <div className="terrain-held-charge__view">
-            {kept && (
-              <Canvas dpr={dpr} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={camera} style={{ pointerEvents: 'none' }}>
-                <LaunchPanelScene still={still} />
-              </Canvas>
-            )}
-          </div>
+          <HeldView shown={shown} camera={camera} className="terrain-held-charge__view">
+            <LaunchPanelScene still={still} />
+          </HeldView>
         </div>
       </div>
     </div>

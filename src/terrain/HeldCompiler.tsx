@@ -27,9 +27,8 @@
  * sparks are one pool of points, moved in place: nothing is made per frame.
  */
 
-import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { heldDpr } from '../scene/renderBudget'
-import { useCanvasKept } from '../scene/canvasKeep'
+import { useFrame, useThree } from '@react-three/fiber'
+import { HeldView } from '../scene/heldStage'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   BoxGeometry, BufferAttribute, BufferGeometry, DynamicDrawUsage, PlaneGeometry, TorusGeometry,
@@ -51,6 +50,8 @@ import { useWalk } from '../store/useWalk'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 
 const FOV = 50
+/** Its lens: wider than the other held things', and deeper, for the swing over the head. */
+const CAMERA = { fov: FOV, near: 0.05, far: 60 } as const
 const HALF_TAN = Math.tan((FOV * Math.PI) / 360)
 /** The model is about 15 units long; drawn at this scale, the grip to the middle of the head is one unit. */
 const MODEL_SCALE = 1 / 8
@@ -348,10 +349,11 @@ function Pacer({ shown }: { shown: boolean }): null {
 }
 
 /**
- * The held Compiler's canvas. Mounted while you own the Compiler in TERRAIN;
- * its canvas only while the Compiler is the chosen slot and a while after
- * (scene/canvasKeep.ts), so a change of slot and back keeps its WebGL context,
- * and a Compiler left in the bag does not hold one (a 601 by 1123 canvas on
+ * The held Compiler. Mounted while you own the Compiler in TERRAIN; its scene
+ * is drawn in the one canvas every held thing shares (scene/heldStage.tsx),
+ * only while the Compiler is the chosen slot and a while after (scene/
+ * canvasKeep.ts), so a change of slot and back makes nothing again, and a
+ * Compiler left in the bag holds nothing (a 601 by 1123 canvas of its own on
  * the owner's phone, 2026-12-06).
  */
 export function HeldCompiler({ shown = true }: { shown?: boolean }): JSX.Element | null {
@@ -366,19 +368,14 @@ export function HeldCompiler({ shown = true }: { shown?: boolean }): JSX.Element
   }, [])
   // The smash's sounds are fetched the first time the Compiler is in hand, so the first swing has them.
   useEffect(() => { if (shown) preloadSmashSounds() }, [shown])
-  const kept = useCanvasKept(shown)
   if (!shard) return null
   return (
     <div className={`terrain-compiler${holding ? ' is-holding' : ''}${walking ? ' is-walking' : ''}`} aria-hidden style={shown ? undefined : { visibility: 'hidden' }}>
-      <div className="terrain-compiler__sway">
-        {kept && (
-        <Canvas dpr={heldDpr()} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={{ fov: FOV, near: 0.05, far: 60, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
-          <Pacer shown={shown} />
-          <ShardLights />
-          <Held shard={shard} calm={calm} />
-        </Canvas>
-        )}
-      </div>
+      <HeldView shown={shown} camera={CAMERA} className="terrain-compiler__sway">
+        <Pacer shown={shown} />
+        <ShardLights />
+        <Held shard={shard} calm={calm} />
+      </HeldView>
     </div>
   )
 }

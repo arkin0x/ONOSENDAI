@@ -9,9 +9,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const drawn = vi.hoisted(() => ({ shards: [] as string[] }))
 vi.mock('@react-three/fiber', () => ({
-  Canvas: ({ children }: { children: unknown }) => children,
   useThree: (pick: (s: { invalidate: () => void }) => unknown) => pick({ invalidate: () => {} }),
 }))
+// The shared held canvas (scene/heldStage.tsx) stood in for: the view's scene drawn in place, as it is given.
+vi.mock('../../scene/heldStage', () => ({ HeldView: ({ children }: { children: unknown }) => children }))
 vi.mock('../../scene/ShardMesh', () => ({ ShardMesh: ({ shard }: { shard: { id: string } }) => { drawn.shards.push(shard.id); return null } }))
 vi.mock('../../scene/shardLight', () => ({ ShardLights: () => null }))
 vi.mock('../../scene/renderBudget', async (orig) => ({ ...(await orig<typeof import('../../scene/renderBudget')>()), heldDpr: () => 1 }))

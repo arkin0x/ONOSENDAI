@@ -67,13 +67,24 @@ const TRAIL_S = 0.16
 const SMOKE_S = 1.35
 const SPARK_S = 0.4
 /**
- * The explosion at each hit, a touch bigger and longer than it was (owner, 2026-12-17): its size and its time against
- * the 12-16 look. The flash is still never taller than 15% of the screen.
+ * The explosion at each hit, bigger and longer than the 12-16 look (owner, 2026-12-17): its size and its time against
+ * it. After his test of 6ff6703e, "a teensy bit faster": 0.85 of that time (1.275, still longer than 12-16's).
  */
 export const IMPACT_GROW = 1.4
-export const IMPACT_LONG = 1.5
-/** How much bigger the impact flash is for each pip of the strike's roll over 1 (owner, 2026-12-17: the 3D plus). */
-export const ROLL_GROW = 0.07
+export const IMPACT_LONG = 1.5 * 0.85
+/**
+ * The impact flash against the strike's roll (owner, 2026-12-17: "I want the hot core of the explosion to be larger.
+ * scale it with the d6 roll too!"), each against the 12-16 sizes times IMPACT_GROW: the white-hot core 1.6 times at a 1
+ * growing to 2.4 at a 6; the orange flash round it 1.15 to 1.4. The flash is never taller than FLASH_CAP_1 of the
+ * screen at a 1, FLASH_CAP_6 at a 6 (between, by the roll): at 15% a 6's bigger flash was cut to a 1's from about 17
+ * cells in, so the cap grows with it.
+ */
+export const CORE_AT_1 = 1.6
+export const CORE_AT_6 = 2.4
+export const FLASH_AT_1 = 1.15
+export const FLASH_AT_6 = 1.4
+export const FLASH_CAP_1 = 0.15
+export const FLASH_CAP_6 = 0.22
 
 /** The impact flash's life, and the debris's, s. */
 const IMPACT_FLASH_S = 0.32 * IMPACT_LONG
@@ -330,6 +341,7 @@ const FLASH_VERTEX = /* glsl */ `
   varying float vT;
   varying float vKind;
   varying float vClose;
+  varying float vCoreK;
   void main() {
     Path p = pathOf(int(aSlot));
     float t = uNow - p.a.w, tf = p.b.w;
@@ -338,8 +350,13 @@ const FLASH_VERTEX = /* glsl */ `
     if (tf <= 0.0 || since < 0.0 || since > dur) { ${OFF} return; }
     // The puff a little out of the pack (never on your shoulder, in your face); the flash at the hit.
     vec3 at = aKind > 0.5 ? p.d.xyz : p.a.xyz + normalize(p.b.xyz - p.a.xyz + vec3(1e-4)) * 1.6;
-    // The impact flash grows a little with the strike's roll (how much of the plus it smashes): a 6 is ${(1 + 5 * ROLL_GROW).toFixed(2)} times a 1.
-    float size = aKind > 0.5 ? mix(0.4, 0.9, sqrt(since / dur)) * ${IMPACT_GROW.toFixed(2)} * (1.0 + ${ROLL_GROW.toFixed(2)} * (aRoll - 1.0)) : 0.25 + 0.2 * since / dur;
+    // The impact flash and its white core grow with the strike's roll (how much of the plus it smashes).
+    float r6 = clamp((aRoll - 1.0) / 5.0, 0.0, 1.0);
+    float outer = mix(${FLASH_AT_1.toFixed(2)}, ${FLASH_AT_6.toFixed(2)}, r6);
+    float hot = mix(${CORE_AT_1.toFixed(2)}, ${CORE_AT_6.toFixed(2)}, r6);
+    // The core's falloff in the quad: its radius is the quad's over sqrt(k), so k = 24 (outer / hot)^2 makes it hot times the 12-16 core.
+    vCoreK = aKind > 0.5 ? 24.0 * (outer / hot) * (outer / hot) : 24.0;
+    float size = aKind > 0.5 ? mix(0.4, 0.9, sqrt(since / dur)) * ${IMPACT_GROW.toFixed(2)} * outer : 0.25 + 0.2 * since / dur;
     size *= uCalm > 0.5 ? 0.7 : 1.0;
     vUv = position.xy;
     vT = since / dur;
@@ -352,8 +369,9 @@ const FLASH_VERTEX = /* glsl */ `
     vClose = smoothstep(2.0, 6.0, far / max(cell, 1e-4));
     size *= 0.35 + 0.65 * vClose;
     mv.xyz *= 1.0 - min(1.0 * cell, far * 0.5) / max(far, 1e-4);
-    // Never taller than 15% of the screen, however close (DESIGN §2.4; review of #1301).
-    float most = 0.15 * max(-mv.z, 1e-3) / projectionMatrix[1][1];
+    // Never taller than 15% of the screen at a 1, 22% at a 6, however close (DESIGN §2.4; review of #1301).
+    float cap = aKind > 0.5 ? mix(${FLASH_CAP_1.toFixed(2)}, ${FLASH_CAP_6.toFixed(2)}, r6) : ${FLASH_CAP_1.toFixed(2)};
+    float most = cap * max(-mv.z, 1e-3) / projectionMatrix[1][1];
     mv.xy += position.xy * min(size * cell, most);
     gl_Position = projectionMatrix * mv;
   }
@@ -366,11 +384,12 @@ const FLASH_FRAGMENT = /* glsl */ `
   varying float vT;
   varying float vKind;
   varying float vClose;
+  varying float vCoreK;
   void main() {
     float r2 = dot(vUv, vUv);
     if (r2 > 1.0) discard;
     float fade = pow(1.0 - vT, 1.6);
-    float core = exp(-r2 * 24.0);
+    float core = exp(-r2 * vCoreK);
     float halo = exp(-r2 * 6.0) * 0.45;
     vec3 c;
     if (vKind > 0.5) {

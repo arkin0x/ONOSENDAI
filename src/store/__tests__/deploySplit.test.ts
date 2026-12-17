@@ -48,12 +48,13 @@ vi.mock('../../lib/relay', () => ({
 import { newShard, toPayload, type Ref, type ShardModel } from 'sno-core/shards'
 import { HIDDEN_KIND, OBJECT_KIND, bagEntries, isReference, unbag, type Hidden } from '../../lib/hidden'
 import { forgetReferences, resolveReference } from '../../lib/references'
-import { forgetRef, resolvePartsShared } from '../../lib/parts'
+import { fetchRef, forgetRef, resolvePartsShared } from '../../lib/parts'
 import { forgetPieceKeys, notePieceKeys, pieceKeysFor, pieceWasOpened } from '../../lib/pieceKeys'
 import { largestRemotePiece, signerBytes } from '../../lib/pieces'
 import { NIP44_MAX_PLAINTEXT_BYTES, SIGNER_RELAY_EVENT_BYTES, nip46EventBytes } from '../../lib/signerRequestSize'
 import { withAuthoredConstrain } from '../../lib/walkConstrain'
 import { saveLedger, shardFingerprint } from '../../lib/published'
+import { setLocalAuthor } from '../../lib/carried'
 import { decryptForRegion } from '../../lib/shardCrypto'
 import { publishMany } from '../../lib/relay'
 import { bytesToHex, hexToBytes, type NostrEvent } from '../../lib/events'
@@ -388,3 +389,66 @@ describe('a split build hidden while LOCAL', () => {
     expect(kinds.lastIndexOf(OBJECT_KIND)).toBeLessThan(kinds.indexOf(HIDDEN_KIND))
   })
 })
+
+describe('a copy of your own placed split build (COPY on its card)', () => {
+  it('brings its sealed pieces, so the copy hidden in another bag draws them for whoever holds only that bag\'s key', async () => {
+    // You, as the app knows you (store/localObjects.ts wires it).
+    setLocalAuthor(() => me())
+    try {
+      await copyAndHideAgain(false)
+    } finally {
+      setLocalAuthor(null)
+    }
+  })
+
+  it('after a restart too: the piece is opened from the relay with the key noted from your row, and comes with the copy', async () => {
+    setLocalAuthor(() => me())
+    try {
+      await copyAndHideAgain(true)
+    } finally {
+      setLocalAuthor(null)
+    }
+  })
+})
+
+/**
+ * The owner's hovercraft (2026-12-16): a split build hidden, COPY on its card, the copy hidden in another bag, read
+ * there. With `restart`, nothing this session sealed or opened is held at COPY: the row's key is noted again from
+ * the stored rows, as at a load, and the piece is opened from the relay with it.
+ */
+async function copyAndHideAgain(restart: boolean): Promise<void> {
+  await hide(parentOf([ref(NORTH)]), [piece('North half', 2000, NORTH)])
+  const first = splitRow()
+  if (restart) {
+    freshReader(first.pieces!)
+    forgetSealedState()
+    // The rows as a load reads them back: new objects, whose keys are noted again (useShards notePiecesOf).
+    useShards.setState({ mine: S().mine.map((d) => ({ ...d })) })
+    expect(pieceKeysFor(first.pieces![0])).toEqual([first.keyHex])
+    expect(pieceWasOpened(first.pieces![0])).toBe(false)
+  }
+  // The card's COPY hands over the world item's shard: your own row's, which carries no author.
+  const item = S().worldItems().find((w) => w.key === first.eventId)!
+  expect(item.shard!.author).toBeUndefined()
+  const r = await useWorkshop.getState().takeShard(item.shard!, fetchRef)
+  expect(r).toMatchObject({ pieces: 1, missing: 0 })
+  const copy = useWorkshop.getState().shards.find((s) => s.id === r.id)!
+  expect(copy.refs!.map((x) => x[1])).not.toContain(first.pieces![0])
+  // The copy hidden again in another bag, from the workshop, as its hotbar slot places it.
+  S().startDeployShard(r.id)
+  aim(at(9n))
+  useShards.setState({ deployHeight: 3 })
+  await S().deploy()
+  expect(S().deployError).toBeNull()
+  const second = S().mine.find((d) => d.type === 'shard' && d.eventId !== first.eventId)!
+  expect(second.keyHex).not.toBe(first.keyHex)
+  expect(second.pieces).toHaveLength(1)
+  expect(second.pieces![0]).not.toBe(first.pieces![0])
+  // After a restart, or on anyone else's device, only the second bag's key is held for it: its piece opens with that.
+  const bag = lastBag()
+  freshReader([...first.pieces!, ...second.pieces!])
+  const [found] = await find(bag, second.keyHex)
+  const placed = await resolvePartsShared(found.shard!)
+  expect(placed.map((p) => p.missing)).toEqual([undefined])
+  expect(placed[0].model?.name).toBe('North half')
+}

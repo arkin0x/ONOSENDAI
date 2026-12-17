@@ -26,6 +26,7 @@ import { xorReadout } from '../lib/bits'
 import { hopPlane, MAX_COMPUTE_HEIGHT, useCyberspace } from '../store/useCyberspace'
 import { HOP_HOLD_MS, HOP_REFUSAL_WORDS, useHopHold } from '../store/hopHold'
 import { useFingerInput } from '../hooks/useFingerInput'
+import { MAIN_VIEW_MODES, useEffectiveModes } from '../store/modeOrder'
 import type { Plane } from 'cyberspace-core'
 
 /** Gibsons in plain words: 1 234 567, or a power of two past a billion. */
@@ -47,9 +48,11 @@ export function HopHoldPanel(): JSX.Element | null {
   const message = useHopHold((h) => h.message)
   const startedAt = useHopHold((h) => h.startedAt)
   const via = useHopHold((h) => h.via)
-  // Shift+Enter commits at once (store/hopHold.ts commitHopHoldNow): said only to a keyboard, a hold begun with Enter or
-  // the button pressed on a device with no finger input. A phone's hold is a finger on HOP HERE, with no key to press.
+  // Shift+Space commits at once past the tour (Shift+Enter on the teaching list; owner, 2026-12-15: "hold SPACE to HOP in
+  // VIEW mode"; store/hopHold.ts commitHopHoldNow): said only to a keyboard, a hold begun with the key or the button
+  // pressed on a device with no finger input. A phone's hold is a finger on HOP HERE, with no key to press.
   const finger = useFingerInput()
+  const commitKey = useEffectiveModes() === MAIN_VIEW_MODES ? 'SPACE' : 'ENTER'
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)
   // The plane the hop lands in: in a VIEW of the other plane, that one (hopPlane), whose K prices the hop.
@@ -132,8 +135,8 @@ export function HopHoldPanel(): JSX.Element | null {
           </span>
         ))}
       </div>
-      {/* Small, at the bottom: Shift+Enter takes the bar as full now (keyboard only, see `finger` above). */}
-      {!done && (via === 'key' || !finger) && <p className="hophold__enter">SHIFT+ENTER COMMITS IMMEDIATELY</p>}
+      {/* Small, at the bottom: Shift+Space (Shift+Enter on the tour) takes the bar as full now (keyboard only, see `finger` above). */}
+      {!done && (via === 'key' || !finger) && <p className="hophold__enter">SHIFT+{commitKey} COMMITS IMMEDIATELY</p>}
     </div>
   )
 }

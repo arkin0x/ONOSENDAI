@@ -23,13 +23,14 @@
  * into an ellipse. A distant object does not foreshorten as you turn your head.
  */
 
-import { useMemo, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { DoubleSide, Group, Vector3 } from 'three'
 import { holdAtBearing } from '../lib/bearing'
 import { BLACK_SUN } from '../lib/palette'
 import { renderDirection, type ViewAxes } from '../lib/space'
 import { WorldLabel } from './WorldLabel'
+import { setGoldSkyAxes } from './goldEnv'
 
 /**
  * Distance from the camera, in render units.
@@ -70,6 +71,9 @@ interface Props {
 }
 
 export function BlackSun({ axes }: Props): JSX.Element {
+  // The gold's sky turned as this sky stands (scene/goldEnv.ts), wherever the sun is drawn: the hyperspace cubes set it
+  // too, but Cyberspace TV draws the Genesis shard's gold (terrain/terrainMaterial.ts) with no cubes (review of #1288).
+  useLayoutEffect(() => setGoldSkyAxes(axes), [axes])
   const group = useRef<Group>(null)
   const face = useRef<Group>(null)
   // +Z_cs in render space. Changes only when the view frame does, which is what

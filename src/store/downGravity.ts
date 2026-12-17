@@ -15,6 +15,8 @@
  * should make a rapid F-double-tap turn on gravity. While gravity is on, a
  * double tap turns it off again. While gravity is on, pressing F does
  * nothing."): gravity off it is pressDown, gravity on pressDownUnderGravity.
+ * Since 2026-12-15 that keyboard DOWN is C (owner: "F should be smash. C
+ * should be down."), and the double press went with it.
  */
 
 import { useWalk } from './useWalk'

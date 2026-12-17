@@ -1,6 +1,6 @@
 /**
  * TerrainKey.tsx - the key printed on a TERRAIN button (PLACE E, SURVEY G,
- * TAKE ALL K; SMASH's F is down now, owner, 2026-12-11), so a walker whose mouse is captured can read what
+ * TAKE ALL K, SMASH F: owner, 2026-12-15), so a walker whose mouse is captured can read what
  * to press (owner's taste: printed key hints). Shared by the tools
  * (TerrainView.tsx) and the prize strip (PrizePanel.tsx).
  */

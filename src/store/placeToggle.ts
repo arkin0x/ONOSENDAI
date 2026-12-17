@@ -18,8 +18,10 @@
  *     gives me an error 'too close to you'. this should never happen"): where MAIN could not aim there, the placement
  *     stays lined up where it was.
  *
- * Only for the hotbar's own placement, and never while it is being sent or on a ride: anything else lined up keeps the
- * toggle off. Watching someone, or looking back along a chain, VIEW to GO comes back to your own head first.
+ * For anything lined up over MAIN, wherever it came from (the hotbar, the bag's MAKE: HIDE CHEST, a door, ITEMS, the
+ * workshop; owner, 2026-12-17: "I should be able to switch to VIEW and back - why is it disabled?"): the toggle carries
+ * the very placement across and lines nothing up in its place, so nothing in hand can take it over. Never while it is
+ * being sent or on a ride. Watching someone, or looking back along a chain, VIEW to GO comes back to your own head first.
  */
 
 import { useCyberspace } from './useCyberspace'
@@ -30,7 +32,7 @@ import { currentPadMode, switchMode } from './padMode'
 import { pressView, useViewToggle } from './viewToggle'
 import { tourBuildsNothing } from './tourBuilds'
 import { mainPlacing, placeMainAt } from './mainPlace'
-import { linedUpHeld, useHotbarReturn } from './hotbarPlace'
+import { useHotbarReturn } from './hotbarPlace'
 import { placeCrossing, setPlaceCrossing } from './placeCrossing'
 import { buildAt, buildPlane, buildStepOf } from '../lib/buildCursor'
 import { shardDeployPoint, type Position } from '../lib/space'
@@ -42,7 +44,6 @@ export function placeToggleWay(): 'view' | 'go' | null {
   // On a ride there is no head of yours to walk from, and a ride cannot be ended: the toggle is off until it lands,
   // never a press that is refused (TERRAIN's "Wait until the ride lands", useTerrain.ts terrainRefusal).
   if (useCyberspace.getState().transit !== null) return null
-  if (!linedUpHeld()) return null
   if (mainPlacing()) return 'view'
   return useHotbarReturn.getState().on && useBuilder.getState().active ? 'go' : null
 }

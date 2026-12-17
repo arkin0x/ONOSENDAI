@@ -1297,12 +1297,18 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
               {...noCallout}
             >
               {working && <LoaderCircle className="deploybar__spin" size={12} strokeWidth={2.5} aria-hidden />}
-              {selecting ? 'CONFIRM' : placing ? <>{verb}<GoArrow /></> : empty ? `${pending.type.toUpperCase()} IS EMPTY` : here && !working ? 'PLACED HERE' : verb}
+              {/* No arrow under PLACE CHEST or PLACE DOOR (owner, 2026-12-17: "PLACE doesn't need a right arrow"). */}
+              {selecting ? 'CONFIRM' : placing ? verb : empty ? `${pending.type.toUpperCase()} IS EMPTY` : here && !working ? 'PLACED HERE' : verb}
               {placeKey && !working && <Key desktop>E</Key>}
             </button>
             {/* Once hiding, it finishes where it was placed: CANCEL would only pretend. Except while a seed's work is mining (DECK-0008 §7).
                 After a placement it is DONE (owner, 2026-12-02), at the same width: back where the deploy came from. */}
-            <button className="deploybar__cancel chamfered" disabled={working && !mining} title={selecting ? 'Back to aiming the portal' : mining ? 'Stop mining; nothing is hidden' : working ? 'Already hiding; it finishes where you placed it' : placed ? doneTitle(doneTo) : undefined} onClick={() => { if (usePortalDraft.getState().selecting) cancelPortalSelect(); else if (placed && !working) donePlacing(); else st().cancelDeploy(true) }}>{selecting ? 'CANCEL' : cancelLabel(placed !== null, mining)}</button>
+            <button className="deploybar__cancel chamfered" aria-keyshortcuts="Escape" disabled={working && !mining} title={selecting ? 'Back to aiming the portal' : mining ? 'Stop mining; nothing is hidden' : working ? 'Already hiding; it finishes where you placed it' : placed ? doneTitle(doneTo) : undefined} onClick={() => { if (usePortalDraft.getState().selecting) cancelPortalSelect(); else if (placed && !working) donePlacing(); else st().cancelDeploy(true) }}>
+              {selecting ? 'CANCEL' : cancelLabel(placed !== null, mining)}
+              {/* Esc presses it (the bar's useEscape), printed in white as PLACE's E is printed in black (owner, 2026-12-17:
+                  "CANCEL needs a key, probably ESC, with a keycap hint in white"). A keyboard's only. */}
+              {!(working && !mining) && <Key desktop>ESC</Key>}
+            </button>
           </div>
         ) : (
           // The ask: NOT NOW where HIDE was, so a second tap on HIDE never pays;

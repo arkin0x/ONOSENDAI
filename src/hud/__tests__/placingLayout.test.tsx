@@ -35,6 +35,8 @@ vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publi
 vi.mock('../../lib/chains', async (o) => ({ ...(await o<typeof import('../../lib/chains')>()), fetchChainEvents: vi.fn(async () => []), confirmChainEvents: vi.fn(async () => []), watchAuthor: vi.fn(() => () => {}) }))
 vi.mock('../../terrain/HeldCompiler', () => ({ HeldCompiler: () => null }))
 vi.mock('../../terrain/HeldCharge', async (o) => ({ ...(await o<typeof import('../../terrain/HeldCharge')>()), HeldCharge: () => null }))
+// A touch screen, as the placing layout needs (terrain/TerrainDock.tsx usePlacingLayout): BAG and GO/VIEW drawn over the cards.
+vi.mock('../../terrain/TerrainDock', async (o) => ({ ...(await o<typeof import('../../terrain/TerrainDock')>()), usePlacingLayout: () => true }))
 // A server render reads a zustand store's initial state; here each hook reads the live state.
 vi.mock('zustand', async (importOriginal) => {
   const real = await importOriginal<typeof import('zustand')>()
@@ -66,7 +68,7 @@ const page = (body: string): string => '<!doctype html><html><head><meta name="v
   + `<style>${CHAMFER}\n${CSS}\nbody{background:#03070c}</style></head><body><div class="app">${body}</div></body></html>`
 
 let browser: Browser | null = null
-const scenes: Record<'main' | 'view', string> = { main: '', view: '' }
+const scenes: Record<'main' | 'view' | 'chest', string> = { main: '', view: '', chest: '' }
 
 beforeAll(async () => {
   await placeSpawn()
@@ -82,6 +84,12 @@ beforeAll(async () => {
   useShards.getState().startDeployShard('lantern-1')
   if (useShards.getState().pending?.type !== 'shard') throw new Error('GO: nothing lined up')
   scenes.main = [TouchControls, TerrainView].map((c) => renderToString(createElement(c))).join('') + renderToString(createElement(DeployBar, { pad: true }))
+  useShards.getState().cancelDeploy()
+  // HIDE CHEST over MAIN, as the bag's MAKE lines it up (the owner's screenshot, 2026-12-17).
+  useCyberspace.setState({ placeAim: { x: p.x + 3n, y: p.y, z: p.z } })
+  useShards.getState().startPlaceChest(null)
+  if (useShards.getState().pending?.type !== 'chest') throw new Error('GO: no chest lined up')
+  scenes.chest = [TouchControls, TerrainView].map((c) => renderToString(createElement(c))).join('') + renderToString(createElement(DeployBar, { pad: true }))
   useShards.getState().cancelDeploy()
   endMainPlacing()
   // VIEW opened from MAIN, the cursor three cells off, the same shard lined up: VIEW's placing session, its hotbar up.
@@ -231,4 +239,98 @@ describe('the chat open over a placement', () => {
     expect(list).toContain('.deploybar,')
     expect(list).toContain('.deploybar__over')
   })
+})
+
+/**
+ * The owner's list for the placing card (2026-12-17), measured in the browser with the app's own stylesheet, HIDE CHEST
+ * over MAIN as in his screenshot. With a mouse: a touch screen that also has a keyboard (his), keys printed; with a
+ * finger: none.
+ *   1. "it's really just the icon centering that is a problem": every category's icon centred in its button, both ways,
+ *      within 1px;
+ *   2. "PLACE doesn't need a right arrow": none under PLACE CHEST;
+ *   3. "PLACE's key hint should be black keycap over the green bg";
+ *   4. "CANCEL needs a key, probably ESC, with a keycap hint in white";
+ *   6. "Why is the bag icon missing its hint keycap?": BAG's I in its corner, as MAIN's row prints it.
+ */
+async function measureKeys(w: number, h: number, finger: boolean) {
+  const ctx = await browser!.newContext(finger ? { viewport: { width: w, height: h }, hasTouch: true, isMobile: true } : { viewport: { width: w, height: h } })
+  const tab = await ctx.newPage()
+  await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+  await tab.setContent(page(scenes.chest))
+  const out = await tab.evaluate(() => {
+    const rect = (e: Element | null) => { if (!e) return null; const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, cx: (r.left + r.right) / 2, cy: (r.top + r.bottom) / 2 } }
+    const key = (sel: string) => {
+      const e = document.querySelector(sel)
+      if (!e) return null
+      const cs = getComputedStyle(e)
+      return { shown: cs.display !== 'none' && cs.visibility !== 'hidden', bg: cs.backgroundColor, color: cs.color, border: cs.borderTopColor, borderW: cs.borderTopWidth, font: cs.fontSize, box: rect(e), text: e.textContent }
+    }
+    const pager = document.querySelector('.deploybar .dcards__pager')!
+    const tiles = [...pager.querySelectorAll('.dcards__tile')].map((t) => ({ name: t.getAttribute('aria-label') ?? '', face: rect(t.querySelector('.dcards__face')), icon: rect(t.querySelector('.dcards__face > svg')) }))
+    const deploy = document.querySelector('.deploybar__deploy')!
+    return {
+      verb: (deploy.childNodes[0]?.textContent ?? '').trim(),
+      arrows: deploy.querySelectorAll('.go-arrow').length,
+      deploy: rect(deploy),
+      cancel: rect(document.querySelector('.deploybar__cancel')),
+      bag: rect(document.querySelector('.deploybar__over .terraindock__btn--bag')),
+      e: key('.deploybar__deploy .terrain-key'),
+      esc: key('.deploybar__cancel .terrain-key'),
+      i: key('.deploybar__over .terraindock__btn--bag .terrain-key'),
+      // The row's own keycap, MAIN's dock BAG I, for the white keycap's look.
+      tiles,
+    }
+  })
+  await ctx.close()
+  return out
+}
+
+describe.skipIf(!HAVE_CHROMIUM)('the placing card: the owner\'s list of 2026-12-17', () => {
+  const sizes: Array<[number, number]> = [[1440, 900], [884, 925], [390, 844], [360, 640]]
+  for (const finger of [false, true]) {
+    for (const [w, h] of sizes) {
+      it(`${w}x${h} with a ${finger ? 'finger' : 'mouse'}: icons centred, no arrow, PLACE's E black, CANCEL's ESC white, BAG's I`, async () => {
+        const m = await measureKeys(w, h, finger)
+        // 1. Each category's icon centred in its button, across and up and down, within 1px.
+        expect(m.tiles.length).toBeGreaterThan(3)
+        for (const t of m.tiles) {
+          expect(t.face && t.icon, t.name).toBeTruthy()
+          expect(Math.abs(t.icon!.cx - t.face!.cx), `${t.name} across`).toBeLessThanOrEqual(1)
+          expect(Math.abs(t.icon!.cy - t.face!.cy), `${t.name} up and down`).toBeLessThanOrEqual(1)
+        }
+        // 2. PLACE CHEST, no arrow.
+        expect(m.verb).toBe('PLACE CHEST')
+        expect(m.arrows).toBe(0)
+        if (finger) {
+          // No keyboard: no keys printed anywhere on the card.
+          for (const k of [m.e, m.esc, m.i]) expect(k?.shown ?? false).toBe(false)
+          return
+        }
+        // 3. A black keycap over the green: black face, white letter and edge.
+        expect(m.e?.shown).toBe(true)
+        expect(m.e!.text).toBe('E')
+        expect(m.e!.bg).toBe('rgb(0, 0, 0)')
+        expect(m.e!.color).toBe('rgb(255, 255, 255)')
+        expect(m.e!.box!.l >= m.deploy!.l && m.e!.box!.r <= m.deploy!.r && m.e!.box!.t >= m.deploy!.t && m.e!.box!.b <= m.deploy!.b, 'inside PLACE').toBe(true)
+        // 4. CANCEL's ESC in white: white letter and edge on the faint face every white keycap in the HUD has (kbd), inside CANCEL.
+        expect(m.esc?.shown).toBe(true)
+        expect(m.esc!.text).toBe('ESC')
+        expect(m.esc!.color).toBe('rgb(255, 255, 255)')
+        expect(m.esc!.bg).toBe('rgba(0, 229, 255, 0.06)')
+        expect(m.esc!.border).toBe('rgba(255, 255, 255, 0.45)')
+        expect(m.esc!.box!.l >= m.cancel!.l && m.esc!.box!.r <= m.cancel!.r && m.esc!.box!.t >= m.cancel!.t && m.esc!.box!.b <= m.cancel!.b, 'inside CANCEL').toBe(true)
+        // The three keycaps the one size, as every keycap in the HUD.
+        for (const k of [m.e!, m.esc!, m.i!]) expect(k.font, k.text ?? '').toBe('8px')
+        // 6. BAG's I in its top right corner, white, as MAIN's row prints it.
+        expect(m.i?.shown).toBe(true)
+        expect(m.i!.text).toBe('I')
+        expect(m.i!.color).toBe('rgb(255, 255, 255)')
+        expect(m.i!.border).toBe('rgba(255, 255, 255, 0.45)')
+        expect(m.i!.box!.r).toBeLessThanOrEqual(m.bag!.r)
+        expect(m.bag!.r - m.i!.box!.r).toBeLessThanOrEqual(4)
+        expect(m.i!.box!.t - m.bag!.t).toBeLessThanOrEqual(4)
+        expect(m.i!.box!.t).toBeGreaterThanOrEqual(m.bag!.t)
+      }, 30_000)
+    }
+  }
 })

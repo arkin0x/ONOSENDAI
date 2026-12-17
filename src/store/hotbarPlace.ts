@@ -109,9 +109,9 @@ export function missingWords(e: HeldEntry): string {
 }
 
 /**
- * The placement the hotbar's PLACE lined up, and the slot's entry it came from: only that one crosses between GO and
- * VIEW (store/placeToggle.ts), never a message, key or chest lined up from MAKE, the workshop or ITEMS (review of the
- * layout PR: the toggle cancelled those and put the hand's piece up). AGAIN's copy of it carries the mark on.
+ * The placement the hotbar's PLACE lined up, and the slot's entry it came from: the same piece chosen again in the
+ * hotbar leaves it lined up (stillLinedUp). AGAIN's copy of it carries the mark on. The GO/VIEW toggle crosses anything
+ * lined up, this or not (store/placeToggle.ts), and lines nothing up in its place.
  */
 let heldLined: { key: string; pending: DeployPending } | null = null
 

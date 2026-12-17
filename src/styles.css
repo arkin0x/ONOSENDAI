@@ -5919,10 +5919,13 @@ select.avatars__input option:checked {
   cursor: pointer;
   touch-action: none;
 }
-/* PLACE's E on the main button while the cards are up over MAIN (store/mainPlace.ts), as MAIN prints its keys. */
-.deploybar__deploy .terrain-key { display: inline-block; padding: 1px 4px; background: rgba(5, 7, 13, 0.2); font: inherit; font-size: 8px; font-weight: 700; letter-spacing: 0.06em; line-height: 1.3; }
+/* PLACE's E on the main button while the cards are up over MAIN (store/mainPlace.ts), as MAIN prints its keys: a black
+   keycap over the green (owner, 2026-12-17: "PLACE's key hint should be black keycap over the green bg"), as CHAT's Enter
+   is printed. CANCEL's Esc the row's white keycap (owner: "a keycap hint in white"). A touch screen shows neither. */
+.deploybar__deploy .terrain-key { display: inline-block; padding: 0 3px; border: 1px solid rgba(255, 255, 255, 0.45); border-radius: 3px; background: #000; color: #fff; font: inherit; font-size: 8px; font-weight: 700; letter-spacing: 0.06em; line-height: 1.3; }
+.deploybar__cancel .terrain-key { display: inline-block; margin-left: 5px; padding: 0 3px; border: 1px solid rgba(255, 255, 255, 0.45); border-radius: 3px; color: #fff; font: inherit; font-size: 8px; letter-spacing: 0.06em; line-height: 1.3; opacity: 0.85; }
 @media (hover: none), (pointer: coarse) {
-  .deploybar__deploy .terrain-key--desktop { display: none; }
+  :is(.deploybar__deploy, .deploybar__cancel) .terrain-key--desktop { display: none; }
 }
 .deploybar__deploy:disabled { --border-c: rgba(82, 227, 159, 0.4); --fill: rgba(82, 227, 159, 0.16); color: rgba(200, 245, 255, 0.5); cursor: default; }
 .deploybar__cancel {
@@ -21496,7 +21499,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 
 /* Keys printed as MAIN prints them (terrain/TerrainKey.tsx: a small box): VIEW's lit button the eye, the word and V as
    MAIN's GO has its person, its word and V; RECALL's X, NUDGE's Z, SCAN's N and ROUTE's G in the corner, as MAIN's row does. A touch screen shows none. */
-:is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewhop, .routebtn, .viewstar, .scanorbs) .terrain-key {
+:is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewhop, .routebtn, .viewstar, .scanorbs, .deploybar__over) .terrain-key {
   display: inline-block;
   padding: 0 3px;
   border: 1px solid rgba(255, 255, 255, 0.45);
@@ -21508,7 +21511,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   color: #fff;
   opacity: 0.85;
 }
-:is(.touchops--viewdock > .touchops__cancel, .viewhop, .routebtn, .nudgebtn, .scanvisor, .viewstar, .scanorbs) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
+:is(.touchops--viewdock > .touchops__cancel, .viewhop, .routebtn, .nudgebtn, .scanvisor, .viewstar, .scanorbs, .deploybar__over) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
 /* HOP HERE's key (SPACE, or ↵ on the tour) takes the button's own colour, so it reads on the lit fill as on the dark one. */
 .viewhop .terrain-key { color: currentColor; border-color: currentColor; opacity: 0.7; }
 /* CHAT's Enter (↵, past the tour) printed as the row's other keys, in black (owner, 2026-12-16: "chat button needs the
@@ -21536,7 +21539,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .app .touchops.touchops--viewdock > .touchops__commit.is-view { display: flex; align-items: center; justify-content: center; gap: 7px; }
 @media (hover: none), (pointer: coarse) {
-  :is(.touchops--viewdock, .nudgebtn, .scanvisor, .routebtn, .viewstar, .terraindock--view, .scanorbs) .terrain-key--desktop { display: none; }
+  :is(.touchops--viewdock, .nudgebtn, .scanvisor, .routebtn, .viewstar, .terraindock--view, .scanorbs, .deploybar__over) .terrain-key--desktop { display: none; }
 }
 /* On the row the star and CHAT are their columns' width, as every slot there is (at 360 wide a 44px least width ran
    the star onto CHAT and HOP HERE). MAIN's row too: CHAT kept the chip's 44px there, 2px over its 42px column on a
@@ -22167,8 +22170,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .app:has(.deploybar--placing) :is(.terrain-placehere, .terrain-viewline, .touchops__cancel, .hosaka-pulse, .viewstar, .hamburger-menu) {
   display: none !important;
 }
-/* BAG's key is a desktop's: no stray I on a finger's row. */
-.deploybar__over .terrain-key { display: none; }
 .app .deploybar.deploybar--placing {
   left: 50%;
   right: auto;
@@ -22220,9 +22221,12 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .deploybar--placing .deploybar__actions { grid-column: 2; grid-row: 1 / -1; height: auto; flex-direction: column; gap: 6px; }
 .deploybar--placing .deploybar__actions > * { flex: 1 1 0; width: auto; min-height: 44px; }
 /* Two buttons of one size, stacked: HIDE's fill says which is the one to press. */
-/* HIDE reads down the column at this width: the word only, its arrow under it. A six letter word (PLACED HERE) fits on
+/* HIDE reads down the column at this width: the word only, its key under it. A six letter word (PLACED HERE) fits on
    its line, CONFIRM too; a longer one (BLUEPRINT IS EMPTY) breaks rather than being cut off. */
 .deploybar--placing .deploybar__deploy { flex-direction: column; padding: 0 4px; letter-spacing: 0.16em; white-space: normal; overflow-wrap: anywhere; text-align: center; }
+/* CANCEL's Esc under the word, as PLACE's E is under PLACE (owner, 2026-12-17). */
+.deploybar--placing .deploybar__cancel:not(.deploybar__yes) { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; }
+.deploybar--placing .deploybar__cancel .terrain-key { margin-left: 0; }
 /* HOSAKA's yes in the same column: its price and its wait may take two lines each, never cut off. */
 .deploybar--placing .deploybar__cancel.deploybar__yes { padding: 0 4px; white-space: normal; overflow-wrap: anywhere; text-align: center; }
 /* The categories stay small icon buttons along the top on a touch screen 900px wide or more too, in GO as VIEW's row
@@ -22233,7 +22237,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .app .deploybar--placing .dcards__pager { display: flex; align-items: center; gap: 0; height: 28px; overflow-x: auto; overflow-y: hidden; }
   .app .deploybar--placing .dcards__tile { width: 32px; height: 40px; margin: -6px 0; display: grid; place-items: center; }
   .app .deploybar--placing .dcards__tile:first-child { width: 30px; justify-items: start; }
-  .app .deploybar--placing .dcards__face { width: 28px; height: 28px; display: grid; place-items: center; padding: 0; }
+  /* Each icon centred in its button (owner, 2026-12-17: "they are to the left. they need to be centered"): the wide
+     pager's flex-start, above, would put the face's one grid column at its left edge. */
+  .app .deploybar--placing .dcards__face { width: 28px; height: 28px; display: grid; place-items: center; place-content: center; padding: 0; }
   .app .deploybar--placing .dcards__tile-name { display: none; }
   .app .deploybar--placing .dcards__dot { top: 3px; right: 3px; }
   .app .deploybar--placing .dcards__sep { height: 22px; padding: 0 3px 0 6px; box-shadow: inset 1px 0 0 rgba(0, 229, 255, 0.25); }

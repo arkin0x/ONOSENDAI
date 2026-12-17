@@ -94,7 +94,8 @@ describe('the bar', () => {
     placeFromShards(model.id)
     const bar = await mount(<DeployBar />)
     const second = () => bar.all().find((h) => h.type === 'button' && String(h.props.className).includes('deploybar__cancel'))!
-    expect(textOf(second())).toBe('CANCEL')
+    // The word, then Esc's keycap (owner, 2026-12-17: "CANCEL needs a key, probably ESC").
+    expect(textOf(second())).toBe('CANCELESC')
 
     // A placement: the copy lined up again, as useShards deploy leaves it.
     const copy: DeployPending = { type: 'shard', shardId: model.id }
@@ -103,7 +104,7 @@ describe('the bar', () => {
       useShards.setState({ deployStatus: 'working' })
       useShards.setState({ pending: copy, placedLast, deployStatus: 'done' })
     })
-    expect(textOf(second())).toBe('DONE')
+    expect(textOf(second())).toBe('DONEESC')
     expect(String(second().props.title)).toContain('your bag')
     expect(useTerrain.getState().sheet).toBe(false)
 

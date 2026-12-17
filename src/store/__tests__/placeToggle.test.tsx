@@ -65,7 +65,7 @@ import { emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
 import { heldInHand, withHeld, type HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { TOO_CLOSE, mainCell, terrainCursor } from '../../lib/terrain/terrainCursor'
 import { placeHeldFromMain, placingOverBar, slotOffWhilePlacing, useHotbarReturn } from '../hotbarPlace'
-import { bodyNow, followCross, mainPlacing } from '../mainPlace'
+import { beginMainPlacing, bodyNow, followCross, mainPlacing } from '../mainPlace'
 import { placedPointNow, placeToggleWay, togglePlacing } from '../placeToggle'
 import { setPlaceCrossing } from '../placeCrossing'
 import { stepBuildCursor } from '../cursorStep'
@@ -495,5 +495,61 @@ describe('7, watching. VIEW to GO never refuses while watching someone or lookin
     expect(useShards.getState().pending).toBe(p)
     useCyberspace.setState({ transit: null })
     expect(placeToggleWay()).toBe('go')
+  })
+})
+
+describe('5. VIEW and back works for anything lined up over MAIN (owner, 2026-12-17: "I should be able to switch to VIEW and back - why is it disabled?")', () => {
+  /** What the cards hold, beyond the point: the turn, the size, the height (FOUND BY) and its AUTO, the look. */
+  const settings = (): unknown => { const s = useShards.getState(); return { unit: s.deployUnit, turn: s.deployTurn, height: s.deployHeight, auto: s.deployHeightAuto } }
+
+  it('a chest from the bag\'s MAKE (HIDE CHEST): VIEW and back keep the same chest, point, turn and FOUND BY', async () => {
+    // As the bag's CHEST tile lines it up over MAIN (hud/BagMake.tsx lineUp: aimed first, then the chest).
+    beginMainPlacing()
+    useShards.getState().startPlaceChest(null)
+    await settle()
+    const p = useShards.getState().pending
+    expect(p?.type).toBe('chest')
+    expect(mainPlacing()).toBe(true)
+    // Never greyed out: the toggle takes it across.
+    expect(placeToggleWay()).toBe('view')
+    stepBuildCursor({ axis: 'x', dir: 1 })
+    const sh = useShards.getState()
+    sh.turnDeploy(0)
+    useShards.setState({ deployHeightAuto: false })
+    sh.setDeployHeight(6)
+    const point = placedPointNow()
+    const before = settings()
+
+    await toggle()
+    expect(pad.mode).toBe('view')
+    expect(useBuilder.getState().active).toBe(true)
+    expect(useShards.getState().pending).toBe(p)
+    expect(placedPointNow()).toEqual(point)
+    expect(settings()).toEqual(before)
+    // The lantern in hand never takes the chest's place.
+    expect(useShards.getState().pending?.type).toBe('chest')
+
+    expect(placeToggleWay()).toBe('go')
+    await toggle()
+    expect(pad.mode).toBe('terrain')
+    expect(mainPlacing()).toBe(true)
+    expect(useShards.getState().pending).toBe(p)
+    expect(useCyberspace.getState().placeAim).toEqual(point)
+    expect(settings()).toEqual(before)
+    expect(placeToggleWay()).toBe('view')
+  })
+
+  it('a letter lined up from ITEMS over MAIN crosses too, and CANCEL in VIEW ends it with nothing left lined up', async () => {
+    beginMainPlacing()
+    useShards.setState({ pending: { type: 'message', text: 'hello', name: 'Letter' } as never })
+    await settle()
+    const p = useShards.getState().pending
+    expect(placeToggleWay()).toBe('view')
+    await toggle()
+    expect(pad.mode).toBe('view')
+    expect(useShards.getState().pending).toBe(p)
+    useShards.getState().cancelDeploy(true)
+    await settle()
+    expect(useShards.getState().pending).toBeNull()
   })
 })

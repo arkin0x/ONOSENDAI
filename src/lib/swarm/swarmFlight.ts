@@ -26,7 +26,8 @@
  *
  * The timing is mechanical (owner, 2026-12-16: "the timing to feel really
  * consistent and mechanical, but the trajectory ... a little chaotic and
- * wobbly"): the flight time is the formula's own, 0.55 s + D / 45 per second,
+ * wobbly"): the flight time is the formula's own, 0.3 s + D / 45 per second
+ * (owner, 2026-12-17: "lets bump flight time down to 0.3"; it was 0.55),
  * clamped to 0.7 to 2.0 s, with no random term; the curve is read at
  * u = (t / t_f)^1.35. Every random number comes from the missile's own seed.
  *
@@ -72,7 +73,7 @@ export interface FlightTuning {
 
 /** The defaults (owner, 2026-12-16 after his preview test: half as wild; wobble, approach jitter and jink halved). */
 export const DEFAULT_TUNING: Readonly<FlightTuning> = {
-  sweep: 0.3, sideBias: 0.8, exponent: 1.35, flightBase: 0.55, speed: 45, wobble: 0.03,
+  sweep: 0.3, sideBias: 0.8, exponent: 1.35, flightBase: 0.3, speed: 45, wobble: 0.03,
   angleChaos: 0.55, lengthChaos: 0.35, approach: 0.06, wobbleGrowth: 2.5, correction: 0.3,
 }
 

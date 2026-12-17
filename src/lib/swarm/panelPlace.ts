@@ -11,9 +11,16 @@
  * Each place is tried at the full size and smaller, down to PANEL_MIN. With no clear place at all (a tiny window),
  * the first place at PANEL_MIN.
  *
+ * That is the rule with a mouse. With a finger (placeHeld) the panel is held where the Compiler is (owner, 2026-12-17,
+ * on his unfolded foldable, the panel "pretty out there" and the Compiler "fine"): the hammer's own place at rest, low
+ * on the right, partly behind JUMP and DOWN and off the edge, at the hammer's own scale. Like the hammer it is under
+ * every control and never takes a tap, so it is not kept clear of them.
+ *
  * The box is the panel's plate; the cover, swung open, stands above it by up to COVER_RISE of its height, so that
  * much over it must be clear too.
  */
+
+import { POSE_IDLE } from '../blueprint/hammerAnim'
 
 export interface Box { left: number; top: number; right: number; bottom: number }
 
@@ -77,6 +84,37 @@ export function placePanel(w: number, h: number, hotbar: Box | null, controls: r
   }
   const right = Math.min(w - PANEL_GAP, Math.max(PANEL_GAP + PANEL_MIN, anchors[0](PANEL_MIN)))
   return plate(right, Math.max(PANEL_MIN * (1 + COVER_RISE) + PANEL_GAP, foot), PANEL_MIN)
+}
+
+/** The held Compiler's canvas reaches this far past every edge of the screen (styles.css .terrain-compiler, inset). */
+export const HELD_INSET = 16
+/**
+ * With a finger, the panel's side: this share of the held canvas's height, as the hammer's is (its field of view is
+ * upright and its depth at rest fixed, so its size on the screen is a share of the canvas's height).
+ */
+export const HELD_SHARE = 0.19
+/** With a finger, the panel's middle from the hammer's pivot: this share of the canvas's height, right and down. */
+export const HELD_SHIFT: readonly [number, number] = [0.04, -0.03]
+
+/**
+ * Where the Compiler's pivot is on the screen at rest (terrain/HeldCompiler.tsx: in from the canvas's right edge by
+ * POSE_IDLE.x of its half height, POSE_IDLE.y of its half height from the middle), px.
+ */
+export function heldSpot(w: number, h: number): [number, number] {
+  const cw = w + 2 * HELD_INSET, ch = h + 2 * HELD_INSET
+  const aspect = cw / ch
+  const ndcX = 1 - POSE_IDLE.x / aspect
+  return [-HELD_INSET + (cw * (1 + ndcX)) / 2, -HELD_INSET + (ch * (1 - POSE_IDLE.y)) / 2]
+}
+
+/** With a finger: the panel's box, held where the Compiler is, at its scale (at least PANEL_MIN). */
+export function placeHeld(w: number, h: number): Box {
+  const ch = h + 2 * HELD_INSET
+  const side = Math.round(Math.min(PANEL_MAX, Math.max(PANEL_MIN, HELD_SHARE * ch)))
+  const [x, y] = heldSpot(w, h)
+  const cx = x + HELD_SHIFT[0] * ch, cy = y + HELD_SHIFT[1] * ch
+  const left = Math.round(cx - side / 2), top = Math.round(cy - side / 2)
+  return { left, top, right: left + side, bottom: top + side }
 }
 
 /** Whether two boxes overlap (the layout test's check, exported for it). */

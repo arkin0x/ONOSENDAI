@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { COVER_RISE, PANEL_GAP, PANEL_MAX, PANEL_MIN, boxesMeet, placePanel, room, type Box } from '../panelPlace'
+import { COVER_RISE, HELD_INSET, HELD_SHARE, PANEL_GAP, PANEL_MAX, PANEL_MIN, boxesMeet, heldSpot, placeHeld, placePanel, room, type Box } from '../panelPlace'
 
 const box = (left: number, top: number, w: number, h: number): Box => ({ left, top, right: left + w, bottom: top + h })
 const onScreen = (b: Box, w: number, h: number): boolean => { const r = room(b); return r.left >= 0 && r.top >= 0 && r.right <= w && r.bottom <= h }
@@ -46,5 +46,24 @@ describe('the launch panel\'s place', () => {
     const side = b.right - b.left
     expect(b.top - side * COVER_RISE - PANEL_GAP).toBeGreaterThanOrEqual(0)
     expect(boxesMeet(room(b), over)).toBe(false)
+  })
+})
+
+describe('with a finger: held where the Compiler is (owner, 2026-12-17, his foldable)', () => {
+  const mid = (b: Box): [number, number] => [(b.left + b.right) / 2, (b.top + b.bottom) / 2]
+  it('low on the right at every touch size, near the hammer\'s pivot, never up the screen', () => {
+    for (const [w, h] of [[884, 925], [925, 884], [768, 1024], [1024, 768], [412, 915], [390, 844], [844, 390], [932, 430]]) {
+      const b = placeHeld(w, h)
+      const [x, y] = mid(b)
+      const [px, py] = heldSpot(w, h)
+      expect(Math.hypot(x - px, y - py)).toBeLessThan(0.06 * (h + 2 * HELD_INSET))
+      expect(x).toBeGreaterThan(w / 2)
+      expect(y).toBeGreaterThan(0.7 * h)
+    }
+  })
+  it('at the hammer\'s scale: a share of the height, never under PANEL_MIN nor over PANEL_MAX', () => {
+    expect(placeHeld(884, 925).right - placeHeld(884, 925).left).toBe(Math.round(HELD_SHARE * (925 + 2 * HELD_INSET)))
+    expect(placeHeld(844, 390).right - placeHeld(844, 390).left).toBe(PANEL_MIN)
+    expect(placeHeld(1366, 2048).right - placeHeld(1366, 2048).left).toBe(PANEL_MAX)
   })
 })

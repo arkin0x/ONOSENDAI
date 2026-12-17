@@ -23,9 +23,13 @@ function fly(seed: number, side: 1 | -1 = 1, reduced = false): { p: Float32Array
 }
 
 describe('timing: mechanical', () => {
-  it('the flight time is the formula\'s, 0.55 s + D / 45, held to 0.7 to 2.0 s, and the same for every seed', () => {
+  it('the flight time is the formula\'s, 0.3 s + D / 45 (owner, 2026-12-17), held to 0.7 to 2.0 s, and the same for every seed', () => {
+    expect(DEFAULT_TUNING.flightBase).toBe(0.3)
+    expect([FLIGHT_MIN_S, FLIGHT_MAX_S]).toEqual([0.7, 2])
     expect(flightTime(0)).toBe(FLIGHT_MIN_S)
-    expect(flightTime(45)).toBeCloseTo(1.55)
+    // Held to 0.7 s up to 18 cells; past that, 0.25 s sooner than it was.
+    expect(flightTime(18)).toBeCloseTo(0.7)
+    expect(flightTime(45)).toBeCloseTo(1.3)
     expect(flightTime(1000)).toBe(FLIGHT_MAX_S)
     const times = new Set<number>()
     for (let seed = 1; seed < 200; seed++) times.add(fly(seed).tf)

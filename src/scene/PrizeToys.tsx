@@ -18,11 +18,15 @@
  * no turn of its own: the field's frame can be a mirror image of the view,
  * and a toy or its name must never read backwards. With reduced motion there
  * is no orbit and a toy simply fades in.
+ *
+ * Always in front of blocks (owner, 2026-12-17: "item bubbles behind blocks -
+ * please fix. they need to be in front"): drawn last, the depth cleared first,
+ * so the toys hide only one another (scene/toyOverlay.ts).
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { CanvasTexture, Matrix4, Vector3, type Camera, type Group, type Sprite, type SpriteMaterial } from 'three'
+import { BufferAttribute, BufferGeometry, CanvasTexture, DoubleSide, Matrix4, Vector3, type Camera, type Group, type Sprite, type SpriteMaterial } from 'three'
 import { fromPayload, type ShardModel } from 'sno-core/shards'
 import { ShardMesh } from './ShardMesh'
 import { WorldLabel } from './WorldLabel'
@@ -34,7 +38,7 @@ import { useBlueprints } from '../store/useBlueprints'
 import { prizeName, setToyProjector, usePrizePick } from '../store/usePrizePick'
 import { keepOwnTable } from '../lib/carried'
 import { authorColour } from '../lib/authorColour'
-import { toyModelFor } from '../lib/blueprint/toyModel'
+import { geometryFrame, toyGeometryFor, toyModelFor, type ToyGeometry } from '../lib/blueprint/toyModel'
 import { isFlarePrize } from '../lib/blueprint/gameCard'
 import { flareModel } from '../lib/flare/flareModel'
 import { RING_MAX } from '../lib/blueprint/smash'
@@ -45,7 +49,9 @@ import { useReducedMotion } from '../hooks/useReducedMotion'
 import type { ToyRow } from '../lib/blueprint/blueprintDb'
 import type { ViewAxes } from '../lib/space'
 import { looks, spots, TOY_SIDE } from './toySpots'
-import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES } from './shardFaces'
+import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES, litFaceProps } from './shardFaces'
+import { TOY_GROUP_ORDER, depthClearer, keepToyOrder } from './toyOverlay'
+import { SHARD_FACES_TONE_MAPPED } from './shardLight'
 
 /** Between one toy's burst and the next's. */
 export const TOY_STAGGER_MS = 150
@@ -102,7 +108,7 @@ function useToyModel(toy: ToyRow): ShardModel | null {
   useEffect(() => {
     if (toy.prize.type !== 'tool') return
     if (isFlarePrize(toy.prize)) { setTool(flareModel(toy.prize.block)); return }
-    // The swarm pod stands as the Hex Hive (owner, 2026-12-17); the missiles have no model, so their toy shows none.
+    // The swarm pod stands as the Hex Hive (owner, 2026-12-17); the missiles' toy is a geometry (useToyGeometry).
     const read = toyModelFor(toy.prize)
     if (!read) return
     let live = true
@@ -110,6 +116,36 @@ function useToyModel(toy: ToyRow): ShardModel | null {
     return () => { live = false }
   }, [toy])
   return sno ?? tool
+}
+
+/** A toy made in code, not read from a shard (toyModel.ts toyGeometryFor: the missiles' dart), made once per toy. */
+function useToyGeometry(toy: ToyRow): ToyGeometry | null {
+  return useMemo(() => {
+    if (toy.prize.type !== 'tool') return null
+    const make = toyGeometryFor(toy.prize)
+    return make ? make() : null
+  }, [toy])
+}
+
+/**
+ * A toy geometry drawn as a shard's faces are on the bench (ShardMesh `lit`): flat Lambert, its corners' colours, both
+ * sides, as the card's pictures of it show (lib/blueprint/prizeViews.ts geometryImages).
+ */
+function ToyGeometryMesh({ g }: { g: ToyGeometry }): JSX.Element {
+  const geometry = useMemo(() => {
+    const b = new BufferGeometry()
+    b.setAttribute('position', new BufferAttribute(g.positions, 3))
+    b.setAttribute('color', new BufferAttribute(g.colors, 3))
+    b.setIndex(g.index)
+    b.computeVertexNormals()
+    return b
+  }, [g])
+  useEffect(() => () => geometry.dispose(), [geometry])
+  return (
+    <mesh name="prize-toy-geometry" geometry={geometry} frustumCulled={false}>
+      <meshLambertMaterial vertexColors flatShading side={DoubleSide} toneMapped={SHARD_FACES_TONE_MAPPED} {...litFaceProps(1, false)} />
+    </mesh>
+  )
 }
 
 /** The field's frame this frame (set by PrizeToys before its toys run). */
@@ -122,12 +158,19 @@ const view: { cam: Camera | null; w: number; h: number } = { cam: null, w: 1, h:
 
 function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; count: number; centre: readonly [number, number, number]; calm: boolean }): JSX.Element {
   const shard = useToyModel(toy)
+  const made = useToyGeometry(toy)
   const group = useRef<Group>(null)
   const spin = useRef<Group>(null)
   // The glow, twice: over open space and over rock or a face, split by the stencil (shardFaces.ts ADDITIVE_OFF_FACES).
   const halo = useRef<Sprite>(null)
   const haloOver = useRef<Sprite>(null)
   const [fit, setFit] = useState<{ scale: number; centre: [number, number, number] } | null>(null)
+  // A geometry's frame is known at once: no parts to wait for.
+  const madeFit = useMemo(() => {
+    if (!made) return null
+    const f = geometryFrame(made)
+    return { scale: TOY_SIDE / Math.max(0.001, 2 * f.reach), centre: f.centre }
+  }, [made])
   const [name, setName] = useState('')
   const colour = toy.maker === 'game' ? '#ff9a3c' : authorColour(toy.maker)
   const label = prizeName(toy)
@@ -201,6 +244,13 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
             </group>
           </group>
         )}
+        {!shard && made && madeFit && (
+          <group scale={madeFit.scale}>
+            <group position={[-madeFit.centre[0], -madeFit.centre[1], -madeFit.centre[2]]}>
+              <ToyGeometryMesh g={made} />
+            </group>
+          </group>
+        )}
       </group>
       {name && <WorldLabel text={name} color="#ffffff" at={[0, TOY_SIDE * 0.9, 0]} px={13} align="center" sub={toy.maker === 'game' ? 'a starter recipe' : undefined} />}
     </group>
@@ -210,6 +260,8 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
 /** The toys near you, in the field's frame. */
 export function PrizeToys({ axes }: { axes: ViewAxes }): JSX.Element {
   const frame = useRef<Group>(null)
+  const clearer = useMemo(() => depthClearer(), [])
+  useEffect(() => () => { clearer.geometry.dispose(); (clearer.material as { dispose: () => void }).dispose() }, [clearer])
   const toys = useBlueprints((s) => s.toys)
   const plane = useCyberspace((s) => s.plane)
   const calm = useReducedMotion()
@@ -256,6 +308,8 @@ export function PrizeToys({ axes }: { axes: ViewAxes }): JSX.Element {
     const f = frame.current
     const s = terrainSession
     if (!f) return
+    // Every group under the toys sorts after the world, a ShardMesh's too as its parts mount (toyOverlay.ts).
+    keepToyOrder(f)
     const zoom = drawnScale()
     f.visible = !!s && s.plane === useCyberspace.getState().plane && zoom <= MAX_SCALE
     if (!s || !f.visible) return
@@ -287,7 +341,8 @@ export function PrizeToys({ axes }: { axes: ViewAxes }): JSX.Element {
   })
   const s = terrainSession
   return (
-    <group ref={frame} name="prize-toys">
+    <group ref={frame} name="prize-toys" renderOrder={TOY_GROUP_ORDER}>
+      {rings.length > 0 && <primitive object={clearer} />}
       {s && rings.map((ring) => {
         const t0 = ring[0]
         const o = offsetOf(s, { x: BigInt(t0.at.x), y: BigInt(t0.at.y), z: BigInt(t0.at.z) })

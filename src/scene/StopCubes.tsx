@@ -46,6 +46,7 @@ import { destCubePx, planetRadiusPx } from '../lib/hyperspace/earthDots'
 import { earthInRender } from './Earth'
 import { useStopMarks } from '../store/useStopMarks'
 import { useDrawReach } from './buildZoom'
+import { MAX_BLOCK_SHELLS, blockShells, shellRadius } from './blockShells'
 
 /** The fleet: toned-down bitcoin orange. Only the chosen destination gets
  * v1's bright HYPERJUMP yellow, glowing and spinning, so one cube in the
@@ -87,6 +88,16 @@ function fitCube(
 const GOLD_BLEND = CRISP_LINE_BLEND
 /** The fleet marker's own blend, as it always was. */
 const FLEET_BLEND = { blending: NormalBlending } as const
+
+/** One cube's shell for the far glints (scene/blockShells.ts): its world centre (in `scratch`) and half its diagonal. */
+function pushShell(child: { getWorldPosition: (v: Vector3) => Vector3; scale: Vector3 }, scratch: Vector3): void {
+  const n = blockShells.count
+  if (n >= MAX_BLOCK_SHELLS) return
+  const p = child.getWorldPosition(scratch)
+  const d = blockShells.data
+  d[n * 4] = p.x; d[n * 4 + 1] = p.y; d[n * 4 + 2] = p.z; d[n * 4 + 3] = shellRadius(child.scale.x)
+  blockShells.count = n + 1
+}
 
 export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const anchor = useCyberspace((s) => s.anchor)
@@ -188,10 +199,14 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
   // nothing but the material needs to know.
   const born = useRef(new Map<number, number>())
   const scratch = useMemo(() => new Vector3(), [])
+  // Gone: no cube, so no shell for the glints.
+  useEffect(() => () => { blockShells.count = 0 }, [])
   // The gibson, in cells: the true edge of a stop cube at this zoom.
   const gibson = 2 ** -scaleExp
   useFrame(({ clock, camera, size }, dt) => {
     const projScale = projScaleOf(size.height, (camera as PerspectiveCamera).fov ?? 55)
+    // The cubes' shells, written again below as each is sized: the far glints show over them (scene/blockShells.ts).
+    blockShells.count = 0
     const g = spin.current
     if (g) {
       let destPx = DEST_CUBE_PX
@@ -204,6 +219,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
         child.rotation.y += dt * 0.9
         child.rotation.x += dt * 0.45
         child.userData.stopLook = fitCube(child, camera.position, scratch, scaleExp, gibson, destPx, projScale) ? 'cube' : 'marker'
+        pushShell(child, scratch)
       }
     }
     const f = fleet.current
@@ -230,6 +246,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
         material.toneMapped = !gold
         material.needsUpdate = true
       }
+      pushShell(child, scratch)
       const height = child.userData.height as number
       present.add(height)
       let t0 = born.current.get(height)

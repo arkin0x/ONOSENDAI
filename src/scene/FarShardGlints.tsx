@@ -3,13 +3,23 @@
  * this zoom (owner, 2026-12-15: "one glint per shard since their geometry
  * won't be drawn (too small to see)").
  *
- * Zoomed far enough out, WorldShards stops drawing a shard at all
- * (culledForSize: its far cull, TapTarget farCullDoublings, about 22 doublings
- * past its unit), where until then the size cull drew it as a dot
- * (scene/farCull.ts, FarShardDots.tsx). Past that line it is drawn here, at
- * rest as the same dot at its smallest: the far dots' disc, its mean vertex
- * colour, DOT_STEPS_MIN steps wide (2 CSS px), the same glow, fog and
- * headlamp.
+ * A shard is a glint from the moment it is under 2 px across on screen
+ * (owner, 2026-12-17: "the shards are too small to draw at 2^14"): the size
+ * cull (scene/farCull.ts) hides its drawing there, from where the camera is
+ * now, and the far pass (FarShardDots.tsx) draws its glint in the same frame.
+ * Zoomed further out, WorldShards stops mounting it at all (culledForSize: its
+ * far cull, TapTarget farCullDoublings, about 22 doublings past its unit) and
+ * hands it over itself (culledGlints); the far pass draws both kinds in one
+ * draw. A town's kit pieces (unit 0, extents 2 to 46) are under 2 px from a
+ * VIEW orbit by about 2^7 to 2^12, so at 2^13 and 2^14 a town is glints, where
+ * it used to be plain dots until 2^22. At rest a glint is the far dot: the
+ * disc, its mean vertex colour, as wide as its shard is on screen (2 to 4 CSS
+ * px), the same glow, fog and headlamp.
+ *
+ * A hyperjump block's cube (one cell across near the camera, scene/StopCubes)
+ * stands round every shard at its port, so a glint inside one is drawn at the
+ * cube's near side (blockShells.ts): a lens effect over the block, still
+ * behind anything else in front of it.
  *
  * As you turn, each glint catches the light like a lens (owner, 2026-12-16:
  * "a point of light, but then blow up into a four-pointed star and then
@@ -38,28 +48,28 @@
  * uniform, whole ms since the list was last written (glintClock; no
  * allocation, and exact however long the view is up). The list (with each glint's
  * catch lines, birth time and group) is written only when it changes
- * (WorldShards works it out when the anchor, the zoom, the view or the world
- * changes), and only the part of each buffer in use is sent. The buffers grow
+ * (a shard hidden or shown again, or WorldShards' own list when the anchor,
+ * the zoom, the view or the world changes); a hidden shard's glint is moved
+ * with it in a frame (a landing), and only the part of each buffer in use is
+ * sent. The buffers grow
  * by doubling and are never made smaller, so shards coming and going reuse
  * them.
  */
 
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { useThree } from '@react-three/fiber'
-import { BufferAttribute, DynamicDrawUsage, Vector2, type BufferGeometry, type PerspectiveCamera, type Points, type ShaderMaterial, type WebGLRenderer } from 'three'
+import { BufferAttribute, DynamicDrawUsage, Vector2, type BufferGeometry, type ShaderMaterial, type WebGLRenderer } from 'three'
 import { createDiscMaterial, sizeDisc } from './pointDisc'
-import { DOTS_ORDER } from './shardFaces'
-import { DOT_STEP_PX, DOT_STEPS_MIN } from './farCull'
+import { DOT_STEP_PX, DOT_STEPS_MIN, type FarCull } from './farCull'
 import { DISC_SIZE_LINE, FAR_SHARD_DOT, dotBuffers, type DotBuffers } from './FarShardDots'
 import { glintsRampUntil } from './glintRamp'
-import { projScaleOf } from '../lib/markerSize'
-import { FOV } from './camera'
+import { GLINT_LIFT_GLSL, blockShells } from './blockShells'
 
 /** One shard drawn as a glint: where it stands in the render frame, and its colour (farCull shardColour), 0..1. */
 export interface GlintShard {
   key: string
   centre: readonly [number, number, number]
   color: readonly [number, number, number]
+  /** Its core's width in steps of DOT_STEP_PX, as its shard is on screen (farCull dotSteps); DOT_STEPS_MIN when not given. */
+  steps?: number
 }
 
 /** The first number of glints the buffers hold. */
@@ -199,6 +209,9 @@ export function glintMaterial(): ShaderMaterial {
   m.uniforms.uPointMax = { value: 64 }
   m.uniforms.uNow = { value: 0 }
   m.uniforms.uRampMs = { value: GLINT_RAMP_MS }
+  // The blocks' shells, shared with StopCubes, which writes them each frame; the count is set as the glints are drawn.
+  m.uniforms.uBlockShells = { value: blockShells.data }
+  m.uniforms.uBlockShellCount = { value: 0 }
   const vs = m.vertexShader
     .replace('attribute vec3 aColor;', `attribute vec3 aColor;
   attribute float aSteps;
@@ -212,7 +225,8 @@ export function glintMaterial(): ShaderMaterial {
   uniform float uPointMax;
   varying float vFlare;
   varying float vCorePx;
-${GLINT_FLARE_GLSL}`)
+${GLINT_FLARE_GLSL}
+${GLINT_LIFT_GLSL}`)
     .replace(DISC_SIZE_LINE, `float corePx = ${CORE_PX};
     vec4 glintClip = projectionMatrix * mv;
     float flare = 0.0;
@@ -223,7 +237,9 @@ ${GLINT_FLARE_GLSL}`)
     }
     vFlare = flare;
     vCorePx = corePx;
-    vPx = flare > 0.0 ? max(corePx, min(mix(corePx, uStarPx * uDpr, flare), uPointMax)) : corePx;`)
+    vPx = flare > 0.0 ? max(corePx, min(mix(corePx, uStarPx * uDpr, flare), uPointMax)) : corePx;
+    // Over a hyperjump block's cube it stands in (blockShells.ts): drawn at the cube's near side, on the same pixel.`)
+    .replace('gl_Position = projectionMatrix * mv;', 'gl_Position = projectionMatrix * vec4(glintLift(mv.xyz), 1.0);')
   const fs = m.fragmentShader
     .replace('uniform float uOpacity;', 'uniform float uOpacity;\n  uniform float uDpr;\n  varying float vFlare;\n  varying float vCorePx;')
     // The disc measured against the core, not the whole point: the same numbers when the point is the core.
@@ -248,7 +264,7 @@ ${GLINT_FLARE_GLSL}`)
   for (const [was, now] of [[m.vertexShader, vs], [m.fragmentShader, fs]]) if (was === now) throw new Error('glintMaterial: the disc shader changed under it')
   m.vertexShader = vs
   m.fragmentShader = fs
-  m.customProgramCacheKey = () => 'far-glints-2'
+  m.customProgramCacheKey = () => 'far-glints-3'
   return m
 }
 
@@ -432,7 +448,7 @@ export function writeGlints(glints: readonly GlintShard[], buf: GlintBuffers, { 
     const j = i * 3
     pos[j] = g.centre[0]; pos[j + 1] = g.centre[1]; pos[j + 2] = g.centre[2]
     col[j] = g.color[0]; col[j + 1] = g.color[1]; col[j + 2] = g.color[2]
-    sizes[i] = DOT_STEPS_MIN
+    sizes[i] = g.steps ?? DOT_STEPS_MIN
     const leads = lead[i] === i
     const kept = rezoomed || wasLed.get(g.key) !== leads ? undefined : was.get(g.key)
     const at = kept ?? now
@@ -457,47 +473,111 @@ export function writeGlints(glints: readonly GlintShard[], buf: GlintBuffers, { 
   return buf
 }
 
-/** A glint takes no taps: the shard it stands for is too small to aim at (TapTarget MIN_VISIBLE_PX). */
-function noRaycast(): void {}
+/**
+ * The glints WorldShards works out (farGlintShards: the shards past its size
+ * cull, never mounted), the zoom they were worked out for, and a count that
+ * moves on each time they are handed over. The far pass (FarShardDots) draws
+ * them with the shards it hides itself (glintList).
+ */
+export const culledGlints: { list: readonly GlintShard[]; zoom: unknown; version: number } = { list: [], zoom: undefined, version: 0 }
+
+/** WorldShards hands over its glints for zoom `zoom`; frames run while they are picked up and ease in. */
+export function publishCulledGlints(list: readonly GlintShard[], zoom: unknown): void {
+  culledGlints.list = list
+  culledGlints.zoom = zoom
+  culledGlints.version++
+  glintsRampUntil(performance.now() + GLINT_RAMP_MS)
+}
+
+/**
+ * Every glint to draw: first each shard the size cull hides (`cull`'s dots,
+ * in their order, at their places now and as wide as each is on screen), then
+ * each of `culled` (WorldShards' own, never mounted) not among them. A shard
+ * is a glint from the moment it is under HIDE_BELOW_PX in radius (2 px
+ * across), the moment its drawing is hidden, to the moment it is drawn again.
+ */
+export function glintList(cull: Pick<FarCull, 'dots' | 'dotCount'>, culled: readonly GlintShard[]): GlintShard[] {
+  const out: GlintShard[] = []
+  const keys = new Set<string>()
+  for (let i = 0; i < cull.dotCount; i++) {
+    const e = cull.dots[i]
+    const p = e?.at?.position
+    if (!e || !p) continue
+    keys.add(e.key)
+    out.push({ key: e.key, centre: [p.x, p.y, p.z], color: [e.r, e.g, e.b], steps: e.dotSteps })
+  }
+  for (const g of culled) if (!keys.has(g.key)) out.push(g)
+  return out
+}
+
+/**
+ * The hidden shards' glints (the first `cull.dotCount`, as glintList put
+ * them) moved to where their shards are now and sized as they are on screen,
+ * each attribute sent only when something in it changed: what a frame does
+ * when the set is the same (a landing moves every shard). Allocates nothing.
+ */
+export function moveGlints(cull: Pick<FarCull, 'dots' | 'dotCount'>, buf: GlintBuffers): void {
+  const n = cull.dotCount < buf.count ? cull.dotCount : buf.count
+  const pos = buf.positions
+  const sizes = buf.sizes
+  let moved = false
+  let grew = false
+  for (let i = 0; i < n; i++) {
+    const e = cull.dots[i]
+    const p = e?.at?.position
+    if (!e || !p) continue
+    const j = i * 3
+    if (pos[j] !== Math.fround(p.x) || pos[j + 1] !== Math.fround(p.y) || pos[j + 2] !== Math.fround(p.z)) {
+      pos[j] = p.x; pos[j + 1] = p.y; pos[j + 2] = p.z
+      moved = true
+    }
+    if (sizes[i] !== e.dotSteps) { sizes[i] = e.dotSteps; grew = true }
+  }
+  if (moved) sendPart(buf.geometry, 'position', n)
+  if (grew) sendPart(buf.geometry, 'aSteps', n)
+}
+
+function sendPart(geometry: BufferGeometry, name: string, n: number): void {
+  const attr = geometry.getAttribute(name) as BufferAttribute
+  attr.clearUpdateRanges()
+  attr.addUpdateRange(0, n * attr.itemSize)
+  attr.needsUpdate = true
+}
+
+/**
+ * One frame of the glints, after the size cull's (`changed`: its hidden set
+ * changed): written again in full when that set or WorldShards' glints
+ * changed (`seen` keeps which of those it last wrote), else only moved.
+ * Returns the buffers to draw.
+ */
+export function glintsFrame(cull: Pick<FarCull, 'dots' | 'dotCount'>, changed: boolean, buf: GlintBuffers, eye: GlintEye, now: number, seen: { version: number }): GlintBuffers {
+  if (changed || seen.version !== culledGlints.version) {
+    seen.version = culledGlints.version
+    return writeGlints(glintList(cull, culledGlints.list), buf, { now, zoom: culledGlints.zoom, eye })
+  }
+  moveGlints(cull, buf)
+  return buf
+}
+
+/**
+ * What the glints set as they are drawn: the canvas's size (as the disc's),
+ * the ramp's clock (whole ms from the last write, glintClock), how many
+ * block shells there are (blockShells.ts), and once, the GPU's largest point.
+ */
+export function glintFitter(material: ShaderMaterial, buf: { readonly current: GlintBuffers | null }): (renderer: WebGLRenderer) => void {
+  let asked = false
+  const clock = material.uniforms.uNow!
+  const shells = material.uniforms.uBlockShellCount!
+  return (renderer: WebGLRenderer) => {
+    sizeDisc(material, renderer.getPixelRatio(), renderer.getSize(canvasSize).y)
+    clock.value = glintClock(performance.now(), buf.current?.base ?? 0)
+    shells.value = blockShells.count
+    if (asked) return
+    asked = true
+    const range = renderer.getContext().getParameter(0x846d /* ALIASED_POINT_SIZE_RANGE */) as Float32Array | null
+    if (range && range[1]! > 0) material.uniforms.uPointMax!.value = range[1]
+  }
+}
 
 /** The canvas's CSS size, read into one vector. */
 const canvasSize = new Vector2()
-
-export function FarShardGlints({ glints, zoom }: { glints: readonly GlintShard[]; zoom?: unknown }): JSX.Element {
-  const get = useThree((s) => s.get)
-  const points = useRef<Points>(null)
-  const buf = useRef<GlintBuffers | null>(null)
-  buf.current ??= glintBuffers(FIRST_GLINTS)
-  const material = useMemo(glintMaterial, [])
-  // The canvas's size each frame, as the far dots'; the GPU's largest point once.
-  const fit = useMemo(() => {
-    let asked = false
-    const now = material.uniforms.uNow!
-    return (renderer: WebGLRenderer) => {
-      sizeDisc(material, renderer.getPixelRatio(), renderer.getSize(canvasSize).y)
-      // The ramp's clock: whole ms from the last write, so the write allocates nothing and stays exact.
-      now.value = glintClock(performance.now(), buf.current!.base)
-      if (asked) return
-      asked = true
-      const range = renderer.getContext().getParameter(0x846d /* ALIASED_POINT_SIZE_RANGE */) as Float32Array | null
-      if (range && range[1]! > 0) material.uniforms.uPointMax!.value = range[1]
-    }
-  }, [material])
-
-  useLayoutEffect(() => {
-    const s = get()
-    const cam = s.camera as PerspectiveCamera
-    const eye: GlintEye = { x: cam.position.x, y: cam.position.y, z: cam.position.z, radPerPx: 1 / projScaleOf(s.size.height || 1, cam.fov ?? FOV) }
-    const now = writeGlints(glints, buf.current!, { now: performance.now(), zoom, eye })
-    buf.current = now
-    const p = points.current
-    if (!p) return
-    if (p.geometry !== now.geometry) p.geometry = now.geometry
-    p.visible = glints.length > 0
-  }, [glints, zoom, get])
-
-  useEffect(() => () => { buf.current?.geometry.dispose() }, [])
-  useEffect(() => () => material.dispose(), [material])
-
-  return <points ref={points} name="far-shard-glints" geometry={buf.current.geometry} material={material} visible={false} frustumCulled={false} renderOrder={DOTS_ORDER} raycast={noRaycast} onBeforeRender={fit} />
-}

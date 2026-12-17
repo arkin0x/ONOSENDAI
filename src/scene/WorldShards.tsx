@@ -25,7 +25,7 @@ import { WALL_BREATH_SECONDS } from './Rooms'
 import { WalkContactHint } from './WalkContactHint'
 import { glowReachDoublings, pointLookOf } from '../lib/pointLook'
 import { farCull, farCullEntry, noFarSpeck, setForm, setShard, shardColour, type FarCullEntry } from './farCull'
-import { FarShardGlints, type GlintShard } from './FarShardGlints'
+import { publishCulledGlints, type GlintShard } from './FarShardGlints'
 import { FarLod } from './farLod'
 import { ShardMesh } from './ShardMesh'
 import { PortalItem } from './PortalWindow'
@@ -101,7 +101,8 @@ function farCullFor(shard: ShardModel): number {
  * (farCullFor), widened by its glow's reach (a glow reaches past its points,
  * DECK-0003 §1.16 SHOULD keep it visible). A shard with placed objects never
  * is, since they can be far larger than it. Such a shard is drawn as one glint
- * instead (farGlintShards, FarShardGlints.tsx).
+ * instead (farGlintShards, FarShardGlints.tsx), as a shard under 2 px on
+ * screen already is (farCull.ts, FarShardDots.tsx).
  */
 export function culledForSize(shard: ShardModel, scaleExp: number): boolean {
   if ((shard.parts?.length ?? 0) > 0) return false
@@ -375,11 +376,13 @@ export function WorldShards({ axes }: Props): JSX.Element | null {
     return farGlintShards(useShards.getState().drawnItems(), anchor, anchorPlane, scaleExp, axes, reach)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anchor, anchorPlane, scaleExp, axes, mine, discovered, curated, muted, reach])
+  // Drawn by the far pass, in one draw with the shards it hides (FarShardDots.tsx); none once this is gone.
+  useLayoutEffect(() => publishCulledGlints(glints, scaleExp), [glints, scaleExp])
+  useLayoutEffect(() => () => publishCulledGlints([], undefined), [])
 
   return (
     <>
       {placed.map((w) => <PlacedShard key={w.key} w={w} birth={births[w.key]} moving={w.key === moving} occludes hidden={nearEdge(w) > reach} cull />)}
-      <FarShardGlints glints={glints} zoom={scaleExp} />
     </>
   )
 }

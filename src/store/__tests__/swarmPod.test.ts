@@ -58,7 +58,7 @@ import { POOL_DESKTOP, POOL_PHONE, SLOT_CLEAR_MS, flushStrikes, freeSlot, holdLa
 import { FLIGHT_MAX_S } from '../../lib/swarm/swarmFlight'
 import { COVER_CLOSE_MS, PANEL_TIMING, PanelMotion } from '../../lib/swarm/panelMotion'
 import * as sound from '../../lib/swarm/swarmSound'
-import { MISSILE_GIFT } from '../../lib/blueprint/gameBlueprint'
+import { MISSILE_GIFT, holdsTypeOf } from '../../lib/blueprint/gameBlueprint'
 import { makeDrop } from '../../lib/terrain/quarry'
 import { miningRecordFor } from '../miningStats'
 import { POD_ID, emptyInventory, isPod, readDestroyedRow, readKept } from '../../lib/terrain/terrainDb'
@@ -774,9 +774,9 @@ describe('the preview grant: nothing it does can publish (review of #1301)', () 
     expect(back.hotbar[8]).toBe(7)
   })
 
-  it('the Missile blueprint is never given for a granted pod, only a made one', () => {
-    expect(MISSILE_GIFT.dueWith?.({ pod: 'granted' })).toBe(false)
-    expect(MISSILE_GIFT.dueWith?.({ pod: 'made' })).toBe(true)
+  it('the Missile blueprint is due by its blocks alone, as every other (owner, 2026-12-17): a pod, granted or made, does not make it due', () => {
+    expect(holdsTypeOf(MISSILE_GIFT, {})).toBe(false)
+    expect(holdsTypeOf(MISSILE_GIFT, { 8: 1 })).toBe(true)
   })
 })
 

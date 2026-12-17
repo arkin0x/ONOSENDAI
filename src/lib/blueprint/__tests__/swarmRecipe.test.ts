@@ -21,7 +21,7 @@ import { arrangementFrom } from '../arrangement'
 import { BASALTINE, CHRONITE, CINDERROCK, COBALTINE, FROSTSHALE, GLOWCORE, GRIDSTONE, MAGMAFLOW, MISSILE_RECIPE, PRISMITE, SWARM_POD_RECIPE, sameArrangement } from '../recipes'
 import { compile, compiles, smashGroup, type SmashDeps } from '../smash'
 import { MISSILE_CARD_ID, MISSILE_KEY_HEX, MISSILE_LOOKUP, gamePrizeName, POD_KEY_HEX, POD_LOOKUP, isMissilePrize, isPodPrize, toolName, toolWhat } from '../gameCard'
-import { MISSILE_GIFT, POD_GIFT, giftRecord, holdsTypeOf, redrawIfStale, staleLook } from '../gameBlueprint'
+import { MISSILE_GIFT, POD_GIFT, giftRecord, grantGiftIfDue, holdsTypeOf, redrawIfStale, staleLook } from '../gameBlueprint'
 import { isPrize, openPrize, readRecord } from '../format'
 import { useBlueprints } from '../../../store/useBlueprints'
 import { useCyberspace } from '../../../store/useCyberspace'
@@ -119,21 +119,25 @@ describe('the missile recipe', () => {
     expect(toolWhat({ type: 'tool', tool: 'missile', count: 10 })).toContain('Fifty missiles')
   })
 
-  it('a missile card saved when a compile made ten is made again once, saying fifty, its prize 50 (owner, 2026-12-17)', async () => {
+  it('a missile card saved when a compile made ten is made again once, with the missile\'s pictures, its prize 50 (owner, 2026-12-17)', async () => {
     const pk = 'cd'.repeat(32)
+    const pic = 'data:image/png;base64,iVBORw0KGgo='
     useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: pk } })
     await useBlueprints.getState().load(pk)
     const old = await giftRecord({ ...MISSILE_GIFT, lookAt: undefined, text: 'Ten missiles for the Swarm Pod.', prize: { type: 'tool', tool: 'missile', count: 10 } }, {})
     expect(staleLook(MISSILE_GIFT, old)).toBe(true)
     useBlueprints.getState().addGame({ lookup: MISSILE_GIFT.lookup, record: old as never })
-    expect(await redrawIfStale(MISSILE_GIFT, pk)).toBe(true)
+    // No pictures (no canvas): kept as it is, tried again later.
+    expect(await redrawIfStale(MISSILE_GIFT, pk, async () => ({}))).toBe(false)
+    expect(await redrawIfStale(MISSILE_GIFT, pk, async () => ({ iso: pic, z: pic, y: pic, x: pic }))).toBe(true)
     const card = useBlueprints.getState().cards.find((c) => c.rowKey === `${pk}/${MISSILE_GIFT.cardId}`)!
     expect(staleLook(MISSILE_GIFT, card.record)).toBe(false)
     const view = readRecord(card.record)!
-    expect(view.sheet.prize).toMatchObject({ reveal: 'description', text: 'Fifty missiles for the Swarm Pod.' })
+    expect(view.sheet.prize).toMatchObject({ reveal: 'render', name: 'Missiles' })
+    expect(Object.keys(view.views).sort()).toEqual(['iso', 'x', 'y', 'z'])
     expect(await openPrize(hexToBytes(MISSILE_GIFT.keyHex), view.sealed)).toEqual({ type: 'tool', tool: 'missile', count: 50 })
     // Once.
-    expect(await redrawIfStale(MISSILE_GIFT, pk)).toBe(false)
+    expect(await redrawIfStale(MISSILE_GIFT, pk, async () => ({ iso: pic }))).toBe(false)
   })
 })
 
@@ -143,10 +147,19 @@ describe('when the blueprints show', () => {
     expect(holdsTypeOf(POD_GIFT, { [CHRONITE]: 1 })).toBe(true)
   })
 
-  it('the missile\'s once you hold a pod you made, never for a preview\'s granted pod, and not by any block', () => {
-    expect(holdsTypeOf(MISSILE_GIFT, { [CINDERROCK]: 5, [PRISMITE]: 5 })).toBe(false)
-    expect(MISSILE_GIFT.dueWith?.({})).toBe(false)
-    expect(MISSILE_GIFT.dueWith?.({ pod: 'made' })).toBe(true)
-    expect(MISSILE_GIFT.dueWith?.({ pod: 'granted' })).toBe(false)
+  it('the missile\'s once you hold any one of its four blocks, with no pod (owner, 2026-12-17: "just like any other blueprint")', () => {
+    for (const id of [CINDERROCK, BASALTINE, FROSTSHALE, PRISMITE]) expect(holdsTypeOf(MISSILE_GIFT, { [id]: 1 })).toBe(true)
+    expect(holdsTypeOf(MISSILE_GIFT, {})).toBe(false)
+    expect(holdsTypeOf(MISSILE_GIFT, { [GRIDSTONE]: 50, [CHRONITE]: 3, [GLOWCORE]: 2, [MAGMAFLOW]: 4, [CINDERROCK]: 0 })).toBe(false)
+  })
+
+  it('the missile\'s is granted by the grant check on one of its blocks, with no pod held, and only once', async () => {
+    const pk = 'e1'.repeat(32)
+    useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: pk } })
+    await useBlueprints.getState().load(pk)
+    expect(await grantGiftIfDue(MISSILE_GIFT, pk, { [GRIDSTONE]: 9 }, async () => ({}))).toBe(false)
+    expect(await grantGiftIfDue(MISSILE_GIFT, pk, { [FROSTSHALE]: 1 }, async () => ({}))).toBe(true)
+    expect(useBlueprints.getState().cards.filter((c) => c.rowKey === `${pk}/${MISSILE_GIFT.cardId}`)).toHaveLength(1)
+    expect(await grantGiftIfDue(MISSILE_GIFT, pk, { [FROSTSHALE]: 1 }, async () => ({}))).toBe(false)
   })
 })

@@ -96,6 +96,8 @@ export interface ExamineBlueprint {
   game?: boolean
   /** The game's own: what PRIZE names (gamePrizeName). */
   gamePrize?: string
+  /** The game's own: what its prize needs to work, a REQUIRES row (gameRequires: the missile's, the Swarm Pod). */
+  requires?: string
 }
 
 /** For a maker examining their own blueprint: the whole arrangement and the prize's real name, if it has one to give. */
@@ -473,6 +475,7 @@ export function ExamineSheet({ bp, maker, onClose }: { bp: ExamineBlueprint; mak
                   <div><dt>MATERIALS</dt><dd>{materialsWords(finderShown, finderHidden)}</dd></div>
                   <div><dt>CONSTRUCTION</dt><dd>{bp.game ? GAME_CONSTRUCTION_SHEET : construction}</dd></div>
                   <div><dt>PRIZE</dt><dd>{prizeShort(bp.prize.reveal, !!prizeName, bp.gamePrize)}</dd></div>
+                  {bp.requires && <div><dt>REQUIRES</dt><dd>{bp.requires}</dd></div>}
                 </dl>
                 {/* Only while something is unknown to a finder: the same in FINDER and MAKER, so switching moves nothing. */}
                 {finderHidden > 0 && (

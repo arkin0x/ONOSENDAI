@@ -122,7 +122,7 @@ export function SlotFace({ inv, i, size }: { inv: Inventory; i: number; size?: n
   // frame (owner, 2026-12-06): a picture drawn once from its model, as the charges' is (styles.css .terrain-slot__compiler).
   if (isCompiler(id)) return <img className="terrain-slot__compiler" src={compilerHead} alt="" aria-hidden draggable={false} />
   if (isQuarry(id)) return <img className="terrain-slot__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />
-  // The remote, drawn once from its model (assets/swarm-pod.png), as the charges' picture is.
+  // The stick, drawn once from its model (assets/swarm-pod.png, by scripts/swarm-pod-icon.mjs), as the charges' picture is.
   if (isPod(id)) return <img className="terrain-slot__pod-art" src={podIcon} alt="" aria-hidden draggable={false} />
   if (isFlareSlot(id)) return <FlareFace block={flareBlockOfSlot(id)} size={size ?? 34} />
   if (id) return <Swatch id={id} />

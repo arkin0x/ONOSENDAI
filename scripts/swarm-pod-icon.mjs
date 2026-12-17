@@ -1,0 +1,24 @@
+/**
+ * swarm-pod-icon.mjs - draws the Swarm Pod's hotbar picture (src/assets/swarm-pod.png) from the stick's own model.
+ * Run a dev server (npm run dev), then: node scripts/swarm-pod-icon.mjs http://127.0.0.1:5173/ [out.png] [query]
+ * The drawing itself is scripts/swarm-pod-icon.entry.ts, served by the dev server; `query` passes it other angles
+ * (yaw=, pitch=, roll=, ax=, ay=, az=, far=, size=) to try.
+ */
+import { writeFileSync } from 'node:fs'
+import { chromium } from 'playwright'
+
+const BASE = (process.argv[2] ?? 'http://127.0.0.1:5173/').replace(/\/$/, '')
+const OUT = process.argv[3] ?? 'src/assets/swarm-pod.png'
+const QUERY = process.argv[4] ?? ''
+const browser = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
+try {
+  const page = await (await browser.newContext({ viewport: { width: 800, height: 800 }, deviceScaleFactor: 1 })).newPage()
+  page.on('pageerror', (e) => console.error('pageerror', e.message))
+  // A page of its own with only the drawing on it (the app is not loaded).
+  await page.route(`${BASE}/__swarm-pod-icon?*`, (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body><script type="module" src="/scripts/swarm-pod-icon.entry.ts"></script></body></html>' }))
+  await page.goto(`${BASE}/__swarm-pod-icon?${QUERY}`)
+  await page.waitForFunction(() => typeof window.__icon === 'string', null, { timeout: 90_000 })
+  const url = await page.evaluate(() => window.__icon)
+  writeFileSync(OUT, Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'))
+  console.log(`wrote ${OUT}`)
+} finally { await browser.close() }

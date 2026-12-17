@@ -14,24 +14,29 @@
  *   switched  `switchAtMs` (1 s): the toggle under the lid flips on and the
  *             yellow light comes on at once (store/useSwarm.ts plays the click
  *             and the warm-up);
- *   ready     `blinkAtMs` (2 s): the red button blinks, `blinkMs` (250 ms) on
- *             and as long off, so twice before the salvo; with no missiles it
- *             never lights;
- *   firing    3 s (the spin-up, unchanged): the salvo; the red button is
- *             pushed in, down into the panel, for the whole of it, and flashes
- *             with each missile that leaves on the 50 ms beat;
+ *   ready     `blinkAtMs` (2 s): the red button is pushed in and blinks,
+ *             `blinkMs` (250 ms) on and as long off, so twice before the
+ *             salvo (owner, 2026-12-17: the press and the flicker are the
+ *             warm-up's); with no missiles it never lights nor goes in;
+ *   firing    3 s (the spin-up, unchanged): the trigger pulls and the salvo
+ *             starts (owner, 2026-12-17: "the trigger pulls to start the
+ *             launch"); it stays pulled, the button in and flashing with each
+ *             missile that leaves on the 50 ms beat;
  *   armed     the salvo's phase before its first missile, or with none left:
- *             pushed in, dark;
+ *             the trigger pulled, the button in, dark;
  *   closing   let go, at any point, or out of missiles: the lid comes down
  *             from wherever it was and turns the toggle off with it, the
- *             light goes off at once, the button comes back up (the close's
- *             click is store/useSwarm.ts's).
+ *             light goes off at once, the button comes back up and the
+ *             trigger comes back out (the close's click is store/useSwarm.ts's).
+ *
+ * `fill` is how far through the spin-up the hold is (the held stick's bar,
+ * terrain/swarmJoystick.ts): full for the salvo, falling as the lid shuts.
  *
  * With reduced motion the same states and times, the lid with no overshoot,
  * and no blink: the button steady from `blinkAtMs` and while firing.
  */
 
-import { LAUNCH_EVERY_MS } from './swarmRules'
+import { LAUNCH_EVERY_MS, LAUNCH_SPINUP_MS } from './swarmRules'
 
 export type PanelState = 'idle' | 'opening' | 'switched' | 'ready' | 'armed' | 'firing' | 'closing'
 
@@ -74,11 +79,17 @@ export interface PanelPose {
   button: number
   /** How far the button is pushed in, 0 up to 1 down. */
   press: number
+  /** The trigger, 0 out to 1 pulled: pulled as the salvo starts, for as long as it lasts. */
+  trigger: number
+  /** How far through the spin-up the hold is, 0 to 1: full for the salvo, falling as the lid shuts. */
+  fill: number
 }
 
 /** The toggle's flip, the button's push in and its return, and the lid's close, ms. */
 export const SWITCH_FLIP_MS = 80
 export const PRESS_MS = 70
+/** The trigger's pull, ms: home by the first missile's beat. */
+export const TRIGGER_MS = 50
 export const LIFT_MS = 140
 export const COVER_CLOSE_MS = 220
 /** How long a launch's flash takes to fall, ms (under the 50 ms beat, so each reads as its own). */
@@ -110,7 +121,11 @@ export class PanelMotion {
   private press = 0
   private closeFrom = 0
   private toggleFrom = 0
+  private trigger = 0
+  private fill = 0
   private pressFrom = 0
+  private triggerFrom = 0
+  private fillFrom = 0
   private closeAt = 0
 
   /**
@@ -120,12 +135,13 @@ export class PanelMotion {
   step(i: PanelInput, now: number, out?: PanelPose): PanelPose {
     const tm = i.timing ?? PANEL_TIMING
     let state: PanelState
-    let cover = 0, toggle = 0, light = 0, button = 0, press = 0
+    let cover = 0, toggle = 0, light = 0, button = 0, press = 0, trigger = 0, fill = 0
     if (i.phase === 'spinning' && i.since !== null) {
       const e = now - i.since
       state = 'opening'
       const t = e / Math.max(1, tm.lidOpenMs)
       cover = i.reduced ? smooth(t) : easeOutBack(t)
+      fill = Math.min(1, Math.max(0, e / LAUNCH_SPINUP_MS))
       if (e >= tm.switchAtMs) {
         state = 'switched'
         toggle = smooth((e - tm.switchAtMs) / SWITCH_FLIP_MS)
@@ -134,12 +150,18 @@ export class PanelMotion {
       if (e >= tm.blinkAtMs && i.ammo > 0) {
         state = 'ready'
         button = blinkGlow(e - tm.blinkAtMs, tm.blinkMs, i.reduced)
+        // Pushed in as it starts to blink (owner, 2026-12-17: the button's press and flicker are the warm-up's end).
+        press = smooth((e - tm.blinkAtMs) / PRESS_MS)
       }
     } else if (i.phase === 'firing') {
       cover = 1
       toggle = 1
       light = 1
-      press = i.firingAt !== null ? smooth((now - i.firingAt) / PRESS_MS) : 1
+      // Already in from the blink; with no missiles it was never pushed, so it goes in now.
+      press = i.firingAt !== null ? Math.max(this.press, smooth((now - i.firingAt) / PRESS_MS)) : 1
+      // The trigger pulls to start the salvo (owner, 2026-12-17: "the trigger pulls to start the launch") and stays pulled.
+      trigger = i.firingAt !== null ? smooth((now - i.firingAt) / TRIGGER_MS) : 1
+      fill = 1
       const fired = i.lastLaunchAt !== null && i.firingAt !== null && i.lastLaunchAt >= i.firingAt
       // A flash only for a missile that left: with none left, none leaves, so it never flashes.
       if (fired) {
@@ -154,6 +176,7 @@ export class PanelMotion {
       // Let go: from wherever it was, the lid down taking the toggle with it, the light off, the button up.
       if (this.was !== 'idle' && this.was !== 'closing') {
         this.closeFrom = this.cover; this.toggleFrom = this.toggle; this.pressFrom = this.press; this.closeAt = now
+        this.triggerFrom = this.trigger; this.fillFrom = this.fill
       }
       const t = (now - this.closeAt) / COVER_CLOSE_MS
       const up = (now - this.closeAt) / LIFT_MS
@@ -165,14 +188,20 @@ export class PanelMotion {
         // The toggle goes down with the lid: off by the time it is shut.
         toggle = this.toggleFrom * (1 - k)
         press = this.pressFrom * (1 - smooth(up))
+        // The trigger comes back with the button; the bar drains as the lid shuts.
+        trigger = this.triggerFrom * (1 - smooth(up))
+        fill = this.fillFrom * (1 - k)
       }
     }
     this.was = state
     this.cover = cover
     this.toggle = toggle
     this.press = press
-    if (!out) return { state, cover, toggle, light, button, press }
+    this.trigger = trigger
+    this.fill = fill
+    if (!out) return { state, cover, toggle, light, button, press, trigger, fill }
     out.state = state; out.cover = cover; out.toggle = toggle; out.light = light; out.button = button; out.press = press
+    out.trigger = trigger; out.fill = fill
     return out
   }
 }

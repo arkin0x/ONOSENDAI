@@ -14,7 +14,8 @@ import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { fullView, type FinderView, type PrizeReveal } from '../../lib/blueprint/format'
 import { mount, textOf, type Host } from '../../test/elementRoot'
-import { GAME_CONSTRUCTION, GAME_CONSTRUCTION_SHEET, GAME_CONSTRUCTION_SHORT, GAME_NO_DEPLOY, QUARRY_NO_DEPLOY } from '../../lib/blueprint/gameCard'
+import { COMPILER_CARD_ID, FLARE_CARD_ID, GAME_CONSTRUCTION, GAME_CONSTRUCTION_SHEET, GAME_CONSTRUCTION_SHORT, GAME_NO_DEPLOY, MISSILE_CARD_ID, POD_CARD_ID, QUARRY_CARD_ID, QUARRY_NO_DEPLOY, gamePrizeName, gameRequires } from '../../lib/blueprint/gameCard'
+import { MISSILE_COUNT } from '../../lib/swarm/swarmRules'
 import { ExamineSheet, MYSTERY_PRIZE, NAME_HIDDEN, NO_PICTURES, constructionShort, constructionWords, materialsWords, prizeShort, prizeWords, type ExamineBlueprint, type ExamineMaker } from '../blueprint/ExamineSheet'
 
 /** Two blocks side by side, a Gridstone and a Glowcore; a finder is shown the Glowcore alone. */
@@ -107,6 +108,16 @@ describe('the summary', () => {
     expect(m.all().filter((h) => h.type === 'dt').map(textOf)).toEqual(['MATERIALS', 'CONSTRUCTION', 'PRIZE'])
     expect(m.all().filter((h) => h.type === 'span' && textOf(h) === 'LOCK')).toHaveLength(0)
     await m.unmount()
+  })
+
+  it('a game card whose prize needs something says so last: REQUIRES The Swarm Pod (the missile\'s; owner, 2026-12-17)', async () => {
+    const m = await mount(createElement(ExamineSheet, { bp: { ...blueprint('render'), game: true, gamePrize: gamePrizeName(MISSILE_CARD_ID), requires: gameRequires(MISSILE_CARD_ID) }, onClose: noop }))
+    expect(m.all().filter((h) => h.type === 'dt').map(textOf)).toEqual(['MATERIALS', 'CONSTRUCTION', 'PRIZE', 'REQUIRES'])
+    expect(rows(m).at(-1)).toBe('REQUIRESThe Swarm Pod')
+    expect(rows(m)).toContain(`PRIZE${MISSILE_COUNT} Missiles`)
+    await m.unmount()
+    // No other card has the row.
+    for (const id of [COMPILER_CARD_ID, QUARRY_CARD_ID, FLARE_CARD_ID, POD_CARD_ID]) expect(gameRequires(id)).toBeUndefined()
   })
 
   it('a location lock names its height, here and in the title block', async () => {

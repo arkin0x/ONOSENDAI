@@ -81,7 +81,8 @@ import { mountItemsAndBag, shutBag, tapRow } from '../../test/bagMount'
 import { openBagOn } from '../../terrain/openBag'
 import { useBagOpen } from '../../terrain/bagOpen'
 import { useTerrain } from '../../store/useTerrain'
-import { COMPILER_LOOKUP, GAME_GIFTS, GAME_NO_DEPLOY, compilerRecord, giftRecord } from '../../lib/blueprint/gameBlueprint'
+import { COMPILER_LOOKUP, GAME_GIFTS, GAME_NO_DEPLOY, MISSILE_GIFT, compilerRecord, giftRecord } from '../../lib/blueprint/gameBlueprint'
+import { MISSILE_COUNT } from '../../lib/swarm/swarmRules'
 
 /** Two blocks side by side: a Gridstone and a Glowcore. */
 const ARR: Arrangement = { size: [2, 1, 1], cells: Uint16Array.from([1, 42]) }
@@ -438,6 +439,21 @@ describe('the bag\'s BLUEPRINTS', () => {
     const mine = rowOf(m, shrine.rowKey)
     expect(mine.props['data-item']).toBeUndefined()
     expect(under(mine, (n) => n.props.className === 'bp-item-tab')).toHaveLength(0)
+    await m.unmount()
+  })
+
+  it('the Missile blueprint\'s row says it needs the Swarm Pod (REQUIRES; owner, 2026-12-17), and its PRIZE counts MISSILE_COUNT; the Compiler\'s has no such row', async () => {
+    const pic = 'data:image/png;base64,AAAA'
+    const rec = await giftRecord(MISSILE_GIFT, { iso: pic, z: pic })
+    const missile: BlueprintCard = { rowKey: `${me}/${rec.id}`, owner: me, lookup: MISSILE_GIFT.lookup, record: rec as NostrEvent, source: 'game', prizeKind: 'tool', at: SEEN_SINCE + 31 }
+    const crec = await compilerRecord({ iso: pic })
+    const compiler: BlueprintCard = { rowKey: `${me}/${crec.id}`, owner: me, lookup: COMPILER_LOOKUP, record: crec as NostrEvent, source: 'game', prizeKind: 'tool', at: SEEN_SINCE + 30 }
+    holdBlueprints([missile, compiler])
+    const m = await openBlueprints(missile.rowKey)
+    const sets = (key: string): string[] => under(rowOf(m, key), (n) => n.props.className === 'bp-items__set').map(textOf).map((t) => t.replace(/^ · /, ''))
+    expect(sets(missile.rowKey).at(-1)).toBe('REQUIRES The Swarm Pod')
+    expect(sets(missile.rowKey)).toContain(`PRIZE ${MISSILE_COUNT} Missiles`)
+    expect(sets(compiler.rowKey).some((s) => s.startsWith('REQUIRES'))).toBe(false)
     await m.unmount()
   })
 

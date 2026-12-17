@@ -53,7 +53,7 @@ import { AvatarLerp, type Vec3 } from '../lib/avatarLerp'
 import { renderDirection, type Position } from '../lib/space'
 import { useCyberspace } from '../store/useCyberspace'
 import { REST_FLOOR } from '../store/walkWalls'
-import { easeRest, useRestDrop } from './useRestDrop'
+import { easeRest, restShift, useRestDrop } from './useRestDrop'
 import { drawnAvatars } from '../lib/targets'
 import { yawOnly } from '../lib/avatarEye'
 import { NO_MOVES, keepSeen, seeMove, seenOf, seenTurn, type SeenMoves } from '../lib/facing'
@@ -197,7 +197,7 @@ export function OtherAvatar({ pubkey, color, center, position, place, turn, spaw
       } else dropNow.current = easeRest(dropNow.current, dropTo.current, dropAt.current === null ? 0 : (now - dropAt.current) / 1000)
       dropAt.current = now
       const up = renderDirection(useCyberspace.getState().axes(), 'y')
-      const k = lift - dropNow.current
+      const k = restShift(lift, dropNow.current, zoom)
       g.position.x += up[0] * k
       g.position.y += up[1] * k
       g.position.z += up[2] * k
@@ -248,7 +248,7 @@ export function OtherAvatar({ pubkey, color, center, position, place, turn, spaw
       </group>
       {tappable && <TapTarget measure={drawn} occluder={occluder} onTap={() => usePersonCard.getState().open(pubkey)} />}
       {/* Keyed by which rule places it: WorldLabel lifts its text itself under `clear` and leaves it lifted when `clear` goes. */}
-      <WorldLabel key={nameClear ? 'shape' : 'marker'} text={label} color={color} at={nameClear ? ORIGIN : [0, tv ? NAME_OVER_MARKER : NAME_OVER_MARKER + REST_FLOOR - lift, 0]} clear={nameClear} align="center" px={labelPx} opacity={labelOpacity} />
+      <WorldLabel key={nameClear ? 'shape' : 'marker'} text={label} color={color} at={nameClear ? ORIGIN : [0, tv ? NAME_OVER_MARKER : NAME_OVER_MARKER - restShift(lift, REST_FLOOR, zoom), 0]} clear={nameClear} align="center" px={labelPx} opacity={labelOpacity} />
     </group>
   )
 }

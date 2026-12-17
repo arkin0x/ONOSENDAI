@@ -70,11 +70,12 @@ import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
 import { EMPTY, blockName, kindId, solid as isSolid } from '../lib/terrain/blocks'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, QUARRY_ID, carriedInto, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed,
+  COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeSwarmWall, readDestroyed,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
-import { compilerGranted } from '../lib/blueprint/devGrant'
+import { compilerGranted, previewHost } from '../lib/blueprint/devGrant'
+import { TEST_MISSILES, whenSwarmScanned, noteForcedLocal, noteGrantBar, swarmAskedThisVisit, swarmGranted, swarmLocalDone, takeForcedLocal, takeGrantBar } from '../lib/swarm/swarmGrant'
 import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareItem'
 import { flaresHeld } from '../lib/flare/flareGrant'
 import { lightFlare, ownFlareAt, putOutFlare, setFlareSay } from './useFlares'
@@ -85,15 +86,17 @@ import { airProblem, bodyCells, placeTarget, type Cell } from '../lib/terrain/ai
 import {
   addExplicit, applyCarried, connectShareHost, explicitCells, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, READ_RING, identityLeaving,
   drawLook, readNear, sharedKeys, shownFromBase, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
-  authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, shownFromCopy,
+  authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, shownFromCopy, cellAuthor, othersHomeHere,
 } from './terrainShare'
 import { loadBuilder, releaseBuilderDb } from '../lib/terrain/builderKey'
 import { quarryHooks } from './quarryHooks'
+import { GRIEF_RULE } from '../lib/swarm/swarmRules'
+import { terrainCursor } from '../lib/terrain/terrainCursor'
 import { blastChunkBases, exactOffset } from '../lib/terrain/quarry'
 import './terrainShareLive'
 import { noteMining } from './miningStats'
 import { noteDug, stayWallFor } from '../terrain/stayLock'
-import { loadedInventory, noteInventory, nudgeInventory, onInventoryMerged, syncedInventory } from './inventorySync'
+import { flushInventorySoon, loadedInventory, noteInventory, nudgeInventory, onInventoryMerged, syncedInventory } from './inventorySync'
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { pulseSlot } from '../terrain/slotPulse'
@@ -256,6 +259,29 @@ export interface TerrainState {
   gainCompiler: () => void
   /** `n` more Quarry Charges (a compile of its recipe gives 7: lib/blueprint/smash.ts); the first compile puts them on the bar after the Compiler, a later one while they are off the bar in the first empty slot. */
   gainCharges: (n: number) => void
+  /** The swarm pod is yours (made from its recipe: lib/blueprint/smash.ts): built once; made again while off the bar, it comes back to the first empty slot. */
+  gainPod: () => void
+  /** `n` more missiles (a compile of their recipe gives 10): a count shown on the pod's slot. */
+  gainMissiles: (n: number) => void
+  /** One missile spent at a launch (store/useSwarm.ts): a preview's test missile first. False with none left. */
+  spendMissile: () => boolean
+  /**
+   * A swarm pod strike (lib/swarm/swarmRules.ts planStrike): the cells given emptied as edits in your own layer in one
+   * batch, as a Quarry Charge's blast is, with no reach check (missiles only, RULED 12-14) but only in the chunks you
+   * publish from (DRAW_RING round you), a chunk you can build in, a cell holding a block. Carries nothing and counts
+   * nothing as mined: each cell's `carry` is what a drop would hold (0 for nothing), and the cells not coming back as
+   * a drop are kept as destroyed for the survey card (DESIGN §1.5). The tour writes nothing. Under the preview grant,
+   * and on any cell the aiming wall left, it is recorded on the device all the same (a reload keeps it) and never
+   * published (the preview's hold): those rows come back `test`, their drops carrying nothing, every cell destroyed.
+   */
+  /**
+   * The preview's aiming wall (DESIGN-2026-12-16 §2.5): a wall of common blocks `ahead` cells in front of you, square
+   * to where you look, for the swarm pod to be tried on. Only on a preview build with its grant on, and only while
+   * LOCAL. Recorded on the device like any edit (a reload keeps it), never published (the preview's hold), and its
+   * cells kept as the wall's: never carried, never smashed into a prize. Returns how many blocks it set.
+   */
+  testWall: (ahead?: number) => number
+  strike: (cells: ReadonlyArray<{ at: readonly [number, number, number]; loose: boolean }>) => Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; test?: boolean; grant?: boolean }>
   /** One more beacon flare of `block` (lib/flare/flareItem.ts): on the bar in the first empty slot when it is not there yet. */
   gainFlare: (block: number) => void
   /** `n` more blocks of kind `id` carried (a drop picked up: store/useQuarry.ts), as mining carries them. */
@@ -298,6 +324,44 @@ function backOnBar(inv: Inventory, id: number): Inventory {
   return { ...inv, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
 }
 
+/**
+ * The swarm pod to test with on a preview build (lib/swarm/swarmGrant.ts): granted, its test missiles topped up when
+ * the address asked, and the app switched to LOCAL for that visit; taken away where the grant is off (production
+ * always). A pod made from its recipe is never touched.
+ */
+export function grantedSwarm(inv: Inventory, owner = ''): Inventory {
+  let out = inv
+  if (swarmGranted()) {
+    const before = out
+    out = withPod(out, 'granted')
+    // The bar before and after the pod joined it, to put back when the grant goes (`?swarm=0`).
+    if (!before.pod && out.hotbar !== before.hotbar) noteGrantBar(owner, before.hotbar, before.slot, out.hotbar)
+    if (swarmAskedThisVisit() || out.testMissiles === undefined) out = { ...out, testMissiles: TEST_MISSILES }
+    if (swarmAskedThisVisit()) {
+      swarmLocalDone()
+      try { const app = useCyberspace.getState(); noteForcedLocal(app.live); app.setLive(false) } catch { /* no app state here */ }
+    }
+  } else if (out.pod === 'granted' || out.testMissiles !== undefined) {
+    const granted = out.pod === 'granted'
+    out = granted ? withoutPod(out) : (() => { const { testMissiles: _t, ...rest } = out; return rest })()
+    // Undone: the bar as it was before the pod joined it (when nothing on it changed since), and LIVE when it was on.
+    const bar = granted ? takeGrantBar(owner, inv.hotbar) : null
+    if (bar) out = { ...out, hotbar: bar.hotbar, slot: bar.slot }
+    if (takeForcedLocal()) { try { useCyberspace.getState().setLive(true) } catch { /* no app state here */ } }
+  }
+  return out
+}
+
+/** Whether the swarm pod is the chosen slot: SMASH reads LAUNCH (store/useSwarm.ts). */
+export function podInHand(inv: Pick<Inventory, 'hotbar' | 'slot' | 'pod'> = useTerrain.getState().inventory): boolean {
+  return isPod(inv.hotbar[inv.slot]) && ownsPod(inv)
+}
+
+/** Missiles ready for LAUNCH: your own and a preview's test missiles (lib/terrain/terrainDb.ts missilesHeld). */
+export function missilesInHand(inv: Inventory = useTerrain.getState().inventory): number {
+  return missilesHeld(inv)
+}
+
 /** Whether the Compiler is the chosen slot (otherwise the hand is bare: lib/blueprint/smash.ts). */
 export function compilerInHand(): boolean {
   const inv = useTerrain.getState().inventory
@@ -312,7 +376,7 @@ export function compilerInHand(): boolean {
 export function pickUpHand(inv: Pick<Inventory, 'counts'>, id: number | undefined): boolean {
   if (!id) return true
   if (isFlareSlot(id)) return true
-  if (isCompiler(id) || isQuarry(id)) return false
+  if (isCompiler(id) || isQuarry(id) || isPod(id)) return false
   return !((inv.counts[id] ?? 0) > 0)
 }
 
@@ -675,6 +739,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       else restoreZoom()
     }
     if (s) {
+      // A barrage's last spends, held back for their batch, written now: the row below, and the synced record.
+      flushSpends()
       // This field's inventory, taken now: an identity switched while the layers fold must not write its own here.
       const inv = get().inventory
       // What waits is folded into its layers (the log keeps it either way).
@@ -703,6 +769,12 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const at = s.world.locate(dx, dy, dz)
     if (lockedHere(s, at.slot)) { get().say(NEWER_NEEDED); return false }
     if (!surveyShown(s, at.slot)) { get().say('Survey this chunk first.'); return false }
+    // The preview grant's aiming wall: it goes, recorded like any edit, and yields nothing (review of #1301, H2).
+    if (sandboxed(s, hit.cell)) {
+      const gone = s.world.setCs(dx, dy, dz, EMPTY)
+      if (gone) record(s, gone)
+      return !!gone
+    }
     // What is yours in that cell: someone else's block mined is gone for you (and for whoever ranks you first), never carried; the base you were shown is.
     const yours = yieldOf(at.slot, at.cell, id)
     const change = s.world.setCs(dx, dy, dz, EMPTY)
@@ -762,8 +834,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     }
     // PLACE with the Compiler in hand places the first block you carry, its slot chosen, rather than a word about
     // choosing one (owner, 2026-12-05: no line explaining a dead end a button can fix).
-    if (isCompiler(id)) {
-      const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && (inv.counts[h] ?? 0) > 0)
+    if (isCompiler(id) || isPod(id)) {
+      const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && !isPod(h) && (inv.counts[h] ?? 0) > 0)
       if (at < 0) { get().say('Nothing to place: mine a block.'); return false }
       inv = { ...inv, slot: at }
       id = inv.hotbar[at]
@@ -929,6 +1001,108 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (next !== inv) saveInventory(next)
   },
 
+  gainPod: () => {
+    const inv = get().inventory
+    const had = inv.pod === 'made' || inv.pod === 'granted'
+    let next = withPod(inv, 'made')
+    if (had && !next.hotbar.some(isPod)) next = backOnBar(next, POD_ID)
+    if (next !== inv) saveInventory(next)
+  },
+
+  gainMissiles: (n) => {
+    const inv = get().inventory
+    const next = withMissiles(inv, (inv.missiles ?? 0) + Math.max(0, Math.floor(n)))
+    if (next !== inv) saveInventory(next)
+  },
+
+  spendMissile: () => {
+    const inv = get().inventory
+    if (missilesHeld(inv) <= 0) return false
+    const next = spentMissile(inv)
+    if (next === inv) return false
+    // Twenty a second (owner, 2026-12-16): the count at once, its row written at most every INVENTORY_WRITE_MS.
+    saveInventory(next, true)
+    return true
+  },
+
+  testWall: (ahead = 24) => {
+    const s = terrainSession
+    const look = terrainCursor.look, eye = terrainCursor.eye
+    if (!s || !look || !eye || !swarmGranted() || useCyberspace.getState().live || tourBuildsNothing()) return 0
+    // Square to the look along the ground: 17 wide, 11 tall, the middle level with the eye, in common blocks only
+    // (Gridstone, Basaltine, Umberslate, Rustband): no rare block, and no Prismite, so no column of it is a recipe.
+    // Recorded on the device, never published (the preview's hold); never carried, never smashed into anything.
+    const fl = Math.hypot(look[0], look[2]) || 1
+    const fx = look[0] / fl, fz = look[2] / fl
+    const rx = -fz, rz = fx
+    const changes: Change[] = []
+    const kinds = [1, 1, 1, 9, 9, 2, 5]
+    for (let w = -8; w <= 8; w++) for (let h = -5; h <= 5; h++) {
+      const x = Math.round(eye[0] + fx * ahead + rx * w), y = Math.round(eye[1] + h), z = Math.round(eye[2] + fz * ahead + rz * w)
+      const at = s.world.locate(x, y, z)
+      if (!at.slot || lockedHere(s, at.slot) || !surveyShown(s, at.slot)) continue
+      const id = kinds[Math.abs((w * 7 + h * 13) % kinds.length)]
+      const change = s.world.setCs(x, y, z, id)
+      if (change) changes.push(change)
+    }
+    recordMany(s, changes)
+    markWall(s, changes)
+    return changes.length
+  },
+
+  strike: (cells) => {
+    const s = terrainSession
+    const out: Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; test?: boolean; grant?: boolean }> = []
+    if (!s || tourBuildsNothing()) return out
+    // Under the preview grant: a strike on the ground is a real one (owner, 2026-12-17: loosened blocks he picked up
+    // never reached his inventory, and a Relic shard struck loose left the survey card), as mining and the Quarry
+    // Charge are under the grant: a loose block carries its block, is never destroyed, and its drop is carried when
+    // picked up. Recorded on the device, so a reload keeps the craters; never published (the preview's hold,
+    // swarmGrant.ts swarmHeld); counted in no MINING stat (`grant`). Every chunk it touches gets a destroyed row
+    // tagged `grant`, an empty one too, so the device stays held with localStorage cleared. Only the WALL's cells are
+    // test cells: a loose one floats as a test drop that carries nothing (`test`, its kind for the look).
+    const grant = swarmGranted()
+    const changes: Change[] = []
+    const head = offsetOf(s, headNow())
+    const [hx, hy, hz] = TerrainWorld.chunkOf(head[0], head[1], head[2])
+    const gone = new Map<string, number[]>()
+    // The cells the grant's strikes destroyed, kept apart: their rows are tagged, so the device stays held (review of 475faa81).
+    const goneGrant = new Map<string, number[]>()
+    for (const { at: c, loose } of cells) {
+      // Only the ring you publish from (DESIGN §1.4: the real range of a missile).
+      const [cx, cy, cz] = TerrainWorld.chunkOf(c[0], c[1], c[2])
+      if (Math.max(Math.abs(cx - hx), Math.abs(cy - hy), Math.abs(cz - hz)) > DRAW_RING) continue
+      const id = s.world.blockCs(c[0], c[1], c[2])
+      if (id <= EMPTY) continue
+      const at = s.world.locate(c[0], c[1], c[2])
+      if (lockedHere(s, at.slot) || !surveyShown(s, at.slot)) continue
+      const left = sandboxed(s, c)
+      const yours = yieldOf(at.slot, at.cell, id)
+      const change = s.world.setCs(c[0], c[1], c[2], EMPTY)
+      if (!change) continue
+      changes.push(change)
+      noteDug(s.owner, change.chunk)
+      if (left) {
+        const k = kindId(id)
+        out.push({ at: [c[0], c[1], c[2]], id, carry: k === 255 ? 0 : k, loose, test: true })
+        // Carries nothing: destroyed, so it never reads as mined on the survey card.
+        const l = goneGrant.get(change.chunk) ?? []; l.push(change.cell); goneGrant.set(change.chunk, l)
+        continue
+      }
+      const k = yours > EMPTY ? kindId(yours) : 0
+      const carry = k === 255 ? 0 : k
+      out.push(grant ? { at: [c[0], c[1], c[2]], id, carry, loose, grant: true } : { at: [c[0], c[1], c[2]], id, carry, loose })
+      // Destroyed: no drop comes back for it, so it never reads as mined. Under the grant, the chunk is tagged either way.
+      const destroyed = !loose || carry <= 0
+      const into = grant ? goneGrant : destroyed ? gone : null
+      if (into) { const l = into.get(change.chunk) ?? []; if (destroyed) l.push(change.cell); into.set(change.chunk, l) }
+    }
+    recordMany(s, changes)
+    for (const [chunk, list] of gone) noteDestroyed(s, chunk, list)
+    for (const [chunk, list] of goneGrant) noteDestroyed(s, chunk, list, true)
+    return out
+  },
+
   blast: (cells, from) => {
     const s = terrainSession
     const out: Array<{ at: [number, number, number]; id: number; carry: number }> = []
@@ -943,6 +1117,12 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       if (id <= EMPTY) continue
       const at = s.world.locate(c[0], c[1], c[2])
       if (lockedHere(s, at.slot) || !surveyShown(s, at.slot)) continue
+      // The preview grant's aiming wall: gone, recorded with the rest, carrying nothing (review of #1301, H2).
+      if (sandboxed(s, c)) {
+        const gone = s.world.setCs(c[0], c[1], c[2], EMPTY)
+        if (gone) { changes.push(gone); out.push({ at: [c[0], c[1], c[2]], id, carry: 0 }) }
+        continue
+      }
       // What is yours in that cell: someone else's block taken is gone for you, never carried; the base you were shown is.
       const yours = yieldOf(at.slot, at.cell, id)
       const change = s.world.setCs(c[0], c[1], c[2], EMPTY)
@@ -965,6 +1145,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const slots = new Set<ChunkSlot | null>(cells.map((c) => s.world.slotAtCs(c[0], c[1], c[2])))
     for (const sl of slots) if (lockedHere(s, sl)) return NEWER_NEEDED
     for (const sl of slots) if (!surveyShown(s, sl)) return 'Survey this chunk first.'
+    // The preview grant's sandbox (the aiming wall) is smashed into nothing (review of #1301, H2).
+    if (cells.some((c) => sandboxed(s, c))) return 'Nothing to smash.'
     const changes: Change[] = []
     for (const [dx, dy, dz] of cells) {
       const change = s.world.setCs(dx, dy, dz, EMPTY)
@@ -1074,6 +1256,7 @@ function record(s: TerrainSession, change: Change): void {
  */
 function recordMany(s: TerrainSession, changes: readonly Change[]): void {
   if (!changes.length) return
+  unsandbox(s, changes)
   const rows: OpRow[] = []
   const full = new Set<string>()
   const noted = new Map<string, Array<Parameters<typeof noteChange>[1]>>()
@@ -1100,6 +1283,161 @@ function recordMany(s: TerrainSession, changes: readonly Change[]): void {
   for (const chunk of full) void foldKey(s, chunk)
 }
 
+/**
+ * The preview grant's aiming wall (lib/swarm/swarmGrant.ts; review of #1301, H2): its blocks are recorded in your
+ * layer on this device like any edit (owner, 2026-12-17: craters and the wall must survive a reload), and nothing of a
+ * preview that held the grant is ever published (swarmGrant.ts swarmHeld: the hold is for good on that origin). The
+ * cells it filled are kept too, per identity, next to it on the device: while a cell still shows the block the wall
+ * left there it yields nothing (mined, blasted, struck) and nothing is smashed from it, so the wall mints nothing,
+ * after a reload as well. Only ever on a preview host.
+ */
+const WALL_KEY = 'onosendai:swarm-wall:'
+const walls = new Map<string, Map<string, Map<number, number>>>()
+
+/** The wall's cells for `owner` (chunk, then cell, then the block it left), read from the device the first time. */
+function wallOf(owner: string): Map<string, Map<number, number>> | null {
+  if (!previewHost()) return null
+  const had = walls.get(owner)
+  if (had) return had
+  const w = new Map<string, Map<number, number>>()
+  try {
+    const raw = localStorage.getItem(WALL_KEY + owner)
+    if (raw) for (const [chunk, cells] of Object.entries(JSON.parse(raw) as Record<string, Array<[number, number]>>)) w.set(chunk, new Map(cells))
+  } catch { /* none kept: none to hold back */ }
+  walls.set(owner, w)
+  return w
+}
+
+/**
+ * The wall's cells kept: in localStorage (read at once) and in IndexedDB (terrainDb.ts writeSwarmWall), so a refused or
+ * cleared localStorage never lets a reload mint wall blocks, and the IndexedDB row holds the device (review of
+ * 475faa81).
+ */
+function keepWall(s: TerrainSession, w: Map<string, Map<number, number>>): void {
+  const out: Record<string, Array<[number, number]>> = {}
+  for (const [chunk, m] of w) if (m.size) out[chunk] = [...m]
+  try {
+    if (Object.keys(out).length) localStorage.setItem(WALL_KEY + s.owner, JSON.stringify(out))
+    else localStorage.removeItem(WALL_KEY + s.owner)
+  } catch { /* the IndexedDB copy below */ }
+  if (s.db) keep(writeSwarmWall(s.db, s.owner, out))
+}
+
+/** At load: the wall's cells kept in IndexedDB joined to what localStorage held (either may have been lost). */
+async function loadWall(s: TerrainSession, db: IDBDatabase): Promise<void> {
+  const w = wallOf(s.owner)
+  if (!w) return
+  const kept = await readSwarmWall(db, s.owner).catch(() => ({} as Record<string, Array<[number, number]>>))
+  let added = false
+  for (const [chunk, cells] of Object.entries(kept)) {
+    const m = w.get(chunk) ?? new Map<number, number>()
+    for (const [cell, id] of cells) if (!m.has(cell)) { m.set(cell, id); added = true }
+    w.set(chunk, m)
+  }
+  if (added) keepWall(s, w)
+}
+
+/** The wall's blocks, just recorded, kept as the wall's. */
+function markWall(s: TerrainSession, changes: readonly Change[]): void {
+  const w = wallOf(s.owner)
+  if (!w || !changes.length) return
+  for (const c of changes) {
+    const m = w.get(c.chunk) ?? new Map<number, number>()
+    m.set(c.cell, c.id)
+    w.set(c.chunk, m)
+  }
+  keepWall(s, w)
+}
+
+/** Whether a cell (cs offsets) still shows the block the aiming wall left there. */
+export function sandboxed(s: TerrainSession, cell: readonly [number, number, number] | readonly number[]): boolean {
+  const w = wallOf(s.owner)
+  if (!w || !w.size) return false
+  const at = s.world.locate(cell[0], cell[1], cell[2])
+  if (!at.slot) return false
+  const left = w.get(at.slot.key)?.get(at.cell)
+  return left !== undefined && s.world.blockCs(cell[0], cell[1], cell[2]) === left
+}
+
+/** A change recorded over a wall cell: the cell is no longer the wall's. */
+function unsandbox(s: TerrainSession, changes: readonly Change[]): void {
+  const w = wallOf(s.owner)
+  if (!w || !w.size) return
+  let any = false
+  for (const c of changes) if (w.get(c.chunk)?.delete(c.cell)) any = true
+  if (any) keepWall(s, w)
+}
+
+/** For tests: the walls read again from the device, as a reload would. */
+export function forgetWallsForTest(): void { walls.clear() }
+
+/** The destroyed cells per chunk this field has read or made (DESIGN §1.5), by field. */
+const destroyedOf = new WeakMap<TerrainSession, Map<string, Set<number>>>()
+
+/** The chunks whose destroyed cells a strike under the preview grant made some of, by field: their rows stay tagged. */
+const grantDestroyedOf = new WeakMap<TerrainSession, Set<string>>()
+
+/** Cells destroyed in a chunk: kept in memory and on the device, never published; `grant` for a strike under the preview grant. */
+function noteDestroyed(s: TerrainSession, chunk: string, cells: readonly number[], grant = false): void {
+  const all = destroyedOf.get(s) ?? new Map<string, Set<number>>()
+  destroyedOf.set(s, all)
+  const granted = grantDestroyedOf.get(s) ?? new Set<string>()
+  grantDestroyedOf.set(s, granted)
+  if (grant) granted.add(chunk)
+  const had = all.get(chunk)
+  const set = had ?? new Set<number>()
+  for (const c of cells) set.add(c)
+  all.set(chunk, set)
+  // Read what was kept before the first write, so nothing kept is written over (its grant tag included).
+  const db = s.db
+  if (!db) return
+  void (had ? Promise.resolve() : readDestroyedRow(db, s.owner, chunk).then((k) => { for (const c of k.cells) set.add(c); if (k.grant) granted.add(chunk) }, () => undefined))
+    .then(() => writeDestroyed(db, s.owner, chunk, set, granted.has(chunk))).catch(() => { /* kept in memory for this visit */ })
+}
+
+/** The cells a swarm pod's strikes destroyed in a chunk, as this device kept them (the survey card reads them). */
+export async function destroyedIn(key: string, s: TerrainSession | null = terrainSession): Promise<ReadonlySet<number>> {
+  if (!s) return new Set()
+  const all = destroyedOf.get(s) ?? new Map<string, Set<number>>()
+  destroyedOf.set(s, all)
+  const had = all.get(key)
+  if (had) return had
+  const set = new Set<number>()
+  all.set(key, set)
+  if (s.db) { try { for (const c of await readDestroyed(s.db, s.owner, key)) set.add(c) } catch { /* none read */ } }
+  return set
+}
+
+/** Whether a chunk is someone else's home, asked at most once a second per chunk (a strike asks for up to 27 cells). */
+const homeAsked = new Map<string, { at: number; home: boolean }>()
+function homeHereCached(key: string, me: string, owner: string): boolean {
+  const now = Date.now()
+  // Asked for whom it is asked: another identity's answer (whose home is left out) is never reused.
+  const k = `${me}|${owner}|${key}`
+  const had = homeAsked.get(k)
+  if (had && now - had.at < 1000) return had.home
+  const home = othersHomeHere(key, [me, owner])
+  if (homeAsked.size > 256) homeAsked.clear()
+  homeAsked.set(k, { at: now, home })
+  return home
+}
+
+/**
+ * Whether a cell resists a missile (decision 1, lib/swarm/swarmRules.ts GRIEF_RULE): under B and C, a block someone
+ * else's layer shows there (their placed block); under C, anything in someone else's home too. Your own blocks and
+ * ground in the commons never resist.
+ */
+export function strikeResists(cell: readonly [number, number, number], s: TerrainSession | null = terrainSession, rule: 'A' | 'B' | 'C' = GRIEF_RULE): boolean {
+  if (!s || rule === 'A') return false
+  const slot = s.world.slotAtCs(cell[0], cell[1], cell[2])
+  if (!slot) return false
+  const me = useCyberspace.getState().identity.pubkey
+  if (rule === 'C' && homeHereCached(slot.key, me, s.owner)) return true
+  const at = s.world.locate(cell[0], cell[1], cell[2])
+  const author = cellAuthor(slot.key, at.cell)
+  return author !== null && author !== me && author !== s.owner
+}
+
 /** One more of something done, for the tutorial's TERRAIN route (TerrainState `tally`). */
 function count(what: keyof TerrainState['tally']): void {
   const t = useTerrain.getState().tally
@@ -1120,7 +1458,26 @@ function emptyWhere(entry: Pick<HeldEntry, 'kind' | 'id'>): number {
   return at
 }
 
-function saveInventory(given: Inventory): void {
+/** The least time between two writes of the inventory's row for a run of missile spends, ms. */
+const INVENTORY_WRITE_MS = 250
+let inventoryWrite: ReturnType<typeof setTimeout> | null = null
+/** When the last batched row was written (performance.now): a change soon after still joins the next batch. */
+let inventoryWroteAt = -Infinity
+
+/**
+ * A barrage's spends held back now written: the inventory's row (saveInventory's `soon`) and the synced record's
+ * batch (inventorySync changeSoon). TERRAIN closing, the page hidden or going away: the last spends are never lost.
+ */
+export function flushSpends(): void {
+  flushInventorySoon()
+  if (inventoryWrite === null) return
+  clearTimeout(inventoryWrite)
+  inventoryWrite = null
+  const s = terrainSession
+  if (s?.db) keep(writeInventory(s.db, s.owner, useTerrain.getState().inventory))
+}
+
+function saveInventory(given: Inventory, soon = false): void {
   // The typed slots only where the old list has nothing (lib/terrain/hotbarSlots.ts): a block put in a typed slot wins it.
   const inv = given.held ? attachHeld(given, given.held) : given
   const s = terrainSession
@@ -1128,7 +1485,21 @@ function saveInventory(given: Inventory): void {
   // totals across your devices. Before that, the read overwrites whatever this was (#960).
   const kept = s && fieldLoaded(s) ? noteInventory(s.owner, useTerrain.getState().inventory, inv) : inv
   useTerrain.setState({ inventory: kept })
-  if (s?.db) keep(writeInventory(s.db, s.owner, kept))
+  if (!s?.db) return
+  // A barrage's spends (`soon`): one write of the latest inventory after INVENTORY_WRITE_MS, never one per missile; any
+  // change while that write waits (a strike's drops picked up) joins it. TERRAIN closing and the page going write at
+  // once (flushSpends).
+  if (soon || inventoryWrite !== null || performance.now() - inventoryWroteAt < INVENTORY_WRITE_MS) {
+    if (inventoryWrite !== null) return
+    inventoryWrite = setTimeout(() => {
+      inventoryWrite = null
+      inventoryWroteAt = performance.now()
+      if (terrainSession === s && s.db) keep(writeInventory(s.db, s.owner, useTerrain.getState().inventory))
+    }, INVENTORY_WRITE_MS)
+    return
+  }
+  if (inventoryWrite !== null) { clearTimeout(inventoryWrite); inventoryWrite = null }
+  keep(writeInventory(s.db, s.owner, kept))
 }
 
 /**
@@ -1249,11 +1620,15 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       s.nextSeq = Math.max(s.nextSeq, kept.nextSeq)
       s.db = db
       await loadBuilder(db, owner).catch(() => undefined)
+      // The preview grant's wall as kept in IndexedDB too, before anything can be mined (review of 475faa81).
+      await loadWall(s, db).catch(() => undefined)
       // A preview build's Compiler to test with (lib/blueprint/devGrant.ts): on when the preview grants it, off again when not. Production never grants.
       // The record across your devices (store/inventorySync.ts): what this device held counted once, the totals shown.
       let inventory = loadedInventory(owner, kept.inventory) ?? kept.inventory
       if (compilerGranted() && !inventory.compiler) inventory = withCompiler(inventory, 'granted')
       else if (!compilerGranted() && inventory.compiler === 'granted') inventory = withoutCompiler(inventory)
+      // A preview build's swarm pod and test missiles (lib/swarm/swarmGrant.ts), the same way: never on production.
+      inventory = grantedSwarm(inventory, owner)
       useTerrain.setState({ inventory })
       // What the load changed (this device's entry beside the counts, the totals across your devices) is kept in the row at
       // once, not only at the next change: the entry is what stops a lost sync record from counting the bag twice (review of #972).
@@ -1640,6 +2015,8 @@ useCyberspace.subscribe((c, prev) => {
   }
   follow()
 })
+// The preview's look for swarm leftovers held publishing until done (lib/swarm/swarmGrant.ts): LIVE goes on from there.
+whenSwarmScanned(() => { if (useCyberspace.getState().live) liveChanged(true) })
 useTerrain.subscribe((t, prev) => { if (t.active !== prev.active) follow() })
 publishWalls()
 
@@ -1787,6 +2164,11 @@ setCardSlots({
   forget: (id, owner) => useTerrain.getState().forgetHeld({ kind: 'blueprint', id }, owner),
   putBack: (id, name, at, owner) => useTerrain.getState().putBackHeld(name ? { kind: 'blueprint', id, name } : { kind: 'blueprint', id }, at, owner),
 })
+
+// The page hidden or going away: a barrage's spends held back are written first (flushSpends).
+// Only where there are listeners to add: a test's stubbed window or document may have none.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('pagehide', () => flushSpends())
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSpends() })
 
 // Development only: the field, for browser probes (never in a production build).
 if (import.meta.env.DEV && typeof window !== 'undefined') {

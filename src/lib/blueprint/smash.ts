@@ -42,8 +42,9 @@
 import { gather, smashCells, type Cell } from './arrangement'
 import { BLUEPRINT_RECORD_KIND, BLUEPRINT_RELAY_READY, WINDOW_ABOVE, WINDOW_BELOW, isPrize, openPrize, readRecord, type Arrangement, type Prize, type RecordEvent } from './format'
 import { keyOf } from './keyClient'
-import { COMPILER_RECIPE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, sameArrangement } from './recipes'
-import { QUARRY_LOOKUP, QUARRY_NAME } from './gameCard'
+import { COMPILER_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
+import { MISSILE_LOOKUP, MISSILE_NAME, POD_LOOKUP, POD_NAME, QUARRY_LOOKUP, QUARRY_NAME } from './gameCard'
+import { MISSILE_COUNT } from '../swarm/swarmRules'
 import { FLARE_NAME, flareOf } from '../flare/flareRecipe'
 import type { NostrEvent } from '../events'
 
@@ -182,6 +183,10 @@ export async function compile(a: Arrangement, deps: SmashDeps): Promise<{ lookup
   if (sameArrangement(a, COMPILER_RECIPE)) return { lookup: await compilerRecipeLookup(), found: [{ prize: { type: 'tool', tool: 'compiler' }, name: 'The Compiler', maker: 'game', lookup: await compilerRecipeLookup(), record: null }], offline: false, unknown: 0, more: false }
   // The Quarry Charge's recipe (§8.5) yields seven Quarry Charges from the client's own copy, and records under its lookup are never read (§6.1).
   if (sameArrangement(a, QUARRY_CHARGE_RECIPE)) return { lookup: QUARRY_LOOKUP, found: [{ prize: { type: 'tool', tool: 'quarry-charge', count: QUARRY_CHARGE_COUNT }, name: QUARRY_NAME, maker: 'game', lookup: QUARRY_LOOKUP, record: null }], offline: false, unknown: 0, more: false }
+  // The swarm pod's recipe and the missile's (owner, 2026-12-14) likewise, each its own prize alone; records under their
+  // lookups are never read.
+  if (sameArrangement(a, SWARM_POD_RECIPE)) return { lookup: POD_LOOKUP, found: [{ prize: { type: 'tool', tool: 'swarm-pod' }, name: POD_NAME, maker: 'game', lookup: POD_LOOKUP, record: null }], offline: false, unknown: 0, more: false }
+  if (sameArrangement(a, MISSILE_RECIPE)) return { lookup: MISSILE_LOOKUP, found: [{ prize: { type: 'tool', tool: 'missile', count: MISSILE_COUNT }, name: MISSILE_NAME, maker: 'game', lookup: MISSILE_LOOKUP, record: null }], offline: false, unknown: 0, more: false }
   const { key, lookup } = await keyOf(a)
   // A beacon flare's recipe, one per block (lib/flare/flareRecipe.ts; owner, 2026-12-11), yields that block's flare from
   // the client's own copy, as the Quarry Charge's does: an exact recipe found by its blocks, under its own lookup, and

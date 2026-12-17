@@ -7,6 +7,7 @@
  * this.
  */
 
+import { swarmHeld } from '../lib/swarm/swarmGrant'
 import { setDefaultShareDeps, NEAR_GIBSONS, VERDICT_MAX_AGE_MS, type ShareDeps } from './terrainShare'
 import { useCyberspace } from './useCyberspace'
 import { useMutes } from './useMutes'
@@ -102,7 +103,8 @@ function othersNear(): boolean {
 
 export function liveShareDeps(): ShareDeps {
   return {
-    live: () => useCyberspace.getState().live,
+    // Held on a preview that ever held the swarm grant (lib/swarm/swarmGrant.ts swarmHeld): LIVE switches, nothing publishes.
+    live: () => useCyberspace.getState().live && !swarmHeld(),
     me: () => useCyberspace.getState().identity.pubkey,
     publish: async (ev) => {
       const r = await publishOnceTo(CYBERSPACE_RELAY, ev)

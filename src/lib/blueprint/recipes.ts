@@ -12,7 +12,9 @@
  * any of its blocks, as anything that fits does (owner, 2026-11-28), and it
  * is the only way to get a Compiler.
  *
- * The Quarry Charge (DECK-0010 §8.5) is the second game recipe: below.
+ * The Quarry Charge (DECK-0010 §8.5) is the second game recipe: below. The
+ * swarm pod and its missiles (owner, 2026-12-14; DECK-0010 §8 entries owed)
+ * are the last two, at the end.
  */
 
 import { arrangementFrom } from './arrangement'
@@ -24,6 +26,12 @@ export const RUSTBAND = 5
 export const CINDERROCK = 7
 export const FERROVEIN = 40
 export const GLOWCORE = 42
+export const FROSTSHALE = 6
+export const PRISMITE = 8
+export const BASALTINE = 9
+export const MAGMAFLOW = 12
+export const COBALTINE = 41
+export const CHRONITE = 195
 
 /** The Compiler's arrangement, in world axes: the T hammer. */
 export const COMPILER_RECIPE: Arrangement = arrangementFrom([
@@ -56,6 +64,39 @@ export const QUARRY_CHARGE_RECIPE: Arrangement = arrangementFrom([
 
 /** How many Quarry Charges one compile of its recipe gives (DECK-0010 §8.5: its prize's count). */
 export const QUARRY_CHARGE_COUNT = 7
+
+/**
+ * The swarm pod's arrangement (owner, 2026-12-14, v2: POD-BLUEPRINT-v2), in world axes: 11 wide (X) by 4 tall (Y) by
+ * 5 deep (Z), 44 blocks, symmetric across X. The backpack at the centre (a Gridstone frame round an open slot, a
+ * Chronite at its back, Basaltine either side and below the back, a Cobaltine, then a Glowcore on top behind), and a
+ * launcher either side: a Magmaflow thruster under a plus of five Basaltine capped with a plus of five Prismite, each
+ * joined to the centre by a Gridstone arm; two more Magmaflow under the backpack's sides. Gridstone 14, Basaltine 13,
+ * Prismite 10, Magmaflow 4, Chronite 1, Cobaltine 1, Glowcore 1. Every block connects to the rest. Eleven wide, so
+ * only the Compiler (reach 16) gathers it.
+ *
+ * The rows below are the owner's layers Y0 to Y3, each listed sunward (+Z) first, x = 0 to 10 left to right.
+ */
+const POD_KEY: Record<string, number> = { G: GRIDSTONE, M: MAGMAFLOW, B: BASALTINE, C: CHRONITE, O: COBALTINE, W: GLOWCORE, P: PRISMITE }
+const POD_LAYERS: readonly (readonly string[])[] = [
+  ['.....G.....', '.....G.....', '....GGG....', '....M.M....', '...........'],
+  ['.....G.....', '....G.G....', '....G.G....', '.M.GBCBG.M.', '.....B.....'],
+  ['...........', '...........', '.B.......B.', 'BBBG...GBBB', '.B...O...B.'],
+  ['...........', '...........', '.P.......P.', 'PPP.....PPP', '.P...W...P.'],
+]
+export const SWARM_POD_RECIPE: Arrangement = arrangementFrom(POD_LAYERS.flatMap((rows, y) => rows.flatMap((row, i) =>
+  [...row].flatMap((ch, x) => (ch === '.' ? [] : [{ at: [x, y, rows.length - 1 - i] as [number, number, number], id: POD_KEY[ch] }])))))!
+
+/**
+ * The missile's arrangement (owner, 2026-12-14, v2): a column of four, bottom to top Cinderrock, Basaltine,
+ * Frostshale, Prismite. Four tall, so it needs the Compiler (a bare hand reaches 3). One compile makes 10
+ * (lib/swarm/swarmRules.ts MISSILE_COUNT).
+ */
+export const MISSILE_RECIPE: Arrangement = arrangementFrom([
+  { at: [0, 0, 0], id: CINDERROCK },
+  { at: [0, 1, 0], id: BASALTINE },
+  { at: [0, 2, 0], id: FROSTSHALE },
+  { at: [0, 3, 0], id: PRISMITE },
+])!
 
 /** Whether two arrangements are the same build (same box, same blocks in the same cells). */
 export function sameArrangement(a: Arrangement, b: Arrangement): boolean {

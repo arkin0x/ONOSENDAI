@@ -22,8 +22,8 @@
 
 import { ITEM_ORANGE, isItemPrize } from '../lib/blueprint/itemMark'
 import { useEffect, useMemo, useState } from 'react'
-import { Bomb, Boxes, Hammer, PackageCheck, Sparkles } from 'lucide-react'
-import { isFlarePrize, isQuarryPrize, toolWhat } from '../lib/blueprint/gameCard'
+import { Bomb, Boxes, Hammer, PackageCheck, Rocket, Sparkles } from 'lucide-react'
+import { isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, toolWhat } from '../lib/blueprint/gameCard'
 import { flareModel } from '../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../lib/blueprint/quarryModel'
 import { fromPayload } from 'sno-core/shards'
@@ -163,12 +163,12 @@ export function PrizeCard(): JSX.Element | null {
       <div className="modal prize-modal" role="dialog" aria-modal="true" aria-label={prizeName(toy)} onPointerDown={close}>
         <div className="modal__card prize-card" onPointerDown={(e) => e.stopPropagation()} style={{ ['--prize-glow' as string]: toy.maker === 'game' ? '#ff9a3c' : authorColour(toy.maker) }}>
           <div className="prize-card__head">
-            {isQuarryPrize(toy.prize) ? <Bomb size={16} strokeWidth={2} aria-hidden /> : toy.prize.type === 'tool' ? <Hammer size={16} strokeWidth={2} aria-hidden /> : <Boxes size={16} strokeWidth={2} aria-hidden />}
+            {isQuarryPrize(toy.prize) ? <Bomb size={16} strokeWidth={2} aria-hidden /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) ? <Rocket size={16} strokeWidth={2} aria-hidden /> : toy.prize.type === 'tool' ? <Hammer size={16} strokeWidth={2} aria-hidden /> : <Boxes size={16} strokeWidth={2} aria-hidden />}
             <h2>{prizeName(toy)}</h2>
             {isItemPrize(toy.prize) && <span className="item-chip" style={{ ['--item' as string]: ITEM_ORANGE }}>ITEM</span>}
             <ModalClose onClose={close} />
           </div>
-          <div className="prize-card__spin">{shard ? <CardSpin shard={shard} size={180} /> : <Hammer size={64} strokeWidth={1.25} aria-hidden />}</div>
+          <div className="prize-card__spin">{shard ? <CardSpin shard={shard} size={180} /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) ? <Rocket size={64} strokeWidth={1.25} aria-hidden /> : <Hammer size={64} strokeWidth={1.25} aria-hidden />}</div>
           <p className="prize-card__by">{toy.maker === 'game' ? 'From its own recipe' : <>From {toy.name}, by <MakerName maker={toy.maker} /></>}</p>
           <p className="prize-card__what">{toy.prize.type === 'tool' ? toolWhat(toy.prize) : 'A shard: ITEMS, OTHER LOOT.'}</p>
           <button className="prize-card__take" onClick={() => takeWithFlight(toy.rowKey)}><PackageCheck size={15} strokeWidth={2.25} aria-hidden />TAKE</button>

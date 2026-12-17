@@ -12,7 +12,9 @@
  *   the player's again: the turn is forgotten and never made again.
  * - Leaving the landfall (RETURN, another place, another link) while the view
  *   is still the turned one puts back the view from before the turn and takes
- *   its history entry off.
+ *   its history entry off, when that entry is still the last.
+ * - Watching someone (spectate) counts as neither: when watching ends and the
+ *   turned view comes back, the rules above apply to it again.
  *
  * Nothing else turns the view: not the rig's reframe, not Cyberspace TV, not
  * a block picked in the scene, not a /demo step.
@@ -74,8 +76,16 @@ export function turnForLandfall(position: Position, plane: Plane): boolean {
   useCyberspace.setState({ view: turned, viewHistory: [...cs.viewHistory, before.clone()] })
   const h: Held = { before, turned, historyLength, label: null, unsub: () => {} }
   held = h
-  h.unsub = useCyberspace.subscribe((s) => {
+  h.unsub = useCyberspace.subscribe((s, prev) => {
     if (held !== h) return
+    // Watching someone is neither the player turning the view nor leaving
+    // the landfall for good: beginSpectate shows the black sun's view and
+    // endSpectate puts the turned one back, and only then is it judged.
+    if (s.spectate !== null) return
+    if (prev.spectate !== null) {
+      if (!s.view.equals(h.turned)) { forget(); return }
+      h.turned = s.view
+    }
     // BACK, SUN, an arrow key: the view is the player's now.
     if (s.view !== h.turned) { forget(); return }
     if (h.label !== null && s.focus?.label !== h.label) restore()

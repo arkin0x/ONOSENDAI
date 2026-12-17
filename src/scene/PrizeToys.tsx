@@ -20,8 +20,11 @@
  * is no orbit and a toy simply fades in.
  *
  * Always in front of blocks (owner, 2026-12-17: "item bubbles behind blocks -
- * please fix. they need to be in front"): drawn last, the depth cleared first,
- * so the toys hide only one another (scene/toyOverlay.ts).
+ * please fix. they need to be in front"): drawn at the very front of the depth
+ * range, so the toys hide only one another, under your avatar and the cursor
+ * (scene/toyOverlay.ts); a tap on one takes it, whatever stands in front
+ * (toySpots.ts pickToy). Never drawn into a portal's live view, where nothing
+ * at the far end could stand in front of it.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -48,9 +51,10 @@ import { decodeText } from '../lib/decode'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import type { ToyRow } from '../lib/blueprint/blueprintDb'
 import type { ViewAxes } from '../lib/space'
-import { looks, spots, TOY_SIDE } from './toySpots'
+import { looks, spots, TOY_NEAR, TOY_SIDE } from './toySpots'
 import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES, litFaceProps } from './shardFaces'
-import { TOY_GROUP_ORDER, depthClearer, keepToyOrder } from './toyOverlay'
+import { keepToyDepth } from './toyOverlay'
+import { keepOutOfViews } from './portalRegistry'
 import { SHARD_FACES_TONE_MAPPED } from './shardLight'
 
 /** Between one toy's burst and the next's. */
@@ -59,11 +63,12 @@ export const TOY_STAGGER_MS = 150
 const RISE_MS = 520
 /** Walking this near a toy takes it (gibsons, from the eye's cell to the toy). */
 export const WALK_TAKE = 0.95
-/** Toys this far from you (gibsons) are not drawn: left behind. */
-const NEAR = 64
 /** Radians a second round the ring. */
 const ORBIT = 0.22
 const NAME_MS = 700
+/** How often, and how many times, a new toy's materials are looked at again while its model's parts arrive (7 s in all). */
+const DEPTH_LOOK_MS = 500
+const DEPTH_LOOKS = 14
 
 /** When each toy was first drawn this session: its burst plays once. */
 const born = new Map<string, number>()
@@ -143,7 +148,8 @@ function ToyGeometryMesh({ g }: { g: ToyGeometry }): JSX.Element {
   useEffect(() => () => geometry.dispose(), [geometry])
   return (
     <mesh name="prize-toy-geometry" geometry={geometry} frustumCulled={false}>
-      <meshLambertMaterial vertexColors flatShading side={DoubleSide} toneMapped={SHARD_FACES_TONE_MAPPED} {...litFaceProps(1, false)} />
+      {/* One pass for both sides, as ShardMesh's faces: three draws a see-through double-sided face twice otherwise. */}
+      <meshLambertMaterial vertexColors flatShading side={DoubleSide} forceSinglePass toneMapped={SHARD_FACES_TONE_MAPPED} {...litFaceProps(1, false)} />
     </mesh>
   )
 }
@@ -227,6 +233,17 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
     looks.set(toy.rowKey, { colour, name: label })
   })
   useEffect(() => () => { spots.delete(toy.rowKey); looks.delete(toy.rowKey); born.delete(toy.rowKey); bornAt.delete(toy.rowKey) }, [toy.rowKey])
+  // In front of blocks (toyOverlay.ts): its materials are changed when it mounts or changes, then looked at a few times
+  // while a model's parts arrive (ThumbStage.tsx PARTS_WAIT_MS), never every frame.
+  const named = name !== ''
+  useEffect(() => {
+    const g = group.current
+    if (!g) return
+    keepToyDepth(g)
+    let looked = 0
+    const t = setInterval(() => { keepToyDepth(g); if (++looked >= DEPTH_LOOKS) clearInterval(t) }, DEPTH_LOOK_MS)
+    return () => clearInterval(t)
+  }, [shard, fit, made, madeFit, named])
   const tex = glow()
   return (
     <group ref={group} visible={false}>
@@ -260,8 +277,8 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
 /** The toys near you, in the field's frame. */
 export function PrizeToys({ axes }: { axes: ViewAxes }): JSX.Element {
   const frame = useRef<Group>(null)
-  const clearer = useMemo(() => depthClearer(), [])
-  useEffect(() => () => { clearer.geometry.dispose(); (clearer.material as { dispose: () => void }).dispose() }, [clearer])
+  // Never in a portal's live view (portalRegistry.ts): drawn in front of everything, it would float over the far end.
+  useEffect(() => (frame.current ? keepOutOfViews(frame.current) : undefined), [])
   const toys = useBlueprints((s) => s.toys)
   const plane = useCyberspace((s) => s.plane)
   const calm = useReducedMotion()
@@ -287,7 +304,7 @@ export function PrizeToys({ axes }: { axes: ViewAxes }): JSX.Element {
       const list = toys.filter((t) => {
         if (t.at.plane !== plane) return false
         const o = offsetOf(s, { x: BigInt(t.at.x), y: BigInt(t.at.y), z: BigInt(t.at.z) })
-        return Math.max(Math.abs(o[0] - head[0]), Math.abs(o[1] - head[1]), Math.abs(o[2] - head[2])) <= NEAR
+        return Math.max(Math.abs(o[0] - head[0]), Math.abs(o[1] - head[1]), Math.abs(o[2] - head[2])) <= TOY_NEAR
       })
       setNear((was) => (was.length === list.length && was.every((t, i) => t === list[i]) ? was : list))
     }
@@ -308,8 +325,6 @@ export function PrizeToys({ axes }: { axes: ViewAxes }): JSX.Element {
     const f = frame.current
     const s = terrainSession
     if (!f) return
-    // Every group under the toys sorts after the world, a ShardMesh's too as its parts mount (toyOverlay.ts).
-    keepToyOrder(f)
     const zoom = drawnScale()
     f.visible = !!s && s.plane === useCyberspace.getState().plane && zoom <= MAX_SCALE
     if (!s || !f.visible) return
@@ -341,8 +356,7 @@ export function PrizeToys({ axes }: { axes: ViewAxes }): JSX.Element {
   })
   const s = terrainSession
   return (
-    <group ref={frame} name="prize-toys" renderOrder={TOY_GROUP_ORDER}>
-      {rings.length > 0 && <primitive object={clearer} />}
+    <group ref={frame} name="prize-toys">
       {s && rings.map((ring) => {
         const t0 = ring[0]
         const o = offsetOf(s, { x: BigInt(t0.at.x), y: BigInt(t0.at.y), z: BigInt(t0.at.z) })

@@ -28,7 +28,8 @@ import { cellAt, type Arrangement } from '../format'
 import { flareRecipeOf } from '../../flare/flareRecipe'
 import { COBALTINE } from '../recipes'
 import { toyGeometryFor, toyModelFor } from '../toyModel'
-import { isFlarePrize } from '../gameCard'
+import { MISSILE_CARD_ID, gamePrizeName, isFlarePrize } from '../gameCard'
+import { prizeName } from '../../../store/usePrizePick'
 import { missileGeometry } from '../../swarm/missileModel'
 
 /** An arrangement built in the open, its corner at (10, 10, 10), every other cell air. */
@@ -79,5 +80,13 @@ describe('every game tool prize has a toy that shows something', () => {
     const g = read!()
     expect(g.positions.length).toBeGreaterThan(0)
     expect(g.colors.length).toBe(g.positions.length)
+  })
+
+  it("the missiles' bubble is named as their card's PRIZE line: 50 Missiles (owner: the model, \"but x50\")", () => {
+    const toy = { prize: MISSILE_GIFT.prize as { type: 'tool'; tool: string; count: number }, name: 'Missiles' }
+    expect(prizeName(toy)).toBe('50 Missiles')
+    expect(prizeName(toy)).toBe(gamePrizeName(MISSILE_CARD_ID))
+    // The rest keep their names.
+    expect(prizeName({ prize: POD_GIFT.prize as { type: 'tool'; tool: string }, name: 'x' })).toBe('The Swarm Pod')
   })
 })

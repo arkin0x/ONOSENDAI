@@ -5,7 +5,8 @@
  * are taken (owner, 2026-11-27).
  */
 
-import { toolName } from '../lib/blueprint/gameCard'
+import { isMissilePrize, toolName } from '../lib/blueprint/gameCard'
+import { MISSILE_COUNT } from '../lib/swarm/swarmRules'
 import { create } from 'zustand'
 
 /** One toy on its way to ITEMS: where it starts on screen, its colour, its name. */
@@ -57,9 +58,16 @@ export const usePrizePick = create<PrizePickState>((set, get) => ({
   land: (id) => set({ flights: get().flights.filter((f) => f.id !== id) }),
 }))
 
-/** What a prize is called: the shard's own name, or the tool's. The blueprint it came from is said beside it. */
-export function prizeName(toy: { prize: { type: string; payload?: { name?: unknown } }; name: string }): string {
-  if (toy.prize.type === 'tool') return toolName(toy.prize)
+/**
+ * What a prize is called: the shard's own name, or the tool's. The blueprint it came from is said beside it. The
+ * missiles say their count, as their card's PRIZE line does (gameCard.ts gamePrizeName, "50 Missiles"; owner,
+ * 2026-12-17: the missile's model "as the prize (but x50)"): the bubble shows one dart, as the card's pictures do.
+ */
+export function prizeName(toy: { prize: { type: string; tool?: string; count?: unknown; payload?: { name?: unknown } }; name: string }): string {
+  if (toy.prize.type === 'tool') {
+    if (isMissilePrize(toy.prize)) return `${typeof toy.prize.count === 'number' && toy.prize.count > 0 ? toy.prize.count : MISSILE_COUNT} Missiles`
+    return toolName(toy.prize)
+  }
   const n = toy.prize.payload?.name
   return typeof n === 'string' && n.trim() ? n.trim() : toy.name
 }

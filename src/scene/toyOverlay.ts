@@ -2,51 +2,71 @@
  * toyOverlay.ts - the prize toys drawn in front of blocks (owner, 2026-12-17, two Missiles bubbles behind compiled
  * blocks: "item bubbles behind blocks - please fix. they need to be in front").
  *
- * A toy (its glow, its model and its name: scene/PrizeToys.tsx) is drawn after everything else in the frame, the depth
- * cleared just before it, so nothing in the world hides it, while the toys still hide one another by depth as solid
- * things do (one in front of another, its own faces in order). Only the depth is cleared: the stencil that tells the
- * glow over a face from the glow over open space (shardFaces.ts ADDITIVE_OFF_FACES) stays, and the blending is the
- * toys' own, so the bloom sees a toy over rock exactly as it sees one standing in front of rock.
+ * Every material a toy draws with (its glow, its model, its name: scene/PrizeToys.tsx) puts its depth into a thin
+ * sliver at the very front of the depth range (TOY_DEPTH_SLIVER), in order: a toy passes the depth test against every
+ * block and shard, wherever it stands, and the toys still hide one another, and a toy's faces one another, by depth.
+ * Nothing else changes:
  *
- * three sorts a frame's draws by their group's order first (WebGLRenderLists painterSortStable: `groupOrder`, the
- * renderOrder of the nearest Group above), and a Group inside resets it to its own. So every Group under the toys
- * carries TOY_GROUP_ORDER (keepToyOrder, each frame: a ShardMesh mounts its groups as its parts arrive), and the
- * clearing draw is first among them (DEPTH_CLEAR_ORDER).
+ * - The depth buffer is never cleared, and the toys keep their render orders. What draws after them with a depth test
+ *   (a flare, a smash's dust, a room's walls) still hides behind blocks, and behind a toy where it overlaps one; what is
+ *   always on top (your avatar at 9.5, the cursor's outline and ghost at 10: Avatar.tsx, Cursor.tsx) draws over them.
+ * - The blending and the stencil are the toys' own, so the bloom sees a toy over rock as one standing in front of rock.
+ *
+ * A material is changed once (keepToyDepth): when a toy mounts or changes, and a few times while its model's parts
+ * arrive, never every frame.
  */
 
-import { BufferAttribute, BufferGeometry, Mesh, MeshBasicMaterial, type Object3D, type WebGLRenderer } from 'three'
+import type { Material, Object3D, WebGLProgramParametersWithUniforms, WebGLRenderer } from 'three'
 
-/** The toys' group order: after every other draw in the world (the cursor's lines, the highest elsewhere, are 10s). */
-export const TOY_GROUP_ORDER = 1_000_000
-/** The clearing draw's own order: first among the toys. */
-export const DEPTH_CLEAR_ORDER = Number.MIN_SAFE_INTEGER
+/** The share of the depth range (NDC -1 to 1) the toys are drawn into, at its very front. */
+export const TOY_DEPTH_SLIVER = 0.01
 
-/** Give every Group under `root`, and `root`, the toys' order. Returns how many were changed (none on most frames). */
-export function keepToyOrder(root: Object3D): number {
-  let changed = 0
-  root.traverse((o) => {
-    if (((o as { isGroup?: boolean }).isGroup || o === root) && o.renderOrder !== TOY_GROUP_ORDER) { o.renderOrder = TOY_GROUP_ORDER; changed++ }
-  })
-  return changed
+/** The line that moves a vertex's depth into the sliver: NDC z from [-1, 1] to [-1, -1 + 2 * TOY_DEPTH_SLIVER], in order. */
+export const TOY_DEPTH_GLSL = `gl_Position.z = (gl_Position.z + gl_Position.w) * ${TOY_DEPTH_SLIVER.toFixed(4)} - gl_Position.w; // prize toy: in front`
+
+const LOG_DEPTH = '#include <logdepthbuf_vertex>'
+
+/** A vertex shader with its depth moved into the sliver: just after gl_Position is set (before the log depth step), else at the end of main. */
+export function toyDepthShader(vertex: string): string {
+  if (vertex.includes(TOY_DEPTH_GLSL)) return vertex
+  if (vertex.includes(LOG_DEPTH)) return vertex.replace(LOG_DEPTH, `${TOY_DEPTH_GLSL}\n\t${LOG_DEPTH}`)
+  const end = vertex.lastIndexOf('}')
+  return end < 0 ? vertex : `${vertex.slice(0, end)}\t${TOY_DEPTH_GLSL}\n${vertex.slice(end)}`
 }
 
-/**
- * The draw that clears the depth before the toys: one empty triangle that writes nothing, transparent (so it sorts with
- * the toys, all of which are drawn in the transparent pass), never culled. three calls onBeforeRender just before it.
- */
-export function depthClearer(): Mesh {
-  const g = new BufferGeometry()
-  g.setAttribute('position', new BufferAttribute(new Float32Array(9), 3))
-  const m = new Mesh(g, new MeshBasicMaterial({ transparent: true, depthWrite: false, depthTest: false, colorWrite: false }))
-  m.name = 'prize-toys-depth-clear'
-  m.frustumCulled = false
-  m.renderOrder = DEPTH_CLEAR_ORDER
-  m.onBeforeRender = (gl: WebGLRenderer) => {
-    // A clear obeys the depth write mask, and the draw before this one (a glow, a see-through face) often left it off:
-    // three's clear does not turn it on, so the depth stayed and the blocks still hid the toys. On first, through three's
-    // own state so its cache stays true; the next material sets its own.
-    gl.state.buffers.depth.setMask(true)
-    gl.clearDepth()
+/** Materials already in front. Not a flag in userData: troika's derived materials share theirs with what they derive from. */
+const patched = new WeakSet<Material>()
+
+/** Move one material's depth into the sliver, keeping whatever it did before compiling (troika's text, for one). */
+export function toyDepthMaterial(m: Material): boolean {
+  // Already in front; or one that draws no colour (ShardMesh's shared, hidden hit target), never changed for everyone.
+  if (patched.has(m) || m.colorWrite === false) return false
+  patched.add(m)
+  const key = m.customProgramCacheKey
+  if ((m as { isDerivedMaterial?: boolean }).isDerivedMaterial) {
+    // troika's (the toy's name, WorldLabel's text): its onBeforeCompile always reads as its own, and one set is kept
+    // and called after it, on the shaders it made. Wrapping what it reads would call it again from inside itself,
+    // without end (the page ran out of memory and died).
+    m.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms) => { shader.vertexShader = toyDepthShader(shader.vertexShader) }
+  } else {
+    const before = m.onBeforeCompile
+    m.onBeforeCompile = function (this: Material, shader: WebGLProgramParametersWithUniforms, renderer: WebGLRenderer) {
+      before.call(this, shader, renderer)
+      shader.vertexShader = toyDepthShader(shader.vertexShader)
+    }
   }
-  return m
+  m.customProgramCacheKey = function (this: Material) { return `${key.call(this)}|toy-depth` }
+  m.needsUpdate = true
+  return true
+}
+
+/** Every material under `root` drawn in front (toyDepthMaterial). Returns how many were changed: none once all are. */
+export function keepToyDepth(root: Object3D): number {
+  let changed = 0
+  root.traverse((o) => {
+    const m = (o as { material?: Material | Material[] }).material
+    if (!m) return
+    for (const one of Array.isArray(m) ? m : [m]) if (toyDepthMaterial(one)) changed++
+  })
+  return changed
 }

@@ -412,8 +412,8 @@ export function flushStrikes(): void {
   const taken = useTerrain.getState().strike(cells)
   for (const i of shown) noteImpact(i)
   if (!taken.length) return
-  // The preview grant's strikes count for nothing in MINING (review of #1301).
-  const real = taken.filter((t) => !t.test).length
+  // The preview grant's strikes, and the WALL's, count for nothing in MINING (review of #1301).
+  const real = taken.filter((t) => !t.test && !t.grant).length
   if (real) noteMining({ type: 'strike', cells: real }, s.owner)
   const o = s.world.origin
   const now = Date.now()
@@ -421,7 +421,8 @@ export function flushStrikes(): void {
   for (const t of taken) {
     if (!t.loose || t.carry <= 0) continue
     const d = makeDrop(o.x + BigInt(t.at[0]), o.y + BigInt(t.at[1]), o.z + BigInt(t.at[2]), s.plane, t.carry, now)
-    // A test drop floats and carries nothing (lib/terrain/quarry.ts Drop.test).
+    // A test drop (the WALL's) floats and carries nothing (lib/terrain/quarry.ts Drop.test). A grant strike's drop on
+    // the ground is an ordinary one, carried when picked up (owner, 2026-12-17).
     if (t.test) d.test = true
     made.push(d)
   }

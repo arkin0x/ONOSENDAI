@@ -516,7 +516,7 @@ function groundWalker(now: number): void {
   foot.anchor = { ...cs.cursor }
   foot.scaleExp = cs.scaleExp
   foot.down = downKey
-  const items = fall ? fall.items : itemsNear(cs.plane, cs.cursor, now)
+  const items = fall ? fall.items : itemsNear(cs.plane, cs.cursor, now, stepG)
   const lead: [number, number, number] = [walkGlide.x * stepG, walkGlide.y * stepG, walkGlide.z * stepG]
   const rise = Number(STEP_UP_MAX) * stepG
   const drop = Number(STEP_DOWN_MAX + 1n) * stepG
@@ -641,7 +641,7 @@ function stepWalkDrop(at: Position, plane: number, scaleExp: number, g: AxisDire
   // Zoomed out past a gibson: the cell's floor, as everywhere (scene/useRestDrop.ts).
   if (scaleExp !== 0) return REST_FLOOR * 2 ** scaleExp
   // A moving shard's walls moving (walkWalls motionKeyAt) asks again.
-  const k = `${plane}|${at.x},${at.y},${at.z}|${g.axis}${g.dir}|${motionKeyAt(at, plane)}`
+  const k = `${plane}|${at.x},${at.y},${at.z}|${g.axis}${g.dir}|${motionKeyAt(at, plane, keyReach(0, 1))}`
   if (k === stepKept.key && now - stepKept.at <= FOOT_ITEMS_MS) return stepKept.drop
   const r = restDrop(at, plane, g)
   stepKept = { key: k, at: now, drop: r.drop }
@@ -681,7 +681,7 @@ export function stepFloor(lead: readonly [number, number, number], now: number =
   const g = useWalk.getState().gravity ? walkDown() : WORLD_DOWN
   const up = upOf(g)
   const ui = AXIS_INDEX[up.axis]
-  const k = `${cs.plane}|${cs.cursor.x},${cs.cursor.y},${cs.cursor.z}|${motionKeyAt(cs.cursor, cs.plane)}`
+  const k = `${cs.plane}|${cs.cursor.x},${cs.cursor.y},${cs.cursor.z}|${motionKeyAt(cs.cursor, cs.plane, keyReach(Math.max(Math.abs(lead[0]), Math.abs(lead[1]), Math.abs(lead[2])), 1))}`
   if (k !== stepKeep.key || now - stepKeep.at > FOOT_ITEMS_MS) {
     stepKeep.items = wallItemsAt(cs.plane, cs.cursor)
     stepKeep.key = k
@@ -833,10 +833,23 @@ const GROUND_QUANT = 1 / 4096
 
 const AXIS_INDEX: Record<AxisName, 0 | 1 | 2> = { x: 0, y: 1, z: 2 }
 
+/**
+ * How far from the walker's gibson, in gibsons, the ground answers kept under a motion key reach (walkWalls
+ * motionKeyAt): the drawn point (`lead`, gibsons) and KEY_REACH of the zoom's cells round it (`stepG` gibsons each),
+ * and a few gibsons more. A moving shard whose walls never come that near moves none of those answers.
+ */
+function keyReach(lead: number, stepG: number): number {
+  return lead + KEY_REACH * stepG + 4
+}
+
+/** How many of the zoom's cells round the drawn point a kept ground answer looks: the step up and down, the footprint, its slopes and the pulls back (all a few), with room to spare. */
+const KEY_REACH = 8
+
 /** The walls near the walker at `at`, listed again every FOOT_ITEMS_MS or on a new gibson. */
-function itemsNear(plane: number, at: Position, now: number): WallItem[] {
-  // A moving shard's walls moving (walkWalls motionKeyAt) asks every kept answer again.
-  const k = `${plane}|${at.x},${at.y},${at.z}|${motionKeyAt(at, plane)}`
+function itemsNear(plane: number, at: Position, now: number, stepG: number): WallItem[] {
+  // A moving shard's walls moving (walkWalls motionKeyAt) near enough to meet what is asked asks every kept answer again.
+  const reach = keyReach(Math.max(Math.abs(walkGlide.x), Math.abs(walkGlide.y), Math.abs(walkGlide.z)) * stepG, stepG)
+  const k = `${plane}|${at.x},${at.y},${at.z}|${motionKeyAt(at, plane, reach)}`
   if (k !== foot.itemsKey || now - foot.itemsAt > FOOT_ITEMS_MS) {
     foot.items = wallItemsAt(plane, at)
     foot.itemsKey = k

@@ -75,6 +75,7 @@ import { parseDemoRoute } from './lib/demoRoute'
 import { startWorkshopRoute } from './lib/workshopRoute'
 import { restoreAfterUnfinishedTour, useDemo } from './store/useDemo'
 import { ToastChip } from './hud/ToastChip'
+import { BlueprintUnlockExamine, BlueprintUnlockLine, useBlueprintUnlockWatch } from './hud/BlueprintUnlockChip'
 import { SignerStuckChip, SignerUiHost } from './hud/SignerControls'
 import { TutorialToast } from './hud/TutorialToast'
 import { watchTutorialToast } from './tutorial/toast'
@@ -510,6 +511,8 @@ export default function App(): JSX.Element {
   // A tap on a shard offers its card on the OPEN chip; any other tap on the scene, a switch of mode, identity or TV takes
   // that away (hud/shardOffer.ts, hud/ShardOfferChip.tsx).
   useShardOfferWatch()
+  // A blueprint seen without its chip is let go, and Y closes the bag the chip opened (hud/BlueprintUnlockChip.tsx).
+  useBlueprintUnlockWatch()
   const shardOffered = useShardOffer((s) => s.offer !== null)
   // A target marker on the screen's edge stands clear of the chips, the compass while it shows, and the menu button (hooks/useCover useGuard).
   const chipsGuard = useGuard()
@@ -687,6 +690,10 @@ export default function App(): JSX.Element {
               foot, as the OPEN chip, so its coming and going moves nothing (hud/LineScrubber.tsx BlockHyperspaceLine).
               Where the line scrubber is drawn: not in BUILD, the /demo tour, region mode or the tutorial. */}
           {!building && !touring && !regionOn && !tutorialActive && <BlockHyperspaceLine />}
+          {/* A blueprint just earned: its picture, its name and OPEN, until opened or put away (hud/BlueprintUnlockChip.tsx).
+              The stack's very last line, under the arrow and both lines above, folded or not: its coming and going
+              moves no chip, arrow or line (owner rule: no layout jumps). */}
+          <BlueprintUnlockLine />
         </div>
       )}
       {/* While placing, the stack steps aside for the scene, all but its toast:
@@ -780,6 +787,8 @@ export default function App(): JSX.Element {
         <BlueprintTool />
         {/* LOG OUT's confirm and PAIR AGAIN's QR, from the Identity panel or the chip. */}
         <SignerUiHost />
+        {/* EXAMINE opened from the NEW BLUEPRINT chip, over the bag (hud/BlueprintUnlockChip.tsx). */}
+        <BlueprintUnlockExamine />
         <SecretModal />
         <PublicShardModal />
         <ActionModal />

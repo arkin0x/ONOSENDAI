@@ -33,7 +33,7 @@ import type { NostrEvent } from '../events'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
 import { terrainSession, useTerrain } from '../../store/useTerrain'
-import { useToast } from '../../store/useToast'
+import { holdBlueprintUnlocks, raiseBlueprintUnlock } from '../../store/blueprintUnlock'
 import { collectedFor, useInventorySync } from '../../store/inventorySync'
 import { bytesFromCells, recordTemplate, sealPrize, sheetShape, toBase64, type Arrangement, type Prize, type PrizeView, type RecordEvent } from './format'
 import { hexToBytes } from '../events'
@@ -50,11 +50,11 @@ export const COMPILER_KEY_HEX = '593eabd69f12d642d07764e4a7599d1ce1aa1f75912928e
 export const COMPILER_LOOKUP = '84b131f9c9fd4fe30f118e8c115e7dfd86c7debd3d2f7cef26ddddae053f8564'
 /** The block types that earn it. */
 export const COMPILER_TYPES: readonly number[] = [FERROVEIN, RUSTBAND, GLOWCORE]
-/** What the toast says when it arrives. */
+/** What a screen reader hears when it arrives (the NEW BLUEPRINT chip: hud/BlueprintUnlockChip.tsx). */
 export const COMPILER_FOUND = 'You found the Compiler blueprint'
 /** The block types that earn the Quarry Charge's blueprint: any one of its four. */
 export const QUARRY_TYPES: readonly number[] = [UMBERSLATE, RUSTBAND, CINDERROCK, FERROVEIN]
-/** What the toast says when it arrives. */
+/** What a screen reader hears when it arrives (the NEW BLUEPRINT chip: hud/BlueprintUnlockChip.tsx). */
 export const QUARRY_FOUND = 'You found the Quarry Charge blueprint'
 
 type Pictures = Partial<Record<PrizeView, string>>
@@ -70,6 +70,7 @@ export interface GameGift {
   lookup: string
   prize: Prize
   types: readonly number[]
+  /** What a screen reader hears when it arrives. */
   found: string
   draw: () => Promise<Pictures>
   /** Its prize hidden on the card (the beacon flare's guide: which flare a build makes is its centre block's). */
@@ -109,7 +110,7 @@ export const QUARRY_GIFT: GameGift = {
 
 /** The block types that earn the beacon flare's blueprint: any one of its four fixed ones. */
 export const FLARE_TYPES: readonly number[] = [COBALTINE, LUMENWOOD, FLARE_GLOWCORE, CANOPY_GLASS]
-/** What the toast says when it arrives. */
+/** What a screen reader hears when it arrives (the NEW BLUEPRINT chip: hud/BlueprintUnlockChip.tsx). */
 export const FLARE_FOUND = 'You found the Beacon Flare blueprint'
 
 /**
@@ -128,7 +129,7 @@ export const FLARE_GIFT: GameGift = {
   draw: async () => ({}),
 }
 
-/** What the toasts say when the swarm pod's and the missile's blueprints arrive. */
+/** What a screen reader hears when the swarm pod's and the missile's blueprints arrive. */
 export const POD_FOUND = 'You found the Swarm Pod blueprint'
 export const MISSILE_FOUND = 'You found the Missile blueprint'
 
@@ -205,7 +206,8 @@ export async function grantGiftIfDue(gift: GameGift, owner: string, counts: Read
     const now = useBlueprints.getState()
     if (now.owner !== owner || now.cards.some((c) => c.rowKey === rowKey)) return false
     now.addGame({ lookup: gift.lookup, record: record as NostrEvent, secret: { cells: toBase64(bytesFromCells(gift.recipe.cells)), key: gift.keyHex, size: [...gift.recipe.size] as [number, number, number] } })
-    try { useToast.getState().show({ label: 'BLUEPRINT', meta: gift.found, mark: 'build' }) } catch { /* no toast here */ }
+    // Its moment: the NEW BLUEPRINT chip, which stays until it is opened or put away (store/blueprintUnlock.ts; owner, 2026-12-16).
+    try { raiseBlueprintUnlock({ rowKey, owner, found: gift.found }) } catch { /* no chip here */ }
     return true
   } finally {
     granting.delete(busy)
@@ -241,6 +243,9 @@ export const grantCompilerIfDue = (owner: string, counts: Readonly<Record<number
 /** The Quarry Charge's blueprint, if it is due. */
 export const grantQuarryIfDue = (owner: string, counts: Readonly<Record<number, number>>, draw?: () => Promise<Pictures>): Promise<boolean> => grantGiftIfDue(QUARRY_GIFT, owner, counts, draw)
 
+/** The longest the NEW BLUEPRINT chip is held back for the gifts still being checked. */
+const UNLOCK_HOLD_MS = 8000
+
 let started = false
 
 /**
@@ -258,9 +263,13 @@ export function startCompilerGrant(draw?: () => Promise<Pictures>): void {
     // What you hold, and every kind you ever collected on any device (store/inventorySync.ts): a gift earned on another
     // device arrives here too, even with those blocks spent since.
     const counts = { ...collectedFor(me), ...useTerrain.getState().inventory.counts }
-    // One after the other, so two toasts never race for the same moment.
+    // One after the other, so they wait in the order they are checked (store/blueprintUnlock.ts).
+    // The chip waits for the last of them: no moment plays while the next one's pictures are still being drawn.
+    // Never for long: pictures that do not come (a model's code not fetched) let the chip up all the same.
     const inv = useTerrain.getState().inventory
-    void (async () => { for (const g of GAME_GIFTS) await grantGiftIfDue(g, me, counts, draw, inv) })()
+    const release = holdBlueprintUnlocks()
+    const giveUp = setTimeout(release, UNLOCK_HOLD_MS)
+    void (async () => { try { for (const g of GAME_GIFTS) await grantGiftIfDue(g, me, counts, draw, inv) } finally { clearTimeout(giveUp); release() } })()
   }
   useTerrain.subscribe((t, prev) => { if (t.inventory.counts !== prev.inventory.counts || t.inventory.pod !== prev.inventory.pod) check() })
   useBlueprints.subscribe((b, prev) => { if (b.loadedFor !== prev.loadedFor) check() })

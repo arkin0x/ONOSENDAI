@@ -7,7 +7,8 @@
  * (lib/blueprint/gameBlueprint.ts), and a card found in a chest, behind a door, in a bag or a feed the moment it is
  * taken into OBTAINED (store/useBlueprints.ts addFound). Once each: a card already held is never granted or taken
  * again, so nothing is raised on a reload, and a row key raised once on this
- * page is never raised twice. They wait in the order they came, one chip at a time, with no clock: the chip stays
+ * page is never raised twice. They wait one chip at a time, with no clock, the tool blueprints first and the rest in the
+ * order they came; the one on screen keeps its place (orderQueue). The chip stays
  * until it is opened (the bag on BLUEPRINTS, that row lit and picked: terrain/openBag.ts), put away with its ✕ or
  * Esc, or its card is seen some other way (the BLUEPRINTS list opened: dropBlueprintUnlocks), which is no moment.
  * A tool blueprint's, and one of the catch-up's, are never let go that way: theirs always plays (hud/BlueprintUnlockChip.tsx
@@ -71,13 +72,23 @@ export function raiseBlueprintUnlock(u: Omit<BlueprintUnlock, 'played'>): boolea
   return true
 }
 
+/** The unlock whose chip is drawn now (hud/BlueprintUnlockChip.tsx BlueprintUnlockLine), or null. */
+let onScreen: string | null = null
+
+/** The chip drawn now, or none: nothing is reordered ahead of it (orderQueue). */
+export function noteUnlockOnScreen(rowKey: string | null): void {
+  onScreen = rowKey
+}
+
 /**
  * The queue as it waits: the tool blueprints ahead of every other (owner, 2026-12-17: "tool blueprints should be
- * prioritized over all others"; lib/blueprint/gameCard.ts TOOL_CARD_ORDER), otherwise in the order they came. One
- * already on screen (its moment played) keeps its place at the front: a tool raised meanwhile waits behind it.
+ * prioritized over all others"; lib/blueprint/gameCard.ts TOOL_CARD_ORDER), otherwise in the order they came. The one
+ * on screen (`pinned`, drawn even before its moment has played) and any whose moment has played keep their place at
+ * the front: a tool raised meanwhile waits behind them.
  */
-export function orderQueue(queue: readonly BlueprintUnlock[]): BlueprintUnlock[] {
-  return queue.map((u, i) => ({ u, i })).sort((a, b) => Number(b.u.played) - Number(a.u.played) || toolsFirst(a.u, b.u) || a.i - b.i).map((x) => x.u)
+export function orderQueue(queue: readonly BlueprintUnlock[], pinned: string | null = onScreen): BlueprintUnlock[] {
+  const fixed = (u: BlueprintUnlock): number => Number(u.played || u.rowKey === pinned)
+  return queue.map((u, i) => ({ u, i })).sort((a, b) => fixed(b.u) - fixed(a.u) || toolsFirst(a.u, b.u) || a.i - b.i).map((x) => x.u)
 }
 
 /** Into the queue, or behind the hold while one stands (holdBlueprintUnlocks). */
@@ -270,6 +281,7 @@ export function keepUnlocksOf(owner: string): void {
 /** For tests: nothing waiting and nothing remembered. */
 export function resetBlueprintUnlocks(): void {
   raised.clear()
+  onScreen = null
   forgetful.clear()
   holds = 0
   heldBack = []

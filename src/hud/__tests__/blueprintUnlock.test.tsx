@@ -63,7 +63,7 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useTerrain } from '../../store/useTerrain'
 import { useToast } from '../../store/useToast'
 import { useBagOpen } from '../../terrain/bagOpen'
-import { CATCH_UP_MAX, batchBlueprintUnlocks, markUnlockPlayed, orderQueue, dismissBlueprintBatch, catchUpCards, catchUpDone, holdBlueprintUnlocks, raiseBlueprintUnlock, resetBlueprintUnlocks, runBlueprintCatchUp, useBlueprintUnlock } from '../../store/blueprintUnlock'
+import { CATCH_UP_MAX, batchBlueprintUnlocks, markUnlockPlayed, noteUnlockOnScreen, orderQueue, dismissBlueprintBatch, catchUpCards, catchUpDone, holdBlueprintUnlocks, raiseBlueprintUnlock, resetBlueprintUnlocks, runBlueprintCatchUp, useBlueprintUnlock } from '../../store/blueprintUnlock'
 import { COMPILER_CARD_ID, COMPILER_FOUND, COMPILER_GIFT, POD_GIFT, QUARRY_CARD_ID, grantCompilerIfDue, grantGiftIfDue, grantQuarryIfDue } from '../../lib/blueprint/gameBlueprint'
 import { CHRONITE, FERROVEIN, GLOWCORE, RUSTBAND } from '../../lib/blueprint/recipes'
 import { POD_CARD_ID } from '../../lib/blueprint/gameCard'
@@ -860,5 +860,59 @@ describe("the owner's missing swarm pod moment (2026-12-17: \"its the only one i
     expect(revealing(m)).toBe(true)
     expect(played).toHaveBeenCalledTimes(3)
     await m.unmount()
+  })
+})
+
+describe('review of #1320', () => {
+  it('a tool chip waiting for a card archived is let go: brought back the same session, it plays nothing again', async () => {
+    const pk = fresh()
+    await as(pk)
+    seenReady(pk)
+    await grantCompilerIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    await grantQuarryIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    const m = await mount(createElement(Stack))
+    expect(chip(m)!.props['data-unlock']).toBe(`${pk}/${COMPILER_CARD_ID}`)
+    // The Quarry Charge's card filed away while its chip waits.
+    useBlueprints.getState().archive(`${pk}/${QUARRY_CARD_ID}`, true)
+    await settled()
+    expect(waiting()).toEqual([`${pk}/${COMPILER_CARD_ID}`])
+    await m.press('✕')
+    expect(chip(m)).toBeUndefined()
+    // Brought back: no chip, no second moment.
+    useBlueprints.getState().archive(`${pk}/${QUARRY_CARD_ID}`, false)
+    await settled()
+    expect(waiting()).toEqual([])
+    expect(chip(m)).toBeUndefined()
+    expect(played).toHaveBeenCalledTimes(1)
+    await m.unmount()
+  })
+
+  it('nothing is put ahead of the chip on screen, even before its moment has played', async () => {
+    raiseBlueprintUnlock({ rowKey: 'v/aa', owner: 'v', found: 'aa' })
+    raiseBlueprintUnlock({ rowKey: 'v/bb', owner: 'v', found: 'bb' })
+    // Drawn, its moment not played yet.
+    noteUnlockOnScreen('v/aa')
+    raiseBlueprintUnlock({ rowKey: 'v/game:swarm-pod', owner: 'v', found: 'pod' })
+    expect(waiting()).toEqual(['v/aa', 'v/game:swarm-pod', 'v/bb'])
+    expect(useBlueprintUnlock.getState().queue[0].played).toBe(false)
+    // Nothing on screen: the tool goes first.
+    noteUnlockOnScreen(null)
+    raiseBlueprintUnlock({ rowKey: 'v/game:compiler', owner: 'v', found: 'compiler' })
+    expect(waiting()).toEqual(['v/game:compiler', 'v/game:swarm-pod', 'v/aa', 'v/bb'])
+  })
+
+  it('the line notes the chip it draws, and lets go of it when it goes', async () => {
+    const pk = fresh()
+    const find = await findOne(pk)
+    seenReady(pk)
+    const m = await mount(createElement(Stack))
+    expect(chip(m)!.props['data-unlock']).toBe(find)
+    // As if its moment had not played yet: a tool raised now still waits behind the chip on screen.
+    useBlueprintUnlock.setState({ queue: useBlueprintUnlock.getState().queue.map((u) => ({ ...u, played: false })) })
+    raiseBlueprintUnlock({ rowKey: `${pk}/game:compiler`, owner: pk, found: 'compiler' })
+    expect(waiting()[0]).toBe(find)
+    await m.unmount()
+    // Gone from the screen: nothing pinned.
+    expect(orderQueue([{ rowKey: 'z/1', owner: 'z', found: '', played: false }, { rowKey: 'z/game:missile', owner: 'z', found: '', played: false }]).map((u) => u.rowKey)).toEqual(['z/game:missile', 'z/1'])
   })
 })

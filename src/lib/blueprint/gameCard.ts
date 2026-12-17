@@ -43,7 +43,7 @@ export const AURORA_CARD_ID = 'game:aurora'
 /** What its prize is called. */
 export const AURORA_NAME = 'The Aurora'
 /** What the Aurora's blueprint says where DEPLOY would be. */
-export const AURORA_NO_DEPLOY = 'Everyone gets this one. Place the Aurora and it colors the sky of the room you stand in.'
+export const AURORA_NO_DEPLOY = 'Everyone gets this one. Place the Aurora and it colours the sky of the room you stand in.'
 /** What their prizes are called. */
 export const POD_NAME = 'The Swarm Pod'
 export const MISSILE_NAME = 'Missiles'
@@ -88,7 +88,7 @@ export const toolName = (p: { type: string; tool?: string }): string => (isQuarr
 export function toolWhat(p: { type: string; tool?: string; count?: number }): string {
   if (isFlarePrize(p)) return 'A beacon flare. It joins your hotbar: PLACE it to light it.'
   if (isPodPrize(p)) return 'The Swarm Pod. It joins your hotbar: hold LAUNCH with it.'
-  if (isAuroraPrize(p)) return 'The Aurora. It joins your hotbar: PLACE it to color the sky of the room you stand in.'
+  if (isAuroraPrize(p)) return 'The Aurora. It joins your hotbar: PLACE it to colour the sky of the room you stand in.'
   // What a compile makes now (MISSILE_COUNT), whatever count a card saved before the owner's 50 (2026-12-17) carries.
   if (isMissilePrize(p)) return `${MISSILE_COUNT === 50 ? 'Fifty' : MISSILE_COUNT} missiles. They show on the Swarm Pod's slot.`
   if (!isQuarryPrize(p)) return 'A tool. It joins your hotbar: hold SMASH with it.'

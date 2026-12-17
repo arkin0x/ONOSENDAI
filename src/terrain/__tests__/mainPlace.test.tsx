@@ -61,7 +61,7 @@ import { QUARRY_ID, emptyInventory, type Inventory } from '../../lib/terrain/ter
 import { withHeld, type HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { TOO_CLOSE, mainCell, terrainCursor } from '../../lib/terrain/terrainCursor'
 import { buildCursorOf } from '../../lib/buildCursor'
-import { placeHeldFromMain } from '../../store/hotbarPlace'
+import { linedUpFromHand, linedUpHeld, placeHeldFromMain } from '../../store/hotbarPlace'
 import { beginMainPlacing, followCross, mainPlacing } from '../../store/mainPlace'
 import { placeToggleWay } from '../../store/placeToggle'
 import { setTouring } from '../../store/tourBuilds'
@@ -547,9 +547,24 @@ describe('the MOVE card\'s arrows over MAIN (review of #1149)', () => {
     useShards.getState().startDeployShard('another-shard')
     expect(mainPlacing()).toBe(true)
     expect(placeToggleWay()).toBe('view')
+    // ...but it is not the hand's: the same shard chosen again in the hotbar is no reason to keep it (stillLinedUp).
+    expect(linedUpHeld()).toBe(false)
     // While it is being sent: off.
     useShards.setState({ deployStatus: 'working' })
     expect(placeToggleWay()).toBeNull()
+    useShards.setState({ deployStatus: 'idle' })
+    // Another shard put straight over the hand's AGAIN copy, with no cancel between (FEED's PLACE A COPY, the
+    // workshop's PLACE): the hand's mark does not carry to it (review of the layout PR), so stillLinedUp lets it go.
+    useShards.getState().cancelDeploy()
+    await settled()
+    placeHeldFromMain()
+    const copy = { ...useShards.getState().pending! }
+    useShards.setState({ pending: copy, deployStatus: 'done', placedLast: { pending: copy, settings: {}, step: 0, spot: 'x', count: 1 } as never })
+    await settled()
+    expect(linedUpFromHand(shardEntry), 'AGAIN\'s copy is still the hand\'s').toBe(true)
+    useShards.getState().startDeployShard('from-the-feed')
+    expect(linedUpFromHand(shardEntry)).toBe(false)
+    expect(linedUpHeld()).toBe(false)
     useShards.setState({ deployStatus: 'idle' })
   })
 

@@ -216,6 +216,10 @@ export function backFromPlacing(where?: { at: Position; plane: Plane }): void {
   if (!r.on) return
   // Something lined up again since (a copy stood down, then a new deploy): its cards are up, and DONE or CANCEL still comes home.
   if (useShards.getState().pending !== null) return
+  // A door just sealed (a door from the bag's MAKE, taken into VIEW by the GO/VIEW toggle): the session stays for what
+  // goes into its room next (useShards `deployInto`), as placeSession.ts keeps it; its end comes home (useBuilder,
+  // below), once ending the session has let deployInto go (review of #1314).
+  if (useShards.getState().deployInto !== null) return
   useHotbarReturn.setState({ on: false, terrainFrom: null })
   const cs = useCyberspace.getState()
   const at = where?.at ?? { ...placedCursor(cs) }

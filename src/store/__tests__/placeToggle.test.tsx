@@ -553,3 +553,31 @@ describe('5. VIEW and back works for anything lined up over MAIN (owner, 2026-12
     expect(useShards.getState().pending).toBeNull()
   })
 })
+
+describe('5, a door. Sealed in VIEW after the toggle, what is placed next still goes into its room (review of #1314)', () => {
+  it('HIDE DOOR from MAKE over MAIN, VIEW, PLACE DOOR: deployInto is kept and the session stays for the next thing', async () => {
+    beginMainPlacing()
+    useShards.getState().startPlaceDoor()
+    await settle()
+    expect(placeToggleWay()).toBe('view')
+    await toggle()
+    expect(pad.mode).toBe('view')
+    expect(useBuilder.getState().active).toBe(true)
+    // The door seals, as the deploy leaves it: nothing lined up, done, the door the last of yours (useBuilder sets
+    // deployInto to its height from this change).
+    const mine = useShards.getState().mine
+    useShards.setState({ deployStatus: 'working' })
+    useShards.setState({ pending: null, deployStatus: 'done', mine: [...mine, { chest: { door: 4 } } as never] })
+    await settle()
+    expect(useShards.getState().deployInto, 'the next placement goes into the door\'s room').toBe(4)
+    expect(useBuilder.getState().active, 'the session stays, as a door sealed in VIEW keeps it').toBe(true)
+    expect(useHotbarReturn.getState().on, 'its way home kept').toBe(true)
+    // The session ended (the bag closed, EXIT): the room lets go, and the way home runs, VIEW staying.
+    useBuilder.getState().exit()
+    await settle()
+    expect(useShards.getState().deployInto).toBeNull()
+    expect(useHotbarReturn.getState().on).toBe(false)
+    expect(pad.mode).toBe('view')
+    useShards.setState({ mine })
+  })
+})

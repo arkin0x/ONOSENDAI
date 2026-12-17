@@ -433,7 +433,7 @@ export const useQuarry = create<QuarryState>((set, get) => ({
     const st = get()
     const drops = st.owner === owner ? [...st.drops, ...made] : [...made]
     set({ owner, drops, version: st.version + 1 })
-    // Test drops (the preview grant's) are never kept on the device.
+    // Test drops (the preview WALL's) are never kept on the device.
     keepDrops(owner, made.filter((d) => !d.test))
     schedulePrune()
     collectWhereYouAre(null)

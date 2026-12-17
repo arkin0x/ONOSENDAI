@@ -9,6 +9,8 @@
  * nothing. Under the preview grant strikes and the wall are kept on the
  * device (a reload keeps them) and never published (the preview's hold), the
  * wall mints nothing, and `?swarm=0` undoes the grant's bar (review of #1301).
+ * A grant strike on the ground is otherwise a real one: its loose blocks are
+ * carried when picked up and read as mined (owner, 2026-12-17).
  */
 
 import 'fake-indexeddb/auto'
@@ -60,6 +62,7 @@ import { LAUNCH_EVERY_MS, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, planStrike, plus
 import { PATH_FLOATS } from '../../lib/swarm/swarmFlight'
 import { useSwarmTuning } from '../../lib/swarm/swarmTuning'
 import { scanSwarmLeftovers, setSwarmGrantForTest, swarmHeld } from '../../lib/swarm/swarmGrant'
+import { cardFor } from '../../terrain/surveyCard'
 import { solid } from '../../lib/terrain/blocks'
 import type { Position } from '../../lib/space'
 
@@ -583,6 +586,102 @@ describe('the preview grant: nothing it does can publish (review of #1301)', () 
     expect(T().mine({ cell: left[0], normal: [-1, 0, 0], distance: 3 })).toBe(true)
     expect(T().inventory.counts).toEqual(counts)
   })
+
+  it('under the grant, a loose block picked up is carried, held on the device: no stat, LIVE publishes nothing, and with every cell loose the hold survives a cleared localStorage (owner, 2026-12-17)', async () => {
+    await openWithPod(10)
+    setSwarmGrantForTest(true)
+    const s = terrainSession!
+    const g = groundAt(20, 20)
+    const taken = T().strike([{ at: g, loose: true }])
+    expect(taken).toHaveLength(1)
+    // An ordinary drop (useSwarm.ts flushStrikes flags only `test`), out of MINING (`grant`).
+    expect(taken[0].test).toBeUndefined()
+    expect(taken[0].grant).toBe(true)
+    const carry = taken[0].carry
+    expect(carry).toBeGreaterThan(0)
+    const key = s.world.slotAtCs(...g)!.key
+    expect((await destroyedIn(key)).has(s.world.locate(...g).cell)).toBe(false)
+    const had = T().inventory.counts[carry] ?? 0
+    const o = s.world.origin
+    const drop = makeDrop(o.x + BigInt(g[0]), o.y + BigInt(g[1]), o.z + BigInt(g[2]), s.plane, carry, Date.now())
+    useQuarry.getState().addLoose(s.owner, [drop])
+    expect(useQuarry.getState().collectDrops([drop])).toBe(1)
+    expect(T().inventory.counts[carry]).toBe(had + 1)
+    expect(counter('mined')).toBe(0)
+    expect(counter('struck')).toBe(0)
+    expect(counter('missiles')).toBe(0)
+    useCyberspace.setState({ live: true })
+    expect(swarmHeld()).toBe(true)
+    await settle(200)
+    expect(relay.published).toHaveLength(0)
+    useCyberspace.setState({ live: false })
+    // No wall and no cell destroyed: only the chunk's grant-tagged (empty) destroyed row is left to find.
+    await settle(100)
+    for (const k of ['onosendai:swarm-held', 'onosendai:swarm-grant', 'onosendai:swarm-grant-undo', `onosendai:swarm-wall:${A}`]) localStorage.removeItem(k)
+    setSwarmGrantForTest(false, false, { held: false, scanned: false })
+    await reload()
+    await scanSwarmLeftovers()
+    expect(swarmHeld()).toBe(true)
+  })
+
+  it('under the grant, a kind struck out of a chunk by loose strikes stays on the survey card, mined (owner, 2026-12-17: the Relic shard)', async () => {
+    await openWithPod(10)
+    setSwarmGrantForTest(true)
+    const s = terrainSession!
+    const key = chunkKey(chunkOf(HEAD.x, HEAD.y, HEAD.z, 0))
+    const before = (await cardFor(key))!.card
+    const rows = [...before.finds, ...before.common].filter((r) => r.count > 0).sort((a, b) => a.count - b.count)
+    const id = rows[0].id
+    const cells: Array<[number, number, number]> = []
+    for (let y = 0; y < 32; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) {
+      if (s.world.blockCs(x, y, z) === id && s.world.slotAtCs(x, y, z)?.key === key) cells.push([x, y, z])
+    }
+    expect(cells.length).toBe(rows[0].count)
+    const taken = T().strike(cells.map((at) => ({ at, loose: true })))
+    expect(taken).toHaveLength(cells.length)
+    expect(taken.every((t) => t.carry > 0 && !t.test)).toBe(true)
+    const row = [...(await cardFor(key))!.card.finds, ...(await cardFor(key))!.card.common].find((r) => r.id === id)
+    expect(row).toBeDefined()
+    expect(row!.count).toBe(0)
+    expect(row!.mined).toBe(cells.length)
+  })
+
+  for (const grant of [false, true]) {
+    it(`a Relic shard (192) struck by a missile${grant ? ' under the grant' : ''}: never destroyed, its drop carries 192 and is carried when picked up`, async () => {
+      await openWithPod(10)
+      if (grant) setSwarmGrantForTest(true)
+      const s = terrainSession!
+      const g = aimDownAt(16, 16)
+      // A relic in the generated ground: drawn there, and the ground's own block there.
+      expect(s.world.setCs(g[0], g[1], g[2], 192)).toBeTruthy()
+      const at = s.world.locate(...g)
+      const slot = at.slot as unknown as { own: Uint8Array; generated?: Uint8Array }
+      slot.own[at.cell] = 192
+      if (slot.generated) slot.generated[at.cell] = 192
+      const key = s.world.slotAtCs(...g)!.key
+      const had = T().inventory.counts[192] ?? 0
+      useSwarmTuning.getState().set({ scatter: 0 })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      expect(launchOne()).toBe(true)
+      vi.advanceTimersByTime(3000)
+      flushStrikes()
+      vi.useRealTimers()
+      expect(s.world.blockCs(...g)).toBe(EMPTY)
+      expect((await destroyedIn(key)).has(s.world.locate(...g).cell)).toBe(false)
+      // Its drop: picked up here, or already where you stand (useQuarry.ts addLoose collects what is round you).
+      const drop = useQuarry.getState().drops.find((d) => d.id === 192)
+      if (drop) {
+        expect(drop.test).toBeFalsy()
+        expect(useQuarry.getState().collectDrops([drop])).toBe(1)
+      }
+      expect(T().inventory.counts[192]).toBe(had + 1)
+      if (grant) {
+        expect(counter('missiles')).toBe(0)
+        expect(counter('struck')).toBe(0)
+        expect(counter('mined')).toBe(0)
+      }
+    })
+  }
 
   it('production: no grant, no wall, never held; a strike is an ordinary edit, kept and waiting to be shared', async () => {
     host.preview = false

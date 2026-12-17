@@ -131,8 +131,9 @@ export interface Drop {
   /** Date.now() when it evaporates. */
   expires: number
   /**
-   * A preview test drop (the swarm grant's, store/useTerrain.ts strike): it floats and is picked up as any
-   * other, but carries nothing and is never kept on the device (review of #1301, H1 and H2).
+   * A preview test drop (a swarm strike on the preview's aiming WALL, store/useTerrain.ts strike): it floats and is
+   * picked up as any other, but carries nothing and is never kept on the device (review of #1301, H1 and H2). A grant
+   * strike on the ground makes ordinary drops (owner, 2026-12-17).
    */
   test?: boolean
 }

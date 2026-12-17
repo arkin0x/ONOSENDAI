@@ -281,7 +281,7 @@ export interface TerrainState {
    * cells kept as the wall's: never carried, never smashed into a prize. Returns how many blocks it set.
    */
   testWall: (ahead?: number) => number
-  strike: (cells: ReadonlyArray<{ at: readonly [number, number, number]; loose: boolean }>) => Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; test?: boolean }>
+  strike: (cells: ReadonlyArray<{ at: readonly [number, number, number]; loose: boolean }>) => Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; test?: boolean; grant?: boolean }>
   /** One more beacon flare of `block` (lib/flare/flareItem.ts): on the bar in the first empty slot when it is not there yet. */
   gainFlare: (block: number) => void
   /** `n` more blocks of kind `id` carried (a drop picked up: store/useQuarry.ts), as mining carries them. */
@@ -1052,12 +1052,16 @@ export const useTerrain = create<TerrainState>((set, get) => ({
 
   strike: (cells) => {
     const s = terrainSession
-    const out: Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; test?: boolean }> = []
+    const out: Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; test?: boolean; grant?: boolean }> = []
     if (!s || tourBuildsNothing()) return out
-    // Under the preview grant: recorded on the device like any strike, so a reload keeps the craters (owner,
-    // 2026-12-17), never published (the preview's hold, swarmGrant.ts swarmHeld), carrying nothing and counted in no
-    // MINING stat. A loose block still floats, as a test drop that carries nothing (`test`, its kind for the look).
-    const test = swarmGranted()
+    // Under the preview grant: a strike on the ground is a real one (owner, 2026-12-17: loosened blocks he picked up
+    // never reached his inventory, and a Relic shard struck loose left the survey card), as mining and the Quarry
+    // Charge are under the grant: a loose block carries its block, is never destroyed, and its drop is carried when
+    // picked up. Recorded on the device, so a reload keeps the craters; never published (the preview's hold,
+    // swarmGrant.ts swarmHeld); counted in no MINING stat (`grant`). Every chunk it touches gets a destroyed row
+    // tagged `grant`, an empty one too, so the device stays held with localStorage cleared. Only the WALL's cells are
+    // test cells: a loose one floats as a test drop that carries nothing (`test`, its kind for the look).
+    const grant = swarmGranted()
     const changes: Change[] = []
     const head = offsetOf(s, headNow())
     const [hx, hy, hz] = TerrainWorld.chunkOf(head[0], head[1], head[2])
@@ -1078,7 +1082,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       if (!change) continue
       changes.push(change)
       noteDug(s.owner, change.chunk)
-      if (test || left) {
+      if (left) {
         const k = kindId(id)
         out.push({ at: [c[0], c[1], c[2]], id, carry: k === 255 ? 0 : k, loose, test: true })
         // Carries nothing: destroyed, so it never reads as mined on the survey card.
@@ -1087,9 +1091,11 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       }
       const k = yours > EMPTY ? kindId(yours) : 0
       const carry = k === 255 ? 0 : k
-      out.push({ at: [c[0], c[1], c[2]], id, carry, loose })
-      // Destroyed: no drop comes back for it, so it never reads as mined.
-      if (!loose || carry <= 0) { const l = gone.get(change.chunk) ?? []; l.push(change.cell); gone.set(change.chunk, l) }
+      out.push(grant ? { at: [c[0], c[1], c[2]], id, carry, loose, grant: true } : { at: [c[0], c[1], c[2]], id, carry, loose })
+      // Destroyed: no drop comes back for it, so it never reads as mined. Under the grant, the chunk is tagged either way.
+      const destroyed = !loose || carry <= 0
+      const into = grant ? goneGrant : destroyed ? gone : null
+      if (into) { const l = into.get(change.chunk) ?? []; if (destroyed) l.push(change.cell); into.set(change.chunk, l) }
     }
     recordMany(s, changes)
     for (const [chunk, list] of gone) noteDestroyed(s, chunk, list)

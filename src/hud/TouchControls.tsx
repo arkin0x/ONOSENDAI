@@ -99,7 +99,7 @@ import { holdLook, holdLookHeld } from '../terrain/holdLook'
 import { toggleSavedChunks, useSavedChunksUi } from '../terrain/savedChunksUi'
 import { useHereSaved } from '../terrain/savedHere'
 import { useViewDock } from '../hooks/useViewTouch'
-import { DockBag, useViewBag } from '../terrain/TerrainDock'
+import { DockBag, DockPinned, useViewBag } from '../terrain/TerrainDock'
 import { shutNudge, toggleNudge, useNudge } from '../store/nudge'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
 import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle } from '../store/viewToggle'
@@ -936,7 +936,9 @@ export function TouchControls(): JSX.Element {
           <span className="terraindock__plate terraindock__plate--chat chamfered" aria-hidden />
           <span className="terraindock__plate terraindock__plate--star chamfered" aria-hidden />
           {/* MAIN's BAG (I), in MAIN's column 7, while VIEW's hotbar is up (owner, 2026-12-05: "view mode needs the bag
-              button too"); RECALL beside it in column 6, where MAIN's STOP stands. */}
+              button too"); RECALL in column 5, where MAIN's STOP stands; the pinned blueprint in column 6. */}
+          {/* The pinned blueprint (`) just left of BAG, as in MAIN's row, while one is pinned (terrain/TerrainDock.tsx). */}
+          {viewBag && <DockPinned />}
           {viewBag && <DockBag />}
         </div>
       )}

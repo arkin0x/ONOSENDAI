@@ -862,7 +862,8 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     if (lookingBackNow) { terrainInput.action = null; terrainCursor.ahead = null }
     const on = !!s && st.active && s.plane === cs.plane && !lookingBackNow
     f.visible = on
-    if (!s || !on) { terrainCursor.hit = null; terrainCursor.air = null; useAirPlace.getState().setGhost('off'); return }
+    // The eye and the look go too: nothing (crossToy, SMASH over a toy) is aimed by the last frame's ray.
+    if (!s || !on) { terrainCursor.hit = null; terrainCursor.air = null; terrainCursor.eye = null; terrainCursor.look = null; useAirPlace.getState().setGhost('off'); return }
     fieldMatrix(s, axes, drawnScale(), f.matrix)
     f.matrixWorldNeedsUpdate = true
     // The cross, the mouse or a tap, cast into the blocks: in the field's frame, where a cell d is centred on d + 0.5.
@@ -919,9 +920,11 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       looked.current = now
       hidden.current = shardInFront(airDistance)
     } else if (!terrainCursor.hit && !terrainCursor.air) hidden.current = false
-    const hit = hidden.current ? null : terrainCursor.hit
+    // Over a prize toy the cross points at the toy, not the block behind it: no cell outlined, no ghost (a tap takes it).
+    const onToy = pickToy(from, toward) !== null
+    const hit = hidden.current || onToy ? null : terrainCursor.hit
     // The ghost: where PLACE would put the block in open air, dim red where it cannot go.
-    const air = hidden.current ? null : terrainCursor.air
+    const air = hidden.current || onToy ? null : terrainCursor.air
     gg.visible = !!air
     if (air) {
       gg.position.set(air.cell[0] + 0.5, air.cell[1] + 0.5, air.cell[2] + 0.5)
@@ -948,7 +951,7 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     } else {
       // Switched off where a ghost would stand (no block at the cross, one in hand): none drawn, and the stepper shows
       // its off state there, so a tap on it turns air placing back on (store/airSwitch.ts).
-      useAirPlace.getState().setGhost(!terrainCursor.hit && !hidden.current && !airPlacing() && heldPlaceable() !== null ? 'hidden' : 'off')
+      useAirPlace.getState().setGhost(!terrainCursor.hit && !hidden.current && !onToy && !airPlacing() && heldPlaceable() !== null ? 'hidden' : 'off')
     }
     o.visible = !!hit
     if (hit) {

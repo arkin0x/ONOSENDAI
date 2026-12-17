@@ -53,6 +53,7 @@ import { MAX_SCALE, drawnAnchor, drawnScale, fieldMatrix } from './TerrainLayer'
 import { blockKind } from '../lib/terrain/blocks'
 import { linearRgb } from '../lib/blueprint/shatter'
 import { PATH_FLOATS, WOBBLE_WAVES } from '../lib/swarm/swarmFlight'
+import { DART_BODY, DART_FIN, DART_TIP, dartTriangles } from '../lib/swarm/dartShape'
 import { tuningNow } from '../lib/swarm/swarmTuning'
 import { swarmGranted } from '../lib/swarm/swarmGrant'
 import type { ViewAxes } from '../lib/space'
@@ -455,37 +456,9 @@ const DEBRIS_FRAGMENT = /* glsl */ `
 
 /* ---- the geometry, made once ---- */
 
-/**
- * The dart, +z forward, about 0.9 cells long: a four-sided Prismite nose, a six-sided Basaltine body, four fins and a
- * nozzle. Flat-shaded, non-indexed, `aPart` 1 on the tip, 0.5 on the fins. About 60 triangles.
- */
+/** The dart (lib/swarm/dartShape.ts, the same shape the Missile card draws) as a geometry: `aPart` 1 on the tip, 0.5 on the fins. */
 export function dartGeometry(): BufferGeometry {
-  const pos: number[] = [], nor: number[] = [], part: number[] = []
-  const tri = (a: number[], b: number[], c: number[], tip: number): void => {
-    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]
-    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
-    const l = Math.hypot(n[0], n[1], n[2]) || 1
-    for (const p of [a, b, c]) { pos.push(p[0], p[1], p[2]); nor.push(n[0] / l, n[1] / l, n[2] / l); part.push(tip) }
-  }
-  const R = 0.075, SIDES = 6, FRONT = 0.22, BACK = -0.42, NOSE = 0.48
-  const ring = (z: number, r: number, k: number): number[][] => Array.from({ length: k }, (_, i) => [Math.cos((i / k) * Math.PI * 2) * r, Math.sin((i / k) * Math.PI * 2) * r, z])
-  const f = ring(FRONT, R, SIDES), b = ring(BACK, R * 0.85, SIDES)
-  for (let i = 0; i < SIDES; i++) {
-    const j = (i + 1) % SIDES
-    tri(b[i], b[j], f[j], 0); tri(b[i], f[j], f[i], 0)
-    // The nose, Prismite.
-    tri(f[i], f[j], [0, 0, NOSE], 1)
-    // The nozzle's back face, and a dark ring of it.
-    tri(b[j], b[i], [0, 0, BACK - 0.03], 0)
-  }
-  // Four fins at the tail, both faces.
-  for (let k = 0; k < 4; k++) {
-    const a = (k / 4) * Math.PI * 2 + Math.PI / 4
-    const out = [Math.cos(a), Math.sin(a)]
-    const root0 = [out[0] * R * 0.8, out[1] * R * 0.8, BACK + 0.02], root1 = [out[0] * R * 0.8, out[1] * R * 0.8, BACK + 0.22]
-    const tipP = [out[0] * R * 2.4, out[1] * R * 2.4, BACK - 0.02]
-    tri(root0, tipP, root1, 0.5); tri(root0, root1, tipP, 0.5)
-  }
+  const { pos, nor, part } = dartTriangles()
   const g = new BufferGeometry()
   g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3))
   g.setAttribute('normal', new BufferAttribute(new Float32Array(nor), 3))
@@ -532,7 +505,7 @@ function makeFx(budget: SwarmBudget): Fx {
   tex.needsUpdate = true
   const path = (): Record<string, { value: unknown }> => ({ uPaths: { value: tex }, uNow: { value: 0 }, uExp: { value: 1.35 }, uGrowth: { value: 2.5 }, uThin: { value: 0 } })
   const glow = { transparent: true, depthWrite: false, toneMapped: false, ...GLOW_ADD }
-  const body = new ShaderMaterial({ vertexShader: BODY_VERTEX, fragmentShader: BODY_FRAGMENT, uniforms: { ...path(), uRoll: { value: 1 }, uBody: { value: linearRgb('#f4f6fa') }, uFin: { value: linearRgb('#d4202c') }, uTip: { value: linearRgb('#a24bff') } }, toneMapped: false })
+  const body = new ShaderMaterial({ vertexShader: BODY_VERTEX, fragmentShader: BODY_FRAGMENT, uniforms: { ...path(), uRoll: { value: 1 }, uBody: { value: linearRgb(DART_BODY) }, uFin: { value: linearRgb(DART_FIN) }, uTip: { value: linearRgb(DART_TIP) } }, toneMapped: false })
   const trail = new ShaderMaterial({ vertexShader: RIBBON_VERTEX, fragmentShader: TRAIL_FRAGMENT, uniforms: { ...path(), uLen: { value: TRAIL_S }, uWidth: { value: 0.03 }, uSmoke: { value: 0 } }, side: DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, toneMapped: false, ...NO_BLOOM_BLEND })
   const smoke = new ShaderMaterial({ vertexShader: RIBBON_VERTEX, fragmentShader: SMOKE_FRAGMENT, uniforms: { ...path(), uLen: { value: SMOKE_S }, uWidth: { value: 0.1 }, uSmoke: { value: 1 }, uLevel: { value: 1 } }, side: DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, ...NO_BLOOM_BLEND })
   const spark = new ShaderMaterial({ vertexShader: SPARK_VERTEX, fragmentShader: SPARK_FRAGMENT, uniforms: { ...path(), uPer: { value: budget.sparks }, uPx: { value: 600 } }, ...glow })

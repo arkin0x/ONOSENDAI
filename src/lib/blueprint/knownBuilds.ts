@@ -23,10 +23,10 @@
 import type { BlueprintCard } from './blueprintDb'
 import { cellsFromBytes, fromBase64, readRecord, type Arrangement } from './format'
 import { keyOf } from './keyClient'
-import { COMPILER_RECIPE, QUARRY_CHARGE_RECIPE, sameArrangement } from './recipes'
+import { COMPILER_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
+import { AURORA_NAME, MISSILE_NAME, POD_NAME } from './gameCard'
 import { flareOf } from '../flare/flareRecipe'
 import { AURORA_RECIPE } from '../aurora/auroraRecipe'
-import { AURORA_NAME } from './gameCard'
 
 /** One known build: its arrangement and the name the preview gives it. */
 export interface KnownBuild {
@@ -34,12 +34,19 @@ export interface KnownBuild {
   arrangement: Arrangement
 }
 
-/** The game's recipes, named as their cards are (gameBlueprint.ts). */
+/**
+ * The game's recipes, named as their cards are (gameBlueprint.ts GAME_GIFTS; the beacon flare's, any block at its
+ * centre, is told by flareOf in knownName). Every game recipe the smash compiles from its own copy (smash.ts compile)
+ * belongs here, or a build of it said UNKNOWN RESULT (owner, 2026-12-17, the Swarm Pod and the Missile:
+ * compileGameResult.test.ts checks every gift).
+ */
 export const GAME_BUILDS: ReadonlyArray<KnownBuild> = [
   // The Aurora's (DECK-0010 §8.7), its prize the room's sky.
   { name: AURORA_NAME, arrangement: AURORA_RECIPE },
   { name: 'The Compiler', arrangement: COMPILER_RECIPE },
   { name: 'The Quarry Charge', arrangement: QUARRY_CHARGE_RECIPE },
+  { name: POD_NAME, arrangement: SWARM_POD_RECIPE },
+  { name: MISSILE_NAME, arrangement: MISSILE_RECIPE },
 ]
 
 /** Prize kinds this client opens and shows (an absent kind is a found card's sealed prize: opened at the smash). */

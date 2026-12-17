@@ -45,13 +45,15 @@ export const LINE_CLEAR = 60
  * SCAN's controls (the height, its steps, the status line, the pay terms, the visor), the HOSAKA mark, the top-left
  * stack's plates, notices and toasts (the chain chip, HYPERSPACE RETRYING, a blueprint found, the tutorial's prompt:
  * App.tsx .instruments; they draw over the line) and what is in hand (a block, a Charge,
- * a shard or a card in the bottom right corner or the hotbar's pocket: HeldShard.tsx).
+ * a shard or a card in the bottom right corner or the hotbar's pocket: HeldShard.tsx). Not the swarm pod's stick:
+ * its box is the whole screen, as the held Compiler's canvas is (HeldLaunchPanel.tsx), so counted it would leave the
+ * line no clear place at all.
  */
-export const HUD_LINE_UNDER = 'button, .routeov, .terrain-slot, .walkstick-home, .walklook, .terrain-hint > *, .compass-3d:not(.compass-3d--hidden), .scanorbs > *, .scanorbs__terms, .scanvisor, .hosaka-pulse, .instruments :is(.hyperbar, .hudnotice, .hudplate, .chamfered, .statchip), .terrain-held'
+export const HUD_LINE_UNDER = 'button, .routeov, .terrain-slot, .walkstick-home, .walklook, .terrain-hint > *, .compass-3d:not(.compass-3d--hidden), .scanorbs > *, .scanorbs__terms, .scanvisor, .hosaka-pulse, .instruments :is(.hyperbar, .hudnotice, .hudplate, .chamfered, .statchip), .terrain-held:not(.terrain-held--pod)'
 /** The placing cards: the line stands clear of them, or waits for them to close. */
 export const HUD_LINE_DECK = '.deploybar'
 /** What the line watches for a change of size while it shows (one ResizeObserver): the bar, the cards, the controls. */
-export const HUD_LINE_WATCH = `.terrain-hotbar, ${HUD_LINE_DECK}, .terrain-hint, .terrain-tools, .walkside, .touchpad, .terraindock, .terrain-viewbar, .scanorbs, .instruments, .terrain-held`
+export const HUD_LINE_WATCH = `.terrain-hotbar, ${HUD_LINE_DECK}, .terrain-hint, .terrain-tools, .walkside, .touchpad, .terraindock, .terrain-viewbar, .scanorbs, .instruments, .terrain-held:not(.terrain-held--pod)`
 
 export interface LineBox { left: number; top: number; right: number; bottom: number }
 /** What gives way to the line (hidden while it stands there): the strip over the tools (`steps`), the compass on a short screen. */

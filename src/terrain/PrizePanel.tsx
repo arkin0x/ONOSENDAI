@@ -26,6 +26,7 @@ import { Bomb, Boxes, Hammer, PackageCheck, Rocket, Sparkles } from 'lucide-reac
 import { isAuroraPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, toolWhat } from '../lib/blueprint/gameCard'
 import { flareModel } from '../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../lib/blueprint/quarryModel'
+import { podModelNow, usePodModel } from '../lib/blueprint/podModel'
 import { fromPayload } from 'sno-core/shards'
 import { useBlueprints } from '../store/useBlueprints'
 import { prizeName, usePrizePick } from '../store/usePrizePick'
@@ -142,6 +143,7 @@ export function PrizeStrip({ here }: { here: ToyRow[] }): JSX.Element | null {
 
 function prizeModel(toy: ToyRow): ReturnType<typeof fromPayload> | null {
   if (isQuarryPrize(toy.prize)) return quarryModelNow()
+  if (isPodPrize(toy.prize)) return podModelNow()
   if (isFlarePrize(toy.prize)) return flareModel(toy.prize.block)
   if (toy.prize.type !== 'sno') return null
   const s = fromPayload(toy.prize.payload, toy.rowKey)
@@ -156,7 +158,9 @@ export function PrizeCard(): JSX.Element | null {
   useModalStack(!!toy, close)
   // The Quarry Charge's model is read on first use: drawn once it is in (quarryModel.ts).
   const quarry = useQuarryModel(!!toy && isQuarryPrize(toy.prize))
-  const shard = useMemo(() => (toy ? prizeModel(toy) : null), [toy, quarry])
+  // The Swarm Pod's Hex Hive the same way (podModel.ts).
+  const pod = usePodModel(!!toy && isPodPrize(toy.prize))
+  const shard = useMemo(() => (toy ? prizeModel(toy) : null), [toy, quarry, pod])
   if (!toy) return null
   return (
     <Stacked>
@@ -186,6 +190,8 @@ export function PrizePicker({ here }: { here: ToyRow[] }): JSX.Element | null {
   useEffect(() => { if (open && here.length === 0) close() }, [open, here.length])
   // Drawn again once the Quarry Charge's model is read, when one waits here.
   useQuarryModel(open && here.some((t) => isQuarryPrize(t.prize)))
+  // And the Swarm Pod's.
+  usePodModel(open && here.some((t) => isPodPrize(t.prize)))
   if (!open) return null
   return (
     <Stacked>

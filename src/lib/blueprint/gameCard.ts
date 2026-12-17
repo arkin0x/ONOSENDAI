@@ -62,6 +62,8 @@ export const GAME_CONSTRUCTION_SHEET = 'air-gapped. Build must not touch any oth
 export const GAME_CONSTRUCTION_SHORT = 'In the air'
 /** PRIZE on a game blueprint (owner's wording, 2026-11-28): the Compiler's is "The Compiler", the Quarry Charge's "7 Quarry Charges". */
 export const gamePrizeName = (cardId?: string): string => (cardId === QUARRY_CARD_ID ? '7 Quarry Charges' : cardId === FLARE_CARD_ID ? 'A Beacon Flare' : cardId === POD_CARD_ID ? POD_NAME : cardId === MISSILE_CARD_ID ? `${MISSILE_COUNT} Missiles` : cardId === AURORA_CARD_ID ? AURORA_NAME : 'The Compiler')
+/** REQUIRES on a game blueprint: what its prize needs to work (owner, 2026-12-17: the missile's "should clearly say that it requires the Swarm Pod to operate"); none for the rest. */
+export const gameRequires = (cardId?: string): string | undefined => (cardId === MISSILE_CARD_ID ? POD_NAME : undefined)
 /** Whether a card is the game's own (never placed, never put in a chest). */
 export const isGameCard = (card: { source?: string }): boolean => card.source === 'game'
 /** What a game card says where DEPLOY would be: its own line. */
@@ -94,4 +96,23 @@ export function toolWhat(p: { type: string; tool?: string; count?: number }): st
   if (!isQuarryPrize(p)) return 'A tool. It joins your hotbar: hold SMASH with it.'
   const n = p.count ?? 1
   return `${n === 7 ? 'Seven' : n} Quarry Charges. They join your hotbar: PLACE one and it clears the blocks round it.`
+}
+
+/**
+ * The tool blueprints, first in every list of blueprints and first among NEW BLUEPRINT chips raised together (owner,
+ * 2026-12-17: "tool blueprints should be prioritized over all others"), in this order. A tool blueprint is one of the
+ * game's own (gameBlueprint.ts GAME_GIFTS): its row key is `${owner}/${card id}`.
+ */
+export const TOOL_CARD_ORDER: readonly string[] = [COMPILER_CARD_ID, QUARRY_CARD_ID, FLARE_CARD_ID, POD_CARD_ID, MISSILE_CARD_ID, AURORA_CARD_ID]
+
+/** A card's place among the tools by its row key, or -1 for every other blueprint. */
+export function toolRank(rowKey: string): number {
+  return TOOL_CARD_ORDER.indexOf(rowKey.slice(rowKey.indexOf('/') + 1))
+}
+
+/** Tools first, in TOOL_CARD_ORDER; 0 between two others, so a stable sort keeps their order as it was. */
+export function toolsFirst(a: { rowKey: string }, b: { rowKey: string }): number {
+  const ra = toolRank(a.rowKey)
+  const rb = toolRank(b.rowKey)
+  return (ra < 0 ? TOOL_CARD_ORDER.length : ra) - (rb < 0 ? TOOL_CARD_ORDER.length : rb)
 }

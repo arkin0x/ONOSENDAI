@@ -908,6 +908,9 @@ export function resetInventorySync(): void {
   pending.clear()
   view.clear()
   chains.clear()
+  for (const { timer } of soon.values()) clearTimeout(timer)
+  soon.clear()
+  lastBatch.clear()
   cancelTimer()
   if (verifyTimer) clearTimeout(verifyTimer)
   verifyTimer = null

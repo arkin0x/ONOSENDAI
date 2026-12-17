@@ -25,6 +25,12 @@ if (typeof localStorage === 'undefined') {
 }
 
 const relay = vi.hoisted(() => ({ published: [] as unknown[] }))
+// Someone else's home (rule C), when a test says so: by default the app's own answer.
+const homes = vi.hoisted(() => ({ others: null as null | ((key: string, not: readonly string[]) => boolean) }))
+vi.mock('../terrainShare', async (orig) => {
+  const real = await orig<typeof import('../terrainShare')>()
+  return { ...real, othersHomeHere: (key: string, not: readonly string[] = []) => (homes.others ? homes.others(key, not) : real.othersHomeHere(key, not)) }
+})
 // The preview's host (lib/blueprint/devGrant.ts): a test has no location, which reads as production.
 vi.mock('../../lib/blueprint/devGrant', async (orig) => ({ ...(await orig<typeof import('../../lib/blueprint/devGrant')>()), previewHost: () => true }))
 vi.mock('../../lib/relay', () => ({
@@ -117,7 +123,7 @@ beforeEach(async () => {
   as(A)
 })
 
-afterEach(() => { resetSwarmForTest(); vi.useRealTimers(); setSwarmGrantForTest(false) })
+afterEach(() => { resetSwarmForTest(); vi.useRealTimers(); setSwarmGrantForTest(false); homes.others = null })
 
 describe('LAUNCH (DESIGN §1.2)', () => {
   it('spins up for 3 s with nothing spent, then fires every 50 ms exactly, right then left, one missile each', async () => {
@@ -604,3 +610,115 @@ describe('the pool at 20 a second (owner, 2026-12-16)', () => {
     for (const f of swarmPool.flights) { f.timer = null; f.live = false }
   })
 })
+
+describe('a strike is drawn at once, standing still (owner, 2026-12-17: "the visuals were not updated")', () => {
+  /**
+   * One real missile at `g` (scatter off), landed and its batch written. Before it the struck chunk reads as meshed;
+   * after it the field's version has moved on (scene/TerrainLayer.tsx meshes again only when it does) and the chunk
+   * waits to be meshed again: no chunk crossed, no reload.
+   */
+  function fireAndSee(g: [number, number, number], look: [number, number, number] = [0, -1, 0]): { gone: boolean; moved: boolean; dirty: boolean } {
+    const s = terrainSession!
+    terrainCursor.eye = [g[0] - look[0] * 5, g[1] - look[1] * 5, g[2] - look[2] * 5]
+    terrainCursor.look = look
+    useSwarmTuning.getState().set({ scatter: 0 })
+    const slot = s.world.slotAtCs(...g)!
+    slot.dirty = false
+    const version = s.version
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    expect(launchOne()).toBe(true)
+    // The cell it flies to: the aim's face, or one beside it the launcher's line reaches first.
+    const hit = swarmPool.flights.find((f) => f.live && f.cell)!.cell!
+    const slot2 = s.world.slotAtCs(...hit)!
+    slot2.dirty = false
+    vi.advanceTimersByTime(FLIGHT_MAX_S * 1000 + STRIKE_COALESCE_MS + 50)
+    flushStrikes()
+    vi.useRealTimers()
+    return { gone: s.world.blockCs(...hit) === EMPTY, moved: s.version > version, dirty: slot2.dirty }
+  }
+
+  it('ground, a real missile: gone, the field moved on, the chunk to be meshed again', async () => {
+    await openWithPod(10)
+    expect(fireAndSee(groundAt(12, 12))).toEqual({ gone: true, moved: true, dirty: true })
+  })
+
+  it('ground under the preview grant (drawn only, never recorded): drawn at once too', async () => {
+    await openWithPod(10)
+    setSwarmGrantForTest(true)
+    const before = pendingOps()
+    expect(fireAndSee(groundAt(12, 12))).toEqual({ gone: true, moved: true, dirty: true })
+    expect(pendingOps()).toBe(before)
+  })
+
+  it('the WALL under the grant: its block struck goes at once, and the wall itself showed at once', async () => {
+    await openWithPod(10)
+    setSwarmGrantForTest(true)
+    const s = terrainSession!
+    const o = s.world.origin
+    const h: [number, number, number] = [Number(HEAD.x - o.x), Number(HEAD.y - o.y), Number(HEAD.z - o.z)]
+    terrainCursor.eye = h
+    terrainCursor.look = [1, 0, 0]
+    const version = s.version
+    expect(T().testWall(6)).toBeGreaterThan(0)
+    expect(s.version).toBeGreaterThan(version)
+    // A wall block facing you (open air on your side of it), struck from there.
+    let face: [number, number, number] | null = null
+    for (let up = 0; up <= 5 && !face; up++) for (let w = 0; w <= 8 && !face; w++) {
+      const c: [number, number, number] = [h[0] + 6, h[1] + up, h[2] + w]
+      if (sandboxed(s, c) && s.world.blockCs(c[0] - 1, c[1], c[2]) === EMPTY && s.world.blockCs(c[0] - 3, c[1], c[2]) === EMPTY) face = c
+    }
+    expect(face).not.toBeNull()
+    expect(fireAndSee(face!, [1, 0, 0])).toEqual({ gone: true, moved: true, dirty: true })
+  })
+
+  it('a block you placed yourself: struck, gone at once', async () => {
+    await openWithPod(10)
+    const g = groundAt(12, 12)
+    T().carry(1, 4)
+    T().selectSlot(T().inventory.hotbar.findIndex((id) => id === 1))
+    useCyberspace.setState({ position: { x: terrainSession!.world.origin.x + BigInt(g[0]), y: terrainSession!.world.origin.y + BigInt(g[1] + 2), z: terrainSession!.world.origin.z + BigInt(g[2]) } })
+    expect(T().place({ cell: g, normal: [0, 1, 0], distance: 1 })).toBe(true)
+    useCyberspace.setState({ position: { ...HEAD } })
+    const mine: [number, number, number] = [g[0], g[1] + 1, g[2]]
+    expect(terrainSession!.world.blockCs(...mine)).toBe(1)
+    expect(strikeResists(mine)).toBe(false)
+    // Struck as a missile's batch strikes it (flushStrikes' write): gone, drawn again at once.
+    const s = terrainSession!
+    const slot = s.world.slotAtCs(...mine)!
+    slot.dirty = false
+    const version = s.version
+    expect(T().strike([{ at: mine, loose: false }]).length).toBe(1)
+    expect(s.world.blockCs(...mine)).toBe(EMPTY)
+    expect(s.version).toBeGreaterThan(version)
+    expect(slot.dirty).toBe(true)
+  })
+
+  it('your own home never resists: rule C leaves out you and the field\'s owner', async () => {
+    await openWithPod(10)
+    // A home here, of whoever is not left out: you are always left out, so it is never yours that resists.
+    homes.others = (_key, not) => !not.includes(A)
+    expect(fireAndSee(groundAt(12, 12))).toEqual({ gone: true, moved: true, dirty: true })
+  })
+
+  it('someone else\'s home (rule C protects it): a burst, the block stays and nothing needs drawing', async () => {
+    await openWithPod(10)
+    homes.others = () => true
+    const g = groundAt(12, 12)
+    expect(strikeResists(g)).toBe(true)
+    const version = terrainSession!.version
+    terrainCursor.eye = [g[0], g[1] + 5, g[2]]
+    terrainCursor.look = [0, -1, 0]
+    useSwarmTuning.getState().set({ scatter: 0 })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    expect(launchOne()).toBe(true)
+    const hit = swarmPool.flights.find((f) => f.live && f.cell)!.cell!
+    const id = terrainSession!.world.blockCs(...hit)
+    vi.advanceTimersByTime(FLIGHT_MAX_S * 1000 + STRIKE_COALESCE_MS + 50)
+    flushStrikes()
+    vi.useRealTimers()
+    expect(terrainSession!.world.blockCs(...hit)).toBe(id)
+    expect(terrainSession!.version).toBe(version)
+    expect(swarmImpacts.list.at(-1)?.burst).toBe(true)
+  })
+})
+

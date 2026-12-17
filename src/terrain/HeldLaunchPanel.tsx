@@ -22,7 +22,7 @@
  */
 
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 import * as THREE from 'three'
 import { heldDpr } from '../scene/renderBudget'
 import { useCanvasKept } from '../scene/canvasKeep'
@@ -34,6 +34,8 @@ import { PanelMotion, type PanelInput, type PanelPose } from '../lib/swarm/panel
 import { READY_LIGHT_MS } from '../lib/swarm/swarmRules'
 import { readyNow } from '../lib/swarm/swarmTuning'
 import { HELD_FOV, VIEW_SHARE } from './HeldCharge'
+import { placePanel, type Box } from '../lib/swarm/panelPlace'
+import { HUD_LINE_UNDER } from './HudLine'
 
 const FOV = HELD_FOV
 const HALF_TAN = Math.tan((FOV * Math.PI) / 360)
@@ -249,6 +251,57 @@ export function LaunchPanelScene({ still, framing = LAUNCH_PANEL_FRAMING, lights
   )
 }
 
+/** Everything the panel must keep clear of: the HUD's controls, chips and the minimap (HudLine.tsx's list), never the held things. */
+export const PANEL_AVOID = HUD_LINE_UNDER.replace(', .terrain-held', '')
+
+/** A control drawn now: on the screen with a size, not hidden, not faded out. */
+function drawn(e: Element): DOMRect | null {
+  const r = e.getBoundingClientRect()
+  if (r.width < 2 || r.height < 2 || r.bottom <= 0 || r.right <= 0 || r.top >= window.innerHeight || r.left >= window.innerWidth) return null
+  const st = getComputedStyle(e)
+  if (st.visibility === 'hidden' || st.display === 'none' || Number(st.opacity) < 0.05) return null
+  return r
+}
+
+/**
+ * Keeps the panel in the free space over the hotbar's right end, clear of every control (lib/swarm/panelPlace.ts): at
+ * once, on a resize, and every PLACE_EVERY_MS while it is shown (chips come and go). Only the box moves; the canvas
+ * inside it follows.
+ */
+const PLACE_EVERY_MS = 500
+function usePanelPlace(ref: RefObject<HTMLDivElement>, shown: boolean): void {
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || !shown) return
+    let last = ''
+    const place = (): void => {
+      const w = window.innerWidth, h = window.innerHeight
+      const bar = document.querySelector('.terrain-hotbar')
+      const hb = bar ? drawn(bar) : null
+      const controls: Box[] = []
+      for (const e of document.querySelectorAll(PANEL_AVOID)) {
+        if (el.contains(e) || e.closest('.terrain-held')) continue
+        const r = drawn(e)
+        if (r) controls.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom })
+      }
+      const b = placePanel(w, h, hb ? { left: hb.left, top: hb.top, right: hb.right, bottom: hb.bottom } : null, controls)
+      const key = `${b.left},${b.top},${b.right - b.left}`
+      if (key === last) return
+      last = key
+      const side = b.right - b.left
+      el.style.setProperty('--held', `${side}px`)
+      el.style.left = `${b.left}px`
+      el.style.top = `${b.top}px`
+      el.style.right = 'auto'
+      el.style.bottom = 'auto'
+    }
+    place()
+    const timer = setInterval(place, PLACE_EVERY_MS)
+    window.addEventListener('resize', place)
+    return () => { clearInterval(timer); window.removeEventListener('resize', place) }
+  }, [ref, shown])
+}
+
 /**
  * The held launch panel (TerrainView.tsx mounts it while the pod is owned): a thin wrapper, its own canvas in the
  * carried block's box, as the Quarry Charge's is. The camera and the pixel ratio are passed in.
@@ -257,8 +310,10 @@ export function HeldLaunchPanel({ shown = true, camera = LAUNCH_PANEL_CAMERA, dp
   const walking = useWalk((w) => w.behind > 0 || w.open !== null)
   const still = useReducedMotion()
   const kept = useCanvasKept(shown)
+  const box = useRef<HTMLDivElement>(null)
+  usePanelPlace(box, shown)
   return (
-    <div className={`terrain-held terrain-held--charge terrain-held--pod${walking ? ' is-walking' : ''}`} aria-hidden style={shown ? undefined : { visibility: 'hidden' }}>
+    <div ref={box} className={`terrain-held terrain-held--charge terrain-held--pod${walking ? ' is-walking' : ''}`} aria-hidden style={shown ? undefined : { visibility: 'hidden' }}>
       <div className="terrain-held-charge__dip">
         <div className="terrain-held-charge__sway">
           <div className="terrain-held-charge__view">

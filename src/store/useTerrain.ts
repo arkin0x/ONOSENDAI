@@ -1281,8 +1281,14 @@ function recordMany(s: TerrainSession, changes: readonly Change[]): void {
  */
 const sandboxOf = new WeakMap<TerrainSession, Map<string, Map<number, number>>>()
 
-/** Keep `changes` in the field only, as the grant's sandbox. */
+/**
+ * Keep `changes` in the field only, as the grant's sandbox, and draw them now: the field's version moves on, so the
+ * chunks they touched are meshed again on the next frame (scene/TerrainLayer.tsx looks at its chunks only when it
+ * moves). Without it a struck block went on showing until you crossed into another chunk, though missiles already flew
+ * through it (owner, 2026-12-17: "the visuals were not updated").
+ */
 function sandbox(s: TerrainSession, changes: readonly Change[]): void {
+  if (!changes.length) return
   const all = sandboxOf.get(s) ?? new Map<string, Map<number, number>>()
   sandboxOf.set(s, all)
   for (const c of changes) {
@@ -1290,6 +1296,7 @@ function sandbox(s: TerrainSession, changes: readonly Change[]): void {
     m.set(c.cell, c.id)
     all.set(c.chunk, m)
   }
+  s.version++
 }
 
 /** Whether a cell (cs offsets) shows what the grant's sandbox left there. */
@@ -1344,11 +1351,13 @@ export async function destroyedIn(key: string, s: TerrainSession | null = terrai
 const homeAsked = new Map<string, { at: number; home: boolean }>()
 function homeHereCached(key: string, me: string, owner: string): boolean {
   const now = Date.now()
-  const had = homeAsked.get(key)
+  // Asked for whom it is asked: another identity's answer (whose home is left out) is never reused.
+  const k = `${me}|${owner}|${key}`
+  const had = homeAsked.get(k)
   if (had && now - had.at < 1000) return had.home
   const home = othersHomeHere(key, [me, owner])
   if (homeAsked.size > 256) homeAsked.clear()
-  homeAsked.set(key, { at: now, home })
+  homeAsked.set(k, { at: now, home })
   return home
 }
 

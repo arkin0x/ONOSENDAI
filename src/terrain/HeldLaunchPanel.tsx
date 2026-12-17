@@ -15,17 +15,21 @@
  * armClick with the warm-up recording, and coverClose, played by
  * store/useSwarm.ts.
  *
- * Held where the carried block is (.terrain-held: the same corner, size, sway,
- * dip and hiding rules as the Quarry Charge's, HeldCharge.tsx). Its own canvas,
- * as every held thing has, so the world's bloom (scene/worldBloom.tsx) never
- * reaches it: its glow is two small additive halos, kept small. Low on
+ * Held as the Compiler is (owner, 2026-12-17: "make it behave exactly like the
+ * hammer"): one rest pose low in the bottom right corner, about the carried
+ * block's size, the same at every screen size; it comes up and turns toward you
+ * while LAUNCH is held and goes back down when it is let go (PodHold, below;
+ * lib/swarm/panelPose.ts has the poses). Its canvas is the whole screen, under
+ * every control, as the Compiler's is, with the carried block's hiding rules
+ * (.terrain-held). Its own canvas, as every held thing has, so the world's
+ * bloom (scene/worldBloom.tsx) never reaches it: its glow is two small additive halos, kept small. Low on
  * triangles (about 1.4k), all of it made once; its materials compile when the
  * slot is first chosen (the canvas mounts then). It draws every frame only
- * while LAUNCH is held or the cover is moving; at rest, once.
+ * while LAUNCH is held, the cover is moving or it is lifting; at rest, once.
  */
 
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import * as THREE from 'three'
 import { heldDpr } from '../scene/renderBudget'
 import { useCanvasKept } from '../scene/canvasKeep'
@@ -36,23 +40,13 @@ import { useReducedMotion } from '../hooks/useReducedMotion'
 import { PANEL_TIMING, PanelMotion, type PanelInput, type PanelPose } from '../lib/swarm/panelMotion'
 import { panelTimingNow } from '../lib/swarm/swarmTuning'
 import { preloadWarmUp } from '../lib/swarm/swarmSound'
-import { HELD_FOV, VIEW_SHARE } from './HeldCharge'
-import { placeCorner, placeHeld, placePanel, type Box } from '../lib/swarm/panelPlace'
-import { HUD_LINE_UNDER } from './HudLine'
+import { HELD_FOV } from './HeldCharge'
+import { POD_REST, liftAt, liftMoving, liftToward, newLift, podPlace, podPose } from '../lib/swarm/panelPose'
 
 const FOV = HELD_FOV
 const HALF_TAN = Math.tan((FOV * Math.PI) / 360)
-const DEPTH = 4
-/** Its tallest reach, in carried-block boxes, and its tilt toward you, turn and lean. */
-const SHARE = 1.0
-const TILT = -0.62
-const TURN = -0.42
-const LEAN = 0.1
 /** The plate, model units: 1 wide, 1.36 tall. */
 const W = 1, H = 1.36
-const SCALE = (2 * DEPTH * HALF_TAN * SHARE) / VIEW_SHARE / H
-/** Raised by about a third of the carried block's box, so the button and the cover clear the screen's bottom edge. */
-const LIFT = (2 * DEPTH * HALF_TAN * 0.38) / VIEW_SHARE
 
 /** A carbon weave, drawn once: a 2 by 2 twill of dark grey tows with a faint sheen. */
 function carbonTexture(): THREE.CanvasTexture | null {
@@ -224,18 +218,15 @@ function Panel({ parts, motion, still }: { parts: Parts; motion: PanelMotion; st
   )
 }
 
-/** Where the panel sits in a held view: in front of the eye, tilted toward you, scaled to the carried block's footprint. */
-export const LAUNCH_PANEL_FRAMING = { position: [-0.08, LIFT, -DEPTH] as [number, number, number], rotation: [TILT, TURN, LEAN, 'XYZ'] as [number, number, number, 'XYZ'], scale: SCALE }
-
 /** The camera the held view frames it with, as every held thing has (HeldCharge.tsx HELD_FOV). */
 export const LAUNCH_PANEL_CAMERA = { fov: FOV, near: 0.05, far: 40, position: [0, 0, 0] as [number, number, number] }
 
 /**
- * The panel's whole scene: its lights, its meshes and materials, its motion with LAUNCH and its glow, at the origin
- * unless `framing` places it. Renders inside any R3F canvas (the owner's queued follow-up puts every held thing in one
- * shared canvas): nothing here knows which canvas it is in. With `framing` it sits where a held view puts it.
+ * The panel's whole scene: its lights, its meshes and materials, its motion with LAUNCH and its glow, at the origin,
+ * one unit wide, facing you (PodHold, below, puts it in the hand). Renders inside any R3F canvas (the owner's queued
+ * follow-up puts every held thing in one shared canvas): nothing here knows which canvas it is in, nor where it is held.
  */
-export function LaunchPanelScene({ still, framing = LAUNCH_PANEL_FRAMING, lights = true }: { still: boolean; framing?: typeof LAUNCH_PANEL_FRAMING | null; lights?: boolean }): JSX.Element {
+export function LaunchPanelScene({ still, lights = true }: { still: boolean; lights?: boolean }): JSX.Element {
   const parts = useMemo(makeParts, [])
   const motion = useMemo(() => new PanelMotion(), [])
   // The warm-up fetched while the panel is in hand, so the first hold has it.
@@ -244,120 +235,105 @@ export function LaunchPanelScene({ still, framing = LAUNCH_PANEL_FRAMING, lights
     for (const v of Object.values(parts)) (v as { dispose?: () => void }).dispose?.()
     parts.carbon.map?.dispose(); parts.haloRed.map?.dispose()
   }, [parts])
-  const panel = <Panel parts={parts} motion={motion} still={still} />
   return (
     <>
-      {lights && (
-        <>
-          <ambientLight intensity={0.5} />
-          <directionalLight position={[1.5, 3, 2.5]} intensity={2.4} />
-          <directionalLight position={[-2, -1, 1]} intensity={0.6} color="#8fb4ff" />
-        </>
-      )}
-      {framing ? (
-        <group position={framing.position} rotation={framing.rotation}>
-          <group scale={framing.scale}>{panel}</group>
-        </group>
-      ) : panel}
+      {lights && <LaunchPanelLights />}
+      <Panel parts={parts} motion={motion} still={still} />
     </>
   )
 }
 
-/** Everything the panel must keep clear of: the HUD's controls, chips and the minimap (HudLine.tsx's list), never the held things. */
-export const PANEL_AVOID = HUD_LINE_UNDER.replace(', .terrain-held', '')
-
-/** A control drawn now: on the screen with a size, not hidden, not faded out. */
-function drawn(e: Element): DOMRect | null {
-  const r = e.getBoundingClientRect()
-  if (r.width < 2 || r.height < 2 || r.bottom <= 0 || r.right <= 0 || r.top >= window.innerHeight || r.left >= window.innerWidth) return null
-  const st = getComputedStyle(e)
-  if (st.visibility === 'hidden' || st.display === 'none' || Number(st.opacity) < 0.05) return null
-  return r
+/** The panel's lights, in the camera's space: outside whatever holds the panel, so they do not turn with it. */
+export function LaunchPanelLights(): JSX.Element {
+  return (
+    <>
+      <ambientLight intensity={0.5} />
+      <directionalLight position={[1.5, 3, 2.5]} intensity={2.4} />
+      <directionalLight position={[-2, -1, 1]} intensity={0.6} color="#8fb4ff" />
+    </>
+  )
 }
 
+/** A named point of the held model, in its own units. */
+export type PodSpot = readonly [string, readonly [number, number, number]]
+
 /**
- * Keeps the panel in the free space over the hotbar's right end, clear of every control (lib/swarm/panelPlace.ts): at
- * once, on a resize, and every PLACE_EVERY_MS while it is shown (chips come and go). Only the box moves; the canvas
- * inside it follows.
+ * The points of the panel that must always show (owner, 2026-12-17: "make sure the light and switch aren't covered by
+ * buttons"), in its own units: the light's lens and the switch's lever; and the button, for the shots. A dev build
+ * reports where they land on the screen (window.__podSpots) for scripts/swarm-panel-layout.mjs, which checks the light
+ * and the switch against JUMP, DOWN and LAUNCH.
  */
-const PLACE_EVERY_MS = 500
-function usePanelPlace(ref: RefObject<HTMLDivElement>, shown: boolean): void {
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el || !shown) return
-    let last = ''
-    let lastLayout = ''
-    let lastTouch: Box | null = null
-    const place = (): void => {
-      const w = window.innerWidth, h = window.innerHeight
-      // With a finger, in the bottom right corner below JUMP and DOWN (owner, 2026-12-17); with a mouse, over the hotbar.
-      const touch = typeof matchMedia === 'function' && matchMedia('(hover: none), (pointer: coarse)').matches
-      const bar = document.querySelector('.terrain-hotbar')
-      const hb = bar ? drawn(bar) : null
-      const controls: Box[] = []
-      for (const e of document.querySelectorAll(PANEL_AVOID)) {
-        if (el.contains(e) || e.closest('.terrain-held')) continue
-        const r = drawn(e)
-        if (r) controls.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom })
+export const LAUNCH_PANEL_SPOTS: readonly PodSpot[] = [
+  ['light', [LIGHT[0], LIGHT[1], FACE + 0.06]],
+  ['switch', [TOGGLE[0], TOGGLE[1], FACE + 0.1]],
+  ['button', [BUTTON[0], BUTTON[1], FACE + 0.06]],
+]
+
+/** The canvas reaches this far past every edge of the screen (styles.css .terrain-held--pod), so its sway never shows an edge. */
+export const POD_BLEED = 16
+/** How far in front of the eye the held thing is: near, as something in the hand. Its size on the screen is the pose's. */
+const POD_DEPTH = 3
+
+/**
+ * Holds whatever it is given (a model one unit wide, facing you, its middle at the origin) in the hand, as the hammer
+ * is held (lib/swarm/panelPose.ts has the poses): at rest low in the bottom right corner; lifted and turned toward you
+ * while LAUNCH is held; back down when it is let go. It knows nothing of the model but `spots`, the points a dev build
+ * reports on the screen for the layout check. It asks for frames only while it moves.
+ */
+export function PodHold({ still, spots = [], children }: { still: boolean; spots?: readonly PodSpot[]; children: ReactNode }): JSX.Element {
+  const group = useRef<THREE.Group>(null)
+  const invalidate = useThree((s) => s.invalidate)
+  const sim = useMemo(() => ({ lift: newLift(), pose: podPose(0, { ...POD_REST }), place: { x: 0, y: 0, z: 0, scale: 1 }, v: new THREE.Vector3() }), [])
+  useFrame((state) => {
+    const g = group.current
+    if (!g) return
+    const now = performance.now()
+    liftToward(sim.lift, useSwarm.getState().phase === 'idle' ? 0 : 1, now, still)
+    const lift = liftAt(sim.lift, now, still)
+    const pose = podPose(lift, sim.pose)
+    const w = state.size.width - 2 * POD_BLEED, h = state.size.height - 2 * POD_BLEED
+    const p = podPlace(pose, w, h, POD_BLEED, HALF_TAN, POD_DEPTH, sim.place)
+    g.position.set(p.x, p.y, p.z)
+    g.rotation.set(pose.pitch, pose.yaw, pose.roll, 'XYZ')
+    g.scale.setScalar(p.scale)
+    if (liftMoving(sim.lift, now)) invalidate()
+    if (import.meta.env.DEV && spots.length) {
+      g.updateMatrixWorld(true)
+      const out: Record<string, number | [number, number]> = { lift }
+      for (const [name, at] of spots) {
+        sim.v.set(at[0], at[1], at[2]).applyMatrix4(g.matrixWorld).project(state.camera)
+        out[name] = [((sim.v.x + 1) / 2) * state.size.width - POD_BLEED, ((1 - sim.v.y) / 2) * state.size.height - POD_BLEED]
       }
-      let b: Box
-      if (touch) {
-        // Placed again only when the controls round it moved (a search over the corner, not every half second).
-        const layout = `${w}x${h}|${controls.map((c) => `${c.left | 0},${c.top | 0},${c.right | 0},${c.bottom | 0}`).join(';')}`
-        if (layout === lastLayout && lastTouch) b = lastTouch
-        else {
-          let below: number | null = null
-          for (const q of ['.touchpad__key--jump', '.touchpad__key--down']) {
-            const k = document.querySelector(q)
-            const r = k ? drawn(k) : null
-            // Under JUMP's foot (DOWN, beside it and lower, is kept clear as every control is).
-            if (r) below = Math.min(below ?? Infinity, r.bottom)
-          }
-          const held = placeHeld(w, h)
-          b = placeCorner(w, h, controls, below, held.right - held.left) ?? held
-          lastLayout = layout
-          lastTouch = b
-        }
-      } else b = placePanel(w, h, hb ? { left: hb.left, top: hb.top, right: hb.right, bottom: hb.bottom } : null, controls)
-      const key = `${b.left},${b.top},${b.right - b.left}`
-      if (key === last) return
-      last = key
-      const side = b.right - b.left
-      el.style.setProperty('--held', `${side}px`)
-      el.style.left = `${b.left}px`
-      el.style.top = `${b.top}px`
-      el.style.right = 'auto'
-      el.style.bottom = 'auto'
+      ;(window as unknown as { __podSpots?: unknown }).__podSpots = out
     }
-    place()
-    const timer = setInterval(place, PLACE_EVERY_MS)
-    window.addEventListener('resize', place)
-    return () => { clearInterval(timer); window.removeEventListener('resize', place) }
-  }, [ref, shown])
+  })
+  // A hold starting or ending sets the lift going.
+  useEffect(() => useSwarm.subscribe(() => invalidate()), [invalidate])
+  return <group ref={group}>{children}</group>
 }
 
 /**
- * The held launch panel (TerrainView.tsx mounts it while the pod is owned): a thin wrapper, its own canvas in the
- * carried block's box, as the Quarry Charge's is. The camera and the pixel ratio are passed in.
+ * The held launch panel (TerrainView.tsx mounts it while the pod is owned): a thin wrapper, its own canvas the whole
+ * screen wide under every control, as the held Compiler's is, the panel held in it by PodHold. It breathes at rest and
+ * bobs with a walk, the page's own motion (styles.css), so a still panel draws no frames. The camera and the pixel
+ * ratio are passed in.
  */
 export function HeldLaunchPanel({ shown = true, camera = LAUNCH_PANEL_CAMERA, dpr = heldDpr() }: { shown?: boolean; camera?: typeof LAUNCH_PANEL_CAMERA; dpr?: number | [number, number] }): JSX.Element {
   const walking = useWalk((w) => w.behind > 0 || w.open !== null)
   const still = useReducedMotion()
   const kept = useCanvasKept(shown)
-  const box = useRef<HTMLDivElement>(null)
-  usePanelPlace(box, shown)
+  const holding = useSwarm((s) => s.phase !== 'idle')
   return (
-    <div ref={box} className={`terrain-held terrain-held--charge terrain-held--pod${walking ? ' is-walking' : ''}`} aria-hidden style={shown ? undefined : { visibility: 'hidden' }}>
-      <div className="terrain-held-charge__dip">
-        <div className="terrain-held-charge__sway">
-          <div className="terrain-held-charge__view">
-            {kept && (
-              <Canvas dpr={dpr} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={camera} style={{ pointerEvents: 'none' }}>
-                <LaunchPanelScene still={still} />
-              </Canvas>
-            )}
-          </div>
-        </div>
+    <div className={`terrain-held terrain-held--pod${walking ? ' is-walking' : ''}${holding ? ' is-holding' : ''}`} aria-hidden style={shown ? undefined : { visibility: 'hidden' }}>
+      <div className="terrain-held-pod__sway">
+        {kept && (
+          <Canvas dpr={dpr} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={camera} style={{ pointerEvents: 'none' }}>
+            <LaunchPanelLights />
+            <PodHold still={still} spots={LAUNCH_PANEL_SPOTS}>
+              <LaunchPanelScene still={still} lights={false} />
+            </PodHold>
+          </Canvas>
+        )}
       </div>
     </div>
   )

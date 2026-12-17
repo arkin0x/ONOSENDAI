@@ -17470,8 +17470,23 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 @media (min-width: 1101px) {
   .terrain-held { --held: 180px; }
 }
-/* The swarm pod's launch panel (terrain/HeldLaunchPanel.tsx) is placed by script, in the free space over the hotbar's
-   right end, clear of every control (lib/swarm/panelPlace.ts); this is only where it starts. */
+/* The swarm pod's launch panel (terrain/HeldLaunchPanel.tsx), held as the Compiler is: a canvas the whole screen wide,
+   reaching a little past every edge (HeldLaunchPanel.tsx POD_BLEED), under every control; the panel's place in it is
+   one pose, the same at every size (lib/swarm/panelPose.ts). The carried block's hiding rules (.terrain-held) hold. It
+   breathes at rest and bobs with a walk, as the hammer does: the page's own motion, so a still panel draws no frames. */
+.terrain-held.terrain-held--pod {
+  inset: -16px;
+  width: auto;
+  height: auto;
+  perspective: none;
+  overflow: hidden;
+}
+.terrain-held-pod__sway { width: 100%; height: 100%; animation: terrain-compiler-breathe 3.6s ease-in-out infinite alternate; }
+.terrain-held--pod.is-walking .terrain-held-pod__sway { animation: terrain-compiler-bob 460ms ease-in-out infinite alternate; }
+.terrain-held--pod.is-holding .terrain-held-pod__sway { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .terrain-held--pod .terrain-held-pod__sway { animation: none; }
+}
 .terrain-held__dip { width: 100%; height: 100%; transform-style: preserve-3d; }
 .terrain-held__dip.is-dipping { animation: terrain-held-dip 220ms ease-out; }
 /* The same dip under a second name, so the next starts again without the cube being made again (TerrainView HeldBlock). */

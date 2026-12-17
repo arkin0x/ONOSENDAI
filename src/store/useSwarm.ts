@@ -55,6 +55,7 @@ import { panelTimingNow, scatterNow, tuningNow } from '../lib/swarm/swarmTuning'
 import { swarmGranted } from '../lib/swarm/swarmGrant'
 import { prefersReducedMotion } from '../hooks/useReducedMotion'
 import * as sound from '../lib/swarm/swarmSound'
+import { COVER_CLOSE_MS } from '../lib/swarm/panelMotion'
 
 export type SwarmPhase = 'idle' | 'spinning' | 'firing'
 
@@ -142,6 +143,8 @@ function noteImpact(i: SwarmImpact): void {
 let fireTimer: ReturnType<typeof setTimeout> | null = null
 /** The toggle's moment in the hold (lib/swarm/panelMotion.ts PanelTiming switchAtMs): its click and the warm-up. */
 let switchTimer: ReturnType<typeof setTimeout> | null = null
+/** The lid landing shut after a let-go (COVER_CLOSE_MS): its click then, never as it starts to close (owner, 2026-12-17). */
+let closeTimer: ReturnType<typeof setTimeout> | null = null
 /** This barrage's start, for the seeds; the side the next missile leaves from. */
 let barrage = 0
 let side: 1 | -1 = 1
@@ -151,6 +154,8 @@ export function holdLaunch(now: number = performance.now()): void {
   if (!podInHand()) return
   if (useSwarm.getState().phase !== 'idle' || useSmashHold.getState().since !== null) return
   useSwarm.setState({ phase: 'spinning', since: now, firingAt: null, launched: 0 })
+  // Held again while the lid was still coming down: it opens again from there, and never lands, so no click.
+  if (closeTimer !== null) { clearTimeout(closeTimer); closeTimer = null }
   // The held panel's timeline (owner, 2026-12-17): the lid flips open now; at switchAtMs the toggle clicks on and the
   // pod warms up; the salvo at the spin-up's end, as ever.
   const timing = panelTimingNow()
@@ -190,7 +195,11 @@ function stopFiring(): void {
   sound.warmUpStop()
   const was = useSwarm.getState().phase
   useSwarm.setState({ phase: 'idle', since: null, firingAt: null })
-  if (was !== 'idle') sound.coverClose()
+  // The click when the lid lands shut, at the end of its close (lib/swarm/panelMotion.ts COVER_CLOSE_MS), not as it starts.
+  if (was !== 'idle') {
+    if (closeTimer !== null) clearTimeout(closeTimer)
+    closeTimer = setTimeout(() => { closeTimer = null; sound.coverClose() }, COVER_CLOSE_MS)
+  }
 }
 
 function beginFiring(now: number = performance.now()): void {
@@ -425,6 +434,8 @@ export function resetSwarmForTest(): void {
   fireTimer = null
   if (switchTimer !== null) clearTimeout(switchTimer)
   switchTimer = null
+  if (closeTimer !== null) clearTimeout(closeTimer)
+  closeTimer = null
   if (flushTimer !== null) clearTimeout(flushTimer)
   flushTimer = null
   queued.length = 0

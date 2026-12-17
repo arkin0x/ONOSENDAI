@@ -46,19 +46,18 @@
  * vertex shader from where the glint lands on screen, which three's matrices
  * already give, and the time: the one thing written in a frame is the time
  * uniform, whole ms since the list was last written (glintClock; no
- * allocation, and exact however long the view is up). The list (with each glint's
- * catch lines, birth time and group) is written only when it changes
- * (a shard hidden or shown again, or WorldShards' own list when the anchor,
- * the zoom, the view or the world changes); a hidden shard's glint is moved
- * with it in a frame (a landing), and only the part of each buffer in use is
- * sent. The buffers grow
- * by doubling and are never made smaller, so shards coming and going reuse
- * them.
+ * allocation, and exact however long the view is up). The glints are
+ * written in full (with each glint's catch lines, birth time and group) only
+ * when WorldShards' own list changes (the anchor, the zoom, the view or the
+ * world); a shard hidden or shown again changes its own slot alone, and a
+ * hidden shard's glint is moved with it (a landing), only the slots changed
+ * sent (FarGlints). The buffers grow by doubling and are never made smaller,
+ * so shards coming and going reuse them.
  */
 
 import { BufferAttribute, DynamicDrawUsage, Vector2, type BufferGeometry, type ShaderMaterial, type WebGLRenderer } from 'three'
 import { createDiscMaterial, sizeDisc } from './pointDisc'
-import { DOT_STEP_PX, DOT_STEPS_MIN, type FarCull } from './farCull'
+import { DOT_STEP_PX, DOT_STEPS_MIN, type FarCull, type FarCullEntry } from './farCull'
 import { DISC_SIZE_LINE, FAR_SHARD_DOT, dotBuffers, type DotBuffers } from './FarShardDots'
 import { glintsRampUntil } from './glintRamp'
 import { GLINT_LIFT_GLSL, blockShells } from './blockShells'
@@ -210,8 +209,9 @@ export function glintMaterial(): ShaderMaterial {
   m.uniforms.uNow = { value: 0 }
   m.uniforms.uRampMs = { value: GLINT_RAMP_MS }
   // The blocks' shells, shared with StopCubes, which writes them each frame; the count is set as the glints are drawn.
-  m.uniforms.uBlockShells = { value: blockShells.data }
-  m.uniforms.uBlockShellCount = { value: 0 }
+  m.uniforms.uBlockBoxes = { value: blockShells.boxes }
+  m.uniforms.uBlockTurns = { value: blockShells.turns }
+  m.uniforms.uBlockCount = { value: 0 }
   const vs = m.vertexShader
     .replace('attribute vec3 aColor;', `attribute vec3 aColor;
   attribute float aSteps;
@@ -238,8 +238,9 @@ ${GLINT_LIFT_GLSL}`)
     vFlare = flare;
     vCorePx = corePx;
     vPx = flare > 0.0 ? max(corePx, min(mix(corePx, uStarPx * uDpr, flare), uPointMax)) : corePx;
-    // Over a hyperjump block's cube it stands in (blockShells.ts): drawn at the cube's near side, on the same pixel.`)
-    .replace('gl_Position = projectionMatrix * mv;', 'gl_Position = projectionMatrix * vec4(glintLift(mv.xyz), 1.0);')
+    // Over a hyperjump block's cube it stands in (blockShells.ts): drawn at the cube's near side, on the same pixel.
+    // A free slot (width 0, FarGlints) is put past the far plane: not drawn.`)
+    .replace('gl_Position = projectionMatrix * mv;', 'gl_Position = aSteps > 0.0 ? projectionMatrix * vec4(mv.xyz * glintLift((modelMatrix * vec4(position, 1.0)).xyz), 1.0) : vec4(0.0, 0.0, 2.0, 1.0);')
   const fs = m.fragmentShader
     .replace('uniform float uOpacity;', 'uniform float uOpacity;\n  uniform float uDpr;\n  varying float vFlare;\n  varying float vCorePx;')
     // The disc measured against the core, not the whole point: the same numbers when the point is the core.
@@ -264,7 +265,7 @@ ${GLINT_LIFT_GLSL}`)
   for (const [was, now] of [[m.vertexShader, vs], [m.fragmentShader, fs]]) if (was === now) throw new Error('glintMaterial: the disc shader changed under it')
   m.vertexShader = vs
   m.fragmentShader = fs
-  m.customProgramCacheKey = () => 'far-glints-3'
+  m.customProgramCacheKey = () => 'far-glints-4'
   return m
 }
 
@@ -284,6 +285,8 @@ export interface GlintBuffers extends DotBuffers {
   /** performance.now() when last written: the births and the shader's clock count from it (glintClock). */
   base: number
   zoom: unknown
+  /** Each glint's group leader as last written in full (groupGlints). */
+  lead?: Int32Array
 }
 
 export function glintBuffers(capacity: number, from?: Pick<GlintBuffers, 'born' | 'led' | 'base' | 'zoom'>): GlintBuffers {
@@ -438,6 +441,7 @@ export function writeGlints(glints: readonly GlintShard[], buf: GlintBuffers, { 
   buf.base = now
   const births = buf.births
   const lead = groupGlints(glints, eye)
+  buf.lead = lead
   let fresh = false
   const pos = buf.positions
   const col = buf.colors
@@ -477,7 +481,7 @@ export function writeGlints(glints: readonly GlintShard[], buf: GlintBuffers, { 
  * The glints WorldShards works out (farGlintShards: the shards past its size
  * cull, never mounted), the zoom they were worked out for, and a count that
  * moves on each time they are handed over. The far pass (FarShardDots) draws
- * them with the shards it hides itself (glintList).
+ * them with the shards it hides itself (FarGlints).
  */
 export const culledGlints: { list: readonly GlintShard[]; zoom: unknown; version: number } = { list: [], zoom: undefined, version: 0 }
 
@@ -489,74 +493,291 @@ export function publishCulledGlints(list: readonly GlintShard[], zoom: unknown):
   glintsRampUntil(performance.now() + GLINT_RAMP_MS)
 }
 
-/**
- * Every glint to draw: first each shard the size cull hides (`cull`'s dots,
- * in their order, at their places now and as wide as each is on screen), then
- * each of `culled` (WorldShards' own, never mounted) not among them. A shard
- * is a glint from the moment it is under HIDE_BELOW_PX in radius (2 px
- * across), the moment its drawing is hidden, to the moment it is drawn again.
- */
-export function glintList(cull: Pick<FarCull, 'dots' | 'dotCount'>, culled: readonly GlintShard[]): GlintShard[] {
-  const out: GlintShard[] = []
-  const keys = new Set<string>()
-  for (let i = 0; i < cull.dotCount; i++) {
-    const e = cull.dots[i]
-    const p = e?.at?.position
-    if (!e || !p) continue
-    keys.add(e.key)
-    out.push({ key: e.key, centre: [p.x, p.y, p.z], color: [e.r, e.g, e.b], steps: e.dotSteps })
-  }
-  for (const g of culled) if (!keys.has(g.key)) out.push(g)
-  return out
-}
+/** Over this many glints coming or going in one frame, the glints are written again in full (rare: a jump of the camera). */
+export const GLINT_CHANGES_MAX = 64
 
 /**
- * The hidden shards' glints (the first `cull.dotCount`, as glintList put
- * them) moved to where their shards are now and sized as they are on screen,
- * each attribute sent only when something in it changed: what a frame does
- * when the set is the same (a landing moves every shard). Allocates nothing.
+ * The far glints, kept slot by slot (owner, 2026-12-17; review of 0b6c2e42:
+ * rebuilding the whole list each frame a shard crossed 2 px cost 24 KB to
+ * 830 KB a frame, GC pauses on a phone in the town zooms).
+ *
+ * Two paths:
+ * - The slow one, when WorldShards hands over its glints (the anchor, the
+ *   zoom, the view or the world changed), when the clock needs a new base,
+ *   when the slots run out, or when more than GLINT_CHANGES_MAX glints come
+ *   or go at once: every glint written again in one go (writeGlints), grouped
+ *   (groupGlints), compact from slot 0.
+ * - The fast one, each frame the size cull's set of hidden world shards
+ *   changes: only the shards that came and went. One that is shown again
+ *   frees its slot (its width set to 0, which the shader skips); if it led a
+ *   group, the lowest key left in the group leads it now and eases its flare
+ *   in. One that is hidden takes a free slot and joins the first leader
+ *   within GROUP_PX of it, or leads itself and eases in. Nothing is grouped
+ *   again, nothing is sorted, no list is built.
+ *
+ * Each frame the hidden shards' glints follow their shards (a landing), and
+ * only the slots that changed are sent. A frame where nothing changed writes
+ * and allocates nothing.
  */
-export function moveGlints(cull: Pick<FarCull, 'dots' | 'dotCount'>, buf: GlintBuffers): void {
-  const n = cull.dotCount < buf.count ? cull.dotCount : buf.count
-  const pos = buf.positions
-  const sizes = buf.sizes
-  let moved = false
-  let grew = false
-  for (let i = 0; i < n; i++) {
-    const e = cull.dots[i]
-    const p = e?.at?.position
-    if (!e || !p) continue
-    const j = i * 3
-    if (pos[j] !== Math.fround(p.x) || pos[j + 1] !== Math.fround(p.y) || pos[j + 2] !== Math.fround(p.z)) {
-      pos[j] = p.x; pos[j + 1] = p.y; pos[j + 2] = p.z
-      moved = true
+export class FarGlints {
+  buf: GlintBuffers
+  /** Each slot's shard key, or null when free. */
+  private keys: Array<string | null> = []
+  /** Each slot's hidden shard (its size cull entry), or null: free, or one of WorldShards' own glints. */
+  private owners: Array<FarCullEntry | null> = []
+  /** Each slot's group leader (its own slot when it leads). */
+  private lead: Int32Array
+  private free: Int32Array
+  private freeCount = 0
+  /** Slots in use, and the end of the used part (the draw range). */
+  used = 0
+  private high = 0
+  /** WorldShards' own glints' keys as last written in full: a hidden shard among them is drawn already. */
+  private culledKeys = new Set<string>()
+  private version = -1
+  /** The slots changed this frame, in all their attributes, in place, and in width. */
+  private lo = 0
+  private hi = -1
+  private posLo = 0
+  private posHi = -1
+  private sizeLo = 0
+  private sizeHi = -1
+
+  constructor(capacity = FIRST_GLINTS) {
+    this.buf = glintBuffers(capacity)
+    this.lead = new Int32Array(capacity)
+    this.free = new Int32Array(capacity)
+  }
+
+  /** One frame, after the size cull's (`cull`): see the class. Returns the buffers to draw. */
+  frame(cull: Pick<FarCull, 'entries' | 'glintsChanged'>, eye: GlintEye, now: number): GlintBuffers {
+    if (this.version !== culledGlints.version) return this.rebuild(cull, eye, now)
+    if (cull.glintsChanged) {
+      if (now - this.buf.base > GLINT_CLOCK_SPAN / 2 || this.changes(cull) > GLINT_CHANGES_MAX) return this.rebuild(cull, eye, now)
+      if (!this.update(cull, eye, now)) return this.rebuild(cull, eye, now)
     }
-    if (sizes[i] !== e.dotSteps) { sizes[i] = e.dotSteps; grew = true }
+    this.move()
+    this.flush()
+    return this.buf
   }
-  if (moved) sendPart(buf.geometry, 'position', n)
-  if (grew) sendPart(buf.geometry, 'aSteps', n)
+
+  /** How many hidden shards came or went since the last frame. */
+  private changes(cull: Pick<FarCull, 'entries'>): number {
+    let n = 0
+    for (let i = 0; i < this.high; i++) {
+      const e = this.owners[i]
+      if (e && (!e.dotted || e.glintSlot !== i)) n++
+    }
+    const list = cull.entries
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i]!
+      if (e.glint && e.dotted && e.glintSlot < 0 && e.at && !this.culledKeys.has(e.key)) n++
+    }
+    return n
+  }
+
+  /** Every glint written again: the hidden shards', then WorldShards' own not among them. Allocates; never in a steady frame. */
+  private rebuild(cull: Pick<FarCull, 'entries'>, eye: GlintEye, now: number): GlintBuffers {
+    const list: GlintShard[] = []
+    const owners: Array<FarCullEntry | null> = []
+    const hidden = new Set<string>()
+    for (const e of cull.entries) {
+      const p = e.at?.position
+      if (!e.glint || !e.dotted || !p) continue
+      hidden.add(e.key)
+      list.push({ key: e.key, centre: [p.x, p.y, p.z], color: [e.r, e.g, e.b], steps: e.dotSteps })
+      owners.push(e)
+    }
+    for (const g of culledGlints.list) if (!hidden.has(g.key)) { list.push(g); owners.push(null) }
+    // Each glint's birth and group as they stand now (the fast path keeps them in the slots alone), so writeGlints keeps them.
+    const born = new Map<string, number>(), led = new Map<string, boolean>()
+    for (let i = 0; i < this.high; i++) {
+      const k = this.keys[i]
+      if (k === null || k === undefined) continue
+      born.set(k, this.buf.base + this.buf.births[i]!)
+      led.set(k, this.lead[i] === i)
+      const e = this.owners[i]
+      if (e && e.glintSlot === i) e.glintSlot = -1
+    }
+    if (this.high > 0) { this.buf.born = born; this.buf.led = led }
+    const buf = writeGlints(list, this.buf, { now, zoom: culledGlints.zoom, eye })
+    this.buf = buf
+    const n = list.length
+    if (this.lead.length < buf.capacity) { this.lead = new Int32Array(buf.capacity); this.free = new Int32Array(buf.capacity) }
+    this.keys.length = n
+    this.owners.length = n
+    this.culledKeys.clear()
+    for (let i = 0; i < n; i++) {
+      this.keys[i] = list[i]!.key
+      const e = owners[i]!
+      this.owners[i] = e
+      if (e) e.glintSlot = i
+      else this.culledKeys.add(list[i]!.key)
+      this.lead[i] = buf.lead ? buf.lead[i]! : i
+    }
+    this.freeCount = 0
+    this.used = n
+    this.high = n
+    this.version = culledGlints.version
+    this.hi = this.posHi = this.sizeHi = -1
+    return buf
+  }
+
+  /** The fast path: frees the slots of shards shown again and fills slots for shards hidden. False when the slots ran out. */
+  private update(cull: Pick<FarCull, 'entries'>, eye: GlintEye, now: number): boolean {
+    for (let i = 0; i < this.high; i++) {
+      const e = this.owners[i]
+      if (e && (!e.dotted || e.glintSlot !== i)) this.release(i, now)
+    }
+    const list = cull.entries
+    for (let k = 0; k < list.length; k++) {
+      const e = list[k]!
+      if (!e.glint || !e.dotted || e.glintSlot >= 0 || !e.at || this.culledKeys.has(e.key)) continue
+      const i = this.freeCount > 0 ? this.free[--this.freeCount]! : this.high < this.buf.capacity ? this.high++ : -1
+      if (i < 0) return false
+      this.place(i, e, eye, now)
+    }
+    if (this.buf.geometry.drawRange.count !== this.high) this.buf.geometry.setDrawRange(0, this.high)
+    this.buf.count = this.high
+    return true
+  }
+
+  /** Slot `i` given up: its width 0 (not drawn), and its group handed to the lowest key left in it if it led. */
+  private release(i: number, now: number): void {
+    const e = this.owners[i]
+    if (e && e.glintSlot === i) e.glintSlot = -1
+    this.keys[i] = null
+    this.owners[i] = null
+    this.buf.sizes[i] = 0
+    this.mark(i)
+    this.free[this.freeCount++] = i
+    this.used--
+    if (this.lead[i] !== i) return
+    let next = -1
+    for (let j = 0; j < this.high; j++) {
+      const kj = this.keys[j]
+      if (kj !== null && this.lead[j] === i && (next < 0 || kj < this.keys[next]!)) next = j
+    }
+    if (next < 0) return
+    for (let j = 0; j < this.high; j++) if (this.keys[j] !== null && this.lead[j] === i) this.lead[j] = next
+    this.leads(next, now)
+  }
+
+  /** Slot `i` leads its group from `now`: its catch lines, its flare easing in. */
+  private leads(i: number, now: number): void {
+    const key = this.keys[i]!
+    const c = catchesOf(key)
+    const k = i * 4
+    this.buf.catches[0].set(c.subarray(0, 4), k)
+    this.buf.catches[1].set(c.subarray(4, 8), k)
+    this.buf.catches[2].set(c.subarray(8, 12), k)
+    this.buf.births[i] = now - this.buf.base
+    this.mark(i)
+    glintsRampUntil(now + GLINT_RAMP_MS)
+  }
+
+  /** A hidden shard's glint in slot `i`: where it is, its colour and width, and its group (the first leader within GROUP_PX, or its own). */
+  private place(i: number, e: FarCullEntry, eye: GlintEye, now: number): void {
+    const b = this.buf
+    const p = e.at!.position
+    const j = i * 3
+    b.positions[j] = p.x; b.positions[j + 1] = p.y; b.positions[j + 2] = p.z
+    b.colors[j] = e.r; b.colors[j + 1] = e.g; b.colors[j + 2] = e.b
+    b.sizes[i] = e.dotSteps
+    this.keys[i] = e.key
+    this.owners[i] = e
+    e.glintSlot = i
+    this.used++
+    let leader = -1
+    if (eye.radPerPx > 0) {
+      const near = Math.cos(eye.radPerPx * GROUP_PX)
+      let dx = p.x - eye.x, dy = p.y - eye.y, dz = p.z - eye.z
+      const len = Math.sqrt(dx * dx + dy * dy + dz * dz)
+      if (len > 0) {
+        dx /= len; dy /= len; dz /= len
+        const pos = b.positions
+        for (let o = 0; o < this.high; o++) {
+          if (o === i || this.keys[o] === null || this.lead[o] !== o) continue
+          const ox = pos[o * 3]! - eye.x, oy = pos[o * 3 + 1]! - eye.y, oz = pos[o * 3 + 2]! - eye.z
+          const ol = Math.sqrt(ox * ox + oy * oy + oz * oz)
+          if (ol > 0 && (dx * ox + dy * oy + dz * oz) / ol >= near) { leader = o; break }
+        }
+      }
+    }
+    if (leader >= 0) {
+      this.lead[i] = leader
+      const k = i * 4
+      b.catches[0].set(NO_CATCH, k)
+      b.catches[1].set(NO_CATCH, k)
+      b.catches[2].set(NO_CATCH, k)
+      b.births[i] = now - b.base
+      this.mark(i)
+    } else {
+      this.lead[i] = i
+      this.leads(i, now)
+    }
+  }
+
+  /** Each hidden shard's glint moved to where its shard is now, and sized as it is on screen. */
+  private move(): void {
+    const pos = this.buf.positions
+    const sizes = this.buf.sizes
+    for (let i = 0; i < this.high; i++) {
+      const e = this.owners[i]
+      const p = e?.at?.position
+      if (!e || !p) continue
+      const j = i * 3
+      if (pos[j] !== Math.fround(p.x) || pos[j + 1] !== Math.fround(p.y) || pos[j + 2] !== Math.fround(p.z)) {
+        pos[j] = p.x; pos[j + 1] = p.y; pos[j + 2] = p.z
+        if (i < this.posLo || this.posHi < 0) this.posLo = i
+        this.posHi = i
+      }
+      if (sizes[i] !== e.dotSteps) {
+        sizes[i] = e.dotSteps
+        if (i < this.sizeLo || this.sizeHi < 0) this.sizeLo = i
+        this.sizeHi = i
+      }
+    }
+  }
+
+  private mark(i: number): void {
+    if (this.hi < 0 || i < this.lo) this.lo = i
+    if (i > this.hi) this.hi = i
+  }
+
+  /** Sends the slots changed this frame: one range per attribute, nothing when nothing changed. */
+  private flush(): void {
+    const g = this.buf.geometry
+    if (this.hi >= 0) for (const name of ATTRS) sendRange(g, name, this.lo, this.hi)
+    if (this.posHi >= 0 && (this.hi < 0 || this.posLo < this.lo || this.posHi > this.hi)) sendRange(g, 'position', this.hi < 0 ? this.posLo : Math.min(this.lo, this.posLo), Math.max(this.hi, this.posHi))
+    if (this.sizeHi >= 0 && (this.hi < 0 || this.sizeLo < this.lo || this.sizeHi > this.hi)) sendRange(g, 'aSteps', this.hi < 0 ? this.sizeLo : Math.min(this.lo, this.sizeLo), Math.max(this.hi, this.sizeHi))
+    this.hi = this.posHi = this.sizeHi = -1
+  }
+
+  /** Slot `i`'s key, or null (for the tests). */
+  keyAt(i: number): string | null {
+    return this.keys[i] ?? null
+  }
+
+  /** Slot `i`'s leader (for the tests). */
+  leaderOf(i: number): number {
+    return this.lead[i]!
+  }
 }
 
-function sendPart(geometry: BufferGeometry, name: string, n: number): void {
+/** Each attribute's one update range, reused frame to frame (BufferAttribute.addUpdateRange makes a new one each call). */
+const ranges = new WeakMap<BufferAttribute, { start: number; count: number }>()
+
+/** Sends slots `lo` to `hi` of attribute `name`, and only those. */
+function sendRange(geometry: BufferGeometry, name: string, lo: number, hi: number): void {
   const attr = geometry.getAttribute(name) as BufferAttribute
-  attr.clearUpdateRanges()
-  attr.addUpdateRange(0, n * attr.itemSize)
+  let r = ranges.get(attr)
+  if (!r) ranges.set(attr, (r = { start: 0, count: 0 }))
+  r.start = lo * attr.itemSize
+  r.count = (hi - lo + 1) * attr.itemSize
+  const list = attr.updateRanges
+  if (list.length !== 1 || list[0] !== r) { list.length = 0; list.push(r) }
   attr.needsUpdate = true
-}
-
-/**
- * One frame of the glints, after the size cull's (`changed`: its hidden set
- * changed): written again in full when that set or WorldShards' glints
- * changed (`seen` keeps which of those it last wrote), else only moved.
- * Returns the buffers to draw.
- */
-export function glintsFrame(cull: Pick<FarCull, 'dots' | 'dotCount'>, changed: boolean, buf: GlintBuffers, eye: GlintEye, now: number, seen: { version: number }): GlintBuffers {
-  if (changed || seen.version !== culledGlints.version) {
-    seen.version = culledGlints.version
-    return writeGlints(glintList(cull, culledGlints.list), buf, { now, zoom: culledGlints.zoom, eye })
-  }
-  moveGlints(cull, buf)
-  return buf
 }
 
 /**
@@ -564,13 +785,13 @@ export function glintsFrame(cull: Pick<FarCull, 'dots' | 'dotCount'>, changed: b
  * the ramp's clock (whole ms from the last write, glintClock), how many
  * block shells there are (blockShells.ts), and once, the GPU's largest point.
  */
-export function glintFitter(material: ShaderMaterial, buf: { readonly current: GlintBuffers | null }): (renderer: WebGLRenderer) => void {
+export function glintFitter(material: ShaderMaterial, glints: { readonly current: FarGlints | null }): (renderer: WebGLRenderer) => void {
   let asked = false
   const clock = material.uniforms.uNow!
-  const shells = material.uniforms.uBlockShellCount!
+  const shells = material.uniforms.uBlockCount!
   return (renderer: WebGLRenderer) => {
     sizeDisc(material, renderer.getPixelRatio(), renderer.getSize(canvasSize).y)
-    clock.value = glintClock(performance.now(), buf.current?.base ?? 0)
+    clock.value = glintClock(performance.now(), glints.current?.buf.base ?? 0)
     shells.value = blockShells.count
     if (asked) return
     asked = true

@@ -21,10 +21,15 @@
  * Never hidden: the shard EDIT is moving, the tutorial's own shards, and a
  * shard being born (decoding in), whose animation is the point.
  *
- * A hidden shard is drawn as one dot in its own colour (the mean of its
- * vertices'), all of them in one points draw (FarShardDots.tsx), rebuilt only
- * when the set of hidden shards changes. DECK-0003 §1.15 asks a reader to keep
- * every point visible; a dot for a shard under two pixels keeps it in sight.
+ * A hidden world shard (WorldShards; `glint`) is drawn as one glint in its
+ * own colour (the mean of its vertices'), from the frame it is hidden
+ * (FarShardGlints.tsx; owner, 2026-12-17: "the shards are too small to draw
+ * at 2^14"): the glints find who came and went when `glintsChanged` says the
+ * set moved, and keep a slot each. A hidden seed (WorldSeeds) is drawn as one
+ * dot, as every hidden shard was before; the dots are one points draw
+ * (FarShardDots.tsx), rebuilt only when the set of dotted seeds changes.
+ * DECK-0003 §1.15 asks a reader to keep every point visible; a glint or a dot
+ * for a shard under two pixels keeps it in sight.
  *
  * Between full detail and the dot, a ladder by the same measure (owner,
  * 2026-11-30: "at 2^15 zoom the framerate is unaffected, but at any zoom below
@@ -136,6 +141,13 @@ export interface FarCullEntry {
   hidden: boolean
   /** Drawn as a dot: hidden by this pass while its positioned group is drawn. */
   dotted: boolean
+  /**
+   * A world shard's (WorldShards): while dotted it is drawn as a glint
+   * (FarShardGlints.tsx), not in `dots`. A seed's is not, and keeps its dot.
+   */
+  glint: boolean
+  /** Its glint's slot in the glints' buffers while it has one, else -1 (FarGlints owns it). */
+  glintSlot: number
   /** Its form now (TIER_FULL..TIER_DOT). */
   tier: Tier
   /** Whether its `lodDetail` objects (the vertex dots) are shown: true only at FULL. */
@@ -167,7 +179,7 @@ export interface FarCullEntry {
 /** A fresh entry, with nothing attached yet. */
 export function farCullEntry(key: string): FarCullEntry {
   return {
-    key, container: undefined, group: null, at: null, drawn: null, shard: null, scale: 1, ownUnits: 0, places: false, measuredUnits: 0, measured: false, moving: false, birth: undefined, dotSteps: DOT_STEPS_MIN, speckless: false, r: 1, g: 1, b: 1, hidden: false, dotted: false,
+    key, container: undefined, group: null, at: null, drawn: null, shard: null, scale: 1, ownUnits: 0, places: false, measuredUnits: 0, measured: false, moving: false, birth: undefined, dotSteps: DOT_STEPS_MIN, speckless: false, r: 1, g: 1, b: 1, hidden: false, dotted: false, glint: false, glintSlot: -1,
     tier: TIER_FULL, detail: true, boxable: false, boxMeasured: false, bx0: 0, by0: 0, bz0: 0, bx1: 0, by1: 0, bz1: 0, fr: 1, fg: 1, fb: 1, fade: 0, boxed: false, form: undefined, cut: undefined,
   }
 }
@@ -377,12 +389,15 @@ export class FarCull {
   /** The shards drawn as boxes (or fading as one), as `dots`: the first `boxCount`. */
   readonly boxes: Array<FarCullEntry | null> = []
   boxCount = 0
+  /** Whether the last frame changed the set of glint shards (`glint`) that are dotted: the glints then look for who came and went. */
+  glintsChanged = false
   /** Whether the last frame changed the set drawn as boxes (their colours and count are written again). */
   boxesChanged = false
   private turn = 0
   private unmeasuredTurn = 0
   private boxTurn = 0
   private stale = false
+  private glintsStale = false
   private boxesStale = false
   /** The last frame's time, in whole ms: how far a fade moves. */
   private lastMs = -1
@@ -397,7 +412,7 @@ export class FarCull {
     if (i < 0) return
     const last = this.entries.pop()!
     if (i < this.entries.length) this.entries[i] = last
-    if (e.dotted) this.stale = true
+    if (e.dotted) { if (e.glint) this.glintsStale = true; else this.stale = true }
     if (e.boxed) this.boxesStale = true
     shownAgain(e)
   }
@@ -419,7 +434,8 @@ export class FarCull {
   /**
    * One frame: every shard's form for the camera at `eye` (nextTier), and
    * true when the set drawn as dots changed (the dot list is then rebuilt;
-   * `boxesChanged` says the same of the boxes). Each
+   * `boxesChanged` says the same of the boxes, `glintsChanged` of the glint
+   * shards hidden). Each
    * shard's centre is its positioned group's position, in the same frame as
    * the camera (the scene's root group, which has no transform).
    *
@@ -433,6 +449,8 @@ export class FarCull {
     const list = this.entries
     this.measureSome()
     let changed = this.stale
+    let glintsChanged = this.glintsStale
+    this.glintsStale = false
     let boxesChanged = this.boxesStale
     this.stale = false
     this.boxesStale = false
@@ -447,7 +465,7 @@ export class FarCull {
       const at = e.at
       // Its groups gone (taken down, the refs let go before the entry is): no dot or box for it.
       if (!at || !e.group) {
-        if (e.dotted) { e.dotted = false; changed = true }
+        if (e.dotted) { e.dotted = false; if (e.glint) glintsChanged = true; else changed = true }
         if (e.boxed) { e.boxed = false; e.fade = 0; boxesChanged = true }
         continue
       }
@@ -494,13 +512,14 @@ export class FarCull {
       const drawn = at.visible !== false
       // A shard that shows nothing gets no dot either (noFarSpeck).
       const dotted = tier === TIER_DOT && drawn && !e.speckless
-      if (dotted !== e.dotted) { e.dotted = dotted; changed = true }
+      if (dotted !== e.dotted) { e.dotted = dotted; if (e.glint) glintsChanged = true; else changed = true }
       const boxed = fade > 0 && drawn
       if (boxed !== e.boxed) { e.boxed = boxed; boxesChanged = true }
     }
     if (changed) this.dotCount = collect(list, this.dots, this.dotCount, false)
     if (boxesChanged) this.boxCount = collect(list, this.boxes, this.boxCount, true)
     this.boxesChanged = boxesChanged
+    this.glintsChanged = glintsChanged
     return changed
   }
 
@@ -600,7 +619,7 @@ function shownAgain(e: FarCullEntry): void {
 function collect(list: readonly FarCullEntry[], out: Array<FarCullEntry | null>, was: number, boxes: boolean): number {
   let n = 0
   for (let i = 0; i < list.length; i++) {
-    if (!(boxes ? list[i].boxed : list[i].dotted)) continue
+    if (!(boxes ? list[i].boxed : list[i].dotted && !list[i].glint)) continue
     if (n < out.length) out[n] = list[i]
     else out.push(list[i])
     n++

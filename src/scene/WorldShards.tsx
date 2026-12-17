@@ -382,7 +382,7 @@ export function WorldShards({ axes }: Props): JSX.Element | null {
 
   return (
     <>
-      {placed.map((w) => <PlacedShard key={w.key} w={w} birth={births[w.key]} moving={w.key === moving} occludes hidden={nearEdge(w) > reach} cull />)}
+      {placed.map((w) => <PlacedShard key={w.key} w={w} birth={births[w.key]} moving={w.key === moving} occludes hidden={nearEdge(w) > reach} cull glint />)}
     </>
   )
 }
@@ -454,7 +454,7 @@ export function keptWithin(placed: PlacedShardDraw[], reach: number, max: number
  * (BuildOccluders), except the one EDIT is moving, and take no taps while
  * dimmed, so a tap reaches what is behind them.
  */
-export function PlacedShard({ w, birth, moving = false, tappable = true, drawnRef, occludes = false, hidden: farHidden = false, cull = false }: { w: PlacedShardDraw; birth: number | undefined; moving?: boolean; tappable?: boolean; drawnRef?: (g: Group | null) => void; occludes?: boolean; hidden?: boolean; cull?: boolean }): JSX.Element {
+export function PlacedShard({ w, birth, moving = false, tappable = true, drawnRef, occludes = false, hidden: farHidden = false, cull = false, glint = false }: { w: PlacedShardDraw; birth: number | undefined; moving?: boolean; tappable?: boolean; drawnRef?: (g: Group | null) => void; occludes?: boolean; hidden?: boolean; cull?: boolean; glint?: boolean }): JSX.Element {
   // Step 1's green box is drawn by the tour's own mark in its place (scene/TutorialTarget.tsx).
   const hidden = farHidden || drawnByMark(w.key)
   // A landing moves the anchor, and with it every shard's centre: only this
@@ -464,7 +464,7 @@ export function PlacedShard({ w, birth, moving = false, tappable = true, drawnRe
   // that places nothing, and this render's centre for one that does.
   const told = useRef(w.centre)
   told.current = budgetCentre(told.current, w.centre, w.shard)
-  const far = useFarCull(cull, w, moving, birth, drawnRef)
+  const far = useFarCull(cull, w, moving, birth, drawnRef, glint)
   return (
     // Hidden: past the reach, kept mounted (WorldShards keptReach) and drawn nowhere, taking no taps.
     <group ref={far.at} position={w.centre} visible={!hidden}>
@@ -583,7 +583,7 @@ export function shardHitCell(ray: Ray, drawn: Object3D, camera?: Camera): Positi
  * draws (handed on to `drawnRef` as well); `entry`, while `on`, is what
  * FarLod hands down.
  */
-function useFarCull(on: boolean, w: PlacedShardDraw, moving: boolean, birth: number | undefined, drawnRef: ((g: Group | null) => void) | undefined): { at: (g: Group | null) => void; group: (g: Group | null) => void; drawn: (g: Group | null) => void; entry: FarCullEntry | null } {
+function useFarCull(on: boolean, w: PlacedShardDraw, moving: boolean, birth: number | undefined, drawnRef: ((g: Group | null) => void) | undefined, glint = false): { at: (g: Group | null) => void; group: (g: Group | null) => void; drawn: (g: Group | null) => void; entry: FarCullEntry | null } {
   const entry = useRef<FarCullEntry | null>(null)
   entry.current ??= farCullEntry(w.key)
   const e = entry.current
@@ -593,6 +593,8 @@ function useFarCull(on: boolean, w: PlacedShardDraw, moving: boolean, birth: num
     e.scale = w.scale
     e.moving = moving
     e.birth = birth
+    // Hidden, a world shard is a glint; a seed keeps its dot (farCull.ts).
+    e.glint = glint
     setShard(e, w.shard, farCullUnits(w.shard))
     setForm(e, w.pose, w.clip)
   })

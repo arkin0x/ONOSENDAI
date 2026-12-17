@@ -1,5 +1,6 @@
 /**
- * farCullAlloc.test.ts: a frame of the size cull and its dots allocates
+ * farCullAlloc.test.ts: a frame of the size cull and its dots (a hidden seed's; a
+ * hidden world shard's glint is farGlintsAlloc.test.ts's) allocates
  * nothing (scene/farCull.ts, scene/FarShardDots.tsx).
  *
  * In a file of its own: the other tests give the pass shapes it never sees in

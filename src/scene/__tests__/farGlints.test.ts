@@ -17,16 +17,16 @@ import { setGuideBags } from '../../tutorial/guideBags'
 import { useShards } from '../../store/useShards'
 import { useMutes } from '../../store/useMutes'
 import { createElement } from 'react'
-import { Group, type BufferAttribute, type Points } from 'three'
+import { Euler, Group, Quaternion, Vector3, type BufferAttribute, type Points } from 'three'
 import { projScaleOf } from '../../lib/markerSize'
 import { r3fRoot } from '../../test/r3fRoot'
 import { FOV } from '../camera'
 import { DOT_STEP_PX, DOT_STEPS_MIN, FarCull, farCullEntry, setShard, shardColour, type FarCullEntry } from '../farCull'
-import { FIRST_GLINTS, GLINT_CLOCK_SPAN, glintList, glintsFrame, moveGlints, publishCulledGlints, GLINT_FLARE_GLSL, GLINT_RAMP_MS, GROUP_PX, glintClock, MAX_CATCHES, STAR_PX, glintBuffers, glintCatches, glintFlare, glintMaterial, glintRamp, groupGlints, writeGlints, type GlintBuffers, type GlintEye, type GlintShard } from '../FarShardGlints'
+import { FIRST_GLINTS, FarGlints, GLINT_CHANGES_MAX, GLINT_CLOCK_SPAN, publishCulledGlints, GLINT_FLARE_GLSL, GLINT_RAMP_MS, GROUP_PX, glintClock, MAX_CATCHES, STAR_PX, glintBuffers, glintCatches, glintFlare, glintMaterial, glintRamp, groupGlints, writeGlints, type GlintBuffers, type GlintEye, type GlintShard } from '../FarShardGlints'
 import { glintsRamping } from '../glintRamp'
 import { FarShardDots } from '../FarShardDots'
 import { DOTS_ORDER } from '../shardFaces'
-import { GLINT_LIFT_GLSL, MAX_BLOCK_SHELLS, blockShells, liftedGlint, shellRadius } from '../blockShells'
+import { GLINT_LIFT_GLSL, MAX_BLOCK_SHELLS, blockShells, glintLiftShare } from '../blockShells'
 import { farCullDoublings } from '../TapTarget'
 import { culledForSize, drawableShards, farCullUnits, farGlintShards, nearEdge, placeShard } from '../WorldShards'
 
@@ -560,11 +560,12 @@ describe('a frame', () => {
  */
 const REAL_EXTENTS = [2, 4, 8, 13, 24, 32, 46]
 
-/** A size-cull entry for `shard` placed at `centre` (render frame) at `scale`, as PlacedShard makes one. */
-function liveEntry(cull: FarCull, key: string, shard: ShardModel, centre: readonly [number, number, number], scale: number): FarCullEntry {
+/** A world shard's size-cull entry (a glint when hidden) for `shard` placed at `centre` (render frame) at `scale`, as PlacedShard makes one. */
+function liveEntry(cull: FarCull, key: string, shard: ShardModel, centre: readonly [number, number, number], scale: number, glint = true): FarCullEntry {
   const e = farCullEntry(key)
   setShard(e, shard, farCullUnits(shard))
   e.scale = scale
+  e.glint = glint
   const at = new Group(), group = new Group(), drawn = new Group()
   at.position.set(centre[0], centre[1], centre[2])
   group.add(drawn); at.add(group)
@@ -573,47 +574,59 @@ function liveEntry(cull: FarCull, key: string, shard: ShardModel, centre: readon
   return e
 }
 
-describe('the hand-off from a shard to its glint', () => {
-  const PROJ = projScaleOf(900, FOV)
+/** The keys with a glint now, by slot. */
+function glintKeys(g: FarGlints): string[] {
+  const out: string[] = []
+  for (let i = 0; i < g.buf.capacity; i++) { const k = g.keyAt(i); if (k !== null) out.push(k) }
+  return out
+}
 
-  it('is at 2 px across on screen: the frame a shard\'s drawing is hidden, its glint is in the list, as wide as it was', () => {
+const PROJ = projScaleOf(900, FOV)
+const eyeAt = (z: number): GlintEye => ({ x: 0, y: 0, z, radPerPx: 1 / PROJ })
+
+describe('the hand-off from a shard to its glint', () => {
+  it('is at 2 px across on screen: the frame a shard\'s drawing is hidden, its glint is drawn, as wide as it was', () => {
+    publishCulledGlints([], undefined)
     for (const extent of REAL_EXTENTS) {
       const cull = new FarCull()
+      const g = new FarGlints()
       const shard = cube(`h${extent}`, extent)
       const e = liveEntry(cull, 'k', shard, [0, 0, 0], 2 ** -12)
       const r = farCullUnits(shard) * 2 ** -12
       let handed = -1
-      // The camera backing away, a little each frame.
-      for (let d = r * 2; d < r * PROJ * 4; d *= 1.01) {
-        const changed = cull.frame({ x: 0, y: 0, z: d }, PROJ, 100_000)
-        const list = glintList(cull, [])
+      // The camera backing away, a little each frame, then coming back.
+      const ds: number[] = []
+      for (let d = r * 2; d < r * PROJ * 4; d *= 1.01) ds.push(d)
+      for (const d of [...ds, ...ds.reverse()]) {
+        cull.frame({ x: 0, y: 0, z: d }, PROJ, 100_000)
+        g.frame(cull, eyeAt(d), 1000)
         const across = (2 * r * PROJ) / d
-        expect(list.some((g) => g.key === 'k'), `glint at ${across.toFixed(2)} px`).toBe(e.hidden)
+        expect(glintKeys(g).includes('k'), `glint at ${across.toFixed(2)} px`).toBe(e.hidden)
         expect(e.group!.visible).toBe(!e.hidden)
         if (e.hidden && handed < 0) {
           handed = across
-          expect(changed).toBe(true)
-          expect(list[0]!.steps).toBe(DOT_STEPS_MIN)
+          expect(g.buf.sizes[e.glintSlot]).toBe(DOT_STEPS_MIN)
         }
       }
       expect(handed, `extent ${extent}`).toBeLessThan(2)
       expect(handed).toBeGreaterThan(1.97)
+      expect(g.used).toBe(0)
     }
   })
 
   it('leaves no gap at any zoom for real sizes: each shard is drawn at 2 px or more, or is a glint, never both', () => {
-    // From the closest VIEW orbit to the furthest, 2^0 to 2^40.
     for (const d of [2, 8, 24, 96]) {
       for (let scaleExp = 0; scaleExp <= 40; scaleExp++) {
         const items = REAL_EXTENTS.map((x) => item(`r${x}`, cube(`r${x}`, x)))
         const cull = new FarCull()
+        const g = new FarGlints()
         const mounted = drawableShards(items, anchor, 0, scaleExp, axes, REACH)
         const entries = mounted.map((w) => liveEntry(cull, w.key, w.shard, w.centre, w.scale))
-        const culled = farGlintShards(items, anchor, 0, scaleExp, axes, REACH)
-        // The camera `d` cells from the anchor's cell, looking at it; twice, as the cull settles in a frame.
-        cull.frame({ x: 0, y: 0, z: d }, PROJ, 100_000)
-        cull.frame({ x: 0, y: 0, z: d }, PROJ, 100_000)
-        const glints = new Set(glintList(cull, culled).map((g) => g.key))
+        publishCulledGlints(farGlintShards(items, anchor, 0, scaleExp, axes, REACH), scaleExp)
+        // The camera `d` cells from the anchor's cell, looking at it; twice, the second on the fast path.
+        for (let f = 0; f < 2; f++) { cull.frame({ x: 0, y: 0, z: d }, PROJ, 100_000); g.frame(cull, eyeAt(d), 1000 + f) }
+        const glints = new Set(glintKeys(g))
+        expect(glints.size).toBe(g.used)
         for (const w of items) {
           const e = entries.find((x) => x.key === w.key)
           const drawn = e !== undefined && !e.hidden
@@ -631,12 +644,15 @@ describe('the hand-off from a shard to its glint', () => {
 
   it('happens for a town\'s shards between 2^7 and 2^12 from a VIEW orbit, so at 2^13 and 2^14 they are all glints', () => {
     const items = REAL_EXTENTS.map((x) => item(`t${x}`, cube(`t${x}`, x)))
-    // A VIEW orbit 24 cells out (camera.ts ORBIT_MAX_DISTANCE is 96).
     const glintsAt = (scaleExp: number): number => {
       const cull = new FarCull()
+      const g = new FarGlints()
       for (const w of drawableShards(items, anchor, 0, scaleExp, axes, REACH)) liveEntry(cull, w.key, w.shard, w.centre, w.scale)
+      publishCulledGlints(farGlintShards(items, anchor, 0, scaleExp, axes, REACH), scaleExp)
+      // A VIEW orbit 24 cells out (camera.ts ORBIT_MAX_DISTANCE is 96).
       cull.frame({ x: 0, y: 0, z: 24 }, PROJ, 100_000)
-      return glintList(cull, farGlintShards(items, anchor, 0, scaleExp, axes, REACH)).length
+      g.frame(cull, eyeAt(24), 1000)
+      return g.used
     }
     expect(glintsAt(4)).toBe(0)
     expect(glintsAt(13)).toBe(items.length)
@@ -645,80 +661,229 @@ describe('the hand-off from a shard to its glint', () => {
     expect(farGlintShards(items, anchor, 0, 14, axes, REACH)).toEqual([])
   })
 
-  it('moves a hidden shard\'s glint with it, and sizes it as the shard is on screen, sending only those two', () => {
+  it('a seed keeps its plain dot: only a world shard is a glint', () => {
+    publishCulledGlints([], undefined)
     const cull = new FarCull()
-    const e = liveEntry(cull, 'm', cube('m', 8), [0, 0, 0], 2 ** -14)
+    const g = new FarGlints()
+    const shard = liveEntry(cull, 'shard', cube('s1', 4), [0, 0, 0], 2 ** -20)
+    const seed = liveEntry(cull, 'seed', cube('s2', 4), [1, 0, 0], 2 ** -20, false)
+    expect(cull.frame({ x: 0, y: 0, z: 30 }, PROJ, 100_000)).toBe(true)
+    expect(cull.glintsChanged).toBe(true)
+    g.frame(cull, eyeAt(30), 1000)
+    expect([shard.hidden, seed.hidden]).toEqual([true, true])
+    expect(cull.dots.slice(0, cull.dotCount)).toEqual([seed])
+    expect(glintKeys(g)).toEqual(['shard'])
+    // Nothing moved: neither set changed.
+    expect(cull.frame({ x: 0, y: 0, z: 30 }, PROJ, 100_000)).toBe(false)
+    expect(cull.glintsChanged).toBe(false)
+  })
+
+  it('moves a hidden shard\'s glint with it, sending only its place, and only its slot', () => {
+    publishCulledGlints([], undefined)
+    const cull = new FarCull()
+    const g = new FarGlints()
+    for (let i = 0; i < 8; i++) liveEntry(cull, `m${i}`, cube(`m${i}`, 8), [i * 0.5, 0, 0], 2 ** -14)
     cull.frame({ x: 0, y: 0, z: 30 }, PROJ, 100_000)
-    let buf = glintBuffers(4)
-    buf = glintsFrame(cull, true, buf, { x: 0, y: 0, z: 30, radPerPx: 1 / PROJ }, 1000, { version: -1 })
-    expect(buf.count).toBe(1)
-    const ver = (a: string) => (buf.geometry.getAttribute(a) as BufferAttribute).version
-    const before = Object.fromEntries(ATTRS.map((a) => [a, ver(a)]))
+    g.frame(cull, eyeAt(30), 1000)
+    expect(g.used).toBe(8)
+    const attr = (a: string) => g.buf.geometry.getAttribute(a) as BufferAttribute
+    const before = Object.fromEntries(ATTRS.map((a) => [a, attr(a).version]))
+    const e = cull.entries[3]!
     e.at!.position.set(1, 2, 3)
-    moveGlints(cull, buf)
-    expect([...buf.positions.subarray(0, 3)]).toEqual([1, 2, 3])
-    expect(ver('position')).toBe(before.position! + 1)
-    for (const a of ATTRS) if (a !== 'position') expect(ver(a), a).toBe(before[a])
-    moveGlints(cull, buf)
-    expect(ver('position')).toBe(before.position! + 1)
+    cull.frame({ x: 0, y: 0, z: 30 }, PROJ, 100_000)
+    g.frame(cull, eyeAt(30), 1016)
+    const j = e.glintSlot * 3
+    expect([...g.buf.positions.subarray(j, j + 3)]).toEqual([1, 2, 3])
+    expect(attr('position').version).toBe(before.position! + 1)
+    expect(attr('position').updateRanges).toEqual([{ start: j, count: 3 }])
+    for (const a of ATTRS) if (a !== 'position') expect(attr(a).version, a).toBe(before[a])
+    g.frame(cull, eyeAt(30), 1032)
+    expect(attr('position').version).toBe(before.position! + 1)
   })
 
   it('draws a shard both hidden and handed over by WorldShards once', () => {
     const cull = new FarCull()
+    const g = new FarGlints()
     liveEntry(cull, 'same', cube('same', 4), [0, 0, 0], 2 ** -20)
+    publishCulledGlints([{ key: 'same', centre: [0, 0, 0], color: [1, 1, 1] }, { key: 'other', centre: [1, 0, 0], color: [1, 1, 1] }], 20)
     cull.frame({ x: 0, y: 0, z: 30 }, PROJ, 100_000)
-    const list = glintList(cull, [{ key: 'same', centre: [0, 0, 0], color: [1, 1, 1] }, { key: 'other', centre: [1, 0, 0], color: [1, 1, 1] }])
-    expect(list.map((g) => g.key)).toEqual(['same', 'other'])
+    g.frame(cull, eyeAt(30), 1000)
+    expect(glintKeys(g).sort()).toEqual(['other', 'same'])
+  })
+})
+
+describe('shards crossing 2 px a few at a time (the fast path)', () => {
+  /** 20 shards in a stack the camera sees as one spot, the first 5 small (always glints here), the rest big (drawn again at MID); and 4 apart, 2 small and 2 big. */
+  function scene() {
+    publishCulledGlints([], undefined)
+    const cull = new FarCull()
+    const g = new FarGlints()
+    const big = cube('big', 46), small = cube('small', 2)
+    const list: FarCullEntry[] = []
+    for (let i = 0; i < 20; i++) list.push(liveEntry(cull, `stack${String(i).padStart(2, '0')}`, i < 5 ? small : big, [i * 1e-7, 0, 0], 2 ** -15))
+    const apart: Array<[number, number]> = [[-0.9, 0.3], [0.9, 0.3], [-0.3, 0], [0.3, 0]]
+    apart.forEach(([x, y], i) => list.push(liveEntry(cull, `apart${i}`, i < 2 ? small : big, [x, y, 0], 2 ** -15)))
+    return { cull, g, list }
+  }
+  /** Where a big one (extent 46 at 2^-16) is 5 px across: drawn again (over SHOW_ABOVE_PX), the small ones well under 2. */
+  const MID = (2 * farCullUnits(cube('x', 46)) * 2 ** -15 * PROJ) / 5
+  /** Far enough out that every one is hidden, and the apart ones are each more than GROUP_PX from the rest. */
+  const FAR = 40
+
+  it('keeps every other glint in its slot, with its birth and group, as the big ones go and come back', () => {
+    const { cull, g, list } = scene()
+    // Far: everything hidden, written once in full and grouped.
+    cull.frame({ x: 0, y: 0, z: FAR }, PROJ, 100_000)
+    g.frame(cull, eyeAt(FAR), 1000)
+    expect(g.used).toBe(24)
+    const slots = list.map((e) => e.glintSlot)
+    const births = slots.map((i) => g.buf.births[i]!)
+    // The stack is one group, led by its lowest key; the apart ones lead themselves.
+    const stackLead = g.leaderOf(list[0]!.glintSlot)
+    for (let i = 0; i < 20; i++) expect(g.leaderOf(list[i]!.glintSlot)).toBe(stackLead)
+    for (let i = 20; i < 24; i++) expect(g.leaderOf(list[i]!.glintSlot)).toBe(list[i]!.glintSlot)
+    // Nearer: the big ones are drawn again (or stay glints), the small stay hidden; the small 5 of each half come and go below.
+    const small = list.filter((e) => e.ownUnits < 10)
+    const big = list.filter((e) => e.ownUnits >= 10)
+    cull.frame({ x: 0, y: 0, z: MID }, PROJ, 100_000)
+    g.frame(cull, eyeAt(MID), 2000)
+    // The fast path: the clock's base is the full write's.
+    expect(g.buf.base).toBe(1000)
+    expect(big.every((e) => !e.hidden && e.glintSlot < 0)).toBe(true)
+    expect(small.every((e) => e.hidden && e.glintSlot >= 0)).toBe(true)
+    // The small ones kept their slots and births.
+    for (const e of small) {
+      const k = list.indexOf(e)
+      expect(e.glintSlot).toBe(slots[k])
+      expect(g.buf.births[e.glintSlot]).toBe(births[k])
+    }
+    // The stack's leader (stack00, small) stays and still leads the small ones left in its stack.
+    expect(g.leaderOf(list[0]!.glintSlot)).toBe(list[0]!.glintSlot)
+    for (let i = 1; i < 5; i++) expect(g.leaderOf(list[i]!.glintSlot)).toBe(list[0]!.glintSlot)
+    // Back out: the big ones come back into free slots and join the stack's leader, with no catch lines of their own.
+    cull.frame({ x: 0, y: 0, z: FAR }, PROJ, 100_000)
+    g.frame(cull, eyeAt(FAR), 3000)
+    expect(g.used).toBe(24)
+    expect(g.buf.base).toBe(1000)
+    for (let i = 5; i < 20; i++) {
+      const s = list[i]!.glintSlot
+      expect(g.leaderOf(s)).toBe(list[0]!.glintSlot)
+      expect(g.buf.catches[0][s * 4 + 3]).toBe(0)
+    }
+    // Apart, each big one leads itself again, easing in from its new birth.
+    for (let i = 22; i < 24; i++) {
+      const s = list[i]!.glintSlot
+      expect(g.leaderOf(s)).toBe(s)
+      expect(g.buf.births[s]).toBe(3000 - g.buf.base)
+    }
+  })
+
+  it('hands a group to the lowest key left in it when its leader is drawn again, easing its flare in', () => {
+    publishCulledGlints([], undefined)
+    const cull = new FarCull()
+    const g = new FarGlints()
+    const small = cube('ls', 2), big = cube('lb', 46)
+    // The leader (lowest key) is big: it comes back first.
+    const lead = liveEntry(cull, 'a0', big, [0, 0, 0], 2 ** -15)
+    const rest = [1, 2, 3].map((i) => liveEntry(cull, `a${i}`, small, [i * 1e-7, 0, 0], 2 ** -15))
+    cull.frame({ x: 0, y: 0, z: FAR }, PROJ, 100_000)
+    g.frame(cull, eyeAt(FAR), 1000)
+    expect(g.leaderOf(rest[0]!.glintSlot)).toBe(lead.glintSlot)
+    expect(g.buf.catches[0][rest[0]!.glintSlot * 4 + 3]).toBe(0)
+    cull.frame({ x: 0, y: 0, z: MID }, PROJ, 100_000)
+    g.frame(cull, eyeAt(MID), 5000)
+    expect(lead.glintSlot).toBe(-1)
+    const now = rest[0]!.glintSlot
+    for (const e of rest) expect(g.leaderOf(e.glintSlot)).toBe(now)
+    expect(g.buf.catches[0][now * 4 + 3]).toBe(1)
+    expect(g.buf.births[now]).toBe(5000 - g.buf.base)
+    expect(glintsRamping(5000 + GLINT_RAMP_MS - 1)).toBe(true)
+  })
+
+  it('writes in full instead when more than GLINT_CHANGES_MAX come or go at once, and when WorldShards hands over new glints', () => {
+    publishCulledGlints([], undefined)
+    const cull = new FarCull()
+    const g = new FarGlints()
+    for (let i = 0; i < GLINT_CHANGES_MAX + 10; i++) liveEntry(cull, `w${i}`, cube(`w${i}`, 2), [i, 0, 0], 1)
+    cull.frame({ x: 0, y: 0, z: 1 }, PROJ, 100_000)
+    g.frame(cull, eyeAt(1), 1000)
+    expect(g.used).toBe(0)
+    cull.frame({ x: 0, y: 0, z: 1e6 }, PROJ, 100_000)
+    g.frame(cull, eyeAt(1e6), 2000)
+    // Written in full: compact from slot 0, the clock's base moved.
+    expect(g.used).toBe(GLINT_CHANGES_MAX + 10)
+    expect(g.buf.base).toBe(2000)
+    expect(g.buf.geometry.drawRange.count).toBe(GLINT_CHANGES_MAX + 10)
   })
 })
 
 describe('a glint inside a hyperjump block\'s cube', () => {
-  /** Where a ray from the eye (the origin) along `dir` first meets an axis-aligned cube at `c` of edge `side`, or Infinity. */
-  function cubeEntry(dir: [number, number, number], c: [number, number, number], side: number): number {
+  /** A cube at `c`, edge `side`, turned by `q` (x, y, z, w), as StopCubes adds it. */
+  function shells(...cubes: Array<{ c: [number, number, number]; side: number; q?: [number, number, number, number] }>) {
+    const boxes = new Float32Array(MAX_BLOCK_SHELLS * 4), turns = new Float32Array(MAX_BLOCK_SHELLS * 4)
+    cubes.forEach(({ c, side, q = [0, 0, 0, 1] }, i) => { boxes.set([...c, side / 2], i * 4); turns.set([-q[0], -q[1], -q[2], q[3]], i * 4) })
+    return { boxes, turns, n: cubes.length }
+  }
+  /** Where a line of sight from `eye` to `p` first meets the cube (in its own frame, turned by q), as a distance, or Infinity. */
+  function cubeEntry(eye: number[], p: number[], c: number[], side: number, q: [number, number, number, number] = [0, 0, 0, 1]): number {
+    const inv = new Quaternion(-q[0], -q[1], -q[2], q[3])
+    const o = new Vector3(eye[0]! - c[0]!, eye[1]! - c[1]!, eye[2]! - c[2]!).applyQuaternion(inv)
+    const t = new Vector3(p[0]! - c[0]!, p[1]! - c[1]!, p[2]! - c[2]!).applyQuaternion(inv)
+    const len = t.clone().sub(o).length()
+    const d = t.clone().sub(o).divideScalar(len)
     let t0 = -Infinity, t1 = Infinity
-    for (let k = 0; k < 3; k++) {
-      const lo = (c[k]! - side / 2) / dir[k]!, hi = (c[k]! + side / 2) / dir[k]!
+    for (const k of ['x', 'y', 'z'] as const) {
+      const lo = (-side / 2 - o[k]) / d[k], hi = (side / 2 - o[k]) / d[k]
       t0 = Math.max(t0, Math.min(lo, hi)); t1 = Math.min(t1, Math.max(lo, hi))
     }
     return t0 <= t1 && t1 > 0 ? t0 : Infinity
   }
 
-  it('is drawn in front of the cube, on the same pixel: the cube\'s depth never hides it', () => {
-    const shells = new Float32Array(MAX_BLOCK_SHELLS * 4)
-    // A block one cell across, 20 cells ahead, as at 2^13 with the camera in VIEW orbit.
-    const c: [number, number, number] = [0.3, -0.2, -20]
-    shells.set([...c, shellRadius(1)])
-    let n = 0
-    for (let i = 0; i < 400; i++) {
-      // Shards round the block's port, inside its cell.
-      const p: [number, number, number] = [c[0] + Math.sin(i * 1.3) * 0.49, c[1] + Math.cos(i * 0.7) * 0.49, c[2] + Math.sin(i * 2.9) * 0.49]
-      const q = liftedGlint(p, shells, 1)
-      const lp = Math.hypot(...p), lq = Math.hypot(...q)
-      const dir: [number, number, number] = [p[0] / lp, p[1] / lp, p[2] / lp]
-      // The same direction from the eye: the same pixel.
-      for (let k = 0; k < 3; k++) expect(Math.abs(q[k]! / lq - dir[k]!)).toBeLessThan(1e-9)
-      // Nearer than the cube's face along its line of sight.
-      expect(lq).toBeLessThan(cubeEntry(dir, c, 1))
-      n++
+  it('is drawn in front of the cube\'s face, on the same pixel, for a square cube and a turned one', () => {
+    const eye = [2, 1, 30]
+    const c: [number, number, number] = [0.3, -0.2, 0]
+    const turned = new Quaternion().setFromEuler(new Euler(0.7, 1.1, 0.3))
+    for (const q of [[0, 0, 0, 1], [turned.x, turned.y, turned.z, turned.w]] as Array<[number, number, number, number]>) {
+      const s = shells({ c, side: 1, q })
+      const rot = new Quaternion(...q)
+      for (let i = 0; i < 400; i++) {
+        // Shards round the block's port, inside its cube.
+        const local = new Vector3(Math.sin(i * 1.3) * 0.49, Math.cos(i * 0.7) * 0.49, Math.sin(i * 2.9) * 0.49).applyQuaternion(rot)
+        const p = [c[0] + local.x, c[1] + local.y, c[2] + local.z]
+        const share = glintLiftShare(eye, p, s.boxes, s.turns, s.n)
+        const dist = Math.hypot(p[0]! - eye[0]!, p[1]! - eye[1]!, p[2]! - eye[2]!)
+        // Along its own line of sight (the same pixel), nearer than the face it is behind.
+        expect(share).toBeLessThan(1)
+        expect(share * dist).toBeLessThan(cubeEntry(eye, p, c, 1, q))
+        expect(share * dist).toBeGreaterThan(cubeEntry(eye, p, c, 1, q) - 0.02)
+      }
     }
-    expect(n).toBe(400)
   })
 
-  it('stays where it is outside every cube, and so does one with the eye inside the cube', () => {
-    const shells = new Float32Array([0, 0, -20, shellRadius(1)])
-    expect(liftedGlint([5, 0, -20], shells, 1)).toEqual([5, 0, -20])
-    expect(liftedGlint([0, 0, -40], shells, 1)).toEqual([0, 0, -40])
-    const inside = new Float32Array([0, 0, -0.1, shellRadius(1)])
-    expect(liftedGlint([0, 0, -0.3], inside, 1)).toEqual([0, 0, -0.3])
-    expect(liftedGlint([0, 0, -20.2], shells, 0)).toEqual([0, 0, -20.2])
+  it('stays where it is outside the cube, even just behind it, and with the eye inside the cube', () => {
+    const s = shells({ c: [0, 0, 0], side: 1 })
+    const eye = [0, 0, 20]
+    // Just behind the far face, inside what a sphere round the cube would hold: still hidden by the cube.
+    expect(glintLiftShare(eye, [0, 0, -0.6], s.boxes, s.turns, s.n)).toBe(1)
+    // Off to a side, past a corner.
+    expect(glintLiftShare(eye, [0.55, 0.55, 0], s.boxes, s.turns, s.n)).toBe(1)
+    expect(glintLiftShare(eye, [5, 0, 0], s.boxes, s.turns, s.n)).toBe(1)
+    expect(glintLiftShare([0, 0, 0.3], [0, 0, -0.2], s.boxes, s.turns, s.n)).toBe(1)
+    expect(glintLiftShare(eye, [0, 0, 0.2], s.boxes, s.turns, 0)).toBe(1)
+    // A turned cube: a point inside its square twin but outside it is not moved.
+    const q = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI / 4)
+    const t = shells({ c: [0, 0, 0], side: 1, q: [q.x, q.y, q.z, q.w] })
+    expect(glintLiftShare(eye, [0.45, 0.45, 0], t.boxes, t.turns, t.n)).toBe(1)
+    expect(glintLiftShare(eye, [0.45, 0, 0], t.boxes, t.turns, t.n)).toBeLessThan(1)
   })
 
-  it('the shader projects the lifted place, from the shells StopCubes writes each frame, and draws after the cubes', () => {
+  it('the shader projects the moved place from the shells StopCubes writes, skips a free slot, and draws after the cubes', () => {
     const m = glintMaterial()
     expect(m.vertexShader).toContain(GLINT_LIFT_GLSL)
-    expect(m.vertexShader).toContain('gl_Position = projectionMatrix * vec4(glintLift(mv.xyz), 1.0);')
+    expect(m.vertexShader).toContain('gl_Position = aSteps > 0.0 ? projectionMatrix * vec4(mv.xyz * glintLift((modelMatrix * vec4(position, 1.0)).xyz), 1.0) : vec4(0.0, 0.0, 2.0, 1.0);')
     expect(m.vertexShader).not.toContain('gl_Position = projectionMatrix * mv;')
-    expect(m.uniforms.uBlockShells!.value).toBe(blockShells.data)
+    expect(m.uniforms.uBlockBoxes!.value).toBe(blockShells.boxes)
+    expect(m.uniforms.uBlockTurns!.value).toBe(blockShells.turns)
     // Fog and the headlamp still go by the shard's own distance.
     expect(m.vertexShader).toContain('vHeadlampDistance = length(mv.xyz);')
     m.dispose()
@@ -727,12 +892,12 @@ describe('a glint inside a hyperjump block\'s cube', () => {
     expect(DOTS_ORDER).toBeLessThan(10)
   })
 
-  it('the shader\'s rule takes the same steps as liftedGlint', () => {
-    const body = GLINT_LIFT_GLSL.slice(GLINT_LIFT_GLSL.indexOf('vec3 glintLift'))
-    expect(body).toContain('float enter = tc - sqrt(max(s.w * s.w - (cc - tc * tc), 0.0)) - s.w * 0.01;')
+  it('the shader\'s rule takes the same steps as glintLiftShare', () => {
+    const body = GLINT_LIFT_GLSL.slice(GLINT_LIFT_GLSL.indexOf('float glintLift'))
+    expect(body).toContain('if (any(greaterThanEqual(abs(lp), vec3(b.w)))) continue;')
+    expect(body).toContain('if (all(lessThan(abs(lo), vec3(b.w)))) continue;')
+    expect(body).toContain('float enter = max(max(near.x, near.y), near.z) - b.w * 0.01;')
     expect(body).toContain('if (enter > 0.0 && enter < t) t = enter;')
-    expect(body).toContain('if (dot(o, o) >= s.w * s.w) continue;')
-    expect(body).toContain('if (cc <= s.w * s.w) continue;')
   })
 })
 

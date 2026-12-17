@@ -61,6 +61,7 @@ import { takeToy } from '../../lib/blueprint/smashRun'
 import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, toolWhat } from '../../lib/blueprint/gameCard'
 import { flareModel } from '../../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
+import { podModelNow, usePodModel } from '../../lib/blueprint/podModel'
 import { ITEM_ORANGE, isItemBlueprint } from '../../lib/blueprint/itemMark'
 import { startPlaceBlueprint } from '../../lib/blueprint/place'
 import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
@@ -396,6 +397,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
 /** A prize's model, when it is a shard. */
 function prizeModel(toy: ToyRow): ReturnType<typeof fromPayload> | null {
   if (isQuarryPrize(toy.prize)) return quarryModelNow()
+  if (isPodPrize(toy.prize)) return podModelNow()
   if (isFlarePrize(toy.prize)) return flareModel(toy.prize.block)
   if (toy.prize.type !== 'sno') return null
   const s = fromPayload(toy.prize.payload, toy.rowKey)
@@ -406,7 +408,9 @@ function prizeModel(toy: ToyRow): ReturnType<typeof fromPayload> | null {
 export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
   // The Quarry Charge's model is read on first use: drawn once it is in (quarryModel.ts).
   const quarry = useQuarryModel(isQuarryPrize(toy.prize))
-  const shard = useMemo(() => prizeModel(toy), [toy, quarry])
+  // The Swarm Pod's Hex Hive the same way (podModel.ts).
+  const pod = usePodModel(isPodPrize(toy.prize))
+  const shard = useMemo(() => prizeModel(toy), [toy, quarry, pod])
   const [refusal, setRefusal] = useState<string | null>(null)
   const tool = toy.prize.type === 'tool'
   return (

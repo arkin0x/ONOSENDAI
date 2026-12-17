@@ -37,7 +37,7 @@ import { POD_AUTHOR, podModel } from '../podModel'
 import { toyModelFor } from '../toyModel'
 import { compilerModel } from '../compilerModel'
 import { quarryModel } from '../quarryModel'
-import { COMPILER_GIFT, GAME_GIFTS, MISSILE_GIFT, POD_GIFT, QUARRY_GIFT, giftRecord, grantGiftIfDue, redrawIfStale, staleLook } from '../gameBlueprint'
+import { COMPILER_GIFT, FLARE_GIFT, GAME_GIFTS, MISSILE_GIFT, POD_GIFT, QUARRY_GIFT, giftRecord, grantGiftIfDue, redrawIfStale, staleLook } from '../gameBlueprint'
 import { MISSILE_CARD_ID, POD_CARD_ID, gamePrizeName } from '../gameCard'
 import { missileGeometry } from '../../swarm/missileModel'
 import { DART_BODY, DART_FIN, DART_TIP, dartTriangles } from '../../swarm/dartShape'
@@ -77,8 +77,7 @@ describe('the pod\'s blueprint card', () => {
     useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: pk } })
     await useBlueprints.getState().load(pk)
     // A card as #1301 granted it: described, no pictures, dated 1_795_000_000.
-    const old = await giftRecord({ ...POD_GIFT, lookAt: undefined }, {})
-    expect(old.created_at).toBe(1_795_000_000)
+    const old = { ...(await giftRecord({ ...POD_GIFT, lookAt: undefined }, {})), created_at: 1_795_000_000 }
     expect(readRecord(old)!.sheet.prize).toMatchObject({ reveal: 'description' })
     expect(staleLook(POD_GIFT, old)).toBe(true)
     useBlueprints.getState().addGame({ lookup: POD_GIFT.lookup, record: old as never })
@@ -105,11 +104,38 @@ describe('the pod\'s blueprint card', () => {
     expect(useBlueprints.getState().cards.filter((c) => c.rowKey === rowKey)).toHaveLength(1)
   })
 
+  it('a card granted with no pictures (its model not read) is dated before its look, and drawn on the next check that can draw; every gift with a model (review of #1317)', async () => {
+    const pic = 'data:image/png;base64,iVBORw0KGgo='
+    const four = async (): Promise<Record<string, string>> => ({ iso: pic, z: pic, y: pic, x: pic })
+    for (const [i, gift] of [COMPILER_GIFT, QUARRY_GIFT, POD_GIFT, MISSILE_GIFT].entries()) {
+      const counts = { [gift.types[0]!]: 1 }
+      const pk = ['a1', 'b2', 'c3', 'd4'][i]!.repeat(32)
+      useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: pk } })
+      await useBlueprints.getState().load(pk)
+      const rowKey = `${pk}/${gift.cardId}`
+      const card = () => useBlueprints.getState().cards.find((c) => c.rowKey === rowKey)!
+      expect(await grantGiftIfDue(gift, pk, counts, async () => ({}))).toBe(true)
+      expect(readRecord(card().record)!.sheet.prize).toMatchObject({ reveal: 'description' })
+      expect(staleLook(gift, card().record)).toBe(true)
+      // Still no canvas: kept as it is.
+      expect(await redrawIfStale(gift, pk, async () => ({}))).toBe(false)
+      // The next check that can draw: drawn, once.
+      const draw = vi.fn(four)
+      await grantGiftIfDue(gift, pk, counts, draw)
+      await vi.waitFor(() => expect(staleLook(gift, card().record)).toBe(false))
+      expect(readRecord(card().record)!.sheet.prize).toMatchObject({ reveal: 'render' })
+      await grantGiftIfDue(gift, pk, counts, draw)
+      expect(draw).toHaveBeenCalledTimes(1)
+      expect(useBlueprints.getState().cards.filter((c) => c.rowKey === rowKey)).toHaveLength(1)
+    }
+    // A card drawn with pictures is never stale; the beacon flare's hidden prize never is.
+    expect(staleLook(COMPILER_GIFT, await giftRecord(COMPILER_GIFT, { iso: pic }))).toBe(false)
+    expect(staleLook(FLARE_GIFT, await giftRecord(FLARE_GIFT, {}))).toBe(false)
+  })
+
   it('only the pod\'s and the missile\'s looks moved: every other gift keeps the look it had', () => {
     expect(POD_GIFT.lookAt).toBe(1_795_000_003)
     expect(MISSILE_GIFT.lookAt).toBe(1_795_000_004)
-    expect(POD_GIFT.described).toBeFalsy()
-    expect(MISSILE_GIFT.described).toBeFalsy()
     expect(COMPILER_GIFT.lookAt).toBeUndefined()
     expect(QUARRY_GIFT.lookAt).toBe(1_795_000_001)
     expect(GAME_GIFTS.filter((g) => g.lookAt === POD_GIFT.lookAt)).toEqual([POD_GIFT])

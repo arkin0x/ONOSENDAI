@@ -76,13 +76,17 @@ export interface GameGift {
   hidePrize?: boolean
   /**
    * When its pictures' look was made, as its record's created_at (unix
-   * seconds): a card whose record is older shows an older look, and is drawn
-   * again (redrawIfStale). The record's tags stay the spec's own.
+   * seconds; FIRST_LOOK when unset): a card whose record is older shows an
+   * older look, or none, and is drawn again (redrawIfStale). The record's
+   * tags stay the spec's own.
    */
   lookAt?: number
-  /** Its card is a description, with no pictures: drawn again with none. */
-  described?: boolean
 }
+
+/** When the game's first pictures were drawn: a card's look when its gift names none (lookAt). */
+const FIRST_LOOK = 1_795_000_000
+/** A gift's look, as its records' created_at. */
+const lookOf = (gift: Pick<GameGift, 'lookAt'>): number => gift.lookAt ?? FIRST_LOOK
 
 /** The pictures of a model, as a render (empty where there is no canvas). */
 async function drawModel(load: () => Promise<import('sno-core/shards').ShardModel | null>): Promise<Pictures> {
@@ -148,7 +152,7 @@ export const POD_GIFT: GameGift = {
   cardId: POD_CARD_ID, title: POD_NAME, text: 'The Swarm Pod: a missile launcher worn on your back. Hold LAUNCH with it.',
   recipe: SWARM_POD_RECIPE, keyHex: POD_KEY_HEX, lookup: POD_LOOKUP, prize: { type: 'tool', tool: 'swarm-pod' },
   // The Hex Hive (owner, 2026-12-17): a card granted before it, described with no pictures at 1_795_000_000, is made
-  // again once with them. Not `described`: a remake with no canvas keeps the card as it is and tries again later.
+  // again once with them; a remake with no canvas keeps the card as it is and tries again later.
   types: [CHRONITE], found: POD_FOUND, lookAt: 1_795_000_003,
   draw: () => drawModel(async () => (await import('./podModel')).podModel()),
 }
@@ -172,7 +176,11 @@ export const MISSILE_GIFT: GameGift = {
 /** The game's gifts, in the order they are checked. */
 export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLARE_GIFT, POD_GIFT, MISSILE_GIFT]
 
-/** A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). */
+/**
+ * A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). A record
+ * with no pictures of a prize that has them (its model not read: offline, or a deploy mid-session) is dated just
+ * before its look, so it is drawn again once pictures can be drawn (review of #1317).
+ */
 export async function giftRecord(gift: GameGift, views: Pictures): Promise<RecordEvent> {
   const shown = Object.keys(views).length > 0
   const sheet = {
@@ -185,13 +193,14 @@ export async function giftRecord(gift: GameGift, views: Pictures): Promise<Recor
         : { reveal: 'description' as const, text: gift.text, name: gift.title },
   }
   const sealed = await sealPrize(hexToBytes(gift.keyHex), gift.prize)
-  const t = recordTemplate({ lookup: gift.lookup, sheet, sealed, title: gift.title, createdAt: gift.lookAt ?? 1_795_000_000 })
+  const createdAt = !gift.hidePrize && !shown ? lookOf(gift) - 1 : lookOf(gift)
+  const t = recordTemplate({ lookup: gift.lookup, sheet, sealed, title: gift.title, createdAt })
   return { ...t, id: gift.cardId, pubkey: GAME_MAKER, sig: '' }
 }
 
-/** Whether a game card's record shows an older look of its prize than the gift's own (lookAt). */
-export function staleLook(gift: Pick<GameGift, 'lookAt'>, record: { created_at: number }): boolean {
-  return !!gift.lookAt && record.created_at < gift.lookAt
+/** Whether a game card's record shows an older look of its prize than the gift's own (lookAt), or none; never a hidden prize's. */
+export function staleLook(gift: Pick<GameGift, 'lookAt' | 'hidePrize'>, record: { created_at: number }): boolean {
+  return !gift.hidePrize && record.created_at < lookOf(gift)
 }
 
 /** The Compiler's blueprint record. */
@@ -247,8 +256,7 @@ export async function redrawIfStale(gift: GameGift, owner: string, draw: () => P
   try {
     const views = await draw()
     // No pictures (no canvas, WebGL lost): the card keeps the ones it has, and is tried again another time (review of #962).
-    // A described card (no pictures at all) is made again as it is.
-    if (!Object.keys(views).length && !gift.described) return false
+    if (!Object.keys(views).length) return false
     const record = await giftRecord(gift, views)
     if (useBlueprints.getState().owner !== owner) return false
     useBlueprints.getState().redrawGame(rowKey, record as NostrEvent)

@@ -3,8 +3,8 @@
  * dart (owner, 2026-12-17: "i'd like the missile's model to be shown as the prize (but x50)") on screen, at a phone
  * (390x844) and a desktop (1440x900): each card made again from one saved before it (described, no pictures), once;
  * each row in the bag's BLUEPRINTS and its EXAMINE sheet with its pictures, the missile's with REQUIRES The Swarm Pod;
- * and the prize toy a pod compile leaves (the recipe compiled by the game's own path, smash.ts compile), standing in
- * the world.
+ * the prize toy a pod compile leaves (the recipe compiled by the game's own path, smash.ts compile), standing in the
+ * world; and that toy's tap card and its row in the bag's BUILT, each turning the Hex Hive (review of #1317).
  *
  * Nothing reaches a relay: every non-localhost request is refused and every socket is answered here; LOCAL is set
  * before load. Nothing is published.
@@ -176,12 +176,44 @@ for (const size of SIZES) {
       rowKey: `${pk}/${p.lookup}/${p.maker}/${Date.now()}-shot/${i}`, owner: pk, prize: p.prize, name: p.name, maker: p.maker, lookup: p.lookup,
       at: { x: (o.x + BigInt(x)).toString(), y: (o.y + BigInt(y)).toString(), z: (o.z + BigInt(z)).toString(), plane: s.plane }, made: now,
     })))
+    window.__podToy = useBlueprints.getState().toys.find((t) => t.prize.type === 'tool' && t.prize.tool === 'swarm-pod')?.rowKey ?? null
     return `${found.map((p) => `${p.prize.type}:${p.prize.tool}`).join(',')} ahead`
   }, pk)
   console.log(`${size.name}: prize toy ${toy}`)
   if (!/^tool:swarm-pod ahead/.test(toy)) problems.push(`${size.name}: prize toy ${toy}`)
   await page.waitForTimeout(4000)
   await shot('pod-4-prize-toy')
+
+  // 5. The toy tapped: its card turns the Hex Hive, as the Quarry Charge's turns its charge.
+  await page.evaluate(async () => { (await import('/src/store/usePrizePick.ts')).usePrizePick.getState().select(window.__podToy) })
+  await page.waitForTimeout(3000)
+  const tapCard = await page.evaluate(() => ({ card: !!document.querySelector('.prize-card'), spin: !!document.querySelector('.prize-card__spin canvas'), rocket: !!document.querySelector('.prize-card__spin svg') }))
+  console.log(`${size.name}: tap card ${JSON.stringify(tapCard)}`)
+  if (!tapCard.card || tapCard.rocket) problems.push(`${size.name}: tap card ${JSON.stringify(tapCard)}`)
+  await shot('pod-5-tap-card')
+  await page.evaluate(async () => { (await import('/src/store/usePrizePick.ts')).usePrizePick.getState().select(null) })
+  await page.waitForTimeout(600)
+
+  // 6. The bag's BUILT: the prize waiting, its row with the Hex Hive.
+  await page.evaluate(async () => { (await import('/src/terrain/openBag.ts')).openBagOn('blueprints') })
+  await page.waitForTimeout(1200)
+  await page.evaluate(async () => {
+    const tab = [...document.querySelectorAll('button, [role=tab]')].find((b) => /^\s*BLUEPRINTS\s*$/.test(b.textContent ?? ''))
+    if (!document.querySelector('.bp-items__row--prize')) tab?.click()
+    await new Promise((r) => setTimeout(r, 800))
+    const built = [...document.querySelectorAll('button, [role=tab]')].find((b) => /^\s*BUILT/.test(b.textContent ?? ''))
+    if (!document.querySelector('.bp-items__row--prize')) built?.click()
+    await new Promise((r) => setTimeout(r, 800))
+    document.querySelector('.bp-items__row--prize')?.scrollIntoView({ block: 'center' })
+  })
+  // Its picture comes from the one thumbnail canvas (scene/ThumbStage): waited for, up to 30 s on a software renderer.
+  for (let i = 0; i < 60; i++) { if (await page.evaluate(() => !!document.querySelector('.bp-items__row--prize .shardthumb img'))) break; await page.waitForTimeout(500) }
+  await page.waitForTimeout(500)
+  const bagRow = await page.evaluate(() => { const r = document.querySelector('.bp-items__row--prize'); return { row: !!r, rocket: !!r?.querySelector('.bp-items__tool'), picture: !!r?.querySelector('.shardthumb img'), text: r?.textContent?.slice(0, 60) ?? '' } })
+  console.log(`${size.name}: bag prize row ${JSON.stringify(bagRow)}`)
+  if (!bagRow.row || bagRow.rocket || !bagRow.picture) problems.push(`${size.name}: bag prize row ${JSON.stringify(bagRow)}`)
+  await shot('pod-6-bag-prize-row')
+  await page.keyboard.press('Escape')
   await ctx.close()
 }
 await browser.close()

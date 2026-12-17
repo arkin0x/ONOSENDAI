@@ -57,8 +57,16 @@ function summaryOf(steps: PlanStep[]): PlanSummary {
   return { steps: steps.length, hops, sidesteps, tallestWall, capped: false, cloudSteps, infeasibleAt }
 }
 
-/** The route from the avatar to the cursor, with this machine's ceilings and HOSAKA's caps as they stand. */
-export function useRoutePreview(): RoutePreview | null {
+/**
+ * The route from the avatar to the cursor, with this machine's ceilings and HOSAKA's caps as they stand.
+ *
+ * `enabled` false plans nothing (null): the route overlay asks it so in WALK, where it is never shown. In WALK at
+ * your head (the Movement proof panel), the route is planned only once your avatar and the cursor have both been
+ * still for VIEW_SETTLE_MS: while walking, the cursor is the walk's predicted head out ahead of the chain and both
+ * move every step, so a route planned for every step was never read, and planning it was most of a walking frame
+ * in the Cyber City (owner, 2026-12-16). What is planned for a spot is exactly what was planned before.
+ */
+export function useRoutePreview(enabled: boolean = true): RoutePreview | null {
   // Only at your head: in a free view the cursor is a thousand hops from the
   // avatar, and planning that route on every press is what made the pad crawl.
   // Or in VIEW with ROUTE on (store/routePlan.ts; owner, 2026-12-07, items 11 and 18): the route HOP HERE would take,
@@ -66,15 +74,21 @@ export function useRoutePreview(): RoutePreview | null {
   const atHead = useCyberspace((s) => s.atHead())
   const viewing = useCyberspace((s) => s.viewing() && !s.walking)
   const routeOn = useRoutePlan((r) => r.on)
-  const home = atHead || (viewing && routeOn)
-  const position = useCyberspace((s) => s.position)
+  const home = enabled && (atHead || (viewing && routeOn))
+  const livePosition = useCyberspace((s) => s.position)
   const liveCursor = useCyberspace((s) => s.cursor)
   // In VIEW, the cursor once it is still (VIEW_SETTLE_MS); at your head, as it is. Going between the two starts it over
   // from the cursor as it stands, so nothing planned for an earlier spot is shown (review 2 of #1212).
-  const cursor = useSettled(liveCursor, atHead ? 0 : VIEW_SETTLE_MS, atHead ? 'head' : 'view')
+  const viewCursor = useSettled(liveCursor, atHead ? 0 : VIEW_SETTLE_MS, atHead ? 'head' : 'view')
+  // In WALK at your head: the avatar and the cursor once both are still (above). Elsewhere as they are.
+  const walkHead = useCyberspace((s) => s.walking) && atHead
+  const live = useMemo(() => ({ position: livePosition, cursor: liveCursor }), [livePosition, liveCursor])
+  const still = useSettled(live, walkHead ? VIEW_SETTLE_MS : 0, walkHead ? 'walk' : 'other')
+  const position = walkHead ? still.position : livePosition
+  const cursor = walkHead ? still.cursor : viewCursor
   // The live cursor home (a RECALL, a hop landed): nothing to show at once, whatever was planned a moment ago.
-  const liveHome = samePosition(position, liveCursor)
-  const moving = !samePosition(liveCursor, cursor)
+  const liveHome = samePosition(livePosition, liveCursor)
+  const moving = !samePosition(liveCursor, cursor) || !samePosition(livePosition, position)
   const cap = atHead ? PREVIEW_STEPS_MAX : VIEW_STEPS_MAX
   // The plane the hop lands in: in a VIEW of the other plane that one, as HOP HERE prices it (useCyberspace hopPlane).
   const plane = useCyberspace(hopPlane)

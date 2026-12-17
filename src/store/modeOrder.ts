@@ -396,6 +396,15 @@ export function terrainTaught(s: Pick<ReturnType<typeof useTutorial.getState>, '
  */
 export const MAIN_VIEW_MODES: ModeSettings = { order: ['view', 'terrain', 'hop', 'walk', 'build', 'scan'], off: ['hop', 'walk', 'build', 'scan'] }
 
+/** customModesApply, for React: redrawn when the tour, /demo or the newcomer view starts or ends. */
+export function useCustomModesApply(): boolean {
+  useDemo((d) => d.active)
+  useNewcomer((n) => n.record)
+  useTutorial((t) => t.active)
+  useTutorialSwitch((t) => t.value)
+  return customModesApply()
+}
+
 /** The list the pad follows now (customModesApply). */
 export function effectiveModes(): ModeSettings {
   return customModesApply() ? MAIN_VIEW_MODES : terrainTaught() ? TERRAIN_TEACHING_MODES : TEACHING_MODES

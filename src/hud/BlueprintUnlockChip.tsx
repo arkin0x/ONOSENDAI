@@ -65,7 +65,7 @@ import { closeBagByHand, openBagOn } from '../terrain/openBag'
 import { BlueprintModel } from './blueprint/BlueprintModel'
 import { BlueprintExamine, ITEM_STYLE, ItemTab, cardViews, itemChamfer, type CardViews } from './blueprint/BlueprintsModal'
 import { SHARD_OFFER_KEY, isShardOfferKey } from './shardOffer'
-import { openOfferByKey } from './ShardOfferChip'
+import { lendUnlockOpener, openOfferedByKey } from './blueprintUnlockKey'
 import { Chamfer, THUMB_PX } from './ui/Chamfer'
 
 /** The words over the name. */
@@ -154,13 +154,9 @@ export function openUnlockByKey(repeat: boolean): boolean {
   return true
 }
 
-/**
- * The offer's key, for what it opens (terrain/TerrainView.tsx in MAIN, hooks/useKeyboard.ts in VIEW and WALK, both
- * past the tour): the shard on offer first, as before; with none, the blueprint on the NEW BLUEPRINT chip.
- */
-export function openOfferedByKey(repeat: boolean): boolean {
-  return openOfferByKey(repeat) || openUnlockByKey(repeat)
-}
+// The offer's key asks here through hud/blueprintUnlockKey.ts, so the key handlers never load this file.
+lendUnlockOpener(openUnlockByKey)
+export { openOfferedByKey }
 
 /** Whether the bag stands open on the card the chip opened it on: BLUEPRINTS shown, and nothing else picked since. */
 export function bagOpenedByChip(): boolean {

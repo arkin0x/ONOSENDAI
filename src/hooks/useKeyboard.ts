@@ -86,7 +86,7 @@ import { toggleNudge, useNudge } from '../store/nudge'
 import { viewDockNow } from './useViewTouch'
 import { toggleRoutePlan } from '../store/routePlan'
 import { isShardOfferKey } from '../hud/shardOffer'
-import { openOfferedByKey } from '../hud/BlueprintUnlockChip'
+import { openOfferedByKey } from '../hud/blueprintUnlockKey'
 
 // Cyberspace TV is watching only: WALK's input is closed while it is on (store/walkInput.ts).
 addWalkInputCloser(() => useTv.getState().on)

@@ -20104,7 +20104,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The names, laid over what is under the row, from its left edge (.hudpanel: above every chip, nothing moves). The
    HUD plate, as the chips: the amber is the people icon's accent and the heading's, not a frame. The list scrolls
    inside the panel's height. */
-.presence--drop, .nowplaying__drop, .flarelist {
+.presence--drop, .nowplaying__drop, .flarelist, .auroralist {
   position: absolute;
   /* Under the whole row, wrapped or not (the row is its containing block). */
   top: calc(100% + 6px);

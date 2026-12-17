@@ -28,6 +28,8 @@ import { followsKnown } from '../../store/terrainShare'
 import { cancelSmashHold as cancelHold, startSmashHold, startSwing, useSmashHold } from '../../terrain/smashHold'
 import { humStart, humStop, impact, whoosh } from './smashSound'
 import { terrainCursor } from '../../scene/TerrainLayer'
+import { crossToy } from '../../scene/toySpots'
+import { usePrizePick } from '../../store/usePrizePick'
 import { query } from '../relay'
 import { regionKeyAt } from '../shardCrypto'
 import { bytesToHex, type NostrEvent } from '../events'
@@ -57,6 +59,10 @@ export function holdSmash(): void {
   // The tour builds nothing (store/tourBuilds.ts): R starts no hold and no swing.
   if (tourBuildsNothing()) { useTerrain.getState().say(TOUR_BUILDS_NOTHING); return }
   const s = terrainSession
+  // A prize toy under the cross is what you see there (drawn in front of blocks: scene/toyOverlay.ts): SMASH opens its
+  // card, as a tap does, and never breaks the block behind it (review of #1327).
+  const toy = useSmashHold.getState().since === null ? crossToy() : null
+  if (toy) { usePrizePick.getState().select(toy); return }
   const hit = terrainCursor.hit
   // Nothing to hit, or out of reach: a brief downswing at nothing, no words (owner, 2026-12-03, decision 3 (b): SMASH is
   // always there and always active, "swinging at nothing plays a brief downswing only, no ceremony").

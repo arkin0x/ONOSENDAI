@@ -108,6 +108,21 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
 
   // As far as the fog's end needs (buildZoom.ts).
   const reach = useDrawReach((s) => Math.max(REACH, s.reach))
+  // In ideaspace the fleet is the ports nearest the view by straight-line distance, as the NEAREST label is
+  // (station.ts nearestPortsToView; owner, 2026-12-17: "the blocks nearest to me by highlight don't look even close to
+  // be the blocks that are actually closest to me"), not the ones beside it in sorted order, which is the cube metric.
+  // The exact search costs milliseconds, so it has its own memo on the index, the anchor's coordinate and its plane:
+  // a zoom step, a turn, the scrubber or a selection only re-place the cubes below (review of #1309).
+  const anchorKey = `${anchor.x} ${anchor.y} ${anchor.z}`
+  const nearPorts = useMemo((): Stop[] | null => {
+    void indexVersion
+    if (anchorPlane !== 1) return null
+    const index = getStopIndex()
+    if (index.size === 0) return []
+    return nearestPortsToView(index, anchor, MAX_CUBES * 2, true).map((n) => n.stop)
+    // The anchor rides in its key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [indexVersion, anchorKey, anchorPlane])
   const cubes = useMemo(() => {
     void indexVersion
     const index = getStopIndex()
@@ -140,11 +155,9 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
     // the selection around the globe; only the viewed stop and the
     // destination earn a marker there. At small scales every block near is
     // a gold cube in either plane (owner, 2026-12-11).
-    // In ideaspace the fleet is the ports nearest the view by straight-line distance, as the NEAREST label is
-    // (station.ts nearestPortsToView; owner, 2026-12-17: "the blocks nearest to me by highlight don't look even close to
-    // be the blocks that are actually closest to me"), not the ones beside it in sorted order, which is the cube metric.
-    if (anchorPlane === 1) {
-      for (const near of nearestPortsToView(index, anchor, MAX_CUBES * 2, true)) consider(near.stop)
+    // In ideaspace, the ports nearest the view (nearPorts above).
+    if (nearPorts) {
+      for (const near of nearPorts) consider(near)
     } else if (cellCubes) {
       for (const near of nearestStops(index, anchorCoord, MAX_CUBES * 2)) consider(near.stop)
     }
@@ -181,7 +194,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
       out.push({ stop, centre, unnumbered })
     }
     return out
-  }, [indexVersion, anchor, anchorPlane, scaleExp, axes, scrubHeight, destination, selected, nearestMarked, reach, cellCubes])
+  }, [indexVersion, anchor, anchorPlane, scaleExp, axes, scrubHeight, destination, selected, nearestMarked, reach, cellCubes, nearPorts])
 
   // The gold's sky turned as the scene's sky stands (the black sun at +Z_cs): only when the view's axes change.
   useLayoutEffect(() => setGoldSkyAxes(axes), [axes])

@@ -1,10 +1,10 @@
 /**
  * swarm-joystick-shots.mjs: pictures of the swarm pod's held stick (terrain/swarmJoystick.ts) in the real app, on a
  * held clock so each is at an exact moment of the launch timeline (lib/swarm/panelMotion.ts): at rest; LAUNCH held for
- * 600 ms (lifted, the lid up), 1.1 s (the lever on, the yellow light), 2.1 s (the red button in and lit), 2.99 s (the
+ * 600 ms (lifted, the lid up), 1.04 s (the lever on, the yellow light), 2.1 s (the red button in and lit), 2.99 s (the
  * bar all but full, the trigger still out) and 3.4 s (the trigger pulled, the salvo); and let go. At each of SIZES
  * (default 390x844t,884x925t,1440x900; t = with a finger). With STRIP=1 it also saves a close crop of the stick at
- * thirteen moments of the sequence (strip-<size>-<nn>-<ms>.png). On a dev server with ?swarm=1 (the preview grant).
+ * twelve moments of the sequence (strip-<size>-<nn>-<ms>.png). On a dev server with ?swarm=1 (the preview grant).
  * Nothing reaches a relay: every socket is answered here. It prints the stick's spots on the screen (PodHold's
  * window.__podSpots) and its triangles and draw calls (window.__joystick).
  *
@@ -44,10 +44,11 @@ try {
     // The held clock: each step runs the timers and one frame, then waits for the software renderer to draw it.
     await page.clock.install()
     await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 20_000)
-    const frame = async () => { await page.clock.runFor(17); await page.waitForTimeout(700); await page.clock.runFor(17); await page.waitForTimeout(500) }
     let at = 0
+    // Two frames, 34 ms of the held clock, counted in `at`.
+    const frame = async () => { await page.clock.runFor(17); await page.waitForTimeout(700); await page.clock.runFor(17); await page.waitForTimeout(500); at += 34 }
     /** Moves the hold on to `ms` from its start, in steps under a beat once the salvo is on, so every missile's timer fires. */
-    const to = async (ms) => { while (at < ms) { const step = at >= 2950 ? Math.min(25, ms - at) : Math.min(ms - at, 2950 - at); await page.clock.fastForward(step); at += step } await frame() }
+    const to = async (ms) => { ms -= 34; while (at < ms) { const step = at >= 2950 ? Math.min(25, ms - at) : Math.min(ms - at, 2950 - at); await page.clock.fastForward(step); at += step } await frame() }
     // A close crop round the stick: from its spots, with room for the lid and the wires.
     const crop = async () => {
       const s = await spots()
@@ -68,9 +69,10 @@ try {
     await shot('0-rest')
     console.log(size.name, 'stick', JSON.stringify(await page.evaluate(() => window.__joystick ?? null)))
     await page.evaluate(() => window.__swarm.holdLaunch())
-    const strip = process.env.STRIP ? [0, 150, 600, 1000, 1100, 1600, 2100, 2350, 2600, 2990, 3060, 3400] : []
-    const named = { 600: '1-lifted-600ms', 1100: '2-hold-1s', 2100: '3-hold-2s', 2990: '4-hold-3s', 3400: '5-trigger-pulled' }
-    const times = [...new Set([...strip, 600, 1100, 2100, 2990, 3400])].sort((a, b) => a - b)
+    at = 0
+    const strip = process.env.STRIP ? [40, 150, 600, 1040, 1600, 2100, 2350, 2600, 2990, 3060, 3400] : []
+    const named = { 600: '1-lifted-600ms', 1040: '2-hold-1s', 2100: '3-hold-2s', 2990: '4-hold-3s', 3400: '5-trigger-pulled' }
+    const times = [...new Set([...strip, 600, 1040, 2100, 2990, 3400])].sort((a, b) => a - b)
     let n = 0
     for (const ms of times) {
       await to(ms)

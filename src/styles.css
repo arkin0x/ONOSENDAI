@@ -9954,6 +9954,13 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 }
 .portalbar__enter:hover,
 .portalbar__make:hover { background: linear-gradient(135deg, #a6f7ff 0%, #d0b2ff 100%); }
+/* USE's Y (hud/portalKey.ts), black over the light gradient as PLACE's E is over the green: beside the word, inside the
+   button's own 84 by 34, so the card never grows for it. Hidden where there is no keyboard to press it with. */
+.portalbar__enter { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.portalbar__enter .terrain-key { display: inline-block; padding: 0 3px; border: 1px solid rgba(255, 255, 255, 0.45); border-radius: 3px; background: #000; color: #fff; font: inherit; font-size: 8px; font-weight: 700; letter-spacing: 0.06em; line-height: 1.3; }
+@media (hover: none), (pointer: coarse) {
+  .portalbar__enter .terrain-key--desktop { display: none; }
+}
 .portalbar__close { flex: none; }
 /* ROOM (hud/RoomChip.tsx): one line and one height, the house chamfer in the
    red of a lock (scene/DoorRooms ROOM_RED), white words over the scene. SHOW

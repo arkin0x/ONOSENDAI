@@ -1,6 +1,7 @@
 /**
  * blueprintUnlockKey.ts - the offer's key (Y), for what it opens: the shard on offer first, as before; with none, the
- * blueprint on the NEW BLUEPRINT chip (hud/BlueprintUnlockChip.tsx openUnlockByKey).
+ * blueprint on the NEW BLUEPRINT chip (hud/BlueprintUnlockChip.tsx openUnlockByKey); the portal's USE (hud/portalKey.ts),
+ * the newest offer first.
  *
  * Its own small file so the key handlers (hooks/useKeyboard.ts, terrain/TerrainView.tsx) never load the chip, and with
  * it the bag, the BLUEPRINTS list and the placing code's store watchers (store/hotbarPlace.ts), just to ask. The chip
@@ -17,10 +18,26 @@ export function lendUnlockOpener(open: (repeat: boolean) => boolean): void {
   unlockOpener = open
 }
 
+let portalOpener: ((repeat: boolean) => boolean) | null = null
+let portalFirst: () => boolean = () => false
+
+/**
+ * The portal card's answer to the key (hud/portalKey.ts enterPortalByKey: USE), and whether its offer is the newest,
+ * lent as that module loads with the card.
+ */
+export function lendPortalOpener(open: (repeat: boolean) => boolean, newest: () => boolean): void {
+  portalOpener = open
+  portalFirst = newest
+}
+
 /**
  * The offer's key, for what it opens (terrain/TerrainView.tsx in MAIN, hooks/useKeyboard.ts in VIEW and WALK, both
- * past the tour): the shard on offer first; with none, the blueprint on the NEW BLUEPRINT chip.
+ * past the tour): the shard on offer first; with none, the blueprint on the NEW BLUEPRINT chip; with neither, the
+ * portal you stand in (USE). The portal's offer newer than the others, it goes first (owner, 2026-12-17: "Maybe Y
+ * again"): one press, one thing, the offer that came last.
  */
 export function openOfferedByKey(repeat: boolean): boolean {
-  return openOfferByKey(repeat) || (unlockOpener?.(repeat) ?? false)
+  const portal = (): boolean => portalOpener?.(repeat) ?? false
+  const others = (): boolean => openOfferByKey(repeat) || (unlockOpener?.(repeat) ?? false)
+  return portalFirst() ? portal() || others() : others() || portal()
 }

@@ -4,8 +4,10 @@
  * you left click, and the swarm pod is your active hotbar slot, holding left mouse button should act like F").
  * terrain/TerrainView.tsx terrainPointer: with the mouse captured and the pod in hand, a left press with no block
  * under the cross in reach starts what F starts (smashRun.ts holdSmash) and its let-go, the pointer let go of or the
- * mouse's capture lost ends it as F's let-go does (cancelSmashHold). A block in reach is taken as ever; a press on the
- * HUD, the click that captures the mouse, a click with a modifier and a touch never launch.
+ * mouse's capture lost ends it as F's let-go does (cancelSmashHold), the right button held across it too. A block in
+ * reach is taken as ever, a prize toy under the cross picked; a press on the HUD, the click that captures the mouse, a
+ * click with a modifier and a touch never launch. A launch something else ended (F let go) or started is never ended
+ * by the button's later release.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -23,16 +25,23 @@ vi.mock('../../hooks/useMouseLock', async (orig) => ({
   lockWanted: () => true,
   recapture: vi.fn(() => true),
 }))
-vi.mock('../../lib/blueprint/smashRun', async (orig) => ({
-  ...(await orig<typeof import('../../lib/blueprint/smashRun')>()),
-  holdSmash: vi.fn(),
-  cancelSmashHold: vi.fn(),
-}))
+// F's press and let-go, as the pod in hand makes them: LAUNCH held (spinning) and let go (idle).
+vi.mock('../../lib/blueprint/smashRun', async (orig) => {
+  const { useSwarm } = await import('../../store/useSwarm')
+  return {
+    ...(await orig<typeof import('../../lib/blueprint/smashRun')>()),
+    holdSmash: vi.fn(() => { if (useSwarm.getState().phase === 'idle') useSwarm.setState({ phase: 'spinning' }) }),
+    cancelSmashHold: vi.fn(() => { useSwarm.setState({ phase: 'idle' }) }),
+  }
+})
 
 import { useTerrain } from '../../store/useTerrain'
 import { recapture } from '../../hooks/useMouseLock'
 import { cancelSmashHold, holdSmash } from '../../lib/blueprint/smashRun'
 import { terrainCursor } from '../../scene/TerrainLayer'
+import { spots } from '../../scene/toySpots'
+import { useSwarm } from '../../store/useSwarm'
+import { Vector3 } from 'three'
 import { terrainPointer } from '../TerrainView'
 import { terrainInput } from '../terrainInput'
 
@@ -71,6 +80,11 @@ describe('the left mouse button with the swarm pod in hand', () => {
     hold.mockClear(); letGo.mockClear(); vi.mocked(recapture).mockClear()
     terrainInput.action = null
     terrainCursor.hit = { cell: [1, 2, 3] } as typeof terrainCursor.hit
+    // The cross looks along +x from the field's origin; no toy anywhere.
+    terrainCursor.eye = [-0.5, -0.5, -0.5]
+    terrainCursor.look = [1, 0, 0]
+    spots.clear()
+    useSwarm.setState({ phase: 'idle' })
     doc = new EventTarget()
     ;(globalThis as { document?: unknown }).document = doc
     useTerrain.setState({ active: true, sheet: false })
@@ -80,6 +94,8 @@ describe('the left mouse button with the swarm pod in hand', () => {
   })
   afterEach(() => {
     stop()
+    spots.clear()
+    useSwarm.setState({ phase: 'idle' })
     useTerrain.setState({ active: false })
     delete (globalThis as { document?: unknown }).document
   })
@@ -177,6 +193,65 @@ describe('the left mouse button with the swarm pod in hand', () => {
     stop()
     expect(letGo).toHaveBeenCalledTimes(1)
     stop = () => {}
+  })
+
+  it('the right button held across it: the left let go (a move without it), LAUNCH ends; the right let go, nothing more', () => {
+    fire(win, canvas, 'pointerdown', { buttons: 1 })
+    expect(hold).toHaveBeenCalledTimes(1)
+    // The right pressed too: a move (both down); then the left let go: a move with only the right.
+    fire(win, canvas, 'pointermove', { buttons: 3 })
+    expect(letGo).not.toHaveBeenCalled()
+    fire(win, canvas, 'pointermove', { buttons: 2 })
+    expect(letGo).toHaveBeenCalledTimes(1)
+    fire(win, canvas, 'pointerup', { button: 2, buttons: 0 })
+    expect(letGo).toHaveBeenCalledTimes(1)
+  })
+
+  it('the right button held across it: no move for the left let go, the right one\'s release ends it', () => {
+    fire(win, canvas, 'pointerdown', { buttons: 1 })
+    fire(win, canvas, 'pointermove', { buttons: 3 })
+    fire(win, canvas, 'pointerup', { button: 2, buttons: 0 })
+    expect(letGo).toHaveBeenCalledTimes(1)
+    expect(useSwarm.getState().phase).toBe('idle')
+  })
+
+  it('looking round while held (moves with the left down) does not end it', () => {
+    fire(win, canvas, 'pointerdown', { buttons: 1 })
+    for (let i = 0; i < 5; i++) fire(win, canvas, 'pointermove', { buttons: 1, movementX: 4 })
+    expect(letGo).not.toHaveBeenCalled()
+  })
+
+  it('ended by something else (F let go), its later release ends nothing F started since', () => {
+    fire(win, canvas, 'pointerdown')
+    // F pressed and let go: LAUNCH ends (smashRun.ts cancelSmashHold from F's keyup).
+    useSwarm.setState({ phase: 'idle' })
+    // F pressed again: a hold of F's own.
+    useSwarm.setState({ phase: 'spinning' })
+    fire(win, canvas, 'pointerup')
+    expect(letGo).not.toHaveBeenCalled()
+    expect(useSwarm.getState().phase).toBe('spinning')
+  })
+
+  it('pressed while F already holds LAUNCH, its release leaves F\'s hold alone', () => {
+    useSwarm.setState({ phase: 'spinning' })
+    fire(win, canvas, 'pointerdown')
+    fire(win, canvas, 'pointerup')
+    expect(letGo).not.toHaveBeenCalled()
+    expect(useSwarm.getState().phase).toBe('spinning')
+  })
+
+  it('a prize toy under the cross: the click picks it, never launches', () => {
+    // A toy 3 cells along the look (scene/toySpots.ts, as PrizeToys writes it), before the block hit.
+    terrainCursor.hit = { cell: [9, 0, 0], distance: 9 } as unknown as typeof terrainCursor.hit
+    spots.set('toy', new Vector3(3, 0, 0))
+    fire(win, canvas, 'pointerdown')
+    expect(hold).not.toHaveBeenCalled()
+    expect(terrainInput.action).toEqual({ kind: 'mine', at: null })
+    // A toy off to the side of the look: LAUNCH.
+    spots.set('toy', new Vector3(3, 2, 0))
+    terrainInput.action = null
+    fire(win, canvas, 'pointerdown')
+    expect(hold).toHaveBeenCalledTimes(1)
   })
 
   it('touch is as it was: a tap takes, never launches', () => {

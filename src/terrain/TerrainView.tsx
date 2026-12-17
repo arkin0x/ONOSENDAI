@@ -49,7 +49,7 @@ import podIcon from '../assets/swarm-pod.png'
 import { SURVEY_WAITS, cardChunkHere, cellInReach, developOffered, headNow, offsetOf, podInHand, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
 import { backToLatest, inMainHistory } from '../store/mainHistory'
 import { useWalk } from '../store/useWalk'
-import { terrainCursor } from '../scene/TerrainLayer'
+import { terrainCursor, toyAtCross } from '../scene/TerrainLayer'
 import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, cancelSurveyHold, flashSurvey, startSurveyHold, switchSurveyHold, useSurveyHold } from './surveyHold'
 import { forgetHoldLooks, holdLook, holdLookHeld, holdLookLooking, holdLooks, type HoldLookPress } from './holdLook'
 import { HoldRing } from './HoldRing'
@@ -723,12 +723,13 @@ export function blockToTake(): boolean {
 
 /**
  * Whether the left button held now is LAUNCH (owner, 2026-12-17: "holding left mouse button should act like F to
- * activate the launch"): the mouse captured, the swarm pod the chosen slot, no block under the cross to take, and no
- * modifier held. Otherwise the click does what it always has.
+ * activate the launch"): the mouse captured, the swarm pod the chosen slot, no block under the cross to take, no prize
+ * toy there (the click picks it, scene/TerrainLayer.tsx toyAtCross), and no modifier held. Otherwise the click does
+ * what it always has.
  */
 export function clickLaunches(e: Pick<MouseEvent, 'button' | 'shiftKey' | 'ctrlKey' | 'altKey' | 'metaKey'>): boolean {
   if (e.button !== 0 || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return false
-  return podInHand() && !blockToTake()
+  return podInHand() && !blockToTake() && toyAtCross() === null
 }
 
 /**
@@ -743,9 +744,15 @@ export function clickLaunches(e: Pick<MouseEvent, 'button' | 'shiftKey' | 'ctrlK
  */
 export function terrainPointer(on: EventTarget): () => void {
   let press: { id: number; x: number; y: number; moved: number; t: number; canvas: HTMLCanvasElement } | null = null
-  /** The left button holding LAUNCH (clickLaunches), until it is let go of. */
+  /**
+   * The left button holding LAUNCH (clickLaunches), until it is let go of, or the launch ends some other way (F let
+   * go, another slot chosen, the window left): then a later release of the button ends nothing someone else started.
+   */
   let launching = false
   const stopLaunch = (): void => { if (!launching) return; launching = false; cancelSmashHold() }
+  const unwatch = useSwarm.subscribe((st) => { if (st.phase === 'idle') launching = false })
+  /** The left button up in a mouse event (`buttons`, which a release of either button, or a move, carries). */
+  const leftUp = (e: PointerEvent): boolean => e.pointerType === 'mouse' && ((e.buttons ?? 0) & 1) === 0
   const ndc = (c: HTMLCanvasElement, x: number, y: number): { x: number; y: number } => {
     const r = c.getBoundingClientRect()
     return { x: ((x - r.left) / r.width) * 2 - 1, y: -(((y - r.top) / r.height) * 2 - 1) }
@@ -776,7 +783,14 @@ export function terrainPointer(on: EventTarget): () => void {
     if (e.pointerType === 'mouse' && mouseLocked()) {
       // The swarm pod in hand and no block to take: held, the left button is F (smashRun.ts holdSmash: LAUNCH).
       // Not a tap: nothing under the cross opens (a shard's card) as it fires.
-      if (clickLaunches(e)) { launching = true; terrainInput.swallowTap = true; holdSmash(); return }
+      // Its own only if it started one (not one F already holds).
+      if (clickLaunches(e)) {
+        terrainInput.swallowTap = true
+        const was = useSwarm.getState().phase
+        holdSmash()
+        launching = was === 'idle' && useSwarm.getState().phase !== 'idle'
+        return
+      }
       if (e.button === 0) terrainInput.action = { kind: 'mine', at: null }
       else if (e.button === 2) terrainInput.action = { kind: 'place', at: null }
       return
@@ -790,6 +804,9 @@ export function terrainPointer(on: EventTarget): () => void {
   }
   const move = (ev: Event): void => {
     const e = ev as PointerEvent
+    // The left button let go while the other is still down: no pointerup for it (one comes only for the last button),
+    // only this move without it. LAUNCH ends.
+    if (launching && leftUp(e)) stopLaunch()
     // Captured, the mouse looks (hooks/useMouseLock.ts, as a drag does in WALK), and the cross aims.
     if (e.pointerType === 'mouse' && mouseLocked()) { terrainInput.hover = null; return }
     const c = onScene(e)
@@ -800,8 +817,9 @@ export function terrainPointer(on: EventTarget): () => void {
   }
   const up = (ev: Event): void => {
     const e = ev as PointerEvent
-    // Let go anywhere (on the scene or not): LAUNCH ends, as F's let-go ends it.
-    if (launching && e.pointerType === 'mouse' && e.button === 0) { stopLaunch(); return }
+    // Let go anywhere (on the scene or not): LAUNCH ends, as F's let-go ends it; also when this release is another
+    // button's, the left one let go before it (`buttons` no longer has it).
+    if (launching && leftUp(e)) { stopLaunch(); if (e.button === 0) return }
     const p = press
     if (!p || p.id !== e.pointerId) return
     if (p.moved <= TAP_SLOP && performance.now() - p.t < LONG_MS && !mainPlacing()) terrainInput.action = { kind: 'mine', at: ndc(p.canvas, p.x, p.y) }
@@ -825,6 +843,7 @@ export function terrainPointer(on: EventTarget): () => void {
   return () => {
     end()
     stopLaunch()
+    unwatch()
     doc?.removeEventListener('pointerlockchange', lockChange)
     // Leaving TERRAIN never leaves a press swallowed.
     terrainInput.swallowTap = false

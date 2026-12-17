@@ -33,7 +33,7 @@ import { xyzToCoord } from 'cyberspace-core'
 import { GRID_RADIUS, markerCentre, type ViewAxes } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { getStopByHeight, getStopIndex, useHyperspace } from '../store/useHyperspace'
-import { nearestStops } from '../lib/hyperspace/station'
+import { nearestPortsToView, nearestStops } from '../lib/hyperspace/station'
 import { LANDFALL_DETAIL_SCALE_MAX, stopsDrawn, type Stop } from '../lib/hyperspace/stops'
 import { selectStopInScene, stopPlane, stopPosition } from '../hud/HyperspacePanel'
 import { WorldLabel } from './WorldLabel'
@@ -140,7 +140,12 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
     // the selection around the globe; only the viewed stop and the
     // destination earn a marker there. At small scales every block near is
     // a gold cube in either plane (owner, 2026-12-11).
-    if (anchorPlane === 1 || cellCubes) {
+    // In ideaspace the fleet is the ports nearest the view by straight-line distance, as the NEAREST label is
+    // (station.ts nearestPortsToView; owner, 2026-12-17: "the blocks nearest to me by highlight don't look even close to
+    // be the blocks that are actually closest to me"), not the ones beside it in sorted order, which is the cube metric.
+    if (anchorPlane === 1) {
+      for (const near of nearestPortsToView(index, anchor, MAX_CUBES * 2, true)) consider(near.stop)
+    } else if (cellCubes) {
       for (const near of nearestStops(index, anchorCoord, MAX_CUBES * 2)) consider(near.stop)
     }
 

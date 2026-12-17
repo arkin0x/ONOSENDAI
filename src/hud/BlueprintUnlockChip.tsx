@@ -54,6 +54,7 @@ import { REVEAL_MS, REVEAL_START_MS, REVEAL_STEPS, REVEAL_STEP_MS, assembledView
 import { isNewBlueprint, type ItemsSeen } from '../lib/itemsSeen'
 import { dismissBlueprintBatch, dismissBlueprintUnlock, dropBlueprintUnlocks, keepUnlocksOf, markUnlockPlayed, noteExamineFor, noteOpenedFor, runBlueprintCatchUp, useBlueprintUnlock, type BlueprintUnlock } from '../store/blueprintUnlock'
 import { readRecord } from '../lib/blueprint/format'
+import { toolRank } from '../lib/blueprint/gameCard'
 import { useDemo } from '../store/useDemo'
 import { customModesApply, useCustomModesApply } from '../store/modeOrder'
 import { useItemsSeen } from '../store/useItemsSeen'
@@ -93,6 +94,16 @@ function seenOf(me: string): ItemsSeen | null {
 }
 
 /**
+ * Whether an unlock has its moment though its card was seen: one of the catch-up (cards looked at long ago), or a tool
+ * blueprint's (lib/blueprint/gameCard.ts TOOL_CARD_ORDER). A tool's moment always plays (owner, 2026-12-17: "im not
+ * getting a nice chip toast for the swarm pod blueprint ... its the only one im not getting"): its chip, waiting behind
+ * another, was let go when that one opened the bag on BLUEPRINTS, the list counting as every card looked at.
+ */
+export function keepsItsMoment(u: Pick<BlueprintUnlock, 'rowKey' | 'catchUp'>): boolean {
+  return !!u.catchUp || toolRank(u.rowKey) >= 0
+}
+
+/**
  * The unlock the chip stands for now: the oldest waiting for the identity on screen whose card is still held, not
  * archived, and still NEW by `seen` (null: the seen record not read yet, so nothing counts as seen). One of the
  * catch-up has its turn seen or not (store/blueprintUnlock.ts).
@@ -101,7 +112,7 @@ export function unlockOnScreen(queue: readonly BlueprintUnlock[], me: string, ca
   for (const unlock of queue) {
     if (unlock.owner !== me) continue
     const card = cards.find((c) => c.rowKey === unlock.rowKey)
-    if (!card || card.archived || (!unlock.catchUp && seen && !isNewBlueprint(seen, card))) continue
+    if (!card || card.archived || (!keepsItsMoment(unlock) && seen && !isNewBlueprint(seen, card))) continue
     const views = cardViews(card)
     if (views) return { unlock, card, views }
   }
@@ -115,8 +126,8 @@ export function unlockOnScreen(queue: readonly BlueprintUnlock[], me: string, ca
 export function seenUnlocks(queue: readonly BlueprintUnlock[], me: string, cards: readonly BlueprintCard[], seen: ItemsSeen | null, listOpen: boolean): Set<string> {
   const out = new Set<string>()
   for (const u of queue) {
-    // The catch-up is for cards looked at long ago: never let go as seen.
-    if (u.owner !== me || u.catchUp) continue
+    // The catch-up is for cards looked at long ago, and a tool's moment always plays: never let go as seen.
+    if (u.owner !== me || keepsItsMoment(u)) continue
     if (listOpen) { out.add(u.rowKey); continue }
     const card = cards.find((c) => c.rowKey === u.rowKey)
     if (card && seen && !isNewBlueprint(seen, card)) out.add(u.rowKey)

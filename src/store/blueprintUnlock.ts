@@ -10,6 +10,8 @@
  * page is never raised twice. They wait in the order they came, one chip at a time, with no clock: the chip stays
  * until it is opened (the bag on BLUEPRINTS, that row lit and picked: terrain/openBag.ts), put away with its ✕ or
  * Esc, or its card is seen some other way (the BLUEPRINTS list opened: dropBlueprintUnlocks), which is no moment.
+ * A tool blueprint's, and one of the catch-up's, are never let go that way: theirs always plays (hud/BlueprintUnlockChip.tsx
+ * keepsItsMoment).
  * Its moment (the picture coming together, the sound) plays once, the first time it is on screen (`played`), so a
  * chip folded away and brought back, or one waiting behind the menu, is drawn at rest.
  *

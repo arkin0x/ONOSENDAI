@@ -36,15 +36,16 @@ vi.mock('../../lib/relay', () => ({
 
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { destroyedIn, grantedSwarm, sandboxed, setTerrainSession, strikeResists, terrainSession, useTerrain } from '../useTerrain'
+import { destroyedIn, flushSpends, grantedSwarm, sandboxed, setTerrainSession, strikeResists, terrainSession, useTerrain } from '../useTerrain'
+import { SPEND_BATCH_MS, inventoryRecordFor, inventorySettled, setInventoryDeps } from '../inventorySync'
 import { useQuarry } from '../useQuarry'
 import { setTouring } from '../tourBuilds'
-import { POOL_DESKTOP, POOL_PHONE, flushStrikes, freeSlot, holdLaunch, launchOne, nextBeat, releaseLaunch, resetSwarmForTest, swarmImpacts, swarmPool, useSwarm } from '../useSwarm'
+import { POOL_DESKTOP, POOL_PHONE, SLOT_CLEAR_MS, flushStrikes, freeSlot, holdLaunch, launchOne, nextBeat, releaseLaunch, resetSwarmForTest, swarmImpacts, swarmPool, useSwarm } from '../useSwarm'
 import { FLIGHT_MAX_S } from '../../lib/swarm/swarmFlight'
 import { MISSILE_GIFT } from '../../lib/blueprint/gameBlueprint'
 import { makeDrop } from '../../lib/terrain/quarry'
 import { miningRecordFor } from '../miningStats'
-import { POD_ID, emptyInventory, isPod } from '../../lib/terrain/terrainDb'
+import { POD_ID, emptyInventory, isPod, readKept } from '../../lib/terrain/terrainDb'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { terrainCursor } from '../../lib/terrain/terrainCursor'
@@ -268,6 +269,51 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
     expect(batches.length).toBeLessThanOrEqual(Math.ceil((12 * LAUNCH_EVERY_MS) / STRIKE_COALESCE_MS) + 2)
     expect(T().inventory.missiles).toBe(8)
     expect(counter('missiles')).toBe(12)
+  })
+
+  it('real missiles at 20 a second: the synced record is stored at most once a SPEND_BATCH_MS, and every spend lands', async () => {
+    await openWithPod(30)
+    aimDownAt(12, 12)
+    await inventorySettled()
+    const me = useCyberspace.getState().identity.pubkey
+    const prev = setInventoryDeps(null)
+    const stores: number[] = []
+    setInventoryDeps({ ...prev, update: (key, f) => { if (key.endsWith(me)) stores.push(performance.now()); return prev.update(key, f) } })
+    const spentBefore = inventoryRecordFor(me).devices[Object.keys(inventoryRecordFor(me).devices)[0] ?? '']?.s.missile ?? 0
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      for (let i = 0; i < 20; i++) { expect(launchOne()).toBe(true); vi.advanceTimersByTime(LAUNCH_EVERY_MS) }
+      vi.useRealTimers()
+      // A second of spends: about four stores, never twenty.
+      expect(stores.length).toBeLessThanOrEqual(Math.ceil((20 * LAUNCH_EVERY_MS) / SPEND_BATCH_MS) + 1)
+      for (let i = 1; i < stores.length; i++) expect(stores[i] - stores[i - 1]).toBeGreaterThanOrEqual(SPEND_BATCH_MS - 1)
+      // TERRAIN closing (or the page going): what waits is stored at once, nothing lost.
+      flushSpends()
+      await inventorySettled()
+      const rec = inventoryRecordFor(me)
+      const spent = Object.values(rec.devices).reduce((n, d) => n + (d.s.missile ?? 0), 0)
+      expect(spent - spentBefore).toBe(20)
+      expect(T().inventory.missiles).toBe(10)
+    } finally { vi.useRealTimers(); setInventoryDeps(prev) }
+  })
+
+  it('the inventory row of a barrage is written at most every 250 ms, and at once when TERRAIN closes', async () => {
+    await openWithPod(30)
+    aimDownAt(12, 12)
+    const s = terrainSession!
+    const db = s.db!
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put')
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      for (let i = 0; i < 20; i++) { expect(launchOne()).toBe(true); vi.advanceTimersByTime(LAUNCH_EVERY_MS) }
+      const rows = put.mock.calls.filter(([v]) => JSON.stringify(v ?? '').includes('"missiles"')).length
+      expect(rows).toBeLessThanOrEqual(5)
+      vi.useRealTimers()
+      await T().exit()
+      await settle(50)
+      const kept = await readKept(db, s.owner, [])
+      expect(kept.inventory.missiles).toBe(10)
+    } finally { vi.useRealTimers(); put.mockRestore() }
   })
 
   it('a strike whose identity changed before its batch is written bursts, writing nothing', async () => {
@@ -529,6 +575,21 @@ describe('the pool at 20 a second (owner, 2026-12-16)', () => {
     const inAir = Math.ceil((FLIGHT_MAX_S * 1000) / LAUNCH_EVERY_MS)
     expect(POOL_PHONE).toBeGreaterThan(inAir)
     expect(POOL_DESKTOP).toBeGreaterThan(inAir)
+  })
+
+  it('a desktop holds every smoke tail at 20 a second, the longest flight\'s included', () => {
+    expect(POOL_DESKTOP).toBeGreaterThanOrEqual(Math.ceil((FLIGHT_MAX_S * 1000 + SLOT_CLEAR_MS) / LAUNCH_EVERY_MS))
+  })
+
+  it('with every smoke still there, the oldest smoke gives way, never a newer one', () => {
+    const now = 10_000
+    const timers: Array<ReturnType<typeof setTimeout>> = []
+    for (const f of swarmPool.flights) { f.live = true; f.timer = setTimeout(() => {}, 1e6); timers.push(f.timer); f.hitAt = now + 500 }
+    const a = (swarmPool.next + 3) % swarmPool.size, b = (swarmPool.next + 9) % swarmPool.size
+    for (const [i, at] of [[a, now - 100], [b, now - 900]] as const) { swarmPool.flights[i].timer = null; swarmPool.flights[i].hitAt = at }
+    expect(freeSlot(now)).toBe(b)
+    for (const t of timers) clearTimeout(t)
+    for (const f of swarmPool.flights) { f.timer = null; f.live = false }
   })
 
   it('a new flight never takes the slot of one still flying: a landed one first, even with its smoke still there', () => {

@@ -96,7 +96,7 @@ import { blastChunkBases, exactOffset } from '../lib/terrain/quarry'
 import './terrainShareLive'
 import { noteMining } from './miningStats'
 import { noteDug, stayWallFor } from '../terrain/stayLock'
-import { loadedInventory, noteInventory, nudgeInventory, onInventoryMerged, syncedInventory } from './inventorySync'
+import { flushInventorySoon, loadedInventory, noteInventory, nudgeInventory, onInventoryMerged, syncedInventory } from './inventorySync'
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { pulseSlot } from '../terrain/slotPulse'
@@ -739,6 +739,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       else restoreZoom()
     }
     if (s) {
+      // A barrage's last spends, held back for their batch, written now: the row below, and the synced record.
+      flushSpends()
       // This field's inventory, taken now: an identity switched while the layers fold must not write its own here.
       const inv = get().inventory
       // What waits is folded into its layers (the log keeps it either way).
@@ -1389,6 +1391,21 @@ function emptyWhere(entry: Pick<HeldEntry, 'kind' | 'id'>): number {
 /** The least time between two writes of the inventory's row for a run of missile spends, ms. */
 const INVENTORY_WRITE_MS = 250
 let inventoryWrite: ReturnType<typeof setTimeout> | null = null
+/** When the last batched row was written (performance.now): a change soon after still joins the next batch. */
+let inventoryWroteAt = -Infinity
+
+/**
+ * A barrage's spends held back now written: the inventory's row (saveInventory's `soon`) and the synced record's
+ * batch (inventorySync changeSoon). TERRAIN closing, the page hidden or going away: the last spends are never lost.
+ */
+export function flushSpends(): void {
+  flushInventorySoon()
+  if (inventoryWrite === null) return
+  clearTimeout(inventoryWrite)
+  inventoryWrite = null
+  const s = terrainSession
+  if (s?.db) keep(writeInventory(s.db, s.owner, useTerrain.getState().inventory))
+}
 
 function saveInventory(given: Inventory, soon = false): void {
   // The typed slots only where the old list has nothing (lib/terrain/hotbarSlots.ts): a block put in a typed slot wins it.
@@ -1399,11 +1416,14 @@ function saveInventory(given: Inventory, soon = false): void {
   const kept = s && fieldLoaded(s) ? noteInventory(s.owner, useTerrain.getState().inventory, inv) : inv
   useTerrain.setState({ inventory: kept })
   if (!s?.db) return
-  // A barrage's spends (`soon`): one write of the latest inventory after INVENTORY_WRITE_MS, never one per missile.
-  if (soon) {
+  // A barrage's spends (`soon`): one write of the latest inventory after INVENTORY_WRITE_MS, never one per missile; any
+  // change while that write waits (a strike's drops picked up) joins it. TERRAIN closing and the page going write at
+  // once (flushSpends).
+  if (soon || inventoryWrite !== null || performance.now() - inventoryWroteAt < INVENTORY_WRITE_MS) {
     if (inventoryWrite !== null) return
     inventoryWrite = setTimeout(() => {
       inventoryWrite = null
+      inventoryWroteAt = performance.now()
       if (terrainSession === s && s.db) keep(writeInventory(s.db, s.owner, useTerrain.getState().inventory))
     }, INVENTORY_WRITE_MS)
     return
@@ -2072,6 +2092,10 @@ setCardSlots({
   forget: (id, owner) => useTerrain.getState().forgetHeld({ kind: 'blueprint', id }, owner),
   putBack: (id, name, at, owner) => useTerrain.getState().putBackHeld(name ? { kind: 'blueprint', id, name } : { kind: 'blueprint', id }, at, owner),
 })
+
+// The page hidden or going away: a barrage's spends held back are written first (flushSpends).
+if (typeof window !== 'undefined') window.addEventListener('pagehide', () => flushSpends())
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSpends() })
 
 // Development only: the field, for browser probes (never in a production build).
 if (import.meta.env.DEV && typeof window !== 'undefined') {

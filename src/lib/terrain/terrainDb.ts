@@ -786,6 +786,9 @@ export function foldChunk(db: IDBDatabase, owner: string, chunk: string, layer: 
  * published: `<owner>|destroyed|<chunk>`, a list of cell indices. The survey card's "you mined" leaves them out
  * (lib/terrain/assay.ts minedBlocks), since your layer cannot tell a mined cell from a destroyed one. On another device
  * they read as mined, which costs nothing.
+ *
+ * Written as `{ cells, real: true }`: a real strike's, from a pod you made. A bare list is an older preview build's,
+ * whose strikes under the preview grant were written too; only those hold a preview origin (anyDestroyedKept).
  */
 export const destroyedKey = (owner: string, chunk: string): string => `${owner}|destroyed|${chunk}`
 
@@ -793,22 +796,30 @@ export const destroyedKey = (owner: string, chunk: string): string => `${owner}|
 export async function readDestroyed(db: IDBDatabase, owner: string, chunk: string): Promise<number[]> {
   const row = await request(db.transaction(META, 'readonly').objectStore(META).get(destroyedKey(owner, chunk))) as { value?: unknown } | undefined
   const v = row?.value
-  return Array.isArray(v) ? v.filter((c): c is number => Number.isInteger(c) && c >= 0 && c < 32768) : []
+  const list = Array.isArray(v) ? v : v && typeof v === 'object' && Array.isArray((v as { cells?: unknown }).cells) ? (v as { cells: unknown[] }).cells : []
+  return list.filter((c): c is number => Number.isInteger(c) && c >= 0 && c < 32768)
 }
 
 /**
- * Whether any identity on this device has a destroyed cell kept (only a swarm pod's strike writes one): what
- * lib/swarm/swarmGrant.ts scanSwarmLeftovers looks for on a preview host.
+ * Whether any identity on this device has an older preview build's destroyed cells kept (a bare list: that build
+ * wrote its grant's strikes too), what lib/swarm/swarmGrant.ts scanSwarmLeftovers looks for on a preview host. A
+ * real strike's (tagged `real`) is no leftover.
  */
 export async function anyDestroyedKept(timeoutMs: number = OPEN_TIMEOUT_MS): Promise<boolean> {
   const db = await openTerrainDb(timeoutMs)
   try {
-    const keys = await request(db.transaction(META, 'readonly').objectStore(META).getAllKeys()) as IDBValidKey[]
-    return keys.some((k) => typeof k === 'string' && k.includes('|destroyed|'))
+    const keys = (await request(db.transaction(META, 'readonly').objectStore(META).getAllKeys()) as IDBValidKey[])
+      .filter((k): k is string => typeof k === 'string' && k.includes('|destroyed|'))
+    for (const k of keys) {
+      const row = await request(db.transaction(META, 'readonly').objectStore(META).get(k)) as { value?: unknown } | undefined
+      const v = row?.value
+      if (!(v && typeof v === 'object' && !Array.isArray(v) && (v as { real?: unknown }).real === true)) return true
+    }
+    return false
   } finally { db.close() }
 }
 
 /** Keep a chunk's destroyed cells (the whole list, as it now stands). */
 export function writeDestroyed(db: IDBDatabase, owner: string, chunk: string, cells: Iterable<number>): Promise<void> {
-  return putMany(db, META, [{ key: destroyedKey(owner, chunk), value: [...cells] }])
+  return putMany(db, META, [{ key: destroyedKey(owner, chunk), value: { cells: [...cells], real: true } }])
 }

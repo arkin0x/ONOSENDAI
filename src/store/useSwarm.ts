@@ -76,11 +76,12 @@ export const useSwarm = create<SwarmState>(() => ({ phase: 'idle', since: null, 
 
 /**
  * The most flights the pool holds, smoke tails included. At 20 a second with flights of up to FLIGHT_MAX_S (2 s), up
- * to 40 are in the air at once: both sizes hold that, so a missile still flying never gives its slot up; a slot is
- * reused once its smoke has cleared (SLOT_CLEAR_MS), or, on a phone at the longest ranges, once it has landed.
+ * to 40 are in the air at once: both sizes hold that, so a missile still flying never gives its slot up. A desktop
+ * holds every smoke tail too, the longest flight's included (2 s + SLOT_CLEAR_MS, 68 at 20 a second); a phone, at the
+ * longest ranges, cuts short only the oldest smoke, a slot whose missile landed first.
  */
 export const POOL_PHONE = 48
-export const POOL_DESKTOP = 64
+export const POOL_DESKTOP = 72
 /** From a missile's hit until its smoke has cleared (scene/SwarmFx.tsx AFTER_S), ms. */
 export const SLOT_CLEAR_MS = 1400
 
@@ -277,8 +278,8 @@ export function launchOne(now: number = performance.now()): boolean {
 }
 
 /**
- * The slot the next flight takes, looking round from `swarmPool.next`: the first whose smoke has cleared, else the
- * first that has landed (its smoke cut short), else, never with the pool sized as it is, the one landing soonest.
+ * The slot the next flight takes, looking round from `swarmPool.next`: the first whose smoke has cleared, else the one
+ * that landed first (the oldest smoke, cut short), else, never with the pool sized as it is, the one landing soonest.
  */
 export function freeSlot(now: number = performance.now()): number {
   const n = swarmPool.size
@@ -287,7 +288,7 @@ export function freeSlot(now: number = performance.now()): number {
     const i = (swarmPool.next + k) % n
     const f = swarmPool.flights[i]
     if (!f.live || (f.timer === null && now >= f.hitAt + SLOT_CLEAR_MS)) return i
-    if (f.timer === null && landed < 0) landed = i
+    if (f.timer === null && (landed < 0 || f.hitAt < swarmPool.flights[landed].hitAt)) landed = i
     if (soonest < 0 || f.hitAt < swarmPool.flights[soonest].hitAt) soonest = i
   }
   if (landed >= 0) return landed

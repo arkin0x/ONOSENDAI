@@ -653,6 +653,8 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
     u.uThin.value = swarmPerf.protecting ? 1 : 0
     const ms = performance.now() - t0
     swarmPerf.programs = gl.info.programs?.length ?? 0
+    // A dev server's probes name the programs (never in a production build).
+    if (import.meta.env.DEV) (swarmPerf as { renderer?: unknown }).renderer = gl
     swarmPerf.frames++
     swarmPerf.jsMs += ms
     if (ms > swarmPerf.maxMs) swarmPerf.maxMs = ms

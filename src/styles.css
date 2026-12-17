@@ -17462,6 +17462,11 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 @media (min-width: 1101px) {
   .terrain-held { --held: 180px; }
 }
+/* The swarm pod's launch panel on a phone (terrain/HeldLaunchPanel.tsx): up and in, above the touch controls, so its
+   cover and big red button show over the scene, never behind PLACE and the hotbar (review of #1301). */
+@media (max-width: 760px) {
+  body:has(.touchpad) .terrain-held--pod { right: 6px; bottom: 268px; }
+}
 .terrain-held__dip { width: 100%; height: 100%; transform-style: preserve-3d; }
 .terrain-held__dip.is-dipping { animation: terrain-held-dip 220ms ease-out; }
 /* The same dip under a second name, so the next starts again without the cube being made again (TerrainView HeldBlock). */

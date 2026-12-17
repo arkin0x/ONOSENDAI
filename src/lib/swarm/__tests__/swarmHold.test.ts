@@ -28,7 +28,8 @@ vi.mock('../../relay', () => ({
 }))
 
 import { markSwarmHeld, scanSwarmLeftovers, setSwarmGrantForTest, swarmHeld } from '../swarmGrant'
-import { openTerrainDb, writeDestroyed } from '../../terrain/terrainDb'
+import { META, destroyedKey, openTerrainDb, readDestroyed, writeDestroyed } from '../../terrain/terrainDb'
+import { putMany, request } from '../../idb'
 import { liveShareDeps } from '../../../store/terrainShareLive'
 import { useCyberspace } from '../../../store/useCyberspace'
 
@@ -64,14 +65,28 @@ describe('the hold on a preview that held the swarm grant', () => {
     expect(useCyberspace.getState().live).toBe(true)
   })
 
-  it('an earlier build\'s strike left on the device (a destroyed cell kept) holds the device', async () => {
+  it('an earlier build\'s strike left on the device (a destroyed cell kept, untagged) holds the device', async () => {
     const db = await openTerrainDb()
-    await writeDestroyed(db, 'f'.repeat(64), '1,2,3', [7])
+    // An older preview build wrote a bare list, its grant's strikes included.
+    await putMany(db, META, [{ key: destroyedKey('f'.repeat(64), '1,2,3'), value: [7] }])
     db.close()
     await scanSwarmLeftovers()
     expect(swarmHeld()).toBe(true)
     expect(localStorage.getItem(HELD_KEY)).toBe('1')
     expect(liveShareDeps().live()).toBe(false)
+  })
+
+  it('a real strike\'s destroyed cells (this build tags them real) are no leftover: nothing held', async () => {
+    const db = await openTerrainDb()
+    // Only this build's rows on the device: the older build's from the test before taken away.
+    await request(db.transaction(META, 'readwrite').objectStore(META).delete(destroyedKey('f'.repeat(64), '1,2,3')))
+    await writeDestroyed(db, 'e'.repeat(64), '4,5,6', [9, 10])
+    expect(await readDestroyed(db, 'e'.repeat(64), '4,5,6')).toEqual([9, 10])
+    db.close()
+    await scanSwarmLeftovers()
+    expect(swarmHeld()).toBe(false)
+    expect(localStorage.getItem(HELD_KEY)).toBe(null)
+    expect(liveShareDeps().live()).toBe(true)
   })
 
   it('production is never held, whatever is kept', async () => {

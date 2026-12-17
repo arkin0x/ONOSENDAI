@@ -10,7 +10,7 @@ import { CYBERSPACE_RELAY, publishMany, queryChecked, relaySet, subscribe } from
 import { useCyberspace } from './useCyberspace'
 import { tutorialRunFor } from './useTutorial'
 import { miningRecordFor } from './miningStats'
-import { identityChanged, nudgeInventory, schedule, setInventoryDeps, watchInventory, type InventoryDeps } from './inventorySync'
+import { flushInventorySoon, identityChanged, nudgeInventory, schedule, setInventoryDeps, watchInventory, type InventoryDeps } from './inventorySync'
 
 const sameRelay = (a: string, b: string): boolean => a.trim().toLowerCase().replace(/\/+$/, '') === b.trim().toLowerCase().replace(/\/+$/, '')
 /** A person may be reading the signer's prompt. */
@@ -56,10 +56,14 @@ export function startInventorySync(): void {
   })
 
   if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', () => nudgeInventory(document.visibilityState === 'hidden' ? 'hide' : 'read'))
+    document.addEventListener('visibilitychange', () => {
+      // A barrage's spends held back for their batch are stored before the page may go (inventorySync changeSoon).
+      if (document.visibilityState === 'hidden') flushInventorySoon()
+      nudgeInventory(document.visibilityState === 'hidden' ? 'hide' : 'read')
+    })
   }
   if (typeof window !== 'undefined') {
-    window.addEventListener('pagehide', () => nudgeInventory('hide'))
+    window.addEventListener('pagehide', () => { flushInventorySoon(); nudgeInventory('hide') })
     window.addEventListener('focus', () => nudgeInventory('read'))
   }
   // Anything left from the last visit, and the other devices' numbers, then theirs as they write.

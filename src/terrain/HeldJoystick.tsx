@@ -13,7 +13,6 @@
 
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo } from 'react'
-import * as THREE from 'three'
 import { missilesInHand } from '../store/useTerrain'
 import { useSwarm } from '../store/useSwarm'
 import { PANEL_TIMING, PanelMotion, type PanelInput, type PanelPose } from '../lib/swarm/panelMotion'
@@ -46,10 +45,17 @@ export function JoystickScene({ still }: { still: boolean }): JSX.Element {
     pose: { state: 'idle', cover: 0, toggle: 0, light: 0, button: 0, press: 0, trigger: 0, fill: 0 } as PanelPose,
     look: newLook(),
   }), [])
+  const dev = useMemo(() => {
+    const d = { triangles: 0, draws: 0, calls: 0, drawn: 0 }
+    if (import.meta.env.DEV) (window as unknown as { __joystick?: unknown }).__joystick = d
+    return d
+  }, [])
   // The warm-up fetched while the stick is in hand, so the first hold has it.
   useEffect(() => { preloadWarmUp() }, [])
   useEffect(() => () => joy.dispose(), [joy])
-  useFrame(() => {
+  useFrame((state) => {
+    // A dev build reports what the held canvas drew last frame (scripts/swarm-joystick-shots.mjs prints it).
+    if (import.meta.env.DEV) { dev.triangles = joy.stats.triangles; dev.draws = joy.stats.draws; dev.calls = state.gl.info.render.calls; dev.drawn = state.gl.info.render.triangles }
     const st = useSwarm.getState()
     const i = sim.input
     i.phase = st.phase; i.since = st.since; i.firingAt = st.firingAt; i.lastLaunchAt = st.lastLaunchAt; i.ammo = missilesInHand(); i.reduced = still; i.timing = panelTimingNow()
@@ -59,6 +65,5 @@ export function JoystickScene({ still }: { still: boolean }): JSX.Element {
   })
   // A hold starting wakes it.
   useEffect(() => useSwarm.subscribe(() => invalidate()), [invalidate])
-  if (import.meta.env.DEV) (window as unknown as { __joystick?: unknown }).__joystick = { stats: joy.stats, three: THREE.REVISION }
   return <primitive object={joy.root} />
 }

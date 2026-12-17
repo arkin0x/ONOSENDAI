@@ -67,10 +67,10 @@ const BAR_LEN = 0.78, BAR_H = 0.085
  * awkward 90deg tilt toward the center"), its top tipped `pitch` back toward you so the top face reads, leaning
  * `roll` outward.
  */
-export const JOY_WRIST = { yaw: 33, pitch: 24, roll: 10 }
+export const JOY_WRIST = { yaw: 33, pitch: 16, roll: 10 }
 /** The stick's size in the hold: this many plate widths per model unit, and the point of it held at the hold's middle. */
 export const JOY_SCALE = 0.8
-export const JOY_CENTRE: readonly [number, number, number] = [0.04, 1.25, -0.05]
+export const JOY_CENTRE: readonly [number, number, number] = [0.04, 1.45, -0.05]
 
 /** Collects faces, each with its colour, into one geometry. */
 class Bake {
@@ -199,46 +199,52 @@ function profile(pts: Array<[number, number]>, w: number, bevel = 0): THREE.Buff
   return g
 }
 
-function canvasTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void): THREE.CanvasTexture | null {
-  if (typeof document === 'undefined') return null
-  const c = document.createElement('canvas')
-  c.width = w; c.height = h
-  const g = c.getContext('2d')
-  if (!g) return null
-  draw(g)
-  const t = new THREE.CanvasTexture(c)
+/**
+ * A texture from numbers: `at(x, y)` gives each pixel's [r, g, b, a], 0 to 255. Not drawn on a 2D canvas: a canvas's
+ * picture can be thrown away with the GPU's process, and the texture comes back black after it (seen in a loaded
+ * headless run: the trigger black, the bar dark, no halos); an array is always there to upload again.
+ */
+function dataTexture(w: number, h: number, at: (x: number, y: number) => readonly [number, number, number, number]): THREE.DataTexture {
+  const data = new Uint8Array(w * h * 4)
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) data.set(at(x, y), (y * w + x) * 4)
+  const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat)
   t.colorSpace = THREE.SRGBColorSpace
+  t.magFilter = THREE.LinearFilter
+  t.minFilter = THREE.LinearFilter
+  t.needsUpdate = true
   return t
 }
 
 /** The danger trigger's stripes: yellow, with black bars on the slant. */
-function hazardTexture(): THREE.CanvasTexture | null {
-  const t = canvasTexture(64, 64, (g) => {
-    g.fillStyle = '#ffd21a'; g.fillRect(0, 0, 64, 64)
-    g.fillStyle = '#0c0c0d'
-    for (let i = -64; i < 128; i += 32) { g.beginPath(); g.moveTo(i, 64); g.lineTo(i + 14, 64); g.lineTo(i + 78, 0); g.lineTo(i + 64, 0); g.closePath(); g.fill() }
-  })
-  if (t) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(2.6, 2.6); t.anisotropy = 4 }
+function hazardTexture(): THREE.DataTexture {
+  const t = dataTexture(64, 64, (x, y) => ((x + y) % 32 < 14 ? [12, 12, 13, 255] : [255, 210, 26, 255]))
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  t.repeat.set(2.6, 2.6)
+  t.minFilter = THREE.LinearMipmapLinearFilter
+  t.generateMipmaps = true
+  t.anisotropy = 4
   return t
 }
 
 /** The bar's colours along its length: bright purple, through hot pink and orange, to yellow. */
-function barTexture(): THREE.CanvasTexture | null {
-  const t = canvasTexture(128, 4, (g) => {
-    const r = g.createLinearGradient(0, 0, 128, 0)
-    r.addColorStop(0, '#9a1cff'); r.addColorStop(0.3, '#d22cff'); r.addColorStop(0.55, '#ff3d9a'); r.addColorStop(0.78, '#ff9a2a'); r.addColorStop(1, '#ffe81a')
-    g.fillStyle = r; g.fillRect(0, 0, 128, 4)
+const BAR_STOPS: ReadonlyArray<readonly [number, number, number, number]> = [[0, 154, 28, 255], [0.3, 210, 44, 255], [0.55, 255, 61, 154], [0.78, 255, 154, 42], [1, 255, 232, 26]]
+function barTexture(): THREE.DataTexture {
+  return dataTexture(128, 1, (x) => {
+    const u = x / 127
+    let k = 1
+    while (k < BAR_STOPS.length - 1 && BAR_STOPS[k][0] < u) k++
+    const a = BAR_STOPS[k - 1], b = BAR_STOPS[k]
+    const f = Math.min(1, Math.max(0, (u - a[0]) / (b[0] - a[0])))
+    return [Math.round(a[1] + (b[1] - a[1]) * f), Math.round(a[2] + (b[2] - a[2]) * f), Math.round(a[3] + (b[3] - a[3]) * f), 255]
   })
-  if (t) { t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter; t.generateMipmaps = false }
-  return t
 }
 
-/** A soft round glow, for the halos. */
-function haloTexture(): THREE.CanvasTexture | null {
-  return canvasTexture(64, 64, (g) => {
-    const r = g.createRadialGradient(32, 32, 0, 32, 32, 32)
-    r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.35, 'rgba(255,255,255,0.45)'); r.addColorStop(1, 'rgba(255,255,255,0)')
-    g.fillStyle = r; g.fillRect(0, 0, 64, 64)
+/** A soft round glow, for the halos: full at its middle, 45% a third of the way out, nothing at its edge. */
+function haloTexture(): THREE.DataTexture {
+  return dataTexture(64, 64, (x, y) => {
+    const r = Math.hypot(x - 31.5, y - 31.5) / 32
+    const a = r < 0.35 ? 1 - (r / 0.35) * 0.55 : Math.max(0, 0.45 * (1 - (r - 0.35) / 0.65))
+    return [255, 255, 255, Math.round(a * 255)]
   })
 }
 
@@ -409,7 +415,7 @@ export function makeJoystick(style: JoystickStyle = HIVE): Joystick {
   const capGeo = new THREE.CylinderGeometry(0.128, 0.14, 0.085, 20)
   capGeo.translate(0, 0.075, 0)
   mesh(capGeo, buttonMat, cap)
-  const halo = keep(haloTexture() ?? new THREE.Texture())
+  const halo = keep(haloTexture())
   const haloRed = keep(new THREE.SpriteMaterial({ map: halo, color: '#ff3020', blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0 }))
   const haloAmber = keep(new THREE.SpriteMaterial({ map: halo, color: '#ffb020', blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0 }))
   const haloB = new THREE.Sprite(haloRed)
@@ -461,16 +467,14 @@ export function makeJoystick(style: JoystickStyle = HIVE): Joystick {
   const trigger = new THREE.Group()
   trigger.position.set(TRIGGER_AT[0], TRIGGER_AT[1], TRIGGER_AT[2])
   model.add(trigger)
-  const hazard = hazardTexture()
-  if (hazard) keep(hazard)
-  const triggerMat = keep(new THREE.MeshStandardMaterial({ map: hazard, color: hazard ? '#ffffff' : '#ffd21a', roughness: 0.5, metalness: 0, emissive: '#ffd21a', emissiveMap: hazard, emissiveIntensity: 0.22 }))
+  const hazard = keep(hazardTexture())
+  const triggerMat = keep(new THREE.MeshStandardMaterial({ map: hazard, color: '#ffffff', roughness: 0.5, metalness: 0, emissive: '#ffd21a', emissiveMap: hazard, emissiveIntensity: 0.22 }))
   const blade: Array<[number, number]> = [[-0.03, 0.04], [0.22, 0.035], [0.39, -0.09], [0.44, -0.28], [0.4, -0.5], [0.3, -0.68], [0.2, -0.65], [0.25, -0.45], [0.23, -0.27], [0.12, -0.16], [-0.03, -0.13]]
   mesh(profile(blade, 0.24, 0.016), triggerMat, trigger)
 
   // The hold's bar: a strip that grows along its bed, showing as much of the purple-to-yellow run as it has grown.
-  const barMap = barTexture()
-  if (barMap) keep(barMap)
-  const barMat = keep(new THREE.MeshBasicMaterial({ map: barMap, color: barMap ? '#ffffff' : '#d22cff', toneMapped: false, side: THREE.DoubleSide }))
+  const barMap = keep(barTexture())
+  const barMat = keep(new THREE.MeshBasicMaterial({ map: barMap, color: '#ffffff', toneMapped: false, side: THREE.DoubleSide }))
   const fillGeo = new THREE.BufferGeometry()
   fillGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, -BAR_H / 2, 0, 0, BAR_H / 2, 0, 0, BAR_H / 2, 1, 0, -BAR_H / 2, 0, 0, BAR_H / 2, 1, 0, -BAR_H / 2, 1], 3))
   fillGeo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0], 2))
@@ -522,7 +526,7 @@ export function makeJoystick(style: JoystickStyle = HIVE): Joystick {
       fill.scale.z = len
       fillGlow.scale.z = len
       fillGlow.scale.y = 1.7
-      if (barMap) barMap.repeat.x = l.fill
+      barMap.repeat.x = l.fill
     }
     lampMats[0].emissiveIntensity = 0.12 + l.lamp0 * 2.6
     lampMats[1].emissiveIntensity = 0.12 + l.lamp1 * 2.6

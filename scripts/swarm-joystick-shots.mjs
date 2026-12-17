@@ -37,11 +37,13 @@ try {
     await page.waitForFunction(() => !!window.__terrainBlocks.session() && window.__terrainBlocks.state().active, null, { timeout: 120_000 }).catch(() => {})
     await page.evaluate(() => { const st = window.__terrainBlocks.state(); st.selectSlot(st.inventory.hotbar.findIndex((id) => id === 1002)) })
     await page.waitForTimeout(2500)
-    console.log(size.name, 'stick', JSON.stringify(await page.evaluate(() => window.__joystick ?? null)))
+    // The world drawn and the stick in the hand (a loaded machine can take a while).
+    await page.waitForFunction(() => !!window.__podSpots && !!document.querySelector('.terrain-held--pod canvas'), null, { timeout: 180_000 })
+    await page.waitForTimeout(3000)
     const spots = () => page.evaluate(() => { const s = window.__podSpots; if (!s) return null; const o = {}; for (const [k, v] of Object.entries(s)) o[k] = Array.isArray(v) ? v.map(Math.round) : Math.round(v * 100) / 100; return o })
     // The held clock: each step runs the timers and one frame, then waits for the software renderer to draw it.
     await page.clock.install()
-    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000)
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 20_000)
     const frame = async () => { await page.clock.runFor(17); await page.waitForTimeout(700); await page.clock.runFor(17); await page.waitForTimeout(500) }
     let at = 0
     /** Moves the hold on to `ms` from its start, in steps under a beat once the salvo is on, so every missile's timer fires. */
@@ -64,6 +66,7 @@ try {
     }
     await frame()
     await shot('0-rest')
+    console.log(size.name, 'stick', JSON.stringify(await page.evaluate(() => window.__joystick ?? null)))
     await page.evaluate(() => window.__swarm.holdLaunch())
     const strip = process.env.STRIP ? [0, 150, 600, 1000, 1100, 1600, 2100, 2350, 2600, 2990, 3060, 3400] : []
     const named = { 600: '1-lifted-600ms', 1100: '2-hold-1s', 2100: '3-hold-2s', 2990: '4-hold-3s', 3400: '5-trigger-pulled' }
@@ -74,6 +77,7 @@ try {
       if (named[ms]) await shot(named[ms])
       if (strip.includes(ms)) { const clip = await crop(); await page.screenshot({ path: `${OUT}/strip-${size.name}-${String(n++).padStart(2, '0')}-${ms}ms.png`, clip, timeout: 180_000 }) }
     }
+    console.log(size.name, 'stick in the salvo', JSON.stringify(await page.evaluate(() => window.__joystick ?? null)))
     await page.evaluate(() => window.__swarm.releaseLaunch())
     await page.clock.fastForward(110); await frame()
     if (process.env.STRIP) { const clip = await crop(); await page.screenshot({ path: `${OUT}/strip-${size.name}-${String(n++).padStart(2, '0')}-release.png`, clip, timeout: 180_000 }) }

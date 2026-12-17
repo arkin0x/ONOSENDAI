@@ -1,16 +1,18 @@
 /**
  * codexArt.test.tsx - a CODEX entry's picture (hud/CodexArt.tsx): a landfall on Earth is a point on the globe in the
- * CODEX's 45 degree view (+Z and the sun to the upper right), turned to show a place on the far side, always the same
- * way for the same place; a block with no place on Earth is all of cyberspace in the same view, its point where the
+ * CODEX's view (+Z and the sun to the upper right by default, north always up), the camera turned round the
+ * north-south axis to face a place on the far side, the sun's mark wherever +Z then points, always the same view for
+ * the same place; a block with no place on Earth is all of cyberspace in the same view, its point where the
  * block's place is in the cube;
  * a nebula's colour is the scene's own (NEBULA_COLOURS), faint to core.
  */
 
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { mount, type Host, type Mounted } from '../../test/elementRoot'
-import { CodexArt, GLOBE_C, GLOBE_R, SUN_MARK, cubeSpot, earthSpot, globePoint, gridPoint, nebulaSwatch } from '../CodexArt'
-import { DEFAULT_VIEW, FRONT_MIN, GLOBE_VIEWS, earthUnit, globeViewFor, viewOf, type Vec } from '../../lib/codexView'
+import { CodexArt, EQUATOR_INK, GLOBE_C, GLOBE_R, MERIDIAN_INK, cubeSpot, earthSpot, globePoint, gridPoint, nebulaSwatch, sunMark } from '../CodexArt'
+import { DEFAULT_VIEW, FRONT_MIN, GLOBE_VIEWS, earthUnit, globeViewFor, viewName, viewOf, type Vec } from '../../lib/codexView'
 import { landfallEntry, NEBULA_ENTRIES } from '../../lib/codex'
 import { surfacePosition } from '../../lib/earthSurface'
 import { positionHex } from '../../lib/events'
@@ -31,22 +33,50 @@ describe('a landfall on the globe', () => {
     }
   })
 
-  it('the 45 degree view: +Z (the sun) to the upper right on the diagonal, north straight up, in every view +Z stays there', () => {
+  it('the default view: +Z (the sun) to the upper right on the diagonal, 45 degrees off the line of sight; north up', () => {
     const z = viewOf(DEFAULT_VIEW, [0, 0, 1])
     expect(z.x).toBeGreaterThan(0)
     expect(z.y).toBeCloseTo(z.x, 9)
-    expect(Math.hypot(z.x, z.y)).toBeCloseTo(Math.SQRT1_2, 9)
-    const north = viewOf(DEFAULT_VIEW, [0, 1, 0])
-    expect(north.x).toBeCloseTo(0, 9)
-    expect(north.y).toBeGreaterThan(0.5)
+    expect(z.toward).toBeCloseTo(-Math.SQRT1_2, 9)
+  })
+
+  it('north is straight up in every view, from above and from below', () => {
     for (const v of GLOBE_VIEWS) {
-      const t = viewOf(v, [0, 0, 1])
-      expect(t.x).toBeCloseTo(z.x, 9)
-      expect(t.y).toBeCloseTo(z.y, 9)
+      const n = viewOf(v, [0, 1, 0])
+      expect(n.x, viewName(v)).toBeCloseTo(0, 9)
+      expect(n.y, viewName(v)).toBeGreaterThan(0.5)
     }
-    // The sun's mark: outside the globe, up and right, on the same diagonal.
-    expect(SUN_MARK.x - GLOBE_C).toBeCloseTo(GLOBE_C - SUN_MARK.y, 9)
-    expect(Math.hypot(SUN_MARK.x - GLOBE_C, SUN_MARK.y - GLOBE_C)).toBeGreaterThan(GLOBE_R + SUN_MARK.r)
+  })
+
+  it('the sun mark sits where +Z projects in each view: outside the rim on the near side, across the rim and dimmed behind', async () => {
+    const seen = new Set<string>()
+    for (const v of GLOBE_VIEWS) {
+      const z = viewOf(v, [0, 0, 1])
+      const s = sunMark(v)
+      const dx = s.x - GLOBE_C
+      const dy = GLOBE_C - s.y
+      // The same direction on screen as +Z.
+      expect(dx * z.y - dy * z.x, viewName(v)).toBeCloseTo(0, 6)
+      expect(dx * z.x + dy * z.y, viewName(v)).toBeGreaterThan(0)
+      expect(s.behind).toBe(z.toward < 0)
+      const out = Math.hypot(dx, dy)
+      // Behind: across the rim, partly hidden by the globe. In front: clear of it.
+      if (s.behind) { expect(out - s.r).toBeLessThan(GLOBE_R); expect(out + s.r).toBeGreaterThan(GLOBE_R) }
+      else expect(out - s.r).toBeGreaterThan(GLOBE_R)
+      seen.add(`${s.x.toFixed(1)},${s.y.toFixed(1)}`)
+    }
+    // It moves as the globe turns.
+    expect(seen.size).toBeGreaterThan(4)
+    // Drawn: dimmed and under the globe when behind (before the disc); over it, with its glow, in front.
+    for (const [lat, lon, behind] of [[44.97, -93.26, true], [35.68, 139.69, false]] as const) {
+      const m = await mount(createElement(CodexArt, { entry: landfallEntry(1), found: true, coordHex: on(lat, lon) }))
+      try {
+        const order = m.all().map((h) => cls(h)).filter((c) => c.startsWith('codex-sun ') || c === 'codex-sun' || c === 'codex-globe__disc')
+        expect(order[0]!.startsWith('codex-sun'), `${lat},${lon}`).toBe(behind)
+        expect(m.all().some((h) => is(h, 'codex-sun--behind'))).toBe(behind)
+        expect(m.all().some((h) => is(h, 'codex-sun__glow'))).toBe(!behind)
+      } finally { await m.unmount() }
+    }
   })
 
   it('the axes are the code\'s own Earth mapping: 90 E on the equator is +Z, the north pole +Y, 0 E +X', () => {
@@ -62,20 +92,21 @@ describe('a landfall on the globe', () => {
     const m = await mount(createElement(CodexArt, { entry: landfallEntry(873_402), found: true, coordHex: on(44.97, -93.26) }))
     try {
       const art = m.all().find((h) => is(h, 'codex-art--globe'))!
-      expect(art.props['data-view']).toBe('0b')
+      expect(art.props['data-view']).toBe('0d')
       const want = globePoint(DEFAULT_VIEW, mpls)
       expect(Number(dot(m)!.props.cx)).toBeCloseTo(want.x, 6)
       expect(Number(dot(m)!.props.cy)).toBeCloseTo(want.y, 6)
     } finally { await m.unmount() }
   })
 
-  it('a place on the far side gets another view, with its point on the front and the equator and the sun still drawn', async () => {
-    for (const [lat, lon] of [[-33.86, 151.2], [35.7, 139.7], [0, 90], [39.9, 116.4]] as const) {
+  it('a place off the default\'s front (Tokyo, Honolulu, Sydney, 90 E) gets the camera turned round to face it, north still up', async () => {
+    for (const [lat, lon] of [[35.68, 139.69], [21.31, -157.86], [-33.86, 151.21], [0, 90]] as const) {
       const p = earthUnit(lat, lon)
-      expect(viewOf(DEFAULT_VIEW, p).toward, `${lat},${lon}`).toBeLessThan(0)
+      expect(viewOf(DEFAULT_VIEW, p).toward, `${lat},${lon}`).toBeLessThan(FRONT_MIN)
       const v = globeViewFor(p)
       expect(v).not.toEqual(DEFAULT_VIEW)
-      expect(viewOf(v, p).toward).toBeGreaterThanOrEqual(FRONT_MIN)
+      expect(v.below).toBe(false)
+      expect(viewOf(v, p).toward, `${lat},${lon}`).toBeGreaterThanOrEqual(FRONT_MIN)
       const m = await mount(createElement(CodexArt, { entry: landfallEntry(901_244), found: true, coordHex: on(lat, lon) }))
       try {
         expect(dot(m), `${lat},${lon}`).toBeDefined()
@@ -84,6 +115,28 @@ describe('a landfall on the globe', () => {
         expect(m.all().some((h) => is(h, 'codex-sun__disc'))).toBe(true)
       } finally { await m.unmount() }
     }
+  })
+
+  it('a place too far south for a camera looking down is seen from below, north still up', () => {
+    const p = earthUnit(-77.8, 166.7)
+    const v = globeViewFor(p)
+    expect(v.below).toBe(true)
+    expect(viewOf(v, p).toward).toBeGreaterThanOrEqual(FRONT_MIN)
+  })
+
+  it('the equator and the prime meridian are told apart by colour, neither the grid\'s nor the point\'s', async () => {
+    expect(EQUATOR_INK).not.toBe(MERIDIAN_INK)
+    const m = await mount(createElement(CodexArt, { entry: landfallEntry(1), found: true, coordHex: on(44.97, -93.26) }))
+    try {
+      const stroke = (c: string): unknown => m.all().find((h) => is(h, c))!.props.stroke
+      expect(stroke('codex-globe__equator')).toBe(EQUATOR_INK)
+      expect(stroke('codex-globe__prime')).toBe(MERIDIAN_INK)
+      // Their back halves carry the same colours, faint (styles.css).
+      expect(m.all().filter((h) => is(h, 'codex-globe__ref--back')).map((h) => h.props.stroke)).toEqual([EQUATOR_INK, MERIDIAN_INK])
+      // A stylesheet stroke on these would beat the colours set on the paths, and both would draw grey.
+      const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
+      for (const rule of css.match(/\.codex-globe__(?:ref|equator|prime)[^{]*\{[^}]*\}/g) ?? []) expect(rule).not.toMatch(/(^|[;{\s])stroke\s*:/)
+    } finally { await m.unmount() }
   })
 
   it('the same place always gets the same view and the same point', async () => {
@@ -131,8 +184,9 @@ describe('the point\'s glow is never cut by the picture\'s edge', () => {
     const m = await mount(createElement(CodexArt, { entry: landfallEntry(800_123), found: true, coordHex }))
     try {
       const [x0, y0, w, h] = box(m)
-      for (const c of ['codex-globe__glow', 'codex-sun__glow']) {
-        const glow = m.all().find((n) => cls(n) === c)!
+      for (const c of ['codex-globe__glow', 'codex-sun__glow', 'codex-sun__disc']) {
+        const glow = m.all().find((n) => cls(n) === c)
+        if (!glow) continue
         const [cx, cy, r] = [Number(glow.props.cx), Number(glow.props.cy), Number(glow.props.r)]
         expect(cx - r, `${c} ${coordHex}`).toBeGreaterThan(x0)
         expect(cy - r, `${c} ${coordHex}`).toBeGreaterThan(y0)
@@ -177,15 +231,22 @@ describe('the cube of cyberspace in the same view', () => {
     expect(len([1, -1, -1], [1, 1, -1])).toBeGreaterThan(len([-1, -1, 1], [-1, 1, 1]))
   })
 
-  it('the cube keeps clear of the sun mark and inside the tile', () => {
+  it('the cube stays inside the tile, and its sun mark is +Z\'s in the default view: behind, dimmed, drawn first', async () => {
     for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) {
       const c = gridPoint([x, y, z])
-      expect(Math.hypot(c.x - SUN_MARK.x, c.y - SUN_MARK.y), `${x},${y},${z}`).toBeGreaterThan(SUN_MARK.r + 1.6 + 0.5)
       expect(c.x).toBeGreaterThan(0)
       expect(c.x).toBeLessThan(52)
       expect(c.y).toBeGreaterThan(0)
       expect(c.y).toBeLessThan(52)
     }
+    const m = await mount(createElement(CodexArt, { entry: landfallEntry(2), found: true, coordHex: null }))
+    try {
+      const s = sunMark(DEFAULT_VIEW)
+      const disc = m.all().find((h) => is(h, 'codex-sun__disc'))!
+      expect(Number(disc.props.cx)).toBeCloseTo(s.x, 9)
+      expect(Number(disc.props.cy)).toBeCloseTo(s.y, 9)
+      expect(m.all().some((h) => is(h, 'codex-sun--behind'))).toBe(true)
+    } finally { await m.unmount() }
   })
 
   it('a block\'s place in ideaspace is its point in the cube, and its line drops to the floor below it', async () => {

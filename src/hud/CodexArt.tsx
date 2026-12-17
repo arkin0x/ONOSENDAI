@@ -7,12 +7,12 @@
  *   colour of its own.
  * - A rare block: the block itself (terrain/Swatch.tsx), glowing as it does on the hotbar.
  * - A famous block: the hyperspace block's gold cube, its height under it.
- * - A landfall on Earth: the globe in the CODEX's 45 degree view (lib/codexView.ts; +Z and the black sun to the upper
- *   right), the equator and the prime meridian picked out, a gold point at the landfall. A place on the far side
- *   turns the globe to a view that shows it (globeViewFor). A block not known to be on Earth (no place, or a place
- *   off its surface; a pin on a profile carries the height alone): the canonical shape of all of cyberspace
- *   (lib/cyberspaceShape.ts, the TV minimap's and the 2^85 view's lattices) in the same view, a gold point where the
- *   block's place is in it when that is known. Both carry the black sun as a mark at the upper right.
+ * - A landfall on Earth: the globe in the CODEX's view (lib/codexView.ts; from above at 45 degrees off +Z, north up),
+ *   the equator (pink) and the prime meridian (blue) picked out, a gold point at the landfall. A place on the far side
+ *   turns the camera round the north-south axis to face it (globeViewFor), and the sun's mark goes where +Z then
+ *   points. A block not known to be on Earth (no place, or a place off its surface; a pin on a profile carries the
+ *   height alone): the canonical shape of all of cyberspace (lib/cyberspaceShape.ts, the TV minimap's and the 2^85
+ *   view's lattices) in the default view, a gold point where the block's place is in it when that is known. Both carry the black sun as a mark where +Z points.
  * Not found: the same shape, dark, nothing else. A silhouette says that something is there, never what or where.
  */
 
@@ -23,7 +23,7 @@ import { heightWords } from '../lib/codex'
 import { xyzOfHex } from '../lib/coordFast'
 import { axesToLatLon } from '../lib/hyperspace/landfall'
 import { SHAPE_BOTTOM, SHAPE_CENTRE, SHAPE_DIVISIONS, SHAPE_SUN, SHAPE_TOP, axisUnit } from '../lib/cyberspaceShape'
-import { DEFAULT_VIEW, earthUnit, globeViewFor, viewOf, type CodexView, type Vec } from '../lib/codexView'
+import { DEFAULT_VIEW, earthUnit, globeViewFor, viewName, viewOf, type CodexView, type Vec } from '../lib/codexView'
 import { NEBULA_COLOURS } from '../scene/nebulaPuffs'
 import { Swatch } from '../terrain/Swatch'
 import { Chamfer } from './ui/Chamfer'
@@ -95,20 +95,32 @@ export function globePoint(view: CodexView, p: Vec): { x: number; y: number; fro
 }
 
 /**
- * The black sun's mark, the same in both pictures: on the upper right diagonal, where +Z points, past the globe's rim
- * and the cube's far corner, inside the padded box.
+ * The black sun's mark in a view: just outside the globe's rim (or the cube's middle) in the direction +Z points on
+ * screen, so it moves as the globe turns. When +Z points away from the viewer the mark sits across the rim, behind
+ * the globe, dimmed and partly hidden by it.
  */
-const SUN_OUT = 10.5
-export const SUN_MARK = { x: GLOBE_C + (GLOBE_R + SUN_OUT) * Math.SQRT1_2, y: GLOBE_C - (GLOBE_R + SUN_OUT) * Math.SQRT1_2, r: 2.6 }
+export function sunMark(view: CodexView): { x: number; y: number; r: number; behind: boolean } {
+  const q = viewOf(view, [0, 0, 1])
+  const l = Math.hypot(q.x, q.y)
+  const behind = q.toward < 0
+  const at = behind ? GLOBE_R + 1.2 : GLOBE_R + 3
+  return { x: GLOBE_C + (q.x / l) * at, y: GLOBE_C - (q.y / l) * at, r: 2.6, behind }
+}
 
-function SunMark({ found }: { found: boolean }): JSX.Element {
+/** The black sun, the TV minimap's look: a black face and a violet rim, with a soft glow when it is on the near side. */
+function SunMark({ found, view }: { found: boolean; view: CodexView }): JSX.Element {
+  const s = sunMark(view)
   return (
-    <g className="codex-sun">
-      {found && <circle className="codex-sun__glow" cx={SUN_MARK.x} cy={SUN_MARK.y} r={SUN_MARK.r + 1.6} />}
-      <circle className="codex-sun__disc" cx={SUN_MARK.x} cy={SUN_MARK.y} r={SUN_MARK.r} stroke={found ? SHAPE_SUN : 'rgba(255, 255, 255, 0.14)'} />
+    <g className={`codex-sun${s.behind ? ' codex-sun--behind' : ''}`}>
+      {found && !s.behind && <circle className="codex-sun__glow" cx={s.x} cy={s.y} r={s.r + 1} />}
+      <circle className="codex-sun__disc" cx={s.x} cy={s.y} r={s.r} stroke={found ? SHAPE_SUN : 'rgba(255, 255, 255, 0.14)'} />
     </g>
   )
 }
+
+/** The equator's and the prime meridian's colours: the TV palette's pink and blue, lifted to read over the cyan grid at 80px. */
+export const EQUATOR_INK = '#ff5cb4'
+export const MERIDIAN_INK = '#5e9bff'
 
 /** A curve on the globe as two paths, the part facing the viewer and the part behind. */
 function curvePaths(view: CodexView, pts: readonly Vec[]): { front: string; back: string } {
@@ -136,7 +148,7 @@ const globeLines = new Map<string, GlobeLines>()
 
 /** The globe's lines in a view: a meridian every 30 degrees and the parallels at 30 and 60 (their front halves), and the equator and the prime meridian, picked out. */
 function linesFor(view: CodexView): GlobeLines {
-  const key = `${view.turn}${view.sunFront ? 'f' : 'b'}`
+  const key = viewName(view)
   const had = globeLines.get(key)
   if (had) return had
   const curves = [
@@ -157,15 +169,19 @@ function GlobeArt({ found, spot }: { found: boolean; spot: { lat: number; lon: n
   const view = found ? globeViewFor(p) : DEFAULT_VIEW
   const lines = linesFor(view)
   const dot = globePoint(view, p)
+  const behind = sunMark(view).behind
+  const ink = (c: string): string => (found ? c : 'rgba(255, 255, 255, 0.1)')
   return (
-    <span className={`codex-art codex-art--globe${found ? '' : ' is-dark'}`} data-view={`${view.turn}${view.sunFront ? 'f' : 'b'}`}>
+    <span className={`codex-art codex-art--globe${found ? '' : ' is-dark'}`} data-view={viewName(view)}>
       <svg viewBox={VIEW_BOX} width="58" height="58" aria-hidden>
-        <SunMark found={found} />
+        {behind && <SunMark found={found} view={view} />}
         <circle className="codex-globe__disc" cx={GLOBE_C} cy={GLOBE_C} r={GLOBE_R} />
-        <path className="codex-globe__ref codex-globe__ref--back" d={lines.equator.back + lines.prime.back} />
+        <path className="codex-globe__ref codex-globe__ref--back" d={lines.equator.back} stroke={ink(EQUATOR_INK)} />
+        <path className="codex-globe__ref codex-globe__ref--back" d={lines.prime.back} stroke={ink(MERIDIAN_INK)} />
         <path className="codex-globe__grid" d={lines.grid} />
-        <path className="codex-globe__ref codex-globe__equator" d={lines.equator.front} />
-        <path className="codex-globe__ref codex-globe__prime" d={lines.prime.front} />
+        <path className="codex-globe__ref codex-globe__equator" d={lines.equator.front} stroke={ink(EQUATOR_INK)} />
+        <path className="codex-globe__ref codex-globe__prime" d={lines.prime.front} stroke={ink(MERIDIAN_INK)} />
+        {!behind && <SunMark found={found} view={view} />}
         {found && dot.front && <circle className="codex-globe__glow" cx={dot.x} cy={dot.y} r={5} />}
         {found && dot.front && <circle className="codex-globe__dot" cx={dot.x} cy={dot.y} r={2.2} />}
       </svg>
@@ -231,7 +247,7 @@ function GridArt({ found, spot }: { found: boolean; spot: { x: number; y: number
   return (
     <span className={`codex-art codex-art--grid${found ? '' : ' is-dark'}`}>
       <svg viewBox={VIEW_BOX} width="58" height="58" aria-hidden>
-        <SunMark found={found} />
+        <SunMark found={found} view={DEFAULT_VIEW} />
         <path className="codex-grid__edge" d={GRID_EDGES} stroke={ink(SHAPE_CENTRE)} />
         <path className="codex-grid__lattice" d={GRID_FLOOR.rest} stroke={ink(SHAPE_BOTTOM)} />
         <path className="codex-grid__lattice" d={GRID_FLOOR.centre} stroke={ink(SHAPE_CENTRE)} />

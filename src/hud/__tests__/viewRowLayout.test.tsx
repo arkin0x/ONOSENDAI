@@ -349,11 +349,14 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       const at = (m: Measured, n: string): Box | undefined => m.boxes.find((b) => b.name === n)
       expect(at(shut, 'flyorb--fwd') && at(shut, 'flyorb--back'), 'the fly buttons with NUDGE shut').toBeTruthy()
       expect(open.boxes.some((b) => b.name.startsWith('flyorb--')), 'no fly buttons with NUDGE open').toBe(false)
-      for (const n of ['MENU', 'CHAT', 'star', 'BAG', 'NUDGE', 'SCAN', 'PLACE HERE', 'ROUTE', 'HOP HERE', 'touchops__cancel', 'slot 1', 'slot 4', 'slot 5', 'slot 9']) {
+      for (const n of ['MENU', 'CHAT', 'star', 'BAG', 'NUDGE', 'SCAN', 'ROUTE', 'HOP HERE', 'touchops__cancel', 'slot 1', 'slot 4', 'slot 5', 'slot 9']) {
         const a = at(shut, n), b = at(open, n)
         expect(a && b, n).toBeTruthy()
         expect(Math.abs(a!.l - b!.l) + Math.abs(a!.t - b!.t) + Math.abs(a!.r - b!.r), `${n} moved`).toBeLessThanOrEqual(0.5)
       }
+      // PLACE HERE hides while NUDGE is open (owner, 2026-12-15); with NUDGE shut it stands in the row.
+      expect(at(shut, 'PLACE HERE'), 'PLACE HERE with NUDGE shut').toBeTruthy()
+      expect(at(open, 'PLACE HERE'), 'no PLACE HERE with NUDGE open').toBeUndefined()
       expect(overlaps(open.boxes)).toEqual([])
       // The pad's six: where each stands, what it wears and the key printed on it.
       const ctx = await browser!.newContext({ viewport: { width: w, height: h } })

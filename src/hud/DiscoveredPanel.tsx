@@ -23,7 +23,7 @@
  */
 
 import { findCashuToken } from '../lib/cashu'
-import { Box } from 'lucide-react'
+import { Box, Sparkles } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { refreshLoot, sectorFirst, useLoot } from '../hooks/useLoot'
@@ -68,9 +68,12 @@ export function unreadableTitle(bagId: string): string {
   const r = bagReading(bagId)
   if (!r) return 'Opened'
   if (r.opaque) return 'Opened: this bag holds something other than a list of items'
-  // An Aurora is read, but seen in the room's sky, not as an item (DECK-0010 §8.8).
-  if (r.auroras && r.readable >= r.entries) return `Opened: ${r.auroras === 1 ? 'an Aurora' : `${r.auroras} Auroras`}, seen in this room's sky${beyondRead(r)}`
-  return `Opened: ${r.entries === 0 ? 'nothing inside' : `none of its ${r.entries} entries can be read by this client`}${beyondRead(r)}`
+  if (r.entries === 0) return `Opened: nothing inside${beyondRead(r)}`
+  const unread = r.entries - r.readable
+  const notRead = unread > 0 ? `${r.readable === 0 ? `none of its ${r.entries} entries` : `${unread} of its ${r.entries} entries`} ${r.readable === 0 ? 'can' : 'cannot'} be read by this client` : ''
+  // A standing Aurora is read, but seen in the room's sky, not as an item (DECK-0010 §8.8).
+  if (r.auroras) return `Opened: an Aurora, seen in this room's sky${notRead ? `. ${notRead[0].toUpperCase()}${notRead.slice(1)}` : ''}${beyondRead(r)}`
+  return `Opened: ${notRead || 'nothing here to show'}${beyondRead(r)}`
 }
 
 /**
@@ -176,7 +179,10 @@ function BagList({ mode }: { mode: Mode }): JSX.Element {
           {it.author === me && <span className="avatars__you">YOURS</span>}
           {kinds.has(it.bagId)
             ? <span className="tag tag--live loot__kinds" title={openedTitle(it.bagId, kinds.get(it.bagId)?.count ?? 0, kinds.get(it.bagId)?.planes)}>{kinds.get(it.bagId)?.kinds.map((k) => <ItemIcon key={`${k.type}:${k.coin}`} type={k.type} coin={k.coin} size={10} />)}</span>
-            : opened.has(it.bagId) && <span className="tag loot__kinds" title={unreadableTitle(it.bagId)}>∅</span>}
+            : opened.has(it.bagId) && (bagReading(it.bagId)?.auroras
+              // A standing Aurora: never the empty mark, the sky's own.
+              ? <span className="tag tag--live loot__kinds" title={unreadableTitle(it.bagId)}><Sparkles size={10} strokeWidth={2.25} aria-hidden /></span>
+              : <span className="tag loot__kinds" title={unreadableTitle(it.bagId)}>∅</span>)}
           <span className="avatars__when" title={formatStamp(it.createdAt)}>{formatAgo(it.createdAt, now)}</span>
         </div>
         {/* A cube first when the hider named the sector, then the height as

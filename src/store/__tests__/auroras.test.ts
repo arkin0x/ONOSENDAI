@@ -239,6 +239,24 @@ describe('the room\'s sky (§8.8.7, §8.8.8)', () => {
     expect(useAuroras.getState().sky).toBe('#3a2fd0')
   })
 
+  it('a room\'s read runs once at a time, and stops when the room is left', async () => {
+    let release!: () => void
+    const held = new Promise<void>((r) => { release = r })
+    const alives: Array<() => boolean> = []
+    const readBags = vi.fn(async (_l: string, alive: () => boolean) => { alives.push(alive); await held; return [] as NostrEvent[] })
+    setAuroraDeps({ readBags, now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), subscribeBags: () => () => {}, openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
+    enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
+    // Entered again while its read runs: the same read, not a second.
+    enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
+    expect(readBags).toHaveBeenCalledTimes(1)
+    expect(alives[0]()).toBe(true)
+    // Another room: the first read is told to stop before its next page.
+    enterRoom({ lookupId: '8'.repeat(64), key: KEY, base: { ...BASE, x: BASE.x + 4096n } })
+    expect(alives[0]()).toBe(false)
+    release()
+    await flush()
+  })
+
   it('an older bag of an author is never taken once a newer was seen', () => {
     const c = { lookupId: LOOKUP, bags: new Map<string, NostrEvent>() }
     const newer = bagOf(A_SK, '#ff0000', 1000, 2000)

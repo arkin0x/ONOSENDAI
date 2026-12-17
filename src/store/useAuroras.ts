@@ -107,7 +107,8 @@ export interface AuroraDeps {
   sign: (t: EventTemplate) => Promise<NostrEvent>
   write: (entry: NostrEvent, key: Uint8Array, lookupId: string, place: { at: Position; plane: Plane }) => Promise<{ published: boolean; reason?: string }>
   regionKey: (at: Position) => Promise<{ key: Uint8Array; lookupId: string }>
-  readBags: (lookupId: string) => Promise<NostrEvent[]>
+  /** Every bag of the room, read until `alive` says the room was left. */
+  readBags: (lookupId: string, alive: () => boolean) => Promise<NostrEvent[]>
   subscribeBags: (lookupId: string, sinceS: number, on: (ev: NostrEvent) => void) => () => void
   openBag: (bag: NostrEvent, key: Uint8Array) => Promise<unknown[]>
   verify: (ev: NostrEvent) => boolean
@@ -122,7 +123,8 @@ const APP_DEPS: AuroraDeps = {
   sign: (t) => useCyberspace.getState().signEvent(t),
   write: (entry, key, lookupId, place) => useShards.getState().writeAurora(entry, key, lookupId, place),
   regionKey: (at) => regionKeyOffThread(at, AURORA_HEIGHT, MAX_COMPUTE_HEIGHT),
-  readBags: async (lookupId) => (await readPages(queryChecked, { kinds: [HIDDEN_KIND], '#d': [lookupId] }, PAGE, MAX_PAGES)).events,
+  // Each author's newest bag only, held while paging: a flood of old versions is never kept.
+  readBags: async (lookupId, alive) => (await readPages(queryChecked, { kinds: [HIDDEN_KIND], '#d': [lookupId] }, PAGE, MAX_PAGES, { oneEach: (e) => e.pubkey, alive })).events,
   subscribeBags: (lookupId, sinceS, on) => subscribe({ kinds: [HIDDEN_KIND], '#d': [lookupId], since: sinceS }, on),
   openBag: openWithSealed,
   verify: verifyOnce,
@@ -197,12 +199,33 @@ export function enterRoom(r: { lookupId: string; key: Uint8Array; base: Position
   try {
     c.stop = deps.subscribeBags(r.lookupId, Math.floor(deps.now() / 1000) - 5, (ev) => { if (current === c && takeBag(c, ev)) evaluateSoon() })
   } catch { c.stop = null }
-  void deps.readBags(r.lookupId).then((events) => {
+  readRoomBags(r.lookupId).then((events) => {
     if (current !== c) return
     let any = false
     for (const ev of events) if (takeBag(c, ev)) any = true
     if (any) void evaluate(c)
   }).catch(() => { /* no relay answered: yours from this device stands */ })
+}
+
+/** The read of a room's bags under way, by lookup id: one at a time, a room entered again while it runs waits on it. */
+const reading = new Map<string, Promise<NostrEvent[]>>()
+
+/** A room's bags, read once at a time; the read stops when you are no longer in that room. */
+function readRoomBags(lookupId: string): Promise<NostrEvent[]> {
+  const under = reading.get(lookupId)
+  if (under) return under
+  let stopped = false
+  const alive = (): boolean => { if (current?.lookupId === lookupId) return true; stopped = true; return false }
+  const p: Promise<NostrEvent[]> = deps.readBags(lookupId, alive).then((events) => {
+    if (reading.get(lookupId) === p) reading.delete(lookupId)
+    // Stopped when the room was left, and entered again before the answer: that answer is partial, so read anew.
+    return stopped && current?.lookupId === lookupId ? readRoomBags(lookupId) : events
+  }, (err: unknown) => {
+    if (reading.get(lookupId) === p) reading.delete(lookupId)
+    throw err
+  })
+  reading.set(lookupId, p)
+  return p
 }
 
 function leaveRoom(): void {
@@ -529,6 +552,7 @@ export function resetAurorasForTest(): void {
   entering = null
   writing = false
   seenByRoom.clear()
+  reading.clear()
   gate.clear()
   useAuroras.setState({ room: null, standing: [], off: new Set(), sky: null, seen: null, entered: 0, version: 0 })
 }

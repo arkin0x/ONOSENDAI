@@ -6,6 +6,7 @@
 
 import { describe, it, expect } from 'vitest'
 import { unreadableTitle } from '../../hud/DiscoveredPanel'
+import { auroraTemplate } from '../aurora/auroraEntry'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { bytesToHex } from '../events'
 import { encryptForRegion, regionKeyAt } from '../shardCrypto'
@@ -182,14 +183,6 @@ describe('what opening a bag found (spec 7.6: the reader is told)', () => {
     expect(bagReading(outer.id)).toEqual({ entries: 2, readable: 1, opaque: false })
   })
 
-  it('counts an Aurora as read (DECK-0010 §8.8): seen in the sky, not an item, never called unreadable', async () => {
-    const aurora = finalizeEvent({ kind: 3344, created_at: 4, content: '', tags: [['version', '1'], ['color', '#3a2fd0']] }, sk)
-    const outer = await bag([aurora])
-    expect(await unbag(outer, rk.key)).toHaveLength(0)
-    expect(bagReading(outer.id)).toEqual({ entries: 1, readable: 1, opaque: false, auroras: 1 })
-    expect(unreadableTitle(outer.id)).toBe("Opened: an Aurora, seen in this room's sky")
-  })
-
   it('notes an opaque payload, and leaves no reading for a key that did not open the bag', async () => {
     const ct = await encryptForRegion(rk.key, 'just some text, not a list')
     const outer = finalizeEvent({ kind: HIDDEN_KIND, created_at: 100, content: '', tags: [['d', rk.lookupId], ['encrypted', 'aes-256-gcm', ct], ['version', '2'], ['h', '6']] }, sk)
@@ -205,3 +198,46 @@ describe('what opening a bag found (spec 7.6: the reader is told)', () => {
 function m0(): ReturnType<typeof finalizeEvent> {
   return finalizeEvent(messageInnerTemplate('sealed away', at, 1, 2), sk)
 }
+
+describe('an Aurora in an opened bag (DECK-0010 §8.8): read for the sky, never called unreadable', () => {
+  const rk12 = regionKeyAt(at, 12, 20)
+  const bag12 = async (inners: ReturnType<typeof finalizeEvent>[], height = 12): Promise<ReturnType<typeof finalizeEvent>> =>
+    finalizeEvent(await bagTemplate(inners, rk12.key, rk12.lookupId, height, 100), sk)
+  const aurora = (out = false): ReturnType<typeof finalizeEvent> => finalizeEvent(auroraTemplate({ at, plane: 0, color: '#3a2fd0', placed: 50, createdAt: 60, out }), sk)
+
+  it('a standing one is said as an Aurora, and no empty mark is due', async () => {
+    const outer = await bag12([aurora()])
+    expect(await unbag(outer, rk12.key)).toHaveLength(0)
+    expect(bagReading(outer.id)).toEqual({ entries: 1, readable: 1, opaque: false, auroras: 1 })
+    expect(unreadableTitle(outer.id)).toBe("Opened: an Aurora, seen in this room's sky")
+  })
+
+  it('a picked-up one is read, but nothing stands: the bag reads as one with nothing to show', async () => {
+    const outer = await bag12([aurora(true)])
+    await unbag(outer, rk12.key)
+    expect(bagReading(outer.id)).toEqual({ entries: 1, readable: 1, opaque: false })
+    expect(unreadableTitle(outer.id)).toBe('Opened: nothing here to show')
+  })
+
+  it('one that fails the reader\'s checks is not read', async () => {
+    const broken = finalizeEvent({ kind: 3344, created_at: 60, content: '', tags: [['version', '1'], ['color', '#3a2fd0']] }, sk)
+    const outer = await bag12([broken])
+    await unbag(outer, rk12.key)
+    expect(bagReading(outer.id)).toEqual({ entries: 1, readable: 0, opaque: false })
+    expect(unreadableTitle(outer.id)).toBe('Opened: none of its 1 entries can be read by this client')
+  })
+
+  it('beside an entry this client cannot read: the Aurora said, and how many cannot be read', async () => {
+    const odd = finalizeEvent({ kind: 9999, created_at: 3, content: 'unknown', tags: [] }, sk)
+    const outer = await bag12([aurora(), odd])
+    await unbag(outer, rk12.key)
+    expect(bagReading(outer.id)).toEqual({ entries: 2, readable: 1, opaque: false, auroras: 1 })
+    expect(unreadableTitle(outer.id)).toBe("Opened: an Aurora, seen in this room's sky. 1 of its 2 entries cannot be read by this client")
+  })
+
+  it('a bag of another height holds no Aurora', async () => {
+    const outer = await bag12([aurora()], 6)
+    await unbag(outer, rk12.key)
+    expect(bagReading(outer.id)).toEqual({ entries: 1, readable: 0, opaque: false })
+  })
+})

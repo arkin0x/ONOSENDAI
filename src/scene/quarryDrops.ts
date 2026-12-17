@@ -20,6 +20,17 @@
  *
  * The drops blend without touching alpha (shardFaces.ts NO_BLOOM_BLEND): they
  * read as blocks, not as light.
+ *
+ * Small numbers on the GPU. The field's origin can be up to 2^30 gibsons from
+ * the drops (store/useTerrain.ts FAR), and a float32 that far keeps only a
+ * tenth of a gibson or worse: drops written in the field's frame were drawn
+ * as torn wedges and slivers that changed every frame as they turned (the
+ * owner's clip of 2026-12-15, onosendai/glitches-2026-12-17.md). So the
+ * group stands at an anchor near the newest drop (`shift`, whole ANCHOR_STEP
+ * lattice points in the field's frame, a double in the group's matrix, as
+ * a chunk's corner is in TerrainLayer fieldMatrix), and the instances and
+ * the body's middle are written from it. A drop further than ANCHOR_REACH
+ * from the anchor moves it, and every instance is written again.
  */
 
 import { BoxGeometry, DataTexture, DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, NearestFilter, RGBAFormat, ShaderMaterial, Vector3 } from 'three'
@@ -134,6 +145,13 @@ export interface KindDrops { mesh: InstancedMesh; drop: InstancedBufferAttribute
 const UNIT_BOX = new BoxGeometry(1, 1, 1)
 const scratch = new Matrix4()
 
+/** The anchor's lattice in the field's frame, in cells: near the origin (a field made where you blast) it is 0, as before. */
+export const ANCHOR_STEP = 1024
+/** How far a drop may float from the anchor, in cells, before the anchor moves: a float32 keeps 1/2048 of a cell there. */
+export const ANCHOR_REACH = 4096
+/** The anchor for a place in the field's frame: its lattice point. */
+const anchorOf = (v: number): number => Math.floor(v / ANCHOR_STEP) * ANCHOR_STEP
+
 /** The drops of one scene: made once, updated when the drops change, ticked every frame. */
 export class DropField {
   readonly group = new Group()
@@ -158,6 +176,10 @@ export class DropField {
   private plane = 0
   /** The drops now, kept between updates so an update makes no set. */
   private readonly alive = new Set<Drop>()
+  /** Where the group stands in the field's frame (see "Small numbers on the GPU"): the instances and the body are from it. */
+  readonly shift = { x: 0, y: 0, z: 0 }
+  /** The body's middle as last given, in the field's frame, so a moved anchor puts it right at once. */
+  private readonly bodyField = { x: 0, y: 0, z: 0 }
 
   constructor() {
     this.group.name = 'quarry-drops'
@@ -193,7 +215,27 @@ export class DropField {
   /** The frame: only the time moves, and the body flying drops go to (field cells). */
   tick(wallMs: number, body?: { x: number; y: number; z: number }): void {
     this.time.value = secondsOf(wallMs)
-    if (body) this.body.value.set(body.x, body.y, body.z)
+    if (body) { this.bodyField.x = body.x; this.bodyField.y = body.y; this.bodyField.z = body.z; this.placeBody() }
+  }
+
+  /** The body's middle from the anchor (doubles subtracted, then the small number to the GPU). */
+  private placeBody(): void {
+    const b = this.bodyField, s = this.shift
+    this.body.value.set(b.x - s.x, b.y - s.y, b.z - s.z)
+  }
+
+  /** The anchor at `d`'s lattice point, the group moved there. */
+  private anchorAt(d: Drop): void {
+    const at = dropPlace(d, this.origin)
+    this.shift.x = anchorOf(at.x); this.shift.y = anchorOf(at.y); this.shift.z = anchorOf(at.z)
+    this.group.position.set(this.shift.x, this.shift.y, this.shift.z)
+    this.placeBody()
+  }
+
+  /** Whether `d` floats too far from the anchor for a float32 to place it well. */
+  private farFromAnchor(d: Drop): boolean {
+    const at = dropPlace(d, this.origin), s = this.shift
+    return Math.abs(at.x - s.x) > ANCHOR_REACH || Math.abs(at.y - s.y) > ANCHOR_REACH || Math.abs(at.z - s.z) > ANCHOR_REACH
   }
 
   /** A kind's mesh, made or grown to hold `n` drops (grown: made again and written whole, which only a blast asks). */
@@ -246,7 +288,8 @@ export class DropField {
     // Its cell's middle, worked out once per drop and field.
     const at = dropPlace(d, this.origin)
     const x = at.x - 0.5, y = at.y - 0.5, z = at.z - 0.5
-    scratch.makeScale(DROP_SIZE, DROP_SIZE, DROP_SIZE).setPosition(at.x, at.y, at.z)
+    // From the anchor: both doubles, so the difference is exact, and small.
+    scratch.makeScale(DROP_SIZE, DROP_SIZE, DROP_SIZE).setPosition(at.x - this.shift.x, at.y - this.shift.y, at.z - this.shift.z)
     k.mesh.setMatrixAt(i, scratch)
     // A phase from its cell, so neighbours never bob in step.
     k.drop.setXY(i, (((x * 12.9898 + y * 78.233 + z * 37.719) % 6.2832) + 6.2832) % 6.2832, secondsOf(d.expires))
@@ -276,6 +319,10 @@ export class DropField {
     this.lists.clear()
     this.at.clear()
     this.flown.clear()
+    // The anchor at the newest drop (the latest blast, the one near you).
+    let newest: Drop | null = null
+    for (const d of drops) if (d.plane === plane && (!newest || d.expires > newest.expires)) newest = d
+    if (newest) this.anchorAt(newest)
     for (const d of drops) {
       if (d.plane !== plane) continue
       const list = this.lists.get(d.id)
@@ -317,6 +364,10 @@ export class DropField {
     }
     alive.clear()
     if (!adds) return
+    // A blast far from the anchor: the anchor moves to the drops and every instance is written again from it.
+    for (const more of adds.values()) {
+      if (more.some((d) => this.farFromAnchor(d))) { this.writeAll(this.origin, this.plane, drops, flights); return }
+    }
     for (const [id, more] of adds) {
       const list = this.lists.get(id) ?? []
       this.lists.set(id, list)

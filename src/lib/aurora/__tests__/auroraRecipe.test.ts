@@ -83,3 +83,15 @@ describe('the Aurora recipe (DECK-0010 §8.7)', () => {
     expect(holdsTypeOf(AURORA_GIFT, { [DRIFTSILT]: 0 })).toBe(false)
   })
 })
+
+describe('the Aurora\'s toy (lib/aurora/auroraModel.ts)', () => {
+  it('is its own crystal, solid, every face on its vertices, made once', async () => {
+    const { auroraModel } = await import('../auroraModel')
+    const m = auroraModel()
+    expect(m.name).toBe('The Aurora')
+    expect(m.mode).toBe('solid')
+    expect(m.faces.length).toBeGreaterThan(0)
+    expect(m.faces.flat().every((i) => i >= 0 && i < m.vertices.length)).toBe(true)
+    expect(auroraModel()).toBe(m)
+  })
+})

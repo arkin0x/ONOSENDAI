@@ -37,6 +37,8 @@ import { authorColour } from '../lib/authorColour'
 import { compilerModel } from '../lib/blueprint/compilerModel'
 import { quarryModel } from '../lib/blueprint/quarryModel'
 import { isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize } from '../lib/blueprint/gameCard'
+import { isAuroraPrize } from '../lib/blueprint/gameCard'
+import { auroraModel } from '../lib/aurora/auroraModel'
 import { flareModel } from '../lib/flare/flareModel'
 import { RING_MAX } from '../lib/blueprint/smash'
 import { prizeChime } from '../lib/blueprint/smashSound'
@@ -103,6 +105,8 @@ function useToyModel(toy: ToyRow): ShardModel | null {
   useEffect(() => {
     if (toy.prize.type !== 'tool') return
     if (isFlarePrize(toy.prize)) { setTool(flareModel(toy.prize.block)); return }
+    // The Aurora's crystal, its stone in the world (lib/aurora/auroraModel.ts).
+    if (isAuroraPrize(toy.prize)) { setTool(auroraModel()); return }
     // The swarm pod and its missiles have no model yet (phase 1): their card and row show the pod's mark instead.
     if (isPodPrize(toy.prize) || isMissilePrize(toy.prize)) return
     let live = true

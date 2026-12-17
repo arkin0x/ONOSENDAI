@@ -26,6 +26,7 @@ import * as format from '../format'
 import { vi } from 'vitest'
 import { COMPILER_RECIPE, GRIDSTONE, QUARRY_CHARGE_RECIPE, RUSTBAND, UMBERSLATE } from '../recipes'
 import { KINDS } from '../../terrain/blocks'
+import { AURORA_RECIPE } from '../../aurora/auroraRecipe'
 import { cellAt } from '../format'
 
 type B = readonly [number, number, number, number]
@@ -107,7 +108,7 @@ describe('natural and placed islands', () => {
   })
 
   it('the game recipes say COMPILES and their names', () => {
-    for (const [recipe, label, bare] of [[QUARRY_CHARGE_RECIPE, 'COMPILES: The Quarry Charge', true], [COMPILER_RECIPE, 'COMPILES: The Compiler', false]] as const) {
+    for (const [recipe, label, bare] of [[QUARRY_CHARGE_RECIPE, 'COMPILES: The Quarry Charge', true], [COMPILER_RECIPE, 'COMPILES: The Compiler', false], [AURORA_RECIPE, 'COMPILES: The Aurora', true]] as const) {
       const cells: B[] = []
       recipe.cells.forEach((id, i) => { if (id) { const [x, y, z] = cellAt(recipe.size, i); cells.push([x + 8, y + 8, z + 8, id]) } })
       const { w, read } = worldOf(new Uint8Array(32768), cells)

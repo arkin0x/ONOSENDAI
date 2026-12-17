@@ -25,6 +25,8 @@ import { cellsFromBytes, fromBase64, readRecord, type Arrangement } from './form
 import { keyOf } from './keyClient'
 import { COMPILER_RECIPE, QUARRY_CHARGE_RECIPE, sameArrangement } from './recipes'
 import { flareOf } from '../flare/flareRecipe'
+import { AURORA_RECIPE } from '../aurora/auroraRecipe'
+import { AURORA_NAME } from './gameCard'
 
 /** One known build: its arrangement and the name the preview gives it. */
 export interface KnownBuild {
@@ -34,6 +36,8 @@ export interface KnownBuild {
 
 /** The game's recipes, named as their cards are (gameBlueprint.ts). */
 export const GAME_BUILDS: ReadonlyArray<KnownBuild> = [
+  // The Aurora's (DECK-0010 §8.7), its prize the room's sky.
+  { name: AURORA_NAME, arrangement: AURORA_RECIPE },
   { name: 'The Compiler', arrangement: COMPILER_RECIPE },
   { name: 'The Quarry Charge', arrangement: QUARRY_CHARGE_RECIPE },
 ]

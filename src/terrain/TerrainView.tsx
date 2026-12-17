@@ -49,7 +49,8 @@ import podIcon from '../assets/swarm-pod.png'
 import { SURVEY_WAITS, cardChunkHere, cellInReach, developOffered, headNow, offsetOf, podInHand, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
 import { backToLatest, inMainHistory } from '../store/mainHistory'
 import { useWalk } from '../store/useWalk'
-import { terrainCursor, toyAtCross } from '../scene/TerrainLayer'
+import { terrainCursor } from '../scene/TerrainLayer'
+import { crossToy } from '../scene/toySpots'
 import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, cancelSurveyHold, flashSurvey, startSurveyHold, switchSurveyHold, useSurveyHold } from './surveyHold'
 import { forgetHoldLooks, holdLook, holdLookHeld, holdLookLooking, holdLooks, type HoldLookPress } from './holdLook'
 import { HoldRing } from './HoldRing'
@@ -724,12 +725,12 @@ export function blockToTake(): boolean {
 /**
  * Whether the left button held now is LAUNCH (owner, 2026-12-17: "holding left mouse button should act like F to
  * activate the launch"): the mouse captured, the swarm pod the chosen slot, no block under the cross to take, no prize
- * toy there (the click picks it, scene/TerrainLayer.tsx toyAtCross), and no modifier held. Otherwise the click does
+ * toy there (the click picks it: scene/toySpots.ts crossToy, the press's own pick), and no modifier held. Otherwise the click does
  * what it always has.
  */
 export function clickLaunches(e: Pick<MouseEvent, 'button' | 'shiftKey' | 'ctrlKey' | 'altKey' | 'metaKey'>): boolean {
   if (e.button !== 0 || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return false
-  return podInHand() && !blockToTake() && toyAtCross() === null
+  return podInHand() && !blockToTake() && crossToy() === null
 }
 
 /**

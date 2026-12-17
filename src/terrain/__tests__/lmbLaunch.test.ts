@@ -241,7 +241,7 @@ describe('the left mouse button with the swarm pod in hand', () => {
   })
 
   it('a prize toy under the cross: the click picks it, never launches', () => {
-    // A toy 3 cells along the look (scene/toySpots.ts, as PrizeToys writes it), before the block hit.
+    // A toy 3 cells along the look (scene/toySpots.ts, as PrizeToys writes it): crossToy, the press's own pick, finds it.
     terrainCursor.hit = { cell: [9, 0, 0], distance: 9 } as unknown as typeof terrainCursor.hit
     spots.set('toy', new Vector3(3, 0, 0))
     fire(win, canvas, 'pointerdown')

@@ -165,29 +165,6 @@ export const MAX_SCALE = 6
 export { terrainCursor } from '../lib/terrain/terrainCursor'
 
 /**
- * How far along the cross's ray a prize toy takes a press (pickToy's `before`): as far as the block hit, or the ghost,
- * else past reach. The nearest thing takes the press.
- */
-export function toyBefore(hit: RayHit | null, air: unknown, airDistance: number): number {
-  return hit ? hit.distance + 0.5 : air ? airDistance + 0.5 : CURSOR_REACH + 1
-}
-
-const toyFrom = new Vector3(), toyToward = new Vector3()
-/**
- * The prize toy a click at the cross would pick now (the press's own pickToy, from what the cross looked at this
- * frame: terrainCursor's eye, look, hit and ghost), or null. A left press with the swarm pod in hand takes the toy
- * rather than launching (terrain/TerrainView.tsx clickLaunches).
- */
-export function toyAtCross(): string | null {
-  const { eye, look, hit, air } = terrainCursor
-  if (!eye || !look) return null
-  // The eye is the ray's start less half a cell (cells centred on whole numbers), as the frame writes it.
-  toyFrom.set(eye[0] + 0.5, eye[1] + 0.5, eye[2] + 0.5)
-  toyToward.set(look[0], look[1], look[2])
-  return pickToy(toyFrom, toyToward, toyBefore(hit, air, useAirPlace.getState().distance))
-}
-
-/**
  * The field's frame in the scene: a cs offset from the field's origin
  * (continuous, the cell d spanning d to d + 1) to render space, at the zoom,
  * against the anchor's aligned origin (lib/space.ts cellOffset), through the
@@ -928,7 +905,7 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       // A prize toy in front takes the tap: its card opens (scene/PrizeToys.tsx), and the block behind stays.
       if (act.at === null) aim(null)
       // As far as the block hit, or the ghost: the nearest thing takes the press.
-      const toy = pickToy(from, toward, toyBefore(hit, air, airDistance))
+      const toy = pickToy(from, toward, hit ? hit.distance + 0.5 : air ? airDistance + 0.5 : CURSOR_REACH + 1)
       if (toy) { usePrizePick.getState().select(toy); hidden.current = false; return }
       if (act.kind === 'mine') st.mine(hit)
       // A typed slot's PLACE opens its cards over MAIN, and with them up PLACE presses theirs (store/hotbarPlace.ts); a block's places as ever.

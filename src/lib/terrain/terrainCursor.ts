@@ -19,7 +19,9 @@ export const terrainCursor: {
   ahead?: readonly [number, number, number] | null
   /** The eye, in the field's cells (its centre at whole numbers), written with the rest: what your body takes runs from the walker to it. */
   eye?: readonly [number, number, number] | null
-} = { hit: null, air: null, ahead: null, eye: null }
+  /** Where the cross looks, unit, in the field's frame, written with the eye: a swarm pod's missiles cast along it (store/useSwarm.ts). */
+  look?: readonly [number, number, number] | null
+} = { hit: null, air: null, ahead: null, eye: null, look: null }
 
 /**
  * The word when the only spot the cross offers is one your own body takes (looking down at your feet, or into a wall at

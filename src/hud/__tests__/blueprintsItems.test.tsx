@@ -245,7 +245,7 @@ describe('the bag\'s BLUEPRINTS', () => {
     expect(String(row.props.className)).toContain('held__row--focus')
     expect(String(row.props.className)).toContain('is-picked')
     const acts = under(row, (n) => n.props.role === 'group').map((g) => under(g, (n) => n.type === 'button').map(textOf))[0]
-    expect(acts).toEqual(['EXAMINE', 'PUT IN A CHEST', 'ARCHIVE'])
+    expect(acts).toEqual(['EXAMINE', 'PIN', 'PUT IN A CHEST', 'ARCHIVE'])
     // On a wide screen the actions are on the row: no ACTIONS button over them.
     expect(under(row, (n) => n.type === 'button' && textOf(n) === 'ACTIONS')).toHaveLength(0)
     // The bag's line: EQUIP then PLACE, EQUIP never naming a slot.
@@ -274,7 +274,7 @@ describe('the bag\'s BLUEPRINTS', () => {
     const groups = (): Host[] => under(rowOf(m, shrine.rowKey), (n) => n.props.role === 'group' && String(n.props['aria-label'] ?? '').startsWith('Actions for'))
     expect(groups()).toHaveLength(0)
     await press(buttonIn(rowOf(m, shrine.rowKey), 'ACTIONS'))
-    expect(groups().map((g) => under(g, (n) => n.type === 'button').map(textOf))).toEqual([['EXAMINE', 'PUT IN A CHEST', 'ARCHIVE']])
+    expect(groups().map((g) => under(g, (n) => n.type === 'button').map(textOf))).toEqual([['EXAMINE', 'PIN', 'PUT IN A CHEST', 'ARCHIVE']])
     await m.unmount()
   })
 
@@ -426,7 +426,7 @@ describe('the bag\'s BLUEPRINTS', () => {
     expect(textOf(row)).toContain('by ONOSENDAI')
     expect(textOf(row)).toContain(GAME_NO_DEPLOY)
     const acts = under(row, (n) => n.props.role === 'group').map((g) => under(g, (n) => n.type === 'button').map(textOf))[0]
-    expect(acts).toEqual(['EXAMINE', 'ARCHIVE'])
+    expect(acts).toEqual(['EXAMINE', 'PIN', 'ARCHIVE'])
     expect(row.props['data-item']).toBe(true)
     expect(under(row, (n) => n.props.className === 'bp-item-tab')).toHaveLength(1)
     expect(String(under(row, (n) => String(n.props.className ?? '').split(' ').includes('chamfer'))[0]!.props.className)).toContain('bp-item')

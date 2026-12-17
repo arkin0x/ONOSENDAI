@@ -18422,8 +18422,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   overflow-wrap: anywhere;
 }
 .bp-items__take { display: inline-flex; align-items: center; gap: 4px; }
-/* PIN and UNPIN, lucide's pin beside the word as TAKE's icon (store/pinnedBlueprint.ts). */
-.bp-items__pin { display: inline-flex; align-items: center; gap: 4px; }
+/* PIN and UNPIN, lucide's pin beside the word as TAKE's icon (store/pinnedBlueprint.ts), one width for both, so a press
+   never reflows the row's actions. */
+.bp-items__pin { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 64px; }
 /* Each part of the summary keeps its label with its words when the line wraps. */
 .bp-items__set b { font-weight: 400; font-size: 8.5px; letter-spacing: 0.1em; color: rgba(127, 240, 255, 0.9); }
 /* A row's actions on a wide screen: on the row itself, under the words, no ACTIONS button. */
@@ -20555,6 +20556,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    in BAG's mint. The column is STOP's: with a pin, MAIN's STOP and VIEW's STOP stand one column further left (in VIEW
    that column is HOP HERE's, which is never up while that STOP is), so neither covers the other. */
 .terraindock__btn--pinned { grid-column: 6; color: var(--terrain-mode); --border-c: rgba(var(--terrain-mode-rgb), 0.5); }
+/* One row, always: STOP's cell in column 5 lies over the empty cell held for HOP HERE, and without a row of its own the
+   grid would open a second row for one of them, dropping the row's right end (measured: BAG fell 44px). */
+.terraindock > * { grid-row: 1; }
 .terraindock:has(> .terraindock__btn--pinned) > .terraindock__cell--stop { grid-column: 5; }
 .app:has(.terraindock--view > .terraindock__btn--pinned) .touchops.touchops--viewdock > .touchops__cancel:not(.touchops__recall) { grid-column: 5; }
 /* GO: MAIN's mode button says the mode you are in, lit in TERRAIN's mint as DOWN's GRAVITY face is (owner, 2026-12-11:

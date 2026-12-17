@@ -2755,7 +2755,10 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
 
     takeShard: async (model, fetch) => {
       const me = you()
-      const author = model.author ?? null
+      // Whose pieces count: the event's it was read from, or yours for a model with no author, as a row of your own
+      // carries none (lib/carried.ts authorOf). Without this, COPY on your own split build brought no pieces: the copy
+      // named the pieces sealed under the first bag's key, and every place it was hidden again drew placeholders.
+      const author = model.author ?? me
       let parent: ShardModel = model
       const pieces: ShardModel[] = []
       let missing = 0

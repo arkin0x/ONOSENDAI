@@ -179,7 +179,7 @@ for (const size of SIZES) {
     await page.waitForTimeout(100)
   }
   // The world behind held still too: no walking, the same look.
-  for (const item of ITEMS) {
+  for (const item of process.env.SWITCHBACK_ONLY ? [] : ITEMS) {
     // Settled: a canvas made now (one let go of while hidden) compiles its shaders in real time, so frames and waits.
     await choose(slots[item]); for (let i = 0; i < 8; i++) await frame(1)
     await still(0); await frame(1)
@@ -229,13 +229,30 @@ for (const size of SIZES) {
     }
   }
   // Changes of slot: the first frame after each (no rAF yet, then one), every held thing kept by now.
-  for (const [from, to] of [['compiler', 'charge'], ['charge', 'pod'], ['pod', 'flare'], ['flare', 'genesis'], ['genesis', 'shard'], ['shard', 'compiler'], ['compiler', 'block'], ['block', 'pod']]) {
+  for (const [from, to] of process.env.SWITCHBACK_ONLY ? [] : [['compiler', 'charge'], ['charge', 'pod'], ['pod', 'flare'], ['flare', 'genesis'], ['genesis', 'shard'], ['shard', 'compiler'], ['compiler', 'block'], ['block', 'pod']]) {
     await choose(slots[from]); await frame(3); await still(0)
     await choose(slots[to]); await page.waitForTimeout(300); await still(0)
     await shot(`switch-${from}-to-${to}-0`)
     await frame(1); await still(0)
     await shot(`switch-${from}-to-${to}-1`)
   }
+  // Put down mid-launch and chosen again (review of #1321): LAUNCH held until the stick is up with its lid open, the
+  // block chosen (the hold lets go), 2 s on, the pod chosen again: the first frame after (no rAF yet), then one more.
+  // SWITCHBACK_ONLY=1 shoots only this.
+  await choose(slots.pod); for (let i = 0; i < 8; i++) await frame(1); await still(0)
+  await page.evaluate(() => window.__swarm.holdLaunch())
+  for (let t = 0; t < 1500; t += 50) await page.clock.runFor(50)
+  await page.waitForTimeout(400)
+  await shot('switchback-pod-held')
+  await choose(slots.block); await page.waitForTimeout(300)
+  for (let t = 0; t < 2000; t += 50) await page.clock.runFor(50)
+  await page.waitForTimeout(400); await still(0)
+  await choose(slots.pod); await page.waitForTimeout(300); await still(0)
+  await shot('switchback-pod-0')
+  await frame(1); await still(0)
+  await shot('switchback-pod-1')
+  await frame(30); await still(0)
+  await shot('switchback-pod-settled')
   results[size.name] = out
   await ctx.close()
 }

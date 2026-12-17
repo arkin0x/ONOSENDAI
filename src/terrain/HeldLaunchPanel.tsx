@@ -30,7 +30,7 @@ import { useSwarm } from '../store/useSwarm'
 import { useWalk } from '../store/useWalk'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { HELD_FOV } from './HeldCharge'
-import { JOYSTICK_SPOTS, JoystickScene } from './HeldJoystick'
+import { JOYSTICK_SPOTS, JoystickScene, putDownMidHold } from './HeldJoystick'
 import { POD_REST, liftAt, liftMoving, liftToward, newLift, podPlace, podPose } from '../lib/swarm/panelPose'
 
 const FOV = HELD_FOV
@@ -66,11 +66,12 @@ const POD_DEPTH = 3
 export function PodHold({ still, spots = [], children }: { still: boolean; spots?: readonly PodSpot[]; children: ReactNode }): JSX.Element {
   const group = useRef<THREE.Group>(null)
   const invalidate = useThree((s) => s.invalidate)
+  const get = useThree((s) => s.get)
   const sim = useMemo(() => ({ lift: newLift(), pose: podPose(0, { ...POD_REST }), place: { x: 0, y: 0, z: 0, scale: 1 }, v: new THREE.Vector3() }), [])
-  useFrame((state) => {
+  /** Held where the lift has it at `now`. */
+  const hold = (state: { size: { width: number; height: number }; camera: THREE.Camera }, now: number): void => {
     const g = group.current
     if (!g) return
-    const now = performance.now()
     liftToward(sim.lift, useSwarm.getState().phase === 'idle' ? 0 : 1, now, still)
     const lift = liftAt(sim.lift, now, still)
     const pose = podPose(lift, sim.pose)
@@ -89,9 +90,17 @@ export function PodHold({ still, spots = [], children }: { still: boolean; spots
       }
       ;(window as unknown as { __podSpots?: unknown }).__podSpots = out
     }
-  })
+  }
+  useFrame((state) => hold(state, performance.now()))
   // A hold starting or ending sets the lift going, and wakes what is held (HeldJoystick.tsx draws in the same canvas).
-  useEffect(() => useSwarm.subscribe(() => invalidate()), [invalidate])
+  // Put down mid-hold, it is at rest at once (HeldJoystick.tsx putDownMidHold): out of hand it draws no frames to drop in.
+  useEffect(() => useSwarm.subscribe((s, prev) => {
+    if (putDownMidHold(s, prev)) {
+      Object.assign(sim.lift, newLift())
+      hold(get(), performance.now())
+    }
+    invalidate()
+  }))
   return <group ref={group}>{children}</group>
 }
 

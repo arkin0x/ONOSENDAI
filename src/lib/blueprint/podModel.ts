@@ -4,8 +4,8 @@
  * swung out on a crossbar over the shoulders, a Chronite hub on the spine.
  * It is drawn on the pod's blueprint card, stands as the pod's prize toy and
  * turns on its tap card and the bag's prize row;
- * the hotbar keeps the rendered remote (assets/swarm-pod.png), and nothing
- * is worn on the avatar's back yet.
+ * the hotbar's picture is drawn from it (assets/swarm-pod.png, by
+ * scripts/swarm-pod-icon.mjs), and nothing is worn on the avatar's back yet.
  *
  * An original model made for the app, bundled as a built-in object like the
  * Compiler (compilerModel.ts), never one of the owner's private kits. Its

@@ -45,6 +45,7 @@ import { DIP_MS, useThrottledBump } from './heldDip'
 import { GOLD_BLOCK_ID, GOLD_TILE } from './terrainMaterial'
 import quarryIcon from '../assets/quarry-charge.png'
 import compilerHead from '../assets/compiler-head.png'
+import podIcon from '../assets/swarm-pod.png'
 import { SURVEY_WAITS, cardChunkHere, developOffered, headNow, offsetOf, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
 import { backToLatest, inMainHistory } from '../store/mainHistory'
 import { useWalk } from '../store/useWalk'
@@ -377,7 +378,7 @@ function BagResources(): JSX.Element {
             )}
             {pod && (
               <button className={`terrain-kind terrain-kind--quarry terrain-kind--pod${missilesHeld(inv) === 0 ? ' is-out' : ''}${isPod(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(POD_ID)} aria-label={`The Swarm Pod, ${missilesHeld(inv)} missiles: ${inv.hotbar.some(isPod) ? 'choose it' : 'equip it'}`}>
-                <Chamfer size={64}><Rocket className="terrain-kind__pod" size={34} strokeWidth={1.5} aria-hidden /></Chamfer>
+                <Chamfer size={64}><img className="terrain-kind__pod-art" src={podIcon} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Swarm Pod</span>
                 <span className="terrain-kind__count">{missilesHeld(inv)}</span>
               </button>

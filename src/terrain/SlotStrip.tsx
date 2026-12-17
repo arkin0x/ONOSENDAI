@@ -26,13 +26,13 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { create } from 'zustand'
 import quarryIcon from '../assets/quarry-charge.png'
+import podIcon from '../assets/swarm-pod.png'
 import compilerHead from '../assets/compiler-head.png'
 import { MessageFace } from '../hud/MessageThumb'
 import { fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
 import { useInventory } from '../store/useInventory'
 import { isCompiler, isPod, isQuarry, type Inventory } from '../lib/terrain/terrainDb'
-import { Rocket } from 'lucide-react'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
 import { blockName } from '../lib/terrain/blocks'
 import { FlareFace } from '../hud/flare/FlareFace'
@@ -122,7 +122,8 @@ export function SlotFace({ inv, i, size }: { inv: Inventory; i: number; size?: n
   // frame (owner, 2026-12-06): a picture drawn once from its model, as the charges' is (styles.css .terrain-slot__compiler).
   if (isCompiler(id)) return <img className="terrain-slot__compiler" src={compilerHead} alt="" aria-hidden draggable={false} />
   if (isQuarry(id)) return <img className="terrain-slot__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />
-  if (isPod(id)) return <Rocket className="terrain-slot__pod" size={size ? Math.round(size * 0.6) : 22} strokeWidth={1.75} aria-hidden />
+  // The remote, drawn once from its model (assets/swarm-pod.png), as the charges' picture is.
+  if (isPod(id)) return <img className="terrain-slot__pod-art" src={podIcon} alt="" aria-hidden draggable={false} />
   if (isFlareSlot(id)) return <FlareFace block={flareBlockOfSlot(id)} size={size ?? 34} />
   if (id) return <Swatch id={id} />
   const e = heldAt(inv, i)

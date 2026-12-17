@@ -36,6 +36,11 @@ vi.mock('../terrainShare', async (orig) => {
 // The preview's host (lib/blueprint/devGrant.ts): a test has no location, which reads as production.
 const host = vi.hoisted(() => ({ preview: true }))
 vi.mock('../../lib/blueprint/devGrant', async (orig) => ({ ...(await orig<typeof import('../../lib/blueprint/devGrant')>()), previewHost: () => host.preview }))
+// The panel's sounds watched (each still the real one): when the clicks play against the lid's motion.
+vi.mock('../../lib/swarm/swarmSound', async (orig) => {
+  const real = await orig<typeof import('../../lib/swarm/swarmSound')>()
+  return { ...real, coverClose: vi.fn(real.coverClose), armClick: vi.fn(real.armClick), warmUp: vi.fn(real.warmUp) }
+})
 vi.mock('../../lib/relay', () => ({
   publishMany: vi.fn(async (events: unknown[]) => { relay.published.push(...events); return { ok: true } }),
   publish: vi.fn(async (e: unknown) => { relay.published.push(e); return { ok: true } }),
@@ -51,10 +56,12 @@ import { useQuarry } from '../useQuarry'
 import { setTouring } from '../tourBuilds'
 import { POOL_DESKTOP, POOL_PHONE, SLOT_CLEAR_MS, flushStrikes, freeSlot, holdLaunch, launchOne, nextBeat, releaseLaunch, resetSwarmForTest, swarmImpacts, swarmPool, useSwarm } from '../useSwarm'
 import { FLIGHT_MAX_S } from '../../lib/swarm/swarmFlight'
+import { COVER_CLOSE_MS, PANEL_TIMING, PanelMotion } from '../../lib/swarm/panelMotion'
+import * as sound from '../../lib/swarm/swarmSound'
 import { MISSILE_GIFT } from '../../lib/blueprint/gameBlueprint'
 import { makeDrop } from '../../lib/terrain/quarry'
 import { miningRecordFor } from '../miningStats'
-import { POD_ID, emptyInventory, isPod, readKept } from '../../lib/terrain/terrainDb'
+import { POD_ID, emptyInventory, isPod, readDestroyedRow, readKept } from '../../lib/terrain/terrainDb'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { terrainCursor } from '../../lib/terrain/terrainCursor'
@@ -171,6 +178,46 @@ describe('LAUNCH (DESIGN §1.2)', () => {
     vi.advanceTimersByTime(2000)
     expect(useSwarm.getState().launched).toBe(5)
     expect(T().inventory.missiles).toBe(5)
+  })
+
+  it('the panel\'s clicks keep to the lid: the toggle and the warm-up at 1 s, the close\'s click when the lid lands shut (owner, 2026-12-17)', async () => {
+    await openWithPod(10)
+    aimDownAt(16, 16)
+    const close = vi.mocked(sound.coverClose), arm = vi.mocked(sound.armClick), warm = vi.mocked(sound.warmUp)
+    close.mockClear(); arm.mockClear(); warm.mockClear()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    holdLaunch()
+    vi.advanceTimersByTime(PANEL_TIMING.switchAtMs - 1)
+    expect(arm).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(arm).toHaveBeenCalledTimes(1)
+    expect(warm).toHaveBeenCalledTimes(1)
+    // Let go mid-salvo: the lid starts down at once, the click only as it lands.
+    vi.advanceTimersByTime(LAUNCH_SPINUP_MS - PANEL_TIMING.switchAtMs + 200)
+    releaseLaunch()
+    const m = new PanelMotion()
+    m.step({ phase: 'firing', since: null, firingAt: 0, lastLaunchAt: 0, ammo: 5, reduced: false }, 10)
+    expect(m.step({ phase: 'idle', since: null, firingAt: null, lastLaunchAt: null, ammo: 5, reduced: false }, 10).state).toBe('closing')
+    expect(close).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(COVER_CLOSE_MS - 1)
+    expect(close).not.toHaveBeenCalled()
+    expect(m.step({ phase: 'idle', since: null, firingAt: null, lastLaunchAt: null, ammo: 5, reduced: false }, 10 + COVER_CLOSE_MS - 1).cover).toBeGreaterThan(0)
+    vi.advanceTimersByTime(1)
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(m.step({ phase: 'idle', since: null, firingAt: null, lastLaunchAt: null, ammo: 5, reduced: false }, 10 + COVER_CLOSE_MS).cover).toBe(0)
+    // Let go early (0.5 s) and held again before the lid lands: it never lands, no click; the toggle never clicked.
+    close.mockClear(); arm.mockClear()
+    holdLaunch()
+    vi.advanceTimersByTime(500)
+    releaseLaunch()
+    vi.advanceTimersByTime(COVER_CLOSE_MS / 2)
+    holdLaunch()
+    vi.advanceTimersByTime(COVER_CLOSE_MS)
+    expect(close).not.toHaveBeenCalled()
+    releaseLaunch()
+    vi.advanceTimersByTime(COVER_CLOSE_MS)
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(arm).not.toHaveBeenCalled()
   })
 
   it('let go during the spin-up: nothing launches, nothing is spent, and the next hold spins up from zero', async () => {
@@ -939,6 +986,29 @@ describe('a real strike is kept (owner, 2026-12-17: "refreshing returns it to it
     expect(r.world.slotByKey(key)).not.toBeNull()
     expect(r.world.blockCs(...g)).toBe(EMPTY)
     expect((await destroyedIn(key)).has(cell)).toBe(true)
+  })
+
+  it('a chunk the grant struck stays tagged: read again after a reload (the survey card), then a real strike there, the row keeps grant (review of 6ff6703e)', async () => {
+    await openWithPod(10)
+    const s = terrainSession!
+    const g = groundAt(16, 16), h = groundAt(18, 18)
+    const key = s.world.slotAtCs(...g)!.key
+    expect(s.world.slotAtCs(...h)!.key).toBe(key)
+    setSwarmGrantForTest(true)
+    T().strike([{ at: g, loose: false }])
+    await settle(100)
+    expect((await readDestroyedRow(s.db!, s.owner, key)).grant).toBe(true)
+    setSwarmGrantForTest(false, false, { held: true, scanned: true })
+    await reload()
+    const r = terrainSession!
+    // The survey card reads the chunk first: the `had` path for the strike after.
+    expect((await destroyedIn(key)).has(s.world.locate(...g).cell)).toBe(true)
+    T().strike([{ at: h, loose: false }])
+    await settle(100)
+    const row = await readDestroyedRow(r.db!, r.owner, key)
+    expect(row.grant).toBe(true)
+    expect(row.cells).toContain(r.world.locate(...h).cell)
+    expect(row.cells).toContain(r.world.locate(...g).cell)
   })
 })
 

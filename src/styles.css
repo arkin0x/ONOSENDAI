@@ -22339,15 +22339,27 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The house chamfer (hud/ui/chamfer.css, class chamfered): its line drawn whole round both cuts. */
 .swarm-tune__toggle { width: 34px; height: 34px; display: grid; place-items: center; color: #fff; background: rgba(8, 10, 14, 0.62); border: 0; --chamfer: 6px; --border-c: rgba(255, 255, 255, 0.22); cursor: pointer; }
 .swarm-tune.is-open .swarm-tune__toggle { --border-c: #ff9a3c; color: #ffb36b; }
-.swarm-tune__card { width: 250px; padding: 10px 12px; background: rgba(8, 10, 14, 0.78); color: #fff; font-size: 11px; letter-spacing: 0.04em; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); display: grid; gap: 6px; }
+.swarm-tune__card { width: 250px; padding: 10px 12px; background: rgba(8, 10, 14, 0.78); color: #fff; font-size: 11px; letter-spacing: 0.04em; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; }
+/* The sliders scroll inside the card, held to the room it has (terrain/SwarmTuningPanel.tsx useCardRoom; owner,
+   2026-12-17: the lower sliders ran off his foldable's screen). A finger dragged up or down anywhere scrolls; dragged
+   across a slider, it moves it. WALL and RESET stay at the card's foot. */
+.swarm-tune__rows { display: grid; gap: 6px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: thin; scrollbar-color: rgba(255, 154, 60, 0.6) transparent; padding-right: 4px; }
+.swarm-tune__rows input[type='range'] { touch-action: pan-y; }
+.swarm-tune__acts { flex: none; }
+/* Open, it is over the MOVE stick (.walkstick, 99), which otherwise takes a finger on the card's lower part. */
+.swarm-tune.is-open { z-index: 100; }
 .swarm-tune__row { display: grid; grid-template-columns: 92px 1fr 38px; align-items: center; gap: 6px; }
 .swarm-tune__row input { width: 100%; accent-color: #ff9a3c; }
 .swarm-tune__value { text-align: right; font-variant-numeric: tabular-nums; opacity: 0.85; }
 .swarm-tune__acts { display: flex; gap: 6px; margin-top: 4px; }
 .swarm-tune__btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; color: #fff; background: rgba(255, 154, 60, 0.16); border: 1px solid rgba(255, 154, 60, 0.6); font: inherit; font-weight: 700; letter-spacing: 0.08em; cursor: pointer; }
 /* The swarm pod's slot and tile: its rocket in the tools' orange. */
-.terrain-slot__pod { pointer-events: none; }
-.terrain-kind__pod { color: #ffb36b; }
-.terrain-kind--pod.is-out .terrain-kind__pod { opacity: 0.35; }
+/* The Swarm Pod's slot and tile: the remote, a picture drawn once from its own model (assets/swarm-pod.png; owner,
+   2026-12-17), as the Quarry Charge's and the Compiler's are. */
+.terrain-slot__pod-art { width: 34px; height: 34px; margin: -6px 0 -3px; object-fit: contain; pointer-events: none; }
+.slotstrip__slot .terrain-slot__pod-art { width: 18px; height: 18px; margin: 0; }
+.terrain-kind__pod-art { width: 58px; height: 58px; object-fit: contain; pointer-events: none; }
+.terrain-slot--quarry.is-out .terrain-slot__pod-art,
+.terrain-kind--pod.is-out .terrain-kind__pod-art { filter: grayscale(1) brightness(1.2); opacity: 0.28; }
 /* LAUNCH with no missiles: dimmed, still holdable (the cover opens, nothing fires). */
 .terrain-act--smash.is-launch.is-out { opacity: 0.5; }

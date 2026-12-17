@@ -81,6 +81,8 @@ export interface GameGift {
    * again (redrawIfStale). The record's tags stay the spec's own.
    */
   lookAt?: number
+  /** Its card is a description, with no pictures (the pod's and the missile's): drawn again with none. */
+  described?: boolean
   /** Due by something other than a block held (the missile's: a swarm pod held). */
   dueWith?: (inv: Pick<Inventory, 'pod'>) => boolean
 }
@@ -145,9 +147,10 @@ export const POD_GIFT: GameGift = {
 
 /** The missile's: shown once you hold a swarm pod you made; never for a preview's granted pod, which leaves no card behind (review of #1301). */
 export const MISSILE_GIFT: GameGift = {
-  cardId: MISSILE_CARD_ID, title: 'Missiles', text: 'Ten missiles for the Swarm Pod.',
+  cardId: MISSILE_CARD_ID, title: 'Missiles', text: 'Fifty missiles for the Swarm Pod.',
   recipe: MISSILE_RECIPE, keyHex: MISSILE_KEY_HEX, lookup: MISSILE_LOOKUP, prize: { type: 'tool', tool: 'missile', count: MISSILE_COUNT },
-  types: [], found: MISSILE_FOUND, draw: async () => ({}), dueWith: (inv) => inv.pod === 'made',
+  // 50 a compile (owner, 2026-12-17; was 10): a card granted before says ten, so it is made again once, saying fifty.
+  types: [], found: MISSILE_FOUND, draw: async () => ({}), dueWith: (inv) => inv.pod === 'made', lookAt: 1_795_000_002, described: true,
 }
 
 /** The game's gifts, in the order they are checked. */
@@ -228,7 +231,8 @@ export async function redrawIfStale(gift: GameGift, owner: string, draw: () => P
   try {
     const views = await draw()
     // No pictures (no canvas, WebGL lost): the card keeps the ones it has, and is tried again another time (review of #962).
-    if (!Object.keys(views).length) return false
+    // A described card (no pictures at all) is made again as it is.
+    if (!Object.keys(views).length && !gift.described) return false
     const record = await giftRecord(gift, views)
     if (useBlueprints.getState().owner !== owner) return false
     useBlueprints.getState().redrawGame(rowKey, record as NostrEvent)

@@ -6,11 +6,14 @@
  * chamfered corners and four bolts, a red translucent flip cover hinged over a
  * toggle, a small round arming light, a big red button in a glowing bezel.
  *
- * It moves with LAUNCH (lib/swarm/panelMotion.ts): the cover swings open over
- * the spin-up and settles, the toggle flips and the light comes on as the pod
- * arms, the button flashes with each missile, and letting go shuts the cover
- * from wherever it was. Its sounds are lib/swarm/swarmSound.ts's coverOpen,
- * coverClose and armClick, played by store/useSwarm.ts.
+ * It moves with LAUNCH on the owner's timeline (lib/swarm/panelMotion.ts,
+ * 2026-12-17): the lid flips open over half a second, at 1 s the toggle flips
+ * on and the yellow light comes on, at 2 s the red button blinks, at 3 s the
+ * salvo with the button pushed in and flashing with each missile; letting go
+ * brings the lid down from wherever it was, the toggle off with it, the light
+ * off and the button up. Its sounds are lib/swarm/swarmSound.ts's coverOpen,
+ * armClick with the warm-up recording, and coverClose, played by
+ * store/useSwarm.ts.
  *
  * Held where the carried block is (.terrain-held: the same corner, size, sway,
  * dip and hiding rules as the Quarry Charge's, HeldCharge.tsx). Its own canvas,
@@ -30,11 +33,11 @@ import { missilesInHand } from '../store/useTerrain'
 import { useSwarm } from '../store/useSwarm'
 import { useWalk } from '../store/useWalk'
 import { useReducedMotion } from '../hooks/useReducedMotion'
-import { PanelMotion, type PanelInput, type PanelPose } from '../lib/swarm/panelMotion'
-import { READY_LIGHT_MS } from '../lib/swarm/swarmRules'
-import { readyNow } from '../lib/swarm/swarmTuning'
+import { PANEL_TIMING, PanelMotion, type PanelInput, type PanelPose } from '../lib/swarm/panelMotion'
+import { panelTimingNow } from '../lib/swarm/swarmTuning'
+import { preloadWarmUp } from '../lib/swarm/swarmSound'
 import { HELD_FOV, VIEW_SHARE } from './HeldCharge'
-import { placeHeld, placePanel, type Box } from '../lib/swarm/panelPlace'
+import { placeCorner, placeHeld, placePanel, type Box } from '../lib/swarm/panelPlace'
 import { HUD_LINE_UNDER } from './HudLine'
 
 const FOV = HELD_FOV
@@ -145,25 +148,30 @@ const BOLTS: Array<[number, number]> = [[-0.38, 0.56], [0.38, 0.56], [-0.38, -0.
 /** The cover's hinge, over the toggle, and its open swing (radians). */
 const HINGE: [number, number] = [TOGGLE[0], TOGGLE[1] + 0.2]
 const COVER_OPEN = 1.95
+/** How far the button's cap sinks when pushed in for the salvo, model units: its top down to the bezel's rim. */
+const PRESS_DEPTH = 0.042
 
 function Panel({ parts, motion, still }: { parts: Parts; motion: PanelMotion; still: boolean }): JSX.Element {
   const cover = useRef<THREE.Group>(null)
   const lever = useRef<THREE.Group>(null)
   const haloB = useRef<THREE.Sprite>(null)
   const haloL = useRef<THREE.Sprite>(null)
+  const cap = useRef<THREE.Group>(null)
   const invalidate = useThree((s) => s.invalidate)
   const pose = useRef<PanelPose | null>(null)
   // One input and one pose, written every frame: a frame makes no object (review of #1301).
-  const input = useRef<PanelInput>({ phase: 'idle', since: null, firingAt: null, lastLaunchAt: null, ammo: 0, reduced: false, readyMs: READY_LIGHT_MS })
-  const out = useRef<PanelPose>({ state: 'idle', cover: 0, toggle: 0, light: 0, button: 0 })
+  const input = useRef<PanelInput>({ phase: 'idle', since: null, firingAt: null, lastLaunchAt: null, ammo: 0, reduced: false, timing: PANEL_TIMING })
+  const out = useRef<PanelPose>({ state: 'idle', cover: 0, toggle: 0, light: 0, button: 0, press: 0 })
   useFrame(() => {
     const st = useSwarm.getState()
     const i = input.current
-    i.phase = st.phase; i.since = st.since; i.firingAt = st.firingAt; i.lastLaunchAt = st.lastLaunchAt; i.ammo = missilesInHand(); i.reduced = still; i.readyMs = readyNow()
+    i.phase = st.phase; i.since = st.since; i.firingAt = st.firingAt; i.lastLaunchAt = st.lastLaunchAt; i.ammo = missilesInHand(); i.reduced = still; i.timing = panelTimingNow()
     const p = motion.step(i, performance.now(), out.current)
     pose.current = p
     if (cover.current) cover.current.rotation.x = -p.cover * COVER_OPEN
     if (lever.current) lever.current.rotation.x = 0.5 - p.toggle
+    // Pushed in for the salvo: the cap sinks to the bezel, clearly down in the panel.
+    if (cap.current) cap.current.position.z = -p.press * PRESS_DEPTH
     parts.buttonMat.emissiveIntensity = p.button * 2.2
     parts.rimMat.emissiveIntensity = 0.1 + p.button * 1.4 + p.light * 0.25
     parts.lightMat.emissiveIntensity = p.light * 3.2
@@ -207,8 +215,10 @@ function Panel({ parts, motion, still }: { parts: Parts; motion: PanelMotion; st
       <group position={[BUTTON[0], BUTTON[1], FACE]}>
         <mesh rotation={[Math.PI / 2, 0, 0]} material={parts.edge}><cylinderGeometry args={[0.27, 0.29, 0.05, 24]} /></mesh>
         <mesh position={[0, 0, 0.03]} material={parts.rimMat}><torusGeometry args={[0.235, 0.022, 6, 32]} /></mesh>
-        <mesh position={[0, 0, 0.04]} rotation={[Math.PI / 2, 0, 0]} material={parts.buttonMat}><cylinderGeometry args={[0.2, 0.205, 0.06, 24]} /></mesh>
-        <sprite ref={haloB} material={parts.haloRed} position={[0, 0, 0.1]} scale={0.9} visible={false} />
+        <group ref={cap}>
+          <mesh position={[0, 0, 0.04]} rotation={[Math.PI / 2, 0, 0]} material={parts.buttonMat}><cylinderGeometry args={[0.2, 0.205, 0.06, 24]} /></mesh>
+          <sprite ref={haloB} material={parts.haloRed} position={[0, 0, 0.1]} scale={0.9} visible={false} />
+        </group>
       </group>
     </group>
   )
@@ -228,6 +238,8 @@ export const LAUNCH_PANEL_CAMERA = { fov: FOV, near: 0.05, far: 40, position: [0
 export function LaunchPanelScene({ still, framing = LAUNCH_PANEL_FRAMING, lights = true }: { still: boolean; framing?: typeof LAUNCH_PANEL_FRAMING | null; lights?: boolean }): JSX.Element {
   const parts = useMemo(makeParts, [])
   const motion = useMemo(() => new PanelMotion(), [])
+  // The warm-up fetched while the panel is in hand, so the first hold has it.
+  useEffect(() => { preloadWarmUp() }, [])
   useEffect(() => () => {
     for (const v of Object.values(parts)) (v as { dispose?: () => void }).dispose?.()
     parts.carbon.map?.dispose(); parts.haloRed.map?.dispose()
@@ -274,19 +286,39 @@ function usePanelPlace(ref: RefObject<HTMLDivElement>, shown: boolean): void {
     const el = ref.current
     if (!el || !shown) return
     let last = ''
+    let lastLayout = ''
+    let lastTouch: Box | null = null
     const place = (): void => {
       const w = window.innerWidth, h = window.innerHeight
-      // With a finger, held where the Compiler is (owner, 2026-12-17, his foldable); with a mouse, over the hotbar.
+      // With a finger, in the bottom right corner below JUMP and DOWN (owner, 2026-12-17); with a mouse, over the hotbar.
       const touch = typeof matchMedia === 'function' && matchMedia('(hover: none), (pointer: coarse)').matches
       const bar = document.querySelector('.terrain-hotbar')
       const hb = bar ? drawn(bar) : null
       const controls: Box[] = []
-      if (!touch) for (const e of document.querySelectorAll(PANEL_AVOID)) {
+      for (const e of document.querySelectorAll(PANEL_AVOID)) {
         if (el.contains(e) || e.closest('.terrain-held')) continue
         const r = drawn(e)
         if (r) controls.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom })
       }
-      const b = touch ? placeHeld(w, h) : placePanel(w, h, hb ? { left: hb.left, top: hb.top, right: hb.right, bottom: hb.bottom } : null, controls)
+      let b: Box
+      if (touch) {
+        // Placed again only when the controls round it moved (a search over the corner, not every half second).
+        const layout = `${w}x${h}|${controls.map((c) => `${c.left | 0},${c.top | 0},${c.right | 0},${c.bottom | 0}`).join(';')}`
+        if (layout === lastLayout && lastTouch) b = lastTouch
+        else {
+          let below: number | null = null
+          for (const q of ['.touchpad__key--jump', '.touchpad__key--down']) {
+            const k = document.querySelector(q)
+            const r = k ? drawn(k) : null
+            // Under JUMP's foot (DOWN, beside it and lower, is kept clear as every control is).
+            if (r) below = Math.min(below ?? Infinity, r.bottom)
+          }
+          const held = placeHeld(w, h)
+          b = placeCorner(w, h, controls, below, held.right - held.left) ?? held
+          lastLayout = layout
+          lastTouch = b
+        }
+      } else b = placePanel(w, h, hb ? { left: hb.left, top: hb.top, right: hb.right, bottom: hb.bottom } : null, controls)
       const key = `${b.left},${b.top},${b.right - b.left}`
       if (key === last) return
       last = key

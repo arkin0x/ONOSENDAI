@@ -7,15 +7,26 @@
  * shows: the pod's once you hold a Chronite, the missile's once you hold a pod.
  */
 
+import 'fake-indexeddb/auto'
 import { describe, expect, it } from 'vitest'
+
+if (typeof localStorage === 'undefined') {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) }, clear: () => { mem.clear() }, key: () => null, get length() { return mem.size },
+  }
+}
 import { arrangementFrom } from '../arrangement'
 import { BASALTINE, CHRONITE, CINDERROCK, COBALTINE, FROSTSHALE, GLOWCORE, GRIDSTONE, MAGMAFLOW, MISSILE_RECIPE, PRISMITE, SWARM_POD_RECIPE, sameArrangement } from '../recipes'
 import { compile, compiles, smashGroup, type SmashDeps } from '../smash'
-import { MISSILE_KEY_HEX, MISSILE_LOOKUP, POD_KEY_HEX, POD_LOOKUP, isMissilePrize, isPodPrize, toolName, toolWhat } from '../gameCard'
-import { MISSILE_GIFT, POD_GIFT, holdsTypeOf } from '../gameBlueprint'
-import { isPrize } from '../format'
+import { MISSILE_CARD_ID, MISSILE_KEY_HEX, MISSILE_LOOKUP, gamePrizeName, POD_KEY_HEX, POD_LOOKUP, isMissilePrize, isPodPrize, toolName, toolWhat } from '../gameCard'
+import { MISSILE_GIFT, POD_GIFT, giftRecord, holdsTypeOf, redrawIfStale, staleLook } from '../gameBlueprint'
+import { isPrize, openPrize, readRecord } from '../format'
+import { useBlueprints } from '../../../store/useBlueprints'
+import { useCyberspace } from '../../../store/useCyberspace'
 import { keyOf } from '../keyClient'
-import { bytesToHex } from '../../events'
+import { bytesToHex, hexToBytes } from '../../events'
 import { MISSILE_COUNT } from '../../swarm/swarmRules'
 
 const deps = (): SmashDeps => ({
@@ -87,7 +98,7 @@ describe('the missile recipe', () => {
     expect(MISSILE_LOOKUP).toBe('7130c1f0776a53730dfb8961e1269a6d0078008679ee5e57d540eeea0f6b02ae')
   }, 60_000)
 
-  it('compiles with the Compiler into ten missiles; bare hands reach 3, so never bare-handed', async () => {
+  it('compiles with the Compiler into fifty missiles (owner, 2026-12-17); bare hands reach 3, so never bare-handed', async () => {
     const cells = cellsOf(MISSILE_RECIPE)
     const read = world(cells)
     for (const c of cells) {
@@ -100,9 +111,29 @@ describe('the missile recipe', () => {
       const bare = smashGroup(read, hit, true)
       expect(bare.arrangement === null || !sameArrangement(bare.arrangement, MISSILE_RECIPE)).toBe(true)
     }
-    expect(MISSILE_COUNT).toBe(10)
+    expect(MISSILE_COUNT).toBe(50)
     expect(toolName({ type: 'tool', tool: 'missile' })).toBe('Missiles')
-    expect(toolWhat({ type: 'tool', tool: 'missile', count: 10 })).toContain('Ten missiles')
+    expect(gamePrizeName(MISSILE_CARD_ID)).toBe('50 Missiles')
+    expect(toolWhat({ type: 'tool', tool: 'missile', count: 50 })).toContain('Fifty missiles')
+    // A card saved before the owner's 50 (2026-12-17) still carries 10: it says what a compile makes now.
+    expect(toolWhat({ type: 'tool', tool: 'missile', count: 10 })).toContain('Fifty missiles')
+  })
+
+  it('a missile card saved when a compile made ten is made again once, saying fifty, its prize 50 (owner, 2026-12-17)', async () => {
+    const pk = 'cd'.repeat(32)
+    useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: pk } })
+    await useBlueprints.getState().load(pk)
+    const old = await giftRecord({ ...MISSILE_GIFT, lookAt: undefined, text: 'Ten missiles for the Swarm Pod.', prize: { type: 'tool', tool: 'missile', count: 10 } }, {})
+    expect(staleLook(MISSILE_GIFT, old)).toBe(true)
+    useBlueprints.getState().addGame({ lookup: MISSILE_GIFT.lookup, record: old as never })
+    expect(await redrawIfStale(MISSILE_GIFT, pk)).toBe(true)
+    const card = useBlueprints.getState().cards.find((c) => c.rowKey === `${pk}/${MISSILE_GIFT.cardId}`)!
+    expect(staleLook(MISSILE_GIFT, card.record)).toBe(false)
+    const view = readRecord(card.record)!
+    expect(view.sheet.prize).toMatchObject({ reveal: 'description', text: 'Fifty missiles for the Swarm Pod.' })
+    expect(await openPrize(hexToBytes(MISSILE_GIFT.keyHex), view.sealed)).toEqual({ type: 'tool', tool: 'missile', count: 50 })
+    // Once.
+    expect(await redrawIfStale(MISSILE_GIFT, pk)).toBe(false)
   })
 })
 

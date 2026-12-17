@@ -22,7 +22,7 @@ describe('the defaults, one named constant each', () => {
   it('are the design\'s and the owner\'s', () => {
     expect(LAUNCH_SPINUP_MS).toBe(3000)
     expect(LAUNCH_EVERY_MS).toBe(50)
-    expect(MISSILE_COUNT).toBe(10)
+    expect(MISSILE_COUNT).toBe(50)
     expect(MISSILE_DIE).toBe(6)
     expect(MISSILE_SCATTER).toBe(4)
     expect(SALVAGE_SHARE).toBe(0.25)

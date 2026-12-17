@@ -10,11 +10,10 @@
  * minimap, the chips) nor the cross. Then it holds LAUNCH (on a held clock) and checks again mid-barrage. With SHOTS=<dir>, the screen mid-barrage
  * is saved there (swarm-panel-<size>.png).
  *
- * With a finger the panel is held where the Compiler is (owner, 2026-12-17, on his foldable: "here is how the compiler
- * looks and this is fine"), partly behind JUMP and DOWN as the hammer is, so there the check is another: the Compiler
- * is chosen first and the hammer's drawn pixels measured (every other layer hidden), and the panel's middle must be
- * within HELD_NEAR of the hammer's, and at least HELD_ON of its plate on the screen. With SHOTS the Compiler's screen is
- * saved too (swarm-held-compiler-<size>.png, swarm-held-pod-<size>.png), for a side by side. ONLY=<size> runs one size. Nothing reaches a relay: every socket is
+ * With a finger the remote sits in the bottom right corner below JUMP and DOWN (owner, 2026-12-17: JUMP hid its
+ * lights and button while firing), so there the check is on what is drawn: mid-barrage, every other layer hidden, the
+ * remote's own pixels must be whole on the screen (touching no edge), at least TOUCH_MIN across its box, and meet no
+ * control. ONLY=<size> runs one size. Nothing reaches a relay: every socket is
  * answered here. Exit 1 on any overlap; with SHOTS, exit 3 when a spawn's targets were too close to show the missiles.
  *
  * Usage: start the dev server (npx vite --port 5385), then node scripts/swarm-panel-layout.mjs [http://localhost:5385/]
@@ -30,8 +29,8 @@ const sizes = [...desk, ...touch].filter((s) => !process.env.ONLY || s.name === 
 // The same list as terrain/HudLine.tsx HUD_LINE_UNDER without the held things (terrain/HeldLaunchPanel.tsx PANEL_AVOID).
 const AVOID = 'button, .routeov, .terrain-slot, .walkstick-home, .walklook, .terrain-hint > *, .compass-3d:not(.compass-3d--hidden), .scanorbs > *, .scanorbs__terms, .scanvisor, .hosaka-pulse, .instruments :is(.hyperbar, .hudnotice, .hudplate, .chamfered, .statchip)'
 const PANEL_MIN = 96, COVER_RISE = 0.25, GAP = 8, CROSS = 56
-// With a finger: the panel's middle this near the held Compiler's, px, and this share of its plate on the screen.
-const HELD_NEAR = 120, HELD_ON = 0.6
+// With a finger: the remote's box at least this, px (lib/swarm/panelPlace.ts TOUCH_MIN).
+const TOUCH_MIN = 64
 const fails = []
 // With SHOTS: a spawn whose targets were too close to show the missiles (exit 3, so a runner can try another spawn).
 let near = false
@@ -74,36 +73,13 @@ for (const size of sizes) {
   await page.evaluate(() => { const st = window.__terrainBlocks.state(); st.selectSlot(st.inventory.hotbar.findIndex((id) => id === 1002)) })
   await page.waitForTimeout(1500)
   const args = [AVOID, COVER_RISE, GAP, CROSS]
-  let hammer = null
-  if (size.touch) {
-    // The Compiler in hand: its screen, then the hammer alone (every other layer hidden), its drawn pixels' box.
-    await page.evaluate(() => { const st = window.__terrainBlocks.state(); st.selectSlot(st.inventory.hotbar.findIndex((id) => id === 1000)) })
-    await page.waitForTimeout(2500)
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/swarm-held-compiler-${size.name}.png`, timeout: 180_000 })
-    await page.addStyleTag({ content: 'html, body, body * { visibility: hidden !important; background: transparent !important; } .terrain-compiler, .terrain-compiler * { visibility: visible !important; }' }).then((h) => h.evaluate((e) => e.setAttribute('id', 'probe-only-hammer')))
-    await page.waitForTimeout(300)
-    const png = PNG.sync.read(await page.screenshot({ omitBackground: true, timeout: 180_000 }))
-    await page.evaluate(() => document.getElementById('probe-only-hammer')?.remove())
-    let l = Infinity, t = Infinity, r = -1, b = -1
-    for (let y = 0; y < png.height; y++) for (let x = 0; x < png.width; x++) if (png.data[(y * png.width + x) * 4 + 3] > 60) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y }
-    hammer = r < 0 ? null : { left: l, top: t, right: r + 1, bottom: b + 1 }
-    console.log(`${size.name} compiler ${hammer ? `${l},${t} ${r + 1 - l}x${b + 1 - t}` : 'not drawn'}`)
-    await page.evaluate(() => { const st = window.__terrainBlocks.state(); st.selectSlot(st.inventory.hotbar.findIndex((id) => id === 1002)) })
-    await page.waitForTimeout(2500)
-  }
   const idle = await page.evaluate(measure, args)
   if (!idle) { check(false, `${size.name}: no launch panel`); await ctx.close(); continue }
   console.log(`${size.name} idle panel ${idle.box.join(',')}${idle.hits.length ? ` hits ${idle.hits.join(' | ')}` : ''}`)
   check(!idle.hidden, `${size.name}: the panel shown`)
-  check(idle.side >= PANEL_MIN, `${size.name}: the panel at least ${PANEL_MIN}px (${idle.side | 0})`)
-  if (size.touch) {
-    const [x, y, bw, bh] = idle.box
-    const onW = Math.max(0, Math.min(x + bw, size.w) - Math.max(x, 0)), onH = Math.max(0, Math.min(y + bh, size.h) - Math.max(y, 0))
-    check(onW * onH >= HELD_ON * bw * bh, `${size.name}: at least ${HELD_ON * 100}% of the panel on the screen (${Math.round((100 * onW * onH) / (bw * bh))}%)`)
-    const far = hammer ? Math.hypot(x + bw / 2 - (hammer.left + hammer.right) / 2, y + bh / 2 - (hammer.top + hammer.bottom) / 2) : Infinity
-    check(far <= HELD_NEAR, `${size.name}: held where the Compiler is (${far | 0}px from its middle)`)
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/swarm-held-pod-${size.name}.png`, timeout: 180_000 })
-  } else {
+  const least = size.touch ? TOUCH_MIN : PANEL_MIN
+  check(idle.side >= least, `${size.name}: the panel at least ${least}px (${idle.side | 0})`)
+  if (!size.touch) {
     check(idle.on, `${size.name}: the panel whole on the screen`)
     check(idle.hits.length === 0, `${size.name}: clear of every control (${idle.hits.length})`)
   }
@@ -137,6 +113,22 @@ for (const size of sizes) {
   console.log(`${size.name} reach ${reach.toFixed(1)} cells`)
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/swarm-panel-${size.name}.png`, timeout: 180_000 })
   if (SHOTS && reach < 8) near = true
+  if (size.touch) {
+    // The remote as drawn, mid-barrage (its lid open, its light on): every other layer hidden, its own pixels.
+    const controls = await page.evaluate((avoid) => [...document.querySelectorAll(avoid)].filter((e) => !e.closest('.terrain-held')).map((e) => { const r = e.getBoundingClientRect(); const st = getComputedStyle(e); return r.width < 2 || r.height < 2 || st.visibility === 'hidden' || st.display === 'none' || Number(st.opacity) < 0.05 ? null : { left: r.left, top: r.top, right: r.right, bottom: r.bottom, what: `${e.tagName.toLowerCase()}.${String(e.className).split(' ').slice(0, 2).join('.')} "${(e.textContent || '').trim().slice(0, 12)}"` } }).filter(Boolean), AVOID)
+    // Hidden by a filter, not by visibility, so nothing the remote is placed round changes (its place is not read again).
+    await page.addStyleTag({ content: 'html, body, body *:not(.terrain-held--pod *) { background: transparent !important; } body *:not(:has(.terrain-held--pod)):not(.terrain-held--pod):not(.terrain-held--pod *) { filter: opacity(0) !important; }' })
+    await page.waitForTimeout(300)
+    const png = PNG.sync.read(await page.screenshot({ omitBackground: true, timeout: 180_000 }))
+    let l = Infinity, t = Infinity, r = -1, b = -1
+    for (let y = 0; y < png.height; y++) for (let x = 0; x < png.width; x++) if (png.data[(y * png.width + x) * 4 + 3] > 40) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y }
+    const drawn = r < 0 ? null : { left: l, top: t, right: r + 1, bottom: b + 1 }
+    const still = await page.evaluate(() => { const b = document.querySelector('.terrain-held--pod').getBoundingClientRect(); return [b.left | 0, b.top | 0, b.width | 0, b.height | 0].join() })
+    console.log(`${size.name} remote drawn ${drawn ? `${l},${t} ${r + 1 - l}x${b + 1 - t}` : 'nothing'}${still === firing.box.join() ? '' : ` (moved to ${still})`}`)
+    check(!!drawn && l > 0 && t > 0 && r + 1 < size.w && b + 1 < size.h, `${size.name}: the remote whole on the screen`)
+    const under = drawn ? controls.filter((c) => c.left < drawn.right && drawn.left < c.right && c.top < drawn.bottom && drawn.top < c.bottom).map((c) => c.what) : []
+    check(under.length === 0, `${size.name}: the remote under no control${under.length ? ` (${under.join(' | ')})` : ''}`)
+  }
   await page.evaluate(() => window.__swarm.releaseLaunch())
   await ctx.close()
 }

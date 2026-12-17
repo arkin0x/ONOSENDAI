@@ -4,6 +4,8 @@
  * lists, placing and the smash's rules can ask without loading TERRAIN.
  */
 
+import { MISSILE_COUNT } from '../swarm/swarmRules'
+
 /** The game as a blueprint's maker: never a key, shown as ONOSENDAI. */
 export const GAME_MAKER = 'onosendai'
 /** The card's id in BLUEPRINTS: one per identity. */
@@ -41,7 +43,7 @@ export const POD_NAME = 'The Swarm Pod'
 export const MISSILE_NAME = 'Missiles'
 /** What the pod's and the missile's blueprints say where DEPLOY would be. */
 export const POD_NO_DEPLOY = 'Everyone gets this one. The Swarm Pod fires missiles at whatever you aim at.'
-export const MISSILE_NO_DEPLOY = 'Everyone gets this one. Ten missiles for the Swarm Pod.'
+export const MISSILE_NO_DEPLOY = 'Everyone gets this one. Fifty missiles for the Swarm Pod.'
 /** What a game blueprint says where DEPLOY would be. */
 export const GAME_NO_DEPLOY = 'Everyone gets this one. The Compiler can smash a 16x16x16 blueprint build with speed and style.'
 /** What the Quarry Charge's blueprint says there. */
@@ -53,7 +55,7 @@ export const GAME_CONSTRUCTION_SHEET = 'air-gapped. Build must not touch any oth
 /** Short, where the title block has room for a word or two. */
 export const GAME_CONSTRUCTION_SHORT = 'In the air'
 /** PRIZE on a game blueprint (owner's wording, 2026-11-28): the Compiler's is "The Compiler", the Quarry Charge's "7 Quarry Charges". */
-export const gamePrizeName = (cardId?: string): string => (cardId === QUARRY_CARD_ID ? '7 Quarry Charges' : cardId === FLARE_CARD_ID ? 'A Beacon Flare' : cardId === POD_CARD_ID ? POD_NAME : cardId === MISSILE_CARD_ID ? '10 Missiles' : 'The Compiler')
+export const gamePrizeName = (cardId?: string): string => (cardId === QUARRY_CARD_ID ? '7 Quarry Charges' : cardId === FLARE_CARD_ID ? 'A Beacon Flare' : cardId === POD_CARD_ID ? POD_NAME : cardId === MISSILE_CARD_ID ? `${MISSILE_COUNT} Missiles` : 'The Compiler')
 /** Whether a card is the game's own (never placed, never put in a chest). */
 export const isGameCard = (card: { source?: string }): boolean => card.source === 'game'
 /** What a game card says where DEPLOY would be: its own line. */
@@ -78,7 +80,8 @@ export const toolName = (p: { type: string; tool?: string }): string => (isQuarr
 export function toolWhat(p: { type: string; tool?: string; count?: number }): string {
   if (isFlarePrize(p)) return 'A beacon flare. It joins your hotbar: PLACE it to light it.'
   if (isPodPrize(p)) return 'The Swarm Pod. It joins your hotbar: hold LAUNCH with it.'
-  if (isMissilePrize(p)) return `${p.count === 10 || p.count === undefined ? 'Ten' : p.count} missiles. They show on the Swarm Pod's slot.`
+  // What a compile makes now (MISSILE_COUNT), whatever count a card saved before the owner's 50 (2026-12-17) carries.
+  if (isMissilePrize(p)) return `${MISSILE_COUNT === 50 ? 'Fifty' : MISSILE_COUNT} missiles. They show on the Swarm Pod's slot.`
   if (!isQuarryPrize(p)) return 'A tool. It joins your hotbar: hold SMASH with it.'
   const n = p.count ?? 1
   return `${n === 7 ? 'Seven' : n} Quarry Charges. They join your hotbar: PLACE one and it clears the blocks round it.`

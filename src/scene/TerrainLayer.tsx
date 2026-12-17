@@ -76,6 +76,7 @@ import { SmashFx } from './SmashFx'
 import { QuarryFx } from './QuarryFx'
 import { SwarmFx } from './SwarmFx'
 import { SmashKick } from './SmashKick'
+import { LaunchKick } from './LaunchKick'
 import { SmashPreview } from './SmashPreview'
 import { pickToy } from './toySpots'
 import { usePrizePick } from '../store/usePrizePick'
@@ -1032,6 +1033,7 @@ export function TerrainLayer({ axes }: { axes: ViewAxes }): JSX.Element {
       <QuarryFx axes={axes} />
       <SwarmFx axes={axes} />
       <SmashKick />
+      <LaunchKick />
       {/* What the blocks hide takes no tap, in every mode; in TERRAIN a tap on them mines (TapOccluder.tsx). */}
       <TapOccluder distance={(r) => (swallowed() ? 0 : blockOcclusion(terrainSession, axes, r))} claims={terrainClaims} />
     </>

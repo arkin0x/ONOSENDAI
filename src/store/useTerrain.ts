@@ -70,7 +70,7 @@ import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
 import { EMPTY, blockName, kindId, solid as isSolid } from '../lib/terrain/blocks'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeSwarmWall, readDestroyed,
+  COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeSwarmWall,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
@@ -1376,22 +1376,39 @@ const destroyedOf = new WeakMap<TerrainSession, Map<string, Set<number>>>()
 
 /** The chunks whose destroyed cells a strike under the preview grant made some of, by field: their rows stay tagged. */
 const grantDestroyedOf = new WeakMap<TerrainSession, Set<string>>()
+/** A chunk's kept row being read (destroyedIn, noteDestroyed's first), by field: a write waits for it, so its tag is known. */
+const destroyedReads = new WeakMap<TerrainSession, Map<string, Promise<void>>>()
+
+function grantedOf(s: TerrainSession): Set<string> {
+  const g = grantDestroyedOf.get(s) ?? new Set<string>()
+  grantDestroyedOf.set(s, g)
+  return g
+}
+
+/** Read a chunk's kept row into `set` once, its grant tag with it (review of 6ff6703e: never rewritten untagged). */
+function readKeptDestroyed(s: TerrainSession, db: IDBDatabase, chunk: string, set: Set<number>): Promise<void> {
+  const reads = destroyedReads.get(s) ?? new Map<string, Promise<void>>()
+  destroyedReads.set(s, reads)
+  const had = reads.get(chunk)
+  if (had) return had
+  const p = readDestroyedRow(db, s.owner, chunk).then((k) => { for (const c of k.cells) set.add(c); if (k.grant) grantedOf(s).add(chunk) }, () => undefined)
+  reads.set(chunk, p)
+  return p
+}
 
 /** Cells destroyed in a chunk: kept in memory and on the device, never published; `grant` for a strike under the preview grant. */
 function noteDestroyed(s: TerrainSession, chunk: string, cells: readonly number[], grant = false): void {
   const all = destroyedOf.get(s) ?? new Map<string, Set<number>>()
   destroyedOf.set(s, all)
-  const granted = grantDestroyedOf.get(s) ?? new Set<string>()
-  grantDestroyedOf.set(s, granted)
+  const granted = grantedOf(s)
   if (grant) granted.add(chunk)
-  const had = all.get(chunk)
-  const set = had ?? new Set<number>()
+  const set = all.get(chunk) ?? new Set<number>()
   for (const c of cells) set.add(c)
   all.set(chunk, set)
   // Read what was kept before the first write, so nothing kept is written over (its grant tag included).
   const db = s.db
   if (!db) return
-  void (had ? Promise.resolve() : readDestroyedRow(db, s.owner, chunk).then((k) => { for (const c of k.cells) set.add(c); if (k.grant) granted.add(chunk) }, () => undefined))
+  void readKeptDestroyed(s, db, chunk, set)
     .then(() => writeDestroyed(db, s.owner, chunk, set, granted.has(chunk))).catch(() => { /* kept in memory for this visit */ })
 }
 
@@ -1404,7 +1421,8 @@ export async function destroyedIn(key: string, s: TerrainSession | null = terrai
   if (had) return had
   const set = new Set<number>()
   all.set(key, set)
-  if (s.db) { try { for (const c of await readDestroyed(s.db, s.owner, key)) set.add(c) } catch { /* none read */ } }
+  // Read with its grant tag: a later strike in the chunk keeps the row tagged (review of 6ff6703e).
+  if (s.db) await readKeptDestroyed(s, s.db, key, set)
   return set
 }
 

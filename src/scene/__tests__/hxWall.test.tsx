@@ -22,7 +22,7 @@ import type { BufferGeometry, Color, Mesh, ShaderMaterial, Vector2, Vector3 } fr
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import { HxWall } from '../HxWall'
 import { HX_FAR, HX_MIN, HX_NEAR, LABEL_CLEAR_ANGLE, LABEL_FADE_TO, aimOnPlane, labelAngle, labelFade, hxColour, hxLabel, hxStrength, labelOffReticle, lineHeight, makeHxFaces, nearHxFaces } from '../../lib/hxWall'
-import { LABEL_BOX, LABEL_TILE } from '../HxWall'
+import { LABEL_BOX, LABEL_TILE, SHIMMER_K, glslFloat, makeHxMaterial } from '../HxWall'
 import { drawnScale, originMatrix } from '../TerrainLayer'
 import { boundaryColor, latticeShade } from '../../lib/palette'
 import { DEFAULT_LAYERS, loadLayers, useLayers } from '../../store/useLayers'
@@ -289,6 +289,14 @@ describe('the hX wall in the scene', () => {
     const mod = (x: number, m: number): number => ((x % m) + m) % m
     expect(mod(a.x + ph.x, LABEL_TILE[0])).toBeCloseTo(mod(old[2], LABEL_TILE[0]), 6)
     expect(mod(a.y + ph.y, 2 * LABEL_TILE[1])).toBeCloseTo(mod(old[1], 2 * LABEL_TILE[1]), 6)
+    // The shimmer too: its angle along the wall, from the anchor plus the anchor's phase, is the old frame's.
+    expect(mod((a.x + a.y) * SHIMMER_K + ph.z, 2 * Math.PI)).toBeCloseTo(mod((old[2] + old[1]) * SHIMMER_K, 2 * Math.PI), 6)
+  })
+
+  it('the shimmer\'s rate is written into the shader as a float, whole or not', () => {
+    expect(glslFloat(1)).toBe('1.0')
+    expect(glslFloat(0.55)).toBe('0.55')
+    expect(makeHxMaterial().fragmentShader).toContain(`* ${glslFloat(SHIMMER_K)} + vPhase.z`)
   })
 
   it('one mesh, made once, one draw: the same geometry, material and uniforms every frame', async () => {

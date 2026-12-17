@@ -8,13 +8,15 @@
  * double in the object's matrix, composed on the CPU in doubles) and writes
  * what the shader reads from there.
  *
- * The anchor is a lattice point, so near the field's origin it is 0 and
- * nothing changes. The same lattice as the quarry drops' (scene/quarryDrops.ts
- * ANCHOR_STEP in PR #1307): once both are merged, this folds into one helper.
+ * The anchor is a lattice point toward 0, so within ANCHOR_STEP - 1
+ * gibsons of the origin on every axis, either side, it is 0 and nothing
+ * changes. The same lattice as the quarry drops' (scene/quarryDrops.ts
+ * ANCHOR_STEP in PR #1307, which rounds down instead): once both are merged,
+ * this folds into one helper.
  */
 
 /** The anchor's lattice, in gibsons. */
 export const ANCHOR_STEP = 1024
 
-/** The anchor for a place (gibsons in some frame): its lattice point, a whole number, exact as a double and a float32. */
-export const anchorOf = (v: number): number => Math.floor(v / ANCHOR_STEP) * ANCHOR_STEP
+/** The anchor for a place (gibsons in some frame): its lattice point toward 0, a whole number, exact as a double and a float32 (never -0). */
+export const anchorOf = (v: number): number => Math.trunc(v / ANCHOR_STEP) * ANCHOR_STEP || 0

@@ -96,7 +96,9 @@ const FOLLOW_CUT = 6
 const REBASE = 1n << 20n
 const KEYS = ['x', 'y', 'z'] as const
 /** The shimmer's angle a gibson along the wall, radians (the fragment shader's). */
-const SHIMMER_K = 0.55
+export const SHIMMER_K = 0.55
+/** A number as a GLSL float literal: a whole number keeps its point (1 is an int in GLSL, 1.0 a float). */
+export const glslFloat = (v: number): string => (Number.isInteger(v) ? v.toFixed(1) : String(v))
 /** `v` modulo `m`, from 0 up to m: a small number for the shader. */
 const phase = (v: number, m: number): number => ((v % m) + m) % m
 
@@ -220,7 +222,7 @@ const FRAGMENT = /* glsl */ `
     vec2 toLine = abs(fract(vGrid + 0.5) - 0.5);
     vec2 line = 1.0 - smoothstep(w * 0.5, w * 1.6, toLine);
     float grid = max(line.x, line.y) * (1.0 - smoothstep(0.0, 0.1, halo));
-    float shimmer = 1.0 + uShimmer * 0.28 * sin(uTime * 1.9 + (vGrid.x + vGrid.y) * ${SHIMMER_K} + vPhase.z);
+    float shimmer = 1.0 + uShimmer * 0.28 * sin(uTime * 1.9 + (vGrid.x + vGrid.y) * ${glslFloat(SHIMMER_K)} + vPhase.z);
     float wallA = (uFill + grid * uGrid) * shimmer;
     float glowA = halo * 0.6;
     float a = max(wallA + glowA, core) * fall;

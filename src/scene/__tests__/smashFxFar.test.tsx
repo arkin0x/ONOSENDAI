@@ -20,6 +20,7 @@ import { setTerrainSession, type TerrainSession } from '../../store/useTerrain'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useSmashFx } from '../../store/useSmashFx'
 import { viewAxes } from '../../lib/space'
+import { ANCHOR_STEP, anchorOf } from '../nearAnchor'
 
 const O = 1n << 40n
 const origin = { x: O, y: O, z: O }
@@ -91,11 +92,28 @@ describe('a smash far from the field\'s origin', () => {
     expect(checked).toBeGreaterThan(0)
   })
 
-  it('near the field\'s origin nothing moves: the smash\'s frame is the field\'s, the numbers as they were', async () => {
+  it('near the field\'s origin nothing moves, either side of it: the smash\'s frame is the field\'s, the numbers as they were', async () => {
     const blocks = [{ at: [10, 20, -30] as [number, number, number], id: 1 }, { at: [11, 20, -30] as [number, number, number], id: 1 }]
     const centre: [number, number, number] = [11, 20.5, -29.5]
     await act(async () => { useSmashFx.getState().start({ blocks, centre, struck: performance.now() }) })
     await root.frame()
-    expect(find('smash-near')!.position.toArray()).toEqual([0, 0, -1024])
+    expect(find('smash-near')!.position.toArray()).toEqual([0, 0, 0])
+    const start = ((find('smash-shatter') as Mesh).geometry.getAttribute('aStart') as BufferAttribute).array as Float32Array
+    for (let i = 0; i < start.length; i += 4) expect(start[i + 2]).toBeLessThan(-28)
+  })
+
+  it('past a lattice step on the negative side, the anchor is the lattice point toward 0', async () => {
+    const blocks = [{ at: [-1501, 20, -3000] as [number, number, number], id: 1 }]
+    await act(async () => { useSmashFx.getState().start({ blocks, centre: [-1500.5, 20.5, -2999.5], struck: performance.now() }) })
+    await root.frame()
+    expect(find('smash-near')!.position.toArray()).toEqual([-1024, 0, -2048])
+  })
+
+  it('the anchor: 0 within a step of the origin either side, never -0; the lattice point toward 0 past it', () => {
+    for (const v of [0, 0.5, -0.5, ANCHOR_STEP - 0.01, -(ANCHOR_STEP - 0.01)]) expect(Object.is(anchorOf(v), 0)).toBe(true)
+    expect(anchorOf(ANCHOR_STEP)).toBe(ANCHOR_STEP)
+    expect(anchorOf(-ANCHOR_STEP)).toBe(-ANCHOR_STEP)
+    expect(anchorOf(2 ** 24 + 5.5)).toBe(2 ** 24)
+    expect(anchorOf(-(2 ** 24) - 5.5)).toBe(-(2 ** 24))
   })
 })

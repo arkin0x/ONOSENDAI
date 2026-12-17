@@ -4,21 +4,21 @@
  * (TerrainLayer fieldMatrix), so a cell is one unit here at any zoom, from the
  * pool store/useSwarm.ts writes at each launch.
  *
- *   - the darts: a Basaltine body, a Prismite tip that glows, four fins,
- *     rolling as they fly; one instanced draw;
- *   - the hot trail: a short ribbon behind each, white-hot at the dart
- *     cooling to violet, gone a quarter second after the hit; one draw;
- *   - the smoke: a soft grey-white ribbon behind the hot one, laid where the
+ *   - the darts: a bright white body, a Prismite tip that glows, four red
+ *     fins, rolling as they fly; one instanced draw;
+ *   - the trail: a short thin dark grey ribbon behind each, fading, gone a
+ *     quarter second after the hit; it never blooms; one draw;
+ *   - the smoke: a soft dark grey ribbon behind it, laid where the
  *     dart was, widening, drifting up and fading over about 0.9 s, wispy
  *     (a little noise along it); it never blooms (shardFaces.ts
  *     NO_BLOOM_BLEND); one draw;
  *   - the sparks: Magmaflow embers shed along the path, falling; one draw;
  *   - the flashes: a launch puff at the shoulder, an impact flash at the hit
- *     with a ring on a desktop; one draw;
+ *     with a ring on a desktop (IMPACT_GROW and IMPACT_LONG); one draw;
  *   - the debris: each struck block shattered into a few hot triangles in its
  *     own colour, flying and falling; one draw.
  *
- * The glow (tip, trail, sparks, flashes, debris) adds its light and writes
+ * The glow (tip, sparks, flashes, debris) adds its light and writes
  * alpha, so the world's bloom takes it (worldBloom.tsx); the dart's body
  * writes the shard faces' tag (alpha 0), so it does not.
  *
@@ -66,7 +66,15 @@ const TRAIL_S = 0.16
 /** The smoke lasts half again as long as it did, and far fainter (owner, 2026-12-16 after his preview test). */
 const SMOKE_S = 1.35
 const SPARK_S = 0.4
-const DEBRIS_S = 0.9
+/**
+ * The explosion at each hit, a touch bigger and longer than it was (owner, 2026-12-17): its size and its time against
+ * the 12-16 look. The flash is still never taller than 15% of the screen.
+ */
+export const IMPACT_GROW = 1.4
+export const IMPACT_LONG = 1.5
+/** The impact flash's life, and the debris's, s. */
+const IMPACT_FLASH_S = 0.32 * IMPACT_LONG
+const DEBRIS_S = 0.9 * IMPACT_LONG
 /** How long after its hit a flight still draws something (the smoke clearing). */
 const AFTER_S = SMOKE_S + 0.05
 /** Ribbon segments. */
@@ -76,8 +84,8 @@ const SEGMENTS = 18
 export interface SwarmBudget { pool: number; sparks: number; debris: number; perBlock: number; ring: boolean }
 export function swarmBudget(profile: 'desktop' | 'phone' = glowProfile()): SwarmBudget {
   return profile === 'desktop'
-    ? { pool: POOL_DESKTOP, sparks: 6, debris: 720, perBlock: 3, ring: true }
-    : { pool: POOL_PHONE, sparks: 3, debris: 288, perBlock: 2, ring: false }
+    ? { pool: POOL_DESKTOP, sparks: 6, debris: 1080, perBlock: 3, ring: true }
+    : { pool: POOL_PHONE, sparks: 3, debris: 432, perBlock: 2, ring: false }
 }
 
 /** The frame time over which, held for a second while firing, the swarm halves itself, ms. */
@@ -159,6 +167,7 @@ const BODY_VERTEX = /* glsl */ `
 
 const BODY_FRAGMENT = /* glsl */ `
   uniform vec3 uBody;
+  uniform vec3 uFin;
   uniform vec3 uTip;
   varying float vPart;
   varying vec3 vN;
@@ -167,14 +176,16 @@ const BODY_FRAGMENT = /* glsl */ `
     vec3 n = normalize(vN);
     float lit = 0.35 + 0.65 * max(0.0, dot(n, normalize(vec3(0.3, 0.8, 0.5))));
     float rim = pow(1.0 - max(0.0, dot(n, vView)), 2.0);
-    if (vPart > 0.5) {
+    if (vPart > 0.75) {
       // The Prismite tip: its own light, so the bloom takes it.
       vec3 c = uTip * (1.6 + 0.8 * rim);
       gl_FragColor = vec4(c, 1.0);
     } else {
-      // The Basaltine body with a cold steel edge of its own light, so it reads against smoke and sky: the shard
-      // faces' tag, so it never blooms.
-      vec3 c = uBody * lit * 1.8 + vec3(0.45, 0.5, 0.62) * rim * 0.35;
+      // A bright white body and red fins (owner, 2026-12-17: the grey body blended in), lit softly and darkened a
+      // little at the edge, so the dart's outline reads on bright ground as on dark: the shard faces' tag, so it
+      // never blooms.
+      vec3 base = vPart > 0.25 ? uFin : uBody;
+      vec3 c = base * (0.62 + 0.38 * lit) * (1.0 - 0.35 * rim);
       gl_FragColor = vec4(c, 0.0);
     }
   }
@@ -239,12 +250,9 @@ const TRAIL_FRAGMENT = /* glsl */ `
     float across = exp(-vSide * vSide * 4.0);
     float k = pow(1.0 - vS, 1.4) * across * vNear;
     if (k < 0.002) discard;
-    // Warm at the dart, cooling to a grey violet: a thin exhaust, never brighter than the dart it follows (owner,
-    // 2026-12-16 after his preview test: "so bright I can't really see the missile").
-    vec3 c = mix(vec3(1.0, 0.9, 0.8) * 0.9, vec3(0.55, 0.5, 0.7) * 0.45, smoothstep(0.0, 0.35, vS));
-    c = mix(c, vec3(0.35, 0.3, 0.5) * 0.3, smoothstep(0.35, 0.9, vS));
-    k *= 0.45;
-    gl_FragColor = vec4(c * k, min(1.0, k));
+    // A thin dark grey exhaust laid over what is behind, fading out: it never hides the white dart it follows (owner,
+    // 2026-12-17: "the trail is dark gray, so it no longer obscures the missile").
+    gl_FragColor = vec4(vec3(0.13, 0.135, 0.15), min(1.0, k * 0.7));
   }
 `
 
@@ -263,7 +271,7 @@ const SMOKE_FRAGMENT = /* glsl */ `
     float wisp = smoothstep(0.15 + 0.35 * vAge, 0.85, n + 0.35 * (1.0 - vAge));
     float a = uLevel * 0.1 * pow(1.0 - clamp(vAge, 0.0, 1.0), 1.5) * across * wisp * smoothstep(0.0, 0.05, vS) * vNear;
     if (a < 0.003) discard;
-    gl_FragColor = vec4(vec3(0.56, 0.57, 0.6), a);
+    gl_FragColor = vec4(vec3(0.24, 0.245, 0.26), a);
   }
 `
 
@@ -322,11 +330,11 @@ const FLASH_VERTEX = /* glsl */ `
     Path p = pathOf(int(aSlot));
     float t = uNow - p.a.w, tf = p.b.w;
     float since = aKind > 0.5 ? t - tf : t;
-    float dur = aKind > 0.5 ? 0.32 : 0.14;
+    float dur = aKind > 0.5 ? ${IMPACT_FLASH_S.toFixed(2)} : 0.14;
     if (tf <= 0.0 || since < 0.0 || since > dur) { ${OFF} return; }
     // The puff a little out of the pack (never on your shoulder, in your face); the flash at the hit.
     vec3 at = aKind > 0.5 ? p.d.xyz : p.a.xyz + normalize(p.b.xyz - p.a.xyz + vec3(1e-4)) * 1.6;
-    float size = aKind > 0.5 ? mix(0.4, 0.9, sqrt(since / dur)) : 0.25 + 0.2 * since / dur;
+    float size = aKind > 0.5 ? mix(0.4, 0.9, sqrt(since / dur)) * ${IMPACT_GROW.toFixed(2)} : 0.25 + 0.2 * since / dur;
     size *= uCalm > 0.5 ? 0.7 : 1.0;
     vUv = position.xy;
     vT = since / dur;
@@ -390,9 +398,10 @@ const DEBRIS_VERTEX = /* glsl */ `
     float age = uNow - aStart.w;
     if (age < 0.0 || age > ${DEBRIS_S.toFixed(2)}) { ${OFF} return; }
     float p = age / ${DEBRIS_S.toFixed(2)};
-    vec3 local = turn(position * aSpin.w * (1.0 - 0.6 * p), normalize(aSpin.xyz), age * 11.0 + aStart.x);
-    vec3 at = aStart.xyz + aMotion.xyz * aMotion.w * (1.0 - exp(-3.0 * age)) / 3.0;
-    at.y -= 2.4 * age * age;
+    // The 12-16 flight, slowed by IMPACT_LONG and spread by IMPACT_GROW: the same shape, bigger and longer.
+    float a = age / ${IMPACT_LONG.toFixed(2)};
+    vec3 local = turn(position * aSpin.w * (1.0 - 0.6 * p), normalize(aSpin.xyz), a * 11.0 + aStart.x);
+    vec3 at = aStart.xyz + (aMotion.xyz * aMotion.w * (1.0 - exp(-3.0 * a)) / 3.0 - vec3(0.0, 2.4 * a * a, 0.0)) * ${IMPACT_GROW.toFixed(2)};
     vColor = aColor;
     vP = p;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(at + local, 1.0);
@@ -415,7 +424,7 @@ const DEBRIS_FRAGMENT = /* glsl */ `
 
 /**
  * The dart, +z forward, about 0.9 cells long: a four-sided Prismite nose, a six-sided Basaltine body, four fins and a
- * nozzle. Flat-shaded, non-indexed, `aPart` 1 on the tip. About 60 triangles.
+ * nozzle. Flat-shaded, non-indexed, `aPart` 1 on the tip, 0.5 on the fins. About 60 triangles.
  */
 export function dartGeometry(): BufferGeometry {
   const pos: number[] = [], nor: number[] = [], part: number[] = []
@@ -442,7 +451,7 @@ export function dartGeometry(): BufferGeometry {
     const out = [Math.cos(a), Math.sin(a)]
     const root0 = [out[0] * R * 0.8, out[1] * R * 0.8, BACK + 0.02], root1 = [out[0] * R * 0.8, out[1] * R * 0.8, BACK + 0.22]
     const tipP = [out[0] * R * 2.4, out[1] * R * 2.4, BACK - 0.02]
-    tri(root0, tipP, root1, 0); tri(root0, root1, tipP, 0)
+    tri(root0, tipP, root1, 0.5); tri(root0, root1, tipP, 0.5)
   }
   const g = new BufferGeometry()
   g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3))
@@ -490,8 +499,8 @@ function makeFx(budget: SwarmBudget): Fx {
   tex.needsUpdate = true
   const path = (): Record<string, { value: unknown }> => ({ uPaths: { value: tex }, uNow: { value: 0 }, uExp: { value: 1.35 }, uGrowth: { value: 2.5 }, uThin: { value: 0 } })
   const glow = { transparent: true, depthWrite: false, toneMapped: false, ...GLOW_ADD }
-  const body = new ShaderMaterial({ vertexShader: BODY_VERTEX, fragmentShader: BODY_FRAGMENT, uniforms: { ...path(), uRoll: { value: 1 }, uBody: { value: linearRgb('#22232b') }, uTip: { value: linearRgb('#a24bff') } }, toneMapped: false })
-  const trail = new ShaderMaterial({ vertexShader: RIBBON_VERTEX, fragmentShader: TRAIL_FRAGMENT, uniforms: { ...path(), uLen: { value: TRAIL_S }, uWidth: { value: 0.03 }, uSmoke: { value: 0 } }, side: DoubleSide, ...glow })
+  const body = new ShaderMaterial({ vertexShader: BODY_VERTEX, fragmentShader: BODY_FRAGMENT, uniforms: { ...path(), uRoll: { value: 1 }, uBody: { value: linearRgb('#f4f6fa') }, uFin: { value: linearRgb('#d4202c') }, uTip: { value: linearRgb('#a24bff') } }, toneMapped: false })
+  const trail = new ShaderMaterial({ vertexShader: RIBBON_VERTEX, fragmentShader: TRAIL_FRAGMENT, uniforms: { ...path(), uLen: { value: TRAIL_S }, uWidth: { value: 0.03 }, uSmoke: { value: 0 } }, side: DoubleSide, transparent: true, depthWrite: false, toneMapped: false, ...NO_BLOOM_BLEND })
   const smoke = new ShaderMaterial({ vertexShader: RIBBON_VERTEX, fragmentShader: SMOKE_FRAGMENT, uniforms: { ...path(), uLen: { value: SMOKE_S }, uWidth: { value: 0.1 }, uSmoke: { value: 1 }, uLevel: { value: 1 } }, side: DoubleSide, transparent: true, depthWrite: false, ...NO_BLOOM_BLEND })
   const spark = new ShaderMaterial({ vertexShader: SPARK_VERTEX, fragmentShader: SPARK_FRAGMENT, uniforms: { ...path(), uPer: { value: budget.sparks }, uPx: { value: 600 } }, ...glow })
   const flash = new ShaderMaterial({ vertexShader: FLASH_VERTEX, fragmentShader: FLASH_FRAGMENT, uniforms: { ...path(), uRing: { value: budget.ring ? 1 : 0 }, uCalm: { value: 0 } }, side: DoubleSide, ...glow })
@@ -539,7 +548,7 @@ function writeDebris(fx: Fx, blocks: ReadonlyArray<{ at: readonly number[]; id: 
       S[i * 4 + 3] = t + Math.random() * 0.03
       const x = Math.random() * 2 - 1, y = Math.random() * 1.4 - 0.2, z = Math.random() * 2 - 1, l = Math.hypot(x, y, z) || 1
       M[i * 4] = x / l; M[i * 4 + 1] = y / l; M[i * 4 + 2] = z / l; M[i * 4 + 3] = 3 + Math.random() * 5
-      P[i * 4] = Math.random() - 0.5; P[i * 4 + 1] = Math.random() - 0.5; P[i * 4 + 2] = Math.random() - 0.5; P[i * 4 + 3] = 0.07 + Math.random() * 0.1
+      P[i * 4] = Math.random() - 0.5; P[i * 4 + 1] = Math.random() - 0.5; P[i * 4 + 2] = Math.random() - 0.5; P[i * 4 + 3] = (0.07 + Math.random() * 0.1) * IMPACT_GROW
       C[i * 3] = cr; C[i * 3 + 1] = cg; C[i * 3 + 2] = cb
     }
   }

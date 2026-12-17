@@ -715,15 +715,22 @@ const failed = new Map<string, { at: number; n: number; waits: boolean }>()
 export const OPEN_RETRY_MS = [30_000, 2 * 60_000, 10 * 60_000]
 
 /**
- * Whether a signer's error says it was refused, not lost: a bunker's or an
- * extension's own "rejected", "denied", "declined" and the like. A timeout
- * (SignerTimeout, "timed out") or a relay error is not. The signer layer has
- * no type for it, so the words are read; anything unsure counts as not a
- * refusal, and is capped at three asks anyway.
+ * Whether a signer's error is the person saying no, not a request lost on its
+ * way: a bunker answers a refusal with its own words (nostr-tools' NIP-46
+ * rejects with the bare string the bunker sent: "rejected", "denied", "user
+ * declined"...), an extension throws its own. Never a refusal, whatever the
+ * words (review of 99f841c1): the signer layer's timeouts (SignerTimeout,
+ * SignerUnconfirmed, "timed out"), and a bunker's relays failing to carry the
+ * request: an AggregateError, said as "No signer relay took the request: <relay>
+ * refused it (...)" or "had no open connection" (lib/signers.ts
+ * explainUndelivered), or nostr-tools' "All promises were rejected". Those are
+ * retried as timeouts (OPEN_RETRY_MS, three times). Anything unsure counts as
+ * not a refusal.
  */
 export function refusedBySigner(err: unknown): boolean {
+  if (typeof AggregateError !== 'undefined' && err instanceof AggregateError) return false
   const text = err instanceof Error ? `${err.name} ${err.message}` : String(err)
-  if (/time(d)? ?out|unconfirmed|not connected|closed|network/i.test(text)) return false
+  if (/SignerTimeout|SignerUnconfirmed|time(d)? ?out|unconfirmed|no signer relay|relay|all promises were rejected|no open connection|not connected|connection|closed|network|publish/i.test(text)) return false
   return /reject|denied|deny|declin|refus|not allowed|unauthori[sz]ed|cancel|permission/i.test(text)
 }
 
@@ -758,6 +765,8 @@ interface RemoteRead {
   why: string | null
   unsupported: boolean
   trouble: boolean
+  /** The record key was not opened, and the signer will be asked again by itself at this time (ms); absent when it waits for you. */
+  openAt?: number
 }
 
 /**
@@ -807,7 +816,7 @@ async function readRemote(me: string, crypto: SelfNip44, D: StarredDeps, pushed?
   let rk = keys.get(c.wrapped)
   if (!rk) {
     const f = failed.get(c.wrapped)
-    if (f && f.n > 0 && (f.waits || D.now() - f.at < OPEN_RETRY_MS[f.n - 1])) return { ...out, why: NOT_OPENED }
+    if (f && f.n > 0 && (f.waits || D.now() - f.at < OPEN_RETRY_MS[f.n - 1])) return { ...out, why: NOT_OPENED, ...(f.waits ? {} : { openAt: f.at + OPEN_RETRY_MS[f.n - 1] }) }
     try {
       if (!crypto.nip44Decrypt) throw new Error('no NIP-44')
       const hex = (await crypto.nip44Decrypt(c.wrapped)).trim().toLowerCase()
@@ -817,8 +826,9 @@ async function readRemote(me: string, crypto: SelfNip44, D: StarredDeps, pushed?
       failed.delete(c.wrapped)
     } catch (err) {
       const n = (failed.get(c.wrapped)?.n ?? 0) + 1
-      failed.set(c.wrapped, { at: D.now(), n, waits: refusedBySigner(err) || n > OPEN_RETRY_MS.length })
-      return { ...out, why: NOT_OPENED, unsupported: /no NIP-44/i.test(err instanceof Error ? err.message : String(err)) }
+      const waits = refusedBySigner(err) || n > OPEN_RETRY_MS.length
+      failed.set(c.wrapped, { at: D.now(), n, waits })
+      return { ...out, why: NOT_OPENED, unsupported: /no NIP-44/i.test(err instanceof Error ? err.message : String(err)), ...(waits ? {} : { openAt: D.now() + OPEN_RETRY_MS[n - 1] }) }
     }
   }
   try {
@@ -830,7 +840,7 @@ async function readRemote(me: string, crypto: SelfNip44, D: StarredDeps, pushed?
 }
 
 /** `me`: whose sync it was. `owes`: the relay's record lacks a change this device has, and a write was asked for. */
-type Outcome = { wrote: boolean; raced?: boolean; trouble?: boolean; owes?: boolean; me?: string }
+type Outcome = { wrote: boolean; raced?: boolean; trouble?: boolean; owes?: boolean; me?: string; openAt?: number }
 
 /** Writes made only because the relay's record lacked this device's change: at most OWED_MAX per identity in any OWED_WINDOW_MS. */
 export const OWED_MAX = 2
@@ -884,7 +894,7 @@ async function syncLocked(D: StarredDeps, me: string, write: boolean, pushed?: N
   if (D.self() !== me) return none
   if (remote.unsupported) return done('unsupported', NO_NIP44)
   if (remote.trouble) { done('error', NOT_ANSWERED); return { wrote: false, trouble: true } }
-  if (remote.why) return done('error', remote.why)
+  if (remote.why) return { ...done('error', remote.why), ...(remote.openAt !== undefined ? { openAt: remote.openAt } : {}) }
   const nowS = Math.floor(D.now() / 1000)
   // The list as stored, with every tab's changes: never this tab's copy alone.
   const stored = await readStored(me, D)
@@ -1141,19 +1151,29 @@ export function watchStarred(): void {
   if (watching && (!want || watching.me !== me)) stopWatching()
   if (!want || watching) return
   const mine = (): boolean => !!watching && watching.me === me && D.self() === me
-  const close = D.watch(FILTER(me), (ev) => {
-    if (!mine()) return
-    if (ev.pubkey !== me || ev.kind !== STARRED_KIND || ev.tags.find((t) => t[0] === 'd')?.[1] !== STARRED_D) return
-    if (wasSeen(me, ev) || (heard && !newer(ev, heard)) || !D.verify(ev)) return
-    heard = ev
+  const arm = (ms: number): void => {
     if (heardTimer) return
     heardTimer = setTimeout(() => {
       heardTimer = null
       const ev = heard
       heard = null
       if (!ev || !mine() || D.tutorial(me)) return
-      void syncStarred(false, ev)
-    }, SEEN_READ_MS)
+      void syncStarred(false, ev).then((out) => {
+        // The record key did not open, and the signer's next try is not due yet (a bunker decrypt that failed on load,
+        // its 30 s not up when this record came): this record is read again when it is due, never dropped (review of
+        // 99f841c1). A newer one heard meanwhile is read instead.
+        if (out.openAt === undefined || !mine()) return
+        if (!heard || newer(ev, heard)) heard = ev
+        arm(Math.max(SEEN_READ_MS, out.openAt - D.now()))
+      })
+    }, ms)
+  }
+  const close = D.watch(FILTER(me), (ev) => {
+    if (!mine()) return
+    if (ev.pubkey !== me || ev.kind !== STARRED_KIND || ev.tags.find((t) => t[0] === 'd')?.[1] !== STARRED_D) return
+    if (wasSeen(me, ev) || (heard && !newer(ev, heard)) || !D.verify(ev)) return
+    heard = ev
+    arm(SEEN_READ_MS)
   })
   watching = { me, close }
 }

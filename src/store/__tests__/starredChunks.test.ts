@@ -818,6 +818,43 @@ describe('live from another device', () => {
     expect(b.signed).toBe(2 + OWED_MAX)
   })
 
+  it('a record heard while the signer\'s retry is not yet due (a bunker decrypt that failed on load) is read when it is due, with no focus or reload', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const w = watcher()
+    const a = device()
+    as(a)
+    starPlace(P(1))
+    await syncStarred()
+    // B: its bunker times out the load's decrypt, then answers.
+    const b = device()
+    let fail = true
+    let reads = 0
+    as(b, {
+      watch: w.watch,
+      fetch: (f) => { reads++; return relay.fetch(f) },
+      crypto: () => ({
+        nip44Encrypt: async (p) => nip44.encrypt(p, selfKey),
+        nip44Decrypt: async (c) => { b.decrypts++; if (fail) { fail = false; throw new Error('bunker timed out') } return nip44.decrypt(c, selfKey) },
+      }),
+    })
+    watchStarred()
+    await readStarred(true)
+    expect(b.decrypts).toBe(1)
+    expect(useStarredChunks.getState().status).toBe('error')
+    // The subscription replays the record 5 s later: within the 30 s, so not opened then; kept, not dropped.
+    await vi.advanceTimersByTimeAsync(5000)
+    w.push(onRelay()!.ev)
+    await vi.advanceTimersByTimeAsync(SEEN_READ_MS + 50)
+    expect(b.decrypts).toBe(1)
+    expect(shown()).toEqual([])
+    // When the retry is due, it is read: the signer asked once more, the place shown. No fetch did it.
+    await vi.advanceTimersByTimeAsync(OPEN_RETRY_MS[0])
+    expect(b.decrypts).toBe(2)
+    expect(shown()).toEqual(['1001, 2, 3'])
+    expect(useStarredChunks.getState().status).toBe('synced')
+    expect(reads).toBe(1)
+  })
+
   it('a write that failed waits RETRY_MS before the next try, however soon the next change comes', async () => {
     vi.useFakeTimers({ now: T0 })
     const d = device()
@@ -929,12 +966,33 @@ describe('after the review of 7544dfe4', () => {
     expect(d.decrypts).toBe(2 + OPEN_RETRY_MS.length)
   })
 
-  it('tells a refusal from a timeout by what the signer says', () => {
+  it('tells the person\'s refusal from a request lost on the way, by what the signer layer says', () => {
+    // The person said no: a bunker's bare answer (nostr-tools rejects with the string), an extension's error.
+    expect(refusedBySigner('rejected')).toBe(true)
+    expect(refusedBySigner('Rejected by user')).toBe(true)
     expect(refusedBySigner(new Error('user rejected the request'))).toBe(true)
     expect(refusedBySigner(new Error('Permission denied'))).toBe(true)
+    expect(refusedBySigner('User declined')).toBe(true)
+    // Lost on the way: timeouts, and the bunker's relays as lib/signers.ts explainUndelivered words them.
     expect(refusedBySigner(new Error('bunker timed out'))).toBe(false)
-    expect(refusedBySigner(new Error('All promises were rejected: connection closed'))).toBe(false)
+    expect(refusedBySigner(Object.assign(new Error('the signer did not answer in time'), { name: 'SignerTimeout' }))).toBe(false)
+    expect(refusedBySigner(Object.assign(new Error('Your signer could not open this and did not say which account it holds. Try again.'), { name: 'SignerUnconfirmed' }))).toBe(false)
+    expect(refusedBySigner(new Error('publish timed out'))).toBe(false)
+    expect(refusedBySigner(new AggregateError([new Error('blocked: not allowed')], 'No signer relay took the request: relay.nsec.app refused it (blocked: not allowed).'))).toBe(false)
+    expect(refusedBySigner(new Error('No signer relay took the request: relay.nsec.app refused it (restricted: denied).'))).toBe(false)
+    expect(refusedBySigner(new Error('No signer relay took the request: relay.nsec.app had no open connection (SendingOnClosedConnection).'))).toBe(false)
+    expect(refusedBySigner(new Error('All promises were rejected'))).toBe(false)
     expect(refusedBySigner(new Error('something else'))).toBe(false)
+  })
+
+  it('a bunker relay that refused the request is retried as a timeout, never taken as your no', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const { d } = await failingSigner('No signer relay took the request: relay.nsec.app refused it (blocked: rate-limited).')
+    await syncStarred(false)
+    expect(d.decrypts).toBe(1)
+    await vi.advanceTimersByTimeAsync(OPEN_RETRY_MS[0] + 1000)
+    await syncStarred(false)
+    expect(d.decrypts).toBe(2)
   })
 
   it('a sync that threw holds its identity\'s next write back RETRY_MS, as a failed one does', async () => {

@@ -24,7 +24,8 @@ import { editingId, useShards, type WorldItem } from '../store/useShards'
 import { WALL_BREATH_SECONDS } from './Rooms'
 import { WalkContactHint } from './WalkContactHint'
 import { glowReachDoublings, pointLookOf } from '../lib/pointLook'
-import { farCull, farCullEntry, setForm, setShard, type FarCullEntry } from './farCull'
+import { farCull, farCullEntry, noFarSpeck, setForm, setShard, shardColour, type FarCullEntry } from './farCull'
+import { publishCulledGlints, type GlintShard } from './FarShardGlints'
 import { FarLod } from './farLod'
 import { ShardMesh } from './ShardMesh'
 import { PortalItem } from './PortalWindow'
@@ -92,6 +93,26 @@ export function farCullUnits(shard: ShardModel): number {
 function farCullFor(shard: ShardModel): number {
   const e = drawnExtent(shard)
   return e > CULL_EXTENT_MIN ? farCullDoublings(e) : FAR_CULL
+}
+
+/**
+ * Whether a shard is too small to show a pixel at any distance at zoom
+ * `scaleExp`, and so is not drawn at all (drawableShards): past its far cull
+ * (farCullFor), widened by its glow's reach (a glow reaches past its points,
+ * DECK-0003 §1.16 SHOULD keep it visible). A shard with placed objects never
+ * is, since they can be far larger than it. Such a shard is drawn as one glint
+ * instead (farGlintShards, FarShardGlints.tsx), as a shard under 2 px on
+ * screen already is (farCull.ts, FarShardDots.tsx).
+ */
+export function culledForSize(shard: ShardModel, scaleExp: number): boolean {
+  if ((shard.parts?.length ?? 0) > 0) return false
+  return !(scaleExp - shard.unit < farCullFor(shard) + glowReachDoublings(shard))
+}
+
+/** Render cells per model unit at zoom `scaleExp`: 2^(unit - scaleExp), in fixed point so the ratio survives past a double at large separations of the two. */
+export function shardScale(unit: number, scaleExp: number): number {
+  const exp = unit - scaleExp
+  return exp >= 0 ? Number(1n << BigInt(exp)) : 1 / Number(1n << BigInt(-exp))
 }
 
 /**
@@ -191,10 +212,8 @@ export function placeShard(
   // the field, or its low corner, where a block's corner is, for "corner".
   const corner = originIsCorner(shard)
   const centre = shardOrigin(w.at, origin, scaleExp, axes, corner)
-  // 2^(unit - scaleExp) render cells per model unit, in fixed point so
-  // the ratio survives past a double at large separations of the two.
-  const exp = shard.unit - scaleExp
-  const scale = exp >= 0 ? Number(1n << BigInt(exp)) : 1 / Number(1n << BigInt(-exp))
+  // 2^(unit - scaleExp) render cells per model unit.
+  const scale = shardScale(shard.unit, scaleExp)
   // Sealed to one cube of side 2^height: nothing of it is drawn outside.
   // In the shard's own frame, so the cut, and the shape, is the same
   // at every zoom; the ghost is sealed the same way.
@@ -222,12 +241,46 @@ export function drawableShards(items: Array<Pick<WorldItem, 'key' | 'type' | 'at
   const origin = alignedOrigin(anchor, scaleExp)
   return items
     .filter((w) => w.type === 'shard' && w.shard && w.plane === plane)
-    // Not drawn at all once it cannot show a pixel at any distance; a shard
-    // with placed objects is exempt, since they can be far larger than it.
-    // A glow reaches past its points (DECK-0003 §1.16 SHOULD keep it visible): its radius widens the cull.
-    .filter((w) => (w.shard!.parts?.length ?? 0) > 0 || scaleExp - w.shard!.unit < farCullFor(w.shard!) + glowReachDoublings(w.shard!))
+    // Not drawn at all once it cannot show a pixel at any distance (culledForSize): a glint stands in for it (farGlintShards).
+    .filter((w) => !culledForSize(w.shard!, scaleExp))
     .map((w) => placeShard(w, origin, scaleExp, axes))
     .filter((w) => Number.isFinite(w.scale) && nearEdge(w) <= reach)
+}
+
+/**
+ * The shards of `items` that drawableShards leaves out for size alone
+ * (culledForSize), each to be drawn as one glint where it stands (owner,
+ * 2026-12-15: "one glint per shard since their geometry won't be drawn (too
+ * small to see)"). Every other rule is drawableShards': the view's plane,
+ * within `reach` of the render origin (the reach the world's shards are shown
+ * to, not the one they are kept mounted to), and a place that is a number.
+ * Left out as well, since nothing of them is seen up close either: a shard the
+ * tutorial's mark draws in its place (drawnByMark) and one that shows nothing
+ * of itself (farCull noFarSpeck: opacity 0 or points of size 0, with no
+ * glow). Muted authors, closed rooms, chests and the tour's curation are
+ * already out of `items` (useShards drawnItems), as they are for the shards
+ * drawn.
+ *
+ * So a shard in the plane and within the reach is either drawn (and below a
+ * few pixels a dot, scene/farCull.ts) or a glint, never both. It is neither
+ * only when it shows nothing (noFarSpeck, which gets no far dot either) or
+ * the tutorial's mark draws it. Worked out when the anchor, the zoom, the
+ * view or the world changes, never in a frame.
+ */
+export function farGlintShards(items: ReadonlyArray<Pick<WorldItem, 'key' | 'type' | 'at' | 'plane'> & { shard?: ShardModel }>, anchor: Position, plane: number, scaleExp: number, axes: ViewAxes, reach = REACH): GlintShard[] {
+  const origin = alignedOrigin(anchor, scaleExp)
+  const out: GlintShard[] = []
+  for (const w of items) {
+    const shard = w.shard
+    if (w.type !== 'shard' || !shard || w.plane !== plane) continue
+    if (!culledForSize(shard, scaleExp) || drawnByMark(w.key) || noFarSpeck(shard)) continue
+    const scale = shardScale(shard.unit, scaleExp)
+    if (!Number.isFinite(scale)) continue
+    const centre = shardOrigin(w.at, origin, scaleExp, axes, originIsCorner(shard))
+    if (!(nearEdge({ centre, shard, scale }) <= reach)) continue
+    out.push({ key: w.key, centre, color: shardColour(shard) })
+  }
+  return out
 }
 
 /** Two clip boxes that cut the same. */
@@ -318,12 +371,18 @@ export function WorldShards({ axes }: Props): JSX.Element | null {
   useEffect(() => { mounted.current = new Set(placed.map((w) => w.key)) }, [placed])
   // The shards drawn now, past the reach not among them: an OPEN chip for one no longer drawn goes (hud/shardOffer.ts).
   useEffect(() => { setDrawnShards(placed.filter((w) => nearEdge(w) <= reach).map((w) => w.key)) }, [placed, reach])
-
-  if (placed.length === 0) return null
+  // The shards too small to draw at this zoom, one glint each (FarShardGlints.tsx).
+  const glints = useMemo(() => {
+    return farGlintShards(useShards.getState().drawnItems(), anchor, anchorPlane, scaleExp, axes, reach)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anchor, anchorPlane, scaleExp, axes, mine, discovered, curated, muted, reach])
+  // Drawn by the far pass, in one draw with the shards it hides (FarShardDots.tsx); none once this is gone.
+  useLayoutEffect(() => publishCulledGlints(glints, scaleExp), [glints, scaleExp])
+  useLayoutEffect(() => () => publishCulledGlints([], undefined), [])
 
   return (
     <>
-      {placed.map((w) => <PlacedShard key={w.key} w={w} birth={births[w.key]} moving={w.key === moving} occludes hidden={nearEdge(w) > reach} cull />)}
+      {placed.map((w) => <PlacedShard key={w.key} w={w} birth={births[w.key]} moving={w.key === moving} occludes hidden={nearEdge(w) > reach} cull glint />)}
     </>
   )
 }
@@ -395,7 +454,7 @@ export function keptWithin(placed: PlacedShardDraw[], reach: number, max: number
  * (BuildOccluders), except the one EDIT is moving, and take no taps while
  * dimmed, so a tap reaches what is behind them.
  */
-export function PlacedShard({ w, birth, moving = false, tappable = true, drawnRef, occludes = false, hidden: farHidden = false, cull = false }: { w: PlacedShardDraw; birth: number | undefined; moving?: boolean; tappable?: boolean; drawnRef?: (g: Group | null) => void; occludes?: boolean; hidden?: boolean; cull?: boolean }): JSX.Element {
+export function PlacedShard({ w, birth, moving = false, tappable = true, drawnRef, occludes = false, hidden: farHidden = false, cull = false, glint = false }: { w: PlacedShardDraw; birth: number | undefined; moving?: boolean; tappable?: boolean; drawnRef?: (g: Group | null) => void; occludes?: boolean; hidden?: boolean; cull?: boolean; glint?: boolean }): JSX.Element {
   // Step 1's green box is drawn by the tour's own mark in its place (scene/TutorialTarget.tsx).
   const hidden = farHidden || drawnByMark(w.key)
   // A landing moves the anchor, and with it every shard's centre: only this
@@ -405,7 +464,7 @@ export function PlacedShard({ w, birth, moving = false, tappable = true, drawnRe
   // that places nothing, and this render's centre for one that does.
   const told = useRef(w.centre)
   told.current = budgetCentre(told.current, w.centre, w.shard)
-  const far = useFarCull(cull, w, moving, birth, drawnRef)
+  const far = useFarCull(cull, w, moving, birth, drawnRef, glint)
   return (
     // Hidden: past the reach, kept mounted (WorldShards keptReach) and drawn nowhere, taking no taps.
     <group ref={far.at} position={w.centre} visible={!hidden}>
@@ -524,7 +583,7 @@ export function shardHitCell(ray: Ray, drawn: Object3D, camera?: Camera): Positi
  * draws (handed on to `drawnRef` as well); `entry`, while `on`, is what
  * FarLod hands down.
  */
-function useFarCull(on: boolean, w: PlacedShardDraw, moving: boolean, birth: number | undefined, drawnRef: ((g: Group | null) => void) | undefined): { at: (g: Group | null) => void; group: (g: Group | null) => void; drawn: (g: Group | null) => void; entry: FarCullEntry | null } {
+function useFarCull(on: boolean, w: PlacedShardDraw, moving: boolean, birth: number | undefined, drawnRef: ((g: Group | null) => void) | undefined, glint = false): { at: (g: Group | null) => void; group: (g: Group | null) => void; drawn: (g: Group | null) => void; entry: FarCullEntry | null } {
   const entry = useRef<FarCullEntry | null>(null)
   entry.current ??= farCullEntry(w.key)
   const e = entry.current
@@ -534,6 +593,8 @@ function useFarCull(on: boolean, w: PlacedShardDraw, moving: boolean, birth: num
     e.scale = w.scale
     e.moving = moving
     e.birth = birth
+    // Hidden, a world shard is a glint; a seed keeps its dot (farCull.ts).
+    e.glint = glint
     setShard(e, w.shard, farCullUnits(w.shard))
     setForm(e, w.pose, w.clip)
   })

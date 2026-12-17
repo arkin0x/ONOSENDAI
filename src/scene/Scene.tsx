@@ -316,7 +316,7 @@ export function World(): JSX.Element {
       <Flares axes={axes} />
       {/* Each seed's bloom, grown here from its DNA and the blocks since it was planted (DECK-0008). */}
       <WorldSeeds axes={axes} />
-      {/* The world shards and seeds too small on screen to draw, one dot each; also where their size cull runs (farCull.ts). */}
+      {/* The world shards and seeds too small on screen to draw: a glint for a shard, a dot for a seed; also where their size cull runs (farCull.ts). */}
       <FarShardDots />
       <WorldMessages axes={axes} />
       {/* Each hidden sound's full-volume sphere, behind the Settings switch (AudioSpheres). */}

@@ -28,7 +28,7 @@ import { markSceneTapHandled } from '../hooks/useCanvasTap'
 // TAP_SLOP_PX: a block keeps the tap a shard round it leaves it (TapTarget stopTakesTap), and the canvas's own.
 import { STOP_TAP, TAP_SLOP_PX } from './TapTarget'
 import { useFrame } from '@react-three/fiber'
-import { Group, Mesh, NormalBlending, Vector3, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
+import { Group, Mesh, NormalBlending, Quaternion, Vector3, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
 import { xyzToCoord } from 'cyberspace-core'
 import { GRID_RADIUS, markerCentre, type ViewAxes } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
@@ -46,6 +46,7 @@ import { destCubePx, planetRadiusPx } from '../lib/hyperspace/earthDots'
 import { earthInRender } from './Earth'
 import { useStopMarks } from '../store/useStopMarks'
 import { useDrawReach } from './buildZoom'
+import { MAX_BLOCK_SHELLS, addShell, blockShells } from './blockShells'
 
 /** The fleet: toned-down bitcoin orange. Only the chosen destination gets
  * v1's bright HYPERJUMP yellow, glowing and spinning, so one cube in the
@@ -57,7 +58,7 @@ const DEST_COLOR = '#ffff00'
  * reflects (scene/goldEnv.ts), so the material's own colour is white: nothing between. */
 const GOLD_COLOR = '#ffffff'
 /** At most this many cubes; the point field carries the rest. */
-const MAX_CUBES = 24
+const MAX_CUBES = MAX_BLOCK_SHELLS
 /** The anti-clump filter's floor on a cube's footprint, in cells (only the filter; drawn size is in pixels). */
 const MIN_CELLS = 0.15
 /** How long a fleet cube takes to fade in, in seconds. They used to pop:
@@ -87,6 +88,12 @@ function fitCube(
 const GOLD_BLEND = CRISP_LINE_BLEND
 /** The fleet marker's own blend, as it always was. */
 const FLEET_BLEND = { blending: NormalBlending } as const
+
+/** One cube's shell for the far glints (scene/blockShells.ts): its world place (in `at`, already worked out by fitCube), edge and turn. */
+function pushShell(child: { getWorldQuaternion: (q: Quaternion) => Quaternion; scale: Vector3 }, at: Vector3, turned: Quaternion): void {
+  const q = child.getWorldQuaternion(turned)
+  addShell(at.x, at.y, at.z, child.scale.x, q.x, q.y, q.z, q.w)
+}
 
 export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const anchor = useCyberspace((s) => s.anchor)
@@ -188,10 +195,15 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
   // nothing but the material needs to know.
   const born = useRef(new Map<number, number>())
   const scratch = useMemo(() => new Vector3(), [])
+  const turned = useMemo(() => new Quaternion(), [])
+  // Gone: no cube, so no shell for the glints.
+  useEffect(() => () => { blockShells.count = 0 }, [])
   // The gibson, in cells: the true edge of a stop cube at this zoom.
   const gibson = 2 ** -scaleExp
   useFrame(({ clock, camera, size }, dt) => {
     const projScale = projScaleOf(size.height, (camera as PerspectiveCamera).fov ?? 55)
+    // The cubes' shells, written again below as each is sized: the far glints show over them (scene/blockShells.ts).
+    blockShells.count = 0
     const g = spin.current
     if (g) {
       let destPx = DEST_CUBE_PX
@@ -204,6 +216,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
         child.rotation.y += dt * 0.9
         child.rotation.x += dt * 0.45
         child.userData.stopLook = fitCube(child, camera.position, scratch, scaleExp, gibson, destPx, projScale) ? 'cube' : 'marker'
+        pushShell(child, scratch, turned)
       }
     }
     const f = fleet.current
@@ -230,6 +243,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
         material.toneMapped = !gold
         material.needsUpdate = true
       }
+      pushShell(child, scratch, turned)
       const height = child.userData.height as number
       present.add(height)
       let t0 = born.current.get(height)

@@ -1,7 +1,17 @@
 /**
- * FarShardDots.tsx: the world shards too small on screen to draw, one dot
- * each, in one points draw (scene/farCull.ts). Also the one place the size
- * cull runs, once a frame, for every world shard.
+ * FarShardDots.tsx: the world shards and seeds too small on screen to draw:
+ * a world shard as one glint, a seed as one dot, each kind in one points draw
+ * (scene/farCull.ts, FarShardGlints.tsx). Also the one place the size cull
+ * runs, once a frame, for every world shard and seed.
+ *
+ * A world shard under 2 px across on screen is hidden and is a glint from
+ * that frame (owner, 2026-12-17: "the shards are too small to draw at 2^14";
+ * the glint used to wait for WorldShards' own cull, about 22 doublings past
+ * the shard's unit, and the plain dot below in between). The same draw
+ * carries the glints of the shards WorldShards does not mount at all
+ * (culledGlints), so a town half hidden and half culled is grouped and flares
+ * as one. At rest a glint is the dot described below, to the pixel. A seed
+ * keeps the plain dot: the owner asked for shards.
  *
  * Mounted beside WorldShards and WorldSeeds in the scene's root group, so a
  * shard's positioned group and its dot share a frame: the dot is drawn at the
@@ -27,6 +37,7 @@ import { DOTS_ORDER, basicFaceProps } from './shardFaces'
 import { SHARD_FACES_TONE_MAPPED } from './shardLight'
 import { patchHeadlamp } from './headlamp'
 import { BOX_FADE_STEPS, DOT_STEPS_MAX, DOT_STEPS_MIN, DOT_STEP_PX, dotSteps, farCull, type FarCull } from './farCull'
+import { FarGlints, glintFitter, glintMaterial, type GlintEye } from './FarShardGlints'
 
 /** A dot from as wide as the shard was when it was hidden to as wide as it is when shown again (twice each radius), at any distance. */
 export const FAR_SHARD_DOT: DiscProfile = { size: 0, minPx: DOT_STEPS_MIN * DOT_STEP_PX, maxPx: DOT_STEPS_MAX * DOT_STEP_PX, glow: 0.6 }
@@ -239,22 +250,36 @@ export function writeBoxes(cull: FarCull, buf: BoxBuffers, changed: boolean): Bo
 function noRaycast(): void {}
 
 export function FarShardDots(): JSX.Element {
+  // The hidden seeds' dots (farCull `dots`).
   const points = useRef<Points>(null)
   const buf = useRef<DotBuffers | null>(null)
   buf.current ??= dotBuffers(FIRST_CAPACITY)
   const material = useMemo(dotMaterial, [])
+  const fit = useMemo(() => (renderer: WebGLRenderer) => { sizeDisc(material, renderer.getPixelRatio(), renderer.getSize(canvasSize).y) }, [material])
+  // The hidden world shards' glints, with the glints of those WorldShards does not mount (FarShardGlints.tsx): one draw.
+  const glintPoints = useRef<Points>(null)
+  const glints = useRef<FarGlints | null>(null)
+  glints.current ??= new FarGlints()
+  const glintMat = useMemo(glintMaterial, [])
+  const glintFit = useMemo(() => glintFitter(glintMat, glints), [glintMat])
+  const eye = useMemo<GlintEye>(() => ({ x: 0, y: 0, z: 0, radPerPx: 0 }), [])
   const boxHolder = useRef<Group>(null)
   const boxMat = useMemo(boxMaterial, [])
   const boxes = useRef<BoxBuffers | null>(null)
   boxes.current ??= boxBuffers(FIRST_BOXES, boxMat)
-  const fit = useMemo(() => (renderer: WebGLRenderer) => { sizeDisc(material, renderer.getPixelRatio(), renderer.getSize(canvasSize).y) }, [material])
 
   useFrame((state) => {
     const cam = state.camera as PerspectiveCamera
-    const changed = farCull.frame(cam.position, projScaleOf(state.size.height, cam.fov ?? FOV), performance.now())
+    const projScale = projScaleOf(state.size.height, cam.fov ?? FOV)
+    const now = performance.now()
+    const changed = farCull.frame(cam.position, projScale, now)
     const was = buf.current!
-    const now = writeDots(farCull, was, changed)
-    buf.current = now
+    const dots = writeDots(farCull, was, changed)
+    buf.current = dots
+    eye.x = cam.position.x; eye.y = cam.position.y; eye.z = cam.position.z
+    eye.radPerPx = 1 / projScale
+    const g = glints.current!
+    const glintBuf = g.frame(farCull, eye, now)
     const wasBoxes = boxes.current!
     const nowBoxes = writeBoxes(farCull, wasBoxes, farCull.boxesChanged)
     boxes.current = nowBoxes
@@ -265,9 +290,15 @@ export function FarShardDots(): JSX.Element {
     }
     const anyBoxes = farCull.boxCount > 0
     if (nowBoxes.mesh.visible !== anyBoxes) nowBoxes.mesh.visible = anyBoxes
+    const gp = glintPoints.current
+    if (gp) {
+      if (gp.geometry !== glintBuf.geometry) gp.geometry = glintBuf.geometry
+      const anyGlints = g.used > 0
+      if (gp.visible !== anyGlints) gp.visible = anyGlints
+    }
     const p = points.current
     if (!p) return
-    if (p.geometry !== now.geometry) p.geometry = now.geometry
+    if (p.geometry !== dots.geometry) p.geometry = dots.geometry
     const any = farCull.dotCount > 0
     if (p.visible !== any) p.visible = any
   })
@@ -276,15 +307,19 @@ export function FarShardDots(): JSX.Element {
   useEffect(() => () => {
     farCull.restore()
     buf.current?.geometry.dispose()
+    glints.current?.buf.geometry.dispose()
     const b = boxes.current
     if (b) { b.mesh.removeFromParent(); b.mesh.geometry.dispose(); b.mesh.dispose() }
   }, [])
   useEffect(() => () => material.dispose(), [material])
+  useEffect(() => () => glintMat.dispose(), [glintMat])
   useEffect(() => () => boxMat.dispose(), [boxMat])
 
+  // DOTS_ORDER: after the blocks' cubes (order 0), which a glint inside one is drawn over (blockShells.ts).
   return (
     <>
       <points ref={points} name="far-shard-dots" geometry={buf.current.geometry} material={material} visible={false} frustumCulled={false} renderOrder={DOTS_ORDER} raycast={noRaycast} onBeforeRender={fit} />
+      <points ref={glintPoints} name="far-shard-glints" geometry={glints.current.buf.geometry} material={glintMat} visible={false} frustumCulled={false} renderOrder={DOTS_ORDER} raycast={noRaycast} onBeforeRender={glintFit} />
       <group ref={boxHolder} name="far-shard-boxes-holder" />
     </>
   )

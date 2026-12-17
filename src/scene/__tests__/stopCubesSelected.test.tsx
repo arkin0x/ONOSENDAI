@@ -36,6 +36,7 @@ import { BLOCK_CUBE_MIN_PX, blockCubeSide } from '../../lib/hyperspace/blockCube
 import { StopCubes } from '../StopCubes'
 import { GOLD_DEFINES, GOLD_METAL, GOLD_SKY_FRAME } from '../goldEnv'
 import { renderDirection } from '../../lib/space'
+import { blockShells } from '../blockShells'
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: -1 } }
 const ZOOM = 4
@@ -276,5 +277,41 @@ describe('a landfall on Earth at a small scale (the owner\'s block 218921)', () 
     const n = cubes().get(LAND)!
     expect(n.userData.stopLook).toBe('gold')
     expect(n.scale.x).toBe(1)
+  })
+})
+
+describe('the far glints\' shells (scene/blockShells.ts)', () => {
+  it('are written each frame, one per cube drawn: its centre, half its edge, and its turn inverted', async () => {
+    lookAtBlock()
+    selectStopInScene(BLOCK)
+    await draw()
+    const drawn = [...cubes().values()]
+    expect(blockShells.count).toBe(drawn.length)
+    expect(drawn.length).toBeGreaterThan(1)
+    for (const m of drawn) {
+      const at = m.getWorldPosition(new Vector3())
+      const q = m.getWorldQuaternion(m.quaternion.clone())
+      let found = false
+      for (let i = 0; i < blockShells.count; i++) {
+        const b = blockShells.boxes, t = blockShells.turns, j = i * 4
+        if (Math.abs(b[j]! - at.x) > 1e-4 || Math.abs(b[j + 1]! - at.y) > 1e-4 || Math.abs(b[j + 2]! - at.z) > 1e-4) continue
+        expect(b[j + 3]).toBeCloseTo(m.scale.x / 2, 6)
+        expect([t[j], t[j + 1], t[j + 2], t[j + 3]].map((x) => +x!.toFixed(5))).toEqual([-q.x, -q.y, -q.z, q.w].map((x) => +x.toFixed(5)))
+        found = true
+      }
+      expect(found).toBe(true)
+    }
+    // The selected cube spins: its shell turns with it.
+    const sel = cubes().get(BLOCK)!
+    expect(sel.quaternion.w).not.toBe(1)
+  })
+
+  it('are none once StopCubes is gone', async () => {
+    lookAtBlock()
+    await draw()
+    expect(blockShells.count).toBeGreaterThan(0)
+    await r.unmount()
+    expect(blockShells.count).toBe(0)
+    r = await r3fRoot()
   })
 })

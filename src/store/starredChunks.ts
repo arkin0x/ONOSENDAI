@@ -62,8 +62,9 @@
  *   - in LOCAL (nothing is read then either);
  *   - while a tutorial run is going;
  *   - when the canonical relay did not answer, or the record on it did not
- *     open with your signer (asked again on the next read or write, 30 s,
- *     2 min, then 10 min after the last refusal: OPEN_RETRY_MS);
+ *     open with your signer (after a timeout, asked again by itself at most
+ *     three times, OPEN_RETRY_MS; after a refusal, or past those, when you
+ *     next star, remove or rename something, or turn the switch on again);
  *   - with Settings' "Sync saved chunks and places" off, or a signer without NIP-44.
  * After signing, the relays are read again, and if another device wrote
  * meanwhile, nothing is sent and the sync runs again. Two devices that both
@@ -395,6 +396,7 @@ function edit(real: boolean, fn: (rec: StarredRecord, nowS: number) => StarredRe
   })
   if (!next) return false
   publishList()
+  if (real) askOpenAgain()
   if (real && useStarredChunks.getState().enabled) schedule()
   return true
 }
@@ -693,16 +695,42 @@ export function endGuide(): void { if (useStarredChunks.getState().guide) useSta
 /** Record keys opened this load, by their wrapped form, for one identity. */
 let opened: { me: string; keys: Map<string, Uint8Array> } = { me: '', keys: new Map() }
 /**
- * Wrapped keys the signer did not open this load (a refusal, a bunker that
- * timed out): when, and how many times in a row. Asked again on the next read
- * or write once OPEN_RETRY_MS[n - 1] has passed (30 s, 2 min, then every
- * 10 min), never for good: one refusal used to leave every read and write
- * "not opened" until the switch was turned off and on. Turning the switch on
- * again asks at once.
+ * Wrapped keys the signer did not open this load: when, how many times in a
+ * row since you last starred, removed or renamed something, and whether it
+ * waits for you. Each ask of a bunker can be a prompt on your phone, so
+ * (reviews of 7544dfe4 and 151e558f):
+ *   - a timeout or an error is asked again on the next read or write once
+ *     OPEN_RETRY_MS[n - 1] has passed (30 s, 2 min, 10 min): three times at
+ *     most, then it waits for you;
+ *   - a refusal (the signer said no: refusedBySigner) is not asked again until
+ *     you act;
+ *   - you act: a star, a removal, a rename (edit), or the switch turned on
+ *     again, asks at the next read or write, and the count starts again.
+ * One refusal used to leave every read and write "not opened" for the whole
+ * load; it no longer does, and a player who keeps saying no is asked only
+ * when they act.
  */
-const failed = new Map<string, { at: number; n: number }>()
-/** How long after the n-th failure in a row to open a record key the signer is asked again. */
+const failed = new Map<string, { at: number; n: number; waits: boolean }>()
+/** How long after the n-th failure in a row to open a record key the signer is asked again by itself; past the last, it waits for you. */
 export const OPEN_RETRY_MS = [30_000, 2 * 60_000, 10 * 60_000]
+
+/**
+ * Whether a signer's error says it was refused, not lost: a bunker's or an
+ * extension's own "rejected", "denied", "declined" and the like. A timeout
+ * (SignerTimeout, "timed out") or a relay error is not. The signer layer has
+ * no type for it, so the words are read; anything unsure counts as not a
+ * refusal, and is capped at three asks anyway.
+ */
+export function refusedBySigner(err: unknown): boolean {
+  const text = err instanceof Error ? `${err.name} ${err.message}` : String(err)
+  if (/time(d)? ?out|unconfirmed|not connected|closed|network/i.test(text)) return false
+  return /reject|denied|deny|declin|refus|not allowed|unauthori[sz]ed|cancel|permission/i.test(text)
+}
+
+/** You starred, removed or renamed something: a record key the signer did not open is asked again at the next read or write. */
+function askOpenAgain(): void {
+  for (const f of failed.values()) { f.at = 0; f.n = 0; f.waits = false }
+}
 /** The record key wrapped for a first save this load: used again while that save keeps failing. */
 let made: { me: string; wrapped: string; key: Uint8Array } | null = null
 
@@ -779,7 +807,7 @@ async function readRemote(me: string, crypto: SelfNip44, D: StarredDeps, pushed?
   let rk = keys.get(c.wrapped)
   if (!rk) {
     const f = failed.get(c.wrapped)
-    if (f && D.now() - f.at < OPEN_RETRY_MS[Math.min(f.n, OPEN_RETRY_MS.length) - 1]) return { ...out, why: NOT_OPENED }
+    if (f && f.n > 0 && (f.waits || D.now() - f.at < OPEN_RETRY_MS[f.n - 1])) return { ...out, why: NOT_OPENED }
     try {
       if (!crypto.nip44Decrypt) throw new Error('no NIP-44')
       const hex = (await crypto.nip44Decrypt(c.wrapped)).trim().toLowerCase()
@@ -788,7 +816,8 @@ async function readRemote(me: string, crypto: SelfNip44, D: StarredDeps, pushed?
       keys.set(c.wrapped, rk)
       failed.delete(c.wrapped)
     } catch (err) {
-      failed.set(c.wrapped, { at: D.now(), n: (failed.get(c.wrapped)?.n ?? 0) + 1 })
+      const n = (failed.get(c.wrapped)?.n ?? 0) + 1
+      failed.set(c.wrapped, { at: D.now(), n, waits: refusedBySigner(err) || n > OPEN_RETRY_MS.length })
       return { ...out, why: NOT_OPENED, unsupported: /no NIP-44/i.test(err instanceof Error ? err.message : String(err)) }
     }
   }
@@ -802,6 +831,18 @@ async function readRemote(me: string, crypto: SelfNip44, D: StarredDeps, pushed?
 
 /** `me`: whose sync it was. `owes`: the relay's record lacks a change this device has, and a write was asked for. */
 type Outcome = { wrote: boolean; raced?: boolean; trouble?: boolean; owes?: boolean; me?: string }
+
+/** Writes made only because the relay's record lacked this device's change: at most OWED_MAX per identity in any OWED_WINDOW_MS. */
+export const OWED_MAX = 2
+export const OWED_WINDOW_MS = 5 * 60_000
+let owed: { me: string; at: number[] } = { me: '', at: [] }
+
+/** Whether another owed write fits the cap for `me` now. */
+function owedRoom(me: string, now: number): boolean {
+  if (owed.me !== me) owed = { me, at: [] }
+  owed.at = owed.at.filter((t) => now - t < OWED_WINDOW_MS)
+  return owed.at.length < OWED_MAX
+}
 
 function mayWrite(D: StarredDeps, me: string): boolean {
   return D.self() === me && D.live() && !D.tutorial(me) && useStarredChunks.getState().enabled
@@ -855,19 +896,24 @@ async function syncLocked(D: StarredDeps, me: string, write: boolean, pushed?: N
   // published in the same round trip; the relay kept one), and ours counted as saved. It is written again, once:
   // the other device, reading that write, finds nothing to add, so the two converge (review of 7544dfe4).
   const owes = behind && remote.createdAt >= stored.wroteAt && addsTo(decodeRecord(fitRecord(merged, nowS).text), remote.rec)
+  // With nothing else waiting to be written, that write is a signature of its own: counted, and no more than OWED_MAX in
+  // OWED_WINDOW_MS (a relay that silently drops writes must not cost a prompt every few seconds). Past the cap it waits
+  // for your next change, or a read after the window.
+  const bump = owes && stored.real <= stored.syncedReal && owedRoom(me, D.now())
+  if (bump) owed.at.push(D.now())
   const readReal = stored.real
   const syncedAt = D.now()
   // The relay's list folded in (a merge, so applying it to the stored copy again loses nothing another tab added).
   const local = commit(me, D, (l) => ({
     ...l, rec: mergeRecords(l.rec, remote.rec, nowS), syncedAt,
     ...(behind ? {} : { syncedReal: Math.max(l.syncedReal, readReal) }),
-    ...(owes && l.real <= l.syncedReal ? { real: l.real + 1 } : {}),
+    ...(bump && l.real <= l.syncedReal ? { real: l.real + 1 } : {}),
   })) ?? stored
   publishList()
   if (!behind) return done('synced')
   // Behind by fresh snapshots alone: they wait for a real change. Only reading: what is new waits for the write.
   if (local.real <= local.syncedReal) return done('synced')
-  if (!write || !mayWrite(D, me)) return { ...waits(), owes }
+  if (!write || !mayWrite(D, me)) return { ...waits(), owes: bump }
   if (remote.createdAt < local.wroteAt && nowS - local.wroteAt < STALE_PATIENCE_S) return done('error', STALE)
   // Always one event: whatever does not fit is left out of this write and kept on the device (fitRecord).
   const fit = fitRecord(merged, nowS)
@@ -891,8 +937,11 @@ async function syncLocked(D: StarredDeps, me: string, write: boolean, pushed?: N
     made = { me, wrapped, key: k }
   }
   if (!mayWrite(D, me)) return quit()
+  // Dated after the record it replaces. One dated ahead of this clock (another device's runs fast) is still
+  // superseded when this write carries what it lacks (owes): dated on this clock, the relay would keep that record and
+  // drop ours, the read after would find it owed again, and it would be signed again and again (review of 151e558f).
   const ahead = remote.createdAt + 1 > nowS + MAX_AHEAD_S
-  const createdAt = ahead ? nowS : Math.max(nowS, remote.createdAt + 1)
+  const createdAt = ahead && !owes ? nowS : Math.max(nowS, remote.createdAt + 1, owes ? seenFor(me).newest + 1 : 0)
   let ev: NostrEvent
   try { ev = await D.sign(recordTemplate(sealRecord(text, key.key, key.wrapped), createdAt)) } catch (err) {
     return done('error', `Your saved chunks and places were not signed: ${err instanceof Error ? err.message : String(err)}`)
@@ -937,10 +986,14 @@ const backoffFor = (me: string): number => (backoff.me === me ? backoff.until : 
  * handed over, rather than a fetch.
  */
 export function syncStarred(write = true, pushed?: NostrEvent): Promise<Outcome> {
-  const once = (): Promise<Outcome> => syncOnce(deps, write, write ? undefined : pushed).catch((err) => {
-    useStarredChunks.setState({ status: 'error', note: err instanceof Error ? err.message : String(err) })
-    return { wrote: false }
-  })
+  const once = (): Promise<Outcome> => {
+    const me = deps.self()
+    // A sync that threw is still that identity's: its write waits RETRY_MS like any that failed (review of 151e558f).
+    return syncOnce(deps, write, write ? undefined : pushed).catch((err) => {
+      useStarredChunks.setState({ status: 'error', note: err instanceof Error ? err.message : String(err) })
+      return { wrote: false, me }
+    })
+  }
   const run = async (): Promise<Outcome> => {
     let out = await once()
     // Another device wrote while this one was signing: read, merge and sign again, at most twice.
@@ -1169,6 +1222,7 @@ export function resetStarredChunks(): void {
   readRun = null
   cancelReadRetry()
   backoff = { me: '', until: 0 }
+  owed = { me: '', at: [] }
   stopWatching()
   seen = { me: '', ids: new Set(), contents: new Set(), newest: 0 }
   useStarredChunks.setState({ status: 'idle', note: null, entries: [], keys: new Set(), guide: null, removed: null, places: [], placesOwner: '' })

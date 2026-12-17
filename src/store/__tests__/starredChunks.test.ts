@@ -28,9 +28,9 @@ import { MAX_STARRED } from '../../lib/starred'
 import type { StarredPlace } from '../../lib/starred'
 import { chunkKey } from '../../lib/terrain/coords'
 import {
-  OPEN_RETRY_MS, QUIET_MS, READ_RETRY_MS, RETRY_MS, SEEN_READ_MS, UNDO_MS, endGuide, expireUndo, guideTo, identityChanged, isDirty, localFor, migratePlaces, nudgeStarred, refreshSnapshot,
+  OPEN_RETRY_MS, OWED_MAX, OWED_WINDOW_MS, QUIET_MS, READ_RETRY_MS, RETRY_MS, SEEN_READ_MS, UNDO_MS, endGuide, expireUndo, guideTo, identityChanged, isDirty, localFor, migratePlaces, nudgeStarred, refreshSnapshot,
   renameChunk, renamePlace, resetStarredChunks, restorePlace, setHudTarget, setStarredDeps, setWaypoint, starChunk, starPlace, starPlaceWhy, starredWrites, readStarred, syncStarred, undoRemove,
-  unstarChunk, unstarPlace, useStarredChunks, watchStarred, type StarredDeps,
+  refusedBySigner, unstarChunk, unstarPlace, useStarredChunks, watchStarred, type StarredDeps,
 } from '../starredChunks'
 import { crossed } from '../starredChunksLive'
 import { useToast } from '../useToast'
@@ -794,6 +794,30 @@ describe('live from another device', () => {
     expect(w.open()).toHaveLength(0)
   })
 
+  it('a relay that silently drops this device\'s writes, while another keeps writing without its star: at most OWED_MAX rewrites in OWED_WINDOW_MS', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const w = watcher()
+    const b = device()
+    // OK, and dropped.
+    await loaded(w, b, { publish: async () => ({ ok: true as const }) })
+    vi.setSystemTime(Date.now() + 5000)
+    starPlace(P(3))
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
+    expect(b.signed).toBe(1)
+    // Every 20 s the other device writes a record that lacks it.
+    for (let i = 0; i < 14; i++) {
+      await vi.advanceTimersByTimeAsync(20_000)
+      elsewhere(w, (rec, now) => ({ ...rec, p: { ...rec.p, [placeId(0, `${2000 + i}, 2, 3`)]: { i: `${2000 + i}, 2, 3`, l: `o${i}`, p: 0, a: Date.now(), t: now } } }))
+    }
+    await vi.advanceTimersByTimeAsync(SEEN_READ_MS + QUIET_MS + 1000)
+    expect(Date.now() - T0).toBeLessThan(OWED_WINDOW_MS + 30_000)
+    expect(b.signed).toBe(1 + OWED_MAX)
+    // Your next change still writes.
+    starPlace(P(4))
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
+    expect(b.signed).toBe(2 + OWED_MAX)
+  })
+
   it('a write that failed waits RETRY_MS before the next try, however soon the next change comes', async () => {
     vi.useFakeTimers({ now: T0 })
     const d = device()
@@ -818,7 +842,7 @@ describe('after the review of 7544dfe4', () => {
   const P = (i: number): StarredPlace => ({ input: `${1000 + i}, 2, 3`, label: `${1000 + i}, 2, 3`, plane: 0, at: Date.now() })
   const shown = (): string[] => useStarredChunks.getState().places.map((p) => p.input)
 
-  it('a refused or timed-out decrypt is asked again on the next read after 30 s, 2 min, then 10 min, never for good; the error shows meanwhile', async () => {
+  it('a timed-out decrypt is asked again on the next read after 30 s, then 2 min; the error shows meanwhile; a star asks again', async () => {
     vi.useFakeTimers({ now: T0 })
     as(device())
     starPlace(P(1))
@@ -856,6 +880,77 @@ describe('after the review of 7544dfe4', () => {
     await vi.advanceTimersByTimeAsync(RETRY_MS + QUIET_MS)
     expect(Object.keys(onRelay()!.rec.p ?? {}).sort()).toEqual([placeId(0, '1001, 2, 3'), placeId(0, '1002, 2, 3')].sort())
     expect(useStarredChunks.getState().status).toBe('synced')
+  })
+
+  /** This device, its signer failing every decrypt with `why` until `answer` is set. */
+  async function failingSigner(why: string) {
+    as(device())
+    starPlace(P(1))
+    await syncStarred()
+    const d = device()
+    const ctl = { answer: false }
+    as(d, {
+      crypto: () => ({
+        nip44Encrypt: async (p) => nip44.encrypt(p, selfKey),
+        nip44Decrypt: async (c) => { d.decrypts++; if (!ctl.answer) throw new Error(why); return nip44.decrypt(c, selfKey) },
+      }),
+    })
+    return { d, ctl }
+  }
+
+  it('a refused decrypt (the signer said no) is not asked again by itself, only when you star, remove or rename', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const { d, ctl } = await failingSigner('user rejected the request')
+    await syncStarred(false)
+    expect(d.decrypts).toBe(1)
+    // An hour of reads (focus, LIVE, the subscription): never asked; the error stays.
+    for (let i = 0; i < 60; i++) { await vi.advanceTimersByTimeAsync(60_000); await syncStarred(false) }
+    expect(d.decrypts).toBe(1)
+    expect(useStarredChunks.getState().status).toBe('error')
+    // You star: asked once, at the write.
+    ctl.answer = true
+    expect(starPlace(P(2))).toBe(true)
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
+    expect(d.decrypts).toBe(2)
+    expect(Object.keys(onRelay()!.rec.p ?? {})).toHaveLength(2)
+    expect(useStarredChunks.getState().status).toBe('synced')
+  })
+
+  it('a decrypt that times out is asked again by itself at most three times a load, then waits for you', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const { d } = await failingSigner('bunker timed out')
+    // Two hours of a read every minute: the first ask and three more, no others.
+    for (let i = 0; i < 120; i++) { await syncStarred(false); await vi.advanceTimersByTimeAsync(60_000) }
+    expect(d.decrypts).toBe(1 + OPEN_RETRY_MS.length)
+    expect(useStarredChunks.getState().status).toBe('error')
+    // You rename or star: asked again.
+    starPlace(P(2))
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
+    expect(d.decrypts).toBe(2 + OPEN_RETRY_MS.length)
+  })
+
+  it('tells a refusal from a timeout by what the signer says', () => {
+    expect(refusedBySigner(new Error('user rejected the request'))).toBe(true)
+    expect(refusedBySigner(new Error('Permission denied'))).toBe(true)
+    expect(refusedBySigner(new Error('bunker timed out'))).toBe(false)
+    expect(refusedBySigner(new Error('All promises were rejected: connection closed'))).toBe(false)
+    expect(refusedBySigner(new Error('something else'))).toBe(false)
+  })
+
+  it('a sync that threw holds its identity\'s next write back RETRY_MS, as a failed one does', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const d = device()
+    let boom = true
+    as(d, { fetch: async (f) => { if (boom) { boom = false; throw new Error('socket blew up') } return relay.fetch(f) } })
+    starPlace(P(1))
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
+    expect(useStarredChunks.getState().status).toBe('error')
+    starPlace(P(2))
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
+    expect(d.signed).toBe(0)
+    await vi.advanceTimersByTimeAsync(RETRY_MS)
+    expect(d.signed).toBe(1)
+    expect(Object.keys(onRelay()!.rec.p ?? {})).toHaveLength(2)
   })
 
   it('a failed write of one identity never holds back the next identity\'s first write', async () => {

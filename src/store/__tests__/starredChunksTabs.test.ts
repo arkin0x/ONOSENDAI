@@ -264,6 +264,45 @@ describe('two full devices', () => {
     expect(D2.isDirty(me)).toBe(false)
   })
 
+  it('the other device\'s clock ten minutes ahead: the owed write is dated after its record, converges in one extra write, then quiet (review of 151e558f)', async () => {
+    vi.useFakeTimers({ now: 1_795_800_000_000 })
+    const one = database(), two = database()
+    const t1 = tab(one), t2 = tab(two)
+    const watchers: Array<{ filter: Filter; on: (ev: NostrEvent) => void }> = []
+    let hold = true
+    const held: Array<() => void> = []
+    const send = async (ev: NostrEvent) => {
+      if (hold) await new Promise<void>((r) => held.push(r))
+      const res = await relay.publish(ev)
+      if (relay.events.includes(ev)) for (const w of [...watchers]) if (matchFilter(w.filter, ev)) w.on(ev)
+      return res
+    }
+    const watch = (filter: Filter, on: (ev: NostrEvent) => void) => { const w = { filter, on }; watchers.push(w); return () => { watchers.splice(watchers.indexOf(w), 1) } }
+    const D1 = await load(); start(D1, t1, one, { publish: send, watch, now: () => Date.now() + 10 * 60_000 })
+    D1.watchStarred()
+    const D2 = await load(); start(D2, t2, two, { publish: send, watch })
+    D2.watchStarred()
+    D1.starChunk(K(1), snap())
+    D2.starChunk(K(2), snap())
+    await vi.advanceTimersByTimeAsync(D1.QUIET_MS + 100)
+    expect(held).toHaveLength(2)
+    hold = false
+    for (const r of held.splice(0)) r()
+    await vi.advanceTimersByTimeAsync(100)
+    // The relay keeps the fast clock's record (newer); D2's own was dropped.
+    expect(Object.keys(onRelay()!.rec.e)).toEqual([K(1)])
+    await vi.advanceTimersByTimeAsync(D1.SEEN_READ_MS + D1.QUIET_MS + 1000)
+    const r = onRelay()!
+    expect(Object.keys(r.rec.e).sort()).toEqual([K(1), K(2)].sort())
+    expect(r.ev.pubkey).toBe(me)
+    expect(t1.signed + t2.signed).toBe(3)
+    // Quiet from here: no rewrite every verify read.
+    await vi.advanceTimersByTimeAsync(30 * 60_000)
+    expect(t1.signed + t2.signed).toBe(3)
+    expect(D1.isDirty(me)).toBe(false)
+    expect(D2.isDirty(me)).toBe(false)
+  })
+
   it('a star with nobody signed in says so', async () => {
     const M = await load()
     M.setStarredDeps({ self: () => '', storage: null, prefs: null })

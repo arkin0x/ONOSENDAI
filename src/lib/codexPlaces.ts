@@ -12,6 +12,7 @@
  */
 
 import { ACTION_KIND, parseAction, type ActionEvent, type NostrEvent } from './events'
+import type { Filter } from 'nostr-tools/filter'
 import { CYBERSPACE_RELAY, queryAny } from './relay'
 
 /** How long the main relay is given to answer, as the profile's own read. */
@@ -58,25 +59,33 @@ function newestAction(events: readonly NostrEvent[], pubkey: string): ActionEven
   return best
 }
 
-/** What a read found: each height's place, and whether the player's chain was found (a read worth keeping). */
-export interface LandfallPlaces { at: Record<number, string>; chainFound: boolean }
+/** What a read found: each height's place, and whether the read was whole (worth keeping for the session). */
+export interface LandfallPlaces { at: Record<number, string>; complete: boolean }
+
+/** One request to the main relay, with whether it answered whole (answersWhole), not only what came back. */
+async function ask(filter: Filter): Promise<{ events: NostrEvent[]; whole: boolean }> {
+  let whole = false
+  const events = await queryAny([CYBERSPACE_RELAY], filter, PLACES_WAIT_MS, { onAnswers: (_answers, w) => { whole = w } })
+  return { events, whole }
+}
 
 /**
  * The places of `pubkey`'s landfalls at `heights` (the first MAX_HEIGHTS) on their current chain, asked of the main
- * relay: their newest action, and one request per height for their rides there, AT_ONCE at a time. None known when
- * the relay does not answer; `chainFound` false then, so the caller asks again another time.
+ * relay: their newest action, and one request per height for their rides there, AT_ONCE at a time. `complete` only
+ * when the player's chain was found and every request answered whole; otherwise the caller asks again another time.
  */
 export async function readLandfallPlaces(pubkey: string, heights: readonly number[]): Promise<LandfallPlaces> {
   const asked = [...new Set(heights)].slice(0, MAX_HEIGHTS)
-  if (!asked.length) return { at: {}, chainFound: false }
-  const newest = await queryAny([CYBERSPACE_RELAY], { kinds: [ACTION_KIND], authors: [pubkey], limit: 1 }, PLACES_WAIT_MS)
-  const chain = chainOf(newestAction(newest, pubkey))
-  if (!chain) return { at: {}, chainFound: false }
+  if (!asked.length) return { at: {}, complete: false }
+  const newest = await ask({ kinds: [ACTION_KIND], authors: [pubkey], limit: 1 })
+  const chain = chainOf(newestAction(newest.events, pubkey))
+  if (!chain) return { at: {}, complete: false }
   const rides: NostrEvent[] = []
+  let whole = newest.whole
   for (let i = 0; i < asked.length; i += AT_ONCE) {
     const answers = await Promise.all(asked.slice(i, i + AT_ONCE).map((h) =>
-      queryAny([CYBERSPACE_RELAY], { kinds: [ACTION_KIND], authors: [pubkey], '#B': [String(h)], limit: RIDES_PER_HEIGHT }, PLACES_WAIT_MS)))
-    for (const a of answers) rides.push(...a)
+      ask({ kinds: [ACTION_KIND], authors: [pubkey], '#B': [String(h)], limit: RIDES_PER_HEIGHT })))
+    for (const a of answers) { rides.push(...a.events); whole &&= a.whole }
   }
-  return { at: placesOf(rides, pubkey, asked, chain), chainFound: true }
+  return { at: placesOf(rides, pubkey, asked, chain), complete: whole }
 }

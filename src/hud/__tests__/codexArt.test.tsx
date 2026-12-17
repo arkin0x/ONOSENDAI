@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { mount, type Host, type Mounted } from '../../test/elementRoot'
-import { CodexArt, EQUATOR_INK, GLOBE_C, GLOBE_R, MERIDIAN_INK, cubeSpot, earthSpot, globePoint, gridPoint, nebulaSwatch, sunMark } from '../CodexArt'
+import { CUBE_SUN_PAST, CodexArt, EQUATOR_INK, GLOBE_C, GLOBE_R, MERIDIAN_INK, cubeSpot, earthSpot, globePoint, gridPoint, nebulaSwatch, sunMark } from '../CodexArt'
 import { DEFAULT_VIEW, FRONT_MIN, GLOBE_VIEWS, earthUnit, globeViewFor, viewName, viewOf, type Vec } from '../../lib/codexView'
 import { landfallEntry, NEBULA_ENTRIES } from '../../lib/codex'
 import { surfacePosition } from '../../lib/earthSurface'
@@ -241,7 +241,16 @@ describe('the cube of cyberspace in the same view', () => {
     }
     const m = await mount(createElement(CodexArt, { entry: landfallEntry(2), found: true, coordHex: null }))
     try {
-      const s = sunMark(DEFAULT_VIEW)
+      const s = sunMark(DEFAULT_VIEW, CUBE_SUN_PAST)
+      // In +Z's direction, past every corner of the cube, inside the padded box.
+      const z = viewOf(DEFAULT_VIEW, [0, 0, 1])
+      expect((s.x - GLOBE_C) * z.y - (GLOBE_C - s.y) * z.x).toBeCloseTo(0, 6)
+      for (const x of [-1, 1]) for (const y of [-1, 1]) for (const zz of [-1, 1]) {
+        const c = gridPoint([x, y, zz])
+        expect(Math.hypot(c.x - s.x, c.y - s.y)).toBeGreaterThan(s.r + 1.5)
+      }
+      expect(s.x + s.r).toBeLessThan(55)
+      expect(s.y - s.r).toBeGreaterThan(-3)
       const disc = m.all().find((h) => is(h, 'codex-sun__disc'))!
       expect(Number(disc.props.cx)).toBeCloseTo(s.x, 9)
       expect(Number(disc.props.cy)).toBeCloseTo(s.y, 9)

@@ -13,8 +13,8 @@ import { CodexArt } from './CodexArt'
 
 /**
  * Places already read this session, by player and heights: a profile opened again draws its points at once. Only a
- * read that found the player's chain is kept (a relay that did not answer is asked again next time), and only the
- * READ_KEPT most recent, the oldest going first.
+ * whole read is kept (the player's chain found, every request answered; otherwise it is asked again next time), and
+ * only the READ_KEPT most recent, the oldest going first.
  */
 const read = new Map<string, Record<number, string>>()
 export const READ_KEPT = 200
@@ -46,7 +46,7 @@ export function ProfileCodex({ pubkey, pins }: { pubkey: string; pins: readonly 
     // Closed (or another profile) before the relay answers: the answer is kept for next time, and nothing is drawn.
     let alive = true
     readLandfallPlaces(pubkey, key.split(',').map(Number))
-      .then(({ at, chainFound }) => { if (chainFound) keepPlaces(whose, at); if (alive) setPlaces({ key: whose, at }) })
+      .then(({ at, complete }) => { if (complete) keepPlaces(whose, at); if (alive) setPlaces({ key: whose, at }) })
       .catch(() => { /* the main relay down: the tiles keep no point, and it is asked again next time */ })
     return () => { alive = false }
   }, [pubkey, key, whose])

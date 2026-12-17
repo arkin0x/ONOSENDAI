@@ -7,9 +7,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 
-const asked = vi.hoisted(() => ({ calls: [] as Array<{ pubkey: string; heights: readonly number[] }>, places: {} as Record<number, string>, chainFound: true }))
+const asked = vi.hoisted(() => ({ calls: [] as Array<{ pubkey: string; heights: readonly number[] }>, places: {} as Record<number, string>, complete: true }))
 vi.mock('../../lib/codexPlaces', () => ({
-  readLandfallPlaces: vi.fn(async (pubkey: string, heights: readonly number[]) => { asked.calls.push({ pubkey, heights }); return { at: asked.places, chainFound: asked.chainFound } }),
+  readLandfallPlaces: vi.fn(async (pubkey: string, heights: readonly number[]) => { asked.calls.push({ pubkey, heights }); return { at: asked.places, complete: asked.complete } }),
 }))
 
 import { mount, settled, type Host, type Mounted } from '../../test/elementRoot'
@@ -25,7 +25,7 @@ function hasAncestor(root: Host, node: Host): boolean {
   return root === node || root.children.some((c) => typeof c !== 'string' && hasAncestor(c, node))
 }
 
-afterEach(() => { asked.calls = []; asked.places = {}; asked.chainFound = true; forgetProfilePlaces() })
+afterEach(() => { asked.calls = []; asked.places = {}; asked.complete = true; forgetProfilePlaces() })
 
 describe('pinned on a profile', () => {
   it('a landfall found in their chain is on the globe; one not found keeps the cube; the famous block asks nothing', async () => {
@@ -56,12 +56,12 @@ describe('pinned on a profile', () => {
   })
 
   it('closed before the relay answers: nothing drawn on the closed card, and the answer kept for next time', async () => {
-    let answer: (v: { at: Record<number, string>; chainFound: boolean }) => void = () => {}
+    let answer: (v: { at: Record<number, string>; complete: boolean }) => void = () => {}
     const { readLandfallPlaces } = await import('../../lib/codexPlaces')
     vi.mocked(readLandfallPlaces).mockImplementationOnce((pubkey, heights) => { asked.calls.push({ pubkey, heights }); return new Promise((r) => { answer = r }) })
     const m = await mount(createElement(ProfileCodex, { pubkey: PK, pins: ['block:873402'] }))
     await m.unmount()
-    answer({ at: { 873402: positionHex(surfacePosition(44.97, -93.26), 0) }, chainFound: true })
+    answer({ at: { 873402: positionHex(surfacePosition(44.97, -93.26), 0) }, complete: true })
     await settled()
     const again = await mount(createElement(ProfileCodex, { pubkey: PK, pins: ['block:873402'] }))
     try {
@@ -70,8 +70,8 @@ describe('pinned on a profile', () => {
     } finally { await again.unmount() }
   })
 
-  it('a read that found no chain (the relay down or silent) is not kept: the next open asks again', async () => {
-    asked.chainFound = false
+  it('a read that was not whole (no chain found, or a request unanswered) is not kept: the next open asks again', async () => {
+    asked.complete = false
     for (let i = 0; i < 2; i++) {
       const m = await mount(createElement(ProfileCodex, { pubkey: PK, pins: ['block:873402'] }))
       await settled()

@@ -8,7 +8,7 @@
  * - A rare block: the block itself (terrain/Swatch.tsx), glowing as it does on the hotbar.
  * - A famous block: the hyperspace block's gold cube, its height under it.
  * - A landfall on Earth: the globe in the CODEX's view (lib/codexView.ts; from above at 45 degrees off +Z, north up),
- *   the equator (pink) and the prime meridian (blue) picked out, a gold point at the landfall. A place on the far side
+ *   the equator (pink) and the prime meridian (violet blue) picked out, a gold point at the landfall. A place on the far side
  *   turns the camera round the north-south axis to face it (globeViewFor), and the sun's mark goes where +Z then
  *   points. A block not known to be on Earth (no place, or a place off its surface; a pin on a profile carries the
  *   height alone): the canonical shape of all of cyberspace (lib/cyberspaceShape.ts, the TV minimap's and the 2^85
@@ -99,17 +99,17 @@ export function globePoint(view: CodexView, p: Vec): { x: number; y: number; fro
  * screen, so it moves as the globe turns. When +Z points away from the viewer the mark sits across the rim, behind
  * the globe, dimmed and partly hidden by it.
  */
-export function sunMark(view: CodexView): { x: number; y: number; r: number; behind: boolean } {
+export function sunMark(view: CodexView, past?: number): { x: number; y: number; r: number; behind: boolean } {
   const q = viewOf(view, [0, 0, 1])
   const l = Math.hypot(q.x, q.y)
   const behind = q.toward < 0
-  const at = behind ? GLOBE_R + 1.2 : GLOBE_R + 3
+  const at = past ?? (behind ? GLOBE_R + 1.2 : GLOBE_R + 3)
   return { x: GLOBE_C + (q.x / l) * at, y: GLOBE_C - (q.y / l) * at, r: 2.6, behind }
 }
 
 /** The black sun, the TV minimap's look: a black face and a violet rim, with a soft glow when it is on the near side. */
-function SunMark({ found, view }: { found: boolean; view: CodexView }): JSX.Element {
-  const s = sunMark(view)
+function SunMark({ found, view, past }: { found: boolean; view: CodexView; past?: number }): JSX.Element {
+  const s = sunMark(view, past)
   return (
     <g className={`codex-sun${s.behind ? ' codex-sun--behind' : ''}`}>
       {found && !s.behind && <circle className="codex-sun__glow" cx={s.x} cy={s.y} r={s.r + 1} />}
@@ -118,9 +118,9 @@ function SunMark({ found, view }: { found: boolean; view: CodexView }): JSX.Elem
   )
 }
 
-/** The equator's and the prime meridian's colours: the TV palette's pink and blue, lifted to read over the cyan grid at 80px. */
+/** The equator's and the prime meridian's colours: the TV palette's pink, and its blue taken toward violet, both clear of the cyan grid at 80px. */
 export const EQUATOR_INK = '#ff5cb4'
-export const MERIDIAN_INK = '#5e9bff'
+export const MERIDIAN_INK = '#8a7bff'
 
 /** A curve on the globe as two paths, the part facing the viewer and the part behind. */
 function curvePaths(view: CodexView, pts: readonly Vec[]): { front: string; back: string } {
@@ -233,6 +233,17 @@ const GRID_FLOOR = latticePaths(-1)
 /** The cube's four upright edges, faint: they make the two lattices one box rather than two slabs. */
 const GRID_EDGES = [-1, 1].flatMap((z) => [-1, 1].map((x) => seg(gridPoint([x, -1, z]), gridPoint([x, 1, z])))).join('')
 
+/**
+ * How far from the middle the cube's sun mark sits: past the cube's farthest reach in +Z's direction on screen, so it
+ * stands clear of the outline (behind the cube, so dimmed).
+ */
+export const CUBE_SUN_PAST = ((): number => {
+  const z = viewOf(DEFAULT_VIEW, [0, 0, 1])
+  const l = Math.hypot(z.x, z.y)
+  const reach = Math.max(...CORNERS.map((c) => { const p = gridPoint(c); return ((p.x - GLOBE_C) * z.x + (GLOBE_C - p.y) * z.y) / l }))
+  return reach + 4
+})()
+
 /** Where a place is in the cube, each axis -1 to 1; null when it is not a place. */
 export function cubeSpot(coordHex: string | null): { x: number; y: number; z: number } | null {
   const p = coordHex ? xyzOfHex(coordHex) : null
@@ -247,7 +258,7 @@ function GridArt({ found, spot }: { found: boolean; spot: { x: number; y: number
   return (
     <span className={`codex-art codex-art--grid${found ? '' : ' is-dark'}`}>
       <svg viewBox={VIEW_BOX} width="58" height="58" aria-hidden>
-        <SunMark found={found} view={DEFAULT_VIEW} />
+        <SunMark found={found} view={DEFAULT_VIEW} past={CUBE_SUN_PAST} />
         <path className="codex-grid__edge" d={GRID_EDGES} stroke={ink(SHAPE_CENTRE)} />
         <path className="codex-grid__lattice" d={GRID_FLOOR.rest} stroke={ink(SHAPE_BOTTOM)} />
         <path className="codex-grid__lattice" d={GRID_FLOOR.centre} stroke={ink(SHAPE_CENTRE)} />

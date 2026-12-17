@@ -16414,15 +16414,15 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .codex-art__height { font-family: var(--mono); font-size: 9px; letter-spacing: 0.06em; color: #ffe3a1; font-variant-numeric: tabular-nums; }
 .codex-globe__disc { fill: #04191f; stroke: rgba(0, 229, 255, 0.7); stroke-width: 1.2; }
 .codex-globe__grid { fill: none; stroke: rgba(0, 229, 255, 0.28); stroke-width: 0.6; }
-/* The equator (pink) and the prime meridian (blue), their colours set on the paths (hud/CodexArt.tsx EQUATOR_INK,
+/* The equator (pink) and the prime meridian (violet blue), their colours set on the paths (hud/CodexArt.tsx EQUATOR_INK,
    MERIDIAN_INK): a little heavier than the grid; their back halves faint. */
-.codex-globe__ref { fill: none; stroke-width: 1.1; stroke-linecap: round; }
+.codex-globe__ref { fill: none; stroke-width: 1.3; stroke-linecap: round; }
 .codex-globe__ref--back { stroke-width: 0.6; opacity: 0.25; }
 /* The black sun's mark, the TV minimap's look: a solid black face, a violet rim, a soft glow on the near side; on the
    far side dimmed, and half hidden by the globe drawn over it. */
 .codex-sun__glow { fill: rgba(180, 92, 255, 0.22); }
-.codex-sun__disc { fill: #000; stroke-width: 1; }
-.codex-sun--behind { opacity: 0.55; }
+.codex-sun__disc { fill: #000; stroke-width: 1.2; }
+.codex-sun--behind { opacity: 0.8; }
 .codex-globe__glow { fill: rgba(255, 201, 74, 0.35); }
 .codex-globe__dot { fill: #ffd27d; }
 .codex-art--globe.is-dark .codex-globe__disc { fill: #0a0e11; stroke: rgba(255, 255, 255, 0.14); }

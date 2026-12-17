@@ -6,10 +6,14 @@
 
 import { describe, expect, it, vi } from 'vitest'
 
-const relay = vi.hoisted(() => ({ filters: [] as Array<Record<string, unknown>>, answer: (_f: Record<string, unknown>): unknown[] => [] }))
+const relay = vi.hoisted(() => ({ filters: [] as Array<Record<string, unknown>>, answer: (_f: Record<string, unknown>): unknown[] => [], whole: (_f: Record<string, unknown>): boolean => true }))
 vi.mock('../relay', () => ({
   CYBERSPACE_RELAY: 'wss://main-relay.test',
-  queryAny: vi.fn(async (_relays: string[], f: Record<string, unknown>) => { relay.filters.push(f); return relay.answer(f) }),
+  queryAny: vi.fn(async (_relays: string[], f: Record<string, unknown>, _wait: number, opts: { onAnswers?: (a: unknown[], whole: boolean) => void } = {}) => {
+    relay.filters.push(f)
+    opts.onAnswers?.([], relay.whole(f))
+    return relay.answer(f)
+  }),
 }))
 import { hyperjumpTemplate, positionHex, type NostrEvent } from '../events'
 import { surfacePosition } from '../earthSurface'
@@ -57,10 +61,11 @@ describe('a pinned landfall\'s place', () => {
 describe('asking the main relay', () => {
   it('the newest action first, then one request per height, each its own limit; at most MAX_HEIGHTS', async () => {
     relay.filters = []
+    relay.whole = () => true
     relay.answer = (f) => (f.limit === 1 ? [ride(1, MPLS, 900)] : (f['#B'] as string[])[0] === '873402' ? [ride(873_402, MPLS, 100)] : [])
     const heights = Array.from({ length: 15 }, (_, i) => 873_402 + i)
     const got = await readLandfallPlaces(ME, heights)
-    expect(got).toEqual({ at: { 873402: MPLS }, chainFound: true })
+    expect(got).toEqual({ at: { 873402: MPLS }, complete: true })
     expect(relay.filters[0]).toEqual({ kinds: [3333], authors: [ME], limit: 1 })
     const per = relay.filters.slice(1)
     expect(per).toHaveLength(MAX_HEIGHTS)
@@ -70,7 +75,15 @@ describe('asking the main relay', () => {
   it('no newest action (the relay silent): nothing asked per height, and nothing worth keeping', async () => {
     relay.filters = []
     relay.answer = () => []
-    expect(await readLandfallPlaces(ME, [873_402])).toEqual({ at: {}, chainFound: false })
+    expect(await readLandfallPlaces(ME, [873_402])).toEqual({ at: {}, complete: false })
     expect(relay.filters).toHaveLength(1)
+  })
+
+  it('one height\'s request not answered whole: the places found are drawn, but the read is not complete', async () => {
+    relay.filters = []
+    relay.answer = (f) => (f.limit === 1 ? [ride(1, MPLS, 900)] : (f['#B'] as string[])[0] === '873402' ? [ride(873_402, MPLS, 100)] : [])
+    relay.whole = (f) => (f['#B'] as string[] | undefined)?.[0] !== '873403'
+    expect(await readLandfallPlaces(ME, [873_402, 873_403])).toEqual({ at: { 873402: MPLS }, complete: false })
+    relay.whole = () => true
   })
 })

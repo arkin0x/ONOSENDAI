@@ -369,15 +369,25 @@ function arrive(slot: number): void {
   // The face not known (a lock from inside a block): the one the missile meets, flying as it arrives.
   if (cell && !face) { arrival(swarmPool.paths, slot * PATH_FLOATS, arrivalDir); face = faceAgainst(arrivalDir) }
   const burst = !same || !cell
-  sound.impact(burst, impactPan(point))
+  impactWhere(point, heard)
+  sound.impact(burst, heard.pan, heard.dist, heard.front)
   if (burst) { noteImpact({ at: point, blocks: [], t: swarmClock(), burst: true }); return }
   queueStrike(cell!, face!, f.seed, point, f.field!, f.me)
 }
 
-function impactPan(p: readonly number[]): number {
+/** Where a hit is heard from: left to right of the look (-1 to 1), how far from the camera (blocks), and how far along the look (-1 behind to 1 ahead). */
+const heard = { pan: 0, dist: 0, front: 1 }
+
+function impactWhere(p: readonly number[], out: typeof heard): void {
   const eye = terrainCursor.eye, look = terrainCursor.look
-  if (!eye || !look) return 0
-  return panOf(p, [eye[0] + 0.5, eye[1] + 0.5, eye[2] + 0.5], frameOf(look))
+  if (!eye || !look) { out.pan = 0; out.dist = 0; out.front = 1; return }
+  const e = [eye[0] + 0.5, eye[1] + 0.5, eye[2] + 0.5]
+  const f = frameOf(look)
+  out.pan = panOf(p, e, f)
+  const d = [p[0] - e[0], p[1] - e[1], p[2] - e[2]]
+  out.dist = Math.hypot(d[0], d[1], d[2])
+  const l = out.dist || 1
+  out.front = Math.max(-1, Math.min(1, (d[0] * f.F[0] + d[1] * f.F[1] + d[2] * f.F[2]) / l))
 }
 
 /* ---- strikes, coalesced ---- */

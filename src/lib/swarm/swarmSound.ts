@@ -18,7 +18,13 @@
  *               strike at its own pitch and level, now and then a glass break
  *               under it, panned to where it lands; at most IMPACT_VOICES
  *               sounding together. A burst in the air is a higher, lighter
- *               boom with no crack.
+ *               boom with no crack. Quieter the farther it lands, never
+ *               silent, its top dulled with distance and more so behind you
+ *               (lib/swarm/hitFalloff.ts; owner, 2026-12-17);
+ *   hit marker  on every hit, near or far, a short crisp tick at one level
+ *               (owner, 2026-12-17: "a constant-volume hit noise ... kinda
+ *               like in call-of-duty"): at most MARKER_VOICES, one per
+ *               MARKER_GAP_S, so a barrage ticks, never rattles.
  *
  * Everything but the crack and the boom is synthesised here through the one
  * audio context (lib/audioContext.ts), as the smash's charge is: nothing new
@@ -33,6 +39,8 @@ import { audioContext } from '../audioContext'
 import { sfxAllowed } from '../sfx'
 import { preloadSmashSounds, smashBuffersNow, smashOut } from '../blueprint/smashSound'
 import { decodeAudio } from '../decodeAudio'
+import { behindLevel, hitCutoff, hitLevel } from './hitFalloff'
+import { hitNow } from './swarmTuning'
 
 /** The most flight hisses at once, and impacts sounding together. */
 export const FLIGHT_VOICES = 6
@@ -392,10 +400,73 @@ let lastImpact = -Infinity
 
 const BREAKS = ['shatter-1', 'shatter-2', 'shatter-3', 'shatter-4', 'shatter-5', 'shatter-6'] as const
 
-/** A strike lands (`burst`: in the air, nothing hit): a crack and a boom at its own pitch and level, panned to `pan`. */
-export function impact(burst: boolean, pan: number): void {
+/** The hit marker's voices, and the least time between two ticks, s: at most ten a second however many land. */
+export const MARKER_VOICES = 2
+export const MARKER_GAP_S = 0.1
+export const markerPool = new VoicePool(MARKER_VOICES)
+const markerStops: Array<(() => void) | null> = new Array(MARKER_VOICES).fill(null)
+let lastMarker = -Infinity
+
+/**
+ * The hit marker (owner, 2026-12-17): a short, crisp tick, the same level for every hit near or far (hitNow
+ * markerLevel), in the middle, never through the distance's fade or the dulling behind you. Synthesised: a bright
+ * square blip and a breath of high noise, gone in 40 ms. Its own voices and gap, so a barrage's hits tick, never
+ * rattle: a hit within MARKER_GAP_S of the last tick is left to that one.
+ */
+export function hitMarker(): void {
   const ac = ctx()
   if (!ac) return
+  if (ac.currentTime - lastMarker < MARKER_GAP_S) return
+  lastMarker = ac.currentTime
+  const { voice, stolen } = markerPool.take()
+  if (stolen) { const old = markerStops[voice]; markerStops[voice] = null; old?.() }
+  try {
+    const t = ac.currentTime, b = bus(ac, 0, hitNow().markerLevel)
+    // The pitch a hair different each time, the level never.
+    const k = between(0.985, 1.015)
+    const srcs: AudioScheduledSourceNode[] = [
+      tone(ac, b, t, 0.04, 2900 * k, 2300 * k, 0.5, 'square', 0.001),
+      tone(ac, b, t, 0.025, 5800 * k, 4600 * k, 0.14, 'triangle', 0.001),
+      noise(ac, b, t, 0.012, 9000, 5000, 0.3, 'highpass', 0.001),
+    ]
+    const done = (): void => { if (markerStops[voice] === stop) { markerStops[voice] = null; markerPool.free(voice) } }
+    const stop = (): void => { for (const x of srcs) { try { x.stop() } catch { /* over */ } } done() }
+    markerStops[voice] = stop
+    let left = srcs.length
+    for (const x of srcs) x.onended = () => { if (--left <= 0) done() }
+  } catch { markerPool.free(voice) }
+}
+
+/** The impact's bus: its level, a lowpass at `cutoff`, panned, into the limiter. */
+function impactBus(ac: AudioContext, pan: number, level: number, cutoff: number): GainNode {
+  const g = ac.createGain()
+  g.gain.setValueAtTime(level, ac.currentTime)
+  const f = ac.createBiquadFilter()
+  f.type = 'lowpass'
+  f.Q.setValueAtTime(0.7, ac.currentTime)
+  f.frequency.setValueAtTime(Math.min(cutoff, ac.sampleRate / 2 - 100), ac.currentTime)
+  g.connect(f)
+  if (typeof ac.createStereoPanner === 'function') {
+    const p = ac.createStereoPanner()
+    p.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), ac.currentTime)
+    f.connect(p); p.connect(smashOut(ac))
+  } else f.connect(smashOut(ac))
+  return g
+}
+
+/** The impact's own level before the fade with distance: a strike, and a burst in the air. */
+export const IMPACT_LEVEL = { strike: 0.8, burst: 0.55 } as const
+
+/**
+ * A strike lands (`burst`: in the air, nothing hit): a crack and a boom at its own pitch and level, panned to `pan`,
+ * `dist` blocks from the camera, `front` its direction's share along the look (-1 straight behind, 1 straight ahead).
+ * Farther is quieter (never silent) and duller, behind you duller still (lib/swarm/hitFalloff.ts). A strike also
+ * ticks the hit marker, at one level whatever the distance, even when its boom is left to an earlier one's.
+ */
+export function impact(burst: boolean, pan: number, dist = 0, front = 1): void {
+  const ac = ctx()
+  if (!ac) return
+  if (!burst) hitMarker()
   // Strikes land up to 20 a second: one whole impact per IMPACT_GAP_S at most, the rest left to the flashes, so the
   // recordings never smear into noise (owner, 2026-12-16).
   if (ac.currentTime - lastImpact < IMPACT_GAP_S) return
@@ -404,7 +475,9 @@ export function impact(burst: boolean, pan: number): void {
   // The oldest gives way: let go of first, so its stop does not free the voice the new one now holds.
   if (stolen) { const old = impactStops[voice]; impactStops[voice] = null; old?.() }
   try {
-    const t = ac.currentTime, b = bus(ac, pan * 0.85, burst ? 0.55 : 0.8)
+    const tune = hitNow()
+    const level = (burst ? IMPACT_LEVEL.burst : IMPACT_LEVEL.strike) * hitLevel(dist, tune) * behindLevel(front)
+    const t = ac.currentTime, b = impactBus(ac, pan * 0.85, level, hitCutoff(dist, front, tune))
     const bufs = smashBuffersNow()
     const srcs: AudioScheduledSourceNode[] = []
     const play = (name: keyof typeof bufs, at: number, gain: number, rate: number): void => {

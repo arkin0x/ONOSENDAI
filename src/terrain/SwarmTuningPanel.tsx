@@ -54,6 +54,7 @@ export function SwarmTuningPanel(): JSX.Element | null {
   const scatter = useSwarmTuning((s) => s.scatter)
   const panel = useSwarmTuning((s) => s.panel)
   const kick = useSwarmTuning((s) => s.kick)
+  const hit = useSwarmTuning((s) => s.hit)
   const card = useRef<HTMLDivElement>(null)
   useCardRoom(card, open && pod)
   if (!pod || !swarmGranted()) return null
@@ -69,7 +70,7 @@ export function SwarmTuningPanel(): JSX.Element | null {
           {/* The sliders scroll inside the card (its line stays put); WALL and RESET stay at its foot. */}
           <div className="swarm-tune__rows">
           {TUNING_SLIDERS.map((sl) => {
-            const value = sl.key === 'scatter' ? scatter : sl.key in panel ? panel[sl.key as keyof typeof panel] : sl.key in kick ? kick[sl.key as keyof typeof kick] : tuning[sl.key as keyof typeof tuning]
+            const value = sl.key === 'scatter' ? scatter : sl.key in panel ? panel[sl.key as keyof typeof panel] : sl.key in kick ? kick[sl.key as keyof typeof kick] : sl.key in hit ? hit[sl.key as keyof typeof hit] : tuning[sl.key as keyof typeof tuning]
             return (
               <label key={sl.key} className="swarm-tune__row">
                 <span className="swarm-tune__name">{sl.label}</span>

@@ -51,7 +51,7 @@ import { useBenchResolved } from './heldSize'
 import { readGlow, withGlow, withPointSize, type Glow } from 'sno-core/glow'
 import { drawnFace, withFace, type FaceMode } from 'sno-core/face'
 import { GLOW_START, suggestedGlowStyle } from '../lib/pointGlow'
-import { markCameSealed, noTable, rekeyCarried, signedTableOnly, takeIntoKeeping, you } from '../lib/carried'
+import { authorOf, markCameSealed, noTable, rekeyCarried, signedTableOnly, takeIntoKeeping, you } from '../lib/carried'
 import { planPieces } from '../lib/piecePlan'
 import { useToast } from './useToast'
 import { pieceKeysFor, pieceWasOpened } from '../lib/pieceKeys'
@@ -2756,9 +2756,9 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
     takeShard: async (model, fetch) => {
       const me = you()
       // Whose pieces count: the event's it was read from, or yours for a model with no author, as a row of your own
-      // carries none (lib/carried.ts authorOf). Without this, COPY on your own split build brought no pieces: the copy
-      // named the pieces sealed under the first bag's key, and every place it was hidden again drew placeholders.
-      const author = model.author ?? me
+      // carries none (authorOf). Without this, COPY on your own split build brought no pieces: the copy named the
+      // pieces sealed under the first bag's key, and every place it was hidden again drew placeholders.
+      const author = authorOf(model)
       let parent: ShardModel = model
       const pieces: ShardModel[] = []
       let missing = 0

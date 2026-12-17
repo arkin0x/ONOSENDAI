@@ -395,17 +395,38 @@ describe('a copy of your own placed split build (COPY on its card)', () => {
     // You, as the app knows you (store/localObjects.ts wires it).
     setLocalAuthor(() => me())
     try {
-      await copyAndHideAgain()
+      await copyAndHideAgain(false)
+    } finally {
+      setLocalAuthor(null)
+    }
+  })
+
+  it('after a restart too: the piece is opened from the relay with the key noted from your row, and comes with the copy', async () => {
+    setLocalAuthor(() => me())
+    try {
+      await copyAndHideAgain(true)
     } finally {
       setLocalAuthor(null)
     }
   })
 })
 
-/** The owner's hovercraft (2026-12-16): a split build hidden, COPY on its card, the copy hidden in another bag, read there. */
-async function copyAndHideAgain(): Promise<void> {
+/**
+ * The owner's hovercraft (2026-12-16): a split build hidden, COPY on its card, the copy hidden in another bag, read
+ * there. With `restart`, nothing this session sealed or opened is held at COPY: the row's key is noted again from
+ * the stored rows, as at a load, and the piece is opened from the relay with it.
+ */
+async function copyAndHideAgain(restart: boolean): Promise<void> {
   await hide(parentOf([ref(NORTH)]), [piece('North half', 2000, NORTH)])
   const first = splitRow()
+  if (restart) {
+    freshReader(first.pieces!)
+    forgetSealedState()
+    // The rows as a load reads them back: new objects, whose keys are noted again (useShards notePiecesOf).
+    useShards.setState({ mine: S().mine.map((d) => ({ ...d })) })
+    expect(pieceKeysFor(first.pieces![0])).toEqual([first.keyHex])
+    expect(pieceWasOpened(first.pieces![0])).toBe(false)
+  }
   // The card's COPY hands over the world item's shard: your own row's, which carries no author.
   const item = S().worldItems().find((w) => w.key === first.eventId)!
   expect(item.shard!.author).toBeUndefined()

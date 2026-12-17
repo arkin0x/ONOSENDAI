@@ -10,15 +10,20 @@
 
 import inspector from 'node:inspector'
 import { describe, expect, it } from 'vitest'
-import { Camera, Color, Mesh, MeshBasicMaterial, UnsignedByteType, HalfFloatType, Vector2, type WebGLRenderTarget } from 'three'
+import { Camera, Color, InstancedBufferGeometry, Mesh, MeshBasicMaterial, UnsignedByteType, HalfFloatType, Vector2, Vector4, type ShaderMaterial, type WebGLRenderTarget } from 'three'
 import {
-  buildNebulaPuffs, hash01, JITTER, makeNoise, MERGED_GROW, MERGED_LIGHT, NEBULA_COLOURS, NEBULA_PUFFS, NEBULA_TIERS, nebulaSide, nebulaTier,
-  NOISE_SIZE, PUFF_STRIDE,
+  buildNebulaPuffs, hash01, JITTER, makeNoise, MERGED_GROW, MERGED_LIGHT, NEBULA_COLOURS, NEBULA_PUFFS, NEBULA_TIERS, nebulaColour, nebulaSide, nebulaTier,
+  NOISE_SIZE, PUFF_STRIDE, PUFF_VERTEX,
 } from '../nebulaPuffs'
 import {
-  BLOOM_BLIND_ALPHA, NEAR_VIEW, NEAR_WALK, disposeNebulaRig, drawNebulaBuffer, LOW_PRECISION_SCALE, NEBULA_DIV, NEBULA_LAYER, NEBULA_ORDER, NEBULA_PRIORITY, newNebulaRig, QUAD,
+  ballOf, BLOOM_BLIND_ALPHA, FAR_BUDGET, FAR_DIM, farKeep, puffMaterial, LAST_FADE, NEAR_VIEW, NEAR_WALK, disposeNebulaRig, drawNebulaBuffer, LOW_PRECISION_SCALE, NEBULA_DIV, NEBULA_FRONT, NEBULA_FRONT_ORDER, NEBULA_LAYER, NEBULA_ORDER,
+  NEBULA_PRIORITY, newNebulaRig, ONLY_FADE, OUT_FADE, QUAD, shellOf,
   type NebulaRenderer,
 } from '../nebulaDraw'
+import { FAR_LIGHT, FAR_MIN_TIER, farOptions } from '../TerrainNebula'
+import { farCentre, farLevels, NEBULA_FAR_LEVELS } from '../../hooks/useNebulaFar'
+import { MAX_SCALE_EXP } from '../../lib/space'
+import { MARK_ORDER, OVERLAY_ORDER } from '../shardFaces'
 import { UNKNOWN } from '../../lib/terrainUnknown'
 import type { Position, ViewAxes } from '../../lib/space'
 import { BG } from '../../lib/palette'
@@ -96,18 +101,66 @@ describe('the ruled tiers', () => {
     expect(Math.round(oneIn[4] / 10) * 10).toBe(32770)
   })
 
-  it('colour blue low and red high, deep at the faint end and paler at the core, every channel in range', () => {
-    for (const end of ['faint', 'core'] as const) {
-      const b = NEBULA_COLOURS.blue[end], r = NEBULA_COLOURS.red[end]
-      expect(b[2]).toBeGreaterThan(b[0])
-      expect(b[2]).toBeGreaterThan(b[1])
-      expect(r[0]).toBeGreaterThan(r[1])
-      expect(r[0]).toBeGreaterThan(r[2])
-      for (const c of [...b, ...r]) { expect(c).toBeGreaterThanOrEqual(0); expect(c).toBeLessThanOrEqual(1) }
+  it('colour strong as the deep full hue and weak as a light tint of it, never white (owner, 2026-12-16: "A light blue to a full blue. A light red or pink to a full red.")', () => {
+    // How much of its hue a colour is on the screen (sRGB, where a linear third reads as nearly two thirds): 1 the pure
+    // hue, 0 grey or white.
+    const srgb = (v: number): number => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)
+    const purity = (c: readonly number[]): number => 1 - Math.min(...c.map(srgb)) / Math.max(...c.map(srgb))
+    for (const side of [-1, 1] as const) {
+      const hue = side < 0 ? 2 : 0
+      let last = -1
+      for (let tier = 1; tier <= 4; tier++) {
+        const c = nebulaColour(tier, side)
+        for (const v of c) { expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(1) }
+        // Its own hue at full, the brightest channel, at every tier: blue blue, red red.
+        expect(c[hue]).toBe(1)
+        expect(Math.max(...c)).toBe(c[hue])
+        // Deeper with every tier.
+        expect(purity(c)).toBeGreaterThan(last)
+        last = purity(c)
+        // Never toward white: on the screen the other channels at most about half of the hue's, even the faintest,
+        // and still so a tenth as bright (a dim tint must not read grey).
+        expect(purity(c)).toBeGreaterThan(0.5)
+        expect(purity(c.map((v) => v * 0.1))).toBeGreaterThan(0.5)
+      }
+      // The core is the full hue: almost nothing of the others.
+      expect(purity(nebulaColour(4, side))).toBeGreaterThan(0.9)
+      // The faint haze is a light tint: a good share of the other channels, so it reads light, not deep.
+      expect(purity(nebulaColour(1, side))).toBeLessThan(0.7)
+      // A merged group's mean tier sits between its whole tiers.
+      const mid = purity(nebulaColour(2.5, side))
+      expect(mid).toBeGreaterThan(purity(nebulaColour(2, side)))
+      expect(mid).toBeLessThan(purity(nebulaColour(3, side)))
     }
-    // The core is paler (more of its weakest channel) than the faint end.
-    expect(NEBULA_COLOURS.blue.core[0]).toBeGreaterThan(NEBULA_COLOURS.blue.faint[0])
-    expect(NEBULA_COLOURS.red.core[1]).toBeGreaterThan(NEBULA_COLOURS.red.faint[1])
+    // Light blue leans to sky, not lavender; pink leans to rose, not orange.
+    expect(NEBULA_COLOURS.blue.faint[1]).toBeGreaterThan(NEBULA_COLOURS.blue.faint[0])
+    expect(NEBULA_COLOURS.red.faint[2]).toBeGreaterThan(NEBULA_COLOURS.red.faint[1])
+    // The ends are the table's.
+    expect(nebulaColour(1, -1)).toEqual([...NEBULA_COLOURS.blue.faint])
+    expect(nebulaColour(4, 1)).toEqual([...NEBULA_COLOURS.red.core])
+    // The shader mixes the same way: tint at tier 1 to full at 4, straight.
+    expect(PUFF_VERTEX).toContain('float t = clamp((level - 1.0) / 3.0, 0.0, 1.0);')
+    expect(PUFF_VERTEX).toContain('mix(uBlueFaint, uBlueCore, t) : mix(uRedFaint, uRedCore, t)')
+  })
+
+  it('every darkening (the shells, the fog, the births, the near fade) scales a puff\'s light, never its colour, so its tier reads at any distance', () => {
+    // The colour is set once, from the tier, and only ever multiplied by one light: no darkening reaches the mix.
+    const body = PUFF_VERTEX.slice(PUFF_VERTEX.indexOf('void main()'))
+    expect(body.match(/vColour = /g)).toHaveLength(1)
+    expect(body).toContain('vColour = colour * light;')
+    expect(body).toContain('float light = mix(uLight[il], uLight[ih], f) * boost * fade;')
+    for (const d of ['uShell', 'uDistance', 'uFog', 'uNearFade', 'uClear', 'grow']) expect(body).toMatch(new RegExp(`fade \\*?=[^;]*${d}`))
+    // At any darkness, a weak cloud and a strong one keep their own mix of channels (linear, before the screen's
+    // curve), so stay apart.
+    for (const dark of [1, 0.5, 0.1, 0.01]) {
+      for (const side of [-1, 1] as const) {
+        const weak = nebulaColour(1, side).map((v) => v * dark), strong = nebulaColour(4, side).map((v) => v * dark)
+        const purity = (c: number[]): number => 1 - Math.min(...c) / Math.max(...c)
+        expect(purity(weak)).toBeCloseTo(purity(nebulaColour(1, side)), 9)
+        expect(purity(strong)).toBeCloseTo(purity(nebulaColour(4, side)), 9)
+        expect(purity(strong) - purity(weak)).toBeGreaterThan(0.1)
+      }
+    }
   })
 
   it('grow brighter, wider and lumpier with the tier', () => {
@@ -268,6 +321,96 @@ describe('the puffs a volume becomes', () => {
   })
 })
 
+describe('the far cloud (owner, 2026-12-16: "I\'d like to see them from a greater distance")', () => {
+  const smooth = (a: number, b: number, x: number): number => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+  /** A level's weight at `rim` render cells from the cursor, as PUFF_VERTEX takes it from its shell. */
+  const weight = (s: Vector4, rim: number): number => smooth(s.x, s.y, rim) * (1 - smooth(s.z, s.w, rim))
+
+  it('reaches 16 times as far as the volume in four coarser levels, none past the coarsest zoom, each centred on its own cell', () => {
+    expect(NEBULA_FAR_LEVELS).toBe(4)
+    expect(farLevels(0)).toEqual([1, 2, 3, 4])
+    expect(farLevels(MAX_SCALE_EXP - 2)).toEqual([1, 2])
+    expect(farLevels(MAX_SCALE_EXP)).toEqual([])
+    expect(farCentre({ x: 1037n, y: 2048n, z: 3071n }, 4)).toEqual({ x: 1024n, y: 2048n, z: 3056n })
+  })
+
+  it('hands each level on to the next whole: wherever two levels overlap their light adds to one, and the outermost goes out to black', () => {
+    for (const top of [1, 2, 4]) {
+      const shells = Array.from({ length: top + 1 }, (_, l) => shellOf(l, top, R, new Vector4()))
+      for (let rim = 0; rim <= R * 2 ** top * 1.2; rim += 0.25) {
+        const sum = shells.reduce((t, s) => t + weight(s, rim), 0)
+        const edge = R * 2 ** top
+        if (rim < edge * LAST_FADE[0]) expect(sum, `top ${top}, rim ${rim}`).toBeCloseTo(1, 9)
+        if (rim >= edge * LAST_FADE[1]) expect(sum).toBe(0)
+        expect(sum).toBeLessThanOrEqual(1 + 1e-9)
+      }
+      // The volume is whole round you; the last level is gone before its ball's edge, whose middle may be its cell's width off yours.
+      expect(weight(shells[0], 0)).toBe(1)
+      expect(LAST_FADE[1] * R * 2 ** top + Math.sqrt(3) * 2 ** top).toBeLessThan(R * 2 ** top)
+      expect(OUT_FADE[1] * R * 2 ** top + Math.sqrt(3) * 2 ** top).toBeLessThan(R * 2 ** top)
+      expect(ballOf(top, R)).toBeGreaterThan(R * 2 ** top)
+    }
+    // With no far level the volume fades as it always did, with the dots.
+    expect(shellOf(0, 0, R, new Vector4()).toArray()).toEqual([-2, -1, R * ONLY_FADE[0], R * ONLY_FADE[1]])
+  })
+
+  it('a far level\'s puffs are its cells\' width apart and wide, and carry that much more light, at most two to a cell', () => {
+    const v = volumeOf((x, y, z) => (x === 1003n && y === 2000n && z === 3000n ? 16 : 8))
+    const near = puffsOf(buildNebulaPuffs(v, () => 0))
+    const far = puffsOf(buildNebulaPuffs(v, () => 0, farOptions(3)))
+    expect(near).toHaveLength(NEBULA_PUFFS[4].puffs)
+    expect(far).toHaveLength(2)
+    expect([far[0].x, far[0].y, far[0].z]).toEqual([3 * 8, 0, 0])
+    expect(far[0].radius).toBeCloseTo(near[0].radius * 8, 4)
+    expect(far[0].boost).toBeCloseTo(near[0].boost * 8 * FAR_LIGHT, 4)
+    expect(far.every((q) => q.side === 1 && q.level === 4)).toBe(true)
+  })
+
+  it('from afar only the deeper cloud: a faint cell, or a merged group faint on the whole, makes no far puff; the near volume keeps them', () => {
+    expect(FAR_MIN_TIER).toBe(2)
+    expect(FAR_LIGHT).toBeGreaterThan(0.1)
+    expect(FAR_LIGHT).toBeLessThan(0.6)
+    // One faint cell (K 3, tier 1) and one soft (K 2, tier 2), apart.
+    const v = volumeOf((x, y, z) => (x === 1003n && y === 2000n && z === 3000n ? 3 : x === 997n && y === 2000n && z === 3000n ? 2 : 8))
+    const near = puffsOf(buildNebulaPuffs(v, () => 0))
+    const far = puffsOf(buildNebulaPuffs(v, () => 0, farOptions(2)))
+    expect(near.some((q) => q.level === 1)).toBe(true)
+    expect(near.some((q) => q.level === 2)).toBe(true)
+    expect(far.length).toBeGreaterThan(0)
+    expect(far.every((q) => q.level === 2)).toBe(true)
+    // A whole group of faint cells merges near, and is left out far.
+    const faint = volumeOf(() => 3)
+    expect(buildNebulaPuffs(faint, () => 0).merged).toBeGreaterThan(0)
+    expect(buildNebulaPuffs(faint, () => 0, farOptions(2)).count).toBe(0)
+  })
+
+  it('past the volume round you the cloud darkens with distance from your cursor, the far levels\' with it', () => {
+    expect(FAR_DIM).toBeGreaterThan(1)
+    expect(PUFF_VERTEX).toContain('fade *= pow(min(1.0, uDistance.x / max(rim, 1e-3)), uDistance.y);')
+    const m = puffMaterial(1, R)
+    expect((m.uniforms.uDistance.value as Vector2).toArray()).toEqual([R, FAR_DIM])
+    m.dispose()
+  })
+
+  it('when the far cloud is all round draws only a share of its puffs, the same ones every frame, never fewer of the near cloud\'s', () => {
+    expect(farKeep(0)).toBe(1)
+    expect(farKeep(FAR_BUDGET)).toBe(1)
+    expect(farKeep(FAR_BUDGET * 4)).toBeCloseTo(0.25, 9)
+    // Left out by its own seed (a collapsed quad, no pixels), its light untouched.
+    expect(PUFF_VERTEX).toContain('float r = light > 0.002 && fract(seed * 91.7) < uFarKeep ? radius : 0.0;')
+    expect(PUFF_VERTEX).not.toMatch(/fade \*?=[^;]*uFarKeep/)
+    const rig = newNebulaRig(R)
+    const { gl } = fakeRenderer(undefined, true, false)
+    const { puffs, composite } = meshes()
+    const farGeometry = new InstancedBufferGeometry()
+    farGeometry.instanceCount = FAR_BUDGET * 2
+    const far = new Mesh(farGeometry, new MeshBasicMaterial()); far.userData.nebulaLevel = 3
+    drawNebulaBuffer(rig, gl, new Camera(), 0, [puffs, far], composite, 1)
+    expect((puffs.material as unknown as ShaderMaterial).uniforms.uFarKeep.value).toBe(1)
+    expect((far.material as unknown as ShaderMaterial).uniforms.uFarKeep.value).toBeCloseTo(0.5, 9)
+  })
+})
+
 describe('the noise', () => {
   it('is made once to a fixed size, the same every time, with real variation in both layers', () => {
     const a = makeNoise(), b = makeNoise()
@@ -309,7 +452,10 @@ function meshes() {
   const composite = new Mesh(QUAD, new MeshBasicMaterial())
   composite.name = 'composite'
   composite.visible = false
-  return { puffs, composite }
+  const front = new Mesh(QUAD, new MeshBasicMaterial())
+  front.name = 'front'
+  front.visible = false
+  return { puffs, composite, front }
 }
 
 /** What `run` allocated in KB, by V8's sampling heap profiler (as frameAlloc.test.ts). */
@@ -333,6 +479,9 @@ async function allocatedKb(run: () => void): Promise<number> {
 describe('a frame of the nebula', () => {
   it('draws first of everything, from a layer the view never draws, after every camera pose and before the composer', () => {
     expect(NEBULA_ORDER).toBeLessThan(-10) // under the hyperspace cone's -10, the lowest order in the scene
+    // Its front lay after every face, see-through or sorted with them, dot and overlay; before the marks and the cursor.
+    expect(NEBULA_FRONT_ORDER).toBeGreaterThan(OVERLAY_ORDER)
+    expect(NEBULA_FRONT_ORDER).toBeLessThan(MARK_ORDER)
     expect(NEBULA_LAYER).not.toBe(0)
     expect(NEBULA_PRIORITY).toBeGreaterThan(0.95) // SmashKick's shake
     expect(NEBULA_PRIORITY).toBeLessThan(1) // the composer
@@ -404,6 +553,63 @@ describe('a frame of the nebula', () => {
     expect(rig.gpu).toBeNull()
   })
 
+  it('in front of a shard or a block, lays a share of the cloud again after everything opaque, at the cloud\'s depth; in the open the two add to the whole', () => {
+    const rig = newNebulaRig(R)
+    const { gl } = fakeRenderer()
+    const { puffs, composite, front } = meshes()
+    drawNebulaBuffer(rig, gl, new Camera(), 0, puffs, composite, 12, 0, front)
+    const g = rig.gpu!
+    expect(front.visible).toBe(true)
+    expect(front.material).toBe(g.front)
+    // Dimmed, not hidden: enough that its colour reads, quiet enough that a built chunk is not fogged.
+    expect(NEBULA_FRONT).toBeGreaterThanOrEqual(0.3)
+    expect(NEBULA_FRONT).toBeLessThanOrEqual(0.5)
+    expect(g.front.uniforms.uFront.value).toBe(NEBULA_FRONT)
+    expect(g.composite.uniforms.uKeep.value).toBeCloseTo(1 - NEBULA_FRONT, 9)
+    // Drawn after every opaque thing (three's transparent queue), tested against their depth, writing none.
+    expect(g.front.transparent).toBe(true)
+    expect(g.front.depthTest).toBe(true)
+    expect(g.front.depthWrite).toBe(false)
+    expect(g.composite.transparent).toBe(false)
+    // Both read the same buffer and cover the same ball.
+    expect(g.front.uniforms.uNebula.value).toBe(g.target.texture)
+    expect(g.front.uniforms.uBallRadius.value).toBe(g.composite.uniforms.uBallRadius.value)
+    expect(g.front.userData.ambient).toBe(true)
+    // Without a front composite (or with no cloud), the first carries the whole cloud, as before.
+    drawNebulaBuffer(rig, gl, new Camera(), 0, puffs, composite, 12, 0, null)
+    expect(g.composite.uniforms.uKeep.value).toBe(1)
+    drawNebulaBuffer(rig, gl, new Camera(), 0, puffs, composite, 0, 0, front)
+    expect(front.visible).toBe(false)
+    expect(composite.visible).toBe(false)
+  })
+
+  it('draws every level\'s puffs, each with its own shell round the cursor, and darkens them by the scene\'s fog', () => {
+    const rig = newNebulaRig(R)
+    const { gl, calls } = fakeRenderer()
+    const { puffs, composite } = meshes()
+    const far1 = new Mesh(QUAD, new MeshBasicMaterial()); far1.name = 'far1'; far1.userData.nebulaLevel = 1
+    const far3 = new Mesh(QUAD, new MeshBasicMaterial()); far3.name = 'far3'; far3.userData.nebulaLevel = 3
+    composite.position.set(4, 5, 6)
+    drawNebulaBuffer(rig, gl, new Camera(), 0, [puffs, far1, far3], composite, 30, 0, null, { near: 80, far: 250 })
+    expect(calls).toEqual(['target', 'clear', 'render:puffs:true', 'render:far1:true', 'render:far3:true', 'screen'])
+    const g = rig.gpu!
+    expect(puffs.material).toBe(g.puffs)
+    for (const [m, l] of [[puffs, 0], [far1, 1], [far3, 3]] as const) {
+      const u = (m.material as unknown as typeof g.puffs).uniforms
+      expect(m.material).toBe(g.levels[l])
+      // Level 3 is the outermost here, so it goes out to black; the others hand on.
+      expect((u.uShell.value as Vector4).toArray()).toEqual(shellOf(l, 3, R, new Vector4()).toArray())
+      expect(u.uCentre.value.toArray()).toEqual([4, 5, 6])
+      expect(u.uFog.value.toArray()).toEqual([80, 250])
+    }
+    expect(new Set([puffs.material, far1.material, far3.material]).size).toBe(3)
+    expect(g.composite.uniforms.uBallRadius.value).toBe(ballOf(3, R))
+    // No fog in the scene: nothing darkened by it.
+    drawNebulaBuffer(rig, gl, new Camera(), 0, [puffs], composite, 30)
+    expect(g.puffs.uniforms.uFog.value.x).toBeGreaterThan(1e6)
+    expect(g.composite.uniforms.uBallRadius.value).toBe(ballOf(0, R))
+  })
+
   it('follows the view\'s size', () => {
     const rig = newNebulaRig(R)
     const r = fakeRenderer({ x: 1440, y: 900 })
@@ -424,22 +630,30 @@ describe('a frame of the nebula', () => {
     expect(rig.gpu!.composite.uniforms.uMark.value).toBe(0)
     expect((rig.gpu!.composite.uniforms.uFloor.value as Color).getHex()).toBe(new Color(BG).getHex())
     expect(rig.gpu!.puffs.uniforms.uLight.value).toEqual(NEBULA_PUFFS.map((p) => p.light * LOW_PRECISION_SCALE))
+    // Its alpha cannot carry the cloud's depth: no front composite, the cloud behind everything as before.
+    const { front } = meshes()
+    drawNebulaBuffer(rig, gl, new Camera(), 0, puffs, composite, 1, 0, front)
+    expect(front.visible).toBe(false)
+    expect(rig.gpu!.composite.uniforms.uKeep.value).toBe(1)
   })
 
   it('allocates nothing frame to frame', async () => {
     const rig = newNebulaRig(R)
     const { gl } = fakeRenderer(undefined, true, false)
-    const { puffs, composite } = meshes()
+    const { puffs, composite, front } = meshes()
+    const far = new Mesh(QUAD, new MeshBasicMaterial()); far.userData.nebulaLevel = 2
+    const list = [puffs, far]
+    const fog = { near: 80, far: 250 }
     const camera = new Camera()
     // Warm it until V8 has optimised it: before that, the interpreter boxes every fractional number it touches,
     // which is V8's own cost for a few hundred frames after load, not the frame's.
-    for (let i = 0; i < 6000; i++) drawNebulaBuffer(rig, gl, camera, i, puffs, composite, 40)
+    for (let i = 0; i < 6000; i++) drawNebulaBuffer(rig, gl, camera, i, list, composite, 40, 0, front, fog)
     await allocatedKb(() => {})
     // The least of five runs: the sampling profiler only over-counts (another test's or the runner's work landing in
     // the window on a loaded machine), so the floor is the frame's own cost.
     let kb = Infinity
     for (let run = 0; run < 5; run++) {
-      kb = Math.min(kb, await allocatedKb(() => { for (let i = 0; i < 4000; i++) drawNebulaBuffer(rig, gl, camera, i, puffs, composite, 40) }))
+      kb = Math.min(kb, await allocatedKb(() => { for (let i = 0; i < 4000; i++) drawNebulaBuffer(rig, gl, camera, i, list, composite, 40, 0, front, fog) }))
     }
     const perFrame = (kb * 1024) / 4000
     expect(perFrame).toBeLessThan(64)

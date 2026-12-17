@@ -103,6 +103,11 @@ const terrainWorkers: Worker[] = []
  */
 const terrainIdle: boolean[] = []
 const runQueue: RunRequest[] = []
+/**
+ * Runs that wait for runQueue to be empty: the far nebula's samples
+ * (hooks/useNebulaFar.ts), which must never hold back the terrain round you.
+ */
+const backQueue: RunRequest[] = []
 /** The id of the run each worker is on, so a worker that throws can say which run it lost. */
 const terrainRunning: (number | null)[] = []
 /** Whether each worker has said it loaded (terrain.worker.ts TerrainReady): one that errors before it has never loaded, its file gone with a deploy. */
@@ -147,7 +152,7 @@ let lastLoadFailure = 0
 let retireTimer: ReturnType<typeof setTimeout> | null = null
 
 function poolIdle(): boolean {
-  return runQueue.length === 0 && terrainIdle.every(Boolean)
+  return runQueue.length === 0 && backQueue.length === 0 && terrainIdle.every(Boolean)
 }
 
 /**
@@ -259,8 +264,9 @@ export function getTerrainWorkers(): Worker[] {
           // wedge. The whole pool goes, every run out or queued is given back,
           // and the next run starts a new pool. A file gone with a deploy means
           // a newer build: the version gate is asked now, so the page says so.
-          const lost = [...terrainRunning.filter((id): id is number => id !== null), ...runQueue.map((r) => r.id)]
+          const lost = [...terrainRunning.filter((id): id is number => id !== null), ...runQueue.map((r) => r.id), ...backQueue.map((r) => r.id)]
           runQueue.length = 0
+          backQueue.length = 0
           dropPool()
           loadFailures++
           lastLoadFailure = Date.now()
@@ -284,11 +290,11 @@ export function getTerrainWorkers(): Worker[] {
   return terrainWorkers
 }
 
-/** Hand queued runs to whichever workers are free. */
+/** Hand queued runs to whichever workers are free: the terrain round you first, the far nebula's only after it. */
 function pumpRunQueue(): void {
-  for (let i = 0; i < terrainWorkers.length && runQueue.length > 0; i++) {
+  for (let i = 0; i < terrainWorkers.length && runQueue.length + backQueue.length > 0; i++) {
     if (!terrainIdle[i]) continue
-    const run = runQueue.shift()!
+    const run = runQueue.length > 0 ? runQueue.shift()! : backQueue.shift()!
     terrainIdle[i] = false
     terrainRunning[i] = run.id
     terrainWorkers[i].postMessage(run)
@@ -313,8 +319,11 @@ export function postProof(request: ProofRequest): void {
   sendProof()
 }
 
-/** Queue a run. Order is preserved: the first queued is the first started. */
-export function postRun(request: RunRequest): void {
+/**
+ * Queue a run. Order is preserved: the first queued is the first started. A
+ * `background` run starts only when no other run is waiting.
+ */
+export function postRun(request: RunRequest, background = false): void {
   if (retireTimer !== null) { clearTimeout(retireTimer); retireTimer = null }
   // Pools that keep failing to load are not started again on every move: a
   // minute's rest after the third in a row, the run given back meanwhile.
@@ -323,7 +332,7 @@ export function postRun(request: RunRequest): void {
     return
   }
   getTerrainWorkers()
-  runQueue.push(request)
+  ;(background ? backQueue : runQueue).push(request)
   pumpRunQueue()
 }
 
@@ -331,14 +340,15 @@ export function postRun(request: RunRequest): void {
  * would otherwise sit ahead of what is now on screen. Runs already on a
  * worker carry on, and their answers are kept. */
 export function clearRunQueue(): void {
-  if (runQueue.length === 0) return
-  const dropped = runQueue.map((run) => run.id)
+  if (runQueue.length === 0 && backQueue.length === 0) return
+  const dropped = [...runQueue, ...backQueue].map((run) => run.id)
   runQueue.length = 0
+  backQueue.length = 0
   runDropHandler?.(dropped)
 }
 
 export function queuedRuns(): number {
-  return runQueue.length
+  return runQueue.length + backQueue.length
 }
 
 export type { RunRequest, RunResponse, ProofMode, ProofRequest, ProofResponse }

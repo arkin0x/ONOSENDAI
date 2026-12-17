@@ -207,9 +207,10 @@ function attachOnce(): void {
  *
  * `keys`, when given, is blockKey of each of the run's cells in order, from a
  * caller that already has them; it is kept, not copied. Without it they are
- * worked out here.
+ * worked out here. A `background` run waits for every other (lib/workers.ts
+ * postRun).
  */
-export function requestRun(spec: RunSpec, keys?: readonly string[]): void {
+export function requestRun(spec: RunSpec, keys?: readonly string[], background = false): void {
   attachOnce()
 
   const key = runKey(spec)
@@ -221,7 +222,7 @@ export function requestRun(spec: RunSpec, keys?: readonly string[]): void {
 
   const id = ++nextRunId
   runsById.set(id, { key, keys: cellKeys })
-  postRun({ id, ...spec } as RunRequest)
+  postRun({ id, ...spec } as RunRequest, background)
 }
 
 export function inflightRuns(): number {

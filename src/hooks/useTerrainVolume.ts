@@ -115,8 +115,12 @@ export interface VolumeLayout {
  * Chromium with the real workers, this halved the terrain's main-thread time
  * again after hex keys (570 ms to 311 ms; flushes 70 ms to 17 ms), and the
  * volumes came out byte for byte the same (2026-10-20, numbers in the PR).
+ *
+ * `ball` lays out only the cells within VOLUME_RADIUS of the centre, about
+ * half the cube (the far nebula's, hooks/useNebulaFar.ts); the rest stay
+ * UNKNOWN and are never asked for.
  */
-export function layoutVolume(centre: Position, axes: ViewAxes, scaleExp: number, plane: Plane): VolumeLayout {
+export function layoutVolume(centre: Position, axes: ViewAxes, scaleExp: number, plane: Plane, ball = false): VolumeLayout {
   const R = VOLUME_RADIUS
   const N = VOLUME_SIZE
   const step = stepFor(scaleExp)
@@ -143,12 +147,17 @@ export function layoutVolume(centre: Position, axes: ViewAxes, scaleExp: number,
 
   for (const depth of order) {
     for (const row of order) {
+      // `ball`: only the cells within R of the middle (the far nebula's, hooks/useNebulaFar.ts, which draws nothing
+      // past its ball), about half the cube's; a row that misses the ball is no row at all.
+      const reach = ball ? R * R - depth * depth - row * row : 0
+      if (reach < 0) continue
+      const half = ball ? Math.floor(Math.sqrt(reach)) : R
       rowFirst[rowCell.length] = segments
-      const p = cellAt(centre, axes, step, -R, row, depth)
+      const p = cellAt(centre, axes, step, -half, row, depth)
       const first = ((depth + R) * N + (row + R)) * N
       let lastBlock: bigint | null = null
 
-      for (let col = 0; col < N; col++, p[right] += rightStep) {
+      for (let col = R - half; col <= R + half; col++, p[right] += rightStep) {
         const block = p[right] >> BLOCK_BITS
         if (block === lastBlock) {
           cells[segments - 1]++
@@ -166,7 +175,7 @@ export function layoutVolume(centre: Position, axes: ViewAxes, scaleExp: number,
   rowFirst[rowCell.length] = segments
 
   return {
-    plane, right, stride, ascending: axes.right.dir > 0, rowFirst, rowCell,
+    plane, right, stride, ascending: axes.right.dir > 0, rowFirst: ball ? rowFirst.slice(0, rowCell.length + 1) : rowFirst, rowCell,
     keys, blocks, at, cells,
     known: new Uint8Array(segments),
     values: new Uint8Array(N * N * N).fill(UNKNOWN),
@@ -184,8 +193,11 @@ export function layoutVolume(centre: Position, axes: ViewAxes, scaleExp: number,
  * coordinate, so the value read then is the value any later read would give;
  * the one difference is a block evicted from the cache while on screen, which
  * stays drawn here rather than going dark and being asked for again.
+ *
+ * `background` asks for its blocks behind every other run (the far nebula's,
+ * hooks/useNebulaFar.ts), so they never hold back the terrain round you.
  */
-export function readVolume(layout: VolumeLayout): Uint8Array {
+export function readVolume(layout: VolumeLayout, background = false): Uint8Array {
   const { keys, blocks, at, cells, known, rowFirst, stride, right, plane } = layout
   let values: Uint8Array | null = null
 
@@ -226,7 +238,7 @@ export function readVolume(layout: VolumeLayout): Uint8Array {
           step: stride,
           count: i - start,
           plane,
-        }, wanted.slice(start, i).map((w) => keys[w]))
+        }, wanted.slice(start, i).map((w) => keys[w]), background)
         start = i
       }
     }

@@ -39,7 +39,7 @@ const fake = vi.hoisted(() => {
   return { state }
 })
 
-const { LOAD_FAILURES_BEFORE_REST, LOAD_REST_MS, TERRAIN_IDLE_MS, postRun, setRunDropHandler, setRunResultHandler, terrainWorkersAlive } = await import('../workers')
+const { LOAD_FAILURES_BEFORE_REST, LOAD_REST_MS, TERRAIN_IDLE_MS, clearRunQueue, postRun, queuedRuns, setRunDropHandler, setRunResultHandler, terrainWorkersAlive } = await import('../workers')
 const { useVersionGate } = await import('../versionGate')
 
 const run = (id: number) => ({ id, originX: 0n, originY: 0n, originZ: 0n, axis: 'x' as const, step: 1n, count: 2, plane: 0 as const })
@@ -161,6 +161,32 @@ describe('the terrain pool', () => {
     expect(terrainWorkersAlive()).toBe(2)
     b.answer()
     expect(answered).toEqual([51])
+    setRunDropHandler(null)
+    vi.advanceTimersByTime(TERRAIN_IDLE_MS)
+  })
+
+  it('a background run (the far nebula\'s) waits behind every other, even one asked for after it, and a clear drops it too', () => {
+    // Two workers: the first two runs start at once, whatever they are.
+    postRun(run(80), true); postRun(run(81), true)
+    postRun(run(82), true); postRun(run(83), true)
+    postRun(run(84)); postRun(run(85))
+    expect(queuedRuns()).toBe(4)
+    for (const w of busy()) w.answer()
+    // The terrain round you's runs, asked for last, start first.
+    expect(busy().map((w) => w.running!.id).sort()).toEqual([84, 85])
+    for (const w of busy()) w.answer()
+    expect(busy().map((w) => w.running!.id).sort()).toEqual([82, 83])
+    for (const w of busy()) w.answer()
+    expect(answered).toEqual([80, 81, 84, 85, 82, 83])
+    expect(queuedRuns()).toBe(0)
+    // A clear (the view suspended) gives back the waiting background runs as well.
+    const dropped: number[] = []
+    setRunDropHandler((ids) => { dropped.push(...ids) })
+    postRun(run(86)); postRun(run(87)); postRun(run(88), true); postRun(run(89))
+    clearRunQueue()
+    expect(dropped.sort()).toEqual([88, 89])
+    expect(queuedRuns()).toBe(0)
+    for (const w of busy()) w.answer()
     setRunDropHandler(null)
     vi.advanceTimersByTime(TERRAIN_IDLE_MS)
   })

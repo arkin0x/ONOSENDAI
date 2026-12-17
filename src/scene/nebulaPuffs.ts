@@ -32,6 +32,13 @@
  * groups are aligned to the world's own cells, never to the volume, so a walk
  * that moves the volume finds every group as it was and nothing pops.
  *
+ * Pass 2 (owner, 2026-12-16): the faint haze is a light tint and the core
+ * the full hue (NEBULA_COLOURS); past the volume the same builder draws the
+ * far levels, coarser cells farther out (BuildOptions stride, boost,
+ * minTier; hooks/useNebulaFar.ts), darker with distance and fog but never
+ * another colour (PUFF_VERTEX); and a second lay of the buffer, at the
+ * cloud's own depth, dims what is behind the cloud (COMPOSITE_FRONT_FRAGMENT).
+ *
  * Nothing here reads or changes K, a proof, a move or the chain: it is drawing.
  */
 
@@ -60,16 +67,29 @@ export function nebulaSide(k: number): -1 | 0 | 1 {
 }
 
 /**
- * Colours, linear, at the faintest tier and at the core, per side. The faint
- * end is a deep, slightly dusty hue, the core is hotter and paler: what a
- * glowing gas cloud does as it thickens, and never a flat UI colour. Blue
- * leans cyan at its core, red leans to a warm rose, so the two sides stay
- * apart from the terrain dots' own navy and hot pink.
+ * Colours, linear, at the faintest tier and at the core, per side (owner,
+ * 2026-12-16: "I thought the deep red or blue nebulas were the strong ones
+ * and the lighter nebulas were the weak ones ... A light blue to a full blue.
+ * A light red or pink to a full red."). The faint haze is a light tint of
+ * its hue, light blue or pink; the core is the full hue, deep blue or deep
+ * red; the tiers between run from one to the other. Never toward white: the
+ * tint keeps its hue channel at full and the others low enough that, on the
+ * screen (sRGB), they stay under about half of it, dim or bright; and every
+ * darkening after this (the distance, the shoulder) scales all three
+ * channels alike, so a tier reads by its colour at any brightness.
  */
 export const NEBULA_COLOURS = {
-  blue: { faint: [0.03, 0.1, 0.75], core: [0.3, 0.62, 1.0] },
-  red: { faint: [0.7, 0.04, 0.1], core: [1.0, 0.45, 0.32] },
+  blue: { faint: [0.12, 0.38, 1.0], core: [0.007, 0.045, 1.0] },
+  red: { faint: [1.0, 0.15, 0.32], core: [1.0, 0.006, 0.012] },
 } as const
+
+/** A tier's (or a merged group's mean tier's) colour, linear, before any light: the faint tint at tier 1 to the full hue at 4. PUFF_VERTEX mixes it the same way. */
+export function nebulaColour(level: number, side: -1 | 1): [number, number, number] {
+  const t = Math.min(1, Math.max(0, (level - 1) / 3))
+  const c = side < 0 ? NEBULA_COLOURS.blue : NEBULA_COLOURS.red
+  // Weighted from both ends, so tier 1 is the tint and tier 4 the full colour exactly.
+  return [0, 1, 2].map((i) => c.faint[i] * (1 - t) + c.core[i] * t) as [number, number, number]
+}
 
 /**
  * How each tier is drawn: the radius of its puffs in cells, their light
@@ -143,8 +163,18 @@ function arraysFor(count: number): { puff: Float32Array; look: Float32Array } {
 export interface BuildOptions {
   /** Merge dense 2x2x2 groups into one puff (on in the app; off only to compare). */
   merge?: boolean
-  /** One puff per cell whatever its tier (off in the app; on only to compare). */
+  /** One puff per cell whatever its tier, and no merging (off in the app; on only to compare). */
   single?: boolean
+  /** Render cells per cell of this volume: 1 for the volume round you, 2^m for the far level m (hooks/useNebulaFar.ts). Places and radii are scaled by it. */
+  stride?: number
+  /** Light on every puff, times its own. */
+  boost?: number
+  /** At most this many puffs for a cell (the far levels' one), still merging. */
+  maxPuffs?: number
+  /** No puff within this many of this volume's cells of its middle: a far level's hole, where the level inside it draws. */
+  hole?: number
+  /** Cells below this tier (nebulaTier), and merged groups below it on the whole, are left out: the far levels keep only the stronger cloud. */
+  minTier?: number
 }
 
 /**
@@ -182,23 +212,34 @@ export function buildNebulaPuffs(volume: Pick<TerrainVolume, 'values' | 'radius'
   /** World index (low bits) of volume index i on screen axis s. */
   const worldAt = (s: number, i: number): number => wrap(base[s] + i * dirs[s])
 
-  // Past the volume's radius the ball fade has taken everything (PUFF_VERTEX), so nothing there is sent at all.
+  // Past the volume's radius the ball fade has taken everything (PUFF_VERTEX), so nothing there is sent at all; nor
+  // inside a far level's hole, which the level within draws.
   const reach2 = R * R
+  const hole2 = opts.hole && opts.hole > 0 ? opts.hole * opts.hole : -1
+  const stride = opts.stride ?? 1
+  const lightAll = opts.boost ?? 1
+  const minTier = opts.minTier ?? 1
+  // A cell's tier as this build counts it: 0 (no cloud) below minTier.
+  const tierOf = (k: number): number => {
+    const t = nebulaTier(k)
+    return t >= minTier ? t : 0
+  }
   const emit = (x: number, y: number, z: number, level: number, side: number, boost: number, seed: number, r: number, birth: number): void => {
-    if (x * x + y * y + z * z >= reach2) return
+    const d2 = x * x + y * y + z * z
+    if (d2 >= reach2 || d2 < hole2) return
     const o = n * PUFF_STRIDE
-    puff[o] = x; puff[o + 1] = y; puff[o + 2] = z; puff[o + 3] = birth
-    look[o] = level; look[o + 1] = side * boost; look[o + 2] = seed; look[o + 3] = r
+    puff[o] = x * stride; puff[o + 1] = y * stride; puff[o + 2] = z * stride; puff[o + 3] = birth
+    look[o] = level; look[o + 1] = side * boost * lightAll; look[o + 2] = seed; look[o + 3] = r * stride
     n++
   }
 
   const emitCell = (c: number, r: number, d: number, k: number, birth: number): void => {
-    const t = nebulaTier(k)
+    const t = tierOf(k)
     const side = k < 8 ? -1 : 1
     cells[t]++
     w[worldSlot[0]] = worldAt(0, c); w[worldSlot[1]] = worldAt(1, r); w[worldSlot[2]] = worldAt(2, d)
     const spec = NEBULA_PUFFS[t]
-    const count = opts.single ? 1 : spec.puffs
+    const count = opts.single ? 1 : Math.min(spec.puffs, opts.maxPuffs ?? spec.puffs)
     for (let p = 0; p < count; p++) {
       const seed = hash01(w[0], w[1], w[2], p * 0x51ed27)
       // The first puff sits on the cell; the others gather round it, within half a cell, each offset along a
@@ -243,6 +284,8 @@ export function buildNebulaPuffs(volume: Pick<TerrainVolume, 'values' | 'radius'
         if (inside === 8 && known < 8) continue
         if (merge && !opts.single && inside === 8 && sameSide && side !== 0) {
           const level = levelSum / 8
+          // A merged group weaker on the whole than minTier is left out with its faint members.
+          if (level < minTier) continue
           const tLow = Math.floor(level), f = level - tLow
           const lo = NEBULA_PUFFS[tLow], hi = NEBULA_PUFFS[Math.min(4, tLow + 1)]
           const r0 = lo.radius + (hi.radius - lo.radius) * f
@@ -259,7 +302,7 @@ export function buildNebulaPuffs(volume: Pick<TerrainVolume, 'values' | 'radius'
           if (c < 0 || r < 0 || d < 0 || c >= N || r >= N || d >= N) continue
           const i = (d * N + r) * N + c
           const k = values[i]
-          if (k === UNKNOWN || nebulaTier(k) === 0) continue
+          if (k === UNKNOWN || tierOf(k) === 0) continue
           emitCell(c, r, d, k, inside === 8 ? birth : birthOf(i))
         }
       }
@@ -311,18 +354,41 @@ export function makeNoise(size = NOISE_SIZE): Uint8Array<ArrayBuffer> {
 
 /**
  * The puffs, drawn into the nebula buffer: a quad per puff turned to face
- * the camera, sized in cells. Faded as the dots are (the same ball round the
- * volume's centre, the same quarter second for a newly seen cell) and also
+ * the camera, sized in render cells. Each level of the cloud (the volume
+ * round you, then the far levels, hooks/useNebulaFar.ts) has its shell round
+ * your cursor (uShell): it comes in where the level inside it goes out, so
+ * the two together are whole, and the outermost goes out to black. As
+ * everything else in the scene, a puff is darkened by the scene's fog toward
+ * black by its distance from the camera (uFog, fog.ts). Each darkening
+ * scales its light, never its colour, so its tier reads at any distance.
+ * Faded as the dots are (the same quarter second for a newly seen cell) and
  * near the camera, so in WALK a puff never fills the view as you pass it.
+ *
+ * The buffer's alpha carries where the light is: each puff adds its light
+ * (the sum of its three channels) over its depth from the camera, so the
+ * composite in front of a shard (COMPOSITE_FRONT_FRAGMENT) can tell the
+ * light-weighted harmonic mean depth of the cloud at each texel, which leans
+ * to the nearest of it.
  */
+/**
+ * Where a far level's puff comes in as the camera nears it, in its own
+ * widths from the camera: gone within the first, whole from the second. The
+ * volume's own puffs fade from 0.3 to 1; a far level's, many cells wide,
+ * would otherwise lay the same light over the whole screen from up close.
+ */
+export const FAR_CLEAR: readonly [number, number] = [1, 3]
+
 export const PUFF_VERTEX = /* glsl */ `
   attribute vec4 aPuff;
   attribute vec4 aLook;
   uniform float uNow;
   uniform float uFadeIn;
   uniform float uTime;
-  uniform float uFadeStart;
-  uniform float uFadeRadius;
+  uniform vec4 uShell;
+  uniform vec3 uCentre;
+  uniform vec2 uFog;
+  uniform vec2 uDistance;
+  uniform float uFarKeep;
   uniform vec3 uNearFade;
   uniform vec3 uClear;
   uniform vec3 uBlueFaint;
@@ -336,6 +402,7 @@ export const PUFF_VERTEX = /* glsl */ `
   varying vec2 vUv;
   varying vec2 vUv2;
   varying float vErode;
+  varying float vInvDepth;
 
   void main() {
     float level = aLook.x;
@@ -344,21 +411,32 @@ export const PUFF_VERTEX = /* glsl */ `
     float seed = aLook.z;
     float radius = aLook.w;
 
-    float rim = length(aPuff.xyz);
-    float fade = 1.0 - smoothstep(uFadeStart, uFadeRadius, rim);
+    // Its distance from your cursor (the volume round you is centred there), whichever level it is.
+    vec4 world = modelMatrix * vec4(aPuff.xyz, 1.0);
+    float rim = distance(world.xyz, uCentre);
+    float fade = smoothstep(uShell.x, uShell.y, rim) * (1.0 - smoothstep(uShell.z, uShell.w, rim));
     float grow = clamp((uNow - aPuff.w) / uFadeIn, 0.0, 1.0);
     fade *= grow * grow * (3.0 - 2.0 * grow);
+    // Farther than the volume round you, darker with distance (owner, 2026-12-16: a dark fade that keeps the hue): the
+    // far levels' cloud, dense as the near one, would otherwise fill the sky with as much light as the cloud beside you.
+    fade *= pow(min(1.0, uDistance.x / max(rim, 1e-3)), uDistance.y);
 
-    vec4 mv = modelViewMatrix * vec4(aPuff.xyz, 1.0);
+    vec4 mv = viewMatrix * world;
     // Up close (owner, 2026-12-14: steering inside a nebula, it must not vanish): a puff the camera is inside of is
     // its own quad's worth of nothing, so it fades as the camera enters it; the cloud nearer than uNearFade.y thins
     // toward uNearFade.z (VIEW: a haze round you, denser out toward the core; WALK: clear round your eye).
     float depth = -mv.z;
-    fade *= smoothstep(radius * 0.3, radius, depth);
+    // A far level's puff is many cells wide, and the camera (VIEW's, out past the volume) can be among them: there one
+    // would be a wash over the whole screen, so it is whole only from FAR_CLEAR of its widths off (uShell.x below 0:
+    // the volume's own, which keeps its near fade).
+    vec2 clear = uShell.x < 0.0 ? vec2(0.3, 1.0) : vec2(${FAR_CLEAR[0].toFixed(2)}, ${FAR_CLEAR[1].toFixed(2)});
+    fade *= smoothstep(radius * clear.x, radius * clear.y, depth);
     fade *= mix(uNearFade.z, 1.0, smoothstep(uNearFade.x, uNearFade.y, depth));
     // The middle of the volume is where you are (the cursor, WALK's avatar): a cloud there thins, so it never
     // washes them out (x: thinnest within, y: whole from, z: how thin).
     fade *= mix(uClear.z, 1.0, smoothstep(uClear.x, uClear.y, rim));
+    // The scene's fog, by straight-line distance as the scene's (radialFog.ts): darker, never another colour.
+    fade *= 1.0 - smoothstep(uFog.x, uFog.y, length(mv.xyz));
 
     // Light by tier, between whole tiers for a merged group's mean.
     float lo = floor(level);
@@ -367,12 +445,15 @@ export const PUFF_VERTEX = /* glsl */ `
     int il = int(lo);
     int ih = int(hiL);
     float light = mix(uLight[il], uLight[ih], f) * boost * fade;
+    // The faint tint at tier 1 to the full hue at the core (nebulaColour).
     float t = clamp((level - 1.0) / 3.0, 0.0, 1.0);
-    vec3 colour = side < 0.0 ? mix(uBlueFaint, uBlueCore, t * t) : mix(uRedFaint, uRedCore, t * t);
+    vec3 colour = side < 0.0 ? mix(uBlueFaint, uBlueCore, t) : mix(uRedFaint, uRedCore, t);
     vColour = colour * light;
+    vInvDepth = 1.0 / max(depth, 0.05);
 
-    // No light at all: the quad collapses and costs no pixels.
-    float r = light > 0.002 ? radius : 0.0;
+    // No light at all: the quad collapses and costs no pixels; so does a far puff left out when the far cloud is all
+    // round (nebulaDraw FAR_BUDGET), each by its own seed.
+    float r = light > 0.002 && fract(seed * 91.7) < uFarKeep ? radius : 0.0;
     mv.xy += position.xy * r;
     vCorner = position.xy;
 
@@ -397,6 +478,7 @@ export const PUFF_FRAGMENT = /* glsl */ `
   varying vec2 vUv;
   varying vec2 vUv2;
   varying float vErode;
+  varying float vInvDepth;
 
   void main() {
     float d2 = dot(vCorner, vCorner);
@@ -408,25 +490,38 @@ export const PUFF_FRAGMENT = /* glsl */ `
     float n = (texture2D(uNoise, vUv).r * 0.62 + texture2D(uNoise, vUv2).g * 0.38 - 0.5) * 2.6 + 0.5;
     // The noise eats the body from its edge inward: wisps outside, the thick of it in the middle.
     float dens = body * smoothstep(vErode, vErode + 0.45, n + (body - 0.5) * 0.55);
-    gl_FragColor = vec4(vColour * dens, dens);
+    vec3 lit = vColour * dens;
+    gl_FragColor = vec4(lit, (lit.r + lit.g + lit.b) * vInvDepth);
   }
 `
 
 /**
- * The buffer laid over the screen: once, first of everything drawn, so every
- * shard, avatar, line, dot and label draws over the cloud and none is ever
- * hidden by it. The shoulder keeps a dense core short of white; uLevel caps
- * how bright the thickest cloud ever gets. A whisper of noise breaks up any
- * banding in the dark tails.
+ * The buffer laid over the screen, twice. First (COMPOSITE_FRAGMENT), before
+ * anything else is drawn, with no depth test: every shard, block, avatar,
+ * line, dot and label draws over it, so behind them the cloud is hidden and
+ * in the open it shows. Then (COMPOSITE_FRONT_FRAGMENT) after every opaque
+ * thing, tested against their depth at the cloud's own: where a shard or a
+ * block is behind the cloud, a share of the cloud (NEBULA_FRONT) shows over
+ * it, and in the open the two add up to the whole (owner, 2026-12-16: "dim
+ * the transparency of the nebulas when they are in front of shards or
+ * blocks, so they are still visible and their classification is still
+ * obvious, but they are not interfering when you're inside a chunk").
+ *
+ * Only where the levels' ball can be on screen: a square round the cone of
+ * sight lines that just touch it, square to the line to its centre, so its
+ * circle holds the ball's outline from any angle. From inside the ball, or
+ * close enough that the cone opens wide, the whole screen. The shoulder
+ * keeps a dense core short of white; uLevel caps how bright the thickest
+ * cloud ever gets. A whisper of noise breaks up any banding in the dark
+ * tails.
  */
 export const COMPOSITE_VERTEX = /* glsl */ `
   uniform float uBallRadius;
+  // The projection's depth terms, for the front composite's depth (the fragment stage has no projectionMatrix).
+  varying vec4 vProj;
 
   void main() {
-    // Only where the volume's ball can be on screen: a square round the cone
-    // of sight lines that just touch it, square to the line to its centre,
-    // so its circle holds the ball's outline from any angle. From inside the
-    // ball, or close enough that the cone opens wide, the whole screen.
+    vProj = vec4(projectionMatrix[2][2], projectionMatrix[3][2], projectionMatrix[2][3], projectionMatrix[3][3]);
     vec3 c = (modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
     float d = length(c);
     float r = uBallRadius;
@@ -447,6 +542,7 @@ export const COMPOSITE_FRAGMENT = /* glsl */ `
   uniform float uExposure;
   uniform float uLevel;
   uniform float uOn;
+  uniform float uKeep;
   uniform vec2 uResolution;
   uniform vec3 uFloor;
   uniform float uMark;
@@ -455,7 +551,8 @@ export const COMPOSITE_FRAGMENT = /* glsl */ `
     vec3 c = texture2D(uNebula, gl_FragCoord.xy / uResolution).rgb;
     // The shoulder on the brightest channel, the same scale on all three, so a thick cloud keeps its hue instead of going white.
     float m = max(c.r, max(c.g, c.b));
-    vec3 shown = c * ((1.0 - exp(-m * uExposure)) / max(m, 1e-4)) * uLevel * uOn;
+    // uKeep: what the front composite does not add back in the open (1 - NEBULA_FRONT; 1 where there is no front composite).
+    vec3 shown = c * ((1.0 - exp(-m * uExposure)) / max(m, 1e-4)) * uLevel * uOn * uKeep;
     float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
     shown = max(shown + grain * (1.0 / 255.0) * step(0.004, max(shown.r, max(shown.g, shown.b))), 0.0);
     // Its alpha: a mark too small for the bloom to see (it reads alpha under
@@ -467,5 +564,37 @@ export const COMPOSITE_FRAGMENT = /* glsl */ `
     // its faint tail never reads darker than the page round it.
     float lit = uOn * step(1e-5, m);
     gl_FragColor = vec4(shown + uFloor * lit, uMark * lit);
+  }
+`
+
+/**
+ * The second lay (see COMPOSITE_VERTEX): NEBULA_FRONT of the cloud, at the
+ * cloud's own depth, so the depth test keeps it only where nothing opaque is
+ * nearer. Its depth is the light-weighted harmonic mean of the puffs' (the
+ * buffer's alpha over its light, PUFF_FRAGMENT). It adds no alpha: a shard
+ * face's tag stays a tag, so the cloud over it never blooms. Half-float
+ * buffers only (the alpha would clip in an 8-bit one); there the cloud stays
+ * behind everything, as before.
+ */
+export const COMPOSITE_FRONT_FRAGMENT = /* glsl */ `
+  uniform sampler2D uNebula;
+  uniform float uExposure;
+  uniform float uLevel;
+  uniform float uOn;
+  uniform float uFront;
+  uniform vec2 uResolution;
+  varying vec4 vProj;
+
+  void main() {
+    vec4 c = texture2D(uNebula, gl_FragCoord.xy / uResolution);
+    float m = max(c.r, max(c.g, c.b));
+    if (uOn < 0.5 || m < 1e-5 || c.a <= 0.0) discard;
+    float depth = (c.r + c.g + c.b) / c.a;
+    // Where that depth falls in the depth buffer: the projection of a point that far ahead of the camera.
+    float z = -vProj.x * depth + vProj.y;
+    float w = -vProj.z * depth + vProj.w;
+    gl_FragDepth = clamp((z / w) * 0.5 + 0.5, 0.0, 1.0);
+    vec3 shown = c.rgb * ((1.0 - exp(-m * uExposure)) / max(m, 1e-4)) * uLevel * uFront;
+    gl_FragColor = vec4(shown, 0.0);
   }
 `

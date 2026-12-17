@@ -1,13 +1,16 @@
 /**
  * nebulaDraw.ts - how the terrain's nebulas are drawn each frame
- * (scene/TerrainNebula.tsx): the small buffer the puffs are added into, the
- * composite that lays it over the screen first of everything, and their
- * materials. No React and no store here, so a browser test can draw it alone.
+ * (scene/TerrainNebula.tsx): the small buffer the puffs of every level are
+ * added into, the composite that lays it over the screen first of
+ * everything, the second that lays a share of it over whatever opaque thing
+ * is behind the cloud, and their materials. No React and no store here, so
+ * a browser test can draw it alone.
  */
 
 import {
   Color,
   CustomBlending,
+  type Fog,
   DataTexture,
   LinearFilter,
   OneFactor,
@@ -18,8 +21,10 @@ import {
   UnsignedByteType,
   Vector2,
   Vector3,
+  Vector4,
   WebGLRenderTarget,
   type Camera,
+  type InstancedBufferGeometry,
   type Mesh,
   type TextureDataType,
   type WebGLRenderer,
@@ -27,8 +32,9 @@ import {
 import { composerBufferType } from './composerBudget'
 import { BG } from '../lib/palette'
 import {
-  COMPOSITE_FRAGMENT, COMPOSITE_VERTEX, makeNoise, NEBULA_COLOURS, NEBULA_PUFFS, NOISE_SIZE, PUFF_FRAGMENT, PUFF_VERTEX,
+  COMPOSITE_FRAGMENT, COMPOSITE_FRONT_FRAGMENT, COMPOSITE_VERTEX, makeNoise, NEBULA_COLOURS, NEBULA_PUFFS, NOISE_SIZE, PUFF_FRAGMENT, PUFF_VERTEX,
 } from './nebulaPuffs'
+import { MARK_ORDER } from './shardFaces'
 
 /**
  * The cloud's place in the frame: before everything else drawn, opaque or
@@ -37,6 +43,16 @@ import {
  * see-through, drawn after every opaque thing anyway.
  */
 export const NEBULA_ORDER = -20
+
+/**
+ * The front composite's place: as a mark that writes no depth and must show
+ * over the faces behind it (shardFaces MARK_ORDER), just before those marks.
+ * A city's faces are not all opaque: a see-through one, and a face sorted
+ * with see-through ones, draws after anything at a lower order and would
+ * paint over the cloud in front of it. Drawn here, the depth the faces wrote
+ * decides, and the cloud shows over every face it is in front of.
+ */
+export const NEBULA_FRONT_ORDER = MARK_ORDER - 0.25
 
 /** The three.js layer the puffs are on: drawn into the nebula buffer only, never by the main view (or by a portal's, which copies its layers). */
 export const NEBULA_LAYER = 7
@@ -92,6 +108,81 @@ export const NEBULA_CLEAR: readonly [number, number, number] = [0.3, 1.2, 0.8]
 /** The composite's alpha in a half-float buffer: above 0, so not a shard face's tag, and under the bloom's 0.0005 (COMPOSITE_FRAGMENT). */
 export const BLOOM_BLIND_ALPHA = 0.0002
 
+/**
+ * How much of the cloud shows over a shard or a block behind it (owner,
+ * 2026-12-16: "dim the transparency of the nebulas when they are in front of
+ * shards or blocks, so they are still visible and their classification is
+ * still obvious, but they are not interfering when you're inside a chunk").
+ * In the open the whole cloud shows, as before.
+ */
+export const NEBULA_FRONT = 0.4
+
+/**
+ * Where each level's cloud comes in and goes out, as shares of its own
+ * radius in render cells (the volume's radius times 2^level) from your
+ * cursor. A level goes out over OUT_FADE of its radius while the next comes
+ * in over the same distances, so the two add to the whole there. A far
+ * level's middle is its own cell, up to 2^level render cells per axis off
+ * your cursor's, so its shell stays inside its ball. The outermost level
+ * goes out to black over LAST_FADE ("When they're farther away they can be
+ * darkened by a black shadow until they can't be seen"); with no far level
+ * that is the volume's own fade, as the dots' (ShaderPointField).
+ */
+export const OUT_FADE: readonly [number, number] = [0.5, 0.78]
+export const LAST_FADE: readonly [number, number] = [0.4, 0.8]
+export const ONLY_FADE: readonly [number, number] = [0.45, 1]
+
+/** Level `level`'s shell (uShell: in from x to y, out from z to w, in render cells from your cursor) with `top` the outermost level drawn. */
+export function shellOf(level: number, top: number, radius: number, out: Vector4): Vector4 {
+  const r = radius * 2 ** level
+  const inner = radius * 2 ** (level - 1)
+  // Indexed, not destructured: a destructure takes an iterator, and this runs for every level every frame.
+  const ends = level !== top ? OUT_FADE : top === 0 ? ONLY_FADE : LAST_FADE
+  const a = ends[0], b = ends[1]
+  return level === 0
+    ? out.set(-2, -1, r * a, r * b)
+    : out.set(inner * OUT_FADE[0], inner * OUT_FADE[1], r * a, r * b)
+}
+
+/** The ball every level's cloud is inside of, in render cells from your cursor, with `top` the outermost level (the composites cover only it on screen). */
+export function ballOf(top: number, radius: number): number {
+  return radius * 2 ** top * 1.15
+}
+
+/**
+ * How fast the cloud past the volume round you darkens: its light times
+ * (radius / distance from your cursor) to this power. The far levels' cloud is
+ * as dense as the near one's (farOptions' boost), so with no darkening a sky
+ * inside a wide nebula sums to many times the cloud beside you; at 1.5 all four
+ * far levels together sum to about as much as the near cloud's own half, and a
+ * cloud 60 cells thick 100 cells away still shows, dimly.
+ */
+export const FAR_DIM = 1.5
+
+/**
+ * Far puffs, all far levels together, past which only a share of them is
+ * drawn (uFarKeep: FAR_BUDGET over their number, each puff kept or not by
+ * its own seed, so the same ones every frame). A distant cloud is a few
+ * hundred; inside a wide strong nebula every far level is cloud all round, a
+ * couple of thousand, and drawn whole they would lay one flat glow over the
+ * screen that hides the cloud beside you, and cost the most pixels exactly
+ * where the sky is already full. Kept to about this many, the sky there is
+ * the nebula's colour, dimmer than the near cloud, still with its shapes,
+ * and it costs about what a distant cloud does.
+ */
+export const FAR_BUDGET = 500
+
+/** The share of the far puffs drawn (FAR_BUDGET) when there are `far` of them. */
+export function farKeep(far: number): number {
+  return far > FAR_BUDGET ? FAR_BUDGET / far : 1
+}
+
+/** Fog distances that never darken anything: where the scene has no fog. */
+const NO_FOG = 1e9
+
+/** The scene's fog as the puffs take it: three's Fog, or none. */
+export type NebulaFog = Pick<Fog, 'near' | 'far'> | null | undefined
+
 /** One quad, corners at -1 and 1: the composite's, and copied for each build's puffs. */
 export const QUAD = new PlaneGeometry(2, 2)
 
@@ -106,7 +197,7 @@ function noiseTexture(): DataTexture {
   return noise
 }
 
-/** The puffs' material: each adds its light into the buffer. */
+/** The puffs' material, one per level (its shell): each adds its light into the buffer. */
 export function puffMaterial(scale: number, radius: number): ShaderMaterial {
   return new ShaderMaterial({
     vertexShader: PUFF_VERTEX,
@@ -115,9 +206,16 @@ export function puffMaterial(scale: number, radius: number): ShaderMaterial {
       uNow: { value: performance.now() / 1000 },
       uFadeIn: { value: FADE_IN_S },
       uTime: { value: 0 },
-      // The dots' own ball (ShaderPointField): full out to here, nothing by the volume's radius.
-      uFadeStart: { value: radius * 0.45 },
-      uFadeRadius: { value: radius },
+      // Where this level comes in and goes out round your cursor (shellOf), set each frame; to start, the volume alone.
+      uShell: { value: shellOf(0, 0, radius, new Vector4()) },
+      // Your cursor, in the world: the volume's middle.
+      uCentre: { value: new Vector3() },
+      // The share of this level's puffs drawn (farKeep): 1 for the volume's own, set each frame for a far level's.
+      uFarKeep: { value: 1 },
+      // Darker past the volume's own radius, as (radius / distance from your cursor) to this power (FAR_DIM).
+      uDistance: { value: new Vector2(radius, FAR_DIM) },
+      // The scene's fog (near, far), straight out from the camera; none, far beyond anything, where the scene has none.
+      uFog: { value: new Vector2(NO_FOG, NO_FOG * 2) },
       // Cells from the camera: thinnest within x, whole from y, and how thin (PUFF_VERTEX); VIEW's or WALK's, each frame.
       uNearFade: { value: new Vector3(...NEAR_VIEW) },
       // Cells from the volume's middle, where your cursor is (NEBULA_CLEAR).
@@ -152,6 +250,8 @@ export function compositeMaterial(target: WebGLRenderTarget, scale: number, lowP
       uExposure: { value: NEBULA_EXPOSURE / scale },
       uLevel: { value: NEBULA_LEVEL },
       uOn: { value: 0 },
+      // The share it lays itself: the rest is the front composite's, which shows in the open too.
+      uKeep: { value: 1 },
       uResolution: { value: new Vector2(1, 1) },
       // See COMPOSITE_FRAGMENT: the mark in a half-float buffer, the page's colour in an 8-bit one.
       uMark: { value: lowPrecision ? 0 : BLOOM_BLIND_ALPHA },
@@ -170,42 +270,116 @@ export function compositeMaterial(target: WebGLRenderTarget, scale: number, lowP
   })
 }
 
+/**
+ * The front composite's material: NEBULA_FRONT of the buffer, at the cloud's
+ * depth, over whatever opaque thing is behind it (COMPOSITE_FRONT_FRAGMENT).
+ * Transparent, so three draws it after every opaque thing, and depth tested
+ * against them; it writes no depth, so nothing drawn after it is hidden.
+ */
+export function frontMaterial(target: WebGLRenderTarget, scale: number, radius: number): ShaderMaterial {
+  return new ShaderMaterial({
+    vertexShader: COMPOSITE_VERTEX,
+    fragmentShader: COMPOSITE_FRONT_FRAGMENT,
+    uniforms: {
+      uNebula: { value: target.texture },
+      uExposure: { value: NEBULA_EXPOSURE / scale },
+      uLevel: { value: NEBULA_LEVEL },
+      uOn: { value: 0 },
+      uFront: { value: NEBULA_FRONT },
+      uResolution: { value: new Vector2(1, 1) },
+      uBallRadius: { value: radius * 1.15 },
+    },
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+    blending: CustomBlending,
+    blendSrc: OneFactor,
+    blendDst: OneFactor,
+    blendSrcAlpha: OneFactor,
+    blendDstAlpha: OneFactor,
+    userData: { ambient: true },
+  })
+}
+
 /** What the nebula keeps from frame to frame: its buffer and materials (made at the first frame that draws), and scratch, so a frame allocates nothing. */
 export interface NebulaRig {
-  gpu: { target: WebGLRenderTarget; puffs: ShaderMaterial; composite: ShaderMaterial; type: TextureDataType } | null
+  gpu: {
+    target: WebGLRenderTarget
+    /** The volume's own puffs' material (level 0). */
+    puffs: ShaderMaterial
+    /** Each level's, by level: [0] is `puffs`; a far level's is made the first time it draws. */
+    levels: ShaderMaterial[]
+    composite: ShaderMaterial
+    front: ShaderMaterial
+    type: TextureDataType
+    /** An 8-bit buffer: no front composite (its alpha would clip). */
+    low: boolean
+    scale: number
+  } | null
   /** The volume's radius in cells, which the puffs fade out by. */
   radius: number
   size: Vector2
   clear: Color
-  /** The camera the buffer was drawn from this frame: the composite shows it only in that camera's view, never a portal's. */
+  /** Your cursor's place in the world this frame (the composite's), for every level's shell. */
+  centre: Vector3
+  /** The camera the buffer was drawn from this frame: the composites show it only in that camera's view, never a portal's. */
   drawnFor: Camera | null
 }
 
 export function newNebulaRig(radius: number): NebulaRig {
-  return { gpu: null, radius, size: new Vector2(), clear: new Color(), drawnFor: null }
+  return { gpu: null, radius, size: new Vector2(), clear: new Color(), centre: new Vector3(), drawnFor: null }
 }
 
 export function disposeNebulaRig(rig: NebulaRig): void {
   rig.gpu?.target.dispose()
-  rig.gpu?.puffs.dispose()
+  for (const m of rig.gpu?.levels ?? []) m.dispose()
   rig.gpu?.composite.dispose()
+  rig.gpu?.front.dispose()
   rig.gpu = null
   rig.drawnFor = null
+}
+
+/** The front composite's share taken from the composite's (uKeep), once. */
+const KEEP_FRONTED = 1 - NEBULA_FRONT
+
+/** Uniforms every level's puffs take from the volume's own material, so a frame sets them once (all but uShell). */
+const SHARED_UNIFORMS = ['uTime', 'uNow', 'uNearFade', 'uCentre', 'uFog'] as const
+
+/** A far level's puff material: its own shell, everything else the volume's own (SHARED_UNIFORMS, and the same values otherwise). */
+function levelMaterial(own: ShaderMaterial, scale: number, radius: number): ShaderMaterial {
+  const m = puffMaterial(scale, radius)
+  for (const name of SHARED_UNIFORMS) m.uniforms[name] = own.uniforms[name]
+  return m
+}
+
+/** A puff mesh's level: 0 for the volume round you, m for the far level m (its userData.nebulaLevel). */
+export function levelOf(mesh: Mesh): number {
+  const l = (mesh.userData as { nebulaLevel?: number }).nebulaLevel
+  return typeof l === 'number' ? l : 0
 }
 
 /** The renderer as a frame of the nebula uses it. */
 export type NebulaRenderer = Pick<WebGLRenderer, 'getDrawingBufferSize' | 'getContext' | 'getRenderTarget' | 'setRenderTarget' | 'getClearColor' | 'getClearAlpha' | 'setClearColor' | 'clear' | 'render' | 'autoClear'>
 
 /**
- * One frame: the puffs added into the nebula buffer from `camera`, and the
- * composite shown or hidden. Nothing while there are no puffs. Leaves the
- * renderer's target, clear colour and autoClear as it found them.
+ * One frame: the puffs of every level added into the nebula buffer from
+ * `camera`, and the composites shown or hidden. `puffs` is the volume's own
+ * mesh, or every level's (each its level in userData.nebulaLevel); `front`
+ * the front composite, if there is one; `fog` the scene's. Nothing while
+ * there are no puffs. Leaves the renderer's target, clear colour and
+ * autoClear as it found them.
  */
-export function drawNebulaBuffer(rig: NebulaRig, gl: NebulaRenderer, camera: Camera, time: number, puffs: Mesh, composite: Mesh, count: number, walk = 0): void {
+export function drawNebulaBuffer(
+  rig: NebulaRig, gl: NebulaRenderer, camera: Camera, time: number, puffs: Mesh | readonly Mesh[], composite: Mesh, count: number,
+  walk = 0, front: Mesh | null = null, fog: NebulaFog = null,
+): void {
   const empty = count === 0
   if (composite.visible === empty) composite.visible = !empty
   rig.drawnFor = null
-  if (empty) return
+  if (empty) {
+    if (front && front.visible) front.visible = false
+    return
+  }
 
   gl.getDrawingBufferSize(rig.size)
   const w = Math.max(1, Math.ceil(rig.size.x / NEBULA_DIV))
@@ -215,26 +389,59 @@ export function drawNebulaBuffer(rig: NebulaRig, gl: NebulaRenderer, camera: Cam
     const low = type === UnsignedByteType
     const scale = low ? LOW_PRECISION_SCALE : 1
     const target = new WebGLRenderTarget(w, h, { type, depthBuffer: false, stencilBuffer: false, magFilter: LinearFilter, minFilter: LinearFilter, generateMipmaps: false })
-    rig.gpu = { target, puffs: puffMaterial(scale, rig.radius), composite: compositeMaterial(target, scale, low, rig.radius), type }
+    const own = puffMaterial(scale, rig.radius)
+    rig.gpu = { target, puffs: own, levels: [own], composite: compositeMaterial(target, scale, low, rig.radius), front: frontMaterial(target, scale, rig.radius), type, low, scale }
   }
   const g = rig.gpu
   if (g.target.width !== w || g.target.height !== h) g.target.setSize(w, h)
-  if (puffs.material !== g.puffs) puffs.material = g.puffs
   if (composite.material !== g.composite) composite.material = g.composite
+  // The front composite only where the buffer can carry the cloud's depth; there the open shows the two together.
+  const fronted = !!front && !g.low
+  if (front) {
+    if (front.visible !== fronted) front.visible = fronted
+    if (front.material !== g.front) front.material = g.front
+  }
+  // Each number stored only when it changes: a store of a new fraction boxes it, and this runs every frame.
+  const keep = fronted ? KEEP_FRONTED : 1
+  if (g.composite.uniforms.uKeep.value !== keep) g.composite.uniforms.uKeep.value = keep
 
-  const pu = g.puffs.uniforms
-  pu.uTime.value = time
+  // The outermost level drawn, and your cursor in the world (the composite sits on it).
+  const list = Array.isArray(puffs) ? (puffs as readonly Mesh[]) : null
+  const n = list ? list.length : 1
+  let top = 0, far = 0
+  for (let i = 0; i < n; i++) {
+    const mesh = list ? list[i] : (puffs as Mesh)
+    const l = levelOf(mesh)
+    if (l > top) top = l
+    if (l > 0) far += (mesh.geometry as InstancedBufferGeometry).instanceCount ?? 0
+  }
+  const share = farKeep(far)
+  composite.updateWorldMatrix(true, false)
+  rig.centre.setFromMatrixPosition(composite.matrixWorld)
+  const ball = ballOf(top, rig.radius)
+  if (g.composite.uniforms.uBallRadius.value !== ball) g.composite.uniforms.uBallRadius.value = ball
+  if (g.front.uniforms.uBallRadius.value !== ball) g.front.uniforms.uBallRadius.value = ball
+  g.composite.uniforms.uResolution.value.copy(rig.size)
+  g.front.uniforms.uResolution.value.copy(rig.size)
+
   // VIEW's near range to WALK's as the camera glides onto the eye (walk: camera.ts walkEyeMix, 0 to 1), never in one
   // frame: the walking flag flips at once while the camera takes several to arrive.
   const k = walk <= 0 ? 0 : walk >= 1 ? 1 : walk
+  // The births' clock (TerrainNebula nebulaGeometry), which the r3f clock is not.
+  const now = performance.now() / 1000
+  const fogNear = fog ? fog.near : NO_FOG
+  const fogFar = fog ? Math.max(fog.far, fogNear + 1e-3) : NO_FOG * 2
+  // What every level's material shares (levelMaterial), set once for them all.
+  const pu = g.puffs.uniforms
+  pu.uTime.value = time
   ;(pu.uNearFade.value as Vector3).set(
     NEAR_VIEW[0] + (NEAR_WALK[0] - NEAR_VIEW[0]) * k,
     NEAR_VIEW[1] + (NEAR_WALK[1] - NEAR_VIEW[1]) * k,
     NEAR_VIEW[2] + (NEAR_WALK[2] - NEAR_VIEW[2]) * k,
   )
-  // The births' clock (TerrainNebula nebulaGeometry), which the r3f clock is not.
-  pu.uNow.value = performance.now() / 1000
-  g.composite.uniforms.uResolution.value.copy(rig.size)
+  pu.uNow.value = now
+  ;(pu.uCentre.value as Vector3).copy(rig.centre)
+  ;(pu.uFog.value as Vector2).set(fogNear, fogFar)
 
   const was = gl.getRenderTarget()
   gl.getClearColor(rig.clear)
@@ -246,10 +453,20 @@ export function drawNebulaBuffer(rig: NebulaRig, gl: NebulaRenderer, camera: Cam
     gl.setClearColor(0x000000, 0)
     gl.autoClear = false
     gl.clear(true, false, false)
-    // This frame's pose: a landing or a settled cursor moves the group, and the main render, which would bring its
-    // matrices up to date, comes after this one (as HxWall, PointBillboards and Flares do).
-    puffs.updateWorldMatrix(true, false)
-    gl.render(puffs, camera)
+    for (let i = 0; i < n; i++) {
+      const mesh = list ? list[i] : (puffs as Mesh)
+      const level = levelOf(mesh)
+      let m = g.levels[level]
+      if (!m) m = g.levels[level] = levelMaterial(g.puffs, g.scale, rig.radius)
+      if (mesh.material !== m) mesh.material = m
+      shellOf(level, top, rig.radius, m.uniforms.uShell.value as Vector4)
+      const k1 = level === 0 ? 1 : share
+      if (m.uniforms.uFarKeep.value !== k1) m.uniforms.uFarKeep.value = k1
+      // This frame's pose: a landing or a settled cursor moves the group, and the main render, which would bring its
+      // matrices up to date, comes after this one (as HxWall, PointBillboards and Flares do).
+      mesh.updateWorldMatrix(true, false)
+      gl.render(mesh, camera)
+    }
     rig.drawnFor = camera
   } finally {
     camera.layers.disable(NEBULA_LAYER)
@@ -258,4 +475,3 @@ export function drawNebulaBuffer(rig: NebulaRig, gl: NebulaRenderer, camera: Cam
     gl.autoClear = autoClear
   }
 }
-

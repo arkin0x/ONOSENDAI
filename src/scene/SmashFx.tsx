@@ -27,6 +27,17 @@
  * Reduced motion: no streaks, a dimmer flash, a third of the triangles,
  * flying slower and gone sooner.
  *
+ * Small numbers on the GPU. The field's origin can be up to 2^30 gibsons
+ * from the smash (store/useTerrain.ts FAR), and a float32 that far keeps a
+ * tenth of a gibson or worse: the shards, the smoke and the rings, written in
+ * the field's frame, would be drawn torn and jumping. So everything stands
+ * in a group at an anchor near the build (scene/nearAnchor.ts, a lattice
+ * point: 0 near the field's origin, as before; a double in the group's
+ * matrix, as quarryDrops.ts and ChunkWall.tsx do), and the shards' starts,
+ * the motes and the rings' centre are written from it. Off the first
+ * lattice cell the shaders' hashes read other numbers, so each shard's
+ * raggedness and each mote's drift is drawn afresh; where they fly is not.
+ *
  * A new show ends the old one first, so there is never more than one smash
  * on screen. The materials live as long as this does, so a smash never waits
  * on a shader being built again; each smash's triangles are its own.
@@ -40,9 +51,10 @@ import {
 } from 'three'
 import { terrainSession } from '../store/useTerrain'
 import { useCyberspace } from '../store/useCyberspace'
-import { useSmashFx } from '../store/useSmashFx'
+import { useSmashFx, type SmashShow } from '../store/useSmashFx'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { glowProfile } from './glowBudget'
+import { anchorOf } from './nearAnchor'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { MAX_SCALE, drawnScale, fieldMatrix } from './TerrainLayer'
 import type { ViewAxes } from '../lib/space'
@@ -247,6 +259,15 @@ function pulse(t: number, rise: number, dur: number): number {
   return t < rise ? t / rise : (1 - (t - rise) / (dur - rise)) ** 2
 }
 
+/** A show's blocks and centre from its anchor (see "Small numbers on the GPU"): made once per show. */
+interface Near { shift: [number, number, number]; blocks: Array<{ at: [number, number, number]; id: number }>; centre: [number, number, number] }
+function nearOf(show: SmashShow): Near {
+  const shift: [number, number, number] = [anchorOf(show.centre[0]), anchorOf(show.centre[1]), anchorOf(show.centre[2])]
+  // Doubles subtracted: exact, and small.
+  const from = (p: readonly [number, number, number]): [number, number, number] => [p[0] - shift[0], p[1] - shift[1], p[2] - shift[2]]
+  return { shift, blocks: show.blocks.map((b) => ({ at: from(b.at), id: b.id })), centre: from(show.centre) }
+}
+
 /** One smash's triangles on the GPU. */
 interface Live { id: number; mesh: Mesh; geometry: InstancedBufferGeometry; calm: boolean; radius: number }
 
@@ -256,6 +277,7 @@ export function SmashFx({ axes }: { axes: ViewAxes }): JSX.Element {
   const calmNow = useRef(reduced)
   calmNow.current = reduced
   const frame = useRef<Group>(null)
+  const nearGroup = useRef<Group>(null)
   const ring = useRef<Mesh>(null)
   const flash = useRef<Mesh>(null)
   const ember = useRef<Mesh>(null)
@@ -286,10 +308,16 @@ export function SmashFx({ axes }: { axes: ViewAxes }): JSX.Element {
   }), [])
   useEffect(() => () => { for (const m of Object.values(mats)) m.dispose() }, [mats])
 
+  // The show from its anchor, once per show.
+  const near = useMemo(() => (show ? nearOf(show) : null),
+    // Made once per show: its outcome changing later does not make it again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [show?.id])
+
   // The smoke is made with the show, a few hundred points born inside its blocks.
   const dustGeometry = useMemo(() => {
-    if (!show) return null
-    const d = buildSmoke(show.blocks, show.centre, reduced ? CALM_DUST_COUNT : DUST_COUNT, show.id)
+    if (!show || !near) return null
+    const d = buildSmoke(near.blocks, near.centre, reduced ? CALM_DUST_COUNT : DUST_COUNT, show.id)
     const g = new BufferGeometry()
     g.setAttribute('position', new BufferAttribute(d.at, 3))
     g.setAttribute('aDrift', new BufferAttribute(d.drift, 3))
@@ -311,10 +339,10 @@ export function SmashFx({ axes }: { axes: ViewAxes }): JSX.Element {
   // A new show: the old smash ends, and this one's triangles are made, unless its shatter is already over.
   useEffect(() => {
     free()
-    const g = frame.current
-    if (!show || !g || performance.now() - show.struck >= FREE_MS || show.blocks.length === 0) return
+    const g = nearGroup.current
+    if (!show || !near || !g || performance.now() - show.struck >= FREE_MS || show.blocks.length === 0) return
     const calm = calmNow.current
-    const s = buildShatter(show.blocks, show.centre, { cap, calm, seed: show.id })
+    const s = buildShatter(near.blocks, near.centre, { cap, calm, seed: show.id })
     const geometry = new InstancedBufferGeometry()
     geometry.setAttribute('position', new BufferAttribute(TRIANGLE.position, 3))
     geometry.setAttribute('bary', new BufferAttribute(TRIANGLE.bary, 3))
@@ -338,20 +366,22 @@ export function SmashFx({ axes }: { axes: ViewAxes }): JSX.Element {
   const radius = useMemo(() => (show ? buildRadius(show.blocks, show.centre) : 1), [show])
 
   useFrame((state) => {
-    const f = frame.current, rg = ring.current, fl = flash.current, em = ember.current, bu = burst.current, du = dust.current
-    if (!f || !rg || !fl || !em || !bu) return
+    const f = frame.current, ng = nearGroup.current, rg = ring.current, fl = flash.current, em = ember.current, bu = burst.current, du = dust.current
+    if (!f || !ng || !rg || !fl || !em || !bu) return
     const s = terrainSession
     const zoom = drawnScale()
     const on = !!show && !!s && s.plane === useCyberspace.getState().plane && zoom <= MAX_SCALE
     f.visible = on
-    if (!show || !s || !on) return
+    if (!show || !near || !s || !on) return
     fieldMatrix(s, axes, zoom, f.matrix)
     f.matrixWorldNeedsUpdate = true
+    // The anchor, in the field's frame: three composes it with the field's matrix in doubles.
+    ng.position.set(near.shift[0], near.shift[1], near.shift[2])
     const now = performance.now()
     const t = now - show.struck
     const calm = live.current?.calm ?? reduced
     const R = Math.max(show.minRadius ?? 0, live.current?.radius ?? radius)
-    const [cx, cy, cz] = show.centre
+    const [cx, cy, cz] = near.centre
 
     // The shatter, then its triangles freed.
     if (live.current && t >= FREE_MS) free()
@@ -426,11 +456,13 @@ export function SmashFx({ axes }: { axes: ViewAxes }): JSX.Element {
 
   return (
     <group ref={frame} name="smash-fx" visible={false} matrixAutoUpdate={false}>
-      <mesh ref={ring} geometry={QUAD} material={mats.ring} frustumCulled={false} renderOrder={13} visible={false} />
-      <mesh ref={flash} geometry={QUAD} material={mats.flash} frustumCulled={false} renderOrder={14} visible={false} />
-      <mesh ref={ember} geometry={QUAD} material={mats.ember} frustumCulled={false} renderOrder={14} visible={false} />
-      <mesh ref={burst} geometry={QUAD} material={mats.burst} frustumCulled={false} renderOrder={14} visible={false} />
-      {dustGeometry && <points ref={dust} geometry={dustGeometry} material={mats.dust} frustumCulled={false} renderOrder={11} visible={false} />}
+      <group ref={nearGroup} name="smash-near">
+        <mesh ref={ring} geometry={QUAD} material={mats.ring} frustumCulled={false} renderOrder={13} visible={false} />
+        <mesh ref={flash} geometry={QUAD} material={mats.flash} frustumCulled={false} renderOrder={14} visible={false} />
+        <mesh ref={ember} geometry={QUAD} material={mats.ember} frustumCulled={false} renderOrder={14} visible={false} />
+        <mesh ref={burst} geometry={QUAD} material={mats.burst} frustumCulled={false} renderOrder={14} visible={false} />
+        {dustGeometry && <points ref={dust} geometry={dustGeometry} material={mats.dust} frustumCulled={false} renderOrder={11} visible={false} />}
+      </group>
     </group>
   )
 }

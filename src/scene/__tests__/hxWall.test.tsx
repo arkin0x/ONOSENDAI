@@ -17,12 +17,13 @@ const stored = new Map<string, string>()
 ;(globalThis as { matchMedia?: unknown }).matchMedia ??= (q: string) => ({ matches: false, media: q, addEventListener: () => {}, removeEventListener: () => {} })
 
 import { Profiler, createElement } from 'react'
-import { Quaternion, Vector3 as V3c } from 'three'
-import type { BufferGeometry, Color, Mesh, ShaderMaterial, Vector3 } from 'three'
+import { Matrix4, Quaternion, Vector3 as V3c } from 'three'
+import type { BufferGeometry, Color, Mesh, ShaderMaterial, Vector2, Vector3 } from 'three'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import { HxWall } from '../HxWall'
 import { HX_FAR, HX_MIN, HX_NEAR, LABEL_CLEAR_ANGLE, LABEL_FADE_TO, aimOnPlane, labelAngle, labelFade, hxColour, hxLabel, hxStrength, labelOffReticle, lineHeight, makeHxFaces, nearHxFaces } from '../../lib/hxWall'
-import { LABEL_BOX } from '../HxWall'
+import { LABEL_BOX, LABEL_TILE } from '../HxWall'
+import { drawnScale, originMatrix } from '../TerrainLayer'
 import { boundaryColor, latticeShade } from '../../lib/palette'
 import { DEFAULT_LAYERS, loadLayers, useLayers } from '../../store/useLayers'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -265,6 +266,29 @@ describe('the hX wall in the scene', () => {
     for (let i = 1n; i <= 5n; i++) await stand(at((1n << 17n) - 6n + i, B + 4096n, B + 4096n))
     expect(wall().visible).toBe(true)
     expect(commits).toBe(before)
+  })
+
+  it('far from its frame\'s origin (2^20, as far as it goes before moving to you): every number the shader is given stays small, and the wall is where it was (clip of 2026-12-15)', async () => {
+    // The frame's origin is where you were (MIDDLE); a hop of up to 2^20 keeps it. A float32 there keeps an eighth of a
+    // gibson, and the GPU took the frame's 2^20 off the view's in float32: the grid and the labels drawn with saw teeth.
+    await root.frame()
+    const p = at(B + (1n << 20n) - 1n, B + 4096n + (1n << 19n) + 3n, B + 4096n)
+    await stand(p)
+    expect(strengths()).toEqual([1, 0, 0])
+    expect((u().uHeights.value as number[])[0]).toBe(20)
+    // In the old frame: the h20 line 2^20 - 4096 along x, your gibson's middle 2^19 + 3.5 up and 0.5 in.
+    const old = [2 ** 20 - 4096, 2 ** 19 + 3.5, 0.5]
+    const c = (u().uCentre.value as Vector3[])[0], a = (u().uAt.value as Vector2[])[0]
+    for (const v of [...c.toArray(), ...a.toArray()]) { expect(Math.abs(v)).toBeLessThan(2048); expect(Math.fround(v)).toBe(v) }
+    // Drawn where it was: the mesh's matrix (made in doubles) carries the rest.
+    const drawn = new V3c(...c.toArray()).applyMatrix4(wall().matrix)
+    const want = new V3c(...old).applyMatrix4(originMatrix(MIDDLE, axes, drawnScale(), new Matrix4()))
+    for (let i = 0; i < 3; i++) expect(drawn.getComponent(i)).toBeCloseTo(want.getComponent(i), 6)
+    // The labels fall where they did: along z (u) by the label tile, up y (v) by two rows (each other row is shifted).
+    const ph = (u().uPhase.value as Vector3[])[0]
+    const mod = (x: number, m: number): number => ((x % m) + m) % m
+    expect(mod(a.x + ph.x, LABEL_TILE[0])).toBeCloseTo(mod(old[2], LABEL_TILE[0]), 6)
+    expect(mod(a.y + ph.y, 2 * LABEL_TILE[1])).toBeCloseTo(mod(old[1], 2 * LABEL_TILE[1]), 6)
   })
 
   it('one mesh, made once, one draw: the same geometry, material and uniforms every frame', async () => {

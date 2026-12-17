@@ -28,7 +28,7 @@ import { MAX_STARRED } from '../../lib/starred'
 import type { StarredPlace } from '../../lib/starred'
 import { chunkKey } from '../../lib/terrain/coords'
 import {
-  QUIET_MS, READ_RETRY_MS, RETRY_MS, SEEN_READ_MS, UNDO_MS, endGuide, expireUndo, guideTo, identityChanged, isDirty, localFor, migratePlaces, nudgeStarred, refreshSnapshot,
+  OPEN_RETRY_MS, QUIET_MS, READ_RETRY_MS, RETRY_MS, SEEN_READ_MS, UNDO_MS, endGuide, expireUndo, guideTo, identityChanged, isDirty, localFor, migratePlaces, nudgeStarred, refreshSnapshot,
   renameChunk, renamePlace, resetStarredChunks, restorePlace, setHudTarget, setStarredDeps, setWaypoint, starChunk, starPlace, starPlaceWhy, starredWrites, readStarred, syncStarred, undoRemove,
   unstarChunk, unstarPlace, useStarredChunks, watchStarred, type StarredDeps,
 } from '../starredChunks'
@@ -810,5 +810,68 @@ describe('live from another device', () => {
     await vi.advanceTimersByTimeAsync(RETRY_MS)
     expect(d.signed).toBe(2)
     expect(Object.keys(onRelay()!.rec.p ?? {})).toHaveLength(2)
+  })
+})
+
+describe('after the review of 7544dfe4', () => {
+  const T0 = 1_795_800_000_000
+  const P = (i: number): StarredPlace => ({ input: `${1000 + i}, 2, 3`, label: `${1000 + i}, 2, 3`, plane: 0, at: Date.now() })
+  const shown = (): string[] => useStarredChunks.getState().places.map((p) => p.input)
+
+  it('a refused or timed-out decrypt is asked again on the next read after 30 s, 2 min, then 10 min, never for good; the error shows meanwhile', async () => {
+    vi.useFakeTimers({ now: T0 })
+    as(device())
+    starPlace(P(1))
+    await syncStarred()
+    // This device: its bunker refuses (or times out) the first two decrypts, then answers.
+    const d = device()
+    let refuse = 2
+    as(d, {
+      crypto: () => ({
+        nip44Encrypt: async (p) => nip44.encrypt(p, selfKey),
+        nip44Decrypt: async (c) => { d.decrypts++; if (refuse > 0) { refuse--; throw new Error('bunker timed out') } return nip44.decrypt(c, selfKey) },
+      }),
+    })
+    await syncStarred(false)
+    expect(d.decrypts).toBe(1)
+    expect(useStarredChunks.getState().status).toBe('error')
+    // Within the wait: not asked; the error stays.
+    await vi.advanceTimersByTimeAsync(OPEN_RETRY_MS[0] - 1000)
+    await syncStarred(false)
+    expect(d.decrypts).toBe(1)
+    expect(useStarredChunks.getState().status).toBe('error')
+    // Past it: asked again (refused again), and the next wait is longer.
+    await vi.advanceTimersByTimeAsync(2000)
+    await syncStarred(false)
+    expect(d.decrypts).toBe(2)
+    await vi.advanceTimersByTimeAsync(OPEN_RETRY_MS[0] + 1000)
+    await syncStarred(false)
+    expect(d.decrypts).toBe(2)
+    // A star here meanwhile waits on the device, never lost; once the signer answers, it is read and written.
+    expect(starPlace(P(2))).toBe(true)
+    await vi.advanceTimersByTimeAsync(OPEN_RETRY_MS[1])
+    await syncStarred(false)
+    expect(d.decrypts).toBe(3)
+    expect(shown().sort()).toEqual(['1001, 2, 3', '1002, 2, 3'])
+    await vi.advanceTimersByTimeAsync(RETRY_MS + QUIET_MS)
+    expect(Object.keys(onRelay()!.rec.p ?? {}).sort()).toEqual([placeId(0, '1001, 2, 3'), placeId(0, '1002, 2, 3')].sort())
+    expect(useStarredChunks.getState().status).toBe('synced')
+  })
+
+  it('a failed write of one identity never holds back the next identity\'s first write', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const d = device()
+    let release: () => void = () => {}
+    as(d, { publish: (ev) => ev.pubkey === me ? new Promise((r) => { release = () => r({ ok: false as const, reason: 'blocked' }) }) : relay.publish(ev) })
+    starPlace(P(1))
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
+    // Switched while the first identity's write is still out; it fails after the switch.
+    self = other
+    identityChanged()
+    release()
+    await vi.advanceTimersByTimeAsync(10)
+    starPlace(P(2))
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
+    expect(relay.events.some((e) => e.pubkey === other && e.kind === STARRED_KIND)).toBe(true)
   })
 })

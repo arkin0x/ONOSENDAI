@@ -84,7 +84,7 @@ async function load(): Promise<Mod> {
   return import('../starredChunks')
 }
 
-function start(m: Mod, t: ReturnType<typeof tab>, db: ReturnType<typeof database>): void {
+function start(m: Mod, t: ReturnType<typeof tab>, db: ReturnType<typeof database>, over: Partial<import('../starredChunks').StarredDeps> = {}): void {
   m.setStarredDeps({
     self: () => me,
     live: () => true,
@@ -99,6 +99,7 @@ function start(m: Mod, t: ReturnType<typeof tab>, db: ReturnType<typeof database
     prefs: null,
     now: () => Date.now(),
     verify: (ev) => verifyEvent({ ...ev } as Parameters<typeof verifyEvent>[0]),
+    ...over,
   })
 }
 
@@ -216,6 +217,51 @@ describe('two full devices', () => {
     await vi.advanceTimersByTimeAsync(D2.QUIET_MS + 1000)
     expect(t2.signed).toBe(2)
     expect(onRelay()!.rec.e[K(900_000)]?.n).toBe('Glowcore cave')
+  })
+
+  it('both devices publish in the same moment and the relay keeps one: the other writes once more, both converge to the union, then quiet (review of 7544dfe4)', async () => {
+    vi.useFakeTimers({ now: 1_795_800_000_000 })
+    const one = database(), two = database()
+    const t1 = tab(one), t2 = tab(two)
+    // The relay: publishes held until both are in (each passed its check that nothing changed meanwhile), then taken in
+    // order; one it keeps is handed to every live subscription, as a relay does.
+    const watchers: Array<{ filter: Filter; on: (ev: NostrEvent) => void }> = []
+    let hold = true
+    const held: Array<() => void> = []
+    const send = async (ev: NostrEvent) => {
+      if (hold) await new Promise<void>((r) => held.push(r))
+      const had = relay.events.find((e) => e.pubkey === ev.pubkey && e.kind === ev.kind)
+      const res = await relay.publish(ev)
+      if (relay.events.includes(ev) && ev !== had) for (const w of [...watchers]) if (matchFilter(w.filter, ev)) w.on(ev)
+      return res
+    }
+    const watch = (filter: Filter, on: (ev: NostrEvent) => void) => { const w = { filter, on }; watchers.push(w); return () => { watchers.splice(watchers.indexOf(w), 1) } }
+    const D1 = await load(); start(D1, t1, one, { publish: send, watch })
+    D1.watchStarred()
+    const D2 = await load(); start(D2, t2, two, { publish: send, watch })
+    D2.watchStarred()
+    expect(watchers).toHaveLength(2)
+    D1.starChunk(K(1), snap())
+    D2.starChunk(K(2), snap())
+    await vi.advanceTimersByTimeAsync(D1.QUIET_MS + 100)
+    expect(held).toHaveLength(2)
+    expect(t1.signed + t2.signed).toBe(2)
+    hold = false
+    for (const r of held.splice(0)) r()
+    await vi.advanceTimersByTimeAsync(100)
+    // The relay kept the first; the second device, hearing it, finds its own star missing and writes the union.
+    expect(Object.keys(onRelay()!.rec.e)).toEqual([K(1)])
+    await vi.advanceTimersByTimeAsync(D1.SEEN_READ_MS + D1.QUIET_MS + 1000)
+    expect(Object.keys(onRelay()!.rec.e).sort()).toEqual([K(1), K(2)].sort())
+    expect(t1.signed).toBe(1)
+    expect(t2.signed).toBe(2)
+    // Both list the union; and then nothing more is written, however long they stay open.
+    expect(D1.useStarredChunks.getState().entries.map((e) => e.c).sort()).toEqual([K(1), K(2)].sort())
+    expect(D2.useStarredChunks.getState().entries.map((e) => e.c).sort()).toEqual([K(1), K(2)].sort())
+    await vi.advanceTimersByTimeAsync(30 * 60_000)
+    expect(t1.signed + t2.signed).toBe(3)
+    expect(D1.isDirty(me)).toBe(false)
+    expect(D2.isDirty(me)).toBe(false)
   })
 
   it('a star with nobody signed in says so', async () => {

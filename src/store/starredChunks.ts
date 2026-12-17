@@ -62,10 +62,14 @@
  *   - in LOCAL (nothing is read then either);
  *   - while a tutorial run is going;
  *   - when the canonical relay did not answer, or the record on it did not
- *     open with your signer;
+ *     open with your signer (asked again on the next read or write, 30 s,
+ *     2 min, then 10 min after the last refusal: OPEN_RETRY_MS);
  *   - with Settings' "Sync saved chunks and places" off, or a signer without NIP-44.
  * After signing, the relays are read again, and if another device wrote
- * meanwhile, nothing is sent and the sync runs again.
+ * meanwhile, nothing is sent and the sync runs again. Two devices that both
+ * pass that check and publish in the same moment leave one record on the
+ * relay: the other device, reading it (live), finds its own change missing
+ * and writes once more; the first then finds nothing to add.
  */
 
 import { create } from 'zustand'
@@ -74,7 +78,7 @@ import type { Filter } from 'nostr-tools/filter'
 import { bytesToHex, hexToBytes, type EventTemplate, type NostrEvent } from '../lib/events'
 import { kvStorage, kvUpdate } from '../lib/kvStore'
 import {
-  MAX_STARRED_CHUNKS, MAX_STARRED_PLACES, STARRED_D, STARRED_KIND, cleanNote, decodeRecord, emptyRecord, entriesOf, fitRecord, isPlaceId, mergeRecords, newRecordKey,
+  MAX_STARRED_CHUNKS, MAX_STARRED_PLACES, STARRED_D, addsTo, STARRED_KIND, cleanNote, decodeRecord, emptyRecord, entriesOf, fitRecord, isPlaceId, mergeRecords, newRecordKey,
   newestRecord, openRecord, placeEntriesOf, placeEntry, placeId, placeOf, recordContent, recordTemplate, sameRecord, sealRecord, validEntry, validPlace,
   type ChunkSnapshot, type PlaceEntry, type StarEntry, type StarredRecord,
 } from '../lib/starredChunksRecord'
@@ -199,7 +203,7 @@ export const useStarredChunks = create<StarredState>((set) => ({
   setEnabled: (on) => {
     try { deps.prefs?.setItem(SETTING_KEY, on ? '1' : '0') } catch { /* private mode */ }
     set({ enabled: on, status: on ? 'idle' : 'off', note: null })
-    if (on) { failed.clear(); backoffUntil = 0; if (isDirty(deps.self())) schedule() }
+    if (on) { failed.clear(); backoff = { me: '', until: 0 }; if (isDirty(deps.self())) schedule() }
     else cancelTimer()
     watchStarred()
   },
@@ -688,8 +692,17 @@ export function endGuide(): void { if (useStarredChunks.getState().guide) useSta
 
 /** Record keys opened this load, by their wrapped form, for one identity. */
 let opened: { me: string; keys: Map<string, Uint8Array> } = { me: '', keys: new Map() }
-/** Wrapped keys the signer refused this load: not asked again until the switch is turned on again. */
-const failed = new Set<string>()
+/**
+ * Wrapped keys the signer did not open this load (a refusal, a bunker that
+ * timed out): when, and how many times in a row. Asked again on the next read
+ * or write once OPEN_RETRY_MS[n - 1] has passed (30 s, 2 min, then every
+ * 10 min), never for good: one refusal used to leave every read and write
+ * "not opened" until the switch was turned off and on. Turning the switch on
+ * again asks at once.
+ */
+const failed = new Map<string, { at: number; n: number }>()
+/** How long after the n-th failure in a row to open a record key the signer is asked again. */
+export const OPEN_RETRY_MS = [30_000, 2 * 60_000, 10 * 60_000]
 /** The record key wrapped for a first save this load: used again while that save keeps failing. */
 let made: { me: string; wrapped: string; key: Uint8Array } | null = null
 
@@ -765,15 +778,17 @@ async function readRemote(me: string, crypto: SelfNip44, D: StarredDeps, pushed?
   const keys = keysFor(me)
   let rk = keys.get(c.wrapped)
   if (!rk) {
-    if (failed.has(c.wrapped)) return { ...out, why: NOT_OPENED }
+    const f = failed.get(c.wrapped)
+    if (f && D.now() - f.at < OPEN_RETRY_MS[Math.min(f.n, OPEN_RETRY_MS.length) - 1]) return { ...out, why: NOT_OPENED }
     try {
       if (!crypto.nip44Decrypt) throw new Error('no NIP-44')
       const hex = (await crypto.nip44Decrypt(c.wrapped)).trim().toLowerCase()
       if (!/^[0-9a-f]{64}$/.test(hex)) throw new Error('not a record key')
       rk = hexToBytes(hex)
       keys.set(c.wrapped, rk)
+      failed.delete(c.wrapped)
     } catch (err) {
-      failed.add(c.wrapped)
+      failed.set(c.wrapped, { at: D.now(), n: (failed.get(c.wrapped)?.n ?? 0) + 1 })
       return { ...out, why: NOT_OPENED, unsupported: /no NIP-44/i.test(err instanceof Error ? err.message : String(err)) }
     }
   }
@@ -785,7 +800,8 @@ async function readRemote(me: string, crypto: SelfNip44, D: StarredDeps, pushed?
   return out
 }
 
-type Outcome = { wrote: boolean; raced?: boolean; trouble?: boolean }
+/** `me`: whose sync it was. `owes`: the relay's record lacks a change this device has, and a write was asked for. */
+type Outcome = { wrote: boolean; raced?: boolean; trouble?: boolean; owes?: boolean; me?: string }
 
 function mayWrite(D: StarredDeps, me: string): boolean {
   return D.self() === me && D.live() && !D.tutorial(me) && useStarredChunks.getState().enabled
@@ -800,8 +816,8 @@ function mayWrite(D: StarredDeps, me: string): boolean {
 function syncOnce(D: StarredDeps, write: boolean, pushed?: NostrEvent): Promise<Outcome> {
   const me = D.self()
   if (!me) return Promise.resolve({ wrote: false })
-  if (pushed && (pushed.pubkey !== me || wasSeen(me, pushed))) return Promise.resolve({ wrote: false })
-  return D.lock(`onosendai:starred-sync:${me}`, () => syncLocked(D, me, write, pushed))
+  if (pushed && (pushed.pubkey !== me || wasSeen(me, pushed))) return Promise.resolve({ wrote: false, me })
+  return D.lock(`onosendai:starred-sync:${me}`, () => syncLocked(D, me, write, pushed)).then((out) => ({ ...out, me }))
 }
 
 async function syncLocked(D: StarredDeps, me: string, write: boolean, pushed?: NostrEvent): Promise<Outcome> {
@@ -834,15 +850,24 @@ async function syncLocked(D: StarredDeps, me: string, write: boolean, pushed?: N
   if (D.self() !== me) return none
   const merged = mergeRecords(stored.rec, remote.rec, nowS)
   const behind = !sameRecord(merged, remote.rec)
+  // The relay's record lacks a star, rename or removal this device has, in what a write would send (a card alone does
+  // not count), and is no older than this device's own last write: another device's write won a race with ours (both
+  // published in the same round trip; the relay kept one), and ours counted as saved. It is written again, once:
+  // the other device, reading that write, finds nothing to add, so the two converge (review of 7544dfe4).
+  const owes = behind && remote.createdAt >= stored.wroteAt && addsTo(decodeRecord(fitRecord(merged, nowS).text), remote.rec)
   const readReal = stored.real
   const syncedAt = D.now()
   // The relay's list folded in (a merge, so applying it to the stored copy again loses nothing another tab added).
-  const local = commit(me, D, (l) => ({ ...l, rec: mergeRecords(l.rec, remote.rec, nowS), syncedAt, ...(behind ? {} : { syncedReal: Math.max(l.syncedReal, readReal) }) })) ?? stored
+  const local = commit(me, D, (l) => ({
+    ...l, rec: mergeRecords(l.rec, remote.rec, nowS), syncedAt,
+    ...(behind ? {} : { syncedReal: Math.max(l.syncedReal, readReal) }),
+    ...(owes && l.real <= l.syncedReal ? { real: l.real + 1 } : {}),
+  })) ?? stored
   publishList()
   if (!behind) return done('synced')
   // Behind by fresh snapshots alone: they wait for a real change. Only reading: what is new waits for the write.
   if (local.real <= local.syncedReal) return done('synced')
-  if (!write || !mayWrite(D, me)) return waits()
+  if (!write || !mayWrite(D, me)) return { ...waits(), owes }
   if (remote.createdAt < local.wroteAt && nowS - local.wroteAt < STALE_PATIENCE_S) return done('error', STALE)
   // Always one event: whatever does not fit is left out of this write and kept on the device (fitRecord).
   const fit = fitRecord(merged, nowS)
@@ -901,8 +926,10 @@ let timer: ReturnType<typeof setTimeout> | null = null
 let timerAt = 0
 let verifyTimer: ReturnType<typeof setTimeout> | null = null
 
-/** A write that failed holds the next try back until then (ms), however soon the next change comes; 0 when none failed. */
-let backoffUntil = 0
+/** A write that failed holds that identity's next try back until then (ms), however soon the next change comes. */
+let backoff: { me: string; until: number } = { me: '', until: 0 }
+/** When the identity `me`'s next write may go, at the soonest (ms); 0 when none of its writes failed. */
+const backoffFor = (me: string): number => (backoff.me === me ? backoff.until : 0)
 
 /**
  * One sync after any already running. `write` false only reads (and folds in
@@ -924,14 +951,18 @@ export function syncStarred(write = true, pushed?: NostrEvent): Promise<Outcome>
   queue = p.catch(() => undefined)
   return p.then((out) => {
     if (out.wrote) {
-      backoffUntil = 0
+      if (out.me === backoff.me) backoff = { me: '', until: 0 }
       if (verifyTimer) clearTimeout(verifyTimer)
       verifyTimer = setTimeout(() => { verifyTimer = null; void syncStarred(false) }, VERIFY_MS)
     }
-    const dirty = isDirty(deps.self())
-    // A write that did not go (a refusal, the relay silent, a signer that said no): the next waits RETRY_MS.
-    if (write && !out.wrote && dirty) backoffUntil = deps.now() + RETRY_MS
-    if (dirty) schedule(out.wrote ? 0 : RETRY_MS)
+    const me = deps.self()
+    const dirty = isDirty(me)
+    // A write that did not go (a refusal, the relay silent, a signer that said no): that identity's next waits
+    // RETRY_MS. Never another identity's: one switched to meanwhile writes as soon as it has something to write.
+    if (write && !out.wrote && dirty && out.me === me) backoff = { me, until: deps.now() + RETRY_MS }
+    // The relay's record lacks what this device has (another device's write won a race with this one's): written
+    // with the next change's wait.
+    if (dirty) schedule(out.wrote ? 0 : out.owes ? QUIET_MS : RETRY_MS)
     return out
   })
 }
@@ -982,7 +1013,7 @@ export function schedule(wait = QUIET_MS): void {
   const me = D.self()
   if (!me || !useStarredChunks.getState().enabled || !D.live() || !isDirty(me, D)) return
   const now = D.now()
-  const due = Math.max(now + Math.max(wait, QUIET_MS), backoffUntil)
+  const due = Math.max(now + Math.max(wait, QUIET_MS), backoffFor(me))
   // Each change moves the write on (a burst of stars, a star and its name: one signature). A retry after a failure
   // (a longer wait) keeps the sooner of the two.
   const moveOn = wait <= QUIET_MS
@@ -1004,7 +1035,7 @@ export function nudgeStarred(why: 'hide' | 'panel'): void {
   const local = localFor(me, D)
   const now = D.now()
   if (why === 'hide') {
-    if (local.real > local.syncedReal && now >= backoffUntil) { cancelTimer(); void syncStarred(true) }
+    if (local.real > local.syncedReal && now >= backoffFor(me)) { cancelTimer(); void syncStarred(true) }
     return
   }
   if (readRun || now - local.syncedAt >= READ_FLOOR_MS) void readStarred()
@@ -1014,7 +1045,7 @@ export function nudgeStarred(why: 'hide' | 'panel'): void {
 export function identityChanged(): void {
   cancelTimer()
   cancelReadRetry()
-  backoffUntil = 0
+  backoff = { me: '', until: 0 }
   useStarredChunks.setState({ status: 'idle', note: null, guide: null, removed: null })
   publishList()
   watchStarred()
@@ -1137,7 +1168,7 @@ export function resetStarredChunks(): void {
   writes = Promise.resolve()
   readRun = null
   cancelReadRetry()
-  backoffUntil = 0
+  backoff = { me: '', until: 0 }
   stopWatching()
   seen = { me: '', ids: new Set(), contents: new Set(), newest: 0 }
   useStarredChunks.setState({ status: 'idle', note: null, entries: [], keys: new Set(), guide: null, removed: null, places: [], placesOwner: '' })

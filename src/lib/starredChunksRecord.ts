@@ -361,6 +361,28 @@ export function sameRecord(a: StarredRecord, b: StarredRecord): boolean {
   return canonical(a) === canonical(b)
 }
 
+/** An entry as text without its card: a fresh card alone never makes a write worth a signature. */
+function entryCore(e: StarEntry): string {
+  return JSON.stringify([e.c, e.a, e.t, e.n ?? null, e.nt ?? null])
+}
+
+/**
+ * Whether `a` holds a star, rename or removal, of a chunk or a place, that
+ * `b` does not: an entry `b` lacks or holds otherwise (its card aside), or a
+ * tombstone `b` lacks or holds older. Only one way: what `b` holds beyond `a`
+ * is not asked. With `a` the merge of a device's list and an arriving record
+ * `b`, false means that record already says everything the device has, so
+ * two devices answering each other's records stop after one write each.
+ */
+export function addsTo(a: StarredRecord, b: StarredRecord): boolean {
+  for (const [c, e] of Object.entries(a.e)) if (!b.e[c] || entryCore(b.e[c]) !== entryCore(e)) return true
+  for (const [c, t] of Object.entries(a.x)) if ((b.x[c] ?? -1) < t) return true
+  const bp = b.p ?? {}, bx = b.px ?? {}
+  for (const [id, e] of Object.entries(a.p ?? {})) if (!bp[id] || placeText(bp[id]) !== placeText(e)) return true
+  for (const [id, t] of Object.entries(a.px ?? {})) if ((bx[id] ?? -1) < t) return true
+  return false
+}
+
 /** The saved chunks, newest starred first. */
 export function entriesOf(r: StarredRecord): StarEntry[] {
   return Object.values(r.e).sort((p, q) => q.a - p.a || (p.c < q.c ? -1 : 1))

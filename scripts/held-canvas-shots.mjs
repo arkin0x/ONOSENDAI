@@ -18,7 +18,7 @@
  *
  * Usage: start the dev server (npx vite --port 5391), then
  *   node scripts/held-canvas-shots.mjs [http://localhost:5391/] [out dir] [tag]
- * ONLY=1440x900|390x844|884x925 for one screen; SKIP_MEASURE=1 skips the contexts and frame times.
+ * ONLY=1440x900|390x844|884x925 for one screen; SKIP_MEASURE=1 skips the contexts and frame times, MEASURE_ONLY=1 the shots.
  *
  * Compare shots taken with SKIP_MEASURE=1: holding the clock after the measured pass makes performance.now jump, so
  * what eases on a canvas's clock (a halo's share) is caught at a different point from run to run. The Quarry Charge's
@@ -154,6 +154,7 @@ for (const size of SIZES) {
     out.framesBlock = await frames()
     console.log(`${size.name}: frames, Charge in hand ${JSON.stringify(out.framesCharge)}, a block ${JSON.stringify(out.framesBlock)}`)
   }
+  if (process.env.MEASURE_ONLY) { results[size.name] = out; await ctx.close(); continue }
 
   // From here the page clock is held: rAF and performance.now move only when stepped.
   await page.clock.install()
@@ -163,7 +164,7 @@ for (const size of SIZES) {
   // Each shot's held canvases as laid out: the drawing buffer, its CSS size, where it is, and its box's own size.
   out.geometry = {}
   const geometry = () => page.evaluate(() => [...document.querySelectorAll('.terrain-held canvas, .terrain-compiler canvas')].filter((c) => getComputedStyle(c).visibility !== 'hidden').map((c) => {
-    const r = c.getBoundingClientRect(), box = c.closest('.terrain-held-charge__view, .terrain-compiler__sway'), cs = getComputedStyle(box)
+    const r = c.getBoundingClientRect(), box = c.closest('.terrain-held-charge__view, .terrain-compiler__sway, .terrain-held-pod__sway'), cs = getComputedStyle(box)
     return { buf: `${c.width}x${c.height}`, css: `${c.style.width} ${c.style.height}`, at: `${r.left.toFixed(3)},${r.top.toFixed(3)} ${r.width.toFixed(3)}x${r.height.toFixed(3)}`, box: `${cs.width} ${cs.height}`, held: box.closest('[class*="terrain-held--"], .terrain-compiler')?.className.split(' ').find((k) => k.startsWith('terrain-held--') && k !== 'terrain-held--charge') ?? 'compiler' }
   }))
   const shot = async (name) => {

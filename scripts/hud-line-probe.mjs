@@ -80,7 +80,7 @@ for (const screen of SCREENS) {
     // Never within 8px of a control (HUD_LINE_GAP: touching, it reads as that control's tooltip).
     const hit = (r, g = 7.5) => Math.min(t.right, r.right + g) - Math.max(t.left, r.left - g) > 0.5 && Math.min(t.bottom, r.bottom + g) - Math.max(t.top, r.top - g) > 0.5
     const out = []
-    for (const n of document.querySelectorAll('button, .terrain-slot, .walkstick-home, .walklook, .terrain-hint > *, .compass-3d, .terrain-hotbar, .scanorbs > *, .scanorbs__terms, .scanvisor, .hosaka-pulse, .instruments :is(.hyperbar, .hudnotice, .hudplate, .chamfered, .statchip), .terrain-held')) {
+    for (const n of document.querySelectorAll('button, .terrain-slot, .walkstick-home, .walklook, .terrain-hint > *, .compass-3d, .terrain-hotbar, .scanorbs > *, .scanorbs__terms, .scanvisor, .hosaka-pulse, .instruments :is(.hyperbar, .hudnotice, .hudplate, .chamfered, .statchip), .terrain-held:not(.terrain-held--pod)')) {
       if (host?.contains(n) || !shown(n)) continue
       const r = n.getBoundingClientRect()
       if (hit(r)) out.push(`${mode}: on ${(n.getAttribute('aria-label') || n.textContent || n.className).toString().trim().slice(0, 30)} @${Math.round(r.left)},${Math.round(r.top)}`)

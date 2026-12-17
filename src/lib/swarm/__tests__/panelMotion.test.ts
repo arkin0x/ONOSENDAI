@@ -22,7 +22,7 @@ describe('the held launch panel\'s timeline (owner, 2026-12-17)', () => {
   })
 
   it('idle: shut, off, dark, up', () => {
-    expect(new PanelMotion().step(idle, 0)).toEqual({ state: 'idle', cover: 0, toggle: 0, light: 0, button: 0, press: 0 })
+    expect(new PanelMotion().step(idle, 0)).toEqual({ state: 'idle', cover: 0, toggle: 0, light: 0, button: 0, press: 0, trigger: 0, fill: 0 })
   })
 
   it('75 ms: the lid half way through its 150 ms flip; the toggle off, the light and the button dark', () => {
@@ -57,7 +57,8 @@ describe('the held launch panel\'s timeline (owner, 2026-12-17)', () => {
   it('2.1 s: the red button blinks on; 2.3 s: off; on again at 2.5 s, off at 2.75 s: two blinks before the salvo', () => {
     const m = new PanelMotion()
     expect(m.step(spin(), 1999).button).toBe(0)
-    expect(m.step(spin(), 2100)).toMatchObject({ state: 'ready', button: 1, light: 1, toggle: 1, press: 0 })
+    // Pushed in as it starts to blink (owner, 2026-12-17: the press and the flicker are the warm-up's); the trigger still out.
+    expect(m.step(spin(), 2100)).toMatchObject({ state: 'ready', button: 1, light: 1, toggle: 1, press: 1, trigger: 0 })
     expect(m.step(spin(), 2300)).toMatchObject({ state: 'ready', button: 0, light: 1 })
     expect(m.step(spin(), 2500).button).toBe(1)
     expect(m.step(spin(), 2749).button).toBe(1)
@@ -96,7 +97,7 @@ describe('the held launch panel\'s timeline (owner, 2026-12-17)', () => {
     expect(mid.toggle).toBeGreaterThan(0)
     expect(mid.press).toBeLessThan(1)
     const shut = m.step(idle, 4010 + Math.max(COVER_CLOSE_MS, LIFT_MS))
-    expect(shut).toEqual({ state: 'idle', cover: 0, toggle: 0, light: 0, button: 0, press: 0 })
+    expect(shut).toEqual({ state: 'idle', cover: 0, toggle: 0, light: 0, button: 0, press: 0, trigger: 0, fill: 0 })
   })
 
   it('released early (1.5 s, the toggle on): the same end, from where it was', () => {
@@ -150,7 +151,7 @@ describe('the held launch panel\'s timeline (owner, 2026-12-17)', () => {
 
   it('writes into the pose it is given, so a frame makes no object (review of #1301)', () => {
     const m = new PanelMotion()
-    const out: PanelPose = { state: 'idle', cover: 0, toggle: 0, light: 0, button: 0, press: 0 }
+    const out: PanelPose = { state: 'idle', cover: 0, toggle: 0, light: 0, button: 0, press: 0, trigger: 0, fill: 0 }
     expect(m.step(spin(), 1500, out)).toBe(out)
     expect(m.step(salvo(3010), 3010, out)).toBe(out)
     expect(out.state).toBe('firing')

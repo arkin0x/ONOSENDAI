@@ -78,7 +78,9 @@ import { RouteOverlay } from '../RouteOverlay'
 import { toggleRoutePlan, useRoutePlan } from '../../store/routePlan'
 import { useHopHold } from '../../store/hopHold'
 import { useViewFly, viewFollow } from '../../lib/viewFly'
-import { setFingerInput } from '../../hooks/useFingerInput'
+import { fingerInput, setFingerInput } from '../../hooks/useFingerInput'
+import { viewDockNow } from '../../hooks/useViewTouch'
+import { tapScene, usePad } from '../../store/usePad'
 import { useShards } from '../../store/useShards'
 import { useBuilder } from '../../store/useBuilder'
 import { useNewcomer } from '../../newcomer/useNewcomer'
@@ -187,7 +189,8 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
       const e = document.querySelector(`.terraindock__plate--${k}`)
       plates[k] = e && shown(e) ? box(e, k) : undefined
     }
-    const row = document.querySelector('.terraindock--view')!.getBoundingClientRect()
+    // No row with the controls folded (the item 25 case below): the page's edge stands in.
+    const row = (document.querySelector('.terraindock--view') ?? document.body).getBoundingClientRect()
     // No hotbar while placing: its left edge is the row's then, as nothing stands there.
     const bar = document.querySelector('.terrain-viewbar .terrain-slot')?.getBoundingClientRect() ?? row
     // The cards' own buttons (PLACE / HIDE, CANCEL) and how far their content spills past the cards' box (clipped).
@@ -349,11 +352,14 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       const at = (m: Measured, n: string): Box | undefined => m.boxes.find((b) => b.name === n)
       expect(at(shut, 'flyorb--fwd') && at(shut, 'flyorb--back'), 'the fly buttons with NUDGE shut').toBeTruthy()
       expect(open.boxes.some((b) => b.name.startsWith('flyorb--')), 'no fly buttons with NUDGE open').toBe(false)
-      for (const n of ['MENU', 'CHAT', 'star', 'BAG', 'NUDGE', 'SCAN', 'PLACE HERE', 'ROUTE', 'HOP HERE', 'touchops__cancel', 'slot 1', 'slot 4', 'slot 5', 'slot 9']) {
+      for (const n of ['MENU', 'CHAT', 'star', 'BAG', 'NUDGE', 'SCAN', 'ROUTE', 'HOP HERE', 'touchops__cancel', 'slot 1', 'slot 4', 'slot 5', 'slot 9']) {
         const a = at(shut, n), b = at(open, n)
         expect(a && b, n).toBeTruthy()
         expect(Math.abs(a!.l - b!.l) + Math.abs(a!.t - b!.t) + Math.abs(a!.r - b!.r), `${n} moved`).toBeLessThanOrEqual(0.5)
       }
+      // PLACE HERE hides while NUDGE is open (owner, 2026-12-15); with NUDGE shut it stands in the row.
+      expect(at(shut, 'PLACE HERE'), 'PLACE HERE with NUDGE shut').toBeTruthy()
+      expect(at(open, 'PLACE HERE'), 'no PLACE HERE with NUDGE open').toBeUndefined()
       expect(overlaps(open.boxes)).toEqual([])
       // The pad's six: where each stands, what it wears and the key printed on it.
       const ctx = await browser!.newContext({ viewport: { width: w, height: h } })
@@ -489,6 +495,48 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       for (const f of cards!.faces) {
         expect(f.spill, `${f.name}: nothing clipped`).toBeLessThanOrEqual(1)
         expect(f.controls, `${f.name}: its controls in view`).toBe(true)
+      }
+    }, 30_000)
+  }
+})
+
+// The touch part of item 25 (owner, 2026-12-09): with a finger, a tap on the scene folded VIEW's controls, and folded,
+// VIEW fell back to the old layout with the star and ROUTE over CHAT. A tap folds nothing while VIEW's row is up, as a
+// mouse's click (#1206, #1212). Here the bottom is drawn as App draws it, the controls only while the pad is out and the
+// CONTROLS chip while it is folded, before and after a finger's tap through the same call App.tsx makes
+// (tapScene(!fingerInput() || viewDockNow()), pinned in viewTouch.test.tsx), at a phone upright and on its side and at
+// a tablet, each with a touch screen: the controls stay out, nothing moves, and the star, ROUTE and CHAT stand clear.
+describe.skipIf(!HAVE_CHROMIUM)('a finger\'s tap on the scene in VIEW folds nothing, in a real browser (item 25, touch)', () => {
+  const draw = (): string => {
+    const out = usePad.getState().open
+    return (out ? [TouchControls, ViewHotbar, ChatDock, ViewFlyButtons] : [ViewHotbar, ChatDock, ViewFlyButtons])
+      .map((c) => renderToString(createElement(c))).join('')
+      + (out ? '' : '<button class="chip touchhint" aria-label="Show controls">CONTROLS</button>')
+  }
+  const parts = ['CHAT', 'star', 'ROUTE'] as const
+  for (const [name, w, h] of [['a 390 phone', 390, 844], ['a phone on its side, 844x390', 844, 390], ['a 1024 tablet', 1024, 1366]] as Array<[string, number, number]>) {
+    it(`${name}: the controls stay out, nothing moves, and the star and ROUTE stay clear of CHAT`, async () => {
+      const finger = fingerInput()
+      setFingerInput(true)
+      usePad.getState().setOpen(true)
+      try {
+        const before = await measure(w, h, true, false, draw())
+        tapScene(!fingerInput() || viewDockNow())
+        expect(usePad.getState().open, 'the controls folded on a tap').toBe(true)
+        const after = await measure(w, h, true, false, draw())
+        for (const m of [before, after]) {
+          const shown = m.boxes.filter((b) => (parts as readonly string[]).includes(b.name))
+          expect(overlaps(shown)).toEqual([])
+          expect(overlaps(m.boxes)).toEqual([])
+          expect(shown.map((b) => b.name).sort()).toEqual([...parts].sort())
+        }
+        for (const n of parts) {
+          const a = before.boxes.find((b) => b.name === n)!, b = after.boxes.find((x) => x.name === n)!
+          expect(Math.abs(a.l - b.l) + Math.abs(a.t - b.t), `${n} moved`).toBeLessThanOrEqual(0.5)
+        }
+      } finally {
+        usePad.getState().setOpen(true)
+        setFingerInput(finger)
       }
     }, 30_000)
   }

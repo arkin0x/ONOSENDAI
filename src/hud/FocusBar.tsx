@@ -17,7 +17,7 @@
  * back to MAIN as VIEW again does (the old RETURN only where MAIN will not
  * open, the teaching list).
  *
- * Past the tour RETURN never leaves the old HOP standing (viewToggle viewOrMain): back on your avatar it is MAIN, and
+ * Past the tour RETURN never leaves the old HOP standing (viewToggle returnToAvatar, the one way back from any look): back on your avatar it is MAIN, and
  * a cursor left off you (a goal lined up as the view ended) is VIEW there with HOP HERE ready.
  */
 
@@ -27,7 +27,7 @@ import { useHyperspace } from '../store/useHyperspace'
 import { useEscape } from '../hooks/useEscape'
 import { useBuilder } from '../store/useBuilder'
 import { useScan } from '../store/useScan'
-import { pressView, viewOrMain } from '../store/viewToggle'
+import { pressView, returnToAvatar } from '../store/viewToggle'
 
 /** What VIEWING says for a free view (VIEW, SCAN, a pin or a place gone to). */
 export const FREE_VIEW_LABEL = 'A COORD'
@@ -75,8 +75,7 @@ export function FocusBar(): JSX.Element | null {
   // (arkinox, 2026-10-01); it used to be a fallback in the keyboard hook.
   useEscape('chip', shown, () => {
     if (inView) { const now = pressView(); if (now !== 'view' && now !== 'scan') return }
-    useCyberspace.getState().clearFocus()
-    viewOrMain()
+    returnToAvatar()
   })
   if (!shown || inView) return null
   return (
@@ -88,7 +87,7 @@ export function FocusBar(): JSX.Element | null {
       </span>
       {/* A free view (VIEW, SCAN, a pin or a place gone to)
           says where RETURN goes, since the pad drives it like your head. */}
-      <button className="hyperbar__end" onClick={() => { useCyberspace.getState().clearFocus(); viewOrMain() }} title="Back to your avatar (Esc)">{focus?.drive ? 'RETURN TO AVATAR' : 'RETURN'}</button>
+      <button className="hyperbar__end" onClick={() => { returnToAvatar() }} title="Back to your avatar (Esc)">{focus?.drive ? 'RETURN TO AVATAR' : 'RETURN'}</button>
     </div>
   )
 }

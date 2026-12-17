@@ -155,6 +155,32 @@ describe('a mouse drag that loses its button, or meets a picture', () => {
     await m.unmount()
   })
 
+  it('a drag marks the strip at once, before the selection is let go; a key or a new press disarms the click swallow', async () => {
+    touchScreen(false)
+    const m = await mount(createElement(ExamineSheet, { bp: BP, onClose: noop }))
+    const strip = stripOf(m) as Host & { scrollLeft: number; scrollTop: number }
+    const marks: string[] = []
+    Object.assign(strip, { scrollLeft: 0, scrollTop: 0, clientWidth: 680, scrollWidth: 2400, classList: { add: (c: string) => { marks.push(c) } } })
+    call(strip, 'onPointerDown', ev(500, 300))
+    call(strip, 'onPointerMove', ev(400, 300))
+    expect(marks).toEqual(['is-panning'])
+    call(strip, 'onPointerUp', ev(400, 300, { buttons: 0 }))
+    // The drag's click never came; Enter on REPLAY later is a click of its own.
+    call(strip, 'onKeyDownCapture', {})
+    let stopped = 0
+    const click = { preventDefault: () => { stopped++ }, stopPropagation: () => { stopped++ } }
+    call(strip, 'onClickCapture', click)
+    expect(stopped).toBe(0)
+    // The same after a new press.
+    call(strip, 'onPointerDown', ev(500, 300))
+    call(strip, 'onPointerMove', ev(400, 300))
+    call(strip, 'onPointerUp', ev(400, 300, { buttons: 0 }))
+    call(strip, 'onPointerDownCapture', {})
+    call(strip, 'onClickCapture', click)
+    expect(stopped).toBe(0)
+    await m.unmount()
+  })
+
   it('the strip never lets a picture be lifted (the browser\'s image drag would cancel the pointer)', async () => {
     touchScreen(false)
     const m = await mount(createElement(ExamineSheet, { bp: BP, onClose: noop }))
@@ -173,6 +199,10 @@ describe('the › once the strip has moved', () => {
     const strip = stripOf(m)
     Object.assign(strip, { scrollLeft: 300, clientWidth: 680, scrollWidth: 2400 })
     ;(strip.props.onScroll as () => void)()
+    await settled()
+    // Not mid-nudge: it keeps going until the nudge under way is back at rest, so it never snaps.
+    expect(String(arrowOf(m)!.props.className)).not.toContain('is-still')
+    ;(arrowOf(m)!.props.onAnimationIteration as () => void)()
     await settled()
     expect(arrowOf(m)!.type).toBe('button')
     expect(String(arrowOf(m)!.props.className)).toContain('is-still')

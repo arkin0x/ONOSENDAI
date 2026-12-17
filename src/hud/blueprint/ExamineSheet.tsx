@@ -356,8 +356,10 @@ export function ExamineSheet({ bp, maker, onClose }: { bp: ExamineBlueprint; mak
     return () => mq?.removeEventListener('change', on)
   }, [])
   const [more, setMore] = useState(true)
-  // Once the strip has moved, the › stops nudging: the swipe has been found (the button stays while there is more).
+  // Once the strip has moved, the › stops nudging: the swipe has been found (the button stays while there is more). It
+  // stops where a nudge begins and ends (the keyframes' rest), at the end of the nudge under way, so it never snaps.
   const [moved, setMoved] = useState(false)
+  const [still, setStill] = useState(false)
   const onScroll = (): void => { const w = wrap.current; if (!w) return; setMore(moreToRight(w)); if (w.scrollLeft > 0) setMoved(true) }
   useEffect(() => {
     const w = wrap.current
@@ -606,7 +608,7 @@ export function ExamineSheet({ bp, maker, onClose }: { bp: ExamineBlueprint; mak
               </section>
             </div>
           </div>
-          {hint && <button type="button" className={`bp-ex__hint${moved ? ' is-still' : ''}`} onClick={onNext} aria-label="Move the sheet on to the right"><ChevronRight size={18} strokeWidth={2.25} aria-hidden /></button>}
+          {hint && <button type="button" className={`bp-ex__hint${still ? ' is-still' : ''}`} onClick={onNext} onAnimationIteration={() => { if (moved) setStill(true) }} aria-label="Move the sheet on to the right"><ChevronRight size={18} strokeWidth={2.25} aria-hidden /></button>}
         </div>
       </div>
     </Stacked>
@@ -643,6 +645,8 @@ type PanEvent = Pick<PointerEvent, 'pointerId' | 'pointerType' | 'button' | 'but
 export interface MousePan {
   panning: boolean
   handlers: {
+    onPointerDownCapture: () => void
+    onKeyDownCapture: () => void
     onPointerDown: (e: PanEvent) => void
     onPointerMove: (e: PanEvent) => void
     onPointerUp: (e: PanEvent) => void
@@ -671,8 +675,10 @@ export function useMousePan(wrap: { current: (Strip & { scrollTop: number }) | n
   return {
     panning,
     handlers: {
+      // Any new press, or a key, disarms the click swallow: a drag whose click never came eats nothing later (REPLAY's Enter).
+      onPointerDownCapture: () => { swallow.current = false },
+      onKeyDownCapture: () => { swallow.current = false },
       onPointerDown: (e) => {
-        swallow.current = false
         const w = wrap.current
         if (!w || e.pointerType !== 'mouse' || e.button !== 0) return
         if ((e.target as Element | null)?.closest?.('button, a, input, select, textarea')) return
@@ -689,6 +695,8 @@ export function useMousePan(wrap: { current: (Strip & { scrollTop: number }) | n
         if (!d.moved) {
           if (Math.hypot(dx, dy) < PAN_SLOP_PX) return
           d.moved = true
+          // Marked at once, before the selection is let go, so no frame draws a selection (React's render follows).
+          ;(w as Partial<Element>).classList?.add('is-panning')
           setPanning(true)
           clearSelection()
           try { (e.currentTarget as Element | null)?.setPointerCapture?.(d.id) } catch { /* not an active pointer */ }

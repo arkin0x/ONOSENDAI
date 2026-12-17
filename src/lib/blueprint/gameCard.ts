@@ -55,7 +55,7 @@ export const GAME_CONSTRUCTION_SHEET = 'air-gapped. Build must not touch any oth
 /** Short, where the title block has room for a word or two. */
 export const GAME_CONSTRUCTION_SHORT = 'In the air'
 /** PRIZE on a game blueprint (owner's wording, 2026-11-28): the Compiler's is "The Compiler", the Quarry Charge's "7 Quarry Charges". */
-export const gamePrizeName = (cardId?: string): string => (cardId === QUARRY_CARD_ID ? '7 Quarry Charges' : cardId === FLARE_CARD_ID ? 'A Beacon Flare' : cardId === POD_CARD_ID ? POD_NAME : cardId === MISSILE_CARD_ID ? '10 Missiles' : 'The Compiler')
+export const gamePrizeName = (cardId?: string): string => (cardId === QUARRY_CARD_ID ? '7 Quarry Charges' : cardId === FLARE_CARD_ID ? 'A Beacon Flare' : cardId === POD_CARD_ID ? POD_NAME : cardId === MISSILE_CARD_ID ? `${MISSILE_COUNT} Missiles` : 'The Compiler')
 /** Whether a card is the game's own (never placed, never put in a chest). */
 export const isGameCard = (card: { source?: string }): boolean => card.source === 'game'
 /** What a game card says where DEPLOY would be: its own line. */

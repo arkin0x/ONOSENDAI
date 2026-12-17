@@ -20,7 +20,7 @@ if (typeof localStorage === 'undefined') {
 import { arrangementFrom } from '../arrangement'
 import { BASALTINE, CHRONITE, CINDERROCK, COBALTINE, FROSTSHALE, GLOWCORE, GRIDSTONE, MAGMAFLOW, MISSILE_RECIPE, PRISMITE, SWARM_POD_RECIPE, sameArrangement } from '../recipes'
 import { compile, compiles, smashGroup, type SmashDeps } from '../smash'
-import { MISSILE_KEY_HEX, MISSILE_LOOKUP, POD_KEY_HEX, POD_LOOKUP, isMissilePrize, isPodPrize, toolName, toolWhat } from '../gameCard'
+import { MISSILE_CARD_ID, MISSILE_KEY_HEX, MISSILE_LOOKUP, gamePrizeName, POD_KEY_HEX, POD_LOOKUP, isMissilePrize, isPodPrize, toolName, toolWhat } from '../gameCard'
 import { MISSILE_GIFT, POD_GIFT, giftRecord, holdsTypeOf, redrawIfStale, staleLook } from '../gameBlueprint'
 import { isPrize, openPrize, readRecord } from '../format'
 import { useBlueprints } from '../../../store/useBlueprints'
@@ -113,6 +113,7 @@ describe('the missile recipe', () => {
     }
     expect(MISSILE_COUNT).toBe(50)
     expect(toolName({ type: 'tool', tool: 'missile' })).toBe('Missiles')
+    expect(gamePrizeName(MISSILE_CARD_ID)).toBe('50 Missiles')
     expect(toolWhat({ type: 'tool', tool: 'missile', count: 50 })).toContain('Fifty missiles')
     // A card saved before the owner's 50 (2026-12-17) still carries 10: it says what a compile makes now.
     expect(toolWhat({ type: 'tool', tool: 'missile', count: 10 })).toContain('Fifty missiles')

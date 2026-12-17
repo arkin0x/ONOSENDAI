@@ -51,7 +51,7 @@ import { solid as isSolid } from '../lib/terrain/blocks'
 import { makeDrop, type Drop } from '../lib/terrain/quarry'
 import { LAUNCH_EVERY_MS, LAUNCH_RANGE, LAUNCH_SPINUP_MS, OVERSHOOT_CELLS, STRIKE_COALESCE_MS, STRIKE_SALT, faceAgainst, missileSeed, planStrike, scatterOffset, seeded, strikeRoll } from '../lib/swarm/swarmRules'
 import { PATH_FLOATS, arrival, frameOf, launcherAt, planFlight, type Vec3 } from '../lib/swarm/swarmFlight'
-import { scatterNow, tuningNow } from '../lib/swarm/swarmTuning'
+import { panelTimingNow, scatterNow, tuningNow } from '../lib/swarm/swarmTuning'
 import { swarmGranted } from '../lib/swarm/swarmGrant'
 import { prefersReducedMotion } from '../hooks/useReducedMotion'
 import * as sound from '../lib/swarm/swarmSound'
@@ -140,6 +140,8 @@ function noteImpact(i: SwarmImpact): void {
 /* ---- the hold ---- */
 
 let fireTimer: ReturnType<typeof setTimeout> | null = null
+/** The toggle's moment in the hold (lib/swarm/panelMotion.ts PanelTiming switchAtMs): its click and the warm-up. */
+let switchTimer: ReturnType<typeof setTimeout> | null = null
 /** This barrage's start, for the seeds; the side the next missile leaves from. */
 let barrage = 0
 let side: 1 | -1 = 1
@@ -149,12 +151,25 @@ export function holdLaunch(now: number = performance.now()): void {
   if (!podInHand()) return
   if (useSwarm.getState().phase !== 'idle' || useSmashHold.getState().since !== null) return
   useSwarm.setState({ phase: 'spinning', since: now, firingAt: null, launched: 0 })
+  // The held panel's timeline (owner, 2026-12-17): the lid flips open now; at switchAtMs the toggle clicks on and the
+  // pod warms up; the salvo at the spin-up's end, as ever.
+  const timing = panelTimingNow()
   sound.spinStart(LAUNCH_SPINUP_MS)
-  sound.coverOpen()
+  sound.coverOpen(timing.lidOpenMs)
+  sound.preloadWarmUp()
+  if (switchTimer !== null) clearTimeout(switchTimer)
+  switchTimer = setTimeout(() => {
+    switchTimer = null
+    const st = useSwarm.getState()
+    if (st.phase !== 'spinning' || st.since !== now) return
+    sound.armClick()
+    sound.warmUp()
+  }, Math.max(0, timing.switchAtMs - (performance.now() - now)))
   const target = terrainCursor.hit?.cell ?? [0, 0, 0]
   startSmashHold(target, LAUNCH_SPINUP_MS, false, () => {
     sound.spinStop(false)
-    sound.armClick()
+    // Over by now at the owner's timing; under a tuned one it gives way to the launches.
+    sound.warmUpStop(0.15)
     beginFiring()
     // No swing: the pod is not a hammer.
     return false
@@ -171,6 +186,8 @@ export function releaseLaunch(): void {
 
 function stopFiring(): void {
   if (fireTimer !== null) { clearTimeout(fireTimer); fireTimer = null }
+  if (switchTimer !== null) { clearTimeout(switchTimer); switchTimer = null }
+  sound.warmUpStop()
   const was = useSwarm.getState().phase
   useSwarm.setState({ phase: 'idle', since: null, firingAt: null })
   if (was !== 'idle') sound.coverClose()
@@ -406,6 +423,8 @@ export function flushStrikes(): void {
 export function resetSwarmForTest(): void {
   if (fireTimer !== null) clearTimeout(fireTimer)
   fireTimer = null
+  if (switchTimer !== null) clearTimeout(switchTimer)
+  switchTimer = null
   if (flushTimer !== null) clearTimeout(flushTimer)
   flushTimer = null
   queued.length = 0

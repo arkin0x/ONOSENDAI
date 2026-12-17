@@ -2,26 +2,27 @@
  * swarmTuning.ts - the swarm's numbers the preview's sliders change
  * (DESIGN-2026-12-16 §2.5: sweep length, side bias, the exponent, the flight
  * time, wobble; the owner's 12-16 additions: the scatter radius, 4 or 8, and
- * the trajectory's chaos; and the ready light, how long before the first
- * missile the button lights). Only while the preview's grant is on
- * (lib/swarm/swarmGrant.ts): anywhere else, production always, the defaults
+ * the trajectory's chaos; and the held panel's timeline, 2026-12-17: the
+ * lid's flip, the toggle, the blink, lib/swarm/panelMotion.ts PanelTiming).
+ * Only while the preview's grant is on (lib/swarm/swarmGrant.ts): anywhere else, production always, the defaults
  * are used whatever was set, and the panel (terrain/SwarmTuning.tsx) is never
  * drawn. Nothing here is kept or synced: a reload starts from the defaults.
  */
 
 import { create } from 'zustand'
 import { DEFAULT_TUNING, type FlightTuning } from './swarmFlight'
-import { MISSILE_SCATTER, READY_LIGHT_MS } from './swarmRules'
+import { MISSILE_SCATTER } from './swarmRules'
+import { PANEL_TIMING, type PanelTiming } from './panelMotion'
 import { swarmGranted } from './swarmGrant'
 
 export interface SwarmTuningState {
   tuning: FlightTuning
   scatter: number
-  /** The ready light, ms before the first missile. */
-  ready: number
+  /** The held panel's timeline. */
+  panel: PanelTiming
   /** The panel open. */
   open: boolean
-  set: (patch: Partial<FlightTuning> & { scatter?: number; ready?: number }) => void
+  set: (patch: Partial<FlightTuning> & Partial<PanelTiming> & { scatter?: number }) => void
   reset: () => void
   setOpen: (open: boolean) => void
 }
@@ -29,10 +30,14 @@ export interface SwarmTuningState {
 export const useSwarmTuning = create<SwarmTuningState>((set) => ({
   tuning: { ...DEFAULT_TUNING },
   scatter: MISSILE_SCATTER,
-  ready: READY_LIGHT_MS,
+  panel: { ...PANEL_TIMING },
   open: false,
-  set: ({ scatter, ready, ...rest }) => set((s) => ({ tuning: { ...s.tuning, ...rest }, scatter: scatter ?? s.scatter, ready: ready ?? s.ready })),
-  reset: () => set({ tuning: { ...DEFAULT_TUNING }, scatter: MISSILE_SCATTER, ready: READY_LIGHT_MS }),
+  set: ({ scatter, lidOpenMs, switchAtMs, blinkAtMs, blinkMs, ...rest }) => set((s) => ({
+    tuning: { ...s.tuning, ...rest },
+    scatter: scatter ?? s.scatter,
+    panel: { lidOpenMs: lidOpenMs ?? s.panel.lidOpenMs, switchAtMs: switchAtMs ?? s.panel.switchAtMs, blinkAtMs: blinkAtMs ?? s.panel.blinkAtMs, blinkMs: blinkMs ?? s.panel.blinkMs },
+  })),
+  reset: () => set({ tuning: { ...DEFAULT_TUNING }, scatter: MISSILE_SCATTER, panel: { ...PANEL_TIMING } }),
   setOpen: (open) => set({ open }),
 }))
 
@@ -46,17 +51,20 @@ export function scatterNow(): number {
   return swarmGranted() ? useSwarmTuning.getState().scatter : MISSILE_SCATTER
 }
 
-/** The ready light in use, ms before the first missile. */
-export function readyNow(): number {
-  return swarmGranted() ? useSwarmTuning.getState().ready : READY_LIGHT_MS
+/** The held panel's timeline in use. */
+export function panelTimingNow(): Readonly<PanelTiming> {
+  return swarmGranted() ? useSwarmTuning.getState().panel : PANEL_TIMING
 }
 
 /** One slider: its key, its words, its range and step. */
-export interface TuningSlider { key: keyof FlightTuning | 'scatter' | 'ready'; label: string; min: number; max: number; step: number }
+export interface TuningSlider { key: keyof FlightTuning | keyof PanelTiming | 'scatter'; label: string; min: number; max: number; step: number }
 
 export const TUNING_SLIDERS: readonly TuningSlider[] = [
   { key: 'scatter', label: 'Scatter', min: 0, max: 8, step: 1 },
-  { key: 'ready', label: 'Ready light ms', min: 0, max: 1500, step: 50 },
+  { key: 'lidOpenMs', label: 'Lid open ms', min: 100, max: 1500, step: 50 },
+  { key: 'switchAtMs', label: 'Switch on at ms', min: 0, max: 2900, step: 50 },
+  { key: 'blinkAtMs', label: 'Blink from ms', min: 0, max: 2950, step: 50 },
+  { key: 'blinkMs', label: 'Blink ms', min: 50, max: 500, step: 25 },
   { key: 'sweep', label: 'Sweep length', min: 0, max: 0.8, step: 0.01 },
   { key: 'sideBias', label: 'Own side', min: 0.5, max: 1, step: 0.01 },
   { key: 'exponent', label: 'Whip', min: 0.8, max: 2.2, step: 0.01 },

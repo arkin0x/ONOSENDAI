@@ -30,8 +30,6 @@
 /* ---- The owner's tuning. Each ruling changes one line. ---- */
 /** The spin-up, ms: the hold bar fills over it before the first missile (RULED 12-14). */
 export const LAUNCH_SPINUP_MS = 3000
-/** How long before the first missile the big red button lights, ms: the ready cue (owner, 2026-12-16). */
-export const READY_LIGHT_MS = 500
 /** From one missile to the next while LAUNCH is held, ms: 20 a second (owner, 2026-12-16 after his preview test: 50 ms). */
 export const LAUNCH_EVERY_MS = 50
 /** Missiles one compile of the missile recipe makes (RULED 12-14). */

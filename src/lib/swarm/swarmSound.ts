@@ -32,6 +32,7 @@
 import { audioContext } from '../audioContext'
 import { sfxAllowed } from '../sfx'
 import { preloadSmashSounds, smashBuffersNow, smashOut } from '../blueprint/smashSound'
+import { decodeAudio } from '../decodeAudio'
 
 /** The most flight hisses at once, and impacts sounding together. */
 export const FLIGHT_VOICES = 6
@@ -201,15 +202,16 @@ export function spinStop(letGo: boolean): void {
 
 /* ---- the held panel's cover and toggle ---- */
 
-/** The cover flips open: a light hinge swish, then a bright latch click as it seats. */
-export function coverOpen(): void {
+/** The cover flips open over `ms`: a light hinge swish, then a bright latch click as it seats. */
+export function coverOpen(ms = 120): void {
   const ac = ctx()
   if (!ac) return
   try {
     const t = ac.currentTime, b = bus(ac, 0.15, 0.7)
-    noise(ac, b, t, 0.11, 900, 3800, 0.06, 'bandpass', 0.03, 2)
-    tone(ac, b, t + 0.1, 0.018, 4200, 2600, 0.09, 'square', 0.001)
-    noise(ac, b, t + 0.1, 0.03, 6000, 3000, 0.12, 'highpass', 0.001)
+    const seat = Math.max(0.1, ms / 1000 - 0.03)
+    noise(ac, b, t, Math.min(0.6, Math.max(0.11, seat)), 900, 3800, 0.06, 'bandpass', 0.03, 2)
+    tone(ac, b, t + seat, 0.018, 4200, 2600, 0.09, 'square', 0.001)
+    noise(ac, b, t + seat, 0.03, 6000, 3000, 0.12, 'highpass', 0.001)
   } catch { /* silent */ }
 }
 
@@ -225,7 +227,7 @@ export function coverClose(): void {
   } catch { /* silent */ }
 }
 
-/** The toggle flips as the pod arms: two small clicks. */
+/** The toggle under the lid flips on (a second into the hold): two small clicks. */
 export function armClick(): void {
   const ac = ctx()
   if (!ac) return
@@ -235,6 +237,67 @@ export function armClick(): void {
     noise(ac, b, t + 0.028, 0.014, 5000, 2500, 0.1, 'highpass', 0.001)
     tone(ac, b, t + 0.03, 0.05, 880, 880, 0.02, 'sine', 0.002)
   } catch { /* silent */ }
+}
+
+/* ---- the pod warming up: a recording (public/audio/swarm/CREDITS.md) ---- */
+
+/** The warm-up's level into the pod's bus. */
+export const WARMUP_LEVEL = 0.5
+let warmBuf: AudioBuffer | null = null
+let warmLoading: Promise<void> | null = null
+let warm: { src: AudioBufferSourceNode; gain: GainNode } | null = null
+
+function warmUpUrl(): string {
+  return `${import.meta.env.BASE_URL}audio/swarm/pod-warmup.mp3`
+}
+
+/** Fetch the warm-up once (the panel in hand, a hold): a failure is asked again the next time. */
+export function preloadWarmUp(): void {
+  if (warmBuf || warmLoading) return
+  // Only where a sound may play (ctx: mute all, Sound effects, TV, a hidden page): elsewhere nothing is fetched.
+  const into = ctx()
+  if (!into) return
+  warmLoading = (async () => {
+    try {
+      const res = await fetch(warmUpUrl())
+      if (res.ok) warmBuf = await decodeAudio(into, await res.arrayBuffer())
+    } catch { /* left out: the click alone */ } finally { if (!warmBuf) warmLoading = null }
+  })()
+}
+
+/**
+ * The pod warming up, with the toggle's click (owner, 2026-12-17): 1.24 s, so begun at 1 s it is over before the
+ * salvo; cut short by a let-go or the salvo (warmUpStop). Through the same gates as every sound here (ctx).
+ */
+export function warmUp(): void {
+  warmUpStop(0.03)
+  const ac = ctx()
+  if (!ac) return
+  preloadWarmUp()
+  if (!warmBuf) return
+  try {
+    const b = bus(ac, 0.1, WARMUP_LEVEL)
+    const src = ac.createBufferSource()
+    src.buffer = warmBuf
+    src.connect(b)
+    src.onended = () => { if (warm?.src === src) warm = null }
+    src.start(ac.currentTime)
+    warm = { src, gain: b }
+  } catch { warm = null }
+}
+
+/** The warm-up faded out over `fall` s, if it still plays. */
+export function warmUpStop(fall = 0.12): void {
+  const w = warm
+  warm = null
+  if (!w) return
+  try {
+    const t = w.gain.context.currentTime
+    w.gain.gain.cancelScheduledValues(t)
+    w.gain.gain.setValueAtTime(Math.max(0.0001, w.gain.gain.value), t)
+    w.gain.gain.exponentialRampToValueAtTime(0.0001, t + fall)
+    w.src.stop(t + fall + 0.02)
+  } catch { /* already over */ }
 }
 
 /* ---- launch, flight, impact ---- */

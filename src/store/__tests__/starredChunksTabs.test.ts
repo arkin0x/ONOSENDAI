@@ -6,8 +6,8 @@
  * each its own copy in memory that learns of the other tab's writes late, as
  * kvStore's mirror does: a hidden tab hears nothing until it is shown. Every
  * save is a read-merge-write on the stored copy (kvUpdate), so a tab's stale
- * copy never drops what the other tab starred or removed, and the 10-minute
- * write window is the device's. Then two devices with 150 saved chunks each
+ * copy never drops what the other tab starred or removed, and the write
+ * waits a few seconds after the last change. Then two devices with 150 saved chunks each
  * merge: the sync still writes one event and is never stuck. Nothing here
  * reaches a network.
  */
@@ -144,7 +144,7 @@ describe('two tabs of one device', () => {
     expect(stored(db)!.rec.e[K(1)]).toBeUndefined()
     expect(stored(db)!.rec.x[K(1)]).toBeGreaterThan(0)
     // A's timer fires while hidden: its sync writes the stored list (K2, K1 removed), never its stale copy.
-    await vi.advanceTimersByTimeAsync(A.WRITE_EVERY_MS + A.QUIET_MS + 1000)
+    await vi.advanceTimersByTimeAsync(A.QUIET_MS + 1000)
     const r = onRelay()!
     expect(Object.keys(r.rec.e)).toEqual([K(2)])
     expect(r.rec.x[K(1)]).toBeGreaterThan(0)
@@ -158,22 +158,26 @@ describe('two tabs of one device', () => {
     expect(B.useStarredChunks.getState().entries.map((e) => e.c)).toEqual([K(2)])
   })
 
-  it('the write window is the device\'s: two tabs starring for an hour sign about six times between them', async () => {
+  it('two tabs starring for an hour: each tab\'s change is written seconds after it, once, and every star from both is on the relay', async () => {
     vi.useFakeTimers({ now: 1_795_800_000_000 })
     const db = database()
     const a = tab(db), b = tab(db)
     const A = await load(); start(A, a, db)
     const B = await load(); start(B, b, db)
+    let changes = 0
     for (let t = 1; t <= 3600; t++) {
-      if (t % 50 === 0) A.starChunk(K(t), snap())
-      if (t % 70 === 0) B.starChunk(K(100_000 + t), snap())
+      if (t % 50 === 0) { A.starChunk(K(t), snap()); changes++ }
+      if (t % 70 === 0) { B.starChunk(K(100_000 + t), snap()); changes++ }
       if (t % 90 === 0) { A.nudgeStarred('hide'); B.nudgeStarred('hide') }
       await vi.advanceTimersByTimeAsync(1000)
     }
-    expect(a.signed + b.signed).toBeLessThanOrEqual(7)
-    expect(a.signed + b.signed).toBeGreaterThanOrEqual(5)
-    // Every star from both tabs is stored.
+    await vi.advanceTimersByTimeAsync(A.QUIET_MS + 1000)
+    // Never more than one signature a change: a tab whose change the other tab's write already carried signs nothing.
+    expect(a.signed + b.signed).toBeLessThanOrEqual(changes)
+    expect(a.signed + b.signed).toBeGreaterThan(changes / 2)
+    // Every star from both tabs is stored, and on the relay.
     expect(Object.keys(stored(db)!.rec.e)).toHaveLength(3600 / 50 + Math.floor(3600 / 70))
+    expect(Object.keys(onRelay()!.rec.e)).toHaveLength(3600 / 50 + Math.floor(3600 / 70))
   })
 })
 
@@ -209,7 +213,7 @@ describe('two full devices', () => {
     // Full: a new star is refused with the reason, and the next change still syncs.
     expect(D2.starChunkWhy(K(5_000_000), card(1))).toBe('full')
     D2.renameChunk(K(900_000), 'Glowcore cave')
-    await vi.advanceTimersByTimeAsync(D2.WRITE_EVERY_MS + D2.QUIET_MS + 1000)
+    await vi.advanceTimersByTimeAsync(D2.QUIET_MS + 1000)
     expect(t2.signed).toBe(2)
     expect(onRelay()!.rec.e[K(900_000)]?.n).toBe('Glowcore cave')
   })

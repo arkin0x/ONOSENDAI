@@ -7,7 +7,9 @@
  * - star, unstar and UNDO; renaming; a fresh card kept without a signature;
  * - the list per identity on this device: switching never deletes;
  * - the sealed record: only `d` public, the merge with tombstones across devices;
- * - the signer's cost: at most about six signatures in an hour of starring;
+ * - the signer's cost: one signature a burst of changes, for every signer;
+ * - live from another device: adds and removals both ways, own echo skipped,
+ *   a burst read once, never across identities;
  * - nothing written in LOCAL, during the tutorial, or with sync off;
  * - the guide: waypoint and HUD target each on or off, one chunk at a time,
  *   ending when you arrive.
@@ -26,9 +28,9 @@ import { MAX_STARRED } from '../../lib/starred'
 import type { StarredPlace } from '../../lib/starred'
 import { chunkKey } from '../../lib/terrain/coords'
 import {
-  HIDE_FLOOR_MS, QUIET_MS, READ_RETRY_MS, RETRY_MS, UNDO_MS, WRITE_EVERY_MS, endGuide, expireUndo, guideTo, identityChanged, isDirty, localFor, migratePlaces, nudgeStarred, refreshSnapshot,
+  QUIET_MS, READ_RETRY_MS, RETRY_MS, SEEN_READ_MS, UNDO_MS, endGuide, expireUndo, guideTo, identityChanged, isDirty, localFor, migratePlaces, nudgeStarred, refreshSnapshot,
   renameChunk, renamePlace, resetStarredChunks, restorePlace, setHudTarget, setStarredDeps, setWaypoint, starChunk, starPlace, starPlaceWhy, starredWrites, readStarred, syncStarred, undoRemove,
-  unstarChunk, unstarPlace, useStarredChunks, type StarredDeps,
+  unstarChunk, unstarPlace, useStarredChunks, watchStarred, type StarredDeps,
 } from '../starredChunks'
 import { crossed } from '../starredChunksLive'
 import { useToast } from '../useToast'
@@ -241,27 +243,23 @@ describe('the sync', () => {
     expect(onRelay()!.rec.x[K(1)]).toBeGreaterThan(0)
   })
 
-  it('an hour of starring, renaming, mining in saved chunks and switching apps: about six signatures at most', async () => {
+  it('a burst of stars and renames is one signature; fresh cards and reads alone never sign', async () => {
     vi.useFakeTimers({ now: 1_795_800_000_000 })
     const d = device()
     as(d)
-    for (let t = 1; t <= 3600; t++) {
-      if (t % 45 === 0) starChunk(K(t), snap())
-      if (t % 100 === 0) renameChunk(K(45), `cave ${t}`)
-      if (t % 5 === 0) refreshSnapshot(K(45), snap(t % 3))
-      if (t % 90 === 0) nudgeStarred('hide')
-      if (t % 70 === 0) nudgeStarred('panel')
-      await vi.advanceTimersByTimeAsync(1000)
-    }
-    expect(d.signed).toBeLessThanOrEqual(7)
-    expect(d.signed).toBeGreaterThanOrEqual(5)
+    for (let i = 1; i <= 5; i++) { starChunk(K(i), snap()); await vi.advanceTimersByTimeAsync(1000) }
+    renameChunk(K(1), 'cave')
+    expect(d.signed).toBe(0)
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
+    expect(d.signed).toBe(1)
     expect(d.encrypts).toBe(1)
-    // Nothing lost: the device holds every star, the relay all but the last minutes'.
-    expect(useStarredChunks.getState().entries.length).toBe(80)
-    expect(Object.keys(onRelay()!.rec.e).length).toBeGreaterThan(80 - WRITE_EVERY_MS / 45_000 - 1)
+    expect(Object.keys(onRelay()!.rec.e)).toHaveLength(5)
+    // Mining in a saved chunk and looking at the list: nothing to sign.
+    for (let t = 0; t < 60; t++) { refreshSnapshot(K(1), snap(t % 3)); nudgeStarred('panel'); await vi.advanceTimersByTimeAsync(1000) }
+    expect(d.signed).toBe(1)
   })
 
-  it('starring writes after QUIET_MS when nothing was written in the last ten minutes, else waits for the window', async () => {
+  it('every signer writes QUIET_MS after the last change; hiding the page writes at once', async () => {
     vi.useFakeTimers({ now: 1_795_800_000_000 })
     const d = device()
     as(d)
@@ -269,13 +267,8 @@ describe('the sync', () => {
     await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
     expect(d.signed).toBe(1)
     starChunk(K(2), snap())
-    await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
-    expect(d.signed).toBe(1)
-    // Hidden before the floor: nothing; at the floor: written.
     nudgeStarred('hide')
     await vi.advanceTimersByTimeAsync(100)
-    expect(d.signed).toBe(1)
-    await vi.advanceTimersByTimeAsync(HIDE_FLOOR_MS)
     expect(d.signed).toBe(2)
     expect(isDirty(me)).toBe(false)
   })
@@ -292,7 +285,7 @@ describe('the sync', () => {
       starChunk(K(1), snap())
       renameChunk(K(1), 'cave')
       nudgeStarred('hide')
-      await vi.advanceTimersByTimeAsync(2 * WRITE_EVERY_MS)
+      await vi.advanceTimersByTimeAsync(2 * RETRY_MS)
       await syncStarred()
       expect(d.signed).toBe(0)
       expect(relay.events).toHaveLength(0)
@@ -370,7 +363,7 @@ describe('starred places', () => {
   const shown = (): string[] => useStarredChunks.getState().places.map((p) => p.input)
   const T0 = 1_795_800_000_000
   /** The next write window on whichever device is on screen. */
-  const later = (): void => { vi.setSystemTime(Date.now() + WRITE_EVERY_MS + 1000) }
+  const later = (): void => { vi.setSystemTime(Date.now() + RETRY_MS + 1000) }
 
   it('a place starred on one device shows on the other; removed on one it stays removed, never back from the other\'s older copy; a rename survives', async () => {
     vi.useFakeTimers({ now: T0 })
@@ -562,7 +555,7 @@ describe('after the review of 908660d8', () => {
     expect(useStarredChunks.getState()).toMatchObject({ status: 'error', note: failed.note })
     // The relay takes it: the retry writes and the error goes.
     refuse = false
-    await vi.advanceTimersByTimeAsync(WRITE_EVERY_MS)
+    await vi.advanceTimersByTimeAsync(RETRY_MS)
     expect(useStarredChunks.getState()).toMatchObject({ status: 'synced', note: null })
     expect(onRelay()!.rec.e[K(1)]).toBeTruthy()
   })
@@ -597,10 +590,10 @@ describe('after the review of 908660d8', () => {
     expect(reads).toBe(2)
   })
 
-  it('with a key held on this device, every change (a removal too) is written QUIET_MS after the last one, with no ten-minute floor', async () => {
+  it('with a remote signer (an extension or a bunker) every change, a removal too, is written QUIET_MS after the last one: no ten-minute floor', async () => {
     vi.useFakeTimers({ now: 1_795_800_000_000 })
     const d = device()
-    as(d, { cheap: () => true })
+    as(d)
     starChunk(K(1), snap())
     await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
     expect(d.signed).toBe(1)
@@ -613,13 +606,209 @@ describe('after the review of 908660d8', () => {
     expect(Object.keys(onRelay()!.rec.e)).toEqual([K(2)])
     // A change within QUIET_MS of the last moves the write on: two changes, one signature.
     starChunk(K(3), snap())
-    await vi.advanceTimersByTimeAsync(QUIET_MS - 5_000)
+    await vi.advanceTimersByTimeAsync(QUIET_MS - 1_000)
     starPlace({ input: '9, 9, 9', label: '9, 9, 9', plane: 0, at: Date.now() })
-    await vi.advanceTimersByTimeAsync(5_100)
+    await vi.advanceTimersByTimeAsync(1_100)
     expect(d.signed).toBe(3)
     await vi.advanceTimersByTimeAsync(QUIET_MS)
     expect(d.signed).toBe(4)
     expect(Object.keys(onRelay()!.rec.p ?? {})).toEqual([placeId(0, '9, 9, 9')])
     expect(isDirty(me)).toBe(false)
+  })
+})
+
+/**
+ * Live both ways (owner's retest of #1292, 2026-12-16: two machines, an
+ * extension and a bunker, saw one place come across and nothing after). The
+ * device on screen watches its record; "another device" writes straight to
+ * the relay with the same key and hands the event to the subscription.
+ */
+describe('live from another device', () => {
+  const T0 = 1_795_800_000_000
+  const P = (i: number): StarredPlace => ({ input: `${1000 + i}, 2, 3`, label: `${1000 + i}, 2, 3`, plane: 0, at: Date.now() })
+  const shown = (): string[] => useStarredChunks.getState().places.map((p) => p.input)
+
+  /** The subscriptions opened, each with its filter and whether it was closed. */
+  function watcher() {
+    const subs: Array<{ filter: Parameters<StarredDeps['watch']>[0]; on: (ev: NostrEvent) => void; closed: boolean }> = []
+    return {
+      subs,
+      watch: (filter: Parameters<StarredDeps['watch']>[0], on: (ev: NostrEvent) => void) => {
+        const s = { filter, on, closed: false }
+        subs.push(s)
+        return () => { s.closed = true }
+      },
+      open: () => subs.filter((s) => !s.closed),
+      /** The relay hands `ev` to every open subscription whose filter it matches. */
+      push: (ev: NostrEvent) => { for (const s of subs) if (!s.closed && matchFilter(s.filter, ev)) s.on(ev) },
+    }
+  }
+
+  /** Another device signed in as `me` changes the record on the relay (same record key) and the relay hands it on. */
+  function elsewhere(w: ReturnType<typeof watcher>, fn: (rec: ReturnType<typeof decodeRecord>, now: number) => ReturnType<typeof decodeRecord>): NostrEvent {
+    const cur = onRelay()!
+    const c = recordContent(cur.ev.content)!
+    const key = hexToBytes(nip44.decrypt(c.wrapped, selfKey))
+    const now = Math.floor(Date.now() / 1000)
+    const ev = finalizeEvent(recordTemplate(sealRecord(planRecord(fn(cur.rec, now)), key, c.wrapped), Math.max(now, cur.ev.created_at + 1)), sk) as unknown as NostrEvent
+    void relay.publish(ev)
+    w.push(ev)
+    return ev
+  }
+
+  /** Device A starred places 1 and 2 and wrote them; this device (B) loads, reads them and watches. */
+  async function loaded(w: ReturnType<typeof watcher>, b: Device, over: Partial<StarredDeps> = {}) {
+    const a = device()
+    as(a)
+    starPlace(P(1))
+    starPlace(P(2))
+    await syncStarred()
+    as(b, { watch: w.watch, ...over })
+    watchStarred()
+    await readStarred(true)
+    expect(shown()).toEqual(['1002, 2, 3', '1001, 2, 3'])
+  }
+
+  it('a place starred on another device shows within seconds, with no focus, reload or fetch, and no signer call', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const w = watcher()
+    const b = device()
+    let fetches = 0
+    await loaded(w, b, { fetch: (f) => { fetches++; return relay.fetch(f) } })
+    expect(w.open()).toHaveLength(1)
+    expect(w.open()[0].filter).toMatchObject({ kinds: [STARRED_KIND], authors: [me], '#d': [STARRED_D] })
+    const before = { fetches, decrypts: b.decrypts, signed: b.signed }
+    vi.setSystemTime(Date.now() + 5000)
+    elsewhere(w, (rec, now) => ({ ...rec, p: { ...rec.p, [placeId(0, '1003, 2, 3')]: { i: '1003, 2, 3', l: 'third', p: 0, a: Date.now() + 1, t: now } } }))
+    await vi.advanceTimersByTimeAsync(SEEN_READ_MS + 50)
+    expect(shown()).toEqual(['1003, 2, 3', '1002, 2, 3', '1001, 2, 3'])
+    // Read from the event handed over: no fetch; the record key was opened at load, so no decrypt; never a signature.
+    expect({ fetches, decrypts: b.decrypts, signed: b.signed }).toEqual(before)
+  })
+
+  it('a place removed on another device goes here; one removed here goes there (the other device\'s list, read live)', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const w = watcher()
+    const b = device()
+    await loaded(w, b)
+    vi.setSystemTime(Date.now() + 5000)
+    elsewhere(w, (rec, now) => {
+      const id = placeId(0, '1001, 2, 3')
+      const p = { ...rec.p }
+      const t = p[id].t
+      delete p[id]
+      return { ...rec, p, px: { ...rec.px, [id]: Math.max(now, t + 1) } }
+    })
+    await vi.advanceTimersByTimeAsync(SEEN_READ_MS + 50)
+    expect(shown()).toEqual(['1002, 2, 3'])
+    // And back: B removes 1002, writes QUIET_MS later; the relay's record (what A reads live) no longer has it.
+    vi.setSystemTime(Date.now() + 2000)
+    expect(unstarPlace(P(2))).toBe(true)
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
+    expect(b.signed).toBe(1)
+    expect(Object.keys(onRelay()!.rec.p ?? {})).toEqual([])
+    expect(Object.keys(onRelay()!.rec.px ?? {}).sort()).toEqual([placeId(0, '1001, 2, 3'), placeId(0, '1002, 2, 3')].sort())
+  })
+
+  it('this device\'s own write handed back is never read again (nor opened)', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const w = watcher()
+    const b = device()
+    let locks = 0
+    await loaded(w, b, { lock: (_n, fn) => { locks++; return fn() } })
+    vi.setSystemTime(Date.now() + 5000)
+    starPlace(P(3))
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
+    expect(b.signed).toBe(1)
+    await vi.advanceTimersByTimeAsync(10_000)
+    const was = { locks, decrypts: b.decrypts, status: useStarredChunks.getState().status }
+    const own = onRelay()!.ev
+    w.push(own)
+    // The same sealed text signed again (a race's retry that was never sent, then was) counts as our own too.
+    w.push(finalizeEvent({ kind: own.kind, tags: own.tags, content: own.content, created_at: own.created_at + 1 }, sk) as unknown as NostrEvent)
+    await vi.advanceTimersByTimeAsync(SEEN_READ_MS + 50)
+    expect({ locks, decrypts: b.decrypts, status: useStarredChunks.getState().status }).toEqual(was)
+  })
+
+  it('a burst of writes from another device is one read, of the newest', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const w = watcher()
+    const b = device()
+    let locks = 0
+    await loaded(w, b, { lock: (_n, fn) => { locks++; return fn() } })
+    const was = locks
+    const sent: NostrEvent[] = []
+    for (let i = 3; i <= 6; i++) {
+      vi.setSystemTime(Date.now() + 1000)
+      sent.push(elsewhere(w, (rec, now) => ({ ...rec, p: { ...rec.p, [placeId(0, `${1000 + i}, 2, 3`)]: { i: `${1000 + i}, 2, 3`, l: `p${i}`, p: 0, a: Date.now() + i, t: now } } })))
+      await vi.advanceTimersByTimeAsync(100)
+    }
+    await vi.advanceTimersByTimeAsync(SEEN_READ_MS + 50)
+    expect(locks - was).toBe(1)
+    // An older copy arriving late (another relay of the set) reads nothing.
+    w.push(sent[1])
+    await vi.advanceTimersByTimeAsync(SEEN_READ_MS + 50)
+    expect(locks - was).toBe(1)
+    expect(shown()).toEqual(['1006, 2, 3', '1005, 2, 3', '1004, 2, 3', '1003, 2, 3', '1002, 2, 3', '1001, 2, 3'])
+  })
+
+  it('switching identity closes the subscription and opens one for the new identity; the old one\'s record is never merged in', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const w = watcher()
+    const b = device()
+    await loaded(w, b)
+    const first = w.open()[0]
+    // Heard just before the switch, read just after it: dropped.
+    vi.setSystemTime(Date.now() + 5000)
+    const late = elsewhere(w, (rec, now) => ({ ...rec, p: { ...rec.p, [placeId(0, '1009, 2, 3')]: { i: '1009, 2, 3', l: 'late', p: 0, a: Date.now() + 9, t: now } } }))
+    self = other
+    identityChanged()
+    expect(first.closed).toBe(true)
+    expect(w.open()).toHaveLength(1)
+    expect(w.open()[0].filter).toMatchObject({ authors: [other] })
+    await vi.advanceTimersByTimeAsync(SEEN_READ_MS + 50)
+    // The old subscription, if a relay still sent on it: ignored too.
+    first.on(late)
+    await vi.advanceTimersByTimeAsync(SEEN_READ_MS + 50)
+    expect(shown()).toEqual([])
+    expect(Object.keys(localFor(other).rec.p ?? {})).toEqual([])
+    // Back to the first identity: its own list, as it was kept.
+    self = me
+    identityChanged()
+    expect(w.open()[0].filter).toMatchObject({ authors: [me] })
+    expect(shown()).toEqual(['1002, 2, 3', '1001, 2, 3'])
+  })
+
+  it('no subscription in LOCAL or with sync off', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const w = watcher()
+    const d = device()
+    d.live = false
+    as(d, { watch: w.watch })
+    watchStarred()
+    expect(w.open()).toHaveLength(0)
+    d.live = true
+    watchStarred()
+    expect(w.open()).toHaveLength(1)
+    useStarredChunks.getState().setEnabled(false)
+    expect(w.open()).toHaveLength(0)
+  })
+
+  it('a write that failed waits RETRY_MS before the next try, however soon the next change comes', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const d = device()
+    let refuse = true
+    as(d, { publish: async (ev) => refuse ? { ok: false as const, reason: 'blocked' } : relay.publish(ev) })
+    starPlace(P(1))
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
+    expect(d.signed).toBe(1)
+    refuse = false
+    starPlace(P(2))
+    nudgeStarred('hide')
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 100)
+    expect(d.signed).toBe(1)
+    await vi.advanceTimersByTimeAsync(RETRY_MS)
+    expect(d.signed).toBe(2)
+    expect(Object.keys(onRelay()!.rec.p ?? {})).toHaveLength(2)
   })
 })

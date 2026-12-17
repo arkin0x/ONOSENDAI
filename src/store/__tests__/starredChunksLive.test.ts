@@ -22,11 +22,17 @@ const mem = new Map<string, string>()
   get length() { return mem.size },
 }
 
-/** The relay: what another device saved. */
+/** The relay: what another device saved, and the live subscriptions open on it. */
 const stored: Array<import('../../lib/events').NostrEvent> = []
+const live: Array<{ filter: Filter; on: (ev: import('../../lib/events').NostrEvent) => void }> = []
 vi.mock('../../lib/relay', async (orig) => ({
   ...(await orig<typeof import('../../lib/relay')>()),
   queryChecked: async (f: Filter) => ({ events: stored.filter((e) => matchFilter(f, e)), trouble: false, whole: true }),
+  subscribe: (filter: Filter, on: (ev: import('../../lib/events').NostrEvent) => void) => {
+    const s = { filter, on }
+    live.push(s)
+    return () => { live.splice(live.indexOf(s), 1) }
+  },
   publishMany: async () => ({ ok: true }),
   relaySet: () => ['wss://test.invalid'],
 }))
@@ -61,5 +67,12 @@ describe('loading on a second device', () => {
     await vi.waitFor(() => { expect(useStarredChunks.getState().status).toBe('synced') }, { timeout: 3000 })
     expect(useStarred.getState().places.map((p) => p.input)).toEqual(['1, 2, 3'])
     expect(useStarred.getState().places[0].label).toBe('test place')
+    // LIVE: the record is watched, and another device's next write shows by itself (owner's retest, 2026-12-16).
+    expect(live).toHaveLength(1)
+    const next = { ...rec, p: { ...rec.p, [placeId(0, '4, 5, 6')]: { i: '4, 5, 6', l: 'second', p: 0 as const, a: 1_795_800_100_000, t: 1_795_800_100 } } }
+    const ev = finalizeEvent(recordTemplate(sealRecord(planRecord(next), rk, nip44.encrypt(bytesToHex(rk), self)), 1_795_800_101), sk) as never
+    stored.splice(0, stored.length, ev)
+    for (const s of live) if (matchFilter(s.filter, ev)) s.on(ev)
+    await vi.waitFor(() => { expect(useStarred.getState().places.map((p) => p.input)).toEqual(['4, 5, 6', '1, 2, 3']) }, { timeout: 3000 })
   })
 })

@@ -12,12 +12,16 @@
  *     kept per version: lib/terrain/assay.ts), so the list's finds are fresh
  *     from your last visit. Only a crossing does this, never a frame or a step.
  *
+ * OTHER DEVICES. The record is watched live (store/starredChunks.ts
+ * watchStarred), as the chain is: another device's stars and removals show
+ * within seconds, with no focus or reload.
+ *
  * OTHER TABS. A star, rename or removal in another tab of this device lands in
  * the stored list (store/starredChunks.ts commit); kvStore tells this tab with
  * a `storage` event, and the list on screen follows (heardElsewhere).
  */
 
-import { CYBERSPACE_RELAY, publishMany, queryChecked, relaySet } from '../lib/relay'
+import { CYBERSPACE_RELAY, publishMany, queryChecked, relaySet, subscribe } from '../lib/relay'
 import { useCyberspace } from './useCyberspace'
 import { tutorialRunFor } from './useTutorial'
 import { useToast } from './useToast'
@@ -26,7 +30,7 @@ import { cardFor } from '../terrain/surveyCard'
 import { chunkName, snapshotOf } from '../lib/terrain/starredChunk'
 import { chunkKey } from '../lib/terrain/coords'
 import {
-  endGuide, heardElsewhere, identityChanged, nudgeStarred, readStarred, refreshSnapshot, schedule, setStarredDeps, starredEntry, useStarredChunks, type StarredDeps,
+  endGuide, heardElsewhere, identityChanged, nudgeStarred, readStarred, refreshSnapshot, schedule, setStarredDeps, starredEntry, useStarredChunks, watchStarred, type StarredDeps,
 } from './starredChunks'
 
 const sameRelay = (a: string, b: string): boolean => a.trim().toLowerCase().replace(/\/+$/, '') === b.trim().toLowerCase().replace(/\/+$/, '')
@@ -83,8 +87,9 @@ export function startStarredChunks(): void {
     },
     fetch: async (filter) => { const r = await queryChecked(filter); return { events: r.events, trouble: !!r.trouble } },
     sign: (template) => useCyberspace.getState().signEvent(template, SIGN_PATIENCE_MS),
-    // A key held here signs without asking anyone: no ten-minute floor between writes (store/starredChunks.ts).
-    cheap: () => useCyberspace.getState().signerKind === 'local',
+    // Another device's write, as it lands (the relays' live registry, as the chain's feed: reissued after a drop or a
+    // return from the background; readRelaySet, which holds every relay the record is written to).
+    watch: (filter, onEvent) => subscribe(filter, onEvent),
     // Saved means the canonical relay took it, as for the hidden list.
     publish: async (event) => {
       const res = await publishMany(relaySet(), event)
@@ -106,8 +111,9 @@ export function startStarredChunks(): void {
   const read = (): void => nudgeStarred('panel')
   useCyberspace.subscribe((s, prev) => {
     if (s.identity.pubkey !== prev.identity.pubkey) { identityChanged(); readNow() }
-    // LIVE again: what LOCAL held back.
-    else if (s.live && !prev.live) { schedule(); readNow() }
+    // LIVE again: what LOCAL held back, and the other devices' writes from here on.
+    else if (s.live && !prev.live) { watchStarred(); schedule(); readNow() }
+    else if (!s.live && prev.live) watchStarred()
     if (s.position === prev.position && s.cursor === prev.cursor && s.walking === prev.walking && s.headPlane === prev.headPlane) return
     const now = headChunk()
     if (now === here) return
@@ -125,7 +131,8 @@ export function startStarredChunks(): void {
     window.addEventListener('pagehide', () => nudgeStarred('hide'))
     window.addEventListener('focus', read)
   }
-  // Anything left from the last visit, and what other devices saved since.
+  // Anything left from the last visit, what other devices saved since, and theirs as they write.
+  watchStarred()
   schedule()
   readNow()
 }

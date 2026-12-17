@@ -12,19 +12,18 @@
 
 import { formatMs } from '../lib/space'
 import { useCyberspace } from '../store/useCyberspace'
-import { exitHyperspaceView, useHyperspace } from '../store/useHyperspace'
+import { useHyperspace } from '../store/useHyperspace'
 import { rideFraction } from '../lib/hyperspace/ridePool'
 import { abortRide, useRideRun } from './HyperspacePanel'
 import { useEscape } from '../hooks/useEscape'
-import { viewOrMain } from '../store/viewToggle'
+import { returnToAvatar } from '../store/viewToggle'
 
 /**
  * RETURN from the ride's look: the look ends, and past the tour you land in MAIN, or in VIEW with HOP HERE ready when
- * the cursor was left off you (a goal's last mile lined up on landing: store/useGoal.ts; viewToggle viewOrMain).
+ * the cursor was left off you (a goal's last mile lined up on landing: store/useGoal.ts; viewToggle returnToAvatar).
  */
 function returnFromRide(): void {
-  exitHyperspaceView()
-  viewOrMain()
+  returnToAvatar()
 }
 
 /** A HOSAKA ride is being computed or paid for: the bar shows it, and owns the slot. */

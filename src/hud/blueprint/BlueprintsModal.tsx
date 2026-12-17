@@ -45,7 +45,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { Archive, Hammer, PackageCheck, Rocket, DraftingCompass, Trash2, Undo2 } from 'lucide-react'
+import { Archive, Hammer, PackageCheck, Pin, PinOff, Rocket, DraftingCompass, Trash2, Undo2 } from 'lucide-react'
 import { fromPayload } from 'sno-core/shards'
 import { useProfile } from '../../hooks/useProfile'
 import { keepOwnTable } from '../../lib/carried'
@@ -78,7 +78,8 @@ import { NewChip, useOpenActions, useRowActions } from '../InventoryPanel'
 import { Chamfer, THUMB_PX } from '../ui/Chamfer'
 import { BlueprintModel } from './BlueprintModel'
 import { BlueprintGrid, BlueprintKind } from '../ItemRows'
-import { ExamineSheet, constructionWords, materialsWords, prizeShort } from './ExamineSheet'
+import { ExamineSheet, constructionWords, materialsWords, prizeShort, type KeptScroll } from './ExamineSheet'
+import { pinBlueprint, unpinBlueprint, usePinnedBlueprint } from '../../store/pinnedBlueprint'
 
 /** Why the game's own blueprint is not placed, in the bag's line (its row says the whole of it). */
 const BAG_GAME_CARD = "Everyone has this one: it isn't placed."
@@ -210,13 +211,14 @@ export function useNarrow(): boolean {
  * EXAMINE for a card held: what a finder gets, and for your own the switch to
  * every block. BLUEPRINTS' rows and the BLUEPRINT tool's first page open this.
  */
-export function BlueprintExamine({ card, views, onClose }: { card: BlueprintCard; views: CardViews; onClose: () => void }): JSX.Element {
+export function BlueprintExamine({ card, views, onClose, keep }: { card: BlueprintCard; views: CardViews; onClose: () => void; keep?: KeptScroll }): JSX.Element {
   const makerName = useProfile(card.record.pubkey === GAME_MAKER ? null : card.record.pubkey)?.name
   const me = useCyberspace((s) => s.identity.pubkey)
   const prize = views.record.sheet.prize
   return (
     <ExamineSheet
       onClose={onClose}
+      keep={keep}
       maker={views.full ? { view: views.full, prizeName: views.record.prizeName } : undefined}
       bp={{
         name: views.record.title,
@@ -332,6 +334,9 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
     if (on) onArchive?.()
   }
   const game = isGameCard(card)
+  // The one blueprint held to hand (store/pinnedBlueprint.ts): ` or the button left of BAG shows it. Never an archived one.
+  const pinned = usePinnedBlueprint((s) => s.rowKey === card.rowKey) && !card.archived
+  const pin = (): void => { actions.close(); if (pinned) unpinBlueprint(); else pinBlueprint(card.rowKey) }
   // What the bag's EQUIP and PLACE act on (terrain/BagPick.tsx): never an archived card, never the game's own.
   const slotEntry: HeldEntry | null = !card.archived && !game ? { kind: 'blueprint', id: card.rowKey, name } : null
   const bag = useBagRow('blueprints', card.rowKey, name, slotEntry, card.archived ? BAG_ARCHIVED : game ? BAG_GAME_CARD : undefined, focused)
@@ -341,6 +346,11 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
   const acts = (
     <>
       <button className="chest__act" onClick={() => setExamining(true)} title="Every clue on one drafting sheet">EXAMINE</button>
+      {!card.archived && (
+        <button className={`chest__act bp-items__pin${pinned ? ' is-on' : ''}`} aria-pressed={pinned} onClick={pin} title={pinned ? 'Unpin it' : 'Pin it to hand (`)'}>
+          {pinned ? <PinOff size={12} strokeWidth={2.25} aria-hidden /> : <Pin size={12} strokeWidth={2.25} aria-hidden />}{pinned ? 'UNPIN' : 'PIN'}
+        </button>
+      )}
       {/* The game's own is never placed: a plain line where PUT IN A CHEST would be. */}
       {!card.archived && game && <span className="bp-items__gameline">{gameNoDeploy(card)}</span>}
       {!card.archived && !game && <button className="chest__act" onClick={putInChest} title="Put a copy in a new chest of yours">PUT IN A CHEST</button>}
@@ -373,6 +383,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
         </span>
         <span className="held__chips">
           {fresh && <NewChip />}
+          {pinned && <span className="item__chip bp-items__pinned" title="Pinned (`)">PINNED</span>}
           {!!card.built && <span className="item__chip secrets__found" title="Times you have built it">BUILT {card.built === 1 ? 'ONCE' : `${card.built} TIMES`}</span>}
           {card.archived && <span className="item__chip item__chip--dim" title="Filed away under ARCHIVED">ARCHIVED</span>}
         </span>

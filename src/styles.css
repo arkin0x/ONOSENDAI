@@ -18422,6 +18422,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   overflow-wrap: anywhere;
 }
 .bp-items__take { display: inline-flex; align-items: center; gap: 4px; }
+/* PIN and UNPIN, lucide's pin beside the word as TAKE's icon (store/pinnedBlueprint.ts). */
+.bp-items__pin { display: inline-flex; align-items: center; gap: 4px; }
 /* Each part of the summary keeps its label with its words when the line wraps. */
 .bp-items__set b { font-weight: 400; font-size: 8.5px; letter-spacing: 0.1em; color: rgba(127, 240, 255, 0.9); }
 /* A row's actions on a wide screen: on the row itself, under the words, no ACTIONS button. */
@@ -20549,6 +20551,12 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    it white there, so the root's TERRAIN colour. */
 .terraindock__btn--bag { grid-column: 7; color: var(--terrain-mode); --border-c: rgba(var(--terrain-mode-rgb), 0.5); }
 .terraindock__btn--view { grid-column: 8 / span 2; }
+/* The pinned blueprint (`), just left of BAG, only while one is pinned (TerrainDock.tsx DockPinned; owner, 2026-12-17),
+   in BAG's mint. The column is STOP's: with a pin, MAIN's STOP and VIEW's STOP stand one column further left (in VIEW
+   that column is HOP HERE's, which is never up while that STOP is), so neither covers the other. */
+.terraindock__btn--pinned { grid-column: 6; color: var(--terrain-mode); --border-c: rgba(var(--terrain-mode-rgb), 0.5); }
+.terraindock:has(> .terraindock__btn--pinned) > .terraindock__cell--stop { grid-column: 5; }
+.app:has(.terraindock--view > .terraindock__btn--pinned) .touchops.touchops--viewdock > .touchops__cancel:not(.touchops__recall) { grid-column: 5; }
 /* GO: MAIN's mode button says the mode you are in, lit in TERRAIN's mint as DOWN's GRAVITY face is (owner, 2026-12-11:
    "while in GO mode the VIEW button was supposed to be GO with an appropriate icon that is not footsteps. probably a
    person silhouette. and green, like the gravity on button color"), as VIEW's own is lit in VIEW's yellow there. */

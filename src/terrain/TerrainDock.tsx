@@ -12,7 +12,7 @@
  * | 2 | CHAT | ChatDock's folded chip, moved here likewise; this row draws its plate |
  * | 3 | the star: SAVED (T), gold while where you are is saved | terrain/savedChunksUi.ts (T, G + Space) |
  * | 4 and 5 | empty, kept so nothing moves: GO (was VIEW) is MAIN's only mode button (owner, 2026-12-03); in VIEW the mode button stands here | hud/TouchControls.tsx |
- * | 6 | STOP, only while the walk is still being proved | the pad's STOP (store/useWalk.ts stopPressed) |
+ * | 6 | the pinned blueprint (`), only while one is pinned; STOP, only while the walk is still being proved, in column 5 then | store/pinnedBlueprint.ts; the pad's STOP (store/useWalk.ts stopPressed) |
  * | 7 | BAG (I), out of the hotbar; VIEW's row has it in the same column | the inventory sheet (useTerrain setSheet) |
  * | 8 and 9 | GO, the mode you are in, lit; a tap goes to VIEW | store/viewToggle.ts: the pad's TERRAIN mode block is gone from MAIN |
  *
@@ -26,7 +26,7 @@
  */
 
 import { useSyncExternalStore } from 'react'
-import { Backpack, Octagon, Star } from 'lucide-react'
+import { Backpack, Octagon, Pin, Star } from 'lucide-react'
 import { PersonEllipse } from '../hud/ui/PersonEllipse'
 import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
@@ -41,6 +41,8 @@ import { useRevealClass } from '../newcomer/useNewcomer'
 import { noCallout } from '../hooks/useRepeatable'
 import { Key } from './TerrainKey'
 import { useGuard } from '../hooks/useCover'
+import { closePinned, togglePinned, usePinnedBlueprint } from '../store/pinnedBlueprint'
+import { useBlueprints } from '../store/useBlueprints'
 
 /** STOP's slot: the walk still being proved (the pad's own rule, hud/TouchControls.tsx `stopping`). */
 function useStopping(): boolean {
@@ -151,6 +153,34 @@ export function DockBag(): JSX.Element {
 }
 
 /**
+ * The pinned blueprint (`), just left of BAG, there only while a blueprint is pinned (owner, 2026-12-17: "the pinned
+ * blueprint button can go left of the bag button under the hotbar when it is present"), lit while its sheet is up
+ * (store/pinnedBlueprint.ts). Its column is STOP's: with a pin, STOP stands a column further left (styles.css), so
+ * neither ever covers the other and nothing moves while you walk. MAIN's row and VIEW's alike (hud/TouchControls.tsx).
+ */
+export function DockPinned(): JSX.Element | null {
+  const rowKey = usePinnedBlueprint((s) => s.rowKey)
+  const open = usePinnedBlueprint((s) => s.open)
+  const held = useBlueprints((s) => !!rowKey && s.cards.some((c) => c.rowKey === rowKey && !c.archived))
+  if (!held) return null
+  return (
+    <button
+      type="button"
+      className={`terraindock__btn terraindock__btn--pinned chamfered${open ? ' is-on' : ''}`}
+      aria-pressed={open}
+      title="Pinned blueprint (`)"
+      aria-label="Pinned blueprint (`)"
+      aria-keyshortcuts="`"
+      {...noCallout}
+      onClick={(e) => { e.currentTarget.blur(); if (open) closePinned(); else togglePinned() }}
+    >
+      <Pin size={17} strokeWidth={2} aria-hidden />
+      <Key desktop>`</Key>
+    </button>
+  )
+}
+
+/**
  * GO, the mode button: it says the mode you are in, lit in TERRAIN's mint, and a tap goes into VIEW at your avatar,
  * where VIEW's own lit button (hud/TouchControls.tsx) is the way back (store/viewToggle.ts). Owner, 2026-12-11: "while
  * in GO mode the VIEW button was supposed to be GO with an appropriate icon that is not footsteps. probably a person
@@ -228,6 +258,7 @@ export function TerrainDock(): JSX.Element {
       <DockStar />
       <DockBack />
       <DockStop />
+      <DockPinned />
       <DockBag />
       <DockView veil={veil('pad.modes')} />
     </div>

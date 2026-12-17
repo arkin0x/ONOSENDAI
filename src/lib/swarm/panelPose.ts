@@ -5,7 +5,10 @@
  * out; terrain/HeldLaunchPanel.tsx puts the panel there in front of its camera.
  *
  * One rest pose and one lifted pose, the same rule at every size, as the held Compiler's (lib/blueprint/hammerAnim.ts
- * POSE_IDLE): no breakpoints, no media queries, nothing that looks for the buttons. The panel is low in the bottom
+ * POSE_IDLE): no breakpoints, no media queries, nothing that looks for the buttons. Its place is measured from the
+ * screen's bottom right corner in its own widths, and its width is a share of the screen's height, so a resize slides
+ * it smoothly or not at all; on a phone held upright it stands a little higher (narrowness), eased with the
+ * window's shape. The panel is low in the bottom
  * right corner, about the carried block's size, lying back so its light, its switch and its button face up at you; its
  * foot may go past the screen's edge. While LAUNCH is held it comes up a little, nearer, and turns a little more
  * toward you, never square to the screen; let go, it goes back down. Up eases out with a small overshoot, as the
@@ -21,13 +24,16 @@ import { CANCEL_MS, easeOutBack, easeOutCubic, smooth } from '../blueprint/hamme
 
 /**
  * The panel's pose. `right` and `up`: its plate's middle, in from the screen's right edge and up from its foot, in
- * plate widths. `size`: the plate's width on the screen, as a share of the screen's height (the hammer's size is a
+ * plate widths, and `narrowUp` more on a phone held upright, where the hotbar runs the whole width under it. `size`:
+ * the plate's width on the screen, as a share of the screen's height (the hammer's size is a
  * share of the height too), held between SIZE_MIN and SIZE_MAX px. Angles in radians: `pitch` lays its top away from
  * you (negative: lying back), `yaw` turns it about its upright, `roll` leans it in the plane of the screen.
  */
 export interface PodPose {
   right: number
   up: number
+  /** On a tall narrow screen (a phone upright), this much higher, in plate widths (NARROW_FROM). */
+  narrowUp: number
   size: number
   pitch: number
   yaw: number
@@ -36,10 +42,21 @@ export interface PodPose {
 
 const DEG = Math.PI / 180
 
-/** At rest: low in the corner, lying well back, so all of its face reads in a short height. */
-export const POD_REST: Readonly<PodPose> = { right: 0.78, up: 0.62, size: 0.158, pitch: -58 * DEG, yaw: -14 * DEG, roll: 9 * DEG }
+/** At rest: low in the corner, its foot past the screen's edge, lying back so its light, switch and button face up at you. */
+export const POD_REST: Readonly<PodPose> = { right: 0.8, up: 0.36, narrowUp: 0.38, size: 0.125, pitch: -48 * DEG, yaw: -8 * DEG, roll: 4 * DEG }
 /** LAUNCH held: up a little, a little larger (nearer), turned more toward you, never square to the screen. */
-export const POD_LIFTED: Readonly<PodPose> = { right: 0.8, up: 0.86, size: 0.172, pitch: -36 * DEG, yaw: -9 * DEG, roll: 6 * DEG }
+export const POD_LIFTED: Readonly<PodPose> = { right: 0.74, up: 0.7, narrowUp: 0.38, size: 0.138, pitch: -22 * DEG, yaw: -5 * DEG, roll: 2 * DEG }
+
+/**
+ * How narrow the screen is, 1 on a phone held upright (as wide as NARROW_FROM of its height, or narrower) down to 0 on
+ * a screen NARROW_TO of its height wide or wider, eased between: a smooth slide with the window's shape, as the
+ * hammer's forward poses keep to a column on a wide screen (HeldCompiler.tsx COLUMN), never a step.
+ */
+export const NARROW_FROM = 0.55
+export const NARROW_TO = 0.85
+export function narrowness(w: number, h: number): number {
+  return 1 - smooth((w / h - NARROW_FROM) / (NARROW_TO - NARROW_FROM))
+}
 
 /** The plate's width on the screen is never under or over these, px. */
 export const SIZE_MIN = 112
@@ -88,6 +105,7 @@ export function podPose(lift: number, out: PodPose): PodPose {
   const a = POD_REST, b = POD_LIFTED
   out.right = a.right + (b.right - a.right) * lift
   out.up = a.up + (b.up - a.up) * lift
+  out.narrowUp = a.narrowUp + (b.narrowUp - a.narrowUp) * lift
   out.size = a.size + (b.size - a.size) * lift
   out.pitch = a.pitch + (b.pitch - a.pitch) * lift
   out.yaw = a.yaw + (b.yaw - a.yaw) * lift
@@ -103,7 +121,7 @@ export function podSize(pose: PodPose, h: number): number {
 /** Where the plate's middle is on a `w` by `h` screen, px from its top left corner. */
 export function podSpot(pose: PodPose, w: number, h: number): [number, number] {
   const s = podSize(pose, h)
-  return [w - pose.right * s, h - pose.up * s]
+  return [w - pose.right * s, h - (pose.up + pose.narrowUp * narrowness(w, h)) * s]
 }
 
 /** The panel in its camera's space: its middle and its scale (the plate is one unit wide). */

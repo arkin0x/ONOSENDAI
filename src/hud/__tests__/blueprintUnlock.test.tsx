@@ -55,7 +55,9 @@ import { useDemo } from '../../store/useDemo'
 import { useItemsSeen } from '../../store/useItemsSeen'
 import { useShards } from '../../store/useShards'
 import { useTutorial } from '../../store/useTutorial'
-import { offerShard, useShardOffer } from '../shardOffer'
+import { clearShardOffer, offerShard, useShardOffer } from '../shardOffer'
+import { PortalChip } from '../PortalChip'
+import { usePortals } from '../../store/usePortals'
 import { ShardOfferLine } from '../ShardOfferChip'
 import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { useBlueprints } from '../../store/useBlueprints'
@@ -399,6 +401,90 @@ describe('the NEW BLUEPRINT chip', () => {
     expect(useTerrain.getState().sheet).toBe(true)
     expect(useBagOpen.getState().focus).toBe(`${pk}/${COMPILER_CARD_ID}`)
     await m.unmount()
+    useShards.setState({ secretByEvent: was.secretByEvent, selectSecret: was.selectSecret })
+  })
+
+  // The portal's USE takes Y too (hud/portalKey.ts): with a NEW BLUEPRINT chip up as well, the newer of the two takes it.
+  const portalHere = (): void => {
+    const at = { x: 1n, y: 2n, z: 3n }
+    usePortals.setState({ entering: false, offer: { key: `p${Math.random()}`, portal: { at, plane: 0, boxes: [] }, to: { hex: '0'.repeat(64), position: at, plane: 0, label: '' }, from: at, fromPlane: 0, distance: 12n, eta: { oneHop: true, seconds: 1 } } as never })
+  }
+  const withPortal = async (run: (used: () => number) => Promise<void>): Promise<void> => {
+    const was = usePortals.getState().enter
+    let n = 0
+    usePortals.setState({ enter: async () => { n += 1 } })
+    try { await run(() => n) } finally { usePortals.setState({ enter: was, offer: null, entering: false }) }
+  }
+
+  it('the blueprint chip up first, then a portal stepped into: Y uses the portal, and the chip stays', async () => {
+    const pk = fresh()
+    await as(pk)
+    await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
+    await withPortal(async (used) => {
+      const m = await mount(createElement('div', null, createElement(PortalChip), createElement(Stack)))
+      expect(chip(m)).toBeDefined()
+      portalHere()
+      await settled()
+      expect(openOfferedByKey(false)).toBe(true)
+      await settled()
+      expect(used()).toBe(1)
+      expect(useTerrain.getState().sheet).toBe(false)
+      expect(chip(m)).toBeDefined()
+      await m.unmount()
+    })
+  })
+
+  it('a portal stepped into first, then the blueprint chip: Y opens the blueprint, and the portal waits', async () => {
+    const pk = fresh()
+    await as(pk)
+    await withPortal(async (used) => {
+      const m = await mount(createElement('div', null, createElement(PortalChip), createElement(Stack)))
+      portalHere()
+      await settled()
+      await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
+      await settled()
+      expect(chip(m)).toBeDefined()
+      expect(openOfferedByKey(false)).toBe(true)
+      await settled()
+      expect(used()).toBe(0)
+      expect(useTerrain.getState().sheet).toBe(true)
+      expect(useBagOpen.getState().focus).toBe(`${pk}/${COMPILER_CARD_ID}`)
+      expect(usePortals.getState().offer).not.toBeNull()
+      await m.unmount()
+    })
+  })
+
+  it('an offer that has gone never outranks the portal (review of #1329): blueprint up, portal, a shard clicked and put away with its ✕, then Y uses the portal', async () => {
+    const pk = fresh()
+    await as(pk)
+    await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
+    const was = useShards.getState()
+    const selectSecret = vi.fn()
+    useShards.setState({ secretByEvent: ((k: string) => (k === 'tower' ? { key: 'tower' } : null)) as never, selectSecret: selectSecret as never })
+    await withPortal(async (used) => {
+      const m = await mount(createElement('div', null, createElement(PortalChip), createElement(ShardOfferLine), createElement(Stack)))
+      expect(chip(m)).toBeDefined()
+      portalHere()
+      await settled()
+      offerShard('tower', 'Tower')
+      await settled()
+      clearShardOffer()
+      await settled()
+      expect(openOfferedByKey(false)).toBe(true)
+      await settled()
+      expect(used()).toBe(1)
+      expect(selectSecret).not.toHaveBeenCalled()
+      expect(useTerrain.getState().sheet).toBe(false)
+      // A blueprint chip that has gone (put away with its ✕) counts no more either: the portal is the key's.
+      dismissBlueprintBatch(`${pk}/${COMPILER_CARD_ID}`)
+      await settled()
+      expect(chip(m)).toBeUndefined()
+      portalHere()
+      await settled()
+      expect(openOfferedByKey(false)).toBe(true)
+      expect(used()).toBe(2)
+      await m.unmount()
+    })
     useShards.setState({ secretByEvent: was.secretByEvent, selectSecret: was.selectSecret })
   })
 

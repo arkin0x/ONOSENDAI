@@ -65,7 +65,7 @@ import { closeBagByHand, openBagOn } from '../terrain/openBag'
 import { BlueprintModel } from './blueprint/BlueprintModel'
 import { BlueprintExamine, ITEM_STYLE, ItemTab, cardViews, itemChamfer, type CardViews } from './blueprint/BlueprintsModal'
 import { SHARD_OFFER_KEY, isShardOfferKey } from './shardOffer'
-import { lendUnlockOpener, openOfferedByKey } from './blueprintUnlockKey'
+import { lendUnlockOpener, noteUnlockChipShown, openOfferedByKey } from './blueprintUnlockKey'
 import { Chamfer, THUMB_PX } from './ui/Chamfer'
 
 /** The words over the name. */
@@ -307,7 +307,9 @@ function UnlockPlate({ unlock, card, views }: { unlock: BlueprintUnlock; card: B
 
   useEffect(() => {
     drawnChips += 1
-    return () => { drawnChips -= 1 }
+    // When it came on screen, so Y answers the newest offer up (hud/portalKey.ts portalNewest).
+    const shown = noteUnlockChipShown()
+    return () => { drawnChips -= 1; shown() }
   }, [])
   // Esc puts it away, with every one waiting that was raised with it, and opens nothing; the mouse keeps looking with it up.
   useEscape('chip', true, () => dismissBlueprintBatch(unlock.rowKey), KEEPS_LOOK)

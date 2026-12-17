@@ -18,6 +18,37 @@ export function lendUnlockOpener(open: (repeat: boolean) => boolean): void {
   unlockOpener = open
 }
 
+/** In what order the offers the key answers came on screen: each arrival numbered, the latest the highest. */
+let tick = 0
+
+/** The next arrival's number (hud/portalKey.ts numbers the portal's offer and the shard's with it). */
+export function nextOfferTick(): number {
+  tick += 1
+  return tick
+}
+
+/** NEW BLUEPRINT chips on screen now, and when the latest of them came: 0 with none on screen. */
+let unlockChips = 0
+let unlockShownAt = 0
+
+/**
+ * A NEW BLUEPRINT chip came on screen (hud/BlueprintUnlockChip.tsx, once per blueprint it shows): numbered as it
+ * arrives, and forgotten once no chip is left, so an offer that has gone never outranks the portal.
+ */
+export function noteUnlockChipShown(): () => void {
+  unlockChips += 1
+  unlockShownAt = nextOfferTick()
+  return () => {
+    unlockChips -= 1
+    if (unlockChips <= 0) { unlockChips = 0; unlockShownAt = 0 }
+  }
+}
+
+/** When the NEW BLUEPRINT chip on screen came, or 0 with none on screen. */
+export function unlockChipShownAt(): number {
+  return unlockShownAt
+}
+
 let portalOpener: ((repeat: boolean) => boolean) | null = null
 let portalFirst: () => boolean = () => false
 

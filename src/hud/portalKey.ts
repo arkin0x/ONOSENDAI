@@ -18,25 +18,26 @@
 
 import { useEffect } from 'react'
 import { usePortals } from '../store/usePortals'
-import { useBlueprintUnlock } from '../store/blueprintUnlock'
 import { dialogOpen } from '../hooks/useEscape'
 import { modeCardOpen } from '../hooks/useMouseLock'
 import { useShardOffer } from './shardOffer'
-import { lendPortalOpener } from './blueprintUnlockKey'
+import { lendPortalOpener, nextOfferTick, unlockChipShownAt } from './blueprintUnlockKey'
 
-/** In what order the offers came: each one's arrival numbered, the latest the highest. */
-let tick = 0
+/** When the portal's offer and the shard's came (numbered with the NEW BLUEPRINT chip's, blueprintUnlockKey.ts). */
 let portalAt = 0
 let shardAt = 0
-let unlockAt = 0
 
-usePortals.subscribe((s, prev) => { if (s.offer && s.offer !== prev.offer) portalAt = ++tick })
-useShardOffer.subscribe((s, prev) => { if (s.offer && s.offer !== prev.offer) shardAt = ++tick })
-useBlueprintUnlock.subscribe((s, prev) => { if (s.queue.length > prev.queue.length) unlockAt = ++tick })
+usePortals.subscribe((s, prev) => { if (s.offer && s.offer !== prev.offer) portalAt = nextOfferTick() })
+useShardOffer.subscribe((s, prev) => { if (s.offer && s.offer !== prev.offer) shardAt = nextOfferTick() })
 
-/** Whether the portal's offer came after every other offer the key could answer (a shard clicked, a NEW BLUEPRINT). */
+/**
+ * Whether the portal's offer came after every other offer the key could answer now. Only offers still up count (review
+ * of #1329): a shard offer cleared (its ✕, Esc, a tap elsewhere) or a NEW BLUEPRINT chip gone from the screen never
+ * outranks the portal, however late it came.
+ */
 export function portalNewest(): boolean {
-  return portalAt > shardAt && portalAt > unlockAt
+  const shard = useShardOffer.getState().offer !== null ? shardAt : 0
+  return portalAt > shard && portalAt > unlockChipShownAt()
 }
 
 /** How many portal cards with USE are drawn now: the key acts only on a card you can see (as the OPEN chip's). */

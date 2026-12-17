@@ -2,7 +2,7 @@
  * toyOverlay.ts - the prize toys drawn in front of blocks (owner, 2026-12-17, two Missiles bubbles behind compiled
  * blocks: "item bubbles behind blocks - please fix. they need to be in front").
  *
- * Every material a toy draws with (its glow, its model, its name: scene/PrizeToys.tsx) puts its depth into a thin
+ * Every material a toy draws with (its glow, its model, its name: scene/PrizeToys.tsx) puts its depth into a
  * sliver at the very front of the depth range (TOY_DEPTH_SLIVER), in order: a toy passes the depth test against every
  * block and shard, wherever it stands, and the toys still hide one another, and a toy's faces one another, by depth.
  * Nothing else changes:
@@ -12,14 +12,19 @@
  *   always on top (your avatar at 9.5, the cursor's outline and ghost at 10: Avatar.tsx, Cursor.tsx) draws over them.
  * - The blending and the stencil are the toys' own, so the bloom sees a toy over rock as one standing in front of rock.
  *
- * A material is changed once (keepToyDepth): when a toy mounts or changes, and a few times while its model's parts
- * arrive, never every frame.
+ * A material is changed once (keepToyDepth): when a toy mounts or changes, then looked for about once a second for
+ * the toy's life (a model's parts, or a material made later), a changed one skipped.
  */
 
 import type { Material, Object3D, WebGLProgramParametersWithUniforms, WebGLRenderer } from 'three'
 
-/** The share of the depth range (NDC -1 to 1) the toys are drawn into, at its very front. */
-export const TOY_DEPTH_SLIVER = 0.01
+/**
+ * The share of the depth range (NDC -1 to 1) the toys are drawn into, at its very front. Wide enough to keep a toy's
+ * faces apart at 20 to 40 gibsons (review of #1327: a 1% sliver left a far spinning pod a handful of depth steps deep,
+ * and its faces fought); narrow enough that only a surface nearer than CAMERA_NEAR / (1 - TOY_DEPTH_SLIVER), about
+ * 0.07 render cells, could stand in front of a toy, and the eye is never that near a block.
+ */
+export const TOY_DEPTH_SLIVER = 0.3
 
 /** The line that moves a vertex's depth into the sliver: NDC z from [-1, 1] to [-1, -1 + 2 * TOY_DEPTH_SLIVER], in order. */
 export const TOY_DEPTH_GLSL = `gl_Position.z = (gl_Position.z + gl_Position.w) * ${TOY_DEPTH_SLIVER.toFixed(4)} - gl_Position.w; // prize toy: in front`

@@ -8,7 +8,7 @@
 import { Vector3 } from 'three'
 import { terrainCursor } from '../lib/terrain/terrainCursor'
 
-/** Toys farther than this from you (gibsons, on any axis) are not drawn, and a tap reaches this far for one. */
+/** Toys farther than this from you (gibsons, on any axis) are not drawn, so a tap never meets one past it (only drawn toys are in `spots`). */
 export const TOY_NEAR = 64
 
 /** The toy's size, in gibsons across. */
@@ -22,16 +22,18 @@ const d = new Vector3()
 const v = new Vector3()
 
 /**
- * The toy a ray (the field's frame) meets first, within TOY_NEAR, or null: TERRAIN asks this before a press mines
+ * The toy a ray (the field's frame) meets first, or null: TERRAIN asks this before a press mines
  * (scene/TerrainLayer.tsx), and every frame to leave the cursor's cell unoutlined over a toy, so it makes nothing.
  *
  * Any toy the ray crosses, whatever stands in front: a toy is drawn in front of blocks (toyOverlay.ts), so a press goes
  * to what you see (review of #1327: a tap on the glowing missiles broke the wall in front of them). `before`, how far
- * the block hit or the ghost stands, no longer limits it; it is kept for the callers that pass it.
+ * the block hit or the ghost stands, no longer limits it; it is kept for the callers that pass it. Nor does a distance
+ * along the ray: `spots` holds only the toys drawn (within TOY_NEAR of you on every axis), and a drawn toy off the
+ * axes, (45, 45, 20) away, is farther than TOY_NEAR along the ray yet shows (review of #1327).
  */
 export function pickToy(from: Vector3, dir: Vector3, _before?: number): string | null {
   if (spots.size === 0) return null
-  let best: string | null = null, bestT = TOY_NEAR
+  let best: string | null = null, bestT = Infinity
   d.copy(dir).normalize()
   for (const [key, at] of spots) {
     v.copy(at).sub(from)

@@ -862,7 +862,8 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     if (lookingBackNow) { terrainInput.action = null; terrainCursor.ahead = null }
     const on = !!s && st.active && s.plane === cs.plane && !lookingBackNow
     f.visible = on
-    if (!s || !on) { terrainCursor.hit = null; terrainCursor.air = null; useAirPlace.getState().setGhost('off'); return }
+    // The eye and the look go too: nothing (crossToy, SMASH over a toy) is aimed by the last frame's ray.
+    if (!s || !on) { terrainCursor.hit = null; terrainCursor.air = null; terrainCursor.eye = null; terrainCursor.look = null; useAirPlace.getState().setGhost('off'); return }
     fieldMatrix(s, axes, drawnScale(), f.matrix)
     f.matrixWorldNeedsUpdate = true
     // The cross, the mouse or a tap, cast into the blocks: in the field's frame, where a cell d is centred on d + 0.5.

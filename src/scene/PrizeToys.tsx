@@ -66,9 +66,8 @@ export const WALK_TAKE = 0.95
 /** Radians a second round the ring. */
 const ORBIT = 0.22
 const NAME_MS = 700
-/** How often, and how many times, a new toy's materials are looked at again while its model's parts arrive (7 s in all). */
-const DEPTH_LOOK_MS = 500
-const DEPTH_LOOKS = 14
+/** How often a toy's materials are looked at again for its whole life (a model's parts, a material made later): a changed one is skipped. */
+const DEPTH_LOOK_MS = 1000
 
 /** When each toy was first drawn this session: its burst plays once. */
 const born = new Map<string, number>()
@@ -166,6 +165,8 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
   const shard = useToyModel(toy)
   const made = useToyGeometry(toy)
   const group = useRef<Group>(null)
+  /** When its materials were last looked at for the depth sliver (keepToyDepth, about once a second). */
+  const depthLooked = useRef(0)
   const spin = useRef<Group>(null)
   // The glow, twice: over open space and over rock or a face, split by the stencil (shardFaces.ts ADDITIVE_OFF_FACES).
   const halo = useRef<Sprite>(null)
@@ -212,6 +213,8 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
     const g = group.current
     if (!g) return
     const now = performance.now()
+    // In front of blocks (toyOverlay.ts): about once a second, any material not yet changed (one already is, skipped).
+    if (now - depthLooked.current >= DEPTH_LOOK_MS) { depthLooked.current = now; keepToyDepth(g) }
     const e = now - start
     const spot = ringSpot(index, count, now / 1000, calm)
     const rise = start === -Infinity ? 1 : Math.max(0, Math.min(1, e / RISE_MS))
@@ -233,16 +236,13 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
     looks.set(toy.rowKey, { colour, name: label })
   })
   useEffect(() => () => { spots.delete(toy.rowKey); looks.delete(toy.rowKey); born.delete(toy.rowKey); bornAt.delete(toy.rowKey) }, [toy.rowKey])
-  // In front of blocks (toyOverlay.ts): its materials are changed when it mounts or changes, then looked at a few times
-  // while a model's parts arrive (ThumbStage.tsx PARTS_WAIT_MS), never every frame.
+  // In front of blocks (toyOverlay.ts): its materials are changed when it mounts or changes, before it is drawn, then
+  // looked at about once a second for its life in the frame above (a model's parts arrive later: ThumbStage.tsx
+  // PARTS_WAIT_MS), never more.
   const named = name !== ''
   useEffect(() => {
     const g = group.current
-    if (!g) return
-    keepToyDepth(g)
-    let looked = 0
-    const t = setInterval(() => { keepToyDepth(g); if (++looked >= DEPTH_LOOKS) clearInterval(t) }, DEPTH_LOOK_MS)
-    return () => clearInterval(t)
+    if (g) keepToyDepth(g)
   }, [shard, fit, made, madeFit, named])
   const tex = glow()
   return (

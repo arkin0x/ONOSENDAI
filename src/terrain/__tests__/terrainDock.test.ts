@@ -48,7 +48,8 @@ describe('the bottom row and the hotbar share one slot rhythm', () => {
     expect(rule('.terraindock__plate--chat')).toContain('grid-column: 2;')
     expect(rule('.terraindock__btn--star')).toContain('grid-column: 3;')
     expect(rule('.terraindock__cell--back')).toContain('grid-column: 4 / span 2;')
-    expect(rule('.terraindock__cell--stop')).toContain('grid-column: 6;')
+    expect(rule('.terraindock__cell--stop')).toContain('grid-column: 5;')
+    expect(rule('.terraindock__btn--pinned')).toContain('grid-column: 6;')
     expect(rule('.terraindock__btn--bag')).toContain('grid-column: 7;')
     expect(rule('.terraindock__btn--view')).toContain('grid-column: 8 / span 2;')
     // The menu button and the chat chip stay the elements they were, moved onto the first two plates, no line of their own.

@@ -41,7 +41,7 @@
  * Closed by the shared ✕, a tap outside or Escape (modalStack).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { ChevronRight, DraftingCompass, Eye, PencilRuler, RotateCcw } from 'lucide-react'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import {
@@ -222,10 +222,23 @@ function partsOf(view: FinderView): Array<[number, number]> {
 }
 
 
-export function ExamineSheet({ bp, maker, onClose }: { bp: ExamineBlueprint; maker?: ExamineMaker; onClose: () => void }): JSX.Element {
+/** Where the strip was scrolled, CSS pixels. */
+export interface StripScroll { left: number; top: number }
+
+/** Whose view the sheet shows: what a finder gets, or (your own blueprint) every block as you made it. */
+export type SheetView = 'finder' | 'maker'
+
+/**
+ * A sheet whose place is kept by its holder (the pinned blueprint, store/pinnedBlueprint.ts): where it opens, scrolled
+ * and in which view, and told of every scroll and every switch from then on.
+ */
+export interface KeptScroll { at: StripScroll | null; save: (at: StripScroll) => void; view?: SheetView; saveView?: (view: SheetView) => void }
+
+export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprint; maker?: ExamineMaker; onClose: () => void; keep?: KeptScroll }): JSX.Element {
   useModalStack(true, onClose)
   const reduced = useReducedMotion()
-  const [as, setAs] = useState<'finder' | 'maker'>('finder')
+  const [as, setAsHere] = useState<SheetView>(() => keep?.view ?? 'finder')
+  const setAs = (v: SheetView): void => { setAsHere(v); keep?.saveView?.(v) }
   const asMaker = !!maker && as === 'maker'
   // What a finder gets, whichever view is drawn: the settings and the meter always speak of it.
   const finder = bp.view
@@ -362,7 +375,39 @@ export function ExamineSheet({ bp, maker, onClose }: { bp: ExamineBlueprint; mak
   // stops where a nudge begins and ends (the keyframes' rest), at the end of the nudge under way, so it never snaps.
   const [moved, setMoved] = useState(false)
   const [still, setStill] = useState(false)
-  const onScroll = (): void => { const w = wrap.current; if (!w) return; setMore(moreToRight(w)); if (w.scrollLeft > 0) setMoved(true) }
+  /* ---------- a kept scroll: put back on opening, and every move after it told ---------- */
+  const keepRef = useRef(keep)
+  keepRef.current = keep
+  // Where to land, until the strip is there or the player moves it: the strip may still be growing as it opens (a
+  // picture loading), so it is put back again as it grows, for a few seconds at most. Moves meanwhile are not kept, so
+  // a strip not yet long enough never overwrites where it was.
+  const landing = useRef<StripScroll | null>(keep?.at ?? null)
+  const settleLanding = (): void => { landing.current = null }
+  useLayoutEffect(() => {
+    const w = wrap.current
+    if (!w || !landing.current) return
+    let ro: ResizeObserver | null = null
+    const land = (): void => {
+      const at = landing.current
+      if (!at) { ro?.disconnect(); return }
+      w.scrollLeft = at.left
+      w.scrollTop = at.top
+      if (Math.abs(w.scrollLeft - at.left) < 1 && Math.abs(w.scrollTop - at.top) < 1) { landing.current = null; ro?.disconnect() }
+    }
+    land()
+    if (!landing.current) return
+    const sheet = (w as Partial<HTMLElement>).firstElementChild
+    if (typeof ResizeObserver !== 'undefined' && sheet instanceof Element) { ro = new ResizeObserver(land); ro.observe(sheet) }
+    const late = setTimeout(() => { landing.current = null; ro?.disconnect() }, LANDING_MS)
+    return () => { ro?.disconnect(); clearTimeout(late) }
+  }, [])
+  const onScroll = (): void => {
+    const w = wrap.current
+    if (!w) return
+    setMore(moreToRight(w))
+    if (w.scrollLeft > 0) setMoved(true)
+    if (!landing.current) keepRef.current?.save({ left: w.scrollLeft, top: w.scrollTop })
+  }
   useEffect(() => {
     const w = wrap.current
     if (!w) return
@@ -375,7 +420,7 @@ export function ExamineSheet({ bp, maker, onClose }: { bp: ExamineBlueprint; mak
   }, [])
   const hint = coarse && more
   const pan = useMousePan(wrap)
-  const onNext = (): void => { wrap.current?.scrollBy?.({ left: nextStep(wrap.current), behavior: reducedRef.current ? 'auto' : 'smooth' }) }
+  const onNext = (): void => { settleLanding(); wrap.current?.scrollBy?.({ left: nextStep(wrap.current), behavior: reducedRef.current ? 'auto' : 'smooth' }) }
 
   /* ---------- the drawings ---------- */
   const paintIso = useCallback<Paint>((ctx, f) => {
@@ -458,7 +503,13 @@ export function ExamineSheet({ bp, maker, onClose }: { bp: ExamineBlueprint; mak
               <button type="button" role="radio" aria-checked={asMaker} className={`bp-ex__asbtn${asMaker ? ' is-on' : ''}`} onClick={() => setAs('maker')} title="Every block and the prize, as you made it"><PencilRuler size={13} strokeWidth={2.25} aria-hidden /><b>MAKER:</b> everything</button>
             </div>
           )}
-          <div className={`bp-ex__wrap${pan.panning ? ' is-panning' : ''}`} ref={wrap} onScroll={onScroll} {...pan.handlers}>
+          <div className={`bp-ex__wrap${pan.panning ? ' is-panning' : ''}`} ref={wrap} onScroll={onScroll} {...pan.handlers}
+            // The player's own move ends a landing under way: from then on, where they scroll is what is kept.
+            onPointerDownCapture={() => { settleLanding(); pan.handlers.onPointerDownCapture() }}
+            onKeyDownCapture={() => { settleLanding(); pan.handlers.onKeyDownCapture() }}
+            onWheelCapture={settleLanding}
+            onTouchStartCapture={settleLanding}
+          >
             <div className={`bp-ex__sheet${asMaker ? ' bp-ex__sheet--maker' : ''}`} data-mark={asMaker ? "MAKER'S VIEW · EVERY BLOCK" : undefined}>
               {/* 1. Title and settings */}
               <section className="bp-ex__panel bp-ex__panel--title">
@@ -640,6 +691,9 @@ export function nextStep(w: Strip): number {
 
 /** How far a mouse moves, CSS pixels, with its button down on the strip before it drags the strip, not clicks. */
 export const PAN_SLOP_PX = 4
+
+/** How long a kept scroll is put back while the strip grows as it opens, ms (ExamineSheet's `keep`). */
+export const LANDING_MS = 3000
 
 /** What a press on the strip needs of its event. */
 type PanEvent = Pick<PointerEvent, 'pointerId' | 'pointerType' | 'button' | 'buttons' | 'clientX' | 'clientY'> & { target: EventTarget | null; currentTarget: EventTarget | null }

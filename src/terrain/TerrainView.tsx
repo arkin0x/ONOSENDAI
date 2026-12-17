@@ -51,7 +51,7 @@ import { virtualCursorOn } from '../hooks/virtualCursor'
 import { claimMouseLock, closeAndRecapture, escFreedMouse, LOCKED_HINT, lockWanted, mouseLocked, recapture, watchMouseFree } from '../hooks/useMouseLock'
 import { escapeTop, topEscape, useEscape } from '../hooks/useEscape'
 import { isShardOfferKey } from '../hud/shardOffer'
-import { openOfferByKey } from '../hud/ShardOfferChip'
+import { openOfferedByKey } from '../hud/blueprintUnlockKey'
 import { leaveTerrain } from '../store/padMode'
 import { customModesApply } from '../store/modeOrder'
 import { useTutorial } from '../store/useTutorial'
@@ -1085,7 +1085,9 @@ export function terrainKeys(on: EventTarget): () => void {
     // Y (hud/shardOffer.ts SHARD_OFFER_CODE): the shard a click offered opens, with the mouse captured too, where the
     // OPEN chip cannot be clicked (hud/ShardOfferChip.tsx openOfferByKey). Nothing offered, or under a card, it is left alone.
     // Past the tour only: on the teaching list Y is still WALK's (store/padMode.ts MODE_HOTKEYS).
-    if (isShardOfferKey(e.code) && customModesApply() && openOfferByKey(e.repeat)) { take(); return }
+    // With no shard offered and a NEW BLUEPRINT chip up, that blueprint opens in the bag (hud/BlueprintUnlockChip.tsx
+    // openOfferedByKey: the shard first).
+    if (isShardOfferKey(e.code) && customModesApply() && openOfferedByKey(e.repeat)) { take(); return }
     if (st.sheet) return
     // Looking back along your chain from MAIN (store/mainHistory.ts): F (SMASH), G (SURVEY), Q and E come back to the
     // latest, and only that. The next press acts, at your head. G with the survey card open is the card's (it closes,

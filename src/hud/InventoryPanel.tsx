@@ -264,8 +264,11 @@ export function useRowActions(id: string, name: string, shown = true): { button:
   const gid = `held-actions-${id}`
   useEscape('modal', open, () => {
     const focused = typeof document === 'undefined' ? null : document.activeElement
+    // Looked up before it closes, and by id, never a selector: a game blueprint's row key holds '/' and ':', which no
+    // '#' selector takes (it threw here).
+    const inside = !!focused && !!document.getElementById(gid)?.contains(focused)
     close()
-    if (focused?.closest?.(`#${gid}`)) document.getElementById(`${gid}-toggle`)?.focus()
+    if (inside) document.getElementById(`${gid}-toggle`)?.focus()
   })
   useEffect(() => {
     if (!open || typeof document === 'undefined') return

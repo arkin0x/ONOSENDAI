@@ -38,6 +38,8 @@ vi.mock('../../lib/relay', () => ({
 }))
 
 import { toPayload, type Ref, type ShardModel } from 'sno-core/shards'
+import { publishMany, query, queryAny } from '../../lib/relay'
+import { saveLedger, shardFingerprint } from '../../lib/published'
 import { addPart, type Placed } from 'sno-core/parts'
 import { drawnGlow, withGlow } from 'sno-core/glow'
 import { forgeKey } from '../../lib/chests'
@@ -99,6 +101,8 @@ beforeEach(() => {
   useInventory.setState({ owner: me(), items: {}, storage: 'memory' })
   useCyberspace.setState({ live: false, position: HERE, anchor: HERE, cursor: HERE, spectate: null, exploreIndex: null, transit: null })
   forgetSealedLooks()
+  saveLedger({})
+  for (const f of [publishMany, query, queryAny]) vi.mocked(f).mockClear()
   vi.spyOn(console, 'warn').mockImplementation(() => { /* IndexedDB is absent here; items stay in memory */ })
 })
 
@@ -109,6 +113,11 @@ function forged(kb: number): { look: string; model: ShardModel } {
   expect(unpublishedPieces(model, me(), () => false)).not.toBeNull()
   return { look: itemLookPayload(model, me(), sealedLookLimit()), model }
 }
+
+/** Everything the mocked relays were handed: every send and every ask. */
+const relayCalls = (): string => JSON.stringify([vi.mocked(publishMany).mock.calls, vi.mocked(query).mock.calls, vi.mocked(queryAny).mock.calls])
+/** What of the carried pieces must never reach a relay: their names and their workshop addresses. */
+const secrets = (): string[] => ['Glow Datashard', 'Core Glow', 'Spark', 'glow-piece', 'spark-piece', `33331:${me()}:glow-piece`, `33331:${me()}:spark-piece`]
 
 /** A key wearing `look`, hidden in a bag here and taken: what the hand and ITEMS draw. */
 async function hiddenAndTaken(look: string): Promise<{ row: ReturnType<typeof S>['mine'][number]; wear: ItemLookRef }> {
@@ -164,11 +173,45 @@ describe('a key\'s look that places your own unpublished pieces', () => {
     const { row, wear } = await hiddenAndTaken(look)
     expect(row.lookObjects).toHaveLength(1)
     // Nothing of the body or its pieces is in the clear.
-    for (const name of ['Glow Datashard', 'Core Glow', 'Spark']) expect(JSON.stringify(row.lookObjects)).not.toContain(name)
+    for (const name of secrets()) expect(JSON.stringify(row.lookObjects)).not.toContain(name)
     expect(sealedLookAddresses([row.inner.tags.find((t) => t[0] === 'look')!], me())).toHaveLength(1)
     expect(wear.keyHex).toBe(row.keyHex)
     lookModel(wear)
     await settle()
     await drawsFromTable(lookModel(wear))
+  })
+
+  it('LIVE, inline and sealed: nothing handed to a relay names a carried piece or its workshop address', async () => {
+    useCyberspace.setState({ live: true })
+    for (const kb of [4, 40]) {
+      const { look } = forged(kb)
+      await hiddenAndTaken(look)
+      useShards.setState({ mine: [] })
+    }
+    const sent = vi.mocked(publishMany).mock.calls.flatMap((c) => [c[1]].flat() as Array<{ kind: number }>)
+    // The two keys' bag writes and the sealed look went out: there was something to read.
+    expect(sent.some((e) => e.kind === 33331)).toBe(true)
+    const calls = relayCalls()
+    for (const secret of secrets()) expect(calls).not.toContain(secret)
+  })
+
+  it('a piece edited since it was published is carried, as the workshop has it, never linked', () => {
+    const edited = glow()
+    // Published under your key, then edited: its fingerprint no longer matches.
+    saveLedger({ 'glow-piece': { at: 1, fp: 'stale-fingerprint', pubkey: me() } })
+    expect(shardFingerprint(edited)).not.toBe('stale-fingerprint')
+    const { look } = forged(4)
+    const payload = JSON.parse(look) as { refs: string[][]; objects?: Record<string, { name: string }> }
+    expect(Object.values(payload.objects ?? {}).map((o) => o.name).sort()).toEqual(['Core Glow', 'Spark'])
+    expect(JSON.stringify(payload.refs)).not.toContain('glow-piece')
+  })
+
+  it('a piece published under your key and unedited stays a link to the public object', () => {
+    saveLedger({ 'glow-piece': { at: 1, fp: shardFingerprint(glow()), pubkey: me() } })
+    const { look } = forged(4)
+    const payload = JSON.parse(look) as { refs: string[][]; objects?: Record<string, unknown> }
+    expect(payload.refs).toEqual([['a', `33331:${me()}:glow-piece`]])
+    // Linked, the glow is fetched as anyone's public object is: nothing of it, nor the spark it places, is carried.
+    expect(payload.objects).toBeUndefined()
   })
 })

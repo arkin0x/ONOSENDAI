@@ -89,7 +89,7 @@ import { useInventory } from '../../store/useInventory'
 import { chestCopiesOf, chestCopyOf, useShards, type MyDeployment } from '../../store/useShards'
 import { useStash } from '../stash'
 import { ChestCompose } from '../ChestCompose'
-import { LookPicker, UNPUBLISHED_PIECES_META } from '../LookPicker'
+import { LookPicker, MISSING_PIECES, MISSING_PIECES_META, UNPUBLISHED_PIECES_META } from '../LookPicker'
 import { useWorkshop } from '../../store/useWorkshop'
 import type { ShardModel } from 'sno-core/shards'
 
@@ -433,6 +433,22 @@ describe('MODEL: a model of yours or one from the feed, as a chest\u2019s look (
     const look = JSON.parse(keyItemOf(openChest(d)[0].event)!.look!) as { refs: string[][]; objects: Record<string, { name: string }> }
     expect(Object.values(look.objects).map((o) => o.name)).toEqual(['Core Glow'])
     expect(look.refs[0][1]).not.toContain('glow-piece')
+    await m.unmount()
+  })
+
+  it('a key\u2019s forge holds back a model whose glow was deleted: its workshop address would stay in the look', async () => {
+    withUnpublishedGlow()
+    useWorkshop.getState().remove('glow-piece')
+    expect(useWorkshop.getState().shards.map((s) => s.id)).toEqual(['glow-ds'])
+    const m = await openPlaced()
+    await m.press('+ ITEM')
+    await m.press('FORGE NEW')
+    await type(m, 'Item name', 'Glow Key')
+    await m.press('MODEL')
+    const row = rowOf(m, 'Glow Datashard')
+    expect(row.props.disabled).toBe(true)
+    expect(row.props.title).toBe(MISSING_PIECES)
+    expect(textOf(row)).toContain(MISSING_PIECES_META)
     await m.unmount()
   })
 

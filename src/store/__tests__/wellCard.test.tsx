@@ -174,3 +174,27 @@ describe('the card takes the pointer (owner, 2026-12-18: "i cant click on these 
     expect(rule(css, '.wellplace')).toMatch(/pointer-events:\s*auto/)
   })
 })
+
+describe('the well\'s icon: lucide\'s circle-letter-g (owner, 2026-12-18), the Aurora keeps Sparkles', () => {
+  it('heads the placing card', async () => {
+    cardOpen()
+    const m = await mount(createElement(WellPlaceCard))
+    const title = m.all().find((h) => h.props.className === 'wellplace__title')
+    const svg = title?.children.find((c) => typeof c !== 'string' && c.type === 'svg')
+    expect(svg && typeof svg !== 'string' && svg.props.className).toBe('lucide lucide-circle-letter-g')
+    const p = (svg as { props: Record<string, unknown> }).props
+    expect(p.strokeWidth).toBe(2.25)
+    expect(p.width).toBe(14)
+    expect(p.stroke).toBe('currentColor')
+    expect(p['aria-hidden']).toBe(true)
+    expect(m.all().some((h) => h.type === 'circle' && h.props.r === '10')).toBe(true)
+    await m.unmount()
+    cancelWellPlacing()
+  })
+
+  it('marks the room chip while a well is here, Sparkles only while an Aurora is', () => {
+    const chip = readFileSync(new URL('../../hud/AuroraChip.tsx', import.meta.url), 'utf8')
+    expect(chip).toContain('{active.length > 0 && <span className={`aurora-mark${glowing ? \'\' : \' is-still\'}`}><Sparkles')
+    expect(chip).toContain('{wellCount > 0 && <span className={`aurora-mark well-mark${wellsOn > 0 ? \'\' : \' is-still\'}`}><CircleLetterG')
+  })
+})

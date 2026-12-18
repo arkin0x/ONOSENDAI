@@ -13,7 +13,7 @@
  */
 
 import { useEffect, useState } from 'react'
-import { Orbit } from 'lucide-react'
+import { CircleLetterG } from './ui/CircleLetterG'
 import { ModalClose } from './ui/ModalClose'
 import { Choice } from './deploy/DeployCards'
 import { useEscape } from '../hooks/useEscape'
@@ -57,7 +57,7 @@ export function WellPlaceCard(): JSX.Element | null {
   return (
     <div className="wellplace hudplate hudpanel chamfered" role="dialog" aria-label="Place a gravity well">
       <div className="wellplace__top">
-        <span className="wellplace__title"><Orbit size={14} strokeWidth={2.25} aria-hidden />GRAVITY WELL</span>
+        <span className="wellplace__title"><CircleLetterG size={14} strokeWidth={2.25} aria-hidden />GRAVITY WELL</span>
         <ModalClose onClose={cancelWellPlacing} title="Close (Esc)" />
       </div>
       <div className="wellplace__row">

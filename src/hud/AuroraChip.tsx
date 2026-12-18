@@ -8,7 +8,8 @@
  *     in this room, private; BLOCK them);
  *   - for yours: each well's strength (0.5x, 1x, 2x) and PICK UP.
  *
- * The chip: a lucide Sparkles in the colour of the Aurora you see, glowing slowly (still under reduced motion), +N
+ * The chip: a lucide Sparkles in the colour of the Aurora you see (and lucide's circle-letter-g beside it while a well is
+ * here, hud/ui/CircleLetterG.tsx), glowing slowly (still under reduced motion), +N
  * for the others standing. Drawn only while at least one is standing that you have not muted, and only where it fits
  * without wrapping the row (InstrumentStack flareChipFits, as the flare chip).
  *
@@ -25,6 +26,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownToLine, Ban, Check, EyeOff, Palette, Sparkles, Undo2 } from 'lucide-react'
+import { CircleLetterG } from './ui/CircleLetterG'
 import { flareChipFits } from './InstrumentStack'
 import { setStatusPanel, useStatusPanelOpen } from './statusPanels'
 import { useEscape } from '../hooks/useEscape'
@@ -403,7 +405,9 @@ export function AuroraChip(): JSX.Element | null {
         aria-label={`${said[0].toUpperCase()}${said.slice(1)} in this room. Show ${things === 1 ? 'it' : 'them'}.`}
         title={label}
       >
-        <span className={`aurora-mark${glowing ? '' : ' is-still'}`}><Sparkles size={14} strokeWidth={2.25} aria-hidden /></span>
+        {/* The Aurora's Sparkles, the well's circle-letter-g (owner, 2026-12-18), each while its kind is here. */}
+        {active.length > 0 && <span className={`aurora-mark${glowing ? '' : ' is-still'}`}><Sparkles size={14} strokeWidth={2.25} aria-hidden /></span>}
+        {wellCount > 0 && <span className={`aurora-mark well-mark${wellsOn > 0 ? '' : ' is-still'}`}><CircleLetterG size={14} strokeWidth={2.25} aria-hidden /></span>}
         {more > 0 && <span className="statchip__plus">+{more}</span>}
       </button>
       {open && (

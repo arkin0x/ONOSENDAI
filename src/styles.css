@@ -20176,6 +20176,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
  * and PICK UP, the others with a switch and a mute mark that opens MUTE and BLOCK. The picker: the sky as it will
  * look, eight colours, a hue rail and SET. */
 .statchip--aurora { gap: 4px; }
+/* A well has no colour: its mark glows white beside an Aurora's tinted one. */
+.well-mark { --aurora: #fff; }
 .aurora-mark {
   display: inline-flex;
   color: var(--aurora, #fff);

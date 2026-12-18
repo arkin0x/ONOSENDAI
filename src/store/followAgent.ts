@@ -237,13 +237,16 @@ async function fetchAll(me: string): Promise<{ answers: RelayAnswer[]; writeRela
 /**
  * Whether "no follow list" was heard from where the list would be: with a 10002 naming write relays, one of those
  * (the list's home, where the new list also goes; review of #1338: a general relay's "none" while the write relays
- * were silent would have wiped it there). With no 10002, a general relay. Never a cyberspace relay
- * (lib/contacts.ts knowsFollowLists), which holds only what this app published. A 10002 naming only cyberspace relays
+ * were silent would have wiped it there), configured in this app or not. With no 10002, a general relay not
+ * configured here. Never ONOSENDAI's relay or the old cyberspace relay (lib/contacts.ts knowsFollowLists), which hold
+ * only what this app published. A 10002 naming only cyberspace relays
  * is no home they can speak for, so the general relays speak, as with none.
  */
 function noneHeard(fetched: { answers: readonly RelayAnswer[]; writeRelays: readonly string[] }, configured: readonly string[]): boolean {
-  const homes = fetched.writeRelays.filter((w) => knowsFollowLists(w, configured))
-  const counts = new Set((homes.length > 0 ? homes : FALLBACK_RELAYS).filter((u) => knowsFollowLists(u, configured)).map(norm))
+  // A write relay in the person's own 10002 is their word on where the list lives, configured here or not: only
+  // ONOSENDAI's host, its speakeasies and the old cyberspace relay are left out (no `configured`).
+  const homes = fetched.writeRelays.filter((w) => knowsFollowLists(w, []))
+  const counts = new Set((homes.length > 0 ? homes : FALLBACK_RELAYS.filter((u) => knowsFollowLists(u, configured))).map(norm))
   return fetched.answers.some((a) => answered(a) && counts.has(norm(a.url)))
 }
 

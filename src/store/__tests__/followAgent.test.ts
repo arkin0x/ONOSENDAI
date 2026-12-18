@@ -341,6 +341,14 @@ describe('ACTIVATE protects the follow list (the owner, 2026-12-18: "we need to 
     expect(published).toEqual([])
   })
 
+  it('a write relay also configured in ONOSENDAI is still the list\'s home: down, with damus saying none, refused; answering none, a new list', async () => {
+    world({ [DEFAULT_RELAY]: [await relayList(1_700_000_000, [W])], [W]: 'dead', ...general([]) }, { configured: [W] })
+    expect(await activateAgent(agentNpub)).toEqual({ ok: false, error: ACTIVATE_WORDS.notLoaded })
+    expect(published).toEqual([])
+    world({ [DEFAULT_RELAY]: [await relayList(1_700_000_000, [W])], [W]: [], ...general('dead') }, { configured: [W] })
+    expect(await activateAgent(agentNpub)).toEqual({ ok: true, pubkey: agent.pubkey })
+  })
+
   it('a 10002 naming only cyberspace relays: the general relays speak for "none", as with no 10002', async () => {
     world({ [DEFAULT_RELAY]: [await relayList(1_700_000_000, [DEFAULT_RELAY])], ...general([]) })
     expect((await activateAgent(agentNpub)).ok).toBe(true)

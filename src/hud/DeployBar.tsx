@@ -195,7 +195,7 @@ export function deployBarClass(pad: boolean, main = false): string {
 }
 
 /**
- * Over the cards' top right while placing from MAIN or VIEW's hotbar on a touch screen (owner, 2026-12-09: "lets
+ * Over the cards' top right while placing from MAIN or VIEW's hotbar, on every screen but a short one on its side (owner, 2026-12-09: "lets
  * eliminate the whole menu row altogether while placing. put the GO/VIEW toggle button top right-aligned above the hide
  * panel ... the bag button [can] go left of the VIEW toggle button"): BAG, then VIEW, lit in VIEW, which takes what is
  * lined up across (store/placeToggle.ts). The bottom row stands down meanwhile (styles.css "One placing layout").
@@ -846,8 +846,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const building = useBuilder((s) => s.active)
   // Up over MAIN (store/mainPlace.ts): PLACE's E presses the main button, and it says so.
   const overMain = useCyberspace(mainPlacing)
-  // One layout for placing in MAIN and in VIEW on a touch screen (PlacingTop; styles.css "One placing layout"), not on a
-  // short one on its side (terrain/TerrainDock.tsx usePlacingLayout).
+  // One layout for placing in MAIN and in VIEW on every screen, a desktop with a mouse too (PlacingTop; styles.css "One
+  // placing layout"), but a short one on its side (terrain/TerrainDock.tsx usePlacingLayout).
   const layoutFits = usePlacingLayout()
   const mainDock = useMainDock(overMain, layoutFits)
   const placingLayout = layoutFits && (overMain || fromHotbar || crossing)

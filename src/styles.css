@@ -22282,7 +22282,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    panel. under it should be the hotbar. left and right should be move and jump/down respectively. in VIEW mode the only
    difference will be no movement controls"; and "maybe the hide overlay should go center above the hotbar and slightly
    shorter ... then the reticle wont be fighting for space").
-   A touch screen only (hud/DeployBar.tsx deploybar--placing). From the bottom: the hotbar where the bottom row stood,
+   Every screen, a desktop with a mouse too (owner, 2026-12-18: "look at how it was and restore it"), but a short one on
+   its side (hud/DeployBar.tsx deploybar--placing). From the bottom: the hotbar where the bottom row stood,
    the cards centred over it at its width, 8px up, and over their top right corner BAG and VIEW (PlacingTop). MAIN keeps
    the stick on the left and JUMP and DOWN on the right where they always stand, beside the cards when the screen is
    wide enough; SMASH, SURVEY and PLACE stand down. VIEW has no stick. */
@@ -22303,7 +22304,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .app:has(.deploybar--placing) :is(.terrain-placehere, .terrain-viewline, .touchops__cancel, .hosaka-pulse, .viewstar, .hamburger-menu) {
   display: none !important;
 }
-/* BAG's key is a desktop's: no stray I on a finger's row. */
+/* BAG's key printed nowhere over the cards: that row carries no key hints, a desktop's as a finger's. */
 .deploybar__over .terrain-key { display: none; }
 .app .deploybar.deploybar--placing {
   left: 50%;
@@ -22345,7 +22346,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   column-gap: 8px;
   row-gap: 7px;
 }
-/* (Over VIEW's own head layout on a wide touch screen, "The cards keep their phone layout" above.) */
+/* (Over VIEW's own head layout on a wide screen, "The cards keep their phone layout" above.) */
 .app .deploybar.deploybar--placing .deploybar__head { display: contents; }
 /* The cards' compact face in GO as in VIEW: the track is the container their height is read from (above, "A card
    shorter than it is drawn"), which MAIN only had on a phone on its side. */
@@ -22361,7 +22362,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .deploybar--placing .deploybar__deploy { flex-direction: column; padding: 0 4px; letter-spacing: 0.16em; white-space: normal; overflow-wrap: anywhere; text-align: center; }
 /* HOSAKA's yes in the same column: its price and its wait may take two lines each, never cut off. */
 .deploybar--placing .deploybar__cancel.deploybar__yes { padding: 0 4px; white-space: normal; overflow-wrap: anywhere; text-align: center; }
-/* The categories stay small icon buttons along the top on a touch screen 900px wide or more too, in GO as VIEW's row
+/* The categories stay small icon buttons along the top on a screen 900px wide or more too, in GO as VIEW's row
    already has them (owner, 2026-12-11: "Keep the place card categories as small icon buttons along the top, that
    worked well"): never the wide pager's two columns of names beside the cards. */
 @media (min-width: 900px) {
@@ -22369,7 +22370,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .app .deploybar--placing .dcards__pager { display: flex; align-items: center; gap: 0; height: 28px; overflow-x: auto; overflow-y: hidden; }
   .app .deploybar--placing .dcards__tile { width: 32px; height: 40px; margin: -6px 0; display: grid; place-items: center; }
   .app .deploybar--placing .dcards__tile:first-child { width: 30px; justify-items: start; }
-  .app .deploybar--placing .dcards__face { width: 28px; height: 28px; display: grid; place-items: center; padding: 0; }
+  /* Each icon centred in its button (owner, 2026-12-17: "they are to the left. they need to be centered"): the wide
+     pager's flex-start, above, would put the face's one grid column at its left edge. */
+  .app .deploybar--placing .dcards__face { width: 28px; height: 28px; display: grid; place-items: center; place-content: center; padding: 0; }
   .app .deploybar--placing .dcards__tile-name { display: none; }
   .app .deploybar--placing .dcards__dot { top: 3px; right: 3px; }
   .app .deploybar--placing .dcards__sep { height: 22px; padding: 0 3px 0 6px; box-shadow: inset 1px 0 0 rgba(0, 229, 255, 0.25); }

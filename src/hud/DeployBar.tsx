@@ -1012,8 +1012,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // The nine keys stand as one 3 by 3 pad where the card's picture stands on the others, so the card is no taller than
   // any other.
   // Their keys are printed with a mouse in VIEW (the arrow keys, Q and E); over MAIN those keys walk, so nothing is
-  // printed. FAR and NEAR print none: R and F fly up and down in VIEW now (owner, 2026-12-11; C down too, 2026-12-15), and W and
-  // S, which step FAR and NEAR with NUDGE open, fly while the cards are up (NUDGE shuts under them).
+  // printed. FAR and NEAR print none. While the cards are up in VIEW, W and S step FAR and NEAR, A and D left and right,
+  // R up, F and C down, as NUDGE's open pad does (owner, 2026-12-18; hooks/useKeyboard.ts placingInView).
   // Past the tour in NUDGE's swapped places (owner, 2026-12-11: up, FAR, down over left, NEAR, right), so the two pads match.
   const sixKeys = cursorMoveKeys((_letter, arrow) => arrow, { away: '', toward: '' })
   const moves = pastTour ? swappedMoveKeys(sixKeys) : sixKeys
@@ -1263,11 +1263,13 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
                 ? [turnCard, heightCard, stepCard, roomCard, earthCard, spinCard]
                 : [heightCard, stepCard, roomCard]
   // While SELECT picks the endpoint, the other cards read the cursor, which is not where the portal goes: PORTAL alone,
-  // after MOVE, which steps that cursor.
+  // after MOVE, which steps that cursor, and STEP, how far it steps, as placing has them (owner, 2026-12-18: "When you
+  // pick where a portal leads it should just have the same controls as placing a shard or a portal in the first place.
+  // It should be consistent"). SELECT keeps the STEP it began with and gives it back after (store/portalDraft.ts).
   // MOVE leads in every one of them, AIM into a chest and SELECT included (review of #1149): with NUDGE down while the
   // cards are up, its arrows are the only way to step the cursor on a phone.
   const lead = moveCard ? [moveCard] : []
-  const cards = selecting && portalCards.length > 0 ? [...lead, portalCards[0]] : [...lead, ...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
+  const cards = selecting && portalCards.length > 0 ? [...lead, stepCard, portalCards[0]] : [...lead, ...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
 
   return (
     <>

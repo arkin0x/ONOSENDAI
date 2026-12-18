@@ -440,7 +440,7 @@ export function PlacedShard({ w, birth, moving = false, tappable = true, drawnRe
 export function tapPlaced(key: string, ray?: Ray, drawn?: Object3D | null, camera?: Camera): void {
   const s = useShards.getState()
   const w = s.drawnItems().find((d) => d.key === key)
-  const moved = shardTapMovesCursor(w ? aimOf(w, ray, drawn, camera) : null)
+  const moved = shardTapMovesCursor(w ? aimOf(w, ray, drawn, camera) : null, w?.type === 'shard')
   if (w?.type === 'shard') { offerShard(key, w.shard?.name ?? ''); return }
   if (moved) return
   s.selectSecret(key)

@@ -377,7 +377,7 @@ describe('the MOVE card in AIM into a chest and in portal SELECT (review of #114
     expect(delta(start, S().cursor)).not.toBe('0,0,0')
   })
 
-  it('portal SELECT: MOVE beside the PORTAL card, its arrows stepping the cursor that picks where the portal leads', () => {
+  it('portal SELECT: MOVE and STEP beside the PORTAL card, as placing has them (owner, 2026-12-18), its arrows stepping the cursor that picks where the portal leads', () => {
     setFingerInput(true)
     portal.on = true
     lineUp()
@@ -385,7 +385,7 @@ describe('the MOVE card in AIM into a chest and in portal SELECT (review of #114
     usePortalDraft.setState({ selecting: { at: there, plane: S().plane, cursor: there, buildStep: null, height: 4, heightAuto: false } })
     const els = tree(() => DeployBar({ pad: true }))
     const deck = els.find((e) => Array.isArray((e.props as { cards?: unknown }).cards))!
-    expect(((deck.props as { cards: Array<{ id: string }> }).cards).map((c) => c.id)).toEqual(['reach', 'portal'])
+    expect(((deck.props as { cards: Array<{ id: string }> }).cards).map((c) => c.id)).toEqual(['reach', 'step', 'portal'])
     expect(sixIn()).toEqual(order)
     const start = { ...S().cursor }
     tap(all(els, 'dmove__key')[3]!)

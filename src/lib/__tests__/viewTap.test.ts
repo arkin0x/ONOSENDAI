@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest'
 import {
   aimPoint, AIM_EDGE_PX, AIM_LIFT_PX,
   AIM_HOLD_MS, MAX_TAP_CELLS, STEEP_PITCH_DEG, TAP_SLOP_PX,
-  cellsFrom, cursorMovedBy, heldAlongRay, viewTapOn, workPlaneAxis, workPlanePoint, ViewTapGesture, type Vec3,
+  cellsFrom, cursorMovedBy, heldAlongRay, viewTapOn, workPlaneAxis, workPlanePoint, MouseClickGesture, ViewTapGesture, type Vec3,
 } from '../viewTap'
 import type { ViewAxes } from '../space'
 
@@ -291,7 +291,35 @@ describe('the scene uses the lifted point for held aims only', () => {
     expect(LAYER).toContain('const lifted = aimPoint(e.clientX, e.clientY, true, surface.getBoundingClientRect().top)')
     expect(LAYER).toContain('placeViewCursor(held.position)')
     expect(LAYER).toContain('const p = aimPoint(g.x, g.y, on && g.aiming, top)')
-    // Touch only: a mouse press never reaches the gesture.
-    expect(LAYER).toContain("if (e.pointerType !== 'touch') { if (e.isPrimary) g.reset(); return }")
+  })
+})
+
+describe('a mouse\'s click in VIEW, told from the camera\'s drag (owner, 2026-12-18: "clicking somewhere with the mouse does not put my cursor there. it should, just like tapping does")', () => {
+  it('the left button let go where it went down is a click, however long it was held (a mouse never aims)', () => {
+    const m = new MouseClickGesture()
+    m.down(100, 100, 0)
+    expect(m.up(100 + TAP_SLOP_PX, 100, 0)).toBe(true)
+    m.down(100, 100, 0)
+    expect(m.up(101, 99, 0)).toBe(true)
+  })
+
+  it('moved past the slop it was the orbit\'s drag: no click', () => {
+    const m = new MouseClickGesture()
+    m.down(100, 100, 0)
+    expect(m.up(100 + TAP_SLOP_PX + 1, 100, 0)).toBe(false)
+  })
+
+  it('the right or middle button (the pan, the zoom), a cancel, or a let-go with no press on the scene: no click', () => {
+    const m = new MouseClickGesture()
+    m.down(100, 100, 2)
+    expect(m.up(100, 100, 2)).toBe(false)
+    m.down(100, 100, 1)
+    expect(m.up(100, 100, 1)).toBe(false)
+    m.down(100, 100, 0)
+    expect(m.up(100, 100, 0, true)).toBe(false)
+    expect(m.up(100, 100, 0)).toBe(false)
+    m.down(100, 100, 0)
+    m.clear()
+    expect(m.up(100, 100, 0)).toBe(false)
   })
 })

@@ -47,7 +47,8 @@ vi.mock('../../lib/relay', async (orig) => {
 })
 
 import { newShard, type ShardModel } from 'sno-core/shards'
-import { useCyberspace } from '../useCyberspace'
+import { ownStand, useCyberspace } from '../useCyberspace'
+import { avatarInBuild } from '../../lib/buildCursor'
 import { tickFall, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
@@ -296,15 +297,46 @@ describe('nothing walked is lost on the way out', () => {
     hopsHold()
   })
 
+  it('your own screen keeps you where you stood: drawn there at the switch, and nothing moves when it lands', async () => {
+    const here = await walkAndStand()
+    const drawn = (): Position => {
+      const s = useCyberspace.getState()
+      // Out of WALK your avatar is drawn at the scene's anchor (scene/Avatar.tsx), the camera centred on the cursor.
+      return s.anchor
+    }
+    switchMode('hop')
+    expect(useCyberspace.getState().walking).toBe(false)
+    expect(useCyberspace.getState().position).toEqual(start)
+    expect(drawn()).toEqual(here)
+    expect(useCyberspace.getState().cursor).toEqual(here)
+    expect(ownStand(useCyberspace.getState())).toEqual(here)
+    expect(useCyberspace.getState().standing).toEqual(here)
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    // While it proves: still there, every frame.
+    for (let t = 0; t < 300; t += 50) { frame(50); await Promise.resolve(); expect(drawn()).toEqual(here) }
+    await useCyberspace.getState().applyProofMessage(done(posted[0]))
+    await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(here))
+    await vi.waitFor(() => expect(walkDraining()).toBe(false))
+    expect(drawn()).toEqual(here)
+    expect(useCyberspace.getState().cursor).toEqual(here)
+    expect(useCyberspace.getState().standing).toBeNull()
+    expect(ownStand(useCyberspace.getState())).toEqual(here)
+  })
+
   it('out of WALK into VIEW, it waits until you are back at your head, then lands', async () => {
     const here = await walkAndStand()
     switchMode('view')
     expect(useCyberspace.getState().walking).toBe(false)
     expect(currentPadMode()).toBe('view')
+    // VIEW looks from where you stood, and draws you there.
+    expect(useCyberspace.getState().focus?.position).toEqual(here)
+    expect(avatarInBuild(useCyberspace.getState(), null)?.position).toEqual(here)
     for (let t = 0; t < 500; t += 50) { frame(50); await Promise.resolve() }
     expect(posted).toHaveLength(0)
     expect(walkDraining()).toBe(true)
     switchMode('hop')
+    // Home from VIEW is where you stood, not the chain head behind it.
+    expect(useCyberspace.getState().anchor).toEqual(here)
     await vi.waitFor(() => expect(posted).toHaveLength(1))
     await useCyberspace.getState().applyProofMessage(done(posted[0]))
     await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(here))
@@ -351,6 +383,9 @@ describe('nothing walked is lost on the way out', () => {
     await vi.waitFor(() => expect(walkDraining()).toBe(false))
     expect(useCyberspace.getState().position).toEqual(start)
     expect(localStorage.getItem(TAIL_KEY)).not.toBeNull()
+    // Not on the chain: your own screen goes back to where the chain has you.
+    expect(useCyberspace.getState().standing).toBeNull()
+    expect(useCyberspace.getState().anchor).toEqual(start)
     posted.length = 0
     useWalk.getState().enter()
     expect(useWalk.getState().queue).toEqual([here])

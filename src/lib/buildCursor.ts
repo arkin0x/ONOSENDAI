@@ -102,6 +102,8 @@ export interface AvatarSource {
   focusChain: () => ReadonlyArray<{ position: Position; plane: Plane }>
   /** Where the chain on show stands at a row (store focusStand): the row's place, or where a rejected proof stops it. */
   focusStand?: (index: number) => { position: Position; plane: Plane } | null
+  /** Where you stood when you left WALK, while that walk still lands (store standing): you are shown there. */
+  standing?: Position | null
 }
 
 /**
@@ -118,7 +120,7 @@ export interface AvatarSource {
  * where they were last seen, if anywhere, else null.
  */
 export function avatarInBuild(s: AvatarSource, scrub: number | null): { position: Position; plane: Plane } | null {
-  if (!s.spectate) return { position: s.position, plane: s.headPlane }
+  if (!s.spectate) return { position: s.standing ?? s.position, plane: s.headPlane }
   const chain = s.focusChain()
   if (chain.length === 0) return s.spectate.known ? { position: s.spectate.known.position, plane: s.spectate.known.plane } : null
   const i = scrub === null ? chain.length - 1 : Math.min(scrub, chain.length - 1)

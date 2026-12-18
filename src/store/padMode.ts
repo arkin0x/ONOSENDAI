@@ -45,7 +45,7 @@
  * SCAN for HOP. RECALL (or X) brings it home on demand.
  */
 
-import { samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
+import { ownStand, samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
 import { dropViewReturns, useBuilder } from './useBuilder'
 import { copyLinedUp, useShards } from './useShards'
 import { useWalk } from './useWalk'
@@ -551,7 +551,7 @@ export function viewToAvatar(): void {
   // farLook), home at the zoom you had before the look (owner, 2026-12-11: "recall from a far look like earth brings
   // you home at the zoom you had before the look, the way X does"). Otherwise at the zoom you are at, a hand zoom kept.
   const back = cs.farLook ?? undefined
-  cs.focusOn(cs.position, cs.plane, VIEW_FOCUS_LABEL, back, true, false, { view: true })
+  cs.focusOn(ownStand(cs), cs.plane, VIEW_FOCUS_LABEL, back, true, false, { view: true })
   // Home: no far look any more (focusOn would have kept the one going on).
   useCyberspace.setState({ farLook: null })
 }

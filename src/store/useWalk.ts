@@ -32,7 +32,7 @@
  *
  * | Way out | What the walk owes |
  * |---|---|
- * | a mode switch, the pad's way back, TERRAIN (exit with land) | the switch is made at once, every time (#1202); the open segment closes where you stand and lands behind it (THE DRAIN), kept as THE TAIL until it has |
+ * | a mode switch, the pad's way back, TERRAIN (exit with land) | the switch is made at once, every time (#1202); the open segment closes where you stand and lands behind it (THE DRAIN), kept as THE TAIL until it has; your own screen keeps you where you stood meanwhile (store standing, ownStand), and the landing comes there |
  * | BOARD (flushWalk) | lands first, then the boarding is signed from where you stand; only the BOARD button reads BOARDING meanwhile, as it does while the boarding itself is signed |
  * | LOG OUT, another identity | kept as THE TAIL under the key that walked it, landed by its next WALK; nothing waits |
  * | a VIEW, a spectation, history | kept as THE TAIL, landed by the next WALK from your head |
@@ -501,7 +501,10 @@ export const useWalk = create<WalkState>((set, get) => ({
     // where you stand, lands behind the switch (THE DRAIN), never before it.
     const owed = opts?.land ? owedNow() : null
     get().stop()
-    useCyberspace.setState({ walking: false })
+    // You stay where you stood on your own screen (store standing): the avatar, the scene's anchor and the cursor
+    // there, as the walk drew you, until the drain lands there too. Others see your published head meanwhile.
+    const stood = owed ? { ...owed.targets[owed.targets.length - 1] } : null
+    useCyberspace.setState({ walking: false, ...(stood ? { standing: stood, anchor: { ...stood }, cursor: { ...stood } } : {}) })
     if (owed) drainOwed(owed)
   },
 
@@ -3446,8 +3449,20 @@ let draining = false
 /** Told when a drain ends (flushWalk): its last landing comes before it is over. */
 const drainWatchers = new Set<() => void>()
 
-function drainOver(): void {
+function drainOver(restore = true): void {
   draining = false
+  const cs = useCyberspace.getState()
+  const st = cs.standing
+  if (st !== null) {
+    // Landed, it is where you stand already. Not landed (refused, another key, the tail keeps it): your own screen
+    // goes back to your chain head, where the chain still has you. WALK entered again takes over from the tail, and
+    // draws you where it walks.
+    const back = restore && !cs.walking && cs.atHead() && samePosition(cs.anchor, st) && !samePosition(st, cs.position)
+    useCyberspace.setState({
+      standing: null,
+      ...(back ? { anchor: { ...cs.position }, ...(samePosition(cs.cursor, st) ? { cursor: { ...cs.position } } : {}) } : {}),
+    })
+  }
   for (const w of [...drainWatchers]) w()
 }
 
@@ -3455,6 +3470,14 @@ function drainOver(): void {
 const DRAIN_IDLE_WAIT_MS = 5_000
 /** How long a drain step's own proof, signature and landing may take before the drain leaves it to the tail, ms. */
 const DRAIN_STEP_MS = 10 * 60 * 1000
+
+// Held where you stood while the drain lands (store standing): what brings the scene home to your head (a landing,
+// RETURN out of a VIEW or BUILD, history left) brings it to where you stand instead, before anything is drawn.
+useCyberspace.subscribe((s) => {
+  const st = s.standing
+  if (st === null || s.walking || !draining || !s.atHead() || samePosition(s.anchor, st)) return
+  useCyberspace.setState({ anchor: { ...st }, ...(samePosition(s.cursor, s.position) ? { cursor: { ...st } } : {}) })
+})
 
 /** Whether the walk's moves are still landing behind a switch (THE DRAIN). */
 export function walkDraining(): boolean {
@@ -3570,7 +3593,7 @@ async function runDrain(start: Owed, my: number): Promise<void> {
 function abortDrain(): boolean {
   const was = draining
   drainEpoch++
-  if (was) drainOver()
+  if (was) drainOver(false)
   return was
 }
 

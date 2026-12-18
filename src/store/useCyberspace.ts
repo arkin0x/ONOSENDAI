@@ -1216,6 +1216,15 @@ export interface CyberspaceState {
    * go through the walk, and a tap on a cell does nothing.
    */
   walking: boolean
+  /**
+   * Where you stood when you left WALK, while what the walk owed still lands
+   * behind the switch (store/useWalk.ts THE DRAIN), else null. Your own
+   * screen goes on showing you there, as a walk in progress does (ownStand):
+   * the avatar, the scene's anchor at your head, the cursor left on you, and
+   * what follows where you walk. Your chain head, `position`, catches up when
+   * the drain lands, onto this very place, so nothing visibly moves.
+   */
+  standing: Position | null
   /** Whether COMMIT runs one step of the route or all of them in order. */
   moveMode: MoveMode
   setMoveMode: (mode: MoveMode) => void
@@ -7069,6 +7078,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   walkLane: (target) => walkLane(target),
 
   walking: false,
+  standing: null,
 
   setShowSecrets: (show) => {
     if (show === get().showSecrets) return
@@ -9890,6 +9900,15 @@ export { SPAWN }
  * plane changes are valid hops (CYBERSPACE_V2 8.7.1 step 2; owner, 2026-12-06: "how would we ever switch planes if we
  * cant hop between them?").
  */
+/**
+ * Where you stand on your own screen: the walk's own place while WALK runs
+ * (the cursor, ahead of the chain), where you stood while the walk you left
+ * lands (standing), else your chain head.
+ */
+export function ownStand(s: Pick<CyberspaceState, 'walking' | 'cursor' | 'position'> & { standing?: Position | null }): Position {
+  return s.walking ? s.cursor : s.standing ?? s.position
+}
+
 export function hopHome(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit'>): boolean {
   if (s.atHead()) return true
   return s.focus?.view === true && s.focus.drive === true && s.exploreIndex === null && s.spectate === null && s.transit === null
@@ -9909,8 +9928,9 @@ export function hopPlane(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreI
  * A hop is lined up: the cursor is off your avatar, or on it in the other plane (the same X, Y and Z in the other plane
  * is a plane switch, a hop in its own right).
  */
-export function hopLinedUp(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit' | 'anchorPlane' | 'plane' | 'headPlane' | 'cursor' | 'position'>): boolean {
-  return !samePosition(s.cursor, s.position) || hopPlane(s) !== s.headPlane
+export function hopLinedUp(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit' | 'anchorPlane' | 'plane' | 'headPlane' | 'cursor' | 'position'> & { standing?: Position | null }): boolean {
+  // While a walk you left lands (standing), the cursor left where you stood is on you, not a hop lined up.
+  return !samePosition(s.cursor, s.standing ?? s.position) || hopPlane(s) !== s.headPlane
 }
 
 /** Positions are equal when all three axes match. */

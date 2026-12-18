@@ -404,7 +404,7 @@ export function TouchControls(): JSX.Element {
   // VIEW's camera away from your avatar while its cursor still says home: a
   // fly not yet landed (lib/viewFly.ts), or a long one that moved the view's
   // anchor. RECALL then, not WALK (review of #683).
-  const viewAway = useCyberspace((s) => !samePosition(s.anchor, s.position))
+  const viewAway = useCyberspace((s) => !samePosition(s.anchor, s.standing ?? s.position))
   const flown = useViewFly((s) => s.flown || flyAsked(s))
   // A WALK key held as the pad goes away (the menu covers it, an offer comes
   // up) or WALK ends gets no pointerup: let go of it here.
@@ -632,7 +632,7 @@ export function TouchControls(): JSX.Element {
   // 2026-12-07: "remove view from the hide overlay. It doesn't work there"), nothing beside it moving.
   const viewGone = placing && held
   // RECALL over the cards with the cursor on you has nothing to bring back: hidden in its place too (owner, 2026-12-07).
-  const cursorOnYou = useCyberspace((s) => samePosition(s.cursor, s.position))
+  const cursorOnYou = useCyberspace((s) => samePosition(s.cursor, s.standing ?? s.position))
   const recallAway = cardsUp && cursorOnYou && resting && !computing && !stopping && !viewAway && !(regionActive && regionGrown)
   // A VIEW opened from MAIN: with the cursor (or the view) off your avatar, RECALL stands in VIEW's slot, and VIEW is
   // back once the cursor is home (owner, 2026-12-07, item 20). While a hop is proved, a route runs or HOSAKA works, the

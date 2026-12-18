@@ -4,8 +4,9 @@
  * different profiles when you are holding the LAUNCH button"; "you can show the profiles above the hotbar").
  *
  * Two chips just over the hotbar, the one in use lit; a tap on the other switches at once, mid-volley too, and the
- * choice is kept. On a phone the thumb not on LAUNCH taps them. With the mouse captured, the wheel switches while
- * LAUNCH is held (terrain/TerrainView.tsx terrainWheel). They sit centred over the bar, or slid along it (or up a row)
+ * choice is kept. On a phone the thumb not on LAUNCH taps them. With the mouse captured, the wheel picks while
+ * LAUNCH is held: up SCATTER, down FOCUS (terrain/TerrainView.tsx terrainWheel). They sit centred over the bar, or
+ * slid along it (or up a row)
  * clear of the controls there (the MOVE stick, JUMP, the action keys): measured before they are drawn, fixed to the
  * page, so nothing else moves when they come and go.
  */

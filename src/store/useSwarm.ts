@@ -156,7 +156,7 @@ let closeTimer: ReturnType<typeof setTimeout> | null = null
 let barrage = 0
 /**
  * The barrage's beat grid: beat n falls at gridAt + n x gridEvery. Set when it begins firing, and laid again from the
- * beat just fired when the profile's beat changes mid-volley (lib/swarm/swarmProfiles.ts: FOCUS fires every 250 ms).
+ * beat just fired when the profile's beat changes mid-volley (lib/swarm/swarmProfiles.ts: FOCUS fires every 150 ms).
  */
 let gridAt = 0
 let gridEvery = LAUNCH_EVERY_MS

@@ -90,5 +90,5 @@ export const useSwarmProfile = create<SwarmProfileState>((set) => ({
 /** The profile in use. */
 export const profileNow = (): SwarmProfileId => useSwarmProfile.getState().active
 
-/** The other profile: the wheel's switch while LAUNCH is held (terrain/TerrainView.tsx terrainWheel). */
+/** The other profile. */
 export const otherProfile = (id: SwarmProfileId): SwarmProfileId => (id === 'scatter' ? 'focus' : 'scatter')

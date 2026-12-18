@@ -123,7 +123,7 @@ describe('the chosen slot', () => {
 })
 
 describe('the wheel while LAUNCH is held (owner, 2026-12-18: SCATTER and FOCUS)', () => {
-  it('a notch switches the profile, either way, and never the slot (which would end the launch); small scrolls add up', () => {
+  it('up picks SCATTER, down picks FOCUS (a pick, never a toggle), never the slot (which would end the launch); small scrolls add up', () => {
     const canvas = new FakeCanvas()
     stop = terrainWheel(canvas)
     useSwarmProfile.setState({ active: 'scatter' })
@@ -131,6 +131,12 @@ describe('the wheel while LAUNCH is held (owner, 2026-12-18: SCATTER and FOCUS)'
     try {
       wheel(canvas, 100)
       expect(useSwarmProfile.getState().active).toBe('focus')
+      // Momentum running on: still FOCUS, never flipped back.
+      wheel(canvas, 100)
+      wheel(canvas, 100)
+      expect(useSwarmProfile.getState().active).toBe('focus')
+      wheel(canvas, -100)
+      expect(useSwarmProfile.getState().active).toBe('scatter')
       wheel(canvas, -100)
       expect(useSwarmProfile.getState().active).toBe('scatter')
       wheel(canvas, WHEEL_STEP / 2)

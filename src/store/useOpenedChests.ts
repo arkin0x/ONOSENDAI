@@ -180,6 +180,23 @@ export function forgetRefusal(me: string, chestId: string, lock: string): void {
   refused.delete(refusalKey(me, chestId, lock))
 }
 
+/**
+ * A door signed again under a new id (a new name or label, a MOVE, a new look or
+ * lock, the room's other door when one of several goes): what this identity opened
+ * of it follows it to the new id, under the lock it has now, so a door open before
+ * stays open, here and after a reload (owner, 2026-12-18). Its CLOSE follows too
+ * (store/closedDoors carryClosed).
+ */
+export function carryOpened(me: string, from: string, to: string, lock: string): void {
+  const all = keptIds()
+  const ids = all[me]
+  if (!ids || from === to || !ids.some((e) => keptFor(e, from)) || ids.includes(keptAs(to, lock))) return
+  all[me] = [...ids.filter((e) => !keptFor(e, to)), keptAs(to, lock)].slice(-OPENED_MAX)
+  save(all)
+  const was = useOpenedChests.getState().opened[openedKey(me, from)]
+  if (was) useOpenedChests.setState((s) => ({ opened: { ...s.opened, [openedKey(me, to)]: was } }))
+}
+
 /** A chest opened again by a reload's scan: what was inside, for the session. Its id is kept already. */
 export function restoreOpened(me: string, chestId: string, contents: ChestEntry[]): void {
   useOpenedChests.setState((s) => ({ opened: { ...s.opened, [openedKey(me, chestId)]: contents } }))

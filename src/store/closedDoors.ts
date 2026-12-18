@@ -152,6 +152,19 @@ export async function writeClosed(recs: ClosedRecord[]): Promise<boolean> {
 }
 
 /**
+ * A door signed again under a new id (store/useShards retargetRoom): its close
+ * follows it, under the lock it has now, so a door closed with CLOSE stays closed,
+ * here and after a reload, and what stands behind it stays out of sight (owner,
+ * 2026-12-18: "I did tap CLOSE and it was open on refresh"). The old record stays:
+ * the old id may still be found on a relay that has not seen the new one.
+ */
+export function carryClosed(owner: string, from: string, to: string, lock: string): Promise<boolean> {
+  const r = closedRecord(owner, from)
+  if (!r || from === to || closedRecord(owner, to)) return Promise.resolve(true)
+  return writeClosed([{ ...r, doorId: to, lock }])
+}
+
+/**
  * Doors arriving, by a scan or with a room, that must not come in open: a door of a
  * room this identity closed (§3.7.5, one room, one state), or, with `below`, any door
  * at all, since the room they came in had been closed (§3.7.6) and every door inside it

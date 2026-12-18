@@ -171,6 +171,8 @@ export function openDoorNow(door: Hidden, secretHex: string, how?: { quiet: true
     keepDoorSecret(me, d.eventId, secretHex, own === null ? { onlySaid: true } : undefined)
     rememberOpened(me, d.eventId, d.chest.lockPubkey, [])
   }
+  // A fresh record, so what you hid in a room of your own, shown only once it is opened here, is drawn now (useShards worldOf).
+  useShards.setState({ discovered: { ...useShards.getState().discovered } })
 }
 
 /**

@@ -134,8 +134,8 @@ import { sealedAsPiece } from '../lib/partForm'
 import { audioInnerTemplate, deployFadeEnd, fadeAt, sphereTags, type AudioItem } from '../lib/audioItem'
 import { resealCopy } from '../lib/audioFile'
 import { movableIntoRoom, openWithSecret, openWithSigner, openerFor, placeOf as eventPlace, plaintextWithSecret, readContents, resealWithout, revealedIn, sealEntries, sealedInside, sealerOf, sealsLooksFor, type ChestEntry, type OpeningKey } from '../lib/chests'
-import { openedByHand, restoreOpened } from './useOpenedChests'
-import { closeArriving, closedByMe, closedDoorIds, closedSignature } from './closedDoors'
+import { carryOpened, openedByHand, restoreOpened } from './useOpenedChests'
+import { carryClosed, closeArriving, closedByMe, closedDoorIds, closedSignature } from './closedDoors'
 import { hiderKeys, madeKeys, openingKeys, placeOf, type HeldItem, type HeldPlace, type InChest } from '../lib/inventory'
 import { lookupLock, startKeyring } from './useKeyring'
 import { useInventory } from './useInventory'
@@ -144,7 +144,7 @@ import { creditOf, useWorkshop } from './useWorkshop'
 import { deletionFilters, isDeleted, type Credit, type FeedObject } from 'sno-core/feed'
 import { BAG_SAFE_BYTES, bagSizeRefusal, signedBytes } from '../lib/bagSize'
 import { addsEntries, bagBytes, heldBy, planUnderCap, referenceFor, sealFor, withReferences, type FitCandidate } from '../lib/bagFit'
-import { ROOM_BAG_SETTINGS, inRoom, innermostRoomAt, newDoorSecret, roomDoorAt, roomEntries, roomKey, roomLookupId, roomOf, type OwnDoor } from '../lib/doors'
+import { ROOM_BAG_SETTINGS, inRoom, innermostRoomAt, newDoorSecret, roomDoorAt, roomEntries, roomKey, roomKeyOf, roomLookupId, roomOf, type OwnDoor } from '../lib/doors'
 import { commitDoorSecret, doorSecret, keepDoorSecret } from './doorSecrets'
 import { entriesIn, isListed, noteStored, onHiddenChange, reloadLocalView, saveRows, saveRowsResult, UNCLAIMED, type SaveResult, type SaveTrouble } from './hiddenStorage'
 import { builtInLook, builtInLookTags, doorHeightOf, isDoor, keptInChest, lookOf, lookTags, lookTagsOf, posedLook, posedWrapper, setSealedLookFetch, wireLook, wireOpenLook, type LookName, type LookPose } from '../lib/looks'
@@ -3863,7 +3863,15 @@ export const useShards = create<ShardsState>((set, get) => {
   /** What stands behind a door follows it to its new id: a door is a new inner event whenever it is signed again. */
   function retargetRoom(from: string, to: string, owner = cyber().identity.pubkey): void {
     const rows = rowsOf(owner)
-    if (from === to || !rows.some((d) => d.room?.doorId === from)) return
+    if (from === to) return
+    // Its OPEN and its CLOSE follow it too, before what stands behind it is renamed: kept by the door's id,
+    // they would stay with the old one, and the room would show again though you closed it (owner, 2026-12-18).
+    const lock = (rows.find((d) => d.eventId === to) ?? get().mine.find((d) => d.eventId === to))?.chest?.lockPubkey
+    if (lock) {
+      carryOpened(owner, from, to, lock)
+      void carryClosed(owner, from, to, lock)
+    }
+    if (!rows.some((d) => d.room?.doorId === from)) return
     void commitRows(owner, rows.map((d) => (d.room?.doorId === from ? { ...d, room: { doorId: to } } : d)))
   }
 
@@ -6429,6 +6437,14 @@ export const useShards = create<ShardsState>((set, get) => {
           const bag = again ? (into ? { ...freshBag(deployHeight), deployBagFrom: null } : { ...bagStart(settings, deployHeight), deployBagFrom: ownBagIn(s.mine, regionOf(at, plane, deployHeight)) }) : {}
           set({ deployStatus: 'done', pending: again, deployNote: null, deployAsk: null, placedLast, ...bag })
         }
+        // Placed SEALED IN ROOM into a room of yours that is not open here: opened, as a tap of
+        // yours, so what you just placed shows (owner, 2026-12-18; a room of yours shows nothing
+        // until you open it, unopenedOwnRooms). A CLOSEd one opens again the same way, as OPEN does.
+        if (into?.secret && unopenedOwnRooms(get().mine, cs.identity.pubkey).has(into.eventId)) {
+          const secret = into.secret
+          const doorId = into.eventId
+          await import('./rooms').then((m) => { const door = m.doorAsFound(doorId); if (door) m.openDoorNow(door, secret) }).catch(() => { /* OPEN on its card still opens it */ })
+        }
         // A moved door keeps its room: its secret, and what stands behind it, follow its new id.
         if (movedChest && movedDoorHeight !== undefined) {
           retargetRoom(movedChest.eventId, inner.id, cs.identity.pubkey)
@@ -6936,7 +6952,8 @@ export const useShards = create<ShardsState>((set, get) => {
       // What the person's mute list hides (store/useMutes): never their own.
       const muted = useMutes.getState().muted
       const me = useCyberspace.getState().identity.pubkey
-      const closed = closedSignature(me)
+      // Your own rooms opened here count too: one you have not opened shows nothing (unopenedOwnRooms).
+      const closed = `${closedSignature(me)}|${ownOpenSignature(state.mine, me)}`
       // Built once per change of what it is built from (worldMemo), not on every read.
       const was = worldMemo
       if (was && was.mine === state.mine && was.discovered === state.discovered && was.curated === curated && was.muted === muted && was.me === me && was.closed === closed) return was.out
@@ -6972,12 +6989,12 @@ export const useShards = create<ShardsState>((set, get) => {
     const out: WorldItem[] = []
     const seen = new Set<string>()
     const me = useCyberspace.getState().identity.pubkey
-    const shut = closedRoomTest(state, me)
+    const shut = closedRoomTest(state, me, { unopened: true })
     for (const d of state.mine) {
       seen.add(d.eventId)
       // Gone from its bag: not there to draw (DEPLOYED lists it, with HIDE AGAIN and FORGET).
       if (!inItsBag(d)) continue
-      // In a room whose door you closed (CLOSE): dissolved with it, yours too, until OPEN.
+      // In a room whose door you closed (CLOSE), or one of yours not opened here yet: not shown, until OPEN.
       if (shut?.(d.eventId)) continue
       out.push({ key: d.eventId, type: d.type, at: positionOf(d), plane: d.plane, height: d.height, mine: true, author: me, shard: d.shard, text: d.text, keyItem: d.key, chest: d.chest, audio: d.audio, ...(d.blueprint ? { blueprint: d.blueprint } : {}), createdAt: d.createdAt, lookupId: d.lookupId, bagId: d.bagId, bagKeyHex: d.keyHex, target: itemTargetOf(d.inner, d.ref), event: d.inner as NostrEvent, ...keptLineage(d) })
     }
@@ -7014,14 +7031,40 @@ let worldMemo: {
 } | null = null
 
 /**
+ * Your own doors (sealed by this identity) whose room is not open on this device:
+ * no door of that room opened here by hand (OPEN), so nothing behind it is shown
+ * (owner, 2026-12-18: "I created a room and it's always open by default when I
+ * refresh my tab"; DECK-0004 §3.7.3: until its user opens a door, a reader shows
+ * nothing of the room). One door of a room opened opens all of them (§3.7.5).
+ * A room you just placed something into is opened for you (deploy: a tap of yours).
+ */
+export function unopenedOwnRooms(mine: readonly MyDeployment[], me: string): Set<string> {
+  const doors = mine.filter((d) => d.type === 'chest' && d.chest?.door !== undefined && d.inner?.pubkey === me)
+  if (doors.length === 0) return new Set()
+  const room = (d: MyDeployment): string | null => roomKeyOf({ at: positionOf(d), plane: d.plane, inner: d.inner })
+  const open = new Set(doors.filter((d) => openedByHand(me, d.eventId, d.chest!.lockPubkey)).map(room))
+  return new Set(doors.filter((d) => !open.has(room(d))).map((d) => d.eventId))
+}
+
+/** Which of your own doors are opened here, as one string that changes when any of them opens or closes (worldItems' memo). */
+export function ownOpenSignature(mine: readonly MyDeployment[], me: string): string {
+  let out = ''
+  for (const d of mine) if (d.type === 'chest' && d.chest?.door !== undefined && d.inner?.pubkey === me && openedByHand(me, d.eventId, d.chest.lockPubkey)) out += `${d.eventId};`
+  return out
+}
+
+/**
  * Whether a thing stands in a room whose door this identity closed (CLOSE,
  * arkinox, 2026-11-01), or in a room inside one, or came out of a chest that
- * does: dissolved with the room, until OPEN. Null when no door is closed, the
- * usual case, so the world is read as it always was.
+ * does: dissolved with the room, until OPEN. With `unopened`, a room of your own
+ * not opened on this device is shut too (unopenedOwnRooms): what the world draws.
+ * Null when no door is closed and no room of yours is shut, so the world is read
+ * as it always was.
  */
-export function closedRoomTest(state: Pick<ShardsState, 'mine' | 'discovered'>, me: string): ((id: string) => boolean) | null {
+export function closedRoomTest(state: Pick<ShardsState, 'mine' | 'discovered'>, me: string, how?: { unopened: true }): ((id: string) => boolean) | null {
   const closed = closedDoorIds(me)
-  if (closed.size === 0) return null
+  const unopened = how?.unopened ? unopenedOwnRooms(state.mine, me) : new Set<string>()
+  if (closed.size === 0 && unopened.size === 0) return null
   const info = new Map<string, { room?: string; chestId?: string; lock?: string }>()
   for (const d of state.mine) info.set(d.eventId, { room: d.room?.doorId, lock: d.chest?.lockPubkey })
   for (const h of Object.values(state.discovered)) if (!info.has(h.eventId)) info.set(h.eventId, { room: h.room?.doorId, chestId: h.chestId, lock: h.chest?.lockPubkey })
@@ -7035,7 +7078,7 @@ export function closedRoomTest(state: Pick<ShardsState, 'mine' | 'discovered'>, 
       if (t.room) {
         const door = info.get(t.room)
         // Under the lock the door has now; a door not at hand, under any.
-        out = (closed.has(t.room) && closedByMe(me, t.room, door?.lock)) || shut(t.room, depth + 1)
+        out = (closed.has(t.room) && closedByMe(me, t.room, door?.lock)) || unopened.has(t.room) || shut(t.room, depth + 1)
       }
       if (!out && t.chestId) out = shut(t.chestId, depth + 1)
     }

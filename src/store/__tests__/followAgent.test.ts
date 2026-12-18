@@ -12,12 +12,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '../useCyberspace'
 import { generateSecretKey } from 'nostr-tools/pure'
 import { nip19 } from 'nostr-tools'
+import { normalizeURL } from 'nostr-tools/utils'
 import { localSigner } from '../../lib/signers'
 import { GENERAL_RELAYS } from '../../lib/contacts'
 import { DEFAULT_RELAY } from '../useRelays'
 import type { NostrEvent } from '../../lib/events'
 import type { RelayAnswer } from '../../lib/relayOutcome'
-import { ACTIVATE_WORDS, activateAgent, checkAgentKey, followTemplate, setFollowDeps, unreadWords, type FollowDeps } from '../followAgent'
+import { ACTIVATE_WORDS, FETCH_TOTAL_MS, activateAgent, checkAgentKey, followTemplate, setFollowDeps, unreadWords, type FollowDeps } from '../followAgent'
 
 const me = localSigner(generateSecretKey())
 const agent = localSigner(generateSecretKey())
@@ -225,17 +226,27 @@ describe('ACTIVATE reads every write relay it will write to (review of #1330)', 
   const BASE = [...GENERAL_RELAYS, DEFAULT_RELAY]
   let sentTo: string[][]
 
-  /** Relays by url, each holding `events`; `missOnce` misses the first asking; any relay not here never answers. */
-  function world(held: Record<string, NostrEvent[]>, missOnce: string[] = []): void {
+  /**
+   * Relays by url, each holding `events`; `missOnce` misses the first asking; any relay not here never answers. Each
+   * answer's url is normalized, as the real reads report it (relay.ts queryRelays). `tick`: ms the clock moves per asking.
+   */
+  function world(held: Record<string, NostrEvent[]>, missOnce: string[] = [], tick = 0): void {
     const missed = new Set<string>()
+    const byNorm = new Map(Object.entries(held).map(([u, e]) => [normalizeURL(u), e]))
+    const miss = new Set(missOnce.map((u) => normalizeURL(u)))
+    let t = 1_000_000
     sentTo = []
     setFollowDeps({
+      clock: () => t,
       fetch: async (_me, relays) => {
         asked.push(relays)
-        return (relays ?? BASE).map((url): RelayAnswer => {
-          if (!(url in held)) return { url, outcome: 'unreachable', reason: 'no answer in time', events: [] }
-          if (missOnce.includes(url) && !missed.has(url)) { missed.add(url); return { url, outcome: 'unreachable', reason: 'no answer in time', events: [] } }
-          return { url, outcome: 'answered', events: held[url] }
+        t += tick
+        return (relays ?? BASE).map((given): RelayAnswer => {
+          const url = normalizeURL(given)
+          const events = byNorm.get(url)
+          if (!events) return { url, outcome: 'unreachable', reason: 'no answer in time', events: [] }
+          if (miss.has(url) && !missed.has(url)) { missed.add(url); return { url, outcome: 'unreachable', reason: 'no answer in time', events: [] } }
+          return { url, outcome: 'answered', events }
         })
       },
       publish: async (ev, writeRelays) => { published.push(ev); sentTo.push(writeRelays); return { ok: true, accepted: ['wss://fake'] } },
@@ -256,7 +267,8 @@ describe('ACTIVATE reads every write relay it will write to (review of #1330)', 
     expect(asked).toEqual([undefined, [A], [B]])
     // The 50 on B are the base: none of them lost.
     expect(published[0].tags).toEqual([...fifty.tags, ['p', agent.pubkey]])
-    expect(sentTo[0]).toEqual([A, B])
+    // Published to exactly the relays read from: the base, A and B.
+    expect(sentTo[0].map((u) => normalizeURL(u))).toEqual([...BASE, A, B].map((u) => normalizeURL(u)))
   })
 
   it('a 10002 that turns up only on the second asking: its write relays are asked, and their list is the base', async () => {
@@ -264,7 +276,7 @@ describe('ACTIVATE reads every write relay it will write to (review of #1330)', 
     const theirs = await follows(1_850_000_000, 7)
     world({ ...onBase([]), [DEFAULT_RELAY]: [await relayList(1_700_000_000, [A])], [A]: [theirs] }, [DEFAULT_RELAY])
     expect((await activateAgent(agentNpub)).ok).toBe(true)
-    expect(asked).toEqual([undefined, [DEFAULT_RELAY], [A]])
+    expect(asked).toEqual([undefined, [normalizeURL(DEFAULT_RELAY)], [A]])
     expect(published[0].tags).toEqual([...theirs.tags, ['p', agent.pubkey]])
   })
 
@@ -274,6 +286,26 @@ describe('ACTIVATE reads every write relay it will write to (review of #1330)', 
     world({ ...onBase([chain[0]]), [W[0]]: [chain[1]], [W[1]]: [chain[2]], [W[2]]: [chain[3]], [W[3]]: [] })
     expect(await activateAgent(agentNpub)).toEqual({ ok: false, error: `w4.example ${ACTIVATE_WORDS.silent}` })
     expect(asked.flat()).not.toContain(W[3])
+    expect(published).toEqual([])
+  })
+
+  it('a write relay written with its port (:443) is the relay that answered: no refusal, and asked once', async () => {
+    const A = 'wss://a.example:443'
+    const theirs = await follows(1_850_000_000, 5)
+    world({ ...onBase([await relayList(1_700_000_000, [A])]), [A]: [theirs] })
+    expect((await activateAgent(agentNpub)).ok).toBe(true)
+    expect(asked).toEqual([undefined, [A]])
+    expect(published[0].tags).toEqual([...theirs.tags, ['p', agent.pubkey]])
+  })
+
+  it('past the whole fetch time the relays still unasked are named, and nothing is published', async () => {
+    const W = ['wss://w1.example', 'wss://w2.example', 'wss://w3.example']
+    const chain = await Promise.all(W.map((_, i) => relayList(1_700_000_000 + i, W.slice(0, i + 1))))
+    // Each asking takes 20 s: the base, w1 and w2 are asked (0, 20, 40 s in); w3 would start at 60 s, past 45.
+    expect(FETCH_TOTAL_MS).toBeLessThan(60_000)
+    world({ ...onBase([chain[0]]), [W[0]]: [chain[1]], [W[1]]: [chain[2]], [W[2]]: [] }, [], 20_000)
+    expect(await activateAgent(agentNpub)).toEqual({ ok: false, error: `w3.example ${ACTIVATE_WORDS.silent}` })
+    expect(asked.flat()).not.toContain(W[2])
     expect(published).toEqual([])
   })
 })

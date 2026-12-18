@@ -612,16 +612,37 @@ export function generate(base: ChunkBase, odds?: Odds | null, revision: GroundRe
   // weight; the answer is the first candidate whose weight is greater than r, taking each passed candidate's weight off r.
   const cubeOfCell = (o: number): number => ((o & 31) >> 3) + 4 * ((((o >> 5) & 31) >> 3) + 4 * ((o >> 10) >> 3))
   const kOfCube = (c: number): number => L.K[(c & 3) + 5 * (((c >> 2) & 3) + 5 * (c >> 4))]
+  // Cheap form, same answer: `inCube` is asked once per cube, a row's 8 cells of a cube it rejects are skipped together,
+  // and one pass in idx order keeps the candidates and their weights, so the walk to the answer runs over them only.
+  // The buffers are made on the first draw and reused (a draw only ever reads its own candidates).
+  let candCells: Uint16Array | null = null, candWeights: Uint8Array | null = null
+  const cubeIn = new Uint8Array(64)
   const pickCell = (inCube: (c: number) => boolean, accept: (o: number) => boolean): number => {
     const r = draws.u32()
-    let total = 0
-    for (let o = 0; o < CELLS; o++) if (inCube(cubeOfCell(o)) && accept(o)) total += onOuterLayer(o) ? OUTER_WEIGHT_R5 : INNER_WEIGHT_R5
+    for (let c = 0; c < 64; c++) cubeIn[c] = inCube(c) ? 1 : 0
+    candCells ??= new Uint16Array(CELLS)
+    candWeights ??= new Uint8Array(CELLS)
+    let n = 0, total = 0
+    for (let y = 0; y < 32; y++) for (let z = 0; z < 32; z++) {
+      const row = (y << 10) | (z << 5), rowOuter = y === 0 || y === 31 || z === 0 || z === 31
+      const rowCubes = 4 * ((z >> 3) + 4 * (y >> 3))
+      for (let cx = 0; cx < 4; cx++) {
+        if (!cubeIn[cx + rowCubes]) continue
+        for (let x = 8 * cx; x < 8 * cx + 8; x++) {
+          const o = row | x
+          if (!accept(o)) continue
+          const w = rowOuter || x === 0 || x === 31 ? OUTER_WEIGHT_R5 : INNER_WEIGHT_R5
+          candCells[n] = o
+          candWeights[n++] = w
+          total += w
+        }
+      }
+    }
     if (total === 0) return -1
     let m = r % total
-    for (let o = 0; o < CELLS; o++) {
-      if (!inCube(cubeOfCell(o)) || !accept(o)) continue
-      const w = onOuterLayer(o) ? OUTER_WEIGHT_R5 : INNER_WEIGHT_R5
-      if (m < w) return o
+    for (let i = 0; i < n; i++) {
+      const w = candWeights[i]
+      if (m < w) return candCells[i]
       m -= w
     }
     return -1
@@ -704,7 +725,12 @@ export function generate(base: ChunkBase, odds?: Odds | null, revision: GroundRe
     for (let t = 0; t < 8; t++) {
       let x: number, y: number, z: number
       if (inCube === null) { x = draws.u8() & 31; y = draws.u8() & 31; z = draws.u8() & 31 }
-      else if (typeof inCube === 'function') { const o = inCube(); x = o & 31; z = (o >> 5) & 31; y = o >> 10 }
+      else if (typeof inCube === 'function') {
+        // A drawn start of -1 (no candidate) is a failed try, as a start that is not rock is (§3.9): never a cell index.
+        const o = inCube()
+        if (o < 0) continue
+        x = o & 31; z = (o >> 5) & 31; y = o >> 10
+      }
       else { x = 8 * (inCube & 3) + (draws.u8() & 7); z = 8 * ((inCube >> 2) & 3) + (draws.u8() & 7); y = 8 * (inCube >> 4) + (draws.u8() & 7) }
       if (!rock(idx(x, y, z)) || kOf(x, y, z) < minK) continue
       for (let i = 0; i < size; i++) {
@@ -739,7 +765,10 @@ export function generate(base: ChunkBase, odds?: Odds | null, revision: GroundRe
     const size = 2 + (draws.u8() % (f.glowcore.size ?? 7))
     let start: number | (() => number) = maxCube
     if (tied) {
-      const vc = cubeOfCell(pickCell((c) => kOfCube(c) === maxK, anyCell))
+      // A costliest cube always exists, so this draw always finds a cell and -1 cannot happen. Were it ever -1, vc is -1,
+      // no cube matches, and every try reads its u32 and counts as a failed try (DECK-0009 §3.9).
+      const at = pickCell((c) => kOfCube(c) === maxK, anyCell)
+      const vc = at < 0 ? -1 : cubeOfCell(at)
       start = () => pickCell((c) => c === vc, anyCell)
     }
     vein(B.GLOWCORE, size, f.glowcore.minK, start)

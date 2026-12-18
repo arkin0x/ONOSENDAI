@@ -468,6 +468,24 @@ describe('the NEW BLUEPRINT chip', () => {
     try { await run(() => n) } finally { usePortals.setState({ enter: was, offer: null, entering: false }) }
   }
 
+  it("the portal card's Y works with the MENU open beside it, as the NEW BLUEPRINT chip's does; never under a modal", async () => {
+    await withPortal(async (used) => {
+      const m = await mount(createElement(PortalChip))
+      portalHere()
+      await settled()
+      const modal = registerEscape('modal', () => undefined)
+      expect(openOfferedByKey(false)).toBe(false)
+      modal()
+      const menu = registerEscape('menu', () => undefined)
+      try {
+        expect(openOfferedByKey(false)).toBe(true)
+        await settled()
+        expect(used()).toBe(1)
+      } finally { menu() }
+      await m.unmount()
+    })
+  })
+
   it('the blueprint chip up first, then a portal stepped into: Y uses the portal, and the chip stays', async () => {
     const pk = fresh()
     await as(pk)

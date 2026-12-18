@@ -18,7 +18,7 @@
 
 import { useEffect } from 'react'
 import { usePortals } from '../store/usePortals'
-import { dialogOpen } from '../hooks/useEscape'
+import { modalUp } from '../hooks/useEscape'
 import { modeCardOpen } from '../hooks/useMouseLock'
 import { useShardOffer } from './shardOffer'
 import { lendPortalOpener, nextOfferTick, unlockChipShownAt } from './blueprintUnlockKey'
@@ -54,12 +54,14 @@ export function usePortalCardDrawn(drawn: boolean): void {
 
 /**
  * The offer's key pressed: with the portal's card up it goes through, as USE does. Left alone, false: no portal
- * offered, already going through, the card not drawn, or a dialog, the menu or a mode's own card up. A held key uses
+ * offered, already going through, the card not drawn, or a modal or a mode's own card up (the menu open beside it is fine). A held key uses
  * it once: its repeats are taken and do nothing.
  */
 export function enterPortalByKey(repeat: boolean): boolean {
   const s = usePortals.getState()
-  if (!s.offer || s.entering || drawnCards <= 0 || dialogOpen() || modeCardOpen()) return false
+  // The gate the NEW BLUEPRINT chip's key has (hud/BlueprintUnlockChip.tsx openUnlockByKey): a modal or the bag up, or
+  // no card drawn. The MENU open beside the scene leaves the card drawn, so it leaves the key too (owner, 2026-12-18).
+  if (!s.offer || s.entering || drawnCards <= 0 || modalUp() || modeCardOpen()) return false
   if (typeof document !== 'undefined' && document.querySelector?.('[aria-modal="true"]')) return false
   if (!repeat) void s.enter()
   return true

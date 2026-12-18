@@ -1651,7 +1651,7 @@ describe('Y uses the portal you stand in, as USE does (owner, 2026-12-17: "need 
     expect(used).toEqual([])
   })
 
-  it('only while the card is drawn and no dialog is up: unseen, going through already, or under a modal or the menu, Y does nothing', async () => {
+  it('only while the card is drawn and no modal is up: unseen, going through already, or under a modal, Y does nothing; the MENU open beside it, Y goes through', async () => {
     inMain()
     await offerPortal()
     await card?.unmount()
@@ -1659,12 +1659,18 @@ describe('Y uses the portal you stand in, as USE does (owner, 2026-12-17: "need 
     expect(press('KeyY').defaultPrevented).toBe(false)
     fire('keyup', 'KeyY')
     card = await mount(createElement(PortalChip))
-    for (const layer of ['modal', 'menu'] as const) {
-      const off = registerEscape(layer, () => {})
-      expect(press('KeyY').defaultPrevented, layer).toBe(false)
-      fire('keyup', 'KeyY')
-      off()
-    }
+    const modal = registerEscape('modal', () => {})
+    expect(press('KeyY').defaultPrevented).toBe(false)
+    fire('keyup', 'KeyY')
+    modal()
+    expect(used).toEqual([])
+    // The menu leaves the card drawn, so it leaves the key too (owner, 2026-12-18, as the NEW BLUEPRINT chip's).
+    const menu = registerEscape('menu', () => {})
+    expect(press('KeyY').defaultPrevented).toBe(true)
+    fire('keyup', 'KeyY')
+    menu()
+    expect(used).toEqual([1])
+    used.length = 0
     usePortals.setState({ entering: true })
     await settled()
     expect(press('KeyY').defaultPrevented).toBe(false)

@@ -34,10 +34,16 @@
  * Reduced motion: no sweep (P1 = P0 + 2 F), no approach jitter, no wobble, no
  * roll, no correction.
  *
- * The packed layout (PATH_FLOATS per missile, six vec4s, one row of the
+ * The packed layout (PATH_FLOATS per missile, seven vec4s, one row of the
  * scene's data texture): P0 and the launch time; P1 and t_f; P2 and the seed;
  * P3 and the side; the correction vector and the wobble amplitude; the dash's
- * end and its time (setDash: P3 and 0 until a missile flies on).
+ * end and its time (setDash: P3 and 0 until a missile flies on); its own whip
+ * (the exponent) and wobble growth, so a profile switched while it flies
+ * (lib/swarm/swarmProfiles.ts) never bends it.
+ *
+ * The sweep's floor (SWEEP_MIN) shrinks with a sweep under the 12-16 default,
+ * so a narrow profile (FOCUS, owner 2026-12-18: "very narrow and directed")
+ * flies nearly straight; at the default and above it is as it was.
  *
  * Pure: no store, no three.
  */
@@ -83,7 +89,7 @@ export const JINK_SHARE = 0.05
 export const JINK_MAX = 1.25
 
 /** Floats a missile's path takes in the data texture: five vec4s. */
-export const PATH_FLOATS = 24
+export const PATH_FLOATS = 28
 /** A sweep's length, clamped (DESIGN §2.2). */
 export const SWEEP_MIN = 3
 export const SWEEP_MAX = 12
@@ -141,7 +147,8 @@ export function planFlight(out: Float32Array, at: number, o: { p0: readonly numb
     const own = rand() < tun.sideBias ? o.side : -o.side
     const centre = own > 0 ? 0 : Math.PI
     const phi = centre + (rand() * 2 - 1) * (Math.PI / 2) * Math.min(1, Math.max(0, tun.angleChaos) + 0.25)
-    const len = Math.min(SWEEP_MAX, Math.max(SWEEP_MIN, D * tun.sweep)) * (1 + (rand() * 2 - 1) * tun.lengthChaos)
+    const floor = SWEEP_MIN * Math.min(1, Math.max(0, tun.sweep) / DEFAULT_TUNING.sweep)
+    const len = Math.min(SWEEP_MAX, Math.max(floor, D * tun.sweep)) * (1 + (rand() * 2 - 1) * tun.lengthChaos)
     const s = norm([
       -0.5 * F[0] + Math.cos(phi) * R[0] + Math.sin(phi) * U[0] + 0.25 * U[0],
       -0.5 * F[1] + Math.cos(phi) * R[1] + Math.sin(phi) * U[1] + 0.25 * U[1],
@@ -163,7 +170,7 @@ export function planFlight(out: Float32Array, at: number, o: { p0: readonly numb
     }
   }
   const seed01 = (o.seed % 100003) / 100003
-  out.set([p0[0], p0[1], p0[2], o.launchS, p1[0], p1[1], p1[2], tf, p2[0], p2[1], p2[2], seed01, p3[0], p3[1], p3[2], o.side, jink[0], jink[1], jink[2], wobble, p3[0], p3[1], p3[2], 0], at)
+  out.set([p0[0], p0[1], p0[2], o.launchS, p1[0], p1[1], p1[2], tf, p2[0], p2[1], p2[2], seed01, p3[0], p3[1], p3[2], o.side, jink[0], jink[1], jink[2], wobble, p3[0], p3[1], p3[2], 0, tun.exponent, o.reduced ? 0 : tun.wobbleGrowth, 0, 0], at)
   return tf
 }
 
@@ -174,7 +181,7 @@ export const DASH_MAX_S = 0.15
  * How long a missile takes to fly on `distance` cells past the end of its curve (owner, 2026-12-18, the fly-on): at the
  * speed it arrives with (the curve's end, 3 |P3 - P2| x exponent / t_f, cells a second), no longer than DASH_MAX_S.
  */
-export function dashTime(p: Float32Array, at: number, distance: number, exponent: number = DEFAULT_TUNING.exponent): number {
+export function dashTime(p: Float32Array, at: number, distance: number, exponent: number = p[at + 24] || DEFAULT_TUNING.exponent): number {
   if (!(distance > 0)) return 0
   const tf = Math.max(1e-3, p[at + 7])
   const end = 3 * Math.hypot(p[at + 12] - p[at + 8], p[at + 13] - p[at + 9], p[at + 14] - p[at + 10]) * exponent / tf

@@ -413,7 +413,7 @@ function arrive(slot: number): void {
     if (on && on.distance > 0) {
       // Drawn on to where it strikes, at the speed it arrives with, no longer than DASH_MAX_S; the strike at its end.
       const to = [point[0] + arrivalDir[0] * on.distance, point[1] + arrivalDir[1] * on.distance, point[2] + arrivalDir[2] * on.distance]
-      const ext = dashTime(swarmPool.paths, at, on.distance, tuningNow().exponent)
+      const ext = dashTime(swarmPool.paths, at, on.distance)
       setDash(swarmPool.paths, at, to, ext)
       swarmPool.version++
       f.hitAt += ext * 1000

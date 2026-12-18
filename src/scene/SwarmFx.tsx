@@ -54,7 +54,6 @@ import { blockKind } from '../lib/terrain/blocks'
 import { linearRgb } from '../lib/blueprint/shatter'
 import { PATH_FLOATS, WOBBLE_WAVES } from '../lib/swarm/swarmFlight'
 import { DART_BODY, DART_FIN, DART_TIP, dartTriangles } from '../lib/swarm/dartShape'
-import { tuningNow } from '../lib/swarm/swarmTuning'
 import { BLAST_REACH, BLAST_SHAPE } from '../lib/swarm/swarmRules'
 import { swarmGranted } from '../lib/swarm/swarmGrant'
 import type { ViewAxes } from '../lib/space'
@@ -140,10 +139,8 @@ export const swarmPerf = { frames: 0, jsMs: 0, maxMs: 0, protecting: false, prog
 const PATH_GLSL = /* glsl */ `
   uniform sampler2D uPaths;
   uniform float uNow;
-  uniform float uExp;
-  uniform float uGrowth;
   uniform float uThin;
-  struct Path { vec4 a; vec4 b; vec4 c; vec4 d; vec4 e; vec4 f; };
+  struct Path { vec4 a; vec4 b; vec4 c; vec4 d; vec4 e; vec4 f; vec4 g; };
   Path pathOf(int i) {
     Path p;
     p.a = texelFetch(uPaths, ivec2(0, i), 0);
@@ -152,6 +149,7 @@ const PATH_GLSL = /* glsl */ `
     p.d = texelFetch(uPaths, ivec2(3, i), 0);
     p.e = texelFetch(uPaths, ivec2(4, i), 0);
     p.f = texelFetch(uPaths, ivec2(5, i), 0);
+    p.g = texelFetch(uPaths, ivec2(6, i), 0);
     return p;
   }
   // The curve at u, with the late correction (lib/swarm/swarmFlight.ts pathPoint) and the wobble that grows mid-flight.
@@ -163,12 +161,12 @@ const PATH_GLSL = /* glsl */ `
     vec3 o1 = normalize(cross(ax, abs(ax.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
     vec3 o2 = cross(ax, o1);
     // One plane per missile (its seed's angle round the axis): a snake, never a corkscrew (owner, 2026-12-16).
-    float env = sin(3.14159 * u) * (1.0 + uGrowth * smoothstep(0.15, 0.6, u)) * (1.0 - smoothstep(0.82, 1.0, u));
+    float env = sin(3.14159 * u) * (1.0 + p.g.y * smoothstep(0.15, 0.6, u)) * (1.0 - smoothstep(0.82, 1.0, u));
     float th = p.c.w * 6.2832;
     q += p.e.w * env * sin(u * ${WOBBLE_WAVES.toFixed(1)} + p.c.w * 40.0) * (cos(th) * o1 + sin(th) * o2);
     return q;
   }
-  float uAt(Path p, float t) { return pow(clamp(t / max(p.b.w, 1e-3), 0.0, 1.0), uExp); }
+  float uAt(Path p, float t) { return pow(clamp(t / max(p.b.w, 1e-3), 0.0, 1.0), max(p.g.x, 0.1)); }
   // The flight's end: the curve's (t_f), or past it the dash's (a missile flying on, lib/swarm/swarmFlight.ts setDash).
   float endOf(Path p) { return p.b.w + p.f.w; }
   // Where the missile is t s after launch: on the curve, then straight on along the dash.
@@ -535,7 +533,7 @@ function makeFx(budget: SwarmBudget): Fx {
   const tex = new DataTexture(swarmPool.paths, PATH_FLOATS / 4, POOL_DESKTOP, RGBAFormat, FloatType)
   tex.minFilter = tex.magFilter = NearestFilter
   tex.needsUpdate = true
-  const path = (): Record<string, { value: unknown }> => ({ uPaths: { value: tex }, uNow: { value: 0 }, uExp: { value: 1.35 }, uGrowth: { value: 2.5 }, uThin: { value: 0 } })
+  const path = (): Record<string, { value: unknown }> => ({ uPaths: { value: tex }, uNow: { value: 0 }, uThin: { value: 0 } })
   const glow = { transparent: true, depthWrite: false, toneMapped: false, ...GLOW_ADD }
   const body = new ShaderMaterial({ vertexShader: BODY_VERTEX, fragmentShader: BODY_FRAGMENT, uniforms: { ...path(), uRoll: { value: 1 }, uBody: { value: linearRgb(DART_BODY) }, uFin: { value: linearRgb(DART_FIN) }, uTip: { value: linearRgb(DART_TIP) } }, toneMapped: false })
   const trail = new ShaderMaterial({ vertexShader: RIBBON_VERTEX, fragmentShader: TRAIL_FRAGMENT, uniforms: { ...path(), uLen: { value: TRAIL_S }, uWidth: { value: 0.03 }, uSmoke: { value: 0 } }, side: DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, toneMapped: false, ...NO_BLOOM_BLEND })
@@ -544,7 +542,7 @@ function makeFx(budget: SwarmBudget): Fx {
   const flash = new ShaderMaterial({ vertexShader: FLASH_VERTEX, fragmentShader: FLASH_FRAGMENT, uniforms: { ...path(), uRing: { value: budget.ring ? 1 : 0 }, uCalm: { value: 0 }, uMid: { value: linearRgb(FIREBALL_MID) } }, side: DoubleSide, ...glow })
   const debris = new ShaderMaterial({ vertexShader: DEBRIS_VERTEX, fragmentShader: DEBRIS_FRAGMENT, uniforms: { uNow: { value: 0 } }, side: DoubleSide, ...glow })
   // Shared uniform objects: the clock and the paths set once a frame for all of them.
-  for (const m of [trail, smoke, spark, flash]) for (const k of ['uPaths', 'uNow', 'uExp', 'uGrowth', 'uThin']) m.uniforms[k] = body.uniforms[k]
+  for (const m of [trail, smoke, spark, flash]) for (const k of ['uPaths', 'uNow', 'uThin']) m.uniforms[k] = body.uniforms[k]
 
   const n = budget.pool
   const bodyG = instanced(dartGeometry(), n, { aSlot: { size: 1, data: slots(n) } })
@@ -688,9 +686,6 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
     const u = fx.body.uniforms
     u.uNow.value = now
     fx.debris.uniforms.uNow.value = now
-    const tun = tuningNow()
-    u.uExp.value = tun.exponent
-    u.uGrowth.value = reduced ? 0 : tun.wobbleGrowth
     u.uRoll.value = reduced ? 0 : 1
     fx.flash.uniforms.uCalm.value = reduced ? 1 : 0
     fx.flash.uniforms.uRing.value = budget.ring && !reduced ? 1 : 0

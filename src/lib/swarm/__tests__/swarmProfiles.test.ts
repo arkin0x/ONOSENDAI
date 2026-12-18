@@ -20,18 +20,19 @@ import { CHIPS_GAP, placeChips } from '../../../terrain/SwarmProfileChips'
 beforeEach(() => { localStorage.removeItem(PROFILE_KEY); useSwarmProfile.setState({ active: 'scatter' }) })
 
 describe('the two profiles', () => {
-  it('SCATTER: 8 cells, every 50 ms, 0.4 s flight base, wilder than the old defaults', () => {
+  it('SCATTER: 8 cells, every 50 ms, 0.4 s flight base, the wide swing and hard whip, wilder than the old defaults', () => {
     const s = SWARM_PROFILES.scatter
-    expect([s.scatter, s.fireEveryMs, s.tuning.flightBase]).toEqual([8, 50, 0.4])
+    expect([s.scatter, s.fireEveryMs, s.tuning.flightBase, s.tuning.sweep, s.tuning.exponent]).toEqual([8, 50, 0.4, 0.6, 1.6])
     expect(s.tuning.flightBase).toBeGreaterThan(DEFAULT_TUNING.flightBase)
     expect(s.tuning.angleChaos).toBeGreaterThanOrEqual(DEFAULT_TUNING.angleChaos)
     expect(s.tuning.wobble).toBeGreaterThanOrEqual(DEFAULT_TUNING.wobble)
   })
 
-  it('FOCUS: 3 cells, every 250 ms, a wide even sweep, little angle chaos, wobble or jitter', () => {
+  it('FOCUS: 2 cells, every 150 ms, narrow and directed (barely a swing, no whip), little angle chaos, wobble or jitter', () => {
     const f = SWARM_PROFILES.focus, s = SWARM_PROFILES.scatter
-    expect([f.scatter, f.fireEveryMs]).toEqual([3, 250])
-    expect(f.tuning.sweep).toBeGreaterThan(s.tuning.sweep)
+    expect([f.scatter, f.fireEveryMs, f.tuning.sweep, f.tuning.exponent]).toEqual([2, 150, 0.05, 1])
+    expect(f.tuning.sweep).toBeLessThan(s.tuning.sweep / 10)
+    expect(f.tuning.exponent).toBeLessThan(s.tuning.exponent - 0.5)
     for (const k of ['angleChaos', 'lengthChaos', 'wobble', 'approach', 'wobbleGrowth', 'correction'] as const) expect(f.tuning[k]).toBeLessThan(s.tuning[k] * 0.3)
   })
 })

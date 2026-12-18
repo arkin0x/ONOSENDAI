@@ -194,7 +194,7 @@ describe('the dash: a missile flying on past its target (owner, 2026-12-18, "the
 
   it('a path ends at its target with no dash until one is set', () => {
     const { p, p3 } = plan()
-    expect(PATH_FLOATS).toBe(24)
+    expect(PATH_FLOATS).toBe(28)
     expect([...impactOf(p, 0, [0, 0, 0])]).toEqual(p3)
     expect(p[23]).toBe(0)
   })
@@ -217,5 +217,34 @@ describe('the dash: a missile flying on past its target (owner, 2026-12-18, "the
     expect([...impactOf(p, 0, [0, 0, 0])]).toEqual([0, -3, 30])
     expect(p[23]).toBeCloseTo(0.1)
     expect([...p.subarray(0, 20)]).toEqual(curve)
+  })
+})
+
+describe('each missile keeps its own whip and wobble growth (a profile switched while it flies never bends it)', () => {
+  it('written with its path; reduced motion has no growth', () => {
+    const p = new Float32Array(PATH_FLOATS)
+    const frame = frameOf([0, 0, 1])
+    const o = { p0: launcherAt([0, 0, 0], frame, 1, [0, 0, 0]), p3: [0, 0, 20] as Vec3, frame, side: 1 as const, launchS: 0, seed: 3 }
+    planFlight(p, 0, { ...o, tuning: { ...DEFAULT_TUNING, exponent: 1.6, wobbleGrowth: 3 } })
+    expect([p[24], p[25]]).toEqual([1.600000023841858, 3])
+    planFlight(p, 0, { ...o, reduced: true, tuning: { ...DEFAULT_TUNING, exponent: 1, wobbleGrowth: 3 } })
+    expect([p[24], p[25]]).toEqual([1, 0])
+  })
+
+  it('a narrow sweep flies nearly straight: its swing well under the default\'s 3-cell floor', () => {
+    const p = new Float32Array(PATH_FLOATS)
+    const frame = frameOf([0, 0, 1])
+    const p0 = launcherAt([0, 0, 0], frame, 1, [0, 0, 0])
+    const swing = (sweep: number): number => {
+      let most = 0
+      for (let seed = 1; seed < 40; seed++) {
+        planFlight(p, 0, { p0, p3: [0, 0, 20], frame, side: 1, launchS: 0, seed, tuning: { ...DEFAULT_TUNING, sweep, lengthChaos: 0 } })
+        most = Math.max(most, Math.hypot(p[4] - p0[0], p[5] - p0[1], p[6] - p0[2]))
+      }
+      return most
+    }
+    expect(swing(0.05)).toBeLessThan(1.1)
+    expect(swing(0.3)).toBeGreaterThanOrEqual(5.9)
+    expect(swing(0.6)).toBeGreaterThan(11)
   })
 })

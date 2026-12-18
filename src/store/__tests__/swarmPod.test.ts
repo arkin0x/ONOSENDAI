@@ -1178,19 +1178,22 @@ describe('SCATTER and FOCUS (owner, 2026-12-18: "show 2 different profiles when 
     return launchedAt.map((t) => Math.round(t - t0))
   }
 
-  it('FOCUS fires one missile every 250 ms; SCATTER every 50 ms, as before', async () => {
+  it('FOCUS fires one missile every 150 ms; SCATTER every 50 ms, as before', async () => {
     await openWithPod(40)
+    flatGround(24)
     aimDownAt(12, 12)
     useSwarmProfile.getState().choose('focus')
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
     try {
-      expect(holdFor(1000)).toEqual([0, 250, 500, 750, 1000])
+      expect(holdFor(900)).toEqual([0, 150, 300, 450, 600, 750, 900])
       useSwarmProfile.getState().choose('scatter')
       vi.advanceTimersByTime(3000)
+      // Aimed fresh ground: FOCUS's tight volley dug through the test's one chunk where it struck.
+      aimDownAt(24, 24)
       const fast = holdFor(200)
       expect(fast).toEqual([0, 50, 100, 150, 200])
     } finally { vi.useRealTimers() }
-    expect(SWARM_PROFILES.focus.fireEveryMs).toBe(250)
+    expect(SWARM_PROFILES.focus.fireEveryMs).toBe(150)
     expect(SWARM_PROFILES.scatter.fireEveryMs).toBe(LAUNCH_EVERY_MS)
   })
 
@@ -1202,11 +1205,11 @@ describe('SCATTER and FOCUS (owner, 2026-12-18: "show 2 different profiles when 
     try {
       times = holdFor(1000, () => useSwarmProfile.getState().choose('focus'))
     } finally { vi.useRealTimers() }
-    // SCATTER's beat to 500 ms, then FOCUS's: every 250 ms from the last SCATTER beat.
+    // SCATTER's beat to 500 ms, then FOCUS's: every 150 ms from the last SCATTER beat.
     expect(times.filter((t) => t <= 500)).toEqual([0, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500])
-    expect(times.filter((t) => t > 500)).toEqual([750, 1000])
+    expect(times.filter((t) => t > 500)).toEqual([650, 800, 950])
     const v = useSwarmStats.getState().volley
-    expect(v.by).toEqual({ scatter: 11, focus: 2 })
+    expect(v.by).toEqual({ scatter: 11, focus: 3 })
     // And back: SCATTER's beat again from FOCUS's last.
     await openWithPod(40)
     aimDownAt(12, 12)
@@ -1214,8 +1217,8 @@ describe('SCATTER and FOCUS (owner, 2026-12-18: "show 2 different profiles when 
     try {
       times = holdFor(600, () => useSwarmProfile.getState().choose('scatter'))
     } finally { vi.useRealTimers() }
-    // Switched at 300 ms, FOCUS's last beat at 250: SCATTER's grid from there, its next beat still to come at 350.
-    expect(times).toEqual([0, 250, 350, 400, 450, 500, 550, 600])
+    // Switched at 300 ms, just as FOCUS's beat there fired: SCATTER's grid from it, every 50 ms.
+    expect(times).toEqual([0, 150, 300, 350, 400, 450, 500, 550, 600])
   })
 
   it('the profile\'s numbers fly: its flight\'s tunables and its flight time (SCATTER\'s 0.4 s base)', async () => {
@@ -1233,7 +1236,7 @@ describe('SCATTER and FOCUS (owner, 2026-12-18: "show 2 different profiles when 
     expect(flightTime(30, SWARM_PROFILES.scatter.tuning) - flightTime(30, SWARM_PROFILES.focus.tuning)).toBeCloseTo(0.1, 5)
   })
 
-  it('FOCUS lands tighter: its missiles strike within 3 cells of the reticle, SCATTER\'s up to 8', async () => {
+  it('FOCUS lands tighter: its missiles strike within 2 cells of the reticle, SCATTER\'s up to 8', async () => {
     await openWithPod(60)
     const g = aimDownAt(12, 12)
     const spread = (): number => {
@@ -1249,8 +1252,8 @@ describe('SCATTER and FOCUS (owner, 2026-12-18: "show 2 different profiles when 
     const focus = spread()
     useSwarmProfile.getState().choose('scatter')
     const scatter = spread()
-    // FOCUS's 3 cells round the reticle's face (its centre nudged up to 0.3, and the cell a ray meets on the ground).
-    expect(focus).toBeLessThanOrEqual(3 + 2.5)
+    // FOCUS's 2 cells round the reticle's face (its centre nudged up to 0.3, and the cell a ray meets on the ground).
+    expect(focus).toBeLessThanOrEqual(2 + 2.5)
     expect(scatter).toBeGreaterThan(focus)
   })
 

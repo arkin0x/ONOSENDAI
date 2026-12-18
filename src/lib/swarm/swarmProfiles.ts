@@ -36,21 +36,23 @@ export const PROFILE_WORD: Readonly<Record<SwarmProfileId, string>> = { scatter:
 
 /**
  * SCATTER: wide (8 cells), a missile every 50 ms as before, a little wilder than the 12-16 defaults (more angle and
- * length chaos, more wobble, more corrections), and longer in the air (0.4 s base; the default is 0.3).
- * FOCUS: tight (3 cells), one every 250 ms, every missile on its own side (side bias 1) with a wide, even sweep
- * (0.6 of the distance, length chaos 0.05), hardly any angle chaos (0.1), next to no wobble, jitter or late
- * corrections, a stronger whip at the end: a deliberate, directed salvo.
+ * length chaos, more wobble, more corrections), longer in the air (0.4 s base; the default is 0.3), and the wide
+ * outward swing with a hard whip at the end (sweep 0.6, whip 1.6: owner, 2026-12-18, "give scatter mode a wide swing").
+ * FOCUS: tight (2 cells), one every 150 ms, every missile on its own side (side bias 1), barely any swing (sweep 0.05,
+ * its floor shrunk with it: lib/swarm/swarmFlight.ts) and no whip (1.0, an even pace), hardly any angle chaos (0.1),
+ * next to no wobble, jitter or late corrections: nearly straight to the target (owner, 2026-12-18: "make focus mode be
+ * very narrow and directed").
  */
 export const SWARM_PROFILES: Readonly<Record<SwarmProfileId, Readonly<SwarmProfile>>> = {
   scatter: {
     scatter: 8,
     fireEveryMs: LAUNCH_EVERY_MS,
-    tuning: { ...DEFAULT_TUNING, flightBase: 0.4, angleChaos: 0.65, lengthChaos: 0.4, wobble: 0.04, approach: 0.08, wobbleGrowth: 3, correction: 0.4 },
+    tuning: { ...DEFAULT_TUNING, sweep: 0.6, exponent: 1.6, flightBase: 0.4, angleChaos: 0.65, lengthChaos: 0.4, wobble: 0.04, approach: 0.08, wobbleGrowth: 3, correction: 0.4 },
   },
   focus: {
-    scatter: 3,
-    fireEveryMs: 250,
-    tuning: { ...DEFAULT_TUNING, sweep: 0.6, sideBias: 1, exponent: 1.6, angleChaos: 0.1, lengthChaos: 0.05, wobble: 0.005, approach: 0.01, wobbleGrowth: 0.5, correction: 0 },
+    scatter: 2,
+    fireEveryMs: 150,
+    tuning: { ...DEFAULT_TUNING, sweep: 0.05, sideBias: 1, exponent: 1, angleChaos: 0.1, lengthChaos: 0.05, wobble: 0.005, approach: 0.01, wobbleGrowth: 0.5, correction: 0 },
   },
 }
 

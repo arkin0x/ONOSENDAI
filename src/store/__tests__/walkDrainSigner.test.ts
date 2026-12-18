@@ -1,0 +1,329 @@
+/**
+ * walkDrainSigner.test.ts - THE DRAIN (store/useWalk.ts) with a REMOTE
+ * signer, a NIP-46 bunker stub whose answers the test controls: quick, slow,
+ * silent or declined. What a background drain step may ask of an Amber or
+ * bunker user, and what it does when the signer does not help:
+ *
+ * - only the drain's own step counts against its two asks (DRAIN_STEP_ASKS):
+ *   anything else signed meanwhile (a note, a shard) never spends them
+ *   (review repro, 2026-12-18: two notes signed in VIEW refused the walk);
+ * - a signer timeout is tried again once, then the drain parks: you keep
+ *   standing, the walk stays owed, never a snap back;
+ * - a declined signature lets the walk go, so it is never asked again;
+ * - a HOP pressed while the drain's signature is asked waits for that
+ *   signature, shows as your own move meanwhile, and lands; never dropped.
+ */
+import { provedFor } from '../fixtures/provedHop'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.hoisted(() => {
+  const m = new Map<string, string>()
+  ;(globalThis as { localStorage?: Storage }).localStorage = {
+    get length() { return m.size },
+    clear: () => m.clear(),
+    getItem: (k: string) => m.get(k) ?? null,
+    key: (i: number) => [...m.keys()][i] ?? null,
+    removeItem: (k: string) => { m.delete(k) },
+    setItem: (k: string, v: string) => { m.set(k, String(v)) },
+  }
+})
+
+const bunker = vi.hoisted(() => ({ asked: 0, mode: 'ok' as 'ok' | 'slowOnce' | 'hang' | 'decline', slowMs: 40_000 }))
+vi.mock('../../lib/signers', async (orig) => {
+  const mod = await orig<typeof import('../../lib/signers')>()
+  const { finalizeEvent, generateSecretKey, getPublicKey } = await import('nostr-tools/pure')
+  const { attributed } = await import('../../lib/client')
+  const sk = generateSecretKey()
+  return {
+    ...mod,
+    nip46Signer: vi.fn(async (bunkerUri: string) => ({
+      kind: 'nip46' as const, pubkey: getPublicKey(sk), bunkerUri, clientSecretKey: generateSecretKey(),
+      signEvent: async (t: Parameters<typeof finalizeEvent>[0]) => {
+        bunker.asked++
+        if (bunker.mode === 'decline') throw new Error('user rejected')
+        if (bunker.mode === 'hang') return new Promise<never>(() => {})
+        if (bunker.mode === 'slowOnce') { bunker.mode = 'ok'; await new Promise((r) => setTimeout(r, bunker.slowMs)) }
+        return finalizeEvent(attributed(t), sk)
+      },
+    })),
+  }
+})
+const posted: Array<{ id: number; mode: string; from: { x: bigint; y: bigint; z: bigint }; to: { x: bigint; y: bigint; z: bigint } }> = []
+vi.mock('../../lib/workers', () => ({
+  postProof: vi.fn((req: (typeof posted)[number]) => { posted.push(req) }),
+  cancelProof: vi.fn(),
+  setProofHandler: vi.fn(),
+}))
+vi.mock('../../lib/calibration', async (orig) => {
+  const mod = await orig<typeof import('../../lib/calibration')>()
+  return { ...mod, recommendedHopHeight: () => 40 }
+})
+vi.mock('../../lib/relay', async (orig) => {
+  const mod = await orig<typeof import('../../lib/relay')>()
+  const { offlineRelay } = await import('../../test/offlineRelay')
+  return { ...mod, ...offlineRelay, publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []) }
+})
+
+import { newShard, type ShardModel } from 'sno-core/shards'
+import { shownProof, useCyberspace } from '../useCyberspace'
+import { SIGN_PATIENCE_MS } from '../../lib/signWithin'
+import { viewSlotStops } from '../viewToggle'
+import { tickFall, useWalk } from '../useWalk'
+import { useShards, type WorldItem } from '../useShards'
+import { useWorkshop } from '../useWorkshop'
+import { clearWalls, wallsBuilt } from '../walkWalls'
+import { DRAIN_RETRY_MAX_MS, DRAIN_RETRY_MS, DRAIN_STEP_ASKS, tailKey, walkDraining } from '../useWalk'
+import { switchMode } from '../padMode'
+import { resetFluid, tickFluid } from '../walkFluid'
+import { useFluidWalk } from '../fluidSwitch'
+import { walkFacing } from '../../lib/walkEye'
+import { useCalibration } from '../../lib/calibration'
+import { withConstrain } from '../../lib/walkConstrain'
+import { resetWalkClock } from '../../lib/stallDt'
+import { buildChain, firstBreak } from '../../lib/events'
+import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
+import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
+
+const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
+const worldItemsOriginal = useShards.getState().worldItems
+type V3 = [number, number, number]
+
+function boxes(name: string, list: Array<[V3, V3]>): ShardModel {
+  const vertices: ShardModel['vertices'] = []
+  const faces: Array<[number, number, number]> = []
+  for (const [lo, hi] of list) {
+    const base = vertices.length
+    for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) vertices.push({ p: [x, y, z], c: [1, 1, 1] })
+    for (const [a, b, c, d] of [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]) faces.push([base + a, base + b, base + c], [base + a, base + c, base + d])
+  }
+  return withConstrain({ ...newShard(name), mode: 'solid', vertices, faces }, 'all')
+}
+
+function world(start: Position, ...placed: Array<[ShardModel, V3]>): WorldItem[] {
+  const plane = useCyberspace.getState().plane as WorldItem['plane']
+  const items: WorldItem[] = placed.map(([shard, o], n) => ({ key: `w${n}-${shard.id}`, type: 'shard', at: { x: start.x + BigInt(o[0]), y: start.y + BigInt(o[1]), z: start.z + BigInt(o[2]) }, plane, height: 84, mine: false, shard }))
+  useShards.setState({ worldItems: () => items })
+  return items
+}
+
+function done(req: (typeof posted)[number]) {
+  return { type: 'done' as const, id: req.id, mode: req.mode as 'hop' | 'sidestep', elapsedMs: 5, ...provedFor(req), terrainK: 3, lca: { x: 1, y: 0, z: 0 }, totalOps: 4 }
+}
+
+let clock = 1_000_000
+function frame(ms = 16): void {
+  clock += ms
+  vi.advanceTimersByTime(ms)
+  tickFluid(clock)
+  tickFall(clock)
+}
+const key = (code: string) => ({ code, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, preventDefault: () => {} })
+function face(deg: number): void {
+  const r = (deg * Math.PI) / 180
+  walkFacing.forward = { x: Math.sin(r), y: 0, z: -Math.cos(r) }
+  walkFacing.right = { x: Math.cos(r), y: 0, z: Math.sin(r) }
+  walkFacing.valid = true
+}
+
+let start: Position
+beforeEach(async () => {
+  bunker.mode = 'ok'
+  posted.length = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => clock)
+  walkKeysReleased()
+  useWalk.getState().exit()
+  useFluidWalk.setState({ on: true, paused: false, resumedAt: 0 })
+  useShards.setState({ worldItems: worldItemsOriginal })
+  useWorkshop.setState({ open: false })
+  clearWalls()
+  useCyberspace.setState({ cloudPrefs: { ...useCyberspace.getState().cloudPrefs, mode: 'off' }, scaleExp: 0, view: canonicalQuaternion() })
+  await useCyberspace.getState().respawn()
+  useCyberspace.getState().cancel()
+  useCalibration.setState({ cantorMsByHeight: undefined })
+  start = { ...useCyberspace.getState().position }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+  resetFluid()
+  resetWalkClock()
+  face(0)
+})
+
+afterEach(() => {
+  resetWalkClock()
+  walkKeysReleased()
+  useWalk.getState().exit()
+  useFluidWalk.setState({ on: false })
+  walkFacing.valid = false
+  resetFluid()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+
+/** Hold W, facing `deg`, for `ms`. */
+function walkFor(ms: number, deg: number): void {
+  face(deg)
+  for (let t = 0; t < ms; t += 16) frame(16)
+}
+
+/** Where the tail of the chain on screen is kept. */
+const TK = (): string => tailKey(useCyberspace.getState().identity.pubkey, useCyberspace.getState().genesisId!)
+
+async function enter(shards: Array<[V3, V3]>): Promise<void> {
+  world(start, [boxes('Room', shards), [0, -1, 0]])
+  useWalk.getState().setGravity(true)
+  useWalk.getState().enter()
+  useCyberspace.setState({ screenAxes: AXES })
+  frame(16)
+  await wallsBuilt()
+}
+
+const FLOOR: [V3, V3] = [[-120, -1, -120], [120, 0, 120]]
+
+/** Out of the local key: a bunker signs from here on, and a fresh chain under it. Walk a little and stop. Where you stood. */
+async function bunkerWalk(): Promise<{ here: Position; head: Position }> {
+  bunker.mode = 'ok'
+  await useCyberspace.getState().useBunker('bunker://simulated')
+  expect(useCyberspace.getState().signerKind).toBe('nip46')
+  await useCyberspace.getState().respawn()
+  useCyberspace.getState().cancel()
+  start = { ...useCyberspace.getState().position }
+  await enter([FLOOR])
+  walkKeyDown(key('KeyW'))
+  walkFor(1_500, 0)
+  walkKeyUp('KeyW')
+  for (let t = 0; t < 300; t += 16) frame(16)
+  return { here: { ...useCyberspace.getState().cursor }, head: { ...useCyberspace.getState().position } }
+}
+
+/** Let the store's awaits run, without moving the clock. */
+async function settle(): Promise<void> {
+  for (let n = 0; n < 30; n++) await Promise.resolve()
+}
+
+describe('a remote signer and THE DRAIN', () => {
+  it('two notes signed in VIEW with a bunker, then back: they spend none of the drain\'s asks, and the walk lands', async () => {
+    const { here } = await bunkerWalk()
+    switchMode('view')
+    await settle()
+    expect(walkDraining()).toBe(true)
+    posted.length = 0
+    // Anything else signed meanwhile: a comment, a shard, a sync.
+    for (let n = 0; n < 2; n++) await useCyberspace.getState().signEvent({ kind: 1, created_at: Math.floor(Date.now() / 1000), tags: [], content: 'x' + n })
+    const askedBefore = bunker.asked
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    await useCyberspace.getState().applyProofMessage(done(posted[0]))
+    await vi.waitFor(() => expect(walkDraining()).toBe(false))
+    expect(useCyberspace.getState().position).toEqual(here)
+    expect(useCyberspace.getState().anchor).toEqual(here)
+    expect(bunker.asked - askedBefore).toBe(1)
+  })
+
+  it('a signer that does not answer: asked again once, then the drain parks; you keep standing and the walk stays owed', async () => {
+    const { here } = await bunkerWalk()
+    bunker.mode = 'hang'
+    const askedBefore = bunker.asked
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    // The signer never answers: what waits on it is not awaited here.
+    void useCyberspace.getState().applyProofMessage(done(posted[0]))
+    await settle()
+    expect(bunker.asked - askedBefore).toBe(1)
+    // The ask times out (SIGN_PATIENCE_MS); the step is tried again once after DRAIN_RETRY_MS.
+    vi.advanceTimersByTime(SIGN_PATIENCE_MS + 1)
+    await settle()
+    vi.advanceTimersByTime(DRAIN_RETRY_MS)
+    await vi.waitFor(() => expect(posted).toHaveLength(2))
+    void useCyberspace.getState().applyProofMessage(done(posted[1]))
+    await settle()
+    expect(bunker.asked - askedBefore).toBe(2)
+    vi.advanceTimersByTime(SIGN_PATIENCE_MS + 1)
+    await settle()
+    // And no third: not after any while.
+    for (let k = 0; k < 4; k++) { vi.advanceTimersByTime(DRAIN_RETRY_MAX_MS); await settle() }
+    expect(posted).toHaveLength(2)
+    expect(bunker.asked - askedBefore).toBe(DRAIN_STEP_ASKS)
+    // Parked, never sent back: standing where you stood, the walk still owed.
+    expect(walkDraining()).toBe(true)
+    expect(useCyberspace.getState().standing).toEqual(here)
+    expect(useCyberspace.getState().anchor).toEqual(here)
+    expect(JSON.parse(localStorage.getItem(TK())!).targets).toHaveLength(1)
+    expect(shownProof(useCyberspace.getState()).status).not.toBe('computing')
+    // The next natural turn (away and back) lands it once the signer answers.
+    bunker.mode = 'ok'
+    switchMode('view')
+    await settle()
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(3))
+    expect(posted[2].to).toEqual(here)
+    void useCyberspace.getState().applyProofMessage(done(posted[2]))
+    await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(here))
+    await vi.waitFor(() => expect(walkDraining()).toBe(false))
+  })
+
+  it('a declined signature: the walk is let go, never asked for again', async () => {
+    const { head } = await bunkerWalk()
+    bunker.mode = 'decline'
+    const askedBefore = bunker.asked
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    await useCyberspace.getState().applyProofMessage(done(posted[0]))
+    await vi.waitFor(() => expect(walkDraining()).toBe(false))
+    expect(bunker.asked - askedBefore).toBe(1)
+    expect(localStorage.getItem(TK())).toBeNull()
+    expect(useCyberspace.getState().position).toEqual(head)
+    expect(useCyberspace.getState().anchor).toEqual(head)
+    // WALK again: nothing comes back to be signed.
+    bunker.mode = 'ok'
+    useWalk.getState().enter()
+    expect(useWalk.getState().queue).toEqual([])
+  })
+
+  it('a HOP pressed while a slow signer is asked for the drain\'s step: shown as yours, waits for that signature, then lands', async () => {
+    const { here } = await bunkerWalk()
+    bunker.mode = 'slowOnce'
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    void useCyberspace.getState().applyProofMessage(done(posted[0]))
+    await settle()
+    const aim = { ...here, x: here.x + 9n }
+    useCyberspace.setState({ cursor: aim })
+    const pressed = useCyberspace.getState().commit()
+    await settle()
+    // Your move, under way on screen while the drain's signature is asked: STOP stands in VIEW's slot.
+    expect(shownProof(useCyberspace.getState()).status).toBe('computing')
+    expect(viewSlotStops()).toBe(true)
+    expect(posted).toHaveLength(1)
+    // The slow signer takes 40 s; the drain's ask gives up at SIGN_PATIENCE_MS, and your HOP goes then, never dropped.
+    vi.advanceTimersByTime(SIGN_PATIENCE_MS + 1)
+    await vi.waitFor(() => expect(posted).toHaveLength(2))
+    expect(posted[1].to).toEqual(aim)
+    expect(useCyberspace.getState().quietProof).toBeNull()
+    await useCyberspace.getState().applyProofMessage(done(posted[1]))
+    await pressed
+    await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(aim))
+    expect(firstBreak(buildChain(useCyberspace.getState().events, useCyberspace.getState().identity.pubkey))).toBeNull()
+  })
+
+  it('a HOP waiting on the drain\'s signature is yours to stop: STOP calls it off, and nothing of it goes', async () => {
+    await bunkerWalk()
+    bunker.mode = 'hang'
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    void useCyberspace.getState().applyProofMessage(done(posted[0]))
+    await settle()
+    const here = useCyberspace.getState().standing!
+    useCyberspace.setState({ cursor: { ...here, x: here.x + 9n } })
+    const pressed = useCyberspace.getState().commit()
+    await settle()
+    expect(shownProof(useCyberspace.getState()).status).toBe('computing')
+    useCyberspace.getState().cancel()
+    await pressed
+    expect(shownProof(useCyberspace.getState()).status).not.toBe('computing')
+    bunker.mode = 'ok'
+    vi.advanceTimersByTime(SIGN_PATIENCE_MS + 1)
+    await settle()
+    // Only the drain's own step was ever proved: your HOP was called off before it went.
+    expect(posted.every((p) => p.to.x !== here.x + 9n)).toBe(true)
+  })
+})

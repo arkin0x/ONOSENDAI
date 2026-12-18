@@ -91,12 +91,17 @@ export function glideMsFor(sinceMs: number | null, steps: number | null = null, 
  * (store/walkFluid.ts stepGibsons), so every move it makes is a whole number
  * of those on each axis: the step is read off the move as the largest power
  * of two dividing all of it (stepOf), and a walk zoomed out glides as one at
- * zoom 0 does (glideMsFor's speed is in steps a second).
+ * zoom 0 does (glideMsFor's speed is in steps a second). No coarser than
+ * `maxStep`, the step the same avatar's move before read as: a walker's
+ * moves all read as its step or coarser, so a walk zoomed out keeps its
+ * step from move to move, while a HOP whose length happens to be a large
+ * power of two, after a move that was not, reads in the earlier, finer step
+ * and is far too fast to glide.
  */
-export function walkStepsBetween(dx: bigint, dy: bigint, dz: bigint): number | null {
+export function walkStepsBetween(dx: bigint, dy: bigint, dz: bigint, maxStep: number = Number.POSITIVE_INFINITY): number | null {
   const d = Math.hypot(Number(dx), Number(dy), Number(dz))
   if (!Number.isFinite(d)) return null
-  return d / stepOf(dx, dy, dz)
+  return d / Math.min(stepOf(dx, dy, dz), Math.max(1, maxStep))
 }
 
 /** The largest power of two dividing every component (up to 2^MAX_SCALE_EXP, WALK's farthest zoom): the walker's step, gibsons. */

@@ -49,7 +49,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Quaternion, type Group, type Vector3 } from 'three'
-import { AVATAR_LERP_MS, AvatarLerp, glideMsFor, walkStepsBetween, type Vec3 } from '../lib/avatarLerp'
+import { AVATAR_LERP_MS, AvatarLerp, glideMsFor, stepOf, walkStepsBetween, type Vec3 } from '../lib/avatarLerp'
 import { renderDirection, type Position } from '../lib/space'
 import { useCyberspace } from '../store/useCyberspace'
 import { REST_FLOOR } from '../store/walkWalls'
@@ -132,6 +132,8 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
   const last = useRef<Position>(position)
   // When the move before this one was signed (movedAt), for the walk's glide.
   const lastAt = useRef<number | null>(movedAt)
+  // The step the move before read as (stepOf): this one's is taken no coarser than it. 1 (gibsons) before any.
+  const lastStep = useRef(1)
   const zoomWas = useRef(scaleExp)
   // The moves of theirs seen here (kept by pubkey across being drawn and
   // not, lib/facing.ts seenOf), and the turn the shape is easing into.
@@ -171,8 +173,12 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
     // A walk's moves come every few seconds: each glides over the time since the one before (glideMsFor), else AVATAR_LERP_MS.
     const since = movedAt !== null && lastAt.current !== null ? (movedAt - lastAt.current) * 1000 : null
     lastAt.current = movedAt
-    // Only a walk-like move (a hop or sidestep, at a walk's speed or under) glides that slowly (glideMsFor).
-    const glide = glideMsFor(since, walkStepsBetween(position.x - old.x, position.y - old.y, position.z - old.z), movedKind)
+    // Only a walk-like move (a hop or sidestep, at a walk's speed or under) glides that slowly (glideMsFor), its speed
+    // in the walker's own steps, the step no coarser than the move before's (walkStepsBetween): a HOP whose length
+    // happens to be a large power of two never reads as a step or two of a walk.
+    const dx = position.x - old.x, dy = position.y - old.y, dz = position.z - old.z
+    const glide = glideMsFor(since, walkStepsBetween(dx, dy, dz, lastStep.current), movedKind)
+    lastStep.current = stepOf(dx, dy, dz)
     const now = performance.now()
     lerp.current.move([was[0] - center[0], was[1] - center[1], was[2] - center[2]], now, now, glideCapMs !== undefined ? Math.min(glide, Math.max(AVATAR_LERP_MS, glideCapMs)) : glide)
     // The height it leaves with, blended onto the new one as the glide goes (apply).

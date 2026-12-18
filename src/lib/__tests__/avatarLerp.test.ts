@@ -241,6 +241,11 @@ describe('a walk seen from outside (movement anchoring, 2026-12-18)', () => {
     expect(glideMsFor(10_000, walkStepsBetween(95n * 64n, 0n, 0n), 'hop')).toBe(10_000)
     // A lone HOP of an odd length, as far, 3 s after: a HOP.
     expect(glideMsFor(3_000, walkStepsBetween(6_081n, 0n, 0n), 'hop')).toBe(AVATAR_LERP_MS)
+    // A HOP 2^20 long after a move that read in gibsons: read in gibsons too, far too fast to glide.
+    expect(glideMsFor(3_000, walkStepsBetween(2n ** 20n, 0n, 0n, 1), 'hop')).toBe(AVATAR_LERP_MS)
+    expect(glideMsFor(3_000, walkStepsBetween(3n * 2n ** 20n, 0n, 2n ** 21n, 2), 'hop')).toBe(AVATAR_LERP_MS)
+    // A walker zoomed out keeps its step from move to move.
+    expect(glideMsFor(10_000, walkStepsBetween(95n * 64n, 0n, 0n, 64), 'hop')).toBe(10_000)
   })
 
   it('a long glide goes at an even pace and arrives as the next move would come, never a dash and a wait', () => {

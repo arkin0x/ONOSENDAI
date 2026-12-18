@@ -7179,6 +7179,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   },
 
   cancel: () => {
+    // A move of yours waiting on THE DRAIN's signature (afterDrainStep): X and STOP call it off.
+    if (waitingMove) { waitingMove(); return }
     const { proof, headPlane, plan, cloud } = get()
     // THE DRAIN's move (quietProof) is nothing of yours to stop: X and STOP pass it by, and recall to where you stand.
     const quiet = get().quietProof !== null
@@ -7264,13 +7266,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // (planeSwitchHold). They land where they were made, and the plane on
     // screen then matches.
     if (get().atHead() && planeSwitchHold(get()) !== null) return
+    // THE DRAIN's step, in the plane being left: called off here (taken again once back in its plane).
+    if (get().quietProof !== null) abortQuietStep()
     const next: Partial<CyberspaceState> = { plane, proof: IDLE_PROOF }
-    if (get().proof.status === 'computing') {
-      // THE DRAIN's step, in the plane being left: called off here (its proof is dropped when it comes back).
-      cancelProof()
-      requestId++
-      next.pendingTarget = null
-    }
     if (get().exploreIndex === null) next.anchorPlane = plane
     set(next)
   },
@@ -7433,9 +7431,11 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
 
     set({ proof: { ...get().proof, message: walking || get().signerKind === 'local' ? null : WAITING_SIGNER_MESSAGE } })
     let event: NostrEvent
+    signingRequest = msg.id
     try {
       event = await get().signEvent(template)
     } catch (err) {
+      if (signingRequest === msg.id) signingRequest = null
       // The signer refused, or a bunker dropped mid-handshake: the move does not
       // commit, and the avatar stays where the last committed hop left it.
       if (msg.id !== requestId) return
@@ -7462,6 +7462,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       return
     }
 
+    if (signingRequest === msg.id) signingRequest = null
     // A remote signer can take seconds; a cancel or respawn may have landed
     // while it was thinking. If so this receipt is for a chain that is gone.
     if (msg.id !== requestId) return
@@ -9947,8 +9948,6 @@ export function shownPlan(s: Pick<CyberspaceState, 'plan'> & { quietProof?: Proo
   return s.quietProof ? s.quietPlan ?? null : s.plan
 }
 
-/** How long a COMMIT of yours waits for THE DRAIN's move to land before it goes as it would have, ms. */
-export const QUIET_COMMIT_WAIT_MS = 30_000
 
 export function ownStand(s: Pick<CyberspaceState, 'walking' | 'cursor' | 'position'> & { standing?: Position | null }): Position {
   return s.walking ? s.cursor : s.standing ?? s.position
@@ -9976,14 +9975,22 @@ export function drainYieldOver(): Promise<void> {
 
 /**
  * A move of yours (COMMIT, a portal's hop, RIDE) while THE DRAIN may be
- * landing what a walk you left owed: it waits for the drain's step under way,
- * if any (quietProof), then goes, as visibly as any move, and the drain waits
- * for it (drainShouldYield) rather than racing it with its next step.
+ * landing what a walk you left owed. It never waits on a clock and is never
+ * dropped. A drain step not yet asking for its signature is called off at
+ * once (abortQuietStep) and your move goes. One whose signature is being
+ * asked is let finish (a signer prompt already up is not pulled from under
+ * you): meanwhile your move shows as under way on its own (the pad's proof
+ * computing, STOP in VIEW's slot), and STOP or X call your move off. The
+ * drain waits for it (drainShouldYield) rather than racing it with its next
+ * step. Undefined when you called it off while it waited.
  */
-export async function afterDrainStep<T>(go: () => Promise<T>): Promise<T> {
+export async function afterDrainStep<T>(go: () => Promise<T>): Promise<T | undefined> {
   drainYields++
   try {
-    if (useCyberspace.getState().quietProof !== null) await quietOver(QUIET_COMMIT_WAIT_MS)
+    if (useCyberspace.getState().quietProof !== null) {
+      if (!quietSigning()) abortQuietStep()
+      else if (!(await signatureLetFinish())) return undefined
+    }
     return await go()
   } finally {
     drainYields--
@@ -9991,16 +9998,66 @@ export async function afterDrainStep<T>(go: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Remote signature requests asked so far (a NIP-46 signer, Amber or a bunker): THE DRAIN counts its own, never more than two a step. */
-let signerAsks = 0
-export function signerRequests(): number {
-  return signerAsks
+/** The request whose signature finishProof is asking for now, or null. */
+let signingRequest: number | null = null
+/** Whether THE DRAIN's step under way is asking for its signature. */
+function quietSigning(): boolean {
+  return useCyberspace.getState().quietProof !== null && signingRequest !== null && signingRequest === requestId
+}
+
+/** How many drain steps a move of yours called off (abortQuietStep): THE DRAIN takes such a step again, without counting it a failure. */
+let quietAborts = 0
+export function quietStepAborts(): number {
+  return quietAborts
+}
+
+/** THE DRAIN's step under way, called off: its proof, and the route it ran under. Nothing of yours is touched. */
+export function abortQuietStep(): void {
+  const s = useCyberspace.getState()
+  if (s.quietProof === null) return
+  quietAborts++
+  s.cancelPlan()
+  // Quiet no more, at once: what comes next (your move) shows, and STOP and X reach it. What was on screen before the
+  // drain's step is put back under it.
+  useCyberspace.setState({ proof: s.quietProof, plan: s.quietPlan, quietProof: null, quietPlan: null })
+}
+
+/**
+ * A move of yours waits for the drain's signature under way to resolve, shown
+ * as your own move under way meanwhile. True when it may go, false when STOP
+ * or X called it off.
+ */
+function signatureLetFinish(): Promise<boolean> {
+  const shown = useCyberspace.getState().quietProof
+  useCyberspace.setState({ quietProof: { ...IDLE_PROOF, status: 'computing' } })
+  return new Promise((resolve) => {
+    const finish = (go: boolean): void => {
+      off()
+      waitingMove = null
+      if (!go && useCyberspace.getState().quietProof !== null) useCyberspace.setState({ quietProof: shown })
+      resolve(go)
+    }
+    waitingMove = () => finish(false)
+    const off = useCyberspace.subscribe((st) => { if (st.quietProof === null) finish(true) })
+  })
+}
+/** A move of yours waiting on the drain's signature (signatureLetFinish): STOP and X call it off. */
+let waitingMove: (() => void) | null = null
+
+/**
+ * Asks of a remote signer (a NIP-46 signer, Amber or a bunker) made for THE
+ * DRAIN's own step, while it has a limit set (capSignerAsks): nothing else
+ * signed meanwhile (a note, a shard, a sync) counts.
+ */
+let drainAsked = 0
+export function drainSignerAsks(): number {
+  return drainAsked
 }
 /**
- * How many more remote signature requests a movement action may make, or
- * null for no limit: THE DRAIN sets it around its own step (capSignerAsks), so
- * an Amber or bunker user is never asked more than twice for one step, the
- * signer's own second try over fresh sockets included.
+ * How many more remote signature requests THE DRAIN's step may make, or null
+ * for no limit: the drain sets it around its own step only, so an Amber or
+ * bunker user is never asked more than twice for one step, the signer's own
+ * second try over fresh sockets included.
  */
 let askCap: number | null = null
 export function capSignerAsks(n: number | null): void {
@@ -10008,26 +10065,16 @@ export function capSignerAsks(n: number | null): void {
 }
 export const SIGNER_ASKS_SPENT_MESSAGE = 'Not asking your signer again for this move.'
 function countAsk(template: EventTemplate): void {
-  if (template.kind === ACTION_KIND && askCap !== null) {
-    if (askCap <= 0) throw new Error(SIGNER_ASKS_SPENT_MESSAGE)
-    askCap--
-  }
-  signerAsks++
+  // Only the drain's own step: a movement action asked while its quiet step is under way.
+  if (askCap === null || template.kind !== ACTION_KIND || useCyberspace.getState().quietProof === null) return
+  if (askCap <= 0) throw new Error(SIGNER_ASKS_SPENT_MESSAGE)
+  askCap--
+  drainAsked++
 }
 /** The signing failures so far, and the words for the last (signingFailed): THE DRAIN reads its own step's. */
 let signFailures = { seq: 0, message: '' }
 export function lastSigningFailure(): { seq: number; message: string } {
   return signFailures
-}
-
-/** Resolves once no move of THE DRAIN runs (quietProof null), or after `ms`. */
-function quietOver(ms: number): Promise<void> {
-  if (useCyberspace.getState().quietProof === null) return Promise.resolve()
-  return new Promise((resolve) => {
-    const finish = (): void => { clearTimeout(timer); off(); resolve() }
-    const timer = setTimeout(finish, ms)
-    const off = useCyberspace.subscribe((st) => { if (st.quietProof === null) finish() })
-  })
 }
 
 export function hopHome(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit'>): boolean {

@@ -47,7 +47,7 @@ vi.mock('../../lib/relay', async (orig) => {
 })
 
 import { newShard, type ShardModel } from 'sno-core/shards'
-import { HEAD_UNCONFIRMED_MESSAGE, HEAD_UNCONFIRMED_SIGNER_MESSAGE, ownStand, shownProof, useCyberspace } from '../useCyberspace'
+import { HEAD_UNCONFIRMED_MESSAGE, HEAD_UNCONFIRMED_SIGNER_MESSAGE, SIGNER_ASKS_SPENT_MESSAGE, ownStand, shownProof, useCyberspace } from '../useCyberspace'
 import { SIGNER_GONE_MESSAGE, SIGNER_STUCK_MESSAGE } from '../../lib/signWithin'
 import { avatarInBuild, moveUnderWay } from '../../lib/buildCursor'
 import { viewSlotStops } from '../viewToggle'
@@ -55,7 +55,7 @@ import { tickFall, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { clearWalls, sightLine, wallItemsAt, wallsBuilt } from '../walkWalls'
-import { DRAIN_RETRY_LIMIT, DRAIN_RETRY_MAX_MS, DRAIN_RETRY_MS, DRAIN_STEP_ASKS, TAB_ALIVE_MS, drainTriesAgain, TAB_BEAT_PREFIX, TAB_ID, TAIL_RESUME_MS, WALK_SETTLE_MS, tailKey, flushOnHide, flushWalk, segmentAffordable, walkDraining, walkUnlanded } from '../useWalk'
+import { DRAIN_RETRY_LIMIT, DRAIN_RETRY_MAX_MS, DRAIN_RETRY_MS, DRAIN_STALL_MS, DRAIN_STEP_ASKS, TAB_ALIVE_MS, drainVerdict, TAB_BEAT_PREFIX, TAB_ID, TAIL_RESUME_MS, WALK_SETTLE_MS, tailKey, flushOnHide, flushWalk, segmentAffordable, walkDraining, walkUnlanded } from '../useWalk'
 import { useToast } from '../useToast'
 import { ANCHOR_EVERY_MS } from '../../lib/walkAnchor'
 import { currentPadMode, recall, switchMode } from '../padMode'
@@ -402,12 +402,12 @@ describe('nothing walked is lost on the way out', () => {
     expect(localStorage.getItem(TK())).toBeNull()
   })
 
-  it('a drain step refused or declined keeps what is owed; the next WALK on the chain lands it', async () => {
+  it('a drain step refused keeps what is owed; the next WALK on the chain lands it', async () => {
     const here = await walkAndStand()
     switchMode('hop')
     await vi.waitFor(() => expect(posted).toHaveLength(1))
-    // A declined signature: nothing lands, and nothing is said.
-    fail('Signing failed: user rejected')
+    // A refusal (the step does not hold): nothing lands, and nothing is said.
+    fail('This hop was not recorded or sent: its proof did not pass the check every reader will make of it')
     await vi.waitFor(() => expect(walkDraining()).toBe(false))
     expect(shownProof(useCyberspace.getState()).message).toBeNull()
     expect(useCyberspace.getState().position).toEqual(start)
@@ -656,19 +656,15 @@ describe('a move of yours while the drain lands', () => {
     return owed
   }
 
-  it('a HOP pressed mid-drain proves visibly once the step under way lands; STOP cancels it; the drain goes on after; no fork', async () => {
+  it('a HOP pressed while the drain\'s step proves: the step is called off at once, your HOP proves visibly; STOP cancels it; the drain goes on after; no fork', async () => {
     const owed = await threeOwed()
     const n = posted.length
     const aim = { ...owed[2], x: owed[2].x + 7n }
     useCyberspace.setState({ cursor: aim })
     const pressed = useCyberspace.getState().commit()
-    await Promise.resolve(); await Promise.resolve()
-    // Waits for the drain's step under way: nothing raced.
-    expect(posted).toHaveLength(n)
-    await useCyberspace.getState().applyProofMessage(done(posted[n - 1]))
+    // Not signing yet: the drain's step gives way at once, and your HOP goes from your head, on screen like any move.
     await vi.waitFor(() => expect(posted).toHaveLength(n + 1))
-    // Your HOP, from the head the drain landed, and on screen like any move.
-    expect(posted[n].from).toEqual(owed[0])
+    expect(posted[n].from).toEqual(start)
     expect(posted[n].to).toEqual(aim)
     expect(useCyberspace.getState().quietProof).toBeNull()
     expect(shownProof(useCyberspace.getState()).status).toBe('computing')
@@ -677,13 +673,15 @@ describe('a move of yours while the drain lands', () => {
     useCyberspace.getState().cancel()
     await pressed
     expect(useCyberspace.getState().proof.status).not.toBe('computing')
-    // The drain goes on from where it was: the second anchor, then the third.
+    // The drain goes on from where it was: all three anchors, in order, from your head.
     await vi.waitFor(() => expect(posted).toHaveLength(n + 2))
-    expect(posted[n + 1].from).toEqual(owed[0])
-    expect(posted[n + 1].to).toEqual(owed[1])
-    await useCyberspace.getState().applyProofMessage(done(posted[n + 1]))
-    await vi.waitFor(() => expect(posted).toHaveLength(n + 3))
-    await useCyberspace.getState().applyProofMessage(done(posted[n + 2]))
+    expect(posted[n + 1].from).toEqual(start)
+    expect(posted[n + 1].to).toEqual(owed[0])
+    for (let k = 1; k <= 3; k++) {
+      await useCyberspace.getState().applyProofMessage(done(posted[n + k]))
+      if (k < 3) await vi.waitFor(() => expect(posted).toHaveLength(n + k + 2))
+      expect(posted[n + k].to).toEqual(owed[k - 1])
+    }
     await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(owed[2]))
     await vi.waitFor(() => expect(walkDraining()).toBe(false))
     expect(useCyberspace.getState().events).toHaveLength(4)
@@ -696,7 +694,6 @@ describe('a move of yours while the drain lands', () => {
     const aim = { ...owed[2], x: owed[2].x + 7n }
     useCyberspace.setState({ cursor: aim })
     const pressed = useCyberspace.getState().commit()
-    await useCyberspace.getState().applyProofMessage(done(posted[n - 1]))
     await vi.waitFor(() => expect(posted).toHaveLength(n + 1))
     await useCyberspace.getState().applyProofMessage(done(posted[n]))
     await pressed
@@ -704,7 +701,7 @@ describe('a move of yours while the drain lands', () => {
     await vi.waitFor(() => expect(walkDraining()).toBe(false))
     for (let t = 0; t < 500; t += 50) { frame(50); await Promise.resolve() }
     expect(posted).toHaveLength(n + 1)
-    expect(useCyberspace.getState().events).toHaveLength(3)
+    expect(useCyberspace.getState().events).toHaveLength(2)
     expect(firstBreak(buildChain(useCyberspace.getState().events, useCyberspace.getState().identity.pubkey))).toBeNull()
     // Drawn where your HOP landed, not where the walk stood.
     expect(useCyberspace.getState().standing).toBeNull()
@@ -736,42 +733,81 @@ describe('a move of yours while the drain lands', () => {
   })
 })
 
-describe('when a drain step is tried again (drainTriesAgain)', () => {
-  it('passing failures and steps that never got going: again; refusals, declines and a stuck bunker: never', () => {
-    expect(drainTriesAgain(undefined, 0, 0, 0)).toBe(true)
-    expect(drainTriesAgain(null, 0, 0, 0)).toBe(true)
-    expect(drainTriesAgain(HEAD_UNCONFIRMED_MESSAGE, 0, 0, 0)).toBe(true)
-    expect(drainTriesAgain(HEAD_UNCONFIRMED_MESSAGE, 0, 0, DRAIN_RETRY_LIMIT)).toBe(false)
-    expect(drainTriesAgain('Signing failed: user rejected', 0, 1, 0)).toBe(false)
-    expect(drainTriesAgain(SIGNER_STUCK_MESSAGE, 0, 1, 0)).toBe(false)
+describe('what the drain does after a step that did not land (drainVerdict)', () => {
+  it('passing failures and steps that never got going: again; then parked, never sent back', () => {
+    expect(drainVerdict(undefined, 0, 0, 0)).toBe('retry')
+    expect(drainVerdict(null, 0, 0, 0)).toBe('retry')
+    expect(drainVerdict(HEAD_UNCONFIRMED_MESSAGE, 0, 0, 0)).toBe('retry')
+    expect(drainVerdict(HEAD_UNCONFIRMED_MESSAGE, 0, 0, DRAIN_RETRY_LIMIT)).toBe('park')
   })
 
-  it('the signer\'s own failures once at most, and never a third ask of the signer for one step', () => {
-    expect(drainTriesAgain(SIGNER_GONE_MESSAGE, 0, 1, 0)).toBe(true)
-    expect(drainTriesAgain(SIGNER_GONE_MESSAGE, 1, 1, 1)).toBe(false)
-    expect(drainTriesAgain(HEAD_UNCONFIRMED_SIGNER_MESSAGE, 0, 0, 0)).toBe(true)
-    expect(drainTriesAgain(HEAD_UNCONFIRMED_SIGNER_MESSAGE, 1, 1, 1)).toBe(false)
-    // Two asks spent (a signer's own second try over fresh sockets counts): no more, whatever the words.
-    expect(drainTriesAgain(SIGNER_GONE_MESSAGE, 0, 2, 0)).toBe(false)
-    expect(drainTriesAgain(null, 0, DRAIN_STEP_ASKS, 0)).toBe(false)
+  it('only a declined signature lets the walk go, and only a real refusal sends you back', () => {
+    expect(drainVerdict('Signing failed: user rejected', 0, 1, 0)).toBe('declined')
+    expect(drainVerdict('This hop was not recorded or sent: its proof did not pass the check every reader will make of it', 0, 0, 0)).toBe('refused')
   })
 
-  it('a stuck bunker ends the drain at once: the walk stays owed for the next WALK', async () => {
-    await enter([FLOOR])
-    walkKeyDown(key('KeyW'))
-    walkFor(1_500, 0)
-    walkKeyUp('KeyW')
-    for (let t = 0; t < 300; t += 16) frame(16)
+  it('the signer\'s own failures, its timeouts included, once at most; never a third ask for one step; spent asks park', () => {
+    expect(drainVerdict(SIGNER_STUCK_MESSAGE, 0, 1, 0)).toBe('retry')
+    expect(drainVerdict(SIGNER_STUCK_MESSAGE, 1, 2, 1)).toBe('park')
+    expect(drainVerdict(SIGNER_GONE_MESSAGE, 0, 1, 0)).toBe('retry')
+    expect(drainVerdict(SIGNER_GONE_MESSAGE, 1, 1, 1)).toBe('park')
+    expect(drainVerdict(HEAD_UNCONFIRMED_SIGNER_MESSAGE, 0, 0, 0)).toBe('retry')
+    expect(drainVerdict(SIGNER_GONE_MESSAGE, 0, DRAIN_STEP_ASKS, 0)).toBe('park')
+    expect(drainVerdict(null, 0, DRAIN_STEP_ASKS, 0)).toBe('park')
+    expect(drainVerdict(`Signing failed: ${SIGNER_ASKS_SPENT_MESSAGE}`, 0, DRAIN_STEP_ASKS, 0)).toBe('park')
+  })
+
+  it('a signer that times out twice: the drain parks, you keep standing, and the walk stays owed', async () => {
+    const here = await walkAndStandHere()
     switchMode('hop')
     await vi.waitFor(() => expect(posted).toHaveLength(1))
     fail(SIGNER_STUCK_MESSAGE)
-    await vi.waitFor(() => expect(walkDraining()).toBe(false))
+    for (let t = 0; t < 200; t += 50) { frame(50); await Promise.resolve() }
+    vi.advanceTimersByTime(DRAIN_RETRY_MS)
+    await vi.waitFor(() => expect(posted).toHaveLength(2))
+    fail(SIGNER_STUCK_MESSAGE)
+    for (let t = 0; t < 200; t += 50) { frame(50); await Promise.resolve() }
     vi.advanceTimersByTime(DRAIN_RETRY_MAX_MS)
     await Promise.resolve()
-    expect(posted).toHaveLength(1)
+    expect(posted).toHaveLength(2)
+    expect(walkDraining()).toBe(true)
+    expect(useCyberspace.getState().standing).toEqual(here)
+    expect(useCyberspace.getState().anchor).toEqual(here)
     expect(JSON.parse(localStorage.getItem(TK())!).targets).toHaveLength(1)
   })
+
+  it('a step that hangs (no progress for DRAIN_STALL_MS) is let go quietly: you keep standing, and a HOP of yours goes at once', async () => {
+    const here = await walkAndStandHere()
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    vi.advanceTimersByTime(DRAIN_STALL_MS + 1)
+    await vi.waitFor(() => expect(useCyberspace.getState().quietProof).toBeNull())
+    expect(useCyberspace.getState().proof.status).not.toBe('computing')
+    expect(walkDraining()).toBe(true)
+    expect(useCyberspace.getState().standing).toEqual(here)
+    expect(JSON.parse(localStorage.getItem(TK())!).targets).toHaveLength(1)
+    const aim = { ...here, x: here.x + 5n }
+    useCyberspace.setState({ cursor: aim })
+    const pressed = useCyberspace.getState().commit()
+    await vi.waitFor(() => expect(posted).toHaveLength(2))
+    expect(posted[1].to).toEqual(aim)
+    await useCyberspace.getState().applyProofMessage(done(posted[1]))
+    await pressed
+    await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(aim))
+    await vi.waitFor(() => expect(walkDraining()).toBe(false))
+    expect(useCyberspace.getState().anchor).toEqual(aim)
+  })
 })
+
+/** Walk a little, let go, and stand: where you stood. */
+async function walkAndStandHere(): Promise<Position> {
+  await enter([FLOOR])
+  walkKeyDown(key('KeyW'))
+  walkFor(1_500, 0)
+  walkKeyUp('KeyW')
+  for (let t = 0; t < 300; t += 16) frame(16)
+  return { ...useCyberspace.getState().cursor }
+}
 
 describe('the drain is never on screen, and a passing failure never sends you back', () => {
   async function walkAndSwitch(): Promise<Position> {
@@ -811,15 +847,16 @@ describe('the drain is never on screen, and a passing failure never sends you ba
     expect(useCyberspace.getState().quietProof).toBeNull()
   })
 
-  it('a HOP committed while it lands goes once it has, from where you stood', async () => {
+  it('a HOP committed while the drain\'s step proves goes at once, from your head; the step is called off, never signed', async () => {
     const here = await walkAndSwitch()
     const aim = { ...here, x: here.x + 5n }
     useCyberspace.setState({ cursor: aim })
     const committed = useCyberspace.getState().commit()
-    await useCyberspace.getState().applyProofMessage(done(posted[0]))
     await vi.waitFor(() => expect(posted).toHaveLength(2))
-    expect(posted[1].from).toEqual(here)
+    expect(posted[1].from).toEqual(start)
     expect(posted[1].to).toEqual(aim)
+    // The drain's proof, come back late: called off, nothing of it lands.
+    await useCyberspace.getState().applyProofMessage(done(posted[0]))
     await useCyberspace.getState().applyProofMessage(done(posted[1]))
     await committed
     await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(aim))

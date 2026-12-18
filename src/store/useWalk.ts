@@ -28,9 +28,16 @@
  * published the same way at their end, as few hops as clear lines allow
  * along the way they went (anchorPath). A hop's cost is path-independent
  * (the per-axis LCA of its two ends), so the one straight hop is never dearer
- * than the steps it replaces. Leaving WALK, BOARD, LOG OUT and a page put away
- * land the open segment first (afterWalkLands, flushWalk, flushOnHide, the
- * tail), so ten seconds of walking are never dropped.
+ * than the steps it replaces. Ten seconds of walking are never dropped:
+ *
+ * | Way out | What the walk owes |
+ * |---|---|
+ * | a mode switch, the pad's way back, TERRAIN (exit with land) | the switch is made at once, every time (#1202); the open segment closes where you stand and lands behind it (THE DRAIN), kept as THE TAIL until it has |
+ * | BOARD (flushWalk) | lands first, then the boarding is signed from where you stand; only the BOARD button reads BOARDING meanwhile, as it does while the boarding itself is signed |
+ * | LOG OUT, another identity | kept as THE TAIL under the key that walked it, landed by its next WALK; nothing waits |
+ * | a VIEW, a spectation, history | kept as THE TAIL, landed by the next WALK from your head |
+ * | the page hidden or closed (flushOnHide) | the open segment closes and starts now, and is kept as THE TAIL in case the page goes first |
+ * | a portal | as before: it lands first, then the portal hop (store/usePortals.ts) |
  *
  * Closed segments queue. Each is proved from where the one before it will
  * land, naming that one's event as its previous, and they go down the store's
@@ -275,8 +282,6 @@ function segmentGrows(open: WalkSegment, next: Position, plane: number, items: r
  * onto.
  */
 function openSegment(from: Position, next: Position, along: AxisDirection, side: AxisDirection | null | undefined, items: readonly WallItem[], up: AxisName | null): void {
-  // Walking on while a way out of WALK waited for the last anchor (afterWalkLands): you stay.
-  afterLanding = null
   let start = from
   if (sightLine(from, next, items) !== null) {
     const legs = splitStep(from, next, (a, b) => sightLine(a, b, items) === null, up ?? 'y')
@@ -380,8 +385,12 @@ export interface WalkState {
    * before the player does anything.
    */
   enter: (opts?: { noFall?: boolean }) => void
-  /** Stop the walk and go back to HOP. The pad's way out, back to the mode WALK came from, is padMode `leaveWalk`. */
-  exit: () => void
+  /**
+   * Stop the walk and go back to HOP. The pad's way out, back to the mode WALK came from, is padMode `leaveWalk`.
+   * `land`: a mode switch (padMode, TERRAIN): what the walk owes lands behind it (THE DRAIN). Without it, what has not
+   * landed is dropped, as leaving WALK always did: a portal, a goal or the demo moves the chain on at once itself.
+   */
+  exit: (opts?: { land?: boolean }) => void
   /** Stop the walk where the chain is now, and stay in WALK. */
   stop: (message?: string | null) => void
   /**
@@ -454,6 +463,8 @@ export const useWalk = create<WalkState>((set, get) => ({
     const cs = useCyberspace.getState()
     if (cs.walking) return
     forgetWaitingMove()
+    // A drain still landing what the last walk owed stops here; the tail it keeps is landed by this walk (resumeTail, below).
+    if (abortDrain() && moveBusy()) cs.cancel()
     // VIEW is a focus, and WALK is taken from your head: the view ends first,
     // which brings the cursor home. The zoom stays as it is (arkinox,
     // 2026-11-02: entering WALK must not reset the zoom to 2^0); without
@@ -472,20 +483,26 @@ export const useWalk = create<WalkState>((set, get) => ({
     dropFall()
     dropRide()
     dropWalkLanes()
-    afterLanding = null
-    set({ queue: [], open: null, running: null, handed: 0, behind: 0, from: 'hop' })
-    // What a page closed mid-walk still owed this chain lands now (THE TAIL).
-    resumeTail()
+    // What a page closed mid-walk, or a drain cut short, still owed this chain lands now (THE TAIL), so the reset
+    // below does not let it go first.
+    tailHeld = true
+    try {
+      set({ queue: [], open: null, running: null, handed: 0, behind: 0, from: 'hop' })
+      resumeTail()
+    } finally { tailHeld = false }
     refreshDown()
     if (get().gravity && !opts?.noFall) fallIfAirborne()
   },
 
-  exit: () => {
+  exit: (opts) => {
     if (!useCyberspace.getState().walking) return
-    afterLanding = null
     forgetWaitingMove()
+    // A mode switch, at once, every time (#1202): what the walk owes, closed
+    // where you stand, lands behind the switch (THE DRAIN), never before it.
+    const owed = opts?.land ? owedNow() : null
     get().stop()
     useCyberspace.setState({ walking: false })
+    if (owed) drainOwed(owed)
   },
 
   stop: (message = null) => {
@@ -3284,6 +3301,8 @@ useCyberspace.subscribe((s, prev) => {
     // Off first, so nothing below comes back through here. The queue goes
     // and a step in flight is cancelled, but the cursor is left alone: it
     // belongs to whatever took the scene (a VIEW, a spectation, BUILD).
+    // What the walk owed is kept (THE TAIL) for the next WALK from your head.
+    { const owed = owedOf(s); if (owed) writeTail(owed) }
     useCyberspace.setState({ walking: false })
     clearSettle()
     dropFall()
@@ -3297,6 +3316,8 @@ useCyberspace.subscribe((s, prev) => {
   // belongs to it. A first move's spawn is not: it starts the chain the walk
   // is taking its first step on.
   if (s.identity.pubkey !== prev.identity.pubkey || (prev.events.length > 0 && s.genesisId !== prev.genesisId)) {
+    // A key switched or logged out of keeps what its walk owed (THE TAIL), for its next WALK: nothing waits on it here.
+    if (s.identity.pubkey !== prev.identity.pubkey) { const owed = owedOf(prev); if (owed) writeTail(owed) }
     useWalk.getState().stop()
     return
   }
@@ -3347,7 +3368,7 @@ export function planeHeldWhy(): string | null {
 setPlaneGuard(planeHeldWhy)
 
 // ---------------------------------------------------------------------------
-// FLUSH: the last anchor lands before the walk ends (movement anchoring, 2026-12-18).
+// FLUSH: nothing walked is dropped when the walk ends (movement anchoring, 2026-12-18).
 
 /**
  * Whether the walk has moves of yours not yet on the chain: the open segment
@@ -3361,19 +3382,21 @@ export function walkUnlanded(): boolean {
   return useCyberspace.getState().walking && (w.open !== null || w.queue.length > 0 || w.running !== null || w.handed > 0)
 }
 
-/** How long a flush waits for the walk's last anchor to land, ms (a slow signer included), before the way out goes on regardless. */
+/** How long BOARD's flush waits for the walk's last anchor to land, ms (a slow signer included), before boarding regardless. */
 export const WALK_FLUSH_MS = 20_000
 
 /**
  * Close the open segment now and wait until everything the walk owes has
  * landed (walkUnlanded false), the walk stopped (a refusal, STOP, an identity
- * switch), or `ms` passed. True when nothing was left unlanded. What a way
- * out of WALK waits on (afterWalkLands), and BOARD, LOG OUT and a page put
- * away (flushOnHide) start.
+ * switch), or `ms` passed. True when nothing was left unlanded. What BOARD
+ * waits on, inside its own press (hud/HyperspacePanel.tsx boardFromAnywhere),
+ * THE DRAIN's landing included, so a BOARD just after leaving WALK boards from
+ * where you stood: a mode switch never waits (exit, THE DRAIN).
  */
 export function flushWalk(ms: number = WALK_FLUSH_MS): Promise<boolean> {
-  if (!walkUnlanded()) return Promise.resolve(true)
-  useWalk.getState().settle()
+  const owing = (): boolean => walkUnlanded() || draining
+  if (!owing()) return Promise.resolve(true)
+  if (walkUnlanded()) useWalk.getState().settle()
   return new Promise((resolve) => {
     let finished = false
     const finish = (): void => {
@@ -3382,50 +3405,179 @@ export function flushWalk(ms: number = WALK_FLUSH_MS): Promise<boolean> {
       clearTimeout(timer)
       offWalk()
       offCs()
-      resolve(!walkUnlanded())
+      drainWatchers.delete(look)
+      resolve(!owing())
     }
-    const look = (): void => { if (!walkUnlanded()) finish() }
+    const look = (): void => { if (!owing()) finish() }
     const timer = setTimeout(finish, ms)
     const offWalk = useWalk.subscribe(look)
     const offCs = useCyberspace.subscribe(look)
+    drainWatchers.add(look)
     look()
   })
 }
 
-/** A way out of WALK waiting for the walk to land (afterWalkLands); walking on, leaving WALK or entering it drops it. */
-let afterLanding: (() => void) | null = null
-/** A waited way out going on now (afterWalkLands): it does not wait again, landed or not. */
-let leavingNow = false
+/**
+ * THE DRAIN: what the walk still owed when WALK was left by a mode switch
+ * (the mode button or ring, the pad's way back, TERRAIN), landed behind it. A mode toggle
+ * never refuses or waits (#1202): the switch is made at once, every time, and
+ * the walk's moves not yet on the chain, closed where you stood (exit), are
+ * proved, signed and published here afterwards, one after another, by the
+ * serial way a step takes when the lanes are empty (walkTo). They are kept as
+ * THE TAIL first, and the tail follows each landing, so a page closed
+ * meanwhile, a refusal, a declined signature or a move of your own that gets
+ * there first loses nothing: the next WALK on this chain lands what is left
+ * (resumeTail). Nothing is said on screen.
+ *
+ * | The drain meets | It |
+ * |---|---|
+ * | everything landed | drops the tail, done |
+ * | a step that did not land (refused, declined, cancelled) | stops; the tail keeps the rest |
+ * | WALK entered again | stops; WALK lands the rest from the tail (enter, resumeTail) |
+ * | a VIEW, BUILD, a spectation, history, the other plane | waits until you are back at your head in the plane it was walked in |
+ * | another identity or chain, or a move of the store's that does not settle | stops; the tail keeps the rest |
+ * | the head moved elsewhere (another move of yours, another device) | stops and drops the tail: it no longer follows on |
+ */
+interface Owed { pubkey: string; genesisId: string; plane: number; head: string; targets: Position[] }
+
+/** The drain running now, if any: a newer drain, or WALK entered, ends the one before. */
+let drainEpoch = 0
+let draining = false
+/** Told when a drain ends (flushWalk): its last landing comes before it is over. */
+const drainWatchers = new Set<() => void>()
+
+function drainOver(): void {
+  draining = false
+  for (const w of [...drainWatchers]) w()
+}
+
+/** How long a drain step waits for a move of the store's to finish (a cancel settling) before leaving it to the tail, ms. */
+const DRAIN_IDLE_WAIT_MS = 5_000
+/** How long a drain step's own proof, signature and landing may take before the drain leaves it to the tail, ms. */
+const DRAIN_STEP_MS = 10 * 60 * 1000
+
+/** Whether the walk's moves are still landing behind a switch (THE DRAIN). */
+export function walkDraining(): boolean {
+  return draining
+}
 
 /**
- * A way out of WALK (a mode switch, the pad's way back): with moves of yours
- * not yet on the chain, the open segment closes now, and `then` runs once
- * they have landed (flushWalk), so leaving WALK never drops the walk since
- * the last anchor, which is now up to ten seconds of it. Until 2026-12-18 a
- * way out dropped them (at most a segment of about 1.5 s then). True when
- * `then` waits; false when the caller goes on now: nothing is owed, a fall
- * or a ride is under way (they resolve or cancel as before), or a way out is
- * waiting already, when this second press leaves at once and drops what has
- * not landed, as a way out always did (a slow signer never traps you in
- * WALK). A step taken meanwhile (you walked on) drops the wait: you stay.
+ * What the walk owes, with the open segment closed where you stand: the
+ * queue, in order, from the head it was walked from. Null when nothing.
  */
-export function afterWalkLands(then: () => void): boolean {
-  if (leavingNow || !walkUnlanded() || fall !== null || ride !== null) return false
-  if (afterLanding !== null) { afterLanding = null; return false }
-  afterLanding = then
-  void flushWalk().then(() => {
-    if (afterLanding !== then || !useCyberspace.getState().walking) return
-    afterLanding = null
-    leavingNow = true
-    try { then() } finally { leavingNow = false }
+function owedNow(): Owed | null {
+  if (!walkUnlanded()) return null
+  clearSettle()
+  if (useWalk.getState().open !== null) closeOpen()
+  const cs = useCyberspace.getState()
+  const targets = useWalk.getState().queue.map((p) => ({ ...p }))
+  if (targets.length === 0 || !cs.genesisId || !cs.prevEventId) return null
+  return { pubkey: cs.identity.pubkey, genesisId: cs.genesisId, plane: cs.headPlane, head: cs.prevEventId, targets }
+}
+
+/** Whether the drain may take its next step: out of WALK, on the chain and plane it was walked in, at your head. */
+function drainMayGo(owed: Owed): boolean {
+  const cs = useCyberspace.getState()
+  return !cs.walking && cs.identity.pubkey === owed.pubkey && cs.genesisId === owed.genesisId &&
+    cs.headPlane === owed.plane && cs.plane === owed.plane && cs.atHead() && cs.spectate === null && cs.exploreIndex === null
+}
+
+/** Resolves true once nothing of the store's is working on a move, false after `ms` or once `alive` goes false. */
+function moveIdle(ms: number, alive: () => boolean): Promise<boolean> {
+  if (!moveBusy()) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    const finish = (v: boolean): void => { clearTimeout(timer); off(); resolve(v) }
+    const timer = setTimeout(() => finish(false), ms)
+    const off = useCyberspace.subscribe(() => {
+      if (!alive()) finish(false)
+      else if (!moveBusy()) finish(true)
+    })
   })
-  return true
+}
+
+/** Land `owed` behind the switch (THE DRAIN). Kept as the tail first, so nothing is lost if it never gets to run. */
+function drainOwed(owed: Owed): void {
+  const my = ++drainEpoch
+  draining = true
+  writeTail(owed)
+  void runDrain(owed, my).finally(() => { if (my === drainEpoch) drainOver() })
+}
+
+/** Resolves true once `ready`, false after `ms` or once `gone`. */
+function storeUntil(ready: () => boolean, gone: () => boolean, ms: number): Promise<boolean> {
+  if (gone()) return Promise.resolve(false)
+  if (ready()) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    const finish = (v: boolean): void => { clearTimeout(timer); off(); resolve(v) }
+    const timer = setTimeout(() => finish(false), ms)
+    const off = useCyberspace.subscribe(() => {
+      if (gone()) finish(false)
+      else if (ready()) finish(true)
+    })
+  })
+}
+
+async function runDrain(start: Owed, my: number): Promise<void> {
+  let owed = start
+  const alive = (): boolean => my === drainEpoch && drainMayGo(owed)
+  // Another key, another chain, or WALK again: the drain is over, and the tail keeps what is left.
+  const over = (): boolean => {
+    const cs = useCyberspace.getState()
+    return my !== drainEpoch || cs.walking || cs.identity.pubkey !== owed.pubkey || cs.genesisId !== owed.genesisId
+  }
+  for (;;) {
+    // Away from your head (a VIEW, BUILD, a spectation, history) or in the other plane: it waits until you are back.
+    if (!(await storeUntil(alive, over, DRAIN_STEP_MS))) return
+    let cs = useCyberspace.getState()
+    // A step of the lanes' that was on its way when WALK was left may have landed after all: the drain goes on after it.
+    if (cs.prevEventId !== owed.head) {
+      const at = owed.targets.findIndex((p) => samePosition(p, cs.position))
+      if (at < 0) { dropTail(); return }
+      owed = { ...owed, head: cs.prevEventId!, targets: owed.targets.slice(at + 1) }
+      writeTail(owed)
+    }
+    const target = owed.targets[0]
+    if (!target) { dropTail(); return }
+    if (!(await moveIdle(DRAIN_IDLE_WAIT_MS, alive))) { if (over() || alive()) return; continue }
+    if (!alive()) continue
+    cs = useCyberspace.getState()
+    const from = cs.position
+    const before = cs.prevEventId
+    await cs.walkTo(target, alive)
+    // walkTo is back once the proof is under way: its landing (proof, signature, relays) is waited for here.
+    await moveIdle(DRAIN_STEP_MS, () => my === drainEpoch)
+    const now = useCyberspace.getState()
+    if (now.prevEventId === before || !samePosition(now.position, target)) {
+      // Not landed: no word of it on screen (the words a COMMIT's failure leaves say to commit again, and this was no
+      // press of yours). The tail keeps it for the next WALK, which says what stands in the way if it still does.
+      if (now.proof.status === 'infeasible' && now.proof.message !== null && !moveBusy() && now.proof !== cs.proof) {
+        useCyberspace.setState({ proof: { ...now.proof, status: 'idle', message: null } })
+      }
+      // Left your head while it was checked (a VIEW, BUILD): tried again once you are back. Refused or declined: the tail.
+      if (!over() && !alive() && now.prevEventId === before) continue
+      return
+    }
+    if (my !== drainEpoch) return
+    // The cursor left at your head (stop) follows you on, so HOP aims from where you stand; one aimed meanwhile stays.
+    if (samePosition(now.cursor, from)) useCyberspace.setState({ cursor: { ...now.position } })
+    owed = { ...owed, head: now.prevEventId!, targets: owed.targets.slice(1) }
+    if (owed.targets.length === 0) { dropTail(); return }
+    writeTail(owed)
+  }
+}
+
+/** The drain stops where it is (WALK entered again): what it had not landed is in the tail. True when one was running. */
+function abortDrain(): boolean {
+  const was = draining
+  drainEpoch++
+  if (was) drainOver()
+  return was
 }
 
 /**
  * The page put away (hidden, or closing): the open segment closes now, so its
  * proof starts at once instead of after WALK_SETTLE_MS of stillness, and a
- * tab that stays alive in the background lands it (store/walkTail.ts keeps
+ * tab that stays alive in the background lands it (THE TAIL, below, keeps
  * what is still owed for the next visit, in case it does not).
  */
 export function flushOnHide(): void {
@@ -3435,9 +3587,11 @@ export function flushOnHide(): void {
 }
 
 /**
- * THE TAIL: what the walk still owed when the page was put away, kept on this
- * device, so a page closed before its last anchor landed (a proof takes a
- * moment; a closing page gives none) loses no movement. The next WALK on this
+ * THE TAIL: what the walk still owed when the page was put away, when WALK
+ * was left (THE DRAIN keeps it as it lands), or when its key was switched or
+ * logged out of, kept on this device, so a page closed before its last
+ * anchor landed (a proof takes a moment; a closing page gives none), or a
+ * drain that could not finish, loses no movement. The next WALK on this
  * chain, from where it stood, queues those anchors again and lands them
  * (resumeTail), as if the page had stayed open. Each was a clear,
  * affordable hop from the one before it when it was walked.
@@ -3445,8 +3599,9 @@ export function flushOnHide(): void {
  * One record, the newest, for one chain: its key, its spawn, its plane, the
  * head it was walked from, and the anchors in order. Kept in localStorage
  * because a closing page can still write that, and only that, for certain.
- * Gone once it is resumed, once the walk that wrote it has landed everything,
- * or after TAIL_MAX_AGE_MS.
+ * Gone once it is resumed by WALK under its own key, once the walk or the
+ * drain that wrote it has landed everything, or after TAIL_MAX_AGE_MS.
+ * Another key's WALK leaves it alone.
  */
 export const TAIL_KEY = 'onosendai:walk-tail'
 /** How long a tail is kept for the next visit, ms. */
@@ -3454,27 +3609,41 @@ export const TAIL_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
 interface Tail { pubkey: string; genesisId: string; plane: number; head: string; targets: Array<[string, string, string]>; t: number }
 
-/** Whether this page wrote the tail on record: only then does its landing clear it. */
+/** Whether this page wrote the tail on record, and for which key: only then does its landing clear it. */
 let tailSaved = false
+let tailOwner: string | null = null
+/** WALK entering, about to resume the tail: its reset of the queue is not the walk landing everything. */
+let tailHeld = false
 
 function tailStorage(): Storage | null {
   try { return typeof localStorage !== 'undefined' ? localStorage : null } catch { return null }
 }
 
+function writeTail(owed: Owed): void {
+  const store = tailStorage()
+  if (!store || owed.targets.length === 0) return
+  const tail: Tail = { pubkey: owed.pubkey, genesisId: owed.genesisId, plane: owed.plane, head: owed.head, targets: owed.targets.map((p) => [p.x.toString(), p.y.toString(), p.z.toString()]), t: Date.now() }
+  try { store.setItem(TAIL_KEY, JSON.stringify(tail)); tailSaved = true; tailOwner = owed.pubkey } catch { /* full or refused: nothing kept, as before */ }
+}
+
+/** What the walk owes now, as `cs` has the chain (walkUnlanded): the queue and the open segment's end. */
+function owedOf(cs: { identity: { pubkey: string }; genesisId: string | null; prevEventId: string | null; headPlane: number }): Owed | null {
+  const w = useWalk.getState()
+  const targets = [...w.queue, ...(w.open ? [w.open.end] : [])].map((p) => ({ ...p }))
+  if (targets.length === 0 || !cs.genesisId || !cs.prevEventId) return null
+  return { pubkey: cs.identity.pubkey, genesisId: cs.genesisId, plane: cs.headPlane, head: cs.prevEventId, targets }
+}
+
 /** Keep what the walk owes now (walkUnlanded), or nothing. */
 export function saveTail(): void {
-  const store = tailStorage()
-  if (!store || !walkUnlanded()) return
-  const cs = useCyberspace.getState()
-  const w = useWalk.getState()
-  const targets = [...w.queue, ...(w.open ? [w.open.end] : [])]
-  if (targets.length === 0 || !cs.genesisId || !cs.prevEventId) return
-  const tail: Tail = { pubkey: cs.identity.pubkey, genesisId: cs.genesisId, plane: cs.headPlane, head: cs.prevEventId, targets: targets.map((p) => [p.x.toString(), p.y.toString(), p.z.toString()]), t: Date.now() }
-  try { store.setItem(TAIL_KEY, JSON.stringify(tail)); tailSaved = true } catch { /* full or refused: nothing kept, as before */ }
+  if (!walkUnlanded()) return
+  const owed = owedOf(useCyberspace.getState())
+  if (owed) writeTail(owed)
 }
 
 function dropTail(): void {
   tailSaved = false
+  tailOwner = null
   try { tailStorage()?.removeItem(TAIL_KEY) } catch { /* nothing to drop */ }
 }
 
@@ -3488,12 +3657,14 @@ function resumeTail(): void {
   let raw: string | null = null
   try { raw = store?.getItem(TAIL_KEY) ?? null } catch { raw = null }
   if (!raw) return
-  dropTail()
   let tail: Tail
-  try { tail = JSON.parse(raw) as Tail } catch { return }
+  try { tail = JSON.parse(raw) as Tail } catch { dropTail(); return }
   const cs = useCyberspace.getState()
-  if (!Array.isArray(tail?.targets) || Date.now() - tail.t > TAIL_MAX_AGE_MS) return
-  if (tail.pubkey !== cs.identity.pubkey || tail.genesisId !== cs.genesisId || tail.plane !== cs.headPlane || cs.plane !== cs.headPlane) return
+  if (!Array.isArray(tail?.targets) || Date.now() - tail.t > TAIL_MAX_AGE_MS) { dropTail(); return }
+  // Another key's (logged out of, or switched from): kept for when it walks again.
+  if (tail.pubkey !== cs.identity.pubkey) return
+  dropTail()
+  if (tail.genesisId !== cs.genesisId || tail.plane !== cs.headPlane || cs.plane !== cs.headPlane) return
   let targets: Position[]
   try { targets = tail.targets.map(([x, y, z]) => ({ x: BigInt(x), y: BigInt(y), z: BigInt(z) })) } catch { return }
   const landed = cs.prevEventId === tail.head ? -1 : targets.findIndex((p) => samePosition(p, cs.position))
@@ -3506,7 +3677,11 @@ function resumeTail(): void {
 }
 
 // The page that wrote the tail landed everything after all (it stayed open in the background): it is not owed any more.
-useWalk.subscribe(() => { if (tailSaved && useCyberspace.getState().walking && !walkUnlanded()) dropTail() })
+// Only the walk of the key that wrote it, and never while THE DRAIN carries it (it drops it itself).
+useWalk.subscribe(() => {
+  const cs = useCyberspace.getState()
+  if (tailSaved && !draining && !tailHeld && cs.walking && tailOwner === cs.identity.pubkey && !walkUnlanded()) dropTail()
+})
 
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushOnHide() })

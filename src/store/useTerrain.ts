@@ -737,7 +737,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     clearTimeout(messageTimer)
     if (opts?.keepWalking) zoomBefore = null
     else {
-      if (useCyberspace.getState().walking) useWalk.getState().exit()
+      // Out of TERRAIN is a mode switch: what the walk owes lands behind it (useWalk THE DRAIN).
+      if (useCyberspace.getState().walking) useWalk.getState().exit({ land: true })
       if (opts?.keepZoom) zoomBefore = null
       else restoreZoom()
     }

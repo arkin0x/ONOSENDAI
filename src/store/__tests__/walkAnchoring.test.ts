@@ -8,11 +8,12 @@
  * - every published hop is clear of every wall (DECK-0003 §1.12), affordable,
  *   on one whole chain, each proved from where the one before it landed;
  * - a jump closes the walk where it leaves the floor, and lands in one hop;
- * - leaving WALK, BOARD, LOG OUT and a page put away land the last anchor
- *   first (afterWalkLands, flushWalk, flushOnHide; a second press of a way
- *   out leaves at once), and a page closed before
- *   it landed keeps what it owed for the next WALK on the same chain (the
- *   tail).
+ * - a mode switch out of WALK is made at once, every time (#1202): the open
+ *   segment closes where you stood and lands behind the switch (THE DRAIN),
+ *   kept as THE TAIL until it has; a drain that does not finish, WALK
+ *   entered again, an identity switched or logged out of, and a page put
+ *   away keep what is owed for the next WALK on the same chain; BOARD waits
+ *   for it inside its own press (flushWalk).
  */
 import { provedFor } from '../fixtures/provedHop'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -51,7 +52,8 @@ import { tickFall, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { clearWalls, sightLine, wallItemsAt, wallsBuilt } from '../walkWalls'
-import { TAIL_KEY, WALK_SETTLE_MS, afterWalkLands, flushOnHide, flushWalk, segmentAffordable, walkUnlanded } from '../useWalk'
+import { TAIL_KEY, WALK_SETTLE_MS, flushOnHide, flushWalk, segmentAffordable, walkDraining, walkUnlanded } from '../useWalk'
+import { useToast } from '../useToast'
 import { ANCHOR_EVERY_MS } from '../../lib/walkAnchor'
 import { currentPadMode, switchMode } from '../padMode'
 import { resetFluid, tickFluid } from '../walkFluid'
@@ -257,58 +259,125 @@ describe('when a walk publishes', () => {
 })
 
 describe('nothing walked is lost on the way out', () => {
-  it('a mode switch out of WALK lands the open segment first, then leaves', async () => {
+  /** Walk a little and let go, the open segment still open. Where you stand. */
+  async function walkAndStand(): Promise<Position> {
     await enter([FLOOR])
     walkKeyDown(key('KeyW'))
     walkFor(1_500, 0)
     walkKeyUp('KeyW')
     for (let t = 0; t < 300; t += 16) frame(16)
-    const here = { ...useCyberspace.getState().cursor }
     expect(useWalk.getState().open).not.toBeNull()
     expect(walkUnlanded()).toBe(true)
+    expect(posted).toHaveLength(0)
+    return { ...useCyberspace.getState().cursor }
+  }
+
+  it('a mode switch out of WALK is made at once, and the open segment lands behind it, with no word', async () => {
+    const here = await walkAndStand()
+    useToast.setState({ toast: null })
     switchMode('hop')
-    // Still in WALK until the anchor lands: the open segment closed at once.
-    expect(useCyberspace.getState().walking).toBe(true)
-    expect(useWalk.getState().open).toBeNull()
-    await vi.waitFor(() => expect(posted).toHaveLength(1))
-    await useCyberspace.getState().applyProofMessage(done(posted[0]))
-    await vi.waitFor(() => expect(useCyberspace.getState().walking).toBe(false))
+    // At once: out of WALK, in HOP, before anything is proved.
+    expect(useCyberspace.getState().walking).toBe(false)
     expect(currentPadMode()).toBe('hop')
-    expect(useCyberspace.getState().position).toEqual(here)
+    expect(walkDraining()).toBe(true)
+    // Kept on this device until it lands.
+    expect(JSON.parse(localStorage.getItem(TAIL_KEY)!).targets).toHaveLength(1)
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    expect(posted[0].from).toEqual(start)
+    expect(posted[0].to).toEqual(here)
+    await useCyberspace.getState().applyProofMessage(done(posted[0]))
+    await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(here))
+    await vi.waitFor(() => expect(walkDraining()).toBe(false))
+    expect(currentPadMode()).toBe('hop')
+    // HOP aims from where you stand, nothing is lined up, and nothing was said.
+    expect(useCyberspace.getState().cursor).toEqual(here)
+    expect(localStorage.getItem(TAIL_KEY)).toBeNull()
+    expect(useToast.getState().toast).toBeNull()
+    hopsHold()
   })
 
-  it('pressed again while it waits, a way out leaves at once (a slow signer never traps you in WALK)', async () => {
-    await enter([FLOOR])
-    walkKeyDown(key('KeyW'))
-    walkFor(1_000, 0)
-    walkKeyUp('KeyW')
+  it('out of WALK into VIEW, it waits until you are back at your head, then lands', async () => {
+    const here = await walkAndStand()
+    switchMode('view')
+    expect(useCyberspace.getState().walking).toBe(false)
+    expect(currentPadMode()).toBe('view')
+    for (let t = 0; t < 500; t += 50) { frame(50); await Promise.resolve() }
+    expect(posted).toHaveLength(0)
+    expect(walkDraining()).toBe(true)
     switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    await useCyberspace.getState().applyProofMessage(done(posted[0]))
+    await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(here))
+    await vi.waitFor(() => expect(walkDraining()).toBe(false))
+    expect(localStorage.getItem(TAIL_KEY)).toBeNull()
+  })
+
+  it('pressed twice, a way out is still at once each time: nothing waits on the anchor', async () => {
+    const here = await walkAndStand()
+    switchMode('hop')
+    expect(useCyberspace.getState().walking).toBe(false)
+    switchMode('walk')
     expect(useCyberspace.getState().walking).toBe(true)
     switchMode('hop')
     expect(useCyberspace.getState().walking).toBe(false)
     expect(currentPadMode()).toBe('hop')
-    // What had not landed was dropped, as a way out always did.
-    expect(useCyberspace.getState().position).toEqual(start)
+    // The walk's anchor still lands, once.
+    await vi.waitFor(() => expect(posted.length).toBeGreaterThan(0))
+    await useCyberspace.getState().applyProofMessage(done(posted[posted.length - 1]))
+    await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(here))
+    expect(useCyberspace.getState().events).toHaveLength(2)
   })
 
-  it('walking on while that waits keeps you in WALK', async () => {
-    await enter([FLOOR])
-    walkKeyDown(key('KeyW'))
-    walkFor(800, 0)
-    let left = false
-    expect(afterWalkLands(() => { left = true })).toBe(true)
-    walkFor(800, 90)
+  it('WALK entered again while it lands takes over what is owed (the tail)', async () => {
+    const here = await walkAndStand()
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    posted.length = 0
+    useWalk.getState().enter()
+    expect(walkDraining()).toBe(false)
+    expect(useWalk.getState().queue).toEqual([here])
     await landAll()
-    expect(left).toBe(false)
-    expect(useCyberspace.getState().walking).toBe(true)
+    expect(useCyberspace.getState().position).toEqual(here)
+    expect(useCyberspace.getState().events).toHaveLength(2)
+    expect(localStorage.getItem(TAIL_KEY)).toBeNull()
   })
 
-  it('flushWalk (BOARD, LOG OUT) closes the open segment and resolves once it has landed', async () => {
-    await enter([FLOOR])
-    walkKeyDown(key('KeyW'))
-    walkFor(1_000, 0)
-    walkKeyUp('KeyW')
-    const here = { ...useCyberspace.getState().cursor }
+  it('a drain step that does not land keeps what is owed; the next WALK on the chain lands it', async () => {
+    const here = await walkAndStand()
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    // Cancelled (X, a declined signature): nothing lands, and nothing is said.
+    useCyberspace.getState().cancel()
+    await vi.waitFor(() => expect(walkDraining()).toBe(false))
+    expect(useCyberspace.getState().position).toEqual(start)
+    expect(localStorage.getItem(TAIL_KEY)).not.toBeNull()
+    posted.length = 0
+    useWalk.getState().enter()
+    expect(useWalk.getState().queue).toEqual([here])
+    await landAll()
+    expect(useCyberspace.getState().position).toEqual(here)
+  })
+
+  it('an identity switched or logged out of keeps what its walk owed under its own key, and waits on nothing', async () => {
+    await walkAndStand()
+    const mine = useCyberspace.getState().identity
+    useCyberspace.setState({ identity: { pubkey: 'b'.repeat(64), npub: 'npub1other' } })
+    const kept = JSON.parse(localStorage.getItem(TAIL_KEY)!)
+    expect(kept.pubkey).toBe(mine.pubkey)
+    expect(kept.targets).toHaveLength(1)
+    expect(useWalk.getState().open).toBeNull()
+    // Another key's WALK leaves it alone.
+    useWalk.getState().exit()
+    useWalk.getState().enter()
+    expect(useWalk.getState().queue).toEqual([])
+    expect(localStorage.getItem(TAIL_KEY)).not.toBeNull()
+    useWalk.getState().exit()
+    useCyberspace.setState({ identity: mine })
+    localStorage.removeItem(TAIL_KEY)
+  })
+
+  it('flushWalk (BOARD) closes the open segment and resolves once it has landed; after a switch, once the drain has', async () => {
+    let here = await walkAndStand()
     let done1: boolean | null = null
     void flushWalk().then((v) => { done1 = v })
     expect(useWalk.getState().open).toBeNull()
@@ -318,6 +387,21 @@ describe('nothing walked is lost on the way out', () => {
     expect(useCyberspace.getState().position).toEqual(here)
     // Nothing owed: at once.
     await expect(flushWalk()).resolves.toBe(true)
+    // Out of WALK with the drain landing: BOARD waits for it.
+    walkKeyDown(key('KeyW'))
+    walkFor(1_500, 0)
+    walkKeyUp('KeyW')
+    for (let t = 0; t < 300; t += 16) frame(16)
+    here = { ...useCyberspace.getState().cursor }
+    const n = posted.length
+    switchMode('hop')
+    let done2: boolean | null = null
+    void flushWalk().then((v) => { done2 = v })
+    await vi.waitFor(() => expect(posted.length).toBe(n + 1))
+    expect(done2).toBeNull()
+    await useCyberspace.getState().applyProofMessage(done(posted[n]))
+    await vi.waitFor(() => expect(done2).toBe(true))
+    expect(useCyberspace.getState().position).toEqual(here)
   })
 
   it('a page put away closes the segment and keeps what it owes; closed before it landed, the next WALK on the chain lands it', async () => {

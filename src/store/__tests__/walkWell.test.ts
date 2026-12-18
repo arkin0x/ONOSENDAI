@@ -476,8 +476,9 @@ describe('footsteps on plain ground, fluid WALK (review of #1345)', () => {
     const { due, dropped } = stepsWalking(2000)
     const now = rel(start)
     const walked = Math.abs(now[2] - from[2])
-    // Down several stairs.
+    // Down several stairs, the feet in the air between them (the in-air path is the one walked).
     expect(from[1] - now[1]).toBeGreaterThanOrEqual(3)
+    expect(dropped).toBeGreaterThan(0)
     expect(due).toBeGreaterThanOrEqual(Math.floor(walked / 5))
     expect(due).toBeLessThanOrEqual(Math.ceil(walked / 5) + 1)
   })

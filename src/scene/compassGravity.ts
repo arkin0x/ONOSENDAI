@@ -90,12 +90,14 @@ export function compassGravityFrom(i: CompassGravityIn, out: CompassGravity): Co
   let most = 0
   let locked = false
   for (let k = 0; k < n; k++) { if (w.pull[k] > most) most = w.pull[k]; if (w.slot[k] === i.locked) locked = true }
+  const range = locked ? OTHERS_LOCKED : FREE
+  const lo = range[0]
+  const hi = range[1]
   for (let k = 0; k < n; k++) {
     for (let c = 0; c < 3; c++) { out.ballDir[3 * k + c] = w.dir[3 * k + c]; out.ballAt[3 * k + c] = w.at[3 * k + c] }
     const share = most > 0 ? w.pull[k] / most : 1
     const mine = locked && w.slot[k] === i.locked
     out.ballLocked[k] = mine ? 1 : 0
-    const [lo, hi] = locked ? OTHERS_LOCKED : FREE
     out.ballWeight[k] = mine ? BALL_LOCKED : lo + (hi - lo) * share
   }
   out.balls = n

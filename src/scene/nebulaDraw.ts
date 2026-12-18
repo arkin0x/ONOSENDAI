@@ -276,6 +276,8 @@ export function puffMaterial(scale: number, radius: number): ShaderMaterial {
       uDistance: { value: new Vector2(radius, FAR_DIM) },
       // The scene's fog (near, far), straight out from the camera; none, far beyond anything, where the scene has none.
       uFog: { value: new Vector2(NO_FOG, NO_FOG * 2) },
+      // 1: the composites lay the fog on after their shoulder (a half-float buffer); 0: each puff takes it (8-bit).
+      uFogLate: { value: 1 },
       // Cells from the camera: thinnest within x, whole from y, and how thin (PUFF_VERTEX); VIEW's or WALK's, each frame.
       uNearFade: { value: new Vector3(...NEAR_VIEW) },
       // Cells from the volume's middle, where your cursor is (NEBULA_CLEAR).
@@ -318,6 +320,9 @@ export function compositeMaterial(target: WebGLRenderTarget, scale: number, lowP
       uFloor: { value: lowPrecision ? new Color(BG) : new Color(0, 0, 0) },
       // The ball the puffs fade out by, and a little for a merged puff's reach past it.
       uBallRadius: { value: radius * 1.15 },
+      // The scene's fog, after the shoulder (FOG_GLSL; drawNebulaBuffer shares the puffs'); in an 8-bit buffer the puffs take it instead.
+      uFog: { value: new Vector2(NO_FOG, NO_FOG * 2) },
+      uFogLate: { value: lowPrecision ? 0 : 1 },
     },
     depthTest: false,
     depthWrite: false,
@@ -348,6 +353,9 @@ export function frontMaterial(target: WebGLRenderTarget, scale: number, radius: 
       uFront: { value: NEBULA_FRONT },
       uResolution: { value: new Vector2(1, 1) },
       uBallRadius: { value: radius * 1.15 },
+      // Half-float buffers only, so always after the shoulder (FOG_GLSL).
+      uFog: { value: new Vector2(NO_FOG, NO_FOG * 2) },
+      uFogLate: { value: 1 },
     },
     transparent: true,
     depthTest: true,
@@ -427,7 +435,7 @@ export function disposeNebulaRig(rig: NebulaRig): void {
 const KEEP_FRONTED = 1 - NEBULA_FRONT
 
 /** Uniforms every level's puffs take from the volume's own material, so a frame sets them once (all but uShell). */
-const SHARED_UNIFORMS = ['uTime', 'uNow', 'uNearFade', 'uCentre', 'uFog'] as const
+const SHARED_UNIFORMS = ['uTime', 'uNow', 'uNearFade', 'uCentre', 'uFog', 'uFogLate'] as const
 
 /** A far level's puff material: its own shell, everything else the volume's own (SHARED_UNIFORMS, and the same values otherwise). */
 function levelMaterial(own: ShaderMaterial, scale: number, radius: number): ShaderMaterial {
@@ -496,7 +504,12 @@ export function drawNebulaBuffer(
     const scale = low ? LOW_PRECISION_SCALE : 1
     const target = new WebGLRenderTarget(w, h, { type, depthBuffer: false, stencilBuffer: false, magFilter: LinearFilter, minFilter: LinearFilter, generateMipmaps: false })
     const own = puffMaterial(scale, rig.radius)
-    rig.gpu = { target, puffs: own, levels: [own], composite: compositeMaterial(target, scale, low, rig.radius), front: frontMaterial(target, scale, rig.radius), type, low, scale }
+    own.uniforms.uFogLate.value = low ? 0 : 1
+    const laid = compositeMaterial(target, scale, low, rig.radius)
+    const over = frontMaterial(target, scale, rig.radius)
+    // The scene's fog, one uniform for the puffs and both composites, so a frame sets it once.
+    laid.uniforms.uFog = over.uniforms.uFog = own.uniforms.uFog
+    rig.gpu = { target, puffs: own, levels: [own], composite: laid, front: over, type, low, scale }
   }
   const g = rig.gpu
   if (g.target.width !== w || g.target.height !== h) g.target.setSize(w, h)

@@ -125,6 +125,21 @@ export function nebulaShown(c: readonly [number, number, number], exposure: numb
   return [c[0] * k, c[1] * k, c[2] * k]
 }
 
+/**
+ * The scene's fog over the cloud, after the composites' shoulder (uFogLate): at the cloud's light-weighted harmonic
+ * mean depth (the buffer's alpha over its light, as the front composite's), out along the texel's own sight line
+ * (vRay: the projection's x and y scale), so by straight-line distance as the scene's. Laid on after the shoulder, it
+ * darkens a thick cloud as much as a thin one (before it, a dense core would stay as bright to the fog's end). `fogged`
+ * from `c` (the buffer, rgba); 1 in an 8-bit buffer, where each puff takes the fog itself.
+ */
+const FOG_GLSL = /* glsl */ `
+    float fogged = 1.0;
+    if (uFogLate > 0.5 && c.a > 0.0) {
+      vec2 ndc = gl_FragCoord.xy / uResolution * 2.0 - 1.0;
+      float along = (c.r + c.g + c.b) / c.a * length(vec3(ndc / vRay, 1.0));
+      fogged = 1.0 - smoothstep(uFog.x, uFog.y, along);
+    }`
+
 /** The composites' shoulder and pale lift, as nebulaShown: `shown` from `c` and `m`, its brightest channel. */
 const SHOWN_GLSL = /* glsl */ `
     float lo = min(c.r, min(c.g, c.b));
@@ -480,6 +495,7 @@ export const PUFF_VERTEX = /* glsl */ `
   uniform vec4 uShell;
   uniform vec3 uCentre;
   uniform vec2 uFog;
+  uniform float uFogLate;
   uniform vec2 uDistance;
   uniform float uFarKeep;
   uniform float uFade;
@@ -531,8 +547,11 @@ export const PUFF_VERTEX = /* glsl */ `
     // The middle of the volume is where you are (the cursor, WALK's avatar): a cloud there thins, so it never
     // washes them out (x: thinnest within, y: whole from, z: how thin).
     fade *= mix(uClear.z, 1.0, smoothstep(uClear.x, uClear.y, rim));
-    // The scene's fog, by straight-line distance as the scene's (radialFog.ts): darker, never another colour.
-    fade *= 1.0 - smoothstep(uFog.x, uFog.y, length(mv.xyz));
+    // The scene's fog, by straight-line distance as the scene's (radialFog.ts): darker, never another colour. In a
+    // half-float buffer the composites lay it on after their shoulder (uFogLate, FOG_GLSL), so a thick cloud darkens as
+    // much as a thin one; here it only drops a puff the fog has wholly hidden.
+    float fogged = 1.0 - smoothstep(uFog.x, uFog.y, length(mv.xyz));
+    fade *= mix(fogged, 1.0, uFogLate);
 
     // Light by tier, between whole tiers for a merged group's mean.
     float lo = floor(level);
@@ -550,7 +569,7 @@ export const PUFF_VERTEX = /* glsl */ `
 
     // No light at all: the quad collapses and costs no pixels; so does a far puff left out when the far cloud is all
     // round (nebulaDraw FAR_BUDGET), each by its own seed.
-    float r = light > 0.002 && fract(seed * 91.7) < uFarKeep ? radius : 0.0;
+    float r = light * fogged > 0.002 && fract(seed * 91.7) < uFarKeep ? radius : 0.0;
     mv.xy += position.xy * r;
     vCorner = position.xy;
 
@@ -616,9 +635,12 @@ export const COMPOSITE_VERTEX = /* glsl */ `
   uniform float uBallRadius;
   // The projection's depth terms, for the front composite's depth (the fragment stage has no projectionMatrix).
   varying vec4 vProj;
+  // Its x and y scale, for a texel's sight line (FOG_GLSL).
+  varying vec2 vRay;
 
   void main() {
     vProj = vec4(projectionMatrix[2][2], projectionMatrix[3][2], projectionMatrix[2][3], projectionMatrix[3][3]);
+    vRay = vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
     vec3 c = (modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
     float d = length(c);
     float r = uBallRadius;
@@ -643,15 +665,19 @@ export const COMPOSITE_FRAGMENT = /* glsl */ `
   uniform vec2 uResolution;
   uniform vec3 uFloor;
   uniform float uMark;
+  uniform vec2 uFog;
+  uniform float uFogLate;
+  varying vec2 vRay;
 
   void main() {
-    vec3 c = texture2D(uNebula, gl_FragCoord.xy / uResolution).rgb;
+    vec4 c = texture2D(uNebula, gl_FragCoord.xy / uResolution);
     // The shoulder on the brightest channel, the same scale on all three, so a thick cloud keeps its hue instead of
     // going white; lifted where the colour is pale (nebulaShown).
     float m = max(c.r, max(c.g, c.b));
 ${SHOWN_GLSL};
+${FOG_GLSL}
     // uKeep: what the front composite does not add back in the open (1 - NEBULA_FRONT; 1 where there is no front composite).
-    shown *= uOn * uKeep;
+    shown *= fogged * uOn * uKeep;
     float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
     shown = max(shown + grain * (1.0 / 255.0) * step(0.004, max(shown.r, max(shown.g, shown.b))), 0.0);
     // Its alpha: a mark too small for the bloom to see (it reads alpha under
@@ -682,7 +708,10 @@ export const COMPOSITE_FRONT_FRAGMENT = /* glsl */ `
   uniform float uOn;
   uniform float uFront;
   uniform vec2 uResolution;
+  uniform vec2 uFog;
+  uniform float uFogLate;
   varying vec4 vProj;
+  varying vec2 vRay;
 
   void main() {
     vec4 c = texture2D(uNebula, gl_FragCoord.xy / uResolution);
@@ -693,7 +722,8 @@ export const COMPOSITE_FRONT_FRAGMENT = /* glsl */ `
     float z = -vProj.x * depth + vProj.y;
     float w = -vProj.z * depth + vProj.w;
     gl_FragDepth = clamp((z / w) * 0.5 + 0.5, 0.0, 1.0);
-${SHOWN_GLSL} * uFront;
+${FOG_GLSL}
+${SHOWN_GLSL} * fogged * uFront;
     gl_FragColor = vec4(shown, 0.0);
   }
 `

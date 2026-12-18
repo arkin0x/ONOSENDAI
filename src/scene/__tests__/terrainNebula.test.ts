@@ -12,7 +12,7 @@ import inspector from 'node:inspector'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Camera, Color, InstancedBufferGeometry, Mesh, MeshBasicMaterial, UnsignedByteType, HalfFloatType, Vector2, Vector4, type ShaderMaterial, type WebGLRenderTarget } from 'three'
 import {
-  buildNebulaPuffs, COMPOSITE_FRAGMENT, COMPOSITE_FRONT_FRAGMENT, hash01, JITTER, makeNoise, MERGED_GROW, MERGED_LIGHT, NEBULA_COLOURS, NEBULA_PUFFS, NEBULA_TIERS,
+  buildNebulaPuffs, COMPOSITE_FRAGMENT, COMPOSITE_FRONT_FRAGMENT, COMPOSITE_VERTEX, hash01, JITTER, makeNoise, MERGED_GROW, MERGED_LIGHT, NEBULA_COLOURS, NEBULA_PUFFS, NEBULA_TIERS,
   nebulaColour, nebulaImmersion, nebulaShown, nebulaSide, nebulaTier, NOISE_SIZE, PALE_FROM, PALE_GLOW, PALE_LIFT, PALE_REF, PUFF_STRIDE, PUFF_VERTEX, tierDepth,
 } from '../nebulaPuffs'
 import {
@@ -442,7 +442,7 @@ describe('the far cloud (owner, 2026-12-16: "I\'d like to see them from a greate
     expect(farKeep(FAR_BUDGET)).toBe(1)
     expect(farKeep(FAR_BUDGET * 4)).toBeCloseTo(0.25, 9)
     // Left out by its own seed (a collapsed quad, no pixels), its light untouched.
-    expect(PUFF_VERTEX).toContain('float r = light > 0.002 && fract(seed * 91.7) < uFarKeep ? radius : 0.0;')
+    expect(PUFF_VERTEX).toContain('float r = light * fogged > 0.002 && fract(seed * 91.7) < uFarKeep ? radius : 0.0;')
     expect(PUFF_VERTEX).not.toMatch(/fade \*?=[^;]*uFarKeep/)
     const rig = newNebulaRig(R)
     const { gl } = fakeRenderer(undefined, true, false)
@@ -680,13 +680,40 @@ describe('a frame of the nebula', () => {
       expect((u.uShell.value as Vector4).toArray()).toEqual(shellOf(l, 3, R, new Vector4()).toArray())
       expect(u.uCentre.value.toArray()).toEqual([4, 5, 6])
       expect(u.uFog.value.toArray()).toEqual([80, 250])
+      // A half-float buffer: the composites lay the fog on, after their shoulder.
+      expect(u.uFogLate.value).toBe(1)
     }
+    expect(g.composite.uniforms.uFog.value.toArray()).toEqual([80, 250])
+    expect(g.front.uniforms.uFog.value.toArray()).toEqual([80, 250])
+    expect([g.composite.uniforms.uFogLate.value, g.front.uniforms.uFogLate.value]).toEqual([1, 1])
     expect(new Set([puffs.material, far1.material, far3.material]).size).toBe(3)
     expect(g.composite.uniforms.uBallRadius.value).toBe(ballOf(3, R))
     // No fog in the scene: nothing darkened by it.
     drawNebulaBuffer(rig, gl, new Camera(), 0, [puffs], composite, 30)
     expect(g.puffs.uniforms.uFog.value.x).toBeGreaterThan(1e6)
+    expect(g.composite.uniforms.uFog.value.x).toBeGreaterThan(1e6)
     expect(g.composite.uniforms.uBallRadius.value).toBe(ballOf(0, R))
+  })
+
+  it('lays the fog on after the shoulder, so a thick cloud darkens in it as much as a thin one, and keeps its hue', () => {
+    // The puffs only drop what the fog wholly hides, where the buffer is half-float; an 8-bit one has them take it.
+    const body = PUFF_VERTEX.slice(PUFF_VERTEX.indexOf('void main()'))
+    expect(body).toContain('float fogged = 1.0 - smoothstep(uFog.x, uFog.y, length(mv.xyz));')
+    expect(body).toContain('fade *= mix(fogged, 1.0, uFogLate);')
+    expect(body).toContain('light * fogged > 0.002')
+    // Both composites take the same share of it, at the cloud's mean depth out along the texel's sight line, so in the
+    // open the two still sum to the whole cloud, and all three channels alike.
+    for (const f of [COMPOSITE_FRAGMENT, COMPOSITE_FRONT_FRAGMENT]) {
+      expect(f).toContain('float along = (c.r + c.g + c.b) / c.a * length(vec3(ndc / vRay, 1.0));')
+      expect(f).toContain('fogged = 1.0 - smoothstep(uFog.x, uFog.y, along);')
+    }
+    expect(COMPOSITE_FRAGMENT).toContain('shown *= fogged * uOn * uKeep;')
+    expect(COMPOSITE_FRONT_FRAGMENT).toContain('* fogged * uFront;')
+    expect(COMPOSITE_VERTEX).toContain('vRay = vec2(projectionMatrix[0][0], projectionMatrix[1][1]);')
+    // Why: through the shoulder, a dense core the fog leaves half its light would show barely dimmer.
+    const core = nebulaColour(4, -1)
+    const dense = (light: number) => Math.max(...nebulaShown([core[0] * light, core[1] * light, core[2] * light], NEBULA_EXPOSURE, NEBULA_LEVEL))
+    expect(dense(4) / dense(8)).toBeGreaterThan(0.9)
   })
 
   it('with no shard or block drawn, draws no front composite: the first carries the whole cloud', () => {
@@ -835,6 +862,8 @@ describe('a frame of the nebula', () => {
     expect(rig.gpu!.composite.uniforms.uMark.value).toBe(0)
     expect((rig.gpu!.composite.uniforms.uFloor.value as Color).getHex()).toBe(new Color(BG).getHex())
     expect(rig.gpu!.puffs.uniforms.uLight.value).toEqual(NEBULA_PUFFS.map((p) => p.light * LOW_PRECISION_SCALE))
+    // Nor the cloud's depth for the fog: each puff takes the fog itself.
+    expect([rig.gpu!.puffs.uniforms.uFogLate.value, rig.gpu!.composite.uniforms.uFogLate.value]).toEqual([0, 0])
     // Its alpha cannot carry the cloud's depth: no front composite, the cloud behind everything as before.
     const { front } = meshes()
     drawNebulaBuffer(rig, gl, new Camera(), 0, puffs, composite, 1, 0, front)

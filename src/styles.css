@@ -22490,6 +22490,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .swarm-tune__row { display: grid; grid-template-columns: 92px 1fr 38px; align-items: center; gap: 6px; }
 .swarm-tune__row input { width: 100%; accent-color: #ff9a3c; }
 .swarm-tune__value { text-align: right; font-variant-numeric: tabular-nums; opacity: 0.85; }
+.swarm-tune__stats { display: grid; gap: 1px; padding-bottom: 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.14); }
+.swarm-tune__stat { display: grid; grid-template-columns: 1fr 52px 52px; gap: 6px; font-variant-numeric: tabular-nums; }
+.swarm-tune__stat span + span { text-align: right; opacity: 0.85; }
 .swarm-tune__acts { display: flex; gap: 6px; margin-top: 4px; }
 .swarm-tune__btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; color: #fff; background: rgba(255, 154, 60, 0.16); border: 1px solid rgba(255, 154, 60, 0.6); font: inherit; font-weight: 700; letter-spacing: 0.08em; cursor: pointer; }
 /* The swarm pod's slot and tile: its rocket in the tools' orange. */

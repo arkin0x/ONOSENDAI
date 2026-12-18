@@ -15,9 +15,10 @@
  *   a chunk standing: "its up to 31 blocks per missile instead of 6"): 31
  *   cells centred on the struck cell (BLAST_SHAPE), every one that holds a
  *   block that may go. No die: the whole blast goes each time. Salvage
- *   (SALVAGE_SHARE, tier I) rolls for each cell taken (owner, 2026-12-18:
- *   "the salvage chance is per block, not per missile"), each bringing its
- *   block back as a drop. Nothing is ever carried or counted as mined.
+ *   (SALVAGE_SHARE, tier I) rolls once a missile (owner, 2026-12-18, after
+ *   per block gave far too many pickups): on a success one block it took
+ *   comes back as a drop, the struck one when it went. Nothing is ever
+ *   carried or counted as mined.
  * - The open decisions, each one constant so a ruling changes one line:
  *   GRIEF_RULE (decision 1, default C) and RARE_ALWAYS_LOOSE (decision 5,
  *   default B).
@@ -37,7 +38,7 @@ export const LAUNCH_EVERY_MS = 50
 export const MISSILE_COUNT = 50
 /** How far from the reticle's block a missile may aim, in cells (owner, 2026-12-16 after his preview test: halved, 4, or 8 at most). */
 export const MISSILE_SCATTER = 4
-/** Salvage tier I (RULED 12-14): the chance each block a strike takes comes back as a drop (per block, owner 2026-12-18; was per strike). */
+/** Salvage tier I (RULED 12-14): the chance a strike brings one block it took back as a drop, once a missile (owner, 2026-12-18). */
 export const SALVAGE_SHARE = 0.25
 /**
  * Decision 1, griefing (default C, the recommendation):
@@ -110,8 +111,15 @@ export type Cell = readonly [number, number, number]
 /** One cell a strike empties: `loose` when its block floats free as a drop (salvage, or a rare block). */
 export interface StruckCell { at: [number, number, number]; loose: boolean }
 
-/** What one strike does: the cells it empties; `burst` when the struck block resists or is gone (nothing written). */
-export interface StrikePlan { cells: StruckCell[]; burst: boolean }
+/**
+ * Why a missile cleared nothing: its cell already empty or only air ahead (`empty`), its block someone else's or in
+ * someone else's home (`protected`), a chunk it may not write, locked or not surveyed (`locked`), past the ring you
+ * publish from (`range`), or anything else (the field or identity changed in flight, the tour).
+ */
+export type StrikeWhy = 'empty' | 'protected' | 'locked' | 'range' | 'other'
+
+/** What one strike does: the cells it empties; `burst` when the struck block resists or is gone; `why` when none go. */
+export interface StrikePlan { cells: StruckCell[]; burst: boolean; why: StrikeWhy | null }
 
 /** How far the blast reaches from the struck cell along each axis, cells. */
 export const BLAST_REACH = 3
@@ -147,25 +155,29 @@ export const STRIKE_SALT = 0x27d4eb2f
 /**
  * One strike on the cell `hit` (DESIGN §1.3; owner, 2026-12-18): `read` gives a cell's block, `solid` whether a block
  * may be smashed, `resists` whether a cell's block resists (decision 1: someone else's placed block, or someone else's
- * home).
+ * home), `blocked` why a cell holding a block may not be written (store/useTerrain.ts strikeGate), or null.
  * - The struck block resists, or is gone: a burst, nothing changes.
- * - Otherwise every cell of the blast (BLAST_SHAPE) goes, the struck cell first. A cell that is empty or resists is
- *   passed over: fewer go. Chunks the strike may not write (locked, not surveyed, out of the drawn ring) and the
- *   preview's wall are store/useTerrain.ts strike's to skip, per cell.
- * - Each cell taken comes loose by salvage (`salvage`, SALVAGE_SHARE by default), rolled for that cell alone; a rare
- *   one always does (decision 5). The rest are destroyed.
+ * - Otherwise every cell of the blast (BLAST_SHAPE) goes, the struck cell first. A cell that is empty, resists or is
+ *   blocked is passed over: fewer go.
+ * - Salvage, once a missile (`salvage`, SALVAGE_SHARE by default): one roll; on a success one cell that goes comes
+ *   loose, the struck one when it goes, else one picked at random. Nothing goes, no drop. A rare block always comes
+ *   loose besides (decision 5). The rest are destroyed.
  */
-export function planStrike(hit: Cell, read: (x: number, y: number, z: number) => number, solid: (id: number) => boolean, resists: (c: Cell) => boolean, rand: () => number, opts: { salvage?: number } = {}): StrikePlan {
+export function planStrike(hit: Cell, read: (x: number, y: number, z: number) => number, solid: (id: number) => boolean, resists: (c: Cell) => boolean, rand: () => number, opts: { salvage?: number; blocked?: (c: Cell) => StrikeWhy | null } = {}): StrikePlan {
   const salvage = opts.salvage ?? SALVAGE_SHARE
+  const blocked = opts.blocked ?? (() => null)
   const id = read(hit[0], hit[1], hit[2])
-  if (id <= 0 || resists(hit)) return { cells: [], burst: true }
-  const cells: StruckCell[] = [{ at: [hit[0], hit[1], hit[2]], loose: alwaysLoose(id) || rand() < salvage }]
+  if (id <= 0) return { cells: [], burst: true, why: 'empty' }
+  if (resists(hit)) return { cells: [], burst: true, why: 'protected' }
+  const hitWhy = blocked(hit)
+  const cells: StruckCell[] = hitWhy ? [] : [{ at: [hit[0], hit[1], hit[2]], loose: alwaysLoose(id) }]
   for (let k = 1; k < BLAST_SHAPE.length; k++) {
     const d = BLAST_SHAPE[k]
     const c: [number, number, number] = [hit[0] + d[0], hit[1] + d[1], hit[2] + d[2]]
     const b = read(c[0], c[1], c[2])
-    if (!solid(b) || resists(c)) continue
-    cells.push({ at: c, loose: alwaysLoose(b) || rand() < salvage })
+    if (!solid(b) || resists(c) || blocked(c)) continue
+    cells.push({ at: c, loose: alwaysLoose(b) })
   }
-  return { cells, burst: false }
+  if (cells.length && rand() < salvage) cells[hitWhy ? Math.floor(rand() * cells.length) : 0].loose = true
+  return { cells, burst: false, why: cells.length ? null : hitWhy }
 }

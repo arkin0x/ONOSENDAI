@@ -111,38 +111,58 @@ describe('a strike (DESIGN §1.3; owner, 2026-12-18)', () => {
     for (const c of p.cells) expect(c.at[1]).toBeLessThanOrEqual(0)
   })
 
-  it('salvage rolls per block: each block taken comes loose about a quarter of the time, the struck one no more than the rest', () => {
-    let loose = 0, cells = 0, struck = 0, n = 0
-    for (let seed = 1; seed < 2000; seed++) {
+  it('salvage rolls once a missile (owner, 2026-12-18): about a quarter of strikes bring back one block, never more', () => {
+    let drops = 0, n = 0
+    for (let seed = 1; seed < 4000; seed++) {
       const p = planStrike([0, 0, 0], box(1), solid, never, seeded(seed))
       n++
-      if (p.cells[0].loose) struck++
-      for (const c of p.cells) { cells++; if (c.loose) loose++ }
+      const loose = p.cells.filter((c) => c.loose)
+      expect(loose.length).toBeLessThanOrEqual(1)
+      // The struck block, when it went.
+      if (loose.length) expect(loose[0]).toBe(p.cells[0])
+      drops += loose.length
     }
-    expect(cells).toBe(31 * n)
-    expect(loose / cells).toBeGreaterThan(0.24)
-    expect(loose / cells).toBeLessThan(0.26)
-    expect(struck / n).toBeGreaterThan(0.21)
-    expect(struck / n).toBeLessThan(0.29)
-    // So about 31 / 4 drops a missile in solid ground, never one at most as before.
-    expect(loose / n).toBeGreaterThan(7)
+    expect(drops / n).toBeGreaterThan(0.22)
+    expect(drops / n).toBeLessThan(0.28)
   })
 
-  it('salvage is per block, not per strike: the cells of one strike come loose independently', () => {
-    let mixed = 0
-    for (let seed = 1; seed < 200; seed++) {
-      const p = planStrike([0, 0, 0], box(1), solid, never, seeded(seed))
-      const k = p.cells.filter((c) => c.loose).length
-      if (k > 0 && k < p.cells.length) mixed++
+  it('the struck block not taken (its chunk blocked): the drop is one of the blocks that went, picked at random', () => {
+    const blocked = (c: Cell): 'locked' | null => (c[0] === 0 && c[1] === 0 && c[2] === 0 ? 'locked' : null)
+    const picked = new Set<string>()
+    for (let seed = 1; seed < 400; seed++) {
+      const p = planStrike([0, 0, 0], box(1), solid, never, seeded(seed), { salvage: 1, blocked })
+      expect(p.cells).toHaveLength(30)
+      expect(p.cells.some((c) => key(c.at) === '0,0,0')).toBe(false)
+      const loose = p.cells.filter((c) => c.loose)
+      expect(loose).toHaveLength(1)
+      picked.add(key(loose[0].at))
     }
-    expect(mixed).toBeGreaterThan(190)
+    expect(picked.size).toBeGreaterThan(20)
   })
 
-  it('the salvage chance is the strike\'s to set: 0 none loose, 1 all loose', () => {
+  it('the salvage chance is the strike\'s to set: 0 no drop, 1 one drop; nothing cleared, no drop', () => {
     for (let seed = 1; seed < 50; seed++) {
-      expect(planStrike([0, 0, 0], box(1), solid, never, seeded(seed), { salvage: 0 }).cells.every((c) => !c.loose)).toBe(true)
-      expect(planStrike([0, 0, 0], box(1), solid, never, seeded(seed), { salvage: 1 }).cells.every((c) => c.loose)).toBe(true)
+      expect(planStrike([0, 0, 0], box(1), solid, never, seeded(seed), { salvage: 0 }).cells.some((c) => c.loose)).toBe(false)
+      const one = planStrike([0, 0, 0], box(1), solid, never, seeded(seed), { salvage: 1 })
+      expect(one.cells.filter((c) => c.loose)).toHaveLength(1)
+      expect(one.cells[0].loose).toBe(true)
+      const none = planStrike([0, 0, 0], box(1), solid, never, seeded(seed), { salvage: 1, blocked: () => 'range' })
+      expect(none.cells).toEqual([])
     }
+  })
+
+  it('why nothing went: empty, protected, or the struck cell\'s chunk (locked, out of range)', () => {
+    expect(planStrike([9, 9, 9], box(1), solid, never, seeded(1)).why).toBe('empty')
+    expect(planStrike([0, 0, 0], box(1), solid, () => true, seeded(1)).why).toBe('protected')
+    expect(planStrike([0, 0, 0], box(1), solid, never, seeded(1), { blocked: () => 'locked' }).why).toBe('locked')
+    expect(planStrike([0, 0, 0], box(1), solid, never, seeded(1), { blocked: () => 'range' }).why).toBe('range')
+    const p = planStrike([0, 0, 0], box(1), solid, never, seeded(1))
+    expect(p.why).toBeNull()
+    expect(p.burst).toBe(false)
+    // A blocked cell of the blast is passed over, the rest go.
+    const q = planStrike([0, 0, 0], box(1), solid, never, seeded(1), { blocked: (c) => (c[1] > 0 ? 'range' : null) })
+    expect(q.cells).toHaveLength(24)
+    expect(q.why).toBeNull()
   })
 
   it('a rare-band block always comes loose, struck or in the blast (decision 5)', () => {

@@ -55,6 +55,7 @@ import { linearRgb } from '../lib/blueprint/shatter'
 import { PATH_FLOATS, WOBBLE_WAVES } from '../lib/swarm/swarmFlight'
 import { DART_BODY, DART_FIN, DART_TIP, dartTriangles } from '../lib/swarm/dartShape'
 import { tuningNow } from '../lib/swarm/swarmTuning'
+import { BLAST_REACH, BLAST_SHAPE } from '../lib/swarm/swarmRules'
 import { swarmGranted } from '../lib/swarm/swarmGrant'
 import type { ViewAxes } from '../lib/space'
 
@@ -74,7 +75,7 @@ const SPARK_S = 0.4
 export const IMPACT_GROW = 1.4
 export const IMPACT_LONG = 1.5 * 0.85
 /**
- * The impact flash against the strike's roll (owner, 2026-12-17: "I want the hot core of the explosion to be larger.
+ * The impact flash against the strike's size (since 2026-12-18 the blocks it cleared, flashShare below; at first the d6 roll, owner, 2026-12-17: "I want the hot core of the explosion to be larger.
  * scale it with the d6 roll too!"), each against the 12-16 sizes times IMPACT_GROW: the white-hot core 1.6 times at a 1
  * growing to 2.4 at a 6; the orange flash round it 1.15 to 1.4. The flash is never taller than FLASH_CAP_1 of the
  * screen at a 1, FLASH_CAP_6 at a 6 (between, by the roll). After his test of f2574d09 ("the explosions still look
@@ -87,6 +88,25 @@ export const FLASH_AT_1 = 1.15
 export const FLASH_AT_6 = 1.4
 export const FLASH_CAP_1 = 0.45
 export const FLASH_CAP_6 = 0.6
+/**
+ * The impact flash against the blocks its strike cleared (owner, 2026-12-18): at its peak its fireball covers the
+ * blast it dug, the 7 by 7 by 7 star (FLASH_FULL_RADIUS, 3.5 cells) when all 31 went, down to a puff about a block
+ * across (FLASH_MIN_RADIUS) when none did. In between its radius goes as the cube root of the share cleared (its
+ * volume as the blocks), so a surface hit's 24 of 31 is 0.92 of the full size. The fireball's edge is about two thirds
+ * of its quad (its halo fades to nothing at the quad's edge): the quad is FLASH_QUAD times the radius. The core and
+ * the flash round it, and the screen cap, go from their 1 to their 6 along the same cube root. Its timing is as ever.
+ */
+export const FLASH_FULL_RADIUS = BLAST_REACH + 0.5
+export const FLASH_MIN_RADIUS = 0.5
+export const FLASH_QUAD = 1.5
+/** The share of the full flash for `cleared` blocks, 0 to 1: the cube root of cleared over the blast's 31. */
+export function flashShare(cleared: number): number {
+  return Math.cbrt(Math.min(1, Math.max(0, cleared / BLAST_SHAPE.length)))
+}
+/** The impact flash's radius at its peak, cells, for `cleared` blocks. */
+export function flashRadius(cleared: number): number {
+  return Math.max(FLASH_MIN_RADIUS, FLASH_FULL_RADIUS * flashShare(cleared))
+}
 /** Cells from the eye: nearer than NEAR_FADE an impact flash is gone, from NEAR_FULL on it is whole (was 2 and 6). */
 export const NEAR_FADE = 0.75
 export const NEAR_FULL = 2
@@ -342,7 +362,7 @@ const FLASH_VERTEX = /* glsl */ `
   ${PATH_GLSL}
   attribute float aSlot;
   attribute float aKind;
-  attribute float aRoll;
+  attribute float aCleared;
   uniform float uCalm;
   varying vec2 vUv;
   varying float vT;
@@ -357,13 +377,15 @@ const FLASH_VERTEX = /* glsl */ `
     if (tf <= 0.0 || since < 0.0 || since > dur) { ${OFF} return; }
     // The puff a little out of the pack (never on your shoulder, in your face); the flash at the hit.
     vec3 at = aKind > 0.5 ? p.d.xyz : p.a.xyz + normalize(p.b.xyz - p.a.xyz + vec3(1e-4)) * 1.6;
-    // The impact flash and its white core grow with the strike's roll (how much of the plus it smashes).
-    float r6 = clamp((aRoll - 1.0) / 5.0, 0.0, 1.0);
+    // The impact flash and its white core grow with the blocks its strike cleared (flashShare, flashRadius).
+    float r6 = pow(clamp(aCleared / ${BLAST_SHAPE.length.toFixed(1)}, 0.0, 1.0), 1.0 / 3.0);
+    float rad = max(${FLASH_MIN_RADIUS.toFixed(2)}, ${FLASH_FULL_RADIUS.toFixed(2)} * r6);
     float outer = mix(${FLASH_AT_1.toFixed(2)}, ${FLASH_AT_6.toFixed(2)}, r6);
     float hot = mix(${CORE_AT_1.toFixed(2)}, ${CORE_AT_6.toFixed(2)}, r6);
     // The core's falloff in the quad: its radius is the quad's over sqrt(k), so k = 24 (outer / hot)^2 makes it hot times the 12-16 core.
     vCoreK = aKind > 0.5 ? 24.0 * (outer / hot) * (outer / hot) : 24.0;
-    float size = aKind > 0.5 ? mix(0.4, 0.9, sqrt(since / dur)) * ${IMPACT_GROW.toFixed(2)} * outer : 0.25 + 0.2 * since / dur;
+    // Grown over its life as ever (0.4 to 0.9 of its peak, by the square root of the time), to rad at its end.
+    float size = aKind > 0.5 ? mix(0.4, 0.9, sqrt(since / dur)) / 0.9 * rad * ${FLASH_QUAD.toFixed(2)} : 0.25 + 0.2 * since / dur;
     size *= uCalm > 0.5 ? 0.7 : 1.0;
     vUv = position.xy;
     vT = since / dur;
@@ -376,7 +398,7 @@ const FLASH_VERTEX = /* glsl */ `
     vClose = smoothstep(${NEAR_FADE.toFixed(2)}, ${NEAR_FULL.toFixed(2)}, far / max(cell, 1e-4));
     size *= 0.5 + 0.5 * vClose;
     mv.xyz *= 1.0 - min(1.0 * cell, far * 0.5) / max(far, 1e-4);
-    // Never taller than 45% of the screen at a 1, 60% at a 6, however close (DESIGN §2.4; owner, 2026-12-17).
+    // Never taller than 45% of the screen for a puff, 60% for a full blast, however close (DESIGN §2.4; owner, 2026-12-17).
     float cap = aKind > 0.5 ? mix(${FLASH_CAP_1.toFixed(2)}, ${FLASH_CAP_6.toFixed(2)}, r6) : ${FLASH_CAP_1.toFixed(2)};
     float most = cap * max(-mv.z, 1e-3) / projectionMatrix[1][1];
     mv.xy += position.xy * min(size * cell, most);
@@ -518,7 +540,7 @@ function makeFx(budget: SwarmBudget): Fx {
   const bodyG = instanced(dartGeometry(), n, { aSlot: { size: 1, data: slots(n) } })
   const trailG = instanced(ribbonGeometry(), n, { aSlot: { size: 1, data: slots(n) } })
   const quad = new PlaneGeometry(2, 2)
-  const flashG = instanced(quad, n * 2, { aSlot: { size: 1, data: slots(n, 2) }, aKind: { size: 1, data: Float32Array.from({ length: n * 2 }, (_, i) => i % 2) }, aRoll: { size: 1, data: new Float32Array(n * 2).fill(1) } })
+  const flashG = instanced(quad, n * 2, { aSlot: { size: 1, data: slots(n, 2) }, aKind: { size: 1, data: Float32Array.from({ length: n * 2 }, (_, i) => i % 2) }, aCleared: { size: 1, data: new Float32Array(n * 2) } })
   const sparkG = new BufferGeometry()
   const ids = Float32Array.from({ length: n * budget.sparks }, (_, i) => i)
   sparkG.setAttribute('position', new BufferAttribute(new Float32Array(ids.length * 3), 3))
@@ -622,10 +644,10 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
     if (swarmPool.version !== sn.paths) {
       sn.paths = swarmPool.version
       fx.tex.needsUpdate = true
-      // Each slot's roll on its impact flash (the odd instances): a few floats, no draw call.
-      const ra = fx.flashG.getAttribute('aRoll') as InstancedBufferAttribute
+      // Each slot's blocks cleared on its impact flash (the odd instances): a few floats, no draw call.
+      const ra = fx.flashG.getAttribute('aCleared') as InstancedBufferAttribute
       const RA = ra.array as Float32Array
-      for (let i = 0; i < budget.pool; i++) RA[i * 2 + 1] = swarmPool.rolls[i] || 1
+      for (let i = 0; i < budget.pool; i++) RA[i * 2 + 1] = swarmPool.cleared[i]
       ra.needsUpdate = true
       for (let i = 0; i < swarmPool.size; i++) {
         const end = swarmPool.paths[i * PATH_FLOATS + 3] + swarmPool.paths[i * PATH_FLOATS + 7] + AFTER_S

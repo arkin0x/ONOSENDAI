@@ -22,7 +22,8 @@
  * first block on the ray from the eye through that point; with none it bursts
  * in the air, spent, writing nothing. At its flight time it strikes: if its
  * cell is already gone it flies on up to OVERSHOOT_CELLS to the next block,
- * else bursts. A strike is planned (its blast, salvage per block) and written through
+ * else bursts. A strike is planned as it lands (its blast, salvage once a missile, the cells strikes still waiting
+ * for the batch will take counted as gone) and written through
  * store/useTerrain.ts strike, strikes within STRIKE_COALESCE_MS sharing one
  * write; its loose blocks float as Quarry Charge drops (store/useQuarry.ts).
  *
@@ -39,7 +40,7 @@
  */
 
 import { create } from 'zustand'
-import { useTerrain, terrainSession, missilesInHand, strikeResists, podInHand, type TerrainSession } from './useTerrain'
+import { useTerrain, terrainSession, missilesInHand, strikeGate, strikeResists, podInHand, type TerrainSession } from './useTerrain'
 import { useCyberspace } from './useCyberspace'
 import { useQuarry } from './useQuarry'
 import { noteMining } from './miningStats'
@@ -49,7 +50,8 @@ import { terrainCursor } from '../lib/terrain/terrainCursor'
 import { raycast, aimTest } from '../lib/terrain/raycast'
 import { solid as isSolid } from '../lib/terrain/blocks'
 import { makeDrop, type Drop } from '../lib/terrain/quarry'
-import { LAUNCH_EVERY_MS, LAUNCH_RANGE, LAUNCH_SPINUP_MS, OVERSHOOT_CELLS, STRIKE_COALESCE_MS, STRIKE_SALT, missileSeed, planStrike, scatterOffset, seeded } from '../lib/swarm/swarmRules'
+import { LAUNCH_EVERY_MS, LAUNCH_RANGE, LAUNCH_SPINUP_MS, OVERSHOOT_CELLS, STRIKE_COALESCE_MS, STRIKE_SALT, missileSeed, planStrike, scatterOffset, seeded, type StrikePlan } from '../lib/swarm/swarmRules'
+import { noteFired, noteLanded, startVolley } from '../lib/swarm/swarmStats'
 import { PATH_FLOATS, arrival, frameOf, launcherAt, planFlight, type Vec3 } from '../lib/swarm/swarmFlight'
 import { panelTimingNow, salvageNow, scatterNow, tuningNow } from '../lib/swarm/swarmTuning'
 import { swarmGranted } from '../lib/swarm/swarmGrant'
@@ -87,8 +89,6 @@ export const useSwarm = create<SwarmState>(() => ({ phase: 'idle', since: null, 
  */
 export const POOL_PHONE = 48
 export const POOL_DESKTOP = 72
-/** The impact flash's size, on the 1 to 6 scale it once took from the die (scene/SwarmFx.tsx): the largest. */
-export const FULL_FLASH = 6
 /** From a missile's hit until its smoke has cleared (scene/SwarmFx.tsx AFTER_S), ms. */
 export const SLOT_CLEAR_MS = 1400
 
@@ -113,8 +113,8 @@ export const swarmClock = (now: number = performance.now()): number => (now - SW
 export const swarmPool = {
   size: POOL_DESKTOP,
   paths: new Float32Array(POOL_DESKTOP * PATH_FLOATS),
-  /** Each slot's impact flash size, 1 to 6 (scene/SwarmFx.tsx, once the die's roll): every strike now takes its whole blast, so FULL_FLASH. */
-  rolls: new Float32Array(POOL_DESKTOP).fill(1),
+  /** Each slot's blocks cleared, 0 to 31: its impact flash's size (scene/SwarmFx.tsx flashRadius). Guessed at launch, set as it lands. */
+  cleared: new Float32Array(POOL_DESKTOP),
   flights: Array.from({ length: POOL_DESKTOP }, (): Flight => ({ live: false, at: 0, hitAt: 0, cell: null, seed: 0, field: null, me: '', timer: null })),
   next: 0,
   /** Bumped at every write: the scene uploads the texture again only then. */
@@ -210,6 +210,7 @@ function stopFiring(): void {
 function beginFiring(now: number = performance.now()): void {
   barrage = Math.floor(now)
   side = 1
+  startVolley()
   useSwarm.setState({ phase: 'firing', since: null, firingAt: now, launched: 0 })
   tick(0)
 }
@@ -295,15 +296,16 @@ export function launchOne(now: number = performance.now()): boolean {
   for (const g of swarmPool.flights) if (g.timer !== null) flying++
   if (flying > swarmPool.peak) swarmPool.peak = flying
   const f = swarmPool.flights[slot]
-  if (f.timer !== null) clearTimeout(f.timer)
+  // A missile still flying whose slot is taken (never, sized as the pool is) never lands: counted as clearing nothing.
+  if (f.timer !== null) { clearTimeout(f.timer); noteLanded(0, 'other') }
   const tf = planFlight(swarmPool.paths, slot * PATH_FLOATS, { p0, p3, frame, side: from, launchS: swarmClock(now), seed, reduced: prefersReducedMotion(), tuning: tuningNow() })
   f.live = true
   f.at = now
   f.hitAt = now + tf * 1000
   f.cell = cell
   f.seed = seed
-  // The impact flash at its largest (it grew with the old die's roll): every strike now takes its whole blast.
-  swarmPool.rolls[slot] = FULL_FLASH
+  // Its impact flash sized for the blocks it would clear as things stand: set again as it lands (arrive).
+  swarmPool.cleared[slot] = cell && !touring ? planAt(cell, seed, s).cells.length : 0
   f.field = s
   f.me = useCyberspace.getState().identity.pubkey
   f.timer = setTimeout(() => { f.timer = null; arrive(slot) }, tf * 1000)
@@ -312,6 +314,7 @@ export function launchOne(now: number = performance.now()): boolean {
   launchKicks.note(now, from)
   // A preview's missiles count for nothing in MINING (review of #1301).
   if (!touring && !swarmGranted()) noteMining({ type: 'missile' }, s.owner)
+  noteFired()
   sound.launch(from)
   // One hiss for every RUSH_EVERY missiles (five a second): twenty would only be noise.
   if (index % sound.RUSH_EVERY === 0) sound.flight(from, panOf(p3, eyeD, frame), tf)
@@ -346,7 +349,7 @@ function panOf(p: readonly number[], eye: readonly number[], f: ReturnType<typeo
 
 const arrivalDir = [0, 0, 0]
 
-/** A missile arrives: its strike, or a burst in the air. */
+/** A missile arrives: its strike, planned now, or a burst in the air. */
 function arrive(slot: number): void {
   const f = swarmPool.flights[slot]
   const at = swarmPool.paths.subarray(slot * PATH_FLOATS + 12, slot * PATH_FLOATS + 15)
@@ -354,17 +357,47 @@ function arrive(slot: number): void {
   const s = terrainSession
   const same = !!s && f.field === s && f.me === useCyberspace.getState().identity.pubkey
   let cell = f.cell
-  if (same && cell && s.world.blockCs(cell[0], cell[1], cell[2]) <= 0) {
-    // Its cell went to an earlier missile: on along its approach to the next block, or a burst.
+  if (same && cell && readLeft(s)(cell[0], cell[1], cell[2]) <= 0) {
+    // Its cell went to an earlier missile (or one waiting for the batch): on along its approach to the next block, or a burst.
     arrival(swarmPool.paths, slot * PATH_FLOATS, arrivalDir)
-    const read = (i: number, j: number, k: number): number => s.world.blockCs(i, j, k)
-    const on = raycast([point[0] - 0.5, point[1] - 0.5, point[2] - 0.5], [arrivalDir[0], arrivalDir[1], arrivalDir[2]], OVERSHOOT_CELLS, aimTest(read, true))
+    const on = raycast([point[0] - 0.5, point[1] - 0.5, point[2] - 0.5], [arrivalDir[0], arrivalDir[1], arrivalDir[2]], OVERSHOOT_CELLS, aimTest(readLeft(s), true))
     cell = on ? [on.cell[0], on.cell[1], on.cell[2]] : null
   }
   const burst = !same || !cell
   sound.impact(burst, impactPan(point))
-  if (burst) { noteImpact({ at: point, blocks: [], t: swarmClock(), burst: true }); return }
-  queueStrike(cell!, f.seed, point, f.field!, f.me)
+  if (burst) {
+    burstAt(slot, point)
+    noteLanded(0, same ? 'empty' : 'other')
+    return
+  }
+  const plan = planAt(cell!, f.seed, s!)
+  // Its flash sized for what it clears; the cells it takes are gone for the strikes after it in the batch.
+  swarmPool.cleared[slot] = plan.cells.length
+  swarmPool.version++
+  for (const c of plan.cells) claimed.add(cellKey(c.at))
+  queueStrike(plan, point, f.field!, f.me)
+}
+
+/** A burst: nothing cleared, the smallest flash. */
+function burstAt(slot: number, point: Vec3): void {
+  if (swarmPool.cleared[slot] !== 0) { swarmPool.cleared[slot] = 0; swarmPool.version++ }
+  noteImpact({ at: point, blocks: [], t: swarmClock(), burst: true })
+}
+
+/* ---- strikes, coalesced ---- */
+
+/** The cells strikes waiting for the batch will take: gone already, for every strike planned after them. */
+const claimed = new Set<string>()
+const cellKey = (c: readonly number[]): string => `${c[0]},${c[1]},${c[2]}`
+
+/** A field's blocks, the cells claimed by strikes waiting for the batch read as empty. */
+function readLeft(s: TerrainSession): (x: number, y: number, z: number) => number {
+  return (x, y, z) => (claimed.size && claimed.has(`${x},${y},${z}`) ? 0 : s.world.blockCs(x, y, z))
+}
+
+/** A missile's strike on `cell` as things stand: its blast, what may be written of it, salvage once (swarmRules planStrike). */
+function planAt(cell: readonly [number, number, number], seed: number, s: TerrainSession): StrikePlan {
+  return planStrike(cell, readLeft(s), isSolid, (c) => strikeResists(c, s), seeded(seed ^ STRIKE_SALT), { salvage: salvageNow(), blocked: strikeGate(s) })
 }
 
 function impactPan(p: readonly number[]): number {
@@ -373,44 +406,46 @@ function impactPan(p: readonly number[]): number {
   return panOf(p, [eye[0] + 0.5, eye[1] + 0.5, eye[2] + 0.5], frameOf(look))
 }
 
-/* ---- strikes, coalesced ---- */
-
-/** Strikes waiting for the batch, each with the field and the identity it was launched in. */
-const queued: Array<{ cell: [number, number, number]; seed: number; point: Vec3; field: TerrainSession; me: string }> = []
+/** Strikes waiting for the batch, each planned as it landed, with the field and the identity it was launched in. */
+const queued: Array<{ plan: StrikePlan; point: Vec3; field: TerrainSession; me: string }> = []
 let lastFlush = -Infinity
 let flushTimer: ReturnType<typeof setTimeout> | null = null
 
-function queueStrike(cell: [number, number, number], seed: number, point: Vec3, field: TerrainSession, me: string): void {
-  queued.push({ cell, seed, point, field, me })
+function queueStrike(plan: StrikePlan, point: Vec3, field: TerrainSession, me: string): void {
+  queued.push({ plan, point, field, me })
   if (flushTimer !== null) return
   const wait = lastFlush + STRIKE_COALESCE_MS - performance.now()
   if (wait <= 0) flushStrikes()
   else flushTimer = setTimeout(flushStrikes, wait)
 }
 
-/** Every strike waiting: planned against the blocks as they are now, written in one batch, its drops made. Exported for tests. */
+/**
+ * Every strike waiting, written in one batch, its drops made; each missile's blocks cleared counted (lib/swarm/
+ * swarmStats.ts) from what was written. Exported for tests.
+ */
 export function flushStrikes(): void {
   flushTimer = null
   lastFlush = performance.now()
+  claimed.clear()
   const s = terrainSession
   // A strike whose field or identity changed before the batch is written bursts, writing nothing (review of #1301).
   const me = useCyberspace.getState().identity.pubkey
   const all = queued.splice(0)
   const list = all.filter((q) => q.field === s && q.me === me)
-  for (const q of all) if (q.field !== s || q.me !== me) noteImpact({ at: q.point, blocks: [], t: swarmClock(), burst: true })
+  for (const q of all) if (q.field !== s || q.me !== me) { noteImpact({ at: q.point, blocks: [], t: swarmClock(), burst: true }); noteLanded(0, 'other') }
   if (!s || !list.length) return
-  const read = (x: number, y: number, z: number): number => s.world.blockCs(x, y, z)
   const cells: Array<{ at: [number, number, number]; loose: boolean }> = []
-  const shown: SwarmImpact[] = []
-  const salvage = salvageNow()
-  for (const q of list) {
-    const plan = planStrike(q.cell, read, isSolid, (c) => strikeResists(c, s), seeded(q.seed ^ STRIKE_SALT), { salvage })
-    const blocks = plan.cells.map((c) => ({ at: c.at, id: read(c.at[0], c.at[1], c.at[2]) }))
-    shown.push({ at: q.point, blocks, t: swarmClock(), burst: plan.burst })
-    cells.push(...plan.cells)
-  }
+  for (const q of list) cells.push(...q.plan.cells)
   const taken = useTerrain.getState().strike(cells)
-  for (const i of shown) noteImpact(i)
+  const byCell = new Map<string, (typeof taken)[number]>()
+  for (const t of taken) byCell.set(cellKey(t.at), t)
+  const t0 = swarmClock()
+  for (const q of list) {
+    const blocks: SwarmImpact['blocks'] = []
+    for (const c of q.plan.cells) { const t = byCell.get(cellKey(c.at)); if (t) blocks.push({ at: t.at, id: t.id }) }
+    noteImpact({ at: q.point, blocks, t: t0, burst: q.plan.burst })
+    noteLanded(blocks.length, blocks.length ? null : q.plan.why ?? 'other')
+  }
   if (!taken.length) return
   // The preview grant's strikes, and the WALL's, count for nothing in MINING (review of #1301).
   const real = taken.filter((t) => !t.test && !t.grant).length
@@ -441,6 +476,7 @@ export function resetSwarmForTest(): void {
   if (flushTimer !== null) clearTimeout(flushTimer)
   flushTimer = null
   queued.length = 0
+  claimed.clear()
   lastFlush = -Infinity
   for (const f of swarmPool.flights) { if (f.timer !== null) clearTimeout(f.timer); f.timer = null; f.live = false }
   swarmPool.next = 0

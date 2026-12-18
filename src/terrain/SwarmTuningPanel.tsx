@@ -9,7 +9,9 @@
  *
  * The card never runs off the screen (owner, 2026-12-17, his foldable: the lower sliders out of reach): it is held to
  * the room from its top to just over the hotbar (or the screen's foot), and its sliders scroll inside it, WALL and
- * RESET always at its foot. On a short screen it
+ * RESET always at its foot. At the top of its rows, the missiles' numbers (lib/swarm/swarmStats.ts): this volley and
+ * this session, fired, landed, how many cleared nothing or under 5, the blocks cleared a missile, and why the ones
+ * that cleared nothing did (owner, 2026-12-18). On a short screen it
  * starts higher, so it always has CARD_MIN of room. A finger dragged up or down anywhere on it scrolls; dragged
  * across a slider, it moves the slider (styles.css .swarm-tune__card, touch-action).
  */
@@ -21,6 +23,35 @@ import { useSwarmTuning, TUNING_SLIDERS } from '../lib/swarm/swarmTuning'
 import { swarmGranted } from '../lib/swarm/swarmGrant'
 import { useTerrain } from '../store/useTerrain'
 import { isPod } from '../lib/terrain/terrainDb'
+import { WEAK_UNDER, perMissile, useSwarmStats, type StrikeTally } from '../lib/swarm/swarmStats'
+
+/** The numbers' rows: a label and each tally's figure. */
+const STAT_ROWS: ReadonlyArray<[string, (t: StrikeTally) => string]> = [
+  ['Fired', (t) => String(t.fired)],
+  ['Landed', (t) => String(t.landed)],
+  ['Cleared 0', (t) => String(t.zero)],
+  [`Under ${WEAK_UNDER}`, (t) => String(t.weak)],
+  ['Blocks a missile', (t) => perMissile(t).toFixed(1)],
+  ['0: empty or air', (t) => String(t.why.empty)],
+  ['0: protected', (t) => String(t.why.protected)],
+  ['0: locked', (t) => String(t.why.locked)],
+  ['0: out of range', (t) => String(t.why.range)],
+  ['0: other', (t) => String(t.why.other)],
+]
+
+/** The missiles' numbers, this volley and this session. */
+function SwarmStats(): JSX.Element {
+  const volley = useSwarmStats((s) => s.volley)
+  const session = useSwarmStats((s) => s.session)
+  return (
+    <div className="swarm-tune__stats" role="table" aria-label="Missile numbers">
+      <div className="swarm-tune__stat" role="row"><span role="columnheader" /><span role="columnheader">Volley</span><span role="columnheader">Session</span></div>
+      {STAT_ROWS.map(([label, of]) => (
+        <div key={label} className="swarm-tune__stat" role="row"><span role="rowheader">{label}</span><span role="cell">{of(volley)}</span><span role="cell">{of(session)}</span></div>
+      ))}
+    </div>
+  )
+}
 
 /** The least room the card is given, px: on a short screen it starts higher to have it. */
 const CARD_MIN = 220
@@ -69,6 +100,7 @@ export function SwarmTuningPanel(): JSX.Element | null {
         <div ref={card} className="swarm-tune__card chamfered" role="group" aria-label="Swarm tuning">
           {/* The sliders scroll inside the card (its line stays put); WALL and RESET stay at its foot. */}
           <div className="swarm-tune__rows">
+          <SwarmStats />
           {TUNING_SLIDERS.map((sl) => {
             const value = sl.key === 'scatter' ? scatter : sl.key === 'salvage' ? salvage : sl.key in panel ? panel[sl.key as keyof typeof panel] : sl.key in kick ? kick[sl.key as keyof typeof kick] : tuning[sl.key as keyof typeof tuning]
             return (

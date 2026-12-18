@@ -2,7 +2,7 @@
  * swarmTuning.ts - the swarm's numbers the preview's sliders change
  * (DESIGN-2026-12-16 §2.5: sweep length, side bias, the exponent, the flight
  * time, wobble; the owner's 12-16 additions: the scatter radius, 4 or 8, and
- * the trajectory's chaos; the salvage chance per block, 2026-12-18; and the
+ * the trajectory's chaos; the salvage chance per missile, 2026-12-18; and the
  * held panel's timeline, 2026-12-17: the
  * lid's flip, the toggle, the blink, lib/swarm/panelMotion.ts PanelTiming;
  * and the view's kick at each launch, lib/swarm/launchKick.ts).
@@ -21,7 +21,7 @@ import { swarmGranted } from './swarmGrant'
 export interface SwarmTuningState {
   tuning: FlightTuning
   scatter: number
-  /** The chance each block a strike takes comes back as a drop, 0 to 1. */
+  /** The chance a missile brings one block it cleared back as a drop, 0 to 1. */
   salvage: number
   /** The held panel's timeline. */
   panel: PanelTiming
@@ -62,7 +62,7 @@ export function scatterNow(): number {
   return swarmGranted() ? useSwarmTuning.getState().scatter : MISSILE_SCATTER
 }
 
-/** The salvage chance per block in use. */
+/** The salvage chance per missile in use. */
 export function salvageNow(): number {
   return swarmGranted() ? useSwarmTuning.getState().salvage : SALVAGE_SHARE
 }
@@ -82,7 +82,7 @@ export interface TuningSlider { key: keyof FlightTuning | keyof PanelTiming | ke
 
 export const TUNING_SLIDERS: readonly TuningSlider[] = [
   { key: 'scatter', label: 'Scatter', min: 0, max: 8, step: 1 },
-  { key: 'salvage', label: 'Salvage per block', min: 0, max: 1, step: 0.05 },
+  { key: 'salvage', label: 'Salvage per missile', min: 0, max: 1, step: 0.05 },
   { key: 'lidOpenMs', label: 'Lid open ms', min: 100, max: 1500, step: 50 },
   { key: 'switchAtMs', label: 'Switch on at ms', min: 0, max: 2900, step: 50 },
   { key: 'blinkAtMs', label: 'Blink from ms', min: 0, max: 2950, step: 50 },

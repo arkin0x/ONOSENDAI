@@ -68,6 +68,7 @@ import { terrainCursor } from '../../lib/terrain/terrainCursor'
 import { BLAST_SHAPE, LAUNCH_EVERY_MS, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, planStrike, seeded } from '../../lib/swarm/swarmRules'
 import { PATH_FLOATS } from '../../lib/swarm/swarmFlight'
 import { useSwarmTuning } from '../../lib/swarm/swarmTuning'
+import { perMissile, resetSwarmStats, useSwarmStats } from '../../lib/swarm/swarmStats'
 import { scanSwarmLeftovers, setSwarmGrantForTest, swarmHeld } from '../../lib/swarm/swarmGrant'
 import { cardFor } from '../../terrain/surveyCard'
 import { solid } from '../../lib/terrain/blocks'
@@ -116,6 +117,19 @@ function clearAbove(y: number): void {
   for (let yy = y; yy < 32; yy++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) s.world.setCs(x, yy, z, EMPTY)
 }
 
+/** Flat ground of Gridstone over the whole chunk you stand in, as its ground and yours: solid to height `top`, open above. */
+function flatGround(top: number): void {
+  const s = terrainSession!
+  for (let y = 0; y < 32; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) {
+    const id = y <= top ? 1 : EMPTY
+    s.world.setCs(x, y, z, id)
+    const at = s.world.locate(x, y, z)
+    const slot = at.slot as unknown as { own?: Uint8Array; generated?: Uint8Array }
+    if (slot.own) slot.own[at.cell] = id
+    if (slot.generated) slot.generated[at.cell] = id
+  }
+}
+
 const pendingOps = (): number => [...terrainSession!.pending.values()].reduce((n, l) => n + l.length, 0)
 
 beforeEach(async () => {
@@ -128,6 +142,7 @@ beforeEach(async () => {
   useQuarry.setState({ charges: [], drops: [], owner: '', version: 0, tally: { placed: 0, quarried: 0 } })
   relay.published.length = 0
   resetSwarmForTest()
+  resetSwarmStats()
   // No preview grant at load (it would add test missiles); the scatter tests turn it on after, for the preview's tuning.
   setSwarmGrantForTest(false)
   useSwarmTuning.getState().reset()
@@ -353,15 +368,17 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
     expect(T().inventory.missiles).toBe(6)
   })
 
-  it('salvage rolls per block (owner, 2026-12-18): at salvage 1 on the preview, every block taken comes back, the drops added once a batch, never published', async () => {
+  it('salvage rolls once a missile (owner, 2026-12-18): at salvage 1 on the preview, each missile that cleared a block brings back one, the drops added once a batch, never published', async () => {
     await openWithPod(10)
     setSwarmGrantForTest(true)
+    flatGround(12)
     useSwarmTuning.getState().set({ salvage: 1, scatter: 0 })
+    resetSwarmStats()
     aimDownAt(12, 12)
     const realStrike = T().strike
     const realAdd = useQuarry.getState().addLoose
-    let batches = 0, back = 0, adds = 0, made = 0
-    useTerrain.setState({ strike: (cells) => { batches++; const out = realStrike(cells); back += out.filter((t) => t.loose && t.carry > 0).length; return out } })
+    let batches = 0, adds = 0, made = 0
+    useTerrain.setState({ strike: (cells) => { batches++; return realStrike(cells) } })
     useQuarry.setState({ addLoose: (owner, drops) => { adds++; made += drops.length; realAdd(owner, drops) } })
     try {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
@@ -370,12 +387,29 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
       flushStrikes()
       vi.useRealTimers()
     } finally { useTerrain.setState({ strike: realStrike }); useQuarry.setState({ addLoose: realAdd }) }
-    // More than one drop a missile: each block of each blast rolled its own salvage.
-    expect(made).toBe(back)
-    expect(made).toBeGreaterThan(4)
+    const st = useSwarmStats.getState().session
+    expect(st.landed).toBe(4)
+    // One drop for each missile that cleared anything, however many blocks it cleared.
+    expect(st.cleared).toBeGreaterThan(4)
+    expect(made).toBe(st.landed - st.zero)
     expect(adds).toBeLessThanOrEqual(batches)
     await settle(50)
     expect(relay.published).toHaveLength(0)
+  })
+
+  it('each strike\'s flash is sized for the blocks it cleared, set as it lands; a burst in the air is the smallest', async () => {
+    await openWithPod(10)
+    flatGround(12)
+    aimDownAt(12, 12)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    expect(launchOne()).toBe(true)
+    // At launch, the guess as things stand: straight down on flat ground, the 24 cells of the blast at or under the top.
+    expect(swarmPool.cleared[0]).toBe(24)
+    vi.advanceTimersByTime(3000)
+    flushStrikes()
+    vi.useRealTimers()
+    expect(swarmPool.cleared[0]).toBe(24)
+    expect(useSwarmStats.getState().session.cleared).toBe(24)
   })
 
   it('at 20 a second, strikes are written in batches: one strike (one recordMany) per STRIKE_COALESCE_MS, never one a missile', async () => {
@@ -1033,3 +1067,38 @@ describe('a real strike is kept (owner, 2026-12-17: "refreshing returns it to it
   })
 })
 
+
+/**
+ * A volley through the real launch, flight, landing and batch (owner, 2026-12-18): 60 missiles at flat surveyed ground
+ * from 6 cells over it at a point 10 ahead, 20 a second. Every missile fired lands and is counted, with its reason
+ * when it cleared nothing; one that cleared something counts its blocks as written. The test field is one chunk, so
+ * the 400-missile yield is lib/swarm/__tests__/swarmYield.test.ts's, on ground with no floor.
+ */
+describe('a volley at flat ground, counted', () => {
+  it('every missile fired lands and is counted; the blocks counted are the blocks written', async () => {
+    await openWithPod(60)
+    const top = 24
+    flatGround(top)
+    terrainCursor.eye = [16, top + 6, 6]
+    const look = [0, -6, 10]
+    const l = Math.hypot(...look)
+    terrainCursor.look = [look[0] / l, look[1] / l, look[2] / l]
+    resetSwarmStats()
+    const s = terrainSession!
+    const solidNow = (): number => { let n = 0; for (let y = 0; y < 32; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) if (s.world.blockCs(x, y, z) !== EMPTY) n++; return n }
+    const before = solidNow()
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      for (let i = 0; i < 60; i++) { expect(launchOne()).toBe(true); vi.advanceTimersByTime(LAUNCH_EVERY_MS) }
+      vi.advanceTimersByTime(3000)
+      flushStrikes()
+    } finally { vi.useRealTimers() }
+    const t = useSwarmStats.getState().session
+    expect(t.fired).toBe(60)
+    expect(t.landed).toBe(60)
+    expect(Object.values(t.why).reduce((n, k) => n + k, 0)).toBe(t.zero)
+    expect(t.why.protected + t.why.locked + t.why.range + t.why.other).toBe(0)
+    expect(t.cleared).toBe(before - solidNow())
+    expect(perMissile(t)).toBeGreaterThan(1)
+  })
+})

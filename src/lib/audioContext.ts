@@ -17,8 +17,6 @@
  * can say so (the TAP FOR SOUND chip).
  */
 
-import { resetAudioWake, watchAudio } from './audioWake'
-
 let ctx: AudioContext | null = null
 const listeners = new Set<() => void>()
 let version = 0
@@ -115,10 +113,5 @@ export function setAudioSession(type: 'playback' | 'auto'): void {
 export function forgetAudioContext(): void {
   waiting?.()
   ctx = null
-  resetAudioWake()
   notify()
 }
-
-// lib/audioWake learns the context as it is made and each time its state changes, so a context that ran and was then
-// held back by the browser is woken by the next tap or key, whatever asks for sound first.
-onAudioContext(() => { if (ctx) watchAudio(ctx) })

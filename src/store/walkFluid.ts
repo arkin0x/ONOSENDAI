@@ -1418,10 +1418,12 @@ function wellSubstep(length: bigint, plane: number): void {
     if (res.kind === 'wait') { probeWait.set(kk, now + AIR_RECHECK_MS); continue }
     probeWait.delete(kk)
     if (res.kind === 'moved' && whole(res, a, length)) { st.open.add(kk); continue }
-    // As the walk's own probe (substep): a wall, or a step that is not whole, held at the wall; an edge at the edge.
-    const edge = res.kind === 'held' && !res.by
+    // Held with no wall (an edge: what is past it is open air): nothing to hold here, as a well's walker has no ledge
+    // to keep back from. Left to the crossing, as before the probe moved onto the body; asked again a little later.
+    if (res.kind === 'held' && !res.by) { probeWait.set(kk, now + AIR_RECHECK_MS); continue }
+    // A wall, or a step that is not whole: held at the wall, released as the walk's own holds are.
     walkFromBody(k)
-    holdAt(face, edge ? FLUID_EDGE_REACH : wallLimit(face, length), now, edge)
+    holdAt(face, wallLimit(face, length), now, false)
     bodyFromWalk(k)
   }
   // The crossings due: only past a half step on some axis is one due at all (dueCrossing).

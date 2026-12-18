@@ -1,7 +1,8 @@
 /**
  * wellBag.test.ts - your gravity wells in your bag of the room (DECK-0010 §8.12.4, §8.12.9), written from two devices:
  * a rewrite carries this device's wells merged with the relay's, so a well another device of yours placed is never
- * dropped (review of #1345).
+ * dropped, and one picked up and placed again (its whole line re-used, §8.12.9) never stands again, from this
+ * device's older copy or the relay's (reviews of #1345).
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -31,7 +32,7 @@ import type { NostrEvent } from '../../lib/events'
 import type { Position } from '../../lib/space'
 import { roomBaseOf } from '../../lib/aurora/auroraEntry'
 import { WELL_KIND, wellTemplate } from '../../lib/gravityWell/wellRules'
-import { ownWellEntries, resetOwnWellsForTest, setOwnWells } from '../wellOwn'
+import { ownWellEntries, resetOwnWellsForTest, setOwnWells, wellLine } from '../wellOwn'
 import { useCyberspace } from '../useCyberspace'
 import { useShards } from '../useShards'
 
@@ -48,8 +49,8 @@ const wellAt = async (dx: bigint, cores: number, createdAt: number): Promise<Nos
   C().signEvent(wellTemplate({ at: { x: BASE.x + 10n + dx, y: BASE.y + 10n, z: BASE.z + 10n }, plane: 0, cores, strength: '1', placed: createdAt, createdAt }))
 const bagNow = (): NostrEvent => relay.events.filter((e) => e.kind === HIDDEN_KIND && e.tags.some((t) => t[0] === 'd' && t[1] === LOOKUP)).sort((a, b) => b.created_at - a.created_at)[0] as NostrEvent
 const wellIdsIn = async (bag: NostrEvent): Promise<string[]> => (await bagEntries(bag, KEY)).filter((e) => (e as NostrEvent).kind === WELL_KIND).map((e) => (e as NostrEvent).id).sort()
-/** This device's own set for the room, as a placing leaves it. */
-const keepHere = (entries: NostrEvent[]): void => setOwnWells(me(), LOOKUP, { entries, keyHex: KEY_HEX, published: false, writtenAt: 0, gone: [] })
+/** This device's own set for the room: by default as a placing leaves it (every entry still to be written). */
+const keepHere = (entries: NostrEvent[], pending = entries.map((e) => e.id)): void => setOwnWells(me(), LOOKUP, { entries, keyHex: KEY_HEX, published: false, writtenAt: 0, gone: [], pending })
 const place = { at: { x: BASE.x + 10n, y: BASE.y + 10n, z: BASE.z + 10n }, plane: 0 as const }
 
 beforeEach(() => {
@@ -92,5 +93,36 @@ describe('your wells in your bag of the room, from two devices', () => {
     keepHere([first, extra])
     await S().writeWells(KEY, LOOKUP, place)
     expect(await wellIdsIn(bagNow())).toEqual([changed.id, extra.id].sort())
+  })
+})
+
+describe('a well picked up and placed again never stands again (§8.12.9)', () => {
+  it('one device, within one held minute: the standing copy the relay holds does not come back beside the new well', async () => {
+    // Placed, written at once.
+    const standing = await wellAt(0n, 2, T)
+    keepHere([standing])
+    await S().writeWells(KEY, LOOKUP, place)
+    const firstAt = bagNow().created_at
+    // Picked up (held, not written), then placed again with 4 cores re-using that entry: its whole line is gone.
+    const out = await C().signEvent(wellTemplate({ at: { x: BASE.x + 10n, y: BASE.y + 10n, z: BASE.z + 10n }, plane: 0, cores: 2, strength: '1', placed: T, createdAt: T + 10, out: true }))
+    const again = await wellAt(0n, 4, T + 20)
+    setOwnWells(me(), LOOKUP, { entries: [again], keyHex: KEY_HEX, published: true, writtenAt: firstAt * 1000, gone: [wellLine(out)], pending: [again.id] })
+    // The held write, its minute up.
+    await S().writeWells(KEY, LOOKUP, place)
+    expect(await wellIdsIn(bagNow())).toEqual([again.id])
+    expect(ownWellEntries(me(), LOOKUP).map((e) => e.id)).toEqual([again.id])
+  })
+
+  it('a second device that last saw the well standing: the relay\'s newer bag holds only the new one, and so does its rewrite', async () => {
+    const standing = await wellAt(0n, 2, T)
+    const again = await wellAt(0n, 4, T + 20)
+    keepHere([again])
+    await S().writeWells(KEY, LOOKUP, place)
+    // The second device: it read the room when the well stood (nothing of its own to write), and writes now.
+    resetOwnWellsForTest([me()])
+    keepHere([standing], [])
+    await S().writeWells(KEY, LOOKUP, place)
+    expect(await wellIdsIn(bagNow())).toEqual([again.id])
+    expect(ownWellEntries(me(), LOOKUP).map((e) => e.id)).toEqual([again.id])
   })
 })

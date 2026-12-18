@@ -286,8 +286,13 @@ describe('gravity off escapes (§8.12.7)', () => {
 describe('no allocation in the walk\'s substep under the wells', () => {
   const post = <T>(sess: inspector.Session, method: string, params?: object): Promise<T> =>
     new Promise((resolve, reject) => { sess.post(method, params as never, (e, r) => (e ? reject(e) : resolve(r as T))) })
-  interface SampledNode { selfSize: number; children: SampledNode[] }
-  /** What `fn` allocated in KB, by V8's sampling heap profiler, collected or not (as lib/gravityWell wellPhysics.test.ts). */
+  interface SampledNode { selfSize: number; children: SampledNode[]; callFrame: { functionName: string } }
+  /**
+   * What the substeps allocated in KB, by V8's sampling heap profiler, collected or not (as lib/gravityWell
+   * wellPhysics.test.ts): only what was allocated under wellSubstepsForTest. The profiler also samples its own
+   * answer (some 32 KB) and whatever else the process runs meanwhile (the chain's checks), which made the whole
+   * count swing from about 35 KB to over 100 KB between runs with the substeps' own share at nothing.
+   */
   async function allocatedKb(fn: () => void): Promise<number> {
     const sess = new inspector.Session()
     sess.connect()
@@ -295,8 +300,11 @@ describe('no allocation in the walk\'s substep under the wells', () => {
       await post(sess, 'HeapProfiler.startSampling', { samplingInterval: 256, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true })
       fn()
       const { profile } = await post<{ profile: { head: SampledNode } }>(sess, 'HeapProfiler.stopSampling')
-      const sum = (n: SampledNode): number => n.selfSize + n.children.reduce((t, c) => t + sum(c), 0)
-      return sum(profile.head) / 1024
+      const under = (n: SampledNode, inside: boolean): number => {
+        const here = inside || n.callFrame.functionName === 'wellSubstepsForTest'
+        return (here ? n.selfSize : 0) + n.children.reduce((t, c) => t + under(c, here), 0)
+      }
+      return under(profile.head, false) / 1024
     } finally { sess.disconnect() }
   }
   /** Ten thousand substeps, the glue round the wells' step included (walkFluid.ts wellSubstep), after a warm-up. */

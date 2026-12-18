@@ -8,9 +8,11 @@
  * every one of them forward. A relay's copy does, and in LOCAL, where no relay is read, this one does.
  *
  * Merged, never replaced (mergeOwnWells): another device of yours may have placed, changed or picked up a well in the
- * same bag. Each well is one line of versions, known by what a change keeps (its `C`, `cores` and `placed`, §8.12.9);
- * of each line the newest version is kept, from this device or the relay, and a line only one side knows is kept too.
- * An entry this device re-used for a new placement (`gone`) never comes back from an older copy.
+ * same bag. Each well is one line of versions, known by what a change and a pick-up keep (its `C`, `cores` and
+ * `placed`, §8.12.9), and of each line the newest version is kept. Placing again re-uses a picked-up entry for a new
+ * placement, a new line: the old line is then `gone`, and never comes back from an older copy, this device's or a
+ * relay's. A line only this device holds is kept while it is this device's change not yet written (`pending`); one
+ * a newer bag of yours on the relays no longer holds was re-used from another device, and is let go, as that bag says.
  */
 
 import type { NostrEvent } from '../lib/events'
@@ -29,11 +31,16 @@ export interface OwnWells {
    * minute (§8.12.6), so a change made sooner is kept here at once and written when the minute is up.
    */
   writtenAt: number
-  /** Entries this device replaced by re-using them for a new placement: never carried back from an older copy. */
+  /** Lines (wellLine) this device re-used for a new placement: never carried back from an older copy. */
   gone: string[]
+  /**
+   * Entry ids changed here and not yet in a bag written to the relays: written when the room's minute is up (§8.12.6),
+   * kept across a reload or an identity switch until they are (store/useGravityWells.ts flushes them).
+   */
+  pending: string[]
 }
 
-/** How many re-used entry ids a room keeps (`gone`): far more than any room's wells. */
+/** How many re-used lines a room keeps (`gone`): far more than any room's wells. */
 const GONE_KEPT = 256
 
 const KEY = (owner: string): string => `onosendai:well-own:${owner}`
@@ -54,8 +61,10 @@ function tidy(v: unknown, owner: string): Record<string, OwnWells> {
     if (typeof r.keyHex !== 'string' || !HEX64.test(r.keyHex)) continue
     const entries = r.entries.filter((e): e is NostrEvent => !!e && typeof e === 'object' && (e as NostrEvent).kind === WELL_KIND && (e as NostrEvent).pubkey === owner && typeof (e as NostrEvent).id === 'string' && Array.isArray((e as NostrEvent).tags))
     const writtenAt = Number.isFinite(r.writtenAt) ? Number(r.writtenAt) : 0
-    const gone = Array.isArray(r.gone) ? r.gone.filter((g): g is string => typeof g === 'string' && HEX64.test(g)).slice(-GONE_KEPT) : []
-    out[lookup] = { entries, keyHex: r.keyHex, published: r.published === true, writtenAt, gone }
+    const gone = Array.isArray(r.gone) ? r.gone.filter((g): g is string => typeof g === 'string' && g.length < 256).slice(-GONE_KEPT) : []
+    const ids = new Set(entries.map((e) => e.id))
+    const pending = Array.isArray(r.pending) ? r.pending.filter((g): g is string => typeof g === 'string' && ids.has(g)) : []
+    out[lookup] = { entries, keyHex: r.keyHex, published: r.published === true, writtenAt, gone, pending }
   }
   return out
 }
@@ -109,8 +118,8 @@ export function setOwnWells(owner: string, lookupId: string, row: OwnWells | nul
   save(owner, all)
 }
 
-/** A well's line of versions: what every change of it keeps (§8.12.9: its C, cores and placed). */
-function lineOf(e: Pick<NostrEvent, 'id' | 'tags'>): string {
+/** A well's line of versions: what every change and pick-up of it keeps (§8.12.9: its C, cores and placed). */
+export function wellLine(e: Pick<NostrEvent, 'id' | 'tags'>): string {
   const tag = (n: string): string | undefined => e.tags.find((t) => t[0] === n)?.[1]
   const c = tag('C')
   const cores = tag('cores')
@@ -118,23 +127,36 @@ function lineOf(e: Pick<NostrEvent, 'id' | 'tags'>): string {
   return c && cores && placed ? `${c}|${cores}|${placed}` : `id:${e.id}`
 }
 
+/** What a merge knows of this device's side besides its entries: the lines re-used here, its unwritten changes, its last write. */
+export type OwnSide = Pick<OwnWells, 'gone' | 'pending' | 'writtenAt'>
+
 /**
- * This device's well entries and a relay's, merged (never one set for the other): of each well's line the newest
- * version, this device's on a tie; a line either side alone knows, kept; an entry in `gone` (re-used here), left out.
+ * This device's well entries and a relay's newest bag's, merged (never one set for the other):
+ * - a line `gone` here (re-used for a new placement) is left out, from either side;
+ * - of a line both sides hold, the newer version, this device's on a tie;
+ * - a line only the relay holds is kept (another device of yours placed it);
+ * - a line only this device holds is kept when it is a change of this device's not yet written (`pending`), or when
+ *   the relay's bag (`relayAt`, seconds; null for none read) is older than this device's last write; else that newer
+ *   bag let it go, re-used from another device (§8.12.9), and so does this one.
  * Oldest first.
  */
-export function mergeOwnWells(local: readonly NostrEvent[], relay: readonly NostrEvent[], gone: readonly string[] = []): NostrEvent[] {
-  const skip = new Set(gone)
+export function mergeOwnWells(local: readonly NostrEvent[], relay: readonly NostrEvent[], side: OwnSide | null, relayAt: number | null): NostrEvent[] {
+  const gone = new Set(side?.gone ?? [])
+  const pending = new Set(side?.pending ?? [])
+  const relayStale = relayAt === null || relayAt < Math.floor((side?.writtenAt ?? 0) / 1000)
   const by = new Map<string, NostrEvent>()
+  const onRelay = new Set<string>()
   for (const e of relay) {
-    if (skip.has(e.id)) continue
-    const k = lineOf(e)
+    const k = wellLine(e)
+    if (gone.has(k)) continue
+    onRelay.add(k)
     const had = by.get(k)
     if (!had || e.created_at > had.created_at) by.set(k, e)
   }
   for (const e of local) {
-    if (skip.has(e.id)) continue
-    const k = lineOf(e)
+    const k = wellLine(e)
+    if (gone.has(k)) continue
+    if (!onRelay.has(k) && !pending.has(e.id) && !relayStale) continue
     const had = by.get(k)
     if (!had || e.created_at >= had.created_at) by.set(k, e)
   }
@@ -148,35 +170,47 @@ const sameIds = (a: readonly NostrEvent[], b: readonly NostrEvent[]): boolean =>
 }
 
 /**
- * A relay's set for `owner`'s bag `lookupId` (another device of yours may have changed it), merged into this
- * device's (mergeOwnWells). Whether anything changed here.
+ * A relay's newest bag of `owner`'s room `lookupId` (`relayAt`, its created_at), read: merged into this device's set
+ * (mergeOwnWells), so another device's wells and re-uses are known here. Whether anything changed here.
  */
-export function keepRelayWells(owner: string, lookupId: string, entries: readonly NostrEvent[], keyHex: string): boolean {
+export function keepRelayWells(owner: string, lookupId: string, entries: readonly NostrEvent[], keyHex: string, relayAt: number | null): boolean {
   const had = ownWellsIn(owner, lookupId)
   const mine = entries.filter((e) => e.kind === WELL_KIND && e.pubkey === owner)
-  if (mine.length === 0) return false
-  const merged = mergeOwnWells(had?.entries ?? [], mine, had?.gone ?? [])
+  if (mine.length === 0 && !had) return false
+  const merged = mergeOwnWells(had?.entries ?? [], mine, had, relayAt)
   if (had && sameIds(had.entries, merged)) return false
+  const ids = new Set(merged.map((e) => e.id))
   // Published when the relay's copy holds every one; else this device still has some to write.
-  setOwnWells(owner, lookupId, { entries: merged, keyHex: had?.keyHex ?? keyHex, published: sameIds(mine, merged) || (had?.published ?? false), writtenAt: had?.writtenAt ?? 0, gone: had?.gone ?? [] })
+  setOwnWells(owner, lookupId, { entries: merged, keyHex: had?.keyHex ?? keyHex, published: sameIds(mine, merged) || (had?.published ?? false), writtenAt: had?.writtenAt ?? 0, gone: had?.gone ?? [], pending: (had?.pending ?? []).filter((p) => ids.has(p)) })
   return true
 }
 
 /**
- * Your well entries for a rewrite of your bag (§8.12.9: never removed): this device's and the relay's merged
- * (mergeOwnWells), so no well another device of yours wrote is dropped. Entries of every other kind, and other
- * authors', pass unchanged.
+ * Your well entries for a rewrite of your bag (§8.12.9: never removed): this device's and the relay's newest bag's
+ * merged (mergeOwnWells: `relayAt` that bag's created_at, null when none was read), so no well another device of
+ * yours wrote is dropped and no re-used one stands again. Entries of every other kind, and other authors', pass
+ * unchanged.
  */
-export function withOwnWells<T>(entries: readonly T[], owner: string, local: readonly NostrEvent[], gone: readonly string[] = []): T[] {
+export function withOwnWells<T>(entries: readonly T[], owner: string, row: (OwnSide & { entries: readonly NostrEvent[] }) | null, relayAt: number | null): T[] {
   const isMine = (e: unknown): boolean => !!e && typeof e === 'object' && !Array.isArray(e) && (e as NostrEvent).kind === WELL_KIND && (e as NostrEvent).pubkey === owner
-  if (local.length === 0) return [...entries]
+  if (!row) return [...entries]
   const relay = entries.filter(isMine) as unknown as NostrEvent[]
-  return [...entries.filter((e) => !isMine(e)), ...(mergeOwnWells(local, relay, gone) as unknown as T[])]
+  return [...entries.filter((e) => !isMine(e)), ...(mergeOwnWells(row.entries, relay, row, relayAt) as unknown as T[])]
 }
 
-/** `gone` with `id` added (a re-used entry), the oldest let go past GONE_KEPT. */
-export function goneWith(gone: readonly string[], id: string): string[] {
-  return [...gone.filter((g) => g !== id), id].slice(-GONE_KEPT)
+/** `gone` with `line` added (a re-used well's old line), the oldest let go past GONE_KEPT. */
+export function goneWith(gone: readonly string[], line: string): string[] {
+  return [...gone.filter((g) => g !== line), line].slice(-GONE_KEPT)
+}
+
+/** Every room of `owner`'s with changes not yet written (store/useGravityWells.ts flushes them). */
+export function pendingWellRooms(owner: string): string[] {
+  return Object.entries(ownWellRooms(owner)).filter(([, r]) => r.pending.length > 0).map(([k]) => k)
+}
+
+/** For tests: what this tab holds in memory forgotten, what is stored kept (a reload). */
+export function reloadOwnWellsForTest(): void {
+  memory = new Map()
 }
 
 /** For tests: everything forgotten, storage included for these owners. */

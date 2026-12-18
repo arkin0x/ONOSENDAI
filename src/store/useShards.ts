@@ -3416,8 +3416,9 @@ export const useShards = create<ShardsState>((set, get) => {
     const aurora = ownAuroraEntry(owner, lookupId)
     // Your gravity wells' entries here (DECK-0010 §8.12.4, store/wellOwn.ts): every one carried, none ever removed, this
     // device's merged with the relay's (each well's newest version), so none another device of yours wrote is dropped.
-    const wellRow = ownWellsIn(owner, lookupId)
-    const withAurora = (es: BagEntry[]): BagEntry[] => withOwnWells(oneAuroraEntry(aurora ? mergeEntries(es, [aurora]) : es, owner), owner, wellRow?.entries ?? [], wellRow?.gone ?? [])
+    // `relayAt`: the created_at of the relay's newest bag these entries came with (null when none was read), so a well
+    // that newer bag let go (re-used on another device, §8.12.9) is not carried back from this device's older copy.
+    const withAurora = (es: BagEntry[], relayAt: number | null = null): BagEntry[] => withOwnWells(oneAuroraEntry(aurora ? mergeEntries(es, [aurora]) : es, owner), owner, ownWellsIn(owner, lookupId), relayAt)
     // A row gone from its bag is never written back into it (goneFrom).
     const local = withAurora(items.filter(inItsBag).map(entryOf))
     const localSettings = items.length > 0 ? items.reduce((a, b) => (b.createdAt > a.createdAt ? b : a)).bag ?? DEFAULT_BAG_SETTINGS : null
@@ -3429,6 +3430,8 @@ export const useShards = create<ShardsState>((set, get) => {
     /** The relays' copy whose settings these are, read again against everything the rewrite holds (below). */
     let settingsFrom: NostrEvent | null = null
     let heard = false
+    /** The created_at of the relays' newest copy, when it opened (withAurora: your wells it let go stay gone). */
+    let relayAt: number | null = null
     try {
       const answers = await queryEach({ kinds: [HIDDEN_KIND], authors: [owner], '#d': [lookupId] }, undefined, { written: true })
       still()
@@ -3462,6 +3465,7 @@ export const useShards = create<ShardsState>((set, get) => {
       }
       // A relay copy that does not open with this key is not this bag.
       if (newest && relay.length > 0) {
+        relayAt = newest.created_at
         settings = bagSettingsOf(newest, height, claimableHeld(relay))
         settingsFrom = newest
         // A row the relays' newer bag no longer holds was changed from another
@@ -3472,6 +3476,7 @@ export const useShards = create<ShardsState>((set, get) => {
     } catch (err) {
       if (err instanceof Error && err.message === SWITCHED) throw err
       relay = []
+      relayAt = null
       heard = false
     }
     // No relay answered, and a published bag here may name a row this device
@@ -3482,7 +3487,7 @@ export const useShards = create<ShardsState>((set, get) => {
     // The same for a published Aurora of yours here: the bag may hold what another device hid.
     if (relay.length === 0 && !heard && ownAuroraIn(owner, lookupId)?.published) throw new Error(BAG_NOT_READ)
     if (relay.length === 0 && !heard && ownWellsIn(owner, lookupId)?.published) throw new Error(BAG_NOT_READ)
-    const entries = withAurora(mergeEntries(relay, ownRows().filter(inItsBag).map(entryOf)))
+    const entries = withAurora(mergeEntries(relay, ownRows().filter(inItsBag).map(entryOf)), relayAt)
     // The money switch (money or NFTs) read against everything the rewrite
     // will hold, this device's rows that only it lists included: a row of
     // yours with a token or a claim link the relays' copy never said is not
@@ -4953,7 +4958,11 @@ export const useShards = create<ShardsState>((set, get) => {
       // This device knows what it wrote: every well of yours in the bag, the other devices' included.
       const row = ownWellsIn(owner, lookupId)
       const mine = entries.filter((e): e is NostrEvent => !isReference(e) && e.kind === WELL_KIND && e.pubkey === owner)
-      if (row) setOwnWells(owner, lookupId, { ...row, entries: mergeOwnWells(row.entries, mine, row.gone) })
+      if (row) {
+        const kept = mergeOwnWells(row.entries, mine, row, event.created_at)
+        const ids = new Set(kept.map((e) => e.id))
+        setOwnWells(owner, lookupId, { ...row, entries: kept, pending: row.pending.filter((id) => ids.has(id)) })
+      }
       if (published) {
         const rows = rowsOf(owner)
         if (rows.some((m) => m.lookupId === lookupId && inItsBag(m))) await commitRows(owner, rows.map((m) => (m.lookupId === lookupId && inItsBag(m) ? { ...m, bagId: event.id, bagAt: event.created_at, published: true, bag: settings } : m)))

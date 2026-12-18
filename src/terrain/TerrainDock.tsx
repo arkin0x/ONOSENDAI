@@ -238,12 +238,14 @@ function onSideways(change: () => void): () => void {
 
 /**
  * Whether the one placing layout applies (owner, 2026-12-09: GO and VIEW alike, the menu row gone, BAG and GO/VIEW over
- * the cards, the hotbar under them; hud/DeployBar.tsx deploybar--placing): a touch screen, not a short one on its
- * side, where the centred cards would cover the crosshair (review of the layout PR) and the old left dock stays.
+ * the cards, the hotbar under them; hud/DeployBar.tsx deploybar--placing): every screen, a desktop with a mouse as a
+ * touch screen (owner, 2026-12-18, of the menu row: "it was supposed to be gone"; "look at how it was and restore
+ * it"), except a short one on its side, where the centred cards would cover the crosshair (review of the layout PR)
+ * and the old left dock stays.
  */
 export function usePlacingLayout(): boolean {
   const sideways = useSyncExternalStore(onSideways, sidewaysNow, () => false)
-  return TOUCH && !sideways
+  return !sideways
 }
 
 /** MAIN's bottom row (see the file's head). */

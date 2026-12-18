@@ -32,6 +32,9 @@ vi.hoisted(() => {
   ;(globalThis as { WebSocket?: unknown }).WebSocket = class { static OPEN = 1; readyState = 0; send(): void {} close(): void {} addEventListener(): void {} removeEventListener(): void {} }
   ;(globalThis as { window?: unknown }).window ??= globalThis
 })
+// The old dock these measure, as a short phone on its side still has it (terrain/TerrainDock.tsx usePlacingLayout): every
+// other screen now has the one placing layout, measured in hud/__tests__/placingLayout.test.tsx.
+vi.mock('../../terrain/TerrainDock', async (o) => ({ ...(await o<typeof import('../../terrain/TerrainDock')>()), usePlacingLayout: () => false }))
 vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
 // Nothing here may reach a relay.
 vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), relaySet: () => ['wss://relay.test'] }))

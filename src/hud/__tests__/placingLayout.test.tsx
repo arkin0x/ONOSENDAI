@@ -1,5 +1,5 @@
 /**
- * placingLayout.test.tsx - the one placing layout on a touch screen (hud/DeployBar.tsx deploybar--placing, styles.css
+ * placingLayout.test.tsx - the one placing layout on every screen (hud/DeployBar.tsx deploybar--placing, styles.css
  * "One placing layout") measured in a real browser with the app's own stylesheet, GO (over MAIN) and VIEW, at 390x844,
  * 360x800, 412x915 and 1014x622 (the owner's window), as the owner asked on 2026-12-11:
  *   5. "MOVE: ... the layout should be 3x2: forward (into screen), up, backward (out of screen), then the next row right
@@ -54,6 +54,7 @@ import { useWorkshop } from '../../store/useWorkshop'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { useViewToggle } from '../../store/viewToggle'
 import { endMainPlacing } from '../../store/mainPlace'
+import { useHotbarReturn } from '../../store/hotbarPlace'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { emptyInventory } from '../../lib/terrain/terrainDb'
 
@@ -66,7 +67,7 @@ const page = (body: string): string => '<!doctype html><html><head><meta name="v
   + `<style>${CHAMFER}\n${CSS}\nbody{background:#03070c}</style></head><body><div class="app">${body}</div></body></html>`
 
 let browser: Browser | null = null
-const scenes: Record<'main' | 'view', string> = { main: '', view: '' }
+const scenes: Record<'main' | 'view' | 'viewBar', string> = { main: '', view: '', viewBar: '' }
 
 beforeAll(async () => {
   await placeSpawn()
@@ -95,6 +96,10 @@ beforeAll(async () => {
   useShards.getState().startDeployShard('lantern-1')
   if (!useBuilder.getState().active) throw new Error('VIEW: no placing session')
   scenes.view = [TouchControls, ViewHotbar].map((k) => renderToString(createElement(k))).join('') + renderToString(createElement(DeployBar, { pad: true }))
+  // The same, lined up from VIEW's hotbar (PLACE HERE, store/hotbarPlace.ts), where the placing layout is VIEW's too.
+  useHotbarReturn.setState({ on: true })
+  scenes.viewBar = [TouchControls, ViewHotbar].map((k) => renderToString(createElement(k))).join('') + renderToString(createElement(DeployBar, { pad: true }))
+  useHotbarReturn.setState({ on: false })
   useShards.getState().cancelDeploy()
   useBuilder.getState().exit()
   if (HAVE_CHROMIUM) browser = await chromium.launch()
@@ -217,6 +222,76 @@ describe.skipIf(!HAVE_CHROMIUM)('the one placing layout on a touch screen, GO an
           expect(Math.abs(t.t - shown[0].t), `${t.name} on the one row`).toBeLessThanOrEqual(1)
         }
       }, 30_000)
+    }
+  }
+})
+
+/**
+ * The layout the owner approved (#1202, carried onto v2 by #1266), pinned on every screen, a desktop with a mouse too
+ * (owner, 2026-12-18: "the VIEW/GO toggle is gone, and the bag icon is gone - they were both on top where I wanted
+ * them"; of the menu row, "it was supposed to be gone"): BAG and the GO/VIEW toggle over the cards, right-aligned;
+ * HIDE over CANCEL in the column right of the cards, never a row over them; the bottom row (menu, star, RECALL) gone
+ * while placing; and each category's icon centred in its button (owner, 2026-12-17: "they need to be centered").
+ * The bar's placing class comes from the markup itself here (terrain/TerrainDock.tsx usePlacingLayout on a server with
+ * no touch screen), never added by the test.
+ */
+describe.skipIf(!HAVE_CHROMIUM)('the approved placing layout on every screen, GO and VIEW', () => {
+  const screens: Array<{ w: number; h: number; touch: boolean }> = [{ w: 858, h: 772, touch: false }, { w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: true }]
+  for (const where of ['main', 'viewBar'] as const) {
+    for (const { w, h, touch } of screens) {
+      it(`${where} at ${w}x${h}${touch ? ' (touch)' : ' (mouse)'}: BAG and GO/VIEW on top, HIDE and CANCEL on the right, no bottom row, icons centred`, async () => {
+        const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
+        const tab = await ctx.newPage()
+        await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+        await tab.setContent(page(scenes[where]))
+        const m = await tab.evaluate(() => {
+          const box = (e: Element | null) => {
+            if (!e) return null
+            const r = e.getBoundingClientRect(); const cs = getComputedStyle(e)
+            let shown = cs.visibility !== 'hidden' && cs.display !== 'none' && r.width > 0 && r.height > 0
+            for (let p = e.parentElement; shown && p; p = p.parentElement) if (getComputedStyle(p).display === 'none') shown = false
+            return { l: r.left, t: r.top, r: r.right, b: r.bottom, shown }
+          }
+          const bar = document.querySelector('.deploybar')!
+          const pager = bar.querySelector('.dcards__pager')!
+          return {
+            placing: bar.classList.contains('deploybar--placing'),
+            bar: box(bar)!,
+            over: box(document.querySelector('.deploybar__over')),
+            bag: box(document.querySelector('.deploybar__over .terraindock__btn--bag')),
+            toggle: box(document.querySelector('.deploybar__over .terraindock__btn--view')),
+            hide: box(bar.querySelector('.deploybar__deploy'))!,
+            cancel: box(bar.querySelector('.deploybar__cancel'))!,
+            track: box(bar.querySelector('.dcards__track'))!,
+            pager: box(pager)!,
+            row: [...document.querySelectorAll('.terraindock, .viewstar, .touchops__cancel, .hamburger-menu')].map((e) => ({ name: e.className, ...box(e)! })),
+            // Against the button's own face: MOVE's tile stands flush with the left edge by design (#1266, item 6).
+            icons: [...pager.querySelectorAll('.dcards__tile')].map((tile) => {
+              const svg = tile.querySelector('.dcards__face svg'); const t = tile.querySelector('.dcards__face')!.getBoundingClientRect(); const i = svg?.getBoundingClientRect()
+              return { name: tile.getAttribute('aria-label') ?? '', off: i ? Math.max(Math.abs((i.left + i.right) / 2 - (t.left + t.right) / 2), Math.abs((i.top + i.bottom) / 2 - (t.top + t.bottom) / 2)) : 0 }
+            }),
+          }
+        })
+        await ctx.close()
+        expect(m.placing, 'the placing layout').toBe(true)
+        // BAG and GO/VIEW on top: over the cards, at the bar's right.
+        expect(m.over?.shown, 'the row over the cards').toBe(true)
+        expect(m.toggle?.shown, 'the GO/VIEW toggle').toBe(true)
+        expect(m.bag?.shown, 'the bag button').toBe(true)
+        expect(m.over!.b, 'over the cards').toBeLessThanOrEqual(m.bar.t + 1)
+        expect(Math.abs(m.over!.r - m.bar.r), 'right-aligned with the cards').toBeLessThanOrEqual(2)
+        expect(m.bag!.r, 'BAG left of the toggle').toBeLessThanOrEqual(m.toggle!.l + 0.5)
+        // HIDE over CANCEL in the column right of the cards, never a row across their top.
+        expect(m.hide.l, 'HIDE right of the cards').toBeGreaterThanOrEqual(m.track.r - 0.5)
+        expect(m.cancel.l, 'CANCEL right of the cards').toBeGreaterThanOrEqual(m.track.r - 0.5)
+        expect(m.hide.b, 'HIDE over CANCEL').toBeLessThanOrEqual(m.cancel.t + 0.5)
+        expect(m.hide.l, 'HIDE right of the category row').toBeGreaterThanOrEqual(m.pager.r - 0.5)
+        // The bottom row stands down while placing.
+        for (const e of m.row) expect(e.shown, `${e.name} hidden while placing`).toBe(false)
+        // Each category's icon centred in its button.
+        expect(m.icons.length).toBeGreaterThan(5)
+        for (const i of m.icons) expect(i.off, `${i.name}'s icon centred`).toBeLessThanOrEqual(1)
+      }, 60_000)
     }
   }
 })

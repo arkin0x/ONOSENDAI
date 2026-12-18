@@ -114,7 +114,7 @@
  */
 
 import { create } from 'zustand'
-import { placeCrossing } from './placeCrossing'
+import { placeCrossing, usePlaceCrossing } from './placeCrossing'
 import { cancelWaitingMoves, ownStand, samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
 import { copyLinedUp, movable, movingId, onSwitchHandBack, pendingCorner, placingCopy, positionOf, useShards, type DeployPending } from './useShards'
 import { useWorkshop } from './useWorkshop'
@@ -764,6 +764,15 @@ useShards.subscribe((s, prev) => {
   const p = prev.pending
   if (p.type === 'chest' && p.door && !p.move && s.deployStatus === 'done') return
   if (s.deployInto !== null) useShards.setState({ deployInto: null })
+})
+// Ended while it crossed (CANCEL or Esc as GO waited for MAIN, or the toggle's own fallback cancel): nothing lined up
+// and no session once the crossing is over, so the height goes with it (review of #1348).
+usePlaceCrossing.subscribe((c, prev) => {
+  if (c.on || !prev.on || !roomCrossed || useBuilder.getState().active) return
+  const sh = useShards.getState()
+  if (sh.pending !== null || sh.deployStatus === 'working') return
+  roomCrossed = false
+  if (sh.deployInto !== null) useShards.setState({ deployInto: null })
 })
 
 // BUILD mode ending takes STEP with it, whatever is still lined up: a hide

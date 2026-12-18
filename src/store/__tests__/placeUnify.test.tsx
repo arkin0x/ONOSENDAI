@@ -35,6 +35,17 @@ if (typeof localStorage === 'undefined') {
 vi.mock('../../terrain/HeldCompiler', () => ({ HeldCompiler: () => null }))
 vi.mock('../../terrain/HeldShard', () => ({ HeldShard: () => null }))
 
+// The one placing layout fits, or not (a short screen on its side: terrain/placingLayout.ts).
+const layout = vi.hoisted(() => ({ fits: true }))
+vi.mock('../../terrain/placingLayout', async (orig) => ({ ...(await orig<typeof import('../../terrain/placingLayout')>()), usePlacingLayout: () => layout.fits }))
+// Mounted with no layout (test/elementRoot.ts): the HUD's covers and guards measure nothing.
+vi.mock('../../hooks/useCover', async (orig) => ({ ...(await orig<typeof import('../../hooks/useCover')>()), useCover: () => () => {}, useGuard: () => () => {} }))
+// A blueprint's record read as good (lib/blueprint/format.ts), for PUT IN A CHEST's card.
+const bpRead = vi.hoisted(() => ({ ok: false }))
+vi.mock('../../lib/blueprint/format', async (orig) => {
+  const real = await orig<typeof import('../../lib/blueprint/format')>()
+  return { ...real, readRecord: ((r: never) => (bpRead.ok ? {} : real.readRecord(r))) as typeof real.readRecord }
+})
 const pad = vi.hoisted(() => ({ mode: 'terrain' as string, viewZoom: 0, press: (): string => 'terrain' }))
 const reopened = vi.hoisted(() => ({ views: [] as Array<{ tab: string }> }))
 vi.mock('../padMode', async (orig) => {
@@ -80,7 +91,10 @@ import { donePlacing, useStash } from '../../hud/stash'
 import { useCyberspace } from '../useCyberspace'
 import { useViewToggle } from '../viewToggle'
 import { useBagOpen } from '../../terrain/bagOpen'
-import { placeFromBag } from '../../terrain/bagPlace'
+import { placeFromBag, putBlueprintInChestFromBag } from '../../terrain/bagPlace'
+import { terrainKeys } from '../../terrain/TerrainView'
+import { terrainInput } from '../../terrain/terrainInput'
+import { TouchControls } from '../../hud/TouchControls'
 import { usePortalDraft } from '../portalDraft'
 import { useNudge } from '../nudge'
 import { useRegion } from '../useRegion'
@@ -159,6 +173,9 @@ afterEach(() => {
   useWorkshop.setState({ openWorkshop: realOpenWorkshop })
   usePlacing.setState({ fromMain: false })
   useNudge.setState({ open: false })
+  layout.fits = true
+  bpRead.ok = false
+  terrainInput.action = null
   useRegion.getState().exit()
   setTerrainSession(null)
   terrainCursor.hit = null
@@ -614,5 +631,151 @@ describe('review of #1348', () => {
     useShards.getState().cancelDeploy(true)
     await settle()
     expect(pad.mode).toBe('terrain')
+  })
+})
+
+describe('review of #1348, delta', () => {
+  /** The toggle to GO pressed, MAIN not yet come (pressView does nothing yet): the crossing under way. */
+  function goWaiting(): Promise<void> {
+    const real = pad.press
+    pad.press = () => pad.mode
+    const crossing = togglePlacing()
+    pad.press = real
+    return crossing
+  }
+
+  it('1. CANCEL while it crosses to GO: ADD\'s room height goes, and the next placement starts at its own height', async () => {
+    inView()
+    useBuilder.getState().enter('build')
+    useShards.setState({ deployInto: 9 })
+    placeHeldFromView(() => {})
+    await settle()
+    expectView()
+    const crossing = goWaiting()
+    await settle()
+    expect(useBuilder.getState().active).toBe(false)
+    useShards.getState().cancelDeploy(true)
+    await crossing
+    await settle()
+    expect(useShards.getState().pending).toBeNull()
+    expect(useShards.getState().deployInto).toBeNull()
+  })
+
+  it('5. CANCEL while it crosses to GO: MAIN\'s way back goes too, never given to the next placement', async () => {
+    inView()
+    usePlacing.setState({ fromMain: true })
+    useShards.setState({ pending: { type: 'message', text: 'meet at the fountain', move: { eventId: 'm-1' } } as never, deployStatus: 'idle' })
+    await settle()
+    expectView()
+    const crossing = goWaiting()
+    await settle()
+    useShards.getState().cancelDeploy(true)
+    await crossing
+    await settle()
+    // Something else lined up in VIEW, with no way back to MAIN of its own: across and back, it still has none.
+    if (pad.mode !== 'view') inView()
+    usePlacing.setState({ fromMain: false })
+    useShards.getState().startDeployShard('beacon-1')
+    await settle()
+    expectView()
+    await toggle()
+    expectGo()
+    await toggle()
+    expectView()
+    expect(usePlacing.getState().fromMain).toBe(false)
+  })
+
+  it('2. a blueprint PUT IN A CHEST from the bag over MAIN swaps on a slot chosen, as a shard from the bag does', async () => {
+    bpRead.ok = true
+    const card = { rowKey: 'bp-1', key: 'bp-1', name: 'Shed', source: 'mine', record: {} } as never
+    expect(putBlueprintInChestFromBag(card, 'Shed')).toBeNull()
+    await settle()
+    expectGo()
+    expect(useShards.getState().pending).toMatchObject({ type: 'chest', contents: [{ kind: 'blueprint' }] })
+    useTerrain.getState().selectSlot(2)
+    await settle()
+    expect(useShards.getState().pending).toMatchObject({ type: 'shard', shardId: 'beacon-1' })
+  })
+
+  it('3. E in GO with NUDGE open places nothing; shut, it places', async () => {
+    placeHeldFromMain()
+    await settle()
+    expectGo()
+    const win = new EventTarget()
+    const stop = terrainKeys(win)
+    const key = (type: string): Event => Object.assign(new Event(type, { cancelable: true }), { code: 'KeyE', key: 'e', repeat: false, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false })
+    try {
+      useNudge.setState({ open: true })
+      win.dispatchEvent(key('keydown'))
+      win.dispatchEvent(key('keyup'))
+      expect(terrainInput.action).toBeNull()
+      useNudge.setState({ open: false })
+      win.dispatchEvent(key('keydown'))
+      win.dispatchEvent(key('keyup'))
+      expect(terrainInput.action).toEqual({ kind: 'place', at: null })
+    } finally {
+      stop()
+      terrainInput.action = null
+    }
+  })
+
+  it('6. a short phone on its side: NUDGE open in VIEW shuts as the cards come up; in the one layout it stays theirs', async () => {
+    for (const fits of [false, true]) {
+      layout.fits = fits
+      inView()
+      const m = await mount(createElement(TouchControls))
+      try {
+        useNudge.setState({ open: true })
+        await settle()
+        expect(useNudge.getState().open).toBe(true)
+        useShards.getState().startDeployMessage('Presents for you that way')
+        await settle()
+        expectView()
+        expect(useNudge.getState().open).toBe(fits)
+      } finally {
+        m.unmount()
+        useShards.getState().cancelDeploy()
+        useBuilder.setState({ active: false, quiet: false, via: null, leftAvatar: false, scrub: null })
+        useNudge.setState({ open: false })
+        pad.mode = 'view'
+        pad.press()
+        await settle()
+      }
+    }
+  })
+
+  it('a door sealed in GO keeps its room for what goes in next', async () => {
+    inView()
+    useBuilder.getState().enter('build')
+    useShards.setState({ deployInto: 9 })
+    useShards.getState().startPlaceDoor()
+    await settle()
+    expectView()
+    await toggle()
+    expectGo()
+    // Sealed there: the door's own room takes what goes next, as a door sealed in MAIN always has.
+    const mine = useShards.getState().mine
+    useShards.setState({ deployStatus: 'working' })
+    useShards.setState({ pending: null, placedLast: null, deployStatus: 'done', mine: [...mine, { eventId: 'door-1', chest: { door: 12 } } as never] })
+    await settle()
+    expect(useShards.getState().deployInto).toBe(12)
+    useShards.setState({ mine })
+  })
+
+  it('4. after a toggle, a slot chosen in VIEW still swaps the hotbar\'s own placement', async () => {
+    inView()
+    placeHeldFromView(() => {})
+    await settle()
+    expectView()
+    expect(useShards.getState().pending).toMatchObject({ type: 'shard', shardId: 'lantern-1' })
+    await toggle()
+    expectGo()
+    await toggle()
+    expectView()
+    expect(useHotbarReturn.getState().on).toBe(true)
+    useTerrain.getState().selectSlot(2)
+    await settle()
+    expect(useShards.getState().pending).toMatchObject({ type: 'shard', shardId: 'beacon-1' })
+    expect(pad.mode).toBe('view')
   })
 })

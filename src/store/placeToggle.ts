@@ -110,6 +110,8 @@ export async function togglePlacing(): Promise<void> {
     else await toGo()
   } finally {
     setPlaceCrossing(null)
+    // Ended while it crossed (CANCEL or Esc as it waited, or the fallback's cancel): MAIN's way back goes with it.
+    if (useShards.getState().pending === null) fromMainKept = false
   }
 }
 

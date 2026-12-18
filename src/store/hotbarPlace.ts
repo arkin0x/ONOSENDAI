@@ -120,6 +120,16 @@ export function heldKey(e: HeldEntry): string {
   return `${e.kind}:${e.id}`
 }
 
+/**
+ * What the bag lined up for a thing the hotbar can hold, other than through startHeld (BLUEPRINTS' PUT IN A CHEST:
+ * hud/blueprint/BlueprintsModal.tsx), marked as the hand's as a shard placed from the bag is: a slot chosen over it
+ * swaps it as it did before (review of #1348). Nothing when nothing is lined up.
+ */
+export function markLinedUpFromBag(e: HeldEntry): void {
+  const p = useShards.getState().pending
+  if (p !== null) heldLined = { key: heldKey(e), pending: p }
+}
+
 /** Whether what is lined up now is the hotbar's own placement of `e` (the piece in hand), or AGAIN's copy of it. */
 export function linedUpFromHand(e: HeldEntry): boolean {
   const p = useShards.getState().pending

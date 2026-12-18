@@ -35,6 +35,8 @@ import { flyAsked, useViewFly, viewFollow } from '../lib/viewFly'
 import type { Position } from '../lib/space'
 import type { Plane } from 'cyberspace-core'
 import { setDemoPadHooks } from './useDemo'
+import { rideLook, rideLookUp, rideNow, rideScreenOn } from './rideScreen'
+import { rideUnderWay, useRideRun } from './rideRun'
 
 interface ViewToggle {
   /** True while the VIEW on screen was opened from MAIN's VIEW button (or V there). */
@@ -75,6 +77,13 @@ export function pressView(): string {
   // SCAN is VIEW's visor (PROPOSAL-v2.md 2.2): VIEW again turns it off with VIEW, and a scan under way keeps running.
   if (currentPadMode() === 'scan') useScan.getState().exit(true)
   const cur = currentPadMode()
+  // Mid-ride past the tour (store/rideScreen.ts): VIEW opens over the ride, and VIEW again comes back to the ride screen.
+  // MAIN waits for the landing.
+  if (rideScreenOn()) {
+    if (cur === 'view') backToRide()
+    else if (cur === 'hop') openRideView()
+    return currentPadMode()
+  }
   if (cur === 'terrain') {
     const from = useTerrain.getState().from
     switchMode('view')
@@ -103,6 +112,8 @@ export function mainReachable(): boolean {
 /** Whether something under way makes VIEW's slot STOP (hud/TouchControls.tsx): a proof, a route, a HOSAKA job. */
 export function viewSlotStops(): boolean {
   const cs = useCyberspace.getState()
+  // A ride's work is the ride's own: its CANCEL is on the ride's plate (hud/RideDock.tsx), never VIEW's slot.
+  if (rideNow()) return false
   return cs.proof.status === 'computing' || cs.plan !== null || cs.cloud.status !== 'idle'
 }
 
@@ -159,6 +170,8 @@ export function viewKey(hotkey: (to: ModeId) => boolean): void {
   // there, and V did nothing, so GO could not be reached (owner, 2026-12-14). V goes back as from any VIEW: RETURN TO
   // AVATAR, MAIN.
   if (cur === 'hop' && lookOverHistory()) { returnToAvatar(); return }
+  // The ride screen: V opens VIEW over the ride (pressView).
+  if (cur === 'hop' && rideScreenOn()) { pressView(); return }
   hotkey('view')
   if (cur === 'terrain' && currentPadMode() === 'view') notePadMode('terrain', 'view')
 }
@@ -198,7 +211,7 @@ export function viewOrMain(): PadMode | null {
     cs.explore(null)
     cs = useCyberspace.getState()
   }
-  if (cs.spectate !== null || cs.transit !== null || cs.walking || cs.exploreIndex !== null) return null
+  if (cs.spectate !== null || rideUnderWay(cs) || cs.walking || cs.exploreIndex !== null) return null
   const home = cs.cursor.x === cs.position.x && cs.cursor.y === cs.position.y && cs.cursor.z === cs.position.z && cs.plane === cs.headPlane
   if (home) enterTerrainMode()
   else { cs.viewAt({ ...cs.cursor }, cs.plane, VIEW_FOCUS_LABEL); claimMainView() }
@@ -212,8 +225,8 @@ export function viewOrMain(): PadMode | null {
  * or built there (owner, 2026-12-18: "I have no hotbar ... The bag is also gone").
  */
 function claimMainView(): void {
-  // Never mid-ride: MAIN is refused until the ride lands (useTerrain), so a VIEW opened then stays as it was.
-  if (useCyberspace.getState().transit !== null) return
+  // Mid-ride too (a saved place's VIEW from the ride screen): it has the hotbar and the BAG, and VIEW again comes back
+  // to the ride screen until the ride lands (pressView), then to MAIN.
   if (customModesApply() && currentPadMode() === 'view' && !useViewToggle.getState().fromMain) useViewToggle.setState({ fromMain: true, terrainFrom: null })
 }
 
@@ -225,11 +238,38 @@ function claimMainView(): void {
  * mode after.
  */
 export function returnToAvatar(): PadMode {
+  if (rideScreenOn() && !rideLookUp()) { backToRide(); return currentPadMode() }
   if (useHyperspace.getState().viewOwned) exitHyperspaceView()
   const cs = useCyberspace.getState()
   if (cs.focus !== null) cs.clearFocus()
   viewOrMain()
   return currentPadMode()
+}
+
+/**
+ * VIEW over the ride (owner, 2026-12-18: "while you are on a ride, which may take hours, it would be nice if you were
+ * still able to go VIEW other stuff, just not be able to move"): from the ride screen, VIEW at your avatar as MAIN's VIEW
+ * opens, with its hotbar and BAG. The ride's own look lets go first. Nothing in it moves you (store/rideScreen.ts).
+ */
+export function openRideView(): void {
+  if (useHyperspace.getState().viewOwned) exitHyperspaceView()
+  let cs = useCyberspace.getState()
+  if (cs.focus !== null) cs.clearFocus()
+  cs = useCyberspace.getState()
+  cs.viewAt({ ...cs.position }, cs.headPlane, VIEW_FOCUS_LABEL)
+  if (useCyberspace.getState().viewing()) useViewToggle.setState({ fromMain: true, terrainFrom: null })
+}
+
+/** Out of VIEW over the ride, back to the ride screen: the avatar on the line, or the ride's own look for a ride proved here. */
+export function backToRide(): void {
+  const b = useBuilder.getState()
+  if (b.active && b.quiet && !buildHeld()) b.exit()
+  if (useScan.getState().active) useScan.getState().exit(true)
+  if (useHyperspace.getState().viewOwned) exitHyperspaceView()
+  const cs = useCyberspace.getState()
+  if (cs.focus !== null) cs.clearFocus()
+  useViewToggle.setState({ fromMain: false, terrainFrom: null })
+  if (useRideRun.getState().progress !== null) rideLook()
 }
 
 /** Past the tour, a look standing over your own history: the CHAIN chip stepped back under a VIEW, a block view or a look. */

@@ -8134,6 +8134,8 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .hyperbar__end:hover {
   background: #ffb04d;
 }
+/* Waiting for CANCEL's second press (past the tour, hud/HyperspaceBar.tsx): lit brighter, ringed in white. */
+.hyperbar__end.is-armed { background: #ffb020; border-color: #fff; box-shadow: 0 0 10px rgba(255, 176, 32, 0.75); }
 
 @media (max-width: 1100px) {
   /* No margin here. The bar floated on its own once and needed the nudge;
@@ -20885,7 +20887,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    WALK) in 6 and 7, and the lit VIEW in 8 and 9, the very slot of MAIN's lit GO (owner, 2026-12-11), which goes back
    to MAIN, so switching between the two moves none of them. NUDGE stands
    over the row's left end, where MAIN's hotbar starts, and opens the pad above it, the left thumb's. 44px targets. */
-.app:has(.terraindock--view) {
+.app:has(.terraindock--view, .ridedock) {
   --dock-gap: 2px;
   --dock-slot: min(42px, calc((100vw - 28px) / 9));
   --dock-row: 44px;
@@ -20983,7 +20985,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
  * (the old rule hid NUDGE on a short landscape screen in SCAN, review of #1093), and NUDGE open steps the cursor in
  * SCAN (#1118). */
 /* MENU and CHAT onto the row's first two plates, as MAIN moves them. */
-.app:has(.terraindock--view) .hamburger-menu {
+.app:has(.terraindock--view, .ridedock) .hamburger-menu {
   left: calc(50% - var(--dock-w) / 2);
   bottom: var(--dock-bottom);
   width: var(--dock-slot);
@@ -20994,8 +20996,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   backdrop-filter: none;
   translate: var(--hud-skew) 0;
 }
-.app:has(.terraindock--view) .hamburger-icon { transform: scale(0.75); }
-.app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) {
+.app:has(.terraindock--view, .ridedock) .hamburger-icon { transform: scale(0.75); }
+.app:has(.terraindock--view, .ridedock) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) {
   left: calc(50% - var(--dock-w) / 2 + var(--dock-slot) + var(--dock-gap));
   bottom: var(--dock-bottom);
   width: var(--dock-slot);
@@ -21008,9 +21010,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   box-shadow: none;
   translate: var(--hud-skew) 0;
 }
-.app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) .chatdock__word { display: none; }
-.app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) svg { width: 18px; height: 18px; }
-.app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) :is(.chatdock__dot, .chatdock__at) { top: 5px; right: 5px; }
+.app:has(.terraindock--view, .ridedock) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) .chatdock__word { display: none; }
+.app:has(.terraindock--view, .ridedock) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) svg { width: 18px; height: 18px; }
+.app:has(.terraindock--view, .ridedock) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) :is(.chatdock__dot, .chatdock__at) { top: 5px; right: 5px; }
 /* The star, while the cursor is off your avatar (VIEW only). CHAT keeps its plate; the star stands right of it on
    column 3's plate, as MAIN's star does (owner: the star sits right of CHAT). GOAL's place over the row is ROUTE's now
    (TouchControls.tsx routeButton; "VIEW's top bar", below). The group has no box of its own here, so each chip is
@@ -21418,7 +21420,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    16px foot (MAIN's, above), and the hotbar on the row's centre, shifted with it while the menu's columns are open (it
    sat 10px off the row there, its PLACE HERE pushed toward HOP HERE). */
 @media (hover: hover) and (pointer: fine) {
-  .app:has(.terraindock--view) {
+  .app:has(.terraindock--view, .ridedock) {
     --dock-gap: 4px;
     /* A mouse's window as narrow as a phone (a phone with a keyboard): the phone's fit, nine slots across. */
     --dock-slot: min(48px, calc((100vw - 28px - 8 * var(--dock-gap)) / 9));
@@ -21467,7 +21469,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .app > .hamburger-menu.chamfered:hover { --fill: rgba(4, 10, 16, 0.95); transform: none; }
 .app > .hamburger-menu.chamfered:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
-.app:not(.app--nohud):has(.terraindock--view) > .hamburger-menu.chamfered { --border-w: 0px; --fill: transparent; }
+.app:not(.app--nohud):has(.terraindock--view, .ridedock) > .hamburger-menu.chamfered { --border-w: 0px; --fill: transparent; }
 
 /* The open menu's ✕ where the open menu covers the scene (hud/MenuButton.tsx --corner: under 1100 wide, App's
    menuCrowded): the menu button itself, its lines turned to a ✕, on its own plate in the screen's bottom-left corner,
@@ -21514,7 +21516,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .chip.chatdock__chip.chamfered :is(.chatdock__dot, .chatdock__at) { top: 4px; right: 4px; }
 .chip.chatdock__chip.chamfered :is(.starchip__flare, .starchip__scan) { border-radius: 0; }
 .chatdock__chip.goalgroup { bottom: calc(var(--menu-bottom) + (var(--menu-size) - 44px) / 2); }
-.app:has(.terrainview, .terraindock--view) .chip.chatdock__chip.chamfered:not(.goalchip) { --border-w: 0px; --fill: transparent; }
+.app:has(.terrainview, .terraindock--view, .ridedock) .chip.chatdock__chip.chamfered:not(.goalchip) { --border-w: 0px; --fill: transparent; }
 
 /* ---- The open chat on the HUD plate (owner, 2026-12-03: "the chat pop-up-overlay needs to be styled like the rest of
    the new elements") ----
@@ -21669,12 +21671,12 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .app .touchops.touchops--viewdock > .touchops__commit.is-view { display: flex; align-items: center; justify-content: center; gap: 7px; }
 @media (hover: none), (pointer: coarse) {
-  :is(.touchops--viewdock, .nudgebtn, .scanvisor, .routebtn, .viewstar, .terraindock--view, .scanorbs) .terrain-key--desktop { display: none; }
+  :is(.touchops--viewdock, .nudgebtn, .scanvisor, .routebtn, .viewstar, .terraindock--view, .ridedock, .scanorbs) .terrain-key--desktop { display: none; }
 }
 /* On the row the star and CHAT are their columns' width, as every slot there is (at 360 wide a 44px least width ran
    the star onto CHAT and HOP HERE). MAIN's row too: CHAT kept the chip's 44px there, 2px over its 42px column on a
    phone, its icon a little right of VIEW's (owner, 2026-12-05: "chat button inconsistency, slight shift needs fixing"). */
-.app:has(.terrainview, .terraindock--view) :is(.goalgroup > .chip.starchip, .chip.chatdock__chip:not(.goalgroup, .starchip, .goalchip)) { min-width: 0; }
+.app:has(.terrainview, .terraindock--view, .ridedock) :is(.goalgroup > .chip.starchip, .chip.chatdock__chip:not(.goalgroup, .starchip, .goalchip)) { min-width: 0; }
 
 
 /* ---- VIEW's top bar (owner, 2026-12-07, items 18 to 20; shot screenshots-wednesday-2026-12-09/view-bar-route-button) ----
@@ -22504,3 +22506,93 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-kind--pod.is-out .terrain-kind__pod-art { filter: grayscale(1) brightness(1.2); opacity: 0.28; }
 /* LAUNCH with no missiles: dimmed, still holdable (the cover opens, nothing fires). */
 .terrain-act--smash.is-launch.is-out { opacity: 0.5; }
+
+/* ---- The ride screen (hud/RideDock.tsx, store/rideScreen.ts; owner, 2026-12-18) ----
+   MAIN's shell mid-ride: the ride's plate in the hotbar's band, the row's nine columns wide, and MAIN's bottom row under
+   it (MENU, CHAT, the pinned blueprint, BAG and VIEW in MAIN's columns; the rest held empty). In VIEW over the ride the
+   plate keeps its place and VIEW's hotbar and NUDGE's bar stand on top of it. The ride keeps hyperspace's orange. */
+.app:has(.rideplate) {
+  --ride-gap: 5px;
+  --ride-h: max(44px, var(--dock-slot));
+  --ride-bottom: calc(var(--dock-bottom) + var(--dock-row) + var(--ride-gap));
+}
+@media (hover: hover) and (pointer: fine) {
+  .app:has(.rideplate) { --ride-gap: 8px; --ride-h: 48px; }
+}
+.app:has(.rideplate):has(.terraindock--view) { --hotbar-bottom: calc(var(--ride-bottom) + var(--ride-h) + var(--ride-gap)); }
+.ridedock__view { grid-column: 8 / span 2; color: #e6fbff; }
+.ridedock__view .terrain-key { position: static; }
+.rideplate {
+  --chamfer: 6px;
+  --border-c: rgba(247, 147, 26, 0.55);
+  --fill: rgba(6, 14, 22, 0.82);
+  position: fixed;
+  z-index: 40;
+  left: calc(50% - var(--dock-w) / 2);
+  bottom: var(--ride-bottom);
+  width: var(--dock-w);
+  height: var(--ride-h);
+  translate: var(--hud-skew) 0;
+  display: grid;
+  grid-template-columns: var(--dock-slot) minmax(0, 1fr) calc(2 * var(--dock-slot) + var(--dock-gap));
+  align-items: center;
+  column-gap: var(--dock-gap);
+  pointer-events: auto;
+  color: #fff;
+}
+.rideplate__glyph { display: flex; align-items: center; justify-content: center; color: #f7931a; }
+.rideplate__glyph img { width: 22px; height: auto; display: block; }
+.rideplate__text { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding-left: 2px; }
+.rideplate__label,
+.rideplate__meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px #000; }
+.rideplate__label { font-size: 10px; letter-spacing: 0.16em; color: #f7931a; }
+.rideplate__meta { font-size: 8px; letter-spacing: 0.12em; color: #fff; opacity: 0.85; }
+/* CANCEL: STOP's octagon and amber, in the plate's last two columns, right over the row's mode button. */
+.rideplate__end {
+  --chamfer: 6px;
+  --border-c: rgba(255, 176, 32, 0.7);
+  --fill: rgba(255, 176, 32, 0.12);
+  height: calc(100% - 8px);
+  margin-right: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: #ffb020;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* Lit, waiting for the second press: the amber face with dark ink, as a lit mode button. Same size, so nothing moves. */
+.rideplate__end.is-armed { --fill: #ffb020; --border-c: #ffb020; color: #05070d; font-weight: 700; }
+.rideplate__end:focus-visible { --border-w: 2px; --border-c: #fff; }
+/* The ride's progress: a hairline along the plate's foot, inside its chamfer. */
+.rideplate__bar {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 3px;
+  height: 2px;
+  background: rgba(247, 147, 26, 0.18);
+  pointer-events: none;
+}
+.rideplate__bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transform: scaleX(var(--ride-f, 0));
+  background: #f7931a;
+  box-shadow: 0 0 6px rgba(247, 147, 26, 0.7);
+  transition: transform 400ms ease-out;
+}
+@media (hover: hover) and (pointer: fine) {
+  .rideplate__label { font-size: 11px; }
+  .rideplate__meta { font-size: 9px; }
+}

@@ -51,6 +51,7 @@ import { useShards } from './useShards'
 import { lookingBack, useTerrain } from './useTerrain'
 import { useScan } from './useScan'
 import { useHyperspace } from './useHyperspace'
+import { rideUnderWay, useRideRun } from './rideRun'
 import { usePortals } from './usePortals'
 import { useGame } from './useGame'
 import { useWorkshop } from './useWorkshop'
@@ -94,7 +95,11 @@ export function hopInProgress(): boolean {
   if (cs.exploreIndex !== null && !lookingBack(cs)) return true
   // A plain look (GO TO IT, a tapped deployment, a hyperspace stop's look): RETURN ends it, and then it is HOP.
   if (cs.focus !== null || useHyperspace.getState().viewOwned) return true
-  if (cs.plan !== null || cs.proof.status === 'computing' || cs.cloud.status !== 'idle' || moveUnderWay(cs)) return true
+  // A HOSAKA flow that failed is over: its words stay in its panel, and the player goes on to MAIN (a failed ride once
+  // left the old HOP standing for good, its CONTROLS chip the only way on).
+  if (cs.plan !== null || cs.proof.status === 'computing' || (cs.cloud.status !== 'idle' && cs.cloud.status !== 'error') || moveUnderWay(cs)) return true
+  // A ride proved here, chained from a stop too (no boarding then): the ride screen's until it lands (store/rideScreen.ts).
+  if (rideUnderWay(cs)) return true
   const sh = useShards.getState()
   if (sh.pending !== null || sh.deployStatus === 'working') return true
   if (usePortals.getState().entering) return true
@@ -155,7 +160,7 @@ export function oldPadHeld(): boolean {
 }
 
 /** Every store oldPadHeld reads: any change looks again. */
-const PAD_STORES = [useCyberspace, useBuilder, useTerrain, useScan, useShards, useHyperspace, usePortals, useWalk, useTryEye,
+const PAD_STORES = [useCyberspace, useRideRun, useBuilder, useTerrain, useScan, useShards, useHyperspace, usePortals, useWalk, useTryEye,
   useGame, useWorkshop, useTutorial, useNewcomer, useDemo, useTv, useMainOrViewTry] as const
 
 /** Listen to every PAD_STORES store; returns what stops it (useSyncExternalStore). */
@@ -252,6 +257,8 @@ export function watchMainOrView(ready: (pubkey: string) => Promise<unknown> = ch
     useScan.subscribe((s, prev) => { if (s.active !== prev.active) schedule() }),
     useShards.subscribe((s, prev) => { if (s.pending !== prev.pending || s.deployStatus !== prev.deployStatus) schedule() }),
     useHyperspace.subscribe((s, prev) => { if (s.viewOwned !== prev.viewOwned) schedule() }),
+    // A ride proved here starting or ending (its look ends with it: hud/HyperspacePanel.tsx startRide).
+    useRideRun.subscribe((s, prev) => { if ((s.progress === null) !== (prev.progress === null) || s.hosaka !== prev.hosaka) schedule() }),
     usePortals.subscribe((s, prev) => { if (s.entering !== prev.entering) schedule() }),
     useWalk.subscribe((s, prev) => { if (s.riding !== prev.riding) schedule() }),
     useTryEye.subscribe((s, prev) => { if (s.shard !== prev.shard) schedule() }),

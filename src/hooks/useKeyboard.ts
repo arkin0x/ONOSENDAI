@@ -44,6 +44,7 @@
  * (hud/deploy/DeployCards.tsx), and Shift+Space is HOP HERE at once (Shift+Enter on the teaching list).
  */
 
+import { rideUnderWay } from '../store/rideRun'
 import { recentreView } from '../hud/RecentreButton'
 import { useEffect } from 'react'
 import { escapeTop, modalUp } from './useEscape'
@@ -859,10 +860,12 @@ export function useKeyboard(): void {
         // In SCAN, X stops a scan under way first, as STOP stops a proof.
         if (scanning && (useScan.getState().job || useScan.getState().confirm)) { useScan.getState().cancel(); return }
         // A SCAN's HOSAKA purchase is no move: X leaves it to finish (store/useScan.ts).
-        const idle = store.proof.status !== 'computing' && (store.cloud.status === 'idle' || scanBuying()) && store.plan === null
+        // A ride's work is the ride's own: X never cancels it (its plate's CANCEL takes two presses, hud/RideDock.tsx).
+        const ride = rideUnderWay(store)
+        const idle = ride || (store.proof.status !== 'computing' && (store.cloud.status === 'idle' || scanBuying()) && store.plan === null)
         if (building && idle) useBuilder.getState().toAvatar()
         else if (idle && store.viewing()) viewToAvatar()
-        else store.cancel()
+        else if (!ride) store.cancel()
         return
       }
 

@@ -19,12 +19,16 @@ import { Cloud, Cpu } from 'lucide-react'
 import { PayTerms } from './ui/PayTerms'
 import { useVersionGate, VERSION_BLOCKED_MESSAGE } from '../lib/versionGate'
 import { create } from 'zustand'
+import { useRideRun } from '../store/rideRun'
+import { rideLook, rideLookUp } from '../store/rideScreen'
+import { returnToAvatar } from '../store/viewToggle'
+import { customModesApply } from '../store/modeOrder'
 import { coordToHex, coordToXyz, hexToCoord, xyzToCoord, type Plane } from 'cyberspace-core'
 import { coordToLatLon } from '../lib/hyperspace/landfall'
 import { EARTH_SCALE_EXP } from '../lib/hyperspace/interest'
 import { formatLatLonDeg } from '../lib/earthSurface'
 import { expectedPricePairs, expectedRidePairs, lineStateOf, zeroLengthRideRefusal } from '../lib/hyperspace/ride'
-import { calibrate, computeRideProof, rideBenchmark, rideEstimateMs, rideFraction, type RideBench, type RideProgress } from '../lib/hyperspace/ridePool'
+import { calibrate, computeRideProof, rideBenchmark, rideEstimateMs, rideFraction, type RideBench } from '../lib/hyperspace/ridePool'
 import { findStation } from '../lib/hyperspace/station'
 import { stopCoordExact, type Stop } from '../lib/hyperspace/stops'
 import { formatMs, formatOps, type Position } from '../lib/space'
@@ -46,7 +50,7 @@ function formatDuration(ms: number): string {
 }
 import { GAME_HOLDS_MESSAGE, IN_GAME_HERE_MESSAGE, RELAY_STOPPED_MESSAGE, STALE_CONFIRMATION, useCyberspace, whyNoMove, type CompletedRide } from '../store/useCyberspace'
 import { useV1HopList } from '../hooks/useChainStop'
-import { closeScrubber, exitHyperspaceView, firstUnhashedHeight, getBlockHash, markViewedStop, ownHyperspaceView, getStopByHeight, getStopIndex, stopCount, stopScale, useHyperspace, viewHyperspace } from '../store/useHyperspace'
+import { closeScrubber, exitHyperspaceView, firstUnhashedHeight, getBlockHash, getStopByHeight, getStopIndex, stopCount, stopScale, useHyperspace, viewHyperspace } from '../store/useHyperspace'
 import { Explanation } from './Explanation'
 import { useChainUi } from '../store/useChainUi'
 import { setRideDestination } from '../store/destination'
@@ -83,24 +87,8 @@ export function formatLatLon(stop: Stop): string {
   return formatLatLonDeg(lat, lon)
 }
 
-interface RideRun {
-  /** Non-null while the worker pool is computing a ride proof. */
-  progress: RideProgress | null
-  /**
-   * True while a ride via HOSAKA is being planned and submitted from this
-   * panel, before the store holds its job (arkinox, 2026-10-11). After that
-   * the store's cloud state says where it is.
-   */
-  hosaka: boolean
-  /** The endpoints of the ride being proven, for the scene's transit ghost. */
-  path: { fromHeight: number; toHeight: number } | null
-  /** Why the last attempt did not produce a signed hyperjump, or a BOARD that did not board. */
-  error: string | null
-  /** True from a press of BOARD until it boarded or said why not. */
-  boarding: boolean
-}
-
-export const useRideRun = create<RideRun>(() => ({ progress: null, hosaka: false, path: null, error: null, boarding: false }))
+// The ride's run is a store of its own (store/rideRun.ts), re-exported here for every reader of the panel's.
+export { useRideRun } from '../store/rideRun'
 
 let riding = false
 let rideAbort: AbortController | null = null
@@ -318,7 +306,6 @@ export async function startRide(): Promise<void> {
       return
     }
   }
-  const { plane } = useCyberspace.getState()
   riding = true
   const controller = new AbortController()
   rideAbort = controller
@@ -330,16 +317,8 @@ export async function startRide(): Promise<void> {
     path: { fromHeight, toHeight: destination },
   })
   // The ride is a spectacle: pull back to the whole cube so the path can be
-  // watched threading through it (RidePath). RETURN undoes the seat; the
-  // proof neither knows nor cares where the camera sits.
-  ownHyperspaceView()
-  markViewedStop(null)
-  useCyberspace.getState().focusOn(
-    { x: 1n << 84n, y: 1n << 84n, z: 1n << 84n },
-    plane,
-    'THE RIDE',
-    81,
-  )
+  // watched threading through it (RidePath; store/rideScreen.ts rideLook).
+  rideLook()
   try {
     const ride: CompletedRide = kept
       ? kept
@@ -368,6 +347,10 @@ export async function startRide(): Promise<void> {
     riding = false
     rideAbort = null
     useRideRun.setState({ progress: null, path: null })
+    // Landed, cancelled or failed: past the tour the ride's look goes with the ride, so MAIN opens where you are now
+    // (or the ride screen stays, BOARDED, while the boarding still stands). A look the player chose meanwhile (VIEW
+    // over the ride) is theirs and stays. The tour keeps the look and its RETURN (tutorial/script.ts EARTH_RIDE).
+    if (customModesApply() && rideLookUp()) returnToAvatar()
   }
 }
 

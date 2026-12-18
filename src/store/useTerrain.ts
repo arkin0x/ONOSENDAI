@@ -47,6 +47,7 @@
 
 import type { PadMode } from './padMode'
 import { create } from 'zustand'
+import { rideUnderWay } from './rideRun'
 import { useCyberspace, type CyberspaceState } from './useCyberspace'
 import { airPlacing, hintAirOff } from './airSwitch'
 import { useShards } from './useShards'
@@ -708,7 +709,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
   enter: async () => {
     if (get().active) return
     const cs = useCyberspace.getState()
-    if (cs.spectate !== null || cs.exploreIndex !== null || cs.transit !== null) return
+    if (cs.spectate !== null || cs.exploreIndex !== null || rideUnderWay(cs)) return
     // Blocks are gibsons: TERRAIN walks at a gibson's zoom, given back when it closes.
     zoomBefore = cs.scaleExp
     if (cs.scaleExp !== 0) useCyberspace.setState({ scaleExp: 0 })
@@ -2006,7 +2007,7 @@ export function terrainRefusal(): string | null {
   const cs = useCyberspace.getState()
   return cs.spectate !== null ? 'Stop watching first: TERRAIN builds near your own avatar.'
     : cs.exploreIndex !== null ? 'Back to your live head first: TERRAIN builds near your own avatar.'
-      : cs.transit !== null ? 'Wait until the ride lands.'
+      : rideUnderWay(cs) ? 'Wait until the ride lands.'
         : useShards.getState().pending && !crossingIntoGo() ? 'Place or cancel what is lined up first.'
           : null
 }

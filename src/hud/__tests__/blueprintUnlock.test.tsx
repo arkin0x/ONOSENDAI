@@ -379,11 +379,16 @@ describe('the NEW BLUEPRINT chip', () => {
     await as(pk)
     await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
     const m = await mount(createElement(Stack))
-    // A modal up: no chip drawn, and the key is left alone.
-    const modal = registerEscape('modal', () => undefined)
     await settled()
+    expect(chip(m)).toBeDefined()
+    // A modal up: the key is left alone, asked before the chip's count has dropped (its modalUp check, not the count).
+    const modal = registerEscape('modal', () => undefined)
+    expect(openUnlockByKey(false)).toBe(false)
+    await settled()
+    // Then the chip hides under it, and the key stays left alone.
     expect(chip(m)).toBeUndefined()
     expect(openOfferedByKey(false)).toBe(false)
+    expect(useTerrain.getState().sheet).toBe(false)
     modal()
     await settled()
     // The MENU open (its panels beside the scene): the chip is drawn, with its Y keycap, so Y opens it.
@@ -522,6 +527,53 @@ describe('the NEW BLUEPRINT chip', () => {
       expect(usePortals.getState().offer).not.toBeNull()
       await m.unmount()
     })
+  })
+
+  it('with the MENU open the newest offer still takes Y: a shard clicked after the portal opens, and the portal waits (review of #1334)', async () => {
+    const was = useShards.getState()
+    const selectSecret = vi.fn()
+    useShards.setState({ secretByEvent: ((k: string) => (k === 'tower' ? { key: 'tower' } : null)) as never, selectSecret: selectSecret as never })
+    await withPortal(async (used) => {
+      const m = await mount(createElement('div', null, createElement(PortalChip), createElement(ShardOfferLine)))
+      portalHere()
+      await settled()
+      offerShard('tower', 'Tower')
+      await settled()
+      const menu = registerEscape('menu', () => undefined)
+      try {
+        expect(openOfferedByKey(false)).toBe(true)
+        await settled()
+        expect(selectSecret).toHaveBeenCalledWith('tower')
+        expect(used()).toBe(0)
+        expect(usePortals.getState().offer).not.toBeNull()
+      } finally { menu() }
+      await m.unmount()
+    })
+    useShards.setState({ secretByEvent: was.secretByEvent, selectSecret: was.selectSecret })
+  })
+
+  it('with the MENU open a shard on offer still takes Y ahead of the blueprint chip (review of #1334)', async () => {
+    const pk = fresh()
+    await as(pk)
+    await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
+    const was = useShards.getState()
+    const selectSecret = vi.fn()
+    useShards.setState({ secretByEvent: ((k: string) => (k === 'tower' ? { key: 'tower' } : null)) as never, selectSecret: selectSecret as never })
+    const m = await mount(createElement('div', null, createElement(ShardOfferLine), createElement(Stack)))
+    offerShard('tower', 'Tower')
+    await settled()
+    const menu = registerEscape('menu', () => undefined)
+    await settled()
+    try {
+      expect(chip(m)).toBeDefined()
+      expect(openOfferedByKey(false)).toBe(true)
+      await settled()
+      expect(selectSecret).toHaveBeenCalledWith('tower')
+      expect(useTerrain.getState().sheet).toBe(false)
+      expect(chip(m)).toBeDefined()
+    } finally { menu() }
+    await m.unmount()
+    useShards.setState({ secretByEvent: was.secretByEvent, selectSecret: was.selectSecret })
   })
 
   it('an offer that has gone never outranks the portal (review of #1329): blueprint up, portal, a shard clicked and put away with its ✕, then Y uses the portal', async () => {

@@ -5,8 +5,8 @@
  * Y is the offer's key (hud/shardOffer.ts SHARD_OFFER_CODE: "open what is offered"), and the portal's card is an offer
  * too, so it is the same key, heard where the shard's is (terrain/TerrainView.tsx terrainKeys in MAIN,
  * hooks/useKeyboard.ts in VIEW and WALK, past the tour only), with the same rules: never from a field with the caret
- * or with Ctrl, Cmd or Alt held (its callers), a held key uses it once, and only while the card is drawn and no dialog
- * or mode's own card is up (hud/ShardOfferChip.tsx openOfferByKey).
+ * or with Ctrl, Cmd or Alt held (its callers), a held key uses it once, and only while the card is drawn and no modal
+ * or mode's own card is up; the menu open beside the scene is fine (hud/ShardOfferChip.tsx openOfferByKey).
  *
  * Several offers up at once (a shard clicked, a NEW BLUEPRINT, the portal), one press does one thing: the newest offer
  * takes it (portalNewest). The portal's card and the OPEN chip sit in different places on the screen, so "on top"

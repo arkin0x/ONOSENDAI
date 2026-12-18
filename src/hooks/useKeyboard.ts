@@ -605,7 +605,8 @@ export function useKeyboard(): void {
 
       // Y with a shard offered: its OPEN chip's shard opens, as the chip's click does (owner, 2026-12-14: "let's do Y to
       // open the shard chip toast"; hud/ShardOfferChip.tsx openOfferByKey). MAIN hears it first (terrain/TerrainView.tsx
-      // terrainKeys); here VIEW and WALK. A card, the menu or a dialog up, or nothing offered, and Y goes on as before.
+      // terrainKeys); here VIEW and WALK. A mode's card or a modal up, or nothing offered, and Y goes on as before (the
+      // menu open beside the scene leaves the offers drawn, so it leaves Y to them).
       // Past the tour only: on the teaching list Y is still WALK's (store/padMode.ts MODE_HOTKEYS).
       // With no shard offered and a NEW BLUEPRINT chip up, that blueprint opens in the bag (hud/BlueprintUnlockChip.tsx
       // openOfferedByKey: the shard first).

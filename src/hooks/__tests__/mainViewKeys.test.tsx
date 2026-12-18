@@ -1490,16 +1490,19 @@ describe('Y opens the OPEN chip\'s shard past the tour (owner, 2026-12-14: "let\
     expect(currentPadMode()).toBe('terrain')
   })
 
-  it('left alone under a dialog (a modal, the menu) and with nothing offered; then Y is nothing, as before', async () => {
+  it('left alone under a modal and with nothing offered; then Y is nothing, as before. The MENU open beside it, Y opens it (review of #1334)', async () => {
     inMain()
     await offer('tower', 'Tower')
-    for (const layer of ['modal', 'menu'] as const) {
-      const off = registerEscape(layer, () => {})
-      expect(press('KeyY').defaultPrevented, layer).toBe(false)
-      fire('keyup', 'KeyY')
-      off()
-    }
+    const modal = registerEscape('modal', () => {})
+    expect(press('KeyY').defaultPrevented).toBe(false)
+    fire('keyup', 'KeyY')
+    modal()
     expect(opened).toEqual([])
+    const menu = registerEscape('menu', () => {})
+    expect(press('KeyY').defaultPrevented).toBe(true)
+    fire('keyup', 'KeyY')
+    menu()
+    expect(opened).toEqual(['tower'])
     useShardOffer.setState({ offer: null })
     expect(press('KeyY').defaultPrevented).toBe(false)
     expect(currentPadMode()).toBe('terrain')

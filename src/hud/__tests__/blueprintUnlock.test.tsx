@@ -49,7 +49,7 @@ vi.mock('../blueprint/BlueprintsModal', async (actual) => {
 })
 
 import { Fragment, createElement } from 'react'
-import { escapeTop } from '../../hooks/useEscape'
+import { escapeTop, registerEscape } from '../../hooks/useEscape'
 import { blueprintSeenAs } from '../../lib/itemsSeen'
 import { useDemo } from '../../store/useDemo'
 import { useItemsSeen } from '../../store/useItemsSeen'
@@ -371,6 +371,30 @@ describe('the NEW BLUEPRINT chip', () => {
     expect(useTerrain.getState().sheet).toBe(false)
     // Once: with the bag shut the key is nobody's.
     expect(closeBagOpenedByChip()).toBe(false)
+    await m.unmount()
+  })
+
+  it('the key opens it with the MENU open beside it, as the chip stays drawn there; never under a modal (owner, 2026-12-18)', async () => {
+    const pk = fresh()
+    await as(pk)
+    await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
+    const m = await mount(createElement(Stack))
+    // A modal up: no chip drawn, and the key is left alone.
+    const modal = registerEscape('modal', () => undefined)
+    await settled()
+    expect(chip(m)).toBeUndefined()
+    expect(openOfferedByKey(false)).toBe(false)
+    modal()
+    await settled()
+    // The MENU open (its panels beside the scene): the chip is drawn, with its Y keycap, so Y opens it.
+    const menu = registerEscape('menu', () => undefined)
+    await settled()
+    expect(chip(m)).toBeDefined()
+    expect(openOfferedByKey(false)).toBe(true)
+    await settled()
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState()).toMatchObject({ tab: 'blueprints', focus: `${pk}/${COMPILER_CARD_ID}` })
+    menu()
     await m.unmount()
   })
 

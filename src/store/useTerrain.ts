@@ -1901,7 +1901,21 @@ function lookChunkMoved(s: TerrainSession, plane: number, lc: readonly number[] 
 
 const dist = (a: readonly number[], b: readonly number[]): number => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]))
 
-let wallMemo: { world: TerrainWorld | null; stamp: string; items: ReturnType<typeof terrainWallItems> } = { world: null, stamp: '', items: [] }
+/** The walls last published, and what they were made from: the field, and each generated chunk's key and version, in the chunks map's order. */
+let wallMemo: { world: TerrainWorld | null; keys: string[]; versions: number[]; items: ReturnType<typeof terrainWallItems> } = { world: null, keys: [], versions: [], items: [] }
+
+/** Whether the field or any generated chunk's key or version changed since the walls were made: compared in place, so a frame makes no garbage. */
+function wallsStale(world: TerrainWorld): boolean {
+  if (wallMemo.world !== world) return true
+  const { keys, versions } = wallMemo
+  let i = 0
+  for (const sl of world.chunks.values()) {
+    if (!sl.blocks) continue
+    if (i >= keys.length || keys[i] !== sl.key || versions[i] !== sl.version) return true
+    i++
+  }
+  return i !== keys.length
+}
 /** The blocks' walls with STAY IN THIS CHUNK's wall after them (terrain/stayLock.ts), kept while neither changed. */
 let stayMemo: { items: ReturnType<typeof terrainWallItems>; stay: ReturnType<typeof stayWallFor>; out: ReturnType<typeof terrainWallItems> } | null = null
 
@@ -1914,10 +1928,12 @@ function publishWalls(): void {
   setTerrainWalls((plane) => {
     const s = terrainSession
     if (!s || s.plane !== plane) return []
-    let stamp = ''
-    for (const sl of s.world.chunks.values()) if (sl.blocks) stamp += `${sl.key}:${sl.version};`
     // Keyed by the field too: another identity's field has its own blocks under the same keys and versions (review of #916).
-    if (stamp !== wallMemo.stamp || wallMemo.world !== s.world) wallMemo = { world: s.world, stamp, items: terrainWallItems(s.world) }
+    if (wallsStale(s.world)) {
+      const keys: string[] = [], versions: number[] = []
+      for (const sl of s.world.chunks.values()) if (sl.blocks) { keys.push(sl.key); versions.push(sl.version) }
+      wallMemo = { world: s.world, keys, versions, items: terrainWallItems(s.world) }
+    }
     const stay = useTerrain.getState().active ? stayWallFor(s.owner, plane) : null
     if (!stay) return wallMemo.items
     if (stayMemo?.items !== wallMemo.items || stayMemo.stay !== stay) stayMemo = { items: wallMemo.items, stay, out: [...wallMemo.items, stay] }

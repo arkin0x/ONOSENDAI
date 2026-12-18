@@ -13,24 +13,24 @@
  * lib/swarm/panelPose.ts has the poses). Its canvas is the whole screen, under
  * every control, as the Compiler's is, with the carried block's hiding rules
  * (.terrain-held; the HUD's line does not count it as something in the way,
- * HudLine.tsx HUD_LINE_UNDER). Its own canvas, as every held thing has, so the
- * world's bloom (scene/worldBloom.tsx) never reaches it: its glow is small
- * additive halos. About 3.3k triangles in 15 draws, all of it made once; its
- * materials compile when the slot is first chosen (the canvas mounts then). It
+ * HudLine.tsx HUD_LINE_UNDER). Drawn in the one canvas every held thing shares
+ * (scene/heldStage.tsx), apart from the world's, so the world's bloom
+ * (scene/worldBloom.tsx) never reaches it: its glow is small additive halos.
+ * About 3.3k triangles in 15 draws, all of it made once; its materials compile
+ * when the slot is first chosen (its scene mounts then). It
  * draws every frame only while LAUNCH is held, a part is moving or it is
  * lifting; at rest, once.
  */
 
-import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import * as THREE from 'three'
-import { heldDpr } from '../scene/renderBudget'
-import { useCanvasKept } from '../scene/canvasKeep'
+import { HeldView, type HeldCamera } from '../scene/heldStage'
 import { useSwarm } from '../store/useSwarm'
 import { useWalk } from '../store/useWalk'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { HELD_FOV } from './HeldCharge'
-import { JOYSTICK_SPOTS, JoystickScene } from './HeldJoystick'
+import { JOYSTICK_SPOTS, JoystickScene, putDownMidHold } from './HeldJoystick'
 import { POD_REST, liftAt, liftMoving, liftToward, newLift, podPlace, podPose } from '../lib/swarm/panelPose'
 
 const FOV = HELD_FOV
@@ -66,11 +66,12 @@ const POD_DEPTH = 3
 export function PodHold({ still, spots = [], children }: { still: boolean; spots?: readonly PodSpot[]; children: ReactNode }): JSX.Element {
   const group = useRef<THREE.Group>(null)
   const invalidate = useThree((s) => s.invalidate)
+  const get = useThree((s) => s.get)
   const sim = useMemo(() => ({ lift: newLift(), pose: podPose(0, { ...POD_REST }), place: { x: 0, y: 0, z: 0, scale: 1 }, v: new THREE.Vector3() }), [])
-  useFrame((state) => {
+  /** Held where the lift has it at `now`. */
+  const hold = (state: { size: { width: number; height: number }; camera: THREE.Camera }, now: number): void => {
     const g = group.current
     if (!g) return
-    const now = performance.now()
     liftToward(sim.lift, useSwarm.getState().phase === 'idle' ? 0 : 1, now, still)
     const lift = liftAt(sim.lift, now, still)
     const pose = podPose(lift, sim.pose)
@@ -89,35 +90,38 @@ export function PodHold({ still, spots = [], children }: { still: boolean; spots
       }
       ;(window as unknown as { __podSpots?: unknown }).__podSpots = out
     }
-  })
+  }
+  useFrame((state) => hold(state, performance.now()))
   // A hold starting or ending sets the lift going, and wakes what is held (HeldJoystick.tsx draws in the same canvas).
-  useEffect(() => useSwarm.subscribe(() => invalidate()), [invalidate])
+  // Put down mid-hold, it is at rest at once (HeldJoystick.tsx putDownMidHold): out of hand it draws no frames to drop in.
+  useEffect(() => useSwarm.subscribe((s, prev) => {
+    if (putDownMidHold(s, prev)) {
+      Object.assign(sim.lift, newLift())
+      hold(get(), performance.now())
+    }
+    invalidate()
+  }))
   return <group ref={group}>{children}</group>
 }
 
 /**
- * The held launch panel (TerrainView.tsx mounts it while the pod is owned): a thin wrapper, its own canvas the whole
- * screen wide under every control, as the held Compiler's is, the panel held in it by PodHold. It breathes at rest and
- * bobs with a walk, the page's own motion (styles.css), so a still panel draws no frames. The camera and the pixel
- * ratio are passed in.
+ * The held launch panel (TerrainView.tsx mounts it while the pod is owned): a thin wrapper, its view the whole screen
+ * wide under every control, as the held Compiler's is, the panel held in it by PodHold; drawn in the one canvas every
+ * held thing shares (scene/heldStage.tsx, which also sets the pixel ratio). It breathes at rest and bobs with a walk,
+ * the page's own motion (styles.css), so a still panel draws no frames. The camera is passed in.
  */
-export function HeldLaunchPanel({ shown = true, camera = LAUNCH_PANEL_CAMERA, dpr = heldDpr() }: { shown?: boolean; camera?: typeof LAUNCH_PANEL_CAMERA; dpr?: number | [number, number] }): JSX.Element {
+export function HeldLaunchPanel({ shown = true, camera = LAUNCH_PANEL_CAMERA }: { shown?: boolean; camera?: HeldCamera }): JSX.Element {
   const walking = useWalk((w) => w.behind > 0 || w.open !== null)
   const still = useReducedMotion()
-  const kept = useCanvasKept(shown)
   const holding = useSwarm((s) => s.phase !== 'idle')
   return (
     <div className={`terrain-held terrain-held--pod${walking ? ' is-walking' : ''}${holding ? ' is-holding' : ''}`} aria-hidden style={shown ? undefined : { visibility: 'hidden' }}>
-      <div className="terrain-held-pod__sway">
-        {kept && (
-          <Canvas dpr={dpr} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={camera} style={{ pointerEvents: 'none' }}>
-            <LaunchPanelLights />
-            <PodHold still={still} spots={JOYSTICK_SPOTS}>
-              <JoystickScene still={still} />
-            </PodHold>
-          </Canvas>
-        )}
-      </div>
+      <HeldView shown={shown} camera={camera} className="terrain-held-pod__sway">
+        <LaunchPanelLights />
+        <PodHold still={still} spots={JOYSTICK_SPOTS}>
+          <JoystickScene still={still} />
+        </PodHold>
+      </HeldView>
     </div>
   )
 }

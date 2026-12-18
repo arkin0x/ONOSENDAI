@@ -15,6 +15,9 @@
  * phone, 10 minutes with a mouse, where a context made again is the churn
  * that wears out the GPU process on Windows (TV's freeze, #394). Shown again,
  * it is made again. A slot changed and changed back inside the wait keeps it.
+ *
+ * Since 2026-12-16 the held things share one canvas (scene/heldStage.tsx): this wait is how long each one's scene is
+ * kept in it, and the canvas itself lives while any one is kept.
  */
 
 import { useEffect, useState } from 'react'

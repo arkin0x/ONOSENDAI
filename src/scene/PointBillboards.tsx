@@ -27,6 +27,7 @@ import { clipWalls, reducedMotionNow } from './animMotion'
 import { DOTS_ORDER, NO_BLOOM_BLEND, OVERLAY_ORDER } from './shardFaces'
 import { billboardsOf, createCoreMaterial, createHaloMaterial, flowHalos, keepHaloBlend, noRaycast, syncBillboards } from './glowHalos'
 import { glowLimits, haloKey, joinGlow, spendGlow, type HaloEntry } from './glowBudget'
+import { useHeldViewEntry } from './heldStage'
 import { FarLod } from './farLod'
 import { lodSleeps } from './farCull'
 
@@ -223,6 +224,9 @@ interface HaloProps {
 export function GlowHalos({ plain, glow, radius, strength, core = 0, drawnWorld = false, fade, trusted, clipPlanes, walls, birth, dissolve }: HaloProps): JSX.Element {
   const world = haloKeepsTag(useContext(GlowWorld), drawnWorld)
   const gl = useThree((s) => s.gl)
+  // The budget is a canvas's; each held thing's view in the one held canvas is a canvas of its own (scene/heldStage.tsx).
+  const held = useHeldViewEntry()
+  const budget: object = held ? held.scene : gl
   const geometry = useMemo(() => billboardsOf(plain), [plain]) as InstancedBufferGeometry
   const material = useMemo(() => createHaloMaterial(glow.style, world), [glow.style, world])
   useEffect(() => () => material.dispose(), [material])
@@ -248,8 +252,8 @@ export function GlowHalos({ plain, glow, radius, strength, core = 0, drawnWorld 
     // Its world matrix up to date before the budget first prices it: still the identity, it would be priced at the origin.
     mesh.current.updateWorldMatrix(true, false)
     entry.object = mesh.current
-    return joinGlow(gl, entry)
-  }, [gl, entry])
+    return joinGlow(budget, entry)
+  }, [budget, entry])
   // Its share of its halos, eased; null until the first allocation, which it takes at once (a new fog never overdraws first).
   const keep = useRef<number | null>(null)
   const wrote = useRef(-1)
@@ -263,7 +267,7 @@ export function GlowHalos({ plain, glow, radius, strength, core = 0, drawnWorld 
     if (!reducedMotionNow()) flowHalos(state.clock.elapsedTime)
     const limits = glowLimits()
     const dpr = state.gl.getPixelRatio()
-    spendGlow(gl, state.gl.info.render.frame, state.camera, state.size.width, state.size.height, limits)
+    spendGlow(budget, state.gl.info.render.frame, state.camera, state.size.width, state.size.height, limits)
     const want = entry.count > 0 ? Math.min(1, entry.kept / entry.count) : 1
     // Eased, about a quarter second: a share that moves fades halos in and out rather than popping them.
     let k = keep.current ?? want

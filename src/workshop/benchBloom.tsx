@@ -15,11 +15,19 @@
  * costs nothing; an orbit or a moving shard pays the world's bloom for each
  * frame it draws. The composer and its passes are disposed when LOOK goes:
  * the wrapper (@react-three/postprocessing 2.16) disposes neither itself.
+ *
+ * In a held view (the Genesis shard in hand, scene/heldStage.tsx) the canvas is shared with every held thing, so the
+ * composer does not draw on its own each frame: it hands its draw to the view (useHeldDraw), drawn only while that
+ * view shows, exactly as the wrapper draws (autoClear on, no tone curve), its buffers sized again first if the shared
+ * canvas was sized for another view meanwhile.
  */
 
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { EffectComposer } from '@react-three/postprocessing'
 import type { EffectComposer as PostComposer } from 'postprocessing'
+import { NoToneMapping, Vector2 } from 'three'
+import { useThree } from '@react-three/fiber'
+import { useHeldDraw, useHeldViewEntry } from '../scene/heldStage'
 import { WorldBloom, resolveColourOnly } from '../scene/worldBloom'
 import { COMPOSER_SAMPLES, useComposerBufferType } from '../scene/composerBudget'
 
@@ -32,6 +40,26 @@ export function BenchBloom(): JSX.Element {
   // Made once: the wrapper rebuilds its passes whenever its children are a new element (Scene.tsx).
   const bloom = useMemo(() => <WorldBloom />, [])
   const bufferType = useComposerBufferType()
+  const held = useHeldViewEntry() !== null
+  const gl = useThree((s) => s.gl)
+  const draw = useMemo(() => {
+    if (!held) return null
+    const at = new Vector2(), css = new Vector2()
+    return (delta: number): void => {
+      const c = composer.current
+      if (!c) return
+      // Its buffers are the drawing buffer's size (postprocessing sizes them so); sized again at the canvas's own size.
+      gl.getDrawingBufferSize(at)
+      if (c.inputBuffer.width !== at.x || c.inputBuffer.height !== at.y) { gl.getSize(css); c.setSize(css.x, css.y) }
+      const tone = gl.toneMapping, clear = gl.autoClear
+      gl.toneMapping = NoToneMapping
+      gl.autoClear = true
+      c.render(delta)
+      gl.toneMapping = tone
+      gl.autoClear = clear
+    }
+  }, [held, gl])
+  useHeldDraw(draw)
   useEffect(() => {
     // The passes as built (the wrapper adds them in its layout effect, before this
     // runs); on unmount it takes its effect passes off again without disposing them.
@@ -50,7 +78,7 @@ export function BenchBloom(): JSX.Element {
     }
   }, [])
   return (
-    <EffectComposer ref={hold} stencilBuffer multisampling={COMPOSER_SAMPLES} frameBufferType={bufferType}>
+    <EffectComposer ref={hold} enabled={!held} stencilBuffer multisampling={COMPOSER_SAMPLES} frameBufferType={bufferType}>
       {bloom}
     </EffectComposer>
   )

@@ -67,7 +67,16 @@ for (const size of SIZES) {
   await page.waitForTimeout(2500)
   const seen = {}
   for (const state of ['rest', 'lifted']) {
-    if (state === 'lifted') { await page.evaluate(() => window.__swarm.holdLaunch()); await page.waitForFunction(() => Math.abs((window.__podSpots?.lift ?? 0) - 1) < 0.02, null, { timeout: 20_000 }).catch(() => {}) }
+    // Lifted: settled past its overshoot (to about 1.1 and back), within 0.01 of 1 and still for 3 frames in a row.
+    if (state === 'lifted') {
+      await page.evaluate(() => { window.__liftSeen = []; window.__swarm.holdLaunch() })
+      await page.waitForFunction(() => {
+        const seen = window.__liftSeen
+        seen.push(window.__podSpots?.lift ?? 0)
+        if (seen.length > 3) seen.shift()
+        return seen.length === 3 && seen.every((l) => Math.abs(l - 1) < 0.01) && Math.max(...seen) - Math.min(...seen) < 0.002
+      }, null, { timeout: 20_000, polling: 'raf' }).catch(() => {})
+    }
     await page.waitForFunction(() => !!window.__podSpots, null, { timeout: 20_000 }).catch(() => {})
     const spots = await page.evaluate(() => window.__podSpots ?? null)
     const ctl = await page.evaluate(buttons)

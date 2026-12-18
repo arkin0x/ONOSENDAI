@@ -6,13 +6,15 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { createElement, useEffect } from 'react'
+import { createElement } from 'react'
 import { Matrix3, Quaternion, Vector3 } from 'three'
 
-/** Every canvas the held Genesis shard makes: one each time its Canvas mounts (a WebGL context, its shaders, its bloom). */
-const canvases = vi.hoisted(() => ({ made: 0 }))
+/**
+ * Every canvas the held things make (scene/heldStage.tsx, stood in for here): one each time the shared canvas is made
+ * (a WebGL context), and the Genesis shard's scene (its shaders, its bloom) mounted in it once.
+ */
+const canvases = vi.hoisted(() => ({ made: 0, mounts: 0 }))
 vi.mock('@react-three/fiber', () => ({
-  Canvas: () => { useEffect(() => { canvases.made++ }, []); return null },
   useThree: () => () => {},
   useFrame: () => {},
 }))
@@ -27,6 +29,7 @@ import { useTerrain } from '../../store/useTerrain'
 import { GOLD_BLOCK_ID, GOLD_TILE } from '../terrainMaterial'
 import { HeldGenesis, genesisInHand, heldFollow, heldGenesisGeometry, heldGenesisMaterial, heldSkyFrame } from '../HeldGenesis'
 import { HeldBlock } from '../TerrainView'
+import { heldStageViews, setHeldBackend } from '../../scene/heldStage'
 
 const classes = (h: Host): string[] => String(h.props.className ?? '').split(' ')
 const byClass = (all: Host[], name: string): Host | undefined => all.find((h) => classes(h).includes(name))
@@ -107,11 +110,17 @@ describe('the Genesis shard in hand', () => {
     const shown = (): boolean => genesisInHand(useTerrain.getState().inventory)
     expect(shown()).toBe(true)
     canvases.made = 0
+    const seen = new Set<string>()
+    setHeldBackend(() => {
+      canvases.made++
+      return { render: (list) => { for (const v of list) if (!seen.has(v.id)) { seen.add(v.id); canvases.mounts++ } }, place: () => {}, invalidate: () => {}, dispose: () => {} }
+    })
     // As TerrainView mounts it: shown while the chosen slot is a Genesis shard you have.
     const Mounted = (): JSX.Element => createElement(HeldGenesis, { shown: useTerrain((st) => genesisInHand(st.inventory)) })
     const m = await mount(createElement(Mounted))
     await tick()
     expect(canvases.made).toBe(1)
+    expect(heldStageViews()).toHaveLength(1)
     for (let i = 0; i < 6; i++) {
       const slot = i % 2 === 0 ? 0 : 1
       useTerrain.getState().selectSlot(slot)
@@ -121,6 +130,8 @@ describe('the Genesis shard in hand', () => {
       expect(outer.props.style).toEqual(slot === 1 ? undefined : { visibility: 'hidden' })
     }
     expect(canvases.made).toBe(1)
+    expect(canvases.mounts).toBe(1)
+    expect(heldStageViews()).toHaveLength(1)
     // TerrainView mounts it while you own one, after HeldBlock: the glow's halo (added light) stays behind the block.
     const view = readFileSync(resolve(__dirname, '../TerrainView.tsx'), 'utf8')
     const line = view.slice(view.indexOf('return active ?'))
@@ -132,6 +143,7 @@ describe('the Genesis shard in hand', () => {
     expect(byClass(b.all(), 'terrain-held__cube')).toBeUndefined()
     await b.unmount()
     await m.unmount()
+    setHeldBackend(null)
   })
 
   it('draws only when seen and only when something changed: hidden, or the camera still, it draws nothing', () => {

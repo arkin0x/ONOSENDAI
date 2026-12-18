@@ -56,6 +56,7 @@ import { useNewcomer } from '../../newcomer/useNewcomer'
 import { useViewToggle } from '../../store/viewToggle'
 import { endMainPlacing } from '../../store/mainPlace'
 import { useHotbarReturn } from '../../store/hotbarPlace'
+import { useNudge } from '../../store/nudge'
 import { MenuButton } from '../MenuButton'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { emptyInventory } from '../../lib/terrain/terrainDb'
@@ -69,6 +70,10 @@ const page = (body: string): string => '<!doctype html><html><head><meta name="v
   + `<style>${CHAMFER}\n${CSS}\nbody{background:#03070c}</style></head><body><div class="app">${body}</div></body></html>`
 
 let browser: Browser | null = null
+/** The cards alone (the bar and the row over it, NUDGE's pad in it), NUDGE shut and open, in GO and in VIEW. */
+const cardsOnly: Record<string, string> = {}
+const cardsNow = (): string => renderToString(createElement(DeployBar, { pad: true }))
+const withNudge = (open: boolean): string => { useNudge.setState({ open }); try { return cardsNow() } finally { useNudge.setState({ open: false }) } }
 const scenes: Record<'main' | 'view' | 'viewBar', string> = { main: '', view: '', viewBar: '' }
 
 beforeAll(async () => {
@@ -85,6 +90,8 @@ beforeAll(async () => {
   useShards.getState().startDeployShard('lantern-1')
   if (useShards.getState().pending?.type !== 'shard') throw new Error('GO: nothing lined up')
   scenes.main = [TouchControls, TerrainView].map((c) => renderToString(createElement(c))).join('') + renderToString(createElement(DeployBar, { pad: true }))
+  cardsOnly['GO, NUDGE shut'] = withNudge(false)
+  cardsOnly['GO, NUDGE open'] = withNudge(true)
   useShards.getState().cancelDeploy()
   endMainPlacing()
   // VIEW opened from MAIN, the cursor three cells off, the same shard lined up: VIEW's placing session, its hotbar up.
@@ -98,6 +105,8 @@ beforeAll(async () => {
   useShards.getState().startDeployShard('lantern-1')
   if (!useBuilder.getState().active) throw new Error('VIEW: no placing session')
   scenes.view = [TouchControls, ViewHotbar].map((k) => renderToString(createElement(k))).join('') + renderToString(createElement(DeployBar, { pad: true }))
+  cardsOnly['VIEW, NUDGE shut'] = withNudge(false)
+  cardsOnly['VIEW, NUDGE open'] = withNudge(true)
   // The same, lined up from VIEW's hotbar (PLACE HERE, store/hotbarPlace.ts), where the placing layout is VIEW's too.
   useHotbarReturn.setState({ on: true })
   scenes.viewBar = [TouchControls, ViewHotbar].map((k) => renderToString(createElement(k))).join('') + renderToString(createElement(DeployBar, { pad: true }))
@@ -347,6 +356,24 @@ describe.skipIf(!HAVE_CHROMIUM)('the approved placing layout on every screen, GO
         for (const i of m.icons) expect(i.off, `${i.name}'s icon centred`).toBeLessThanOrEqual(1)
       }, 60_000)
     }
+  }
+})
+
+describe('no key printed twice over the cards (review of #1348)', () => {
+  // The keys printed on the cards and the row over them: the MOVE card's, the NUDGE pad's, and HIDE's E.
+  const keys = (html: string): { all: string[]; hide: boolean } => {
+    const all = [...html.matchAll(/class="(?:dmove__keyhint|touchpad__keyhint|terrain-key[^"]*)"[^>]*>([^<]+)</g)].map((m) => m[1].trim()).filter(Boolean)
+    const hide = /class="deploybar__deploy[^"]*"[\s\S]*?terrain-key[^>]*>E</.test(html.slice(0, html.indexOf('deploybar__cancel')))
+    return { all, hide }
+  }
+  for (const where of ['GO, NUDGE shut', 'GO, NUDGE open', 'VIEW, NUDGE shut', 'VIEW, NUDGE open']) {
+    it(`${where}: every printed key once, and E on HIDE only while NUDGE is shut`, () => {
+      const k = keys(cardsOnly[where])
+      expect(k.all.length - new Set(k.all).size, `printed twice: ${k.all.join(' ')}`).toBe(0)
+      expect(k.hide, 'E on HIDE').toBe(where.endsWith('shut'))
+      // With NUDGE open in VIEW, E zooms: the pad's − prints it.
+      if (where === 'VIEW, NUDGE open') expect(k.all).toContain('E')
+    })
   }
 })
 

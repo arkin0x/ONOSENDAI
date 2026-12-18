@@ -37,6 +37,7 @@ import { mainPlacing, placeMainAt } from './mainPlace'
 import { linedUpHeld, useHotbarReturn } from './hotbarPlace'
 import { placeCrossing, setPlaceCrossing } from './placeCrossing'
 import { usePortalDraft } from './portalDraft'
+import { usePlacing } from './placeSession'
 import { buildAt, buildPlane, buildStepOf } from '../lib/buildCursor'
 import { shardDeployPoint, type Position } from '../lib/space'
 
@@ -54,6 +55,14 @@ export function placeToggleWay(): 'view' | 'go' | null {
   const b = useBuilder.getState()
   return b.active && b.quiet ? 'go' : null
 }
+
+/**
+ * A placement whose VIEW was opened for it from MAIN (store/placeSession.ts usePlacing `fromMain`: a MOVE, EDIT or ADD
+ * begun in MAIN) taken to GO: its session ends there, and with it that way back, which comes back with the session when
+ * it is taken to VIEW again, so CANCEL there still goes back to MAIN (review of #1348). Forgotten when it ends.
+ */
+let fromMainKept = false
+useShards.subscribe((s) => { if (s.pending === null && fromMainKept && !placeCrossing()) fromMainKept = false })
 
 /** Why the toggle is off now, in a few words for its tooltip, or null when it is on. */
 export function placeToggleOff(): string | null {
@@ -138,7 +147,10 @@ async function toView(): Promise<void> {
     // VIEW never came (MAIN still up: the cards stay over it, where they were); anywhere else, nothing is lined up.
     if (currentPadMode() === 'terrain') placeMainAt(at)
     else useShards.getState().cancelDeploy()
+    return
   }
+  // A MOVE, EDIT or ADD begun in MAIN: back to MAIN again when it ends here.
+  if (fromMainKept) { fromMainKept = false; usePlacing.setState({ fromMain: true }) }
 }
 
 /** VIEW to GO: VIEW's session stands down with the placement still lined up, MAIN, then its cards on the placed point. */
@@ -149,6 +161,7 @@ async function toGo(): Promise<void> {
   const terrainFrom = useHotbarReturn.getState().terrainFrom
   const p = useShards.getState().pending
   const held = useHotbarReturn.getState().on
+  fromMainKept = fromMainKept || usePlacing.getState().fromMain
   // The session off as its exit turns it off, but with the placement kept (useBuilder `exit` waits on what is lined up),
   // off first, so VIEW going is not read as the view ending under a live session.
   useHotbarReturn.setState({ on: false, terrainFrom: null })

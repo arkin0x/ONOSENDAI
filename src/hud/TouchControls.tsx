@@ -101,6 +101,8 @@ import { useHereSaved } from '../terrain/savedHere'
 import { useViewDock } from '../hooks/useViewTouch'
 import { DockBag, DockPinned, useViewBag } from '../terrain/TerrainDock'
 import { nudgeOwnClick, shutNudge, toggleNudge, useNudge } from '../store/nudge'
+import { usePlacingLayout } from '../terrain/placingLayout'
+import { usePlaceCrossing } from '../store/placeCrossing'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
 import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle } from '../store/viewToggle'
 import { HOP_HOLD_EASE, HOP_HOLD_MS, liftHopHold, pressHopHold, useHopHold } from '../store/hopHold'
@@ -440,8 +442,13 @@ export function TouchControls(): JSX.Element {
   const cardsUp = placing && deploying
   const placingOverMain = useCyberspace(mainPlacing)
   const nudgeShown = viewDock && !cardsUp
-  // While the cards are up NUDGE is theirs (hud/PlaceNudge.tsx), open or shut across GO and VIEW, shut when they close.
-  useEffect(() => { if (!nudgeShown && !deploying) shutNudge() }, [nudgeShown, deploying])
+  // While the cards are up in the one placing layout NUDGE is theirs (hud/PlaceNudge.tsx), open or shut across GO and
+  // VIEW, shut when they close. The old dock (a short screen on its side, or the tour's BUILD) has no NUDGE: shut there
+  // as the cards come up, as before.
+  const layoutFits = usePlacingLayout()
+  const crossing = usePlaceCrossing((c) => c.on)
+  const cardsNudge = deploying && layoutFits && (placing || crossing || placingOverMain)
+  useEffect(() => { if (!nudgeShown && !cardsNudge) shutNudge() }, [nudgeShown, cardsNudge])
   // The row's buttons wear the house chamfer there, as MAIN's row does (styles.css "hud-style-3").
   const plated = viewDock
   const cham = plated ? ' chamfered' : ''

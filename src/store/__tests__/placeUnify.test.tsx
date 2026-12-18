@@ -68,11 +68,11 @@ import { setTerrainSession, useTerrain, type TerrainSession } from '../useTerrai
 import { emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
 import { withHeld, type HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { terrainCursor } from '../../lib/terrain/terrainCursor'
-import { placingOverBar, useHotbarReturn } from '../hotbarPlace'
+import { placeHeldFromMain, placeHeldFromView, placingOverBar, useHotbarReturn } from '../hotbarPlace'
 import { mainPlacing } from '../mainPlace'
 import { placedPointNow, placeToggleOff, placeToggleWay, togglePlacing } from '../placeToggle'
 import { setPlaceCrossing } from '../placeCrossing'
-import '../placeSession'
+import { usePlacing } from '../placeSession'
 import { useWorkshop } from '../useWorkshop'
 import { useShards, type ChestDraft } from '../useShards'
 import { useBuilder } from '../useBuilder'
@@ -90,15 +90,16 @@ import { PlaceNudgeButton, PlaceNudgePad, nudgeRegion, nudgeZoom } from '../../h
 import { stepCursor } from '../cursorStep'
 
 const lantern: HeldEntry = { kind: 'shard', id: 'lantern-1', name: 'Lantern' }
+const beacon: HeldEntry = { kind: 'shard', id: 'beacon-1', name: 'Beacon' }
 const origin = { x: 1000n, y: 2000n, z: 3000n }
 const at = (c: [number, number, number]): Position => ({ x: origin.x + BigInt(c[0]), y: origin.y + BigInt(c[1]), z: origin.z + BigInt(c[2]) })
 const tri = { unit: 0, extent: 4, mode: 'solid', vertices: [{ p: [0, 0, 0], c: [1, 1, 1] }, { p: [1, 0, 0], c: [1, 1, 1] }, { p: [0, 1, 0], c: [1, 1, 1] }], faces: [[0, 1, 2]], up: false, spin: 0 }
 const chestDraft: ChestDraft = { name: 'Gift', lock: null, requires: '', contents: [{ kind: 'shard', shardId: 'lantern-1' } as never] }
 
-/** A block in slot 2, the lantern in slot 5 (chosen), the rest empty. */
+/** A block in slot 2, the beacon in slot 3, the lantern in slot 5 (chosen), the rest empty. */
 function bar(): Inventory {
   const inv = { ...emptyInventory(), hotbar: [1000, 5, 0, 0, 0, 0, 0, 0, 0], counts: { 5: 3 }, compiler: 'made' as const }
-  return withHeld(inv, lantern, 4)
+  return withHeld(withHeld(inv, beacon, 2), lantern, 4)
 }
 
 /** Let the subscribers' microtasks and the toggle's frames run. */
@@ -156,6 +157,7 @@ afterEach(() => {
   useStash.getState().close()
   useCyberspace.setState({ placeAim: null, focus: null, spectate: null, exploreIndex: null, transit: null })
   useWorkshop.setState({ openWorkshop: realOpenWorkshop })
+  usePlacing.setState({ fromMain: false })
   useNudge.setState({ open: false })
   useRegion.getState().exit()
   setTerrainSession(null)
@@ -504,5 +506,113 @@ describe('4. NUDGE on the cards (hud/PlaceNudge.tsx)', () => {
     // The cards gone (the button with them): shut, so the next placement starts clear.
     await btn.unmount()
     expect(useNudge.getState().open).toBe(false)
+  })
+})
+
+describe('review of #1348', () => {
+  /** ADD on a door (its session with the room's height), then the hotbar's PLACE HERE in it, taken to GO. */
+  async function addThenHotbarInGo(): Promise<void> {
+    inView()
+    useBuilder.getState().enter('build')
+    useShards.setState({ deployInto: 9 })
+    placeHeldFromView(() => {})
+    await settle()
+    expect(useHotbarReturn.getState().on).toBe(true)
+    expectView()
+    expect(useShards.getState().deployInto).toBe(9)
+    await toggle()
+    expectGo()
+    expect(useShards.getState().deployInto).toBe(9)
+  }
+
+  /** The next placement in MAIN starts at its own height: no room's height left over. */
+  async function freshMainPlacementAtItsOwnHeight(): Promise<void> {
+    expect(useShards.getState().deployInto).toBeNull()
+    if (pad.mode !== 'terrain') pad.press()
+    placeHeldFromMain()
+    await settle()
+    expect(mainPlacing()).toBe(true)
+    expect(useShards.getState().deployInto).toBeNull()
+    expect(useShards.getState().deployHeight).not.toBe(9)
+  }
+
+  it('1. ADD\'s room height goes when the placement ends in GO: CANCEL', async () => {
+    await addThenHotbarInGo()
+    useShards.getState().cancelDeploy(true)
+    await settle()
+    expect(useShards.getState().pending).toBeNull()
+    await freshMainPlacementAtItsOwnHeight()
+  })
+
+  it('1. ADD\'s room height goes when the placement ends in GO: placed, then DONE on AGAIN\'s copy', async () => {
+    await addThenHotbarInGo()
+    const again = { ...useShards.getState().pending! }
+    useShards.setState({ deployStatus: 'done', pending: again, placedLast: { pending: again, settings: {}, step: 0, spot: 'x', count: 1 } as never })
+    await settle()
+    // AGAIN's copy is still the room's.
+    expect(useShards.getState().deployInto).toBe(9)
+    donePlacing()
+    await settle()
+    expect(useShards.getState().pending).toBeNull()
+    await freshMainPlacementAtItsOwnHeight()
+  })
+
+  it('1. back in VIEW the session holds the height again, and ends it with itself', async () => {
+    await addThenHotbarInGo()
+    await toggle()
+    expectView()
+    expect(useShards.getState().deployInto).toBe(9)
+    useShards.getState().cancelDeploy(true)
+    await settle()
+    useBuilder.getState().exit()
+    expect(useShards.getState().deployInto).toBeNull()
+  })
+
+  it('4. a slot chosen never ends a placement lined up elsewhere, in VIEW or in GO: a cashu message keeps its token', async () => {
+    inView()
+    useShards.getState().startDeployMessage('cashuAeyJ0b2tlbiI6W119 for you', 'cashu')
+    await settle()
+    expectView()
+    const p = useShards.getState().pending
+    const pick = (i: number): void => { useTerrain.getState().selectSlot(i) }
+    pick(2) // the beacon, a shard
+    pick(1) // a block
+    pick(4) // the lantern
+    await settle()
+    expect(useShards.getState().pending).toBe(p)
+    expect(useShards.getState().pending).toMatchObject({ type: 'message', cashu: true, text: 'cashuAeyJ0b2tlbiI6W119 for you' })
+    await toggle()
+    expectGo()
+    pick(2)
+    pick(1)
+    pick(4)
+    await settle()
+    expect(useShards.getState().pending).toBe(p)
+    expectGo()
+  })
+
+  it('4. the hotbar\'s own placement is still swapped by a slot', async () => {
+    placeHeldFromMain()
+    await settle()
+    expect(useShards.getState().pending).toMatchObject({ type: 'shard', shardId: 'lantern-1' })
+    useTerrain.getState().selectSlot(2)
+    await settle()
+    expect(useShards.getState().pending).toMatchObject({ type: 'shard', shardId: 'beacon-1' })
+  })
+
+  it('5. a MOVE begun in MAIN, taken to GO and back to VIEW, still goes back to MAIN on CANCEL', async () => {
+    inView()
+    usePlacing.setState({ fromMain: true })
+    useShards.setState({ pending: { type: 'message', text: 'meet at the fountain', move: { eventId: 'm-1' } } as never, deployStatus: 'idle' })
+    await settle()
+    expectView()
+    await toggle()
+    expectGo()
+    await toggle()
+    expectView()
+    expect(usePlacing.getState().fromMain).toBe(true)
+    useShards.getState().cancelDeploy(true)
+    await settle()
+    expect(pad.mode).toBe('terrain')
   })
 })

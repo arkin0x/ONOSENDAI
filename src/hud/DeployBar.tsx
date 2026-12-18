@@ -867,8 +867,13 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // VIEW placing session in the one layout, whatever lined it up (owner, 2026-12-18: "PLACE should be the same for all
   // things").
   const viewPlaceKey = fromHotbar || (quietSession && placingLayout)
-  const placeKey = overMain || viewPlaceKey
+  // NUDGE open: E only zooms (owner, 2026-12-15), in GO as in VIEW (terrain/TerrainView.tsx), so HIDE prints no E.
+  const nudgeOpen = useNudge((n) => n.open)
+  const placeKey = (overMain || viewPlaceKey) && !nudgeOpen
   usePlaceKey(viewPlaceKey && !overMain, mainRef)
+  // The cards' NUDGE pad open (hud/PlaceNudge.tsx), which prints VIEW's keys: the MOVE card prints none, so no key is
+  // printed twice on one screen.
+  const padKeys = nudgeOpen && placingLayout
   const drivable = useCyberspace((s) => s.canDrive() && !s.atHead())
   // A placement lined up again (useShards `placedLast`): how many are placed,
   // and the spot the last one landed on, where an identical copy is refused.
@@ -1031,8 +1036,10 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // Past the tour in NUDGE's swapped places (owner, 2026-12-11: up, FAR, down over left, NEAR, right), so the two pads match.
   const sixKeys = cursorMoveKeys((_letter, arrow) => arrow, { away: '', toward: '' })
   const moves = pastTour ? swappedMoveKeys(sixKeys) : sixKeys
-  // E zooms in VIEW, except while a placement from the hotbar is up, when it presses HIDE (usePlaceKey, above).
-  const zoomInKey = !overMain && !fromHotbar
+  // E zooms in VIEW, except in the one placing layout (or from the hotbar), where it presses HIDE (usePlaceKey, above);
+  // and not with the cards' NUDGE pad open, which prints it there.
+  const zoomInKey = !overMain && !viewPlaceKey && !padKeys
+  const moveHints = !overMain && !padKeys
   // Never over MAIN, which stays at 2^0 (the row is hidden there too).
   const zoomBy = (d: 1 | -1 | 'reset') => (): void => {
     const cs = useCyberspace.getState()
@@ -1041,7 +1048,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const moveKey = (k: CursorMoveKey): JSX.Element => (
     <button key={k.cell} type="button" className={`dcard__btn dmove__key dmove__key--${k.cell} chamfered`} data-cell={k.cell} {...bind(() => stepCursor(k.cell))} disabled={stuck.split(' ').includes(k.cell)} title={overMain ? k.title.replace(/ \(.*\)$/, '') : k.title} aria-label={k.title.replace(/ \(.*\)$/, '')}>
       {k.glyph}
-      {!overMain && k.keyHint && <span className="dmove__keyhint" aria-hidden>{k.keyHint}</span>}
+      {moveHints && k.keyHint && <span className="dmove__keyhint" aria-hidden>{k.keyHint}</span>}
     </button>
   )
   const moveCard: DeployCardSpec | null = reachOn ? {
@@ -1054,8 +1061,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
           <span className="dmove dmove--low">{moves.slice(3).map(moveKey)}</span>
           {/* Not over MAIN, which stays at 2^0 (store/useTerrain.ts enter): hidden in its place there. */}
           <span className={`dmove dmove--zoom${overMain ? ' dmove--away' : ''}`} aria-hidden={overMain || undefined}>
-            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--out chamfered" {...bind(zoomBy(1))} disabled={overMain || scaleExp >= MAX_SCALE_EXP} title={overMain ? 'Coarser scale' : 'Coarser scale (Q)'} aria-label="Coarser scale">
-              +{!overMain && <span className="dmove__keyhint" aria-hidden>Q</span>}
+            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--out chamfered" {...bind(zoomBy(1))} disabled={overMain || scaleExp >= MAX_SCALE_EXP} title={moveHints ? 'Coarser scale (Q)' : 'Coarser scale'} aria-label="Coarser scale">
+              +{moveHints && <span className="dmove__keyhint" aria-hidden>Q</span>}
             </button>
             <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--reset chamfered" {...bind(zoomBy('reset'))} disabled={overMain || scaleExp <= 0} title="Reset scale to 2^0" aria-label={`Scale 2^${scaleExp}. Reset to 2^0`}>
               2<sup>{scaleExp}</sup>

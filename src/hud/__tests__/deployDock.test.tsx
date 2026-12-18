@@ -85,7 +85,13 @@ describe('the dock rules', () => {
 describe('one placing flow from MAIN and from VIEW (owner, 2026-12-05: "as uniform and good-ux and intuitive as possible")', () => {
   it('E presses the main button, with its E printed, whether the cards came up over MAIN, from PLACE HERE in VIEW, or any VIEW placing session in the one layout', () => {
     expect(BAR).toContain('const viewPlaceKey = fromHotbar || (quietSession && placingLayout)')
-    expect(BAR).toContain('const placeKey = overMain || viewPlaceKey')
+    expect(BAR).toContain('const placeKey = (overMain || viewPlaceKey) && !nudgeOpen')
+    // No key printed twice (review of #1348): VIEW's E on the MOVE card's zoom only where E zooms, and none of the MOVE
+    // card's keys while the cards' NUDGE pad, which prints them, is open; HIDE's E gone while NUDGE is open.
+    expect(BAR).toContain('const zoomInKey = !overMain && !viewPlaceKey && !padKeys')
+    expect(BAR).toContain('const moveHints = !overMain && !padKeys')
+    // E in GO with NUDGE open places nothing (owner, 2026-12-15: with NUDGE open E only zooms).
+    expect(readFileSync(join(__dirname, '..', '..', 'terrain', 'TerrainView.tsx'), 'utf8')).toContain("if (!e.repeat && !useNudge.getState().open) terrainInput.action = { kind: 'place', at: null }")
     expect(BAR).toContain("aria-keyshortcuts={placeKey ? 'E' : 'Control+Enter'}")
     expect(BAR).toContain('{placeKey && !working && <Key desktop>E</Key>}')
     // VIEW's own E (zoom) gives way only while a placement is up in VIEW; over MAIN, MAIN's E already presses it.

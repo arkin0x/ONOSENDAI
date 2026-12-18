@@ -743,11 +743,25 @@ export function addToRoom(eventId: string): void {
   useShards.setState({ deployInto: height })
 }
 
-// ADD's height lasts as long as the BUILD it started. Not ended by the GO/VIEW toggle over the cards
-// (store/placeToggle.ts): the session stands down for GO, but the placement goes on over MAIN, its height with it, which
-// MAIN keeps as it keeps a door's room (hud/BagMake.tsx).
+// ADD's height lasts as long as the BUILD it started, the placement it lined up included. The GO/VIEW toggle over the
+// cards (store/placeToggle.ts) stands the session down for GO while the placement goes on over MAIN, its height with it:
+// the height is then that placement's, and goes when it ends there, placed (and DONE on AGAIN's copy) or canceled, so
+// the next placement in MAIN starts at its own height again (review of #1348). Back in VIEW, the session holds it again.
+let roomCrossed = false
 useBuilder.subscribe((s, prev) => {
-  if (prev.active && !s.active && !placeCrossing() && useShards.getState().deployInto !== null) useShards.setState({ deployInto: null })
+  if (!prev.active && s.active) { roomCrossed = false; return }
+  if (!prev.active || s.active || useShards.getState().deployInto === null) return
+  if (placeCrossing()) roomCrossed = true
+  else useShards.setState({ deployInto: null })
+})
+useShards.subscribe((s, prev) => {
+  if (!roomCrossed || placeCrossing() || useBuilder.getState().active) return
+  if (s.pending !== null || prev.pending === null || s.deployStatus === 'working') return
+  roomCrossed = false
+  // A door sealed there: its own room takes what goes next (above), as a door sealed in MAIN always has.
+  const p = prev.pending
+  if (p.type === 'chest' && p.door && !p.move && s.deployStatus === 'done') return
+  if (s.deployInto !== null) useShards.setState({ deployInto: null })
 })
 
 // BUILD mode ending takes STEP with it, whatever is still lined up: a hide

@@ -385,8 +385,11 @@ function inHandKey(inv: Inventory): string {
 // sent. The mouse captured before the cards is taken back when the last of them closes (mainPlace acrossSwap). An empty
 // slot chosen (to fill from the bag), or the piece lined up back in hand: it stays lined up as it is (owner, 2026-12-11:
 // "tapping an empty hotbar item should simply open the bag so you can put an item in, not end place mode").
+// Only the hand's own placement (linedUpHeld, AGAIN's copy of it included): anything else lined up over MAIN (MAKE's
+// message, cashu, key or chest, the workshop's PLACE IT, MOVE, EDIT, ADD, a seed, a portal) is never ended by a slot,
+// which would lose what was typed into it (review of #1348).
 useTerrain.subscribe((s, prev) => {
-  if (s.inventory === prev.inventory || !mainPlacing() || inHandKey(s.inventory) === inHandKey(prev.inventory)) return
+  if (s.inventory === prev.inventory || !mainPlacing() || !linedUpHeld() || inHandKey(s.inventory) === inHandKey(prev.inventory)) return
   const sh = useShards.getState()
   if (sh.pending === null || sh.deployStatus === 'working' || stillLinedUp(s.inventory)) return
   acrossSwap(() => {
@@ -395,14 +398,13 @@ useTerrain.subscribe((s, prev) => {
   })
 })
 
-// The same under VIEW's cards, whose hotbar stays up under them (terrain/TerrainDock.tsx useViewBag; owner, 2026-12-09),
-// whatever lined them up, as over MAIN (owner, 2026-12-18: "PLACE should be the same for all things"): what was lined up
-// goes, and a typed thing now in hand is lined up at the same cursor; a block ends the placement, VIEW staying where it
-// is (backFromPlacing). An empty slot chosen, or the piece lined up back in hand, leaves it as it is (above). Never while
-// it is being sent.
+// The same under VIEW's cards from its hotbar, which stays up under them (terrain/TerrainDock.tsx useViewBag; owner,
+// 2026-12-09): what was lined up goes, and a typed thing now in hand is lined up at the same cursor; a block ends the
+// placement, VIEW staying where it is (backFromPlacing). An empty slot chosen, or the piece lined up back in hand,
+// leaves it as it is (above). Never while it is being sent. Only the hotbar's own placement: the hotbar stands under
+// any VIEW placement now, but a slot never ends one lined up elsewhere (review of #1348), as over MAIN.
 useTerrain.subscribe((s, prev) => {
-  const b = useBuilder.getState()
-  if (s.inventory === prev.inventory || !b.active || !(useHotbarReturn.getState().on || b.quiet) || placeCrossing() || inHandKey(s.inventory) === inHandKey(prev.inventory)) return
+  if (s.inventory === prev.inventory || !useHotbarReturn.getState().on || !useBuilder.getState().active || placeCrossing() || !linedUpHeld() || inHandKey(s.inventory) === inHandKey(prev.inventory)) return
   const sh = useShards.getState()
   if (sh.pending === null || sh.deployStatus === 'working' || stillLinedUp(s.inventory)) return
   sh.cancelDeploy()

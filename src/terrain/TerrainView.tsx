@@ -55,7 +55,7 @@ import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, cancelSurveyHold, flashSurvey, startSu
 import { forgetHoldLooks, holdLook, holdLookHeld, holdLookLooking, holdLooks, type HoldLookPress } from './holdLook'
 import { HoldRing } from './HoldRing'
 import { virtualCursorOn } from '../hooks/virtualCursor'
-import { claimMouseLock, closeAndRecapture, escFreedMouse, LOCKED_HINT, lockWanted, mouseLocked, recapture, watchMouseFree } from '../hooks/useMouseLock'
+import { claimMouseLock, closeAndRecapture, escFreedMouse, LOCKED_HINT, lockWanted, mouseLocked, recapture, useMouseLock, watchMouseFree } from '../hooks/useMouseLock'
 import { escapeTop, topEscape, useEscape } from '../hooks/useEscape'
 import { isShardOfferKey } from '../hud/shardOffer'
 import { openOfferedByKey } from '../hud/blueprintUnlockKey'
@@ -827,9 +827,9 @@ export function terrainPointer(on: EventTarget): () => void {
     end()
   }
   const cancel = (): void => { stopLaunch(); end() }
-  // The mouse let go of (Esc, another window): LAUNCH ends with it.
-  const lockChange = (): void => { if (!mouseLocked()) stopLaunch() }
-  const doc = typeof document !== 'undefined' ? document : null
+  // The mouse let go of (Esc, another window): LAUNCH ends with it. Heard through useMouseLock's own record of the
+  // capture (hooks/useMouseLock.ts), which alone listens to the browser for it.
+  const unwatchLock = useMouseLock.subscribe((st, was) => { if (was.locked && !st.locked) stopLaunch() })
   const menu = (e: Event): void => { if (onScene(e)) e.preventDefault() }
   // The wheel's press starts the browser's autoscroll on mousedown: stopped there.
   const mid = (ev: Event): void => { if ((ev as MouseEvent).button === 1 && onScene(ev)) ev.preventDefault() }
@@ -840,12 +840,11 @@ export function terrainPointer(on: EventTarget): () => void {
   on.addEventListener('pointerup', up, true)
   on.addEventListener('pointercancel', cancel, true)
   on.addEventListener('contextmenu', menu, true)
-  doc?.addEventListener('pointerlockchange', lockChange)
   return () => {
     end()
     stopLaunch()
     unwatch()
-    doc?.removeEventListener('pointerlockchange', lockChange)
+    unwatchLock()
     // Leaving TERRAIN never leaves a press swallowed.
     terrainInput.swallowTap = false
     on.removeEventListener('mousedown', mid, true)

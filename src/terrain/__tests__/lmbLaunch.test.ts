@@ -36,7 +36,7 @@ vi.mock('../../lib/blueprint/smashRun', async (orig) => {
 })
 
 import { useTerrain } from '../../store/useTerrain'
-import { recapture } from '../../hooks/useMouseLock'
+import { recapture, useMouseLock } from '../../hooks/useMouseLock'
 import { cancelSmashHold, holdSmash } from '../../lib/blueprint/smashRun'
 import { terrainCursor } from '../../scene/TerrainLayer'
 import { spots } from '../../scene/toySpots'
@@ -72,7 +72,6 @@ const letGo = vi.mocked(cancelSmashHold)
 
 describe('the left mouse button with the swarm pod in hand', () => {
   let win: EventTarget
-  let doc: EventTarget
   let canvas: FakeCanvas
   let stop: () => void
   beforeEach(() => {
@@ -85,8 +84,8 @@ describe('the left mouse button with the swarm pod in hand', () => {
     terrainCursor.look = [1, 0, 0]
     spots.clear()
     useSwarm.setState({ phase: 'idle' })
-    doc = new EventTarget()
-    ;(globalThis as { document?: unknown }).document = doc
+    // useMouseLock's record of the capture (hooks/useMouseLock.ts keeps it from the browser's pointerlockchange).
+    useMouseLock.setState({ wanted: true, locked: true })
     useTerrain.setState({ active: true, sheet: false })
     win = new EventTarget()
     canvas = new FakeCanvas()
@@ -97,7 +96,7 @@ describe('the left mouse button with the swarm pod in hand', () => {
     spots.clear()
     useSwarm.setState({ phase: 'idle' })
     useTerrain.setState({ active: false })
-    delete (globalThis as { document?: unknown }).document
+    useMouseLock.setState({ wanted: false, locked: false })
   })
 
   it('held with no block in reach, is LAUNCH; let go, it ends, as F', () => {
@@ -175,7 +174,7 @@ describe('the left mouse button with the swarm pod in hand', () => {
   it('the mouse let go of (Esc) mid-hold ends it, as F let go', () => {
     fire(win, canvas, 'pointerdown')
     hand.locked = false
-    doc.dispatchEvent(new Event('pointerlockchange'))
+    useMouseLock.setState({ locked: false })
     expect(letGo).toHaveBeenCalledTimes(1)
     // The button's own release later does nothing more.
     fire(win, canvas, 'pointerup')

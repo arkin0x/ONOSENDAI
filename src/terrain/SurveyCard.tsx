@@ -8,7 +8,7 @@
  * reports and core logs (references in the PR).
  *
  * What it says (lib/terrain/assay.ts): the ground type with its signature
- * rock, the hardness (terrain K out of 16; on revision 4 ground |K - 8| out
+ * rock, the hardness (terrain K out of 16; on revision 4 and 5 ground |K - 8| out
  * of 8, DECK-0009 §3.9), a gentle line for each recipe
  * block here, then every kind in the chunk, rarest first, with how many you
  * MINED here and how many are LEFT, and under its name how many of what is
@@ -106,7 +106,7 @@ export function Row({ row }: { row: CardRow }): JSX.Element {
 /** A list's heading, with the two columns' names over the numbers. */
 /**
  * The hardness row: a heat bar, the number and its scale. Revisions 2 and 3
- * show terrain K of the costliest cube, out of 16; revision 4 shows hardness
+ * show terrain K of the costliest cube, out of 16; revisions 4 and 5 show hardness
  * folded, |K - 8| of the most extreme cube, out of 8 (DECK-0009 §3.9), the
  * number its rare band reads. Neither says which cube.
  */

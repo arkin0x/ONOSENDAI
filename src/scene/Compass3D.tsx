@@ -65,7 +65,7 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BackSide, BufferGeometry, Color, Float32BufferAttribute, Quaternion, Vector3, type Group, type Mesh, type MeshBasicMaterial, type MeshPhongMaterial } from 'three'
-import { useCyberspace } from '../store/useCyberspace'
+import { useCyberspace, ownStand } from '../store/useCyberspace'
 import { cameraPose } from '../lib/cameraPose'
 import type { AxisName, Position, ViewAxes } from '../lib/space'
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
@@ -735,7 +735,7 @@ function GravityFlow({ dirs, chunk, drawn, here }: { dirs: Dirs; chunk: boolean;
 }
 
 /** Where the dot finds you: the walk's gibson while walking, your head otherwise (store/useTerrain.ts headNow, the field's own rule). */
-const headOf = (s: { walking: boolean; cursor: Position; position: Position }): Position => (s.walking ? s.cursor : s.position)
+const headOf = (s: Parameters<typeof ownStand>[0]): Position => ownStand(s)
 
 export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = false, gravity = false }: { onLabelsUpdate: (labels: LabelPosition[], width: number, height: number) => void; onSun: (bearing: SunBearing) => void; pose: Quaternion; given?: Dirs; sun: boolean; chunk?: boolean; gravity?: boolean }): JSX.Element {
   const view = useCyberspace((s) => s.view)

@@ -18,7 +18,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { Frustum, Matrix4, Mesh, PerspectiveCamera, RingGeometry, MeshBasicMaterial, Sphere, WebGLRenderTarget, DoubleSide } from 'three'
 import type { ViewAxes } from '../lib/space'
 import { itemCentre, shardOrigin } from '../lib/space'
-import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
+import { alignedOrigin, useCyberspace, ownStand } from '../store/useCyberspace'
 import { usePortals, ARRIVAL_MS, windowTop } from '../store/usePortals'
 import { keepOutOfViews, MIRROR, mirrorFrame, ownOnly, pickLive, setNearOnScreen, shownInScene, windowsNow, type MirrorCandidate, type WindowEntry } from './portalRegistry'
 import type { WorldPortal } from '../store/usePortals'
@@ -153,7 +153,7 @@ function PortalNameLabel({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const portals = usePortals((s) => s.portals)
   const anchor = useCyberspace((s) => s.anchor)
   const scaleExp = useCyberspace((s) => s.scaleExp)
-  const walker = useCyberspace((s) => (s.walking ? s.cursor : s.position))
+  const walker = useCyberspace(ownStand)
   if (!near) return null
   const p = portals.find((x) => x.key === near.key)
   if (!p) return null

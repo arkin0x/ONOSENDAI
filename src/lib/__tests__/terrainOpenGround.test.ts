@@ -128,7 +128,7 @@ describe('a layer that only develops (§5.4, §3.10a)', () => {
     const pl = p.planes[0]
     expect(planeGround(pl)).toBe(0)
     expect(planeGroundRevision(pl)).toBeNull()
-    expect(isBaseGround(0) && isBaseGround(2) && isBaseGround(3) && isBaseGround(4) && !isBaseGround(1) && !isBaseGround(5)).toBe(true)
+    expect(isBaseGround(0) && isBaseGround(2) && isBaseGround(3) && isBaseGround(4) && isBaseGround(5) && !isBaseGround(1) && !isBaseGround(6)).toBe(true)
     const d = decodePlane(pl, null, 1_900_000_000)
     if (!d || d === 'aside') throw new Error('plane')
     expect(d).toMatchObject({ survey: true, ground: 0, surveyed: 1_800_000_000 })
@@ -243,9 +243,9 @@ describe('writer checks (§3.10a rules 1 and 2): mayDevelop and firstClaimGround
     it(c.name, () => {
       const o = { view: c.view, authorClaims: c.author_claims, inOwnHome: c.in_own_home === true }
       expect(mayDevelop(o)).toBe(c.may_develop)
-      // The DECK's newest revision is 4 (cyberspace, ground revision 4); this release still passes 3, its write revision
+      // The DECK's newest revision is 5 (cyberspace, ground revision 5); this release still passes 4, its write revision
       // (groundWriteRevision), which the vectors cannot know, so the check uses the DECK's newest.
-      expect(firstClaimGround({ ...o, choice: c.choice, newest: 4 })).toBe(c.first_claim_ground)
+      expect(firstClaimGround({ ...o, choice: c.choice, newest: 5 })).toBe(c.first_claim_ground)
     })
   }
 })

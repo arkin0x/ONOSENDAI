@@ -26,7 +26,7 @@
 import { registerTutorialEffect, registerTutorialHome, registerTutorialWatcher, senseTutorialMain, useTutorial } from '../store/useTutorial'
 import { currentPadMode, enterTerrainMode, switchMode } from '../store/padMode'
 import { openViewAt, pressView } from '../store/viewToggle'
-import { samePosition, useCyberspace, VIEW_FOCUS_LABEL } from '../store/useCyberspace'
+import { samePosition, useCyberspace, VIEW_FOCUS_LABEL, shownProof } from '../store/useCyberspace'
 import { useTerrain } from '../store/useTerrain'
 import { useScan } from '../store/useScan'
 import { useBuilder } from '../store/useBuilder'
@@ -204,7 +204,7 @@ registerTutorialHome('view', () => { standInView() })
  */
 export function aimInView(at: Position, layout: TutorialLayout): boolean {
   const cs = useCyberspace.getState()
-  if (cs.spectate !== null || cs.exploreIndex !== null || cs.transit !== null || cs.proof.status === 'computing') return false
+  if (cs.spectate !== null || cs.exploreIndex !== null || cs.transit !== null || shownProof(cs).status === 'computing') return false
   if (cs.headPlane !== layout.plane || !inRegion(cs.position, layout.cover.base, layout.cover.height)) return false
   const mode = currentPadMode()
   if (mode !== 'terrain' && mode !== 'view' && mode !== 'scan' && mode !== 'hop') return false
@@ -229,7 +229,7 @@ export function aimViewOnce(place: (layout: TutorialLayout) => Position | null):
     const offs = [
       onStage(aim),
       useCyberspace.subscribe((s, prev) => {
-        if (s.proof.status !== prev.proof.status || s.position !== prev.position || s.headPlane !== prev.headPlane || s.spectate !== prev.spectate || s.exploreIndex !== prev.exploreIndex || s.transit !== prev.transit) aim()
+        if (shownProof(s).status !== shownProof(prev).status || s.position !== prev.position || s.headPlane !== prev.headPlane || s.spectate !== prev.spectate || s.exploreIndex !== prev.exploreIndex || s.transit !== prev.transit) aim()
       }),
     ]
     const off = (): void => { for (const o of offs.splice(0)) o() }

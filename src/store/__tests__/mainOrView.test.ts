@@ -73,7 +73,8 @@ import { useNewcomer } from '../../newcomer/useNewcomer'
 import { currentPadMode } from '../padMode'
 import { oldPadHeld, RETRY_MS, strandedInHop, strandedInWalk, useOldPadHeld, watchMainOrView } from '../mainOrView'
 import { setMenuOpen, toggleMenuOpen, useMenuOpen } from '../../hooks/useMenuOpen'
-import { pressView } from '../viewToggle'
+import { pressView, useViewToggle } from '../viewToggle'
+import { useViewBag } from '../../terrain/TerrainDock'
 import { mountHook, settle } from '../../test/hookRoot'
 import { useWalk } from '../useWalk'
 import { useTryEye } from '../tryEye'
@@ -209,6 +210,8 @@ describe('the flows that used to end in HOP', () => {
     await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
     expect(currentPadMode()).toBe('view')
     expect(S().cursor).toEqual(off(6n))
+    // MAIN's VIEW, with the hotbar and the BAG (owner, 2026-12-18: "I have no hotbar ... The bag is also gone").
+    expect(useViewToggle.getState().fromMain).toBe(true)
   })
 
   it('X in MAIN with nothing to stop, or any other way MAIN closes into HOP: MAIN again', async () => {
@@ -252,6 +255,29 @@ describe('the flows that used to end in HOP', () => {
     await flush()
     expect(currentPadMode()).toBe('view')
     expect(S().cursor).toEqual(target)
+    useGoal.setState({ goal: null })
+  })
+
+  it('a VIEW opened from the old HOP (a ride\'s last mile, a goal from a look) has the hotbar and the BAG, as from MAIN', async () => {
+    // Owner, 2026-12-18, VIEW on a far village after a HOSAKA ride: "I have no hotbar ... The bag is also gone from this
+    // overlay." The pad was in HOP when VIEW opened, so VIEW was not counted as MAIN's and useViewBag kept both off.
+    useViewToggle.setState({ fromMain: false, terrainFrom: null })
+    S().focusOn(off(30n), 0, 'GO TO IT')
+    expect(currentPadMode()).toBe('hop')
+    const target = off(40n)
+    useHyperspace.setState({ sync: { ...useHyperspace.getState().sync, status: 'ready' }, tipHeight: 0 })
+    useGoal.getState().planTo(target, 0, 'HEARTHLIGHT')
+    await flush()
+    expect(currentPadMode()).toBe('view')
+    expect(S().cursor).toEqual(target)
+    expect(useViewToggle.getState().fromMain).toBe(true)
+    const bag = mountHook(() => useViewBag(), {})
+    await settle()
+    expect(bag.current()).toBe(true)
+    await bag.unmount()
+    // VIEW again still goes to MAIN, one press.
+    pressView()
+    expect(currentPadMode()).toBe('terrain')
     useGoal.setState({ goal: null })
   })
 })

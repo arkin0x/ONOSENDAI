@@ -114,7 +114,7 @@
  */
 
 import { create } from 'zustand'
-import { samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
+import { cancelWaitingMoves, ownStand, samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
 import { copyLinedUp, movable, movingId, onSwitchHandBack, pendingCorner, placingCopy, positionOf, useShards, type DeployPending } from './useShards'
 import { useWorkshop } from './useWorkshop'
 import { deployPoint, placedStep, placedStepOf, shardDeployPoint } from '../lib/space'
@@ -260,7 +260,7 @@ function wholeCube(s: ReturnType<typeof useCyberspace.getState>): boolean {
 
 /** The build cursor sits on your avatar, in the plane your head shows: the pad's RECALL slot is WALK then (hud/TouchControls). */
 export function onAvatar(s: ReturnType<typeof useCyberspace.getState>): boolean {
-  return samePosition(placedCursor(s), s.position) && buildPlane(s) === s.plane
+  return samePosition(placedCursor(s), s.standing ?? s.position) && buildPlane(s) === s.plane
 }
 
 /**
@@ -332,6 +332,8 @@ export const useBuilder = create<BuilderState>((set, get) => ({
   },
 
   enter: (via = 'build') => {
+    // Into BUILD: a move of yours waiting on THE DRAIN is called off, as it is entering a VIEW.
+    cancelWaitingMoves()
     if (get().active) return
     // Region mode is a VIEW tool: BUILD ends it (arkinox, 2026-11-11).
     useRegion.getState().exit()
@@ -416,9 +418,9 @@ export const useBuilder = create<BuilderState>((set, get) => ({
       dropViewReturns()
       const v = useCyberspace.getState()
       v.clearPin()
-      v.focusOn(v.position, v.plane, VIEW_FOCUS_LABEL, undefined, true, false, { view: true })
+      v.focusOn(ownStand(v), v.plane, VIEW_FOCUS_LABEL, undefined, true, false, { view: true })
     }
-    else cs.focusOn(cs.position, cs.plane, BUILD_FOCUS_LABEL, undefined, true)
+    else cs.focusOn(ownStand(cs), cs.plane, BUILD_FOCUS_LABEL, undefined, true)
   },
 
   takeMessageDraft: () => {

@@ -47,7 +47,7 @@
 
 import type { PadMode } from './padMode'
 import { create } from 'zustand'
-import { useCyberspace, type CyberspaceState } from './useCyberspace'
+import { useCyberspace, type CyberspaceState, ownStand } from './useCyberspace'
 import { airPlacing, hintAirOff } from './airSwitch'
 import { useShards } from './useShards'
 import { crossingIntoGo } from './placeCrossing'
@@ -388,7 +388,7 @@ export function pickUpHand(inv: Pick<Inventory, 'counts'>, id: number | undefine
 /** Where you are, as the field loads round it and reach is measured from it: the walk's gibson (the cursor) while walking, your head otherwise. */
 export function headNow(): Position {
   const cs = useCyberspace.getState()
-  return cs.walking ? cs.cursor : cs.position
+  return ownStand(cs)
 }
 
 /** A position's cs offset from the field's origin. */
@@ -508,8 +508,8 @@ async function groundOfBase(base: ChunkBase, r: BaseGround): Promise<{ blocks: U
 
 /**
  * What the generator said of a ground at a revision, for the survey card: its
- * family and terrain K, and for a revision that folds hardness (revision 4,
- * DECK-0009 §3.9) its hardness |K - 8| too, which the card shows in place of
+ * family and terrain K, and for a revision that folds hardness (revisions 4
+ * and 5, DECK-0009 §3.9) its hardness |K - 8| too, which the card shows in place of
  * K. Null when the answer carries no family.
  */
 export function groundFacts(g: Pick<GroundAnswer, 'family' | 'maxK' | 'meanK' | 'top' | 'maxHardness' | 'meanHardness'>, revision: GroundRevision): GroundFacts | null {
@@ -741,7 +741,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     clearTimeout(messageTimer)
     if (opts?.keepWalking) zoomBefore = null
     else {
-      if (useCyberspace.getState().walking) useWalk.getState().exit()
+      // Out of TERRAIN is a mode switch: what the walk owes lands behind it (useWalk THE DRAIN).
+      if (useCyberspace.getState().walking) useWalk.getState().exit({ land: true })
       if (opts?.keepZoom) zoomBefore = null
       else restoreZoom()
     }
@@ -1109,19 +1110,18 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // test cells: a loose one floats as a test drop that carries nothing (`test`, its kind for the look).
     const grant = swarmGranted()
     const changes: Change[] = []
-    const head = offsetOf(s, headNow())
-    const [hx, hy, hz] = TerrainWorld.chunkOf(head[0], head[1], head[2])
+    const gate = strikeGate(s)
     const gone = new Map<string, number[]>()
     // The cells the grant's strikes destroyed, kept apart: their rows are tagged, so the device stays held (review of 475faa81).
     const goneGrant = new Map<string, number[]>()
     for (const { at: c, loose } of cells) {
-      // Only the ring you publish from (DESIGN §1.4: the real range of a missile).
-      const [cx, cy, cz] = TerrainWorld.chunkOf(c[0], c[1], c[2])
-      if (Math.max(Math.abs(cx - hx), Math.abs(cy - hy), Math.abs(cz - hz)) > DRAW_RING) continue
       const id = s.world.blockCs(c[0], c[1], c[2])
       if (id <= EMPTY) continue
+      // Only the ring you publish from (DESIGN §1.4: the real range of a missile), in a chunk you can build in.
+      if (gate(c)) continue
       const at = s.world.locate(c[0], c[1], c[2])
-      if (lockedHere(s, at.slot) || !surveyShown(s, at.slot)) continue
+      // The gate asked this already; asked again here for its slot's type.
+      if (!surveyShown(s, at.slot)) continue
       const left = sandboxed(s, c)
       const yours = yieldOf(at.slot, at.cell, id)
       const change = s.world.setCs(c[0], c[1], c[2], EMPTY)
@@ -1493,7 +1493,7 @@ export async function destroyedIn(key: string, s: TerrainSession | null = terrai
   return set
 }
 
-/** Whether a chunk is someone else's home, asked at most once a second per chunk (a strike asks for up to 27 cells). */
+/** Whether a chunk is someone else's home, asked at most once a second per chunk (a strike asks for up to 31 cells). */
 const homeAsked = new Map<string, { at: number; home: boolean }>()
 function homeHereCached(key: string, me: string, owner: string): boolean {
   const now = Date.now()
@@ -1505,6 +1505,25 @@ function homeHereCached(key: string, me: string, owner: string): boolean {
   if (homeAsked.size > 256) homeAsked.clear()
   homeAsked.set(k, { at: now, home })
   return home
+}
+
+/**
+ * Why a missile may not write a cell holding a block (store/useSwarm.ts plans with it, and strike above skips by it),
+ * or null when it may: `range`, its chunk past the ring you publish from (DRAW_RING round you, DESIGN §1.4); `locked`,
+ * a chunk this release cannot write or one not surveyed; `other`, no field, or the tour (which writes nothing). Where
+ * you stand is read once, when the gate is made.
+ */
+export function strikeGate(s: TerrainSession | null = terrainSession): (c: readonly [number, number, number]) => 'range' | 'locked' | 'other' | null {
+  if (!s || tourBuildsNothing()) return () => 'other'
+  const head = offsetOf(s, headNow())
+  const [hx, hy, hz] = TerrainWorld.chunkOf(head[0], head[1], head[2])
+  return (c) => {
+    const [cx, cy, cz] = TerrainWorld.chunkOf(c[0], c[1], c[2])
+    if (Math.max(Math.abs(cx - hx), Math.abs(cy - hy), Math.abs(cz - hz)) > DRAW_RING) return 'range'
+    const at = s.world.locate(c[0], c[1], c[2])
+    if (lockedHere(s, at.slot) || !surveyShown(s, at.slot)) return 'locked'
+    return null
+  }
 }
 
 /**
@@ -1942,7 +1961,21 @@ function lookChunkMoved(s: TerrainSession, plane: number, lc: readonly number[] 
 
 const dist = (a: readonly number[], b: readonly number[]): number => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]))
 
-let wallMemo: { world: TerrainWorld | null; stamp: string; items: ReturnType<typeof terrainWallItems> } = { world: null, stamp: '', items: [] }
+/** The walls last published, and what they were made from: the field, and each generated chunk's key and version, in the chunks map's order. */
+let wallMemo: { world: TerrainWorld | null; keys: string[]; versions: number[]; items: ReturnType<typeof terrainWallItems> } = { world: null, keys: [], versions: [], items: [] }
+
+/** Whether the field or any generated chunk's key or version changed since the walls were made: compared in place, so a frame makes no garbage. */
+function wallsStale(world: TerrainWorld): boolean {
+  if (wallMemo.world !== world) return true
+  const { keys, versions } = wallMemo
+  let i = 0
+  for (const sl of world.chunks.values()) {
+    if (!sl.blocks) continue
+    if (i >= keys.length || keys[i] !== sl.key || versions[i] !== sl.version) return true
+    i++
+  }
+  return i !== keys.length
+}
 /** The blocks' walls with STAY IN THIS CHUNK's wall after them (terrain/stayLock.ts), kept while neither changed. */
 let stayMemo: { items: ReturnType<typeof terrainWallItems>; stay: ReturnType<typeof stayWallFor>; out: ReturnType<typeof terrainWallItems> } | null = null
 
@@ -1955,10 +1988,12 @@ function publishWalls(): void {
   setTerrainWalls((plane) => {
     const s = terrainSession
     if (!s || s.plane !== plane) return []
-    let stamp = ''
-    for (const sl of s.world.chunks.values()) if (sl.blocks) stamp += `${sl.key}:${sl.version};`
     // Keyed by the field too: another identity's field has its own blocks under the same keys and versions (review of #916).
-    if (stamp !== wallMemo.stamp || wallMemo.world !== s.world) wallMemo = { world: s.world, stamp, items: terrainWallItems(s.world) }
+    if (wallsStale(s.world)) {
+      const keys: string[] = [], versions: number[] = []
+      for (const sl of s.world.chunks.values()) if (sl.blocks) { keys.push(sl.key); versions.push(sl.version) }
+      wallMemo = { world: s.world, keys, versions, items: terrainWallItems(s.world) }
+    }
     const stay = useTerrain.getState().active ? stayWallFor(s.owner, plane) : null
     if (!stay) return wallMemo.items
     if (stayMemo?.items !== wallMemo.items || stayMemo.stay !== stay) stayMemo = { items: wallMemo.items, stay, out: [...wallMemo.items, stay] }
@@ -2141,7 +2176,7 @@ async function reground(s: TerrainSession, slot: ChunkSlot, revision: GroundRevi
     if (terrainSession !== s || s.world.slotByKey(slot.key) !== slot || slot.own) return
     s.world.setBlocks(slot.key, g.blocks, viewOf(slot.key, g.blocks, null, revision))
     slot.revision = revision
-    // Its facts at the new revision: revision 4's card shows hardness folded (|K - 8|), revisions 2 and 3 K.
+    // Its facts at the new revision: revisions 4 and 5 show hardness folded (|K - 8|), revisions 2 and 3 K.
     slot.ground = groundFacts(g, revision)
     s.version++
   } catch { /* drawn as it was; the next read tries again */ } finally {

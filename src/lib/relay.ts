@@ -979,6 +979,8 @@ function guardAuth(relay: AbstractRelay): void {
   r.auth = (sign) => {
     const challenge = r.challenge
     if (!challenge) return auth(sign)
+    // A person's tap: this socket's dead AUTH is put aside and asked again, as authOn does with `retry`.
+    if (sign === deliberateAuthSign && isDead(r)) { deadAuth.delete(r); r.authPromise = undefined }
     // A new AUTH that would ask a signer that refused or ran out of time
     // here (a new socket's challenge, a feed or a publish told auth-required):
     // not asked by itself. RETRY, a real absence or a new signer asks it.
@@ -1411,7 +1413,7 @@ export const AURORA_ALONE_REASON = 'an Aurora goes only inside a bag'
 export const WELL_KIND_NEVER_ALONE = 3345
 export const WELL_ALONE_REASON = 'a gravity well goes only inside a bag'
 
-async function publishOnce(listed: string[], event: NostrEvent, onAccept?: (url: string) => void): Promise<OnceResult> {
+async function publishOnce(listed: string[], event: NostrEvent, onAccept?: (url: string) => void, deliberate = false): Promise<OnceResult> {
   if (event.kind === CARD_KIND_NEVER_ALONE) return { ok: false, reason: CARD_ALONE_REASON }
   if (event.kind === AURORA_KIND_NEVER_ALONE) return { ok: false, reason: AURORA_ALONE_REASON }
   if (event.kind === WELL_KIND_NEVER_ALONE) return { ok: false, reason: WELL_ALONE_REASON }
@@ -1424,7 +1426,8 @@ async function publishOnce(listed: string[], event: NostrEvent, onAccept?: (url:
   // "auth-required:" (nostr-tools signs in and sends it again, onauth below).
   await authAll(relays, (event.tags ?? []).some((t) => t[0] === '-'))
   await paceSends(relays, event.kind)
-  const sends = getPool().publish(relays, event, { maxWait: MAX_WAIT_MS, onauth: authSign })
+  // A person's tap (PublishOptions `deliberate`): a relay's "auth-required:" asks the signer even after it refused or ran out of time there.
+  const sends = getPool().publish(relays, event, { maxWait: MAX_WAIT_MS, onauth: deliberate ? deliberateAuthSign : authSign })
   // Each relay's acceptance told as it comes (publishFirst), not only once every relay has answered.
   if (onAccept) sends.forEach((p, i) => { p.then((v) => { if (!String(v).startsWith(CONNECTION_FAILURE)) onAccept(normalizeURL(relays[i])) }, (err) => { if (DUPLICATE.test(String(err?.message ?? err))) onAccept(normalizeURL(relays[i])) }) })
   const results = await Promise.allSettled(sends)
@@ -1457,15 +1460,22 @@ async function publishOnce(listed: string[], event: NostrEvent, onAccept?: (url:
 }
 
 /**
+ * `deliberate`: a publish a person asked for by a tap (ACTIVATE): a relay that answers "auth-required:" is signed in to
+ * and sent it again even when the signer refused or ran out of time there earlier this visit (ReadOptions `deliberate`).
+ */
+export interface PublishOptions { deliberate?: boolean }
+
+/**
  * Send to a set of relays; ok if any accepts, the last refusal otherwise. When
  * every relay failed for a reason that is not a refusal (a timeout, a closed
  * socket), the sockets are presumed dead: they are dropped and the event is
  * sent once more over fresh ones.
  */
-export async function publishMany(relays: string[], event: NostrEvent, onAccept?: (url: string) => void): Promise<PublishResult> {
+export async function publishMany(relays: string[], event: NostrEvent, onAccept?: (url: string) => void, opts: PublishOptions = {}): Promise<PublishResult> {
   if (relays.length === 0) return { ok: false, reason: 'no relays configured' }
   const started = Date.now()
-  const first = await publishOnce(relays, event, onAccept)
+  const deliberate = !!opts.deliberate
+  const first = await publishOnce(relays, event, onAccept, deliberate)
   if (first.ok) return plain(first)
   // Only the others are asked again, over fresh sockets, as on v2, a relay
   // that turned its AUTH down among them. A relay the signer holds up is not:
@@ -1485,7 +1495,7 @@ export async function publishMany(relays: string[], event: NostrEvent, onAccept?
   // settles the second (nostr-tools waits on the event's id), so nothing is
   // published twice and no read on it is lost.
   dropRelays(again, { unlessBusySince: started })
-  const second = await publishOnce(again, event, onAccept)
+  const second = await publishOnce(again, event, onAccept, deliberate)
   if (second.ok) return plain(second)
   const ownAgain = (url: string): string => second.byRelay?.get(url) ?? (again.length === 1 ? second.reason : '')
   const definite = (url: string): boolean => kept(url) || (again.includes(url) && (refused(ownAgain(url)) || RATE_LIMITED.test(ownAgain(url))))
@@ -1703,6 +1713,8 @@ interface AskOptions {
    * whose reads are open to anyone (useRelays DEFAULT_RELAY).
    */
   decides?: boolean
+  /** A person's tap (ReadOptions `deliberate`): a sign-in this relay asks for is asked of the signer even after it refused or ran out of time here. */
+  deliberate?: boolean
   /** The answer is due this long after the REQ is written, not by the deadline (verification of #236, finding 6). */
   answerMs?: number
   /** Called once the REQ is written. */
@@ -1822,11 +1834,18 @@ function askedFor(filter: Filter | Filter[]): number | undefined {
  * asks again when it was not whole (hooks/useDiscovery.ts), so a slow relay's answer is used when
  * it lands instead of downloaded twice.
  */
-export interface ReadOptions { evenHung?: boolean; offThread?: boolean; check?: KeepOptions; stream?: { quietMs: number; capMs: number }; untilSilent?: UntilSilent; graceMs?: number; written?: boolean; perRelay?: boolean; only?: string[]; onAnswers?: (answers: RelayAnswer[]) => void; late?: LateWindow }
+/**
+ * `deliberate`: a read a person asked for by a tap (ACTIVATE, store/followAgent.ts). A relay that answers
+ * "auth-required:", or an empty EOSE where the read decides, is signed in to and asked again even when the signer
+ * refused or ran out of time there earlier this visit (authOn `retry`). Without it that sign-in was refused at once,
+ * without asking the signer (heldBack, isDead: #600's "a DENY stands until the person acts"), and the relay was
+ * reported as wanting a sign-in it was never asked for (the owner, 2026-12-18).
+ */
+export interface ReadOptions { evenHung?: boolean; offThread?: boolean; check?: KeepOptions; stream?: { quietMs: number; capMs: number }; untilSilent?: UntilSilent; graceMs?: number; written?: boolean; perRelay?: boolean; only?: string[]; onAnswers?: (answers: RelayAnswer[]) => void; late?: LateWindow; deliberate?: boolean }
 
 /** `filter` may be several: one REQ, one EOSE, the union of their matches (NIP-01). */
 async function askOne(url: string, filter: Filter | Filter[], deadline: number, opts: AskOptions = {}): Promise<RelayAnswer> {
-  const { answerMs, onSent, stop, onEvent, deferChecks, quietMs, capAt, shared, decides, untilSilent, frames } = opts
+  const { answerMs, onSent, stop, onEvent, deferChecks, quietMs, capAt, shared, decides, untilSilent, frames, deliberate } = opts
   // A late window only where the answer is the events themselves (LateWindow).
   const lateWindow = untilSilent || frames ? undefined : opts.lateWindow
   const remaining = (): number => Math.max(0, deadline - Date.now())
@@ -2003,7 +2022,7 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
               sub = null
               if (old) clearTimeout(old.eoseTimeoutHandle)
               try { old?.close() } catch { /* already closed */ }
-              void authOn(relay as unknown as AuthRelay, url).then(
+              void authOn(relay as unknown as AuthRelay, url, !!deliberate).then(
                 () => { signingIn = false; if (!settled) open() },
                 (err) => finish({ url, outcome: 'refused', reason: `auth-required: ${err instanceof Error ? err.message : String(err)}`, events: got() }),
               )
@@ -2026,7 +2045,7 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
               signingIn = true
               // A REQ can beat the socket's challenge: wait for it, inside this question's time.
               void challengeOf(relay as unknown as AuthRelay, remaining())
-                .then(() => authOn(relay as unknown as AuthRelay, url))
+                .then(() => authOn(relay as unknown as AuthRelay, url, !!deliberate))
                 .then(
                   () => { signingIn = false; if (!settled) open() },
                   (err) => finish({ url, outcome: 'refused', reason: `auth-required: ${err instanceof Error ? err.message : String(err)}`, events: got() }),
@@ -2087,7 +2106,7 @@ async function queryRelays(relays: string[], filter: Filter, maxWait = MAX_WAIT_
   // nothing has passed yet when it lands.
   const shared = new Map<string, NostrEvent>()
   const answers = await Promise.all(urls.map((url): Promise<RelayAnswer> => asked.includes(url)
-    ? signInWithin(url, signInMs).then((signedIn) => askOne(url, filter, deadlineFor(url, signedIn), { decides: !!(opts.perRelay || opts.written), deferChecks: opts.deferChecks, shared: opts.deferChecks || opts.written || opts.perRelay ? undefined : shared, stop: early.signal, ...(opts.stream ? { quietMs: opts.stream.quietMs, capAt: Date.now() + opts.stream.capMs } : {}), ...(opts.untilSilent ? { untilSilent: opts.untilSilent } : {}), ...(opts.frames ? { frames: framesOf(opts.frames, url) } : {}), ...(opts.late ? { lateWindow: opts.late } : {}) })).then((a) => {
+    ? signInWithin(url, signInMs).then((signedIn) => askOne(url, filter, deadlineFor(url, signedIn), { decides: !!(opts.perRelay || opts.written), deliberate: opts.deliberate, deferChecks: opts.deferChecks, shared: opts.deferChecks || opts.written || opts.perRelay ? undefined : shared, stop: early.signal, ...(opts.stream ? { quietMs: opts.stream.quietMs, capAt: Date.now() + opts.stream.capMs } : {}), ...(opts.untilSilent ? { untilSilent: opts.untilSilent } : {}), ...(opts.frames ? { frames: framesOf(opts.frames, url) } : {}), ...(opts.late ? { lateWindow: opts.late } : {}) })).then((a) => {
       if (opts.graceMs !== undefined && a.outcome === 'answered' && pinned.includes(url)) setTimeout(() => early.abort(), opts.graceMs)
       opts.onAnswer?.(a)
       return a

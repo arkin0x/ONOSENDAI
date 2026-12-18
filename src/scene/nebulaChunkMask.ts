@@ -146,35 +146,59 @@ export function placeChunkMask(m: ChunkMask, world: TerrainWorld | null, chunk: 
   const to = m.uniforms.uChunkMaskMatrix.value
   to.copy(frame).invert()
   to.premultiply(SCALE).premultiply(MOVE.makeTranslation(-base[0], -base[1], -base[2]))
-  // Looked over here, so the next frame does not look again (`now` on the frames' clock).
-  scan(m)
-  m.scanned = now
+  // Looked over again only when the chunk the middle sits in changed (or the field did); a new matrix alone leaves the
+  // targets as they are. `now` is on the frames' clock, so the next frame does not look again.
+  const moved = fresh || shifted || !was
+  let changed = false
+  if (moved) {
+    changed = scan(m, true)
+    m.scanned = now
+  }
   if (fresh) {
     for (let c = 0; c < CELLS; c++) m.level[c] = m.target[c]
   }
   // The texture again only when what it holds moved or started over; a new matrix alone sends nothing.
-  if (fresh || shifted || !was) write(m)
-  m.easing = true
+  if (moved) write(m)
+  if (moved || changed) m.easing = true
 }
 const SCALE = new Matrix4().makeScale(1 / 32, 1 / 32, 1 / 32)
 const MOVE = new Matrix4()
 
-/** Which texels hold a chunk with blocks, MASK_REACH each way of the middle; the outermost ring never does. How many do. */
-function scan(m: ChunkMask): number {
+/**
+ * Which texels hold a chunk with blocks, MASK_REACH each way of the middle; the outermost ring never does. Whether any
+ * target changed (`force`: the mask's corner moved, so the old targets are at other texels and are rebuilt anyway).
+ * An unchanged scan only reads: the targets are not cleared and written again.
+ */
+function scan(m: ChunkMask, force = false): boolean {
   const t = m.target
-  t.fill(0)
   const b = m.base
-  if (!m.world || !b) return 0
+  if (!m.world || !b) {
+    const had = m.held > 0
+    t.fill(0)
+    m.held = 0
+    return had
+  }
   let n = 0
+  let same = !force
+  const side = SIDE - 2
   for (const slot of m.world.chunks.values()) {
     if (!slot.blocks) continue
     const i = slot.off[0] - b[0], j = slot.off[1] - b[1], k = slot.off[2] - b[2]
-    if (i < 1 || j < 1 || k < 1 || i > SIDE - 2 || j > SIDE - 2 || k > SIDE - 2) continue
-    t[at(i, j, k)] = 1
+    if (i < 1 || j < 1 || k < 1 || i > side || j > side || k > side) continue
+    if (same && t[at(i, j, k)] !== 1) same = false
     n++
   }
+  // Each chunk holds its own texel, so every one in the targets already and as many as there were is the same set.
+  if (same && n === m.held) return false
+  t.fill(0)
+  for (const slot of m.world.chunks.values()) {
+    if (!slot.blocks) continue
+    const i = slot.off[0] - b[0], j = slot.off[1] - b[1], k = slot.off[2] - b[2]
+    if (i < 1 || j < 1 || k < 1 || i > side || j > side || k > side) continue
+    t[at(i, j, k)] = 1
+  }
   m.held = n
-  return n
+  return true
 }
 
 function write(m: ChunkMask): void {
@@ -199,8 +223,7 @@ export function stepChunkMask(m: ChunkMask, on: boolean, now: number): void {
   if (!m.base) return
   if (now - m.scanned >= MASK_SCAN_MS) {
     m.scanned = now
-    scan(m)
-    m.easing = true
+    if (scan(m)) m.easing = true
   }
   if (!m.easing) return
   let moving = false

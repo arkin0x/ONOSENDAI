@@ -224,3 +224,31 @@ describe('the nebula inside chunks that hold blocks', () => {
     expect([tx, ty, tz].map((v) => Math.round(v * 1000) / 1000)).toEqual([HALF + 0.5, HALF + 0.5, HALF + 0.5])
   })
 })
+
+describe('the scan only starts easing when a target changed', () => {
+  it('a scan with nothing changed leaves the mask settled, and a surveyed chunk starts it', () => {
+    const world = field([[0, 0, 0]])
+    const { mask, t } = settled(world)
+    expect(mask.easing).toBe(false)
+    // Past a scan period with no change: still nothing eases.
+    stepChunkMask(mask, true, t + MASK_SCAN_MS + 16)
+    expect(mask.easing).toBe(false)
+    // A chunk surveyed: the next scan sees it and eases.
+    survey(world, 1, 0, 0)
+    stepChunkMask(mask, true, t + 2 * MASK_SCAN_MS + 32)
+    expect(mask.target[((HALF * MASK_SIDE) + HALF) * MASK_SIDE + HALF + 1]).toBe(1)
+    expect(mask.easing).toBe(true)
+  })
+
+  it('placing again in the same chunk does not look again, and a move to another chunk does', () => {
+    const world = field([[0, 0, 0]])
+    const { mask, t } = settled(world)
+    survey(world, 1, 0, 0)
+    placeChunkMask(mask, world, [0, 0, 0], new Matrix4(), t)
+    expect(mask.easing).toBe(false)
+    expect(mask.held).toBe(1)
+    placeChunkMask(mask, world, [1, 0, 0], new Matrix4(), t)
+    expect(mask.easing).toBe(true)
+    expect(mask.held).toBe(2)
+  })
+})

@@ -51,6 +51,9 @@ export const FAR_FLUSH_MS = 150
 /** Where there is no worker: the page's time a frame gives to working out far cells. */
 export const FAR_SLICE_MS = 2
 
+/** From this zoom up the far field is blank (nothing drawn), so no level is worked out. */
+export const FAR_BLANK_FROM = 12
+
 /** The far levels a zoom can have: 1 to NEBULA_FAR_LEVELS, none past the coarsest zoom. */
 export function farLevels(scaleExp: number): number[] {
   const out: number[] = []
@@ -114,7 +117,7 @@ if (import.meta.hot) import.meta.hot.dispose(() => endFarWorker())
 export function useNebulaFar(inner: TerrainVolume, plane: Plane, suspend: boolean): readonly FarVolume[] {
   const [version, setVersion] = useState(0)
   const [onPage, setOnPage] = useState(workerFailed)
-  const levels = suspend ? [] : farLevels(inner.scaleExp)
+  const levels = suspend || inner.scaleExp >= FAR_BLANK_FROM ? [] : farLevels(inner.scaleExp)
   const centres = levels.map((m) => farCentre(inner.centre, inner.scaleExp + m))
   const key = `${inner.scaleExp},${plane},${centres.map((c) => `${c.x.toString(16)},${c.y.toString(16)},${c.z.toString(16)}`).join('|')}`
 

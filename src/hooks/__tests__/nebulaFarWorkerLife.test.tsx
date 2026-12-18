@@ -29,10 +29,11 @@ beforeAll(async () => {
 afterAll(() => { vi.unstubAllGlobals() })
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
-const VOLUME: TerrainVolume = { values: new Uint8Array(19 ** 3), radius: 9, centre: { x: 1n << 50n, y: 1n << 50n, z: 1n << 50n }, axes: AXES, scaleExp: 20 }
+const VOLUME: TerrainVolume = { values: new Uint8Array(19 ** 3), radius: 9, centre: { x: 1n << 50n, y: 1n << 50n, z: 1n << 50n }, axes: AXES, scaleExp: 8 }
 
+let probed: TerrainVolume = VOLUME
 function Probe(): null {
-  useNebulaFar(VOLUME, 1, false)
+  useNebulaFar(probed, 1, false)
   return null
 }
 
@@ -62,5 +63,19 @@ describe('the far-level worker', () => {
     expect(made[made.length - 1].ended).toBe(false)
     await m.unmount()
     expect(made[made.length - 1].ended).toBe(true)
+  })
+
+  it('is not asked to work anything out from 2^12 up, where the far field is blank', async () => {
+    const before = made.length
+    const asked = made.reduce((n, w) => n + w.asks, 0)
+    for (const scaleExp of [11, 12, 20]) {
+      probed = { ...VOLUME, scaleExp }
+      const m = await mount(createElement(Probe))
+      await m.unmount()
+      // 2^11 asks once; 2^12 and 2^20 make no worker and ask nothing: the far levels are none, blank by construction.
+      expect(made.length - before).toBe(1)
+      expect(made.reduce((n, w) => n + w.asks, 0)).toBe(asked + 1)
+    }
+    probed = VOLUME
   })
 })

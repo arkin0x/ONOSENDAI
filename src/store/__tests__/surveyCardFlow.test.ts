@@ -32,7 +32,7 @@ import { useTutorial } from '../useTutorial'
 import { cardChunkHere, groundRevisionFor, setTerrainSession, terrainSession, useTerrain } from '../useTerrain'
 import { setGroundWriteRevisionForTests } from '../../lib/terrain/groundRevision'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
-import { generate } from '../../lib/terrain/generate'
+import { generate, type GroundRevision } from '../../lib/terrain/generate'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { cardFor, resetSurveyCards, useSurveyCard } from '../../terrain/surveyCard'
 import { surveyChunk } from '../../terrain/TerrainView'
@@ -78,9 +78,9 @@ describe('the survey card in the store', () => {
     const t0 = Math.floor(Date.now() / 1000)
     await T().survey(key)
     const slot = s.world.slotByKey(key)!
-    const g = generate(slot.base, null, slot.revision as 2 | 3 | 4)
-    // A fresh survey is revision 4 (release 2): its facts carry hardness folded, |K - 8|, for the card.
-    expect(slot.revision).toBe(4)
+    const g = generate(slot.base, null, slot.revision as GroundRevision)
+    // A fresh survey is revision 5 (release 2 of revision 5): its facts carry hardness folded, |K - 8|, for the card.
+    expect(slot.revision).toBe(5)
     expect(slot.ground).toEqual({ family: g.family, maxK: g.maxK, meanK: g.meanK, top: g.top, folded: { maxHardness: g.maxHardness, meanHardness: g.meanHardness } })
     expect(s.revisions.get(key)!.surveyed).toBeGreaterThanOrEqual(t0)
     // CARD: you stand in it, and it is surveyed.

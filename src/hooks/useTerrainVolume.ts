@@ -19,7 +19,7 @@ import { stepFor, type AxisName, type ViewAxes } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import {
   BLOCK_BITS, BLOCK_SIZE, blockKey, cacheSize, inflightRuns, isKeyPending,
-  onTerrainData, readKey, requestRun,
+  dropRunsOf, onTerrainData, readKey, requestRun,
 } from '../lib/terrainCache'
 import { clearRunQueue } from '../lib/workers'
 import { UNKNOWN } from '../lib/terrainUnknown'
@@ -194,10 +194,10 @@ export function layoutVolume(centre: Position, axes: ViewAxes, scaleExp: number,
  * the one difference is a block evicted from the cache while on screen, which
  * stays drawn here rather than going dark and being asked for again.
  *
- * `background` asks for its blocks behind every other run (the far nebula's,
- * hooks/useNebulaFar.ts), so they never hold back the terrain round you.
+ * `owner`, when given, is who asks (terrainCache requestRun), so it can drop
+ * its asks not yet started once it has moved on (dropRunsOf).
  */
-export function readVolume(layout: VolumeLayout, background = false): Uint8Array {
+export function readVolume(layout: VolumeLayout, owner?: object): Uint8Array {
   const { keys, blocks, at, cells, known, rowFirst, stride, right, plane } = layout
   let values: Uint8Array | null = null
 
@@ -238,7 +238,7 @@ export function readVolume(layout: VolumeLayout, background = false): Uint8Array
           step: stride,
           count: i - start,
           plane,
-        }, wanted.slice(start, i).map((w) => keys[w]), background)
+        }, wanted.slice(start, i).map((w) => keys[w]), owner)
         start = i
       }
     }
@@ -252,9 +252,17 @@ export function readVolume(layout: VolumeLayout, background = false): Uint8Array
  * NEBULA_FOLLOW_MS): only the ball the nebula draws (layoutVolume `ball`),
  * new data taken in while the cursor moves too (every FLUSH_MS), and a
  * suspension that leaves the terrain's queue alone; nor does it write the
- * DEV readout, which is the dots' volume's.
+ * DEV readout, which is the dots' volume's. It moves every NEBULA_FOLLOW_MS
+ * while the cursor does, so each new place drops what it asked for at the
+ * last that no worker has started (dropRunsOf), and asks again, nearest
+ * first, for what it still wants: its old asks never pile up ahead of the
+ * terrain round you.
+ *
+ * `off`: nothing laid out or read, an empty volume handed back (the dots
+ * turned off while the nebula draws), and, unlike `suspend`, the queue left
+ * as it is: the nebula's asks stay out.
  */
-export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = false, follow = false): TerrainVolume {
+export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = false, follow = false, off = false): TerrainVolume {
   // The anchor: the terrain is around whoever the scene is anchored on.
   const position = useCyberspace((s) => s.anchor)
   const scaleExp = useCyberspace((s) => s.scaleExp)
@@ -326,7 +334,7 @@ export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = fals
   // zoom, turn and plane; each flush below only reads them.
   const layout = useMemo(
     () => {
-      if (suspend) return null
+      if (suspend || off) return null
       const t0 = performance.now()
       const built = layoutVolume(centre, axes, scaleExp, plane, follow)
       layoutMs.current = performance.now() - t0
@@ -334,9 +342,12 @@ export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = fals
     },
     // centreKey stands in for centre, whose identity changes on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [centreKey, scaleExp, plane, axes, suspend],
+    [centreKey, scaleExp, plane, axes, suspend, off],
   )
   const last = useRef<TerrainVolume | null>(null)
+  // Who the follow volume's asks are from (dropRunsOf), and the layout it last read.
+  const owner = useRef({}).current
+  const readFrom = useRef<VolumeLayout | null>(null)
 
   return useMemo(() => {
     if (!layout) {
@@ -345,7 +356,11 @@ export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = fals
     const t0 = performance.now()
     const R = VOLUME_RADIUS
     const N = VOLUME_SIZE
-    const values = readVolume(layout)
+    if (follow && readFrom.current !== layout) {
+      readFrom.current = layout
+      dropRunsOf(owner)
+    }
+    const values = readVolume(layout, follow ? owner : undefined)
 
     if (import.meta.env.DEV && !follow) {
       let known = 0

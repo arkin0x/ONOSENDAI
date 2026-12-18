@@ -202,7 +202,8 @@ function FrameCommit(): null {
  */
 function TerrainField({ axes, idle, dots, nebulas }: { axes: ViewAxes; idle: boolean; dots: boolean; nebulas: boolean }): JSX.Element | null {
   const win = useViewWindow()
-  const volume = useTerrainVolume(win, axes, idle)
+  // With the dots off the nebula reads its own volume (NebulaField), and this one reads nothing.
+  const volume = useTerrainVolume(win, axes, idle, false, !dots)
   if (idle) return null
   return (
     <>

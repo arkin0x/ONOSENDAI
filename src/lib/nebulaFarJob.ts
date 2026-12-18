@@ -58,6 +58,11 @@ export interface FarJob {
   shownDone: number
 }
 
+/** The same view axes, by value: the worker's come through a message, a new object each time. */
+function sameAxes(a: ViewAxes, b: ViewAxes): boolean {
+  return a === b || (a.right.axis === b.right.axis && a.right.dir === b.right.dir && a.up.axis === b.up.axis && a.up.dir === b.up.dir && a.out.axis === b.out.axis && a.out.dir === b.out.dir)
+}
+
 /**
  * A far level round `centre` at `scaleExp`, taking every cell `was` (the same level before a step) already worked
  * out where the two overlap, so a step works out only the new ones.
@@ -68,7 +73,7 @@ export function newFarJob(level: number, scaleExp: number, centre: Position, axe
     values: new Uint8Array(N * N * N).fill(UNKNOWN), share: new Float32Array(N * N * N * FAR_SHARE_STRIDE),
     next: 0, done: 0, shown: null, shownDone: -1,
   }
-  if (was && was.scaleExp === scaleExp && was.axes === axes && was.plane === plane && was.done > 0) {
+  if (was && was.scaleExp === scaleExp && sameAxes(was.axes, axes) && was.plane === plane && was.done > 0) {
     const step = stepFor(scaleExp)
     const shift = [axes.right, axes.up, axes.out].map((a) => Number((centre[a.axis] - was.centre[a.axis]) / step) * a.dir)
     if (shift.every((s) => Math.abs(s) < N)) {

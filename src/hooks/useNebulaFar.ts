@@ -90,6 +90,21 @@ function farWorker(): Worker | null {
   return worker
 }
 
+/** Hooks asking now: the worker ends when the last goes (Nebulas off, or the scene gone), and is made again on use. */
+let users = 0
+
+/** Ends the worker, if any: what it was working out is dropped, and the next ask makes a new one. */
+export function endFarWorker(): void {
+  const w = worker
+  worker = null
+  answer = null
+  failed = null
+  w?.terminate()
+}
+
+// A module swapped while developing takes its worker with it, rather than leaving one running unseen.
+if (import.meta.hot) import.meta.hot.dispose(() => endFarWorker())
+
 /**
  * The far levels round `inner` (the volume round you), each a new object only
  * when more of it was worked out. A step keeps every far cell already worked
@@ -102,6 +117,15 @@ export function useNebulaFar(inner: TerrainVolume, plane: Plane, suspend: boolea
   const levels = suspend ? [] : farLevels(inner.scaleExp)
   const centres = levels.map((m) => farCentre(inner.centre, inner.scaleExp + m))
   const key = `${inner.scaleExp},${plane},${centres.map((c) => `${c.x.toString(16)},${c.y.toString(16)},${c.z.toString(16)}`).join('|')}`
+
+  useEffect(() => {
+    users++
+    return () => {
+      users--
+      // A turn later: a remount at once (React's development double mount) keeps it.
+      setTimeout(() => { if (users === 0) endFarWorker() }, 0)
+    }
+  }, [])
 
   const kept = useRef(new Map<number, FarJob>())
   const jobs = useMemo(() => {

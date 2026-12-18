@@ -49,21 +49,26 @@
 
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { Color, InstancedBufferAttribute, InstancedBufferGeometry, type Camera, type Fog, type Mesh, type ShaderMaterial } from 'three'
+import { Color, InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, type Camera, type Fog, type Mesh, type ShaderMaterial } from 'three'
 import { useNebulaFar, type FarVolume } from '../hooks/useNebulaFar'
 import { VOLUME_RADIUS, VOLUME_SIZE, type TerrainVolume } from '../hooks/useTerrainVolume'
 import type { ViewWindow } from '../hooks/useViewWindow'
 import { UNKNOWN } from '../lib/terrainUnknown'
 import { stepFor, type Position, type ViewAxes } from '../lib/space'
 import { useCyberspace } from '../store/useCyberspace'
+import { terrainSession } from '../store/useTerrain'
+import { tvIsOn } from '../store/tvOn'
+import type { TerrainWorld } from '../lib/terrain/world'
+import { drawnAnchor, drawnScale, fieldMatrix, fieldVisible } from './TerrainLayer'
+import { placeChunkMask, sharedChunkMask, stepChunkMask } from './nebulaChunkMask'
 import { bornAt } from './ShaderPointField'
 import { walkEyeMix } from './camera'
-import { buildNebulaPuffs, nebulaImmersion, PUFF_STRIDE, type BuildOptions, type NebulaBirths } from './nebulaPuffs'
+import { buildNebulaPuffs, FAR_MIN_TIER, farOptions, nebulaImmersion, PUFF_STRIDE, type BuildOptions, type NebulaBirths } from './nebulaPuffs'
 import {
   disposeNebulaRig, drawNebulaBuffer, INSIDE_OFF, INSIDE_ON, NEBULA_FRONT_ORDER, NEBULA_LAYER, NEBULA_ORDER, NEBULA_PRIORITY, nebulaFrontTargets, nebulaSky,
   newNebulaRig, QUAD, type NebulaFrameState,
 } from './nebulaDraw'
-import { mountSkyUnderlay, paintSkyUnderlay, showSkyUnderlay, unmountSkyUnderlay, type SkyUnderlay } from './nebulaSkyUnderlay'
+import { mountSkyUnderlay, paintSkyUnderlay, retireSkyUnderlay, showSkyUnderlay, type SkyUnderlay, unmountSkyUnderlay } from './nebulaSkyUnderlay'
 
 /** Births by cell, kept across rebuilds and landings exactly as the dots keep theirs (ShaderPointField): one book per level. */
 export interface BirthBook {
@@ -84,27 +89,8 @@ function wholeVolume(v: Partial<TerrainVolume> | null | undefined): v is Terrain
   return !!v && typeof v.scaleExp === 'number' && !!v.values && v.values.length === VOLUME_SIZE ** 3 && !!v.centre && !!v.axes
 }
 
-/**
- * A far level's puffs: its cells are 2^level render cells apart, so are its puffs and their size, and each carries
- * that much more light (along a line of sight through a cloud it meets 2^level times fewer of them), times FAR_LIGHT;
- * at most two puffs a cell, still merging, so a far cloud costs about what the volume's does. Only the soft tier and
- * stronger: from afar a nebula is its deeper cloud, and the faint haze that fills most of a wide one would wash the
- * sky pale.
- */
-export function farOptions(level: number): BuildOptions {
-  const stride = 2 ** level
-  return { stride, boost: stride * FAR_LIGHT, maxPuffs: 2, minTier: FAR_MIN_TIER }
-}
-
-/** The weakest tier the far levels draw (nebulaTier: 1 faint, 2 soft, 3 bright, 4 core). */
-export const FAR_MIN_TIER = 2
-
-/**
- * The far cloud's light against the near cloud's, before its darkening with distance (nebulaDraw FAR_DIM). Inside a
- * wide nebula every far level is cloud all round: at this the sky there sums to about a fifth of the cloud beside
- * you, deep and dim, and the near cloud keeps its shape against it.
- */
-export const FAR_LIGHT = 0.3
+// The far levels' build options, in nebulaPuffs (light to import: the browser test's harness builds with them).
+export { FAR_LIGHT, FAR_MIN_TIER, farOptions } from './nebulaPuffs'
 
 /** The puffs of a volume as instanced geometry, with each cell's birth carried over from the last volume in `book`. */
 export function nebulaGeometry(volume: TerrainVolume, book: BirthBook = own, opts?: BuildOptions): { geometry: InstancedBufferGeometry; count: number } | null {
@@ -179,6 +165,34 @@ function farOffset(far: FarVolume, volume: TerrainVolume): [number, number, numb
   ) as [number, number, number]
 }
 
+/** What the chunk mask was last placed for (keepChunkMask). */
+interface MaskKey { anchor: Position | null; zoom: number; axes: ViewAxes | null; world: TerrainWorld | null }
+const maskFrame = new Matrix4()
+
+/**
+ * A frame of the chunk mask (nebulaChunkMask): placed round the chunk your anchor is in, in the blocks' own frame
+ * (TerrainLayer fieldMatrix), when the anchor, zoom, axes or field change; on while the field's blocks are drawn.
+ */
+function keepChunkMask(k: MaskKey, axes: ViewAxes): void {
+  const mask = sharedChunkMask()
+  const s = terrainSession
+  const zoom = drawnScale()
+  const anchor = drawnAnchor()
+  const world = s ? s.world : null
+  if (anchor !== k.anchor || zoom !== k.zoom || axes !== k.axes || world !== k.world) {
+    k.anchor = anchor; k.zoom = zoom; k.axes = axes; k.world = world
+    if (s && world) {
+      const o = world.origin
+      const chunk = [anchor.x - o.x, anchor.y - o.y, anchor.z - o.z].map((d) => (d > FAR_CHUNKS || d < -FAR_CHUNKS ? NaN : Number(d >> 5n)))
+      const near = chunk.every((c) => Number.isFinite(c))
+      placeChunkMask(mask, world, near ? [chunk[0], chunk[1], chunk[2]] : null, near ? fieldMatrix(s, axes, zoom, maskFrame) : null)
+    } else placeChunkMask(mask, null, null, null)
+  }
+  stepChunkMask(mask, fieldVisible(s, useCyberspace.getState().plane, zoom, tvIsOn()), performance.now())
+}
+/** Past this many gibsons from the field's origin the anchor is nowhere near its chunks. */
+const FAR_CHUNKS = 1n << 30n
+
 interface Props {
   volume: TerrainVolume
   win: ViewWindow
@@ -215,6 +229,9 @@ export function TerrainNebula({ volume, win, idle = false }: Props): JSX.Element
   }, [far])
   useEffect(() => () => { for (const f of farKept.current) f.geometry.dispose(); farKept.current = [] }, [])
 
+  // The chunks that hold blocks, where the cloud thins (nebulaChunkMask): placed again when the frame of the blocks moves.
+  const maskKey = useRef<MaskKey>({ anchor: null, zoom: NaN, axes: null, world: null })
+
   const rig = useMemo(() => newNebulaRig(VOLUME_RADIUS), [])
   useEffect(() => () => disposeNebulaRig(rig), [rig])
 
@@ -227,7 +244,8 @@ export function TerrainNebula({ volume, win, idle = false }: Props): JSX.Element
   const skyKept = useRef<Color | null>(null)
   // The sky is the page's, under the canvas: wherever the canvas draws nothing it shows, and it costs no pixel.
   const under = useRef<SkyUnderlay | null>(null)
-  useEffect(() => () => { if (under.current) unmountSkyUnderlay(under.current); under.current = null }, [rig])
+  // Gone (Nebulas off, or the scene): a sky on show fades out as on the way out of a nebula, never cut.
+  useEffect(() => () => { if (under.current) retireSkyUnderlay(under.current); under.current = null }, [rig])
 
   // Every level's mesh, the volume's first, as drawNebulaBuffer takes them; made again only when a level comes or goes.
   const farMeshes = useRef(new Map<number, Mesh>())
@@ -255,6 +273,7 @@ export function TerrainNebula({ volume, win, idle = false }: Props): JSX.Element
     f.fronts = nebulaFrontTargets() > 0
     f.inside = inside.current ? skyKept.current : null
     const fading = rig.inside > 0
+    keepChunkMask(maskKey.current, volume.axes)
     drawNebulaBuffer(rig, state.gl, state.camera, state.clock.elapsedTime, meshes.current, composite, count, walkEyeMix.value, frontRef.current, state.scene.fog as Fog | null, f)
     // The page's sky under the canvas, painted once for each sky and faded by the compositor (nebulaSkyUnderlay).
     const el = state.gl.domElement

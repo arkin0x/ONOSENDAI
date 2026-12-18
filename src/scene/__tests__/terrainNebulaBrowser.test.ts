@@ -28,9 +28,8 @@ if (!HAVE_CHROMIUM) console.warn('terrainNebulaBrowser: Playwright Chromium is n
 
 const ENTRY = `
 import { BoxGeometry, FloatType, Group, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, WebGLRenderer, WebGLRenderTarget } from 'three'
-import { buildNebulaPuffs, PUFF_STRIDE } from '../nebulaPuffs'
+import { buildNebulaPuffs, farOptions, PUFF_STRIDE } from '../nebulaPuffs'
 import { drawNebulaBuffer, newNebulaRig, NEBULA_FRONT_ORDER, NEBULA_LAYER, NEBULA_ORDER, QUAD } from '../nebulaDraw'
-import { farOptions } from '../TerrainNebula'
 const W = 200, H = 300, R = 9, N = 19
 const canvas = document.createElement('canvas')
 document.body.appendChild(canvas)

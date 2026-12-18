@@ -25,8 +25,8 @@ const fake = vi.hoisted(() => {
     seen: new Set<string>(),
     /** Every block's first look: rolled, all known, or none known. */
     first: 'roll' as 'roll' | 'known' | 'none',
-    /** Each run's background flag, in order. */
-    background: [] as boolean[],
+    /** Who asked for each run (readVolume's owner), in order. */
+    owners: [] as Array<object | undefined>,
   }
 })
 
@@ -66,9 +66,9 @@ vi.mock('../../lib/terrainCache', async (original) => {
     isPending: (x: bigint, y: bigint, z: bigint, plane: Plane) => isKeyPending(real.blockKey(x, y, z, plane)),
     // As the real one does, a run marks its blocks asked for, so a later row
     // of the same scan sees them pending. Keys handed in must be the cells'.
-    requestRun: (spec: { originX: bigint; originY: bigint; originZ: bigint; axis: AxisName; step: bigint; count: number; plane: Plane }, keys?: readonly string[], background = false) => {
+    requestRun: (spec: { originX: bigint; originY: bigint; originZ: bigint; axis: AxisName; step: bigint; count: number; plane: Plane }, keys?: readonly string[], owner?: object) => {
       fake.runs.push(spec)
-      fake.background.push(background)
+      fake.owners.push(owner)
       const at = { x: spec.originX, y: spec.originY, z: spec.originZ }
       const want: string[] = []
       for (let i = 0; i < spec.count; i++, at[spec.axis] += spec.step) want.push(real.blockKey(at.x, at.y, at.z, spec.plane))
@@ -162,7 +162,7 @@ function resetCache(seed: number): void {
   fake.pending = new Set()
   fake.seen = new Set()
   fake.first = 'roll'
-  fake.background = []
+  fake.owners = []
 }
 
 /**
@@ -285,7 +285,7 @@ describe('readVolume', () => {
 })
 
 describe('a ball layout (the far nebula, hooks/useNebulaFar.ts)', () => {
-  it('reads only the cells within the radius, each as the whole cube reads it, and asks only for theirs, behind other runs', () => {
+  it('reads only the cells within the radius, each as the whole cube reads it, and asks only for theirs, as its owner', () => {
     const R = VOLUME_RADIUS, N = VOLUME_SIZE
     const inBall = (i: number): boolean => {
       const c = (i % N) - R, r = (Math.floor(i / N) % N) - R, d = Math.floor(i / (N * N)) - R
@@ -305,13 +305,13 @@ describe('a ball layout (the far nebula, hooks/useNebulaFar.ts)', () => {
         resetCache(a + scaleExp * 31)
         fake.first = 'known'
         const whole = readVolume(layoutVolume(centre, axes, scaleExp, plane))
-        const ball = readVolume(layoutVolume(centre, axes, scaleExp, plane, true), true)
+        const ball = readVolume(layoutVolume(centre, axes, scaleExp, plane, true))
         let same = 0
         for (let i = 0; i < N * N * N; i++) {
           if (inBall(i)) { expect(ball[i]).toBe(whole[i]); same++ } else expect(ball[i]).toBe(UNKNOWN)
         }
         expect(same).toBe(ballCells)
-        // Nothing known: it asks, in the background, for the ball's blocks and no others.
+        // Nothing known: it asks, as its owner, for the ball's blocks and no others.
         resetCache(a + scaleExp * 37)
         fake.first = 'none'
         const cube = layoutVolume(centre, axes, scaleExp, plane)
@@ -319,9 +319,10 @@ describe('a ball layout (the far nebula, hooks/useNebulaFar.ts)', () => {
         for (let s2 = 0; s2 < cube.keys.length; s2++) {
           for (let c = 0; c < cube.cells[s2]; c++) if (inBall(cube.at[s2] + c)) { keys.add(cube.keys[s2]); break }
         }
-        readVolume(layoutVolume(centre, axes, scaleExp, plane, true), true)
+        const me = {}
+        readVolume(layoutVolume(centre, axes, scaleExp, plane, true), me)
         expect(fake.runs.length).toBeGreaterThan(0)
-        expect(fake.background.every(Boolean)).toBe(true)
+        expect(fake.owners.every((o) => o === me)).toBe(true)
         expect([...fake.pending].sort()).toEqual([...keys].sort())
       }
     }

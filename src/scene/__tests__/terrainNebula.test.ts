@@ -30,7 +30,7 @@ import type { Position, ViewAxes } from '../../lib/space'
 import { BG } from '../../lib/palette'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { mountSkyUnderlay, paintSkyUnderlay, showSkyUnderlay, skyGradient, unmountSkyUnderlay } from '../nebulaSkyUnderlay'
+import { mountSkyUnderlay, paintSkyUnderlay, retireSkyUnderlay, showSkyUnderlay, skyGradient, unmountSkyUnderlay } from '../nebulaSkyUnderlay'
 
 const R = 9
 const N = R * 2 + 1
@@ -773,8 +773,8 @@ describe('a frame of the nebula', () => {
       expect(f).toContain('float along = (c.r + c.g + c.b) / c.a * length(vec3(ndc / vRay, 1.0));')
       expect(f).toContain('fogged = 1.0 - smoothstep(uFog.x, uFog.y, along);')
     }
-    expect(COMPOSITE_FRAGMENT).toContain('shown *= fogged * uOn * uKeep;')
-    expect(COMPOSITE_FRONT_FRAGMENT).toContain('* fogged * uFront;')
+    expect(COMPOSITE_FRAGMENT).toContain('shown *= fogged * kept * uOn * uKeep;')
+    expect(COMPOSITE_FRONT_FRAGMENT).toContain('* fogged * kept * uFront;')
     expect(COMPOSITE_VERTEX).toContain('vRay = vec2(projectionMatrix[0][0], projectionMatrix[1][1]);')
     // Why: through the shoulder, a dense core the fog leaves half its light would show barely dimmer.
     const core = nebulaColour(4, -1)
@@ -941,6 +941,38 @@ describe('a frame of the nebula', () => {
     expect(rig.skyColour.equals(blue)).toBe(true)
   })
 
+  it('a sky that comes while one still fades in waits for it to end, as the page\'s does, so the 8-bit floor is the sky under it', () => {
+    const clock = vi.spyOn(performance, 'now')
+    let t = 4_000_000
+    clock.mockImplementation(() => t)
+    const rig = newNebulaRig(R)
+    const { gl } = fakeRenderer()
+    const { puffs, composite } = meshes()
+    const blue = nebulaSky({ side: -1, tier: 3 }, new Color())
+    const red = nebulaSky({ side: 1, tier: 3 }, new Color())
+    const red2 = nebulaSky({ side: 1, tier: 2.5 }, new Color())
+    const state: NebulaFrameState = { fronts: false, inside: blue }
+    const frame = (ms: number): void => { t += ms; drawNebulaBuffer(rig, gl, new Camera(), 0, puffs, composite, 12, 0, null, null, state) }
+    frame(0)
+    frame(INSIDE_FADE_S * 1000)
+    state.inside = red
+    frame((SKY_HUE_S * 1000) / 4)
+    // Another, a quarter of the way into the fade: the fade to red goes on to its end first.
+    state.inside = red2
+    frame((SKY_HUE_S * 1000) / 4)
+    expect(rig.skyTarget.equals(red)).toBe(true)
+    expect(rig.sky.r).toBeCloseTo((blue.r + red.r) / 2, 6)
+    frame((SKY_HUE_S * 1000) / 2 + 1)
+    expect(rig.skyColour.equals(red)).toBe(true)
+    // Then from red to the one that waited, over SKY_HUE_S.
+    frame(16)
+    expect(rig.skyTarget.equals(red2)).toBe(true)
+    frame((SKY_HUE_S * 1000) / 2)
+    expect(rig.sky.r).toBeCloseTo((red.r + red2.r) / 2, 2)
+    frame(SKY_HUE_S * 1000)
+    expect(rig.skyColour.equals(red2)).toBe(true)
+  })
+
   it('a strong nebula\'s sky is its own colour, deep and dim, and lies under the 8-bit composite\'s faint tail too', () => {
     const srgb = (v: number): number => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)
     for (const side of [-1, 1] as const) {
@@ -981,7 +1013,7 @@ describe('a frame of the nebula', () => {
     expect(COMPOSITE_FRAGMENT).toContain('floorAt = toLinear(mix(toSrgb(uFloor), toSrgb(uFloorEdge), t));')
     expect(COMPOSITE_FRAGMENT).toContain('gl_FragColor = vec4(shown + floorAt * lit, uMark * lit);')
     // The page's gradient is the same two colours (nebulaSkyUnderlay skyGradient).
-    const [mid, corner] = skyGradient(sky)
+    const { middle: mid, corner } = skyGradient(sky)
     expect(mid).toBe(floor.getHex())
     expect(corner).toBe(edge.getHex())
   })
@@ -1013,7 +1045,7 @@ describe('a frame of the nebula', () => {
     showSkyUnderlay(u, true)
     expect(box.opacity).toBe('1')
     const base = u.layers[u.base].style as Record<string, string>
-    const [mid, corner] = skyGradient(blue)
+    const { middle: mid, corner } = skyGradient(blue)
     const hex = (h: number): string => `#${h.toString(16).padStart(6, '0')}`
     expect(base.backgroundImage).toBe(`radial-gradient(closest-corner circle at 50% 50%, ${hex(mid)} 0%, ${hex(corner)} 100%)`)
     const w = writes
@@ -1031,20 +1063,64 @@ describe('a frame of the nebula', () => {
     // Moving through a nebula its sky changes every volume: one that comes while the last still fades in waits for
     // it to end (started over a layer half in, the page would show through both), then fades in over it.
     const red2 = nebulaSky({ side: 1, tier: 2.5 }, new Color())
-    expect(skyGradient(red2)[0]).not.toBe(skyGradient(red)[0])
+    expect(skyGradient(red2).middle).not.toBe(skyGradient(red).middle)
     for (let t = 1000; t < 1000 + SKY_HUE_S * 1000; t += 16) paintSkyUnderlay(u, red2, true, t)
     expect(animations).toHaveLength(1)
     expect(u.base).toBe(1 - was)
     paintSkyUnderlay(u, red2, true, 1000 + SKY_HUE_S * 1000)
     expect(animations).toHaveLength(2)
     expect(u.base).toBe(was)
-    expect(u.hex).toBe(skyGradient(red2)[0])
+    expect(u.hex).toBe(skyGradient(red2).middle)
     // Out: the box's opacity, once; gone with the canvas's own position back.
     showSkyUnderlay(u, false)
     expect(box.opacity).toBe('0')
     unmountSkyUnderlay(u)
     expect(removed).toBe(true)
     expect(canvas.style.position).toBe('')
+  })
+
+  it('makes the sky a layer of its own only while it shows or fades out, and fades it out when taken away while it shows', () => {
+    vi.useFakeTimers()
+    try {
+      let removed = 0
+      const el = (): { style: Record<string, string>; setAttribute: () => void; appendChild: () => void; remove: () => void } => (
+        { style: {}, setAttribute: () => {}, appendChild: () => {}, remove: () => { removed++ } })
+      const doc = { createElement: el }
+      const canvas = { ownerDocument: doc, style: { position: '' }, parentElement: { insertBefore: () => {} } } as unknown as HTMLCanvasElement
+      const u = mountSkyUnderlay(canvas)!
+      const box = u.box.style as Record<string, string>
+      expect(box.willChange).toBe('auto')
+      showSkyUnderlay(u, true)
+      expect(box.willChange).toBe('opacity')
+      showSkyUnderlay(u, false)
+      // Still its own layer while it fades out, plain once out.
+      vi.advanceTimersByTime(INSIDE_FADE_S * 1000 - 10)
+      expect(box.willChange).toBe('opacity')
+      vi.advanceTimersByTime(100)
+      expect(box.willChange).toBe('auto')
+      // Back in before the fade out ends: it stays a layer.
+      showSkyUnderlay(u, true)
+      showSkyUnderlay(u, false)
+      vi.advanceTimersByTime(100)
+      showSkyUnderlay(u, true)
+      vi.advanceTimersByTime(INSIDE_FADE_S * 2000)
+      expect(box.willChange).toBe('opacity')
+      // Nebulas turned off while inside one: the sky fades out as on the way out, and only then goes.
+      retireSkyUnderlay(u)
+      expect(box.opacity).toBe('0')
+      expect(removed).toBe(0)
+      // A new nebula drawn on the same canvas meanwhile keeps the canvas over its own box.
+      const next = mountSkyUnderlay(canvas)!
+      vi.advanceTimersByTime(INSIDE_FADE_S * 1000 + 100)
+      expect(removed).toBe(1)
+      expect(canvas.style.position).toBe('relative')
+      // Out of sight already: taken away at once.
+      retireSkyUnderlay(next)
+      expect(removed).toBe(2)
+      expect(canvas.style.position).toBe('')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('follows the view\'s size', () => {

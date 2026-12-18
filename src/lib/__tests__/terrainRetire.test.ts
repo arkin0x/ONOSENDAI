@@ -39,7 +39,7 @@ const fake = vi.hoisted(() => {
   return { state }
 })
 
-const { LOAD_FAILURES_BEFORE_REST, LOAD_REST_MS, TERRAIN_IDLE_MS, clearRunQueue, postRun, queuedRuns, setRunDropHandler, setRunResultHandler, terrainWorkersAlive } = await import('../workers')
+const { LOAD_FAILURES_BEFORE_REST, LOAD_REST_MS, TERRAIN_IDLE_MS, dropQueuedRuns, postRun, queuedRuns, setRunDropHandler, setRunResultHandler, terrainWorkersAlive } = await import('../workers')
 const { useVersionGate } = await import('../versionGate')
 
 const run = (id: number) => ({ id, originX: 0n, originY: 0n, originZ: 0n, axis: 'x' as const, step: 1n, count: 2, plane: 0 as const })
@@ -165,28 +165,41 @@ describe('the terrain pool', () => {
     vi.advanceTimersByTime(TERRAIN_IDLE_MS)
   })
 
-  it('a background run (the far nebula\'s) waits behind every other, even one asked for after it, and a clear drops it too', () => {
-    // Two workers: the first two runs start at once, whatever they are.
-    postRun(run(80), true); postRun(run(81), true)
-    postRun(run(82), true); postRun(run(83), true)
-    postRun(run(84)); postRun(run(85))
-    expect(queuedRuns()).toBe(4)
-    for (const w of busy()) w.answer()
-    // The terrain round you's runs, asked for last, start first.
-    expect(busy().map((w) => w.running!.id).sort()).toEqual([84, 85])
-    for (const w of busy()) w.answer()
-    expect(busy().map((w) => w.running!.id).sort()).toEqual([82, 83])
-    for (const w of busy()) w.answer()
-    expect(answered).toEqual([80, 81, 84, 85, 82, 83])
-    expect(queuedRuns()).toBe(0)
-    // A clear (the view suspended) gives back the waiting background runs as well.
+  it('drops only the queued runs it is told to (a volume that moved on), never one a worker has started', () => {
+    // Two workers: the first two runs start at once.
+    postRun(run(80)); postRun(run(81))
+    postRun(run(82)); postRun(run(83)); postRun(run(84))
+    expect(queuedRuns()).toBe(3)
     const dropped: number[] = []
     setRunDropHandler((ids) => { dropped.push(...ids) })
-    postRun(run(86)); postRun(run(87)); postRun(run(88), true); postRun(run(89))
-    clearRunQueue()
-    expect(dropped.sort()).toEqual([88, 89])
-    expect(queuedRuns()).toBe(0)
+    // 80 is on a worker: asked to drop it too, it carries on.
+    dropQueuedRuns((id) => id === 80 || id === 82 || id === 84)
+    expect(dropped).toEqual([82, 84])
+    expect(queuedRuns()).toBe(1)
     for (const w of busy()) w.answer()
+    expect(busy().map((w) => w.running!.id)).toEqual([83])
+    for (const w of busy()) w.answer()
+    expect(answered).toEqual([80, 81, 83])
+    expect(queuedRuns()).toBe(0)
+    setRunDropHandler(null)
+    vi.advanceTimersByTime(TERRAIN_IDLE_MS)
+  })
+
+  it('a volume that moved on drops its own asks not yet started, and their blocks can be asked for again', async () => {
+    const { dropRunsOf, isKeyPending, requestRun } = await import('../terrainCache')
+    const spec = (i: number) => ({ originX: BigInt(i) * 4096n, originY: 0n, originZ: 0n, axis: 'x' as const, step: 8n, count: 1, plane: 0 as const })
+    const me = {}, other = {}
+    // Two workers: the first two start at once.
+    requestRun(spec(1), ['k1'], me); requestRun(spec(2), ['k2'], me)
+    requestRun(spec(3), ['k3'], me); requestRun(spec(4), ['k4'], other); requestRun(spec(5), ['k5'], me)
+    expect(queuedRuns()).toBe(3)
+    dropRunsOf(me)
+    expect(queuedRuns()).toBe(1)
+    // Its queued blocks are free to ask for again; the other volume's, and the ones on a worker, are still out.
+    expect(['k1', 'k2', 'k3', 'k4', 'k5'].map(isKeyPending)).toEqual([true, true, false, true, false])
+    for (const w of busy()) w.answer()
+    for (const w of busy()) w.answer()
+    expect(queuedRuns()).toBe(0)
     setRunDropHandler(null)
     vi.advanceTimersByTime(TERRAIN_IDLE_MS)
   })

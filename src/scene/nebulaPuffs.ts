@@ -43,6 +43,7 @@
  */
 
 import type { TerrainVolume } from '../hooks/useTerrainVolume'
+import { CHUNK_KEEP_GLSL, CHUNK_MASK_HEAD } from './nebulaChunkMask'
 import { UNKNOWN } from '../lib/terrainUnknown'
 import { FAR_SHARE_STRIDE, FAR_SIDE } from '../lib/nebulaField'
 import type { AxisName } from '../lib/space'
@@ -162,6 +163,19 @@ const FOG_GLSL = /* glsl */ `
       vec2 ndc = gl_FragCoord.xy / uResolution * 2.0 - 1.0;
       float along = (c.r + c.g + c.b) / c.a * length(vec3(ndc / vRay, 1.0));
       fogged = 1.0 - smoothstep(uFog.x, uFog.y, along);
+    }`
+
+/**
+ * The cloud inside a chunk that holds blocks, after the shoulder (nebulaChunkMask): read at the cloud's depth along
+ * the texel's sight line, as the fog is (FOG_GLSL); `kept` is what it keeps. 1 in an 8-bit buffer, where each puff
+ * reads it itself.
+ */
+const CHUNK_GLSL = /* glsl */ `
+    float kept = 1.0;
+    if (uFogLate > 0.5 && uChunkMaskOn > 0.0 && c.a > 0.0) {
+      vec2 sight = (gl_FragCoord.xy / uResolution * 2.0 - 1.0) / vRay;
+      float deep = (c.r + c.g + c.b) / c.a;
+      kept = ${CHUNK_KEEP_GLSL('chunkHeld((uChunkMaskView * vec4(sight * deep, -deep, 1.0)).xyz)')};
     }`
 
 /** The composites' shoulder, as nebulaShown: `shown` from `c` and `m`, its brightest channel. */
@@ -324,8 +338,36 @@ export interface BuildOptions {
   share?: Float32Array
 }
 
-/** A far cell's side whose share of the stronger cloud is under this is left out: too faint to see, and nothing to find there. */
-export const FAR_MIN_SHARE = 1 / 32
+/**
+ * A far level's puffs: its cells are 2^level render cells apart, so are its puffs and their size, and each carries
+ * that much more light (along a line of sight through a cloud it meets 2^level times fewer of them), times FAR_LIGHT;
+ * at most two puffs a cell, still merging, so a far cloud costs about what the volume's does. Only the soft tier and
+ * stronger: from afar a nebula is its deeper cloud, and the faint haze that fills most of a wide one would wash the
+ * sky pale.
+ */
+export function farOptions(level: number): BuildOptions {
+  const stride = 2 ** level
+  return { stride, boost: stride * FAR_LIGHT, maxPuffs: 2, minTier: FAR_MIN_TIER }
+}
+
+/** The weakest tier the far levels draw (nebulaTier: 1 faint, 2 soft, 3 bright, 4 core). */
+export const FAR_MIN_TIER = 2
+
+/**
+ * The far cloud's light against the near cloud's, before its darkening with distance (nebulaDraw FAR_DIM). Inside a
+ * wide nebula every far level is cloud all round: at this the sky there sums to about a fifth of the cloud beside
+ * you, deep and dim, and the near cloud keeps its shape against it.
+ */
+export const FAR_LIGHT = 0.3
+
+/**
+ * A far cell's side whose share of the stronger cloud is under this is left out. No cutoff above it: a side's light is
+ * its share, so a scattered field (a few cells in a hundred) reads from afar as a faint haze of its colour, and you
+ * find the scatter when you get there (review of #1326: at 1/32 the far levels were empty from 2^10 up). Under it,
+ * where every cell is its own draw (2^11 up, about 1 in 476 a side), the haze would be too faint to see and there is
+ * nothing to find but a stray cell.
+ */
+export const FAR_MIN_SHARE = 1 / 256
 /** A far group of 2x2x2 cells, every one at least this share of one side, is drawn as one puff, as a dense group of the volume's is. */
 export const FAR_MERGE_SHARE = 0.5
 
@@ -553,6 +595,7 @@ export const PUFF_VERTEX = /* glsl */ `
   uniform vec3 uBlueWeak;
   uniform vec3 uRedWeak;
   uniform float uLight[5];
+${CHUNK_MASK_HEAD}
 
   varying vec2 vCorner;
   varying vec3 vColour;
@@ -579,6 +622,9 @@ export const PUFF_VERTEX = /* glsl */ `
     fade *= pow(min(1.0, uDistance.x / max(rim, 1e-3)), uDistance.y);
     // A far level going out while you are inside a strong nebula, and coming back as you leave it (nebulaDraw INSIDE).
     fade *= uFade;
+    // Inside a chunk that holds blocks, CHUNK_DIM of it, eased across the chunk's wall and in time (nebulaChunkMask):
+    // here only in an 8-bit buffer, where the composites cannot tell the cloud's depth; else they do it, after the shoulder.
+    if (uFogLate < 0.5 && uChunkMaskOn > 0.0) fade *= ${CHUNK_KEEP_GLSL('chunkHeld((uChunkMaskMatrix * world).xyz)')};
 
     vec4 mv = viewMatrix * world;
     // Up close (owner, 2026-12-14: steering inside a nebula, it must not vanish): a puff the camera is inside of is
@@ -718,6 +764,7 @@ export const COMPOSITE_FRAGMENT = /* glsl */ `
   uniform vec2 uFog;
   uniform float uFogLate;
   varying vec2 vRay;
+${CHUNK_MASK_HEAD}
 
   vec3 toSrgb(vec3 v) { return mix(v * 12.92, 1.055 * pow(v, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, v)); }
   vec3 toLinear(vec3 v) { return mix(v / 12.92, pow((v + 0.055) / 1.055, vec3(2.4)), step(0.04045, v)); }
@@ -729,8 +776,9 @@ export const COMPOSITE_FRAGMENT = /* glsl */ `
     float m = max(c.r, max(c.g, c.b));
 ${SHOWN_GLSL};
 ${FOG_GLSL}
+${CHUNK_GLSL}
     // uKeep: what the front composite does not add back in the open (1 - NEBULA_FRONT; 1 where there is no front composite).
-    shown *= fogged * uOn * uKeep;
+    shown *= fogged * kept * uOn * uKeep;
     float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
     shown = max(shown + grain * (1.0 / 255.0) * step(0.004, max(shown.r, max(shown.g, shown.b))), 0.0);
     // Its alpha: a mark too small for the bloom to see (it reads alpha under
@@ -774,6 +822,7 @@ export const COMPOSITE_FRONT_FRAGMENT = /* glsl */ `
   uniform float uFogLate;
   varying vec4 vProj;
   varying vec2 vRay;
+${CHUNK_MASK_HEAD}
 
   void main() {
     vec4 c = texture2D(uNebula, gl_FragCoord.xy / uResolution);
@@ -785,7 +834,8 @@ export const COMPOSITE_FRONT_FRAGMENT = /* glsl */ `
     float w = -vProj.z * depth + vProj.w;
     gl_FragDepth = clamp((z / w) * 0.5 + 0.5, 0.0, 1.0);
 ${FOG_GLSL}
-${SHOWN_GLSL} * fogged * uFront;
+${CHUNK_GLSL}
+${SHOWN_GLSL} * fogged * kept * uFront;
     gl_FragColor = vec4(shown, 0.0);
   }
 `

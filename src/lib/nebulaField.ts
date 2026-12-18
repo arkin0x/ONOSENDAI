@@ -79,9 +79,14 @@ export function fieldShare(fixed: number, changing: number, out: Float32Array, o
   out[o + 3] = rs > 0 ? rt / rs : 0
 }
 
-/** Nibbles already hashed, by block: a far level laid out again after a step shares all but a slab of them. */
+/**
+ * Nibbles already hashed, by block: a far level laid out again after a step shares all but a slab of them. Kept to
+ * MAX_NIBBLES, the least lately read going first (a Map keeps the order set in, and a read sets it again): a few MB
+ * of keys, about what the far levels round one place read, so a long trip never grows it. The far levels keep what
+ * they worked out themselves (lib/nebulaFarJob.ts newFarJob), so a nibble let go costs only a hash if read again.
+ */
 const nibbles = new Map<string, number>()
-const MAX_NIBBLES = 200_000
+export const MAX_NIBBLES = 32_768
 
 /** A nibble, from the cache or hashed (and kept). */
 function nibbleAt(x: bigint, y: bigint, z: bigint, plane: Plane, bits: number): number {
@@ -91,9 +96,14 @@ function nibbleAt(x: bigint, y: bigint, z: bigint, plane: Plane, bits: number): 
   if (v === undefined) {
     v = terrainNibble(x, y, z, plane, bits)
     if (nibbles.size >= MAX_NIBBLES) nibbles.delete(nibbles.keys().next().value as string)
-    nibbles.set(key, v)
-  }
+  } else nibbles.delete(key)
+  nibbles.set(key, v)
   return v
+}
+
+/** How many nibbles are kept now (tests). */
+export function nibblesKept(): number {
+  return nibbles.size
 }
 
 const AXIS_MAX = (1n << 85n) - 1n

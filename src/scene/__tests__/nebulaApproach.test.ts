@@ -167,6 +167,40 @@ function far(corner: Position, s: number, m: number): Seen {
   return seen(buildNebulaPuffs(v, () => 0, { stride, boost: stride, maxPuffs: 2, share }), [0, 0, 0])
 }
 
+/** Each pixel's square of `size` pixels (from the square's corner), as its mean: what a far cell stands for. */
+function blockMean(lum: Float32Array, size: number): Float32Array {
+  const W = SIDE * PX
+  const out = new Float32Array(lum.length)
+  for (let by = 0; by < W; by += size) for (let bx = 0; bx < W; bx += size) {
+    let sum = 0, n = 0
+    for (let y = by; y < Math.min(W, by + size); y++) for (let x = bx; x < Math.min(W, bx + size); x++) { sum += lum[y * W + x]; n++ }
+    for (let y = by; y < Math.min(W, by + size); y++) for (let x = bx; x < Math.min(W, bx + size); x++) out[y * W + x] = sum / n
+  }
+  return out
+}
+
+/**
+ * Each pixel's square of `size` pixels with the squares round it (three by three of them, cut at the edge), as its
+ * mean: what a far cell stands for when its own few cells are too few to stand for it alone (a scatter, below).
+ */
+function nearbyMean(lum: Float32Array, size: number): Float32Array {
+  const W = SIDE * PX, n = Math.ceil(W / size)
+  const block = blockMean(lum, size), out = new Float32Array(lum.length)
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    let sum = 0, k = 0
+    for (let b = Math.max(0, j - 1); b <= Math.min(n - 1, j + 1); b++) for (let a = Math.max(0, i - 1); a <= Math.min(n - 1, i + 1); a++) { sum += block[b * size * W + a * size]; k++ }
+    for (let y = j * size; y < Math.min(W, (j + 1) * size); y++) for (let x = i * size; x < Math.min(W, (i + 1) * size); x++) out[y * W + x] = sum / k
+  }
+  return out
+}
+
+/** How much of the square a map lights (a soft puff's tenth of light or more), as `seen` counts it. */
+function litArea(lum: Float32Array): number {
+  let n = 0
+  for (const l of lum) if (l >= NEBULA_PUFFS[2].light * 0.1) n++
+  return n / lum.length
+}
+
 // Real places in the world (nebula-pass-2's probe scenes, plane 1): strong and weak clouds of both sides at 2^0, and
 // anywhere at 2^20, where every cell's K is its own draw.
 const PLACES: { name: string; at: Position; s: number; levels: number[] }[] = [
@@ -174,12 +208,18 @@ const PLACES: { name: string; at: Position; s: number; levels: number[] }[] = [
   { name: 'strong blue', at: { x: 10436878108191043394657344n, y: 6482171450978586118748736n, z: 26980298092821694634499008n }, s: 0, levels: [2, 3, 4] },
   { name: 'weak red', at: { x: 10436878108191043394648256n, y: 6482171450978586118748608n, z: 26980298092821694634499776n }, s: 0, levels: [2, 3, 4] },
   { name: 'weak blue', at: { x: 10436878108191043394648384n, y: 6482171450978586118750400n, z: 26980298092821694634499776n }, s: 0, levels: [2, 3, 4] },
-  { name: 'scatter at 2^20', at: { x: 10436878108191043394656832n, y: 6482171450978586118752576n, z: 26980298092821694634498240n }, s: 20, levels: [1, 2, 3] },
+  // Every far level from the first (the hand-off into the volume round you) at the zooms between (review of #1326):
+  // 2^4 and 2^8, where some nibbles hold across a far cell; 2^12 and 2^20, where none does and the far cloud is the
+  // faint haze of a scatter (FAR_MIN_SHARE).
+  { name: 'strong red at 2^4', at: { x: 10436878108191043394656832n, y: 6482171450978586118752576n, z: 26980298092821694634498240n }, s: 4, levels: [1, 2, 3, 4] },
+  { name: 'strong red at 2^8', at: { x: 10436878108191043394656832n, y: 6482171450978586118752576n, z: 26980298092821694634498240n }, s: 8, levels: [1, 2, 3, 4] },
+  { name: 'scatter at 2^12', at: { x: 10436878108191043394656832n, y: 6482171450978586118752576n, z: 26980298092821694634498240n }, s: 12, levels: [1, 2, 3, 4] },
+  { name: 'scatter at 2^20', at: { x: 10436878108191043394656832n, y: 6482171450978586118752576n, z: 26980298092821694634498240n }, s: 20, levels: [1, 2, 3, 4] },
 ]
 
 describe('an approach', () => {
   for (const place of PLACES) {
-    it(`${place.name}: from three distances the cloud covers the same ground in the same colour, and never shows where it is not`, () => {
+    it(`${place.name}: from every distance the cloud covers the same ground in the same colour, and never shows where it is not`, () => {
       clearNibbles()
       const size = 1n << BigInt(place.s + 4)
       // The region's corner on every far level's grid, so each level's cells tile it.
@@ -187,21 +227,35 @@ describe('an approach', () => {
       const up = near(corner, place.s)
       for (const m of place.levels) {
         const away = far(corner, place.s, m)
-        // Never a cloud from afar where there is none up close: under a tenth of the square lit far and dark near.
+        // Never a cloud from afar where there is none up close: under a tenth of the square lit far and dark near. Up
+        // close is read over each far cell's own square. Where the cells are a scatter (a zoom past 2^3, where K's
+        // finest nibble changes cell to cell) a far cell is the faint haze of the share of its cells that are cloud,
+        // the mean of what you find there: its own few cells are one draw of that mean (at 2^8 a far cell of level 1
+        // with a share of 0.14 holds no cloud at all three times in ten), so there both are read with the far cells
+        // round them as well, the far cloud against the ground it stands for.
+        const scatter = place.s > 3
+        const b = 2 ** m * PX
+        const near = scatter ? nearbyMean(up.lum, b) : blockMean(up.lum, b)
+        const awayLum = scatter ? nearbyMean(away.lum, b) : away.lum
         let phantom = 0
-        for (let i = 0; i < away.lum.length; i++) if (away.lum[i] >= NEBULA_PUFFS[2].light * 0.1 && up.lum[i] < NEBULA_PUFFS[2].light * 0.02) phantom++
+        for (let i = 0; i < awayLum.length; i++) if (awayLum[i] >= NEBULA_PUFFS[2].light * 0.1 && near[i] < NEBULA_PUFFS[2].light * 0.02) phantom++
         expect(phantom / away.lum.length, `${place.name}, level ${m}: lit far, dark near`).toBeLessThan(0.1)
-        // No more ground from afar than up close (up close it may show more: the detail).
-        expect(away.area, `${place.name}, level ${m}: area`).toBeLessThanOrEqual(up.area + 0.1)
+        // No more ground from afar than up close (up close it may show more: the detail); a haze over a scatter
+        // against the scatter read as the far cells read it.
+        if (scatter) expect(litArea(awayLum), `${place.name}, level ${m}: area`).toBeLessThanOrEqual(litArea(near) + 0.1)
+        else expect(away.area, `${place.name}, level ${m}: area`).toBeLessThanOrEqual(up.area + 0.1)
         // A cloud that fills the ground up close fills it from afar too: never smaller or gone.
         if (up.area > 0.5) expect(away.area, `${place.name}, level ${m}: kept`).toBeGreaterThan(up.area * 0.7)
         // In its colour, and in its place.
         if (up.area > 0.05 && away.area > 0.05) {
-          for (let i = 0; i < 3; i++) expect(Math.abs(away.chroma[i] - up.chroma[i]), `${place.name}, level ${m}: colour`).toBeLessThan(0.08)
+          // A haze over a scatter is drawn in its cells' mean tier, the scatter in each cell's own (a little further
+          // apart: the colour is not straight in the tier).
+          const hue = scatter ? 0.1 : 0.08
+          for (let i = 0; i < 3; i++) expect(Math.abs(away.chroma[i] - up.chroma[i]), `${place.name}, level ${m}: colour`).toBeLessThan(hue)
           if (up.area > 0.3) for (let i = 0; i < 2; i++) expect(Math.abs(away.centroid[i] - up.centroid[i]), `${place.name}, level ${m}: place`).toBeLessThan(2.5)
         }
       }
-    })
+    }, 60_000)
   }
 })
 

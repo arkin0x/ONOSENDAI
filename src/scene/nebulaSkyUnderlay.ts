@@ -17,6 +17,10 @@
  * and the sky went dark). nebulaDraw keeps the same fades on the page's sky for
  * the 8-bit composite's floor (rig.sky), from the same clock.
  *
+ * The box is a layer of its own (will-change) only while it shows or fades
+ * out; once out it is plain again. Taken away while it shows (Nebulas turned
+ * off inside one, or the scene gone), it fades out first (retireSkyUnderlay).
+ *
  * A canvas capture (Cyberspace TV's stream, a read of the canvas) holds the
  * scene alone, without the page under it.
  */
@@ -43,13 +47,22 @@ export interface SkyUnderlay {
   /** Each layer's running fade, if any, and when the last one ends (ms, the page's clock). */
   fades: [{ cancel(): void } | null, { cancel(): void } | null]
   fadeEnd: number
+  /** Set once the box is out, to let it be a plain layer again (will-change); null when none waits. */
+  calm: ReturnType<typeof setTimeout> | null
   /** What to undo when it goes: the canvas's own position, and the box's removal. */
   undo: () => void
 }
 
+/** The middle's and the corners' colours of a sky over the page, as hex (skyGradient). */
+export interface SkyGradient { middle: number; corner: number }
+
 const PAGE = new Color(BG)
 const centre = new Color()
 const edge = new Color()
+const gradient: SkyGradient = { middle: 0, corner: 0 }
+
+/** Each canvas's own position before any box lay under it, and how many boxes lie under it now. */
+const canvasPosition = new WeakMap<HTMLCanvasElement, { position: string; boxes: number }>()
 
 const css = (h: number): string => `#${h.toString(16).padStart(6, '0')}`
 const style = (el: UnderlayElement): Record<string, string> => el.style as unknown as Record<string, string>
@@ -64,43 +77,79 @@ export function mountSkyUnderlay(canvas: HTMLCanvasElement): SkyUnderlay | null 
   box.setAttribute('aria-hidden', 'true')
   Object.assign(box.style, {
     position: 'absolute', top: '0', left: '0', right: '0', bottom: '0', pointerEvents: 'none', isolation: 'isolate',
-    opacity: '0', transition: `opacity ${INSIDE_FADE_S}s linear`, willChange: 'opacity',
+    opacity: '0', transition: `opacity ${INSIDE_FADE_S}s linear`, willChange: 'auto',
   })
   for (const [i, l] of layers.entries()) {
     Object.assign(l.style, { position: 'absolute', top: '0', left: '0', right: '0', bottom: '0', zIndex: String(i + 1), opacity: i === 0 ? '1' : '0' })
     box.appendChild(l)
   }
   parent.insertBefore(box, canvas)
-  // The canvas over the box: a positioned box would otherwise be painted over a canvas in the page's flow.
-  const position = canvas.style.position
-  if (position === '' || position === 'static') canvas.style.position = 'relative'
+  // The canvas over the box: a positioned box would otherwise be painted over a canvas in the page's flow. Its own
+  // position comes back when the last box under it goes (one may still be fading out as a new one comes).
+  let kept = canvasPosition.get(canvas)
+  if (!kept) canvasPosition.set(canvas, (kept = { position: canvas.style.position, boxes: 0 }))
+  kept.boxes++
+  if (canvas.style.position === '' || canvas.style.position === 'static') canvas.style.position = 'relative'
+  const mine = kept
   return {
-    canvas, box, layers, base: 0, hex: -1, on: false, fades: [null, null], fadeEnd: -Infinity,
+    canvas, box, layers, base: 0, hex: -1, on: false, fades: [null, null], fadeEnd: -Infinity, calm: null,
     undo: () => {
       box.remove()
-      canvas.style.position = position
+      if (--mine.boxes > 0) return
+      canvas.style.position = mine.position
+      canvasPosition.delete(canvas)
     },
   }
 }
 
-/** Takes the box away and gives the canvas its own position back. */
+/** Takes the box away at once and gives the canvas its own position back. */
 export function unmountSkyUnderlay(u: SkyUnderlay): void {
   for (const f of u.fades) f?.cancel()
+  if (u.calm !== null) { clearTimeout(u.calm); u.calm = null }
   u.undo()
 }
 
-/** The box in (the sky shown) or out, over INSIDE_FADE_S by its CSS transition: written only when it changes. */
+/** Out of a sky and gone, as the box goes out (INSIDE_FADE_S): a shown sky fades rather than vanishing. */
+const OUT_MS = INSIDE_FADE_S * 1000 + 50
+
+/**
+ * Takes the box away: at once when it is out; when it shows, once it has
+ * faded out (Nebulas turned off inside one: the sky goes as it would on the
+ * way out, never cut).
+ */
+export function retireSkyUnderlay(u: SkyUnderlay): void {
+  if (!u.on) { unmountSkyUnderlay(u); return }
+  showSkyUnderlay(u, false)
+  if (u.calm !== null) clearTimeout(u.calm)
+  u.calm = setTimeout(() => { u.calm = null; unmountSkyUnderlay(u) }, OUT_MS)
+}
+
+/**
+ * The box in (the sky shown) or out, over INSIDE_FADE_S by its CSS transition: written only when it changes. A layer
+ * of its own (will-change) from when it comes in until it is out.
+ */
 export function showSkyUnderlay(u: SkyUnderlay, on: boolean): void {
   if (u.on === on) return
   u.on = on
-  style(u.box).opacity = on ? '1' : '0'
+  const s = style(u.box)
+  if (on) {
+    if (u.calm !== null) { clearTimeout(u.calm); u.calm = null }
+    s.willChange = 'opacity'
+    s.opacity = '1'
+    return
+  }
+  s.opacity = '0'
+  if (u.calm !== null) clearTimeout(u.calm)
+  u.calm = setTimeout(() => { u.calm = null; if (!u.on) s.willChange = 'auto' }, OUT_MS)
 }
 
-/** The middle's and the corners' colours of `sky` (linear, at full strength) over the page, as hex. */
-export function skyGradient(sky: Color): [number, number] {
+/** The middle's and the corners' colours of `sky` (linear, at full strength) over the page, as hex, into `out` (the module's own unless given). */
+export function skyGradient(sky: Color, out: SkyGradient = gradient): SkyGradient {
   centre.setRGB(PAGE.r + sky.r, PAGE.g + sky.g, PAGE.b + sky.b)
   edge.setRGB(PAGE.r + sky.r * SKY_EDGE, PAGE.g + sky.g * SKY_EDGE, PAGE.b + sky.b * SKY_EDGE)
-  return [centre.getHex(), edge.getHex()]
+  out.middle = centre.getHex()
+  out.corner = edge.getHex()
+  return out
 }
 
 function paintLayer(l: UnderlayElement, middle: number, corner: number): void {
@@ -117,7 +166,7 @@ function paintLayer(l: UnderlayElement, middle: number, corner: number): void {
  * (the box is out, or coming in).
  */
 export function paintSkyUnderlay(u: SkyUnderlay, sky: Color, fade: boolean, now = performance.now()): void {
-  const [middle, corner] = skyGradient(sky)
+  const { middle, corner } = skyGradient(sky)
   if (middle === u.hex) return
   if (fade && now < u.fadeEnd) return
   u.hex = middle

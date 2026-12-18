@@ -30,6 +30,7 @@ import {
   type WebGLRenderer,
 } from 'three'
 import { composerBufferType } from './composerBudget'
+import { sharedChunkMask, viewChunkMask } from './nebulaChunkMask'
 import { BG } from '../lib/palette'
 import {
   COMPOSITE_FRAGMENT, COMPOSITE_FRONT_FRAGMENT, COMPOSITE_VERTEX, makeNoise, NEBULA_COLOURS, NEBULA_PUFFS, NEBULA_WEAK, nebulaColour, NOISE_SIZE,
@@ -306,6 +307,8 @@ export function puffMaterial(scale: number, radius: number): ShaderMaterial {
       uRedCore: { value: new Color().fromArray(NEBULA_COLOURS.red.core) },
       uLight: { value: NEBULA_PUFFS.map((p) => p.light * scale) },
       uNoise: { value: noiseTexture() },
+      // The chunks that hold blocks, where the cloud thins (nebulaChunkMask): the page's one mask, shared by every level.
+      ...sharedChunkMask().uniforms,
     },
     depthTest: false,
     depthWrite: false,
@@ -343,6 +346,8 @@ export function compositeMaterial(target: WebGLRenderTarget, scale: number, lowP
       // The scene's fog, after the shoulder (FOG_GLSL; drawNebulaBuffer shares the puffs'); in an 8-bit buffer the puffs take it instead.
       uFog: { value: new Vector2(NO_FOG, NO_FOG * 2) },
       uFogLate: { value: lowPrecision ? 0 : 1 },
+      // The chunks that hold blocks, read after the shoulder (nebulaChunkMask); the page's one mask.
+      ...sharedChunkMask().uniforms,
     },
     depthTest: false,
     depthWrite: false,
@@ -376,6 +381,7 @@ export function frontMaterial(target: WebGLRenderTarget, scale: number, radius: 
       // Half-float buffers only, so always after the shoulder (FOG_GLSL).
       uFog: { value: new Vector2(NO_FOG, NO_FOG * 2) },
       uFogLate: { value: 1 },
+      ...sharedChunkMask().uniforms,
     },
     transparent: true,
     depthTest: true,
@@ -512,7 +518,9 @@ export function drawNebulaBuffer(
   rig.insideAt[0] = now
   let changed = false
   const want = state ? state.inside : null
-  if (want && !rig.skyTarget.equals(want)) {
+  // As the page's sky does (nebulaSkyUnderlay paintSkyUnderlay): a sky that comes while one still fades in on show
+  // waits for it to end, so the 8-bit composite's floor is the sky under it at every moment.
+  if (want && !rig.skyTarget.equals(want) && (rig.skyHue >= 1 || rig.inside <= 0)) {
     rig.skyTarget.copy(want)
     rig.skyFrom.copy(rig.skyColour)
     rig.skyHue = rig.inside > 0 ? 0 : 1
@@ -670,6 +678,8 @@ export function drawNebulaBuffer(
       gl.render(mesh, camera)
     }
     rig.drawnFor = camera
+    // The composites read the chunk mask along their sight lines: from this frame's camera, as the puffs were drawn.
+    viewChunkMask(sharedChunkMask(), camera.matrixWorld)
   } finally {
     camera.layers.disable(NEBULA_LAYER)
     gl.setRenderTarget(was)

@@ -114,7 +114,7 @@
  */
 
 import { create } from 'zustand'
-import { ownStand, samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
+import { cancelWaitingMoves, ownStand, samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
 import { copyLinedUp, movable, movingId, onSwitchHandBack, pendingCorner, placingCopy, positionOf, useShards, type DeployPending } from './useShards'
 import { useWorkshop } from './useWorkshop'
 import { deployPoint, placedStep, placedStepOf, shardDeployPoint } from '../lib/space'
@@ -332,6 +332,8 @@ export const useBuilder = create<BuilderState>((set, get) => ({
   },
 
   enter: (via = 'build') => {
+    // Into BUILD: a move of yours waiting on THE DRAIN is called off, as it is entering a VIEW.
+    cancelWaitingMoves()
     if (get().active) return
     // Region mode is a VIEW tool: BUILD ends it (arkinox, 2026-11-11).
     useRegion.getState().exit()

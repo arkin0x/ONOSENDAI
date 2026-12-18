@@ -167,7 +167,7 @@ import { clampAxis, stepFor, type AxisDirection, type AxisName, type Position } 
 import { WORLD_DOWN, atHeight, heightOf, raised, sameDir, upOf, viewDown } from '../lib/walkDown'
 import { SIGNER_ASKS_SPENT_MESSAGE, abortQuietStep, cancelWaitingMoves, capSignerAsks, drainShouldYield, drainSignerAsks, drainYieldOver, lastSigningFailure, quietStepAborts, type MovePlan } from './useCyberspace'
 import { AIM_CHANGED_MESSAGE, CATCHING_UP_MESSAGE, CATCH_UP_STUCK_MESSAGE, CHAIN_SYNC_MESSAGE, CHECKING_RELAYS_MESSAGE, HEAD_RETRYING_MESSAGE, HEAD_UNCONFIRMED_MESSAGE, HEAD_UNCONFIRMED_SIGNER_MESSAGE, MAX_COMPUTE_HEIGHT, OTHER_TAB_SAVING_MESSAGE, PLANE_WAITS_FALL, PLANE_WAITS_STEP, ROWS_DOWN_MESSAGE, ROWS_WIPED_MESSAGE, WAITING_SIGNER_MESSAGE, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace, type ProofState } from './useCyberspace'
-import { SIGNER_GONE_MESSAGE, SIGNER_STUCK_MESSAGE, SIGNING_FAILED_PREFIX, bigSilenceWords, signerRefused } from '../lib/signWithin'
+import { SIGNER_GONE_MESSAGE, SIGNER_STUCK_MESSAGE, SIGNING_FAILED_PREFIX, bigSilenceWords, signerOtherAccount, signerRefused } from '../lib/signWithin'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { STEP_DOWN_MAX, STEP_UP_MAX, bodyRise, standing, walkStep, type WalkStep } from './walkStep'
 import { walkerBody } from './walkBody'
@@ -3736,6 +3736,8 @@ export type DrainVerdict = 'retry' | 'park' | 'declined' | 'refused'
 export function drainVerdict(said: string | null | undefined, signerRetries: number, asks: number, retries: number): DrainVerdict {
   if (said === SIGNER_ASKS_SPENT_MESSAGE || said === `${SIGNING_FAILED_PREFIX}${SIGNER_ASKS_SPENT_MESSAGE}`) return 'park'
   if (typeof said === 'string' && said.startsWith(SIGNING_FAILED_PREFIX) && signerRefused(said)) return 'declined'
+  // The signer on another account: a second ask would only be refused the same way. Parked until it is switched back.
+  if (typeof said === 'string' && signerOtherAccount(said)) return 'park'
   if (isSignerWord(said)) return signerRetries >= 1 || asks >= DRAIN_STEP_ASKS ? 'park' : 'retry'
   if (said !== undefined && !passing(said)) return 'refused'
   if (asks >= DRAIN_STEP_ASKS || retries >= DRAIN_RETRY_LIMIT) return 'park'

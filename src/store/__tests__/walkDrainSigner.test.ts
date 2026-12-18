@@ -65,7 +65,7 @@ vi.mock('../../lib/relay', async (orig) => {
 })
 
 import { newShard, type ShardModel } from 'sno-core/shards'
-import { shownProof, useCyberspace } from '../useCyberspace'
+import { afterDrainStep, shownProof, useCyberspace } from '../useCyberspace'
 import { SIGN_PATIENCE_MS } from '../../lib/signWithin'
 import { viewSlotStops } from '../viewToggle'
 import { tickFall, useWalk } from '../useWalk'
@@ -454,5 +454,71 @@ describe('a remote signer and THE DRAIN', () => {
     await d
     await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(second))
     expect(firstBreak(buildChain(useCyberspace.getState().events, useCyberspace.getState().identity.pubkey))).toBeNull()
+  })
+
+  /** The drain's step under way with its signature asked of a signer that never answers, and a HOP of yours waiting on it. */
+  async function hopWaiting(): Promise<{ pressed: Promise<void>; aim: Position }> {
+    await bunkerWalk()
+    bunker.mode = 'hang'
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    void useCyberspace.getState().applyProofMessage(done(posted[0]))
+    await settle()
+    const here = useCyberspace.getState().standing!
+    const aim = { ...here, x: here.x + 9n }
+    useCyberspace.setState({ cursor: aim })
+    const pressed = useCyberspace.getState().commit()
+    await settle()
+    expect(shownProof(useCyberspace.getState()).status).toBe('computing')
+    return { pressed, aim }
+  }
+
+  it('an identity switched to while a HOP of yours waits: the HOP is called off, never signed as the new identity', async () => {
+    const { pressed, aim } = await hopWaiting()
+    const before = useCyberspace.getState().identity.pubkey
+    await useCyberspace.getState().useNewKey()
+    expect(useCyberspace.getState().identity.pubkey).not.toBe(before)
+    await expect(pressed).resolves.toBeUndefined()
+    for (let k = 0; k < 4; k++) { vi.advanceTimersByTime(SIGN_PATIENCE_MS + 1); await settle() }
+    expect(posted.every((p) => p.to.x !== aim.x)).toBe(true)
+  })
+
+  it('a waiting move goes only as the identity that pressed it, whatever switched it (afterDrainStep)', async () => {
+    await hopWaiting()
+    let went = false
+    const other = afterDrainStep(async () => { went = true })
+    await settle()
+    // The identity changes under it without switchTo (as a test can): still never goes.
+    useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: 'f'.repeat(64) } })
+    useCyberspace.getState().cancelPlan()
+    useCyberspace.setState({ quietProof: null })
+    await settle()
+    await expect(other).resolves.toBeUndefined()
+    expect(went).toBe(false)
+  })
+
+  it('into a VIEW or BUILD while a HOP of yours waits: the HOP is called off', async () => {
+    const { pressed, aim } = await hopWaiting()
+    switchMode('view')
+    await expect(pressed).resolves.toBeUndefined()
+    expect(shownProof(useCyberspace.getState()).status).not.toBe('computing')
+    bunker.mode = 'ok'
+    for (let k = 0; k < 4; k++) { vi.advanceTimersByTime(SIGN_PATIENCE_MS + 1); await settle() }
+    expect(posted.every((p) => p.to.x !== aim.x)).toBe(true)
+  })
+
+  it('a portal hop waiting on the drain keeps the plane it was pressed in: the plane switched meanwhile calls it off', async () => {
+    await hopWaiting()
+    useCyberspace.getState().cancel()
+    const here = useCyberspace.getState().standing!
+    const target = { ...here, x: here.x + 21n }
+    const plane = useCyberspace.getState().plane
+    const portal = useCyberspace.getState().hopTo(target, plane)
+    await settle()
+    useCyberspace.getState().togglePlane()
+    expect(useCyberspace.getState().plane).not.toBe(plane)
+    await expect(portal).resolves.toBeUndefined()
+    for (let k = 0; k < 4; k++) { vi.advanceTimersByTime(SIGN_PATIENCE_MS + 1); await settle() }
+    expect(posted.every((p) => p.to.x !== target.x)).toBe(true)
   })
 })

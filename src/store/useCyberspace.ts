@@ -6190,7 +6190,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     switchCount++
     // The rows a check covered were the old identity's.
     if (coveredFor !== signer.pubkey) { coveredByRows.clear(); coveredFor = null }
-    // Whatever was waiting to sign as the old identity ends without a word.
+    // Whatever was waiting to sign as the old identity ends without a word: moves of yours waiting on THE DRAIN too.
+    cancelWaitingMoves()
     chainEpoch++
     // A cloud flow in progress was signing as the old identity; it ends here.
     stopCloud()
@@ -7097,7 +7098,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (get().plane !== plane) return
     set({ cursor: { ...target } })
     // Aimed again when it goes: a hop waiting its turn behind THE DRAIN goes where it was pressed for.
-    await afterDrainStep(() => { set({ cursor: { ...target } }); return commitToward(null, true) })
+    await afterDrainStep(() => { set({ cursor: { ...target } }); return commitToward(null, true) }, { plane })
   },
 
   walkLane: (target) => walkLane(target),
@@ -9997,7 +9998,14 @@ export function drainYieldOver(): Promise<void> {
  * them all (drainShouldYield) rather than racing them with its next step.
  * Undefined when called off while waiting.
  */
-export async function afterDrainStep<T>(go: () => Promise<T>): Promise<T | undefined> {
+export async function afterDrainStep<T>(go: () => Promise<T>, opts: { plane?: Plane } = {}): Promise<T | undefined> {
+  // Who pressed it, and where: a move that waited goes only as that identity (never as one switched to meanwhile),
+  // and a portal's hop only in the plane it was pressed in.
+  const pressedBy = useCyberspace.getState().identity.pubkey
+  const stillSo = (): boolean => {
+    const s = useCyberspace.getState()
+    return s.identity.pubkey === pressedBy && (opts.plane === undefined || s.plane === opts.plane)
+  }
   drainYields++
   let release: (() => void) | null = null
   try {
@@ -10006,9 +10014,10 @@ export async function afterDrainStep<T>(go: () => Promise<T>): Promise<T | undef
       else {
         const ahead = moveLine
         moveLine = new Promise<void>((resolve) => { release = resolve })
-        if (!(await waitTurn(ahead))) return undefined
+        if (!(await waitTurn(ahead)) || !stillSo()) return undefined
       }
     }
+    if (!stillSo()) return undefined
     return await go()
   } finally {
     // The next in line goes once this one is over: landed, refused or stopped, not merely started (one proof at a time).
@@ -10056,7 +10065,10 @@ function waitTurn(ahead: Promise<void>): Promise<boolean> {
     const check = (): void => { if (quietDone && aheadDone) finish(true) }
     const callOff = (): void => finish(false)
     waiting.add(callOff)
+    // Into a VIEW, or out of one, while waiting: called off (a HOP is never pulled from a VIEW it was not pressed in).
+    const viewingAt = useCyberspace.getState().viewing()
     const off = useCyberspace.subscribe((st) => {
+      if (st.viewing() !== viewingAt) { finish(false); return }
       if (st.quietProof !== null || quietDone) return
       quietDone = true
       beforeWait = null

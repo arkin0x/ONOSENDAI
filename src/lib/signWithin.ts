@@ -84,15 +84,26 @@ export const IN_TRANSIT_WORDS = /All promises were rejected|No signer relay took
  * Whether a signing failure's words are the signer's own explicit refusal:
  * the person turned the request down (Amber's, a bunker's or an
  * extension's "rejected", "denied", "declined", "refused", "cancelled",
- * "not approved", or a prompt closed). A failure in transit, a reconnect
- * that failed, a session gone or any other error is not one: it is the
- * signer not there, not a no. `words` as signingFailed gives them, or the
- * signer's own.
+ * "not approved", "did not approve", "unauthorized", "not authorized", "not
+ * allowed", "dismissed", or a prompt closed). A failure in transit (an
+ * AggregateError, a connection refused, a socket or network error), a
+ * reconnect that failed, a session gone or any other error is not one: it
+ * is the signer not there, not a no. `words` as signingFailed gives them,
+ * or the signer's own.
  */
 export function signerRefused(words: string): boolean {
   const own = words.startsWith(SIGNING_FAILED_PREFIX) ? words.slice(SIGNING_FAILED_PREFIX.length) : words
-  if (IN_TRANSIT_WORDS.test(own)) return false
-  return /\b(?:reject(?:ed)?|den(?:y|ied)|declined?|refused?|cancell?ed|not approved|disapproved)\b|prompt (?:was )?closed/i.test(own)
+  if (IN_TRANSIT_WORDS.test(own) || NOT_THE_SIGNER_WORDS.test(own)) return false
+  return REFUSAL_WORDS.test(own)
+}
+/** The signer's own no. */
+const REFUSAL_WORDS = /\b(?:reject(?:ed)?|den(?:y|ied)|declined?|refused?|cancell?ed|not approved|disapproved|did not approve|didn't approve|unauthori[sz]ed|not authori[sz]ed|not allowed|dismissed)\b|prompt (?:was )?closed/i
+/** Words of a failure between here and the signer, which may say "refused" or "rejected" without the signer saying no. */
+const NOT_THE_SIGNER_WORDS = /AggregateError|connection (?:was )?refused|ECONNREFUSED|ECONNRESET|socket|websocket|network|fetch failed|timed? ?out|relay/i
+
+/** The signer holds another account than the identity that asked (signers.ts SignerAccountMismatch): asking it again changes nothing. */
+export function signerOtherAccount(words: string): boolean {
+  return /\bon a different account\b/i.test(words)
 }
 
 /**

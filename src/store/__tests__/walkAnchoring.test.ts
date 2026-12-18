@@ -764,17 +764,30 @@ describe('what the drain does after a step that did not land (drainVerdict)', ()
       'Signing failed: Signer connected but did not return its public key. Try the QR flow again.',
       'Signing failed: This signer was logged out on this device.',
       'Signing failed: The saved Nostr Connect session is invalid.',
-      'Signing failed: Your extension is now on a different account than the one logged in here. Switch it back, or log in again.',
       'Your signer did not answer. It may not handle messages this big. Make it smaller, or sign in with a key on this device.',
+      'Signing failed: connection refused',
+      'Signing failed: AggregateError: All promises were rejected',
+      'Signing failed: AggregateError: relay connection refused',
+      'Signing failed: WebSocket connection was refused',
     ]) {
       expect(signerRefused(words)).toBe(false)
       expect(drainVerdict(words, 0, 1, 0)).toBe('retry')
       expect(drainVerdict(words, 1, 1, 1)).toBe('park')
       expect(drainVerdict(words, 0, DRAIN_STEP_ASKS, 0)).toBe('park')
     }
-    for (const words of ['Signing failed: user rejected', 'Signing failed: Permission denied', 'Signing failed: User declined the request', 'Signing failed: Request refused', 'Signing failed: cancelled by user', 'Signing failed: Prompt was closed']) {
+    for (const words of ['Signing failed: user rejected', 'Signing failed: Permission denied', 'Signing failed: User declined the request', 'Signing failed: Request refused', 'Signing failed: cancelled by user', 'Signing failed: Prompt was closed', 'Signing failed: unauthorized', 'Signing failed: Not authorized to sign this kind', 'Signing failed: not allowed', 'Signing failed: The user did not approve', 'Signing failed: dismissed']) {
       expect(signerRefused(words)).toBe(true)
       expect(drainVerdict(words, 0, 1, 0)).toBe('declined')
+    }
+  })
+
+  it('a signer on another account: parked at once, never a second ask that would only be turned away the same way', () => {
+    for (const words of [
+      'Signing failed: Your signer is now on a different account than the one logged in here. Switch it back, or log in again.',
+      'Signing failed: Your extension is now on a different account than the one logged in here. Switch it back, or log in again.',
+    ]) {
+      expect(signerRefused(words)).toBe(false)
+      expect(drainVerdict(words, 0, 1, 0)).toBe('park')
     }
   })
 

@@ -416,21 +416,22 @@ describe("the chip's key (owner, 2026-12-14: clicking a shard must keep the lock
     await m.unmount()
   })
 
-  it('left alone under a dialog: a modal, the menu, or anything aria-modal (the FIELD SURVEY card)', async () => {
+  it('left alone under a dialog: a modal, or anything aria-modal (the FIELD SURVEY card); the MENU open beside it, Y opens it (review of #1334)', async () => {
     const m = await mount(createElement(ShardOfferLine))
     offerShard('tower', 'Tower')
     await settled()
     expect(offerChipDrawn()).toBe(true)
-    for (const layer of ['modal', 'menu'] as const) {
-      const off = registerEscape(layer, () => {})
-      expect(openOfferByKey(false), layer).toBe(false)
-      off()
-    }
+    const modal = registerEscape('modal', () => {})
+    expect(openOfferByKey(false)).toBe(false)
+    modal()
     const doc = (globalThis as { document?: unknown }).document
     ;(globalThis as { document?: unknown }).document = { querySelector: (q: string) => (q.includes('aria-modal') ? {} : null) }
     try { expect(openOfferByKey(false)).toBe(false) } finally { (globalThis as { document?: unknown }).document = doc }
     expect(selectSecret).not.toHaveBeenCalled()
     expect(useShardOffer.getState().offer).not.toBeNull()
+    const menu = registerEscape('menu', () => {})
+    try { expect(openOfferByKey(false)).toBe(true) } finally { menu() }
+    expect(selectSecret).toHaveBeenCalledWith('tower')
     clearShardOffer()
     expect(openOfferByKey(false)).toBe(false)
     await m.unmount()

@@ -23,7 +23,7 @@ import { useEffect, useRef } from 'react'
 import { ItemIcon } from './ItemIcon'
 import { clearShardOffer, installShardOfferTaps, offerWords, SHARD_OFFER_KEY, takeShardOffer, useShardOffer } from './shardOffer'
 import { useShards } from '../store/useShards'
-import { dialogOpen, KEEPS_LOOK, useEscape } from '../hooks/useEscape'
+import { KEEPS_LOOK, modalUp, useEscape } from '../hooks/useEscape'
 import { modeCardOpen } from '../hooks/useMouseLock'
 import { useCyberspace } from '../store/useCyberspace'
 import { useTv } from '../store/useTv'
@@ -49,14 +49,15 @@ export function offerChipDrawn(): boolean {
 /**
  * The offer's key pressed (terrain/TerrainView.tsx terrainKeys in MAIN, hooks/useKeyboard.ts elsewhere, both past the
  * tour): with a shard offered it opens that shard as the chip's click does, and a captured mouse stays captured (the
- * card's triangle works it then). Left alone, false: nothing offered, or a dialog up (the modal layer or the menu,
- * anything aria-modal, the FIELD SURVEY card among them), or a mode's own card (the bag, MAIN's placing cards), which
- * keep their own keys. The chips on the Escape stack never stop it (review of #1278: VIEW's bar, the ride's bar, BUILD's,
+ * card's triangle works it then). Left alone, false: nothing offered, or a dialog up (the modal layer, anything
+ * aria-modal, the FIELD SURVEY card among them), or a mode's own card (the bag, MAIN's placing cards), which keep their
+ * own keys. The MENU open beside the scene leaves the chip drawn, so it leaves the key too, as it does the portal's and
+ * the NEW BLUEPRINT chip's (review of #1334: else Y skipped the shard there and used an older offer). The chips on the Escape stack never stop it (review of #1278: VIEW's bar, the ride's bar, BUILD's,
  * NOW PLAYING and who is here are always up there). A field with the caret never gets here (its callers). A held key
  * opens once: its repeats are taken and do nothing. Only while the chip is drawn (offerChipDrawn).
  */
 export function openOfferByKey(repeat: boolean): boolean {
-  if (useShardOffer.getState().offer === null || !offerChipDrawn() || dialogOpen() || modeCardOpen()) return false
+  if (useShardOffer.getState().offer === null || !offerChipDrawn() || modalUp() || modeCardOpen()) return false
   if (typeof document !== 'undefined' && document.querySelector?.('[aria-modal="true"]')) return false
   if (!repeat) openOfferedShard()
   return true

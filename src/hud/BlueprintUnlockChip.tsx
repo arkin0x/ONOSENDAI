@@ -50,7 +50,7 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { useReducedMotion } from '../hooks/useReducedMotion'
-import { KEEPS_LOOK, dialogOpen, useEscape, useModalUp } from '../hooks/useEscape'
+import { KEEPS_LOOK, modalUp, useEscape, useModalUp } from '../hooks/useEscape'
 import { closeAndRecapture, modeCardOpen } from '../hooks/useMouseLock'
 import { sfx } from '../lib/sfx'
 import type { BlueprintCard } from '../lib/blueprint/blueprintDb'
@@ -161,11 +161,14 @@ let drawnChips = 0
 
 /**
  * The offer's key pressed with no shard offered (openOfferedByKey): the blueprint on the chip opens in the bag, as its
- * tap does. Left alone, false: no chip drawn, or a dialog, the menu or a mode's own card up (hud/ShardOfferChip.tsx
- * openOfferByKey, the same rule). A held key opens once.
+ * tap does. Left alone, false: no chip drawn, or a modal or a mode's own card (the bag) up. The key goes with the chip:
+ * whenever it is drawn, with its Y keycap, Y opens it. The MENU open beside the scene leaves the chip drawn, so it
+ * leaves the key too (owner, 2026-12-18: "Y doesn't actually open the blueprint. that's annoying": the key used to
+ * stop at the menu, as the shard's does, while the chip, which hides only under a modal, still showed Y). A held key
+ * opens once.
  */
 export function openUnlockByKey(repeat: boolean): boolean {
-  if (drawnChips <= 0 || dialogOpen() || modeCardOpen()) return false
+  if (drawnChips <= 0 || modalUp() || modeCardOpen()) return false
   if (typeof document !== 'undefined' && document.querySelector?.('[aria-modal="true"]')) return false
   const me = useCyberspace.getState().identity.pubkey
   const now = unlockOnScreen(useBlueprintUnlock.getState().queue, me, useBlueprints.getState().cards, seenOf(me))

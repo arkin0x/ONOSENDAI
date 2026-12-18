@@ -48,7 +48,7 @@
 import { samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
 import { dropViewReturns, useBuilder } from './useBuilder'
 import { copyLinedUp, useShards } from './useShards'
-import { useWalk } from './useWalk'
+import { afterWalkLands, useWalk } from './useWalk'
 import { regionAtOriginalSize, useRegion } from './useRegion'
 import { landFly, useViewFly, viewFollow } from '../lib/viewFly'
 import { askCameraSnap } from '../lib/cameraSnap'
@@ -248,6 +248,8 @@ export function switchMode(to: PadMode, opts?: { noFall?: boolean }): void {
   if (to === 'walk') { enterWalk(opts); return }
   if (to === 'terrain') { enterTerrainMode(); return }
   if (from === 'walk' || from === 'terrain') {
+    // The walk's last anchor lands first, then the switch (useWalk afterWalkLands): leaving never drops the walk since it.
+    if (afterWalkLands(() => switchMode(to, opts))) return
     if (!toHop(from)) return
     fromHop(to)
     return
@@ -471,6 +473,7 @@ export function enterWalk(opts?: { noFall?: boolean }): void {
   // From TERRAIN (which walks under WALK): TERRAIN ends first, and WALK goes back to TERRAIN, as it goes
   // back to any mode it was entered from (owner, 2026-11-30: it went back to HOP, which was not even on).
   if (from === 'terrain') {
+    if (afterWalkLands(() => enterWalk(opts))) return
     if (!toHop('terrain')) return
     useWalk.getState().enter(opts)
     if (useCyberspace.getState().walking) useWalk.setState({ from })
@@ -512,13 +515,18 @@ export const walkLeaves = (): number => leaves
 
 /**
  * Out of WALK, back to the mode it was entered from (backOf, the mode the
- * dim mode button names): the walk ends as leaving WALK always has (steps
- * not yet proved are dropped, what was signed stays), then VIEW, BUILD,
- * SCAN or TERRAIN comes back on at your avatar. TERRAIN keeps its own way
- * back from before the walk.
+ * dim mode button names): the walk's moves not yet on the chain land first
+ * (useWalk afterWalkLands; movement anchoring, 2026-12-18: a walk publishes
+ * every 10 s, so dropping them, as leaving WALK did before, lost up to ten
+ * seconds of walking), then the walk ends and VIEW, BUILD, SCAN or TERRAIN
+ * comes back on at your avatar; pressed again while it waits, it leaves at
+ * once, dropping what has not landed, as it always did. TERRAIN keeps its
+ * own way back from before the walk.
  */
 export function leaveWalk(): void {
   if (!rideOff()) return
+  // The walk's last anchor lands first (useWalk afterWalkLands), then the way back.
+  if (afterWalkLands(leaveWalk)) return
   leaves++
   const back = backOf('walk')
   const terrainFrom = useTerrain.getState().from
@@ -635,6 +643,7 @@ export function leaveTerrain(): void {
   // The mode the dim mode button names (backOf): where TERRAIN was entered from, while the list has it on.
   const back = backOf('terrain')
   if (back === 'walk') { void useTerrain.getState().exit({ keepWalking: true }); return }
+  if (afterWalkLands(leaveTerrain)) return
   if (!toHop('terrain')) return
   if (back !== 'hop' && back !== 'terrain') fromHop(back)
 }

@@ -823,7 +823,7 @@ describe('a hold publishes what the same taps publish', () => {
     expect(held).toEqual(tapped)
   })
 
-  it('FORWARD held, then RIGHT held with it on the pad for three beats: the same hops as a forward tap and four diagonal taps', async () => {
+  it('FORWARD held, then RIGHT held with it on the pad for three beats: the same hops as a forward tap and four diagonal taps (one, a turn no longer closing a segment)', async () => {
     const tapped = await run(() => {
       useWalk.getState().press('away')
       for (let k = 0; k < 4; k++) useWalk.getState().press('away', 1)
@@ -837,7 +837,8 @@ describe('a hold publishes what the same taps publish', () => {
       right.onPointerUp()
       fwd.onPointerUp()
     })
-    expect(tapped.ends).toEqual([[0, 0, -1], [4, 0, -5]])
+    // Movement anchoring D1: one straight hop to where you stopped, the line clear.
+    expect(tapped.ends).toEqual([[4, 0, -5]])
     expect(held).toEqual(tapped)
   })
 })

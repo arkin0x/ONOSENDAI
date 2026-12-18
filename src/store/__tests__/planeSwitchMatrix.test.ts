@@ -175,6 +175,9 @@ describe('the plane switched in every context', () => {
         useWalk.getState().settle()
         await vi.waitFor(() => expect(postProof).toHaveBeenCalledTimes(1))
         expect(vi.mocked(postProof).mock.calls[0][0]).toMatchObject({ plane: shown })
+        // That step's proof never lands here: the first way out waits for it (movement anchoring), the second leaves now.
+        leaveWalk()
+        expect(cs().walking).toBe(true)
       }
       leaveWalk()
       useCyberspace.setState({ proof: { ...cs().proof, status: 'idle' } })

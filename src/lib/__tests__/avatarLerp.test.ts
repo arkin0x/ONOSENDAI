@@ -4,7 +4,7 @@
  * there (arkinox, 2026-10-12).
  */
 import { describe, expect, it } from 'vitest'
-import { AVATAR_LERP_MS, AVATAR_SNAP_CELLS, AvatarLerp, MAX_GLIDE_STEP_MS, lerpRemaining, type Vec3 } from '../avatarLerp'
+import { AVATAR_GLIDE_MAX_MS, AVATAR_LERP_MS, AVATAR_SNAP_CELLS, AvatarLerp, MAX_GLIDE_STEP_MS, glideMsFor, lerpRemaining, type Vec3 } from '../avatarLerp'
 
 /** Where the avatar is drawn: its true place plus the glide's offset. */
 const drawnAt = (lerp: AvatarLerp, at: Vec3, now: number): Vec3 => {
@@ -202,5 +202,41 @@ describe('AvatarLerp: slow frames and a held start', () => {
     const lerp = new AvatarLerp({ catchUp: true })
     lerp.move(was, 1000, 400)
     expect(lerp.offset(1000 + 1000 / 60)[0]).toBeGreaterThan(was[0])
+  })
+})
+
+describe('a walk seen from outside (movement anchoring, 2026-12-18)', () => {
+  it('glideMsFor: a move that follows the one before within AVATAR_GLIDE_MAX_MS glides over the time between them; anything else, AVATAR_LERP_MS', () => {
+    expect(glideMsFor(null)).toBe(AVATAR_LERP_MS)
+    expect(glideMsFor(300)).toBe(AVATAR_LERP_MS)
+    expect(glideMsFor(10_000)).toBe(10_000)
+    expect(glideMsFor(AVATAR_GLIDE_MAX_MS)).toBe(AVATAR_GLIDE_MAX_MS)
+    // A hop after a minute standing still is a hop, not a ten-minute crawl.
+    expect(glideMsFor(60_000)).toBe(AVATAR_LERP_MS)
+    expect(glideMsFor(Number.NaN)).toBe(AVATAR_LERP_MS)
+  })
+
+  it('a long glide goes at an even pace and arrives as the next move would come, never a dash and a wait', () => {
+    const lerp = new AvatarLerp()
+    const at: Vec3 = [0, 0, 0]
+    lerp.move([-40, 0, 0], 0, 0, 10_000)
+    frames(lerp, 0, 2_500)
+    expect(drawnAt(lerp, at, 2_500)[0]).toBeCloseTo(-30, 0)
+    frames(lerp, 2_500, 5_000)
+    expect(drawnAt(lerp, at, 5_000)[0]).toBeCloseTo(-20, 0)
+    expect(lerp.moving(5_000)).toBe(true)
+    frames(lerp, 5_000, 10_000)
+    expect(drawnAt(lerp, at, 10_000)).toEqual([0, 0, 0])
+  })
+
+  it('a new move mid-glide starts from where the avatar is drawn: the trail never jumps', () => {
+    const lerp = new AvatarLerp()
+    lerp.move([-40, 0, 0], 0, 0, 10_000)
+    frames(lerp, 0, 5_000)
+    const before = drawnAt(lerp, [0, 0, 0], 5_000)
+    // The next anchor comes in 40 further on: the avatar's true place jumps by 40, its drawn place does not.
+    lerp.move([-40, 0, 0], 5_000, 5_000, 10_000)
+    const after = drawnAt(lerp, [40, 0, 0], 5_000)
+    expect(after[0]).toBeCloseTo(before[0], 6)
   })
 })

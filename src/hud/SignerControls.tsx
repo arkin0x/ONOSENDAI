@@ -31,6 +31,7 @@ import { create } from 'zustand'
 import { nip19 } from 'nostr-tools'
 import { LogOut, QrCode, Radio, Unplug } from 'lucide-react'
 import { LOGOUT_UNKEPT, useCyberspace } from '../store/useCyberspace'
+import { flushWalk } from '../store/useWalk'
 import { activityOf, agoWords, signerHealth, useSignerActivity, type SignerActivity } from '../lib/signerActivity'
 import { listHeld } from '../lib/identitiesDb'
 import { ConfirmModal } from './ConfirmModal'
@@ -250,7 +251,8 @@ function LogoutConfirm(): JSX.Element {
     if (busy) return
     setBusy(true)
     let why: string | null = null
-    try { why = await useCyberspace.getState().logOut() } finally { setBusy(false) }
+    // The walk's last anchor lands first, under the key that walked it (useWalk flushWalk; movement anchoring, 2026-12-18).
+    try { await flushWalk(); why = await useCyberspace.getState().logOut() } finally { setBusy(false) }
     if (why) setRefused(why)
     else useSignerUi.getState().close()
   }

@@ -28,14 +28,16 @@ interface PersonProps {
   pubkey: string
   center: [number, number, number]
   position: Present['position']
+  /** When the action that put them there was signed (Person `lastActive`): a walk's moves glide over the time between them. */
+  movedAt: number
   place: (p: Present['position']) => [number, number, number]
   spawned: boolean
 }
 
-function Person({ pubkey, center, position, place, spawned }: PersonProps): JSX.Element {
+function Person({ pubkey, center, position, movedAt, place, spawned }: PersonProps): JSX.Element {
   const profile = useProfile(pubkey)
   const text = (profile?.name ?? `${pubkey.slice(0, 8)}…`).toUpperCase()
-  return <OtherAvatar pubkey={pubkey} color={targetColor(pubkey)} center={center} position={position} place={place} spawned={spawned} label={text} labelOpacity={0.6} />
+  return <OtherAvatar pubkey={pubkey} color={targetColor(pubkey)} center={center} position={position} movedAt={movedAt} place={place} spawned={spawned} label={text} labelOpacity={0.6} />
 }
 
 export function PresenceAvatars({ axes }: { axes: ViewAxes }): JSX.Element | null {
@@ -77,7 +79,7 @@ export function PresenceAvatars({ axes }: { axes: ViewAxes }): JSX.Element | nul
   return (
     <>
       {near.map((p) => (
-        <Person key={p.pubkey} pubkey={p.pubkey} center={p.centre} position={p.position} place={place} spawned={p.type === 'spawn'} />
+        <Person key={p.pubkey} pubkey={p.pubkey} center={p.centre} position={p.position} movedAt={p.lastActive} place={place} spawned={p.type === 'spawn'} />
       ))}
     </>
   )

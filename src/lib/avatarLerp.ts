@@ -20,6 +20,8 @@
  * glide survives you moving mid-flight.
  */
 
+import { ANCHOR_EVERY_MS } from './walkAnchor'
+
 /**
  * How long one avatar move takes to draw, in milliseconds. The knob to turn.
  *
@@ -53,6 +55,31 @@ export const MAX_GLIDE_STEP_MS = 100
 export type Vec3 = [number, number, number]
 
 /**
+ * The longest a glide is drawn over, ms: the time between two movement
+ * actions of a walk that keeps moving (lib/walkAnchor.ts ANCHOR_EVERY_MS,
+ * 10 s) and a little more, since a walk's actions are signed to the second.
+ */
+export const AVATAR_GLIDE_MAX_MS = ANCHOR_EVERY_MS + 1_000
+
+/**
+ * How long another avatar's move is drawn over, ms (movement anchoring,
+ * arkinox, RULED 2026-12-18). A walk publishes a movement action when it
+ * stops, every 10 s while it keeps moving and at walls, so a walk seen from
+ * outside is a few long moves instead of a hop every second and a half.
+ * Drawn in AVATAR_LERP_MS each, a walker would dash 10 s of walking in 0.6 s
+ * and stand still for nine: a move that follows the one before it within
+ * AVATAR_GLIDE_MAX_MS is drawn over the time between the two (`sinceMs`,
+ * their signing times apart), at an even pace, so the walk is seen at about
+ * the pace it was walked and arrives as the next comes in. Anything else,
+ * a hop after a while standing still or the first move seen, is the usual
+ * AVATAR_LERP_MS glide.
+ */
+export function glideMsFor(sinceMs: number | null): number {
+  if (sinceMs === null || !Number.isFinite(sinceMs) || sinceMs <= AVATAR_LERP_MS || sinceMs > AVATAR_GLIDE_MAX_MS) return AVATAR_LERP_MS
+  return sinceMs
+}
+
+/**
  * The share of a move still to go at `t` (0 at the start, 1 at the end):
  * 1 down to 0, eased out (cubic), so the avatar leaves briskly and settles
  * onto its destination rather than stopping dead on it.
@@ -68,6 +95,8 @@ export function lerpRemaining(t: number): number {
 export class AvatarLerp {
   private from: Vec3 = [0, 0, 0]
   private startedAt: number | null = null
+  /** How long this glide takes, ms: AVATAR_LERP_MS, or longer for a walk seen from outside (glideMsFor), drawn at an even pace. */
+  private ms = AVATAR_LERP_MS
   /** When the glide was last looked at (a frame drew it), to tell a late frame (MAX_GLIDE_STEP_MS). */
   private lastAt: number | null = null
   /** Whether a late frame holds the glide back (MAX_GLIDE_STEP_MS) rather than skipping it. */
@@ -84,15 +113,18 @@ export class AvatarLerp {
    * cells). A move that lands mid-glide starts from wherever the avatar is
    * drawn right now, so a quick run of moves never jumps. `startAt`, when
    * later than `now`, holds the avatar where it was until then (the camera is
-   * still easing into place for it: lib/hopStage.ts holdGlide).
+   * still easing into place for it: lib/hopStage.ts holdGlide). `ms`, how
+   * long it takes (glideMsFor): past AVATAR_LERP_MS it goes at an even pace,
+   * as a walk does, rather than eased out.
    */
-  move(was: Vec3, now: number, startAt: number = now): void {
+  move(was: Vec3, now: number, startAt: number = now, ms: number = AVATAR_LERP_MS): void {
     const cur = this.offset(now)
     const x = cur[0] + was[0], y = cur[1] + was[1], z = cur[2] + was[2]
     if ((x === 0 && y === 0 && z === 0) || Math.hypot(x, y, z) > AVATAR_SNAP_CELLS) { this.clear(); return }
     this.from = [x, y, z]
     this.startedAt = Math.max(now, startAt)
     this.lastAt = now
+    this.ms = Math.max(AVATAR_LERP_MS, ms)
   }
 
   /**
@@ -129,7 +161,7 @@ export class AvatarLerp {
   /** Whether a glide is under way, or held to start, at `now`. */
   moving(now: number): boolean {
     this.advance(now)
-    return this.startedAt !== null && now - this.startedAt < AVATAR_LERP_MS
+    return this.startedAt !== null && now - this.startedAt < this.ms
   }
 
   /**
@@ -139,7 +171,9 @@ export class AvatarLerp {
   offset(now: number, out: Vec3 = [0, 0, 0]): Vec3 {
     if (this.startedAt === null) { out[0] = 0; out[1] = 0; out[2] = 0; return out }
     this.advance(now)
-    const k = lerpRemaining((now - this.startedAt) / AVATAR_LERP_MS)
+    const t = (now - this.startedAt) / this.ms
+    // An even pace for a long glide (a walk seen from outside), eased out for the usual one.
+    const k = this.ms > AVATAR_LERP_MS ? Math.max(0, Math.min(1, 1 - t)) : lerpRemaining(t)
     if (k === 0) this.clear()
     out[0] = this.from[0] * k + 0
     out[1] = this.from[1] * k + 0

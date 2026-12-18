@@ -1,6 +1,7 @@
 /**
- * walk.test.ts - WALK shows every press at once, makes one move of presses in
- * one direction (a segment closed by a turn, by stillness or by its cost),
+ * walk.test.ts - WALK shows every press at once, makes one move of presses
+ * (a segment closed by stillness, every ANCHOR_EVERY_MS, at a wall or by its
+ * cost; a turn no longer closes one, movement anchoring 2026-12-18),
  * proves the segments in order, each from where the last one landed, and
  * stops the whole walk, back at the real head, the moment one does not land.
  */
@@ -32,6 +33,7 @@ vi.mock('../../lib/calibration', async (orig) => {
 
 import { useCyberspace, walkBusyLabel, WALK_LONG_STEP_MS } from '../useCyberspace'
 import { losingSync, segmentAffordable, SYNC_WARN_AT, WALK_SETTLE_MS, useWalk } from '../useWalk'
+import { ANCHOR_EVERY_MS } from '../../lib/walkAnchor'
 import { eventsAhead } from '../walkAhead'
 import { useCalibration } from '../../lib/calibration'
 import { useToast } from '../useToast'
@@ -92,10 +94,56 @@ describe('WALK', () => {
     expect(useCyberspace.getState().events).toHaveLength(2)
   })
 
-  it('a turn closes the segment: it goes to be proved and the new direction starts the next', async () => {
+  it('a turn does not close the segment: one straight hop to where you are, while the line to it is clear (movement anchoring D1)', async () => {
     const start = { ...useCyberspace.getState().position }
     useWalk.getState().press('right')
     useWalk.getState().press('right')
+    useWalk.getState().press('up')
+    useWalk.getState().press('up')
+    const w = useWalk.getState()
+    expect(w.queue).toEqual([])
+    expect(w.open!.from).toEqual(start)
+    expect(useCyberspace.getState().cursor).toEqual(w.open!.end)
+    useWalk.getState().settle()
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    // One diagonal hop for four presses round a corner.
+    expect(posted[0].from).toEqual(start)
+    expect(posted[0].to).toEqual(w.open!.end)
+    await land()
+    expect(useCyberspace.getState().position).toEqual(w.open!.end)
+    expect(useCyberspace.getState().events).toHaveLength(2)
+  })
+
+  it('a walk that keeps moving closes its segment every ANCHOR_EVERY_MS: it goes to be proved and the next starts where it ended', async () => {
+    let t = 1_000_000
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => t)
+    try {
+      const start = { ...useCyberspace.getState().position }
+      useWalk.getState().press('right')
+      useWalk.getState().press('right')
+      t += ANCHOR_EVERY_MS - 1
+      useWalk.getState().press('up')
+      expect(useWalk.getState().queue).toEqual([])
+      t += 1
+      useWalk.getState().press('up')
+      const { queue, open, behind } = useWalk.getState()
+      expect(queue).toHaveLength(1)
+      expect(behind).toBe(1)
+      expect(open!.from).toEqual(queue[0])
+      expect(useCyberspace.getState().cursor).toEqual(open!.end)
+      await vi.waitFor(() => expect(posted).toHaveLength(1))
+      expect(posted[0].from).toEqual(start)
+      expect(posted[0].to).toEqual(queue[0])
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('two segments, proved in order, each from where the last one landed', async () => {
+    const start = { ...useCyberspace.getState().position }
+    useWalk.getState().press('right')
+    useWalk.getState().press('right')
+    useWalk.getState().settle()
     useWalk.getState().press('up')
     const { queue, open, behind } = useWalk.getState()
     expect(queue).toHaveLength(1)
@@ -154,16 +202,17 @@ describe('WALK', () => {
     }
   })
 
-  it('counts events ahead for LOSING SYNC: a long straight walk is one and never warns, quick turns do', () => {
-    for (let i = 0; i < 6; i++) useWalk.getState().press('right')
+  it('counts events ahead for LOSING SYNC: a long walk, turns and all, is one and never warns, stop-and-go does', () => {
+    for (let i = 0; i < 6; i++) useWalk.getState().press(i % 2 === 0 ? 'up' : 'right')
     expect(useWalk.getState().behind).toBe(0)
     expect(eventsAhead()).toBe(1)
     expect(losingSync(eventsAhead())).toBe(false)
-    // Each turn closes a segment: with the open one, 14 ahead is still quiet, 15 shows it (2026-11-17).
-    for (let i = 0; i < 13; i++) useWalk.getState().press(i % 2 === 0 ? 'up' : 'right')
+    // Each stop closes a segment: with the open one, 14 ahead is still quiet, 15 shows it (2026-11-17).
+    for (let i = 0; i < 13; i++) { useWalk.getState().settle(); useWalk.getState().press(i % 2 === 0 ? 'up' : 'right') }
     expect(useWalk.getState().behind).toBe(13)
     expect(eventsAhead()).toBe(14)
     expect(losingSync(eventsAhead())).toBe(false)
+    useWalk.getState().settle()
     useWalk.getState().press('right')
     expect(useWalk.getState().behind).toBe(14)
     expect(eventsAhead()).toBe(15)
@@ -179,7 +228,9 @@ describe('WALK', () => {
 
   it('a move that does not land stops the walk and brings the view back to the real head, keeping what was signed', async () => {
     useWalk.getState().press('right')
+    useWalk.getState().settle()
     useWalk.getState().press('up')
+    useWalk.getState().settle()
     useWalk.getState().press('right')
     useWalk.getState().settle()
     await vi.waitFor(() => expect(posted).toHaveLength(1))
@@ -209,8 +260,9 @@ describe('WALK', () => {
   })
 
   it('a step whose proof runs long says how far it has got on the WALK button; a short one says nothing (2026-12-06: a 16 s step at block 101)', async () => {
-    // A turn: the first segment goes to be proved, the second waits behind it.
+    // A stop: the first segment goes to be proved, the second waits behind it.
     useWalk.getState().press('right')
+    useWalk.getState().settle()
     useWalk.getState().press('up')
     useWalk.getState().settle()
     await vi.waitFor(() => expect(posted).toHaveLength(1))
@@ -238,6 +290,7 @@ describe('WALK', () => {
   it('STOP drops the queue and the open segment and cancels the move in flight', async () => {
     const start = { ...useCyberspace.getState().position }
     useWalk.getState().press('up')
+    useWalk.getState().settle()
     useWalk.getState().press('right')
     await vi.waitFor(() => expect(posted).toHaveLength(1))
     expect(useWalk.getState().open).not.toBeNull()

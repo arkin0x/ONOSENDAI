@@ -837,6 +837,72 @@ export function bodySweep(base: Position, q: readonly number[], d: readonly numb
   return best
 }
 
+/**
+ * Why a straight line between two gibsons is not clear (sightLine): the wall
+ * it meets, or that a wall it may meet is still being built (`wait`), which
+ * is never taken for clear.
+ */
+export interface SightBlock { by: WallItem | null; wait: boolean }
+
+/**
+ * Whether the straight segment from the middle of gibson `from` to the
+ * middle of gibson `to` crosses a face among `items` that stops a walker
+ * (DECK-0003 §1.12, "What crossing means"): what movement anchoring asks
+ * before one published hop stands for a stretch of walking (store/useWalk.ts
+ * anchoring; arkinox, RULED 2026-12-18 D3: line-of-sight anchors only). Null
+ * when it is clear, else why not.
+ *
+ * Both ends are places the walker stood, each put there by WALK's own step
+ * rules (stepLimit, walkStep: a floor in the walker's own plane included),
+ * so a face touching either end within the measure's tolerance is not a
+ * crossing; everything between is, edges and corners included (sweepHit,
+ * EDGE_SLACK). A face the segment lies in is never crossed (sweepHit's
+ * parallel test). Exactly the faces WALK holds a walker at: every shard and
+ * placed object in reach, cut at its region where it is drawn, the field's
+ * blocks, a door's look; a door slab the walker is held inside (`inside`) is
+ * left out, as bodySweep leaves it. `skip` as stepLimit's (a ride's hops are
+ * asked without the moving objects that carried it). A shard whose region the
+ * segment's box cannot enter is passed by in exact bigint gibsons before any
+ * float is made; one still on its way answers `wait`.
+ */
+export function sightLine(from: Position, to: Position, items: readonly WallItem[], skip: WallSkip = null): SightBlock | null {
+  const d: [number, number, number] = [Number(to.x - from.x), Number(to.y - from.y), Number(to.z - from.z)]
+  const len = Math.hypot(d[0], d[1], d[2])
+  if (!(len > 0)) return null
+  const lo: Position = { x: from.x < to.x ? from.x : to.x, y: from.y < to.y ? from.y : to.y, z: from.z < to.z ? from.z : to.z }
+  const hi: Position = { x: from.x > to.x ? from.x : to.x, y: from.y > to.y ? from.y : to.y, z: from.z > to.z ? from.z : to.z }
+  // Only the shards whose walls' box comes within the segment's box (wallsNear), a gibson round it.
+  const close = wallsNear(items, from, [Math.min(0, d[0]) - 1, Math.min(0, d[1]) - 1, Math.min(0, d[2]) - 1], [Math.max(0, d[0]) + 1, Math.max(0, d[1]) + 1, Math.max(0, d[2]) + 1], Math.ceil(len))
+  const count = close ? close.list.length : items.length
+  let wait = false
+  for (let k = 0; k < count; k++) {
+    const w = items[close ? close.list[k] : k]
+    if (w.inside) continue
+    if (!regionMeets(w, lo, hi)) continue
+    // Measured without a moving object (WallSkip), as stepLimit's: a moving shard whole, a moving part's placements alone.
+    if (skip !== null && skip !== 'moving' && skip.host === undefined && skip.key === w.key) continue
+    const e = entryFor(w)
+    if (e.first) { wait = true; continue }
+    if (!e.reach) continue
+    const skipPart = skip === null ? SKIP_NONE : skip === 'moving' ? SKIP_MOVERS : skip.host === w.key ? e.movers.findIndex((v) => v.item.key === skip.key) : SKIP_NONE
+    const g = 2 ** w.shard.unit
+    const tol = tolerance(e, g, BigInt(Math.ceil(len)))
+    const { at: wat, clip } = placeOf(e)
+    // Whole gibsons first: a shard whose walls are further than the segment's box, by its tolerance, is passed by.
+    const pad = BigInt(Math.ceil(tol))
+    const rlo = e.reach.lo, rhi = e.reach.hi
+    if ((['x', 'y', 'z'] as const).some((a) => hi[a] - wat[a] < rlo[a] - pad || lo[a] - wat[a] > rhi[a] + pad)) continue
+    const off = { x: from.x - wat.x, y: from.y - wat.y, z: from.z - wat.z }
+    const o: [number, number, number] = [Number(off.x) / g, Number(off.y) / g, -Number(off.z) / g]
+    const dv: [number, number, number] = [d[0] / g, d[1] / g, -d[2] / g]
+    // Within `tol` of either end is the end itself (the doc above), never a crossing.
+    const edge = tol / len
+    const h = sweepHit(e.mesh, o, dv, edge, clip, skipPart)
+    if (h && h.s < 1 - edge) return { by: h.mover >= 0 ? e.movers[h.mover]?.item ?? w : w, wait: false }
+  }
+  return wait ? { by: null, wait: true } : null
+}
+
 /** A moving face that swept across the walker since the last frame (pushesAt): whose it is, and how far its surface moved there, cyberspace gibsons. */
 export interface Push { by: WallItem; d: [number, number, number]; dt: number }
 

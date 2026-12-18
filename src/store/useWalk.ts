@@ -8,15 +8,29 @@
  * set to where the step will land, so the press feels like a step and not
  * like a wait.
  *
- * Presses in one direction make one move, not one each (arkinox,
- * 2026-10-13). While you keep walking the same way, each press extends one
- * open segment and the view goes to its new end at once; the segment closes,
- * and is queued to be proved, when you turn, when you have been still for
- * WALK_SETTLE_MS, or when one more step would make it cost more than about
- * WALK_SEGMENT_BUDGET_MS of this machine's compute (segmentAffordable). A
- * hop's cost is path-independent (the per-axis LCA of its two ends), so the
- * one straight hop is never dearer than the steps it replaces, and a long
- * straight walk is a few hops instead of a proof per press.
+ * Presses make one move, not one each (arkinox, 2026-10-13). While you keep
+ * walking, each press extends one open segment, a straight hop from where the
+ * walk was last published to where you are, and the view goes to its new end
+ * at once. MOVEMENT ANCHORING (arkinox, RULED 2026-12-18, D1 and D3; until
+ * then a turn closed the segment too, an action every 1.3 to 1.8 s): the
+ * segment closes, and is queued to be proved, only
+ *
+ * | When | Where it closes |
+ * |---|---|
+ * | you have been still for WALK_SETTLE_MS (a stop) | where you stand |
+ * | it has been open ANCHOR_EVERY_MS (10 s) of walking | where you were at the step before |
+ * | the straight line from its start to the next step would cross a wall (store/walkWalls.ts sightLine, DECK-0003 §1.12) | at the last point the line still reached clear: the step before |
+ * | one more step would make it cost more than about WALK_SEGMENT_BUDGET_MS of this machine's compute (segmentAffordable), or past h12 (withinWalkHop) | the step before |
+ *
+ * A single step whose own line is not clear (a diagonal past a wall's corner,
+ * a stair's riser, off a ledge's edge) is published round the corner, one
+ * axis at a time (lib/walkAnchor.ts splitStep). A fall and a ride are
+ * published the same way at their end, as few hops as clear lines allow
+ * along the way they went (anchorPath). A hop's cost is path-independent
+ * (the per-axis LCA of its two ends), so the one straight hop is never dearer
+ * than the steps it replaces. Leaving WALK, BOARD, LOG OUT and a page put away
+ * land the open segment first (afterWalkLands, flushWalk, flushOnHide, the
+ * tail), so ten seconds of walking are never dropped.
  *
  * Closed segments queue. Each is proved from where the one before it will
  * land, naming that one's event as its previous, and they go down the store's
@@ -78,17 +92,17 @@
  *
  * | What happens | What the chain gets |
  * |---|---|
- * | a press walks you off a floor (higher than a step-down) | that press's segment closes where you step off, a normal hop, proved now; the fall starts there |
+ * | a press walks you off a floor (higher than a step-down), or a jump | the open segment closes where you leave the floor, a normal hop, proved now; the fall starts there |
  * | the fall | nothing: an animation on this device at WALK_GRAVITY, with the geometry the walls knew when it began |
- * | (A) it lands on a floor that holds you | one hop, from where it left off to the landing |
- * | (B) a press moves you in mid-air, the way you face as on the ground (a diagonal included) | one hop to that mid-air point; the fall goes on from there |
+ * | (A) it lands on a floor that holds you | as few hops as clear lines allow from where it left off, along the way it went (anchorPath; movement anchoring): one, while the straight line to the landing is clear |
+ * | (B) a press moves you in mid-air, the way you face as on the ground (a diagonal included) | nothing of its own: a point the fall went by, a hop's end only where the line past it is not clear |
  * | (C) it reaches the last gibson a hop can afford | one hop there, and you hover (Hard Mode Gravity only: see below) |
  * | (D) gravity goes off mid-fall | one hop to where you are, and you float |
  * | Up (Space, R, the pad's JUMP) standing | a jump of 5 (JUMP_HEIGHT): back where it left, nothing; anywhere else, as a fall |
  * | (F) a fresh JUMP press in the air: falling, after a jump, or in a bounce's arc | a double jump of 3 (DOUBLE_JUMP_HEIGHT) from where you are, never lowering the arc, once until the next landing (a bounce's included): nothing of its own, the arc just goes on; where it comes down is published as any fall's landing |
  * | Down, or a held Up off a floor | nothing: no flying |
  * | (E) a landing on a face with `bounce` (EXPERIMENTAL, lib/walkBounce.ts) | the landing's hop, only when it is somewhere new: one hop straight from the landing before it, however you steered in the air, while that hop is affordable (else the steer points, as (B)); the launch is the next arc of the same fall, so bouncing in place makes nothing. Down just before the landing absorbs it: it lands as (A) |
- * | riding a moving object (an `anim` that moves without turning: the ride, below) | nothing while in contact; ONE hop from the boarding spot when contact ends; nothing at all when STOP or a switch out of WALK cancels it (back on the boarding spot) |
+ * | riding a moving object (an `anim` that moves without turning: the ride, below) | nothing while in contact; from the boarding spot when contact ends, as few hops as clear lines allow along the way it carried you (one, unless the straight line crosses a still wall); nothing at all when STOP or a switch out of WALK cancels it (back on the boarding spot) |
  * | (E) a step up onto a fixed-height bounce pad, or any arrival onto a springboard (a level walk onto a flush pad included) | the walk segment closes there, a normal hop, and the launch is a jump from it: bouncing back onto the pad makes nothing more. A "reflect" pad does nothing on arrival, springboard or not: it fell from nowhere. Down just before absorbs it |
  *
  * NOTHING TO CATCH YOU (arkinox, 2026-11-22: "when you have gravity on, and
@@ -149,7 +163,7 @@ import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { STEP_DOWN_MAX, STEP_UP_MAX, bodyRise, standing, walkStep, type WalkStep } from './walkStep'
 import { walkerBody } from './walkBody'
 import { planWalkMove, walkHeading, type Stepper, type WalkHeading } from '../lib/walkSlide'
-import { WALKER_HALF_WIDTH, anyBounce, bodyItems, bodySweep, carEncloses, carMatrix, carMatrixAt, carMotion, carMove, carNear, carOf, carPrevMatrix, floorPad, movesWalkers, movingEncloses, movingNear, pushesAt, setWallTime, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallMotionGen, wallsBuilt, wallsMove, warmWalls, type Push, type WallItem, type WallSkip } from './walkWalls'
+import { WALKER_HALF_WIDTH, anyBounce, bodyItems, bodySweep, sightLine, carEncloses, carMatrix, carMatrixAt, carMotion, carMove, carNear, carOf, carPrevMatrix, floorPad, movesWalkers, movingEncloses, movingNear, pushesAt, setWallTime, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallMotionGen, wallsBuilt, wallsMove, warmWalls, type Push, type WallItem, type WallSkip } from './walkWalls'
 import { worldNow } from '../lib/worldClock'
 import { longestCycle, wallClock } from '../lib/walkMotion'
 import { DOUBLE_JUMP_SPEED, JUMP_HEIGHT, JUMP_SPEED, WALK_GRAVITY, arcApex, arcHeight, arcPeak, arcSpeed, fallLimit, fallReach, jumpRise, launchSpeed, loadGravity, loadHardGravity, nothingCatches, canStillLand, reachedHeight, saveGravity, saveHardGravity, type FallLimit, type RescueBox } from './walkGravity'
@@ -163,6 +177,7 @@ import { noteHeldAtEdge } from '../terrain/stayLock'
 import { FLUID_EASE_FROM, FLUID_LINE_SLACK, FLUID_RUN_SPEED, FLUID_WALK_SPEED, onLine } from '../lib/fluidWalk'
 import { countingLanes, laneRecord } from '../lib/walkLaneStats'
 import { walkNow } from '../lib/stallDt'
+import { ANCHOR_EVERY_MS, anchorPath, noteAnchorMiss, splitStep, type Clear } from '../lib/walkAnchor'
 
 /**
  * The first count of events ahead (store/walkAhead.ts) at which the LOSING
@@ -197,12 +212,11 @@ export interface WalkSegment {
   /** Where it ends now: the view is here. */
   end: Position
   /**
-   * Fluid WALK (store/walkFluid.ts): the gibsons walked since `from`, in
-   * order. The segment grows while one straight hop stays within
-   * FLUID_LINE_SLACK of all of them (lib/fluidWalk.ts onLine), instead of
-   * while the heading stays the same. Absent in the step WALK.
+   * When it began, ms of the walk's own clock (lib/stallDt walkNow): it
+   * closes once it is ANCHOR_EVERY_MS old (lib/walkAnchor.ts, movement
+   * anchoring).
    */
-  cells?: Position[]
+  since: number
 }
 
 /**
@@ -225,6 +239,55 @@ export function segmentAffordable(from: Position, to: Position, plane: number): 
     if (Number.isFinite(ms)) return ms <= WALK_SEGMENT_BUDGET_MS
   }
   return Math.log2(heights.reduce((sum, h) => sum + 2 ** h, 0)) <= recommendedHopHeight() - Math.log2(HOP_AXIS_BUDGET_MS / WALK_SEGMENT_BUDGET_MS)
+}
+
+/**
+ * MOVEMENT ANCHORING (arkinox, RULED 2026-12-18; lib/walkAnchor.ts). The open
+ * segment is one hop from where the walk last published to where you are,
+ * and it grows with every step, whatever way you turn, while that one
+ * straight hop is still:
+ *
+ * | Still true | Else |
+ * |---|---|
+ * | younger than ANCHOR_EVERY_MS (10 s) of walking | it closes where you are: a movement action every 10 s while you keep moving |
+ * | clear of every wall that holds a walker (walkWalls sightLine; DECK-0003 §1.12, D3 line-of-sight anchors only) | it closes at the step before, the last place the straight line still reached clear: an early anchor before the line would cross a wall |
+ * | within the segment budget and under h12 (segmentAffordable, withinWalkHop) | it closes at the step before, as it always did |
+ *
+ * and it closes when you stop (WALK_SETTLE_MS still). Until 2026-12-18 a turn
+ * closed it too (the step WALK's heading, fluid WALK's FLUID_LINE_SLACK), and
+ * a walk published every 1.3 to 1.8 s. Nothing about how you walk changed:
+ * every step is still taken at once, through the walls, here; only how often
+ * a hop is published did.
+ */
+function segmentGrows(open: WalkSegment, next: Position, plane: number, items: readonly WallItem[]): boolean {
+  if (nowMs() - open.since >= ANCHOR_EVERY_MS) return false
+  if (!segmentAffordable(open.from, next, plane) || !withinWalkHop(open.from, next)) return false
+  return sightLine(open.from, next, items) === null
+}
+
+/**
+ * A new open segment for the step from `from` to `next`, the open one (if
+ * any) already closed. When the straight step is not clear itself (a
+ * diagonal past a wall's corner, a stair's riser climbed), it is published
+ * round the corner (lib/walkAnchor.ts splitStep): the corners are queued, and
+ * the segment opens at the last of them. `up` is the axis a way round climbs
+ * or drops along first (gravity's), so a stair is climbed and then stepped
+ * onto.
+ */
+function openSegment(from: Position, next: Position, along: AxisDirection, side: AxisDirection | null | undefined, items: readonly WallItem[], up: AxisName | null): void {
+  // Walking on while a way out of WALK waited for the last anchor (afterWalkLands): you stay.
+  afterLanding = null
+  let start = from
+  if (sightLine(from, next, items) !== null) {
+    const legs = splitStep(from, next, (a, b) => sightLine(a, b, items) === null, up ?? 'y')
+    if (legs && legs.length > 1) {
+      const corners = legs.slice(0, -1)
+      const queue = [...useWalk.getState().queue, ...corners]
+      useWalk.setState({ queue, behind: queue.length })
+      start = corners[corners.length - 1]
+    } else if (!legs) noteAnchorMiss()
+  }
+  useWalk.setState({ open: { axis: along.axis, dir: along.dir, ...(side ? { side } : {}), from: { ...start }, end: { ...next }, since: nowMs() } })
 }
 
 /**
@@ -409,13 +472,17 @@ export const useWalk = create<WalkState>((set, get) => ({
     dropFall()
     dropRide()
     dropWalkLanes()
+    afterLanding = null
     set({ queue: [], open: null, running: null, handed: 0, behind: 0, from: 'hop' })
+    // What a page closed mid-walk still owed this chain lands now (THE TAIL).
+    resumeTail()
     refreshDown()
     if (get().gravity && !opts?.noFall) fallIfAirborne()
   },
 
   exit: () => {
     if (!useCyberspace.getState().walking) return
+    afterLanding = null
     forgetWaitingMove()
     get().stop()
     useCyberspace.setState({ walking: false })
@@ -524,15 +591,16 @@ export const useWalk = create<WalkState>((set, get) => ({
     // wall is a heading of its own, so a long slide is one hop too.
     // A segment never grows across a line above h12: the press that crosses it is a step of its own, which a
     // 1-gibson step signs as one sidestep down the lanes (lib/walkSidestep.ts; arkinox, RULED 2026-12-06).
-    if (open && sameHeading(open, move.along, side) && segmentAffordable(open.from, next, cs.plane) && withinWalkHop(open.from, next)) {
-      // On the same way: the open segment grows.
+    // Movement anchoring (segmentGrows): any way you turn, while one straight hop from where it began is young, clear and affordable.
+    if (open && segmentGrows(open, next, cs.plane, items)) {
       set({ open: { ...open, end: next } })
     } else {
-      // A turn, or one step more than a segment may cost: the open one goes to
-      // be proved and this step starts the next.
+      // Ten seconds of walking, a wall the straight line would cross, or one
+      // step more than a segment may cost: the open one goes to be proved and
+      // this step starts the next.
       if (open) closeOpen()
-      set({ open: { axis: move.along.axis, dir: sign, ...(side ? { side } : {}), from, end: next } })
-      if (open) pump()
+      openSegment(from, next, { axis: move.along.axis, dir: sign }, side, items, gravity ? g.axis : null)
+      pump()
     }
     // The view and the avatar go now; the proof catches up.
     useCyberspace.setState({ cursor: { ...next } })
@@ -644,24 +712,19 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
     if (gravity && !fall && !ride) padLaunch(next, heightOf(next, g) > heightOf(from, g), items)
     return { kind: 'moved', from, to: next }
   }
-  // Never across a line above h12, as for a press (lib/walkSidestep.ts).
-  const budget = open !== null && segmentAffordable(open.from, next, cs.plane) && withinWalkHop(open.from, next)
-  if (open && open.cells && budget && onLine(open.from, open.cells, next)) {
-    setOpen({ ...open, end: next, cells: [...open.cells, next] })
+  // Movement anchoring, as for a press (segmentGrows): never across a line above h12 (lib/walkSidestep.ts).
+  if (open && segmentGrows(open, next, cs.plane, items)) {
+    useWalk.setState({ open: { ...open, end: next } })
   } else {
     if (open) closeOpen()
-    setOpen({ axis: move.along.axis, dir: move.along.dir, ...(move.side ? { side: move.side } : {}), from, end: next, cells: [next] })
-    if (open) pump()
+    openSegment(from, next, move.along, move.side, items, gravity ? g.axis : null)
+    pump()
   }
   useCyberspace.setState({ cursor: { ...next } })
   armSettle()
   if (gravity) fallIfAirborne()
   if (gravity && !fall) padLaunch(next, heightOf(next, g) > heightOf(from, g), items)
   return { kind: 'moved', from, to: next }
-}
-
-function setOpen(open: WalkSegment): void {
-  useWalk.setState({ open })
 }
 
 /**
@@ -787,6 +850,8 @@ interface Fall {
   plane: number
   /** Where its arc was launched from by a bounce (E), or null: the landing its next hop goes straight from. */
   launch: Position | null
+  /** Where its hops start (hopsOf): where it began, or the landing a bounce launched it from. */
+  start: Position
   /** The double jump (F) is spent: once per time in the air, back with every landing, a bounce's included. */
   doubled: boolean
   /** Where it comes to rest was asked while walls under it were still on their way: no rescue is given up on until it is asked again. */
@@ -994,9 +1059,10 @@ function beginFall(from: Position, v0: number, top: bigint, bottom: bigint, land
   clearSettle()
   // Leaving a moving object (a jump, a step off, a launch): contact ends here, one hop to where the fall starts.
   if (ride) endRide(from)
+  // The walk up to here is closed and proved now, as ever: a fall dropped unresolved (a STOP, another device) never takes it with it.
   const hadOpen = useWalk.getState().open !== null
   if (hadOpen) closeOpen()
-  fall = { down: g, anchor: { ...from }, waypoints: [], h0: heightOf(from, g), t0: nowMs(), v0, top, bottom, lands, peak: arcPeak(v0, Number(top)), topN: 0, bottomN: 0, base: 0, topSince: 0, air: null, items, plane, launch: null, doubled: false, unsure: false, rescue: null, rescuedAt: Number.NEGATIVE_INFINITY, moving: items.some(wallsMove), gen: wallMotionGen() }
+  fall = { down: g, anchor: { ...from }, waypoints: [], h0: heightOf(from, g), t0: nowMs(), v0, top, bottom, lands, peak: arcPeak(v0, Number(top)), topN: 0, bottomN: 0, base: 0, topSince: 0, air: null, items, plane, launch: null, start: { ...from }, doubled: false, unsure: false, rescue: null, rescuedAt: Number.NEGATIVE_INFINITY, moving: items.some(wallsMove), gen: wallMotionGen() }
   syncFall(fall)
   walkFall.active = true
   walkFall.offset = 0
@@ -1224,6 +1290,7 @@ function bounceOff(f: Fall, now: number): boolean {
   f.air = null
   f.items = items
   f.launch = final
+  f.start = final
   f.doubled = false
   f.unsure = false
   f.rescuedAt = Number.NEGATIVE_INFINITY
@@ -1252,10 +1319,14 @@ function bounceOff(f: Fall, now: number): boolean {
  * to where it left.
  */
 function hopsOf(f: Fall, final: Position): Position[] {
-  if (f.launch && (f.waypoints.length === 0 || segmentAffordable(f.launch, final, f.plane))) return samePosition(final, f.launch) ? [] : [{ ...final }]
-  const hops = f.waypoints.slice()
-  if (!samePosition(final, f.anchor)) hops.push({ ...final })
-  return hops
+  // Movement anchoring (lib/walkAnchor.ts anchorPath): from where the fall's hops start, each hop to the furthest point of the
+  // way it went (its mid-air points, then the landing) that one straight hop reaches affordably and clear of every wall
+  // (DECK-0003 §1.12, D3), so a jump onto a ledge is never one hop through the ledge's edge. A bounce's arc is still one hop
+  // straight from the landing it left, whenever that hop is affordable and clear; a plain fall's points are kept only where
+  // the line past them is not.
+  const items = f.items
+  const clear: Clear = (a, b) => segmentAffordable(a, b, f.plane) && sightLine(a, b, items) === null
+  return anchorPath(f.start, [...f.waypoints, final], clear, f.down.axis)
 }
 
 /**
@@ -1504,6 +1575,13 @@ interface Ride {
   start: Position
   /** A long contact's waypoints, oldest first, held on this device (not queued, not published) until contact ends: each within the segment budget of the one before it, from `start`. */
   hops: Position[]
+  /**
+   * The whole gibsons the contact has been at, oldest first, at most
+   * RIDE_TRAIL_MAX (thinned by half past it): what its hops are pulled along
+   * when contact ends (endRide; lib/walkAnchor.ts anchorPath), so none goes
+   * through a still wall the ride carried you round.
+   */
+  trail: Position[]
   /** Where the contact's hop starts: the boarding spot, or the last waypoint. */
   anchor: Position
   /** The last whole gibson of the contact, which the hop from `anchor` could afford. */
@@ -1923,7 +2001,7 @@ function board(item: WallItem, at: Position, on = true): Ride {
   if (hadOpen) closeOpen()
   const mat = new Float64Array(16)
   const matOk = carMatrix(item, mat)
-  const r: Ride = { item, on, start: { ...at }, hops: [], anchor: { ...at }, last: { ...at }, held: null, q: [0, 0, 0], v: [0, 0, 0], mat, stand: BODY_STAND, t: wallClock.t, air: 0, pushed: -Infinity, matOk, lag: [0, 0, 0], cell: [0, 0, 0], stick: null }
+  const r: Ride = { item, on, start: { ...at }, hops: [], trail: [], anchor: { ...at }, last: { ...at }, held: null, q: [0, 0, 0], v: [0, 0, 0], mat, stand: BODY_STAND, t: wallClock.t, air: 0, pushed: -Infinity, matOk, lag: [0, 0, 0], cell: [0, 0, 0], stick: null }
   // It rides as high over the face under it as it stands now: a gibson over a floor at a shard's centre origin, half a gibson at a corner origin (BODY_STAND at most).
   // Boarded with that face already up in its body (it came up under you), it rides a gibson over it, put on top of it at once.
   const items = wallItemsAt(useCyberspace.getState().plane, at)
@@ -1945,6 +2023,9 @@ function board(item: WallItem, at: Position, on = true): Ride {
   return r
 }
 
+/** The most whole gibsons a ride keeps for its hops (Ride `trail`): past it, every other one goes. */
+const RIDE_TRAIL_MAX = 256
+
 /**
  * The ride moved you to `to`, still in contact. Past the segment budget, the
  * last affordable point is held as a waypoint (published only when contact
@@ -1954,6 +2035,8 @@ function board(item: WallItem, at: Position, on = true): Ride {
  */
 function carried(r: Ride, to: Position, plane: number): void {
   if (samePosition(to, r.last)) return
+  r.trail.push({ ...to })
+  if (r.trail.length > RIDE_TRAIL_MAX) r.trail = r.trail.filter((_, n) => n % 2 === 1 || n === r.trail.length - 1)
   for (let n = 0; n < r.hops.length; n++) {
     const from = n === 0 ? r.start : r.hops[n - 1]
     if (!segmentAffordable(from, to, plane)) continue
@@ -1982,11 +2065,16 @@ function endRide(final: Position): void {
   ride = null
   drawBody(null)
   useWalk.setState({ riding: false, rideHops: 0 })
-  // Past the segment budget, as a long ride's waypoints are: the last affordable point first.
-  carried(r, final, useCyberspace.getState().plane)
-  if (r.hops.length > 0 || !samePosition(final, r.anchor)) {
-    const next = [...useWalk.getState().queue, ...r.hops]
-    if (!samePosition(final, r.anchor)) next.push({ ...final })
+  const plane = useCyberspace.getState().plane
+  carried(r, final, plane)
+  // Movement anchoring (lib/walkAnchor.ts anchorPath): along the gibsons the contact was at, each hop as far as one
+  // straight hop reaches affordably and clear of every still wall (DECK-0003 §1.12, D3; the moving objects that carried
+  // you are left out, as stepLimit's skip leaves them), so a ride round a wall is never published through it.
+  const items = wallItemsAt(plane, r.start)
+  const clear: Clear = (a, b) => segmentAffordable(a, b, plane) && sightLine(a, b, items, 'moving') === null
+  const hops = anchorPath(r.start, r.trail, clear, down.axis)
+  if (hops.length > 0) {
+    const next = [...useWalk.getState().queue, ...hops]
     useWalk.setState({ queue: next, behind: next.length })
   }
   useCyberspace.setState({ cursor: { ...final } })
@@ -3257,6 +3345,173 @@ export function planeHeldWhy(): string | null {
   return w.open !== null || w.queue.length > 0 || w.running !== null || w.handed > 0 ? PLANE_WAITS_STEP : null
 }
 setPlaneGuard(planeHeldWhy)
+
+// ---------------------------------------------------------------------------
+// FLUSH: the last anchor lands before the walk ends (movement anchoring, 2026-12-18).
+
+/**
+ * Whether the walk has moves of yours not yet on the chain: the open segment
+ * (up to ANCHOR_EVERY_MS of walking, now that a walk publishes only on a
+ * stop, every 10 s and at walls), closed ones queued or on their way. A fall
+ * or a ride still in the air is not counted: it resolves on its own, and
+ * leaving WALK ends it as it always has.
+ */
+export function walkUnlanded(): boolean {
+  const w = useWalk.getState()
+  return useCyberspace.getState().walking && (w.open !== null || w.queue.length > 0 || w.running !== null || w.handed > 0)
+}
+
+/** How long a flush waits for the walk's last anchor to land, ms (a slow signer included), before the way out goes on regardless. */
+export const WALK_FLUSH_MS = 20_000
+
+/**
+ * Close the open segment now and wait until everything the walk owes has
+ * landed (walkUnlanded false), the walk stopped (a refusal, STOP, an identity
+ * switch), or `ms` passed. True when nothing was left unlanded. What a way
+ * out of WALK waits on (afterWalkLands), and BOARD, LOG OUT and a page put
+ * away (flushOnHide) start.
+ */
+export function flushWalk(ms: number = WALK_FLUSH_MS): Promise<boolean> {
+  if (!walkUnlanded()) return Promise.resolve(true)
+  useWalk.getState().settle()
+  return new Promise((resolve) => {
+    let finished = false
+    const finish = (): void => {
+      if (finished) return
+      finished = true
+      clearTimeout(timer)
+      offWalk()
+      offCs()
+      resolve(!walkUnlanded())
+    }
+    const look = (): void => { if (!walkUnlanded()) finish() }
+    const timer = setTimeout(finish, ms)
+    const offWalk = useWalk.subscribe(look)
+    const offCs = useCyberspace.subscribe(look)
+    look()
+  })
+}
+
+/** A way out of WALK waiting for the walk to land (afterWalkLands); walking on, leaving WALK or entering it drops it. */
+let afterLanding: (() => void) | null = null
+/** A waited way out going on now (afterWalkLands): it does not wait again, landed or not. */
+let leavingNow = false
+
+/**
+ * A way out of WALK (a mode switch, the pad's way back): with moves of yours
+ * not yet on the chain, the open segment closes now, and `then` runs once
+ * they have landed (flushWalk), so leaving WALK never drops the walk since
+ * the last anchor, which is now up to ten seconds of it. Until 2026-12-18 a
+ * way out dropped them (at most a segment of about 1.5 s then). True when
+ * `then` waits; false when the caller goes on now: nothing is owed, a fall
+ * or a ride is under way (they resolve or cancel as before), or a way out is
+ * waiting already, when this second press leaves at once and drops what has
+ * not landed, as a way out always did (a slow signer never traps you in
+ * WALK). A step taken meanwhile (you walked on) drops the wait: you stay.
+ */
+export function afterWalkLands(then: () => void): boolean {
+  if (leavingNow || !walkUnlanded() || fall !== null || ride !== null) return false
+  if (afterLanding !== null) { afterLanding = null; return false }
+  afterLanding = then
+  void flushWalk().then(() => {
+    if (afterLanding !== then || !useCyberspace.getState().walking) return
+    afterLanding = null
+    leavingNow = true
+    try { then() } finally { leavingNow = false }
+  })
+  return true
+}
+
+/**
+ * The page put away (hidden, or closing): the open segment closes now, so its
+ * proof starts at once instead of after WALK_SETTLE_MS of stillness, and a
+ * tab that stays alive in the background lands it (store/walkTail.ts keeps
+ * what is still owed for the next visit, in case it does not).
+ */
+export function flushOnHide(): void {
+  if (!useCyberspace.getState().walking) return
+  if (useWalk.getState().open !== null) useWalk.getState().settle()
+  saveTail()
+}
+
+/**
+ * THE TAIL: what the walk still owed when the page was put away, kept on this
+ * device, so a page closed before its last anchor landed (a proof takes a
+ * moment; a closing page gives none) loses no movement. The next WALK on this
+ * chain, from where it stood, queues those anchors again and lands them
+ * (resumeTail), as if the page had stayed open. Each was a clear,
+ * affordable hop from the one before it when it was walked.
+ *
+ * One record, the newest, for one chain: its key, its spawn, its plane, the
+ * head it was walked from, and the anchors in order. Kept in localStorage
+ * because a closing page can still write that, and only that, for certain.
+ * Gone once it is resumed, once the walk that wrote it has landed everything,
+ * or after TAIL_MAX_AGE_MS.
+ */
+export const TAIL_KEY = 'onosendai:walk-tail'
+/** How long a tail is kept for the next visit, ms. */
+export const TAIL_MAX_AGE_MS = 24 * 60 * 60 * 1000
+
+interface Tail { pubkey: string; genesisId: string; plane: number; head: string; targets: Array<[string, string, string]>; t: number }
+
+/** Whether this page wrote the tail on record: only then does its landing clear it. */
+let tailSaved = false
+
+function tailStorage(): Storage | null {
+  try { return typeof localStorage !== 'undefined' ? localStorage : null } catch { return null }
+}
+
+/** Keep what the walk owes now (walkUnlanded), or nothing. */
+export function saveTail(): void {
+  const store = tailStorage()
+  if (!store || !walkUnlanded()) return
+  const cs = useCyberspace.getState()
+  const w = useWalk.getState()
+  const targets = [...w.queue, ...(w.open ? [w.open.end] : [])]
+  if (targets.length === 0 || !cs.genesisId || !cs.prevEventId) return
+  const tail: Tail = { pubkey: cs.identity.pubkey, genesisId: cs.genesisId, plane: cs.headPlane, head: cs.prevEventId, targets: targets.map((p) => [p.x.toString(), p.y.toString(), p.z.toString()]), t: Date.now() }
+  try { store.setItem(TAIL_KEY, JSON.stringify(tail)); tailSaved = true } catch { /* full or refused: nothing kept, as before */ }
+}
+
+function dropTail(): void {
+  tailSaved = false
+  try { tailStorage()?.removeItem(TAIL_KEY) } catch { /* nothing to drop */ }
+}
+
+/**
+ * WALK entered: a tail kept for this chain, walked from where it stands now
+ * (its head, or one of the tail's own anchors that landed before the page
+ * closed), is queued again from there and lands. Anything else is let go.
+ */
+function resumeTail(): void {
+  const store = tailStorage()
+  let raw: string | null = null
+  try { raw = store?.getItem(TAIL_KEY) ?? null } catch { raw = null }
+  if (!raw) return
+  dropTail()
+  let tail: Tail
+  try { tail = JSON.parse(raw) as Tail } catch { return }
+  const cs = useCyberspace.getState()
+  if (!Array.isArray(tail?.targets) || Date.now() - tail.t > TAIL_MAX_AGE_MS) return
+  if (tail.pubkey !== cs.identity.pubkey || tail.genesisId !== cs.genesisId || tail.plane !== cs.headPlane || cs.plane !== cs.headPlane) return
+  let targets: Position[]
+  try { targets = tail.targets.map(([x, y, z]) => ({ x: BigInt(x), y: BigInt(y), z: BigInt(z) })) } catch { return }
+  const landed = cs.prevEventId === tail.head ? -1 : targets.findIndex((p) => samePosition(p, cs.position))
+  if (cs.prevEventId !== tail.head && landed < 0) return
+  const rest = targets.slice(landed + 1)
+  if (rest.length === 0) return
+  useWalk.setState({ queue: rest, behind: rest.length })
+  useCyberspace.setState({ cursor: { ...rest[rest.length - 1] } })
+  pump()
+}
+
+// The page that wrote the tail landed everything after all (it stayed open in the background): it is not owed any more.
+useWalk.subscribe(() => { if (tailSaved && useCyberspace.getState().walking && !walkUnlanded()) dropTail() })
+
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushOnHide() })
+}
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('pagehide', flushOnHide)
 
 /** Whether `ahead` events ahead (store/walkAhead.ts) shows the LOSING SYNC warning at all. */
 export function losingSync(ahead: number): boolean {

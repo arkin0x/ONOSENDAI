@@ -338,7 +338,7 @@ describe('where a moving part\'s walls are', () => {
 })
 
 describe('riding a moving part', () => {
-  it('riding up publishes nothing; stepping off at the top is ONE hop from the boarding spot', async () => {
+  it('riding up publishes nothing; stepping off at the top is two hops from the boarding spot (up to the car\'s edge, then off: never through the landing\'s edge)', async () => {
     const items = world(start, [elevatorAssembly(), [0, -1, 0]])
     await walk(items)
     frame()
@@ -357,15 +357,22 @@ describe('riding a moving part', () => {
     expect(rel(start)).toEqual([2, 16, 0])
     expect(rideState()).toBeNull()
     const off = { ...start, x: start.x + 2n, y: start.y + 16n }
-    expect(useWalk.getState().queue).toEqual([off])
+    const top = { ...start, x: start.x + 1n, y: start.y + 16n }
+    // Movement anchoring D3 (DECK-0003 §1.12): straight from the boarding spot to the landing crosses its edge.
+    expect(useWalk.getState().queue).toEqual([top, off])
     await vi.waitFor(() => expect(posted).toHaveLength(1))
     expect(posted[0].from).toEqual(start)
-    expect(posted[0].to).toEqual(off)
+    expect(posted[0].to).toEqual(top)
     await useCyberspace.getState().applyProofMessage(done(posted[0]))
+    await vi.waitFor(() => expect(posted).toHaveLength(2))
+    expect(posted[1].from).toEqual(top)
+    expect(posted[1].to).toEqual(off)
+    await useCyberspace.getState().applyProofMessage(done(posted[1]))
+    expect(useCyberspace.getState().position).toEqual(off)
     // The car goes back down without you: you are on the landing.
     until(T0 + 13)
     expect(rel(start)).toEqual([2, 16, 0])
-    expect(posted).toHaveLength(1)
+    expect(posted).toHaveLength(2)
   })
 
   it('riding up and back down publishes nothing; stepping off where you began is the step alone', async () => {
@@ -398,11 +405,13 @@ describe('riding a moving part', () => {
     useWalk.getState().press('right')
     expect(rideState()).toBeNull()
     await vi.waitFor(() => expect(posted).toHaveLength(1))
+    // Up to the car's edge at the top first (movement anchoring D3), as in the lift on its own.
     expect(posted[0].from).toEqual(start)
-    expect(posted[0].to).toEqual({ ...start, x: start.x + 2n, y: start.y + 16n })
+    expect(posted[0].to).toEqual({ ...start, x: start.x + 1n, y: start.y + 16n })
+    expect(useWalk.getState().queue).toEqual([{ ...start, x: start.x + 1n, y: start.y + 16n }, { ...start, x: start.x + 2n, y: start.y + 16n }])
   })
 
-  it('the lift assembly placed turned a quarter inside a course: up 16, and off onto its turned landing in one hop', async () => {
+  it('the lift assembly placed turned a quarter inside a course: up 16, and off onto its turned landing by the car\'s edge', async () => {
     const course = assembly('Course', [{ d: 'lift', at: [0, 0, 0], turn: [0, 90, 0] }], { lift: { shard: newShard('Lift assembly'), parts: [{ d: 'base', at: [0, 0, 0] }, { d: 'car', at: [0, 0, 0] }] }, base: base(), car: car() })
     const items = world(start, [course, [0, -1, 0]])
     await walk(items)
@@ -421,7 +430,8 @@ describe('riding a moving part', () => {
     expect(useCyberspace.getState().cursor).toEqual(off)
     await vi.waitFor(() => expect(posted).toHaveLength(1))
     expect(posted[0].from).toEqual(start)
-    expect(posted[0].to).toEqual(off)
+    expect(posted[0].to).toEqual({ ...start, y: start.y + 16n, z: start.z + BigInt(way[2]) })
+    expect(useWalk.getState().queue[useWalk.getState().queue.length - 1]).toEqual(off)
   })
 
   it('a moving part inside a moving part moves with both', async () => {
@@ -574,7 +584,8 @@ describe('riding a moving part', () => {
     useWalk.getState().press('right')
     useWalk.getState().press('right')
     await vi.waitFor(() => expect(posted).toHaveLength(1))
-    expect(posted[0].to).toEqual({ ...start, x: start.x + 2n, y: start.y + 16n })
+    // Up to the car's edge at the top first (movement anchoring D3).
+    expect(posted[0].to).toEqual({ ...start, x: start.x + 1n, y: start.y + 16n })
   })
 
   it('the host\'s own still walls hold the carry: a roof in the assembly, and you wait under it', async () => {
@@ -597,7 +608,7 @@ describe('riding a moving part', () => {
 describe('fluid WALK', () => {
   const key = (code: string) => ({ code, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, preventDefault: () => {} })
 
-  it('rides a moving part up with the anchor, publishing nothing, and walking off at the top is one hop', async () => {
+  it('rides a moving part up with the anchor, publishing nothing, and walking off at the top is up to the car\'s edge, then off', async () => {
     const items = world(start, [elevatorAssembly(), [0, -1, 0]])
     // Built and resolved first: the clock is faked from here on.
     await walk(items)
@@ -623,6 +634,6 @@ describe('fluid WALK', () => {
     expect(x).toBeGreaterThanOrEqual(2)
     await vi.waitFor(() => expect(posted.length).toBeGreaterThanOrEqual(1))
     expect(posted[0].from).toEqual(start)
-    expect(posted[0].to).toEqual({ ...start, x: start.x + 2n, y: start.y + 16n })
+    expect(posted[0].to).toEqual({ ...start, x: start.x + 1n, y: start.y + 16n })
   })
 })

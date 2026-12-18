@@ -65,7 +65,7 @@ import { useNewcomer } from '../../newcomer/useNewcomer'
 import { useShards, type WorldItem } from '../useShards'
 import { useToast } from '../useToast'
 import { useWorkshop } from '../useWorkshop'
-import { clearWalls, entryFor, wallItems } from '../walkWalls'
+import { clearWalls, entryFor, sightLine, wallItems, wallItemsAt } from '../walkWalls'
 import { standing, walkStep } from '../walkStep'
 import { DOUBLE_JUMP_HEIGHT, DOUBLE_JUMP_SPEED, GIBSON_METRES, GRAVITY_KEY, JUMP_HANG_S, JUMP_HEIGHT, JUMP_SPEED, STANDARD_GRAVITY, WALK_GRAVITY, affordableAlongY, arcHeight, loadGravity } from '../walkGravity'
 import { walkFall } from '../../lib/walkEye'
@@ -359,7 +359,7 @@ describe('a fall', () => {
     expect(t).toBeLessThan(Math.sqrt((2 * 40) / WALK_GRAVITY) + 0.02)
   })
 
-  it('(B) a press in mid-air is one hop to that point, and the fall goes on from it', async () => {
+  it('(B) a press in mid-air bends the fall; the fall is published from where it left the ledge straight to where it lands, the line clear (movement anchoring)', async () => {
     world(start, [boxes('Ledge', 'all', [LEDGE, lowFloor(30)]), [0, -1, 0]])
     walk(true)
     useWalk.getState().press('away')
@@ -383,18 +383,17 @@ describe('a fall', () => {
     fallOut()
     const landing = { ...mid, y: start.y - 30n }
     expect(useCyberspace.getState().cursor).toEqual(landing)
-    expect(useWalk.getState().queue).toEqual([off, mid, landing])
+    // The press's point is no stop: one straight hop from the ledge's edge to the landing reaches it clear.
+    expect(useWalk.getState().queue).toEqual([off, landing])
+    expect(sightLine(off, landing, wallItemsAt(useCyberspace.getState().plane, start))).toBeNull()
     await land()
     await land()
     expect(posted[1].from).toEqual(off)
-    expect(posted[1].to).toEqual(mid)
-    await land()
-    expect(posted[2].from).toEqual(mid)
-    expect(posted[2].to).toEqual(landing)
+    expect(posted[1].to).toEqual(landing)
     expect(useCyberspace.getState().position).toEqual(landing)
   })
 
-  it('(B) presses the same way in the air are one hop, as on the ground; a turn starts another', async () => {
+  it('(B) presses in the air, a turn among them, bend the fall; it is one hop from the ledge\'s edge to the landing while that line is clear', async () => {
     world(start, [boxes('Ledge', 'all', [LEDGE, lowFloor(40)]), [0, -1, 0]])
     walk(true)
     useWalk.getState().press('away')
@@ -411,10 +410,11 @@ describe('a fall', () => {
     expect(fallState()!.waypoints).toEqual([held, turned])
     fallOut()
     const landing = { ...turned, y: start.y - 40n }
-    expect(useWalk.getState().queue).toEqual([off, held, turned, landing])
-    // Each a whole gibson the fall was at, and each hop within the walk's budget.
+    expect(useWalk.getState().queue).toEqual([off, landing])
+    // Within the walk's budget, and clear of the ledge.
     const plane = useCyberspace.getState().plane
-    expect(segmentAffordable(off, held, plane)).toBe(true)
+    expect(segmentAffordable(off, landing, plane)).toBe(true)
+    expect(sightLine(off, landing, wallItemsAt(plane, start))).toBeNull()
   })
 
   it('another device moving your head mid-fall ends the fall: nothing of it is made', async () => {
@@ -527,7 +527,14 @@ describe('a fall', () => {
     useWalk.getState().press('away')
     expect(at(start)).toEqual([0, -2, -1])
     expect(useWalk.getState().falling).toBe(false)
-    expect(useWalk.getState().open).toMatchObject({ from: start, end: { ...start, y: start.y - 2n, z: start.z - 1n } })
+    // Published off the edge and then down, never through the edge (movement anchoring D3, DECK-0003 §1.12).
+    const edge = { ...start, z: start.z - 1n }
+    expect(useWalk.getState().queue).toEqual([edge])
+    expect(useWalk.getState().open).toMatchObject({ from: edge, end: { ...start, y: start.y - 2n, z: start.z - 1n } })
+    const items = wallItemsAt(useCyberspace.getState().plane, start)
+    expect(sightLine(start, useWalk.getState().open!.end, items)).not.toBeNull()
+    expect(sightLine(start, edge, items)).toBeNull()
+    expect(sightLine(edge, useWalk.getState().open!.end, items)).toBeNull()
   })
 })
 
@@ -814,7 +821,7 @@ describe('a jump', () => {
     expect((clock - t0) / 1000).toBeCloseTo(JUMP_HANG_S, 1)
   })
 
-  it('onto a ledge 5 up (too high for a step-up): one hop, onto the ledge', async () => {
+  it('onto a ledge 5 up (too high for a step-up): up, then onto the ledge, never through its edge', async () => {
     // A ledge whose top is 5 above the floor, from 1 ahead.
     world(start, [boxes('Ledge', 'all', [FLOOR, [[-10, 0, -10], [10, 5, -0.5]]]), [0, -1, 0]])
     walk(true)
@@ -835,11 +842,15 @@ describe('a jump', () => {
     expect(useCyberspace.getState().cursor).toEqual(top)
     fallOut()
     expect(useCyberspace.getState().cursor).toEqual(top)
-    expect(useWalk.getState().queue).toEqual([top])
+    // Straight from the floor onto the ledge crosses its edge (DECK-0003 §1.12, movement anchoring D3): up first, as the jump went.
+    const up5 = { ...start, y: start.y + 5n }
+    expect(useWalk.getState().queue).toEqual([up5, top])
     await vi.waitFor(() => expect(posted).toHaveLength(1))
-    expect(posted[0]).toMatchObject({ from: start, to: top })
+    expect(posted[0]).toMatchObject({ from: start, to: up5 })
     await land()
-    expect(useCyberspace.getState().events).toHaveLength(2)
+    await land()
+    expect(posted[1]).toMatchObject({ from: up5, to: top })
+    expect(useCyberspace.getState().events).toHaveLength(3)
   })
 
   it('under a low ceiling rises only to it, and comes back down', () => {
@@ -906,7 +917,7 @@ describe('a jump', () => {
 describe('a Maze Kit room', () => {
   const stair = (): ShardModel => withConstrain(fromPayload(hallStairs as unknown as ShardPayload, 'x')!, 'all')
 
-  it('the step-up climbs the grand stair with gravity on, one segment, no fall', () => {
+  it('the step-up climbs the grand stair with gravity on, two segments at most (the line onto the landing is held by its riser), no fall', () => {
     // The walker at the stair's foot doorway, as walkStepWalk.test.ts puts it.
     world(start, [stair(), [0, 7, -8]])
     walk(true)
@@ -915,7 +926,7 @@ describe('a Maze Kit room', () => {
       expect(useWalk.getState().falling).toBe(false)
     }
     expect(at(start)).toEqual([0, 16, -16])
-    expect(useWalk.getState().queue).toHaveLength(0)
+    expect(useWalk.getState().queue.length).toBeLessThanOrEqual(1)
     // And back down, settling onto every tread.
     for (let k = 0; k < 16; k++) useWalk.getState().press('toward')
     expect(at(start)).toEqual([0, 0, 0])

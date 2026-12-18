@@ -37,7 +37,7 @@ import { readItem, SHARD_KIND } from '../hidden'
 import { heldFromEntry } from '../inventory'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, compiles, dropStep, missLine, relayAsker, smashGroup, type Found, type SmashDeps } from './smash'
 import { readRecord, toolCount, type Prize, type RecordEvent } from './format'
-import { isCompiler, isPod, isQuarry } from '../terrain/terrainDb'
+import { isAurora, isCompiler, isPod, isQuarry } from '../terrain/terrainDb'
 import { blockName } from '../terrain/blocks'
 import { flareSlotOf } from '../flare/flareItem'
 import type { ToyRow } from './blueprintDb'
@@ -272,6 +272,10 @@ export function takeToy(rowKey: string): boolean {
     useTerrain.getState().gainPod()
     const at = useTerrain.getState().inventory.hotbar.findIndex(isPod)
     useTerrain.getState().say(had ? `You already have the Swarm Pod${slotWord(at)}.` : `The Swarm Pod${slotWord(at)}.`)
+  } else if (toy.prize.type === 'tool' && toy.prize.tool === 'aurora') {
+    // One more each compile (DECK-0010 §8.8): never spent by placing, so the slot shows those not standing in a room.
+    useTerrain.getState().gainAurora()
+    useTerrain.getState().say(`The Aurora${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isAurora))}.`)
   } else if (toy.prize.type === 'tool' && toy.prize.tool === 'missile') {
     // A count like the charges, shown on the pod's slot (DESIGN §1.1): no slot of its own.
     const n = toolCount(toy.prize)

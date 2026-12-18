@@ -70,6 +70,7 @@ import { useViewWindow } from '../hooks/useViewWindow'
 import { useTargets } from '../hooks/useTargets'
 import { Avatar } from './Avatar'
 import { BlackSun } from './BlackSun'
+import { AuroraSky, AuroraStones } from './AuroraSky'
 import { CoveringBox } from './CoveringBox'
 import { CrossingFlash } from './CrossingFlash'
 import { Earth } from './Earth'
@@ -273,6 +274,8 @@ export function World(): JSX.Element {
       <HiddenAudio axes={axes} />
       {/* At infinity, so it draws behind everything regardless of tree order. */}
       <BlackSun axes={axes} />
+      {/* The Aurora's sky over the room you stand in, behind everything (AuroraSky.tsx; DECK-0010 §8.8.9). */}
+      <AuroraSky axes={axes} />
       <TerrainField axes={axes} idle={fieldIdle} dots={dotsOn} nebulas={nebulasOn} />
       {boxesOn && <Rooms axes={axes} />}
       <SectorBox axes={axes} />
@@ -313,6 +316,8 @@ export function World(): JSX.Element {
       {/* What a smash compiled, waiting where the build stood (PrizeToys). */}
       <PrizeToys axes={axes} />
       {/* Beacon flares: the fuse while one is lit, then its plume (Flares.tsx). */}
+      {/* Each Aurora's stone at its coordinate (AuroraSky.tsx). */}
+      <AuroraStones axes={axes} />
       <Flares axes={axes} />
       {/* Each seed's bloom, grown here from its DNA and the blocks since it was planted (DECK-0008). */}
       <WorldSeeds axes={axes} />

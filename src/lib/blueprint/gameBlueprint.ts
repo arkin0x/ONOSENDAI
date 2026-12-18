@@ -41,6 +41,8 @@ import { BASALTINE, CHRONITE, CINDERROCK, COMPILER_RECIPE, FERROVEIN, FROSTSHALE
 import { COMPILER_CARD_ID, FLARE_CARD_ID, FLARE_KEY_HEX, FLARE_LOOKUP, GAME_MAKER, MISSILE_CARD_ID, MISSILE_KEY_HEX, MISSILE_LOOKUP, POD_CARD_ID, POD_KEY_HEX, POD_LOOKUP, POD_NAME, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP } from './gameCard'
 import { MISSILE_COUNT } from '../swarm/swarmRules'
 import { CANOPY_GLASS, COBALTINE, FLARE_RECIPE, LUMENWOOD, GLOWCORE as FLARE_GLOWCORE } from '../flare/flareRecipe'
+import { AURORA_KEY_HEX, AURORA_LOOKUP, AURORA_RECIPE, AURORA_TYPES } from '../aurora/auroraRecipe'
+import { AURORA_CARD_ID, AURORA_NAME } from './gameCard'
 
 export { COMPILER_CARD_ID, GAME_MAKER, GAME_NO_DEPLOY, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP, QUARRY_NO_DEPLOY, gameNoDeploy, isGameCard } from './gameCard'
 
@@ -173,8 +175,24 @@ export const MISSILE_GIFT: GameGift = {
   draw: () => drawMissile(),
 }
 
+/** What a screen reader hears when the Aurora's blueprint arrives. */
+export const AURORA_FOUND = 'You found the Aurora blueprint'
+
+/**
+ * The Aurora's (DECK-0010 §8.7; owner, 2026-12-15): due the first time an identity holds any one of its five blocks,
+ * Driftsilt, Rimeglass, Prismite, Glowcore or the Auroric (owner, 2026-12-17: "just like any other blueprint"; the
+ * DECK's suggestion of the Auroric alone is the client's to take or not).
+ */
+export const AURORA_GIFT: GameGift = {
+  cardId: AURORA_CARD_ID, title: AURORA_NAME, text: 'The Aurora: place it and it colours the sky of the room you are in, in a colour you pick.',
+  recipe: AURORA_RECIPE, keyHex: AURORA_KEY_HEX, lookup: AURORA_LOOKUP, prize: { type: 'tool', tool: 'aurora' },
+  types: AURORA_TYPES, found: AURORA_FOUND,
+  // Its crystal, the prize toy and the stone in the world (lib/aurora/auroraModel.ts), as the pod's card shows the Hex Hive.
+  draw: () => drawModel(async () => (await import('../aurora/auroraModel')).auroraModel()),
+}
+
 /** The game's gifts, in the order they are checked. */
-export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLARE_GIFT, POD_GIFT, MISSILE_GIFT]
+export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLARE_GIFT, POD_GIFT, MISSILE_GIFT, AURORA_GIFT]
 
 /**
  * A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). A record

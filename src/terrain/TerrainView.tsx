@@ -32,7 +32,7 @@
  */
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Rocket, Radar, ScrollText, SlidersHorizontal, Star, Users } from 'lucide-react'
+import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Rocket, Radar, ScrollText, SlidersHorizontal, Sparkles, Star, Users } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
 import { HeldLaunchPanel } from './HeldLaunchPanel'
 import { SwarmTuningPanel } from './SwarmTuningPanel'
@@ -76,7 +76,8 @@ import { useGuard } from '../hooks/useCover'
 import { ShareLine } from './ShareLine'
 import { TerrainCrew, crewChipAsking } from './TerrainCrew'
 import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
-import { COMPILER_ID, POD_ID, QUARRY_ID, isCompiler, isPod, isQuarry, missilesHeld, ownsPod as ownsPodOf } from '../lib/terrain/terrainDb'
+import { AURORA_ID, COMPILER_ID, POD_ID, QUARRY_ID, aurorasHeld, isAurora, isCompiler, isPod, isQuarry, missilesHeld, ownsPod as ownsPodOf } from '../lib/terrain/terrainDb'
+import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { flareSlotOf } from '../lib/flare/flareItem'
 import { flaresHeld, heldFlareBlocks } from '../lib/flare/flareGrant'
 import { FlareFace } from '../hud/flare/FlareFace'
@@ -356,7 +357,11 @@ function BagResources(): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
   const burningNow = useFlares((s) => (s.own?.owner === me ? s.own.block : null))
   const pod = ownsPodOf(inv)
-  const tools = compiler || charges || pod || flareBlocks.length > 0
+  // The Aurora's tile once any are held (store/useAuroras.ts): those in the bag, the ones standing in a room not counted.
+  useAuroras((st) => st.version)
+  const auroraHeld = aurorasHeld(inv)
+  const auroraFree = aurorasFree(auroraHeld, useCyberspace.getState().identity.pubkey)
+  const tools = compiler || charges || pod || flareBlocks.length > 0 || auroraHeld > 0
   return (
     <>
       {tools && (
@@ -382,6 +387,13 @@ function BagResources(): JSX.Element {
                 <Chamfer size={64}><img className="terrain-kind__pod-art" src={podIcon} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Swarm Pod</span>
                 <span className="terrain-kind__count">{missilesHeld(inv)}</span>
+              </button>
+            )}
+            {auroraHeld > 0 && (
+              <button className={`terrain-kind terrain-kind--aurora${auroraFree === 0 ? ' is-out' : ''}${isAurora(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(AURORA_ID)} aria-label={`The Aurora, ${auroraFree} free: ${inv.hotbar.some(isAurora) ? 'choose it' : 'equip it'}`}>
+                <Chamfer size={64}><Sparkles className="terrain-kind__aurora" size={34} strokeWidth={1.5} aria-hidden /></Chamfer>
+                <span className="terrain-kind__name">Aurora</span>
+                <span className="terrain-kind__count">{auroraFree}</span>
               </button>
             )}
             {flareBlocks.map((block) => {

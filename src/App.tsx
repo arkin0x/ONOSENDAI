@@ -120,6 +120,7 @@ import { RecentreButton } from './hud/RecentreButton'
 import { PlaneChip } from './hud/PlaneChip'
 import { PresenceChip } from './hud/PresenceChip'
 import { FlareChip, useFlaresLoop } from './hud/FlareChip'
+import { AuroraChip, useAurorasLoop } from './hud/AuroraChip'
 import { startPresence } from './store/usePresence'
 import { hydrateRoster } from './store/useRoster'
 import { ChatDock } from './hud/ChatDock'
@@ -181,6 +182,8 @@ export default function App(): JSX.Element {
   useNotificationsLoop()
   // Beacon flares: everyone's of the last ten minutes, and each newly lit as a notice (hud/FlareChip.tsx).
   useFlaresLoop()
+  // Auroras over the room you stand in (hud/AuroraChip.tsx, store/useAuroras.ts).
+  useAurorasLoop()
   // New private messages from your agents, for the dot on AGENTS and the
   // toast; only while you have an agent (arkinox, 2026-10-11).
   useAgentDmWatch()
@@ -618,7 +621,7 @@ export default function App(): JSX.Element {
                 {/* NOW PLAYING after the counts, so its coming and going moves no chip before it (owner, 2026-12-06: one row,
                     one size); a flare's chip after it, so a flare coming and going never moves NOW PLAYING (review of #1250). */}
                 {/* Unpublished work is not said in the /demo tour or on TV (quiet; owner item 24), nor in the tutorial above. */}
-                <ChainExplorer quiet={touring || tvOn} beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /><FlareChip /></>} />
+                <ChainExplorer quiet={touring || tvOn} beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /><FlareChip /><AuroraChip /></>} />
                 {/* What needs you, one notice at a time under the row, +N for the rest (hud/NoticeLine.tsx). */}
                 <NoticeLine />
               </>,

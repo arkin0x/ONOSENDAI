@@ -1,7 +1,7 @@
 /**
  * toyModel.ts - which built-in model a game tool's prize toy stands as
  * (scene/PrizeToys.tsx): the Quarry Charge's Tri-Pack, the Swarm Pod's Hex
- * Hive (owner, 2026-12-17), or the Compiler. The missiles' toy is the swarm's
+ * Hive (owner, 2026-12-17), the Aurora's crystal (lib/aurora/auroraModel.ts), or the Compiler. The missiles' toy is the swarm's
  * own dart, made in code as their card's pictures are (lib/swarm/missileModel.ts;
  * owner, 2026-12-17: "the missile model does not show up in the prize bubble"),
  * so it is a geometry, not a shard (toyGeometryFor). The beacon flare's is drawn
@@ -14,6 +14,8 @@ import { quarryModel } from './quarryModel'
 import { podModel } from './podModel'
 import { isMissilePrize, isPodPrize, isQuarryPrize } from './gameCard'
 import { missileGeometry } from '../swarm/missileModel'
+import { isAuroraPrize } from './gameCard'
+import { auroraModel } from '../aurora/auroraModel'
 
 /** A toy made in code: triangles in render axes (as ShardMesh draws a shard's), each corner coloured (sRGB 0..1). */
 export interface ToyGeometry {
@@ -25,6 +27,8 @@ export interface ToyGeometry {
 /** The reader of a tool prize's toy model, or null where it has none (the missiles, whose toy is a geometry: toyGeometryFor). */
 export function toyModelFor(prize: { type: string; tool?: string }): (() => Promise<ShardModel | null>) | null {
   if (isMissilePrize(prize)) return null
+  // The Aurora's crystal, its stone in the world (lib/aurora/auroraModel.ts), made in code.
+  if (isAuroraPrize(prize)) return async () => auroraModel()
   if (isPodPrize(prize)) return podModel
   if (isQuarryPrize(prize)) return quarryModel
   return compilerModel

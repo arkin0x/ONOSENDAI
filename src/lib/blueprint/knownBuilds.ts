@@ -24,8 +24,9 @@ import type { BlueprintCard } from './blueprintDb'
 import { cellsFromBytes, fromBase64, readRecord, type Arrangement } from './format'
 import { keyOf } from './keyClient'
 import { COMPILER_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
-import { MISSILE_NAME, POD_NAME } from './gameCard'
+import { AURORA_NAME, MISSILE_NAME, POD_NAME } from './gameCard'
 import { flareOf } from '../flare/flareRecipe'
+import { AURORA_RECIPE } from '../aurora/auroraRecipe'
 
 /** One known build: its arrangement and the name the preview gives it. */
 export interface KnownBuild {
@@ -40,6 +41,8 @@ export interface KnownBuild {
  * compileGameResult.test.ts checks every gift).
  */
 export const GAME_BUILDS: ReadonlyArray<KnownBuild> = [
+  // The Aurora's (DECK-0010 §8.7), its prize the room's sky.
+  { name: AURORA_NAME, arrangement: AURORA_RECIPE },
   { name: 'The Compiler', arrangement: COMPILER_RECIPE },
   { name: 'The Quarry Charge', arrangement: QUARRY_CHARGE_RECIPE },
   { name: POD_NAME, arrangement: SWARM_POD_RECIPE },

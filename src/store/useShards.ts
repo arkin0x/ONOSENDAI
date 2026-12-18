@@ -36,6 +36,8 @@ import { beginSelect, confirmSelect, draftDestination, holdsNoPortal, leadsToIts
 import { readPortalTag, withPortalTag, type PortalTo } from '../lib/portal'
 import { findCashuToken } from '../lib/cashu'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
+import { ownAuroraEntry, ownAuroraIn } from './auroraOwn'
+import { AURORA_HEIGHT, AURORA_KIND, oneAuroraEntry } from '../lib/aurora/auroraEntry'
 
 /**
  * Every publish this store makes, the tour's refusal under it (store/tourBuilds.ts): /demo publishes nothing, take-downs
@@ -2064,6 +2066,13 @@ interface ShardsState {
   deleteDoor: (eventId: string, contents: boolean) => Promise<string | null>
   /** CONVERT TO DOOR on a chest of yours (R13): a door where it stood, the same lock, what it holds in the new room. A refusal in words, or null. */
   convertToDoor: (eventId: string) => Promise<string | null>
+  /**
+   * An Aurora's entry written into your bag of its room (DECK-0010 §8.8.4): the bag at height 12 whose `d` is the
+   * room's lookup id, sealed with the room's key, every other entry carried forward and any older Aurora entry of
+   * yours replaced by this one (never a second). LIVE publishes; LOCAL keeps it here. Never a deletion. Resolves to
+   * whether a relay took it, or throws in words.
+   */
+  writeAurora: (entry: NostrEvent, key: Uint8Array, lookupId: string, place: { at: Position; plane: Plane }) => Promise<{ published: boolean; reason?: string }>
   /** SEAL A CHEST (R18): an empty chest on the hide bar to place first; a draft BUILD kept comes back filled. */
   startPlaceChest: (draft?: ChestDraft | null) => void
   /** PLACE CHEST: where it lands is fixed at the build cursor, and the chest modal fills it. */
@@ -3388,8 +3397,12 @@ export const useShards = create<ShardsState>((set, get) => {
     if (cyber().identity.pubkey !== owner) throw new Error(SWITCHED)
     const ownRows = (): MyDeployment[] => rowsOf(owner).filter((d) => d.lookupId === lookupId)
     const items = ownRows()
+    // Your Aurora's entry here (DECK-0010 §8.8.4, store/auroraOwn.ts): every rewrite carries it, never a second one,
+    // the newest written winning over an older copy (a relay's, before your latest change reached it).
+    const aurora = ownAuroraEntry(owner, lookupId)
+    const withAurora = (es: BagEntry[]): BagEntry[] => oneAuroraEntry(aurora ? mergeEntries(es, [aurora]) : es, owner)
     // A row gone from its bag is never written back into it (goneFrom).
-    const local = items.filter(inItsBag).map(entryOf)
+    const local = withAurora(items.filter(inItsBag).map(entryOf))
     const localSettings = items.length > 0 ? items.reduce((a, b) => (b.createdAt > a.createdAt ? b : a)).bag ?? DEFAULT_BAG_SETTINGS : null
     if (!live) return gathered(local, localSettings, null)
     /** After every wait on the relays: a switch meanwhile stops the rewrite here, before anything is pruned. */
@@ -3414,7 +3427,7 @@ export const useShards = create<ShardsState>((set, get) => {
       still()
       if (retractedAt > (newest?.created_at ?? 0)) {
         pruneGoneRows(lookupId, new Set(), retractedAt, undefined, owner)
-        return gathered(ownRows().filter(inItsBag).map(entryOf), localSettings, [])
+        return gathered(withAurora(ownRows().filter(inItsBag).map(entryOf)), localSettings, [])
       }
       // What a rotation that did not finish replaced stays out, whichever write comes first.
       const replaced = new Set(items.flatMap((d) => d.rotating ?? []).map((o) => o.doorId))
@@ -3449,7 +3462,9 @@ export const useShards = create<ShardsState>((set, get) => {
     // bag for good, or delete the whole bag as empty. A relay that answers with
     // nothing is an answer: there is no bag to lose.
     if (relay.length === 0 && !heard && claimableRows().some((d) => d.lookupId === lookupId && d.published)) throw new Error(BAG_NOT_READ)
-    const entries = mergeEntries(relay, ownRows().filter(inItsBag).map(entryOf))
+    // The same for a published Aurora of yours here: the bag may hold what another device hid.
+    if (relay.length === 0 && !heard && ownAuroraIn(owner, lookupId)?.published) throw new Error(BAG_NOT_READ)
+    const entries = withAurora(mergeEntries(relay, ownRows().filter(inItsBag).map(entryOf)))
     // The money switch (money or NFTs) read against everything the rewrite
     // will hold, this device's rows that only it lists included: a row of
     // yours with a token or a claim link the relays' copy never said is not
@@ -4839,6 +4854,28 @@ export const useShards = create<ShardsState>((set, get) => {
     // A chest wears TREASURE until the model row picks another, at the
     // model's own size and WALK setting, as a shard starts.
     startDeployChest: (draft) => set({ pending: { type: 'chest', ...draft, look: DEFAULT_CHEST_LOOK }, ...freshDeploy(), ...lookStart(DEFAULT_CHEST_LOOK), deployHeightAuto: true }),
+
+    writeAurora: async (entry, key, lookupId, place) => {
+      const cs = cyber()
+      const owner = cs.identity.pubkey
+      // The tour builds nothing (store/tourBuilds.ts).
+      if (tourBuildsNothing()) throw new Error(TOUR_BUILDS_NOTHING)
+      if (entry.kind !== AURORA_KIND || entry.pubkey !== owner) throw new Error('That Aurora is not yours.')
+      const live = cs.live
+      const was = await gatherInners(lookupId, key, live, AURORA_HEIGHT, owner)
+      // Every other entry carried forward; your one Aurora entry this one (§8.8.4: re-used, never a second, never removed).
+      const entries = [...was.entries.filter((e) => isReference(e) || !(e.kind === AURORA_KIND && e.pubkey === owner)), entry]
+      // The bag's own settings as they stand; a new bag the plain default, with no hint: an Aurora adds no public tag (§8.8.4).
+      const settings = was.settings ?? DEFAULT_BAG_SETTINGS
+      const { event, published } = await publishBag(entries, key, lookupId, AURORA_HEIGHT, live, settings, place, undefined, was.entries, owner)
+      // Your rows in that bag are in the bag just written.
+      if (published) {
+        const rows = rowsOf(owner)
+        if (rows.some((m) => m.lookupId === lookupId && inItsBag(m))) await commitRows(owner, rows.map((m) => (m.lookupId === lookupId && inItsBag(m) ? { ...m, bagId: event.id, bagAt: event.created_at, published: true, bag: settings } : m)))
+      }
+      if (!live) return { published: false }
+      return published ? { published: true } : { published: false, reason: cardBags.has(event) ? CARDS_LOCAL_NOTE : 'No relay took the bag. Try again when one is reachable.' }
+    },
     startPlaceChest: (draft) => {
       if (get().deployStatus === 'working') return
       const d: ChestDraft = draft ?? { name: '', lock: null, requires: '', contents: [] }

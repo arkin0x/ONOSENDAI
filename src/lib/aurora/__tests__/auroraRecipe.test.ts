@@ -72,7 +72,7 @@ describe('the Aurora recipe (DECK-0010 §8.7)', () => {
     expect(isPrize(p)).toBe(true)
     expect(isAuroraPrize(p)).toBe(true)
     expect(toolName(p)).toBe('The Aurora')
-    expect(toolWhat(p)).toMatch(/sky of the room you stand in/)
+    expect(toolWhat(p)).toMatch(/sky of the room you are in/)
     expect(gameNoDeploy({ record: { id: AURORA_CARD_ID } })).toMatch(/Aurora/)
   })
 

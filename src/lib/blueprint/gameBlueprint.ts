@@ -184,7 +184,7 @@ export const AURORA_FOUND = 'You found the Aurora blueprint'
  * DECK's suggestion of the Auroric alone is the client's to take or not).
  */
 export const AURORA_GIFT: GameGift = {
-  cardId: AURORA_CARD_ID, title: AURORA_NAME, text: 'The Aurora: place it and it colours the sky of the room you stand in, in a colour you pick.',
+  cardId: AURORA_CARD_ID, title: AURORA_NAME, text: 'The Aurora: place it and it colours the sky of the room you are in, in a colour you pick.',
   recipe: AURORA_RECIPE, keyHex: AURORA_KEY_HEX, lookup: AURORA_LOOKUP, prize: { type: 'tool', tool: 'aurora' },
   types: AURORA_TYPES, found: AURORA_FOUND,
   // Its crystal, the prize toy and the stone in the world (lib/aurora/auroraModel.ts), as the pod's card shows the Hex Hive.

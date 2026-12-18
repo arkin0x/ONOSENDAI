@@ -28,6 +28,7 @@ const FILES = [
   'lib/blueprint/capture.ts',
   'lib/blueprint/make.ts',
   'lib/blueprint/gameCard.ts',
+  'lib/blueprint/gameBlueprint.ts',
   'lib/blueprint/nearMiss.ts',
   'lib/blueprint/smashConfirm.ts',
   'terrain/SmashConfirm.tsx',

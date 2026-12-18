@@ -176,9 +176,10 @@ async function measure(w: number, h: number, mode: 'MAIN' | 'VIEW'): Promise<Rec
 }
 
 describe('NOW PLAYING is in the status row', () => {
-  it('App hands it to the row with NEARBY and who is here, after them (a flare\'s chip after it), and no longer draws it among the statuses', () => {
-    expect(APP).toContain('beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /><FlareChip /></>}')
+  it('App hands it to the row with NEARBY and who is here, after them (a flare\'s chip after it, then the Auroras\'), and no longer draws it among the statuses', () => {
+    expect(APP).toContain('beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /><FlareChip /><AuroraChip /></>}')
     expect(APP.match(/<NowPlayingChip \/>/g)).toHaveLength(1)
+    expect(APP.match(/<AuroraChip \/>/g)).toHaveLength(1)
   })
 })
 

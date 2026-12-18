@@ -20235,7 +20235,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .aurorapick__hue::-webkit-slider-runnable-track {
   height: 6px;
   background: linear-gradient(to right, #ff1f1f, #ffd21f, #45ff1f, #1fffd2, #1f45ff, #d21fff, #ff1f1f);
-  clip-path: polygon(3px 0, 100% 0, 100% calc(100% - 3px), calc(100% - 3px) 100%, 0 100%, 0 3px);
 }
 .aurorapick__hue::-moz-range-track {
   height: 6px;
@@ -20244,8 +20243,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .aurorapick__hue::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none;
   width: 10px; height: 16px; margin-top: -5px;
-  background: var(--swatch); border: 2px solid #fff;
-  clip-path: polygon(3px 0, 100% 0, 100% calc(100% - 3px), calc(100% - 3px) 100%, 0 100%, 0 3px);
+  border-radius: 0; background: var(--swatch); border: 2px solid #fff;
 }
 .aurorapick__hue::-moz-range-thumb { width: 10px; height: 16px; border-radius: 0; background: var(--swatch); border: 2px solid #fff; }
 .aurorapick__acts { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

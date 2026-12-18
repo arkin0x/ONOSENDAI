@@ -48,7 +48,7 @@ vi.mock('../../lib/chains', async (importOriginal) => ({
 }))
 
 
-import { mount, settled, type Mounted } from '../../test/elementRoot'
+import { mount, settled, textOf, type Mounted } from '../../test/elementRoot'
 import { clearFlyKeys, useKeyboard, walkMetaRelease } from '../useKeyboard'
 import { registerEscape } from '../useEscape'
 import { useMenuIsOpen } from '../useMenuOpen'
@@ -85,6 +85,8 @@ import { useSurveyHold } from '../../terrain/surveyHold'
 import { FocusBar } from '../../hud/FocusBar'
 import { offerShard, useShardOffer } from '../../hud/shardOffer'
 import { ShardOfferLine } from '../../hud/ShardOfferChip'
+import { PortalChip } from '../../hud/PortalChip'
+import { usePortals } from '../../store/usePortals'
 import { pointerEscapeOpen, topEscape } from '../useEscape'
 
 const S = () => useCyberspace.getState()
@@ -1544,5 +1546,152 @@ describe('the Enter that opens the CHAT, held (review of #1278, when it was C)',
       resetMouseLockForTests()
       useChat.setState({ open: false, focusOnOpen: false })
     }
+  })
+})
+
+describe('Y uses the portal you stand in, as USE does (owner, 2026-12-17: "need a keyboard shortcut for portals. Maybe Y again")', () => {
+  const used: number[] = []
+  const opened: Array<string | null> = []
+  let enter: (() => Promise<void>) | null = null
+  let selectSecret: ((key: string | null) => void) | null = null
+  let secretByEvent: ReturnType<typeof useShards.getState>['secretByEvent'] | null = null
+  // The card and the OPEN chip drawn, as App draws them: Y acts only on what you can see.
+  let card: Mounted | null = null
+  let line: Mounted | null = null
+  const at = { x: 1n, y: 2n, z: 3n }
+  const portalOffer = (label: string) => ({
+    key: `portal-${label}`, portal: { at, plane: 0 as const, boxes: [] }, to: { hex: '0'.repeat(64), position: at, plane: 0 as const, label },
+    from: at, fromPlane: 0 as const, distance: 12n, eta: { oneHop: true, seconds: 1 },
+  })
+  const offerPortal = async (label = 'Gate'): Promise<void> => { usePortals.setState({ offer: portalOffer(label) as never, entering: false }); await settled() }
+  const offerShardHere = async (key: string, name: string): Promise<void> => { offerShard(key, name); await settled() }
+  /** A keydown with what a real one carries beyond the harness's `fire`: a modifier, or the caret in a field. */
+  function keyWith(code: string, extra: { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; field?: boolean } = {}): { defaultPrevented: boolean } {
+    const field = { tagName: 'INPUT', closest: () => ({}) }
+    const e = { code, key: 'y', target: extra.field ? field : target, repeat: false, defaultPrevented: false, stopped: false, metaKey: !!extra.metaKey, ctrlKey: !!extra.ctrlKey, altKey: !!extra.altKey, shiftKey: false, preventDefault: () => { e.defaultPrevented = true }, stopImmediatePropagation: () => { e.stopped = true }, stopPropagation: () => { e.stopped = true } }
+    for (const f of [...(listeners.get('keydown:capture') ?? []), ...(listeners.get('keydown') ?? [])]) { if (e.stopped) return e; f(e) }
+    return e
+  }
+  beforeEach(async () => {
+    used.length = 0
+    opened.length = 0
+    enter = usePortals.getState().enter
+    selectSecret = useShards.getState().selectSecret
+    secretByEvent = useShards.getState().secretByEvent
+    usePortals.setState({ enter: async () => { used.push(used.length + 1) }, offer: null, near: null, entering: false, returnOffer: null })
+    useShards.setState({
+      selectSecret: (k: string | null) => { opened.push(k) },
+      secretByEvent: ((k: string) => (k === 'tower' ? { key: k } : null)) as unknown as typeof secretByEvent & object,
+    })
+    card = await mount(createElement(PortalChip))
+    line = await mount(createElement(ShardOfferLine))
+  })
+  afterEach(async () => {
+    await card?.unmount()
+    await line?.unmount()
+    card = null
+    line = null
+    usePortals.setState({ enter: enter!, offer: null, near: null, entering: false })
+    useShards.setState({ selectSecret: selectSecret!, secretByEvent: secretByEvent! })
+    useShardOffer.setState({ offer: null })
+    useTutorial.setState({ active: false })
+  })
+
+  it('the card says USE, with Y printed on it as a desktop keycap (hidden on touch by styles.css), and names Y as its shortcut', async () => {
+    await offerPortal('Gate')
+    const b = card!.all().find((h) => String(h.props.className ?? '').includes('portalbar__enter'))!
+    expect(b.type).toBe('button')
+    expect(textOf(b)).toBe('USEY')
+    expect(b.props['aria-keyshortcuts']).toBe('Y')
+    const k = card!.all().find((h) => h.type === 'kbd')!
+    expect(String(k.props.className)).toBe('terrain-key terrain-key--desktop')
+    expect(textOf(k)).toBe('Y')
+    expect(card!.all().some((h) => textOf(h).includes('ENTER'))).toBe(false)
+  })
+
+  it('in MAIN through TERRAIN\'s keys, and in VIEW through the rest: Y goes through, once; a held Y uses it once', async () => {
+    inMain()
+    const stop = terrainKeys(window as unknown as EventTarget)
+    try {
+      await offerPortal()
+      const e = fire('keydown', 'KeyY') as { defaultPrevented: boolean; stopped?: boolean }
+      expect(e.defaultPrevented).toBe(true)
+      expect(used).toEqual([1])
+      fire('keydown', 'KeyY', true)
+      fire('keydown', 'KeyY', true)
+      expect(used).toEqual([1])
+      fire('keyup', 'KeyY')
+    } finally { stop() }
+    press('KeyV')
+    expect(currentPadMode()).toBe('view')
+    await offerPortal('Other')
+    expect(press('KeyY').defaultPrevented).toBe(true)
+    expect(used).toEqual([1, 2])
+    fire('keydown', 'KeyY', true)
+    expect(used).toEqual([1, 2])
+    fire('keyup', 'KeyY')
+  })
+
+  it('never from a field with the caret, never with Ctrl, Cmd or Alt held, and the tour keeps its own Y', async () => {
+    inMain()
+    await offerPortal()
+    const stop = terrainKeys(window as unknown as EventTarget)
+    try {
+      expect(keyWith('KeyY', { field: true }).defaultPrevented).toBe(false)
+      for (const mod of ['ctrlKey', 'metaKey', 'altKey'] as const) keyWith('KeyY', { [mod]: true })
+      expect(used).toEqual([])
+    } finally { stop() }
+    keyWith('KeyY', { field: true })
+    keyWith('KeyY', { ctrlKey: true })
+    expect(used).toEqual([])
+    useTutorial.setState({ active: true })
+    expect(customModesApply()).toBe(false)
+    const stop2 = terrainKeys(window as unknown as EventTarget)
+    try { press('KeyY'); fire('keyup', 'KeyY') } finally { stop2() }
+    expect(used).toEqual([])
+  })
+
+  it('only while the card is drawn and no dialog is up: unseen, going through already, or under a modal or the menu, Y does nothing', async () => {
+    inMain()
+    await offerPortal()
+    await card?.unmount()
+    card = null
+    expect(press('KeyY').defaultPrevented).toBe(false)
+    fire('keyup', 'KeyY')
+    card = await mount(createElement(PortalChip))
+    for (const layer of ['modal', 'menu'] as const) {
+      const off = registerEscape(layer, () => {})
+      expect(press('KeyY').defaultPrevented, layer).toBe(false)
+      fire('keyup', 'KeyY')
+      off()
+    }
+    usePortals.setState({ entering: true })
+    await settled()
+    expect(press('KeyY').defaultPrevented).toBe(false)
+    fire('keyup', 'KeyY')
+    expect(used).toEqual([])
+  })
+
+  it('with a shard offered too, one press does one thing: the newest offer takes it', async () => {
+    inMain()
+    // The portal first, then a shard clicked: Y opens the shard, and the portal waits.
+    await offerPortal()
+    await offerShardHere('tower', 'Tower')
+    press('KeyY')
+    fire('keyup', 'KeyY')
+    expect(opened).toEqual(['tower'])
+    expect(used).toEqual([])
+    expect(usePortals.getState().offer).not.toBeNull()
+    // The shard first, then the portal's card: Y goes through, and the shard stays offered.
+    await offerShardHere('tower', 'Tower')
+    await offerPortal('Later')
+    const stop = terrainKeys(window as unknown as EventTarget)
+    try {
+      press('KeyY')
+      fire('keyup', 'KeyY')
+    } finally { stop() }
+    expect(used).toEqual([1])
+    expect(opened).toEqual(['tower'])
+    expect(useShardOffer.getState().offer).not.toBeNull()
   })
 })

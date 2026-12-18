@@ -649,7 +649,7 @@ export default function App(): JSX.Element {
               <BrokenChainChip />
               {/* Your head is inside a game ONOSENDAI plays, off screen: tap to go back in (DECK-0002 §7). */}
               <GameChip />
-              {/* A portal near you, its ENTER, or the RETURN PORTAL offer after arriving (store/usePortals.ts). */}
+              {/* A portal near you, its USE (Y), or the RETURN PORTAL offer after arriving (store/usePortals.ts). */}
               <PortalChip />
               {/* The room you stand in, if you opened it: SHOW breathes its outline again (hud/RoomChip.tsx). */}
               <RoomChip />

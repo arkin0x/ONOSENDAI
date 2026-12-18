@@ -212,6 +212,8 @@ export function viewOrMain(): PadMode | null {
  * or built there (owner, 2026-12-18: "I have no hotbar ... The bag is also gone").
  */
 function claimMainView(): void {
+  // Never mid-ride: MAIN is refused until the ride lands (useTerrain), so a VIEW opened then stays as it was.
+  if (useCyberspace.getState().transit !== null) return
   if (customModesApply() && currentPadMode() === 'view' && !useViewToggle.getState().fromMain) useViewToggle.setState({ fromMain: true, terrainFrom: null })
 }
 

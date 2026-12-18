@@ -763,8 +763,8 @@ export function generate(base: ChunkBase, odds?: Odds | null, revision: GroundRe
     const size = 2 + (draws.u8() % (f.glowcore.size ?? 7))
     let start: number | (() => number) = maxCube
     if (tied) {
-      // A costliest cube always exists, so this draw always finds a cell; were it ever -1, vc is -1, no cube matches, and
-      // every try then reads its u32 and fails, as the reference's does.
+      // A costliest cube always exists, so this draw always finds a cell and -1 cannot happen. Were it ever -1, vc is -1,
+      // no cube matches, and every try reads its u32 and counts as a failed try (DECK-0009 §3.9).
       const at = pickCell((c) => kOfCube(c) === maxK, anyCell)
       const vc = at < 0 ? -1 : cubeOfCell(at)
       start = () => pickCell((c) => c === vc, anyCell)

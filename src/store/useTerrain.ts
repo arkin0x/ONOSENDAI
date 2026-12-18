@@ -47,7 +47,7 @@
 
 import type { PadMode } from './padMode'
 import { create } from 'zustand'
-import { useCyberspace, type CyberspaceState } from './useCyberspace'
+import { useCyberspace, type CyberspaceState, ownStand } from './useCyberspace'
 import { airPlacing, hintAirOff } from './airSwitch'
 import { useShards } from './useShards'
 import { crossingIntoGo } from './placeCrossing'
@@ -386,7 +386,7 @@ export function pickUpHand(inv: Pick<Inventory, 'counts'>, id: number | undefine
 /** Where you are, as the field loads round it and reach is measured from it: the walk's gibson (the cursor) while walking, your head otherwise. */
 export function headNow(): Position {
   const cs = useCyberspace.getState()
-  return cs.walking ? cs.cursor : cs.position
+  return ownStand(cs)
 }
 
 /** A position's cs offset from the field's origin. */
@@ -737,7 +737,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     clearTimeout(messageTimer)
     if (opts?.keepWalking) zoomBefore = null
     else {
-      if (useCyberspace.getState().walking) useWalk.getState().exit()
+      // Out of TERRAIN is a mode switch: what the walk owes lands behind it (useWalk THE DRAIN).
+      if (useCyberspace.getState().walking) useWalk.getState().exit({ land: true })
       if (opts?.keepZoom) zoomBefore = null
       else restoreZoom()
     }

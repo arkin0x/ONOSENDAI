@@ -106,7 +106,7 @@ import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle }
 import { HOP_HOLD_EASE, HOP_HOLD_MS, liftHopHold, pressHopHold, useHopHold } from '../store/hopHold'
 import { mainPlacing } from '../store/mainPlace'
 import { toggleRoutePlan, useRoutePlan } from '../store/routePlan'
-import { busyLabel, hopLinedUp, samePosition, useCyberspace, walkBusyLabel } from '../store/useCyberspace'
+import { busyLabel, hopLinedUp, samePosition, useCyberspace, walkBusyLabel, shownProof, shownPlan } from '../store/useCyberspace'
 import type { MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
 import { EARTH_SCALE_EXP } from '../lib/hyperspace/interest'
@@ -366,7 +366,7 @@ export function TouchControls(): JSX.Element {
   // JUMP and DOWN, and VIEW's bottom row: HUD a scene label fades against and an edge marker keeps clear of (useGuard).
   const sideGuard = useGuard()
   const viewRowGuard = useGuard(true, true)
-  const proof = useCyberspace((s) => s.proof)
+  const proof = useCyberspace(shownProof)
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)
   const scaleExp = useCyberspace((s) => s.scaleExp)
@@ -396,7 +396,7 @@ export function TouchControls(): JSX.Element {
   const viewing = useCyberspace((s) => s.viewing())
   const walking = useCyberspace((s) => s.walking) || mainBack
   // No move planned or under way, and no cloud job: with the cursor home, RECALL's slot is WALK.
-  const resting = useCyberspace((s) => s.plan === null && !moveUnderWay(s) && s.cloud.status === 'idle')
+  const resting = useCyberspace((s) => shownPlan(s) === null && !moveUnderWay(s) && s.cloud.status === 'idle')
   // Your own head is there to walk from once VIEW or BUILD's view lets go of it (padMode enterWalk).
   const ownHead = useCyberspace((s) => s.spectate === null && s.exploreIndex === null && s.transit === null)
   // BUILD's build cursor on your avatar (useBuilder onAvatar): the slot is WALK there.
@@ -404,7 +404,7 @@ export function TouchControls(): JSX.Element {
   // VIEW's camera away from your avatar while its cursor still says home: a
   // fly not yet landed (lib/viewFly.ts), or a long one that moved the view's
   // anchor. RECALL then, not WALK (review of #683).
-  const viewAway = useCyberspace((s) => !samePosition(s.anchor, s.position))
+  const viewAway = useCyberspace((s) => !samePosition(s.anchor, s.standing ?? s.position))
   const flown = useViewFly((s) => s.flown || flyAsked(s))
   // A WALK key held as the pad goes away (the menu covers it, an offer comes
   // up) or WALK ends gets no pointerup: let go of it here.
@@ -632,7 +632,7 @@ export function TouchControls(): JSX.Element {
   // 2026-12-07: "remove view from the hide overlay. It doesn't work there"), nothing beside it moving.
   const viewGone = placing && held
   // RECALL over the cards with the cursor on you has nothing to bring back: hidden in its place too (owner, 2026-12-07).
-  const cursorOnYou = useCyberspace((s) => samePosition(s.cursor, s.position))
+  const cursorOnYou = useCyberspace((s) => samePosition(s.cursor, s.standing ?? s.position))
   const recallAway = cardsUp && cursorOnYou && resting && !computing && !stopping && !viewAway && !(regionActive && regionGrown)
   // A VIEW opened from MAIN: with the cursor (or the view) off your avatar, RECALL stands in VIEW's slot, and VIEW is
   // back once the cursor is home (owner, 2026-12-07, item 20). While a hop is proved, a route runs or HOSAKA works, the

@@ -71,7 +71,7 @@ export function TargetAvatars({ axes }: Props): JSX.Element | null {
   return (
     <>
       {near.map((t) => (
-        <OtherAvatar key={t.id} pubkey={t.id} color={t.color} center={t.centre} position={t.at} place={place} label={t.label} labelOpacity={0.9} />
+        <OtherAvatar key={t.id} pubkey={t.id} color={t.color} center={t.centre} position={t.at} movedAt={targets[t.id]?.lastActive ?? null} place={place} label={t.label} labelOpacity={0.9} />
       ))}
     </>
   )

@@ -70,7 +70,7 @@ import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
 import { EMPTY, blockName, kindId, solid as isSolid } from '../lib/terrain/blocks'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeSwarmWall,
+  coresBack, coresSpent, withCoreGrant, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeSwarmWall,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
@@ -1219,17 +1219,25 @@ setFlareSay((w) => useTerrain.getState().say(w))
 setAuroraSay((w) => useTerrain.getState().say(w))
 // A gravity well's too, and its cores: held, spent when one is placed, back when it is picked up (store/useGravityWells.ts).
 setWellSay((w) => useTerrain.getState().say(w))
+/**
+ * Your own cores spent on wells this visit while a preview's test cores were held too (terrainDb.ts withCoreGrant): a
+ * pick-up gives those back as your own, and the rest as test cores, so no test core ever becomes one of your own.
+ */
+let ownCoresInWells = 0
 setWellCores({
   held: () => useTerrain.getState().inventory.counts[CORE_BLOCK] ?? 0,
   spend: (n) => {
-    const inv = useTerrain.getState().inventory
-    const left = (inv.counts[CORE_BLOCK] ?? 0) - n
-    const counts = { ...inv.counts }
-    if (left > 0) counts[CORE_BLOCK] = left
-    else delete counts[CORE_BLOCK]
-    saveInventory({ ...inv, counts })
+    const { inv, own } = coresSpent(useTerrain.getState().inventory, n)
+    if (inv.testCores !== undefined) ownCoresInWells += own
+    saveInventory(inv)
   },
-  back: (n) => useTerrain.getState().carry(CORE_BLOCK, n),
+  back: (n) => {
+    const inv = useTerrain.getState().inventory
+    if (inv.testCores === undefined) { useTerrain.getState().carry(CORE_BLOCK, n); return }
+    const own = Math.min(n, ownCoresInWells)
+    ownCoresInWells -= own
+    saveInventory(coresBack(inv, n, own))
+  },
 })
 // The well's card shuts when TERRAIN does, by any way out (BACK, the mode button, VIEW), and when the hand changes: another
 // hotbar slot, or no Singularity cores in it. Nothing is placed (hud/WellPlaceCard.tsx).
@@ -1718,6 +1726,9 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       else if (!compilerGranted() && inventory.compiler === 'granted') inventory = withoutCompiler(inventory)
       // A preview build's swarm pod and test missiles (lib/swarm/swarmGrant.ts), the same way: never on production.
       inventory = grantedSwarm(inventory, owner)
+      // A preview build's Singularity cores to test gravity wells with (terrainDb.ts withCoreGrant): topped up to 32 on each
+      // load, never synced. Production never grants, and takes any away.
+      inventory = withCoreGrant(inventory)
       // A preview build's Auroras to test with (lib/aurora/auroraGrant.ts): on the bar once, never synced.
       if (aurorasHeld(inventory) > 0 && inventory.auroras === undefined && !inventory.hotbar.includes(AURORA_ID)) inventory = backOnBar(inventory, AURORA_ID)
       useTerrain.setState({ inventory })

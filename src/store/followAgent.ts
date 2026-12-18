@@ -57,7 +57,7 @@ export const ACTIVATE_WORDS = {
   /** One or more relays by name: `${names} did not answer, ...` (unreadWords). */
   silent: 'did not answer, so your follow list was left as it is. Try again.',
   /** Relays that would answer only once signed in: `${names} ...` (unreadWords). */
-  signIn: 'would not answer until you sign in there, so your follow list was left as it is. Try again.',
+  signIn: 'would not answer until your signer lets this app sign in there, so your follow list was left as it is. Try again.',
   unsaved: 'No relay took it. Nothing changed. Try again.',
   switched: 'Your account changed. Nothing changed.',
   busy: 'One moment.',
@@ -113,7 +113,9 @@ function baseRelays(): string[] {
 const liveDeps: FollowDeps = {
   // evenHung: a relay this visit counted as hung is dialled anyway. Left out, it is "unreachable" without a dial,
   // and ACTIVATE refuses at once, every time, for the five minutes it stays hung.
-  fetch: (pubkey, relays) => queryEachAt(relays ?? baseRelays(), { kinds: [CONTACTS_KIND, RELAY_LIST_KIND], authors: [pubkey] }, FETCH_MS, { evenHung: true }),
+  // perRelay: a relay that challenges and answers a reader it does not know with an empty EOSE is signed in to and
+  // asked again, so its "nothing" is never taken for "none".
+  fetch: (pubkey, relays) => queryEachAt(relays ?? baseRelays(), { kinds: [CONTACTS_KIND, RELAY_LIST_KIND], authors: [pubkey] }, FETCH_MS, { evenHung: true, perRelay: true }),
   publish: (event, writeRelays) => {
     const to = baseRelays()
     for (const w of writeRelays) if (!to.some((x) => norm(x) === norm(w))) to.push(w)
@@ -160,8 +162,10 @@ export function unreadWords(answers: readonly RelayAnswer[]): string {
   const wantsSignIn = (a: RelayAnswer): boolean => a.outcome === 'refused' && /^auth-required:/i.test(a.reason)
   const gated = missed.filter(wantsSignIn).map((a) => relayName(a.url))
   const silent = missed.filter((a) => !wantsSignIn(a)).map((a) => relayName(a.url))
-  if (silent.length > 0) return `${listed(silent)} ${ACTIVATE_WORDS.silent}`
-  return `${listed(gated)} ${ACTIVATE_WORDS.signIn}`
+  if (gated.length === 0) return `${listed(silent)} ${ACTIVATE_WORDS.silent}`
+  if (silent.length === 0) return `${listed(gated)} ${ACTIVATE_WORDS.signIn}`
+  // Both kinds: each said for what it is, the follow list's fate once.
+  return `${listed(silent)} did not answer, and ${listed(gated)} ${ACTIVATE_WORDS.signIn}`
 }
 
 /** `answers` with each relay's answer replaced by its answer in `again`, where it has one. */
@@ -175,16 +179,23 @@ function writeRelaysIn(answers: readonly RelayAnswer[], me: string): string[] {
   return writeRelaysOf(lists.sort((a, b) => b.created_at - a.created_at)[0])
 }
 
+/** Rounds of "a write relay names a newer 10002 naming more write relays": past it, the ones left unasked refuse. */
+const WRITE_ROUNDS = 3
+
 /**
  * Every relay's answer: the base relays, then the person's write relays (NIP-65) the base did not cover, then the
- * relays that did not answer asked once more, on their own. A 10002 the second asking turns up may name write relays
- * not asked yet: they are asked too. Nothing is let off: the caller still needs every one answered.
+ * relays that did not answer asked once more, on their own. A write relay may hold a newer 10002 naming more write
+ * relays: those are asked too, round after round (at most WRITE_ROUNDS), after the first asking and after the
+ * second. Nothing is let off: the caller still needs every one answered (followsKnown).
  */
 async function fetchAll(me: string): Promise<{ answers: RelayAnswer[]; writeRelays: string[] }> {
   let answers = await deps.fetch(me)
   const askWriteRelays = async (): Promise<void> => {
-    const extra = writeRelaysIn(answers, me).filter((w) => !answers.some((a) => norm(a.url) === norm(w)))
-    if (extra.length > 0) answers = [...answers, ...await deps.fetch(me, extra)]
+    for (let round = 0; round < WRITE_ROUNDS; round++) {
+      const extra = writeRelaysIn(answers, me).filter((w) => !answers.some((a) => norm(a.url) === norm(w)))
+      if (extra.length === 0) return
+      answers = [...answers, ...await deps.fetch(me, extra)]
+    }
   }
   await askWriteRelays()
   const missed = answers.filter((a) => a.outcome !== 'answered').map((a) => a.url)
@@ -193,6 +204,21 @@ async function fetchAll(me: string): Promise<{ answers: RelayAnswer[]; writeRela
     await askWriteRelays()
   }
   return { answers, writeRelays: writeRelaysIn(answers, me) }
+}
+
+/**
+ * Whether the newest list is known: every relay asked answered, and every write relay the list is about to go to was
+ * one of them. A write relay never read from (a newer 10002 named it past WRITE_ROUNDS) may hold a newer list, and
+ * publishing an older one there would wipe what it adds (review of #1330). The answers to say why, when not: the
+ * unread write relays as unreachable.
+ */
+function followsKnown(answers: readonly RelayAnswer[], writeRelays: readonly string[]): { ok: true } | { ok: false; answers: RelayAnswer[] } {
+  const unread: RelayAnswer[] = writeRelays
+    .filter((w) => !answers.some((a) => norm(a.url) === norm(w) && a.outcome === 'answered'))
+    .filter((w) => !answers.some((a) => norm(a.url) === norm(w)))
+    .map((url) => ({ url, outcome: 'unreachable', reason: 'never asked', events: [] }))
+  const all = [...answers, ...unread]
+  return everyRelayAnswered(all) ? { ok: true } : { ok: false, answers: all }
 }
 
 /**
@@ -211,7 +237,9 @@ export async function activateAgent(input: string): Promise<{ ok: true; pubkey: 
     try { fetched = await fetchAll(me) } catch { return { ok: false, error: ACTIVATE_WORDS.unread } }
     // Every relay asked, or nothing: a silent one may hold a newer list, and an edit of an older one, or a new list
     // made on the others' "none", would wipe follows for good (review of #674).
-    if (!everyRelayAnswered(fetched.answers)) return { ok: false, error: unreadWords(fetched.answers) }
+    // And never a write relay that was not read from: the list goes there too.
+    const known = followsKnown(fetched.answers, fetched.writeRelays)
+    if (!known.ok) return { ok: false, error: unreadWords(known.answers) }
     // Every event heard, and the list this device last published, so the newest list is the one edited.
     const kept = lastPublished.get(me)
     const prev = newestContacts([...fetched.answers.flatMap((a) => a.events), ...(kept ? [kept] : [])], me)

@@ -133,6 +133,9 @@ describe('ACTIVATE', () => {
     // A relay that refused the read (auth) is not an answer either, and says it wants a sign-in.
     relaysSay(answers([await existingList()]).map((a, i) => (i === 0 ? { url: a.url, outcome: 'refused' as const, reason: 'auth-required: no', events: [] } : a)))
     expect(await activateAgent(agentNpub)).toEqual({ ok: false, error: `${host(GENERAL_RELAYS[0])} ${ACTIVATE_WORDS.signIn}` })
+    // Some silent and some wanting a sign-in: both named, each for what it is.
+    relaysSay(answers([await existingList()], [GENERAL_RELAYS[2]]).map((a, i) => (i === 0 ? { url: a.url, outcome: 'refused' as const, reason: 'auth-required: no', events: [] } : a)))
+    expect(await activateAgent(agentNpub)).toEqual({ ok: false, error: `${host(GENERAL_RELAYS[2])} did not answer, and ${host(GENERAL_RELAYS[0])} ${ACTIVATE_WORDS.signIn}` })
     expect(published).toEqual([])
   })
 
@@ -214,6 +217,63 @@ describe('ACTIVATE asks again before it gives up (a real player, 2026-12-18)', (
     })
     expect(await activateAgent(agentNpub)).toEqual({ ok: false, error: `my.relay ${ACTIVATE_WORDS.silent}` })
     expect(asked).toEqual([undefined, [mine], [mine]])
+    expect(published).toEqual([])
+  })
+})
+
+describe('ACTIVATE reads every write relay it will write to (review of #1330)', () => {
+  const BASE = [...GENERAL_RELAYS, DEFAULT_RELAY]
+  let sentTo: string[][]
+
+  /** Relays by url, each holding `events`; `missOnce` misses the first asking; any relay not here never answers. */
+  function world(held: Record<string, NostrEvent[]>, missOnce: string[] = []): void {
+    const missed = new Set<string>()
+    sentTo = []
+    setFollowDeps({
+      fetch: async (_me, relays) => {
+        asked.push(relays)
+        return (relays ?? BASE).map((url): RelayAnswer => {
+          if (!(url in held)) return { url, outcome: 'unreachable', reason: 'no answer in time', events: [] }
+          if (missOnce.includes(url) && !missed.has(url)) { missed.add(url); return { url, outcome: 'unreachable', reason: 'no answer in time', events: [] } }
+          return { url, outcome: 'answered', events: held[url] }
+        })
+      },
+      publish: async (ev, writeRelays) => { published.push(ev); sentTo.push(writeRelays); return { ok: true, accepted: ['wss://fake'] } },
+      sign: (t) => me.signEvent(t),
+      self: () => me.pubkey,
+      now: () => 2_000_000_000,
+    })
+  }
+  const relayList = (at: number, writes: string[]): Promise<NostrEvent> => me.signEvent({ kind: 10002, created_at: at, tags: writes.map((w) => ['r', w, 'write']), content: '' })
+  const follows = (at: number, n: number): Promise<NostrEvent> => me.signEvent({ kind: 3, created_at: at, tags: Array.from({ length: n }, (_, i) => ['p', i.toString(16).padStart(64, '0')]), content: '' })
+  const onBase = (events: NostrEvent[]): Record<string, NostrEvent[]> => Object.fromEntries(BASE.map((u) => [u, events]))
+
+  it('a write relay named only by a newer 10002 on another write relay is read before anything goes to it', async () => {
+    const A = 'wss://a.example', B = 'wss://b.example'
+    const forty = await follows(1_800_000_000, 40), fifty = await follows(1_850_000_000, 50)
+    world({ ...onBase([await relayList(1_700_000_000, [A]), forty]), [A]: [await relayList(1_750_000_000, [A, B]), forty], [B]: [fifty] })
+    expect((await activateAgent(agentNpub)).ok).toBe(true)
+    expect(asked).toEqual([undefined, [A], [B]])
+    // The 50 on B are the base: none of them lost.
+    expect(published[0].tags).toEqual([...fifty.tags, ['p', agent.pubkey]])
+    expect(sentTo[0]).toEqual([A, B])
+  })
+
+  it('a 10002 that turns up only on the second asking: its write relays are asked, and their list is the base', async () => {
+    const A = 'wss://a.example'
+    const theirs = await follows(1_850_000_000, 7)
+    world({ ...onBase([]), [DEFAULT_RELAY]: [await relayList(1_700_000_000, [A])], [A]: [theirs] }, [DEFAULT_RELAY])
+    expect((await activateAgent(agentNpub)).ok).toBe(true)
+    expect(asked).toEqual([undefined, [DEFAULT_RELAY], [A]])
+    expect(published[0].tags).toEqual([...theirs.tags, ['p', agent.pubkey]])
+  })
+
+  it('a write relay still unread after every round refuses, named, and nothing is published', async () => {
+    const W = ['wss://w1.example', 'wss://w2.example', 'wss://w3.example', 'wss://w4.example']
+    const chain = await Promise.all(W.map((_, i) => relayList(1_700_000_000 + i, W.slice(0, i + 1))))
+    world({ ...onBase([chain[0]]), [W[0]]: [chain[1]], [W[1]]: [chain[2]], [W[2]]: [chain[3]], [W[3]]: [] })
+    expect(await activateAgent(agentNpub)).toEqual({ ok: false, error: `w4.example ${ACTIVATE_WORDS.silent}` })
+    expect(asked.flat()).not.toContain(W[3])
     expect(published).toEqual([])
   })
 })

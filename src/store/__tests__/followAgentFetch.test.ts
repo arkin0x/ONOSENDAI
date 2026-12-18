@@ -34,7 +34,7 @@ describe('ACTIVATE asking the relays', () => {
     const [relays, , wait, opts] = vi.mocked(queryEachAt).mock.calls[0]
     for (const g of GENERAL_RELAYS) expect(relays).toContain(g)
     expect(wait).toBe(FETCH_MS)
-    expect(opts).toEqual(expect.objectContaining({ evenHung: true }))
+    expect(opts).toEqual(expect.objectContaining({ evenHung: true, perRelay: true }))
   })
 
   it('asks again, hung or not, only the relays that missed', async () => {

@@ -44,6 +44,7 @@
 
 import type { TerrainVolume } from '../hooks/useTerrainVolume'
 import { UNKNOWN } from '../lib/terrainUnknown'
+import { FAR_SHARE_STRIDE, FAR_SIDE } from '../lib/nebulaField'
 import type { AxisName } from '../lib/space'
 
 /** The ruled tiers, by hardness |K - 8| (arkinox, 2026-12-14: "build as proposed"). */
@@ -72,11 +73,9 @@ export function nebulaSide(k: number): -1 | 0 | 1 {
  * and the lighter nebulas were the weak ones ... A light blue to a full blue.
  * A light red or pink to a full red."). The faint haze is a light tint of
  * its hue, light blue or pink; the core is the full hue, deep blue or deep
- * red; the tiers between run from one to the other. The tint is pale: on
- * the screen (sRGB) its other channels are well over half of its hue's, so a
- * weak cloud reads light where a strong one reads deep (a tint whose others
- * stayed under half read as a dark maroon or navy, not light: 12-17 review),
- * and it glows a little brighter (PALE_LIFT). Never toward white: the others
+ * red; the tiers between run from one to the other. The ramp's faint end
+ * is pale; the weak haze itself is drawn in its own stronger tint, faint
+ * (NEBULA_WEAK, WEAK_LIGHT, 2026-12-18). Never toward white: the others
  * stay under about seven tenths of the hue, dim or bright; and every
  * darkening after this (the distance, the shoulder) scales all three
  * channels alike, so a tier reads by its colour at any brightness.
@@ -87,22 +86,50 @@ export const NEBULA_COLOURS = {
 } as const
 
 /**
- * A pale cloud's lift: where a texel's colour is as pale as the faint tint
- * (its weakest channel PALE_REF of its strongest, the faint blue's) the
- * composites take its light at 1 + PALE_GLOW times their exposure, so a
- * thin haze is already light, and show it at up to 1 + PALE_LIFT times
- * their level; none at all where it is under PALE_FROM of that (the soft
- * tier and deeper, or a strong cloud with haze about it), and smoothly
- * between. So the weak haze reads light and the strong cloud deep, side by
- * side, and the thickest cloud is still a deep glow, never a wash
- * (nebulaShown is the same sum in TypeScript).
+ * The weak haze, the faint tier (K 3 and 13), drawn faint (owner, 2026-12-18:
+ * "the 'light blue' and 'light red' clouds are too bright. they should be
+ * like 10% of their current opacity, and probably about 100% more
+ * saturation so you can tell what they are. we don't want weak clouds
+ * clouding our vision -- they should be faint, in terms of opacity, not
+ * saturation"):
+ *
+ * - its colour WEAK_SATURATION times as saturated as the ramp's faint end
+ *   (NEBULA_COLOURS faint), on the screen: HSV saturation, 1 - min / max of
+ *   the sRGB channels, from 0.39 to 0.78 for the blue and 0.32 to 0.64 for
+ *   the red. (HSL saturation is already 100% for both, a channel being at
+ *   full, so doubling it would change nothing.) Its brightest channel stays
+ *   its hue's, at full: no darker a colour, a stronger one;
+ * - its light WEAK_LIGHT a puff, where it was 0.5 and lifted by the pale
+ *   lift (up to 2 times the exposure and 1.8 times the level, PALE_* at
+ *   d20b00d2; gone now, the weak haze being no longer pale, and nothing else
+ *   was). Shown, a thin weak haze is about a twentieth of what it was and a
+ *   thick one an eighth (the shoulder keeps more of a thick one): about a
+ *   tenth.
+ *
+ * Between the faint tier and the soft one (a merged group's mean) its colour
+ * runs straight to the soft tier's, so the soft tier and every stronger one
+ * are as they were.
  */
-export const PALE_LIFT = 0.8
-export const PALE_GLOW = 1
-export const PALE_REF = 0.33
-export const PALE_FROM = 0.5
+export const WEAK_SATURATION = 2
+export const WEAK_LIGHT = 0.05
 
-/** How far a tier is from the faint tint (0) to the core's full hue (1): past half way at the soft tier, so the faint haze is the pale one. */
+/** `c` (linear) with its saturation on the screen (sRGB, HSV) times `k`, its brightest channel kept. */
+function saturated(c: readonly [number, number, number], k: number): [number, number, number] {
+  const toS = (v: number): number => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)
+  const toL = (v: number): number => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+  const sc = c.map(toS)
+  const top = Math.max(...sc)
+  // HSV: every channel's distance below the brightest, times k, clamped at none.
+  return sc.map((v) => toL(Math.max(0, top - (top - v) * k))) as [number, number, number]
+}
+
+/** The weak haze's colours, linear: the ramp's faint ends, WEAK_SATURATION times as saturated. */
+export const NEBULA_WEAK = {
+  blue: saturated(NEBULA_COLOURS.blue.faint, WEAK_SATURATION),
+  red: saturated(NEBULA_COLOURS.red.faint, WEAK_SATURATION),
+} as const
+
+/** How far a tier is from the ramp's faint end (0) to the core's full hue (1): past half way at the soft tier. */
 export function tierDepth(level: number): number {
   const t = Math.min(1, Math.max(0, (level - 1) / 3))
   return 1 - (1 - t) ** 2
@@ -112,16 +139,13 @@ export function tierDepth(level: number): number {
  * What a texel of summed light `c` (linear) shows as on the screen, linear,
  * before the front composite's share: the composites' shoulder on its
  * brightest channel, the same scale on all three, so a thick cloud keeps its
- * hue, times the level, lifted where it is pale (PALE_LIFT). `exposure` and
+ * hue, times the level. `exposure` and
  * `level` are the composites' (nebulaDraw NEBULA_EXPOSURE, NEBULA_LEVEL).
  */
 export function nebulaShown(c: readonly [number, number, number], exposure: number, level: number): [number, number, number] {
   const m = Math.max(c[0], c[1], c[2])
   if (m <= 0) return [0, 0, 0]
-  const lo = Math.min(c[0], c[1], c[2])
-  const x = Math.min(1, Math.max(0, (lo / m / PALE_REF - PALE_FROM) / (1 - PALE_FROM)))
-  const pale = x * x * (3 - 2 * x)
-  const k = ((1 - Math.exp(-m * exposure * (1 + PALE_GLOW * pale))) / m) * level * (1 + PALE_LIFT * pale)
+  const k = ((1 - Math.exp(-m * exposure)) / m) * level
   return [c[0] * k, c[1] * k, c[2] * k]
 }
 
@@ -140,24 +164,31 @@ const FOG_GLSL = /* glsl */ `
       fogged = 1.0 - smoothstep(uFog.x, uFog.y, along);
     }`
 
-/** The composites' shoulder and pale lift, as nebulaShown: `shown` from `c` and `m`, its brightest channel. */
+/** The composites' shoulder, as nebulaShown: `shown` from `c` and `m`, its brightest channel. */
 const SHOWN_GLSL = /* glsl */ `
-    float lo = min(c.r, min(c.g, c.b));
-    float pale = smoothstep(${PALE_FROM.toFixed(3)}, 1.0, lo / max(m, 1e-4) / ${PALE_REF.toFixed(3)});
-    vec3 shown = c.rgb * ((1.0 - exp(-m * uExposure * (1.0 + ${PALE_GLOW.toFixed(3)} * pale))) / max(m, 1e-4)) * uLevel * (1.0 + ${PALE_LIFT.toFixed(3)} * pale)`
+    vec3 shown = c.rgb * ((1.0 - exp(-m * uExposure)) / max(m, 1e-4)) * uLevel`
 
-/** A tier's (or a merged group's mean tier's) colour, linear, before any light: the faint tint at tier 1 to the full hue at 4 (tierDepth). PUFF_VERTEX mixes it the same way. */
+/**
+ * A tier's (or a merged group's mean tier's) colour, linear, before any light: the weak haze's own at tier 1
+ * (NEBULA_WEAK), straight to the soft tier's at 2, and from there the ramp toward the full hue at 4 (tierDepth, from
+ * the ramp's faint end). PUFF_VERTEX mixes it the same way.
+ */
 export function nebulaColour(level: number, side: -1 | 1): [number, number, number] {
-  const t = tierDepth(level)
+  // The ramp from the soft tier up; below it, straight from the soft tier's colour to the weak haze's.
+  const t = tierDepth(Math.max(level, 2))
   const c = side < 0 ? NEBULA_COLOURS.blue : NEBULA_COLOURS.red
-  // Weighted from both ends, so tier 1 is the tint and tier 4 the full colour exactly.
-  return [0, 1, 2].map((i) => c.faint[i] * (1 - t) + c.core[i] * t) as [number, number, number]
+  const weak = side < 0 ? NEBULA_WEAK.blue : NEBULA_WEAK.red
+  const w = Math.min(1, Math.max(0, 2 - level))
+  // Weighted from both ends, so tier 1 is the weak haze's colour and tier 4 the full colour exactly.
+  return [0, 1, 2].map((i) => (c.faint[i] * (1 - t) + c.core[i] * t) * (1 - w) + weak[i] * w) as [number, number, number]
 }
 
 /** How much of the ball round you is the stronger cloud, and which and how strong (nebulaImmersion). */
 export interface NebulaImmersion {
   /** Cells of the soft tier or stronger over the cells known, inside the volume's ball; 0 while under half of it is known. */
   share: number
+  /** At least half the ball is known: while it is not (the volume still loading), `share` says nothing, and whoever asks keeps what it had. */
+  known: boolean
   /** The side most of that cloud is: -1 blue, 1 red. */
   side: -1 | 1
   /** Its mean tier (2 to 4). */
@@ -192,8 +223,10 @@ export function nebulaImmersion(volume: Pick<TerrainVolume, 'values' | 'radius'>
     }
   }
   const s = count[1] > count[0] ? 1 : 0
+  const enough = known * 2 >= all && known > 0
   return {
-    share: known * 2 >= all && known > 0 ? (count[0] + count[1]) / known : 0,
+    share: enough ? (count[0] + count[1]) / known : 0,
+    known: enough,
     side: s ? 1 : -1,
     tier: count[s] ? tiers[s] / count[s] : minTier,
   }
@@ -207,7 +240,7 @@ export function nebulaImmersion(volume: Pick<TerrainVolume, 'values' | 'radius'>
  */
 export const NEBULA_PUFFS = [
   { radius: 0, light: 0, puffs: 0 },
-  { radius: 1.0, light: 0.5, puffs: 2 },
+  { radius: 1.0, light: WEAK_LIGHT, puffs: 2 },
   { radius: 1.1, light: 0.7, puffs: 3 },
   { radius: 1.2, light: 0.95, puffs: 4 },
   { radius: 1.35, light: 1.3, puffs: 5 },
@@ -283,7 +316,18 @@ export interface BuildOptions {
   hole?: number
   /** Cells below this tier (nebulaTier), and merged groups below it on the whole, are left out: the far levels keep only the stronger cloud. */
   minTier?: number
+  /**
+   * A far level's cells as the mean of the cells they stand for (lib/nebulaField.ts farCellShare, FAR_SHARE_STRIDE
+   * floats a cell). With it, `values` says only which cells are known (UNKNOWN or not), and each side's cloud in a
+   * cell is drawn at its mean tier with its light times its share, where in the cell it is.
+   */
+  share?: Float32Array
 }
+
+/** A far cell's side whose share of the stronger cloud is under this is left out: too faint to see, and nothing to find there. */
+export const FAR_MIN_SHARE = 1 / 32
+/** A far group of 2x2x2 cells, every one at least this share of one side, is drawn as one puff, as a dense group of the volume's is. */
+export const FAR_MERGE_SHARE = 0.5
 
 /**
  * The puffs for a volume. `birthOf(index)` is when the cell at that place in
@@ -292,6 +336,7 @@ export interface BuildOptions {
  * the next build: copy or upload them before building again.
  */
 export function buildNebulaPuffs(volume: Pick<TerrainVolume, 'values' | 'radius' | 'centre' | 'axes' | 'scaleExp'>, birthOf: (index: number) => number, opts: BuildOptions = {}): NebulaPuffs {
+  if (opts.share) return buildSharePuffs(volume, birthOf, opts, opts.share)
   const merge = opts.merge ?? true
   const { values, radius: R, centre, axes, scaleExp } = volume
   const N = R * 2 + 1
@@ -505,6 +550,8 @@ export const PUFF_VERTEX = /* glsl */ `
   uniform vec3 uBlueCore;
   uniform vec3 uRedFaint;
   uniform vec3 uRedCore;
+  uniform vec3 uBlueWeak;
+  uniform vec3 uRedWeak;
   uniform float uLight[5];
 
   varying vec2 vCorner;
@@ -560,10 +607,12 @@ export const PUFF_VERTEX = /* glsl */ `
     int il = int(lo);
     int ih = int(hiL);
     float light = mix(uLight[il], uLight[ih], f) * boost * fade;
-    // The faint tint at tier 1 to the full hue at the core, past half way at the soft tier (nebulaColour, tierDepth).
-    float tl = clamp((level - 1.0) / 3.0, 0.0, 1.0);
+    // From the soft tier the ramp toward the full hue at the core (nebulaColour, tierDepth); under the soft tier,
+    // straight from its colour to the weak haze's own (NEBULA_WEAK).
+    float tl = clamp((max(level, 2.0) - 1.0) / 3.0, 0.0, 1.0);
     float t = 1.0 - (1.0 - tl) * (1.0 - tl);
     vec3 colour = side < 0.0 ? mix(uBlueFaint, uBlueCore, t) : mix(uRedFaint, uRedCore, t);
+    colour = mix(colour, side < 0.0 ? uBlueWeak : uRedWeak, clamp(2.0 - level, 0.0, 1.0));
     vColour = colour * light;
     vInvDepth = 1.0 / max(depth, 0.05);
 
@@ -664,15 +713,19 @@ export const COMPOSITE_FRAGMENT = /* glsl */ `
   uniform float uKeep;
   uniform vec2 uResolution;
   uniform vec3 uFloor;
+  uniform vec3 uFloorEdge;
   uniform float uMark;
   uniform vec2 uFog;
   uniform float uFogLate;
   varying vec2 vRay;
 
+  vec3 toSrgb(vec3 v) { return mix(v * 12.92, 1.055 * pow(v, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, v)); }
+  vec3 toLinear(vec3 v) { return mix(v / 12.92, pow((v + 0.055) / 1.055, vec3(2.4)), step(0.04045, v)); }
+
   void main() {
     vec4 c = texture2D(uNebula, gl_FragCoord.xy / uResolution);
     // The shoulder on the brightest channel, the same scale on all three, so a thick cloud keeps its hue instead of
-    // going white; lifted where the colour is pale (nebulaShown).
+    // going white (nebulaShown).
     float m = max(c.r, max(c.g, c.b));
 ${SHOWN_GLSL};
 ${FOG_GLSL}
@@ -686,9 +739,18 @@ ${FOG_GLSL}
     // faint tail fades into the page behind the canvas as every glow does.
     // An 8-bit buffer cannot hold so small a mark: there the texel is tagged,
     // shown opaque, and lifted by the page's own colour (uFloor) instead, so
-    // its faint tail never reads darker than the page round it.
+    // its faint tail never reads darker than the page round it. Inside a
+    // strong nebula the page wears the sky's gradient (TerrainNebula's
+    // underlay: closest-corner circle, uFloor in the middle to uFloorEdge at
+    // the corners, mixed in sRGB as CSS mixes hex colours), and so does the floor.
     float lit = uOn * step(1e-5, m);
-    gl_FragColor = vec4(shown + uFloor * lit, uMark * lit);
+    vec3 floorAt = uFloor;
+    if (lit > 0.0 && any(notEqual(uFloor, uFloorEdge))) {
+      vec2 mid = uResolution * 0.5;
+      float t = clamp(length(gl_FragCoord.xy - mid) / length(mid), 0.0, 1.0);
+      floorAt = toLinear(mix(toSrgb(uFloor), toSrgb(uFloorEdge), t));
+    }
+    gl_FragColor = vec4(shown + floorAt * lit, uMark * lit);
   }
 `
 
@@ -727,3 +789,156 @@ ${SHOWN_GLSL} * fogged * uFront;
     gl_FragColor = vec4(shown, 0.0);
   }
 `
+
+/** A tier's puff radius, between its two whole tiers. */
+function radiusAt(level: number): number {
+  const lo = Math.max(1, Math.min(4, Math.floor(level))), f = Math.max(0, Math.min(1, level - lo))
+  const a = NEBULA_PUFFS[lo], b = NEBULA_PUFFS[Math.min(4, lo + 1)]
+  return a.radius + (b.radius - a.radius) * f
+}
+
+/**
+ * A far puff's radius, in its far cells, for a whole cell of the soft tier: about the cell it stands for, so a far
+ * cloud is no bigger than the cells that make it (the volume's puffs, a cell or two wide, stand that far past their
+ * cells too: FAR_EDGE of your cells). Deeper tiers a little wider, as the volume's are.
+ */
+export const FAR_PUFF_RADIUS = 0.6
+export const FAR_EDGE = 0.9
+/** How far a far cell's second puff strays from its first, across, in far cells. */
+export const FAR_JITTER = 0.35
+/**
+ * A far cell whose octants differ (the cloud in some of them only) is drawn an octant at a time, each a puff half as
+ * wide with this much of the cell's light: two octants deep make a column of it, as the cell's two puffs do.
+ */
+export const FAR_OCTANT_LIGHT = 0.9
+/** Octants within this share of each other are one cloud, drawn as the whole cell. */
+export const FAR_EVEN = 0.05
+
+/**
+ * A far level's puffs from the mean of the cells each of its cells stands for (BuildOptions.share, lib/nebulaField.ts
+ * farCellShare): each side's cloud in a cell at its mean tier, its light times its share, over the whole cell or,
+ * where it fills only some octants, in those (a far cell's cells run from its own coordinate up along each world
+ * axis, so their middle is (stride - 1) / 2 of yours past it); a 2x2x2 group dense on one side all through is one
+ * puff, as the volume's are.
+ */
+function buildSharePuffs(volume: Pick<TerrainVolume, 'values' | 'radius' | 'centre' | 'axes' | 'scaleExp'>, birthOf: (index: number) => number, opts: BuildOptions, share: Float32Array): NebulaPuffs {
+  const { values, radius: R, centre, axes, scaleExp } = volume
+  const N = R * 2 + 1
+  const cells: [number, number, number, number, number] = [0, 0, 0, 0, 0]
+  const screen = [axes.right, axes.up, axes.out]
+  const base = screen.map((a) => wrap(lowIndex(centre[a.axis], scaleExp) - R * a.dir))
+  const dirs = screen.map((a) => a.dir)
+  const worldSlot = screen.map((a) => ({ x: 0, y: 1, z: 2 } as Record<AxisName, number>)[a.axis])
+  const stride = opts.stride ?? 1
+  const lightAll = opts.boost ?? 1
+  const maxPuffs = opts.maxPuffs ?? 2
+  const edge = FAR_EDGE / stride
+  // The middle of the cells a far cell stands for, from its own coordinate, in its cells, on each screen axis.
+  const mid = (stride - 1) / (2 * stride)
+  const off = dirs.map((d) => mid * d)
+  const { puff, look } = arraysFor(Math.max(1, values.length * 2 * maxPuffs))
+  let n = 0
+  let merged = 0
+  const reach2 = R * R
+  const hole2 = opts.hole && opts.hole > 0 ? opts.hole * opts.hole : -1
+  const w = [0, 0, 0]
+  const j = [0, 0, 0]
+  const worldAt = (s: number, i: number): number => wrap(base[s] + i * dirs[s])
+  const emit = (x: number, y: number, z: number, level: number, side: number, boost: number, seed: number, r: number, birth: number): void => {
+    const d2 = x * x + y * y + z * z
+    if (d2 >= reach2 || d2 < hole2) return
+    const o = n * PUFF_STRIDE
+    puff[o] = (x + off[0]) * stride; puff[o + 1] = (y + off[1]) * stride; puff[o + 2] = (z + off[2]) * stride; puff[o + 3] = birth
+    look[o] = level; look[o + 1] = side * boost * lightAll; look[o + 2] = seed; look[o + 3] = r * stride
+    n++
+  }
+  const tierScale = (level: number): number => radiusAt(level) / NEBULA_PUFFS[2].radius
+  const emitSide = (c: number, r: number, d: number, i: number, side: number, birth: number): void => {
+    const at = i * FAR_SHARE_STRIDE + (side < 0 ? 0 : FAR_SIDE)
+    const sh = share[at], level = share[at + 1]
+    if (!(sh >= FAR_MIN_SHARE / 8)) return
+    cells[Math.max(1, Math.min(4, Math.round(level)))]++
+    w[worldSlot[0]] = worldAt(0, c); w[worldSlot[1]] = worldAt(1, r); w[worldSlot[2]] = worldAt(2, d)
+    const salt = side < 0 ? 0 : 0x5bd1e995
+    let lo = 1, hi = 0
+    for (let q = 0; q < 8; q++) { const v = share[at + 2 + q]; if (v < lo) lo = v; if (v > hi) hi = v }
+    if (hi - lo > FAR_EVEN) {
+      // An octant at a time, where the cloud is.
+      for (let q = 0; q < 8; q++) {
+        const so = share[at + 2 + q]
+        if (!(so >= FAR_MIN_SHARE)) continue
+        const wo = [q & 1 ? 0.25 : -0.25, (q >> 1) & 1 ? 0.25 : -0.25, q >> 2 ? 0.25 : -0.25]
+        const seed = hash01(w[0], w[1], w[2], 0x27d4eb2d + q + salt)
+        emit(c - R + wo[worldSlot[0]] * dirs[0], r - R + wo[worldSlot[1]] * dirs[1], d - R + wo[worldSlot[2]] * dirs[2], level, side, FAR_OCTANT_LIGHT * so, seed, FAR_PUFF_RADIUS * tierScale(level) * 0.5 + edge, birth)
+      }
+      return
+    }
+    if (!(sh >= FAR_MIN_SHARE)) return
+    const count = Math.min(NEBULA_PUFFS[Math.max(1, Math.min(4, Math.round(level)))].puffs, maxPuffs)
+    for (let p = 0; p < count; p++) {
+      const seed = hash01(w[0], w[1], w[2], p * 0x51ed27 + salt)
+      j[0] = p === 0 ? 0 : (hash01(w[0], w[1], w[2], 0x1b873593 + p + salt) - 0.5) * FAR_JITTER
+      j[1] = p === 0 ? 0 : (hash01(w[0], w[1], w[2], 0x2c1b3c6d + p + salt) - 0.5) * FAR_JITTER
+      j[2] = p === 0 ? 0 : (hash01(w[0], w[1], w[2], 0x3c6ef372 + p + salt) - 0.5) * FAR_JITTER
+      const rr = (FAR_PUFF_RADIUS * tierScale(level) + edge) * (p === 0 ? 1 : 0.7 + 0.3 * seed)
+      emit(c - R + j[worldSlot[0]] * dirs[0], r - R + j[worldSlot[1]] * dirs[1], d - R + j[worldSlot[2]] * dirs[2], level, side, (p === 0 ? 1 : 0.8) * sh, seed, rr, birth)
+    }
+  }
+
+  const start = base.map((b, s) => -((dirs[s] > 0 ? b : b + 1) & 1))
+  for (let gd = start[2]; gd < N; gd += 2) {
+    for (let gr = start[1]; gr < N; gr += 2) {
+      for (let gc = start[0]; gc < N; gc += 2) {
+        let inside = 0, known = 0, birth = -Infinity
+        // Each side: every member at least FAR_MERGE_SHARE of it, and its share and tier summed.
+        let blueAll = true, redAll = true, bs = 0, bt = 0, rs = 0, rt = 0
+        for (let dd = 0; dd < 2; dd++) for (let rr = 0; rr < 2; rr++) for (let cc = 0; cc < 2; cc++) {
+          const c = gc + cc, r = gr + rr, d = gd + dd
+          if (c < 0 || r < 0 || d < 0 || c >= N || r >= N || d >= N) continue
+          inside++
+          const i = (d * N + r) * N + c
+          if (values[i] === UNKNOWN) { blueAll = redAll = false; continue }
+          known++
+          const b = birthOf(i)
+          if (b > birth) birth = b
+          const o = i * FAR_SHARE_STRIDE
+          // Merged only where every octant is that dense too: a group is one cloud all through.
+          for (let q = 0; q < 8; q++) {
+            if (share[o + 2 + q] < FAR_MERGE_SHARE) blueAll = false
+            if (share[o + FAR_SIDE + 2 + q] < FAR_MERGE_SHARE) redAll = false
+          }
+          bs += share[o]; bt += share[o] * share[o + 1]; rs += share[o + FAR_SIDE]; rt += share[o + FAR_SIDE] * share[o + FAR_SIDE + 1]
+        }
+        if (known === 0) continue
+        if (inside === 8 && known < 8) continue
+        const whole = inside === 8
+        if (whole && (blueAll || redAll)) {
+          const side = blueAll ? -1 : 1
+          const s8 = blueAll ? bs : rs, level = (blueAll ? bt : rt) / s8
+          w[worldSlot[0]] = worldAt(0, gc) >> 1; w[worldSlot[1]] = worldAt(1, gr) >> 1; w[worldSlot[2]] = worldAt(2, gd) >> 1
+          const seed = hash01(w[0], w[1], w[2], 0x6d2b79f5 + (side < 0 ? 0 : 0x5bd1e995))
+          // As wide as the group, two far cells, and FAR_EDGE past it.
+          emit(gc + 0.5 - R, gr + 0.5 - R, gd + 0.5 - R, level, side, MERGED_LIGHT * (s8 / 8), seed, 2 * FAR_PUFF_RADIUS * tierScale(level) + edge, birth)
+          cells[Math.max(1, Math.min(4, Math.round(level)))] += 8
+          merged++
+          // The other side, if any, as its own puffs.
+          for (let dd = 0; dd < 2; dd++) for (let rr = 0; rr < 2; rr++) for (let cc = 0; cc < 2; cc++) {
+            const c = gc + cc, r = gr + rr, d = gd + dd
+            emitSide(c, r, d, (d * N + r) * N + c, -side, birth)
+          }
+          continue
+        }
+        for (let dd = 0; dd < 2; dd++) for (let rr = 0; rr < 2; rr++) for (let cc = 0; cc < 2; cc++) {
+          const c = gc + cc, r = gr + rr, d = gd + dd
+          if (c < 0 || r < 0 || d < 0 || c >= N || r >= N || d >= N) continue
+          const i = (d * N + r) * N + c
+          if (values[i] === UNKNOWN) continue
+          const b = whole ? birth : birthOf(i)
+          emitSide(c, r, d, i, -1, b)
+          emitSide(c, r, d, i, 1, b)
+        }
+      }
+    }
+  }
+  return { count: n, puff, look, cells, merged }
+}

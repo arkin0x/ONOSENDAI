@@ -7,8 +7,10 @@
  * Nebulas (store/useLayers.ts).
  *
  * Past the volume, the far levels (hooks/useNebulaFar.ts) carry the cloud out
- * to 16 times as far from coarser samples of the same world (owner,
- * 2026-12-16: "I'd like to see them from a greater distance"), each level's
+ * to 16 times as far (owner, 2026-12-16: "I'd like to see them from a greater
+ * distance"), each far cell the mean of the cells you would find there
+ * (lib/nebulaField.ts), so a cloud seen from afar is the cloud you reach
+ * (owner, 2026-12-18), each level's
  * puffs on a mesh of their own, darkened toward black with distance as the
  * scene's fog darkens everything else, and the outermost to black at its
  * edge.
@@ -39,8 +41,10 @@
  * Two savings keep a frame inside a strong nebula near what it cost before
  * the far levels: there the far levels go out and the nebula's own colour
  * fills the sky from the page under the canvas instead (nebulaDraw INSIDE_ON,
- * nebulaSky), and the front composite is drawn only while shards or blocks
- * are on show (nebulaFrontTargets).
+ * nebulaSky, nebulaSkyUnderlay), and the front composite is drawn only while
+ * shards or blocks are on show (nebulaFrontTargets). While the volume round
+ * you is still loading (under half its ball known), whether you are inside
+ * one, and its sky, stay as they were.
  */
 
 import { useFrame } from '@react-three/fiber'
@@ -54,12 +58,12 @@ import { stepFor, type Position, type ViewAxes } from '../lib/space'
 import { useCyberspace } from '../store/useCyberspace'
 import { bornAt } from './ShaderPointField'
 import { walkEyeMix } from './camera'
-import { BG } from '../lib/palette'
 import { buildNebulaPuffs, nebulaImmersion, PUFF_STRIDE, type BuildOptions, type NebulaBirths } from './nebulaPuffs'
 import {
   disposeNebulaRig, drawNebulaBuffer, INSIDE_OFF, INSIDE_ON, NEBULA_FRONT_ORDER, NEBULA_LAYER, NEBULA_ORDER, NEBULA_PRIORITY, nebulaFrontTargets, nebulaSky,
-  newNebulaRig, QUAD, SKY_EDGE, type NebulaFrameState,
+  newNebulaRig, QUAD, type NebulaFrameState,
 } from './nebulaDraw'
+import { mountSkyUnderlay, paintSkyUnderlay, showSkyUnderlay, unmountSkyUnderlay, type SkyUnderlay } from './nebulaSkyUnderlay'
 
 /** Births by cell, kept across rebuilds and landings exactly as the dots keep theirs (ShaderPointField): one book per level. */
 export interface BirthBook {
@@ -110,6 +114,12 @@ export function nebulaGeometry(volume: TerrainVolume, book: BirthBook = own, opt
   const { values } = volume
   const now = performance.now() / 1000
   if (!book.ref || book.ref.scaleExp !== volume.scaleExp || book.ref.axes !== volume.axes) {
+    // A zoom: a grid of other cells, none of them seen yet, so every one is born now and fades in over FADE_IN_S
+    // (PUFF_VERTEX), the volume round you and every far level alike. Before the far levels a zoom's new grid always
+    // came in still loading, its cells unknown, so each was born as it arrived; now the far levels have often loaded
+    // it already (the next zoom out's volume is this one's first far level), and births carried over from the old
+    // grid would show it all at once. A turn keeps the births, as before.
+    if (book.ref && book.ref.scaleExp !== volume.scaleExp) book.births = null
     book.ref = { origin: volume.centre, scaleExp: volume.scaleExp, axes: volume.axes }
   }
   const step = stepFor(volume.scaleExp)
@@ -144,7 +154,9 @@ export function nebulaGeometry(volume: TerrainVolume, book: BirthBook = own, opt
   // Lets the browser verifier read what was built.
   if (import.meta.env.DEV) {
     const w = window as unknown as { __nebula?: Record<string, unknown>; __nebulaFar?: Record<number, unknown> }
-    const read = { puffs: built.count, merged: built.merged, cells: built.cells.slice() }
+    let known = 0
+    for (let i = 0; i < values.length; i++) if (values[i] !== UNKNOWN) known++
+    const read = { puffs: built.count, merged: built.merged, cells: built.cells.slice(), known, cx: String(volume.centre.x) }
     if (book === own) w.__nebula = read
     else if (opts?.stride) (w.__nebulaFar ??= {})[Math.log2(opts.stride)] = read
   }
@@ -154,24 +166,6 @@ export function nebulaGeometry(volume: TerrainVolume, book: BirthBook = own, opt
 /** Whether the view is inside a strong nebula, from how much of the ball round you is its stronger cloud: in from INSIDE_ON, out under INSIDE_OFF. */
 export function insideNebula(was: boolean, share: number): boolean {
   return was ? share >= INSIDE_OFF : share >= INSIDE_ON
-}
-
-/** The page's colour, linear, which the sky is laid over; and scratch colours for the sums. */
-const PAGE = new Color(BG)
-const pageAndSky = new Color()
-const pageAndEdge = new Color()
-
-/** The sky as the canvas's own background: its colour in the middle, SKY_EDGE of it at the corners; none (the page's) when `hex` is -1. */
-function paintSky(el: HTMLCanvasElement, sky: Color, hex: number): void {
-  if (hex < 0) {
-    el.style.backgroundColor = ''
-    el.style.backgroundImage = ''
-    return
-  }
-  const css = (h: number): string => `#${h.toString(16).padStart(6, '0')}`
-  const edge = css(pageAndEdge.copy(sky).multiplyScalar(SKY_EDGE).add(PAGE).getHex())
-  el.style.backgroundColor = edge
-  el.style.backgroundImage = `radial-gradient(closest-corner circle at 50% 50%, ${css(hex)} 0%, ${edge} 100%)`
 }
 
 /** A far level drawn: its volume, its puffs, and where its middle is from the volume round you's, in render cells. */
@@ -212,7 +206,7 @@ export function TerrainNebula({ volume, win, idle = false }: Props): JSX.Element
       if (was && was.volume === v) { out.push(was); continue }
       let book = books.current.get(v.level)
       if (!book) books.current.set(v.level, (book = newBirthBook()))
-      const made = nebulaGeometry(v, book, farOptions(v.level))
+      const made = nebulaGeometry(v, book, { ...farOptions(v.level), share: v.share })
       if (made) out.push({ level: v.level, volume: v, geometry: made.geometry, count: made.count })
     }
     for (const f of farKept.current) if (!out.includes(f)) f.geometry.dispose()
@@ -224,15 +218,16 @@ export function TerrainNebula({ volume, win, idle = false }: Props): JSX.Element
   const rig = useMemo(() => newNebulaRig(VOLUME_RADIUS), [])
   useEffect(() => () => disposeNebulaRig(rig), [rig])
 
-  // How deep in a nebula the volume round you is, and its sky if it is a strong one.
+  // How deep in a nebula the volume round you is (null, or not `known`, while it loads), and the sky of its stronger
+  // cloud. Inside or not, and the sky kept, change only on a volume known well enough to tell.
   const immersion = useMemo(() => (wholeVolume(volume) ? nebulaImmersion(volume, FAR_MIN_TIER) : null), [volume])
-  const sky = useMemo(() => (immersion ? nebulaSky(immersion, new Color()) : null), [immersion])
+  const sky = useMemo(() => (immersion?.known ? nebulaSky(immersion, new Color()) : null), [immersion])
   const frame = useRef<NebulaFrameState>({ fronts: true, inside: null })
   const inside = useRef(false)
-  // The sky is the page's colour under the canvas: wherever the canvas draws nothing it shows, and it costs no pixel.
-  const skyHex = useRef(-1)
-  const canvas = useRef<HTMLCanvasElement | null>(null)
-  useEffect(() => () => { if (canvas.current) paintSky(canvas.current, rig.sky, -1) }, [rig])
+  const skyKept = useRef<Color | null>(null)
+  // The sky is the page's, under the canvas: wherever the canvas draws nothing it shows, and it costs no pixel.
+  const under = useRef<SkyUnderlay | null>(null)
+  useEffect(() => () => { if (under.current) unmountSkyUnderlay(under.current); under.current = null }, [rig])
 
   // Every level's mesh, the volume's first, as drawNebulaBuffer takes them; made again only when a level comes or goes.
   const farMeshes = useRef(new Map<number, Mesh>())
@@ -252,18 +247,27 @@ export function TerrainNebula({ volume, win, idle = false }: Props): JSX.Element
   useFrame((state) => {
     const composite = compositeRef.current
     if (!composite || !built || meshes.current.length === 0) return
-    inside.current = insideNebula(inside.current, immersion?.share ?? 0)
+    if (immersion?.known) {
+      inside.current = insideNebula(inside.current, immersion.share)
+      if (inside.current) skyKept.current = sky
+    }
     const f = frame.current
     f.fronts = nebulaFrontTargets() > 0
-    f.inside = inside.current ? sky : null
+    f.inside = inside.current ? skyKept.current : null
+    const fading = rig.inside > 0
     drawNebulaBuffer(rig, state.gl, state.camera, state.clock.elapsedTime, meshes.current, composite, count, walkEyeMix.value, frontRef.current, state.scene.fog as Fog | null, f)
-    // Set on the canvas only when it changes; none at all (the page's own) outside a strong nebula.
+    // The page's sky under the canvas, painted once for each sky and faded by the compositor (nebulaSkyUnderlay).
     const el = state.gl.domElement
-    canvas.current = el
-    const hex = rig.inside > 0 ? pageAndSky.copy(PAGE).add(rig.sky).getHex() : -1
-    if (hex !== skyHex.current) {
-      skyHex.current = hex
-      paintSky(el, rig.sky, hex)
+    if (under.current && under.current.canvas !== el) {
+      unmountSkyUnderlay(under.current)
+      under.current = null
+    }
+    if (!under.current) under.current = mountSkyUnderlay(el)
+    const u = under.current
+    if (u) {
+      const on = !!f.inside && count > 0
+      if (on && f.inside) paintSkyUnderlay(u, f.inside, fading)
+      showSkyUnderlay(u, on)
     }
   }, NEBULA_PRIORITY)
 

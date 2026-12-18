@@ -8,7 +8,7 @@
  * - every pixel of cloud has alpha above 0 and under the bloom's 0.0005: never a shard face's tag (0), never bloomed;
  * - over a wall behind the cloud, a share of the cloud (NEBULA_FRONT); a wall in front of it keeps its own colour
  *   exactly; in the open the two composites add to the whole cloud (owner, 2026-12-16: dimmed, not hidden);
- * - a strong cloud is the deep hue and a weak one a light tint, never white, and darkened by the fog each keeps its own;
+ * - a strong cloud is the deep hue and a weak one a faint tint of it, never white, and darkened by the fog each keeps its own;
  * - a far level draws a cloud past the volume;
  * - outside the square round the ball nothing is drawn at all;
  * - another camera (a portal's) sees none of it, and a volume with no extreme K draws nothing.
@@ -268,17 +268,18 @@ describe.skipIf(!HAVE_CHROMIUM)('the nebulas, drawn and read back', () => {
     expect(n.openAlone.frontShown).toBe(false)
     expect(Math.abs(total(n.open) / total(n.openAlone) - 1)).toBeLessThan(0.01)
 
-    // Strong is the deep hue and weak a light tint of it, and darkened by distance each keeps its own.
+    // Strong is the deep hue; weak is faint (owner, 2026-12-18: "they should be faint, in terms of opacity, not
+    // saturation"): a clear tint of its hue, far less light; darkened by distance each keeps its own.
     expect(n.strong.blue).toBeGreaterThan(n.strong.red * 5)
-    expect(n.weak.blue).toBeGreaterThan(n.weak.red)
+    expect(n.weak.blue).toBeGreaterThan(n.weak.red * 2)
     expect(purity(n.strong)).toBeGreaterThan(0.9)
-    expect(purity(n.weak)).toBeGreaterThan(0.3)
-    expect(purity(n.weak)).toBeLessThan(0.75)
+    expect(purity(n.weak)).toBeGreaterThan(0.6)
+    expect(total(n.weak)).toBeGreaterThan(0)
+    expect(total(n.weak)).toBeLessThan(total(n.strong) * 0.25)
     expect(total(n.strongFog)).toBeLessThan(total(n.strong) * 0.75)
     expect(total(n.weakFog)).toBeLessThan(total(n.weak) * 0.75)
     expect(Math.abs(purity(n.strongFog) - purity(n.strong))).toBeLessThan(0.03)
-    expect(Math.abs(purity(n.weakFog) - purity(n.weak))).toBeLessThan(0.03)
-    expect(purity(n.strongFog) - purity(n.weakFog)).toBeGreaterThan(0.2)
+    expect(Math.abs(purity(n.weakFog) - purity(n.weak))).toBeLessThan(0.05)
 
     // Past the volume a far level draws the cloud; the volume alone draws nothing there.
     expect(n.farOnly.count).toBeGreaterThan(0)

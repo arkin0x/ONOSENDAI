@@ -247,7 +247,14 @@ export function readVolume(layout: VolumeLayout, background = false): Uint8Array
   return layout.values
 }
 
-export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = false): TerrainVolume {
+/**
+ * The terrain K round `win`. With `follow` (the nebula's, useViewWindow
+ * NEBULA_FOLLOW_MS): only the ball the nebula draws (layoutVolume `ball`),
+ * new data taken in while the cursor moves too (every FLUSH_MS), and a
+ * suspension that leaves the terrain's queue alone; nor does it write the
+ * DEV readout, which is the dots' volume's.
+ */
+export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = false, follow = false): TerrainVolume {
   // The anchor: the terrain is around whoever the scene is anchored on.
   const position = useCyberspace((s) => s.anchor)
   const scaleExp = useCyberspace((s) => s.scaleExp)
@@ -275,7 +282,7 @@ export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = fals
     let lastFlush = -Infinity
     const fire = (): void => {
       const now = performance.now()
-      const wait = settleWait(now - lastMove, now - lastFlush, flyAsked())
+      const wait = follow ? 0 : settleWait(now - lastMove, now - lastFlush, flyAsked())
       if (wait > 0) {
         flushHandle.current = window.setTimeout(fire, wait)
         return
@@ -293,7 +300,7 @@ export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = fals
       unsubscribe()
       if (flushHandle.current !== null) clearTimeout(flushHandle.current)
     }
-  }, [])
+  }, [follow])
 
   // The window's centre in cyberspace. The volume is a function of where it
   // is in the world, not of the render frame it is drawn in, so a landing
@@ -309,8 +316,8 @@ export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = fals
   // Dropping a run gives its blocks back as not yet asked for (terrainCache,
   // setRunDropHandler), so that rescan asks for them again.
   useEffect(() => {
-    if (suspend) clearRunQueue()
-  }, [suspend])
+    if (suspend && !follow) clearRunQueue()
+  }, [suspend, follow])
 
   // How long the layout took, so the DEV timing below covers a whole rescan
   // after a move as it did before the layout was split out.
@@ -321,7 +328,7 @@ export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = fals
     () => {
       if (suspend) return null
       const t0 = performance.now()
-      const built = layoutVolume(centre, axes, scaleExp, plane)
+      const built = layoutVolume(centre, axes, scaleExp, plane, follow)
       layoutMs.current = performance.now() - t0
       return built
     },
@@ -340,7 +347,7 @@ export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = fals
     const N = VOLUME_SIZE
     const values = readVolume(layout)
 
-    if (import.meta.env.DEV) {
+    if (import.meta.env.DEV && !follow) {
       let known = 0
       for (let i = 0; i < values.length; i++) if (values[i] !== UNKNOWN) known++
       const w = window as unknown as { __terrain?: { scans?: number[] } & Record<string, unknown> }

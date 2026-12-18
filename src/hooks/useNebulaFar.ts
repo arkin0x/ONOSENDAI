@@ -1,45 +1,55 @@
 /**
- * useNebulaFar.ts - the terrain K the nebulas are drawn from past the volume
- * round you (owner, 2026-12-16: "they seem to disappear far too quickly when
- * I'm traveling away from them. I need to be basically in the same chunk to
- * see them. I'd like to see them from a greater distance").
+ * useNebulaFar.ts - the nebula past the volume round you (owner, 2026-12-16:
+ * "they seem to disappear far too quickly when I'm traveling away from them.
+ * I need to be basically in the same chunk to see them. I'd like to see them
+ * from a greater distance").
  *
  * The volume round you (useTerrainVolume) reaches VOLUME_RADIUS cells. Past
- * it the cloud is drawn from coarser samples of the same world: far level m
- * is a ball of VOLUME_RADIUS cells at 2^m times the step, centred on the
- * cell of that coarser grid your cursor is in. Each of its cells is one real
- * cell of the world, the K of its own coordinate (as a cell at a coarser zoom
- * is), standing for the 2^m cells either side of it. NEBULA_FAR_LEVELS
- * levels reach 2^4 = 16 times as far as the volume, at any zoom.
+ * it the cloud is drawn from coarser cells: far level m is a ball of
+ * VOLUME_RADIUS cells 2^m times the step apart, centred on the cell of that
+ * coarser grid your cursor is in. NEBULA_FAR_LEVELS levels reach 2^4 = 16
+ * times as far as the volume, at any zoom.
  *
- * What it costs: a ball of about 3,050 cells a level (layoutVolume `ball`),
- * asked for behind every other terrain run (readVolume `background`) and
- * only once the volume round you is whole, so it never holds back the dots.
- * A level is laid out again only when your cursor crosses one of its cells,
- * 2^m cells of the volume's; below the block size (terrainCache BLOCK_SIZE)
- * its cells share blocks, so at 2^0 the first two levels cost a few hundred
- * samples between them.
+ * Each far cell is the mean of the cells it stands for, the 8^m cells of your
+ * zoom inside it (lib/nebulaField.ts farCellShare): what a far level shows is
+ * what you find when you go there (owner, 2026-12-18: "look, giant dark red
+ * cloud on the right! let's go there! but when I move my cursor closer, it
+ * just gets smaller and smaller"). It was first drawn from the K of one of
+ * them, and from 2^11 up, where every cell's K is its own draw, one strong
+ * cell stood for a cloud 2^m cells wide.
+ *
+ * What it costs: a cell's mean needs only the nibbles of K that hold across
+ * the whole far cell, one hash each and shared by every far cell in the
+ * nibble's block (nebulaField's cache); at a zoom where every nibble changes
+ * from cell to cell it needs none. Worked out off the page's thread
+ * (workers/nebulaFar.worker.ts), nearest level and nearest cells first, and
+ * handed on at most every FAR_FLUSH_MS, while you move as well as when you
+ * stop (owner, 2026-12-18: "the clouds only load when I stop moving ... this
+ * needs to load constantly while I move"); where there is no worker (a test,
+ * or one that failed), on the page a little each frame (FAR_SLICE_MS). A step
+ * that moves a level's middle keeps every cell it had and works out only the
+ * new ones.
  *
  * Nothing here reads or changes K, a proof, a move or the chain: it is drawing.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Plane } from 'cyberspace-core'
-import { alignTo, MAX_SCALE_EXP, type Position, type ViewAxes } from '../lib/space'
-import { onTerrainData } from '../lib/terrainCache'
-import { UNKNOWN } from '../lib/terrainUnknown'
-import { layoutVolume, readVolume, VOLUME_RADIUS, type TerrainVolume, type VolumeLayout } from './useTerrainVolume'
+import { alignTo, MAX_SCALE_EXP, type Position } from '../lib/space'
+import { BALL, farVolumeOf, newFarJob, stepFarJob, takeFarCells, type FarJob, type FarVolume } from '../lib/nebulaFarJob'
+import type { FarAsk, FarCells, FarReady } from '../workers/nebulaFar.worker'
+import type { TerrainVolume } from './useTerrainVolume'
+
+export { BALL, farVolumeOf, FAR_RADIUS, newFarJob, stepFarJob, takeFarCells, type FarJob, type FarVolume } from '../lib/nebulaFarJob'
 
 /** How many coarser levels past the volume: the cloud reaches 2^this times the volume's radius. */
 export const NEBULA_FAR_LEVELS = 4
 
-/** A far level's K: a ball of VOLUME_RADIUS cells at scaleExp (the volume's plus `level`), round `centre`. */
-export interface FarVolume extends TerrainVolume {
-  level: number
-}
+/** New far cells are handed on at most this often: a rebuild of a level's puffs each time. */
+export const FAR_FLUSH_MS = 150
 
-/** Rebuilds are throttled to this: the far cloud is never in a hurry. */
-const FAR_FLUSH_MS = 300
+/** Where there is no worker: the page's time a frame gives to working out far cells. */
+export const FAR_SLICE_MS = 2
 
 /** The far levels a zoom can have: 1 to NEBULA_FAR_LEVELS, none past the coarsest zoom. */
 export function farLevels(scaleExp: number): number[] {
@@ -53,76 +63,125 @@ export function farCentre(centre: Position, scaleExp: number): Position {
   return { x: alignTo(centre.x, scaleExp), y: alignTo(centre.y, scaleExp), z: alignTo(centre.z, scaleExp) }
 }
 
-const AXIS_MAX = (1n << 85n) - 1n
+/** The far-level worker, made on first use; null where there is none, or after one failed (the page works them out). */
+let worker: Worker | null = null
+let workerFailed = typeof Worker === 'undefined'
+let gen = 0
+/** Who the worker's answers go to: the one hook asking (one nebula is drawn at a time). */
+let answer: ((cells: FarCells) => void) | null = null
+let failed: (() => void) | null = null
 
-/** Every cell known, or the volume reaches past the world's edge, where some never will be (terrain.worker.ts). */
-function whole(volume: TerrainVolume): boolean {
-  const reach = BigInt(volume.radius) << BigInt(volume.scaleExp)
-  const { x, y, z } = volume.centre
-  for (const v of [x, y, z]) if (v - reach < 0n || v + reach > AXIS_MAX) return true
-  const values = volume.values
-  for (let i = 0; i < values.length; i++) if (values[i] === UNKNOWN) return false
-  return true
+function farWorker(): Worker | null {
+  if (worker || workerFailed) return worker
+  try {
+    const w = new Worker(new URL('../workers/nebulaFar.worker.ts', import.meta.url), { type: 'module' })
+    w.addEventListener('message', (event: MessageEvent<FarCells | FarReady>) => {
+      if ('ready' in event.data) return
+      answer?.(event.data)
+    })
+    w.addEventListener('error', () => {
+      // A worker that throws (or never loads) answers nothing again: the page works the levels out from here on.
+      if (worker === w) { w.terminate(); worker = null; workerFailed = true; failed?.() }
+    })
+    worker = w
+  } catch {
+    workerFailed = true
+  }
+  return worker
 }
 
 /**
- * The far levels round `inner` (the volume round you), each a new object
- * only when something in it became known. While the volume round you is
- * still loading (a step, a turn, a zoom), nothing is asked for and the levels
- * last read stay as they were, so a walk never blinks the far cloud; a zoom
- * or a turn drops them at once, since they no longer fit the view.
+ * The far levels round `inner` (the volume round you), each a new object only
+ * when more of it was worked out. A step keeps every far cell already worked
+ * out (newFarJob); a zoom or a turn starts afresh, since the old ones no
+ * longer fit the view.
  */
 export function useNebulaFar(inner: TerrainVolume, plane: Plane, suspend: boolean): readonly FarVolume[] {
   const [version, setVersion] = useState(0)
-  useEffect(() => {
-    if (suspend) return
-    let handle: number | null = null
-    const unsubscribe = onTerrainData(() => {
-      if (handle !== null) return
-      handle = window.setTimeout(() => { handle = null; setVersion((v) => v + 1) }, FAR_FLUSH_MS)
-    })
-    return () => {
-      unsubscribe()
-      if (handle !== null) clearTimeout(handle)
-    }
-  }, [suspend])
-
-  // inner.centre and inner.scaleExp change only with its values.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const ready = useMemo(() => !suspend && whole(inner), [inner.values, suspend])
-
+  const [onPage, setOnPage] = useState(workerFailed)
   const levels = suspend ? [] : farLevels(inner.scaleExp)
   const centres = levels.map((m) => farCentre(inner.centre, inner.scaleExp + m))
   const key = `${inner.scaleExp},${plane},${centres.map((c) => `${c.x.toString(16)},${c.y.toString(16)},${c.z.toString(16)}`).join('|')}`
-  const layouts = useMemo<{ level: number; centre: Position; layout: VolumeLayout }[]>(
-    () => levels.map((level, i) => ({ level, centre: centres[i], layout: layoutVolume(centres[i], inner.axes, inner.scaleExp + level, plane, true) })),
+
+  const kept = useRef(new Map<number, FarJob>())
+  const jobs = useMemo(() => {
+    const out = levels.map((level, i) => newFarJob(level, inner.scaleExp + level, centres[i], inner.axes, plane, kept.current.get(level) ?? null))
+    kept.current = new Map(out.map((j) => [j.level, j]))
+    return out
     // The key carries the zoom, the plane and every level's middle; levels and centres only go along with it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [key, inner.axes, suspend],
-  )
+  }, [key, inner.axes, suspend])
+
+  // Off the page's thread where there is a worker; else a little each frame. Either way the nearest level and nearest
+  // cells first, handed on at most every FAR_FLUSH_MS.
+  useEffect(() => {
+    if (jobs.length === 0) return
+    let flushed = performance.now()
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const flush = (): void => {
+      timer = null
+      flushed = performance.now()
+      setVersion((v) => v + 1)
+    }
+    // What a step kept is shown at once; the rest as it comes.
+    setVersion((v) => v + 1)
+
+    const w = onPage ? null : farWorker()
+    if (w) {
+      const mine = ++gen
+      answer = (got) => {
+        if (got.gen !== mine) return
+        const job = jobs.find((j) => j.level === got.level)
+        if (!job || takeFarCells(job, got.cells, got.share) === 0) return
+        if (timer === null) timer = setTimeout(flush, Math.max(0, FAR_FLUSH_MS - (performance.now() - flushed)))
+      }
+      failed = () => setOnPage(true)
+      const ask: FarAsk = {
+        gen: mine,
+        levels: jobs.map((j) => ({ level: j.level, scaleExp: j.scaleExp, centre: j.centre, axes: j.axes, plane: j.plane, values: j.values.slice() })),
+      }
+      w.postMessage(ask)
+      return () => {
+        if (answer && gen === mine) { answer = null; failed = null }
+        if (timer !== null) clearTimeout(timer)
+      }
+    }
+
+    let frame = 0
+    let dirty = false
+    const tick = (): void => {
+      const now = performance.now()
+      const until = now + FAR_SLICE_MS
+      let left = false
+      for (const job of jobs) {
+        if (job.next >= BALL.length) continue
+        const before = job.done
+        const finished = stepFarJob(job, until)
+        if (job.done !== before) dirty = true
+        if (!finished) { left = true; break }
+      }
+      const t = performance.now()
+      if (dirty && (!left || t - flushed >= FAR_FLUSH_MS)) {
+        dirty = false
+        flush()
+      }
+      if (left) frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [jobs, onPage])
 
   const last = useRef<readonly FarVolume[]>([])
   return useMemo(() => {
-    const fits = (v: FarVolume): boolean => v.scaleExp - v.level === inner.scaleExp && v.axes === inner.axes
-    if (suspend) {
-      last.current = []
-      return last.current
+    const out: FarVolume[] = []
+    for (const job of jobs) {
+      const v = farVolumeOf(job)
+      if (v) out.push(v)
     }
-    if (!ready) {
-      if (!last.current.every(fits)) last.current = last.current.filter(fits)
-      return last.current
-    }
-    let changed = layouts.length !== last.current.length
-    const out = layouts.map(({ level, centre, layout }, i) => {
-      const values = readVolume(layout, true)
-      const was = last.current[i]
-      if (was && was.level === level && was.values === values && was.centre === centre) return was
-      changed = true
-      return { values, radius: VOLUME_RADIUS, centre, axes: inner.axes as ViewAxes, scaleExp: inner.scaleExp + level, level }
-    })
-    if (changed) last.current = out
-    return last.current
-    // inner.scaleExp and inner.axes go along with the layouts.
+    if (out.length === last.current.length && out.every((v, i) => v === last.current[i])) return last.current
+    last.current = out
+    return out
+    // version: more cells worked out.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layouts, version, ready, suspend])
+  }, [jobs, version])
 }

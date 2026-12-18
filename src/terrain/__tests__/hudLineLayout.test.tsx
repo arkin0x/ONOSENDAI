@@ -25,9 +25,12 @@ vi.hoisted(() => {
   ;(globalThis as { WebSocket?: unknown }).WebSocket = class { static OPEN = 1; readyState = 0; send(): void {} close(): void {} addEventListener(): void {} removeEventListener(): void {} }
   ;(globalThis as { window?: unknown }).window ??= globalThis
 })
-// The old dock these measure, as a short phone on its side still has it (terrain/TerrainDock.tsx usePlacingLayout): every
-// other screen now has the one placing layout, measured in hud/__tests__/placingLayout.test.tsx.
-vi.mock('../TerrainDock', async (o) => ({ ...(await o<typeof import('../TerrainDock')>()), usePlacingLayout: () => false }))
+// The old dock only where the app keeps it: a short screen on its side (terrain/TerrainDock.tsx usePlacingLayout,
+// '(max-height: 522px) and (orientation: landscape)'). The server cannot ask the screen, so each scene is drawn twice,
+// with the one placing layout and with the old dock, and a sideways size is given the old dock's markup.
+const dock = vi.hoisted(() => ({ old: false }))
+vi.mock('../TerrainDock', async (o) => ({ ...(await o<typeof import('../TerrainDock')>()), usePlacingLayout: () => !dock.old }))
+const sideways = (w: number, h: number): boolean => h <= 522 && w > h
 vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
 // Nothing here may reach a relay.
 vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), relaySet: () => ['wss://relay.test'] }))
@@ -111,6 +114,9 @@ beforeAll(async () => {
   useCyberspace.setState({ placeAim: { ...useCyberspace.getState().cursor } })
   useShards.getState().startDeployShard('lantern-1')
   scenes.deck = main() + renderToString(createElement(DeployBar, { pad: true }))
+  dock.old = true
+  scenes.deckSideways = main() + renderToString(createElement(DeployBar, { pad: true }))
+  dock.old = false
   useShards.getState().cancelDeploy()
   useCyberspace.setState({ placeAim: null })
   // VIEW opened from MAIN: NUDGE, PLACE HERE, SCAN, the hotbar and its row.
@@ -141,7 +147,7 @@ async function place(scene: string, w: number, h: number, touch: boolean, shot: 
   const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
   const tab = await ctx.newPage()
   await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
-  await tab.setContent(page(scenes[scene]!))
+  await tab.setContent(page(scenes[scene === 'deck' && sideways(w, h) ? 'deckSideways' : scene]!))
   // The line's own code, as it is: planLine and readLine, run in the page.
   await tab.addScriptTag({ content: `window.__plan = ${planLine.toString()};\nwindow.__read = ${readLine.toString()};` })
   const out: Placed[] = []
@@ -250,9 +256,9 @@ describe.skipIf(!HAVE_CHROMIUM)('the line over the real controls', () => {
     it(`${name}: covers no control or card, clear of the cross by ${LINE_CLEAR}px or more, whole`, async () => {
       const placed = await place(scene, w, h, touch, shotAt(name))
       for (const p of placed) clear(p, w)
-      // The crew hint with the cards up on an upright phone: no room outside them, so held, then whole once they close
-      // (review of #1137, round 3).
-      if (scene === 'deck' && w <= 412) expect(placed.find((p) => p.words === TWO)!.held, 'the crew hint held').toBe(true)
+      // The crew hint with the old dock's cards up on an upright phone: no room outside them, so held, then whole once they
+      // close (review of #1137, round 3). An upright phone has the one placing layout now, whose smaller cards leave the
+      // line room; the rules above (no control or card covered, clear of the cross, whole) hold for it all the same.
     }, 90_000)
   }
 })

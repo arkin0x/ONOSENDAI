@@ -11,9 +11,10 @@
  *   8. "the hide button should be 3/4 and the cancel button should be 1/4 in terms of size on the right hand side";
  *   9. "We don't need the 'away from avatar' text+count": none on the MOVE card.
  *
- * The markup is the app's own, drawn on the server (no touch screen there, so the placing layout's class is put on the
- * bar in the page, as DeployBar puts it on a touch screen). Nothing is fetched. Skipped, saying so, where Playwright's
- * Chromium is not installed.
+ * The markup is the app's own, drawn on the server, which has the placing layout as every screen does but a short one on
+ * its side (terrain/TerrainDock.tsx usePlacingLayout); the detailed checks also put the class on the bar in the page, so
+ * they measure it whatever the markup says. Nothing is fetched. Skipped, saying so, where Playwright's Chromium is not
+ * installed.
  */
 
 import 'fake-indexeddb/auto'
@@ -55,6 +56,7 @@ import { useNewcomer } from '../../newcomer/useNewcomer'
 import { useViewToggle } from '../../store/viewToggle'
 import { endMainPlacing } from '../../store/mainPlace'
 import { useHotbarReturn } from '../../store/hotbarPlace'
+import { MenuButton } from '../MenuButton'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { emptyInventory } from '../../lib/terrain/terrainDb'
 
@@ -108,8 +110,8 @@ afterAll(async () => { await browser?.close() })
 
 type Box = { name: string; l: number; t: number; r: number; b: number; shown: boolean }
 
-async function measure(scene: keyof typeof scenes, w: number, h: number) {
-  const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true })
+async function measure(scene: keyof typeof scenes, w: number, h: number, touch = true) {
+  const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
   const tab = await ctx.newPage()
   await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
   await tab.setContent(page(scenes[scene]))
@@ -139,6 +141,16 @@ async function measure(scene: keyof typeof scenes, w: number, h: number) {
       track: box(bar.querySelector('.dcards__track')!, 'track'),
       tiles: [...pager.querySelectorAll('.dcards__tile')].map((e) => box(e, e.getAttribute('aria-label') ?? '')),
       names: [...pager.querySelectorAll('.dcards__tile-name')].filter((e) => getComputedStyle(e).display !== 'none').length,
+      // PLACE's E on HIDE, a desktop's key (styles.css .deploybar__deploy .terrain-key), and how far its words run past HIDE.
+      key: (() => { const k = bar.querySelector('.deploybar__deploy .terrain-key--desktop'); return k ? box(k, 'E') : null })(),
+      // The hotbar under the cards (MAIN's or VIEW's, whichever is shown), its slots' tops with it.
+      hotbar: (() => {
+        const shown = [...document.querySelectorAll('.terrain-hotbar')].map((e) => box(e, 'hotbar')).filter((b) => b.shown)
+        if (shown.length === 0) return null
+        const slots = [...document.querySelectorAll('.terrain-hotbar .terrain-slot')].map((e) => box(e, 'slot')).filter((b) => b.shown)
+        const top = Math.min(...shown.map((b) => b.t), ...slots.map((b) => b.t))
+        return { ...shown[0], t: top }
+      })(),
     }
   })
   await ctx.close()
@@ -146,12 +158,14 @@ async function measure(scene: keyof typeof scenes, w: number, h: number) {
 }
 
 describe.skipIf(!HAVE_CHROMIUM)('the one placing layout on a touch screen, GO and VIEW', () => {
-  const sizes: Array<[number, number]> = [[390, 844], [390, 664], [360, 800], [360, 640], [412, 915], [1014, 622], [1440, 900]]
+  // [width, height, a finger]: the owner's 858x772 window with a mouse too (owner, 2026-12-18), where the column carries
+  // PLACE's E key.
+  const sizes: Array<[number, number, boolean]> = [[390, 844, true], [390, 664, true], [360, 800, true], [360, 640, true], [412, 915, true], [1014, 622, true], [1440, 900, true], [858, 772, false]]
   for (const scene of ['main', 'view'] as const) {
-    for (const [w, h] of sizes) {
-      const where = `${scene === 'main' ? 'GO' : 'VIEW'}, ${w}x${h}`
+    for (const [w, h, touch] of sizes) {
+      const where = `${scene === 'main' ? 'GO' : 'VIEW'}, ${w}x${h}${touch ? '' : ' with a mouse'}`
       it(`${where}: MOVE's arrows 3 by 2 as NUDGE's pad, no distance, HIDE 3/4 and CANCEL 1/4, the categories small icons on top`, async () => {
-        const m = await measure(scene, w, h)
+        const m = await measure(scene, w, h, touch)
         // 5. Three on one row, three on the row right under it, column for column. Past the tour (as here) in NUDGE's
         // swapped places (owner, 2026-12-11, #1263: up, FAR, down over left, NEAR, right), so the two pads match; the tour
         // keeps FAR, up, NEAR over left, down, right.
@@ -212,6 +226,11 @@ describe.skipIf(!HAVE_CHROMIUM)('the one placing layout on a touch screen, GO an
         expect(m.cancel.r - m.cancel.l, 'a finger wide').toBeGreaterThanOrEqual(44)
         for (const by of m.sideSpill) expect(by, 'HIDE and CANCEL say all their words').toBeLessThanOrEqual(0)
         expect(m.hide.l - m.track.r, 'the cards up to the column').toBeLessThanOrEqual(8.5)
+        // A desktop's E on HIDE, whole inside it in the 66px column; a finger's screen prints none.
+        if (!touch && m.key?.shown) {
+          expect(m.key.l >= m.hide.l - 0.5 && m.key.r <= m.hide.r + 0.5 && m.key.t >= m.hide.t - 0.5 && m.key.b <= m.hide.b + 0.5, 'E inside HIDE').toBe(true)
+        }
+        if (touch) expect(m.key?.shown ?? false, 'no E on a finger\'s screen').toBe(false)
         // 6. The categories: one row of small icons along the top of the cards, no names, never the two-column list.
         expect(m.pager.shown).toBe(true)
         expect(m.pager.b, 'over the cards').toBeLessThanOrEqual(m.track.t + 0.5)
@@ -221,6 +240,19 @@ describe.skipIf(!HAVE_CHROMIUM)('the one placing layout on a touch screen, GO an
           expect(t.r - t.l, `${t.name} small`).toBeLessThanOrEqual(44)
           expect(Math.abs(t.t - shown[0].t), `${t.name} on the one row`).toBeLessThanOrEqual(1)
         }
+      }, 30_000)
+    }
+  }
+  // The cards stand over the hotbar, never on it (owner's 858x772 window; a 1280x720 laptop): its top at least 4px
+  // under the cards' bottom, the two overlapping across. In VIEW placing from its hotbar, where the hotbar stays under the
+  // cards (terrain/TerrainDock.tsx useViewBag).
+  for (const scene of ['main', 'viewBar'] as const) {
+    for (const [w, h] of [[858, 772], [1280, 720]] as const) {
+      it(`${scene === 'main' ? 'GO' : 'VIEW'}, ${w}x${h} with a mouse: the cards 4px or more over the hotbar, not on it`, async () => {
+        const m = await measure(scene, w, h, false)
+        expect(m.hotbar, 'the hotbar shown').not.toBeNull()
+        expect(m.hotbar!.t - m.bar.b, `the gap over the hotbar (cards to ${Math.round(m.bar.b)}, hotbar from ${Math.round(m.hotbar!.t)})`).toBeGreaterThanOrEqual(4)
+        expect(m.hotbar!.r > m.bar.l && m.hotbar!.l < m.bar.r, 'the hotbar under the cards').toBe(true)
       }, 30_000)
     }
   }
@@ -235,6 +267,11 @@ describe.skipIf(!HAVE_CHROMIUM)('the one placing layout on a touch screen, GO an
  * The bar's placing class comes from the markup itself here (terrain/TerrainDock.tsx usePlacingLayout on a server with
  * no touch screen), never added by the test.
  */
+/** The app's MENU button as App draws it, shut: over MAIN on the terrain's row, in VIEW on its own plate. */
+const menuButton = (terrainOn: boolean): string => renderToString(createElement(MenuButton, {
+  open: false, panelsOpen: false, setPanelsOpen: () => {}, covering: false, terrainOn, noHudNow: false, offerUp: false, spectating: false, veil: '', guard: () => {},
+}))
+
 describe.skipIf(!HAVE_CHROMIUM)('the approved placing layout on every screen, GO and VIEW', () => {
   const screens: Array<{ w: number; h: number; touch: boolean }> = [{ w: 858, h: 772, touch: false }, { w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: true }]
   for (const where of ['main', 'viewBar'] as const) {
@@ -243,7 +280,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the approved placing layout on every screen, GO
         const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
         const tab = await ctx.newPage()
         await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
-        await tab.setContent(page(scenes[where]))
+        await tab.setContent(page(scenes[where] + menuButton(where === 'main')))
         const m = await tab.evaluate(() => {
           const box = (e: Element | null) => {
             if (!e) return null
@@ -265,6 +302,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the approved placing layout on every screen, GO
             track: box(bar.querySelector('.dcards__track'))!,
             pager: box(pager)!,
             row: [...document.querySelectorAll('.terraindock, .viewstar, .touchops__cancel, .hamburger-menu')].map((e) => ({ name: e.className, ...box(e)! })),
+            menu: document.querySelectorAll('.hamburger-menu').length,
             // Against the button's own face: MOVE's tile stands flush with the left edge by design (#1266, item 6).
             icons: [...pager.querySelectorAll('.dcards__tile')].map((tile) => {
               const svg = tile.querySelector('.dcards__face svg'); const t = tile.querySelector('.dcards__face')!.getBoundingClientRect(); const i = svg?.getBoundingClientRect()
@@ -286,7 +324,8 @@ describe.skipIf(!HAVE_CHROMIUM)('the approved placing layout on every screen, GO
         expect(m.cancel.l, 'CANCEL right of the cards').toBeGreaterThanOrEqual(m.track.r - 0.5)
         expect(m.hide.b, 'HIDE over CANCEL').toBeLessThanOrEqual(m.cancel.t + 0.5)
         expect(m.hide.l, 'HIDE right of the category row').toBeGreaterThanOrEqual(m.pager.r - 0.5)
-        // The bottom row stands down while placing.
+        // The bottom row stands down while placing, MENU with it (the app's own button, drawn into the page).
+        expect(m.menu, 'MENU in the page').toBe(1)
         for (const e of m.row) expect(e.shown, `${e.name} hidden while placing`).toBe(false)
         // Each category's icon centred in its button.
         expect(m.icons.length).toBeGreaterThan(5)

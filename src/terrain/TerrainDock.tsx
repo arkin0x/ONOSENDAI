@@ -119,8 +119,8 @@ export function useViewBag(): boolean {
   const scanning = useScan((s) => s.active)
   const layout = usePlacingLayout()
   // Placing from VIEW's hotbar, its cards up: the hotbar stays under them, as MAIN's does (owner, 2026-12-09: "can we
-  // show the hotbar in VIEW hide mode?"); another slot chosen swaps what is lined up (store/hotbarPlace.ts). A touch
-  // screen's one placing layout only (hud/DeployBar.tsx deploybar--placing): a desktop keeps its keys and its row.
+  // show the hotbar in VIEW hide mode?"); another slot chosen swaps what is lined up (store/hotbarPlace.ts). The one
+  // placing layout only (hud/DeployBar.tsx deploybar--placing), which every screen has but a short one on its side.
   const placingFromBar = useHotbarReturn((r) => r.on) && building && layout
   return (fromMain && viewing && !building && !scanning) || placingFromBar
 }

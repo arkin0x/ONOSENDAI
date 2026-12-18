@@ -3878,9 +3878,20 @@ export const useShards = create<ShardsState>((set, get) => {
       const door = m.doorAsFound(doorId)
       if (!door) return
       m.openDoorNow(door, secret)
-      // Awaited, so what it files is in before the next placement or SEAL reads the room.
-      await m.fillRoom(door, secret).catch(() => { /* what you hid here shows; the rest comes with the next OPEN */ })
+      // Fetched as OPEN fetches it, so another device's entries come too. Filed only between writes
+      // (quietBags): a late answer never lands in the middle of a placement, a SEAL or a rewrite. Waited
+      // for up to ROOM_FILL_WAIT_MS, so the button that opened it is not held by a slow relay; what you
+      // placed shows from your own rows meanwhile, and the rest comes when the relay answers.
+      const filled = m.fillRoom(door, secret, undefined, { before: quietBags }).catch(() => null)
+      await Promise.race([filled, new Promise((r) => setTimeout(r, roomFillWaitMs))])
     } catch { /* OPEN on its card still opens it */ }
+  }
+
+  /** Until no placement, SEAL or bag rewrite of this device is running: what a room fetched in the background waits for before it is filed. */
+  async function quietBags(): Promise<void> {
+    for (let i = 0; i < 600 && (get().deployStatus === 'working' || bagWork || get().sealingRoom); i++) {
+      await (bagWork ?? new Promise((r) => setTimeout(r, 100))).catch(() => undefined)
+    }
   }
 
   function retargetRoom(from: string, to: string, owner = cyber().identity.pubkey): void {
@@ -5034,14 +5045,16 @@ export const useShards = create<ShardsState>((set, get) => {
       // One bag rewrite at a time beside a hide or another SEAL (holdBags), as HIDE AGAIN.
       if (get().deployStatus === 'working' || bagWork || get().sealingRoom) return SEAL_BUSY
       set({ sealingRoom: doorId })
+      let out: string | null
       try {
-        const out = await holdBags(() => sealRows(door, secret, rows, me))
-        // SEAL is your tap: the room opens, so what you just sealed into it shows (openRoomAsTap).
-        if (get().mine.some((m) => m.room?.doorId === doorId)) await openRoomAsTap(doorId, me)
-        return out
+        out = await holdBags(() => sealRows(door, secret, rows, me))
       } finally {
         if (get().sealingRoom === doorId) set({ sealingRoom: null })
       }
+      // SEAL is your tap: the room opens, so what you just sealed into it shows (openRoomAsTap). After
+      // the SEAL has let go, so the room's fetch is filed as soon as it comes, not after a wait for it.
+      if (get().mine.some((m) => m.room?.doorId === doorId)) await openRoomAsTap(doorId, me)
+      return out
     },
     resealDoor: async (eventId, draft) => {
       if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
@@ -7069,6 +7082,12 @@ export function unopenedOwnRooms(mine: readonly MyDeployment[], me: string): Set
   const open = new Set(doors.filter((d) => openedByHand(me, d.eventId, d.chest!.lockPubkey)).map(room))
   return new Set(doors.filter((d) => !open.has(room(d))).map((d) => d.eventId))
 }
+
+/** How long a room opened as your tap is waited for before the button lets go (openRoomAsTap); the fetch goes on behind it. */
+let roomFillWaitMs = 3000
+
+/** For tests: how long openRoomAsTap waits for the room's fetch. */
+export function setRoomFillWaitForTests(ms: number): void { roomFillWaitMs = ms }
 
 let ownOpenMemo: { mine: readonly MyDeployment[]; me: string; at: string; out: string } | null = null
 

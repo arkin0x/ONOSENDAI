@@ -58,17 +58,22 @@ let kept: Record<string, string[]> | null = null
 const keptAs = (chestId: string, lock: string): string => `${chestId}:${lock}`
 const keptFor = (entry: string, chestId: string): boolean => entry === chestId || entry.startsWith(`${chestId}:`)
 
-function keptIds(): Record<string, string[]> {
-  if (kept) return kept
+/** What localStorage holds now, another tab's writes included. */
+function readStored(): Record<string, string[]> {
+  const out: Record<string, string[]> = {}
   try {
     const raw = JSON.parse(localStorage.getItem(OPENED_KEY) ?? '{}') as unknown
-    kept = {}
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
       for (const [owner, ids] of Object.entries(raw as Record<string, unknown>)) {
-        if (Array.isArray(ids)) kept[owner] = ids.filter((x): x is string => typeof x === 'string')
+        if (Array.isArray(ids)) out[owner] = ids.filter((x): x is string => typeof x === 'string')
       }
     }
-  } catch { kept = {} }
+  } catch { /* unreadable: none */ }
+  return out
+}
+
+function keptIds(): Record<string, string[]> {
+  kept ??= readStored()
   return kept
 }
 
@@ -76,9 +81,35 @@ function keptIds(): Record<string, string[]> {
 let rev = 0
 export function openedVersion(): number { return rev }
 
-function save(all: Record<string, string[]>): void {
+/** A write this session could not keep (quota, private mode): its openings stay in memory, and join every later write. */
+let unsaved = false
+
+/**
+ * Change this identity's list, read afresh first, so another tab's OPEN since this
+ * one last read is kept, never written over by a stale whole list (review of #1335).
+ */
+function change(me: string, edit: (ids: string[]) => string[]): void {
+  const all = readStored()
+  const here = keptIds()[me] ?? []
+  // What only this session holds, a write before having failed, joins what is stored.
+  const base = unsaved ? [...(all[me] ?? []), ...here.filter((e) => !(all[me] ?? []).includes(e))] : (all[me] ?? [])
+  all[me] = edit(base).slice(-OPENED_MAX)
+  if (unsaved) for (const [owner, ids] of Object.entries(kept ?? {})) if (!(owner in all)) all[owner] = ids
+  kept = all
   rev++
-  try { localStorage.setItem(OPENED_KEY, JSON.stringify(all)) } catch { /* quota or private mode: it stays open this session */ }
+  try { localStorage.setItem(OPENED_KEY, JSON.stringify(all)); unsaved = false } catch { unsaved = true /* quota or private mode: it stays open this session */ }
+}
+
+/** Another tab opened or carried something: this tab's list is read again, and everything drawn from it redrawn. */
+function heardOpened(): void {
+  if (unsaved) return
+  kept = null
+  rev++
+  useOpenedChests.setState((s) => ({ opened: { ...s.opened } }))
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (e: StorageEvent) => { if (e.key === OPENED_KEY || e.key === null) heardOpened() })
 }
 
 /**
@@ -112,10 +143,8 @@ export function openedByHand(me: string, chestId: string, lock: string): boolean
   const ids = all[me]
   if (!ids) return false
   if (ids.includes(keptAs(chestId, lock))) return true
-  const bare = ids.indexOf(chestId)
-  if (bare < 0) return false
-  all[me] = ids.map((e, i) => (i === bare ? keptAs(chestId, lock) : e))
-  save(all)
+  if (!ids.includes(chestId)) return false
+  change(me, (now) => now.map((e) => (e === chestId ? keptAs(chestId, lock) : e)))
   return true
 }
 
@@ -155,12 +184,9 @@ export function rememberOpened(me: string, chestId: string, lock: string, conten
     void writeClosed([open])
   }
   useOpenedChests.setState((s) => ({ opened: { ...s.opened, [openedKey(me, chestId)]: contents } }))
-  const all = keptIds()
-  const ids = all[me] ?? []
-  if (ids.includes(keptAs(chestId, lock))) return
+  if ((keptIds()[me] ?? []).includes(keptAs(chestId, lock))) return
   // Opened again under a new lock: that lock replaces the one before.
-  all[me] = [...ids.filter((e) => !keptFor(e, chestId)), keptAs(chestId, lock)].slice(-OPENED_MAX)
-  save(all)
+  change(me, (ids) => [...ids.filter((e) => !keptFor(e, chestId)), keptAs(chestId, lock)])
 }
 
 /**
@@ -194,12 +220,10 @@ export function forgetRefusal(me: string, chestId: string, lock: string): void {
  * one record per door. Its CLOSE follows too (store/closedDoors carryClosed).
  */
 export function carryOpened(me: string, from: string, to: string, lock: string): void {
-  const all = keptIds()
-  const ids = all[me]
+  const ids = keptIds()[me]
   if (!ids || from === to || !ids.some((e) => keptFor(e, from))) return
   // One record per door: the old id's goes as the new one's is kept.
-  all[me] = [...ids.filter((e) => !keptFor(e, to) && !keptFor(e, from)), keptAs(to, lock)].slice(-OPENED_MAX)
-  save(all)
+  change(me, (now) => [...now.filter((e) => !keptFor(e, to) && !keptFor(e, from)), keptAs(to, lock)])
   const was = useOpenedChests.getState().opened[openedKey(me, from)]
   if (was) useOpenedChests.setState((s) => {
     const { [openedKey(me, from)]: _old, ...rest } = s.opened
@@ -215,6 +239,7 @@ export function restoreOpened(me: string, chestId: string, contents: ChestEntry[
 /** For tests: forget what is kept, so the next read is from localStorage, and every refusal. */
 export function resetOpenedChests(): void {
   kept = null
+  unsaved = false
   rev++
   refused.clear()
   useOpenedChests.setState({ opened: {} })

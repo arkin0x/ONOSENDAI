@@ -196,9 +196,11 @@ export function ownOpenOwed(me: string, doorId: string, chest: NonNullable<Hidde
  * them as they were. Null when the identity changed meanwhile: what one identity
  * opened is never filed under another.
  */
-export async function fillRoom(door: Hidden, secretHex: string, mark?: (items: Hidden[]) => void): Promise<OpenedRoom | null> {
+export async function fillRoom(door: Hidden, secretHex: string, mark?: (items: Hidden[]) => void, how?: { before?: () => Promise<void> }): Promise<OpenedRoom | null> {
   const me = useCyberspace.getState().identity.pubkey
   const opened = await openRoom(door, secretHex)
+  // Fetched; filed only once `before` says so (a room opened as your tap waits for any write of yours to end).
+  await how?.before?.()
   if (useCyberspace.getState().identity.pubkey !== me) return null
   // Its key is on your keyring now, a room key a chest or door can be locked to (DECK-0004 §3.8).
   noteRoomKey(me, { lookupId: opened.lookupId, keyHex: opened.keyHex, doorId: door.eventId, name: door.chest?.name ?? '' })

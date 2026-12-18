@@ -23,11 +23,23 @@ if (typeof localStorage === 'undefined') {
 ;(globalThis as { window?: unknown }).window ??= globalThis
 ;(globalThis as { document?: unknown }).document ??= { addEventListener: () => undefined, removeEventListener: () => undefined, body: { nodeType: 1 } }
 
-const relay = vi.hoisted(() => ({ events: [] as Array<{ id: string; kind: number; pubkey: string; created_at: number; tags: string[][]; content: string }> }))
+const relay = vi.hoisted(() => ({
+  events: [] as Array<{ id: string; kind: number; pubkey: string; created_at: number; tags: string[][]; content: string }>,
+  /** A slow relay: every query answers this late, and how many are still out. */
+  slowMs: 0,
+  out: 0,
+}))
 vi.mock('../../scene/CardSpin', () => ({ CardSpin: () => null }))
 vi.mock('../../scene/ShardSpin', () => ({ ShardSpin: () => null }))
 vi.mock('../../lib/relay', () => {
-  const answer = async (f: { kinds?: number[]; authors?: string[]; '#d'?: string[] }): Promise<unknown[]> => relay.events.filter((e) => (!f.kinds || f.kinds.includes(e.kind)) && (!f.authors || f.authors.includes(e.pubkey)) && (!f['#d'] || f['#d'].includes(e.tags.find((t) => t[0] === 'd')?.[1] ?? '')))
+  const answer = async (f: { kinds?: number[]; authors?: string[]; '#d'?: string[] }): Promise<unknown[]> => {
+    if (relay.slowMs) {
+      relay.out++
+      try { await new Promise((r) => setTimeout(r, relay.slowMs)) } finally { relay.out-- }
+    }
+    return now(f)
+  }
+  const now = (f: { kinds?: number[]; authors?: string[]; '#d'?: string[] }): unknown[] => relay.events.filter((e) => (!f.kinds || f.kinds.includes(e.kind)) && (!f.authors || f.authors.includes(e.pubkey)) && (!f['#d'] || f['#d'].includes(e.tags.find((t) => t[0] === 'd')?.[1] ?? '')))
   const keep = (ev: (typeof relay.events)[number]): void => {
     const d = ev.tags.find((t) => t[0] === 'd')?.[1]
     if (ev.kind >= 30000 && ev.kind < 40000) relay.events = relay.events.filter((e) => !(e.kind === ev.kind && e.pubkey === ev.pubkey && e.tags.find((t) => t[0] === 'd')?.[1] === d))
@@ -65,7 +77,7 @@ import { useBuilder } from '../useBuilder'
 import { useCyberspace } from '../useCyberspace'
 import { useInventory } from '../useInventory'
 import { openedByHand, resetOpenedChests } from '../useOpenedChests'
-import { positionOf, useShards, type MyDeployment } from '../useShards'
+import { positionOf, setRoomFillWaitForTests, useShards, type MyDeployment } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { useStash } from '../../hud/stash'
 
@@ -411,6 +423,34 @@ describe('rooms of yours, shut until opened here (review of #1335)', () => {
     expect(await S().sealIntoRoom(door.eventId, [loose.eventId])).toBeNull()
     await vi.waitFor(() => expect(isOpen(door)).toBe(true))
     expect(worldTexts()).toContain('there before')
+  })
+
+  it('a slow relay does not hold SEAL: it lets go while the room is still on the way, and what comes late lands between writes', async () => {
+    const loose = await hideInside('there before')
+    const door = await sealDoor()
+    relay.slowMs = 150
+    setRoomFillWaitForTests(20)
+    try {
+      expect(await S().sealIntoRoom(door.eventId, [loose.eventId])).toBeNull()
+      // Let go before the room's fetch came back; the door is open already, and what was sealed shows from your rows.
+      expect(relay.out).toBeGreaterThan(0)
+      expect(isOpen(door)).toBe(true)
+      expect(worldTexts()).toContain('there before')
+      // A placement into the room straight after, while the fetch is still out: neither is lost.
+      const next = await hideInside('placed straight after')
+      expect(next.room).toEqual({ doorId: door.eventId })
+      await vi.waitFor(() => expect(relay.out).toBe(0), { timeout: 5000 })
+      await settled()
+      expect(worldTexts()).toEqual(expect.arrayContaining(['there before', 'placed straight after']))
+      expect(S().mine.filter((d) => d.room?.doorId === door.eventId).map((d) => d.text).sort()).toEqual(['placed straight after', 'there before'])
+    } finally {
+      relay.slowMs = 0
+      setRoomFillWaitForTests(3000)
+    }
+    // And after a reload it is still open, as you left it.
+    reload()
+    expect(isOpen(door)).toBe(true)
+    expect(await buttonsOn(door.eventId)).toEqual(['CLOSE'])
   })
 
   it('CONVERT TO DOOR opens the new room, so what the chest held shows where it stands', async () => {
